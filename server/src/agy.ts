@@ -19,6 +19,8 @@ export interface AgyConversation {
   numSteps: number;
   internal: boolean;
   archived: boolean;
+  nativeProjectId: string | null;
+  /** @deprecated Provider-native project ID; use nativeProjectId. */
   projectId: string | null;
   dbBytes: number;
   status: "running" | "idle";
@@ -100,6 +102,7 @@ function numberOrNull(value: unknown): number | null {
 
 function conversationFromRow(row: Record<string, unknown>): AgyConversation {
   const conversationId = String(row.id ?? "");
+  const nativeProjectId = textOf(row.nativeProjectId) || textOf(row.projectId) || null;
   return {
     id: agySessionId(conversationId),
     conversationId,
@@ -111,7 +114,8 @@ function conversationFromRow(row: Record<string, unknown>): AgyConversation {
     numSteps: Number(row.numSteps ?? 0),
     internal: row.internal === true,
     archived: row.archived === true,
-    projectId: textOf(row.projectId) || null,
+    nativeProjectId,
+    projectId: nativeProjectId,
     dbBytes: Number(row.dbBytes ?? 0),
     status: row.running === true ? "running" : "idle",
     provider: "agy",
@@ -124,6 +128,7 @@ function summaryOf(row: Record<string, unknown>, hostId: string): SessionSummary
     id: conversation.id,
     title: conversation.title,
     cwd: conversation.workspace,
+    nativeProjectId: conversation.nativeProjectId,
     projectId: conversation.projectId,
     source: "agy",
     updatedAt: conversation.updatedAt,
@@ -155,6 +160,7 @@ function summaryFromConversation(conversation: AgyConversation): AgySessionSumma
     id: conversation.id,
     title: conversation.title,
     cwd: conversation.workspace,
+    nativeProjectId: conversation.nativeProjectId,
     projectId: conversation.projectId,
     source: "agy",
     updatedAt: conversation.updatedAt,

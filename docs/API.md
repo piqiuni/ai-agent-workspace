@@ -68,6 +68,39 @@ capability names, availability, version, and per-capability
 runtime capability discovery is deferred until the Provider Adapter work
 package. Existing `Host.providers` remains a list of provider IDs.
 
+## Stable entity identities
+
+`Project`, `Workspace`, `Conversation`, and `ConversationFork` are the shared
+domain contract for the project-first index:
+
+- `Project.id`, `Workspace.id`, and `ConversationFork.id` are opaque UUIDs
+  generated once and persisted. They are not derived from mutable names, paths,
+  branches, or Git remotes.
+- A workspace belongs to a stable `hostId`, has a host-canonical absolute
+  `cwd`, and may belong to one logical `projectId`. Branch changes do not change
+  its identity. A Git Worktree is a separate workspace with
+  `kind: "worktree"` and an optional `parentWorkspaceId`.
+- `Conversation.id` is `conversationIdentityKey(identity)`, a versioned,
+  collision-resistant encoding of `[providerId, providerInstanceId, hostId,
+  nativeId]`. A missing or blank provider instance is `default`. Project and
+  workspace associations are deliberately excluded, so reclassification does
+  not change conversation identity.
+- A conversation may have `workspaceId: null` until its host-side path can be
+  matched without guessing. Its logical Project is derived through the
+  Workspace, not from a Provider's native project identifier.
+- `ConversationFork.id` identifies the fork operation. It links the source
+  conversation to its target Provider/instance/workspace and, once created, the
+  target conversation. `kind` distinguishes a native Provider fork from a
+  cross-Provider context fork; `state` distinguishes in-progress, ready, and
+  failed outcomes.
+
+The current `GET /api/hosts/:id/projects` endpoint lists Provider-native
+projects. `SessionSummary.nativeProjectId` names that value explicitly.
+`SessionSummary.projectId` remains a deprecated compatibility alias for the
+same Provider-native ID; it must never be interpreted as a logical Project ID.
+These contracts do not add persistence or routes yet; logical Project
+assignment and migration are implemented with the project-first index.
+
 ## Auth
 
 | Method | Path | Body | Response |
@@ -176,7 +209,8 @@ type SessionSummary = {
   id: string;
   title: string;
   cwd: string | null;
-  projectId: string | null;
+  nativeProjectId: string | null;
+  projectId: string | null;  // deprecated alias of nativeProjectId
   source: string | null;
   updatedAt: number | null;
   createdAt: number | null;

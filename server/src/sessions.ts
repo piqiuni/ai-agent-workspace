@@ -16,6 +16,8 @@ export interface SessionSummary {
   id: string;
   title: string;
   cwd: string | null;
+  nativeProjectId: string | null;
+  /** @deprecated Provider-native project ID; use nativeProjectId. */
   projectId: string | null;
   source: string | null;
   updatedAt: number | null;
@@ -265,13 +267,20 @@ export function normalizeStatus(value: unknown): SessionStatus {
 export function mapThread(raw: unknown): SessionSummary {
   const record = (raw ?? {}) as Record<string, unknown>;
   const preview = typeof record.preview === "string" ? record.preview : null;
+  const nativeProjectId =
+    typeof record.nativeProjectId === "string" && record.nativeProjectId
+      ? record.nativeProjectId
+      : typeof record.projectId === "string" && record.projectId
+        ? record.projectId
+        : null;
   const name = typeof record.name === "string" ? record.name.trim() : "";
   const title = name || (preview ? preview.split("\n")[0]!.slice(0, 120) : "Untitled session");
   return {
     id: String(record.id ?? record.sessionId ?? ""),
     title: title || "Untitled session",
     cwd: typeof record.cwd === "string" ? record.cwd : null,
-    projectId: typeof record.projectId === "string" && record.projectId ? record.projectId : null,
+    nativeProjectId,
+    projectId: nativeProjectId,
     source: typeof record.source === "string" ? record.source : null,
     updatedAt: secondsToMs(record.updatedAt ?? record.recencyAt),
     createdAt: secondsToMs(record.createdAt),
@@ -476,6 +485,7 @@ export async function readSession(
           id: threadId,
           title: "Untitled session",
           cwd: null,
+          nativeProjectId: null,
           projectId: null,
           source: null,
           updatedAt: null,

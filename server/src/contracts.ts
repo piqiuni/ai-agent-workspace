@@ -24,6 +24,68 @@ export interface ProviderCapabilityDescriptor {
   capabilities: Record<ProviderCapability, CapabilitySupport>;
 }
 
+export type ProjectId = string;
+export type WorkspaceId = string;
+export type ConversationId = string;
+export type ConversationForkId = string;
+
+export interface Project {
+  id: ProjectId;
+  name: string;
+}
+
+export type WorkspaceKind = "checkout" | "worktree";
+
+export interface Workspace {
+  id: WorkspaceId;
+  projectId: ProjectId | null;
+  hostId: string;
+  cwd: string;
+  branch: string | null;
+  kind: WorkspaceKind;
+  parentWorkspaceId: WorkspaceId | null;
+}
+
+export interface ConversationIdentity {
+  providerId: ProviderId;
+  providerInstanceId?: string | null;
+  hostId: string;
+  nativeId: string;
+}
+
+export interface Conversation {
+  id: ConversationId;
+  identity: ConversationIdentity;
+  workspaceId: WorkspaceId | null;
+  nativeProjectId: string | null;
+}
+
+export function conversationIdentityKey(identity: ConversationIdentity): ConversationId {
+  const instanceId = identity.providerInstanceId;
+  const providerInstanceId =
+    instanceId == null || instanceId.trim() === "" ? "default" : instanceId;
+  return `conversation:v1:${JSON.stringify([
+    identity.providerId,
+    providerInstanceId,
+    identity.hostId,
+    identity.nativeId,
+  ])}`;
+}
+
+export type ConversationForkKind = "native" | "context";
+export type ConversationForkState = "creating" | "ready" | "failed";
+
+export interface ConversationFork {
+  id: ConversationForkId;
+  sourceConversationId: ConversationId;
+  targetProviderId: ProviderId;
+  targetProviderInstanceId: string | null;
+  targetWorkspaceId: WorkspaceId | null;
+  kind: ConversationForkKind;
+  state: ConversationForkState;
+  targetConversationId: ConversationId | null;
+}
+
 export const SESSION_OWNERSHIPS = [
   "hub-owned",
   "native-external",

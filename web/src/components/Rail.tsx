@@ -159,8 +159,9 @@ export function Rail({
     const projects = projectsByHost.get(host.id) ?? [];
     const buckets = new Map<string, SessionSummary[]>();
     for (const session of sessionsByHost.get(host.id) ?? []) {
+      const nativeProjectId = session.nativeProjectId ?? session.projectId;
       const project =
-        projects.find((entry) => session.projectId && entry.id === session.projectId) ??
+        projects.find((entry) => nativeProjectId && entry.id === nativeProjectId) ??
         projects.find(
           (entry) =>
             session.cwd && entry.roots.some((root) => session.cwd?.startsWith(root)),

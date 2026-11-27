@@ -209,24 +209,40 @@ Optional remote relay
 
 ### 6.1 会话主权与生命周期
 
-统一会话 ID 建议采用：
+统一会话标识使用版本化的复合身份键，避免不同 Provider、Provider 实例、Host 上重复的原生 ID 相撞：
 
 ```text
-<provider>:<hostId>:<nativeId>
+conversation:v1:JSON.stringify([providerId, providerInstanceId, hostId, nativeId])
 ```
 
 例如：
 
 ```text
-codex:host-zgca:01a20faf-...
-agy:host-zgca:e163e957-...
-claude:host-ali:session_...
+conversation:v1:["codex","default","host-zgca","01a20faf-..."]
+conversation:v1:["agy","default","host-zgca","e163e957-..."]
+conversation:v1:["claude-code","work","host-ali","session_..."]
 ```
+
+`providerInstanceId` 缺失或为空白时规范化为 `default`。Host 使用工作台分配的稳定 Host ID，而不是可变的显示名或 SSH alias；`nativeId` 原样使用 Provider 提供的会话 ID。JSON tuple 编码用于避免冒号分隔符造成的歧义。该键不包含项目、工作区或路径，因此会话被重新归类或移动工作区时身份不变。当前 Host-scoped HTTP 路由仍接收原生 session ID，不因此改变。
+
+### 稳定实体与关联
+
+| 实体 | ID 规则 | 关联 |
+| --- | --- | --- |
+| `Project` | 创建时生成并持久化不透明 UUID；不由名称、路径或 Git remote 推导 | 一个逻辑项目可关联多个 Host 上的 Workspace |
+| `Workspace` | 创建时生成并持久化不透明 UUID；移动到不同 Host 或 cwd 时创建新 ID | 归属一个 Host；`projectId` 可空；branch 是可变属性；Worktree 是独立 Workspace，并用 `parentWorkspaceId` 指向来源 Workspace |
+| `Conversation` | `conversationIdentityKey()` 对 Provider、实例、Host、原生 ID 组成的版本化 tuple 计算 | `workspaceId` 可空；已关联工作区的逻辑项目由 Workspace 推导；Provider 原生项目 ID 单独保存 |
+| `ConversationFork` | 每次 fork 操作生成独立不透明 UUID | 记录来源 Conversation、目标 Provider/实例/Workspace、fork 类型与状态；目标会话创建后写入 `targetConversationId` |
+
+Host + Host 侧规范化后的绝对 cwd 是查找 Workspace 的位置键，不是 Workspace ID。branch 改名或切换不创建新 Workspace；路径或 Host 变更则创建新的 Workspace，并由用户或迁移逻辑重新关联逻辑 Project。路径重叠或离线时无法可靠匹配的旧会话可以暂时保持 `workspaceId: null`，不根据目录名猜测归属。
+
+`nativeProjectId` 是 Provider 自己的项目标识，不等于逻辑 Project ID。为兼容已有 UI/API，`SessionSummary.projectId` 继续作为 `nativeProjectId` 的旧别名；新代码使用明确命名的 `nativeProjectId`。逻辑 Project 持久化与 Workspace 匹配将在 WP2 落地，此工作包只冻结实体契约，不建立新的会话历史库。
 
 会话记录只保存可索引的元数据：
 
 - provider、host、nativeId
-- 标题、项目、cwd、模型
+- 稳定 conversation ID、workspaceId、Provider 原生项目 ID
+- 标题、逻辑项目（通过 Workspace 关联）、cwd、模型
 - 创建时间、更新时间、最后 turn 状态
 - 所有权：`external`、`hub`、`linked-readonly`
 - 父子关系：`parentId`、`delegatedBy`、`worktree`

@@ -70,6 +70,8 @@ export interface SessionSummary {
   id: string;
   title: string;
   cwd: string | null;
+  nativeProjectId: string | null;
+  /** @deprecated Provider-native project ID; use nativeProjectId. */
   projectId: string | null;
   source: string | null;
   updatedAt: number | null;

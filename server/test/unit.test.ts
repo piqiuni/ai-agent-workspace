@@ -79,6 +79,35 @@ test("shared API vocabulary keeps provider, ownership and error values stable", 
   assert.equal(contracts.apiErrorCodeForStatus(502), "upstream_failed");
 });
 
+test("conversation identity keys remain stable and collision-resistant across tuple fields", async () => {
+  const { conversationIdentityKey } = await import("../dist/contracts.js");
+  const identity = {
+    providerId: "codex",
+    hostId: "host:one",
+    nativeId: "thread:one",
+  };
+  const key = conversationIdentityKey(identity);
+  assert.equal(
+    key,
+    'conversation:v1:["codex","default","host:one","thread:one"]',
+  );
+  assert.equal(
+    conversationIdentityKey({ ...identity, providerInstanceId: "default" }),
+    key,
+  );
+  assert.equal(
+    conversationIdentityKey({ ...identity, providerInstanceId: "   " }),
+    key,
+  );
+  assert.notEqual(conversationIdentityKey({ ...identity, providerId: "agy" }), key);
+  assert.notEqual(conversationIdentityKey({ ...identity, hostId: "host:two" }), key);
+  assert.notEqual(conversationIdentityKey({ ...identity, nativeId: "thread:two" }), key);
+  assert.notEqual(
+    conversationIdentityKey({ ...identity, providerInstanceId: "work" }),
+    key,
+  );
+});
+
 test("idempotency middleware does not execute an active operation twice", async (t) => {
   const database = await import("../dist/db.js");
   const userId = crypto.randomUUID();
@@ -160,9 +189,23 @@ test("idempotency middleware does not execute an active operation twice", async 
 
 test("session summary distinguishes ownership from active writer", async () => {
   const { mapThread } = await import("../dist/sessions.js");
-  const session = mapThread({ id: "thread-1", source: "desktop" });
+  const session = mapThread({
+    id: "thread-1",
+    source: "desktop",
+    projectId: "native-project-1",
+  });
   assert.equal(session.liveOwner, null);
   assert.equal(session.ownership, "unknown");
+  assert.equal(session.nativeProjectId, "native-project-1");
+  assert.equal(session.projectId, "native-project-1");
+
+  const preferred = mapThread({
+    id: "thread-2",
+    nativeProjectId: "native-project-2",
+    projectId: "legacy-project-value",
+  });
+  assert.equal(preferred.nativeProjectId, "native-project-2");
+  assert.equal(preferred.projectId, "native-project-2");
 });
 
 test("rollout scan finds the active turn and its items", async () => {
