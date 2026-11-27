@@ -1,0 +1,567 @@
+export type UserRole = 'admin' | 'user' | string;
+
+export interface User {
+  id: string;
+  username: string;
+  role: UserRole;
+  createdAt?: number;
+}
+
+export interface MeResponse {
+  user: User;
+}
+
+export interface UsersResponse {
+  users: User[];
+}
+
+export type HostKind = 'local' | 'ssh' | 'ws';
+
+export interface HostInput {
+  name: string;
+  kind: HostKind;
+  sshTarget?: string;
+  sshPort?: number;
+  sshKeyPath?: string;
+  wsUrl?: string;
+  codexHome?: string;
+  codexBin?: string;
+  proxySocket?: string;
+  enabled?: boolean;
+}
+
+export type HostStatus = 'unknown' | 'online' | 'offline' | 'auth-required';
+
+export interface Host extends HostInput {
+  id: string;
+  status: HostStatus;
+  lastSeenAt: number | null;
+  error: string | null;
+  serverVersion: string | null;
+  providers?: string[];
+}
+
+export interface HostsResponse {
+  hosts: Host[];
+}
+
+export interface HostResponse {
+  host: Host;
+}
+
+export interface ProbeResult {
+  ok: boolean;
+  detail: string;
+  codexVersion?: string;
+  latencyMs?: number;
+}
+
+export type SessionStatus = 'running' | 'waiting' | 'idle' | 'error' | 'unknown';
+
+export interface SessionSummary {
+  id: string;
+  title: string;
+  cwd: string | null;
+  projectId: string | null;
+  source: string | null;
+  updatedAt: number | null;
+  createdAt: number | null;
+  status: SessionStatus;
+  model: string | null;
+  reasoningEffort: string | null;
+  preview: string | null;
+  liveOwner: 'hub' | 'external' | null;
+  rolloutPath?: string | null;
+  lastTurnStatus?: string | null;
+  provider?: 'codex' | 'agy';
+  archived?: boolean;
+  internal?: boolean;
+  conversationId?: string;
+}
+
+export interface AgyConversation extends SessionSummary {
+  provider: 'agy';
+  conversationId: string;
+  workspace: string | null;
+  numSteps: number;
+  internal: boolean;
+  archived: boolean;
+  dbBytes: number;
+}
+
+export interface ProjectInfo {
+  id: string;
+  name: string;
+  roots: string[];
+}
+
+export interface ModelInfo {
+  id: string;
+  displayName: string;
+  description: string | null;
+  isDefault: boolean;
+  defaultReasoningEffort: string | null;
+  supportedReasoningEfforts: string[];
+}
+
+export interface MediaRef {
+  kind: 'image' | 'video' | 'file' | 'audio';
+  url: string;
+  path?: string;
+  mime?: string;
+  name?: string;
+  bytes?: number;
+}
+
+export interface Item {
+  id: string;
+  type: string;
+  text?: string;
+  images?: MediaRef[];
+  videos?: MediaRef[];
+  media?: MediaRef[];
+  raw?: unknown;
+}
+
+export interface Turn {
+  id: string;
+  status: string;
+  startedAt: number | null;
+  completedAt: number | null;
+  items: Item[];
+}
+
+export interface SessionsResponse {
+  sessions: SessionSummary[];
+  nextCursor: string | null;
+}
+
+export interface SessionResponse {
+  session: SessionSummary;
+  turns: Turn[];
+  nextCursor: string | null;
+}
+
+export interface SendMessageInput {
+  text: string;
+  images?: MediaRef[];
+  mode?: 'auto' | 'queue' | 'steer';
+  model?: string;
+  effort?: string;
+  permission?: 'default' | 'readonly' | 'workspace' | 'full';
+}
+
+export interface SendMessageResult {
+  ok: boolean;
+  mode: string;
+  turnId?: string;
+  queued?: boolean;
+}
+
+export interface FileHit {
+  path: string;
+  root: string;
+  name: string;
+}
+
+export interface AgentInfo {
+  id: string;
+  name: string;
+  online: boolean;
+  createdAt: number;
+  lastSeenAt: number | null;
+  hosts: number;
+}
+
+export interface ExecResult {
+  ok: boolean;
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  cwd: string;
+  durationMs: number;
+}
+
+export interface ServiceInfo {
+  id: string;
+  hostLabel?: string;
+  token?: string;
+  hostId: string;
+  port: number;
+  label: string;
+  url: string;
+  publicUrl?: string | null;
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
+export interface ApprovalEvent {
+  approvalId: string;
+  kind: string;
+  params: unknown;
+}
+
+export interface PendingRequest {
+  id: number | string;
+  method: string;
+  params: unknown;
+  at?: number;
+}
+
+export type ApprovalDecision =
+  | 'approved'
+  | 'approved_for_session'
+  | 'denied'
+  | 'abort';
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+const API_ROOT = '/api';
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_ROOT}${path}`, {
+    ...init,
+    credentials: 'same-origin',
+    headers: {
+      Accept: 'application/json',
+      ...init?.headers,
+    },
+  });
+
+  if (!response.ok) {
+    let detail = response.statusText || `HTTP ${response.status}`;
+    try {
+      const body = await response.json() as { error?: unknown; message?: unknown };
+      const candidate = body.error ?? body.message;
+      if (typeof candidate === 'string' && candidate.trim()) {
+        detail = candidate;
+      }
+    } catch {
+      // Non-JSON error bodies keep the status text.
+    }
+    throw new ApiError(response.status, detail);
+  }
+
+  const text = await response.text();
+  if (!text) {
+    return {} as T;
+  }
+  return JSON.parse(text) as T;
+}
+
+function jsonBody(value: unknown): RequestInit {
+  return {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(value),
+  };
+}
+
+export function streamPath(hostId: string, sessionId: string): string {
+  return `${API_ROOT}/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/stream`;
+}
+
+export function agyStreamPath(hostId: string, conversationId: string): string {
+  return `${API_ROOT}/hosts/${encodeURIComponent(hostId)}/agy/conversations/${encodeURIComponent(conversationId)}/stream`;
+}
+
+export function mediaUrlOf(hostId: string, path: string, cwd?: string | null): string {
+  const params = new URLSearchParams({ path });
+  if (cwd) params.set('cwd', cwd);
+  return `${API_ROOT}/hosts/${encodeURIComponent(hostId)}/media?${params.toString()}`;
+}
+
+function messageAttachments(images: MediaRef[] | undefined): unknown[] {
+  if (!images) return [];
+  return images.map((image) =>
+    image.path
+      ? { type: 'localImage', path: image.path }
+      : { type: 'image', url: image.url },
+  );
+}
+
+export const api = {
+  async me(): Promise<MeResponse> {
+    return request<MeResponse>('/me');
+  },
+
+  async login(username: string, password: string): Promise<MeResponse> {
+    return request<MeResponse>('/auth/login', jsonBody({ username, password }));
+  },
+
+  async logout(): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>('/auth/logout', { method: 'POST' });
+  },
+
+  async users(): Promise<UsersResponse> {
+    return request<UsersResponse>('/users');
+  },
+
+  async agents(): Promise<{ agents: AgentInfo[] }> {
+    return request<{ agents: AgentInfo[] }>('/agents');
+  },
+
+  async createAgent(name: string): Promise<{ agent: { id: string; name: string }; token: string }> {
+    return request<{ agent: { id: string; name: string }; token: string }>(
+      '/agents',
+      jsonBody({ name }),
+    );
+  },
+
+  async deleteAgent(id: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(`/agents/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  async createUser(username: string, password: string, role?: string): Promise<{ user: User }> {
+    return request<{ user: User }>('/users', jsonBody({ username, password, role }));
+  },
+
+  async deleteUser(id: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(`/users/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  async setUserPassword(id: string, password: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(
+      `/users/${encodeURIComponent(id)}/password`,
+      jsonBody({ password }),
+    );
+  },
+
+  async hosts(): Promise<HostsResponse> {
+    return request<HostsResponse>('/hosts');
+  },
+
+  async createHost(input: HostInput): Promise<HostResponse> {
+    return request<HostResponse>('/hosts', jsonBody(input));
+  },
+
+  async updateHost(id: string, input: Partial<HostInput>): Promise<HostResponse> {
+    return request<HostResponse>(`/hosts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+  },
+
+  async deleteHost(id: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(`/hosts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  async probeHost(id: string): Promise<ProbeResult> {
+    return request<ProbeResult>(
+      `/hosts/${encodeURIComponent(id)}/probe`,
+      { method: 'POST' },
+    );
+  },
+
+  async services(hostId: string): Promise<{ services: ServiceInfo[] }> {
+    return request<{ services: ServiceInfo[] }>(
+      `/hosts/${encodeURIComponent(hostId)}/services`,
+    );
+  },
+
+  async createService(hostId: string, port: number, label?: string): Promise<{ service: ServiceInfo }> {
+    return request<{ service: ServiceInfo }>(
+      `/hosts/${encodeURIComponent(hostId)}/services`,
+      jsonBody({ port, label }),
+    );
+  },
+
+  async deleteService(hostId: string, serviceId: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(
+      `/hosts/${encodeURIComponent(hostId)}/services/${encodeURIComponent(serviceId)}`,
+      { method: 'DELETE' },
+    );
+  },
+
+  async sessions(
+    hostId: string,
+    options: { limit?: number; cursor?: string | null; search?: string; live?: boolean },
+  ): Promise<SessionsResponse> {
+    const query = new URLSearchParams();
+    if (options.limit !== undefined) query.set('limit', String(options.limit));
+    if (options.cursor) query.set('cursor', options.cursor);
+    if (options.search?.trim()) query.set('search', options.search.trim());
+    if (options.live) query.set('live', '1');
+    const suffix = query.size > 0 ? `?${query.toString()}` : '';
+    return request<SessionsResponse>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions${suffix}`,
+    );
+  },
+
+  async agyConversations(
+    hostId: string,
+    options: { search?: string; refresh?: boolean } = {},
+  ): Promise<{ conversations: AgyConversation[]; warning?: string | null }> {
+    const query = new URLSearchParams();
+    if (options.search?.trim()) query.set('search', options.search.trim());
+    if (options.refresh) query.set('refresh', '1');
+    const suffix = query.size > 0 ? `?${query.toString()}` : '';
+    return request<{ conversations: AgyConversation[]; warning?: string | null }>(
+      `/hosts/${encodeURIComponent(hostId)}/agy/conversations${suffix}`,
+    );
+  },
+
+  async agySession(
+    hostId: string,
+    sessionId: string,
+  ): Promise<{ session: SessionSummary; turns: Turn[]; provider: 'agy' }> {
+    return request<{ session: SessionSummary; turns: Turn[]; provider: 'agy' }>(
+      `/hosts/${encodeURIComponent(hostId)}/agy/conversations/${encodeURIComponent(sessionId)}`,
+    );
+  },
+
+  async agySend(
+    hostId: string,
+    sessionId: string,
+    text: string,
+  ): Promise<{ ok: boolean; mode: string }> {
+    return request<{ ok: boolean; mode: string }>(
+      `/hosts/${encodeURIComponent(hostId)}/agy/conversations/${encodeURIComponent(sessionId)}/messages`,
+      jsonBody({ text }),
+    );
+  },
+
+  async agyInterrupt(hostId: string, sessionId: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(
+      `/hosts/${encodeURIComponent(hostId)}/agy/conversations/${encodeURIComponent(sessionId)}/interrupt`,
+      { method: 'POST' },
+    );
+  },
+
+  async session(
+    hostId: string,
+    sessionId: string,
+    options: { turns?: number } = {},
+  ): Promise<SessionResponse> {
+    const query = new URLSearchParams();
+    if (options.turns !== undefined) query.set('turns', String(options.turns));
+    const suffix = query.size > 0 ? `?${query.toString()}` : '';
+    return request<SessionResponse>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}${suffix}`,
+    );
+  },
+
+  async projects(hostId: string): Promise<{ projects: ProjectInfo[] }> {
+    return request<{ projects: ProjectInfo[] }>(
+      `/hosts/${encodeURIComponent(hostId)}/projects`,
+    );
+  },
+
+  async files(hostId: string, sessionId: string, query: string): Promise<{ files: FileHit[] }> {
+    const suffix = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : '';
+    return request<{ files: FileHit[] }>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/files${suffix}`,
+    );
+  },
+
+  async fileText(
+    hostId: string,
+    path: string,
+    cwd?: string | null,
+  ): Promise<{ path: string; text: string; bytes: number }> {
+    const query = new URLSearchParams({ path });
+    if (cwd) query.set('cwd', cwd);
+    return request<{ path: string; text: string; bytes: number }>(
+      `/hosts/${encodeURIComponent(hostId)}/file?${query.toString()}`,
+    );
+  },
+
+  async exec(
+    hostId: string,
+    sessionId: string,
+    command: string,
+    cwd?: string | null,
+  ): Promise<ExecResult> {
+    return request<ExecResult>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/exec`,
+      jsonBody({ command, cwd }),
+    );
+  },
+
+  async models(hostId: string): Promise<{ models: ModelInfo[] }> {
+    return request<{ models: ModelInfo[] }>(`/hosts/${encodeURIComponent(hostId)}/models`);
+  },
+
+  async sendMessage(
+    hostId: string,
+    sessionId: string,
+    input: SendMessageInput,
+  ): Promise<SendMessageResult> {
+    return request<SendMessageResult>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/messages`,
+      jsonBody({
+        text: input.text,
+        mode: input.mode ?? 'auto',
+        attachments: messageAttachments(input.images),
+        model: input.model,
+        effort: input.effort,
+        permission: input.permission,
+      }),
+    );
+  },
+
+  async interrupt(
+    hostId: string,
+    sessionId: string,
+    turnId?: string,
+  ): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/interrupt`,
+      jsonBody({ turnId }),
+    );
+  },
+
+  async decideApproval(
+    hostId: string,
+    sessionId: string,
+    approvalId: string,
+    decision: ApprovalDecision,
+  ): Promise<{ ok: boolean }> {
+    try {
+      return await request<{ ok: boolean }>(
+        `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}`,
+        jsonBody({ decision }),
+      );
+    } catch (cause) {
+      if (!(cause instanceof ApiError) || (cause.status !== 404 && cause.status !== 405)) {
+        throw cause;
+      }
+      return request<{ ok: boolean }>(
+        `/hosts/${encodeURIComponent(hostId)}/requests/${encodeURIComponent(approvalId)}`,
+        jsonBody({ decision }),
+      );
+    }
+  },
+
+  async requests(hostId: string): Promise<{ requests: PendingRequest[] }> {
+    return request<{ requests: PendingRequest[] }>(
+      `/hosts/${encodeURIComponent(hostId)}/requests`,
+    );
+  },
+
+  async uploadMedia(hostId: string, file: File): Promise<MediaRef> {
+    const body = new FormData();
+    body.set('file', file);
+    const response = await fetch(
+      `${API_ROOT}/hosts/${encodeURIComponent(hostId)}/media`,
+      { method: 'POST', body, credentials: 'same-origin' },
+    );
+    if (!response.ok) {
+      throw new ApiError(response.status, response.statusText || 'Upload failed');
+    }
+    const payload = await response.json() as MediaRef | { media: MediaRef };
+    if ('media' in payload) {
+      return payload.media;
+    }
+    return payload;
+  },
+};

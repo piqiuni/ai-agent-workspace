@@ -1,0 +1,44 @@
+[Unit]
+Description=codex-hub web console
+Documentation=file:/opt/codex-hub/docs/DEPLOY.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/codex-hub
+ExecStart=/usr/bin/node server/dist/index.js
+
+Environment=NODE_ENV=production
+Environment=PORT=8060
+Environment=HOST=0.0.0.0
+Environment=CODEX_HUB_DATA=/opt/codex-hub/data
+EnvironmentFile=-/opt/codex-hub/.env
+
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+KillSignal=SIGTERM
+
+# Hardening. The hub spawns ssh clients and therefore needs a real home
+# directory (~/.ssh, ~/.codex) and a writable data directory.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=no
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ReadWritePaths=-/opt/codex-hub/data /home/ubuntu
+UMask=0077
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=codex-hub
+
+[Install]
+WantedBy=multi-user.target

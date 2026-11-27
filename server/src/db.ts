@@ -1,0 +1,371 @@
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { ensureDataDir, env } from "./env.js";
+
+export type Role = "admin" | "member";
+
+export interface User {
+  id: string;
+  username: string;
+  role: Role;
+  createdAt: number;
+}
+
+export interface HostConfig {
+  name: string;
+  kind: "local" | "ssh" | "ws" | "agent";
+  sshTarget?: string;
+  sshPort?: number;
+  sshKeyPath?: string;
+  wsUrl?: string;
+  codexHome?: string;
+  codexBin?: string;
+  proxySocket?: string;
+  agentId?: string;
+  agentAlias?: string;
+  providers?: string[];
+  enabled?: boolean;
+}
+
+export interface HostRow {
+  id: string;
+  userId: string;
+  config: HostConfig;
+  createdAt: number;
+  updatedAt: number;
+}
+
+ensureDataDir();
+
+export const db = new DatabaseSync(path.join(env.dataDir, "hub.db"));
+db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'member',
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS hosts (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  config TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS login_attempts (
+  username TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agents (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL,
+  last_seen_at INTEGER,
+  revoked INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS services (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+  port INTEGER NOT NULL,
+  label TEXT NOT NULL,
+  host_label TEXT NOT NULL UNIQUE,
+  token TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  last_used_at INTEGER
+);
+`);
+
+function rowToUser(row: Record<string, unknown>): User {
+  return {
+    id: String(row.id),
+    username: String(row.username),
+    role: String(row.role) === "admin" ? "admin" : "member",
+    createdAt: Number(row.created_at),
+  };
+}
+
+export function listUsers(): User[] {
+  return (db.prepare("SELECT * FROM users ORDER BY created_at ASC").all() as Record<string, unknown>[]).map(
+    rowToUser,
+  );
+}
+
+export function findUserByName(username: string): User | null {
+  const row = db.prepare("SELECT * FROM users WHERE username = ?").get(username) as
+    | Record<string, unknown>
+    | undefined;
+  return row ? rowToUser(row) : null;
+}
+
+export function findUserById(id: string): User | null {
+  const row = db.prepare("SELECT * FROM users WHERE id = ?").get(id) as
+    | Record<string, unknown>
+    | undefined;
+  return row ? rowToUser(row) : null;
+}
+
+export function passwordHashOf(username: string): string | null {
+  const row = db.prepare("SELECT password_hash FROM users WHERE username = ?").get(username) as
+    | Record<string, unknown>
+    | undefined;
+  return row ? String(row.password_hash) : null;
+}
+
+export function createUser(input: {
+  id: string;
+  username: string;
+  passwordHash: string;
+  role: Role;
+}): User {
+  const now = Date.now();
+  db.prepare(
+    "INSERT INTO users (id, username, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)",
+  ).run(input.id, input.username, input.passwordHash, input.role, now);
+  return { id: input.id, username: input.username, role: input.role, createdAt: now };
+}
+
+export function setPassword(username: string, passwordHash: string): void {
+  db.prepare("UPDATE users SET password_hash = ? WHERE username = ?").run(passwordHash, username);
+}
+
+export function deleteUser(id: string): void {
+  db.prepare("DELETE FROM users WHERE id = ?").run(id);
+}
+
+function rowToHost(row: Record<string, unknown>): HostRow {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    config: JSON.parse(String(row.config)) as HostConfig,
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export function listHosts(userId: string): HostRow[] {
+  const rows = db
+    .prepare("SELECT * FROM hosts WHERE user_id = ? ORDER BY created_at ASC")
+    .all(userId) as Record<string, unknown>[];
+  return rows.map(rowToHost);
+}
+
+export function getHost(userId: string, id: string): HostRow | null {
+  const row = db.prepare("SELECT * FROM hosts WHERE user_id = ? AND id = ?").get(userId, id) as
+    | Record<string, unknown>
+    | undefined;
+  return row ? rowToHost(row) : null;
+}
+
+export function insertHost(userId: string, id: string, config: HostConfig): HostRow {
+  const now = Date.now();
+  db.prepare(
+    "INSERT INTO hosts (id, user_id, config, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+  ).run(id, userId, JSON.stringify(config), now, now);
+  return { id, userId, config, createdAt: now, updatedAt: now };
+}
+
+export function updateHost(userId: string, id: string, config: HostConfig): HostRow | null {
+  db.prepare("UPDATE hosts SET config = ?, updated_at = ? WHERE user_id = ? AND id = ?").run(
+    JSON.stringify(config),
+    Date.now(),
+    userId,
+    id,
+  );
+  return getHost(userId, id);
+}
+
+export function deleteHost(userId: string, id: string): void {
+  db.prepare("DELETE FROM hosts WHERE user_id = ? AND id = ?").run(userId, id);
+}
+
+export function noteLoginAttempt(username: string): void {
+  const now = Date.now();
+  db.prepare("INSERT INTO login_attempts (username, at) VALUES (?, ?)").run(username, now);
+  db.prepare("DELETE FROM login_attempts WHERE at < ?").run(now - 3600_000);
+}
+
+export function recentLoginAttempts(username: string, windowMs: number): number {
+  const row = db
+    .prepare("SELECT COUNT(*) AS n FROM login_attempts WHERE username = ? AND at > ?")
+    .get(username, Date.now() - windowMs) as Record<string, unknown> | undefined;
+  return Number(row?.n ?? 0);
+}
+
+export interface AgentRow {
+  id: string;
+  userId: string;
+  name: string;
+  createdAt: number;
+  lastSeenAt: number | null;
+  revoked: boolean;
+}
+
+function rowToAgent(row: Record<string, unknown>): AgentRow {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    name: String(row.name),
+    createdAt: Number(row.created_at),
+    lastSeenAt: row.last_seen_at == null ? null : Number(row.last_seen_at),
+    revoked: Number(row.revoked) === 1,
+  };
+}
+
+export function insertAgent(
+  userId: string,
+  id: string,
+  name: string,
+  tokenHash: string,
+): AgentRow {
+  const now = Date.now();
+  db.prepare(
+    "INSERT INTO agents (id, user_id, name, token_hash, created_at, revoked) VALUES (?, ?, ?, ?, ?, 0)",
+  ).run(id, userId, name, tokenHash, now);
+  return { id, userId, name, createdAt: now, lastSeenAt: null, revoked: false };
+}
+
+export function listAgents(userId: string): AgentRow[] {
+  const rows = db
+    .prepare("SELECT * FROM agents WHERE user_id = ? ORDER BY created_at ASC")
+    .all(userId) as Record<string, unknown>[];
+  return rows.map(rowToAgent);
+}
+
+export function getAgent(id: string): AgentRow | null {
+  const row = db.prepare("SELECT * FROM agents WHERE id = ?").get(id) as
+    | Record<string, unknown>
+    | undefined;
+  return row ? rowToAgent(row) : null;
+}
+
+export function agentForTokenHash(tokenHash: string): AgentRow | null {
+  const row = db
+    .prepare("SELECT * FROM agents WHERE token_hash = ? AND revoked = 0")
+    .get(tokenHash) as Record<string, unknown> | undefined;
+  return row ? rowToAgent(row) : null;
+}
+
+export function touchAgent(id: string): void {
+  db.prepare("UPDATE agents SET last_seen_at = ? WHERE id = ?").run(Date.now(), id);
+}
+
+export function revokeAgent(id: string): void {
+  db.prepare("DELETE FROM agents WHERE id = ?").run(id);
+}
+
+export function agentsForUserCount(userId: string): number {
+  const row = db
+    .prepare("SELECT COUNT(*) AS n FROM agents WHERE user_id = ? AND revoked = 0")
+    .get(userId) as Record<string, unknown> | undefined;
+  return Number(row?.n ?? 0);
+}
+
+export interface ServiceRow {
+  id: string;
+  userId: string;
+  hostId: string;
+  port: number;
+  label: string;
+  hostLabel: string;
+  token: string;
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
+function rowToService(row: Record<string, unknown>): ServiceRow {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    hostId: String(row.host_id),
+    port: Number(row.port),
+    label: String(row.label),
+    hostLabel: String(row.host_label),
+    token: String(row.token),
+    createdAt: Number(row.created_at),
+    lastUsedAt: row.last_used_at == null ? null : Number(row.last_used_at),
+  };
+}
+
+export function listServiceRows(userId: string, hostId?: string): ServiceRow[] {
+  const rows = (
+    hostId
+      ? db
+          .prepare("SELECT * FROM services WHERE user_id = ? AND host_id = ? ORDER BY created_at DESC")
+          .all(userId, hostId)
+      : db
+          .prepare("SELECT * FROM services WHERE user_id = ? ORDER BY created_at DESC")
+          .all(userId)
+  ) as Record<string, unknown>[];
+  return rows.map(rowToService);
+}
+
+export function findServiceByHostPort(
+  userId: string,
+  hostId: string,
+  port: number,
+): ServiceRow | null {
+  const row = db
+    .prepare("SELECT * FROM services WHERE user_id = ? AND host_id = ? AND port = ?")
+    .get(userId, hostId, port) as Record<string, unknown> | undefined;
+  return row ? rowToService(row) : null;
+}
+
+export function findServiceByHostLabel(hostLabel: string): ServiceRow | null {
+  const row = db
+    .prepare("SELECT * FROM services WHERE host_label = ?")
+    .get(hostLabel) as Record<string, unknown> | undefined;
+  return row ? rowToService(row) : null;
+}
+
+export function findServiceRow(userId: string, id: string): ServiceRow | null {
+  const row = db
+    .prepare("SELECT * FROM services WHERE user_id = ? AND id = ?")
+    .get(userId, id) as Record<string, unknown> | undefined;
+  return row ? rowToService(row) : null;
+}
+
+export function insertServiceRow(input: {
+  id: string;
+  userId: string;
+  hostId: string;
+  port: number;
+  label: string;
+  hostLabel: string;
+  token: string;
+}): ServiceRow {
+  const createdAt = Date.now();
+  db.prepare(
+    "INSERT INTO services (id, user_id, host_id, port, label, host_label, token, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+  ).run(
+    input.id,
+    input.userId,
+    input.hostId,
+    input.port,
+    input.label,
+    input.hostLabel,
+    input.token,
+    createdAt,
+  );
+  return {
+    ...input,
+    createdAt,
+    lastUsedAt: null,
+  };
+}
+
+export function deleteServiceRow(userId: string, id: string): boolean {
+  const row = findServiceRow(userId, id);
+  if (!row) return false;
+  db.prepare("DELETE FROM services WHERE user_id = ? AND id = ?").run(userId, id);
+  return true;
+}
+
+export function touchServiceRow(id: string): void {
+  db.prepare("UPDATE services SET last_used_at = ? WHERE id = ?").run(Date.now(), id);
+}

@@ -1,0 +1,346 @@
+import { useState } from 'react';
+import { RefreshCw, Trash2, X } from 'lucide-react';
+import {
+  api,
+  ApiError,
+  type Host,
+  type HostInput,
+  type HostKind,
+  type ProbeResult,
+} from '../lib/api';
+import { formatRelative } from '../lib/format';
+import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
+
+const KINDS: { kind: HostKind; title: string; hint: string }[] = [
+  { kind: 'local', title: 'Local', hint: 'codex app-server proxy on this machine' },
+  { kind: 'ssh', title: 'SSH', hint: 'proxy through an SSH target' },
+  { kind: 'ws', title: 'WS', hint: 'connect to an existing app-server' },
+];
+
+export function HostDialog({
+  host,
+  onClose,
+  onSaved,
+  onDeleted,
+}: {
+  host: Host | null;
+  onClose: () => void;
+  onSaved: (host: Host) => void;
+  onDeleted: (id: string) => void;
+}) {
+  const [name, setName] = useState(host?.name ?? '');
+  const [kind, setKind] = useState<HostKind>(host?.kind ?? 'local');
+  const [sshTarget, setSshTarget] = useState(host?.sshTarget ?? '');
+  const [sshPort, setSshPort] = useState(host?.sshPort ? String(host.sshPort) : '');
+  const [sshKeyPath, setSshKeyPath] = useState(host?.sshKeyPath ?? '');
+  const [wsUrl, setWsUrl] = useState(host?.wsUrl ?? '');
+  const [codexHome, setCodexHome] = useState(host?.codexHome ?? '');
+  const [codexBin, setCodexBin] = useState(host?.codexBin ?? '');
+  const [proxySocket, setProxySocket] = useState(host?.proxySocket ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [probe, setProbe] = useState<ProbeResult | null>(null);
+  const [savedHost, setSavedHost] = useState<Host | null>(host);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const buildInput = (): HostInput | null => {
+    if (!name.trim()) {
+      setError('Name is required');
+      return null;
+    }
+    if (kind === 'ssh' && !sshTarget.trim()) {
+      setError('SSH target is required');
+      return null;
+    }
+    if (kind === 'ws' && !wsUrl.trim()) {
+      setError('WS URL is required');
+      return null;
+    }
+    const port = sshPort.trim() ? Number(sshPort) : undefined;
+    if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) {
+      setError('SSH port must be between 1 and 65535');
+      return null;
+    }
+
+    return {
+      name: name.trim(),
+      kind,
+      sshTarget: kind === 'ssh' ? sshTarget.trim() : undefined,
+      sshPort: kind === 'ssh' ? port : undefined,
+      sshKeyPath: kind === 'ssh' && sshKeyPath.trim() ? sshKeyPath.trim() : undefined,
+      wsUrl: kind === 'ws' ? wsUrl.trim() : undefined,
+      codexHome: codexHome.trim() || undefined,
+      codexBin: codexBin.trim() || undefined,
+      proxySocket: proxySocket.trim() || undefined,
+    };
+  };
+
+  const save = async () => {
+    if (busy) return;
+    setError('');
+    const input = buildInput();
+    if (!input) return;
+    setBusy(true);
+    try {
+      const result = savedHost
+        ? await api.updateHost(savedHost.id, input)
+        : await api.createHost(input);
+      setSavedHost(result.host);
+      onSaved(result.host);
+    } catch (cause) {
+      setError(messageOf(cause, 'Could not save host'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runProbe = async () => {
+    if (!savedHost || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api.probeHost(savedHost.id);
+      setProbe(result);
+      if (savedHost) {
+        const updated: Host = {
+          ...savedHost,
+          status: result.ok ? 'online' : 'offline',
+          serverVersion: result.codexVersion ?? savedHost.serverVersion,
+          lastSeenAt: result.ok ? Date.now() : savedHost.lastSeenAt,
+          error: result.ok ? null : result.detail,
+        };
+        setSavedHost(updated);
+        onSaved(updated);
+      }
+    } catch (cause) {
+      setError(messageOf(cause, 'Probe failed'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!savedHost || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.deleteHost(savedHost.id);
+      onDeleted(savedHost.id);
+      onClose();
+    } catch (cause) {
+      setError(messageOf(cause, 'Could not delete host'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="dialog-layer" role="presentation">
+      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="host-dialog-title">
+        <header className="dialog-head">
+          <h2 id="host-dialog-title">{savedHost ? 'Edit host' : 'Add host'}</h2>
+          <div className="dialog-head-meta">
+            {savedHost ? (
+              <>
+                <StatusDot status={savedHost.status} />
+                {savedHost.serverVersion ? (
+                  <span className="meta-chip">{savedHost.serverVersion}</span>
+                ) : null}
+                {savedHost.lastSeenAt ? (
+                  <span className="muted">{formatRelative(savedHost.lastSeenAt)}</span>
+                ) : null}
+              </>
+            ) : null}
+          </div>
+          <IconButton icon={X} label="Close host dialog" onClick={onClose} />
+        </header>
+
+        <div className="dialog-body">
+          <div className="form-row">
+            <label className="field-label" htmlFor="host-name">Name</label>
+            <input
+              id="host-name"
+              value={name}
+              autoFocus
+              placeholder="Desktop, tencent, dev..."
+              onChange={(event) => setName(event.target.value)}
+            />
+          </div>
+
+          <div className="form-row">
+            <span className="field-label">Connection</span>
+            <div className="segmented" role="group" aria-label="Connection kind">
+              {KINDS.map((option) => (
+                <button
+                  type="button"
+                  className={`segment${kind === option.kind ? ' segment--active' : ''}`}
+                  key={option.kind}
+                  title={option.hint}
+                  onClick={() => setKind(option.kind)}
+                >
+                  {option.title}
+                </button>
+              ))}
+            </div>
+            <span className="field-hint">{KINDS.find((item) => item.kind === kind)?.hint}</span>
+          </div>
+
+          {kind === 'ssh' ? (
+            <>
+              <div className="form-row">
+                <label className="field-label" htmlFor="ssh-target">SSH target</label>
+                <input
+                  id="ssh-target"
+                  value={sshTarget}
+                  placeholder="tencent or ubuntu@1.2.3.4"
+                  onChange={(event) => setSshTarget(event.target.value)}
+                />
+              </div>
+              <div className="form-grid">
+                <div className="form-row">
+                  <label className="field-label" htmlFor="ssh-port">Port</label>
+                  <input
+                    id="ssh-port"
+                    type="number"
+                    min={1}
+                    max={65535}
+                    value={sshPort}
+                    placeholder="from ssh config"
+                    onChange={(event) => setSshPort(event.target.value)}
+                  />
+                </div>
+                <div className="form-row">
+                  <label className="field-label" htmlFor="ssh-key">Key path</label>
+                  <input
+                    id="ssh-key"
+                    value={sshKeyPath}
+                    placeholder="server-side path"
+                    onChange={(event) => setSshKeyPath(event.target.value)}
+                  />
+                </div>
+              </div>
+            </>
+          ) : null}
+
+          {kind === 'ws' ? (
+            <div className="form-row">
+              <label className="field-label" htmlFor="ws-url">WS URL</label>
+              <input
+                id="ws-url"
+                value={wsUrl}
+                placeholder="ws://127.0.0.1:8811"
+                onChange={(event) => setWsUrl(event.target.value)}
+              />
+            </div>
+          ) : null}
+
+          <div className="form-grid">
+            <div className="form-row">
+              <label className="field-label" htmlFor="codex-home">CODEX_HOME</label>
+              <input
+                id="codex-home"
+                value={codexHome}
+                placeholder="optional"
+                onChange={(event) => setCodexHome(event.target.value)}
+              />
+            </div>
+            <div className="form-row">
+              <label className="field-label" htmlFor="codex-bin">codex binary</label>
+              <input
+                id="codex-bin"
+                value={codexBin}
+                placeholder="optional"
+                onChange={(event) => setCodexBin(event.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="form-row">
+            <label className="field-label" htmlFor="proxy-socket">Proxy socket</label>
+            <input
+              id="proxy-socket"
+              value={proxySocket}
+              placeholder="optional"
+              onChange={(event) => setProxySocket(event.target.value)}
+            />
+          </div>
+
+          {probe ? (
+            <div className={`probe-badge probe-badge--${probe.ok ? 'ok' : 'bad'}`}>
+              <span className="probe-state">{probe.ok ? 'Reachable' : 'Unreachable'}</span>
+              <span className="probe-detail">{probe.detail}</span>
+              {probe.codexVersion && probe.codexVersion !== probe.detail ? (
+                <span className="meta-chip">{probe.codexVersion}</span>
+              ) : null}
+              {probe.latencyMs !== undefined ? (
+                <span className="probe-latency">{probe.latencyMs} ms</span>
+              ) : null}
+            </div>
+          ) : null}
+
+          {savedHost?.error ? <div className="field-error">{savedHost.error}</div> : null}
+          <FieldError>{error}</FieldError>
+
+          {confirmDelete ? (
+            <div className="confirm-bar">
+              <span>Delete {savedHost?.name ?? 'host'}?</span>
+              <button
+                type="button"
+                className="button button--small"
+                onClick={() => setConfirmDelete(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="button button--small button--danger"
+                disabled={busy}
+                onClick={() => void remove()}
+              >
+                Delete
+              </button>
+            </div>
+          ) : null}
+        </div>
+
+        <footer className="dialog-foot">
+          {savedHost ? (
+            <button
+              type="button"
+              className="button button--small button--ghost"
+              disabled={busy}
+              onClick={() => setConfirmDelete(true)}
+            >
+              <Trash2 size={13} aria-hidden="true" />
+              Delete
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="button button--small"
+            disabled={busy || !savedHost}
+            onClick={() => void runProbe()}
+          >
+            {busy ? <Spinner /> : <RefreshCw size={13} aria-hidden="true" />}
+            Probe
+          </button>
+          <button
+            type="button"
+            className="button button--small button--accent"
+            disabled={busy}
+            onClick={() => void save()}
+          >
+            {busy ? <Spinner /> : null}
+            Save
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+function messageOf(cause: unknown, fallback: string): string {
+  if (cause instanceof ApiError) return cause.message;
+  if (cause instanceof Error && cause.message) return cause.message;
+  return fallback;
+}

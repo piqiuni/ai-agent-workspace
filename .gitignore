@@ -1,0 +1,13 @@
+node_modules/
+server/dist/
+web/dist/
+data/
+data-test/
+artifacts/
+*.log
+.env
+.env.local
+src-tauri/target/
+target/
+.DS_Store
+Thumbs.db

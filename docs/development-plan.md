@@ -1,0 +1,223 @@
+# 开发计划
+
+- 更新时间：2026-11-28
+- 状态：路线已拆分；代码开发尚未开始
+- 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
+
+## 文档与 GitHub 的分工
+
+| 内容 | 唯一来源 | 用途 |
+| --- | --- | --- |
+| 产品需求、架构、权限语义 | `docs/ai-agent-workspace-design.md` | 判断“应该做成什么” |
+| 工作包、依赖、验收标准 | 本文 | 判断“下一步做什么” |
+| 当前状态、阻塞、下一步 | `docs/progress.md` | 判断“现在做到哪里” |
+| 架构决策及变更理由 | `docs/adr/` | 判断“为什么这样设计” |
+| 开源软件能力与实现参考 | `docs/ai-agent-reference-landscape.md` | 提供实现线索，不覆盖产品规范 |
+| 现有接口和部署 | `docs/API.md`、`docs/DEPLOY.md` | 兼容现有 `codex-hub` |
+
+GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目标；Project 是跨 Milestone 的看板和过滤视图。每项实现先对应一个 Issue，Issue 关闭前同步更新本文和进度记录。不要把所有工作塞进一个大 Issue，也不要把 Project Board 当作设计规范。
+
+## 状态流转与完成定义
+
+状态统一使用 `Backlog`、`Ready`、`In Progress`、`Blocked`、`Review`、`Done`。只有代码、验收和进度记录都齐全，才能标记 `Done`。遇到阻塞时在 Issue 和 `progress.md` 写明原因、影响范围和解除条件。
+
+每项任务完成时：
+
+1. 运行该任务要求的测试或检查，并记录结果。
+2. 检查差异，确认没有密钥、构建物、无关重构或意外数据。
+3. 更新本文件中的任务状态、GitHub Issue 和 `docs/progress.md`。
+4. 如改变产品取舍，先新增 ADR，再同步设计规范。
+
+## 里程碑
+
+| Milestone | 目标 | 主要工作包 |
+| --- | --- | --- |
+| M0 · 开发底座 | 浏览器开发稳定连接真实 Hub；接口和基线可回归 | WP0 |
+| M1 · Windows 桌面核心 | Tauri App 可启动，共享 UI 以项目为中心管理 Codex/AGY/Claude 会话 | WP1–WP3 |
+| M2 · Gateway 与远程入口 | Windows App 管理 Gateway；SSH 环境、手机网页、审批和服务预览可用 | WP4–WP6 |
+| M3 · 跨 CLI 编排 | 跨机器只读引用、显式委派、Worktree、记忆文件可审查 | WP7–WP10 |
+| M4 · 跨平台与加固 | Windows/Linux/macOS 发布、安全同步和可靠升级 | WP11–WP13 |
+
+不预设日历日期。先按依赖和验收推进，完成某个可用切片后再估算下一阶段。
+
+## WP0 · 开发底座与兼容基线
+
+**优先级：P0。依赖：无。**
+
+- [ ] WP0.1 建立现有功能回归清单：Codex/AGY 列表、会话读取、实时 SSE、发送、排队、打断、审批、媒体和 HTTP/WS 服务映射。
+- [ ] WP0.2 收敛本地开发拓扑：Vite HMR 请求 `/api`、SSE、WebSocket 和媒体请求都到达同一 Hub；记录端口和启动命令。
+- [ ] WP0.3 冻结跨端 Hub API、会话 owner、错误码、幂等 operation ID 和 Provider capability schema，补契约测试。
+- [ ] WP0.4 定义 Project、Workspace、Conversation、ConversationFork 的稳定标识和关联规则；项目是逻辑实体，工作区包含 Host、cwd、branch。
+- [ ] WP0.5 建立内存与进程数量基线，记录测试主机、空闲/打开会话/运行 Agent 三种测量条件。
+
+**验收：**浏览器能通过开发服务器操作真实 Hub API；现有 Codex/AGY 流程无回归；类型检查和测试通过；不把 `.env`、数据目录或依赖目录加入 Git。
+
+## WP1 · Windows Tauri 开发壳
+
+**优先级：P0。依赖：WP0.1–WP0.3。**
+
+- [ ] WP1.1 创建 Tauri 2 工程，复用 `web/` React UI；`tauri dev` 连接 Vite `devUrl`，不为每次 UI 修改构建安装包。
+- [ ] WP1.2 实现 `HubClient` 和 `DesktopBridge` 边界；网页与 Tauri 使用相同业务组件，系统 API 只从桥接层进入。
+- [ ] WP1.3 App 启动、探活、停止本机 Gateway/Node sidecar；窗口关闭与退出行为明确，崩溃有日志和可见错误。
+- [ ] WP1.4 实现单实例、托盘和基础窗口恢复；全局快捷键列为后续体验验收，不阻塞首个桌面闭环。
+- [ ] WP1.5 创建 Windows 安装包并做一次干净环境安装/卸载/升级 smoke test。
+
+**验收：**无需手工启动命令行即可打开 App；UI 修改可在浏览器和 Tauri dev 里快速反馈；安装包只在阶段验收使用；Gateway 不因关掉主窗口而意外丢失运行任务。
+
+## WP2 · 项目优先的会话工作台
+
+**优先级：P0。依赖：WP0.3–WP0.4。**
+
+- [ ] WP2.1 左侧全局导航改为项目优先；项目内展示会话，Host/Provider 以徽标、筛选和详情呈现。
+- [ ] WP2.2 支持一个逻辑项目关联多个 Host Workspace、路径、分支与 Worktree。
+- [ ] WP2.3 新建会话时显式选择 Provider、Host、Workspace、模型和该 Provider 的权限模式。
+- [ ] WP2.4 统一 Codex、AGY、Claude 的会话索引、搜索、最近活动、未读/运行/失败状态和归档。
+- [ ] WP2.5 同一 Provider 的原生 fork 使用原生能力；跨 Provider fork 创建有来源链接的上下文分支，显示实际传递内容。
+- [ ] WP2.6 父子会话、委派任务和归档状态一致联动；环境离线时显示 pending，不假报成功。
+
+**验收：**一个项目下可辨认不同 CLI 和机器的会话；跨 CLI 分支能回到源会话；归档和失败状态不会在侧栏漂浮；搜索可按项目、Provider、Host、状态筛选。
+
+## WP3 · Provider Adapter 和原生交互
+
+**优先级：P0。依赖：WP0.3、WP2 的最小索引。**
+
+- [ ] WP3.1 Codex 使用现有 app-server/rollout/owner 路径；保留原生 `/`、权限请求、stream、排队和打断能力。
+- [ ] WP3.2 AGY 复用现有原生 conversation ID 与 stream-json 接口；写操作按 Host 所有权路由。
+- [ ] WP3.3 Claude Code 先发现并只读导入会话；随后单独验证 PTY 交互、控制键、权限提示和恢复。
+- [ ] WP3.4 每个 Provider 声明 discover/read/stream/send/interrupt/approval/fork/slash/mention 等能力；UI 按能力呈现，不伪装统一支持。
+- [ ] WP3.5 原生 `/` 命令从 Provider 提供；输入默认原样透传，工作台不重写命令语义。
+- [ ] WP3.6 原生 `@` 与工作台 `@session` 选择器分离；工作台引用以显式 chip 插入，不吞掉 CLI 原有输入。
+
+**验收：**Codex/AGY 原有控制不回归；Claude 的只读能力与 PTY 控制状态分别标注；不依赖屏幕抓取伪造结构化事件。
+
+## WP4 · Windows 单主机 Gateway 与环境管理
+
+**优先级：P1。依赖：WP1、WP3 至少一个可运行 Provider。**
+
+- [ ] WP4.1 Windows App 负责 Gateway 生命周期；SSH 配置和私钥只留在 Gateway 主机。
+- [ ] WP4.2 管理 SSH Host：添加、探测、启停、Provider 能力、路径映射、重连状态和错误详情。
+- [ ] WP4.3 通过 SSH/Agent 串联开发机，不要求开发机公网入站端口；保留当前 codex-hub Agent 兼容。
+- [ ] WP4.4 加入低频主机遥测：在线、CPU、内存、磁盘和数据更新时间；GPU 按厂商/驱动能力可选上报。
+- [ ] WP4.5 将资源展示用于人工选择和调度建议；初期不自动把任务发往机器。
+- [ ] WP4.6 Gateway 离线、认证过期、SSH 失败和操作结果未知都可区分，写操作不自动重放。
+
+**验收：**Gateway 稳定管理至少三台开发机；SSH 凭据不出 Gateway；离线任务有明确状态；资源读数带 Host、采样时间和过期状态。
+
+## WP5 · 远程网页与手机入口
+
+**优先级：P1。依赖：WP1、WP4。正式发布排在桌面核心之后。**
+
+- [ ] WP5.1 以同一 React SPA 运行于远程浏览器；桌面主界面与手机抽屉/全屏对话使用响应式布局。
+- [ ] WP5.2 远程登录、配对、会话查看、打断、审批、排队消息和离线恢复。
+- [ ] WP5.3 增加“待我处理”收件箱：审批、失败、离线恢复、委派完成和待审 Diff。
+- [ ] WP5.4 远程 HTTP/WebSocket 服务预览，支持 Vite HMR；服务凭证和 Hub 会话 Cookie 分离。
+- [ ] WP5.5 评估 PWA 安装、推送和离线壳；先交付响应式网页，不让 PWA 成为远程访问的阻塞依赖。
+- [ ] WP5.6 确认部署入口（子域名/路径、Tailscale/自管隧道/Relay）与 Cookie、CSP、CSRF 边界。
+
+**验收：**手机可查看和控制受支持会话、处理审批并打开远程网页；断线重连不丢草稿；敏感操作有回执。
+
+## WP6 · 可靠性、搜索与变更审查
+
+**优先级：P1。依赖：WP2、WP4。**
+
+- [ ] WP6.1 全局快速搜索和快捷跳转，支持 Project/Host/Provider/status 组合过滤。
+- [ ] WP6.2 通知策略：只推需要操作的审批、失败和任务完成，可按设备关闭。
+- [ ] WP6.3 对运行中、排队、停止、重试、结果未知和离线任务提供明确状态机与操作历史。
+- [ ] WP6.4 提供 Git Diff、文件变更和执行结果的审查视图；远程写入/合并前可人工确认。
+- [ ] WP6.5 长会话虚拟列表、媒体按需加载、缓存上限、PTY/子进程资源释放。
+
+## WP7 · 跨机器与跨 CLI 的只读 `@`
+
+**优先级：P2。依赖：WP2、WP4、WP6。**
+
+- [ ] WP7.1 创建全局 Mention Resolver，以项目、Host、Provider、标题和最近活动定位会话。
+- [ ] WP7.2 默认生成只读引用包：摘要、用户选中的消息/产物、来源链接和时间戳；离线时标为冻结快照。
+- [ ] WP7.3 不自动复制完整 transcript；按需读取内容并记录引用来源和访问范围。
+- [ ] WP7.4 原生 CLI `@file` 等输入不被工作台接管；跨会话引用必须以显式 UI 选择确认。
+
+**验收：**可从任意项目/Host/Provider 选择会话并只读引用；Agent 无法通过引用直接写源会话。
+
+## WP8 · 主 Agent 委派与调度
+
+**优先级：P2。依赖：WP3、WP4、WP7。**
+
+- [ ] WP8.1 用户可选主 CLI；主 Agent 通过受控 `delegate_task` 工具/CLI 命令请求子任务。
+- [ ] WP8.2 Hub/Orchestrator 负责任务记录、依赖、Provider/Host 选择、事件流和结果回收，不代替主 Agent 做对话推理。
+- [ ] WP8.3 子任务适配顺序：Provider 原生接口优先，ACP 可用时作为结构化 Adapter，PTY 作为明确标注的兼容路径。
+- [ ] WP8.4 ACP 不负责跨主机传输；跨主机 RPC 仍走 Gateway/Hub 自有协议。
+- [ ] WP8.5 子任务包含父子关系、执行权限、工作区、验收命令、取消与超时；失败不能显示为完成。
+- [ ] WP8.6 支持受限的多 Agent 计划评审：任务依赖图、有限轮次、主 Agent 汇总、用户确认；不做自由群聊。
+
+**验收：**主 Agent 可以下发到不同 Provider/Host；用户能看见子任务状态和来源；结果回注父对话，失败和权限请求可处理。
+
+## WP9 · Worktree 和写权限隔离
+
+**优先级：P2。依赖：WP6、WP8。**
+
+- [ ] WP9.1 每个可写子任务建立独立 Git Worktree/branch；运行前确认仓库与目标路径。
+- [ ] WP9.2 写权限以工作区/操作 API 执行限制落实，短期 token 仅作身份凭据，不当作沙盒。
+- [ ] WP9.3 独立执行 lint/unit；主 Agent 统一整合 Diff 与冲突，再运行全局验证。
+- [ ] WP9.4 支持人工审查、合并/应用、放弃和清理；保留失败现场与操作日志。
+- [ ] WP9.5 同一文件或目录有依赖的任务串行调度；独立任务可并行。
+
+**验收：**两个独立任务并行时互不改写同一工作目录；用户可先审 Diff 再合并；崩溃后任务状态可恢复。
+
+## WP10 · Markdown 项目记忆
+
+**优先级：P2。依赖：WP2、WP8。**
+
+- [ ] WP10.1 区分项目规则 `AGENTS.md` 与事实/决策记忆 `PROJECT_MEMORY.md`。
+- [ ] WP10.2 建立用户级 `MEMORY.md` 索引，链接到项目级记忆；只在任务相关时按需检索。
+- [ ] WP10.3 记忆条目带来源、日期和适用范围；过期内容可标记并由用户修订。
+- [ ] WP10.4 Agent 提议的长期记忆变更以 Markdown Diff 呈现，用户确认后写入。
+- [ ] WP10.5 不自动跨项目泄漏代码、凭据、客户信息或私有对话。
+
+**验收：**Codex/AGY/Claude 任务可读取同一项目规则；记忆写入可审计和回滚；无确认时不悄悄修改长期记忆。
+
+## WP11 · SecretBundle 与配置同步
+
+**优先级：P3。依赖：WP4、设备身份与威胁模型确认。**
+
+- [ ] WP11.1 Profile、SecretRef 和 SecretBundle 分离；不复制整个 `~/.codex` 或 `~/.claude`。
+- [ ] WP11.2 设备配对、密钥轮换、端到端加密、按 Provider/Host 授权和撤销。
+- [ ] WP11.3 Hub 只存密文；明文不落日志、不进入 Project Board、不写进 Markdown。
+- [ ] WP11.4 先实现显式导入/授权，默认同步策略由 ADR 确认。
+
+**验收：**撤销设备后不能解封新密文；同步内容和目标 Host 对用户可见；有审计记录。
+
+## WP12 · Rust 核心渐进迁移
+
+**优先级：P3。依赖：WP1、WP4 的实际运行数据。**
+
+- [ ] WP12.1 明确每个 Node 模块的迁移理由、性能/可靠性证据和退出条件。
+- [ ] WP12.2 优先评估 Host Registry、Gateway 生命周期、PTY 与本机系统集成迁入 Rust。
+- [ ] WP12.3 保持 Hub API 契约测试，逐模块切换，禁止一次性重写整个 Node Hub。
+- [ ] WP12.4 对比迁移前后冷启动、空闲内存、运行进程数和故障恢复。
+
+**验收：**每次迁移可单独回退；不为“Rust 化”牺牲现有功能；测量结果达到预先批准的基线目标。
+
+## WP13 · 多平台、PWA、语音与发布加固
+
+**优先级：P3。依赖：M1–M3 核心流程稳定。**
+
+- [ ] WP13.1 验证 Windows、Linux、macOS 的 Tauri WebView、PTY、快捷键、安装和升级差异。
+- [ ] WP13.2 决定响应式网页是否升级为可安装 PWA，补推送与离线行为。
+- [ ] WP13.3 评估无需入站端口的跨网访问；只有自管隧道不足时才实现 Relay。
+- [ ] WP13.4 语音采用按住说话、结果先进草稿、可打断；默认不常听。
+- [ ] WP13.5 设定跨平台签名、自动更新、崩溃恢复和版本回滚流程。
+
+**验收：**各平台分别完成打包、安装、升级和核心工作流检查；未支持的平台能力明确显示降级状态。
+
+## 依赖顺序
+
+```text
+WP0 -> WP1 -> WP2 -> WP3 -> WP4 -> WP5/WP6
+                              └-> WP7 -> WP8 -> WP9 -> WP10
+                                         WP11、WP12、WP13 后置
+```
+
+UI、API 契约测试和 Provider capability 梳理可以并行；跨机器引用必须晚于统一索引和 Gateway；可写委派必须晚于 Diff 审查与 Worktree 隔离。
+
+## 下一步
+
+从 WP0.1 开始，读取现有 API/测试，验证浏览器开发模式的 `/api`、SSE、WebSocket 和媒体请求，再建立当前功能基线。完成 WP0 后再创建 Tauri 外壳，不在第一步同时重写 Provider、Gateway 和 Hub。

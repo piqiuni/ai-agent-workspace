@@ -1,0 +1,1240 @@
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import {
+  Globe,
+  ListFilter,
+  Menu,
+  PanelRight,
+  PanelRightClose,
+  Plus,
+  RefreshCw,
+  Settings,
+  SquareTerminal,
+  X,
+} from 'lucide-react';
+import {
+  api,
+  ApiError,
+  mediaUrlOf,
+  type ApprovalDecision,
+  type ApprovalEvent,
+  type AgyConversation,
+  type Host,
+  type Item,
+  type MediaRef,
+  type ProjectInfo,
+  type SessionStatus,
+  type SessionSummary,
+  type Turn,
+  type User,
+} from '../lib/api';
+import {
+  asRecord,
+  formatDuration,
+  normalizeTimestamp,
+  readNumber,
+  readString,
+} from '../lib/format';
+import {
+  connectAgyStream,
+  connectSessionStream,
+  type StreamHandle,
+  type StreamCallbacks,
+  type StreamPhase,
+} from '../lib/sse';
+import { TranscriptStore, type TurnView } from '../lib/transcriptStore';
+import { ArtifactPanel } from '../components/ArtifactPanel';
+import { Composer } from '../components/Composer';
+import { Rail } from '../components/Rail';
+import { Transcript } from '../components/Transcript';
+import { TerminalPanel } from '../components/TerminalPanel';
+import { EmptyState, IconButton, Spinner, StatusDot } from '../components/ui';
+import { HostDialog } from './HostDialog';
+import { SettingsDrawer } from './SettingsDrawer';
+import { ServicesDialog } from './ServicesDialog';
+
+const READ_KEY = 'codex-hub.read.v1';
+
+function loadWidth(key: string, fallback: number, min: number, max: number): number {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw !== null) {
+      const value = Number(raw);
+      if (Number.isFinite(value)) return Math.min(max, Math.max(min, value));
+    }
+  } catch {
+    /* private mode */
+  }
+  return fallback;
+}
+
+function sessionKey(hostId: string, sessionId: string): string {
+  return `${hostId}:${sessionId}`;
+}
+
+function loadReadMap(): Record<string, number> {
+  try {
+    const raw = window.localStorage.getItem(READ_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    const record = asRecord(parsed);
+    if (!record) return {};
+    const next: Record<string, number> = {};
+    for (const [key, value] of Object.entries(record)) {
+      if (typeof value === 'number') next[key] = value;
+    }
+    return next;
+  } catch {
+    return {};
+  }
+}
+
+function saveReadMap(map: Record<string, number>): void {
+  try {
+    window.localStorage.setItem(READ_KEY, JSON.stringify(map));
+  } catch {
+    // Private-mode storage failures should not break the console.
+  }
+}
+
+function readSnapshot(data: unknown): { session: SessionSummary; turns: Turn[] } | null {
+  const record = asRecord(data);
+  if (!record) return null;
+  const session = asRecord(record.session);
+  if (!session || !Array.isArray(record.turns)) return null;
+  return {
+    session: session as unknown as SessionSummary,
+    turns: record.turns.filter(isTurnRecord) as Turn[],
+  };
+}
+
+function isTurnRecord(value: unknown): boolean {
+  const record = asRecord(value);
+  return Boolean(record && typeof record.id === 'string' && Array.isArray(record.items));
+}
+
+function readTurn(data: unknown): Turn | null {
+  const record = asRecord(data);
+  const turn = record ? asRecord(record.turn) : null;
+  return turn && typeof turn.id === 'string' && Array.isArray(turn.items)
+    ? (turn as unknown as Turn)
+    : null;
+}
+
+function readItemEvent(data: unknown): { turnId: string; item: Item } | null {
+  const record = asRecord(data);
+  if (!record) return null;
+  const item = asRecord(record.item);
+  const turnId = readString(record, 'turnId');
+  if (!turnId || !item || typeof item.id !== 'string' || typeof item.type !== 'string') {
+    return null;
+  }
+  return { turnId, item: item as unknown as Item };
+}
+
+function readStatusEvent(data: unknown): { status: SessionStatus; threadId: string } | null {
+  const record = asRecord(data);
+  if (!record) return null;
+  const status = readString(record, 'status');
+  const threadId = readString(record, 'threadId');
+  if (!status || !threadId) return null;
+  const allowed: SessionStatus[] = ['running', 'waiting', 'idle', 'error', 'unknown'];
+  if (!allowed.includes(status as SessionStatus)) return null;
+  return { status: status as SessionStatus, threadId };
+}
+
+function readApprovalEvent(data: unknown): ApprovalEvent | null {
+  const record = asRecord(data);
+  if (!record) return null;
+  const approvalId = readString(record, 'approvalId');
+  const kind = readString(record, 'kind');
+  if (!approvalId) return null;
+  return { approvalId, kind: kind ?? 'approval', params: record.params };
+}
+
+function readPendingRequest(data: unknown): ApprovalEvent | null {
+  const record = asRecord(data);
+  if (!record) return null;
+  const rawId = record.id;
+  if (typeof rawId !== 'string' && typeof rawId !== 'number') return null;
+  return {
+    approvalId: String(rawId),
+    kind: readString(record, 'method') ?? 'request',
+    params: record.params,
+  };
+}
+
+function isRunningStatus(status: string): boolean {
+  return /run|inprogress|active/i.test(status);
+}
+
+function latestRunningTurn(turns: Turn[]): Turn | null {
+  for (let index = turns.length - 1; index >= 0; index -= 1) {
+    const turn = turns[index];
+    if (!turn) continue;
+    if (isRunningStatus(turn.status) && turn.startedAt) return turn;
+  }
+  return null;
+}
+
+function lastRunningTurnView(turns: TurnView[]): TurnView | null {
+  for (let index = turns.length - 1; index >= 0; index -= 1) {
+    const turn = turns[index];
+    if (turn && isRunningStatus(turn.status)) return turn;
+  }
+  return null;
+}
+
+export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
+  const store = useRef(new TranscriptStore()).current;
+  const [structure, setStructure] = useState<TurnView[]>([]);
+  const [hosts, setHosts] = useState<Host[]>([]);
+  const [hostsLoading, setHostsLoading] = useState(true);
+  const [sessionsByHost, setSessionsByHost] = useState<Map<string, SessionSummary[]>>(new Map());
+  const [projectsByHost, setProjectsByHost] = useState<Map<string, ProjectInfo[]>>(new Map());
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [provider, setProvider] = useState<'codex' | 'agy'>('codex');
+  const [agyByHost, setAgyByHost] = useState<Map<string, AgyConversation[]>>(new Map());
+  const [agyLoading, setAgyLoading] = useState(false);
+  const [hostFilter, setHostFilter] = useState('all');
+  const [search, setSearch] = useState('');
+  const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [session, setSession] = useState<SessionSummary | null>(null);
+  const [sessionLoading, setSessionLoading] = useState(false);
+  const [streamPhase, setStreamPhase] = useState<StreamPhase>('connecting');
+  const [streamAttempt, setStreamAttempt] = useState(0);
+  const [approvals, setApprovals] = useState<ApprovalEvent[]>([]);
+  const [showActivity, setShowActivity] = useState(false);
+  const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [hostDialog, setHostDialog] = useState<{ host: Host | null } | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [artifactOpen, setArtifactOpen] = useState(
+    () => window.matchMedia('(min-width: 1024px)').matches,
+  );
+  const [preview, setPreview] = useState<MediaRef | null>(null);
+  const [panelMode, setPanelMode] = useState<'artifacts' | 'terminal'>('artifacts');
+  const [servicesOpen, setServicesOpen] = useState(false);
+  const [readMap, setReadMap] = useState<Record<string, number>>(loadReadMap);
+  const [runningStarts, setRunningStarts] = useState<Map<string, number | null>>(new Map());
+  const [clock, setClock] = useState(() => Date.now());
+  const [railWidth, setRailWidth] = useState(() =>
+    loadWidth('codex.prefs.railWidth', 272, 220, 440),
+  );
+  const [artifactWidth, setArtifactWidth] = useState(() =>
+    loadWidth('codex.prefs.artifactWidth', 312, 260, 620),
+  );
+  const [resizing, setResizing] = useState<'rail' | 'artifact' | null>(null);
+
+  const agyHosts = hosts.filter(
+    (host) => host.enabled !== false && (host.providers ?? []).includes('agy'),
+  );
+  const selectedAgyId =
+    selectedSessionId?.startsWith('agy:') ? selectedSessionId.slice(4) : null;
+
+  const startResize = (side: 'rail' | 'artifact', event: ReactPointerEvent<HTMLElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const startX = event.clientX;
+    const start = side === 'rail' ? railWidth : artifactWidth;
+    setResizing(side);
+    const move = (moveEvent: PointerEvent) => {
+      const delta = moveEvent.clientX - startX;
+      const next =
+        side === 'rail'
+          ? Math.min(440, Math.max(220, start + delta))
+          : Math.min(620, Math.max(260, start - delta));
+      if (side === 'rail') setRailWidth(next);
+      else setArtifactWidth(next);
+      try {
+        window.localStorage.setItem(
+          side === 'rail' ? 'codex.prefs.railWidth' : 'codex.prefs.artifactWidth',
+          String(Math.round(next)),
+        );
+      } catch {
+        /* private mode */
+      }
+    };
+    const stop = () => {
+      setResizing(null);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+  };
+
+  useEffect(() => {
+    store.setStructureListener((next) => setStructure(next));
+    return () => store.setStructureListener(null);
+  }, [store]);
+
+  const markReadSession = (key: string) => {
+    const stamp = Date.now();
+    setReadMap((current) => {
+      if ((current[key] ?? 0) >= stamp - 500) return current;
+      const next = { ...current, [key]: stamp };
+      saveReadMap(next);
+      return next;
+    });
+  };
+
+  const loadHosts = async () => {
+    setHostsLoading(true);
+    setError('');
+    try {
+      const result = await api.hosts();
+      setHosts(result.hosts);
+    } catch (cause) {
+      setError(messageOf(cause, 'Could not load hosts'));
+    } finally {
+      setHostsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadHosts();
+  }, []);
+
+  useEffect(() => {
+    if (agyHosts.length === 0) {
+      setAgyByHost(new Map());
+      return;
+    }
+    let active = true;
+    setAgyLoading(true);
+    void Promise.all(
+      agyHosts.map(async (host) => {
+        try {
+          const result = await api.agyConversations(host.id, { search });
+          return { hostId: host.id, conversations: result.conversations };
+        } catch {
+          return { hostId: host.id, conversations: [] };
+        }
+      }),
+    ).then((groups) => {
+      if (!active) return;
+      const next = new Map<string, AgyConversation[]>();
+      for (const group of groups) next.set(group.hostId, group.conversations);
+      setAgyByHost(next);
+      setAgyLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [hosts, search]);
+
+  // The fast list paints the rail immediately. Statuses for the visible head of
+  // each host are enriched right after, so a spinner or red dot appears as soon
+  // as the agent answers instead of delaying the whole list.
+  const refreshLiveStatus = async (hostIds: string[]) => {
+    const updates = await Promise.all(
+      hostIds.map(async (hostId) => {
+        try {
+          const result = await api.sessions(hostId, { limit: 12, live: true });
+          return { hostId, sessions: result.sessions };
+        } catch {
+          return { hostId, sessions: [] };
+        }
+      }),
+    );
+    setSessionsByHost((current) => {
+      const next = new Map(current);
+      for (const update of updates) {
+        const list = next.get(update.hostId);
+        if (!list || update.sessions.length === 0) continue;
+        const liveById = new Map(update.sessions.map((entry) => [entry.id, entry]));
+        next.set(
+          update.hostId,
+          list.map((entry) => {
+            const live = liveById.get(entry.id);
+            if (!live) return entry;
+            return {
+              ...entry,
+              status: live.status,
+              lastTurnStatus: live.lastTurnStatus ?? null,
+              updatedAt: live.updatedAt ?? entry.updatedAt,
+            };
+          }),
+        );
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (hosts.length === 0) {
+      setSessionsByHost(new Map());
+      setProjectsByHost(new Map());
+      return;
+    }
+    const activeHosts = hosts.filter((host) => host.enabled !== false);
+    if (activeHosts.length === 0) {
+      setSessionsByHost(new Map());
+      setProjectsByHost(new Map());
+      return;
+    }
+    let active = true;
+    setSessionsLoading(true);
+    const timer = window.setTimeout(() => {
+      void Promise.all(
+        activeHosts.map(async (host) => {
+          try {
+            const result = await api.sessions(host.id, { limit: 50, search, live: false });
+            return { hostId: host.id, sessions: result.sessions };
+          } catch {
+            return { hostId: host.id, sessions: [] };
+          }
+        }),
+      ).then((groups) => {
+        if (!active) return;
+        const next = new Map<string, SessionSummary[]>();
+        for (const group of groups) next.set(group.hostId, group.sessions);
+        setSessionsByHost(next);
+        setRunningStarts((current) => {
+          const merged = new Map(current);
+          for (const group of groups) {
+            for (const item of group.sessions) {
+              if (item.status === 'running' && !merged.has(sessionKey(group.hostId, item.id))) {
+                merged.set(
+                  sessionKey(group.hostId, item.id),
+                  normalizeTimestamp(item.updatedAt),
+                );
+              }
+            }
+          }
+          return merged;
+        });
+        setSessionsLoading(false);
+        if (!search) void refreshLiveStatus(groups.map((group) => group.hostId));
+      });
+    }, search ? 220 : 0);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [hosts, search]);
+
+  // Project names turn the rail from "last path segment" into the same folders
+  // the app shows. The hub caches this for five minutes per host.
+  useEffect(() => {
+    if (hosts.length === 0) return;
+    const activeHosts = hosts.filter((host) => host.enabled !== false);
+    if (activeHosts.length === 0) {
+      setProjectsByHost(new Map());
+      return;
+    }
+    void Promise.all(
+      activeHosts.map(async (host) => {
+        try {
+          const result = await api.projects(host.id);
+          return { hostId: host.id, projects: result.projects };
+        } catch {
+          return { hostId: host.id, projects: [] };
+        }
+      }),
+    ).then((groups) => {
+      const next = new Map<string, ProjectInfo[]>();
+      for (const group of groups) next.set(group.hostId, group.projects);
+      setProjectsByHost(next);
+    });
+  }, [hosts]);
+
+  useEffect(() => {
+    if (hosts.length === 0) return;
+    const running = [...sessionsByHost.entries()].flatMap(([hostId, sessions]) =>
+      sessions
+        .filter((item) => item.status === 'running')
+        .slice(0, 2)
+        .map((item) => ({ hostId, sessionId: item.id })),
+    );
+    if (running.length === 0) return;
+
+    void Promise.all(
+      running.map(async ({ hostId, sessionId }) => {
+        try {
+          const detail = await api.session(hostId, sessionId, { turns: 2 });
+          const turn = latestRunningTurn(detail.turns);
+          return {
+            key: sessionKey(hostId, sessionId),
+            startedAt: normalizeTimestamp(turn?.startedAt),
+          };
+        } catch {
+          return { key: sessionKey(hostId, sessionId), startedAt: null };
+        }
+      }),
+    ).then((results) => {
+      setRunningStarts((current) => {
+        const merged = new Map(current);
+        for (const result of results) {
+          if (result.startedAt !== null) merged.set(result.key, result.startedAt);
+        }
+        return merged;
+      });
+    });
+  }, [hosts, sessionsByHost]);
+
+  useEffect(() => {
+    if (!selectedHostId || !selectedSessionId) {
+      setSession(null);
+      setStructure([]);
+      store.reset([]);
+      setApprovals([]);
+      setStreamPhase('stopped');
+      return;
+    }
+
+    const key = sessionKey(selectedHostId, selectedSessionId);
+    let active = true;
+    let handle: StreamHandle | null = null;
+    let delivered = false;
+    store.reset([]);
+    setApprovals([]);
+    setError('');
+    setSessionLoading(true);
+    setStreamPhase('connecting');
+
+    const streamCallbacks: StreamCallbacks = {
+          onPhase: (phase, attempt) => {
+            if (!active) return;
+            setStreamPhase(phase);
+            setStreamAttempt(attempt);
+          },
+          onEvent: (event, data) => {
+            if (!active) return;
+            if (event === 'meta') {
+              const record = asRecord(data);
+              const sessionRecord = record ? asRecord(record.session) : null;
+              if (!sessionRecord) return;
+              delivered = true;
+              const metaSession = sessionRecord as unknown as SessionSummary;
+              setSession(metaSession);
+              setSessionLoading(false);
+              patchSessionSummary(selectedHostId, selectedSessionId, metaSession);
+              return;
+            }
+            if (event === 'snapshot') {
+              const snapshot = readSnapshot(data);
+              if (!snapshot) return;
+              delivered = true;
+              setSessionLoading(false);
+              setSession(snapshot.session);
+              store.reset(snapshot.turns);
+              markReadSession(key);
+              patchSessionSummary(selectedHostId, selectedSessionId, {
+                ...snapshot.session,
+                lastTurnStatus: snapshot.turns.at(-1)?.status ?? null,
+              });
+              const runningTurn = latestRunningTurn(snapshot.turns);
+              setRunningStarts((current) =>
+                new Map(current).set(
+                  key,
+                  normalizeTimestamp(runningTurn?.startedAt) ??
+                    normalizeTimestamp(snapshot.session.updatedAt),
+                ),
+              );
+              return;
+            }
+            if (event === 'patch') {
+              const record = asRecord(data);
+              const sessionRecord = record ? asRecord(record.session) : null;
+              if (sessionRecord) {
+                delivered = true;
+                const patchedSession = sessionRecord as unknown as SessionSummary;
+                setSession(patchedSession);
+                const patchedTurns =
+                  record && Array.isArray(record.turns)
+                    ? (record.turns as unknown[]).filter(isTurnRecord) as Turn[]
+                    : [];
+                patchSessionSummary(selectedHostId, selectedSessionId, {
+                  ...patchedSession,
+                  lastTurnStatus: patchedTurns.at(-1)?.status ?? patchedSession.lastTurnStatus,
+                });
+              }
+              if (record && Array.isArray(record.turns)) {
+                for (const candidate of record.turns) {
+                  if (isTurnRecord(candidate)) store.applyTurn(candidate as Turn);
+                }
+              }
+              setSessionLoading(false);
+              return;
+            }
+            if (event === 'turn') {
+              const record = asRecord(data);
+              const turn = readTurn(data);
+              if (turn) {
+                store.applyTurn(turn);
+              }
+              const turnId = record ? readString(record, 'turnId') : null;
+              const turnStatus = record ? readString(record, 'status') : null;
+              if (turnId && turnStatus) store.setTurnStatus(turnId, turnStatus);
+              if (turn && isRunningStatus(turn.status) && turn.startedAt) {
+                setRunningStarts((current) =>
+                  new Map(current).set(key, normalizeTimestamp(turn.startedAt)),
+                );
+              }
+              return;
+            }
+            if (event === 'item') {
+              const itemEvent = readItemEvent(data);
+              if (!itemEvent) return;
+              store.upsertItem(itemEvent.turnId, itemEvent.item);
+              return;
+            }
+            if (event === 'status') {
+              const status = readStatusEvent(data);
+              if (!status) return;
+              setSession((current) =>
+                current ? { ...current, status: status.status } : current,
+              );
+              patchSessionStatus(selectedHostId, selectedSessionId, status.status);
+              if (status.status === 'running') {
+                const runningTurn = lastRunningTurnView(store.getStructure());
+                setRunningStarts((current) =>
+                  new Map(current).set(
+                    key,
+                    normalizeTimestamp(runningTurn?.startedAt) ?? current.get(key) ?? null,
+                  ),
+                );
+              }
+              return;
+            }
+            if (event === 'approval') {
+              const approval = readApprovalEvent(data);
+              if (!approval) return;
+              addApproval(approval);
+              return;
+            }
+            if (event === 'request') {
+              const approval = readPendingRequest(data);
+              if (approval) addApproval(approval);
+              return;
+            }
+            if (event === 'error') {
+              const record = asRecord(data);
+              const message = record ? readString(record, 'message') : null;
+              setError(message ?? 'The session stream reported an error');
+              return;
+            }
+            if (event === 'warning') {
+              const record = asRecord(data);
+              const message = record ? readString(record, 'message') : null;
+              if (message) setError(message);
+            }
+          },
+        };
+    handle = selectedAgyId
+      ? connectAgyStream(selectedHostId, selectedAgyId, streamCallbacks)
+      : connectSessionStream(selectedHostId, selectedSessionId, streamCallbacks);
+    if (selectedAgyId) {
+      // AGY is not a Codex app-server, so pending approvals do not apply.
+    } else {
+    void api
+          .requests(selectedHostId)
+          .then((result) => {
+            if (!active) return;
+            for (const request of result.requests) {
+              const params = asRecord(request.params);
+              const threadId = params ? readString(params, 'threadId') : null;
+              if (threadId && threadId !== selectedSessionId) continue;
+              addApproval({
+                approvalId: String(request.id),
+                kind: request.method,
+                params: request.params,
+              });
+            }
+          })
+          .catch(() => {
+            // The pending-request route is an additive fallback; the stream
+            // still carries approvals on implementations that only expose SSE.
+          });
+    }
+
+    // The SSE stream sends header + snapshot itself. Reading the same thread a
+    // second time here doubled the first-open latency, so only fall back when
+    // the stream produced nothing at all.
+    const fallback = selectedAgyId ? null : window.setTimeout(() => {
+      if (!active || delivered) return;
+      void api
+        .session(selectedHostId, selectedSessionId, { turns: 8 })
+        .then((detail) => {
+          if (!active) return;
+          setSession(detail.session);
+          store.reset(detail.turns);
+          markReadSession(key);
+        })
+        .catch((cause: unknown) => {
+          if (active) setError(messageOf(cause, 'Could not open session'));
+        })
+        .finally(() => {
+          if (active) setSessionLoading(false);
+        });
+    }, 8_000);
+
+    return () => {
+      active = false;
+      if (fallback !== null) window.clearTimeout(fallback);
+      handle?.close();
+      markReadSession(key);
+    };
+  }, [selectedHostId, selectedSessionId, store]);
+
+  const addApproval = (approval: ApprovalEvent) => {
+    setApprovals((current) =>
+      current.some((entry) => entry.approvalId === approval.approvalId)
+        ? current
+        : [...current, approval],
+    );
+  };
+
+  const patchSessionStatus = (
+    hostId: string,
+    sessionId: string,
+    status: SessionStatus,
+  ) => {
+    setSessionsByHost((current) => {
+      const list = current.get(hostId);
+      if (!list) return current;
+      if (!list.some((entry) => entry.id === sessionId && entry.status !== status)) {
+        return current;
+      }
+      const next = new Map(current);
+      next.set(
+        hostId,
+        list.map((entry) => (entry.id === sessionId ? { ...entry, status } : entry)),
+      );
+      return next;
+    });
+    setAgyByHost((current) => {
+      const list = current.get(hostId);
+      if (!list?.some((entry) => entry.id === sessionId)) return current;
+      const next = new Map(current);
+      next.set(
+        hostId,
+        list.map((entry) =>
+          entry.id === sessionId
+            ? { ...entry, status: status === 'running' ? 'running' : 'idle' }
+            : entry,
+        ),
+      );
+      return next;
+    });
+  };
+
+  const patchSessionSummary = (hostId: string, sessionId: string, next: SessionSummary) => {
+    setSessionsByHost((current) => {
+      const list = current.get(hostId);
+      if (!list) return current;
+      const updated = new Map(current);
+      updated.set(
+        hostId,
+        list.map((entry) =>
+          entry.id === sessionId
+            ? {
+                ...entry,
+                title: next.title,
+                preview: next.preview,
+                model: next.model,
+                status: next.status,
+                updatedAt: next.updatedAt,
+                lastTurnStatus: next.lastTurnStatus ?? entry.lastTurnStatus ?? null,
+              }
+            : entry,
+        ),
+      );
+      return updated;
+    });
+    setAgyByHost((current) => {
+      const list = current.get(hostId);
+      if (!list) return current;
+      const updated = new Map(current);
+      updated.set(
+        hostId,
+        list.map((entry) =>
+          entry.id === sessionId
+            ? {
+                ...entry,
+                title: next.title,
+                preview: next.preview ?? entry.preview,
+                status: next.status === 'running' ? 'running' : 'idle',
+                updatedAt: next.updatedAt,
+              }
+            : entry,
+        ),
+      );
+      return updated;
+    });
+  };
+
+  const selectSession = (hostId: string, sessionId: string) => {
+    setProvider(sessionId.startsWith('agy:') ? 'agy' : 'codex');
+    setSelectedHostId(hostId);
+    setSelectedSessionId(sessionId);
+    setPreview(null);
+    setPanelMode('artifacts');
+    setDrawerOpen(false);
+    setArtifactOpen(window.matchMedia('(min-width: 1024px)').matches);
+    markReadSession(sessionKey(hostId, sessionId));
+  };
+
+  const selectProvider = (next: 'codex' | 'agy') => {
+    setProvider(next);
+    if (next === 'agy') {
+      const host = agyHosts.find((entry) => entry.id === selectedHostId) ?? agyHosts[0];
+      if (host) setSelectedHostId(host.id);
+    }
+    setSelectedSessionId(null);
+    setSession(null);
+    setPreview(null);
+  };
+
+  const decideApproval = async (approval: ApprovalEvent, decision: ApprovalDecision) => {
+    if (!selectedHostId || !selectedSessionId || approvalBusyId) return;
+    setApprovalBusyId(approval.approvalId);
+    setError('');
+    try {
+      await api.decideApproval(
+        selectedHostId,
+        selectedSessionId,
+        approval.approvalId,
+        decision,
+      );
+      setApprovals((current) =>
+        current.filter((entry) => entry.approvalId !== approval.approvalId),
+      );
+    } catch (cause) {
+      setError(messageOf(cause, 'Could not submit approval'));
+    } finally {
+      setApprovalBusyId(null);
+    }
+  };
+
+  const unread = useMemo(() => {
+    const set = new Set<string>();
+    for (const [hostId, sessions] of sessionsByHost) {
+      for (const entry of sessions) {
+        const key = sessionKey(hostId, entry.id);
+        const updatedAt = normalizeTimestamp(entry.updatedAt);
+        if (updatedAt !== null && (readMap[key] ?? 0) < updatedAt) set.add(key);
+      }
+    }
+    return set;
+  }, [sessionsByHost, readMap]);
+
+  const running = session?.status === 'running';
+  const activeTurn = lastRunningTurnView(structure);
+  const selectedHost = hosts.find((host) => host.id === selectedHostId) ?? null;
+
+  const visibleHosts = hosts.filter((host) => host.enabled !== false);
+
+  const setHostEnabled = async (host: Host, enabled: boolean): Promise<Host> => {
+    const result = await api.updateHost(host.id, { enabled });
+    setHosts((current) =>
+      current.map((entry) => (entry.id === result.host.id ? result.host : entry)),
+    );
+    if (!enabled && selectedHostId === host.id) {
+      setSelectedHostId(null);
+      setSelectedSessionId(null);
+      setSession(null);
+    }
+    return result.host;
+  };
+
+  const kindOfPath = (path: string): MediaRef['kind'] => {
+    if (/\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(path)) return 'image';
+    if (/\.(mp4|webm|mov|m4v|mkv)$/i.test(path)) return 'video';
+    if (/\.(mp3|wav|m4a|ogg|flac)$/i.test(path)) return 'audio';
+    return 'file';
+  };
+
+  const openLocalFile = (rawPath: string) => {
+    if (!selectedHostId) return;
+    const path = rawPath.replace(/^sandbox:/i, '').replace(/^file:\/\//i, '');
+    if (!path) return;
+    setPreview({
+      kind: kindOfPath(path),
+      url: mediaUrlOf(selectedHostId, path, session?.cwd ?? null),
+      path,
+      name: path.split(/[\\/]/).pop() ?? path,
+    });
+    setPanelMode('artifacts');
+    setArtifactOpen(true);
+  };
+
+  const openMedia = (media: MediaRef) => {
+    setPreview(media);
+    setPanelMode('artifacts');
+    setArtifactOpen(true);
+  };
+
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [running]);
+
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 1024px)');
+    const onChange = () => {
+      if (!media.matches) setArtifactOpen(false);
+    };
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, []);
+
+  const railProps = {
+    user,
+    hosts: visibleHosts,
+    sessionsByHost,
+    projectsByHost,
+    provider,
+    agyByHost,
+    agyLoading,
+    loadingSessions: sessionsLoading,
+    hostFilter,
+    search,
+    selectedSessionId,
+    unread,
+    runningStarts,
+    onSearch: setSearch,
+    onProvider: selectProvider,
+    onHostFilter: setHostFilter,
+    onSelectSession: selectSession,
+    onAddHost: () => setHostDialog({ host: null }),
+    onEditHost: (host: Host) => setHostDialog({ host }),
+    onOpenSettings: () => setSettingsOpen(true),
+  };
+
+  return (
+    <div
+      className="console"
+      style={
+        {
+          '--rail-width': `${railWidth}px`,
+          '--artifact-width': `${artifactWidth}px`,
+        } as CSSProperties
+      }
+    >
+      <Rail {...railProps} />
+
+      <div
+        className={`pane-splitter pane-splitter--rail${
+          resizing === 'rail' ? ' pane-splitter--active' : ''
+        }`}
+        role="separator"
+        aria-label="Resize session rail"
+        onPointerDown={(event) => startResize('rail', event)}
+      />
+
+      <div className="rail-strip" aria-label="Session rail">
+        <IconButton icon={Menu} label="Open session list" onClick={() => setDrawerOpen(true)} />
+        <span
+          className="strip-host"
+          title={selectedHost?.name ?? hosts[0]?.name ?? 'No host'}
+        >
+          <StatusDot status={selectedHost?.status ?? hosts[0]?.status ?? 'unknown'} />
+          <span className="strip-host-name">{selectedHost?.name ?? hosts[0]?.name ?? 'No host'}</span>
+        </span>
+        <IconButton icon={Plus} label="Add host" onClick={() => setHostDialog({ host: null })} />
+        <IconButton icon={Settings} label="Settings" onClick={() => setSettingsOpen(true)} />
+      </div>
+
+      {drawerOpen ? (
+        <div className="drawer-layer" role="presentation">
+          <Rail
+            {...railProps}
+            drawer
+            onCloseDrawer={() => setDrawerOpen(false)}
+          />
+        </div>
+      ) : null}
+
+      <main className="workbench">
+        <header className="workbench-head">
+          <IconButton
+            icon={Menu}
+            label="Open session list"
+            className="mobile-menu"
+            onClick={() => setDrawerOpen(true)}
+          />
+          <div className="workbench-title">
+            {session ? (
+              <>
+                <div className="workbench-title-line">
+                  {provider === 'agy' ? (
+                    <span className="provider-badge">AGY</span>
+                  ) : null}
+                  <span className="workbench-title-text">{session.title || 'Untitled session'}</span>
+                </div>
+                <div className="workbench-meta">
+                  {selectedHost ? <span>{selectedHost.name}</span> : null}
+                  {session.model ? (
+                    <>
+                      <span className="workbench-meta-sep" aria-hidden="true">·</span>
+                      <span>{session.model}</span>
+                    </>
+                  ) : null}
+                  {session.cwd ? (
+                    <>
+                      <span className="workbench-meta-sep" aria-hidden="true">·</span>
+                      <span title={session.cwd}>{session.cwd}</span>
+                    </>
+                  ) : null}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="workbench-title-line">
+                  <SquareTerminal size={14} aria-hidden="true" />
+                  <span className="workbench-title-text">Codex</span>
+                </div>
+                <div className="workbench-meta">
+                  {hostsLoading ? 'Loading hosts' : `${visibleHosts.length} hosts`}
+                </div>
+              </>
+            )}
+          </div>
+          <div className="workbench-actions">
+            {streamPhase === 'retrying' || streamPhase === 'connecting' ? (
+              <span className="stream-chip" title="Server event stream">
+                <RefreshCw size={11} aria-hidden="true" className="stream-chip-icon" />
+                {streamPhase === 'retrying'
+                  ? `Reconnecting${streamAttempt > 0 ? ` (${streamAttempt})` : ''}`
+                  : 'Connecting'}
+              </span>
+            ) : null}
+            {session ? (
+              <span
+                className={`session-status${running ? ' session-status--running' : ''}`}
+                title={running ? 'Turn running' : 'Session idle'}
+              >
+                <span className="session-status-dot" aria-hidden="true" />
+                <span>
+                  {running
+                    ? `Running ${formatDuration(
+                        Math.max(
+                          0,
+                          clock -
+                            (normalizeTimestamp(
+                              runningStarts.get(
+                                sessionKey(selectedHostId ?? '', selectedSessionId ?? ''),
+                              ),
+                            ) ??
+                              normalizeTimestamp(session.updatedAt) ??
+                              clock),
+                        ),
+                      )}`
+                    : session.status === 'waiting'
+                      ? 'Waiting'
+                      : session.status === 'error'
+                        ? 'Error'
+                        : 'Idle'}
+                </span>
+              </span>
+            ) : null}
+            {session ? (
+              <>
+                <IconButton
+                  icon={Globe}
+                  label="Web services"
+                  variant={servicesOpen ? 'solid' : 'ghost'}
+                  onClick={() => setServicesOpen(true)}
+                />
+                <IconButton
+                  icon={ListFilter}
+                  label={showActivity ? 'Hide activity' : 'Show activity'}
+                  onClick={() => setShowActivity((current) => !current)}
+                />
+                <IconButton
+                  icon={artifactOpen && panelMode === 'artifacts' ? PanelRightClose : PanelRight}
+                  label={artifactOpen && panelMode === 'artifacts' ? 'Hide artifacts' : 'Show artifacts'}
+                  variant={artifactOpen && panelMode === 'artifacts' ? 'solid' : 'ghost'}
+                  onClick={() => {
+                    if (artifactOpen && panelMode === 'artifacts') {
+                      setArtifactOpen(false);
+                      return;
+                    }
+                    setPanelMode('artifacts');
+                    setArtifactOpen(true);
+                  }}
+                />
+                <IconButton
+                  icon={SquareTerminal}
+                  label={artifactOpen && panelMode === 'terminal' ? 'Hide terminal' : 'Show terminal'}
+                  variant={artifactOpen && panelMode === 'terminal' ? 'solid' : 'ghost'}
+                  onClick={() => {
+                    if (artifactOpen && panelMode === 'terminal') {
+                      setArtifactOpen(false);
+                      return;
+                    }
+                    setPanelMode('terminal');
+                    setArtifactOpen(true);
+                  }}
+                />
+              </>
+            ) : null}
+          </div>
+        </header>
+
+        {error ? (
+          <div className="console-error">
+            <span>{error}</span>
+            <IconButton icon={X} label="Dismiss error" onClick={() => setError('')} />
+          </div>
+        ) : null}
+
+        {!selectedSessionId || !selectedHostId ? (
+          <div className="workbench-empty">
+            {hosts.length === 0 ? (
+              <EmptyState
+                action={
+                  <button
+                    type="button"
+                    className="button button--small button--accent"
+                    onClick={() => setHostDialog({ host: null })}
+                  >
+                    Add host
+                  </button>
+                }
+              >
+                No hosts configured
+              </EmptyState>
+            ) : (
+              <EmptyState>
+                {provider === 'agy' ? 'Select an AGY conversation' : 'Select a session'}
+              </EmptyState>
+            )}
+          </div>
+        ) : sessionLoading && structure.length === 0 ? (
+          <div className="workbench-empty">
+            <span className="session-loading">
+              <Spinner />
+              Opening session
+            </span>
+          </div>
+        ) : (
+          <Transcript
+            structure={structure}
+            store={store}
+            approvals={approvals}
+            approvalBusyId={approvalBusyId}
+            onApprovalDecision={(approval, decision) => void decideApproval(approval, decision)}
+            showActivity={showActivity}
+            onOpenFile={openLocalFile}
+            onOpenMedia={openMedia}
+          />
+        )}
+
+        <Composer
+          hostId={selectedHostId}
+          sessionId={selectedSessionId}
+          provider={provider}
+          agyConversationId={selectedAgyId}
+          running={running}
+          activeTurnId={activeTurn?.id ?? null}
+          sessionModel={session?.model ?? null}
+          sessionEffort={session?.reasoningEffort ?? null}
+          cwd={session?.cwd ?? null}
+        />
+      </main>
+
+      {artifactOpen && session ? (
+        <>
+          <div
+            className={`pane-splitter pane-splitter--artifact${
+              resizing === 'artifact' ? ' pane-splitter--active' : ''
+            }`}
+            role="separator"
+            aria-label="Resize artifacts panel"
+            onPointerDown={(event) => startResize('artifact', event)}
+          />
+          {panelMode === 'terminal' ? (
+            <TerminalPanel
+              hostId={selectedHostId}
+              sessionId={selectedSessionId}
+              cwd={session.cwd}
+              onClose={() => setArtifactOpen(false)}
+            />
+          ) : (
+            <ArtifactPanel
+              session={session}
+              hostId={selectedHostId}
+              preview={preview}
+              onClearPreview={() => setPreview(null)}
+              onOpenMedia={openMedia}
+              structure={structure}
+              store={store}
+              approvals={approvals}
+              approvalBusyId={approvalBusyId}
+              onApprovalDecision={(approval, decision) => void decideApproval(approval, decision)}
+              onClose={() => setArtifactOpen(false)}
+            />
+          )}
+        </>
+      ) : null}
+
+      {hostDialog ? (
+        <HostDialog
+          host={hostDialog.host}
+          onClose={() => setHostDialog(null)}
+          onSaved={(saved) => {
+            setHosts((current) => {
+              const exists = current.some((entry) => entry.id === saved.id);
+              return exists
+                ? current.map((entry) => (entry.id === saved.id ? saved : entry))
+                : [...current, saved];
+            });
+          }}
+          onDeleted={(id) => {
+            setHosts((current) => current.filter((entry) => entry.id !== id));
+            if (selectedHostId === id) {
+              setSelectedHostId(null);
+              setSelectedSessionId(null);
+            }
+          }}
+        />
+      ) : null}
+
+      {settingsOpen ? (
+        <SettingsDrawer
+          user={user}
+          hosts={hosts}
+          onSetHostEnabled={setHostEnabled}
+          onAddHost={() => {
+            setSettingsOpen(false);
+            setHostDialog({ host: null });
+          }}
+          onEditHost={(host) => {
+            setSettingsOpen(false);
+            setHostDialog({ host });
+          }}
+          onClose={() => setSettingsOpen(false)}
+          onSignedOut={onSignedOut}
+        />
+      ) : null}
+
+      {servicesOpen ? (
+        <ServicesDialog
+          hosts={hosts}
+          initialHostId={selectedHostId}
+          onClose={() => setServicesOpen(false)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function messageOf(cause: unknown, fallback: string): string {
+  if (cause instanceof ApiError) return cause.message;
+  if (cause instanceof Error && cause.message) return cause.message;
+  return fallback;
+}

@@ -1,0 +1,234 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn, execFileSync } from "node:child_process";
+
+const repo = path.resolve(import.meta.dirname, "..", "..");
+const PORT = 8899;
+const BASE = `http://127.0.0.1:${PORT}`;
+
+execFileSync(process.execPath, ["node_modules/typescript/bin/tsc", "-p", "server/tsconfig.json"], {
+  cwd: repo,
+  stdio: "ignore",
+});
+
+const dataDir = path.join(os.tmpdir(), `codex-hub-test-${crypto.randomUUID()}`);
+fs.mkdirSync(dataDir, { recursive: true });
+
+const child = spawn(
+  process.execPath,
+  ["server/dist/index.js"],
+  {
+    cwd: repo,
+    env: {
+      ...process.env,
+      PORT: String(PORT),
+      HOST: "127.0.0.1",
+      CODEX_HUB_DATA: dataDir,
+      CODEX_HUB_ADMIN_USER: "admin",
+      CODEX_HUB_ADMIN_PASSWORD: "admin-password-123",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+  },
+);
+
+let cookie = "";
+
+async function call(pathname, init = {}) {
+  const headers = { ...(init.headers ?? {}) };
+  if (cookie) headers.cookie = cookie;
+  if (init.body) headers["content-type"] = "application/json";
+  const response = await fetch(`${BASE}${pathname}`, {
+    ...init,
+    headers,
+    body: init.body ? JSON.stringify(init.body) : undefined,
+  });
+  const setCookie = response.headers.getSetCookie?.() ?? [];
+  const session = setCookie.find((entry) => entry.startsWith("ch_session="));
+  if (session) cookie = session.split(";")[0];
+  const text = await response.text();
+  let body: unknown = text;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    /* keep text */
+  }
+  return { status: response.status, body };
+}
+
+async function waitForHealth() {
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    try {
+      const response = await fetch(`${BASE}/api/health`);
+      if (response.ok) return;
+    } catch {
+      /* not up yet */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("server did not start");
+}
+
+test("api", async (t) => {
+  t.after(async () => {
+    child.kill();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    try {
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    } catch {
+      /* Windows can keep the sqlite handle briefly after shutdown */
+    }
+  });
+  await waitForHealth();
+
+  const anonymous = await call("/api/me");
+  assert.equal(anonymous.status, 401);
+
+  const login = await call("/api/auth/login", {
+    method: "POST",
+    body: { username: "admin", password: "admin-password-123" },
+  });
+  assert.equal(login.status, 200);
+  assert.equal((login.body as { user: { role: string } }).user.role, "admin");
+
+  const badLogin = await call("/api/auth/login", {
+    method: "POST",
+    body: { username: "admin", password: "nope" },
+  });
+  assert.equal(badLogin.status, 401);
+
+  const created = await call("/api/hosts", {
+    method: "POST",
+    body: { name: "local test", kind: "local" },
+  });
+  assert.equal(created.status, 200);
+  const hostId = (created.body as { host: { id: string } }).host.id;
+  assert.match(hostId, /^[0-9a-f-]{36}$/);
+
+  const hosts = await call("/api/hosts");
+  assert.equal((hosts.body as { hosts: unknown[] }).hosts.length, 1);
+
+  const probe = await call(`/api/hosts/${hostId}/probe`, { method: "POST" });
+  assert.equal(probe.status, 200);
+  assert.equal((probe.body as { ok: boolean }).ok, true);
+
+  // Service registry is scoped to the authenticated user; creating a mapping
+  // must not require an SSH probe and deleting it must remove the proxy entry.
+  const service = await call(`/api/hosts/${hostId}/services`, {
+    method: "POST",
+    body: { port: 6553, label: "test service" },
+  });
+  assert.equal(service.status, 200);
+  const createdService = (service.body as {
+    service: { id: string; hostLabel: string; token: string };
+  }).service;
+  const serviceId = createdService.id;
+  assert.match(createdService.hostLabel, /^[0-9a-f]{12}$/);
+  assert.ok(createdService.token.length >= 20);
+  const serviceList = await call(`/api/hosts/${hostId}/services`);
+  assert.equal(serviceList.status, 200);
+  assert.ok(
+    (serviceList.body as { services: Array<{ id: string }> }).services.some(
+      (entry) => entry.id === serviceId,
+    ),
+  );
+  const removedService = await call(`/api/hosts/${hostId}/services/${serviceId}`, {
+    method: "DELETE",
+  });
+  assert.equal(removedService.status, 200);
+  assert.equal((removedService.body as { ok: boolean }).ok, true);
+
+  const sessions = await call(`/api/hosts/${hostId}/sessions?limit=3`);
+  assert.equal(sessions.status, 200);
+  const list = (sessions.body as { sessions: Array<{ id: string }> }).sessions;
+  assert.ok(Array.isArray(list));
+
+  // AGY is an agent-provider capability; a plain local Codex host must not
+  // silently expose it, and the route is never available anonymously.
+  const agy = await call(`/api/hosts/${hostId}/agy/conversations`);
+  assert.equal(agy.status, 404);
+  assert.match(String((agy.body as { error?: string }).error), /AGY/);
+  const savedCookie = cookie;
+  cookie = "";
+  const agyAnonymous = await call(`/api/hosts/${hostId}/agy/conversations`);
+  assert.equal(agyAnonymous.status, 401);
+  cookie = savedCookie;
+
+  if (list.length > 0) {
+    const detail = await call(`/api/hosts/${hostId}/sessions/${list[0].id}?turns=1`);
+    assert.equal(detail.status, 200);
+    const body = detail.body as { turns: Array<{ items: unknown[] }> };
+    assert.ok(Array.isArray(body.turns));
+  }
+
+  // Uploaded media must come back through the authenticated proxy byte for byte.
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const form = new FormData();
+  form.set("file", new Blob([png], { type: "image/png" }), "pixel.png");
+  const uploadResponse = await fetch(`${BASE}/api/hosts/${hostId}/media`, {
+    method: "POST",
+    body: form,
+    headers: { cookie },
+  });
+  assert.equal(uploadResponse.status, 200);
+  const uploaded = (await uploadResponse.json()) as { url: string; path: string; kind: string };
+  assert.equal(uploaded.kind, "image");
+  assert.match(uploaded.path, /pixel\.png$/);
+  const download = await fetch(`${BASE}${uploaded.url}`, { headers: { cookie } });
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get("content-type"), "image/png");
+  const received = Buffer.from(await download.arrayBuffer());
+  assert.equal(received.byteLength, png.byteLength);
+  assert.ok(received.equals(png));
+
+  // The SSE stream must deliver a snapshot (header first is allowed).
+  if (list.length > 0) {
+    const stream = await fetch(`${BASE}/api/hosts/${hostId}/sessions/${list[0].id}/stream`, {
+      headers: { cookie },
+    });
+    assert.equal(stream.status, 200);
+    const reader = stream.body.getReader();
+    let chunk = "";
+    const deadline = Date.now() + 15_000;
+    while (!chunk.includes("event: snapshot") && Date.now() < deadline) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      chunk += Buffer.from(value ?? new Uint8Array()).toString("utf8");
+    }
+    reader.cancel();
+    assert.match(chunk, /event: snapshot/);
+  }
+
+  // A second user must never see the first user's hosts.
+  const second = await call("/api/users", {
+    method: "POST",
+    body: { username: "member1", password: "member-password-1" },
+  });
+  assert.equal(second.status, 200);
+
+  cookie = "";
+  const memberLogin = await call("/api/auth/login", {
+    method: "POST",
+    body: { username: "member1", password: "member-password-1" },
+  });
+  assert.equal(memberLogin.status, 200);
+  const memberHosts = await call("/api/hosts");
+  assert.equal((memberHosts.body as { hosts: unknown[] }).hosts.length, 0);
+  const forbidden = await call(`/api/hosts/${hostId}/sessions`);
+  assert.equal(forbidden.status, 404);
+  const forbiddenAgy = await call(`/api/hosts/${hostId}/agy/conversations`);
+  assert.equal(forbiddenAgy.status, 404);
+
+  // Tampered cookies never authenticate.
+  const valid = cookie;
+  cookie = `${valid}x`;
+  const tampered = await call("/api/me");
+  assert.equal(tampered.status, 401);
+});
