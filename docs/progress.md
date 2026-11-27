@@ -1,11 +1,11 @@
 # 开发进度
 
 - 更新时间：2026-11-28
-- 总体状态：GitHub 跟踪初始化已完成；M0 的 WP0.1–WP0.4 已实现并验证
-- 当前 Milestone：M0 · 开发底座
-- 当前工作包：WP0.5 · 内存与进程数量基线
-- 下一步：在固定测试主机记录空闲、打开会话、运行 Agent 三种条件下的内存和进程数
-- 阻塞：无
+- 总体状态：GitHub 跟踪初始化已完成；M0 的 WP0.1–WP0.5 已实现并验证
+- 当前 Milestone：M0 · 开发底座（已完成）
+- 当前工作包：WP0 已完成，准备开始 WP1.1 · Windows Tauri 开发壳
+- 下一步：准备 Tauri 2 所需的 Rust MSVC toolchain，然后让 `tauri dev` 复用 `web/` 与 Vite dev server
+- 阻塞：WP1.1 前置工具缺失：当前主机未发现 `cargo` 或 `rustc`；WP0.5 无阻塞
 
 ## 已完成
 
@@ -22,6 +22,7 @@
 - [x] WP0.2：Vite `/api`、SSE、媒体、Agent WebSocket、`/svc` WebSocket 与 HMR 均经运行验证到达正确服务。
 - [x] WP0.3：冻结 API error/ownership/Provider vocabulary；加入按用户作用域的 JSON 写操作幂等处理、响应重放和 outcome-unknown 防重放。
 - [x] WP0.4：定义 Project、Workspace、Conversation、ConversationFork 身份与关系；区分逻辑 Project ID 和 Provider-native project ID。
+- [x] WP0.5：记录 Windows 11 Pro build 26300 上 Hub 空闲、Edge 打开合成会话、三个在线 Agent connector 三种状态的进程树基线；方法、读数和非覆盖范围见 `docs/resource-baseline.md`。
 
 ## 本轮变更
 
@@ -66,5 +67,14 @@
 - 兼容边界：新增 `nativeProjectId`；现有 `projectId` 保持为 Provider-native project ID 的兼容别名，不混作逻辑 Project ID。会话逻辑项目通过 Workspace 关联；WP0.4 不提前创建数据库或伪造历史归属。
 - 文件：新增 `docs/adr/0002-stable-entity-identities.md`；更新共享 contracts、Codex/AGY SessionSummary 映射、UI 项目分组、`docs/API.md`、产品设计、开发计划与回归清单。
 - 验收/测试：`npm run typecheck` 通过；`npm test` 通过，10/10。测试覆盖 Conversation key 的 tuple 区分、默认 Provider 实例规范化，以及 `nativeProjectId` 优先级和兼容别名。
-- 未完成与风险：Project/Workspace/Fork 尚未持久化，旧会话到逻辑 Project 的匹配规则将在 WP2 实现；WP0.5 的资源基线仍未测。
-- 下一步：执行 WP0.5，记录空闲、打开会话、运行 Agent 三种条件下的内存与进程数量。
+- 未完成与风险：Project/Workspace/Fork 尚未持久化，旧会话到逻辑 Project 的匹配规则将在 WP2 实现。
+- 下一步：完成 WP0.5 资源基线。
+
+### 2026-11-28 · WP0.5 资源基线
+
+- 结果：新增可重复的 Windows 进程树测量脚本；在隔离 Hub 数据、随机凭据、临时 CODEX_HOME 和合成 app-server 下测量 Hub 空闲、单会话 UI、三个在线 Agent connector。
+- 文件：新增 `scripts/measure-resource-baseline.mjs`、`scripts/fixtures/resource-baseline-app-server.mjs`、`docs/resource-baseline.md`；增加 `npm run baseline:resources`；更新设计与开发计划。
+- 实测：Hub 空闲 1 个产品进程，55.8 MiB Working Set / 30.0 MiB Private Bytes；单会话 + 1 connector 汇总 11 个进程，690.1 / 383.4 MiB；单会话 + 3 connectors 汇总 14 个进程，905.8 / 494.5 MiB。均为 8 次、1 秒间隔采样的中位数/众数。
+- 限制：Edge headless 约占 252–261 MiB 私有字节；当前不是 Tauri 壳。Agent 没有真实模型推理，未启用两个服务预览，所以 300/600 MiB 目标尚未完成校准。
+- 验收/测试：复跑 `npm run baseline:resources`，生产构建和三状态采样通过，临时进程与测试数据已清理；`npm run typecheck` 通过，`npm test` 通过（10/10）。
+- 下一步：开始 WP1.1；先准备 Windows Rust MSVC toolchain。本机 `cargo`/`rustc` 尚不可用，Tauri 原生编译验证未开始。

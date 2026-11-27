@@ -504,6 +504,8 @@ Codeg 和 cc-gui 可以作为工程参考：前者验证桌面、服务器、Doc
 - 不为每条会话启动浏览器进程或独立 Electron 渲染器。
 - 终端和 PTY 在会话关闭后释放，缓存按 LRU 限制。
 
+WP0.5 已记录当前 Hub/浏览器/Agent connector 的合成基线，详见 `docs/resource-baseline.md`。结果不能替代 Tauri/WebView2、真实 Provider 推理或服务预览测量；上述数值继续作为待校准的初始目标，不视为当前实现已达标。后续验收需同时记录 Working Set 与 Private Bytes，并明确目标适用的进程范围。
+
 ## 8. 数据模型与 API
 
 建议新增或收敛以下对象：

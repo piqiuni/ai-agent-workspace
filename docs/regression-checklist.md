@@ -83,7 +83,7 @@ Vite 将 `/api` 和 `/svc` 转发到 Hub，并为两条路径启用 WebSocket up
 
 ## 后续补测顺序
 
-1. WP0.5：记录空闲、打开会话、运行 Agent 三种内存和进程数量基线。
+1. WP1.5：在真实 Tauri/WebView2 桌面壳中重跑空闲和单会话资源测量；方法与当前对照值见 `docs/resource-baseline.md`。
 2. 为 Codex app-server 构建可控 fixture，优先补发送、排队、打断、审批和事件恢复契约测试。
 3. 接入 Agent/AGY fixture 后，补齐 AGY 列表、详情、SSE、发送和中断测试。
 4. 以 loopback HTTP/WS fixture 验证服务映射，不依赖外网开发服务器。

@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-11-28
-- 状态：路线已拆分；M0 的 WP0.1–WP0.4 已完成，继续推进 WP0.5
+- 状态：路线已拆分；M0 的 WP0.1–WP0.5 已完成，WP1.1 准备开始
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 
 ## GitHub 跟踪
@@ -65,7 +65,7 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 - [x] WP0.2 收敛本地开发拓扑：Vite HMR 请求 `/api`、SSE、WebSocket 和媒体请求都到达同一 Hub；记录端口、启动命令与验证结果，见 `docs/regression-checklist.md`。
 - [x] WP0.3 冻结兼容 Hub API 契约：补充稳定错误码、区分会话 ownership 与 active writer、定义 Provider capability vocabulary，并为用户级 JSON 写操作加入 Idempotency-Key 重放与未知结果保护；见 `docs/API.md`。
 - [x] WP0.4 定义 Project、Workspace、Conversation、ConversationFork 的稳定标识和关联规则；项目是逻辑实体，工作区包含 Host、cwd、branch，契约与兼容边界记录在 ADR 0002。
-- [ ] WP0.5 建立内存与进程数量基线，记录测试主机、空闲/打开会话/运行 Agent 三种测量条件。
+- [x] WP0.5 建立内存与进程数量基线，记录测试主机、空闲/打开会话/运行 Agent 三种测量条件；实测方法、结果与限制见 `docs/resource-baseline.md`。
 
 **验收：**浏览器能通过开发服务器操作真实 Hub API；现有 Codex/AGY 流程无回归；类型检查和测试通过；不把 `.env`、数据目录或依赖目录加入 Git。
 
@@ -237,4 +237,4 @@ UI、API 契约测试和 Provider capability 梳理可以并行；跨机器引�
 
 ## 下一步
 
-继续 WP0.5：建立空闲、打开会话、运行 Agent 三种内存与进程数量基线；完成 WP0 后再创建 Tauri 外壳，不在第一步同时重写 Provider、Gateway 和 Hub。
+WP0 已完成。开始 WP1.1 前先准备 Windows Tauri 开发工具链；当前主机没有 `cargo`/`rustc`，需安装 Rust MSVC toolchain 后创建共享 `web/` UI 的 Tauri 2 开发壳。每次 UI 修改仍以浏览器快速验证，原生能力则在 Tauri dev 中验收。
