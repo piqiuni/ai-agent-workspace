@@ -1,0 +1,58 @@
+# Hub 现有功能回归清单
+
+- 更新时间：2026-11-28
+- 基线提交：`3fe99c3`（建立清单前）
+- 范围：WP0.1；本清单区分代码检查、自动测试和需要真实 Provider/Agent 的运行验收，不以路由存在代替功能通过。
+
+## 本地自动检查
+
+在仓库根目录执行：
+
+```powershell
+npm run typecheck
+npm test
+```
+
+| 检查 | 结果 | 覆盖范围 |
+| --- | --- | --- |
+| `npm run typecheck` | 通过 | Hub 与 Web TypeScript 类型检查 |
+| `npm test` | 通过，6/6 | 编译加载、密码与会话签名、媒体类型识别、rollout 扫描，以及 API smoke test |
+
+API smoke test 使用临时数据库、回环本地 Host 和独立测试用户；不调用真实模型，不访问生产数据。每次更新基线时应重新执行并记录提交号和结果。
+
+## 能力回归矩阵
+
+| 能力 | 当前实现入口 | 自动化覆盖 | 真实运行验收 / 当前缺口 |
+| --- | --- | --- | --- |
+| 登录与用户隔离 | `/api/auth/*`、Host 归属检查 | 已覆盖：匿名/错误登录、用户隔离、篡改 Cookie | 增加多用户下 Agent Host/服务访问隔离验证 |
+| Host 列表与探测 | `/api/hosts`、`POST /:id/probe` | 已覆盖：创建、列表、回环 Host probe | SSH/Agent 在线、离线、认证失败的状态转换未覆盖 |
+| Codex 会话列表 | `GET /api/hosts/:id/sessions` | 部分覆盖：API smoke test 检查响应形状 | 测试允许空列表；需加入可控 app-server fixture 验证游标、搜索和状态 |
+| Codex 会话读取 | `GET /api/hosts/:id/sessions/:sid` | 条件覆盖：只有本机返回至少一条会话时读取 detail | 空环境时跳过；需要确定性 transcript fixture |
+| AGY 会话列表与读取 | `/agy/conversations*` | 只覆盖不支持 AGY 的 Host 返回 404 及未认证返回 401 | 需带 `agy` capability 的 Agent fixture 验证列表、详情、归档/过滤和错误 |
+| Codex SSE | `GET .../sessions/:sid/stream` | 条件覆盖：存在会话时检查首个 `snapshot` | 需覆盖 `item`、`turn`、`request`、断线重连 `Last-Event-ID` 和事件上限 |
+| AGY SSE | `GET .../agy/conversations/:cid/stream` | 未覆盖 | 需验证 `meta`、`snapshot`、增量 `item`、`turn`、关闭清理 |
+| Codex 发送与权限模式 | `POST .../sessions/:sid/messages` | 未覆盖 | 用可控 app-server 验证 start、steer、文本/图片附件及 readonly/workspace/full 参数 |
+| Codex 排队 | `thread/queue/add`、Agent/CLI queue fallback | 未覆盖 | 需分别验证 Hub-owned、外部 writer、Agent Host 的入队与失败回执 |
+| Codex 打断 | `POST .../sessions/:sid/interrupt` | 未覆盖 | 验证活动 turn ID、无活动 turn 的 409、owner 冲突恢复和成功回执 |
+| Codex 审批 | `GET /:id/requests`、会话级 approval POST | 未覆盖 | 需产生真实待处理 request，验证允许/拒绝、重复决策和跨会话隔离 |
+| AGY 发送与打断 | AGY messages/interrupt routes | 未覆盖 | 需带 AGY 的 Agent；验证运行中重复发送 409、流结束和中断 |
+| 媒体上传与读取 | `POST/GET /api/hosts/:id/media` | 已覆盖：上传 1x1 PNG，下载字节一致 | 尚未覆盖媒体 Range、尺寸上限、SSH/Agent 远端读取及跨用户访问 |
+| 服务映射管理 | `/api/hosts/:id/services` | 已覆盖：创建、列表、删除 | 尚未验证代理实际响应、Host/用户授权和重复端口幂等 |
+| HTTP 服务代理 | `/svc/:sid/*` | 未覆盖 | 需 Agent Host + loopback HTTP fixture；覆盖路径、查询、请求体、响应头、重定向、Referer 和未授权 |
+| WebSocket 服务映射 | `/svc/:sid/*` upgrade、Agent `svcws` | 未覆盖 | 需 Agent Host + echo WS fixture；覆盖双向文本/二进制、关闭、断线、未授权及待发队列上限 |
+
+自动覆盖以 `server/test/api.test.ts` 和 `server/test/unit.test.ts` 为准。当前 6/6 通过证明的是既有断言通过，不代表上表“未覆盖”路径已经验收。
+
+## 真实 Provider 验收约束
+
+- 在独立测试项目和明确选定的 Host/会话中执行；不向用户工作会话发送探测消息。
+- Codex 与 AGY 分别记录 Provider、Host、原生会话 ID、owner、测试步骤和结果；认证信息与消息正文不得写入本文件。
+- 待处理审批、排队、打断等有副作用的用例必须由专用测试任务触发，确认结果后再清理测试会话。
+- Claude Code 在其 PTY adapter 尚未实现前不属于本工作包的可运行验收对象。
+
+## 后续补测顺序
+
+1. WP0.2：验证 Vite 到 Hub 的 HTTP、SSE、Agent WebSocket 与 `/svc` WebSocket 代理拓扑。
+2. WP0.3：构建可控 app-server/Agent fixture，优先补发送、排队、打断、审批和事件恢复契约测试。
+3. 接入 Agent/AGY fixture 后，补齐 AGY 列表、详情、SSE、发送和中断测试。
+4. 以 loopback HTTP/WS fixture 验证服务映射，不依赖外网开发服务器。

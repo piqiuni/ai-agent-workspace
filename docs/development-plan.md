@@ -61,7 +61,7 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 
 **优先级：P0。依赖：无。**
 
-- [ ] WP0.1 建立现有功能回归清单：Codex/AGY 列表、会话读取、实时 SSE、发送、排队、打断、审批、媒体和 HTTP/WS 服务映射。
+- [x] WP0.1 建立现有功能回归清单：Codex/AGY 列表、会话读取、实时 SSE、发送、排队、打断、审批、媒体和 HTTP/WS 服务映射。覆盖差异与验收约束见 `docs/regression-checklist.md`。
 - [ ] WP0.2 收敛本地开发拓扑：Vite HMR 请求 `/api`、SSE、WebSocket 和媒体请求都到达同一 Hub；记录端口和启动命令。
 - [ ] WP0.3 冻结跨端 Hub API、会话 owner、错误码、幂等 operation ID 和 Provider capability schema，补契约测试。
 - [ ] WP0.4 定义 Project、Workspace、Conversation、ConversationFork 的稳定标识和关联规则；项目是逻辑实体，工作区包含 Host、cwd、branch。
