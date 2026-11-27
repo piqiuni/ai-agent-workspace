@@ -2,6 +2,7 @@
 
 - 测量日期：2026-11-28
 - 工作包：WP0.5
+- 实测代码与首轮报告提交：`2696c28`
 - 测量脚本：`scripts/measure-resource-baseline.mjs`
 - 运行命令：`npm run baseline:resources`
 - 范围：当前 Node Hub、共享 React Web UI、Agent connector 的合成基线；不是未来 Tauri 桌面包或真实模型任务的性能验收。

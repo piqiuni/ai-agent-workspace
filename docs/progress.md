@@ -74,6 +74,7 @@
 
 - 结果：新增可重复的 Windows 进程树测量脚本；在隔离 Hub 数据、随机凭据、临时 CODEX_HOME 和合成 app-server 下测量 Hub 空闲、单会话 UI、三个在线 Agent connector。
 - 文件：新增 `scripts/measure-resource-baseline.mjs`、`scripts/fixtures/resource-baseline-app-server.mjs`、`docs/resource-baseline.md`；增加 `npm run baseline:resources`；更新设计与开发计划。
+- Git：实现与基线报告提交 `2696c28`。
 - 实测：Hub 空闲 1 个产品进程，55.8 MiB Working Set / 30.0 MiB Private Bytes；单会话 + 1 connector 汇总 11 个进程，690.1 / 383.4 MiB；单会话 + 3 connectors 汇总 14 个进程，905.8 / 494.5 MiB。均为 8 次、1 秒间隔采样的中位数/众数。
 - 限制：Edge headless 约占 252–261 MiB 私有字节；当前不是 Tauri 壳。Agent 没有真实模型推理，未启用两个服务预览，所以 300/600 MiB 目标尚未完成校准。
 - 验收/测试：复跑 `npm run baseline:resources`，生产构建和三状态采样通过，临时进程与测试数据已清理；`npm run typecheck` 通过，`npm test` 通过（10/10）。
