@@ -34,6 +34,7 @@ import {
   type Turn,
   type User,
 } from '../lib/api';
+import { desktopBridge } from '../lib/desktop';
 import {
   asRecord,
   formatDuration,
@@ -63,7 +64,7 @@ const READ_KEY = 'codex-hub.read.v1';
 
 function loadWidth(key: string, fallback: number, min: number, max: number): number {
   try {
-    const raw = window.localStorage.getItem(key);
+    const raw = desktopBridge.storage.getItem(key);
     if (raw !== null) {
       const value = Number(raw);
       if (Number.isFinite(value)) return Math.min(max, Math.max(min, value));
@@ -80,7 +81,7 @@ function sessionKey(hostId: string, sessionId: string): string {
 
 function loadReadMap(): Record<string, number> {
   try {
-    const raw = window.localStorage.getItem(READ_KEY);
+    const raw = desktopBridge.storage.getItem(READ_KEY);
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
     const record = asRecord(parsed);
@@ -97,7 +98,7 @@ function loadReadMap(): Record<string, number> {
 
 function saveReadMap(map: Record<string, number>): void {
   try {
-    window.localStorage.setItem(READ_KEY, JSON.stringify(map));
+    desktopBridge.storage.setItem(READ_KEY, JSON.stringify(map));
   } catch {
     // Private-mode storage failures should not break the console.
   }
@@ -255,7 +256,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       if (side === 'rail') setRailWidth(next);
       else setArtifactWidth(next);
       try {
-        window.localStorage.setItem(
+        desktopBridge.storage.setItem(
           side === 'rail' ? 'codex.prefs.railWidth' : 'codex.prefs.artifactWidth',
           String(Math.round(next)),
         );

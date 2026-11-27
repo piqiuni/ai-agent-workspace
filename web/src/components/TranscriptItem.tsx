@@ -13,6 +13,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import type { ApprovalDecision, ApprovalEvent, Item, MediaRef } from '../lib/api';
+import { desktopBridge } from '../lib/desktop';
 import {
   asRecord,
   basename,
@@ -249,7 +250,7 @@ function CommandItem({ item }: { item: Item }) {
 
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(command);
+      await desktopBridge.copyText(command);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1400);
     } catch {

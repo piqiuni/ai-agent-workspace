@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AgyConversation, Host, ProjectInfo, SessionSummary, User } from '../lib/api';
+import { desktopBridge } from '../lib/desktop';
 import { formatRelative } from '../lib/format';
 import { EmptyState, IconButton, StatusDot } from './ui';
 
@@ -21,7 +22,7 @@ const COLLAPSED_PROJECTS_KEY = 'codex.rail.collapsedProjects';
 
 function loadCollapsedSet(key: string): Set<string> {
   try {
-    const raw = window.localStorage.getItem(key);
+    const raw = desktopBridge.storage.getItem(key);
     return raw ? new Set(JSON.parse(raw) as string[]) : new Set<string>();
   } catch {
     return new Set<string>();
@@ -30,7 +31,7 @@ function loadCollapsedSet(key: string): Set<string> {
 
 function saveCollapsedSet(key: string, value: Set<string>): void {
   try {
-    window.localStorage.setItem(key, JSON.stringify([...value]));
+    desktopBridge.storage.setItem(key, JSON.stringify([...value]));
   } catch {
     /* private mode */
   }

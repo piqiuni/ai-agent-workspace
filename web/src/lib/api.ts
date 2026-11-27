@@ -244,7 +244,45 @@ export class ApiError extends Error {
   }
 }
 
-const API_ROOT = '/api';
+export interface HubClientOptions {
+  baseUrl?: string;
+  fetcher?: typeof fetch;
+  credentials?: RequestCredentials;
+}
+
+export interface HubClient {
+  readonly baseUrl: string;
+  url(path: string): string;
+  fetch(path: string, init?: RequestInit): Promise<Response>;
+}
+
+export function createHubClient(options: HubClientOptions = {}): HubClient {
+  const baseUrl = (options.baseUrl ?? '/api').replace(/\/+$/, '');
+  const fetcher = options.fetcher ?? globalThis.fetch.bind(globalThis);
+  const credentials = options.credentials ?? 'same-origin';
+  const url = (path: string) => `${baseUrl}/${path.replace(/^\/+/, '')}`;
+
+  return {
+    baseUrl,
+    url,
+    fetch(path, init) {
+      return fetcher(url(path), {
+        credentials,
+        ...init,
+      });
+    },
+  };
+}
+
+let activeHubClient = createHubClient();
+
+export function configureHubClient(client: HubClient): void {
+  activeHubClient = client;
+}
+
+export function fetchHubStream(path: string, init?: RequestInit): Promise<Response> {
+  return activeHubClient.fetch(path, init);
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const method = (init?.method ?? 'GET').toUpperCase();
@@ -256,9 +294,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   ) {
     headers.set('Idempotency-Key', globalThis.crypto.randomUUID());
   }
-  const response = await fetch(`${API_ROOT}${path}`, {
+  const response = await activeHubClient.fetch(path, {
     ...init,
-    credentials: 'same-origin',
     headers,
   });
 
@@ -301,17 +338,19 @@ function jsonBody(value: unknown): RequestInit {
 }
 
 export function streamPath(hostId: string, sessionId: string): string {
-  return `${API_ROOT}/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/stream`;
+  return `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/stream`;
 }
 
 export function agyStreamPath(hostId: string, conversationId: string): string {
-  return `${API_ROOT}/hosts/${encodeURIComponent(hostId)}/agy/conversations/${encodeURIComponent(conversationId)}/stream`;
+  return `/hosts/${encodeURIComponent(hostId)}/agy/conversations/${encodeURIComponent(conversationId)}/stream`;
 }
 
 export function mediaUrlOf(hostId: string, path: string, cwd?: string | null): string {
   const params = new URLSearchParams({ path });
   if (cwd) params.set('cwd', cwd);
-  return `${API_ROOT}/hosts/${encodeURIComponent(hostId)}/media?${params.toString()}`;
+  return activeHubClient.url(
+    `/hosts/${encodeURIComponent(hostId)}/media?${params.toString()}`,
+  );
 }
 
 function messageAttachments(images: MediaRef[] | undefined): unknown[] {
@@ -586,9 +625,9 @@ export const api = {
   async uploadMedia(hostId: string, file: File): Promise<MediaRef> {
     const body = new FormData();
     body.set('file', file);
-    const response = await fetch(
-      `${API_ROOT}/hosts/${encodeURIComponent(hostId)}/media`,
-      { method: 'POST', body, credentials: 'same-origin' },
+    const response = await activeHubClient.fetch(
+      `/hosts/${encodeURIComponent(hostId)}/media`,
+      { method: 'POST', body },
     );
     if (!response.ok) {
       throw new ApiError(response.status, response.statusText || 'Upload failed');

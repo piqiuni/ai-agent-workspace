@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ExternalLink, Globe, Plus, Trash2, X } from 'lucide-react';
 import { api, ApiError, type Host, type ServiceInfo } from '../lib/api';
+import { desktopBridge } from '../lib/desktop';
 import { IconButton, Spinner } from '../components/ui';
 
 export function ServicesDialog({
@@ -46,7 +47,7 @@ export function ServicesDialog({
 
   const open = (service: ServiceInfo) => {
     const url = service.publicUrl ?? new URL(service.url, window.location.origin).toString();
-    window.open(url, '_blank', 'noopener');
+    desktopBridge.openExternal(url);
   };
 
   const create = async () => {

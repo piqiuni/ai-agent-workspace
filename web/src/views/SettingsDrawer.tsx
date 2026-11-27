@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, ApiError, type AgentInfo, type Host, type User } from '../lib/api';
+import { desktopBridge } from '../lib/desktop';
 import { formatRelative, shortId } from '../lib/format';
 import {
   FONT_PRESETS,
@@ -127,7 +128,7 @@ export function SettingsDrawer({
   const copyToken = async () => {
     if (!agentToken) return;
     try {
-      await navigator.clipboard.writeText(agentToken.token);
+      await desktopBridge.copyText(agentToken.token);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     } catch {

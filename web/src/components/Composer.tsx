@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, ApiError, type FileHit, type MediaRef, type ModelInfo } from '../lib/api';
+import { desktopBridge } from '../lib/desktop';
 import { basename, formatBytes, shortId } from '../lib/format';
 import { IconButton, Spinner } from './ui';
 
@@ -76,7 +77,7 @@ export function Composer({
       return;
     }
     try {
-      const raw = localStorage.getItem(pendingKey);
+      const raw = desktopBridge.storage.getItem(pendingKey);
       const parsed = raw ? JSON.parse(raw) : [];
       setPending(Array.isArray(parsed) ? (parsed as PendingMessage[]) : []);
     } catch {
@@ -88,8 +89,8 @@ export function Composer({
     setPending(next);
     if (!pendingKey) return;
     try {
-      if (next.length) localStorage.setItem(pendingKey, JSON.stringify(next));
-      else localStorage.removeItem(pendingKey);
+      if (next.length) desktopBridge.storage.setItem(pendingKey, JSON.stringify(next));
+      else desktopBridge.storage.removeItem(pendingKey);
     } catch {
       /* storage is a convenience, not a requirement */
     }

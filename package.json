@@ -19,7 +19,7 @@
     "tauri:build": "tauri build",
     "baseline:resources": "npm run build && node scripts/measure-resource-baseline.mjs",
     "typecheck": "tsc -p server/tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit",
-    "test": "node --import tsx --test server/test/unit.test.ts server/test/api.test.ts"
+    "test": "node --import tsx --test server/test/unit.test.ts server/test/api.test.ts server/test/services.test.ts"
   },
   "dependencies": {
     "express": "^4.21.2",

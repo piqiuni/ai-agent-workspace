@@ -1,4 +1,4 @@
-import { agyStreamPath, streamPath } from './api';
+import { agyStreamPath, fetchHubStream, streamPath } from './api';
 
 export type StreamPhase = 'connecting' | 'live' | 'retrying' | 'stopped';
 
@@ -82,9 +82,8 @@ export function connectEventStream(path: string, callbacks: StreamCallbacks): St
       const headers: Record<string, string> = { Accept: 'text/event-stream' };
       if (lastEventId) headers['Last-Event-ID'] = lastEventId;
 
-      const response = await fetch(path, {
+      const response = await fetchHubStream(path, {
         headers,
-        credentials: 'same-origin',
         signal: abortController.signal,
         cache: 'no-store',
       });

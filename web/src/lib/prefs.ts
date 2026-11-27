@@ -1,3 +1,5 @@
+import { desktopBridge } from './desktop';
+
 export type FontPreset = 'small' | 'medium' | 'large' | 'xlarge';
 
 const SIZES: Record<
@@ -21,7 +23,7 @@ export const FONT_PRESETS: { value: FontPreset; label: string }[] = [
 
 export function loadFontPreset(): FontPreset {
   try {
-    const raw = window.localStorage.getItem(KEY);
+    const raw = desktopBridge.storage.getItem(KEY);
     if (raw === 'small' || raw === 'large' || raw === 'xlarge' || raw === 'medium') return raw;
   } catch {
     /* private mode */
@@ -42,7 +44,7 @@ export function applyFontPreset(preset: FontPreset): void {
 
 export function setFontPreset(preset: FontPreset): void {
   try {
-    window.localStorage.setItem(KEY, preset);
+    desktopBridge.storage.setItem(KEY, preset);
   } catch {
     /* private mode */
   }

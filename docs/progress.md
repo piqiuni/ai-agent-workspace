@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-28
-- 总体状态：M0 已完成；M1 的 WP1.1 已实现并验证，WP1 继续进行
+- 总体状态：M0 已完成；M1 的 WP1.1–WP1.2 已实现并验证，WP1 继续进行
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
-- 当前工作包：WP1.2 · HubClient 与 DesktopBridge 边界
-- 下一步：梳理现有 Web API 调用和浏览器存储，把网络客户端与桌面系统能力收敛到可替换接口
+- 当前工作包：WP1.3 · Gateway / Node sidecar 生命周期
+- 下一步：检查现有 Hub 启停方式，设计 App 探活、停止、退出与崩溃可见状态
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -89,3 +89,12 @@
 - 验收/测试：`npx tauri info` 识别全部 Windows 依赖；首次 `npm run tauri:dev` 完成原生编译并启动 App。进程窗口标题/句柄/响应状态正常，挂载 1 个 WebView2 子进程；Hub health 与 Vite 页面均返回 HTTP 200。`npm run typecheck` 通过，`npm test` 10/10 通过。
 - 限制：Windows 自动屏幕读取权限被拒绝，本轮未能获取桌面截图；已完成进程与本机联通性 smoke test，视觉回归仍可在后续 Tauri dev 验收中补做。
 - 下一步：实现 WP1.2 的共享 `HubClient` 与 `DesktopBridge` 边界。
+
+### 2026-11-28 · WP1.2 HubClient 与 DesktopBridge 边界
+
+- 结果：新增可配置 `HubClient`，统一 API、SSE、媒体 URL 和上传请求的 Gateway 地址/凭据策略；新增可配置 `DesktopBridge`，把浏览器存储、剪贴板和外链打开收敛到共享 React UI 的系统能力边界。
+- 文件：更新 `web/src/lib/api.ts`、`sse.ts`、`desktop.ts`、偏好存储与相关 UI 组件；新增 `server/test/services.test.ts` 并接入测试命令；更新开发计划。
+- 验收/测试：`npm run typecheck` 通过；`npm test` 通过，14/14；`npm run build` 的 Web 与 Node Server 构建通过；`git diff --check` 无空白错误。搜索确认 UI 中 localStorage、clipboard、window.open 直接调用仅保留在浏览器桥接实现内。
+- GitHub：WP1 Issue #2 已勾选 WP1.2；Project 卡片继续保持 In Progress，因为 WP1.3–WP1.5 尚未完成。
+- 未完成与风险：Tauri 专用剪贴板/外链/存储适配器在本包只提供可注入接口，计划在真实原生能力或隔离需求出现时实现；本轮未构建安装包，也未做视觉截图验收。
+- 下一步：WP1.3 App 管理 Gateway/Node sidecar 生命周期。
