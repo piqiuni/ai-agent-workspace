@@ -5,6 +5,69 @@ All endpoints are JSON. Authentication is a signed session cookie set by
 routes requires that cookie. A user may only ever see hosts and sessions owned
 by that user; ownership is checked server-side on every request.
 
+## Errors, ownership, and operation IDs
+
+API errors use `{ error, code, operationId? }`. The human-readable `error` field
+is retained for existing clients; `code` is the stable value clients should use
+for branching. Malformed JSON and unknown `/api/*` paths also return this JSON
+shape instead of Express's default HTML response.
+
+| HTTP status | Default code |
+| --- | --- |
+| 400 | `validation_failed` |
+| 401 | `unauthenticated` |
+| 403 | `forbidden` |
+| 404 | `not_found` |
+| 409 | `conflict` |
+| 413 | `payload_too_large` |
+| 415 | `unsupported_media_type` |
+| 429 | `rate_limited` |
+| 502, 503, 504 | `upstream_failed` |
+| other 5xx | `internal_error` |
+
+Operation-specific codes are `invalid_operation_id`,
+`idempotency_key_reused`, `operation_in_progress`, and
+`operation_outcome_unknown`.
+
+For authenticated JSON mutations under `/api/users`, `/api/agents`, and
+`/api/hosts`, clients may send `Idempotency-Key` with a UUID. The key is scoped
+to the authenticated user and bound to the HTTP method, URL, and canonical
+request body:
+
+- Repeating a completed operation with the same key and request replays the
+  saved HTTP status and JSON body, with `Idempotency-Replayed: true`.
+- Reusing a key with a different request returns 409
+  `idempotency_key_reused`.
+- A duplicate while the first request is active returns 202 with
+  `state: "in_progress"` and `Retry-After: 1`.
+- If the process stopped while an operation was pending, a later retry returns
+  409 `operation_outcome_unknown` with `state: "outcome_unknown"`. The operation
+  is not replayed; reconcile it with the target before starting a new operation.
+- Records are user-scoped and eligible for opportunistic pruning after 30 days.
+  A caller that retries must reuse the same key; generating a new key creates a
+  new operation.
+
+The client generates a key for eligible mutations. Creating an Agent and
+creating a service mapping are excluded because their responses contain
+bearer-style credentials; command execution is excluded because arbitrary
+stdout/stderr may contain sensitive data. Those responses must not be persisted
+in the operation journal. Request fingerprints are keyed so password-bearing
+request bodies are not represented by an unkeyed digest. Non-JSON bodies,
+including multipart media uploads, also bypass this contract.
+
+`SessionSummary.liveOwner` remains the compatible active-writer hint
+(`hub | external | null`). The additive `ownership` field describes session
+control ownership independently: `hub-owned`, `native-external`,
+`linked-readonly`, or `unknown`. Current discovery can assert `hub-owned` for
+loaded Hub sessions; it leaves other cases `unknown` until a Provider can
+reliably identify them.
+
+The shared Provider vocabulary defines IDs (`codex`, `agy`, `claude-code`),
+capability names, availability, version, and per-capability
+`supported | unsupported | unknown` values. This is the stable type contract;
+runtime capability discovery is deferred until the Provider Adapter work
+package. Existing `Host.providers` remains a list of provider IDs.
+
 ## Auth
 
 | Method | Path | Body | Response |
@@ -121,6 +184,7 @@ type SessionSummary = {
   model: string | null;
   preview: string | null;
   liveOwner: 'hub' | 'external' | null;
+  ownership: 'hub-owned' | 'native-external' | 'linked-readonly' | 'unknown';
 };
 
 type Turn = {

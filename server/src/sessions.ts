@@ -1,5 +1,6 @@
 import type { HostConnection } from "./rpc/host-connection.js";
 import { readRolloutTail, readRolloutWindow, scanRollout } from "./rollout.js";
+import type { SessionLiveOwner, SessionOwnership } from "./contracts.js";
 
 export type SessionStatus = "running" | "waiting" | "idle" | "error" | "unknown";
 
@@ -23,7 +24,8 @@ export interface SessionSummary {
   model: string | null;
   reasoningEffort: string | null;
   preview: string | null;
-  liveOwner: "hub" | "external" | null;
+  liveOwner: SessionLiveOwner;
+  ownership: SessionOwnership;
   rolloutPath: string | null;
   lastTurnStatus?: string | null;
 }
@@ -279,6 +281,7 @@ export function mapThread(raw: unknown): SessionSummary {
       typeof record.reasoningEffort === "string" ? record.reasoningEffort : null,
     preview,
     liveOwner: null,
+    ownership: "unknown",
     rolloutPath: typeof record.path === "string" ? record.path : null,
   };
 }
@@ -324,7 +327,10 @@ export async function listSessions(
       const loaded = await connection.request<{ data?: unknown[] }>("thread/loaded/list", {}, 10_000);
       const loadedIds = new Set((loaded.data ?? []).map((id) => String(id)));
       for (const session of sessions) {
-        if (loadedIds.has(session.id)) session.liveOwner = "hub";
+        if (loadedIds.has(session.id)) {
+          session.liveOwner = "hub";
+          session.ownership = "hub-owned";
+        }
       }
     } catch {
       /* the loaded list is only an ownership hint */
@@ -479,6 +485,7 @@ export async function readSession(
           reasoningEffort: null,
           preview: null,
           liveOwner: null,
+          ownership: "unknown",
           rolloutPath: null,
         };
       }

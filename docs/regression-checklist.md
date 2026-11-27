@@ -16,7 +16,7 @@ npm test
 | 检查 | 结果 | 覆盖范围 |
 | --- | --- | --- |
 | `npm run typecheck` | 通过 | Hub 与 Web TypeScript 类型检查 |
-| `npm test` | 通过，6/6 | 编译加载、密码与会话签名、媒体类型识别、rollout 扫描，以及 API smoke test |
+| `npm test` | 通过，9/9 | 编译加载、密码与会话签名、媒体类型识别、rollout 扫描、共享 API vocabulary、幂等并发和 API smoke test |
 
 API smoke test 使用临时数据库、回环本地 Host 和独立测试用户；不调用真实模型，不访问生产数据。每次更新基线时应重新执行并记录提交号和结果。
 
@@ -50,6 +50,10 @@ Vite 将 `/api` 和 `/svc` 转发到 Hub，并为两条路径启用 WebSocket up
 
 | 能力 | 当前实现入口 | 自动化覆盖 | 真实运行验收 / 当前缺口 |
 | --- | --- | --- | --- |
+| 稳定 API 错误 | `/api/*` JSON errors | 已覆盖：匿名 401、无效凭据、malformed JSON、未知 API path 的 code | Provider-specific upstream failures 仍需 fixture 覆盖 |
+| Ownership / Provider vocabulary | `contracts.ts`、SessionSummary | 已覆盖：稳定枚举、未知 owner 默认值 | `native-external` 与 `linked-readonly` 需要真实多端场景产生 |
+| JSON 写操作幂等 | `Idempotency-Key` middleware、`operations` 表 | 已覆盖：UUID 校验、同请求重放、同进程并发 202、不同请求冲突、用户隔离、未决结果不重放 | 多进程并发不属于当前单 Hub 部署模型；真实断连恢复仍需进程级测试 |
+| 敏感响应与非 JSON | Agent/service 创建、命令执行、媒体上传 | 已覆盖：token-bearing 创建、exec 和媒体请求不进入操作缓存；multipart 绕过 JSON 重放 | 未来新增敏感响应路由时须显式加入排除规则 |
 | 登录与用户隔离 | `/api/auth/*`、Host 归属检查 | 已覆盖：匿名/错误登录、用户隔离、篡改 Cookie | 增加多用户下 Agent Host/服务访问隔离验证 |
 | Host 列表与探测 | `/api/hosts`、`POST /:id/probe` | 已覆盖：创建、列表、回环 Host probe | SSH/Agent 在线、离线、认证失败的状态转换未覆盖 |
 | Codex 会话列表 | `GET /api/hosts/:id/sessions` | 部分覆盖：API smoke test 检查响应形状 | 测试允许空列表；需加入可控 app-server fixture 验证游标、搜索和状态 |
@@ -67,7 +71,7 @@ Vite 将 `/api` 和 `/svc` 转发到 Hub，并为两条路径启用 WebSocket up
 | HTTP 服务代理 | `/svc/:sid/*` | 未覆盖 | 需 Agent Host + loopback HTTP fixture；覆盖路径、查询、请求体、响应头、重定向、Referer 和未授权 |
 | WebSocket 服务映射 | `/svc/:sid/*` upgrade、Agent `svcws` | 未覆盖 | 需 Agent Host + echo WS fixture；覆盖双向文本/二进制、关闭、断线、未授权及待发队列上限 |
 
-自动覆盖以 `server/test/api.test.ts` 和 `server/test/unit.test.ts` 为准。当前 6/6 通过证明的是既有断言通过，不代表上表“未覆盖”路径已经验收。
+自动覆盖以 `server/test/api.test.ts` 和 `server/test/unit.test.ts` 为准。当前 9/9 通过证明的是上述自动断言通过，不代表上表“未覆盖”路径已经验收。
 
 ## 真实 Provider 验收约束
 
@@ -78,7 +82,7 @@ Vite 将 `/api` 和 `/svc` 转发到 Hub，并为两条路径启用 WebSocket up
 
 ## 后续补测顺序
 
-1. WP0.2：验证 Vite 到 Hub 的 HTTP、SSE、Agent WebSocket 与 `/svc` WebSocket 代理拓扑。
-2. WP0.3：构建可控 app-server/Agent fixture，优先补发送、排队、打断、审批和事件恢复契约测试。
+1. WP0.4：固定 Project、Workspace、Conversation、ConversationFork 的标识与关系规则。
+2. 为 Codex app-server 构建可控 fixture，优先补发送、排队、打断、审批和事件恢复契约测试。
 3. 接入 Agent/AGY fixture 后，补齐 AGY 列表、详情、SSE、发送和中断测试。
 4. 以 loopback HTTP/WS fixture 验证服务映射，不依赖外网开发服务器。

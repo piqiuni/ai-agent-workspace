@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 
@@ -41,6 +42,127 @@ test("media detection covers the formats the console renders", async () => {
   assert.equal(mediaKindOf("/tmp/demo.mp4"), "video");
   assert.equal(mediaKindOf("/tmp/voice.mp3"), "audio");
   assert.equal(mediaKindOf("/tmp/notes.txt"), null);
+});
+
+test("shared API vocabulary keeps provider, ownership and error values stable", async () => {
+  const contracts = await import("../dist/contracts.js");
+  assert.deepEqual(contracts.PROVIDER_IDS, ["codex", "agy", "claude-code"]);
+  assert.deepEqual(contracts.PROVIDER_CAPABILITIES, [
+    "discover",
+    "read",
+    "stream",
+    "send",
+    "interrupt",
+    "approval",
+    "fork",
+    "slash",
+    "mention",
+  ]);
+  assert.deepEqual(contracts.SESSION_OWNERSHIPS, [
+    "hub-owned",
+    "native-external",
+    "linked-readonly",
+    "unknown",
+  ]);
+  assert.equal(contracts.supportsIdempotency("POST", "/api/hosts"), true);
+  assert.equal(contracts.supportsIdempotency("PATCH", "/hosts/host-1"), true);
+  assert.equal(contracts.supportsIdempotency("GET", "/api/hosts"), false);
+  assert.equal(contracts.supportsIdempotency("POST", "/api/agents"), false);
+  assert.equal(contracts.supportsIdempotency("POST", "/api/hosts/host-1/services"), false);
+  assert.equal(
+    contracts.supportsIdempotency("POST", "/api/hosts/host-1/sessions/thread-1/exec"),
+    false,
+  );
+  assert.equal(contracts.supportsIdempotency("POST", "/api/auth/login"), false);
+  assert.equal(contracts.apiErrorCodeForStatus(401), "unauthenticated");
+  assert.equal(contracts.apiErrorCodeForStatus(404), "not_found");
+  assert.equal(contracts.apiErrorCodeForStatus(502), "upstream_failed");
+});
+
+test("idempotency middleware does not execute an active operation twice", async (t) => {
+  const database = await import("../dist/db.js");
+  const userId = crypto.randomUUID();
+  const user = database.createUser({
+    id: userId,
+    username: `idempotency-${userId}`,
+    passwordHash: "test-only",
+    role: "member",
+  });
+  t.after(() => database.deleteUser(userId));
+
+  const { idempotencyContract } = await import("../dist/idempotency.js");
+  const operationId = crypto.randomUUID();
+  const input = { name: "active operation", kind: "local" };
+  const headers = new Map([
+    ["content-type", "application/json"],
+    ["idempotency-key", operationId],
+  ]);
+  const request = {
+    method: "POST",
+    path: "/api/hosts",
+    originalUrl: "/api/hosts",
+    body: input,
+    get: (name) => headers.get(name.toLowerCase()),
+    user,
+  };
+  const createResponse = () => {
+    const responseHeaders = new Map();
+    const listeners = new Map();
+    const response = {
+      statusCode: 200,
+      body: undefined,
+      status(status) {
+        this.statusCode = status;
+        return this;
+      },
+      setHeader(name, value) {
+        responseHeaders.set(name.toLowerCase(), String(value));
+        return this;
+      },
+      json(body) {
+        this.body = body;
+        return this;
+      },
+      once(event, listener) {
+        listeners.set(event, listener);
+        return this;
+      },
+    };
+    return { response, responseHeaders, listeners };
+  };
+
+  const first = createResponse();
+  let nextCalls = 0;
+  idempotencyContract(request, first.response, () => {
+    nextCalls += 1;
+  });
+  assert.equal(nextCalls, 1);
+
+  const concurrent = createResponse();
+  idempotencyContract(request, concurrent.response, () => {
+    nextCalls += 1;
+  });
+  assert.equal(nextCalls, 1);
+  assert.equal(concurrent.response.statusCode, 202);
+  assert.equal(concurrent.response.body.code, "operation_in_progress");
+  assert.equal(concurrent.responseHeaders.get("retry-after"), "1");
+
+  first.response.json({ host: { id: "host-1" } });
+  const replay = createResponse();
+  idempotencyContract(request, replay.response, () => {
+    nextCalls += 1;
+  });
+  assert.equal(nextCalls, 1);
+  assert.equal(replay.response.statusCode, 200);
+  assert.deepEqual(replay.response.body, { host: { id: "host-1" } });
+  assert.equal(replay.responseHeaders.get("idempotency-replayed"), "true");
+});
+
+test("session summary distinguishes ownership from active writer", async () => {
+  const { mapThread } = await import("../dist/sessions.js");
+  const session = mapThread({ id: "thread-1", source: "desktop" });
+  assert.equal(session.liveOwner, null);
+  assert.equal(session.ownership, "unknown");
 });
 
 test("rollout scan finds the active turn and its items", async () => {

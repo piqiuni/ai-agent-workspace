@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-11-28
-- 状态：路线已拆分；代码开发尚未开始
+- 状态：路线已拆分；M0 的 WP0.1–WP0.3 已完成，继续推进 WP0.4
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 
 ## GitHub 跟踪
@@ -63,7 +63,7 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 
 - [x] WP0.1 建立现有功能回归清单：Codex/AGY 列表、会话读取、实时 SSE、发送、排队、打断、审批、媒体和 HTTP/WS 服务映射。覆盖差异与验收约束见 `docs/regression-checklist.md`。
 - [x] WP0.2 收敛本地开发拓扑：Vite HMR 请求 `/api`、SSE、WebSocket 和媒体请求都到达同一 Hub；记录端口、启动命令与验证结果，见 `docs/regression-checklist.md`。
-- [ ] WP0.3 冻结跨端 Hub API、会话 owner、错误码、幂等 operation ID 和 Provider capability schema，补契约测试。
+- [x] WP0.3 冻结兼容 Hub API 契约：补充稳定错误码、区分会话 ownership 与 active writer、定义 Provider capability vocabulary，并为用户级 JSON 写操作加入 Idempotency-Key 重放与未知结果保护；见 `docs/API.md`。
 - [ ] WP0.4 定义 Project、Workspace、Conversation、ConversationFork 的稳定标识和关联规则；项目是逻辑实体，工作区包含 Host、cwd、branch。
 - [ ] WP0.5 建立内存与进程数量基线，记录测试主机、空闲/打开会话/运行 Agent 三种测量条件。
 
@@ -237,4 +237,4 @@ UI、API 契约测试和 Provider capability 梳理可以并行；跨机器引�
 
 ## 下一步
 
-从 WP0.1 开始，读取现有 API/测试，验证浏览器开发模式的 `/api`、SSE、WebSocket 和媒体请求，再建立当前功能基线。完成 WP0 后再创建 Tauri 外壳，不在第一步同时重写 Provider、Gateway 和 Hub。
+继续 WP0.4：为 Project、Workspace、Conversation、ConversationFork 定义稳定标识和关联规则；完成 WP0 后再创建 Tauri 外壳，不在第一步同时重写 Provider、Gateway 和 Hub。

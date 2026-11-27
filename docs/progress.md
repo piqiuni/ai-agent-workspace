@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-28
-- 总体状态：开发计划、GitHub 仓库、Project 看板与任务跟踪初始化已完成；产品代码工作尚未开始
+- 总体状态：GitHub 跟踪初始化已完成；M0 的 WP0.1–WP0.3 已实现并验证
 - 当前 Milestone：M0 · 开发底座
-- 当前工作包：WP0.3 · 冻结 Hub API 与 Provider capability 契约
-- 下一步：盘点现有 API、Host owner 和错误语义，定义兼容的契约及测试边界
+- 当前工作包：WP0.4 · Project / Workspace / Conversation 标识与关系
+- 下一步：为逻辑 Project、多 Host Workspace、原生 Conversation 与 Fork 定义稳定标识、来源关系和兼容映射
 - 阻塞：无
 
 ## 已完成
@@ -20,6 +20,7 @@
 - [x] 基线验证：`npm run typecheck` 通过、`npm test` 6/6 通过、`npm audit` 0 漏洞。
 - [x] WP0.1：建立现有功能回归矩阵，区分自动覆盖、条件覆盖和真实 Provider/Agent 验收缺口。
 - [x] WP0.2：Vite `/api`、SSE、媒体、Agent WebSocket、`/svc` WebSocket 与 HMR 均经运行验证到达正确服务。
+- [x] WP0.3：冻结 API error/ownership/Provider vocabulary；加入按用户作用域的 JSON 写操作幂等处理、响应重放和 outcome-unknown 防重放。
 
 ## 本轮变更
 
@@ -48,3 +49,12 @@
 - 验收/测试：临时 Hub + Vite 实测 HMR WebSocket、同源 health/login、SSE headers、媒体上传下载字节一致、Agent WS 认证拒绝和 `/svc` WS 路由；`npm run typecheck`、`npm test` 6/6、`npm run build` 全通过。
 - 未完成与风险：真实 Agent 的服务数据帧及公网 Tunnel 行为未测；不在本轮连接真实 CLI 会话。
 - 下一步：开始 WP0.3，整理并冻结兼容 Hub API、owner、错误码与 Provider capability schema。
+
+### 2026-11-28 · WP0.3 API 与 Provider 契约
+
+- 结果：新增共享 Provider/ownership/error vocabulary；SessionSummary 保留 `liveOwner` 并新增 `ownership`；错误响应保留 `error` 并增加稳定 `code`。用户级 JSON mutations 支持 UUID `Idempotency-Key`、同请求响应重放、冲突检测、并行处理中提示及进程中断后的 unknown 结果保护。
+- 安全边界：Agent token、service token 和任意命令输出不进入持久化操作缓存；multipart 请求绕过 JSON 幂等层；请求指纹使用服务端密钥。失败结果未知时返回 operation ID，不自动重放写操作。
+- 文件：更新 `docs/API.md`、`docs/development-plan.md`、`docs/regression-checklist.md`；新增 `server/src/contracts.ts`、`apiErrors.ts`、`idempotency.ts`，调整 DB/API/session contracts 和 API client。
+- 验收/测试：`npm run typecheck` 通过；`npm test` 通过，9/9。测试覆盖 malformed JSON/未知路由错误码、UUID 校验、重放、同进程并发 202、key 重用冲突、按用户隔离、未决操作 unknown 和凭据/multipart 排除。
+- 未完成与风险：能力 descriptors 已形成共享类型，但运行时发现及 Provider-specific 能力仍留给 WP3；native-external/linked-readonly 目前尚无真实执行来源。
+- 下一步：开始 WP0.4，定义 Project、Workspace、Conversation、ConversationFork 的稳定 ID 与关联规则。

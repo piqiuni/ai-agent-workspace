@@ -133,6 +133,7 @@ function summaryOf(row: Record<string, unknown>, hostId: string): SessionSummary
     reasoningEffort: null,
     preview: conversation.preview,
     liveOwner: conversation.status === "running" ? "hub" : null,
+    ownership: conversation.status === "running" ? "hub-owned" : "unknown",
     rolloutPath: null,
   };
 }
@@ -163,6 +164,7 @@ function summaryFromConversation(conversation: AgyConversation): AgySessionSumma
     reasoningEffort: null,
     preview: conversation.preview,
     liveOwner: conversation.status === "running" ? "hub" : null,
+    ownership: conversation.status === "running" ? "hub-owned" : "unknown",
     rolloutPath: null,
     provider: "agy",
     conversationId: conversation.conversationId,
@@ -263,6 +265,7 @@ function emitMeta(state: AgyState): void {
 function emitStatus(state: AgyState, status: "running" | "idle"): void {
   state.session.status = status;
   state.session.liveOwner = status === "running" ? "hub" : null;
+  state.session.ownership = status === "running" ? "hub-owned" : "unknown";
   if (status === "running") state.session.updatedAt = Date.now();
   emit(state, "status", { threadId: state.session.id, status });
 }

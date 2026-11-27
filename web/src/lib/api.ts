@@ -1,3 +1,11 @@
+import type {
+  ApiErrorCode,
+  ProviderId,
+  SessionLiveOwner,
+  SessionOwnership,
+} from '../../../server/src/contracts.js';
+import { supportsIdempotency } from '../../../server/src/contracts.js';
+
 export type UserRole = 'admin' | 'user' | string;
 
 export interface User {
@@ -38,7 +46,7 @@ export interface Host extends HostInput {
   lastSeenAt: number | null;
   error: string | null;
   serverVersion: string | null;
-  providers?: string[];
+  providers?: ProviderId[];
 }
 
 export interface HostsResponse {
@@ -70,7 +78,8 @@ export interface SessionSummary {
   model: string | null;
   reasoningEffort: string | null;
   preview: string | null;
-  liveOwner: 'hub' | 'external' | null;
+  liveOwner: SessionLiveOwner;
+  ownership: SessionOwnership;
   rolloutPath?: string | null;
   lastTurnStatus?: string | null;
   provider?: 'codex' | 'agy';
@@ -216,38 +225,62 @@ export type ApprovalDecision =
 
 export class ApiError extends Error {
   readonly status: number;
+  readonly code: ApiErrorCode | null;
+  readonly operationId: string | null;
 
-  constructor(status: number, message: string) {
+  constructor(
+    status: number,
+    message: string,
+    code: ApiErrorCode | null = null,
+    operationId: string | null = null,
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
+    this.operationId = operationId;
   }
 }
 
 const API_ROOT = '/api';
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const method = (init?.method ?? 'GET').toUpperCase();
+  const headers = new Headers(init?.headers);
+  headers.set('Accept', 'application/json');
+  if (
+    supportsIdempotency(method, path) &&
+    !headers.has('Idempotency-Key')
+  ) {
+    headers.set('Idempotency-Key', globalThis.crypto.randomUUID());
+  }
   const response = await fetch(`${API_ROOT}${path}`, {
     ...init,
     credentials: 'same-origin',
-    headers: {
-      Accept: 'application/json',
-      ...init?.headers,
-    },
+    headers,
   });
 
   if (!response.ok) {
     let detail = response.statusText || `HTTP ${response.status}`;
+    let code: ApiErrorCode | null = null;
+    let operationId: string | null = null;
     try {
-      const body = await response.json() as { error?: unknown; message?: unknown };
+      const body = await response.json() as {
+        code?: ApiErrorCode;
+        error?: unknown;
+        message?: unknown;
+        operationId?: unknown;
+      };
       const candidate = body.error ?? body.message;
       if (typeof candidate === 'string' && candidate.trim()) {
         detail = candidate;
       }
+      code = body.code ?? null;
+      operationId = typeof body.operationId === 'string' ? body.operationId : null;
     } catch {
       // Non-JSON error bodies keep the status text.
     }
-    throw new ApiError(response.status, detail);
+    throw new ApiError(response.status, detail, code, operationId);
   }
 
   const text = await response.text();

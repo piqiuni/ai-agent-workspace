@@ -79,6 +79,18 @@ CREATE TABLE IF NOT EXISTS services (
   created_at INTEGER NOT NULL,
   last_used_at INTEGER
 );
+CREATE TABLE IF NOT EXISTS operations (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  operation_id TEXT NOT NULL,
+  request_hash TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('pending', 'completed', 'unknown')),
+  response_status INTEGER,
+  response_json TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, operation_id)
+);
+CREATE INDEX IF NOT EXISTS idx_operations_updated_at ON operations(updated_at);
 `);
 
 function rowToUser(row: Record<string, unknown>): User {
@@ -136,6 +148,81 @@ export function setPassword(username: string, passwordHash: string): void {
 
 export function deleteUser(id: string): void {
   db.prepare("DELETE FROM users WHERE id = ?").run(id);
+}
+
+export interface IdempotencyOperation {
+  userId: string;
+  operationId: string;
+  requestHash: string;
+  state: "pending" | "completed" | "unknown";
+  responseStatus: number | null;
+  responseJson: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+function rowToOperation(row: Record<string, unknown>): IdempotencyOperation {
+  return {
+    userId: String(row.user_id),
+    operationId: String(row.operation_id),
+    requestHash: String(row.request_hash),
+    state: String(row.state) as IdempotencyOperation["state"],
+    responseStatus: row.response_status === null ? null : Number(row.response_status),
+    responseJson: row.response_json === null ? null : String(row.response_json),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export function getIdempotencyOperation(
+  userId: string,
+  operationId: string,
+): IdempotencyOperation | null {
+  const row = db
+    .prepare("SELECT * FROM operations WHERE user_id = ? AND operation_id = ?")
+    .get(userId, operationId) as Record<string, unknown> | undefined;
+  return row ? rowToOperation(row) : null;
+}
+
+export function insertIdempotencyOperation(
+  userId: string,
+  operationId: string,
+  requestHash: string,
+): boolean {
+  const now = Date.now();
+  const result = db
+    .prepare(
+      `INSERT OR IGNORE INTO operations
+       (user_id, operation_id, request_hash, state, created_at, updated_at)
+       VALUES (?, ?, ?, 'pending', ?, ?)`,
+    )
+    .run(userId, operationId, requestHash, now, now);
+  return Number(result.changes) === 1;
+}
+
+export function completeIdempotencyOperation(
+  userId: string,
+  operationId: string,
+  status: number,
+  responseJson: string,
+): void {
+  db.prepare(
+    `UPDATE operations
+     SET state = 'completed', response_status = ?, response_json = ?, updated_at = ?
+     WHERE user_id = ? AND operation_id = ? AND state = 'pending'`,
+  ).run(status, responseJson, Date.now(), userId, operationId);
+}
+
+export function markIdempotencyOperationUnknown(userId: string, operationId: string): void {
+  db.prepare(
+    `UPDATE operations
+     SET state = 'unknown', updated_at = ?
+     WHERE user_id = ? AND operation_id = ? AND state = 'pending'`,
+  ).run(Date.now(), userId, operationId);
+}
+
+export function pruneIdempotencyOperations(before: number): void {
+  db.prepare("DELETE FROM operations WHERE updated_at < ?").run(before);
 }
 
 function rowToHost(row: Record<string, unknown>): HostRow {

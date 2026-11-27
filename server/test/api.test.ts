@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { spawn, execFileSync } from "node:child_process";
 
 const repo = path.resolve(import.meta.dirname, "..", "..");
@@ -57,7 +58,7 @@ async function call(pathname, init = {}) {
   } catch {
     /* keep text */
   }
-  return { status: response.status, body };
+  return { status: response.status, body, headers: response.headers };
 }
 
 async function waitForHealth() {
@@ -87,6 +88,7 @@ test("api", async (t) => {
 
   const anonymous = await call("/api/me");
   assert.equal(anonymous.status, 401);
+  assert.equal((anonymous.body as { code?: string }).code, "unauthenticated");
 
   const login = await call("/api/auth/login", {
     method: "POST",
@@ -100,6 +102,26 @@ test("api", async (t) => {
     body: { username: "admin", password: "nope" },
   });
   assert.equal(badLogin.status, 401);
+  assert.equal((badLogin.body as { code?: string }).code, "unauthenticated");
+
+  const malformedJson = await fetch(`${BASE}/api/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{",
+  });
+  assert.equal(malformedJson.status, 400);
+  assert.equal(
+    ((await malformedJson.json()) as { code?: string }).code,
+    "validation_failed",
+  );
+
+  const unknownRoute = await call("/api/not-a-route");
+  assert.equal(unknownRoute.status, 404);
+  assert.equal((unknownRoute.body as { code?: string }).code, "not_found");
+
+  const unknownService = await call("/svc/not-a-service/");
+  assert.equal(unknownService.status, 404);
+  assert.equal((unknownService.body as { code?: string }).code, undefined);
 
   const created = await call("/api/hosts", {
     method: "POST",
@@ -112,6 +134,72 @@ test("api", async (t) => {
   const hosts = await call("/api/hosts");
   assert.equal((hosts.body as { hosts: unknown[] }).hosts.length, 1);
 
+  const invalidOperation = await call("/api/hosts", {
+    method: "POST",
+    headers: { "Idempotency-Key": "not-a-uuid" },
+    body: { name: "invalid operation", kind: "local" },
+  });
+  assert.equal(invalidOperation.status, 400);
+  assert.equal((invalidOperation.body as { code?: string }).code, "invalid_operation_id");
+
+  const operationId = "550e8400-e29b-41d4-a716-446655440000";
+  const operationInput = { name: "idempotent host", kind: "local" };
+  const firstOperation = await call("/api/hosts", {
+    method: "POST",
+    headers: { "Idempotency-Key": operationId },
+    body: operationInput,
+  });
+  assert.equal(firstOperation.status, 200);
+  const operationHostId = (firstOperation.body as { host: { id: string } }).host.id;
+  const replayedOperation = await call("/api/hosts", {
+    method: "POST",
+    headers: { "Idempotency-Key": operationId },
+    body: operationInput,
+  });
+  assert.equal(replayedOperation.status, 200);
+  assert.equal((replayedOperation.body as { host: { id: string } }).host.id, operationHostId);
+  assert.equal(replayedOperation.headers.get("idempotency-replayed"), "true");
+
+  const reusedOperationId = await call("/api/hosts", {
+    method: "POST",
+    headers: { "Idempotency-Key": operationId },
+    body: { ...operationInput, name: "different request" },
+  });
+  assert.equal(reusedOperationId.status, 409);
+  assert.equal((reusedOperationId.body as { code?: string }).code, "idempotency_key_reused");
+
+  const operationDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  operationDb.prepare(
+    `UPDATE operations
+     SET state = 'pending', response_status = NULL, response_json = NULL
+     WHERE user_id = ? AND operation_id = ?`,
+  ).run((login.body as { user: { id: string } }).user.id, operationId);
+  operationDb.close();
+  const unknownOperation = await call("/api/hosts", {
+    method: "POST",
+    headers: { "Idempotency-Key": operationId },
+    body: operationInput,
+  });
+  assert.equal(unknownOperation.status, 409);
+  assert.equal((unknownOperation.body as { code?: string }).code, "operation_outcome_unknown");
+  assert.equal((unknownOperation.body as { operationId?: string }).operationId, operationId);
+  assert.equal((unknownOperation.body as { state?: string }).state, "outcome_unknown");
+
+  const agentOperationId = "550e8400-e29b-41d4-a716-446655440001";
+  const registeredAgent = await call("/api/agents", {
+    method: "POST",
+    headers: { "Idempotency-Key": agentOperationId },
+    body: { name: "test agent" },
+  });
+  assert.equal(registeredAgent.status, 200);
+  assert.ok((registeredAgent.body as { token: string }).token.length > 20);
+  const agentDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  const storedAgentOperation = agentDb.prepare(
+    "SELECT operation_id FROM operations WHERE operation_id = ?",
+  ).get(agentOperationId);
+  agentDb.close();
+  assert.equal(storedAgentOperation, undefined);
+
   const probe = await call(`/api/hosts/${hostId}/probe`, { method: "POST" });
   assert.equal(probe.status, 200);
   assert.equal((probe.body as { ok: boolean }).ok, true);
@@ -120,6 +208,7 @@ test("api", async (t) => {
   // must not require an SSH probe and deleting it must remove the proxy entry.
   const service = await call(`/api/hosts/${hostId}/services`, {
     method: "POST",
+    headers: { "Idempotency-Key": "550e8400-e29b-41d4-a716-446655440003" },
     body: { port: 6553, label: "test service" },
   });
   assert.equal(service.status, 200);
@@ -129,6 +218,12 @@ test("api", async (t) => {
   const serviceId = createdService.id;
   assert.match(createdService.hostLabel, /^[0-9a-f]{12}$/);
   assert.ok(createdService.token.length >= 20);
+  const serviceDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  const storedServiceOperation = serviceDb.prepare(
+    "SELECT operation_id FROM operations WHERE operation_id = ?",
+  ).get("550e8400-e29b-41d4-a716-446655440003");
+  serviceDb.close();
+  assert.equal(storedServiceOperation, undefined);
   const serviceList = await call(`/api/hosts/${hostId}/services`);
   assert.equal(serviceList.status, 200);
   assert.ok(
@@ -172,15 +267,22 @@ test("api", async (t) => {
   );
   const form = new FormData();
   form.set("file", new Blob([png], { type: "image/png" }), "pixel.png");
+  const mediaOperationId = "550e8400-e29b-41d4-a716-446655440002";
   const uploadResponse = await fetch(`${BASE}/api/hosts/${hostId}/media`, {
     method: "POST",
     body: form,
-    headers: { cookie },
+    headers: { cookie, "Idempotency-Key": mediaOperationId },
   });
   assert.equal(uploadResponse.status, 200);
   const uploaded = (await uploadResponse.json()) as { url: string; path: string; kind: string };
   assert.equal(uploaded.kind, "image");
   assert.match(uploaded.path, /pixel\.png$/);
+  const mediaDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  const storedMediaOperation = mediaDb.prepare(
+    "SELECT operation_id FROM operations WHERE operation_id = ?",
+  ).get(mediaOperationId);
+  mediaDb.close();
+  assert.equal(storedMediaOperation, undefined);
   const download = await fetch(`${BASE}${uploaded.url}`, { headers: { cookie } });
   assert.equal(download.status, 200);
   assert.equal(download.headers.get("content-type"), "image/png");
@@ -219,8 +321,15 @@ test("api", async (t) => {
     body: { username: "member1", password: "member-password-1" },
   });
   assert.equal(memberLogin.status, 200);
+  const memberOperation = await call("/api/hosts", {
+    method: "POST",
+    headers: { "Idempotency-Key": operationId },
+    body: operationInput,
+  });
+  assert.equal(memberOperation.status, 200);
+  assert.notEqual((memberOperation.body as { host: { id: string } }).host.id, operationHostId);
   const memberHosts = await call("/api/hosts");
-  assert.equal((memberHosts.body as { hosts: unknown[] }).hosts.length, 0);
+  assert.equal((memberHosts.body as { hosts: unknown[] }).hosts.length, 1);
   const forbidden = await call(`/api/hosts/${hostId}/sessions`);
   assert.equal(forbidden.status, 404);
   const forbiddenAgy = await call(`/api/hosts/${hostId}/agy/conversations`);

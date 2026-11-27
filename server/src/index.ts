@@ -26,6 +26,8 @@ import {
 import { agyRouter } from "./routes/agy.js";
 import { handleServiceUpgrade } from "./serviceSockets.js";
 import { env } from "./env.js";
+import { apiErrorContract, apiErrorHandler } from "./apiErrors.js";
+import { idempotencyContract } from "./idempotency.js";
 
 const app = express();
 app.disable("x-powered-by");
@@ -98,6 +100,8 @@ app.use((_req, res, next) => {
   next();
 });
 
+app.use(apiErrorContract);
+
 app.get("/api/health", (_req: Request, res: Response) => {
   res.json({ ok: true, version: "0.1.0" });
 });
@@ -116,6 +120,7 @@ app.use((req, res, next) => {
   next();
 });
 
+app.use(idempotencyContract);
 app.use(serviceRefererProxy);
 app.use(serviceHostProxy);
 
@@ -164,6 +169,11 @@ app.use("/api/hosts", requestsRouter);
 app.use("/api/hosts", mediaRouter);
 app.use("/api/hosts", servicesRouter);
 app.use("/svc", serviceProxyRouter);
+
+app.use("/api", (_req: Request, res: Response) => {
+  res.status(404).json({ error: "not found", code: "not_found" });
+});
+app.use(apiErrorHandler);
 
 // Cloudflare's tunnel adds a lot of round-trip latency per asset on a cold load.
 // Hash-named bundles never change, so they are cached for good; compressed
