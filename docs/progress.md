@@ -1,11 +1,11 @@
 # 开发进度
 
 - 更新时间：2026-11-28
-- 总体状态：GitHub 跟踪初始化已完成；M0 的 WP0.1–WP0.5 已实现并验证
-- 当前 Milestone：M0 · 开发底座（已完成）
-- 当前工作包：WP0 已完成，准备开始 WP1.1 · Windows Tauri 开发壳
-- 下一步：准备 Tauri 2 所需的 Rust MSVC toolchain，然后让 `tauri dev` 复用 `web/` 与 Vite dev server
-- 阻塞：WP1.1 前置工具缺失：当前主机未发现 `cargo` 或 `rustc`；WP0.5 无阻塞
+- 总体状态：M0 已完成；M1 的 WP1.1 已实现并验证，WP1 继续进行
+- 当前 Milestone：M1 · Windows 桌面核心（进行中）
+- 当前工作包：WP1.2 · HubClient 与 DesktopBridge 边界
+- 下一步：梳理现有 Web API 调用和浏览器存储，把网络客户端与桌面系统能力收敛到可替换接口
+- 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
 
@@ -23,6 +23,7 @@
 - [x] WP0.3：冻结 API error/ownership/Provider vocabulary；加入按用户作用域的 JSON 写操作幂等处理、响应重放和 outcome-unknown 防重放。
 - [x] WP0.4：定义 Project、Workspace、Conversation、ConversationFork 身份与关系；区分逻辑 Project ID 和 Provider-native project ID。
 - [x] WP0.5：记录 Windows 11 Pro build 26300 上 Hub 空闲、Edge 打开合成会话、三个在线 Agent connector 三种状态的进程树基线；方法、读数和非覆盖范围见 `docs/resource-baseline.md`。
+- [x] WP1.1：创建 Tauri 2 工程，复用 `web/` React UI；`npm run tauri:dev` 同时启动 Hub/Vite 并连接桌面 WebView。
 
 ## 本轮变更
 
@@ -78,4 +79,13 @@
 - 实测：Hub 空闲 1 个产品进程，55.8 MiB Working Set / 30.0 MiB Private Bytes；单会话 + 1 connector 汇总 11 个进程，690.1 / 383.4 MiB；单会话 + 3 connectors 汇总 14 个进程，905.8 / 494.5 MiB。均为 8 次、1 秒间隔采样的中位数/众数。
 - 限制：Edge headless 约占 252–261 MiB 私有字节；当前不是 Tauri 壳。Agent 没有真实模型推理，未启用两个服务预览，所以 300/600 MiB 目标尚未完成校准。
 - 验收/测试：复跑 `npm run baseline:resources`，生产构建和三状态采样通过，临时进程与测试数据已清理；`npm run typecheck` 通过，`npm test` 通过（10/10）。
-- 下一步：开始 WP1.1；先准备 Windows Rust MSVC toolchain。本机 `cargo`/`rustc` 尚不可用，Tauri 原生编译验证未开始。
+- 下一步：开始 WP1.2；设计和开发计划已列出 `HubClient` / `DesktopBridge` 的职责边界。
+
+### 2026-11-28 · WP1.1 Windows Tauri 开发壳
+
+- 结果：新增 Tauri 2 Rust 工程与 Windows 桌面配置；共享 `web/` 页面由 Vite 提供，`tauri dev` 的 `beforeDevCommand` 同时启动 Hub 与 Vite。日常 UI 修改不需要重建安装包。
+- 文件：新增 `src-tauri/`；安装 `@tauri-apps/cli` 并增加 `tauri:dev` / `tauri:build` 命令；更新 README 与开发计划。
+- 本机工具链：Rust `1.100.1` MSVC、Visual Studio Build Tools 2022、Windows SDK `10.0.26100.0`、WebView2 `158.0.4370.45`；这些是开发机依赖，不纳入仓库。
+- 验收/测试：`npx tauri info` 识别全部 Windows 依赖；首次 `npm run tauri:dev` 完成原生编译并启动 App。进程窗口标题/句柄/响应状态正常，挂载 1 个 WebView2 子进程；Hub health 与 Vite 页面均返回 HTTP 200。`npm run typecheck` 通过，`npm test` 10/10 通过。
+- 限制：Windows 自动屏幕读取权限被拒绝，本轮未能获取桌面截图；已完成进程与本机联通性 smoke test，视觉回归仍可在后续 Tauri dev 验收中补做。
+- 下一步：实现 WP1.2 的共享 `HubClient` 与 `DesktopBridge` 边界。

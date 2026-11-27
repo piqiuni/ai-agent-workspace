@@ -15,6 +15,8 @@
     "build:web": "vite build --config web/vite.config.ts",
     "build:server": "tsc -p server/tsconfig.json",
     "start": "node server/dist/index.js",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
     "baseline:resources": "npm run build && node scripts/measure-resource-baseline.mjs",
     "typecheck": "tsc -p server/tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit",
     "test": "node --import tsx --test server/test/unit.test.ts server/test/api.test.ts"
@@ -24,6 +26,7 @@
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.12.6",
     "@types/express": "^4.17.21",
     "@types/node": "^22.10.2",
     "@types/react": "^19.0.2",

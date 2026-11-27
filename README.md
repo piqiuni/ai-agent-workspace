@@ -7,8 +7,8 @@
 ## 当前状态
 
 - 产品与架构方向：已确认。
-- Windows 桌面开发壳：未开始。
-- 当前下一步：M0，建立可重复的浏览器与 Tauri 开发验证流程。
+- Windows 桌面开发壳：WP1.1 已完成，Tauri 原生启动与共享 React UI 验证通过。
+- 当前下一步：WP1.2 实现 `HubClient` / `DesktopBridge` 边界。
 - 仓库：[piqiuni/ai-agent-workspace](https://github.com/piqiuni/ai-agent-workspace)（私有）；Issues 表示任务，Milestones 表示交付阶段，Projects 用于看板和状态跟踪。
 
 ## 从哪里开始
@@ -30,6 +30,8 @@
 
 ## 当前基线
 
-现有实现使用 Node 22、Express、React 19、Vite 和 TypeScript。`npm run dev` 启动 Hub 与 Vite 开发服务器；浏览器开发模式的 API 转发需先按开发计划确认并收敛。Tauri 工程尚未创建。不要为 UI 的每次改动构建或安装发布包。
+现有实现使用 Node 22、Express、React 19、Vite 和 TypeScript。`npm run dev` 启动 Hub 与 Vite 开发服务器；`npm run tauri:dev` 复用同一开发服务器打开桌面 WebView。浏览器开发模式仍可单独使用 `npm run dev`；日常 UI 改动不需要构建或安装发布包。
+
+Windows 原生开发需要 Rust MSVC toolchain、Visual Studio C++ Build Tools、Windows SDK 与 WebView2。开发期运行 `npm run tauri:dev`，阶段验收时才使用 `npm run tauri:build`。
 
 新项目以 `codex-hub` 为控制面主干；cc-gui、Codeg 和 Herdr 是指定模块的工程参考，不整仓替换或复制。

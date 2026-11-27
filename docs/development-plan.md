@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-11-28
-- 状态：路线已拆分；M0 的 WP0.1–WP0.5 已完成，WP1.1 准备开始
+- 状态：路线已拆分；M0 已完成，M1 的 WP1.1 已完成，WP1.2 准备开始
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 
 ## GitHub 跟踪
@@ -73,7 +73,7 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 
 **优先级：P0。依赖：WP0.1–WP0.3。**
 
-- [ ] WP1.1 创建 Tauri 2 工程，复用 `web/` React UI；`tauri dev` 连接 Vite `devUrl`，不为每次 UI 修改构建安装包。
+- [x] WP1.1 创建 Tauri 2 工程，复用 `web/` React UI；`npm run tauri:dev` 连接 Vite `devUrl` 并启动 Hub/Vite，不为每次 UI 修改构建安装包。
 - [ ] WP1.2 实现 `HubClient` 和 `DesktopBridge` 边界；网页与 Tauri 使用相同业务组件，系统 API 只从桥接层进入。
 - [ ] WP1.3 App 启动、探活、停止本机 Gateway/Node sidecar；窗口关闭与退出行为明确，崩溃有日志和可见错误。
 - [ ] WP1.4 实现单实例、托盘和基础窗口恢复；全局快捷键列为后续体验验收，不阻塞首个桌面闭环。
@@ -237,4 +237,4 @@ UI、API 契约测试和 Provider capability 梳理可以并行；跨机器引�
 
 ## 下一步
 
-WP0 已完成。开始 WP1.1 前先准备 Windows Tauri 开发工具链；当前主机没有 `cargo`/`rustc`，需安装 Rust MSVC toolchain 后创建共享 `web/` UI 的 Tauri 2 开发壳。每次 UI 修改仍以浏览器快速验证，原生能力则在 Tauri dev 中验收。
+WP1.1 已完成。下一步实现 WP1.2：定义 `HubClient` 与 `DesktopBridge` 边界，确保浏览器和 Tauri 复用同一套业务组件，并把系统 API 收敛到桥接层。
