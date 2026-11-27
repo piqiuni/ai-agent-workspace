@@ -9,7 +9,7 @@
 - 产品与架构方向：已确认。
 - Windows 桌面开发壳：未开始。
 - 当前下一步：M0，建立可重复的浏览器与 Tauri 开发验证流程。
-- 仓库：私有 GitHub 仓库；Issues 表示任务，Milestones 表示交付阶段，Projects 用于看板和状态跟踪。
+- 仓库：[piqiuni/ai-agent-workspace](https://github.com/piqiuni/ai-agent-workspace)（私有）；Issues 表示任务，Milestones 表示交付阶段，Projects 用于看板和状态跟踪。
 
 ## 从哪里开始
 

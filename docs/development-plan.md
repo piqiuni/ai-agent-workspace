@@ -4,6 +4,23 @@
 - 状态：路线已拆分；代码开发尚未开始
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 
+## GitHub 跟踪
+
+- Repository：[piqiuni/ai-agent-workspace](https://github.com/piqiuni/ai-agent-workspace)
+- Project Board：待完成 `project` OAuth 授权后创建
+- Issue 索引：
+
+| 工作包 | Issue | 工作包 | Issue |
+| --- | --- | --- | --- |
+| WP0 | [#1](https://github.com/piqiuni/ai-agent-workspace/issues/1) | WP7 | [#8](https://github.com/piqiuni/ai-agent-workspace/issues/8) |
+| WP1 | [#2](https://github.com/piqiuni/ai-agent-workspace/issues/2) | WP8 | [#9](https://github.com/piqiuni/ai-agent-workspace/issues/9) |
+| WP2 | [#3](https://github.com/piqiuni/ai-agent-workspace/issues/3) | WP9 | [#10](https://github.com/piqiuni/ai-agent-workspace/issues/10) |
+| WP3 | [#4](https://github.com/piqiuni/ai-agent-workspace/issues/4) | WP10 | [#11](https://github.com/piqiuni/ai-agent-workspace/issues/11) |
+| WP4 | [#5](https://github.com/piqiuni/ai-agent-workspace/issues/5) | WP11 | [#12](https://github.com/piqiuni/ai-agent-workspace/issues/12) |
+| WP5 | [#6](https://github.com/piqiuni/ai-agent-workspace/issues/6) | WP12 | [#13](https://github.com/piqiuni/ai-agent-workspace/issues/13) |
+| WP6 | [#7](https://github.com/piqiuni/ai-agent-workspace/issues/7) | WP13 | [#14](https://github.com/piqiuni/ai-agent-workspace/issues/14) |
+- Milestone 规则：[M0](https://github.com/piqiuni/ai-agent-workspace/milestone/1)、[M1](https://github.com/piqiuni/ai-agent-workspace/milestone/2)、[M2](https://github.com/piqiuni/ai-agent-workspace/milestone/3)、[M3](https://github.com/piqiuni/ai-agent-workspace/milestone/4)、[M4](https://github.com/piqiuni/ai-agent-workspace/milestone/5)
+
 ## 文档与 GitHub 的分工
 
 | 内容 | 唯一来源 | 用途 |

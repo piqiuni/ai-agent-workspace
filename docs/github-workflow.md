@@ -53,6 +53,7 @@ Milestone 不设置未经验证的日历截止日期。阶段内的 Issue 全部
 
 ## 入口
 
-- Repository：创建后填写链接。
-- Project Board：创建后填写链接。
+- Repository：[piqiuni/ai-agent-workspace](https://github.com/piqiuni/ai-agent-workspace)
+- Project Board：等待 GitHub CLI 的 `project` OAuth 授权后补入。
+- Milestones：[M0](https://github.com/piqiuni/ai-agent-workspace/milestone/1)、[M1](https://github.com/piqiuni/ai-agent-workspace/milestone/2)、[M2](https://github.com/piqiuni/ai-agent-workspace/milestone/3)、[M3](https://github.com/piqiuni/ai-agent-workspace/milestone/4)、[M4](https://github.com/piqiuni/ai-agent-workspace/milestone/5)
 - 当前阶段与下一步：见 `docs/progress.md`。
