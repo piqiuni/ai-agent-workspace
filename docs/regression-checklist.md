@@ -20,6 +20,32 @@ npm test
 
 API smoke test 使用临时数据库、回环本地 Host 和独立测试用户；不调用真实模型，不访问生产数据。每次更新基线时应重新执行并记录提交号和结果。
 
+## 本地浏览器开发拓扑
+
+`npm run dev` 并行启动 Hub 与 Vite：
+
+| 进程 | 默认地址 | 用途 |
+| --- | --- | --- |
+| Express Hub | `http://127.0.0.1:8060` | API、SSE、Agent 与服务映射 |
+| Vite | `http://localhost:5173` | React 开发页面与 HMR |
+
+Vite 将 `/api` 和 `/svc` 转发到 Hub，并为两条路径启用 WebSocket upgrade。默认目标是 `http://127.0.0.1:8060`；需要自定义时，在启动 Vite 前设置 `CODEX_HUB_DEV_TARGET`。UI 使用相对路径 `/api`，因此浏览器 API、SSE、媒体与 Agent/service WebSocket 都从 Vite 同源入口进入。
+
+2026-11-28 运行验证：
+
+| 探测 | 结果 |
+| --- | --- |
+| Vite `/` 返回带 `/@vite/client` 的页面 | 通过 |
+| Vite HMR WebSocket 收到 `{"type":"connected"}` | 通过 |
+| Vite `/api/health` 返回 Hub JSON，而非 Vite HTML | 通过 |
+| 通过 Vite 登录并请求 `/api/me` | 通过 |
+| 通过 Vite 建立 SSE 响应，Content-Type 为 `text/event-stream` | 通过 |
+| 通过 Vite 上传并下载媒体，字节一致 | 通过 |
+| `/api/agent/ws` 无效 token 经 Vite 转发后以 4401 关闭 | 通过 |
+| `/svc/...` WebSocket 携带 Hub Cookie 后由 Hub 返回 404 `service not found` | 通过；确认 upgrade 到达 Hub，不代表真实 Agent 服务帧已验证 |
+
+运行时检查使用临时 Hub 数据目录、临时测试账户和不可达的本机 `ws` Host；未连接真实 CLI 会话。真实 Agent 到远程服务的数据帧、Vite HMR 与 `/svc` 在公网 Tunnel 下的行为仍需分别验证。
+
 ## 能力回归矩阵
 
 | 能力 | 当前实现入口 | 自动化覆盖 | 真实运行验收 / 当前缺口 |
