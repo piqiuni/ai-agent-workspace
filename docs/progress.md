@@ -1,11 +1,11 @@
 # 开发进度
 
 - 更新时间：2026-11-28
-- 总体状态：开发计划、GitHub 仓库与任务跟踪初始化已完成；产品代码工作尚未开始
+- 总体状态：开发计划、GitHub 仓库、Project 看板与任务跟踪初始化已完成；产品代码工作尚未开始
 - 当前 Milestone：M0 · 开发底座
 - 当前工作包：WP0.1 · 建立现有功能回归清单
-- 下一步：完成 Project 看板授权与关联，然后推进 WP0.1，逐项确认 Codex/AGY、SSE、排队、审批、媒体和服务映射的现有验证方式
-- 阻塞：GitHub Projects v2 等待一次性设备授权，当前 CLI 缺少 `project` OAuth scope
+- 下一步：推进 WP0.1，逐项确认 Codex/AGY、SSE、排队、审批、媒体和服务映射的现有验证方式
+- 阻塞：无
 
 ## 已完成
 
@@ -15,7 +15,8 @@
 - [x] 将长期设计、执行计划、进度、开工提示词和 ADR 分离。
 - [x] 创建私有 GitHub Repository、5 个 Milestones 和首批 14 个 Work Package Issues。
 - [x] 推送初始提交 `9df0fb7` 到 `main`。
-- [ ] 创建并关联 GitHub Projects v2 看板（等待 `project` scope 授权）。
+- [x] 创建 GitHub Projects v2 开发看板，关联仓库与 14 个工作包 Issue；按 Status 分列，状态统一为 Backlog、Ready、In Progress、Blocked、Review、Done。
+- [x] 将 WP0 Issue 移至 Ready，其余工作包保持 Backlog。
 - [x] 基线验证：`npm run typecheck` 通过、`npm test` 6/6 通过、`npm audit` 0 漏洞。
 - [ ] 验证浏览器 Vite 开发服务器与 Express Hub API 的代理拓扑。
 
@@ -23,10 +24,10 @@
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
 
-### 2026-11-28 · 初始化开发仓库
+### 2026-11-28 · 完成 GitHub 看板初始化
 
-- 结果：建立新目录和私有仓库；创建 M0–M4、WP0–WP13 对应 Issue；完成 GitHub 工作流和开工提示词。
-- 文件：`README.md`、`AGENTS.md`、`docs/ai-agent-workspace-design.md`、`docs/development-plan.md`、`docs/progress.md`、`docs/development-master-prompt.md`、`docs/github-workflow.md`、`docs/adr/0001-product-baseline.md`。
-- 验收/测试：初始提交已推送；依赖安装成功；TypeScript 检查通过；6/6 测试通过；npm 安全审计 0 漏洞。
-- 未完成与风险：Project v2 需完成 GitHub CLI `project` scope 授权；WP0.1 之后再验证本地开发代理拓扑。
-- 下一步：将 14 个 Issue 加入 Project 并设定工作流，然后从 WP0.1 开始。
+- 结果：创建 `AI Agent Workspace` Project 与 `开发看板` Board 视图，关联仓库与 WP0–WP13 共 14 个 Issue；状态按本地工作流分列，WP0 已设为 Ready。
+- 文件：更新 `docs/development-plan.md`、`docs/github-workflow.md`、`docs/progress.md` 中的看板入口和状态。
+- 验收/测试：已验证 Board 视图按 Status 分列、仓库关联成功、14 个 Issue 均已加入并映射到各自 Milestone；状态统计为 1 Ready、13 Backlog；`project` OAuth scope 已生效。
+- 未完成与风险：产品代码尚未开始；本地开发代理拓扑仍待 WP0.1/WP0.2 验证。
+- 下一步：从 WP0.1 开始建立现有功能回归清单。

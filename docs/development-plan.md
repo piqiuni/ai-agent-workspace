@@ -7,7 +7,7 @@
 ## GitHub 跟踪
 
 - Repository：[piqiuni/ai-agent-workspace](https://github.com/piqiuni/ai-agent-workspace)
-- Project Board：待完成 `project` OAuth 授权后创建
+- Project Board：[AI Agent Workspace · 开发看板](https://github.com/users/piqiuni/projects/1/views/2)
 - Issue 索引：
 
 | 工作包 | Issue | 工作包 | Issue |
