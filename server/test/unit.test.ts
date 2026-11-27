@@ -106,6 +106,18 @@ test("conversation identity keys remain stable and collision-resistant across tu
     conversationIdentityKey({ ...identity, providerInstanceId: "work" }),
     key,
   );
+  assert.notEqual(
+    conversationIdentityKey({
+      providerId: "codex",
+      hostId: "host:one",
+      nativeId: "thread:one",
+    }),
+    conversationIdentityKey({
+      providerId: "codex",
+      hostId: "host",
+      nativeId: "one:thread:one",
+    }),
+  );
 });
 
 test("idempotency middleware does not execute an active operation twice", async (t) => {
