@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-11-28
-- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.2 已完成
+- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.4 已完成
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 
 ## GitHub 跟踪
@@ -76,7 +76,7 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 - [x] WP1.1 创建 Tauri 2 工程，复用 `web/` React UI；`npm run tauri:dev` 连接 Vite `devUrl` 并启动 Hub/Vite，不为每次 UI 修改构建安装包。
 - [x] WP1.2 实现可配置的 `HubClient` 和 `DesktopBridge` 边界；网页与 Tauri 使用相同业务组件，网络、存储、剪贴板和外链 API 经统一接口进入。
 - [x] WP1.3 App 启动、探活、停止本机 Gateway/Node sidecar；窗口关闭与退出行为明确，崩溃有日志和可见错误。
-- [ ] WP1.4 实现单实例、托盘和基础窗口恢复；全局快捷键列为后续体验验收，不阻塞首个桌面闭环。
+- [x] WP1.4 实现单实例、托盘和基础窗口恢复；全局快捷键列为后续体验验收，不阻塞首个桌面闭环。
 - [ ] WP1.5 创建 Windows 安装包并做一次干净环境安装/卸载/升级 smoke test。
 
 **WP1.2 验收：**业务 API、SSE、媒体 URL 共用可配置 `HubClient`；浏览器默认 `DesktopBridge` 与可注入桌面实现使用同一契约；React 组件不直接访问 localStorage、剪贴板或外链打开 API；类型检查、单元测试和生产构建通过。
@@ -89,6 +89,14 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 - 首次管理员创建受 `CODEX_HUB_ALLOW_INITIAL_SETUP` 控制，并使用 SQLite 事务避免并发初始化创建多个管理员。
 - 验证：`npm run typecheck`、`npm test`（14/14）、`npm run build`、`cargo check`、`npm run tauri:build`；Tauri dev 与 release exe 均验证 Gateway health 200。
 - 设计取舍见 [ADR 0003](adr/0003-gateway-lifecycle.md)。
+
+**WP1.4 验收结果：**
+
+- Tauri 注册单实例插件；重复启动只唤醒并聚焦已有主窗口，不创建第二个 App/Gateway 实例。
+- 托盘左键和 `Open AI Agent Workspace` 菜单恢复主窗口；关闭窗口继续隐藏到托盘，`Quit` 触发正常 App 退出路径。
+- 注册窗口状态插件并开放 `window-state:default` capability，窗口位置、大小、最大化状态由插件持久化恢复。
+- 全局快捷键不纳入本工作包，留到后续体验工作包；不影响首个桌面闭环。
+- 验证：`cargo check`、`npm run typecheck`、`npm test`（14/14）；Tauri dev 重复启动实测 App 进程数 1、Gateway listener 数 1。
 
 **WP1 整体验收：**无需手工启动命令行即可打开 App；UI 修改可在浏览器和 Tauri dev 里快速反馈；安装包只在阶段验收使用；Gateway 不因关掉主窗口而意外丢失运行任务。
 
@@ -248,4 +256,4 @@ UI、API 契约测试和 Provider capability 梳理可以并行；跨机器引�
 
 ## 下一步
 
-WP1.1–WP1.2 已完成。下一步实现 WP1.3：由 App 启动、探活和停止本机 Gateway/Node sidecar，并明确窗口关闭、退出和崩溃行为。
+WP1.1–WP1.4 已完成。下一步实现 WP1.5：在干净 Windows 环境完成 MSI/NSIS 安装、卸载和升级 smoke test。

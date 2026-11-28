@@ -7,8 +7,8 @@
 ## 当前状态
 
 - 产品与架构方向：已确认。
-- Windows 桌面开发壳：WP1.1–WP1.3 已完成，Tauri 原生启动、共享 React UI 和 Gateway sidecar 生命周期验证通过。
-- 当前下一步：WP1.4 实现单实例、托盘和基础窗口恢复。
+- Windows 桌面开发壳：WP1.1–WP1.4 已完成，Tauri 原生启动、共享 React UI、Gateway sidecar 生命周期、单实例和托盘窗口恢复验证通过。
+- 当前下一步：WP1.5 在干净 Windows 环境完成安装、卸载和升级 smoke test。
 - 仓库：[piqiuni/ai-agent-workspace](https://github.com/piqiuni/ai-agent-workspace)（私有）；Issues 表示任务，Milestones 表示交付阶段，Projects 用于看板和状态跟踪。
 
 ## 从哪里开始

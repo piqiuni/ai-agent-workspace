@@ -61,6 +61,10 @@ fn install_tray(app: &mut tauri::App) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            show_main(app);
+        }))
+        .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(GatewayState::default())
         .invoke_handler(tauri::generate_handler![gateway_status, restart_gateway])
         .setup(|app| {
