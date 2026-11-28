@@ -4,7 +4,7 @@
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互
-- 下一步：补齐 Codex SSE/审批契约 fixture，再执行真实 CLI 安全验收
+- 下一步：验收 Codex TUI 原生 `/` 交互，再评估真实会话权限/owner 安全测试
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -31,13 +31,15 @@
 
 ### 2026-11-28 · WP3.1 Codex 交互契约覆盖（进行中）
 
-- 结果：扩展可控 app-server fixture，集成验证空闲会话发送和 model/effort/readonly 参数、运行中 steer、排队请求、活动 turn interrupt、无活动 turn 冲突、外部 writer 锁冲突后的排队回退，以及 SSE snapshot/增量/重连重放。
+- 结果：扩展可控 app-server fixture，集成验证空闲会话发送和 model/effort/readonly 参数、运行中 steer、排队请求、活动 turn interrupt、无活动 turn 冲突、外部 writer 锁冲突后的排队回退、SSE snapshot/增量/重连重放及审批请求回执。
 - SSE：事件缓冲重放仍保留原事件 ID；连接断开清理提前注册，覆盖 Provider 尚未完成首个异步 snapshot 时客户端离开的情况。确定性 fixture 不依赖本机真实 Codex 会话。
-- 文件：更新 `server/src/routes/sessions.ts`、`server/test/api.test.ts`、`docs/development-plan.md` 和本文件。
-- 验收/测试：`npm test`（19/19）、`npm run typecheck`、`npm run build`、`git diff --check` 通过。测试断言实际 JSON-RPC 方法、参数、SSE event 与 Last-Event-ID，而不只是 HTTP 路由存在。
-- 未完成与风险：Codex 原生 `/` 命令行为、审批请求处理和真实 CLI/provider 权限行为仍未覆盖；本轮仅为合成 app-server fixture。
+- 审批：session-scoped 回执现在核对 pending request 的 `threadId`；跨会话 ID 返回 404 且保留 pending，请求所属会话才能向 Provider 回传 decision。测试确认 JSON-RPC request ID 和 decision 均正确。
+- 真实 CLI：Codex CLI `0.172.0` 在隔离临时 `CODEX_HOME` 下完成 app-server `initialize` 和空 `thread/list`；没有连接真实 Hub、读取用户 rollout、创建会话或调用模型。
+- 文件：更新 `server/src/hub.ts`、`server/src/routes/requests.ts`、`server/test/api.test.ts`、`docs/development-plan.md` 和本文件。
+- 验收/测试：`npm test`（19/19）、`npm run typecheck`、`npm run build`、`git diff --check` 通过。测试断言实际 JSON-RPC 方法、参数、SSE event、Last-Event-ID、跨会话拒绝及 Provider 回执。
+- 未完成与风险：Codex TUI 原生 `/` 命令行为和真实会话权限/owner 安全验收仍未覆盖；本机 smoke 仅验证隔离环境下真实 app-server 的初始化和空会话列表。
 - GitHub：WP3 Issue #4 和 Project 卡保持 Open / In Progress；WP2 Issue #3 仍 Open / In Progress，pending-settle 等待 WP8。
-- 下一步：覆盖 app-server 权限请求及回执，再评估安全的真实 CLI smoke 范围。
+- 下一步：验收 Codex TUI 原生 `/` 交互，再评估真实会话权限/owner 安全测试。
 
 ### 2026-11-28 · WP2.6 父子归档生命周期（进行中）
 

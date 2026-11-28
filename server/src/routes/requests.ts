@@ -52,9 +52,13 @@ requestsRouter.post(
       return;
     }
     const normalized = /^(approve|accept)/.test(decision) ? "approved" : "denied";
-    const ok = respondToRequest(user.id, host.id, String(req.params.requestId), {
-      decision: normalized,
-    });
+    const ok = respondToRequest(
+      user.id,
+      host.id,
+      String(req.params.requestId),
+      { decision: normalized },
+      String(req.params.sid),
+    );
     if (!ok) {
       res.status(404).json({ error: "request is no longer pending" });
       return;

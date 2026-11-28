@@ -26,10 +26,17 @@ export function respondToRequest(
   hostId: string,
   requestId: string,
   result: unknown,
+  expectedThreadId?: string,
 ): boolean {
   const cacheKey = `${userId}:${hostId}`;
   const request = pendingRequests.get(`${cacheKey}:${requestId}`);
   if (!request) return false;
+  if (
+    expectedThreadId !== undefined &&
+    String(request.params.threadId ?? "") !== expectedThreadId
+  ) {
+    return false;
+  }
   const connection = connections.get(cacheKey);
   if (!connection) return false;
   connection.respond(request.id, result);

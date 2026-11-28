@@ -382,6 +382,8 @@ test("api", async (t) => {
   let failThreadResume = false;
   const createdThreads: Record<string, unknown>[] = [];
   const appServerSockets = new Set<WebSocket>();
+  const rpcResponses: Record<string, unknown>[] = [];
+  let indexedThreadSocket: WebSocket | null = null;
   const fakeAppServer = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   fakeAppServer.on("connection", (socket) => {
     appServerSockets.add(socket);
@@ -392,7 +394,17 @@ test("api", async (t) => {
         method?: string;
         params?: Record<string, unknown>;
       };
-      if (request.id === undefined || !request.method) return;
+      if (
+        request.method &&
+        String(request.params?.threadId ?? "") === "indexed-codex-thread-1"
+      ) {
+        indexedThreadSocket = socket;
+      }
+      if (request.id === undefined) return;
+      if (!request.method) {
+        rpcResponses.push(request);
+        return;
+      }
       rpcCalls.push({ method: request.method, params: request.params ?? {} });
       const result =
         request.method === "initialize"
@@ -1437,6 +1449,44 @@ test("api", async (t) => {
   const incrementalId = Number(incrementalEvent.match(/id: (\d+)\nevent: turn/)?.[1]);
   assert.ok(incrementalId > snapshotId);
   assert.match(incrementalEvent, /fixture-live-turn/);
+
+  assert.ok(indexedThreadSocket);
+  indexedThreadSocket.send(JSON.stringify({
+    id: 9001,
+    method: "item/commandExecution/requestApproval",
+    params: {
+      threadId: "indexed-codex-thread-1",
+      turnId: "fixture-live-turn",
+      itemId: "fixture-command",
+      reason: "Run the requested test command?",
+    },
+  }));
+  const approvalEvent = await readUntil(firstReader, /event: request/);
+  assert.match(approvalEvent, /event: request/);
+  assert.match(approvalEvent, /Run the requested test command/);
+  const pendingRequests = await call(`/api/hosts/${rpcHostId}/requests`);
+  assert.equal(pendingRequests.status, 200);
+  assert.ok(
+    (pendingRequests.body as { requests: Array<{ id: number }> }).requests.some(
+      (request) => request.id === 9001,
+    ),
+  );
+
+  const wrongThreadDecision = await call(
+    `/api/hosts/${rpcHostId}/sessions/some-other-thread/approvals/9001`,
+    { method: "POST", body: { decision: "approved" } },
+  );
+  assert.equal(wrongThreadDecision.status, 404);
+  assert.equal(rpcResponses.some((response) => response.id === 9001), false);
+  const approvalDecision = await call(
+    `/api/hosts/${rpcHostId}/sessions/indexed-codex-thread-1/approvals/9001`,
+    { method: "POST", body: { decision: "approved" } },
+  );
+  assert.equal(approvalDecision.status, 200);
+  assert.deepEqual(
+    rpcResponses.find((response) => response.id === 9001),
+    { id: 9001, result: { decision: "approved" } },
+  );
   await firstReader.cancel();
 
   const reconnect = await fetch(streamUrl, {
