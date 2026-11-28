@@ -19,6 +19,7 @@
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
     "baseline:resources": "npm run build && node scripts/measure-resource-baseline.mjs",
+    "smoke:providers": "npm run build && node scripts/smoke-provider-ui.mjs",
     "typecheck": "tsc -p server/tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit",
     "test": "node --import tsx --test server/test/unit.test.ts server/test/api.test.ts server/test/services.test.ts server/test/project-groups.test.ts"
   },

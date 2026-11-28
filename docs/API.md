@@ -69,6 +69,10 @@ from `GET /api/providers` (all user Hosts) and
 `GET /api/providers/:provider?hostId=...` (one Provider on one Host). Existing
 `Host.providers` remains a list of provider IDs; it is not a capability grant.
 Descriptors are conservative metadata and do not authorize writes.
+`discover` covers indexed session metadata; `read` means full session
+transcript access. Claude Code currently supports `discover` but not `read`.
+Both list forms include `hostId` on every descriptor so clients can bind it
+to the selected host. A host outside the current user's scope returns 404.
 
 ## Stable entity identities
 

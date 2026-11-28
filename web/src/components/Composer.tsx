@@ -76,7 +76,14 @@ export function Composer({
   const [filesLoading, setFilesLoading] = useState(false);
   const [providerCapability, setProviderCapability] = useState<HostProviderCapability | null>(null);
 
-  const disabled = !hostId || !sessionId;
+  const capability =
+    providerCapability?.hostId === hostId && providerCapability.provider === provider
+      ? providerCapability
+      : null;
+  const hasSession = !!hostId && !!sessionId;
+  const disabled = !hasSession || (capability !== null && capability.capabilities.send !== 'supported');
+  const canInterrupt =
+    hasSession && (capability === null || capability.capabilities.interrupt === 'supported');
   const pendingKey = hostId && sessionId ? `codex.pending.${hostId}:${sessionId}` : '';
 
   useEffect(() => {
@@ -114,10 +121,6 @@ export function Composer({
   }, [text]);
 
   const isAgy = provider === 'agy' && Boolean(agyConversationId);
-  const nativeSlashSupported =
-    providerCapability?.hostId === hostId &&
-    providerCapability.provider === provider &&
-    providerCapability.capabilities.slash === 'supported';
   const matchedModel =
     models.find((entry) => entry.id === modelOverride) ??
     models.find((entry) => entry.id === sessionModel || entry.displayName === sessionModel);
@@ -197,6 +200,10 @@ export function Composer({
   }, [picker?.kind === 'files' ? picker.query ?? '' : '', hostId, sessionId]);
 
   const syncPicker = (value: string, caret: number) => {
+    if (isAgy) {
+      setPicker(null);
+      return;
+    }
     const before = value.slice(0, caret);
     const match = /(?:^|\s)@([^\s@/]*)$/.exec(before);
     if (!match) {
@@ -238,8 +245,8 @@ export function Composer({
 
   const queue = () => {
     if (!text.trim() || disabled) return;
-    if (!nativeSlashSupported && isNativeSlashCommandCandidate(text)) {
-      setError('Native slash commands are not supported by this Provider transport yet.');
+    if (isNativeSlashCommandCandidate(text)) {
+      setError('Native slash commands are not available in this composer.');
       return;
     }
     storePending([
@@ -256,8 +263,8 @@ export function Composer({
 
   const send = async () => {
     if (disabled || !text.trim() || busy) return;
-    if (!nativeSlashSupported && isNativeSlashCommandCandidate(text)) {
-      setError('Native slash commands are not supported by this Provider transport yet.');
+    if (isNativeSlashCommandCandidate(text)) {
+      setError('Native slash commands are not available in this composer.');
       return;
     }
     if (running) {
@@ -301,9 +308,9 @@ export function Composer({
   };
 
   const steer = async (message: PendingMessage) => {
-    if (!hostId || !sessionId || busy) return;
-    if (!nativeSlashSupported && isNativeSlashCommandCandidate(message.text)) {
-      setError('Native slash commands are not supported by this Provider transport yet.');
+    if (disabled || !hostId || !sessionId || busy) return;
+    if (isNativeSlashCommandCandidate(message.text)) {
+      setError('Native slash commands are not available in this composer.');
       return;
     }
     setBusy(true);
@@ -319,7 +326,7 @@ export function Composer({
   };
 
   const interrupt = async () => {
-    if (!hostId || !sessionId || busy) return;
+    if (!canInterrupt || !hostId || !sessionId || busy) return;
     setBusy(true);
     setError('');
     try {
@@ -477,7 +484,7 @@ export function Composer({
           <button
             type="button"
             className="button button--small button--danger"
-            disabled={busy}
+            disabled={busy || !canInterrupt}
             onClick={() => void interrupt()}
           >
             Interrupt
@@ -542,11 +549,9 @@ export function Composer({
           value={text}
           rows={1}
           placeholder={
-            disabled
-              ? 'Select a session to write'
-              : isAgy
-                ? 'Message Antigravity'
-                : 'Message Codex'
+            !hasSession ? 'Select a session to write'
+              : disabled ? 'Sending is unavailable'
+                : isAgy ? 'Message Antigravity' : 'Message Codex'
           }
           disabled={disabled}
           aria-label="Message"
@@ -613,7 +618,7 @@ export function Composer({
               icon={Square}
               label="Interrupt current turn"
               variant="danger"
-              disabled={disabled || busy}
+              disabled={!canInterrupt || busy}
               onClick={() => setConfirmInterrupt(true)}
             />
             {isAgy ? (

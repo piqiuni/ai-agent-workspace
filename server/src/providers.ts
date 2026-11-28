@@ -1,5 +1,6 @@
 import {
   PROVIDER_CAPABILITIES,
+  PROVIDER_IDS,
   type CapabilitySupport,
   type ProviderCapability,
   type ProviderCapabilityDescriptor,
@@ -80,14 +81,6 @@ export function providerCapabilityDescriptor(
     version: null,
     capabilities: capabilities({
       discover: "supported",
-      read: "supported",
-      stream: "unsupported",
-      send: "unsupported",
-      interrupt: "unsupported",
-      approval: "unsupported",
-      fork: "unsupported",
-      slash: "unsupported",
-      mention: "unsupported",
     }),
   };
 }
@@ -95,7 +88,5 @@ export function providerCapabilityDescriptor(
 export function providerCapabilityDescriptors(
   host: HostConfig,
 ): ProviderCapabilityDescriptor[] {
-  return (["codex", "agy", "claude-code"] as const).map((provider) =>
-    providerCapabilityDescriptor(host, provider),
-  );
+  return PROVIDER_IDS.map((provider) => providerCapabilityDescriptor(host, provider));
 }

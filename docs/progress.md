@@ -4,7 +4,7 @@
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互
-- 下一步：补 capability-driven UI 的浏览器验收和真实 Host 探测；随后评估交互式 PTY/TUI 以承载 Codex 原生 `/` 命令，再完成真实会话权限/owner 安全验收
+- 下一步：验证真实 Host 能力探测；随后评估交互式 PTY/TUI 以承载 Codex 原生 `/` 命令，再完成真实会话权限/owner 安全验收
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -59,6 +59,12 @@
 - 验收/测试：`npm run typecheck`、`npm test`（20/20）、`npm run build`、`git diff --check` 通过。
 - 未完成与风险：尚未在浏览器中用真实多 Host capability 数据完成视觉/交互验收；描述仍是保守静态声明，不能替代真实 CLI 版本探测。
 - 下一步：补浏览器验收与 Host 探测，之后继续 PTY/TUI 原生 `/` 方案。
+
+### 2026-11-28 · WP3.4 多 Host 浏览器验收
+
+- 修正：批量与按 Host 查询的 descriptor 都在每条记录中携带 `hostId`，避免 Composer 把有效响应当作跨 Host 旧数据。新建会话尊重可用性和发送能力，Composer 分别使用发送/打断能力；原生 `/` 不进入结构化消息接口。Claude 仅开放元数据发现，不声明 transcript 读取。
+- 验收：`npm run smoke:providers` 使用隔离的本地 Hub、合成 Codex/AGY Host 和本机 Edge，在 1440px、390px 验证 Provider/Host 筛选、Claude 创建禁用、`/model` 不发请求且保留草稿、Codex `@file`、无水平溢出和无浏览器运行时异常。API 测试覆盖统一描述形状及跨用户 404；没有接触日常会话或发起模型请求。
+- 未完成：真实 Host 版本/能力探测、Claude transcript/PTY 和 Codex 原生 `/`；WP3 Issue #4 和 Project 保持进行中。
 
 ### 2026-11-28 · WP2.6 父子归档生命周期（进行中）
 

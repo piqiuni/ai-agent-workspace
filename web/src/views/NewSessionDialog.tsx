@@ -21,13 +21,14 @@ function supportsProvider(
   provider: ProviderId,
   descriptors: HostProviderCapability[],
 ): boolean {
+  if (host.enabled === false || provider === 'claude-code') return false;
   const descriptor = descriptors.find(
     (entry) => entry.hostId === host.id && entry.provider === provider,
   );
-  if (descriptor) return descriptor.availability === 'available';
-  if (host.enabled === false) return false;
+  if (descriptor) {
+    return descriptor.availability === 'available' && descriptor.capabilities.send === 'supported';
+  }
   if (provider === 'agy') return (host.providers ?? []).includes('agy');
-  if (provider === 'claude-code') return false;
   if (host.kind === 'agent' && Array.isArray(host.providers)) {
     return host.providers.includes('codex');
   }
@@ -134,7 +135,7 @@ export function NewSessionDialog({
     return () => {
       active = false;
     };
-  }, [hosts]);
+  }, [hosts, requestedProvider]);
 
   useEffect(() => {
     let active = true;

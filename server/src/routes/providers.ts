@@ -1,6 +1,6 @@
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
-import { getHost, listHosts } from "../db.js";
+import { getHost, listHosts, type HostRow } from "../db.js";
 import {
   providerCapabilityDescriptor,
   providerCapabilityDescriptors,
@@ -8,6 +8,13 @@ import {
 import { PROVIDER_IDS, type ProviderId } from "../contracts.js";
 
 export const providersRouter = express.Router();
+
+function describeHost(host: HostRow) {
+  return providerCapabilityDescriptors(host.config).map((descriptor) => ({
+    hostId: host.id,
+    ...descriptor,
+  }));
+}
 
 providersRouter.get("/", requireUser, (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
@@ -20,17 +27,12 @@ providersRouter.get("/", requireUser, (req: Request, res: Response) => {
     }
     res.json({
       hostId,
-      providers: providerCapabilityDescriptors(host.config),
+      providers: describeHost(host),
     });
     return;
   }
   res.json({
-    providers: listHosts(user.id).flatMap((host) =>
-      providerCapabilityDescriptors(host.config).map((descriptor) => ({
-        hostId: host.id,
-        ...descriptor,
-      })),
-    ),
+    providers: listHosts(user.id).flatMap(describeHost),
   });
 });
 

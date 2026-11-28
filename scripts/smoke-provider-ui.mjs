@@ -1,0 +1,195 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { chromium } from "playwright-core";
+
+const tempBase = await realpath(tmpdir());
+const temp = await mkdtemp(path.join(tempBase, "agent-workspace-provider-ui-"));
+const children = [];
+let browser;
+let agentPoll;
+
+async function freePort() {
+  const server = createServer();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address();
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+function start(entry, env) {
+  const child = spawn(process.execPath, [entry], {
+    env: { ...process.env, ...env },
+    stdio: ["ignore", "inherit", "inherit"],
+    windowsHide: true,
+  });
+  children.push(child);
+  return child;
+}
+
+async function ready(url, child) {
+  for (let attempt = 0; attempt < 80 && child.exitCode === null; attempt++) {
+    const response = await fetch(url, { signal: AbortSignal.timeout(1_000) }).catch(() => null);
+    if (response?.ok) return;
+    await delay(100);
+  }
+  throw new Error(`Fixture did not start: ${url}`);
+}
+
+async function verifyPage(browser, url, storageState, hosts, width) {
+  const context = await browser.newContext({
+    storageState,
+    viewport: { width, height: width === 390 ? 844 : 900 },
+  });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(12_000);
+    const errors = [];
+    let messagePosts = 0;
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.route("**/api/hosts/**/messages", async (route) => {
+      if (route.request().method() === "POST") messagePosts++;
+      await route.abort();
+    });
+    await page.goto(url);
+    const workbench = page.locator(".workbench");
+    const [descriptorResponse] = await Promise.all([
+      page.waitForResponse((response) => new URL(response.url()).pathname === "/api/providers"),
+      workbench.getByRole("button", { name: "New session", exact: true }).click(),
+    ]);
+    const dialog = page.getByRole("dialog", { name: "New session" });
+    await dialog.waitFor();
+    const provider = dialog.getByLabel("Provider", { exact: true });
+    const host = dialog.getByLabel("Host", { exact: true });
+    assert.equal(descriptorResponse.status(), 200);
+    assert.equal(await provider.locator('option[value="claude-code"]').isDisabled(), true);
+    assert.deepEqual(await host.locator("option").evaluateAll((options) => options.map((option) => option.value)), [hosts.codex]);
+    await provider.selectOption("agy");
+    assert.deepEqual(await host.locator("option").evaluateAll((options) => options.map((option) => option.value)), [hosts.agy]);
+    await host.locator(`option[value="${hosts.agy}"]`).waitFor({ state: "attached" });
+    assert.equal(await dialog.getByRole("button", { name: "Create session" }).isEnabled(), true);
+    assert.equal(await dialog.getByLabel("Model", { exact: true }).isDisabled(), true);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+
+    if (width === 390) {
+      await workbench.getByRole("button", { name: "Open session list" }).click();
+    }
+    const conversation = page.getByRole("button", { name: /^Resource baseline conversation/ });
+    const [scoped] = await Promise.all([
+      page.waitForResponse((response) => {
+        const requestUrl = new URL(response.url());
+        return requestUrl.pathname === "/api/providers" && requestUrl.searchParams.get("hostId") === hosts.codex;
+      }),
+      conversation.click(),
+    ]);
+    assert.equal(scoped.status(), 200);
+    const { providers } = await scoped.json();
+    assert.equal(providers.length, 3);
+    assert.ok(providers.every((descriptor) => descriptor.hostId === hosts.codex));
+    const input = page.getByRole("textbox", { name: "Message", exact: true });
+    await input.fill("/model");
+    await page.getByRole("button", { name: "Send message (Ctrl+Enter)", exact: true }).click();
+    await page.getByText("Native slash commands are not available in this composer.").waitFor();
+    assert.equal(messagePosts, 0);
+    assert.equal(await input.inputValue(), "/model");
+    await input.fill("Review @example");
+    await page.getByRole("button", { name: /example\.ts/ }).click();
+    assert.equal(await input.inputValue(), "Review @src/example.ts ");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    assert.deepEqual(errors, []);
+    console.log(`Provider UI passed at ${width}px.`);
+  } finally {
+    await context.close();
+  }
+}
+
+try {
+  const hubPort = await freePort();
+  const url = `http://127.0.0.1:${hubPort}`;
+  const fixturePort = await freePort();
+  const fixture = start("scripts/fixtures/resource-baseline-app-server.mjs", {
+    RESOURCE_BASELINE_FIXTURE_PORT: String(fixturePort),
+    RESOURCE_BASELINE_CODEX_HOME: temp,
+  });
+  const username = "provider-smoke";
+  const password = randomBytes(24).toString("hex");
+  const hub = start("server/dist/index.js", {
+    HOST: "127.0.0.1",
+    PORT: String(hubPort),
+    CODEX_HUB_DATA: temp,
+    CODEX_HUB_ADMIN_USER: username,
+    CODEX_HUB_ADMIN_PASSWORD: password,
+    CODEX_HUB_SECRET: randomBytes(32).toString("hex"),
+  });
+  await Promise.all([
+    ready(`${url}/api/health`, hub),
+    ready(`http://127.0.0.1:${fixturePort}/readyz`, fixture),
+  ]);
+  browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "msedge" });
+  const setup = await browser.newContext();
+  const post = async (pathname, data, headers) => {
+    const response = await setup.request.post(`${url}${pathname}`, { data, headers });
+    assert.ok(response.ok(), `${pathname}: ${response.status()}`);
+    return response.json();
+  };
+  await post("/api/auth/login", { username, password });
+  const wsUrl = `ws://127.0.0.1:${fixturePort}`;
+  const { host: codex } = await post("/api/hosts", { name: "Codex fixture", kind: "ws", wsUrl });
+  await post("/api/hosts", { name: "Disabled fixture", kind: "ws", wsUrl, enabled: false });
+  const { token } = await post("/api/agents", { name: "AGY fixture connector" });
+  const headers = { Authorization: `Bearer ${token}` };
+  await post("/api/agent/poll", {}, headers);
+  await post("/api/agent/events", {
+    frames: [{
+      t: "hello",
+      hosts: [{ alias: "agy-ui-fixture", label: "AGY fixture", providers: ["agy"], state: "online" }],
+    }],
+  }, headers);
+  const response = await setup.request.get(`${url}/api/hosts`);
+  assert.ok(response.ok());
+  const agy = (await response.json()).hosts.find((host) => host.kind === "agent");
+  assert.ok(agy);
+  const storageState = await setup.storageState();
+  const stop = new AbortController();
+  const poll = (async () => {
+    while (!stop.signal.aborted) {
+      const { frames } = await post("/api/agent/poll", {}, headers);
+      const results = frames.filter((frame) => frame.t === "agy").map((frame) => ({
+        t: "agyResult",
+        id: frame.id,
+        hostId: frame.hostId,
+        result: { conversations: [] },
+      }));
+      if (results.length) await post("/api/agent/events", { frames: results }, headers);
+      await delay(100);
+    }
+  })();
+  agentPoll = { stop, poll };
+  await verifyPage(browser, url, storageState, { codex: codex.id, agy: agy.id }, 1440);
+  await verifyPage(browser, url, storageState, { codex: codex.id, agy: agy.id }, 390);
+} finally {
+  agentPoll?.stop.abort();
+  try {
+    await agentPoll?.poll;
+  } finally {
+    await browser?.close();
+    await Promise.all(children.map(async (child) => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const exited = once(child, "exit");
+      child.kill();
+      await exited;
+    }));
+    const target = await realpath(temp);
+    assert.equal(path.dirname(target), tempBase);
+    assert.match(path.basename(target), /^agent-workspace-provider-ui-/);
+    await rm(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}

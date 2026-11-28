@@ -216,12 +216,18 @@ test("api", async (t) => {
   const capabilityBody = hostCapabilities.body as {
     hostId: string;
     providers: Array<{
+      hostId: string;
       provider: string;
       availability: string;
       capabilities: Record<string, string>;
     }>;
   };
   assert.equal(capabilityBody.hostId, hostId);
+  assert.equal(capabilityBody.providers.length, 3);
+  assert.ok(capabilityBody.providers.every((entry) => entry.hostId === hostId));
+  const allCapabilities = await call("/api/providers");
+  assert.equal(allCapabilities.status, 200);
+  assert.deepEqual(allCapabilities.body, { providers: capabilityBody.providers });
   const codexCapabilities = capabilityBody.providers.find((entry) => entry.provider === "codex");
   assert.equal(codexCapabilities?.availability, "available");
   assert.equal(codexCapabilities?.capabilities.send, "supported");
@@ -230,7 +236,8 @@ test("api", async (t) => {
   const claudeCapabilities = capabilityBody.providers.find(
     (entry) => entry.provider === "claude-code",
   );
-  assert.equal(claudeCapabilities?.capabilities.read, "supported");
+  assert.equal(claudeCapabilities?.capabilities.discover, "supported");
+  assert.equal(claudeCapabilities?.capabilities.read, "unsupported");
   assert.equal(claudeCapabilities?.capabilities.send, "unsupported");
   const invalidProvider = await call(`/api/providers/not-a-provider?hostId=${hostId}`);
   assert.equal(invalidProvider.status, 404);
@@ -1547,6 +1554,17 @@ test("api", async (t) => {
   assert.notEqual((memberOperation.body as { host: { id: string } }).host.id, operationHostId);
   const memberHosts = await call("/api/hosts");
   assert.equal((memberHosts.body as { hosts: unknown[] }).hosts.length, 1);
+  const memberHostId = (memberOperation.body as { host: { id: string } }).host.id;
+  const memberCapabilities = await call("/api/providers");
+  assert.equal(memberCapabilities.status, 200);
+  assert.deepEqual(
+    (memberCapabilities.body as { providers: Array<{ hostId: string }> }).providers.map(
+      (descriptor) => descriptor.hostId,
+    ),
+    [memberHostId, memberHostId, memberHostId],
+  );
+  assert.equal((await call(`/api/providers?hostId=${hostId}`)).status, 404);
+  assert.equal((await call(`/api/providers/codex?hostId=${hostId}`)).status, 404);
   const memberProjects = await call("/api/projects");
   assert.deepEqual((memberProjects.body as { projects: unknown[] }).projects, []);
   const memberWorkspace = await call(`/api/workspaces/${rootWorkspaceId}`, {

@@ -91,6 +91,8 @@ sockets.on("connection", (socket) => {
       result = { data: [] };
     } else if (message.method === "project/list") {
       result = { data: [] };
+    } else if (message.method === "fuzzyFileSearch") {
+      result = { files: [{ path: "src/example.ts", root: workspace, file_name: "example.ts" }] };
     }
     socket.send(JSON.stringify({ id: message.id, result }));
   });
