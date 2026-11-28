@@ -4,7 +4,7 @@
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互
-- 下一步：用隔离新会话验证 Codex PTY 与结构化通道的单写者、审批路由及断线恢复，不接管现有会话
+- 下一步：补 Codex 审批的来源连接绑定与重连验收，再按 ADR 0005 实现显式输入权切换
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,14 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-28 · WP3.1 Codex 共享会话写入与重连
+
+- 实测：Windows ConPTY / Codex `0.172.0` 在同一个临时 app-server 上以结构化客户端创建只读会话，原生 TUI 按 ID 恢复。TUI 附着时结构化客户端仍能提交；结构化客户端断开、重新连接并 `thread/resume` 后，TUI 也能提交，新连接收到该会话的 `turn/completed`。
+- 结果：两条输入均到达本机合成 Responses 端点，端点固定报错，没有调用外部模型、读取真实认证或接管已有会话。这是连接并存与顺序提交验证，不是抢写或审批重连验收。
+- 验收：共享会话 smoke、本地与远程 PTY smoke、Cargo fmt/Clippy 和 `npm test`（20/20）通过。远程 smoke 的后端和 TUI 均从临时工作区启动，等待原生欢迎界面后再输入。
+- 决策：[ADR 0005](adr/0005-codex-input-ownership.md) 确定 Gateway 自管会话必须显式仲裁输入权；共享 app-server 的附着/订阅状态不是互斥锁。独立外部客户端不在 Gateway 的互斥保证之内。
+- 下一步：先处理审批的连接生命周期和断线后过期回执，再做显式换手与 PTY 集成。未新增产品写入口；WP3 Issue #4 和看板继续 In Progress。
 
 ### 2026-11-28 · WP3.1 Codex 原生 PTY 可行性
 

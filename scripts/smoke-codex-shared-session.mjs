@@ -1,0 +1,210 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import http from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import WebSocket from "ws";
+
+const loopback = "127.0.0.1";
+const timeoutMs = 20_000;
+
+async function until(read, label, timeout = timeoutMs) {
+  const deadline = Date.now() + timeout;
+  do {
+    const value = await read();
+    if (value) return value;
+    await delay(50);
+  } while (Date.now() < deadline);
+  throw new Error(`Timed out: ${label}`);
+}
+
+async function listen(server) {
+  server.listen(0, loopback);
+  await once(server, "listening");
+  return server.address().port;
+}
+
+async function closeServer(server) {
+  if (server.listening) {
+    const closed = once(server, "close");
+    server.close();
+    server.closeAllConnections();
+    await closed;
+  }
+}
+
+const [codexArg, smokeArg] = process.argv.slice(2);
+assert.ok(codexArg && smokeArg, "Pass the native Codex and Rust smoke executables");
+const [codex, smoke] = await Promise.all([realpath(codexArg), realpath(smokeArg)]);
+const root = await mkdtemp(join(tmpdir(), "workspace-codex-shared-"));
+const cwd = join(root, "workspace");
+const home = join(root, "home");
+const token = randomBytes(32).toString("hex");
+const modelKey = randomBytes(32).toString("hex");
+const env = {
+  ...process.env,
+  CODEX_HOME: home,
+  CODEX_SHARED_FIXTURE_KEY: modelKey,
+  CODEX_SHARED_FIXTURE_WS_TOKEN: token,
+};
+for (const key of Object.keys(env)) {
+  if (/^(OPENAI_API_KEY|CODEX_API_KEY|CODEX_ACCESS_TOKEN|HTTPS?_PROXY|ALL_PROXY)$/i.test(key)) {
+    delete env[key];
+  }
+}
+const children = new Set();
+const sockets = new Set();
+const modelBodies = [];
+const model = http.createServer(async (req, res) => {
+  if (req.url !== "/v1/responses" || req.method !== "POST") {
+    res.writeHead(404).end();
+    return;
+  }
+  if (req.headers.authorization !== `Bearer ${modelKey}`) {
+    res.writeHead(401).end();
+    return;
+  }
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  modelBodies.push(Buffer.concat(chunks).toString());
+  res.writeHead(400, { "content-type": "application/json" });
+  res.end(JSON.stringify({ error: { message: "Synthetic model rejection" } }));
+});
+
+function start(bin, args) {
+  const child = spawn(bin, args, { cwd, env, windowsHide: true });
+  const process = { child, done: once(child, "close"), stdout: "", stderr: "" };
+  // Surface spawn/exit failures during polling; cleanup also waits for close.
+  process.done.catch((error) => { process.stderr += error.message; });
+  child.stdout.on("data", (data) => { process.stdout = (process.stdout + data).slice(-8192); });
+  child.stderr.on("data", (data) => { process.stderr = (process.stderr + data).slice(-8192); });
+  children.add(process);
+  return process;
+}
+
+function running(process) {
+  assert.equal(process.child.exitCode, null, process.stderr || process.stdout);
+}
+
+async function connect(url, name) {
+  const socket = new WebSocket(url, {
+    handshakeTimeout: 5000,
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  sockets.add(socket);
+  const messages = [];
+  socket.on("message", (data) => messages.push(JSON.parse(data.toString())));
+  await once(socket, "open");
+  socket.on("error", () => {});
+  let nextId = 0;
+  async function rpc(method, params) {
+    const id = ++nextId;
+    socket.send(JSON.stringify({ id, method, params }));
+    const message = await until(
+      () => messages.find((entry) => entry.id === id && !entry.method),
+      `${name} ${method}`,
+    );
+    if (message.error) throw new Error(`${name} ${method}: ${message.error.message}`);
+    return message.result;
+  }
+  await rpc("initialize", {
+    clientInfo: { name, version: "0.1.0" },
+    capabilities: { experimentalApi: true },
+  });
+  socket.send(JSON.stringify({ method: "initialized" }));
+  return { socket, messages, rpc };
+}
+
+const textInput = (text) => [{ type: "text", text, text_elements: [] }];
+const completed = (client, threadId, turnId) => client.messages.some((event) =>
+  event.method === "turn/completed" && event.params.threadId === threadId
+  && (!turnId || event.params.turn.id === turnId));
+
+try {
+  await Promise.all([mkdir(cwd), mkdir(home)]);
+  const modelPort = await listen(model);
+  await writeFile(join(home, "config.toml"), `
+model = "gpt-5.2"
+model_provider = "shared_fixture"
+check_for_update_on_startup = false
+
+[model_providers.shared_fixture]
+name = "Shared session fixture"
+base_url = "http://${loopback}:${modelPort}/v1"
+env_key = "CODEX_SHARED_FIXTURE_KEY"
+wire_api = "responses"
+`);
+  const reservation = http.createServer();
+  const port = await listen(reservation);
+  await closeServer(reservation);
+  const url = `ws://${loopback}:${port}`;
+  const backend = start(codex, [
+    "app-server", "--listen", url,
+    "--ws-auth", "capability-token",
+    "--ws-token-sha256", createHash("sha256").update(token).digest("hex"),
+  ]);
+  backend.child.stdin.end();
+  await until(async () => {
+    running(backend);
+    return fetch(`http://${loopback}:${port}/readyz`, { signal: AbortSignal.timeout(500) })
+      .then((res) => res.ok, () => false);
+  }, "isolated app-server");
+  const first = await connect(url, "shared-fixture-first");
+  const { thread } = await first.rpc("thread/start", { cwd, sandbox: "read-only", approvalPolicy: "never" });
+  const threadId = thread.id;
+  const submit = (client, text) => client.rpc("turn/start", { threadId, input: textInput(text) });
+  const seed = await submit(first, "Smoke: seed fixture session");
+  await until(() => completed(first, threadId, seed.turn.id), "fixture seed turn");
+
+  const pty = start(smoke, [codex, "--shared", url, threadId]);
+  await until(() => {
+    running(pty);
+    return pty.stdout.includes(`Fixture thread attached: ${threadId}`);
+  }, "native PTY attached to fixture thread");
+  const structured = "Smoke: structured input while native PTY is connected";
+  const result = await submit(first, structured);
+  await until(() => completed(first, threadId, result.turn.id), "structured turn with attached PTY");
+  assert.ok(modelBodies.some((body) => body.includes(structured)));
+  console.log("Structured input accepted while native PTY is attached to the same thread.");
+
+  const closed = once(first.socket, "close");
+  first.socket.terminate();
+  await closed;
+  const reconnected = await connect(url, "shared-fixture-reconnected");
+  const resumed = await reconnected.rpc("thread/resume", { threadId });
+  assert.equal(resumed.thread.id, threadId);
+  const since = reconnected.messages.length;
+  pty.child.stdin.write("send\n");
+  await until(() => {
+    running(pty);
+    return modelBodies.some((body) => body.includes("Smoke: native PTY input"));
+  }, "native PTY input");
+  await until(
+    () => completed({ messages: reconnected.messages.slice(since) }, threadId),
+    "native turn observed after reconnect",
+  );
+  console.log("Native PTY input accepted; reconnected structured client observed its completion.");
+  pty.child.stdin.end();
+  const [code] = await pty.done;
+  assert.equal(code, 0, pty.stderr);
+} finally {
+  for (const socket of sockets) socket.terminate();
+  for (const { child } of children) child.stdin.end();
+  for (const { child, done } of [...children].reverse()) {
+    try {
+      if (child.exitCode === null) {
+        const exited = await Promise.race([done.then(() => true), delay(2000, false)]);
+        if (!exited) child.kill();
+      }
+      await done;
+    } catch {
+      child.kill();
+    }
+  }
+  await closeServer(model);
+  await rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
+}

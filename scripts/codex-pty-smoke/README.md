@@ -19,3 +19,19 @@ fixture model endpoint on loopback. It does not log in, attach to an existing
 session, or submit a model turn. It does not test the Hub Composer, SSH,
 shared-session ownership, or approvals. The assertions use CLI display text
 and may need adjustment after a CLI upgrade.
+
+## Shared session and reconnect
+
+On Windows, use the same `$bin` with the Node fixture:
+
+```powershell
+cargo build --locked --manifest-path scripts/codex-pty-smoke/Cargo.toml
+node scripts/smoke-codex-shared-session.mjs $bin scripts/codex-pty-smoke/target/debug/workspace-codex-pty-smoke.exe
+```
+
+The fixture owns the temporary app-server, WebSocket token, read-only thread
+and synthetic Responses endpoint. It verifies that a structured client and
+the attached TUI can each submit in sequence, and that a reconnected
+structured client receives the next TUI turn's completion event. All model
+requests go to the local fixture and receive an intentional error. It does not
+exercise approvals, racing writes, Gateway ownership enforcement, or SSH.

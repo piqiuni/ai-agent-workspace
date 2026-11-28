@@ -1,8 +1,8 @@
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use std::{
-    io::{Read, Write},
+    io::{BufRead, Read, Write},
     net::{TcpListener, TcpStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc::{self, Receiver, RecvTimeoutError},
     thread,
@@ -50,7 +50,7 @@ impl Drop for Backend {
     }
 }
 
-fn start_backend(bin: &PathBuf, home: &PathBuf) -> Result<(Backend, String)> {
+fn start_backend(bin: &Path, home: &Path, workspace: &Path) -> Result<(Backend, String)> {
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let address = listener.local_addr()?;
     let url = format!("ws://{address}");
@@ -58,6 +58,7 @@ fn start_backend(bin: &PathBuf, home: &PathBuf) -> Result<(Backend, String)> {
     let mut backend = Backend(
         Command::new(bin)
             .args(["app-server", "--listen", &url])
+            .current_dir(workspace)
             .env("CODEX_HOME", home)
             .env("CODEX_PTY_FIXTURE_KEY", "non-secret-local-fixture")
             .env_remove("OPENAI_API_KEY")
@@ -90,11 +91,31 @@ fn main() -> Result<()> {
     let bin = args
         .next()
         .ok_or("Pass an absolute path to the native Codex binary")?;
-    let remote = match args.next() {
-        Some(flag) if flag == "--remote" => true,
-        None => false,
-        _ => return Err("Expected optional --remote flag".into()),
+    let mode = args.next();
+    let remote = mode.as_deref().is_some_and(|flag| flag == "--remote");
+    let shared = match mode.as_deref() {
+        Some(flag) if flag == "--shared" => {
+            let url = args.next().ok_or("Expected loopback app-server URL")?;
+            let id = args.next().ok_or("Expected fixture thread ID")?;
+            let url = url.into_string().map_err(|_| "Expected UTF-8 URL")?;
+            let id = id.into_string().map_err(|_| "Expected UTF-8 thread ID")?;
+            if url
+                .strip_prefix("ws://127.0.0.1:")
+                .and_then(|port| port.parse::<u16>().ok())
+                .is_none_or(|port| port == 0)
+                || id.len() != 36
+                || !id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-')
+            {
+                return Err("Expected loopback URL and fixture UUID".into());
+            }
+            Some((url, id))
+        }
+        Some(flag) if flag != "--remote" => return Err("Unknown smoke mode".into()),
+        _ => None,
     };
+    if args.next().is_some() {
+        return Err("Unexpected extra arguments".into());
+    }
     let bin = PathBuf::from(bin).canonicalize()?;
     let fixture = tempfile::Builder::new()
         .prefix("workspace-codex-pty-")
@@ -118,7 +139,9 @@ env_key = "CODEX_PTY_FIXTURE_KEY"
 wire_api = "responses"
 "#,
     )?;
-    let backend = remote.then(|| start_backend(&bin, &home)).transpose()?;
+    let backend = remote
+        .then(|| start_backend(&bin, &home, &workspace))
+        .transpose()?;
 
     let pair = native_pty_system().openpty(PtySize {
         rows: 40,
@@ -127,11 +150,23 @@ wire_api = "responses"
         pixel_height: 0,
     })?;
     let mut command = CommandBuilder::new(bin.as_os_str());
-    command.args(["--no-alt-screen", "--sandbox", "read-only"]);
-    if let Some((_, url)) = &backend {
-        command.args(["--remote", url]);
+    command.arg("--no-alt-screen");
+    if let Some((url, id)) = &shared {
+        command.args([
+            "resume",
+            "--remote",
+            url,
+            "--remote-auth-token-env",
+            "CODEX_SHARED_FIXTURE_WS_TOKEN",
+            id,
+        ]);
     } else {
-        command.arg("--no-daemon");
+        command.args(["--sandbox", "read-only"]);
+        if let Some((_, url)) = &backend {
+            command.args(["--remote", url]);
+        } else {
+            command.arg("--no-daemon");
+        }
     }
     command.cwd(&workspace);
     command.env("CODEX_HOME", home.as_os_str());
@@ -161,7 +196,13 @@ wire_api = "responses"
             writer.write_all(b"\x1b[1;1R")?;
             writer.flush()?;
         }
-        wait_for_output(&rx, &["for shortcuts"])?;
+        if shared.is_some() {
+            wait_for_output(&rx, &["for shortcuts", "Smoke: seed fixture session"])?;
+        } else if remote {
+            wait_for_output(&rx, &["for shortcuts", "To get started, describe a task"])?;
+        } else {
+            wait_for_output(&rx, &["for shortcuts"])?;
+        }
         writer.write_all(b"/")?;
         writer.flush()?;
         wait_for_output(&rx, &["choose what model and reasoning effort to use"])?;
@@ -170,6 +211,27 @@ wire_api = "responses"
         wait_for_output(&rx, &["show current session configuration"])?;
         writer.write_all(b"\r")?;
         writer.flush()?;
+        if let Some((_, id)) = &shared {
+            wait_for_output(&rx, &["Session:", "Read Only", id])?;
+            println!("Fixture thread attached: {id}");
+            std::io::stdout().flush()?;
+            for line in std::io::stdin().lock().lines() {
+                match line?.as_str() {
+                    "send" => {
+                        writer.write_all(b"\x1b")?;
+                        writer.flush()?;
+                        thread::sleep(Duration::from_millis(150));
+                        writer.write_all(b"Smoke: native PTY input")?;
+                        writer.flush()?;
+                        wait_for_output(&rx, &["Smoke: native PTY input"])?;
+                        writer.write_all(b"\r")?;
+                        writer.flush()?;
+                    }
+                    _ => return Err("Unknown fixture input".into()),
+                }
+            }
+            return Ok(());
+        }
         wait_for_output(&rx, &["Session:", "Read Only", "0 total"])?;
         writer.write_all(b"@pty-fixture")?;
         writer.flush()?;
@@ -183,6 +245,9 @@ wire_api = "responses"
     drop(pair.master);
     let _ = worker.join();
     probe?;
+    if shared.is_some() {
+        return Ok(());
+    }
     let transport = if remote { "remote app-server" } else { "local" };
     println!("Verified native slash completion, /status and @file through the {transport} PTY.");
     Ok(())

@@ -1,0 +1,39 @@
+# ADR 0005: Codex Input Ownership Across Structured RPC and Native PTY
+
+- Status: Accepted
+- Date: 2026-11-28
+- Work package: WP3.1
+
+## Evidence
+
+On Windows with Codex CLI `0.172.0`, the native TUI resumed an isolated
+read-only thread over the same app-server as a structured client. The
+structured client submitted a turn while the TUI was attached. After that
+client disconnected and a new client resumed the thread, the TUI submitted
+another turn and the new client received `turn/completed`. Both inputs reached
+a synthetic loopback-only endpoint. This demonstrates that the shared
+app-server does not enforce a single input writer merely because a TUI is
+attached. It does not establish the behavior of a pending approval during a
+disconnect or a race between turns.
+
+## Decision
+
+1. Keep app-server for structured history, turns and approvals. Offer native
+   PTY as a distinct input surface, not as a slash interpreter for Composer.
+2. Before enabling writes from PTY, enforce a single input owner at the
+   Gateway for each managed conversation key. Switching between structured
+   and PTY input must be explicit. The non-owner cannot send, steer, queue
+   or interrupt; it may continue to observe. Refuse a switch during an
+   active turn, pending approval or unresolved transport outcome.
+3. Bind an approval to the original Provider connection, its request
+   identity and thread. Do not forward an old decision onto a replacement
+   connection or synthesize approvals from terminal output. A reconnect
+   restores observation but does not itself transfer input ownership.
+4. Gateway ownership cannot fence an independent CLI or desktop client that
+   connects directly to the Provider. Do not advertise exclusive ownership
+   for an external thread where it cannot be established. Start with
+   Gateway-managed sessions and keep external attachment read-only until
+   its boundaries are verified.
+
+The smoke test is evidence for the decision, not the implementation of these
+guards. See WP3.1 for implementation and acceptance.
