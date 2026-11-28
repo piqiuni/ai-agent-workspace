@@ -1,5 +1,7 @@
 import type {
   ApiErrorCode,
+  ConversationForkKind,
+  ConversationForkOrigin,
   Project,
   ProviderId,
   SessionLiveOwner,
@@ -105,6 +107,60 @@ export interface SessionSummary {
   archived?: boolean;
   internal?: boolean;
   conversationId?: string;
+  forkOrigin?: ConversationForkOrigin | null;
+}
+
+export interface ConversationForkRecord {
+  id: string;
+  sourceConversationId: string;
+  sourceProviderId: ProviderId;
+  sourceProviderInstanceId: string | null;
+  sourceHostId: string;
+  sourceNativeId: string;
+  sourceTitle: string;
+  targetProviderId: ProviderId;
+  targetProviderInstanceId: string | null;
+  targetHostId: string;
+  targetWorkspaceId: string | null;
+  kind: ConversationForkKind;
+  state: 'creating' | 'ready' | 'failed';
+  targetConversationId: string | null;
+  targetNativeId: string | null;
+  transferredContent: string | null;
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ForkPreview {
+  kind: ConversationForkKind;
+  sourceConversationId: string;
+  sourceProviderId: ProviderId;
+  sourceHostId: string;
+  sourceNativeId: string;
+  sourceTitle: string;
+  targetProviderId: ProviderId;
+  targetHostId: string;
+  targetWorkspaceId: string | null;
+  content: string | null;
+  contextHash: string | null;
+  includedMessages: number;
+  omittedItems: number;
+  omittedMessages: number;
+}
+
+export interface ForkRequestInput {
+  source: {
+    providerId: ProviderId;
+    hostId: string;
+    nativeId: string;
+  };
+  target: {
+    providerId: ProviderId;
+    hostId: string;
+    workspaceId?: string | null;
+  };
+  turns?: number;
 }
 
 export interface AgyConversation extends SessionSummary {
@@ -716,6 +772,39 @@ export const api = {
     return request<NewSessionResult>(
       `/hosts/${encodeURIComponent(hostId)}/sessions`,
       jsonBody(input),
+    );
+  },
+
+  async forkPreview(input: ForkRequestInput): Promise<{ preview: ForkPreview }> {
+    const query = new URLSearchParams({
+      sourceProviderId: input.source.providerId,
+      sourceHostId: input.source.hostId,
+      sourceNativeId: input.source.nativeId,
+      targetProviderId: input.target.providerId,
+      targetHostId: input.target.hostId,
+      turns: String(input.turns ?? 6),
+    });
+    if (input.target.workspaceId) query.set('targetWorkspaceId', input.target.workspaceId);
+    return request<{ preview: ForkPreview }>(`/sessions/forks/preview?${query.toString()}`);
+  },
+
+  async createConversationFork(
+    input: ForkRequestInput & { previewHash?: string | null },
+  ): Promise<{ fork: ConversationForkRecord; session: SessionSummary }> {
+    return request<{ fork: ConversationForkRecord; session: SessionSummary }>(
+      '/sessions/forks',
+      jsonBody({
+        source: input.source,
+        target: input.target,
+        turns: input.turns ?? 6,
+        previewHash: input.previewHash ?? null,
+      }),
+    );
+  },
+
+  async conversationFork(id: string): Promise<{ fork: ConversationForkRecord }> {
+    return request<{ fork: ConversationForkRecord }>(
+      `/sessions/forks/${encodeURIComponent(id)}`,
     );
   },
 

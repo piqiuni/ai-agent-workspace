@@ -116,7 +116,7 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 - [x] WP2.2 支持一个逻辑项目关联多个 Host Workspace、路径、分支与 Worktree。
 - [x] WP2.3 新建会话时显式选择 Provider、Host、Workspace、模型和该 Provider 的权限模式。
 - [x] WP2.4 统一 Codex、AGY、Claude 的会话索引、搜索、最近活动、未读/运行/失败状态和归档。
-- [ ] WP2.5 同一 Provider 的原生 fork 使用原生能力；跨 Provider fork 创建有来源链接的上下文分支，显示实际传递内容。
+- [x] WP2.5 Codex 同 Host 原生 fork 使用原生能力；跨 Host/Provider 的 Codex 与 AGY 分支使用带来源关系、可审查快照的上下文分支。
 - [ ] WP2.6 父子会话、委派任务和归档状态一致联动；环境离线时显示 pending，不假报成功。
 
 **验收：**一个项目下可辨认不同 CLI 和机器的会话；跨 CLI 分支能回到源会话；归档和失败状态不会在侧栏漂浮；搜索可按项目、Provider、Host、状态筛选。
@@ -153,6 +153,15 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 - Host 设置支持清除自定义 Claude 数据目录；未配置时使用默认目录。SSH 扫描需要远端 `python3`；Agent/WS Claude 发现及真实用户数据兼容验收未完成，保留给后续 Provider Adapter 工作。
 - 验证：`npm run typecheck`、`npm test`（19/19）、`npm run build`、`git diff --check` 通过；Edge 使用合成 API 数据验证桌面与 390px 手机列表、只读状态和布局，无运行时错误或水平溢出。未读取真实 Claude 会话。
 - GitHub：WP2 Issue #3 和 Project 卡保持 Open / In Progress；WP2.5、WP2.6 仍待完成。
+
+**WP2.5 验收结果：**
+
+- 会话工具栏支持发起 fork；同 Host Codex 使用 app-server 原生 `thread/fork`，不把原生失败静默降级为上下文导入。Codex 跨 Host、Codex/AGY 跨 Provider 分支通过新目标会话发送有界上下文快照。
+- 上下文快照只包含用户与助手文本，不含工具活动、推理、审批、文件/媒体或工作区状态；界面先展示将发送的确切内容。创建时重新读取源会话并校验预览 hash，避免确认后上下文变化仍被写入。
+- `ConversationFork` 持久化来源、目标 Host/Provider/Workspace、类型、状态和实际传递文本；目标索引暴露 `forkOrigin`，详情可查看传递内容并跳回来源。API 记录按用户隔离。
+- Claude Code 当前只有元数据扫描能力，无法读取 transcript，fork 入口不可用；不伪称支持。
+- 验证：集成测试覆盖原生 fork、跨 Host 上下文快照、工具项过滤、预览过期冲突、来源索引/详情、实际目标内容、Workspace cwd 和跨用户隔离；类型检查、全量测试、构建和差异检查结果记录在 `docs/progress.md`。
+- WP2.6 父子会话归档/离线 pending 尚未完成；WP2 Issue #3、Milestone M1 和 Project 状态继续保持 Open / In Progress。
 
 ## WP3 · Provider Adapter 和原生交互
 
@@ -297,4 +306,4 @@ UI、API 契约测试和 Provider capability 梳理可以并行；跨机器引�
 
 ## 下一步
 
-WP1.1–WP1.5、WP2.1–WP2.4 已完成。下一步开始 WP2.5：实现 Provider 原生 fork 与带来源关系的跨 Provider 上下文分支。
+WP1.1–WP1.5、WP2.1–WP2.5 已完成。下一步开始 WP2.6：统一父子会话、委派和归档生命周期。

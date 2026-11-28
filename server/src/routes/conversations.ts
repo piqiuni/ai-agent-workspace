@@ -1,6 +1,7 @@
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import {
+  getConversationForkByTarget,
   getConversationState,
   getHost,
   listHosts,
@@ -32,6 +33,16 @@ interface IndexedSession extends Record<string, unknown> {
   logicalProjectId: string | null;
   archived: boolean;
   unread: boolean;
+  forkOrigin?: {
+    id: string;
+    sourceConversationId: string;
+    sourceProviderId: ProviderId;
+    sourceHostId: string;
+    sourceNativeId: string;
+    sourceTitle: string;
+    kind: "native" | "context";
+    state: "creating" | "ready" | "failed";
+  } | null;
 }
 
 function normalizePath(value: string): { value: string; insensitive: boolean } {
@@ -89,6 +100,7 @@ function stateOf(
     nativeId,
   });
   const saved = getConversationState(userId, identityKey);
+  const fork = getConversationForkByTarget(userId, identityKey);
   const cwd = typeof session.cwd === "string" ? session.cwd : null;
   const workspace = workspaceFor(host.id, cwd, workspaces);
   const updatedAt = typeof session.updatedAt === "number" ? session.updatedAt : null;
@@ -104,6 +116,18 @@ function stateOf(
     logicalProjectId: workspace?.projectId ?? null,
     archived: saved?.archived ?? false,
     unread: updatedAt !== null && updatedAt > (saved?.lastReadAt ?? 0),
+    forkOrigin: fork
+      ? {
+          id: fork.id,
+          sourceConversationId: fork.sourceConversationId,
+          sourceProviderId: fork.sourceProviderId,
+          sourceHostId: fork.sourceHostId,
+          sourceNativeId: fork.sourceNativeId,
+          sourceTitle: fork.sourceTitle,
+          kind: fork.kind,
+          state: fork.state,
+        }
+      : null,
   } as IndexedSession;
 }
 

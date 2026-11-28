@@ -284,6 +284,16 @@ type SessionSummary = {
   preview: string | null;
   liveOwner: 'hub' | 'external' | null;
   ownership: 'hub-owned' | 'native-external' | 'linked-readonly' | 'unknown';
+  forkOrigin?: {
+    id: string;
+    sourceConversationId: string;
+    sourceProviderId: ProviderId;
+    sourceHostId: string;
+    sourceNativeId: string;
+    sourceTitle: string;
+    kind: 'native' | 'context';
+    state: 'creating' | 'ready' | 'failed';
+  } | null;
 };
 
 type Turn = {
@@ -321,6 +331,40 @@ metadata is slow the hub still returns the transcript built from
 `POST .../messages` accepts optional `model`, `effort` and `permission`
 (`default | readonly | workspace | full`). Permission only applies to the new
 turn; it never changes what the desktop app has open.
+
+## Conversation forks
+
+Fork records are scoped to the authenticated user and connect a source
+conversation to the created target. Codex-to-Codex forks on the same Host use
+the Codex app-server's native `thread/fork` operation. All other supported
+combinations create a context branch; Claude Code remains unsupported because
+its transcript is not readable.
+
+| Method | Path | Query / body | Response |
+| --- | --- | --- | --- |
+| GET | `/api/sessions/forks/preview` | source and target IDs, optional `turns` | `{ preview }` |
+| POST | `/api/sessions/forks` | `{ source, target, turns?, previewHash? }` | 201 `{ fork, session }` |
+| GET | `/api/sessions/forks?conversationId=...` | source or target conversation identity key | `{ forks }` |
+| GET | `/api/sessions/forks/:forkId` | - | `{ fork }` |
+
+`source` is `{ providerId: "codex" | "agy", hostId, nativeId }`.
+`target` is `{ providerId: "codex" | "agy", hostId, workspaceId? }`.
+The target Workspace, when provided, must belong to the selected Host.
+
+Context previews contain the exact bounded snapshot to be sent to the target:
+source metadata plus recent user and assistant text. Tool activity, reasoning,
+approvals, files, images, and live workspace state are not copied. `previewHash`
+is required for context-branch creation; the hub re-reads the source and returns
+409 `conflict` if the snapshot changed after preview. This prevents stale
+unreviewed content from being sent. A successful context branch starts a target
+turn and stores the actual transferred text for review. Native forks do not
+inject a custom context prompt. A native operation failure is reported as failed
+and is never silently retried as a context branch.
+
+Target `SessionSummary.forkOrigin` contains the source identity, fork kind,
+operation ID, and state. The session toolbar uses it to show fork details and
+navigate back to the source conversation. Fork records and transferred context
+are only visible to their owning user.
 
 ## Media
 

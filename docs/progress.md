@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-28
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.4 已实现并验证，WP2 继续进行
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证，WP2 继续进行
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
-- 当前工作包：WP2.5 · 同一 Provider 的原生 fork 与跨 Provider 上下文分支
-- 下一步：梳理 Codex/AGY 原生 fork 能力及跨 Provider 分支需要持久化的来源、目标和实际传递内容
+- 当前工作包：WP2.6 · 父子会话、委派任务与归档状态联动
+- 下一步：定义父子会话归档级联、离线 pending 操作和恢复后的收敛规则
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,16 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-28 · WP2.5 原生 fork 与上下文分支
+
+- 结果：会话工具栏可以发起分支；同 Host Codex 走原生 `thread/fork`，其他已支持的 Codex/AGY 组合发送可审查的上下文快照。目标会话显示来源详情并可跳回来源。
+- 安全边界：跨 Provider/Host 只传最近用户/助手文本，不复制工具、推理、审批、文件、媒体或工作区状态；创建前重新生成快照并校验 hash，内容变化返回冲突；fork 记录和实际传递内容按用户隔离。Claude transcript 不可读，因此保持不支持。
+- 文件：新增 `server/src/conversationForks.ts`、`server/src/routes/forks.ts`、`web/src/views/ForkDialogs.tsx`；更新 SQLite fork 表、统一会话来源索引、Console 工具栏、API client、`docs/API.md` 和本计划。
+- 验收/测试：合成集成 fixture 覆盖 Codex 原生 fork、跨 Host 上下文导入、AGY 来源、工具项过滤、过期预览拒绝、目标 Workspace、来源索引、详情与用户隔离。复跑 `npm run typecheck`、`npm test`（19/19）、`npm run build`、`git diff --check` 均通过；新增窄屏样式做了静态检查。本轮未对真实 CLI 做 fork/模型运行验收，也未连接现有本地服务做浏览器视觉 smoke。
+- GitHub：WP2 Issue #3、Milestone M1 与 Project 卡继续 Open / In Progress；WP2.6 尚未完成，不关闭 WP2。
+- 未完成与风险：本轮使用合成 app-server fixture；真实 Codex app-server 和真实 AGY Agent fork/传递尚未做模型运行验收。Claude Code 继续只读。
+- 下一步：WP2.6，统一父子会话和委派任务的归档、离线 pending 与恢复状态。
 
 ### 2026-11-28 · WP2.4 统一 Provider 会话索引
 

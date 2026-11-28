@@ -377,6 +377,8 @@ test("api", async (t) => {
 
   const rpcCalls: Array<{ method: string; params: Record<string, unknown> }> = [];
   let newThreadNumber = 0;
+  let forkContextRevision = "context version one";
+  const createdThreads: Record<string, unknown>[] = [];
   const fakeAppServer = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   fakeAppServer.on("connection", (socket) => {
     socket.on("message", (raw) => {
@@ -401,18 +403,88 @@ test("api", async (t) => {
                     updatedAt: Math.floor(Date.now() / 1000),
                     preview: "synthetic fixture",
                   },
+                  ...createdThreads,
                 ],
               }
-          : request.method === "thread/start"
+          : request.method === "thread/read"
             ? {
                 thread: {
+                  id: request.params?.threadId,
+                  name: "Indexed Codex conversation",
+                  cwd: "/workspace/new-session",
+                  status: "idle",
+                  updatedAt: Math.floor(Date.now() / 1000),
+                },
+              }
+            : request.method === "thread/timeline/list"
+              ? {
+                  data: [
+                    {
+                      type: "turnStarted",
+                      turnId: "source-turn-1",
+                      startedAt: Math.floor(Date.now() / 1000) - 10,
+                    },
+                    {
+                      type: "item",
+                      turnId: "source-turn-1",
+                      item: {
+                        id: "source-user-message",
+                        type: "userMessage",
+                        content: [{ type: "text", text: forkContextRevision }],
+                      },
+                    },
+                    {
+                      type: "item",
+                      turnId: "source-turn-1",
+                      item: {
+                        id: "source-assistant-message",
+                        type: "agentMessage",
+                        content: [{ type: "text", text: "synthetic assistant response" }],
+                      },
+                    },
+                    {
+                      type: "item",
+                      turnId: "source-turn-1",
+                      item: {
+                        id: "source-tool-call",
+                        type: "commandExecution",
+                        command: ["git", "status"],
+                      },
+                    },
+                    {
+                      type: "turnCompleted",
+                      turnId: "source-turn-1",
+                      status: "completed",
+                      completedAt: Math.floor(Date.now() / 1000),
+                    },
+                  ],
+                }
+            : request.method === "thread/fork"
+              ? (() => {
+                  const thread = {
+                    id: "native-fork-thread-1",
+                    name: "Native Codex fork",
+                    cwd: request.params?.cwd ?? "/workspace/new-session",
+                    status: "idle",
+                  };
+                  createdThreads.push(thread);
+                  return { thread };
+                })()
+          : request.method === "thread/start"
+            ? (() => {
+                const thread = {
                   id: `thread-created-${++newThreadNumber}`,
+                  name: `Created Codex conversation ${newThreadNumber}`,
                   cwd: request.params?.cwd ?? null,
                   model: request.params?.model ?? "provider-default",
                   status: "idle",
                   createdAt: Math.floor(Date.now() / 1000),
-                },
-              }
+                };
+                createdThreads.push(thread);
+                return { thread };
+              })()
+          : request.method === "turn/start"
+            ? { turn: { id: "context-fork-turn-1", status: "inProgress" } }
             : {};
       socket.send(JSON.stringify({ id: request.id, result }));
     });
@@ -530,6 +602,327 @@ test("api", async (t) => {
     body: { provider: "agy" },
   });
   assert.equal(unsupportedAgySession.status, 409);
+
+  const nativeForkResponse = await call("/api/sessions/forks", {
+    method: "POST",
+    body: {
+      source: {
+        providerId: "codex",
+        hostId: rpcHostId,
+        nativeId: "indexed-codex-thread-1",
+      },
+      target: {
+        providerId: "codex",
+        hostId: rpcHostId,
+        workspaceId: rpcWorkspaceId,
+      },
+    },
+  });
+  assert.equal(nativeForkResponse.status, 201);
+  const nativeFork = (nativeForkResponse.body as {
+    fork: { id: string; kind: string; state: string };
+    session: { id: string; forkOrigin: { id: string; kind: string } };
+  });
+  assert.equal(nativeFork.fork.kind, "native");
+  assert.equal(nativeFork.fork.state, "ready");
+  assert.equal(nativeFork.session.id, "native-fork-thread-1");
+  assert.equal(nativeFork.session.forkOrigin.id, nativeFork.fork.id);
+  assert.equal(nativeFork.session.forkOrigin.kind, "native");
+  const nativeForkCall = rpcCalls.find((entry) => entry.method === "thread/fork");
+  assert.deepEqual(nativeForkCall?.params, {
+    threadId: "indexed-codex-thread-1",
+    cwd: "/workspace/new-session",
+    excludeTurns: true,
+  });
+
+  const nativeForkIndex = await call(`/api/sessions?provider=codex&host=${rpcHostId}`);
+  const indexedNativeFork = (nativeForkIndex.body as {
+    sessions: Array<{ id: string; forkOrigin?: { id: string; sourceNativeId: string } | null }>;
+  }).sessions.find((entry) => entry.id === "native-fork-thread-1");
+  assert.equal(indexedNativeFork?.forkOrigin?.id, nativeFork.fork.id);
+  assert.equal(indexedNativeFork?.forkOrigin?.sourceNativeId, "indexed-codex-thread-1");
+  const nativeForkDetail = await call(`/api/sessions/forks/${nativeFork.fork.id}`);
+  assert.equal(nativeForkDetail.status, 200);
+  assert.equal(
+    (nativeForkDetail.body as { fork: { transferredContent: string | null } }).fork
+      .transferredContent,
+    null,
+  );
+
+  const forkTargetHostResponse = await call("/api/hosts", {
+    method: "POST",
+    body: {
+      name: "fake fork target host",
+      kind: "ws",
+      wsUrl: `ws://127.0.0.1:${fakeAddress.port}`,
+    },
+  });
+  assert.equal(forkTargetHostResponse.status, 200);
+  const forkTargetHostId = (forkTargetHostResponse.body as { host: { id: string } }).host.id;
+  const forkTargetWorkspaceResponse = await call("/api/workspaces", {
+    method: "POST",
+    body: {
+      hostId: forkTargetHostId,
+      cwd: "/workspace/fork-target",
+      branch: "main",
+    },
+  });
+  assert.equal(forkTargetWorkspaceResponse.status, 201);
+  const forkTargetWorkspaceId = (
+    forkTargetWorkspaceResponse.body as { workspace: { id: string } }
+  ).workspace.id;
+
+  const contextForkInput = {
+    source: {
+      providerId: "codex",
+      hostId: rpcHostId,
+      nativeId: "indexed-codex-thread-1",
+    },
+    target: {
+      providerId: "codex",
+      hostId: forkTargetHostId,
+      workspaceId: forkTargetWorkspaceId,
+    },
+    turns: 6,
+  };
+  const staleContextPreview = await call(
+    `/api/sessions/forks/preview?sourceProviderId=codex&sourceHostId=${rpcHostId}` +
+      `&sourceNativeId=indexed-codex-thread-1&targetProviderId=codex` +
+      `&targetHostId=${forkTargetHostId}&targetWorkspaceId=${forkTargetWorkspaceId}&turns=6`,
+  );
+  assert.equal(staleContextPreview.status, 200);
+  const stalePreview = (staleContextPreview.body as {
+    preview: { kind: string; content: string; contextHash: string; omittedItems: number };
+  }).preview;
+  assert.equal(stalePreview.kind, "context");
+  assert.match(stalePreview.content, /context version one/);
+  assert.doesNotMatch(stalePreview.content, /git.*status|commandExecution/);
+  assert.equal(stalePreview.omittedItems, 1);
+
+  forkContextRevision = "context version two";
+  const rejectedStaleFork = await call("/api/sessions/forks", {
+    method: "POST",
+    body: { ...contextForkInput, previewHash: stalePreview.contextHash },
+  });
+  assert.equal(rejectedStaleFork.status, 409);
+  assert.equal((rejectedStaleFork.body as { code?: string }).code, "conflict");
+
+  const freshContextPreview = await call(
+    `/api/sessions/forks/preview?sourceProviderId=codex&sourceHostId=${rpcHostId}` +
+      `&sourceNativeId=indexed-codex-thread-1&targetProviderId=codex` +
+      `&targetHostId=${forkTargetHostId}&targetWorkspaceId=${forkTargetWorkspaceId}&turns=6`,
+  );
+  const freshPreview = (freshContextPreview.body as {
+    preview: { content: string; contextHash: string };
+  }).preview;
+  const contextForkResponse = await call("/api/sessions/forks", {
+    method: "POST",
+    body: { ...contextForkInput, previewHash: freshPreview.contextHash },
+  });
+  assert.equal(contextForkResponse.status, 201);
+  const contextFork = (contextForkResponse.body as {
+    fork: { id: string; kind: string; state: string; transferredContent: string };
+    session: { id: string; cwd: string; forkOrigin: { id: string; kind: string } };
+  });
+  assert.equal(contextFork.fork.kind, "context");
+  assert.equal(contextFork.fork.state, "ready");
+  assert.match(contextFork.fork.transferredContent, /context version two/);
+  assert.doesNotMatch(contextFork.fork.transferredContent, /git.*status|commandExecution/);
+  assert.equal(contextFork.session.cwd, "/workspace/fork-target");
+  assert.equal(contextFork.session.forkOrigin.id, contextFork.fork.id);
+  const injectedContext = rpcCalls.find((entry) => entry.method === "turn/start");
+  assert.equal(injectedContext?.params.threadId, contextFork.session.id);
+  assert.match(String((injectedContext?.params.input as Array<{ text: string }>)[0]?.text), /context version two/);
+
+  const indexedContextFork = await call(
+    `/api/sessions?provider=codex&host=${forkTargetHostId}`,
+  );
+  const indexedTarget = (indexedContextFork.body as {
+    sessions: Array<{ id: string; cwd: string; forkOrigin?: { id: string; kind: string } | null }>;
+  }).sessions.find((entry) => entry.id === contextFork.session.id);
+  assert.equal(indexedTarget?.cwd, "/workspace/fork-target");
+  assert.equal(indexedTarget?.forkOrigin?.id, contextFork.fork.id);
+  assert.equal(indexedTarget?.forkOrigin?.kind, "context");
+
+  const relatedForks = await call(
+    `/api/sessions/forks?conversationId=${encodeURIComponent(
+      `conversation:v1:["codex","default","${rpcHostId}","indexed-codex-thread-1"]`,
+    )}`,
+  );
+  assert.equal((relatedForks.body as { forks: unknown[] }).forks.length, 2);
+  const storedContextFork = await call(`/api/sessions/forks/${contextFork.fork.id}`);
+  assert.equal(storedContextFork.status, 200);
+  assert.match(
+    (storedContextFork.body as { fork: { transferredContent: string } }).fork.transferredContent,
+    /context version two/,
+  );
+
+  const agyAgentResponse = await call("/api/agents", {
+    method: "POST",
+    body: { name: "synthetic AGY fork test agent" },
+  });
+  assert.equal(agyAgentResponse.status, 200);
+  const agyAgentToken = (agyAgentResponse.body as { token: string }).token;
+  const agentHeaders = {
+    authorization: `Bearer ${agyAgentToken}`,
+    "content-type": "application/json",
+  };
+  const initialAgentPoll = await fetch(`${BASE}/api/agent/poll`, {
+    method: "POST",
+    headers: agentHeaders,
+    body: "{}",
+  });
+  assert.equal(initialAgentPoll.status, 200);
+  const agySourceId = "550e8400-e29b-41d4-a716-446655440010";
+  const agentHello = await fetch(`${BASE}/api/agent/events`, {
+    method: "POST",
+    headers: agentHeaders,
+    body: JSON.stringify({
+      frames: [{
+        t: "hello",
+        hosts: [{
+          alias: "agy-fork-fixture",
+          label: "AGY fork fixture",
+          providers: ["agy"],
+          state: "online",
+        }],
+      }],
+    }),
+  });
+  assert.equal(agentHello.status, 200);
+  const agyHostList = await call("/api/hosts");
+  const agyHost = (agyHostList.body as {
+    hosts: Array<{ id: string; kind: string; providers?: string[] }>;
+  }).hosts.find((entry) => entry.kind === "agent" && entry.providers?.includes("agy"));
+  assert.ok(agyHost);
+
+  const withAgyAgent = async <T>(task: Promise<T>): Promise<T> => {
+    let settled = false;
+    let value: T | undefined;
+    let failure: unknown;
+    const observed = task.then(
+      (result) => {
+        value = result;
+        settled = true;
+      },
+      (error: unknown) => {
+        failure = error;
+        settled = true;
+      },
+    );
+    while (!settled) {
+      const poll = await fetch(`${BASE}/api/agent/poll`, {
+        method: "POST",
+        headers: agentHeaders,
+        body: "{}",
+      });
+      assert.equal(poll.status, 200);
+      const payload = (await poll.json()) as {
+        frames: Array<Record<string, unknown>>;
+      };
+      const responses = payload.frames
+        .filter((frame) => frame.t === "agy")
+        .map((frame) => {
+          const conversationId = String(frame.conversationId ?? "");
+          const result =
+            frame.op === "list"
+              ? {
+                  conversations: [{
+                    id: agySourceId,
+                    title: "AGY fixture conversation",
+                    workspace: "/home/agy/fixture",
+                    updatedAt: Date.now(),
+                    numSteps: 2,
+                    running: false,
+                  }],
+                }
+              : frame.op === "history"
+                ? {
+                    turns: conversationId === agySourceId
+                      ? [{
+                          id: "agy-source-turn",
+                          status: "completed",
+                          items: [
+                            {
+                              id: "agy-source-user",
+                              type: "userMessage",
+                              text: "AGY source prompt",
+                              media: [],
+                            },
+                            {
+                              id: "agy-source-assistant",
+                              type: "agentMessage",
+                              text: "AGY source answer",
+                              media: [],
+                            },
+                          ],
+                        }]
+                      : [],
+                  }
+                : {};
+          return {
+            t: "agyResult",
+            hostId: frame.hostId,
+            id: frame.id,
+            result,
+          };
+        });
+      if (responses.length > 0) {
+        const response = await fetch(`${BASE}/api/agent/events`, {
+          method: "POST",
+          headers: agentHeaders,
+          body: JSON.stringify({ frames: responses }),
+        });
+        assert.equal(response.status, 200);
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    }
+    await observed;
+    if (failure) throw failure;
+    return value as T;
+  };
+
+  const agySourcePreview = await withAgyAgent(
+    call(
+      `/api/sessions/forks/preview?sourceProviderId=agy&sourceHostId=${agyHost.id}` +
+        `&sourceNativeId=${agySourceId}&targetProviderId=codex` +
+        `&targetHostId=${rpcHostId}&targetWorkspaceId=${rpcWorkspaceId}&turns=6`,
+    ),
+  );
+  assert.equal(agySourcePreview.status, 200);
+  const agyPreview = (agySourcePreview.body as {
+    preview: { kind: string; content: string; contextHash: string };
+  }).preview;
+  assert.equal(agyPreview.kind, "context");
+  assert.match(agyPreview.content, /AGY source prompt/);
+  assert.match(agyPreview.content, /AGY source answer/);
+  const agyContextForkResponse = await withAgyAgent(
+    call("/api/sessions/forks", {
+      method: "POST",
+      body: {
+        source: { providerId: "agy", hostId: agyHost.id, nativeId: agySourceId },
+        target: {
+          providerId: "codex",
+          hostId: rpcHostId,
+          workspaceId: rpcWorkspaceId,
+        },
+        turns: 6,
+        previewHash: agyPreview.contextHash,
+      },
+    }),
+  );
+  assert.equal(agyContextForkResponse.status, 201);
+  const agyContextFork = (agyContextForkResponse.body as {
+    fork: { kind: string; state: string; transferredContent: string };
+    session: { id: string; forkOrigin: { sourceProviderId: string; sourceHostId: string } };
+  });
+  assert.equal(agyContextFork.fork.kind, "context");
+  assert.equal(agyContextFork.fork.state, "ready");
+  assert.match(agyContextFork.fork.transferredContent, /AGY source answer/);
+  assert.equal(agyContextFork.session.forkOrigin.sourceProviderId, "agy");
+  assert.equal(agyContextFork.session.forkOrigin.sourceHostId, agyHost.id);
+
   assert.equal(
     (await call(`/api/workspaces/${rpcWorkspaceId}`, { method: "DELETE" })).status,
     200,
@@ -583,13 +976,13 @@ test("api", async (t) => {
   );
 
   const allWorkspaces = await call("/api/workspaces");
-  assert.equal((allWorkspaces.body as { workspaces: unknown[] }).workspaces.length, 3);
+  assert.equal((allWorkspaces.body as { workspaces: unknown[] }).workspaces.length, 4);
   const deletedProject = await call(`/api/projects/${projectId}`, { method: "DELETE" });
   assert.equal(deletedProject.status, 200);
   const retainedWorkspaces = await call("/api/workspaces");
   assert.equal((retainedWorkspaces.body as {
     workspaces: Array<{ projectId: string | null }>;
-  }).workspaces.length, 3);
+  }).workspaces.length, 4);
   assert.ok(
     (retainedWorkspaces.body as {
       workspaces: Array<{ projectId: string | null }>;
@@ -806,6 +1199,8 @@ test("api", async (t) => {
     body: { branch: "unauthorized" },
   });
   assert.equal(memberWorkspace.status, 404);
+  const memberFork = await call(`/api/sessions/forks/${contextFork.fork.id}`);
+  assert.equal(memberFork.status, 404);
   const forbidden = await call(`/api/hosts/${hostId}/sessions`);
   assert.equal(forbidden.status, 404);
   const forbiddenAgy = await call(`/api/hosts/${hostId}/agy/conversations`);

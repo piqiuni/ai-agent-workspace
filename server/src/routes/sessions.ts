@@ -30,6 +30,10 @@ interface StreamBuffer {
 
 const streamBuffers = new Map<string, StreamBuffer>();
 
+export function invalidateSessionListCache(userId: string, hostId: string): void {
+  listCache.delete(`${userId}:${hostId}`);
+}
+
 sessionsRouter.use("/:id/sessions/:sid", requireUser, (req: Request, res: Response, next) => {
   if (String(req.params.sid).startsWith("claude:")) {
     res.status(409).json({

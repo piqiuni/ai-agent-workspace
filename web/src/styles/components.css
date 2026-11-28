@@ -1590,6 +1590,101 @@
   overflow-wrap: anywhere;
 }
 
+.fork-dialog {
+  width: min(760px, 94vw);
+}
+
+.fork-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fork-source-summary {
+  display: grid;
+  gap: 3px;
+  padding: 8px 9px;
+  border-left: 2px solid var(--accent);
+  background: var(--raised);
+}
+
+.fork-source-summary > span,
+.fork-record-meta > div > span {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.fork-source-summary strong,
+.fork-record-meta strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.fork-source-summary small,
+.fork-record-meta small {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.fork-context-preview {
+  display: block;
+  width: 100%;
+  min-height: 180px;
+  max-height: min(36dvh, 320px);
+  resize: vertical;
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  color: var(--text);
+  font-family: var(--mono-font);
+  font-size: 10px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.fork-context-preview:focus {
+  border-color: var(--accent);
+}
+
+.fork-record-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--line);
+}
+
+.fork-record-meta > div {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.fork-state {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.fork-state--ready {
+  color: var(--ok);
+}
+
+.fork-state--failed {
+  color: var(--danger);
+}
+
+.fork-source-action {
+  display: flex;
+  justify-content: flex-end;
+}
+
 .segmented {
   display: flex;
   overflow: hidden;
@@ -2080,8 +2175,23 @@
     max-height: 92dvh;
   }
 
+  .fork-dialog {
+    width: 100%;
+    max-width: 100%;
+    max-height: 92dvh;
+  }
+
   .dialog-body {
     padding: 10px;
+  }
+
+  .fork-record-meta {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fork-context-preview {
+    min-height: 150px;
+    max-height: 30dvh;
   }
 
   .form-grid {

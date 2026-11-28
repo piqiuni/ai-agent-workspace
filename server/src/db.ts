@@ -1,5 +1,11 @@
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type {
+  ConversationFork,
+  ConversationForkKind,
+  ConversationForkState,
+  ProviderId,
+} from "./contracts.js";
 import { ensureDataDir, env } from "./env.js";
 
 export type Role = "admin" | "member";
@@ -130,6 +136,33 @@ CREATE TABLE IF NOT EXISTS conversation_state (
 );
 CREATE INDEX IF NOT EXISTS idx_conversation_state_user_host
   ON conversation_state(user_id, host_id);
+CREATE TABLE IF NOT EXISTS conversation_forks (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  source_conversation_id TEXT NOT NULL,
+  source_provider TEXT NOT NULL,
+  source_provider_instance_id TEXT,
+  source_host_id TEXT NOT NULL,
+  source_native_id TEXT NOT NULL,
+  source_title TEXT NOT NULL,
+  target_provider TEXT NOT NULL,
+  target_provider_instance_id TEXT,
+  target_host_id TEXT NOT NULL,
+  target_workspace_id TEXT,
+  kind TEXT NOT NULL CHECK (kind IN ('native', 'context')),
+  state TEXT NOT NULL CHECK (state IN ('creating', 'ready', 'failed')),
+  target_conversation_id TEXT,
+  target_native_id TEXT,
+  transferred_content TEXT,
+  context_hash TEXT,
+  error TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_conversation_forks_source
+  ON conversation_forks(user_id, source_conversation_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_conversation_forks_target
+  ON conversation_forks(user_id, target_conversation_id);
 `);
 
 export interface ProjectRow {
@@ -247,6 +280,148 @@ export interface ConversationStateRow {
   archived: boolean;
   lastReadAt: number;
   updatedAt: number;
+}
+
+export interface ConversationForkRow extends ConversationFork {
+  userId: string;
+  contextHash: string | null;
+}
+
+function rowToConversationFork(row: Record<string, unknown>): ConversationForkRow {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    sourceConversationId: String(row.source_conversation_id),
+    sourceProviderId: String(row.source_provider) as ProviderId,
+    sourceProviderInstanceId:
+      row.source_provider_instance_id == null ? null : String(row.source_provider_instance_id),
+    sourceHostId: String(row.source_host_id),
+    sourceNativeId: String(row.source_native_id),
+    sourceTitle: String(row.source_title),
+    targetProviderId: String(row.target_provider) as ProviderId,
+    targetProviderInstanceId:
+      row.target_provider_instance_id == null ? null : String(row.target_provider_instance_id),
+    targetHostId: String(row.target_host_id),
+    targetWorkspaceId:
+      row.target_workspace_id == null ? null : String(row.target_workspace_id),
+    kind: String(row.kind) as ConversationForkKind,
+    state: String(row.state) as ConversationForkState,
+    targetConversationId:
+      row.target_conversation_id == null ? null : String(row.target_conversation_id),
+    targetNativeId: row.target_native_id == null ? null : String(row.target_native_id),
+    transferredContent:
+      row.transferred_content == null ? null : String(row.transferred_content),
+    contextHash: row.context_hash == null ? null : String(row.context_hash),
+    error: row.error == null ? null : String(row.error),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export function insertConversationFork(
+  input: Omit<ConversationForkRow, "createdAt" | "updatedAt">,
+): ConversationForkRow {
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO conversation_forks
+      (id, user_id, source_conversation_id, source_provider, source_provider_instance_id,
+       source_host_id, source_native_id, source_title, target_provider,
+       target_provider_instance_id, target_host_id, target_workspace_id, kind, state,
+       target_conversation_id, target_native_id, transferred_content, context_hash, error,
+       created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    input.id,
+    input.userId,
+    input.sourceConversationId,
+    input.sourceProviderId,
+    input.sourceProviderInstanceId,
+    input.sourceHostId,
+    input.sourceNativeId,
+    input.sourceTitle,
+    input.targetProviderId,
+    input.targetProviderInstanceId,
+    input.targetHostId,
+    input.targetWorkspaceId,
+    input.kind,
+    input.state,
+    input.targetConversationId,
+    input.targetNativeId,
+    input.transferredContent,
+    input.contextHash,
+    input.error,
+    now,
+    now,
+  );
+  return { ...input, createdAt: now, updatedAt: now };
+}
+
+export function updateConversationFork(
+  userId: string,
+  id: string,
+  patch: Partial<
+    Pick<
+      ConversationForkRow,
+      "state" | "targetConversationId" | "targetNativeId" | "transferredContent" | "contextHash" | "error"
+    >
+  >,
+): ConversationForkRow | null {
+  const current = getConversationFork(userId, id);
+  if (!current) return null;
+  const next = { ...current, ...patch, updatedAt: Date.now() };
+  db.prepare(
+    `UPDATE conversation_forks
+     SET state = ?, target_conversation_id = ?, target_native_id = ?,
+         transferred_content = ?, context_hash = ?, error = ?, updated_at = ?
+     WHERE user_id = ? AND id = ?`,
+  ).run(
+    next.state,
+    next.targetConversationId,
+    next.targetNativeId,
+    next.transferredContent,
+    next.contextHash,
+    next.error,
+    next.updatedAt,
+    userId,
+    id,
+  );
+  return next;
+}
+
+export function getConversationFork(userId: string, id: string): ConversationForkRow | null {
+  const row = db
+    .prepare("SELECT * FROM conversation_forks WHERE user_id = ? AND id = ?")
+    .get(userId, id) as Record<string, unknown> | undefined;
+  return row ? rowToConversationFork(row) : null;
+}
+
+export function getConversationForkByTarget(
+  userId: string,
+  targetConversationId: string,
+): ConversationForkRow | null {
+  const row = db
+    .prepare(
+      `SELECT * FROM conversation_forks
+       WHERE user_id = ? AND target_conversation_id = ?
+       ORDER BY created_at DESC LIMIT 1`,
+    )
+    .get(userId, targetConversationId) as Record<string, unknown> | undefined;
+  return row ? rowToConversationFork(row) : null;
+}
+
+export function listConversationForks(
+  userId: string,
+  conversationId: string,
+): ConversationForkRow[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM conversation_forks
+       WHERE user_id = ? AND
+         (source_conversation_id = ? OR target_conversation_id = ?)
+       ORDER BY created_at DESC`,
+    )
+    .all(userId, conversationId, conversationId) as Record<string, unknown>[];
+  return rows.map(rowToConversationFork);
 }
 
 function rowToConversationState(row: Record<string, unknown>): ConversationStateRow {

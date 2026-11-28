@@ -75,15 +75,37 @@ export function conversationIdentityKey(identity: ConversationIdentity): Convers
 export type ConversationForkKind = "native" | "context";
 export type ConversationForkState = "creating" | "ready" | "failed";
 
+export interface ConversationForkOrigin {
+  id: ConversationForkId;
+  sourceConversationId: ConversationId;
+  sourceProviderId: ProviderId;
+  sourceHostId: string;
+  sourceNativeId: string;
+  sourceTitle: string;
+  kind: ConversationForkKind;
+  state: ConversationForkState;
+}
+
 export interface ConversationFork {
   id: ConversationForkId;
   sourceConversationId: ConversationId;
+  sourceProviderId: ProviderId;
+  sourceProviderInstanceId: string | null;
+  sourceHostId: string;
+  sourceNativeId: string;
+  sourceTitle: string;
   targetProviderId: ProviderId;
   targetProviderInstanceId: string | null;
+  targetHostId: string;
   targetWorkspaceId: WorkspaceId | null;
   kind: ConversationForkKind;
   state: ConversationForkState;
   targetConversationId: ConversationId | null;
+  targetNativeId: string | null;
+  transferredContent: string | null;
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export const SESSION_OWNERSHIPS = [

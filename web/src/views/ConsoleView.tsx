@@ -8,6 +8,8 @@ import {
 } from 'react';
 import {
   Globe,
+  GitBranch,
+  GitFork,
   ListFilter,
   Menu,
   PanelRight,
@@ -61,6 +63,7 @@ import { HostDialog } from './HostDialog';
 import { SettingsDrawer } from './SettingsDrawer';
 import { ServicesDialog } from './ServicesDialog';
 import { NewSessionDialog } from './NewSessionDialog';
+import { ForkDetailsDialog, ForkSessionDialog } from './ForkDialogs';
 
 const READ_KEY = 'codex-hub.read.v1';
 
@@ -218,6 +221,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [hostDialog, setHostDialog] = useState<{ host: Host | null } | null>(null);
+  const [forkDialog, setForkDialog] = useState<
+    | { kind: 'create'; hostId: string; source: SessionSummary }
+    | { kind: 'details'; forkId: string }
+    | null
+  >(null);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -241,6 +249,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const selectedAgyId =
     selectedSessionId?.startsWith('agy:') ? selectedSessionId.slice(4) : null;
   const selectedClaude = selectedSessionId?.startsWith('claude:') ?? false;
+  const selectedIndexedSession =
+    selectedHostId && selectedSessionId
+      ? sessionsByHost.get(selectedHostId)?.find((entry) => entry.id === selectedSessionId) ?? null
+      : null;
+  const selectedForkOrigin = selectedIndexedSession?.forkOrigin ?? session?.forkOrigin ?? null;
 
   const startResize = (side: 'rail' | 'artifact', event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;
@@ -809,6 +822,41 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     else markReadSession(sessionKey(hostId, sessionId));
   };
 
+  const selectForkSource = (source: {
+    sourceProviderId: string;
+    sourceHostId: string;
+    sourceNativeId: string;
+  }) => {
+    const sessionId =
+      source.sourceProviderId === 'agy' ? `agy:${source.sourceNativeId}` : source.sourceNativeId;
+    setForkDialog(null);
+    selectSession(source.sourceHostId, sessionId);
+  };
+
+  const handleForkCreated = (hostId: string, created: SessionSummary) => {
+    const indexed: SessionSummary = {
+      ...created,
+      hostId,
+      provider: created.provider ?? 'codex',
+      nativeId: created.nativeId ?? created.id.replace(/^agy:/, ''),
+    };
+    setProvider(indexed.provider === 'agy' ? 'agy' : 'codex');
+    setHostFilter(hostId);
+    setSelectedHostId(hostId);
+    setSelectedSessionId(indexed.id);
+    setSession(indexed);
+    setDrawerOpen(false);
+    setArtifactOpen(window.matchMedia('(min-width: 1024px)').matches);
+    setError('');
+    setSessionsByHost((current) => {
+      const next = new Map(current);
+      const existing = next.get(hostId) ?? [];
+      next.set(hostId, [indexed, ...existing.filter((entry) => entry.id !== indexed.id)]);
+      return next;
+    });
+    markIndexedSessionRead(hostId, indexed);
+  };
+
   const decideApproval = async (approval: ApprovalEvent, decision: ApprovalDecision) => {
     if (!selectedHostId || !selectedSessionId || approvalBusyId) return;
     setApprovalBusyId(approval.approvalId);
@@ -1103,6 +1151,32 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             ) : null}
             {session && !selectedClaude ? (
               <>
+                {selectedForkOrigin?.id ? (
+                  <IconButton
+                    icon={GitBranch}
+                    label="Fork details"
+                    onClick={() => setForkDialog({ kind: 'details', forkId: selectedForkOrigin.id })}
+                  />
+                ) : null}
+                {provider === 'codex' || provider === 'agy' ? (
+                  <IconButton
+                    icon={GitFork}
+                    label="Fork conversation"
+                    onClick={() => {
+                      if (!selectedHostId) return;
+                      setForkDialog({
+                        kind: 'create',
+                        hostId: selectedHostId,
+                        source: {
+                          ...session,
+                          provider,
+                          hostId: selectedHostId,
+                          nativeId: selectedAgyId ?? session.nativeId ?? selectedSessionId ?? undefined,
+                        },
+                      });
+                    }}
+                  />
+                ) : null}
                 <IconButton
                   icon={Globe}
                   label="Web services"
@@ -1353,8 +1427,45 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           onClose={() => setServicesOpen(false)}
         />
       ) : null}
+
+      {forkDialog?.kind === 'create' ? (
+        <ForkSessionDialog
+          source={forkDialog.source}
+          sourceHostId={forkDialog.hostId}
+          hosts={hosts}
+          onClose={() => setForkDialog(null)}
+          onCreated={handleForkCreated}
+          onOpenSource={() => {
+            const source = sourceIdentityForDialog(forkDialog.source, forkDialog.hostId);
+            if (source) selectForkSource(source);
+          }}
+        />
+      ) : forkDialog?.kind === 'details' ? (
+        <ForkDetailsDialog
+          forkId={forkDialog.forkId}
+          onClose={() => setForkDialog(null)}
+          onOpenSource={() => {
+            if (selectedForkOrigin) selectForkSource(selectedForkOrigin);
+          }}
+        />
+      ) : null}
     </div>
   );
+}
+
+function sourceIdentityForDialog(
+  source: SessionSummary,
+  hostId: string,
+): { sourceProviderId: 'codex' | 'agy'; sourceHostId: string; sourceNativeId: string } | null {
+  const providerId = source.provider;
+  if (providerId !== 'codex' && providerId !== 'agy') return null;
+  const nativeId =
+    source.nativeId ??
+    source.conversationId ??
+    (providerId === 'agy' ? source.id.replace(/^agy:/, '') : source.id);
+  return nativeId
+    ? { sourceProviderId: providerId, sourceHostId: hostId, sourceNativeId: nativeId }
+    : null;
 }
 
 function messageOf(cause: unknown, fallback: string): string {
