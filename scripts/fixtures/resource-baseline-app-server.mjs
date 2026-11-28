@@ -78,7 +78,7 @@ sockets.on("connection", (socket) => {
 
     let result = {};
     if (message.method === "initialize") {
-      result = { userAgent: "resource-baseline-fixture", codexHome };
+      result = { userAgent: "Codex Desktop/0.172.0 (synthetic provider fixture)", codexHome };
     } else if (message.method === "thread/list") {
       result = { data: [thread], nextCursor: null };
     } else if (message.method === "thread/read") {

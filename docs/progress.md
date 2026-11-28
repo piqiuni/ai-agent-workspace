@@ -4,7 +4,7 @@
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互
-- 下一步：验证真实 Host 能力探测；随后评估交互式 PTY/TUI 以承载 Codex 原生 `/` 命令，再完成真实会话权限/owner 安全验收
+- 下一步：在不接管现有会话的隔离环境中验证 Codex PTY/TUI 原生 `/`，再完成真实会话权限/owner 安全验收
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -65,6 +65,12 @@
 - 修正：批量与按 Host 查询的 descriptor 都在每条记录中携带 `hostId`，避免 Composer 把有效响应当作跨 Host 旧数据。新建会话尊重可用性和发送能力，Composer 分别使用发送/打断能力；原生 `/` 不进入结构化消息接口。Claude 仅开放元数据发现，不声明 transcript 读取。
 - 验收：`npm run smoke:providers` 使用隔离的本地 Hub、合成 Codex/AGY Host 和本机 Edge，在 1440px、390px 验证 Provider/Host 筛选、Claude 创建禁用、`/model` 不发请求且保留草稿、Codex `@file`、无水平溢出和无浏览器运行时异常。API 测试覆盖统一描述形状及跨用户 404；没有接触日常会话或发起模型请求。
 - 未完成：真实 Host 版本/能力探测、Claude transcript/PTY 和 Codex 原生 `/`；WP3 Issue #4 和 Project 保持进行中。
+
+### 2026-11-28 · WP3.4 Codex 运行状态与真实握手
+
+- 结果：Provider 描述区分配置支持与运行状态；GET 不启动进程、不发起连接。Codex 在线版本来自当前 app-server 握手，AGY 不借用 Codex 版本。New Session 显示已观测状态和版本；未观测时显示 unverified。并发探测等待同一次握手，登录失败状态不会被关闭回调覆盖。
+- 验收：隔离 Hub 连到真实 Codex `0.172.0`，验证未探测、握手在线、关闭后离线并清除版本；未使用真实账户、会话或模型。API fixture 覆盖被动查询、并发握手、登录失败和 AGY 未验证状态；Edge smoke 覆盖 1440px 与 390px。
+- 未完成：AGY、Claude 独立版本探测，Codex 原生 `/`、`@` 和真实会话权限/owner。GitHub Issue #4 与 Project 继续 In Progress。
 
 ### 2026-11-28 · WP2.6 父子归档生命周期（进行中）
 

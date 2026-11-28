@@ -5,8 +5,11 @@ import {
   type ProviderCapability,
   type ProviderCapabilityDescriptor,
   type ProviderId,
+  type ProviderRuntimeStatus,
 } from "./contracts.js";
-import type { HostConfig } from "./db.js";
+import type { HostConfig, HostRow } from "./db.js";
+import { agentHasRecentHeartbeat, agentSessionFor } from "./agents.js";
+import { observedConnectionFor } from "./hub.js";
 
 function capabilities(
   values: Partial<Record<ProviderCapability, CapabilitySupport>>,
@@ -21,10 +24,10 @@ function available(host: HostConfig, provider: ProviderId): boolean {
   if (Array.isArray(host.providers) && !host.providers.includes(provider)) return false;
   if (provider === "agy") return host.kind === "agent";
   if (provider === "claude-code") return host.kind === "local" || host.kind === "ssh";
-  return host.kind !== "agent" || !Array.isArray(host.providers) || host.providers.includes("codex");
+  return true;
 }
 
-export function providerCapabilityDescriptor(
+function adapterDescriptor(
   host: HostConfig,
   provider: ProviderId,
 ): ProviderCapabilityDescriptor {
@@ -85,8 +88,52 @@ export function providerCapabilityDescriptor(
   };
 }
 
-export function providerCapabilityDescriptors(
-  host: HostConfig,
-): ProviderCapabilityDescriptor[] {
+function codexVersion(userAgent: string | null | undefined): string | null {
+  if (typeof userAgent !== "string") return null;
+  const version = /^(?:codex(?: [a-z][a-z0-9_-]*)*|codex[-_][a-z0-9_-]+)[ /](\d+\.\d+\.\d+(?:[-+][a-z0-9.+-]+)?)(?=\s|$)/i;
+  return version.exec(userAgent)?.[1] ?? null;
+}
+
+function observeRuntime(
+  host: HostRow,
+  provider: ProviderId,
+): { runtimeStatus: ProviderRuntimeStatus; version: string | null } {
+  if (host.config.kind === "agent") {
+    const session = agentSessionFor(host.userId, host.id);
+    if (!session || !agentHasRecentHeartbeat(session)) {
+      return { runtimeStatus: "offline", version: null };
+    }
+    // The existing agent announces a Codex handshake, not an AGY handshake.
+    if (provider !== "codex") return { runtimeStatus: "unknown", version: null };
+    const info = session.hosts.get(host.config.agentAlias ?? "");
+    if (info?.state === "online") {
+      return { runtimeStatus: "online", version: codexVersion(info.version) };
+    }
+    return { runtimeStatus: info?.state === "offline" ? "offline" : "unknown", version: null };
+  }
+  if (provider === "codex") {
+    const connection = observedConnectionFor(host.userId, host.id);
+    if (connection) {
+      const { status, serverVersion } = connection.state;
+      if (status !== "online") return { runtimeStatus: status, version: null };
+      return connection.connected
+        ? { runtimeStatus: "online", version: codexVersion(serverVersion) }
+        : { runtimeStatus: "offline", version: null };
+    }
+  }
+  return { runtimeStatus: "unknown", version: null };
+}
+
+export function providerCapabilityDescriptor(host: HostRow, provider: ProviderId): ProviderCapabilityDescriptor {
+  const descriptor = adapterDescriptor(host.config, provider);
+  return {
+    ...descriptor,
+    ...(descriptor.availability === "available"
+      ? observeRuntime(host, provider)
+      : { runtimeStatus: "unknown" }),
+  };
+}
+
+export function providerCapabilityDescriptors(host: HostRow): ProviderCapabilityDescriptor[] {
   return PROVIDER_IDS.map((provider) => providerCapabilityDescriptor(host, provider));
 }

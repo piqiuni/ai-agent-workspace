@@ -10,7 +10,7 @@ import { PROVIDER_IDS, type ProviderId } from "../contracts.js";
 export const providersRouter = express.Router();
 
 function describeHost(host: HostRow) {
-  return providerCapabilityDescriptors(host.config).map((descriptor) => ({
+  return providerCapabilityDescriptors(host).map((descriptor) => ({
     hostId: host.id,
     ...descriptor,
   }));
@@ -55,6 +55,6 @@ providersRouter.get("/:provider", requireUser, (req: Request, res: Response) => 
   }
   res.json({
     hostId,
-    ...providerCapabilityDescriptor(host.config, provider),
+    ...providerCapabilityDescriptor(host, provider),
   });
 });

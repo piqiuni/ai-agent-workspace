@@ -283,11 +283,18 @@ export function NewSessionDialog({
               disabled={providerHosts.length === 0}
             >
               {providerHosts.length === 0 ? <option value="">No supported hosts</option> : null}
-              {providerHosts.map((host) => (
-                <option value={host.id} key={host.id} disabled={!canStartOnHost(host)}>
-                  {host.name} · {host.status}
-                </option>
-              ))}
+              {providerHosts.map((host) => {
+                const descriptor = providerCapabilities.find(
+                  (entry) => entry.hostId === host.id && entry.provider === provider,
+                );
+                const runtime = descriptor?.runtimeStatus;
+                const status = runtime === 'unknown' ? 'unverified' : runtime ?? host.status;
+                return (
+                  <option value={host.id} key={host.id} disabled={!canStartOnHost(host)}>
+                    {host.name} · {status}{descriptor?.version ? ` · ${descriptor.version}` : ''}
+                  </option>
+                );
+              })}
             </select>
           </div>
 

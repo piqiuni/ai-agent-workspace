@@ -48,6 +48,10 @@ function key(userId: string, hostId: string): string {
   return `${userId}:${hostId}`;
 }
 
+export function observedConnectionFor(userId: string, hostId: string): HostConnection | undefined {
+  return connections.get(key(userId, hostId));
+}
+
 export function connectionFor(userId: string, host: HostRow): HostConnection {
   const cacheKey = key(userId, host.id);
   const existing = connections.get(cacheKey);

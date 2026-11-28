@@ -94,6 +94,9 @@ async function verifyPage(browser, url, storageState, hosts, width) {
     const { providers } = await scoped.json();
     assert.equal(providers.length, 3);
     assert.ok(providers.every((descriptor) => descriptor.hostId === hosts.codex));
+    const codexCapability = providers.find((descriptor) => descriptor.provider === "codex");
+    assert.equal(codexCapability?.runtimeStatus, "online");
+    assert.equal(codexCapability?.version, "0.172.0");
     const input = page.getByRole("textbox", { name: "Message", exact: true });
     await input.fill("/model");
     await page.getByRole("button", { name: "Send message (Ctrl+Enter)", exact: true }).click();

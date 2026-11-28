@@ -41,6 +41,7 @@ export interface AgentSession {
 }
 
 const sessions = new Map<string, AgentSession>();
+const AGENT_LINK_TIMEOUT_MS = 45_000;
 let nextAgentRequestId = 1;
 let serviceSocketHandler: ((frame: Record<string, unknown>) => void) | null = null;
 let agentClosedHandler: ((agentId: string) => void) | null = null;
@@ -78,6 +79,10 @@ export function agentSessionFor(userId: string, hostId: string): AgentSession | 
     }
   }
   return null;
+}
+
+export function agentHasRecentHeartbeat(session: AgentSession): boolean {
+  return Date.now() - session.lastFrameAt <= AGENT_LINK_TIMEOUT_MS;
 }
 
 export function liveAgentsFor(userId: string): AgentSession[] {
@@ -523,7 +528,7 @@ export class AgentTransport implements Transport {
 
   request<T = unknown>(method: string, params?: unknown, timeoutMs = 60_000): Promise<T> {
     if (this.closed) return Promise.reject(new Error("agent transport closed"));
-    if (Date.now() - this.session.lastFrameAt > 45_000) {
+    if (!agentHasRecentHeartbeat(this.session)) {
       return Promise.reject(new Error("agent link is stale (no heartbeat)"));
     }
     const startedAt = Date.now();

@@ -189,6 +189,7 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - WP3.4 已增加只读 runtime capability descriptors：`GET /api/providers` 和按 Host 的 Provider 查询；当前采用保守静态能力，Codex 原生 `slash`/`mention` 标为 unsupported，AGY 未验证能力标为 unknown，Claude 写路径标为 unsupported。New Session 与 Composer 已消费该描述；只读会话控件和更多 Provider 行为仍需继续统一。
 - New Session 按 Host 能力筛选可创建目标，Composer 按所选 Host/Provider 的能力控制发送和打断；Claude 仅支持索引发现，未支持 transcript 读取。原生 `/` 不会因为 descriptor 更新而被普通消息接口放行。
 - Windows 本机 Edge 已用隔离 Hub 和多 Host fixture 验证 1440px、390px 的新建目标筛选、Claude 禁用状态、`/model` 不发送、Codex 工作区 `@file` 选择。命令为 `npm run smoke:providers`；不替代真实 CLI 验收。
+- Provider 描述通过已存在的连接报告运行状态，不在查询时探活。实测隔离 Hub 通过本机真实 Codex `0.172.0` 握手取得版本，断线后清除版本并标为离线；未使用真实账户或提交模型请求。AGY/Claude 不推断原生版本，仍待单独验证。
 - WP3.1 整项仍未完成：交互式 Codex TUI 的原生 `/` 命令、PTY/CLI 通道取舍及真实会话权限/owner 安全验收仍需覆盖。
 
 ## WP4 · Windows 单主机 Gateway 与环境管理

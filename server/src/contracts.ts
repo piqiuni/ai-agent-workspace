@@ -16,10 +16,12 @@ export type ProviderCapability = (typeof PROVIDER_CAPABILITIES)[number];
 
 export type CapabilitySupport = "supported" | "unsupported" | "unknown";
 export type ProviderAvailability = "available" | "missing" | "unsupported" | "unknown";
+export type ProviderRuntimeStatus = "unknown" | "online" | "offline" | "auth-required";
 
 export interface ProviderCapabilityDescriptor {
   provider: ProviderId;
   availability: ProviderAvailability;
+  runtimeStatus?: ProviderRuntimeStatus;
   version: string | null;
   capabilities: Record<ProviderCapability, CapabilitySupport>;
 }

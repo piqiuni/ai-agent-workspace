@@ -416,7 +416,7 @@ test("api", async (t) => {
   const rpcResponses: Record<string, unknown>[] = [];
   let indexedThreadSocket: WebSocket | null = null;
   const fakeAppServer = new WebSocketServer({ host: "127.0.0.1", port: 0 });
-  fakeAppServer.on("connection", (socket) => {
+  fakeAppServer.on("connection", (socket, upgrade) => {
     appServerSockets.add(socket);
     socket.on("close", () => appServerSockets.delete(socket));
     socket.on("message", (raw) => {
@@ -437,9 +437,16 @@ test("api", async (t) => {
         return;
       }
       rpcCalls.push({ method: request.method, params: request.params ?? {} });
+      if (request.method === "initialize" && upgrade.url === "/requires-login") {
+        socket.send(JSON.stringify({
+          id: request.id,
+          error: { code: -32000, message: "login required" },
+        }));
+        return;
+      }
       const result =
         request.method === "initialize"
-          ? { userAgent: "fake-app-server", codexHome: "/tmp/codex-test" }
+          ? { userAgent: "Codex Desktop/0.172.0 (Windows; x86_64) dumb", codexHome: "/tmp/codex-test" }
           : request.method === "thread/list"
             ? {
                 data: [
@@ -563,6 +570,37 @@ test("api", async (t) => {
   });
   assert.equal(rpcHostResult.status, 200);
   const rpcHostId = (rpcHostResult.body as { host: { id: string } }).host.id;
+  const beforeHandshake = await call(`/api/providers/codex?hostId=${rpcHostId}`);
+  assert.equal(beforeHandshake.status, 200);
+  assert.equal((beforeHandshake.body as { runtimeStatus: string }).runtimeStatus, "unknown");
+  assert.equal((beforeHandshake.body as { version: string | null }).version, null);
+  assert.equal(fakeAppServer.clients.size, 0);
+  const [probeOne, probeTwo] = await Promise.all([
+    call(`/api/hosts/${rpcHostId}/probe`, { method: "POST" }),
+    call(`/api/hosts/${rpcHostId}/probe`, { method: "POST" }),
+  ]);
+  assert.equal(probeOne.status, 200);
+  assert.equal(probeTwo.status, 200);
+  assert.equal(rpcCalls.filter((entry) => entry.method === "initialize").length, 1);
+  const afterHandshake = await call(`/api/providers/codex?hostId=${rpcHostId}`);
+  assert.equal(afterHandshake.status, 200);
+  assert.equal((afterHandshake.body as { runtimeStatus: string }).runtimeStatus, "online");
+  assert.equal((afterHandshake.body as { version: string | null }).version, "0.172.0");
+  const authHost = await call("/api/hosts", {
+    method: "POST",
+    body: {
+      name: "authentication fixture",
+      kind: "ws",
+      wsUrl: `ws://127.0.0.1:${fakeAddress.port}/requires-login`,
+    },
+  });
+  assert.equal(authHost.status, 200);
+  const authHostId = (authHost.body as { host: { id: string } }).host.id;
+  assert.equal((await call(`/api/hosts/${authHostId}/probe`, { method: "POST" })).status, 502);
+  const authCapability = await call(`/api/providers/codex?hostId=${authHostId}`);
+  assert.equal(authCapability.status, 200);
+  assert.equal((authCapability.body as { runtimeStatus: string }).runtimeStatus, "auth-required");
+  assert.equal((await call(`/api/hosts/${authHostId}`, { method: "DELETE" })).status, 200);
   const rpcWorkspaceResult = await call("/api/workspaces", {
     method: "POST",
     body: {
@@ -1085,6 +1123,10 @@ test("api", async (t) => {
     hosts: Array<{ id: string; kind: string; providers?: string[] }>;
   }).hosts.find((entry) => entry.kind === "agent" && entry.providers?.includes("agy"));
   assert.ok(agyHost);
+  const agyCapability = await call(`/api/providers/agy?hostId=${agyHost.id}`);
+  assert.equal(agyCapability.status, 200);
+  assert.equal((agyCapability.body as { runtimeStatus: string }).runtimeStatus, "unknown");
+  assert.equal((agyCapability.body as { version: string | null }).version, null);
 
   const withAgyAgent = async <T>(task: Promise<T>): Promise<T> => {
     let settled = false;

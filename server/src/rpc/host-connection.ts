@@ -127,7 +127,7 @@ export class HostConnection {
   }
 
   async ensureConnected(): Promise<Transport> {
-    if (this.transport && !this.transport.closed) {
+    if (!this.connecting && this.transport && !this.transport.closed) {
       this.lastUsedAt = Date.now();
       return this.transport;
     }
@@ -137,7 +137,9 @@ export class HostConnection {
     } finally {
       this.connecting = null;
     }
-    if (!this.transport) throw new Error(this.state.error || "host is not connected");
+    if (!this.transport || this.transport.closed) {
+      throw new Error(this.state.error || "host is not connected");
+    }
     this.lastUsedAt = Date.now();
     return this.transport;
   }
@@ -220,8 +222,8 @@ export class HostConnection {
       const message = (error as Error).message || "initialize failed";
       this.state.status = /auth|login/i.test(message) ? "auth-required" : "offline";
       this.state.error = message;
-      transport.close();
       this.transport = null;
+      transport.close();
       throw error;
     }
   }
