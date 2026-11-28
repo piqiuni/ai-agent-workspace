@@ -10,6 +10,7 @@ artifacts/
 src-tauri/target/
 src-tauri/resources/*
 !src-tauri/resources/gateway/
+src-tauri/resources/gateway/*
 !src-tauri/resources/gateway/.gitkeep
 target/
 .DS_Store
