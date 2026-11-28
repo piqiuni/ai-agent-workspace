@@ -79,6 +79,31 @@ export const HOST_PATH_ERROR_CODES = [
 ] as const;
 export type HostPathErrorCode = (typeof HOST_PATH_ERROR_CODES)[number];
 
+export const PATH_MAPPING_STATES = ["unverified", "verified", "failed"] as const;
+export type PathMappingState = (typeof PATH_MAPPING_STATES)[number];
+
+/**
+ * Persisted binding between a Workspace and a Host-verified root.
+ *
+ * `localRoot` is reserved for a Gateway-visible path in a later slice; it is
+ * never used to read a remote Host. `hostRoot` is the canonical path reported
+ * by the Host adapter at verification time.
+ */
+export interface PathMapping {
+  id: string;
+  hostId: string;
+  workspaceId: string | null;
+  localRoot: string | null;
+  hostRoot: string | null;
+  state: PathMappingState;
+  platform: HostPlatform;
+  caseSensitivity: HostCaseSensitivity;
+  homePath: string | null;
+  verifiedAt: number | null;
+  errorCode: HostPathErrorCode | null;
+  error: string | null;
+}
+
 export interface Project {
   id: ProjectId;
   name: string;
@@ -94,6 +119,7 @@ export interface Workspace {
   branch: string | null;
   kind: WorkspaceKind;
   parentWorkspaceId: WorkspaceId | null;
+  verification?: PathMapping | null;
 }
 
 export interface ConversationIdentity {
@@ -215,6 +241,7 @@ export function supportsIdempotency(method: string, pathname: string): boolean {
       /^\/hosts\/[^/]+\/services\/?$/.test(apiPath) ||
       /^\/hosts\/[^/]+\/probe\/?$/.test(apiPath) ||
       /^\/hosts\/[^/]+\/providers\/[^/]+\/probe\/?$/.test(apiPath) ||
+      /^\/workspaces\/[^/]+\/verify\/?$/.test(apiPath) ||
       /^\/hosts\/[^/]+\/sessions\/[^/]+\/exec\/?$/.test(apiPath)
     )
   ) {

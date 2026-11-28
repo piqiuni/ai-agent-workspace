@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全与 opaque media refs 已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs 与 verified workspace root 已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：opaque media refs 已完成，但它只是间接寻址句柄，不替代授权；下一切片实现 Host adapter 上报语义的持久化、verified `PathMapping`、只读 `@` 范围与显式写委派，随后补重连状态与更完整错误详情；并行独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：opaque media refs 只是间接寻址句柄，verified workspace root 已持久化但尚未接入执行路径；下一切片把 verified `PathMapping` 接入媒体、会话、fork、exec/PTY 的 scope 授权，补 symlink realpath 防线与 `localRoot` 映射 UI，再实现只读 `@` 范围与显式写委派；随后补重连状态与更完整错误详情；并行独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,14 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP4.2e-4 verified workspace root
+
+- 契约与存储：新增 `PathMapping`、`PathMappingState` 与 `path_mappings` SQLite 表，按用户/Host/Workspace 持久化 adapter 报告；`GET /api/workspaces`/`GET /api/projects` 的 Workspace 增加 `verification`。Workspace 删除级联清理，Host PATCH 连接身份变化或禁用时清理该 Host 全部映射。
+- Adapter report：新增 `server/src/hostPathReport.ts`。local Host 由 Gateway 自身 adapter 执行 `stat`/`realpath`，报告平台与 home；SSH Host 执行有界只读 `pwd -P`、`uname -s`、`$HOME`，用 Host 自己报告的平台与 home；WS/Agent 固定 `platform_unsupported`，不从 Gateway 猜测。
+- 验证路由：`POST /api/workspaces/:id/verify` 只做一次有界、只读检查。disabled Host 在 adapter 前返回 409 `conflict/disabled`，不写入映射；成功写 `verified` 并回写 Host 语义，失败写 `failed` 与稳定 code。路由排除 `Idempotency-Key` 重放。
+- 范围：未把 verified mapping 接入媒体、会话、fork、exec 或 PTY；未实现 `localRoot` ↔ `hostRoot` 映射 UI、写委派或跨机器 `@` 授权；未改动 Provider probe。
+- 测试：新增 `server/test/host-path-report.test.ts`（7 项）覆盖 local 真实目录/缺失目录、SSH Linux/Darwin/missing/offline fixture、空 home 与 WS/Agent unsupported；API fixture 覆盖 verify 成功、重复 verify、缺失目录 failed、WS unsupported、disabled Host 零映射写入。验证：`npm run typecheck`、`node --import tsx --test server/test/host-path-report.test.ts`、`node --import tsx --test server/test/api.test.ts`。
 
 ### 2026-11-29 · WP4.2e-3 opaque media refs
 

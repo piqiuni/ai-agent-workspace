@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import {
+  deletePathMappingsForHost,
   deleteMediaRefsForHost,
   deleteHost,
   getAgent,
@@ -163,6 +164,8 @@ const HOST_IDENTITY_FIELDS = [
   "agentAlias",
   "codexHome",
   "homePath",
+  "platform",
+  "caseSensitivity",
 ] as const;
 
 function hostIdentityChanged(before: HostConfig, after: HostConfig): boolean {
@@ -187,7 +190,12 @@ hostsRouter.patch("/:id", requireUser, (req: Request, res: Response) => {
   clearProviderProbes(user.id, host.id);
   if (hostIdentityChanged(host.config, config)) {
     deleteMediaRefsForHost(user.id, host.id);
+    deletePathMappingsForHost(user.id, host.id);
+    delete config.platform;
+    delete config.caseSensitivity;
+    delete config.homePath;
   }
+  if (config.enabled === false) deletePathMappingsForHost(user.id, host.id);
   updateHost(user.id, host.id, config);
   res.json({ host: describe(user.id, host.id, config) });
 });

@@ -5,16 +5,26 @@ import {
   deleteProject,
   deleteWorkspace,
   getHost,
+  getPathMappingForWorkspace,
   getProject,
   getWorkspace,
   insertProject,
   insertWorkspace,
   listProjects,
   listWorkspaces,
+  savePathMapping,
   updateProject,
+  updateHost,
   updateWorkspace,
+  type PathMappingRow,
   type WorkspaceRow,
 } from "../db.js";
+import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
+import { HostPathError, hostPathSemanticsFrom } from "../hostPath.js";
+import {
+  HostPathReportError,
+  reportHostPath,
+} from "../hostPathReport.js";
 
 export const projectsRouter = express.Router();
 
@@ -51,6 +61,7 @@ function kindOf(value: unknown): "checkout" | "worktree" | null {
 }
 
 function publicWorkspace(workspace: WorkspaceRow) {
+  const verification = getPathMappingForWorkspace(workspace.userId, workspace.id);
   return {
     id: workspace.id,
     projectId: workspace.projectId,
@@ -59,6 +70,24 @@ function publicWorkspace(workspace: WorkspaceRow) {
     branch: workspace.branch,
     kind: workspace.kind,
     parentWorkspaceId: workspace.parentWorkspaceId,
+    verification: verification ? publicPathMapping(verification) : null,
+  };
+}
+
+function publicPathMapping(mapping: PathMappingRow): Record<string, unknown> {
+  return {
+    id: mapping.id,
+    hostId: mapping.hostId,
+    workspaceId: mapping.workspaceId,
+    localRoot: mapping.localRoot,
+    hostRoot: mapping.hostRoot,
+    state: mapping.state,
+    platform: mapping.platform,
+    caseSensitivity: mapping.caseSensitivity,
+    homePath: mapping.homePath,
+    verifiedAt: mapping.verifiedAt,
+    errorCode: mapping.errorCode,
+    error: mapping.error,
   };
 }
 
@@ -314,4 +343,88 @@ projectsRouter.delete("/workspaces/:id", requireUser, (req: Request, res: Respon
     return;
   }
   res.json({ ok: true });
+});
+
+/**
+ * Run one bounded, read-only Host check and persist the adapter's path report.
+ * This route does not grant file or execution access; consumers must still
+ * require a verified mapping.
+ */
+projectsRouter.post("/workspaces/:id/verify", requireUser, async (req: Request, res: Response) => {
+  const userId = userIdOf(req);
+  const workspace = getWorkspace(userId, String(req.params.id));
+  if (!workspace) {
+    res.status(404).json({ error: "workspace not found", code: "not_found" });
+    return;
+  }
+  const host = getHost(userId, workspace.hostId);
+  if (!host) {
+    res.status(404).json({ error: "workspace host not found", code: "not_found" });
+    return;
+  }
+  if (isHostDisabled(host.config)) {
+    res.status(409).json(disabledHostPayload());
+    return;
+  }
+
+  try {
+    const report = await reportHostPath(host.config, workspace.cwd);
+    const mapping = savePathMapping({
+      userId,
+      hostId: host.id,
+      workspaceId: workspace.id,
+      localRoot: null,
+      hostRoot: report.hostRoot,
+      state: "verified",
+      platform: report.platform,
+      caseSensitivity: report.caseSensitivity,
+      homePath: report.homePath,
+      verifiedAt: Date.now(),
+      errorCode: null,
+      error: null,
+    });
+    const nextConfig = {
+      ...host.config,
+      platform: report.platform,
+      caseSensitivity: report.caseSensitivity,
+    };
+    if (report.homePath) nextConfig.homePath = report.homePath;
+    else delete nextConfig.homePath;
+    updateHost(userId, host.id, nextConfig);
+    res.json({
+      workspace: publicWorkspace(workspace),
+      verification: publicPathMapping(mapping),
+    });
+  } catch (error) {
+    const semantic = hostPathSemanticsFrom(host.config);
+    const code =
+      error instanceof HostPathReportError || error instanceof HostPathError
+        ? error.code
+        : "host_offline";
+    const message =
+      error instanceof HostPathReportError || error instanceof HostPathError
+        ? error.message
+        : "host path report failed";
+    savePathMapping({
+      userId,
+      hostId: host.id,
+      workspaceId: workspace.id,
+      localRoot: null,
+      hostRoot: null,
+      state: "failed",
+      platform: semantic.platform,
+      caseSensitivity: semantic.caseSensitivity,
+      homePath: semantic.homePath,
+      verifiedAt: null,
+      errorCode: code,
+      error: message,
+    });
+    const status =
+      code === "invalid_path" || code === "path_mapping_missing" || code === "path_outside_scope"
+        ? 400
+        : code === "host_offline"
+          ? 502
+          : 409;
+    res.status(status).json({ error: message, code });
+  }
 });

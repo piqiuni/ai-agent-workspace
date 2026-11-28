@@ -371,6 +371,7 @@ Project.
 | POST | `/api/workspaces` | `{ hostId, cwd, projectId?, branch?, kind?, parentWorkspaceId? }` | 201 `{ workspace: Workspace }` |
 | PATCH | `/api/workspaces/:id` | partial `{ projectId, branch, kind, parentWorkspaceId }` | `{ workspace: Workspace }` |
 | DELETE | `/api/workspaces/:id` | - | `{ ok: true }`; removes only the Workspace mapping |
+| POST | `/api/workspaces/:id/verify` | - | `{ workspace: Workspace, verification: PathMapping }` |
 
 `cwd` must be an absolute path on the selected Host. The `(hostId, cwd)` pair
 must be unique. `kind` is `checkout` or `worktree`; checkout Workspaces cannot
@@ -386,9 +387,20 @@ lexically using explicit Host semantics (`platform`, `caseSensitivity`,
 injection, wrong-platform shapes, device paths, and references to another
 Workspace. Host descriptions now surface those semantics with `unknown`
 defaults, but `HostInput` does not accept them: they are adapter-reported
-internals, not browser-writable path authority. No Host adapter persists a
-report yet, so the media slice below is the only route that consumes the
-semantics, and only when a platform is explicitly known.
+internals, not browser-writable path authority. Local and SSH verification can
+now persist a report; WS and Agent Hosts remain explicitly unsupported.
+
+`POST /api/workspaces/:id/verify` asks the Host adapter for one bounded,
+read-only report and persists it as a `PathMapping`. Local Hosts report the
+Gateway's own canonical directory, platform, case sensitivity, and home path.
+SSH Hosts ask the remote shell for `pwd -P`, `uname -s`, and `$HOME`. WS and
+Agent Hosts answer `409 platform_unsupported` until they have a verified path
+capability. The browser never supplies these fields. A failed check is stored as
+`state: "failed"` with a stable error code; a successful check stores
+`state: "verified"` and `hostRoot`.
+
+This route only records authorization evidence. It does not by itself grant
+media reads, session execution, file writes, or cross-machine `@` authority.
 
 ```ts
 type Workspace = {
@@ -399,6 +411,22 @@ type Workspace = {
   branch: string | null;
   kind: 'checkout' | 'worktree';
   parentWorkspaceId: string | null;
+  verification: PathMapping | null;
+};
+
+type PathMapping = {
+  id: string;
+  hostId: string;
+  workspaceId: string | null;
+  localRoot: string | null;
+  hostRoot: string | null;
+  state: 'unverified' | 'verified' | 'failed';
+  platform: 'win32' | 'posix' | 'unknown';
+  caseSensitivity: 'sensitive' | 'insensitive' | 'unknown';
+  homePath: string | null;
+  verifiedAt: number | null;
+  errorCode: string | null;
+  error: string | null;
 };
 ```
 

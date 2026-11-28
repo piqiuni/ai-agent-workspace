@@ -721,6 +721,168 @@ test("api", async (t) => {
   });
   assert.equal(relativeWorkspace.status, 400);
 
+  // A Workspace root becomes authorized only after the Host adapter reports a
+  // real directory. Browser input never supplies platform or home semantics.
+  const verifyHostResult = await call("/api/hosts", {
+    method: "POST",
+    body: { name: "workspace verify fixture", kind: "local" },
+  });
+  assert.equal(verifyHostResult.status, 200);
+  const verifyHostId = (verifyHostResult.body as { host: { id: string } }).host.id;
+  const verifyRoot = path.join(dataDir, "verify-workspace");
+  fs.mkdirSync(verifyRoot, { recursive: true });
+  const verifiableWorkspaceResult = await call("/api/workspaces", {
+    method: "POST",
+    body: { projectId, hostId: verifyHostId, cwd: verifyRoot },
+  });
+  assert.equal(verifiableWorkspaceResult.status, 201);
+  const verifiableWorkspaceId = (
+    verifiableWorkspaceResult.body as { workspace: { id: string } }
+  ).workspace.id;
+
+  const verifiedWorkspace = await call(`/api/workspaces/${verifiableWorkspaceId}/verify`, {
+    method: "POST",
+  });
+  assert.equal(verifiedWorkspace.status, 200);
+  const verified = (
+    verifiedWorkspace.body as {
+      verification: {
+        state: string;
+        platform: string;
+        caseSensitivity: string;
+        hostRoot: string;
+        verifiedAt: number | null;
+      };
+    }
+  ).verification;
+  assert.equal(verified.state, "verified");
+  assert.equal(verified.platform, process.platform === "win32" ? "win32" : "posix");
+  assert.equal(verified.hostRoot, fs.realpathSync(verifyRoot));
+  assert.ok(verified.verifiedAt);
+
+  const verifiedWorkspaceList = await call("/api/workspaces");
+  const listedVerification = (
+    verifiedWorkspaceList.body as {
+      workspaces: Array<{ id: string; verification: { state: string } | null }>;
+    }
+  ).workspaces.find((workspace) => workspace.id === verifiableWorkspaceId);
+  assert.equal(listedVerification?.verification?.state, "verified");
+
+  const verifiedAgain = await call(`/api/workspaces/${verifiableWorkspaceId}/verify`, {
+    method: "POST",
+  });
+  assert.equal(verifiedAgain.status, 200);
+  assert.equal(
+    (verifiedAgain.body as { verification: { state: string } }).verification.state,
+    "verified",
+  );
+  const disabledVerifiedHost = await call(`/api/hosts/${verifyHostId}`, {
+    method: "PATCH",
+    body: { enabled: false },
+  });
+  assert.equal(disabledVerifiedHost.status, 200);
+  const mappingsAfterDisable = new DatabaseSync(path.join(dataDir, "hub.db"));
+  assert.equal(
+    Number(
+      mappingsAfterDisable
+        .prepare("SELECT COUNT(*) AS count FROM path_mappings WHERE host_id = ?")
+        .get(verifyHostId)?.count,
+    ),
+    0,
+  );
+  mappingsAfterDisable.close();
+  const reenabledVerifiedHost = await call(`/api/hosts/${verifyHostId}`, {
+    method: "PATCH",
+    body: { enabled: true },
+  });
+  assert.equal(reenabledVerifiedHost.status, 200);
+
+  const missingRoot = path.join(dataDir, "verify-workspace-missing");
+  const missingWorkspaceResult = await call("/api/workspaces", {
+    method: "POST",
+    body: { projectId, hostId: verifyHostId, cwd: missingRoot },
+  });
+  assert.equal(missingWorkspaceResult.status, 201);
+  const missingWorkspaceId = (
+    missingWorkspaceResult.body as { workspace: { id: string } }
+  ).workspace.id;
+  const failedWorkspace = await call(`/api/workspaces/${missingWorkspaceId}/verify`, {
+    method: "POST",
+  });
+  assert.equal(failedWorkspace.status, 409);
+  assert.equal((failedWorkspace.body as { code?: string }).code, "path_unverified");
+  const failedWorkspaceList = await call("/api/workspaces");
+  const listedFailure = (
+    failedWorkspaceList.body as {
+      workspaces: Array<{ id: string; verification: { state: string } | null }>;
+    }
+  ).workspaces.find((workspace) => workspace.id === missingWorkspaceId);
+  assert.equal(listedFailure?.verification?.state, "failed");
+
+  const unsupportedWsHost = await call("/api/hosts", {
+    method: "POST",
+    body: { name: "workspace verify ws fixture", kind: "ws", wsUrl: "ws://127.0.0.1:1" },
+  });
+  assert.equal(unsupportedWsHost.status, 200);
+  const unsupportedWsHostId = (unsupportedWsHost.body as { host: { id: string } }).host.id;
+  const unsupportedWorkspaceResult = await call("/api/workspaces", {
+    method: "POST",
+    body: { projectId, hostId: unsupportedWsHostId, cwd: "/tmp/verify-workspace" },
+  });
+  assert.equal(unsupportedWorkspaceResult.status, 201);
+  const unsupportedWorkspaceId = (
+    unsupportedWorkspaceResult.body as { workspace: { id: string } }
+  ).workspace.id;
+  const unsupportedWorkspace = await call(`/api/workspaces/${unsupportedWorkspaceId}/verify`, {
+    method: "POST",
+  });
+  assert.equal(unsupportedWorkspace.status, 409);
+  assert.equal(
+    (unsupportedWorkspace.body as { code?: string }).code,
+    "platform_unsupported",
+  );
+
+  const disabledVerifyHost = await call("/api/hosts", {
+    method: "POST",
+    body: { name: "workspace verify disabled fixture", kind: "local", enabled: false },
+  });
+  assert.equal(disabledVerifyHost.status, 200);
+  const disabledVerifyHostId = (
+    disabledVerifyHost.body as { host: { id: string } }
+  ).host.id;
+  const disabledWorkspaceResult = await call("/api/workspaces", {
+    method: "POST",
+    body: { projectId, hostId: disabledVerifyHostId, cwd: verifyRoot },
+  });
+  assert.equal(disabledWorkspaceResult.status, 201);
+  const disabledWorkspaceId = (
+    disabledWorkspaceResult.body as { workspace: { id: string } }
+  ).workspace.id;
+  const disabledVerify = await call(`/api/workspaces/${disabledWorkspaceId}/verify`, {
+    method: "POST",
+  });
+  assert.equal(disabledVerify.status, 409);
+  assert.equal((disabledVerify.body as { code?: string }).code, "conflict");
+  assert.equal((disabledVerify.body as { kind?: string }).kind, "disabled");
+  const mappingDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  assert.equal(
+    Number(
+      mappingDb
+        .prepare("SELECT COUNT(*) AS count FROM path_mappings WHERE host_id = ?")
+        .get(disabledVerifyHostId)?.count,
+    ),
+    0,
+  );
+  mappingDb.close();
+
+  assert.equal((await call(`/api/workspaces/${verifiableWorkspaceId}`, { method: "DELETE" })).status, 200);
+  assert.equal((await call(`/api/workspaces/${missingWorkspaceId}`, { method: "DELETE" })).status, 200);
+  assert.equal((await call(`/api/workspaces/${unsupportedWorkspaceId}`, { method: "DELETE" })).status, 200);
+  assert.equal((await call(`/api/workspaces/${disabledWorkspaceId}`, { method: "DELETE" })).status, 200);
+  assert.equal((await call(`/api/hosts/${verifyHostId}`, { method: "DELETE" })).status, 200);
+  assert.equal((await call(`/api/hosts/${unsupportedWsHostId}`, { method: "DELETE" })).status, 200);
+  assert.equal((await call(`/api/hosts/${disabledVerifyHostId}`, { method: "DELETE" })).status, 200);
+
   const rpcCalls: Array<{ method: string; params: Record<string, unknown> }> = [];
   let newThreadNumber = 0;
   let forkContextRevision = "context version one";

@@ -6,7 +6,10 @@ import type {
   ConversationForkKind,
   ConversationForkState,
   HostCaseSensitivity,
+  HostPathErrorCode,
   HostPlatform,
+  PathMapping,
+  PathMappingState,
   ProviderId,
 } from "./contracts.js";
 import { ensureDataDir, env } from "./env.js";
@@ -134,6 +137,29 @@ CREATE INDEX IF NOT EXISTS idx_workspaces_user_project
   ON workspaces(user_id, project_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_workspaces_host
   ON workspaces(user_id, host_id);
+CREATE TABLE IF NOT EXISTS path_mappings (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+  workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
+  local_root TEXT,
+  host_root TEXT,
+  state TEXT NOT NULL CHECK (state IN ('unverified', 'verified', 'failed')),
+  platform TEXT NOT NULL CHECK (platform IN ('win32', 'posix', 'unknown')),
+  case_sensitivity TEXT NOT NULL
+    CHECK (case_sensitivity IN ('sensitive', 'insensitive', 'unknown')),
+  home_path TEXT,
+  verified_at INTEGER,
+  error_code TEXT,
+  error TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_path_mappings_user_host
+  ON path_mappings(user_id, host_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_path_mappings_workspace
+  ON path_mappings(user_id, workspace_id)
+  WHERE workspace_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS conversation_state (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   conversation_id TEXT NOT NULL,
@@ -773,6 +799,125 @@ export function updateWorkspace(
 export function deleteWorkspace(userId: string, id: string): boolean {
   const result = db.prepare("DELETE FROM workspaces WHERE user_id = ? AND id = ?").run(userId, id);
   return Number(result.changes) === 1;
+}
+
+export interface PathMappingRow extends PathMapping {
+  userId: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+function rowToPathMapping(row: Record<string, unknown>): PathMappingRow {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    hostId: String(row.host_id),
+    workspaceId: row.workspace_id == null ? null : String(row.workspace_id),
+    localRoot: row.local_root == null ? null : String(row.local_root),
+    hostRoot: row.host_root == null ? null : String(row.host_root),
+    state: String(row.state) as PathMappingState,
+    platform: String(row.platform) as HostPlatform,
+    caseSensitivity: String(row.case_sensitivity) as HostCaseSensitivity,
+    homePath: row.home_path == null ? null : String(row.home_path),
+    verifiedAt: row.verified_at == null ? null : Number(row.verified_at),
+    errorCode: row.error_code == null ? null : String(row.error_code) as HostPathErrorCode,
+    error: row.error == null ? null : String(row.error),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export function getPathMappingForWorkspace(
+  userId: string,
+  workspaceId: string,
+): PathMappingRow | null {
+  const row = db
+    .prepare(
+      "SELECT * FROM path_mappings WHERE user_id = ? AND workspace_id = ? ORDER BY updated_at DESC LIMIT 1",
+    )
+    .get(userId, workspaceId) as Record<string, unknown> | undefined;
+  return row ? rowToPathMapping(row) : null;
+}
+
+/**
+ * Persist the latest verification result for a Workspace. The adapter report is
+ * authoritative; callers must not let browser fields overwrite it.
+ */
+export function savePathMapping(input: {
+  userId: string;
+  hostId: string;
+  workspaceId: string | null;
+  localRoot: string | null;
+  hostRoot: string | null;
+  state: PathMappingState;
+  platform: HostPlatform;
+  caseSensitivity: HostCaseSensitivity;
+  homePath: string | null;
+  verifiedAt: number | null;
+  errorCode: HostPathErrorCode | null;
+  error: string | null;
+}): PathMappingRow {
+  const now = Date.now();
+  const existing =
+    input.workspaceId == null ? null : getPathMappingForWorkspace(input.userId, input.workspaceId);
+  const id = existing?.id ?? crypto.randomUUID();
+  if (existing) {
+    db.prepare(
+      `UPDATE path_mappings
+       SET host_id = ?, local_root = ?, host_root = ?, state = ?, platform = ?,
+           case_sensitivity = ?, home_path = ?, verified_at = ?, error_code = ?, error = ?,
+           updated_at = ?
+       WHERE user_id = ? AND id = ?`,
+    ).run(
+      input.hostId,
+      input.localRoot,
+      input.hostRoot,
+      input.state,
+      input.platform,
+      input.caseSensitivity,
+      input.homePath,
+      input.verifiedAt,
+      input.errorCode,
+      input.error,
+      now,
+      input.userId,
+      id,
+    );
+  } else {
+    db.prepare(
+      `INSERT INTO path_mappings
+        (id, user_id, host_id, workspace_id, local_root, host_root, state, platform,
+         case_sensitivity, home_path, verified_at, error_code, error, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      id,
+      input.userId,
+      input.hostId,
+      input.workspaceId,
+      input.localRoot,
+      input.hostRoot,
+      input.state,
+      input.platform,
+      input.caseSensitivity,
+      input.homePath,
+      input.verifiedAt,
+      input.errorCode,
+      input.error,
+      now,
+      now,
+    );
+  }
+  return {
+    ...input,
+    id,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  };
+}
+
+/** Host identity changed or verification was revoked. */
+export function deletePathMappingsForHost(userId: string, hostId: string): void {
+  db.prepare("DELETE FROM path_mappings WHERE user_id = ? AND host_id = ?").run(userId, hostId);
 }
 
 export interface MediaRefRow {
