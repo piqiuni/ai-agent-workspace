@@ -3,7 +3,6 @@ import {
   CircleUserRound,
   ChevronDown,
   ChevronRight,
-  Clock3,
   Folder,
   Plus,
   Search,
@@ -15,9 +14,9 @@ import {
 import type { AgyConversation, Host, ProjectInfo, SessionSummary, User } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
 import { formatRelative } from '../lib/format';
+import { groupProjectSessions } from '../lib/projectGroups';
 import { EmptyState, IconButton, StatusDot } from './ui';
 
-const COLLAPSED_HOSTS_KEY = 'codex.rail.collapsedHosts';
 const COLLAPSED_PROJECTS_KEY = 'codex.rail.collapsedProjects';
 
 function loadCollapsedSet(key: string): Set<string> {
@@ -132,10 +131,6 @@ export function Rail({
 }: RailProps) {
   const visibleHosts =
     hostFilter === 'all' ? hosts : hosts.filter((host) => host.id === hostFilter);
-  const sessionCount = visibleHosts.reduce(
-    (total, host) => total + (sessionsByHost.get(host.id)?.length ?? 0),
-    0,
-  );
   const focusedHost = hosts.find((host) => host.id === hostFilter) ?? hosts[0] ?? null;
   const agyHosts = visibleHosts.filter((host) => (host.providers ?? []).includes('agy'));
   const agyTotal = agyHosts.reduce(
@@ -143,74 +138,17 @@ export function Rail({
     0,
   );
 
-  interface ProjectGroup {
-    name: string;
-    sessions: SessionSummary[];
-    at: number;
-  }
-  interface HostGroup {
-    host: Host;
-    projects: ProjectGroup[];
-    count: number;
-    at: number;
-  }
-
-  const hostGroups: HostGroup[] = [];
-  for (const host of visibleHosts) {
-    const projects = projectsByHost.get(host.id) ?? [];
-    const buckets = new Map<string, SessionSummary[]>();
-    for (const session of sessionsByHost.get(host.id) ?? []) {
-      const nativeProjectId = session.nativeProjectId ?? session.projectId;
-      const project =
-        projects.find((entry) => nativeProjectId && entry.id === nativeProjectId) ??
-        projects.find(
-          (entry) =>
-            session.cwd && entry.roots.some((root) => session.cwd?.startsWith(root)),
-        );
-      const name =
-        project?.name ||
-        (session.cwd
-          ? session.cwd.split(/[\\/]/).filter(Boolean).pop() ?? 'Chats'
-          : 'Chats');
-      const bucket = buckets.get(name) ?? [];
-      bucket.push(session);
-      buckets.set(name, bucket);
-    }
-    const projectGroups = [...buckets.entries()]
-      .map(([name, sessions]) => ({
-        name,
-        sessions: sessions
-          .slice()
-          .sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0)),
-        at: Math.max(0, ...sessions.map((entry) => entry.updatedAt ?? 0)),
-      }))
-      .sort((left, right) => right.at - left.at);
-    hostGroups.push({
-      host,
-      projects: projectGroups,
-      count: projectGroups.reduce((total, entry) => total + entry.sessions.length, 0),
-      at: projectGroups.reduce((latest, entry) => Math.max(latest, entry.at), 0),
-    });
-  }
-  hostGroups.sort((left, right) => right.at - left.at);
-
-  const [collapsedHosts, setCollapsedHosts] = useState<Set<string>>(() =>
-    loadCollapsedSet(COLLAPSED_HOSTS_KEY),
-  );
+  const listHosts = provider === 'agy' ? agyHosts : visibleHosts;
+  const listSessions =
+    provider === 'agy'
+      ? new Map<string, SessionSummary[]>(agyByHost.entries())
+      : sessionsByHost;
+  const listProjects = provider === 'agy' ? new Map<string, ProjectInfo[]>() : projectsByHost;
+  const projectGroups = groupProjectSessions(listHosts, listSessions, listProjects);
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() =>
     loadCollapsedSet(COLLAPSED_PROJECTS_KEY),
   );
   const [extraVisible, setExtraVisible] = useState<Record<string, number>>({});
-  const recent = visibleHosts
-    .flatMap((host) =>
-      (sessionsByHost.get(host.id) ?? []).map((session) => ({ host, session })),
-    )
-    .sort(
-      (left, right) =>
-        (right.session.updatedAt ?? 0) - (left.session.updatedAt ?? 0),
-    );
-  const recentExtra = extraVisible['recent'] ?? 0;
-  const recentVisible = recent.slice(0, 5 + recentExtra);
 
   return (
     <aside className={`rail${drawer ? ' rail--drawer' : ''}`} aria-label="Sessions">
@@ -289,228 +227,17 @@ export function Rail({
         ) : provider === 'agy' ? (
           agyLoading ? (
             <div className="rail-loading">Loading AGY conversations</div>
-          ) : agyTotal === 0 ? (
+          ) : projectGroups.length === 0 ? (
             <EmptyState>{search ? 'No matching AGY conversations' : 'No AGY conversations'}</EmptyState>
           ) : (
-            <>
-              {agyHosts.map((host) => {
-                const conversations = agyByHost.get(host.id) ?? [];
-                if (conversations.length === 0) return null;
-                return (
-                  <section className="agy-group" key={host.id}>
-                    <div className="agy-head">
-                      <Sparkles size={12} aria-hidden="true" />
-                      <span className="agy-head-label">AGY</span>
-                      <StatusDot status={host.status} />
-                      <span className="machine-name">{host.name}</span>
-                      <span className="host-group-count">{conversations.length}</span>
-                    </div>
-                    {conversations.map((conversation) => {
-                      const selected = conversation.id === selectedSessionId;
-                      return (
-                        <button
-                          type="button"
-                          className={`session-row agy-row${selected ? ' session-row--selected' : ''}`}
-                          key={conversation.id}
-                          onClick={() => onSelectSession(host.id, conversation.id)}
-                          title={conversation.title}
-                        >
-                          <span className="session-row-main">
-                            <span className="session-title">{conversation.title}</span>
-                            {conversation.preview ? (
-                              <span className="session-preview">{conversation.preview}</span>
-                            ) : null}
-                            {conversation.workspace ? (
-                              <span className="agy-workspace">{conversation.workspace}</span>
-                            ) : null}
-                          </span>
-                          <span className="session-row-meta">
-                            {conversation.internal ? (
-                              <span className="agy-badge">internal</span>
-                            ) : null}
-                            {conversation.archived ? (
-                              <span className="agy-badge agy-badge--archived">archived</span>
-                            ) : null}
-                            <SessionMark session={conversation} />
-                            <span className="session-time">{formatRelative(conversation.updatedAt)}</span>
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </section>
-                );
-              })}
-            </>
+            renderProjectGroups()
           )
         ) : loadingSessions ? (
           <div className="rail-loading">Loading sessions</div>
-        ) : sessionCount === 0 ? (
+        ) : projectGroups.length === 0 ? (
           <EmptyState>{search ? 'No matching sessions' : 'No sessions'}</EmptyState>
         ) : (
-          <>
-          {recentVisible.length > 0 ? (
-            <section className="recent-group">
-              <div className="recent-head">
-                <Clock3 size={12} aria-hidden="true" />
-                <span>Recent</span>
-                <span className="recent-count">{recent.length}</span>
-              </div>
-              {recentVisible.map(({ host, session }) => {
-                const key = sessionKey(host.id, session.id);
-                const selected = session.id === selectedSessionId;
-                return (
-                  <button
-                    type="button"
-                    className={`session-row recent-row${selected ? ' session-row--selected' : ''}`}
-                    key={`recent-${key}`}
-                    onClick={() => onSelectSession(host.id, session.id)}
-                    title={`${session.title || session.id} · ${host.name}`}
-                  >
-                    <span className="session-row-main">
-                      <span className="session-title">
-                        {session.title || 'Untitled session'}
-                      </span>
-                      {session.preview ? (
-                        <span className="session-preview">{session.preview}</span>
-                      ) : null}
-                    </span>
-                    <span className="session-row-meta">
-                      <SessionMark session={session} />
-                      <span className="recent-host">{host.name}</span>
-                      <span className="session-time">{formatRelative(session.updatedAt)}</span>
-                    </span>
-                  </button>
-                );
-              })}
-              {recent.length > 5 + recentExtra ? (
-                <button
-                  type="button"
-                  className="show-more"
-                  onClick={() =>
-                    setExtraVisible((current) => ({
-                      ...current,
-                      recent: (current['recent'] ?? 0) + 5,
-                    }))
-                  }
-                >
-                  Show more
-                  <span className="show-more-count">
-                    {recent.length - 5 - recentExtra}
-                  </span>
-                </button>
-              ) : null}
-            </section>
-          ) : null}
-          {hostGroups.map((group) => {
-            const { host, projects, count } = group;
-            const hostCollapsed = collapsedHosts.has(host.id);
-            return (
-              <section className="host-group" key={host.id}>
-                <button
-                  type="button"
-                  className="machine-head"
-                  title={`${host.name} · ${host.status}`}
-                  onClick={() => {
-                    const next = toggled(collapsedHosts, host.id);
-                    setCollapsedHosts(next);
-                    saveCollapsedSet(COLLAPSED_HOSTS_KEY, next);
-                  }}
-                >
-                  {hostCollapsed ? (
-                    <ChevronRight size={12} aria-hidden="true" />
-                  ) : (
-                    <ChevronDown size={12} aria-hidden="true" />
-                  )}
-                  <StatusDot status={host.status} />
-                  <span className="machine-name">{host.name}</span>
-                  <span className="host-group-count">{count}</span>
-                </button>
-
-                {!hostCollapsed &&
-                  projects.map((project) => {
-                    const projectKey = `${host.id}::${project.name}`;
-                    const projectCollapsed = collapsedProjects.has(projectKey);
-                    return (
-                      <div className="project-group" key={projectKey}>
-                        <button
-                          type="button"
-                          className="project-head"
-                          title={`${project.name} · ${host.name}`}
-                          onClick={() => {
-                            const next = toggled(collapsedProjects, projectKey);
-                            setCollapsedProjects(next);
-                            saveCollapsedSet(COLLAPSED_PROJECTS_KEY, next);
-                          }}
-                        >
-                          {projectCollapsed ? (
-                            <ChevronRight size={11} aria-hidden="true" />
-                          ) : (
-                            <ChevronDown size={11} aria-hidden="true" />
-                          )}
-                          <Folder size={12} aria-hidden="true" />
-                          <span className="project-name">{project.name}</span>
-                          <span className="project-count">{project.sessions.length}</span>
-                        </button>
-
-                        {!projectCollapsed &&
-                          project.sessions
-                            .slice(0, 5 + (extraVisible[projectKey] ?? 0))
-                            .map((session) => {
-                            const key = sessionKey(host.id, session.id);
-                            const selected = session.id === selectedSessionId;
-                            return (
-                              <button
-                                type="button"
-                                className={`session-row${selected ? ' session-row--selected' : ''}`}
-                                key={session.id}
-                                onClick={() => onSelectSession(host.id, session.id)}
-                                title={session.title || session.id}
-                              >
-                                <span className="session-row-main">
-                                  <span className="session-title">
-                                    {session.title || 'Untitled session'}
-                                  </span>
-                                  {session.preview ? (
-                                    <span className="session-preview">{session.preview}</span>
-                                  ) : null}
-                                </span>
-                                <span className="session-row-meta">
-                                  {unread.has(key) && !selected ? (
-                                    <span className="unread-dot" title="Unread" aria-label="Unread" />
-                                  ) : null}
-                                  <SessionMark session={session} />
-                                  <span className="session-time">
-                                    {formatRelative(session.updatedAt)}
-                                  </span>
-                                </span>
-                              </button>
-                            );
-                          })}
-                        {!projectCollapsed &&
-                        project.sessions.length > 5 + (extraVisible[projectKey] ?? 0) ? (
-                          <button
-                            type="button"
-                            className="show-more"
-                            onClick={() =>
-                              setExtraVisible((current) => ({
-                                ...current,
-                                [projectKey]: (current[projectKey] ?? 0) + 5,
-                              }))
-                            }
-                          >
-                            Show more
-                            <span className="show-more-count">
-                              {project.sessions.length - 5 - (extraVisible[projectKey] ?? 0)}
-                            </span>
-                          </button>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-              </section>
-            );
-          })}
-          </>
+          renderProjectGroups()
         )}
       </div>
 
@@ -533,4 +260,103 @@ export function Rail({
       </footer>
     </aside>
   );
+
+  function renderProjectGroups() {
+    return (
+      <>
+        {projectGroups.map((group) => {
+          const { host, name, sessions } = group;
+          const projectCollapsed = collapsedProjects.has(group.key);
+          return (
+            <section className="project-scope-group" key={group.key}>
+              <button
+                type="button"
+                className="project-head project-head--root"
+                title={`${name} · ${host.name}${group.root ? `\n${group.root}` : ''}`}
+                onClick={() => {
+                  const next = toggled(collapsedProjects, group.key);
+                  setCollapsedProjects(next);
+                  saveCollapsedSet(COLLAPSED_PROJECTS_KEY, next);
+                }}
+              >
+                {projectCollapsed ? (
+                  <ChevronRight size={12} aria-hidden="true" />
+                ) : (
+                  <ChevronDown size={12} aria-hidden="true" />
+                )}
+                <Folder size={13} aria-hidden="true" />
+                <span className="project-name">{name}</span>
+                <StatusDot status={host.status} />
+                <span className="project-host">{host.name}</span>
+                <span className="project-count">{sessions.length}</span>
+              </button>
+
+              {!projectCollapsed &&
+                sessions
+                  .slice(0, 5 + (extraVisible[group.key] ?? 0))
+                  .map((session) => {
+                    const key = sessionKey(host.id, session.id);
+                    const selected = session.id === selectedSessionId;
+                    return (
+                      <button
+                        type="button"
+                        className={`session-row${selected ? ' session-row--selected' : ''}`}
+                        key={session.id}
+                        onClick={() => onSelectSession(host.id, session.id)}
+                        title={session.title || session.id}
+                      >
+                        <span className="session-row-main">
+                          <span className="session-title">
+                            {session.title || 'Untitled session'}
+                          </span>
+                          {session.preview ? (
+                            <span className="session-preview">{session.preview}</span>
+                          ) : null}
+                        </span>
+                        <span className="session-row-meta">
+                          <span
+                            className={`provider-label${provider === 'agy' ? ' provider-label--agy' : ''}`}
+                          >
+                            {provider === 'agy' ? 'AGY' : 'Codex'}
+                          </span>
+                          {provider === 'agy' && session.internal ? (
+                            <span className="agy-badge">internal</span>
+                          ) : null}
+                          {provider === 'agy' && session.archived ? (
+                            <span className="agy-badge agy-badge--archived">archived</span>
+                          ) : null}
+                          {provider !== 'agy' && unread.has(key) && !selected ? (
+                            <span className="unread-dot" title="Unread" aria-label="Unread" />
+                          ) : null}
+                          <SessionMark session={session} />
+                          <span className="session-time">
+                            {formatRelative(session.updatedAt)}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+              {!projectCollapsed && sessions.length > 5 + (extraVisible[group.key] ?? 0) ? (
+                <button
+                  type="button"
+                  className="show-more"
+                  onClick={() =>
+                    setExtraVisible((current) => ({
+                      ...current,
+                      [group.key]: (current[group.key] ?? 0) + 5,
+                    }))
+                  }
+                >
+                  Show more
+                  <span className="show-more-count">
+                    {sessions.length - 5 - (extraVisible[group.key] ?? 0)}
+                  </span>
+                </button>
+              ) : null}
+            </section>
+          );
+        })}
+      </>
+    );
+  }
 }

@@ -8,7 +8,8 @@
 
 - 产品与架构方向：已确认。
 - Windows 桌面开发壳：WP1.1–WP1.5 已完成，Tauri 原生启动、Gateway sidecar、单实例、托盘、窗口恢复及 MSI/NSIS 安装升级流程已验证。
-- 当前下一步：WP2.1 将侧栏全局导航改为项目优先。
+- 当前进度：WP2.1 已将 Codex/AGY 会话导航改为项目优先，并通过桌面与手机布局检查。
+- 当前下一步：WP2.2 建立逻辑 Project 与跨 Host Workspace、路径、分支和 Worktree 的持久关联。
 - 仓库：[piqiuni/ai-agent-workspace](https://github.com/piqiuni/ai-agent-workspace)（私有）；Issues 表示任务，Milestones 表示交付阶段，Projects 用于看板和状态跟踪。
 
 ## 从哪里开始

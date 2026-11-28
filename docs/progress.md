@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-28
-- 总体状态：M0 已完成；WP1.1–WP1.5 已实现并验证，WP2 开始进行
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1 已实现并验证，WP2 继续进行
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
-- 当前工作包：WP2.1 · 项目优先导航
-- 下一步：重构侧栏项目/会话层级，保留 Host/Provider 辨识和现有对话操作
+- 当前工作包：WP2.2 · 逻辑 Project 与多 Host Workspace 关联
+- 下一步：设计并实现逻辑 Project 与 Host-scoped Workspace 的持久化关联，兼容现有会话索引
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -124,3 +124,13 @@
 - 限制：测试在本机隔离安装目录执行，未使用独立 Windows VM 或全新 OS 用户配置；程序数据目录保留验证了卸载不误删 Hub 数据。
 - GitHub：WP1 Issue #2 更新为完成并关闭；M1 尚未结束，WP2 Issue #3 转为 In Progress。
 - 下一步：开始 WP2.1 项目优先导航。
+
+### 2026-11-28 · WP2.1 项目优先导航
+
+- 结果：左侧会话导航改为项目组优先；项目下展示会话，保留 Host/Provider 筛选与标识、状态点、未读标记、搜索、折叠和渐进显示。
+- 归组规则：优先使用 Provider 原生项目 ID；否则按最长且有目录边界的 Workspace 根路径匹配。分组键包含 Host ID，不会把跨机器的同名项目错误合并；AGY 也使用相同导航层级。
+- 文件：新增 `web/src/lib/projectGroups.ts` 与 `server/test/project-groups.test.ts`；更新 `web/src/components/Rail.tsx`、`web/src/styles/components.css`、`package.json` 和本文件。
+- 验收/测试：`npm run typecheck`、`npm test`（17/17）、`npm run build`、`git diff --check` 通过；Edge 桌面 Codex/AGY 会话选择和 390px 移动 AGY 抽屉选择通过，无浏览器运行时错误或横向溢出。
+- 限制：当前只做 Host 范围内的导航分组，不创建或持久化跨 Host 逻辑 Project/Workspace 关系；交由 WP2.2 实现。
+- GitHub：WP2 Issue #3 保持 Open / In Progress；WP2.1 子任务标记完成，整个 WP2 尚未关闭。
+- 下一步：WP2.2 逻辑 Project 与多个 Host Workspace 的稳定关联。

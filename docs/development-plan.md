@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-11-28
-- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5 已完成，WP2 开始实施
+- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1 已完成，WP2 继续实施
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 
 ## GitHub 跟踪
@@ -112,7 +112,7 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 
 **优先级：P0。依赖：WP0.3–WP0.4。**
 
-- [ ] WP2.1 左侧全局导航改为项目优先；项目内展示会话，Host/Provider 以徽标、筛选和详情呈现。
+- [x] WP2.1 左侧全局导航改为项目优先；项目内展示会话，Host/Provider 以徽标、筛选和详情呈现。
 - [ ] WP2.2 支持一个逻辑项目关联多个 Host Workspace、路径、分支与 Worktree。
 - [ ] WP2.3 新建会话时显式选择 Provider、Host、Workspace、模型和该 Provider 的权限模式。
 - [ ] WP2.4 统一 Codex、AGY、Claude 的会话索引、搜索、最近活动、未读/运行/失败状态和归档。
@@ -120,6 +120,14 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 - [ ] WP2.6 父子会话、委派任务和归档状态一致联动；环境离线时显示 pending，不假报成功。
 
 **验收：**一个项目下可辨认不同 CLI 和机器的会话；跨 CLI 分支能回到源会话；归档和失败状态不会在侧栏漂浮；搜索可按项目、Provider、Host、状态筛选。
+
+**WP2.1 验收结果：**
+
+- 侧栏以项目组为首层，项目组内按最近活动排序显示会话；Host 来源、Provider、状态、未读、搜索、折叠和“显示更多”仍可用。
+- 优先用 Provider 原生项目 ID 归组；没有原生 ID 时使用最长且遵循目录边界的 Workspace 根路径。Windows 路径匹配不区分大小写。
+- 分组键包含 Host ID，避免不同机器上相同原生项目 ID 或相同路径名被误合并。AGY 会话共用项目优先的分组呈现。
+- 此工作包只完成导航和既有信息的归组；跨 Host 的逻辑 Project/Workspace 关联与持久化仍属于 WP2.2。
+- 验证：`npm run typecheck`、`npm test`（17/17）、`npm run build`、`git diff --check` 通过；Edge 桌面 Codex/AGY 与 390px 移动 AGY 抽屉选取流程通过，未发现浏览器运行时错误或水平溢出。
 
 ## WP3 · Provider Adapter 和原生交互
 
@@ -264,4 +272,4 @@ UI、API 契约测试和 Provider capability 梳理可以并行；跨机器引�
 
 ## 下一步
 
-WP1.1–WP1.5 已完成。下一步开始 WP2.1：将侧栏全局导航收敛为项目优先，并保持现有会话操作和 Provider 标识可达。
+WP1.1–WP1.5、WP2.1 已完成。下一步开始 WP2.2：建立可跨 Host 关联的逻辑 Project 与 Workspace 映射，并保留每台机器上的路径、分支和 Worktree 身份。
