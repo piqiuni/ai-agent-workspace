@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { RefreshCw, Trash2, X } from 'lucide-react';
+import { Gauge, HardDrive, MemoryStick, RefreshCw, Trash2, X } from 'lucide-react';
 import {
   api,
   ApiError,
   type Host,
   type HostInput,
   type HostKind,
+  type HostTelemetry,
   type ProbeResult,
 } from '../lib/api';
 import { formatRelative } from '../lib/format';
@@ -41,6 +42,7 @@ export function HostDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [probe, setProbe] = useState<ProbeResult | null>(null);
+  const [telemetry, setTelemetry] = useState<HostTelemetry | null>(null);
   const [savedHost, setSavedHost] = useState<Host | null>(host);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -131,6 +133,20 @@ export function HostDialog({
       onClose();
     } catch (cause) {
       setError(messageOf(cause, 'Could not delete host'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const readTelemetry = async () => {
+    if (!savedHost || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api.hostTelemetry(savedHost.id);
+      setTelemetry(result.telemetry);
+    } catch (cause) {
+      setError(messageOf(cause, 'Could not read host resources'));
     } finally {
       setBusy(false);
     }
@@ -290,6 +306,48 @@ export function HostDialog({
             </div>
           ) : null}
 
+          {telemetry ? (
+            <div className={`telemetry-panel telemetry-panel--${telemetry.status}`}>
+              <div className="telemetry-head">
+                <span className="telemetry-title">Resources</span>
+                <span className="muted">
+                  {telemetry.sampledAt ? `sampled ${formatRelative(telemetry.sampledAt)}` : telemetry.status}
+                </span>
+              </div>
+              {telemetry.error ? <div className="field-error">{telemetry.error}</div> : null}
+              {telemetry.memory || telemetry.disk || telemetry.cpuPercent !== null ? (
+                <div className="telemetry-grid">
+                  {telemetry.cpuPercent !== null ? (
+                    <div className="telemetry-metric">
+                      <Gauge size={13} aria-hidden="true" />
+                      <span>CPU</span>
+                      <strong>{telemetry.cpuPercent}%</strong>
+                    </div>
+                  ) : null}
+                  {telemetry.memory ? (
+                    <div className="telemetry-metric">
+                      <MemoryStick size={13} aria-hidden="true" />
+                      <span>Memory</span>
+                      <strong>{telemetry.memory.percent}%</strong>
+                      <small>{formatBytes(telemetry.memory.usedBytes)} / {formatBytes(telemetry.memory.totalBytes)}</small>
+                    </div>
+                  ) : null}
+                  {telemetry.disk ? (
+                    <div className="telemetry-metric">
+                      <HardDrive size={13} aria-hidden="true" />
+                      <span>Disk</span>
+                      <strong>{telemetry.disk.percent}%</strong>
+                      <small>{formatBytes(telemetry.disk.usedBytes)} / {formatBytes(telemetry.disk.totalBytes)}</small>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              {telemetry.gpu === null ? (
+                <span className="field-hint">GPU telemetry is not available for this Host.</span>
+              ) : null}
+            </div>
+          ) : null}
+
           {savedHost?.error ? <div className="field-error">{savedHost.error}</div> : null}
           <FieldError>{error}</FieldError>
 
@@ -338,6 +396,15 @@ export function HostDialog({
           </button>
           <button
             type="button"
+            className="button button--small button--ghost"
+            disabled={busy || !savedHost}
+            onClick={() => void readTelemetry()}
+          >
+            {busy ? <Spinner /> : <Gauge size={13} aria-hidden="true" />}
+            Resources
+          </button>
+          <button
+            type="button"
             className="button button--small button--accent"
             disabled={busy}
             onClick={() => void save()}
@@ -349,6 +416,13 @@ export function HostDialog({
       </div>
     </div>
   );
+}
+
+function formatBytes(value: number): string {
+  if (!Number.isFinite(value) || value < 0) return '—';
+  if (value < 1024 ** 2) return `${Math.round(value / 1024)} KB`;
+  if (value < 1024 ** 3) return `${(value / 1024 ** 2).toFixed(1)} MB`;
+  return `${(value / 1024 ** 3).toFixed(1)} GB`;
 }
 
 function messageOf(cause: unknown, fallback: string): string {

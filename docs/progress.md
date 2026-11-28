@@ -1,7 +1,7 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.4 已开始
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
 - 下一步：独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
@@ -28,6 +28,14 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP4.4 Host 资源遥测最小闭环
+
+- 实现：新增 `server/src/telemetry.ts` 和 `GET /api/hosts/:id/telemetry`。本机 Host 读取 Gateway OS 的 CPU/load、内存和磁盘；SSH Host 通过只读 `/proc`、`getconf`、`df` 采集远端 Linux 指标。响应固定包含 `status`、`sampledAt`、`expiresAt`、CPU、内存、磁盘和 GPU 保留字段。
+- 状态语义：Gateway 按用户/Host 缓存 15 秒；首次失败返回 `offline`，已有成功样本刷新失败返回 `stale`，WS/Agent 返回 `unsupported`。Host 配置变更或删除会清除缓存。SSH key 和远程路径只在 Gateway 侧使用。
+- UI：HostDialog 增加 Resources 操作和响应式资源面板，显示 CPU、内存、磁盘、采样时间与不可用状态；手机宽度下指标改为单列。
+- 验证：`npm run typecheck`、`npm test`（27/27）、`npm run build`、`npm run smoke:providers`（1440px/390px）、`git diff --check` 通过；API fixture 覆盖本机 telemetry fresh 样本。SSH 三台真实开发机、GPU vendor adapter、WS/Agent telemetry 尚未验收。
+- GitHub：WP4 Issue #5 开始进入实现，但保持 Open / Backlog 之外的细分状态需在 Project 中单独更新；WP3 Issue #4 继续 Open / In Progress。
 
 ### 2026-11-29 · Gateway stale approval 失效与 pending runtime 强制清理
 

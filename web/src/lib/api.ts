@@ -86,6 +86,32 @@ export interface ProbeResult {
   latencyMs?: number;
 }
 
+export interface HostTelemetry {
+  status: 'fresh' | 'stale' | 'unsupported' | 'offline' | 'error';
+  sampledAt: number | null;
+  expiresAt: number | null;
+  cpuPercent: number | null;
+  load1: number | null;
+  cpuCount: number | null;
+  memory: {
+    usedBytes: number;
+    totalBytes: number;
+    percent: number;
+  } | null;
+  disk: {
+    mount: string;
+    usedBytes: number;
+    totalBytes: number;
+    percent: number;
+  } | null;
+  gpu: null;
+  error: string | null;
+}
+
+export interface HostTelemetryResponse {
+  telemetry: HostTelemetry;
+}
+
 export type SessionStatus = 'running' | 'waiting' | 'idle' | 'error' | 'unknown';
 
 export interface SessionSummary {
@@ -583,6 +609,12 @@ export const api = {
     return request<ProbeResult>(
       `/hosts/${encodeURIComponent(id)}/probe`,
       { method: 'POST' },
+    );
+  },
+
+  async hostTelemetry(id: string): Promise<HostTelemetryResponse> {
+    return request<HostTelemetryResponse>(
+      `/hosts/${encodeURIComponent(id)}/telemetry`,
     );
   },
 

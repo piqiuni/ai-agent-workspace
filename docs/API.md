@@ -151,6 +151,7 @@ Workspace path mappings without copying transcript data.
 | PATCH | `/api/hosts/:id` | Partial<HostInput> | `{ host: Host }` |
 | DELETE | `/api/hosts/:id` | - | `{ ok: true }` |
 | POST | `/api/hosts/:id/probe` | - | `{ ok, detail, codexVersion?, latencyMs }` |
+| GET | `/api/hosts/:id/telemetry` | - | `{ telemetry: HostTelemetry }` |
 | GET | `/api/providers` | optional `hostId` | `{ providers: [{ hostId, provider, availability, runtimeStatus, version, capabilities }] }` |
 | GET | `/api/providers/:provider` | required `hostId` | `{ hostId, provider, availability, runtimeStatus, version, capabilities }` |
 
@@ -178,7 +179,28 @@ type Host = HostInput & {
   error: string | null;
   serverVersion: string | null;
 };
+
+type HostTelemetry = {
+  status: 'fresh' | 'stale' | 'unsupported' | 'offline' | 'error';
+  sampledAt: number | null;
+  expiresAt: number | null;
+  cpuPercent: number | null;
+  load1: number | null;
+  cpuCount: number | null;
+  memory: { usedBytes: number; totalBytes: number; percent: number } | null;
+  disk: { mount: string; usedBytes: number; totalBytes: number; percent: number } | null;
+  gpu: null; // reserved for vendor-specific adapters
+  error: string | null;
+};
 ```
+
+Telemetry is read-only and cached by the Gateway for 15 seconds. Local Hosts
+use the Gateway process's OS metrics; SSH Hosts run a bounded read-only
+`/proc`/`df` command on the remote machine. WS and Agent Hosts currently return
+`unsupported`. A failed refresh returns `stale` when a previous sample exists,
+or `offline` when no sample has ever succeeded. Every sample includes its
+sampling and expiry timestamps; clients must not treat an expired sample as
+current.
 
 ### Agents
 

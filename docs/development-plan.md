@@ -230,6 +230,8 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 
 **验收：**Gateway 稳定管理至少三台开发机；SSH 凭据不出 Gateway；离线任务有明确状态；资源读数带 Host、采样时间和过期状态。
 
+**WP4.4 当前切片：**新增 `GET /api/hosts/:id/telemetry`。本机 Host 使用 Gateway OS 指标，SSH Host 使用只读 `/proc`/`df` 命令；结果按 Host 缓存 15 秒并带 `sampledAt`、`expiresAt`、`fresh/stale/offline/unsupported` 状态。WS/Agent 与 GPU vendor adapter 尚未接入，三台真实开发机的稳定性验收仍待完成。
+
 ## WP5 · 远程网页与手机入口
 
 **优先级：P1。依赖：WP1、WP4。正式发布排在桌面核心之后。**

@@ -11,6 +11,7 @@ import {
 } from "../db.js";
 import { connectionFor, dropConnection } from "../hub.js";
 import { agentHostState, agentVersionFor } from "../agents.js";
+import { clearHostTelemetry, sampleHostTelemetry } from "../telemetry.js";
 
 export const hostsRouter = express.Router();
 
@@ -124,6 +125,7 @@ hostsRouter.patch("/:id", requireUser, (req: Request, res: Response) => {
     return;
   }
   dropConnection(user.id, host.id);
+  clearHostTelemetry(user.id, host.id);
   updateHost(user.id, host.id, config);
   res.json({ host: describe(user.id, host.id, config) });
 });
@@ -131,8 +133,19 @@ hostsRouter.patch("/:id", requireUser, (req: Request, res: Response) => {
 hostsRouter.delete("/:id", requireUser, (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
   dropConnection(user.id, String(req.params.id));
+  clearHostTelemetry(user.id, String(req.params.id));
   deleteHost(user.id, String(req.params.id));
   res.json({ ok: true });
+});
+
+hostsRouter.get("/:id/telemetry", requireUser, (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  const host = getHost(user.id, String(req.params.id));
+  if (!host) {
+    res.status(404).json({ error: "host not found" });
+    return;
+  }
+  res.json({ telemetry: sampleHostTelemetry(user.id, host) });
 });
 
 hostsRouter.post("/:id/probe", requireUser, async (req: Request, res: Response) => {

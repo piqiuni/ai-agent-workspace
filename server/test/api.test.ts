@@ -211,6 +211,20 @@ test("api", async (t) => {
 
   const hosts = await call("/api/hosts");
   assert.equal((hosts.body as { hosts: unknown[] }).hosts.length, 1);
+  const localTelemetry = await call(`/api/hosts/${hostId}/telemetry`);
+  assert.equal(localTelemetry.status, 200);
+  const telemetryBody = localTelemetry.body as {
+    telemetry: {
+      status: string;
+      sampledAt: number | null;
+      expiresAt: number | null;
+      memory: { totalBytes: number } | null;
+    };
+  };
+  assert.equal(telemetryBody.telemetry.status, "fresh");
+  assert.ok(Number.isFinite(telemetryBody.telemetry.sampledAt));
+  assert.ok((telemetryBody.telemetry.expiresAt ?? 0) > (telemetryBody.telemetry.sampledAt ?? 0));
+  assert.ok((telemetryBody.telemetry.memory?.totalBytes ?? 0) > 0);
 
   const hostCapabilities = await call(`/api/providers?hostId=${hostId}`);
   assert.equal(hostCapabilities.status, 200);
