@@ -29,10 +29,10 @@ Operation-specific codes are `invalid_operation_id`,
 `idempotency_key_reused`, `operation_in_progress`, and
 `operation_outcome_unknown`.
 
-For authenticated JSON mutations under `/api/users`, `/api/agents`, and
-`/api/hosts`, clients may send `Idempotency-Key` with a UUID. The key is scoped
-to the authenticated user and bound to the HTTP method, URL, and canonical
-request body:
+For authenticated JSON mutations under `/api/users`, `/api/agents`, `/api/hosts`,
+`/api/projects`, and `/api/workspaces`, clients may send `Idempotency-Key` with
+a UUID. The key is scoped to the authenticated user and bound to the HTTP
+method, URL, and canonical request body:
 
 - Repeating a completed operation with the same key and request replays the
   saved HTTP status and JSON body, with `Idempotency-Replayed: true`.
@@ -94,12 +94,14 @@ domain contract for the project-first index:
   cross-Provider context fork; `state` distinguishes in-progress, ready, and
   failed outcomes.
 
-The current `GET /api/hosts/:id/projects` endpoint lists Provider-native
+The `GET /api/hosts/:id/projects` endpoint lists Provider-native
 projects. `SessionSummary.nativeProjectId` names that value explicitly.
 `SessionSummary.projectId` remains a deprecated compatibility alias for the
 same Provider-native ID; it must never be interpreted as a logical Project ID.
-These contracts do not add persistence or routes yet; logical Project
-assignment and migration are implemented with the project-first index.
+Logical Project and Workspace records are persisted by the project-first index
+and managed through the routes below. Existing native conversation histories
+remain owned by their Provider; the UI associates them through explicit
+Workspace path mappings without copying transcript data.
 
 ## Auth
 
@@ -187,6 +189,43 @@ POST /api/agent/events   Authorization: Bearer <token>
 `agent/install-agent.sh` installs the outbound-only shape on Linux and macOS;
 `agent/install-agent.ps1` does the same on Windows. The hub never receives SSH
 keys or opens a connection to a dev machine.
+
+## Logical projects and workspaces
+
+All records are scoped to the authenticated user. A Project is a logical group;
+a Workspace registers one absolute path on one Host and may be associated with
+one Project. Multiple Workspaces on different Hosts can belong to the same
+Project.
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| GET | `/api/projects` | - | `{ projects: [{ id, name, workspaces: [Workspace] }] }` |
+| POST | `/api/projects` | `{ name }` | 201 `{ project: { id, name } }` |
+| PATCH | `/api/projects/:id` | `{ name }` | `{ project: { id, name } }` |
+| DELETE | `/api/projects/:id` | - | `{ ok: true }`; associated Workspaces remain and become unassigned |
+| GET | `/api/workspaces` | - | `{ workspaces: [Workspace] }` |
+| POST | `/api/workspaces` | `{ hostId, cwd, projectId?, branch?, kind?, parentWorkspaceId? }` | 201 `{ workspace: Workspace }` |
+| PATCH | `/api/workspaces/:id` | partial `{ projectId, branch, kind, parentWorkspaceId }` | `{ workspace: Workspace }` |
+| DELETE | `/api/workspaces/:id` | - | `{ ok: true }`; removes only the Workspace mapping |
+
+`cwd` must be an absolute path on the selected Host. The `(hostId, cwd)` pair
+must be unique. `kind` is `checkout` or `worktree`; checkout Workspaces cannot
+have a parent. A Worktree parent must exist on the same Host, and parent
+relationships cannot contain cycles. Changing `branch` or Project association
+does not change the Workspace ID; Host and `cwd` are immutable identity
+locators, so moving a checkout requires creating a new Workspace mapping.
+
+```ts
+type Workspace = {
+  id: string;
+  projectId: string | null;
+  hostId: string;
+  cwd: string;
+  branch: string | null;
+  kind: 'checkout' | 'worktree';
+  parentWorkspaceId: string | null;
+};
+```
 
 ## Sessions
 

@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-28
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1 已实现并验证，WP2 继续进行
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.2 已实现并验证，WP2 继续进行
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
-- 当前工作包：WP2.2 · 逻辑 Project 与多 Host Workspace 关联
-- 下一步：设计并实现逻辑 Project 与 Host-scoped Workspace 的持久化关联，兼容现有会话索引
+- 当前工作包：WP2.3 · 新建会话时显式选择 Provider、Host、Workspace、模型与权限模式
+- 下一步：检查现有会话启动入口及 Provider 能力，定义最小的跨 Provider 新建会话选择流程
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -135,3 +135,13 @@
 - 限制：当前只做 Host 范围内的导航分组，不创建或持久化跨 Host 逻辑 Project/Workspace 关系；交由 WP2.2 实现。
 - GitHub：WP2 Issue #3 保持 Open / In Progress；WP2.1 子任务标记完成，整个 WP2 尚未关闭。
 - 下一步：WP2.2 逻辑 Project 与多个 Host Workspace 的稳定关联。
+
+### 2026-11-28 · WP2.2 逻辑项目与多 Host Workspace
+
+- 结果：建立用户隔离的 Project/Workspace 持久化与 API；同一逻辑项目可以明确关联多台 Host 上的路径、branch、checkout 和 Worktree。侧栏只按显式 Workspace 映射跨 Host 合组，并正确保留跨 Host 重复原生会话 ID。
+- 文件：新增 `server/src/routes/projects.ts`、`web/src/views/ProjectWorkspaceSettings.tsx`；扩展 SQLite、API client、Settings、Rail 和项目分组逻辑；增加 API 与分组集成测试。
+- 关系约束：Host + 路径唯一；Workspace 只能关联当前用户的 Host/Project；Worktree 父节点限定在同 Host，禁止父子循环；删除 Project 后 Workspace 留存并解绑。
+- 验收/测试：`npm run typecheck`、`npm test`（18/18）、`npm run build`、`git diff --check` 通过。API 测试覆盖跨 Host 映射、错误路径/重复路径、Worktree、权限隔离、解绑留存；分组测试覆盖同原生 ID 跨 Host 的同项目呈现。Edge 隔离 Hub 浏览器验证 1440px 桌面和 390px 手机 Settings，分别 440px/390px 抽屉，无水平溢出或运行时错误。
+- GitHub：WP2 Issue #3 保持 Open / In Progress；WP2.2 完成后 WP2 整体仍有 WP2.3–WP2.6，Project 卡继续保持 In Progress。
+- 未完成与风险：服务端仅验证绝对路径格式，不连接远程 Host 验证目录或分支实际存在；后续由 Host/Provider 能力层补充探测。
+- 下一步：进入 WP2.3，为新会话显式选择 Provider、Host、Workspace、模型与权限模式。

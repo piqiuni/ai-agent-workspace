@@ -66,6 +66,9 @@ test("shared API vocabulary keeps provider, ownership and error values stable", 
   ]);
   assert.equal(contracts.supportsIdempotency("POST", "/api/hosts"), true);
   assert.equal(contracts.supportsIdempotency("PATCH", "/hosts/host-1"), true);
+  assert.equal(contracts.supportsIdempotency("POST", "/api/projects"), true);
+  assert.equal(contracts.supportsIdempotency("POST", "/api/workspaces"), true);
+  assert.equal(contracts.supportsIdempotency("PATCH", "/api/workspaces/workspace-1"), true);
   assert.equal(contracts.supportsIdempotency("GET", "/api/hosts"), false);
   assert.equal(contracts.supportsIdempotency("POST", "/api/agents"), false);
   assert.equal(contracts.supportsIdempotency("POST", "/api/hosts/host-1/services"), false);

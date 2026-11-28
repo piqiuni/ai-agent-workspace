@@ -1,10 +1,14 @@
 import type {
   ApiErrorCode,
+  Project,
   ProviderId,
   SessionLiveOwner,
   SessionOwnership,
+  Workspace,
+  WorkspaceKind,
 } from '../../../server/src/contracts.js';
 import { supportsIdempotency } from '../../../server/src/contracts.js';
+export type { Workspace, WorkspaceKind } from '../../../server/src/contracts.js';
 
 export type UserRole = 'admin' | 'user' | string;
 
@@ -108,6 +112,19 @@ export interface ProjectInfo {
   id: string;
   name: string;
   roots: string[];
+}
+
+export interface LogicalProject extends Project {
+  workspaces: Workspace[];
+}
+
+export interface WorkspaceInput {
+  projectId?: string | null;
+  hostId: string;
+  cwd: string;
+  branch?: string | null;
+  kind?: WorkspaceKind;
+  parentWorkspaceId?: string | null;
 }
 
 export interface ModelInfo {
@@ -540,6 +557,53 @@ export const api = {
     return request<{ projects: ProjectInfo[] }>(
       `/hosts/${encodeURIComponent(hostId)}/projects`,
     );
+  },
+
+  async logicalProjects(): Promise<{ projects: LogicalProject[] }> {
+    return request<{ projects: LogicalProject[] }>('/projects');
+  },
+
+  async workspaces(): Promise<{ workspaces: Workspace[] }> {
+    return request<{ workspaces: Workspace[] }>('/workspaces');
+  },
+
+  async createProject(name: string): Promise<{ project: Project }> {
+    return request<{ project: Project }>('/projects', jsonBody({ name }));
+  },
+
+  async updateProject(id: string, name: string): Promise<{ project: Project }> {
+    return request<{ project: Project }>(`/projects/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    });
+  },
+
+  async deleteProject(id: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(`/projects/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async createWorkspace(input: WorkspaceInput): Promise<{ workspace: Workspace }> {
+    return request<{ workspace: Workspace }>('/workspaces', jsonBody(input));
+  },
+
+  async updateWorkspace(
+    id: string,
+    input: Partial<Pick<Workspace, 'projectId' | 'branch' | 'kind' | 'parentWorkspaceId'>>,
+  ): Promise<{ workspace: Workspace }> {
+    return request<{ workspace: Workspace }>(`/workspaces/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+  },
+
+  async deleteWorkspace(id: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(`/workspaces/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
   },
 
   async files(hostId: string, sessionId: string, query: string): Promise<{ files: FileHit[] }> {

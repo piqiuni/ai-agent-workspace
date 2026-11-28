@@ -27,6 +27,7 @@ import {
   type AgyConversation,
   type Host,
   type Item,
+  type LogicalProject,
   type MediaRef,
   type ProjectInfo,
   type SessionStatus,
@@ -199,6 +200,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [hostsLoading, setHostsLoading] = useState(true);
   const [sessionsByHost, setSessionsByHost] = useState<Map<string, SessionSummary[]>>(new Map());
   const [projectsByHost, setProjectsByHost] = useState<Map<string, ProjectInfo[]>>(new Map());
+  const [logicalProjects, setLogicalProjects] = useState<LogicalProject[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [provider, setProvider] = useState<'codex' | 'agy'>('codex');
   const [agyByHost, setAgyByHost] = useState<Map<string, AgyConversation[]>>(new Map());
@@ -303,6 +305,18 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
 
   useEffect(() => {
     void loadHosts();
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void api.logicalProjects().then((result) => {
+      if (active) setLogicalProjects(result.projects);
+    }).catch(() => {
+      if (active) setLogicalProjects([]);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -897,6 +911,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     hosts: visibleHosts,
     sessionsByHost,
     projectsByHost,
+    logicalProjects,
     provider,
     agyByHost,
     agyLoading,
@@ -904,6 +919,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     hostFilter,
     search,
     selectedSessionId,
+    selectedHostId,
     unread,
     runningStarts,
     onSearch: setSearch,
@@ -1209,6 +1225,8 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         <SettingsDrawer
           user={user}
           hosts={hosts}
+          logicalProjects={logicalProjects}
+          onLogicalProjectsChange={(projects) => setLogicalProjects(projects)}
           onSetHostEnabled={setHostEnabled}
           onAddHost={() => {
             setSettingsOpen(false);

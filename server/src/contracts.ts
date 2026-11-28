@@ -130,7 +130,10 @@ const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 export function supportsIdempotency(method: string, pathname: string): boolean {
   const normalizedMethod = method.toUpperCase();
   const apiPath = pathname.replace(/^\/api(?=\/)/, "");
-  if (!MUTATING_METHODS.has(normalizedMethod) || !/^\/(?:users|agents|hosts)(?:\/|$)/.test(apiPath)) {
+  if (
+    !MUTATING_METHODS.has(normalizedMethod) ||
+    !/^\/(?:users|agents|hosts|projects|workspaces)(?:\/|$)/.test(apiPath)
+  ) {
     return false;
   }
   if (

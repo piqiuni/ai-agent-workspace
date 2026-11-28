@@ -91,7 +91,199 @@ CREATE TABLE IF NOT EXISTS operations (
   PRIMARY KEY (user_id, operation_id)
 );
 CREATE INDEX IF NOT EXISTS idx_operations_updated_at ON operations(updated_at);
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_projects_user ON projects(user_id, created_at);
+CREATE TABLE IF NOT EXISTS workspaces (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+  host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+  cwd TEXT NOT NULL,
+  branch TEXT,
+  kind TEXT NOT NULL CHECK (kind IN ('checkout', 'worktree')),
+  parent_workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (host_id, cwd)
+);
+CREATE INDEX IF NOT EXISTS idx_workspaces_user_project
+  ON workspaces(user_id, project_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_workspaces_host
+  ON workspaces(user_id, host_id);
 `);
+
+export interface ProjectRow {
+  id: string;
+  userId: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+function rowToProject(row: Record<string, unknown>): ProjectRow {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    name: String(row.name),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export function listProjects(userId: string): ProjectRow[] {
+  return (
+    db
+      .prepare("SELECT * FROM projects WHERE user_id = ? ORDER BY updated_at DESC, name ASC")
+      .all(userId) as Record<string, unknown>[]
+  ).map(rowToProject);
+}
+
+export function getProject(userId: string, id: string): ProjectRow | null {
+  const row = db
+    .prepare("SELECT * FROM projects WHERE user_id = ? AND id = ?")
+    .get(userId, id) as Record<string, unknown> | undefined;
+  return row ? rowToProject(row) : null;
+}
+
+export function insertProject(userId: string, id: string, name: string): ProjectRow {
+  const now = Date.now();
+  db.prepare(
+    "INSERT INTO projects (id, user_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+  ).run(id, userId, name, now, now);
+  return { id, userId, name, createdAt: now, updatedAt: now };
+}
+
+export function updateProject(userId: string, id: string, name: string): ProjectRow | null {
+  db.prepare("UPDATE projects SET name = ?, updated_at = ? WHERE user_id = ? AND id = ?").run(
+    name,
+    Date.now(),
+    userId,
+    id,
+  );
+  return getProject(userId, id);
+}
+
+export function deleteProject(userId: string, id: string): boolean {
+  const result = db.prepare("DELETE FROM projects WHERE user_id = ? AND id = ?").run(userId, id);
+  return Number(result.changes) === 1;
+}
+
+export interface WorkspaceRow {
+  id: string;
+  userId: string;
+  projectId: string | null;
+  hostId: string;
+  cwd: string;
+  branch: string | null;
+  kind: "checkout" | "worktree";
+  parentWorkspaceId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+function rowToWorkspace(row: Record<string, unknown>): WorkspaceRow {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    projectId: row.project_id == null ? null : String(row.project_id),
+    hostId: String(row.host_id),
+    cwd: String(row.cwd),
+    branch: row.branch == null ? null : String(row.branch),
+    kind: String(row.kind) === "worktree" ? "worktree" : "checkout",
+    parentWorkspaceId: row.parent_workspace_id == null ? null : String(row.parent_workspace_id),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export function listWorkspaces(userId: string, projectId?: string): WorkspaceRow[] {
+  const rows = (
+    projectId
+      ? db
+          .prepare(
+            "SELECT * FROM workspaces WHERE user_id = ? AND project_id = ? ORDER BY host_id, cwd",
+          )
+          .all(userId, projectId)
+      : db
+          .prepare("SELECT * FROM workspaces WHERE user_id = ? ORDER BY host_id, cwd")
+          .all(userId)
+  ) as Record<string, unknown>[];
+  return rows.map(rowToWorkspace);
+}
+
+export function getWorkspace(userId: string, id: string): WorkspaceRow | null {
+  const row = db
+    .prepare("SELECT * FROM workspaces WHERE user_id = ? AND id = ?")
+    .get(userId, id) as Record<string, unknown> | undefined;
+  return row ? rowToWorkspace(row) : null;
+}
+
+export function insertWorkspace(input: {
+  id: string;
+  userId: string;
+  projectId: string | null;
+  hostId: string;
+  cwd: string;
+  branch: string | null;
+  kind: "checkout" | "worktree";
+  parentWorkspaceId: string | null;
+}): WorkspaceRow {
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO workspaces
+      (id, user_id, project_id, host_id, cwd, branch, kind, parent_workspace_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    input.id,
+    input.userId,
+    input.projectId,
+    input.hostId,
+    input.cwd,
+    input.branch,
+    input.kind,
+    input.parentWorkspaceId,
+    now,
+    now,
+  );
+  return { ...input, createdAt: now, updatedAt: now };
+}
+
+export function updateWorkspace(
+  userId: string,
+  id: string,
+  input: {
+    projectId: string | null;
+    branch: string | null;
+    kind: "checkout" | "worktree";
+    parentWorkspaceId: string | null;
+  },
+): WorkspaceRow | null {
+  db.prepare(
+    `UPDATE workspaces
+     SET project_id = ?, branch = ?, kind = ?, parent_workspace_id = ?, updated_at = ?
+     WHERE user_id = ? AND id = ?`,
+  ).run(
+    input.projectId,
+    input.branch,
+    input.kind,
+    input.parentWorkspaceId,
+    Date.now(),
+    userId,
+    id,
+  );
+  return getWorkspace(userId, id);
+}
+
+export function deleteWorkspace(userId: string, id: string): boolean {
+  const result = db.prepare("DELETE FROM workspaces WHERE user_id = ? AND id = ?").run(userId, id);
+  return Number(result.changes) === 1;
+}
 
 function rowToUser(row: Record<string, unknown>): User {
   return {

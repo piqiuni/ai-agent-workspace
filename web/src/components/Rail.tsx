@@ -11,7 +11,14 @@ import {
   SquareTerminal,
   X,
 } from 'lucide-react';
-import type { AgyConversation, Host, ProjectInfo, SessionSummary, User } from '../lib/api';
+import type {
+  AgyConversation,
+  Host,
+  LogicalProject,
+  ProjectInfo,
+  SessionSummary,
+  User,
+} from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
 import { formatRelative } from '../lib/format';
 import { groupProjectSessions } from '../lib/projectGroups';
@@ -49,12 +56,14 @@ export interface RailProps {
   sessionsByHost: Map<string, SessionSummary[]>;
   loadingSessions: boolean;
   projectsByHost: Map<string, ProjectInfo[]>;
+  logicalProjects: LogicalProject[];
   provider: 'codex' | 'agy';
   agyByHost: Map<string, AgyConversation[]>;
   agyLoading: boolean;
   hostFilter: string;
   search: string;
   selectedSessionId: string | null;
+  selectedHostId: string | null;
   unread: Set<string>;
   runningStarts: Map<string, number | null>;
   drawer?: boolean;
@@ -111,12 +120,14 @@ export function Rail({
   sessionsByHost,
   loadingSessions,
   projectsByHost,
+  logicalProjects,
   provider,
   agyByHost,
   agyLoading,
   hostFilter,
   search,
   selectedSessionId,
+  selectedHostId,
   unread,
   runningStarts,
   drawer = false,
@@ -144,7 +155,12 @@ export function Rail({
       ? new Map<string, SessionSummary[]>(agyByHost.entries())
       : sessionsByHost;
   const listProjects = provider === 'agy' ? new Map<string, ProjectInfo[]>() : projectsByHost;
-  const projectGroups = groupProjectSessions(listHosts, listSessions, listProjects);
+  const projectGroups = groupProjectSessions(
+    listHosts,
+    listSessions,
+    listProjects,
+    logicalProjects,
+  );
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() =>
     loadCollapsedSet(COLLAPSED_PROJECTS_KEY),
   );
@@ -265,14 +281,14 @@ export function Rail({
     return (
       <>
         {projectGroups.map((group) => {
-          const { host, name, sessions } = group;
+          const { hosts: groupHosts, name, sessions } = group;
           const projectCollapsed = collapsedProjects.has(group.key);
           return (
             <section className="project-scope-group" key={group.key}>
               <button
                 type="button"
                 className="project-head project-head--root"
-                title={`${name} · ${host.name}${group.root ? `\n${group.root}` : ''}`}
+                title={`${name} · ${groupHosts.map((host) => host.name).join(', ')}${group.root ? `\n${group.root}` : ''}`}
                 onClick={() => {
                   const next = toggled(collapsedProjects, group.key);
                   setCollapsedProjects(next);
@@ -286,22 +302,29 @@ export function Rail({
                 )}
                 <Folder size={13} aria-hidden="true" />
                 <span className="project-name">{name}</span>
-                <StatusDot status={host.status} />
-                <span className="project-host">{host.name}</span>
+                <span className="project-host-statuses" aria-hidden="true">
+                  {groupHosts.slice(0, 3).map((host) => (
+                    <StatusDot status={host.status} key={host.id} />
+                  ))}
+                </span>
+                <span className="project-host">
+                  {groupHosts.length === 1 ? groupHosts[0]?.name : `${groupHosts.length} hosts`}
+                </span>
                 <span className="project-count">{sessions.length}</span>
               </button>
 
               {!projectCollapsed &&
                 sessions
                   .slice(0, 5 + (extraVisible[group.key] ?? 0))
-                  .map((session) => {
+                  .map(({ host, session }) => {
                     const key = sessionKey(host.id, session.id);
-                    const selected = session.id === selectedSessionId;
+                    const selected =
+                      host.id === selectedHostId && session.id === selectedSessionId;
                     return (
                       <button
                         type="button"
                         className={`session-row${selected ? ' session-row--selected' : ''}`}
-                        key={session.id}
+                        key={key}
                         onClick={() => onSelectSession(host.id, session.id)}
                         title={session.title || session.id}
                       >
@@ -314,6 +337,11 @@ export function Rail({
                           ) : null}
                         </span>
                         <span className="session-row-meta">
+                          {groupHosts.length > 1 ? (
+                            <span className="session-host-label" title={host.name}>
+                              {host.name}
+                            </span>
+                          ) : null}
                           <span
                             className={`provider-label${provider === 'agy' ? ' provider-label--agy' : ''}`}
                           >

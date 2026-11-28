@@ -14,7 +14,14 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { api, ApiError, type AgentInfo, type Host, type User } from '../lib/api';
+import {
+  api,
+  ApiError,
+  type AgentInfo,
+  type Host,
+  type LogicalProject,
+  type User,
+} from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
 import { formatRelative, shortId } from '../lib/format';
 import {
@@ -24,6 +31,7 @@ import {
   type FontPreset,
 } from '../lib/prefs';
 import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
+import { ProjectWorkspaceSettings } from './ProjectWorkspaceSettings';
 import { ServicesDialog } from './ServicesDialog';
 
 function shortVersion(value: string | null): string {
@@ -33,6 +41,8 @@ function shortVersion(value: string | null): string {
 export function SettingsDrawer({
   user,
   hosts,
+  logicalProjects,
+  onLogicalProjectsChange,
   onSetHostEnabled,
   onAddHost,
   onEditHost,
@@ -41,6 +51,8 @@ export function SettingsDrawer({
 }: {
   user: User;
   hosts: Host[];
+  logicalProjects: LogicalProject[];
+  onLogicalProjectsChange: (projects: LogicalProject[]) => void;
   onSetHostEnabled: (host: Host, enabled: boolean) => Promise<Host>;
   onAddHost: () => void;
   onEditHost: (host: Host) => void;
@@ -270,6 +282,12 @@ export function SettingsDrawer({
               </button>
             </div>
           </section>
+
+          <ProjectWorkspaceSettings
+            hosts={hosts}
+            projects={logicalProjects}
+            onProjectsChange={onLogicalProjectsChange}
+          />
 
           <section className="settings-section">
             <div className="settings-section-head">

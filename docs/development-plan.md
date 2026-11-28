@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-11-28
-- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1 已完成，WP2 继续实施
+- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.2 已完成，WP2 继续实施
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 
 ## GitHub 跟踪
@@ -113,7 +113,7 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 **优先级：P0。依赖：WP0.3–WP0.4。**
 
 - [x] WP2.1 左侧全局导航改为项目优先；项目内展示会话，Host/Provider 以徽标、筛选和详情呈现。
-- [ ] WP2.2 支持一个逻辑项目关联多个 Host Workspace、路径、分支与 Worktree。
+- [x] WP2.2 支持一个逻辑项目关联多个 Host Workspace、路径、分支与 Worktree。
 - [ ] WP2.3 新建会话时显式选择 Provider、Host、Workspace、模型和该 Provider 的权限模式。
 - [ ] WP2.4 统一 Codex、AGY、Claude 的会话索引、搜索、最近活动、未读/运行/失败状态和归档。
 - [ ] WP2.5 同一 Provider 的原生 fork 使用原生能力；跨 Provider fork 创建有来源链接的上下文分支，显示实际传递内容。
@@ -128,6 +128,14 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 - 分组键包含 Host ID，避免不同机器上相同原生项目 ID 或相同路径名被误合并。AGY 会话共用项目优先的分组呈现。
 - 此工作包只完成导航和既有信息的归组；跨 Host 的逻辑 Project/Workspace 关联与持久化仍属于 WP2.2。
 - 验证：`npm run typecheck`、`npm test`（17/17）、`npm run build`、`git diff --check` 通过；Edge 桌面 Codex/AGY 与 390px 移动 AGY 抽屉选取流程通过，未发现浏览器运行时错误或水平溢出。
+
+**WP2.2 验收结果：**
+
+- 新增用户隔离的逻辑 Project、Workspace CRUD API 与 SQLite 持久化。Workspace 按 Host + 绝对路径定位，记录 branch、checkout/worktree 类型和可选父 Workspace；项目删除只解除关联，不删除 Workspace。
+- Settings 可创建/重命名/删除逻辑项目，跨 Host 添加与移除 Workspace，修改项目关联、branch、Worktree 类型和父子关系；未归组 Workspace 可再分配。Host 与路径是 Workspace 的稳定定位信息，不在此处提供迁移编辑。
+- 侧栏按明确配置的 Workspace 根路径归入同一个逻辑项目；嵌套路径采用最长匹配，同 Host 重复路径、跨 Host 父节点和 Worktree 循环会被拒绝。相同原生会话 ID 通过 Host 复合键保持独立可选。
+- 验证：`npm run typecheck`、`npm test`（18/18）、`npm run build`、`git diff --check` 通过；集成测试覆盖多 Host 关联、重复路径、路径验证、Worktree 关系、跨用户隔离、解绑保留和跨 Host 分组。Edge 浏览器以隔离 Hub 数据验证 1440px 桌面及 390px 手机设置视图，无横向溢出或运行时错误。
+- 边界：路径是否真实存在、分支是否属于该目录由 Host 上的 CLI/Agent 负责校验；当前只保存用户显式登记的映射，不根据目录名猜测归属。
 
 ## WP3 · Provider Adapter 和原生交互
 
@@ -272,4 +280,4 @@ UI、API 契约测试和 Provider capability 梳理可以并行；跨机器引�
 
 ## 下一步
 
-WP1.1–WP1.5、WP2.1 已完成。下一步开始 WP2.2：建立可跨 Host 关联的逻辑 Project 与 Workspace 映射，并保留每台机器上的路径、分支和 Worktree 身份。
+WP1.1–WP1.5、WP2.1–WP2.2 已完成。下一步开始 WP2.3：新建会话时显式选择 Provider、Host、Workspace、模型与权限模式。

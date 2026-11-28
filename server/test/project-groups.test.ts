@@ -43,9 +43,9 @@ test("project groups preserve host scope and order conversations by activity", (
   );
 
   assert.equal(groups.length, 2);
-  assert.equal(groups[0]?.host.id, "host-b");
+  assert.equal(groups[0]?.hosts[0]?.id, "host-b");
   assert.equal(groups[0]?.name, "Workspace");
-  assert.deepEqual(groups[1]?.sessions.map((entry) => entry.id), ["new", "old"]);
+  assert.deepEqual(groups[1]?.sessions.map((entry) => entry.session.id), ["new", "old"]);
   assert.notEqual(groups[0]?.key, groups[1]?.key);
 });
 
@@ -67,10 +67,59 @@ test("project root matching respects directory boundaries and prefers the longes
   );
 
   assert.equal(groups.length, 2);
-  assert.equal(groups.find((group) => group.sessions[0]?.id === "inside-nested")?.name, "Web");
   assert.equal(
-    groups.find((group) => group.sessions[0]?.id === "prefix-neighbor")?.name,
+    groups.find((group) => group.sessions[0]?.session.id === "inside-nested")?.name,
+    "Web",
+  );
+  assert.equal(
+    groups.find((group) => group.sessions[0]?.session.id === "prefix-neighbor")?.name,
     "application",
+  );
+});
+
+test("explicit logical workspaces group conversations across hosts", () => {
+  const groups = groupProjectSessions(
+    [host("host-a", "Build machine"), host("host-b", "Test machine")],
+    new Map([
+      ["host-a", [session("duplicate-native-id", "C:\\work\\app\\packages\\api", 10)]],
+      ["host-b", [session("duplicate-native-id", "/srv/app/web", 20)]],
+    ]),
+    new Map(),
+    [{
+      id: "logical-app",
+      name: "Shared app",
+      workspaces: [
+        {
+          id: "workspace-a",
+          projectId: "logical-app",
+          hostId: "host-a",
+          cwd: "C:\\work\\app",
+          branch: "main",
+          kind: "checkout",
+          parentWorkspaceId: null,
+        },
+        {
+          id: "workspace-b",
+          projectId: "logical-app",
+          hostId: "host-b",
+          cwd: "/srv/app",
+          branch: "main",
+          kind: "checkout",
+          parentWorkspaceId: null,
+        },
+      ],
+    }],
+  );
+
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0]?.name, "Shared app");
+  assert.deepEqual(groups[0]?.hosts.map((entry) => entry.id), ["host-a", "host-b"]);
+  assert.deepEqual(
+    groups[0]?.sessions.map((entry) => [entry.host.id, entry.session.id]),
+    [
+      ["host-b", "duplicate-native-id"],
+      ["host-a", "duplicate-native-id"],
+    ],
   );
 });
 
@@ -86,7 +135,7 @@ test("unassigned and unknown-native-project sessions stay host-scoped and distin
 
   assert.equal(groups.length, 3);
   assert.ok(groups.every((group) => group.name === "Chats"));
-  const hostAGroups = groups.filter((group) => group.host.id === "host-a");
+  const hostAGroups = groups.filter((group) => group.hosts[0]?.id === "host-a");
   assert.equal(hostAGroups.length, 2);
   assert.notEqual(hostAGroups[0]?.key, hostAGroups[1]?.key);
 });

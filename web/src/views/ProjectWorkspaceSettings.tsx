@@ -1,0 +1,589 @@
+import { useEffect, useState } from 'react';
+import { FolderKanban, Pencil, Plus, Save, Trash2, X } from 'lucide-react';
+import {
+  api,
+  ApiError,
+  type Host,
+  type LogicalProject,
+  type Workspace,
+  type WorkspaceKind,
+} from '../lib/api';
+import { FieldError, IconButton, Spinner } from '../components/ui';
+
+interface WorkspaceDraft {
+  projectId: string;
+  branch: string;
+  kind: WorkspaceKind;
+  parentWorkspaceId: string;
+}
+
+interface NewWorkspaceDraft {
+  projectId: string;
+  hostId: string;
+  cwd: string;
+  branch: string;
+  kind: WorkspaceKind;
+  parentWorkspaceId: string;
+}
+
+function draftOf(workspace: Workspace): WorkspaceDraft {
+  return {
+    projectId: workspace.projectId ?? '',
+    branch: workspace.branch ?? '',
+    kind: workspace.kind,
+    parentWorkspaceId: workspace.parentWorkspaceId ?? '',
+  };
+}
+
+export function ProjectWorkspaceSettings({
+  hosts,
+  projects,
+  onProjectsChange,
+}: {
+  hosts: Host[];
+  projects: LogicalProject[];
+  onProjectsChange: (projects: LogicalProject[]) => void;
+}) {
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [drafts, setDrafts] = useState<Record<string, WorkspaceDraft>>({});
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [busyWorkspaceId, setBusyWorkspaceId] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [newProjectName, setNewProjectName] = useState('');
+  const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
+  const [projectNameDraft, setProjectNameDraft] = useState('');
+  const [deleteProjectId, setDeleteProjectId] = useState<string | null>(null);
+  const [deleteWorkspaceId, setDeleteWorkspaceId] = useState<string | null>(null);
+  const [newWorkspace, setNewWorkspace] = useState<NewWorkspaceDraft>({
+    projectId: '',
+    hostId: '',
+    cwd: '',
+    branch: '',
+    kind: 'checkout',
+    parentWorkspaceId: '',
+  });
+
+  const refresh = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const [projectResult, workspaceResult] = await Promise.all([
+        api.logicalProjects(),
+        api.workspaces(),
+      ]);
+      onProjectsChange(projectResult.projects);
+      setWorkspaces(workspaceResult.workspaces);
+      setDrafts(
+        Object.fromEntries(
+          workspaceResult.workspaces.map((workspace) => [workspace.id, draftOf(workspace)]),
+        ),
+      );
+      setNewWorkspace((current) => ({
+        ...current,
+        projectId: current.projectId || projectResult.projects[0]?.id || '',
+        hostId: current.hostId || hosts[0]?.id || '',
+      }));
+    } catch (cause) {
+      setError(messageOf(cause, 'Could not load projects and workspaces'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  useEffect(() => {
+    const firstHost = hosts[0];
+    if (!newWorkspace.hostId && firstHost) {
+      setNewWorkspace((current) => ({ ...current, hostId: firstHost.id }));
+    }
+  }, [hosts, newWorkspace.hostId]);
+
+  const createProject = async () => {
+    const name = newProjectName.trim();
+    if (!name) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.createProject(name);
+      setNewProjectName('');
+      await refresh();
+    } catch (cause) {
+      setError(messageOf(cause, 'Could not create project'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveProjectName = async (id: string) => {
+    setBusy(true);
+    setError('');
+    try {
+      await api.updateProject(id, projectNameDraft);
+      setEditingProjectId(null);
+      await refresh();
+    } catch (cause) {
+      setError(messageOf(cause, 'Could not rename project'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeProject = async (id: string) => {
+    setBusy(true);
+    setError('');
+    try {
+      await api.deleteProject(id);
+      setDeleteProjectId(null);
+      await refresh();
+    } catch (cause) {
+      setError(messageOf(cause, 'Could not delete project'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveWorkspace = async (workspace: Workspace) => {
+    const draft = drafts[workspace.id];
+    if (!draft) return;
+    setBusyWorkspaceId(workspace.id);
+    setError('');
+    try {
+      await api.updateWorkspace(workspace.id, {
+        projectId: draft.projectId || null,
+        branch: draft.branch.trim() || null,
+        kind: draft.kind,
+        parentWorkspaceId: draft.kind === 'worktree' ? draft.parentWorkspaceId || null : null,
+      });
+      await refresh();
+    } catch (cause) {
+      setError(messageOf(cause, 'Could not update workspace'));
+    } finally {
+      setBusyWorkspaceId(null);
+    }
+  };
+
+  const removeWorkspace = async (id: string) => {
+    setBusyWorkspaceId(id);
+    setError('');
+    try {
+      await api.deleteWorkspace(id);
+      setDeleteWorkspaceId(null);
+      await refresh();
+    } catch (cause) {
+      setError(messageOf(cause, 'Could not remove workspace'));
+    } finally {
+      setBusyWorkspaceId(null);
+    }
+  };
+
+  const createWorkspace = async () => {
+    if (!newWorkspace.hostId || !newWorkspace.cwd.trim()) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.createWorkspace({
+        projectId: newWorkspace.projectId || null,
+        hostId: newWorkspace.hostId,
+        cwd: newWorkspace.cwd.trim(),
+        branch: newWorkspace.branch.trim() || null,
+        kind: newWorkspace.kind,
+        parentWorkspaceId:
+          newWorkspace.kind === 'worktree' ? newWorkspace.parentWorkspaceId || null : null,
+      });
+      setNewWorkspace((current) => ({
+        ...current,
+        cwd: '',
+        branch: '',
+        parentWorkspaceId: '',
+      }));
+      await refresh();
+    } catch (cause) {
+      setError(messageOf(cause, 'Could not add workspace'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const workspaceDraftChange = (id: string, patch: Partial<WorkspaceDraft>) => {
+    setDrafts((current) => ({
+      ...current,
+      [id]: {
+        ...(current[id] ?? {
+          projectId: '',
+          branch: '',
+          kind: 'checkout' as const,
+          parentWorkspaceId: '',
+        }),
+        ...patch,
+      },
+    }));
+  };
+
+  const parentOptions = (hostId: string, excludeId?: string) =>
+    workspaces.filter(
+      (workspace) => workspace.hostId === hostId && workspace.id !== excludeId,
+    );
+
+  return (
+    <section className="settings-section">
+      <div className="settings-section-head">
+        <FolderKanban size={13} aria-hidden="true" />
+        <h3 className="settings-section-title">Logical projects</h3>
+        <span className="settings-section-count">{projects.length}</span>
+      </div>
+
+      {loading ? (
+        <div className="settings-loading"><Spinner /> Loading projects</div>
+      ) : (
+        <>
+          {projects.length === 0 ? (
+            <div className="settings-loading">No logical projects yet</div>
+          ) : (
+            <div className="project-settings-list">
+              {projects.map((project) => {
+                const workspaceCount = workspaces.filter(
+                  (workspace) => workspace.projectId === project.id,
+                ).length;
+                return (
+                  <div className="project-settings-item" key={project.id}>
+                    {editingProjectId === project.id ? (
+                      <div className="project-settings-name-form">
+                        <input
+                          value={projectNameDraft}
+                          aria-label={`Project name for ${project.name}`}
+                          maxLength={100}
+                          onChange={(event) => setProjectNameDraft(event.target.value)}
+                        />
+                        <IconButton
+                          icon={Save}
+                          label={`Save ${project.name}`}
+                          disabled={busy || !projectNameDraft.trim()}
+                          onClick={() => void saveProjectName(project.id)}
+                        />
+                        <IconButton
+                          icon={X}
+                          label="Cancel project rename"
+                          onClick={() => setEditingProjectId(null)}
+                        />
+                      </div>
+                    ) : (
+                      <>
+                        <div className="project-settings-copy">
+                          <span className="project-settings-name">{project.name}</span>
+                          <span className="project-settings-meta">
+                            {workspaceCount} workspaces
+                          </span>
+                        </div>
+                        <IconButton
+                          icon={Pencil}
+                          label={`Rename ${project.name}`}
+                          onClick={() => {
+                            setEditingProjectId(project.id);
+                            setProjectNameDraft(project.name);
+                            setDeleteProjectId(null);
+                          }}
+                        />
+                        <IconButton
+                          icon={Trash2}
+                          label={`Delete ${project.name}`}
+                          variant="danger"
+                          onClick={() => setDeleteProjectId(project.id)}
+                        />
+                      </>
+                    )}
+                    {deleteProjectId === project.id ? (
+                      <div className="project-settings-confirm">
+                        <span>Delete project? Its workspaces will be unassigned.</span>
+                        <button
+                          type="button"
+                          className="button button--small"
+                          onClick={() => setDeleteProjectId(null)}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          className="button button--small button--danger"
+                          disabled={busy}
+                          onClick={() => void removeProject(project.id)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="project-settings-create">
+            <input
+              value={newProjectName}
+              placeholder="New project name"
+              aria-label="New project name"
+              maxLength={100}
+              onChange={(event) => setNewProjectName(event.target.value)}
+            />
+            <button
+              type="button"
+              className="button button--small button--accent"
+              disabled={busy || !newProjectName.trim()}
+              onClick={() => void createProject()}
+            >
+              <Plus size={12} aria-hidden="true" />
+              Add project
+            </button>
+          </div>
+
+          <div className="project-settings-subhead">Workspaces</div>
+          {workspaces.length === 0 ? (
+            <div className="settings-loading">No workspaces registered</div>
+          ) : (
+            <div className="workspace-settings-list">
+              {workspaces.map((workspace) => {
+                const draft = drafts[workspace.id] ?? draftOf(workspace);
+                const host = hosts.find((entry) => entry.id === workspace.hostId);
+                return (
+                  <div className="workspace-settings-item" key={workspace.id}>
+                    <div className="workspace-settings-path" title={workspace.cwd}>
+                      <strong>{host?.name ?? 'Unknown host'}</strong>
+                      <code>{workspace.cwd}</code>
+                    </div>
+                    <div className="workspace-settings-fields">
+                      <label className="field">
+                        <span className="field-label">Project</span>
+                        <select
+                          value={draft.projectId}
+                          aria-label={`Project for ${workspace.cwd}`}
+                          onChange={(event) =>
+                            workspaceDraftChange(workspace.id, { projectId: event.target.value })
+                          }
+                        >
+                          <option value="">Unassigned</option>
+                          {projects.map((project) => (
+                            <option value={project.id} key={project.id}>{project.name}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="field">
+                        <span className="field-label">Branch</span>
+                        <input
+                          value={draft.branch}
+                          aria-label={`Branch for ${workspace.cwd}`}
+                          maxLength={255}
+                          onChange={(event) =>
+                            workspaceDraftChange(workspace.id, { branch: event.target.value })
+                          }
+                        />
+                      </label>
+                      <label className="field">
+                        <span className="field-label">Kind</span>
+                        <select
+                          value={draft.kind}
+                          aria-label={`Workspace kind for ${workspace.cwd}`}
+                          onChange={(event) => {
+                            const kind = event.target.value as WorkspaceKind;
+                            workspaceDraftChange(workspace.id, {
+                              kind,
+                              parentWorkspaceId:
+                                kind === 'worktree' ? draft.parentWorkspaceId : '',
+                            });
+                          }}
+                        >
+                          <option value="checkout">Checkout</option>
+                          <option value="worktree">Worktree</option>
+                        </select>
+                      </label>
+                      {draft.kind === 'worktree' ? (
+                        <label className="field">
+                          <span className="field-label">Parent workspace</span>
+                          <select
+                            value={draft.parentWorkspaceId}
+                            aria-label={`Parent workspace for ${workspace.cwd}`}
+                            onChange={(event) =>
+                              workspaceDraftChange(workspace.id, {
+                                parentWorkspaceId: event.target.value,
+                              })
+                            }
+                          >
+                            <option value="">No parent</option>
+                            {parentOptions(workspace.hostId, workspace.id).map((parent) => (
+                              <option value={parent.id} key={parent.id}>{parent.cwd}</option>
+                            ))}
+                          </select>
+                        </label>
+                      ) : null}
+                    </div>
+                    <div className="workspace-settings-actions">
+                      <button
+                        type="button"
+                        className="button button--small button--accent"
+                        disabled={busyWorkspaceId === workspace.id}
+                        onClick={() => void saveWorkspace(workspace)}
+                      >
+                        {busyWorkspaceId === workspace.id ? <Spinner /> : <Save size={12} aria-hidden="true" />}
+                        Save
+                      </button>
+                      {deleteWorkspaceId === workspace.id ? (
+                        <>
+                          <span className="muted">Remove this path?</span>
+                          <button
+                            type="button"
+                            className="button button--small"
+                            onClick={() => setDeleteWorkspaceId(null)}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            className="button button--small button--danger"
+                            disabled={busyWorkspaceId === workspace.id}
+                            onClick={() => void removeWorkspace(workspace.id)}
+                          >
+                            Remove
+                          </button>
+                        </>
+                      ) : (
+                        <IconButton
+                          icon={Trash2}
+                          label={`Remove workspace ${workspace.cwd}`}
+                          variant="danger"
+                          onClick={() => setDeleteWorkspaceId(workspace.id)}
+                        />
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="project-settings-subhead">Add workspace</div>
+          {hosts.length === 0 ? (
+            <div className="settings-loading">Add a host before registering a workspace</div>
+          ) : (
+            <>
+              <div className="workspace-settings-form">
+                <label className="field">
+                  <span className="field-label">Project</span>
+                  <select
+                    value={newWorkspace.projectId}
+                    aria-label="Workspace project"
+                    onChange={(event) =>
+                      setNewWorkspace((current) => ({ ...current, projectId: event.target.value }))
+                    }
+                  >
+                    <option value="">Unassigned</option>
+                    {projects.map((project) => (
+                      <option value={project.id} key={project.id}>{project.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  <span className="field-label">Host</span>
+                  <select
+                    value={newWorkspace.hostId}
+                    aria-label="Workspace host"
+                    onChange={(event) =>
+                      setNewWorkspace((current) => ({
+                        ...current,
+                        hostId: event.target.value,
+                        parentWorkspaceId: '',
+                      }))
+                    }
+                  >
+                    {hosts.map((host) => (
+                      <option value={host.id} key={host.id}>{host.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field workspace-settings-full">
+                  <span className="field-label">Absolute path on host</span>
+                  <input
+                    value={newWorkspace.cwd}
+                    placeholder="C:\Projects\repo or /home/user/repo"
+                    aria-label="Workspace path"
+                    maxLength={2048}
+                    onChange={(event) =>
+                      setNewWorkspace((current) => ({ ...current, cwd: event.target.value }))
+                    }
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">Branch</span>
+                  <input
+                    value={newWorkspace.branch}
+                    aria-label="Workspace branch"
+                    maxLength={255}
+                    onChange={(event) =>
+                      setNewWorkspace((current) => ({ ...current, branch: event.target.value }))
+                    }
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">Kind</span>
+                  <select
+                    value={newWorkspace.kind}
+                    aria-label="New workspace kind"
+                    onChange={(event) => {
+                      const kind = event.target.value as WorkspaceKind;
+                      setNewWorkspace((current) => ({
+                        ...current,
+                        kind,
+                        parentWorkspaceId: kind === 'worktree' ? current.parentWorkspaceId : '',
+                      }));
+                    }}
+                  >
+                    <option value="checkout">Checkout</option>
+                    <option value="worktree">Worktree</option>
+                  </select>
+                </label>
+                {newWorkspace.kind === 'worktree' ? (
+                  <label className="field workspace-settings-full">
+                    <span className="field-label">Parent workspace</span>
+                    <select
+                      value={newWorkspace.parentWorkspaceId}
+                      aria-label="New workspace parent"
+                      onChange={(event) =>
+                        setNewWorkspace((current) => ({
+                          ...current,
+                          parentWorkspaceId: event.target.value,
+                        }))
+                      }
+                    >
+                      <option value="">No parent</option>
+                      {parentOptions(newWorkspace.hostId).map((parent) => (
+                        <option value={parent.id} key={parent.id}>{parent.cwd}</option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                className="button button--small button--accent workspace-settings-add"
+                disabled={busy || !newWorkspace.hostId || !newWorkspace.cwd.trim()}
+                onClick={() => void createWorkspace()}
+              >
+                {busy ? <Spinner /> : <Plus size={12} aria-hidden="true" />}
+                Add workspace
+              </button>
+            </>
+          )}
+        </>
+      )}
+      <FieldError>{error}</FieldError>
+    </section>
+  );
+}
+
+function messageOf(cause: unknown, fallback: string): string {
+  if (cause instanceof ApiError) return cause.message;
+  if (cause instanceof Error && cause.message) return cause.message;
+  return fallback;
+}

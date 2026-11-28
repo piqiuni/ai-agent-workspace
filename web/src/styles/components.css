@@ -2042,6 +2042,15 @@
     grid-column: 1 / -1;
   }
 
+  .workspace-settings-fields,
+  .workspace-settings-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workspace-settings-full {
+    grid-column: auto;
+  }
+
   .user-row {
     align-items: flex-start;
   }
@@ -2318,6 +2327,168 @@
   border: 1px solid var(--line);
   border-radius: 8px;
   background: #121212;
+}
+
+.project-settings-list,
+.workspace-settings-list {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #121212;
+}
+
+.project-settings-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 7px;
+  border-bottom: 1px solid #202020;
+}
+
+.project-settings-item:last-child {
+  border-bottom: 0;
+}
+
+.project-settings-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.project-settings-name {
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.project-settings-meta,
+.project-settings-subhead {
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.project-settings-subhead {
+  margin: 12px 0 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.project-settings-name-form {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.project-settings-name-form input,
+.project-settings-create input {
+  flex: 1;
+  min-width: 0;
+  height: 27px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  color: var(--text);
+  font-size: 11px;
+}
+
+.project-settings-create {
+  display: flex;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.project-settings-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding-top: 5px;
+}
+
+.project-settings-confirm span {
+  flex: 1;
+  min-width: 140px;
+  color: #e8a3a6;
+  font-size: 10px;
+}
+
+.workspace-settings-item {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  border-bottom: 1px solid #202020;
+}
+
+.workspace-settings-item:last-child {
+  border-bottom: 0;
+}
+
+.workspace-settings-path {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.workspace-settings-path strong {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.workspace-settings-path code {
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-family: var(--mono-font);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.workspace-settings-fields,
+.workspace-settings-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+}
+
+.workspace-settings-fields .field,
+.workspace-settings-form .field {
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.workspace-settings-fields .field input,
+.workspace-settings-fields .field select,
+.workspace-settings-form .field input,
+.workspace-settings-form .field select {
+  height: 28px;
+  font-size: 11px;
+}
+
+.workspace-settings-full {
+  grid-column: 1 / -1;
+}
+
+.workspace-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.workspace-settings-add {
+  margin-top: 7px;
 }
 
 .host-item {

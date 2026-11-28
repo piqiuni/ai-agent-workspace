@@ -195,6 +195,155 @@ test("api", async (t) => {
   const hosts = await call("/api/hosts");
   assert.equal((hosts.body as { hosts: unknown[] }).hosts.length, 1);
 
+  const project = await call("/api/projects", {
+    method: "POST",
+    body: { name: "Workspace test" },
+  });
+  assert.equal(project.status, 201);
+  const projectId = (project.body as { project: { id: string } }).project.id;
+  assert.match(projectId, /^[0-9a-f-]{36}$/);
+
+  const emptyProject = await call("/api/projects", {
+    method: "POST",
+    body: { name: "   " },
+  });
+  assert.equal(emptyProject.status, 400);
+
+  const secondHost = await call("/api/hosts", {
+    method: "POST",
+    body: { name: "second test host", kind: "local" },
+  });
+  assert.equal(secondHost.status, 200);
+  const secondHostId = (secondHost.body as { host: { id: string } }).host.id;
+
+  const rootWorkspace = await call("/api/workspaces", {
+    method: "POST",
+    body: {
+      projectId,
+      hostId,
+      cwd: "C:\\Projects\\workspace-test",
+      branch: "main",
+    },
+  });
+  assert.equal(rootWorkspace.status, 201);
+  const root = (rootWorkspace.body as { workspace: Record<string, unknown> }).workspace;
+  const rootWorkspaceId = String(root.id);
+  assert.equal(root.kind, "checkout");
+  assert.equal(root.parentWorkspaceId, null);
+  assert.equal("userId" in root, false);
+
+  const remoteWorkspace = await call("/api/workspaces", {
+    method: "POST",
+    body: {
+      projectId,
+      hostId: secondHostId,
+      cwd: "/home/test/workspace-test",
+      branch: "main",
+    },
+  });
+  assert.equal(remoteWorkspace.status, 201);
+
+  const worktree = await call("/api/workspaces", {
+    method: "POST",
+    body: {
+      projectId,
+      hostId,
+      cwd: "C:\\Projects\\workspace-test-feature",
+      branch: "feature/one",
+      kind: "worktree",
+      parentWorkspaceId: rootWorkspaceId,
+    },
+  });
+  assert.equal(worktree.status, 201);
+  const worktreeId = (worktree.body as { workspace: { id: string } }).workspace.id;
+
+  const duplicateWorkspace = await call("/api/workspaces", {
+    method: "POST",
+    body: { projectId, hostId, cwd: "C:\\Projects\\workspace-test" },
+  });
+  assert.equal(duplicateWorkspace.status, 409);
+  assert.equal((duplicateWorkspace.body as { code?: string }).code, "conflict");
+
+  const caseInsensitiveDuplicate = await call("/api/workspaces", {
+    method: "POST",
+    body: { projectId, hostId, cwd: "c:/projects/WORKSPACE-TEST/" },
+  });
+  assert.equal(caseInsensitiveDuplicate.status, 409);
+
+  const relativeWorkspace = await call("/api/workspaces", {
+    method: "POST",
+    body: { projectId, hostId, cwd: "workspace-test" },
+  });
+  assert.equal(relativeWorkspace.status, 400);
+
+  const crossHostParent = await call("/api/workspaces", {
+    method: "POST",
+    body: {
+      projectId,
+      hostId,
+      cwd: "C:\\Projects\\invalid-child",
+      kind: "worktree",
+      parentWorkspaceId: (remoteWorkspace.body as { workspace: { id: string } }).workspace.id,
+    },
+  });
+  assert.equal(crossHostParent.status, 400);
+
+  const cycle = await call(`/api/workspaces/${rootWorkspaceId}`, {
+    method: "PATCH",
+    body: { kind: "worktree", parentWorkspaceId: worktreeId },
+  });
+  assert.equal(cycle.status, 400);
+  assert.match(String((cycle.body as { error?: string }).error), /cycle/);
+
+  const projectRename = await call(`/api/projects/${projectId}`, {
+    method: "PATCH",
+    body: { name: "Workspace test renamed" },
+  });
+  assert.equal(projectRename.status, 200);
+  const listedProjects = await call("/api/projects");
+  const listedProject = (listedProjects.body as {
+    projects: Array<{ id: string; name: string; workspaces: Array<{ hostId: string }> }>;
+  }).projects.find((entry) => entry.id === projectId);
+  assert.equal(listedProject?.name, "Workspace test renamed");
+  assert.equal(listedProject?.workspaces.length, 3);
+  assert.equal(new Set(listedProject?.workspaces.map((entry) => entry.hostId)).size, 2);
+
+  const detachedWorkspace = await call(`/api/workspaces/${worktreeId}`, {
+    method: "PATCH",
+    body: { projectId: null, branch: "feature/detached" },
+  });
+  assert.equal(detachedWorkspace.status, 200);
+  assert.equal(
+    (detachedWorkspace.body as { workspace: { projectId: string | null; branch: string } })
+      .workspace.projectId,
+    null,
+  );
+  assert.equal(
+    (detachedWorkspace.body as { workspace: { branch: string } }).workspace.branch,
+    "feature/detached",
+  );
+
+  const allWorkspaces = await call("/api/workspaces");
+  assert.equal((allWorkspaces.body as { workspaces: unknown[] }).workspaces.length, 3);
+  const deletedProject = await call(`/api/projects/${projectId}`, { method: "DELETE" });
+  assert.equal(deletedProject.status, 200);
+  const retainedWorkspaces = await call("/api/workspaces");
+  assert.equal((retainedWorkspaces.body as {
+    workspaces: Array<{ projectId: string | null }>;
+  }).workspaces.length, 3);
+  assert.ok(
+    (retainedWorkspaces.body as {
+      workspaces: Array<{ projectId: string | null }>;
+    }).workspaces.every((workspace) => workspace.projectId === null),
+  );
+  const removedParent = await call(`/api/workspaces/${rootWorkspaceId}`, { method: "DELETE" });
+  assert.equal(removedParent.status, 200);
+  const afterParentRemoval = await call("/api/workspaces");
+  const retainedWorktree = (afterParentRemoval.body as {
+    workspaces: Array<{ id: string; parentWorkspaceId: string | null }>;
+  }).workspaces.find((workspace) => workspace.id === worktreeId);
+  assert.equal(retainedWorktree?.parentWorkspaceId, null);
+
   const invalidOperation = await call("/api/hosts", {
     method: "POST",
     headers: { "Idempotency-Key": "not-a-uuid" },
@@ -391,6 +540,13 @@ test("api", async (t) => {
   assert.notEqual((memberOperation.body as { host: { id: string } }).host.id, operationHostId);
   const memberHosts = await call("/api/hosts");
   assert.equal((memberHosts.body as { hosts: unknown[] }).hosts.length, 1);
+  const memberProjects = await call("/api/projects");
+  assert.deepEqual((memberProjects.body as { projects: unknown[] }).projects, []);
+  const memberWorkspace = await call(`/api/workspaces/${rootWorkspaceId}`, {
+    method: "PATCH",
+    body: { branch: "unauthorized" },
+  });
+  assert.equal(memberWorkspace.status, 404);
   const forbidden = await call(`/api/hosts/${hostId}/sessions`);
   assert.equal(forbidden.status, 404);
   const forbiddenAgy = await call(`/api/hosts/${hostId}/agy/conversations`);
