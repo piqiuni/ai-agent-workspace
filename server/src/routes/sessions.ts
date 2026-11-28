@@ -695,6 +695,15 @@ async function activeTurnId(
     }
     return null;
   } catch (error) {
+    if (
+      requireLive &&
+      error instanceof RpcError &&
+      error.method === "thread/turns/list" &&
+      error.code === -32600 &&
+      /not materialized yet; thread\/turns\/list is unavailable before first user message/i.test(error.message)
+    ) {
+      return null;
+    }
     if (requireLive) throw error;
     // The stream already cached the transcript; use it if the live query is
     // slow rather than failing the send with a transport timeout.
@@ -763,12 +772,22 @@ sessionsRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: Requ
       try {
         await connection.request("thread/resume", { threadId }, 30_000);
       } catch (error) {
-        if (/active writer/i.test((error as Error).message)) {
+        if (
+          managed &&
+          error instanceof RpcError &&
+          error.method === "thread/resume" &&
+          error.code === -32600 &&
+          error.message === `no rollout found for thread id ${threadId}`
+        ) {
+          // A newly-created thread has no local rollout until its first turn.
+          // It is already loaded by this managed app-server, so start directly.
+        } else if (/active writer/i.test((error as Error).message)) {
           if (managed) throw new InputWriteError("conflict", "Codex reported another active writer");
           await queue();
           return { mode: "queue", queued: true, detail: "session is open in another client" };
+        } else {
+          throw error;
         }
-        throw error;
       }
 
       const turnParams: Record<string, unknown> = { threadId, clientUserMessageId: clientId, input: items };

@@ -30,6 +30,11 @@ import { conversationsRouter } from "./routes/conversations.js";
 import { forksRouter } from "./routes/forks.js";
 import { providersRouter } from "./routes/providers.js";
 import { handleServiceUpgrade, serviceSocketServer } from "./serviceSockets.js";
+import {
+  closeCodexTerminals,
+  codexTerminalRouter,
+  handleCodexTerminalUpgrade,
+} from "./codexTerminal.js";
 import { env } from "./env.js";
 import { apiErrorContract, apiErrorHandler } from "./apiErrors.js";
 import { idempotencyContract } from "./idempotency.js";
@@ -169,6 +174,7 @@ app.use("/api/users", usersRouter);
 app.use("/api/agents", agentsRouter);
 app.use("/api/hosts", hostsRouter);
 app.use("/api/hosts", sessionsRouter);
+app.use("/api/hosts", codexTerminalRouter);
 app.use("/api/hosts", agyRouter);
 app.use("/api/hosts", requestsRouter);
 app.use("/api/hosts", mediaRouter);
@@ -276,6 +282,7 @@ server.on("upgrade", (request, socket, head) => {
     socket.destroy();
     return;
   }
+  if (handleCodexTerminalUpgrade(request, socket, head)) return;
   if (pathname !== "/api/agent/ws") {
     handleServiceUpgrade(request, socket, head);
     return;
@@ -332,6 +339,7 @@ const shutdown = (): void => {
     ...agentSocketServer.clients,
     ...serviceSocketServer.clients,
   ];
+  closeCodexTerminals();
   for (const client of clients) {
     if (client.readyState === WebSocket.OPEN) {
       client.close(1001, "Gateway shutting down");

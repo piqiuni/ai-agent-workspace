@@ -26,6 +26,12 @@ export interface PendingRequest extends ServerRequest {
 
 const INIT_TIMEOUT_MS = Number(process.env.CODEX_HUB_INIT_TIMEOUT_MS || 25_000);
 
+export function managedCodexAppServerPort(hostId: string): number {
+  return 20_000 + (
+    parseInt(crypto.createHash("sha1").update(hostId).digest("hex").slice(0, 6), 16) % 20_000
+  );
+}
+
 function quote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
@@ -117,6 +123,7 @@ export class HostConnection {
   private connecting: Promise<void> | null = null;
   private disposed = false;
   private lastUsedAt = Date.now();
+  private managedToken: string | null = null;
 
   constructor(host: HostRow) {
     this.host = host;
@@ -301,9 +308,16 @@ export class HostConnection {
    * so read-only browsing never disturbs an open desktop conversation.
    */
   private async openLocalManaged(config: HostConfig): Promise<Transport> {
-    const port = 20_000 + (parseInt(crypto.createHash("sha1").update(this.host.id).digest("hex").slice(0, 6), 16) % 20_000);
+    const port = managedCodexAppServerPort(this.host.id);
     const bin = config.codexBin || env.codexBin;
-    const child = spawn(bin, ["app-server", "--listen", `ws://127.0.0.1:${port}`], {
+    const token = crypto.randomBytes(32).toString("hex");
+    this.managedToken = token;
+    const child = spawn(bin, [
+      "app-server",
+      "--listen", `ws://127.0.0.1:${port}`,
+      "--ws-auth", "capability-token",
+      "--ws-token-sha256", crypto.createHash("sha256").update(token).digest("hex"),
+    ], {
       stdio: ["ignore", "ignore", "pipe"],
       windowsHide: true,
       env: { ...process.env, ...(config.codexHome ? { CODEX_HOME: config.codexHome } : {}) },
@@ -322,9 +336,30 @@ export class HostConnection {
         /* not ready yet */
       }
     }
-    const transport = new WebSocketTransport(`ws://127.0.0.1:${port}`);
+    const transport = new WebSocketTransport(`ws://127.0.0.1:${port}`, {
+      Authorization: `Bearer ${token}`,
+    });
     await transport.ready();
     return transport;
+  }
+
+  async managedCodexTerminalTarget(): Promise<{
+    url: string;
+    token: string;
+    binary: string;
+    codexHome?: string;
+  }> {
+    if (this.host.config.kind !== "local") {
+      throw new Error("Native Codex terminal is currently available only on the Gateway host");
+    }
+    await this.ensureConnected();
+    if (!this.managedToken) throw new Error("managed Codex app-server is unavailable");
+    return {
+      url: `ws://127.0.0.1:${managedCodexAppServerPort(this.host.id)}`,
+      token: this.managedToken,
+      binary: this.host.config.codexBin || env.codexBin,
+      ...(this.host.config.codexHome ? { codexHome: this.host.config.codexHome } : {}),
+    };
   }
 
   async request<T = unknown>(method: string, params?: unknown, timeoutMs?: number): Promise<T> {

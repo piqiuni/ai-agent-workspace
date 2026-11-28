@@ -411,6 +411,7 @@ test("api", async (t) => {
   let newThreadNumber = 0;
   let forkContextRevision = "context version one";
   let appServerTurn: { id: string; status: string } | null = null;
+  let managedThreadMaterialized = false;
   let failThreadResume = false;
   let managedWriteBehavior: "normal" | "hold" | "disconnect" = "normal";
   let releaseManagedWrite: (() => void) | null = null;
@@ -445,6 +446,7 @@ test("api", async (t) => {
       }
       rpcCalls.push({ method: request.method, params: request.params ?? {} });
       if (request.method === "turn/start" && request.params?.threadId === "thread-created-1") {
+        managedThreadMaterialized = true;
         if (managedWriteBehavior === "disconnect") {
           socket.terminate();
           return;
@@ -455,6 +457,34 @@ test("api", async (t) => {
           }));
           return;
         }
+      }
+      if (
+        request.method === "thread/turns/list" &&
+        request.params?.threadId === "thread-created-1" &&
+        !managedThreadMaterialized
+      ) {
+        socket.send(JSON.stringify({
+          id: request.id,
+          error: {
+            code: -32600,
+            message: "thread thread-created-1 is not materialized yet; thread/turns/list is unavailable before first user message",
+          },
+        }));
+        return;
+      }
+      if (
+        request.method === "thread/resume" &&
+        request.params?.threadId === "thread-created-1" &&
+        !managedThreadMaterialized
+      ) {
+        socket.send(JSON.stringify({
+          id: request.id,
+          error: {
+            code: -32600,
+            message: "no rollout found for thread id thread-created-1",
+          },
+        }));
+        return;
       }
       if (request.method === "initialize" && (request.params?.clientInfo as { name?: string })?.name === "codex_hub_agent") {
         agentProviderSocket = socket;
@@ -680,6 +710,16 @@ test("api", async (t) => {
   assert.deepEqual((await call(`${unmanagedPath}/input-control`)).body, {
     managed: false, channel: null, state: "unmanaged",
   });
+  const firstManagedMessage = await call(`${managedPath}/messages`, {
+    method: "POST",
+    body: { text: "First message on an unmaterialized managed thread" },
+  });
+  assert.deepEqual(firstManagedMessage.body, {
+    ok: true,
+    mode: "start",
+    turnId: "fixture-turn-started",
+  });
+  assert.equal(managedThreadMaterialized, true);
   const readonlyStart = rpcCalls.find((entry) => entry.method === "thread/start");
   assert.deepEqual(readonlyStart?.params, {
     cwd: "/workspace/new-session",

@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-11-28
-- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.4 已完成，WP2 继续实施
+- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 与 WP3 继续实施
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 
 ## GitHub 跟踪
@@ -199,7 +199,11 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - 隔离共享会话 smoke 还触发了原生 TUI 发起的合成 shell 审批；另一结构化客户端通过 `thread/read` 观察到 `waitingOnApproval`，待批准命令未执行。模型端点仅绑定回环地址，子进程使用临时 `CODEX_HOME`。
 - 输入仲裁现在由 SQLite 状态机和 CAS 管理：写请求 reservation 阻止并发写者，dispatch 前持久化 operation ID；明确成功/拒绝释放占用，未知结果保留为 `outcome_unknown`。换手检查期间持久化 `switching`，成功切换时递增 owner epoch。
 - Gateway 启动恢复把残留 `dispatching` 标为 `outcome_unknown`，不会重放；未 dispatch 的 `reserved` 与只读检查中的 `switching` 可安全回到 `ready`。旧版 `unresolved_operation` 列会迁移到新状态。
-- WP3.1 整项仍未完成：尚无产品级受管 Codex PTY runtime 调用该守卫，也没有用户可见的显式切换；仍需验证 PTY 输入暂停、未知结果恢复/人工核对及 SSH 行为。Composer 仍不发送命令形输入。
+- 新增 Gateway 本机受管 Codex TUI：`node-pty` ConPTY 启动原生 `codex resume --remote`，xterm.js 在共享 React UI 中按需加载。HTTP 创建/归还端点绑定 Hub 登录用户；WebSocket 校验同源 Origin 与 HttpOnly 登录 Cookie。每个会话只允许一个终端连接，重连只恢复观察，不自动重放未确认输入。
+- PTY 输入与结构化消息共用 SQLite owner/CAS 守卫；用户显式打开 TUI 才将输入权从 `structured` 换到 `pty`，显式“Return control to chat”在确认 idle、无审批、无排队项后换回并结束 PTY。关闭面板/断开 WS 只 detach，Gateway 退出会杀掉受管 PTY。PTY `input-ack` 仅代表输入已写入终端，不表示 CLI 或模型已处理。
+- 真实 Windows ConPTY / Codex `0.171.0-alpha.13.2` 隔离 smoke 验证首次结构化消息、原生 slash 补全、`/status`、只读会话信息、显式换手和再次查询 owner。测试使用临时 Hub/`CODEX_HOME`/Workspace 和回环合成 Responses fixture；没有登录或请求外部模型。此前的 Rust smoke 另验证原生 `@file` 候选。
+- 空的新建会话在 Codex 首条消息前没有本地 rollout：终端 endpoint 会拒绝启动，且 owner 保持 `structured`；聊天发送首条消息时，仅对 Codex 明确返回的“尚未 materialized / no rollout”错误允许直接启动首轮，不放宽其他未知 Provider 错误。
+- 当前 PTY 仅支持 Gateway 本机的 Hub 管理 Codex 会话；旧/外部会话、SSH Host、Claude/AGY PTY、断线后未知写入的人工核对/解除入口尚未支持。WP3.1 仍未完成，不能将终端回执当作 turn 完成或独占 Provider 控制。
 
 ## WP4 · Windows 单主机 Gateway 与环境管理
 
@@ -331,4 +335,4 @@ UI、API 契约测试和 Provider capability 梳理可以并行；跨机器引�
 
 ## 下一步
 
-WP1.1–WP1.5、WP2.1–WP2.5 已完成。WP2.6 的 fork 归档级联已实现；依赖真实委派运行时的 pending-settle 延后到 WP8。当前推进 WP3.1：审批连接绑定与 Gateway 结构化写入仲裁已验证，下一步连接 PTY 运行时及实时换手检查。
+WP1.1–WP1.5、WP2.1–WP2.5 已完成。WP2.6 的 fork 归档级联已实现；依赖真实委派运行时的 pending-settle 延后到 WP8。当前推进 WP3.1：Gateway 本机受管 Codex TUI 已接入并通过隔离 ConPTY smoke；下一步处理 `outcome_unknown` 的可见核对/恢复语义，再验证 SSH Host 和 Gateway 重启边界。

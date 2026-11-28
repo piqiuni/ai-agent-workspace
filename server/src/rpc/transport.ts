@@ -205,9 +205,9 @@ export class StdioTransport extends BaseTransport {
 export class WebSocketTransport extends BaseTransport {
   private readonly socket: WebSocket;
 
-  constructor(url: string) {
+  constructor(url: string, headers?: Record<string, string>) {
     super();
-    this.socket = new WebSocket(url);
+    this.socket = new WebSocket(url, headers ? { headers } : undefined);
     this.socket.addEventListener("message", (event) => this.handleMessage(String(event.data)));
     this.socket.addEventListener("close", () => this.markClosed());
     this.socket.addEventListener("error", () =>

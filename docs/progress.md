@@ -3,8 +3,8 @@
 - 更新时间：2026-11-28
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
-- 当前工作包：WP3.1 · Codex Provider 原生交互
-- 下一步：实现 Gateway 管理会话的 Codex PTY runtime，接入换手守卫并验证 TUI 审批可观测性
+- 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY 已接入，WP3.1 继续进行）
+- 下一步：补未知 PTY 输入结果的可见核对/恢复策略，再验证 SSH Host 行为；保持失败关闭和不自动重放
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,17 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-28 · WP3.1 Gateway 管理 Codex TUI/PTy
+
+- 结果：新增本机 Gateway 受管 Codex 会话的原生 TUI 终端模式；原有命令终端保留。Gateway 通过 `node-pty` 启动 Codex `resume --remote`，共享 Web UI 使用懒加载的 xterm.js，按 ResizeObserver 同步终端尺寸。
+- 输入权：受管会话创建时默认 `structured`；用户显式打开 Codex TUI 后先执行线程状态/队列/审批守卫，再转为 `pty`。只有用户显式“Return control to chat”且状态可确认空闲时才转回，并关闭 PTY。关闭面板或 WS 断开只 detach，Gateway 退出才回收所有 PTY。PTY 的 `input-ack` 只确认写入终端，不代表 Codex 已解析或处理。
+- 安全与边界：终端启动拒绝无 owner、未知输入结果、busy owner、非 Gateway 本机 Host 及尚无首轮 rollout 的新会话；后者不切换 owner。WS 使用同源 Origin 检查和 `ch_session` 登录 Cookie，不用 URL bearer token；每个会话一次只连接一个 UI 客户端。WS 断线不重放未确认输入。暂不支持 SSH/Agent Host、外部/旧 Codex 会话、AGY 或 Claude PTY，也没有未知输入结果的人工解除 UI。
+- 首条消息：真实 CLI 发现新建 thread 在首条用户消息前没有 rollout，Codex 对 `thread/turns/list` 与 `thread/resume` 返回明确的未 materialized/no rollout。结构化消息仅将这两个特定错误解释为“新 thread 尚无历史”，允许通过 `turn/start` 发送首轮；其他协议错误照旧失败关闭。
+- 验收：本机 Windows ConPTY、Codex `0.171.0-alpha.13.2` 的隔离 `scripts/smoke-codex-managed-terminal.mjs` 通过：空会话启动被拒且 owner 不变、loopback Responses 首轮、登录态 WS attach、原生 `/` 补全和 `/status` 显示 session ID 与只读权限、显式归还后 owner 为 `structured`。Rust 原生远端 PTY smoke 和共享会话/重连/审批 smoke 亦通过；全流程不读取真实登录、不发外部模型请求。
+- 构建检查：`npm run build`、`npm run typecheck`、`npm test`（23/23）、`npm run smoke:providers`（1440px/390px）、`git diff --check` 全通过。
+- 文件：新增 `server/src/codexTerminal.ts`、`web/src/components/CodexTuiTerminal.tsx` 和本机隔离 smoke；更新 RPC、Express WS 升级路由、终端 UI、样式、开发计划及 ADR 0005。
+- GitHub：WP3 Issue #4 与 M1 Project 卡继续 Open / In Progress；WP3.1 尚有未知写入恢复与 SSH 行为未验收，不关闭 Issue。
 
 ### 2026-11-28 · WP3.1 TUI 审批可观测性
 

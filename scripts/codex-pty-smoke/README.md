@@ -40,3 +40,28 @@ The shared-session fixture also asks the TUI to run a synthetic command that
 requires approval. It checks that the structured observer sees the thread's
 `waitingOnApproval` status before the command executes. The pending request is
 never approved; process cleanup ends the isolated app-server.
+
+## Gateway-managed terminal
+
+Build the Hub and Web UI, then pass an absolute path to a native Codex binary:
+
+```powershell
+npm run build
+node scripts/smoke-codex-managed-terminal.mjs 'C:\path\to\codex.exe'
+```
+
+This starts an isolated Hub with a temporary database, `CODEX_HOME`, and
+workspace. It creates a read-only managed thread, verifies that an empty thread
+is rejected without transferring input ownership, materializes the first turn
+through a loopback-only synthetic Responses fixture, then attaches the native
+TUI through the authenticated Gateway PTY WebSocket. It checks native `/`
+completion, `/status`, the read-only session status, and explicit transfer back
+to chat. It does not use Codex login credentials or send a request to an external
+model. The terminal write acknowledgement proves only that input reached the
+PTY, not that the CLI handled it.
+
+The Windows ConPTY run currently uses the bundled Codex CLI
+`0.171.0-alpha.13.2`. TUI attachment requires a thread with a materialized
+rollout; send the first message through chat before opening the terminal. This
+smoke does not cover SSH/Agent Hosts, Gateway restart recovery, or manual
+resolution of an `outcome_unknown` PTY write.

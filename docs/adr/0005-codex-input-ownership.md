@@ -54,9 +54,8 @@ unit tests and isolated Codex `0.172.0` shared-session smokes for active/idle,
 empty/non-empty queue observations, and TUI-originated approval visibility.
 The structured observer sees `waitingOnApproval` while the native TUI owns the
 pending request; the synthetic command remains unexecuted. No user-facing
-handoff or native PTY runtime calls the guard yet. Input fencing at the PTY
-boundary, explicit user action, SSH behavior, and unknown-result reconciliation
-remain unverified.
+handoff or native PTY runtime called the guard at that point. The current
+implementation status and remaining verification are recorded below.
 
 Input ownership is persisted as `ready`, `reserved`, `dispatching`, `switching`,
 or `outcome_unknown`. SQLite conditional updates arbitrate competing Gateway
@@ -67,3 +66,21 @@ pre-dispatch reservations and read-only handoff inspections return to `ready`.
 Handoff increments an owner epoch so subsequent reservations are fenced against
 the previous channel generation. The old `unresolved_operation` schema migrates
 to the new state representation.
+
+The Gateway now starts a native Codex TUI over a local PTY for Gateway-managed
+local threads only. A user action performs the structured-to-PTY handoff before
+the terminal becomes writable; returning to chat performs the reverse check and
+then kills the PTY. Detaching the view does not kill the session. Each PTY input
+write is serialized through the durable owner reservation. The WebSocket ack
+means only that bytes were written to the PTY; it is not evidence that Codex
+parsed the input or completed a turn. A dropped socket does not replay pending
+input.
+
+The isolated Windows ConPTY smoke uses the bundled Codex CLI
+`0.171.0-alpha.13.2`, a temporary `CODEX_HOME`, and a loopback-only synthetic
+Responses fixture. It verifies empty-session rejection without changing the
+structured owner, first-turn materialization, native `/` completion and
+`/status`, and explicit return of control. SSH/Agent Host behavior, manual
+reconciliation of `outcome_unknown`, and terminal ownership across Gateway
+restart are not yet verified. New threads cannot be resumed in the TUI until a
+first user message has materialized their rollout.

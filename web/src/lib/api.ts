@@ -465,6 +465,19 @@ export function streamPath(hostId: string, sessionId: string): string {
   return `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/stream`;
 }
 
+export function codexTerminalSocketUrl(
+  hostId: string,
+  sessionId: string,
+  terminalId: string,
+): string {
+  const path =
+    `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/terminal/socket` +
+    `?terminalId=${encodeURIComponent(terminalId)}`;
+  const url = new URL(activeHubClient.url(path), window.location.href);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  return url.toString();
+}
+
 export function agyStreamPath(hostId: string, conversationId: string): string {
   return `/hosts/${encodeURIComponent(hostId)}/agy/conversations/${encodeURIComponent(conversationId)}/stream`;
 }
@@ -774,6 +787,23 @@ export const api = {
     return request<ExecResult>(
       `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/exec`,
       jsonBody({ command, cwd }),
+    );
+  },
+
+  async startCodexTerminal(
+    hostId: string,
+    sessionId: string,
+  ): Promise<{ terminalId: string; cwd: string; running: boolean }> {
+    return request<{ terminalId: string; cwd: string; running: boolean }>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/terminal`,
+      jsonBody({}),
+    );
+  },
+
+  async stopCodexTerminal(hostId: string, sessionId: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/terminal`,
+      { method: 'DELETE' },
     );
   },
 
