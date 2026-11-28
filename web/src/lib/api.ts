@@ -807,6 +807,17 @@ export const api = {
     );
   },
 
+  async reconcileCodexInput(
+    hostId: string,
+    sessionId: string,
+    operationId: string,
+  ): Promise<{ ok: boolean; state: 'ready' }> {
+    return request<{ ok: boolean; state: 'ready' }>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/input-control/reconcile`,
+      jsonBody({ operationId, confirmPossibleDelivery: true }),
+    );
+  },
+
   async models(hostId: string): Promise<{ models: ModelInfo[]; warning?: string | null }> {
     return request<{ models: ModelInfo[]; warning?: string | null }>(
       `/hosts/${encodeURIComponent(hostId)}/models`,

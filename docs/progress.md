@@ -3,8 +3,8 @@
 - 更新时间：2026-11-28
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
-- 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY 已接入，WP3.1 继续进行）
-- 下一步：补未知 PTY 输入结果的可见核对/恢复策略，再验证 SSH Host 行为；保持失败关闭和不自动重放
+- 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY 与 unknown 人工核对已接入，WP3.1 继续进行）
+- 下一步：验证 PTY 所有权跨 Gateway 重启行为，再验证 SSH Host PTY；保持失败关闭和不自动重放
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,14 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-28 · WP3.1 unknown 输入人工核对
+
+- 结果：终端在写入回执未知或恢复发现未决 operation 时显示 operation ID 与风险提示；用户明确确认“可能已送达且不重发”后，调用受登录保护的 reconcile API。
+- 服务端：仅接受精确匹配的 operation ID；CAS 将对应行锁为带 operation ID 的 `switching`，实时读取 Codex thread 状态、全部 queue 页和待处理请求。只有明确 idle、无审批、无队列时转回 `ready`，保留当前输入 channel 并递增 owner epoch。读取失败、活动状态、错误 ID、并发核对均保留 unknown；Gateway 在核对期间退出时，启动恢复也转回 unknown。没有任何路径会重放输入。
+- 验收：状态机测试覆盖显式确认、错误 ID、活动 turn/审批/队列、Host 离线、核对并发、写操作竞争、Gateway 重启中断核对和成功恢复；API fixture 验证缺少确认时拒绝、错误 ID 不触达 Provider、结构化 idle 状态成功解除。`npm run typecheck`、`npm test`（24/24）、`npm run build`、`git diff --check` 通过。
+- 边界：live idle 只说明当前无活动/待处理工作，不证明先前输入已经被 CLI 处理；UI 明确要求用户检查 TUI，且不提供重发。尚未完成 PTY 所有权跨 Gateway 重启和 SSH Host 验收。
+- GitHub：WP3 Issue #4 与 M1 Project 卡保持 Open / In Progress；WP3.1 与 WP3 均未完成，不关闭 Issue。
 
 ### 2026-11-28 · WP3.1 Gateway 管理 Codex TUI/PTy
 

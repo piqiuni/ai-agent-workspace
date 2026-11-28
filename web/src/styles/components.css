@@ -3085,6 +3085,29 @@ body {
   overflow-wrap: anywhere;
 }
 
+.codex-tui__reconcile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-top: 1px solid var(--warning, #b36b16);
+  color: var(--text);
+  font-size: 11px;
+}
+
+.codex-tui__reconcile > div {
+  display: grid;
+  gap: 3px;
+  min-width: 180px;
+}
+
+.codex-tui__reconcile span {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 .terminal-cwd {
   padding: 6px 12px;
   overflow: hidden;

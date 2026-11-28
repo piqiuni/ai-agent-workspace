@@ -502,8 +502,18 @@ ownership over external clients. Older/discovered sessions report
 `{ managed: false, channel: null, state: "unmanaged" }`. Managed input can be
 `ready`, `busy`, or `outcome_unknown`. A managed write that loses its transport
 result retains its `operationId` across reconnects and restarts; additional
-writes return 409 rather than retrying it. There is no public handoff or recovery
-endpoint until the terminal runtime and reconciliation are connected.
+writes return 409 rather than retrying it. `POST
+/api/hosts/:id/sessions/:sid/input-control/reconcile` accepts
+`{ operationId, confirmPossibleDelivery: true }`. This is an explicit user
+assertion that the ambiguous input may have been delivered and will not be
+resent. The Gateway CAS-locks the matching unknown operation, then reads live
+Codex thread state, pending requests, and the complete input queue. It clears
+the block only when all reads succeed and Codex is idle with no approvals or
+queued input. Offline, malformed, active, or incomplete state returns an error
+and preserves the unknown operation ID. Successful reconciliation keeps the
+existing input channel and increments its owner epoch; it does not replay the
+operation or claim that Codex processed it. A Gateway restart during a
+reconciliation returns the operation to `outcome_unknown`.
 
 The structured approval UI handles Codex command and file-change requests.
 `approved`, `approved_for_session`, `denied`, and `abort` map to native

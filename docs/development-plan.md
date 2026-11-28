@@ -198,12 +198,13 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - 隔离共享会话 smoke 用本机 Codex CLI `0.172.0` 实测：重连客户端能看到 `thread/read` 从 active 到 idle、`thread/queue/list` 从有项目到空；门控模型响应确保检查发生在活动 turn 中，并确认被删除的队列项未执行。测试只使用临时 `CODEX_HOME`、回环 app-server 和合成端点。
 - 隔离共享会话 smoke 还触发了原生 TUI 发起的合成 shell 审批；另一结构化客户端通过 `thread/read` 观察到 `waitingOnApproval`，待批准命令未执行。模型端点仅绑定回环地址，子进程使用临时 `CODEX_HOME`。
 - 输入仲裁现在由 SQLite 状态机和 CAS 管理：写请求 reservation 阻止并发写者，dispatch 前持久化 operation ID；明确成功/拒绝释放占用，未知结果保留为 `outcome_unknown`。换手检查期间持久化 `switching`，成功切换时递增 owner epoch。
-- Gateway 启动恢复把残留 `dispatching` 标为 `outcome_unknown`，不会重放；未 dispatch 的 `reserved` 与只读检查中的 `switching` 可安全回到 `ready`。旧版 `unresolved_operation` 列会迁移到新状态。
+- Gateway 启动恢复把残留 `dispatching` 标为 `outcome_unknown`，不会重放；未 dispatch 的 `reserved` 与只读检查中的 `switching` 可安全回到 `ready`。带 operation ID 的 `switching` 表示人工核对进行中，Gateway 重启后回到 `outcome_unknown`。旧版 `unresolved_operation` 列会迁移到新状态。
 - 新增 Gateway 本机受管 Codex TUI：`node-pty` ConPTY 启动原生 `codex resume --remote`，xterm.js 在共享 React UI 中按需加载。HTTP 创建/归还端点绑定 Hub 登录用户；WebSocket 校验同源 Origin 与 HttpOnly 登录 Cookie。每个会话只允许一个终端连接，重连只恢复观察，不自动重放未确认输入。
 - PTY 输入与结构化消息共用 SQLite owner/CAS 守卫；用户显式打开 TUI 才将输入权从 `structured` 换到 `pty`，显式“Return control to chat”在确认 idle、无审批、无排队项后换回并结束 PTY。关闭面板/断开 WS 只 detach，Gateway 退出会杀掉受管 PTY。PTY `input-ack` 仅代表输入已写入终端，不表示 CLI 或模型已处理。
 - 真实 Windows ConPTY / Codex `0.171.0-alpha.13.2` 隔离 smoke 验证首次结构化消息、原生 slash 补全、`/status`、只读会话信息、显式换手和再次查询 owner。测试使用临时 Hub/`CODEX_HOME`/Workspace 和回环合成 Responses fixture；没有登录或请求外部模型。此前的 Rust smoke 另验证原生 `@file` 候选。
 - 空的新建会话在 Codex 首条消息前没有本地 rollout：终端 endpoint 会拒绝启动，且 owner 保持 `structured`；聊天发送首条消息时，仅对 Codex 明确返回的“尚未 materialized / no rollout”错误允许直接启动首轮，不放宽其他未知 Provider 错误。
-- 当前 PTY 仅支持 Gateway 本机的 Hub 管理 Codex 会话；旧/外部会话、SSH Host、Claude/AGY PTY、断线后未知写入的人工核对/解除入口尚未支持。WP3.1 仍未完成，不能将终端回执当作 turn 完成或独占 Provider 控制。
+- unknown 输入有显式恢复入口：终端展示 operation ID，用户确认此前输入可能已送达且不会重发后，服务端以保留该 ID 的 CAS 锁执行实时核对。只有 thread/read 明确 idle、无待处理请求且完整队列为空才清除 unknown；Host 离线、状态异常、活动 turn、审批、队列、错误 ID 或并发核对均失败关闭。恢复后保留原输入 channel、递增 owner epoch；重启中断核对则仍为 unknown。
+- 当前 PTY 仅支持 Gateway 本机的 Hub 管理 Codex 会话；旧/外部会话、SSH Host、Claude/AGY PTY 和 PTY 所有权跨 Gateway 重启尚未验证。不能将终端回执当作 turn 完成或独占 Provider 控制。WP3.1 仍未完成。
 
 ## WP4 · Windows 单主机 Gateway 与环境管理
 

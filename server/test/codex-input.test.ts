@@ -14,6 +14,7 @@ const {
   codexInputStatus,
   handoffCodexInput,
   inspectCodexHandoffState,
+  reconcileUnknownCodexInput,
   registerManagedCodexInput,
   recoverAbandonedCodexInputOperations,
   withCodexInput,
@@ -21,6 +22,7 @@ const {
 import type { CodexHandoffConnection } from "../src/codexInput.js";
 
 function handoffConnection(options: {
+  threadId?: string;
   status?: unknown;
   pages?: Array<{ data: unknown[]; nextCursor: string | null }>;
   pending?: Array<{ params: Record<string, unknown> }>;
@@ -33,7 +35,7 @@ function handoffConnection(options: {
         await options.beforeRead?.();
         return {
           thread: {
-            id: "thread-a",
+            id: options.threadId ?? "thread-a",
             status: options.status ?? { type: "idle" },
           },
         } as T;
@@ -184,6 +186,7 @@ test("startup recovery preserves dispatched unknown outcomes and releases pre-di
   registerManagedCodexInput(rowHost, "thread-dispatching");
   registerManagedCodexInput(rowHost, "thread-reserved");
   registerManagedCodexInput(rowHost, "thread-switching");
+  registerManagedCodexInput(rowHost, "thread-reconciling");
   db.prepare(`
     UPDATE codex_input_ownership SET state = 'dispatching', operation_id = 'operation-lost'
     WHERE host_id = ? AND thread_id = 'thread-dispatching'
@@ -195,6 +198,10 @@ test("startup recovery preserves dispatched unknown outcomes and releases pre-di
   db.prepare(`
     UPDATE codex_input_ownership SET state = 'switching'
     WHERE host_id = ? AND thread_id = 'thread-switching'
+  `).run(rowHost.id);
+  db.prepare(`
+    UPDATE codex_input_ownership SET state = 'switching', operation_id = 'operation-reconcile'
+    WHERE host_id = ? AND thread_id = 'thread-reconciling'
   `).run(rowHost.id);
 
   recoverAbandonedCodexInputOperations();
@@ -215,6 +222,12 @@ test("startup recovery preserves dispatched unknown outcomes and releases pre-di
     channel: "structured",
     state: "ready",
   });
+  assert.deepEqual(codexInputStatus(rowHost, "thread-reconciling"), {
+    managed: true,
+    channel: "structured",
+    state: "outcome_unknown",
+    operationId: "operation-reconcile",
+  });
   assert.deepEqual(await withCodexInput(
     rowHost,
     "thread-reserved",
@@ -225,4 +238,85 @@ test("startup recovery preserves dispatched unknown outcomes and releases pre-di
     withCodexInput(rowHost, "thread-dispatching", "structured", async () => "must not replay"),
     { code: "operation_outcome_unknown", operationId: "operation-lost" },
   );
+});
+
+test("unknown input reconciliation requires exact confirmation and live idle state", async () => {
+  const host = db.prepare("SELECT * FROM hosts WHERE id = 'host-a'").get() as {
+    id: string;
+    user_id: string;
+    config: string;
+    created_at: number;
+    updated_at: number;
+  };
+  const owner = {
+    id: host.id,
+    userId: host.user_id,
+    config: JSON.parse(host.config),
+    createdAt: host.created_at,
+    updatedAt: host.updated_at,
+  };
+  registerManagedCodexInput(owner, "thread-reconcile");
+  db.prepare(`
+    UPDATE codex_input_ownership SET state = 'outcome_unknown', operation_id = 'operation-exact'
+    WHERE host_id = ? AND thread_id = 'thread-reconcile'
+  `).run(owner.id);
+
+  await assert.rejects(
+    reconcileUnknownCodexInput(owner, "thread-reconcile", "operation-wrong", true, handoffConnection()),
+    /changed; refresh/,
+  );
+  await assert.rejects(
+    reconcileUnknownCodexInput(owner, "thread-reconcile", "operation-exact", false, handoffConnection()),
+    /Explicit confirmation/,
+  );
+  for (const connection of [
+    handoffConnection({ status: { type: "active", activeFlags: [] } }),
+    handoffConnection({ status: { type: "active", activeFlags: ["waitingOnApproval"] } }),
+    handoffConnection({ pages: [{ data: [{ id: "queued" }], nextCursor: null }] }),
+    {
+      async request() { throw new Error("offline"); },
+      listPendingRequests: () => [],
+    },
+  ]) {
+    await assert.rejects(
+      reconcileUnknownCodexInput(owner, "thread-reconcile", "operation-exact", true, connection),
+    );
+    assert.deepEqual(codexInputStatus(owner, "thread-reconcile"), {
+      managed: true,
+      channel: "structured",
+      state: "outcome_unknown",
+      operationId: "operation-exact",
+    });
+  }
+
+  const inFlight = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const connection = handoffConnection({ threadId: "thread-reconcile", beforeRead: async () => {
+    inFlight.resolve();
+    await release.promise;
+  } });
+  const reconciliation = reconcileUnknownCodexInput(
+    owner, "thread-reconcile", "operation-exact", true, connection,
+  );
+  await inFlight.promise;
+  assert.equal(codexInputStatus(owner, "thread-reconcile").state, "busy");
+  await assert.rejects(
+    reconcileUnknownCodexInput(owner, "thread-reconcile", "operation-exact", true, handoffConnection()),
+    /changed; refresh/,
+  );
+  await assert.rejects(
+    withCodexInput(owner, "thread-reconcile", "structured", async () => assert.fail()),
+    /busy/,
+  );
+  release.resolve();
+  await reconciliation;
+  assert.deepEqual(codexInputStatus(owner, "thread-reconcile"), {
+    managed: true,
+    channel: "structured",
+    state: "ready",
+  });
+  assert.equal(Number(db.prepare(`
+    SELECT owner_epoch FROM codex_input_ownership
+    WHERE host_id = ? AND thread_id = 'thread-reconcile'
+  `).get(owner.id)?.owner_epoch), 1);
 });

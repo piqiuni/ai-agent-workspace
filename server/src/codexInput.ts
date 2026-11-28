@@ -85,7 +85,12 @@ export function recoverAbandonedCodexInputOperations(): void {
     db.prepare(`
       UPDATE codex_input_ownership
       SET state = 'ready', operation_id = NULL
-      WHERE state IN ('reserved', 'switching')
+      WHERE state = 'reserved' OR (state = 'switching' AND operation_id IS NULL)
+    `).run();
+    db.prepare(`
+      UPDATE codex_input_ownership
+      SET state = 'outcome_unknown'
+      WHERE state = 'switching' AND operation_id IS NOT NULL
     `).run();
     db.exec("COMMIT");
   } catch (error) {
@@ -111,7 +116,7 @@ export function codexInputStatus(host: Host, threadId: string) {
       : row.state === "ready"
         ? "ready"
         : "busy",
-    ...(row.state === "outcome_unknown" && row.operation_id
+    ...((row.state === "outcome_unknown" || row.state === "switching") && row.operation_id
       ? { operationId: row.operation_id }
       : {}),
   } as const;
@@ -239,6 +244,45 @@ export async function inspectCodexHandoffState(
       || pendingRequests.some((request) => request.params.threadId === threadId),
     queuedInput,
   };
+}
+
+export async function reconcileUnknownCodexInput(
+  host: Host,
+  threadId: string,
+  operationId: string,
+  userConfirmed: boolean,
+  connection: CodexHandoffConnection,
+): Promise<void> {
+  if (!userConfirmed) throw conflict("Explicit confirmation is required to reconcile this input");
+  if (!operationId || operationId.length > 100) throw conflict("A valid operation ID is required");
+  const lock = db.prepare(`
+    UPDATE codex_input_ownership SET state = 'switching'
+    WHERE user_id = ? AND host_id = ? AND thread_id = ?
+      AND state = 'outcome_unknown' AND operation_id = ?
+  `);
+  if (!lock.run(...scope(host, threadId), operationId).changes) {
+    throw conflict("Unknown input operation changed; refresh its status before reconciling");
+  }
+  try {
+    const state = await inspectCodexHandoffState(connection, threadId);
+    if (state.activeTurn || state.pendingApprovals || state.queuedInput) {
+      throw conflict("Codex still has active work, an approval, or queued input");
+    }
+    const resolved = db.prepare(`
+      UPDATE codex_input_ownership
+      SET state = 'ready', operation_id = NULL, owner_epoch = owner_epoch + 1
+      WHERE user_id = ? AND host_id = ? AND thread_id = ?
+        AND state = 'switching' AND operation_id = ?
+    `).run(...scope(host, threadId), operationId);
+    if (!resolved.changes) throw conflict("Input reconciliation lost its ownership lock");
+  } catch (error) {
+    db.prepare(`
+      UPDATE codex_input_ownership SET state = 'outcome_unknown'
+      WHERE user_id = ? AND host_id = ? AND thread_id = ?
+        AND state = 'switching' AND operation_id = ?
+    `).run(...scope(host, threadId), operationId);
+    throw error;
+  }
 }
 
 // Called only by the trusted terminal runtime, after fencing terminal input

@@ -63,6 +63,9 @@ writers. A completed or definitely rejected dispatch releases its reservation;
 an ambiguous transport result preserves its operation ID and cannot be retried.
 On startup, an abandoned `dispatching` operation becomes `outcome_unknown`;
 pre-dispatch reservations and read-only handoff inspections return to `ready`.
+Manual reconciliation temporarily uses `switching` with the unknown operation
+ID retained as a durable lock; an interrupted reconciliation returns to
+`outcome_unknown`, unlike a read-only handoff with no operation ID.
 Handoff increments an owner epoch so subsequent reservations are fenced against
 the previous channel generation. The old `unresolved_operation` schema migrates
 to the new state representation.
@@ -80,7 +83,11 @@ The isolated Windows ConPTY smoke uses the bundled Codex CLI
 `0.171.0-alpha.13.2`, a temporary `CODEX_HOME`, and a loopback-only synthetic
 Responses fixture. It verifies empty-session rejection without changing the
 structured owner, first-turn materialization, native `/` completion and
-`/status`, and explicit return of control. SSH/Agent Host behavior, manual
-reconciliation of `outcome_unknown`, and terminal ownership across Gateway
-restart are not yet verified. New threads cannot be resumed in the TUI until a
-first user message has materialized their rollout.
+`/status`, and explicit return of control. This smoke covers only the local
+Gateway; SSH/Agent Host PTY behavior and terminal ownership across restart are
+not yet verified.
+Unknown input can be manually reconciled only after explicit
+confirmation, and only when live Provider reads prove idle state, no pending
+approval, and no queued input. This is not proof that the previous input was
+processed. New threads cannot be resumed in the TUI until a first user message
+has materialized their rollout.

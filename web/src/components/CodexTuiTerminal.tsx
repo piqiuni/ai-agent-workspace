@@ -30,11 +30,14 @@ export function CodexTuiTerminal({
   const [connected, setConnected] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [notice, setNotice] = useState('');
+  const [unknownOperationId, setUnknownOperationId] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
     let disposed = false;
+    setStarting(true);
     let socket: WebSocket | null = null;
     let terminal: Terminal | null = null;
     let inputSubscription: { dispose(): void } | null = null;
@@ -92,6 +95,9 @@ export function CodexTuiTerminal({
             pendingInputs.current.delete(String(frame.id ?? ''));
           } else if (frame.type === 'input-error') {
             pendingInputs.current.delete(String(frame.id ?? ''));
+            if (frame.code === 'operation_outcome_unknown' && frame.operationId) {
+              setUnknownOperationId(frame.operationId);
+            }
             setNotice(
               frame.operationId
                 ? `${frame.error ?? 'Input result unknown'} (${frame.operationId})`
@@ -139,6 +145,9 @@ export function CodexTuiTerminal({
       (error: unknown) => {
         if (disposed) return;
         setStarting(false);
+        if (error instanceof ApiError && error.code === 'operation_outcome_unknown') {
+          setUnknownOperationId(error.operationId);
+        }
         setNotice(error instanceof ApiError || error instanceof Error ? error.message : 'Could not start Codex terminal');
       },
     );
@@ -152,7 +161,31 @@ export function CodexTuiTerminal({
       terminal?.dispose();
       if (terminalRef.current === terminal) terminalRef.current = null;
     };
-  }, [hostId, sessionId]);
+  }, [hostId, sessionId, retry]);
+
+  const reconcileInput = async () => {
+    if (!unknownOperationId || stopping) return;
+    const confirmed = window.confirm(
+      `Codex may already have received input operation ${unknownOperationId}. ` +
+      'Do not resend it. Inspect the Codex TUI and confirm its state is understood before continuing. ' +
+      'The Gateway will only clear the block if Codex is online, idle, has no pending approval, and has no queued input. Continue?',
+    );
+    if (!confirmed) return;
+    setStopping(true);
+    setNotice('Checking the live Codex state...');
+    try {
+      await api.reconcileCodexInput(hostId, sessionId, unknownOperationId);
+      setUnknownOperationId(null);
+      setNotice('Input control is unblocked. The previous input was not replayed.');
+      setRetry((current) => current + 1);
+    } catch (error) {
+      setNotice(error instanceof ApiError || error instanceof Error
+        ? error.message
+        : 'Could not reconcile the unknown input');
+    } finally {
+      setStopping(false);
+    }
+  };
 
   const returnControl = async () => {
     if (stopping) return;
@@ -188,6 +221,23 @@ export function CodexTuiTerminal({
       </div>
       <div className="codex-tui__screen" ref={containerRef} />
       {notice ? <div className="codex-tui__notice" role="status">{notice}</div> : null}
+      {unknownOperationId ? (
+        <div className="codex-tui__reconcile" role="alert">
+          <div>
+            <strong>Input result unknown</strong>
+            <span>Operation {unknownOperationId}. It may have reached Codex; do not send it again.</span>
+          </div>
+          <button
+            type="button"
+            className="button button--small button--ghost"
+            disabled={stopping}
+            onClick={() => void reconcileInput()}
+          >
+            {stopping ? <Spinner size={11} /> : null}
+            Confirm reviewed and check Codex
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

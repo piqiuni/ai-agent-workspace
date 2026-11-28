@@ -17,7 +17,13 @@ import {
 } from "../sessions.js";
 import { runRemote } from "../rpc/host-connection.js";
 import { agentExecForConfig, agentQueueForConfig } from "../agents.js";
-import { codexInputStatus, InputWriteError, registerManagedCodexInput, withCodexInput } from "../codexInput.js";
+import {
+  codexInputStatus,
+  InputWriteError,
+  reconcileUnknownCodexInput,
+  registerManagedCodexInput,
+  withCodexInput,
+} from "../codexInput.js";
 import { RpcError } from "../rpc/transport.js";
 
 export const sessionsRouter = express.Router();
@@ -718,6 +724,29 @@ sessionsRouter.get("/:id/sessions/:sid/input-control", requireUser, (req: Reques
   const context = hostOr404(req, res);
   if (!context?.host) return;
   res.set("Cache-Control", "no-store").json(codexInputStatus(context.host, String(req.params.sid)));
+});
+
+sessionsRouter.post("/:id/sessions/:sid/input-control/reconcile", requireUser, async (req: Request, res: Response) => {
+  const context = hostOr404(req, res);
+  if (!context?.host) return;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const operationId = typeof body.operationId === "string" ? body.operationId : "";
+  if (body.confirmPossibleDelivery !== true) {
+    res.status(400).json({ error: "Explicit confirmation is required", code: "invalid_request" });
+    return;
+  }
+  try {
+    await reconcileUnknownCodexInput(
+      context.host,
+      String(req.params.sid),
+      operationId,
+      true,
+      connectionFor(context.userId, context.host),
+    );
+    res.json({ ok: true, state: "ready" });
+  } catch (error) {
+    inputErrorResponse(error, res);
+  }
 });
 
 function inputErrorResponse(error: unknown, res: Response): void {

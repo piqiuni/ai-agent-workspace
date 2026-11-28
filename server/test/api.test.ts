@@ -412,6 +412,7 @@ test("api", async (t) => {
   let forkContextRevision = "context version one";
   let appServerTurn: { id: string; status: string } | null = null;
   let managedThreadMaterialized = false;
+  let returnStructuredThreadReadStatus = false;
   let failThreadResume = false;
   let managedWriteBehavior: "normal" | "hold" | "disconnect" = "normal";
   let releaseManagedWrite: (() => void) | null = null;
@@ -519,7 +520,7 @@ test("api", async (t) => {
                   id: request.params?.threadId,
                   name: "Indexed Codex conversation",
                   cwd: "/workspace/new-session",
-                  status: "idle",
+                  status: returnStructuredThreadReadStatus ? { type: "idle", activeFlags: [] } : "idle",
                   updatedAt: Math.floor(Date.now() / 1000),
                 },
               }
@@ -592,6 +593,8 @@ test("api", async (t) => {
               })()
           : request.method === "thread/turns/list"
             ? { data: appServerTurn ? [appServerTurn] : [] }
+            : request.method === "thread/queue/list"
+              ? { data: [], nextCursor: null }
             : request.method === "thread/resume" && failThreadResume
               ? null
           : request.method === "turn/start"
@@ -913,6 +916,28 @@ test("api", async (t) => {
   assert.deepEqual((await call(`${managedPath}/input-control`)).body, {
     managed: true, channel: "structured", state: "outcome_unknown", operationId: uncertainInputId,
   });
+  const beforeReconcileRpcCalls = rpcCalls.length;
+  const unconfirmedReconcile = await call(`${managedPath}/input-control/reconcile`, {
+    method: "POST",
+    body: { operationId: uncertainInputId },
+  });
+  assert.equal(unconfirmedReconcile.status, 400);
+  const wrongOperationReconcile = await call(`${managedPath}/input-control/reconcile`, {
+    method: "POST",
+    body: { operationId: "another-operation", confirmPossibleDelivery: true },
+  });
+  assert.equal(wrongOperationReconcile.status, 409);
+  assert.equal(rpcCalls.length, beforeReconcileRpcCalls);
+  returnStructuredThreadReadStatus = true;
+  const successfulReconcile = await call(`${managedPath}/input-control/reconcile`, {
+    method: "POST",
+    body: { operationId: uncertainInputId, confirmPossibleDelivery: true },
+  });
+  assert.deepEqual(successfulReconcile.body, { ok: true, state: "ready" });
+  assert.deepEqual((await call(`${managedPath}/input-control`)).body, {
+    managed: true, channel: "structured", state: "ready",
+  });
+  returnStructuredThreadReadStatus = false;
   managedWriteBehavior = "normal";
 
   // Simulate the trusted runtime assigning the second fixture thread to PTY.
