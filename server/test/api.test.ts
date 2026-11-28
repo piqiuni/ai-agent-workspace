@@ -156,6 +156,7 @@ test("api", async (t) => {
   });
   assert.equal(login.status, 200);
   assert.equal((login.body as { user: { role: string } }).user.role, "admin");
+  const userId = (login.body as { user: { id: string } }).user.id;
 
   const badLogin = await call("/api/auth/login", {
     method: "POST",
@@ -646,6 +647,20 @@ test("api", async (t) => {
   });
   assert.equal(rpcHostResult.status, 200);
   const rpcHostId = (rpcHostResult.body as { host: { id: string } }).host.id;
+  const beforeConnectList = await call("/api/hosts");
+  const beforeConnectHost = (beforeConnectList.body as {
+    hosts: Array<{
+      id: string;
+      status: string;
+      lastAttemptAt: number | null;
+      lastErrorAt: number | null;
+      errorKind: string | null;
+    }>;
+  }).hosts.find((host) => host.id === rpcHostId);
+  assert.equal(beforeConnectHost?.status, "unknown");
+  assert.equal(beforeConnectHost?.lastAttemptAt, null);
+  assert.equal(beforeConnectHost?.lastErrorAt, null);
+  assert.equal(beforeConnectHost?.errorKind, null);
   const beforeHandshake = await call(`/api/providers/codex?hostId=${rpcHostId}`);
   assert.equal(beforeHandshake.status, 200);
   assert.equal((beforeHandshake.body as { runtimeStatus: string }).runtimeStatus, "unknown");
@@ -658,6 +673,23 @@ test("api", async (t) => {
   assert.equal(probeOne.status, 200);
   assert.equal(probeTwo.status, 200);
   assert.equal(rpcCalls.filter((entry) => entry.method === "initialize").length, 1);
+  const afterConnectList = await call("/api/hosts");
+  const afterConnectHost = (afterConnectList.body as {
+    hosts: Array<{
+      id: string;
+      status: string;
+      lastSeenAt: number | null;
+      lastAttemptAt: number | null;
+      lastErrorAt: number | null;
+      errorKind: string | null;
+    }>;
+  }).hosts.find((host) => host.id === rpcHostId);
+  assert.equal(afterConnectHost?.status, "online");
+  assert.equal(typeof afterConnectHost?.lastSeenAt, "number");
+  assert.equal(typeof afterConnectHost?.lastAttemptAt, "number");
+  assert.ok((afterConnectHost?.lastAttemptAt ?? 0) <= (afterConnectHost?.lastSeenAt ?? 0));
+  assert.equal(afterConnectHost?.lastErrorAt, null);
+  assert.equal(afterConnectHost?.errorKind, null);
   const afterHandshake = await call(`/api/providers/codex?hostId=${rpcHostId}`);
   assert.equal(afterHandshake.status, 200);
   assert.equal((afterHandshake.body as { runtimeStatus: string }).runtimeStatus, "online");
@@ -681,6 +713,20 @@ test("api", async (t) => {
     (authProbe.body as { detail: string }).detail,
     "provider requires login",
   );
+  const authHostList = await call("/api/hosts");
+  const authDescription = (authHostList.body as {
+    hosts: Array<{
+      id: string;
+      status: string;
+      lastAttemptAt: number | null;
+      lastErrorAt: number | null;
+      errorKind: string | null;
+    }>;
+  }).hosts.find((host) => host.id === authHostId);
+  assert.equal(authDescription?.status, "auth-required");
+  assert.equal(typeof authDescription?.lastAttemptAt, "number");
+  assert.equal(typeof authDescription?.lastErrorAt, "number");
+  assert.equal(authDescription?.errorKind, "auth-required");
   const authCapability = await call(`/api/providers/codex?hostId=${authHostId}`);
   assert.equal(authCapability.status, 200);
   assert.equal((authCapability.body as { runtimeStatus: string }).runtimeStatus, "auth-required");
@@ -709,6 +755,20 @@ test("api", async (t) => {
   assert.equal((unreachableProbe.body as { code: string }).code, "upstream_failed");
   assert.equal((unreachableProbe.body as { kind: string }).kind, "unreachable");
   assert.equal((unreachableProbe.body as { detail: string }).detail, "host could not be reached");
+  const unreachableList = await call("/api/hosts");
+  const unreachableDescription = (unreachableList.body as {
+    hosts: Array<{
+      id: string;
+      status: string;
+      lastAttemptAt: number | null;
+      lastErrorAt: number | null;
+      errorKind: string | null;
+    }>;
+  }).hosts.find((host) => host.id === unreachableHostId);
+  assert.equal(unreachableDescription?.status, "offline");
+  assert.equal(typeof unreachableDescription?.lastAttemptAt, "number");
+  assert.equal(typeof unreachableDescription?.lastErrorAt, "number");
+  assert.equal(unreachableDescription?.errorKind, "unreachable");
   assert.equal((await call(`/api/hosts/${unreachableHostId}`, { method: "DELETE" })).status, 200);
 
   const disabledHostResult = await call("/api/hosts", {
@@ -2010,6 +2070,61 @@ test("api", async (t) => {
   assert.equal(legacyAgentCapability.status, 200);
   const unsupportedApproval = await call(`/api/providers/codex?hostId=${connectorHost.id}`);
   assert.equal((unsupportedApproval.body as { capabilities: { approval: string } }).capabilities.approval, "unsupported");
+
+  // Agent host descriptions must use the persisted heartbeat, not a fresh
+  // Date.now() on every list request.
+  const agentLastSeenAt = Date.now() - 60_000;
+  const agentFixtureId = "agent-last-seen-fixture";
+  const agentHostFixtureId = "agent-host-last-seen-fixture";
+  const agentFixtureDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  agentFixtureDb
+    .prepare(
+      "INSERT INTO agents (id, user_id, name, token_hash, created_at, last_seen_at, revoked) VALUES (?, ?, ?, ?, ?, ?, 0)",
+    )
+    .run(
+      agentFixtureId,
+      userId,
+      "last seen fixture",
+      crypto.randomUUID(),
+      Date.now() - 120_000,
+      agentLastSeenAt,
+    );
+  agentFixtureDb
+    .prepare("INSERT INTO hosts (id, user_id, config, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
+    .run(
+      agentHostFixtureId,
+      userId,
+      JSON.stringify({
+        name: "agent last-seen fixture",
+        kind: "agent",
+        agentId: agentFixtureId,
+        agentAlias: "fixture",
+        enabled: true,
+      }),
+      Date.now(),
+      Date.now(),
+    );
+  agentFixtureDb.close();
+  const agentHostList = await call("/api/hosts");
+  const agentDescription = (agentHostList.body as {
+    hosts: Array<{
+      id: string;
+      status: string;
+      lastSeenAt: number | null;
+      lastAttemptAt: number | null;
+      lastErrorAt: number | null;
+      errorKind: string | null;
+    }>;
+  }).hosts.find((host) => host.id === agentHostFixtureId);
+  assert.equal(agentDescription?.status, "offline");
+  assert.equal(agentDescription?.lastSeenAt, agentLastSeenAt);
+  assert.equal(agentDescription?.lastAttemptAt, null);
+  assert.equal(agentDescription?.lastErrorAt, null);
+  assert.equal(agentDescription?.errorKind, "unreachable");
+  const agentFixtureCleanup = new DatabaseSync(path.join(dataDir, "hub.db"));
+  agentFixtureCleanup.prepare("DELETE FROM hosts WHERE id = ?").run(agentHostFixtureId);
+  agentFixtureCleanup.prepare("DELETE FROM agents WHERE id = ?").run(agentFixtureId);
+  agentFixtureCleanup.close();
 
   // A second user must never see the first user's hosts.
   const second = await call("/api/users", {

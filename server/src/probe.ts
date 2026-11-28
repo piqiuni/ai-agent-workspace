@@ -9,6 +9,9 @@ export type ProbeKind =
   | "protocol-error"
   | "internal";
 
+/** A failure kind a HostConnection can own; disabled is a routing state. */
+export type HostErrorKind = Exclude<ProbeKind, "disabled">;
+
 export interface ProbeFailure {
   kind: ProbeKind;
   detail: string;
@@ -60,6 +63,12 @@ export function classifyProbeFailure(error: unknown, status: string): ProbeFailu
     return { kind: "unreachable", detail: "host could not be reached" };
   }
   return { kind: "internal", detail: "probe failed" };
+}
+
+/** Same classification for state owned by a real HostConnection. */
+export function classifyHostError(error: unknown, status: string): HostErrorKind {
+  const { kind } = classifyProbeFailure(error, status);
+  return kind === "disabled" ? "internal" : kind;
 }
 
 /**

@@ -1,7 +1,7 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.2a disabled Host 生命周期已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.2a/WP4.2b Host 生命周期与状态真实性已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
 - 下一步：转入 WP4.2 Host 管理增强（添加、探测、启停、Provider 能力、路径映射、重连状态与错误详情）；并行独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
@@ -28,6 +28,15 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP4.2b Host 状态真实性
+
+- 已完成切片：`HostState` 与 `GET /api/hosts` 增加 `lastAttemptAt`、`lastErrorAt`、`errorKind`。`ensureConnected` 在启动新连接时记录 `lastAttemptAt`，失败时记录 `lastErrorAt` 与稳定 `errorKind`；已建立 transport 关闭时同样记录；成功握手清除 `error`/`errorKind` 并设置 `lastSeenAt`。连接仍按需建立，不引入后台自动重试。
+- 错误分类：复用 `server/src/probe.ts` 的 `classifyHostError`，与 probe 共用 `auth-required`、`unreachable`、`timeout`、`cli-missing`、`protocol-error`、`internal` 词汇表；transport 关闭且无显式 error 时按已存的 “connection closed” 文案分类，避免落到 `internal`。列表中的 `error` 继续做绝对路径脱敏。
+- Agent 心跳：Agent Host 的 `lastSeenAt` 改为 Agent 表持久化的 heartbeat，不再每次列表请求伪造 `Date.now()`；离线 Agent 显示真实最近心跳时间。
+- 禁用 Host：公开描述同样包含 `lastAttemptAt`、`lastErrorAt`、`errorKind` 并固定为 `null`，保持 WP4.2a 语义不变。
+- 测试：API fixture 覆盖 never-connected（新字段为 `null`）、成功连接后的 `lastAttemptAt <= lastSeenAt` 且无错误、`auth-required`/`unreachable` 的 `lastErrorAt` + `errorKind`，以及 Agent 心跳时间来源；禁用路径的零连接断言继续保留。验证命令：`npm run typecheck`、`npm test`（32/32）、`npm run build`、`git diff --check`。
+- 边界：WP4.2 主任务仍未完成；Provider 能力探测、路径映射、自动重连策略仍需继续实现。WP4 Issue #5 保持 Open / Project `In Progress`。
 
 ### 2026-11-29 · WP4.2a disabled Host 生命周期
 

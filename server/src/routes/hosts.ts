@@ -3,6 +3,7 @@ import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import {
   deleteHost,
+  getAgent,
   getHost,
   insertHost,
   listHosts,
@@ -73,17 +74,25 @@ function describe(userId: string, hostId: string, config: HostConfig): Record<st
       ...config,
       status: "disabled",
       lastSeenAt: null,
+      lastAttemptAt: null,
+      lastErrorAt: null,
+      errorKind: null,
       error: null,
       serverVersion: null,
     };
   }
   if (config.kind === "agent") {
     const state = agentHostState(userId, hostId);
+    const status = state.state === "online" ? "online" : "offline";
+    const agent = config.agentId ? getAgent(config.agentId) : null;
     return {
       id: hostId,
       ...config,
-      status: state.state === "online" ? "online" : "offline",
-      lastSeenAt: Date.now(),
+      status,
+      lastSeenAt: agent?.lastSeenAt ?? null,
+      lastAttemptAt: null,
+      lastErrorAt: null,
+      errorKind: state.error ? classifyProbeFailure(state.error, status).kind : null,
       error: redactAbsolutePaths(state.error),
       serverVersion: agentVersionFor(userId, hostId),
     };
@@ -94,6 +103,9 @@ function describe(userId: string, hostId: string, config: HostConfig): Record<st
     ...config,
     status: connection.state.status,
     lastSeenAt: connection.state.lastSeenAt,
+    lastAttemptAt: connection.state.lastAttemptAt,
+    lastErrorAt: connection.state.lastErrorAt,
+    errorKind: connection.state.errorKind,
     error: redactAbsolutePaths(connection.state.error),
     serverVersion: connection.state.serverVersion,
   };

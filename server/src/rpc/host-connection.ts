@@ -5,6 +5,7 @@ import { StdioTransport, WebSocketTransport, type Notification, type ServerReque
 import { env } from "../env.js";
 import type { HostConfig, HostRow } from "../db.js";
 import { agentHostState, agentTransportFor, agentVersionFor } from "../agents.js";
+import { classifyHostError, type HostErrorKind } from "../probe.js";
 
 export interface HostConnectionRuntime {
   spawn: typeof spawn;
@@ -20,6 +21,9 @@ export type HostStatus = "unknown" | "online" | "offline" | "auth-required";
 export interface HostState {
   status: HostStatus;
   lastSeenAt: number | null;
+  lastAttemptAt: number | null;
+  lastErrorAt: number | null;
+  errorKind: HostErrorKind | null;
   error: string | null;
   serverVersion: string | null;
   codexHome: string | null;
@@ -253,6 +257,9 @@ export class HostConnection {
   readonly state: HostState = {
     status: "unknown",
     lastSeenAt: null,
+    lastAttemptAt: null,
+    lastErrorAt: null,
+    errorKind: null,
     error: null,
     serverVersion: null,
     codexHome: null,
@@ -356,9 +363,16 @@ export class HostConnection {
       this.lastUsedAt = Date.now();
       return this.transport;
     }
-    this.connecting ??= this.open();
+    if (!this.connecting) {
+      this.state.lastAttemptAt = Date.now();
+      this.connecting = this.open();
+    }
     try {
       await this.connecting;
+    } catch (error) {
+      this.state.lastErrorAt = Date.now();
+      this.state.errorKind = classifyHostError(error, this.state.status);
+      throw error;
     } finally {
       this.connecting = null;
     }
@@ -418,6 +432,8 @@ export class HostConnection {
         if (this.transport === transport) {
           this.state.status = "offline";
           this.state.error = error?.message ?? "connection closed";
+          this.state.lastErrorAt = Date.now();
+          this.state.errorKind = classifyHostError(error ?? this.state.error, this.state.status);
           void this.stopManagedChildren();
         }
         this.detachTransport(transport);
@@ -429,6 +445,7 @@ export class HostConnection {
       this.state.serverVersion = agentVersionFor(this.host.userId, this.host.id) ?? "agent";
       this.state.status = state.state === "offline" ? "offline" : "online";
       this.state.error = state.error;
+      this.state.errorKind = null;
       this.state.lastSeenAt = Date.now();
       if (state.state === "offline") {
         transport.close();
@@ -460,6 +477,7 @@ export class HostConnection {
       this.state.status = "online";
       this.state.lastSeenAt = Date.now();
       this.state.error = null;
+      this.state.errorKind = null;
     } catch (error) {
       const message = (error as Error).message || "initialize failed";
       this.state.status = /auth|login/i.test(message) ? "auth-required" : "offline";

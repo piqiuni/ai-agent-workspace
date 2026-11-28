@@ -177,6 +177,9 @@ type Host = HostInput & {
   id: string;
   status: 'unknown' | 'online' | 'offline' | 'auth-required' | 'disabled';
   lastSeenAt: number | null;
+  lastAttemptAt: number | null;   // when the Gateway last started a connection attempt
+  lastErrorAt: number | null;     // when the last connection failure was observed
+  errorKind: string | null;       // stable failure kind, see Host probe; null when healthy
   error: string | null;
   serverVersion: string | null;
 };
@@ -199,8 +202,9 @@ type HostTelemetry = {
 
 `enabled` defaults to `true`. Setting it to `false` is a control-plane state;
 it does not delete configuration or provider history. A disabled Host is
-described as `status: "disabled"` with `lastSeenAt`, `error`, and
-`serverVersion` all `null`, and the Gateway does not create a
+described as `status: "disabled"` with `lastSeenAt`, `lastAttemptAt`,
+`lastErrorAt`, `errorKind`, `error`, and `serverVersion` all `null`, and the
+Gateway does not create a
 `HostConnection` just to describe it.
 
 Both operations below stop before connecting or sampling and return HTTP 409:
@@ -260,6 +264,24 @@ server-side paths. A disabled Host still returns `409` (see above).
 Probe is a read-only diagnostic and is excluded from idempotent write
 handling; it never replays a cached probe result. `Host.error` in listings is
 path-redacted for the same reason.
+
+### Host state timestamps
+
+Host listings expose connection truthfulness alongside `status`:
+
+- `lastSeenAt` is the last successful handshake. Agent Hosts report the Agent
+  table's persisted heartbeat; the Gateway does not substitute `Date.now()`.
+- `lastAttemptAt` is when the Gateway last started a connection attempt. It
+  stays `null` until the first explicit `probe` or provider request, because
+  connections are opened on demand.
+- `lastErrorAt` and `errorKind` are set when a connection attempt fails or an
+  established transport closes, and cleared on a successful handshake.
+
+`errorKind` uses the same stable vocabulary as the Host probe (`auth-required`,
+`unreachable`, `timeout`, `cli-missing`, `protocol-error`, `internal`). It is
+`null` while healthy. These fields describe observed state only; the Gateway
+does not run a background retry loop, so an idle Host shows its last result
+rather than a live re-check.
 
 SSH classification is conservative: BatchMode suppresses stderr and `ssh`
 exits 255 for both unreachable and authentication failures, so those map to

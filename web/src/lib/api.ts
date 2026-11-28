@@ -66,6 +66,9 @@ export interface Host extends HostInput {
   id: string;
   status: HostStatus;
   lastSeenAt: number | null;
+  lastAttemptAt?: number | null;
+  lastErrorAt?: number | null;
+  errorKind?: string | null;
   error: string | null;
   serverVersion: string | null;
   providers?: ProviderId[];
