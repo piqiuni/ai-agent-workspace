@@ -34,10 +34,10 @@
 - 调查结论：现有 SSH Host 的结构化读写经 `codex app-server proxy`；Gateway 本机 TUI 则连接 Gateway 管理的 WebSocket app-server。直接在 SSH 远端再启动普通 `codex resume` 没有证据证明会共享 Hub observer 的 turn、queue 和 approval 状态。
 - 安全决定：不保留简单的 `ssh -tt codex resume` PTY 草案。若它运行在独立 app-server 上，Gateway 可能看不到活动 turn/审批，破坏显式输入 owner 与换手守卫。SSH Host 继续拒绝 native PTY；本机已验收路径不变。决策记录见 ADR 0006。
 - 候选拓扑：远端 app-server 只绑定 loopback；Gateway 通过 SSH 本地端口转发建立 observer WebSocket，PTY TUI 再连同一 app-server 实例。当前 `app-server proxy` stdio stream 本身不是 TUI attach endpoint。已用 WSL Linux Codex CLI `0.172.0` 实测 loopback app-server 经 SSH local forward 可达：隔离 observer 收到 `/readyz` 200、完成 WebSocket `initialize`，并成功 `thread/start`；握手返回远端 Linux host 信息。
-- 已验证：本机 Codex CLI `0.172.0` 隔离 WebSocket fixture 中，第二个 observer 声明 `requiredHumanApproval` 后能收到 TUI 发起的 `item/commandExecution/requestApproval`，通过 observer connection 返回 `decline` 后 turn 完成且合成命令未执行。脚本见 [`scripts/codex-pty-smoke/README.md`](../scripts/codex-pty-smoke/README.md)。
-- 未验证：SSH 结果只证明 SSH 公钥认证、端口转发和 observer 基本 RPC，不覆盖同一会话中的 TUI attach/owner、file-change approval、其他 approval/elicitation/user-input 类型、各类请求在重连时的 replay，也不证明生产 UI 在 PTY owner 状态下应允许 observer 作答。
-- 下一步：将原生 TUI 附着到 SSH 转发后的同一远端 app-server，再验证 TUI 来源 command/file approval 能否被 observer 接收和回答；之后测试活动 turn、队列、并发换手、SSH 断连和 Gateway 重启。任一状态缺失或含糊时仍失败关闭。
-- 本轮验证：本机 shared-session approval smoke 与 WSL → SSH local forward → loopback app-server observer smoke 通过。后者使用临时密钥、隔离 home 与 Linux Codex CLI `0.172.0`；完成 WebSocket 握手及 `thread/start`，没有接入产品 Gateway 或 TUI，没有调用模型。`node --check scripts/smoke-codex-shared-session.mjs`、`npm run typecheck`、`npm test`（24/24）、`npm run build`、`git diff --check` 通过。
+- 本机审批 fixture：第二个 observer 声明 `requiredHumanApproval` 后可收到 TUI 发起的 `item/commandExecution/requestApproval`。fixture 现在先断言 `availableDecisions` 包含 `cancel`，再用原 JSON-RPC request ID 发送该决策；Codex CLI `0.171.0-alpha.13.2` 隔离 smoke 通过，turn 结束且合成命令 marker 不存在。脚本见 [`scripts/codex-pty-smoke/README.md`](../scripts/codex-pty-smoke/README.md)。
+- SSH 实测补充：远端 TUI attach 后，observer 曾收到同 thread 的用户输入、turn 完成事件和 command approval。第一次回执错误使用未出现在 `availableDecisions` 中的 `decline`；随后日志出现 `serverRequest/resolved`、`item/started` 及新的 pending approval。尽管隔离 workspace 未发现 marker 文件，执行结果仍按未知处理，不能声称命令未执行或审批已安全取消。已停止专用 app-server 与临时 sshd；未触碰其他 Codex SSH 连接。重新验证必须使用全新隔离会话并只提交请求公布的 `cancel`。
+- 未验证：SSH 上正确 cancel 的闭环、file-change approval、其他 approval/elicitation/user-input 类型、重连 replay、生产 UI 在 PTY owner 下的审批策略，以及 SSH 断连/并发换手/Gateway 重启。
+- 本轮验证：修订后的本机 shared-session approval smoke 通过；Rust smoke `fmt`、`clippy --locked -- -D warnings`、build 通过；`node --check scripts/smoke-codex-shared-session.mjs`、`npm run typecheck`、`npm test`（24/24）、`npm run build`、`git diff --check` 通过。SSH 的基本 loopback observer transport 已单独通过，但有 TUI/审批的端到端验证仍未通过验收。
 - GitHub：WP3 Issue #4 保持 Open / In Progress。没有 SSH Host 端到端验收，不把该能力标记完成。
 
 ### 2026-11-28 · WP3.1 Gateway 重启后的 PTY 恢复

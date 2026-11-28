@@ -39,7 +39,8 @@ an external model.
 The shared-session fixture reconnects a structured observer with the
 `requiredHumanApproval` capability, then asks the TUI to run a synthetic
 command that requires approval. It checks that the observer receives
-`item/commandExecution/requestApproval`, declines it over its own app-server
+`item/commandExecution/requestApproval`, verifies that `cancel` is one of the
+provider-advertised decisions, sends that decision over its own app-server
 connection, and observes the turn complete without the command executing.
 This verifies one command-approval request type on a shared local WebSocket
 app-server. It does not establish file-change approval, other server-request

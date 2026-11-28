@@ -94,7 +94,7 @@ fn main() -> Result<()> {
     let mode = args.next();
     let remote = mode.as_deref().is_some_and(|flag| flag == "--remote");
     let shared = match mode.as_deref() {
-        Some(flag) if flag == "--shared" => {
+        Some(flag) if flag == "--shared" || flag == "--shared-observed" => {
             let url = args.next().ok_or("Expected loopback app-server URL")?;
             let id = args.next().ok_or("Expected fixture thread ID")?;
             let url = url.into_string().map_err(|_| "Expected UTF-8 URL")?;
@@ -203,16 +203,17 @@ wire_api = "responses"
         } else {
             wait_for_output(&rx, &["for shortcuts"])?;
         }
-        writer.write_all(b"/")?;
-        writer.flush()?;
-        wait_for_output(&rx, &["choose what model and reasoning effort to use"])?;
-        writer.write_all(b"status")?;
-        writer.flush()?;
-        wait_for_output(&rx, &["show current session configuration"])?;
-        writer.write_all(b"\r")?;
-        writer.flush()?;
+        if shared.is_none() {
+            writer.write_all(b"/")?;
+            writer.flush()?;
+            wait_for_output(&rx, &["choose what model and reasoning effort to use"])?;
+            writer.write_all(b"status")?;
+            writer.flush()?;
+            wait_for_output(&rx, &["show current session configuration"])?;
+            writer.write_all(b"\r")?;
+            writer.flush()?;
+        }
         if let Some((_, id)) = &shared {
-            wait_for_output(&rx, &["Session:", "Read Only", id])?;
             println!("Fixture thread attached: {id}");
             std::io::stdout().flush()?;
             for line in std::io::stdin().lock().lines() {

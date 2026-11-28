@@ -279,14 +279,19 @@ wire_api = "responses"
     && message.params.threadId === threadId);
   assert.ok(approvalRequest, "A capable observer must receive the TUI command approval request");
   assert.equal(typeof approvalRequest.id, "number");
-  reconnected.respond(approvalRequest.id, { decision: "decline" });
+  assert.ok(
+    approvalRequest.params.availableDecisions.includes("cancel"),
+    "The observer must only answer with a decision advertised by the provider",
+  );
+  reconnected.respond(approvalRequest.id, { decision: "cancel" });
   await until(async () => {
     const status = await readThreadState();
-    return status.type === "active" && !status.activeFlags.includes("waitingOnApproval");
-  }, "observer decline resolves TUI approval");
-  await until(() => completed(reconnected, threadId), "TUI turn completes after approval decline");
+    return status.type === "idle"
+      || (status.type === "active" && !status.activeFlags.includes("waitingOnApproval"));
+  }, "observer cancellation resolves TUI approval");
+  await until(() => completed(reconnected, threadId), "TUI turn completes after approval cancellation");
   await assert.rejects(access(join(cwd, "approval-executed.txt")), { code: "ENOENT" });
-  console.log("TUI approval request reached the capable observer; its decline was honored without command execution.");
+  console.log("TUI approval request reached the capable observer; its cancellation was honored without command execution.");
 
   pty.child.stdin.end();
   const [code] = await pty.done;
