@@ -19,6 +19,10 @@ export interface HostProviderCapability extends ProviderCapabilityDescriptor {
   hostId: string;
 }
 
+export interface ProviderCapabilitiesResponse {
+  providers: HostProviderCapability[];
+}
+
 export type UserRole = 'admin' | 'user' | string;
 
 export interface User {
@@ -539,6 +543,11 @@ export const api = {
 
   async hosts(): Promise<HostsResponse> {
     return request<HostsResponse>('/hosts');
+  },
+
+  async providerCapabilities(hostId?: string): Promise<ProviderCapabilitiesResponse> {
+    const query = hostId ? `?hostId=${encodeURIComponent(hostId)}` : '';
+    return request<ProviderCapabilitiesResponse>(`/providers${query}`);
   },
 
   async createHost(input: HostInput): Promise<HostResponse> {

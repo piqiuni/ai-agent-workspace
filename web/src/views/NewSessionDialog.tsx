@@ -7,6 +7,7 @@ import {
   type LogicalProject,
   type ModelInfo,
   type NewSessionResult,
+  type HostProviderCapability,
   type ProviderId,
   type Workspace,
 } from '../lib/api';
@@ -15,7 +16,15 @@ import { FieldError, IconButton, Spinner } from '../components/ui';
 type CreatableProvider = 'codex' | 'agy';
 type PermissionMode = 'default' | 'readonly' | 'workspace' | 'full';
 
-function supportsProvider(host: Host, provider: ProviderId): boolean {
+function supportsProvider(
+  host: Host,
+  provider: ProviderId,
+  descriptors: HostProviderCapability[],
+): boolean {
+  const descriptor = descriptors.find(
+    (entry) => entry.hostId === host.id && entry.provider === provider,
+  );
+  if (descriptor) return descriptor.availability === 'available';
   if (host.enabled === false) return false;
   if (provider === 'agy') return (host.providers ?? []).includes('agy');
   if (provider === 'claude-code') return false;
@@ -36,10 +45,11 @@ function normalizePath(value: string | null | undefined): string {
 function initialProvider(
   requested: ProviderId,
   hosts: Host[],
+  descriptors: HostProviderCapability[],
 ): ProviderId {
-  if (hosts.some((host) => supportsProvider(host, requested))) return requested;
-  if (hosts.some((host) => supportsProvider(host, 'codex'))) return 'codex';
-  if (hosts.some((host) => supportsProvider(host, 'agy'))) return 'agy';
+  if (hosts.some((host) => supportsProvider(host, requested, descriptors))) return requested;
+  if (hosts.some((host) => supportsProvider(host, 'codex', descriptors))) return 'codex';
+  if (hosts.some((host) => supportsProvider(host, 'agy', descriptors))) return 'agy';
   return 'codex';
 }
 
@@ -66,8 +76,10 @@ export function NewSessionDialog({
   onClose: () => void;
   onCreated: (hostId: string, result: NewSessionResult) => void;
 }) {
+  const [providerCapabilities, setProviderCapabilities] = useState<HostProviderCapability[]>([]);
+  const [capabilityWarning, setCapabilityWarning] = useState('');
   const [provider, setProvider] = useState<ProviderId>(() =>
-    initialProvider(requestedProvider, hosts),
+    initialProvider(requestedProvider, hosts, []),
   );
   const [hostId, setHostId] = useState(initialHostId ?? '');
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -83,17 +95,43 @@ export function NewSessionDialog({
   const [error, setError] = useState('');
 
   const providers: { id: ProviderId; label: string; available: boolean }[] = [
-    { id: 'codex', label: 'Codex', available: hosts.some((host) => supportsProvider(host, 'codex')) },
-    { id: 'agy', label: 'Antigravity AGY', available: hosts.some((host) => supportsProvider(host, 'agy')) },
+    {
+      id: 'codex',
+      label: 'Codex',
+      available: hosts.some((host) => supportsProvider(host, 'codex', providerCapabilities)),
+    },
+    {
+      id: 'agy',
+      label: 'Antigravity AGY',
+      available: hosts.some((host) => supportsProvider(host, 'agy', providerCapabilities)),
+    },
     { id: 'claude-code', label: 'Claude Code (not available yet)', available: false },
   ];
   const providerHosts = useMemo(
-    () => hosts.filter((host) => supportsProvider(host, provider)),
-    [hosts, provider],
+    () => hosts.filter((host) => supportsProvider(host, provider, providerCapabilities)),
+    [hosts, provider, providerCapabilities],
   );
   const selectedHost = providerHosts.find((host) => host.id === hostId) ?? null;
   const hostWorkspaces = workspaces.filter((workspace) => workspace.hostId === hostId);
   const selectedWorkspace = hostWorkspaces.find((workspace) => workspace.id === workspaceId) ?? null;
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .providerCapabilities()
+      .then((result) => {
+        if (!active) return;
+        setProviderCapabilities(result.providers);
+        setCapabilityWarning('');
+        setProvider(initialProvider(requestedProvider, hosts, result.providers));
+      })
+      .catch((cause: unknown) => {
+        if (active) setCapabilityWarning(messageOf(cause, 'Provider capabilities are unavailable'));
+      });
+    return () => {
+      active = false;
+    };
+  }, [hosts]);
 
   useEffect(() => {
     let active = true;
@@ -255,6 +293,7 @@ export function NewSessionDialog({
                 : 'No host is available for this provider.'}
             </div>
           ) : null}
+          {capabilityWarning ? <div className="field-hint">{capabilityWarning}</div> : null}
           {selectedHost && !canStartOnHost(selectedHost) ? (
             <div className="field-error">{selectedHost.error || 'This host is unavailable.'}</div>
           ) : null}

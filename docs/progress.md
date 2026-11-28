@@ -4,7 +4,7 @@
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互
-- 下一步：让 UI 消费 runtime capability descriptors；随后评估交互式 PTY/TUI 以承载 Codex 原生 `/` 命令，再完成真实会话权限/owner 安全验收
+- 下一步：补 capability-driven UI 的浏览器验收和真实 Host 探测；随后评估交互式 PTY/TUI 以承载 Codex 原生 `/` 命令，再完成真实会话权限/owner 安全验收
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -49,8 +49,16 @@
 - 当前边界：Codex app-server 的结构化会话控制、stream、审批和 fork 标为 supported；native `slash` 与 native `mention` 标为 unsupported。Claude 仅开放 discovery/read；AGY 未由现有契约验证的能力保留 unknown。
 - 文件：新增 `server/src/providers.ts`、`server/src/routes/providers.ts`、`docs/adr/0003-provider-capability-and-native-slash-boundary.md`；更新 `server/src/index.ts`、`web/src/lib/api.ts`、`server/test/api.test.ts`、`docs/API.md`、`docs/development-plan.md` 和本文件。
 - 验收/测试：`npm run typecheck`、`npm test`（20/20）、`npm run build`、`git diff --check` 通过；API fixture 验证 Codex/Claude descriptor 和未知 Provider 拒绝。
-- 未完成与风险：descriptor 当前是保守静态声明，尚未探测真实 CLI 版本/命令目录；UI 还没有完全改为 capability-driven。WP3.4 与 Issue #4 继续 In Progress。
-- 下一步：将 New Session、Composer 和只读会话控件改为消费 capability descriptor；native slash 仍需 command API 或单写者 PTY/TUI 方案。
+- 未完成与风险：descriptor 当前是保守静态声明，尚未探测真实 CLI 版本/命令目录；其余会话控件尚未完全 capability-driven。WP3.4 与 Issue #4 继续 In Progress。
+- 下一步：让只读会话控件也消费 capability descriptor；native slash 仍需 command API 或单写者 PTY/TUI 方案。
+
+### 2026-11-28 · WP3.4 capability-driven UI（进行中）
+
+- 结果：New Session 通过 `/api/providers` 按 Host/Provider capability 过滤可创建目标；Composer 通过当前 Host/Provider descriptor 决定是否拦截命令形输入。descriptor 不可用时保留旧静态兼容判断，Claude 仍不可创建。
+- 文件：更新 `web/src/lib/api.ts`、`web/src/views/NewSessionDialog.tsx`、`web/src/components/Composer.tsx`、`docs/development-plan.md` 和本文件。
+- 验收/测试：`npm run typecheck`、`npm test`（20/20）、`npm run build`、`git diff --check` 通过。
+- 未完成与风险：尚未在浏览器中用真实多 Host capability 数据完成视觉/交互验收；描述仍是保守静态声明，不能替代真实 CLI 版本探测。
+- 下一步：补浏览器验收与 Host 探测，之后继续 PTY/TUI 原生 `/` 方案。
 
 ### 2026-11-28 · WP2.6 父子归档生命周期（进行中）
 

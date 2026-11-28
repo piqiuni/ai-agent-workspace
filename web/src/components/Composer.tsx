@@ -11,7 +11,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { api, ApiError, type FileHit, type MediaRef, type ModelInfo } from '../lib/api';
+import {
+  api,
+  ApiError,
+  type FileHit,
+  type MediaRef,
+  type ModelInfo,
+  type HostProviderCapability,
+} from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
 import { basename, formatBytes, shortId } from '../lib/format';
 import { isNativeSlashCommandCandidate } from '../lib/inputSemantics';
@@ -67,6 +74,7 @@ export function Composer({
   const [pickerIndex, setPickerIndex] = useState(0);
   const [fileHits, setFileHits] = useState<FileHit[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
+  const [providerCapability, setProviderCapability] = useState<HostProviderCapability | null>(null);
 
   const disabled = !hostId || !sessionId;
   const pendingKey = hostId && sessionId ? `codex.pending.${hostId}:${sessionId}` : '';
@@ -106,6 +114,10 @@ export function Composer({
   }, [text]);
 
   const isAgy = provider === 'agy' && Boolean(agyConversationId);
+  const nativeSlashSupported =
+    providerCapability?.hostId === hostId &&
+    providerCapability.provider === provider &&
+    providerCapability.capabilities.slash === 'supported';
   const matchedModel =
     models.find((entry) => entry.id === modelOverride) ??
     models.find((entry) => entry.id === sessionModel || entry.displayName === sessionModel);
@@ -122,6 +134,29 @@ export function Composer({
     sessionEffort && !baseEfforts.includes(sessionEffort)
       ? [sessionEffort, ...baseEfforts]
       : baseEfforts;
+
+  useEffect(() => {
+    if (!hostId || !provider) {
+      setProviderCapability(null);
+      return;
+    }
+    setProviderCapability(null);
+    let active = true;
+    void api
+      .providerCapabilities(hostId)
+      .then((result) => {
+        if (!active) return;
+        setProviderCapability(
+          result.providers.find((entry) => entry.provider === provider) ?? null,
+        );
+      })
+      .catch(() => {
+        if (active) setProviderCapability(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [hostId, provider]);
 
   useEffect(() => {
     if (!hostId || isAgy) return;
@@ -203,8 +238,8 @@ export function Composer({
 
   const queue = () => {
     if (!text.trim() || disabled) return;
-    if (!isAgy && isNativeSlashCommandCandidate(text)) {
-      setError('This composer sends app-server prompts; native Codex slash commands are not supported here.');
+    if (!nativeSlashSupported && isNativeSlashCommandCandidate(text)) {
+      setError('Native slash commands are not supported by this Provider transport yet.');
       return;
     }
     storePending([
@@ -221,8 +256,8 @@ export function Composer({
 
   const send = async () => {
     if (disabled || !text.trim() || busy) return;
-    if (!isAgy && isNativeSlashCommandCandidate(text)) {
-      setError('This composer sends app-server prompts; native Codex slash commands are not supported here.');
+    if (!nativeSlashSupported && isNativeSlashCommandCandidate(text)) {
+      setError('Native slash commands are not supported by this Provider transport yet.');
       return;
     }
     if (running) {
@@ -267,8 +302,8 @@ export function Composer({
 
   const steer = async (message: PendingMessage) => {
     if (!hostId || !sessionId || busy) return;
-    if (!isAgy && isNativeSlashCommandCandidate(message.text)) {
-      setError('This composer sends app-server prompts; native Codex slash commands are not supported here.');
+    if (!nativeSlashSupported && isNativeSlashCommandCandidate(message.text)) {
+      setError('Native slash commands are not supported by this Provider transport yet.');
       return;
     }
     setBusy(true);
