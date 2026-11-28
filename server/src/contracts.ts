@@ -51,6 +51,34 @@ export type WorkspaceId = string;
 export type ConversationId = string;
 export type ConversationForkId = string;
 
+/**
+ * Host-reported path semantics. Never infer these from the Gateway OS:
+ * a Windows Gateway can manage a POSIX SSH Host and vice versa.
+ */
+export const HOST_PLATFORMS = ["win32", "posix", "unknown"] as const;
+export type HostPlatform = (typeof HOST_PLATFORMS)[number];
+
+export const HOST_CASE_SENSITIVITIES = ["sensitive", "insensitive", "unknown"] as const;
+export type HostCaseSensitivity = (typeof HOST_CASE_SENSITIVITIES)[number];
+
+export interface HostPathSemantics {
+  platform: HostPlatform;
+  caseSensitivity: HostCaseSensitivity;
+  /** Host-reported home directory, or `null` when the Host has not reported one. */
+  homePath: string | null;
+}
+
+export const HOST_PATH_ERROR_CODES = [
+  "invalid_path",
+  "path_mapping_missing",
+  "path_unverified",
+  "path_outside_scope",
+  "platform_unknown",
+  "platform_unsupported",
+  "host_offline",
+] as const;
+export type HostPathErrorCode = (typeof HOST_PATH_ERROR_CODES)[number];
+
 export interface Project {
   id: ProjectId;
   name: string;

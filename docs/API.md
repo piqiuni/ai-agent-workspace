@@ -374,6 +374,14 @@ relationships cannot contain cycles. Changing `branch` or Project association
 does not change the Workspace ID; Host and `cwd` are immutable identity
 locators, so moving a checkout requires creating a new Workspace mapping.
 
+ADR 0009 reserves `workspace:<workspaceId>/<relative>` for clients that need a
+Workspace-relative reference. `server/src/hostPath.ts` resolves that form
+lexically using explicit Host semantics (`platform`, `caseSensitivity`,
+`homePath`); it rejects bare paths, NUL bytes, `..` escapes, absolute-path
+injection, wrong-platform shapes, device paths, and references to another
+Workspace. No HTTP route consumes the resolver yet, and no Host currently
+persists reported semantics, so this is a module-level contract only.
+
 ```ts
 type Workspace = {
   id: string;

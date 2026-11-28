@@ -1,6 +1,6 @@
 # Hub 现有功能回归清单
 
-- 更新时间：2026-11-28
+- 更新时间：2026-11-29
 - 基线提交：`3fe99c3`（建立清单前）
 - 范围：WP0.1；本清单区分代码检查、自动测试和需要真实 Provider/Agent 的运行验收，不以路由存在代替功能通过。
 
@@ -16,7 +16,7 @@ npm test
 | 检查 | 结果 | 覆盖范围 |
 | --- | --- | --- |
 | `npm run typecheck` | 通过 | Hub 与 Web TypeScript 类型检查 |
-| `npm test` | 通过，10/10 | 编译加载、密码与会话签名、媒体类型识别、rollout 扫描、共享 API vocabulary、实体身份、幂等并发和 API smoke test |
+| `npm test` | 通过，47/47 | 编译加载、密码与会话签名、媒体类型识别、rollout 扫描、共享 API vocabulary、实体身份、幂等并发、disabled Host 守卫、Host 路径解析和 API smoke test |
 
 API smoke test 使用临时数据库、回环本地 Host 和独立测试用户；不调用真实模型，不访问生产数据。每次更新基线时应重新执行并记录提交号和结果。
 
@@ -58,6 +58,7 @@ Vite 将 `/api` 和 `/svc` 转发到 Hub，并为两条路径启用 WebSocket up
 | 登录与用户隔离 | `/api/auth/*`、Host 归属检查 | 已覆盖：匿名/错误登录、用户隔离、篡改 Cookie | 增加多用户下 Agent Host/服务访问隔离验证 |
 | Host 列表与探测 | `/api/hosts`、`POST /:id/probe`、`POST /:id/providers/:provider/probe` | 已覆盖：创建、列表、回环 Host probe；Provider found/missing/timeout/unsupported、60 秒缓存、禁用 Host 和幂等排除 | 真实远端 Provider CLI 版本探测、Agent/WS Provider 证据仍未覆盖 |
 | Disabled Host P0 守卫 | `hub.connectionFor`、`HostConnection`、`runRemote*`、Agent/AGY/Claude 适配器、sessions/media/services/terminal | 已覆盖：禁用 ssh/local Host 的零 spawn/fetch/transport；hub 不缓存连接；sessions/media/services/terminal 返回 409 conflict/disabled 且 initialize/client 计数不增长 | 禁用后对已持有旧 `HostConnection` 的强制拆除未独立验证；真实 SSH 断连清理留待 Tier-2 |
+| Host 路径语义与 Workspace 引用 | `contracts.ts`、`server/src/hostPath.ts` | 已覆盖：POSIX / win32 drive / UNC 词法归一化；显式 Host 语义；`unknown` 拒绝绝对路径；bare path、NUL、`..`、绝对路径混入、错误平台、设备路径、跨 Workspace 和大小写边界拒绝 | 尚无 Host adapter 上报并持久化语义、verified `PathMapping`、HTTP 路由或真实远端路径存在性校验 |
 | Codex 会话列表 | `GET /api/hosts/:id/sessions` | 部分覆盖：API smoke test 检查响应形状 | 测试允许空列表；需加入可控 app-server fixture 验证游标、搜索和状态 |
 | Codex 会话读取 | `GET /api/hosts/:id/sessions/:sid` | 条件覆盖：只有本机返回至少一条会话时读取 detail | 空环境时跳过；需要确定性 transcript fixture |
 | AGY 会话列表与读取 | `/agy/conversations*` | 只覆盖不支持 AGY 的 Host 返回 404 及未认证返回 401 | 需带 `agy` capability 的 Agent fixture 验证列表、详情、归档/过滤和错误 |
@@ -73,7 +74,7 @@ Vite 将 `/api` 和 `/svc` 转发到 Hub，并为两条路径启用 WebSocket up
 | HTTP 服务代理 | `/svc/:sid/*` | 未覆盖 | 需 Agent Host + loopback HTTP fixture；覆盖路径、查询、请求体、响应头、重定向、Referer 和未授权 |
 | WebSocket 服务映射 | `/svc/:sid/*` upgrade、Agent `svcws` | 未覆盖 | 需 Agent Host + echo WS fixture；覆盖双向文本/二进制、关闭、断线、未授权及待发队列上限 |
 
-自动覆盖以 `server/test/api.test.ts` 和 `server/test/unit.test.ts` 为准。当前 10/10 通过证明的是上述自动断言通过，不代表上表“未覆盖”路径已经验收。
+自动覆盖以 `server/test/*.test.ts` 为准。当前 47/47 通过证明的是上述自动断言通过，不代表上表“未覆盖”路径已经验收。
 
 ## 真实 Provider 验收约束
 

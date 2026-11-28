@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.2a/WP4.2b/WP4.2c Host 生命周期、状态真实性与 Provider CLI 探测已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.2a/WP4.2b/WP4.2c/WP4.2e-1 Host 生命周期、状态真实性、Provider CLI 探测与 Host 路径语义/Workspace 相对解析已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：转入 WP4.2 Host 管理增强（添加、探测、启停、Provider 能力、路径映射、重连状态与错误详情）；并行独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：WP4.2e-1 已交付纯 resolver；下一切片实现 Host 上报语义的持久化、verified `PathMapping` 和最小只读 API 接入，随后补重连状态与更完整错误详情；并行独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,15 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP4.2e-1 Host 路径语义与 Workspace 相对解析
+
+- 契约：`contracts.ts` 新增 `HostPlatform`、`HostCaseSensitivity`、`HostPathSemantics` 与 ADR 0009 的稳定 `HostPathErrorCode` 词汇。语义由 Host adapter 显式传入，不从 Gateway OS、字符串前缀或 `os.homedir()` 推断。
+- 解析器：新增 `server/src/hostPath.ts`。`parseWorkspaceRef` 只接受 `workspace:<workspaceId>/<relative>`，bare path 无权访问；`resolveWorkspaceRef` 将 relative 与已登记 Workspace root 词法拼接；`normalizeHostAbsolutePath` 支持 posix、win32 drive 与 UNC；`isHostPathWithinScope` 按 Host 大小写语义检查目录边界（`repo` 与 `repo-other` 不混同）。
+- 拒绝语义：NUL 字节、`..` 任意层级、相对引用内嵌绝对路径或盘符、posix 反斜杠、win32 单斜杠根、设备路径（`\\?\`、`\\.\`、`/dev/*`）、跨 Workspace 引用和超长路径均抛 `HostPathError`。`platform: unknown` 拒绝一切绝对路径；`caseSensitivity: unknown` 按敏感比较，只收紧范围。
+- 范围：没有新增 HTTP 路由、数据库 `PathMapping`、verified mapping、设置 UI、文件复制或写委派；未改动 Workspace CRUD、Provider probe 和 disabled guard。`docs/API.md` 仅记录模块级契约，明确当前无路由消费。
+- 测试：新增 `server/test/host-path.test.ts`（7 项），覆盖 POSIX、win32 drive/UNC 归一化、unknown 语义、bare path/NUL/绝对路径混入/`..` 越界、错误平台/设备路径、跨 Workspace、大小写边界与 `repo`/`repo-other` 目录边界。
+- 验证：`npm run typecheck`、`npm test`（47/47）、`npm run build` 通过。未提交；WP4.2 Issue #5 保持 Open / In Progress。
 
 ### 2026-11-29 · WP4.2d disabled Host P0 guard
 
