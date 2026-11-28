@@ -45,6 +45,18 @@ This verifies one command-approval request type on a shared local WebSocket
 app-server. It does not establish file-change approval, other server-request
 types, SSH forwarding behavior, or production approval ownership policy.
 
+## SSH loopback transport diagnostic
+
+On 2026-11-28, an isolated Linux Codex CLI `0.172.0` app-server bound to
+`127.0.0.1` in WSL was reached from Windows through an SSH local forward. A
+separate observer completed `/readyz`, WebSocket `initialize`, and
+`thread/start`; the handshake reported the remote Linux host. This was a
+transport-only diagnostic and did not attach a TUI or submit a model turn.
+
+The result does not verify shared-session TUI ownership, approval routing over
+SSH, file approvals, other server requests, reconnect behavior, or Gateway
+restart/disconnect handling. SSH PTY remains disabled until those cases pass.
+
 ## Gateway-managed terminal
 
 Build the Hub and Web UI, then pass an absolute path to a native Codex binary:

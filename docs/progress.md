@@ -33,11 +33,11 @@
 
 - 调查结论：现有 SSH Host 的结构化读写经 `codex app-server proxy`；Gateway 本机 TUI 则连接 Gateway 管理的 WebSocket app-server。直接在 SSH 远端再启动普通 `codex resume` 没有证据证明会共享 Hub observer 的 turn、queue 和 approval 状态。
 - 安全决定：不保留简单的 `ssh -tt codex resume` PTY 草案。若它运行在独立 app-server 上，Gateway 可能看不到活动 turn/审批，破坏显式输入 owner 与换手守卫。SSH Host 继续拒绝 native PTY；本机已验收路径不变。决策记录见 ADR 0006。
-- 候选拓扑：远端 app-server 只绑定 loopback；Gateway 通过 SSH 本地端口转发建立 observer WebSocket，PTY TUI 再连同一 app-server 实例。当前 `app-server proxy` stdio stream 本身不是 TUI attach endpoint。
+- 候选拓扑：远端 app-server 只绑定 loopback；Gateway 通过 SSH 本地端口转发建立 observer WebSocket，PTY TUI 再连同一 app-server 实例。当前 `app-server proxy` stdio stream 本身不是 TUI attach endpoint。已用 WSL Linux Codex CLI `0.172.0` 实测 loopback app-server 经 SSH local forward 可达：隔离 observer 收到 `/readyz` 200、完成 WebSocket `initialize`，并成功 `thread/start`；握手返回远端 Linux host 信息。
 - 已验证：本机 Codex CLI `0.172.0` 隔离 WebSocket fixture 中，第二个 observer 声明 `requiredHumanApproval` 后能收到 TUI 发起的 `item/commandExecution/requestApproval`，通过 observer connection 返回 `decline` 后 turn 完成且合成命令未执行。脚本见 [`scripts/codex-pty-smoke/README.md`](../scripts/codex-pty-smoke/README.md)。
-- 未验证：该结果不覆盖 SSH 本地端口转发、file-change approval、其他 approval/elicitation/user-input 类型、各类请求在重连时的 replay，也不证明生产 UI 在 PTY owner 状态下应允许 observer 作答。
-- 下一步：把相同诊断放到 loopback-only app-server + SSH local forward；扩充文件审批/其他请求矩阵，并测试活动 turn、队列、并发换手、SSH 断连和 Gateway 重启。任一状态缺失或含糊时仍失败关闭。
-- 本轮验证：shared-session approval smoke 通过；`node --check scripts/smoke-codex-shared-session.mjs`、`npm run typecheck`、`npm test`（24/24）、`npm run build`、`git diff --check` 通过。当前 WSL 发行版没有 `sshd` 或原生 Linux Codex CLI，且没有配置到临时 SSH endpoint 的认证密钥，因此尚未执行 SSH 转发验收。
+- 未验证：SSH 结果只证明 SSH 公钥认证、端口转发和 observer 基本 RPC，不覆盖同一会话中的 TUI attach/owner、file-change approval、其他 approval/elicitation/user-input 类型、各类请求在重连时的 replay，也不证明生产 UI 在 PTY owner 状态下应允许 observer 作答。
+- 下一步：将原生 TUI 附着到 SSH 转发后的同一远端 app-server，再验证 TUI 来源 command/file approval 能否被 observer 接收和回答；之后测试活动 turn、队列、并发换手、SSH 断连和 Gateway 重启。任一状态缺失或含糊时仍失败关闭。
+- 本轮验证：本机 shared-session approval smoke 与 WSL → SSH local forward → loopback app-server observer smoke 通过。后者使用临时密钥、隔离 home 与 Linux Codex CLI `0.172.0`；完成 WebSocket 握手及 `thread/start`，没有接入产品 Gateway 或 TUI，没有调用模型。`node --check scripts/smoke-codex-shared-session.mjs`、`npm run typecheck`、`npm test`（24/24）、`npm run build`、`git diff --check` 通过。
 - GitHub：WP3 Issue #4 保持 Open / In Progress。没有 SSH Host 端到端验收，不把该能力标记完成。
 
 ### 2026-11-28 · WP3.1 Gateway 重启后的 PTY 恢复

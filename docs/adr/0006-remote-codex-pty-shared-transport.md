@@ -69,3 +69,20 @@ it through its own connection, and sees correct resolution after reconnect.
 Also test active turns, queued input, concurrent handoff races, SSH disconnect,
 and Gateway restart. Any missing or ambiguous state must keep the handoff guard
 fail-closed.
+
+### Diagnostic evidence (2026-11-28)
+
+An isolated Linux Codex CLI `0.172.0` app-server was started in WSL on
+`ws://127.0.0.1:44444` with capability-token authentication. A Windows SSH
+local forward exposed it only at the Gateway-side loopback
+`ws://127.0.0.1:44445`. A separate Windows observer reached the remote
+`/readyz`, completed WebSocket `initialize`, and successfully issued
+`thread/start`; the handshake identified the Linux host. The server was not
+bound to a non-loopback interface.
+
+This verifies SSH public-key authentication, local forwarding, and the basic
+observer RPC path to the same remote app-server. It does not verify a native TUI
+attachment, a TUI-originated approval over SSH, file-change approvals, other
+server-request types, queue/owner behavior, reconnect replay, or Gateway
+disconnect/restart behavior. No product SSH PTY path is enabled by this result;
+all those cases remain required before implementation approval.
