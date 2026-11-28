@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.4/WP4.4a 单台真实 SSH 遥测已验收
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.4/WP4.4a 三台真实开发机遥测已验收
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；WP4.4 扩展为三台开发机参数化验收后进入 WP4.2 Host 管理增强；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：转入 WP4.2 Host 管理增强（添加、探测、启停、Provider 能力、路径映射、重连状态与错误详情）；并行独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,17 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP4.4/WP4.4a 三台真实开发机 Tier-2 验收
+
+- 结果：`node scripts/smoke-host-telemetry.mjs zgca_pro6000 zgca tencent`（等价 `npm run smoke:host-telemetry -- zgca_pro6000 zgca tencent`）三台全部通过，均为 `status=fresh`，第二次读取均命中同一 15 秒缓存。当次采样：
+  - `zgca_pro6000`：`aibox-r0555892b569-7c644b5979-z6vqt` / `root`，load1=8.35、cpu=4.6%、内存=10.8%、磁盘=97.7%。
+  - `zgca`：`di-20261111042220-hgh85` / `root`，load1=12.79、cpu=49.2%、内存=4.3%、磁盘=64.6%。
+  - `tencent`：`VM-0-16-ubuntu` / `ubuntu`，load1=0.05、cpu=1.3%、内存=49.8%、磁盘=75.1%。
+- 数据来源：主机名与登录用户由 `ssh <target> 'hostname; id -un'` 只读确认；指标由 telemetry 的只读 `/proc/loadavg`、`/proc/meminfo`、`getconf _NPROCESSORS_ONLN`（回退 `nproc`）和 `df -Pk "$HOME"` 采样。未创建远端文件、未启动 Codex、未访问默认会话或真实项目。
+- 缓存：每条样本 `sampledAt`/`expiresAt` 相差 15000ms；第二次 GET 的 `sampledAt`、`expiresAt` 和全部指标与首次完全一致。
+- 下一步：WP4.4/WP4.4a 三台参数化验收完成，转入 WP4.2 Host 管理增强（添加、探测、启停、Provider 能力、路径映射、重连状态与错误详情）。
+- GitHub：本切片仅更新文档；建议 WP4 Issue #5 保持 Open / In Progress，WP4.4/WP4.4a 标记完成；GPU vendor adapter 与 WS/Agent telemetry 仍为后续可选能力。
 
 ### 2026-11-29 · WP4.4/WP4.4a Host telemetry 可信遥测与真实 SSH Tier-2 验收
 
