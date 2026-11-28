@@ -944,6 +944,53 @@ test("api", async (t) => {
   );
   assert.equal(fakeAppServer.clients.size, clientsBeforeDisabledProbe);
 
+  const disabledSessions = await call(`/api/hosts/${disabledHostId}/sessions`);
+  assert.equal(disabledSessions.status, 409);
+  assert.deepEqual(disabledSessions.body, {
+    error: "host is disabled",
+    code: "conflict",
+    kind: "disabled",
+  });
+  const disabledMedia = await call(
+    `/api/hosts/${disabledHostId}/media?path=${encodeURIComponent("/tmp/disabled-fixture.png")}`,
+  );
+  assert.equal(disabledMedia.status, 409);
+  assert.deepEqual(disabledMedia.body, {
+    error: "host is disabled",
+    code: "conflict",
+    kind: "disabled",
+  });
+  const disabledServices = await call(`/api/hosts/${disabledHostId}/services`);
+  assert.equal(disabledServices.status, 409);
+  assert.deepEqual(disabledServices.body, {
+    error: "host is disabled",
+    code: "conflict",
+    kind: "disabled",
+  });
+
+  const disabledLocalResult = await call("/api/hosts", {
+    method: "POST",
+    body: { name: "disabled local terminal fixture", kind: "local", enabled: false },
+  });
+  assert.equal(disabledLocalResult.status, 200);
+  const disabledLocalId = (disabledLocalResult.body as { host: { id: string } }).host.id;
+  const disabledTerminal = await call(
+    `/api/hosts/${disabledLocalId}/sessions/disabled-thread/terminal`,
+    { method: "POST" },
+  );
+  assert.equal(disabledTerminal.status, 409);
+  assert.deepEqual(disabledTerminal.body, {
+    error: "host is disabled",
+    code: "conflict",
+    kind: "disabled",
+  });
+  assert.equal((await call(`/api/hosts/${disabledLocalId}`, { method: "DELETE" })).status, 200);
+  assert.equal(
+    rpcCalls.filter((entry) => entry.method === "initialize").length,
+    initializeBeforeDisabledProbe,
+  );
+  assert.equal(fakeAppServer.clients.size, clientsBeforeDisabledProbe);
+
   const enabledHostResult = await call(`/api/hosts/${disabledHostId}`, {
     method: "PATCH",
     body: { enabled: true },

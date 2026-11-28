@@ -29,6 +29,16 @@
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
 
+### 2026-11-29 · WP4.2d disabled Host P0 guard
+
+- 契约：新增单一 `HostDisabledError`（HTTP 409、`code: "conflict"`、`kind: "disabled"`）。所有入口对 `enabled === false` 返回同一 `{ error: "host is disabled", code: "conflict", kind: "disabled" }`，不再把连接拒绝误报为 502。
+- 中心守卫：`hub.connectionFor` 在创建/复用缓存前拒绝；`HostConnection.ensureConnected`、`open` 与 `managedCodexTerminalTarget` 在清理、SSH、WS、RPC 或 PTY 启动前拒绝；`runRemote`、`runRemoteAsync`、`runRemoteInput` 在构造 `spawnSync`/`spawn` 前拒绝。
+- 适配器守卫：Agent 的 `agentExec/Queue/Service/Tail/WindowForConfig`、AGY 的列表/打开/发送/打断、Claude Code 元数据发现均在持有 Host 配置时先检查 `enabled`，避免向 Agent socket 发送帧或读取本地/远端元数据。
+- 路由守卫：sessions 通过统一 `hostOr404`、media 的读取/上传/文本、services 的 API 与代理、AGY 路由、Codex terminal 的创建与 WebSocket upgrade 都显式返回 disabled 语义；API 错误处理兜底捕获任何未拦截的 `HostDisabledError`。终端 DELETE 仍可释放 PTY，但禁用时不建立新连接。
+- 测试：新增 `server/test/disabled-host.test.ts`，用 fake runtime 断言禁用 ssh Host 的 `runRemote*` 与 `HostConnection.ensureConnected` 零 `spawn`/零 `fetch`/零 transport，并覆盖 hub 不缓存连接、Agent/AGY/Claude 适配器拒绝。API fixture 扩展到禁用 Host 的 sessions、media、services、local terminal 创建均返回 409 `conflict/disabled`，且 `initialize` 计数与 WS client 数不增长；原有禁用→启用→probe 成功回归保持通过。
+- 验证：`npm run typecheck`、`npm test`（40/40）、`npm run build`。未修改 Provider probe 代码，未提交。
+- 边界：仍缺禁用期间对既有 `HostConnection` 的强制拆除（PATCH 已 `dropConnection`，但外部直接持有旧 connection 的调用方需在后续切片处理）；真实 SSH Host 的断连/清理验收仍留给 zgca_pro6000 Tier-2。
+
 ### 2026-11-29 · WP4.2c Provider CLI 能力探测
 
 - 契约：新增显式 `POST /api/hosts/:id/providers/:provider/probe`，只对 local/SSH Host 执行一次固定、有界、只读的 `<cli> --version`；GET 描述保持被动，只附带缓存的可选 `probe`（显式探测前为 `null`），不触发探测，也不改变 `availability` 或能力声明。该诊断路由明确排除 `Idempotency-Key` 操作回放；禁用 Host 返回 `409 conflict/disabled`，WS/Agent Host 返回 `409 conflict/unsupported`。

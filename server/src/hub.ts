@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { HostConnection, type PendingRequest } from "./rpc/host-connection.js";
 import type { HostRow } from "./db.js";
+import { HostDisabledError, isHostDisabled } from "./hostDisabled.js";
 
 const connections = new Map<string, HostConnection>();
 const connectionCleanup = new Map<string, Promise<void>>();
@@ -38,6 +39,7 @@ export function observedConnectionFor(userId: string, hostId: string): HostConne
 
 export function connectionFor(userId: string, host: HostRow): HostConnection {
   if (shuttingDown) throw new Error("Gateway is shutting down");
+  if (isHostDisabled(host.config)) throw new HostDisabledError();
   const cacheKey = key(userId, host.id);
   const existing = connections.get(cacheKey);
   if (existing && existing.host.config.name === host.config.name) {

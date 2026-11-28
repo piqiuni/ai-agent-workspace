@@ -25,6 +25,7 @@ import {
   withCodexInput,
 } from "../codexInput.js";
 import { RpcError } from "../rpc/transport.js";
+import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 
 export const sessionsRouter = express.Router();
 
@@ -66,6 +67,10 @@ function hostOr404(req: Request, res: Response): { userId: string; host: ReturnT
   const host = getHost(user.id, String(req.params.id));
   if (!host) {
     res.status(404).json({ error: "host not found" });
+    return null;
+  }
+  if (isHostDisabled(host.config)) {
+    res.status(409).json(disabledHostPayload());
     return null;
   }
   return { userId: user.id, host };

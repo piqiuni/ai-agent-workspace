@@ -11,6 +11,7 @@ import {
   snapshotAgyState,
   subscribeAgyState,
 } from "../agy.js";
+import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 
 export const agyRouter = express.Router();
 
@@ -22,6 +23,10 @@ function contextOf(
   const host = getHost(user.id, String(req.params.id));
   if (!host) {
     res.status(404).json({ error: "host not found" });
+    return null;
+  }
+  if (isHostDisabled(host.config)) {
+    res.status(409).json(disabledHostPayload());
     return null;
   }
   if (!hostSupportsAgy(host)) {

@@ -16,6 +16,12 @@ import {
   revalidateCodexInputOwner,
   withCodexInput,
 } from "./codexInput.js";
+import {
+  HostDisabledError,
+  disabledHostPayload,
+  ensureHostEnabled,
+  isHostDisabled,
+} from "./hostDisabled.js";
 
 const MAX_INPUT_BYTES = 16 * 1024;
 const MAX_PENDING_INPUT_BYTES = 256 * 1024;
@@ -89,6 +95,7 @@ function launch(session: TerminalSession): void {
 }
 
 async function createOrAttach(host: HostRow, userId: string, threadId: string): Promise<TerminalSession> {
+  ensureHostEnabled(host.config);
   const key = sessionKey(userId, host.id, threadId);
   const current = sessions.get(key);
   if (current) {
@@ -238,6 +245,10 @@ codexTerminalRouter.post(
       const session = await createOrAttach(host, user.id, String(req.params.sid));
       res.json({ terminalId: session.id, cwd: session.cwd, running: Boolean(session.process) });
     } catch (error) {
+      if (error instanceof HostDisabledError) {
+        res.status(409).json(disabledHostPayload());
+        return;
+      }
       const status = error instanceof InputWriteError ? 409 : 502;
       res.status(status).json({
         error: (error as Error).message,
@@ -265,13 +276,17 @@ codexTerminalRouter.delete(
       return;
     }
     try {
-      await handoffCodexInput(
-        host,
-        session.threadId,
-        "pty",
-        "structured",
-        connectionFor(user.id, host),
-      );
+      // Closing a terminal is cleanup, not new host activity. A disabled Host
+      // must still be able to release its PTY without reconnecting.
+      if (!isHostDisabled(host.config)) {
+        await handoffCodexInput(
+          host,
+          session.threadId,
+          "pty",
+          "structured",
+          connectionFor(user.id, host),
+        );
+      }
       send(session.socket, { type: "closing", reason: "input control returned to chat" });
       session.socket?.close(1000, "input control returned to chat");
       session.process?.kill();
@@ -338,6 +353,10 @@ export function handleCodexTerminalUpgrade(
   const user = payload ? getHost(payload.uid, decodeURIComponent(match[1]!)) : null;
   const threadId = decodeURIComponent(match[2]!);
   const terminalId = url.searchParams.get("terminalId") ?? "";
+  if (user && isHostDisabled(user.config)) {
+    reject(socket, 409, "host is disabled");
+    return true;
+  }
   const session = user ? findSession(payload!.uid, user.id, threadId, terminalId) : null;
   if (!session) {
     reject(socket, payload ? 404 : 401, payload ? "terminal not found" : "unauthenticated");

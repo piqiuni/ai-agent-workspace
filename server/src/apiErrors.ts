@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { apiErrorCodeForStatus } from "./contracts.js";
+import { HostDisabledError, disabledHostPayload } from "./hostDisabled.js";
 
 function isApiPath(pathname: string): boolean {
   return pathname === "/api" || pathname.startsWith("/api/");
@@ -38,6 +39,11 @@ export function apiErrorHandler(
 ): void {
   if (!isApiPath(req.path) || res.headersSent) {
     next(error);
+    return;
+  }
+
+  if (error instanceof HostDisabledError) {
+    res.status(409).json(disabledHostPayload());
     return;
   }
 

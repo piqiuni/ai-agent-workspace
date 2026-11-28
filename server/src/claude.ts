@@ -4,6 +4,7 @@ import path from "node:path";
 import type { HostConfig } from "./db.js";
 import type { SessionSummary } from "./sessions.js";
 import { runRemote } from "./rpc/host-connection.js";
+import { ensureHostEnabled } from "./hostDisabled.js";
 
 const MAX_SESSIONS = 250;
 const MAX_CANDIDATES = 5000;
@@ -323,6 +324,7 @@ export async function discoverClaudeSessions(
   config: HostConfig,
   limit = MAX_SESSIONS,
 ): Promise<ClaudeSessionSummary[]> {
+  ensureHostEnabled(config);
   const home = config.claudeHome || "~/.claude";
   if (config.kind === "local") {
     const root = home.startsWith("~")

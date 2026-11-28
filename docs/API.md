@@ -250,6 +250,13 @@ Both operations below stop before connecting or sampling and return HTTP 409:
 
 Re-enabling the Host restores the normal probe/telemetry path.
 
+Every other Host-scoped activity path refuses a disabled Host with the same
+`409 { error: "host is disabled", code: "conflict", kind: "disabled" }` before
+opening a transport, spawning a process, or touching Host files: session list
+and read/write routes, media read/upload, service list/create/proxy, AGY routes,
+and Codex terminal creation. Native terminal DELETE still releases an existing
+PTY without reconnecting.
+
 ### Host probe
 
 `POST /api/hosts/:id/probe` answers the diagnostic question "can the Gateway

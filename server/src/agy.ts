@@ -7,6 +7,7 @@ import {
   type AgentSession,
 } from "./agents.js";
 import type { SessionSummary, TranscriptItem, TranscriptTurn } from "./sessions.js";
+import { ensureHostEnabled } from "./hostDisabled.js";
 
 export interface AgyConversation {
   id: string;
@@ -190,6 +191,7 @@ export async function listAgyConversations(
     includeEmpty?: boolean;
   } = {},
 ): Promise<{ conversations: AgyConversation[]; warning: string | null }> {
+  ensureHostEnabled(host.config);
   if (!hostSupportsAgy(host)) throw new Error("AGY is not available on this host");
   const session = agentSessionFor(userId, host.id);
   if (!session) throw new Error("the agent is not connected");
@@ -501,6 +503,7 @@ export async function openAgyConversation(
   rawConversationId: string,
   options: OpenAgyConversationOptions = {},
 ): Promise<AgyState> {
+  ensureHostEnabled(host.config);
   if (!hostSupportsAgy(host)) throw new Error("AGY is not available on this host");
   const conversationId = bareAgyId(rawConversationId);
   const session = agentSessionFor(userId, host.id);
@@ -605,6 +608,7 @@ export async function sendAgyMessage(
   rawConversationId: string,
   text: string,
 ): Promise<{ ok: true; mode: "start" }> {
+  ensureHostEnabled(host.config);
   const trimmed = text.trim();
   if (!trimmed) throw new Error("message is empty");
   if (trimmed.length > 20_000) throw new Error("message is too long");
@@ -638,6 +642,7 @@ export async function interruptAgyConversation(
   host: HostRow,
   rawConversationId: string,
 ): Promise<{ ok: boolean }> {
+  ensureHostEnabled(host.config);
   const conversationId = bareAgyId(rawConversationId);
   const session = agentSessionFor(userId, host.id);
   if (!session) throw new Error("the agent is not connected");

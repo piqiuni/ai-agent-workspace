@@ -6,6 +6,7 @@ import { env } from "../env.js";
 import type { HostConfig, HostRow } from "../db.js";
 import { agentHostState, agentTransportFor, agentVersionFor } from "../agents.js";
 import { classifyHostError, type HostErrorKind } from "../probe.js";
+import { ensureHostEnabled } from "../hostDisabled.js";
 
 export interface HostConnectionRuntime {
   spawn: typeof spawn;
@@ -82,6 +83,7 @@ export function runRemote(
   command: string[],
   timeoutMs = 30_000,
 ): { ok: boolean; stdout: string; stderr: string; code: number | null } {
+  ensureHostEnabled(config);
   if (config.kind !== "ssh") {
     const result = spawnSync(command[0]!, command.slice(1), {
       timeout: timeoutMs,
@@ -132,6 +134,7 @@ export async function runRemoteAsync(
   timeoutMs = 30_000,
   connectTimeoutSeconds = 10,
 ): Promise<RemoteAsyncResult> {
+  ensureHostEnabled(config);
   const spec = config.kind === "ssh"
     ? {
         command: "ssh",
@@ -214,6 +217,7 @@ export function runRemoteInput(
   input: Buffer,
   timeoutMs = 60_000,
 ): { ok: boolean; stdout: string; stderr: string } {
+  ensureHostEnabled(config);
   if (config.kind !== "ssh") {
     return { ok: false, stdout: "", stderr: "not an ssh host" };
   }
@@ -356,6 +360,7 @@ export class HostConnection {
   }
 
   async ensureConnected(): Promise<Transport> {
+    ensureHostEnabled(this.host.config);
     if (this.disposed) throw new Error("host connection was replaced");
     if (this.managedCleanup) await this.managedCleanup;
     if (this.disposed) throw new Error("host connection was replaced");
@@ -385,6 +390,7 @@ export class HostConnection {
 
   private async open(): Promise<void> {
     const config = this.host.config;
+    ensureHostEnabled(config);
     this.state.status = "unknown";
     this.state.error = null;
 
@@ -707,6 +713,7 @@ export class HostConnection {
     binary: string;
     codexHome?: string;
   }> {
+    ensureHostEnabled(this.host.config);
     if (this.host.config.kind !== "local") {
       throw new Error("Native Codex terminal is currently available only on the Gateway host");
     }

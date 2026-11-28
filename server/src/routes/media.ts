@@ -8,6 +8,7 @@ import { env } from "../env.js";
 import { connectionFor } from "../hub.js";
 import { runRemote, runRemoteInput } from "../rpc/host-connection.js";
 import { extensionOf, MEDIA_MIME, mediaKindOf } from "../sessions.js";
+import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 
 export const mediaRouter = express.Router();
 
@@ -49,6 +50,10 @@ mediaRouter.post("/:id/media", requireUser, (req: Request, res: Response) => {
   const host = getHost(user.id, String(req.params.id));
   if (!host) {
     res.status(404).json({ error: "host not found" });
+    return;
+  }
+  if (isHostDisabled(host.config)) {
+    res.status(409).json(disabledHostPayload());
     return;
   }
   const raw = req.body as unknown;
@@ -130,6 +135,10 @@ mediaRouter.get("/:id/media", requireUser, async (req: Request, res: Response) =
     res.status(404).json({ error: "host not found" });
     return;
   }
+  if (isHostDisabled(host.config)) {
+    res.status(409).json(disabledHostPayload());
+    return;
+  }
   const raw = String(req.query.path ?? "").trim();
   if (!raw) {
     res.status(400).json({ error: "path is required" });
@@ -204,6 +213,10 @@ mediaRouter.get("/:id/file", requireUser, async (req: Request, res: Response) =>
   const host = getHost(user.id, String(req.params.id));
   if (!host) {
     res.status(404).json({ error: "host not found" });
+    return;
+  }
+  if (isHostDisabled(host.config)) {
+    res.status(409).json(disabledHostPayload());
     return;
   }
   const raw = String(req.query.path ?? "").trim();

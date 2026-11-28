@@ -11,6 +11,7 @@ import {
 } from "./db.js";
 import type { HostEvent } from "./rpc/host-connection.js";
 import type { Transport } from "./rpc/transport.js";
+import { ensureHostEnabled } from "./hostDisabled.js";
 
 export interface AgentHostInfo {
   alias: string;
@@ -668,6 +669,7 @@ export async function agentTailForConfig(
   path: string,
   bytes: number,
 ): Promise<string> {
+  ensureHostEnabled(config);
   const session = sessions.get(String(config.agentId ?? ""));
   if (!session) throw new Error("agent is not connected");
   const hostId = hostIdForAlias(session.agentId, String(config.agentAlias ?? ""));
@@ -679,6 +681,7 @@ export async function agentWindowForConfig(
   path: string,
   turns: number,
 ): Promise<string> {
+  ensureHostEnabled(config);
   const session = sessions.get(String(config.agentId ?? ""));
   if (!session) throw new Error("agent is not connected");
   const hostId = hostIdForAlias(session.agentId, String(config.agentAlias ?? ""));
@@ -715,6 +718,7 @@ export async function agentExecForConfig(
   command: string,
   cwd: string,
 ): Promise<unknown> {
+  ensureHostEnabled(config);
   const session = sessions.get(String(config.agentId ?? ""));
   if (!session) throw new Error("agent is not connected");
   const hostId = hostIdForAlias(session.agentId, String(config.agentAlias ?? ""));
@@ -725,6 +729,7 @@ export async function agentServiceForConfig(
   config: HostConfig,
   spec: unknown,
 ): Promise<unknown> {
+  ensureHostEnabled(config);
   const session = sessions.get(String(config.agentId ?? ""));
   if (!session) throw new Error("agent is not connected");
   const hostId = hostIdForAlias(session.agentId, String(config.agentAlias ?? ""));
@@ -750,6 +755,7 @@ export async function agentQueueForConfig(
   text: string,
   timeoutMs = 120_000,
 ): Promise<{ ok?: boolean; stdout?: string; stderr?: string }> {
+  ensureHostEnabled(config);
   const session = sessions.get(String(config.agentId ?? ""));
   if (!session) throw new Error("agent is not connected");
   const hostId = hostIdForAlias(session.agentId, String(config.agentAlias ?? ""));

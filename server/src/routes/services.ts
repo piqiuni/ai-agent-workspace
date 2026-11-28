@@ -11,6 +11,7 @@ import {
   serviceByHostLabel,
   type ServiceRecord,
 } from "../services.js";
+import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 
 export const servicesRouter = express.Router();
 export const serviceProxyRouter = express.Router();
@@ -23,6 +24,10 @@ function contextOf(
   const host = getHost(user.id, String(req.params.id));
   if (!host) {
     res.status(404).json({ error: "host not found" });
+    return null;
+  }
+  if (isHostDisabled(host.config)) {
+    res.status(409).json(disabledHostPayload());
     return null;
   }
   return { userId: user.id, host };
@@ -94,6 +99,10 @@ async function proxyService(
   const host = getHost(userId, service.hostId);
   if (!host) {
     res.status(404).json({ error: "host not found" });
+    return;
+  }
+  if (isHostDisabled(host.config)) {
+    res.status(409).json(disabledHostPayload());
     return;
   }
   const rawBody = req.body;
