@@ -23,7 +23,6 @@ import {
 import {
   api,
   ApiError,
-  mediaUrlOf,
   type ApprovalDecision,
   type ApprovalEvent,
   type Host,
@@ -915,25 +914,17 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     return result.host;
   };
 
-  const kindOfPath = (path: string): MediaRef['kind'] => {
-    if (/\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(path)) return 'image';
-    if (/\.(mp4|webm|mov|m4v|mkv)$/i.test(path)) return 'video';
-    if (/\.(mp3|wav|m4a|ogg|flac)$/i.test(path)) return 'audio';
-    return 'file';
-  };
-
   const openLocalFile = (rawPath: string) => {
     if (!selectedHostId) return;
     const path = rawPath.replace(/^sandbox:/i, '').replace(/^file:\/\//i, '');
     if (!path) return;
-    setPreview({
-      kind: kindOfPath(path),
-      url: mediaUrlOf(selectedHostId, path, session?.cwd ?? null),
-      path,
-      name: path.split(/[\\/]/).pop() ?? path,
-    });
     setPanelMode('artifacts');
     setArtifactOpen(true);
+    // Transcript paths are explicit user input, not batch-minted references.
+    void api
+      .mountMedia(selectedHostId, path, session?.cwd ?? null)
+      .then((media) => setPreview(media))
+      .catch(() => setPreview(null));
   };
 
   const openMedia = (media: MediaRef) => {

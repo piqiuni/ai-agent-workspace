@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import {
+  deleteMediaRefsForHost,
   deleteHost,
   getAgent,
   getHost,
@@ -149,6 +150,25 @@ hostsRouter.post("/", requireUser, (req: Request, res: Response) => {
   res.json({ host: describe(user.id, id, config) });
 });
 
+const HOST_IDENTITY_FIELDS = [
+  "kind",
+  "sshTarget",
+  "sshPort",
+  "sshKeyPath",
+  "sshKnownHostsPath",
+  "codexSshTransport",
+  "wsUrl",
+  "proxySocket",
+  "agentId",
+  "agentAlias",
+  "codexHome",
+  "homePath",
+] as const;
+
+function hostIdentityChanged(before: HostConfig, after: HostConfig): boolean {
+  return HOST_IDENTITY_FIELDS.some((field) => before[field] !== after[field]);
+}
+
 hostsRouter.patch("/:id", requireUser, (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
   const host = getHost(user.id, String(req.params.id));
@@ -165,6 +185,9 @@ hostsRouter.patch("/:id", requireUser, (req: Request, res: Response) => {
   dropConnection(user.id, host.id);
   clearHostTelemetry(user.id, host.id);
   clearProviderProbes(user.id, host.id);
+  if (hostIdentityChanged(host.config, config)) {
+    deleteMediaRefsForHost(user.id, host.id);
+  }
   updateHost(user.id, host.id, config);
   res.json({ host: describe(user.id, host.id, config) });
 });

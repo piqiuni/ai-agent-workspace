@@ -552,13 +552,27 @@ are only visible to their owning user.
 
 ## Media
 
-| Method | Path | Query | Response |
+| Method | Path | Query / body | Response |
 | --- | --- | --- | --- |
-| GET | `/api/hosts/:id/media` | `path`, `cwd` | binary stream with `Content-Type`, `Accept-Ranges: bytes` |
-| POST | `/api/hosts/:id/media` | multipart `file` | `MediaRef` for a host-side copy |
+| GET | `/api/hosts/:id/media` | `media` | binary stream with `Content-Type`, `Accept-Ranges: bytes` |
+| GET | `/api/hosts/:id/file` | `media` | `{ text, bytes, name, mime }` |
+| POST | `/api/hosts/:id/media` | multipart `file` | `MediaRef` with a new opaque `media` token |
+| POST | `/api/hosts/:id/media/ref` | JSON `{ path, cwd? }` | `MediaRef` for an explicit existing Host file |
 
-Media URLs are minted by the hub and are scoped to the authenticated user and
-the host they belong to. The browser never receives a `file://` URL.
+Upload responses and session media URLs carry `media=<token>`. Tokens are
+random, stored in SQLite, scoped to one `(user, host, path)`, and survive a
+Gateway restart. A read must belong to the authenticated user and the Host in
+the URL path; a cross-user or cross-Host replay returns the same
+`404 { code: "media_not_found" }` as an unknown token, so it never confirms
+that another user's reference exists. Response bodies never contain the
+canonical Host path.
+
+Legacy `path` reads remain only behind an explicit `legacy=1` query or
+`CODEX_HUB_MEDIA_LEGACY_PATH=1`; combining `media` and `path` returns
+`400 { code: "media_path_ambiguous" }`. Transcript scanning keeps legacy URLs
+and does not mint persistent refs. app-server input accepts
+`localImage.path`; `localImage.media` resolves the same token back to a Host
+path after ownership checks.
 
 Reads go through the selected Host's own app-server. A failed `ws` or `agent`
 transport returns `502 { error: "file is not readable through this Host" }` and

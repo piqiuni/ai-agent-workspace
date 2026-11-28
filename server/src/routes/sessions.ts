@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
-import { getHost, getWorkspace, type HostRow } from "../db.js";
+import { getHost, getMediaRef, getWorkspace, type HostRow } from "../db.js";
 import { env } from "../env.js";
 import { connectionFor, newClientMessageId } from "../hub.js";
 import { agySessionId, hostSupportsAgy, openAgyConversation, snapshotAgyState } from "../agy.js";
@@ -76,14 +76,33 @@ function hostOr404(req: Request, res: Response): { userId: string; host: ReturnT
   return { userId: user.id, host };
 }
 
-function inputItems(body: Record<string, unknown>): unknown[] {
+function inputItems(
+  body: Record<string, unknown>,
+  userId: string,
+  hostId: string,
+): unknown[] {
   const items: unknown[] = [];
   const text = String(body.text ?? "");
   if (text.trim()) items.push({ type: "text", text });
   for (const attachment of (body.attachments as unknown[]) ?? []) {
     if (typeof attachment !== "object" || attachment === null) continue;
     const record = attachment as Record<string, unknown>;
+    if (record.type === "localImage" && record.media && record.path) {
+      // Ambiguous legacy + token input is rejected rather than guessing.
+      continue;
+    }
+    if (record.type === "localImage" && record.media) {
+      // The browser only ever sees the opaque token. Resolve it back to the
+      // Host path here, after checking that the token belongs to this session.
+      const ref = getMediaRef(String(record.media));
+      if (ref && ref.userId === userId && ref.hostId === hostId) {
+        items.push({ type: "localImage", path: ref.path });
+      }
+      continue;
+    }
     if (record.type === "localImage" && record.path) {
+      // app-server still speaks localImage.path; keep that contract for
+      // clients which already hold an explicit Host path.
       items.push({ type: "localImage", path: String(record.path) });
     } else if (record.type === "image" && record.url) {
       items.push({ type: "image", url: String(record.url) });
@@ -770,7 +789,7 @@ sessionsRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: Requ
   const connection = connectionFor(context.userId, host);
   const threadId = String(req.params.sid);
   const body = (req.body ?? {}) as Record<string, unknown>;
-  const items = inputItems(body);
+  const items = inputItems(body, context.userId, host.id);
   if (!items.length) {
     res.status(400).json({ error: "message is empty" });
     return;

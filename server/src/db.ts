@@ -1,4 +1,5 @@
 import path from "node:path";
+import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type {
   ConversationFork,
@@ -194,6 +195,22 @@ CREATE TABLE IF NOT EXISTS conversation_archive_links (
 );
 CREATE INDEX IF NOT EXISTS idx_conversation_archive_links_descendant
   ON conversation_archive_links(user_id, descendant_conversation_id);
+CREATE TABLE IF NOT EXISTS media_refs (
+  token TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+  path TEXT NOT NULL,
+  cwd TEXT,
+  kind TEXT NOT NULL,
+  mime TEXT,
+  name TEXT,
+  size INTEGER,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  UNIQUE (user_id, host_id, path)
+);
+CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
+  ON media_refs(user_id, host_id);
 `);
 
 const codexInputColumns = new Set(
@@ -756,6 +773,122 @@ export function updateWorkspace(
 export function deleteWorkspace(userId: string, id: string): boolean {
   const result = db.prepare("DELETE FROM workspaces WHERE user_id = ? AND id = ?").run(userId, id);
   return Number(result.changes) === 1;
+}
+
+export interface MediaRefRow {
+  token: string;
+  userId: string;
+  hostId: string;
+  path: string;
+  cwd: string | null;
+  kind: string;
+  mime: string | null;
+  name: string | null;
+  size: number | null;
+  createdAt: number;
+  expiresAt: number;
+}
+
+const MEDIA_REF_TTL_MS = Math.max(
+  60_000,
+  Number(process.env.CODEX_HUB_MEDIA_REF_TTL_MS || 30 * 24 * 3600_000),
+);
+
+function rowToMediaRef(row: Record<string, unknown>): MediaRefRow {
+  return {
+    token: String(row.token),
+    userId: String(row.user_id),
+    hostId: String(row.host_id),
+    path: String(row.path),
+    cwd: row.cwd == null ? null : String(row.cwd),
+    kind: String(row.kind),
+    mime: row.mime == null ? null : String(row.mime),
+    name: row.name == null ? null : String(row.name),
+    size: row.size == null ? null : Number(row.size),
+    createdAt: Number(row.created_at),
+    expiresAt: Number(row.expires_at),
+  };
+}
+
+/**
+ * Mint or reuse an opaque media token for one (user, host, path) reference.
+ * Reuse keeps transcript polling from growing the table and keeps URLs stable
+ * across polls. Tokens live in SQLite, so they survive a Gateway restart.
+ */
+export function ensureMediaRef(input: {
+  userId: string;
+  hostId: string;
+  path: string;
+  cwd?: string | null;
+  kind: string;
+  mime?: string | null;
+  name?: string | null;
+  size?: number | null;
+}): MediaRefRow {
+  const now = Date.now();
+  const existing = db
+    .prepare(
+      "SELECT * FROM media_refs WHERE user_id = ? AND host_id = ? AND path = ? AND expires_at > ?",
+    )
+    .get(input.userId, input.hostId, input.path, now) as Record<string, unknown> | undefined;
+  if (existing) return rowToMediaRef(existing);
+
+  // An expired row blocks the unique (user, host, path) key until replaced.
+  db.prepare("DELETE FROM media_refs WHERE user_id = ? AND host_id = ? AND path = ?").run(
+    input.userId,
+    input.hostId,
+    input.path,
+  );
+  const token = crypto.randomBytes(24).toString("base64url");
+  const expiresAt = now + MEDIA_REF_TTL_MS;
+  db.prepare(
+    `INSERT INTO media_refs
+      (token, user_id, host_id, path, cwd, kind, mime, name, size, created_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    token,
+    input.userId,
+    input.hostId,
+    input.path,
+    input.cwd ?? null,
+    input.kind,
+    input.mime ?? null,
+    input.name ?? null,
+    input.size ?? null,
+    now,
+    expiresAt,
+  );
+  return {
+    token,
+    userId: input.userId,
+    hostId: input.hostId,
+    path: input.path,
+    cwd: input.cwd ?? null,
+    kind: input.kind,
+    mime: input.mime ?? null,
+    name: input.name ?? null,
+    size: input.size ?? null,
+    createdAt: now,
+    expiresAt,
+  };
+}
+
+export function getMediaRef(token: string): MediaRefRow | null {
+  const row = db.prepare("SELECT * FROM media_refs WHERE token = ?").get(token) as
+    | Record<string, unknown>
+    | undefined;
+  if (!row) return null;
+  const ref = rowToMediaRef(row);
+  if (ref.expiresAt <= Date.now()) {
+    db.prepare("DELETE FROM media_refs WHERE token = ?").run(token);
+    return null;
+  }
+  return ref;
+}
+
+/** Host identity changed: old paths may now point at a different machine. */
+export function deleteMediaRefsForHost(userId: string, hostId: string): void {
+  db.prepare("DELETE FROM media_refs WHERE user_id = ? AND host_id = ?").run(userId, hostId);
 }
 
 function rowToUser(row: Record<string, unknown>): User {

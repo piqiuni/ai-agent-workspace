@@ -52,8 +52,8 @@ test('configured HubClient supplies stream requests and media URLs', async () =>
     const response = await fetchHubStream('/hosts/host-1/events');
     assert.equal(response.status, 200);
     assert.equal(
-      mediaUrlOf('host-1', 'C:\\workspace\\image one.png', 'C:\\workspace'),
-      'https://gateway.example.test/api/hosts/host-1/media?path=C%3A%5Cworkspace%5Cimage+one.png&cwd=C%3A%5Cworkspace',
+      mediaUrlOf('host-1', 'opaque-token-1'),
+      'https://gateway.example.test/api/hosts/host-1/media?media=opaque-token-1',
     );
     assert.deepEqual(requested, ['https://gateway.example.test/api/hosts/host-1/events']);
   } finally {

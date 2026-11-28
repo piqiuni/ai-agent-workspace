@@ -321,17 +321,17 @@ test("api", async (t) => {
   );
 
   const wrongPlatformMedia = await call(
-    `/api/hosts/${semanticsHostId}/media?path=${encodeURIComponent("C:\\temp\\pixel.png")}`,
+    `/api/hosts/${semanticsHostId}/media?path=${encodeURIComponent("C:\\temp\\pixel.png")}&legacy=1`,
   );
   assert.equal(wrongPlatformMedia.status, 400);
   assert.equal((wrongPlatformMedia.body as { code?: string }).code, "invalid_path");
   const escapingMedia = await call(
-    `/api/hosts/${semanticsHostId}/media?path=${encodeURIComponent("/tmp/../etc/pixel.png")}`,
+    `/api/hosts/${semanticsHostId}/media?path=${encodeURIComponent("/tmp/../etc/pixel.png")}&legacy=1`,
   );
   assert.equal(escapingMedia.status, 400);
   assert.equal((escapingMedia.body as { code?: string }).code, "path_outside_scope");
   const gatewayHomeRef = await call(
-    `/api/hosts/${semanticsHostId}/media?path=${encodeURIComponent("~/pixel.png")}`,
+    `/api/hosts/${semanticsHostId}/media?path=${encodeURIComponent("~/pixel.png")}&legacy=1`,
   );
   assert.equal(gatewayHomeRef.status, 400);
   assert.equal((gatewayHomeRef.body as { code?: string }).code, "invalid_path");
@@ -348,11 +348,11 @@ test("api", async (t) => {
   assert.equal(unreachableMediaHost.status, 200);
   const unreachableMediaHostId = (unreachableMediaHost.body as { host: { id: string } }).host.id;
   const wsMediaFallback = await call(
-    `/api/hosts/${unreachableMediaHostId}/media?path=${encodeURIComponent(gatewayOnlyMediaPath)}`,
+    `/api/hosts/${unreachableMediaHostId}/media?path=${encodeURIComponent(gatewayOnlyMediaPath)}&legacy=1`,
   );
   assert.equal(wsMediaFallback.status, 502);
   const wsFileFallback = await call(
-    `/api/hosts/${unreachableMediaHostId}/file?path=${encodeURIComponent(gatewayOnlyMediaPath)}`,
+    `/api/hosts/${unreachableMediaHostId}/file?path=${encodeURIComponent(gatewayOnlyMediaPath)}&legacy=1`,
   );
   assert.equal(wsFileFallback.status, 502);
 
@@ -370,13 +370,32 @@ test("api", async (t) => {
   );
   fallbackAgentDb.close();
   const agentMediaFallback = await call(
-    `/api/hosts/${fallbackAgentId}/media?path=${encodeURIComponent(gatewayOnlyMediaPath)}`,
+    `/api/hosts/${fallbackAgentId}/media?path=${encodeURIComponent(gatewayOnlyMediaPath)}&legacy=1`,
   );
   assert.equal(agentMediaFallback.status, 502);
   const agentFileFallback = await call(
-    `/api/hosts/${fallbackAgentId}/file?path=${encodeURIComponent(gatewayOnlyMediaPath)}`,
+    `/api/hosts/${fallbackAgentId}/file?path=${encodeURIComponent(gatewayOnlyMediaPath)}&legacy=1`,
   );
   assert.equal(agentFileFallback.status, 502);
+
+  // Explicit adapter/UI media can mint a ref; a Host identity PATCH must drop
+  // it because old paths may now point at a different machine.
+  const mintedRef = await call(`/api/hosts/${unreachableMediaHostId}/media/ref`, {
+    method: "POST",
+    body: { path: "/tmp/identity-pixel.png" },
+  });
+  assert.equal(mintedRef.status, 200);
+  const mintedToken = (mintedRef.body as { media: string }).media;
+  assert.ok(mintedToken);
+  assert.equal("path" in (mintedRef.body as Record<string, unknown>), false);
+  const identityPatch = await call(`/api/hosts/${unreachableMediaHostId}`, {
+    method: "PATCH",
+    body: { wsUrl: "ws://127.0.0.1:2" },
+  });
+  assert.equal(identityPatch.status, 200);
+  const staleRef = await call(`/api/hosts/${unreachableMediaHostId}/media?media=${mintedToken}`);
+  assert.equal(staleRef.status, 404);
+  assert.equal((staleRef.body as { code?: string }).code, "media_not_found");
 
   assert.equal((await call(`/api/hosts/${semanticsHostId}`, { method: "DELETE" })).status, 200);
   assert.equal((await call(`/api/hosts/${unreachableMediaHostId}`, { method: "DELETE" })).status, 200);
@@ -2135,9 +2154,18 @@ test("api", async (t) => {
     headers: { cookie, "Idempotency-Key": mediaOperationId },
   });
   assert.equal(uploadResponse.status, 200);
-  const uploaded = (await uploadResponse.json()) as { url: string; path: string; kind: string };
+  const uploaded = (await uploadResponse.json()) as {
+    url: string;
+    media: string;
+    kind: string;
+    mime: string;
+    name: string;
+  };
   assert.equal(uploaded.kind, "image");
-  assert.match(uploaded.path, /pixel\.png$/);
+  assert.equal("path" in uploaded, false);
+  assert.match(uploaded.media, /^[A-Za-z0-9_-]{20,}$/);
+  assert.match(uploaded.url, /[?&]media=/);
+  assert.doesNotMatch(uploaded.url, /[?&]path=/);
   const mediaDb = new DatabaseSync(path.join(dataDir, "hub.db"));
   const storedMediaOperation = mediaDb.prepare(
     "SELECT operation_id FROM operations WHERE operation_id = ?",
@@ -2150,6 +2178,101 @@ test("api", async (t) => {
   const received = Buffer.from(await download.arrayBuffer());
   assert.equal(received.byteLength, png.byteLength);
   assert.ok(received.equals(png));
+
+  // Range reads and the text variant both go through the opaque token.
+  const ranged = await fetch(`${BASE}${uploaded.url}`, {
+    headers: { cookie, range: "bytes=0-3" },
+  });
+  assert.equal(ranged.status, 206);
+  assert.equal(ranged.headers.get("content-range"), `bytes 0-3/${png.byteLength}`);
+  assert.deepEqual(
+    Buffer.from(await ranged.arrayBuffer()),
+    png.subarray(0, 4),
+  );
+
+  const textForm = new FormData();
+  textForm.set("file", new Blob(["opaque media text\n"], { type: "text/plain" }), "notes.txt");
+  const textUploadResponse = await fetch(`${BASE}/api/hosts/${hostId}/media`, {
+    method: "POST",
+    body: textForm,
+    headers: { cookie },
+  });
+  assert.equal(textUploadResponse.status, 200);
+  const textUpload = (await textUploadResponse.json()) as {
+    media: string;
+    kind: string;
+    name: string;
+  };
+  assert.equal(textUpload.kind, "file");
+  assert.equal(textUpload.name, "notes.txt");
+  assert.equal("path" in textUpload, false);
+  const textRead = await call(`/api/hosts/${hostId}/file?media=${textUpload.media}`);
+  assert.equal(textRead.status, 200);
+  assert.equal((textRead.body as { text: string }).text, "opaque media text\n");
+  assert.equal((textRead.body as { bytes: number }).bytes, "opaque media text\n".length);
+  assert.equal("path" in (textRead.body as Record<string, unknown>), false);
+
+  // Default reads reject bare paths; legacy only works with the explicit switch.
+  const barePathMedia = await call(
+    `/api/hosts/${hostId}/media?path=${encodeURIComponent("/tmp/bare-path.png")}`,
+  );
+  assert.equal(barePathMedia.status, 400);
+  assert.equal((barePathMedia.body as { code?: string }).code, "media_token_required");
+  const combined = await call(
+    `/api/hosts/${hostId}/media?media=${uploaded.media}&path=${encodeURIComponent("/tmp/bare-path.png")}`,
+  );
+  assert.equal(combined.status, 400);
+  assert.equal((combined.body as { code?: string }).code, "media_path_ambiguous");
+
+  // A token minted for one Host cannot be replayed against another Host.
+  const wrongHostToken = await call(
+    `/api/hosts/${rpcHostId}/media?media=${uploaded.media}`,
+  );
+  assert.equal(wrongHostToken.status, 404);
+  assert.equal((wrongHostToken.body as { code?: string }).code, "media_not_found");
+
+  // Tokens live in SQLite: a fresh Gateway process on the same data directory
+  // must serve the same URL with the same cookie.
+  const restartPort = PORT + 11;
+  const restartChild = spawn(
+    process.execPath,
+    ["server/dist/index.js"],
+    {
+      cwd: repo,
+      env: {
+        ...process.env,
+        PORT: String(restartPort),
+        HOST: "127.0.0.1",
+        CODEX_HUB_DATA: dataDir,
+        CODEX_HUB_ALLOW_INITIAL_SETUP: "1",
+        CODEX_HUB_CLAUDE_BIN: "",
+        CODEX_HUB_AGY_BIN: "",
+      },
+      stdio: "ignore",
+      windowsHide: true,
+    },
+  );
+  try {
+    let healthy = false;
+    for (let attempt = 0; attempt < 80 && !healthy; attempt += 1) {
+      try {
+        healthy = (await fetch(`http://127.0.0.1:${restartPort}/api/health`)).ok;
+      } catch {
+        /* still starting */
+      }
+      if (!healthy) await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(healthy, true);
+    const restarted = await fetch(
+      `http://127.0.0.1:${restartPort}${uploaded.url}`,
+      { headers: { cookie } },
+    );
+    assert.equal(restarted.status, 200);
+    assert.ok(Buffer.from(await restarted.arrayBuffer()).equals(png));
+  } finally {
+    restartChild.kill();
+    await once(restartChild, "exit");
+  }
 
   // SSE delivery is driven by the synthetic app-server rather than the
   // developer's real Codex sessions, so replay coverage is deterministic.
@@ -2481,6 +2604,9 @@ test("api", async (t) => {
   );
   assert.equal((await call(`/api/providers?hostId=${hostId}`)).status, 404);
   assert.equal((await call(`/api/providers/codex?hostId=${hostId}`)).status, 404);
+  const crossUserToken = await call(`/api/hosts/${memberHostId}/media?media=${uploaded.media}`);
+  assert.equal(crossUserToken.status, 404);
+  assert.equal((crossUserToken.body as { code?: string }).code, "media_not_found");
   const memberProjects = await call("/api/projects");
   assert.deepEqual((memberProjects.body as { projects: unknown[] }).projects, []);
   const memberWorkspace = await call(`/api/workspaces/${rootWorkspaceId}`, {

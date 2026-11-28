@@ -4,7 +4,13 @@ import crypto from "node:crypto";
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import type { HostPathSemantics } from "../contracts.js";
-import { getHost, type HostRow } from "../db.js";
+import {
+  ensureMediaRef,
+  getHost,
+  getMediaRef,
+  type HostRow,
+  type MediaRefRow,
+} from "../db.js";
 import { env } from "../env.js";
 import { connectionFor } from "../hub.js";
 import {
@@ -52,6 +58,45 @@ function safeName(value: string): string {
   return cleaned || "upload";
 }
 
+function legacyMediaPathEnabled(req: Request): boolean {
+  if (/^(1|true|yes)$/i.test(process.env.CODEX_HUB_MEDIA_LEGACY_PATH || "")) return true;
+  return String(req.query.legacy ?? "") === "1";
+}
+
+function mediaUrlFor(hostId: string, token: string): string {
+  return `/api/hosts/${encodeURIComponent(hostId)}/media?${new URLSearchParams({ media: token })}`;
+}
+
+/**
+ * Browser-facing shape: only the opaque token and descriptive metadata. The
+ * canonical Host path stays in SQLite and never enters a response body.
+ */
+function mediaPayload(ref: MediaRefRow): Record<string, unknown> {
+  return {
+    kind: ref.kind,
+    url: mediaUrlFor(ref.hostId, ref.token),
+    media: ref.token,
+    mime: ref.mime ?? "application/octet-stream",
+    name: ref.name ?? "media",
+    bytes: ref.size ?? null,
+  };
+}
+
+function tokenMediaRef(
+  user: { id: string },
+  host: HostRow,
+  token: string,
+): { ref: MediaRefRow } | { status: number; error: string; code: string } {
+  const ref = getMediaRef(token);
+  if (!ref) return { status: 404, error: "media not found", code: "media_not_found" };
+  if (ref.userId !== user.id || ref.hostId !== host.id) {
+    // Cross-user and cross-Host replay look identical to a missing token so the
+    // response never confirms that someone else's reference exists.
+    return { status: 404, error: "media not found", code: "media_not_found" };
+  }
+  return { ref };
+}
+
 mediaRouter.post("/:id/media", requireUser, (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
   const host = getHost(user.id, String(req.params.id));
@@ -95,17 +140,67 @@ mediaRouter.post("/:id/media", requireUser, (req: Request, res: Response) => {
       fs.writeFileSync(mediaPath, file.data, { mode: 0o600 });
     }
     const kind = mediaKindOf(mediaPath) ?? "file";
-    res.json({
-      kind,
-      url: `/api/hosts/${encodeURIComponent(host.id)}/media?${new URLSearchParams({ path: mediaPath })}`,
+    const ref = ensureMediaRef({
+      userId: user.id,
+      hostId: host.id,
       path: mediaPath,
+      kind,
       mime: file.mime,
-      name: file.filename,
-      bytes: file.data.byteLength,
+      name: safeName(file.filename),
+      size: file.data.byteLength,
     });
+    res.json(mediaPayload(ref));
   } catch (error) {
-    res.status(502).json({ error: (error as Error).message });
+    res.status(502).json({ error: "media upload failed", code: "media_upload_failed" });
   }
+});
+
+/**
+ * Mint a token for an already-existing Host file. This is the explicit path
+ * input used when the UI turns a transcript path into a preview; the response
+ * still carries only the token.
+ */
+mediaRouter.post("/:id/media/ref", requireUser, (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  const host = getHost(user.id, String(req.params.id));
+  if (!host) {
+    res.status(404).json({ error: "host not found" });
+    return;
+  }
+  if (isHostDisabled(host.config)) {
+    res.status(409).json(disabledHostPayload());
+    return;
+  }
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const raw = String(body.path ?? "").trim();
+  if (!raw) {
+    res.status(400).json({ error: "path is required", code: "invalid_path" });
+    return;
+  }
+  let absolutePath: string;
+  try {
+    absolutePath = resolveRequestedMediaPath(
+      raw,
+      String(body.cwd ?? ""),
+      hostPathSemanticsFrom(host.config),
+    );
+  } catch (error) {
+    if (rejectHostPathError(res, error)) return;
+    throw error;
+  }
+  // Explicit refs cover text and other files too; `.txt` is `kind: "file"` and
+  // is read through /file, not the binary media stream.
+  const kind = mediaKindOf(absolutePath) ?? "file";
+  const ref = ensureMediaRef({
+    userId: user.id,
+    hostId: host.id,
+    path: absolutePath,
+    cwd: String(body.cwd ?? "") || null,
+    kind,
+    mime: MEDIA_MIME[extensionOf(absolutePath)] ?? "application/octet-stream",
+    name: path.basename(absolutePath).replace(/[^A-Za-z0-9._-]+/g, "_").slice(-80) || "media",
+  });
+  res.json(mediaPayload(ref));
 });
 
 function readLocalFile(absolutePath: string): Buffer {
@@ -206,21 +301,52 @@ function parseRange(header: string | undefined, size: number): { start: number; 
   return { start, end: Math.min(end, size - 1) };
 }
 
-mediaRouter.get("/:id/media", requireUser, async (req: Request, res: Response) => {
-  const user = (req as AuthenticatedRequest).user!;
-  const host = getHost(user.id, String(req.params.id));
-  if (!host) {
-    res.status(404).json({ error: "host not found" });
-    return;
+interface MediaTarget {
+  absolutePath: string;
+  kind: string;
+  mime: string;
+  name: string;
+}
+
+/**
+ * Resolve a read request. Token first; the legacy `path` + `cwd` pair is only
+ * considered behind an explicit `legacy=1` / CODEX_HUB_MEDIA_LEGACY_PATH switch.
+ */
+function resolveMediaTarget(
+  req: Request,
+  user: { id: string },
+  host: HostRow,
+): { target: MediaTarget } | { status: number; error: string; code: string } {
+  const token = String(req.query.media ?? "").trim();
+  const legacyRaw = String(req.query.path ?? "").trim();
+  if (token && legacyRaw) {
+    return {
+      status: 400,
+      error: "media and path are mutually exclusive",
+      code: "media_path_ambiguous",
+    };
   }
-  if (isHostDisabled(host.config)) {
-    res.status(409).json(disabledHostPayload());
-    return;
+  if (token) {
+    const result = tokenMediaRef(user, host, token);
+    if ("error" in result) return result;
+    const ref = result.ref;
+    return {
+      target: {
+        absolutePath: ref.path,
+        kind: ref.kind,
+        mime: ref.mime ?? MEDIA_MIME[extensionOf(ref.path)] ?? "application/octet-stream",
+        name:
+          (ref.name ?? path.basename(ref.path)).replace(/[^A-Za-z0-9._-]+/g, "_").slice(-80) ||
+          "media",
+      },
+    };
   }
-  const raw = String(req.query.path ?? "").trim();
+  if (!legacyMediaPathEnabled(req)) {
+    return { status: 400, error: "media token is required", code: "media_token_required" };
+  }
+  const raw = legacyRaw;
   if (!raw) {
-    res.status(400).json({ error: "path is required" });
-    return;
+    return { status: 400, error: "media token is required", code: "media_token_required" };
   }
   let absolutePath: string;
   try {
@@ -232,27 +358,52 @@ mediaRouter.get("/:id/media", requireUser, async (req: Request, res: Response) =
       hostPathSemanticsFrom(host.config),
     );
   } catch (error) {
-    if (rejectHostPathError(res, error)) return;
-    throw error;
+    if (error instanceof HostPathError) {
+      return { status: 400, error: error.message, code: error.code };
+    }
+    return { status: 400, error: "invalid_path", code: "invalid_path" };
   }
   const kind = mediaKindOf(absolutePath);
   if (!kind) {
-    res.status(415).json({ error: "unsupported media type" });
+    return { status: 415, error: "unsupported media type", code: "unsupported_media_type" };
+  }
+  return {
+    target: {
+      absolutePath,
+      kind,
+      mime: MEDIA_MIME[extensionOf(absolutePath)] ?? "application/octet-stream",
+      name: path.basename(absolutePath).replace(/[^A-Za-z0-9._-]+/g, "_").slice(-80) || "media",
+    },
+  };
+}
+
+mediaRouter.get("/:id/media", requireUser, async (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  const host = getHost(user.id, String(req.params.id));
+  if (!host) {
+    res.status(404).json({ error: "host not found" });
     return;
   }
+  if (isHostDisabled(host.config)) {
+    res.status(409).json(disabledHostPayload());
+    return;
+  }
+  const resolved = resolveMediaTarget(req, user, host);
+  if (!("target" in resolved)) {
+    res.status(resolved.status).json({ error: resolved.error, code: resolved.code });
+    return;
+  }
+  const target = resolved.target;
 
   try {
-    const buffer = await readHostFile(user.id, host, absolutePath, 120_000);
+    const buffer = await readHostFile(user.id, host, target.absolutePath, 120_000);
     if (!buffer.byteLength) throw new Error("file is empty");
     if (buffer.byteLength > MAX_BYTES) throw new Error(`file is larger than ${MAX_BYTES} bytes`);
-    const mime = MEDIA_MIME[extensionOf(absolutePath)] ?? "application/octet-stream";
     const range = parseRange(req.headers.range, buffer.byteLength);
-    res.setHeader("Content-Type", mime);
+    res.setHeader("Content-Type", target.mime);
     res.setHeader("Accept-Ranges", "bytes");
     res.setHeader("Cache-Control", "private, max-age=60");
-    const safeFilename =
-      path.basename(absolutePath).replace(/[^A-Za-z0-9._-]+/g, "_").slice(-80) || "media";
-    res.setHeader("Content-Disposition", `inline; filename="${safeFilename}"`);
+    res.setHeader("Content-Disposition", `inline; filename="${target.name}"`);
     if (range) {
       const slice = buffer.subarray(range.start, range.end + 1);
       res.status(206);
@@ -265,8 +416,11 @@ mediaRouter.get("/:id/media", requireUser, async (req: Request, res: Response) =
     res.end(buffer);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") res.status(404).json({ error: "file not found" });
-    else res.status(502).json({ error: (error as Error).message });
+    if (code === "ENOENT") {
+      res.status(404).json({ error: "media not found", code: "media_not_found" });
+    } else {
+      res.status(502).json({ error: "media is not readable through this Host", code: "media_unreadable" });
+    }
   }
 });
 
@@ -282,37 +436,31 @@ mediaRouter.get("/:id/file", requireUser, async (req: Request, res: Response) =>
     res.status(409).json(disabledHostPayload());
     return;
   }
-  const raw = String(req.query.path ?? "").trim();
-  if (!raw) {
-    res.status(400).json({ error: "path is required" });
+  const resolved = resolveMediaTarget(req, user, host);
+  if (!("target" in resolved)) {
+    res.status(resolved.status).json({ error: resolved.error, code: resolved.code });
     return;
   }
-  let absolutePath: string;
-  try {
-    absolutePath = resolveRequestedMediaPath(
-      raw,
-      String(req.query.cwd ?? ""),
-      hostPathSemanticsFrom(host.config),
-    );
-  } catch (error) {
-    if (rejectHostPathError(res, error)) return;
-    throw error;
-  }
+  const target = resolved.target;
 
   try {
-    const buffer = await readHostFile(user.id, host, absolutePath, 20_000);
+    const buffer = await readHostFile(user.id, host, target.absolutePath, 20_000);
     if (buffer.byteLength > MAX_TEXT_BYTES) {
       res.status(413).json({ error: `file is larger than ${MAX_TEXT_BYTES} bytes` });
       return;
     }
     res.json({
-      path: absolutePath,
       text: buffer.toString("utf8"),
       bytes: buffer.byteLength,
+      name: target.name,
+      mime: target.mime,
     });
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") res.status(404).json({ error: "file not found" });
-    else res.status(502).json({ error: (error as Error).message });
+    if (code === "ENOENT") {
+      res.status(404).json({ error: "media not found", code: "media_not_found" });
+    } else {
+      res.status(502).json({ error: "media is not readable through this Host", code: "media_unreadable" });
+    }
   }
 });

@@ -49,11 +49,12 @@ export function ArtifactPanel({
   const [textError, setTextError] = useState('');
 
   useEffect(() => {
+    const textual = TEXTUAL.test(preview?.name ?? preview?.path ?? '');
     if (
       !preview ||
       preview.kind !== 'file' ||
       !hostId ||
-      !TEXTUAL.test(preview.path ?? '')
+      !textual
     ) {
       setText('');
       setTextError('');
@@ -62,8 +63,10 @@ export function ArtifactPanel({
     let active = true;
     setText('');
     setTextError('');
-    void api
-      .fileText(hostId, preview.path ?? '', session?.cwd)
+    const read = preview.media
+      ? api.fileText(hostId, preview.media)
+      : api.legacyFileText(hostId, preview.path ?? '', session?.cwd);
+    void read
       .then((result) => {
         if (active) setText(result.text);
       })
@@ -128,7 +131,7 @@ export function ArtifactPanel({
                 <video className="artifact-preview-video" controls preload="metadata" src={preview.url} />
               ) : preview.kind === 'audio' ? (
                 <audio className="artifact-preview-audio" controls preload="metadata" src={preview.url} />
-              ) : preview.kind === 'file' && TEXTUAL.test(preview.path ?? '') ? (
+              ) : preview.kind === 'file' && TEXTUAL.test(preview.name ?? preview.path ?? '') ? (
                 textError ? (
                 <div className="artifact-preview-error">{textError}</div>
                 ) : (
@@ -141,10 +144,10 @@ export function ArtifactPanel({
               )}
             </div>
             <footer className="artifact-preview-foot">
-              <span className="artifact-preview-path" title={preview.path}>
-                {preview.path ?? preview.url}
+              <span className="artifact-preview-path" title={preview.name ?? preview.path}>
+                {preview.name ?? preview.path ?? preview.url}
               </span>
-              {preview.kind !== 'file' || !TEXTUAL.test(preview.path ?? '') ? (
+              {preview.kind !== 'file' || !TEXTUAL.test(preview.name ?? preview.path ?? '') ? (
                 <a
                   className="media-open"
                   href={preview.url}

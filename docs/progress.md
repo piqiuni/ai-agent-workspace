@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义与媒体只读安全切片已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全与 opaque media refs 已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：WP4.2e-2 已暴露只读语义并封住媒体 WS/Agent fallback；下一切片实现 Host adapter 上报语义的持久化、verified `PathMapping` 和剩余只读 API 接入，随后补重连状态与更完整错误详情；并行独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：opaque media refs 已完成，但它只是间接寻址句柄，不替代授权；下一切片实现 Host adapter 上报语义的持久化、verified `PathMapping`、只读 `@` 范围与显式写委派，随后补重连状态与更完整错误详情；并行独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,14 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP4.2e-3 opaque media refs
+
+- 持久化：新增 `media_refs` SQLite 表，保存随机 token、用户/Host 作用域、Host 路径、媒体类型和 TTL；同一用户/Host/path 在有效期内复用 token，Gateway 重启后仍可读取。
+- API：上传与显式 `POST /media/ref` 返回 `media=<token>`，不把原始 Host 路径放入响应；`GET /media` 支持二进制/Range，`GET /file` 支持文本文件；未知、过期、跨用户和跨 Host token 统一 404。
+- 兼容：默认拒绝裸 `path`，只有 `legacy=1` 或环境开关启用旧读取；app-server 输入保留 `localImage.path`，新增 `localImage.media` 并在 Hub 内校验后解析；transcript 扫描不批量铸造持久 ref。
+- 生命周期：Host 连接身份改变时清理旧 refs，避免同一 Host ID 改指向另一台机器后复用旧路径。该切片不把 ref 误标成 Workspace 授权，verified `PathMapping` 和写委派仍未完成。
+- 验证：`npm run typecheck`、`npm test`（49/49）、`npm run build`、`git diff --check` 通过；待提交后同步 WP4.2 Issue #5 与 Project。
 
 ### 2026-11-29 · WP4.2e-2 Host 语义暴露与媒体只读安全切片
 

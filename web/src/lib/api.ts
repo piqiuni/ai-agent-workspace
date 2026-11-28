@@ -268,6 +268,7 @@ export interface NewSessionResult {
 export interface MediaRef {
   kind: 'image' | 'video' | 'file' | 'audio';
   url: string;
+  media?: string;
   path?: string;
   mime?: string;
   name?: string;
@@ -521,18 +522,18 @@ export function agyStreamPath(hostId: string, conversationId: string): string {
   return `/hosts/${encodeURIComponent(hostId)}/agy/conversations/${encodeURIComponent(conversationId)}/stream`;
 }
 
-export function mediaUrlOf(hostId: string, path: string, cwd?: string | null): string {
-  const params = new URLSearchParams({ path });
-  if (cwd) params.set('cwd', cwd);
+export function mediaUrlOf(hostId: string, media: string): string {
   return activeHubClient.url(
-    `/hosts/${encodeURIComponent(hostId)}/media?${params.toString()}`,
+    `/hosts/${encodeURIComponent(hostId)}/media?${new URLSearchParams({ media })}`,
   );
 }
 
 function messageAttachments(images: MediaRef[] | undefined): unknown[] {
   if (!images) return [];
   return images.map((image) =>
-    image.path
+    image.media
+      ? { type: 'localImage', media: image.media }
+      : image.path
       ? { type: 'localImage', path: image.path }
       : { type: 'image', url: image.url },
   );
@@ -813,12 +814,33 @@ export const api = {
 
   async fileText(
     hostId: string,
+    media: string,
+  ): Promise<{ text: string; bytes: number; name?: string; mime?: string }> {
+    return request<{ text: string; bytes: number; name?: string; mime?: string }>(
+      `/hosts/${encodeURIComponent(hostId)}/file?${new URLSearchParams({ media })}`,
+    );
+  },
+
+  async mountMedia(
+    hostId: string,
     path: string,
     cwd?: string | null,
-  ): Promise<{ path: string; text: string; bytes: number }> {
-    const query = new URLSearchParams({ path });
+  ): Promise<MediaRef> {
+    return request<MediaRef>(`/hosts/${encodeURIComponent(hostId)}/media/ref`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path, cwd }),
+    });
+  },
+
+  async legacyFileText(
+    hostId: string,
+    path: string,
+    cwd?: string | null,
+  ): Promise<{ text: string; bytes: number }> {
+    const query = new URLSearchParams({ path, legacy: '1' });
     if (cwd) query.set('cwd', cwd);
-    return request<{ path: string; text: string; bytes: number }>(
+    return request<{ text: string; bytes: number }>(
       `/hosts/${encodeURIComponent(hostId)}/file?${query.toString()}`,
     );
   },
@@ -966,10 +988,6 @@ export const api = {
     if (!response.ok) {
       throw new ApiError(response.status, response.statusText || 'Upload failed');
     }
-    const payload = await response.json() as MediaRef | { media: MediaRef };
-    if ('media' in payload) {
-      return payload.media;
-    }
-    return payload;
+    return await response.json() as MediaRef;
   },
 };

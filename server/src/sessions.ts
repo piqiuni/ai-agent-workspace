@@ -7,9 +7,12 @@ export type SessionStatus = "running" | "waiting" | "idle" | "error" | "unknown"
 export interface MediaRef {
   kind: "image" | "video" | "audio" | "file";
   url: string;
+  /** Opaque hub token; the only way to read this reference. */
+  media?: string;
   path?: string;
   mime?: string;
   name?: string;
+  bytes?: number;
 }
 
 export interface SessionSummary {
@@ -105,7 +108,7 @@ export function mediaKindOf(value: string): MediaRef["kind"] | null {
 }
 
 function mediaUrl(hostId: string, mediaPath: string, cwd?: string | null): string {
-  const params = new URLSearchParams({ path: mediaPath });
+  const params = new URLSearchParams({ path: mediaPath, legacy: "1" });
   if (cwd) params.set("cwd", cwd);
   return `/api/hosts/${encodeURIComponent(hostId)}/media?${params.toString()}`;
 }
@@ -138,12 +141,14 @@ function collectMedia(value: unknown, hostId: string, cwd: string | null, out: M
       const path = trimmed.startsWith("file://") ? trimmed.slice(7) : trimmed;
       if (path.startsWith("//")) return;
       if (!looksLikePath(path) && !path.startsWith(".")) return;
+      const mime = MEDIA_MIME[extensionOf(path)];
+      const name = path.split(/[\\/]/).pop() ?? path;
       out.push({
         kind,
         url: mediaUrl(hostId, path, cwd),
         path,
-        name: path.split(/[\\/]/).pop() ?? path,
-        mime: MEDIA_MIME[extensionOf(path)],
+        name,
+        mime,
       });
       return;
     }
