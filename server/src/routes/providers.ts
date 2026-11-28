@@ -1,0 +1,58 @@
+import express, { type Request, type Response } from "express";
+import { requireUser, type AuthenticatedRequest } from "../auth.js";
+import { getHost, listHosts } from "../db.js";
+import {
+  providerCapabilityDescriptor,
+  providerCapabilityDescriptors,
+} from "../providers.js";
+import { PROVIDER_IDS, type ProviderId } from "../contracts.js";
+
+export const providersRouter = express.Router();
+
+providersRouter.get("/", requireUser, (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  const hostId = typeof req.query.hostId === "string" ? req.query.hostId.trim() : "";
+  if (hostId) {
+    const host = getHost(user.id, hostId);
+    if (!host) {
+      res.status(404).json({ error: "host not found", code: "not_found" });
+      return;
+    }
+    res.json({
+      hostId,
+      providers: providerCapabilityDescriptors(host.config),
+    });
+    return;
+  }
+  res.json({
+    providers: listHosts(user.id).flatMap((host) =>
+      providerCapabilityDescriptors(host.config).map((descriptor) => ({
+        hostId: host.id,
+        ...descriptor,
+      })),
+    ),
+  });
+});
+
+providersRouter.get("/:provider", requireUser, (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  const provider = String(req.params.provider) as ProviderId;
+  if (!PROVIDER_IDS.includes(provider)) {
+    res.status(404).json({ error: "provider not found", code: "not_found" });
+    return;
+  }
+  const hostId = typeof req.query.hostId === "string" ? req.query.hostId.trim() : "";
+  if (!hostId) {
+    res.status(400).json({ error: "hostId is required", code: "validation_failed" });
+    return;
+  }
+  const host = getHost(user.id, hostId);
+  if (!host) {
+    res.status(404).json({ error: "host not found", code: "not_found" });
+    return;
+  }
+  res.json({
+    hostId,
+    ...providerCapabilityDescriptor(host.config, provider),
+  });
+});

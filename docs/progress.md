@@ -4,7 +4,7 @@
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互
-- 下一步：评估接入交互式 PTY/TUI 以承载 Codex 原生 `/` 命令，再完成真实会话权限/owner 安全验收
+- 下一步：让 UI 消费 runtime capability descriptors；随后评估交互式 PTY/TUI 以承载 Codex 原生 `/` 命令，再完成真实会话权限/owner 安全验收
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -42,6 +42,15 @@
 - 未完成与风险：native `/` 需要交互式 PTY/TUI 或 Provider 明确支持的原生命令 API；当前只避免误投递为普通 prompt。真实会话权限/owner 安全验收未完成；本机 smoke 仅验证隔离环境下真实 app-server 初始化与空会话列表。
 - GitHub：WP3 Issue #4 和 Project 卡保持 Open / In Progress；WP2 Issue #3 仍 Open / In Progress，pending-settle 等待 WP8。
 - 下一步：评估 PTY/TUI 接入方式，再完成真实会话权限/owner 安全验收；WP3.1 与 Issue #4 保持 In Progress。
+
+### 2026-11-28 · WP3.4 Provider capability descriptors（进行中）
+
+- 结果：增加按 Host 的只读 Provider capability 描述接口：`GET /api/providers` 与 `GET /api/providers/:provider?hostId=...`。能力值统一使用 `supported`、`unsupported`、`unknown`，不把 capability 当作写权限。
+- 当前边界：Codex app-server 的结构化会话控制、stream、审批和 fork 标为 supported；native `slash` 与 native `mention` 标为 unsupported。Claude 仅开放 discovery/read；AGY 未由现有契约验证的能力保留 unknown。
+- 文件：新增 `server/src/providers.ts`、`server/src/routes/providers.ts`、`docs/adr/0003-provider-capability-and-native-slash-boundary.md`；更新 `server/src/index.ts`、`web/src/lib/api.ts`、`server/test/api.test.ts`、`docs/API.md`、`docs/development-plan.md` 和本文件。
+- 验收/测试：`npm run typecheck`、`npm test`（20/20）、`npm run build`、`git diff --check` 通过；API fixture 验证 Codex/Claude descriptor 和未知 Provider 拒绝。
+- 未完成与风险：descriptor 当前是保守静态声明，尚未探测真实 CLI 版本/命令目录；UI 还没有完全改为 capability-driven。WP3.4 与 Issue #4 继续 In Progress。
+- 下一步：将 New Session、Composer 和只读会话控件改为消费 capability descriptor；native slash 仍需 command API 或单写者 PTY/TUI 方案。
 
 ### 2026-11-28 · WP2.6 父子归档生命周期（进行中）
 

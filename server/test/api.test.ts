@@ -211,6 +211,30 @@ test("api", async (t) => {
   const hosts = await call("/api/hosts");
   assert.equal((hosts.body as { hosts: unknown[] }).hosts.length, 1);
 
+  const hostCapabilities = await call(`/api/providers?hostId=${hostId}`);
+  assert.equal(hostCapabilities.status, 200);
+  const capabilityBody = hostCapabilities.body as {
+    hostId: string;
+    providers: Array<{
+      provider: string;
+      availability: string;
+      capabilities: Record<string, string>;
+    }>;
+  };
+  assert.equal(capabilityBody.hostId, hostId);
+  const codexCapabilities = capabilityBody.providers.find((entry) => entry.provider === "codex");
+  assert.equal(codexCapabilities?.availability, "available");
+  assert.equal(codexCapabilities?.capabilities.send, "supported");
+  assert.equal(codexCapabilities?.capabilities.slash, "unsupported");
+  assert.equal(codexCapabilities?.capabilities.mention, "unsupported");
+  const claudeCapabilities = capabilityBody.providers.find(
+    (entry) => entry.provider === "claude-code",
+  );
+  assert.equal(claudeCapabilities?.capabilities.read, "supported");
+  assert.equal(claudeCapabilities?.capabilities.send, "unsupported");
+  const invalidProvider = await call(`/api/providers/not-a-provider?hostId=${hostId}`);
+  assert.equal(invalidProvider.status, 404);
+
   const project = await call("/api/projects", {
     method: "POST",
     body: { name: "Workspace test" },

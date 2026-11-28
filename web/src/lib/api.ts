@@ -3,6 +3,7 @@ import type {
   ConversationForkKind,
   ConversationForkOrigin,
   Project,
+  ProviderCapabilityDescriptor,
   ProviderId,
   SessionLiveOwner,
   SessionOwnership,
@@ -12,6 +13,11 @@ import type {
 import { supportsIdempotency } from '../../../server/src/contracts.js';
 export type { Workspace, WorkspaceKind } from '../../../server/src/contracts.js';
 export type { ProviderId } from '../../../server/src/contracts.js';
+export type { CapabilitySupport, ProviderCapability, ProviderCapabilityDescriptor } from '../../../server/src/contracts.js';
+
+export interface HostProviderCapability extends ProviderCapabilityDescriptor {
+  hostId: string;
+}
 
 export type UserRole = 'admin' | 'user' | string;
 

@@ -64,9 +64,11 @@ reliably identify them.
 
 The shared Provider vocabulary defines IDs (`codex`, `agy`, `claude-code`),
 capability names, availability, version, and per-capability
-`supported | unsupported | unknown` values. This is the stable type contract;
-runtime capability discovery is deferred until the Provider Adapter work
-package. Existing `Host.providers` remains a list of provider IDs.
+`supported | unsupported | unknown` values. Runtime descriptors are available
+from `GET /api/providers` (all user Hosts) and
+`GET /api/providers/:provider?hostId=...` (one Provider on one Host). Existing
+`Host.providers` remains a list of provider IDs; it is not a capability grant.
+Descriptors are conservative metadata and do not authorize writes.
 
 ## Stable entity identities
 
@@ -137,6 +139,8 @@ Workspace path mappings without copying transcript data.
 | PATCH | `/api/hosts/:id` | Partial<HostInput> | `{ host: Host }` |
 | DELETE | `/api/hosts/:id` | - | `{ ok: true }` |
 | POST | `/api/hosts/:id/probe` | - | `{ ok, detail, codexVersion?, latencyMs }` |
+| GET | `/api/providers` | optional `hostId` | `{ providers: [{ hostId, provider, availability, version, capabilities }] }` |
+| GET | `/api/providers/:provider` | required `hostId` | `{ hostId, provider, availability, version, capabilities }` |
 
 ```ts
 type HostInput = {
