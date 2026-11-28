@@ -104,7 +104,7 @@ app.use((_req, res, next) => {
 app.use(apiErrorContract);
 
 app.get("/api/health", (_req: Request, res: Response) => {
-  res.json({ ok: true, product: "ai-agent-workspace", version: "0.1.0" });
+  res.json({ ok: true, product: "ai-agent-workspace", version: "0.1.1" });
 });
 
 app.get("/api/me", (req: Request, res: Response) => {

@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-28
-- 总体状态：M0 已完成；M1 的 WP1.1–WP1.4 已实现并验证，WP1 继续进行
+- 总体状态：M0 已完成；WP1.1–WP1.5 已实现并验证，WP2 开始进行
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
-- 当前工作包：WP1.5 · 干净环境安装/卸载/升级 smoke test
-- 下一步：在干净 Windows 环境验证 MSI/NSIS 安装、卸载和升级；全局快捷键仍后置
+- 当前工作包：WP2.1 · 项目优先导航
+- 下一步：重构侧栏项目/会话层级，保留 Host/Provider 辨识和现有对话操作
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -115,3 +115,12 @@
 - 验收/测试：`cargo check`、`npm run typecheck`、`npm test`（14/14）通过；Tauri dev 重复启动实测 App 进程数 1、Gateway listener 数 1。强制 `Ctrl+C` 不作为 graceful shutdown 验收依据，正常托盘 `Quit` 路径留在 WP1.5/安装验收中复核。
 - 未完成与风险：尚未在干净 Windows 环境完成 MSI/NSIS 安装、卸载和升级；全局快捷键后置。
 - 下一步：WP1.5 干净环境安装/卸载/升级 smoke test。
+
+### 2026-11-28 · WP1.5 Windows 安装、卸载与升级 smoke test
+
+- 结果：版本提升至 `0.1.1`；MSI 与 NSIS 均完成 `0.1.0` 首装、启动健康检查、`0.1.0 → 0.1.1` 覆盖升级及卸载。升级后 Gateway health 报告 `0.1.1`，Hub 数据库保留；卸载清理程序安装目录且不删除用户数据。
+- 文件：更新 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 和 Gateway health 版本；记录验收计划。
+- 验收/测试：`npm run typecheck`、`npm test`（14/14）、`cargo check`、`npm run tauri:build` 通过；MSI/NSIS 两套均验证首装、升级、健康检查和卸载。NSIS 单实例重复启动实测进程数保持 1。
+- 限制：测试在本机隔离安装目录执行，未使用独立 Windows VM 或全新 OS 用户配置；程序数据目录保留验证了卸载不误删 Hub 数据。
+- GitHub：WP1 Issue #2 更新为完成并关闭；M1 尚未结束，WP2 Issue #3 转为 In Progress。
+- 下一步：开始 WP2.1 项目优先导航。
