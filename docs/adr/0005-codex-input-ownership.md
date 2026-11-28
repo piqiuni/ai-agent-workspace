@@ -50,8 +50,10 @@ an exclusive Gateway claim. The internal handoff guard now reads loaded thread
 status and active flags, drains the paginated native input queue, and checks
 Gateway-observed requests before changing ownership. Missing, malformed,
 unloaded, or unsupported state fails closed. This inspection path is covered by
-unit tests and an isolated Codex `0.172.0` shared-session smoke for active/idle
-and empty/non-empty queue observations. No user-facing handoff or native PTY
-runtime calls the guard yet. TUI-originated approval visibility, input fencing
-at the PTY boundary, explicit user action, SSH behavior, and unknown-result
-reconciliation remain unverified.
+unit tests and isolated Codex `0.172.0` shared-session smokes for active/idle,
+empty/non-empty queue observations, and TUI-originated approval visibility.
+The structured observer sees `waitingOnApproval` while the native TUI owns the
+pending request; the synthetic command remains unexecuted. No user-facing
+handoff or native PTY runtime calls the guard yet. Input fencing at the PTY
+boundary, explicit user action, SSH behavior, and unknown-result reconciliation
+remain unverified.

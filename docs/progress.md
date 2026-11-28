@@ -29,6 +29,14 @@
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
 
+### 2026-11-28 · WP3.1 TUI 审批可观测性
+
+- 结果：扩展隔离共享会话 smoke。模拟模型向 Codex TUI 返回需要 `require_escalated` 的合成命令；另一个结构化 app-server 客户端通过 `thread/read` 观察到 `waitingOnApproval`。
+- 安全：审批保持待处理并结束隔离 app-server；验证执行命令生成的文件不存在。请求只到回环模型端点，不使用真实认证，不触碰真实会话。
+- 验收：真实本机 Codex CLI `0.172.0` + Windows ConPTY 运行 smoke 通过；`cargo build --locked`、`npm test`（21/21）、`npm run typecheck`、`git diff --check` 通过。
+- 文件：更新 `scripts/codex-pty-smoke/src/main.rs`、`scripts/smoke-codex-shared-session.mjs`、smoke README、`docs/development-plan.md` 和本文件。
+- 边界：这证明 Gateway 的线程状态可观察到 TUI 审批，不等于产品 PTY 已接入。仍需实现 Gateway 管理的 PTY 启动、resize、输入、断连和销毁；用户显式换手与未知输入结果不得自动重放；SSH 尚未验证。WP3 Issue #4 与 Project 仍为 Open / In Progress。
+
 ### 2026-11-28 · WP3.1 Codex 换手状态实测
 
 - 结果：换手守卫不再接受调用方传入的状态断言，改为直接通过 HostConnection 读取 `thread/read`、分页 `thread/queue/list` 和本连接待处理请求。未知/未加载状态、坏响应、队列检查失败或重复/超限游标均失败关闭。

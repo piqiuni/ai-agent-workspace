@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -60,6 +60,7 @@ const children = new Set();
 const sockets = new Set();
 const modelBodies = [];
 const structured = "Smoke: structured input while native PTY is connected";
+const approvalPrompt = "Smoke: request approval fixture";
 const modelGate = Promise.withResolvers();
 const model = http.createServer(async (req, res) => {
   if (req.url !== "/v1/responses" || req.method !== "POST") {
@@ -75,12 +76,39 @@ const model = http.createServer(async (req, res) => {
   const body = Buffer.concat(chunks).toString();
   const id = `resp_fixture_${modelBodies.push(body)}`;
   if (body.includes(structured)) await modelGate.promise;
+  const output = body.includes(approvalPrompt)
+    ? [{
+        type: "function_call",
+        id: `fc_fixture_${modelBodies.length}`,
+        call_id: `call_fixture_${modelBodies.length}`,
+        name: "exec_command",
+        arguments: JSON.stringify({
+          cmd: "echo smoke-approval-executed > approval-executed.txt",
+          sandbox_permissions: "require_escalated",
+          justification: "Offline approval visibility fixture.",
+        }),
+      }]
+    : [];
   res.writeHead(200, { "content-type": "text/event-stream" });
-  for (const [type, response] of [
-    ["response.created", { id }],
-    ["response.completed", { id, usage: { input_tokens: 1, output_tokens: 0, total_tokens: 1 } }],
-  ]) {
-    res.write(`event: ${type}\ndata: ${JSON.stringify({ type, response })}\n\n`);
+  const response = { id, object: "response", status: "in_progress", output: [] };
+  const events = [
+    ["response.created", { type: "response.created", response }],
+    ...output.flatMap((item, output_index) => [
+      ["response.output_item.added", { type: "response.output_item.added", output_index, item }],
+      ["response.output_item.done", { type: "response.output_item.done", output_index, item }],
+    ]),
+    ["response.completed", {
+      type: "response.completed",
+      response: {
+        ...response,
+        status: "completed",
+        output,
+        usage: { input_tokens: 1, output_tokens: 0, total_tokens: 1 },
+      },
+    }],
+  ];
+  for (const [type, event] of events) {
+    res.write(`event: ${type}\ndata: ${JSON.stringify(event)}\n\n`);
   }
   res.end();
 });
@@ -164,7 +192,11 @@ wire_api = "responses"
       .then((res) => res.ok, () => false);
   }, "isolated app-server");
   const first = await connect(url, "shared-fixture-first");
-  const { thread } = await first.rpc("thread/start", { cwd, sandbox: "read-only", approvalPolicy: "never" });
+  const { thread } = await first.rpc("thread/start", {
+    cwd,
+    sandbox: "workspace-write",
+    approvalPolicy: "on-request",
+  });
   const threadId = thread.id;
   const submit = (client, text) => client.rpc("turn/start", { threadId, input: textInput(text) });
   const seed = await submit(first, "Smoke: seed fixture session");
@@ -188,13 +220,14 @@ wire_api = "responses"
   const reconnected = await connect(url, "shared-fixture-reconnected");
   const resumed = await reconnected.rpc("thread/resume", { threadId });
   assert.equal(resumed.thread.id, threadId);
-  const readStatus = async () => {
+  const readThreadState = async () => {
     const { thread: current } = await reconnected.rpc("thread/read", { threadId });
     assert.equal(current.id, threadId);
     if (current.status.type === "active") assert.ok(Array.isArray(current.status.activeFlags));
     else assert.equal(current.status.type, "idle");
-    return current.status.type;
+    return current.status;
   };
+  const readStatus = async () => (await readThreadState()).type;
   const listQueue = () => reconnected.rpc("thread/queue/list", { threadId, limit: 1 });
   assert.equal(await readStatus(), "active");
   const nonempty = await listQueue();
@@ -222,6 +255,15 @@ wire_api = "responses"
     "native turn observed after reconnect",
   );
   console.log("Native PTY input accepted; reconnected structured client observed its completion.");
+
+  pty.child.stdin.write("approval\n");
+  await until(async () => {
+    const status = await readThreadState();
+    return status.type === "active" && status.activeFlags.includes("waitingOnApproval");
+  }, "TUI-originated approval visible to structured observer");
+  await assert.rejects(access(join(cwd, "approval-executed.txt")), { code: "ENOENT" });
+  console.log("TUI-originated command approval was visible; command execution remained pending.");
+
   pty.child.stdin.end();
   const [code] = await pty.done;
   assert.equal(code, 0, pty.stderr);

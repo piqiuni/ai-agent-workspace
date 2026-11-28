@@ -29,9 +29,14 @@ cargo build --locked --manifest-path scripts/codex-pty-smoke/Cargo.toml
 node scripts/smoke-codex-shared-session.mjs $bin scripts/codex-pty-smoke/target/debug/workspace-codex-pty-smoke.exe
 ```
 
-The fixture owns the temporary app-server, WebSocket token, read-only thread
+The fixture owns the temporary app-server, WebSocket token, isolated thread
 and synthetic Responses endpoint. It verifies that a structured client and
 the attached TUI can each submit in sequence, and that a reconnected
-structured client receives the next TUI turn's completion event. All model
-requests go to the local fixture and receive an intentional error. It does not
-exercise approvals, racing writes, Gateway ownership enforcement, or SSH.
+structured client receives the next TUI turn's completion event. Model
+requests stay on the local fixture; ordinary prompts complete without invoking
+an external model.
+
+The shared-session fixture also asks the TUI to run a synthetic command that
+requires approval. It checks that the structured observer sees the thread's
+`waitingOnApproval` status before the command executes. The pending request is
+never approved; process cleanup ends the isolated app-server.

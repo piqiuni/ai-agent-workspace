@@ -227,6 +227,16 @@ wire_api = "responses"
                         writer.write_all(b"\r")?;
                         writer.flush()?;
                     }
+                    "approval" => {
+                        writer.write_all(b"\x1b")?;
+                        writer.flush()?;
+                        thread::sleep(Duration::from_millis(150));
+                        writer.write_all(b"Smoke: request approval fixture")?;
+                        writer.flush()?;
+                        wait_for_output(&rx, &["Smoke: request approval fixture"])?;
+                        writer.write_all(b"\r")?;
+                        writer.flush()?;
+                    }
                     _ => return Err("Unknown fixture input".into()),
                 }
             }
