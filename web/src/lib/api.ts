@@ -858,20 +858,10 @@ export const api = {
     approvalId: string,
     decision: ApprovalDecision,
   ): Promise<{ ok: boolean }> {
-    try {
-      return await request<{ ok: boolean }>(
-        `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}`,
-        jsonBody({ decision }),
-      );
-    } catch (cause) {
-      if (!(cause instanceof ApiError) || (cause.status !== 404 && cause.status !== 405)) {
-        throw cause;
-      }
-      return request<{ ok: boolean }>(
-        `/hosts/${encodeURIComponent(hostId)}/requests/${encodeURIComponent(approvalId)}`,
-        jsonBody({ decision }),
-      );
-    }
+    return request<{ ok: boolean }>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}`,
+      jsonBody({ decision }),
+    );
   },
 
   async requests(hostId: string): Promise<{ requests: PendingRequest[] }> {

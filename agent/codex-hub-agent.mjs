@@ -6,6 +6,7 @@
 // target (`--listen ws://127.0.0.1:<port>`), forwards that port to this machine
 // with `ssh -L`, and multiplexes JSON-RPC frames over a single hub WebSocket.
 import fs from "node:fs";
+import { randomUUID } from "node:crypto";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -458,6 +459,7 @@ class HostRuntime {
     this.forward = null;
     this.socket = null;
     this.pending = new Map();
+    this.serverRequests = new Map();
     this.tails = new Map();
     this.tailCache = new Map();
     this.wsTunnels = new Map();
@@ -515,8 +517,13 @@ class HostRuntime {
           socket.addEventListener("error", () => reject(new Error("ws error")), { once: true });
         });
         this.socket = socket;
-        socket.addEventListener("message", (event) => this.onMessage(String(event.data)));
+        socket.addEventListener("message", (event) => {
+          if (this.socket === socket) this.onMessage(String(event.data));
+        });
         socket.addEventListener("close", () => {
+          if (this.socket !== socket) return;
+          this.socket = null;
+          this.invalidateServerRequests();
           if (this.state === "online") this.setState("offline", "app-server connection closed");
         });
         const init = await this.request("initialize", {
@@ -530,6 +537,10 @@ class HostRuntime {
         return;
       } catch (error) {
         this.error = error.message;
+        const socket = this.socket;
+        this.socket = null;
+        this.invalidateServerRequests();
+        socket?.close();
         await new Promise((resolve) => setTimeout(resolve, 700));
       }
     }
@@ -575,7 +586,21 @@ class HostRuntime {
     }
     if (typeof message.method === "string") {
       if (message.id !== undefined) {
-        this.handlers.onServerRequest(this.alias, message.id, message.method, message.params ?? {});
+        const { method } = message;
+        const params = message.params ?? {};
+        for (const [id, request] of this.serverRequests) {
+          if (request.nativeId === message.id) this.invalidateServerRequest(id, request);
+        }
+        const id = randomUUID();
+        this.serverRequests.set(id, { nativeId: message.id, threadId: params.threadId });
+        this.handlers.onServerRequest(this.alias, id, method, params);
+      } else if (message.method === "serverRequest/resolved") {
+        const { requestId, threadId } = message.params ?? {};
+        for (const [id, request] of this.serverRequests) {
+          if (request.nativeId === requestId && request.threadId === threadId) {
+            this.invalidateServerRequest(id, request);
+          }
+        }
       } else {
         this.handlers.onNotification(this.alias, message.method, message.params ?? {});
       }
@@ -589,9 +614,23 @@ class HostRuntime {
   }
 
   respond(id, result) {
-    if (!this.socket) return;
+    const request = this.serverRequests.get(id);
+    if (!request || this.socket?.readyState !== WebSocket.OPEN) return;
+    this.serverRequests.delete(id);
     const error = result && typeof result === "object" && "error" in result ? result.error : null;
-    this.socket.send(JSON.stringify(error ? { id, error } : { id, result: result ?? null }));
+    const nativeId = request.nativeId;
+    this.socket.send(JSON.stringify(error ? { id: nativeId, error } : { id: nativeId, result: result ?? null }));
+  }
+
+  invalidateServerRequest(id, request) {
+    this.serverRequests.delete(id);
+    this.handlers.onNotification(this.alias, "serverRequest/resolved", {
+      requestId: id, threadId: request.threadId,
+    });
+  }
+
+  invalidateServerRequests() {
+    for (const [id, request] of this.serverRequests) this.invalidateServerRequest(id, request);
   }
 
   async tail(filePath, bytes) {
@@ -855,6 +894,7 @@ class HostRuntime {
       /* ignore */
     }
     this.socket = null;
+    this.invalidateServerRequests();
     try {
       this.forward?.kill();
     } catch {
@@ -1360,7 +1400,7 @@ class Agent {
       },
       onServerRequest: (alias, id, method, params) => {
         const hostId = this.hostIds.get(alias);
-        if (hostId) this.send({ t: "srvReq", hostId, id, method, params });
+        if (hostId) this.send({ t: "srvReq", hostId, id, method, params, requestScope: "connection" });
       },
       onAgyEvent: (alias, conversationId, event) => {
         const hostId = this.hostIds.get(alias);
@@ -1479,6 +1519,7 @@ class Agent {
         state: runtime.state,
         error: runtime.error,
         providers: runtime.agy?.enabled ? ["codex", "agy"] : ["codex"],
+        requestScope: "connection",
       })),
     });
   }

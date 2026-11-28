@@ -5,6 +5,13 @@ import { pendingRequestsFor, respondToRequest } from "../hub.js";
 
 export const requestsRouter = express.Router();
 
+const nativeDecisions = new Map([
+  ["approved", "accept"], ["approve", "accept"], ["accept", "accept"],
+  ["approved_for_session", "acceptForSession"],
+  ["denied", "decline"], ["deny", "decline"], ["decline", "decline"],
+  ["abort", "cancel"],
+]);
+
 requestsRouter.get("/:id/requests", requireUser, (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
   const host = getHost(user.id, String(req.params.id));
@@ -47,22 +54,35 @@ requestsRouter.post(
       return;
     }
     const decision = String((req.body ?? {}).decision ?? "");
-    if (!["approved", "denied", "approve", "deny", "accept", "decline"].includes(decision)) {
-      res.status(400).json({ error: "decision must be approved or denied" });
+    const nativeDecision = nativeDecisions.get(decision);
+    if (!nativeDecision) {
+      res.status(400).json({ error: "invalid approval decision" });
       return;
     }
-    const normalized = /^(approve|accept)/.test(decision) ? "approved" : "denied";
+    const requestId = String(req.params.requestId);
+    const threadId = String(req.params.sid);
+    const request = pendingRequestsFor(user.id, host.id).find(
+      (entry) => entry.id === requestId && entry.params.threadId === threadId,
+    );
+    if (
+      request &&
+      request.method !== "item/commandExecution/requestApproval" &&
+      request.method !== "item/fileChange/requestApproval"
+    ) {
+      res.status(400).json({ error: "request does not accept an approval decision" });
+      return;
+    }
     const ok = respondToRequest(
       user.id,
       host.id,
-      String(req.params.requestId),
-      { decision: normalized },
-      String(req.params.sid),
+      requestId,
+      { decision: nativeDecision },
+      threadId,
     );
     if (!ok) {
       res.status(404).json({ error: "request is no longer pending" });
       return;
     }
-    res.json({ ok: true, decision: normalized });
+    res.json({ ok: true });
   },
 );

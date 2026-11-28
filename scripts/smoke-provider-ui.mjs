@@ -24,10 +24,10 @@ async function freePort() {
   return port;
 }
 
-function start(entry, env) {
+function start(entry, env, ipc = false) {
   const child = spawn(process.execPath, [entry], {
     env: { ...process.env, ...env },
-    stdio: ["ignore", "inherit", "inherit"],
+    stdio: ["ignore", "inherit", "inherit", ...(ipc ? ["ipc"] : [])],
     windowsHide: true,
   });
   children.push(child);
@@ -43,7 +43,7 @@ async function ready(url, child) {
   throw new Error(`Fixture did not start: ${url}`);
 }
 
-async function verifyPage(browser, url, storageState, hosts, width) {
+async function verifyPage(browser, url, storageState, hosts, width, fixture) {
   const context = await browser.newContext({
     storageState,
     viewport: { width, height: width === 390 ? 844 : 900 },
@@ -106,6 +106,23 @@ async function verifyPage(browser, url, storageState, hosts, width) {
     await input.fill("Review @example");
     await page.getByRole("button", { name: /example\.ts/ }).click();
     assert.equal(await input.inputValue(), "Review @src/example.ts ");
+
+    const approvalRows = page.locator(".transcript-body .approval-row");
+    fixture.send({ type: "approval-fixture", action: "publish", id: width, reason: "Fixture approval to expire" });
+    const expiredRow = approvalRows.filter({ hasText: "Fixture approval to expire" });
+    await expiredRow.waitFor();
+    fixture.send({ type: "approval-fixture", action: "resolve", id: width });
+    await expiredRow.waitFor({ state: "detached" });
+
+    fixture.send({ type: "approval-fixture", action: "publish", id: width, reason: "Fixture approval to deny" });
+    const activeRow = approvalRows.filter({ hasText: "Fixture approval to deny" });
+    await activeRow.waitFor();
+    const [decision] = await Promise.all([
+      page.waitForResponse((response) => /\/sessions\/[^/]+\/approvals\/[^/]+$/.test(new URL(response.url()).pathname)),
+      activeRow.getByRole("button", { name: "Deny", exact: true }).click(),
+    ]);
+    assert.ok(decision.ok());
+    await activeRow.waitFor({ state: "detached" });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.deepEqual(errors, []);
     console.log(`Provider UI passed at ${width}px.`);
@@ -121,7 +138,7 @@ try {
   const fixture = start("scripts/fixtures/resource-baseline-app-server.mjs", {
     RESOURCE_BASELINE_FIXTURE_PORT: String(fixturePort),
     RESOURCE_BASELINE_CODEX_HOME: temp,
-  });
+  }, true);
   const username = "provider-smoke";
   const password = randomBytes(24).toString("hex");
   const hub = start("server/dist/index.js", {
@@ -176,8 +193,8 @@ try {
     }
   })();
   agentPoll = { stop, poll };
-  await verifyPage(browser, url, storageState, { codex: codex.id, agy: agy.id }, 1440);
-  await verifyPage(browser, url, storageState, { codex: codex.id, agy: agy.id }, 390);
+  await verifyPage(browser, url, storageState, { codex: codex.id, agy: agy.id }, 1440, fixture);
+  await verifyPage(browser, url, storageState, { codex: codex.id, agy: agy.id }, 390, fixture);
 } finally {
   agentPoll?.stop.abort();
   try {

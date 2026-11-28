@@ -66,6 +66,19 @@ const server = http.createServer((request, response) => {
 });
 
 const sockets = new WebSocketServer({ server });
+process.on("message", (message) => {
+  if (message?.type !== "approval-fixture") return;
+  const frame = message.action === "resolve"
+    ? { method: "serverRequest/resolved", params: { threadId, requestId: message.id } }
+    : {
+        id: message.id,
+        method: "item/commandExecution/requestApproval",
+        params: { threadId, turnId, itemId: "approval-fixture", reason: message.reason },
+      };
+  for (const socket of sockets.clients) {
+    if (socket.readyState === 1) socket.send(JSON.stringify(frame));
+  }
+});
 sockets.on("connection", (socket) => {
   socket.on("message", (raw) => {
     let message;
@@ -74,7 +87,7 @@ sockets.on("connection", (socket) => {
     } catch {
       return;
     }
-    if (message.id === undefined) return;
+    if (message.id === undefined || typeof message.method !== "string") return;
 
     let result = {};
     if (message.method === "initialize") {

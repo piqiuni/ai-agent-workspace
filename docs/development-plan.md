@@ -192,7 +192,8 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - Provider 描述通过已存在的连接报告运行状态，不在查询时探活。实测隔离 Hub 通过本机真实 Codex `0.172.0` 握手取得版本，断线后清除版本并标为离线；未使用真实账户或提交模型请求。AGY/Claude 不推断原生版本，仍待单独验证。
 - 隔离 PTY smoke 已在 Windows ConPTY / Codex `0.172.0` 验证 `--no-daemon` 和 TUI `--remote` 连本机 app-server 两条路径：原生 `/` 补全、执行 `/status`、原生 `@` 文件候选。复跑见 [`scripts/codex-pty-smoke/README.md`](../scripts/codex-pty-smoke/README.md)。
 - 同一隔离会话实测：原生 TUI 附着时结构化客户端仍可提交；该连接重建后，TUI 可提交且新连接收到同一会话的完成事件。不能用共享 app-server 的连接状态或 `active writer` 回退来实现通道互斥。
-- WP3.1 整项仍未完成：按 [ADR 0005](adr/0005-codex-input-ownership.md) 先绑定审批来源连接、验证失效和重连，再实现 Gateway 管理会话的单写者仲裁、显式换手与 PTY 接入。Composer 仍不发送命令形输入；原生审批分发、未知结果恢复、SSH 与外部会话写入权仍未验收。
+- Codex 结构化审批使用 Hub 生成的申请 ID，绑定原始连接及会话；关闭连接、Provider 标记已处理或已提交决策时失效，重连不重放旧审批。实测 Hub 直连复用原生 ID 不串单，并用实际 Agent 进程连接合成 app-server 验证转发及上游断线清理；旧 Agent 需升级才可转发结构化审批。
+- WP3.1 整项仍未完成：按 [ADR 0005](adr/0005-codex-input-ownership.md) 实现 Gateway 管理会话的单写者仲裁、显式换手与 PTY 接入。Composer 仍不发送命令形输入；原生审批分发、未知结果恢复、SSH 与外部会话写入权仍未验收。
 
 ## WP4 · Windows 单主机 Gateway 与环境管理
 
@@ -324,4 +325,4 @@ UI、API 契约测试和 Provider capability 梳理可以并行；跨机器引�
 
 ## 下一步
 
-WP1.1–WP1.5、WP2.1–WP2.5 已完成。WP2.6 的 fork 归档级联已实现；依赖真实委派运行时的 pending-settle 延后到 WP8。当前推进 WP3.1：已验证同一会话可从两条通道提交，下一步先补审批连接绑定与重连验收，再实现显式输入权切换。
+WP1.1–WP1.5、WP2.1–WP2.5 已完成。WP2.6 的 fork 归档级联已实现；依赖真实委派运行时的 pending-settle 延后到 WP8。当前推进 WP3.1：审批连接绑定已通过 fixture 验收，下一步实现 Gateway 管理会话的单写者仲裁与显式输入权切换。

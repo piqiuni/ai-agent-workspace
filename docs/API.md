@@ -257,7 +257,9 @@ Hub-owned read/archive state without modifying native histories.
 | GET | `/api/hosts/:id/sessions/:sid` | `turns`, `itemsView` | `{ session, turns: [Turn], nextCursor }` |
 | GET | `/api/hosts/:id/projects` | - | `{ projects: [{ id, name, roots }] }` |
 | GET | `/api/hosts/:id/models` | - | `{ models: [{ id, displayName, isDefault, supportedReasoningEfforts }] }` |
-| GET | `/api/hosts/:id/sessions/:sid/stream` | SSE | `event: snapshot / turn / item / status / approval / error` |
+| GET | `/api/hosts/:id/sessions/:sid/stream` | SSE | `event: snapshot / turn / item / status / request-state / request / request-invalidated / error` |
+| GET | `/api/hosts/:id/requests` | - | `{ requests: [{ id, method, params, at }] }` |
+| POST | `/api/hosts/:id/requests/:requestId` | native result | `{ ok }` for requests without a `threadId` |
 | POST | `/api/hosts/:id/sessions/:sid/messages` | body | `{ ok, mode, turnId?, queued? }` |
 | POST | `/api/hosts/:id/sessions/:sid/interrupt` | `{ turnId? }` | `{ ok }` |
 | POST | `/api/hosts/:id/sessions/:sid/approvals/:approvalId` | `{ decision }` | `{ ok }` |
@@ -475,7 +477,9 @@ use the cookie without forwarding the hub `ch_session` cookie.
 event: snapshot      data: { session, turns }
 event: item          data: { turnId, item }
 event: turn          data: { turnId, status }
-event: request       data: { id, method, params }   # approval / user input
+event: request-state data: { requests: [{ id, method, params }] }
+event: request       data: { id, method, params }
+event: request-invalidated data: { id }
 event: status        data: { threadId, status }
 event: notification  data: { method, params }       # other protocol events
 event: error         data: { message }
@@ -484,4 +488,17 @@ event: error         data: { message }
 The stream is resumable: the client sends `Last-Event-ID`; the hub replays the
 last 200 events it retained for that thread. Snapshots are authoritative reads
 and are emitted when any turn id, status or item text length changes, so a long
-streaming message keeps growing on screen without a full re-render.
+streaming message keeps growing on screen without a full re-render. Request
+events are not replayed. Each SSE attach gets current pending requests, followed
+by new requests and invalidations. A request ID is an opaque Hub-issued handle
+bound to the original transport and thread, not a Provider JSON-RPC ID. A
+resolved or disconnected request returns 404 even if the Provider reuses its
+original ID. Session-bound decisions must use the session approval endpoint.
+
+The structured approval UI handles Codex command and file-change requests.
+`approved`, `approved_for_session`, `denied`, and `abort` map to native
+`accept`, `acceptForSession`, `decline`, and `cancel`. Other request types
+do not accept these generic decisions. Agent forwarding requires a connector
+that marks server requests with `requestScope: "connection"`; upgrade older
+connectors before using structured approvals. An HTTP 200 reports dispatch
+to the original transport, not confirmed execution of the action.

@@ -495,6 +495,11 @@ sessionsRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Request
 
   let metaSession: ReturnType<typeof mapThread> | null = cachedSummary(hostId, threadId);
 
+  // Approvals are live handles, not transcript history. Rebuild them from
+  // current state on each SSE attachment instead of replaying old handles.
+  const sendRequestState = (event: string, data: unknown): void => {
+    if (!closed) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
   const unsubscribe = connection.subscribe((event) => {
     if (!("method" in event)) return;
     const candidate = event as unknown as {
@@ -509,10 +514,14 @@ sessionsRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Request
       if (!thread || String(thread.id ?? "") !== threadId) return;
     }
     if (candidate.id !== undefined) {
-      send("request", candidate);
+      sendRequestState("request", { id: candidate.id, method: candidate.method, params });
       return;
     }
     const method = candidate.method;
+    if (method === "hub/requestInvalidated") {
+      sendRequestState("request-invalidated", { id: params.requestId });
+      return;
+    }
     if (method.startsWith("item/")) {
       const item = params.item as Record<string, unknown> | undefined;
       if (item && typeof item === "object") {
@@ -528,6 +537,11 @@ sessionsRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Request
       return;
     }
     send("notification", { method, params });
+  });
+  sendRequestState("request-state", {
+    requests: connection.listPendingRequests()
+      .filter((entry) => entry.params.threadId === threadId)
+      .map(({ id, method, params }) => ({ id, method, params })),
   });
 
   // Install cleanup before the initial async reads: the browser can leave

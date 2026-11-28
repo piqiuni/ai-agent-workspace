@@ -20,6 +20,7 @@ export interface AgentHostInfo {
   state?: "online" | "offline" | "starting";
   error?: string;
   providers?: string[];
+  requestScope?: "connection";
 }
 
 export interface AgentSession {
@@ -36,12 +37,15 @@ export interface AgentSession {
   agyPending: Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>;
   agyListeners: Map<string, Set<(conversationId: string, event: Record<string, unknown>) => void>>;
   listeners: Map<string, Set<(event: HostEvent) => void>>;
+  closeListeners: Set<() => void>;
+  seenServerRequests: Set<string>;
   connectedAt: number;
   lastFrameAt: number;
 }
 
 const sessions = new Map<string, AgentSession>();
 const AGENT_LINK_TIMEOUT_MS = 45_000;
+const AGENT_REQUEST_HISTORY_LIMIT = 2_000;
 let nextAgentRequestId = 1;
 let serviceSocketHandler: ((frame: Record<string, unknown>) => void) | null = null;
 let agentClosedHandler: ((agentId: string) => void) | null = null;
@@ -141,12 +145,12 @@ export function registerAgentSocket(socket: WebSocket, token: string): AgentSess
   if (!agent) return null;
   const previous = sessions.get(agent.id);
   if (previous) {
+    dropAgentSocket(agent.id, previous);
     try {
       previous.socket?.close();
     } catch {
       /* ignore */
     }
-    sessions.delete(agent.id);
   }
   const session: AgentSession = {
     agentId: agent.id,
@@ -162,6 +166,8 @@ export function registerAgentSocket(socket: WebSocket, token: string): AgentSess
     agyPending: new Map(),
     agyListeners: new Map(),
     listeners: new Map(),
+    closeListeners: new Set(),
+    seenServerRequests: new Set(),
     connectedAt: Date.now(),
     lastFrameAt: Date.now(),
   };
@@ -170,10 +176,12 @@ export function registerAgentSocket(socket: WebSocket, token: string): AgentSess
   return session;
 }
 
-export function dropAgentSocket(agentId: string): void {
+export function dropAgentSocket(agentId: string, expectedSession?: AgentSession): void {
   const session = sessions.get(agentId);
-  if (!session) return;
+  if (!session || (expectedSession && session !== expectedSession)) return;
   sessions.delete(agentId);
+  for (const listener of session.closeListeners) listener();
+  session.closeListeners.clear();
   agentClosedHandler?.(agentId);
   for (const map of session.pending.values()) {
     for (const entry of map.values()) entry.reject(new Error("agent disconnected"));
@@ -215,6 +223,8 @@ export function pollAgentFrames(token: string): { session: AgentSession; frames:
     agyPending: new Map(),
     agyListeners: new Map(),
     listeners: new Map(),
+    closeListeners: new Set(),
+    seenServerRequests: new Set(),
     connectedAt: Date.now(),
     lastFrameAt: Date.now(),
   };
@@ -230,6 +240,7 @@ export function agentSessionByToken(token: string): AgentSession | null {
 }
 
 export function handleAgentFrame(session: AgentSession, frame: Record<string, unknown>): void {
+  if (sessions.get(session.agentId) !== session) return;
   session.lastFrameAt = Date.now();
   const type = String(frame.t ?? "");
   if (type === "svcws") {
@@ -339,16 +350,31 @@ export function handleAgentFrame(session: AgentSession, frame: Record<string, un
     return;
   }
   if (type === "notify" || type === "srvReq") {
+    if (type === "srvReq" && (frame.requestScope !== "connection" || typeof frame.id !== "string")) return;
     const hostId = String(frame.hostId ?? "");
+    const params = (frame.params as Record<string, unknown>) ?? {};
+    const requestId = type === "srvReq" ? frame.id
+      : frame.method === "serverRequest/resolved" ? params.requestId : undefined;
+    if (typeof requestId === "string") {
+      const key = `${hostId}:${requestId}`;
+      // Poll batches can retry or arrive out of order. An invalidation also
+      // reserves the ID, so a delayed request cannot revive an old approval.
+      if (type === "srvReq" && session.seenServerRequests.has(key)) return;
+      session.seenServerRequests.add(key);
+      if (session.seenServerRequests.size > AGENT_REQUEST_HISTORY_LIMIT) {
+        const oldest = session.seenServerRequests.values().next().value;
+        if (oldest !== undefined) session.seenServerRequests.delete(oldest);
+      }
+    }
     const listeners = session.listeners.get(hostId);
     if (!listeners) return;
     const event =
       type === "notify"
-        ? { method: String(frame.method ?? ""), params: (frame.params as Record<string, unknown>) ?? {} }
+        ? { method: String(frame.method ?? ""), params }
         : {
             id: (frame.id as number | string) ?? 0,
             method: String(frame.method ?? ""),
-            params: (frame.params as Record<string, unknown>) ?? {},
+            params,
           };
     for (const listener of listeners) listener(event as HostEvent);
     return;
@@ -370,8 +396,18 @@ export function subscribeAgentHost(
   };
 }
 
-export function agentRespond(session: AgentSession, hostId: string, requestId: number | string, result: unknown): void {
-  send(session, { t: "srvResp", hostId, id: requestId, result });
+function agentRespond(session: AgentSession, hostId: string, requestId: number | string, result: unknown): void {
+  if (sessions.get(session.agentId) !== session || !agentHasRecentHeartbeat(session)) {
+    throw new Error("agent link is no longer available");
+  }
+  const frame = { t: "srvResp", hostId, id: requestId, result };
+  if (session.socket) {
+    if (session.socket.readyState !== 1) throw new Error("agent socket is not open");
+    session.socket.send(JSON.stringify(frame));
+  } else {
+    if (session.outbox.length >= 500) throw new Error("agent response queue is full");
+    session.outbox.push(frame);
+  }
 }
 
 export async function agentTail(
@@ -507,10 +543,12 @@ export class AgentTransport implements Transport {
     onClose?: (error?: Error) => void;
   } = {};
   private unsubscribe: (() => void) | null = null;
+  private readonly onSessionClose = () => this.close();
 
   constructor(session: AgentSession, hostId: string) {
     this.session = session;
     this.hostId = hostId;
+    session.closeListeners.add(this.onSessionClose);
   }
 
   setHandlers(handlers: {
@@ -592,8 +630,11 @@ export class AgentTransport implements Transport {
   }
 
   close(): void {
+    if (this.closed) return;
     this.closed = true;
     this.unsubscribe?.();
+    this.session.closeListeners.delete(this.onSessionClose);
+    this.handlers.onClose?.();
   }
 }
 

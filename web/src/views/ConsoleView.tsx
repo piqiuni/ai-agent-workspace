@@ -167,11 +167,15 @@ function readApprovalEvent(data: unknown): ApprovalEvent | null {
 function readPendingRequest(data: unknown): ApprovalEvent | null {
   const record = asRecord(data);
   if (!record) return null;
+  const method = readString(record, 'method');
+  if (method !== 'item/commandExecution/requestApproval' && method !== 'item/fileChange/requestApproval') {
+    return null;
+  }
   const rawId = record.id;
   if (typeof rawId !== 'string' && typeof rawId !== 'number') return null;
   return {
     approvalId: String(rawId),
-    kind: readString(record, 'method') ?? 'request',
+    kind: method,
     params: record.params,
   };
 }
@@ -555,6 +559,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             if (!active) return;
             setStreamPhase(phase);
             setStreamAttempt(attempt);
+            if (phase === 'retrying' && !selectedAgyId) setApprovals([]);
           },
           onEvent: (event, data) => {
             if (!active) return;
@@ -679,6 +684,21 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               if (approval) addApproval(approval);
               return;
             }
+            if (event === 'request-state') {
+              const requests = asRecord(data)?.requests;
+              if (Array.isArray(requests)) {
+                setApprovals(requests.flatMap((request) => {
+                  const approval = readPendingRequest(request);
+                  return approval ? [approval] : [];
+                }));
+              }
+              return;
+            }
+            if (event === 'request-invalidated') {
+              const id = asRecord(data)?.id;
+              setApprovals((current) => current.filter((entry) => entry.approvalId !== id));
+              return;
+            }
             if (event === 'error') {
               const record = asRecord(data);
               const message = record ? readString(record, 'message') : null;
@@ -695,29 +715,6 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     handle = selectedAgyId
       ? connectAgyStream(selectedHostId, selectedAgyId, streamCallbacks)
       : connectSessionStream(selectedHostId, selectedSessionId, streamCallbacks);
-    if (selectedAgyId) {
-      // AGY is not a Codex app-server, so pending approvals do not apply.
-    } else {
-    void api
-          .requests(selectedHostId)
-          .then((result) => {
-            if (!active) return;
-            for (const request of result.requests) {
-              const params = asRecord(request.params);
-              const threadId = params ? readString(params, 'threadId') : null;
-              if (threadId && threadId !== selectedSessionId) continue;
-              addApproval({
-                approvalId: String(request.id),
-                kind: request.method,
-                params: request.params,
-              });
-            }
-          })
-          .catch(() => {
-            // The pending-request route is an additive fallback; the stream
-            // still carries approvals on implementations that only expose SSE.
-          });
-    }
 
     // The SSE stream sends header + snapshot itself. Reading the same thread a
     // second time here doubled the first-open latency, so only fall back when
@@ -872,6 +869,9 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         current.filter((entry) => entry.approvalId !== approval.approvalId),
       );
     } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 404) {
+        setApprovals((current) => current.filter((entry) => entry.approvalId !== approval.approvalId));
+      }
       setError(messageOf(cause, 'Could not submit approval'));
     } finally {
       setApprovalBusyId(null);

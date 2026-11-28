@@ -126,6 +126,13 @@ function observeRuntime(
 
 export function providerCapabilityDescriptor(host: HostRow, provider: ProviderId): ProviderCapabilityDescriptor {
   const descriptor = adapterDescriptor(host.config, provider);
+  if (descriptor.availability === "available" && provider === "codex" && host.config.kind === "agent") {
+    const session = agentSessionFor(host.userId, host.id);
+    const info = session && agentHasRecentHeartbeat(session) ? session.hosts.get(host.config.agentAlias ?? "") : null;
+    descriptor.capabilities.approval = info
+      ? info.requestScope === "connection" ? "supported" : "unsupported"
+      : "unknown";
+  }
   return {
     ...descriptor,
     ...(descriptor.availability === "available"

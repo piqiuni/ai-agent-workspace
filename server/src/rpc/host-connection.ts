@@ -17,6 +17,13 @@ export interface HostState {
 
 export type HostEvent = Notification | ServerRequest;
 
+export interface PendingRequest extends ServerRequest {
+  id: string;
+  hostId: string;
+  userId: string;
+  at: number;
+}
+
 const INIT_TIMEOUT_MS = Number(process.env.CODEX_HUB_INIT_TIMEOUT_MS || 25_000);
 
 function quote(value: string): string {
@@ -102,7 +109,13 @@ export class HostConnection {
   private transport: Transport | null = null;
   private managedChild: ReturnType<typeof spawn> | null = null;
   private listeners = new Set<(event: HostEvent) => void>();
+  private pendingRequests = new Map<string, {
+    request: PendingRequest;
+    nativeId: ServerRequest["id"];
+    transport: Transport;
+  }>();
   private connecting: Promise<void> | null = null;
+  private disposed = false;
   private lastUsedAt = Date.now();
 
   constructor(host: HostRow) {
@@ -126,7 +139,56 @@ export class HostConnection {
     for (const listener of this.listeners) listener(event);
   }
 
+  listPendingRequests(): PendingRequest[] {
+    if (!this.connected) return [];
+    return [...this.pendingRequests.values()].map(({ request }) => request);
+  }
+
+  private invalidateRequest(request: PendingRequest): void {
+    this.pendingRequests.delete(request.id);
+    this.emit({
+      method: "hub/requestInvalidated",
+      params: { requestId: request.id, threadId: request.params.threadId },
+    });
+  }
+
+  private detachTransport(transport: Transport): void {
+    if (this.transport === transport) this.transport = null;
+    for (const entry of this.pendingRequests.values()) {
+      if (entry.transport === transport) this.invalidateRequest(entry.request);
+    }
+  }
+
+  private receiveRequest(transport: Transport, native: ServerRequest): void {
+    if (this.transport !== transport || transport.closed) return;
+    const prior = [...this.pendingRequests.values()].find((entry) => entry.nativeId === native.id);
+    if (prior) this.invalidateRequest(prior.request);
+    const request: PendingRequest = {
+      ...native,
+      id: crypto.randomUUID(),
+      hostId: this.host.id,
+      userId: this.host.userId,
+      at: Date.now(),
+    };
+    this.pendingRequests.set(request.id, { request, nativeId: native.id, transport });
+    this.emit(request);
+  }
+
+  private receiveNotification(transport: Transport, notification: Notification): void {
+    if (this.transport !== transport || transport.closed) return;
+    if (notification.method === "serverRequest/resolved") {
+      const { requestId, threadId } = notification.params;
+      const entry = [...this.pendingRequests.values()].find((entry) =>
+        entry.nativeId === requestId && entry.request.params.threadId === threadId,
+      );
+      if (entry) this.invalidateRequest(entry.request);
+      return;
+    }
+    this.emit(notification);
+  }
+
   async ensureConnected(): Promise<Transport> {
+    if (this.disposed) throw new Error("host connection was replaced");
     if (!this.connecting && this.transport && !this.transport.closed) {
       this.lastUsedAt = Date.now();
       return this.transport;
@@ -174,19 +236,23 @@ export class HostConnection {
       throw error;
     }
 
+    if (this.disposed) {
+      transport.close();
+      throw new Error("host connection was replaced");
+    }
+    this.transport = transport;
     transport.setHandlers({
-      onNotification: (notification: Notification) => this.emit(notification),
-      onServerRequest: (request: ServerRequest) => this.emit(request),
+      onNotification: (notification) => this.receiveNotification(transport, notification),
+      onServerRequest: (request) => this.receiveRequest(transport, request),
       onClose: (error?: Error) => {
         if (this.transport === transport) {
           this.state.status = "offline";
           this.state.error = error?.message ?? "connection closed";
-          this.transport = null;
         }
+        this.detachTransport(transport);
       },
     });
 
-    this.transport = transport;
     if (config.kind === "agent") {
       const state = agentHostState(this.host.userId, this.host.id);
       this.state.serverVersion = agentVersionFor(this.host.userId, this.host.id) ?? "agent";
@@ -212,6 +278,7 @@ export class HostConnection {
         },
         INIT_TIMEOUT_MS,
       );
+      if (this.transport !== transport || transport.closed) throw new Error("connection closed during initialization");
       transport.notify("initialized", {});
       this.state.serverVersion = init?.userAgent ?? null;
       this.state.codexHome = init?.codexHome ?? null;
@@ -222,7 +289,7 @@ export class HostConnection {
       const message = (error as Error).message || "initialize failed";
       this.state.status = /auth|login/i.test(message) ? "auth-required" : "offline";
       this.state.error = message;
-      this.transport = null;
+      this.detachTransport(transport);
       transport.close();
       throw error;
     }
@@ -265,17 +332,27 @@ export class HostConnection {
     return transport.request<T>(method, params, timeoutMs);
   }
 
-  respond(id: number | string, result: unknown): void {
-    this.transport?.respond(id, result);
-  }
-
-  respondError(id: number | string, code: number, message: string): void {
-    this.transport?.respondError(id, code, message);
+  respond(id: string, result: unknown, expectedThreadId?: string): boolean {
+    const entry = this.pendingRequests.get(id);
+    if (!entry || entry.transport !== this.transport || entry.transport.closed) return false;
+    if (entry.request.params.threadId !== expectedThreadId) return false;
+    try {
+      entry.transport.respond(entry.nativeId, result);
+      return this.transport === entry.transport && !entry.transport.closed;
+    } catch {
+      return false;
+    } finally {
+      if (this.pendingRequests.has(id)) this.invalidateRequest(entry.request);
+    }
   }
 
   close(): void {
-    this.transport?.close();
-    this.transport = null;
+    this.disposed = true;
+    const transport = this.transport;
+    if (transport) {
+      transport.close();
+      this.detachTransport(transport);
+    }
     try {
       this.managedChild?.kill();
     } catch {

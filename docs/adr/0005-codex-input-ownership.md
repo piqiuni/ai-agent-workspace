@@ -35,5 +35,10 @@ disconnect or a race between turns.
    Gateway-managed sessions and keep external attachment read-only until
    its boundaries are verified.
 
-The smoke test is evidence for the decision, not the implementation of these
-guards. See WP3.1 for implementation and acceptance.
+## Implementation Status
+
+Structured approval handles now expire with their origin transport or Provider
+resolution. The browser rebuilds approval state on stream attach rather than
+replaying approval actions. The Agent connector also binds forwarded requests
+to its upstream connection; older connectors must be upgraded to forward them.
+Gateway input ownership and PTY handoff are still pending.

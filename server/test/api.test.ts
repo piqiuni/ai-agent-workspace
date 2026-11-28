@@ -7,6 +7,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
+import { createServer } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 
 const repo = path.resolve(import.meta.dirname, "..", "..");
@@ -415,7 +416,11 @@ test("api", async (t) => {
   const appServerSockets = new Set<WebSocket>();
   const rpcResponses: Record<string, unknown>[] = [];
   let indexedThreadSocket: WebSocket | null = null;
-  const fakeAppServer = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  const appServerHttp = createServer((req, res) => {
+    res.writeHead(req.url === "/readyz" ? 200 : 404).end();
+  });
+  const fakeAppServer = new WebSocketServer({ server: appServerHttp });
+  let agentProviderSocket: WebSocket | null = null;
   fakeAppServer.on("connection", (socket, upgrade) => {
     appServerSockets.add(socket);
     socket.on("close", () => appServerSockets.delete(socket));
@@ -437,6 +442,9 @@ test("api", async (t) => {
         return;
       }
       rpcCalls.push({ method: request.method, params: request.params ?? {} });
+      if (request.method === "initialize" && (request.params?.clientInfo as { name?: string })?.name === "codex_hub_agent") {
+        agentProviderSocket = socket;
+      }
       if (request.method === "initialize" && upgrade.url === "/requires-login") {
         socket.send(JSON.stringify({
           id: request.id,
@@ -556,10 +564,12 @@ test("api", async (t) => {
       }
     });
   });
-  await once(fakeAppServer, "listening");
+  appServerHttp.listen(0, "127.0.0.1");
+  await once(appServerHttp, "listening");
   t.after(async () => {
     for (const socket of fakeAppServer.clients) socket.terminate();
     await new Promise<void>((resolve) => fakeAppServer.close(() => resolve()));
+    await new Promise<void>((resolve) => appServerHttp.close(() => resolve()));
   });
   const fakeAddress = fakeAppServer.address();
   assert.ok(fakeAddress && typeof fakeAddress !== "string");
@@ -1534,32 +1544,51 @@ test("api", async (t) => {
       reason: "Run the requested test command?",
     },
   }));
-  const approvalEvent = await readUntil(firstReader, /event: request/);
+  const approvalEvent = await readUntil(firstReader, /event: request\ndata:/);
   assert.match(approvalEvent, /event: request/);
   assert.match(approvalEvent, /Run the requested test command/);
   const pendingRequests = await call(`/api/hosts/${rpcHostId}/requests`);
   assert.equal(pendingRequests.status, 200);
-  assert.ok(
-    (pendingRequests.body as { requests: Array<{ id: number }> }).requests.some(
-      (request) => request.id === 9001,
-    ),
-  );
+  const approvalId = (pendingRequests.body as { requests: Array<{ id: string }> }).requests[0]?.id;
+  assert.match(String(approvalId), /^[0-9a-f-]{36}$/i);
+  assert.match(approvalEvent, new RegExp(String(approvalId)));
+  const approvalPath = (requestId: string, thread = "indexed-codex-thread-1") =>
+    `/api/hosts/${rpcHostId}/sessions/${thread}/approvals/${requestId}`;
 
   const wrongThreadDecision = await call(
-    `/api/hosts/${rpcHostId}/sessions/some-other-thread/approvals/9001`,
+    approvalPath(approvalId, "some-other-thread"),
     { method: "POST", body: { decision: "approved" } },
   );
   assert.equal(wrongThreadDecision.status, 404);
   assert.equal(rpcResponses.some((response) => response.id === 9001), false);
-  const approvalDecision = await call(
-    `/api/hosts/${rpcHostId}/sessions/indexed-codex-thread-1/approvals/9001`,
-    { method: "POST", body: { decision: "approved" } },
-  );
-  assert.equal(approvalDecision.status, 200);
-  assert.deepEqual(
-    rpcResponses.find((response) => response.id === 9001),
-    { id: 9001, result: { decision: "approved" } },
-  );
+  const approvalHostFallback = await call(`/api/hosts/${rpcHostId}/requests/${approvalId}`, {
+    method: "POST", body: { decision: "accept" },
+  });
+  assert.equal(approvalHostFallback.status, 404);
+
+  const approvalParams = {
+    threadId: "indexed-codex-thread-1", turnId: "fixture-live-turn", itemId: "fixture-command",
+  };
+  const resolved = readUntil(firstReader, /event: request-invalidated/);
+  indexedThreadSocket.send(JSON.stringify({
+    method: "serverRequest/resolved", params: { threadId: approvalParams.threadId, requestId: 9001 },
+  }));
+  assert.match(await resolved, new RegExp(approvalId));
+  assert.equal((await call(approvalPath(approvalId), {
+    method: "POST", body: { decision: "approved" },
+  })).status, 404);
+
+  const oldPending = readUntil(firstReader, /Before reconnect/);
+  indexedThreadSocket.send(JSON.stringify({
+    id: 9001, method: "item/commandExecution/requestApproval",
+    params: { ...approvalParams, reason: "Before reconnect" },
+  }));
+  const oldId = JSON.parse((await oldPending).match(/event: request\ndata: (.+)/)![1]).id as string;
+  const invalidated = readUntil(firstReader, /event: request-invalidated/);
+  const originalSocket = indexedThreadSocket;
+  originalSocket.terminate();
+  assert.match(await invalidated, new RegExp(oldId));
+  assert.deepEqual((await call(`/api/hosts/${rpcHostId}/requests`)).body, { requests: [] });
   await firstReader.cancel();
 
   const reconnect = await fetch(streamUrl, {
@@ -1568,11 +1597,144 @@ test("api", async (t) => {
   });
   assert.equal(reconnect.status, 200);
   const reconnectReader = reconnect.body!.getReader();
-  const replayedEvent = await readUntil(reconnectReader, /event: turn/);
+  const replayedEvent = await readUntil(reconnectReader, /event: snapshot/);
   assert.match(replayedEvent, /event: turn/);
   assert.match(replayedEvent, /fixture-live-turn/);
   assert.equal(Number(replayedEvent.match(/id: (\d+)\nevent: turn/)?.[1]), incrementalId);
+  assert.match(replayedEvent, /event: request-state\ndata: \{"requests":\[\]\}/);
+  assert.doesNotMatch(replayedEvent, new RegExp(oldId));
+  assert.notEqual(indexedThreadSocket, originalSocket);
+  indexedThreadSocket.send(JSON.stringify({
+    id: 9001, method: "item/commandExecution/requestApproval",
+    params: { ...approvalParams, reason: "After reconnect" },
+  }));
+  const newEvent = await readUntil(reconnectReader, /After reconnect/);
+  const newId = JSON.parse(newEvent.match(/event: request\ndata: (.+)/)![1]).id as string;
+  assert.notEqual(newId, oldId);
+  for (const staleId of [approvalId, oldId, "9001"]) {
+    assert.equal((await call(approvalPath(staleId), {
+      method: "POST", body: { decision: "approved" },
+    })).status, 404);
+  }
+  assert.equal(rpcResponses.some((response) => response.id === 9001), false);
+
+  const activeReconnect = await fetch(streamUrl, { headers: { cookie }, signal: AbortSignal.timeout(15_000) });
+  const activeReader = activeReconnect.body!.getReader();
+  assert.match(await readUntil(activeReader, /event: request-state/), new RegExp(newId));
+  const settled = readUntil(activeReader, /event: request-invalidated/);
+  const approvalDecision = await call(approvalPath(newId), { method: "POST", body: { decision: "denied" } });
+  assert.equal(approvalDecision.status, 200);
+  assert.match(await settled, new RegExp(newId));
+  assert.deepEqual(
+    rpcResponses.find((response) => response.id === 9001),
+    { id: 9001, result: { decision: "decline" } },
+  );
+  assert.equal((await call(approvalPath(newId), {
+    method: "POST", body: { decision: "approved" },
+  })).status, 404);
+  await activeReader.cancel();
   await reconnectReader.cancel();
+
+  const agentDir = path.join(dataDir, "approval-fixture-agent");
+  fs.mkdirSync(agentDir);
+  fs.writeFileSync(path.join(agentDir, "config.json"), JSON.stringify({
+    hubUrl: BASE,
+    token: (registeredAgent.body as { token: string }).token,
+    hosts: ["local"],
+    labels: { local: "Approval fixture Agent" },
+    basePort: fakeAddress.port,
+  }));
+  const fixtureAgent = spawn(process.execPath, ["agent/codex-hub-agent.mjs"], {
+    cwd: repo,
+    env: {
+      ...process.env,
+      CODEX_HUB_AGENT_DIR: agentDir,
+      CODEX_HUB_AGENT_CODEX: path.join(agentDir, "no-real-codex"),
+    },
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  const agentExited = once(fixtureAgent, "exit");
+  t.after(async () => {
+    if (fixtureAgent.exitCode === null && fixtureAgent.signalCode === null) fixtureAgent.kill();
+    await agentExited;
+  });
+  const waitForFixture = async <T>(read: () => Promise<T | undefined>, label: string): Promise<T> => {
+    for (let i = 0; i < 80; i += 1) {
+      const value = await read();
+      if (value !== undefined) return value;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.fail(`fixture timed out: ${label}`);
+  };
+  const connectorHost = await waitForFixture(async () => {
+    const payload = (await call("/api/hosts")).body as { hosts: Array<{ id: string; name: string }> };
+    return payload.hosts.find((entry) => entry.name === "Approval fixture Agent");
+  }, "agent discovery");
+  const connectorSessions = await call(`/api/hosts/${connectorHost.id}/sessions?limit=1`);
+  assert.equal(connectorSessions.status, 200);
+  assert.ok((connectorSessions.body as { sessions: unknown[] }).sessions.length > 0);
+  const connectorCapability = await call(`/api/providers/codex?hostId=${connectorHost.id}`);
+  assert.equal((connectorCapability.body as { capabilities: { approval: string } }).capabilities.approval, "supported");
+  const upstream = agentProviderSocket as WebSocket | null;
+  assert.ok(upstream);
+  const connectorRequestsPath = `/api/hosts/${connectorHost.id}/requests`;
+  const readConnectorRequests = async () =>
+    ((await call(connectorRequestsPath)).body as { requests: Array<{ id: string }> }).requests;
+  const connectorApprovalPath = (id: string) =>
+    `/api/hosts/${connectorHost.id}/sessions/${approvalParams.threadId}/approvals/${id}`;
+  const sendConnectorApproval = (id: number) => upstream.send(JSON.stringify({
+    id, method: "item/fileChange/requestApproval", params: approvalParams,
+  }));
+  sendConnectorApproval(9002);
+  const connectorFirst = await waitForFixture(async () => (await readConnectorRequests())[0], "forwarded approval");
+  assert.equal((await call(connectorApprovalPath(connectorFirst.id), {
+    method: "POST", body: { decision: "abort" },
+  })).status, 200);
+  await waitForFixture(async () => rpcResponses.find((entry) => entry.id === 9002), "forwarded approval response");
+  assert.deepEqual(rpcResponses.find((entry) => entry.id === 9002), {
+    id: 9002, result: { decision: "cancel" },
+  });
+  sendConnectorApproval(9002);
+  const connectorOld = await waitForFixture(async () => (await readConnectorRequests())[0], "second forwarded approval");
+  assert.notEqual(connectorOld.id, connectorFirst.id);
+  upstream.terminate();
+  await waitForFixture(async () => (await readConnectorRequests()).length === 0 ? true : undefined, "upstream invalidation");
+  assert.equal((await call(connectorApprovalPath(connectorOld.id), {
+    method: "POST", body: { decision: "approved" },
+  })).status, 404);
+  fixtureAgent.kill();
+  await agentExited;
+
+  const postAgentFrames = async (frames: unknown[]) => fetch(`${BASE}/api/agent/events`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${(registeredAgent.body as { token: string }).token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ frames }),
+  });
+  const delayedId = crypto.randomUUID();
+  const invalidatedFirst = await postAgentFrames([
+    { t: "notify", hostId: connectorHost.id, method: "serverRequest/resolved", params: {
+      threadId: approvalParams.threadId, requestId: delayedId,
+    } },
+    { t: "srvReq", hostId: connectorHost.id, method: "item/fileChange/requestApproval",
+      params: approvalParams, id: delayedId, requestScope: "connection" },
+    { t: "srvReq", hostId: connectorHost.id, method: "item/fileChange/requestApproval",
+      params: approvalParams, id: 9003 },
+  ]);
+  assert.equal(invalidatedFirst.status, 200);
+  assert.deepEqual(await readConnectorRequests(), []);
+
+  const legacyAgentCapability = await postAgentFrames([{
+    t: "hello", hosts: [{
+      alias: "local", label: "Approval fixture Agent", state: "online", providers: ["codex"], requestScope: null,
+    }],
+  }]);
+  assert.equal(legacyAgentCapability.status, 200);
+  const unsupportedApproval = await call(`/api/providers/codex?hostId=${connectorHost.id}`);
+  assert.equal((unsupportedApproval.body as { capabilities: { approval: string } }).capabilities.approval, "unsupported");
 
   // A second user must never see the first user's hosts.
   const second = await call("/api/users", {

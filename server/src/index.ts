@@ -306,8 +306,8 @@ server.on("upgrade", (request, socket, head) => {
       }
       handleAgentFrame(session, frame);
     });
-    ws.on("close", () => dropAgentSocket(session.agentId));
-    ws.on("error", () => dropAgentSocket(session.agentId));
+    ws.on("close", () => dropAgentSocket(session.agentId, session));
+    ws.on("error", () => dropAgentSocket(session.agentId, session));
 
     // Cloudflare and SSH relays both close idle sockets. A heartbeat keeps the
     // agent circuit warm and turns a silently dead link into a fast failure
