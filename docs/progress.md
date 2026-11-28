@@ -4,7 +4,7 @@
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：验证 SSH Host PTY 行为与失败恢复；保持失败关闭和不自动重放
+- 下一步：设计并实现 SSH Host 上与 Gateway observer 共用 app-server 的 TUI bridge；保持失败关闭和不自动重放
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -29,12 +29,19 @@
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
 
+### 2026-11-28 · SSH PTY 共享传输边界
+
+- 调查结论：现有 SSH Host 的结构化读写经 `codex app-server proxy`；Gateway 本机 TUI 则连接 Gateway 管理的 WebSocket app-server。直接在 SSH 远端再启动普通 `codex resume` 没有证据证明会共享 Hub observer 的 turn、queue 和 approval 状态。
+- 安全决定：不保留简单的 `ssh -tt codex resume` PTY 草案。若它运行在独立 app-server 上，Gateway 可能看不到活动 turn/审批，破坏显式输入 owner 与换手守卫。SSH Host 继续拒绝 native PTY；本机已验收路径不变。决策记录见 ADR 0006。
+- 下一步：让远端 Codex TUI 连接至 Gateway 实际观察的同一 app-server transport，或实现经验证等价的状态/审批观察；之后才开放 SSH PTY。
+- GitHub：WP3 Issue #4 保持 Open / In Progress。没有 SSH Host 端到端验收，不把该能力标记完成。
+
 ### 2026-11-28 · WP3.1 Gateway 重启后的 PTY 恢复
 
 - 结果：受管 Codex PTY 进程不会跨 Gateway 进程存活；Gateway 退出会关闭旧 PTY。SQLite owner 的 `channel=pty/state=ready` 持久保留。重启后用户重新打开终端时，新 Gateway 以新的 terminal ID 启动 `codex resume --remote`，恢复同一原生 thread，不把输入权静默转给 structured channel。
 - 验收：扩展 `scripts/smoke-codex-managed-terminal.mjs`：使用真实 Windows ConPTY 和 Codex CLI `0.172.0`、loopback 合成 Responses endpoint、隔离数据库/CODEX_HOME/Workspace。实测创建终端并执行 `/status`、关闭 Gateway、重启复用数据库、核对 PTY owner、新终端恢复同一 session、再次执行 `/status`、显式归还 structured owner；完整 smoke 通过。单测增加 Gateway startup recovery 保留 PTY channel 的断言。
 - 安全边界：这是用户重新打开终端触发的 session 恢复，不是自动重放任何 PTY 字节；WS 未确认输入仍不重发。运行中的模型请求、审批或排队项仍由换手实时检查拒绝。此次未读取真实认证或触达外部模型。
-- 验证：`npm run build` 与真实隔离 Gateway restart smoke 通过；脚本语法和 `git diff --check` 通过。其余完整回归在本轮收尾运行。
+- 验证：`npm run typecheck`、`npm test`（24/24）、`npm run build`、真实隔离 Gateway restart ConPTY smoke 和 `git diff --check` 均通过。
 - 未完成：SSH/Agent Host PTY、SSH 断线恢复及 SSH Host 的 PTY 权限/路径验收。WP3 Issue #4 保持 Open / In Progress。
 
 ### 2026-11-28 · WP3.1 unknown 输入人工核对

@@ -69,7 +69,7 @@ function launch(session: TerminalSession): void {
       rows: 30,
       cwd: session.cwd,
       env,
-      useConpty: true,
+      ...(process.platform === "win32" ? { useConpty: true } : {}),
     },
   );
   session.process = child;
