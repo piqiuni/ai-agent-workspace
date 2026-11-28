@@ -113,7 +113,7 @@ path, and (in the later matching-version fixture) TUI/observer approval
 cancellation for command and file-change requests. The diagnostic test uses
 only a temporary SSH host, app-server, workspace, key, and synthetic model
 endpoint. It does not verify other server-request types, queue/owner behavior,
-reconnect replay, or Gateway disconnect/restart behavior.
+approval replay, queue/owner behavior, or abrupt Gateway termination/restart.
 
 The optional product `HostConnection` transport uses the same remote-loopback
 and forwarded-WebSocket arrangement. A Windows-to-WSL smoke starts the real
@@ -121,13 +121,15 @@ Gateway process, creates a Host, Workspace, and Codex thread through its HTTP
 API, then terminates the Gateway-owned SSH local-forward process. It verifies
 that the Host goes offline, the old remote app-server process and listener
 disappear, and the next Provider request reconnects and freshly reads the same
-thread ID and remote workspace. A normal stdin shutdown then exits successfully
-and removes the replacement runtime. The full fixture also checks TUI/observer
-command and file-change approval cancellation. This does not cover abrupt
-Gateway termination/restart, host-side SSH server loss, approval replay, or
-owner/handoff behavior.
+thread ID and remote workspace. It then stops the isolated sshd, verifies the
+Host goes offline and the remote runtime is removed, restarts sshd, and confirms
+that a fresh Provider request reconnects and reads the same thread/workspace
+with one runtime. A normal stdin shutdown then exits successfully and removes
+the replacement runtime. The full fixture also checks TUI/observer command and
+file-change approval cancellation. This does not cover abrupt Gateway
+termination/restart, approval replay, or owner/handoff behavior.
 
 The new transport is explicitly opt-in per SSH Host; the existing
 `codex app-server proxy` remains the default. Product SSH PTY remains disabled.
-Other request types, reconnect replay, queue/owner integration,
-disconnect/restart recovery and concurrent handoff remain required.
+Other request types, approval replay, queue/owner integration, abrupt Gateway
+recovery and concurrent handoff remain required.

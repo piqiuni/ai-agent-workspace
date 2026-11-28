@@ -19,7 +19,8 @@ const wsToken = randomBytes(32).toString("hex");
 const approvalPrompt = "Smoke: request approval fixture";
 const fileApprovalPrompt = "Smoke: request file approval fixture";
 const root = await mkdtemp(join(tmpdir(), "codex-ssh-approval-"));
-const remoteRoot = `/tmp/codex-ssh-approval-${randomBytes(8).toString("hex")}`;
+let remoteHome;
+let remoteRoot;
 const localChildren = new Set();
 const sockets = new Set();
 const modelBodies = [];
@@ -273,7 +274,13 @@ async function cleanup() {
   if (resultProven) {
     await rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
     try {
-      runWsl(`case ${shellQuote(remoteRoot)} in /tmp/codex-ssh-approval-*) rm -rf -- ${shellQuote(remoteRoot)} ;; *) exit 2 ;; esac`);
+      const remoteCache = `${remoteHome}/.cache`;
+      runWsl([
+        `root=${shellQuote(remoteRoot)}`,
+        'parent=${root%/*}',
+        'name=${root##*/}',
+        `test "$parent" = ${shellQuote(remoteCache)} && [[ "$name" =~ ^codex-ssh-approval-[a-f0-9]{16}$ ]] && rm -rf -- "$root"`,
+      ].join("; "));
     } catch (error) {
       console.error(`Could not remove the verified isolated WSL fixture: ${error.message}`);
     }
@@ -303,6 +310,9 @@ try {
   const publicKey = (await readFile(`${keyPath}.pub`, "utf8")).trim();
   const archiveWsl = `/mnt/${archive[0].toLowerCase()}/${archive.slice(3).replaceAll("\\", "/")}`;
   const user = runWsl("id -un").trim().split(/\r?\n/).at(-1);
+  remoteHome = runWsl('printf "%s" "$HOME"').trim().split(/\r?\n/).at(-1);
+  assert.ok(remoteHome?.startsWith("/"), `Expected an absolute WSL home, got ${JSON.stringify(remoteHome)}`);
+  remoteRoot = `${remoteHome}/.cache/codex-ssh-approval-${randomBytes(8).toString("hex")}`;
 
   const ports = runWsl("python3 -c 'import socket; ss=[]\nfor _ in range(3):\n s=socket.socket(); s.bind((\"127.0.0.1\",0)); ss.append(s)\nprint(\" \".join(str(s.getsockname()[1]) for s in ss))\n[s.close() for s in ss]'")
     .trim().split(/\s+/).map(Number);
@@ -501,10 +511,9 @@ LogLevel VERBOSE
   modelPort = await listen(modelServer, "127.0.0.1");
 
   const startSshd = () => start("wsl.exe", wslBashArgs(
-    `echo $$ > ${shellQuote(`${remoteRoot}/sshd.pid`)}; exec ${sshdPath} -D -e -f ${shellQuote(sshConfigPath)}`,
+    `install -d -m 0755 /run/sshd; echo $$ > ${shellQuote(`${remoteRoot}/sshd.pid`)}; exec ${sshdPath} -D -e -f ${shellQuote(sshConfigPath)}`,
     "root",
   ));
-  runWsl("install -d -m 0755 /run/sshd", "root");
   sshd = startSshd();
   await until(() => {
     assertRunning(sshd);
@@ -636,6 +645,44 @@ LogLevel VERBOSE
   assert.equal(reconnectedSession.cwd, productWorkspace);
   assert.equal(remoteRuntimes().length, 1, "reconnect should create exactly one app-server");
   console.log(`Gateway reconnected to SSH and read the same thread ${sessionId}.`);
+
+  await stopRemoteProcess(sshd, `${remoteRoot}/sshd.pid`, sshConfigPath, "root");
+  sshd = undefined;
+  await until(async () => {
+    const { hosts } = await gatewayRequest("/api/hosts");
+    return hosts.find((entry) => entry.id === host.id)?.status === "offline";
+  }, "Gateway observes SSH server outage");
+  await until(() => remoteRuntimes().length === 0, "SSH server outage releases remote app-server");
+
+  sshd = startSshd();
+  await until(() => {
+    assertRunning(sshd);
+    try {
+      return runWsl("ss -H -ltn").split(/\r?\n/).some((line) => line.includes(`:${sshPort}`));
+    } catch {
+      return false;
+    }
+  }, "temporary sshd recovery");
+  const { models: recoveredModels, warning: recoveredModelWarning } =
+    await gatewayRequest(`/api/hosts/${host.id}/models`);
+  assert.ok(recoveredModels.length > 0, recoveredModelWarning || "recovered Codex model list is empty");
+  const { session: recoveredSession, warning: recoveredSessionWarning } =
+    await gatewayRequest(`${sessionsPath}/${sessionId}?fresh=1`);
+  assert.ok(
+    recoveredSessionWarning === null || recoveredSessionWarning === "transcript unavailable for this thread",
+    recoveredSessionWarning || "fresh session read after sshd recovery failed",
+  );
+  const { hosts: recoveredHosts } = await gatewayRequest("/api/hosts");
+  const recoveredHost = recoveredHosts.find((entry) => entry.id === host.id);
+  assert.equal(
+    recoveredHost?.status,
+    "online",
+    `Host did not recover after SSH server restart: ${JSON.stringify({ host: recoveredHost, session: recoveredSession })}`,
+  );
+  assert.equal(recoveredSession.id, sessionId);
+  assert.equal(recoveredSession.cwd, productWorkspace);
+  assert.equal(remoteRuntimes().length, 1, "SSH server recovery should create exactly one app-server");
+  console.log(`Gateway recovered SSH server outage and read the same thread ${sessionId}.`);
 
   productGateway.child.stdin.end("shutdown\n");
   const [gatewayExit] = await Promise.race([

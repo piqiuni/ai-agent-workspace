@@ -74,15 +74,19 @@ node scripts/smoke-codex-ssh-approval.mjs $codex `
 
 The fixture creates a temporary WSL sshd, remote loopback app-server, SSH
 local/remote forwards, Windows ConPTY TUI, observer, and synthetic Responses
-endpoint. In a read-only thread, it verifies that the observer receives both
-the TUI's command approval and a proposed file-change approval, answers each
-only after confirming `cancel` is advertised, then observes terminal turns and
-absent command/file markers before and after app-server shutdown. The command
-approval is initiated through TUI input; the file-change approval is initiated
-through a structured observer turn while a native TUI is attached. It does not
-enable the product SSH PTY path and does not cover other server requests,
-reconnect replay, Gateway ownership, or disconnect/restart recovery. Failed runs
-preserve their isolated fixture paths for inspection.
+endpoint. The product Gateway phase verifies forward disconnect/reconnect and
+an sshd stop/restart while preserving the same thread and workspace. In a
+read-only thread, the full fixture verifies that the observer receives both
+the TUI's command approval and a proposed file-change approval, then observes
+terminal turns and absent command/file markers before and after app-server
+shutdown. It confirms `cancel` is advertised before answering the command
+approval and validates the file-change request/response against Codex 0.172.0's
+schema before answering with `cancel`. The command approval is initiated
+through TUI input; the file-change approval is initiated through a structured
+observer turn while a native TUI is attached. It does not enable the product
+SSH PTY path and does not cover other server requests, reconnect replay,
+Gateway ownership, or abrupt Gateway termination/restart. Failed runs preserve
+their isolated fixture paths for inspection.
 
 ## Gateway-managed terminal
 

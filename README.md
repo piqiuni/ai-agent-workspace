@@ -8,8 +8,8 @@
 
 - 产品与架构方向：已确认。
 - Windows 桌面开发壳：WP1.1–WP1.5 已完成，Tauri 原生启动、Gateway sidecar、单实例、托盘、窗口恢复及 MSI/NSIS 安装升级流程已验证。
-- 当前进度：WP2.1–WP2.5 已完成；WP3.1 正在验收 Codex 输入所有权及 SSH app-server 共享传输。
-- 当前下一步：补齐 SSH 断连、重连、approval 类型和输入 owner/handoff 验收；SSH PTY 仍关闭。
+- 当前进度：WP2.1–WP2.5 已完成；WP3.1 正在验收 Codex 输入所有权及 SSH app-server 共享传输。SSH 正常断连重连、sshd 离线恢复、command/file-change approval 已通过隔离 smoke。
+- 当前下一步：补齐 approval replay、断连期间 owner/queue/handoff 与 Gateway 强杀/重启验收；SSH PTY 仍关闭。
 - 仓库：[piqiuni/ai-agent-workspace](https://github.com/piqiuni/ai-agent-workspace)（私有）；Issues 表示任务，Milestones 表示交付阶段，Projects 用于看板和状态跟踪。
 
 ## 从哪里开始
@@ -39,7 +39,7 @@ Windows 原生开发需要 Rust MSVC toolchain、Visual Studio C++ Build Tools�
 
 ## 隔离 SSH smoke
 
-`scripts/smoke-codex-ssh-approval.mjs` 在指定 WSL 发行版中创建临时 `sshd`、Linux Codex 和工作区，仅监听 loopback，并使用临时 SSH key、known_hosts、Hub 数据库和合成模型端点。脚本启动真实 Gateway，通过 HTTP API 创建会话、强制断开 SSH local forward、验证 offline 与自动重连读取同一 thread，再正常退出并确认远端 app-server 进程及端口被回收。完整模式还会在只读 thread 中验证 Windows 原生 TUI 与 observer 共用 app-server 时的 command 和 file-change approval `cancel`。测试只使用隔离会话和回环模型端点。
+`scripts/smoke-codex-ssh-approval.mjs` 在指定 WSL 发行版中创建临时 `sshd`、Linux Codex 和工作区，仅监听 loopback，并使用临时 SSH key、known_hosts、Hub 数据库和合成模型端点。脚本启动真实 Gateway，通过 HTTP API 创建会话，分别验证 SSH local-forward 断开重连和 sshd 停止/恢复后读取同一 thread，再正常退出并确认远端 app-server 进程及端口被回收。完整模式还会在只读 thread 中验证 Windows 原生 TUI 与 observer 共用 app-server 时的 command 和 file-change approval `cancel`。测试只使用隔离会话和回环模型端点。
 
 前置条件：Windows 安装 Node 22、OpenSSH client、WSL 发行版（默认 `Ubuntu-24.04`，且已安装 `openssh-server`、`python3`、`iproute2`），并准备官方 Linux Codex tarball。当前已验证 Codex `0.172.0`。先运行 `npm run build`，产品 Gateway 生命周期模式只需：
 
