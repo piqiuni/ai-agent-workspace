@@ -6,6 +6,11 @@ type Channel = "structured" | "pty";
 type Row = { channel: Channel; unresolved_operation: string | null };
 type Host = Pick<HostRow, "userId" | "id">;
 
+export interface CodexHandoffConnection {
+  request<T>(method: string, params?: unknown, timeoutMs?: number): Promise<T>;
+  listPendingRequests(): Array<{ params: Record<string, unknown> }>;
+}
+
 export class InputWriteError extends Error {
   constructor(
     readonly code: "conflict" | "operation_outcome_unknown",
@@ -120,6 +125,61 @@ export interface CodexHandoffState {
   queuedInput: boolean;
 }
 
+export async function inspectCodexHandoffState(
+  connection: CodexHandoffConnection,
+  threadId: string,
+): Promise<CodexHandoffState> {
+  const read = await connection.request<{ thread?: unknown }>("thread/read", { threadId }, 20_000);
+  if (!read.thread || typeof read.thread !== "object") {
+    throw new Error("Codex did not return thread state");
+  }
+  const thread = read.thread as Record<string, unknown>;
+  if (thread.id !== threadId || !thread.status || typeof thread.status !== "object") {
+    throw new Error("Codex returned invalid thread state");
+  }
+  const status = thread.status as Record<string, unknown>;
+  const active = status.type === "active";
+  if (!active && status.type !== "idle") {
+    throw new Error("Codex thread is not loaded or has an unknown status");
+  }
+  if (active && !Array.isArray(status.activeFlags)) {
+    throw new Error("Codex did not return active thread flags");
+  }
+  const flags = Array.isArray(status.activeFlags) ? status.activeFlags : [];
+
+  let cursor: string | undefined;
+  const seenCursors = new Set<string>();
+  let queuedInput = false;
+  for (let page = 0; page < 100; page += 1) {
+    const result = await connection.request<{
+      data?: unknown;
+      nextCursor?: unknown;
+    }>("thread/queue/list", { threadId, limit: 100, ...(cursor ? { cursor } : {}) }, 20_000);
+    if (!Array.isArray(result.data)) throw new Error("Codex did not return queued input state");
+    if (result.data.length > 0) {
+      queuedInput = true;
+      break;
+    }
+    if (result.nextCursor === null) break;
+    if (typeof result.nextCursor !== "string" || !result.nextCursor) {
+      throw new Error("Codex returned an invalid queue cursor");
+    }
+    if (seenCursors.has(result.nextCursor)) throw new Error("Codex repeated a queue cursor");
+    seenCursors.add(result.nextCursor);
+    cursor = result.nextCursor;
+    if (page === 99) throw new Error("Codex queue exceeds the inspection page limit");
+  }
+
+  const pendingRequests = connection.listPendingRequests();
+  return {
+    activeTurn: active,
+    pendingApprovals: flags.includes("waitingOnApproval")
+      || flags.includes("waitingOnUserInput")
+      || pendingRequests.some((request) => request.params.threadId === threadId),
+    queuedInput,
+  };
+}
+
 // Called only by the trusted terminal runtime, after fencing terminal input
 // during inspection. There is intentionally no public channel setter.
 export async function handoffCodexInput(
@@ -127,7 +187,7 @@ export async function handoffCodexInput(
   threadId: string,
   from: Channel,
   to: Channel,
-  inspect: () => Promise<CodexHandoffState>,
+  connection: CodexHandoffConnection,
 ): Promise<void> {
   const row = assertOwner(host, threadId, from);
   if (!row) throw conflict("Only Gateway-managed Codex sessions can transfer input control");
@@ -137,7 +197,7 @@ export async function handoffCodexInput(
   if (row.unresolved_operation) throw unknown(row.unresolved_operation);
   locks.set(key, "handoff");
   try {
-    const { activeTurn, pendingApprovals, queuedInput } = await inspect();
+    const { activeTurn, pendingApprovals, queuedInput } = await inspectCodexHandoffState(connection, threadId);
     if (activeTurn !== false || pendingApprovals !== false || queuedInput !== false) {
       throw conflict("Cannot transfer control while work or approval is pending");
     }

@@ -194,7 +194,9 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - 同一隔离会话实测：原生 TUI 附着时结构化客户端仍可提交；该连接重建后，TUI 可提交且新连接收到同一会话的完成事件。不能用共享 app-server 的连接状态或 `active writer` 回退来实现通道互斥。
 - Codex 结构化审批使用 Hub 生成的申请 ID，绑定原始连接及会话；关闭连接、Provider 标记已处理或已提交决策时失效，重连不重放旧审批。实测 Hub 直连复用原生 ID 不串单，并用实际 Agent 进程连接合成 app-server 验证转发及上游断线清理；旧 Agent 需升级才可转发结构化审批。
 - Gateway 创建或 fork 的 Codex 会话登记结构化写入权。发送、steer、排队、打断和审批检查通道归属；在写入结果不明时保留 operation ID，阻止后续写入重放及换手。旧会话仍走兼容路径，不声明独占。
-- WP3.1 整项仍未完成：按 [ADR 0005](adr/0005-codex-input-ownership.md) 将受信任的 PTY 运行时与内部换手守卫连接，接入实时空闲/队列/审批检查、用户显式切换、未知结果恢复及 SSH 验收。Composer 仍不发送命令形输入。
+- 内部换手守卫不再接受调用方提供的布尔检查结果；它直接读取 `thread/read` 的 loaded/active 状态与 active flags、分页读取 `thread/queue/list`，并检查 Gateway 当前连接上该线程的待处理请求。状态缺失、未加载、协议未知、队列读取失败或游标异常均拒绝换手。
+- 隔离共享会话 smoke 用本机 Codex CLI `0.172.0` 实测：重连客户端能看到 `thread/read` 从 active 到 idle、`thread/queue/list` 从有项目到空；门控模型响应确保检查发生在活动 turn 中，并确认被删除的队列项未执行。测试只使用临时 `CODEX_HOME`、回环 app-server 和合成端点。
+- WP3.1 整项仍未完成：尚无产品级受管 Codex PTY runtime 调用该守卫，也没有公开显式切换；仍需验证 TUI 来源的审批状态是否可被线程 active flags 可靠观察、PTY 输入在检查期间如何暂停、未知结果恢复及 SSH 行为。Composer 仍不发送命令形输入。
 
 ## WP4 · Windows 单主机 Gateway 与环境管理
 

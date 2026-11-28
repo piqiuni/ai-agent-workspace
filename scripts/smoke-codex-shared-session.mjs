@@ -59,6 +59,8 @@ for (const key of Object.keys(env)) {
 const children = new Set();
 const sockets = new Set();
 const modelBodies = [];
+const structured = "Smoke: structured input while native PTY is connected";
+const modelGate = Promise.withResolvers();
 const model = http.createServer(async (req, res) => {
   if (req.url !== "/v1/responses" || req.method !== "POST") {
     res.writeHead(404).end();
@@ -70,9 +72,17 @@ const model = http.createServer(async (req, res) => {
   }
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
-  modelBodies.push(Buffer.concat(chunks).toString());
-  res.writeHead(400, { "content-type": "application/json" });
-  res.end(JSON.stringify({ error: { message: "Synthetic model rejection" } }));
+  const body = Buffer.concat(chunks).toString();
+  const id = `resp_fixture_${modelBodies.push(body)}`;
+  if (body.includes(structured)) await modelGate.promise;
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  for (const [type, response] of [
+    ["response.created", { id }],
+    ["response.completed", { id, usage: { input_tokens: 1, output_tokens: 0, total_tokens: 1 } }],
+  ]) {
+    res.write(`event: ${type}\ndata: ${JSON.stringify({ type, response })}\n\n`);
+  }
+  res.end();
 });
 
 function start(bin, args) {
@@ -122,7 +132,7 @@ async function connect(url, name) {
 const textInput = (text) => [{ type: "text", text, text_elements: [] }];
 const completed = (client, threadId, turnId) => client.messages.some((event) =>
   event.method === "turn/completed" && event.params.threadId === threadId
-  && (!turnId || event.params.turn.id === turnId));
+  && event.params.turn.status === "completed" && (!turnId || event.params.turn.id === turnId));
 
 try {
   await Promise.all([mkdir(cwd), mkdir(home)]);
@@ -165,18 +175,42 @@ wire_api = "responses"
     running(pty);
     return pty.stdout.includes(`Fixture thread attached: ${threadId}`);
   }, "native PTY attached to fixture thread");
-  const structured = "Smoke: structured input while native PTY is connected";
   const result = await submit(first, structured);
-  await until(() => completed(first, threadId, result.turn.id), "structured turn with attached PTY");
-  assert.ok(modelBodies.some((body) => body.includes(structured)));
+  await until(() => modelBodies.some((body) => body.includes(structured)), "structured turn with attached PTY");
   console.log("Structured input accepted while native PTY is attached to the same thread.");
 
+  const queued = await first.rpc("thread/queue/add", {
+    threadId, input: textInput("Smoke: queued input that must not run"), clientUserMessageId: "fixture-queued",
+  });
   const closed = once(first.socket, "close");
   first.socket.terminate();
   await closed;
   const reconnected = await connect(url, "shared-fixture-reconnected");
   const resumed = await reconnected.rpc("thread/resume", { threadId });
   assert.equal(resumed.thread.id, threadId);
+  const readStatus = async () => {
+    const { thread: current } = await reconnected.rpc("thread/read", { threadId });
+    assert.equal(current.id, threadId);
+    if (current.status.type === "active") assert.ok(Array.isArray(current.status.activeFlags));
+    else assert.equal(current.status.type, "idle");
+    return current.status.type;
+  };
+  const listQueue = () => reconnected.rpc("thread/queue/list", { threadId, limit: 1 });
+  assert.equal(await readStatus(), "active");
+  const nonempty = await listQueue();
+  assert.equal(nonempty.data.length, 1);
+  assert.equal(nonempty.data[0].id, queued.queuedSubmission.id);
+  await reconnected.rpc("thread/queue/delete", { threadId, queuedSubmissionId: queued.queuedSubmission.id });
+  assert.deepEqual(await listQueue(), { data: [], nextCursor: null });
+  assert.equal(await readStatus(), "active");
+
+  modelGate.resolve();
+  await until(() => completed(reconnected, threadId, result.turn.id), "structured turn observed after reconnect");
+  await until(async () => (await readStatus()) === "idle", "loaded thread status changes to idle");
+  assert.deepEqual(await listQueue(), { data: [], nextCursor: null });
+  assert.ok(!modelBodies.some((body) => body.includes("Smoke: queued input that must not run")));
+  console.log("Reconnected client distinguished active/idle and nonempty/empty queue snapshots.");
+
   const since = reconnected.messages.length;
   pty.child.stdin.write("send\n");
   await until(() => {
@@ -192,6 +226,7 @@ wire_api = "responses"
   const [code] = await pty.done;
   assert.equal(code, 0, pty.stderr);
 } finally {
+  modelGate.resolve();
   for (const socket of sockets) socket.terminate();
   for (const { child } of children) child.stdin.end();
   for (const { child, done } of [...children].reverse()) {

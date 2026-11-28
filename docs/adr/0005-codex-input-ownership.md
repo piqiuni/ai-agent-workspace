@@ -46,6 +46,12 @@ input owner. Structured message, queue and interrupt operations are fenced
 before dispatch; an ambiguous result retains its operation ID on disk.
 Structured approvals check the input channel while retaining origin-transport
 binding. Legacy/discovered sessions retain their existing behavior without
-an exclusive Gateway claim. The internal handoff guard is implemented and
-tested; its runtime, authoritative inspection, user action and unknown-result
-reconciliation are still pending.
+an exclusive Gateway claim. The internal handoff guard now reads loaded thread
+status and active flags, drains the paginated native input queue, and checks
+Gateway-observed requests before changing ownership. Missing, malformed,
+unloaded, or unsupported state fails closed. This inspection path is covered by
+unit tests and an isolated Codex `0.172.0` shared-session smoke for active/idle
+and empty/non-empty queue observations. No user-facing handoff or native PTY
+runtime calls the guard yet. TUI-originated approval visibility, input fencing
+at the PTY boundary, explicit user action, SSH behavior, and unknown-result
+reconciliation remain unverified.

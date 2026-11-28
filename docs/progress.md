@@ -4,7 +4,7 @@
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互
-- 下一步：接入 Gateway 管理会话的 PTY 运行时及实时换手检查；补未知结果恢复
+- 下一步：实现 Gateway 管理会话的 Codex PTY runtime，接入换手守卫并验证 TUI 审批可观测性
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,13 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-28 · WP3.1 Codex 换手状态实测
+
+- 结果：换手守卫不再接受调用方传入的状态断言，改为直接通过 HostConnection 读取 `thread/read`、分页 `thread/queue/list` 和本连接待处理请求。未知/未加载状态、坏响应、队列检查失败或重复/超限游标均失败关闭。
+- 实测：隔离 Codex `0.172.0` app-server 会话在重连后可读到活动 turn 与非空队列；模型响应释放后读到 idle 与空队列。被删除的排队项没有执行。仍未证明 TUI 来源的 pending approval 能通过 active flags 被 Gateway 看见。
+- 验收：`npm test`（21/21）、`npm run typecheck`、`npm run build`、共享会话 smoke 和 `git diff --check` 通过。
+- 边界：没有产品级 PTY runtime/切换入口，不能称为可用换手功能。下一步将 PTY 输入生命周期接入守卫，单独验证原生 TUI 审批可观测性，再做显式切换、未知结果恢复与 SSH 验收。WP3 Issue #4 与 Project 保持 Open / In Progress。
 
 ### 2026-11-28 · WP3.1 Gateway 托管 Codex 输入仲裁
 
