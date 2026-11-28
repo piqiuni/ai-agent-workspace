@@ -82,6 +82,23 @@ transcript access. Claude Code currently supports `discover` but not `read`.
 Both list forms include `hostId` on every descriptor so clients can bind it
 to the selected host. A host outside the current user's scope returns 404.
 
+Provider CLI presence is a separate, explicit probe:
+`POST /api/hosts/:id/providers/:provider/probe`. It runs one bounded,
+read-only `<cli> --version` on a local or SSH Host and returns
+`availability: 'available' | 'missing' | 'unsupported' | 'unknown'`.
+`missing` means the configured executable was not found, `unsupported` means
+this Host/Provider has no CLI probe contract (AGY/Claude Code require an
+explicit binary), and `unknown` covers timeouts, SSH reachability failures,
+or an unclassified exit. The command is fixed and never writes on the
+target. Results are cached per user/Host/Provider for 60 seconds and
+concurrent probes share one subprocess. GET descriptors stay passive and
+surface the cached result as `probe`; they never launch a CLI probe. `probe`
+is additive and may be `null` until an explicit probe has run; it does not
+change descriptor `availability` or capability grants. A disabled Host
+returns `409 conflict/disabled`, and a WS or Agent Host returns
+`409 conflict/unsupported` before any probe runs. The route is a repeatable
+diagnostic and is not wrapped by `Idempotency-Key` operation replay.
+
 ## Stable entity identities
 
 `Project`, `Workspace`, `Conversation`, and `ConversationFork` are the shared
@@ -151,9 +168,10 @@ Workspace path mappings without copying transcript data.
 | PATCH | `/api/hosts/:id` | Partial<HostInput> | `{ host: Host }` |
 | DELETE | `/api/hosts/:id` | - | `{ ok: true }` |
 | POST | `/api/hosts/:id/probe` | - | `{ ok, detail, codexVersion?, latencyMs, code?, kind? }` |
+| POST | `/api/hosts/:id/providers/:provider/probe` | - | `{ hostId, provider, availability, version, probedAt, expiresAt, error }` |
 | GET | `/api/hosts/:id/telemetry` | - | `{ telemetry: HostTelemetry }` |
-| GET | `/api/providers` | optional `hostId` | `{ providers: [{ hostId, provider, availability, runtimeStatus, version, capabilities }] }` |
-| GET | `/api/providers/:provider` | required `hostId` | `{ hostId, provider, availability, runtimeStatus, version, capabilities }` |
+| GET | `/api/providers` | optional `hostId` | `{ providers: [{ hostId, provider, availability, runtimeStatus, version, capabilities, probe }] }` |
+| GET | `/api/providers/:provider` | required `hostId` | `{ hostId, provider, availability, runtimeStatus, version, capabilities, probe }` |
 
 ```ts
 type HostInput = {
@@ -168,6 +186,8 @@ type HostInput = {
   // common
   codexHome?: string;      // optional remote CODEX_HOME
   codexBin?: string;       // optional remote codex binary
+  claudeBin?: string;      // optional Claude Code binary; omitted means unsupported
+  agyBin?: string;         // optional AGY binary; omitted means unsupported
   claudeHome?: string;     // optional local/SSH Claude Code data home; defaults to ~/.claude
   proxySocket?: string;    // optional app-server control socket path
   enabled?: boolean;       // default true; disabled Hosts are hidden from active work

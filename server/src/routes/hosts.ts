@@ -13,7 +13,9 @@ import {
 import { connectionFor, dropConnection } from "../hub.js";
 import { agentHostState, agentVersionFor } from "../agents.js";
 import { clearHostTelemetry, sampleHostTelemetry } from "../telemetry.js";
+import { clearProviderProbes, probeProvider } from "../provider-probe.js";
 import { classifyProbeFailure, redactAbsolutePaths } from "../probe.js";
+import { PROVIDER_IDS, type ProviderId } from "../contracts.js";
 
 export const hostsRouter = express.Router();
 
@@ -52,6 +54,8 @@ function normalizeInput(body: Record<string, unknown>): HostConfig | string {
   }
   if (body.codexHome) config.codexHome = String(body.codexHome).trim();
   if (body.codexBin) config.codexBin = String(body.codexBin).trim();
+  if (body.claudeBin) config.claudeBin = String(body.claudeBin).trim();
+  if (body.agyBin) config.agyBin = String(body.agyBin).trim();
   if (Object.prototype.hasOwnProperty.call(body, "claudeHome")) {
     const claudeHome = String(body.claudeHome).trim();
     if (claudeHome.length > 400 || /[\u0000-\u001f]/.test(claudeHome)) {
@@ -149,6 +153,7 @@ hostsRouter.patch("/:id", requireUser, (req: Request, res: Response) => {
   }
   dropConnection(user.id, host.id);
   clearHostTelemetry(user.id, host.id);
+  clearProviderProbes(user.id, host.id);
   updateHost(user.id, host.id, config);
   res.json({ host: describe(user.id, host.id, config) });
 });
@@ -157,6 +162,7 @@ hostsRouter.delete("/:id", requireUser, (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
   dropConnection(user.id, String(req.params.id));
   clearHostTelemetry(user.id, String(req.params.id));
+  clearProviderProbes(user.id, String(req.params.id));
   deleteHost(user.id, String(req.params.id));
   res.json({ ok: true });
 });
@@ -221,6 +227,52 @@ hostsRouter.post("/:id/probe", requireUser, async (req: Request, res: Response) 
       latencyMs: Date.now() - started,
       code: "upstream_failed",
       kind: failure.kind,
+    });
+  }
+});
+
+/**
+ * Explicit, bounded, read-only `<cli> --version` probe for one Provider on one
+ * local or SSH Host. Nothing is written on the target. GET descriptor routes
+ * stay passive and only surface the cached result.
+ */
+hostsRouter.post("/:id/providers/:provider/probe", requireUser, async (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  const host = getHost(user.id, String(req.params.id));
+  if (!host) {
+    res.status(404).json({ error: "host not found", code: "not_found" });
+    return;
+  }
+  const provider = String(req.params.provider) as ProviderId;
+  if (!PROVIDER_IDS.includes(provider)) {
+    res.status(404).json({ error: "provider not found", code: "not_found" });
+    return;
+  }
+  if (host.config.enabled === false) {
+    res.status(409).json({
+      error: "host is disabled",
+      code: "conflict",
+      kind: "disabled",
+    });
+    return;
+  }
+  if (host.config.kind !== "local" && host.config.kind !== "ssh") {
+    res.status(409).json({
+      error: "provider probing is not available for this Host type",
+      code: "conflict",
+      kind: "unsupported",
+    });
+    return;
+  }
+  try {
+    res.json({
+      hostId: host.id,
+      ...await probeProvider(user.id, host, provider, { force: true }),
+    });
+  } catch (error) {
+    res.status(502).json({
+      error: redactAbsolutePaths((error as Error).message) ?? "provider probe failed",
+      code: "upstream_failed",
     });
   }
 });

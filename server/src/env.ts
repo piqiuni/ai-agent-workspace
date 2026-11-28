@@ -13,6 +13,11 @@ export const env = {
   adminUser: process.env.CODEX_HUB_ADMIN_USER || "",
   adminPassword: process.env.CODEX_HUB_ADMIN_PASSWORD || "",
   codexBin: process.env.CODEX_HUB_CODEX_BIN || "codex",
+  // Claude Code and AGY do not have a verified CLI contract yet, so their
+  // binaries are only probed when explicitly configured. An empty value means
+  // "unsupported", never a guessed executable name.
+  claudeBin: process.env.CODEX_HUB_CLAUDE_BIN || "",
+  agyBin: process.env.CODEX_HUB_AGY_BIN || "",
   allowRegistration: /^(1|true|yes)$/i.test(process.env.CODEX_HUB_ALLOW_REGISTRATION || ""),
   allowInitialSetup: /^(1|true|yes)$/i.test(process.env.CODEX_HUB_ALLOW_INITIAL_SETUP || ""),
 };

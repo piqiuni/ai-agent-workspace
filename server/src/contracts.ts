@@ -18,12 +18,32 @@ export type CapabilitySupport = "supported" | "unsupported" | "unknown";
 export type ProviderAvailability = "available" | "missing" | "unsupported" | "unknown";
 export type ProviderRuntimeStatus = "unknown" | "online" | "offline" | "auth-required";
 
+/**
+ * Result of a bounded, read-only CLI presence check on a local or SSH Host.
+ * This is separate from `ProviderAvailability`, which describes whether the
+ * configured adapter can target the Provider at all.
+ */
+export type ProviderProbeAvailability = "available" | "missing" | "unsupported" | "unknown";
+
+export interface ProviderProbe {
+  provider: ProviderId;
+  availability: ProviderProbeAvailability;
+  version: string | null;
+  probedAt: number;
+  expiresAt: number;
+  error: string | null;
+}
+
 export interface ProviderCapabilityDescriptor {
   provider: ProviderId;
   availability: ProviderAvailability;
   runtimeStatus?: ProviderRuntimeStatus;
   version: string | null;
   capabilities: Record<ProviderCapability, CapabilitySupport>;
+  /** Additive cached CLI probe; absent for older callers and always `null`
+   * until an explicit provider probe has run. It does not change capability
+   * grants. */
+  probe?: ProviderProbe | null;
 }
 
 export type ProjectId = string;
@@ -166,6 +186,7 @@ export function supportsIdempotency(method: string, pathname: string): boolean {
       apiPath === "/agents" ||
       /^\/hosts\/[^/]+\/services\/?$/.test(apiPath) ||
       /^\/hosts\/[^/]+\/probe\/?$/.test(apiPath) ||
+      /^\/hosts\/[^/]+\/providers\/[^/]+\/probe\/?$/.test(apiPath) ||
       /^\/hosts\/[^/]+\/sessions\/[^/]+\/exec\/?$/.test(apiPath)
     )
   ) {

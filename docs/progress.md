@@ -1,7 +1,7 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.2a/WP4.2b Host 生命周期与状态真实性已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.2a/WP4.2b/WP4.2c Host 生命周期、状态真实性与 Provider CLI 探测已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
 - 下一步：转入 WP4.2 Host 管理增强（添加、探测、启停、Provider 能力、路径映射、重连状态与错误详情）；并行独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
@@ -28,6 +28,14 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP4.2c Provider CLI 能力探测
+
+- 契约：新增显式 `POST /api/hosts/:id/providers/:provider/probe`，只对 local/SSH Host 执行一次固定、有界、只读的 `<cli> --version`；GET 描述保持被动，只附带缓存的可选 `probe`（显式探测前为 `null`），不触发探测，也不改变 `availability` 或能力声明。该诊断路由明确排除 `Idempotency-Key` 操作回放；禁用 Host 返回 `409 conflict/disabled`，WS/Agent Host 返回 `409 conflict/unsupported`。
+- 实现：复用 `runRemoteAsync`（8 秒命令上限、5 秒 SSH 连接上限），返回 `available | missing | unsupported | unknown` 与解析出的版本。Codex 使用 Host `codexBin` 或 `CODEX_HUB_CODEX_BIN`；Claude Code/AGY 没有已验收的 CLI 契约，仅在显式配置 `claudeBin`/`agyBin` 时探测，否则返回 `unsupported`，不伪造可执行名。
+- 安全与缓存：固定命令不写远端；原始 stderr 和绝对路径不返回客户端；missing/timeout/SSH 不可达/未分类退出映射为稳定摘要。结果按用户/Host/Provider 缓存 60 秒，同键并发共享一次探测；Host 修改或删除清除缓存。
+- 测试：新增 fake CLI fixture 覆盖 found/missing/timeout、缓存复用、强制刷新、unsupported Host kind 与描述符被动读取；API fixture 覆盖 missing、found（`node --version` 合成 CLI）、未配置 Claude 的 `unsupported`、禁用 Host 的 `409 conflict/disabled`、WS Host 的 `409 conflict/unsupported` 以及禁用描述符 `probe: null`；契约测试断言新路由不进入幂等流程。验证命令：`npm run typecheck`、`npm test`、`npm run build`。
+- 边界：WP4.2 主任务仍未完成；路径映射、自动重连策略与更完整的 SSH 错误详情待继续实现。本切片未提交。
 
 ### 2026-11-29 · WP4.2b Host 状态真实性
 

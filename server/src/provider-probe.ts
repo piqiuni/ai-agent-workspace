@@ -1,0 +1,190 @@
+import {
+  PROVIDER_IDS,
+  type ProviderId,
+  type ProviderProbe,
+  type ProviderProbeAvailability,
+} from "./contracts.js";
+import type { HostConfig, HostRow } from "./db.js";
+import { env } from "./env.js";
+import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-connection.js";
+
+export const PROVIDER_PROBE_TTL_MS = 60_000;
+const PROBE_TIMEOUT_MS = 8_000;
+const PROBE_CONNECT_TIMEOUT_SECONDS = 5;
+
+/**
+ * Test hook: replaces the bounded `--version` runner. The product path uses
+ * `runRemoteAsync` so local and SSH Hosts share one non-blocking probe.
+ */
+export type ProviderProbeRunner = (
+  config: HostConfig,
+  command: string[],
+  timeoutMs: number,
+) => Promise<RemoteAsyncResult>;
+
+const defaultRunner: ProviderProbeRunner = (config, command, timeoutMs) =>
+  runRemoteAsync(config, command, timeoutMs, PROBE_CONNECT_TIMEOUT_SECONDS);
+
+interface CachedProbe {
+  value: ProviderProbe;
+  expiresAt: number;
+}
+
+export interface ProviderProbeOptions {
+  now?: number;
+  runner?: ProviderProbeRunner;
+  force?: boolean;
+}
+
+const cache = new Map<string, CachedProbe>();
+const inFlight = new Map<string, Promise<ProviderProbe>>();
+
+export function providerProbeCacheKey(userId: string, hostId: string, provider: ProviderId): string {
+  return `${userId}:${hostId}:${provider}`;
+}
+
+export function clearProviderProbes(userId: string, hostId: string): void {
+  const prefix = `${userId}:${hostId}:`;
+  for (const key of cache.keys()) {
+    if (key.startsWith(prefix)) cache.delete(key);
+  }
+}
+
+function providerBinary(config: HostConfig, provider: ProviderId): string | null {
+  if (provider === "codex") return config.codexBin || env.codexBin;
+  if (provider === "claude-code") return config.claudeBin || env.claudeBin;
+  if (provider === "agy") return config.agyBin || env.agyBin;
+  return null;
+}
+
+function versionOf(stdout: string): string | null {
+  const match = /(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?)/.exec(stdout);
+  return match?.[1] ?? null;
+}
+
+/**
+ * Map a bounded probe onto a stable availability value. Raw stderr can contain
+ * server-side paths or credentials, so only fixed summaries leave this module.
+ */
+function classifyProbe(result: RemoteAsyncResult): {
+  availability: ProviderProbeAvailability;
+  error: string | null;
+} {
+  if (result.timedOut) return { availability: "unknown", error: "provider probe timed out" };
+
+  const output = `${result.stdout}\n${result.stderr}`.toLowerCase();
+  if (
+    /command not found|not recognized as an internal|enoent|no such file|cannot find/.test(output)
+  ) {
+    return { availability: "missing", error: "provider CLI was not found on the host" };
+  }
+  if (
+    result.code === 255
+    || /permission denied|host key verification failed|could not resolve hostname|connection refused|connection timed out|no route to host|network is unreachable/.test(
+      output,
+    )
+  ) {
+    return { availability: "unknown", error: "host could not be reached" };
+  }
+  if (result.code === null) return { availability: "unknown", error: "provider probe could not start" };
+  if (result.ok) return { availability: "available", error: null };
+  return { availability: "unknown", error: "provider CLI probe failed" };
+}
+
+async function probeUncached(
+  config: HostConfig,
+  provider: ProviderId,
+  now: number,
+  runner: ProviderProbeRunner,
+): Promise<ProviderProbe> {
+  const expiresAt = now + PROVIDER_PROBE_TTL_MS;
+  if (config.kind !== "local" && config.kind !== "ssh") {
+    return {
+      provider,
+      availability: "unsupported",
+      version: null,
+      probedAt: now,
+      expiresAt,
+      error: "provider probing is available only for local and SSH hosts",
+    };
+  }
+
+  const binary = providerBinary(config, provider);
+  if (!binary) {
+    return {
+      provider,
+      availability: "unsupported",
+      version: null,
+      probedAt: now,
+      expiresAt,
+      error: "provider CLI is not configured for this Host",
+    };
+  }
+
+  const result = await runner(config, [binary, "--version"], PROBE_TIMEOUT_MS);
+  const { availability, error } = classifyProbe(result);
+  return {
+    provider,
+    availability,
+    version: availability === "available" ? versionOf(result.stdout) : null,
+    probedAt: now,
+    expiresAt,
+    error,
+  };
+}
+
+export function cachedProviderProbe(
+  userId: string,
+  hostId: string,
+  provider: ProviderId,
+  now = Date.now(),
+): ProviderProbe | null {
+  const cached = cache.get(providerProbeCacheKey(userId, hostId, provider));
+  if (!cached || cached.expiresAt <= now) return null;
+  return cached.value;
+}
+
+/**
+ * Probe one Provider on a local or SSH Host. Repeated reads share the cache for
+ * one minute; an explicit probe can force a refresh. Concurrent probes of the
+ * same Host/Provider share one subprocess instead of launching a second SSH
+ * session.
+ */
+export async function probeProvider(
+  userId: string,
+  host: HostRow,
+  provider: ProviderId,
+  options: ProviderProbeOptions = {},
+): Promise<ProviderProbe> {
+  const now = options.now ?? Date.now();
+  const key = providerProbeCacheKey(userId, host.id, provider);
+  if (!options.force) {
+    const cached = cache.get(key);
+    if (cached && cached.expiresAt > now) return cached.value;
+  }
+
+  const pending = inFlight.get(key);
+  if (pending) return pending;
+
+  const runner = options.runner ?? defaultRunner;
+  const task = probeUncached(host.config, provider, now, runner)
+    .then((value) => {
+      cache.set(key, { value, expiresAt: value.expiresAt });
+      return value;
+    })
+    .finally(() => {
+      if (inFlight.get(key) === task) inFlight.delete(key);
+    });
+  inFlight.set(key, task);
+  return task;
+}
+
+export async function probeHostProviders(
+  userId: string,
+  host: HostRow,
+  options: ProviderProbeOptions = {},
+): Promise<ProviderProbe[]> {
+  return Promise.all(
+    PROVIDER_IDS.map((provider) => probeProvider(userId, host, provider, options)),
+  );
+}

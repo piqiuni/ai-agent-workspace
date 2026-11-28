@@ -33,6 +33,8 @@ const child = spawn(
       HOST: "127.0.0.1",
       CODEX_HUB_DATA: dataDir,
       CODEX_HUB_ALLOW_INITIAL_SETUP: "1",
+      CODEX_HUB_CLAUDE_BIN: "",
+      CODEX_HUB_AGY_BIN: "",
     },
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
@@ -262,6 +264,131 @@ test("api", async (t) => {
   assert.equal(claudeCapabilities?.capabilities.send, "unsupported");
   const invalidProvider = await call(`/api/providers/not-a-provider?hostId=${hostId}`);
   assert.equal(invalidProvider.status, 404);
+
+  const missingCli = path.join(dataDir, "missing-provider-cli");
+  const probeHostCreated = await call("/api/hosts", {
+    method: "POST",
+    body: {
+      name: "provider probe fixture",
+      kind: "local",
+      codexBin: missingCli,
+      claudeBin: missingCli,
+      agyBin: missingCli,
+    },
+  });
+  assert.equal(probeHostCreated.status, 200);
+  const probeHostId = (probeHostCreated.body as { host: { id: string } }).host.id;
+  const probePath = (provider: string) =>
+    `/api/hosts/${probeHostId}/providers/${provider}/probe`;
+  for (const provider of ["codex", "agy", "claude-code"]) {
+    const providerProbe = await call(probePath(provider), { method: "POST" });
+    assert.equal(providerProbe.status, 200);
+    const providerProbeBody = providerProbe.body as {
+      hostId: string;
+      provider: string;
+      availability: string;
+      version: string | null;
+      error: string | null;
+      probedAt: number;
+      expiresAt: number;
+    };
+    assert.equal(providerProbeBody.hostId, probeHostId);
+    assert.equal(providerProbeBody.provider, provider);
+    assert.equal(providerProbeBody.availability, "missing");
+    assert.equal(providerProbeBody.version, null);
+    assert.equal(providerProbeBody.error, "provider CLI was not found on the host");
+    assert.equal(providerProbeBody.expiresAt, providerProbeBody.probedAt + 60_000);
+  }
+
+  const probedDescriptors = await call(`/api/providers?hostId=${probeHostId}`);
+  assert.equal(probedDescriptors.status, 200);
+  assert.ok(
+    (probedDescriptors.body as {
+      providers: Array<{ probe: { availability: string } | null }>;
+    }).providers.every((entry) => entry.probe?.availability === "missing"),
+  );
+  const cachedProbeDescriptor = await call(`/api/providers/codex?hostId=${probeHostId}`);
+  assert.equal(cachedProbeDescriptor.status, 200);
+  assert.equal(
+    (cachedProbeDescriptor.body as { probe: { availability: string } | null }).probe?.availability,
+    "missing",
+  );
+
+  // The same bounded probe must also report a binary that does exist. `node`
+  // stands in for a CLI so the fixture stays deterministic on every machine.
+  const foundProbeHost = await call("/api/hosts", {
+    method: "POST",
+    body: {
+      name: "provider probe found fixture",
+      kind: "local",
+      codexBin: process.execPath,
+      claudeBin: missingCli,
+      agyBin: missingCli,
+    },
+  });
+  const foundProbeHostId = (foundProbeHost.body as { host: { id: string } }).host.id;
+  const foundProbe = await call(
+    `/api/hosts/${foundProbeHostId}/providers/codex/probe`,
+    { method: "POST" },
+  );
+  const foundProbeBody = foundProbe.body as {
+    provider: string;
+    availability: string;
+    version: string | null;
+  };
+  assert.equal(foundProbeBody.provider, "codex");
+  assert.equal(foundProbeBody.availability, "available");
+  assert.match(foundProbeBody.version ?? "", /^\d+\.\d+\.\d+/);
+
+  // No verified Claude Code CLI contract: without an explicit binary the
+  // probe must report unsupported instead of guessing an executable name.
+  const unconfiguredHost = await call("/api/hosts", {
+    method: "POST",
+    body: { name: "provider probe unconfigured fixture", kind: "local" },
+  });
+  const unconfiguredHostId = (unconfiguredHost.body as { host: { id: string } }).host.id;
+  const unconfiguredClaude = await call(
+    `/api/hosts/${unconfiguredHostId}/providers/claude-code/probe`,
+    { method: "POST" },
+  );
+  assert.equal(unconfiguredClaude.status, 200);
+  assert.equal((unconfiguredClaude.body as { availability: string }).availability, "unsupported");
+  assert.equal(
+    (unconfiguredClaude.body as { error: string | null }).error,
+    "provider CLI is not configured for this Host",
+  );
+
+  await call(`/api/hosts/${probeHostId}`, {
+    method: "PATCH",
+    body: { enabled: false },
+  });
+  const disabledProviderProbe = await call(probePath("codex"), { method: "POST" });
+  assert.equal(disabledProviderProbe.status, 409);
+  assert.equal((disabledProviderProbe.body as { code?: string }).code, "conflict");
+  assert.equal((disabledProviderProbe.body as { kind?: string }).kind, "disabled");
+  const disabledDescriptor = await call(`/api/providers/codex?hostId=${probeHostId}`);
+  assert.equal(disabledDescriptor.status, 200);
+  assert.equal((disabledDescriptor.body as { availability: string }).availability, "unsupported");
+  assert.equal((disabledDescriptor.body as { probe?: unknown }).probe, null);
+
+  const wsProbeHost = await call("/api/hosts", {
+    method: "POST",
+    body: { name: "provider probe ws fixture", kind: "ws", wsUrl: "ws://127.0.0.1:1" },
+  });
+  assert.equal(wsProbeHost.status, 200);
+  const wsProbeHostId = (wsProbeHost.body as { host: { id: string } }).host.id;
+  const wsProviderProbe = await call(
+    `/api/hosts/${wsProbeHostId}/providers/codex/probe`,
+    { method: "POST" },
+  );
+  assert.equal(wsProviderProbe.status, 409);
+  assert.equal((wsProviderProbe.body as { code?: string }).code, "conflict");
+  assert.equal((wsProviderProbe.body as { kind?: string }).kind, "unsupported");
+
+  assert.equal((await call(`/api/hosts/${probeHostId}`, { method: "DELETE" })).status, 200);
+  assert.equal((await call(`/api/hosts/${foundProbeHostId}`, { method: "DELETE" })).status, 200);
+  assert.equal((await call(`/api/hosts/${unconfiguredHostId}`, { method: "DELETE" })).status, 200);
+  assert.equal((await call(`/api/hosts/${wsProbeHostId}`, { method: "DELETE" })).status, 200);
 
   const project = await call("/api/projects", {
     method: "POST",

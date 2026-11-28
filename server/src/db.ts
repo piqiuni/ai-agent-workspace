@@ -28,6 +28,8 @@ export interface HostConfig {
   wsUrl?: string;
   codexHome?: string;
   codexBin?: string;
+  claudeBin?: string;
+  agyBin?: string;
   claudeHome?: string;
   proxySocket?: string;
   agentId?: string;

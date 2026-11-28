@@ -248,6 +248,14 @@ test("shared API vocabulary keeps provider, ownership and error values stable", 
   assert.equal(contracts.supportsIdempotency("POST", "/api/hosts/host-1/services"), false);
   assert.equal(contracts.supportsIdempotency("POST", "/api/hosts/host-1/probe"), false);
   assert.equal(
+    contracts.supportsIdempotency("POST", "/api/hosts/host-1/providers/codex/probe"),
+    false,
+  );
+  assert.equal(
+    contracts.supportsIdempotency("POST", "/api/hosts/host-1/providers/claude-code/probe"),
+    false,
+  );
+  assert.equal(
     contracts.supportsIdempotency("POST", "/api/hosts/host-1/sessions/thread-1/exec"),
     false,
   );

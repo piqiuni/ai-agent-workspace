@@ -10,6 +10,7 @@ import {
 import type { HostConfig, HostRow } from "./db.js";
 import { agentHasRecentHeartbeat, agentSessionFor } from "./agents.js";
 import { observedConnectionFor } from "./hub.js";
+import { cachedProviderProbe } from "./provider-probe.js";
 
 function capabilities(
   values: Partial<Record<ProviderCapability, CapabilitySupport>>,
@@ -37,6 +38,7 @@ function adapterDescriptor(
       availability: "unsupported",
       version: null,
       capabilities: capabilities({}),
+      probe: null,
     };
   }
 
@@ -56,6 +58,7 @@ function adapterDescriptor(
         slash: "unsupported",
         mention: "unsupported",
       }),
+      probe: null,
     };
   }
 
@@ -75,6 +78,7 @@ function adapterDescriptor(
         slash: "unknown",
         mention: "unknown",
       }),
+      probe: null,
     };
   }
 
@@ -85,6 +89,7 @@ function adapterDescriptor(
     capabilities: capabilities({
       discover: "supported",
     }),
+    probe: null,
   };
 }
 
@@ -138,6 +143,7 @@ export function providerCapabilityDescriptor(host: HostRow, provider: ProviderId
     ...(descriptor.availability === "available"
       ? observeRuntime(host, provider)
       : { runtimeStatus: "unknown" }),
+    probe: cachedProviderProbe(host.userId, host.id, provider),
   };
 }
 
