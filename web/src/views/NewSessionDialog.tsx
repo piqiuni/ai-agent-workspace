@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import {
   api,
@@ -78,6 +78,7 @@ export function NewSessionDialog({
 }) {
   const [providerCapabilities, setProviderCapabilities] = useState<HostProviderCapability[]>([]);
   const [capabilityWarning, setCapabilityWarning] = useState('');
+  const providerChanged = useRef(false);
   const [provider, setProvider] = useState<ProviderId>(() =>
     initialProvider(requestedProvider, hosts, []),
   );
@@ -123,7 +124,9 @@ export function NewSessionDialog({
         if (!active) return;
         setProviderCapabilities(result.providers);
         setCapabilityWarning('');
-        setProvider(initialProvider(requestedProvider, hosts, result.providers));
+        if (!providerChanged.current) {
+          setProvider(initialProvider(requestedProvider, hosts, result.providers));
+        }
       })
       .catch((cause: unknown) => {
         if (active) setCapabilityWarning(messageOf(cause, 'Provider capabilities are unavailable'));
@@ -207,6 +210,7 @@ export function NewSessionDialog({
 
   const changeProvider = (next: ProviderId) => {
     if (next === 'claude-code') return;
+    providerChanged.current = true;
     setProvider(next as CreatableProvider);
     setError('');
     setModelId('');
