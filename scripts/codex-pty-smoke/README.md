@@ -36,10 +36,14 @@ structured client receives the next TUI turn's completion event. Model
 requests stay on the local fixture; ordinary prompts complete without invoking
 an external model.
 
-The shared-session fixture also asks the TUI to run a synthetic command that
-requires approval. It checks that the structured observer sees the thread's
-`waitingOnApproval` status before the command executes. The pending request is
-never approved; process cleanup ends the isolated app-server.
+The shared-session fixture reconnects a structured observer with the
+`requiredHumanApproval` capability, then asks the TUI to run a synthetic
+command that requires approval. It checks that the observer receives
+`item/commandExecution/requestApproval`, declines it over its own app-server
+connection, and observes the turn complete without the command executing.
+This verifies one command-approval request type on a shared local WebSocket
+app-server. It does not establish file-change approval, other server-request
+types, SSH forwarding behavior, or production approval ownership policy.
 
 ## Gateway-managed terminal
 

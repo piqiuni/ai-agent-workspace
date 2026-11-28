@@ -51,17 +51,21 @@ WebSocket clients to that same app-server instance. The current SSH
 `app-server proxy` stdio stream is not itself a TUI attach endpoint.
 
 This topology is not approved for product use yet. Shared thread state does not
-prove that every server request is delivered to every connection. The official
-app-server protocol documents human-command approval as capability-gated:
-only clients declaring `requiredHumanApproval` receive or answer that request,
-and its reconnect replay is limited to capable clients. Other approval,
-elicitation, or user-input request types must not be assumed to have the same
-routing behavior.
+prove that every server request is delivered to every connection. A local
+Codex CLI `0.172.0` fixture verified that a second WebSocket client declaring
+`requiredHumanApproval` receives a TUI-originated
+`item/commandExecution/requestApproval`; responding `decline` through that
+observer connection resolved the turn without executing the command. This
+single request type does not prove file-change approval, elicitation, or
+user-input request routing. The official app-server protocol documents
+human-command approval as capability-gated and limits reconnect replay to
+capable clients.
 
-The first implementation slice must therefore be a diagnostic spike, not an
-SSH PTY feature. With an isolated Codex home and loopback model fixture, record
-for each request type whether the observer sees live state, receives the
-server-request, can answer it on the originating connection, and sees correct
-resolution after reconnect. Also test active turns, queued input, concurrent
-handoff races, SSH disconnect, and Gateway restart. Any missing or ambiguous
-state must keep the handoff guard fail-closed.
+The first implementation slice must therefore remain a diagnostic spike, not
+an SSH PTY feature. Extend the isolated fixture across request types and run it
+over an SSH local port forward to a loopback-only remote app-server. Record
+whether the observer sees live state, receives the server-request, can answer
+it through its own connection, and sees correct resolution after reconnect.
+Also test active turns, queued input, concurrent handoff races, SSH disconnect,
+and Gateway restart. Any missing or ambiguous state must keep the handoff guard
+fail-closed.

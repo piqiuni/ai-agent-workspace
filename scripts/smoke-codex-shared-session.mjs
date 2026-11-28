@@ -76,7 +76,10 @@ const model = http.createServer(async (req, res) => {
   const body = Buffer.concat(chunks).toString();
   const id = `resp_fixture_${modelBodies.push(body)}`;
   if (body.includes(structured)) await modelGate.promise;
-  const output = body.includes(approvalPrompt)
+  const approvalWasAlreadyRequested = modelBodies
+    .slice(0, -1)
+    .some((previous) => previous.includes(approvalPrompt));
+  const output = body.includes(approvalPrompt) && !approvalWasAlreadyRequested
     ? [{
         type: "function_call",
         id: `fc_fixture_${modelBodies.length}`,
@@ -128,7 +131,7 @@ function running(process) {
   assert.equal(process.child.exitCode, null, process.stderr || process.stdout);
 }
 
-async function connect(url, name) {
+async function connect(url, name, { requiredHumanApproval = false } = {}) {
   const socket = new WebSocket(url, {
     handshakeTimeout: 5000,
     headers: { Authorization: `Bearer ${token}` },
@@ -151,10 +154,17 @@ async function connect(url, name) {
   }
   await rpc("initialize", {
     clientInfo: { name, version: "0.1.0" },
-    capabilities: { experimentalApi: true },
+    capabilities: { experimentalApi: true, requiredHumanApproval },
   });
   socket.send(JSON.stringify({ method: "initialized" }));
-  return { socket, messages, rpc };
+  return {
+    socket,
+    messages,
+    rpc,
+    respond(id, result) {
+      socket.send(JSON.stringify({ id, result }));
+    },
+  };
 }
 
 const textInput = (text) => [{ type: "text", text, text_elements: [] }];
@@ -217,7 +227,9 @@ wire_api = "responses"
   const closed = once(first.socket, "close");
   first.socket.terminate();
   await closed;
-  const reconnected = await connect(url, "shared-fixture-reconnected");
+  const reconnected = await connect(url, "shared-fixture-reconnected", {
+    requiredHumanApproval: true,
+  });
   const resumed = await reconnected.rpc("thread/resume", { threadId });
   assert.equal(resumed.thread.id, threadId);
   const readThreadState = async () => {
@@ -260,9 +272,21 @@ wire_api = "responses"
   await until(async () => {
     const status = await readThreadState();
     return status.type === "active" && status.activeFlags.includes("waitingOnApproval");
-  }, "TUI-originated approval visible to structured observer");
+  }, "TUI-originated approval visible in observer thread state");
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  const approvalRequest = reconnected.messages.find((message) =>
+    message.method === "item/commandExecution/requestApproval"
+    && message.params.threadId === threadId);
+  assert.ok(approvalRequest, "A capable observer must receive the TUI command approval request");
+  assert.equal(typeof approvalRequest.id, "number");
+  reconnected.respond(approvalRequest.id, { decision: "decline" });
+  await until(async () => {
+    const status = await readThreadState();
+    return status.type === "active" && !status.activeFlags.includes("waitingOnApproval");
+  }, "observer decline resolves TUI approval");
+  await until(() => completed(reconnected, threadId), "TUI turn completes after approval decline");
   await assert.rejects(access(join(cwd, "approval-executed.txt")), { code: "ENOENT" });
-  console.log("TUI-originated command approval was visible; command execution remained pending.");
+  console.log("TUI approval request reached the capable observer; its decline was honored without command execution.");
 
   pty.child.stdin.end();
   const [code] = await pty.done;
