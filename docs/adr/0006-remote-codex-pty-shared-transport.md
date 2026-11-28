@@ -41,3 +41,27 @@ the structured client.
   stale approvals.
 - SSH credentials remain on the Gateway host; the browser receives only the
   authenticated terminal WebSocket.
+
+## Candidate Spike
+
+A candidate topology is to run one Codex app-server on the SSH host, bound only
+to its loopback interface, and expose it to the Gateway through an SSH local
+port forward. The Gateway observer and native TUI would connect as separate
+WebSocket clients to that same app-server instance. The current SSH
+`app-server proxy` stdio stream is not itself a TUI attach endpoint.
+
+This topology is not approved for product use yet. Shared thread state does not
+prove that every server request is delivered to every connection. The official
+app-server protocol documents human-command approval as capability-gated:
+only clients declaring `requiredHumanApproval` receive or answer that request,
+and its reconnect replay is limited to capable clients. Other approval,
+elicitation, or user-input request types must not be assumed to have the same
+routing behavior.
+
+The first implementation slice must therefore be a diagnostic spike, not an
+SSH PTY feature. With an isolated Codex home and loopback model fixture, record
+for each request type whether the observer sees live state, receives the
+server-request, can answer it on the originating connection, and sees correct
+resolution after reconnect. Also test active turns, queued input, concurrent
+handoff races, SSH disconnect, and Gateway restart. Any missing or ambiguous
+state must keep the handoff guard fail-closed.

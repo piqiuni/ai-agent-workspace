@@ -33,7 +33,9 @@
 
 - 调查结论：现有 SSH Host 的结构化读写经 `codex app-server proxy`；Gateway 本机 TUI 则连接 Gateway 管理的 WebSocket app-server。直接在 SSH 远端再启动普通 `codex resume` 没有证据证明会共享 Hub observer 的 turn、queue 和 approval 状态。
 - 安全决定：不保留简单的 `ssh -tt codex resume` PTY 草案。若它运行在独立 app-server 上，Gateway 可能看不到活动 turn/审批，破坏显式输入 owner 与换手守卫。SSH Host 继续拒绝 native PTY；本机已验收路径不变。决策记录见 ADR 0006。
-- 下一步：让远端 Codex TUI 连接至 Gateway 实际观察的同一 app-server transport，或实现经验证等价的状态/审批观察；之后才开放 SSH PTY。
+- 候选拓扑：远端 app-server 只绑定 loopback；Gateway 通过 SSH 本地端口转发建立 observer WebSocket，PTY TUI 再连同一 app-server 实例。当前 `app-server proxy` stdio stream 本身不是 TUI attach endpoint。
+- 风险：共享 thread state 不保证全部 server-request 会广播给 observer。官方 app-server 文档将 human-command approval 限定给声明 `requiredHumanApproval` 的 capable clients，并且只保证 capable-client 重连 replay；不能外推至其他 approval、elicitation 或 user-input 请求。
+- 下一步：先做隔离诊断 spike，按请求类型记录 observer 状态可见性、server-request 收件连接、响应归属和重连结果，并覆盖活动 turn、队列、并发换手、SSH 断连和 Gateway 重启；缺失或含糊状态继续失败关闭。
 - GitHub：WP3 Issue #4 保持 Open / In Progress。没有 SSH Host 端到端验收，不把该能力标记完成。
 
 ### 2026-11-28 · WP3.1 Gateway 重启后的 PTY 恢复
