@@ -131,6 +131,7 @@
 - 归组规则：优先使用 Provider 原生项目 ID；否则按最长且有目录边界的 Workspace 根路径匹配。分组键包含 Host ID，不会把跨机器的同名项目错误合并；AGY 也使用相同导航层级。
 - 文件：新增 `web/src/lib/projectGroups.ts` 与 `server/test/project-groups.test.ts`；更新 `web/src/components/Rail.tsx`、`web/src/styles/components.css`、`package.json` 和本文件。
 - 验收/测试：`npm run typecheck`、`npm test`（17/17）、`npm run build`、`git diff --check` 通过；Edge 桌面 Codex/AGY 会话选择和 390px 移动 AGY 抽屉选择通过，无浏览器运行时错误或横向溢出。
+- Git：实现与验收文档已提交并推送至 `main`，提交 `7403014`。
 - 限制：当前只做 Host 范围内的导航分组，不创建或持久化跨 Host 逻辑 Project/Workspace 关系；交由 WP2.2 实现。
 - GitHub：WP2 Issue #3 保持 Open / In Progress；WP2.1 子任务标记完成，整个 WP2 尚未关闭。
 - 下一步：WP2.2 逻辑 Project 与多个 Host Workspace 的稳定关联。
