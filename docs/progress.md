@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-28
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 进行中
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
-- 当前工作包：WP2.6 · 父子会话、委派任务与归档状态联动
-- 下一步：完成 WP2.6 生命周期验收；离线委派 pending 留到 WP8 有可执行委派运行时后实现
+- 当前工作包：WP3.1 · Codex Provider 原生交互
+- 下一步：补齐 Codex SSE/审批契约 fixture，再执行真实 CLI 安全验收
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,15 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-28 · WP3.1 Codex 交互契约覆盖（进行中）
+
+- 结果：扩展可控 app-server fixture，集成验证空闲会话发送和 model/effort/readonly 参数、运行中 steer、排队请求、活动 turn interrupt、无活动 turn 冲突，以及外部 writer 锁冲突后的排队回退。
+- 文件：更新 `server/test/api.test.ts`；同步 WP3.1 验收缺口和后续真实 Provider 验收要求。
+- 验收/测试：`npm test`（19/19）、`npm run typecheck`、`git diff --check` 通过。测试断言检查实际 JSON-RPC 方法、参数、成功/冲突响应，而不只是 HTTP 路由存在。
+- 未完成与风险：Codex 原生 `/` 命令行为、SSE 增量与 Last-Event-ID、审批请求、真实 CLI/provider 权限行为仍未覆盖；本轮仅为合成 app-server fixture。
+- GitHub：WP3 Issue #4 调整为 In Progress；WP2 Issue #3 仍 Open / In Progress，pending-settle 等待 WP8。
+- 下一步：用 fixture 覆盖 Codex SSE 增量/恢复与审批回执，然后评估安全的真实 CLI smoke 范围。
 
 ### 2026-11-28 · WP2.6 父子归档生命周期（进行中）
 

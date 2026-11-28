@@ -178,6 +178,11 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 
 **验收：**Codex/AGY 原有控制不回归；Claude 的只读能力与 PTY 控制状态分别标注；不依赖屏幕抓取伪造结构化事件。
 
+**WP3.1 当前验收进度：**
+
+- 合成 app-server 集成 fixture 已覆盖空闲会话发送的 model/effort/readonly 参数、运行中 steer、`thread/queue/add`、活动 turn interrupt、无活动 turn 拒绝，以及外部 writer 冲突后的排队回退。
+- WP3.1 整项仍未完成：真实 Codex CLI/app-server 的原生 `/` 行为、SSE 增量与 Last-Event-ID 恢复、权限请求处理和真实会话安全验收仍需覆盖。
+
 ## WP4 · Windows 单主机 Gateway 与环境管理
 
 **优先级：P1。依赖：WP1、WP3 至少一个可运行 Provider。**
@@ -308,4 +313,4 @@ UI、API 契约测试和 Provider capability 梳理可以并行；跨机器引�
 
 ## 下一步
 
-WP1.1–WP1.5、WP2.1–WP2.5 已完成。下一步开始 WP2.6：统一父子会话、委派和归档生命周期。
+WP1.1–WP1.5、WP2.1–WP2.5 已完成。WP2.6 的 fork 归档级联已实现；依赖真实委派运行时的 pending-settle 延后到 WP8。当前推进 WP3.1，先补齐 Codex 原生交互的自动契约覆盖，再做真实 Provider 验收。

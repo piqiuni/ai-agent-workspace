@@ -378,6 +378,8 @@ test("api", async (t) => {
   const rpcCalls: Array<{ method: string; params: Record<string, unknown> }> = [];
   let newThreadNumber = 0;
   let forkContextRevision = "context version one";
+  let appServerTurn: { id: string; status: string } | null = null;
+  let failThreadResume = false;
   const createdThreads: Record<string, unknown>[] = [];
   const fakeAppServer = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   fakeAppServer.on("connection", (socket) => {
@@ -483,10 +485,22 @@ test("api", async (t) => {
                 createdThreads.push(thread);
                 return { thread };
               })()
+          : request.method === "thread/turns/list"
+            ? { data: appServerTurn ? [appServerTurn] : [] }
+            : request.method === "thread/resume" && failThreadResume
+              ? null
           : request.method === "turn/start"
-            ? { turn: { id: "context-fork-turn-1", status: "inProgress" } }
+              ? { turn: { id: "fixture-turn-started", status: "inProgress" } }
             : {};
-      socket.send(JSON.stringify({ id: request.id, result }));
+      if (request.method === "thread/resume" && failThreadResume) {
+        failThreadResume = false;
+        socket.send(JSON.stringify({
+          id: request.id,
+          error: { code: -32000, message: "active writer owns this thread" },
+        }));
+      } else {
+        socket.send(JSON.stringify({ id: request.id, result }));
+      }
     });
   });
   await once(fakeAppServer, "listening");
@@ -602,6 +616,115 @@ test("api", async (t) => {
     body: { provider: "agy" },
   });
   assert.equal(unsupportedAgySession.status, 409);
+
+  const startedTurnResponse = await call(
+    `/api/hosts/${rpcHostId}/sessions/indexed-codex-thread-1/messages`,
+    {
+      method: "POST",
+      body: {
+        text: "Start a Codex turn",
+        model: "gpt-fixture",
+        effort: "high",
+        permission: "readonly",
+      },
+    },
+  );
+  assert.equal(startedTurnResponse.status, 200);
+  assert.deepEqual(startedTurnResponse.body, {
+    ok: true,
+    mode: "start",
+    turnId: "fixture-turn-started",
+  });
+  const startMessageCall = rpcCalls.filter((entry) => entry.method === "turn/start").at(-1);
+  assert.deepEqual(startMessageCall?.params, {
+    threadId: "indexed-codex-thread-1",
+    clientUserMessageId: (startMessageCall?.params.clientUserMessageId as string),
+    input: [{ type: "text", text: "Start a Codex turn" }],
+    model: "gpt-fixture",
+    effort: "high",
+    approvalPolicy: "on-request",
+    sandboxPolicy: { type: "readOnly" },
+  });
+  assert.match(String(startMessageCall?.params.clientUserMessageId), /^[0-9a-f-]{36}$/i);
+
+  appServerTurn = { id: "fixture-active-turn", status: "inProgress" };
+  const steeredTurnResponse = await call(
+    `/api/hosts/${rpcHostId}/sessions/indexed-codex-thread-1/messages`,
+    {
+      method: "POST",
+      body: { text: "Steer the active turn", mode: "steer" },
+    },
+  );
+  assert.equal(steeredTurnResponse.status, 200);
+  assert.deepEqual(steeredTurnResponse.body, {
+    ok: true,
+    mode: "steer",
+    turnId: "fixture-active-turn",
+  });
+  const steerCall = rpcCalls.filter((entry) => entry.method === "turn/steer").at(-1);
+  assert.equal(steerCall?.params.threadId, "indexed-codex-thread-1");
+  assert.equal(steerCall?.params.expectedTurnId, "fixture-active-turn");
+  assert.deepEqual(steerCall?.params.input, [
+    { type: "text", text: "Steer the active turn" },
+  ]);
+  assert.match(String(steerCall?.params.clientUserMessageId), /^[0-9a-f-]{36}$/i);
+
+  const queuedTurnResponse = await call(
+    `/api/hosts/${rpcHostId}/sessions/indexed-codex-thread-1/messages`,
+    {
+      method: "POST",
+      body: { text: "Queue behind the active turn" },
+    },
+  );
+  assert.equal(queuedTurnResponse.status, 200);
+  assert.deepEqual(queuedTurnResponse.body, {
+    ok: true,
+    mode: "queue",
+    queued: true,
+    turnId: "fixture-active-turn",
+  });
+  const queueCall = rpcCalls.filter((entry) => entry.method === "thread/queue/add").at(-1);
+  assert.equal(queueCall?.params.threadId, "indexed-codex-thread-1");
+  assert.deepEqual(queueCall?.params.input, [
+    { type: "text", text: "Queue behind the active turn" },
+  ]);
+  assert.match(String(queueCall?.params.clientUserMessageId), /^[0-9a-f-]{36}$/i);
+
+  const interruptedTurnResponse = await call(
+    `/api/hosts/${rpcHostId}/sessions/indexed-codex-thread-1/interrupt`,
+    { method: "POST", body: {} },
+  );
+  assert.equal(interruptedTurnResponse.status, 200);
+  assert.deepEqual(interruptedTurnResponse.body, { ok: true, turnId: "fixture-active-turn" });
+  const interruptCall = rpcCalls.filter((entry) => entry.method === "turn/interrupt").at(-1);
+  assert.deepEqual(interruptCall?.params, {
+    threadId: "indexed-codex-thread-1",
+    turnId: "fixture-active-turn",
+  });
+
+  appServerTurn = null;
+  const noTurnInterrupt = await call(
+    `/api/hosts/${rpcHostId}/sessions/indexed-codex-thread-1/interrupt`,
+    { method: "POST", body: {} },
+  );
+  assert.equal(noTurnInterrupt.status, 409);
+  assert.equal(rpcCalls.filter((entry) => entry.method === "turn/interrupt").length, 1);
+
+  failThreadResume = true;
+  const externalWriterQueue = await call(
+    `/api/hosts/${rpcHostId}/sessions/indexed-codex-thread-1/messages`,
+    {
+      method: "POST",
+      body: { text: "Queue behind an external writer" },
+    },
+  );
+  assert.equal(externalWriterQueue.status, 200);
+  assert.deepEqual(externalWriterQueue.body, {
+    ok: true,
+    mode: "queue",
+    queued: true,
+    detail: "session is open in another client",
+  });
 
   const nativeForkResponse = await call("/api/sessions/forks", {
     method: "POST",
@@ -730,7 +853,11 @@ test("api", async (t) => {
   assert.doesNotMatch(contextFork.fork.transferredContent, /git.*status|commandExecution/);
   assert.equal(contextFork.session.cwd, "/workspace/fork-target");
   assert.equal(contextFork.session.forkOrigin.id, contextFork.fork.id);
-  const injectedContext = rpcCalls.find((entry) => entry.method === "turn/start");
+  const injectedContext = rpcCalls.find(
+    (entry) =>
+      entry.method === "turn/start" &&
+      entry.params.threadId === contextFork.session.id,
+  );
   assert.equal(injectedContext?.params.threadId, contextFork.session.id);
   assert.match(String((injectedContext?.params.input as Array<{ text: string }>)[0]?.text), /context version two/);
 
