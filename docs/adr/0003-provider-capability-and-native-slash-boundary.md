@@ -36,7 +36,17 @@ slash parser.
   duplicating Provider checks.
 - A capability marked `unknown` requires an explicit verification step before
   enabling a write path.
-- The current endpoint uses conservative static descriptors; version probing and
-  command catalogs remain follow-up work in WP3.
+- Capability claims remain conservative even when the endpoint reports an
+  observed Codex app-server version. A structured command catalog remains
+  follow-up work in WP3.
 - Native slash support still requires either a Provider command API or an
   interactive PTY/TUI channel with single-writer ownership.
+
+## Validation
+
+The isolated Windows PTY smoke verified native slash completion, `/status`,
+and the native file picker in Codex CLI `0.172.0` both with `--no-daemon` and with
+`--remote` to a loopback app-server. This proves the native TUI input path can
+operate with either test transport. It does not grant the Hub Composer a
+native command channel, expose a structured catalog, or establish safe
+same-session input, approval routing, or reconnect behavior.

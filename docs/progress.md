@@ -4,7 +4,7 @@
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互
-- 下一步：在不接管现有会话的隔离环境中验证 Codex PTY/TUI 原生 `/`，再完成真实会话权限/owner 安全验收
+- 下一步：用隔离新会话验证 Codex PTY 与结构化通道的单写者、审批路由及断线恢复，不接管现有会话
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,13 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-28 · WP3.1 Codex 原生 PTY 可行性
+
+- 结果：新增独立 Rust smoke。Windows ConPTY 上实测 Codex `0.172.0` 的本地 `--no-daemon` 和 TUI `--remote` 连回环 app-server，均能显示原生 `/` 补全、执行 `/status` 并显示会话/只读/零用量状态、通过 `@` 找到合成文件候选。
+- 验收：两条 smoke 复跑通过，`cargo fmt --check`、`cargo clippy --locked -- -D warnings` 通过。测试使用临时 `CODEX_HOME` 和工作区，不读取既有会话或认证、不提交模型请求，也不确认文件选择。
+- 边界：当前不是产品能力。未接入 Hub PTY 或改动 Composer，未验证真实 SSH、同会话双客户端的写入/审批归属、断线重连；终端显示不是结构化事件。WP3 Issue #4 保持 Open / In Progress。
+- 下一步：先用隔离新会话验证单写者、审批路由及断线恢复；保留现有 app-server 为结构化消息和审批通道。
 
 ### 2026-11-28 · WP3.1 Codex 交互契约覆盖（进行中）
 
