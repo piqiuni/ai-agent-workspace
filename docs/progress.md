@@ -4,7 +4,7 @@
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互
-- 下一步：验收 Codex TUI 原生 `/` 交互，再评估真实会话权限/owner 安全测试
+- 下一步：评估接入交互式 PTY/TUI 以承载 Codex 原生 `/` 命令，再完成真实会话权限/owner 安全验收
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -35,11 +35,13 @@
 - SSE：事件缓冲重放仍保留原事件 ID；连接断开清理提前注册，覆盖 Provider 尚未完成首个异步 snapshot 时客户端离开的情况。确定性 fixture 不依赖本机真实 Codex 会话。
 - 审批：session-scoped 回执现在核对 pending request 的 `threadId`；跨会话 ID 返回 404 且保留 pending，请求所属会话才能向 Provider 回传 decision。测试确认 JSON-RPC request ID 和 decision 均正确。
 - 真实 CLI：Codex CLI `0.172.0` 在隔离临时 `CODEX_HOME` 下完成 app-server `initialize` 和空 `thread/list`；没有连接真实 Hub、读取用户 rollout、创建会话或调用模型。
-- 文件：更新 `server/src/hub.ts`、`server/src/routes/requests.ts`、`server/test/api.test.ts`、`docs/development-plan.md` 和本文件。
-- 验收/测试：`npm test`（19/19）、`npm run typecheck`、`npm run build`、`git diff --check` 通过。测试断言实际 JSON-RPC 方法、参数、SSE event、Last-Event-ID、跨会话拒绝及 Provider 回执。
-- 未完成与风险：Codex TUI 原生 `/` 命令行为和真实会话权限/owner 安全验收仍未覆盖；本机 smoke 仅验证隔离环境下真实 app-server 的初始化和空会话列表。
+- `/` 边界：app-server `turn/start` 发送用户输入，不调用交互式 TUI slash parser；本机协议检查未发现 TUI 命令目录或 dispatch 方法。移除 Composer 的本地假命令菜单，并对形如 `/command` 的 Codex 草稿在发送/排队/steer 前明确拦截，说明此 Composer 不支持原生命令；多段 Unix 路径（如 `/home/project/file`）不会被拦。此处不声称已支持原生命令。
+- `@` 边界：保留工作区 `@file` 选择器，未接管其他 CLI 的原生 mention 语义。
+- 文件：更新 `server/src/hub.ts`、`server/src/routes/requests.ts`、`server/test/api.test.ts`、`web/src/components/Composer.tsx`、`web/src/lib/inputSemantics.ts`、`server/test/unit.test.ts`、`docs/development-plan.md` 和本文件。
+- 验收/测试：`npm test`（20/20）、`npm run typecheck`、`npm run build`、`git diff --check` 通过；Composer slash 候选识别有纯逻辑测试，覆盖多段 Unix 路径和普通行内 slash 文本。此前 SSE/审批 fixture 仍覆盖实际 JSON-RPC 方法、参数、事件 ID、跨会话拒绝及 Provider 回执。
+- 未完成与风险：native `/` 需要交互式 PTY/TUI 或 Provider 明确支持的原生命令 API；当前只避免误投递为普通 prompt。真实会话权限/owner 安全验收未完成；本机 smoke 仅验证隔离环境下真实 app-server 初始化与空会话列表。
 - GitHub：WP3 Issue #4 和 Project 卡保持 Open / In Progress；WP2 Issue #3 仍 Open / In Progress，pending-settle 等待 WP8。
-- 下一步：验收 Codex TUI 原生 `/` 交互，再评估真实会话权限/owner 安全测试。
+- 下一步：评估 PTY/TUI 接入方式，再完成真实会话权限/owner 安全验收；WP3.1 与 Issue #4 保持 In Progress。
 
 ### 2026-11-28 · WP2.6 父子归档生命周期（进行中）
 

@@ -20,6 +20,18 @@ test("compiled server modules load", () => {
   assert.ok(true);
 });
 
+test("slash commands are identified without intercepting inline slash text", async () => {
+  const { isNativeSlashCommandCandidate } = await import(
+    "../../web/src/lib/inputSemantics.ts"
+  );
+  assert.equal(isNativeSlashCommandCandidate("/model"), true);
+  assert.equal(isNativeSlashCommandCandidate("  /permissions full"), true);
+  assert.equal(isNativeSlashCommandCandidate("/home/project/file"), false);
+  assert.equal(isNativeSlashCommandCandidate("/Users/example/project"), false);
+  assert.equal(isNativeSlashCommandCandidate("Explain /model to me"), false);
+  assert.equal(isNativeSlashCommandCandidate(""), false);
+});
+
 test("password hashing round-trips and rejects wrong passwords", async () => {
   const { hashPassword, verifyPassword } = await import("../dist/auth.js");
   const stored = hashPassword("correct horse battery staple");

@@ -184,7 +184,9 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - 合成 app-server fixture 已覆盖 SSE 首次 snapshot、turn 增量通知和 `Last-Event-ID` 重连重放；断开连接会在 Provider 异步读取期间清理监听器。
 - 合成 app-server fixture 已覆盖会话内审批请求、pending 列表、跨会话回执拒绝，以及正确会话将相同 JSON-RPC ID 和 decision 回传给 Provider。
 - 本机 Codex CLI `0.172.0` 在隔离临时 `CODEX_HOME` 下完成真实 app-server `initialize` 与空 `thread/list`；未使用真实用户会话、未发起模型请求。
-- WP3.1 整项仍未完成：真实 Codex TUI 原生 `/` 行为、真实会话权限/owner 安全验收仍需覆盖。
+- `/` 边界：app-server `turn/start` 接收的是用户输入，不等价于交互式 TUI 的 slash 命令解析；当前协议检查未发现 TUI slash 命令目录或分发方法。Composer 不再展示伪装成原生命令的本地命令菜单；形如 `/command` 的 Codex 草稿在发送、排队和 steer 前会被拦截并说明当前 Composer 不支持原生 slash 命令，避免静默当普通 prompt 发送。多段 Unix 路径（如 `/home/project/file`）不匹配此拦截。此保护不代表原生命令已接入。
+- `@` 边界：工作台继续提供 `@file` 工作区文件选择；其他 Provider 原生 mention 语法不由通用 Composer 重写。
+- WP3.1 整项仍未完成：交互式 Codex TUI 的原生 `/` 命令、PTY/CLI 通道取舍及真实会话权限/owner 安全验收仍需覆盖。
 
 ## WP4 · Windows 单主机 Gateway 与环境管理
 

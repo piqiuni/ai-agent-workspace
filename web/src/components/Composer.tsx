@@ -3,7 +3,6 @@ import {
   ArrowRight,
   AtSign,
   ChevronUp,
-  Command,
   FileCode2,
   ImagePlus,
   Shield,
@@ -15,6 +14,7 @@ import {
 import { api, ApiError, type FileHit, type MediaRef, type ModelInfo } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
 import { basename, formatBytes, shortId } from '../lib/format';
+import { isNativeSlashCommandCandidate } from '../lib/inputSemantics';
 import { IconButton, Spinner } from './ui';
 
 interface PendingMessage {
@@ -62,7 +62,7 @@ export function Composer({
   const [effortOverride, setEffortOverride] = useState('');
   const [menu, setMenu] = useState<'none' | 'permission' | 'model' | 'effort'>('none');
   const [picker, setPicker] = useState<
-    { kind: 'files' | 'commands'; start: number; end: number; query: string } | null
+    { kind: 'files'; start: number; end: number; query: string } | null
   >(null);
   const [pickerIndex, setPickerIndex] = useState(0);
   const [fileHits, setFileHits] = useState<FileHit[]>([]);
@@ -139,17 +139,7 @@ export function Composer({
     setPicker(null);
   };
 
-  const commands: { name: string; hint: string; action: 'model' | 'effort' | 'permission' | 'mention' | 'clear' }[] = [
-    { name: '/model', hint: 'Switch the model for the next turn', action: 'model' },
-    { name: '/effort', hint: 'Set reasoning effort', action: 'effort' },
-    { name: '/permissions', hint: 'Choose sandbox permissions', action: 'permission' },
-    { name: '/mention', hint: 'Attach a file from the workspace', action: 'mention' },
-    { name: '/clear', hint: 'Discard the current draft', action: 'clear' },
-  ];
-  const commandMatches = picker?.kind === 'commands'
-    ? commands.filter((entry) => entry.name.startsWith(`/${picker.query}`))
-    : [];
-  const pickerItems = picker?.kind === 'files' ? fileHits : commandMatches;
+  const pickerItems = picker?.kind === 'files' ? fileHits : [];
 
   useEffect(() => {
     if (picker?.kind !== 'files' || !hostId || !sessionId) return;
@@ -173,13 +163,13 @@ export function Composer({
 
   const syncPicker = (value: string, caret: number) => {
     const before = value.slice(0, caret);
-    const match = /(?:^|\s)([@/])([^\s@/]*)$/.exec(before);
+    const match = /(?:^|\s)@([^\s@/]*)$/.exec(before);
     if (!match) {
       setPicker(null);
       return;
     }
-    const kind = match[1] === '@' ? 'files' : 'commands';
-    const query = match[2] ?? '';
+    const kind = 'files';
+    const query = match[1] ?? '';
     const start = caret - query.length - 1;
     if (picker?.kind !== kind || (picker?.query ?? '') !== query || picker?.start !== start) {
       setPickerIndex(0);
@@ -193,24 +183,6 @@ export function Composer({
     const mention = `@${hit.path} `;
     setText(text.slice(0, picker.start) + mention + text.slice(picker.end));
     setPicker(null);
-  };
-
-  const chooseCommand = (command: typeof commands[number]) => {
-    if (!picker) return;
-    const next = text.slice(0, picker.start) + text.slice(picker.end);
-    setText(next);
-    setPicker(null);
-    if (command.action === 'mention') {
-      setText(`${next}@`);
-      setPicker({ kind: 'files', start: next.length, end: next.length + 1, query: '' });
-      setFileHits([]);
-      return;
-    }
-    if (command.action === 'clear') {
-      resetDraft();
-      return;
-    }
-    setMenu(command.action);
   };
 
   const deliver = async (message: PendingMessage, mode?: 'auto' | 'steer') => {
@@ -231,6 +203,10 @@ export function Composer({
 
   const queue = () => {
     if (!text.trim() || disabled) return;
+    if (!isAgy && isNativeSlashCommandCandidate(text)) {
+      setError('This composer sends app-server prompts; native Codex slash commands are not supported here.');
+      return;
+    }
     storePending([
       ...pending,
       {
@@ -245,6 +221,10 @@ export function Composer({
 
   const send = async () => {
     if (disabled || !text.trim() || busy) return;
+    if (!isAgy && isNativeSlashCommandCandidate(text)) {
+      setError('This composer sends app-server prompts; native Codex slash commands are not supported here.');
+      return;
+    }
     if (running) {
       if (isAgy) return;
       if (attachments.length > 0) {
@@ -287,6 +267,10 @@ export function Composer({
 
   const steer = async (message: PendingMessage) => {
     if (!hostId || !sessionId || busy) return;
+    if (!isAgy && isNativeSlashCommandCandidate(message.text)) {
+      setError('This composer sends app-server prompts; native Codex slash commands are not supported here.');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -378,8 +362,7 @@ export function Composer({
         event.preventDefault();
         const choice = pickerItems[Math.min(pickerIndex, pickerItems.length - 1)];
         if (!choice) return;
-        if (picker.kind === 'files') chooseFile(choice as FileHit);
-        else chooseCommand(choice as typeof commands[number]);
+        chooseFile(choice as FileHit);
         return;
       }
     }
@@ -478,12 +461,7 @@ export function Composer({
                 <span>Files</span>
                 {filesLoading ? <Spinner size={10} /> : null}
               </>
-            ) : (
-              <>
-                <Command size={12} aria-hidden="true" />
-                <span>Commands</span>
-              </>
-            )}
+            ) : null}
           </div>
           {pickerItems.length === 0 ? (
             <div className="composer-picker-empty">
@@ -493,7 +471,7 @@ export function Composer({
                   : cwd
                     ? 'No matching files'
                     : 'This session has no workspace'
-                : 'No matching commands'}
+                : 'No matching files'}
             </div>
           ) : (
             pickerItems.map((entry, index) =>
@@ -508,22 +486,7 @@ export function Composer({
                   <span className="composer-picker-label">{(entry as FileHit).name}</span>
                   <span className="composer-picker-path">{(entry as FileHit).path}</span>
                 </button>
-              ) : (
-                <button
-                  type="button"
-                  key={(entry as typeof commands[number]).name}
-                  className={`composer-picker-item${index === pickerIndex ? ' is-active' : ''}`}
-                  onClick={() => chooseCommand(entry as typeof commands[number])}
-                >
-                  <Command size={12} aria-hidden="true" />
-                  <span className="composer-picker-label">
-                    {(entry as typeof commands[number]).name}
-                  </span>
-                  <span className="composer-picker-path">
-                    {(entry as typeof commands[number]).hint}
-                  </span>
-                </button>
-              ),
+              ) : null,
             )
           )}
         </div>
