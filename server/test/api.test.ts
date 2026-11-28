@@ -7,7 +7,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { WebSocketServer } from "ws";
+import { WebSocketServer, type WebSocket } from "ws";
 
 const repo = path.resolve(import.meta.dirname, "..", "..");
 const PORT = 8899;
@@ -381,8 +381,11 @@ test("api", async (t) => {
   let appServerTurn: { id: string; status: string } | null = null;
   let failThreadResume = false;
   const createdThreads: Record<string, unknown>[] = [];
+  const appServerSockets = new Set<WebSocket>();
   const fakeAppServer = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   fakeAppServer.on("connection", (socket) => {
+    appServerSockets.add(socket);
+    socket.on("close", () => appServerSockets.delete(socket));
     socket.on("message", (raw) => {
       const request = JSON.parse(raw.toString()) as {
         id?: number;
@@ -1396,23 +1399,57 @@ test("api", async (t) => {
   assert.equal(received.byteLength, png.byteLength);
   assert.ok(received.equals(png));
 
-  // The SSE stream must deliver a snapshot (header first is allowed).
-  if (list.length > 0) {
-    const stream = await fetch(`${BASE}/api/hosts/${hostId}/sessions/${list[0].id}/stream`, {
-      headers: { cookie },
-    });
-    assert.equal(stream.status, 200);
-    const reader = stream.body.getReader();
-    let chunk = "";
+  // SSE delivery is driven by the synthetic app-server rather than the
+  // developer's real Codex sessions, so replay coverage is deterministic.
+  const streamUrl = `${BASE}/api/hosts/${rpcHostId}/sessions/indexed-codex-thread-1/stream`;
+  const readUntil = async (
+    reader: ReadableStreamDefaultReader<Uint8Array>,
+    pattern: RegExp,
+  ): Promise<string> => {
+    let text = "";
     const deadline = Date.now() + 15_000;
-    while (!chunk.includes("event: snapshot") && Date.now() < deadline) {
+    while (!pattern.test(text) && Date.now() < deadline) {
       const { value, done } = await reader.read();
       if (done) break;
-      chunk += Buffer.from(value ?? new Uint8Array()).toString("utf8");
+      text += Buffer.from(value ?? new Uint8Array()).toString("utf8");
     }
-    reader.cancel();
-    assert.match(chunk, /event: snapshot/);
+    return text;
+  };
+  const firstStream = await fetch(streamUrl, {
+    headers: { cookie }, signal: AbortSignal.timeout(15_000),
+  });
+  assert.equal(firstStream.status, 200);
+  const firstReader = firstStream.body!.getReader();
+  const initialEvents = await readUntil(firstReader, /event: snapshot/);
+  assert.match(initialEvents, /event: snapshot/);
+  const snapshotId = Number(initialEvents.match(/id: (\d+)\nevent: snapshot/)?.[1]);
+  assert.ok(snapshotId > 0);
+
+  for (const socket of appServerSockets) {
+    if (socket.readyState !== WebSocket.OPEN) continue;
+    socket.send(JSON.stringify({
+      method: "turn/started",
+      params: { threadId: "indexed-codex-thread-1", turnId: "fixture-live-turn" },
+    }));
   }
+  const incrementalEvent = await readUntil(firstReader, /event: turn/);
+  assert.match(incrementalEvent, /event: turn/);
+  const incrementalId = Number(incrementalEvent.match(/id: (\d+)\nevent: turn/)?.[1]);
+  assert.ok(incrementalId > snapshotId);
+  assert.match(incrementalEvent, /fixture-live-turn/);
+  await firstReader.cancel();
+
+  const reconnect = await fetch(streamUrl, {
+    headers: { cookie, "Last-Event-ID": String(snapshotId) },
+    signal: AbortSignal.timeout(15_000),
+  });
+  assert.equal(reconnect.status, 200);
+  const reconnectReader = reconnect.body!.getReader();
+  const replayedEvent = await readUntil(reconnectReader, /event: turn/);
+  assert.match(replayedEvent, /event: turn/);
+  assert.match(replayedEvent, /fixture-live-turn/);
+  assert.equal(Number(replayedEvent.match(/id: (\d+)\nevent: turn/)?.[1]), incrementalId);
+  await reconnectReader.cancel();
 
   // A second user must never see the first user's hosts.
   const second = await call("/api/users", {

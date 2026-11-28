@@ -482,7 +482,10 @@ sessionsRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Request
       if (entry.id > lastEventId) res.write(entry.raw);
     }
   }
+  let closed = false;
+  let timer: NodeJS.Timeout | null = null;
   const send = (event: string, data: unknown): void => {
+    if (closed) return;
     buffer.nextId += 1;
     const raw = `id: ${buffer.nextId}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
     buffer.events.push({ id: buffer.nextId, raw });
@@ -527,13 +530,20 @@ sessionsRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Request
     send("notification", { method, params });
   });
 
+  // Install cleanup before the initial async reads: the browser can leave
+  // while the Provider is still producing its first snapshot.
+  res.on("close", () => {
+    closed = true;
+    if (timer) clearTimeout(timer);
+    unsubscribe();
+  });
+
   let lastSignature = "";
   let lastTurnId = "";
   let lastStatus = "";
   let lastFullAt = 0;
   let lastTurnIds = "";
   let lastTurns = new Map<string, string>();
-  let closed = false;
   let failures = 0;
 
   const fullSnapshot = async (
@@ -608,7 +618,6 @@ sessionsRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Request
   } catch (error) {
     send("warning", { message: (error as Error).message });
   }
-  let timer: NodeJS.Timeout | null = null;
   const schedule = (): void => {
     timer = setTimeout(async () => {
       if (closed) return;
@@ -616,12 +625,7 @@ sessionsRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Request
       if (!closed) schedule();
     }, lastStatus === "running" ? 2500 : 8_000);
   };
-  schedule();
-  req.on("close", () => {
-    closed = true;
-    if (timer) clearTimeout(timer);
-    unsubscribe();
-  });
+  if (!closed) schedule();
 });
 
 sessionsRouter.get("/:id/sessions/:sid/items/:turnId", requireUser, async (req: Request, res: Response) => {

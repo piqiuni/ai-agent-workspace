@@ -181,7 +181,8 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 **WP3.1 当前验收进度：**
 
 - 合成 app-server 集成 fixture 已覆盖空闲会话发送的 model/effort/readonly 参数、运行中 steer、`thread/queue/add`、活动 turn interrupt、无活动 turn 拒绝，以及外部 writer 冲突后的排队回退。
-- WP3.1 整项仍未完成：真实 Codex CLI/app-server 的原生 `/` 行为、SSE 增量与 Last-Event-ID 恢复、权限请求处理和真实会话安全验收仍需覆盖。
+- 合成 app-server fixture 已覆盖 SSE 首次 snapshot、turn 增量通知和 `Last-Event-ID` 重连重放；断开连接会在 Provider 异步读取期间清理监听器。
+- WP3.1 整项仍未完成：真实 Codex CLI/app-server 的原生 `/` 行为、权限请求处理和真实会话安全验收仍需覆盖。
 
 ## WP4 · Windows 单主机 Gateway 与环境管理
 
