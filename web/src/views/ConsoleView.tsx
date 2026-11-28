@@ -989,7 +989,8 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           identityKey: indexed.identityKey,
           archived,
         })
-        .then(() => {
+        .then((result) => {
+          const effectiveArchived = result.archived;
           setSessionsByHost((current) => {
             const list = current.get(hostId);
             if (!list) return current;
@@ -998,14 +999,18 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               hostId,
               list
                 .map((entry) =>
-                  entry.id === indexed.id ? { ...entry, archived } : entry,
+                  entry.id === indexed.id
+                    ? { ...entry, archived: effectiveArchived }
+                    : entry,
                 )
                 .filter((entry) => archivedView || !entry.archived),
             );
             return next;
           });
           setSession((current) =>
-            current?.id === indexed.id ? { ...current, archived } : current,
+            current?.id === indexed.id
+              ? { ...current, archived: effectiveArchived }
+              : current,
           );
         })
         .catch((cause: unknown) => {

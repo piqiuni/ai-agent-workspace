@@ -4,9 +4,10 @@ import {
   getConversationForkByTarget,
   getConversationState,
   getHost,
+  isConversationEffectivelyArchived,
   listHosts,
   listWorkspaces,
-  saveConversationState,
+  saveConversationStateWithArchiveCascade,
   type HostRow,
   type WorkspaceRow,
 } from "../db.js";
@@ -114,7 +115,7 @@ function stateOf(
     cwd,
     workspaceId: workspace?.id ?? null,
     logicalProjectId: workspace?.projectId ?? null,
-    archived: saved?.archived ?? false,
+    archived: isConversationEffectivelyArchived(userId, identityKey),
     unread: updatedAt !== null && updatedAt > (saved?.lastReadAt ?? 0),
     forkOrigin: fork
       ? {
@@ -288,7 +289,7 @@ conversationsRouter.patch("/state", requireUser, (req: Request, res: Response) =
     }
     lastReadAt = Math.min(Math.trunc(value), Date.now() + 60_000);
   }
-  const state = saveConversationState({
+  const state = saveConversationStateWithArchiveCascade({
     userId: user.id,
     conversationId: identityKey,
     provider,
@@ -298,7 +299,7 @@ conversationsRouter.patch("/state", requireUser, (req: Request, res: Response) =
     ...(lastReadAt === undefined ? {} : { lastReadAt }),
   });
   res.json({
-    archived: state.archived,
+    archived: isConversationEffectivelyArchived(user.id, identityKey),
     lastReadAt: state.lastReadAt,
     identityKey,
   });

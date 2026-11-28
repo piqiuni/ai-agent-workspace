@@ -163,6 +163,16 @@ CREATE INDEX IF NOT EXISTS idx_conversation_forks_source
   ON conversation_forks(user_id, source_conversation_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_conversation_forks_target
   ON conversation_forks(user_id, target_conversation_id);
+CREATE TABLE IF NOT EXISTS conversation_archive_links (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  ancestor_conversation_id TEXT NOT NULL,
+  descendant_conversation_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, ancestor_conversation_id, descendant_conversation_id),
+  CHECK (ancestor_conversation_id <> descendant_conversation_id)
+);
+CREATE INDEX IF NOT EXISTS idx_conversation_archive_links_descendant
+  ON conversation_archive_links(user_id, descendant_conversation_id);
 `);
 
 export interface ProjectRow {
@@ -388,6 +398,29 @@ export function updateConversationFork(
   return next;
 }
 
+export function completeConversationFork(
+  userId: string,
+  id: string,
+  targetConversationId: string,
+  targetNativeId: string,
+): ConversationForkRow | null {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const ready = updateConversationFork(userId, id, {
+      state: "ready",
+      targetConversationId,
+      targetNativeId,
+      error: null,
+    });
+    if (ready) inheritConversationArchive(userId, targetConversationId);
+    db.exec("COMMIT");
+    return ready;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
 export function getConversationFork(userId: string, id: string): ConversationForkRow | null {
   const row = db
     .prepare("SELECT * FROM conversation_forks WHERE user_id = ? AND id = ?")
@@ -422,6 +455,109 @@ export function listConversationForks(
     )
     .all(userId, conversationId, conversationId) as Record<string, unknown>[];
   return rows.map(rowToConversationFork);
+}
+
+function archiveDescendants(userId: string, ancestorConversationId: string): string[] {
+  const rows = db
+    .prepare(
+      `WITH RECURSIVE descendants(conversation_id) AS (
+         SELECT target_conversation_id
+         FROM conversation_forks
+         WHERE user_id = ? AND source_conversation_id = ?
+           AND state = 'ready' AND target_conversation_id IS NOT NULL
+         UNION
+         SELECT forks.target_conversation_id
+         FROM conversation_forks AS forks
+         JOIN descendants ON forks.source_conversation_id = descendants.conversation_id
+         WHERE forks.user_id = ? AND forks.state = 'ready'
+           AND forks.target_conversation_id IS NOT NULL
+       )
+       SELECT conversation_id FROM descendants`,
+    )
+    .all(userId, ancestorConversationId, userId) as Array<Record<string, unknown>>;
+  return rows.map((row) => String(row.conversation_id));
+}
+
+export function setConversationArchiveCascade(
+  userId: string,
+  conversationId: string,
+  archived: boolean,
+): void {
+  if (!archived) {
+    db.prepare(
+      `DELETE FROM conversation_archive_links
+       WHERE user_id = ? AND ancestor_conversation_id = ?`,
+    ).run(userId, conversationId);
+    return;
+  }
+  const now = Date.now();
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO conversation_archive_links
+       (user_id, ancestor_conversation_id, descendant_conversation_id, created_at)
+     VALUES (?, ?, ?, ?)`,
+  );
+  for (const descendantId of archiveDescendants(userId, conversationId)) {
+    insert.run(userId, conversationId, descendantId, now);
+  }
+}
+
+export function inheritConversationArchive(userId: string, sourceConversationId: string): void {
+  const rows = db
+    .prepare(
+      `WITH RECURSIVE ancestors(conversation_id) AS (
+         SELECT ?
+         UNION
+         SELECT forks.source_conversation_id
+         FROM conversation_forks AS forks
+         JOIN ancestors ON forks.target_conversation_id = ancestors.conversation_id
+         WHERE forks.user_id = ? AND forks.state = 'ready'
+       )
+       SELECT ancestors.conversation_id
+       FROM ancestors
+       WHERE EXISTS(
+         SELECT 1 FROM conversation_state AS state
+         WHERE state.user_id = ? AND state.conversation_id = ancestors.conversation_id
+           AND state.archived = 1
+       ) OR EXISTS(
+         SELECT 1 FROM conversation_archive_links AS links
+         WHERE links.user_id = ? AND links.descendant_conversation_id = ancestors.conversation_id
+       )`,
+    )
+    .all(sourceConversationId, userId, userId, userId) as Array<Record<string, unknown>>;
+  const now = Date.now();
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO conversation_archive_links
+       (user_id, ancestor_conversation_id, descendant_conversation_id, created_at)
+     VALUES (?, ?, ?, ?)`,
+  );
+  for (const row of rows) {
+    const ancestorId = String(row.conversation_id);
+    if (ancestorId !== sourceConversationId) {
+      insert.run(userId, ancestorId, sourceConversationId, now);
+    }
+    for (const descendantId of archiveDescendants(userId, sourceConversationId)) {
+      insert.run(userId, ancestorId, descendantId, now);
+    }
+  }
+}
+
+export function isConversationEffectivelyArchived(
+  userId: string,
+  conversationId: string,
+): boolean {
+  const row = db
+    .prepare(
+      `SELECT
+         EXISTS(
+           SELECT 1 FROM conversation_state
+           WHERE user_id = ? AND conversation_id = ? AND archived = 1
+         ) OR EXISTS(
+           SELECT 1 FROM conversation_archive_links
+           WHERE user_id = ? AND descendant_conversation_id = ?
+         ) AS archived`,
+    )
+    .get(userId, conversationId, userId, conversationId) as Record<string, unknown>;
+  return Number(row.archived) === 1;
 }
 
 function rowToConversationState(row: Record<string, unknown>): ConversationStateRow {
@@ -491,6 +627,29 @@ export function saveConversationState(input: {
     lastReadAt,
     updatedAt,
   };
+}
+
+export function saveConversationStateWithArchiveCascade(input: {
+  userId: string;
+  conversationId: string;
+  provider: string;
+  hostId: string;
+  nativeId: string;
+  archived?: boolean;
+  lastReadAt?: number;
+}): ConversationStateRow {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const state = saveConversationState(input);
+    if (input.archived !== undefined) {
+      setConversationArchiveCascade(input.userId, input.conversationId, input.archived);
+    }
+    db.exec("COMMIT");
+    return state;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
 }
 
 export function insertWorkspace(input: {

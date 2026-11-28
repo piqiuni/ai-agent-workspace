@@ -258,7 +258,14 @@ Host, and native session ID when included.
 Read and archive state is Hub metadata, keyed by user and stable conversation
 identity. `readThroughAt` is monotonic: a stale client cannot move the read
 watermark backwards. Archive and unarchive do not mutate or delete native CLI
-history.
+history. Archiving a conversation also archives its ready fork descendants in
+the Hub index. The relationship is tracked separately from each child's own
+archive choice, so unarchiving a parent removes only that parent's cascade and
+preserves children independently archived by the user. If a child is forked
+from an already archived conversation, the child inherits the effective
+archived state. Archive state is Hub metadata and can be updated while a Host is
+offline; the response returns the effective state. No remote CLI archive action
+is implied.
 
 Claude Code discovery is currently metadata-only on local and SSH Hosts. It
 scans at most 2,000 project directories and 10,000 entries, examines at most

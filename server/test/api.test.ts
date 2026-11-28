@@ -744,6 +744,123 @@ test("api", async (t) => {
   assert.equal(indexedTarget?.forkOrigin?.id, contextFork.fork.id);
   assert.equal(indexedTarget?.forkOrigin?.kind, "context");
 
+  const archiveSource = await call("/api/sessions/state", {
+    method: "PATCH",
+    body: {
+      provider: "codex",
+      hostId: rpcHostId,
+      nativeId: "indexed-codex-thread-1",
+      archived: true,
+    },
+  });
+  assert.equal(archiveSource.status, 200);
+  const archivedChildIndex = await call(
+    `/api/sessions?provider=codex&host=${forkTargetHostId}&archived=1`,
+  );
+  const archivedChild = (archivedChildIndex.body as {
+    sessions: Array<{ id: string; archived: boolean }>;
+  }).sessions.find((entry) => entry.id === contextFork.session.id);
+  assert.equal(archivedChild?.archived, true);
+  const activeChildIndex = await call(
+    `/api/sessions?provider=codex&host=${forkTargetHostId}&archived=0`,
+  );
+  assert.ok(
+    !(activeChildIndex.body as { sessions: Array<{ id: string }> }).sessions.some(
+      (entry) => entry.id === contextFork.session.id,
+    ),
+  );
+  const nestedSourcePreview = await call(
+    `/api/sessions/forks/preview?sourceProviderId=codex&sourceHostId=${forkTargetHostId}` +
+      `&sourceNativeId=${contextFork.session.id}&targetProviderId=codex` +
+      `&targetHostId=${rpcHostId}&targetWorkspaceId=${rpcWorkspaceId}&turns=6`,
+  );
+  const nestedPreview = (nestedSourcePreview.body as {
+    preview: { contextHash: string };
+  }).preview;
+  const nestedForkResponse = await call("/api/sessions/forks", {
+    method: "POST",
+    body: {
+      source: {
+        providerId: "codex",
+        hostId: forkTargetHostId,
+        nativeId: contextFork.session.id,
+      },
+      target: {
+        providerId: "codex",
+        hostId: rpcHostId,
+        workspaceId: rpcWorkspaceId,
+      },
+      previewHash: nestedPreview.contextHash,
+    },
+  });
+  assert.equal(nestedForkResponse.status, 201);
+  const nestedFork = (nestedForkResponse.body as {
+    session: { id: string };
+  }).session;
+  const inheritedArchiveIndex = await call(
+    `/api/sessions?provider=codex&host=${rpcHostId}&archived=1`,
+  );
+  assert.ok(
+    (inheritedArchiveIndex.body as { sessions: Array<{ id: string }> }).sessions.some(
+      (entry) => entry.id === nestedFork.id,
+    ),
+  );
+
+  const unarchiveSource = await call("/api/sessions/state", {
+    method: "PATCH",
+    body: {
+      provider: "codex",
+      hostId: rpcHostId,
+      nativeId: "indexed-codex-thread-1",
+      archived: false,
+    },
+  });
+  assert.equal(unarchiveSource.status, 200);
+  const restoredChildIndex = await call(
+    `/api/sessions?provider=codex&host=${forkTargetHostId}&archived=0`,
+  );
+  assert.ok(
+    (restoredChildIndex.body as { sessions: Array<{ id: string }> }).sessions.some(
+      (entry) => entry.id === contextFork.session.id,
+    ),
+  );
+
+  await call("/api/sessions/state", {
+    method: "PATCH",
+    body: {
+      provider: "codex",
+      hostId: forkTargetHostId,
+      nativeId: contextFork.session.id,
+      archived: true,
+    },
+  });
+  await call("/api/sessions/state", {
+    method: "PATCH",
+    body: {
+      provider: "codex",
+      hostId: rpcHostId,
+      nativeId: "indexed-codex-thread-1",
+      archived: true,
+    },
+  });
+  await call("/api/sessions/state", {
+    method: "PATCH",
+    body: {
+      provider: "codex",
+      hostId: rpcHostId,
+      nativeId: "indexed-codex-thread-1",
+      archived: false,
+    },
+  });
+  const preservedChildIndex = await call(
+    `/api/sessions?provider=codex&host=${forkTargetHostId}&archived=1`,
+  );
+  assert.ok(
+    (preservedChildIndex.body as { sessions: Array<{ id: string }> }).sessions.some(
+      (entry) => entry.id === contextFork.session.id,
+    ),
+  );
+
   const relatedForks = await call(
     `/api/sessions/forks?conversationId=${encodeURIComponent(
       `conversation:v1:["codex","default","${rpcHostId}","indexed-codex-thread-1"]`,

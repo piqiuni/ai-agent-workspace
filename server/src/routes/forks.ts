@@ -18,6 +18,7 @@ import {
   getWorkspace,
   insertConversationFork,
   listConversationForks,
+  completeConversationFork,
   updateConversationFork,
 } from "../db.js";
 import {
@@ -295,12 +296,7 @@ forksRouter.post("/", requireUser, async (req: Request, res: Response) => {
       hostId: target.hostId,
       nativeId: targetNativeId,
     });
-    const ready = updateConversationFork(user.id, id, {
-      state: "ready",
-      targetConversationId,
-      targetNativeId,
-      error: null,
-    });
+    const ready = completeConversationFork(user.id, id, targetConversationId, targetNativeId);
     if (!ready) throw new Error("fork record could not be updated");
     invalidateSessionListCache(user.id, target.hostId);
     const origin = forkOrigin(ready);
