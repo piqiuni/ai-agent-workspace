@@ -4,7 +4,7 @@
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：设计并实现 SSH Host 上与 Gateway observer 共用 app-server 的 TUI bridge；保持失败关闭和不自动重放
+- 下一步：将已验证的 SSH 共享 app-server 拓扑接入 Gateway Host/PTY 生命周期；先补齐断连、重连与 owner/审批策略验收，继续保持未覆盖路径失败关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,15 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-28 · SSH TUI command approval cancel 闭环
+
+- 结果：新增 `scripts/smoke-codex-ssh-approval.mjs`，在独立 WSL sshd、远端 loopback Linux Codex app-server、SSH local forward、Windows 原生 TUI 和结构化 observer 上验证共享会话路径。observer 收到 TUI 的 `item/commandExecution/requestApproval` 后，先确认 `availableDecisions` 公布 `cancel`，再用原 JSON-RPC request ID 回执。
+- 安全验收：隔离 turn 到达终态、thread 回到 idle；合成 shell 命令的 marker 在回执后及 app-server 停止后均不存在。整个测试仅使用临时 CODEX_HOME/Workspace、一次性密钥及回环合成 Responses endpoint；不读取真实认证、不触碰现有 SSH Host 或会话。成功后自动清理已验证的 fixture。
+- 兼容性：通过组合为 Windows 与 Linux Codex CLI `0.172.0`。Windows app 内置 `0.171.0-alpha.13.2` 与 Linux `0.172.0` 混用时，在 TUI attach 前报 `No saved session found`；不能把该结果误判为 SSH 或审批失败。
+- 历史结果：此前旧隔离运行向审批请求发送未公布的 `decline` 后出现 command item started，仍按未知结果记录；marker 缺失不构成未执行证明。此次使用全新 fixture 与 provider 明确公布的 `cancel` 完成独立安全验收，不追认或改写旧请求结果。
+- 未验证：file-change approval、其他 approval/elicitation/user-input 类型、审批与重连 replay 的组合、Gateway 输入 owner/PTY 生命周期集成、SSH 断连/并发换手/Gateway 重启。因此本结果只验证候选 transport 上一个 command approval 类型，不启用产品 SSH PTY。
+- 验证：`node --check scripts/smoke-codex-ssh-approval.mjs`、SSH 端到端 smoke、`npm run typecheck`、`npm test`（24/24）、`npm run build`、Cargo fmt、Clippy `-D warnings`、`git diff --check` 均通过。GitHub 同步与提交推送待本轮完成；WP3 Issue 保持 Open / In Progress。
 
 ### 2026-11-28 · SSH PTY 共享传输边界
 

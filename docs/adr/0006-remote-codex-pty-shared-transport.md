@@ -51,24 +51,31 @@ WebSocket clients to that same app-server instance. The current SSH
 `app-server proxy` stdio stream is not itself a TUI attach endpoint.
 
 This topology is not approved for product use yet. Shared thread state does not
-prove that every server request is delivered to every connection. A local
-Codex CLI `0.172.0` fixture verified that a second WebSocket client declaring
-`requiredHumanApproval` receives a TUI-originated
-`item/commandExecution/requestApproval`; responding `decline` through that
-observer connection resolved the turn without executing the command. This
-single request type does not prove file-change approval, elicitation, or
-user-input request routing. The official app-server protocol documents
-human-command approval as capability-gated and limits reconnect replay to
-capable clients.
+prove that every server request is delivered to every connection. An earlier
+isolated run answered `decline`, which was not among the provider-advertised
+decisions; the observer then saw the command item start and a new pending
+approval. That command outcome remains unknown and must not be described as a
+successful denial.
+
+A later fresh SSH-forwarded fixture used matching Windows/Linux Codex CLI
+`0.172.0` versions. A second WebSocket client declaring
+`requiredHumanApproval` received the TUI-originated
+`item/commandExecution/requestApproval`, verified that `cancel` was advertised,
+and returned it using the original JSON-RPC request ID. The turn reached a
+terminal state, the thread returned to idle, and the synthetic command marker
+was absent both before and after app-server shutdown. This verifies one
+command-approval request type only; it does not prove file-change approval,
+elicitation, user-input routing, reconnect replay, or production ownership.
+Human-command approval is capability-gated, and reconnect replay behavior must
+be validated independently.
 
 The first implementation slice must therefore remain a diagnostic spike, not
-an SSH PTY feature. Extend the isolated fixture across request types and run it
-over an SSH local port forward to a loopback-only remote app-server. Record
-whether the observer sees live state, receives the server-request, can answer
-it through its own connection, and sees correct resolution after reconnect.
-Also test active turns, queued input, concurrent handoff races, SSH disconnect,
-and Gateway restart. Any missing or ambiguous state must keep the handoff guard
-fail-closed.
+an SSH PTY feature. Extend the isolated fixture across request types and
+reconnect behavior. Record whether the observer sees live state, receives each
+server request, can answer it through its own connection, and observes correct
+resolution after reconnect. Also test active turns, queued input, concurrent
+handoff races, SSH disconnect, and Gateway restart. Any missing or ambiguous
+state must keep the handoff guard fail-closed.
 
 ### Diagnostic evidence (2026-11-28)
 
@@ -80,9 +87,11 @@ local forward exposed it only at the Gateway-side loopback
 `thread/start`; the handshake identified the Linux host. The server was not
 bound to a non-loopback interface.
 
-This verifies SSH public-key authentication, local forwarding, and the basic
-observer RPC path to the same remote app-server. It does not verify a native TUI
-attachment, a TUI-originated approval over SSH, file-change approvals, other
-server-request types, queue/owner behavior, reconnect replay, or Gateway
-disconnect/restart behavior. No product SSH PTY path is enabled by this result;
-all those cases remain required before implementation approval.
+This verifies SSH public-key authentication, local forwarding, the observer
+RPC path, and (in the later matching-version fixture) one TUI-originated
+command approval answered with an advertised `cancel`. The test uses only a
+temporary SSH host, app-server, workspace, key, and synthetic model endpoint.
+It does not verify file-change approvals, other server-request types,
+queue/owner behavior, reconnect replay, or Gateway disconnect/restart behavior.
+No product SSH PTY path is enabled by this result; all those cases remain
+required before implementation approval.

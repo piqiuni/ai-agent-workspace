@@ -58,6 +58,29 @@ The result does not verify shared-session TUI ownership, approval routing over
 SSH, file approvals, other server requests, reconnect behavior, or Gateway
 restart/disconnect handling. SSH PTY remains disabled until those cases pass.
 
+## SSH shared-session command approval
+
+Use matching Windows and Linux Codex CLI versions. The verified run used
+`0.172.0` for both the Windows TUI and Linux app-server; the Windows app's
+`0.171.0-alpha.13.2` binary did not attach to the `0.172.0` server.
+
+```powershell
+$codex = 'C:\path\to\codex.exe'
+$linuxArchive = "$env:TEMP\codex-ssh-approval-cancel\codex-x86_64-unknown-linux-musl.tar.gz"
+node scripts/smoke-codex-ssh-approval.mjs $codex `
+  scripts/codex-pty-smoke/target/debug/workspace-codex-pty-smoke.exe `
+  $linuxArchive
+```
+
+The fixture creates a temporary WSL sshd, remote loopback app-server, SSH
+local/remote forwards, Windows ConPTY TUI, observer, and synthetic Responses
+endpoint. It verifies that the observer receives the TUI's command approval,
+answers only after confirming `cancel` is advertised, then observes a terminal
+turn and an absent command marker after app-server shutdown. It does not enable
+the product SSH PTY path and does not cover file approvals, other server
+requests, reconnect replay, Gateway ownership, or disconnect/restart recovery.
+Failed runs preserve their isolated fixture paths for inspection.
+
 ## Gateway-managed terminal
 
 Build the Hub and Web UI, then pass an absolute path to a native Codex binary:
