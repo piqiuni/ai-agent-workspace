@@ -4,7 +4,7 @@
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：验收 SSH managed transport 的更多 approval 类型、断连期间 owner/queue/handoff 守卫与 Gateway 重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：继续验收 SSH managed transport 的真实 Provider request 类型与 reconnect replay，再覆盖断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,14 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-28 · 受管 SSH approval 生命周期夹具
+
+- 覆盖：扩展 `HostConnection` 确定性测试，验证 command 与 file-change approval 使用同一 SSH managed WebSocket transport、保留原生 request ID 并按 thread ID 绑定回执；同时覆盖 Provider `serverRequest/resolved`、transport disconnect 后 pending request 失效，以及 reconnect 后相同原生 ID 不复用旧 Hub request ID。
+- 行为：错误 thread 的回执不消费请求；Provider 已 resolve 或原 transport 已断开时，旧 Hub request ID 均不能再响应。重连后不会自动重放旧 pending approval。
+- 验证：`npm run typecheck`、`npm test`（27/27）、`git diff --check` 通过。
+- 边界：这是合成 HostConnection lifecycle fixture，不是实际 Codex 对 file-change approval 或 reconnect replay 的 SSH 端到端证明。真实 SSH smoke 仍只覆盖一类 command approval；owner/queue/handoff 断连行为、Gateway 强杀/重启和 SSH PTY 继续待验收。
+- GitHub：WP3 Issue #4 与 M1 Project 卡保持 Open / In Progress；不启用 SSH PTY。
 
 ### 2026-11-28 · SSH HostConnection 共享 app-server transport
 

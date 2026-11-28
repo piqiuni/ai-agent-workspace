@@ -80,13 +80,21 @@ elicitation, user-input routing, reconnect replay, or production ownership.
 Human-command approval is capability-gated, and reconnect replay behavior must
 be validated independently.
 
+The deterministic `HostConnection` fixture also exercises command and
+file-change request routing over the managed WebSocket transport. It verifies
+native request-ID preservation, thread-bound replies, Provider-originated
+resolution, invalidation on transport close, and that reuse of a native ID
+after reconnect receives a new Hub request ID rather than reviving the old
+approval. This is a unit-level lifecycle test; it does not establish that a
+real Codex app-server delivers or replays those request types across SSH.
+
 The managed observer is an implementation slice, not an SSH PTY feature.
-Before enabling SSH PTY, extend the isolated fixture across request types and
-reconnect behavior. Record whether the observer sees live state, receives each
-server request, can answer it through its own connection, and observes correct
-resolution after reconnect. Also test active turns, queued input, concurrent
-handoff races, SSH disconnect, and Gateway restart. Any missing or ambiguous
-state must keep the handoff guard fail-closed.
+Before enabling SSH PTY, extend real SSH-forwarded verification across request
+types and reconnect behavior. Record whether the observer sees live state,
+receives each server request, can answer it through its own connection, and
+observes correct resolution after reconnect. Also test active turns, queued
+input, concurrent handoff races, SSH disconnect, and Gateway restart. Any
+missing or ambiguous state must keep the handoff guard fail-closed.
 
 ### Diagnostic evidence (2026-11-28)
 

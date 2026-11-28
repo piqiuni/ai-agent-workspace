@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { PassThrough } from "node:stream";
 import path from "node:path";
 import test from "node:test";
+import type { TransportHandlers } from "../src/rpc/transport.js";
 
 const tempBase = await realpath(tmpdir());
 const temp = await mkdtemp(path.join(tempBase, "workspace-codex-input-"));
@@ -254,10 +255,12 @@ test("SSH HostConnection owns one forwarded app-server transport and cleans both
   }> = [];
   const websocketOptions: Array<{ url: string; headers: Record<string, string> }> = [];
   const initializeParams: unknown[] = [];
-  let transportHandlers: {
-    onClose?: (error?: Error) => void;
-    onServerRequest?: (request: { id: string; method: string; params: Record<string, unknown> }) => void;
-  } = {};
+  const websocketTransports: Array<{
+    handlers: TransportHandlers;
+    closed: boolean;
+    responses: Array<{ id: number | string; result: unknown }>;
+  }> = [];
+  const managedTokenHashes: string[] = [];
   let observedEvents: Array<{ method?: string; params?: Record<string, unknown> }> = [];
   let now = 100;
   const runtime = {
@@ -295,13 +298,16 @@ test("SSH HostConnection owns one forwarded app-server transport and cleans both
     },
     createWebSocketTransport(url: string, headers: Record<string, string>) {
       websocketOptions.push({ url, headers });
-      let closed = false;
-      let handlers: { onClose?: (error?: Error) => void } = {};
+      const instance = {
+        handlers: {} as TransportHandlers,
+        closed: false,
+        responses: [] as Array<{ id: number | string; result: unknown }>,
+      };
+      websocketTransports.push(instance);
       return {
         async ready() {},
-        setHandlers(next: typeof transportHandlers) {
-          handlers = next;
-          transportHandlers = next;
+        setHandlers(next: TransportHandlers) {
+          instance.handlers = next;
         },
         async request<T>(method: string, params?: unknown): Promise<T> {
           assert.equal(method, "initialize");
@@ -309,14 +315,17 @@ test("SSH HostConnection owns one forwarded app-server transport and cleans both
           return { userAgent: "codex-cli 0.172.0", codexHome: "/tmp/codex-home" } as T;
         },
         notify() {},
-        respond() {},
+        respond(id: number | string, result: unknown) {
+          instance.responses.push({ id, result });
+        },
         respondError() {},
         close() {
-          closed = true;
-          handlers.onClose?.();
+          if (instance.closed) return;
+          instance.closed = true;
+          instance.handlers.onClose?.();
         },
         get closed() {
-          return closed;
+          return instance.closed;
         },
       } as unknown as import("../src/rpc/transport.js").WebSocketTransport;
     },
@@ -333,6 +342,7 @@ test("SSH HostConnection owns one forwarded app-server transport and cleans both
   assert.match(serverCommand, /'--ws-auth' 'capability-token'/);
   const tokenHash = serverCommand.match(/'--ws-token-sha256' '([a-f0-9]{64})'/)?.[1];
   assert.ok(tokenHash);
+  managedTokenHashes.push(tokenHash);
   assert.match(serverCommand, /CODEX_HOME='\/tmp\/codex-home'/);
   assert.ok(children[1]!.args.includes("-N"));
   assert.ok(children[1]!.args.includes("ExitOnForwardFailure=yes"));
@@ -346,22 +356,90 @@ test("SSH HostConnection owns one forwarded app-server transport and cleans both
     .capabilities.requiredHumanApproval, true);
 
   const unsubscribe = connection.subscribe((event) => observedEvents.push(event));
-  transportHandlers.onServerRequest?.({
-    id: "native-approval-1",
+  const firstTransport = websocketTransports[0]!;
+  firstTransport.handlers.onServerRequest?.({
+    id: 901,
     method: "item/commandExecution/requestApproval",
-    params: { threadId: "thread-ssh" },
+    params: { threadId: "thread-ssh", availableDecisions: ["cancel"] },
   });
-  assert.equal(connection.listPendingRequests().length, 1);
+  firstTransport.handlers.onServerRequest?.({
+    id: "native-file-approval",
+    method: "item/fileChange/requestApproval",
+    params: { threadId: "thread-ssh", availableDecisions: ["cancel"] },
+  });
+  const initialRequests = connection.listPendingRequests();
+  assert.deepEqual(initialRequests.map(({ method }) => method), [
+    "item/commandExecution/requestApproval",
+    "item/fileChange/requestApproval",
+  ]);
+  const commandRequest = initialRequests[0]!;
+  const fileRequest = initialRequests[1]!;
+  assert.equal(connection.respond(commandRequest.id, { decision: "cancel" }, "other-thread"), false);
+  assert.equal(connection.listPendingRequests().length, 2);
+  assert.equal(connection.respond(commandRequest.id, { decision: "cancel" }, "thread-ssh"), true);
+  assert.deepEqual(firstTransport.responses, [
+    { id: 901, result: { decision: "cancel" } },
+  ]);
+  assert.equal(connection.respond(fileRequest.id, { decision: "cancel" }, "other-thread"), false);
+  assert.equal(connection.respond(fileRequest.id, { decision: "cancel" }, "thread-ssh"), true);
+  assert.deepEqual(firstTransport.responses, [
+    { id: 901, result: { decision: "cancel" } },
+    { id: "native-file-approval", result: { decision: "cancel" } },
+  ]);
+  firstTransport.handlers.onServerRequest?.({
+    id: "native-provider-resolved",
+    method: "item/fileChange/requestApproval",
+    params: { threadId: "thread-ssh", availableDecisions: ["cancel"] },
+  });
+  const providerResolvedRequest = connection.listPendingRequests()[0]!;
+  firstTransport.handlers.onNotification?.({
+    method: "serverRequest/resolved",
+    params: { threadId: "thread-ssh", requestId: "native-provider-resolved" },
+  });
+  assert.equal(connection.listPendingRequests().length, 0);
+  assert.equal(connection.respond(providerResolvedRequest.id, { decision: "cancel" }, "thread-ssh"), false);
+  const staleRequest = {
+    id: "native-reused-after-reconnect",
+    method: "item/commandExecution/requestApproval",
+    params: { threadId: "thread-ssh", availableDecisions: ["cancel"] },
+  };
+  firstTransport.handlers.onServerRequest?.(staleRequest);
+  const staleHubId = connection.listPendingRequests()[0]!.id;
+  firstTransport.closed = true;
+  firstTransport.handlers.onClose?.(new Error("SSH observer disconnected"));
+  assert.equal(connection.listPendingRequests().length, 0);
+  assert.ok(observedEvents.some((event) => event.method === "hub/requestInvalidated"));
+  assert.equal(connection.respond(staleHubId, { decision: "cancel" }, "thread-ssh"), false);
+  await connection.ensureConnected();
+  assert.equal(websocketTransports.length, 2);
+  assert.equal(connection.listPendingRequests().length, 0);
+  assert.equal(connection.respond(staleHubId, { decision: "cancel" }, "thread-ssh"), false);
+  assert.notEqual(
+    websocketOptions[1]!.headers.Authorization,
+    websocketOptions[0]!.headers.Authorization,
+  );
+  const replacementServerCommand = children
+    .map(({ args }) => args.at(-1)!)
+    .find((command) => command.includes("--ws-token-sha256") && command !== serverCommand)!;
+  const replacementTokenHash = replacementServerCommand.match(/'--ws-token-sha256' '([a-f0-9]{64})'/)?.[1];
+  assert.ok(replacementTokenHash);
+  managedTokenHashes.push(replacementTokenHash);
+  assert.equal(children.flatMap(({ args }) => args).some((arg) =>
+    arg.includes(websocketOptions[1]!.headers.Authorization.slice(7))), false);
+  const replacementTransport = websocketTransports[1]!;
+  replacementTransport.handlers.onServerRequest?.(staleRequest);
+  const freshRequest = connection.listPendingRequests()[0]!;
+  assert.notEqual(freshRequest.id, staleHubId);
   assert.equal(connection.connected, true);
   await connection.closeAsync();
   unsubscribe();
   assert.equal(connection.listPendingRequests().length, 0);
-  assert.ok(observedEvents.some((event) => event.method === "hub/requestInvalidated"));
+  assert.ok(observedEvents.filter((event) => event.method === "hub/requestInvalidated").length >= 5);
   assert.equal(connection.connected, false);
-  assert.equal(children.slice(0, 2).every(({ killed }) => killed), true);
+  assert.equal(children.filter(({ killed }) => killed).length >= 4, true);
   const cleanupCommand = children.at(-1)!.args.at(-1)!;
   assert.match(cleanupCommand, /ai-agent-workspace-codex-[a-f0-9]{32}\.pid/);
-  assert.match(cleanupCommand, new RegExp(tokenHash!));
+  assert.match(cleanupCommand, new RegExp(managedTokenHashes.at(-1)!));
   assert.match(cleanupCommand, /ps -p/);
 });
 

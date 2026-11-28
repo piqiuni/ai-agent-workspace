@@ -201,7 +201,8 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - SSH HostConnection 可按 Host 显式选择受管共享 app-server transport；未设置时仍使用现有 `codex app-server proxy`。受管路径让远端 Codex app-server 只绑定 loopback，Gateway 通过专用 SSH local forward 连接其 WebSocket；该 WebSocket 是 thread/queue/approval 等结构化操作的唯一 Host transport。token 明文仅留在 Gateway，远端收到 SHA-256；SSH 子进程关闭时按唯一 PID 文件和进程参数 token hash 精确清理远端 app-server。
 - Windows-to-WSL 产品 Gateway smoke 已通过：启动真实 `server/dist/index.js`，通过 HTTP API 创建隔离 SSH Host、远端 Workspace 和 Codex thread；强制终止 Gateway 子进程树中的唯一 SSH local-forward 后，确认 Host 变为 offline、旧 app-server 进程和 listener 消失。下一次模型列表请求触发重连，`fresh=1` 经新连接读取到相同 thread ID 与 cwd，Host 回到 online 且仅一个 runtime；之后正常 stdin `shutdown` 退出码为 0 并清理 replacement runtime。Full approval fixture 也通过。复跑说明见 README “隔离 SSH smoke”。
 - Gateway 正常退出现在停止新 HostConnection 获取，等待现存 Host cleanup 与 HTTP server close；HTTP client/WebSocket 最多等 2 秒后强制关闭，整体超过 7 秒 grace period 会以失败退出，给 SSH child 回收及有界远端 cleanup 留出时间。Tauri sidecar 等待时间调整为 9 秒。此验收不代表进程被强杀或机器断电也能清理远端 runtime。
-- 仍未验收：本机 TUI attach 到 SSH managed app-server、file-change/其他审批类型、Gateway 强杀/重启、审批 replay、断连时 owner/queue 的守卫行为、并发 handoff、SSH PTY 的远端 cwd 和 PTY 生命周期。因此 SSH PTY 仍保持关闭。
+- `server/test/codex-input.test.ts` 的确定性 HostConnection fixture 现在覆盖 command 与 file-change approval 的原生 ID 回执、错误 thread 拒绝、Provider resolve、transport disconnect 失效，以及 reconnect 后相同原生 ID 映射到新的 Hub ID。该 fixture 不模拟实际 Codex CLI/app-server 的请求分发。
+- 仍未验收：实际 Codex TUI 在 SSH managed app-server 上触发 file-change/其他请求并由 observer 回执、请求 replay 的真实 Provider 行为、本机 TUI attach 到 SSH managed app-server、断连时 owner/queue/handoff 与并发换手、Gateway 强杀/重启、SSH PTY 的远端 cwd 和 PTY 生命周期。因此 SSH PTY 仍保持关闭。
 - PTY 子进程异常退出后，重复打开不再直接重新 launch：对仍由 `pty` channel 持有的受管会话先以 SQLite owner fence 锁定输入，再经该 Host 的 canonical observer 核对 thread idle、queue 为空及无 pending request；任一结果不明确或有活动时拒绝恢复。服务层测试覆盖 active turn、approval、queue、pending request、observer failure 与检查期间并发写入。
 - 输入仲裁现在由 SQLite 状态机和 CAS 管理：写请求 reservation 阻止并发写者，dispatch 前持久化 operation ID；明确成功/拒绝释放占用，未知结果保留为 `outcome_unknown`。换手检查期间持久化 `switching`，成功切换时递增 owner epoch。
 - Gateway 启动恢复把残留 `dispatching` 标为 `outcome_unknown`，不会重放；未 dispatch 的 `reserved` 与只读检查中的 `switching` 可安全回到 `ready`。带 operation ID 的 `switching` 表示人工核对进行中，Gateway 重启后回到 `outcome_unknown`。旧版 `unresolved_operation` 列会迁移到新状态。
@@ -344,4 +345,4 @@ UI、API 契约测试和 Provider capability 梳理可以并行；跨机器引�
 
 ## 下一步
 
-WP1.1–WP1.5、WP2.1–WP2.5 已完成。WP2.6 的 fork 归档级联已实现；依赖真实委派运行时的 pending-settle 延后到 WP8。当前推进 WP3.1：Gateway 本机受管 Codex TUI、`outcome_unknown` 人工核对与 Gateway 重启后的 owner 恢复均通过隔离验收。SSH PTY 候选拓扑为远端 loopback app-server + SSH 本地端口转发；本机隔离 WebSocket fixture 已验证一个 command approval 路径，但 SSH 隧道与其他审批/请求类型尚未验收，继续保持远端 PTY 失败关闭。
+WP1.1–WP1.5、WP2.1–WP2.5 已完成。WP2.6 的 fork 归档级联已实现；依赖真实委派运行时的 pending-settle 延后到 WP8。当前推进 WP3.1：Gateway 本机受管 Codex TUI、`outcome_unknown` 人工核对与 Gateway 重启后的 owner 恢复均通过隔离验收。SSH PTY 候选拓扑为远端 loopback app-server + SSH 本地端口转发；真实隔离 SSH fixture 已验证一个 command approval 路径，HostConnection 合成测试覆盖 command/file-change 请求生命周期和 reconnect ID 隔离。实际 Provider 的更多请求类型、approval replay、owner/handoff 断连与 Gateway 强杀/重启尚未验收，继续保持远端 PTY 失败关闭。
