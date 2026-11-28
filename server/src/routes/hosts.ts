@@ -42,6 +42,14 @@ function normalizeInput(body: Record<string, unknown>): HostConfig | string {
   }
   if (body.codexHome) config.codexHome = String(body.codexHome).trim();
   if (body.codexBin) config.codexBin = String(body.codexBin).trim();
+  if (Object.prototype.hasOwnProperty.call(body, "claudeHome")) {
+    const claudeHome = String(body.claudeHome).trim();
+    if (claudeHome.length > 400 || /[\u0000-\u001f]/.test(claudeHome)) {
+      return "claudeHome is invalid";
+    }
+    if (claudeHome) config.claudeHome = claudeHome;
+    else delete config.claudeHome;
+  }
   if (body.proxySocket) config.proxySocket = String(body.proxySocket).trim();
   if (body.agentId) config.agentId = String(body.agentId).trim();
   if (body.agentAlias) config.agentAlias = String(body.agentAlias).trim();

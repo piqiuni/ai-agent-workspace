@@ -43,6 +43,7 @@ export interface HostInput {
   wsUrl?: string;
   codexHome?: string;
   codexBin?: string;
+  claudeHome?: string;
   proxySocket?: string;
   enabled?: boolean;
 }
@@ -93,7 +94,14 @@ export interface SessionSummary {
   ownership: SessionOwnership;
   rolloutPath?: string | null;
   lastTurnStatus?: string | null;
-  provider?: 'codex' | 'agy';
+  provider?: ProviderId;
+  nativeId?: string;
+  hostId?: string;
+  hostName?: string;
+  identityKey?: string;
+  workspaceId?: string | null;
+  logicalProjectId?: string | null;
+  unread?: boolean;
   archived?: boolean;
   internal?: boolean;
   conversationId?: string;
@@ -182,6 +190,19 @@ export interface Turn {
 export interface SessionsResponse {
   sessions: SessionSummary[];
   nextCursor: string | null;
+}
+
+export interface SessionIndexResponse extends SessionsResponse {
+  warnings: Array<{ hostId: string; provider: ProviderId; message: string }>;
+}
+
+export interface SessionStateInput {
+  provider: ProviderId;
+  hostId: string;
+  nativeId: string;
+  identityKey?: string;
+  archived?: boolean;
+  readThroughAt?: number;
 }
 
 export interface SessionResponse {
@@ -514,6 +535,38 @@ export const api = {
     return request<SessionsResponse>(
       `/hosts/${encodeURIComponent(hostId)}/sessions${suffix}`,
     );
+  },
+
+  async indexedSessions(options: {
+    host?: string;
+    project?: string;
+    provider?: ProviderId;
+    status?: SessionStatus;
+    search?: string;
+    archived?: '0' | '1' | 'all';
+    limit?: number;
+  } = {}): Promise<SessionIndexResponse> {
+    const query = new URLSearchParams();
+    if (options.host) query.set('host', options.host);
+    if (options.project) query.set('project', options.project);
+    if (options.provider) query.set('provider', options.provider);
+    if (options.status) query.set('status', options.status);
+    if (options.search?.trim()) query.set('q', options.search.trim());
+    if (options.archived) query.set('archived', options.archived);
+    if (options.limit !== undefined) query.set('limit', String(options.limit));
+    const suffix = query.size > 0 ? `?${query.toString()}` : '';
+    return request<SessionIndexResponse>(`/sessions${suffix}`);
+  },
+
+  async updateSessionState(input: SessionStateInput): Promise<{
+    archived: boolean;
+    lastReadAt: number;
+    identityKey: string;
+  }> {
+    return request('/sessions/state', {
+      method: 'PATCH',
+      ...jsonBody(input),
+    });
   },
 
   async agyConversations(

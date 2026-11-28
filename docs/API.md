@@ -30,9 +30,9 @@ Operation-specific codes are `invalid_operation_id`,
 `operation_outcome_unknown`.
 
 For authenticated JSON mutations under `/api/users`, `/api/agents`, `/api/hosts`,
-`/api/projects`, and `/api/workspaces`, clients may send `Idempotency-Key` with
-a UUID. The key is scoped to the authenticated user and bound to the HTTP
-method, URL, and canonical request body:
+`/api/projects`, `/api/workspaces`, and `/api/sessions`, clients may send
+`Idempotency-Key` with a UUID. The key is scoped to the authenticated user and
+bound to the HTTP method, URL, and canonical request body:
 
 - Repeating a completed operation with the same key and request replays the
   saved HTTP status and JSON body, with `Idempotency-Replayed: true`.
@@ -141,7 +141,7 @@ Workspace path mappings without copying transcript data.
 ```ts
 type HostInput = {
   name: string;
-  kind: 'local' | 'ssh' | 'ws';
+  kind: 'local' | 'ssh' | 'ws' | 'agent';
   // ssh
   sshTarget?: string;      // e.g. "tencent" (ssh config alias) or "ubuntu@1.2.3.4"
   sshPort?: number;        // optional, default from ssh config
@@ -151,6 +151,7 @@ type HostInput = {
   // common
   codexHome?: string;      // optional remote CODEX_HOME
   codexBin?: string;       // optional remote codex binary
+  claudeHome?: string;     // optional local/SSH Claude Code data home; defaults to ~/.claude
   proxySocket?: string;    // optional app-server control socket path
 }
 
@@ -229,8 +230,10 @@ type Workspace = {
 
 ## Sessions
 
-A session id is the Codex thread id. `status` is derived from thread status
-(`running`, `waiting`, `idle`, `error`) and never from local guesses alone.
+A Provider-native session id is preserved. The existing host-scoped routes
+continue to operate Codex sessions; AGY uses its native conversation routes.
+The cross-provider index adds normalized Provider/Host/Workspace metadata and
+Hub-owned read/archive state without modifying native histories.
 
 | Method | Path | Query | Response |
 | --- | --- | --- | --- |
@@ -242,6 +245,29 @@ A session id is the Codex thread id. `status` is derived from thread status
 | POST | `/api/hosts/:id/sessions/:sid/messages` | body | `{ ok, mode, turnId?, queued? }` |
 | POST | `/api/hosts/:id/sessions/:sid/interrupt` | `{ turnId? }` | `{ ok }` |
 | POST | `/api/hosts/:id/sessions/:sid/approvals/:approvalId` | `{ decision }` | `{ ok }` |
+| GET | `/api/sessions` | `host`, `project`, `provider`, `status`, `q`, `archived=0\|1\|all`, `limit` | `{ sessions, nextCursor, warnings }` |
+| PATCH | `/api/sessions/state` | `{ provider, hostId, nativeId, identityKey?, archived?, readThroughAt? }` | `{ identityKey, archived, lastReadAt }` |
+
+The index scopes all discovery and state to the authenticated user's Hosts.
+`archived=0` is the default, `archived=1` lists archived entries, and `all`
+includes both. `q` filters title, preview, cwd, native ID, and Host name.
+Warnings identify a Host/Provider discovery failure without discarding results
+from other Providers or Hosts. `identityKey` must match the supplied Provider,
+Host, and native session ID when included.
+
+Read and archive state is Hub metadata, keyed by user and stable conversation
+identity. `readThroughAt` is monotonic: a stale client cannot move the read
+watermark backwards. Archive and unarchive do not mutate or delete native CLI
+history.
+
+Claude Code discovery is currently metadata-only on local and SSH Hosts. It
+scans at most 2,000 project directories and 10,000 entries, examines at most
+5,000 candidate JSONL files, and reads only a 128 KiB tail for each returned
+session. It does not persist transcripts. Claude status remains `unknown`;
+transcript streaming, sending, interruption, terminal execution, and session
+creation are not available through this index. SSH discovery requires
+`python3` on the remote Host. Agent and WS Host discovery is not implemented
+yet.
 
 ```ts
 type SessionSummary = {

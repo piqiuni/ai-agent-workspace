@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-11-28
-- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.3 已完成，WP2 继续实施
+- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.4 已完成，WP2 继续实施
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 
 ## GitHub 跟踪
@@ -115,7 +115,7 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 - [x] WP2.1 左侧全局导航改为项目优先；项目内展示会话，Host/Provider 以徽标、筛选和详情呈现。
 - [x] WP2.2 支持一个逻辑项目关联多个 Host Workspace、路径、分支与 Worktree。
 - [x] WP2.3 新建会话时显式选择 Provider、Host、Workspace、模型和该 Provider 的权限模式。
-- [ ] WP2.4 统一 Codex、AGY、Claude 的会话索引、搜索、最近活动、未读/运行/失败状态和归档。
+- [x] WP2.4 统一 Codex、AGY、Claude 的会话索引、搜索、最近活动、未读/运行/失败状态和归档。
 - [ ] WP2.5 同一 Provider 的原生 fork 使用原生能力；跨 Provider fork 创建有来源链接的上下文分支，显示实际传递内容。
 - [ ] WP2.6 父子会话、委派任务和归档状态一致联动；环境离线时显示 pending，不假报成功。
 
@@ -144,6 +144,15 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 - Claude Code 的会话创建入口明确禁用，API 返回不支持状态；不伪装为可创建。其只读发现和 PTY 控制仍按 WP3 单独接入。
 - 验证：`npm run typecheck`、`npm test`（18/18）、`npm run build`、`git diff --check` 通过；API 集成测试覆盖 Codex 权限参数、模型/Workspace 参数、跨 Host Workspace 拒绝及不支持的 Provider。浏览器 smoke 覆盖创建参数与 390px AGY 弹窗，无横向溢出或运行时错误。
 - GitHub：WP2 Issue #3 继续 Open / In Progress；WP2.4–WP2.6 尚未完成，整个工作包不能关闭。
+
+**WP2.4 验收结果：**
+
+- 新增用户隔离的统一会话索引和 Hub 会话状态 API；Codex、AGY 与 Claude 条目在侧栏按项目/最近活动混排，支持搜索、Host/Provider 标签、未读、状态与活动/归档视图。
+- 会话身份继续使用 Provider + Host + native ID；Workspace 关联遵循明确登记的路径映射。归档/已读仅为 Hub 元数据，不改动原生 CLI 历史；已读水位只增不减。
+- Claude Code 首阶段仅在本机和 SSH Host 扫描元数据，不存完整 transcript；扫描候选和 JSONL 尾部均有上限，状态维持 `unknown`。读取、发送、打断、终端和创建入口保持禁用，服务端也拒绝 Claude 合成会话写操作。
+- Host 设置支持清除自定义 Claude 数据目录；未配置时使用默认目录。SSH 扫描需要远端 `python3`；Agent/WS Claude 发现及真实用户数据兼容验收未完成，保留给后续 Provider Adapter 工作。
+- 验证：`npm run typecheck`、`npm test`（19/19）、`npm run build`、`git diff --check` 通过；Edge 使用合成 API 数据验证桌面与 390px 手机列表、只读状态和布局，无运行时错误或水平溢出。未读取真实 Claude 会话。
+- GitHub：WP2 Issue #3 和 Project 卡保持 Open / In Progress；WP2.5、WP2.6 仍待完成。
 
 ## WP3 · Provider Adapter 和原生交互
 
@@ -288,4 +297,4 @@ UI、API 契约测试和 Provider capability 梳理可以并行；跨机器引�
 
 ## 下一步
 
-WP1.1–WP1.5、WP2.1–WP2.3 已完成。下一步开始 WP2.4：统一 Codex、AGY、Claude 的会话索引、搜索、最近活动、未读/运行/失败状态和归档。
+WP1.1–WP1.5、WP2.1–WP2.4 已完成。下一步开始 WP2.5：实现 Provider 原生 fork 与带来源关系的跨 Provider 上下文分支。

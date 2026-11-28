@@ -20,6 +20,7 @@ export interface HostConfig {
   wsUrl?: string;
   codexHome?: string;
   codexBin?: string;
+  claudeHome?: string;
   proxySocket?: string;
   agentId?: string;
   agentAlias?: string;
@@ -116,6 +117,19 @@ CREATE INDEX IF NOT EXISTS idx_workspaces_user_project
   ON workspaces(user_id, project_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_workspaces_host
   ON workspaces(user_id, host_id);
+CREATE TABLE IF NOT EXISTS conversation_state (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  conversation_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  host_id TEXT NOT NULL,
+  native_id TEXT NOT NULL,
+  archived INTEGER NOT NULL DEFAULT 0,
+  last_read_at INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, conversation_id)
+);
+CREATE INDEX IF NOT EXISTS idx_conversation_state_user_host
+  ON conversation_state(user_id, host_id);
 `);
 
 export interface ProjectRow {
@@ -222,6 +236,86 @@ export function getWorkspace(userId: string, id: string): WorkspaceRow | null {
     .prepare("SELECT * FROM workspaces WHERE user_id = ? AND id = ?")
     .get(userId, id) as Record<string, unknown> | undefined;
   return row ? rowToWorkspace(row) : null;
+}
+
+export interface ConversationStateRow {
+  userId: string;
+  conversationId: string;
+  provider: string;
+  hostId: string;
+  nativeId: string;
+  archived: boolean;
+  lastReadAt: number;
+  updatedAt: number;
+}
+
+function rowToConversationState(row: Record<string, unknown>): ConversationStateRow {
+  return {
+    userId: String(row.user_id),
+    conversationId: String(row.conversation_id),
+    provider: String(row.provider),
+    hostId: String(row.host_id),
+    nativeId: String(row.native_id),
+    archived: Number(row.archived) === 1,
+    lastReadAt: Number(row.last_read_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export function getConversationState(
+  userId: string,
+  conversationId: string,
+): ConversationStateRow | null {
+  const row = db
+    .prepare("SELECT * FROM conversation_state WHERE user_id = ? AND conversation_id = ?")
+    .get(userId, conversationId) as Record<string, unknown> | undefined;
+  return row ? rowToConversationState(row) : null;
+}
+
+export function saveConversationState(input: {
+  userId: string;
+  conversationId: string;
+  provider: string;
+  hostId: string;
+  nativeId: string;
+  archived?: boolean;
+  lastReadAt?: number;
+}): ConversationStateRow {
+  const current = getConversationState(input.userId, input.conversationId);
+  const archived = input.archived ?? current?.archived ?? false;
+  const lastReadAt = Math.max(input.lastReadAt ?? 0, current?.lastReadAt ?? 0);
+  const updatedAt = Date.now();
+  db.prepare(
+    `INSERT INTO conversation_state
+      (user_id, conversation_id, provider, host_id, native_id, archived, last_read_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, conversation_id) DO UPDATE SET
+       provider = excluded.provider,
+       host_id = excluded.host_id,
+       native_id = excluded.native_id,
+       archived = excluded.archived,
+       last_read_at = excluded.last_read_at,
+       updated_at = excluded.updated_at`,
+  ).run(
+    input.userId,
+    input.conversationId,
+    input.provider,
+    input.hostId,
+    input.nativeId,
+    archived ? 1 : 0,
+    lastReadAt,
+    updatedAt,
+  );
+  return {
+    userId: input.userId,
+    conversationId: input.conversationId,
+    provider: input.provider,
+    hostId: input.hostId,
+    nativeId: input.nativeId,
+    archived,
+    lastReadAt,
+    updatedAt,
+  };
 }
 
 export function insertWorkspace(input: {

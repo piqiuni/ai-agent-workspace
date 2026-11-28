@@ -132,7 +132,7 @@ export function supportsIdempotency(method: string, pathname: string): boolean {
   const apiPath = pathname.replace(/^\/api(?=\/)/, "");
   if (
     !MUTATING_METHODS.has(normalizedMethod) ||
-    !/^\/(?:users|agents|hosts|projects|workspaces)(?:\/|$)/.test(apiPath)
+    !/^\/(?:users|agents|hosts|projects|workspaces|sessions)(?:\/|$)/.test(apiPath)
   ) {
     return false;
   }

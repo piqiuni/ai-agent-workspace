@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 
@@ -69,6 +71,7 @@ test("shared API vocabulary keeps provider, ownership and error values stable", 
   assert.equal(contracts.supportsIdempotency("POST", "/api/projects"), true);
   assert.equal(contracts.supportsIdempotency("POST", "/api/workspaces"), true);
   assert.equal(contracts.supportsIdempotency("PATCH", "/api/workspaces/workspace-1"), true);
+  assert.equal(contracts.supportsIdempotency("PATCH", "/api/sessions/state"), true);
   assert.equal(contracts.supportsIdempotency("GET", "/api/hosts"), false);
   assert.equal(contracts.supportsIdempotency("POST", "/api/agents"), false);
   assert.equal(contracts.supportsIdempotency("POST", "/api/hosts/host-1/services"), false);
@@ -80,6 +83,47 @@ test("shared API vocabulary keeps provider, ownership and error values stable", 
   assert.equal(contracts.apiErrorCodeForStatus(401), "unauthenticated");
   assert.equal(contracts.apiErrorCodeForStatus(404), "not_found");
   assert.equal(contracts.apiErrorCodeForStatus(502), "upstream_failed");
+});
+
+test("Claude discovery reads bounded metadata and leaves native session state unknown", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "claude-index-fixture-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const project = path.join(home, "projects", "C--fixture");
+  fs.mkdirSync(project, { recursive: true });
+  fs.writeFileSync(
+    path.join(project, "session-1.jsonl"),
+    [
+      JSON.stringify({
+        type: "user",
+        timestamp: "2026-11-27T10:00:00.000Z",
+        cwd: "C:\\fixture",
+        slug: "Fixture Session",
+        message: { role: "user", content: [{ type: "text", text: "first request" }] },
+      }),
+      JSON.stringify({
+        type: "assistant",
+        timestamp: "2026-11-27T10:01:00.000Z",
+        message: { role: "assistant", content: [{ type: "text", text: "response" }] },
+      }),
+      JSON.stringify({
+        type: "user",
+        timestamp: "2026-11-27T10:02:00.000Z",
+        message: { role: "user", content: [{ type: "text", text: "latest request" }] },
+      }),
+      "{truncated",
+    ].join("\n"),
+  );
+
+  const { discoverClaudeSessionsFromHome } = await import("../dist/claude.js");
+  const sessions = discoverClaudeSessionsFromHome(home);
+  assert.equal(sessions.length, 1);
+  assert.equal(sessions[0]?.id, "claude:session-1");
+  assert.equal(sessions[0]?.provider, "claude-code");
+  assert.equal(sessions[0]?.title, "Fixture Session");
+  assert.equal(sessions[0]?.cwd, "C:\\fixture");
+  assert.equal(sessions[0]?.preview, "latest request");
+  assert.equal(sessions[0]?.status, "unknown");
+  assert.equal(sessions[0]?.ownership, "linked-readonly");
 });
 
 test("conversation identity keys remain stable and collision-resistant across tuple fields", async () => {

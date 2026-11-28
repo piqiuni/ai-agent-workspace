@@ -30,6 +30,17 @@ interface StreamBuffer {
 
 const streamBuffers = new Map<string, StreamBuffer>();
 
+sessionsRouter.use("/:id/sessions/:sid", requireUser, (req: Request, res: Response, next) => {
+  if (String(req.params.sid).startsWith("claude:")) {
+    res.status(409).json({
+      error: "Claude Code session discovery is read-only",
+      code: "conflict",
+    });
+    return;
+  }
+  next();
+});
+
 function streamBuffer(key: string): StreamBuffer {
   const existing = streamBuffers.get(key);
   if (existing) return existing;
@@ -358,8 +369,8 @@ function clipOutput(value: string | undefined): string {
 sessionsRouter.post("/:id/sessions/:sid/exec", requireUser, async (req: Request, res: Response) => {
   const context = hostOr404(req, res);
   if (!context?.host) return;
-  const connection = connectionFor(context.userId, context.host);
   const threadId = String(req.params.sid);
+  const connection = connectionFor(context.userId, context.host);
   const body = (req.body ?? {}) as Record<string, unknown>;
   const command = String(body.command ?? "").trim();
   if (!command) {

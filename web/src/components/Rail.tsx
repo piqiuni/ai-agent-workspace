@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import {
+  Archive,
+  ArchiveRestore,
   CircleUserRound,
   ChevronDown,
   ChevronRight,
@@ -7,12 +9,10 @@ import {
   Plus,
   Search,
   Settings,
-  Sparkles,
   SquareTerminal,
   X,
 } from 'lucide-react';
 import type {
-  AgyConversation,
   Host,
   LogicalProject,
   ProjectInfo,
@@ -57,9 +57,7 @@ export interface RailProps {
   loadingSessions: boolean;
   projectsByHost: Map<string, ProjectInfo[]>;
   logicalProjects: LogicalProject[];
-  provider: 'codex' | 'agy';
-  agyByHost: Map<string, AgyConversation[]>;
-  agyLoading: boolean;
+  archivedView: boolean;
   hostFilter: string;
   search: string;
   selectedSessionId: string | null;
@@ -68,9 +66,10 @@ export interface RailProps {
   runningStarts: Map<string, number | null>;
   drawer?: boolean;
   onSearch: (value: string) => void;
-  onProvider: (value: 'codex' | 'agy') => void;
+  onArchivedView: (value: boolean) => void;
   onHostFilter: (value: string) => void;
   onSelectSession: (hostId: string, sessionId: string) => void;
+  onToggleArchive: (hostId: string, session: SessionSummary, archived: boolean) => void;
   onNewSession: () => void;
   onAddHost: () => void;
   onEditHost: (host: Host) => void;
@@ -122,9 +121,7 @@ export function Rail({
   loadingSessions,
   projectsByHost,
   logicalProjects,
-  provider,
-  agyByHost,
-  agyLoading,
+  archivedView,
   hostFilter,
   search,
   selectedSessionId,
@@ -133,9 +130,10 @@ export function Rail({
   runningStarts,
   drawer = false,
   onSearch,
-  onProvider,
+  onArchivedView,
   onHostFilter,
   onSelectSession,
+  onToggleArchive,
   onNewSession,
   onAddHost,
   onEditHost,
@@ -145,22 +143,10 @@ export function Rail({
   const visibleHosts =
     hostFilter === 'all' ? hosts : hosts.filter((host) => host.id === hostFilter);
   const focusedHost = hosts.find((host) => host.id === hostFilter) ?? hosts[0] ?? null;
-  const agyHosts = visibleHosts.filter((host) => (host.providers ?? []).includes('agy'));
-  const agyTotal = agyHosts.reduce(
-    (total, host) => total + (agyByHost.get(host.id)?.length ?? 0),
-    0,
-  );
-
-  const listHosts = provider === 'agy' ? agyHosts : visibleHosts;
-  const listSessions =
-    provider === 'agy'
-      ? new Map<string, SessionSummary[]>(agyByHost.entries())
-      : sessionsByHost;
-  const listProjects = provider === 'agy' ? new Map<string, ProjectInfo[]>() : projectsByHost;
   const projectGroups = groupProjectSessions(
-    listHosts,
-    listSessions,
-    listProjects,
+    visibleHosts,
+    sessionsByHost,
+    projectsByHost,
     logicalProjects,
   );
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() =>
@@ -194,30 +180,26 @@ export function Rail({
         <IconButton icon={Plus} label="New session" onClick={onNewSession} />
       </div>
 
-      <div className="rail-providers" role="tablist" aria-label="Session provider">
+      <div className="rail-providers" role="tablist" aria-label="Session visibility">
         <button
           type="button"
           role="tab"
-          aria-selected={provider === 'codex'}
-          className={`provider-tab${provider === 'codex' ? ' provider-tab--active' : ''}`}
-          onClick={() => onProvider('codex')}
+          aria-selected={!archivedView}
+          className={`provider-tab${!archivedView ? ' provider-tab--active' : ''}`}
+          onClick={() => onArchivedView(false)}
         >
-          <SquareTerminal size={12} aria-hidden="true" />
-          Codex
+          Active
         </button>
-        {agyHosts.length > 0 ? (
-          <button
-            type="button"
-            role="tab"
-            aria-selected={provider === 'agy'}
-            className={`provider-tab${provider === 'agy' ? ' provider-tab--active' : ''}`}
-            onClick={() => onProvider('agy')}
-          >
-            <Sparkles size={12} aria-hidden="true" />
-            AGY
-            <span className="provider-tab-count">{agyTotal}</span>
-          </button>
-        ) : null}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={archivedView}
+          className={`provider-tab${archivedView ? ' provider-tab--active' : ''}`}
+          onClick={() => onArchivedView(true)}
+        >
+          <Archive size={12} aria-hidden="true" />
+          Archived
+        </button>
       </div>
 
       <div className="rail-search">
@@ -242,18 +224,16 @@ export function Rail({
           >
             No hosts
           </EmptyState>
-        ) : provider === 'agy' ? (
-          agyLoading ? (
-            <div className="rail-loading">Loading AGY conversations</div>
-          ) : projectGroups.length === 0 ? (
-            <EmptyState>{search ? 'No matching AGY conversations' : 'No AGY conversations'}</EmptyState>
-          ) : (
-            renderProjectGroups()
-          )
         ) : loadingSessions ? (
           <div className="rail-loading">Loading sessions</div>
         ) : projectGroups.length === 0 ? (
-          <EmptyState>{search ? 'No matching sessions' : 'No sessions'}</EmptyState>
+          <EmptyState>
+            {search
+              ? 'No matching sessions'
+              : archivedView
+                ? 'No archived sessions'
+                : 'No sessions'}
+          </EmptyState>
         ) : (
           renderProjectGroups()
         )}
@@ -322,48 +302,69 @@ export function Rail({
                     const key = sessionKey(host.id, session.id);
                     const selected =
                       host.id === selectedHostId && session.id === selectedSessionId;
+                    const providerId =
+                      session.provider ??
+                      (session.id.startsWith('agy:') ? 'agy' : 'codex');
+                    const providerLabel =
+                      providerId === 'claude-code'
+                        ? 'Claude'
+                        : providerId === 'agy'
+                          ? 'AGY'
+                          : 'Codex';
                     return (
-                      <button
-                        type="button"
-                        className={`session-row${selected ? ' session-row--selected' : ''}`}
-                        key={key}
-                        onClick={() => onSelectSession(host.id, session.id)}
-                        title={session.title || session.id}
-                      >
-                        <span className="session-row-main">
-                          <span className="session-title">
-                            {session.title || 'Untitled session'}
-                          </span>
-                          {session.preview ? (
-                            <span className="session-preview">{session.preview}</span>
-                          ) : null}
-                        </span>
-                        <span className="session-row-meta">
-                          {groupHosts.length > 1 ? (
-                            <span className="session-host-label" title={host.name}>
-                              {host.name}
+                      <div className="session-row-wrap" key={key}>
+                        <button
+                          type="button"
+                          className={`session-row${selected ? ' session-row--selected' : ''}`}
+                          onClick={() => onSelectSession(host.id, session.id)}
+                          title={session.title || session.id}
+                        >
+                          <span className="session-row-main">
+                            <span className="session-title">
+                              {session.title || 'Untitled session'}
                             </span>
-                          ) : null}
-                          <span
-                            className={`provider-label${provider === 'agy' ? ' provider-label--agy' : ''}`}
-                          >
-                            {provider === 'agy' ? 'AGY' : 'Codex'}
+                            {session.preview ? (
+                              <span className="session-preview">{session.preview}</span>
+                            ) : null}
                           </span>
-                          {provider === 'agy' && session.internal ? (
-                            <span className="agy-badge">internal</span>
-                          ) : null}
-                          {provider === 'agy' && session.archived ? (
-                            <span className="agy-badge agy-badge--archived">archived</span>
-                          ) : null}
-                          {provider !== 'agy' && unread.has(key) && !selected ? (
-                            <span className="unread-dot" title="Unread" aria-label="Unread" />
-                          ) : null}
-                          <SessionMark session={session} />
-                          <span className="session-time">
-                            {formatRelative(session.updatedAt)}
+                          <span className="session-row-meta">
+                            {groupHosts.length > 1 ? (
+                              <span className="session-host-label" title={host.name}>
+                                {host.name}
+                              </span>
+                            ) : null}
+                            <span className={`provider-label provider-label--${providerId}`}>
+                              {providerLabel}
+                            </span>
+                            {providerId === 'agy' && session.internal ? (
+                              <span className="agy-badge">internal</span>
+                            ) : null}
+                            {session.archived ? (
+                              <span className="agy-badge agy-badge--archived">archived</span>
+                            ) : null}
+                            {unread.has(key) && !selected ? (
+                              <span className="unread-dot" title="Unread" aria-label="Unread" />
+                            ) : null}
+                            <SessionMark session={session} />
+                            <span className="session-time">
+                              {formatRelative(session.updatedAt)}
+                            </span>
                           </span>
-                        </span>
-                      </button>
+                        </button>
+                        <button
+                          type="button"
+                          className="session-archive"
+                          title={session.archived ? 'Unarchive session' : 'Archive session'}
+                          aria-label={`${session.archived ? 'Unarchive' : 'Archive'} ${session.title || 'session'}`}
+                          onClick={() => onToggleArchive(host.id, session, !session.archived)}
+                        >
+                          {session.archived ? (
+                            <ArchiveRestore size={13} aria-hidden="true" />
+                          ) : (
+                            <Archive size={13} aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
                     );
                   })}
               {!projectCollapsed && sessions.length > 5 + (extraVisible[group.key] ?? 0) ? (

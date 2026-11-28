@@ -24,7 +24,6 @@ import {
   mediaUrlOf,
   type ApprovalDecision,
   type ApprovalEvent,
-  type AgyConversation,
   type Host,
   type Item,
   type LogicalProject,
@@ -204,9 +203,8 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [projectsByHost, setProjectsByHost] = useState<Map<string, ProjectInfo[]>>(new Map());
   const [logicalProjects, setLogicalProjects] = useState<LogicalProject[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
-  const [provider, setProvider] = useState<'codex' | 'agy'>('codex');
-  const [agyByHost, setAgyByHost] = useState<Map<string, AgyConversation[]>>(new Map());
-  const [agyLoading, setAgyLoading] = useState(false);
+  const [provider, setProvider] = useState<'codex' | 'agy' | 'claude-code'>('codex');
+  const [archivedView, setArchivedView] = useState(false);
   const [hostFilter, setHostFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
@@ -240,11 +238,9 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   );
   const [resizing, setResizing] = useState<'rail' | 'artifact' | null>(null);
 
-  const agyHosts = hosts.filter(
-    (host) => host.enabled !== false && (host.providers ?? []).includes('agy'),
-  );
   const selectedAgyId =
     selectedSessionId?.startsWith('agy:') ? selectedSessionId.slice(4) : null;
+  const selectedClaude = selectedSessionId?.startsWith('claude:') ?? false;
 
   const startResize = (side: 'rail' | 'artifact', event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;
@@ -293,6 +289,40 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     });
   };
 
+  const markIndexedSessionRead = (hostId: string, indexed: SessionSummary) => {
+    const providerId =
+      indexed.provider ?? (indexed.id.startsWith('agy:') ? 'agy' : 'codex');
+    const nativeId =
+      indexed.nativeId ??
+      (providerId === 'agy' ? indexed.id.replace(/^agy:/, '') : indexed.id);
+    markReadSession(sessionKey(hostId, indexed.id));
+    void api
+      .updateSessionState({
+        provider: providerId,
+        hostId,
+        nativeId,
+        identityKey: indexed.identityKey,
+        readThroughAt: indexed.updatedAt ?? Date.now(),
+      })
+      .then(() => {
+        setSessionsByHost((current) => {
+          const sessions = current.get(hostId);
+          if (!sessions) return current;
+          const next = new Map(current);
+          next.set(
+            hostId,
+            sessions.map((entry) =>
+              entry.id === indexed.id ? { ...entry, unread: false } : entry,
+            ),
+          );
+          return next;
+        });
+      })
+      .catch(() => {
+        /* local read state remains available if the Hub is temporarily offline */
+      });
+  };
+
   const loadHosts = async () => {
     setHostsLoading(true);
     setError('');
@@ -322,34 +352,6 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     };
   }, []);
 
-  useEffect(() => {
-    if (agyHosts.length === 0) {
-      setAgyByHost(new Map());
-      return;
-    }
-    let active = true;
-    setAgyLoading(true);
-    void Promise.all(
-      agyHosts.map(async (host) => {
-        try {
-          const result = await api.agyConversations(host.id, { search });
-          return { hostId: host.id, conversations: result.conversations };
-        } catch {
-          return { hostId: host.id, conversations: [] };
-        }
-      }),
-    ).then((groups) => {
-      if (!active) return;
-      const next = new Map<string, AgyConversation[]>();
-      for (const group of groups) next.set(group.hostId, group.conversations);
-      setAgyByHost(next);
-      setAgyLoading(false);
-    });
-    return () => {
-      active = false;
-    };
-  }, [hosts, search]);
-
   // The fast list paints the rail immediately. Statuses for the visible head of
   // each host are enriched right after, so a spinner or red dot appears as soon
   // as the agent answers instead of delaying the whole list.
@@ -373,6 +375,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         next.set(
           update.hostId,
           list.map((entry) => {
+              if (entry.provider && entry.provider !== 'codex') return entry;
             const live = liveById.get(entry.id);
             if (!live) return entry;
             return {
@@ -403,36 +406,44 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     let active = true;
     setSessionsLoading(true);
     const timer = window.setTimeout(() => {
-      void Promise.all(
-        activeHosts.map(async (host) => {
-          try {
-            const result = await api.sessions(host.id, { limit: 50, search, live: false });
-            return { hostId: host.id, sessions: result.sessions };
-          } catch {
-            return { hostId: host.id, sessions: [] };
+      void api
+        .indexedSessions({
+          search,
+          archived: archivedView ? '1' : '0',
+          limit: 500,
+        })
+        .then((result) => {
+          if (!active) return;
+          const next = new Map<string, SessionSummary[]>(
+            activeHosts.map((host) => [host.id, []]),
+          );
+          for (const item of result.sessions) {
+            const list = next.get(item.hostId ?? '');
+            if (list) list.push(item);
           }
-        }),
-      ).then((groups) => {
-        if (!active) return;
-        const next = new Map<string, SessionSummary[]>();
-        for (const group of groups) next.set(group.hostId, group.sessions);
         setSessionsByHost(next);
         setRunningStarts((current) => {
           const merged = new Map(current);
-          for (const group of groups) {
-            for (const item of group.sessions) {
-              if (item.status === 'running' && !merged.has(sessionKey(group.hostId, item.id))) {
-                merged.set(
-                  sessionKey(group.hostId, item.id),
-                  normalizeTimestamp(item.updatedAt),
-                );
+          for (const [hostId, sessions] of next) {
+            for (const item of sessions) {
+              if (
+                item.status === 'running' &&
+                (!item.provider || item.provider === 'codex') &&
+                !merged.has(sessionKey(hostId, item.id))
+              ) {
+                merged.set(sessionKey(hostId, item.id), normalizeTimestamp(item.updatedAt));
               }
             }
           }
           return merged;
         });
         setSessionsLoading(false);
-        if (!search) void refreshLiveStatus(groups.map((group) => group.hostId));
+        if (!search) void refreshLiveStatus(activeHosts.map((host) => host.id));
+      })
+      .catch((cause: unknown) => {
+        if (!active) return;
+        setSessionsLoading(false);
+        setError(messageOf(cause, 'Could not load sessions'));
       });
     }, search ? 220 : 0);
 
@@ -440,7 +451,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       active = false;
       window.clearTimeout(timer);
     };
-  }, [hosts, search]);
+  }, [hosts, search, archivedView]);
 
   // Project names turn the rail from "last path segment" into the same folders
   // the app shows. The hub caches this for five minutes per host.
@@ -471,7 +482,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     if (hosts.length === 0) return;
     const running = [...sessionsByHost.entries()].flatMap(([hostId, sessions]) =>
       sessions
-        .filter((item) => item.status === 'running')
+        .filter((item) => item.status === 'running' && (!item.provider || item.provider === 'codex'))
         .slice(0, 2)
         .map((item) => ({ hostId, sessionId: item.id })),
     );
@@ -518,6 +529,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     store.reset([]);
     setApprovals([]);
     setError('');
+    if (selectedClaude) {
+      setSessionLoading(false);
+      setStreamPhase('stopped');
+      return () => markReadSession(key);
+    }
     setSessionLoading(true);
     setStreamPhase('connecting');
 
@@ -534,7 +550,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               const sessionRecord = record ? asRecord(record.session) : null;
               if (!sessionRecord) return;
               delivered = true;
-              const metaSession = sessionRecord as unknown as SessionSummary;
+              const metaSession = {
+                ...(sessionRecord as unknown as SessionSummary),
+                provider: selectedAgyId ? 'agy' : 'codex',
+                nativeId: selectedAgyId ?? selectedSessionId,
+              } satisfies SessionSummary;
               setSession(metaSession);
               setSessionLoading(false);
               patchSessionSummary(selectedHostId, selectedSessionId, metaSession);
@@ -545,11 +565,16 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               if (!snapshot) return;
               delivered = true;
               setSessionLoading(false);
-              setSession(snapshot.session);
-              store.reset(snapshot.turns);
-              markReadSession(key);
-              patchSessionSummary(selectedHostId, selectedSessionId, {
+              const indexedSession = {
                 ...snapshot.session,
+                provider: selectedAgyId ? 'agy' : 'codex',
+                nativeId: selectedAgyId ?? selectedSessionId,
+              } satisfies SessionSummary;
+              setSession(indexedSession);
+              store.reset(snapshot.turns);
+              markIndexedSessionRead(selectedHostId, indexedSession);
+              patchSessionSummary(selectedHostId, selectedSessionId, {
+                ...indexedSession,
                 lastTurnStatus: snapshot.turns.at(-1)?.status ?? null,
               });
               const runningTurn = latestRunningTurn(snapshot.turns);
@@ -567,7 +592,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               const sessionRecord = record ? asRecord(record.session) : null;
               if (sessionRecord) {
                 delivered = true;
-                const patchedSession = sessionRecord as unknown as SessionSummary;
+                const patchedSession = {
+                  ...(sessionRecord as unknown as SessionSummary),
+                  provider: selectedAgyId ? 'agy' : 'codex',
+                  nativeId: selectedAgyId ?? selectedSessionId,
+                } satisfies SessionSummary;
                 setSession(patchedSession);
                 const patchedTurns =
                   record && Array.isArray(record.turns)
@@ -688,7 +717,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           if (!active) return;
           setSession(detail.session);
           store.reset(detail.turns);
-          markReadSession(key);
+          markIndexedSessionRead(selectedHostId, {
+            ...detail.session,
+            provider: 'codex',
+            nativeId: selectedSessionId,
+          });
         })
         .catch((cause: unknown) => {
           if (active) setError(messageOf(cause, 'Could not open session'));
@@ -704,7 +737,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       handle?.close();
       markReadSession(key);
     };
-  }, [selectedHostId, selectedSessionId, store]);
+  }, [selectedHostId, selectedSessionId, selectedClaude, store]);
 
   const addApproval = (approval: ApprovalEvent) => {
     setApprovals((current) =>
@@ -729,20 +762,6 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       next.set(
         hostId,
         list.map((entry) => (entry.id === sessionId ? { ...entry, status } : entry)),
-      );
-      return next;
-    });
-    setAgyByHost((current) => {
-      const list = current.get(hostId);
-      if (!list?.some((entry) => entry.id === sessionId)) return current;
-      const next = new Map(current);
-      next.set(
-        hostId,
-        list.map((entry) =>
-          entry.id === sessionId
-            ? { ...entry, status: status === 'running' ? 'running' : 'idle' }
-            : entry,
-        ),
       );
       return next;
     });
@@ -771,48 +790,23 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       );
       return updated;
     });
-    setAgyByHost((current) => {
-      const list = current.get(hostId);
-      if (!list) return current;
-      const updated = new Map(current);
-      updated.set(
-        hostId,
-        list.map((entry) =>
-          entry.id === sessionId
-            ? {
-                ...entry,
-                title: next.title,
-                preview: next.preview ?? entry.preview,
-                status: next.status === 'running' ? 'running' : 'idle',
-                updatedAt: next.updatedAt,
-              }
-            : entry,
-        ),
-      );
-      return updated;
-    });
   };
 
   const selectSession = (hostId: string, sessionId: string) => {
-    setProvider(sessionId.startsWith('agy:') ? 'agy' : 'codex');
+    const indexed =
+      sessionsByHost.get(hostId)?.find((entry) => entry.id === sessionId) ?? null;
+    const providerId =
+      indexed?.provider ?? (sessionId.startsWith('agy:') ? 'agy' : 'codex');
+    setProvider(providerId);
     setSelectedHostId(hostId);
     setSelectedSessionId(sessionId);
+    setSession(indexed);
     setPreview(null);
     setPanelMode('artifacts');
     setDrawerOpen(false);
     setArtifactOpen(window.matchMedia('(min-width: 1024px)').matches);
-    markReadSession(sessionKey(hostId, sessionId));
-  };
-
-  const selectProvider = (next: 'codex' | 'agy') => {
-    setProvider(next);
-    if (next === 'agy') {
-      const host = agyHosts.find((entry) => entry.id === selectedHostId) ?? agyHosts[0];
-      if (host) setSelectedHostId(host.id);
-    }
-    setSelectedSessionId(null);
-    setSession(null);
-    setPreview(null);
+    if (indexed) markIndexedSessionRead(hostId, indexed);
+    else markReadSession(sessionKey(hostId, sessionId));
   };
 
   const decideApproval = async (approval: ApprovalEvent, decision: ApprovalDecision) => {
@@ -842,7 +836,13 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       for (const entry of sessions) {
         const key = sessionKey(hostId, entry.id);
         const updatedAt = normalizeTimestamp(entry.updatedAt);
-        if (updatedAt !== null && (readMap[key] ?? 0) < updatedAt) set.add(key);
+        const locallyRead = updatedAt !== null && (readMap[key] ?? 0) >= updatedAt;
+        const isUnread = locallyRead
+          ? false
+          : entry.unread ?? (updatedAt !== null && (readMap[key] ?? 0) < updatedAt);
+        if (isUnread) {
+          set.add(key);
+        }
       }
     }
     return set;
@@ -915,9 +915,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     sessionsByHost,
     projectsByHost,
     logicalProjects,
-    provider,
-    agyByHost,
-    agyLoading,
+    archivedView,
     loadingSessions: sessionsLoading,
     hostFilter,
     search,
@@ -926,9 +924,46 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     unread,
     runningStarts,
     onSearch: setSearch,
-    onProvider: selectProvider,
+    onArchivedView: setArchivedView,
     onHostFilter: setHostFilter,
     onSelectSession: selectSession,
+    onToggleArchive: (hostId: string, indexed: SessionSummary, archived: boolean) => {
+      const providerId =
+        indexed.provider ?? (indexed.id.startsWith('agy:') ? 'agy' : 'codex');
+      const nativeId =
+        indexed.nativeId ??
+        (providerId === 'agy' ? indexed.id.replace(/^agy:/, '') : indexed.id);
+      void api
+        .updateSessionState({
+          provider: providerId,
+          hostId,
+          nativeId,
+          identityKey: indexed.identityKey,
+          archived,
+        })
+        .then(() => {
+          setSessionsByHost((current) => {
+            const list = current.get(hostId);
+            if (!list) return current;
+            const next = new Map(current);
+            next.set(
+              hostId,
+              list
+                .map((entry) =>
+                  entry.id === indexed.id ? { ...entry, archived } : entry,
+                )
+                .filter((entry) => archivedView || !entry.archived),
+            );
+            return next;
+          });
+          setSession((current) =>
+            current?.id === indexed.id ? { ...current, archived } : current,
+          );
+        })
+        .catch((cause: unknown) => {
+          setError(messageOf(cause, 'Could not update archive state'));
+        });
+    },
     onNewSession: () => setNewSessionOpen(true),
     onAddHost: () => setHostDialog({ host: null }),
     onEditHost: (host: Host) => setHostDialog({ host }),
@@ -991,8 +1026,10 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             {session ? (
               <>
                 <div className="workbench-title-line">
-                  {provider === 'agy' ? (
-                    <span className="provider-badge">AGY</span>
+                  {provider !== 'codex' ? (
+                    <span className="provider-badge">
+                      {provider === 'agy' ? 'AGY' : 'Claude'}
+                    </span>
                   ) : null}
                   <span className="workbench-title-text">{session.title || 'Untitled session'}</span>
                 </div>
@@ -1058,11 +1095,13 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                       ? 'Waiting'
                       : session.status === 'error'
                         ? 'Error'
-                        : 'Idle'}
+                        : session.status === 'unknown'
+                          ? 'Unknown'
+                          : 'Idle'}
                 </span>
               </span>
             ) : null}
-            {session ? (
+            {session && !selectedClaude ? (
               <>
                 <IconButton
                   icon={Globe}
@@ -1141,7 +1180,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                   </button>
                 }
               >
-                {provider === 'agy' ? 'Select an AGY conversation' : 'Select a session'}
+                {archivedView ? 'Select an archived session' : 'Select a session'}
               </EmptyState>
             )}
           </div>
@@ -1151,6 +1190,13 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               <Spinner />
               Opening session
             </span>
+          </div>
+        ) : selectedClaude ? (
+          <div className="workbench-empty">
+            <EmptyState>
+              Claude Code metadata is available in the index. Session transcript reading is not
+              connected yet.
+            </EmptyState>
           </div>
         ) : (
           <Transcript
@@ -1165,20 +1211,26 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           />
         )}
 
-        <Composer
-          hostId={selectedHostId}
-          sessionId={selectedSessionId}
-          provider={provider}
-          agyConversationId={selectedAgyId}
-          running={running}
-          activeTurnId={activeTurn?.id ?? null}
-          sessionModel={session?.model ?? null}
-          sessionEffort={session?.reasoningEffort ?? null}
-          cwd={session?.cwd ?? null}
-        />
+        {selectedClaude ? (
+          <div className="composer-readonly">
+            Claude Code session discovery is read-only.
+          </div>
+        ) : (
+          <Composer
+            hostId={selectedHostId}
+            sessionId={selectedSessionId}
+            provider={provider === 'agy' ? 'agy' : 'codex'}
+            agyConversationId={selectedAgyId}
+            running={running}
+            activeTurnId={activeTurn?.id ?? null}
+            sessionModel={session?.model ?? null}
+            sessionEffort={session?.reasoningEffort ?? null}
+            cwd={session?.cwd ?? null}
+          />
+        )}
       </main>
 
-      {artifactOpen && session ? (
+      {artifactOpen && session && !selectedClaude ? (
         <>
           <div
             className={`pane-splitter pane-splitter--artifact${
@@ -1240,7 +1292,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           hosts={hosts}
           projects={logicalProjects}
           initialHostId={selectedHostId}
-          initialProvider={provider}
+          initialProvider={provider === 'agy' ? 'agy' : 'codex'}
           initialCwd={session?.cwd ?? null}
           onClose={() => setNewSessionOpen(false)}
           onCreated={(hostId, result: NewSessionResult) => {
@@ -1248,42 +1300,28 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             setHostFilter(hostId);
             setSelectedHostId(hostId);
             setSelectedSessionId(result.sessionId);
-            setSession(result.session);
+            const createdSession: SessionSummary = {
+              ...result.session,
+              provider: result.provider,
+              nativeId:
+                result.provider === 'agy'
+                  ? result.session.conversationId ?? result.session.id.replace(/^agy:/, '')
+                  : result.session.id,
+            };
+            setSession(createdSession);
             setNewSessionOpen(false);
             setDrawerOpen(false);
             setError('');
-            if (result.provider === 'agy') {
-              const agySession: AgyConversation = {
-                ...result.session,
-                provider: 'agy',
-                conversationId:
-                  result.session.conversationId ?? result.session.id.replace(/^agy:/, ''),
-                workspace: result.session.cwd,
-                numSteps: 0,
-                internal: false,
-                archived: false,
-                dbBytes: 0,
-              };
-              setAgyByHost((current) => {
-                const next = new Map(current);
-                const existing = next.get(hostId) ?? [];
-                next.set(hostId, [
-                  agySession,
-                  ...existing.filter((entry) => entry.id !== agySession.id),
-                ]);
-                return next;
-              });
-            } else {
-              setSessionsByHost((current) => {
-                const next = new Map(current);
-                const existing = next.get(hostId) ?? [];
-                next.set(hostId, [
-                  result.session,
-                  ...existing.filter((entry) => entry.id !== result.session.id),
-                ]);
-                return next;
-              });
-            }
+            setSessionsByHost((current) => {
+              const next = new Map(current);
+              const existing = next.get(hostId) ?? [];
+              next.set(hostId, [
+                createdSession,
+                ...existing.filter((entry) => entry.id !== createdSession.id),
+              ]);
+              return next;
+            });
+            markIndexedSessionRead(hostId, createdSession);
           }}
         />
       ) : null}

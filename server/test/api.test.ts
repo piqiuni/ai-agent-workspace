@@ -185,9 +185,24 @@ test("api", async (t) => {
   assert.equal(unknownService.status, 404);
   assert.equal((unknownService.body as { code?: string }).code, undefined);
 
+  const claudeHome = path.join(dataDir, "claude-home");
+  const claudeProject = path.join(claudeHome, "projects", "fixture-project");
+  fs.mkdirSync(claudeProject, { recursive: true });
+  fs.writeFileSync(
+    path.join(claudeProject, "claude-session-1.jsonl"),
+    [
+      JSON.stringify({
+        type: "user",
+        timestamp: "2026-11-27T10:00:00.000Z",
+        cwd: "C:\\Projects\\claude-fixture",
+        slug: "Claude fixture conversation",
+        message: { role: "user", content: [{ type: "text", text: "fixture prompt" }] },
+      }),
+    ].join("\n"),
+  );
   const created = await call("/api/hosts", {
     method: "POST",
-    body: { name: "local test", kind: "local" },
+    body: { name: "local test", kind: "local", claudeHome },
   });
   assert.equal(created.status, 200);
   const hostId = (created.body as { host: { id: string } }).host.id;
@@ -203,6 +218,89 @@ test("api", async (t) => {
   assert.equal(project.status, 201);
   const projectId = (project.body as { project: { id: string } }).project.id;
   assert.match(projectId, /^[0-9a-f-]{36}$/);
+
+  const claudeIndex = await call(
+    `/api/sessions?provider=claude-code&host=${hostId}`,
+  );
+  assert.equal(claudeIndex.status, 200);
+  const claudeEntry = (claudeIndex.body as {
+    sessions: Array<{
+      id: string;
+      identityKey: string;
+      hostId: string;
+      nativeId: string;
+      provider: string;
+      status: string;
+      unread: boolean;
+    }>;
+  }).sessions[0];
+  assert.equal(claudeEntry?.id, "claude:claude-session-1");
+  assert.equal(claudeEntry?.provider, "claude-code");
+  assert.equal(claudeEntry?.status, "unknown");
+  assert.equal(claudeEntry?.unread, true);
+
+  const claudeStateRead = await call("/api/sessions/state", {
+    method: "PATCH",
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    body: {
+      provider: "claude-code",
+      hostId,
+      nativeId: claudeEntry?.nativeId,
+      identityKey: claudeEntry?.identityKey,
+      readThroughAt: Date.now(),
+    },
+  });
+  assert.equal(claudeStateRead.status, 200);
+  const firstReadThroughAt = (claudeStateRead.body as { lastReadAt: number }).lastReadAt;
+  const staleClaudeStateRead = await call("/api/sessions/state", {
+    method: "PATCH",
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    body: {
+      provider: "claude-code",
+      hostId,
+      nativeId: claudeEntry?.nativeId,
+      identityKey: claudeEntry?.identityKey,
+      readThroughAt: Math.max(0, firstReadThroughAt - 10_000),
+    },
+  });
+  assert.equal(staleClaudeStateRead.status, 200);
+  assert.equal(
+    (staleClaudeStateRead.body as { lastReadAt: number }).lastReadAt,
+    firstReadThroughAt,
+  );
+  const readClaudeIndex = await call(
+    `/api/sessions?provider=claude-code&host=${hostId}`,
+  );
+  assert.equal(
+    ((readClaudeIndex.body as { sessions: Array<{ unread: boolean }> }).sessions[0]?.unread),
+    false,
+  );
+  const claudeArchived = await call("/api/sessions/state", {
+    method: "PATCH",
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    body: {
+      provider: "claude-code",
+      hostId,
+      nativeId: claudeEntry?.nativeId,
+      identityKey: claudeEntry?.identityKey,
+      archived: true,
+    },
+  });
+  assert.equal(claudeArchived.status, 200);
+  const activeClaudeIndex = await call(
+    `/api/sessions?provider=claude-code&host=${hostId}`,
+  );
+  assert.equal((activeClaudeIndex.body as { sessions: unknown[] }).sessions.length, 0);
+  const archivedClaudeIndex = await call(
+    `/api/sessions?provider=claude-code&host=${hostId}&archived=1`,
+  );
+  assert.equal((archivedClaudeIndex.body as { sessions: unknown[] }).sessions.length, 1);
+  const clearedClaudeHome = await call(`/api/hosts/${hostId}`, {
+    method: "PATCH",
+    body: { claudeHome: "" },
+  });
+  assert.equal(clearedClaudeHome.status, 200);
+  assert.equal("claudeHome" in (clearedClaudeHome.body as { host: Record<string, unknown> }).host, false);
 
   const emptyProject = await call("/api/projects", {
     method: "POST",
@@ -292,6 +390,19 @@ test("api", async (t) => {
       const result =
         request.method === "initialize"
           ? { userAgent: "fake-app-server", codexHome: "/tmp/codex-test" }
+          : request.method === "thread/list"
+            ? {
+                data: [
+                  {
+                    id: "indexed-codex-thread-1",
+                    name: "Indexed Codex conversation",
+                    cwd: "/workspace/new-session",
+                    status: "idle",
+                    updatedAt: Math.floor(Date.now() / 1000),
+                    preview: "synthetic fixture",
+                  },
+                ],
+              }
           : request.method === "thread/start"
             ? {
                 thread: {
@@ -323,7 +434,7 @@ test("api", async (t) => {
   const rpcWorkspaceResult = await call("/api/workspaces", {
     method: "POST",
     body: {
-      projectId: null,
+      projectId,
       hostId: rpcHostId,
       cwd: "/workspace/new-session",
       branch: "main",
@@ -331,6 +442,25 @@ test("api", async (t) => {
   });
   assert.equal(rpcWorkspaceResult.status, 201);
   const rpcWorkspaceId = (rpcWorkspaceResult.body as { workspace: { id: string } }).workspace.id;
+
+  const codexIndex = await call(
+    `/api/sessions?provider=codex&host=${rpcHostId}&project=${projectId}`,
+  );
+  assert.equal(codexIndex.status, 200);
+  const codexEntry = (codexIndex.body as {
+    sessions: Array<{
+      id: string;
+      provider: string;
+      hostId: string;
+      logicalProjectId: string | null;
+      workspaceId: string | null;
+    }>;
+  }).sessions[0];
+  assert.equal(codexEntry?.id, "indexed-codex-thread-1");
+  assert.equal(codexEntry?.provider, "codex");
+  assert.equal(codexEntry?.hostId, rpcHostId);
+  assert.equal(codexEntry?.workspaceId, rpcWorkspaceId);
+  assert.equal(codexEntry?.logicalProjectId, projectId);
 
   const readonlySession = await call(`/api/hosts/${rpcHostId}/sessions`, {
     method: "POST",
@@ -379,6 +509,21 @@ test("api", async (t) => {
     body: { provider: "claude-code" },
   });
   assert.equal(unsupportedClaudeSession.status, 409);
+  const readonlyClaudeExec = await call(
+    `/api/hosts/${rpcHostId}/sessions/claude:session-1/exec`,
+    { method: "POST", body: { command: "whoami" } },
+  );
+  assert.equal(readonlyClaudeExec.status, 409);
+  const readonlyClaudeMessage = await call(
+    `/api/hosts/${rpcHostId}/sessions/claude:session-1/messages`,
+    { method: "POST", body: { text: "must not be sent" } },
+  );
+  assert.equal(readonlyClaudeMessage.status, 409);
+  const readonlyClaudeInterrupt = await call(
+    `/api/hosts/${rpcHostId}/sessions/claude:session-1/interrupt`,
+    { method: "POST", body: {} },
+  );
+  assert.equal(readonlyClaudeInterrupt.status, 409);
 
   const unsupportedAgySession = await call(`/api/hosts/${rpcHostId}/sessions`, {
     method: "POST",

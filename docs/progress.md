@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-28
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.3 已实现并验证，WP2 继续进行
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.4 已实现并验证，WP2 继续进行
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
-- 当前工作包：WP2.4 · 统一 Codex、AGY、Claude 的会话索引、搜索、最近活动、状态和归档
-- 下一步：盘点三类 Provider 的会话发现、搜索、状态与归档接口，确定统一索引所需的 capability 和最小兼容契约
+- 当前工作包：WP2.5 · 同一 Provider 的原生 fork 与跨 Provider 上下文分支
+- 下一步：梳理 Codex/AGY 原生 fork 能力及跨 Provider 分支需要持久化的来源、目标和实际传递内容
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,16 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-28 · WP2.4 统一 Provider 会话索引
+
+- 结果：增加统一 `/api/sessions` 索引与用户隔离的会话已读/归档状态；侧栏统一混排 Codex、AGY、Claude 会话并支持活动/归档视图、搜索、Host/Provider 信息、最近活动、未读和状态标记。
+- Claude 边界：本机与 SSH Host 只读扫描 JSONL 元数据；目录项、候选文件与读取尾部均设上限，不保存完整 transcript。状态为 `unknown`；创建、读取 transcript、发送、打断和终端执行均未开放，UI 与 API 均拒绝写操作。SSH 依赖远端 `python3`；真实用户数据兼容性尚未验证。
+- 状态约束：归档/已读只写入 Hub 数据库，不修改原生历史；已读水位单调递增。Host 设置可清除自定义 Claude 数据目录。
+- 文件：新增 `server/src/claude.ts`、`server/src/routes/conversations.ts`；更新 SQLite、路由、API 客户端、侧栏/Console/Host 设置、API 文档和合成 fixture 测试。
+- 验收/测试：`npm run typecheck` 通过；`npm test` 19/19；`npm run build` 通过；`git diff --check` 通过。Edge 使用合成数据检查 1440px 桌面与 390px 手机，混合 Provider 可见、只读会话没有终端/服务控制、无水平溢出或浏览器运行时错误。
+- GitHub：WP2 Issue #3、Milestone M1 与 Project 卡继续 Open / In Progress；WP2.5、WP2.6 未完成，故不关闭 WP2。
+- 下一步：WP2.5，定义并实现原生 fork 与跨 Provider 上下文分支的来源链路和审计可见内容。
 
 ### 2026-11-28 · 完成 GitHub 看板初始化
 
