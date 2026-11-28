@@ -36,7 +36,7 @@
 - 媒体：`GET /api/hosts/:id/media` 与 `/file` 继续经 Host app-server 读取；SSH 保留有界 `base64` 回退，local 保留 Gateway 自身读取；WS/Agent 传输失败不再回退 `readLocalFile`，统一 `502 { error: "file is not readable through this Host" }`，避免泄露 URL/路径/凭据。上传和 legacy 裸绝对路径保持兼容；仅 Host 已报告平台时做词法校验（错误平台、`..`、设备路径、无 Host home 的 `~`），`unknown` 不猜测分隔符、大小写或 home。
 - 范围：未改动 Workspace CRUD、Provider probe、disabled guard；未新增 `PathMapping` 持久化、verified mapping、设置 UI 或写委派。
 - 测试：API 覆盖浏览器语义字段被忽略、描述默认 `unknown`、直写 DB 的 posix Host 拒绝 Windows 形状/`..`/无 home 的 `~`，以及不可达 WS 与 Agent Host 读取 Gateway-only 文件时返回 502；`host-path.test.ts` 增加语义默认与 `~` 展开用例（9 项）。
-- 验证：`npm run typecheck`、`npm test`、`npm run build` 通过。未提交；WP4.2 Issue #5 保持 Open / In Progress。
+- 验证：`npm run typecheck`、`npm test`、`npm run build` 通过。提交：`e2443fd`；WP4.2 Issue #5 保持 Open / In Progress。
 
 ### 2026-11-29 · WP4.2e-1 Host 路径语义与 Workspace 相对解析
 
