@@ -1,7 +1,8 @@
 import express, { type Request, type Response } from "express";
 import fs from "node:fs";
 import path from "node:path";
-import { WebSocketServer } from "ws";
+import readline from "node:readline";
+import { WebSocket, WebSocketServer } from "ws";
 import zlib from "node:zlib";
 import { currentUser } from "./auth.js";
 import {
@@ -24,7 +25,7 @@ import {
   servicesRouter,
 } from "./routes/services.js";
 import { agyRouter } from "./routes/agy.js";
-import { handleServiceUpgrade } from "./serviceSockets.js";
+import { handleServiceUpgrade, serviceSocketServer } from "./serviceSockets.js";
 import { env } from "./env.js";
 import { apiErrorContract, apiErrorHandler } from "./apiErrors.js";
 import { idempotencyContract } from "./idempotency.js";
@@ -103,7 +104,7 @@ app.use((_req, res, next) => {
 app.use(apiErrorContract);
 
 app.get("/api/health", (_req: Request, res: Response) => {
-  res.json({ ok: true, version: "0.1.0" });
+  res.json({ ok: true, product: "ai-agent-workspace", version: "0.1.0" });
 });
 
 app.get("/api/me", (req: Request, res: Response) => {
@@ -313,9 +314,42 @@ server.on("upgrade", (request, socket, head) => {
 server.keepAliveTimeout = 65_000;
 server.headersTimeout = 70_000;
 
+let shutdownStarted = false;
+
 const shutdown = (): void => {
-  server.close(() => process.exit(0));
+  if (shutdownStarted) return;
+  shutdownStarted = true;
+
+  const clients = [
+    ...agentSocketServer.clients,
+    ...serviceSocketServer.clients,
+  ];
+  for (const client of clients) {
+    if (client.readyState === WebSocket.OPEN) {
+      client.close(1001, "Gateway shutting down");
+    } else {
+      client.terminate();
+    }
+  }
+
+  agentSocketServer.close();
+  serviceSocketServer.close();
+  const forceClose = setTimeout(() => {
+    for (const client of clients) client.terminate();
+    server.closeAllConnections();
+  }, 2_000);
+  forceClose.unref();
+
+  server.close(() => {
+    clearTimeout(forceClose);
+    process.exit(0);
+  });
 };
 
 process.once("SIGINT", shutdown);
 process.once("SIGTERM", shutdown);
+
+const control = readline.createInterface({ input: process.stdin, terminal: false });
+control.on("line", (line) => {
+  if (line.trim() === "shutdown") shutdown();
+});

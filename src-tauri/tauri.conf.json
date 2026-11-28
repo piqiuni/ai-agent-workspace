@@ -6,8 +6,8 @@
   "build": {
     "frontendDist": "../web/dist",
     "devUrl": "http://localhost:5173",
-    "beforeDevCommand": "npm run dev",
-    "beforeBuildCommand": "npm run build:web"
+    "beforeDevCommand": "npm run dev:web",
+    "beforeBuildCommand": "npm run build && npm run prepare:tauri-gateway"
   },
   "app": {
     "windows": [
@@ -28,6 +28,9 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "resources": {
+      "resources/gateway/": "gateway/"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

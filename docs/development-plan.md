@@ -75,11 +75,20 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 
 - [x] WP1.1 创建 Tauri 2 工程，复用 `web/` React UI；`npm run tauri:dev` 连接 Vite `devUrl` 并启动 Hub/Vite，不为每次 UI 修改构建安装包。
 - [x] WP1.2 实现可配置的 `HubClient` 和 `DesktopBridge` 边界；网页与 Tauri 使用相同业务组件，网络、存储、剪贴板和外链 API 经统一接口进入。
-- [ ] WP1.3 App 启动、探活、停止本机 Gateway/Node sidecar；窗口关闭与退出行为明确，崩溃有日志和可见错误。
+- [x] WP1.3 App 启动、探活、停止本机 Gateway/Node sidecar；窗口关闭与退出行为明确，崩溃有日志和可见错误。
 - [ ] WP1.4 实现单实例、托盘和基础窗口恢复；全局快捷键列为后续体验验收，不阻塞首个桌面闭环。
 - [ ] WP1.5 创建 Windows 安装包并做一次干净环境安装/卸载/升级 smoke test。
 
 **WP1.2 验收：**业务 API、SSE、媒体 URL 共用可配置 `HubClient`；浏览器默认 `DesktopBridge` 与可注入桌面实现使用同一契约；React 组件不直接访问 localStorage、剪贴板或外链打开 API；类型检查、单元测试和生产构建通过。
+
+**WP1.3 验收结果：**
+
+- Gateway 由 Tauri 状态管理器启动、探活、重启和显式退出回收；默认绑定 `127.0.0.1:8060`，健康响应必须包含 `product: "ai-agent-workspace"`。
+- 开发模式的 React/Vite 页面与 Gateway 分离，发布模式将 Node runtime、Hub、网页和生产依赖打包到 `gateway/` 资源目录。
+- 主窗口关闭只隐藏窗口；托盘 `Quit` 才退出 App 并停止 App 管理的 Gateway；Gateway 崩溃通过日志和状态轮询呈现可重试错误。
+- 首次管理员创建受 `CODEX_HUB_ALLOW_INITIAL_SETUP` 控制，并使用 SQLite 事务避免并发初始化创建多个管理员。
+- 验证：`npm run typecheck`、`npm test`（14/14）、`npm run build`、`cargo check`、`npm run tauri:build`；Tauri dev 与 release exe 均验证 Gateway health 200。
+- 设计取舍见 [ADR 0003](adr/0003-gateway-lifecycle.md)。
 
 **WP1 整体验收：**无需手工启动命令行即可打开 App；UI 修改可在浏览器和 Tauri dev 里快速反馈；安装包只在阶段验收使用；Gateway 不因关掉主窗口而意外丢失运行任务。
 

@@ -142,6 +142,26 @@ export function createUser(input: {
   return { id: input.id, username: input.username, role: input.role, createdAt: now };
 }
 
+export function createInitialAdmin(input: {
+  id: string;
+  username: string;
+  passwordHash: string;
+}): User | null {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    if (db.prepare("SELECT 1 FROM users LIMIT 1").get()) {
+      db.exec("COMMIT");
+      return null;
+    }
+    const user = createUser({ ...input, role: "admin" });
+    db.exec("COMMIT");
+    return user;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
 export function setPassword(username: string, passwordHash: string): void {
   db.prepare("UPDATE users SET password_hash = ? WHERE username = ?").run(passwordHash, username);
 }

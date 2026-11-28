@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-28
-- 总体状态：M0 已完成；M1 的 WP1.1–WP1.2 已实现并验证，WP1 继续进行
+- 总体状态：M0 已完成；M1 的 WP1.1–WP1.3 已实现并验证，WP1 继续进行
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
-- 当前工作包：WP1.3 · Gateway / Node sidecar 生命周期
-- 下一步：检查现有 Hub 启停方式，设计 App 探活、停止、退出与崩溃可见状态
+- 当前工作包：WP1.4 · 单实例、托盘与窗口恢复
+- 下一步：补单实例约束、托盘恢复和窗口状态持久化；全局快捷键仍后置
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -98,3 +98,12 @@
 - GitHub：WP1 Issue #2 已勾选 WP1.2；Project 卡片继续保持 In Progress，因为 WP1.3–WP1.5 尚未完成。
 - 未完成与风险：Tauri 专用剪贴板/外链/存储适配器在本包只提供可注入接口，计划在真实原生能力或隔离需求出现时实现；本轮未构建安装包，也未做视觉截图验收。
 - 下一步：WP1.3 App 管理 Gateway/Node sidecar 生命周期。
+
+### 2026-11-28 · WP1.3 Gateway / Node sidecar 生命周期
+
+- 结果：Tauri App 现在负责本机 Gateway 的启动、健康探测、重启、崩溃状态和显式退出回收；Gateway 默认仅监听 `127.0.0.1:8060`。主窗口关闭只隐藏，托盘 `Quit` 才停止 App 管理的进程。
+- 文件：新增 `src-tauri/src/gateway.rs` 的可并发状态管理；补充 Tauri 命令和托盘菜单；新增 `scripts/prepare-tauri-gateway.mjs`；更新 `server/src/index.ts` 的 stdin/信号关闭、WebSocket 清理和健康标识；首次管理员初始化改为 SQLite 原子事务。
+- 打包：发布包内置 Node runtime、server dist、web dist 和生产依赖；Tauri 资源目录使用普通 Win32 路径，避免 Node 24 解析 `\\?\` extended path 失败。
+- 验收/测试：`npm run typecheck` 通过；`npm test` 通过，14/14；`npm run build` 通过；`cargo check` 通过；`npm run tauri:dev` 实测 WebView、Vite、Gateway health 200；`npm run tauri:build` 生成 MSI 39.30 MiB、NSIS 25.55 MiB；release exe 实测内置 Gateway health 200。
+- 未完成与风险：本轮未做干净环境安装/卸载/升级验收；强制终止 App 时无法 graceful shutdown；单实例和窗口状态持久化留给 WP1.4。
+- 下一步：开始 WP1.4，补单实例、托盘恢复和窗口状态；随后进入 WP1.5 安装包验收。

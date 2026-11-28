@@ -19,6 +19,10 @@ export interface MeResponse {
   user: User;
 }
 
+export interface SetupStatus {
+  required: boolean;
+}
+
 export interface UsersResponse {
   users: User[];
 }
@@ -365,6 +369,14 @@ function messageAttachments(images: MediaRef[] | undefined): unknown[] {
 export const api = {
   async me(): Promise<MeResponse> {
     return request<MeResponse>('/me');
+  },
+
+  async setupStatus(): Promise<SetupStatus> {
+    return request<SetupStatus>('/auth/setup-status');
+  },
+
+  async setup(username: string, password: string): Promise<MeResponse> {
+    return request<MeResponse>('/auth/setup', jsonBody({ username, password }));
   },
 
   async login(username: string, password: string): Promise<MeResponse> {

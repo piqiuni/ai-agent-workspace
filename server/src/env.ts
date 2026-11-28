@@ -14,6 +14,7 @@ export const env = {
   adminPassword: process.env.CODEX_HUB_ADMIN_PASSWORD || "",
   codexBin: process.env.CODEX_HUB_CODEX_BIN || "codex",
   allowRegistration: /^(1|true|yes)$/i.test(process.env.CODEX_HUB_ALLOW_REGISTRATION || ""),
+  allowInitialSetup: /^(1|true|yes)$/i.test(process.env.CODEX_HUB_ALLOW_INITIAL_SETUP || ""),
 };
 
 export function ensureDataDir(): void {

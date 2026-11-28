@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { spawn, execFileSync } from "node:child_process";
+import { once } from "node:events";
 
 const repo = path.resolve(import.meta.dirname, "..", "..");
 const PORT = 8899;
@@ -29,10 +30,9 @@ const child = spawn(
       PORT: String(PORT),
       HOST: "127.0.0.1",
       CODEX_HUB_DATA: dataDir,
-      CODEX_HUB_ADMIN_USER: "admin",
-      CODEX_HUB_ADMIN_PASSWORD: "admin-password-123",
+      CODEX_HUB_ALLOW_INITIAL_SETUP: "1",
     },
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
   },
 );
@@ -76,8 +76,21 @@ async function waitForHealth() {
 
 test("api", async (t) => {
   t.after(async () => {
-    child.kill();
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    if (child.exitCode === null) {
+      child.stdin.write("shutdown\n");
+      let timer: ReturnType<typeof setTimeout>;
+      await Promise.race([
+        once(child, "exit"),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, 3_000);
+        }),
+      ]);
+      clearTimeout(timer!);
+    }
+    if (child.exitCode === null) {
+      child.kill();
+      await once(child, "exit");
+    }
     try {
       fs.rmSync(dataDir, { recursive: true, force: true });
     } catch {
@@ -86,20 +99,68 @@ test("api", async (t) => {
   });
   await waitForHealth();
 
+  const setupStatus = await call("/api/auth/setup-status");
+  assert.deepEqual(setupStatus.body, { required: true });
+
+  const invalidSetup = await call("/api/auth/setup", {
+    method: "POST",
+    body: { username: "ad", password: "short" },
+  });
+  assert.equal(invalidSetup.status, 400);
+  assert.equal((invalidSetup.body as { code?: string }).code, "validation_failed");
+
+  const setupAttempts = await Promise.all([
+    call("/api/auth/setup", {
+      method: "POST",
+      body: { username: "admin", password: "admin-password-123" },
+    }),
+    call("/api/auth/setup", {
+      method: "POST",
+      body: { username: "second-admin", password: "second-password-123" },
+    }),
+  ]);
+  const setup = setupAttempts.find((result) => result.status === 200)!;
+  assert.ok(setupAttempts.find((result) => result.status === 409));
+  assert.equal(setup.status, 200);
+  assert.equal((setup.body as { user: { role: string } }).user.role, "admin");
+  const setupDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  assert.equal(
+    Number(setupDb.prepare("SELECT COUNT(*) AS count FROM users").get()?.count),
+    1,
+  );
+  setupDb.close();
+  assert.deepEqual((await call("/api/auth/setup-status")).body, { required: false });
+  const repeatedSetup = await call("/api/auth/setup", {
+    method: "POST",
+    body: { username: "other-admin", password: "another-password-123" },
+  });
+  assert.equal(repeatedSetup.status, 409);
+  assert.equal((repeatedSetup.body as { code?: string }).code, "conflict");
+  cookie = "";
+
   const anonymous = await call("/api/me");
   assert.equal(anonymous.status, 401);
   assert.equal((anonymous.body as { code?: string }).code, "unauthenticated");
 
   const login = await call("/api/auth/login", {
     method: "POST",
-    body: { username: "admin", password: "admin-password-123" },
+    body: {
+      username: (setup.body as { user: { username: string } }).user.username,
+      password:
+        (setup.body as { user: { username: string } }).user.username === "admin"
+          ? "admin-password-123"
+          : "second-password-123",
+    },
   });
   assert.equal(login.status, 200);
   assert.equal((login.body as { user: { role: string } }).user.role, "admin");
 
   const badLogin = await call("/api/auth/login", {
     method: "POST",
-    body: { username: "admin", password: "nope" },
+    body: {
+      username: (setup.body as { user: { username: string } }).user.username,
+      password: "nope",
+    },
   });
   assert.equal(badLogin.status, 401);
   assert.equal((badLogin.body as { code?: string }).code, "unauthenticated");

@@ -1,0 +1,312 @@
+import express from "express";
+import fs from "node:fs";
+import path from "node:path";
+import readline from "node:readline";
+import { WebSocket, WebSocketServer } from "ws";
+import zlib from "node:zlib";
+import { currentUser } from "./auth.js";
+import { agentSessionByToken, dropAgentSocket, handleAgentFrame, pollAgentFrames, registerAgentSocket, } from "./agents.js";
+import { bootstrapAdmin, authRouter, usersRouter } from "./routes/auth.js";
+import { agentsRouter } from "./routes/agents.js";
+import { hostsRouter } from "./routes/hosts.js";
+import { mediaRouter } from "./routes/media.js";
+import { requestsRouter } from "./routes/requests.js";
+import { sessionsRouter } from "./routes/sessions.js";
+import { serviceHostProxy, serviceProxyRouter, serviceRefererProxy, servicesRouter, } from "./routes/services.js";
+import { agyRouter } from "./routes/agy.js";
+import { handleServiceUpgrade, serviceSocketServer } from "./serviceSockets.js";
+import { env } from "./env.js";
+import { apiErrorContract, apiErrorHandler } from "./apiErrors.js";
+import { idempotencyContract } from "./idempotency.js";
+const app = express();
+app.disable("x-powered-by");
+// Multipart uploads are kept as a raw buffer so the media route can parse the
+// single `file` field without pulling in a full multipart middleware.
+app.use((req, _res, next) => {
+    const contentType = String(req.headers["content-type"] ?? "");
+    const gzipped = /gzip/i.test(String(req.headers["content-encoding"] ?? ""));
+    if (!gzipped && !/^multipart\/form-data/i.test(contentType)) {
+        next();
+        return;
+    }
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+        const body = Buffer.concat(chunks);
+        if (gzipped) {
+            try {
+                req.body = JSON.parse(zlib.gunzipSync(body).toString("utf8"));
+                // Keep body-parser from trying to read the consumed stream again.
+                req.headers["content-type"] = "application/x-agent-gzip";
+            }
+            catch {
+                req.body = {};
+            }
+        }
+        else {
+            req.body = body;
+        }
+        next();
+    });
+    req.on("error", () => next());
+});
+const serviceRaw = express.raw({ type: () => true, limit: "32mb" });
+app.use((req, res, next) => {
+    if (req.path.startsWith("/svc") ||
+        /\/svc\//.test(String(req.headers.referer ?? ""))) {
+        serviceRaw(req, res, next);
+        return;
+    }
+    next();
+});
+app.use(express.json({ limit: "8mb" }));
+function cookies(req) {
+    const header = req.headers.cookie;
+    if (!header)
+        return {};
+    const out = {};
+    for (const part of header.split(";")) {
+        const separator = part.indexOf("=");
+        if (separator < 0)
+            continue;
+        out[part.slice(0, separator).trim()] = part.slice(separator + 1).trim();
+    }
+    return out;
+}
+app.use((req, _res, next) => {
+    req.cookies = cookies(req);
+    next();
+});
+app.use((_req, res, next) => {
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "SAMEORIGIN");
+    next();
+});
+app.use(apiErrorContract);
+app.get("/api/health", (_req, res) => {
+    res.json({ ok: true, product: "ai-agent-workspace", version: "0.1.0" });
+});
+app.get("/api/me", (req, res) => {
+    const user = currentUser(req);
+    if (!user) {
+        res.status(401).json({ error: "unauthenticated" });
+        return;
+    }
+    res.json({ user: { id: user.id, username: user.username, role: user.role } });
+});
+app.use((req, res, next) => {
+    req.user = currentUser(req);
+    next();
+});
+app.use(idempotencyContract);
+app.use(serviceRefererProxy);
+app.use(serviceHostProxy);
+function bearer(req) {
+    const header = String(req.headers.authorization ?? "");
+    return header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+}
+// HTTP transport for agents. Cloudflare tunnels terminate and stall long-lived
+// WebSockets under load; small authenticated POSTs are boringly reliable.
+app.post("/api/agent/poll", (req, res) => {
+    const token = bearer(req);
+    const result = pollAgentFrames(token);
+    if (!result) {
+        res.status(401).json({ error: "invalid agent token" });
+        return;
+    }
+    res.json({
+        agentId: result.session.agentId,
+        frames: result.frames,
+        needHello: result.session.hosts.size === 0,
+    });
+});
+app.post("/api/agent/events", (req, res) => {
+    const token = bearer(req);
+    const session = agentSessionByToken(token);
+    if (!session) {
+        res.status(401).json({ error: "invalid agent token" });
+        return;
+    }
+    const frames = Array.isArray(req.body?.frames) ? req.body.frames : [];
+    for (const frame of frames) {
+        if (frame && typeof frame === "object")
+            handleAgentFrame(session, frame);
+    }
+    res.json({ ok: true });
+});
+app.use("/api/auth", authRouter);
+app.use("/api/users", usersRouter);
+app.use("/api/agents", agentsRouter);
+app.use("/api/hosts", hostsRouter);
+app.use("/api/hosts", sessionsRouter);
+app.use("/api/hosts", agyRouter);
+app.use("/api/hosts", requestsRouter);
+app.use("/api/hosts", mediaRouter);
+app.use("/api/hosts", servicesRouter);
+app.use("/svc", serviceProxyRouter);
+app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "not found", code: "not_found" });
+});
+app.use(apiErrorHandler);
+// Cloudflare's tunnel adds a lot of round-trip latency per asset on a cold load.
+// Hash-named bundles never change, so they are cached for good; compressed
+// responses cut the bundle the browser has to pull through the tunnel.
+const COMPRESSIBLE = {
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".html": "text/html; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".json": "application/json; charset=utf-8",
+    ".map": "application/json; charset=utf-8",
+};
+const gzipCache = new Map();
+app.use((req, res, next) => {
+    if (req.method !== "GET" || req.path.startsWith("/api/")) {
+        next();
+        return;
+    }
+    if (!/gzip/i.test(String(req.headers["accept-encoding"] ?? ""))) {
+        next();
+        return;
+    }
+    const extension = path.extname(req.path).toLowerCase();
+    const contentType = COMPRESSIBLE[extension];
+    if (!contentType) {
+        next();
+        return;
+    }
+    const root = path.resolve(env.webDir);
+    const absolute = path.resolve(root, `.${req.path}`);
+    if (!absolute.startsWith(root)) {
+        next();
+        return;
+    }
+    let stamp = 0;
+    try {
+        stamp = fs.statSync(absolute).mtimeMs;
+    }
+    catch {
+        next();
+        return;
+    }
+    const cacheKey = `${absolute}:${stamp}`;
+    let cached = gzipCache.get(cacheKey);
+    if (!cached) {
+        cached = { at: stamp, body: zlib.gzipSync(fs.readFileSync(absolute)) };
+        gzipCache.set(cacheKey, cached);
+    }
+    res.setHeader("Content-Type", contentType);
+    res.setHeader("Content-Encoding", "gzip");
+    res.setHeader("Content-Length", String(cached.body.byteLength));
+    res.setHeader("Vary", "Accept-Encoding");
+    res.setHeader("Cache-Control", req.path.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache");
+    res.end(cached.body);
+});
+app.use(express.static(env.webDir, {
+    index: "index.html",
+    setHeaders: (res, filePath) => res.setHeader("Cache-Control", filePath.includes("/assets/") ? "public, max-age=31536000, immutable" : "no-cache"),
+}));
+app.get(/^\/(?!api\/).*/, (_req, res) => {
+    res.sendFile("index.html", { root: env.webDir }, (error) => {
+        if (error)
+            res.status(404).json({ error: "frontend is not built yet" });
+    });
+});
+bootstrapAdmin();
+const server = app.listen(env.port, env.host, () => {
+    process.stdout.write(`codex-hub listening on http://${env.host}:${env.port}\n`);
+});
+const agentSocketServer = new WebSocketServer({ noServer: true });
+server.on("upgrade", (request, socket, head) => {
+    let pathname = "/";
+    let token = "";
+    try {
+        const url = new URL(request.url ?? "/", "http://localhost");
+        pathname = url.pathname;
+        token = url.searchParams.get("token") ?? "";
+    }
+    catch {
+        socket.destroy();
+        return;
+    }
+    if (pathname !== "/api/agent/ws") {
+        handleServiceUpgrade(request, socket, head);
+        return;
+    }
+    agentSocketServer.handleUpgrade(request, socket, head, (ws) => {
+        const session = registerAgentSocket(ws, token);
+        if (!session) {
+            ws.close(4401, "invalid agent token");
+            return;
+        }
+        ws.send(JSON.stringify({ t: "welcome", agentId: session.agentId }));
+        ws.on("message", (data) => {
+            let frame;
+            try {
+                frame = JSON.parse(String(data));
+            }
+            catch {
+                return;
+            }
+            if (frame.t === "gz" && typeof frame.data === "string") {
+                try {
+                    frame = JSON.parse(zlib.gunzipSync(Buffer.from(frame.data, "base64")).toString("utf8"));
+                }
+                catch {
+                    return;
+                }
+            }
+            handleAgentFrame(session, frame);
+        });
+        ws.on("close", () => dropAgentSocket(session.agentId));
+        ws.on("error", () => dropAgentSocket(session.agentId));
+        // Cloudflare and SSH relays both close idle sockets. A heartbeat keeps the
+        // agent circuit warm and turns a silently dead link into a fast failure
+        // instead of a 60 second request timeout.
+        const heartbeat = setInterval(() => {
+            ws.send(JSON.stringify({ t: "ping", at: Date.now() }));
+        }, 15_000);
+        ws.on("close", () => clearInterval(heartbeat));
+    });
+});
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 70_000;
+let shutdownStarted = false;
+const shutdown = () => {
+    if (shutdownStarted)
+        return;
+    shutdownStarted = true;
+    const clients = [
+        ...agentSocketServer.clients,
+        ...serviceSocketServer.clients,
+    ];
+    for (const client of clients) {
+        if (client.readyState === WebSocket.OPEN) {
+            client.close(1001, "Gateway shutting down");
+        }
+        else {
+            client.terminate();
+        }
+    }
+    agentSocketServer.close();
+    serviceSocketServer.close();
+    const forceClose = setTimeout(() => {
+        for (const client of clients)
+            client.terminate();
+        server.closeAllConnections();
+    }, 2_000);
+    forceClose.unref();
+    server.close(() => {
+        clearTimeout(forceClose);
+        process.exit(0);
+    });
+};
+process.once("SIGINT", shutdown);
+process.once("SIGTERM", shutdown);
+const control = readline.createInterface({ input: process.stdin, terminal: false });
+control.on("line", (line) => {
+    if (line.trim() === "shutdown")
+        shutdown();
+});
+//# sourceMappingURL=index.js.map

@@ -14,6 +14,7 @@
     "build": "npm run build:web && npm run build:server",
     "build:web": "vite build --config web/vite.config.ts",
     "build:server": "tsc -p server/tsconfig.json",
+    "prepare:tauri-gateway": "node scripts/prepare-tauri-gateway.mjs",
     "start": "node server/dist/index.js",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
@@ -22,6 +23,7 @@
     "test": "node --import tsx --test server/test/unit.test.ts server/test/api.test.ts server/test/services.test.ts"
   },
   "dependencies": {
+    "@tauri-apps/api": "^2.12.5",
     "express": "^4.21.2",
     "ws": "^8.18.0"
   },

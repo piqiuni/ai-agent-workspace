@@ -11,6 +11,7 @@ import {
   setSessionCookie,
 } from "../auth.js";
 import {
+  createInitialAdmin,
   createUser,
   deleteUser,
   findUserByName,
@@ -23,6 +24,56 @@ import { env } from "../env.js";
 import { dropUserConnections } from "../hub.js";
 
 export const authRouter = express.Router();
+
+authRouter.get("/setup-status", (_req: Request, res: Response) => {
+  res.json({ required: env.allowInitialSetup && listUsers().length === 0 });
+});
+
+authRouter.post("/setup", (req: Request, res: Response) => {
+  if (!env.allowInitialSetup) {
+    res.status(403).json({ error: "initial setup is disabled", code: "forbidden" });
+    return;
+  }
+  if (listUsers().length > 0) {
+    res.status(409).json({
+      error: "initial setup has already been completed",
+      code: "conflict",
+    });
+    return;
+  }
+
+  const username = String(req.body?.username ?? "").trim();
+  const password = String(req.body?.password ?? "");
+  if (!/^[A-Za-z0-9._-]{3,64}$/.test(username)) {
+    res.status(400).json({
+      error: "username must be 3-64 chars [A-Za-z0-9._-]",
+      code: "validation_failed",
+    });
+    return;
+  }
+  if (password.length < 8) {
+    res.status(400).json({
+      error: "password must be at least 8 characters",
+      code: "validation_failed",
+    });
+    return;
+  }
+
+  const user = createInitialAdmin({
+    id: crypto.randomUUID(),
+    username,
+    passwordHash: hashPassword(password),
+  });
+  if (!user) {
+    res.status(409).json({
+      error: "initial setup has already been completed",
+      code: "conflict",
+    });
+    return;
+  }
+  setSessionCookie(res, user.id);
+  res.json({ user: { id: user.id, username: user.username, role: user.role } });
+});
 
 authRouter.post("/login", (req: Request, res: Response) => {
   const username = String(req.body?.username ?? "").trim();
