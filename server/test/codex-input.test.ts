@@ -14,6 +14,7 @@ const {
   codexInputStatus,
   handoffCodexInput,
   inspectCodexHandoffState,
+  revalidateCodexInputOwner,
   reconcileUnknownCodexInput,
   registerManagedCodexInput,
   recoverAbandonedCodexInputOperations,
@@ -165,6 +166,71 @@ test("managed Codex input handoff fences all competing work and refuses ambiguou
     .get(host.id) as { state: string; operation_id: string };
   assert.equal(row.state, "outcome_unknown");
   assert.match(row.operation_id, /^[0-9a-f-]{36}$/);
+});
+
+test("resuming an exited PTY revalidates live state under an owner fence", async () => {
+  const host = db.prepare("SELECT * FROM hosts WHERE id = 'host-a'").get() as {
+    id: string;
+    user_id: string;
+    config: string;
+    created_at: number;
+    updated_at: number;
+  };
+  const owner = {
+    id: host.id,
+    userId: host.user_id,
+    config: JSON.parse(host.config),
+    createdAt: host.created_at,
+    updatedAt: host.updated_at,
+  };
+  registerManagedCodexInput(owner, "thread-resume-pty");
+  const threadId = "thread-resume-pty";
+  await handoffCodexInput(owner, threadId, "structured", "pty", handoffConnection({ threadId }));
+
+  for (const connection of [
+    handoffConnection({ threadId, status: { type: "active", activeFlags: [] } }),
+    handoffConnection({ threadId, status: { type: "active", activeFlags: ["waitingOnApproval"] } }),
+    handoffConnection({ threadId, pages: [{ data: [{ id: "queued" }], nextCursor: null }] }),
+    handoffConnection({ threadId, pending: [{ params: { threadId } }] }),
+    {
+      async request() { throw new Error("observer disconnected"); },
+      listPendingRequests: () => [],
+    },
+  ]) {
+    await assert.rejects(
+      revalidateCodexInputOwner(owner, threadId, "pty", connection),
+    );
+    assert.deepEqual(codexInputStatus(owner, "thread-resume-pty"), {
+      managed: true,
+      channel: "pty",
+      state: "ready",
+    });
+  }
+
+  const locked = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const pendingRevalidation = revalidateCodexInputOwner(
+    owner,
+    threadId,
+    "pty",
+    handoffConnection({ threadId, beforeRead: async () => {
+      locked.resolve();
+      await release.promise;
+    } }),
+  );
+  await locked.promise;
+  assert.equal(codexInputStatus(owner, "thread-resume-pty").state, "busy");
+  await assert.rejects(
+    withCodexInput(owner, threadId, "pty", async () => assert.fail()),
+    /busy/,
+  );
+  release.resolve();
+  await pendingRevalidation;
+  assert.deepEqual(codexInputStatus(owner, threadId), {
+    managed: true,
+    channel: "pty",
+    state: "ready",
+  });
 });
 
 test("startup recovery preserves dispatched unknown outcomes and releases pre-dispatch states", async () => {

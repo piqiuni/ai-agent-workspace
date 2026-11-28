@@ -9,7 +9,13 @@ import express, { type Request, type Response } from "express";
 import { readSessionToken, requireUser, type AuthenticatedRequest } from "./auth.js";
 import { getHost, type HostRow } from "./db.js";
 import { connectionFor } from "./hub.js";
-import { codexInputStatus, handoffCodexInput, InputWriteError, withCodexInput } from "./codexInput.js";
+import {
+  codexInputStatus,
+  handoffCodexInput,
+  InputWriteError,
+  revalidateCodexInputOwner,
+  withCodexInput,
+} from "./codexInput.js";
 
 const MAX_INPUT_BYTES = 16 * 1024;
 const MAX_PENDING_INPUT_BYTES = 256 * 1024;
@@ -86,7 +92,22 @@ async function createOrAttach(host: HostRow, userId: string, threadId: string): 
   const key = sessionKey(userId, host.id, threadId);
   const current = sessions.get(key);
   if (current) {
-    if (!current.process) launch(current);
+    if (!current.process) {
+      const owner = codexInputStatus(host, threadId);
+      if (!owner.managed || owner.channel !== "pty") {
+        throw new InputWriteError("conflict", "Native terminal no longer owns this Codex session");
+      }
+      if (owner.state === "outcome_unknown") {
+        throw new InputWriteError(
+          "operation_outcome_unknown",
+          "Session input outcome is unknown; terminal recovery is blocked",
+          owner.operationId,
+        );
+      }
+      const connection = connectionFor(userId, host);
+      await revalidateCodexInputOwner(host, threadId, "pty", connection);
+      launch(current);
+    }
     return current;
   }
   const pending = starting.get(key);

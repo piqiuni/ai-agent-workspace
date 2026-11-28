@@ -70,6 +70,15 @@ const transfer = db.prepare(`
   UPDATE codex_input_ownership SET channel = ?, state = 'ready', owner_epoch = owner_epoch + 1
   WHERE user_id = ? AND host_id = ? AND thread_id = ? AND channel = ? AND state = 'switching'
 `);
+const revalidateOwner = db.prepare(`
+  UPDATE codex_input_ownership SET state = 'switching'
+  WHERE user_id = ? AND host_id = ? AND thread_id = ? AND channel = ?
+    AND state = 'ready' AND owner_epoch = ?
+`);
+const finishOwnerRevalidation = db.prepare(`
+  UPDATE codex_input_ownership SET state = 'ready', owner_epoch = owner_epoch + 1
+  WHERE user_id = ? AND host_id = ? AND thread_id = ? AND channel = ? AND state = 'switching'
+`);
 
 const scope = (host: Host, threadId: string) => [host.userId, host.id, threadId] as const;
 const rowFor = (host: Host, threadId: string) => lookup.get(...scope(host, threadId)) as Row | undefined;
@@ -244,6 +253,33 @@ export async function inspectCodexHandoffState(
       || pendingRequests.some((request) => request.params.threadId === threadId),
     queuedInput,
   };
+}
+
+export async function revalidateCodexInputOwner(
+  host: Host,
+  threadId: string,
+  channel: Channel,
+  connection: CodexHandoffConnection,
+): Promise<void> {
+  const row = assertOwner(host, threadId, channel);
+  if (!row) throw conflict("Only Gateway-managed Codex sessions can resume input control");
+  if (row.state === "outcome_unknown" && row.operation_id) throw unknown(row.operation_id);
+  if (row.state !== "ready") throw conflict("Session input control is busy");
+  if (!revalidateOwner.run(...scope(host, threadId), channel, row.owner_epoch).changes) {
+    throw conflict("Session input control changed");
+  }
+  try {
+    const state = await inspectCodexHandoffState(connection, threadId);
+    if (state.activeTurn || state.pendingApprovals || state.queuedInput) {
+      throw conflict("Cannot resume input control while work or approval is pending");
+    }
+    if (!finishOwnerRevalidation.run(...scope(host, threadId), channel).changes) {
+      throw conflict("Session input control changed");
+    }
+  } catch (error) {
+    cancelHandoff.run(...scope(host, threadId));
+    throw error;
+  }
 }
 
 export async function reconcileUnknownCodexInput(

@@ -29,6 +29,15 @@
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
 
+### 2026-11-28 · PTY 恢复前重新核对输入 owner
+
+- 修复：Gateway 发现已有 Codex PTY session 但子进程已退出时，不再直接重启 CLI。先确认会话仍由受管 `pty` channel 持有，再通过 SQLite CAS 将 owner 暂时锁为 `switching`，并从该 Host 的 canonical connection 重新检查 thread 状态、完整队列和 pending requests；仅确认 idle 后恢复 PTY 输入状态并启动新进程。
+- 失败行为：owner 不存在、channel 已变化、状态为 unknown/busy、thread 活动、存在审批/用户输入/排队项，或 observer 检查失败时均不启动终端。该检查不切换 channel，也不重放终端输入；验证期间并发写入被 owner fence 拒绝。
+- 测试：新增服务级覆盖活动 turn、审批 flag、queue、pending request、observer 断连的拒绝，以及 CAS 检查期间并发 PTY 输入被拒和 idle 后重新允许。
+- 验证：`npm run typecheck`、`npm test`（25/25）、`npm run build`、`git diff --check` 通过。
+- 边界：这是本机 PTY 退出后的恢复加固，不实现 SSH shared app-server/tunnel 或远端 PTY。远端 transport 仍需由 HostConnection 持有，并完成 SSH disconnect/reconnect 与 owner/approval 集成验收后才能开放。
+- GitHub：WP3 Issue #4 与 M1 Project 卡继续 Open / In Progress；本切片不满足 WP3.1 或 WP3 完成条件。
+
 ### 2026-11-28 · SSH TUI command approval cancel 闭环
 
 - 结果：新增 `scripts/smoke-codex-ssh-approval.mjs`，在独立 WSL sshd、远端 loopback Linux Codex app-server、SSH local forward、Windows 原生 TUI 和结构化 observer 上验证共享会话路径。observer 收到 TUI 的 `item/commandExecution/requestApproval` 后，先确认 `availableDecisions` 公布 `cancel`，再用原 JSON-RPC request ID 回执。
