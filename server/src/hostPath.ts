@@ -59,6 +59,27 @@ function isCaseSensitivity(value: unknown): value is HostCaseSensitivity {
   return (HOST_CASE_SENSITIVITIES as readonly string[]).includes(String(value));
 }
 
+/**
+ * Turn optional Host configuration into explicit semantics. Omitted or
+ * malformed values stay `unknown`; this never consults the Gateway OS.
+ */
+export function hostPathSemanticsFrom(config: {
+  platform?: HostPlatform;
+  caseSensitivity?: HostCaseSensitivity;
+  homePath?: string;
+}): HostPathSemantics {
+  return {
+    platform: isPlatform(config.platform) ? config.platform : "unknown",
+    caseSensitivity: isCaseSensitivity(config.caseSensitivity)
+      ? config.caseSensitivity
+      : "unknown",
+    homePath:
+      typeof config.homePath === "string" && config.homePath.trim() !== ""
+        ? config.homePath
+        : null,
+  };
+}
+
 function platformOf(semantics: HostPathSemantics): HostPlatform {
   if (!semantics || !isPlatform(semantics.platform) || !isCaseSensitivity(semantics.caseSensitivity)) {
     return fail("platform_unknown", "host path semantics are missing or malformed");
@@ -168,6 +189,32 @@ export function normalizeHostAbsolutePath(
     case "unknown":
       return fail("platform_unknown", "host path platform is unknown");
   }
+}
+
+/**
+ * Expand a leading `~` using only a Host-reported home path. The Gateway home
+ * directory is deliberately never consulted; without a reported home the
+ * reference is rejected.
+ */
+export function expandHostHomePath(value: string, semantics: HostPathSemantics): string {
+  if (value !== "~" && !value.startsWith("~/") && !value.startsWith("~\\")) return value;
+  if (hasNul(value)) {
+    fail("invalid_path", "path must not contain NUL bytes");
+  }
+  const platform = platformOf(semantics);
+  if (platform === "unknown") {
+    fail("platform_unknown", "host path platform is unknown");
+  }
+  if (semantics.homePath == null || semantics.homePath.trim() === "") {
+    fail(
+      "invalid_path",
+      "host home path is unknown; `~` cannot be resolved by the Gateway",
+    );
+  }
+  const home = normalizeHostAbsolutePath(semantics.homePath, semantics);
+  const rest = value.slice(1).replace(/^[\\/]+/, "");
+  if (rest === "") return home;
+  return joinHostPath(home, relativeSegments(rest, platform), platform);
 }
 
 /**

@@ -192,3 +192,43 @@ test("scope checks honour case sensitivity at the boundary", async () => {
   assert.equal(isHostPathWithinScope("/home/dev/repo", "/home/dev/repo-other", posix), false);
   assert.equal(isHostPathWithinScope("/home/dev/repo", "/home/dev/repo/a", posix), true);
 });
+
+test("host semantics default to unknown and never inherit the Gateway OS", async () => {
+  const { hostPathSemanticsFrom } = await import("../dist/hostPath.js");
+
+  assert.deepEqual(hostPathSemanticsFrom({}), unknown);
+  assert.deepEqual(hostPathSemanticsFrom({ platform: "posix" }), {
+    platform: "posix",
+    caseSensitivity: "unknown",
+    homePath: null,
+  });
+  assert.deepEqual(
+    hostPathSemanticsFrom({
+      platform: "win32",
+      caseSensitivity: "insensitive",
+      homePath: "C:\\Users\\dev",
+    }),
+    { platform: "win32", caseSensitivity: "insensitive", homePath: "C:\\Users\\dev" },
+  );
+  assert.deepEqual(hostPathSemanticsFrom({ platform: "plan9" as never }), unknown);
+});
+
+test("~ expands only from a Host-reported home path", async () => {
+  const { expandHostHomePath, HostPathError } = await import("../dist/hostPath.js");
+
+  assert.equal(expandHostHomePath("/home/dev/project", posix), "/home/dev/project");
+  assert.equal(expandHostHomePath("~", posix), "/home/dev");
+  assert.equal(expandHostHomePath("~/project/src", posix), "/home/dev/project/src");
+  assert.equal(
+    expandHostHomePath("~\\Work\\Repo", win32),
+    "C:\\Users\\dev\\Work\\Repo",
+  );
+  assert.throws(
+    () => expandHostHomePath("~/project", unknown),
+    (error: unknown) => error instanceof HostPathError && error.code === "platform_unknown",
+  );
+  assert.throws(
+    () => expandHostHomePath("~/project", { ...posix, homePath: null }),
+    (error: unknown) => error instanceof HostPathError && error.code === "invalid_path",
+  );
+});

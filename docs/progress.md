@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.2a/WP4.2b/WP4.2c/WP4.2e-1 Host 生命周期、状态真实性、Provider CLI 探测与 Host 路径语义/Workspace 相对解析已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义与媒体只读安全切片已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：WP4.2e-1 已交付纯 resolver；下一切片实现 Host 上报语义的持久化、verified `PathMapping` 和最小只读 API 接入，随后补重连状态与更完整错误详情；并行独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：WP4.2e-2 已暴露只读语义并封住媒体 WS/Agent fallback；下一切片实现 Host adapter 上报语义的持久化、verified `PathMapping` 和剩余只读 API 接入，随后补重连状态与更完整错误详情；并行独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,15 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP4.2e-2 Host 语义暴露与媒体只读安全切片
+
+- 语义：`HostConfig` 增加内部可选 `platform`、`caseSensitivity`、`homePath`；`GET /api/hosts` 描述固定附带语义，缺省为 `unknown`/`unknown`/`null`。不使用 Gateway `process.platform`、`os.homedir()` 或字符串前缀推断；这些字段不进入浏览器可写的 `HostInput`，显式 POST/PATCH 值被忽略。
+- 解析器：`hostPath.ts` 新增 `hostPathSemanticsFrom` 与 `expandHostHomePath`。`~` 只用 Host 上报的 `homePath` 展开；平台未知或 home 缺失时拒绝，不读取 Gateway home。
+- 媒体：`GET /api/hosts/:id/media` 与 `/file` 继续经 Host app-server 读取；SSH 保留有界 `base64` 回退，local 保留 Gateway 自身读取；WS/Agent 传输失败不再回退 `readLocalFile`，统一 `502 { error: "file is not readable through this Host" }`，避免泄露 URL/路径/凭据。上传和 legacy 裸绝对路径保持兼容；仅 Host 已报告平台时做词法校验（错误平台、`..`、设备路径、无 Host home 的 `~`），`unknown` 不猜测分隔符、大小写或 home。
+- 范围：未改动 Workspace CRUD、Provider probe、disabled guard；未新增 `PathMapping` 持久化、verified mapping、设置 UI 或写委派。
+- 测试：API 覆盖浏览器语义字段被忽略、描述默认 `unknown`、直写 DB 的 posix Host 拒绝 Windows 形状/`..`/无 home 的 `~`，以及不可达 WS 与 Agent Host 读取 Gateway-only 文件时返回 502；`host-path.test.ts` 增加语义默认与 `~` 展开用例（9 项）。
+- 验证：`npm run typecheck`、`npm test`、`npm run build` 通过。未提交；WP4.2 Issue #5 保持 Open / In Progress。
 
 ### 2026-11-29 · WP4.2e-1 Host 路径语义与 Workspace 相对解析
 

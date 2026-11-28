@@ -4,6 +4,8 @@ import type {
   ConversationFork,
   ConversationForkKind,
   ConversationForkState,
+  HostCaseSensitivity,
+  HostPlatform,
   ProviderId,
 } from "./contracts.js";
 import { ensureDataDir, env } from "./env.js";
@@ -20,6 +22,10 @@ export interface User {
 export interface HostConfig {
   name: string;
   kind: "local" | "ssh" | "ws" | "agent";
+  /** Adapter-reported semantics, not browser-writable HostInput; omitted means unknown. */
+  platform?: HostPlatform;
+  caseSensitivity?: HostCaseSensitivity;
+  homePath?: string;
   sshTarget?: string;
   sshPort?: number;
   sshKeyPath?: string;

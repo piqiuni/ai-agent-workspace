@@ -234,6 +234,154 @@ test("api", async (t) => {
   assert.equal(cachedBody.telemetry.sampledAt, telemetryBody.telemetry.sampledAt);
   assert.equal(cachedBody.telemetry.expiresAt, telemetryBody.telemetry.expiresAt);
 
+  // Host semantics are explicit configuration only; an unconfigured Host must
+  // never inherit the Gateway OS or its home directory.
+  const unconfiguredDescription = (hosts.body as {
+    hosts: Array<{
+      id: string;
+      platform: string;
+      caseSensitivity: string;
+      homePath: string | null;
+    }>;
+  }).hosts.find((entry) => entry.id === hostId);
+  assert.equal(unconfiguredDescription?.platform, "unknown");
+  assert.equal(unconfiguredDescription?.caseSensitivity, "unknown");
+  assert.equal(unconfiguredDescription?.homePath, null);
+
+  // Host semantics are reported by the Host adapter, not writable HostInput.
+  // A browser-supplied platform must not become trusted path state.
+  const browserSemantics = await call("/api/hosts", {
+    method: "POST",
+    body: {
+      name: "browser semantics fixture",
+      kind: "local",
+      platform: "posix",
+      caseSensitivity: "sensitive",
+      homePath: "/home/browser",
+    },
+  });
+  assert.equal(browserSemantics.status, 200);
+  const browserSemanticsId = (browserSemantics.body as { host: { id: string } }).host.id;
+  const semanticsList = await call("/api/hosts");
+  const semanticsDescription = (semanticsList.body as {
+    hosts: Array<{
+      id: string;
+      platform: string;
+      caseSensitivity: string;
+      homePath: string | null;
+    }>;
+  }).hosts.find((entry) => entry.id === browserSemanticsId);
+  assert.equal(semanticsDescription?.platform, "unknown");
+  assert.equal(semanticsDescription?.caseSensitivity, "unknown");
+  assert.equal(semanticsDescription?.homePath, null);
+  assert.equal((await call(`/api/hosts/${browserSemanticsId}`, { method: "DELETE" })).status, 200);
+
+  const semanticsHostId = crypto.randomUUID();
+  const semanticsHostDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  const semanticsHostNow = Date.now();
+  semanticsHostDb.prepare(
+    "INSERT INTO hosts (id, user_id, config, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+  ).run(
+    semanticsHostId,
+    userId,
+    JSON.stringify({
+      name: "host path semantics fixture",
+      kind: "local",
+      platform: "posix",
+      caseSensitivity: "sensitive",
+    }),
+    semanticsHostNow,
+    semanticsHostNow,
+  );
+  semanticsHostDb.close();
+  const semanticsConfiguredList = await call("/api/hosts");
+  const semanticsConfigured = (semanticsConfiguredList.body as {
+    hosts: Array<{
+      id: string;
+      platform: string;
+      caseSensitivity: string;
+      homePath: string | null;
+    }>;
+  }).hosts.find((entry) => entry.id === semanticsHostId);
+  assert.equal(semanticsConfigured?.platform, "posix");
+  assert.equal(semanticsConfigured?.caseSensitivity, "sensitive");
+  assert.equal(semanticsConfigured?.homePath, null);
+  const semanticsPatched = await call(`/api/hosts/${semanticsHostId}`, {
+    method: "PATCH",
+    body: { name: "host path semantics fixture renamed" },
+  });
+  assert.equal(semanticsPatched.status, 200);
+  assert.equal(
+    (semanticsPatched.body as { host: { platform: string } }).host.platform,
+    "posix",
+  );
+  assert.equal(
+    (semanticsPatched.body as { host: { caseSensitivity: string } }).host.caseSensitivity,
+    "sensitive",
+  );
+
+  const wrongPlatformMedia = await call(
+    `/api/hosts/${semanticsHostId}/media?path=${encodeURIComponent("C:\\temp\\pixel.png")}`,
+  );
+  assert.equal(wrongPlatformMedia.status, 400);
+  assert.equal((wrongPlatformMedia.body as { code?: string }).code, "invalid_path");
+  const escapingMedia = await call(
+    `/api/hosts/${semanticsHostId}/media?path=${encodeURIComponent("/tmp/../etc/pixel.png")}`,
+  );
+  assert.equal(escapingMedia.status, 400);
+  assert.equal((escapingMedia.body as { code?: string }).code, "path_outside_scope");
+  const gatewayHomeRef = await call(
+    `/api/hosts/${semanticsHostId}/media?path=${encodeURIComponent("~/pixel.png")}`,
+  );
+  assert.equal(gatewayHomeRef.status, 400);
+  assert.equal((gatewayHomeRef.body as { code?: string }).code, "invalid_path");
+  assert.match((gatewayHomeRef.body as { error: string }).error, /host home path is unknown/);
+
+  // A gateway-local fixture file must only be readable when the Host itself can
+  // serve it. A failed ws/agent transport may not turn into a Gateway read.
+  const gatewayOnlyMediaPath = path.join(dataDir, "gateway-only-pixel.png");
+  fs.writeFileSync(gatewayOnlyMediaPath, Buffer.from("gateway-only", "utf8"));
+  const unreachableMediaHost = await call("/api/hosts", {
+    method: "POST",
+    body: { name: "media fallback ws fixture", kind: "ws", wsUrl: "ws://127.0.0.1:1" },
+  });
+  assert.equal(unreachableMediaHost.status, 200);
+  const unreachableMediaHostId = (unreachableMediaHost.body as { host: { id: string } }).host.id;
+  const wsMediaFallback = await call(
+    `/api/hosts/${unreachableMediaHostId}/media?path=${encodeURIComponent(gatewayOnlyMediaPath)}`,
+  );
+  assert.equal(wsMediaFallback.status, 502);
+  const wsFileFallback = await call(
+    `/api/hosts/${unreachableMediaHostId}/file?path=${encodeURIComponent(gatewayOnlyMediaPath)}`,
+  );
+  assert.equal(wsFileFallback.status, 502);
+
+  const fallbackAgentId = crypto.randomUUID();
+  const fallbackAgentDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  const fallbackAgentNow = Date.now();
+  fallbackAgentDb.prepare(
+    "INSERT INTO hosts (id, user_id, config, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+  ).run(
+    fallbackAgentId,
+    userId,
+    JSON.stringify({ name: "media fallback agent fixture", kind: "agent", agentId: "missing" }),
+    fallbackAgentNow,
+    fallbackAgentNow,
+  );
+  fallbackAgentDb.close();
+  const agentMediaFallback = await call(
+    `/api/hosts/${fallbackAgentId}/media?path=${encodeURIComponent(gatewayOnlyMediaPath)}`,
+  );
+  assert.equal(agentMediaFallback.status, 502);
+  const agentFileFallback = await call(
+    `/api/hosts/${fallbackAgentId}/file?path=${encodeURIComponent(gatewayOnlyMediaPath)}`,
+  );
+  assert.equal(agentFileFallback.status, 502);
+
+  assert.equal((await call(`/api/hosts/${semanticsHostId}`, { method: "DELETE" })).status, 200);
+  assert.equal((await call(`/api/hosts/${unreachableMediaHostId}`, { method: "DELETE" })).status, 200);
+  assert.equal((await call(`/api/hosts/${fallbackAgentId}`, { method: "DELETE" })).status, 200);
+
   const hostCapabilities = await call(`/api/providers?hostId=${hostId}`);
   assert.equal(hostCapabilities.status, 200);
   const capabilityBody = hostCapabilities.body as {

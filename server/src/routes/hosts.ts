@@ -16,10 +16,14 @@ import { clearHostTelemetry, sampleHostTelemetry } from "../telemetry.js";
 import { clearProviderProbes, probeProvider } from "../provider-probe.js";
 import { classifyProbeFailure, redactAbsolutePaths } from "../probe.js";
 import { PROVIDER_IDS, type ProviderId } from "../contracts.js";
+import { hostPathSemanticsFrom } from "../hostPath.js";
 
 export const hostsRouter = express.Router();
 
-function normalizeInput(body: Record<string, unknown>): HostConfig | string {
+function normalizeInput(
+  body: Record<string, unknown>,
+  preservedSemantics?: Pick<HostConfig, "platform" | "caseSensitivity" | "homePath">,
+): HostConfig | string {
   const name = String(body.name ?? "").trim().slice(0, 80);
   if (!name) return "name is required";
   const kind = String(body.kind ?? "");
@@ -29,6 +33,9 @@ function normalizeInput(body: Record<string, unknown>): HostConfig | string {
     name,
     kind: kind as HostConfig["kind"],
   };
+  if (preservedSemantics) {
+    Object.assign(config, preservedSemantics);
+  }
   if (kind === "ssh") {
     const target = String(body.sshTarget ?? "").trim();
     if (!/^[A-Za-z0-9_.@:/[\]-]{1,200}$/.test(target)) return "sshTarget is invalid";
@@ -72,10 +79,12 @@ function normalizeInput(body: Record<string, unknown>): HostConfig | string {
 }
 
 function describe(userId: string, hostId: string, config: HostConfig): Record<string, unknown> {
+  const pathSemantics = hostPathSemanticsFrom(config);
   if (config.enabled === false) {
     return {
       id: hostId,
       ...config,
+      ...pathSemantics,
       status: "disabled",
       lastSeenAt: null,
       lastAttemptAt: null,
@@ -92,6 +101,7 @@ function describe(userId: string, hostId: string, config: HostConfig): Record<st
     return {
       id: hostId,
       ...config,
+      ...pathSemantics,
       status,
       lastSeenAt: agent?.lastSeenAt ?? null,
       lastAttemptAt: null,
@@ -105,6 +115,7 @@ function describe(userId: string, hostId: string, config: HostConfig): Record<st
   return {
     id: hostId,
     ...config,
+    ...pathSemantics,
     status: connection.state.status,
     lastSeenAt: connection.state.lastSeenAt,
     lastAttemptAt: connection.state.lastAttemptAt,
@@ -146,7 +157,7 @@ hostsRouter.patch("/:id", requireUser, (req: Request, res: Response) => {
     return;
   }
   const merged = { ...host.config, ...(req.body ?? {}) };
-  const config = normalizeInput(merged);
+  const config = normalizeInput(merged, host.config);
   if (typeof config === "string") {
     res.status(400).json({ error: config });
     return;

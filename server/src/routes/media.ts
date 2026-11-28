@@ -3,9 +3,16 @@ import path from "node:path";
 import crypto from "node:crypto";
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
-import { getHost } from "../db.js";
+import type { HostPathSemantics } from "../contracts.js";
+import { getHost, type HostRow } from "../db.js";
 import { env } from "../env.js";
 import { connectionFor } from "../hub.js";
+import {
+  HostPathError,
+  expandHostHomePath,
+  hostPathSemanticsFrom,
+  normalizeHostAbsolutePath,
+} from "../hostPath.js";
 import { runRemote, runRemoteInput } from "../rpc/host-connection.js";
 import { extensionOf, MEDIA_MIME, mediaKindOf } from "../sessions.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
@@ -117,6 +124,77 @@ function readRemoteFile(config: Parameters<typeof runRemote>[0], absolutePath: s
   return buffer;
 }
 
+function isAbsolutePathLike(value: string): boolean {
+  return /^(?:[A-Za-z]:[\\/]|\/)/.test(value);
+}
+
+/**
+ * Resolve the legacy `path` + `cwd` query pair without consulting Gateway path
+ * semantics. When the Host has reported a platform, the result is normalized
+ * lexically with hostPath. Unknown semantics keep the legacy absolute-path
+ * contract and never expand `~` from the Gateway home directory.
+ */
+function resolveRequestedMediaPath(
+  raw: string,
+  cwd: string,
+  semantics: HostPathSemantics,
+): string {
+  let absolutePath = raw.startsWith("file://") ? raw.slice(7) : raw;
+  const platformKnown = semantics.platform !== "unknown";
+  if (platformKnown) absolutePath = expandHostHomePath(absolutePath, semantics);
+  if (!isAbsolutePathLike(absolutePath)) {
+    const base = cwd.trim().replace(/[\\/]+$/, "");
+    if (!base) {
+      throw new HostPathError("invalid_path", "path must be absolute or paired with cwd");
+    }
+    absolutePath = `${base}/${absolutePath.replace(/^\.\//, "")}`;
+    if (platformKnown) absolutePath = expandHostHomePath(absolutePath, semantics);
+  }
+  // Unknown semantics keep the legacy absolute-path contract: the Gateway has
+  // no reliable platform or home report for this Host, so it does not guess.
+  if (!platformKnown) return absolutePath;
+  return normalizeHostAbsolutePath(absolutePath, semantics);
+}
+
+function rejectHostPathError(res: Response, error: unknown): boolean {
+  if (error instanceof HostPathError) {
+    res.status(400).json({ error: error.message, code: error.code });
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Read a Host file through its own app-server. SSH keeps its existing bounded
+ * remote fallback and local Hosts may read the Gateway filesystem because they
+ * are the Gateway. A failed ws/agent request must never fall back to a Gateway
+ * read on the remote Host's behalf.
+ */
+async function readHostFile(
+  userId: string,
+  host: HostRow,
+  absolutePath: string,
+  timeoutMs: number,
+): Promise<Buffer> {
+  try {
+    const connection = connectionFor(userId, host);
+    const result = await connection.request<{ dataBase64?: string }>(
+      "fs/readFile",
+      { path: absolutePath },
+      timeoutMs,
+    );
+    const encoded = String(result?.dataBase64 ?? "");
+    if (!encoded) throw new Error("file is empty");
+    return Buffer.from(encoded, "base64");
+  } catch (error) {
+    if (host.config.kind === "ssh") return readRemoteFile(host.config, absolutePath);
+    if (host.config.kind === "local") return readLocalFile(absolutePath);
+    // ws/agent transports may carry URLs, paths, or key material in their raw
+    // failure. Keep the API answer stable and never fall back to Gateway fs.
+    throw new Error("file is not readable through this Host");
+  }
+}
+
 function parseRange(header: string | undefined, size: number): { start: number; end: number } | null {
   if (!header) return null;
   const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
@@ -144,16 +222,18 @@ mediaRouter.get("/:id/media", requireUser, async (req: Request, res: Response) =
     res.status(400).json({ error: "path is required" });
     return;
   }
-  let absolutePath = raw.startsWith("file://") ? raw.slice(7) : raw;
-  if (!/^(?:[A-Za-z]:[\\/]|\/)/.test(absolutePath)) {
+  let absolutePath: string;
+  try {
     // Tool output often references `./renders/a.png`; resolve it against the
     // session cwd instead of rejecting the card with "Image unavailable".
-    const cwd = String(req.query.cwd ?? "").trim().replace(/[\\/]+$/, "");
-    if (!cwd) {
-      res.status(400).json({ error: "path must be absolute or paired with cwd" });
-      return;
-    }
-    absolutePath = `${cwd}/${absolutePath.replace(/^\.\//, "")}`;
+    absolutePath = resolveRequestedMediaPath(
+      raw,
+      String(req.query.cwd ?? ""),
+      hostPathSemanticsFrom(host.config),
+    );
+  } catch (error) {
+    if (rejectHostPathError(res, error)) return;
+    throw error;
   }
   const kind = mediaKindOf(absolutePath);
   if (!kind) {
@@ -162,24 +242,7 @@ mediaRouter.get("/:id/media", requireUser, async (req: Request, res: Response) =
   }
 
   try {
-    // The app-server runs on the machine that owns the file, so reading through
-    // it works for local, tunneled ws and ssh hosts alike, including Windows
-    // paths that the hub machine itself cannot resolve.
-    let buffer: Buffer;
-    try {
-      const connection = connectionFor(user.id, host);
-      const result = await connection.request<{ dataBase64?: string }>(
-        "fs/readFile",
-        { path: absolutePath },
-        120_000,
-      );
-      buffer = Buffer.from(String(result?.dataBase64 ?? ""), "base64");
-    } catch {
-      buffer =
-        host.config.kind === "ssh"
-          ? readRemoteFile(host.config, absolutePath)
-          : readLocalFile(absolutePath);
-    }
+    const buffer = await readHostFile(user.id, host, absolutePath, 120_000);
     if (!buffer.byteLength) throw new Error("file is empty");
     if (buffer.byteLength > MAX_BYTES) throw new Error(`file is larger than ${MAX_BYTES} bytes`);
     const mime = MEDIA_MIME[extensionOf(absolutePath)] ?? "application/octet-stream";
@@ -224,32 +287,20 @@ mediaRouter.get("/:id/file", requireUser, async (req: Request, res: Response) =>
     res.status(400).json({ error: "path is required" });
     return;
   }
-  let absolutePath = raw.startsWith("file://") ? raw.slice(7) : raw;
-  if (!/^(?:[A-Za-z]:[\\/]|\/)/.test(absolutePath)) {
-    const cwd = String(req.query.cwd ?? "").trim().replace(/[\\/]+$/, "");
-    if (!cwd) {
-      res.status(400).json({ error: "path must be absolute or paired with cwd" });
-      return;
-    }
-    absolutePath = `${cwd}/${absolutePath.replace(/^\.\//, "")}`;
+  let absolutePath: string;
+  try {
+    absolutePath = resolveRequestedMediaPath(
+      raw,
+      String(req.query.cwd ?? ""),
+      hostPathSemanticsFrom(host.config),
+    );
+  } catch (error) {
+    if (rejectHostPathError(res, error)) return;
+    throw error;
   }
 
   try {
-    const connection = connectionFor(user.id, host);
-    let buffer: Buffer;
-    try {
-      const result = await connection.request<{ dataBase64?: string }>(
-        "fs/readFile",
-        { path: absolutePath },
-        20_000,
-      );
-      buffer = Buffer.from(String(result?.dataBase64 ?? ""), "base64");
-    } catch {
-      buffer =
-        host.config.kind === "ssh"
-          ? readRemoteFile(host.config, absolutePath)
-          : readLocalFile(absolutePath);
-    }
+    const buffer = await readHostFile(user.id, host, absolutePath, 20_000);
     if (buffer.byteLength > MAX_TEXT_BYTES) {
       res.status(413).json({ error: `file is larger than ${MAX_TEXT_BYTES} bytes` });
       return;

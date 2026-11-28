@@ -196,6 +196,11 @@ type HostInput = {
 type Host = HostInput & {
   id: string;
   status: 'unknown' | 'online' | 'offline' | 'auth-required' | 'disabled';
+  // Host adapter-reported path semantics; read-only and never inferred from the
+  // Gateway OS. Omitted adapter reports surface as unknown/unknown/null.
+  platform: 'win32' | 'posix' | 'unknown';
+  caseSensitivity: 'sensitive' | 'insensitive' | 'unknown';
+  homePath: string | null;
   lastSeenAt: number | null;
   lastAttemptAt: number | null;   // when the Gateway last started a connection attempt
   lastErrorAt: number | null;     // when the last connection failure was observed
@@ -379,8 +384,11 @@ Workspace-relative reference. `server/src/hostPath.ts` resolves that form
 lexically using explicit Host semantics (`platform`, `caseSensitivity`,
 `homePath`); it rejects bare paths, NUL bytes, `..` escapes, absolute-path
 injection, wrong-platform shapes, device paths, and references to another
-Workspace. No HTTP route consumes the resolver yet, and no Host currently
-persists reported semantics, so this is a module-level contract only.
+Workspace. Host descriptions now surface those semantics with `unknown`
+defaults, but `HostInput` does not accept them: they are adapter-reported
+internals, not browser-writable path authority. No Host adapter persists a
+report yet, so the media slice below is the only route that consumes the
+semantics, and only when a platform is explicitly known.
 
 ```ts
 type Workspace = {
@@ -551,6 +559,16 @@ are only visible to their owning user.
 
 Media URLs are minted by the hub and are scoped to the authenticated user and
 the host they belong to. The browser never receives a `file://` URL.
+
+Reads go through the selected Host's own app-server. A failed `ws` or `agent`
+transport returns `502 { error: "file is not readable through this Host" }` and
+never falls back to the Gateway filesystem; only `local` (the Gateway itself)
+and `ssh` keep their bounded fallback. Legacy absolute `path` values remain
+accepted. When the Host has reported `platform: "posix" | "win32"`, the path is
+lexically normalized with Host semantics: wrong-platform shapes, `..` escapes,
+device paths, and `~` without a reported `homePath` return
+`400 { error, code: "invalid_path" | "path_outside_scope" | "platform_unsupported" }`.
+`unknown` semantics do not guess separators, case rules, or a home directory.
 
 ## Antigravity (AGY)
 
