@@ -29,6 +29,7 @@ import {
   type Item,
   type LogicalProject,
   type MediaRef,
+  type NewSessionResult,
   type ProjectInfo,
   type SessionStatus,
   type SessionSummary,
@@ -60,6 +61,7 @@ import { EmptyState, IconButton, Spinner, StatusDot } from '../components/ui';
 import { HostDialog } from './HostDialog';
 import { SettingsDrawer } from './SettingsDrawer';
 import { ServicesDialog } from './ServicesDialog';
+import { NewSessionDialog } from './NewSessionDialog';
 
 const READ_KEY = 'codex-hub.read.v1';
 
@@ -218,6 +220,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [hostDialog, setHostDialog] = useState<{ host: Host | null } | null>(null);
+  const [newSessionOpen, setNewSessionOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [artifactOpen, setArtifactOpen] = useState(
@@ -926,6 +929,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     onProvider: selectProvider,
     onHostFilter: setHostFilter,
     onSelectSession: selectSession,
+    onNewSession: () => setNewSessionOpen(true),
     onAddHost: () => setHostDialog({ host: null }),
     onEditHost: (host: Host) => setHostDialog({ host }),
     onOpenSettings: () => setSettingsOpen(true),
@@ -1126,7 +1130,17 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                 No hosts configured
               </EmptyState>
             ) : (
-              <EmptyState>
+              <EmptyState
+                action={
+                  <button
+                    type="button"
+                    className="button button--small button--accent"
+                    onClick={() => setNewSessionOpen(true)}
+                  >
+                    New session
+                  </button>
+                }
+              >
                 {provider === 'agy' ? 'Select an AGY conversation' : 'Select a session'}
               </EmptyState>
             )}
@@ -1216,6 +1230,59 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             if (selectedHostId === id) {
               setSelectedHostId(null);
               setSelectedSessionId(null);
+            }
+          }}
+        />
+      ) : null}
+
+      {newSessionOpen ? (
+        <NewSessionDialog
+          hosts={hosts}
+          projects={logicalProjects}
+          initialHostId={selectedHostId}
+          initialProvider={provider}
+          initialCwd={session?.cwd ?? null}
+          onClose={() => setNewSessionOpen(false)}
+          onCreated={(hostId, result: NewSessionResult) => {
+            setProvider(result.provider);
+            setHostFilter(hostId);
+            setSelectedHostId(hostId);
+            setSelectedSessionId(result.sessionId);
+            setSession(result.session);
+            setNewSessionOpen(false);
+            setDrawerOpen(false);
+            setError('');
+            if (result.provider === 'agy') {
+              const agySession: AgyConversation = {
+                ...result.session,
+                provider: 'agy',
+                conversationId:
+                  result.session.conversationId ?? result.session.id.replace(/^agy:/, ''),
+                workspace: result.session.cwd,
+                numSteps: 0,
+                internal: false,
+                archived: false,
+                dbBytes: 0,
+              };
+              setAgyByHost((current) => {
+                const next = new Map(current);
+                const existing = next.get(hostId) ?? [];
+                next.set(hostId, [
+                  agySession,
+                  ...existing.filter((entry) => entry.id !== agySession.id),
+                ]);
+                return next;
+              });
+            } else {
+              setSessionsByHost((current) => {
+                const next = new Map(current);
+                const existing = next.get(hostId) ?? [];
+                next.set(hostId, [
+                  result.session,
+                  ...existing.filter((entry) => entry.id !== result.session.id),
+                ]);
+                return next;
+              });
             }
           }}
         />

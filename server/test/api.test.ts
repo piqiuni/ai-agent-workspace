@@ -7,6 +7,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
+import { WebSocketServer } from "ws";
 
 const repo = path.resolve(import.meta.dirname, "..", "..");
 const PORT = 8899;
@@ -275,6 +276,119 @@ test("api", async (t) => {
     body: { projectId, hostId, cwd: "workspace-test" },
   });
   assert.equal(relativeWorkspace.status, 400);
+
+  const rpcCalls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  let newThreadNumber = 0;
+  const fakeAppServer = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  fakeAppServer.on("connection", (socket) => {
+    socket.on("message", (raw) => {
+      const request = JSON.parse(raw.toString()) as {
+        id?: number;
+        method?: string;
+        params?: Record<string, unknown>;
+      };
+      if (request.id === undefined || !request.method) return;
+      rpcCalls.push({ method: request.method, params: request.params ?? {} });
+      const result =
+        request.method === "initialize"
+          ? { userAgent: "fake-app-server", codexHome: "/tmp/codex-test" }
+          : request.method === "thread/start"
+            ? {
+                thread: {
+                  id: `thread-created-${++newThreadNumber}`,
+                  cwd: request.params?.cwd ?? null,
+                  model: request.params?.model ?? "provider-default",
+                  status: "idle",
+                  createdAt: Math.floor(Date.now() / 1000),
+                },
+              }
+            : {};
+      socket.send(JSON.stringify({ id: request.id, result }));
+    });
+  });
+  await once(fakeAppServer, "listening");
+  t.after(async () => {
+    for (const socket of fakeAppServer.clients) socket.terminate();
+    await new Promise<void>((resolve) => fakeAppServer.close(() => resolve()));
+  });
+  const fakeAddress = fakeAppServer.address();
+  assert.ok(fakeAddress && typeof fakeAddress !== "string");
+
+  const rpcHostResult = await call("/api/hosts", {
+    method: "POST",
+    body: { name: "fake app-server host", kind: "ws", wsUrl: `ws://127.0.0.1:${fakeAddress.port}` },
+  });
+  assert.equal(rpcHostResult.status, 200);
+  const rpcHostId = (rpcHostResult.body as { host: { id: string } }).host.id;
+  const rpcWorkspaceResult = await call("/api/workspaces", {
+    method: "POST",
+    body: {
+      projectId: null,
+      hostId: rpcHostId,
+      cwd: "/workspace/new-session",
+      branch: "main",
+    },
+  });
+  assert.equal(rpcWorkspaceResult.status, 201);
+  const rpcWorkspaceId = (rpcWorkspaceResult.body as { workspace: { id: string } }).workspace.id;
+
+  const readonlySession = await call(`/api/hosts/${rpcHostId}/sessions`, {
+    method: "POST",
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    body: {
+      provider: "codex",
+      workspaceId: rpcWorkspaceId,
+      model: "gpt-test",
+      permission: "readonly",
+    },
+  });
+  assert.equal(readonlySession.status, 201);
+  assert.equal(
+    (readonlySession.body as { sessionId: string }).sessionId,
+    "thread-created-1",
+  );
+  assert.equal((readonlySession.body as { session: { cwd: string } }).session.cwd, "/workspace/new-session");
+  const readonlyStart = rpcCalls.find((entry) => entry.method === "thread/start");
+  assert.deepEqual(readonlyStart?.params, {
+    cwd: "/workspace/new-session",
+    model: "gpt-test",
+    approvalPolicy: "on-request",
+    sandbox: "read-only",
+  });
+
+  const fullAccessSession = await call(`/api/hosts/${rpcHostId}/sessions`, {
+    method: "POST",
+    body: { provider: "codex", permission: "full" },
+  });
+  assert.equal(fullAccessSession.status, 201);
+  const startCalls = rpcCalls.filter((entry) => entry.method === "thread/start");
+  assert.deepEqual(startCalls[1]?.params, {
+    approvalPolicy: "never",
+    sandbox: "danger-full-access",
+  });
+
+  const crossHostWorkspaceSession = await call(`/api/hosts/${rpcHostId}/sessions`, {
+    method: "POST",
+    body: { provider: "codex", workspaceId: rootWorkspaceId },
+  });
+  assert.equal(crossHostWorkspaceSession.status, 404);
+  assert.equal(rpcCalls.filter((entry) => entry.method === "thread/start").length, 2);
+
+  const unsupportedClaudeSession = await call(`/api/hosts/${rpcHostId}/sessions`, {
+    method: "POST",
+    body: { provider: "claude-code" },
+  });
+  assert.equal(unsupportedClaudeSession.status, 409);
+
+  const unsupportedAgySession = await call(`/api/hosts/${rpcHostId}/sessions`, {
+    method: "POST",
+    body: { provider: "agy" },
+  });
+  assert.equal(unsupportedAgySession.status, 409);
+  assert.equal(
+    (await call(`/api/workspaces/${rpcWorkspaceId}`, { method: "DELETE" })).status,
+    200,
+  );
 
   const crossHostParent = await call("/api/workspaces", {
     method: "POST",

@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-28
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.2 已实现并验证，WP2 继续进行
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.3 已实现并验证，WP2 继续进行
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
-- 当前工作包：WP2.3 · 新建会话时显式选择 Provider、Host、Workspace、模型与权限模式
-- 下一步：检查现有会话启动入口及 Provider 能力，定义最小的跨 Provider 新建会话选择流程
+- 当前工作包：WP2.4 · 统一 Codex、AGY、Claude 的会话索引、搜索、最近活动、状态和归档
+- 下一步：盘点三类 Provider 的会话发现、搜索、状态与归档接口，确定统一索引所需的 capability 和最小兼容契约
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -145,3 +145,13 @@
 - GitHub：WP2 Issue #3 保持 Open / In Progress；WP2.2 完成后 WP2 整体仍有 WP2.3–WP2.6，Project 卡继续保持 In Progress。
 - 未完成与风险：服务端仅验证绝对路径格式，不连接远程 Host 验证目录或分支实际存在；后续由 Host/Provider 能力层补充探测。
 - 下一步：进入 WP2.3，为新会话显式选择 Provider、Host、Workspace、模型与权限模式。
+
+### 2026-11-28 · WP2.3 新建会话选择流程
+
+- 结果：新建会话时可选择 Provider、Host、已登记 Workspace、模型和权限模式；创建成功后自动切换到新会话。Codex 使用 app-server 原生启动与沙盒/审批参数；AGY 使用现有 Agent 原生启动路径并显示 Provider-managed 模型/权限。
+- Provider 边界：Claude Code 新建暂不可用，UI 明确禁用且 API 返回冲突；不把未接入的 CLI 宣称为支持。Claude 只读发现和 PTY 控制留给 WP3。
+- 文件：新增 `web/src/views/NewSessionDialog.tsx`；更新会话 API、Rail/Console UI、样式、AGY 启动失败处理和 API 集成测试；同步开发计划。
+- 验收/测试：`npm run typecheck` 通过；`npm test` 通过，18/18；`npm run build` 通过；`git diff --check` 通过。API 集成测试覆盖 Codex 权限参数及 Host/Workspace/Provider 校验；浏览器 smoke 覆盖创建请求和 390px AGY 弹窗，无水平溢出或运行时错误。
+- GitHub：WP2 Issue #3 的 WP2.3 子项已完成并记录验收；Issue 与 Project 卡继续保持 Open / In Progress，因为 WP2.4–WP2.6 尚未完成。
+- 未完成与风险：本轮没有真实 Codex/AGY 模型推理验收；Claude Code 会话创建仍不可用，Provider 级会话索引、搜索与归档归入 WP2.4/WP3。
+- 下一步：开始 WP2.4，统一 Provider 会话索引、搜索、活动、状态与归档。

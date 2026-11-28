@@ -467,25 +467,39 @@ async function loadHistory(state: AgyState, session: AgentSession): Promise<void
   }
 }
 
-async function ensureStarted(state: AgyState, session: AgentSession): Promise<void> {
+async function ensureStarted(
+  state: AgyState,
+  session: AgentSession,
+  strict = false,
+): Promise<void> {
   try {
-    await agentAgy(
+    const result = (await agentAgy(
       session,
       state.hostId,
       "start",
       { conversationId: state.conversationId, cwd: state.session.cwd ?? "" },
       45_000,
-    );
+    )) as { started?: boolean } | undefined;
+    if (result?.started !== true) throw new Error("AGY did not confirm that the session started");
     state.startAt = Date.now();
   } catch (error) {
-    emit(state, "warning", { message: `AGY stream: ${(error as Error).message}` });
+    const message = `AGY stream: ${(error as Error).message}`;
+    state.warning = message;
+    emit(state, "warning", { message });
+    if (strict) throw error;
   }
+}
+
+export interface OpenAgyConversationOptions {
+  cwd?: string | null;
+  create?: boolean;
 }
 
 export async function openAgyConversation(
   userId: string,
   host: HostRow,
   rawConversationId: string,
+  options: OpenAgyConversationOptions = {},
 ): Promise<AgyState> {
   if (!hostSupportsAgy(host)) throw new Error("AGY is not available on this host");
   const conversationId = bareAgyId(rawConversationId);
@@ -512,7 +526,11 @@ export async function openAgyConversation(
       conversationId,
       session:
         summary ??
-        agySummary({ id: conversationId, title: "AGY conversation" }, host.id),
+        agySummary({
+          id: conversationId,
+          title: options.create ? "New AGY conversation" : "AGY conversation",
+          workspace: options.cwd ?? null,
+        }, host.id),
       turns: [],
       listeners: new Set(),
       running: false,
@@ -541,10 +559,18 @@ export async function openAgyConversation(
   }
   state.host = host;
   state.session.status = state.running ? "running" : "idle";
-  if (Date.now() - state.loadStartedAt > 10_000) {
+  if (!options.create && Date.now() - state.loadStartedAt > 10_000) {
     await loadHistory(state, session);
   }
-  await ensureStarted(state, session);
+  try {
+    await ensureStarted(state, session, options.create === true);
+  } catch (error) {
+    state.agentUnsubscribe?.();
+    state.agentUnsubscribe = null;
+    state.agentSession = null;
+    states.delete(key);
+    throw error;
+  }
   if (state.listeners.size === 0) scheduleIdleStop(state, 60_000);
   return state;
 }
@@ -597,6 +623,7 @@ export async function sendAgyMessage(
       { conversationId: state.conversationId, text: trimmed },
       30_000,
     );
+    listCache.delete(`${userId}:${host.id}`);
   } catch (error) {
     state.running = false;
     state.pendingText = state.pendingText.filter((entry) => entry !== trimmed);

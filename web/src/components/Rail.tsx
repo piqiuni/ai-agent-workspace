@@ -71,6 +71,7 @@ export interface RailProps {
   onProvider: (value: 'codex' | 'agy') => void;
   onHostFilter: (value: string) => void;
   onSelectSession: (hostId: string, sessionId: string) => void;
+  onNewSession: () => void;
   onAddHost: () => void;
   onEditHost: (host: Host) => void;
   onOpenSettings: () => void;
@@ -135,6 +136,7 @@ export function Rail({
   onProvider,
   onHostFilter,
   onSelectSession,
+  onNewSession,
   onAddHost,
   onEditHost,
   onOpenSettings,
@@ -189,7 +191,7 @@ export function Rail({
             ))}
           </select>
         </label>
-        <IconButton icon={Plus} label="Add host" onClick={onAddHost} />
+        <IconButton icon={Plus} label="New session" onClick={onNewSession} />
       </div>
 
       <div className="rail-providers" role="tablist" aria-label="Session provider">

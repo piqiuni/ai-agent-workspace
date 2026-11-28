@@ -1528,8 +1528,18 @@
 }
 
 .form-row input:focus,
+.form-row select:focus,
 .form-grid input:focus {
   border-color: var(--accent);
+}
+
+.new-session-dialog .field-hint {
+  display: block;
+  margin: -5px 0 9px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .segmented {

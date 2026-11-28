@@ -9,6 +9,7 @@ import type {
 } from '../../../server/src/contracts.js';
 import { supportsIdempotency } from '../../../server/src/contracts.js';
 export type { Workspace, WorkspaceKind } from '../../../server/src/contracts.js';
+export type { ProviderId } from '../../../server/src/contracts.js';
 
 export type UserRole = 'admin' | 'user' | string;
 
@@ -31,7 +32,7 @@ export interface UsersResponse {
   users: User[];
 }
 
-export type HostKind = 'local' | 'ssh' | 'ws';
+export type HostKind = 'local' | 'ssh' | 'ws' | 'agent';
 
 export interface HostInput {
   name: string;
@@ -134,6 +135,21 @@ export interface ModelInfo {
   isDefault: boolean;
   defaultReasoningEffort: string | null;
   supportedReasoningEfforts: string[];
+}
+
+export type NewSessionPermission = 'default' | 'readonly' | 'workspace' | 'full';
+
+export interface NewSessionInput {
+  provider: ProviderId;
+  workspaceId?: string | null;
+  model?: string | null;
+  permission?: NewSessionPermission;
+}
+
+export interface NewSessionResult {
+  provider: 'codex' | 'agy';
+  sessionId: string;
+  session: SessionSummary;
 }
 
 export interface MediaRef {
@@ -637,8 +653,17 @@ export const api = {
     );
   },
 
-  async models(hostId: string): Promise<{ models: ModelInfo[] }> {
-    return request<{ models: ModelInfo[] }>(`/hosts/${encodeURIComponent(hostId)}/models`);
+  async models(hostId: string): Promise<{ models: ModelInfo[]; warning?: string | null }> {
+    return request<{ models: ModelInfo[]; warning?: string | null }>(
+      `/hosts/${encodeURIComponent(hostId)}/models`,
+    );
+  },
+
+  async createSession(hostId: string, input: NewSessionInput): Promise<NewSessionResult> {
+    return request<NewSessionResult>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions`,
+      jsonBody(input),
+    );
   },
 
   async sendMessage(

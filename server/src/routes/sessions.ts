@@ -1,8 +1,10 @@
+import crypto from "node:crypto";
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
-import { getHost, type HostRow } from "../db.js";
+import { getHost, getWorkspace, type HostRow } from "../db.js";
 import { env } from "../env.js";
 import { connectionFor, newClientMessageId } from "../hub.js";
+import { agySessionId, hostSupportsAgy, openAgyConversation, snapshotAgyState } from "../agy.js";
 import {
   cachedSession,
   cachedSummary,
@@ -115,6 +117,126 @@ sessionsRouter.get("/:id/sessions", requireUser, async (req: Request, res: Respo
       return;
     }
     res.status(502).json({ error: (error as Error).message });
+  }
+});
+
+sessionsRouter.post("/:id/sessions", requireUser, async (req: Request, res: Response) => {
+  const context = hostOr404(req, res);
+  if (!context?.host) return;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const provider = String(body.provider ?? "");
+  const workspaceId = String(body.workspaceId ?? "").trim();
+  const model = String(body.model ?? "").trim();
+  const permission = String(body.permission ?? "default");
+
+  if (provider !== "codex" && provider !== "agy" && provider !== "claude-code") {
+    res.status(400).json({ error: "provider is invalid", code: "validation_failed" });
+    return;
+  }
+  if (model.length > 200) {
+    res.status(400).json({ error: "model is too long", code: "validation_failed" });
+    return;
+  }
+
+  let workspace = null;
+  if (workspaceId) {
+    workspace = getWorkspace(context.userId, workspaceId);
+    if (!workspace || workspace.hostId !== context.host.id) {
+      res.status(404).json({ error: "workspace not found on this host", code: "not_found" });
+      return;
+    }
+  }
+
+  if (provider === "claude-code") {
+    res.status(409).json({
+      error: "Claude Code session creation is not available yet",
+      code: "conflict",
+    });
+    return;
+  }
+
+  if (provider === "agy") {
+    if (!hostSupportsAgy(context.host)) {
+      res.status(409).json({
+        error: "AGY is not available on this host",
+        code: "conflict",
+      });
+      return;
+    }
+    if (permission !== "default" || model) {
+      res.status(400).json({
+        error: "AGY currently uses its provider-managed model and permission settings",
+        code: "validation_failed",
+      });
+      return;
+    }
+    try {
+      const conversationId = crypto.randomUUID();
+      const state = await openAgyConversation(context.userId, context.host, conversationId, {
+        cwd: workspace?.cwd ?? null,
+        create: true,
+      });
+      res.status(201).json({
+        provider,
+        sessionId: agySessionId(conversationId),
+        session: snapshotAgyState(state).session,
+      });
+    } catch (error) {
+      res.status(502).json({ error: (error as Error).message, code: "upstream_failed" });
+    }
+    return;
+  }
+
+  const advertisedProviders = context.host.config.providers;
+  if (
+    context.host.config.kind === "agent" &&
+    Array.isArray(advertisedProviders) &&
+    !advertisedProviders.includes("codex")
+  ) {
+    res.status(409).json({
+      error: "Codex is not available on this host",
+      code: "conflict",
+    });
+    return;
+  }
+
+  const permissionModes = new Set(["default", "readonly", "workspace", "full"]);
+  if (!permissionModes.has(permission)) {
+    res.status(400).json({ error: "permission mode is invalid", code: "validation_failed" });
+    return;
+  }
+
+  const params: Record<string, unknown> = {};
+  if (workspace) params.cwd = workspace.cwd;
+  if (model) params.model = model;
+  if (permission === "readonly") {
+    params.approvalPolicy = "on-request";
+    params.sandbox = "read-only";
+  } else if (permission === "workspace") {
+    params.approvalPolicy = "on-request";
+    params.sandbox = "workspace-write";
+  } else if (permission === "full") {
+    params.approvalPolicy = "never";
+    params.sandbox = "danger-full-access";
+  }
+
+  try {
+    const connection = connectionFor(context.userId, context.host);
+    const result = await connection.request<{ thread?: unknown }>("thread/start", params, 90_000);
+    const thread = result?.thread;
+    const sessionId = String((thread as Record<string, unknown> | undefined)?.id ?? "");
+    if (!sessionId) throw new Error("Codex did not return a new thread ID");
+    const mapped = mapThread(thread);
+    const session = {
+      ...mapped,
+      cwd: workspace?.cwd ?? mapped.cwd,
+      model: model || mapped.model,
+      provider: "codex" as const,
+    };
+    listCache.delete(`${context.userId}:${context.host.id}`);
+    res.status(201).json({ provider, sessionId, session });
+  } catch (error) {
+    res.status(502).json({ error: (error as Error).message, code: "upstream_failed" });
   }
 });
 

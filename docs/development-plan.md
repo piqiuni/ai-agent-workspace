@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-11-28
-- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.2 已完成，WP2 继续实施
+- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.3 已完成，WP2 继续实施
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 
 ## GitHub 跟踪
@@ -114,7 +114,7 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 
 - [x] WP2.1 左侧全局导航改为项目优先；项目内展示会话，Host/Provider 以徽标、筛选和详情呈现。
 - [x] WP2.2 支持一个逻辑项目关联多个 Host Workspace、路径、分支与 Worktree。
-- [ ] WP2.3 新建会话时显式选择 Provider、Host、Workspace、模型和该 Provider 的权限模式。
+- [x] WP2.3 新建会话时显式选择 Provider、Host、Workspace、模型和该 Provider 的权限模式。
 - [ ] WP2.4 统一 Codex、AGY、Claude 的会话索引、搜索、最近活动、未读/运行/失败状态和归档。
 - [ ] WP2.5 同一 Provider 的原生 fork 使用原生能力；跨 Provider fork 创建有来源链接的上下文分支，显示实际传递内容。
 - [ ] WP2.6 父子会话、委派任务和归档状态一致联动；环境离线时显示 pending，不假报成功。
@@ -136,6 +136,14 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 - 侧栏按明确配置的 Workspace 根路径归入同一个逻辑项目；嵌套路径采用最长匹配，同 Host 重复路径、跨 Host 父节点和 Worktree 循环会被拒绝。相同原生会话 ID 通过 Host 复合键保持独立可选。
 - 验证：`npm run typecheck`、`npm test`（18/18）、`npm run build`、`git diff --check` 通过；集成测试覆盖多 Host 关联、重复路径、路径验证、Worktree 关系、跨用户隔离、解绑保留和跨 Host 分组。Edge 浏览器以隔离 Hub 数据验证 1440px 桌面及 390px 手机设置视图，无横向溢出或运行时错误。
 - 边界：路径是否真实存在、分支是否属于该目录由 Host 上的 CLI/Agent 负责校验；当前只保存用户显式登记的映射，不根据目录名猜测归属。
+
+**WP2.3 验收结果：**
+
+- 侧栏“+”与空会话状态均可打开新建会话窗口；用户可选择 Provider、Host、已登记 Workspace、模型和权限模式。创建后会话立即选中并进入对应 Provider/Host 列表。
+- Codex 通过现有 app-server `thread/start` 创建会话，Workspace 必须属于当前用户且位于所选 Host；模型与 Provider 原生审批/沙盒参数透传。AGY 复用原生 Agent 启动路径，模型和权限由 Provider 管理。
+- Claude Code 的会话创建入口明确禁用，API 返回不支持状态；不伪装为可创建。其只读发现和 PTY 控制仍按 WP3 单独接入。
+- 验证：`npm run typecheck`、`npm test`（18/18）、`npm run build`、`git diff --check` 通过；API 集成测试覆盖 Codex 权限参数、模型/Workspace 参数、跨 Host Workspace 拒绝及不支持的 Provider。浏览器 smoke 覆盖创建参数与 390px AGY 弹窗，无横向溢出或运行时错误。
+- GitHub：WP2 Issue #3 继续 Open / In Progress；WP2.4–WP2.6 尚未完成，整个工作包不能关闭。
 
 ## WP3 · Provider Adapter 和原生交互
 
@@ -280,4 +288,4 @@ UI、API 契约测试和 Provider capability 梳理可以并行；跨机器引�
 
 ## 下一步
 
-WP1.1–WP1.5、WP2.1–WP2.2 已完成。下一步开始 WP2.3：新建会话时显式选择 Provider、Host、Workspace、模型与权限模式。
+WP1.1–WP1.5、WP2.1–WP2.3 已完成。下一步开始 WP2.4：统一 Codex、AGY、Claude 的会话索引、搜索、最近活动、未读/运行/失败状态和归档。
