@@ -1,0 +1,75 @@
+import { RpcError } from "./rpc/transport.js";
+
+export type ProbeKind =
+  | "disabled"
+  | "auth-required"
+  | "unreachable"
+  | "timeout"
+  | "cli-missing"
+  | "protocol-error"
+  | "internal";
+
+export interface ProbeFailure {
+  kind: ProbeKind;
+  detail: string;
+}
+
+function messageOf(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error && typeof (error as { message?: unknown }).message === "string") {
+    return (error as { message: string }).message;
+  }
+  return "";
+}
+
+/**
+ * Map a failed connection probe onto a stable, non-sensitive kind.
+ *
+ * `detail` is a fixed sentence per kind: provider and transport errors can
+ * carry server-side executable paths, SSH key locations, or raw stderr, and
+ * those must not reach browser clients. The raw message is only inspected and
+ * never returned.
+ *
+ * SSH failures are deliberately conservative: BatchMode suppresses stderr and
+ * ssh exits 255 for both unreachable hosts and authentication failures, so
+ * those map to `unreachable` unless the connection state already says
+ * `auth-required`.
+ */
+export function classifyProbeFailure(error: unknown, status: string): ProbeFailure {
+  const message = messageOf(error);
+  if (
+    status === "auth-required" ||
+    /login required|unauthori[sz]ed|authentication failed|permission denied/i.test(message)
+  ) {
+    return { kind: "auth-required", detail: "provider requires login" };
+  }
+  if (/timed? ?out|did not become ready/i.test(message)) {
+    return { kind: "timeout", detail: "host did not respond before the deadline" };
+  }
+  if (/exited with code 127|ENOENT|command not found/i.test(message)) {
+    return { kind: "cli-missing", detail: "codex CLI was not found on the host" };
+  }
+  if (error instanceof RpcError && error.code !== null) {
+    return { kind: "protocol-error", detail: "provider rejected the connection" };
+  }
+  if (
+    /cannot open|closed before open|not reachable|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|getaddrinfo|is offline|is not connected|connection closed|exited with code 255/i.test(
+      message,
+    )
+  ) {
+    return { kind: "unreachable", detail: "host could not be reached" };
+  }
+  return { kind: "internal", detail: "probe failed" };
+}
+
+/**
+ * Replace absolute filesystem paths in host-facing error text. Host listings
+ * surface the last connection error, and those messages can mention a CLI or
+ * CODEX_HOME path that belongs to the Gateway configuration.
+ */
+export function redactAbsolutePaths(message: string | null): string | null {
+  if (!message) return message;
+  return message
+    .replace(/(?<![\w])[A-Za-z]:[\\/][^\s"']*/g, "<path>")
+    .replace(/(^|[\s"'(=])(\/(?:[\w.-]+\/)+[\w.-]+)/g, "$1<path>");
+}

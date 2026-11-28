@@ -26,6 +26,16 @@ const TELEMETRY_LABELS: Record<HostTelemetry['status'], string> = {
   error: 'Error',
 };
 
+const PROBE_KIND_LABELS: Record<NonNullable<ProbeResult['kind']>, string> = {
+  disabled: 'Disabled',
+  'auth-required': 'Login required',
+  unreachable: 'Unreachable',
+  timeout: 'Timed out',
+  'cli-missing': 'CLI missing',
+  'protocol-error': 'Protocol error',
+  internal: 'Probe failed',
+};
+
 export function HostDialog({
   host,
   onClose,
@@ -128,7 +138,11 @@ export function HostDialog({
       if (savedHost) {
         const updated: Host = {
           ...savedHost,
-          status: result.ok ? 'online' : 'offline',
+          status: result.ok
+            ? 'online'
+            : result.kind === 'auth-required'
+              ? 'auth-required'
+              : 'offline',
           serverVersion: result.codexVersion ?? savedHost.serverVersion,
           lastSeenAt: result.ok ? Date.now() : savedHost.lastSeenAt,
           error: result.ok ? null : result.detail,
@@ -336,6 +350,9 @@ export function HostDialog({
                 {probe.disabled ? 'Disabled' : probe.ok ? 'Reachable' : 'Unreachable'}
               </span>
               <span className="probe-detail">{probe.detail}</span>
+              {probe.kind && !probe.disabled ? (
+                <span className="meta-chip">{PROBE_KIND_LABELS[probe.kind]}</span>
+              ) : null}
               {probe.codexVersion && probe.codexVersion !== probe.detail ? (
                 <span className="meta-chip">{probe.codexVersion}</span>
               ) : null}

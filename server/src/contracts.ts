@@ -165,6 +165,7 @@ export function supportsIdempotency(method: string, pathname: string): boolean {
     (
       apiPath === "/agents" ||
       /^\/hosts\/[^/]+\/services\/?$/.test(apiPath) ||
+      /^\/hosts\/[^/]+\/probe\/?$/.test(apiPath) ||
       /^\/hosts\/[^/]+\/sessions\/[^/]+\/exec\/?$/.test(apiPath)
     )
   ) {

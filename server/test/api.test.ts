@@ -673,13 +673,43 @@ test("api", async (t) => {
   assert.equal(authHost.status, 200);
   const authHostId = (authHost.body as { host: { id: string } }).host.id;
   const authProbe = await call(`/api/hosts/${authHostId}/probe`, { method: "POST" });
-  assert.equal(authProbe.status, 502);
+  assert.equal(authProbe.status, 200);
+  assert.equal((authProbe.body as { ok: boolean }).ok, false);
   assert.equal((authProbe.body as { code: string }).code, "upstream_failed");
   assert.equal((authProbe.body as { kind: string }).kind, "auth-required");
+  assert.equal(
+    (authProbe.body as { detail: string }).detail,
+    "provider requires login",
+  );
   const authCapability = await call(`/api/providers/codex?hostId=${authHostId}`);
   assert.equal(authCapability.status, 200);
   assert.equal((authCapability.body as { runtimeStatus: string }).runtimeStatus, "auth-required");
   assert.equal((await call(`/api/hosts/${authHostId}`, { method: "DELETE" })).status, 200);
+
+  // Probe is a diagnostic: an unreachable host is a successful answer, so the
+  // Gateway returns 200 { ok: false } with a stable kind instead of a 502.
+  const closedPortServer = createServer();
+  closedPortServer.listen(0, "127.0.0.1");
+  await once(closedPortServer, "listening");
+  const closedPort = (closedPortServer.address() as { port: number }).port;
+  await new Promise<void>((resolve) => closedPortServer.close(() => resolve()));
+  const unreachableHost = await call("/api/hosts", {
+    method: "POST",
+    body: {
+      name: "unreachable fixture",
+      kind: "ws",
+      wsUrl: `ws://127.0.0.1:${closedPort}`,
+    },
+  });
+  assert.equal(unreachableHost.status, 200);
+  const unreachableHostId = (unreachableHost.body as { host: { id: string } }).host.id;
+  const unreachableProbe = await call(`/api/hosts/${unreachableHostId}/probe`, { method: "POST" });
+  assert.equal(unreachableProbe.status, 200);
+  assert.equal((unreachableProbe.body as { ok: boolean }).ok, false);
+  assert.equal((unreachableProbe.body as { code: string }).code, "upstream_failed");
+  assert.equal((unreachableProbe.body as { kind: string }).kind, "unreachable");
+  assert.equal((unreachableProbe.body as { detail: string }).detail, "host could not be reached");
+  assert.equal((await call(`/api/hosts/${unreachableHostId}`, { method: "DELETE" })).status, 200);
 
   const disabledHostResult = await call("/api/hosts", {
     method: "POST",

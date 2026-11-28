@@ -164,6 +164,59 @@ test("host telemetry maps sampler failures to offline and stale", async () => {
   clearHostTelemetry(host.userId, host.id);
 });
 
+test("probe failures map to stable kinds without exposing paths", async () => {
+  const probe = await import("../dist/probe.js");
+  const transport = await import("../dist/rpc/transport.js");
+
+  assert.equal(probe.classifyProbeFailure(new Error("login required"), "offline").kind, "auth-required");
+  assert.equal(probe.classifyProbeFailure(new Error("boom"), "auth-required").kind, "auth-required");
+  assert.equal(
+    probe.classifyProbeFailure(new Error("initialize timed out after 25000ms"), "offline").kind,
+    "timeout",
+  );
+  assert.equal(
+    probe.classifyProbeFailure(new Error("managed Codex app-server did not become ready"), "offline").kind,
+    "timeout",
+  );
+  assert.equal(
+    probe.classifyProbeFailure(new Error("codex app-server exited with code 127"), "offline").kind,
+    "cli-missing",
+  );
+  assert.equal(
+    probe.classifyProbeFailure(new Error("spawn C:\\tools\\codex.exe ENOENT"), "offline").kind,
+    "cli-missing",
+  );
+  assert.equal(
+    probe.classifyProbeFailure(
+      new transport.RpcError("initialize", "bad request", -32600),
+      "offline",
+    ).kind,
+    "protocol-error",
+  );
+  assert.equal(
+    probe.classifyProbeFailure(new Error("cannot open ws://127.0.0.1:1"), "offline").kind,
+    "unreachable",
+  );
+  assert.equal(
+    probe.classifyProbeFailure(new Error("SSH local forward exited with code 255"), "offline").kind,
+    "unreachable",
+  );
+  assert.equal(probe.classifyProbeFailure(new Error("boom"), "offline").kind, "internal");
+
+  const missing = probe.classifyProbeFailure(new Error("spawn C:\\tools\\codex.exe ENOENT"), "offline");
+  assert.equal(missing.detail, "codex CLI was not found on the host");
+  assert.ok(!missing.detail.includes("codex.exe"));
+
+  assert.equal(probe.redactAbsolutePaths("cannot open ws://127.0.0.1:1"), "cannot open ws://127.0.0.1:1");
+  assert.equal(
+    probe.redactAbsolutePaths("cannot open ws://host/control"),
+    "cannot open ws://host/control",
+  );
+  assert.equal(probe.redactAbsolutePaths("spawn C:\\tools\\codex.exe ENOENT"), "spawn <path> ENOENT");
+  assert.equal(probe.redactAbsolutePaths("open /tmp/codex-app-server.log"), "open <path>");
+  assert.equal(probe.redactAbsolutePaths(null), null);
+});
+
 test("shared API vocabulary keeps provider, ownership and error values stable", async () => {
   const contracts = await import("../dist/contracts.js");
   assert.deepEqual(contracts.PROVIDER_IDS, ["codex", "agy", "claude-code"]);
@@ -193,6 +246,7 @@ test("shared API vocabulary keeps provider, ownership and error values stable", 
   assert.equal(contracts.supportsIdempotency("GET", "/api/hosts"), false);
   assert.equal(contracts.supportsIdempotency("POST", "/api/agents"), false);
   assert.equal(contracts.supportsIdempotency("POST", "/api/hosts/host-1/services"), false);
+  assert.equal(contracts.supportsIdempotency("POST", "/api/hosts/host-1/probe"), false);
   assert.equal(
     contracts.supportsIdempotency("POST", "/api/hosts/host-1/sessions/thread-1/exec"),
     false,

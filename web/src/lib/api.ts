@@ -86,7 +86,14 @@ export interface ProbeResult {
   latencyMs?: number;
   disabled?: boolean;
   code?: string;
-  kind?: 'disabled' | 'auth-required' | 'offline';
+  kind?:
+    | 'disabled'
+    | 'auth-required'
+    | 'unreachable'
+    | 'timeout'
+    | 'cli-missing'
+    | 'protocol-error'
+    | 'internal';
 }
 
 export interface HostTelemetry {

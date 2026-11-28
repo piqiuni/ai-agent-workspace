@@ -224,18 +224,46 @@ Both operations below stop before connecting or sampling and return HTTP 409:
 }
 ```
 
-Re-enabling the Host restores the normal probe/telemetry path. Probe failures
-keep the same `ok`, `detail`, and `latencyMs` fields and add stable fields:
+Re-enabling the Host restores the normal probe/telemetry path.
+
+### Host probe
+
+`POST /api/hosts/:id/probe` answers the diagnostic question "can the Gateway
+connect to this Host right now?" A refused connection is therefore a normal
+result: the endpoint returns **HTTP 200** with `ok: false`, a stable `kind`,
+and a bounded, sanitized `detail`. It never returns raw provider stderr or
+server-side paths. A disabled Host still returns `409` (see above).
+
+| `kind` | Meaning |
+| --- | --- |
+| `auth-required` | Provider or SSH layer requires login |
+| `unreachable` | Endpoint refused, closed, or could not be reached |
+| `timeout` | Connection or initialization exceeded its deadline |
+| `cli-missing` | Codex CLI or binary was not found on the Host |
+| `protocol-error` | Transport opened but the Provider rejected the request |
+| `internal` | Unclassified Gateway-side failure |
 
 ```json
+// success
+{ "ok": true, "detail": "0.172.0", "codexVersion": "0.172.0", "latencyMs": 42 }
+
+// diagnostic failure (HTTP 200)
 {
   "ok": false,
-  "detail": "<provider error>",
+  "detail": "host could not be reached",
   "latencyMs": 42,
   "code": "upstream_failed",
-  "kind": "auth-required" // or "offline"
+  "kind": "unreachable"
 }
 ```
+
+Probe is a read-only diagnostic and is excluded from idempotent write
+handling; it never replays a cached probe result. `Host.error` in listings is
+path-redacted for the same reason.
+
+SSH classification is conservative: BatchMode suppresses stderr and `ssh`
+exits 255 for both unreachable and authentication failures, so those map to
+`unreachable` unless the connection state already reports `auth-required`.
 
 Telemetry is read-only and cached by the Gateway for 15 seconds. Local Hosts
 use the Gateway process's OS metrics; SSH Hosts run a bounded read-only

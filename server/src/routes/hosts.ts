@@ -12,6 +12,7 @@ import {
 import { connectionFor, dropConnection } from "../hub.js";
 import { agentHostState, agentVersionFor } from "../agents.js";
 import { clearHostTelemetry, sampleHostTelemetry } from "../telemetry.js";
+import { classifyProbeFailure, redactAbsolutePaths } from "../probe.js";
 
 export const hostsRouter = express.Router();
 
@@ -83,7 +84,7 @@ function describe(userId: string, hostId: string, config: HostConfig): Record<st
       ...config,
       status: state.state === "online" ? "online" : "offline",
       lastSeenAt: Date.now(),
-      error: state.error,
+      error: redactAbsolutePaths(state.error),
       serverVersion: agentVersionFor(userId, hostId),
     };
   }
@@ -93,7 +94,7 @@ function describe(userId: string, hostId: string, config: HostConfig): Record<st
     ...config,
     status: connection.state.status,
     lastSeenAt: connection.state.lastSeenAt,
-    error: connection.state.error,
+    error: redactAbsolutePaths(connection.state.error),
     serverVersion: connection.state.serverVersion,
   };
 }
@@ -199,12 +200,15 @@ hostsRouter.post("/:id/probe", requireUser, async (req: Request, res: Response) 
       latencyMs: Date.now() - started,
     });
   } catch (error) {
-    res.status(502).json({
+    // A failed probe is a successful diagnostic answer, not an API error: the
+    // client needs `ok: false` plus a stable kind to render the result.
+    const failure = classifyProbeFailure(error, connection.state.status);
+    res.json({
       ok: false,
-      detail: (error as Error).message,
+      detail: failure.detail,
       latencyMs: Date.now() - started,
       code: "upstream_failed",
-      kind: connection.state.status === "auth-required" ? "auth-required" : "offline",
+      kind: failure.kind,
     });
   }
 });
