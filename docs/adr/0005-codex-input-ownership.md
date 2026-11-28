@@ -57,3 +57,13 @@ pending request; the synthetic command remains unexecuted. No user-facing
 handoff or native PTY runtime calls the guard yet. Input fencing at the PTY
 boundary, explicit user action, SSH behavior, and unknown-result reconciliation
 remain unverified.
+
+Input ownership is persisted as `ready`, `reserved`, `dispatching`, `switching`,
+or `outcome_unknown`. SQLite conditional updates arbitrate competing Gateway
+writers. A completed or definitely rejected dispatch releases its reservation;
+an ambiguous transport result preserves its operation ID and cannot be retried.
+On startup, an abandoned `dispatching` operation becomes `outcome_unknown`;
+pre-dispatch reservations and read-only handoff inspections return to `ready`.
+Handoff increments an owner epoch so subsequent reservations are fenced against
+the previous channel generation. The old `unresolved_operation` schema migrates
+to the new state representation.

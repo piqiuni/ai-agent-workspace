@@ -15,6 +15,7 @@ const {
   handoffCodexInput,
   inspectCodexHandoffState,
   registerManagedCodexInput,
+  recoverAbandonedCodexInputOperations,
   withCodexInput,
 } = await import("../src/codexInput.js");
 import type { CodexHandoffConnection } from "../src/codexInput.js";
@@ -112,6 +113,7 @@ test("managed Codex input handoff fences all competing work and refuses ambiguou
   const switching = handoffCodexInput(host, thread, "structured", "pty", handoffConnection({
     beforeRead: () => check.promise,
   }));
+  assert.equal(codexInputStatus(host, thread).state, "busy");
   await assert.rejects(withCodexInput(host, thread, "structured", async () => assert.fail()), /busy/);
   assert.throws(() => assertStructuredApprovalOwner(host, thread), /control is changing/);
   check.resolve();
@@ -122,8 +124,25 @@ test("managed Codex input handoff fences all competing work and refuses ambiguou
     await withCodexInput(host, thread, "pty", (dispatch) => dispatch(async () => "pty write")),
     "pty write",
   );
+  assert.equal(codexInputStatus(host, thread).state, "ready");
   await handoffCodexInput(host, thread, "pty", "structured", handoffConnection());
   assert.doesNotThrow(() => assertStructuredApprovalOwner(host, thread));
+
+  const dispatchStarted = Promise.withResolvers<void>();
+  const finishDispatch = Promise.withResolvers<void>();
+  const writing = withCodexInput(host, thread, "structured", async (dispatch) => dispatch(async () => {
+    dispatchStarted.resolve();
+    await finishDispatch.promise;
+    return "write complete";
+  }));
+  await dispatchStarted.promise;
+  assert.equal(codexInputStatus(host, thread).state, "busy");
+  await assert.rejects(
+    withCodexInput(host, thread, "structured", (dispatch) => dispatch(async () => "duplicate")),
+    /busy/,
+  );
+  finishDispatch.resolve();
+  assert.equal(await writing, "write complete");
 
   await assert.rejects(withCodexInput(host, thread, "structured", (dispatch) => dispatch(async () => {
     throw new RpcError("turn/start", "definitely rejected", -32602);
@@ -140,6 +159,70 @@ test("managed Codex input handoff fences all competing work and refuses ambiguou
     }),
     { code: "operation_outcome_unknown" },
   );
-  const row = db.prepare("SELECT unresolved_operation FROM codex_input_ownership WHERE host_id = ?").get(host.id);
-  assert.match(String(row?.unresolved_operation), /^[0-9a-f-]{36}$/);
+  const row = db.prepare("SELECT state, operation_id FROM codex_input_ownership WHERE host_id = ?")
+    .get(host.id) as { state: string; operation_id: string };
+  assert.equal(row.state, "outcome_unknown");
+  assert.match(row.operation_id, /^[0-9a-f-]{36}$/);
+});
+
+test("startup recovery preserves dispatched unknown outcomes and releases pre-dispatch states", async () => {
+  const host = db.prepare("SELECT * FROM hosts WHERE id = 'host-a'").get() as {
+    id: string;
+    user_id: string;
+    config: string;
+    created_at: number;
+    updated_at: number;
+  };
+  const rowHost = {
+    id: host.id,
+    userId: host.user_id,
+    config: JSON.parse(host.config),
+    createdAt: host.created_at,
+    updatedAt: host.updated_at,
+  };
+
+  registerManagedCodexInput(rowHost, "thread-dispatching");
+  registerManagedCodexInput(rowHost, "thread-reserved");
+  registerManagedCodexInput(rowHost, "thread-switching");
+  db.prepare(`
+    UPDATE codex_input_ownership SET state = 'dispatching', operation_id = 'operation-lost'
+    WHERE host_id = ? AND thread_id = 'thread-dispatching'
+  `).run(rowHost.id);
+  db.prepare(`
+    UPDATE codex_input_ownership SET state = 'reserved', operation_id = 'operation-not-sent'
+    WHERE host_id = ? AND thread_id = 'thread-reserved'
+  `).run(rowHost.id);
+  db.prepare(`
+    UPDATE codex_input_ownership SET state = 'switching'
+    WHERE host_id = ? AND thread_id = 'thread-switching'
+  `).run(rowHost.id);
+
+  recoverAbandonedCodexInputOperations();
+
+  assert.deepEqual(codexInputStatus(rowHost, "thread-dispatching"), {
+    managed: true,
+    channel: "structured",
+    state: "outcome_unknown",
+    operationId: "operation-lost",
+  });
+  assert.deepEqual(codexInputStatus(rowHost, "thread-reserved"), {
+    managed: true,
+    channel: "structured",
+    state: "ready",
+  });
+  assert.deepEqual(codexInputStatus(rowHost, "thread-switching"), {
+    managed: true,
+    channel: "structured",
+    state: "ready",
+  });
+  assert.deepEqual(await withCodexInput(
+    rowHost,
+    "thread-reserved",
+    "structured",
+    (dispatch) => dispatch(async () => "next write"),
+  ), "next write");
+  await assert.rejects(
+    withCodexInput(rowHost, "thread-dispatching", "structured", async () => "must not replay"),
+    { code: "operation_outcome_unknown", operationId: "operation-lost" },
+  );
 });

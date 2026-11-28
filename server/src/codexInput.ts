@@ -3,7 +3,13 @@ import { db, type HostRow } from "./db.js";
 import { RpcError } from "./rpc/transport.js";
 
 type Channel = "structured" | "pty";
-type Row = { channel: Channel; unresolved_operation: string | null };
+type State = "ready" | "reserved" | "dispatching" | "switching" | "outcome_unknown";
+type Row = {
+  channel: Channel;
+  state: State;
+  operation_id: string | null;
+  owner_epoch: number;
+};
 type Host = Pick<HostRow, "userId" | "id">;
 
 export interface CodexHandoffConnection {
@@ -22,7 +28,7 @@ export class InputWriteError extends Error {
 }
 
 const lookup = db.prepare(`
-  SELECT channel, unresolved_operation FROM codex_input_ownership
+  SELECT channel, state, operation_id, owner_epoch FROM codex_input_ownership
   WHERE user_id = ? AND host_id = ? AND thread_id = ?
 `);
 const register = db.prepare(`
@@ -30,22 +36,65 @@ const register = db.prepare(`
   SELECT user_id, id, ? FROM hosts WHERE user_id = ? AND id = ?
 `);
 const reserve = db.prepare(`
-  UPDATE codex_input_ownership SET unresolved_operation = ?
-  WHERE user_id = ? AND host_id = ? AND thread_id = ? AND channel = ? AND unresolved_operation IS NULL
+  UPDATE codex_input_ownership SET state = 'reserved', operation_id = ?
+  WHERE user_id = ? AND host_id = ? AND thread_id = ? AND channel = ?
+    AND state = 'ready' AND owner_epoch = ?
+`);
+const dispatching = db.prepare(`
+  UPDATE codex_input_ownership SET state = 'dispatching'
+  WHERE user_id = ? AND host_id = ? AND thread_id = ? AND state = 'reserved' AND operation_id = ?
+`);
+const returnToReservation = db.prepare(`
+  UPDATE codex_input_ownership SET state = 'reserved'
+  WHERE user_id = ? AND host_id = ? AND thread_id = ? AND state = 'dispatching' AND operation_id = ?
 `);
 const settle = db.prepare(`
-  UPDATE codex_input_ownership SET unresolved_operation = NULL
-  WHERE user_id = ? AND host_id = ? AND thread_id = ? AND unresolved_operation = ?
+  UPDATE codex_input_ownership SET state = 'ready', operation_id = NULL
+  WHERE user_id = ? AND host_id = ? AND thread_id = ?
+    AND state IN ('reserved', 'dispatching') AND operation_id = ?
+`);
+const markUnknown = db.prepare(`
+  UPDATE codex_input_ownership SET state = 'outcome_unknown'
+  WHERE user_id = ? AND host_id = ? AND thread_id = ? AND state = 'dispatching' AND operation_id = ?
+`);
+const beginHandoff = db.prepare(`
+  UPDATE codex_input_ownership SET state = 'switching'
+  WHERE user_id = ? AND host_id = ? AND thread_id = ? AND channel = ?
+    AND state = 'ready' AND owner_epoch = ?
+`);
+const cancelHandoff = db.prepare(`
+  UPDATE codex_input_ownership SET state = 'ready'
+  WHERE user_id = ? AND host_id = ? AND thread_id = ? AND state = 'switching'
 `);
 const transfer = db.prepare(`
-  UPDATE codex_input_ownership SET channel = ?
-  WHERE user_id = ? AND host_id = ? AND thread_id = ? AND channel = ? AND unresolved_operation IS NULL
+  UPDATE codex_input_ownership SET channel = ?, state = 'ready', owner_epoch = owner_epoch + 1
+  WHERE user_id = ? AND host_id = ? AND thread_id = ? AND channel = ? AND state = 'switching'
 `);
 
-const keyFor = (host: Host, threadId: string) => JSON.stringify([host.userId, host.id, threadId]);
 const scope = (host: Host, threadId: string) => [host.userId, host.id, threadId] as const;
 const rowFor = (host: Host, threadId: string) => lookup.get(...scope(host, threadId)) as Row | undefined;
-const locks = new Map<string, "write" | "handoff">();
+
+export function recoverAbandonedCodexInputOperations(): void {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare(`
+      UPDATE codex_input_ownership
+      SET state = 'outcome_unknown'
+      WHERE state = 'dispatching'
+    `).run();
+    db.prepare(`
+      UPDATE codex_input_ownership
+      SET state = 'ready', operation_id = NULL
+      WHERE state IN ('reserved', 'switching')
+    `).run();
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+recoverAbandonedCodexInputOperations();
 
 export function registerManagedCodexInput(host: Host, threadId: string): void {
   register.run(threadId, host.userId, host.id);
@@ -54,12 +103,17 @@ export function registerManagedCodexInput(host: Host, threadId: string): void {
 export function codexInputStatus(host: Host, threadId: string) {
   const row = rowFor(host, threadId);
   if (!row) return { managed: false, channel: null, state: "unmanaged" } as const;
-  const busy = locks.has(keyFor(host, threadId));
   return {
     managed: true,
     channel: row.channel,
-    state: busy ? "busy" : row.unresolved_operation ? "outcome_unknown" : "ready",
-    ...(row.unresolved_operation && !busy ? { operationId: row.unresolved_operation } : {}),
+    state: row.state === "outcome_unknown"
+      ? "outcome_unknown"
+      : row.state === "ready"
+        ? "ready"
+        : "busy",
+    ...(row.state === "outcome_unknown" && row.operation_id
+      ? { operationId: row.operation_id }
+      : {}),
   } as const;
 }
 
@@ -76,8 +130,8 @@ function assertOwner(host: Host, threadId: string, channel: Channel): Row | unde
 }
 
 export function assertStructuredApprovalOwner(host: Host, threadId: string): void {
-  assertOwner(host, threadId, "structured");
-  if (locks.get(keyFor(host, threadId)) === "handoff") throw conflict("Session input control is changing");
+  const row = assertOwner(host, threadId, "structured");
+  if (row?.state === "switching") throw conflict("Session input control is changing");
 }
 
 type Dispatch = <T>(operation: () => Promise<T>) => Promise<T>;
@@ -90,32 +144,39 @@ export async function withCodexInput<T>(
 ): Promise<T> {
   const row = assertOwner(host, threadId, channel);
   if (!row) return run((operation) => operation(), false);
-  const key = keyFor(host, threadId);
-  if (locks.has(key)) throw conflict("Session input control is busy");
-  if (row.unresolved_operation) throw unknown(row.unresolved_operation);
-  locks.set(key, "write");
+  if (row.state === "outcome_unknown" && row.operation_id) throw unknown(row.operation_id);
+  if (row.state !== "ready") throw conflict("Session input control is busy");
+  const id = randomUUID();
+  if (!reserve.run(id, ...scope(host, threadId), channel, row.owner_epoch).changes) {
+    throw conflict("Session input control changed");
+  }
   try {
-    return await run(async (operation) => {
-      const id = randomUUID();
-      if (!reserve.run(id, ...scope(host, threadId), channel).changes) {
+    const result = await run(async (operation) => {
+      if (!dispatching.run(...scope(host, threadId), id).changes) {
         throw conflict("Session input control changed");
       }
       try {
-        const result = await operation();
-        settle.run(...scope(host, threadId), id);
-        return result;
+        const value = await operation();
+        returnToReservation.run(...scope(host, threadId), id);
+        return value;
       } catch (error) {
         // Only a Provider JSON-RPC error is a definite rejection. A lost
         // response can follow a successful write, so retain the fence on disk.
         if (error instanceof RpcError && error.code !== null) {
-          settle.run(...scope(host, threadId), id);
+          returnToReservation.run(...scope(host, threadId), id);
           throw error;
         }
+        markUnknown.run(...scope(host, threadId), id);
         throw unknown(id);
       }
     }, true);
-  } finally {
-    locks.delete(key);
+    settle.run(...scope(host, threadId), id);
+    return result;
+  } catch (error) {
+    if (!(error instanceof InputWriteError && error.code === "operation_outcome_unknown")) {
+      settle.run(...scope(host, threadId), id);
+    }
+    throw error;
   }
 }
 
@@ -192,17 +253,21 @@ export async function handoffCodexInput(
   const row = assertOwner(host, threadId, from);
   if (!row) throw conflict("Only Gateway-managed Codex sessions can transfer input control");
   if (from === to) throw conflict("Session input is already on this channel");
-  const key = keyFor(host, threadId);
-  if (locks.has(key)) throw conflict("Session input control is busy");
-  if (row.unresolved_operation) throw unknown(row.unresolved_operation);
-  locks.set(key, "handoff");
+  if (row.state === "outcome_unknown" && row.operation_id) throw unknown(row.operation_id);
+  if (row.state !== "ready") throw conflict("Session input control is busy");
+  if (!beginHandoff.run(...scope(host, threadId), from, row.owner_epoch).changes) {
+    throw conflict("Session input control changed");
+  }
   try {
     const { activeTurn, pendingApprovals, queuedInput } = await inspectCodexHandoffState(connection, threadId);
     if (activeTurn !== false || pendingApprovals !== false || queuedInput !== false) {
       throw conflict("Cannot transfer control while work or approval is pending");
     }
-    if (!transfer.run(to, ...scope(host, threadId), from).changes) throw conflict("Session input control changed");
-  } finally {
-    locks.delete(key);
+    if (!transfer.run(to, ...scope(host, threadId), from).changes) {
+      throw conflict("Session input control changed");
+    }
+  } catch (error) {
+    cancelHandoff.run(...scope(host, threadId));
+    throw error;
   }
 }

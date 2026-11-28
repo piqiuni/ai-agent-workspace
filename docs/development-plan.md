@@ -197,7 +197,9 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - 内部换手守卫不再接受调用方提供的布尔检查结果；它直接读取 `thread/read` 的 loaded/active 状态与 active flags、分页读取 `thread/queue/list`，并检查 Gateway 当前连接上该线程的待处理请求。状态缺失、未加载、协议未知、队列读取失败或游标异常均拒绝换手。
 - 隔离共享会话 smoke 用本机 Codex CLI `0.172.0` 实测：重连客户端能看到 `thread/read` 从 active 到 idle、`thread/queue/list` 从有项目到空；门控模型响应确保检查发生在活动 turn 中，并确认被删除的队列项未执行。测试只使用临时 `CODEX_HOME`、回环 app-server 和合成端点。
 - 隔离共享会话 smoke 还触发了原生 TUI 发起的合成 shell 审批；另一结构化客户端通过 `thread/read` 观察到 `waitingOnApproval`，待批准命令未执行。模型端点仅绑定回环地址，子进程使用临时 `CODEX_HOME`。
-- WP3.1 整项仍未完成：尚无产品级受管 Codex PTY runtime 调用该守卫，也没有公开显式切换；仍需验证 PTY 输入在检查期间如何暂停、未知结果恢复及 SSH 行为。Composer 仍不发送命令形输入。
+- 输入仲裁现在由 SQLite 状态机和 CAS 管理：写请求 reservation 阻止并发写者，dispatch 前持久化 operation ID；明确成功/拒绝释放占用，未知结果保留为 `outcome_unknown`。换手检查期间持久化 `switching`，成功切换时递增 owner epoch。
+- Gateway 启动恢复把残留 `dispatching` 标为 `outcome_unknown`，不会重放；未 dispatch 的 `reserved` 与只读检查中的 `switching` 可安全回到 `ready`。旧版 `unresolved_operation` 列会迁移到新状态。
+- WP3.1 整项仍未完成：尚无产品级受管 Codex PTY runtime 调用该守卫，也没有用户可见的显式切换；仍需验证 PTY 输入暂停、未知结果恢复/人工核对及 SSH 行为。Composer 仍不发送命令形输入。
 
 ## WP4 · Windows 单主机 Gateway 与环境管理
 

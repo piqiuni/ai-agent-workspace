@@ -141,7 +141,10 @@ CREATE TABLE IF NOT EXISTS codex_input_ownership (
   host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
   thread_id TEXT NOT NULL,
   channel TEXT NOT NULL DEFAULT 'structured' CHECK (channel IN ('structured', 'pty')),
-  unresolved_operation TEXT,
+  state TEXT NOT NULL DEFAULT 'ready'
+    CHECK (state IN ('ready', 'reserved', 'dispatching', 'switching', 'outcome_unknown')),
+  operation_id TEXT,
+  owner_epoch INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (user_id, host_id, thread_id)
 );
 CREATE TABLE IF NOT EXISTS conversation_forks (
@@ -182,6 +185,30 @@ CREATE TABLE IF NOT EXISTS conversation_archive_links (
 CREATE INDEX IF NOT EXISTS idx_conversation_archive_links_descendant
   ON conversation_archive_links(user_id, descendant_conversation_id);
 `);
+
+const codexInputColumns = new Set(
+  (db.prepare("PRAGMA table_info(codex_input_ownership)").all() as Array<{ name: string }>)
+    .map((column) => column.name),
+);
+if (!codexInputColumns.has("state")) {
+  db.exec(
+    `ALTER TABLE codex_input_ownership ADD COLUMN state TEXT NOT NULL DEFAULT 'ready'
+      CHECK (state IN ('ready', 'reserved', 'dispatching', 'switching', 'outcome_unknown'))`,
+  );
+}
+if (!codexInputColumns.has("operation_id")) {
+  db.exec("ALTER TABLE codex_input_ownership ADD COLUMN operation_id TEXT");
+}
+if (!codexInputColumns.has("owner_epoch")) {
+  db.exec("ALTER TABLE codex_input_ownership ADD COLUMN owner_epoch INTEGER NOT NULL DEFAULT 0");
+}
+if (codexInputColumns.has("unresolved_operation")) {
+  db.exec(`
+    UPDATE codex_input_ownership
+    SET state = 'outcome_unknown', operation_id = unresolved_operation
+    WHERE unresolved_operation IS NOT NULL
+  `);
+}
 
 export interface ProjectRow {
   id: string;

@@ -37,6 +37,14 @@
 - 文件：更新 `scripts/codex-pty-smoke/src/main.rs`、`scripts/smoke-codex-shared-session.mjs`、smoke README、`docs/development-plan.md` 和本文件。
 - 边界：这证明 Gateway 的线程状态可观察到 TUI 审批，不等于产品 PTY 已接入。仍需实现 Gateway 管理的 PTY 启动、resize、输入、断连和销毁；用户显式换手与未知输入结果不得自动重放；SSH 尚未验证。WP3 Issue #4 与 Project 仍为 Open / In Progress。
 
+### 2026-11-28 · WP3.1 持久化输入仲裁状态
+
+- 结果：将受管 Codex 输入仲裁从进程内锁升级为 SQLite 状态机和 CAS。写请求预留期间即阻止其他写者；Provider dispatch 前标记 `dispatching`，成功或明确拒绝后释放；未知传输结果保留 operation ID 并拒绝重试。换手检查也持久化为 `switching`，成功时递增 owner epoch。
+- 恢复：Gateway 启动时把残留 `dispatching` 转为 `outcome_unknown`，不重放；`reserved` 和 `switching` 没有发起 Provider 写操作，可恢复为 `ready`。旧数据库迁移会把原 `unresolved_operation` 映射为 unknown。
+- 验收：新增重启恢复和旧 schema 迁移测试，确认 dispatching 不重放、未 dispatch 的 reservation / handoff 可释放、持久化 switching 期间写操作被拒绝、旧 operation ID 保留为 unknown。`npm run typecheck`、`npm test`（23/23）、`npm run build`、`git diff --check` 通过。
+- 边界：这是接入 PTY 前的输入控制底座，不是可用 PTY。暂不提供未知结果人工核对/解除入口；仍需连接 PTY transport、输入回执与断线行为，并在 SSH Host 验证。WP3 Issue #4 与 Project 继续 Open / In Progress。
+- 下一步：接入 Gateway 管理的 Codex PTY runtime；未知写入结果仍按 at-most-once 处理。
+
 ### 2026-11-28 · WP3.1 Codex 换手状态实测
 
 - 结果：换手守卫不再接受调用方传入的状态断言，改为直接通过 HostConnection 读取 `thread/read`、分页 `thread/queue/list` 和本连接待处理请求。未知/未加载状态、坏响应、队列检查失败或重复/超限游标均失败关闭。
