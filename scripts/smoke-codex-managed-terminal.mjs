@@ -81,27 +81,43 @@ for (const key of Object.keys(childEnv)) {
     delete childEnv[key];
   }
 }
-const child = spawn(process.execPath, ["server/dist/index.js"], {
-  cwd: repo,
-  env: {
-    ...childEnv,
-    PORT: String(port),
-    HOST: "127.0.0.1",
-    CODEX_HUB_DATA: dataDir,
-    CODEX_HUB_WEB: path.join(repo, "web", "dist"),
-    CODEX_HUB_ALLOW_INITIAL_SETUP: "1",
-    CODEX_HUB_CODEX_BIN: codex,
-  },
-  stdio: ["pipe", "pipe", "pipe"],
-  windowsHide: true,
-});
+let child;
+let childDone;
 let serverOutput = "";
-child.stdout.on("data", (data) => { serverOutput = (serverOutput + data).slice(-16_384); });
-child.stderr.on("data", (data) => { serverOutput = (serverOutput + data).slice(-16_384); });
-const childDone = once(child, "close");
+function startHub() {
+  child = spawn(process.execPath, ["server/dist/index.js"], {
+    cwd: repo,
+    env: {
+      ...childEnv,
+      PORT: String(port),
+      HOST: "127.0.0.1",
+      CODEX_HUB_DATA: dataDir,
+      CODEX_HUB_WEB: path.join(repo, "web", "dist"),
+      CODEX_HUB_ALLOW_INITIAL_SETUP: "1",
+      CODEX_HUB_CODEX_BIN: codex,
+    },
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
+  });
+  childDone = once(child, "close");
+  child.stdout.on("data", (data) => { serverOutput = (serverOutput + data).slice(-16_384); });
+  child.stderr.on("data", (data) => { serverOutput = (serverOutput + data).slice(-16_384); });
+}
+
+async function stopHub() {
+  if (child.exitCode !== null) return;
+  child.stdin.end("shutdown\n");
+  const exited = await Promise.race([
+    childDone.then(() => true),
+    new Promise((resolve) => setTimeout(() => resolve(false), 3_000)),
+  ]);
+  if (!exited) child.kill();
+  await childDone;
+}
 
 let cookie = "";
 let output = "";
+let frames = [];
 
 function readableTerminalOutput(value) {
   return value
@@ -110,6 +126,13 @@ function readableTerminalOutput(value) {
     .replace(/[\x00-\x08\x0B-\x1F\x7F]/g, "")
     .slice(-6_000);
 }
+
+function hasReadonlySessionStatus(value, sessionId) {
+  const plain = readableTerminalOutput(value);
+  return plain.includes(sessionId) && /Read\s*Only/i.test(plain);
+}
+
+startHub();
 
 async function until(read, label, timeout = 25_000) {
   const deadline = Date.now() + timeout;
@@ -218,7 +241,7 @@ try {
   );
   terminalUrl.protocol = "ws:";
   socket = new WebSocket(terminalUrl, { headers: { cookie } });
-  const frames = [];
+  frames = [];
   socket.on("message", (data) => {
     const frame = JSON.parse(data.toString());
     frames.push(frame);
@@ -247,9 +270,63 @@ try {
   socket.send(JSON.stringify({ type: "input", id: inputId, data: "\r" }));
   await until(() => frames.some((frame) => frame.type === "input-ack" && frame.id === inputId), "status submit acknowledgement");
   await until(() => {
-    const plain = readableTerminalOutput(output);
-    return plain.includes(session.id) && plain.includes("ReadOnly");
+    return hasReadonlySessionStatus(output, session.id);
   }, "session status output");
+
+  await stopHub();
+  socket = null;
+  startHub();
+  await until(async () => {
+    try {
+      const response = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(500) });
+      return response.ok;
+    } catch {
+      return false;
+    }
+  }, "Hub restart");
+  assert.deepEqual(await call(inputControlPath), {
+    managed: true,
+    channel: "pty",
+    state: "ready",
+  });
+
+  const resumedTerminal = await call(`/api/hosts/${host.id}/sessions/${session.id}/terminal`, {
+    method: "POST",
+    body: {},
+  });
+  assert.notEqual(resumedTerminal.terminalId, terminalId);
+  output = "";
+  frames = [];
+  const resumedUrl = new URL(
+    `/api/hosts/${host.id}/sessions/${session.id}/terminal/socket?terminalId=${resumedTerminal.terminalId}`,
+    base,
+  );
+  resumedUrl.protocol = "ws:";
+  socket = new WebSocket(resumedUrl, { headers: { cookie } });
+  socket.on("message", (data) => {
+    const frame = JSON.parse(data.toString());
+    frames.push(frame);
+    if (frame.type === "output") output = (output + frame.data).slice(-128_000);
+  });
+  await once(socket, "open");
+  await until(() => frames.some((frame) => frame.type === "ready"), "terminal reattachment after Gateway restart");
+  await until(() => output.includes("for shortcuts"), "resumed native Codex TUI");
+  const resumedSlashStart = output.length;
+  inputId = crypto.randomUUID();
+  socket.send(JSON.stringify({ type: "input", id: inputId, data: "/" }));
+  await until(() => frames.some((frame) => frame.type === "input-ack" && frame.id === inputId), "resumed slash input acknowledgement");
+  await until(
+    () => output.slice(resumedSlashStart).includes("show current session configuration"),
+    "resumed native slash picker",
+  );
+  inputId = crypto.randomUUID();
+  socket.send(JSON.stringify({ type: "input", id: inputId, data: "status" }));
+  await until(() => frames.some((frame) => frame.type === "input-ack" && frame.id === inputId), "resumed status selection acknowledgement");
+  await until(() => output.slice(resumedSlashStart).includes("› /status"), "resumed status command selection");
+  inputId = crypto.randomUUID();
+  socket.send(JSON.stringify({ type: "input", id: inputId, data: "\r" }));
+  await until(() => frames.some((frame) => frame.type === "input-ack" && frame.id === inputId), "resumed status submit acknowledgement");
+  await until(() => hasReadonlySessionStatus(output, session.id), "resumed session status output");
 
   const stopped = await call(`/api/hosts/${host.id}/sessions/${session.id}/terminal`, {
     method: "DELETE",
@@ -260,22 +337,15 @@ try {
     channel: "structured",
     state: "ready",
   });
-  console.log("Managed Codex TUI attached through authenticated PTY, ran /status, and returned input control.");
+  console.log("Managed Codex TUI survived a Gateway restart, resumed through authenticated PTY, and returned input control.");
 } finally {
   socket?.close();
   const modelClosed = once(modelServer, "close");
   modelServer.close();
   modelServer.closeAllConnections();
   await modelClosed;
-  if (child.exitCode === null) {
-    child.stdin.end("shutdown\n");
-    const exited = await Promise.race([
-      childDone.then(() => true),
-      new Promise((resolve) => setTimeout(() => resolve(false), 3_000)),
-    ]);
-    if (!exited) child.kill();
-  }
-  await childDone.catch(() => {});
+  if (child && child.exitCode === null) await stopHub();
+  await childDone?.catch(() => {});
   const target = await fs.realpath(root);
   assert.equal(path.dirname(target), await fs.realpath(os.tmpdir()));
   assert.match(path.basename(target), /^workspace-managed-terminal-/);

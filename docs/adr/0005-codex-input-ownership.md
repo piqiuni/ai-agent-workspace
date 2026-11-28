@@ -84,8 +84,9 @@ The isolated Windows ConPTY smoke uses the bundled Codex CLI
 Responses fixture. It verifies empty-session rejection without changing the
 structured owner, first-turn materialization, native `/` completion and
 `/status`, and explicit return of control. This smoke covers only the local
-Gateway; SSH/Agent Host PTY behavior and terminal ownership across restart are
-not yet verified.
+Gateway. A restart smoke now verifies the persisted PTY channel survives a Hub
+shutdown, a new native TUI process can resume the same thread, and control can
+be returned to structured input. SSH/Agent Host PTY behavior is not yet verified.
 Unknown input can be manually reconciled only after explicit
 confirmation, and only when live Provider reads prove idle state, no pending
 approval, and no queued input. This is not proof that the previous input was

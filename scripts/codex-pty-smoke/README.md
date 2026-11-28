@@ -58,10 +58,13 @@ TUI through the authenticated Gateway PTY WebSocket. It checks native `/`
 completion, `/status`, the read-only session status, and explicit transfer back
 to chat. It does not use Codex login credentials or send a request to an external
 model. The terminal write acknowledgement proves only that input reached the
-PTY, not that the CLI handled it.
+PTY, not that the CLI handled it. The fixture then restarts the Gateway against
+the same isolated database, verifies that the `pty` input owner is preserved,
+starts a new terminal process for the same native thread, runs `/status` again,
+and explicitly returns control to chat.
 
 The Windows ConPTY run currently uses the bundled Codex CLI
 `0.171.0-alpha.13.2`. TUI attachment requires a thread with a materialized
 rollout; send the first message through chat before opening the terminal. This
-smoke does not cover SSH/Agent Hosts, Gateway restart recovery, or manual
-resolution of an `outcome_unknown` PTY write.
+smoke does not cover SSH/Agent Hosts or manual resolution of an
+`outcome_unknown` PTY write.

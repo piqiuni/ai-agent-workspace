@@ -187,6 +187,7 @@ test("startup recovery preserves dispatched unknown outcomes and releases pre-di
   registerManagedCodexInput(rowHost, "thread-reserved");
   registerManagedCodexInput(rowHost, "thread-switching");
   registerManagedCodexInput(rowHost, "thread-reconciling");
+  registerManagedCodexInput(rowHost, "thread-pty-owned");
   db.prepare(`
     UPDATE codex_input_ownership SET state = 'dispatching', operation_id = 'operation-lost'
     WHERE host_id = ? AND thread_id = 'thread-dispatching'
@@ -202,6 +203,10 @@ test("startup recovery preserves dispatched unknown outcomes and releases pre-di
   db.prepare(`
     UPDATE codex_input_ownership SET state = 'switching', operation_id = 'operation-reconcile'
     WHERE host_id = ? AND thread_id = 'thread-reconciling'
+  `).run(rowHost.id);
+  db.prepare(`
+    UPDATE codex_input_ownership SET channel = 'pty'
+    WHERE host_id = ? AND thread_id = 'thread-pty-owned'
   `).run(rowHost.id);
 
   recoverAbandonedCodexInputOperations();
@@ -227,6 +232,11 @@ test("startup recovery preserves dispatched unknown outcomes and releases pre-di
     channel: "structured",
     state: "outcome_unknown",
     operationId: "operation-reconcile",
+  });
+  assert.deepEqual(codexInputStatus(rowHost, "thread-pty-owned"), {
+    managed: true,
+    channel: "pty",
+    state: "ready",
   });
   assert.deepEqual(await withCodexInput(
     rowHost,

@@ -202,9 +202,10 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - 新增 Gateway 本机受管 Codex TUI：`node-pty` ConPTY 启动原生 `codex resume --remote`，xterm.js 在共享 React UI 中按需加载。HTTP 创建/归还端点绑定 Hub 登录用户；WebSocket 校验同源 Origin 与 HttpOnly 登录 Cookie。每个会话只允许一个终端连接，重连只恢复观察，不自动重放未确认输入。
 - PTY 输入与结构化消息共用 SQLite owner/CAS 守卫；用户显式打开 TUI 才将输入权从 `structured` 换到 `pty`，显式“Return control to chat”在确认 idle、无审批、无排队项后换回并结束 PTY。关闭面板/断开 WS 只 detach，Gateway 退出会杀掉受管 PTY。PTY `input-ack` 仅代表输入已写入终端，不表示 CLI 或模型已处理。
 - 真实 Windows ConPTY / Codex `0.171.0-alpha.13.2` 隔离 smoke 验证首次结构化消息、原生 slash 补全、`/status`、只读会话信息、显式换手和再次查询 owner。测试使用临时 Hub/`CODEX_HOME`/Workspace 和回环合成 Responses fixture；没有登录或请求外部模型。此前的 Rust smoke 另验证原生 `@file` 候选。
+- Gateway 重启验收：隔离 Windows ConPTY / Codex CLI `0.172.0` smoke 真实关闭 Hub，重启并复用同一临时 SQLite/`CODEX_HOME`/Workspace；确认 owner 仍为 `pty/ready`、新 Gateway 创建新 PTY/terminal ID、原生 TUI 恢复同一 session 并执行 `/status`，最后显式归还结构化输入权。`recoverAbandonedCodexInputOperations()` 不重置 `channel=pty`；PTY 进程本身不跨进程保留，而由用户重新打开时在 Hub 确认换手状态后恢复。测试不读取真实认证或发起外部模型请求。
 - 空的新建会话在 Codex 首条消息前没有本地 rollout：终端 endpoint 会拒绝启动，且 owner 保持 `structured`；聊天发送首条消息时，仅对 Codex 明确返回的“尚未 materialized / no rollout”错误允许直接启动首轮，不放宽其他未知 Provider 错误。
 - unknown 输入有显式恢复入口：终端展示 operation ID，用户确认此前输入可能已送达且不会重发后，服务端以保留该 ID 的 CAS 锁执行实时核对。只有 thread/read 明确 idle、无待处理请求且完整队列为空才清除 unknown；Host 离线、状态异常、活动 turn、审批、队列、错误 ID 或并发核对均失败关闭。恢复后保留原输入 channel、递增 owner epoch；重启中断核对则仍为 unknown。
-- 当前 PTY 仅支持 Gateway 本机的 Hub 管理 Codex 会话；旧/外部会话、SSH Host、Claude/AGY PTY 和 PTY 所有权跨 Gateway 重启尚未验证。不能将终端回执当作 turn 完成或独占 Provider 控制。WP3.1 仍未完成。
+- 当前 PTY 仅支持 Gateway 本机的 Hub 管理 Codex 会话；Gateway 重启后的本机 PTY 恢复已通过隔离 smoke，旧/外部会话、SSH Host、Claude/AGY PTY 尚未验证。不能将终端回执当作 turn 完成或独占 Provider 控制。WP3.1 仍未完成。
 
 ## WP4 · Windows 单主机 Gateway 与环境管理
 
