@@ -60,6 +60,21 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     });
     await page.goto(url);
     const workbench = page.locator(".workbench");
+    if (width !== 390) {
+      await page.getByRole("button", { name: "Settings" }).click();
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await settings.waitFor();
+      await settings.getByRole("button", { name: "Edit Disabled fixture" }).click();
+      const disabledHostDialog = page.getByRole("dialog", { name: "Edit host" });
+      await disabledHostDialog.waitFor();
+      const enableDisabledHost = disabledHostDialog.getByRole("button", {
+        name: "Enable Disabled fixture",
+      });
+      assert.equal(await enableDisabledHost.getAttribute("aria-pressed"), "false");
+      assert.equal(await enableDisabledHost.isVisible(), true);
+      await disabledHostDialog.getByRole("button", { name: "Close host dialog" }).click();
+    }
+
     const [descriptorResponse] = await Promise.all([
       page.waitForResponse((response) => new URL(response.url()).pathname === "/api/providers"),
       workbench.getByRole("button", { name: "New session", exact: true }).click(),
@@ -175,7 +190,10 @@ try {
   }, headers);
   const response = await setup.request.get(`${url}/api/hosts`);
   assert.ok(response.ok());
-  const agy = (await response.json()).hosts.find((host) => host.kind === "agent");
+  const hostFixtures = (await response.json()).hosts;
+  const disabledFixture = hostFixtures.find((host) => host.name === "Disabled fixture");
+  assert.equal(disabledFixture?.status, "disabled");
+  const agy = hostFixtures.find((host) => host.kind === "agent");
   assert.ok(agy);
   const storageState = await setup.storageState();
   const stop = new AbortController();

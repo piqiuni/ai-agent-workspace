@@ -66,6 +66,16 @@ function normalizeInput(body: Record<string, unknown>): HostConfig | string {
 }
 
 function describe(userId: string, hostId: string, config: HostConfig): Record<string, unknown> {
+  if (config.enabled === false) {
+    return {
+      id: hostId,
+      ...config,
+      status: "disabled",
+      lastSeenAt: null,
+      error: null,
+      serverVersion: null,
+    };
+  }
   if (config.kind === "agent") {
     const state = agentHostState(userId, hostId);
     return {
@@ -145,10 +155,18 @@ hostsRouter.get("/:id/telemetry", requireUser, async (req: Request, res: Respons
     res.status(404).json({ error: "host not found" });
     return;
   }
+  if (host.config.enabled === false) {
+    res.status(409).json({
+      error: "host is disabled",
+      code: "conflict",
+      kind: "disabled",
+    });
+    return;
+  }
   try {
     res.json({ telemetry: await sampleHostTelemetry(user.id, host) });
   } catch (error) {
-    res.status(502).json({ error: (error as Error).message });
+    res.status(502).json({ error: (error as Error).message, code: "upstream_failed" });
   }
 });
 
@@ -157,6 +175,17 @@ hostsRouter.post("/:id/probe", requireUser, async (req: Request, res: Response) 
   const host = getHost(user.id, String(req.params.id));
   if (!host) {
     res.status(404).json({ error: "host not found" });
+    return;
+  }
+  if (host.config.enabled === false) {
+    res.status(409).json({
+      ok: false,
+      disabled: true,
+      detail: "host is disabled",
+      latencyMs: 0,
+      code: "conflict",
+      kind: "disabled",
+    });
     return;
   }
   const connection = connectionFor(user.id, host);
@@ -174,6 +203,8 @@ hostsRouter.post("/:id/probe", requireUser, async (req: Request, res: Response) 
       ok: false,
       detail: (error as Error).message,
       latencyMs: Date.now() - started,
+      code: "upstream_failed",
+      kind: connection.state.status === "auth-required" ? "auth-required" : "offline",
     });
   }
 });

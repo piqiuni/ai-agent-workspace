@@ -1552,6 +1552,19 @@
   margin-bottom: 9px;
 }
 
+.host-enabled-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.host-enabled-state {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.2;
+}
+
 .form-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

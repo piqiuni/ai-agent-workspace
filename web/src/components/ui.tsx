@@ -42,7 +42,7 @@ export function StatusDot({
       ? 'ok'
       : status === 'offline' || status === 'error'
         ? 'bad'
-        : status === 'waiting'
+        : status === 'waiting' || status === 'disabled'
           ? 'warn'
           : 'idle';
   return (

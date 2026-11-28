@@ -39,6 +39,7 @@ export function HostDialog({
 }) {
   const [name, setName] = useState(host?.name ?? '');
   const [kind, setKind] = useState<HostKind>(host?.kind ?? 'local');
+  const [enabled, setEnabled] = useState(host?.enabled !== false);
   const [sshTarget, setSshTarget] = useState(host?.sshTarget ?? '');
   const [sshPort, setSshPort] = useState(host?.sshPort ? String(host.sshPort) : '');
   const [sshKeyPath, setSshKeyPath] = useState(host?.sshKeyPath ?? '');
@@ -84,6 +85,7 @@ export function HostDialog({
       codexBin: codexBin.trim() || undefined,
       claudeHome: claudeHome.trim(),
       proxySocket: proxySocket.trim() || undefined,
+      enabled,
     };
   };
 
@@ -108,6 +110,16 @@ export function HostDialog({
 
   const runProbe = async () => {
     if (!savedHost || busy) return;
+    if (savedHost.enabled === false) {
+      setProbe({
+        ok: false,
+        disabled: true,
+        detail: 'Host is disabled',
+        code: 'conflict',
+        kind: 'disabled',
+      });
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -211,6 +223,23 @@ export function HostDialog({
             <span className="field-hint">{KINDS.find((item) => item.kind === kind)?.hint}</span>
           </div>
 
+          <div className="form-row">
+            <span className="field-label">Enabled</span>
+            <div className="host-enabled-control">
+              <button
+                type="button"
+                className={`toggle${enabled ? ' is-on' : ''}`}
+                aria-pressed={enabled}
+                aria-label={`${enabled ? 'Disable' : 'Enable'} ${savedHost?.name || name || 'host'}`}
+                title={enabled ? 'Disable on save' : 'Enable on save'}
+                onClick={() => setEnabled((current) => !current)}
+              >
+                <span className="toggle-knob" aria-hidden="true" />
+              </button>
+              <span className="host-enabled-state">{enabled ? 'Enabled' : 'Disabled'}</span>
+            </div>
+          </div>
+
           {kind === 'ssh' ? (
             <>
               <div className="form-row">
@@ -303,7 +332,9 @@ export function HostDialog({
 
           {probe ? (
             <div className={`probe-badge probe-badge--${probe.ok ? 'ok' : 'bad'}`}>
-              <span className="probe-state">{probe.ok ? 'Reachable' : 'Unreachable'}</span>
+              <span className="probe-state">
+                {probe.disabled ? 'Disabled' : probe.ok ? 'Reachable' : 'Unreachable'}
+              </span>
               <span className="probe-detail">{probe.detail}</span>
               {probe.codexVersion && probe.codexVersion !== probe.detail ? (
                 <span className="meta-chip">{probe.codexVersion}</span>
@@ -404,7 +435,7 @@ export function HostDialog({
           <button
             type="button"
             className="button button--small"
-            disabled={busy || !savedHost}
+            disabled={busy || !savedHost || savedHost.enabled === false}
             onClick={() => void runProbe()}
           >
             {busy ? <Spinner /> : <RefreshCw size={13} aria-hidden="true" />}
@@ -413,7 +444,7 @@ export function HostDialog({
           <button
             type="button"
             className="button button--small button--ghost"
-            disabled={busy || !savedHost}
+            disabled={busy || !savedHost || savedHost.enabled === false}
             onClick={() => void readTelemetry()}
           >
             {busy ? <Spinner /> : <Gauge size={13} aria-hidden="true" />}

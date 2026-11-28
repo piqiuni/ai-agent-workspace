@@ -60,7 +60,7 @@ export interface HostInput {
   enabled?: boolean;
 }
 
-export type HostStatus = 'unknown' | 'online' | 'offline' | 'auth-required';
+export type HostStatus = 'unknown' | 'online' | 'offline' | 'auth-required' | 'disabled';
 
 export interface Host extends HostInput {
   id: string;
@@ -84,6 +84,9 @@ export interface ProbeResult {
   detail: string;
   codexVersion?: string;
   latencyMs?: number;
+  disabled?: boolean;
+  code?: string;
+  kind?: 'disabled' | 'auth-required' | 'offline';
 }
 
 export interface HostTelemetry {

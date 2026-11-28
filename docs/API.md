@@ -150,7 +150,7 @@ Workspace path mappings without copying transcript data.
 | POST | `/api/hosts` | HostInput | `{ host: Host }` |
 | PATCH | `/api/hosts/:id` | Partial<HostInput> | `{ host: Host }` |
 | DELETE | `/api/hosts/:id` | - | `{ ok: true }` |
-| POST | `/api/hosts/:id/probe` | - | `{ ok, detail, codexVersion?, latencyMs }` |
+| POST | `/api/hosts/:id/probe` | - | `{ ok, detail, codexVersion?, latencyMs, code?, kind? }` |
 | GET | `/api/hosts/:id/telemetry` | - | `{ telemetry: HostTelemetry }` |
 | GET | `/api/providers` | optional `hostId` | `{ providers: [{ hostId, provider, availability, runtimeStatus, version, capabilities }] }` |
 | GET | `/api/providers/:provider` | required `hostId` | `{ hostId, provider, availability, runtimeStatus, version, capabilities }` |
@@ -170,11 +170,12 @@ type HostInput = {
   codexBin?: string;       // optional remote codex binary
   claudeHome?: string;     // optional local/SSH Claude Code data home; defaults to ~/.claude
   proxySocket?: string;    // optional app-server control socket path
+  enabled?: boolean;       // default true; disabled Hosts are hidden from active work
 }
 
 type Host = HostInput & {
   id: string;
-  status: 'unknown' | 'online' | 'offline' | 'auth-required';
+  status: 'unknown' | 'online' | 'offline' | 'auth-required' | 'disabled';
   lastSeenAt: number | null;
   error: string | null;
   serverVersion: string | null;
@@ -192,6 +193,48 @@ type HostTelemetry = {
   gpu: null; // reserved for vendor-specific adapters
   error: string | null;
 };
+```
+
+### Disabled Hosts
+
+`enabled` defaults to `true`. Setting it to `false` is a control-plane state;
+it does not delete configuration or provider history. A disabled Host is
+described as `status: "disabled"` with `lastSeenAt`, `error`, and
+`serverVersion` all `null`, and the Gateway does not create a
+`HostConnection` just to describe it.
+
+Both operations below stop before connecting or sampling and return HTTP 409:
+
+```json
+// POST /api/hosts/:id/probe
+{
+  "ok": false,
+  "disabled": true,
+  "detail": "host is disabled",
+  "latencyMs": 0,
+  "code": "conflict",
+  "kind": "disabled"
+}
+
+// GET /api/hosts/:id/telemetry
+{
+  "error": "host is disabled",
+  "code": "conflict",
+  "kind": "disabled"
+}
+```
+
+Re-enabling the Host restores the normal probe/telemetry path. Probe failures
+keep the same `ok`, `detail`, and `latencyMs` fields and add stable fields:
+
+```json
+{
+  "ok": false,
+  "detail": "<provider error>",
+  "latencyMs": 42,
+  "code": "upstream_failed",
+  "kind": "auth-required" // or "offline"
+}
 ```
 
 Telemetry is read-only and cached by the Gateway for 15 seconds. Local Hosts

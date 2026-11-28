@@ -672,11 +672,94 @@ test("api", async (t) => {
   });
   assert.equal(authHost.status, 200);
   const authHostId = (authHost.body as { host: { id: string } }).host.id;
-  assert.equal((await call(`/api/hosts/${authHostId}/probe`, { method: "POST" })).status, 502);
+  const authProbe = await call(`/api/hosts/${authHostId}/probe`, { method: "POST" });
+  assert.equal(authProbe.status, 502);
+  assert.equal((authProbe.body as { code: string }).code, "upstream_failed");
+  assert.equal((authProbe.body as { kind: string }).kind, "auth-required");
   const authCapability = await call(`/api/providers/codex?hostId=${authHostId}`);
   assert.equal(authCapability.status, 200);
   assert.equal((authCapability.body as { runtimeStatus: string }).runtimeStatus, "auth-required");
   assert.equal((await call(`/api/hosts/${authHostId}`, { method: "DELETE" })).status, 200);
+
+  const disabledHostResult = await call("/api/hosts", {
+    method: "POST",
+    body: {
+      name: "disabled lifecycle fixture",
+      kind: "ws",
+      wsUrl: `ws://127.0.0.1:${fakeAddress.port}`,
+      enabled: false,
+    },
+  });
+  assert.equal(disabledHostResult.status, 200);
+  const disabledHostId = (disabledHostResult.body as { host: { id: string } }).host.id;
+  const disabledList = await call("/api/hosts");
+  const disabledDescription = (disabledList.body as {
+    hosts: Array<{ id: string; status: string; lastSeenAt: number | null; error: string | null }>;
+  }).hosts.find((host) => host.id === disabledHostId);
+  assert.equal(disabledDescription?.status, "disabled");
+  assert.equal(disabledDescription?.lastSeenAt, null);
+  assert.equal(disabledDescription?.error, null);
+
+  const initializeBeforeDisabledProbe = rpcCalls.filter(
+    (entry) => entry.method === "initialize",
+  ).length;
+  const clientsBeforeDisabledProbe = fakeAppServer.clients.size;
+  const disabledTelemetry = await call(`/api/hosts/${disabledHostId}/telemetry`);
+  assert.equal(disabledTelemetry.status, 409);
+  assert.equal((disabledTelemetry.body as { error: string }).error, "host is disabled");
+  assert.equal((disabledTelemetry.body as { code: string }).code, "conflict");
+  assert.equal((disabledTelemetry.body as { kind: string }).kind, "disabled");
+  assert.equal(
+    rpcCalls.filter((entry) => entry.method === "initialize").length,
+    initializeBeforeDisabledProbe,
+  );
+  assert.equal(fakeAppServer.clients.size, clientsBeforeDisabledProbe);
+
+  const disabledProbe = await call(`/api/hosts/${disabledHostId}/probe`, { method: "POST" });
+  assert.equal(disabledProbe.status, 409);
+  assert.equal((disabledProbe.body as { disabled: boolean }).disabled, true);
+  assert.equal((disabledProbe.body as { detail: string }).detail, "host is disabled");
+  assert.equal((disabledProbe.body as { code: string }).code, "conflict");
+  assert.equal((disabledProbe.body as { kind: string }).kind, "disabled");
+  assert.equal(
+    rpcCalls.filter((entry) => entry.method === "initialize").length,
+    initializeBeforeDisabledProbe,
+  );
+  assert.equal(fakeAppServer.clients.size, clientsBeforeDisabledProbe);
+
+  const enabledHostResult = await call(`/api/hosts/${disabledHostId}`, {
+    method: "PATCH",
+    body: { enabled: true },
+  });
+  assert.equal(enabledHostResult.status, 200);
+  assert.equal((enabledHostResult.body as { host: { status: string } }).host.status, "unknown");
+  const enabledProbe = await call(`/api/hosts/${disabledHostId}/probe`, { method: "POST" });
+  assert.equal(enabledProbe.status, 200);
+  assert.equal((enabledProbe.body as { ok: boolean }).ok, true);
+  assert.equal(
+    rpcCalls.filter((entry) => entry.method === "initialize").length,
+    initializeBeforeDisabledProbe + 1,
+  );
+  assert.ok(fakeAppServer.clients.size > clientsBeforeDisabledProbe);
+
+  const disabledAgain = await call(`/api/hosts/${disabledHostId}`, {
+    method: "PATCH",
+    body: { enabled: false },
+  });
+  assert.equal(disabledAgain.status, 200);
+  assert.equal((disabledAgain.body as { host: { status: string } }).host.status, "disabled");
+  const initializeBeforeSecondDisabledProbe = rpcCalls.filter(
+    (entry) => entry.method === "initialize",
+  ).length;
+  const disabledProbeAgain = await call(`/api/hosts/${disabledHostId}/probe`, { method: "POST" });
+  assert.equal(disabledProbeAgain.status, 409);
+  assert.equal((disabledProbeAgain.body as { code: string }).code, "conflict");
+  assert.equal((disabledProbeAgain.body as { kind: string }).kind, "disabled");
+  assert.equal(
+    rpcCalls.filter((entry) => entry.method === "initialize").length,
+    initializeBeforeSecondDisabledProbe,
+  );
+
   const rpcWorkspaceResult = await call("/api/workspaces", {
     method: "POST",
     body: {

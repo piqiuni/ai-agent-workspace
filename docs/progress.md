@@ -1,7 +1,7 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.4/WP4.4a 三台真实开发机遥测已验收
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.2a disabled Host 生命周期已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
 - 下一步：转入 WP4.2 Host 管理增强（添加、探测、启停、Provider 能力、路径映射、重连状态与错误详情）；并行独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
@@ -28,6 +28,14 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP4.2a disabled Host 生命周期
+
+- 已完成切片：`HostInput.enabled` 默认 `true`。禁用 Host 的公开状态为 `status: "disabled"`，`lastSeenAt`、`error`、`serverVersion` 均为 `null`；`GET /api/hosts` 的描述路径不创建 `HostConnection`。
+- 拒绝语义：`POST /api/hosts/:id/probe` 在禁用时返回 `409 { ok: false, disabled: true, detail, latencyMs: 0, code: "conflict", kind: "disabled" }`；`GET /api/hosts/:id/telemetry` 在调用采样器前返回 `409 { error: "host is disabled", code: "conflict", kind: "disabled" }`。两条路径均不启动 SSH/WS 连接，也不执行遥测采样。
+- 恢复与失败分类：重新启用后恢复正常 probe/telemetry；probe 上游失败保留 `ok`、`detail`、`latencyMs`，新增 `code: "upstream_failed"` 与 `kind: "auth-required" | "offline"`。
+- 测试：API fixture 以 `initialize` 计数与 WS client 数证明禁用路径零连接，覆盖禁用遥测/probe、启用后成功 probe、再次禁用拒绝，以及 auth failure 的 `code/kind` 契约。验证命令：`npm run typecheck`、`npm test`（31/31）、`npm run build`、`npm run smoke:providers`（1440px/390px）。
+- 边界：WP4.2 主任务仍未完成；Provider 能力、路径映射、重连状态和更完整的错误详情仍需继续实现。WP4 Issue #5 保持 Open / Project `In Progress`。
 
 ### 2026-11-29 · WP4.4/WP4.4a 三台真实开发机 Tier-2 验收
 
