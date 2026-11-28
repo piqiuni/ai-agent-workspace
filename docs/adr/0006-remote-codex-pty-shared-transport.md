@@ -133,3 +133,25 @@ The new transport is explicitly opt-in per SSH Host; the existing
 `codex app-server proxy` remains the default. Product SSH PTY remains disabled.
 Other request types, approval replay, queue/owner integration, abrupt Gateway
 recovery and concurrent handoff remain required.
+
+### Product stale-approval and cleanup verification (2026-11-29)
+
+The product smoke now starts a real managed SSH Host through the Gateway API,
+triggers a pending command approval through the synthetic model endpoint, and
+then terminates the Gateway-owned local forward. The SSE observer receives
+`request-invalidated`; posting the old Hub request ID returns 404; after the
+next Provider request reconnects the Host, both `/requests` and the session
+SSE `request-state` are empty. This proves the Gateway handle cannot be reused
+or replayed in the UI.
+
+This is intentionally not called Provider approval replay. The managed
+disconnect also tears down the remote app-server, so a later connection starts
+a new runtime. Same-runtime Provider replay requires a separate persistent
+app-server fixture and must observe whether a new observer receives a new
+server request without attempting to answer an old JSON-RPC request ID.
+
+The same product smoke leaves an approval pending while cleanup runs. Remote
+cleanup verifies the PID and token hash, sends `TERM`, waits a bounded window,
+and sends `KILL` only if the process still has the same token identity. This
+prevents a blocked approval from leaving a remote listener behind without
+using broad process-name matching.

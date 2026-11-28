@@ -4,7 +4,7 @@
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：继续验收 SSH approval replay、断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,14 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · Gateway stale approval 失效与 pending runtime 强制清理
+
+- 实现：扩展 `scripts/smoke-codex-ssh-approval.mjs`，为产品 Gateway 建立远端模型转发和隔离 Codex wrapper，通过真实 Gateway API 启动 pending command approval；断开唯一 SSH local-forward 后，SSE 收到 `request-invalidated`，旧 Hub approval ID 回执返回 404，Host 重连后的 `/api/hosts/:id/requests` 与 session SSE `request-state` 均为空。
+- 清理：发现 pending approval 会让远端 app-server 忽略/延迟 `SIGTERM`，补充受 PID/token hash 精确校验保护的 TERM、5 秒有界等待和同一 token 进程 KILL 回退；不使用宽泛 `pkill`。
+- 边界：这是 Gateway 层 stale approval/no-replay 和 runtime cleanup 验收，不是同一 Provider app-server 实例的 approval replay。managed disconnect 会销毁旧远端 runtime；真正 replay 需要独立持久 app-server fixture。SSH PTY 继续保持关闭。
+- 验证：product-only Windows-to-WSL smoke 通过；`npm run typecheck`、`npm test`（27/27）、`npm run build`、`node --check scripts/smoke-codex-ssh-approval.mjs`、`git diff --check` 通过。完整 TUI smoke 本轮未复跑，原因是当前可用 Windows Codex `0.171.0-alpha.13.2` 与 Linux fixture `0.172.0` 不匹配。
+- GitHub：WP3 Issue #4 与 M1 Project 卡继续保持 Open / In Progress；真实 Provider replay 和 Gateway 强杀/重启仍为后续任务。
 
 ### 2026-11-28 · 受管 SSH approval 生命周期夹具
 

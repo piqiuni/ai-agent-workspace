@@ -36,10 +36,12 @@ let appUrl;
 let remoteAppUrl;
 let appTokenHash;
 let remoteCodex;
+let remoteFixtureBin;
 let sshConfigPath;
 let sshd;
 let appServer;
 let tunnel;
+let productModelTunnel;
 let observer;
 let pty;
 let productGateway;
@@ -151,6 +153,108 @@ async function closeServer(server) {
   }
 }
 
+function createSseQueue(body) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  const events = [];
+  const waiters = [];
+  let carry = "";
+  let closed = false;
+  let streamError = null;
+
+  const flush = () => {
+    for (let index = waiters.length - 1; index >= 0; index -= 1) {
+      const waiter = waiters[index];
+      const eventIndex = events.findIndex(waiter.predicate);
+      if (eventIndex < 0) continue;
+      waiters.splice(index, 1);
+      waiter.resolve(events.splice(eventIndex, 1)[0]);
+    }
+  };
+
+  const pump = (async () => {
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        carry += decoder.decode(value, { stream: true });
+        let boundaryMatch = carry.match(/\r?\n\r?\n/);
+        while (boundaryMatch) {
+          const boundary = boundaryMatch.index;
+          const raw = carry.slice(0, boundary);
+          carry = carry.slice(boundary + boundaryMatch[0].length);
+          const event = {};
+          for (const line of raw.split(/\r?\n/)) {
+            const separator = line.indexOf(":");
+            if (separator < 0) continue;
+            const key = line.slice(0, separator);
+            const valueText = line.slice(separator + 1).trimStart();
+            if (key === "event") event.event = valueText;
+            if (key === "id") event.id = valueText;
+            if (key === "data") {
+              try {
+                event.data = JSON.parse(valueText);
+              } catch {
+                event.data = valueText;
+              }
+            }
+          }
+          events.push(event);
+          flush();
+          boundaryMatch = carry.match(/\r?\n\r?\n/);
+        }
+      }
+    } catch (error) {
+      streamError = error;
+    } finally {
+      closed = true;
+      flush();
+      for (const waiter of waiters.splice(0)) {
+        waiter.reject(new Error(
+          `SSE stream closed before the expected event${streamError ? `: ${streamError.message}` : ""}`,
+        ));
+      }
+    }
+  })();
+
+  return {
+    async waitFor(predicate, label, timeout = timeoutMs) {
+      const existing = events.findIndex(predicate);
+      if (existing >= 0) return events.splice(existing, 1)[0];
+      if (closed) {
+        throw new Error(
+          `SSE stream closed before ${label}${streamError ? `: ${streamError.message}` : ""}`,
+        );
+      }
+      return await new Promise((resolve, reject) => {
+        const waiter = {
+          predicate,
+          resolve: (event) => {
+            clearTimeout(timer);
+            resolve(event);
+          },
+          reject: (error) => {
+            clearTimeout(timer);
+            reject(error);
+          },
+        };
+        const timer = setTimeout(() => {
+          const index = waiters.indexOf(waiter);
+          if (index >= 0) waiters.splice(index, 1);
+          reject(new Error(`Timed out: ${label}`));
+        }, timeout);
+        waiters.push(waiter);
+      });
+    },
+    async close() {
+      try {
+        await reader.cancel();
+      } catch {}
+      await pump.catch(() => {});
+    },
+  };
+}
+
 async function connectObserver() {
   const socket = new WebSocket(appUrl, {
     handshakeTimeout: 5000,
@@ -257,6 +361,7 @@ async function cleanup() {
   for (const socket of sockets) socket.terminate();
   if (pty) pty.child.stdin.end();
   if (tunnel) tunnel.child.kill();
+  if (productModelTunnel) productModelTunnel.child.kill();
   await stopRemoteProcess(appServer, `${remoteRoot}/app.pid`, remoteAppUrl ?? appUrl);
   await stopRemoteProcess(sshd, `${remoteRoot}/sshd.pid`, sshConfigPath, "root");
   await closeServer(modelServer);
@@ -322,6 +427,7 @@ try {
   appUrl = `ws://127.0.0.1:${localAppPort}`;
   appTokenHash = createHash("sha256").update(wsToken).digest("hex");
   remoteCodex = `${remoteRoot}/bin/${linuxCodexName}`;
+  remoteFixtureBin = `${remoteRoot}/bin/codex-ssh-fixture`;
   sshConfigPath = `${remoteRoot}/sshd_config`;
   const modelConfig = ({ discoverCatalog = false } = {}) => {
     const featureConfig = discoverCatalog
@@ -366,6 +472,13 @@ LogLevel VERBOSE
     'mkdir -p "$root/home" "$root/workspace" "$root/bin"',
     `tar -xzf ${shellQuote(archiveWsl)} -C "$root/bin"`,
     `chmod 700 "$root/bin"`,
+    `printf '%s' ${shellQuote(Buffer.from([
+      "#!/bin/sh",
+      `export CODEX_SSH_FIXTURE_KEY=${shellQuote(modelKey)}`,
+      `exec ${shellQuote(remoteCodex)} "$@"`,
+      "",
+    ].join("\n")).toString("base64"))} | base64 -d > ${shellQuote(remoteFixtureBin)}`,
+    `chmod 700 ${shellQuote(remoteFixtureBin)}`,
     `printf '%s\\n' ${shellQuote(publicKey)} > "$root/authorized_keys"`,
     `printf '%s' ${shellQuote(Buffer.from(modelConfig()).toString("base64"))} | base64 -d > "$root/home/config.toml"`,
     `printf '%s' ${shellQuote(Buffer.from(sshdConfig).toString("base64"))} | base64 -d > "$root/sshd_config"`,
@@ -546,6 +659,27 @@ LogLevel VERBOSE
     .split(/\r?\n/).find((line) => line.startsWith("ssh-ed25519 "));
   assert.ok(hostPublicKey);
   await writeFile(knownHostsPath, `[127.0.0.1]:${sshPort} ${hostPublicKey}\n`, { mode: 0o600 });
+  productModelTunnel = start("ssh.exe", [
+    "-N", "-T",
+    "-p", String(sshPort),
+    "-i", keyPath,
+    "-o", "IdentitiesOnly=yes",
+    "-o", "BatchMode=yes",
+    "-o", "StrictHostKeyChecking=no",
+    "-o", `UserKnownHostsFile=${knownHostsPath}`,
+    "-o", "ExitOnForwardFailure=yes",
+    "-R", `127.0.0.1:${remoteModelPort}:127.0.0.1:${modelPort}`,
+    `${user}@127.0.0.1`,
+  ]);
+  await until(() => {
+    assertRunning(productModelTunnel);
+    try {
+      return runWsl("ss -H -ltn").split(/\r?\n/)
+        .some((line) => line.trim().split(/\s+/)[3] === `127.0.0.1:${remoteModelPort}`);
+    } catch {
+      return false;
+    }
+  }, "SSH remote-forward model fixture readiness");
   const gatewayPort = await freePort("127.0.0.1");
   const gatewayUrl = `http://127.0.0.1:${gatewayPort}`;
   productGateway = start(process.execPath, [
@@ -592,7 +726,7 @@ LogLevel VERBOSE
     sshKnownHostsPath: knownHostsPath,
     codexSshTransport: "managed-websocket",
     codexHome: `${remoteRoot}/home`,
-    codexBin: remoteCodex,
+    codexBin: remoteFixtureBin,
   });
   const productWorkspace = `${remoteRoot}/workspace`;
   const { workspace } = await gatewayRequest("/api/workspaces", {
@@ -617,14 +751,58 @@ LogLevel VERBOSE
   const remotePort = remoteRuntimes()[0].match(/--listen ws:\/\/127\.0\.0\.1:(\d+)/)?.[1];
   assert.ok(remotePort);
   console.log(`Gateway API created and read SSH thread ${sessionId}.`);
+
+  const productStreamResponse = await fetch(`${gatewayUrl}${sessionsPath}/${sessionId}/stream`, {
+    headers: { accept: "text/event-stream", cookie: gatewayCookie },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  assert.equal(productStreamResponse.status, 200);
+  assert.ok(productStreamResponse.body);
+  const productStream = createSseQueue(productStreamResponse.body);
+  await productStream.waitFor(
+    (event) => event.event === "request-state",
+    "initial product request state",
+  );
+  const startedProductTurn = await gatewayRequest(`${sessionsPath}/${sessionId}/messages`, {
+    text: approvalPrompt,
+    permission: "workspace",
+  });
+  assert.equal(startedProductTurn.mode, "start");
+  const productApprovalEvent = await productStream.waitFor(
+    (event) => event.event === "request"
+      && event.data?.method === "item/commandExecution/requestApproval",
+    "product Gateway command approval",
+  );
+  const productApprovalId = productApprovalEvent.data?.id;
+  assert.match(String(productApprovalId), /^[0-9a-f-]{36}$/i);
+  assert.equal(modelBodies.some((body) => body.includes(approvalPrompt)), true);
+
   stopGatewayForward(productGateway.child.pid);
+  await productStream.waitFor(
+    (event) => event.event === "request-invalidated" && event.data?.id === productApprovalId,
+    "product approval invalidation after SSH disconnect",
+  );
+  await productStream.close();
   await until(async () => {
     const { hosts } = await gatewayRequest("/api/hosts");
     return hosts.find((entry) => entry.id === host.id)?.status === "offline";
   }, "Gateway observes forwarded SSH disconnect");
+  const staleApproval = await fetch(
+    `${gatewayUrl}/api/hosts/${host.id}/sessions/${sessionId}/approvals/${productApprovalId}`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: gatewayCookie },
+      body: JSON.stringify({ decision: "abort" }),
+      signal: AbortSignal.timeout(timeoutMs),
+    },
+  );
+  assert.equal(staleApproval.status, 404, "disconnected approval handle must be rejected");
   await until(() => remoteRuntimes().length === 0 && !runWsl("ss -H -ltn")
     .split(/\r?\n/).some((line) => line.trim().split(/\s+/)[3] === `127.0.0.1:${remotePort}`),
-  "disconnected remote app-server released");
+  "disconnected remote app-server released",
+  timeoutMs,
+  () => runWsl("ps -eo pid=,args= | grep '[c]odex' || true; ss -H -ltnp"),
+  );
 
   const { models, warning: modelWarning } = await gatewayRequest(`/api/hosts/${host.id}/models`);
   assert.ok(models.length > 0, modelWarning || "reconnected Codex model list is empty");
@@ -644,6 +822,23 @@ LogLevel VERBOSE
   assert.equal(reconnectedSession.id, sessionId);
   assert.equal(reconnectedSession.cwd, productWorkspace);
   assert.equal(remoteRuntimes().length, 1, "reconnect should create exactly one app-server");
+  const pendingAfterReconnect = await gatewayRequest(`/api/hosts/${host.id}/requests`);
+  assert.deepEqual(pendingAfterReconnect, { requests: [] });
+  const reconnectStreamResponse = await fetch(`${gatewayUrl}${sessionsPath}/${sessionId}/stream`, {
+    headers: { accept: "text/event-stream", cookie: gatewayCookie },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  assert.equal(reconnectStreamResponse.status, 200);
+  assert.ok(reconnectStreamResponse.body);
+  const reconnectStream = createSseQueue(reconnectStreamResponse.body);
+  const reconnectState = await reconnectStream.waitFor(
+    (event) => event.event === "request-state",
+    "request state after SSH reconnect",
+  );
+  assert.deepEqual(reconnectState.data, { requests: [] });
+  assert.equal(JSON.stringify(reconnectState).includes(String(productApprovalId)), false);
+  await reconnectStream.close();
+  console.log(`Gateway invalidated disconnected approval ${productApprovalId} without replay.`);
   console.log(`Gateway reconnected to SSH and read the same thread ${sessionId}.`);
 
   await stopRemoteProcess(sshd, `${remoteRoot}/sshd.pid`, sshConfigPath, "root");
@@ -693,6 +888,11 @@ LogLevel VERBOSE
   await until(() => remoteRuntimes().length === 0 && !runWsl("ss -H -ltn")
     .split(/\r?\n/).some((line) => line.trim().split(/\s+/)[3] === `127.0.0.1:${remotePort}`),
   "product remote process and listener released");
+  if (productModelTunnel) {
+    productModelTunnel.child.kill();
+    await productModelTunnel.done;
+    productModelTunnel = undefined;
+  }
 
   if (productOnly) {
     resultProven = true;
@@ -964,6 +1164,13 @@ LogLevel VERBOSE
   }
 } catch (error) {
   console.error(error);
+  console.error(JSON.stringify({
+    modelRequestCount: modelBodies.length,
+    lastModelRequest: modelBodies.length ? summarizeModelRequest(modelBodies.at(-1)) : null,
+    modelFixtureError: modelFixtureError?.message ?? null,
+    gatewayStdoutTail: productGateway?.stdout?.slice(-2000) ?? "",
+    gatewayStderrTail: productGateway?.stderr?.slice(-3000) ?? "",
+  }));
   process.exitCode = 1;
 } finally {
   await cleanup();

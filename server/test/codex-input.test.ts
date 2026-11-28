@@ -441,6 +441,7 @@ test("SSH HostConnection owns one forwarded app-server transport and cleans both
   assert.match(cleanupCommand, /ai-agent-workspace-codex-[a-f0-9]{32}\.pid/);
   assert.match(cleanupCommand, new RegExp(managedTokenHashes.at(-1)!));
   assert.match(cleanupCommand, /ps -p/);
+  assert.match(cleanupCommand, /kill -KILL/);
 });
 
 test("SSH HostConnection tears down partial runtime when the tunnel never becomes ready", async () => {
