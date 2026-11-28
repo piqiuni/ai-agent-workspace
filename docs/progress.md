@@ -36,7 +36,7 @@
 - 拒绝语义：NUL 字节、`..` 任意层级、相对引用内嵌绝对路径或盘符、posix 反斜杠、win32 单斜杠根、设备路径（`\\?\`、`\\.\`、`/dev/*`）、跨 Workspace 引用和超长路径均抛 `HostPathError`。`platform: unknown` 拒绝一切绝对路径；`caseSensitivity: unknown` 按敏感比较，只收紧范围。
 - 范围：没有新增 HTTP 路由、数据库 `PathMapping`、verified mapping、设置 UI、文件复制或写委派；未改动 Workspace CRUD、Provider probe 和 disabled guard。`docs/API.md` 仅记录模块级契约，明确当前无路由消费。
 - 测试：新增 `server/test/host-path.test.ts`（7 项），覆盖 POSIX、win32 drive/UNC 归一化、unknown 语义、bare path/NUL/绝对路径混入/`..` 越界、错误平台/设备路径、跨 Workspace、大小写边界与 `repo`/`repo-other` 目录边界。
-- 验证：`npm run typecheck`、`npm test`（47/47）、`npm run build` 通过。未提交；WP4.2 Issue #5 保持 Open / In Progress。
+- 验证：`npm run typecheck`、`npm test`（47/47）、`npm run build` 通过。提交：`b17abbc`；WP4.2 Issue #5 保持 Open / In Progress。
 
 ### 2026-11-29 · WP4.2d disabled Host P0 guard
 
@@ -45,7 +45,7 @@
 - 适配器守卫：Agent 的 `agentExec/Queue/Service/Tail/WindowForConfig`、AGY 的列表/打开/发送/打断、Claude Code 元数据发现均在持有 Host 配置时先检查 `enabled`，避免向 Agent socket 发送帧或读取本地/远端元数据。
 - 路由守卫：sessions 通过统一 `hostOr404`、media 的读取/上传/文本、services 的 API 与代理、AGY 路由、Codex terminal 的创建与 WebSocket upgrade 都显式返回 disabled 语义；API 错误处理兜底捕获任何未拦截的 `HostDisabledError`。终端 DELETE 仍可释放 PTY，但禁用时不建立新连接。
 - 测试：新增 `server/test/disabled-host.test.ts`，用 fake runtime 断言禁用 ssh Host 的 `runRemote*` 与 `HostConnection.ensureConnected` 零 `spawn`/零 `fetch`/零 transport，并覆盖 hub 不缓存连接、Agent/AGY/Claude 适配器拒绝。API fixture 扩展到禁用 Host 的 sessions、media、services、local terminal 创建均返回 409 `conflict/disabled`，且 `initialize` 计数与 WS client 数不增长；原有禁用→启用→probe 成功回归保持通过。
-- 验证：`npm run typecheck`、`npm test`（40/40）、`npm run build`。未修改 Provider probe 代码，未提交。
+- 验证：`npm run typecheck`、`npm test`（40/40）、`npm run build`。提交：`e552d59`；未修改 Provider probe 代码。
 - 边界：仍缺禁用期间对既有 `HostConnection` 的强制拆除（PATCH 已 `dropConnection`，但外部直接持有旧 connection 的调用方需在后续切片处理）；真实 SSH Host 的断连/清理验收仍留给 zgca_pro6000 Tier-2。
 
 ### 2026-11-29 · WP4.2c Provider CLI 能力探测
@@ -54,7 +54,7 @@
 - 实现：复用 `runRemoteAsync`（8 秒命令上限、5 秒 SSH 连接上限），返回 `available | missing | unsupported | unknown` 与解析出的版本。Codex 使用 Host `codexBin` 或 `CODEX_HUB_CODEX_BIN`；Claude Code/AGY 没有已验收的 CLI 契约，仅在显式配置 `claudeBin`/`agyBin` 时探测，否则返回 `unsupported`，不伪造可执行名。
 - 安全与缓存：固定命令不写远端；原始 stderr 和绝对路径不返回客户端；missing/timeout/SSH 不可达/未分类退出映射为稳定摘要。结果按用户/Host/Provider 缓存 60 秒，同键并发共享一次探测；Host 修改或删除清除缓存。
 - 测试：新增 fake CLI fixture 覆盖 found/missing/timeout、缓存复用、强制刷新、unsupported Host kind 与描述符被动读取；API fixture 覆盖 missing、found（`node --version` 合成 CLI）、未配置 Claude 的 `unsupported`、禁用 Host 的 `409 conflict/disabled`、WS Host 的 `409 conflict/unsupported` 以及禁用描述符 `probe: null`；契约测试断言新路由不进入幂等流程。验证命令：`npm run typecheck`、`npm test`、`npm run build`。
-- 边界：WP4.2 主任务仍未完成；路径映射、自动重连策略与更完整的 SSH 错误详情待继续实现。本切片未提交。
+- 边界：WP4.2 主任务仍未完成；路径映射、自动重连策略与更完整的 SSH 错误详情待继续实现。
 
 ### 2026-11-29 · WP4.2b Host 状态真实性
 
