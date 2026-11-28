@@ -269,6 +269,8 @@ export interface MediaRef {
   kind: 'image' | 'video' | 'file' | 'audio';
   url: string;
   media?: string;
+  /** Verified Workspace that authorized a scoped Host path reference. */
+  workspaceId?: string | null;
   path?: string;
   mime?: string;
   name?: string;
@@ -534,7 +536,11 @@ function messageAttachments(images: MediaRef[] | undefined): unknown[] {
     image.media
       ? { type: 'localImage', media: image.media }
       : image.path
-      ? { type: 'localImage', path: image.path }
+      ? {
+          type: 'localImage',
+          path: image.path,
+          workspaceId: image.workspaceId ?? undefined,
+        }
       : { type: 'image', url: image.url },
   );
 }
@@ -825,11 +831,12 @@ export const api = {
     hostId: string,
     path: string,
     cwd?: string | null,
+    workspaceId?: string | null,
   ): Promise<MediaRef> {
     return request<MediaRef>(`/hosts/${encodeURIComponent(hostId)}/media/ref`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path, cwd }),
+      body: JSON.stringify({ path, cwd, workspaceId }),
     });
   },
 

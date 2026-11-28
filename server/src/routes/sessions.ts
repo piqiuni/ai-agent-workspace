@@ -26,6 +26,12 @@ import {
 } from "../codexInput.js";
 import { RpcError } from "../rpc/transport.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
+import {
+  authorizeMediaRefPath,
+  resolveScopedHostPath,
+  verifiedWorkspaceScope,
+  WorkspaceScopeError,
+} from "../hostPathScope.js";
 
 export const sessionsRouter = express.Router();
 
@@ -76,11 +82,17 @@ function hostOr404(req: Request, res: Response): { userId: string; host: ReturnT
   return { userId: user.id, host };
 }
 
+interface InputError {
+  status: number;
+  error: string;
+  code: string;
+}
+
 function inputItems(
   body: Record<string, unknown>,
   userId: string,
-  hostId: string,
-): unknown[] {
+  host: HostRow,
+): { items: unknown[]; error: InputError | null } {
   const items: unknown[] = [];
   const text = String(body.text ?? "");
   if (text.trim()) items.push({ type: "text", text });
@@ -88,27 +100,69 @@ function inputItems(
     if (typeof attachment !== "object" || attachment === null) continue;
     const record = attachment as Record<string, unknown>;
     if (record.type === "localImage" && record.media && record.path) {
-      // Ambiguous legacy + token input is rejected rather than guessing.
-      continue;
+      return {
+        items,
+        error: {
+          status: 400,
+          error: "media and path are mutually exclusive",
+          code: "media_path_ambiguous",
+        },
+      };
     }
     if (record.type === "localImage" && record.media) {
       // The browser only ever sees the opaque token. Resolve it back to the
-      // Host path here, after checking that the token belongs to this session.
+      // Host path here, after checking ownership and the token's scope.
       const ref = getMediaRef(String(record.media));
-      if (ref && ref.userId === userId && ref.hostId === hostId) {
-        items.push({ type: "localImage", path: ref.path });
+      if (!ref || ref.userId !== userId || ref.hostId !== host.id) {
+        return {
+          items,
+          error: { status: 404, error: "media not found", code: "media_not_found" },
+        };
+      }
+      try {
+        items.push({ type: "localImage", path: authorizeMediaRefPath(userId, host, ref) });
+      } catch (error) {
+        if (error instanceof WorkspaceScopeError) {
+          return {
+            items,
+            error: { status: error.status, error: error.message, code: error.code },
+          };
+        }
+        throw error;
       }
       continue;
     }
     if (record.type === "localImage" && record.path) {
-      // app-server still speaks localImage.path; keep that contract for
-      // clients which already hold an explicit Host path.
-      items.push({ type: "localImage", path: String(record.path) });
+      // app-server still speaks localImage.path, but a bare Host path is no
+      // longer accepted. The caller must name the verified Workspace scope.
+      const workspaceId = String(record.workspaceId ?? "").trim();
+      if (!workspaceId) {
+        return {
+          items,
+          error: {
+            status: 400,
+            error: "localImage.path requires workspaceId",
+            code: "path_mapping_missing",
+          },
+        };
+      }
+      try {
+        const scope = verifiedWorkspaceScope(userId, host, workspaceId);
+        items.push({ type: "localImage", path: resolveScopedHostPath(String(record.path), scope) });
+      } catch (error) {
+        if (error instanceof WorkspaceScopeError) {
+          return {
+            items,
+            error: { status: error.status, error: error.message, code: error.code },
+          };
+        }
+        throw error;
+      }
     } else if (record.type === "image" && record.url) {
       items.push({ type: "image", url: String(record.url) });
     }
   }
-  return items;
+  return { items, error: null };
 }
 
 sessionsRouter.get("/:id/sessions", requireUser, async (req: Request, res: Response) => {
@@ -789,7 +843,12 @@ sessionsRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: Requ
   const connection = connectionFor(context.userId, host);
   const threadId = String(req.params.sid);
   const body = (req.body ?? {}) as Record<string, unknown>;
-  const items = inputItems(body, context.userId, host.id);
+  const input = inputItems(body, context.userId, host);
+  if (input.error) {
+    res.status(input.error.status).json({ error: input.error.error, code: input.error.code });
+    return;
+  }
+  const items = input.items;
   if (!items.length) {
     res.status(400).json({ error: "message is empty" });
     return;

@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs 与 verified workspace root 已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root 与媒体 scope 授权已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：opaque media refs 只是间接寻址句柄，verified workspace root 已持久化但尚未接入执行路径；下一切片把 verified `PathMapping` 接入媒体、会话、fork、exec/PTY 的 scope 授权，补 symlink realpath 防线与 `localRoot` 映射 UI，再实现只读 `@` 范围与显式写委派；随后补重连状态与更完整错误详情；并行独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：媒体已接入 verified Workspace scope；下一切片把同一授权解析器接入会话创建、fork 目标、exec cwd 与 PTY 工作目录，补 symlink realpath 二次防线和 `localRoot` 映射 UI；legacy `?path=` 仍是 Host 级兼容通道，需规划收窄；随后实现只读 `@` 范围与显式写委派，再补重连状态与更完整错误详情；并行独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,15 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP4.2e-5 media scope enforcement
+
+- 授权核心：新增 `server/src/hostPathScope.ts`。`verifiedWorkspaceScope` 要求 Workspace 属于当前用户与 Host、存在 `verified` PathMapping，并使用映射里的平台/大小写语义。`resolveScopedHostPath` 接受 `workspace:<id>/<rel>`、verified 根内绝对路径和相对路径；`..`、外根路径、跨 Workspace 与 Host 不匹配统一拒绝。
+- 存储：`media_refs` 增加 `scope = upload | workspace` 与 `workspace_id`；旧库启动时 ALTER 迁移，无法归类旧 token 时撤销句柄但不删文件。同一路径的 token 只在 scope/Workspace 一致时复用。
+- 媒体 API：上传保持 `upload` scope，不需要 Workspace；`POST /api/hosts/:id/media/ref` 必须带 `workspaceId` 并铸造 `workspace` token；`GET /media`/`/file` 每次读取复核 Workspace 归属、映射状态与路径范围。Workspace 删除、失败重验、换根和 Host 身份变化撤销 scoped token。
+- Session 输入：`localImage.media` 由 Hub 复核 scope 后解析回 Host 路径；`localImage.path` 必须显式带 `workspaceId`，裸路径返回 `400 path_mapping_missing`。前端 `openLocalFile` 按 Host + session cwd 匹配已登记 Workspace。
+- 范围：未接入 session cwd、fork、exec/PTY 与写委派；`legacy=1` 裸路径仍是 Host 级兼容读取，不受 Workspace scope 约束；未做 symlink realpath 二次防线。
+- 测试：API 覆盖无 workspaceId 拒绝、verified 相对/绝对路径铸造与读取、外根/穿越/跨 Host 拒绝、未验证 Workspace 拒绝、Workspace 删除后 token 404、session 裸路径附件在 Provider 调用前拒绝；验证：`npm run typecheck`、`npm test`、`npm run build`、`git diff --check`。
 
 ### 2026-11-29 · WP4.2e-4 verified workspace root
 

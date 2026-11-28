@@ -225,6 +225,8 @@ CREATE TABLE IF NOT EXISTS media_refs (
   token TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+  scope TEXT NOT NULL DEFAULT 'upload',
+  workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
   path TEXT NOT NULL,
   cwd TEXT,
   kind TEXT NOT NULL,
@@ -261,6 +263,22 @@ if (codexInputColumns.has("unresolved_operation")) {
     SET state = 'outcome_unknown', operation_id = unresolved_operation
     WHERE unresolved_operation IS NOT NULL
   `);
+}
+
+// Legacy data directories already have `media_refs` without scope columns.
+const mediaRefColumns = new Set(
+  (db.prepare("PRAGMA table_info(media_refs)").all() as Array<{ name: string }>)
+    .map((column) => column.name),
+);
+if (!mediaRefColumns.has("scope")) {
+  db.exec("ALTER TABLE media_refs ADD COLUMN scope TEXT NOT NULL DEFAULT 'upload'");
+  // Pre-scope tokens could point at arbitrary Host paths. They cannot be
+  // classified after the fact, so revoke the handles instead of grandfathering
+  // them into the trusted-upload scope. The underlying files are left alone.
+  db.exec("DELETE FROM media_refs");
+}
+if (!mediaRefColumns.has("workspace_id")) {
+  db.exec("ALTER TABLE media_refs ADD COLUMN workspace_id TEXT");
 }
 
 export interface ProjectRow {
@@ -920,10 +938,15 @@ export function deletePathMappingsForHost(userId: string, hostId: string): void 
   db.prepare("DELETE FROM path_mappings WHERE user_id = ? AND host_id = ?").run(userId, hostId);
 }
 
+export type MediaRefScope = "upload" | "workspace";
+
 export interface MediaRefRow {
   token: string;
   userId: string;
   hostId: string;
+  /** `upload` is a trusted Hub-written file; `workspace` points inside a verified mapping. */
+  scope: MediaRefScope;
+  workspaceId: string | null;
   path: string;
   cwd: string | null;
   kind: string;
@@ -944,6 +967,8 @@ function rowToMediaRef(row: Record<string, unknown>): MediaRefRow {
     token: String(row.token),
     userId: String(row.user_id),
     hostId: String(row.host_id),
+    scope: String(row.scope) === "workspace" ? "workspace" : "upload",
+    workspaceId: row.workspace_id == null ? null : String(row.workspace_id),
     path: String(row.path),
     cwd: row.cwd == null ? null : String(row.cwd),
     kind: String(row.kind),
@@ -963,6 +988,8 @@ function rowToMediaRef(row: Record<string, unknown>): MediaRefRow {
 export function ensureMediaRef(input: {
   userId: string;
   hostId: string;
+  scope?: MediaRefScope;
+  workspaceId?: string | null;
   path: string;
   cwd?: string | null;
   kind: string;
@@ -970,13 +997,24 @@ export function ensureMediaRef(input: {
   name?: string | null;
   size?: number | null;
 }): MediaRefRow {
+  const scope: MediaRefScope = input.scope === "workspace" ? "workspace" : "upload";
+  const workspaceId = scope === "workspace" ? input.workspaceId ?? null : null;
+  if (scope === "workspace" && !workspaceId) {
+    throw new Error("workspace media refs require a workspace id");
+  }
   const now = Date.now();
   const existing = db
     .prepare(
       "SELECT * FROM media_refs WHERE user_id = ? AND host_id = ? AND path = ? AND expires_at > ?",
     )
     .get(input.userId, input.hostId, input.path, now) as Record<string, unknown> | undefined;
-  if (existing) return rowToMediaRef(existing);
+  if (existing) {
+    const row = rowToMediaRef(existing);
+    // A token minted for a weaker scope must not be reused for a scoped
+    // request, and a stale workspace token must not survive a re-mint.
+    if (row.scope === scope && row.workspaceId === workspaceId) return row;
+    db.prepare("DELETE FROM media_refs WHERE token = ?").run(row.token);
+  }
 
   // An expired row blocks the unique (user, host, path) key until replaced.
   db.prepare("DELETE FROM media_refs WHERE user_id = ? AND host_id = ? AND path = ?").run(
@@ -988,12 +1026,15 @@ export function ensureMediaRef(input: {
   const expiresAt = now + MEDIA_REF_TTL_MS;
   db.prepare(
     `INSERT INTO media_refs
-      (token, user_id, host_id, path, cwd, kind, mime, name, size, created_at, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (token, user_id, host_id, scope, workspace_id, path, cwd, kind, mime, name, size,
+       created_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     token,
     input.userId,
     input.hostId,
+    scope,
+    workspaceId,
     input.path,
     input.cwd ?? null,
     input.kind,
@@ -1007,6 +1048,8 @@ export function ensureMediaRef(input: {
     token,
     userId: input.userId,
     hostId: input.hostId,
+    scope,
+    workspaceId,
     path: input.path,
     cwd: input.cwd ?? null,
     kind: input.kind,
@@ -1034,6 +1077,14 @@ export function getMediaRef(token: string): MediaRefRow | null {
 /** Host identity changed: old paths may now point at a different machine. */
 export function deleteMediaRefsForHost(userId: string, hostId: string): void {
   db.prepare("DELETE FROM media_refs WHERE user_id = ? AND host_id = ?").run(userId, hostId);
+}
+
+/** Workspace deleted or re-verified: its scoped media tokens no longer apply. */
+export function deleteMediaRefsForWorkspace(userId: string, workspaceId: string): void {
+  db.prepare("DELETE FROM media_refs WHERE user_id = ? AND workspace_id = ?").run(
+    userId,
+    workspaceId,
+  );
 }
 
 function rowToUser(row: Record<string, unknown>): User {

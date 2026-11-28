@@ -584,8 +584,8 @@ are only visible to their owning user.
 | --- | --- | --- | --- |
 | GET | `/api/hosts/:id/media` | `media` | binary stream with `Content-Type`, `Accept-Ranges: bytes` |
 | GET | `/api/hosts/:id/file` | `media` | `{ text, bytes, name, mime }` |
-| POST | `/api/hosts/:id/media` | multipart `file` | `MediaRef` with a new opaque `media` token |
-| POST | `/api/hosts/:id/media/ref` | JSON `{ path, cwd? }` | `MediaRef` for an explicit existing Host file |
+| POST | `/api/hosts/:id/media` | multipart `file` | `MediaRef` with a new opaque `media` token in the `upload` scope |
+| POST | `/api/hosts/:id/media/ref` | JSON `{ workspaceId, path, cwd? }` | `MediaRef` for an existing Host file inside a verified Workspace |
 
 Upload responses and session media URLs carry `media=<token>`. Tokens are
 random, stored in SQLite, scoped to one `(user, host, path)`, and survive a
@@ -595,12 +595,34 @@ the URL path; a cross-user or cross-Host replay returns the same
 that another user's reference exists. Response bodies never contain the
 canonical Host path.
 
+Each token also has an authorization scope:
+
+- `upload`: minted by `POST /media` after the Hub wrote the file itself. It
+  does not require a Workspace because the Hub chose the path.
+- `workspace`: minted only by `POST /media/ref` together with a `workspaceId`.
+  The Workspace must belong to that Host and carry a `verified` `PathMapping`
+  (`409 path_unverified` otherwise). `path` may be an absolute Host path inside
+  the verified root, a `workspace:<workspaceId>/<relative>` reference, or a
+  plain relative path rooted at the Workspace. Escapes, absolute paths outside
+  the root, traversal, and references to another Workspace are
+  `403 path_outside_scope`; omitting `workspaceId` is
+  `400 path_mapping_missing`.
+
+Reads re-check the stored scope against the current mapping. A Workspace that
+is deleted, fails re-verification, changes Host identity, or is re-verified at
+a different root revokes its tokens even before the TTL expires. Only upload
+tokens survive those checks unchanged.
+
 Legacy `path` reads remain only behind an explicit `legacy=1` query or
 `CODEX_HUB_MEDIA_LEGACY_PATH=1`; combining `media` and `path` returns
 `400 { code: "media_path_ambiguous" }`. Transcript scanning keeps legacy URLs
-and does not mint persistent refs. app-server input accepts
-`localImage.path`; `localImage.media` resolves the same token back to a Host
-path after ownership checks.
+and does not mint persistent refs. `legacy=1` reads remain Host-level
+compatibility and are not covered by Workspace scope.
+
+Session input prefers `localImage.media`: the Hub resolves the token back to a
+Host path only after ownership and scope checks. `localImage.path` is still
+accepted for clients that hold an explicit Host path, but it now requires
+`workspaceId` on the attachment (`400 path_mapping_missing` otherwise).
 
 Reads go through the selected Host's own app-server. A failed `ws` or `agent`
 transport returns `502 { error: "file is not readable through this Host" }` and

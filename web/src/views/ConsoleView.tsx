@@ -35,6 +35,7 @@ import {
   type SessionSummary,
   type Turn,
   type User,
+  type Workspace,
 } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
 import {
@@ -208,6 +209,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [sessionsByHost, setSessionsByHost] = useState<Map<string, SessionSummary[]>>(new Map());
   const [projectsByHost, setProjectsByHost] = useState<Map<string, ProjectInfo[]>>(new Map());
   const [logicalProjects, setLogicalProjects] = useState<LogicalProject[]>([]);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [provider, setProvider] = useState<'codex' | 'agy' | 'claude-code'>('codex');
   const [archivedView, setArchivedView] = useState(false);
@@ -358,11 +360,17 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
 
   useEffect(() => {
     let active = true;
-    void api.logicalProjects().then((result) => {
-      if (active) setLogicalProjects(result.projects);
-    }).catch(() => {
-      if (active) setLogicalProjects([]);
-    });
+    void Promise.all([api.logicalProjects(), api.workspaces()])
+      .then(([projects, workspaceList]) => {
+        if (!active) return;
+        setLogicalProjects(projects.projects);
+        setWorkspaces(workspaceList.workspaces);
+      })
+      .catch(() => {
+        if (!active) return;
+        setLogicalProjects([]);
+        setWorkspaces([]);
+      });
     return () => {
       active = false;
     };
@@ -914,17 +922,49 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     return result.host;
   };
 
+  const workspaceIdForSession = (hostId: string | null, cwd: string | null): string | null => {
+    if (!hostId || !cwd) return null;
+    const normalize = (value: string) => value.replace(/\\/g, '/').replace(/\/+$/, '');
+    const target = normalize(cwd);
+    const candidates = workspaces.filter((workspace) => workspace.hostId === hostId);
+    const exact = candidates
+      .filter((workspace) => {
+        const root = normalize(workspace.cwd);
+        return target === root || target.startsWith(`${root}/`);
+      })
+      .sort((left, right) => right.cwd.length - left.cwd.length)[0];
+    if (exact) return exact.id;
+    const lowerTarget = target.toLowerCase();
+    return (
+      candidates
+        .filter((workspace) => {
+          const root = normalize(workspace.cwd).toLowerCase();
+          return lowerTarget === root || lowerTarget.startsWith(`${root}/`);
+        })
+        .sort((left, right) => right.cwd.length - left.cwd.length)[0]?.id ?? null
+    );
+  };
+
   const openLocalFile = (rawPath: string) => {
     if (!selectedHostId) return;
     const path = rawPath.replace(/^sandbox:/i, '').replace(/^file:\/\//i, '');
     if (!path) return;
+    const workspaceId = workspaceIdForSession(selectedHostId, session?.cwd ?? null);
+    if (!workspaceId) {
+      setPreview(null);
+      setError('This file is outside a registered workspace');
+      return;
+    }
     setPanelMode('artifacts');
     setArtifactOpen(true);
     // Transcript paths are explicit user input, not batch-minted references.
     void api
-      .mountMedia(selectedHostId, path, session?.cwd ?? null)
+      .mountMedia(selectedHostId, path, session?.cwd ?? null, workspaceId)
       .then((media) => setPreview(media))
-      .catch(() => setPreview(null));
+      .catch((cause: unknown) => {
+        setPreview(null);
+        setError(messageOf(cause, 'Could not open file'));
+      });
   };
 
   const openMedia = (media: MediaRef) => {

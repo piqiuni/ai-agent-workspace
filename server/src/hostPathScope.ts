@@ -1,0 +1,195 @@
+import type { HostPathErrorCode, HostPathSemantics } from "./contracts.js";
+import {
+  getPathMappingForWorkspace,
+  getWorkspace,
+  type HostRow,
+  type MediaRefRow,
+  type PathMappingRow,
+} from "./db.js";
+import {
+  HostPathError,
+  isHostPathWithinScope,
+  normalizeHostAbsolutePath,
+  resolveWorkspaceRef,
+  type WorkspacePathContext,
+} from "./hostPath.js";
+
+/**
+ * Authorization for paths that must live inside a verified Workspace mapping.
+ *
+ * `hostPath.ts` stays purely lexical. This module is the single place that
+ * combines a verified `PathMapping` with lexical resolution, so media and
+ * session input cannot drift into separate interpretations of scope.
+ */
+
+export type ScopeErrorCode = HostPathErrorCode | "not_found";
+
+const STATUS_BY_CODE: Record<ScopeErrorCode, number> = {
+  invalid_path: 400,
+  path_mapping_missing: 400,
+  path_unverified: 409,
+  path_outside_scope: 403,
+  platform_unknown: 409,
+  platform_unsupported: 409,
+  host_offline: 502,
+  not_found: 404,
+};
+
+export class WorkspaceScopeError extends Error {
+  readonly code: ScopeErrorCode;
+  readonly status: number;
+
+  constructor(code: ScopeErrorCode, message: string) {
+    super(message);
+    this.name = "WorkspaceScopeError";
+    this.code = code;
+    this.status = STATUS_BY_CODE[code];
+  }
+}
+
+export interface VerifiedWorkspaceScope {
+  workspaceId: string;
+  hostId: string;
+  root: string;
+  semantics: HostPathSemantics;
+  mapping: PathMappingRow;
+}
+
+function asScopeError(error: unknown): never {
+  if (error instanceof HostPathError) {
+    throw new WorkspaceScopeError(error.code, error.message);
+  }
+  throw error;
+}
+
+/** Resolve one user's Workspace only if its Host verification is still valid. */
+export function verifiedWorkspaceScope(
+  userId: string,
+  host: HostRow,
+  workspaceId: string,
+): VerifiedWorkspaceScope {
+  const id = String(workspaceId ?? "").trim();
+  if (!id) {
+    throw new WorkspaceScopeError(
+      "path_mapping_missing",
+      "workspaceId is required for a scoped Host path",
+    );
+  }
+  const workspace = getWorkspace(userId, id);
+  if (!workspace) {
+    throw new WorkspaceScopeError("not_found", "workspace not found");
+  }
+  if (workspace.hostId !== host.id) {
+    throw new WorkspaceScopeError(
+      "path_outside_scope",
+      "workspace belongs to a different Host",
+    );
+  }
+  const mapping = getPathMappingForWorkspace(userId, id);
+  if (!mapping || mapping.state !== "verified" || !mapping.hostRoot) {
+    throw new WorkspaceScopeError(
+      "path_unverified",
+      "workspace root has not been verified on this Host",
+    );
+  }
+  if (mapping.platform === "unknown" || mapping.caseSensitivity === "unknown") {
+    throw new WorkspaceScopeError(
+      mapping.platform === "unknown" ? "platform_unknown" : "platform_unsupported",
+      "host path semantics are not specific enough for scope checks",
+    );
+  }
+  return {
+    workspaceId: id,
+    hostId: host.id,
+    root: mapping.hostRoot,
+    semantics: {
+      platform: mapping.platform,
+      caseSensitivity: mapping.caseSensitivity,
+      homePath: mapping.homePath,
+    },
+    mapping,
+  };
+}
+
+function contextOf(scope: VerifiedWorkspaceScope): WorkspacePathContext {
+  return {
+    workspaceId: scope.workspaceId,
+    root: scope.root,
+    semantics: scope.semantics,
+  };
+}
+
+function isAbsolutePathLike(value: string): boolean {
+  return /^(?:[A-Za-z]:[\\/]|\/)/.test(value);
+}
+
+/**
+ * Resolve an explicitly scoped request: absolute Host paths must stay inside
+ * the verified root, `workspace:<id>/<relative>` references must target the
+ * same Workspace, and plain relative paths are rooted at the Workspace.
+ */
+export function resolveScopedHostPath(raw: string, scope: VerifiedWorkspaceScope): string {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  if (!value) {
+    throw new WorkspaceScopeError("invalid_path", "path is required");
+  }
+  const withoutScheme = value.startsWith("file://") ? value.slice(7) : value;
+  try {
+    if (withoutScheme.startsWith("workspace:")) {
+      return resolveWorkspaceRef(withoutScheme, contextOf(scope));
+    }
+    if (isAbsolutePathLike(withoutScheme)) {
+      const absolute = normalizeHostAbsolutePath(withoutScheme, scope.semantics);
+      if (!isHostPathWithinScope(scope.root, absolute, scope.semantics)) {
+        throw new HostPathError(
+          "path_outside_scope",
+          "path is outside the verified workspace root",
+        );
+      }
+      return absolute;
+    }
+    return resolveWorkspaceRef(
+      `workspace:${scope.workspaceId}/${withoutScheme.replace(/^\.\//, "")}`,
+      contextOf(scope),
+    );
+  } catch (error) {
+    return asScopeError(error);
+  }
+}
+
+/** Re-check a stored path against the Workspace's current mapping. */
+export function pathWithinVerifiedScope(
+  absolutePath: string,
+  scope: VerifiedWorkspaceScope,
+): string {
+  try {
+    const normalized = normalizeHostAbsolutePath(absolutePath, scope.semantics);
+    if (!isHostPathWithinScope(scope.root, normalized, scope.semantics)) {
+      throw new HostPathError(
+        "path_outside_scope",
+        "stored media path is outside the verified workspace root",
+      );
+    }
+    return normalized;
+  } catch (error) {
+    return asScopeError(error);
+  }
+}
+
+/**
+ * A token minted inside a Workspace is valid only while that Workspace still
+ * belongs to this Host and its mapping stays verified. Upload tokens are
+ * Hub-written files and keep their existing `upload` scope.
+ */
+export function authorizeMediaRefPath(
+  userId: string,
+  host: HostRow,
+  ref: MediaRefRow,
+): string {
+  if (ref.scope !== "workspace") return ref.path;
+  if (!ref.workspaceId) {
+    throw new WorkspaceScopeError("path_unverified", "media scope is missing a workspace id");
+  }
+  const scope = verifiedWorkspaceScope(userId, host, ref.workspaceId);
+  return pathWithinVerifiedScope(ref.path, scope);
+}

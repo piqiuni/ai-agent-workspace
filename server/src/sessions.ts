@@ -9,6 +9,8 @@ export interface MediaRef {
   url: string;
   /** Opaque hub token; the only way to read this reference. */
   media?: string;
+  /** Verified Workspace scope, when the Hub minted a scoped reference. */
+  workspaceId?: string | null;
   path?: string;
   mime?: string;
   name?: string;

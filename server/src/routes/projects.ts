@@ -3,6 +3,7 @@ import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import {
   deleteProject,
+  deleteMediaRefsForWorkspace,
   deleteWorkspace,
   getHost,
   getPathMappingForWorkspace,
@@ -338,10 +339,13 @@ projectsRouter.patch("/workspaces/:id", requireUser, (req: Request, res: Respons
 });
 
 projectsRouter.delete("/workspaces/:id", requireUser, (req: Request, res: Response) => {
-  if (!deleteWorkspace(userIdOf(req), String(req.params.id))) {
+  const userId = userIdOf(req);
+  const id = String(req.params.id);
+  if (!deleteWorkspace(userId, id)) {
     res.status(404).json({ error: "workspace not found", code: "not_found" });
     return;
   }
+  deleteMediaRefsForWorkspace(userId, id);
   res.json({ ok: true });
 });
 
@@ -369,6 +373,7 @@ projectsRouter.post("/workspaces/:id/verify", requireUser, async (req: Request, 
 
   try {
     const report = await reportHostPath(host.config, workspace.cwd);
+    const previous = getPathMappingForWorkspace(userId, workspace.id);
     const mapping = savePathMapping({
       userId,
       hostId: host.id,
@@ -383,6 +388,11 @@ projectsRouter.post("/workspaces/:id/verify", requireUser, async (req: Request, 
       errorCode: null,
       error: null,
     });
+    // Tokens minted under a different root must not resurface if the root is
+    // later re-verified back to that path.
+    if (previous && previous.hostRoot !== report.hostRoot) {
+      deleteMediaRefsForWorkspace(userId, workspace.id);
+    }
     const nextConfig = {
       ...host.config,
       platform: report.platform,
@@ -419,6 +429,7 @@ projectsRouter.post("/workspaces/:id/verify", requireUser, async (req: Request, 
       errorCode: code,
       error: message,
     });
+    deleteMediaRefsForWorkspace(userId, workspace.id);
     const status =
       code === "invalid_path" || code === "path_mapping_missing" || code === "path_outside_scope"
         ? 400

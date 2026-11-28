@@ -19,6 +19,12 @@ import {
   hostPathSemanticsFrom,
   normalizeHostAbsolutePath,
 } from "../hostPath.js";
+import {
+  authorizeMediaRefPath,
+  resolveScopedHostPath,
+  verifiedWorkspaceScope,
+  WorkspaceScopeError,
+} from "../hostPathScope.js";
 import { runRemote, runRemoteInput } from "../rpc/host-connection.js";
 import { extensionOf, MEDIA_MIME, mediaKindOf } from "../sessions.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
@@ -76,6 +82,7 @@ function mediaPayload(ref: MediaRefRow): Record<string, unknown> {
     kind: ref.kind,
     url: mediaUrlFor(ref.hostId, ref.token),
     media: ref.token,
+    workspaceId: ref.workspaceId,
     mime: ref.mime ?? "application/octet-stream",
     name: ref.name ?? "media",
     bytes: ref.size ?? null,
@@ -86,7 +93,7 @@ function tokenMediaRef(
   user: { id: string },
   host: HostRow,
   token: string,
-): { ref: MediaRefRow } | { status: number; error: string; code: string } {
+): { ref: MediaRefRow; absolutePath: string } | { status: number; error: string; code: string } {
   const ref = getMediaRef(token);
   if (!ref) return { status: 404, error: "media not found", code: "media_not_found" };
   if (ref.userId !== user.id || ref.hostId !== host.id) {
@@ -94,7 +101,15 @@ function tokenMediaRef(
     // response never confirms that someone else's reference exists.
     return { status: 404, error: "media not found", code: "media_not_found" };
   }
-  return { ref };
+  try {
+    // Workspace-scoped tokens stay valid only while their mapping does.
+    return { ref, absolutePath: authorizeMediaRefPath(user.id, host, ref) };
+  } catch (error) {
+    if (error instanceof WorkspaceScopeError) {
+      return { status: error.status, error: error.message, code: error.code };
+    }
+    throw error;
+  }
 }
 
 mediaRouter.post("/:id/media", requireUser, (req: Request, res: Response) => {
@@ -156,9 +171,9 @@ mediaRouter.post("/:id/media", requireUser, (req: Request, res: Response) => {
 });
 
 /**
- * Mint a token for an already-existing Host file. This is the explicit path
- * input used when the UI turns a transcript path into a preview; the response
- * still carries only the token.
+ * Mint a token for an already-existing Host file inside a verified Workspace.
+ * This is the explicit path input used when the UI turns a transcript path
+ * into a preview; the response still carries only the token.
  */
 mediaRouter.post("/:id/media/ref", requireUser, (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
@@ -173,18 +188,27 @@ mediaRouter.post("/:id/media/ref", requireUser, (req: Request, res: Response) =>
   }
   const body = (req.body ?? {}) as Record<string, unknown>;
   const raw = String(body.path ?? "").trim();
+  const workspaceId = String(body.workspaceId ?? "").trim();
+  if (!workspaceId) {
+    res.status(400).json({
+      error: "workspaceId is required for a scoped Host path",
+      code: "path_mapping_missing",
+    });
+    return;
+  }
   if (!raw) {
     res.status(400).json({ error: "path is required", code: "invalid_path" });
     return;
   }
   let absolutePath: string;
   try {
-    absolutePath = resolveRequestedMediaPath(
-      raw,
-      String(body.cwd ?? ""),
-      hostPathSemanticsFrom(host.config),
-    );
+    const scope = verifiedWorkspaceScope(user.id, host, workspaceId);
+    absolutePath = resolveScopedHostPath(raw, scope);
   } catch (error) {
+    if (error instanceof WorkspaceScopeError) {
+      res.status(error.status).json({ error: error.message, code: error.code });
+      return;
+    }
     if (rejectHostPathError(res, error)) return;
     throw error;
   }
@@ -194,6 +218,8 @@ mediaRouter.post("/:id/media/ref", requireUser, (req: Request, res: Response) =>
   const ref = ensureMediaRef({
     userId: user.id,
     hostId: host.id,
+    scope: "workspace",
+    workspaceId,
     path: absolutePath,
     cwd: String(body.cwd ?? "") || null,
     kind,
@@ -332,7 +358,7 @@ function resolveMediaTarget(
     const ref = result.ref;
     return {
       target: {
-        absolutePath: ref.path,
+        absolutePath: result.absolutePath,
         kind: ref.kind,
         mime: ref.mime ?? MEDIA_MIME[extensionOf(ref.path)] ?? "application/octet-stream",
         name:

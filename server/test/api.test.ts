@@ -378,11 +378,38 @@ test("api", async (t) => {
   );
   assert.equal(agentFileFallback.status, 502);
 
-  // Explicit adapter/UI media can mint a ref; a Host identity PATCH must drop
-  // it because old paths may now point at a different machine.
+  // Explicit adapter/UI media can mint a scoped ref only inside a verified
+  // Workspace. A Host identity PATCH must drop it because old paths may now
+  // point at a different machine.
+  const identityWorkspaceResult = await call("/api/workspaces", {
+    method: "POST",
+    body: { hostId: unreachableMediaHostId, cwd: "/tmp/identity-workspace" },
+  });
+  assert.equal(identityWorkspaceResult.status, 201);
+  const identityWorkspaceId = (
+    identityWorkspaceResult.body as { workspace: { id: string } }
+  ).workspace.id;
+  const identityMappingDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  const identityNow = Date.now();
+  identityMappingDb.prepare(
+    `INSERT INTO path_mappings
+      (id, user_id, host_id, workspace_id, local_root, host_root, state, platform,
+       case_sensitivity, home_path, verified_at, error_code, error, created_at, updated_at)
+     VALUES (?, ?, ?, ?, NULL, ?, 'verified', 'posix', 'sensitive', NULL, ?, NULL, NULL, ?, ?)`,
+  ).run(
+    crypto.randomUUID(),
+    userId,
+    unreachableMediaHostId,
+    identityWorkspaceId,
+    "/tmp/identity-workspace",
+    identityNow,
+    identityNow,
+    identityNow,
+  );
+  identityMappingDb.close();
   const mintedRef = await call(`/api/hosts/${unreachableMediaHostId}/media/ref`, {
     method: "POST",
-    body: { path: "/tmp/identity-pixel.png" },
+    body: { workspaceId: identityWorkspaceId, path: "pixel.png" },
   });
   assert.equal(mintedRef.status, 200);
   const mintedToken = (mintedRef.body as { media: string }).media;
@@ -2385,6 +2412,152 @@ test("api", async (t) => {
   );
   assert.equal(combined.status, 400);
   assert.equal((combined.body as { code?: string }).code, "media_path_ambiguous");
+
+  // Workspace-scoped refs: a verified mapping is required, paths cannot escape
+  // it, and the token stops working when the Workspace is deleted.
+  const scopeHostResult = await call("/api/hosts", {
+    method: "POST",
+    body: { name: "media scope fixture", kind: "local" },
+  });
+  assert.equal(scopeHostResult.status, 200);
+  const scopeHostId = (scopeHostResult.body as { host: { id: string } }).host.id;
+  const scopeRoot = path.join(dataDir, "media-scope-workspace");
+  fs.mkdirSync(scopeRoot, { recursive: true });
+  fs.writeFileSync(path.join(scopeRoot, "inside.png"), png);
+  const scopeWorkspaceResult = await call("/api/workspaces", {
+    method: "POST",
+    body: { hostId: scopeHostId, cwd: scopeRoot },
+  });
+  assert.equal(scopeWorkspaceResult.status, 201);
+  const scopeWorkspaceId = (
+    scopeWorkspaceResult.body as { workspace: { id: string } }
+  ).workspace.id;
+  assert.equal(
+    (await call(`/api/workspaces/${scopeWorkspaceId}/verify`, { method: "POST" })).status,
+    200,
+  );
+
+  const unscopedMount = await call(`/api/hosts/${scopeHostId}/media/ref`, {
+    method: "POST",
+    body: { path: "inside.png" },
+  });
+  assert.equal(unscopedMount.status, 400);
+  assert.equal((unscopedMount.body as { code?: string }).code, "path_mapping_missing");
+
+  const scopedMount = await call(`/api/hosts/${scopeHostId}/media/ref`, {
+    method: "POST",
+    body: {
+      workspaceId: scopeWorkspaceId,
+      path: `workspace:${scopeWorkspaceId}/inside.png`,
+    },
+  });
+  assert.equal(scopedMount.status, 200);
+  const scopedMedia = (scopedMount.body as { media: string }).media;
+  assert.match(scopedMedia, /^[A-Za-z0-9_-]{20,}$/);
+  assert.equal(
+    (scopedMount.body as { workspaceId: string }).workspaceId,
+    scopeWorkspaceId,
+  );
+  assert.equal("path" in (scopedMount.body as Record<string, unknown>), false);
+  const scopedRead = await fetch(
+    `${BASE}/api/hosts/${scopeHostId}/media?media=${scopedMedia}`,
+    { headers: { cookie } },
+  );
+  assert.equal(scopedRead.status, 200);
+  assert.ok(Buffer.from(await scopedRead.arrayBuffer()).equals(png));
+
+  // An absolute path inside the verified root resolves to the same file; one
+  // outside it, or traversal through `..`, is rejected before any read.
+  const absoluteMount = await call(`/api/hosts/${scopeHostId}/media/ref`, {
+    method: "POST",
+    body: { workspaceId: scopeWorkspaceId, path: path.join(scopeRoot, "inside.png") },
+  });
+  assert.equal(absoluteMount.status, 200);
+  assert.equal((absoluteMount.body as { media: string }).media, scopedMedia);
+  const outsideMount = await call(`/api/hosts/${scopeHostId}/media/ref`, {
+    method: "POST",
+    body: { workspaceId: scopeWorkspaceId, path: path.join(dataDir, "outside.png") },
+  });
+  assert.equal(outsideMount.status, 403);
+  assert.equal((outsideMount.body as { code?: string }).code, "path_outside_scope");
+  const traversalMount = await call(`/api/hosts/${scopeHostId}/media/ref`, {
+    method: "POST",
+    body: {
+      workspaceId: scopeWorkspaceId,
+      path: `workspace:${scopeWorkspaceId}/../outside.png`,
+    },
+  });
+  assert.equal(traversalMount.status, 403);
+  assert.equal((traversalMount.body as { code?: string }).code, "path_outside_scope");
+
+  // A Workspace verified by one Host cannot be used through another Host.
+  const otherHostWorkspaceResult = await call("/api/workspaces", {
+    method: "POST",
+    body: { hostId, cwd: path.join(dataDir, "other-host-workspace") },
+  });
+  assert.equal(otherHostWorkspaceResult.status, 201);
+  const otherHostWorkspaceId = (
+    otherHostWorkspaceResult.body as { workspace: { id: string } }
+  ).workspace.id;
+  const crossHostMount = await call(`/api/hosts/${scopeHostId}/media/ref`, {
+    method: "POST",
+    body: { workspaceId: otherHostWorkspaceId, path: "inside.png" },
+  });
+  assert.equal(crossHostMount.status, 403);
+  assert.equal((crossHostMount.body as { code?: string }).code, "path_outside_scope");
+
+  // An unverified Workspace cannot mint scoped tokens.
+  const unverifiedWorkspaceResult = await call("/api/workspaces", {
+    method: "POST",
+    body: { hostId: scopeHostId, cwd: path.join(dataDir, "media-scope-unverified") },
+  });
+  assert.equal(unverifiedWorkspaceResult.status, 201);
+  const unverifiedWorkspaceId = (
+    unverifiedWorkspaceResult.body as { workspace: { id: string } }
+  ).workspace.id;
+  const unverifiedMount = await call(`/api/hosts/${scopeHostId}/media/ref`, {
+    method: "POST",
+    body: { workspaceId: unverifiedWorkspaceId, path: "inside.png" },
+  });
+  assert.equal(unverifiedMount.status, 409);
+  assert.equal((unverifiedMount.body as { code?: string }).code, "path_unverified");
+
+  // Session attachments no longer accept a bare Host path; the opaque token is
+  // the normal channel, and the attachment is rejected before any Provider call.
+  const attachmentsBefore = rpcCalls.length;
+  const bareAttachment = await call(
+    `/api/hosts/${rpcHostId}/sessions/indexed-codex-thread-1/messages`,
+    {
+      method: "POST",
+      body: {
+        text: "bare path attachment",
+        attachments: [{ type: "localImage", path: "/tmp/outside.png" }],
+      },
+    },
+  );
+  assert.equal(bareAttachment.status, 400);
+  assert.equal((bareAttachment.body as { code?: string }).code, "path_mapping_missing");
+  assert.equal(rpcCalls.length, attachmentsBefore);
+
+  // Deleting the Workspace revokes tokens minted under its verified scope.
+  assert.equal(
+    (await call(`/api/workspaces/${scopeWorkspaceId}`, { method: "DELETE" })).status,
+    200,
+  );
+  const revokedScopedMedia = await call(
+    `/api/hosts/${scopeHostId}/media?media=${scopedMedia}`,
+  );
+  assert.equal(revokedScopedMedia.status, 404);
+  assert.equal((revokedScopedMedia.body as { code?: string }).code, "media_not_found");
+  assert.equal(
+    (await call(`/api/workspaces/${unverifiedWorkspaceId}`, { method: "DELETE" })).status,
+    200,
+  );
+  assert.equal(
+    (await call(`/api/workspaces/${otherHostWorkspaceId}`, { method: "DELETE" })).status,
+    200,
+  );
+  assert.equal((await call(`/api/hosts/${scopeHostId}`, { method: "DELETE" })).status, 200);
 
   // A token minted for one Host cannot be replayed against another Host.
   const wrongHostToken = await call(
