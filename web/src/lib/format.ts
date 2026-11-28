@@ -59,6 +59,20 @@ export function formatClock(timestamp: number | null | undefined): string {
   return date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 }
 
+/** Human label for a telemetry cache window. Empty when the host never sampled. */
+export function formatTelemetryExpiry(
+  expiresAt: number | null | undefined,
+  now = Date.now(),
+): string {
+  const normalized = normalizeTimestamp(expiresAt);
+  if (normalized === null) return '';
+  const remaining = normalized - now;
+  if (remaining <= 0) return 'expired';
+  const seconds = Math.ceil(remaining / 1000);
+  if (seconds < 60) return `expires in ${seconds}s`;
+  return `expires in ${Math.ceil(seconds / 60)}m`;
+}
+
 export function shortId(id: string, length = 8): string {
   if (id.length <= length) return id;
   return id.slice(0, length);

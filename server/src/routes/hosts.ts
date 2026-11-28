@@ -138,14 +138,18 @@ hostsRouter.delete("/:id", requireUser, (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
-hostsRouter.get("/:id/telemetry", requireUser, (req: Request, res: Response) => {
+hostsRouter.get("/:id/telemetry", requireUser, async (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
   const host = getHost(user.id, String(req.params.id));
   if (!host) {
     res.status(404).json({ error: "host not found" });
     return;
   }
-  res.json({ telemetry: sampleHostTelemetry(user.id, host) });
+  try {
+    res.json({ telemetry: await sampleHostTelemetry(user.id, host) });
+  } catch (error) {
+    res.status(502).json({ error: (error as Error).message });
+  }
 });
 
 hostsRouter.post("/:id/probe", requireUser, async (req: Request, res: Response) => {

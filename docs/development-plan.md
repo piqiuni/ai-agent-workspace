@@ -225,12 +225,13 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [ ] WP4.2 管理 SSH Host：添加、探测、启停、Provider 能力、路径映射、重连状态和错误详情。
 - [ ] WP4.3 通过 SSH/Agent 串联开发机，不要求开发机公网入站端口；保留当前 codex-hub Agent 兼容。
 - [ ] WP4.4 加入低频主机遥测：在线、CPU、内存、磁盘和数据更新时间；GPU 按厂商/驱动能力可选上报。
+- [ ] WP4.4a 收敛可信遥测契约：Windows 不伪造 CPU 0%，SSH 采样异步且同 Host 并发去重，错误信息脱敏，非 Linux 明确为 unsupported，客户端显示 fresh/stale/offline/unsupported 与 expiresAt。
 - [ ] WP4.5 将资源展示用于人工选择和调度建议；初期不自动把任务发往机器。
 - [ ] WP4.6 Gateway 离线、认证过期、SSH 失败和操作结果未知都可区分，写操作不自动重放。
 
 **验收：**Gateway 稳定管理至少三台开发机；SSH 凭据不出 Gateway；离线任务有明确状态；资源读数带 Host、采样时间和过期状态。
 
-**WP4.4 当前切片：**新增 `GET /api/hosts/:id/telemetry`。本机 Host 使用 Gateway OS 指标，SSH Host 使用只读 `/proc`/`df` 命令；结果按 Host 缓存 15 秒并带 `sampledAt`、`expiresAt`、`fresh/stale/offline/unsupported` 状态。WS/Agent 与 GPU vendor adapter 尚未接入，三台真实开发机的稳定性验收仍待完成。
+**WP4.4/WP4.4a 当前切片：**`GET /api/hosts/:id/telemetry` 已实现。本机 Host 使用 Gateway OS 指标；Windows 不把 `loadavg=[0,0,0]` 伪装成 0% CPU。SSH Host 使用只读 `/proc`、`getconf`、`df` 命令，采样通过异步子进程执行，同一用户/Host 的并发读取共享在途探测，错误映射为不含密钥路径的稳定摘要，非 Linux 明确返回 `unsupported`。结果按 Host 缓存 15 秒并带 `sampledAt`、`expiresAt`、`fresh/stale/offline/unsupported` 状态，UI 始终显示状态和过期时间。单台真实 SSH Tier-2 smoke 已通过：`npm run smoke:host-telemetry -- zgca_pro6000` 验证 fresh 样本、CPU/内存/磁盘数值、15000ms 过期窗口及第二次读取命中同一缓存；脚本只执行远端只读采集，不创建文件、不启动 Codex、不访问默认会话。WS/Agent、GPU vendor adapter 与三台真实开发机的参数化稳定性验收仍待完成。下一步先用同一命令覆盖三台开发机，再进入 WP4.2 Host 管理增强（添加、探测、启停、Provider 能力、路径映射、重连状态与错误详情）。
 
 ## WP5 · 远程网页与手机入口
 

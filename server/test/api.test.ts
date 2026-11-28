@@ -225,6 +225,11 @@ test("api", async (t) => {
   assert.ok(Number.isFinite(telemetryBody.telemetry.sampledAt));
   assert.ok((telemetryBody.telemetry.expiresAt ?? 0) > (telemetryBody.telemetry.sampledAt ?? 0));
   assert.ok((telemetryBody.telemetry.memory?.totalBytes ?? 0) > 0);
+  const localTelemetryAgain = await call(`/api/hosts/${hostId}/telemetry`);
+  assert.equal(localTelemetryAgain.status, 200);
+  const cachedBody = localTelemetryAgain.body as typeof telemetryBody;
+  assert.equal(cachedBody.telemetry.sampledAt, telemetryBody.telemetry.sampledAt);
+  assert.equal(cachedBody.telemetry.expiresAt, telemetryBody.telemetry.expiresAt);
 
   const hostCapabilities = await call(`/api/providers?hostId=${hostId}`);
   assert.equal(hostCapabilities.status, 200);

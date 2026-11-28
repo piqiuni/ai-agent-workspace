@@ -1,7 +1,7 @@
 import os from "node:os";
 import { statfsSync } from "node:fs";
 import type { HostConfig, HostRow } from "./db.js";
-import { runRemote } from "./rpc/host-connection.js";
+import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-connection.js";
 
 export type TelemetryStatus = "fresh" | "stale" | "unsupported" | "offline" | "error";
 
@@ -26,6 +26,15 @@ export interface HostTelemetry {
   gpu: null;
   error: string | null;
 }
+
+/**
+ * Test hook: replaces the built-in OS/SSH sampler. Callers that do not pass one
+ * keep the product behavior, including the 15s cache and stale/offline mapping.
+ */
+export type HostTelemetrySampler = (
+  config: HostConfig,
+  now: number,
+) => HostTelemetry | Promise<HostTelemetry>;
 
 interface CachedTelemetry {
   value: HostTelemetry;
@@ -58,7 +67,15 @@ function localTelemetry(now: number): HostTelemetry {
   const totalMemory = os.totalmem();
   const usedMemory = Math.max(0, totalMemory - os.freemem());
   const cpuCount = Math.max(1, os.cpus().length);
-  const load1 = os.loadavg()[0] ?? 0;
+  // Windows has no load average; reporting 0% would look like a healthy idle
+  // host. Leave CPU unknown instead of inventing a reading.
+  let load1: number | null = null;
+  let cpuPercent: number | null = null;
+  if (process.platform !== "win32") {
+    const load = os.loadavg()[0] ?? 0;
+    load1 = load;
+    cpuPercent = Math.min(100, Math.round((load / cpuCount) * 1000) / 10);
+  }
   let disk: HostTelemetry["disk"] = null;
   try {
     const stats = statfsSync(process.cwd());
@@ -78,7 +95,7 @@ function localTelemetry(now: number): HostTelemetry {
     status: "fresh",
     sampledAt: now,
     expiresAt,
-    cpuPercent: Math.min(100, Math.round((load1 / cpuCount) * 1000) / 10),
+    cpuPercent,
     load1,
     cpuCount,
     memory: {
@@ -92,7 +109,7 @@ function localTelemetry(now: number): HostTelemetry {
   };
 }
 
-function parseRemoteTelemetry(stdout: string, now: number): HostTelemetry {
+export function parseRemoteTelemetry(stdout: string, now: number): HostTelemetry {
   const values = new Map<string, string>();
   for (const line of stdout.split(/\r?\n/)) {
     const separator = line.indexOf("=");
@@ -100,6 +117,10 @@ function parseRemoteTelemetry(stdout: string, now: number): HostTelemetry {
     const key = line.slice(0, separator);
     const value = line.slice(separator + 1);
     if (value) values.set(key, value);
+  }
+  const platform = values.get("platform");
+  if (platform && platform !== "Linux") {
+    return empty("unsupported", `resource telemetry is not implemented for ${platform}`);
   }
   const load1 = Number(values.get("load1"));
   const cpuCount = Number(values.get("cpu_count"));
@@ -146,25 +167,61 @@ function parseRemoteTelemetry(stdout: string, now: number): HostTelemetry {
   };
 }
 
-function remoteTelemetry(config: HostConfig, now: number): HostTelemetry {
-  const result = runRemote(
-    config,
-    [
-      "sh",
-      "-lc",
-      [
-        "set -eu",
-        "printf 'load1=%s\\n' \"$(awk '{print $1}' /proc/loadavg)\"",
-        "printf 'cpu_count=%s\\n' \"$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc)\"",
-        "awk '/^MemTotal:/ {print \"memory_total_kb=\" $2} /^MemAvailable:/ {print \"memory_available_kb=\" $2}' /proc/meminfo",
-        "df -Pk \"$HOME\" | awk 'NR==2 {print \"disk_mount=\" $6; print \"disk_total_kb=\" $2; print \"disk_available_kb=\" $4}'",
-      ].join("; "),
-    ],
-    15_000,
-  );
-  if (!result.ok) {
-    throw new Error(result.stderr.trim() || "remote telemetry command failed");
+const REMOTE_TELEMETRY_SCRIPT = [
+  "set -eu",
+  "LC_ALL=C",
+  "export LC_ALL",
+  "PATH=/usr/bin:/bin",
+  "export PATH",
+  "platform=$(uname -s)",
+  "printf 'platform=%s\\n' \"$platform\"",
+  'if [ "$platform" != "Linux" ]; then exit 0; fi',
+  "printf 'load1=%s\\n' \"$(awk '{print $1}' /proc/loadavg)\"",
+  "printf 'cpu_count=%s\\n' \"$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc)\"",
+  "awk '/^MemTotal:/ {print \"memory_total_kb=\" $2} /^MemAvailable:/ {print \"memory_available_kb=\" $2}' /proc/meminfo",
+  "df -Pk \"$HOME\" | awk 'NR==2 {print \"disk_mount=\" $6; print \"disk_total_kb=\" $2; print \"disk_available_kb=\" $4}'",
+].join("\n");
+
+/**
+ * Map ssh/remote failures onto stable, non-sensitive strings. Raw stderr can
+ * contain server-side key paths or usernames, which must not reach clients.
+ */
+function classifyRemoteFailure(result: RemoteAsyncResult): string {
+  if (result.timedOut) return "ssh probe timed out";
+  if (result.code === null) return "ssh probe failed to start";
+  const text = result.stderr.toLowerCase();
+  if (
+    text.includes("permission denied")
+    || text.includes("publickey")
+    || text.includes("identity file")
+    || text.includes("host key verification failed")
+  ) {
+    return "ssh authentication failed";
   }
+  if (
+    text.includes("could not resolve hostname")
+    || text.includes("name or service not known")
+    || text.includes("connection refused")
+    || text.includes("connection timed out")
+    || text.includes("no route to host")
+    || text.includes("network is unreachable")
+  ) {
+    return "ssh host unreachable";
+  }
+  if (text.includes("/proc") && text.includes("no such file or directory")) {
+    return "remote telemetry unsupported on this host";
+  }
+  return "remote telemetry command failed";
+}
+
+async function remoteTelemetry(config: HostConfig, now: number): Promise<HostTelemetry> {
+  const result = await runRemoteAsync(
+    config,
+    ["sh", "-c", REMOTE_TELEMETRY_SCRIPT],
+    20_000,
+    5,
+  );
+  if (!result.ok) throw new Error(classifyRemoteFailure(result));
   return parseRemoteTelemetry(result.stdout, now);
 }
 
@@ -176,11 +233,15 @@ export function clearHostTelemetry(userId: string, hostId: string): void {
   cache.delete(hostTelemetryCacheKey(userId, hostId));
 }
 
-export function sampleHostTelemetry(userId: string, host: HostRow, now = Date.now()): HostTelemetry {
-  const key = hostTelemetryCacheKey(userId, host.id);
-  const cached = cache.get(key);
-  if (cached && cached.expiresAt > now) return cached.value;
+const inFlight = new Map<string, Promise<HostTelemetry>>();
 
+async function sampleUncached(
+  key: string,
+  host: HostRow,
+  now: number,
+  previous: HostTelemetry | null,
+  sampler?: HostTelemetrySampler,
+): Promise<HostTelemetry> {
   if (host.config.kind === "ws" || host.config.kind === "agent") {
     const unsupported = empty("unsupported", "resource telemetry is not available for this Host type");
     cache.set(key, { value: unsupported, expiresAt: now + CACHE_TTL_MS });
@@ -188,17 +249,40 @@ export function sampleHostTelemetry(userId: string, host: HostRow, now = Date.no
   }
 
   try {
-    const value = host.config.kind === "local"
-      ? localTelemetry(now)
-      : remoteTelemetry(host.config, now);
+    const value = sampler
+      ? await sampler(host.config, now)
+      : host.config.kind === "local"
+        ? localTelemetry(now)
+        : await remoteTelemetry(host.config, now);
     cache.set(key, { value, expiresAt: value.expiresAt ?? now + CACHE_TTL_MS });
     return value;
   } catch (error) {
-    const previous = cached?.value;
     const failed: HostTelemetry = previous?.sampledAt
       ? { ...previous, status: "stale", expiresAt: now, error: (error as Error).message }
       : empty("offline", (error as Error).message);
     cache.set(key, { value: failed, expiresAt: now + CACHE_TTL_MS });
     return failed;
   }
+}
+
+export async function sampleHostTelemetry(
+  userId: string,
+  host: HostRow,
+  now = Date.now(),
+  sampler?: HostTelemetrySampler,
+): Promise<HostTelemetry> {
+  const key = hostTelemetryCacheKey(userId, host.id);
+  const cached = cache.get(key);
+  if (cached && cached.expiresAt > now) return cached.value;
+
+  // Concurrent readers of the same Host share one probe instead of each
+  // launching its own SSH session.
+  const pending = inFlight.get(key);
+  if (pending) return pending;
+
+  const task = sampleUncached(key, host, now, cached?.value ?? null, sampler).finally(() => {
+    if (inFlight.get(key) === task) inFlight.delete(key);
+  });
+  inFlight.set(key, task);
+  return task;
 }

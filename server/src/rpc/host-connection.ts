@@ -46,8 +46,8 @@ function quote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-function sshOptions(config: HostConfig): string[] {
-  const args = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15"];
+function sshOptions(config: HostConfig, connectTimeoutSeconds = 15): string[] {
+  const args = ["-T", "-o", "BatchMode=yes", "-o", `ConnectTimeout=${connectTimeoutSeconds}`];
   if (config.sshKeyPath) args.push("-i", config.sshKeyPath, "-o", "IdentitiesOnly=yes");
   if (config.sshKnownHostsPath) {
     args.push(
@@ -59,8 +59,8 @@ function sshOptions(config: HostConfig): string[] {
   return args;
 }
 
-export function sshArgs(config: HostConfig): string[] {
-  const args = sshOptions(config);
+export function sshArgs(config: HostConfig, connectTimeoutSeconds = 15): string[] {
+  const args = sshOptions(config, connectTimeoutSeconds);
   const target = String(config.sshTarget || "").trim();
   if (!target) throw new Error("sshTarget is required for an ssh host");
   args.push("--", target);
@@ -103,6 +103,104 @@ export function runRemote(
     stderr: result.stderr || "",
     code: result.status,
   };
+}
+
+export interface RemoteAsyncResult {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+  code: number | null;
+  timedOut: boolean;
+}
+
+const MAX_REMOTE_STDOUT = 512 * 1024;
+const MAX_REMOTE_STDERR = 64 * 1024;
+
+/**
+ * Non-blocking variant of runRemote for read-only probes. Telemetry must not
+ * freeze the Gateway's event loop for a full SSH connect budget, so this
+ * collects output asynchronously and keeps the connection timeout separate
+ * from the overall command deadline.
+ */
+export async function runRemoteAsync(
+  config: HostConfig,
+  command: string[],
+  timeoutMs = 30_000,
+  connectTimeoutSeconds = 10,
+): Promise<RemoteAsyncResult> {
+  const spec = config.kind === "ssh"
+    ? {
+        command: "ssh",
+        args: [...sshArgs(config, connectTimeoutSeconds), remoteCommand(config, command)],
+      }
+    : { command: command[0]!, args: command.slice(1) };
+
+  return new Promise<RemoteAsyncResult>((resolve) => {
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let child: ReturnType<typeof spawn> | null = null;
+
+    const finish = (code: number | null, error?: Error): void => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve({
+        ok: !error && !timedOut && code === 0,
+        stdout,
+        stderr: error ? error.message : stderr,
+        code,
+        timedOut,
+      });
+    };
+
+    try {
+      child = spawn(spec.command, spec.args, {
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+        env: config.kind === "ssh"
+          ? undefined
+          : { ...process.env, ...(config.codexHome ? { CODEX_HOME: config.codexHome } : {}) },
+      });
+    } catch (error) {
+      resolve({
+        ok: false,
+        stdout: "",
+        stderr: (error as Error).message,
+        code: null,
+        timedOut: false,
+      });
+      return;
+    }
+
+    timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        child?.kill("SIGTERM");
+      } catch {
+        /* best-effort bounded probe */
+      }
+      finish(null);
+      setTimeout(() => {
+        try {
+          child?.kill("SIGKILL");
+        } catch {
+          /* the probe was already abandoned */
+        }
+      }, 1_000);
+    }, timeoutMs);
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (stdout.length < MAX_REMOTE_STDOUT) stdout += chunk.toString("utf8");
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      if (stderr.length < MAX_REMOTE_STDERR) stderr += chunk.toString("utf8");
+    });
+    child.once("error", (error) => finish(null, error));
+    child.once("close", (code) => finish(code));
+  });
 }
 
 /** Same as runRemote, but forwards a buffer to the remote stdin. */

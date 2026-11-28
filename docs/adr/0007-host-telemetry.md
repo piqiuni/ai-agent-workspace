@@ -17,16 +17,21 @@ daemon on every development machine.
    clients call `GET /api/hosts/:id/telemetry`; they never execute host
    commands or receive SSH key paths.
 2. Local Hosts use the Gateway process's OS APIs. SSH Hosts use a bounded,
-   read-only shell command over the existing SSH connection configuration.
-   WS and Agent Hosts return `unsupported` until they expose an equivalent
-   capability.
+   asynchronous, read-only shell command over the existing SSH connection
+   configuration. Concurrent reads for one user/Host share one in-flight
+   sample. Linux is the first SSH implementation; other remote platforms
+   return `unsupported` until an adapter exists. WS and Agent Hosts also return
+   `unsupported` until they expose an equivalent capability.
 3. Samples are cached per user and Host for 15 seconds. Every response carries
    `sampledAt` and `expiresAt`; clients must render expiry rather than treating
    old values as live.
 4. A failed refresh returns `stale` when a previous sample exists and
    `offline` when none exists. The error is visible as data but is not logged
    with credentials or arbitrary command output.
-5. GPU is an optional adapter field. The base contract returns `null` until a
+5. Platform APIs that do not provide a load average, including Windows, return
+   `null` for CPU/load rather than displaying a fabricated zero. Other
+   available local metrics remain usable.
+6. GPU is an optional adapter field. The base contract returns `null` until a
    vendor-specific collector can be added without changing the CPU/memory/disk
    contract.
 

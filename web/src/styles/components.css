@@ -1799,6 +1799,42 @@
   font-weight: 600;
 }
 
+.telemetry-status {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--muted);
+  font-family: var(--mono-font);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.telemetry-status--fresh {
+  border-color: rgba(127, 189, 138, 0.45);
+  color: var(--ok);
+}
+
+.telemetry-status--stale,
+.telemetry-status--offline,
+.telemetry-status--error {
+  border-color: rgba(224, 108, 117, 0.45);
+  color: var(--danger);
+}
+
+.telemetry-status--unsupported {
+  border-color: rgba(216, 178, 106, 0.45);
+  color: var(--warn);
+}
+
+.telemetry-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  font-size: 10px;
+}
+
 .telemetry-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

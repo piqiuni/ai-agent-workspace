@@ -58,6 +58,112 @@ test("media detection covers the formats the console renders", async () => {
   assert.equal(mediaKindOf("/tmp/notes.txt"), null);
 });
 
+test("telemetry expiry labels describe the cache window", async () => {
+  const { formatTelemetryExpiry } = await import("../../web/src/lib/format.ts");
+  const now = 1_700_000_000_000;
+  assert.equal(formatTelemetryExpiry(null), "");
+  assert.equal(formatTelemetryExpiry(now + 15_000, now), "expires in 15s");
+  assert.equal(formatTelemetryExpiry(now + 90_000, now), "expires in 2m");
+  assert.equal(formatTelemetryExpiry(now, now), "expired");
+  assert.equal(formatTelemetryExpiry(now, now + 1_000), "expired");
+});
+
+test("host telemetry cache reuses a fresh sample until it expires", async () => {
+  const { sampleHostTelemetry, clearHostTelemetry } = await import("../dist/telemetry.js");
+  const host = {
+    id: "cache-local",
+    userId: "cache-user",
+    config: { name: "cache local", kind: "local" },
+    createdAt: 0,
+    updatedAt: 0,
+  };
+  clearHostTelemetry(host.userId, host.id);
+
+  const sampledAt = 1_000_000;
+  const first = await sampleHostTelemetry(host.userId, host, sampledAt);
+  assert.equal(first.status, "fresh");
+  assert.equal(first.sampledAt, sampledAt);
+  assert.equal(first.expiresAt, sampledAt + 15_000);
+
+  const cached = await sampleHostTelemetry(host.userId, host, sampledAt + 14_000);
+  assert.equal(cached.sampledAt, first.sampledAt, "a read inside the cache window must reuse the sample");
+  assert.equal(cached.expiresAt, first.expiresAt, "cache reuse must keep the original expiry");
+  assert.deepEqual(cached.memory, first.memory);
+
+  const refreshed = await sampleHostTelemetry(host.userId, host, sampledAt + 16_000);
+  assert.equal(refreshed.status, "fresh");
+  assert.equal(refreshed.sampledAt, sampledAt + 16_000);
+  assert.equal(refreshed.expiresAt, sampledAt + 31_000);
+
+  clearHostTelemetry(host.userId, host.id);
+});
+
+test("host telemetry reports unsupported host kinds without sampling", async () => {
+  const { sampleHostTelemetry, clearHostTelemetry } = await import("../dist/telemetry.js");
+  const host = {
+    id: "cache-ws",
+    userId: "cache-user",
+    config: { name: "cache ws", kind: "ws", wsUrl: "ws://127.0.0.1:1" },
+    createdAt: 0,
+    updatedAt: 0,
+  };
+  clearHostTelemetry(host.userId, host.id);
+
+  const telemetry = await sampleHostTelemetry(host.userId, host, 2_000_000);
+  assert.equal(telemetry.status, "unsupported");
+  assert.equal(telemetry.sampledAt, null);
+  assert.equal(telemetry.expiresAt, null);
+  assert.equal(telemetry.memory, null);
+  assert.equal(telemetry.cpuPercent, null);
+
+  clearHostTelemetry(host.userId, host.id);
+});
+
+test("host telemetry maps sampler failures to offline and stale", async () => {
+  const { sampleHostTelemetry, clearHostTelemetry } = await import("../dist/telemetry.js");
+  const host = {
+    id: "cache-fail",
+    userId: "cache-user",
+    config: { name: "cache fail", kind: "ssh", sshTarget: "fixture" },
+    createdAt: 0,
+    updatedAt: 0,
+  };
+  clearHostTelemetry(host.userId, host.id);
+
+  const failing = () => Promise.reject(new Error("fixture unreachable"));
+  const offline = await sampleHostTelemetry(host.userId, host, 3_000_000, failing);
+  assert.equal(offline.status, "offline");
+  assert.equal(offline.sampledAt, null);
+  assert.equal(offline.expiresAt, null);
+  assert.equal(offline.error, "fixture unreachable");
+
+  clearHostTelemetry(host.userId, host.id);
+  const healthy = (config: { name: string; kind: string }, now: number) => ({
+    status: "fresh",
+    sampledAt: now,
+    expiresAt: now + 15_000,
+    cpuPercent: 12.5,
+    load1: 0.5,
+    cpuCount: 4,
+    memory: { usedBytes: 512, totalBytes: 1024, percent: 50 },
+    disk: { mount: "/", usedBytes: 256, totalBytes: 1024, percent: 25 },
+    gpu: null,
+    error: null,
+  });
+  const fresh = await sampleHostTelemetry(host.userId, host, 3_000_000, healthy);
+  assert.equal(fresh.status, "fresh");
+  assert.equal(fresh.sampledAt, 3_000_000);
+
+  const stale = await sampleHostTelemetry(host.userId, host, 3_016_000, failing);
+  assert.equal(stale.status, "stale");
+  assert.equal(stale.sampledAt, 3_000_000, "stale must keep the last good sample time");
+  assert.equal(stale.expiresAt, 3_016_000, "stale marks the sample expired now");
+  assert.equal(stale.cpuPercent, 12.5, "stale must keep the last good readings");
+  assert.equal(stale.error, "fixture unreachable");
+
+  clearHostTelemetry(host.userId, host.id);
+});
+
 test("shared API vocabulary keeps provider, ownership and error values stable", async () => {
   const contracts = await import("../dist/contracts.js");
   assert.deepEqual(contracts.PROVIDER_IDS, ["codex", "agy", "claude-code"]);

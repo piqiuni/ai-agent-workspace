@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.4 已开始
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.4/WP4.4a 单台真实 SSH 遥测已验收
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；WP4.4 扩展为三台开发机参数化验收后进入 WP4.2 Host 管理增强；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,15 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP4.4/WP4.4a Host telemetry 可信遥测与真实 SSH Tier-2 验收
+
+- 实现：Windows 本机不再用不支持的 `loadavg` 伪造 0% CPU；SSH 采样改为异步并按用户/Host 去重在途请求，固定 `sh -c`、`LC_ALL=C`、受限 `PATH`，错误映射为不含服务端密钥路径的稳定摘要，非 Linux 返回 `unsupported`。Resources 面板始终显示状态和 expiresAt，新增过期文案。
+- 验证：新增 `scripts/smoke-host-telemetry.mjs` 并登记 `npm run smoke:host-telemetry`。以 `npm run smoke:host-telemetry -- zgca_pro6000` 对真实 SSH alias 通过：隔离 Gateway 完成认证并创建 SSH Host 后读取 `GET /api/hosts/:id/telemetry`，确认 `status=fresh`，CPU/load、内存、磁盘读数有效，`sampledAt`/`expiresAt` 为数值且相差 15000ms；第二次读取复用同一采样，`sampledAt`、`expiresAt` 与全部指标一致，证明 15 秒缓存命中。不存在的主机名返回 `offline` 并以退出码 1 报告 Gateway 尾部日志。缓存复用、过期重采、首次 offline、已有样本 stale、unsupported 主机和过期文案均有确定性测试。
+- 只读边界：smoke 仅通过远端 `/proc`、`getconf`、`df` 采集指标，不创建远端文件、不启动 Codex、不读取默认会话或真实项目；Gateway 数据目录、认证用户和 Host 记录均位于临时隔离目录，成功退出后删除。
+- 边界：本轮只验收一台真实 SSH 开发机；三台并发/参数化、GPU vendor adapter、WS/Agent telemetry、Host 探测与错误分类尚未覆盖。
+- 下一步：将同一命令扩展为三台开发机多 target 验收，随后进入 WP4.2 Host 管理增强（添加、探测、启停、Provider 能力、路径映射、重连状态与错误详情）。
+- GitHub：本切片待提交；建议 WP4 Issue #5 保持 Open / In Progress，待三台验收后再勾选 WP4.4/WP4.4a。
 
 ### 2026-11-29 · WP4.4 Host 资源遥测最小闭环
 

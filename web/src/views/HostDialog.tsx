@@ -9,7 +9,7 @@ import {
   type HostTelemetry,
   type ProbeResult,
 } from '../lib/api';
-import { formatRelative } from '../lib/format';
+import { formatRelative, formatTelemetryExpiry } from '../lib/format';
 import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
 
 const KINDS: { kind: HostKind; title: string; hint: string }[] = [
@@ -17,6 +17,14 @@ const KINDS: { kind: HostKind; title: string; hint: string }[] = [
   { kind: 'ssh', title: 'SSH', hint: 'proxy through an SSH target' },
   { kind: 'ws', title: 'WS', hint: 'connect to an existing app-server' },
 ];
+
+const TELEMETRY_LABELS: Record<HostTelemetry['status'], string> = {
+  fresh: 'Fresh',
+  stale: 'Stale',
+  offline: 'Offline',
+  unsupported: 'Unsupported',
+  error: 'Error',
+};
 
 export function HostDialog({
   host,
@@ -310,9 +318,17 @@ export function HostDialog({
             <div className={`telemetry-panel telemetry-panel--${telemetry.status}`}>
               <div className="telemetry-head">
                 <span className="telemetry-title">Resources</span>
-                <span className="muted">
-                  {telemetry.sampledAt ? `sampled ${formatRelative(telemetry.sampledAt)}` : telemetry.status}
+                <span className={`telemetry-status telemetry-status--${telemetry.status}`}>
+                  {TELEMETRY_LABELS[telemetry.status]}
                 </span>
+              </div>
+              <div className="telemetry-meta">
+                {telemetry.sampledAt ? (
+                  <span className="muted">sampled {formatRelative(telemetry.sampledAt)}</span>
+                ) : null}
+                {formatTelemetryExpiry(telemetry.expiresAt) ? (
+                  <span className="muted">{formatTelemetryExpiry(telemetry.expiresAt)}</span>
+                ) : null}
               </div>
               {telemetry.error ? <div className="field-error">{telemetry.error}</div> : null}
               {telemetry.memory || telemetry.disk || telemetry.cpuPercent !== null ? (
