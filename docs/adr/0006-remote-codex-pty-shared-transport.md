@@ -50,8 +50,19 @@ port forward. The Gateway observer and native TUI would connect as separate
 WebSocket clients to that same app-server instance. The current SSH
 `app-server proxy` stdio stream is not itself a TUI attach endpoint.
 
-This topology is not approved for product use yet. Shared thread state does not
-prove that every server request is delivered to every connection. An earlier
+The Gateway-managed SSH observer now uses this topology for HostConnection:
+it starts a remote loopback-only app-server, opens a dedicated SSH local
+forward, and uses the forwarded WebSocket as the sole structured transport.
+The observer declares `requiredHumanApproval`; pending request IDs are bound
+to that transport and invalidated when it closes. A random bearer token remains
+in Gateway memory, while only its SHA-256 hash is passed to the remote process.
+The remote PID file and cleanup command include a unique runtime identity and
+verify the expected token hash in the process arguments before signaling it.
+Host replacement waits for the previous managed cleanup before opening a new
+runtime.
+
+This does not approve product SSH PTY yet. Shared thread state does not prove
+that every server request is delivered to every connection. An earlier
 isolated run answered `decline`, which was not among the provider-advertised
 decisions; the observer then saw the command item start and a new pending
 approval. That command outcome remains unknown and must not be described as a
@@ -69,8 +80,8 @@ elicitation, user-input routing, reconnect replay, or production ownership.
 Human-command approval is capability-gated, and reconnect replay behavior must
 be validated independently.
 
-The first implementation slice must therefore remain a diagnostic spike, not
-an SSH PTY feature. Extend the isolated fixture across request types and
+The managed observer is an implementation slice, not an SSH PTY feature.
+Before enabling SSH PTY, extend the isolated fixture across request types and
 reconnect behavior. Record whether the observer sees live state, receives each
 server request, can answer it through its own connection, and observes correct
 resolution after reconnect. Also test active turns, queued input, concurrent
@@ -89,9 +100,22 @@ bound to a non-loopback interface.
 
 This verifies SSH public-key authentication, local forwarding, the observer
 RPC path, and (in the later matching-version fixture) one TUI-originated
-command approval answered with an advertised `cancel`. The test uses only a
+command approval answered with an advertised `cancel`. The diagnostic test uses only a
 temporary SSH host, app-server, workspace, key, and synthetic model endpoint.
 It does not verify file-change approvals, other server-request types,
 queue/owner behavior, reconnect replay, or Gateway disconnect/restart behavior.
-No product SSH PTY path is enabled by this result; all those cases remain
-required before implementation approval.
+
+The optional product `HostConnection` transport uses the same remote-loopback
+and forwarded-WebSocket arrangement. A Windows-to-WSL smoke starts the real
+Gateway process, creates a Host, Workspace, and Codex thread through its HTTP
+API, then sends the normal stdin shutdown command. It verifies a successful
+Gateway exit and confirms that the remote app-server process and loopback
+listener disappear. The full fixture also checks one TUI-originated command
+approval using the advertised `cancel` decision. This does not cover abrupt
+Gateway termination/restart, SSH disconnect/reconnect recovery, or owner/
+handoff behavior.
+
+The new transport is explicitly opt-in per SSH Host; the existing
+`codex app-server proxy` remains the default. Product SSH PTY remains disabled.
+File-change and other request types, reconnect replay, queue/owner integration,
+disconnect/restart recovery and concurrent handoff remain required.

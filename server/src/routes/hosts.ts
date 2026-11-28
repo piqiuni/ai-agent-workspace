@@ -34,6 +34,13 @@ function normalizeInput(body: Record<string, unknown>): HostConfig | string {
       config.sshPort = port;
     }
     if (body.sshKeyPath) config.sshKeyPath = String(body.sshKeyPath).trim();
+    if (body.sshKnownHostsPath) config.sshKnownHostsPath = String(body.sshKnownHostsPath).trim();
+    if (body.codexSshTransport !== undefined) {
+      if (body.codexSshTransport !== "proxy" && body.codexSshTransport !== "managed-websocket") {
+        return "codexSshTransport must be proxy or managed-websocket";
+      }
+      config.codexSshTransport = body.codexSshTransport;
+    }
   }
   if (kind === "ws") {
     const url = String(body.wsUrl ?? "").trim();

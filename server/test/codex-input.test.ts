@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { PassThrough } from "node:stream";
 import path from "node:path";
 import test from "node:test";
 
@@ -9,6 +11,7 @@ const temp = await mkdtemp(path.join(tempBase, "workspace-codex-input-"));
 process.env.CODEX_HUB_DATA = temp;
 const { db, createUser, insertHost } = await import("../src/db.js");
 const { RpcError } = await import("../src/rpc/transport.js");
+const { HostConnection } = await import("../src/rpc/host-connection.js");
 const {
   assertStructuredApprovalOwner,
   codexInputStatus,
@@ -231,6 +234,190 @@ test("resuming an exited PTY revalidates live state under an owner fence", async
     channel: "pty",
     state: "ready",
   });
+});
+
+test("SSH HostConnection owns one forwarded app-server transport and cleans both SSH processes", async () => {
+  const host = insertHost("a", "host-ssh", {
+    name: "isolated ssh",
+    kind: "ssh",
+    sshTarget: "fixture@127.0.0.1",
+    codexSshTransport: "managed-websocket",
+    sshPort: 2222,
+    sshKeyPath: "C:\\fixture\\id_ed25519",
+    codexHome: "/tmp/codex-home",
+    codexBin: "/opt/codex/bin/codex",
+  });
+  const children: Array<{
+    command: string;
+    args: string[];
+    killed: boolean;
+  }> = [];
+  const websocketOptions: Array<{ url: string; headers: Record<string, string> }> = [];
+  const initializeParams: unknown[] = [];
+  let transportHandlers: {
+    onClose?: (error?: Error) => void;
+    onServerRequest?: (request: { id: string; method: string; params: Record<string, unknown> }) => void;
+  } = {};
+  let observedEvents: Array<{ method?: string; params?: Record<string, unknown> }> = [];
+  let now = 100;
+  const runtime = {
+    spawn(command: string, args: string[]) {
+      const child = new EventEmitter() as EventEmitter & {
+        exitCode: number | null;
+        stderr: PassThrough;
+        kill: () => boolean;
+      };
+      child.exitCode = null;
+      child.stderr = new PassThrough();
+      const record = { command, args, killed: false };
+      children.push(record);
+      child.kill = () => {
+        record.killed = true;
+        child.exitCode = 0;
+        child.emit("close", 0, null);
+        return true;
+      };
+      if (args.some((arg) => arg.includes("pid_file="))) {
+        child.exitCode = 0;
+        queueMicrotask(() => child.emit("close", 0, null));
+      }
+      return child as unknown as ReturnType<typeof import("node:child_process").spawn>;
+    },
+    async fetch() {
+      return { ok: true } as Response;
+    },
+    async sleep(ms: number) {
+      now += ms;
+    },
+    now: () => now,
+    async availablePort() {
+      return 45678;
+    },
+    createWebSocketTransport(url: string, headers: Record<string, string>) {
+      websocketOptions.push({ url, headers });
+      let closed = false;
+      let handlers: { onClose?: (error?: Error) => void } = {};
+      return {
+        async ready() {},
+        setHandlers(next: typeof transportHandlers) {
+          handlers = next;
+          transportHandlers = next;
+        },
+        async request<T>(method: string, params?: unknown): Promise<T> {
+          assert.equal(method, "initialize");
+          initializeParams.push(params);
+          return { userAgent: "codex-cli 0.172.0", codexHome: "/tmp/codex-home" } as T;
+        },
+        notify() {},
+        respond() {},
+        respondError() {},
+        close() {
+          closed = true;
+          handlers.onClose?.();
+        },
+        get closed() {
+          return closed;
+        },
+      } as unknown as import("../src/rpc/transport.js").WebSocketTransport;
+    },
+  };
+  const connection = new HostConnection(host, runtime);
+  await connection.ensureConnected();
+
+  assert.equal(connection.state.status, "online");
+  assert.equal(children.length, 2);
+  assert.equal(children.every(({ command }) => command === "ssh"), true);
+  const serverCommand = children[0]!.args.at(-1)!;
+  assert.match(serverCommand, /app-server/);
+  assert.match(serverCommand, /'--listen' 'ws:\/\/127\.0\.0\.1:\d+'/);
+  assert.match(serverCommand, /'--ws-auth' 'capability-token'/);
+  const tokenHash = serverCommand.match(/'--ws-token-sha256' '([a-f0-9]{64})'/)?.[1];
+  assert.ok(tokenHash);
+  assert.match(serverCommand, /CODEX_HOME='\/tmp\/codex-home'/);
+  assert.ok(children[1]!.args.includes("-N"));
+  assert.ok(children[1]!.args.includes("ExitOnForwardFailure=yes"));
+  assert.ok(children[1]!.args.some((arg) =>
+    arg.startsWith("127.0.0.1:45678:127.0.0.1:"),
+  ));
+  assert.equal(children.flatMap(({ args }) => args).some((arg) => arg.includes(websocketOptions[0]!.headers.Authorization.slice(7))), false);
+  assert.deepEqual(websocketOptions.map(({ url }) => url), ["ws://127.0.0.1:45678"]);
+  assert.match(websocketOptions[0]!.headers.Authorization, /^Bearer [a-f0-9]{64}$/);
+  assert.equal((initializeParams[0] as { capabilities: { requiredHumanApproval?: boolean } })
+    .capabilities.requiredHumanApproval, true);
+
+  const unsubscribe = connection.subscribe((event) => observedEvents.push(event));
+  transportHandlers.onServerRequest?.({
+    id: "native-approval-1",
+    method: "item/commandExecution/requestApproval",
+    params: { threadId: "thread-ssh" },
+  });
+  assert.equal(connection.listPendingRequests().length, 1);
+  assert.equal(connection.connected, true);
+  await connection.closeAsync();
+  unsubscribe();
+  assert.equal(connection.listPendingRequests().length, 0);
+  assert.ok(observedEvents.some((event) => event.method === "hub/requestInvalidated"));
+  assert.equal(connection.connected, false);
+  assert.equal(children.slice(0, 2).every(({ killed }) => killed), true);
+  const cleanupCommand = children.at(-1)!.args.at(-1)!;
+  assert.match(cleanupCommand, /ai-agent-workspace-codex-[a-f0-9]{32}\.pid/);
+  assert.match(cleanupCommand, new RegExp(tokenHash!));
+  assert.match(cleanupCommand, /ps -p/);
+});
+
+test("SSH HostConnection tears down partial runtime when the tunnel never becomes ready", async () => {
+  const host = insertHost("a", "host-ssh-failure", {
+    name: "isolated ssh failure",
+    kind: "ssh",
+    sshTarget: "fixture@127.0.0.1",
+    codexSshTransport: "managed-websocket",
+  });
+  const children: Array<{ killed: boolean; args: string[] }> = [];
+  let now = 0;
+  const runtime = {
+    spawn(_command: string, args: string[]) {
+      const child = new EventEmitter() as EventEmitter & {
+        exitCode: number | null;
+        stderr: PassThrough;
+        kill: () => boolean;
+      };
+      child.exitCode = null;
+      child.stderr = new PassThrough();
+      const record = { killed: false, args };
+      children.push(record);
+      child.kill = () => {
+        record.killed = true;
+        child.exitCode = 0;
+        child.emit("close", 0, null);
+        return true;
+      };
+      if (args.some((arg) => arg.includes("pid_file="))) {
+        child.exitCode = 0;
+        queueMicrotask(() => child.emit("close", 0, null));
+      }
+      return child as unknown as ReturnType<typeof import("node:child_process").spawn>;
+    },
+    async fetch() {
+      throw new Error("not ready");
+    },
+    async sleep(ms: number) {
+      now += ms;
+    },
+    now: () => now,
+    async availablePort() {
+      return 45679;
+    },
+    createWebSocketTransport() {
+      assert.fail("the WebSocket must not open before readiness");
+    },
+  };
+  const connection = new HostConnection(host, runtime);
+  await assert.rejects(connection.ensureConnected(), /not reachable through the SSH forward/);
+  assert.equal(connection.state.status, "offline");
+  assert.equal(children.length, 3);
+  assert.equal(children.slice(0, 2).every(({ killed }) => killed), true);
+  assert.ok(children[2]!.args.at(-1)!.includes("ai-agent-workspace-codex-"));
+  await connection.closeAsync();
 });
 
 test("startup recovery preserves dispatched unknown outcomes and releases pre-dispatch states", async () => {

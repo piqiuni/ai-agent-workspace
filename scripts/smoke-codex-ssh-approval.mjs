@@ -8,6 +8,7 @@ import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 
 const distro = process.env.CODEX_SSH_SMOKE_WSL_DISTRO ?? "Ubuntu-24.04";
@@ -36,6 +37,7 @@ let appServer;
 let tunnel;
 let observer;
 let pty;
+let productGateway;
 let resultProven = false;
 
 function shellQuote(value) {
@@ -170,6 +172,12 @@ async function stopRemoteProcess(process, pidFile, expectedArg, user) {
 }
 
 async function cleanup() {
+  if (productGateway?.child.exitCode === null) {
+    if (!productGateway.child.stdin.writableEnded) productGateway.child.stdin.end("shutdown\n");
+    const exited = await Promise.race([productGateway.done.then(() => true), delay(9000, false, { ref: false })]);
+    if (!exited) productGateway.child.kill();
+    await productGateway.done;
+  }
   for (const socket of sockets) socket.terminate();
   if (pty) pty.child.stdin.end();
   if (tunnel) tunnel.child.kill();
@@ -200,14 +208,16 @@ async function cleanup() {
 }
 
 try {
-  const [codexArg, smokeArg, archiveArg] = process.argv.slice(2);
-  assert.ok(codexArg && smokeArg && archiveArg,
-    "Pass the Windows Codex executable, Rust smoke executable, and official Linux Codex tar.gz");
-  const [codex, smoke, archive] = await Promise.all([
-    realpath(codexArg),
-    realpath(smokeArg),
-    realpath(archiveArg),
-  ]);
+  const productOnly = process.env.CODEX_SSH_SMOKE_PRODUCT_ONLY === "1";
+  const args = process.argv.slice(2);
+  const [codexArg, smokeArg, archiveArg] = productOnly ? [null, null, args[0]] : args;
+  assert.ok(archiveArg, "Pass the official Linux Codex tar.gz");
+  assert.ok(productOnly || (codexArg && smokeArg),
+    "Full mode also requires the Windows Codex executable and Rust smoke executable");
+  const archive = await realpath(archiveArg);
+  const [codex, smoke] = productOnly
+    ? [null, null]
+    : await Promise.all([realpath(codexArg), realpath(smokeArg)]);
   assert.equal(archive.split(/[\\/]/).at(-1), `${linuxCodexName}.tar.gz`);
 
   const keyDir = join(root, "ssh");
@@ -359,6 +369,95 @@ LogLevel VERBOSE
     ].join("\n");
   });
 
+  const hostPublicKey = runWsl(`cat ${shellQuote(`${remoteRoot}/host_ed25519.pub`)}`)
+    .split(/\r?\n/).find((line) => line.startsWith("ssh-ed25519 "));
+  assert.ok(hostPublicKey);
+  await writeFile(knownHostsPath, `[127.0.0.1]:${sshPort} ${hostPublicKey}\n`, { mode: 0o600 });
+  const gatewayPort = await freePort("127.0.0.1");
+  const gatewayUrl = `http://127.0.0.1:${gatewayPort}`;
+  productGateway = start(process.execPath, [
+    fileURLToPath(new URL("../server/dist/index.js", import.meta.url)),
+  ], {
+    cwd: root,
+    env: {
+      ...process.env,
+      HOST: "127.0.0.1",
+      PORT: String(gatewayPort),
+      CODEX_HUB_DATA: join(root, "hub-data"),
+      CODEX_HUB_ADMIN_USER: "",
+      CODEX_HUB_ADMIN_PASSWORD: "",
+      CODEX_HUB_SECRET: "",
+      CODEX_HUB_ALLOW_INITIAL_SETUP: "1",
+    },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  await until(() => {
+    assertRunning(productGateway);
+    return productGateway.stdout.includes(`listening on ${gatewayUrl}`);
+  }, "product Gateway startup");
+  let gatewayCookie = "";
+  async function gatewayRequest(path, body) {
+    const response = await fetch(`${gatewayUrl}${path}`, {
+      method: body ? "POST" : "GET",
+      headers: { "content-type": "application/json", cookie: gatewayCookie },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const cookie = response.headers.getSetCookie().find((value) => value.startsWith("ch_session="));
+    if (cookie) gatewayCookie = cookie.split(";")[0];
+    const result = await response.json();
+    assert.ok(response.ok, `${path}: ${response.status} ${JSON.stringify(result)}`);
+    return result;
+  }
+  await gatewayRequest("/api/auth/setup", { username: "ssh-smoke", password: randomBytes(16).toString("hex") });
+  const { host } = await gatewayRequest("/api/hosts", {
+    name: "isolated SSH smoke",
+    kind: "ssh",
+    sshTarget: `${user}@127.0.0.1`,
+    sshPort,
+    sshKeyPath: keyPath,
+    sshKnownHostsPath: knownHostsPath,
+    codexSshTransport: "managed-websocket",
+    codexHome: `${remoteRoot}/home`,
+    codexBin: remoteCodex,
+  });
+  const productWorkspace = `${remoteRoot}/workspace`;
+  const { workspace } = await gatewayRequest("/api/workspaces", {
+    hostId: host.id,
+    cwd: productWorkspace,
+    kind: "checkout",
+  });
+  const sessionsPath = `/api/hosts/${host.id}/sessions`;
+  const { sessionId } = await gatewayRequest(sessionsPath, {
+    provider: "codex",
+    workspaceId: workspace.id,
+    permission: "workspace",
+  });
+  assert.ok(sessionId);
+  const { session: productRead } = await gatewayRequest(`${sessionsPath}/${sessionId}`);
+  assert.equal(productRead.id, sessionId);
+  assert.equal(productRead.cwd, productWorkspace);
+  const remoteRuntimes = () => runWsl("ps -eo pid=,args=").split(/\r?\n/)
+    .filter((line) => line.trim().split(/\s+/)[1] === remoteCodex
+      && line.includes(" app-server --listen ws://127.0.0.1:"));
+  assert.equal(remoteRuntimes().length, 1, "one fixture app-server must be running");
+  const remotePort = remoteRuntimes()[0].match(/--listen ws:\/\/127\.0\.0\.1:(\d+)/)?.[1];
+  assert.ok(remotePort);
+  console.log(`Gateway API created and read SSH thread ${sessionId}.`);
+  productGateway.child.stdin.end("shutdown\n");
+  const [gatewayExit] = await Promise.race([
+    productGateway.done,
+    delay(9000, [null], { ref: false }),
+  ]);
+  assert.equal(gatewayExit, 0, productGateway.stderr || productGateway.stdout);
+  await until(() => remoteRuntimes().length === 0 && !runWsl("ss -H -ltn")
+    .split(/\r?\n/).some((line) => line.trim().split(/\s+/)[3] === `127.0.0.1:${remotePort}`),
+  "product remote process and listener released");
+
+  if (productOnly) {
+    resultProven = true;
+    console.log("Product HostConnection SSH observer and managed-runtime cleanup passed.");
+  } else {
   const linuxAppUrl = `ws://127.0.0.1:${appPort}`;
   appServer = start("wsl.exe", wslBashArgs(
     `echo $$ > ${shellQuote(`${remoteRoot}/app.pid`)}; exec env CODEX_HOME=${shellQuote(`${remoteRoot}/home`)} CODEX_SSH_FIXTURE_KEY=${shellQuote(modelKey)} ${shellQuote(remoteCodex)} app-server --listen ${shellQuote(linuxAppUrl)} --ws-auth capability-token --ws-token-sha256 ${shellQuote(appTokenHash)}`,
@@ -482,6 +581,7 @@ LogLevel VERBOSE
   );
   console.log(`SSH approval cancellation passed for thread ${threadId}; advertised decisions: ${approval.params.availableDecisions.join(", ")}.`);
   resultProven = true;
+  }
 } catch (error) {
   console.error(error);
   process.exitCode = 1;

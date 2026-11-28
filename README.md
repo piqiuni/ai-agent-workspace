@@ -8,8 +8,8 @@
 
 - 产品与架构方向：已确认。
 - Windows 桌面开发壳：WP1.1–WP1.5 已完成，Tauri 原生启动、Gateway sidecar、单实例、托盘、窗口恢复及 MSI/NSIS 安装升级流程已验证。
-- 当前进度：WP2.1 已将 Codex/AGY 会话导航改为项目优先，并通过桌面与手机布局检查。
-- 当前下一步：WP2.2 建立逻辑 Project 与跨 Host Workspace、路径、分支和 Worktree 的持久关联。
+- 当前进度：WP2.1–WP2.5 已完成；WP3.1 正在验收 Codex 输入所有权及 SSH app-server 共享传输。
+- 当前下一步：补齐 SSH 断连、重连、approval 类型和输入 owner/handoff 验收；SSH PTY 仍关闭。
 - 仓库：[piqiuni/ai-agent-workspace](https://github.com/piqiuni/ai-agent-workspace)（私有）；Issues 表示任务，Milestones 表示交付阶段，Projects 用于看板和状态跟踪。
 
 ## 从哪里开始
@@ -36,3 +36,27 @@
 Windows 原生开发需要 Rust MSVC toolchain、Visual Studio C++ Build Tools、Windows SDK 与 WebView2。开发期运行 `npm run tauri:dev`，阶段验收时才使用 `npm run tauri:build`。发布包会内置 Node runtime 和 Gateway 资源；开发期的 Gateway 数据与日志使用 App local data 目录，不写入仓库 `data/`。
 
 新项目以 `codex-hub` 为控制面主干；cc-gui、Codeg 和 Herdr 是指定模块的工程参考，不整仓替换或复制。
+
+## 隔离 SSH smoke
+
+`scripts/smoke-codex-ssh-approval.mjs` 在指定 WSL 发行版中创建临时 `sshd`、Linux Codex 和工作区，仅监听 loopback，并使用临时 SSH key、known_hosts、Hub 数据库和合成模型端点。脚本启动真实 Gateway，通过 HTTP API 创建与读取远端会话，验证正常退出能回收远端 app-server 进程及端口。完整模式还会验证 Windows 原生 TUI 与 observer 共用 app-server 时的 command approval `cancel`。测试只使用隔离会话和回环模型端点。
+
+前置条件：Windows 安装 Node 22、OpenSSH client、WSL 发行版（默认 `Ubuntu-24.04`，且已安装 `openssh-server`、`python3`、`iproute2`），并准备官方 Linux Codex tarball。当前已验证 Codex `0.172.0`。先运行 `npm run build`，产品 Gateway 生命周期模式只需：
+
+```powershell
+$env:CODEX_SSH_SMOKE_PRODUCT_ONLY = "1"
+node scripts/smoke-codex-ssh-approval.mjs "$env:TEMP\codex-x86_64-unknown-linux-musl.tar.gz"
+Remove-Item Env:CODEX_SSH_SMOKE_PRODUCT_ONLY
+```
+
+完整 TUI approval 模式另外需要版本匹配的 Windows Codex 与 Rust PTY fixture：
+
+```powershell
+cargo build --manifest-path scripts/codex-pty-smoke/Cargo.toml
+node scripts/smoke-codex-ssh-approval.mjs `
+  "C:\path\to\codex.exe" `
+  "scripts\codex-pty-smoke\target\debug\workspace-codex-pty-smoke.exe" `
+  "$env:TEMP\codex-x86_64-unknown-linux-musl.tar.gz"
+```
+
+失败时脚本保留隔离目录供诊断；成功时删除临时 fixture。该 smoke 不是 SSH PTY 已可供产品使用的声明。

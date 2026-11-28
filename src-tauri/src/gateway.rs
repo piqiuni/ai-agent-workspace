@@ -16,7 +16,8 @@ use url::Url;
 
 const DEFAULT_PORT: u16 = 8060;
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
-const STOP_TIMEOUT: Duration = Duration::from_secs(5);
+// Leave time for the Gateway's own seven-second shutdown deadline.
+const STOP_TIMEOUT: Duration = Duration::from_secs(9);
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -240,7 +241,15 @@ impl GatewayManager {
             let deadline = Instant::now() + STOP_TIMEOUT;
             loop {
                 match child.try_wait() {
-                    Ok(Some(_)) => break,
+                    Ok(Some(status)) => {
+                        if !status.success() {
+                            append_log(
+                                &self.status.log_path,
+                                &format!("Gateway shutdown: {status}"),
+                            );
+                        }
+                        break;
+                    }
                     Err(_) => break,
                     Ok(None) if Instant::now() >= deadline => {
                         let _ = child.kill();

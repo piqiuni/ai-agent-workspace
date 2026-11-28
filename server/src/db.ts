@@ -23,6 +23,8 @@ export interface HostConfig {
   sshTarget?: string;
   sshPort?: number;
   sshKeyPath?: string;
+  sshKnownHostsPath?: string;
+  codexSshTransport?: "proxy" | "managed-websocket";
   wsUrl?: string;
   codexHome?: string;
   codexBin?: string;

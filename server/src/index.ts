@@ -38,6 +38,7 @@ import {
 import { env } from "./env.js";
 import { apiErrorContract, apiErrorHandler } from "./apiErrors.js";
 import { idempotencyContract } from "./idempotency.js";
+import { closeHostConnections } from "./hub.js";
 
 const app = express();
 app.disable("x-powered-by");
@@ -350,13 +351,23 @@ const shutdown = (): void => {
 
   agentSocketServer.close();
   serviceSocketServer.close();
-  const forceClose = setTimeout(() => {
+  const closeHttp = setTimeout(() => {
     for (const client of clients) client.terminate();
     server.closeAllConnections();
   }, 2_000);
-  forceClose.unref();
+  const forceClose = setTimeout(() => {
+    process.stderr.write("Gateway shutdown exceeded its grace period; exiting.\n");
+    process.exit(1);
+  }, 7_000);
 
-  server.close(() => {
+  const serverClosed = new Promise<void>((resolve) => {
+    server.close(() => {
+      clearTimeout(closeHttp);
+      for (const client of clients) client.terminate();
+      resolve();
+    });
+  });
+  void Promise.allSettled([closeHostConnections(), serverClosed]).then(() => {
     clearTimeout(forceClose);
     process.exit(0);
   });

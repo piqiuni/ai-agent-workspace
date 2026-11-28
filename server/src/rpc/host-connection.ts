@@ -1,9 +1,19 @@
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
+import net from "node:net";
 import { StdioTransport, WebSocketTransport, type Notification, type ServerRequest, type Transport } from "./transport.js";
 import { env } from "../env.js";
 import type { HostConfig, HostRow } from "../db.js";
 import { agentHostState, agentTransportFor, agentVersionFor } from "../agents.js";
+
+export interface HostConnectionRuntime {
+  spawn: typeof spawn;
+  fetch: typeof fetch;
+  sleep: (ms: number) => Promise<void>;
+  now: () => number;
+  availablePort: () => Promise<number>;
+  createWebSocketTransport: (url: string, headers: Record<string, string>) => WebSocketTransport;
+}
 
 export type HostStatus = "unknown" | "online" | "offline" | "auth-required";
 
@@ -36,10 +46,21 @@ function quote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-export function sshArgs(config: HostConfig): string[] {
+function sshOptions(config: HostConfig): string[] {
   const args = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15"];
   if (config.sshKeyPath) args.push("-i", config.sshKeyPath, "-o", "IdentitiesOnly=yes");
+  if (config.sshKnownHostsPath) {
+    args.push(
+      "-o", "StrictHostKeyChecking=yes",
+      "-o", `UserKnownHostsFile=${config.sshKnownHostsPath}`,
+    );
+  }
   if (config.sshPort) args.push("-p", String(config.sshPort));
+  return args;
+}
+
+export function sshArgs(config: HostConfig): string[] {
+  const args = sshOptions(config);
   const target = String(config.sshTarget || "").trim();
   if (!target) throw new Error("sshTarget is required for an ssh host");
   args.push("--", target);
@@ -102,6 +123,33 @@ export function runRemoteInput(
   return { ok: result.status === 0, stdout: result.stdout || "", stderr: result.stderr || "" };
 }
 
+async function availableLoopbackPort(): Promise<number> {
+  const server = net.createServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    server.close();
+    throw new Error("could not allocate a local SSH forward port");
+  }
+  const { port } = address;
+  await new Promise<void>((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  });
+  return port;
+}
+
+const defaultRuntime: HostConnectionRuntime = {
+  spawn,
+  fetch,
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  now: Date.now,
+  availablePort: availableLoopbackPort,
+  createWebSocketTransport: (url, headers) => new WebSocketTransport(url, headers),
+};
+
 export class HostConnection {
   readonly host: HostRow;
   readonly state: HostState = {
@@ -113,7 +161,8 @@ export class HostConnection {
   };
 
   private transport: Transport | null = null;
-  private managedChild: ReturnType<typeof spawn> | null = null;
+  private managedChildren = new Set<ReturnType<typeof spawn>>();
+  private managedChildErrors = new Map<ReturnType<typeof spawn>, Error>();
   private listeners = new Set<(event: HostEvent) => void>();
   private pendingRequests = new Map<string, {
     request: PendingRequest;
@@ -121,11 +170,18 @@ export class HostConnection {
     transport: Transport;
   }>();
   private connecting: Promise<void> | null = null;
+  private managedCleanup: Promise<void> | null = null;
   private disposed = false;
   private lastUsedAt = Date.now();
   private managedToken: string | null = null;
+  private managedTerminalUrl: string | null = null;
+  private remoteCleanup: { pidFile: string; tokenHash: string } | null = null;
 
-  constructor(host: HostRow) {
+  constructor(
+    host: HostRow,
+    private readonly runtime: HostConnectionRuntime = defaultRuntime,
+    private readonly previousCleanup?: Promise<void>,
+  ) {
     this.host = host;
   }
 
@@ -196,6 +252,8 @@ export class HostConnection {
 
   async ensureConnected(): Promise<Transport> {
     if (this.disposed) throw new Error("host connection was replaced");
+    if (this.managedCleanup) await this.managedCleanup;
+    if (this.disposed) throw new Error("host connection was replaced");
     if (!this.connecting && this.transport && !this.transport.closed) {
       this.lastUsedAt = Date.now();
       return this.transport;
@@ -220,6 +278,9 @@ export class HostConnection {
 
     let transport: Transport;
     try {
+      if (this.previousCleanup) await this.previousCleanup;
+      if (this.managedCleanup) await this.managedCleanup;
+      if (this.disposed) throw new Error("host connection was replaced");
       if (config.kind === "agent") {
         const agentTransport = agentTransportFor(this.host.userId, this.host.id);
         if (!agentTransport) throw new Error("agent is not connected");
@@ -230,14 +291,17 @@ export class HostConnection {
         await wsTransport.ready();
         transport = wsTransport;
       } else if (config.kind === "ssh") {
-        transport = new StdioTransport({
-          command: "ssh",
-          args: [...sshArgs(config), remoteCommand(config, [config.codexBin || env.codexBin, "app-server", "proxy"])],
-        });
+        transport = config.codexSshTransport === "managed-websocket"
+          ? await this.openSshManaged(config)
+          : new StdioTransport({
+              command: "ssh",
+              args: [...sshArgs(config), remoteCommand(config, [config.codexBin || env.codexBin, "app-server", "proxy"])],
+            });
       } else {
         transport = await this.openLocalManaged(config);
       }
     } catch (error) {
+      await this.stopManagedChildren();
       this.state.status = "offline";
       this.state.error = (error as Error).message;
       throw error;
@@ -245,6 +309,7 @@ export class HostConnection {
 
     if (this.disposed) {
       transport.close();
+      await this.stopManagedChildren();
       throw new Error("host connection was replaced");
     }
     this.transport = transport;
@@ -255,6 +320,7 @@ export class HostConnection {
         if (this.transport === transport) {
           this.state.status = "offline";
           this.state.error = error?.message ?? "connection closed";
+          void this.stopManagedChildren();
         }
         this.detachTransport(transport);
       },
@@ -281,7 +347,11 @@ export class HostConnection {
         "initialize",
         {
           clientInfo: { name: "codex_hub", title: "codex-hub", version: "0.1.0" },
-          capabilities: { experimentalApi: true },
+          capabilities: {
+            experimentalApi: true,
+            ...(config.kind === "ssh" && config.codexSshTransport === "managed-websocket"
+              ? { requiredHumanApproval: true } : {}),
+          },
         },
         INIT_TIMEOUT_MS,
       );
@@ -298,6 +368,7 @@ export class HostConnection {
       this.state.error = message;
       this.detachTransport(transport);
       transport.close();
+      await this.stopManagedChildren();
       throw error;
     }
   }
@@ -312,7 +383,8 @@ export class HostConnection {
     const bin = config.codexBin || env.codexBin;
     const token = crypto.randomBytes(32).toString("hex");
     this.managedToken = token;
-    const child = spawn(bin, [
+    this.managedTerminalUrl = `ws://127.0.0.1:${port}`;
+    const child = this.runtime.spawn(bin, [
       "app-server",
       "--listen", `ws://127.0.0.1:${port}`,
       "--ws-auth", "capability-token",
@@ -322,25 +394,187 @@ export class HostConnection {
       windowsHide: true,
       env: { ...process.env, ...(config.codexHome ? { CODEX_HOME: config.codexHome } : {}) },
     });
-    this.managedChild = child;
-    const started = Date.now();
-    while (Date.now() - started < 15_000) {
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      if (child.exitCode !== null) {
-        throw new Error(`codex app-server exited with code ${child.exitCode}`);
-      }
+    this.trackManagedChild(child);
+    const started = this.runtime.now();
+    while (this.runtime.now() - started < 15_000) {
+      await this.runtime.sleep(250);
+      this.assertManagedChildRunning(child, "codex app-server");
       try {
-        const response = await fetch(`http://127.0.0.1:${port}/readyz`);
-        if (response.ok) break;
+        const response = await this.runtime.fetch(`http://127.0.0.1:${port}/readyz`);
+        if (response.ok) return this.openManagedWebSocket(`ws://127.0.0.1:${port}`, token);
       } catch {
         /* not ready yet */
       }
     }
-    const transport = new WebSocketTransport(`ws://127.0.0.1:${port}`, {
-      Authorization: `Bearer ${token}`,
+    throw new Error("managed Codex app-server did not become ready");
+  }
+
+  private async openSshManaged(config: HostConfig): Promise<Transport> {
+    const target = String(config.sshTarget || "").trim();
+    if (!target) throw new Error("sshTarget is required for an ssh host");
+    const remotePort = crypto.randomInt(20_000, 60_000);
+    const localPort = await this.runtime.availablePort();
+    if (this.disposed) throw new Error("host connection was replaced");
+    const token = crypto.randomBytes(32).toString("hex");
+    const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+    const runtimeId = crypto.randomBytes(16).toString("hex");
+    const pidFile = `/tmp/ai-agent-workspace-codex-${runtimeId}.pid`;
+    const bin = config.codexBin || env.codexBin;
+    const server = this.runtime.spawn("ssh", [
+      ...sshArgs(config),
+      remoteCommand(config, [
+        "sh", "-c",
+        `umask 077; (set -C; printf '%s\\n' "$$" > ${quote(pidFile)}) || exit 1; exec "$@"`,
+        "ai-agent-workspace-codex",
+        bin,
+        "app-server",
+        "--listen", `ws://127.0.0.1:${remotePort}`,
+        "--ws-auth", "capability-token",
+        "--ws-token-sha256", tokenHash,
+      ]),
+    ], { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
+    this.trackManagedChild(server);
+    this.remoteCleanup = { pidFile, tokenHash };
+
+    const tunnel = this.runtime.spawn("ssh", [
+      ...sshOptions(config),
+      "-N",
+      "-o", "ExitOnForwardFailure=yes",
+      "-L", `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`,
+      "--", target,
+    ], { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
+    this.trackManagedChild(tunnel);
+
+    const url = `ws://127.0.0.1:${localPort}`;
+    try {
+      const started = this.runtime.now();
+      while (this.runtime.now() - started < 15_000) {
+        await this.runtime.sleep(250);
+        this.assertManagedChildRunning(server, "remote Codex app-server SSH session");
+        this.assertManagedChildRunning(tunnel, "SSH local forward");
+        try {
+          const response = await this.runtime.fetch(`http://127.0.0.1:${localPort}/readyz`, {
+            signal: AbortSignal.timeout(500),
+          });
+          if (response.ok) {
+            this.managedToken = token;
+            this.managedTerminalUrl = url;
+            return await this.openManagedWebSocket(url, token);
+          }
+        } catch {
+          /* wait for the remote listener and forward */
+        }
+      }
+      throw new Error("remote Codex app-server was not reachable through the SSH forward");
+    } catch (error) {
+      await this.stopManagedChildren();
+      throw error;
+    }
+  }
+
+  private async openManagedWebSocket(url: string, token: string): Promise<Transport> {
+    const transport = this.runtime.createWebSocketTransport(url, { Authorization: `Bearer ${token}` });
+    try {
+      await transport.ready();
+      return transport;
+    } catch (error) {
+      transport.close();
+      throw error;
+    }
+  }
+
+  private trackManagedChild(child: ReturnType<typeof spawn>): void {
+    this.managedChildren.add(child);
+    child.once("error", (error) => this.managedChildErrors.set(child, error));
+    child.once("close", () => {
+      if (!this.managedChildren.delete(child)) return;
+      this.transport?.close();
     });
-    await transport.ready();
-    return transport;
+    child.stderr?.on("data", () => {
+      /* SSH and Codex diagnostics stay out of the API response and logs. */
+    });
+  }
+
+  private assertManagedChildRunning(child: ReturnType<typeof spawn>, label: string): void {
+    if (this.disposed) throw new Error("host connection was replaced");
+    const error = this.managedChildErrors.get(child);
+    if (error) throw new Error(`${label} failed: ${error.message}`);
+    if (child.exitCode !== null || child.signalCode || child.killed) {
+      throw new Error(`${label} exited with code ${child.exitCode}`);
+    }
+  }
+
+  private stopManagedChildren(): Promise<void> {
+    if (this.managedCleanup) return this.managedCleanup;
+    const children = [...this.managedChildren];
+    const remoteCleanup = this.remoteCleanup;
+    this.managedToken = null;
+    this.managedTerminalUrl = null;
+    this.remoteCleanup = null;
+    const cleanup = (async () => {
+      for (const child of [...children].reverse()) {
+        if (child.exitCode !== null) continue;
+        try {
+          child.kill();
+        } catch {
+          /* best-effort process cleanup */
+        }
+      }
+      await Promise.all(children.map((child) => new Promise<void>((resolve) => {
+        if (child.exitCode !== null) return resolve();
+        const timer = setTimeout(resolve, 2_000);
+        child.once("close", () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      })));
+      this.managedChildren.clear();
+      this.managedChildErrors.clear();
+      if (remoteCleanup && this.host.config.kind === "ssh") {
+        const script = [
+          `pid_file=${quote(remoteCleanup.pidFile)}`,
+          `expected=${quote(remoteCleanup.tokenHash)}`,
+          'if [ -r "$pid_file" ]; then',
+          '  pid=$(cat "$pid_file")',
+          '  case "$pid" in ""|*[!0-9]*) exit 0 ;; esac',
+          '  args=$(ps -p "$pid" -o args= 2>/dev/null || true)',
+          '  case "$args" in *"$expected"*) kill -TERM "$pid" 2>/dev/null || true ;; esac',
+          '  rm -f -- "$pid_file"',
+          'fi',
+        ].join("\n");
+        try {
+          const cleanup = this.runtime.spawn("ssh", [
+            ...sshArgs(this.host.config),
+            remoteCommand(this.host.config, ["sh", "-c", script]),
+          ], { stdio: "ignore", windowsHide: true });
+          const closed = await new Promise<boolean>((resolve) => {
+            if (cleanup.exitCode !== null) return resolve(true);
+            const timer = setTimeout(() => resolve(false), 3_000);
+            cleanup.once("close", () => {
+              clearTimeout(timer);
+              resolve(true);
+            });
+            cleanup.once("error", () => {
+              clearTimeout(timer);
+              resolve(true);
+            });
+          });
+          if (!closed && cleanup.exitCode === null) {
+            try {
+              cleanup.kill();
+            } catch {
+              /* the Gateway must not wait indefinitely for SSH cleanup */
+            }
+          }
+        } catch {
+          /* SSH may already be unavailable; never broaden remote process cleanup. */
+        }
+      }
+    })();
+    this.managedCleanup = cleanup.finally(() => {
+      this.managedCleanup = null;
+    });
+    return this.managedCleanup;
   }
 
   async managedCodexTerminalTarget(): Promise<{
@@ -353,9 +587,11 @@ export class HostConnection {
       throw new Error("Native Codex terminal is currently available only on the Gateway host");
     }
     await this.ensureConnected();
-    if (!this.managedToken) throw new Error("managed Codex app-server is unavailable");
+    if (!this.managedToken || !this.managedTerminalUrl) {
+      throw new Error("managed Codex app-server is unavailable");
+    }
     return {
-      url: `ws://127.0.0.1:${managedCodexAppServerPort(this.host.id)}`,
+      url: this.managedTerminalUrl,
       token: this.managedToken,
       binary: this.host.config.codexBin || env.codexBin,
       ...(this.host.config.codexHome ? { codexHome: this.host.config.codexHome } : {}),
@@ -382,17 +618,17 @@ export class HostConnection {
   }
 
   close(): void {
+    void this.closeAsync();
+  }
+
+  closeAsync(): Promise<void> {
     this.disposed = true;
     const transport = this.transport;
     if (transport) {
       transport.close();
       this.detachTransport(transport);
     }
-    try {
-      this.managedChild?.kill();
-    } catch {
-      /* ignore */
-    }
-    this.managedChild = null;
+    const cleanup = this.stopManagedChildren();
+    return Promise.allSettled([cleanup, this.connecting, this.previousCleanup]).then(() => undefined);
   }
 }
