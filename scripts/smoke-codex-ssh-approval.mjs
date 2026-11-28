@@ -17,18 +17,22 @@ const linuxCodexName = "codex-x86_64-unknown-linux-musl";
 const modelKey = randomBytes(32).toString("hex");
 const wsToken = randomBytes(32).toString("hex");
 const approvalPrompt = "Smoke: request approval fixture";
+const fileApprovalPrompt = "Smoke: request file approval fixture";
 const root = await mkdtemp(join(tmpdir(), "codex-ssh-approval-"));
 const remoteRoot = `/tmp/codex-ssh-approval-${randomBytes(8).toString("hex")}`;
 const localChildren = new Set();
 const sockets = new Set();
 const modelBodies = [];
+const modelCatalogRequests = [];
 const timeoutMs = 30_000;
+let modelFixtureError;
 let modelServer;
 let modelPort;
 let sshPort;
 let appPort;
 let remoteModelPort;
 let appUrl;
+let remoteAppUrl;
 let appTokenHash;
 let remoteCodex;
 let sshConfigPath;
@@ -182,7 +186,43 @@ async function connectObserver() {
   };
 }
 
+function summarizeModelRequest(body) {
+  const request = JSON.parse(body);
+  return {
+    model: request.model,
+    tools: request.tools?.map((tool) => tool.name ?? tool.type),
+    inputTypes: Array.isArray(request.input)
+      ? request.input.slice(-8).map((item) => item.type ?? item.role ?? "unknown")
+      : typeof request.input,
+  };
+}
+
 const textInput = (text) => [{ type: "text", text, text_elements: [] }];
+
+const modelInfo = {
+  slug: "gpt-5.2",
+  display_name: "GPT-5.2",
+  description: null,
+  supported_reasoning_levels: [],
+  shell_type: "unified_exec",
+  visibility: "list",
+  supported_in_api: true,
+  priority: 1,
+  availability_nux: null,
+  upgrade: null,
+  base_instructions: "You are a coding assistant.",
+  model_messages: null,
+  default_reasoning_summary: "auto",
+  support_verbosity: false,
+  default_verbosity: null,
+  apply_patch_tool_type: "freeform",
+  truncation_policy: { mode: "bytes", limit: 10_000 },
+  supports_image_detail_original: false,
+  context_window: null,
+  auto_compact_token_limit: null,
+  effective_context_window_percent: 95,
+  experimental_supported_tools: [],
+};
 
 async function stopRemoteProcess(process, pidFile, expectedArg, user) {
   if (!process) return;
@@ -216,7 +256,7 @@ async function cleanup() {
   for (const socket of sockets) socket.terminate();
   if (pty) pty.child.stdin.end();
   if (tunnel) tunnel.child.kill();
-  await stopRemoteProcess(appServer, `${remoteRoot}/app.pid`, appUrl);
+  await stopRemoteProcess(appServer, `${remoteRoot}/app.pid`, remoteAppUrl ?? appUrl);
   await stopRemoteProcess(sshd, `${remoteRoot}/sshd.pid`, sshConfigPath, "root");
   await closeServer(modelServer);
 
@@ -273,17 +313,26 @@ try {
   appTokenHash = createHash("sha256").update(wsToken).digest("hex");
   remoteCodex = `${remoteRoot}/bin/${linuxCodexName}`;
   sshConfigPath = `${remoteRoot}/sshd_config`;
-  const modelConfig = `
+  const modelConfig = ({ discoverCatalog = false } = {}) => {
+    const featureConfig = discoverCatalog
+      ? "[features]\napi_key_model_discovery = true\n\n"
+      : "";
+    const catalogUrlConfig = discoverCatalog
+      ? `model_catalog_url = "http://127.0.0.1:${remoteModelPort}/v1/models"\n`
+      : "";
+    return `
 model = "gpt-5.2"
 model_provider = "ssh_fixture"
 check_for_update_on_startup = false
 
+${featureConfig}
 [model_providers.ssh_fixture]
 name = "SSH approval fixture"
 base_url = "http://127.0.0.1:${remoteModelPort}/v1"
-env_key = "CODEX_SSH_FIXTURE_KEY"
+${catalogUrlConfig}env_key = "CODEX_SSH_FIXTURE_KEY"
 wire_api = "responses"
 `;
+  };
   const sshdConfig = `
 Port ${sshPort}
 ListenAddress 127.0.0.1
@@ -308,7 +357,7 @@ LogLevel VERBOSE
     `tar -xzf ${shellQuote(archiveWsl)} -C "$root/bin"`,
     `chmod 700 "$root/bin"`,
     `printf '%s\\n' ${shellQuote(publicKey)} > "$root/authorized_keys"`,
-    `printf '%s' ${shellQuote(Buffer.from(modelConfig).toString("base64"))} | base64 -d > "$root/home/config.toml"`,
+    `printf '%s' ${shellQuote(Buffer.from(modelConfig()).toString("base64"))} | base64 -d > "$root/home/config.toml"`,
     `printf '%s' ${shellQuote(Buffer.from(sshdConfig).toString("base64"))} | base64 -d > "$root/sshd_config"`,
     "chmod 600 \"$root/authorized_keys\" \"$root/home/config.toml\"",
     "ssh-keygen -q -t ed25519 -N '' -f \"$root/host_ed25519\"",
@@ -317,20 +366,65 @@ LogLevel VERBOSE
   runWsl(setupScript);
 
   modelServer = http.createServer(async (req, res) => {
-    if (req.url !== "/v1/responses" || req.method !== "POST") {
-      res.writeHead(404).end();
+    const requestUrl = new URL(req.url, "http://127.0.0.1");
+    if (requestUrl.pathname === "/v1/models" && req.method === "GET") {
+      const authorizationPresent = req.headers.authorization === `Bearer ${modelKey}`;
+      modelCatalogRequests.push({
+        url: req.url,
+        authorizationPresent,
+        responseStatus: authorizationPresent ? 200 : 401,
+      });
+      if (!authorizationPresent) {
+        res.writeHead(401).end();
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ models: [modelInfo] }));
       return;
     }
     if (req.headers.authorization !== `Bearer ${modelKey}`) {
       res.writeHead(401).end();
       return;
     }
+    if (requestUrl.pathname !== "/v1/responses" || req.method !== "POST") {
+      res.writeHead(404).end();
+      return;
+    }
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = Buffer.concat(chunks).toString();
     modelBodies.push(body);
-    const output = body.includes(approvalPrompt)
+    const request = JSON.parse(body);
+    if (body.includes(fileApprovalPrompt)
+      && !request.tools?.some((tool) => tool.name === "apply_patch")) {
+      modelFixtureError = new Error(
+        [
+          "Codex did not register apply_patch for the file-approval request.",
+          `Model: ${JSON.stringify(request.model)}`,
+          `Tools: ${JSON.stringify(request.tools?.map((tool) => tool.name ?? tool.type) ?? [])}`,
+          `Model catalog: ${JSON.stringify(modelCatalogRequests)}`,
+          `App-server stderr: ${appServer?.stderr.slice(-3000) ?? ""}`,
+        ].join("\n"),
+      );
+      res.writeHead(500, { "content-type": "application/json" })
+        .end(JSON.stringify({ error: { message: modelFixtureError.message } }));
+      return;
+    }
+    const output = body.includes(fileApprovalPrompt)
       ? [{
+          type: "custom_tool_call",
+          id: `fc_ssh_file_fixture_${modelBodies.length}`,
+          call_id: `call_ssh_file_fixture_${modelBodies.length}`,
+          name: "apply_patch",
+          input: [
+            "*** Begin Patch",
+            "*** Add File: file-approval-executed.txt",
+            "+Synthetic file approval smoke marker.",
+            "*** End Patch",
+          ].join("\n"),
+        }]
+      : body.includes(approvalPrompt)
+        ? [{
           type: "function_call",
           id: `fc_ssh_fixture_${modelBodies.length}`,
           call_id: `call_ssh_fixture_${modelBodies.length}`,
@@ -340,8 +434,8 @@ LogLevel VERBOSE
             sandbox_permissions: "require_escalated",
             justification: "Isolated SSH approval smoke fixture.",
           }),
-        }]
-      : [];
+          }]
+        : [];
     const response = {
       id: `resp_ssh_fixture_${modelBodies.length}`,
       object: "response",
@@ -350,23 +444,57 @@ LogLevel VERBOSE
     };
     const events = [
       ["response.created", { type: "response.created", response }],
-      ...output.flatMap((item, output_index) => [
-        ["response.output_item.added", { type: "response.output_item.added", output_index, item }],
-        ["response.output_item.done", { type: "response.output_item.done", output_index, item }],
-      ]),
+      ...output.flatMap((item, output_index) => {
+        if (item.type !== "custom_tool_call") {
+          return [
+            ["response.output_item.added", { type: "response.output_item.added", output_index, item }],
+            ["response.output_item.done", { type: "response.output_item.done", output_index, item }],
+          ];
+        }
+        const inProgress = { ...item, input: "", status: "in_progress" };
+        const completed = { ...item, status: "completed" };
+        return [
+          ["response.output_item.added", {
+            type: "response.output_item.added",
+            output_index,
+            item: inProgress,
+          }],
+          ["response.custom_tool_call_input.delta", {
+            type: "response.custom_tool_call_input.delta",
+            output_index,
+            item_id: item.id,
+            call_id: item.call_id,
+            delta: item.input,
+          }],
+          ["response.custom_tool_call_input.done", {
+            type: "response.custom_tool_call_input.done",
+            output_index,
+            item_id: item.id,
+            call_id: item.call_id,
+            input: item.input,
+          }],
+          ["response.output_item.done", {
+            type: "response.output_item.done",
+            output_index,
+            item: completed,
+          }],
+        ];
+      }),
       ["response.completed", {
         type: "response.completed",
         response: {
           ...response,
           status: "completed",
-          output,
+          output: output.map((item) => item.type === "custom_tool_call"
+            ? { ...item, status: "completed" }
+            : item),
           usage: { input_tokens: 1, output_tokens: 0, total_tokens: 1 },
         },
       }],
     ];
     res.writeHead(200, { "content-type": "text/event-stream" });
-    for (const [type, event] of events) {
-      res.write(`event: ${type}\ndata: ${JSON.stringify(event)}\n\n`);
+    for (const [sequence_number, [type, event]] of events.entries()) {
+      res.write(`event: ${type}\ndata: ${JSON.stringify({ ...event, sequence_number })}\n\n`);
     }
     res.end();
   });
@@ -523,9 +651,33 @@ LogLevel VERBOSE
     resultProven = true;
     console.log("Product HostConnection SSH observer and managed-runtime cleanup passed.");
   } else {
-  const linuxAppUrl = `ws://127.0.0.1:${appPort}`;
+  remoteAppUrl = `ws://127.0.0.1:${appPort}`;
+  runWsl(`printf '%s' ${shellQuote(Buffer.from(modelConfig({ discoverCatalog: true })).toString("base64"))} | base64 -d > ${shellQuote(`${remoteRoot}/home/config.toml`)}`);
+  tunnel = start("ssh.exe", [
+    "-N", "-T",
+    "-p", String(sshPort),
+    "-i", keyPath,
+    "-o", "IdentitiesOnly=yes",
+    "-o", "BatchMode=yes",
+    "-o", "StrictHostKeyChecking=no",
+    "-o", `UserKnownHostsFile=${knownHostsPath}`,
+    "-o", "ExitOnForwardFailure=yes",
+    "-L", `127.0.0.1:${localAppPort}:127.0.0.1:${appPort}`,
+    "-R", `127.0.0.1:${remoteModelPort}:127.0.0.1:${modelPort}`,
+    `${user}@127.0.0.1`,
+  ]);
+  await until(() => {
+    assertRunning(tunnel);
+    try {
+      return runWsl("ss -H -ltn").split(/\r?\n/)
+        .some((line) => line.trim().split(/\s+/)[3] === `127.0.0.1:${remoteModelPort}`);
+    } catch {
+      return false;
+    }
+  }, "SSH remote-forward model catalog readiness");
+
   appServer = start("wsl.exe", wslBashArgs(
-    `echo $$ > ${shellQuote(`${remoteRoot}/app.pid`)}; exec env CODEX_HOME=${shellQuote(`${remoteRoot}/home`)} CODEX_SSH_FIXTURE_KEY=${shellQuote(modelKey)} ${shellQuote(remoteCodex)} app-server --listen ${shellQuote(linuxAppUrl)} --ws-auth capability-token --ws-token-sha256 ${shellQuote(appTokenHash)}`,
+    `echo $$ > ${shellQuote(`${remoteRoot}/app.pid`)}; exec env CODEX_HOME=${shellQuote(`${remoteRoot}/home`)} CODEX_SSH_FIXTURE_KEY=${shellQuote(modelKey)} ${shellQuote(remoteCodex)} app-server --listen ${shellQuote(remoteAppUrl)} --ws-auth capability-token --ws-token-sha256 ${shellQuote(appTokenHash)}`,
   ));
   await until(() => {
     assertRunning(appServer);
@@ -556,19 +708,6 @@ LogLevel VERBOSE
     ].join("\n");
   });
 
-  tunnel = start("ssh.exe", [
-    "-N", "-T",
-    "-p", String(sshPort),
-    "-i", keyPath,
-    "-o", "IdentitiesOnly=yes",
-    "-o", "BatchMode=yes",
-    "-o", "StrictHostKeyChecking=no",
-    "-o", `UserKnownHostsFile=${knownHostsPath}`,
-    "-o", "ExitOnForwardFailure=yes",
-    "-L", `127.0.0.1:${localAppPort}:127.0.0.1:${appPort}`,
-    "-R", `127.0.0.1:${remoteModelPort}:127.0.0.1:${modelPort}`,
-    `${user}@127.0.0.1`,
-  ]);
   await until(async () => {
     assertRunning(tunnel);
     try {
@@ -585,7 +724,7 @@ LogLevel VERBOSE
   const workspace = `${remoteRoot}/workspace`;
   const { thread } = await observer.rpc("thread/start", {
     cwd: workspace,
-    sandbox: "workspace-write",
+    sandbox: "read-only",
     approvalPolicy: "on-request",
   });
   const threadId = thread.id;
@@ -612,6 +751,15 @@ LogLevel VERBOSE
   const approvalStart = observer.messages.length;
   pty.child.stdin.write("approval\n");
   await until(() => modelBodies.some((body) => body.includes(approvalPrompt)), "synthetic approval response");
+  assert.ok(
+    modelCatalogRequests.some((request) => request.authorizationPresent),
+    `Codex did not load the authenticated fixture model catalog: ${JSON.stringify(modelCatalogRequests)}`,
+  );
+  assert.equal(
+    JSON.parse(modelBodies.find((body) => body.includes(approvalPrompt))).model,
+    "gpt-5.2",
+    "the command approval turn must use the fixture model",
+  );
   const approval = await until(() => observer.messages.slice(approvalStart).find((message) =>
     message.method === "item/commandExecution/requestApproval"
     && message.params.threadId === threadId), "TUI command approval delivered to SSH observer");
@@ -635,16 +783,136 @@ LogLevel VERBOSE
   );
 
   pty.child.stdin.end();
+  const [commandPtyCode] = await pty.done;
+  assert.equal(commandPtyCode, 0, pty.stderr);
+  pty = undefined;
+
+  const { thread: fileThread } = await observer.rpc("thread/start", {
+    cwd: workspace,
+    sandbox: "read-only",
+    approvalPolicy: "on-request",
+  });
+  const fileSeedStart = observer.messages.length;
+  const fileSeed = await observer.rpc("turn/start", {
+    threadId: fileThread.id,
+    input: textInput("Smoke: seed file approval fixture"),
+  });
+  await until(() => observer.messages.slice(fileSeedStart).some((event) =>
+    event.method === "turn/completed" && event.params.threadId === fileThread.id
+    && event.params.turn.id === fileSeed.turn.id),
+  "remote file approval seed turn");
+
+  pty = start(smoke, [codex, "--shared-observed", appUrl, fileThread.id], {
+    cwd: root,
+    env: { ...process.env, CODEX_SHARED_FIXTURE_WS_TOKEN: wsToken },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  await until(() => {
+    assertRunning(pty);
+    return pty.stdout.includes(`Fixture thread attached: ${fileThread.id}`);
+  }, "native TUI attached for file approval");
+
+  const fileApprovalStart = observer.messages.length;
+  const fileTurn = await observer.rpc("turn/start", {
+    threadId: fileThread.id,
+    input: textInput(fileApprovalPrompt),
+  });
+  await until(
+    () => {
+      if (modelFixtureError) throw modelFixtureError;
+      return modelBodies.some((body) => body.includes(fileApprovalPrompt));
+    },
+    "synthetic file approval response",
+    timeoutMs,
+      () => JSON.stringify({
+      modelRequestCount: modelBodies.length,
+        lastModelRequest: modelBodies.length
+          ? summarizeModelRequest(modelBodies.at(-1))
+          : null,
+      tuiExitCode: pty.child.exitCode,
+        tuiStdoutTail: pty.stdout.slice(-1600),
+        tuiStderrTail: pty.stderr.slice(-1200),
+        observerTail: observer.messages.slice(fileApprovalStart)
+          .filter((message) => !["thread/tokenUsage/updated", "account/rateLimits/updated"]
+            .includes(message.method))
+          .slice(-30)
+          .map((message) => ({
+        method: message.method,
+        threadId: message.params?.threadId,
+          turnId: message.params?.turn?.id,
+          itemType: message.params?.item?.type,
+          itemStatus: message.params?.item?.status,
+          warning: message.params?.message,
+          error: message.params?.error,
+      })),
+    }),
+  );
+  const fileApproval = await until(
+    () => observer.messages.slice(fileApprovalStart).find((message) =>
+      message.method === "item/fileChange/requestApproval"
+      && message.params.threadId === fileThread.id),
+    "file-change approval delivered to SSH observer",
+    timeoutMs,
+    () => JSON.stringify({
+      turnId: fileTurn.turn.id,
+      modelRequestCount: modelBodies.length,
+      lastModelRequest: modelBodies.length
+        ? summarizeModelRequest(modelBodies.at(-1))
+        : null,
+      tuiExitCode: pty.child.exitCode,
+      tuiStdoutTail: pty.stdout.slice(-1600),
+      tuiStderrTail: pty.stderr.slice(-1200),
+      events: observer.messages.slice(fileApprovalStart)
+        .filter((message) => !["thread/tokenUsage/updated", "account/rateLimits/updated"]
+          .includes(message.method))
+        .slice(-30)
+        .map((message) => ({
+        method: message.method,
+        threadId: message.params?.threadId,
+        turnId: message.params?.turn?.id,
+        itemType: message.params?.item?.type,
+        itemStatus: message.params?.item?.status,
+        error: message.params?.error,
+      })),
+      fileMarkerExists: runWsl(
+        `test -e ${shellQuote(`${workspace}/file-approval-executed.txt`)} && echo yes || echo no`,
+      ).trim().endsWith("yes"),
+    }),
+  );
+  for (const field of ["itemId", "turnId", "threadId", "startedAtMs"]) {
+    assert.ok(fileApproval.params[field], `file-change approval must include ${field}`);
+  }
+  observer.respond(fileApproval.id, { decision: "cancel" });
+  await until(() => observer.messages.slice(fileApprovalStart).some((message) =>
+    message.method === "turn/completed" && message.params.threadId === fileThread.id
+      && message.params.turn.id === fileTurn.turn.id),
+  "file approval turn reaches a terminal event");
+  const { thread: finalFileThread } = await observer.rpc("thread/read", { threadId: fileThread.id });
+  assert.equal(finalFileThread.status.type, "idle", "file approval thread must return to idle");
+  const fileMarker = `${workspace}/file-approval-executed.txt`;
+  assert.equal(
+    runWsl(`test ! -e ${shellQuote(fileMarker)} && echo MARKER_ABSENT`).trim().split(/\r?\n/).at(-1),
+    "MARKER_ABSENT",
+    "synthetic file change must not be applied after cancellation",
+  );
+
+  pty.child.stdin.end();
   const [ptyCode] = await pty.done;
   assert.equal(ptyCode, 0, pty.stderr);
-  await stopRemoteProcess(appServer, `${remoteRoot}/app.pid`, linuxAppUrl);
+  await stopRemoteProcess(appServer, `${remoteRoot}/app.pid`, remoteAppUrl);
   appServer = undefined;
+  remoteAppUrl = undefined;
   assert.equal(
     runWsl(`test ! -e ${shellQuote(marker)} && echo MARKER_ABSENT`).trim().split(/\r?\n/).at(-1),
     "MARKER_ABSENT",
     "synthetic command marker must remain absent after app-server shutdown",
   );
-  console.log(`SSH approval cancellation passed for thread ${threadId}; advertised decisions: ${approval.params.availableDecisions.join(", ")}.`);
+  assert.equal(
+    runWsl(`test ! -e ${shellQuote(fileMarker)} && echo MARKER_ABSENT`).trim().split(/\r?\n/).at(-1),
+    "MARKER_ABSENT",
+    "synthetic file change marker must remain absent after app-server shutdown",
+  );
+  console.log(`SSH command and file-change approval cancellation passed for thread ${threadId}; command decisions: ${approval.params.availableDecisions.join(", ")}; file decision: cancel.`);
   resultProven = true;
   }
 } catch (error) {

@@ -197,7 +197,7 @@ wire_api = "responses"
             writer.flush()?;
         }
         if shared.is_some() {
-            wait_for_output(&rx, &["for shortcuts", "Smoke: seed fixture session"])?;
+            wait_for_output(&rx, &["for shortcuts", "Smoke: seed"])?;
         } else if remote {
             wait_for_output(&rx, &["for shortcuts", "To get started, describe a task"])?;
         } else {

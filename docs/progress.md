@@ -1,10 +1,10 @@
 # 开发进度
 
-- 更新时间：2026-11-28
+- 更新时间：2026-11-29
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：继续验收 SSH managed transport 的真实 Provider request 类型与 reconnect replay，再覆盖断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：继续验收 SSH approval replay、断连期间 owner/queue/handoff 守卫、Gateway 强杀/重启和 SSH server 离线；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -36,6 +36,16 @@
 - 验证：`npm run typecheck`、`npm test`（27/27）、`git diff --check` 通过。
 - 边界：这是合成 HostConnection lifecycle fixture，不是实际 Codex 对 file-change approval 或 reconnect replay 的 SSH 端到端证明。真实 SSH smoke 仍只覆盖一类 command approval；owner/queue/handoff 断连行为、Gateway 强杀/重启和 SSH PTY 继续待验收。
 - GitHub：WP3 Issue #4 与 M1 Project 卡保持 Open / In Progress；不启用 SSH PTY。
+
+### 2026-11-29 · SSH managed approval 真实端到端验收
+
+- 结果：完整 Windows-to-WSL smoke 通过。真实 Gateway 经 HTTP API 创建并读取 managed SSH Codex thread；终止唯一 SSH local-forward 后 Host 变为 offline，旧远端 app-server 与 listener 被清理；下一次 Provider 请求自动重连并读取同一 thread/cwd，Host 恢复 online 且只保留一个 runtime；正常 `shutdown` 退出码为 0。
+- 审批：匹配版本的 Windows/Linux Codex CLI `0.172.0` 在同一远端 loopback app-server 上验证 TUI-originated command approval 与 observer-originated file-change approval。command request 确认 `availableDecisions` 包含 `cancel` 后回执；file-change request 按 `0.172.0` 协议校验 `itemId`、`turnId`、`threadId`、`startedAtMs`，发送 `cancel`。两个 turn 均回到 idle，command/file marker 在回执后和 app-server 停止后均不存在。
+- Fixture 修正：模型 catalog 增加必需的 `base_instructions`，避免 Codex 0.172.0 将模型降级为 unknown metadata 而不注册 `apply_patch`。file-change approval 不携带 command approval 的 `availableDecisions`，验收按其独立 response schema 执行。
+- 文件：更新 `scripts/smoke-codex-ssh-approval.mjs`、`scripts/codex-pty-smoke/README.md`、`README.md`。
+- 边界：这证明 managed SSH observer/approval transport 和正常断连重连，不证明产品 SSH PTY 已可用；Gateway 强杀/重启、SSH server 主机离线、approval replay、owner/queue/handoff 并发换手、远端 PTY cwd/生命周期仍待验收。SSH PTY 继续关闭。
+- 验证：`node --check scripts/smoke-codex-ssh-approval.mjs`、完整 SSH smoke 通过；全量 Node/Rust 检查在本轮收尾。
+- GitHub：WP3 Issue #4 与 M1 Project 卡继续保持 Open / In Progress。
 
 ### 2026-11-28 · SSH HostConnection 共享 app-server transport
 

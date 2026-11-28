@@ -72,13 +72,15 @@ A later fresh SSH-forwarded fixture used matching Windows/Linux Codex CLI
 `0.172.0` versions. A second WebSocket client declaring
 `requiredHumanApproval` received the TUI-originated
 `item/commandExecution/requestApproval`, verified that `cancel` was advertised,
-and returned it using the original JSON-RPC request ID. The turn reached a
-terminal state, the thread returned to idle, and the synthetic command marker
-was absent both before and after app-server shutdown. This verifies one
-command-approval request type only; it does not prove file-change approval,
-elicitation, user-input routing, reconnect replay, or production ownership.
-Human-command approval is capability-gated, and reconnect replay behavior must
-be validated independently.
+and returned it using the original JSON-RPC request ID. The same fixture also
+triggered `item/fileChange/requestApproval` from a structured observer while a
+native TUI was attached; the response was validated against the `0.172.0`
+file-change schema and answered with `cancel`. Both turns reached a terminal
+state, their threads returned to idle, and the synthetic command/file markers
+were absent both before and after app-server shutdown. This verifies two
+approval request types only; it does not prove elicitation, user-input
+routing, reconnect replay, or production ownership. Human-command approval is
+capability-gated, and reconnect replay behavior must be validated independently.
 
 The deterministic `HostConnection` fixture also exercises command and
 file-change request routing over the managed WebSocket transport. It verifies
@@ -106,12 +108,12 @@ local forward exposed it only at the Gateway-side loopback
 `thread/start`; the handshake identified the Linux host. The server was not
 bound to a non-loopback interface.
 
-This verifies SSH public-key authentication, local forwarding, the observer
-RPC path, and (in the later matching-version fixture) one TUI-originated
-command approval answered with an advertised `cancel`. The diagnostic test uses only a
-temporary SSH host, app-server, workspace, key, and synthetic model endpoint.
-It does not verify file-change approvals, other server-request types,
-queue/owner behavior, reconnect replay, or Gateway disconnect/restart behavior.
+This verifies SSH public-key authentication, local forwarding, the observer RPC
+path, and (in the later matching-version fixture) TUI/observer approval
+cancellation for command and file-change requests. The diagnostic test uses
+only a temporary SSH host, app-server, workspace, key, and synthetic model
+endpoint. It does not verify other server-request types, queue/owner behavior,
+reconnect replay, or Gateway disconnect/restart behavior.
 
 The optional product `HostConnection` transport uses the same remote-loopback
 and forwarded-WebSocket arrangement. A Windows-to-WSL smoke starts the real
@@ -120,12 +122,12 @@ API, then terminates the Gateway-owned SSH local-forward process. It verifies
 that the Host goes offline, the old remote app-server process and listener
 disappear, and the next Provider request reconnects and freshly reads the same
 thread ID and remote workspace. A normal stdin shutdown then exits successfully
-and removes the replacement runtime. The full fixture also checks one
-TUI-originated command approval using the advertised `cancel` decision. This
-does not cover abrupt Gateway termination/restart, host-side SSH server loss,
-approval replay, or owner/handoff behavior.
+and removes the replacement runtime. The full fixture also checks TUI/observer
+command and file-change approval cancellation. This does not cover abrupt
+Gateway termination/restart, host-side SSH server loss, approval replay, or
+owner/handoff behavior.
 
 The new transport is explicitly opt-in per SSH Host; the existing
 `codex app-server proxy` remains the default. Product SSH PTY remains disabled.
-File-change and other request types, reconnect replay, queue/owner integration,
+Other request types, reconnect replay, queue/owner integration,
 disconnect/restart recovery and concurrent handoff remain required.

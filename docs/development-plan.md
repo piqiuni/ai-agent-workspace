@@ -1,6 +1,6 @@
 # 开发计划
 
-- 更新时间：2026-11-28
+- 更新时间：2026-11-29
 - 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 与 WP3 继续实施
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 
@@ -197,12 +197,12 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - 内部换手守卫不再接受调用方提供的布尔检查结果；它直接读取 `thread/read` 的 loaded/active 状态与 active flags、分页读取 `thread/queue/list`，并检查 Gateway 当前连接上该线程的待处理请求。状态缺失、未加载、协议未知、队列读取失败或游标异常均拒绝换手。
 - 隔离共享会话 smoke 用本机 Codex CLI `0.172.0` 实测：重连客户端能看到 `thread/read` 从 active 到 idle、`thread/queue/list` 从有项目到空；门控模型响应确保检查发生在活动 turn 中，并确认被删除的队列项未执行。测试只使用临时 `CODEX_HOME`、回环 app-server 和合成端点。
 - 隔离共享会话 smoke 还触发了原生 TUI 发起的合成 shell 审批；另一结构化客户端通过 `thread/read` 观察到 `waitingOnApproval`，待批准命令未执行。模型端点仅绑定回环地址，子进程使用临时 `CODEX_HOME`。
-- SSH 共享会话候选拓扑已有单一 command approval 的端到端验收：新增 `scripts/smoke-codex-ssh-approval.mjs`，将隔离 Linux Codex `0.172.0` app-server 仅绑定远端 loopback，通过临时 SSH local forward 同时连接 Windows TUI 与 observer。observer 仅在 provider 公布 `cancel` 后回执原 JSON-RPC request ID；turn 到达终态、thread 回到 idle，合成命令 marker 在回执后和 app-server 停止后均不存在。验证要求 Windows/Linux CLI 版本匹配（本次均为 `0.172.0`）；Windows app 内置 `0.171.0-alpha.13.2` 对 Linux `0.172.0` 时未能 attach。此为隔离验证，不代表 Gateway 产品 SSH PTY 已实现或可启用。
+- SSH 共享会话候选拓扑已有 command 与 file-change approval 的端到端验收：`scripts/smoke-codex-ssh-approval.mjs` 将隔离 Linux Codex `0.172.0` app-server 仅绑定远端 loopback，通过临时 SSH local/remote forward 同时连接 Windows TUI 与 observer。command approval 仅在 provider 公布 `cancel` 后回执原 JSON-RPC request ID；file-change approval 按 `0.172.0` 的 `itemId`、`turnId`、`threadId`、`startedAtMs` 参数和独立 response schema 回执 `cancel`。两个 turn 均到达终态并回到 idle，合成 command/file marker 在回执后和 app-server 停止后均不存在。验证要求 Windows/Linux CLI 版本匹配（本次均为 `0.172.0`）；Windows app 内置 `0.171.0-alpha.13.2` 对 Linux `0.172.0` 时未能 attach。此为隔离验证，不代表 Gateway 产品 SSH PTY 已实现或可启用。
 - SSH HostConnection 可按 Host 显式选择受管共享 app-server transport；未设置时仍使用现有 `codex app-server proxy`。受管路径让远端 Codex app-server 只绑定 loopback，Gateway 通过专用 SSH local forward 连接其 WebSocket；该 WebSocket 是 thread/queue/approval 等结构化操作的唯一 Host transport。token 明文仅留在 Gateway，远端收到 SHA-256；SSH 子进程关闭时按唯一 PID 文件和进程参数 token hash 精确清理远端 app-server。
 - Windows-to-WSL 产品 Gateway smoke 已通过：启动真实 `server/dist/index.js`，通过 HTTP API 创建隔离 SSH Host、远端 Workspace 和 Codex thread；强制终止 Gateway 子进程树中的唯一 SSH local-forward 后，确认 Host 变为 offline、旧 app-server 进程和 listener 消失。下一次模型列表请求触发重连，`fresh=1` 经新连接读取到相同 thread ID 与 cwd，Host 回到 online 且仅一个 runtime；之后正常 stdin `shutdown` 退出码为 0 并清理 replacement runtime。Full approval fixture 也通过。复跑说明见 README “隔离 SSH smoke”。
 - Gateway 正常退出现在停止新 HostConnection 获取，等待现存 Host cleanup 与 HTTP server close；HTTP client/WebSocket 最多等 2 秒后强制关闭，整体超过 7 秒 grace period 会以失败退出，给 SSH child 回收及有界远端 cleanup 留出时间。Tauri sidecar 等待时间调整为 9 秒。此验收不代表进程被强杀或机器断电也能清理远端 runtime。
 - `server/test/codex-input.test.ts` 的确定性 HostConnection fixture 现在覆盖 command 与 file-change approval 的原生 ID 回执、错误 thread 拒绝、Provider resolve、transport disconnect 失效，以及 reconnect 后相同原生 ID 映射到新的 Hub ID。该 fixture 不模拟实际 Codex CLI/app-server 的请求分发。
-- 仍未验收：实际 Codex TUI 在 SSH managed app-server 上触发 file-change/其他请求并由 observer 回执、请求 replay 的真实 Provider 行为、本机 TUI attach 到 SSH managed app-server、断连时 owner/queue/handoff 与并发换手、Gateway 强杀/重启、SSH PTY 的远端 cwd 和 PTY 生命周期。因此 SSH PTY 仍保持关闭。
+- 仍未验收：approval replay 的真实 Provider 行为、其他 server-request/elicitation/user-input 类型、本机 TUI attach 到 SSH managed app-server、断连时 owner/queue/handoff 与并发换手、Gateway 强杀/重启、SSH server 主机离线、SSH PTY 的远端 cwd 和 PTY 生命周期。因此 SSH PTY 仍保持关闭。
 - PTY 子进程异常退出后，重复打开不再直接重新 launch：对仍由 `pty` channel 持有的受管会话先以 SQLite owner fence 锁定输入，再经该 Host 的 canonical observer 核对 thread idle、queue 为空及无 pending request；任一结果不明确或有活动时拒绝恢复。服务层测试覆盖 active turn、approval、queue、pending request、observer failure 与检查期间并发写入。
 - 输入仲裁现在由 SQLite 状态机和 CAS 管理：写请求 reservation 阻止并发写者，dispatch 前持久化 operation ID；明确成功/拒绝释放占用，未知结果保留为 `outcome_unknown`。换手检查期间持久化 `switching`，成功切换时递增 owner epoch。
 - Gateway 启动恢复把残留 `dispatching` 标为 `outcome_unknown`，不会重放；未 dispatch 的 `reserved` 与只读检查中的 `switching` 可安全回到 `ready`。带 operation ID 的 `switching` 表示人工核对进行中，Gateway 重启后回到 `outcome_unknown`。旧版 `unresolved_operation` 列会迁移到新状态。
