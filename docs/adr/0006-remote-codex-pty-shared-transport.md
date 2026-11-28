@@ -108,12 +108,14 @@ queue/owner behavior, reconnect replay, or Gateway disconnect/restart behavior.
 The optional product `HostConnection` transport uses the same remote-loopback
 and forwarded-WebSocket arrangement. A Windows-to-WSL smoke starts the real
 Gateway process, creates a Host, Workspace, and Codex thread through its HTTP
-API, then sends the normal stdin shutdown command. It verifies a successful
-Gateway exit and confirms that the remote app-server process and loopback
-listener disappear. The full fixture also checks one TUI-originated command
-approval using the advertised `cancel` decision. This does not cover abrupt
-Gateway termination/restart, SSH disconnect/reconnect recovery, or owner/
-handoff behavior.
+API, then terminates the Gateway-owned SSH local-forward process. It verifies
+that the Host goes offline, the old remote app-server process and listener
+disappear, and the next Provider request reconnects and freshly reads the same
+thread ID and remote workspace. A normal stdin shutdown then exits successfully
+and removes the replacement runtime. The full fixture also checks one
+TUI-originated command approval using the advertised `cancel` decision. This
+does not cover abrupt Gateway termination/restart, host-side SSH server loss,
+approval replay, or owner/handoff behavior.
 
 The new transport is explicitly opt-in per SSH Host; the existing
 `codex app-server proxy` remains the default. Product SSH PTY remains disabled.

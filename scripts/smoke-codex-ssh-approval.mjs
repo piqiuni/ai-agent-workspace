@@ -62,6 +62,41 @@ function runWsl(script, user) {
   });
 }
 
+function stopGatewayForward(gatewayPid) {
+  const script = `
+$root = ${gatewayPid}
+$processes = @(Get-CimInstance Win32_Process)
+$descendants = [System.Collections.Generic.HashSet[int]]::new()
+[void]$descendants.Add($root)
+do {
+  $changed = $false
+  foreach ($process in $processes) {
+    $parent = [int]$process.ParentProcessId
+    $id = [int]$process.ProcessId
+    if ($descendants.Contains($parent) -and -not $descendants.Contains($id)) {
+      [void]$descendants.Add($id)
+      $changed = $true
+    }
+  }
+} while ($changed)
+$target = @($processes | Where-Object {
+  $descendants.Contains([int]$_.ProcessId) -and
+  $_.Name -ieq 'ssh.exe' -and
+  $_.CommandLine -match '(?<!\\S)-N(?=\\s)' -and
+  $_.CommandLine -match '(?<!\\S)-L\\s+127\\.0\\.0\\.1:'
+})
+if ($target.Count -ne 1) { throw "Expected exactly one Gateway SSH forward, found $($target.Count)" }
+Stop-Process -Id $target[0].ProcessId -Force
+[Console]::Out.Write($target[0].ProcessId)
+`;
+  const output = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+  }).trim();
+  assert.match(output, /^\d+$/, "must identify exactly one isolated Gateway SSH forward");
+}
+
 async function until(read, label, timeout = timeoutMs, diagnostics) {
   const deadline = Date.now() + timeout;
   do {
@@ -337,11 +372,12 @@ LogLevel VERBOSE
   });
   modelPort = await listen(modelServer, "127.0.0.1");
 
-  runWsl("install -d -m 0755 /run/sshd", "root");
-  sshd = start("wsl.exe", wslBashArgs(
+  const startSshd = () => start("wsl.exe", wslBashArgs(
     `echo $$ > ${shellQuote(`${remoteRoot}/sshd.pid`)}; exec ${sshdPath} -D -e -f ${shellQuote(sshConfigPath)}`,
     "root",
   ));
+  runWsl("install -d -m 0755 /run/sshd", "root");
+  sshd = startSshd();
   await until(() => {
     assertRunning(sshd);
     try {
@@ -444,6 +480,35 @@ LogLevel VERBOSE
   const remotePort = remoteRuntimes()[0].match(/--listen ws:\/\/127\.0\.0\.1:(\d+)/)?.[1];
   assert.ok(remotePort);
   console.log(`Gateway API created and read SSH thread ${sessionId}.`);
+  stopGatewayForward(productGateway.child.pid);
+  await until(async () => {
+    const { hosts } = await gatewayRequest("/api/hosts");
+    return hosts.find((entry) => entry.id === host.id)?.status === "offline";
+  }, "Gateway observes forwarded SSH disconnect");
+  await until(() => remoteRuntimes().length === 0 && !runWsl("ss -H -ltn")
+    .split(/\r?\n/).some((line) => line.trim().split(/\s+/)[3] === `127.0.0.1:${remotePort}`),
+  "disconnected remote app-server released");
+
+  const { models, warning: modelWarning } = await gatewayRequest(`/api/hosts/${host.id}/models`);
+  assert.ok(models.length > 0, modelWarning || "reconnected Codex model list is empty");
+  const { session: reconnectedSession, warning: sessionWarning } =
+    await gatewayRequest(`${sessionsPath}/${sessionId}?fresh=1`);
+  assert.ok(
+    sessionWarning === null || sessionWarning === "transcript unavailable for this thread",
+    sessionWarning || "fresh session read failed",
+  );
+  const { hosts: reconnectedHosts } = await gatewayRequest("/api/hosts");
+  const reconnectedHost = reconnectedHosts.find((entry) => entry.id === host.id);
+  assert.equal(
+    reconnectedHost?.status,
+    "online",
+    `Host did not reconnect: ${JSON.stringify({ host: reconnectedHost, session: reconnectedSession })}`,
+  );
+  assert.equal(reconnectedSession.id, sessionId);
+  assert.equal(reconnectedSession.cwd, productWorkspace);
+  assert.equal(remoteRuntimes().length, 1, "reconnect should create exactly one app-server");
+  console.log(`Gateway reconnected to SSH and read the same thread ${sessionId}.`);
+
   productGateway.child.stdin.end("shutdown\n");
   const [gatewayExit] = await Promise.race([
     productGateway.done,

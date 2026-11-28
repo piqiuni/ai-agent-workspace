@@ -4,7 +4,7 @@
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：继续验收 SSH managed transport 的断连/重连、完整 approval 请求类型和 owner/handoff；本机 TUI attach 与远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：验收 SSH managed transport 的更多 approval 类型、断连期间 owner/queue/handoff 守卫与 Gateway 重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -35,8 +35,8 @@
 - 生命周期与凭据：每次 runtime 使用独立随机远端端口、随机 token 与 PID 文件标识。远端命令只接收 token 的 SHA-256；原 token 留在 Gateway 内存并经 bearer header 提供给 observer。关闭/断连/启动失败时先回收本机 tunnel/server SSH 子进程，再通过远端 PID 和进程参数中的 token hash 精确核验后清理；不使用宽泛 `pkill`。同一 Host 替换配置时，新连接等待旧 runtime 清理结束。
 - Gateway shutdown：新增 Host registry 全局清理；关闭开始后拒绝新 HostConnection，并等待现有清理与 HTTP server close。HTTP client/WebSocket 最多等 2 秒后强制关闭，Gateway 7 秒仍未完成会以失败退出；Tauri sidecar 等待 9 秒后才强制停止。
 - 测试：注入 runtime 验证远端命令参数、loopback bind、SSH forward、token 不经 SSH 命令传递、observer capability、pending approval 在 transport close 后失效、远端精确清理命令及 tunnel 未 ready 时的部分资源回收。
-- 验证：`npm run typecheck`、`npm test`（27/27）、`npm run build`、Tauri `cargo check --locked`、smoke 脚本语法检查和 `git diff --check` 通过。Rust 格式检查报告 `gateway.rs` 的既有格式差异。本轮 Windows-to-WSL 产品 Gateway smoke 启动真实 `server/dist/index.js`，通过登录态 HTTP API 创建 SSH Host、Workspace 和远端 Codex thread，再正常发送 stdin `shutdown`；确认 Gateway 退出码 0，远端 app-server 进程与 loopback listener 均消失。完整 smoke 还通过一个 TUI command approval `cancel` 闭环。命令与依赖见 README “隔离 SSH smoke”。
-- 边界：真实验证覆盖 Gateway 的正常 shutdown，不覆盖强杀 Gateway、SSH 断线/重连或 crash recovery。SSH native PTY 仍不可用；`managedCodexTerminalTarget()` 仍拒绝非本机 Host。TUI attach、file-change/其他审批、owner/queue 集成、断连后 owner 状态、并发 handoff 和远端 PTY cwd 仍待验收。
+- 验证：`npm run typecheck`、`npm test`（27/27）、`npm run build`、Tauri `cargo check --locked`、smoke 脚本语法检查和 `git diff --check` 通过。Rust 格式检查报告 `gateway.rs` 的既有格式差异。Windows-to-WSL 产品 Gateway smoke 启动真实 `server/dist/index.js`，登录态创建 SSH Host、Workspace 和 Codex thread；终止产品 Gateway 唯一 local-forward 后，Host 离线、旧 app-server 及 listener 消失。下一次 Provider 请求重连后，`fresh=1` 读取到同一 thread ID/cwd，Host 在线且只有一个 runtime；正常 stdin `shutdown` 退出码 0 并清理新 runtime。完整 smoke 还通过一个 TUI command approval `cancel` 闭环。命令与依赖见 README “隔离 SSH smoke”。
+- 边界：真实验证覆盖转发进程断开/自动重连与正常 Gateway shutdown，不覆盖 Gateway 强杀/重启或 SSH server 主机离线。SSH native PTY 仍不可用；`managedCodexTerminalTarget()` 仍拒绝非本机 Host。TUI attach、file-change/其他审批、owner/queue handoff 集成、并发换手和远端 PTY cwd 仍待验收。
 - 文档：实现边界与启用门槛见 [ADR 0006](adr/0006-remote-codex-pty-shared-transport.md)。
 - GitHub：WP3 Issue #4 与 M1 Project 卡保持 Open / In Progress。
 

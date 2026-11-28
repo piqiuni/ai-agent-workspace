@@ -465,7 +465,7 @@ export async function readSession(
   const limit = Math.min(Math.max(Number(options.turns || 20), 1), 100);
   let warning: string | null = null;
   const known = options.session ?? cachedSummary(hostId, threadId);
-  let session = known ? { ...known } : null;
+  let session = !options.fresh && known ? { ...known } : null;
   let rolloutPath = session?.rolloutPath ?? "";
 
   // The header arrives first on the SSE path, so it is not read twice. A
@@ -479,9 +479,9 @@ export async function readSession(
       rolloutPath = session.rolloutPath ?? "";
       summaryCache.set(`${hostId}:${threadId}`, session);
     } catch (error) {
+      warning = (error as Error).message;
       if (!session) {
-        warning = (error as Error).message;
-        session = {
+        session = known ? { ...known } : {
           id: threadId,
           title: "Untitled session",
           cwd: null,
@@ -499,6 +499,7 @@ export async function readSession(
           rolloutPath: null,
         };
       }
+      rolloutPath = session.rolloutPath ?? "";
     }
   }
 

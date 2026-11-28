@@ -39,7 +39,7 @@ Windows 原生开发需要 Rust MSVC toolchain、Visual Studio C++ Build Tools�
 
 ## 隔离 SSH smoke
 
-`scripts/smoke-codex-ssh-approval.mjs` 在指定 WSL 发行版中创建临时 `sshd`、Linux Codex 和工作区，仅监听 loopback，并使用临时 SSH key、known_hosts、Hub 数据库和合成模型端点。脚本启动真实 Gateway，通过 HTTP API 创建与读取远端会话，验证正常退出能回收远端 app-server 进程及端口。完整模式还会验证 Windows 原生 TUI 与 observer 共用 app-server 时的 command approval `cancel`。测试只使用隔离会话和回环模型端点。
+`scripts/smoke-codex-ssh-approval.mjs` 在指定 WSL 发行版中创建临时 `sshd`、Linux Codex 和工作区，仅监听 loopback，并使用临时 SSH key、known_hosts、Hub 数据库和合成模型端点。脚本启动真实 Gateway，通过 HTTP API 创建会话、强制断开 SSH local forward、验证 offline 与自动重连读取同一 thread，再正常退出并确认远端 app-server 进程及端口被回收。完整模式还会验证 Windows 原生 TUI 与 observer 共用 app-server 时的 command approval `cancel`。测试只使用隔离会话和回环模型端点。
 
 前置条件：Windows 安装 Node 22、OpenSSH client、WSL 发行版（默认 `Ubuntu-24.04`，且已安装 `openssh-server`、`python3`、`iproute2`），并准备官方 Linux Codex tarball。当前已验证 Codex `0.172.0`。先运行 `npm run build`，产品 Gateway 生命周期模式只需：
 

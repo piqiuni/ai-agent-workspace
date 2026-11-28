@@ -340,6 +340,7 @@ sessionsRouter.get("/:id/sessions/:sid", requireUser, async (req: Request, res: 
   try {
     const result = await readSession(connection, context.host.id, String(req.params.sid), {
       turns: Number(req.query.turns ?? 20),
+      fresh: String(req.query.fresh ?? "") === "1",
     });
     res.json(result);
   } catch (error) {

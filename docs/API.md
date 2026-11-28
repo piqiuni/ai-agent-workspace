@@ -254,7 +254,7 @@ Hub-owned read/archive state without modifying native histories.
 | Method | Path | Query | Response |
 | --- | --- | --- | --- |
 | GET | `/api/hosts/:id/sessions` | `limit`, `cursor`, `search`, `live=1` | `{ sessions: [SessionSummary], nextCursor }` |
-| GET | `/api/hosts/:id/sessions/:sid` | `turns`, `itemsView` | `{ session, turns: [Turn], nextCursor }` |
+| GET | `/api/hosts/:id/sessions/:sid` | `turns`, `itemsView`, `fresh=1` | `{ session, turns: [Turn], nextCursor }` |
 | GET | `/api/hosts/:id/projects` | - | `{ projects: [{ id, name, roots }] }` |
 | GET | `/api/hosts/:id/models` | - | `{ models: [{ id, displayName, isDefault, supportedReasoningEfforts }] }` |
 | GET | `/api/hosts/:id/sessions/:sid/stream` | SSE | `event: snapshot / turn / item / status / request-state / request / request-invalidated / error` |
