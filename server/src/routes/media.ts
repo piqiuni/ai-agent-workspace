@@ -25,6 +25,7 @@ import {
   verifiedWorkspaceScope,
   WorkspaceScopeError,
 } from "../hostPathScope.js";
+import { verifyScopedHostRealPath } from "../hostPathRealPath.js";
 import { runRemote, runRemoteInput } from "../rpc/host-connection.js";
 import { extensionOf, MEDIA_MIME, mediaKindOf } from "../sessions.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
@@ -89,11 +90,13 @@ function mediaPayload(ref: MediaRefRow): Record<string, unknown> {
   };
 }
 
-function tokenMediaRef(
+async function tokenMediaRef(
   user: { id: string },
   host: HostRow,
   token: string,
-): { ref: MediaRefRow; absolutePath: string } | { status: number; error: string; code: string } {
+): Promise<
+  { ref: MediaRefRow; absolutePath: string } | { status: number; error: string; code: string }
+> {
   const ref = getMediaRef(token);
   if (!ref) return { status: 404, error: "media not found", code: "media_not_found" };
   if (ref.userId !== user.id || ref.hostId !== host.id) {
@@ -103,7 +106,14 @@ function tokenMediaRef(
   }
   try {
     // Workspace-scoped tokens stay valid only while their mapping does.
-    return { ref, absolutePath: authorizeMediaRefPath(user.id, host, ref) };
+    const lexicalPath = authorizeMediaRefPath(user.id, host, ref);
+    if (ref.scope !== "workspace") return { ref, absolutePath: lexicalPath };
+    if (!ref.workspaceId) {
+      throw new WorkspaceScopeError("path_unverified", "media scope is missing a workspace id");
+    }
+    const scope = verifiedWorkspaceScope(user.id, host, ref.workspaceId);
+    const absolutePath = await verifyScopedHostRealPath(host.config, scope, lexicalPath);
+    return { ref, absolutePath };
   } catch (error) {
     if (error instanceof WorkspaceScopeError) {
       return { status: error.status, error: error.message, code: error.code };
@@ -175,7 +185,7 @@ mediaRouter.post("/:id/media", requireUser, (req: Request, res: Response) => {
  * This is the explicit path input used when the UI turns a transcript path
  * into a preview; the response still carries only the token.
  */
-mediaRouter.post("/:id/media/ref", requireUser, (req: Request, res: Response) => {
+mediaRouter.post("/:id/media/ref", requireUser, async (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
   const host = getHost(user.id, String(req.params.id));
   if (!host) {
@@ -201,9 +211,11 @@ mediaRouter.post("/:id/media/ref", requireUser, (req: Request, res: Response) =>
     return;
   }
   let absolutePath: string;
+  let scope: ReturnType<typeof verifiedWorkspaceScope>;
   try {
-    const scope = verifiedWorkspaceScope(user.id, host, workspaceId);
+    scope = verifiedWorkspaceScope(user.id, host, workspaceId);
     absolutePath = resolveScopedHostPath(raw, scope);
+    absolutePath = await verifyScopedHostRealPath(host.config, scope, absolutePath);
   } catch (error) {
     if (error instanceof WorkspaceScopeError) {
       res.status(error.status).json({ error: error.message, code: error.code });
@@ -338,11 +350,11 @@ interface MediaTarget {
  * Resolve a read request. Token first; the legacy `path` + `cwd` pair is only
  * considered behind an explicit `legacy=1` / CODEX_HUB_MEDIA_LEGACY_PATH switch.
  */
-function resolveMediaTarget(
+async function resolveMediaTarget(
   req: Request,
   user: { id: string },
   host: HostRow,
-): { target: MediaTarget } | { status: number; error: string; code: string } {
+): Promise<{ target: MediaTarget } | { status: number; error: string; code: string }> {
   const token = String(req.query.media ?? "").trim();
   const legacyRaw = String(req.query.path ?? "").trim();
   if (token && legacyRaw) {
@@ -353,7 +365,7 @@ function resolveMediaTarget(
     };
   }
   if (token) {
-    const result = tokenMediaRef(user, host, token);
+    const result = await tokenMediaRef(user, host, token);
     if ("error" in result) return result;
     const ref = result.ref;
     return {
@@ -414,7 +426,7 @@ mediaRouter.get("/:id/media", requireUser, async (req: Request, res: Response) =
     res.status(409).json(disabledHostPayload());
     return;
   }
-  const resolved = resolveMediaTarget(req, user, host);
+  const resolved = await resolveMediaTarget(req, user, host);
   if (!("target" in resolved)) {
     res.status(resolved.status).json({ error: resolved.error, code: resolved.code });
     return;
@@ -462,7 +474,7 @@ mediaRouter.get("/:id/file", requireUser, async (req: Request, res: Response) =>
     res.status(409).json(disabledHostPayload());
     return;
   }
-  const resolved = resolveMediaTarget(req, user, host);
+  const resolved = await resolveMediaTarget(req, user, host);
   if (!("target" in resolved)) {
     res.status(resolved.status).json({ error: resolved.error, code: resolved.code });
     return;

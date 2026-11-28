@@ -613,6 +613,16 @@ is deleted, fails re-verification, changes Host identity, or is re-verified at
 a different root revokes its tokens even before the TTL expires. Only upload
 tokens survive those checks unchanged.
 
+Workspace-scoped reads also perform a Host-side realpath check before opening
+the file. Local Hosts resolve both the verified root and the target with
+`realpath`; SSH Hosts run a bounded, read-only `realpath`/`readlink -f` query.
+A symlink inside the Workspace that resolves outside the root returns
+`403 path_outside_scope`, and a missing target or changed root returns
+`409 path_unverified`. WS and Agent Hosts answer `409 platform_unsupported`
+until they expose a path-report capability. Upload-scoped tokens keep their
+existing behavior. The same realpath check runs when `/media/ref` mints a token
+and when a session attachment resolves `localImage.media`.
+
 Legacy `path` reads remain only behind an explicit `legacy=1` query or
 `CODEX_HUB_MEDIA_LEGACY_PATH=1`; combining `media` and `path` returns
 `400 { code: "media_path_ambiguous" }`. Transcript scanning keeps legacy URLs

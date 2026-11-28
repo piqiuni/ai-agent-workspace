@@ -381,33 +381,28 @@ test("api", async (t) => {
   // Explicit adapter/UI media can mint a scoped ref only inside a verified
   // Workspace. A Host identity PATCH must drop it because old paths may now
   // point at a different machine.
+  const identityRoot = path.join(dataDir, "identity-workspace");
+  fs.mkdirSync(identityRoot, { recursive: true });
+  fs.writeFileSync(path.join(identityRoot, "pixel.png"), Buffer.from("identity-pixel"));
+  const identityHostResult = await call("/api/hosts", {
+    method: "POST",
+    body: { name: "media identity fixture", kind: "local" },
+  });
+  assert.equal(identityHostResult.status, 200);
+  const identityHostId = (identityHostResult.body as { host: { id: string } }).host.id;
   const identityWorkspaceResult = await call("/api/workspaces", {
     method: "POST",
-    body: { hostId: unreachableMediaHostId, cwd: "/tmp/identity-workspace" },
+    body: { hostId: identityHostId, cwd: identityRoot },
   });
   assert.equal(identityWorkspaceResult.status, 201);
   const identityWorkspaceId = (
     identityWorkspaceResult.body as { workspace: { id: string } }
   ).workspace.id;
-  const identityMappingDb = new DatabaseSync(path.join(dataDir, "hub.db"));
-  const identityNow = Date.now();
-  identityMappingDb.prepare(
-    `INSERT INTO path_mappings
-      (id, user_id, host_id, workspace_id, local_root, host_root, state, platform,
-       case_sensitivity, home_path, verified_at, error_code, error, created_at, updated_at)
-     VALUES (?, ?, ?, ?, NULL, ?, 'verified', 'posix', 'sensitive', NULL, ?, NULL, NULL, ?, ?)`,
-  ).run(
-    crypto.randomUUID(),
-    userId,
-    unreachableMediaHostId,
-    identityWorkspaceId,
-    "/tmp/identity-workspace",
-    identityNow,
-    identityNow,
-    identityNow,
+  assert.equal(
+    (await call(`/api/workspaces/${identityWorkspaceId}/verify`, { method: "POST" })).status,
+    200,
   );
-  identityMappingDb.close();
-  const mintedRef = await call(`/api/hosts/${unreachableMediaHostId}/media/ref`, {
+  const mintedRef = await call(`/api/hosts/${identityHostId}/media/ref`, {
     method: "POST",
     body: { workspaceId: identityWorkspaceId, path: "pixel.png" },
   });
@@ -415,18 +410,19 @@ test("api", async (t) => {
   const mintedToken = (mintedRef.body as { media: string }).media;
   assert.ok(mintedToken);
   assert.equal("path" in (mintedRef.body as Record<string, unknown>), false);
-  const identityPatch = await call(`/api/hosts/${unreachableMediaHostId}`, {
+  const identityPatch = await call(`/api/hosts/${identityHostId}`, {
     method: "PATCH",
-    body: { wsUrl: "ws://127.0.0.1:2" },
+    body: { codexHome: path.join(dataDir, "identity-codex-home") },
   });
   assert.equal(identityPatch.status, 200);
-  const staleRef = await call(`/api/hosts/${unreachableMediaHostId}/media?media=${mintedToken}`);
+  const staleRef = await call(`/api/hosts/${identityHostId}/media?media=${mintedToken}`);
   assert.equal(staleRef.status, 404);
   assert.equal((staleRef.body as { code?: string }).code, "media_not_found");
 
   assert.equal((await call(`/api/hosts/${semanticsHostId}`, { method: "DELETE" })).status, 200);
   assert.equal((await call(`/api/hosts/${unreachableMediaHostId}`, { method: "DELETE" })).status, 200);
   assert.equal((await call(`/api/hosts/${fallbackAgentId}`, { method: "DELETE" })).status, 200);
+  assert.equal((await call(`/api/hosts/${identityHostId}`, { method: "DELETE" })).status, 200);
 
   const hostCapabilities = await call(`/api/providers?hostId=${hostId}`);
   assert.equal(hostCapabilities.status, 200);
@@ -2489,6 +2485,58 @@ test("api", async (t) => {
   });
   assert.equal(traversalMount.status, 403);
   assert.equal((traversalMount.body as { code?: string }).code, "path_outside_scope");
+
+  // A lexical path inside the root can still be a symlink to the outside.
+  // Explicit refs and token reads both resolve the Host real path.
+  const outsideImage = path.join(dataDir, "scope-outside.png");
+  fs.writeFileSync(outsideImage, png);
+  const escapeLink = path.join(scopeRoot, "escape-link");
+  fs.symlinkSync(
+    dataDir,
+    escapeLink,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const escapedMount = await call(`/api/hosts/${scopeHostId}/media/ref`, {
+    method: "POST",
+    body: {
+      workspaceId: scopeWorkspaceId,
+      path: `workspace:${scopeWorkspaceId}/escape-link/scope-outside.png`,
+    },
+  });
+  assert.equal(escapedMount.status, 403);
+  assert.equal((escapedMount.body as { code?: string }).code, "path_outside_scope");
+  const missingMount = await call(`/api/hosts/${scopeHostId}/media/ref`, {
+    method: "POST",
+    body: { workspaceId: scopeWorkspaceId, path: "missing.png" },
+  });
+  assert.equal(missingMount.status, 409);
+  assert.equal((missingMount.body as { code?: string }).code, "path_unverified");
+
+  const escapedToken = crypto.randomBytes(24).toString("base64url");
+  const escapedRefDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  const escapedNow = Date.now();
+  escapedRefDb.prepare(
+    `INSERT INTO media_refs
+      (token, user_id, host_id, scope, workspace_id, path, cwd, kind, mime, name, size,
+       created_at, expires_at)
+     VALUES (?, ?, ?, 'workspace', ?, ?, NULL, 'image', 'image/png', 'outside.png',
+       ?, ?, ?)`,
+  ).run(
+    escapedToken,
+    userId,
+    scopeHostId,
+    scopeWorkspaceId,
+    path.join(escapeLink, "scope-outside.png"),
+    png.byteLength,
+    escapedNow,
+    escapedNow + 60_000,
+  );
+  escapedRefDb.close();
+  const escapedRead = await call(
+    `/api/hosts/${scopeHostId}/media?media=${escapedToken}`,
+  );
+  assert.equal(escapedRead.status, 403);
+  assert.equal((escapedRead.body as { code?: string }).code, "path_outside_scope");
 
   // A Workspace verified by one Host cannot be used through another Host.
   const otherHostWorkspaceResult = await call("/api/workspaces", {

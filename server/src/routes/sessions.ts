@@ -32,6 +32,7 @@ import {
   verifiedWorkspaceScope,
   WorkspaceScopeError,
 } from "../hostPathScope.js";
+import { verifyScopedHostRealPath } from "../hostPathRealPath.js";
 
 export const sessionsRouter = express.Router();
 
@@ -88,11 +89,11 @@ interface InputError {
   code: string;
 }
 
-function inputItems(
+async function inputItems(
   body: Record<string, unknown>,
   userId: string,
   host: HostRow,
-): { items: unknown[]; error: InputError | null } {
+): Promise<{ items: unknown[]; error: InputError | null }> {
   const items: unknown[] = [];
   const text = String(body.text ?? "");
   if (text.trim()) items.push({ type: "text", text });
@@ -120,7 +121,16 @@ function inputItems(
         };
       }
       try {
-        items.push({ type: "localImage", path: authorizeMediaRefPath(userId, host, ref) });
+        const lexicalPath = authorizeMediaRefPath(userId, host, ref);
+        const absolutePath =
+          ref.scope === "workspace" && ref.workspaceId
+            ? await verifyScopedHostRealPath(
+                host.config,
+                verifiedWorkspaceScope(userId, host, ref.workspaceId),
+                lexicalPath,
+              )
+            : lexicalPath;
+        items.push({ type: "localImage", path: absolutePath });
       } catch (error) {
         if (error instanceof WorkspaceScopeError) {
           return {
@@ -148,7 +158,9 @@ function inputItems(
       }
       try {
         const scope = verifiedWorkspaceScope(userId, host, workspaceId);
-        items.push({ type: "localImage", path: resolveScopedHostPath(String(record.path), scope) });
+        const lexicalPath = resolveScopedHostPath(String(record.path), scope);
+        const absolutePath = await verifyScopedHostRealPath(host.config, scope, lexicalPath);
+        items.push({ type: "localImage", path: absolutePath });
       } catch (error) {
         if (error instanceof WorkspaceScopeError) {
           return {
@@ -843,7 +855,7 @@ sessionsRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: Requ
   const connection = connectionFor(context.userId, host);
   const threadId = String(req.params.sid);
   const body = (req.body ?? {}) as Record<string, unknown>;
-  const input = inputItems(body, context.userId, host);
+  const input = await inputItems(body, context.userId, host);
   if (input.error) {
     res.status(input.error.status).json({ error: input.error.error, code: input.error.code });
     return;

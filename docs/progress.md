@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root 与媒体 scope 授权已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5/WP4.2e-6 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root、媒体 scope 授权与 symlink realpath 防线已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：媒体已接入 verified Workspace scope；下一切片把同一授权解析器接入会话创建、fork 目标、exec cwd 与 PTY 工作目录，补 symlink realpath 二次防线和 `localRoot` 映射 UI；legacy `?path=` 仍是 Host 级兼容通道，需规划收窄；随后实现只读 `@` 范围与显式写委派，再补重连状态与更完整错误详情；并行独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：媒体已接入 verified Workspace scope，并补上 Host 侧 realpath 防线；下一切片把同一授权解析器接入会话创建、fork 目标、exec cwd 与 PTY 工作目录，补 `localRoot` 映射 UI；legacy `?path=` 仍是 Host 级兼容通道，需规划收窄；随后实现只读 `@` 范围与显式写委派，再补重连状态与更完整错误详情；并行独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,16 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP4.2e-6 symlink realpath containment
+
+- 防线：新增 `server/src/hostPathRealPath.ts`。workspace-scoped token 在词法范围检查后再让 Host 解析真实根和目标；真实根必须仍等于 `PathMapping.hostRoot`，真实目标必须仍在真实根内。
+- Local：`fs.realpathSync.native`（可用时）解析根和目标。symlink 指向根外返回 `403 path_outside_scope`，目标缺失或根变化返回 `409 path_unverified`。
+- SSH：参数化、有界、只读脚本，按序尝试 `realpath`、`readlink -f`、`python3 os.path.realpath`；无可用工具返回 `platform_unsupported`，传输失败返回 `host_offline`。WS/Agent 不借用 Gateway `fs`。
+- 接入：`POST /api/hosts/:id/media/ref`、`GET /media`、`GET /file` 和 `localImage` 解析共用该检查。上传 scope 保持 Hub 自己写入的 trust 语义，不受 workspace realpath 限制。
+- 测试：新增 `server/test/host-path-realpath.test.ts`（7 项）覆盖 local 正常文件、Workspace 内 junction/symlink 逃逸、缺失目标、SSH 正常/逃逸/缺失/工具不支持/离线/根变化、WS/Agent unsupported；API 覆盖 `/media/ref` 逃逸与缺失目标，以及直接插入 token 后 `GET /media` 的逃逸拒绝。
+- 范围：未接入 session cwd、fork、exec/PTY 与写委派；`legacy=1` 裸路径仍是 Host 级兼容通道。
+- 验证：`npm run typecheck`、`npm test`、`npm run build`、`git diff --check`。
 
 ### 2026-11-29 · WP4.2e-5 media scope enforcement
 
