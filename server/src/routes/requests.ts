@@ -2,6 +2,7 @@ import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import { getHost } from "../db.js";
 import { pendingRequestsFor, respondToRequest } from "../hub.js";
+import { assertStructuredApprovalOwner, InputWriteError } from "../codexInput.js";
 
 export const requestsRouter = express.Router();
 
@@ -64,6 +65,15 @@ requestsRouter.post(
     const request = pendingRequestsFor(user.id, host.id).find(
       (entry) => entry.id === requestId && entry.params.threadId === threadId,
     );
+    if (request) {
+      try {
+        assertStructuredApprovalOwner(host, threadId);
+      } catch (error) {
+        if (!(error instanceof InputWriteError)) throw error;
+        res.status(409).json({ error: error.message, code: error.code });
+        return;
+      }
+    }
     if (
       request &&
       request.method !== "item/commandExecution/requestApproval" &&

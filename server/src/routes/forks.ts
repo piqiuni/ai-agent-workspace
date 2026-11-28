@@ -29,6 +29,7 @@ import {
   type ForkTargetInput,
 } from "../conversationForks.js";
 import { connectionFor } from "../hub.js";
+import { registerManagedCodexInput, withCodexInput } from "../codexInput.js";
 import { mapThread } from "../sessions.js";
 import { invalidateSessionListCache } from "./sessions.js";
 
@@ -249,6 +250,7 @@ forksRouter.post("/", requireUser, async (req: Request, res: Response) => {
       const thread = result.thread as Record<string, unknown> | undefined;
       targetNativeId = String(thread?.id ?? "");
       if (!targetNativeId) throw new Error("Codex did not return the forked thread ID");
+      registerManagedCodexInput(targetHost, targetNativeId);
       const mapped = mapThread(thread);
       session = {
         ...mapped,
@@ -265,15 +267,17 @@ forksRouter.post("/", requireUser, async (req: Request, res: Response) => {
       const thread = started.thread as Record<string, unknown> | undefined;
       targetNativeId = String(thread?.id ?? "");
       if (!targetNativeId) throw new Error("Codex did not return a new thread ID");
-      await connection.request(
+      const newThreadId = targetNativeId;
+      registerManagedCodexInput(targetHost, newThreadId);
+      await withCodexInput(targetHost, newThreadId, "structured", (dispatch) => dispatch(() => connection.request(
         "turn/start",
         {
-          threadId: targetNativeId,
+          threadId: newThreadId,
           clientUserMessageId: crypto.randomUUID(),
           input: [{ type: "text", text: preview.content ?? "" }],
         },
         60_000,
-      );
+      )));
       const mapped = mapThread(thread);
       session = {
         ...mapped,

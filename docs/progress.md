@@ -4,7 +4,7 @@
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互
-- 下一步：按 ADR 0005 实现 Gateway 管理会话的单写者仲裁与显式输入权切换
+- 下一步：接入 Gateway 管理会话的 PTY 运行时及实时换手检查；补未知结果恢复
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,12 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-28 · WP3.1 Gateway 托管 Codex 输入仲裁
+
+- 结果：新建与 fork 的 Codex 会话在 SQLite 登记输入通道，默认 `structured`；旧会话只报告 `unmanaged`，兼容行为不变。托管会话的结构化发送、steer、排队、打断和审批核对通道；排队不降级到外部 CLI。
+- 安全边界：内部换手检查阻止活跃 turn、pending 审批、队列与未决写入。写 RPC 断线或超时导致结果未知时，保留 operation ID，拒绝后续写入与换手，不自动重放。尚未开放 PTY 写入口、手动换手、未知结果恢复或外部独占写锁。
+- 验收：合成 Provider 覆盖并行写入冲突、回执前断线、重试不发 RPC、PTY 持权时 API 拒绝；服务层测试覆盖跨用户/主机隔离、双向换手与拒绝条件。`npm test`（21/21）、`npm run typecheck`、`npm run build`、`git diff --check` 通过。WP3 Issue #4 和 Project 继续 In Progress。
 
 ### 2026-11-28 · WP3.1 Codex 审批连接绑定
 

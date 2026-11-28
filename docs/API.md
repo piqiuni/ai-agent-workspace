@@ -262,6 +262,7 @@ Hub-owned read/archive state without modifying native histories.
 | POST | `/api/hosts/:id/requests/:requestId` | native result | `{ ok }` for requests without a `threadId` |
 | POST | `/api/hosts/:id/sessions/:sid/messages` | body | `{ ok, mode, turnId?, queued? }` |
 | POST | `/api/hosts/:id/sessions/:sid/interrupt` | `{ turnId? }` | `{ ok }` |
+| GET | `/api/hosts/:id/sessions/:sid/input-control` | - | `{ managed, channel, state, operationId? }` |
 | POST | `/api/hosts/:id/sessions/:sid/approvals/:approvalId` | `{ decision }` | `{ ok }` |
 | GET | `/api/sessions` | `host`, `project`, `provider`, `status`, `q`, `archived=0\|1\|all`, `limit` | `{ sessions, nextCursor, warnings }` |
 | PATCH | `/api/sessions/state` | `{ provider, hostId, nativeId, identityKey?, archived?, readThroughAt? }` | `{ identityKey, archived, lastReadAt }` |
@@ -494,6 +495,15 @@ by new requests and invalidations. A request ID is an opaque Hub-issued handle
 bound to the original transport and thread, not a Provider JSON-RPC ID. A
 resolved or disconnected request returns 404 even if the Provider reuses its
 original ID. Session-bound decisions must use the session approval endpoint.
+
+For Gateway-created and Gateway-forked Codex sessions, `input-control` reports
+the current Gateway input channel (`structured` or `pty`), not exclusive
+ownership over external clients. Older/discovered sessions report
+`{ managed: false, channel: null, state: "unmanaged" }`. Managed input can be
+`ready`, `busy`, or `outcome_unknown`. A managed write that loses its transport
+result retains its `operationId` across reconnects and restarts; additional
+writes return 409 rather than retrying it. There is no public handoff or recovery
+endpoint until the terminal runtime and reconciliation are connected.
 
 The structured approval UI handles Codex command and file-change requests.
 `approved`, `approved_for_session`, `denied`, and `abort` map to native

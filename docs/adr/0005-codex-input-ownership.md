@@ -41,4 +41,11 @@ Structured approval handles now expire with their origin transport or Provider
 resolution. The browser rebuilds approval state on stream attach rather than
 replaying approval actions. The Agent connector also binds forwarded requests
 to its upstream connection; older connectors must be upgraded to forward them.
-Gateway input ownership and PTY handoff are still pending.
+Gateway-created and Gateway-forked Codex threads now register a structured
+input owner. Structured message, queue and interrupt operations are fenced
+before dispatch; an ambiguous result retains its operation ID on disk.
+Structured approvals check the input channel while retaining origin-transport
+binding. Legacy/discovered sessions retain their existing behavior without
+an exclusive Gateway claim. The internal handoff guard is implemented and
+tested; its runtime, authoritative inspection, user action and unknown-result
+reconciliation are still pending.

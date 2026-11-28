@@ -136,6 +136,14 @@ CREATE TABLE IF NOT EXISTS conversation_state (
 );
 CREATE INDEX IF NOT EXISTS idx_conversation_state_user_host
   ON conversation_state(user_id, host_id);
+CREATE TABLE IF NOT EXISTS codex_input_ownership (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+  thread_id TEXT NOT NULL,
+  channel TEXT NOT NULL DEFAULT 'structured' CHECK (channel IN ('structured', 'pty')),
+  unresolved_operation TEXT,
+  PRIMARY KEY (user_id, host_id, thread_id)
+);
 CREATE TABLE IF NOT EXISTS conversation_forks (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

@@ -17,6 +17,8 @@ import {
 } from "../sessions.js";
 import { runRemote } from "../rpc/host-connection.js";
 import { agentExecForConfig, agentQueueForConfig } from "../agents.js";
+import { codexInputStatus, InputWriteError, registerManagedCodexInput, withCodexInput } from "../codexInput.js";
+import { RpcError } from "../rpc/transport.js";
 
 export const sessionsRouter = express.Router();
 
@@ -241,6 +243,7 @@ sessionsRouter.post("/:id/sessions", requireUser, async (req: Request, res: Resp
     const thread = result?.thread;
     const sessionId = String((thread as Record<string, unknown> | undefined)?.id ?? "");
     if (!sessionId) throw new Error("Codex did not return a new thread ID");
+    registerManagedCodexInput(context.host, sessionId);
     const mapped = mapThread(thread);
     const session = {
       ...mapped,
@@ -670,19 +673,29 @@ sessionsRouter.get("/:id/sessions/:sid/items/:turnId", requireUser, async (req: 
   }
 });
 
-async function activeTurnId(connection: ReturnType<typeof connectionFor>, threadId: string): Promise<string | null> {
+async function activeTurnId(
+  connection: ReturnType<typeof connectionFor>, threadId: string, requireLive = false,
+): Promise<string | null> {
   try {
     const result = await connection.request<{ data?: unknown[] }>(
       "thread/turns/list",
       { threadId, limit: 2, sortDirection: "desc", itemsView: "summary" },
       12_000,
     );
+    if (requireLive && !Array.isArray(result?.data)) throw new Error("Codex did not return turn state");
     const newest = (result.data ?? [])[0] as Record<string, unknown> | undefined;
     if (!newest) return null;
-    const status = String(newest.status ?? "");
-    if (/inprogress|running|active/i.test(status)) return String(newest.id ?? "");
+    const status = String(newest.status ?? "").toLowerCase().replaceAll("_", "");
+    if (["inprogress", "running", "active"].includes(status)) {
+      if (requireLive && !newest.id) throw new Error("Codex did not identify the active turn");
+      return String(newest.id ?? "");
+    }
+    if (requireLive && !["completed", "interrupted", "failed", "cancelled", "canceled"].includes(status)) {
+      throw new Error("Codex returned an unrecognized turn state");
+    }
     return null;
-  } catch {
+  } catch (error) {
+    if (requireLive) throw error;
     // The stream already cached the transcript; use it if the live query is
     // slow rather than failing the send with a transport timeout.
     const cached = cachedSession(connection.host.id, threadId);
@@ -692,10 +705,25 @@ async function activeTurnId(connection: ReturnType<typeof connectionFor>, thread
   }
 }
 
+sessionsRouter.get("/:id/sessions/:sid/input-control", requireUser, (req: Request, res: Response) => {
+  const context = hostOr404(req, res);
+  if (!context?.host) return;
+  res.set("Cache-Control", "no-store").json(codexInputStatus(context.host, String(req.params.sid)));
+});
+
+function inputErrorResponse(error: unknown, res: Response): void {
+  if (error instanceof InputWriteError) {
+    res.status(409).json({ error: error.message, code: error.code, operationId: error.operationId });
+  } else {
+    res.status(502).json({ error: (error as Error).message });
+  }
+}
+
 sessionsRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: Request, res: Response) => {
   const context = hostOr404(req, res);
   if (!context?.host) return;
-  const connection = connectionFor(context.userId, context.host);
+  const host = context.host;
+  const connection = connectionFor(context.userId, host);
   const threadId = String(req.params.sid);
   const body = (req.body ?? {}) as Record<string, unknown>;
   const items = inputItems(body);
@@ -710,70 +738,61 @@ sessionsRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: Requ
   );
 
   try {
-    const runningTurnId = await activeTurnId(connection, threadId);
-    if (runningTurnId && (mode === "steer" || hasAttachments)) {
-      await connection.request("turn/steer", {
-        threadId,
-        expectedTurnId: runningTurnId,
-        clientUserMessageId: clientId,
-        input: items,
-      });
-      res.json({ ok: true, mode: "steer", turnId: runningTurnId });
-      return;
-    }
-
-    if (runningTurnId) {
-      const queued = await queueMessage(connection, context.host, threadId, clientId, items, String(body.text ?? ""));
-      if (!queued) {
-        res.status(502).json({ error: "could not queue the message" });
-        return;
-      }
-      res.json({ ok: true, mode: "queue", queued, turnId: runningTurnId });
-      return;
-    }
-
-    try {
-      await connection.request("thread/resume", { threadId }, 30_000);
-    } catch (error) {
-      const message = (error as Error).message;
-      if (/active writer/i.test(message)) {
-        const queued = await queueMessage(connection, context.host, threadId, clientId, items, String(body.text ?? ""));
-        if (!queued) {
-          res.status(502).json({ error: "could not queue the message" });
-          return;
+    const result = await withCodexInput(host, threadId, "structured", async (dispatch, managed) => {
+      const runningTurnId = await activeTurnId(connection, threadId, managed);
+      const queue = async () => {
+        if (managed) {
+          await dispatch(() => connection.request("thread/queue/add", {
+            threadId, clientUserMessageId: clientId, input: items,
+          }));
+        } else if (!await queueMessage(connection, host, threadId, clientId, items, String(body.text ?? ""))) {
+          throw new Error("could not queue the message");
         }
-        res.json({ ok: true, mode: "queue", queued, detail: "session is open in another client" });
-        return;
+      };
+      if (runningTurnId && (mode === "steer" || hasAttachments)) {
+        await dispatch(() => connection.request("turn/steer", {
+          threadId, expectedTurnId: runningTurnId, clientUserMessageId: clientId, input: items,
+        }));
+        return { mode: "steer", turnId: runningTurnId };
       }
-      throw error;
-    }
+      if (runningTurnId) {
+        await queue();
+        return { mode: "queue", queued: true, turnId: runningTurnId };
+      }
 
-    const turnParams: Record<string, unknown> = {
-      threadId,
-      clientUserMessageId: clientId,
-      input: items,
-    };
-    if (body.model) turnParams.model = String(body.model);
-    if (body.effort) turnParams.effort = String(body.effort);
-    const permission = String(body.permission ?? "");
-    if (permission === "full") {
-      turnParams.approvalPolicy = "never";
-      turnParams.sandboxPolicy = { type: "dangerFullAccess" };
-    } else if (permission === "workspace") {
-      turnParams.approvalPolicy = "on-request";
-      turnParams.sandboxPolicy = { type: "workspaceWrite", networkAccess: false };
-    } else if (permission === "readonly") {
-      turnParams.approvalPolicy = "on-request";
-      turnParams.sandboxPolicy = { type: "readOnly" };
-    }
-    const turn = await connection.request<{ turn?: { id?: string } }>(
-      "turn/start",
-      turnParams,
-      180_000,
-    );
-    res.json({ ok: true, mode: "start", turnId: turn?.turn?.id ?? null });
+      try {
+        await connection.request("thread/resume", { threadId }, 30_000);
+      } catch (error) {
+        if (/active writer/i.test((error as Error).message)) {
+          if (managed) throw new InputWriteError("conflict", "Codex reported another active writer");
+          await queue();
+          return { mode: "queue", queued: true, detail: "session is open in another client" };
+        }
+        throw error;
+      }
+
+      const turnParams: Record<string, unknown> = { threadId, clientUserMessageId: clientId, input: items };
+      if (body.model) turnParams.model = String(body.model);
+      if (body.effort) turnParams.effort = String(body.effort);
+      const permission = String(body.permission ?? "");
+      if (permission === "full") {
+        turnParams.approvalPolicy = "never";
+        turnParams.sandboxPolicy = { type: "dangerFullAccess" };
+      } else if (permission === "workspace") {
+        turnParams.approvalPolicy = "on-request";
+        turnParams.sandboxPolicy = { type: "workspaceWrite", networkAccess: false };
+      } else if (permission === "readonly") {
+        turnParams.approvalPolicy = "on-request";
+        turnParams.sandboxPolicy = { type: "readOnly" };
+      }
+      const turn = await dispatch(() => connection.request<{ turn?: { id?: string } }>(
+        "turn/start", turnParams, 180_000,
+      ));
+      return { mode: "start", turnId: turn?.turn?.id ?? null };
+    });
+    res.json({ ok: true, ...result });
   } catch (error) {
-    res.status(502).json({ error: (error as Error).message });
+    inputErrorResponse(error, res);
   }
 });
 
@@ -825,25 +844,27 @@ async function queueMessage(
 sessionsRouter.post("/:id/sessions/:sid/interrupt", requireUser, async (req: Request, res: Response) => {
   const context = hostOr404(req, res);
   if (!context?.host) return;
-  const connection = connectionFor(context.userId, context.host);
+  const host = context.host;
+  const connection = connectionFor(context.userId, host);
   const threadId = String(req.params.sid);
   const body = (req.body ?? {}) as Record<string, unknown>;
   try {
-    let turnId = String(body.turnId ?? "");
-    if (!turnId) turnId = (await activeTurnId(connection, threadId)) ?? "";
-    if (!turnId) {
-      res.status(409).json({ error: "no running turn" });
-      return;
-    }
-    try {
-      await connection.request("turn/interrupt", { threadId, turnId }, 60_000);
-    } catch (error) {
-      if (!/active writer|thread not found|not loaded/i.test((error as Error).message)) throw error;
-      await connection.request("thread/resume", { threadId }, 30_000);
-      await connection.request("turn/interrupt", { threadId, turnId }, 60_000);
-    }
+    const turnId = await withCodexInput(host, threadId, "structured", async (dispatch, managed) => {
+      const target = String(body.turnId ?? "") || await activeTurnId(connection, threadId, managed);
+      if (!target) throw new InputWriteError("conflict", "no running turn");
+      const interrupt = () => dispatch(() => connection.request("turn/interrupt", { threadId, turnId: target }, 60_000));
+      try {
+        await interrupt();
+      } catch (error) {
+        if (managed && (!(error instanceof RpcError) || /active writer/i.test(error.message))) throw error;
+        if (!/active writer|thread not found|not loaded/i.test((error as Error).message)) throw error;
+        await connection.request("thread/resume", { threadId }, 30_000);
+        await interrupt();
+      }
+      return target;
+    });
     res.json({ ok: true, turnId });
   } catch (error) {
-    res.status(502).json({ error: (error as Error).message });
+    inputErrorResponse(error, res);
   }
 });

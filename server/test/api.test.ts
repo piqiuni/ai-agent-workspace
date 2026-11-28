@@ -412,6 +412,8 @@ test("api", async (t) => {
   let forkContextRevision = "context version one";
   let appServerTurn: { id: string; status: string } | null = null;
   let failThreadResume = false;
+  let managedWriteBehavior: "normal" | "hold" | "disconnect" = "normal";
+  let releaseManagedWrite: (() => void) | null = null;
   const createdThreads: Record<string, unknown>[] = [];
   const appServerSockets = new Set<WebSocket>();
   const rpcResponses: Record<string, unknown>[] = [];
@@ -442,6 +444,18 @@ test("api", async (t) => {
         return;
       }
       rpcCalls.push({ method: request.method, params: request.params ?? {} });
+      if (request.method === "turn/start" && request.params?.threadId === "thread-created-1") {
+        if (managedWriteBehavior === "disconnect") {
+          socket.terminate();
+          return;
+        }
+        if (managedWriteBehavior === "hold") {
+          releaseManagedWrite = () => socket.send(JSON.stringify({
+            id: request.id, result: { turn: { id: "managed-turn" } },
+          }));
+          return;
+        }
+      }
       if (request.method === "initialize" && (request.params?.clientInfo as { name?: string })?.name === "codex_hub_agent") {
         agentProviderSocket = socket;
       }
@@ -658,6 +672,14 @@ test("api", async (t) => {
     "thread-created-1",
   );
   assert.equal((readonlySession.body as { session: { cwd: string } }).session.cwd, "/workspace/new-session");
+  const managedPath = `/api/hosts/${rpcHostId}/sessions/thread-created-1`;
+  const unmanagedPath = `/api/hosts/${rpcHostId}/sessions/indexed-codex-thread-1`;
+  assert.deepEqual((await call(`${managedPath}/input-control`)).body, {
+    managed: true, channel: "structured", state: "ready",
+  });
+  assert.deepEqual((await call(`${unmanagedPath}/input-control`)).body, {
+    managed: false, channel: null, state: "unmanaged",
+  });
   const readonlyStart = rpcCalls.find((entry) => entry.method === "thread/start");
   assert.deepEqual(readonlyStart?.params, {
     cwd: "/workspace/new-session",
@@ -820,6 +842,59 @@ test("api", async (t) => {
     detail: "session is open in another client",
   });
 
+  managedWriteBehavior = "hold";
+  const firstManagedWrite = call(`${managedPath}/messages`, { method: "POST", body: { text: "One writer" } });
+  for (let attempts = 0; !releaseManagedWrite && attempts < 100; attempts++) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  const release = releaseManagedWrite as (() => void) | null;
+  assert.ok(release, "Provider received managed write");
+  let secondManagedWrite;
+  try {
+    assert.equal((await call(`${managedPath}/input-control`)).body.state, "busy");
+    secondManagedWrite = await call(`${managedPath}/interrupt`, { method: "POST", body: { turnId: "managed-turn" } });
+  } finally {
+    release();
+  }
+  assert.equal(secondManagedWrite.status, 409);
+  assert.equal((await firstManagedWrite).status, 200);
+
+  managedWriteBehavior = "disconnect";
+  const uncertainWrite = await call(`${managedPath}/messages`, { method: "POST", body: { text: "Do not replay" } });
+  assert.equal(uncertainWrite.status, 409);
+  assert.equal(uncertainWrite.body.code, "operation_outcome_unknown");
+  const uncertainInputId = uncertainWrite.body.operationId;
+  assert.match(uncertainInputId, /^[0-9a-f-]{36}$/);
+  const attemptedWrites = rpcCalls.length;
+  const retryManagedWrite = await call(`${managedPath}/messages`, { method: "POST", body: { text: "Do not replay" } });
+  assert.equal(retryManagedWrite.status, 409);
+  assert.equal(retryManagedWrite.body.operationId, uncertainInputId);
+  assert.equal(rpcCalls.length, attemptedWrites);
+  assert.deepEqual((await call(`${managedPath}/input-control`)).body, {
+    managed: true, channel: "structured", state: "outcome_unknown", operationId: uncertainInputId,
+  });
+  managedWriteBehavior = "normal";
+
+  // Simulate the trusted runtime assigning the second fixture thread to PTY.
+  // No public endpoint can change this field before the runtime is wired up.
+  const ownershipDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  ownershipDb.prepare(
+    "UPDATE codex_input_ownership SET channel = 'pty' WHERE host_id = ? AND thread_id = 'thread-created-2'",
+  ).run(rpcHostId);
+  ownershipDb.close();
+  const ptyPath = `/api/hosts/${rpcHostId}/sessions/thread-created-2`;
+  const beforePtyAttempts = rpcCalls.length;
+  assert.equal((await call(`${ptyPath}/messages`, {
+    method: "POST", body: { text: "Must not reach Provider", mode: "steer" },
+  })).status, 409);
+  assert.equal((await call(`${ptyPath}/interrupt`, {
+    method: "POST", body: { turnId: "fixture-turn" },
+  })).status, 409);
+  assert.equal(rpcCalls.length, beforePtyAttempts);
+  assert.deepEqual((await call(`${ptyPath}/input-control`)).body, {
+    managed: true, channel: "pty", state: "ready",
+  });
+
   const nativeForkResponse = await call("/api/sessions/forks", {
     method: "POST",
     body: {
@@ -843,6 +918,9 @@ test("api", async (t) => {
   assert.equal(nativeFork.fork.kind, "native");
   assert.equal(nativeFork.fork.state, "ready");
   assert.equal(nativeFork.session.id, "native-fork-thread-1");
+  assert.deepEqual((await call(`/api/hosts/${rpcHostId}/sessions/${nativeFork.session.id}/input-control`)).body, {
+    managed: true, channel: "structured", state: "ready",
+  });
   assert.equal(nativeFork.session.forkOrigin.id, nativeFork.fork.id);
   assert.equal(nativeFork.session.forkOrigin.kind, "native");
   const nativeForkCall = rpcCalls.find((entry) => entry.method === "thread/fork");
