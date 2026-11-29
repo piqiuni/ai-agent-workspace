@@ -20,6 +20,7 @@ import {
   dispatchCheckTone,
   receiptCommitLabel,
 } from "../src/lib/delegationReview";
+import { describeDelegationRuntimeReadiness } from "../src/lib/delegationRuntimeReadiness";
 
 const host: Host = {
   id: "host-1",
@@ -208,6 +209,30 @@ test("missing Host and Workspace labels fall back to stored IDs", () => {
   assert.equal(review.execution.status, null);
   assert.equal(review.receipt, null);
   assert.equal(review.cleanup, null);
+});
+
+test("runtime readiness stays contract-only and never grants execution authority", () => {
+  const readiness = describeDelegationRuntimeReadiness(plan, null, host);
+  assert.equal(readiness.state, "contract_only");
+  assert.equal(readiness.adapterContract, "native-structured-v1");
+  assert.equal(readiness.providerEventStream, "unverified");
+  assert.equal(readiness.syntheticFixture, "not_production");
+  assert.equal(readiness.automaticDispatch, false);
+  assert.equal(readiness.executionAuthority, "none");
+  assert.match(readiness.reason, /real Provider native event stream is not verified/);
+});
+
+test("runtime readiness blocks unsupported Provider and disabled Host", () => {
+  const unsupported = describeDelegationRuntimeReadiness({ ...plan, targetProviderId: "agy" }, null, host);
+  assert.equal(unsupported.state, "blocked");
+  assert.equal(unsupported.adapterContract, "unsupported");
+  const disabled = describeDelegationRuntimeReadiness(
+    plan,
+    null,
+    { ...host, enabled: false, status: "disabled" },
+  );
+  assert.equal(disabled.state, "blocked");
+  assert.match(disabled.reason, /disabled/);
 });
 
 test("HubClient reads the execution receipt through the read-only route", async () => {

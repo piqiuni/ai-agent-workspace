@@ -3485,6 +3485,15 @@ body {
   font-size: var(--fs-meta);
 }
 
+.delegation-review-readiness {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
 .delegation-review-file-list {
   margin: 0;
   padding: 0;

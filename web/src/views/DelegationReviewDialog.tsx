@@ -17,6 +17,7 @@ import {
   describeDelegationReview,
   receiptCommitLabel,
 } from '../lib/delegationReview';
+import { describeDelegationRuntimeReadiness } from '../lib/delegationRuntimeReadiness';
 import { formatRelative, shortId } from '../lib/format';
 import { EmptyState, IconButton, Spinner } from '../components/ui';
 
@@ -208,6 +209,13 @@ export function DelegationReviewDialog({
       )
     : null;
   const intentView = delegation ? describeDelegationDispatchIntent(intent) : null;
+  const runtimeReadiness = delegation
+    ? describeDelegationRuntimeReadiness(
+        delegation,
+        runtime,
+        hosts.find((entry) => entry.id === delegation.targetHostId) ?? null,
+      )
+    : null;
 
   return (
     <div className="dialog-layer" role="presentation">
@@ -316,6 +324,21 @@ export function DelegationReviewDialog({
                   ) : (
                     <div className="settings-loading">No runtime execution</div>
                   )}
+                  {runtimeReadiness ? (
+                    <div className="delegation-review-readiness">
+                      <div className="delegation-review-caption">Runtime readiness</div>
+                      <div className="delegation-review-grid">
+                        <ReviewField label="State" value={runtimeReadiness.state} />
+                        <ReviewField label="Adapter contract" value={runtimeReadiness.adapterContract} />
+                        <ReviewField label="Provider event stream" value={runtimeReadiness.providerEventStream} />
+                        <ReviewField label="Synthetic fixture" value={runtimeReadiness.syntheticFixture} />
+                        <ReviewField label="Execution authority" value={runtimeReadiness.executionAuthority} />
+                      </div>
+                      <div className="delegation-review-caption">
+                        {runtimeReadiness.reason} No automatic dispatch or execution is enabled.
+                      </div>
+                    </div>
+                  ) : null}
                 </section>
 
                 <section className="delegation-review-section">
