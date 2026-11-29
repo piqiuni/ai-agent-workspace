@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Gauge, HardDrive, MemoryStick, RefreshCw, Trash2, X } from 'lucide-react';
 import {
   api,
@@ -74,6 +74,7 @@ export function HostDialog({
   const [telemetry, setTelemetry] = useState<HostTelemetry | null>(null);
   const [savedHost, setSavedHost] = useState<Host | null>(host);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const telemetryRequestRef = useRef(0);
 
   const buildInput = (): HostInput | null => {
     const result = buildHostFormInput({
@@ -168,19 +169,37 @@ export function HostDialog({
     }
   };
 
-  const readTelemetry = async () => {
-    if (!savedHost || busy) return;
-    setBusy(true);
-    setError('');
+  const readTelemetry = async ({ interactive = true } = {}) => {
+    if (!savedHost || (interactive && busy)) return;
+    const requestId = ++telemetryRequestRef.current;
+    if (interactive) {
+      setBusy(true);
+      setError('');
+    }
     try {
       const result = await api.hostTelemetry(savedHost.id);
-      setTelemetry(result.telemetry);
+      if (requestId === telemetryRequestRef.current) {
+        setTelemetry(result.telemetry);
+      }
     } catch (cause) {
-      setError(messageOf(cause, 'Could not read host resources'));
+      if (requestId === telemetryRequestRef.current) {
+        setError(messageOf(cause, 'Could not read host resources'));
+      }
     } finally {
-      setBusy(false);
+      if (interactive) setBusy(false);
     }
   };
+
+  useEffect(() => {
+    if (!telemetry || !savedHost || savedHost.enabled === false) return undefined;
+    const interval = window.setInterval(() => {
+      void readTelemetry({ interactive: false });
+    }, 15_000);
+    return () => {
+      window.clearInterval(interval);
+      telemetryRequestRef.current += 1;
+    };
+  }, [savedHost?.id, savedHost?.enabled, telemetry]);
 
   return (
     <div className="dialog-layer" role="presentation">
@@ -514,6 +533,10 @@ export function HostDialog({
       </div>
     </div>
   );
+}
+
+export function shouldApplyTelemetryResponse(requestId: number, currentRequestId: number): boolean {
+  return requestId === currentRequestId;
 }
 
 function formatBytes(value: number): string {
