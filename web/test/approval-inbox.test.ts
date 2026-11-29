@@ -98,6 +98,9 @@ test("disabled Hosts are never scanned and scan failures stay visible", () => {
   assert.equal(inbox.scannedHosts, 1);
   assert.equal(inbox.items.length, 1);
   assert.equal(inbox.otherRequests, 1);
+  assert.deepEqual(inbox.otherItems.map((item) => [item.category, item.threadId]), [
+    ["other", "thread-1"],
+  ]);
   assert.equal(inbox.items[0].requestId, "r-1");
   assert.deepEqual(inbox.problems, [
     {
@@ -208,6 +211,86 @@ test("a disconnected online Host becomes unknown and drops stale approvals", () 
   assert.equal(inbox.items.length, 0);
   assert.equal(inbox.problems[0].hostStatus, "unknown");
   assert.match(inbox.problems[0].message, /connection is not observed/);
+});
+
+test("other pending requests render as read-only rows with inventory categories", () => {
+  const scan = scanApprovalRequests(host(), {
+    requests: [
+      {
+        id: "other-input",
+        method: "item/tool/requestUserInput",
+        at: 2_000,
+        params: { threadId: "thread-input" },
+      },
+      {
+        id: "unrouted-approval",
+        method: "item/permissions/requestApproval",
+        at: 3_000,
+        params: {},
+      },
+    ],
+    connected: true,
+    hostStatus: "online",
+    inventory: {
+      total: 2,
+      byCategory: {
+        approval: 1,
+        "user-input": 1,
+        elicitation: 0,
+        tool: 0,
+        auth: 0,
+        attestation: 0,
+        other: 0,
+      },
+      byMethod: {
+        "item/tool/requestUserInput": 1,
+        "item/permissions/requestApproval": 1,
+      },
+      items: [
+        {
+          id: "other-input",
+          method: "item/tool/requestUserInput",
+          category: "user-input",
+          threadId: "thread-input",
+          at: 2_000,
+        },
+        {
+          id: "unrouted-approval",
+          method: "item/permissions/requestApproval",
+          category: "approval",
+          threadId: null,
+          at: 3_000,
+        },
+      ],
+    },
+  });
+  const inbox = buildApprovalInbox([scan]);
+
+  assert.equal(inbox.items.length, 0);
+  assert.equal(inbox.otherRequests, 2);
+  assert.deepEqual(inbox.otherItems.map((item) => ({
+    requestId: item.requestId,
+    category: item.category,
+    method: item.method,
+    threadId: item.threadId,
+    requestedAt: item.requestedAt,
+  })), [
+    {
+      requestId: "unrouted-approval",
+      category: "approval",
+      method: "item/permissions/requestApproval",
+      threadId: null,
+      requestedAt: 3_000,
+    },
+    {
+      requestId: "other-input",
+      category: "user-input",
+      method: "item/tool/requestUserInput",
+      threadId: "thread-input",
+      requestedAt: 2_000,
+    },
+  ]);
+  assert.equal(approvalInboxEmptyMessage(inbox, false), "No supported approvals to list");
 });
 
 test("a connected non-online snapshot never carries requests forward", () => {

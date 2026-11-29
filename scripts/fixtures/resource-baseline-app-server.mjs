@@ -72,7 +72,7 @@ process.on("message", (message) => {
     ? { method: "serverRequest/resolved", params: { threadId, requestId: message.id } }
     : {
         id: message.id,
-        method: "item/commandExecution/requestApproval",
+        method: message.method || "item/commandExecution/requestApproval",
         params: { threadId, turnId, itemId: "approval-fixture", reason: message.reason },
       };
   for (const socket of sockets.clients) {

@@ -4374,14 +4374,71 @@ test("api", async (t) => {
     requests: Array<{ id: string }>;
     connected: boolean;
     hostStatus: string;
+    inventory: {
+      total: number;
+      byCategory: Record<string, number>;
+      byMethod: Record<string, number>;
+      items: Array<{
+        id: string;
+        method: string;
+        category: string;
+        threadId: string | null;
+        at: number | null;
+      }>;
+    };
   };
   assert.equal(pendingSnapshot.connected, true);
   assert.equal(pendingSnapshot.hostStatus, "online");
+  assert.equal(pendingSnapshot.inventory.total, 1);
+  assert.equal(pendingSnapshot.inventory.byCategory.approval, 1);
+  assert.equal(pendingSnapshot.inventory.byMethod["item/commandExecution/requestApproval"], 1);
+  assert.deepEqual(pendingSnapshot.inventory.items[0]?.threadId, "indexed-codex-thread-1");
   const approvalId = pendingSnapshot.requests[0]?.id;
   assert.match(String(approvalId), /^[0-9a-f-]{36}$/i);
   assert.match(approvalEvent, new RegExp(String(approvalId)));
   const approvalPath = (requestId: string, thread = "indexed-codex-thread-1") =>
     `/api/hosts/${rpcHostId}/sessions/${thread}/approvals/${requestId}`;
+
+  const beforeDiagnoseCalls = rpcCalls.length;
+  const beforeDiagnoseResponses = rpcResponses.length;
+  returnStructuredThreadReadStatus = true;
+  const diagnose = await call(
+    `/api/hosts/${rpcHostId}/sessions/indexed-codex-thread-1/input-control/diagnose`,
+  );
+  returnStructuredThreadReadStatus = false;
+  assert.equal(diagnose.status, 200);
+  const diagnosis = diagnose.body as {
+    readOnly: boolean;
+    activeTurn: boolean;
+    queuedInput: boolean;
+    pendingApprovals: boolean;
+    pendingRequests: { total: number; byCategory: Record<string, number> };
+    inputControl: { managed: boolean; state: string };
+    blockers: Array<{ code: string; requestIds?: string[] }>;
+    handoffReady: boolean;
+  };
+  assert.equal(diagnosis.readOnly, true);
+  assert.equal(diagnosis.activeTurn, false);
+  assert.equal(diagnosis.queuedInput, false);
+  assert.equal(diagnosis.pendingApprovals, true);
+  assert.equal(diagnosis.pendingRequests.total, 1);
+  assert.equal(diagnosis.pendingRequests.byCategory.approval, 1);
+  assert.deepEqual(diagnosis.inputControl, {
+    managed: false,
+    channel: null,
+    state: "unmanaged",
+  });
+  assert.deepEqual(diagnosis.blockers.map((blocker) => blocker.code), [
+    "input_unmanaged",
+    "pending_requests",
+  ]);
+  assert.deepEqual(diagnosis.blockers.at(-1)!.requestIds, [String(approvalId)]);
+  assert.equal(diagnosis.handoffReady, false);
+  assert.deepEqual(
+    rpcCalls.slice(beforeDiagnoseCalls).map((entry) => entry.method),
+    ["thread/read", "thread/queue/list"],
+  );
+  assert.equal(rpcResponses.length, beforeDiagnoseResponses);
 
   const wrongThreadDecision = await call(
     approvalPath(approvalId, "some-other-thread"),
@@ -4416,9 +4473,18 @@ test("api", async (t) => {
   const originalSocket = indexedThreadSocket;
   originalSocket.terminate();
   assert.match(await invalidated, new RegExp(oldId));
-  assert.deepEqual((await call(`/api/hosts/${rpcHostId}/requests`)).body, {
-    requests: [], connected: false, hostStatus: "offline",
-  });
+  const disconnectedSnapshot = (await call(`/api/hosts/${rpcHostId}/requests`)).body as {
+    requests: unknown[];
+    connected: boolean;
+    hostStatus: string;
+    inventory: { total: number; byMethod: Record<string, number>; items: unknown[] };
+  };
+  assert.deepEqual(disconnectedSnapshot.requests, []);
+  assert.equal(disconnectedSnapshot.connected, false);
+  assert.equal(disconnectedSnapshot.hostStatus, "offline");
+  assert.equal(disconnectedSnapshot.inventory.total, 0);
+  assert.deepEqual(disconnectedSnapshot.inventory.byMethod, {});
+  assert.deepEqual(disconnectedSnapshot.inventory.items, []);
   await firstReader.cancel();
 
   const reconnect = await fetch(streamUrl, {

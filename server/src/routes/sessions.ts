@@ -19,11 +19,13 @@ import { runRemote } from "../rpc/host-connection.js";
 import { agentExecForConfig, agentQueueForConfig } from "../agents.js";
 import {
   codexInputStatus,
+  inspectCodexHandoffState,
   InputWriteError,
   reconcileUnknownCodexInput,
   registerManagedCodexInput,
   withCodexInput,
 } from "../codexInput.js";
+import { buildHandoffDiagnosis } from "../requestInventory.js";
 import { RpcError } from "../rpc/transport.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import {
@@ -878,6 +880,35 @@ sessionsRouter.get("/:id/sessions/:sid/input-control", requireUser, (req: Reques
   if (!context?.host) return;
   res.set("Cache-Control", "no-store").json(codexInputStatus(context.host, String(req.params.sid)));
 });
+
+sessionsRouter.get(
+  "/:id/sessions/:sid/input-control/diagnose",
+  requireUser,
+  async (req: Request, res: Response) => {
+    const context = hostOr404(req, res);
+    if (!context?.host) return;
+    const threadId = String(req.params.sid);
+    const connection = connectionFor(context.userId, context.host);
+    try {
+      // Observation only: thread/read, thread/queue/list and the Hub's local
+      // pending list. This route never fences, switches, transfers or answers.
+      const state = await inspectCodexHandoffState(connection, threadId);
+      const requests = connection
+        .listPendingRequests()
+        .filter((request) => request.params.threadId === threadId);
+      res.set("Cache-Control", "no-store").json(buildHandoffDiagnosis({
+        threadId,
+        state,
+        requests,
+        inputControl: codexInputStatus(context.host, threadId),
+        connected: connection.connected,
+        hostStatus: connection.state.status,
+      }));
+    } catch (error) {
+      res.status(502).json({ error: (error as Error).message });
+    }
+  },
+);
 
 sessionsRouter.post("/:id/sessions/:sid/input-control/reconcile", requireUser, async (req: Request, res: Response) => {
   const context = hostOr404(req, res);

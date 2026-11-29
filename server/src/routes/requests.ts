@@ -7,6 +7,7 @@ import {
   respondToRequest,
 } from "../hub.js";
 import { assertStructuredApprovalOwner, InputWriteError } from "../codexInput.js";
+import { buildRequestInventory } from "../requestInventory.js";
 
 export const requestsRouter = express.Router();
 
@@ -26,7 +27,8 @@ requestsRouter.get("/:id/requests", requireUser, (req: Request, res: Response) =
   }
   // One read is the source of truth for both the request list and whether the
   // Host was connected while that list was captured.
-  res.json(pendingRequestsSnapshotFor(user.id, host.id));
+  const snapshot = pendingRequestsSnapshotFor(user.id, host.id);
+  res.json({ ...snapshot, inventory: buildRequestInventory(snapshot.requests) });
 });
 
 requestsRouter.post("/:id/requests/:requestId", requireUser, (req: Request, res: Response) => {

@@ -726,13 +726,14 @@ Hub-owned read/archive state without modifying native histories.
 | GET | `/api/hosts/:id/projects` | - | `{ projects: [{ id, name, roots }] }` |
 | GET | `/api/hosts/:id/models` | - | `{ models: [{ id, displayName, isDefault, supportedReasoningEfforts }] }` |
 | GET | `/api/hosts/:id/sessions/:sid/stream` | SSE | `event: snapshot / turn / item / status / request-state / request / request-invalidated / error` |
-| GET | `/api/hosts/:id/requests` | - | `{ requests: [{ id, method, params, at }], connected, hostStatus }` |
+| GET | `/api/hosts/:id/requests` | - | `{ requests: [{ id, method, params, at }], connected, hostStatus, inventory }` |
 | POST | `/api/hosts/:id/requests/:requestId` | native result | `{ ok }` for requests without a `threadId` |
 | POST | `/api/hosts/:id/sessions` | `{ provider, workspaceId?, model?, permission? }` | 201 `{ provider, sessionId, session }` |
 | POST | `/api/hosts/:id/sessions/:sid/exec` | `{ command, workspaceId?, cwd? }` | `{ ok, exitCode, stdout, stderr, cwd, durationMs }` |
 | POST | `/api/hosts/:id/sessions/:sid/messages` | `{ text, attachments?, mode?, model?, effort?, permission?, context?: { citationSnapshotIds } }` | `{ ok, mode, turnId?, queued? }` |
 | POST | `/api/hosts/:id/sessions/:sid/interrupt` | `{ turnId? }` | `{ ok }` |
 | GET | `/api/hosts/:id/sessions/:sid/input-control` | - | `{ managed, channel, state, operationId? }` |
+| GET | `/api/hosts/:id/sessions/:sid/input-control/diagnose` | - | `{ threadId, readOnly, connected, hostStatus, activeTurn, queuedInput, pendingApprovals, pendingRequests, inputControl, blockers, handoffReady }` |
 | POST | `/api/hosts/:id/sessions/:sid/approvals/:approvalId` | `{ decision }` | `{ ok }`; 404 stale; 409 `operation_outcome_unknown` |
 | GET | `/api/sessions` | `host`, `project`, `provider`, `status`, `q`, `archived=0\|1\|all`, `limit` | `{ sessions, nextCursor, warnings }` |
 | GET | `/api/sessions/mentions` | same filters as `/api/sessions`; `limit<=100` | `{ mentions, warnings }` |
@@ -753,6 +754,34 @@ Hub-owned read/archive state without modifying native histories.
 | POST | `/api/delegation-reviews` | `{ planIds, maxRounds?, aggregationAgentId? }` | 201 `{ review }` |
 | POST | `/api/delegation-reviews/:id/confirm` | - | `{ review }`; 409 `conflict` / `review_plan_terminal` |
 | POST | `/api/delegation-reviews/:id/cancel` | - | `{ review }` |
+
+### Request inventory and handoff diagnosis
+
+`GET /api/hosts/:id/requests` keeps its existing `requests`, `connected` and
+`hostStatus` fields and adds an `inventory` projection over the same snapshot.
+`inventory` contains `total`, `byCategory`, `byMethod` and `items`. Each item
+carries the Hub request ID, exact Provider method, a fixed category,
+`threadId` when the request names one, and the observed `at` timestamp.
+
+Categories are fixed by the app-server protocol, not inferred from method text:
+`approval` covers command, file-change, permissions, apply-patch and legacy exec
+approvals; `user-input`; `elicitation`; `tool`; `auth`; `attestation`; and
+`other` for an unrecognized method. Only command and file-change approvals are
+actionable through the existing approval route. Every other request is
+read-only here: the inventory route never responds to a request.
+
+`GET /api/hosts/:id/sessions/:sid/input-control/diagnose` is a read-only
+handoff observation. It calls Codex `thread/read` and `thread/queue/list`,
+reads the Hub's current pending requests for that thread, and returns the
+current input-control owner plus `activeTurn`, `queuedInput`,
+`pendingApprovals`, the same `pendingRequests` inventory, and `blockers`.
+Blockers identify an unmanaged session, an unknown previous write outcome, a
+busy/changing owner, an active turn, queued input, and each pending request
+ID. `handoffReady` is true only when no blocker exists.
+
+The diagnose route never begins a handoff, switches or transfers input
+control, resumes a thread, answers an approval/elicitation, or starts a turn.
+It is observation only and sets `Cache-Control: no-store`.
 
 The index scopes all discovery and state to the authenticated user's Hosts.
 `archived=0` is the default, `archived=1` lists archived entries, and `all`

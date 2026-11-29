@@ -98,17 +98,31 @@ async function verifyInbox(browser, url, storageState, hostId, width, fixture) {
       id: 600 + width,
       reason: "Fixture approval for inbox",
     });
+    fixture.send({
+      type: "approval-fixture",
+      action: "publish",
+      id: 700 + width,
+      method: "item/tool/requestUserInput",
+      reason: "Fixture read-only request",
+    });
 
     await page.reload();
     await page.locator(".workbench-empty").waitFor();
     await openInbox();
     await dialog.waitFor();
-    const row = dialog.locator(".approval-inbox-row");
-    await row.waitFor();
-    assert.equal(await row.count(), 1);
-    assert.match(await row.textContent(), /Fixture approval for inbox/);
-    assert.match(await row.textContent(), /Command/);
-    assert.match(await row.textContent(), /Codex fixture/);
+    const rows = dialog.locator(".approval-inbox-row");
+    await rows.first().waitFor();
+    assert.equal(await rows.count(), 2);
+    const approvalRow = rows.filter({ hasText: "Fixture approval for inbox" });
+    const otherRow = rows.filter({ hasText: "item/tool/requestUserInput" });
+    assert.equal(await approvalRow.count(), 1);
+    assert.equal(await otherRow.count(), 1);
+    assert.match(await approvalRow.textContent(), /Command/);
+    assert.match(await approvalRow.textContent(), /Codex fixture/);
+    assert.match(await otherRow.textContent(), /Input/);
+    assert.match(await otherRow.textContent(), /Thread/);
+    assert.match(await otherRow.textContent(), /Codex fixture/);
+    assert.ok(await otherRow.getByRole("button", { name: /^Open Codex fixture session/ }).count());
 
     await page.route("**/api/hosts", (route) => route.abort());
     await dialog.getByRole("button", { name: "Refresh approvals" }).click();
@@ -117,9 +131,19 @@ async function verifyInbox(browser, url, storageState, hostId, width, fixture) {
     assert.equal(await dialog.getByText("No pending approvals", { exact: true }).count(), 0);
     await page.unroute("**/api/hosts");
     await dialog.getByRole("button", { name: "Refresh approvals" }).click();
-    await row.waitFor();
+    await approvalRow.waitFor();
 
-    await row.getByRole("button", { name: /^Open Codex fixture session/ }).click();
+    await otherRow.getByRole("button", { name: /^Open Codex fixture session/ }).click();
+    await dialog.waitFor({ state: "detached" });
+    await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
+    await openInbox();
+    await dialog.waitFor();
+    const reopenedApprovalRow = dialog
+      .locator(".approval-inbox-row")
+      .filter({ hasText: "Fixture approval for inbox" });
+    await reopenedApprovalRow
+      .getByRole("button", { name: /^Open Codex fixture session/ })
+      .click();
     await dialog.waitFor({ state: "detached" });
     await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
     assert.equal(decisionPosts, 0);
@@ -129,6 +153,11 @@ async function verifyInbox(browser, url, storageState, hostId, width, fixture) {
       type: "approval-fixture",
       action: "resolve",
       id: 600 + width,
+    });
+    fixture.send({
+      type: "approval-fixture",
+      action: "resolve",
+      id: 700 + width,
     });
     console.log(`Approval inbox passed at ${width}px.`);
   } finally {

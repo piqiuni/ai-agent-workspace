@@ -117,6 +117,22 @@ export interface RequestsResponse {
   requests: PendingRequest[];
   connected: boolean;
   hostStatus: HostStatus;
+  inventory?: RequestInventory;
+}
+
+export interface RequestInventoryItem {
+  id: string;
+  method: string;
+  category: string;
+  threadId: string | null;
+  at: number | null;
+}
+
+export interface RequestInventory {
+  total: number;
+  byCategory: Record<string, number>;
+  byMethod: Record<string, number>;
+  items: RequestInventoryItem[];
 }
 
 export interface HostResponse {

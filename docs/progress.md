@@ -4,7 +4,7 @@
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.6 已实现并验证；WP3 进行中；WP5.3a 只读审批、WP5.3b 持久化委派结果索引、WP5.4a 服务代理/本机及 Agent WebSocket、WP5.4b1 path-prefix Vite HMR 预览以及 WP5.4b2 hostname 真实 Edge 预览已完成切片，WP5.3、WP5.4、WP5 总项仍未完成；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同均已完成相应切片
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互；WP5.3a/5.3b 收件箱、WP5.4a 服务代理、WP5.4b1 path-prefix HMR 与 WP5.4b2 hostname 预览切片已完成，WP5.3c、SSH-kind WebSocket 生命周期待推进
-- 下一步：继续验证 WP3.1 的其他 server-request 类型、owner/queue/handoff 竞态及 Gateway 强杀/重启；评估 SSH-kind WebSocket 所需的 runtime 生命周期；基于 WP6.3 状态/事件模型设计 WP5.3c 会话失败与 Host 恢复历史，并推进 Tier-2 SSH 只读 preflight。SSH PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
+- 下一步：用 WP3.1b 的请求清单/diagnose 继续验证其他 server-request 类型、owner/queue/handoff 竞态及 Gateway 强杀/重启；评估 SSH-kind WebSocket 所需的 runtime 生命周期；基于 WP6.3 状态/事件模型设计 WP5.3c 会话失败与 Host 恢复历史，并推进 Tier-2 SSH 只读 preflight。SSH PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,14 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP3.1b read-only request inventory and handoff diagnose
+
+- 契约：新增纯 `server/src/requestInventory.ts`，按当前 app-server `ServerRequest` union 固定分类 command/file-change/permissions/apply-patch/legacy exec approval、user input、MCP elicitation、dynamic tool call、auth refresh 与 attestation；未知方法保持 `other`，不凭方法名猜测审批。`GET /api/hosts/:id/requests` 保留 `requests`、`connected`、`hostStatus`，并加入同快照的 `inventory`（`total`、`byCategory`、`byMethod`、`items`）。
+- Diagnose：新增只读 `GET /api/hosts/:id/sessions/:sid/input-control/diagnose`，复用 `inspectCodexHandoffState` 的 `thread/read`、`thread/queue/list` 与当前 pending 列表，返回 active turn、queued input、pending approvals、按 method 分类的请求、owner 状态与 blockers；`handoffReady` 仅在无 blocker 时为 true。该路由不调用 `beginHandoff`/`transfer`/`resume`，不写 switching，不发送任何 request response。
+- 收件箱：`ApprovalInboxDialog` 不再只显示“其他请求数量”，改为只读行展示 Host、thread、精确 method、相对时长与 Open；有 thread 才提供导航，无 thread 显示 No session。仅 command/file-change approval 保持原有可操作路径，其他请求零 decision POST。
+- 验证：新增 `server/test/request-inventory.test.ts`（3 项）；扩展 `server/test/api.test.ts` 断言 inventory 与 diagnose 只发送 `thread/read`、`thread/queue/list` 且不产生 response；扩展 `web/test/approval-inbox.test.ts`（11 项）覆盖 inventory 分类和不可路由审批；扩展 `scripts/smoke-approval-inbox.mjs` 发布一个 approval 与一个 `item/tool/requestUserInput`，在真实 Edge 的 1440px 与 390px 检查两类只读行、两类 Open 导航和零 decision POST。`npm run typecheck`、`npm test`（189/189）、`npm run build`、`npm run smoke:approval-inbox` 和 `git diff --check` 通过。
+- Issue 语义：该切片只推进 WP3.1 的请求可见性与 handoff 前置诊断；不完成其他 server-request 应答、owner/handoff 竞态、Gateway 重启或 SSH PTY。GitHub WP3 Issue #4 保持 Open / In Progress，WP3.1 总项仍未完成。
 
 ### 2026-11-29 · WP5.4b2 hostname Vite HMR and cookie acceptance
 

@@ -1,4 +1,9 @@
-import type { Host, PendingRequest, RequestsResponse } from './api';
+import type {
+  Host,
+  PendingRequest,
+  RequestsResponse,
+  RequestInventory,
+} from './api';
 
 const APPROVAL_METHODS: Record<string, ApprovalInboxKind> = {
   'item/commandExecution/requestApproval': 'command',
@@ -31,9 +36,22 @@ export interface ApprovalInboxHostProblem {
   message: string;
 }
 
+export interface ApprovalInboxOtherItem {
+  key: string;
+  hostId: string;
+  hostName: string;
+  hostStatus: Host['status'];
+  requestId: string;
+  method: string;
+  category: string;
+  threadId: string | null;
+  requestedAt: number | null;
+}
+
 export interface ApprovalInboxScan {
   host: Host;
   requests: PendingRequest[];
+  inventory?: RequestInventory | null;
   /** Empty/absent when the scan succeeded. */
   error?: string | null;
 }
@@ -44,6 +62,8 @@ export interface ApprovalInbox {
   scannedHosts: number;
   /** Pending requests the inbox does not render (other kinds or unroutable). */
   otherRequests: number;
+  /** Read-only rows for every request not listed as a supported approval. */
+  otherItems: ApprovalInboxOtherItem[];
 }
 
 /**
@@ -76,6 +96,7 @@ export function scanApprovalRequests(
   return {
     host: host.status === 'online' ? host : { ...host, status: 'online' },
     requests: snapshot.requests,
+    inventory: snapshot.inventory ?? null,
     error: null,
   };
 }
@@ -147,6 +168,31 @@ export function approvalInboxItem(
   };
 }
 
+function otherRequestItem(
+  host: Host,
+  request: PendingRequest,
+  inventory: RequestInventory | null,
+): ApprovalInboxOtherItem | null {
+  if (request.id === null || request.id === undefined) return null;
+  const requestId = String(request.id);
+  const params = asRecord(request.params);
+  const inventoryItem = inventory?.items.find((entry) => entry.id === requestId);
+  return {
+    key: `${host.id}:${requestId}`,
+    hostId: host.id,
+    hostName: host.name,
+    hostStatus: host.status,
+    requestId,
+    method: request.method,
+    category: inventoryItem?.category ?? (approvalInboxKind(request.method) ? 'approval' : 'other'),
+    threadId: readString(params, 'threadId'),
+    requestedAt:
+      typeof request.at === 'number' && Number.isFinite(request.at)
+        ? request.at
+        : null,
+  };
+}
+
 function hostUnavailableMessage(host: Host): string {
   switch (host.status) {
     case 'offline':
@@ -167,9 +213,9 @@ function hostUnavailableMessage(host: Host): string {
  */
 export function buildApprovalInbox(scans: ApprovalInboxScan[]): ApprovalInbox {
   const items: ApprovalInboxItem[] = [];
+  const otherItems: ApprovalInboxOtherItem[] = [];
   const problems: ApprovalInboxHostProblem[] = [];
   let scannedHosts = 0;
-  let otherRequests = 0;
 
   for (const scan of scans) {
     if (scan.host.enabled === false) continue;
@@ -186,7 +232,10 @@ export function buildApprovalInbox(scans: ApprovalInboxScan[]): ApprovalInbox {
     for (const request of scan.requests) {
       const item = approvalInboxItem(scan.host, request);
       if (item) items.push(item);
-      else otherRequests += 1;
+      else {
+        const other = otherRequestItem(scan.host, request, scan.inventory ?? null);
+        if (other) otherItems.push(other);
+      }
     }
   }
 
@@ -196,7 +245,20 @@ export function buildApprovalInbox(scans: ApprovalInboxScan[]): ApprovalInbox {
       a.hostName.localeCompare(b.hostName) ||
       a.requestId.localeCompare(b.requestId),
   );
+  otherItems.sort(
+    (a, b) =>
+      (b.requestedAt ?? 0) - (a.requestedAt ?? 0) ||
+      a.hostName.localeCompare(b.hostName) ||
+      a.method.localeCompare(b.method) ||
+      a.requestId.localeCompare(b.requestId),
+  );
   problems.sort((a, b) => a.hostName.localeCompare(b.hostName));
 
-  return { items, problems, scannedHosts, otherRequests };
+  return {
+    items,
+    problems,
+    scannedHosts,
+    otherRequests: otherItems.length,
+    otherItems,
+  };
 }

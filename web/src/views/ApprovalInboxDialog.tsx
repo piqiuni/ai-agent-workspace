@@ -7,6 +7,7 @@ import {
   scanApprovalRequests,
   type ApprovalInbox,
   type ApprovalInboxItem,
+  type ApprovalInboxOtherItem,
 } from '../lib/approvalInbox';
 import {
   buildDelegationInbox,
@@ -123,6 +124,7 @@ export function ApprovalInboxDialog({
   }, [hosts]);
 
   const items = inbox?.items ?? [];
+  const otherItems = inbox?.otherItems ?? [];
   const problems = inbox?.problems ?? [];
   const delegationItems = delegationInbox?.items ?? [];
 
@@ -179,11 +181,24 @@ export function ApprovalInboxDialog({
                 </div>
               )}
 
-              {inbox && inbox.otherRequests > 0 ? (
-                <div className="approval-inbox-other">
-                  {inbox.otherRequests} other pending request
-                  {inbox.otherRequests === 1 ? '' : 's'} not listed
-                </div>
+              {otherItems.length > 0 ? (
+                <section className="approval-inbox-section">
+                  <div className="approval-inbox-section-head">
+                    <span>Other pending requests</span>
+                    <span className="approval-inbox-count">{otherItems.length}</span>
+                  </div>
+                  <div className="approval-inbox-list">
+                    {otherItems.map((item) => (
+                      <OtherRequestRow
+                        key={item.key}
+                        item={item}
+                        onOpen={item.threadId
+                          ? () => onOpenSession(item.hostId, item.threadId!)
+                          : null}
+                      />
+                    ))}
+                  </div>
+                </section>
               ) : null}
 
               {problems.length > 0 ? (
@@ -310,6 +325,63 @@ function ApprovalRow({ item, onOpen }: { item: ApprovalInboxItem; onOpen: () => 
       </button>
     </div>
   );
+}
+
+function OtherRequestRow({
+  item,
+  onOpen,
+}: {
+  item: ApprovalInboxOtherItem;
+  onOpen: (() => void) | null;
+}) {
+  return (
+    <div className="approval-inbox-row">
+      <span className="chip">{requestCategoryLabel(item.category)}</span>
+      <div className="approval-inbox-copy">
+        <span className="approval-inbox-host" title={`${item.hostName} (${item.hostId})`}>
+          {item.hostName} · {shortId(item.hostId)}
+        </span>
+        <span className="approval-inbox-meta">
+          {item.threadId ? `Thread ${shortId(item.threadId)}` : 'No thread'}
+          {' · '}
+          {item.method}
+          {item.requestedAt ? ` · ${formatRelative(item.requestedAt)}` : ''}
+        </span>
+      </div>
+      {onOpen ? (
+        <button
+          type="button"
+          className="button button--small button--ghost"
+          aria-label={`Open ${item.hostName} session ${shortId(item.threadId ?? '')}`}
+          onClick={onOpen}
+        >
+          <ArrowRight size={12} aria-hidden="true" />
+          Open
+        </button>
+      ) : (
+        <span className="approval-inbox-meta">No session</span>
+      )}
+    </div>
+  );
+}
+
+function requestCategoryLabel(category: string): string {
+  switch (category) {
+    case 'approval':
+      return 'Approval';
+    case 'user-input':
+      return 'Input';
+    case 'elicitation':
+      return 'Elicitation';
+    case 'tool':
+      return 'Tool';
+    case 'auth':
+      return 'Auth';
+    case 'attestation':
+      return 'Attestation';
+    default:
+      return 'Request';
+  }
 }
 
 function messageOf(cause: unknown, fallback: string): string {
