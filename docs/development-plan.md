@@ -390,6 +390,13 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [x] WP8.6b dispatch intent 前端垂直切片：在现有委派审查中展示 intent 持久状态、重算 `currentState`、checks 与 unknown/blockers；显式操作限定为创建待确认意图、取消意图和带二次确认的 `Confirm decision`，均只记录人工决定，不启动 Provider；不自动调度、不 execute、不 merge/apply、不运行 acceptance。
 - [x] WP8.7a delegation fixture executor：`POST /api/delegations/:id/execute` 在创建 run 前重新验证 source Agent、target Host/禁用状态/Workspace verified mapping 与 canonical root；只允许 local Host 和 `executor: "fixture"`，不请求模型。写入 `permission=readonly` 返回 403；`workspace`/`full` 当前共用同一 Worktree 边界。run 为单次不可变记录，Gateway 重启把 queued/running 终止为 `failed/operation_outcome_unknown`，不恢复或重放。
 
+**WP8.3a 计划切片（ADR 0012）：**先实现 ProviderAdapter 与 HostExecutor 的
+内部合同、持久运行状态 CAS、取消请求与 `outcome_unknown` 语义，以及 fake
+adapter 的接受/断线/取消竞态测试。native Provider 优先，ACP 只作为可选 adapter，
+PTY 只作为人工兼容路径；本切片不启动真实模型、不接任意 SSH command、不开放
+acceptance runner。跨主机 RPC、Codex native adapter 与真实 Host Tier-2 按后续
+顺序推进。
+
 **验收：**主 Agent 可以下发到不同 Provider/Host；用户能看见子任务状态和来源；结果回注父对话，失败和权限请求可处理。
 
 **WP8/WP9 最小安全合同切片：**新增持久 `delegations` 表与 `/api/delegations` 预览 API。请求必须显式给出属于当前用户的 source Agent、target Provider/Host/Workspace、`readonly | workspace | full` 权限、1–8 条验收命令和 1–86400 秒超时；创建时只复用 current `verified` Workspace scope，并保存当时的 Host root。响应固定 `executionMode: "preview_only"` 与 `worktreeCreation: false`。生命周期仅为 `planned | canceled | expired` 的 Hub 元数据；创建、列表、读取、取消都不连接 Provider、不启动 turn、不排队、不写文件、不执行验收命令、不创建 Worktree，也不产生结果或成功 receipt。真正执行、写令牌、队列/恢复和 Git Worktree 隔离仍属于后续 WP8/WP9 验收，不能把这条记录当作已完成子任务。
