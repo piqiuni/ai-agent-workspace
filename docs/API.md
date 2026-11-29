@@ -794,6 +794,7 @@ Hub-owned read/archive state without modifying native histories.
 | GET | `/api/hosts/:id/projects` | - | `{ projects: [{ id, name, roots }] }` |
 | GET | `/api/hosts/:id/models` | - | `{ models: [{ id, displayName, isDefault, supportedReasoningEfforts }] }` |
 | GET | `/api/hosts/:id/sessions/:sid/stream` | SSE | `event: snapshot / turn / item / status / request-state / request / request-invalidated / error` |
+| GET | `/api/hosts/:id/codex/observer` | optional `threadId` | SSE `observer-descriptor` / `codex-observed`; read-only, no replay |
 | GET | `/api/hosts/:id/requests` | - | `{ requests: [{ id, method, params, at }], connected, hostStatus, inventory }` |
 | POST | `/api/hosts/:id/requests/:requestId` | native result | `{ ok }` for requests without a `threadId` |
 | POST | `/api/hosts/:id/sessions` | `{ provider, workspaceId?, model?, permission? }` | 201 `{ provider, sessionId, session }` |
@@ -1398,6 +1399,51 @@ by new requests and invalidations. A request ID is an opaque Hub-issued handle
 bound to the original transport and thread, not a Provider JSON-RPC ID. A
 resolved or disconnected request returns 404 even if the Provider reuses its
 original ID. Session-bound decisions must use the session approval endpoint.
+
+`GET /api/hosts/:id/codex/observer` is a separate Host-level observation stream.
+It first emits:
+
+```
+event: observer-descriptor
+data: { hostId, descriptor: "codex-app-server.v1", replay: "none" }
+```
+
+It then emits `event: codex-observed` only for the versioned observer events
+accepted by `codex-app-server.v1` (`turn/started`, `turn/completed`,
+`item/started`, and `item/completed`). `threadId` optionally filters the
+stream. Event payloads are bounded structural identities/statuses with
+absolute paths and failure text redacted; raw notification `params`,
+transcripts, tool output, and Provider request bodies are never forwarded or
+persisted. Reconnecting receives a new descriptor and only events observed
+after the new subscription; there is no cursor or replay contract.
+
+The descriptor is:
+
+```ts
+{
+  version: "codex-app-server.v1",
+  readMethods: ["initialize", "thread/list", "thread/read", "thread/loaded/list"],
+  observedNotifications: ["turn/started", "turn/completed", "item/started", "item/completed"],
+  writeMethods: ["thread/start", "thread/fork", "turn/start", "turn/interrupt"],
+  observationMode: "read_only"
+}
+```
+
+Each observed event is bounded to
+`{ protocol, kind, method, threadId, turnId, itemId, status, itemType,
+errorCode, error, at }`. Failure text is limited to 500 characters after
+absolute-path redaction. SSE `id` values are local monotonically increasing
+connection sequence numbers; they are not a replay cursor.
+
+The observer endpoint is authenticated and user/Host scoped. Unknown Hosts return
+`404 not_found`; invalid `threadId` values (over 256 characters or containing
+control characters) return `400 validation_failed`. It sends
+`Content-Type: text/event-stream; charset=utf-8` and
+`Cache-Control: no-cache, no-transform`. It never starts, resumes, sends,
+queues, interrupts, forks, answers approvals, or dispatches a delegation.
+Disabled Hosts return `409 conflict`; connection failure returns
+`502 upstream_failed`. Unknown methods, malformed schemas, missing identities,
+and unsupported notification types are dropped fail-closed.
 
 For Gateway-created and Gateway-forked Codex sessions, `input-control` reports
 the current Gateway input channel (`structured` or `pty`), not exclusive

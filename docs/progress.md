@@ -120,6 +120,23 @@
 - 验证：observer 定向测试 2/2，`npm test` 305/305，`npm run typecheck`、
   `npm run build`、`git diff --check`。
 
+### 2026-11-30 · WP3.1b Host-level observer SSE
+
+- 新增 `GET /api/hosts/:id/codex/observer`，在现有 Host 权限和 disabled
+  守卫之后建立只读 SSE；首帧为 `observer-descriptor`，后续为
+  `codex-observed`，可按 `threadId` 过滤。
+- 路由只消费 `HostConnection.subscribeObserved()` 的版本化 bounded 事件；
+  不转发 raw notification、原始 params、transcript、工具输出或 Provider
+  请求体，不提供 Last-Event-ID replay/cursor，也不启动或执行任何写操作。
+- API fixture 覆盖未知 Host `404`、非法 `threadId` `400`、disabled `409`、
+  descriptor、合法 `turn/started`、失败事件的绝对路径脱敏、raw 字段不泄露和
+  连接关闭后的取消订阅；连接失败 `502` 仍是路由契约，尚未单独加入 fixture。
+- 验证：`node --import tsx --test server/test/api.test.ts`（1/1）及本轮
+  `npm test`（305/305）、`npm run typecheck`、`npm run build`、
+  `git diff --check`。
+- 边界：仍未接入真实 Codex Provider event stream，不支持事件 replay/cursor，
+  不代表 ACP、PTY、delegation runtime 或 UI 写入口已经完成。
+
 ### 2026-11-29 · WP8.3a ProviderAdapter / HostExecutor runtime contract
 
 - 缺口：ADR 0012 已确认委派要拆成 `ProviderAdapter × HostExecutor × policy`，但运行时还没有内部合同。fixture executor 是一次性本地 Git/FS 流程，不能表达 Provider 原生 run ID、取消请求、断线后未知结果或取消/完成竞态。

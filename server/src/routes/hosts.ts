@@ -25,6 +25,7 @@ import {
 } from "../contracts.js";
 import { hostPathSemanticsFrom } from "../hostPath.js";
 import { rankHostRecommendations } from "../hostRecommendation.js";
+import { CODEX_PROTOCOL_DESCRIPTOR, type ObservedCodexEvent } from "../codexProtocolObserver.js";
 
 export const hostsRouter = express.Router();
 
@@ -259,6 +260,75 @@ hostsRouter.get("/recommendation", requireUser, async (req: Request, res: Respon
     };
   });
   res.json(rankHostRecommendations(candidates, telemetryByHostId, Date.now()));
+});
+
+/**
+ * Host-level read-only Codex observation stream. This deliberately has a
+ * separate endpoint from transcript/session SSE: it emits only the frozen
+ * structural observer contract and never forwards raw notification params.
+ * There is no replay buffer; reconnecting clients receive a new descriptor and
+ * only events observed after the new subscription is attached.
+ */
+hostsRouter.get("/:id/codex/observer", requireUser, async (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  const host = getHost(user.id, String(req.params.id));
+  if (!host) {
+    res.status(404).json({ error: "host not found", code: "not_found" });
+    return;
+  }
+  if (host.config.enabled === false) {
+    res.status(409).json({
+      error: "host is disabled",
+      code: "conflict",
+      kind: "disabled",
+    });
+    return;
+  }
+
+  const threadId = typeof req.query.threadId === "string" ? req.query.threadId.trim() : "";
+  if (threadId && (threadId.length > 256 || /[\u0000-\u001f\u007f]/.test(threadId))) {
+    res.status(400).json({ error: "threadId is invalid", code: "validation_failed" });
+    return;
+  }
+
+  const connection = connectionFor(user.id, host);
+  try {
+    await connection.ensureConnected();
+  } catch (error) {
+    res.status(502).json({
+      error: redactAbsolutePaths((error as Error).message) || "host connection failed",
+      code: "upstream_failed",
+    });
+    return;
+  }
+
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache, no-transform",
+    Connection: "keep-alive",
+  });
+
+  let closed = false;
+  let nextId = 0;
+  const send = (event: string, data: unknown): void => {
+    if (closed) return;
+    nextId += 1;
+    res.write(`id: ${nextId}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+  send("observer-descriptor", {
+    hostId: host.id,
+    descriptor: CODEX_PROTOCOL_DESCRIPTOR,
+    replay: "none",
+  });
+
+  const unsubscribe = connection.subscribeObserved((event: ObservedCodexEvent) => {
+    if (threadId && event.threadId !== threadId) return;
+    send("codex-observed", event);
+  });
+  res.on("close", () => {
+    closed = true;
+    unsubscribe();
+  });
 });
 
 hostsRouter.post("/", requireUser, (req: Request, res: Response) => {

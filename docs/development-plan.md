@@ -195,7 +195,14 @@ thread/turn/item 身份、状态、item 类型和脱敏错误；不保留原始 
 不发送任何 Provider 写请求。未知方法、缺失身份、未知状态和非法 schema 均返回
 `null`。`HostConnection.subscribeObserved()` 将观察器接到独立订阅面，原有
 `subscribe()` raw notification 语义保持不变；观察 listener 异常不会影响 transport。
-真实协议的版本兼容和事件流仍需后续 Host fixture 验收。
+新增 `GET /api/hosts/:id/codex/observer` Host 级 SSE，只发送
+`observer-descriptor` 和 `codex-observed`，支持可选 `threadId` 过滤；无
+cursor/replay，不转发 raw params/transcript，也不提供任何写入口。连接关闭时
+取消订阅，未知 Host、非法 `threadId`、disabled Host 和连接失败分别返回明确的
+404/400/409/502。API fixture 已覆盖 404/400/409、descriptor、合法 started/failed
+事件、thread 过滤、错误/绝对路径脱敏和 raw 字段不泄露；SSE 建连成功不等于
+Provider/runtime 成功。真实 Provider event stream、版本兼容、跨重连
+cursor/replay、UI capability gate 仍需后续 Host fixture 验收。
 
 **WP3.1 当前验收进度：**
 

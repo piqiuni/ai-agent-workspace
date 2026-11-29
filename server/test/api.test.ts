@@ -5011,6 +5011,9 @@ test("api", async (t) => {
       if (done) break;
       text += Buffer.from(value ?? new Uint8Array()).toString("utf8");
     }
+    if (!pattern.test(text)) {
+      throw new Error(`SSE pattern timeout (${pattern}): ${text.slice(0, 2_000)}`);
+    }
     return text;
   };
   const firstStream = await fetch(streamUrl, {
@@ -5023,11 +5026,41 @@ test("api", async (t) => {
   const snapshotId = Number(initialEvents.match(/id: (\d+)\nevent: snapshot/)?.[1]);
   assert.ok(snapshotId > 0);
 
+  const missingObserver = await call("/api/hosts/missing/codex/observer");
+  assert.equal(missingObserver.status, 404);
+  assert.equal((missingObserver.body as { code?: string }).code, "not_found");
+
+  const invalidObserver = await call(
+    `/api/hosts/${rpcHostId}/codex/observer?threadId=${"x".repeat(257)}`,
+  );
+  assert.equal(invalidObserver.status, 400);
+  assert.equal((invalidObserver.body as { code?: string }).code, "validation_failed");
+
+  const disabledObserver = await call(`/api/hosts/${disabledHostId}/codex/observer`);
+  assert.equal(disabledObserver.status, 409);
+  assert.equal((disabledObserver.body as { code?: string }).code, "conflict");
+  assert.equal((disabledObserver.body as { kind?: string }).kind, "disabled");
+
+  const observerStream = await fetch(
+    `${BASE}/api/hosts/${rpcHostId}/codex/observer?threadId=indexed-codex-thread-1`,
+    { headers: { cookie }, signal: AbortSignal.timeout(15_000) },
+  );
+  assert.equal(observerStream.status, 200);
+  const observerReader = observerStream.body!.getReader();
+  const observerDescriptor = await readUntil(observerReader, /event: observer-descriptor/);
+  assert.match(observerDescriptor, /event: observer-descriptor/);
+  assert.match(observerDescriptor, /codex-app-server\.v1/);
+  assert.match(observerDescriptor, /"replay":"none"/);
+
   for (const socket of appServerSockets) {
     if (socket.readyState !== WebSocket.OPEN) continue;
     socket.send(JSON.stringify({
       method: "turn/started",
-      params: { threadId: "indexed-codex-thread-1", turnId: "fixture-live-turn" },
+      params: {
+        threadId: "indexed-codex-thread-1",
+        turnId: "fixture-live-turn",
+        turn: { id: "fixture-live-turn" },
+      },
     }));
   }
   const incrementalEvent = await readUntil(firstReader, /event: turn/);
@@ -5035,6 +5068,11 @@ test("api", async (t) => {
   const incrementalId = Number(incrementalEvent.match(/id: (\d+)\nevent: turn/)?.[1]);
   assert.ok(incrementalId > snapshotId);
   assert.match(incrementalEvent, /fixture-live-turn/);
+  const observedStarted = await readUntil(observerReader, /event: codex-observed/);
+  assert.match(observedStarted, /event: codex-observed/);
+  assert.match(observedStarted, /"status":"started"/);
+  assert.match(observedStarted, /"turnId":"fixture-live-turn"/);
+  assert.doesNotMatch(observedStarted, /params|transcript/);
 
   const failedTurnEvent = {
     method: "turn/completed",
@@ -5056,6 +5094,10 @@ test("api", async (t) => {
     socket.send(JSON.stringify(failedTurnEvent));
     socket.send(JSON.stringify(failedTurnEvent));
   }
+  const observedFailure = await readUntil(observerReader, /"status":"failed"/);
+  assert.match(observedFailure, /"error":"synthetic provider terminal failure at <path>"/);
+  assert.doesNotMatch(observedFailure, /rollout\.jsonl/);
+  await observerReader.cancel();
   let failureBody: {
     failures: Array<Record<string, unknown>>;
     generatedAt: number;
