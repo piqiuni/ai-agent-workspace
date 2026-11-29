@@ -14,7 +14,7 @@
   只读连接检查。通过后再验证 SSH WS 断线、审批 marker 失效与 HMR，最后决定 UI
   capability gate。SSH PTY、ACP 自动调度与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
-- 最新回归：`npm test` 306/306、`npm run typecheck`、`npm run build` 和 `git diff --check` 通过。
+- 最新回归：`npm test` 309/309、`npm run typecheck`、`npm run build` 和 `git diff --check` 通过。
 
 ## 已完成
 
@@ -1137,3 +1137,10 @@
 - GitHub：WP2 Issue #3 的 WP2.3 子项已完成并记录验收；Issue 与 Project 卡继续保持 Open / In Progress，因为 WP2.4–WP2.6 尚未完成。
 - 未完成与风险：本轮没有真实 Codex/AGY 模型推理验收；Claude Code 会话创建仍不可用，Provider 级会话索引、搜索与归档归入 WP2.4/WP3。
 - 下一步：开始 WP2.4，统一 Provider 会话索引、搜索、活动、状态与归档。
+### 2026-11-30 · Codex observer 前端只读消费层
+
+- 结果：新增 `web/src/lib/codexObserver.ts`，封装 Host 级 Codex observer SSE 连接、严格 `codex-app-server.v1` descriptor/version gate、结构化事件校验和只读活动投影。
+- 边界：descriptor 未通过、版本不匹配、事件早于 descriptor 或事件结构非法时均拒绝；不写入 TranscriptStore，不暴露 send/approval/interrupt/delegation 入口，不连接真实 Provider/账户。
+- 验收：新增 `web/test/codex-observer.test.ts`，定向测试 3/3、
+  `npm run typecheck`、`npm test` 309/309、`npm run build` 和
+  `git diff --check` 通过。
