@@ -4,14 +4,33 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 
 const repo = path.resolve(import.meta.dirname, "..", "..");
+const fixtureDir = path.join(repo, "server", "dist", "realpath-test");
 
+/**
+ * Compile into a dedicated subdirectory. Other test files rewrite the top level
+ * of `server/dist` concurrently; `tsc` truncates each output before writing it,
+ * so an import landing in that window can see a module without its exports.
+ */
 function compileOnce() {
-  execFileSync(process.execPath, ["node_modules/typescript/bin/tsc", "-p", "server/tsconfig.json"], {
+  execFileSync(process.execPath, [
+    "node_modules/typescript/bin/tsc",
+    "-p",
+    "server/tsconfig.json",
+    "--outDir",
+    fixtureDir,
+    "--sourceMap",
+    "false",
+  ], {
     cwd: repo,
     stdio: "ignore",
   });
+}
+
+function fixtureModule(name: string): string {
+  return pathToFileURL(path.join(fixtureDir, name)).href;
 }
 
 function sshResult(stdout: string, code = 0): {
@@ -59,8 +78,17 @@ test("compiled realpath guard loads", () => {
   assert.ok(true);
 });
 
+test("realpath fixture is isolated from the shared dist emit", async () => {
+  assert.notEqual(fixtureDir, path.join(repo, "server", "dist"));
+
+  const { HostPathError } = await import(fixtureModule("hostPath.js"));
+  const error = new HostPathError("platform_unknown", "probe");
+  assert.equal(error.code, "platform_unknown");
+  assert.equal(error.name, "HostPathError");
+});
+
 test("local Host accepts a real file inside the verified root", async () => {
-  const { verifyScopedHostRealPath } = await import("../dist/hostPathRealPath.js");
+  const { verifyScopedHostRealPath } = await import(fixtureModule("hostPathRealPath.js"));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "codex-hub-realpath-"));
   const file = path.join(root, "inside.png");
   fs.writeFileSync(file, "inside");
@@ -76,8 +104,8 @@ test("local Host accepts a real file inside the verified root", async () => {
 });
 
 test("local Host rejects a Workspace symlink that escapes its root", async () => {
-  const { verifyScopedHostRealPath } = await import("../dist/hostPathRealPath.js");
-  const { WorkspaceScopeError } = await import("../dist/hostPathScope.js");
+  const { verifyScopedHostRealPath } = await import(fixtureModule("hostPathRealPath.js"));
+  const { WorkspaceScopeError } = await import(fixtureModule("hostPathScope.js"));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "codex-hub-realpath-"));
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), "codex-hub-realpath-outside-"));
   fs.writeFileSync(path.join(outside, "secret.png"), "outside");
@@ -99,8 +127,8 @@ test("local Host rejects a Workspace symlink that escapes its root", async () =>
 });
 
 test("local Host reports a missing target without guessing", async () => {
-  const { verifyScopedHostRealPath } = await import("../dist/hostPathRealPath.js");
-  const { WorkspaceScopeError } = await import("../dist/hostPathScope.js");
+  const { verifyScopedHostRealPath } = await import(fixtureModule("hostPathRealPath.js"));
+  const { WorkspaceScopeError } = await import(fixtureModule("hostPathScope.js"));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "codex-hub-realpath-"));
 
   await assert.rejects(
@@ -118,8 +146,8 @@ test("local Host reports a missing target without guessing", async () => {
 });
 
 test("SSH Host checks the Host-reported real paths", async () => {
-  const { verifyScopedHostRealPath } = await import("../dist/hostPathRealPath.js");
-  const { WorkspaceScopeError } = await import("../dist/hostPathScope.js");
+  const { verifyScopedHostRealPath } = await import(fixtureModule("hostPathRealPath.js"));
+  const { WorkspaceScopeError } = await import(fixtureModule("hostPathScope.js"));
   const config = { name: "ssh fixture", kind: "ssh", sshTarget: "fixture" };
   const scope = {
     ...localScope("/srv/repo"),
@@ -169,8 +197,8 @@ test("SSH Host checks the Host-reported real paths", async () => {
 });
 
 test("SSH Host rejects a changed Workspace root", async () => {
-  const { verifyScopedHostRealPath } = await import("../dist/hostPathRealPath.js");
-  const { WorkspaceScopeError } = await import("../dist/hostPathScope.js");
+  const { verifyScopedHostRealPath } = await import(fixtureModule("hostPathRealPath.js"));
+  const { WorkspaceScopeError } = await import(fixtureModule("hostPathScope.js"));
   const config = { name: "ssh fixture", kind: "ssh", sshTarget: "fixture" };
   const scope = {
     ...localScope("/srv/repo"),
@@ -190,8 +218,8 @@ test("SSH Host rejects a changed Workspace root", async () => {
 });
 
 test("WS and Agent Hosts cannot fake realpath containment", async () => {
-  const { verifyScopedHostRealPath } = await import("../dist/hostPathRealPath.js");
-  const { WorkspaceScopeError } = await import("../dist/hostPathScope.js");
+  const { verifyScopedHostRealPath } = await import(fixtureModule("hostPathRealPath.js"));
+  const { WorkspaceScopeError } = await import(fixtureModule("hostPathScope.js"));
 
   for (const config of [
     { name: "ws fixture", kind: "ws", wsUrl: "ws://127.0.0.1:1" },
