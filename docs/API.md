@@ -481,6 +481,26 @@ mapping returns `409 path_unverified`, and WS/Agent Hosts cannot provide the
 Host-side realpath proof (`409 platform_unsupported`). A request with no cwd
 and no known session cwd keeps the Provider default working directory.
 
+### Native Codex terminal
+
+| Method | Path | Query/Body | Response |
+| --- | --- | --- | --- |
+| POST | `/api/hosts/:id/sessions/:sid/terminal` | - | `{ terminalId, cwd, running }` |
+| DELETE | `/api/hosts/:id/sessions/:sid/terminal` | - | `{ ok: true }` |
+| WS | `/api/hosts/:id/sessions/:sid/terminal/socket` | `terminalId` | `ready / output / exit / input-ack / input-error / closing` |
+
+The native terminal is available only on a local Host; other Host kinds are
+refused before a connection or PTY attempt. Its working directory is not
+trusted from the Provider response: `thread/read.cwd` is only a lookup key and
+must exactly match the `hostRoot` of a currently verified Workspace
+`PathMapping`. The canonical real path is then re-checked through the Host-side
+realpath containment, and only that path becomes the PTY `cwd`. An unregistered
+or drifted session cwd returns `409 path_unverified`; a WS/Agent Host cannot
+substitute Gateway filesystem proofs. The same re-authorization runs when an
+exited PTY is resumed, so deleting the Workspace or revoking its mapping blocks
+relaunch. A session created without `workspaceId` therefore needs an explicitly
+registered and verified Workspace before the terminal can open.
+
 Read and archive state is Hub metadata, keyed by user and stable conversation
 identity. `readThroughAt` is monotonic: a stale client cannot move the read
 watermark backwards. Archive and unarchive do not mutate or delete native CLI

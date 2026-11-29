@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5/WP4.2e-6/WP4.2e-7/WP4.2e-8 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root、媒体 scope 授权、symlink realpath、session 与 exec cwd 授权已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5/WP4.2e-6/WP4.2e-7/WP4.2e-8/WP4.2e-9/WP4.2e-10 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root、媒体 scope 授权、symlink realpath、session/exec/fork/PTY cwd 授权已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：session 与 exec cwd 已接入 verified Workspace scope 和 Host realpath containment；下一切片把同一授权解析器接入 fork 目标与 PTY 工作目录，补 `localRoot` 映射 UI；legacy `?path=` 仍是 Host 级兼容通道，需规划收窄；随后实现只读 `@` 范围与显式写委派，再补重连状态与更完整错误详情；并行独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：session、exec、fork 目标与本机 PTY cwd 均已接入 verified Workspace scope 与 Host realpath containment；下一切片补 `localRoot` ↔ `hostRoot` 映射 UI，并规划收窄 legacy `?path=` 兼容通道；随后实现只读跨机器 `@` 范围与显式写委派/Worktree 隔离，再补重连状态与更完整错误详情；并行独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,16 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP4.2e-10 PTY cwd scope
+
+- 授权：移除 `codexTerminal.ts` 里用 Gateway `fs.statSync` 接受任意绝对目录的旧检查。新增 `authorizedTerminalCwd`，把 Provider 的 `thread/read.cwd` 作为查找键交给 `verifiedWorkspaceScopeForRoot`，要求精确匹配当前用户与本 Host 的 `verified` `PathMapping.hostRoot`；再经 `verifyScopedHostRealPath` 做 Host 侧真实路径 containment，通过的 canonical 根才是 PTY `cwd`。
+- 顺序：新增 `prepareTerminalLaunch`，集中完成 PTY 目标获取、thread 可用性检查与 cwd 授权；`pty.spawn` 只在它返回之后发生。恢复已退出的 PTY 时重新授权，Workspace 删除或映射撤销返回 `409 path_unverified`，不 relaunch。
+- Host 边界：非 local Host 在 `ensureHostEnabled` 之后立即拒绝，不建立连接；local Host 的 realpath 由 Gateway 自身 adapter 执行，SSH 走远端只读脚本，WS/Agent 返回 `platform_unsupported`，不借用 Gateway 文件系统。
+- 行为变化：没有 `workspaceId`、因而 cwd 为 Provider 默认目录的会话不再能打开原生终端，需要先登记并验证对应 Workspace；这是从“任意已存在目录”收紧到“已验证工作区”的直接结果。
+- 测试：新增 `server/test/terminal-cwd.test.ts`（8 项），覆盖 verified 根、未注册 cwd、失败/缺失映射、目录删除、跨 Host、WS 不借用 Gateway fs、`prepareTerminalLaunch` 在 spawn 前拒绝，以及非 local Host 早拒绝。
+- 范围：未实现 SSH PTY 生命周期；未改动写委派与跨机器 `@`。
+- 验证：`npm run typecheck`、`npm test`、`npm run build`、`git diff --check`。
 
 ### 2026-11-29 · WP4.2e-9 fork target scope
 

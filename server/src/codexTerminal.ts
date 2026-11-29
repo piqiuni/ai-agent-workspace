@@ -1,6 +1,4 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
 import pty, { type IPty } from "node-pty";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
@@ -22,6 +20,8 @@ import {
   ensureHostEnabled,
   isHostDisabled,
 } from "./hostDisabled.js";
+import { verifiedWorkspaceScopeForRoot, WorkspaceScopeError } from "./hostPathScope.js";
+import { verifyScopedHostRealPath } from "./hostPathRealPath.js";
 
 const MAX_INPUT_BYTES = 16 * 1024;
 const MAX_PENDING_INPUT_BYTES = 256 * 1024;
@@ -42,6 +42,90 @@ interface TerminalSession {
   exited: { code: number; signal?: number } | null;
   inputTail: Promise<void>;
   pendingInputBytes: number;
+}
+
+interface TerminalTarget {
+  url: string;
+  token: string;
+  binary: string;
+  codexHome?: string;
+}
+
+/** The subset of HostConnection the terminal preparation needs. */
+export interface TerminalRequester {
+  managedCodexTerminalTarget(): Promise<TerminalTarget>;
+  request<T = unknown>(method: string, params?: unknown, timeoutMs?: number): Promise<T>;
+}
+
+/**
+ * A Provider-reported cwd is a lookup key, never a grant. The native terminal
+ * may only start inside a Workspace whose PathMapping is still verified on this
+ * Host; the canonical real path becomes the PTY working directory.
+ */
+export async function authorizedTerminalCwd(
+  userId: string,
+  host: HostRow,
+  providerCwd: string,
+): Promise<string> {
+  try {
+    const scope = verifiedWorkspaceScopeForRoot(userId, host, providerCwd);
+    return await verifyScopedHostRealPath(host.config, scope, scope.root);
+  } catch (error) {
+    if (error instanceof WorkspaceScopeError) {
+      throw new WorkspaceScopeError(
+        error.code,
+        `native terminal requires a verified workspace root: ${error.message}`,
+      );
+    }
+    throw error;
+  }
+}
+
+/**
+ * Everything that must succeed before a PTY exists. Kept separate from the
+ * spawn path so tests can prove a rejection never reaches `pty.spawn`.
+ */
+export async function prepareTerminalLaunch(
+  host: HostRow,
+  userId: string,
+  threadId: string,
+  connection: TerminalRequester,
+): Promise<{ cwd: string; target: TerminalTarget }> {
+  const target = await connection.managedCodexTerminalTarget();
+  let turns: { data?: unknown };
+  try {
+    turns = await connection.request<{ data?: unknown }>(
+      "thread/turns/list",
+      { threadId, limit: 1, sortDirection: "desc", itemsView: "summary" },
+      20_000,
+    );
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      /no rollout found for thread id|not materialized yet; thread\/turns\/list is unavailable before first user message/i
+        .test(error.message)
+    ) {
+      throw new InputWriteError(
+        "conflict",
+        "Send the first message in chat before opening the native Codex terminal",
+      );
+    }
+    throw error;
+  }
+  if (!Array.isArray(turns.data) || turns.data.length === 0) {
+    throw new InputWriteError(
+      "conflict",
+      "Send the first message in chat before opening the native Codex terminal",
+    );
+  }
+  const result = await connection.request<{ thread?: { cwd?: unknown } }>(
+    "thread/read",
+    { threadId },
+    20_000,
+  );
+  const providerCwd = typeof result.thread?.cwd === "string" ? result.thread.cwd : "";
+  const cwd = await authorizedTerminalCwd(userId, host, providerCwd);
+  return { cwd, target };
 }
 
 function sessionKey(userId: string, hostId: string, threadId: string): string {
@@ -96,6 +180,11 @@ function launch(session: TerminalSession): void {
 
 async function createOrAttach(host: HostRow, userId: string, threadId: string): Promise<TerminalSession> {
   ensureHostEnabled(host.config);
+  // Refuse other Host kinds before a connection or PTY attempt; a WS/Agent
+  // Host cannot prove Host-side paths.
+  if (host.config.kind !== "local") {
+    throw new Error("Native Codex terminal is currently available only on the Gateway host");
+  }
   const key = sessionKey(userId, host.id, threadId);
   const current = sessions.get(key);
   if (current) {
@@ -113,6 +202,9 @@ async function createOrAttach(host: HostRow, userId: string, threadId: string): 
       }
       const connection = connectionFor(userId, host);
       await revalidateCodexInputOwner(host, threadId, "pty", connection);
+      // The Workspace may have been deleted or its mapping revoked while the
+      // PTY was down; relaunch only under a currently verified root.
+      current.cwd = await authorizedTerminalCwd(userId, host, current.cwd);
       launch(current);
     }
     return current;
@@ -137,42 +229,7 @@ async function createOrAttach(host: HostRow, userId: string, threadId: string): 
     }
 
     const connection = connectionFor(userId, host);
-    const target = await connection.managedCodexTerminalTarget();
-    let turns: { data?: unknown };
-    try {
-      turns = await connection.request<{ data?: unknown }>(
-        "thread/turns/list",
-        { threadId, limit: 1, sortDirection: "desc", itemsView: "summary" },
-        20_000,
-      );
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        /no rollout found for thread id|not materialized yet; thread\/turns\/list is unavailable before first user message/i
-          .test(error.message)
-      ) {
-        throw new InputWriteError(
-          "conflict",
-          "Send the first message in chat before opening the native Codex terminal",
-        );
-      }
-      throw error;
-    }
-    if (!Array.isArray(turns.data) || turns.data.length === 0) {
-      throw new InputWriteError(
-        "conflict",
-        "Send the first message in chat before opening the native Codex terminal",
-      );
-    }
-    const result = await connection.request<{ thread?: { cwd?: unknown } }>(
-      "thread/read",
-      { threadId },
-      20_000,
-    );
-    const cwd = typeof result.thread?.cwd === "string" ? result.thread.cwd : "";
-    if (!cwd || !path.isAbsolute(cwd) || !fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
-      throw new Error("Codex did not return an existing absolute workspace directory");
-    }
+    const { cwd, target } = await prepareTerminalLaunch(host, userId, threadId, connection);
 
     let handedOff = false;
     if (owner.channel === "structured") {
@@ -219,6 +276,9 @@ async function createOrAttach(host: HostRow, userId: string, threadId: string): 
   }
 }
 
+/** Exported so tests can prove the Host guard runs before any connection. */
+export { createOrAttach as openCodexTerminal };
+
 function findSession(
   userId: string,
   hostId: string,
@@ -247,6 +307,10 @@ codexTerminalRouter.post(
     } catch (error) {
       if (error instanceof HostDisabledError) {
         res.status(409).json(disabledHostPayload());
+        return;
+      }
+      if (error instanceof WorkspaceScopeError) {
+        res.status(error.status).json({ error: error.message, code: error.code });
         return;
       }
       const status = error instanceof InputWriteError ? 409 : 502;
