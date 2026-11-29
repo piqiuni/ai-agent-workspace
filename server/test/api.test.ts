@@ -4226,6 +4226,31 @@ test("api", async (t) => {
   assert.equal(typeof agentResources.sampledAt, "number");
   assert.equal(agentResources.error, null);
 
+  const agentRecommendation = await withAgyAgent(call("/api/hosts/recommendation"));
+  assert.equal(agentRecommendation.status, 200);
+  const agentRecommendationBody = agentRecommendation.body as {
+    recommendations: Array<{
+      hostId: string;
+      kind: string;
+      score: number | null;
+      telemetry: { status: string; fresh: boolean };
+    }>;
+    excluded: Array<{ hostId: string; kind: string; code: string }>;
+  };
+  const rankedAgent = agentRecommendationBody.recommendations.find(
+    (entry) => entry.hostId === agyHost.id,
+  );
+  assert.equal(rankedAgent?.kind, "agent");
+  assert.equal(rankedAgent?.telemetry.status, "fresh");
+  assert.equal(rankedAgent?.telemetry.fresh, true);
+  assert.ok(rankedAgent?.score === null || Number.isFinite(rankedAgent.score));
+  assert.equal(
+    agentRecommendationBody.excluded.some(
+      (entry) => entry.hostId === agyHost.id && entry.code === "unsupported",
+    ),
+    false,
+  );
+
   const agySourcePreview = await withAgyAgent(
     call(
       `/api/sessions/forks/preview?sourceProviderId=agy&sourceHostId=${agyHost.id}` +

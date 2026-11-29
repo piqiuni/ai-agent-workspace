@@ -101,8 +101,8 @@ function compareRank(a: HostRecommendation, b: HostRecommendation): number {
 /**
  * Pure ranking step for `GET /api/hosts/recommendation`.
  *
- * Only enabled local/SSH Hosts with a fresh, unexpired telemetry sample are
- * candidates. Disabled, unsupported, stale, offline and error Hosts are
+ * Only enabled local/SSH/Agent Hosts with a fresh, unexpired telemetry sample
+ * are candidates. Disabled, unsupported, stale, offline and error Hosts are
  * returned under `excluded` with a stable code, so a stale sample can never be
  * mistaken for a healthy machine.
  */
@@ -127,7 +127,11 @@ export function rankHostRecommendations(
       });
       continue;
     }
-    if (candidate.kind !== "local" && candidate.kind !== "ssh") {
+    if (
+      candidate.kind !== "local" &&
+      candidate.kind !== "ssh" &&
+      candidate.kind !== "agent"
+    ) {
       excluded.push({
         hostId: candidate.id,
         name: candidate.name,

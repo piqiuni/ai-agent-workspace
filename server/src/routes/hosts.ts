@@ -215,10 +215,10 @@ hostsRouter.get("/events", requireUser, (req: Request, res: Response) => {
 });
 
 /**
- * Read-only scheduling advice. It samples only enabled local/SSH Hosts through
+ * Read-only scheduling advice. It samples enabled local/SSH/Agent Hosts through
  * the existing 15s telemetry cache and never routes work, migrates tasks, or
- * opens a provider session. Disabled, WS/Agent, stale, offline and error Hosts
- * are reported under `excluded` instead of being treated as healthy.
+ * opens a provider session. Disabled, WS, stale, offline and error Hosts are
+ * reported under `excluded` instead of being treated as healthy.
  */
 hostsRouter.get("/recommendation", requireUser, async (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
@@ -226,7 +226,9 @@ hostsRouter.get("/recommendation", requireUser, async (req: Request, res: Respon
   const eligible = hosts.filter(
     (host) =>
       host.config.enabled !== false &&
-      (host.config.kind === "local" || host.config.kind === "ssh"),
+      (host.config.kind === "local" ||
+        host.config.kind === "ssh" ||
+        host.config.kind === "agent"),
   );
   const samples = await Promise.all(
     eligible.map(async (host) => [host.id, await sampleHostTelemetry(user.id, host)] as const),

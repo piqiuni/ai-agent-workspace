@@ -43,11 +43,12 @@ function telemetry(
 
 const NOW = 1_000_000;
 
-test("fresh local/SSH hosts rank by headroom", async () => {
+test("fresh local/SSH/Agent hosts rank by headroom", async () => {
   const { rankHostRecommendations } = await import("../src/hostRecommendation.js");
   const candidates = [
     { id: "alpha", name: "Alpha SSH", kind: "ssh", enabled: true, status: "online" },
     { id: "beta", name: "Beta Local", kind: "local", enabled: true, status: "online" },
+    { id: "agent", name: "Agent Linux", kind: "agent", enabled: true, status: "online" },
     { id: "gamma", name: "Gamma WS", kind: "ws", enabled: true, status: "online" },
     { id: "delta", name: "Delta Disabled", kind: "ssh", enabled: false, status: "disabled" },
   ];
@@ -72,6 +73,16 @@ test("fresh local/SSH hosts rank by headroom", async () => {
         diskPercent: 10,
       }),
     ],
+    [
+      "agent",
+      telemetry("fresh", {
+        sampledAt: NOW - 3_000,
+        expiresAt: NOW + 12_000,
+        cpuPercent: 30,
+        memoryPercent: 20,
+        diskPercent: 10,
+      }),
+    ],
   ]);
 
   const result = rankHostRecommendations(candidates, telemetryByHostId, NOW);
@@ -80,13 +91,17 @@ test("fresh local/SSH hosts rank by headroom", async () => {
     result.recommendations.map((entry) => [entry.hostId, entry.rank, entry.score]),
     [
       ["beta", 1, 87],
-      ["alpha", 2, 57],
+      ["agent", 2, 77],
+      ["alpha", 3, 57],
     ],
   );
   assert.deepEqual(result.recommendations[0].reasons, ["best_headroom", "fresh_telemetry"]);
   assert.equal(result.recommendations[0].telemetry.fresh, true);
   assert.equal(result.recommendations[0].telemetry.ageMs, 1_000);
-  assert.equal(result.recommendations[1].signals.memoryPercent, 40);
+  assert.equal(result.recommendations[1].kind, "agent");
+  assert.equal(result.recommendations[1].telemetry.fresh, true);
+  assert.equal(result.recommendations[1].signals.memoryPercent, 20);
+  assert.equal(result.recommendations[2].signals.memoryPercent, 40);
 
   const ws = result.excluded.find((entry) => entry.hostId === "gamma");
   assert.equal(ws?.code, "unsupported");
