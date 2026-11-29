@@ -1862,6 +1862,11 @@ test("api", async (t) => {
   const missingExecution = await call(`/api/delegations/${plan.id}/execution`);
   assert.equal(missingExecution.status, 404);
   assert.equal((missingExecution.body as { code?: string }).code, "not_found");
+  const missingCleanup = await call(`/api/delegations/${plan.id}/execution/cleanup`, {
+    method: "POST",
+  });
+  assert.equal(missingCleanup.status, 404);
+  assert.equal((missingCleanup.body as { code?: string }).code, "not_found");
   const realExecutor = await call(`/api/delegations/${plan.id}/execute`, {
     method: "POST",
     body: { executor: "real-model" },
@@ -1897,6 +1902,52 @@ test("api", async (t) => {
   });
   assert.equal(canceledAgain.status, 409);
   assert.equal((canceledAgain.body as { code?: string }).code, "conflict");
+
+  const cleanupDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  cleanupDb.prepare(
+    `INSERT INTO delegation_runs
+      (delegation_id, user_id, executor, status, permission, operation_token_hash,
+       operation_token_expires_at, created_at, updated_at)
+     VALUES (?, ?, 'fixture', 'canceled', 'workspace', ?, ?, ?, ?)`,
+  ).run(
+    plan.id,
+    userId,
+    crypto.randomBytes(32).toString("hex"),
+    Date.now() + 60_000,
+    Date.now(),
+    Date.now(),
+  );
+  cleanupDb.close();
+  const cleanedExecution = await call(`/api/delegations/${plan.id}/execution/cleanup`, {
+    method: "POST",
+  });
+  assert.equal(cleanedExecution.status, 200);
+  const cleanedBody = cleanedExecution.body as {
+    execution: {
+      status: string;
+      cleanup: {
+        status: string;
+        requestedAt: number | null;
+        completedAt: number | null;
+        worktreeRemoved: boolean;
+        branchRemoved: boolean;
+      };
+    };
+  };
+  assert.equal(cleanedBody.execution.status, "canceled");
+  assert.equal(cleanedBody.execution.cleanup.status, "cleaned");
+  assert.ok(cleanedBody.execution.cleanup.requestedAt);
+  assert.ok(cleanedBody.execution.cleanup.completedAt);
+  assert.equal(cleanedBody.execution.cleanup.worktreeRemoved, false);
+  assert.equal(cleanedBody.execution.cleanup.branchRemoved, false);
+  const repeatedCleanup = await call(`/api/delegations/${plan.id}/execution/cleanup`, {
+    method: "POST",
+  });
+  assert.equal(repeatedCleanup.status, 200);
+  assert.deepEqual(
+    (repeatedCleanup.body as typeof cleanedBody).execution.cleanup,
+    cleanedBody.execution.cleanup,
+  );
 
   const shortDelegation = await call("/api/delegations", {
     method: "POST",

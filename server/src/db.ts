@@ -5,6 +5,7 @@ import type {
   ConversationFork,
   ConversationForkKind,
   ConversationForkState,
+  DelegationCleanupState,
   DelegationExecutionState,
   DelegationPermission,
   DelegationPlan,
@@ -255,6 +256,13 @@ CREATE TABLE IF NOT EXISTS delegation_runs (
   changed_files TEXT,
   error_code TEXT,
   error TEXT,
+  cleanup_status TEXT NOT NULL DEFAULT 'not_requested'
+    CHECK (cleanup_status IN ('not_requested', 'cleaned', 'partial', 'failed')),
+  cleanup_requested_at INTEGER,
+  cleanup_completed_at INTEGER,
+  cleanup_worktree_removed INTEGER NOT NULL DEFAULT 0,
+  cleanup_branch_removed INTEGER NOT NULL DEFAULT 0,
+  cleanup_error TEXT,
   started_at INTEGER,
   ended_at INTEGER,
   created_at INTEGER NOT NULL,
@@ -330,6 +338,38 @@ if (!mediaRefColumns.has("scope")) {
 }
 if (!mediaRefColumns.has("workspace_id")) {
   db.exec("ALTER TABLE media_refs ADD COLUMN workspace_id TEXT");
+}
+
+// Legacy data directories already have `delegation_runs` without cleanup
+// columns. Cleanup remains unrequested until an explicit POST arrives.
+const delegationRunColumns = new Set(
+  (db.prepare("PRAGMA table_info(delegation_runs)").all() as Array<{ name: string }>)
+    .map((column) => column.name),
+);
+if (!delegationRunColumns.has("cleanup_status")) {
+  db.exec(
+    `ALTER TABLE delegation_runs ADD COLUMN cleanup_status TEXT NOT NULL DEFAULT 'not_requested'
+      CHECK (cleanup_status IN ('not_requested', 'cleaned', 'partial', 'failed'))`,
+  );
+}
+if (!delegationRunColumns.has("cleanup_requested_at")) {
+  db.exec("ALTER TABLE delegation_runs ADD COLUMN cleanup_requested_at INTEGER");
+}
+if (!delegationRunColumns.has("cleanup_completed_at")) {
+  db.exec("ALTER TABLE delegation_runs ADD COLUMN cleanup_completed_at INTEGER");
+}
+if (!delegationRunColumns.has("cleanup_worktree_removed")) {
+  db.exec(
+    "ALTER TABLE delegation_runs ADD COLUMN cleanup_worktree_removed INTEGER NOT NULL DEFAULT 0",
+  );
+}
+if (!delegationRunColumns.has("cleanup_branch_removed")) {
+  db.exec(
+    "ALTER TABLE delegation_runs ADD COLUMN cleanup_branch_removed INTEGER NOT NULL DEFAULT 0",
+  );
+}
+if (!delegationRunColumns.has("cleanup_error")) {
+  db.exec("ALTER TABLE delegation_runs ADD COLUMN cleanup_error TEXT");
 }
 
 export interface ProjectRow {
@@ -741,6 +781,12 @@ export interface DelegationRunRow {
   changedFiles: string[];
   errorCode: string | null;
   error: string | null;
+  cleanupStatus: DelegationCleanupState;
+  cleanupRequestedAt: number | null;
+  cleanupCompletedAt: number | null;
+  cleanupWorktreeRemoved: boolean;
+  cleanupBranchRemoved: boolean;
+  cleanupError: string | null;
   startedAt: number | null;
   endedAt: number | null;
   createdAt: number;
@@ -775,6 +821,14 @@ function rowToDelegationRun(row: Record<string, unknown>): DelegationRunRow {
     changedFiles,
     errorCode: row.error_code == null ? null : String(row.error_code),
     error: row.error == null ? null : String(row.error),
+    cleanupStatus: String(row.cleanup_status) as DelegationCleanupState,
+    cleanupRequestedAt:
+      row.cleanup_requested_at == null ? null : Number(row.cleanup_requested_at),
+    cleanupCompletedAt:
+      row.cleanup_completed_at == null ? null : Number(row.cleanup_completed_at),
+    cleanupWorktreeRemoved: Number(row.cleanup_worktree_removed) === 1,
+    cleanupBranchRemoved: Number(row.cleanup_branch_removed) === 1,
+    cleanupError: row.cleanup_error == null ? null : String(row.cleanup_error),
     startedAt: row.started_at == null ? null : Number(row.started_at),
     endedAt: row.ended_at == null ? null : Number(row.ended_at),
     createdAt: Number(row.created_at),
@@ -891,6 +945,51 @@ export function cancelDelegationRun(
      SET status = 'canceled', ended_at = ?, updated_at = ?
      WHERE user_id = ? AND delegation_id = ? AND status IN ('queued', 'running')`,
   ).run(now, now, userId, delegationId);
+  return getDelegationRun(userId, delegationId);
+}
+
+export function beginDelegationRunCleanup(
+  userId: string,
+  delegationId: string,
+  now = Date.now(),
+): DelegationRunRow | null {
+  db.prepare(
+    `UPDATE delegation_runs
+     SET cleanup_requested_at = ?, updated_at = ?
+     WHERE user_id = ? AND delegation_id = ?
+       AND cleanup_status = 'not_requested'
+       AND status IN ('failed', 'canceled', 'completed_with_diff')`,
+  ).run(now, now, userId, delegationId);
+  return getDelegationRun(userId, delegationId);
+}
+
+export function finishDelegationRunCleanup(
+  userId: string,
+  delegationId: string,
+  input: {
+    status: DelegationCleanupState;
+    worktreeRemoved: boolean;
+    branchRemoved: boolean;
+    error: string | null;
+  },
+  now = Date.now(),
+): DelegationRunRow | null {
+  db.prepare(
+    `UPDATE delegation_runs
+     SET cleanup_status = ?, cleanup_completed_at = ?,
+         cleanup_worktree_removed = ?, cleanup_branch_removed = ?,
+         cleanup_error = ?, updated_at = ?
+     WHERE user_id = ? AND delegation_id = ? AND cleanup_status = 'not_requested'`,
+  ).run(
+    input.status,
+    now,
+    input.worktreeRemoved ? 1 : 0,
+    input.branchRemoved ? 1 : 0,
+    input.error,
+    now,
+    userId,
+    delegationId,
+  );
   return getDelegationRun(userId, delegationId);
 }
 

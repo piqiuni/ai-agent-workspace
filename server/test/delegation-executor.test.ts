@@ -13,8 +13,10 @@ process.env.CODEX_HUB_DATA = temp;
 
 const {
   cancelDelegationRun,
+  completeDelegationRun,
   createUser,
   db,
+  failDelegationRun,
   getDelegationRun,
   insertAgent,
   insertDelegation,
@@ -25,6 +27,7 @@ const {
   savePathMapping,
 } = await import("../src/db.js");
 const {
+  cleanupDelegationExecution,
   DelegationExecutionError,
   executeFixtureDelegation,
 } = await import("../src/delegationExecutor.js");
@@ -162,6 +165,20 @@ test("fixture executor creates an isolated branch, worktree and reviewable diff 
     () => executeFixtureDelegation(userId, delegationId),
     (error) => error instanceof DelegationExecutionError && error.code === "execution_exists",
   );
+
+  const cleaned = cleanupDelegationExecution(userId, delegationId);
+  assert.equal(cleaned.cleanup.status, "cleaned");
+  assert.ok(cleaned.cleanup.requestedAt);
+  assert.ok(cleaned.cleanup.completedAt);
+  assert.equal(cleaned.cleanup.worktreeRemoved, true);
+  assert.equal(cleaned.cleanup.branchRemoved, true);
+  assert.equal(cleaned.cleanup.error, null);
+  assert.equal(fs.existsSync(receipt.worktreePath), false);
+  assert.equal(git(repoRoot, ["branch", "--list", receipt.branch]), "");
+  assert.equal(git(repoRoot, ["rev-parse", "HEAD"]), baseCommit);
+
+  const repeated = cleanupDelegationExecution(userId, delegationId);
+  assert.deepEqual(repeated.cleanup, cleaned.cleanup);
 });
 
 test("executor revalidates permission and mapping before creating a run", async () => {
@@ -243,6 +260,11 @@ test("queued and running executions are terminated as unknown after restart, nev
     operationTokenExpiresAt: Date.now() + 60_000,
   });
   assert.equal(run?.status, "queued");
+  assert.throws(
+    () => cleanupDelegationExecution(userId, delegationId),
+    (error) => error instanceof DelegationExecutionError && error.code === "execution_active",
+  );
+  assert.equal(getDelegationRun(userId, delegationId)?.cleanupStatus, "not_requested");
   assert.equal(recoverAbandonedDelegationRuns(), 1);
   const recovered = getDelegationRun(userId, delegationId);
   assert.equal(recovered?.status, "failed");
@@ -272,4 +294,99 @@ test("canceled execution cannot later be reported as completed", () => {
   });
   assert.equal(cancelDelegationRun(userId, delegationId)?.status, "canceled");
   assert.equal(cancelDelegationRun(userId, delegationId)?.status, "canceled");
+
+  const cleaned = cleanupDelegationExecution(userId, delegationId);
+  assert.equal(cleaned.status, "canceled");
+  assert.equal(cleaned.cleanup.status, "cleaned");
+  assert.equal(cleaned.cleanup.worktreeRemoved, false);
+  assert.equal(cleaned.cleanup.branchRemoved, false);
+  assert.deepEqual(
+    cleanupDelegationExecution(userId, delegationId).cleanup,
+    cleaned.cleanup,
+  );
+});
+
+test("cleanup revalidates the stored worktree path before touching Git", () => {
+  const userId = "executor-user";
+  const repoRoot = path.join(temp, "repo");
+  const delegationId = crypto.randomUUID();
+  const branch = `aiaw/delegation-${delegationId.slice(0, 8)}-deadbeef`;
+  git(repoRoot, ["branch", branch]);
+  const outside = path.join(temp, "outside-cleanup");
+  fs.mkdirSync(outside, { recursive: true });
+  fs.writeFileSync(path.join(outside, "keep.txt"), "keep\n");
+
+  insertDelegation(delegationInput({
+    id: delegationId,
+    userId,
+    sourceAgentId: "executor-agent",
+    sourceAgentName: "fixture source",
+    hostId: "executor-host",
+    workspaceId: "executor-workspace",
+    workspaceRoot: repoRoot,
+    permission: "workspace",
+  }));
+  insertDelegationRun({
+    delegationId,
+    userId,
+    permission: "workspace",
+    operationTokenHash: crypto.randomBytes(32).toString("hex"),
+    operationTokenExpiresAt: Date.now() + 60_000,
+  });
+  completeDelegationRun(userId, delegationId, {
+    baseBranch: "master",
+    baseCommit: git(repoRoot, ["rev-parse", "HEAD"]),
+    branch,
+    worktreePath: outside,
+    patch: "fixture",
+    patchTruncated: false,
+    stat: "fixture",
+    changedFiles: ["fixture"],
+  });
+
+  assert.throws(
+    () => cleanupDelegationExecution(userId, delegationId),
+    (error) => error instanceof DelegationExecutionError && error.code === "cleanup_path_unverified",
+  );
+  assert.ok(fs.existsSync(path.join(outside, "keep.txt")));
+  assert.equal(git(repoRoot, ["branch", "--list", branch]), branch);
+  assert.equal(getDelegationRun(userId, delegationId)?.cleanupStatus, "not_requested");
+});
+
+test("failed executions can clean up a leftover worktree discovered from Git", () => {
+  const userId = "executor-user";
+  const repoRoot = path.join(temp, "repo");
+  const delegationId = crypto.randomUUID();
+  const branch = `aiaw/delegation-${delegationId.slice(0, 8)}-feedface`;
+  const worktreePath = path.join(temp, "delegation-worktrees", delegationId);
+  git(repoRoot, ["worktree", "add", "-b", branch, worktreePath, "HEAD"]);
+
+  insertDelegation(delegationInput({
+    id: delegationId,
+    userId,
+    sourceAgentId: "executor-agent",
+    sourceAgentName: "fixture source",
+    hostId: "executor-host",
+    workspaceId: "executor-workspace",
+    workspaceRoot: repoRoot,
+    permission: "workspace",
+  }));
+  insertDelegationRun({
+    delegationId,
+    userId,
+    permission: "workspace",
+    operationTokenHash: crypto.randomBytes(32).toString("hex"),
+    operationTokenExpiresAt: Date.now() + 60_000,
+  });
+  assert.equal(
+    failDelegationRun(userId, delegationId, "executor_failed", "fixture failure")?.status,
+    "failed",
+  );
+
+  const cleaned = cleanupDelegationExecution(userId, delegationId);
+  assert.equal(cleaned.cleanup.status, "cleaned");
+  assert.equal(cleaned.cleanup.worktreeRemoved, true);
+  assert.equal(cleaned.cleanup.branchRemoved, true);
+  assert.equal(fs.existsSync(worktreePath), false);
+  assert.equal(git(repoRoot, ["branch", "--list", branch]), "");
 });

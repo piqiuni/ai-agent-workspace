@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中；WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5/WP4.2e-6/WP4.2e-7/WP4.2e-8/WP4.2e-9/WP4.2e-10/WP4.2e-11 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root、媒体 scope 授权、symlink realpath、session/exec/fork/PTY cwd 授权与 Workspace verification 设置界面已完成；WP7.1–WP7.3 只读 Mention Resolver 与引用包、WP7.4 Composer 显式 citation chip、WP7.5 Codex citation context 后端闭环、WP8/WP9 最小委派预览合同已完成，WP4.4/WP4.4a 三台真实开发机遥测、WP4.5a 只读 Host 调度建议 API 与 WP4.5b 新建会话人工选择接入已完成
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中；WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5/WP4.2e-6/WP4.2e-7/WP4.2e-8/WP4.2e-9/WP4.2e-10/WP4.2e-11 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root、媒体 scope 授权、symlink realpath、session/exec/fork/PTY cwd 授权与 Workspace verification 设置界面已完成；WP7.1–WP7.3 只读 Mention Resolver 与引用包、WP7.4 Composer 显式 citation chip、WP7.5 Codex citation context 后端闭环、WP8/WP9 最小委派预览与 execution cleanup 合同已完成，WP4.4/WP4.4a 三台真实开发机遥测、WP4.5a 只读 Host 调度建议 API 与 WP4.5b 新建会话人工选择接入已完成
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：WP7.1–WP7.5 只读引用前端/后端闭环与 WP8/WP9 委派 fixture 预览/执行合同已完成；下一步补 citation context 的未知 Provider capability 统一展示、委派队列/并行依赖/人工 Diff 应用与 Worktree 清理，再推进人工 Host 选择的可视化 smoke 与 WP6 Diff 审查入口；并行独立验证 Provider approval replay，验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：WP7.1–WP7.5 只读引用前端/后端闭环与 WP8/WP9 委派 fixture 预览/执行/清理合同已完成；下一步补 citation context 的未知 Provider capability 统一展示、委派队列/并行依赖/人工 Diff 审查与 merge/apply，再推进人工 Host 选择的可视化 smoke 与 WP6 Diff 审查入口；并行独立验证 Provider approval replay，验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -66,6 +66,15 @@
 - Token：execute 返回短期 operation token；DB 仅保存 SHA-256 与过期时间。token 不参与路径授权，也不出现在 GET execution/receipt 中。`workspace` 与 `full` 当前共享同一 worktree 边界，未扩大为任意写权限。
 - 测试：新增 `server/test/delegation-executor.test.ts`（4 项），使用真实临时 Git repo 和隔离 SQLite 覆盖 branch/worktree/receipt、source checkout 不变、token 哈希、二次执行拒绝、readonly 拒绝、mapping 变更拒绝、重启 unknown 恢复与 canceled run。API fixture 覆盖缺省 execution 404、非 fixture executor 400、WS Host 409 `platform_unsupported` 且零 Provider RPC。验证：`npm run typecheck`、`npm test`（89/89）、`npm run build`。
 - 边界：未支持 SSH/WS/Agent Host、真实 Provider executor、queue/并行依赖调度、acceptance command 执行、人工 merge/apply/cleanup 和 UI。Worktree 创建后保留现场，失败不自动清理。
+
+### 2026-11-29 · WP9.4a delegation execution cleanup
+
+- API：新增 `POST /api/delegations/:id/execution/cleanup`，要求已存在 execution 记录，只接受 `completed_with_diff | failed | canceled`；`queued/running` 返回 409 `execution_active`，不存在 execution 返回 404。
+- 安全：清理前重新校验 stored/default worktree 路径仍在 canonical `CODEX_HUB_DATA/delegation-worktrees` 内，拒绝 symlink、根目录本身、与 source checkout 重叠的路径和不属于该 delegation 的 branch；只删除已向 source repository 注册的 worktree 与 `aiaw/delegation-<id>-*` branch。不执行 checkout/reset/merge，不推进 source HEAD，不调用 Provider。
+- 幂等与记录：`delegation_runs` 增加 `cleanup_status`（`not_requested | cleaned | partial | failed`）、请求/完成时间、worktree/branch 是否实际删除和错误文本；第一次清理后重复 POST 直接返回同一 stored outcome，不再运行 Git 命令。`GET execution` 和 delegation 详情都显示 `execution.cleanup`。
+- 失败现场：worktree 路径存在但未注册、Git 删除失败或 branch 删除失败会记录 `failed`/`partial` 和错误，不把清理报告为成功；partial/failed API 返回 409 并附带 execution 记录。
+- 测试：`server/test/delegation-executor.test.ts` 增加到 6 项，覆盖成功删除 worktree/branch、source HEAD 不变、重复清理稳定、queued 拒绝、canceled 空清理、路径越界拒绝且 branch/目录保留、failed 遗留 worktree 经 Git 注册发现后清理；API fixture 覆盖无 execution 404、canceled execution cleanup 和稳定重放。验证：`npm run typecheck`、`npm test`、`npm run build`、`git diff --check`。
+- 边界：未实现人工 Diff 审查、merge/apply、放弃、自动清理、失败现场人工保留开关、cleanup 重试或 UI；cleanup 是显式手动操作。
 
 ### 2026-11-29 · WP8/WP9 delegation preview contract
 

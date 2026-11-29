@@ -349,6 +349,9 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [x] WP9.2a fixture 写权限与 token 分离：`readonly` 在创建 run 前拒绝；`workspace`/`full` 暂共享同一 Worktree 写边界；token 只作执行身份，不参与路径授权，也不返回给 GET receipt。
 - [ ] WP9.3 独立执行 lint/unit；主 Agent 统一整合 Diff 与冲突，再运行全局验证。
 - [ ] WP9.4 支持人工审查、合并/应用、放弃和清理；保留失败现场与操作日志。
+- [x] WP9.4a 显式 execution cleanup：只允许 terminal run，重新校验 worktree 路径，
+  删除已注册的独立 worktree 与 `aiaw/delegation-*` branch，记录幂等 cleanup
+  状态；不包含人工审查、merge/apply、放弃或 Provider 调用。
 - [ ] WP9.5 同一文件或目录有依赖的任务串行调度；独立任务可并行。
 
 **验收：**两个独立任务并行时互不改写同一工作目录；用户可先审 Diff 再合并；崩溃后任务状态可恢复。

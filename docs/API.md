@@ -526,6 +526,7 @@ Hub-owned read/archive state without modifying native histories.
 | POST | `/api/delegations/:id/execute` | `{ executor: "fixture" }` | 201 `{ execution, operationToken }` |
 | GET | `/api/delegations/:id/execution` | - | `{ execution }` |
 | POST | `/api/delegations/:id/execution/cancel` | - | `{ execution }` |
+| POST | `/api/delegations/:id/execution/cleanup` | - | `{ execution }`; 409 `execution_active` / `cleanup_*` |
 
 The index scopes all discovery and state to the authenticated user's Hosts.
 `archived=0` is the default, `archived=1` lists archived entries, and `all`
@@ -592,8 +593,10 @@ plans return 403 `permission_denied`; `workspace` and `full` currently share the
 same worktree boundary. The executor never merges, never advances the source
 checkout and never calls a model.
 
-An execution row is immutable and single-shot. Its status is `queued`,
-`running`, `failed`, `canceled`, or `completed_with_diff`. Success creates
+An execution row is single-shot; its branch/worktree and receipt payload are
+immutable. Its status is `queued`, `running`, `failed`, `canceled`, or
+`completed_with_diff`; explicit cleanup metadata is the only later mutation.
+Success creates
 `aiaw/delegation-<delegation>-<token>` and stages changes in a worktree under
 `CODEX_HUB_DATA/delegation-worktrees/`; the receipt contains the base commit,
 branch, worktree path, bounded patch, stat and changed files. Acceptance
@@ -606,6 +609,26 @@ authority or a sandbox. A second execute for the same delegation returns 409
 startup recovery marks it `failed` with `operation_outcome_unknown` and never
 resumes or replays it. `Idempotency-Key` response replay remains separate from
 this single-run guard.
+
+`POST /api/delegations/:id/execution/cleanup` is an explicit, terminal
+operation for an existing run in `completed_with_diff`, `failed`, or
+`canceled`; `queued` and `running` return 409 `execution_active`. Before any
+Git command it re-checks the stored worktree path against the canonical
+`CODEX_HUB_DATA/delegation-worktrees` root and rejects symlinks, paths outside
+that root, and paths overlapping the source checkout with 409
+`cleanup_path_unverified`. It removes only a worktree registered with the
+recorded source repository and only a branch under
+`aiaw/delegation-<delegation>-*`; the source checkout is never checked out,
+reset, merged, or advanced. Missing artifacts are a successful no-op.
+
+Cleanup records `not_requested` until an explicit POST. The terminal result is
+one of `cleaned`, `partial`, or `failed`, with the request/completion times,
+whether the worktree/branch were actually removed, and an error message.
+`GET /api/delegations/:id/execution` exposes this as `execution.cleanup`.
+Repeating cleanup after any terminal result returns that same stored outcome
+without another Git command or a second deletion attempt. Partial or failed
+cleanup returns 409 with the execution record; it is never reported as a
+successful merge, application, or cleanup.
 
 Creating a Provider-native session with `workspaceId` uses the verified
 `PathMapping.hostRoot` as its `cwd`; the stored Workspace row is only a request

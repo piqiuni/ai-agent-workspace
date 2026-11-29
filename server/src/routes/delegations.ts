@@ -20,6 +20,7 @@ import {
   type DelegationRow,
 } from "../db.js";
 import {
+  cleanupDelegationExecution,
   DelegationExecutionError,
   executeFixtureDelegation,
   publicDelegationExecution,
@@ -279,4 +280,26 @@ delegationsRouter.post("/:id/execution/cancel", requireUser, (req: Request, res:
     return;
   }
   res.json({ execution: publicDelegationExecution(canceled) });
+});
+
+delegationsRouter.post("/:id/execution/cleanup", requireUser, (req: Request, res: Response) => {
+  const userId = userIdOf(req);
+  try {
+    const execution = cleanupDelegationExecution(userId, String(req.params.id));
+    if (execution.cleanup.status === "failed" || execution.cleanup.status === "partial") {
+      res.status(409).json({
+        error: execution.cleanup.error ?? "delegation cleanup did not remove every artifact",
+        code: execution.cleanup.status === "failed" ? "cleanup_failed" : "cleanup_partial",
+        execution,
+      });
+      return;
+    }
+    res.json({ execution });
+  } catch (cause) {
+    if (cause instanceof DelegationExecutionError) {
+      res.status(cause.status).json({ error: cause.message, code: cause.code });
+      return;
+    }
+    throw cause;
+  }
 });

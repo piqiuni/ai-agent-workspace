@@ -277,6 +277,30 @@ export const DELEGATION_EXECUTION_STATES = [
 ] as const;
 export type DelegationExecutionState = (typeof DELEGATION_EXECUTION_STATES)[number];
 
+export const DELEGATION_CLEANUP_STATES = [
+  "not_requested",
+  "cleaned",
+  "partial",
+  "failed",
+] as const;
+export type DelegationCleanupState = (typeof DELEGATION_CLEANUP_STATES)[number];
+
+/**
+ * Last explicit cleanup attempt for one execution record.
+ *
+ * `not_requested` means no POST has authorized cleanup. Once a terminal
+ * attempt is recorded, repeating the request returns this stored outcome
+ * instead of deleting or retrying anything.
+ */
+export interface DelegationCleanup {
+  status: DelegationCleanupState;
+  requestedAt: number | null;
+  completedAt: number | null;
+  worktreeRemoved: boolean;
+  branchRemoved: boolean;
+  error: string | null;
+}
+
 export interface DelegationDiffReceipt {
   baseBranch: string;
   baseCommit: string;
@@ -298,6 +322,7 @@ export interface DelegationExecution {
   receipt: DelegationDiffReceipt | null;
   errorCode: string | null;
   error: string | null;
+  cleanup: DelegationCleanup;
   startedAt: number | null;
   endedAt: number | null;
   createdAt: number;

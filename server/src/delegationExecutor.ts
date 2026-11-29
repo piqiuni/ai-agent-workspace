@@ -3,8 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import {
+  beginDelegationRunCleanup,
   completeDelegationRun,
   failDelegationRun,
+  finishDelegationRunCleanup,
   getAgent,
   getDelegation,
   getDelegationRun,
@@ -87,11 +89,191 @@ export function publicDelegationExecution(run: DelegationRunRow): DelegationExec
     receipt: receiptOf(run),
     errorCode: run.errorCode,
     error: run.error,
+    cleanup: {
+      status: run.cleanupStatus,
+      requestedAt: run.cleanupRequestedAt,
+      completedAt: run.cleanupCompletedAt,
+      worktreeRemoved: run.cleanupWorktreeRemoved,
+      branchRemoved: run.cleanupBranchRemoved,
+      error: run.cleanupError,
+    },
     startedAt: run.startedAt,
     endedAt: run.endedAt,
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
   };
+}
+
+function samePath(left: string, right: string): boolean {
+  const resolvedLeft = path.resolve(left);
+  const resolvedRight = path.resolve(right);
+  if (process.platform === "win32") {
+    return resolvedLeft.toLowerCase() === resolvedRight.toLowerCase();
+  }
+  return resolvedLeft === resolvedRight;
+}
+
+function gitTry(cwd: string, args: string[]): { ok: boolean; stdout: string; stderr: string } {
+  const result = spawnSync("git", ["-C", cwd, ...args], {
+    encoding: "utf8",
+    timeout: 20_000,
+    windowsHide: true,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  return {
+    ok: !result.error && result.status === 0,
+    stdout: (result.stdout ?? "").trim(),
+    stderr: (result.stderr ?? result.error?.message ?? "").trim(),
+  };
+}
+
+function cleanupWorktreeRoot(): string {
+  return path.join(env.dataDir, "delegation-worktrees");
+}
+
+/**
+ * Cleanup may only touch the one directory this executor owns. Re-check the
+ * stored path, its canonical target and the directory shape before any Git
+ * command, so a corrupted row or swapped symlink cannot redirect removal.
+ */
+function verifiedCleanupWorktreePath(run: DelegationRunRow, delegationId: string): string {
+  const root = cleanupWorktreeRoot();
+  const candidate = run.worktreePath ?? path.join(root, delegationId);
+  const resolvedRoot = path.resolve(root);
+  const resolved = path.resolve(candidate);
+  if (!isWithin(resolvedRoot, resolved) || samePath(resolvedRoot, resolved)) {
+    error(409, "cleanup_path_unverified", "delegation cleanup path is outside the worktree root");
+  }
+  if (!fs.existsSync(resolved)) return resolved;
+
+  const stat = fs.lstatSync(resolved);
+  if (stat.isSymbolicLink()) {
+    error(409, "cleanup_path_unverified", "delegation cleanup path is a symbolic link");
+  }
+  const canonicalRoot = fs.realpathSync(root);
+  const canonical = fs.realpathSync(resolved);
+  if (!isWithin(canonicalRoot, canonical) || samePath(canonicalRoot, canonical)) {
+    error(409, "cleanup_path_unverified", "delegation cleanup path resolves outside the worktree root");
+  }
+  return resolved;
+}
+
+function registeredWorktree(repoRoot: string, worktreePath: string): { path: string; branch: string | null } | null {
+  const text = runGit(repoRoot, ["worktree", "list", "--porcelain"]);
+  let current: { path: string; branch: string | null } | null = null;
+  for (const line of text.split(/\r?\n/)) {
+    if (line.startsWith("worktree ")) {
+      if (current && samePath(current.path, worktreePath)) return current;
+      current = { path: line.slice("worktree ".length), branch: null };
+      continue;
+    }
+    if (line.startsWith("branch refs/heads/") && current) {
+      current.branch = line.slice("branch refs/heads/".length);
+    }
+  }
+  return current && samePath(current.path, worktreePath) ? current : null;
+}
+
+/**
+ * Explicitly remove the isolated worktree and branch recorded by one terminal
+ * execution. The source checkout is never checked out, reset, merged or
+ * advanced; only the delegation branch may be deleted.
+ */
+export function cleanupDelegationExecution(
+  userId: string,
+  delegationId: string,
+): DelegationExecution {
+  const delegation = getDelegation(userId, delegationId);
+  if (!delegation) error(404, "not_found", "delegation plan not found");
+  const run = getDelegationRun(userId, delegationId);
+  if (!run) error(404, "not_found", "delegation execution not found");
+  if (run.status === "queued" || run.status === "running") {
+    error(409, "execution_active", "queued or running executions cannot be cleaned up");
+  }
+  if (run.cleanupStatus !== "not_requested") return publicDelegationExecution(run);
+
+  const worktreePath = verifiedCleanupWorktreePath(run, delegationId);
+  const branchPrefix = `aiaw/delegation-${delegationId.slice(0, 8)}-`;
+  if (run.branch && !run.branch.startsWith(branchPrefix)) {
+    error(409, "cleanup_path_unverified", "execution branch is not owned by this delegation");
+  }
+  if (run.branch && run.baseBranch && run.branch === run.baseBranch) {
+    error(409, "cleanup_path_unverified", "execution branch collides with the source checkout branch");
+  }
+
+  const worktreeExists = fs.existsSync(worktreePath);
+  const requested = beginDelegationRunCleanup(userId, delegationId);
+  if (!requested) error(409, "conflict", "delegation cleanup no longer owns its run record");
+
+  if (!worktreeExists && !run.branch) {
+    const finished = finishDelegationRunCleanup(userId, delegationId, {
+      status: "cleaned",
+      worktreeRemoved: false,
+      branchRemoved: false,
+      error: null,
+    });
+    if (!finished) error(409, "conflict", "delegation cleanup no longer owns its run record");
+    return publicDelegationExecution(finished);
+  }
+
+  const repoRoot = path.resolve(delegation.targetWorkspaceRoot);
+  let worktreeRemoved = false;
+  let branchRemoved = false;
+  let cleanupError: string | null = null;
+
+  try {
+    const topLevel = runGit(repoRoot, ["rev-parse", "--show-toplevel"]);
+    if (!samePath(topLevel, repoRoot)) {
+      error(409, "workspace_not_repo_root", "delegation source is no longer the Git repository root");
+    }
+    if (isWithin(repoRoot, worktreePath) || isWithin(worktreePath, repoRoot)) {
+      error(409, "cleanup_path_unverified", "delegation cleanup path overlaps the source checkout");
+    }
+
+    let branch = run.branch;
+    const entry = registeredWorktree(repoRoot, worktreePath);
+    if (entry?.branch && !branch) branch = entry.branch;
+    if (branch && !branch.startsWith(branchPrefix)) {
+      error(409, "cleanup_path_unverified", "registered worktree branch is not owned by this delegation");
+    }
+
+    if (worktreeExists) {
+      if (!entry) {
+        error(409, "cleanup_worktree_unregistered", "worktree path exists but is not registered with the source repository");
+      }
+      runGit(repoRoot, ["worktree", "remove", "--force", worktreePath], 60_000);
+      worktreeRemoved = true;
+    } else if (entry) {
+      runGit(repoRoot, ["worktree", "remove", "--force", worktreePath], 60_000);
+      worktreeRemoved = true;
+    }
+
+    if (branch) {
+      const head = gitTry(repoRoot, ["rev-parse", "--abbrev-ref", "HEAD"]);
+      if (head.ok && head.stdout === branch) {
+        error(409, "cleanup_branch_checked_out", "delegation branch is the source checkout HEAD");
+      }
+      const exists = gitTry(repoRoot, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]);
+      if (exists.ok) {
+        runGit(repoRoot, ["branch", "-D", branch]);
+        branchRemoved = true;
+      }
+    }
+  } catch (cause) {
+    cleanupError = cause instanceof Error ? cause.message : String(cause);
+  }
+
+  const status = cleanupError
+    ? (worktreeRemoved || branchRemoved ? "partial" : "failed")
+    : "cleaned";
+  const finished = finishDelegationRunCleanup(userId, delegationId, {
+    status,
+    worktreeRemoved,
+    branchRemoved,
+    error: cleanupError,
+  });
+  if (!finished) error(409, "conflict", "delegation cleanup no longer owns its run record");
+  return publicDelegationExecution(finished);
 }
 
 recoverAbandonedDelegationRuns();
