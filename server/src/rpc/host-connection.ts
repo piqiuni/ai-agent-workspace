@@ -3,9 +3,9 @@ import { spawn, spawnSync } from "node:child_process";
 import net from "node:net";
 import { StdioTransport, WebSocketTransport, type Notification, type ServerRequest, type Transport } from "./transport.js";
 import { env } from "../env.js";
-import type { HostConfig, HostRow } from "../db.js";
+import { getHost, recordHostEvent, type HostConfig, type HostRow } from "../db.js";
 import { agentHostState, agentTransportFor, agentVersionFor } from "../agents.js";
-import { classifyHostError, type HostErrorKind } from "../probe.js";
+import { classifyHostError, redactAbsolutePaths, type HostErrorKind } from "../probe.js";
 import { ensureHostEnabled } from "../hostDisabled.js";
 import { quote, remoteCommand, sshArgs, sshOptions } from "./ssh.js";
 import { SshForwardManager } from "./sshForwardManager.js";
@@ -296,6 +296,37 @@ export class HostConnection {
     for (const listener of this.listeners) listener(event);
   }
 
+  /**
+   * Persist only settled transitions, and only once. `unknown` is an attempt
+   * marker owned by the live connection; the durable history records what the
+   * Host actually settled on so the inbox never invents an online state.
+   */
+  private recordLifecycle(
+    previous: HostState["status"],
+    next: HostState["status"],
+    error: string | null,
+  ): void {
+    if (next === "unknown" || previous === next) return;
+    try {
+      // Test fixtures can construct a HostConnection without a persisted Host.
+      // History is durable only for real Hosts, so skip rather than writing a
+      // dangling foreign key.
+      if (!getHost(this.host.userId, this.host.id)) return;
+      const message = next === "online" ? null : redactAbsolutePaths(error ?? this.state.error);
+      recordHostEvent({
+        userId: this.host.userId,
+        hostId: this.host.id,
+        status: next,
+        previousStatus: previous,
+        errorKind: next === "online" ? null : classifyHostError(error ?? this.state.error, next),
+        error: message,
+      });
+    } catch {
+      // History is best-effort. A storage failure must never change a live
+      // connection's settled state or turn a successful handshake into an error.
+    }
+  }
+
   listPendingRequests(): PendingRequest[] {
     if (!this.connected) return [];
     return [...this.pendingRequests.values()].map(({ request }) => request);
@@ -375,6 +406,7 @@ export class HostConnection {
 
   private async open(): Promise<void> {
     const config = this.host.config;
+    const previousStatus = this.state.status;
     ensureHostEnabled(config);
     this.state.status = "unknown";
     this.state.error = null;
@@ -407,6 +439,7 @@ export class HostConnection {
       await this.stopManagedChildren();
       this.state.status = "offline";
       this.state.error = (error as Error).message;
+      this.recordLifecycle(previousStatus, "offline", this.state.error);
       throw error;
     }
 
@@ -421,10 +454,12 @@ export class HostConnection {
       onServerRequest: (request) => this.receiveRequest(transport, request),
       onClose: (error?: Error) => {
         if (this.transport === transport) {
+          const prior = this.state.status;
           this.state.status = "offline";
           this.state.error = error?.message ?? "connection closed";
           this.state.lastErrorAt = Date.now();
           this.state.errorKind = classifyHostError(error ?? this.state.error, this.state.status);
+          this.recordLifecycle(prior, "offline", this.state.error);
           void this.stopManagedChildren();
         }
         this.detachTransport(transport);
@@ -439,10 +474,12 @@ export class HostConnection {
       this.state.errorKind = null;
       this.state.lastSeenAt = Date.now();
       if (state.state === "offline") {
+        this.recordLifecycle(previousStatus, "offline", state.error);
         transport.close();
         this.transport = null;
         throw new Error(state.error || "agent host is offline");
       }
+      this.recordLifecycle(previousStatus, "online", null);
       return;
     }
     try {
@@ -469,10 +506,12 @@ export class HostConnection {
       this.state.lastSeenAt = Date.now();
       this.state.error = null;
       this.state.errorKind = null;
+      this.recordLifecycle(previousStatus, "online", null);
     } catch (error) {
       const message = (error as Error).message || "initialize failed";
       this.state.status = /auth|login/i.test(message) ? "auth-required" : "offline";
       this.state.error = message;
+      this.recordLifecycle(previousStatus, this.state.status, message);
       this.detachTransport(transport);
       transport.close();
       await this.stopManagedChildren();

@@ -14,6 +14,11 @@ import {
   type DelegationInbox,
   type DelegationInboxItem,
 } from '../lib/delegationInbox';
+import {
+  buildHostHistory,
+  hostHistoryEmptyMessage,
+  type HostHistoryItem,
+} from '../lib/hostHistory';
 import { formatRelative, shortId } from '../lib/format';
 import { IconButton, StatusDot } from '../components/ui';
 
@@ -40,6 +45,8 @@ export function ApprovalInboxDialog({
   const [inbox, setInbox] = useState<ApprovalInbox | null>(null);
   const [delegationInbox, setDelegationInbox] = useState<DelegationInbox | null>(null);
   const [delegationError, setDelegationError] = useState('');
+  const [hostHistory, setHostHistory] = useState<HostHistoryItem[] | null>(null);
+  const [hostHistoryError, setHostHistoryError] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
@@ -58,6 +65,13 @@ export function ApprovalInboxDialog({
       .catch((cause) => ({
         inbox: null,
         error: messageOf(cause, 'Could not read delegation results'),
+      }));
+    const hostHistoryRequest = api
+      .hostEvents(50)
+      .then((result) => ({ items: buildHostHistory(result.events), error: '' }))
+      .catch((cause) => ({
+        items: null,
+        error: messageOf(cause, 'Could not read Host history'),
       }));
     try {
       const currentHosts = (await api.hosts()).hosts.filter(
@@ -79,19 +93,25 @@ export function ApprovalInboxDialog({
         }),
       );
       const delegations = await delegationRequest;
+      const history = await hostHistoryRequest;
       if (version === scanVersion.current) {
         setInbox(buildApprovalInbox(scans));
         setDelegationInbox(delegations.inbox);
         setDelegationError(delegations.error);
+        setHostHistory(history.items);
+        setHostHistoryError(history.error);
         setCheckedAt(Date.now());
         setError('');
       }
     } catch (cause) {
       const delegations = await delegationRequest;
+      const history = await hostHistoryRequest;
       if (version === scanVersion.current) {
         setInbox(null);
         setDelegationInbox(delegations.inbox);
         setDelegationError(delegations.error);
+        setHostHistory(history.items);
+        setHostHistoryError(history.error);
         setCheckedAt(null);
         setError(messageOf(cause, 'Could not check pending approvals'));
       }
@@ -127,6 +147,7 @@ export function ApprovalInboxDialog({
   const otherItems = inbox?.otherItems ?? [];
   const problems = inbox?.problems ?? [];
   const delegationItems = delegationInbox?.items ?? [];
+  const historyItems = hostHistory ?? [];
 
   return (
     <div className="dialog-layer" role="presentation">
@@ -170,7 +191,7 @@ export function ApprovalInboxDialog({
                   {approvalInboxEmptyMessage(inbox, Boolean(error))}
                 </div>
               ) : (
-                <div className="approval-inbox-list">
+                <div className="approval-inbox-list approval-inbox-actionable">
                   {items.map((item) => (
                     <ApprovalRow
                       key={item.key}
@@ -187,7 +208,7 @@ export function ApprovalInboxDialog({
                     <span>Other pending requests</span>
                     <span className="approval-inbox-count">{otherItems.length}</span>
                   </div>
-                  <div className="approval-inbox-list">
+                  <div className="approval-inbox-list approval-inbox-actionable">
                     {otherItems.map((item) => (
                       <OtherRequestRow
                         key={item.key}
@@ -212,6 +233,29 @@ export function ApprovalInboxDialog({
                   ))}
                 </div>
               ) : null}
+
+              <section className="approval-inbox-section">
+                <div className="approval-inbox-section-head">
+                  <span>Host failures and recovery</span>
+                  {hostHistory ? (
+                    <span className="approval-inbox-count">{historyItems.length}</span>
+                  ) : null}
+                </div>
+                {hostHistoryError ? (
+                  <div className="field-error">{hostHistoryError}</div>
+                ) : null}
+                {historyItems.length === 0 ? (
+                  <div className="settings-loading">
+                    {hostHistoryEmptyMessage(hostHistory, Boolean(hostHistoryError))}
+                  </div>
+                ) : (
+                  <div className="approval-inbox-list">
+                    {historyItems.map((item) => (
+                      <HostHistoryRow key={item.key} item={item} />
+                    ))}
+                  </div>
+                )}
+              </section>
 
               <section className="approval-inbox-section">
                 <div className="approval-inbox-section-head">
@@ -246,6 +290,22 @@ export function ApprovalInboxDialog({
             </>
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+function HostHistoryRow({ item }: { item: HostHistoryItem }) {
+  const failed = item.tone === 'failure';
+  return (
+    <div className="approval-inbox-row">
+      <span className={`chip ${failed ? 'chip--bad' : 'chip--ok'}`}>{item.label}</span>
+      <div className="approval-inbox-copy">
+        <span className="approval-inbox-host" title={`${item.hostName} (${item.hostId})`}>
+          {item.hostName} · {shortId(item.hostId)}
+        </span>
+        <span className="approval-inbox-summary">{item.detail}</span>
+        <span className="approval-inbox-meta">{formatRelative(item.at)}</span>
       </div>
     </div>
   );

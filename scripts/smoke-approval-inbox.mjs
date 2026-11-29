@@ -110,7 +110,7 @@ async function verifyInbox(browser, url, storageState, hostId, width, fixture) {
     await page.locator(".workbench-empty").waitFor();
     await openInbox();
     await dialog.waitFor();
-    const rows = dialog.locator(".approval-inbox-row");
+    const rows = dialog.locator(".approval-inbox-actionable .approval-inbox-row");
     await rows.first().waitFor();
     assert.equal(await rows.count(), 2);
     const approvalRow = rows.filter({ hasText: "Fixture approval for inbox" });
@@ -127,7 +127,7 @@ async function verifyInbox(browser, url, storageState, hostId, width, fixture) {
     await page.route("**/api/hosts", (route) => route.abort());
     await dialog.getByRole("button", { name: "Refresh approvals" }).click();
     await dialog.getByText("Approval status is unavailable").waitFor();
-    assert.equal(await dialog.locator(".approval-inbox-row").count(), 0);
+    assert.equal(await dialog.locator(".approval-inbox-actionable .approval-inbox-row").count(), 0);
     assert.equal(await dialog.getByText("No pending approvals", { exact: true }).count(), 0);
     await page.unroute("**/api/hosts");
     await dialog.getByRole("button", { name: "Refresh approvals" }).click();

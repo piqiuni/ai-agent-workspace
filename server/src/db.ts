@@ -84,6 +84,18 @@ CREATE TABLE IF NOT EXISTS hosts (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS host_events (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+  status TEXT NOT NULL CHECK (status IN ('online', 'offline', 'auth-required')),
+  previous_status TEXT,
+  error_kind TEXT,
+  error TEXT,
+  at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_host_events_user_host
+  ON host_events(user_id, host_id, at);
 CREATE TABLE IF NOT EXISTS login_attempts (
   username TEXT NOT NULL,
   at INTEGER NOT NULL
@@ -2074,6 +2086,117 @@ export function updateHost(userId: string, id: string, config: HostConfig): Host
 
 export function deleteHost(userId: string, id: string): void {
   db.prepare("DELETE FROM hosts WHERE user_id = ? AND id = ?").run(userId, id);
+}
+
+export type HostEventStatus = "online" | "offline" | "auth-required";
+
+export interface HostEventRow {
+  id: string;
+  userId: string;
+  hostId: string;
+  status: HostEventStatus;
+  previousStatus: string | null;
+  errorKind: string | null;
+  error: string | null;
+  at: number;
+}
+
+const HOST_EVENT_HISTORY_LIMIT = 200;
+const HOST_EVENT_ERROR_LIMIT = 500;
+
+/**
+ * Append one settled Host lifecycle transition. Repeated observations of the
+ * same status are not recorded by HostConnection; this table stores history,
+ * not polling traffic. History is bounded per Host so a long-lived Gateway
+ * cannot grow it without limit.
+ */
+export function recordHostEvent(input: {
+  userId: string;
+  hostId: string;
+  status: HostEventStatus;
+  previousStatus: HostEventStatus | "unknown" | null;
+  errorKind: string | null;
+  error: string | null;
+}): HostEventRow {
+  const at = Date.now();
+  const id = crypto.randomUUID();
+  const error = input.error ? input.error.slice(0, HOST_EVENT_ERROR_LIMIT) : null;
+  db.prepare(
+    `INSERT INTO host_events
+      (id, user_id, host_id, status, previous_status, error_kind, error, at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id,
+    input.userId,
+    input.hostId,
+    input.status,
+    input.previousStatus,
+    input.errorKind,
+    error,
+    at,
+  );
+  db.prepare(
+    `DELETE FROM host_events
+     WHERE user_id = ? AND host_id = ?
+       AND id NOT IN (
+         SELECT id FROM host_events
+         WHERE user_id = ? AND host_id = ?
+         ORDER BY at DESC, id DESC
+         LIMIT ?
+       )`,
+  ).run(
+    input.userId,
+    input.hostId,
+    input.userId,
+    input.hostId,
+    HOST_EVENT_HISTORY_LIMIT,
+  );
+  return {
+    id,
+    userId: input.userId,
+    hostId: input.hostId,
+    status: input.status,
+    previousStatus: input.previousStatus,
+    errorKind: input.errorKind,
+    error,
+    at,
+  };
+}
+
+function rowToHostEvent(row: Record<string, unknown>): HostEventRow {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    hostId: String(row.host_id),
+    status: String(row.status) as HostEventStatus,
+    previousStatus: row.previous_status == null ? null : String(row.previous_status),
+    errorKind: row.error_kind == null ? null : String(row.error_kind),
+    error: row.error == null ? null : String(row.error),
+    at: Number(row.at),
+  };
+}
+
+export function listHostEvents(
+  userId: string,
+  options: { hostId?: string; limit?: number } = {},
+): HostEventRow[] {
+  const limit = Math.min(Math.max(Math.trunc(options.limit ?? 50), 1), 200);
+  const rows = options.hostId
+    ? db
+        .prepare(
+          `SELECT * FROM host_events
+           WHERE user_id = ? AND host_id = ?
+           ORDER BY at DESC, id DESC LIMIT ?`,
+        )
+        .all(userId, options.hostId, limit)
+    : db
+        .prepare(
+          `SELECT * FROM host_events
+           WHERE user_id = ?
+           ORDER BY at DESC, id DESC LIMIT ?`,
+        )
+        .all(userId, limit);
+  return (rows as Record<string, unknown>[]).map(rowToHostEvent);
 }
 
 export function noteLoginAttempt(username: string): void {

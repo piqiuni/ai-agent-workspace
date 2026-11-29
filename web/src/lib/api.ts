@@ -122,6 +122,23 @@ export interface HostsResponse {
   hosts: Host[];
 }
 
+export interface HostHistoryEvent {
+  id: string;
+  hostId: string;
+  hostName: string;
+  hostKind: HostKind | 'unknown';
+  status: 'online' | 'offline' | 'auth-required';
+  previousStatus: HostStatus | 'unknown' | null;
+  errorKind: string | null;
+  error: string | null;
+  at: number;
+}
+
+export interface HostEventsResponse {
+  events: HostHistoryEvent[];
+  generatedAt: number;
+}
+
 export interface RequestsResponse {
   requests: PendingRequest[];
   connected: boolean;
@@ -875,6 +892,10 @@ export const api = {
 
   async hosts(): Promise<HostsResponse> {
     return request<HostsResponse>('/hosts');
+  },
+
+  async hostEvents(limit = 50): Promise<HostEventsResponse> {
+    return request<HostEventsResponse>(`/hosts/events?limit=${limit}`);
   },
 
   async providerCapabilities(hostId?: string): Promise<ProviderCapabilitiesResponse> {

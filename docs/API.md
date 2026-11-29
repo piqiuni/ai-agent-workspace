@@ -271,6 +271,7 @@ The existing cookie, CSRF, CSP, and Relay posture is unchanged; use
 | POST | `/api/hosts/:id/providers/:provider/probe` | - | `{ hostId, provider, availability, version, probedAt, expiresAt, error }` |
 | GET | `/api/hosts/:id/telemetry` | - | `{ telemetry: HostTelemetry }` |
 | GET | `/api/hosts/recommendation` | - | `{ generatedAt, recommendations: [HostRecommendation], excluded: [HostRecommendationExclusion] }` |
+| GET | `/api/hosts/events` | optional `hostId`, `limit` | `{ events: [HostHistoryEvent], generatedAt }` |
 | GET | `/api/providers` | optional `hostId` | `{ providers: [{ hostId, provider, availability, runtimeStatus, version, capabilities, probe }] }` |
 | GET | `/api/providers/:provider` | required `hostId` | `{ hostId, provider, availability, runtimeStatus, version, capabilities, probe }` |
 
@@ -321,6 +322,29 @@ type HostTelemetry = {
   disk: { mount: string; usedBytes: number; totalBytes: number; percent: number } | null;
   gpu: null; // reserved for vendor-specific adapters
   error: string | null;
+};
+```
+
+### Host lifecycle history
+
+`GET /api/hosts/events` returns an append-only, bounded history of settled Host
+transitions. The Gateway writes an event only when a real connection settles on
+`online`, `offline`, or `auth-required`; repeated observations of the same
+status are not recorded. History is pruned to the newest 200 events per Host.
+The route is read-only: it does not probe, retry, or promote a Host to online.
+
+```ts
+type HostHistoryEvent = {
+  id: string;
+  hostId: string;
+  hostName: string;
+  hostKind: 'local' | 'ssh' | 'ws' | 'agent' | 'unknown';
+  status: 'online' | 'offline' | 'auth-required';
+  previousStatus:
+    'unknown' | 'online' | 'offline' | 'auth-required' | 'disabled' | null;
+  errorKind: string | null;   // stable probe kind on failures
+  error: string | null;       // path-redacted, bounded to 500 chars
+  at: number;
 };
 ```
 

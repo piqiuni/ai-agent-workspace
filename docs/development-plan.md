@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-11-29
-- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照已实现并验收（`npm test` 231/231，typecheck/build/HostDialog smoke 通过），认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
+- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP5.3c-1 的 Host 恢复历史已完成、会话/turn 失败仍待持久事件源；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照已实现并验收（`npm test` 231/231，typecheck/build/HostDialog smoke 通过），认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 
 ## GitHub 跟踪
@@ -294,6 +294,7 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [x] WP5.3a 只读展示 Codex command/file-change 待处理审批，提供 Host + 会话跳转；审批决定仍在原会话中完成，收件箱不直接批准或拒绝。
 - [x] WP5.3b 汇总持久化委派失败与 `completed_with_diff` 结果，提供只读 Review 跳转；不在收件箱中重试、清理、合并或应用。
 - [ ] WP5.3c 汇总会话/turn 失败与 Host 恢复历史；依赖 WP6.3 的持久状态/事件模型，不从当前在线状态推断恢复事件。
+- [x] WP5.3c-1 Host 连接失败与恢复历史：只读投影持久化 `offline`/`auth-required` 与真实 `offline|auth-required → online` 转换；会话/turn 失败仍待 Provider 持久终态事件源。
 - [ ] WP5.4 远程 HTTP/WebSocket 服务预览，支持 Vite HMR；服务凭证和 Hub 会话 Cookie 分离。
 - [x] WP5.4a 固定 loopback HTTP 与 Cookie/redirect 策略；增加 local Host WebSocket 隧道并保持既有 Agent `svcws` 隧道，拒绝未验证的 SSH Host 直连。
 - [x] WP5.4b1 path-prefix 预览：HTTP/WS 保留 `/svc/<id>/` 上游前缀，真实 Vite `--base=/svc/<id>/` HMR 通过 Hub 认证隧道；预览确认显示模式、脱敏 URL、同源非隔离/WS 能力警告和 Vite base。
@@ -336,12 +337,15 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [ ] WP6.1 全局快速搜索和快捷跳转，支持 Project/Host/Provider/status 组合过滤。
 - [ ] WP6.2 通知策略：只推需要操作的审批、失败和任务完成，可按设备关闭。
 - [ ] WP6.3 对运行中、排队、停止、重试、结果未知和离线任务提供明确状态机与操作历史。
+- [x] WP6.3a Host 生命周期事件历史：真实连接结算时写入 `host_events`，按 Host 保留最新 200 条；`GET /api/hosts/events` 只读返回，不探测、不重试、不把陈旧状态提升为恢复。
 - [ ] WP6.4 提供 Git Diff、文件变更和执行结果的审查视图；远程写入/合并前可人工确认。
 - [x] WP6.4a 只读 delegation Diff 审查视图：复用 `GET /api/delegations/:id` 与 `GET /api/delegations/:id/execution`，展示 execution 状态/权限/Host/Workspace/receipt/patch/cleanup；不提供 execute、cancel、cleanup、merge 或 apply 操作。
 - [x] WP6.4b 人工 merge/apply 只读 preflight：`GET /api/delegations/:id/apply-preflight` 固定 `executionAuthority: "none"`、`applyMode: "manual_confirmation_only"` 与 `requiresHumanConfirmation: true`，重读 Host/Workspace/canonical repo/source branch-commit-clean/receipt branch/worktree registry/ancestry/cleanup，并以 `ready_for_human_confirmation | blocked | outcome_unknown` 与逐项 `checks` 表达；不执行 merge/apply、checkout、reset、push 或 acceptance runner。
 - [ ] WP6.5 长会话虚拟列表、媒体按需加载、缓存上限、PTY/子进程资源释放。
 
 **WP6.4a/WP9.3a 已完成切片：**Settings 的 `Delegations` 入口打开只读审查对话框。计划从 `GET /api/delegations/:id` 读取，receipt 从 `GET /api/delegations/:id/execution` 读取；列表显示 plan/execution 状态，详情显示 permission、Host 名称与状态、Workspace cwd/branch、target root、receipt 的 base branch/commit、branch、worktree、stat、changed files 与 bounded patch，以及 cleanup 状态和删除标记。Host/Workspace 缺失时回退到稳定 ID。视图只有刷新、选择和关闭；没有 execute、cancel、cleanup、merge 或 apply 按钮，也没有调用写路由。前端新增 `web/src/lib/delegationReview.ts` 纯投影和 `web/test/delegation-review.test.ts`（5 项），覆盖成功 receipt、失败现场、缺失 execution、HubClient GET execution 路径与 404；`package.json` 测试清单已纳入。响应式布局在 `<=760px` 切换为单列、patch 使用 `pre-wrap` + `overflow-wrap`，不产生页面横向滚动；`npm run smoke:delegation-review` 使用隔离 Hub、临时 Git repo 和 fixture execution 在 1440px/390px 验证真实 receipt、cleanup 文本、无写按钮和页面宽度。真实模型 executor、acceptance command、merge/apply、SSH executor 与 ACP 仍未实现；WP6.4 的人工确认合并和 WP9.3 的独立 lint/unit 编排仍待后续切片。
+
+**WP6.3a/WP5.3c-1 已完成切片：**新增 `host_events` SQLite 表与 `recordHostEvent`/`listHostEvents`，在 `HostConnection` 的真实结算点记录 `unknown|offline → online`、`online → offline`、`offline → auth-required` 等转换，并携带稳定 `errorKind` 与路径脱敏、最长 500 字符的错误摘要。重复读取同一状态不写事件，每个 Host 只保留最新 200 条；写历史是 best-effort，数据库异常不会把已成功握手降级为失败，也不会改变连接状态。新增只读 `GET /api/hosts/events`（可选 `hostId`、`limit`），不探测、不重试、不修改 Host。收件箱新增 Host failures and recovery 区域，纯投影只展示失败与“先前确有失败”的恢复，首次 `unknown → online` 不算恢复。测试覆盖真实 WS fixture 的 `online → offline → online` 转换、auth/unreachable 事件类型、无重复 online 事件、200 条上限、未知 Host 404，以及前端投影排序/空态。验证：`npm run typecheck`、`npm test`（235/235）、`npm run build`、`npm run smoke:approval-inbox`（1440px/390px）、`git diff --check`。剩余边界：会话/turn 失败仍没有 Provider 持久终态事件源，因此 WP5.3c 与 WP6.3 主项保持未完成；没有自动重试、事件推送或跨进程事件总线。
 
 ## WP7 · 跨机器与跨 CLI 的只读 `@`
 

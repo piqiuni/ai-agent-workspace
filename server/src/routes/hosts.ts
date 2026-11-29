@@ -8,6 +8,7 @@ import {
   getAgent,
   getHost,
   insertHost,
+  listHostEvents,
   listHosts,
   updateHost,
   type HostConfig,
@@ -178,6 +179,39 @@ hostsRouter.get("/", requireUser, (req: Request, res: Response) => {
   res.json({
     hosts: listHosts(user.id).map((host) => describe(user.id, host.id, host.config)),
   });
+});
+
+/**
+ * Read-only Host lifecycle history. Events are written only when a real
+ * connection settles on online/offline/auth-required, so this route never
+ * samples a Host, retries a connection, or promotes stale state to recovery.
+ */
+hostsRouter.get("/events", requireUser, (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  const hosts = listHosts(user.id);
+  const hostId = typeof req.query.hostId === "string" ? req.query.hostId : undefined;
+  if (hostId && !hosts.some((host) => host.id === hostId)) {
+    res.status(404).json({ error: "host not found", code: "not_found" });
+    return;
+  }
+  const limitValue = Number(req.query.limit ?? 50);
+  const limit = Number.isFinite(limitValue) ? Math.min(Math.max(Math.trunc(limitValue), 1), 100) : 50;
+  const byId = new Map(hosts.map((host) => [host.id, host]));
+  const events = listHostEvents(user.id, { hostId, limit }).map((event) => {
+    const host = byId.get(event.hostId);
+    return {
+      id: event.id,
+      hostId: event.hostId,
+      hostName: host?.config.name ?? event.hostId,
+      hostKind: host?.config.kind ?? "unknown",
+      status: event.status,
+      previousStatus: event.previousStatus,
+      errorKind: event.errorKind,
+      error: event.error,
+      at: event.at,
+    };
+  });
+  res.json({ events, generatedAt: Date.now() });
 });
 
 /**

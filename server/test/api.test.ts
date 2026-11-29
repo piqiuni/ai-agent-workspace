@@ -1740,6 +1740,102 @@ test("api", async (t) => {
   assert.ok((afterConnectHost?.lastAttemptAt ?? 0) <= (afterConnectHost?.lastSeenAt ?? 0));
   assert.equal(afterConnectHost?.lastErrorAt, null);
   assert.equal(afterConnectHost?.errorKind, null);
+  const onlineEvents = await call(`/api/hosts/events?hostId=${rpcHostId}`);
+  assert.equal(onlineEvents.status, 200);
+  const onlineHistory = (onlineEvents.body as {
+    events: Array<{
+      hostId: string;
+      hostName: string;
+      status: string;
+      previousStatus: string | null;
+      errorKind: string | null;
+      at: number;
+    }>;
+  }).events;
+  assert.equal(onlineHistory.length, 1);
+  assert.equal(onlineHistory[0]?.hostId, rpcHostId);
+  assert.equal(onlineHistory[0]?.hostName, "fake app-server host");
+  assert.equal(onlineHistory[0]?.status, "online");
+  assert.equal(onlineHistory[0]?.previousStatus, "unknown");
+  assert.equal(onlineHistory[0]?.errorKind, null);
+  assert.equal(typeof onlineHistory[0]?.at, "number");
+
+  // Exercise the durable lifecycle across online -> offline -> online using a
+  // dedicated WS fixture so the main app-server fixture stays untouched.
+  const recoveryHttp = createServer();
+  const recoveryServer = new WebSocketServer({ server: recoveryHttp });
+  const recoverySockets = new Set<WebSocket>();
+  recoveryServer.on("connection", (socket) => {
+    recoverySockets.add(socket);
+    socket.on("close", () => recoverySockets.delete(socket));
+    socket.on("message", (raw) => {
+      const request = JSON.parse(raw.toString()) as {
+        id?: number;
+        method?: string;
+      };
+      if (request.id === undefined || request.method !== "initialize") return;
+      socket.send(
+        JSON.stringify({
+          id: request.id,
+          result: { userAgent: "Codex Desktop/0.172.0 recovery", codexHome: "/tmp/recovery" },
+        }),
+      );
+    });
+  });
+  recoveryHttp.listen(0, "127.0.0.1");
+  await once(recoveryHttp, "listening");
+  const recoveryPort = (recoveryHttp.address() as { port: number }).port;
+  const recoveryHostResult = await call("/api/hosts", {
+    method: "POST",
+    body: {
+      name: "recovery fixture",
+      kind: "ws",
+      wsUrl: `ws://127.0.0.1:${recoveryPort}`,
+    },
+  });
+  assert.equal(recoveryHostResult.status, 200);
+  const recoveryHostId = (recoveryHostResult.body as { host: { id: string } }).host.id;
+  assert.equal(
+    (await call(`/api/hosts/${recoveryHostId}/probe`, { method: "POST" })).status,
+    200,
+  );
+  const recoveryOnline = (await call(`/api/hosts`).then((result) => result.body as {
+    hosts: Array<{ id: string; status: string }>;
+  })).hosts.find((host) => host.id === recoveryHostId);
+  assert.equal(recoveryOnline?.status, "online");
+  for (const socket of recoverySockets) socket.terminate();
+  let recoveryOffline = false;
+  for (let attempt = 0; attempt < 30 && !recoveryOffline; attempt += 1) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    const listed = (await call(`/api/hosts`).then((result) => result.body as {
+      hosts: Array<{ id: string; status: string }>;
+    })).hosts.find((host) => host.id === recoveryHostId);
+    recoveryOffline = listed?.status === "offline";
+  }
+  assert.ok(recoveryOffline, "terminated fixture must settle offline");
+  assert.equal(
+    (await call(`/api/hosts/${recoveryHostId}/probe`, { method: "POST" })).status,
+    200,
+  );
+  const recoveryHistory = (await call(`/api/hosts/events?hostId=${recoveryHostId}`).then(
+    (result) => result.body as {
+      events: Array<{ status: string; previousStatus: string | null }>;
+    },
+  )).events;
+  assert.equal(recoveryHistory.length, 3);
+  assert.deepEqual(
+    recoveryHistory.map((event) => [event.status, event.previousStatus]),
+    [
+      ["online", "offline"],
+      ["offline", "online"],
+      ["online", "unknown"],
+    ],
+  );
+  assert.equal((await call(`/api/hosts/${recoveryHostId}`, { method: "DELETE" })).status, 200);
+  for (const socket of recoveryServer.clients) socket.terminate();
+  await new Promise<void>((resolve) => recoveryServer.close(() => resolve()));
+  await new Promise<void>((resolve) => recoveryHttp.close(() => resolve()));
+
   const afterHandshake = await call(`/api/providers/codex?hostId=${rpcHostId}`);
   assert.equal(afterHandshake.status, 200);
   assert.equal((afterHandshake.body as { runtimeStatus: string }).runtimeStatus, "online");
@@ -1777,6 +1873,20 @@ test("api", async (t) => {
   assert.equal(typeof authDescription?.lastAttemptAt, "number");
   assert.equal(typeof authDescription?.lastErrorAt, "number");
   assert.equal(authDescription?.errorKind, "auth-required");
+  const authEvents = await call(`/api/hosts/events?hostId=${authHostId}`);
+  assert.equal(authEvents.status, 200);
+  const authHistory = (authEvents.body as {
+    events: Array<{
+      status: string;
+      previousStatus: string | null;
+      errorKind: string | null;
+      error: string | null;
+    }>;
+  }).events;
+  assert.equal(authHistory.length, 1);
+  assert.equal(authHistory[0]?.status, "auth-required");
+  assert.equal(authHistory[0]?.previousStatus, "unknown");
+  assert.equal(authHistory[0]?.errorKind, "auth-required");
   const authCapability = await call(`/api/providers/codex?hostId=${authHostId}`);
   assert.equal(authCapability.status, 200);
   assert.equal((authCapability.body as { runtimeStatus: string }).runtimeStatus, "auth-required");
@@ -1819,6 +1929,21 @@ test("api", async (t) => {
   assert.equal(typeof unreachableDescription?.lastAttemptAt, "number");
   assert.equal(typeof unreachableDescription?.lastErrorAt, "number");
   assert.equal(unreachableDescription?.errorKind, "unreachable");
+  const unreachableEvents = await call(`/api/hosts/events?hostId=${unreachableHostId}`);
+  assert.equal(unreachableEvents.status, 200);
+  const unreachableHistory = (unreachableEvents.body as {
+    events: Array<{
+      status: string;
+      previousStatus: string | null;
+      errorKind: string | null;
+      error: string | null;
+    }>;
+  }).events;
+  assert.equal(unreachableHistory.length, 1);
+  assert.equal(unreachableHistory[0]?.status, "offline");
+  assert.equal(unreachableHistory[0]?.previousStatus, "unknown");
+  assert.equal(unreachableHistory[0]?.errorKind, "unreachable");
+  assert.equal((await call(`/api/hosts/events?hostId=missing`)).status, 404);
   assert.equal((await call(`/api/hosts/${unreachableHostId}`, { method: "DELETE" })).status, 200);
 
   const disabledHostResult = await call("/api/hosts", {
