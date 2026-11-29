@@ -1489,6 +1489,8 @@ test("api", async (t) => {
   let failThreadResume = false;
   let managedWriteBehavior: "normal" | "hold" | "disconnect" = "normal";
   let releaseManagedWrite: (() => void) | null = null;
+  let nativeRunNumber = 0;
+  const nativeRuns = new Map<string, { taskPrompt: string; state: "running" | "canceled" }>();
   const createdThreads: Record<string, unknown>[] = [];
   const appServerSockets = new Set<WebSocket>();
   const rpcResponses: Record<string, unknown>[] = [];
@@ -1567,6 +1569,55 @@ test("api", async (t) => {
         socket.send(JSON.stringify({
           id: request.id,
           error: { code: -32000, message: "login required" },
+        }));
+        return;
+      }
+      if (request.method === "codex/native/start") {
+        const nativeRunId = `api-native-${++nativeRunNumber}`;
+        nativeRuns.set(nativeRunId, {
+          taskPrompt: String(request.params?.taskPrompt ?? ""),
+          state: "running",
+        });
+        socket.send(JSON.stringify({
+          id: request.id,
+          result: { accepted: true, nativeRunId },
+        }));
+        return;
+      }
+      if (request.method === "codex/native/events") {
+        const nativeRunId = String(request.params?.nativeRunId ?? "");
+        const run = nativeRuns.get(nativeRunId);
+        socket.send(JSON.stringify({
+          id: request.id,
+          result: {
+            cursor: null,
+            events: run
+              ? [{
+                  kind: "terminal",
+                  nativeRunId,
+                  status: run.state === "canceled" ? "canceled" : "succeeded",
+                }]
+              : [],
+          },
+        }));
+        return;
+      }
+      if (request.method === "codex/native/cancel") {
+        const nativeRunId = String(request.params?.nativeRunId ?? "");
+        const run = nativeRuns.get(nativeRunId);
+        if (run) run.state = "canceled";
+        socket.send(JSON.stringify({
+          id: request.id,
+          result: { outcome: run ? "acknowledged" : "unknown" },
+        }));
+        return;
+      }
+      if (request.method === "codex/native/collect") {
+        const nativeRunId = String(request.params?.nativeRunId ?? "");
+        const run = nativeRuns.get(nativeRunId);
+        socket.send(JSON.stringify({
+          id: request.id,
+          result: run ? { summary: run.taskPrompt } : { errorCode: "native_run_missing" },
         }));
         return;
       }
@@ -5295,6 +5346,166 @@ test("api", async (t) => {
   agentFixtureCleanup.prepare("DELETE FROM hosts WHERE id = ?").run(agentHostFixtureId);
   agentFixtureCleanup.prepare("DELETE FROM agents WHERE id = ?").run(agentFixtureId);
   agentFixtureCleanup.close();
+
+  // WS Hosts are not eligible for structured runtime unless Codex is explicitly
+  // advertised. The existing rpcHost intentionally omits providers, so its
+  // dispatch intent remains blocked by host_local. A separate HTTP fixture
+  // verifies the positive declaration without invoking a real model.
+  const explicitProviderHost = await call("/api/hosts", {
+    method: "POST",
+    body: {
+      name: "explicit codex runtime fixture",
+      kind: "ws",
+      wsUrl: `ws://127.0.0.1:${fakeAddress.port}`,
+      providers: ["codex"],
+    },
+  });
+  assert.equal(explicitProviderHost.status, 200);
+  const explicitProviderHostId = (
+    explicitProviderHost.body as { host: { id: string } }
+  ).host.id;
+  assert.deepEqual(
+    (explicitProviderHost.body as { host: { providers?: string[] } }).host.providers,
+    ["codex"],
+  );
+  const explicitProviderProject = await call("/api/projects", {
+    method: "POST",
+    body: { name: "Explicit provider runtime project" },
+  });
+  assert.equal(explicitProviderProject.status, 201);
+  const explicitProviderProjectId = (
+    explicitProviderProject.body as { project: { id: string } }
+  ).project.id;
+  const explicitProviderWorkspace = await call("/api/workspaces", {
+    method: "POST",
+    body: {
+      projectId: explicitProviderProjectId,
+      hostId: explicitProviderHostId,
+      cwd: verifiedScopeRoot,
+      branch: "main",
+    },
+  });
+  assert.equal(explicitProviderWorkspace.status, 201);
+  const explicitProviderWorkspaceId = (
+    explicitProviderWorkspace.body as { workspace: { id: string } }
+  ).workspace.id;
+  const explicitProviderScopeDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  const explicitProviderScopeNow = Date.now();
+  explicitProviderScopeDb.prepare(
+    `INSERT INTO path_mappings
+      (id, user_id, host_id, workspace_id, local_root, host_root, state, platform,
+       case_sensitivity, home_path, verified_at, error_code, error, created_at, updated_at)
+     VALUES (?, ?, ?, ?, NULL, ?, 'verified', 'posix', 'sensitive', NULL, ?,
+       NULL, NULL, ?, ?)`,
+  ).run(
+    crypto.randomUUID(),
+    userId,
+    explicitProviderHostId,
+    explicitProviderWorkspaceId,
+    verifiedScopeRoot,
+    explicitProviderScopeNow,
+    explicitProviderScopeNow,
+    explicitProviderScopeNow,
+  );
+  explicitProviderScopeDb.close();
+  const explicitProviderPlan = await call("/api/delegations", {
+    method: "POST",
+    body: {
+      ...delegationBody,
+      target: {
+        providerId: "codex",
+        hostId: explicitProviderHostId,
+        workspaceId: explicitProviderWorkspaceId,
+      },
+    },
+  });
+  assert.equal(explicitProviderPlan.status, 201);
+  const explicitProviderPlanId = (
+    explicitProviderPlan.body as { delegation: { id: string } }
+  ).delegation.id;
+  const explicitProviderIntent = await call(
+    `/api/delegations/${explicitProviderPlanId}/dispatch-intent`,
+    { method: "POST" },
+  );
+  assert.equal(explicitProviderIntent.status, 201);
+  const explicitProviderIntentBody = explicitProviderIntent.body as {
+    intent: { blockers: string[]; unknownChecks: string[] };
+  };
+  assert.equal(explicitProviderIntentBody.intent.blockers.includes("host_local"), false);
+  assert.equal(explicitProviderIntentBody.intent.unknownChecks.includes("host_local"), false);
+  assert.equal(
+    (explicitProviderIntent.body as { intent: { status: string } }).intent.status,
+    "queued_for_confirmation",
+  );
+  const explicitProviderConfirmation = await call(
+    `/api/delegations/${explicitProviderPlanId}/dispatch-intent/confirm`,
+    { method: "POST" },
+  );
+  assert.equal(explicitProviderConfirmation.status, 200);
+  assert.equal(
+    (explicitProviderConfirmation.body as { intent: { status: string } }).intent.status,
+    "confirmed",
+  );
+  const explicitProviderRuntime = await call(
+    `/api/delegations/${explicitProviderPlanId}/runtime`,
+    {
+      method: "POST",
+      body: { taskPrompt: "http native runtime fixture" },
+    },
+  );
+  assert.equal(explicitProviderRuntime.status, 202);
+  const runtimeExecution = (
+    explicitProviderRuntime.body as {
+      execution: {
+        executionId: string;
+        state: string;
+        nativeRunId: string | null;
+      };
+    }
+  ).execution;
+  assert.equal(runtimeExecution.state, "running");
+  assert.match(runtimeExecution.nativeRunId ?? "", /^api-native-/);
+  const runtimeBeforeEvents = await call(
+    `/api/delegations/${explicitProviderPlanId}/runtime/${runtimeExecution.executionId}`,
+  );
+  assert.equal(runtimeBeforeEvents.status, 200);
+  assert.equal(
+    (runtimeBeforeEvents.body as { execution: { state: string } }).execution.state,
+    "running",
+  );
+  const explicitProviderEvents = await call(
+    `/api/delegations/${explicitProviderPlanId}/runtime/${runtimeExecution.executionId}/events`,
+  );
+  assert.equal(explicitProviderEvents.status, 200);
+  const settledExecution = (
+    explicitProviderEvents.body as {
+      execution: { state: string; result: { summary?: string | null } | null };
+      cursor: string | null;
+    }
+  ).execution;
+  assert.equal(settledExecution.state, "succeeded");
+  assert.equal(settledExecution.result?.summary, "http native runtime fixture");
+  assert.equal(
+    (explicitProviderEvents.body as { cursor: string | null }).cursor,
+    null,
+  );
+  const runtimeAfterEvents = await call(
+    `/api/delegations/${explicitProviderPlanId}/runtime/${runtimeExecution.executionId}`,
+  );
+  assert.equal(runtimeAfterEvents.status, 200);
+  assert.equal(
+    (runtimeAfterEvents.body as { execution: { state: string } }).execution.state,
+    "succeeded",
+  );
+  const terminalCancel = await call(
+    `/api/delegations/${explicitProviderPlanId}/runtime/${runtimeExecution.executionId}/cancel`,
+    { method: "POST" },
+  );
+  assert.equal(terminalCancel.status, 409);
+  assert.equal(
+    (await call(`/api/hosts/${explicitProviderHostId}`, { method: "DELETE" })).status,
+    200,
+  );
 
   // A second user must never see the first user's hosts.
   const second = await call("/api/users", {

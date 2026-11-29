@@ -3,8 +3,8 @@
 - 更新时间：2026-11-30
 - 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP5.3c-1 的 Host 恢复历史与 WP5.3c-2 的显式 Provider turn 失败事件历史已完成，未观测通知仍不由快照补猜；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同、WP5.2a 设备配对只读 Settings 切片已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP4.5c Agent Host 推荐候选与排除原因、WP5.3c-2 Provider turn 终态失败历史已实现并验收；WP8.3a 已增加真实 stdin/stdout transport 的 WSL Tier-1 structured HostExecutor fixture，并新增受控 DB resolver 与 runtime HTTP 入口，覆盖 Host/Workspace/root digest/worktree 所有权复核与用户确认门槛（`npm test` 291/291），仍未接 ACP、真实 Provider native event stream、UI 执行入口或 acceptance runner
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
-- 本轮补充：新增真实 WebSocket `HostConnection(kind: "ws")` native lifecycle fixture，覆盖 initialize、`codex/native/start|events|collect|cancel`、method-missing 和断线 `outcome_unknown`；仍不代表真实 Codex Provider 已实现这些方法。
-- 最新回归：`npm test` 297/297、`npm run typecheck`、`npm run build` 和 `git diff --check` 通过。
+- 本轮补充：新增真实 WebSocket `HostConnection(kind: "ws")` native lifecycle fixture，覆盖 initialize、`codex/native/start|events|collect|cancel`、method-missing 和断线 `outcome_unknown`；API fixture 进一步覆盖显式 `providers: ["codex"]` 的 WS Host 从 dispatch confirmation 到 runtime start、events/collect、状态查询和终态 cancel 拒绝；仍不代表真实 Codex Provider 已实现这些方法。
+- 最新回归：`npm test` 298/298、`npm run typecheck`、`npm run build` 和 `git diff --check` 通过。
 
 ## GitHub 跟踪
 
@@ -423,8 +423,9 @@ base64 解码执行，避免 Windows→WSL 参数转换破坏变量和引号。�
 服务端数据库与当前 verified mapping 派生，并要求 dispatch intent 已确认。真实
 真实 Codex Provider 事件流、ACP 调度、UI 执行入口或 acceptance runner 仍未完成。现有 Codex
 app-server 尚未声明或实现 `codex/native/*` 方法，因此 transport/Provider 返回未知时
-只能得到 `outcome_unknown`，不得把 HTTP 202 或连接成功解释为任务成功。下一步是为
-真实 Host 接入明确的 native event stream，再评估真实开发机 Tier-2。
+只能得到 `outcome_unknown`，不得把 HTTP 202 或连接成功解释为任务成功。下一步是在
+现有 HTTP runtime/HostConnection/CAS 入口上接入真实 Host 的明确 native event stream，
+再评估真实开发机 Tier-2。
 
 **验收：**主 Agent 可以下发到不同 Provider/Host；用户能看见子任务状态和来源；结果回注父对话，失败和权限请求可处理。
 

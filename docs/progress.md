@@ -2,10 +2,10 @@
 
 - 更新时间：2026-11-30
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已完成并验证，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成；WP3 进行中；WP5.3a 只读审批、WP5.3b 持久化委派结果索引、WP5.3c-1 Host 失败/恢复事件历史、WP6.3a Host 生命周期事件持久化、WP5.4a 服务代理/本机及 Agent WebSocket、WP5.4b1 path-prefix Vite HMR 预览、WP5.4b2 hostname 真实 Edge 预览、WP5.4b3 SSH service forward manager + WSL Tier-1 Edge HMR、WP5.4b4a WSL managed-websocket Tier-1 以及 WP5.4b4b Tier-2 只读 preflight 已完成，WP5.3、WP5.4、WP5 总项仍未完成；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同与 WP5.2a Settings 配对只读前置均已完成相应切片；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP4.5c Agent Host 推荐候选与排除原因、WP5.3c-2 Provider turn 终态失败历史已实现并验收（`npm test` 250/250，typecheck/build/HostDialog smoke 通过），认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
-- 本轮新增：WP8.3a 内部 ProviderAdapter/HostExecutor 合同、`delegation_runtime_runs` CAS 状态与 fake adapter 竞态测试完成；独立审查修复 dispatching/start、cancel/complete、collect 期间取消和终态回写竞态，并补充跨用户关联、token/path 脱敏、UTF-16 与序列化上限；新增单机 Codex native structured adapter，仅允许固定结构化方法并严格校验请求/事件/结果 schema；新增隔离 WSL Tier-1 structured fixture，通过 stdin/stdout JSON-lines 验证 start/events/cancel/collect、伪造 `command/cwd/env/shell` 拒绝与 transport disconnect → `outcome_unknown`；WSL shell runner 使用 base64 解码修复 Windows→WSL 参数变量丢失；新增按认证用户绑定的 DB HostExecutor resolver、verified Workspace root digest、Worktree identity 校验和 runtime HTTP 入口（start、状态、events、cancel），入口只允许确认后的可写 delegation 且只接受有界 taskPrompt；全量 `npm test` 为 291/291。仍未接 ACP、真实 Provider native event stream、UI 执行入口或 acceptance runner。
+- 本轮新增：WP8.3a 内部 ProviderAdapter/HostExecutor 合同、`delegation_runtime_runs` CAS 状态与 fake adapter 竞态测试完成；独立审查修复 dispatching/start、cancel/complete、collect 期间取消和终态回写竞态，并补充跨用户关联、token/path 脱敏、UTF-16 与序列化上限；新增单机 Codex native structured adapter，仅允许固定结构化方法并严格校验请求/事件/结果 schema；新增隔离 WSL Tier-1 structured fixture，通过 stdin/stdout JSON-lines 验证 start/events/cancel/collect、伪造 `command/cwd/env/shell` 拒绝与 transport disconnect → `outcome_unknown`；WSL shell runner 使用 base64 解码修复 Windows→WSL 参数变量丢失；新增按认证用户绑定的 DB HostExecutor resolver、verified Workspace root digest、Worktree identity 校验和 runtime HTTP 入口（start、状态、events、cancel），入口只允许确认后的可写 delegation 且只接受有界 taskPrompt；Host API 现在持久化受限 `providers` 能力声明；API fixture 已覆盖确认后的 HTTP runtime start、native events/collect、状态查询和终态 cancel 拒绝。仍未接 ACP、真实 Provider native event stream、UI 执行入口或 acceptance runner。
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互；WP5.3a/5.3b 收件箱、WP5.3c-1 Host 失败/恢复历史、WP5.3c-2 Provider turn 终态失败历史、WP5.4a 服务代理、WP5.4b1 path-prefix HMR、WP5.4b2 hostname 预览、WP5.4b3 SSH forward manager + WSL Tier-1 SSH HMR、WP5.4b4a WSL managed-websocket Tier-1 及 WP5.4b4b Tier-2 只读 preflight 已完成；WP5.3c-2 Provider turn 终态失败历史已完成；WP5.4b4 真实 Tier-2、UI capability gate 与审批失效边界待推进
-- 下一步：为当前 runtime HTTP 入口接入明确版本化的 Codex native event stream（已新增隔离 synthetic app-server fixture，下一步接入 HostConnection structured path），再评估真实 Provider，保持同一 CAS/unknown 语义；随后等待 `zgca_pro6000` 专用账号、一次性 remote root、专用 SSH key 和 pinned known_hosts 准备完成后，使用 `npm run preflight:ssh-tier2 -- --profile zgca_pro6000 --preflight`（并显式设置 `CODEX_SSH_TIER2_ALLOW_NETWORK=1`）执行一次只读连接检查。通过后再验证 SSH WS 断线、审批 marker 失效与 HMR，最后决定 UI capability gate。SSH PTY、ACP 自动调度与真实 acceptance runner 在安全边界未验收前保持关闭
+- 下一步：在现有 HTTP runtime/HostConnection/CAS 入口上接入真实 Host 的明确版本化 native event stream，先保持合成 fixture 与 `outcome_unknown` 语义；随后等待 `zgca_pro6000` 专用账号、一次性 remote root、专用 SSH key 和 pinned known_hosts 准备完成后，使用 `npm run preflight:ssh-tier2 -- --profile zgca_pro6000 --preflight`（并显式设置 `CODEX_SSH_TIER2_ALLOW_NETWORK=1`）执行一次只读连接检查。通过后再验证 SSH WS 断线、审批 marker 失效与 HMR，最后决定 UI capability gate。SSH PTY、ACP 自动调度与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 - 最新回归：`npm test` 298/298、`npm run typecheck`、`npm run build` 和 `git diff --check` 通过。
 
@@ -54,6 +54,17 @@
 - 该 fixture 证明的是 Gateway transport/adapter/CAS 的纵向合同，不证明真实
   Codex app-server 已实现这些方法；SSH managed transport、ACP、UI 执行入口、
   acceptance runner 和 `zgca_pro6000` 真实 Provider 仍保持关闭。
+
+### 2026-11-30 · WP3.1/WP8 runtime HTTP integration
+
+- Host API 接受受限的 `providers` 能力声明，只允许已注册 Provider ID，拒绝重复或未知值；
+  该字段是 capability hint，不授予执行权限。
+- API fixture 创建显式 `providers: ["codex"]` 的 WS Host、verified Workspace、
+  delegation 和确认后的 dispatch intent，真实穿过 runtime start、events/collect、
+  状态查询和终态 cancel 拒绝。
+- 该验收仍使用确定性合成 WebSocket app-server，不调用模型、不执行 shell/acceptance；
+  它证明 HTTP route、DB resolver、HostConnection、native adapter 和 CAS 的纵向拼接，
+  不证明真实 Codex app-server 已实现 `codex/native/*`。
 
 ### 2026-11-29 · WP8.3a ProviderAdapter / HostExecutor runtime contract
 

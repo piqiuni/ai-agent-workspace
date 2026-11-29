@@ -107,6 +107,20 @@ function normalizeInput(
     if (!/^wss?:\/\/[A-Za-z0-9_.:/-]+$/.test(url)) return "wsUrl must be a ws:// or wss:// URL";
     config.wsUrl = url;
   }
+  if (Object.prototype.hasOwnProperty.call(body, "providers")) {
+    if (!Array.isArray(body.providers) || body.providers.length > PROVIDER_IDS.length) {
+      return `providers must be an array of at most ${PROVIDER_IDS.length} provider IDs`;
+    }
+    const providers: string[] = [];
+    for (const value of body.providers) {
+      if (typeof value !== "string" || !PROVIDER_IDS.includes(value as ProviderId)) {
+        return "providers contains an unsupported provider ID";
+      }
+      if (providers.includes(value)) return "providers contains a duplicate provider ID";
+      providers.push(value);
+    }
+    config.providers = providers;
+  }
   if (body.codexHome) config.codexHome = String(body.codexHome).trim();
   if (body.codexBin) config.codexBin = String(body.codexBin).trim();
   if (body.claudeBin) config.claudeBin = String(body.claudeBin).trim();
