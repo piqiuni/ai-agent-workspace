@@ -5,7 +5,14 @@
 - 本轮新增：WP8.3a 内部 ProviderAdapter/HostExecutor 合同、`delegation_runtime_runs` CAS 状态与 fake adapter 竞态测试完成；独立审查修复 dispatching/start、cancel/complete、collect 期间取消和终态回写竞态，并补充跨用户关联、token/path 脱敏、UTF-16 与序列化上限；新增单机 Codex native structured adapter，仅允许固定结构化方法并严格校验请求/事件/结果 schema；新增隔离 WSL Tier-1 structured fixture，通过 stdin/stdout JSON-lines 验证 start/events/cancel/collect、伪造 `command/cwd/env/shell` 拒绝与 transport disconnect → `outcome_unknown`；WSL shell runner 使用 base64 解码修复 Windows→WSL 参数变量丢失；新增按认证用户绑定的 DB HostExecutor resolver、verified Workspace root digest、Worktree identity 校验和 runtime HTTP 入口（start、状态、events、cancel），入口只允许确认后的可写 delegation 且只接受有界 taskPrompt；Host API 现在持久化受限 `providers` 能力声明；API fixture 已覆盖确认后的 HTTP runtime start、native events/collect、状态查询和终态 cancel 拒绝。仍未接 ACP、真实 Provider native event stream、UI 执行入口或 acceptance runner。
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互；WP5.3a/5.3b 收件箱、WP5.3c-1 Host 失败/恢复历史、WP5.3c-2 Provider turn 终态失败历史、WP5.4a 服务代理、WP5.4b1 path-prefix HMR、WP5.4b2 hostname 预览、WP5.4b3 SSH forward manager + WSL Tier-1 SSH HMR、WP5.4b4a WSL managed-websocket Tier-1 及 WP5.4b4b Tier-2 只读 preflight 已完成；WP5.3c-2 Provider turn 终态失败历史已完成；WP5.4b4 真实 Tier-2、UI capability gate 与审批失效边界待推进
-- 下一步：在现有 HTTP runtime/HostConnection/CAS 入口上接入真实 Host 的明确版本化 native event stream，先保持合成 fixture 与 `outcome_unknown` 语义；随后等待 `zgca_pro6000` 专用账号、一次性 remote root、专用 SSH key 和 pinned known_hosts 准备完成后，使用 `npm run preflight:ssh-tier2 -- --profile zgca_pro6000 --preflight`（并显式设置 `CODEX_SSH_TIER2_ALLOW_NETWORK=1`）执行一次只读连接检查。通过后再验证 SSH WS 断线、审批 marker 失效与 HMR，最后决定 UI capability gate。SSH PTY、ACP 自动调度与真实 acceptance runner 在安全边界未验收前保持关闭
+- 下一步：先实现真实 Codex app-server 的只读、版本化 protocol descriptor/observer，
+  覆盖 `initialize`、`thread` 和 `turn/*` 通知的有界脱敏观察；未知方法/schema
+  继续 fail closed，不把 `thread/start`/`turn/start` 映射为 delegation runtime。
+  随后等待 `zgca_pro6000` 专用账号、一次性 remote root、专用 SSH key 和 pinned
+  known_hosts 准备完成后，使用 `npm run preflight:ssh-tier2 -- --profile
+  zgca_pro6000 --preflight`（并显式设置 `CODEX_SSH_TIER2_ALLOW_NETWORK=1`）执行一次
+  只读连接检查。通过后再验证 SSH WS 断线、审批 marker 失效与 HMR，最后决定 UI
+  capability gate。SSH PTY、ACP 自动调度与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 - 最新回归：`npm test` 299/299、`npm run typecheck`、`npm run build` 和 `git diff --check` 通过。
 
