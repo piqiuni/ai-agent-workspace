@@ -8,6 +8,7 @@ import type { HostRow } from "../src/db.js";
 async function startServer(): Promise<{
   url: string;
   send: (message: unknown) => void;
+  dropConnections: () => void;
   close: () => Promise<void>;
 }> {
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
@@ -41,6 +42,9 @@ async function startServer(): Promise<{
       for (const socket of sockets) {
         if (socket.readyState === socket.OPEN) socket.send(payload);
       }
+    },
+    dropConnections() {
+      for (const socket of sockets) socket.close();
     },
     close: () =>
       new Promise<void>((resolve, reject) => {
@@ -117,6 +121,63 @@ test("HostConnection exposes a sanitized read-only observer channel", async () =
     assert.equal(events.length, 1);
   } finally {
     connection.close();
+    await server.close();
+  }
+});
+
+test("HostConnection observation is scoped to the live transport generation", async () => {
+  const server = await startServer();
+  const host: HostRow = {
+    id: "observer-reconnect-host",
+    userId: "observer-user",
+    config: { name: "observer-reconnect", kind: "ws", wsUrl: server.url },
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const connection = new HostConnection(host);
+  const observed: string[] = [];
+  const raw: string[] = [];
+  connection.subscribeObserved((event) => {
+    observed.push(`${event.method}:${event.turnId}`);
+  });
+  connection.subscribe((event) => {
+    if ("method" in event && event.method === "turn/completed") raw.push(event.method);
+  });
+  connection.subscribeObserved(() => {
+    throw new Error("observer consumer failure");
+  });
+  try {
+    await connection.ensureConnected();
+    server.send({
+      method: "turn/completed",
+      params: {
+        threadId: "thread-before-reconnect",
+        turn: { id: "turn-before-reconnect", status: "completed" },
+      },
+    });
+    await waitFor(() => observed.length === 1 && raw.length === 1);
+
+    server.dropConnections();
+    await waitFor(() => !connection.connected);
+    assert.deepEqual(observed, ["turn/completed:turn-before-reconnect"]);
+    assert.deepEqual(raw, ["turn/completed"]);
+
+    await connection.ensureConnected();
+    server.send({
+      method: "turn/completed",
+      params: {
+        threadId: "thread-after-reconnect",
+        turn: { id: "turn-after-reconnect", status: "completed" },
+      },
+    });
+    await waitFor(() => observed.length === 2 && raw.length === 2);
+    assert.deepEqual(observed, [
+      "turn/completed:turn-before-reconnect",
+      "turn/completed:turn-after-reconnect",
+    ]);
+    assert.deepEqual(raw, ["turn/completed", "turn/completed"]);
+  } finally {
+    await connection.closeAsync();
     await server.close();
   }
 });

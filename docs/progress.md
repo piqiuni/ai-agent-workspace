@@ -14,7 +14,7 @@
   只读连接检查。通过后再验证 SSH WS 断线、审批 marker 失效与 HMR，最后决定 UI
   capability gate。SSH PTY、ACP 自动调度与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
-- 最新回归：`npm test` 304/304、`npm run typecheck`、`npm run build` 和 `git diff --check` 通过。
+- 最新回归：`npm test` 305/305、`npm run typecheck`、`npm run build` 和 `git diff --check` 通过。
 
 ## 已完成
 
@@ -106,9 +106,19 @@
   不改变 transport、turn failure history、server request 或 pending approval 状态。
 - 新增 `server/test/host-connection-observer.test.ts`，使用真实本地 WebSocket
   验证 initialize、turn completed 事件、绝对路径脱敏、未知 method 丢弃和 unsubscribe。
-- 验证：`npm test` 304/304、`npm run typecheck`、`npm run build`、
+- 验证：`npm test` 305/305、`npm run typecheck`、`npm run build`、
   `git diff --check`。边界仍是只读观察，不启动模型、不接 ACP/PTY、不授予
   delegation runtime 写权限。
+
+### 2026-11-30 · WP3.1b observer reconnect generation boundary
+
+- 扩展真实本地 WebSocket fixture：同一个 `HostConnection` 断开后，旧 transport
+  的通知不会继续进入 raw 或 observed channel；重新 `ensureConnected()` 建立新
+  transport 后，观察通道恢复接收新事件。
+- 同时验证观察 listener 抛错不会阻断 raw notification 或其他 observed listener。
+  该测试只验证订阅生命周期和连接代次，不引入 cursor、事件 replay 或 Provider 写入。
+- 验证：observer 定向测试 2/2，`npm test` 305/305，`npm run typecheck`、
+  `npm run build`、`git diff --check`。
 
 ### 2026-11-29 · WP8.3a ProviderAdapter / HostExecutor runtime contract
 
