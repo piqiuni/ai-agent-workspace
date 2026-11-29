@@ -4784,6 +4784,59 @@ test("api", async (t) => {
   assert.ok(incrementalId > snapshotId);
   assert.match(incrementalEvent, /fixture-live-turn/);
 
+  const failedTurnEvent = {
+    method: "turn/completed",
+    params: {
+      threadId: "indexed-codex-thread-1",
+      turn: {
+        id: "fixture-failed-turn",
+        status: "failed",
+        completedAt: Math.floor(Date.now() / 1000),
+        error: {
+          message: "synthetic provider terminal failure at C:\\fixture\\rollout.jsonl",
+          codexErrorInfo: "internalServerError",
+        },
+      },
+    },
+  };
+  for (const socket of appServerSockets) {
+    if (socket.readyState !== WebSocket.OPEN) continue;
+    socket.send(JSON.stringify(failedTurnEvent));
+    socket.send(JSON.stringify(failedTurnEvent));
+  }
+  let failureBody: {
+    failures: Array<Record<string, unknown>>;
+    generatedAt: number;
+  } | null = null;
+  for (let attempt = 0; attempt < 20 && !failureBody; attempt += 1) {
+    const response = await call(`/api/sessions/failures?hostId=${rpcHostId}`);
+    if (response.status === 200) {
+      const body = response.body as {
+        failures: Array<Record<string, unknown>>;
+        generatedAt: number;
+      };
+      if (body.failures.length) failureBody = body;
+    }
+    if (!failureBody) await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.ok(failureBody);
+  assert.equal(failureBody.failures.length, 1);
+  assert.equal(failureBody.failures[0]?.hostId, rpcHostId);
+  assert.equal(failureBody.failures[0]?.hostName, "fake app-server host");
+  assert.equal(failureBody.failures[0]?.threadId, "indexed-codex-thread-1");
+  assert.equal(failureBody.failures[0]?.turnId, "fixture-failed-turn");
+  assert.equal(failureBody.failures[0]?.status, "failed");
+  assert.equal(failureBody.failures[0]?.errorCode, "internalServerError");
+  assert.equal(
+    failureBody.failures[0]?.error,
+    "synthetic provider terminal failure at <path>",
+  );
+  assert.equal(Number.isFinite(failureBody.generatedAt), true);
+  assert.equal(
+    (await call(`/api/sessions/failures?hostId=missing-host`)).status,
+    404,
+  );
+
   assert.ok(indexedThreadSocket);
   indexedThreadSocket.send(JSON.stringify({
     id: 9001,

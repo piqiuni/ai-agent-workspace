@@ -16,7 +16,7 @@ npm test
 | 检查 | 结果 | 覆盖范围 |
 | --- | --- | --- |
 | `npm run typecheck` | 通过 | Hub 与 Web TypeScript 类型检查 |
-| `npm test` | 通过，239/239 | 编译加载、密码与会话签名、媒体类型识别、rollout 扫描、共享 API vocabulary、实体身份、幂等并发、disabled Host 守卫、Host 路径解析、API smoke test、设备配对 API/UI 投影、Host 表单投影、旧 Host 映射/media ref 保留与可选 SSH 字段显式清空、SSH/WS 断线分类、Host 生命周期事件历史、SSH fixture 契约和 Tier-2 preflight 审计 |
+| `npm test` | 通过，245/245 | 编译加载、密码与会话签名、媒体类型识别、rollout 扫描、共享 API vocabulary、实体身份、幂等并发、disabled Host 守卫、Host 路径解析、API smoke test、设备配对 API/UI 投影、Host 表单投影、旧 Host 映射/media ref 保留与可选 SSH 字段显式清空、SSH/WS 断线分类、Host 生命周期事件历史、显式 Provider turn 失败事件历史、SSH fixture 契约和 Tier-2 preflight 审计 |
 | `npm run smoke:host-dialog` | 通过 | Playwright + 隔离 Hub + 禁用 SSH Host fixture：HostDialog 创建/编辑 `sshKnownHostsPath`/`codexSshTransport` 回写、默认 `proxy`、切换到非 SSH 后不提交这两项、390px 无横向溢出 |
 | `npm run smoke:device-pairing` | 通过 | Playwright + 隔离 Hub：Settings 显示 blocked → 创建 201 pending → 短码/过期 → 重复创建 409 → 清 Cookie 后 401；1440px/390px 无横向溢出 |
 | `npm run smoke:approval-inbox` | 通过 | Playwright + 隔离 Hub：审批与委派结果收件箱、Host failures and recovery 区域、刷新失败清空、会话/Review 跳转、1440px/390px 无横向溢出 |
@@ -65,6 +65,7 @@ Vite 将 `/api` 和 `/svc` 转发到 Hub，并为两条路径启用 WebSocket up
 | Host 列表与探测 | `/api/hosts`、`POST /:id/probe`、`POST /:id/providers/:provider/probe` | 已覆盖：创建、列表、回环 Host probe；Provider found/missing/timeout/unsupported、60 秒缓存、禁用 Host 和幂等排除 | 真实远端 Provider CLI 版本探测、Agent/WS Provider 证据仍未覆盖 |
 | Disabled Host P0 守卫 | `hub.connectionFor`、`HostConnection`、`runRemote*`、Agent/AGY/Claude 适配器、sessions/media/services/terminal | 已覆盖：禁用 ssh/local Host 的零 spawn/fetch/transport；hub 不缓存连接；sessions/media/services/terminal 返回 409 conflict/disabled 且 initialize/client 计数不增长 | 禁用后对已持有旧 `HostConnection` 的强制拆除未独立验证；真实 SSH 断连清理留待 Tier-2 |
 | Host 配置完整性 | `POST/PATCH /api/hosts`、`HostDialog` | 已覆盖：可选 `sshPort`/`sshKeyPath`/`sshKnownHostsPath`/`codexSshTransport` 以 `null` 或空白显式清除、非 SSH Host 忽略且不回显 SSH 字段、缺少 `codexSshTransport` 的旧 SSH 行保存或切换 transport 仍保留 verified mapping 与 media ref、`sshTarget` 变更才撤销；390px 对话框无横向溢出 | 真实 SSH 主机写入与并发 PATCH 仍未验收 |
+| Session/turn 失败历史 | `turn/completed`、`turn_failures`、`GET /api/sessions/failures`、Approval inbox | 已覆盖：仅显式 `turn.status=failed` 写入；completed/interrupted/缺失字段拒绝；路径脱敏、500 字符上限、同 Host/thread/turn 去重、每 Host 200 条、用户/Host 过滤、未知 Host 404；重复通知只保留一条且只读端点不调用 Provider | 外部 desktop 会话若未向 Hub transport 发出 `turn/completed` 仍不可见；未接真实 SSH/远端故障验收 |
 | Tier-2 SSH 集成安全骨架 | `scripts/smoke-codex-ssh-tier2.mjs`、`scripts/tier2-preflight.mjs`、`scripts/tier2-ssh-config.mjs`、`scripts/tier2-profiles/` | 已覆盖：默认 dry-run 零网络；缺失/不安全配置退出 1；专用非 root 账号、root 内 key/known_hosts、远端唯一根、隔离 `CODEX_HOME`/workspace、受保护 branch、合成模型 endpoint、严格 SSH 参数与只读 preflight 脚本；named profile、显式环境覆盖、未知/重复/门控键拒绝、缺失 profile、`{runId}` 显式展开、known_hosts 目标条目和单次 runner 编排 | 未连接真实主机；Gateway Host/会话/审批生命周期和断连清理仍未实现 |
 | Host 路径语义与 Workspace 引用 | `contracts.ts`、`server/src/hostPath.ts` | 已覆盖：POSIX / win32 drive / UNC 词法归一化；显式 Host 语义；`unknown` 拒绝绝对路径；bare path、NUL、`..`、绝对路径混入、错误平台、设备路径、跨 Workspace 和大小写边界拒绝 | 尚无 Host adapter 上报并持久化语义、verified `PathMapping`、HTTP 路由或真实远端路径存在性校验 |
 | Codex 会话列表 | `GET /api/hosts/:id/sessions` | 部分覆盖：API smoke test 检查响应形状 | 测试允许空列表；需加入可控 app-server fixture 验证游标、搜索和状态 |

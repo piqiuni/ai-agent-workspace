@@ -6,6 +6,7 @@ import {
   getHost,
   isConversationEffectivelyArchived,
   listHosts,
+  listTurnFailures,
   listWorkspaces,
   saveConversationStateWithArchiveCascade,
   type HostRow,
@@ -14,7 +15,7 @@ import {
 import { conversationIdentityKey, PROVIDER_IDS, type ProviderId } from "../contracts.js";
 import { discoverClaudeSessions } from "../claude.js";
 import { listAgyConversations, hostSupportsAgy } from "../agy.js";
-import { listSessions } from "../sessions.js";
+import { cachedSummary, listSessions } from "../sessions.js";
 import { connectionFor } from "../hub.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import {
@@ -314,6 +315,43 @@ conversationsRouter.get("/", requireUser, async (req: Request, res: Response) =>
     limit,
   });
   res.json({ sessions, nextCursor: null, warnings });
+});
+
+/**
+ * Read-only persisted Provider terminal turn failures. This route never reads a
+ * session snapshot, probes a Host, or derives a failure from current status.
+ */
+conversationsRouter.get("/failures", requireUser, (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  const hosts = listHosts(user.id);
+  const byId = new Map(hosts.map((host) => [host.id, host]));
+  const hostId = typeof req.query.hostId === "string" ? req.query.hostId : undefined;
+  if (hostId && !byId.has(hostId)) {
+    res.status(404).json({ error: "host not found", code: "not_found" });
+    return;
+  }
+  const limitValue = Number(req.query.limit ?? 50);
+  const limit = Number.isFinite(limitValue)
+    ? Math.min(Math.max(Math.trunc(limitValue), 1), 100)
+    : 50;
+  const failures = listTurnFailures(user.id, { hostId, limit }).map((failure) => {
+    const host = byId.get(failure.hostId);
+    const summary = cachedSummary(failure.hostId, failure.threadId);
+    return {
+      id: failure.id,
+      hostId: failure.hostId,
+      hostName: host?.config.name ?? failure.hostId,
+      hostKind: host?.config.kind ?? "unknown",
+      threadId: failure.threadId,
+      threadTitle: summary?.title ?? null,
+      turnId: failure.turnId,
+      status: failure.status,
+      errorCode: failure.errorCode,
+      error: failure.error,
+      at: failure.at,
+    };
+  });
+  res.json({ failures, generatedAt: Date.now() });
 });
 
 /**

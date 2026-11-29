@@ -3,12 +3,19 @@ import { spawn, spawnSync } from "node:child_process";
 import net from "node:net";
 import { StdioTransport, WebSocketTransport, type Notification, type ServerRequest, type Transport } from "./transport.js";
 import { env } from "../env.js";
-import { getHost, recordHostEvent, type HostConfig, type HostRow } from "../db.js";
+import {
+  getHost,
+  recordHostEvent,
+  recordTurnFailure,
+  type HostConfig,
+  type HostRow,
+} from "../db.js";
 import { agentHostState, agentTransportFor, agentVersionFor } from "../agents.js";
 import { classifyHostError, redactAbsolutePaths, type HostErrorKind } from "../probe.js";
 import { ensureHostEnabled } from "../hostDisabled.js";
 import { quote, remoteCommand, sshArgs, sshOptions } from "./ssh.js";
 import { SshForwardManager } from "./sshForwardManager.js";
+import { terminalTurnFailureFromNotification } from "../turnEvents.js";
 
 export interface HostConnectionRuntime {
   spawn: typeof spawn;
@@ -364,6 +371,22 @@ export class HostConnection {
 
   private receiveNotification(transport: Transport, notification: Notification): void {
     if (this.transport !== transport || transport.closed) return;
+    try {
+      const failure = terminalTurnFailureFromNotification(notification);
+      if (failure) {
+        recordTurnFailure({
+          userId: this.host.userId,
+          hostId: this.host.id,
+          threadId: failure.threadId,
+          turnId: failure.turnId,
+          errorCode: failure.errorCode,
+          error: failure.error,
+          at: failure.at,
+        });
+      }
+    } catch {
+      // Failure history is best-effort; never change live transport semantics.
+    }
     if (notification.method === "serverRequest/resolved") {
       const { requestId, threadId } = notification.params;
       const entry = [...this.pendingRequests.values()].find((entry) =>

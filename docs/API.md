@@ -272,6 +272,7 @@ The existing cookie, CSRF, CSP, and Relay posture is unchanged; use
 | GET | `/api/hosts/:id/telemetry` | - | `{ telemetry: HostTelemetry }` |
 | GET | `/api/hosts/recommendation` | - | `{ generatedAt, recommendations: [HostRecommendation], excluded: [HostRecommendationExclusion] }` |
 | GET | `/api/hosts/events` | optional `hostId`, `limit` | `{ events: [HostHistoryEvent], generatedAt }` |
+| GET | `/api/sessions/failures` | optional `hostId`, `limit` | `{ failures: [SessionFailure], generatedAt }` |
 | GET | `/api/providers` | optional `hostId` | `{ providers: [{ hostId, provider, availability, runtimeStatus, version, capabilities, probe }] }` |
 | GET | `/api/providers/:provider` | required `hostId` | `{ hostId, provider, availability, runtimeStatus, version, capabilities, probe }` |
 
@@ -281,8 +282,10 @@ type HostInput = {
   kind: 'local' | 'ssh' | 'ws' | 'agent';
   // ssh
   sshTarget?: string;      // e.g. "tencent" (ssh config alias) or "ubuntu@1.2.3.4"
-  sshPort?: number;        // optional, default from ssh config
-  sshKeyPath?: string;     // optional, server-side absolute path
+  sshPort?: number | null; // null clears on PATCH; optional, default from ssh config
+  sshKeyPath?: string | null;            // server-side absolute path
+  sshKnownHostsPath?: string | null;     // server-side known_hosts path
+  codexSshTransport?: 'proxy' | 'managed-websocket' | null;
   // ws
   wsUrl?: string;          // e.g. "ws://127.0.0.1:8811"
   // common
@@ -333,6 +336,13 @@ transitions. The Gateway writes an event only when a real connection settles on
 status are not recorded. History is pruned to the newest 200 events per Host.
 The route is read-only: it does not probe, retry, or promote a Host to online.
 
+`GET /api/sessions/failures` returns persisted Provider terminal turn failures.
+The Gateway writes only an explicit app-server `turn/completed` notification
+with `turn.status: "failed"`; interrupted, completed, missing, or stale session
+snapshots never become failures. Duplicate notifications for the same
+Host/thread/turn are ignored, history is bounded to 200 per Host, and the route
+never reads a Provider session, probes, retries, or replays a turn.
+
 ```ts
 type HostHistoryEvent = {
   id: string;
@@ -343,6 +353,22 @@ type HostHistoryEvent = {
   previousStatus:
     'unknown' | 'online' | 'offline' | 'auth-required' | 'disabled' | null;
   errorKind: string | null;   // stable probe kind on failures
+  error: string | null;       // path-redacted, bounded to 500 chars
+  at: number;
+};
+```
+
+```ts
+type SessionFailure = {
+  id: string;
+  hostId: string;
+  hostName: string;
+  hostKind: 'local' | 'ssh' | 'ws' | 'agent' | 'unknown';
+  threadId: string;
+  threadTitle: string | null; // opportunistic in-memory title, never fetched here
+  turnId: string;
+  status: 'failed';
+  errorCode: string | null;   // explicit Provider TurnError label when string
   error: string | null;       // path-redacted, bounded to 500 chars
   at: number;
 };

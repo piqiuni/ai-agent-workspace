@@ -19,6 +19,11 @@ import {
   hostHistoryEmptyMessage,
   type HostHistoryItem,
 } from '../lib/hostHistory';
+import {
+  buildSessionFailures,
+  sessionFailuresEmptyMessage,
+  type SessionFailureItem,
+} from '../lib/sessionFailures';
 import { formatRelative, shortId } from '../lib/format';
 import { IconButton, StatusDot } from '../components/ui';
 
@@ -28,7 +33,8 @@ const REFRESH_INTERVAL_MS = 15_000;
  * Read-only view over pending Codex command/file-change approvals. Decisions
  * stay in the session composer, so this dialog never answers a request itself.
  * Persisted delegation results are indexed from GET /api/delegations and open
- * the existing Review dialog; neither path writes.
+ * the existing Review dialog. Persisted Provider turn failures come from
+ * GET /api/sessions/failures; neither path writes.
  */
 export function ApprovalInboxDialog({
   hosts,
@@ -47,6 +53,8 @@ export function ApprovalInboxDialog({
   const [delegationError, setDelegationError] = useState('');
   const [hostHistory, setHostHistory] = useState<HostHistoryItem[] | null>(null);
   const [hostHistoryError, setHostHistoryError] = useState('');
+  const [sessionFailures, setSessionFailures] = useState<SessionFailureItem[] | null>(null);
+  const [sessionFailuresError, setSessionFailuresError] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
@@ -73,6 +81,13 @@ export function ApprovalInboxDialog({
         items: null,
         error: messageOf(cause, 'Could not read Host history'),
       }));
+    const sessionFailureRequest = api
+      .sessionFailures(50)
+      .then((result) => ({ items: buildSessionFailures(result.failures), error: '' }))
+      .catch((cause) => ({
+        items: null,
+        error: messageOf(cause, 'Could not read session failures'),
+      }));
     try {
       const currentHosts = (await api.hosts()).hosts.filter(
         (host) => host.enabled !== false,
@@ -94,24 +109,30 @@ export function ApprovalInboxDialog({
       );
       const delegations = await delegationRequest;
       const history = await hostHistoryRequest;
+      const failures = await sessionFailureRequest;
       if (version === scanVersion.current) {
         setInbox(buildApprovalInbox(scans));
         setDelegationInbox(delegations.inbox);
         setDelegationError(delegations.error);
         setHostHistory(history.items);
         setHostHistoryError(history.error);
+        setSessionFailures(failures.items);
+        setSessionFailuresError(failures.error);
         setCheckedAt(Date.now());
         setError('');
       }
     } catch (cause) {
       const delegations = await delegationRequest;
       const history = await hostHistoryRequest;
+      const failures = await sessionFailureRequest;
       if (version === scanVersion.current) {
         setInbox(null);
         setDelegationInbox(delegations.inbox);
         setDelegationError(delegations.error);
         setHostHistory(history.items);
         setHostHistoryError(history.error);
+        setSessionFailures(failures.items);
+        setSessionFailuresError(failures.error);
         setCheckedAt(null);
         setError(messageOf(cause, 'Could not check pending approvals'));
       }
@@ -148,6 +169,7 @@ export function ApprovalInboxDialog({
   const problems = inbox?.problems ?? [];
   const delegationItems = delegationInbox?.items ?? [];
   const historyItems = hostHistory ?? [];
+  const failureItems = sessionFailures ?? [];
 
   return (
     <div className="dialog-layer" role="presentation">
@@ -162,7 +184,7 @@ export function ApprovalInboxDialog({
           <h2>Approval inbox</h2>
           <div className="dialog-head-meta">
             {inbox || delegationInbox
-              ? `${items.length + delegationItems.length} listed`
+              ? `${items.length + delegationItems.length + failureItems.length} listed`
               : !loading && error
                 ? 'Unavailable'
                 : 'Checking hosts'}
@@ -259,6 +281,36 @@ export function ApprovalInboxDialog({
 
               <section className="approval-inbox-section">
                 <div className="approval-inbox-section-head">
+                  <span>Session failures</span>
+                  {sessionFailures ? (
+                    <span className="approval-inbox-count">{failureItems.length}</span>
+                  ) : null}
+                </div>
+                {sessionFailuresError ? (
+                  <div className="field-error">{sessionFailuresError}</div>
+                ) : null}
+                {failureItems.length === 0 ? (
+                  <div className="settings-loading">
+                    {sessionFailuresEmptyMessage(
+                      sessionFailures,
+                      Boolean(sessionFailuresError),
+                    )}
+                  </div>
+                ) : (
+                  <div className="approval-inbox-list">
+                    {failureItems.map((item) => (
+                      <SessionFailureRow
+                        key={item.key}
+                        item={item}
+                        onOpen={() => onOpenSession(item.hostId, item.threadId)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              <section className="approval-inbox-section">
+                <div className="approval-inbox-section-head">
                   <span>Delegation results</span>
                   {delegationInbox ? (
                     <span className="approval-inbox-count">{delegationItems.length}</span>
@@ -291,6 +343,41 @@ export function ApprovalInboxDialog({
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function SessionFailureRow({
+  item,
+  onOpen,
+}: {
+  item: SessionFailureItem;
+  onOpen: () => void;
+}) {
+  return (
+    <div className="approval-inbox-row">
+      <span className="chip chip--bad">Failed</span>
+      <div className="approval-inbox-copy">
+        <span className="approval-inbox-host" title={`${item.hostName} (${item.hostId})`}>
+          {item.hostName} · {shortId(item.hostId)}
+        </span>
+        <span className="approval-inbox-summary">{item.detail}</span>
+        <span className="approval-inbox-meta">
+          {item.threadTitle} · Turn {shortId(item.turnId, 8)}
+          {item.errorCode ? ` · ${item.errorCode}` : ''}
+          {' · '}
+          {formatRelative(item.at)}
+        </span>
+      </div>
+      <button
+        type="button"
+        className="button button--small button--ghost"
+        aria-label={`Open ${item.hostName} failed session ${shortId(item.threadId)}`}
+        onClick={onOpen}
+      >
+        <ArrowRight size={12} aria-hidden="true" />
+        Open
+      </button>
     </div>
   );
 }

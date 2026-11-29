@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-11-29
-- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP5.3c-1 的 Host 恢复历史已完成、会话/turn 失败仍待持久事件源；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同、WP5.2a 设备配对只读 Settings 切片已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照已实现并验收（`npm test` 239/239，typecheck/build/HostDialog smoke 通过），认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
+- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP5.3c-1 的 Host 恢复历史与 WP5.3c-2 的显式 Provider turn 失败事件历史已完成，未观测通知仍不由快照补猜；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同、WP5.2a 设备配对只读 Settings 切片已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP5.3c-2 Provider turn 终态失败历史已实现并验收（`npm test` 245/245，typecheck/build/HostDialog smoke 通过），认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 
 ## GitHub 跟踪
@@ -296,6 +296,7 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [x] WP5.3b 汇总持久化委派失败与 `completed_with_diff` 结果，提供只读 Review 跳转；不在收件箱中重试、清理、合并或应用。
 - [ ] WP5.3c 汇总会话/turn 失败与 Host 恢复历史；依赖 WP6.3 的持久状态/事件模型，不从当前在线状态推断恢复事件。
 - [x] WP5.3c-1 Host 连接失败与恢复历史：只读投影持久化 `offline`/`auth-required` 与真实 `offline|auth-required → online` 转换；会话/turn 失败仍待 Provider 持久终态事件源。
+- [x] WP5.3c-2 Provider 终态 turn 失败历史：只从显式 `turn/completed` + `turn.status=failed` 通知写入 `turn_failures`，保存 thread/turn、稳定 error code、脱敏错误摘要和 Provider 完成时间；同一 Host/thread/turn 去重、每 Host 保留 200 条。新增只读 `GET /api/sessions/failures` 和收件箱投影，不读取当前 session 状态、不探测、不重试、不重放。
 - [ ] WP5.4 远程 HTTP/WebSocket 服务预览，支持 Vite HMR；服务凭证和 Hub 会话 Cookie 分离。
 - [x] WP5.4a 固定 loopback HTTP 与 Cookie/redirect 策略；增加 local Host WebSocket 隧道并保持既有 Agent `svcws` 隧道，拒绝未验证的 SSH Host 直连。
 - [x] WP5.4b1 path-prefix 预览：HTTP/WS 保留 `/svc/<id>/` 上游前缀，真实 Vite `--base=/svc/<id>/` HMR 通过 Hub 认证隧道；预览确认显示模式、脱敏 URL、同源非隔离/WS 能力警告和 Vite base。

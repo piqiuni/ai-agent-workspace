@@ -141,6 +141,25 @@ export interface HostEventsResponse {
   generatedAt: number;
 }
 
+export interface SessionFailure {
+  id: string;
+  hostId: string;
+  hostName: string;
+  hostKind: HostKind | 'unknown';
+  threadId: string;
+  threadTitle: string | null;
+  turnId: string;
+  status: 'failed';
+  errorCode: string | null;
+  error: string | null;
+  at: number;
+}
+
+export interface SessionFailuresResponse {
+  failures: SessionFailure[];
+  generatedAt: number;
+}
+
 export interface RequestsResponse {
   requests: PendingRequest[];
   connected: boolean;
@@ -906,6 +925,10 @@ export const api = {
 
   async hostEvents(limit = 50): Promise<HostEventsResponse> {
     return request<HostEventsResponse>(`/hosts/events?limit=${limit}`);
+  },
+
+  async sessionFailures(limit = 50): Promise<SessionFailuresResponse> {
+    return request<SessionFailuresResponse>(`/sessions/failures?limit=${limit}`);
   },
 
   async providerCapabilities(hostId?: string): Promise<ProviderCapabilitiesResponse> {
