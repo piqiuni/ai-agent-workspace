@@ -1457,6 +1457,7 @@ test("api", async (t) => {
   assert.equal(mentionCitation.status, 200);
   const citation = (mentionCitation.body as {
     citation: {
+      snapshotId: string;
       readOnly: boolean;
       snapshotState: string;
       identityKey: string;
@@ -1466,6 +1467,7 @@ test("api", async (t) => {
       omittedItemIds: string[];
     };
   }).citation;
+  assert.match(citation.snapshotId, /^[0-9a-f-]{36}$/i);
   assert.equal(citation.readOnly, true);
   assert.equal(citation.snapshotState, "live");
   assert.equal(citation.identityKey, mention?.identityKey);
@@ -1799,6 +1801,26 @@ test("api", async (t) => {
       .targetWorkspaceRoot,
     verifiedScopeRoot,
   );
+  const missingExecution = await call(`/api/delegations/${plan.id}/execution`);
+  assert.equal(missingExecution.status, 404);
+  assert.equal((missingExecution.body as { code?: string }).code, "not_found");
+  const realExecutor = await call(`/api/delegations/${plan.id}/execute`, {
+    method: "POST",
+    body: { executor: "real-model" },
+  });
+  assert.equal(realExecutor.status, 400);
+  assert.equal((realExecutor.body as { code?: string }).code, "validation_failed");
+  const unsupportedExecution = await call(`/api/delegations/${plan.id}/execute`, {
+    method: "POST",
+    body: { executor: "fixture" },
+  });
+  assert.equal(unsupportedExecution.status, 409);
+  assert.equal((unsupportedExecution.body as { code?: string }).code, "platform_unsupported");
+  assert.equal(rpcCalls.length, delegationRpcStart);
+  assert.equal(
+    (await call(`/api/delegations/${plan.id}/execution`)).status,
+    404,
+  );
 
   const canceledDelegation = await call(`/api/delegations/${plan.id}/cancel`, {
     method: "POST",
@@ -1979,6 +2001,46 @@ test("api", async (t) => {
     sandboxPolicy: { type: "readOnly" },
   });
   assert.match(String(startMessageCall?.params.clientUserMessageId), /^[0-9a-f-]{36}$/i);
+
+  const citedMessageResponse = await call(
+    `/api/hosts/${rpcHostId}/sessions/indexed-codex-thread-1/messages`,
+    {
+      method: "POST",
+      body: {
+        text: "Use the citation context",
+        context: { citationSnapshotIds: [citation.snapshotId] },
+      },
+    },
+  );
+  assert.equal(citedMessageResponse.status, 200);
+  assert.equal((citedMessageResponse.body as { mode: string }).mode, "start");
+  const citedStartCall = rpcCalls.filter((entry) => entry.method === "turn/start").at(-1);
+  const citedInput = citedStartCall?.params.input as Array<{ type: string; text: string }>;
+  assert.equal(citedInput?.length, 2);
+  assert.equal(citedInput?.[0]?.type, "text");
+  assert.match(citedInput?.[0]?.text ?? "", /\[Workspace citation context\]/);
+  assert.match(citedInput?.[0]?.text ?? "", /context version one/);
+  assert.doesNotMatch(citedInput?.[0]?.text ?? "", /git status|commandExecution/);
+  assert.equal(citedInput?.[1]?.text, "Use the citation context");
+
+  const missingSnapshotCalls = rpcCalls.length;
+  const missingSnapshotResponse = await call(
+    `/api/hosts/${rpcHostId}/sessions/indexed-codex-thread-1/messages`,
+    {
+      method: "POST",
+      body: {
+        text: "Do not send this",
+        context: { citationSnapshotIds: [crypto.randomUUID()] },
+      },
+    },
+  );
+  assert.equal(missingSnapshotResponse.status, 404);
+  assert.equal((missingSnapshotResponse.body as { code?: string }).code, "not_found");
+  assert.equal(
+    (missingSnapshotResponse.body as { capability?: string }).capability,
+    "citation_context",
+  );
+  assert.equal(rpcCalls.length, missingSnapshotCalls);
 
   appServerTurn = { id: "fixture-active-turn", status: "inProgress" };
   const steeredTurnResponse = await call(
@@ -2532,6 +2594,24 @@ test("api", async (t) => {
     hosts: Array<{ id: string; kind: string; providers?: string[] }>;
   }).hosts.find((entry) => entry.kind === "agent" && entry.providers?.includes("agy"));
   assert.ok(agyHost);
+  const unsupportedAgyCitation = await call(
+    `/api/hosts/${agyHost.id}/agy/conversations/agy-source/messages`,
+    {
+      method: "POST",
+      body: {
+        text: "must not reach AGY",
+        context: { citationSnapshotIds: ["not-used"] },
+      },
+    },
+  );
+  assert.equal(unsupportedAgyCitation.status, 409);
+  assert.equal((unsupportedAgyCitation.body as { code?: string }).code, "conflict");
+  assert.equal(
+    (unsupportedAgyCitation.body as { capability?: string }).capability,
+    "citation_context",
+  );
+  assert.equal((unsupportedAgyCitation.body as { support?: string }).support, "unsupported");
+
   const agyCapability = await call(`/api/providers/agy?hostId=${agyHost.id}`);
   assert.equal(agyCapability.status, 200);
   assert.equal((agyCapability.body as { runtimeStatus: string }).runtimeStatus, "unknown");

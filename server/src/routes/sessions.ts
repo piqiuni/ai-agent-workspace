@@ -36,6 +36,7 @@ import {
   WorkspaceScopeError,
 } from "../hostPathScope.js";
 import { verifyScopedHostRealPath } from "../hostPathRealPath.js";
+import { buildCitationContext, MentionRequestError } from "../mentions.js";
 
 export const sessionsRouter = express.Router();
 
@@ -926,6 +927,36 @@ sessionsRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: Requ
     res.status(400).json({ error: "message is empty" });
     return;
   }
+  let citationContext: ReturnType<typeof buildCitationContext> | null = null;
+  if (body.context !== undefined) {
+    const contextBody = (body.context ?? {}) as Record<string, unknown>;
+    const snapshotIds = contextBody.citationSnapshotIds;
+    if (!Array.isArray(snapshotIds)) {
+      res.status(400).json({
+        error: "context.citationSnapshotIds must be an array",
+        code: "validation_failed",
+        capability: "citation_context",
+      });
+      return;
+    }
+    try {
+      citationContext = buildCitationContext(
+        context.userId,
+        snapshotIds.map((entry) => String(entry)),
+      );
+    } catch (error) {
+      if (error instanceof MentionRequestError) {
+        res.status(error.status).json({
+          error: error.message,
+          code: error.code,
+          capability: "citation_context",
+        });
+        return;
+      }
+      throw error;
+    }
+    items.unshift({ type: "text", text: citationContext.text });
+  }
   const mode = String(body.mode ?? "auto");
   const clientId = newClientMessageId();
   const hasAttachments = items.some(
@@ -940,7 +971,17 @@ sessionsRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: Requ
           await dispatch(() => connection.request("thread/queue/add", {
             threadId, clientUserMessageId: clientId, input: items,
           }));
-        } else if (!await queueMessage(connection, host, threadId, clientId, items, String(body.text ?? ""))) {
+        } else if (
+          !await queueMessage(
+            connection,
+            host,
+            threadId,
+            clientId,
+            items,
+            String(body.text ?? ""),
+            citationContext === null,
+          )
+        ) {
           throw new Error("could not queue the message");
         }
       };
@@ -1008,10 +1049,11 @@ async function queueMessage(
   clientId: string,
   items: unknown[],
   text: string,
+  allowLegacyText = true,
 ): Promise<boolean> {
-  const textOnly = !items.some(
-    (item) => String((item as Record<string, unknown>).type ?? "") !== "text",
-  );
+  const textOnly =
+    allowLegacyText &&
+    !items.some((item) => String((item as Record<string, unknown>).type ?? "") !== "text");
   // Agent hosts have their own CODEX_HOME and daemon queue. Run the CLI on
   // that machine first; the hub's private app-server queue is not shared with
   // the desktop/VSCode process that owns the running turn.

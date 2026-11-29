@@ -5,6 +5,7 @@ import type {
   ConversationFork,
   ConversationForkKind,
   ConversationForkState,
+  DelegationExecutionState,
   DelegationPermission,
   DelegationPlan,
   DelegationState,
@@ -235,6 +236,32 @@ CREATE INDEX IF NOT EXISTS idx_delegations_user_status
   ON delegations(user_id, status, created_at);
 CREATE INDEX IF NOT EXISTS idx_delegations_target
   ON delegations(user_id, target_host_id, target_workspace_id);
+CREATE TABLE IF NOT EXISTS delegation_runs (
+  delegation_id TEXT PRIMARY KEY REFERENCES delegations(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  executor TEXT NOT NULL CHECK (executor IN ('fixture')),
+  status TEXT NOT NULL
+    CHECK (status IN ('queued', 'running', 'failed', 'canceled', 'completed_with_diff')),
+  permission TEXT NOT NULL CHECK (permission IN ('readonly', 'workspace', 'full')),
+  operation_token_hash TEXT NOT NULL,
+  operation_token_expires_at INTEGER NOT NULL,
+  base_branch TEXT,
+  base_commit TEXT,
+  branch TEXT,
+  worktree_path TEXT,
+  diff_patch TEXT,
+  diff_patch_truncated INTEGER NOT NULL DEFAULT 0,
+  diff_stat TEXT,
+  changed_files TEXT,
+  error_code TEXT,
+  error TEXT,
+  started_at INTEGER,
+  ended_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_delegation_runs_status
+  ON delegation_runs(user_id, status, created_at);
 CREATE TABLE IF NOT EXISTS conversation_archive_links (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   ancestor_conversation_id TEXT NOT NULL,
@@ -694,6 +721,188 @@ export function cancelDelegation(
      WHERE user_id = ? AND id = ? AND status = 'planned' AND expires_at > ?`,
   ).run(now, now, userId, id, now);
   return getDelegation(userId, id);
+}
+
+export interface DelegationRunRow {
+  delegationId: string;
+  userId: string;
+  executor: "fixture";
+  status: DelegationExecutionState;
+  permission: DelegationPermission;
+  operationTokenHash: string;
+  operationTokenExpiresAt: number;
+  baseBranch: string | null;
+  baseCommit: string | null;
+  branch: string | null;
+  worktreePath: string | null;
+  diffPatch: string | null;
+  diffPatchTruncated: boolean;
+  diffStat: string | null;
+  changedFiles: string[];
+  errorCode: string | null;
+  error: string | null;
+  startedAt: number | null;
+  endedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+function rowToDelegationRun(row: Record<string, unknown>): DelegationRunRow {
+  let changedFiles: string[] = [];
+  if (row.changed_files != null) {
+    try {
+      const parsed = JSON.parse(String(row.changed_files)) as unknown;
+      if (Array.isArray(parsed)) changedFiles = parsed.map((entry) => String(entry));
+    } catch {
+      changedFiles = [];
+    }
+  }
+  return {
+    delegationId: String(row.delegation_id),
+    userId: String(row.user_id),
+    executor: "fixture",
+    status: String(row.status) as DelegationExecutionState,
+    permission: String(row.permission) as DelegationPermission,
+    operationTokenHash: String(row.operation_token_hash),
+    operationTokenExpiresAt: Number(row.operation_token_expires_at),
+    baseBranch: row.base_branch == null ? null : String(row.base_branch),
+    baseCommit: row.base_commit == null ? null : String(row.base_commit),
+    branch: row.branch == null ? null : String(row.branch),
+    worktreePath: row.worktree_path == null ? null : String(row.worktree_path),
+    diffPatch: row.diff_patch == null ? null : String(row.diff_patch),
+    diffPatchTruncated: Number(row.diff_patch_truncated) === 1,
+    diffStat: row.diff_stat == null ? null : String(row.diff_stat),
+    changedFiles,
+    errorCode: row.error_code == null ? null : String(row.error_code),
+    error: row.error == null ? null : String(row.error),
+    startedAt: row.started_at == null ? null : Number(row.started_at),
+    endedAt: row.ended_at == null ? null : Number(row.ended_at),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export function getDelegationRun(userId: string, delegationId: string): DelegationRunRow | null {
+  const row = db
+    .prepare("SELECT * FROM delegation_runs WHERE user_id = ? AND delegation_id = ?")
+    .get(userId, delegationId) as Record<string, unknown> | undefined;
+  return row ? rowToDelegationRun(row) : null;
+}
+
+export function insertDelegationRun(input: {
+  delegationId: string;
+  userId: string;
+  permission: DelegationPermission;
+  operationTokenHash: string;
+  operationTokenExpiresAt: number;
+  now?: number;
+}): DelegationRunRow | null {
+  const now = input.now ?? Date.now();
+  const result = db.prepare(
+    `INSERT INTO delegation_runs
+      (delegation_id, user_id, executor, status, permission, operation_token_hash,
+       operation_token_expires_at, created_at, updated_at)
+     VALUES (?, ?, 'fixture', 'queued', ?, ?, ?, ?, ?)`,
+  ).run(
+    input.delegationId,
+    input.userId,
+    input.permission,
+    input.operationTokenHash,
+    input.operationTokenExpiresAt,
+    now,
+    now,
+  );
+  return Number(result.changes) === 1 ? getDelegationRun(input.userId, input.delegationId) : null;
+}
+
+export function markDelegationRunRunning(
+  userId: string,
+  delegationId: string,
+  now = Date.now(),
+): DelegationRunRow | null {
+  db.prepare(
+    `UPDATE delegation_runs
+     SET status = 'running', started_at = ?, updated_at = ?
+     WHERE user_id = ? AND delegation_id = ? AND status = 'queued'`,
+  ).run(now, now, userId, delegationId);
+  return getDelegationRun(userId, delegationId);
+}
+
+export function completeDelegationRun(
+  userId: string,
+  delegationId: string,
+  input: {
+    baseBranch: string;
+    baseCommit: string;
+    branch: string;
+    worktreePath: string;
+    patch: string;
+    patchTruncated: boolean;
+    stat: string;
+    changedFiles: string[];
+  },
+  now = Date.now(),
+): DelegationRunRow | null {
+  db.prepare(
+    `UPDATE delegation_runs
+     SET status = 'completed_with_diff', base_branch = ?, base_commit = ?, branch = ?,
+         worktree_path = ?, diff_patch = ?, diff_patch_truncated = ?, diff_stat = ?,
+         changed_files = ?, ended_at = ?, updated_at = ?
+     WHERE user_id = ? AND delegation_id = ? AND status IN ('queued', 'running')`,
+  ).run(
+    input.baseBranch,
+    input.baseCommit,
+    input.branch,
+    input.worktreePath,
+    input.patch,
+    input.patchTruncated ? 1 : 0,
+    input.stat,
+    JSON.stringify(input.changedFiles),
+    now,
+    now,
+    userId,
+    delegationId,
+  );
+  return getDelegationRun(userId, delegationId);
+}
+
+export function failDelegationRun(
+  userId: string,
+  delegationId: string,
+  errorCode: string,
+  error: string,
+  now = Date.now(),
+): DelegationRunRow | null {
+  db.prepare(
+    `UPDATE delegation_runs
+     SET status = 'failed', error_code = ?, error = ?, ended_at = ?, updated_at = ?
+     WHERE user_id = ? AND delegation_id = ? AND status IN ('queued', 'running')`,
+  ).run(errorCode, error, now, now, userId, delegationId);
+  return getDelegationRun(userId, delegationId);
+}
+
+export function cancelDelegationRun(
+  userId: string,
+  delegationId: string,
+  now = Date.now(),
+): DelegationRunRow | null {
+  db.prepare(
+    `UPDATE delegation_runs
+     SET status = 'canceled', ended_at = ?, updated_at = ?
+     WHERE user_id = ? AND delegation_id = ? AND status IN ('queued', 'running')`,
+  ).run(now, now, userId, delegationId);
+  return getDelegationRun(userId, delegationId);
+}
+
+export function recoverAbandonedDelegationRuns(now = Date.now()): number {
+  const result = db.prepare(
+    `UPDATE delegation_runs
+     SET status = 'failed', error_code = 'operation_outcome_unknown',
+         error = 'Gateway restarted before execution completed; the worktree was not replayed',
+         ended_at = ?, updated_at = ?
+     WHERE status IN ('queued', 'running')`,
+  ).run(now, now);
+  return Number(result.changes);
 }
 
 function archiveDescendants(userId: string, ancestorConversationId: string): string[] {

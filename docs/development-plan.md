@@ -309,12 +309,15 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [x] WP7.2 默认生成只读引用包：摘要、用户选中的消息/产物、来源链接和时间戳；离线时标为冻结快照。
 - [x] WP7.3 不自动复制完整 transcript；按需读取内容并记录引用来源和访问范围。
 - [x] WP7.4 原生 CLI `@file` 等输入不被工作台接管；跨会话引用必须以显式 UI 选择确认。
+- [x] WP7.5 工作台级 citation context：发送只接收显式、当前用户拥有的 citation snapshot ID；Codex 接受只读上下文，AGY 明确 unsupported。
 
 **验收：**可从任意项目/Host/Provider 选择会话并只读引用；Agent 无法通过引用直接写源会话。
 
 **WP7.1–WP7.3 已完成切片：**`GET /api/sessions/mentions` 复用会话索引，按当前用户、Host、Provider、Project、状态和文本搜索定位会话，返回稳定 identity 与来源元数据，不读取 transcript。`POST /api/sessions/mentions/resolve` 必须显式指定 Provider/Host/native ID，并在 transcript 读取前重新执行同一发现；未知 native ID 返回 `404 not_found`。Codex 只读取 1–8 个 bounded turns，AGY 只调用 Agent `history`，Claude 明确拒绝。引用包仅包含用户/助手文本、摘要、来源链接、抓取时间和有限的 turn 元数据；工具输出、reasoning、审批、媒体被排除，文本上限 16,000 字符、最多 32 条 item。成功后最多缓存 200 份引用；后续 Host 不可达或来源退出索引时返回 `snapshotState: "frozen"` 的已授权快照，不从未授权 native ID 伪造内容。路径上不存在 send/start/queue/resume/fork/exec 或源会话状态写入。原生 Composer `@file` 未被接管。
 
-**WP7.4 已完成切片：**Composer 增加独立的会话引用入口，经 `GET /api/sessions/mentions` 搜索并经 `POST /api/sessions/mentions/resolve` 换取只读 citation，以不可编辑、可单独移除的 chip 保留标题、来源、live/frozen 状态和受限预览。chip 不写入输入框，不伪造 Provider 原生 mention/slash，也不改变 `@file` 的解析和选择逻辑。当前消息发送协议只接受文本与媒体，没有 citation context 字段；因此带 chip 的发送/排队/steer 会明确阻止并提示先移除引用，chip 只停留在前端草稿，不向源会话写入任何状态。后续需增加工作台级只读 context 协议后才能发送引用。
+**WP7.4 已完成切片：**Composer 增加独立的会话引用入口，经 `GET /api/sessions/mentions` 搜索并经 `POST /api/sessions/mentions/resolve` 换取只读 citation，以不可编辑、可单独移除的 chip 保留标题、来源、live/frozen 状态和受限预览。chip 不写入输入框，不伪造 Provider 原生 mention/slash，也不改变 `@file` 的解析和选择逻辑。前端仍保留显式移除入口，发送协议由 WP7.5 接入。
+
+**WP7.5 已完成切片：**`POST /api/hosts/:id/sessions/:sid/messages` 接受 `context.citationSnapshotIds`，最多 4 个显式 snapshot ID。每个 ID 必须来自当前用户在 resolve 时捕获的 Gateway 快照；未知或跨用户 ID 返回 `404 not_found`，并带 `capability: "citation_context"`。Codex 将本次快照重新标记为 frozen，只生成一个总量上限 16,000 字符的只读 context text item，不重读源 transcript、不复制工具输出、不写入源会话。AGY 发送入口返回 `409 { code: "conflict", capability: "citation_context", support: "unsupported" }`，不调用 Agent。Composer 已把 citation chip 的 snapshot ID 传入 Codex 的发送、排队和 steer 草稿；AGY 仍在发送前拒绝。原生 `@file` 与 slash 检测保持不变。
 
 ## WP8 · 主 Agent 委派与调度
 
@@ -326,17 +329,22 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [ ] WP8.4 ACP 不负责跨主机传输；跨主机 RPC 仍走 Gateway/Hub 自有协议。
 - [ ] WP8.5 子任务包含父子关系、执行权限、工作区、验收命令、取消与超时；失败不能显示为完成。
 - [ ] WP8.6 支持受限的多 Agent 计划评审：任务依赖图、有限轮次、主 Agent 汇总、用户确认；不做自由群聊。
+- [x] WP8.7a delegation fixture executor：`POST /api/delegations/:id/execute` 在创建 run 前重新验证 source Agent、target Host/禁用状态/Workspace verified mapping 与 canonical root；只允许 local Host 和 `executor: "fixture"`，不请求模型。写入 `permission=readonly` 返回 403；`workspace`/`full` 当前共用同一 Worktree 边界。run 为单次不可变记录，Gateway 重启把 queued/running 终止为 `failed/operation_outcome_unknown`，不恢复或重放。
 
 **验收：**主 Agent 可以下发到不同 Provider/Host；用户能看见子任务状态和来源；结果回注父对话，失败和权限请求可处理。
 
 **WP8/WP9 最小安全合同切片：**新增持久 `delegations` 表与 `/api/delegations` 预览 API。请求必须显式给出属于当前用户的 source Agent、target Provider/Host/Workspace、`readonly | workspace | full` 权限、1–8 条验收命令和 1–86400 秒超时；创建时只复用 current `verified` Workspace scope，并保存当时的 Host root。响应固定 `executionMode: "preview_only"` 与 `worktreeCreation: false`。生命周期仅为 `planned | canceled | expired` 的 Hub 元数据；创建、列表、读取、取消都不连接 Provider、不启动 turn、不排队、不写文件、不执行验收命令、不创建 Worktree，也不产生结果或成功 receipt。真正执行、写令牌、队列/恢复和 Git Worktree 隔离仍属于后续 WP8/WP9 验收，不能把这条记录当作已完成子任务。
+
+**WP8.7a/WP9.1a 已完成切片：**新增独立 `delegation_runs` 表与 fixture executor。执行前重新读取 source Agent、Host、disabled 状态和 current verified mapping，并要求 root 与计划时记录一致、Host 为 local、verified root 就是 Git repository root。成功后创建独立 `aiaw/delegation-*` branch 与 `CODEX_HUB_DATA/delegation-worktrees/<id>` worktree，仅在 worktree 写确定性 marker，stage Diff 并返回 bounded patch/stat/changed files。不自动 merge、不推进 source checkout、不运行 acceptance commands、不调用模型。操作 token 每次 15 分钟上限并仅持久化 SHA-256；权限检查与 path 授权独立。run 只允许一次，Gateway 重启将 queued/running 标为 failed/operation_outcome_unknown，不恢复或重放。
 
 ## WP9 · Worktree 和写权限隔离
 
 **优先级：P2。依赖：WP6、WP8。**
 
 - [ ] WP9.1 每个可写子任务建立独立 Git Worktree/branch；运行前确认仓库与目标路径。
+- [x] WP9.1a local fixture Worktree/branch：执行前确认 verified Git root；worktree 固定落在 Hub 数据目录，branch/commit/路径写入 receipt；不支持 SSH/WS/Agent Host。
 - [ ] WP9.2 写权限以工作区/操作 API 执行限制落实，短期 token 仅作身份凭据，不当作沙盒。
+- [x] WP9.2a fixture 写权限与 token 分离：`readonly` 在创建 run 前拒绝；`workspace`/`full` 暂共享同一 Worktree 写边界；token 只作执行身份，不参与路径授权，也不返回给 GET receipt。
 - [ ] WP9.3 独立执行 lint/unit；主 Agent 统一整合 Diff 与冲突，再运行全局验证。
 - [ ] WP9.4 支持人工审查、合并/应用、放弃和清理；保留失败现场与操作日志。
 - [ ] WP9.5 同一文件或目录有依赖的任务串行调度；独立任务可并行。

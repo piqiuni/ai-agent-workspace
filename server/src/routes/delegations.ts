@@ -9,14 +9,21 @@ import {
 } from "../contracts.js";
 import {
   cancelDelegation,
+  cancelDelegationRun,
   expireDelegationPlans,
   getDelegation,
+  getDelegationRun,
   getHost,
   insertDelegation,
   listAgents,
   listDelegations,
   type DelegationRow,
 } from "../db.js";
+import {
+  DelegationExecutionError,
+  executeFixtureDelegation,
+  publicDelegationExecution,
+} from "../delegationExecutor.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import { verifiedWorkspaceScope, WorkspaceScopeError } from "../hostPathScope.js";
 
@@ -31,7 +38,7 @@ function optionalId(value: unknown, maximum: number): string | null {
   return id.length > 0 && id.length <= maximum && !/[\u0000-\u001f]/.test(id) ? id : null;
 }
 
-function publicDelegation(delegation: DelegationRow) {
+function publicDelegation(delegation: DelegationRow, run = getDelegationRun(delegation.userId, delegation.id)) {
   return {
     id: delegation.id,
     sourceAgentId: delegation.sourceAgentId,
@@ -50,6 +57,7 @@ function publicDelegation(delegation: DelegationRow) {
     updatedAt: delegation.updatedAt,
     executionMode: delegation.executionMode,
     worktreeCreation: delegation.worktreeCreation,
+    execution: run ? publicDelegationExecution(run) : null,
   };
 }
 
@@ -60,7 +68,7 @@ function conflict(res: Response, error: string): void {
 delegationsRouter.get("/", requireUser, (req: Request, res: Response) => {
   const userId = userIdOf(req);
   expireDelegationPlans(userId);
-  res.json({ delegations: listDelegations(userId).map(publicDelegation) });
+  res.json({ delegations: listDelegations(userId).map((delegation) => publicDelegation(delegation)) });
 });
 
 delegationsRouter.get("/:id", requireUser, (req: Request, res: Response) => {
@@ -206,10 +214,69 @@ delegationsRouter.post("/:id/cancel", requireUser, (req: Request, res: Response)
     conflict(res, "delegation plan is already canceled");
     return;
   }
+  if (getDelegationRun(userId, current.id)) {
+    conflict(res, "delegation has an execution record and cannot be canceled at plan level");
+    return;
+  }
   const canceled = cancelDelegation(userId, current.id);
   if (!canceled) {
     res.status(404).json({ error: "delegation plan not found", code: "not_found" });
     return;
   }
   res.json({ delegation: publicDelegation(canceled) });
+});
+
+delegationsRouter.get("/:id/execution", requireUser, (req: Request, res: Response) => {
+  const userId = userIdOf(req);
+  const run = getDelegationRun(userId, String(req.params.id));
+  if (!run) {
+    res.status(404).json({ error: "delegation execution not found", code: "not_found" });
+    return;
+  }
+  res.json({ execution: publicDelegationExecution(run) });
+});
+
+delegationsRouter.post("/:id/execute", requireUser, async (req: Request, res: Response) => {
+  const userId = userIdOf(req);
+  const executor = String((req.body ?? {}).executor ?? "");
+  if (executor !== "fixture") {
+    res.status(400).json({
+      error: "executor must be fixture; real Provider execution is not enabled",
+      code: "validation_failed",
+    });
+    return;
+  }
+  try {
+    const result = await executeFixtureDelegation(userId, String(req.params.id));
+    res.status(201).json({
+      execution: result.execution,
+      operationToken: result.operationToken,
+    });
+  } catch (cause) {
+    if (cause instanceof DelegationExecutionError) {
+      res.status(cause.status).json({ error: cause.message, code: cause.code });
+      return;
+    }
+    throw cause;
+  }
+});
+
+delegationsRouter.post("/:id/execution/cancel", requireUser, (req: Request, res: Response) => {
+  const userId = userIdOf(req);
+  const delegationId = String(req.params.id);
+  const run = getDelegationRun(userId, delegationId);
+  if (!run) {
+    res.status(404).json({ error: "delegation execution not found", code: "not_found" });
+    return;
+  }
+  if (run.status !== "queued" && run.status !== "running") {
+    conflict(res, `delegation execution is already ${run.status}`);
+    return;
+  }
+  const canceled = cancelDelegationRun(userId, delegationId);
+  if (!canceled) {
+    res.status(404).json({ error: "delegation execution not found", code: "not_found" });
+    return;
+  }
+  res.json({ execution: publicDelegationExecution(canceled) });
 });

@@ -38,6 +38,7 @@ test("mention chips keep a frozen-safe view and block unsupported sends", async 
     "../../web/src/lib/mentions.ts"
   );
   const citation: MentionCitation = {
+    snapshotId: "550e8400-e29b-41d4-a716-446655440010",
     readOnly: true,
     snapshotState: "live",
     capturedAt: 1700000000000,
@@ -72,7 +73,8 @@ test("mention chips keep a frozen-safe view and block unsupported sends", async 
   assert.equal(view.preview, "line one line two");
   assert.equal(view.snapshot, "Live snapshot");
   assert.equal(view.itemCount, 2);
-  assert.match(mentionSendError(1) ?? "", /no send protocol/);
+  assert.equal(mentionSendError(1), null);
+  assert.match(mentionSendError(1, false) ?? "", /not supported by this provider/);
   assert.equal(mentionSendError(0), null);
 
   const frozen = mentionChipView(
@@ -110,6 +112,7 @@ test("session token is signed and expires", async () => {
 
 test("mention citations freeze only after an authorized read", async () => {
   const {
+    buildCitationContext,
     buildMentionCitation,
     frozenMentionCitation,
     rememberMentionCitation,
@@ -153,6 +156,7 @@ test("mention citations freeze only after an authorized read", async () => {
     }],
   );
   assert.equal(citation.snapshotState, "live");
+  assert.match(citation.snapshotId, /^[0-9a-f-]{36}$/i);
   assert.deepEqual(citation.items.map((entry) => entry.itemId), [
     "user-mention",
     "assistant-mention",
@@ -166,6 +170,18 @@ test("mention citations freeze only after an authorized read", async () => {
   assert.equal(frozen?.capturedAt, citation.capturedAt);
   assert.ok((frozen?.frozenAt ?? 0) >= citation.capturedAt);
   assert.equal(frozenMentionCitation("other-user", citation.identityKey), null);
+
+  const context = buildCitationContext("user-mention", [citation.snapshotId]);
+  assert.match(context.text, /\[Workspace citation context\]/);
+  assert.match(context.text, /question/);
+  assert.match(context.text, /answer/);
+  assert.doesNotMatch(context.text, /secret/);
+  assert.equal(context.citations[0]?.snapshotState, "frozen");
+  assert.equal(context.citations[0]?.identityKey, citation.identityKey);
+  assert.throws(
+    () => buildCitationContext("other-user", [citation.snapshotId]),
+    /snapshot was not found/,
+  );
 });
 
 test("media detection covers the formats the console renders", async () => {

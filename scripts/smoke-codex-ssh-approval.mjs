@@ -344,6 +344,9 @@ async function stopRemoteProcess(process, pidFile, expectedArg, user) {
       'test -r "/proc/$pid/cmdline" || exit 0',
       'args=$(tr "\\0" " " < "/proc/$pid/cmdline")',
       `case "$args" in *${shellQuote(expectedArg)}*) kill -TERM "$pid" ;; *) echo "Refusing to stop unexpected process $pid: $args" >&2; exit 1 ;; esac`,
+      'for _ in 1 2 3 4 5; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done',
+      'args=$(tr "\\0" " " < "/proc/$pid/cmdline" 2>/dev/null || true)',
+      `case "$args" in *${shellQuote(expectedArg)}*) kill -KILL "$pid" 2>/dev/null || true ;; esac`,
     ].join("; "), user);
   } catch (error) {
     console.error(`Could not stop the isolated WSL process safely: ${error.message}`);
@@ -1146,6 +1149,103 @@ LogLevel VERBOSE
   pty.child.stdin.end();
   const [ptyCode] = await pty.done;
   assert.equal(ptyCode, 0, pty.stderr);
+  pty = undefined;
+
+  const replayThread = await observer.rpc("thread/start", {
+    cwd: workspace,
+    sandbox: "read-only",
+    approvalPolicy: "on-request",
+  });
+  const replaySeedStart = observer.messages.length;
+  const replaySeed = await observer.rpc("turn/start", {
+    threadId: replayThread.thread.id,
+    input: textInput("Smoke: seed approval reconnect observation"),
+  });
+  await until(() => observer.messages.slice(replaySeedStart).some((event) =>
+    event.method === "turn/completed"
+      && event.params.threadId === replayThread.thread.id
+      && event.params.turn.id === replaySeed.turn.id),
+  "approval reconnect observation seed turn");
+
+  pty = start(smoke, [codex, "--shared-observed", appUrl, replayThread.thread.id], {
+    cwd: root,
+    env: { ...process.env, CODEX_SHARED_FIXTURE_WS_TOKEN: wsToken },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  await until(() => {
+    assertRunning(pty);
+    return pty.stdout.includes(`Fixture thread attached: ${replayThread.thread.id}`);
+  }, "native TUI attached for approval reconnect observation");
+
+  const replayModelRequestCount = modelBodies.length;
+  const replayRequestStart = observer.messages.length;
+  pty.child.stdin.write("approval\n");
+  await until(() => modelBodies.length > replayModelRequestCount
+    && modelBodies.slice(replayModelRequestCount).some((body) => body.includes(approvalPrompt)),
+  "synthetic approval reconnect observation response");
+  const originalApproval = await until(() =>
+    observer.messages.slice(replayRequestStart).find((message) =>
+      message.method === "item/commandExecution/requestApproval"
+        && message.params.threadId === replayThread.thread.id),
+  "initial approval request before observer reconnect");
+  const runtimeBeforeObserverReconnect = remoteRuntimes()[0];
+  assert.ok(runtimeBeforeObserverReconnect, "fixture app-server must remain running");
+  assert.equal(remoteRuntimes().length, 1);
+
+  const closedObserver = observer;
+  const observerClosed = once(closedObserver.socket, "close");
+  closedObserver.socket.terminate();
+  await observerClosed;
+  observer = await connectObserver();
+
+  assertRunning(appServer);
+  assert.equal(remoteRuntimes().length, 1, "observer reconnect must not replace app-server");
+  assert.equal(
+    remoteRuntimes()[0],
+    runtimeBeforeObserverReconnect,
+    "observer reconnect must reach the same app-server process",
+  );
+  const reconnectObservationMs = 3_000;
+  await delay(reconnectObservationMs);
+  const replayedApprovals = observer.messages.filter((message) =>
+    message.method === "item/commandExecution/requestApproval"
+      && message.params.threadId === replayThread.thread.id);
+  const replayResolutionEvents = observer.messages.filter((message) =>
+    message.method === "serverRequest/resolved"
+      && message.params.threadId === replayThread.thread.id);
+  console.log(JSON.stringify({
+    observation: "same-runtime-approval-reconnect",
+    appServerPid: runtimeBeforeObserverReconnect.trim().split(/\s+/)[0],
+    threadId: replayThread.thread.id,
+    observerConnectionGeneration: 2,
+    originalNativeRequestId: originalApproval.id,
+    originalRequest: {
+      method: originalApproval.method,
+      threadId: originalApproval.params.threadId,
+      turnId: originalApproval.params.turnId,
+      itemId: originalApproval.params.itemId,
+      availableDecisions: originalApproval.params.availableDecisions,
+    },
+    reconnectObserverRequests: replayedApprovals.map(({ id, method, params }) => ({
+      id,
+      method,
+      threadId: params.threadId,
+      turnId: params.turnId,
+      itemId: params.itemId,
+      availableDecisions: params.availableDecisions,
+    })),
+    reconnectResolutionEvents: replayResolutionEvents.map(({ params }) => ({
+      requestId: params.requestId,
+      threadId: params.threadId,
+    })),
+    observationWindowMs: reconnectObservationMs,
+    result: replayedApprovals.length ? "replay-observed" : "no-replay-observed-in-window",
+    decision: "none-sent",
+  }));
+
+  pty.child.stdin.end();
+  pty = undefined;
+
   await stopRemoteProcess(appServer, `${remoteRoot}/app.pid`, remoteAppUrl);
   appServer = undefined;
   remoteAppUrl = undefined;

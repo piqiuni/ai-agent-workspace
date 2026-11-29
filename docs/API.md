@@ -448,7 +448,7 @@ Hub-owned read/archive state without modifying native histories.
 | POST | `/api/hosts/:id/requests/:requestId` | native result | `{ ok }` for requests without a `threadId` |
 | POST | `/api/hosts/:id/sessions` | `{ provider, workspaceId?, model?, permission? }` | 201 `{ provider, sessionId, session }` |
 | POST | `/api/hosts/:id/sessions/:sid/exec` | `{ command, workspaceId?, cwd? }` | `{ ok, exitCode, stdout, stderr, cwd, durationMs }` |
-| POST | `/api/hosts/:id/sessions/:sid/messages` | body | `{ ok, mode, turnId?, queued? }` |
+| POST | `/api/hosts/:id/sessions/:sid/messages` | `{ text, attachments?, mode?, model?, effort?, permission?, context?: { citationSnapshotIds } }` | `{ ok, mode, turnId?, queued? }` |
 | POST | `/api/hosts/:id/sessions/:sid/interrupt` | `{ turnId? }` | `{ ok }` |
 | GET | `/api/hosts/:id/sessions/:sid/input-control` | - | `{ managed, channel, state, operationId? }` |
 | POST | `/api/hosts/:id/sessions/:sid/approvals/:approvalId` | `{ decision }` | `{ ok }`; 404 stale; 409 `operation_outcome_unknown` |
@@ -460,6 +460,9 @@ Hub-owned read/archive state without modifying native histories.
 | GET | `/api/delegations/:id` | - | `{ delegation }` |
 | POST | `/api/delegations` | `{ sourceAgentId, target: { providerId, hostId, workspaceId }, permission, acceptanceCommands, timeoutSeconds? }` | 201 `{ delegation }` |
 | POST | `/api/delegations/:id/cancel` | - | `{ delegation }` |
+| POST | `/api/delegations/:id/execute` | `{ executor: "fixture" }` | 201 `{ execution, operationToken }` |
+| GET | `/api/delegations/:id/execution` | - | `{ execution }` |
+| POST | `/api/delegations/:id/execution/cancel` | - | `{ execution }` |
 
 The index scopes all discovery and state to the authenticated user's Hosts.
 `archived=0` is the default, `archived=1` lists archived entries, and `all`
@@ -483,17 +486,26 @@ other execution surfaces are excluded. `turns` is clamped to 1–8, `itemIds` to
 32 IDs, and text to 16,000 characters. Missing or non-text selected IDs return
 `409 conflict`; malformed identity returns `400 validation_failed`.
 
+Every successful citation also has a Gateway-generated `snapshotId`. The Codex
+message route accepts `context.citationSnapshotIds` with 1–4 explicit IDs. Each
+ID must belong to a snapshot previously captured by the authenticated user;
+unknown or cross-user IDs return `404 not_found` with
+`capability: "citation_context"`. The Gateway builds a bounded (16,000
+character) read-only context text item from the stored snapshot. It does not
+re-read the source transcript, copy tool output, or write to the source
+conversation. A missing context protocol target such as AGY returns
+`409 { code: "conflict", capability: "citation_context", support: "unsupported" }`.
+
 The Gateway keeps up to 200 successful citations in memory per user identity.
 If a later resolve cannot reach the Host, or the source is no longer in the
 discovery index, a previously authorized citation is returned with
 `snapshotState: "frozen"` and `frozenAt` set while `capturedAt` stays original.
 No snapshot is fabricated for a native ID that was never authorized. This cache
-does not survive a Gateway restart. No send, interrupt, start, fork, queue,
-resume, exec, or source-session state write occurs on this path. The existing
-Composer `@file` picker is unchanged. The Composer now inserts an explicit,
-removable citation chip from the index/resolve pair. The Gateway message input
-still accepts only text and media, so sending a draft that carries citations is
-blocked until a read-only citation context protocol exists.
+does not survive a Gateway restart. Resolution itself never sends, interrupts,
+starts, forks, queues, resumes or execs. The existing Composer `@file` picker
+and slash-command handling are unchanged. The Gateway message input now accepts
+explicit owned citation snapshot IDs as read-only context for Codex; AGY
+citation context remains explicitly unsupported.
 
 Delegation plans are persisted requests, not execution receipts. The source
 Agent must belong to the current user; the target Host must exist and be
@@ -507,6 +519,30 @@ queue work, write files, create a Worktree, or run an acceptance command. Plans
 begin as `planned`; cancel and timeout transitions are Hub metadata only. A
 future executor must add its own queue/receipt, provider-capability check and
 Git/Worktree boundary rather than treating this row as success.
+
+`POST /api/delegations/:id/execute` currently accepts only
+`executor: "fixture"`. It re-resolves the source Agent, target Host, disabled
+state and current `verified` Workspace mapping before creating a run. The
+canonical Workspace must still equal the root stored by the plan, the Host must
+be `local`, and the verified root must be the Git repository root. `readonly`
+plans return 403 `permission_denied`; `workspace` and `full` currently share the
+same worktree boundary. The executor never merges, never advances the source
+checkout and never calls a model.
+
+An execution row is immutable and single-shot. Its status is `queued`,
+`running`, `failed`, `canceled`, or `completed_with_diff`. Success creates
+`aiaw/delegation-<delegation>-<token>` and stages changes in a worktree under
+`CODEX_HUB_DATA/delegation-worktrees/`; the receipt contains the base commit,
+branch, worktree path, bounded patch, stat and changed files. Acceptance
+commands are recorded but not executed in this slice.
+
+The short-lived `operationToken` is returned only by the execute response. Its
+SHA-256 hash is persisted, but the token is an execution identity, not path
+authority or a sandbox. A second execute for the same delegation returns 409
+`execution_exists`. If the Gateway restarts while a run is queued or running,
+startup recovery marks it `failed` with `operation_outcome_unknown` and never
+resumes or replays it. `Idempotency-Key` response replay remains separate from
+this single-run guard.
 
 Creating a Provider-native session with `workspaceId` uses the verified
 `PathMapping.hostRoot` as its `cwd`; the stored Workspace row is only a request

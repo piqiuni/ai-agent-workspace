@@ -41,11 +41,12 @@ export function mentionChipView(
 }
 
 /**
- * The Gateway message input currently accepts text plus media only. Until it
- * accepts read-only citation context, the Composer must not silently drop a
- * chip or paste its text into the Provider-native message.
+ * AGY does not yet expose the read-only context contract. Codex can send
+ * explicit snapshot IDs; neither provider receives pasted transcript text.
  */
-export function mentionSendError(count: number): string | null {
+export function mentionSendError(count: number, supported = true): string | null {
   if (count <= 0) return null;
-  return 'Conversation citations have no send protocol yet. Remove them to send this draft.';
+  return supported
+    ? null
+    : 'Conversation citations are not supported by this provider. Remove them to send this draft.';
 }

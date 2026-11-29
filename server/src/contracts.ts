@@ -190,6 +190,42 @@ export type DelegationPermission = (typeof DELEGATION_PERMISSIONS)[number];
 export const DELEGATION_STATES = ["planned", "canceled", "expired"] as const;
 export type DelegationState = (typeof DELEGATION_STATES)[number];
 
+export const DELEGATION_EXECUTION_STATES = [
+  "queued",
+  "running",
+  "failed",
+  "canceled",
+  "completed_with_diff",
+] as const;
+export type DelegationExecutionState = (typeof DELEGATION_EXECUTION_STATES)[number];
+
+export interface DelegationDiffReceipt {
+  baseBranch: string;
+  baseCommit: string;
+  branch: string;
+  worktreePath: string;
+  patch: string;
+  patchTruncated: boolean;
+  stat: string;
+  changedFiles: string[];
+  createdAt: number;
+}
+
+export interface DelegationExecution {
+  delegationId: string;
+  executor: "fixture";
+  status: DelegationExecutionState;
+  permission: DelegationPermission;
+  operationTokenExpiresAt: number;
+  receipt: DelegationDiffReceipt | null;
+  errorCode: string | null;
+  error: string | null;
+  startedAt: number | null;
+  endedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
 /**
  * A persisted request to delegate work, not an execution receipt.
  *

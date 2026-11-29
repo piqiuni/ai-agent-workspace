@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中；WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5/WP4.2e-6/WP4.2e-7/WP4.2e-8/WP4.2e-9/WP4.2e-10/WP4.2e-11 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root、媒体 scope 授权、symlink realpath、session/exec/fork/PTY cwd 授权与 Workspace verification 设置界面已完成；WP7.1–WP7.3 只读 Mention Resolver 与引用包、WP7.4 Composer 显式 citation chip、WP8/WP9 最小委派预览合同已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中；WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5/WP4.2e-6/WP4.2e-7/WP4.2e-8/WP4.2e-9/WP4.2e-10/WP4.2e-11 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root、媒体 scope 授权、symlink realpath、session/exec/fork/PTY cwd 授权与 Workspace verification 设置界面已完成；WP7.1–WP7.3 只读 Mention Resolver 与引用包、WP7.4 Composer 显式 citation chip、WP7.5 Codex citation context 后端闭环、WP8/WP9 最小委派预览合同已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：WP7.1–WP7.4 前端只读引用闭环与 WP8/WP9 委派预览合同已完成；下一步为消息输入增加工作台级 citation context 协议，再实现委派执行器/队列/取消恢复和 Worktree 创建；并行独立验证 Provider approval replay，验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：WP7.1–WP7.5 只读引用前端/后端闭环与 WP8/WP9 委派 fixture 预览/执行合同已完成；下一步补 citation context 的未知 Provider capability 统一展示、委派队列/并行依赖/人工 Diff 应用与 Worktree 清理，再推进 WP4.5 资源驱动的人工调度建议；并行独立验证 Provider approval replay，验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,27 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP7.5 Codex citation context end-to-end
+
+- 快照：`MentionCitation` 增加 Gateway 生成的 `snapshotId`；成功 resolve 后同时按用户与 snapshot 记录到内存缓存，仍最多 200 份。`ownedMentionSnapshot` 只返回当前用户显式捕获的快照，跨用户或未知 ID 不授予访问。
+- 协议：Codex 消息路由接受 `context.citationSnapshotIds`，1–4 个显式 ID。Gateway 用已有快照构造总量上限 16,000 字符的只读 frozen context text item，前置到本条用户消息；不重读源 transcript、不包含工具输出、不向源会话写状态。
+- 边界：AGY 发送入口在调用 Agent 前返回 `409 conflict`，带 `capability: "citation_context"` 和 `support: "unsupported"`。原生 `@file` 与 slash 命令路径未改动。
+- 队列：带 citation context 的消息不再走仅传纯文本的 legacy CLI queue 分支，避免静默丢弃上下文；失败时不假报成功。
+- 测试：API 覆盖 snapshotId 格式、Codex context input 顺序与内容、工具输出排除、未知 snapshot 404 且零 RPC、AGY unsupported；unit 覆盖当前用户快照归属、跨用户拒绝和 frozen 标记。
+- 前端：Composer 将 chip 中的 `snapshotId` 放入 Codex 的发送、排队和 steer 草稿；发送前不拼接 transcript 文本。AGY 继续在调用 Agent 前返回 capability unsupported。
+- 范围：快照仍为 Gateway 内存缓存，重启即失效；没有跨 Provider 通用 context 协议或持久 citation 表。
+- 验证：`npm run typecheck`、`npm test`（89/89）、`npm run build`、`git diff --check`。
+
+### 2026-11-29 · WP8.7a/WP9.1a delegation fixture executor
+
+- API：新增 `POST /api/delegations/:id/execute`、`GET /api/delegations/:id/execution`、`POST /api/delegations/:id/execution/cancel`。execute 仅接受 `executor: "fixture"`，真实模型/Provider executor 未开放。
+- 执行前授权：重新读取 source Agent、Host、disabled 状态、Workspace 归属与 current `verified` PathMapping；要求 mapping root 与计划记录一致、Host 为 local、verified root 为 Git repository root。`readonly` 返回 403 `permission_denied`，且不会创建 run。
+- Worktree：成功路径创建独立 `aiaw/delegation-<id>-<token>` branch 和 `CODEX_HUB_DATA/delegation-worktrees/<id>` worktree，在 worktree 写确定性 marker，`git add -A` 后生成 bounded patch、stat、changed files receipt。不 merge、不推进 source checkout、不执行 acceptance commands、不调用模型。
+- 状态与恢复：`delegation_runs` 支持 `queued | running | failed | canceled | completed_with_diff`。每个 delegation 只允许一个 run；Gateway 启动把遗留 queued/running 终止为 `failed/operation_outcome_unknown`，不恢复或重放。`Idempotency-Key` 仍由通用 middleware 处理，与单次 run guard 分离。
+- Token：execute 返回短期 operation token；DB 仅保存 SHA-256 与过期时间。token 不参与路径授权，也不出现在 GET execution/receipt 中。`workspace` 与 `full` 当前共享同一 worktree 边界，未扩大为任意写权限。
+- 测试：新增 `server/test/delegation-executor.test.ts`（4 项），使用真实临时 Git repo 和隔离 SQLite 覆盖 branch/worktree/receipt、source checkout 不变、token 哈希、二次执行拒绝、readonly 拒绝、mapping 变更拒绝、重启 unknown 恢复与 canceled run。API fixture 覆盖缺省 execution 404、非 fixture executor 400、WS Host 409 `platform_unsupported` 且零 Provider RPC。验证：`npm run typecheck`、`npm test`（89/89）、`npm run build`。
+- 边界：未支持 SSH/WS/Agent Host、真实 Provider executor、queue/并行依赖调度、acceptance command 执行、人工 merge/apply/cleanup 和 UI。Worktree 创建后保留现场，失败不自动清理。
 
 ### 2026-11-29 · WP8/WP9 delegation preview contract
 

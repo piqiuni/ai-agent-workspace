@@ -336,6 +336,7 @@ export interface MentionTextItem {
 }
 
 export interface MentionCitation {
+  snapshotId: string;
   readOnly: true;
   snapshotState: 'live' | 'frozen';
   capturedAt: number;
@@ -402,6 +403,9 @@ export interface SendMessageInput {
   model?: string;
   effort?: string;
   permission?: 'default' | 'readonly' | 'workspace' | 'full';
+  context?: {
+    citationSnapshotIds: string[];
+  };
 }
 
 export interface SendMessageResult {

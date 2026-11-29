@@ -23,7 +23,7 @@
     "smoke:host-telemetry": "npm run build && node scripts/smoke-host-telemetry.mjs",
     "smoke:ssh-tier2": "node scripts/smoke-codex-ssh-tier2.mjs",
     "typecheck": "tsc -p server/tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit",
-    "test": "node --import tsx --test server/test/unit.test.ts server/test/api.test.ts server/test/services.test.ts server/test/project-groups.test.ts server/test/codex-input.test.ts server/test/codex-input-migration.test.ts server/test/provider-probe.test.ts server/test/disabled-host.test.ts server/test/host-path.test.ts server/test/host-path-report.test.ts server/test/host-path-realpath.test.ts server/test/terminal-cwd.test.ts web/test/workspace-verification.test.ts scripts/tier2-ssh-config.test.mjs"
+    "test": "node --import tsx --test server/test/unit.test.ts server/test/api.test.ts server/test/services.test.ts server/test/project-groups.test.ts server/test/codex-input.test.ts server/test/codex-input-migration.test.ts server/test/provider-probe.test.ts server/test/disabled-host.test.ts server/test/host-path.test.ts server/test/host-path-report.test.ts server/test/host-path-realpath.test.ts server/test/terminal-cwd.test.ts server/test/delegation-executor.test.ts web/test/workspace-verification.test.ts scripts/tier2-ssh-config.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.5",

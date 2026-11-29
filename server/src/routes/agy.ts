@@ -111,6 +111,15 @@ agyRouter.post(
   async (req: Request, res: Response) => {
     const context = contextOf(req, res);
     if (!context?.host) return;
+    if ((req.body ?? {}).context !== undefined) {
+      res.status(409).json({
+        error: "citation context is not supported for AGY",
+        code: "conflict",
+        capability: "citation_context",
+        support: "unsupported",
+      });
+      return;
+    }
     const text = String((req.body ?? {}).text ?? "");
     try {
       bareAgyId(String(req.params.cid));

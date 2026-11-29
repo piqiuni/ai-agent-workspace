@@ -33,6 +33,7 @@ interface PendingMessage {
   id: string;
   text: string;
   attachments: MediaRef[];
+  citationSnapshotIds?: string[];
   queued?: boolean;
 }
 
@@ -323,7 +324,7 @@ export function Composer({
     setCitations((current) => current.filter((entry) => entry.identityKey !== identityKey));
   };
 
-  const citationSendError = mentionSendError(citations.length);
+  const citationSendError = mentionSendError(citations.length, !isAgy);
 
   const deliver = async (message: PendingMessage, mode?: 'auto' | 'steer') => {
     if (!hostId || !sessionId) return;
@@ -338,6 +339,10 @@ export function Composer({
       model: modelOverride || undefined,
       effort: effortOverride || undefined,
       permission: permission === 'default' ? undefined : permission,
+      context:
+        message.citationSnapshotIds && message.citationSnapshotIds.length > 0
+          ? { citationSnapshotIds: message.citationSnapshotIds }
+          : undefined,
     });
   };
 
@@ -357,6 +362,7 @@ export function Composer({
         id: `pending-${Date.now()}-${pending.length}`,
         text: text.trim(),
         attachments,
+        citationSnapshotIds: citations.map((entry) => entry.citation.snapshotId),
       },
     ]);
     resetDraft();
@@ -380,6 +386,7 @@ export function Composer({
           id: `steer-${Date.now()}-${pending.length}`,
           text: text.trim(),
           attachments,
+          citationSnapshotIds: citations.map((entry) => entry.citation.snapshotId),
         };
         storePending([...pending, message]);
         resetDraft();
@@ -397,6 +404,7 @@ export function Composer({
         id: 'draft',
         text: text.trim(),
         attachments,
+        citationSnapshotIds: citations.map((entry) => entry.citation.snapshotId),
       };
       const result = await deliver(message, 'auto');
       resetDraft();

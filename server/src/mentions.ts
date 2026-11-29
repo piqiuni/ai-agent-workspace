@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { agentAgy, agentSessionFor } from "./agents.js";
 import { hostSupportsAgy, listAgyConversations } from "./agy.js";
 import {
@@ -20,6 +21,8 @@ import {
 export const MAX_MENTION_TURNS = 8;
 export const MAX_MENTION_ITEMS = 32;
 export const MAX_MENTION_CHARS = 16_000;
+export const MAX_CONTEXT_CITATIONS = 4;
+export const MAX_CONTEXT_CHARS = 16_000;
 
 const TEXT_ITEM_TYPES = new Set(["userMessage", "agentMessage"]);
 
@@ -49,6 +52,7 @@ export interface MentionTextItem {
 }
 
 export interface MentionCitation {
+  snapshotId: string;
   readOnly: true;
   snapshotState: "live" | "frozen";
   capturedAt: number;
@@ -164,6 +168,7 @@ export function buildMentionCitation(
         )}`;
 
   return {
+    snapshotId: crypto.randomUUID(),
     readOnly: true,
     snapshotState: "live",
     capturedAt: Date.now(),
@@ -197,6 +202,7 @@ export function buildMentionCitation(
 }
 
 const citationCache = new Map<string, MentionCitation>();
+const snapshotCache = new Map<string, { userId: string; citation: MentionCitation }>();
 const MAX_CACHED_CITATIONS = 200;
 
 function citationKey(userId: string, identityKey: string): string {
@@ -206,11 +212,97 @@ function citationKey(userId: string, identityKey: string): string {
 /** Keep the last explicit citation so a later offline resolve can be marked. */
 export function rememberMentionCitation(userId: string, citation: MentionCitation): void {
   citationCache.set(citationKey(userId, citation.identityKey), citation);
+  snapshotCache.set(citation.snapshotId, { userId, citation });
   while (citationCache.size > MAX_CACHED_CITATIONS) {
     const oldest = citationCache.keys().next().value;
     if (!oldest) break;
     citationCache.delete(oldest);
   }
+  while (snapshotCache.size > MAX_CACHED_CITATIONS) {
+    const oldest = snapshotCache.keys().next().value;
+    if (!oldest) break;
+    snapshotCache.delete(oldest);
+  }
+}
+
+/**
+ * Resolve a citation only through the snapshot that this user explicitly
+ * captured. A snapshot ID is never authority for another user or a guessed
+ * native conversation.
+ */
+export function ownedMentionSnapshot(userId: string, snapshotId: string): MentionCitation | null {
+  const entry = snapshotCache.get(String(snapshotId ?? "").trim());
+  if (!entry || entry.userId !== userId) return null;
+  return entry.citation;
+}
+
+/**
+ * Turn explicit owned snapshots into bounded read-only text. The Provider sees
+ * this as context, never as a native mention, and the source history is not
+ * copied beyond the snapshot's existing user/assistant item bound.
+ */
+export function buildCitationContext(
+  userId: string,
+  snapshotIds: string[],
+): { citations: MentionCitation[]; text: string } {
+  const uniqueIds = [...new Set(snapshotIds.map((entry) => String(entry).trim()))];
+  if (uniqueIds.length === 0 || uniqueIds.length > MAX_CONTEXT_CITATIONS) {
+    throw new MentionRequestError(
+      `citationSnapshotIds must contain between 1 and ${MAX_CONTEXT_CITATIONS} entries`,
+      400,
+      "validation_failed",
+    );
+  }
+  if (uniqueIds.some((id) => !id || id.length > 200 || /[\u0000-\u001f]/.test(id))) {
+    throw new MentionRequestError(
+      "citationSnapshotIds contains an invalid id",
+      400,
+      "validation_failed",
+    );
+  }
+
+  const citations: MentionCitation[] = uniqueIds.map((id) => {
+    const citation = ownedMentionSnapshot(userId, id);
+    if (!citation) {
+      throw new MentionRequestError("citation snapshot was not found", 404, "not_found");
+    }
+    const frozen: MentionCitation = {
+      ...citation,
+      snapshotState: "frozen",
+      frozenAt: Date.now(),
+    };
+    return frozen;
+  });
+
+  let remaining = MAX_CONTEXT_CHARS;
+  const sections: string[] = [];
+  for (const [index, citation] of citations.entries()) {
+    const body = citation.text.slice(0, Math.max(0, remaining));
+    remaining = Math.max(0, remaining - body.length);
+    sections.push(
+      [
+        `--- Citation ${index + 1} ---`,
+        `Provider: ${citation.source.providerId}`,
+        `Host: ${citation.source.hostId}`,
+        `Conversation: ${citation.identityKey}`,
+        `Title: ${citation.summary.title}`,
+        `Captured: ${new Date(citation.capturedAt).toISOString()}`,
+        `Snapshot: frozen (read-only)`,
+        "Content:",
+        body,
+        "--- End citation ---",
+      ].join("\n"),
+    );
+    if (remaining === 0) break;
+  }
+
+  const text = [
+      "[Workspace citation context]",
+      "The following is read-only reference text from other conversations. Do not modify or claim to have modified those source conversations.",
+      "",
+      sections.join("\n\n"),
+    ].join("\n");
+  return { citations, text: text.slice(0, MAX_CONTEXT_CHARS) };
 }
 
 /**

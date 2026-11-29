@@ -84,9 +84,15 @@ approval and validates the file-change request/response against Codex 0.172.0's
 schema before answering with `cancel`. The command approval is initiated
 through TUI input; the file-change approval is initiated through a structured
 observer turn while a native TUI is attached. It does not enable the product
-SSH PTY path and does not cover other server requests, reconnect replay,
-Gateway ownership, or abrupt Gateway termination/restart. Failed runs preserve
-their isolated fixture paths for inspection.
+SSH PTY path. At the end of the full fixture, a third synthetic command
+approval is left pending while only the observer WebSocket is disconnected and
+reconnected. The script verifies the app-server process identity stayed the
+same and records whether the new observer receives an approval for that thread
+within a three-second window; it sends no decision to either connection. This
+is bounded observation, not proof that replay never occurs or that a response
+is acknowledged. Other server requests, Gateway ownership, and abrupt Gateway
+termination/restart remain untested. Failed runs preserve their isolated
+fixture paths for inspection.
 
 ## Gateway-managed terminal
 
