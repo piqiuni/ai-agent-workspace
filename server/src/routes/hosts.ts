@@ -17,8 +17,13 @@ import { agentHostState, agentVersionFor } from "../agents.js";
 import { clearHostTelemetry, sampleHostTelemetry } from "../telemetry.js";
 import { clearProviderProbes, probeProvider } from "../provider-probe.js";
 import { classifyProbeFailure, redactAbsolutePaths } from "../probe.js";
-import { PROVIDER_IDS, type ProviderId } from "../contracts.js";
+import {
+  PROVIDER_IDS,
+  type HostRecommendationStatus,
+  type ProviderId,
+} from "../contracts.js";
 import { hostPathSemanticsFrom } from "../hostPath.js";
+import { rankHostRecommendations } from "../hostRecommendation.js";
 
 export const hostsRouter = express.Router();
 
@@ -133,6 +138,37 @@ hostsRouter.get("/", requireUser, (req: Request, res: Response) => {
   res.json({
     hosts: listHosts(user.id).map((host) => describe(user.id, host.id, host.config)),
   });
+});
+
+/**
+ * Read-only scheduling advice. It samples only enabled local/SSH Hosts through
+ * the existing 15s telemetry cache and never routes work, migrates tasks, or
+ * opens a provider session. Disabled, WS/Agent, stale, offline and error Hosts
+ * are reported under `excluded` instead of being treated as healthy.
+ */
+hostsRouter.get("/recommendation", requireUser, async (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  const hosts = listHosts(user.id);
+  const eligible = hosts.filter(
+    (host) =>
+      host.config.enabled !== false &&
+      (host.config.kind === "local" || host.config.kind === "ssh"),
+  );
+  const samples = await Promise.all(
+    eligible.map(async (host) => [host.id, await sampleHostTelemetry(user.id, host)] as const),
+  );
+  const telemetryByHostId = new Map(samples);
+  const candidates = hosts.map((host) => {
+    const description = describe(user.id, host.id, host.config);
+    return {
+      id: host.id,
+      name: host.config.name,
+      kind: host.config.kind,
+      enabled: host.config.enabled !== false,
+      status: description.status as HostRecommendationStatus,
+    };
+  });
+  res.json(rankHostRecommendations(candidates, telemetryByHostId, Date.now()));
 });
 
 hostsRouter.post("/", requireUser, (req: Request, res: Response) => {

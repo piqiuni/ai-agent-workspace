@@ -234,6 +234,33 @@ test("api", async (t) => {
   assert.equal(cachedBody.telemetry.sampledAt, telemetryBody.telemetry.sampledAt);
   assert.equal(cachedBody.telemetry.expiresAt, telemetryBody.telemetry.expiresAt);
 
+  const recommendation = await call("/api/hosts/recommendation");
+  assert.equal(recommendation.status, 200);
+  const recommendationBody = recommendation.body as {
+    generatedAt: number;
+    recommendations: Array<{
+      hostId: string;
+      kind: string;
+      rank: number;
+      score: number | null;
+      reasons: string[];
+      telemetry: { status: string; fresh: boolean; ageMs: number | null };
+    }>;
+    excluded: unknown[];
+  };
+  assert.equal(typeof recommendationBody.generatedAt, "number");
+  assert.equal(recommendationBody.recommendations.length, 1);
+  const topRecommendation = recommendationBody.recommendations[0];
+  assert.equal(topRecommendation.hostId, hostId);
+  assert.equal(topRecommendation.kind, "local");
+  assert.equal(topRecommendation.rank, 1);
+  assert.equal(topRecommendation.telemetry.status, "fresh");
+  assert.equal(topRecommendation.telemetry.fresh, true);
+  assert.equal(typeof topRecommendation.telemetry.ageMs, "number");
+  assert.ok(topRecommendation.score === null || Number.isFinite(topRecommendation.score));
+  assert.ok(topRecommendation.reasons.includes("fresh_telemetry"));
+  assert.equal(recommendationBody.excluded.length, 0);
+
   // Host semantics are explicit configuration only; an unconfigured Host must
   // never inherit the Gateway OS or its home directory.
   const unconfiguredDescription = (hosts.body as {
@@ -1332,6 +1359,37 @@ test("api", async (t) => {
     code: "conflict",
     kind: "disabled",
   });
+
+  // Recommendation is read-only advice: it must exclude disabled and WS Hosts
+  // explicitly instead of scoring them as available capacity.
+  const disabledRecommendation = await call("/api/hosts/recommendation");
+  assert.equal(disabledRecommendation.status, 200);
+  const disabledRecommendationBody = disabledRecommendation.body as {
+    recommendations: Array<{ hostId: string; telemetry: { fresh: boolean } }>;
+    excluded: Array<{
+      hostId: string;
+      code: string;
+      detail: string;
+      telemetry: unknown;
+    }>;
+  };
+  assert.ok(disabledRecommendationBody.recommendations.some((entry) => entry.hostId === hostId));
+  assert.equal(
+    disabledRecommendationBody.excluded.find((entry) => entry.hostId === disabledHostId)?.code,
+    "disabled",
+  );
+  assert.equal(
+    disabledRecommendationBody.excluded.find((entry) => entry.hostId === disabledHostId)?.telemetry,
+    null,
+  );
+  assert.equal(
+    disabledRecommendationBody.excluded.find((entry) => entry.hostId === rpcHostId)?.code,
+    "unsupported",
+  );
+  assert.equal(
+    disabledRecommendationBody.excluded.find((entry) => entry.hostId === rpcHostId)?.telemetry,
+    null,
+  );
 
   const disabledLocalResult = await call("/api/hosts", {
     method: "POST",

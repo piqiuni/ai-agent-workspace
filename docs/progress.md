@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中；WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5/WP4.2e-6/WP4.2e-7/WP4.2e-8/WP4.2e-9/WP4.2e-10/WP4.2e-11 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root、媒体 scope 授权、symlink realpath、session/exec/fork/PTY cwd 授权与 Workspace verification 设置界面已完成；WP7.1–WP7.3 只读 Mention Resolver 与引用包、WP7.4 Composer 显式 citation chip、WP7.5 Codex citation context 后端闭环、WP8/WP9 最小委派预览合同已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中；WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5/WP4.2e-6/WP4.2e-7/WP4.2e-8/WP4.2e-9/WP4.2e-10/WP4.2e-11 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root、媒体 scope 授权、symlink realpath、session/exec/fork/PTY cwd 授权与 Workspace verification 设置界面已完成；WP7.1–WP7.3 只读 Mention Resolver 与引用包、WP7.4 Composer 显式 citation chip、WP7.5 Codex citation context 后端闭环、WP8/WP9 最小委派预览合同已完成，WP4.4/WP4.4a 三台真实开发机遥测与 WP4.5a 只读 Host 调度建议 API 已完成
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：WP7.1–WP7.5 只读引用前端/后端闭环与 WP8/WP9 委派 fixture 预览/执行合同已完成；下一步补 citation context 的未知 Provider capability 统一展示、委派队列/并行依赖/人工 Diff 应用与 Worktree 清理，再推进 WP4.5 资源驱动的人工调度建议；并行独立验证 Provider approval replay，验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：WP7.1–WP7.5 只读引用前端/后端闭环与 WP8/WP9 委派 fixture 预览/执行合同已完成；下一步补 citation context 的未知 Provider capability 统一展示、委派队列/并行依赖/人工 Diff 应用与 Worktree 清理，再把 WP4.5a 只读建议接入人工 Host 选择 UI；并行独立验证 Provider approval replay，验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,15 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP4.5a read-only Host recommendation
+
+- 契约：新增 `HostRecommendation`、`HostRecommendationExclusion`、`HostRecommendations` 与稳定的 exclusion/reason 词汇；`HostStatus`/`TelemetryStatus` 仅以 `import type` 引入 `contracts.ts`，避免运行时循环依赖。
+- 路由：`GET /api/hosts/recommendation` 复用 `listHosts`、Host 描述和既有 15 秒 `sampleHostTelemetry` 缓存；只对 enabled local/SSH Host 采样，调用前不建 Provider 会话，不写数据库，不改变任务路由。
+- 评分：纯函数 `server/src/hostRecommendation.ts` 按 CPU 0.5、内存 0.3、磁盘 0.2 计算 0–100 余量分；Windows CPU 未知时内存/磁盘权重改为 0.6/0.4 并标记 `cpu_unknown`；无任何指标时 `score: null` 排在最后；同分按 Host 名与 ID 确定性排序。
+- 排除：disabled、WS/Agent、telemetry `stale`/`offline`/`unsupported`/`error` 均进入 `excluded` 并带稳定 `code`；`status: fresh` 但 `expiresAt` 已过的样本同样按 stale 排除，避免把过期资源当健康容量。
+- 测试：新增 `server/test/host-recommendation.test.ts` 覆盖排序、权重、过期样本、stale/offline/error/unsupported、缺失样本、null score 与确定性同分；API fixture 覆盖 local 建议、disabled 排除与 WS 排除，均断言 `telemetry: null` 的“未采样即不评分”路径。
+- 范围：本切片只提供建议，不实现 UI 选择、自动调度、跨机迁移、Provider 配额感知或历史资源趋势；SSH 采样仍受既有 20 秒命令上限约束。
 
 ### 2026-11-29 · WP7.5 Codex citation context end-to-end
 

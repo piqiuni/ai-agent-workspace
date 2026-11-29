@@ -1,3 +1,6 @@
+import type { HostStatus } from "./rpc/host-connection.js";
+import type { TelemetryStatus } from "./telemetry.js";
+
 export const PROVIDER_IDS = ["codex", "agy", "claude-code"] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 
@@ -66,6 +69,81 @@ export interface HostPathSemantics {
   caseSensitivity: HostCaseSensitivity;
   /** Host-reported home directory, or `null` when the Host has not reported one. */
   homePath: string | null;
+}
+
+export const HOST_KINDS = ["local", "ssh", "ws", "agent"] as const;
+export type HostKind = (typeof HOST_KINDS)[number];
+
+export type HostRecommendationStatus = HostStatus | "disabled";
+
+/**
+ * Read-only scheduling advice for human Host selection.
+ *
+ * This vocabulary answers "which healthy Host has the most headroom right now".
+ * It never authorizes routing, task migration, or execution; a client still
+ * picks a Host explicitly.
+ */
+export const HOST_RECOMMENDATION_EXCLUSION_CODES = [
+  "disabled",
+  "unsupported",
+  "stale",
+  "offline",
+  "error",
+] as const;
+export type HostRecommendationExclusionCode =
+  (typeof HOST_RECOMMENDATION_EXCLUSION_CODES)[number];
+
+export type HostRecommendationReason =
+  | "fresh_telemetry"
+  | "best_headroom"
+  | "cpu_unknown"
+  | "cpu_pressure"
+  | "memory_pressure"
+  | "disk_pressure";
+
+export interface HostRecommendationTelemetry {
+  status: TelemetryStatus;
+  fresh: boolean;
+  sampledAt: number | null;
+  expiresAt: number | null;
+  /** Age of the sample at recommendation time; null when never sampled. */
+  ageMs: number | null;
+}
+
+export interface HostRecommendationSignals {
+  cpuPercent: number | null;
+  memoryPercent: number | null;
+  diskPercent: number | null;
+}
+
+export interface HostRecommendation {
+  hostId: string;
+  name: string;
+  kind: HostKind;
+  status: HostRecommendationStatus;
+  rank: number;
+  /** Headroom score in 0..100; higher is better. Null when no metric exists. */
+  score: number | null;
+  reasons: HostRecommendationReason[];
+  signals: HostRecommendationSignals;
+  telemetry: HostRecommendationTelemetry;
+}
+
+export interface HostRecommendationExclusion {
+  hostId: string;
+  name: string;
+  kind: HostKind;
+  status: HostRecommendationStatus;
+  code: HostRecommendationExclusionCode;
+  detail: string;
+  /** Null when the Host kind was excluded before sampling. */
+  telemetry: HostRecommendationTelemetry | null;
+}
+
+export interface HostRecommendations {
+  generatedAt: number;
+  recommendations: HostRecommendation[];
+  excluded: HostRecommendationExclusion[];
 }
 
 export const HOST_PATH_ERROR_CODES = [

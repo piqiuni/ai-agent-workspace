@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import readline from "node:readline";
+import { WebSocket } from "ws";
 
 export interface Notification {
   method: string;

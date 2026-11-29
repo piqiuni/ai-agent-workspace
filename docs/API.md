@@ -170,6 +170,7 @@ Workspace path mappings without copying transcript data.
 | POST | `/api/hosts/:id/probe` | - | `{ ok, detail, codexVersion?, latencyMs, code?, kind? }` |
 | POST | `/api/hosts/:id/providers/:provider/probe` | - | `{ hostId, provider, availability, version, probedAt, expiresAt, error }` |
 | GET | `/api/hosts/:id/telemetry` | - | `{ telemetry: HostTelemetry }` |
+| GET | `/api/hosts/recommendation` | - | `{ generatedAt, recommendations: [HostRecommendation], excluded: [HostRecommendationExclusion] }` |
 | GET | `/api/providers` | optional `hostId` | `{ providers: [{ hostId, provider, availability, runtimeStatus, version, capabilities, probe }] }` |
 | GET | `/api/providers/:provider` | required `hostId` | `{ hostId, provider, availability, runtimeStatus, version, capabilities, probe }` |
 
@@ -222,6 +223,66 @@ type HostTelemetry = {
   error: string | null;
 };
 ```
+
+### Host recommendation
+
+`GET /api/hosts/recommendation` answers only "which Host currently has the most
+resource headroom for a human to pick?". It is read-only advice: it never
+routes a task, migrates a session, changes a Host, or opens a Provider. The
+client remains responsible for the explicit Host choice.
+
+Only enabled `local` and `ssh` Hosts are candidates. Their existing telemetry
+is sampled through the normal 15-second cache and 20-second command bound; a
+Host whose last sample is outside `expiresAt` is stale even if its status field
+still says `fresh`. Disabled, WS/Agent, stale, offline and error Hosts are
+returned under `excluded` with a stable `code`, never as healthy capacity.
+
+```ts
+type HostRecommendation = {
+  hostId: string;
+  name: string;
+  kind: 'local' | 'ssh';
+  status: 'unknown' | 'online' | 'offline' | 'auth-required' | 'disabled';
+  rank: number;                 // 1-based, only over fresh Hosts
+  score: number | null;         // 0..100 headroom; null when no metric exists
+  reasons: Array<
+    'fresh_telemetry'
+    | 'best_headroom'
+    | 'cpu_unknown'
+    | 'cpu_pressure'
+    | 'memory_pressure'
+    | 'disk_pressure'
+  >;
+  signals: {
+    cpuPercent: number | null;
+    memoryPercent: number | null;
+    diskPercent: number | null;
+  };
+  telemetry: {
+    status: 'fresh' | 'stale' | 'unsupported' | 'offline' | 'error';
+    fresh: boolean;
+    sampledAt: number | null;
+    expiresAt: number | null;
+    ageMs: number | null;
+  };
+};
+
+type HostRecommendationExclusion = {
+  hostId: string;
+  name: string;
+  kind: 'local' | 'ssh' | 'ws' | 'agent';
+  status: 'unknown' | 'online' | 'offline' | 'auth-required' | 'disabled';
+  code: 'disabled' | 'unsupported' | 'stale' | 'offline' | 'error';
+  detail: string;
+  telemetry: HostRecommendation.telemetry | null; // null before sampling
+};
+```
+
+The score is `100` minus weighted utilization: CPU `0.5`, memory `0.3`, disk
+`0.2`. When CPU is unknown (Windows has no load average), the remaining weights
+become memory `0.6` and disk `0.4`, and `cpu_unknown` is reported. Hosts with
+fresh telemetry but no usable metric keep a `null` score and sort last. Equal
+scores break by name, then Host ID.
 
 ### Disabled Hosts
 
