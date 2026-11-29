@@ -328,6 +328,17 @@ type HostTelemetry = {
 };
 ```
 
+`errorKind: "auth-required"` also covers an explicit WebSocket HTTP 401 upgrade
+and stable OpenSSH authentication failures (`Permission denied (...)`,
+`Authentication failed`, `Too many authentication failures`). SSH stderr for the
+stdio proxy transport is read only for that classification, bounded in memory,
+and never stored or returned; the public error is the fixed
+`ssh authentication failed`. WS auth errors use the fixed
+`websocket authentication failed`, without the URL or upgrade text. 403 and
+generic network failures remain `unreachable`. Managed-websocket SSH startup
+failure still does not capture SSH stderr and remains conservatively
+`unreachable`.
+
 ### Host lifecycle history
 
 `GET /api/hosts/events` returns an append-only, bounded history of settled Host

@@ -16,6 +16,7 @@ import { ensureHostEnabled } from "../hostDisabled.js";
 import { quote, remoteCommand, sshArgs, sshOptions } from "./ssh.js";
 import { SshForwardManager } from "./sshForwardManager.js";
 import { terminalTurnFailureFromNotification } from "../turnEvents.js";
+import { classifySshStderr } from "../sshFailure.js";
 
 export interface HostConnectionRuntime {
   spawn: typeof spawn;
@@ -454,15 +455,17 @@ export class HostConnection {
           : new StdioTransport({
               command: "ssh",
               args: [...sshArgs(config), remoteCommand(config, [config.codexBin || env.codexBin, "app-server", "proxy"])],
+              classifyFailure: classifySshStderr,
             });
       } else {
         transport = await this.openLocalManaged(config);
       }
     } catch (error) {
       await this.stopManagedChildren();
-      this.state.status = "offline";
-      this.state.error = (error as Error).message;
-      this.recordLifecycle(previousStatus, "offline", this.state.error);
+      const message = (error as Error).message || "connection failed";
+      this.state.status = /auth|login/i.test(message) ? "auth-required" : "offline";
+      this.state.error = message;
+      this.recordLifecycle(previousStatus, this.state.status, message);
       throw error;
     }
 

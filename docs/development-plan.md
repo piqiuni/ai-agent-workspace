@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-11-29
-- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP5.3c-1 的 Host 恢复历史与 WP5.3c-2 的显式 Provider turn 失败事件历史已完成，未观测通知仍不由快照补猜；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同、WP5.2a 设备配对只读 Settings 切片已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP5.3c-2 Provider turn 终态失败历史已实现并验收（`npm test` 245/245，typecheck/build/HostDialog smoke 通过），认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
+- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP5.3c-1 的 Host 恢复历史与 WP5.3c-2 的显式 Provider turn 失败事件历史已完成，未观测通知仍不由快照补猜；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同、WP5.2a 设备配对只读 Settings 切片已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP5.3c-2 Provider turn 终态失败历史已实现并验收（`npm test` 248/248，typecheck/build/HostDialog smoke 通过），认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 
 ## GitHub 跟踪
@@ -253,6 +253,8 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [ ] WP4.6 Gateway 离线、认证过期、SSH 失败和操作结果未知都可区分，写操作不自动重放。
 - [x] WP4.6a approval dispatch outcome：pending request 回执改为 `accepted | stale | outcome_unknown`。transport 在写入时抛错或关闭返回 409 `operation_outcome_unknown`，同时消费 Hub handle，绝不自动重放。Provider 是否会在 endpoint 重连后重放同一原生 approval request，无法从现有 fixture 判定，需 Astra High 协议分析；本切片不猜测该语义。
 - [x] WP4.6b SSH/WS 传输失败分类：`probe.ts` 识别真实 `ChildProcess` 关闭文本 `app-server exited (code=255, signal=none)`、WebSocket `websocket error at <url>` 与 `transport closed`，统一归为 `unreachable`；同时覆盖 OpenSSH 的 `Connection refused`/`Could not resolve hostname`/`No route to host` 等大写措辞和 `exited (code=127, signal=none)` 的 `cli-missing`。Gateway 自身缺失 `ssh` 可执行文件不再误报为 Host 缺少 Codex CLI，归为 `internal`。HostConnection fixture 断言已建立连接关闭后的 `offline` + `unreachable` + `lastErrorAt`，以及 managed SSH 隧道失败的状态快照。SSH 代理仍丢弃 stderr，认证失败继续保守归为 `unreachable`；未改 UI capability gate、未接真实远端，未做真实 SSH 验收。验证：`npm run build:server`、`unit`/`codex-input` 定向测试 26/26、`npm test`（231/231）、`npm run typecheck`。WP4.6 主项与 Issue #5 保持进行中。
+
+- [x] WP4.6c SSH/WS 认证失败分类：SSH proxy `StdioTransport` 仅在内存保留最多 16 KiB stderr 用于匹配稳定 OpenSSH 认证文本（`Permission denied (...)`、`Authentication failed`、`Too many authentication failures` 等），公开固定 `ssh authentication failed`，不保存或返回原始 stderr。WS HTTP 401 upgrade 公开固定 `websocket authentication failed`，不返回 URL/升级文本；403 与普通网络失败保持 `unreachable`。API fixture 覆盖 WS 401 的 `auth-required` 状态与脱敏错误；managed-websocket SSH 启动失败未捕获 stderr，仍保守归为 `unreachable`。
 
 **验收：**Gateway 稳定管理至少三台开发机；SSH 凭据不出 Gateway；离线任务有明确状态；资源读数带 Host、采样时间和过期状态。
 

@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import readline from "node:readline";
 import { WebSocket } from "ws";
+import { classifyWebSocketFailure } from "../webSocketFailure.js";
 
 export interface Notification {
   method: string;
@@ -151,11 +152,14 @@ export interface ProcessSpec {
   args: string[];
   env?: Record<string, string>;
   cwd?: string;
+  /** Optional sanitized failure message derived from bounded stderr. */
+  classifyFailure?: (stderr: string) => string | null;
 }
 
 export class StdioTransport extends BaseTransport {
   private readonly child: ChildProcessWithoutNullStreams;
   private readonly decoder: readline.Interface;
+  private stderrTail = "";
 
   constructor(spec: ProcessSpec) {
     super();
@@ -168,13 +172,18 @@ export class StdioTransport extends BaseTransport {
     this.decoder = readline.createInterface({ input: this.child.stdout });
     this.decoder.on("line", (line) => this.handleMessage(line));
     this.child.stderr.setEncoding("utf8");
-    this.child.stderr.on("data", () => {
-      /* Codex logs to stderr; protocol data never goes there. */
+    this.child.stderr.on("data", (chunk) => {
+      if (!spec.classifyFailure) return;
+      this.stderrTail = (this.stderrTail + String(chunk)).slice(-16_384);
     });
     this.child.on("error", (error) => this.markClosed(error));
     this.child.on("exit", (code, signal) => {
       if (!this.closed) {
-        this.markClosed(new Error(`app-server exited (code=${code}, signal=${signal ?? "none"})`));
+        const classified = spec.classifyFailure?.(this.stderrTail);
+        this.stderrTail = "";
+        this.markClosed(
+          new Error(classified ?? `app-server exited (code=${code}, signal=${signal ?? "none"})`),
+        );
       }
     });
   }
@@ -205,19 +214,32 @@ export class StdioTransport extends BaseTransport {
 
 export class WebSocketTransport extends BaseTransport {
   private readonly socket: WebSocket;
+  private lastFailure: Error | null = null;
 
   constructor(url: string, headers?: Record<string, string>) {
     super();
     this.socket = new WebSocket(url, headers ? { headers } : undefined);
     this.socket.addEventListener("message", (event) => this.handleMessage(String(event.data)));
     this.socket.addEventListener("close", () => this.markClosed());
-    this.socket.addEventListener("error", () =>
-      this.markClosed(new Error(`websocket error at ${url}`)),
-    );
+    this.socket.addEventListener("error", (event) => {
+      const detail = String(
+        (event as { message?: string; error?: { message?: string } }).message ??
+          (event as { error?: { message?: string } }).error?.message ??
+          "",
+      );
+      const classified = classifyWebSocketFailure(detail);
+      const failure = new Error(classified ?? `websocket error at ${url}`);
+      this.lastFailure = failure;
+      this.markClosed(failure);
+    });
     this.open = new Promise((resolve, reject) => {
       this.socket.addEventListener("open", () => resolve());
-      this.socket.addEventListener("error", () => reject(new Error(`cannot open ${url}`)));
-      this.socket.addEventListener("close", () => reject(new Error(`closed before open: ${url}`)));
+      this.socket.addEventListener("error", () =>
+        reject(this.lastFailure ?? new Error(`cannot open ${url}`)),
+      );
+      this.socket.addEventListener("close", () =>
+        reject(this.lastFailure ?? new Error(`closed before open: ${url}`)),
+      );
     });
   }
 

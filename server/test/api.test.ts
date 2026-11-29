@@ -1892,6 +1892,47 @@ test("api", async (t) => {
   assert.equal((authCapability.body as { runtimeStatus: string }).runtimeStatus, "auth-required");
   assert.equal((await call(`/api/hosts/${authHostId}`, { method: "DELETE" })).status, 200);
 
+  // A WebSocket HTTP 401 is an authentication failure, not a generic network
+  // error. The sanitized Host error must not leak the URL or raw upgrade text.
+  const unauthorizedHttp = createServer((_request, response) => {
+    response.writeHead(401, { "content-type": "text/plain" }).end("unauthorized");
+  });
+  unauthorizedHttp.listen(0, "127.0.0.1");
+  await once(unauthorizedHttp, "listening");
+  const unauthorizedPort = (unauthorizedHttp.address() as { port: number }).port;
+  const unauthorizedHost = await call("/api/hosts", {
+    method: "POST",
+    body: {
+      name: "http unauthorized fixture",
+      kind: "ws",
+      wsUrl: `ws://127.0.0.1:${unauthorizedPort}`,
+    },
+  });
+  assert.equal(unauthorizedHost.status, 200);
+  const unauthorizedHostId = (unauthorizedHost.body as { host: { id: string } }).host.id;
+  const unauthorizedProbe = await call(
+    `/api/hosts/${unauthorizedHostId}/probe`,
+    { method: "POST" },
+  );
+  assert.equal(unauthorizedProbe.status, 200);
+  assert.equal((unauthorizedProbe.body as { kind: string }).kind, "auth-required");
+  assert.equal(
+    (unauthorizedProbe.body as { detail: string }).detail,
+    "provider requires login",
+  );
+  const unauthorizedDescription = (await call("/api/hosts").then(
+    (result) => result.body as {
+      hosts: Array<{ id: string; status: string; errorKind: string | null; error: string | null }>;
+    },
+  )).hosts.find((host) => host.id === unauthorizedHostId);
+  assert.equal(unauthorizedDescription?.status, "auth-required");
+  assert.equal(unauthorizedDescription?.errorKind, "auth-required");
+  assert.equal(unauthorizedDescription?.error, "websocket authentication failed");
+  assert.equal(String(unauthorizedDescription?.error).includes("401"), false);
+  assert.equal(String(unauthorizedDescription?.error).includes("127.0.0.1"), false);
+  assert.equal((await call(`/api/hosts/${unauthorizedHostId}`, { method: "DELETE" })).status, 200);
+  await new Promise<void>((resolve) => unauthorizedHttp.close(() => resolve()));
+
   // Probe is a diagnostic: an unreachable host is a successful answer, so the
   // Gateway returns 200 { ok: false } with a stable kind instead of a 502.
   const closedPortServer = createServer();
