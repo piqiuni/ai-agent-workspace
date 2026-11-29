@@ -238,6 +238,14 @@ still says `fresh`. Disabled, WS/Agent, stale, offline and error Hosts are
 returned under `excluded` with a stable `code`, never as healthy capacity.
 
 ```ts
+type HostRecommendationTelemetry = {
+  status: 'fresh' | 'stale' | 'unsupported' | 'offline' | 'error';
+  fresh: boolean;
+  sampledAt: number | null;
+  expiresAt: number | null;
+  ageMs: number | null;
+};
+
 type HostRecommendation = {
   hostId: string;
   name: string;
@@ -258,13 +266,7 @@ type HostRecommendation = {
     memoryPercent: number | null;
     diskPercent: number | null;
   };
-  telemetry: {
-    status: 'fresh' | 'stale' | 'unsupported' | 'offline' | 'error';
-    fresh: boolean;
-    sampledAt: number | null;
-    expiresAt: number | null;
-    ageMs: number | null;
-  };
+  telemetry: HostRecommendationTelemetry;
 };
 
 type HostRecommendationExclusion = {
@@ -274,7 +276,7 @@ type HostRecommendationExclusion = {
   status: 'unknown' | 'online' | 'offline' | 'auth-required' | 'disabled';
   code: 'disabled' | 'unsupported' | 'stale' | 'offline' | 'error';
   detail: string;
-  telemetry: HostRecommendation.telemetry | null; // null before sampling
+  telemetry: HostRecommendationTelemetry | null; // null before sampling
 };
 ```
 

@@ -8,6 +8,7 @@ import {
   type ModelInfo,
   type NewSessionResult,
   type HostProviderCapability,
+  type HostRecommendation,
   type ProviderId,
   type Workspace,
 } from '../lib/api';
@@ -78,8 +79,11 @@ export function NewSessionDialog({
   onCreated: (hostId: string, result: NewSessionResult) => void;
 }) {
   const [providerCapabilities, setProviderCapabilities] = useState<HostProviderCapability[]>([]);
+  const [recommendations, setRecommendations] = useState<HostRecommendation[]>([]);
+  const [recommendationWarning, setRecommendationWarning] = useState('');
   const [capabilityWarning, setCapabilityWarning] = useState('');
   const providerChanged = useRef(false);
+  const hostChanged = useRef(Boolean(initialHostId));
   const [provider, setProvider] = useState<ProviderId>(() =>
     initialProvider(requestedProvider, hosts, []),
   );
@@ -136,6 +140,29 @@ export function NewSessionDialog({
       active = false;
     };
   }, [hosts, requestedProvider]);
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .hostRecommendations()
+      .then((result) => {
+        if (!active) return;
+        setRecommendations(result.recommendations);
+        setRecommendationWarning('');
+        if (!hostChanged.current && !initialHostId && result.recommendations[0]) {
+          setHostId(result.recommendations[0].hostId);
+        }
+      })
+      .catch((cause: unknown) => {
+        if (active) {
+          setRecommendations([]);
+          setRecommendationWarning(messageOf(cause, 'Resource recommendations are unavailable'));
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [initialHostId]);
 
   useEffect(() => {
     let active = true;
@@ -219,6 +246,7 @@ export function NewSessionDialog({
   };
 
   const changeHost = (next: string) => {
+    hostChanged.current = true;
     setHostId(next);
     setWorkspaceId('');
     setModelId('');
@@ -289,9 +317,14 @@ export function NewSessionDialog({
                 );
                 const runtime = descriptor?.runtimeStatus;
                 const status = runtime === 'unknown' ? 'unverified' : runtime ?? host.status;
+                const recommendation = recommendations.find((entry) => entry.hostId === host.id);
+                const score =
+                  recommendation?.score === null || recommendation?.score === undefined
+                    ? ''
+                    : ` · ${recommendation.score} headroom`;
                 return (
                   <option value={host.id} key={host.id} disabled={!canStartOnHost(host)}>
-                    {host.name} · {status}{descriptor?.version ? ` · ${descriptor.version}` : ''}
+                    {host.name} · {status}{score}{descriptor?.version ? ` · ${descriptor.version}` : ''}
                   </option>
                 );
               })}
@@ -306,6 +339,12 @@ export function NewSessionDialog({
             </div>
           ) : null}
           {capabilityWarning ? <div className="field-hint">{capabilityWarning}</div> : null}
+          {recommendationWarning ? <div className="field-hint">{recommendationWarning}</div> : null}
+          {recommendations[0] && recommendations[0].hostId === hostId ? (
+            <div className="field-hint">
+              Recommended for available headroom ({recommendations[0].score ?? 'unrated'}); you can choose another Host.
+            </div>
+          ) : null}
           {selectedHost && !canStartOnHost(selectedHost) ? (
             <div className="field-error">{selectedHost.error || 'This host is unavailable.'}</div>
           ) : null}

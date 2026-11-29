@@ -1,16 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import path from "node:path";
-import { execFileSync } from "node:child_process";
-
-const repo = path.resolve(import.meta.dirname, "..", "..");
-
-function compileOnce() {
-  execFileSync(process.execPath, ["node_modules/typescript/bin/tsc", "-p", "server/tsconfig.json"], {
-    cwd: repo,
-    stdio: "ignore",
-  });
-}
 
 type TelemetryStatus = "fresh" | "stale" | "unsupported" | "offline" | "error";
 
@@ -54,13 +43,8 @@ function telemetry(
 
 const NOW = 1_000_000;
 
-test("compiled host recommendation module loads", () => {
-  compileOnce();
-  assert.ok(true);
-});
-
 test("fresh local/SSH hosts rank by headroom", async () => {
-  const { rankHostRecommendations } = await import("../dist/hostRecommendation.js");
+  const { rankHostRecommendations } = await import("../src/hostRecommendation.js");
   const candidates = [
     { id: "alpha", name: "Alpha SSH", kind: "ssh", enabled: true, status: "online" },
     { id: "beta", name: "Beta Local", kind: "local", enabled: true, status: "online" },
@@ -115,7 +99,7 @@ test("fresh local/SSH hosts rank by headroom", async () => {
 });
 
 test("stale, offline and error telemetry are excluded from ranking", async () => {
-  const { rankHostRecommendations } = await import("../dist/hostRecommendation.js");
+  const { rankHostRecommendations } = await import("../src/hostRecommendation.js");
   const metrics = {
     cpuPercent: 1,
     memoryPercent: 1,
@@ -175,7 +159,7 @@ test("stale, offline and error telemetry are excluded from ranking", async () =>
 });
 
 test("a fresh status with an expired sample is stale", async () => {
-  const { rankHostRecommendations } = await import("../dist/hostRecommendation.js");
+  const { rankHostRecommendations } = await import("../src/hostRecommendation.js");
   const result = rankHostRecommendations(
     [{ id: "expired", name: "Expired", kind: "ssh", enabled: true, status: "online" }],
     new Map([
@@ -201,7 +185,7 @@ test("a fresh status with an expired sample is stale", async () => {
 });
 
 test("unsupported telemetry and a missing sample never rank", async () => {
-  const { rankHostRecommendations } = await import("../dist/hostRecommendation.js");
+  const { rankHostRecommendations } = await import("../src/hostRecommendation.js");
   const result = rankHostRecommendations(
     [
       { id: "unsupported", name: "Other Linux", kind: "ssh", enabled: true, status: "online" },
@@ -231,7 +215,7 @@ test("unsupported telemetry and a missing sample never rank", async () => {
 });
 
 test("unknown CPU renormalizes memory and disk weights", async () => {
-  const { rankHostRecommendations } = await import("../dist/hostRecommendation.js");
+  const { rankHostRecommendations } = await import("../src/hostRecommendation.js");
   const result = rankHostRecommendations(
     [{ id: "win", name: "Windows Local", kind: "local", enabled: true, status: "online" }],
     new Map([
@@ -259,7 +243,7 @@ test("unknown CPU renormalizes memory and disk weights", async () => {
 });
 
 test("Hosts without resource signals rank last with a null score", async () => {
-  const { rankHostRecommendations } = await import("../dist/hostRecommendation.js");
+  const { rankHostRecommendations } = await import("../src/hostRecommendation.js");
   const result = rankHostRecommendations(
     [
       { id: "unknown", name: "Unknown", kind: "ssh", enabled: true, status: "online" },
@@ -300,7 +284,7 @@ test("Hosts without resource signals rank last with a null score", async () => {
 });
 
 test("equal scores use a deterministic name and Host ID order", async () => {
-  const { rankHostRecommendations } = await import("../dist/hostRecommendation.js");
+  const { rankHostRecommendations } = await import("../src/hostRecommendation.js");
   const equal = (id: string) =>
     telemetry("fresh", {
       sampledAt: NOW - 1_000,

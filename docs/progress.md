@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中；WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5/WP4.2e-6/WP4.2e-7/WP4.2e-8/WP4.2e-9/WP4.2e-10/WP4.2e-11 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root、媒体 scope 授权、symlink realpath、session/exec/fork/PTY cwd 授权与 Workspace verification 设置界面已完成；WP7.1–WP7.3 只读 Mention Resolver 与引用包、WP7.4 Composer 显式 citation chip、WP7.5 Codex citation context 后端闭环、WP8/WP9 最小委派预览合同已完成，WP4.4/WP4.4a 三台真实开发机遥测与 WP4.5a 只读 Host 调度建议 API 已完成
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中；WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5/WP4.2e-6/WP4.2e-7/WP4.2e-8/WP4.2e-9/WP4.2e-10/WP4.2e-11 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root、媒体 scope 授权、symlink realpath、session/exec/fork/PTY cwd 授权与 Workspace verification 设置界面已完成；WP7.1–WP7.3 只读 Mention Resolver 与引用包、WP7.4 Composer 显式 citation chip、WP7.5 Codex citation context 后端闭环、WP8/WP9 最小委派预览合同已完成，WP4.4/WP4.4a 三台真实开发机遥测、WP4.5a 只读 Host 调度建议 API 与 WP4.5b 新建会话人工选择接入已完成
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：WP7.1–WP7.5 只读引用前端/后端闭环与 WP8/WP9 委派 fixture 预览/执行合同已完成；下一步补 citation context 的未知 Provider capability 统一展示、委派队列/并行依赖/人工 Diff 应用与 Worktree 清理，再把 WP4.5a 只读建议接入人工 Host 选择 UI；并行独立验证 Provider approval replay，验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：WP7.1–WP7.5 只读引用前端/后端闭环与 WP8/WP9 委派 fixture 预览/执行合同已完成；下一步补 citation context 的未知 Provider capability 统一展示、委派队列/并行依赖/人工 Diff 应用与 Worktree 清理，再推进人工 Host 选择的可视化 smoke 与 WP6 Diff 审查入口；并行独立验证 Provider approval replay，验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,14 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP4.5b NewSession Host recommendation UI
+
+- API 类型：`web/src/lib/api.ts` 增加 `HostRecommendation`、排除项和 `api.hostRecommendations()`，与 Gateway 的 freshness/score 契约一致。
+- 选择行为：`NewSessionDialog` 打开时异步读取建议；未指定 Host 且未手动改选时预选第一名。Provider 能力过滤仍是最终约束，不支持当前 Provider 的推荐 Host 会被现有逻辑替换。
+- 展示：Host 下拉选项显示 headroom 分；当前选中第一名时显示“推荐但可改选”提示。建议接口失败只显示提示，不阻塞手动创建。
+- 边界：没有自动派发、任务迁移或强制选择；WS/Agent、过期和离线 Host 不会由 recommendation API 返回为候选。
+- 验证：`npm run typecheck`、`npm run build`、`npm test`（96/96）、`git diff --check`。
 
 ### 2026-11-29 · WP4.5a read-only Host recommendation
 

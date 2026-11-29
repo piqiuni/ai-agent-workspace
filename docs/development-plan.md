@@ -246,6 +246,7 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [x] WP4.4a 收敛可信遥测契约：Windows 不伪造 CPU 0%，SSH 采样异步且同 Host 并发去重，错误信息脱敏，非 Linux 明确为 unsupported，客户端显示 fresh/stale/offline/unsupported 与 expiresAt。
 - [ ] WP4.5 将资源展示用于人工选择和调度建议；初期不自动把任务发往机器。
 - [x] WP4.5a 只读调度建议 API：`GET /api/hosts/recommendation` 复用 Host 列表与 15 秒 telemetry 缓存，仅对 enabled local/SSH Host 按 CPU/内存/磁盘余量排序，返回 score、稳定 reasons、telemetry freshness 与 `excluded`；disabled/WS/Agent/stale/offline/error 明确排除，样本过期即使 status 为 fresh 也按 stale 处理。纯计算模块不写 DB、不建连接、不启动 Provider、不改变任务路由，人工仍须显式选择 Host。
+- [x] WP4.5b 新建会话人工选择接入：打开 `NewSessionDialog` 时读取只读建议；仅在用户没有指定或手动选择 Host 时预选第一名，并在 Host 选项中显示 headroom 分数。建议失败不阻塞手动选择，过期/离线 Host 不会成为推荐结果。
 - [ ] WP4.6 Gateway 离线、认证过期、SSH 失败和操作结果未知都可区分，写操作不自动重放。
 - [x] WP4.6a approval dispatch outcome：pending request 回执改为 `accepted | stale | outcome_unknown`。transport 在写入时抛错或关闭返回 409 `operation_outcome_unknown`，同时消费 Hub handle，绝不自动重放。Provider 是否会在 endpoint 重连后重放同一原生 approval request，无法从现有 fixture 判定，需 Astra High 协议分析；本切片不猜测该语义。
 

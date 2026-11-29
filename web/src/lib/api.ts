@@ -127,6 +127,44 @@ export interface HostTelemetryResponse {
   telemetry: HostTelemetry;
 }
 
+export interface HostRecommendation {
+  hostId: string;
+  name: string;
+  kind: 'local' | 'ssh';
+  status: HostStatus;
+  rank: number;
+  score: number | null;
+  reasons: string[];
+  signals: {
+    cpuPercent: number | null;
+    memoryPercent: number | null;
+    diskPercent: number | null;
+  };
+  telemetry: {
+    status: HostTelemetry['status'];
+    fresh: boolean;
+    sampledAt: number | null;
+    expiresAt: number | null;
+    ageMs: number | null;
+  };
+}
+
+export interface HostRecommendationExclusion {
+  hostId: string;
+  name: string;
+  kind: HostKind;
+  status: HostStatus;
+  code: 'disabled' | 'unsupported' | 'stale' | 'offline' | 'error';
+  detail: string;
+  telemetry: HostRecommendation['telemetry'] | null;
+}
+
+export interface HostRecommendationsResponse {
+  generatedAt: number;
+  recommendations: HostRecommendation[];
+  excluded: HostRecommendationExclusion[];
+}
+
 export type SessionStatus = 'running' | 'waiting' | 'idle' | 'error' | 'unknown';
 
 export interface SessionSummary {
@@ -716,6 +754,10 @@ export const api = {
     return request<HostTelemetryResponse>(
       `/hosts/${encodeURIComponent(id)}/telemetry`,
     );
+  },
+
+  async hostRecommendations(): Promise<HostRecommendationsResponse> {
+    return request<HostRecommendationsResponse>('/hosts/recommendation');
   },
 
   async services(hostId: string): Promise<{ services: ServiceInfo[] }> {
