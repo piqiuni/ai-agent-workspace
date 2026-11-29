@@ -7,6 +7,8 @@ import type { HostConfig, HostRow } from "../db.js";
 import { agentHostState, agentTransportFor, agentVersionFor } from "../agents.js";
 import { classifyHostError, type HostErrorKind } from "../probe.js";
 import { ensureHostEnabled } from "../hostDisabled.js";
+import { quote, remoteCommand, sshArgs, sshOptions } from "./ssh.js";
+import { SshForwardManager } from "./sshForwardManager.js";
 
 export interface HostConnectionRuntime {
   spawn: typeof spawn;
@@ -52,37 +54,6 @@ export function managedCodexAppServerPort(hostId: string): number {
   return 20_000 + (
     parseInt(crypto.createHash("sha1").update(hostId).digest("hex").slice(0, 6), 16) % 20_000
   );
-}
-
-function quote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
-function sshOptions(config: HostConfig, connectTimeoutSeconds = 15): string[] {
-  const args = ["-T", "-o", "BatchMode=yes", "-o", `ConnectTimeout=${connectTimeoutSeconds}`];
-  if (config.sshKeyPath) args.push("-i", config.sshKeyPath, "-o", "IdentitiesOnly=yes");
-  if (config.sshKnownHostsPath) {
-    args.push(
-      "-o", "StrictHostKeyChecking=yes",
-      "-o", `UserKnownHostsFile=${config.sshKnownHostsPath}`,
-    );
-  }
-  if (config.sshPort) args.push("-p", String(config.sshPort));
-  return args;
-}
-
-export function sshArgs(config: HostConfig, connectTimeoutSeconds = 15): string[] {
-  const args = sshOptions(config, connectTimeoutSeconds);
-  const target = String(config.sshTarget || "").trim();
-  if (!target) throw new Error("sshTarget is required for an ssh host");
-  args.push("--", target);
-  return args;
-}
-
-function remoteCommand(config: HostConfig, command: string[]): string {
-  const parts = command.map(quote);
-  if (config.codexHome) parts.unshift(`CODEX_HOME=${quote(config.codexHome)}`);
-  return parts.join(" ");
 }
 
 export function runRemote(
@@ -292,6 +263,7 @@ export class HostConnection {
   private managedToken: string | null = null;
   private managedTerminalUrl: string | null = null;
   private remoteCleanup: { pidFile: string; tokenHash: string } | null = null;
+  private readonly serviceForwards: SshForwardManager;
 
   constructor(
     host: HostRow,
@@ -299,6 +271,7 @@ export class HostConnection {
     private readonly previousCleanup?: Promise<void>,
   ) {
     this.host = host;
+    this.serviceForwards = new SshForwardManager(runtime);
   }
 
   get connected(): boolean {
@@ -307,6 +280,11 @@ export class HostConnection {
 
   get idleForMs(): number {
     return Date.now() - this.lastUsedAt;
+  }
+
+  /** SSH service-WebSocket forwards owned by this Host connection. */
+  get forwards(): SshForwardManager {
+    return this.serviceForwards;
   }
 
   subscribe(listener: (event: HostEvent) => void): () => void {
@@ -769,6 +747,11 @@ export class HostConnection {
       this.detachTransport(transport);
     }
     const cleanup = this.stopManagedChildren();
-    return Promise.allSettled([cleanup, this.connecting, this.previousCleanup]).then(() => undefined);
+    return Promise.allSettled([
+      cleanup,
+      this.serviceForwards.closeAll(),
+      this.connecting,
+      this.previousCleanup,
+    ]).then(() => undefined);
   }
 }
