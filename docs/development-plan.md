@@ -347,6 +347,10 @@ cursor/replay、UI capability gate 仍需后续 Host fixture 验收。
 - [ ] WP5.4b4 SSH WebSocket Tier-2 与 UI capability gate：验证真实开发机/专用账号、断线与审批 marker 失效，再决定是否把 SSH 的 WS/HMR 能力开放到 UI；在此之前 UI 仍只承诺 SSH HTTP 预览。
 - [ ] WP5.5 评估 PWA 安装、推送和离线壳；先交付响应式网页，不让 PWA 成为远程访问的阻塞依赖。
 - [ ] WP5.6 确认部署入口（子域名/路径、Tailscale/自管隧道/Relay）与 Cookie、CSP、CSRF 边界。
+- [x] WP5.6a 远程入口安全模式 ADR：冻结 `loopback-dev` 与 `remote-secure` 两种模式，
+  明确 Secure Cookie、CSRF、CSP/HSTS 的启用前提，并确认设备 pairing intent
+  不等于登录、不授予 Host 权限。实现 CSRF middleware、设备密钥绑定和 Relay
+  仍待后续验收，详见 [ADR 0013](adr/0013-remote-entry-security-modes.md)。
 
 **WP5.2a 已完成切片：**现有 pairing contract/API 已覆盖匿名 401、创建 201、pending 与重复创建 409；本轮只接入 Settings，不修改服务端路由。新增类型化 `api.devicePairing()` / `api.createDevicePairingIntent()` 与纯投影 `web/src/lib/devicePairing.ts`，显示原始 `blocked`/`pending_confirmation`、授权未授予、会话边界、入口点、单次短码和相对过期时间；创建按钮复用既有 POST，409 与 401 均映射为可见错误。明确文案保持不变：配对元数据不是登录，不创建会话/Cookie，也不授予 Host 权限；没有消费短码、远程登录、权限授予或离线恢复路径。验证：`npm run typecheck`、`npm test`（239/239）、`npm run build`、`npm run smoke:device-pairing`（1440px/390px）、`git diff --check`。WP5.2 总项仍进行中。
 
@@ -427,6 +431,11 @@ cursor/replay、UI capability gate 仍需后续 Host fixture 验收。
 - [x] WP8.6b dispatch intent 前端垂直切片：在现有委派审查中展示 intent 持久状态、重算 `currentState`、checks 与 unknown/blockers；显式操作限定为创建待确认意图、取消意图和带二次确认的 `Confirm decision`，均只记录人工决定，不启动 Provider；不自动调度、不 execute、不 merge/apply、不运行 acceptance。
 - [x] WP8.7a delegation fixture executor：`POST /api/delegations/:id/execute` 在创建 run 前重新验证 source Agent、target Host/禁用状态/Workspace verified mapping 与 canonical root；只允许 local Host 和 `executor: "fixture"`，不请求模型。写入 `permission=readonly` 返回 403；`workspace`/`full` 当前共用同一 Worktree 边界。run 为单次不可变记录，Gateway 重启把 queued/running 终止为 `failed/operation_outcome_unknown`，不恢复或重放。
 - [x] WP8.3b runtime summary 只读审查切片：新增 `GET /api/delegations/:id/runtime`，按当前用户返回该 delegation 最新 `delegation_runtime_runs` 记录；存在计划但尚无 runtime 时返回 `{ execution: null }`。`DelegationReviewDialog` 仅展示 state、revision、时间、adapter、summary/error，不启动、取消、连接 Provider 或改变 dispatch intent。
+- [x] WP8.3c runtime readiness 只读投影：委派审查显示
+  `native-structured-v1` 合同、实际 adapter version、Provider event stream
+  `unverified`、synthetic fixture `not_production` 与
+  `executionAuthority: none`。Codex 以外 Provider、缺失/禁用 Host 和未知
+  adapter version 显示 blocked；不新增执行按钮、后端权限或自动调度。
 
 - [x] WP8.3a 内部运行时合同：新增 `server/src/delegationRuntime.ts` 的
   ProviderAdapter `descriptor/start/events/cancel/collect` 合同、HostExecutor

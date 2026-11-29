@@ -26,7 +26,7 @@ export function describeDelegationRuntimeReadiness(
   if (!host.enabled || host.status === 'disabled') {
     return blocked('Target Host is disabled; runtime execution remains closed.');
   }
-  if (runtime?.adapterVersion && runtime.adapterVersion !== 'codex-native-v1') {
+  if (runtime?.adapterVersion && runtime.adapterVersion !== '1') {
     return blocked('Runtime adapter version is not an approved native-structured contract.');
   }
   return {
@@ -37,7 +37,7 @@ export function describeDelegationRuntimeReadiness(
     automaticDispatch: false,
     executionAuthority: 'none',
     reason: 'Contract-only: real Provider native event stream is not verified.',
-    adapterVersion: runtime?.adapterVersion ?? 'codex-native-v1',
+    adapterVersion: runtime?.adapterVersion ?? '1',
   };
 }
 

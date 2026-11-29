@@ -43,6 +43,26 @@
   `npm run smoke:host-telemetry` 需要显式 SSH target；本轮未使用不符合隔离契约的
   `zgca_pro6000` root alias。
 
+### 2026-11-30 · WP5.6a 远程入口安全模式
+
+- 新增 ADR 0013，冻结 `loopback-dev` 与 `remote-secure` 两种远程入口模式。
+- 明确 `Secure` Cookie、CSRF、CSP/HSTS 只能在远程部署边界确认后启用；
+  WebSocket 继续使用会话 Cookie/Origin，不把 CSRF token 当作 WebSocket 认证。
+- 明确设备 pairing intent 不是登录凭据；在设备密钥绑定、授权范围和撤销合同
+  完成前，不消费短码创建 session、Cookie 或 Host 权限。
+- 该项是安全设计完成，不代表 CSRF middleware、设备授权或 Relay 已实现。
+
+### 2026-11-30 · WP8.3c 委派 runtime readiness
+
+- 委派审查的 Runtime 区域新增只读 readiness 投影，显示
+  `native-structured-v1` 合同、实际 adapter version、Provider event stream
+  `unverified`、synthetic fixture `not_production` 和
+  `executionAuthority: none`。
+- Codex 以外 Provider、缺失/禁用 Host 或未知 adapter version 显示 blocked；
+  没有新增执行按钮、后端权限、自动调度或 synthetic fixture 生产化声明。
+- 修正前端版本判断以匹配后端 `CodexNativeStructuredAdapter` 的真实 descriptor
+  version `"1"`；定向委派测试 17/17、typecheck 通过。
+
 ## 已完成
 
 - [x] 确认产品方向：Windows 桌面 App 首发、单主机 Gateway、项目优先导航。

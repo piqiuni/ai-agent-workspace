@@ -101,6 +101,30 @@ const execution: DelegationExecution = {
   updatedAt: 1_600_000_070_000,
 };
 
+test("runtime readiness accepts the native adapter descriptor version", () => {
+  const readiness = describeDelegationRuntimeReadiness(plan, {
+    executionId: "execution-1",
+    delegationId: plan.id,
+    providerId: "codex",
+    hostId: host.id,
+    workspaceId: workspace.id,
+    state: "succeeded",
+    revision: 3,
+    cancelEpoch: 0,
+    nativeRunId: "native-1",
+    adapterVersion: "1",
+    result: null,
+    errorCode: null,
+    error: null,
+    startedAt: 1,
+    endedAt: 2,
+    createdAt: 1,
+    updatedAt: 2,
+  }, host);
+  assert.equal(readiness.state, "contract_only");
+  assert.equal(readiness.adapterVersion, "1");
+});
+
 const queueEntry: DelegationQueueEntry = {
   delegationId: "delegation-1",
   dependsOn: ["plan-base-0123456789", "plan-ready-abcdef"],
