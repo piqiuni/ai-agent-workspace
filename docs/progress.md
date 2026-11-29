@@ -4,7 +4,7 @@
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.6 已实现并验证；WP3 进行中；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同均已完成相应切片
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：WP6.4b 已提供人工 merge/apply 只读 preflight，下一步实现显式确认/放弃状态与受控串行调度；WP8.6a 的受限计划评审继续停留在声明合同。并行推进 Provider approval replay、WP5 远程网页/手机入口和 Tier-2 真实 SSH harness；本机 TUI attach、远端 PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
+- 下一步：WP3.1 同一 app-server 下的 command approval 客户端断线重放已完成一个隔离验收切片；继续验证其他 server-request 类型、owner/queue/handoff 竞态及 Gateway 强杀/重启。并行推进 WP5 远程网页/手机入口和 Tier-2 SSH 只读 preflight；SSH PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,15 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP3.1 same-runtime Provider approval replay
+
+- 前置：smoke 现在在创建 workspace-scoped SSH session 前，先通过真实 Gateway API 调用 Workspace `verify` 并要求 `verified`；不绕过产品的路径授权边界。
+- 隔离：使用临时 Hub 数据、SSH key/known_hosts、WSL sshd、Workspace、`CODEX_HOME` 与 loopback 合成模型端点。Windows 与 Linux Codex CLI 均为 `0.172.0`；approval replay 阶段保持同一个远端 app-server PID。
+- 正例：observer A 收到 pending command approval 并断开 WebSocket；observer B `thread/resume` 同一 thread 后收到相同 `turnId`/`itemId` 的 request 与完整 payload，并使用 B 连接实际收到的 request ID，在确认 `availableDecisions` 含 `cancel` 后取消。turn terminal、thread idle、marker 不存在。
+- 负例：独立 observer A 创建并持有 pending approval，断开后由 observer B resume 并取消；observer C 后续 resume，在固定 2 秒窗口内没有收到已解决审批的重放。两次运行观察到相同原生 JSON-RPC ID 是 Codex `0.172.0` 的版本特定结果，不声称所有版本都必须保留 ID。
+- 验证：完整 `scripts/smoke-codex-ssh-approval.mjs`（Windows-to-WSL）通过；`npm run typecheck`、`npm test`（156/156）、`npm run build`、`node --check scripts/smoke-codex-ssh-approval.mjs`、`git diff --check` 通过。
+- 范围：只验证同一存活 app-server 内的客户端 observer 断连/恢复与 command approval replay；不覆盖 Gateway 重启或 Provider runtime 重启、其他 server-request 类型、owner/queue/handoff 竞态、本机 TUI attach 到 SSH Host，也不启用 SSH PTY。
 
 ### 2026-11-29 · WP10.1a–WP10.3a read-only Markdown memory scope
 

@@ -18,6 +18,7 @@ const modelKey = randomBytes(32).toString("hex");
 const wsToken = randomBytes(32).toString("hex");
 const approvalPrompt = "Smoke: request approval fixture";
 const fileApprovalPrompt = "Smoke: request file approval fixture";
+const negativeApprovalPrompt = "Smoke: request approval from disconnected resolver";
 const root = await mkdtemp(join(tmpdir(), "codex-ssh-approval-"));
 let remoteHome;
 let remoteRoot;
@@ -291,6 +292,30 @@ async function connectObserver() {
   };
 }
 
+async function disconnectObserver({ socket }) {
+  assert.equal(socket.readyState, WebSocket.OPEN, "observer must be connected before the induced disconnect");
+  socket.terminate();
+  await until(() => socket.readyState === WebSocket.CLOSED, "observer socket close", 5_000);
+}
+
+function replayedCommandApproval(messages, original) {
+  return messages.find((message) =>
+    message.id !== undefined
+      && message.method === original.method
+      && message.params?.threadId === original.params.threadId
+      && message.params.turnId === original.params.turnId
+      && message.params.itemId === original.params.itemId);
+}
+
+function cancelCommandApproval(client, approval) {
+  const decisions = approval.params.availableDecisions;
+  assert.ok(
+    Array.isArray(decisions) && decisions.includes("cancel"),
+    `Provider did not advertise cancel: ${JSON.stringify(decisions)}`,
+  );
+  client.respond(approval.id, { decision: "cancel" });
+}
+
 function summarizeModelRequest(body) {
   const request = JSON.parse(body);
   return {
@@ -549,7 +574,7 @@ LogLevel VERBOSE
             "*** End Patch",
           ].join("\n"),
         }]
-      : body.includes(approvalPrompt)
+      : (body.includes(approvalPrompt) || body.includes(negativeApprovalPrompt))
         ? [{
           type: "function_call",
           id: `fc_ssh_fixture_${modelBodies.length}`,
@@ -737,6 +762,12 @@ LogLevel VERBOSE
     cwd: productWorkspace,
     kind: "checkout",
   });
+  const { verification } = await gatewayRequest(`/api/workspaces/${workspace.id}/verify`, {});
+  assert.equal(
+    verification.state,
+    "verified",
+    `SSH smoke workspace must be verified before session creation: ${JSON.stringify(verification)}`,
+  );
   const sessionsPath = `/api/hosts/${host.id}/sessions`;
   const { sessionId } = await gatewayRequest(sessionsPath, {
     provider: "codex",
@@ -1185,17 +1216,15 @@ LogLevel VERBOSE
   "synthetic approval reconnect observation response");
   const originalApproval = await until(() =>
     observer.messages.slice(replayRequestStart).find((message) =>
-      message.method === "item/commandExecution/requestApproval"
+      message.id !== undefined
+        && message.method === "item/commandExecution/requestApproval"
         && message.params.threadId === replayThread.thread.id),
   "initial approval request before observer reconnect");
   const runtimeBeforeObserverReconnect = remoteRuntimes()[0];
   assert.ok(runtimeBeforeObserverReconnect, "fixture app-server must remain running");
   assert.equal(remoteRuntimes().length, 1);
 
-  const closedObserver = observer;
-  const observerClosed = once(closedObserver.socket, "close");
-  closedObserver.socket.terminate();
-  await observerClosed;
+  await disconnectObserver(observer);
   observer = await connectObserver();
 
   assertRunning(appServer);
@@ -1205,42 +1234,165 @@ LogLevel VERBOSE
     runtimeBeforeObserverReconnect,
     "observer reconnect must reach the same app-server process",
   );
-  const reconnectObservationMs = 3_000;
-  await delay(reconnectObservationMs);
-  const replayedApprovals = observer.messages.filter((message) =>
-    message.method === "item/commandExecution/requestApproval"
-      && message.params.threadId === replayThread.thread.id);
-  const replayResolutionEvents = observer.messages.filter((message) =>
-    message.method === "serverRequest/resolved"
-      && message.params.threadId === replayThread.thread.id);
-  console.log(JSON.stringify({
-    observation: "same-runtime-approval-reconnect",
-    appServerPid: runtimeBeforeObserverReconnect.trim().split(/\s+/)[0],
+  const replayResume = await observer.rpc("thread/resume", { threadId: replayThread.thread.id });
+  assert.equal(replayResume.thread.id, replayThread.thread.id);
+  const replayedApproval = await until(
+    () => replayedCommandApproval(observer.messages, originalApproval),
+    "pending command approval replayed to resumed observer",
+    timeoutMs,
+    () => JSON.stringify({
+      observerTail: observer.messages
+        .filter((message) => message.method)
+        .slice(-25)
+        .map((message) => ({
+          id: message.id,
+          method: message.method,
+          threadId: message.params?.threadId,
+        })),
+      runtime: remoteRuntimes(),
+    }),
+  );
+  // Compare the pinned provider payload, but reply only using the new socket's request ID.
+  assert.deepEqual(
+    replayedApproval.params,
+    originalApproval.params,
+    "replay must keep the original approval payload",
+  );
+  cancelCommandApproval(observer, replayedApproval);
+  await until(
+    () => observer.messages.some((message) =>
+      message.method === "turn/completed"
+        && message.params.threadId === replayThread.thread.id
+        && message.params.turn?.id === originalApproval.params.turnId),
+    "replayed approval turn reaches a terminal event",
+  );
+  const { thread: resolvedReplayThread } = await observer.rpc("thread/read", {
     threadId: replayThread.thread.id,
-    observerConnectionGeneration: 2,
-    originalNativeRequestId: originalApproval.id,
-    originalRequest: {
-      method: originalApproval.method,
-      threadId: originalApproval.params.threadId,
-      turnId: originalApproval.params.turnId,
-      itemId: originalApproval.params.itemId,
-      availableDecisions: originalApproval.params.availableDecisions,
+  });
+  assert.equal(resolvedReplayThread.status.type, "idle", "replayed approval thread must return to idle");
+  assert.equal(
+    runWsl(`test ! -e ${shellQuote(marker)} && echo MARKER_ABSENT`).trim().split(/\r?\n/).at(-1),
+    "MARKER_ABSENT",
+    "synthetic command must not execute after replayed cancellation",
+  );
+
+  // Negative path: the first capable observer disconnects without deciding.
+  // A second capable resolver resumes and resolves; a later resumed capable
+  // client must not receive the already-resolved request again.
+  const negativeObserver = await connectObserver();
+  const negativeThread = await negativeObserver.rpc("thread/start", {
+    cwd: workspace,
+    sandbox: "read-only",
+    approvalPolicy: "on-request",
+  });
+  const negativeSeedStart = negativeObserver.messages.length;
+  const negativeSeed = await negativeObserver.rpc("turn/start", {
+    threadId: negativeThread.thread.id,
+    input: textInput("Smoke: seed disconnected resolver fixture"),
+  });
+  await until(() => negativeObserver.messages.slice(negativeSeedStart).some((event) =>
+    event.method === "turn/completed"
+      && event.params.threadId === negativeThread.thread.id
+      && event.params.turn.id === negativeSeed.turn.id),
+  "disconnected resolver seed turn");
+
+  const negativeModelStart = modelBodies.length;
+  const negativeTurn = await negativeObserver.rpc("turn/start", {
+    threadId: negativeThread.thread.id,
+    input: textInput(negativeApprovalPrompt),
+  });
+  await until(() => modelBodies.length > negativeModelStart
+    && modelBodies.slice(negativeModelStart).some((body) => body.includes(negativeApprovalPrompt)),
+  "disconnected resolver synthetic approval request");
+  const negativeApproval = await until(
+    () => negativeObserver.messages.find((message) =>
+      message.id !== undefined
+        && message.method === "item/commandExecution/requestApproval"
+        && message.params?.threadId === negativeThread.thread.id
+        && message.params.turnId === negativeTurn.turn.id),
+    "first observer receives the pending approval before disconnecting",
+  );
+  await disconnectObserver(negativeObserver);
+
+  const resolver = await connectObserver();
+  const resolverResume = await resolver.rpc("thread/resume", { threadId: negativeThread.thread.id });
+  assert.equal(resolverResume.thread.id, negativeThread.thread.id);
+  const resolverReplay = await until(
+    () => replayedCommandApproval(resolver.messages, negativeApproval),
+    "approval replayed to the resolver after the first observer socket closed",
+    timeoutMs,
+    () => JSON.stringify({
+      resolverTail: resolver.messages
+        .filter((message) => message.method)
+        .slice(-25)
+        .map((message) => ({
+          id: message.id,
+          method: message.method,
+          threadId: message.params?.threadId,
+        })),
+    }),
+  );
+  assert.deepEqual(resolverReplay.params, negativeApproval.params);
+  cancelCommandApproval(resolver, resolverReplay);
+  await until(() => resolver.messages.some((message) =>
+    message.method === "turn/completed"
+      && message.params.threadId === negativeThread.thread.id
+      && message.params.turn?.id === negativeTurn.turn.id),
+  "resolver-dispatched approval reaches a terminal event");
+  const { thread: resolvedNegativeThread } = await resolver.rpc("thread/read", {
+    threadId: negativeThread.thread.id,
+  });
+  assert.equal(resolvedNegativeThread.status.type, "idle");
+  assert.equal(
+    runWsl(`test ! -e ${shellQuote(marker)} && echo MARKER_ABSENT`).trim().split(/\r?\n/).at(-1),
+    "MARKER_ABSENT",
+    "synthetic command must not execute after resolver cancellation",
+  );
+
+  const lateObserver = await connectObserver();
+  const lateResume = await lateObserver.rpc("thread/resume", { threadId: negativeThread.thread.id });
+  assert.equal(lateResume.thread.id, negativeThread.thread.id);
+  const lateObservationMs = 2_000;
+  await delay(lateObservationMs);
+  assert.equal(lateObserver.socket.readyState, WebSocket.OPEN, "late observer must remain connected while checking for replay");
+  const lateReplays = lateObserver.messages.filter((message) =>
+    message.method === "item/commandExecution/requestApproval"
+      && message.params?.threadId === negativeThread.thread.id);
+  assert.equal(
+    lateReplays.length,
+    0,
+    `resolved approval was replayed to a later resumed capable client: ${JSON.stringify(
+      lateReplays.map(({ id, params }) => ({ id, params })),
+    )}`,
+  );
+
+  assert.equal(remoteRuntimes().length, 1);
+  assert.equal(
+    remoteRuntimes()[0],
+    runtimeBeforeObserverReconnect,
+    "the same app-server process must remain through replay and resolution",
+  );
+  console.log(JSON.stringify({
+    observation: "same-runtime-approval-replay",
+    appServerPid: runtimeBeforeObserverReconnect.trim().split(/\s+/)[0],
+    observationWindowMs: lateObservationMs,
+    positive: {
+      threadId: replayThread.thread.id,
+      originalNativeRequestId: originalApproval.id,
+      replayedNativeRequestId: replayedApproval.id,
+      availableDecisions: replayedApproval.params.availableDecisions,
+      payloadReplayed: true,
+      markerAbsent: true,
     },
-    reconnectObserverRequests: replayedApprovals.map(({ id, method, params }) => ({
-      id,
-      method,
-      threadId: params.threadId,
-      turnId: params.turnId,
-      itemId: params.itemId,
-      availableDecisions: params.availableDecisions,
-    })),
-    reconnectResolutionEvents: replayResolutionEvents.map(({ params }) => ({
-      requestId: params.requestId,
-      threadId: params.threadId,
-    })),
-    observationWindowMs: reconnectObservationMs,
-    result: replayedApprovals.length ? "replay-observed" : "no-replay-observed-in-window",
-    decision: "none-sent",
+    negative: {
+      threadId: negativeThread.thread.id,
+      originalNativeRequestId: negativeApproval.id,
+      replayedNativeRequestId: resolverReplay.id,
+      laterReplayCount: lateReplays.length,
+      markerAbsent: true,
+    },
+    hubHandleBoundary:
+      "not covered here; HostConnection fixtures and product stale-approval smoke cover Hub UUID invalidation",
   }));
 
   pty.child.stdin.end();

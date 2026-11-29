@@ -144,14 +144,42 @@ next Provider request reconnects the Host, both `/requests` and the session
 SSE `request-state` are empty. This proves the Gateway handle cannot be reused
 or replayed in the UI.
 
-This is intentionally not called Provider approval replay. The managed
-disconnect also tears down the remote app-server, so a later connection starts
-a new runtime. Same-runtime Provider replay requires a separate persistent
-app-server fixture and must observe whether a new observer receives a new
-server request without attempting to answer an old JSON-RPC request ID.
+This product smoke alone does not establish Provider approval replay: its
+managed disconnect also tears down the remote app-server, so a later connection
+starts a new runtime. A separate persistent app-server fixture now verifies the
+narrow command-approval reconnect case documented below.
 
 The same product smoke leaves an approval pending while cleanup runs. Remote
 cleanup verifies the PID and token hash, sends `TERM`, waits a bounded window,
 and sends `KILL` only if the process still has the same token identity. This
 prevents a blocked approval from leaving a remote listener behind without
 using broad process-name matching.
+
+### Same-runtime approval replay (2026-11-29)
+
+A separate full SSH fixture keeps one Linux Codex `0.172.0` app-server alive
+while reconnecting only its WebSocket observers. Observer A receives a pending
+command approval and disconnects; observer B resumes the same thread and
+receives the approval with matching `turnId`, `itemId`, and full request
+payload. B answers only with `cancel`, after confirming it is advertised on
+that replayed request. The turn reaches a terminal event, the thread returns to
+idle, the synthetic command marker remains absent, and the app-server PID is
+unchanged.
+
+A second case has A create and hold the pending request, disconnect, then B
+resume and cancel it. A later observer C resumes the resolved thread and sees
+no approval replay during a fixed two-second observation window. In both
+`0.172.0` runs the original and replayed JSON-RPC request IDs happened to match;
+the test replies using the ID received on the active observer connection and
+does not treat ID preservation as a cross-version protocol guarantee.
+
+The fixture uses temporary Hub data, SSH keys, known_hosts, workspace,
+`CODEX_HOME`, WSL sshd, and a loopback synthetic model endpoint. Workspace
+verification is performed through the Gateway API before creating the
+workspace-scoped session.
+
+This evidence is limited to command-approval replay across client WebSocket
+reconnects while the same Provider app-server remains alive. It does not cover
+Gateway restart, Provider runtime restart, other server-request types,
+owner/queue/handoff races, native TUI attach to an SSH Host, or SSH PTY. Product
+SSH PTY remains disabled.
