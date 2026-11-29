@@ -19,7 +19,7 @@ npm test
 | `npm test` | 通过，245/245 | 编译加载、密码与会话签名、媒体类型识别、rollout 扫描、共享 API vocabulary、实体身份、幂等并发、disabled Host 守卫、Host 路径解析、API smoke test、设备配对 API/UI 投影、Host 表单投影、旧 Host 映射/media ref 保留与可选 SSH 字段显式清空、SSH/WS 断线分类、Host 生命周期事件历史、显式 Provider turn 失败事件历史、SSH fixture 契约和 Tier-2 preflight 审计 |
 | `npm run smoke:host-dialog` | 通过 | Playwright + 隔离 Hub + 禁用 SSH Host fixture：HostDialog 创建/编辑 `sshKnownHostsPath`/`codexSshTransport` 回写、默认 `proxy`、切换到非 SSH 后不提交这两项、390px 无横向溢出 |
 | `npm run smoke:device-pairing` | 通过 | Playwright + 隔离 Hub：Settings 显示 blocked → 创建 201 pending → 短码/过期 → 重复创建 409 → 清 Cookie 后 401；1440px/390px 无横向溢出 |
-| `npm run smoke:approval-inbox` | 通过 | Playwright + 隔离 Hub：审批与委派结果收件箱、Host failures and recovery 区域、刷新失败清空、会话/Review 跳转、1440px/390px 无横向溢出 |
+| `npm run smoke:approval-inbox` | 通过 | Playwright + 隔离 Hub：审批与委派结果收件箱、Host failures and recovery 与 Session failures 区域、刷新失败清空、会话/Review 跳转、1440px/390px 无横向溢出 |
 
 API smoke test 使用临时数据库、回环本地 Host 和独立测试用户；不调用真实模型，不访问生产数据。每次更新基线时应重新执行并记录提交号和结果。
 
