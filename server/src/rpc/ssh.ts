@@ -1,11 +1,22 @@
 import type { HostConfig } from "../db.js";
 
+// Same 15s/3 convention as the agent's Hub relay: a dead link is detected
+// after roughly 45s instead of leaving a forwarded browser socket hanging.
+const SSH_SERVER_ALIVE_INTERVAL_SECONDS = 15;
+const SSH_SERVER_ALIVE_COUNT_MAX = 3;
+
 export function quote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 export function sshOptions(config: HostConfig, connectTimeoutSeconds = 15): string[] {
-  const args = ["-T", "-o", "BatchMode=yes", "-o", `ConnectTimeout=${connectTimeoutSeconds}`];
+  const args = [
+    "-T",
+    "-o", "BatchMode=yes",
+    "-o", `ConnectTimeout=${connectTimeoutSeconds}`,
+    "-o", `ServerAliveInterval=${SSH_SERVER_ALIVE_INTERVAL_SECONDS}`,
+    "-o", `ServerAliveCountMax=${SSH_SERVER_ALIVE_COUNT_MAX}`,
+  ];
   if (config.sshKeyPath) args.push("-i", config.sshKeyPath, "-o", "IdentitiesOnly=yes");
   if (config.sshKnownHostsPath) {
     args.push(

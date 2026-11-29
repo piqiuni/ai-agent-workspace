@@ -119,6 +119,8 @@ test("concurrent leases share one SSH forward for the same remote port", async (
   assert.ok(spawned.args.includes("-T"));
   assert.ok(spawned.args.includes("BatchMode=yes"));
   assert.ok(spawned.args.includes("ConnectTimeout=15"));
+  assert.ok(spawned.args.includes("ServerAliveInterval=15"));
+  assert.ok(spawned.args.includes("ServerAliveCountMax=3"));
   assert.deepEqual(
     spawned.args.slice(spawned.args.indexOf("-i"), spawned.args.indexOf("-i") + 2),
     ["-i", "C:\\fixture\\id_ed25519"],

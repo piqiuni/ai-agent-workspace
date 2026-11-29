@@ -33,6 +33,7 @@
 
 - 路由：`handleServiceUpgrade` 对 `kind: "ssh"` 进入 `openSshTunnel`，经默认 `connectionFor`（测试可注入）取得 HostConnection，仅调用 `connection.forwards.acquire(host.id, host.config, service.port)`；HTTP 代理未改。local 继续直连出口，agent 继续既有 `svcws` 帧隧道，原有鉴权、hostname token 与 disabled 拒绝顺序保持。
 - 生命周期：每个 browser tunnel 持有自己的 `SshForwardLease` 与 manager 订阅；forward 建立后复用 `lease.localPort` 建 loopback WS。browser close、browser error、direct socket 失败、manager `stopped`/forward exit、HostConnection `closeAsync` 都走同一个幂等清理：先退订、再 `lease.release()`、再关闭 direct socket，最后关闭 browser。Host 被替换时旧 manager 的 stopped 事件会关闭旧 tunnel 并释放订阅。
+- SSH 存活探测：共享 `sshOptions` 加入保守的 `ServerAliveInterval=15` / `ServerAliveCountMax=3`，覆盖 service forward、managed SSH 隧道和 one-shot SSH；manager 与 managed SSH 回归测试断言这些参数。未做真实 SSH 网络验证。
 - 安全边界：forward 意外退出只以 1011 关闭匹配 `hostId + remotePort + localPort` 的 browser tunnel，不改 HostConnection 状态、transport、pending approvals 或服务映射；agent 帧和 agent disconnect 现在只作用于 `mode: "agent"` 的 tunnel，不能误伤 SSH/local tunnel。UI capability gate 未改，SSH 预览菜单仍不会承诺 WS/HMR。
 - 测试：`server/test/service-sockets.test.ts` 增至 10 项，新增 SSH echo（同一 forward lease）、forward exit 仅关闭绑定 tunnel、browser close 释放 lease/订阅、HostConnection close 关闭 tunnel 并退订；`server/test/ssh-forward-manager.test.ts` 增至 9 项，覆盖 readiness 失败回收和 manager 关闭后的 acquire 拒绝。fake runtime 不执行真实 SSH。原有 local/hostname/disabled/鉴权/agent 回归保持。
 - 验证：`npm run typecheck`、`node --import tsx --test server/test/service-sockets.test.ts server/test/ssh-forward-manager.test.ts`（19/19）、`npm test`（201/201）、`npm run build`、`git diff --check`。

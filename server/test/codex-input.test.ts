@@ -348,6 +348,8 @@ test("SSH HostConnection owns one forwarded app-server transport and cleans both
   assert.match(serverCommand, /CODEX_HOME='\/tmp\/codex-home'/);
   assert.ok(children[1]!.args.includes("-N"));
   assert.ok(children[1]!.args.includes("ExitOnForwardFailure=yes"));
+  assert.ok(children[1]!.args.includes("ServerAliveInterval=15"));
+  assert.ok(children[1]!.args.includes("ServerAliveCountMax=3"));
   assert.ok(children[1]!.args.some((arg) =>
     arg.startsWith("127.0.0.1:45678:127.0.0.1:"),
   ));
