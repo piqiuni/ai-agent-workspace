@@ -20,6 +20,9 @@ export const env = {
   agyBin: process.env.CODEX_HUB_AGY_BIN || "",
   allowRegistration: /^(1|true|yes)$/i.test(process.env.CODEX_HUB_ALLOW_REGISTRATION || ""),
   allowInitialSetup: /^(1|true|yes)$/i.test(process.env.CODEX_HUB_ALLOW_INITIAL_SETUP || ""),
+  remoteSecurityMode: process.env.CODEX_HUB_REMOTE_SECURITY_MODE === "remote-secure"
+    ? "remote-secure" as const
+    : "loopback-dev" as const,
 };
 
 export function ensureDataDir(): void {

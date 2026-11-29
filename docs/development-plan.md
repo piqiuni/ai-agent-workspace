@@ -330,6 +330,13 @@ cursor/replay、UI capability gate 仍需后续 Host fixture 验收。
 - [ ] WP5.1 以同一 React SPA 运行于远程浏览器；桌面主界面与手机抽屉/全屏对话使用响应式布局。
 - [x] WP5.1a 本地 Composer 草稿持久化：按 Host + 会话把未发送文本保存在设备本地存储，会话切换、浏览器刷新或移动端重载后恢复；发送成功或清空后删除。只存文本（最多 32,000 字符），不持久化附件/引用、不写 Hub、不改变鉴权或远程入口。
 - [ ] WP5.2 远程登录、配对、会话查看、打断、审批、排队消息和离线恢复。
+- [x] WP5.2b feature-gated CSRF 最小合同：新增 `GET /api/auth/csrf` 为当前登录用户
+  生成短期随机 token；`remote-secure` 模式下依赖 `ch_session` 的写请求必须同时提交
+  `ch_csrf` Cookie 与 `X-CSRF-Token`，并拒绝不匹配的 `Origin`。默认
+  `loopback-dev` 完全旁路，Bearer Agent 请求不受浏览器 Cookie CSRF middleware 影响。
+  本切片不接入 pairing 登录、不设置 CSP/HSTS、不改变 WebSocket 鉴权或部署切换。
+  定向测试覆盖缺失/错误/正确 token、same-origin、cross-origin；现有 typecheck 仍受
+  既有 `ProjectWorkspaceSettings` PathMapping 类型错误阻塞。
 - [x] WP5.2a 设备配对只读前置：复用现有 `GET/POST /api/auth/device-pairing`，在 Settings 显示 `blocked`/`pending_confirmation`、短码与过期时间、明确“不是登录且不授予会话/Host 权限”的边界，并提供创建 intent 按钮；409 冲突和未登录错误可见，不消费短码、不建立远程登录或授予权限。
 - [ ] WP5.3 增加“待我处理”收件箱：审批、失败、离线恢复、委派完成和待审 Diff。
 - [x] WP5.3a 只读展示 Codex command/file-change 待处理审批，提供 Host + 会话跳转；审批决定仍在原会话中完成，收件箱不直接批准或拒绝。

@@ -31,6 +31,22 @@
   该命令仍只执行只读 preflight；真实 app-server observer、SSH WS/HMR 和 UI capability
   gate 需要单独验收。
 
+### 2026-11-30 · WP5.2b remote-secure CSRF 最小合同
+
+- 新增 `server/src/csrf.ts` 与 `CODEX_HUB_REMOTE_SECURITY_MODE`：
+  `loopback-dev`（默认）保持现有本地 Cookie 写请求兼容，`remote-secure` 才启用
+  浏览器 Cookie CSRF 检查。
+- 新增受保护的 `GET /api/auth/csrf`，为已登录用户生成随机 `ch_csrf` Cookie 和
+  token；remote-secure 下依赖 `ch_session` 的写请求必须提交匹配的
+  `X-CSRF-Token`，并通过同源 `Origin` 检查。Bearer Agent 请求不走浏览器 Cookie
+  CSRF 边界；未登录 login/setup 请求保持可达。
+- 缺失/错误 token 返回 `403 csrf_token_invalid`，跨来源返回
+  `403 csrf_origin_rejected`。未接入 pairing 登录，不改变 CSP/HSTS、Secure session
+  Cookie、WebSocket 鉴权或 Relay。
+- 新增 `server/test/csrf.test.ts`（3 项）；定向测试 3/3。完整 typecheck 当前仍有
+  既有 `ProjectWorkspaceSettings.tsx` 对 `PathMapping.status` 的类型错误，未由本切片
+  引入。
+
 ### 2026-11-30 · WP4.4 HostDialog 资源自动刷新
 
 - `HostDialog` 在首次读取资源后每 15 秒自动刷新；自动刷新不占用手动

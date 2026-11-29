@@ -44,6 +44,7 @@ import { env } from "./env.js";
 import { apiErrorContract, apiErrorHandler } from "./apiErrors.js";
 import { idempotencyContract } from "./idempotency.js";
 import { closeHostConnections } from "./hub.js";
+import { csrfProtection } from "./csrf.js";
 
 const app = express();
 app.disable("x-powered-by");
@@ -137,6 +138,7 @@ app.use((req, res, next) => {
 });
 
 app.use(idempotencyContract);
+app.use(csrfProtection);
 app.use(serviceRefererProxy);
 app.use(serviceHostProxy);
 
