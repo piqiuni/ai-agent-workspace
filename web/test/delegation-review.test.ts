@@ -231,6 +231,53 @@ test("HubClient reads the execution receipt through the read-only route", async 
   configureHubClient(createHubClient());
 });
 
+test("HubClient reads the latest runtime summary through the read-only route", async () => {
+  const calls: string[] = [];
+  configureHubClient(
+    createHubClient({
+      fetcher: async (url) => {
+        calls.push(String(url));
+        return new Response(
+          JSON.stringify({
+            execution: {
+              executionId: "runtime-1",
+              delegationId: "delegation-1",
+              providerId: "codex",
+              hostId: "host-1",
+              workspaceId: "workspace-1",
+              state: "succeeded",
+              revision: 4,
+              cancelEpoch: 0,
+              nativeRunId: "native-1",
+              adapterVersion: "codex-native-v1",
+              result: {
+                summary: "completed",
+                changedFiles: [],
+                artifactRefs: [],
+                errorCode: null,
+                error: null,
+                collectedAt: 1_600_000_010_000,
+              },
+              errorCode: null,
+              error: null,
+              startedAt: 1_600_000_000_000,
+              endedAt: 1_600_000_010_000,
+              createdAt: 1_600_000_000_000,
+              updatedAt: 1_600_000_010_000,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    }),
+  );
+  const result = await api.delegationRuntime("delegation-1");
+  assert.deepEqual(calls, ["/api/delegations/delegation-1/runtime"]);
+  assert.equal(result.execution?.state, "succeeded");
+  assert.equal(result.execution?.result?.summary, "completed");
+  configureHubClient(createHubClient());
+});
+
 test("HubClient reads the read-only queue projection", async () => {
   const calls: string[] = [];
   configureHubClient(
