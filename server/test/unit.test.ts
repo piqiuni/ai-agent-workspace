@@ -3,22 +3,16 @@ import test from "node:test";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
-import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import type { MentionCitation } from "../../web/src/lib/api.ts";
+import { prepareServerDist } from "./dist-fixture.ts";
 
-const repo = path.resolve(import.meta.dirname, "..", "..");
-
-function compileOnce() {
-  execFileSync(process.execPath, ["node_modules/typescript/bin/tsc", "-p", "server/tsconfig.json"], {
-    cwd: repo,
-    stdio: "ignore",
-  });
-}
+const distDir = prepareServerDist();
+const distModule = (name: string) => pathToFileURL(path.join(distDir, name)).href;
 
 test("compiled server modules load", () => {
-  compileOnce();
-  assert.ok(true);
+  assert.ok(fs.existsSync(path.join(distDir, "index.js")));
 });
 
 test("slash commands are identified without intercepting inline slash text", async () => {
@@ -93,7 +87,7 @@ test("mention chips keep a frozen-safe view and block unsupported sends", async 
 });
 
 test("password hashing round-trips and rejects wrong passwords", async () => {
-  const { hashPassword, verifyPassword } = await import("../dist/auth.js");
+  const { hashPassword, verifyPassword } = await import(distModule("auth.js"));
   const stored = hashPassword("correct horse battery staple");
   assert.equal(verifyPassword("correct horse battery staple", stored), true);
   assert.equal(verifyPassword("wrong password", stored), false);
@@ -101,7 +95,7 @@ test("password hashing round-trips and rejects wrong passwords", async () => {
 });
 
 test("session token is signed and expires", async () => {
-  const { createSessionToken, readSessionToken } = await import("../dist/auth.js");
+  const { createSessionToken, readSessionToken } = await import(distModule("auth.js"));
   const token = createSessionToken("user-1");
   const payload = readSessionToken(token);
   assert.equal(payload?.uid, "user-1");
@@ -116,7 +110,7 @@ test("mention citations freeze only after an authorized read", async () => {
     buildMentionCitation,
     frozenMentionCitation,
     rememberMentionCitation,
-  } = await import("../dist/mentions.js");
+  } = await import(distModule("mentions.js"));
   const identity = {
     providerId: "codex",
     hostId: "host-mention",
@@ -185,7 +179,7 @@ test("mention citations freeze only after an authorized read", async () => {
 });
 
 test("media detection covers the formats the console renders", async () => {
-  const { mediaKindOf } = await import("../dist/sessions.js");
+  const { mediaKindOf } = await import(distModule("sessions.js"));
   assert.equal(mediaKindOf("C:/tmp/a.png"), "image");
   assert.equal(mediaKindOf("/tmp/demo.mp4"), "video");
   assert.equal(mediaKindOf("/tmp/voice.mp3"), "audio");
@@ -203,7 +197,7 @@ test("telemetry expiry labels describe the cache window", async () => {
 });
 
 test("host telemetry cache reuses a fresh sample until it expires", async () => {
-  const { sampleHostTelemetry, clearHostTelemetry } = await import("../dist/telemetry.js");
+  const { sampleHostTelemetry, clearHostTelemetry } = await import(distModule("telemetry.js"));
   const host = {
     id: "cache-local",
     userId: "cache-user",
@@ -233,7 +227,7 @@ test("host telemetry cache reuses a fresh sample until it expires", async () => 
 });
 
 test("host telemetry reports unsupported host kinds without sampling", async () => {
-  const { sampleHostTelemetry, clearHostTelemetry } = await import("../dist/telemetry.js");
+  const { sampleHostTelemetry, clearHostTelemetry } = await import(distModule("telemetry.js"));
   const host = {
     id: "cache-ws",
     userId: "cache-user",
@@ -254,7 +248,7 @@ test("host telemetry reports unsupported host kinds without sampling", async () 
 });
 
 test("host telemetry maps sampler failures to offline and stale", async () => {
-  const { sampleHostTelemetry, clearHostTelemetry } = await import("../dist/telemetry.js");
+  const { sampleHostTelemetry, clearHostTelemetry } = await import(distModule("telemetry.js"));
   const host = {
     id: "cache-fail",
     userId: "cache-user",
@@ -299,8 +293,8 @@ test("host telemetry maps sampler failures to offline and stale", async () => {
 });
 
 test("probe failures map to stable kinds without exposing paths", async () => {
-  const probe = await import("../dist/probe.js");
-  const transport = await import("../dist/rpc/transport.js");
+  const probe = await import(distModule("probe.js"));
+  const transport = await import(distModule("rpc/transport.js"));
 
   assert.equal(probe.classifyProbeFailure(new Error("login required"), "offline").kind, "auth-required");
   assert.equal(probe.classifyProbeFailure(new Error("boom"), "auth-required").kind, "auth-required");
@@ -352,7 +346,7 @@ test("probe failures map to stable kinds without exposing paths", async () => {
 });
 
 test("shared API vocabulary keeps provider, ownership and error values stable", async () => {
-  const contracts = await import("../dist/contracts.js");
+  const contracts = await import(distModule("contracts.js"));
   assert.deepEqual(contracts.PROVIDER_IDS, ["codex", "agy", "claude-code"]);
   assert.deepEqual(contracts.PROVIDER_CAPABILITIES, [
     "discover",
@@ -428,7 +422,7 @@ test("Claude discovery reads bounded metadata and leaves native session state un
     ].join("\n"),
   );
 
-  const { discoverClaudeSessionsFromHome } = await import("../dist/claude.js");
+  const { discoverClaudeSessionsFromHome } = await import(distModule("claude.js"));
   const sessions = discoverClaudeSessionsFromHome(home);
   assert.equal(sessions.length, 1);
   assert.equal(sessions[0]?.id, "claude:session-1");
@@ -441,7 +435,7 @@ test("Claude discovery reads bounded metadata and leaves native session state un
 });
 
 test("conversation identity keys remain stable and collision-resistant across tuple fields", async () => {
-  const { conversationIdentityKey } = await import("../dist/contracts.js");
+  const { conversationIdentityKey } = await import(distModule("contracts.js"));
   const identity = {
     providerId: "codex",
     hostId: "host:one",
@@ -482,7 +476,7 @@ test("conversation identity keys remain stable and collision-resistant across tu
 });
 
 test("idempotency middleware does not execute an active operation twice", async (t) => {
-  const database = await import("../dist/db.js");
+  const database = await import(distModule("db.js"));
   const userId = crypto.randomUUID();
   const user = database.createUser({
     id: userId,
@@ -492,7 +486,7 @@ test("idempotency middleware does not execute an active operation twice", async 
   });
   t.after(() => database.deleteUser(userId));
 
-  const { idempotencyContract } = await import("../dist/idempotency.js");
+  const { idempotencyContract } = await import(distModule("idempotency.js"));
   const operationId = crypto.randomUUID();
   const input = { name: "active operation", kind: "local" };
   const headers = new Map([
@@ -561,7 +555,7 @@ test("idempotency middleware does not execute an active operation twice", async 
 });
 
 test("session summary distinguishes ownership from active writer", async () => {
-  const { mapThread } = await import("../dist/sessions.js");
+  const { mapThread } = await import(distModule("sessions.js"));
   const session = mapThread({
     id: "thread-1",
     source: "desktop",
@@ -582,7 +576,7 @@ test("session summary distinguishes ownership from active writer", async () => {
 });
 
 test("rollout scan finds the active turn and its items", async () => {
-  const { scanRollout } = await import("../dist/rollout.js");
+  const { scanRollout } = await import(distModule("rollout.js"));
   const lines = [
     {
       timestamp: "2026-11-25T00:00:00.000Z",
@@ -605,4 +599,125 @@ test("rollout scan finds the active turn and its items", async () => {
   const turn = snapshot.turns.find((entry) => entry.id === "turn-1");
   assert.equal(turn?.items[0]?.text, "hello");
   assert.equal(turn?.items[0]?.type, "agentMessage");
+});
+
+test("service proxy policy scopes redirect paths and cookies by proxy mode", async () => {
+  const policy = await import(distModule("serviceProxyPolicy.js"));
+
+  assert.equal(policy.serviceLoopbackScheme(), "http");
+  assert.equal(
+    policy.stripHubAuthCookies(
+      "ch_session=hub; app_session=1; Ch_Service=service; theme=dark",
+    ),
+    "app_session=1; theme=dark",
+  );
+  assert.equal(policy.stripHubAuthCookies("ch_service=service"), "");
+
+  const upstreamHeaders: Array<[string, string]> = [
+    ["set-cookie", "app_session=1"],
+    ["set-cookie", "theme=dark"],
+    ["location", "/login"],
+    ["content-length", "42"],
+    ["x-service", "kept"],
+  ];
+
+  const pathPrefix = policy.serviceProxyResponseHeaders(
+    upstreamHeaders,
+    "path-prefix",
+    "service-1",
+  );
+  assert.deepEqual(pathPrefix.headers, [
+    ["location", "/svc/service-1/login"],
+    ["x-service", "kept"],
+  ]);
+  assert.deepEqual(pathPrefix.cookies, []);
+
+  const hostname = policy.serviceProxyResponseHeaders(
+    upstreamHeaders,
+    "hostname",
+    "service-1",
+  );
+  assert.deepEqual(hostname.headers, [
+    ["location", "/login"],
+    ["x-service", "kept"],
+  ]);
+  assert.deepEqual(hostname.cookies, ["app_session=1", "theme=dark"]);
+
+  assert.equal(
+    policy.serviceRedirectLocation("https://example.test/login", "service-1", "path-prefix"),
+    null,
+  );
+  assert.equal(
+    policy.serviceRedirectLocation("/svc/service-1/login", "service-1", "path-prefix"),
+    "/svc/service-1/login",
+  );
+});
+
+test("service proxy policy blocks cross-origin redirects and unsafe hostname cookies", async () => {
+  const policy = await import(distModule("serviceProxyPolicy.js"));
+
+  assert.equal(
+    policy.serviceRedirectLocation("//evil.test/login", "service-1", "hostname"),
+    "/evil.test/login",
+  );
+  assert.equal(
+    policy.serviceRedirectLocation("/\\evil.test/login", "service-1", "hostname"),
+    "/evil.test/login",
+  );
+  assert.equal(
+    policy.serviceRedirectLocation("///evil.test/login", "service-1", "hostname"),
+    "/evil.test/login",
+  );
+  assert.equal(
+    policy.serviceRedirectLocation("\\\\evil.test/login", "service-1", "hostname"),
+    "/evil.test/login",
+  );
+  assert.equal(
+    policy.serviceRedirectLocation("/\t/evil.test/login", "service-1", "hostname"),
+    "/evil.test/login",
+  );
+  assert.equal(
+    policy.serviceRedirectLocation("//evil.test/login", "service-1", "path-prefix"),
+    "/svc/service-1/evil.test/login",
+  );
+  assert.equal(
+    policy.serviceRedirectLocation("http://localhost:3000/login", "service-1", "hostname"),
+    null,
+  );
+  assert.equal(
+    policy.serviceRedirectLocation("https:\\\\evil.test/login", "service-1", "path-prefix"),
+    null,
+  );
+
+  assert.equal(
+    policy.sanitizeHostnameServiceCookie("ch_session=attacker; Path=/; Domain=.hub.test"),
+    null,
+  );
+  assert.equal(
+    policy.sanitizeHostnameServiceCookie("Ch_Service=attacker; Path=/; Domain=hub.test"),
+    null,
+  );
+  assert.equal(
+    policy.sanitizeHostnameServiceCookie(
+      "app_session=ok; Path=/; HttpOnly; Domain=.hub.test; SameSite=Lax",
+    ),
+    "app_session=ok; Path=/; HttpOnly; SameSite=Lax",
+  );
+
+  const hostname = policy.serviceProxyResponseHeaders(
+    [
+      ["location", "//evil.test/login"],
+      ["set-cookie", "ch_session=attacker"],
+      ["set-cookie", "ch_service=attacker"],
+      ["set-cookie", "app_session=ok; Domain=.hub.test; SameSite=Lax"],
+      ["set-cookie", "ch_session_extra=kept"],
+    ],
+    "hostname",
+    "service-1",
+  );
+  assert.deepEqual(hostname.headers, [["location", "/evil.test/login"]]);
+  assert.deepEqual(hostname.cookies, [
+    "app_session=ok; SameSite=Lax",
+    "ch_session_extra=kept",
+  ]);
 });

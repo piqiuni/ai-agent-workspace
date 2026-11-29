@@ -3,16 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import { prepareServerDist } from "./dist-fixture.ts";
 
-const repo = path.resolve(import.meta.dirname, "..", "..");
-
-function compileOnce() {
-  execFileSync(process.execPath, ["node_modules/typescript/bin/tsc", "-p", "server/tsconfig.json"], {
-    cwd: repo,
-    stdio: "ignore",
-  });
-}
+const distDir = prepareServerDist();
+const distModule = (name: string) => pathToFileURL(path.join(distDir, name)).href;
 
 function sshResult(stdout: string, code = 0): {
   ok: boolean;
@@ -25,12 +20,11 @@ function sshResult(stdout: string, code = 0): {
 }
 
 test("compiled host path report loads", () => {
-  compileOnce();
-  assert.ok(true);
+  assert.ok(fs.existsSync(path.join(distDir, "hostPathReport.js")));
 });
 
 test("local Host reports a canonical existing workspace directory", async () => {
-  const { reportHostPath } = await import("../dist/hostPathReport.js");
+  const { reportHostPath } = await import(distModule("hostPathReport.js"));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "codex-hub-path-report-"));
   const nested = path.join(root, "workspace");
   fs.mkdirSync(nested);
@@ -52,7 +46,7 @@ test("local Host reports a canonical existing workspace directory", async () => 
 });
 
 test("local Host rejects a missing workspace directory", async () => {
-  const { HostPathReportError, reportHostPath } = await import("../dist/hostPathReport.js");
+  const { HostPathReportError, reportHostPath } = await import(distModule("hostPathReport.js"));
   const missing = path.join(os.tmpdir(), `codex-hub-missing-${Date.now()}`);
   await assert.rejects(
     () => reportHostPath({ name: "local fixture", kind: "local" }, missing),
@@ -62,7 +56,7 @@ test("local Host rejects a missing workspace directory", async () => {
 });
 
 test("SSH Host report parses the adapter's own platform and home", async () => {
-  const { reportHostPath } = await import("../dist/hostPathReport.js");
+  const { reportHostPath } = await import(distModule("hostPathReport.js"));
   const report = await reportHostPath(
     { name: "ssh fixture", kind: "ssh", sshTarget: "fixture" },
     "/srv/repo",
@@ -80,7 +74,7 @@ test("SSH Host report parses the adapter's own platform and home", async () => {
 });
 
 test("SSH Host distinguishes missing paths from offline transports", async () => {
-  const { HostPathReportError, reportHostPath } = await import("../dist/hostPathReport.js");
+  const { HostPathReportError, reportHostPath } = await import(distModule("hostPathReport.js"));
   await assert.rejects(
     () =>
       reportHostPath(
@@ -104,7 +98,7 @@ test("SSH Host distinguishes missing paths from offline transports", async () =>
 });
 
 test("SSH Host without a home report keeps homePath null", async () => {
-  const { reportHostPath } = await import("../dist/hostPathReport.js");
+  const { reportHostPath } = await import(distModule("hostPathReport.js"));
   const report = await reportHostPath(
     { name: "ssh fixture", kind: "ssh", sshTarget: "fixture" },
     "/srv/repo",
@@ -121,7 +115,7 @@ test("SSH Host without a home report keeps homePath null", async () => {
 });
 
 test("WS and Agent Hosts do not fabricate path reports", async () => {
-  const { HostPathReportError, reportHostPath } = await import("../dist/hostPathReport.js");
+  const { HostPathReportError, reportHostPath } = await import(distModule("hostPathReport.js"));
   for (const config of [
     { name: "ws fixture", kind: "ws", wsUrl: "ws://127.0.0.1:1" },
     { name: "agent fixture", kind: "agent", agentId: "missing" },

@@ -11,6 +11,10 @@ import {
 } from "./db.js";
 import { connectionFor } from "./hub.js";
 import { agentServiceForConfig } from "./agents.js";
+import {
+  serviceLoopbackScheme,
+  stripHubAuthCookies,
+} from "./serviceProxyPolicy.js";
 
 export interface ServiceRecord {
   id: string;
@@ -143,11 +147,7 @@ function normalizedHeaders(request: ServiceRequest, port: number): Record<string
       continue;
     }
     if (name === "cookie") {
-      const cleaned = value
-        .split(";")
-        .map((part) => part.trim())
-        .filter((part) => part && !/^ch_session=/i.test(part))
-        .join("; ");
+      const cleaned = stripHubAuthCookies(value);
       if (cleaned) headers.cookie = cleaned;
       continue;
     }
@@ -173,12 +173,11 @@ export async function fetchService(
     throw new Error("request body is too large");
   }
   const connection = connectionFor(userId, host);
-  const scheme = String(request.headers["x-forwarded-scheme"] ?? "").toLowerCase();
   const spec = {
     port: service.port,
     method: request.method,
     path: request.path || "/",
-    scheme: scheme === "https" ? "https" : "http",
+    scheme: serviceLoopbackScheme(),
     headers: normalizedHeaders(request, service.port),
     body: request.body ? request.body.toString("base64") : null,
   };

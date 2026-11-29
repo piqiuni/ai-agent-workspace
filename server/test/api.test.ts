@@ -5,26 +5,24 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { spawn, execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
+import { prepareServerDist } from "./dist-fixture.ts";
 
 const repo = path.resolve(import.meta.dirname, "..", "..");
 const PORT = 8899;
 const BASE = `http://127.0.0.1:${PORT}`;
 
-execFileSync(process.execPath, ["node_modules/typescript/bin/tsc", "-p", "server/tsconfig.json"], {
-  cwd: repo,
-  stdio: "ignore",
-});
+const distDir = prepareServerDist();
 
 const dataDir = path.join(os.tmpdir(), `codex-hub-test-${crypto.randomUUID()}`);
 fs.mkdirSync(dataDir, { recursive: true });
 
 const child = spawn(
   process.execPath,
-  ["server/dist/index.js"],
+  [path.join(distDir, "index.js")],
   {
     cwd: repo,
     env: {
@@ -4279,7 +4277,7 @@ test("api", async (t) => {
   const restartPort = PORT + 11;
   const restartChild = spawn(
     process.execPath,
-    ["server/dist/index.js"],
+    [path.join(distDir, "index.js")],
     {
       cwd: repo,
       env: {

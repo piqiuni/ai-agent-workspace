@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.6 已实现并验证；WP3 进行中；WP5.3a 只读审批与 WP5.3b 持久化委派结果索引已完成，WP5.3 总项仍未完成，WP5 仍有远程登录/部署及收件箱后续切片；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同均已完成相应切片
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.6 已实现并验证；WP3 进行中；WP5.3a 只读审批、WP5.3b 持久化委派结果索引与 WP5.4a 服务代理/本机及 Agent WebSocket 首个切片已完成，WP5.3、WP5.4、WP5 总项仍未完成；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同均已完成相应切片
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
-- 当前工作包：WP3.1 · Codex Provider 原生交互，以及 WP5.3 · “待我处理”收件箱（WP5.3a、WP5.3b 已完成）
-- 下一步：继续验证 WP3.1 的其他 server-request 类型、owner/queue/handoff 竞态及 Gateway 强杀/重启；基于 WP6.3 状态/事件模型设计 WP5.3c 会话失败与 Host 恢复历史；并推进 Tier-2 SSH 只读 preflight。SSH PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
+- 当前工作包：WP3.1 · Codex Provider 原生交互；WP5.3a/5.3b 收件箱切片与 WP5.4a 服务代理首切片已完成，WP5.3c、WP5.4b 待推进
+- 下一步：继续验证 WP3.1 的其他 server-request 类型、owner/queue/handoff 竞态及 Gateway 强杀/重启；WP5.4b 验收真实浏览器 Vite HMR 与服务预览 UI/安全提示；基于 WP6.3 状态/事件模型设计 WP5.3c 会话失败与 Host 恢复历史，并推进 Tier-2 SSH 只读 preflight。SSH PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,14 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP5.4a service preview transport and proxy policy
+
+- HTTP：loopback 目标固定为 HTTP，不信任 `x-forwarded-scheme`；请求 Cookie 去除 `ch_session`/`ch_service`。path-prefix redirect 归一化到服务路径，且不转发上游 `Set-Cookie`；hostname 模式抑制 scheme 绝对 redirect，过滤保留名 Hub Cookie，并删除应用 Cookie 的 `Domain` 属性。
+- WebSocket：`local` Host 通过 Hub 认证后直连 `127.0.0.1:<port>`；`agent` Host 继续用既有 `svcws` 隧道；`ssh` Host 未启用直连。仅 hostname 模式清除用于 Hub 服务认证的 `token` query；path-prefix 模式保留应用 query。浏览器 Cookie 不转发到上游，disabled Host fail-closed、预连接消息缓冲及关闭清理均有隔离测试。
+- 测试稳定性：`npm test` 先单次构建 `server/dist`；产物陈旧时，独立测试进程编译到各自的 `server/dist/fixtures/<pid>`，避免多个 Node test worker 同时截断共享输出。`npm test` 连续复跑 179/179 通过。
+- 验证：`npm run typecheck`、`npm run build`、`node --import tsx --test server/test/service-sockets.test.ts`（6/6）、`git diff --check`。
+- 未完成/限制：未做真实浏览器或 Vite HMR smoke；本地 WS echo 不代表完整 HMR。path-prefix 仍与 Hub 同源且丢弃应用 Cookie，不提供安全隔离；hostname 仅支持 host-only 应用 Cookie，绝对 `Location` 会被抑制，服务应使用相对 redirect。服务管理 UI 的能力说明/警告、端口预览完整体验及 SSH-kind WS 仍待后续。WP5.4 总项及 GitHub #6 保持 In Progress。
 
 ### 2026-11-29 · WP5.3a read-only approval inbox
 

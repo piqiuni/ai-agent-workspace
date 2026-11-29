@@ -1,6 +1,6 @@
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
-import { WebSocketServer, type WebSocket } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 import { readSessionToken } from "./auth.js";
 import { findUserById, getHost, touchServiceRow, type HostRow } from "./db.js";
 import {
@@ -8,6 +8,7 @@ import {
   onAgentServiceSocket,
   onAgentSocketClosed,
 } from "./agents.js";
+import { isHostDisabled } from "./hostDisabled.js";
 import { getService, serviceByHostLabel, type ServiceRecord } from "./services.js";
 
 interface Tunnel {
@@ -19,6 +20,7 @@ interface Tunnel {
   closed: boolean;
   pending: Array<{ data: Buffer; binary: boolean }>;
   pendingBytes: number;
+  direct: WebSocket | null;
 }
 
 const tunnels = new Map<number, Tunnel>();
@@ -46,6 +48,29 @@ function cookieValue(header: string | undefined, name: string): string {
   return "";
 }
 
+/** Hostname mode reserves `token` for service auth; path-prefix mode does not. */
+function serviceSocketPath(
+  pathname: string,
+  search: string,
+  stripServiceToken = false,
+): string {
+  const params = new URLSearchParams(search);
+  if (stripServiceToken) params.delete("token");
+  const query = params.toString();
+  return `${pathname}${query ? `?${query}` : ""}`;
+}
+
+/** `ws` only accepts protocol close codes upstream; map abrupt 1006 to 1000. */
+function serviceCloseCode(code: number): number {
+  if (
+    (code >= 1000 && code <= 1014 && code !== 1004 && code !== 1005 && code !== 1006) ||
+    (code >= 3000 && code <= 4999)
+  ) {
+    return code;
+  }
+  return 1000;
+}
+
 function rejectUpgrade(socket: Duplex, status: number, message: string): void {
   socket.write(
     `HTTP/1.1 ${status} ${message}\r\n` +
@@ -64,8 +89,15 @@ function closeBrowser(tunnel: Tunnel, code: number, reason: string): void {
   if (tunnel.closed) return;
   tunnel.closed = true;
   tunnels.delete(tunnel.id);
+  if (tunnel.direct) {
+    try {
+      tunnel.direct.close(serviceCloseCode(code), reason.slice(0, 120));
+    } catch {
+      /* already gone */
+    }
+  }
   try {
-    tunnel.browser.close(code, reason.slice(0, 120));
+    tunnel.browser.close(serviceCloseCode(code), reason.slice(0, 120));
   } catch {
     /* already gone */
   }
@@ -81,6 +113,75 @@ function forwardToBrowser(tunnel: Tunnel, data: Buffer, binary: boolean): void {
   }
 }
 
+function forwardToService(tunnel: Tunnel, data: Buffer, binary: boolean): void {
+  if (tunnel.direct) {
+    try {
+      if (binary) tunnel.direct.send(data);
+      else tunnel.direct.send(data.toString("utf8"));
+    } catch {
+      closeBrowser(tunnel, 1011, "service socket closed");
+    }
+    return;
+  }
+  sendToAgent(tunnel, {
+    t: "svcws",
+    id: tunnel.id,
+    op: "send",
+    data: data.toString("base64"),
+    binary,
+  });
+}
+
+/**
+ * A local Host owns its service port on this machine, so the hub can dial
+ * loopback directly. No browser headers are copied: the upstream app sees only
+ * the negotiated WebSocket handshake.
+ */
+function openDirectTunnel(
+  tunnel: Tunnel,
+  service: ServiceRecord,
+  path: string,
+  protocols: string[],
+): void {
+  const url = `ws://127.0.0.1:${service.port}${path}`;
+  let socket: WebSocket;
+  try {
+    socket = protocols.length ? new WebSocket(url, protocols) : new WebSocket(url);
+  } catch {
+    closeBrowser(tunnel, 1011, "local service socket failed");
+    return;
+  }
+  tunnel.direct = socket;
+
+  socket.on("open", () => {
+    if (tunnel.closed) return;
+    tunnel.opened = true;
+    for (const entry of tunnel.pending) {
+      forwardToService(tunnel, entry.data, entry.binary);
+    }
+    tunnel.pending = [];
+    tunnel.pendingBytes = 0;
+  });
+
+  socket.on("message", (data, binary) => {
+    if (tunnel.closed) return;
+    forwardToBrowser(
+      tunnel,
+      Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer),
+      Boolean(binary),
+    );
+  });
+
+  socket.on("close", (code, reason) => {
+    tunnel.direct = null;
+    closeBrowser(tunnel, code || 1000, String(reason || "service closed"));
+  });
+
+  socket.on("error", () => {
+    closeBrowser(tunnel, 1011, "local service socket failed");
+  });
+}
+
 function openTunnel(
   browser: WebSocket,
   host: HostRow,
@@ -88,8 +189,12 @@ function openTunnel(
   path: string,
   protocols: string[],
 ): void {
-  if (host.config.kind !== "agent") {
-    browser.close(1011, "websocket mapping requires an agent host");
+  if (host.config.kind !== "agent" && host.config.kind !== "local") {
+    browser.close(1011, "websocket mapping requires an agent or local host");
+    return;
+  }
+  if (isHostDisabled(host.config)) {
+    browser.close(1011, "host is disabled");
     return;
   }
   const id = nextTunnelId++;
@@ -102,6 +207,7 @@ function openTunnel(
     closed: false,
     pending: [],
     pendingBytes: 0,
+    direct: null,
   };
   tunnels.set(id, tunnel);
   touchServiceRow(service.id);
@@ -118,19 +224,24 @@ function openTunnel(
       tunnel.pending.push({ data, binary: isBinary });
       return;
     }
-    sendToAgent(tunnel, {
-      t: "svcws",
-      id,
-      op: "send",
-      data: data.toString("base64"),
-      binary: isBinary,
-    });
+    forwardToService(tunnel, data, isBinary);
   });
 
   browser.on("close", (code, reason) => {
     if (tunnel.closed) return;
     tunnel.closed = true;
     tunnels.delete(id);
+    if (tunnel.direct) {
+      try {
+        tunnel.direct.close(
+          serviceCloseCode(code),
+          String(reason || "browser closed").slice(0, 120),
+        );
+      } catch {
+        /* already gone */
+      }
+      return;
+    }
     sendToAgent(tunnel, {
       t: "svcws",
       id,
@@ -141,6 +252,11 @@ function openTunnel(
   });
 
   browser.on("error", () => closeBrowser(tunnel, 1011, "browser socket failed"));
+
+  if (host.config.kind === "local") {
+    openDirectTunnel(tunnel, service, path, protocols);
+    return;
+  }
 
   const opened = sendToAgent(tunnel, {
     t: "svcws",
@@ -229,7 +345,7 @@ export function handleServiceUpgrade(
     }
     service = getService(user.id, decodeURIComponent(segments[2]));
     host = service ? getHost(user.id, service.hostId) : null;
-    path = `/${segments.slice(3).join("/")}${url.search}`;
+    path = serviceSocketPath(`/${segments.slice(3).join("/")}`, url.search);
   } else {
     const hostname = (String(request.headers.host ?? "").split(":")[0] ?? "").toLowerCase();
     const label = hostname.split(".")[0] ?? "";
@@ -243,7 +359,7 @@ export function handleServiceUpgrade(
         return;
       }
       host = getHost(service.userId, service.hostId);
-      path = `${url.pathname}${url.search}`;
+      path = serviceSocketPath(url.pathname, url.search, true);
     }
   }
 

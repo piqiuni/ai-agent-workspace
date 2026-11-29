@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-11-29
-- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 与 WP3 继续实施；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同已实现
+- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 与 WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket 首切片已实现，WP5.4 仍待真实 HMR 与 UI 验收；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同已实现
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 
 ## GitHub 跟踪
@@ -293,12 +293,18 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [x] WP5.3b 汇总持久化委派失败与 `completed_with_diff` 结果，提供只读 Review 跳转；不在收件箱中重试、清理、合并或应用。
 - [ ] WP5.3c 汇总会话/turn 失败与 Host 恢复历史；依赖 WP6.3 的持久状态/事件模型，不从当前在线状态推断恢复事件。
 - [ ] WP5.4 远程 HTTP/WebSocket 服务预览，支持 Vite HMR；服务凭证和 Hub 会话 Cookie 分离。
+- [x] WP5.4a 固定 loopback HTTP 与 Cookie/redirect 策略；增加 local Host WebSocket 隧道并保持既有 Agent `svcws` 隧道，拒绝未验证的 SSH Host 直连。
+- [ ] WP5.4b 验收真实浏览器 Vite HMR 与预览 UI；明确 hostname/path-prefix 能力和安全提示，再按 SSH runtime 生命周期评估 SSH Host WebSocket。
 - [ ] WP5.5 评估 PWA 安装、推送和离线壳；先交付响应式网页，不让 PWA 成为远程访问的阻塞依赖。
 - [ ] WP5.6 确认部署入口（子域名/路径、Tailscale/自管隧道/Relay）与 Cookie、CSP、CSRF 边界。
 
 **WP5.3a 已完成切片：**新增跨 Host 的只读审批列表，每次刷新先读取最新 Host 状态，再调用现有 `GET /api/hosts/:id/requests`；只投影在线 Host 上带 thread ID 的 Codex command/file-change approval。Host + request ID 组成列表键；禁用 Host 跳过，单 Host 扫描错误、offline、auth-required、unknown/未观察在线状态均单独提示，不能被误报成“无待处理审批”；未支持或不可路由的 request 计数但不伪装成空列表。一次 Hub 快照同时返回 requests、connected、hostStatus；顶层 Host 列表/扫描失败会清除上次成功的审批行，不把旧审批显示为当前待处理项。入口位于桌面 Rail 与窄屏 Rail；点击 `Open` 关闭收件箱并跳转到对应 Host/session，实际审批操作仍由原会话提供。没有新增服务端路由或收件箱审批写操作。新增投影单测与隔离浏览器 smoke：1440px/390px 验证空/未知状态、审批列表、刷新失败后的清空与恢复、会话跳转、审批及通用 request 回执 POST 为零、无横向溢出。验证：`npm run typecheck`、`npm test`（167/167）、`npm run build`、`npm run smoke:approval-inbox`、`git diff --check`。尚未覆盖其他 server-request 类型、会话/turn 失败历史、委派/Diff 聚合或真实 Codex/SSH 审批场景。
 
 **WP5.3b 已完成切片：**复用 `GET /api/delegations` 返回的持久化 plan + `execution`，只投影 `failed` 与 `completed_with_diff` 两种 terminal execution；按 `endedAt ?? updatedAt` 倒序，同一 plan 最多一条，不读取 queue 或 Host 当前状态，不展示 queued/running/canceled。收件箱新增只读 Delegation results 区域，`Review` 只关闭收件箱并打开现有 `DelegationReviewDialog`，并尽可能通过 `initialDelegationId` 直接选中对应 plan；预选只影响详情读取，不创建 intent、不重试、不清理、不合并、不应用。新增纯投影单测与隔离 smoke：创建 with-diff 与持久化 failed 两种历史结果，覆盖空态、排序、失败/差异行、预选跳转、零委派写请求和 1440px/390px 无横向溢出。验证：`npm run typecheck`、`npm test`（171/171）、`npm run build`、`npm run smoke:delegation-inbox`、`git diff --check`。WP5.3 总项仍未完成，下一步 WP5.3c 依赖 WP6.3 的持久状态/事件模型。
+
+**WP5.4a 已完成切片：**服务 loopback scheme 固定为 HTTP，不采用客户端 `x-forwarded-scheme`；转发请求剥离 `ch_session`/`ch_service`。path-prefix 模式把 root-relative redirect 约束到当前服务路径并丢弃上游全部 `Set-Cookie`；hostname 模式归一化反斜杠/多斜杠 network-path、抑制 scheme 绝对 redirect、丢弃上游伪造的 Hub Cookie 名称并移除 `Domain` 属性，使其余应用 Cookie 保持当前服务子域 host-only。WebSocket 对 `local` Host 使用 `127.0.0.1:<port>` 直连；`agent` Host 继续复用既有 `svcws` 帧隧道；`ssh` Host 不新增未经验证的直连。WS 鉴权仍在 Hub 边界完成；hostname 模式移除服务认证用的 `token` query，path-prefix 模式保留应用 query；Hub/service Cookie 不复制到 WS 握手，disabled Host 不拨号，保留预连接缓冲上限和关闭清理。
+
+验证：`npm run typecheck`、`npm run build`、`npm test`（179/179；测试脚本先单次构建 `server/dist`，独立测试运行时在产物陈旧时使用私有 fixture 目录，避免共享输出竞态）、`node --import tsx --test server/test/service-sockets.test.ts`（6/6）、`git diff --check`。剩余边界：没有真实浏览器/Vite HMR 验收；本地 echo WS 测试不等价于完整 HMR。path-prefix 仍与 Hub 同源且不转发应用 Cookie，不能声称为安全隔离；hostname 模式只保留 host-only Cookie，绝对 Location 被抑制，应用需使用相对 redirect。服务预览 UI 的 Host 能力提示、用户确认、实际端口映射体验及 SSH-kind WebSocket 仍未完成，因此 WP5.4、WP5 与 Issue #6 均保持进行中。
 
 **WP5.6a 已完成切片：**新增认证接口 `GET /api/auth/remote-entry`、纯 descriptor `server/src/remoteEntry.ts` 与 Settings 的 read-only “Remote entry” 面板。响应区分 `loopback`、`all_interfaces` 和 `specific_address`，并明确记录当前 Cookie 为 `HttpOnly`/`SameSite=Lax`/非 `Secure`，CSRF 未强制、CSP 未设置、Relay 未配置，同时列出 warnings。`Cache-Control: no-store`；不改变 bind、Cookie、CSRF、CSP 或 Relay，不提供配对、公网暴露或远程写操作。路由挂在现有 `authRouter`，未修改 `index.ts` 的共享路由表。测试覆盖 bind 分类、descriptor、认证 401/200、响应形状、`no-store` 和前端只读视图。
 

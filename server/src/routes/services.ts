@@ -12,6 +12,10 @@ import {
   type ServiceRecord,
 } from "../services.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
+import {
+  serviceProxyResponseHeaders,
+  type ServiceProxyMode,
+} from "../serviceProxyPolicy.js";
 
 export const servicesRouter = express.Router();
 export const serviceProxyRouter = express.Router();
@@ -69,18 +73,6 @@ servicesRouter.delete("/:id/services/:sid", requireUser, (req: Request, res: Res
   res.json({ ok: deleteService(user.id, String(req.params.sid)) });
 });
 
-const HOP_BY_HOP = new Set([
-  "connection",
-  "keep-alive",
-  "proxy-authenticate",
-  "proxy-authorization",
-  "te",
-  "trailer",
-  "transfer-encoding",
-  "upgrade",
-  "content-length",
-]);
-
 function proxyPath(req: Request): string {
   const wildcard = (req.params as Record<string, string | undefined>)[0] ?? "";
   const raw = String(req.url ?? "");
@@ -95,6 +87,7 @@ async function proxyService(
   userId: string,
   service: ServiceRecord,
   path: string,
+  mode: ServiceProxyMode,
 ): Promise<void> {
   const host = getHost(userId, service.hostId);
   if (!host) {
@@ -129,18 +122,15 @@ async function proxyService(
       ),
       body,
     });
-    const cookies: string[] = [];
-    for (const [key, value] of result.headers) {
-      const name = key.toLowerCase();
-      if (HOP_BY_HOP.has(name)) continue;
-      if (name === "set-cookie") cookies.push(value);
-      else if (name === "location" && value.startsWith("/") && !value.startsWith("/svc/")) {
-        res.setHeader("location", `/svc/${service.id}${value}`);
-      } else {
-        res.setHeader(key, value);
-      }
+    const forwarded = serviceProxyResponseHeaders(
+      result.headers,
+      mode,
+      service.id,
+    );
+    for (const [key, value] of forwarded.headers) {
+      res.setHeader(key, value);
     }
-    if (cookies.length) res.setHeader("set-cookie", cookies);
+    if (forwarded.cookies.length) res.setHeader("set-cookie", forwarded.cookies);
     res.status(result.status);
     if (req.method === "HEAD") res.end();
     else res.end(result.body);
@@ -156,7 +146,7 @@ async function proxy(req: Request, res: Response): Promise<void> {
     res.status(404).json({ error: "service not found" });
     return;
   }
-  await proxyService(req, res, user.id, service, proxyPath(req));
+  await proxyService(req, res, user.id, service, proxyPath(req), "path-prefix");
 }
 
 /**
@@ -188,7 +178,14 @@ export function serviceRefererProxy(req: Request, res: Response, next: () => voi
   }
   const queryIndex = req.url.indexOf("?");
   const query = queryIndex >= 0 ? req.url.slice(queryIndex) : "";
-  void proxyService(req, res, user.id, service, `${req.path}${query}`);
+  void proxyService(
+    req,
+    res,
+    user.id,
+    service,
+    `${req.path}${query}`,
+    "path-prefix",
+  );
 }
 
 export function serviceHostProxy(req: Request, res: Response, next: () => void): void {
@@ -221,7 +218,7 @@ export function serviceHostProxy(req: Request, res: Response, next: () => void):
   const parsed = new URL(req.originalUrl, "http://localhost");
   parsed.searchParams.delete("token");
   const path = `${parsed.pathname}${parsed.search}`;
-  void proxyService(req, res, service.userId, service, path);
+  void proxyService(req, res, service.userId, service, path, "hostname");
 }
 
 serviceProxyRouter.all("/:sid", requireUser, proxy);

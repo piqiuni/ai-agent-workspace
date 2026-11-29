@@ -1,16 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { prepareServerDist } from "./dist-fixture.ts";
 
-const repo = path.resolve(import.meta.dirname, "..", "..");
-
-function compileOnce() {
-  execFileSync(process.execPath, ["node_modules/typescript/bin/tsc", "-p", "server/tsconfig.json"], {
-    cwd: repo,
-    stdio: "ignore",
-  });
-}
+const distDir = prepareServerDist();
+const distModule = (name: string) => pathToFileURL(path.join(distDir, name)).href;
 
 type FakeCliOutcome = "found" | "missing" | "timeout";
 
@@ -46,8 +41,7 @@ function localHost(id: string, userId: string) {
 }
 
 test("provider probe fixture distinguishes found, missing and timeout", async () => {
-  compileOnce();
-  const probe = await import("../dist/provider-probe.js");
+  const probe = await import(distModule("provider-probe.js"));
   const host = localHost("probe-outcomes", "probe-user");
 
   const found = await probe.probeProvider("probe-user", host, "codex", {
@@ -79,9 +73,8 @@ test("provider probe fixture distinguishes found, missing and timeout", async ()
 });
 
 test("provider probe cache is reused until it expires and descriptors surface it", async () => {
-  compileOnce();
-  const probe = await import("../dist/provider-probe.js");
-  const providers = await import("../dist/providers.js");
+  const probe = await import(distModule("provider-probe.js"));
+  const providers = await import(distModule("providers.js"));
   const host = localHost("probe-cache", "probe-user");
   const now = Date.now();
   let calls = 0;
@@ -118,8 +111,7 @@ test("provider probe cache is reused until it expires and descriptors surface it
 });
 
 test("provider probe reports unsupported without launching on other Host kinds", async () => {
-  compileOnce();
-  const probe = await import("../dist/provider-probe.js");
+  const probe = await import(distModule("provider-probe.js"));
   const host = {
     id: "probe-ws",
     userId: "probe-user",

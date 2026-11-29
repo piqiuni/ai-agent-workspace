@@ -1,16 +1,12 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import { prepareServerDist } from "./dist-fixture.ts";
 
-const repo = path.resolve(import.meta.dirname, "..", "..");
-
-function compileOnce() {
-  execFileSync(process.execPath, ["node_modules/typescript/bin/tsc", "-p", "server/tsconfig.json"], {
-    cwd: repo,
-    stdio: "ignore",
-  });
-}
+const distDir = prepareServerDist();
+const distModule = (name: string) => pathToFileURL(path.join(distDir, name)).href;
 
 type Semantics = {
   platform: "win32" | "posix" | "unknown";
@@ -23,14 +19,11 @@ const win32: Semantics = { platform: "win32", caseSensitivity: "insensitive", ho
 const unknown: Semantics = { platform: "unknown", caseSensitivity: "unknown", homePath: null };
 
 test("compiled host path resolver loads", () => {
-  compileOnce();
-  assert.ok(true);
+  assert.ok(fs.existsSync(path.join(distDir, "hostPath.js")));
 });
 
 test("posix workspace references resolve lexically", async () => {
-  const { parseWorkspaceRef, resolveWorkspaceRef, normalizeHostAbsolutePath } = await import(
-    "../dist/hostPath.js"
-  );
+  const { parseWorkspaceRef, resolveWorkspaceRef, normalizeHostAbsolutePath } = await import(distModule("hostPath.js"));
 
   assert.deepEqual(parseWorkspaceRef("workspace:ws-1/src/main.ts"), {
     workspaceId: "ws-1",
@@ -64,7 +57,7 @@ test("posix workspace references resolve lexically", async () => {
 });
 
 test("win32 drive and UNC roots normalize without trusting Gateway shape", async () => {
-  const { normalizeHostAbsolutePath, resolveWorkspaceRef } = await import("../dist/hostPath.js");
+  const { normalizeHostAbsolutePath, resolveWorkspaceRef } = await import(distModule("hostPath.js"));
 
   assert.equal(normalizeHostAbsolutePath("c:/Work/Repo/", win32), "C:\\Work\\Repo");
   assert.equal(normalizeHostAbsolutePath("C:\\", win32), "C:\\");
@@ -88,9 +81,7 @@ test("win32 drive and UNC roots normalize without trusting Gateway shape", async
 });
 
 test("unknown semantics reject absolute paths instead of guessing", async () => {
-  const { normalizeHostAbsolutePath, resolveWorkspaceRef, HostPathError } = await import(
-    "../dist/hostPath.js"
-  );
+  const { normalizeHostAbsolutePath, resolveWorkspaceRef, HostPathError } = await import(distModule("hostPath.js"));
 
   for (const value of ["/home/dev", "C:\\work", "\\\\srv\\share"]) {
     assert.throws(
@@ -110,9 +101,7 @@ test("unknown semantics reject absolute paths instead of guessing", async () => 
 });
 
 test("bare paths, NUL bytes, absolute mixes and escapes are rejected", async () => {
-  const { parseWorkspaceRef, resolveWorkspaceRef, HostPathError } = await import(
-    "../dist/hostPath.js"
-  );
+  const { parseWorkspaceRef, resolveWorkspaceRef, HostPathError } = await import(distModule("hostPath.js"));
 
   const code = (expected: string) => (error: unknown) =>
     error instanceof HostPathError && error.code === expected;
@@ -149,7 +138,7 @@ test("bare paths, NUL bytes, absolute mixes and escapes are rejected", async () 
 });
 
 test("wrong-platform roots and device paths are rejected", async () => {
-  const { normalizeHostAbsolutePath, HostPathError } = await import("../dist/hostPath.js");
+  const { normalizeHostAbsolutePath, HostPathError } = await import(distModule("hostPath.js"));
 
   const code = (expected: string) => (error: unknown) =>
     error instanceof HostPathError && error.code === expected;
@@ -168,7 +157,7 @@ test("wrong-platform roots and device paths are rejected", async () => {
 });
 
 test("scope checks honour case sensitivity at the boundary", async () => {
-  const { isHostPathWithinScope } = await import("../dist/hostPath.js");
+  const { isHostPathWithinScope } = await import(distModule("hostPath.js"));
 
   assert.equal(isHostPathWithinScope("C:\\Work\\Repo", "c:/work/repo/src", win32), true);
   assert.equal(isHostPathWithinScope("C:\\Work\\Repo", "C:\\Work\\Repo2", win32), false);
@@ -194,7 +183,7 @@ test("scope checks honour case sensitivity at the boundary", async () => {
 });
 
 test("host semantics default to unknown and never inherit the Gateway OS", async () => {
-  const { hostPathSemanticsFrom } = await import("../dist/hostPath.js");
+  const { hostPathSemanticsFrom } = await import(distModule("hostPath.js"));
 
   assert.deepEqual(hostPathSemanticsFrom({}), unknown);
   assert.deepEqual(hostPathSemanticsFrom({ platform: "posix" }), {
@@ -214,7 +203,7 @@ test("host semantics default to unknown and never inherit the Gateway OS", async
 });
 
 test("~ expands only from a Host-reported home path", async () => {
-  const { expandHostHomePath, HostPathError } = await import("../dist/hostPath.js");
+  const { expandHostHomePath, HostPathError } = await import(distModule("hostPath.js"));
 
   assert.equal(expandHostHomePath("/home/dev/project", posix), "/home/dev/project");
   assert.equal(expandHostHomePath("~", posix), "/home/dev");

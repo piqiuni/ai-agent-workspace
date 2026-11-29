@@ -4,23 +4,18 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import { prepareServerDist } from "./dist-fixture.ts";
 
-const repo = path.resolve(import.meta.dirname, "..", "..");
+const distDir = prepareServerDist();
+const distModule = (name: string) => pathToFileURL(path.join(distDir, name)).href;
+
 const dataDir = path.join(os.tmpdir(), `codex-hub-disabled-${crypto.randomUUID()}`);
 fs.mkdirSync(dataDir, { recursive: true });
 process.env.CODEX_HUB_DATA = dataDir;
 
-function compileOnce() {
-  execFileSync(process.execPath, ["node_modules/typescript/bin/tsc", "-p", "server/tsconfig.json"], {
-    cwd: repo,
-    stdio: "ignore",
-  });
-}
-
 test("compiled disabled guards load", () => {
-  compileOnce();
-  assert.ok(true);
+  assert.ok(fs.existsSync(path.join(distDir, "hostDisabled.js")));
 });
 
 test("disabled Host primitives refuse without spawning", async () => {
@@ -29,9 +24,9 @@ test("disabled Host primitives refuse without spawning", async () => {
     runRemote,
     runRemoteAsync,
     runRemoteInput,
-  } = await import("../dist/rpc/host-connection.js");
-  const { HostDisabledError } = await import("../dist/hostDisabled.js");
-  const { connectionFor, observedConnectionFor } = await import("../dist/hub.js");
+  } = await import(distModule("rpc/host-connection.js"));
+  const { HostDisabledError } = await import(distModule("hostDisabled.js"));
+  const { connectionFor, observedConnectionFor } = await import(distModule("hub.js"));
 
   const config = {
     name: "disabled fixture",
@@ -82,8 +77,8 @@ test("disabled Host primitives refuse without spawning", async () => {
 
 test("disabled Host blocks agent adapters before sending frames", async () => {
   const { agentExecForConfig, agentQueueForConfig, agentServiceForConfig, agentTailForConfig } =
-    await import("../dist/agents.js");
-  const { HostDisabledError } = await import("../dist/hostDisabled.js");
+    await import(distModule("agents.js"));
+  const { HostDisabledError } = await import(distModule("hostDisabled.js"));
   const config = {
     name: "disabled agent",
     kind: "agent",
@@ -100,8 +95,8 @@ test("disabled Host blocks agent adapters before sending frames", async () => {
 
 test("disabled Host blocks AGY before touching agent state", async () => {
   const { interruptAgyConversation, listAgyConversations, openAgyConversation, sendAgyMessage } =
-    await import("../dist/agy.js");
-  const { HostDisabledError } = await import("../dist/hostDisabled.js");
+    await import(distModule("agy.js"));
+  const { HostDisabledError } = await import(distModule("hostDisabled.js"));
   const host = {
     id: "disabled-agy",
     userId: "disabled-user",
@@ -142,8 +137,8 @@ test("disabled Host blocks AGY before touching agent state", async () => {
 });
 
 test("disabled Host blocks Claude discovery before reading metadata", async () => {
-  const { discoverClaudeSessions } = await import("../dist/claude.js");
-  const { HostDisabledError } = await import("../dist/hostDisabled.js");
+  const { discoverClaudeSessions } = await import(distModule("claude.js"));
+  const { HostDisabledError } = await import(distModule("hostDisabled.js"));
 
   await assert.rejects(
     discoverClaudeSessions({
