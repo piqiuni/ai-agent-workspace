@@ -5,6 +5,8 @@ import path from "node:path";
 import test from "node:test";
 
 import {
+  buildObserverScript,
+  buildObserverSshArgs,
   buildPreflightScript,
   buildSshArgs,
   configFromEnv,
@@ -196,6 +198,29 @@ test("preflight pins OpenSSH to an empty client config source", () => {
   assert.equal(configOption, 0);
   assert.equal(args[configOption + 1], emptyConfig);
   assert.equal(args.filter((arg) => arg === "-F").length, 1);
+});
+
+test("observer preflight is read-only and never starts app-server", () => {
+  const config = configFromEnv(validEnv);
+  const args = buildObserverSshArgs(config);
+  const script = buildObserverScript(config);
+  const emptyConfig = process.platform === "win32" ? "NUL" : "/dev/null";
+
+  assert.equal(args[0], "-F");
+  assert.equal(args[1], emptyConfig);
+  assert.ok(args.includes("BatchMode=yes"));
+  assert.ok(args.includes("StrictHostKeyChecking=yes"));
+  assert.ok(args.includes(`UserKnownHostsFile=${config.knownHostsPath}`));
+  assert.equal(args.at(-5), "--");
+  assert.equal(args.at(-4), `${config.user}@${config.host}`);
+  assert.equal(args.at(-3), "sh");
+  assert.equal(args.at(-2), "-c");
+  assert.match(script, /observer_protocol=unavailable/);
+  assert.match(script, /observer_read_only=true/);
+  assert.match(script, /observer_model=false/);
+  assert.match(script, /observer_shell=false/);
+  assert.match(script, /observer_session=false/);
+  assert.doesNotMatch(script, /app-server|thread\/start|turn\/start|exec|rm -rf|mkdir/);
 });
 
 test("preflight report must match config and stay inside the remote root", () => {

@@ -11,16 +11,18 @@
 ```powershell
 npm run typecheck
 npm test
+npm run smoke:ssh-observer
 ```
 
 | 检查 | 结果 | 覆盖范围 |
 | --- | --- | --- |
 | `npm run typecheck` | 通过 | Hub 与 Web TypeScript 类型检查 |
-| `npm test` | 通过，309/309 | 编译加载、密码与会话签名、媒体类型识别、rollout 扫描、共享 API vocabulary、实体身份、幂等并发、disabled Host 守卫、Host 路径解析、API smoke test、Composer 本地草稿、设备配对 API/UI 投影、Host 表单投影、旧 Host 映射/media ref 保留与可选 SSH 字段显式清空、SSH/WS 断线与认证失败分类、Host 生命周期事件历史、显式 Provider turn 失败事件历史、委派运行时合同与 CAS、WP8.3a 取消竞态/结果脱敏与序列化/跨用户校验、Codex native structured adapter 合同、HostExecutor ownership/user/root/worktree fail-closed、taskPrompt/cancelEpoch 透传、events/collect/cancel/断线 unknown 生命周期、真实 WebSocket HostConnection native lifecycle fixture、HostConnection 只读观察订阅、deterministic observer event-stream fixture、Codex observer 前端 descriptor/event gate、HTTP runtime start/events/collect/status/cancel gate、Host `providers` capability hint、SSH/WS runtime capability gate、WSL structured HostExecutor transport fixture、SSH fixture 契约和 Tier-2 preflight 审计 |
+| `npm test` | 通过，310/310 | 编译加载、密码与会话签名、媒体类型识别、rollout 扫描、共享 API vocabulary、实体身份、幂等并发、disabled Host 守卫、Host 路径解析、API smoke test、Composer 本地草稿、设备配对 API/UI 投影、Host 表单投影、旧 Host 映射/media ref 保留与可选 SSH 字段显式清空、SSH/WS 断线与认证失败分类、Host 生命周期事件历史、显式 Provider turn 失败事件历史、委派运行时合同与 CAS、WP8.3a 取消竞态/结果脱敏与序列化/跨用户校验、Codex native structured adapter 合同、HostExecutor ownership/user/root/worktree fail-closed、taskPrompt/cancelEpoch 透传、events/collect/cancel/断线 unknown 生命周期、真实 WebSocket HostConnection native lifecycle fixture、HostConnection 只读观察订阅、deterministic observer event-stream fixture、Codex observer 前端 descriptor/event gate、HTTP runtime start/events/collect/status/cancel gate、Host `providers` capability hint、SSH/WS runtime capability gate、WSL structured HostExecutor transport fixture、SSH observer preflight contract、SSH fixture 契约和 Tier-2 preflight 审计 |
 | `npm run smoke:host-dialog` | 通过 | Playwright + 隔离 Hub + 禁用 SSH Host fixture：HostDialog 创建/编辑 `sshKnownHostsPath`/`codexSshTransport` 回写、默认 `proxy`、切换到非 SSH 后不提交这两项、390px 无横向溢出 |
 | `npm run smoke:device-pairing` | 通过 | Playwright + 隔离 Hub：Settings 显示 blocked → 创建 201 pending → 短码/过期 → 重复创建 409 → 清 Cookie 后 401；1440px/390px 无横向溢出 |
 | `npm run smoke:providers` | 通过 | Playwright + 隔离 Hub + Codex/AGY fixture：Provider 能力筛选、原生 `/` 拦截、`@file` 选择；1440px/390px 输入草稿后刷新并重新选择会话，确认本地草稿恢复；无横向溢出 |
 | `npm run smoke:approval-inbox` | 通过 | Playwright + 隔离 Hub：审批与委派结果收件箱、Host failures and recovery 与 Session failures 区域、刷新失败清空、会话/Review 跳转、1440px/390px 无横向溢出 |
+| `npm run smoke:ssh-observer` | 默认拒绝 | 未设置 `CODEX_SSH_TIER2_OBSERVER_ALLOW=1` 时零网络；显式开启后才进入 Tier-2 隔离 SSH preflight，当前只检查路径/分支/CLI 版本并固定报告 `protocol=unavailable` |
 
 API smoke test 使用临时数据库、回环本地 Host 和独立测试用户；不调用真实模型，不访问生产数据。每次更新基线时应重新执行并记录提交号和结果。
 
@@ -73,7 +75,7 @@ Vite 将 `/api` 和 `/svc` 转发到 Hub，并为两条路径启用 WebSocket up
 | Agent Host 遥测 | `GET /api/hosts/:id/telemetry`、Agent `exec`/`execResult` | 已覆盖：隔离 Agent fixture 通过 outbound 帧执行只读脚本，返回 fresh CPU/内存/磁盘、采样时间和空错误；WS 继续 unsupported；15 秒缓存与 stale/offline 逻辑未改 | POSIX 非 Linux Agent unsupported；Windows Agent exec 未验收，可能 offline；未接真实开发机 Agent，未验收 exec 超时/断线中途 |
 | Agent Host 推荐 | `rankHostRecommendations`、`GET /api/hosts/recommendation`、New Session Host 选择 | 已覆盖：enabled Agent 与 local/SSH 按同一 fresh headroom 排序；API fixture 断言 Agent 进入 recommendations 且未列为 unsupported；WS unsupported、stale/offline/error 排除原因不变；前端仍为人工确认 | 仅资源 headroom，不代表 Provider/模型可用；Windows Agent 遥测未验收，可能 offline 排除 |
 | Session/turn 失败历史 | `turn/completed`、`turn_failures`、`GET /api/sessions/failures`、Approval inbox | 已覆盖：仅显式 `turn.status=failed` 写入；completed/interrupted/缺失字段拒绝；路径脱敏、500 字符上限、同 Host/thread/turn 去重、每 Host 200 条、用户/Host 过滤、未知 Host 404；重复通知只保留一条且只读端点不调用 Provider | 外部 desktop 会话若未向 Hub transport 发出 `turn/completed` 仍不可见；未接真实 SSH/远端故障验收 |
-| Tier-2 SSH 集成安全骨架 | `scripts/smoke-codex-ssh-tier2.mjs`、`scripts/tier2-preflight.mjs`、`scripts/tier2-ssh-config.mjs`、`scripts/tier2-profiles/` | 已覆盖：默认 dry-run 零网络；缺失/不安全配置退出 1；专用非 root 账号、root 内 key/known_hosts、远端唯一根、隔离 `CODEX_HOME`/workspace、受保护 branch、合成模型 endpoint、严格 SSH 参数与只读 preflight 脚本；named profile、显式环境覆盖、未知/重复/门控键拒绝、缺失 profile、`{runId}` 显式展开、known_hosts 目标条目和单次 runner 编排 | 未连接真实主机；Gateway Host/会话/审批生命周期和断连清理仍未实现 |
+| Tier-2 SSH 集成安全骨架 | `scripts/smoke-codex-ssh-tier2.mjs`、`scripts/smoke-codex-cli-observer.mjs`、`scripts/tier2-preflight.mjs`、`scripts/tier2-ssh-config.mjs`、`scripts/tier2-profiles/` | 已覆盖：默认 dry-run 零网络；缺失/不安全配置退出 1；专用非 root 账号、root 内 key/known_hosts、远端唯一根、隔离 `CODEX_HOME`/workspace、受保护 branch、合成模型 endpoint、严格 SSH 参数与只读 preflight 脚本；named profile、显式环境覆盖、未知/重复/门控键拒绝、缺失 profile、`{runId}` 显式展开、known_hosts 目标条目和单次 runner 编排；observer preflight 只读检查隔离路径、分支和 CLI 版本，并明确 `protocol=unavailable` | 未连接真实主机；未启动真实 app-server；Gateway Host/会话/审批生命周期和断连清理仍未实现 |
 | Host 路径语义与 Workspace 引用 | `contracts.ts`、`server/src/hostPath.ts` | 已覆盖：POSIX / win32 drive / UNC 词法归一化；显式 Host 语义；`unknown` 拒绝绝对路径；bare path、NUL、`..`、绝对路径混入、错误平台、设备路径、跨 Workspace 和大小写边界拒绝 | 尚无 Host adapter 上报并持久化语义、verified `PathMapping`、HTTP 路由或真实远端路径存在性校验 |
 | Codex 会话列表 | `GET /api/hosts/:id/sessions` | 部分覆盖：API smoke test 检查响应形状 | 测试允许空列表；需加入可控 app-server fixture 验证游标、搜索和状态 |
 | Codex 会话读取 | `GET /api/hosts/:id/sessions/:sid` | 条件覆盖：只有本机返回至少一条会话时读取 detail | 空环境时跳过；需要确定性 transcript fixture |
@@ -90,7 +92,7 @@ Vite 将 `/api` 和 `/svc` 转发到 Hub，并为两条路径启用 WebSocket up
 | HTTP 服务代理 | `/svc/:sid/*` | 已覆盖：WSL SSH Host 通过受限 stdio app-server fixture 返回 loopback HMR 页面；既有 local/Agent fixture 继续回归 | 受限 fixture 不代表真实 Codex app-server；仍需覆盖路径、查询、请求体、响应头、重定向、Referer 和未授权矩阵 |
 | WebSocket 服务映射 | `/svc/:sid/*` upgrade、SSH `ssh -N -L`、Agent `svcws` | 条件覆盖：proxy 与 managed-websocket 两条 WSL Tier-1 smoke 均由真实 Edge 验证 SSH `/svc/<id>/hmr`、`vite-hmr`、HMR 更新、浏览器关闭释放和远端停止断连；单测覆盖 1011 forward-exit | 仍需真实 Tier-2 Host、双向二进制/队列上限/未授权矩阵和 UI capability gate；SSH UI 继续只承诺 HTTP |
 
-自动覆盖以 `server/test/*.test.ts`、`web/test/*.test.ts` 和纳入 `npm test` 的 fixture/config tests 为准。当前 `npm test` 309/309 通过证明的是上述自动断言通过（包括 WP8.3a 的取消竞态、结果脱敏/序列化、跨用户校验、Codex native structured adapter 合同、HostExecutor fail-closed seam、DB resolver ownership/root/worktree 复核、WSL Tier-1 structured transport fixture、deterministic observer event-stream fixture、Codex observer 前端 descriptor/event gate、HTTP runtime latest summary null/record 语义），不代表上表“未覆盖”路径已经验收。Runtime HTTP 入口的真实 Provider native event stream 仍未接入。
+自动覆盖以 `server/test/*.test.ts`、`web/test/*.test.ts` 和纳入 `npm test` 的 fixture/config tests 为准。当前 `npm test` 310/310 通过证明的是上述自动断言通过（包括 WP8.3a 的取消竞态、结果脱敏/序列化、跨用户校验、Codex native structured adapter 合同、HostExecutor fail-closed seam、DB resolver ownership/root/worktree 复核、WSL Tier-1 structured transport fixture、deterministic observer event-stream fixture、Codex observer 前端 descriptor/event gate、SSH observer preflight contract、HTTP runtime latest summary null/record 语义），不代表上表“未覆盖”路径已经验收。Runtime HTTP 入口的真实 Provider native event stream 仍未接入。
 
 ## 真实 Provider 验收约束
 

@@ -528,6 +528,39 @@ export function buildPreflightScript(config) {
   ].join("; ");
 }
 
+/**
+ * Read-only observer probe. This deliberately does not start app-server:
+ * protocol initialization can create session state and may reach a model.
+ * Keep the boundary explicit until a disposable synthetic app-server contract
+ * is available on the target host.
+ */
+export function buildObserverScript(config) {
+  const codex = shellQuote(config.codexBin);
+  return [
+    "set -eu",
+    `test -d ${shellQuote(config.codexHome)}`,
+    `test -d ${shellQuote(config.workspace)}`,
+    `cd ${shellQuote(config.workspace)} && test "$(git rev-parse --abbrev-ref HEAD)" = ${shellQuote(config.branch)}`,
+    `export CODEX_HOME=${shellQuote(config.codexHome)}`,
+    `printf "observer_user=%s\\n" "$(id -un)"`,
+    `printf "observer_workspace=%s\\n" "$(pwd -P)"`,
+    `printf "observer_codex_home=%s\\n" "$CODEX_HOME"`,
+    `printf "observer_codex_bin=%s\\n" "$(command -v ${codex} 2>/dev/null || true)"`,
+    `printf "observer_codex_version=%s\\n" "$(command -v ${codex} >/dev/null 2>&1 && ${codex} --version 2>/dev/null | head -n 1 || true)"`,
+    'printf "observer_protocol=unavailable\\n"',
+    'printf "observer_read_only=true\\n"',
+    'printf "observer_model=false\\n"',
+    'printf "observer_shell=false\\n"',
+    'printf "observer_session=false\\n"',
+  ].join("; ");
+}
+
+export function buildObserverSshArgs(config) {
+  const args = buildSshArgs(config).slice(0, -5);
+  args.push("--", `${config.user}@${config.host}`, "sh", "-c", buildObserverScript(config));
+  return args;
+}
+
 export function buildSshArgs(config) {
   const args = [
     "-F", EMPTY_SSH_CONFIG_SOURCE,
