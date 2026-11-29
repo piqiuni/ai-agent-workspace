@@ -1,7 +1,7 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.6 已实现并验证；WP3 进行中；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据均已完成相应切片
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.6 已实现并验证；WP3 进行中；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同均已完成相应切片
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
 - 下一步：WP6.4b 已提供人工 merge/apply 只读 preflight，下一步实现显式确认/放弃状态与受控串行调度；WP8.6a 的受限计划评审继续停留在声明合同。并行推进 Provider approval replay、WP5 远程网页/手机入口和 Tier-2 真实 SSH harness；本机 TUI attach、远端 PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
@@ -28,6 +28,26 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP3.4/WP3.5 provider capability labels and input pass-through
+
+- 契约：新增纯 `web/src/lib/providerCapability.ts`，把 `CapabilitySupport` 统一映射为 `Supported | Unknown | Not supported` 与 `ok | warn | muted` tone；`availability` 也有稳定标签。缺失 descriptor 一律报告 `unknown`，不从 Provider 名称推断。
+- Composer：`send`/`interrupt` 仅由 capability 决定可用性，`unknown` 与 `unsupported` 都关闭写路径，并在输入区上方显示 `Send · Unknown` / `Native / · Not supported` 等 chip，不再只用笼统的 “Sending is unavailable”。
+- 原生输入：`slash: unsupported` 才拦截 slash 形草稿并给出原因；descriptor 存在且为 `supported`/`unknown` 时草稿原样透传，不重写、不伪装本地命令。工作台 `@file` picker 仅在 `mention: unsupported` 时接管 `@`；`supported`/`unknown` 时保持 CLI 输入原样。descriptor 读取失败保留原有保守拦截/兼容行为。
+- 测试：新增 `web/test/provider-capability.test.ts`（6 项），覆盖标签/tone、缺失 descriptor、chip 过滤、slash 拦截/透传、mention picker 边界和未知写路径关闭；已加入 `package.json` 测试清单。
+- 浏览器 smoke：`scripts/smoke-provider-ui.mjs` 增加 Composer capability chip 断言，在 1440px/390px 确认 Codex 的 `Native / · Not supported` 与 `Native @ · Not supported` 可见，并沿用 slash 拦截、`@file` 选择和水平溢出检查。
+- 验证：`npm run typecheck`、`node --import tsx --test web/test/provider-capability.test.ts`（6/6）、`node --import tsx --test server/test/unit.test.ts`（18/18）、`npm run build:web`、`npm run smoke:providers`（1440px/390px）、`git diff --check`。
+- 范围与限制：未触碰 `delegation*` / `remoteEntry*`，未执行真实 CLI、未读取真实会话、未提交。AGY 的 `slash`/`mention: unknown` 现在原样透传而非由工作台拦截；该通道是否真的由 AGY 原生解释仍需 Provider 验收，不能据此声明原生 `/`、`@` 已接入。
+
+### 2026-11-29 · WP5.2/WP5.6 device pairing intent boundary
+
+- 入口：`GET /api/auth/device-pairing` 与 `POST /api/auth/device-pairing` 挂到现有 `authRouter`，未改 `server/src/index.ts`；两者均使用 `requireUser`，未认证返回 401，响应带 `Cache-Control: no-store`。
+- 契约：新增纯 `server/src/devicePairing.ts`，固定 `revision: "device-pairing-v1"`、`readOnly: true`、`autoAuthorize: false`、`authorization.status: "not_granted"`、`grantsSession: false`、`grantsHostAccess: false`。`sessionBoundary` 明确当前用户必须已登录、沿用 `ch_session`、不创建会话、不修改 Cookie；`exposure.publicBindCreated: false`、`entrypoint: "none"`、`relay: "not_configured"`。
+- 状态：没有 pending intent 时返回显式 `blocked` 与 `no_pending_pairing_intent`；`POST` 生成 10 分钟、单次使用的 pending code 并返回 `pending_confirmation`，同一用户在有效期内再次 `POST` 返回 409 `pairing_intent_active`。任意入口都不会自动授权，也不会发放或刷新会话 Cookie。
+- 边界：pending intent 仅存进程内 Map，不落库；没有公网暴露、真实 Relay、长期密钥、设备记录、设备撤销、CSRF/CSP/ Cookie 策略变更，也没有把 code 消费接入任何登录或 Host 授权路径。`consumePairingIntent` 只退休意图并返回布尔值，供后续安全切片使用。
+- 测试：新增 `server/test/device-pairing.test.ts`（4 项）覆盖 blocked、pending 元数据、单次消费与过期、有效期内的 code churn 阻断；`server/test/api.test.ts` 覆盖匿名与认证 GET、POST 201、无 Set-Cookie、pending 读取、重复 POST 409。已加入 `package.json` 测试清单。
+- 验证：`npx tsc -p server/tsconfig.json --noEmit`、`node --import tsx --test server/test/device-pairing.test.ts`、`node --import tsx --test server/test/api.test.ts`、`git diff --check`。
+- 范围与限制：未实现真实设备确认、扫码/配对 UI、设备会话、撤销或远程写操作；本次不 commit，由主线程统一验证。
 
 ### 2026-11-29 · WP6.4b/WP9.4b manual merge/apply read-only preflight
 

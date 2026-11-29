@@ -112,6 +112,9 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     const codexCapability = providers.find((descriptor) => descriptor.provider === "codex");
     assert.equal(codexCapability?.runtimeStatus, "online");
     assert.equal(codexCapability?.version, "0.172.0");
+    const capabilityChips = page.locator(".composer-capability .composer-capability-chip");
+    await capabilityChips.filter({ hasText: "Native / · Not supported" }).waitFor();
+    await capabilityChips.filter({ hasText: "Native @ · Not supported" }).waitFor();
     const input = page.getByRole("textbox", { name: "Message", exact: true });
     await input.fill("/model");
     await page.getByRole("button", { name: "Send message (Ctrl+Enter)", exact: true }).click();

@@ -7,8 +7,10 @@ import {
   currentUser,
   hashPassword,
   requireAdmin,
+  requireUser,
   roleOf,
   setSessionCookie,
+  type AuthenticatedRequest,
 } from "../auth.js";
 import {
   createInitialAdmin,
@@ -22,11 +24,32 @@ import {
 } from "../db.js";
 import { env } from "../env.js";
 import { dropUserConnections } from "../hub.js";
+import { createPairingIntent, describeDevicePairing } from "../devicePairing.js";
 import { remoteEntryRouter } from "./remoteEntry.js";
 
 export const authRouter = express.Router();
 
 authRouter.use("/remote-entry", remoteEntryRouter);
+
+authRouter.get("/device-pairing", requireUser, (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  res.setHeader("Cache-Control", "no-store");
+  res.json(describeDevicePairing(user.id));
+});
+
+authRouter.post("/device-pairing", requireUser, (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  res.setHeader("Cache-Control", "no-store");
+  const intent = createPairingIntent(user.id);
+  if (!intent) {
+    res.status(409).json({
+      error: "a pairing intent is already pending",
+      code: "pairing_intent_active",
+    });
+    return;
+  }
+  res.status(201).json(describeDevicePairing(user.id));
+});
 
 authRouter.get("/setup-status", (_req: Request, res: Response) => {
   res.json({ required: env.allowInitialSetup && listUsers().length === 0 });

@@ -184,9 +184,10 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - 合成 app-server fixture 已覆盖 SSE 首次 snapshot、turn 增量通知和 `Last-Event-ID` 重连重放；断开连接会在 Provider 异步读取期间清理监听器。
 - 合成 app-server fixture 已覆盖会话内审批请求、pending 列表、跨会话回执拒绝，以及正确会话将相同 JSON-RPC ID 和 decision 回传给 Provider。
 - 本机 Codex CLI `0.172.0` 在隔离临时 `CODEX_HOME` 下完成真实 app-server `initialize` 与空 `thread/list`；未使用真实用户会话、未发起模型请求。
-- `/` 边界：app-server `turn/start` 接收的是用户输入，不等价于交互式 TUI 的 slash 命令解析；当前协议检查未发现 TUI slash 命令目录或分发方法。Composer 不再展示伪装成原生命令的本地命令菜单；形如 `/command` 的 Codex 草稿在发送、排队和 steer 前会被拦截并说明当前 Composer 不支持原生 slash 命令，避免静默当普通 prompt 发送。多段 Unix 路径（如 `/home/project/file`）不匹配此拦截。此保护不代表原生命令已接入。
+- `/` 边界：app-server `turn/start` 接收的是用户输入，不等价于交互式 TUI 的 slash 命令解析；当前协议检查未发现 TUI slash 命令目录或分发方法。Composer 不再展示伪装成原生命令的本地命令菜单；Codex descriptor 明确声明 `slash: unsupported`，形如 `/command` 的草稿在发送、排队和 steer 前会被拦截并说明当前 Composer 不支持原生 slash 命令，避免静默当普通 prompt 发送。descriptor 声明 `supported` 或 `unknown` 时不拦截、不改写草稿；描述读取失败时保留保守拦截。多段 Unix 路径（如 `/home/project/file`）不匹配此拦截。此保护不代表原生命令已接入。
 - `@` 边界：工作台继续提供 `@file` 工作区文件选择；其他 Provider 原生 mention 语法不由通用 Composer 重写。
 - WP3.4 已增加只读 runtime capability descriptors：`GET /api/providers` 和按 Host 的 Provider 查询；当前采用保守静态能力，Codex 原生 `slash`/`mention` 标为 unsupported，AGY 未验证能力标为 unknown，Claude 写路径标为 unsupported。New Session 与 Composer 已消费该描述；只读会话控件和更多 Provider 行为仍需继续统一。
+- WP3.4/WP3.5 前端切片：新增纯 `web/src/lib/providerCapability.ts`，统一把 `CapabilitySupport` 映射为 Supported / Unknown / Not supported 与稳定 tone；Composer 只在 capability 非 `supported` 时显示状态 chip，`send`/`interrupt` 的 `unknown` 保持写入关闭。原生输入按 Provider 声明分流：`slash: unsupported` 才拦截并解释，`supported`/`unknown` 原样透传；工作台 `@file` picker 仅在 `mention: unsupported` 时接管 `@`，`supported`/`unknown` 不吞原生命名；descriptor 读取失败时保留既有兼容行为。该切片不新增 Provider 命令 API，也不证明未知通道的 CLI 解释行为。
 - New Session 按 Host 能力筛选可创建目标，Composer 按所选 Host/Provider 的能力控制发送和打断；Claude 仅支持索引发现，未支持 transcript 读取。原生 `/` 不会因为 descriptor 更新而被普通消息接口放行。
 - Windows 本机 Edge 已用隔离 Hub 和多 Host fixture 验证 1440px、390px 的新建目标筛选、Claude 禁用状态、`/model` 不发送、Codex 工作区 `@file` 选择。命令为 `npm run smoke:providers`；不替代真实 CLI 验收。
 - Provider 描述通过已存在的连接报告运行状态，不在查询时探活。实测隔离 Hub 通过本机真实 Codex `0.172.0` 握手取得版本，断线后清除版本并标为离线；未使用真实账户或提交模型请求。AGY/Claude 不推断原生版本，仍待单独验证。

@@ -493,6 +493,57 @@ export interface DelegationReview {
   updatedAt: number;
 }
 
+/**
+ * A persisted human decision to dispatch one delegation plan later.
+ *
+ * This is an intent, not an execution. `confirmed` records that the current
+ * user authorized a future dispatcher attempt; it never starts a Provider,
+ * PTY, acceptance profile, or Worktree. A blocked intent is re-evaluated only
+ * by an explicit POST, never by a background loop.
+ */
+export const DELEGATION_DISPATCH_STATES = [
+  "queued_for_confirmation",
+  "confirmed",
+  "canceled",
+  "blocked",
+] as const;
+export type DelegationDispatchState = (typeof DELEGATION_DISPATCH_STATES)[number];
+
+export type DelegationDispatchCheckState = "pass" | "fail" | "unknown";
+
+export interface DelegationDispatchCheck {
+  /** Stable check ID; failed and unknown IDs also appear in `blockers`. */
+  id: string;
+  state: DelegationDispatchCheckState;
+  detail: string | null;
+}
+
+export interface DelegationDispatchIntent {
+  delegationId: string;
+  revision: "delegation-dispatch-intent-v1";
+  /** Persisted decision. GET never advances this value. */
+  status: DelegationDispatchState;
+  /** Fresh posture computed on read; blocked wins over pending confirmation. */
+  currentState: DelegationDispatchState;
+  requiresHumanConfirmation: true;
+  /** Literal: no Gateway route dispatches from this intent. */
+  dispatchAuthority: "none";
+  automaticDispatch: false;
+  /** Unknown outcomes are blocked and must not be replayed automatically. */
+  automaticReplay: false;
+  /** IDs of every check that is not `pass`, including `unknown` checks. */
+  blockers: string[];
+  /** Blockers stored by the last explicit transition or evaluation. */
+  recordedBlockers: string[];
+  unknownChecks: string[];
+  checks: DelegationDispatchCheck[];
+  confirmedAt: number | null;
+  canceledAt: number | null;
+  evaluatedAt: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export const SESSION_OWNERSHIPS = [
   "hub-owned",
   "native-external",

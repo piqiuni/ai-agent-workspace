@@ -7,6 +7,7 @@ import type {
   ConversationForkState,
   DelegationAcceptanceProfileId,
   DelegationCleanupState,
+  DelegationDispatchState,
   DelegationExecutionState,
   DelegationPermission,
   DelegationPlan,
@@ -290,6 +291,19 @@ CREATE TABLE IF NOT EXISTS delegation_reviews (
 );
 CREATE INDEX IF NOT EXISTS idx_delegation_reviews_user_status
   ON delegation_reviews(user_id, status, created_at);
+CREATE TABLE IF NOT EXISTS delegation_dispatch_intents (
+  delegation_id TEXT PRIMARY KEY REFERENCES delegations(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  status TEXT NOT NULL
+    CHECK (status IN ('queued_for_confirmation', 'confirmed', 'canceled', 'blocked')),
+  blockers TEXT NOT NULL DEFAULT '[]',
+  confirmed_at INTEGER,
+  canceled_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_delegation_dispatch_intents_user_status
+  ON delegation_dispatch_intents(user_id, status, created_at);
 CREATE TABLE IF NOT EXISTS conversation_archive_links (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   ancestor_conversation_id TEXT NOT NULL,
@@ -1196,6 +1210,148 @@ export function cancelDelegationReview(
      WHERE user_id = ? AND id = ? AND status = 'pending_confirmation'`,
   ).run(now, now, userId, id);
   return getDelegationReview(userId, id);
+}
+
+export interface DelegationDispatchIntentRow {
+  delegationId: string;
+  userId: string;
+  status: DelegationDispatchState;
+  blockers: string[];
+  confirmedAt: number | null;
+  canceledAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+function rowToDelegationDispatchIntent(
+  row: Record<string, unknown>,
+): DelegationDispatchIntentRow {
+  let blockers: string[] = [];
+  try {
+    const parsed = JSON.parse(String(row.blockers ?? "[]")) as unknown;
+    if (Array.isArray(parsed)) {
+      blockers = parsed.filter((entry) => typeof entry === "string");
+    }
+  } catch {
+    blockers = [];
+  }
+  return {
+    delegationId: String(row.delegation_id),
+    userId: String(row.user_id),
+    status: String(row.status) as DelegationDispatchState,
+    blockers,
+    confirmedAt: row.confirmed_at == null ? null : Number(row.confirmed_at),
+    canceledAt: row.canceled_at == null ? null : Number(row.canceled_at),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export function getDelegationDispatchIntent(
+  userId: string,
+  delegationId: string,
+): DelegationDispatchIntentRow | null {
+  const row = db
+    .prepare(
+      "SELECT * FROM delegation_dispatch_intents WHERE user_id = ? AND delegation_id = ?",
+    )
+    .get(userId, delegationId) as Record<string, unknown> | undefined;
+  return row ? rowToDelegationDispatchIntent(row) : null;
+}
+
+export function listDelegationDispatchIntents(
+  userId: string,
+): DelegationDispatchIntentRow[] {
+  const rows = db
+    .prepare(
+      "SELECT * FROM delegation_dispatch_intents WHERE user_id = ? ORDER BY created_at DESC",
+    )
+    .all(userId) as Record<string, unknown>[];
+  return rows.map(rowToDelegationDispatchIntent);
+}
+
+/** Create one intent per delegation; an existing row is never overwritten. */
+export function insertDelegationDispatchIntent(input: {
+  delegationId: string;
+  userId: string;
+  status: DelegationDispatchState;
+  blockers: string[];
+}): DelegationDispatchIntentRow | null {
+  const now = Date.now();
+  const result = db
+    .prepare(
+      `INSERT INTO delegation_dispatch_intents
+        (delegation_id, user_id, status, blockers, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(delegation_id) DO NOTHING`,
+    )
+    .run(
+      input.delegationId,
+      input.userId,
+      input.status,
+      JSON.stringify(input.blockers),
+      now,
+      now,
+    );
+  if (Number(result.changes) !== 1) return null;
+  return getDelegationDispatchIntent(input.userId, input.delegationId);
+}
+
+/**
+ * Confirmation, cancellation and blocking are one-way explicit transitions.
+ * They only apply while the intent is still pending; a confirmed or canceled
+ * intent can never be reopened by a repeated request.
+ */
+export function confirmDelegationDispatchIntent(
+  userId: string,
+  delegationId: string,
+  now = Date.now(),
+): DelegationDispatchIntentRow | null {
+  const result = db
+    .prepare(
+      `UPDATE delegation_dispatch_intents
+       SET status = 'confirmed', confirmed_at = ?, updated_at = ?
+       WHERE user_id = ? AND delegation_id = ?
+         AND status IN ('queued_for_confirmation', 'blocked')`,
+    )
+    .run(now, now, userId, delegationId);
+  if (Number(result.changes) !== 1) return null;
+  return getDelegationDispatchIntent(userId, delegationId);
+}
+
+export function cancelDelegationDispatchIntent(
+  userId: string,
+  delegationId: string,
+  now = Date.now(),
+): DelegationDispatchIntentRow | null {
+  const result = db
+    .prepare(
+      `UPDATE delegation_dispatch_intents
+       SET status = 'canceled', canceled_at = ?, updated_at = ?
+       WHERE user_id = ? AND delegation_id = ?
+         AND status IN ('queued_for_confirmation', 'blocked')`,
+    )
+    .run(now, now, userId, delegationId);
+  if (Number(result.changes) !== 1) return null;
+  return getDelegationDispatchIntent(userId, delegationId);
+}
+
+export function blockDelegationDispatchIntent(
+  userId: string,
+  delegationId: string,
+  blockers: string[],
+  now = Date.now(),
+): DelegationDispatchIntentRow | null {
+  const result = db
+    .prepare(
+      `UPDATE delegation_dispatch_intents
+       SET status = 'blocked', blockers = ?, updated_at = ?
+       WHERE user_id = ? AND delegation_id = ?
+         AND status IN ('queued_for_confirmation', 'blocked')`,
+    )
+    .run(JSON.stringify(blockers), now, userId, delegationId);
+  if (Number(result.changes) !== 1) return null;
+  return getDelegationDispatchIntent(userId, delegationId);
 }
 
 function archiveDescendants(userId: string, ancestorConversationId: string): string[] {

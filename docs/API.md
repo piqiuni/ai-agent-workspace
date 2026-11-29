@@ -142,6 +142,8 @@ Workspace path mappings without copying transcript data.
 | POST | `/api/auth/logout` | - | `{ ok: true }` |
 | GET | `/api/me` | - | `{ user: { id, username, role } }` |
 | GET | `/api/auth/remote-entry` | - | `RemoteEntryDescriptor` (authenticated) |
+| GET | `/api/auth/device-pairing` | - | `DevicePairingDescriptor` (authenticated) |
+| POST | `/api/auth/device-pairing` | - | `DevicePairingDescriptor` (201) / `409 pairing_intent_active` |
 
 ### Remote entry capability
 
@@ -186,6 +188,59 @@ The descriptor records the current implementation rather than a release
 promise. `exposure` classifies `HOST` as loopback, all interfaces, or a
 specific address. Non-loopback binds, non-Secure cookies, missing CSRF, and
 missing CSP produce explicit warnings. No Relay is created or joined.
+
+### Device pairing intent
+
+`GET /api/auth/device-pairing` and `POST /api/auth/device-pairing` are
+authenticated metadata endpoints for a future remote-device pairing flow. They
+never create a session, set or modify the `ch_session` cookie, grant Host
+access, or create a public entrypoint or Relay. `POST` mints one short-lived,
+single-use pending code and returns `201`; a second `POST` while the intent is
+still valid returns `409` with code `pairing_intent_active`. Both responses
+carry `Cache-Control: no-store`.
+
+```ts
+type DevicePairingDescriptor = {
+  revision: 'device-pairing-v1';
+  readOnly: true;
+  state: 'blocked' | 'pending_confirmation';
+  autoAuthorize: false;
+  authorization: {
+    status: 'not_granted';
+    requiresHumanConfirmation: true;
+    grantsSession: false;
+    grantsHostAccess: false;
+  };
+  sessionBoundary: {
+    currentUserRequired: true;
+    sessionCookie: 'ch_session';
+    createsSession: false;
+    modifiesCookie: false;
+  };
+  exposure: {
+    publicBindCreated: false;
+    entrypoint: 'none';
+    relay: 'not_configured';
+  };
+  pending: {
+    code: string;
+    issuedAt: number;
+    expiresAt: number;
+    ttlSeconds: number;
+    singleUse: true;
+  } | null;
+  blocked: { reason: 'no_pending_pairing_intent'; detail: string } | null;
+  warnings: string[];
+};
+```
+
+A pending code expires after 10 minutes and is stored in process memory only.
+Consuming it retires the intent; this slice does not wire consumption to any
+login, session, Host authorization, or device-revocation path. Treat `code` as
+secret material and do not log it. `GET` without a pending intent reports the
+explicit `blocked` state rather than implying that remote access is available.
+The existing cookie, CSRF, CSP, and Relay posture is unchanged; use
+`GET /api/auth/remote-entry` for those facts.
 
 ## Users (admin only)
 

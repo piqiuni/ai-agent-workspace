@@ -146,6 +146,10 @@ test("api", async (t) => {
   assert.equal(anonymousRemoteEntry.status, 401);
   assert.equal((anonymousRemoteEntry.body as { code?: string }).code, "unauthenticated");
 
+  const anonymousPairing = await call("/api/auth/device-pairing");
+  assert.equal(anonymousPairing.status, 401);
+  assert.equal((anonymousPairing.body as { code?: string }).code, "unauthenticated");
+
   const anonymous = await call("/api/me");
   assert.equal(anonymous.status, 401);
   assert.equal((anonymous.body as { code?: string }).code, "unauthenticated");
@@ -186,6 +190,59 @@ test("api", async (t) => {
   assert.equal(remoteEntryBody.csrf.status, "not_enforced");
   assert.equal(remoteEntryBody.csp.status, "not_set");
   assert.equal(remoteEntryBody.relay.status, "not_configured");
+
+  const pairingBlocked = await call("/api/auth/device-pairing");
+  const blockedBody = pairingBlocked.body as {
+    revision: string;
+    state: string;
+    autoAuthorize: boolean;
+    authorization: { grantsSession: boolean };
+    sessionBoundary: { createsSession: boolean };
+    pending: unknown;
+    blocked: { reason?: string } | null;
+  };
+  assert.equal(pairingBlocked.status, 200);
+  assert.equal(pairingBlocked.headers.get("cache-control"), "no-store");
+  assert.equal(blockedBody.revision, "device-pairing-v1");
+  assert.equal(blockedBody.state, "blocked");
+  assert.equal(blockedBody.autoAuthorize, false);
+  assert.equal(blockedBody.authorization.grantsSession, false);
+  assert.equal(blockedBody.sessionBoundary.createsSession, false);
+  assert.equal(blockedBody.pending, null);
+  assert.equal(blockedBody.blocked?.reason, "no_pending_pairing_intent");
+
+  const pairingCreate = await call("/api/auth/device-pairing", { method: "POST" });
+  const pairingBody = pairingCreate.body as {
+    state: string;
+    autoAuthorize: boolean;
+    authorization: { grantsSession: boolean };
+    sessionBoundary: { createsSession: boolean; modifiesCookie: boolean };
+    pending: { code: string; ttlSeconds: number; singleUse: boolean } | null;
+  };
+  assert.equal(pairingCreate.status, 201);
+  assert.equal(pairingCreate.headers.get("cache-control"), "no-store");
+  assert.equal(pairingCreate.headers.getSetCookie?.().length ?? 0, 0);
+  assert.equal(pairingBody.state, "pending_confirmation");
+  assert.equal(pairingBody.autoAuthorize, false);
+  assert.equal(pairingBody.authorization.grantsSession, false);
+  assert.equal(pairingBody.sessionBoundary.createsSession, false);
+  assert.equal(pairingBody.sessionBoundary.modifiesCookie, false);
+  assert.equal(pairingBody.pending?.singleUse, true);
+  assert.equal(pairingBody.pending?.ttlSeconds, 600);
+  assert.ok((pairingBody.pending?.code ?? "").length >= 20);
+
+  const pairingPending = await call("/api/auth/device-pairing");
+  const pendingBody = pairingPending.body as {
+    state: string;
+    pending: { code: string } | null;
+  };
+  assert.equal(pairingPending.status, 200);
+  assert.equal(pendingBody.state, "pending_confirmation");
+  assert.equal(pendingBody.pending?.code, pairingBody.pending?.code);
+
+  const pairingConflict = await call("/api/auth/device-pairing", { method: "POST" });
+  assert.equal(pairingConflict.status, 409);
+  assert.equal((pairingConflict.body as { code?: string }).code, "pairing_intent_active");
 
   const badLogin = await call("/api/auth/login", {
     method: "POST",
@@ -2403,6 +2460,273 @@ test("api", async (t) => {
     "review_plan_terminal",
   );
   assert.equal(rpcCalls.length, reviewRpcStart);
+
+  // WP8.7b/WP9.5b: dispatch intents are persisted user decisions. They never
+  // create an execution row, connect to a Provider, open a PTY, or run Git.
+  const dispatchPlanResponse = await call("/api/delegations", {
+    method: "POST",
+    body: delegationBody,
+  });
+  assert.equal(dispatchPlanResponse.status, 201);
+  const dispatchPlanId = (
+    dispatchPlanResponse.body as { delegation: { id: string } }
+  ).delegation.id;
+  const dispatchRpcStart = rpcCalls.length;
+
+  const queuedIntentResponse = await call(
+    `/api/delegations/${dispatchPlanId}/dispatch-intent`,
+    { method: "POST" },
+  );
+  assert.equal(queuedIntentResponse.status, 201);
+  const queuedIntent = (queuedIntentResponse.body as {
+    intent: {
+      delegationId: string;
+      status: string;
+      currentState: string;
+      dispatchAuthority: string;
+      automaticDispatch: boolean;
+      automaticReplay: boolean;
+      blockers: string[];
+      unknownChecks: string[];
+      confirmedAt: number | null;
+      canceledAt: number | null;
+      updatedAt: number;
+    };
+  }).intent;
+  assert.equal(queuedIntent.delegationId, dispatchPlanId);
+  assert.equal(queuedIntent.status, "blocked");
+  assert.equal(queuedIntent.currentState, "blocked");
+  assert.equal(queuedIntent.dispatchAuthority, "none");
+  assert.equal(queuedIntent.automaticDispatch, false);
+  assert.equal(queuedIntent.automaticReplay, false);
+  assert.ok(queuedIntent.blockers.includes("host_local"));
+  assert.deepEqual(queuedIntent.unknownChecks, []);
+  assert.equal(queuedIntent.confirmedAt, null);
+  assert.equal(queuedIntent.canceledAt, null);
+  assert.equal(rpcCalls.length, dispatchRpcStart);
+
+  const readIntent = await call(`/api/delegations/${dispatchPlanId}/dispatch-intent`);
+  assert.equal(readIntent.status, 200);
+  const readIntentBody = readIntent.body as { intent: typeof queuedIntent };
+  assert.equal(readIntentBody.intent.status, "blocked");
+  assert.equal(readIntentBody.intent.updatedAt, queuedIntent.updatedAt);
+  const rereadIntent = await call(`/api/delegations/${dispatchPlanId}/dispatch-intent`);
+  assert.equal(
+    (rereadIntent.body as { intent: { updatedAt: number } }).intent.updatedAt,
+    queuedIntent.updatedAt,
+  );
+
+  const confirmedIntentResponse = await call(
+    `/api/delegations/${dispatchPlanId}/dispatch-intent/confirm`,
+    { method: "POST" },
+  );
+  assert.equal(confirmedIntentResponse.status, 409);
+  assert.equal((confirmedIntentResponse.body as { code?: string }).code, "dispatch_blocked");
+  const confirmedIntent = (confirmedIntentResponse.body as {
+    intent: { status: string; currentState: string; confirmedAt: number | null };
+  }).intent;
+  assert.equal(confirmedIntent.status, "blocked");
+  assert.equal(confirmedIntent.currentState, "blocked");
+  assert.equal(confirmedIntent.confirmedAt, null);
+  assert.equal(
+    (
+      await call(`/api/delegations/${dispatchPlanId}/dispatch-intent/confirm`, {
+        method: "POST",
+      })
+    ).status,
+    409,
+  );
+  assert.equal(
+    (
+      await call(`/api/delegations/${dispatchPlanId}/dispatch-intent/cancel`, {
+        method: "POST",
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await call(`/api/delegations/${dispatchPlanId}/dispatch-intent/cancel`, {
+        method: "POST",
+      })
+    ).status,
+    409,
+  );
+  assert.equal((await call(`/api/delegations/${dispatchPlanId}/execution`)).status, 404);
+  assert.equal(rpcCalls.length, dispatchRpcStart);
+
+  const readonlyDispatchPlan = await call("/api/delegations", {
+    method: "POST",
+    body: { ...delegationBody, permission: "readonly" },
+  });
+  const readonlyDispatchPlanId = (
+    readonlyDispatchPlan.body as { delegation: { id: string } }
+  ).delegation.id;
+  const blockedReadonlyIntent = await call(
+    `/api/delegations/${readonlyDispatchPlanId}/dispatch-intent`,
+    { method: "POST" },
+  );
+  assert.equal(blockedReadonlyIntent.status, 201);
+  const blockedReadonlyBody = blockedReadonlyIntent.body as {
+    intent: { status: string; currentState: string; blockers: string[]; unknownChecks: string[] };
+  };
+  assert.equal(blockedReadonlyBody.intent.status, "blocked");
+  assert.equal(blockedReadonlyBody.intent.currentState, "blocked");
+  assert.ok(blockedReadonlyBody.intent.blockers.includes("permission_writable"));
+  const blockedReadonlyConfirm = await call(
+    `/api/delegations/${readonlyDispatchPlanId}/dispatch-intent/confirm`,
+    { method: "POST" },
+  );
+  assert.equal(blockedReadonlyConfirm.status, 409);
+  assert.equal((blockedReadonlyConfirm.body as { code?: string }).code, "dispatch_blocked");
+  assert.equal(
+    (blockedReadonlyConfirm.body as { intent: { status: string } }).intent.status,
+    "blocked",
+  );
+  assert.equal(rpcCalls.length, dispatchRpcStart);
+
+  const dispatchDependencyPlan = await call("/api/delegations", {
+    method: "POST",
+    body: delegationBody,
+  });
+  const dispatchDependencyId = (
+    dispatchDependencyPlan.body as { delegation: { id: string } }
+  ).delegation.id;
+  const dispatchDependentPlan = await call("/api/delegations", {
+    method: "POST",
+    body: { ...delegationBody, dependsOn: [dispatchDependencyId] },
+  });
+  const dispatchDependentId = (
+    dispatchDependentPlan.body as { delegation: { id: string } }
+  ).delegation.id;
+  const blockedDependentIntent = await call(
+    `/api/delegations/${dispatchDependentId}/dispatch-intent`,
+    { method: "POST" },
+  );
+  assert.equal(blockedDependentIntent.status, 201);
+  assert.equal(
+    (blockedDependentIntent.body as { intent: { status: string } }).intent.status,
+    "blocked",
+  );
+  assert.ok(
+    (blockedDependentIntent.body as { intent: { blockers: string[] } }).intent.blockers.includes(
+      "dependencies_terminal",
+    ),
+  );
+  assert.equal(
+    (
+      await call(`/api/delegations/${dispatchDependencyId}/cancel`, { method: "POST" })
+    ).status,
+    200,
+  );
+  // Confirmation re-reads the dependency graph, but the ws Host remains
+  // outside the fixture dispatch boundary even after the dependency clears.
+  const reconfirmedDependent = await call(
+    `/api/delegations/${dispatchDependentId}/dispatch-intent/confirm`,
+    { method: "POST" },
+  );
+  assert.equal(reconfirmedDependent.status, 409);
+  assert.equal(
+    (reconfirmedDependent.body as { code?: string }).code,
+    "dispatch_blocked",
+  );
+  assert.equal(
+    (reconfirmedDependent.body as { intent: { status: string } }).intent.status,
+    "blocked",
+  );
+  assert.equal((await call(`/api/delegations/${dispatchDependentId}/execution`)).status, 404);
+  assert.equal(rpcCalls.length, dispatchRpcStart);
+
+  const unknownDispatchPlan = await call("/api/delegations", {
+    method: "POST",
+    body: delegationBody,
+  });
+  const unknownDispatchPlanId = (
+    unknownDispatchPlan.body as { delegation: { id: string } }
+  ).delegation.id;
+  const unknownRunDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  unknownRunDb.prepare(
+    `INSERT INTO delegation_runs
+      (delegation_id, user_id, executor, status, permission, operation_token_hash,
+       operation_token_expires_at, error_code, error, created_at, updated_at)
+     VALUES (?, ?, 'fixture', 'failed', 'workspace', ?, ?, 'operation_outcome_unknown',
+             'gateway restarted', ?, ?)`,
+  ).run(
+    unknownDispatchPlanId,
+    userId,
+    crypto.randomBytes(32).toString("hex"),
+    Date.now() + 60_000,
+    Date.now(),
+    Date.now(),
+  );
+  unknownRunDb.close();
+  const unknownIntentResponse = await call(
+    `/api/delegations/${unknownDispatchPlanId}/dispatch-intent`,
+    { method: "POST" },
+  );
+  assert.equal(unknownIntentResponse.status, 201);
+  const unknownIntent = (unknownIntentResponse.body as {
+    intent: { status: string; blockers: string[]; unknownChecks: string[] };
+  }).intent;
+  assert.equal(unknownIntent.status, "blocked");
+  assert.ok(unknownIntent.unknownChecks.includes("execution_absent"));
+  const unknownConfirm = await call(
+    `/api/delegations/${unknownDispatchPlanId}/dispatch-intent/confirm`,
+    { method: "POST" },
+  );
+  assert.equal(unknownConfirm.status, 409);
+  assert.equal((unknownConfirm.body as { code?: string }).code, "dispatch_blocked");
+  assert.match((unknownConfirm.body as { error: string }).error, /not replayed/);
+  const unknownExecution = await call(`/api/delegations/${unknownDispatchPlanId}/execution`);
+  assert.equal(unknownExecution.status, 200);
+  assert.equal(
+    (unknownExecution.body as { execution: { status: string; errorCode: string | null } }).execution
+      .status,
+    "failed",
+  );
+  assert.equal(
+    (unknownExecution.body as { execution: { errorCode: string | null } }).execution.errorCode,
+    "operation_outcome_unknown",
+  );
+  assert.equal(rpcCalls.length, dispatchRpcStart);
+
+  const canceledIntentPlan = await call("/api/delegations", {
+    method: "POST",
+    body: delegationBody,
+  });
+  const canceledIntentPlanId = (
+    canceledIntentPlan.body as { delegation: { id: string } }
+  ).delegation.id;
+  assert.equal(
+    (
+      await call(`/api/delegations/${canceledIntentPlanId}/dispatch-intent`, {
+        method: "POST",
+      })
+    ).status,
+    201,
+  );
+  const canceledIntent = await call(
+    `/api/delegations/${canceledIntentPlanId}/dispatch-intent/cancel`,
+    { method: "POST" },
+  );
+  assert.equal(canceledIntent.status, 200);
+  assert.equal(
+    (canceledIntent.body as { intent: { status: string; canceledAt: number | null } }).intent
+      .status,
+    "canceled",
+  );
+  assert.ok(
+    (canceledIntent.body as { intent: { canceledAt: number | null } }).intent.canceledAt,
+  );
+  assert.equal(
+    (
+      await call(`/api/delegations/${canceledIntentPlanId}/dispatch-intent/cancel`, {
+        method: "POST",
+      })
+    ).status,
+    409,
+  );
+  assert.equal(rpcCalls.length, dispatchRpcStart);
 
   assert.equal(
     (await call(`/api/workspaces/${unverifiedDelegationWorkspaceId}`, { method: "DELETE" })).status,

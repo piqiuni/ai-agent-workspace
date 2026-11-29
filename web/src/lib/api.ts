@@ -27,7 +27,12 @@ export type { Workspace, WorkspaceKind } from '../../../server/src/contracts.js'
 export type { PathMapping } from '../../../server/src/contracts.js';
 export type { ProviderId } from '../../../server/src/contracts.js';
 export type { RemoteEntryDescriptor } from '../../../server/src/remoteEntry.js';
-export type { CapabilitySupport, ProviderCapability, ProviderCapabilityDescriptor } from '../../../server/src/contracts.js';
+export type {
+  CapabilitySupport,
+  ProviderAvailability,
+  ProviderCapability,
+  ProviderCapabilityDescriptor,
+} from '../../../server/src/contracts.js';
 export type {
   DelegationCleanup,
   DelegationDiffReceipt,

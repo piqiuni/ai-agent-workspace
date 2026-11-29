@@ -27,6 +27,13 @@ import { desktopBridge } from '../lib/desktop';
 import { basename, formatBytes, shortId } from '../lib/format';
 import { isNativeSlashCommandCandidate } from '../lib/inputSemantics';
 import { mentionChipView, mentionProviderLabel, mentionSendError } from '../lib/mentions';
+import {
+  composerCapabilityRows,
+  composerInterruptAllowed,
+  composerMentionMode,
+  composerSendAllowed,
+  nativeSlashBlockReason,
+} from '../lib/providerCapability';
 import { IconButton, Spinner } from './ui';
 
 interface PendingMessage {
@@ -101,9 +108,10 @@ export function Composer({
       ? providerCapability
       : null;
   const hasSession = !!hostId && !!sessionId;
-  const disabled = !hasSession || (capability !== null && capability.capabilities.send !== 'supported');
-  const canInterrupt =
-    hasSession && (capability === null || capability.capabilities.interrupt === 'supported');
+  const disabled = !hasSession || !composerSendAllowed(capability);
+  const canInterrupt = hasSession && composerInterruptAllowed(capability);
+  const slashBlockReason = nativeSlashBlockReason(capability);
+  const capabilityRows = composerCapabilityRows(capability);
   const pendingKey = hostId && sessionId ? `codex.pending.${hostId}:${sessionId}` : '';
 
   useEffect(() => {
@@ -248,7 +256,7 @@ export function Composer({
   }, [mentionOpen, mentionQuery]);
 
   const syncPicker = (value: string, caret: number) => {
-    if (isAgy) {
+    if (isAgy || composerMentionMode(capability) !== 'picker') {
       setPicker(null);
       return;
     }
@@ -352,8 +360,8 @@ export function Composer({
       setError(citationSendError);
       return;
     }
-    if (isNativeSlashCommandCandidate(text)) {
-      setError('Native slash commands are not available in this composer.');
+    if (slashBlockReason && isNativeSlashCommandCandidate(text)) {
+      setError(slashBlockReason);
       return;
     }
     storePending([
@@ -375,8 +383,8 @@ export function Composer({
       setError(citationSendError);
       return;
     }
-    if (isNativeSlashCommandCandidate(text)) {
-      setError('Native slash commands are not available in this composer.');
+    if (slashBlockReason && isNativeSlashCommandCandidate(text)) {
+      setError(slashBlockReason);
       return;
     }
     if (running) {
@@ -427,8 +435,8 @@ export function Composer({
       setError(citationSendError);
       return;
     }
-    if (isNativeSlashCommandCandidate(message.text)) {
-      setError('Native slash commands are not available in this composer.');
+    if (slashBlockReason && isNativeSlashCommandCandidate(message.text)) {
+      setError(slashBlockReason);
       return;
     }
     setBusy(true);
@@ -646,6 +654,19 @@ export function Composer({
       ) : null}
 
       {error ? <div className="composer-error">{error}</div> : null}
+
+      {capabilityRows.length > 0 ? (
+        <div className="composer-capability" aria-label="Provider capability">
+          {capabilityRows.map((row) => (
+            <span
+              key={row.capability}
+              className={`composer-capability-chip composer-capability-chip--${row.tone}`}
+            >
+              {row.name} · {row.label}
+            </span>
+          ))}
+        </div>
+      ) : null}
 
       {picker ? (
         <div className="composer-picker">
