@@ -232,7 +232,7 @@ export interface HostTelemetryResponse {
 export interface HostRecommendation {
   hostId: string;
   name: string;
-  kind: 'local' | 'ssh';
+  kind: 'local' | 'ssh' | 'agent';
   status: HostStatus;
   rank: number;
   score: number | null;

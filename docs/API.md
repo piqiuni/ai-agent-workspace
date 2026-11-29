@@ -392,11 +392,13 @@ resource headroom for a human to pick?". It is read-only advice: it never
 routes a task, migrates a session, changes a Host, or opens a Provider. The
 client remains responsible for the explicit Host choice.
 
-Only enabled `local` and `ssh` Hosts are candidates. Their existing telemetry
-is sampled through the normal 15-second cache and 20-second command bound; a
-Host whose last sample is outside `expiresAt` is stale even if its status field
-still says `fresh`. Disabled, WS/Agent, stale, offline and error Hosts are
-returned under `excluded` with a stable `code`, never as healthy capacity.
+Only enabled `local`, `ssh`, and `agent` Hosts are candidates. Their existing
+telemetry is sampled through the normal 15-second cache and 20-second command
+bound; a Host whose last sample is outside `expiresAt` is stale even if its
+status field still says `fresh`. Agent Hosts use the outbound connector, so a
+non-Linux or unavailable Agent sample is excluded as `unsupported`/`offline`.
+Disabled, WS, stale, offline and error Hosts are returned under `excluded` with
+a stable `code`, never as healthy capacity.
 
 ```ts
 type HostRecommendationTelemetry = {

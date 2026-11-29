@@ -13,6 +13,11 @@ import {
   type Workspace,
 } from '../lib/api';
 import { FieldError, IconButton, Spinner } from '../components/ui';
+import {
+  recommendationBanner,
+  recommendationForHost,
+  recommendationScoreLabel,
+} from '../lib/hostRecommendation';
 
 type CreatableProvider = 'codex' | 'agy';
 type PermissionMode = 'default' | 'readonly' | 'workspace' | 'full';
@@ -317,11 +322,8 @@ export function NewSessionDialog({
                 );
                 const runtime = descriptor?.runtimeStatus;
                 const status = runtime === 'unknown' ? 'unverified' : runtime ?? host.status;
-                const recommendation = recommendations.find((entry) => entry.hostId === host.id);
-                const score =
-                  recommendation?.score === null || recommendation?.score === undefined
-                    ? ''
-                    : ` · ${recommendation.score} headroom`;
+                const recommendation = recommendationForHost(recommendations, host.id);
+                const score = recommendationScoreLabel(recommendation);
                 return (
                   <option value={host.id} key={host.id} disabled={!canStartOnHost(host)}>
                     {host.name} · {status}{score}{descriptor?.version ? ` · ${descriptor.version}` : ''}
@@ -340,9 +342,9 @@ export function NewSessionDialog({
           ) : null}
           {capabilityWarning ? <div className="field-hint">{capabilityWarning}</div> : null}
           {recommendationWarning ? <div className="field-hint">{recommendationWarning}</div> : null}
-          {recommendations[0] && recommendations[0].hostId === hostId ? (
+          {recommendationBanner(recommendations[0] ?? null, hostId) ? (
             <div className="field-hint">
-              Recommended for available headroom ({recommendations[0].score ?? 'unrated'}); you can choose another Host.
+              {recommendationBanner(recommendations[0] ?? null, hostId)}
             </div>
           ) : null}
           {selectedHost && !canStartOnHost(selectedHost) ? (
