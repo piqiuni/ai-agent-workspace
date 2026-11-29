@@ -32,6 +32,13 @@ export interface HostState {
 
 export type HostEvent = Notification | ServerRequest;
 
+/**
+ * Transport-level result of answering a pending server request. `accepted`
+ * means the frame was written to the live transport, not that the Provider
+ * executed or confirmed the requested action.
+ */
+export type RequestResponseOutcome = "accepted" | "stale" | "outcome_unknown";
+
 export interface PendingRequest extends ServerRequest {
   id: string;
   hostId: string;
@@ -734,18 +741,20 @@ export class HostConnection {
     return transport.request<T>(method, params, timeoutMs);
   }
 
-  respond(id: string, result: unknown, expectedThreadId?: string): boolean {
+  respond(id: string, result: unknown, expectedThreadId?: string): RequestResponseOutcome {
     const entry = this.pendingRequests.get(id);
-    if (!entry || entry.transport !== this.transport || entry.transport.closed) return false;
-    if (entry.request.params.threadId !== expectedThreadId) return false;
+    if (!entry || entry.transport !== this.transport || entry.transport.closed) return "stale";
+    if (entry.request.params.threadId !== expectedThreadId) return "stale";
+    let outcome: RequestResponseOutcome = "accepted";
     try {
       entry.transport.respond(entry.nativeId, result);
-      return this.transport === entry.transport && !entry.transport.closed;
+      if (this.transport !== entry.transport || entry.transport.closed) outcome = "outcome_unknown";
     } catch {
-      return false;
+      outcome = "outcome_unknown";
     } finally {
       if (this.pendingRequests.has(id)) this.invalidateRequest(entry.request);
     }
+    return outcome;
   }
 
   close(): void {

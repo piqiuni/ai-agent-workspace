@@ -451,11 +451,15 @@ Hub-owned read/archive state without modifying native histories.
 | POST | `/api/hosts/:id/sessions/:sid/messages` | body | `{ ok, mode, turnId?, queued? }` |
 | POST | `/api/hosts/:id/sessions/:sid/interrupt` | `{ turnId? }` | `{ ok }` |
 | GET | `/api/hosts/:id/sessions/:sid/input-control` | - | `{ managed, channel, state, operationId? }` |
-| POST | `/api/hosts/:id/sessions/:sid/approvals/:approvalId` | `{ decision }` | `{ ok }` |
+| POST | `/api/hosts/:id/sessions/:sid/approvals/:approvalId` | `{ decision }` | `{ ok }`; 404 stale; 409 `operation_outcome_unknown` |
 | GET | `/api/sessions` | `host`, `project`, `provider`, `status`, `q`, `archived=0\|1\|all`, `limit` | `{ sessions, nextCursor, warnings }` |
 | GET | `/api/sessions/mentions` | same filters as `/api/sessions`; `limit<=100` | `{ mentions, warnings }` |
 | POST | `/api/sessions/mentions/resolve` | `{ provider, hostId, nativeId, identityKey?, turns?, itemIds? }` | `{ citation }` |
 | PATCH | `/api/sessions/state` | `{ provider, hostId, nativeId, identityKey?, archived?, readThroughAt? }` | `{ identityKey, archived, lastReadAt }` |
+| GET | `/api/delegations` | - | `{ delegations }` |
+| GET | `/api/delegations/:id` | - | `{ delegation }` |
+| POST | `/api/delegations` | `{ sourceAgentId, target: { providerId, hostId, workspaceId }, permission, acceptanceCommands, timeoutSeconds? }` | 201 `{ delegation }` |
+| POST | `/api/delegations/:id/cancel` | - | `{ delegation }` |
 
 The index scopes all discovery and state to the authenticated user's Hosts.
 `archived=0` is the default, `archived=1` lists archived entries, and `all`
@@ -490,6 +494,19 @@ Composer `@file` picker is unchanged. The Composer now inserts an explicit,
 removable citation chip from the index/resolve pair. The Gateway message input
 still accepts only text and media, so sending a draft that carries citations is
 blocked until a read-only citation context protocol exists.
+
+Delegation plans are persisted requests, not execution receipts. The source
+Agent must belong to the current user; the target Host must exist and be
+enabled; and the target Workspace must resolve through one current `verified`
+PathMapping. `permission` is explicitly `readonly`, `workspace`, or `full`;
+`acceptanceCommands` contains 1-8 non-empty commands; `timeoutSeconds` defaults
+to 3600 and is clamped to 1-86400. Creation stores the verified Host root at
+request time and returns `executionMode: "preview_only"` with
+`worktreeCreation: false`. It does not connect to a Provider, start a turn,
+queue work, write files, create a Worktree, or run an acceptance command. Plans
+begin as `planned`; cancel and timeout transitions are Hub metadata only. A
+future executor must add its own queue/receipt, provider-capability check and
+Git/Worktree boundary rather than treating this row as success.
 
 Creating a Provider-native session with `workspaceId` uses the verified
 `PathMapping.hostRoot` as its `cwd`; the stored Workspace row is only a request
@@ -842,4 +859,8 @@ The structured approval UI handles Codex command and file-change requests.
 do not accept these generic decisions. Agent forwarding requires a connector
 that marks server requests with `requestScope: "connection"`; upgrade older
 connectors before using structured approvals. An HTTP 200 reports dispatch
-to the original transport, not confirmed execution of the action.
+to the original transport, not confirmed execution of the action. If the
+transport throws or closes while the decision is being written, the endpoint
+returns 409 `operation_outcome_unknown`. The Hub consumes that pending handle
+in the same operation, so it cannot be replayed; the response is not evidence
+that the Provider accepted or rejected the decision.

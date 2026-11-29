@@ -1658,6 +1658,196 @@ test("api", async (t) => {
   const verifiedStart = rpcCalls.filter((entry) => entry.method === "thread/start").at(-1);
   assert.deepEqual(verifiedStart?.params, { cwd: verifiedScopeRoot });
 
+  const delegationAgentResponse = await call("/api/agents", {
+    method: "POST",
+    body: { name: "delegation source" },
+  });
+  assert.equal(delegationAgentResponse.status, 200);
+  const delegationAgent = (delegationAgentResponse.body as {
+    agent: { id: string; name: string };
+  }).agent;
+
+  const unverifiedDelegationWorkspace = await call("/api/workspaces", {
+    method: "POST",
+    body: {
+      projectId,
+      hostId: rpcHostId,
+      cwd: "/workspace/unverified-delegation",
+    },
+  });
+  assert.equal(unverifiedDelegationWorkspace.status, 201);
+  const unverifiedDelegationWorkspaceId = (
+    unverifiedDelegationWorkspace.body as { workspace: { id: string } }
+  ).workspace.id;
+
+  const delegationBody = {
+    sourceAgentId: delegationAgent.id,
+    target: {
+      providerId: "codex",
+      hostId: rpcHostId,
+      workspaceId: rpcWorkspaceId,
+    },
+    permission: "workspace",
+    acceptanceCommands: ["npm test", "npm run build"],
+    timeoutSeconds: 60,
+  };
+  const delegationRpcStart = rpcCalls.length;
+  const delegationOperationId = crypto.randomUUID();
+  const plannedDelegation = await call("/api/delegations", {
+    method: "POST",
+    headers: { "Idempotency-Key": delegationOperationId },
+    body: delegationBody,
+  });
+  assert.equal(plannedDelegation.status, 201);
+  const plan = (plannedDelegation.body as {
+    delegation: {
+      id: string;
+      sourceAgentId: string;
+      sourceAgentName: string;
+      targetProviderId: string;
+      targetHostId: string;
+      targetWorkspaceId: string;
+      targetWorkspaceRoot: string;
+      permission: string;
+      acceptanceCommands: string[];
+      status: string;
+      timeoutSeconds: number;
+      expiresAt: number;
+      canceledAt: number | null;
+      executionMode: string;
+      worktreeCreation: boolean;
+    };
+  }).delegation;
+  assert.equal(plan.sourceAgentId, delegationAgent.id);
+  assert.equal(plan.sourceAgentName, "delegation source");
+  assert.equal(plan.targetProviderId, "codex");
+  assert.equal(plan.targetHostId, rpcHostId);
+  assert.equal(plan.targetWorkspaceId, rpcWorkspaceId);
+  assert.equal(plan.targetWorkspaceRoot, verifiedScopeRoot);
+  assert.equal(plan.permission, "workspace");
+  assert.deepEqual(plan.acceptanceCommands, ["npm test", "npm run build"]);
+  assert.equal(plan.status, "planned");
+  assert.equal(plan.timeoutSeconds, 60);
+  assert.ok(plan.expiresAt > Date.now());
+  assert.equal(plan.canceledAt, null);
+  assert.equal(plan.executionMode, "preview_only");
+  assert.equal(plan.worktreeCreation, false);
+  assert.equal(rpcCalls.length, delegationRpcStart);
+
+  const delegationReplay = await call("/api/delegations", {
+    method: "POST",
+    headers: { "Idempotency-Key": delegationOperationId },
+    body: delegationBody,
+  });
+  assert.equal(delegationReplay.status, 201);
+  assert.equal(delegationReplay.headers.get("idempotency-replayed"), "true");
+  assert.equal(
+    (delegationReplay.body as { delegation: { id: string } }).delegation.id,
+    plan.id,
+  );
+
+  const unverifiedDelegation = await call("/api/delegations", {
+    method: "POST",
+    body: {
+      ...delegationBody,
+      target: { ...delegationBody.target, workspaceId: unverifiedDelegationWorkspaceId },
+    },
+  });
+  assert.equal(unverifiedDelegation.status, 409);
+  assert.equal((unverifiedDelegation.body as { code?: string }).code, "path_unverified");
+
+  const crossHostDelegation = await call("/api/delegations", {
+    method: "POST",
+    body: {
+      ...delegationBody,
+      target: { ...delegationBody.target, workspaceId: rootWorkspaceId },
+    },
+  });
+  assert.equal(crossHostDelegation.status, 403);
+  assert.equal((crossHostDelegation.body as { code?: string }).code, "path_outside_scope");
+
+  const unknownProviderDelegation = await call("/api/delegations", {
+    method: "POST",
+    body: {
+      ...delegationBody,
+      target: { ...delegationBody.target, providerId: "acp" },
+    },
+  });
+  assert.equal(unknownProviderDelegation.status, 400);
+  assert.equal(
+    (unknownProviderDelegation.body as { code?: string }).code,
+    "validation_failed",
+  );
+
+  const missingAcceptanceDelegation = await call("/api/delegations", {
+    method: "POST",
+    body: { ...delegationBody, acceptanceCommands: [] },
+  });
+  assert.equal(missingAcceptanceDelegation.status, 400);
+
+  const delegationList = await call("/api/delegations");
+  assert.equal(delegationList.status, 200);
+  assert.ok(
+    (delegationList.body as { delegations: Array<{ id: string }> }).delegations.some(
+      (entry) => entry.id === plan.id,
+    ),
+  );
+  const delegationRead = await call(`/api/delegations/${plan.id}`);
+  assert.equal(delegationRead.status, 200);
+  assert.equal(
+    (delegationRead.body as { delegation: { targetWorkspaceRoot: string } }).delegation
+      .targetWorkspaceRoot,
+    verifiedScopeRoot,
+  );
+
+  const canceledDelegation = await call(`/api/delegations/${plan.id}/cancel`, {
+    method: "POST",
+  });
+  assert.equal(canceledDelegation.status, 200);
+  assert.equal(
+    (canceledDelegation.body as { delegation: { status: string } }).delegation.status,
+    "canceled",
+  );
+  assert.ok(
+    (canceledDelegation.body as { delegation: { canceledAt: number | null } }).delegation
+      .canceledAt,
+  );
+  const canceledAgain = await call(`/api/delegations/${plan.id}/cancel`, {
+    method: "POST",
+  });
+  assert.equal(canceledAgain.status, 409);
+  assert.equal((canceledAgain.body as { code?: string }).code, "conflict");
+
+  const shortDelegation = await call("/api/delegations", {
+    method: "POST",
+    body: { ...delegationBody, timeoutSeconds: 1 },
+  });
+  assert.equal(shortDelegation.status, 201);
+  const shortDelegationId = (
+    shortDelegation.body as { delegation: { id: string } }
+  ).delegation.id;
+  const delegationDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  delegationDb.prepare("UPDATE delegations SET expires_at = ? WHERE id = ?").run(
+    Date.now() - 1_000,
+    shortDelegationId,
+  );
+  delegationDb.close();
+  const expiredDelegation = await call(`/api/delegations/${shortDelegationId}`);
+  assert.equal(expiredDelegation.status, 200);
+  assert.equal(
+    (expiredDelegation.body as { delegation: { status: string } }).delegation.status,
+    "expired",
+  );
+  const expiredCancel = await call(`/api/delegations/${shortDelegationId}/cancel`, {
+    method: "POST",
+  });
+  assert.equal(expiredCancel.status, 409);
+
+  assert.equal(
+    (await call(`/api/workspaces/${unverifiedDelegationWorkspaceId}`, { method: "DELETE" })).status,
+    200,
+  );
+
   const unverifiedExecWorkspace = await call("/api/workspaces", {
     method: "POST",
     body: {

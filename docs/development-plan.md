@@ -246,6 +246,7 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [x] WP4.4a 收敛可信遥测契约：Windows 不伪造 CPU 0%，SSH 采样异步且同 Host 并发去重，错误信息脱敏，非 Linux 明确为 unsupported，客户端显示 fresh/stale/offline/unsupported 与 expiresAt。
 - [ ] WP4.5 将资源展示用于人工选择和调度建议；初期不自动把任务发往机器。
 - [ ] WP4.6 Gateway 离线、认证过期、SSH 失败和操作结果未知都可区分，写操作不自动重放。
+- [x] WP4.6a approval dispatch outcome：pending request 回执改为 `accepted | stale | outcome_unknown`。transport 在写入时抛错或关闭返回 409 `operation_outcome_unknown`，同时消费 Hub handle，绝不自动重放。Provider 是否会在 endpoint 重连后重放同一原生 approval request，无法从现有 fixture 判定，需 Astra High 协议分析；本切片不猜测该语义。
 
 **验收：**Gateway 稳定管理至少三台开发机；SSH 凭据不出 Gateway；离线任务有明确状态；资源读数带 Host、采样时间和过期状态。
 
@@ -327,6 +328,8 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [ ] WP8.6 支持受限的多 Agent 计划评审：任务依赖图、有限轮次、主 Agent 汇总、用户确认；不做自由群聊。
 
 **验收：**主 Agent 可以下发到不同 Provider/Host；用户能看见子任务状态和来源；结果回注父对话，失败和权限请求可处理。
+
+**WP8/WP9 最小安全合同切片：**新增持久 `delegations` 表与 `/api/delegations` 预览 API。请求必须显式给出属于当前用户的 source Agent、target Provider/Host/Workspace、`readonly | workspace | full` 权限、1–8 条验收命令和 1–86400 秒超时；创建时只复用 current `verified` Workspace scope，并保存当时的 Host root。响应固定 `executionMode: "preview_only"` 与 `worktreeCreation: false`。生命周期仅为 `planned | canceled | expired` 的 Hub 元数据；创建、列表、读取、取消都不连接 Provider、不启动 turn、不排队、不写文件、不执行验收命令、不创建 Worktree，也不产生结果或成功 receipt。真正执行、写令牌、队列/恢复和 Git Worktree 隔离仍属于后续 WP8/WP9 验收，不能把这条记录当作已完成子任务。
 
 ## WP9 · Worktree 和写权限隔离
 

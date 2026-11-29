@@ -28,6 +28,7 @@ import { agyRouter } from "./routes/agy.js";
 import { projectsRouter } from "./routes/projects.js";
 import { conversationsRouter } from "./routes/conversations.js";
 import { forksRouter } from "./routes/forks.js";
+import { delegationsRouter } from "./routes/delegations.js";
 import { providersRouter } from "./routes/providers.js";
 import { handleServiceUpgrade, serviceSocketServer } from "./serviceSockets.js";
 import {
@@ -182,6 +183,7 @@ app.use("/api/hosts", mediaRouter);
 app.use("/api/hosts", servicesRouter);
 app.use("/api", projectsRouter);
 app.use("/api/sessions/forks", forksRouter);
+app.use("/api/delegations", delegationsRouter);
 app.use("/api/sessions", conversationsRouter);
 app.use("/api/providers", providersRouter);
 app.use("/svc", serviceProxyRouter);

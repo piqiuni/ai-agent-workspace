@@ -31,8 +31,15 @@ requestsRouter.post("/:id/requests/:requestId", requireUser, (req: Request, res:
     return;
   }
   const result = (req.body ?? {}) as Record<string, unknown>;
-  const ok = respondToRequest(user.id, host.id, String(req.params.requestId), result);
-  if (!ok) {
+  const outcome = respondToRequest(user.id, host.id, String(req.params.requestId), result);
+  if (outcome === "outcome_unknown") {
+    res.status(409).json({
+      error: "request was dispatched but its Provider outcome is unknown; it will not be replayed",
+      code: "operation_outcome_unknown",
+    });
+    return;
+  }
+  if (outcome === "stale") {
     res.status(404).json({ error: "request is no longer pending" });
     return;
   }
@@ -82,14 +89,21 @@ requestsRouter.post(
       res.status(400).json({ error: "request does not accept an approval decision" });
       return;
     }
-    const ok = respondToRequest(
+    const outcome = respondToRequest(
       user.id,
       host.id,
       requestId,
       { decision: nativeDecision },
       threadId,
     );
-    if (!ok) {
+    if (outcome === "outcome_unknown") {
+      res.status(409).json({
+        error: "approval was dispatched but its Provider outcome is unknown; it will not be replayed",
+        code: "operation_outcome_unknown",
+      });
+      return;
+    }
+    if (outcome === "stale") {
       res.status(404).json({ error: "request is no longer pending" });
       return;
     }

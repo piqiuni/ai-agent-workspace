@@ -1,5 +1,9 @@
 import crypto from "node:crypto";
-import { HostConnection, type PendingRequest } from "./rpc/host-connection.js";
+import {
+  HostConnection,
+  type PendingRequest,
+  type RequestResponseOutcome,
+} from "./rpc/host-connection.js";
 import type { HostRow } from "./db.js";
 import { HostDisabledError, isHostDisabled } from "./hostDisabled.js";
 
@@ -25,8 +29,8 @@ export function respondToRequest(
   requestId: string,
   result: unknown,
   expectedThreadId?: string,
-): boolean {
-  return observedConnectionFor(userId, hostId)?.respond(requestId, result, expectedThreadId) ?? false;
+): RequestResponseOutcome {
+  return observedConnectionFor(userId, hostId)?.respond(requestId, result, expectedThreadId) ?? "stale";
 }
 
 function key(userId: string, hostId: string): string {

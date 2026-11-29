@@ -5,6 +5,9 @@ import type {
   ConversationFork,
   ConversationForkKind,
   ConversationForkState,
+  DelegationPermission,
+  DelegationPlan,
+  DelegationState,
   HostCaseSensitivity,
   HostPathErrorCode,
   HostPlatform,
@@ -211,6 +214,27 @@ CREATE INDEX IF NOT EXISTS idx_conversation_forks_source
   ON conversation_forks(user_id, source_conversation_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_conversation_forks_target
   ON conversation_forks(user_id, target_conversation_id);
+CREATE TABLE IF NOT EXISTS delegations (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  source_agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  target_provider TEXT NOT NULL,
+  target_host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+  target_workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  target_workspace_root TEXT NOT NULL,
+  permission TEXT NOT NULL CHECK (permission IN ('readonly', 'workspace', 'full')),
+  acceptance_commands TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('planned', 'canceled', 'expired')),
+  timeout_seconds INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  canceled_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_delegations_user_status
+  ON delegations(user_id, status, created_at);
+CREATE INDEX IF NOT EXISTS idx_delegations_target
+  ON delegations(user_id, target_host_id, target_workspace_id);
 CREATE TABLE IF NOT EXISTS conversation_archive_links (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   ancestor_conversation_id TEXT NOT NULL,
@@ -561,6 +585,115 @@ export function listConversationForks(
     )
     .all(userId, conversationId, conversationId) as Record<string, unknown>[];
   return rows.map(rowToConversationFork);
+}
+
+export interface DelegationRow extends DelegationPlan {
+  userId: string;
+}
+
+function rowToDelegation(row: Record<string, unknown>): DelegationRow {
+  let acceptanceCommands: string[] = [];
+  try {
+    const parsed = JSON.parse(String(row.acceptance_commands)) as unknown;
+    if (Array.isArray(parsed)) acceptanceCommands = parsed.map((entry) => String(entry));
+  } catch {
+    acceptanceCommands = [];
+  }
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    sourceAgentId: String(row.source_agent_id),
+    sourceAgentName: String(row.source_agent_name ?? ""),
+    targetProviderId: String(row.target_provider) as ProviderId,
+    targetHostId: String(row.target_host_id),
+    targetWorkspaceId: String(row.target_workspace_id),
+    targetWorkspaceRoot: String(row.target_workspace_root),
+    permission: String(row.permission) as DelegationPermission,
+    acceptanceCommands,
+    status: String(row.status) as DelegationState,
+    timeoutSeconds: Number(row.timeout_seconds),
+    expiresAt: Number(row.expires_at),
+    canceledAt: row.canceled_at == null ? null : Number(row.canceled_at),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+    executionMode: "preview_only",
+    worktreeCreation: false,
+  };
+}
+
+export function insertDelegation(
+  input: Omit<DelegationRow, "createdAt" | "updatedAt">,
+): DelegationRow {
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO delegations
+      (id, user_id, source_agent_id, target_provider, target_host_id,
+       target_workspace_id, target_workspace_root, permission, acceptance_commands,
+       status, timeout_seconds, expires_at, canceled_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    input.id,
+    input.userId,
+    input.sourceAgentId,
+    input.targetProviderId,
+    input.targetHostId,
+    input.targetWorkspaceId,
+    input.targetWorkspaceRoot,
+    input.permission,
+    JSON.stringify(input.acceptanceCommands),
+    input.status,
+    input.timeoutSeconds,
+    input.expiresAt,
+    input.canceledAt,
+    now,
+    now,
+  );
+  return { ...input, createdAt: now, updatedAt: now };
+}
+
+function delegationSelect(where: string): string {
+  return `SELECT delegations.*, agents.name AS source_agent_name
+          FROM delegations
+          JOIN agents ON agents.id = delegations.source_agent_id
+          WHERE ${where}`;
+}
+
+export function getDelegation(userId: string, id: string): DelegationRow | null {
+  const row = db
+    .prepare(delegationSelect("delegations.user_id = ? AND delegations.id = ?"))
+    .get(userId, id) as Record<string, unknown> | undefined;
+  return row ? rowToDelegation(row) : null;
+}
+
+export function listDelegations(userId: string): DelegationRow[] {
+  const rows = db
+    .prepare(delegationSelect("delegations.user_id = ? ORDER BY delegations.created_at DESC"))
+    .all(userId) as Record<string, unknown>[];
+  return rows.map(rowToDelegation);
+}
+
+export function expireDelegationPlans(userId: string, now = Date.now()): number {
+  const result = db
+    .prepare(
+      `UPDATE delegations
+       SET status = 'expired', updated_at = ?
+       WHERE user_id = ? AND status = 'planned' AND expires_at <= ?`,
+    )
+    .run(now, userId, now);
+  return Number(result.changes);
+}
+
+export function cancelDelegation(
+  userId: string,
+  id: string,
+  now = Date.now(),
+): DelegationRow | null {
+  db.prepare(
+    `UPDATE delegations
+     SET status = 'canceled', canceled_at = ?, updated_at = ?
+     WHERE user_id = ? AND id = ? AND status = 'planned' AND expires_at > ?`,
+  ).run(now, now, userId, id, now);
+  return getDelegation(userId, id);
 }
 
 function archiveDescendants(userId: string, ancestorConversationId: string): string[] {

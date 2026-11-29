@@ -262,6 +262,7 @@ test("SSH HostConnection owns one forwarded app-server transport and cleans both
   }> = [];
   const managedTokenHashes: string[] = [];
   let observedEvents: Array<{ method?: string; params?: Record<string, unknown> }> = [];
+  let respondThrows = false;
   let now = 100;
   const runtime = {
     spawn(command: string, args: string[]) {
@@ -316,6 +317,7 @@ test("SSH HostConnection owns one forwarded app-server transport and cleans both
         },
         notify() {},
         respond(id: number | string, result: unknown) {
+          if (respondThrows) throw new Error("transport failed after dispatch");
           instance.responses.push({ id, result });
         },
         respondError() {},
@@ -374,14 +376,14 @@ test("SSH HostConnection owns one forwarded app-server transport and cleans both
   ]);
   const commandRequest = initialRequests[0]!;
   const fileRequest = initialRequests[1]!;
-  assert.equal(connection.respond(commandRequest.id, { decision: "cancel" }, "other-thread"), false);
+  assert.equal(connection.respond(commandRequest.id, { decision: "cancel" }, "other-thread"), "stale");
   assert.equal(connection.listPendingRequests().length, 2);
-  assert.equal(connection.respond(commandRequest.id, { decision: "cancel" }, "thread-ssh"), true);
+  assert.equal(connection.respond(commandRequest.id, { decision: "cancel" }, "thread-ssh"), "accepted");
   assert.deepEqual(firstTransport.responses, [
     { id: 901, result: { decision: "cancel" } },
   ]);
-  assert.equal(connection.respond(fileRequest.id, { decision: "cancel" }, "other-thread"), false);
-  assert.equal(connection.respond(fileRequest.id, { decision: "cancel" }, "thread-ssh"), true);
+  assert.equal(connection.respond(fileRequest.id, { decision: "cancel" }, "other-thread"), "stale");
+  assert.equal(connection.respond(fileRequest.id, { decision: "cancel" }, "thread-ssh"), "accepted");
   assert.deepEqual(firstTransport.responses, [
     { id: 901, result: { decision: "cancel" } },
     { id: "native-file-approval", result: { decision: "cancel" } },
@@ -397,7 +399,21 @@ test("SSH HostConnection owns one forwarded app-server transport and cleans both
     params: { threadId: "thread-ssh", requestId: "native-provider-resolved" },
   });
   assert.equal(connection.listPendingRequests().length, 0);
-  assert.equal(connection.respond(providerResolvedRequest.id, { decision: "cancel" }, "thread-ssh"), false);
+  assert.equal(connection.respond(providerResolvedRequest.id, { decision: "cancel" }, "thread-ssh"), "stale");
+  firstTransport.handlers.onServerRequest?.({
+    id: 902,
+    method: "item/commandExecution/requestApproval",
+    params: { threadId: "thread-ssh", availableDecisions: ["cancel"] },
+  });
+  const uncertainRequest = connection.listPendingRequests()[0]!;
+  respondThrows = true;
+  assert.equal(
+    connection.respond(uncertainRequest.id, { decision: "cancel" }, "thread-ssh"),
+    "outcome_unknown",
+  );
+  assert.equal(connection.listPendingRequests().length, 0);
+  respondThrows = false;
+  assert.equal(connection.respond(uncertainRequest.id, { decision: "cancel" }, "thread-ssh"), "stale");
   const staleRequest = {
     id: "native-reused-after-reconnect",
     method: "item/commandExecution/requestApproval",
@@ -409,11 +425,11 @@ test("SSH HostConnection owns one forwarded app-server transport and cleans both
   firstTransport.handlers.onClose?.(new Error("SSH observer disconnected"));
   assert.equal(connection.listPendingRequests().length, 0);
   assert.ok(observedEvents.some((event) => event.method === "hub/requestInvalidated"));
-  assert.equal(connection.respond(staleHubId, { decision: "cancel" }, "thread-ssh"), false);
+  assert.equal(connection.respond(staleHubId, { decision: "cancel" }, "thread-ssh"), "stale");
   await connection.ensureConnected();
   assert.equal(websocketTransports.length, 2);
   assert.equal(connection.listPendingRequests().length, 0);
-  assert.equal(connection.respond(staleHubId, { decision: "cancel" }, "thread-ssh"), false);
+  assert.equal(connection.respond(staleHubId, { decision: "cancel" }, "thread-ssh"), "stale");
   assert.notEqual(
     websocketOptions[1]!.headers.Authorization,
     websocketOptions[0]!.headers.Authorization,

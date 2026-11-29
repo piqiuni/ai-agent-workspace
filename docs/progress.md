@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中；WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5/WP4.2e-6/WP4.2e-7/WP4.2e-8/WP4.2e-9/WP4.2e-10/WP4.2e-11 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root、媒体 scope 授权、symlink realpath、session/exec/fork/PTY cwd 授权与 Workspace verification 设置界面已完成；WP7.1–WP7.3 只读 Mention Resolver 与引用包、WP7.4 Composer 显式 citation chip 已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中；WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5/WP4.2e-6/WP4.2e-7/WP4.2e-8/WP4.2e-9/WP4.2e-10/WP4.2e-11 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root、媒体 scope 授权、symlink realpath、session/exec/fork/PTY cwd 授权与 Workspace verification 设置界面已完成；WP7.1–WP7.3 只读 Mention Resolver 与引用包、WP7.4 Composer 显式 citation chip、WP8/WP9 最小委派预览合同已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：WP7.1–WP7.4 的前端只读引用闭环已完成；下一步为消息输入增加工作台级 citation context 协议并复用现有只读快照，然后补 Workspace `localRoot` 写入协议、显式写委派/Worktree 隔离；并行独立验证 Provider approval replay，验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：WP7.1–WP7.4 前端只读引用闭环与 WP8/WP9 委派预览合同已完成；下一步为消息输入增加工作台级 citation context 协议，再实现委派执行器/队列/取消恢复和 Worktree 创建；并行独立验证 Provider approval replay，验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,26 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP8/WP9 delegation preview contract
+
+- 数据：新增 SQLite `delegations` 表，保存 source Agent、target Provider/Host/Workspace、创建时 verified Host root、权限、验收命令、状态、超时、取消时间和时间戳；`CREATE TABLE IF NOT EXISTS` 作为最小迁移，旧数据目录启动即补表。
+- API：新增 `GET /api/delegations`、`GET /api/delegations/:id`、`POST /api/delegations`、`POST /api/delegations/:id/cancel`。创建要求 source Agent 属于当前用户、target Host 存在且启用、target Workspace 通过 current `verified` PathMapping；跨 Host 返回 `403 path_outside_scope`，未验证返回 `409 path_unverified`。
+- 合同：`permission` 仅 `readonly|workspace|full`，验收命令 1–8 条，超时 1–86400 秒；状态仅 `planned|canceled|expired`。响应固定 `executionMode: "preview_only"`、`worktreeCreation: false`，创建不调用 Provider、不启动 turn、不排队、不写文件、不执行验收命令、不创建 Worktree。
+- 生命周期：列表/读取/取消时把过期 `planned` 更新为 `expired`；取消只作用于仍有效 `planned`，重复取消返回 `409 conflict`。`Idempotency-Key` 覆盖委派创建和取消。
+- 测试：API fixture 覆盖 verified root 保存、源 Agent 归属、未验证/跨 Host 拒绝、未知 Provider 与空验收命令拒绝、零 RPC 创建、幂等重放、列表/读取、取消、重复取消和过期状态。
+- 范围：没有执行器、写令牌、队列/恢复、Provider 能力探测、验收命令运行或 Worktree 创建；该记录只是声明式请求，不表示任务已开始或成功。
+- 验证：`npm run typecheck`、`npm test`（85/85）、`npm run build`、`git diff --check`。
+
+### 2026-11-29 · WP4.6a approval dispatch unknown 与不重放
+
+- 边界：`HostConnection.respond` 从布尔值改为 `accepted | stale | outcome_unknown`。`accepted` 只表示 frame 写入当时仍存活的原始 transport，不表示 Provider 已执行、接受或拒绝。
+- API：session approval 与 Host 级 request 回执在 transport 抛错或写入期间关闭时返回 `409 { code: "operation_outcome_unknown" }`。pending handle 仍会在同一次操作中消费，因此后续回执返回 404，不存在自动重放或重复消费。stale/错误 thread/旧 transport 仍返回 404。
+- 状态机：没有新增 approval 持久状态，也没有把 approval 混入结构化输入 CAS。现有 `outcome_unknown` 仅描述 Codex 输入写操作；approval delivery unknown 是终止性的 transport 结果，避免错误阻塞仍在等待的人工审批。
+- 测试：扩展 SSH HostConnection fixture，区分 wrong-thread 与已 resolve/disconnect 的 `stale`、正常 `accepted`，以及 transport send 抛错时 `outcome_unknown` 后 pending 立即消失、二次回执为 `stale`。既有 reconnect 测试继续证明相同原生 ID 不复用旧 Hub ID，Provider resolved 后旧 ID 不能响应。
+- 未解决协议边界：现有 fixture 无法判定真实 Codex app-server 在 endpoint 重连或 Gateway 重启后是否会重放同一原生 approval request，也无法从 transport write 推断 Provider 是否收到。该问题标记为需 Astra High 协议分析，不在本切片假设或实现 replay。
+- Astra High 分析结论：当前切片可以完成“transport outcome 分类、旧 Hub handle 失效、未知结果不自动重放”，不能宣称完成真实 Provider replay。后续最小验收需要保持同一 app-server PID/runtime 的跨连接 observer fixture、记录原生 request/resolve/连接代次和回执时序，并单独覆盖 Gateway 重启但 Provider 保活；若增加持久记录，应使用独立 approval delivery ledger，`dispatching` 在恢复时转为 `outcome_unknown`，不得仅凭原生 JSON-RPC ID 自动重放。
+- 验证：`npm run typecheck`、`npm test`、`npm run build`、`git diff --check`。
 
 ### 2026-11-29 · WP7.4 Composer citation chip
 

@@ -184,6 +184,40 @@ export interface ConversationFork {
   updatedAt: number;
 }
 
+export const DELEGATION_PERMISSIONS = ["readonly", "workspace", "full"] as const;
+export type DelegationPermission = (typeof DELEGATION_PERMISSIONS)[number];
+
+export const DELEGATION_STATES = ["planned", "canceled", "expired"] as const;
+export type DelegationState = (typeof DELEGATION_STATES)[number];
+
+/**
+ * A persisted request to delegate work, not an execution receipt.
+ *
+ * Creation only proves the source Agent, target Host, Provider and verified
+ * Workspace are known. It never starts a Provider, writes a file, or creates a
+ * Worktree.
+ */
+export interface DelegationPlan {
+  id: string;
+  sourceAgentId: string;
+  sourceAgentName: string;
+  targetProviderId: ProviderId;
+  targetHostId: string;
+  targetWorkspaceId: WorkspaceId;
+  /** Verified Host root at plan creation time. */
+  targetWorkspaceRoot: string;
+  permission: DelegationPermission;
+  acceptanceCommands: string[];
+  status: DelegationState;
+  timeoutSeconds: number;
+  expiresAt: number;
+  canceledAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+  executionMode: "preview_only";
+  worktreeCreation: false;
+}
+
 export const SESSION_OWNERSHIPS = [
   "hub-owned",
   "native-external",
@@ -230,7 +264,7 @@ export function supportsIdempotency(method: string, pathname: string): boolean {
   const apiPath = pathname.replace(/^\/api(?=\/)/, "");
   if (
     !MUTATING_METHODS.has(normalizedMethod) ||
-    !/^\/(?:users|agents|hosts|projects|workspaces|sessions)(?:\/|$)/.test(apiPath)
+    !/^\/(?:users|agents|hosts|projects|workspaces|sessions|delegations)(?:\/|$)/.test(apiPath)
   ) {
     return false;
   }
