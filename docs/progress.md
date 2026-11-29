@@ -1,7 +1,7 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.6 已实现并验证；WP3 进行中；WP5.3a 只读审批、WP5.3b 持久化委派结果索引、WP5.4a 服务代理/本机及 Agent WebSocket、WP5.4b1 path-prefix Vite HMR 预览、WP5.4b2 hostname 真实 Edge 预览、WP5.4b3 SSH service forward manager + WSL Tier-1 Edge HMR、WP5.4b4a WSL managed-websocket Tier-1 以及 WP5.4b4b Tier-2 只读 preflight 已完成，WP5.3、WP5.4、WP5 总项仍未完成；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同均已完成相应切片
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已完成并验证，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成；WP3 进行中；WP5.3a 只读审批、WP5.3b 持久化委派结果索引、WP5.4a 服务代理/本机及 Agent WebSocket、WP5.4b1 path-prefix Vite HMR 预览、WP5.4b2 hostname 真实 Edge 预览、WP5.4b3 SSH service forward manager + WSL Tier-1 Edge HMR、WP5.4b4a WSL managed-websocket Tier-1 以及 WP5.4b4b Tier-2 只读 preflight 已完成，WP5.3、WP5.4、WP5 总项仍未完成；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同均已完成相应切片；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照已实现并验收（`npm test` 231/231，typecheck/build/HostDialog smoke 通过），认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互；WP5.3a/5.3b 收件箱、WP5.4a 服务代理、WP5.4b1 path-prefix HMR、WP5.4b2 hostname 预览、WP5.4b3 SSH forward manager + WSL Tier-1 SSH HMR、WP5.4b4a WSL managed-websocket Tier-1 及 WP5.4b4b Tier-2 只读 preflight 已完成；WP5.3c、WP5.4b4 真实 Tier-2、UI capability gate 与审批失效边界待推进
 - 下一步：等待 `zgca_pro6000` 专用账号、一次性 remote root、专用 SSH key 和 pinned known_hosts 准备完成后，使用 `npm run preflight:ssh-tier2 -- --profile zgca_pro6000 --preflight`（并显式设置 `CODEX_SSH_TIER2_ALLOW_NETWORK=1`）执行一次只读连接检查；通过后再验证 SSH WS 断线、审批 marker 失效与 HMR，最后决定 UI capability gate。并行继续用 WP3.1b 的请求清单/diagnose 验证 owner/queue/handoff 竞态及 Gateway 强杀/重启；基于 WP6.3 状态/事件模型设计 WP5.3c 会话失败与 Host 恢复历史。SSH PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
@@ -28,6 +28,23 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP4.6b SSH/WS 传输失败分类与状态快照
+
+- 缺口：`StdioTransport` 关闭时抛出 `app-server exited (code=255, signal=none)`，`WebSocketTransport` 抛出 `websocket error at <url>` / `transport closed`；这些真实文本未命中 `unreachable` 规则，已建立连接掉线会被记成 `errorKind: "internal"`。真实 `exited (code=127, signal=none)` 也未命中 `cli-missing`，而 `spawn ssh ENOENT` 被误报为“Host 缺少 Codex CLI”。
+- 修复：`server/src/probe.ts` 同时接受 `exited with code 255` 与 `exited (code=255, ...)`，新增 `transport closed`、`websocket error` 和 OpenSSH 常见不可达措辞（大小写不敏感）；`exited (code=127, ...)` 归为 `cli-missing`；Gateway 自身缺失 `ssh` 可执行文件归为 `internal`，不再声称目标是 Codex CLI。
+- 状态快照：SSH HostConnection fixture 在隧道未就绪失败时断言 `status: "offline"`、`errorKind: "unreachable"` 和 `lastErrorAt`；主 fixture 用真实 WebSocket 错误文本模拟已建立连接关闭，断言同一状态组合，随后重连仍清除 `errorKind`。
+- 测试：`server/test/unit.test.ts` 增加真实 transport/OpenSSH 文本的分类表；`server/test/codex-input.test.ts` 增加状态快照断言。
+- 验证：`npm run build:server`、`node --import tsx --test server/test/unit.test.ts server/test/codex-input.test.ts`（26/26）、`npm test`（231/231）、`npm run typecheck`。
+- 边界：未连接真实远端、未修改 UI SSH capability gate、未做真实 SSH 验收；SSH 代理仍丢弃 stderr，认证失败继续保守归为 `unreachable`。本次不改变 approval/输入 `outcome_unknown` 语义与不自动重放策略；WP4.6 主项与 Issue #5 保持 In Progress。
+
+### 2026-11-29 · WP4.2g SSH Host 配置完整性
+
+- 契约/UI：`HostInput` 增加 `sshKnownHostsPath` 与 `codexSshTransport`；新增纯投影 `web/src/lib/hostForm.ts`，默认 `proxy`，只有 `kind=ssh` 才提交这两项。`HostDialog` 增加 server-side known hosts 路径和高级 Codex transport 选择，`managed-websocket` 不改变现有 HTTP-only 服务预览或 UI SSH WebSocket/HMR 能力门。
+- 测试：新增 `web/test/host-form.test.ts`（6 项），覆盖新建默认 `proxy`、编辑保留 known hosts/managed transport、切换为非 SSH 后不泄漏字段、空值显式 `null` 清空、输入校验；`web/test/service-preview.test.ts` 增加 managed SSH transport 仍不支持浏览器 WS/HMR 的断言。新增 `scripts/smoke-host-dialog.mjs` / `npm run smoke:host-dialog`，用禁用 SSH Host fixture 验证创建/编辑字段回写、代理默认值以及 390px 对话框无横向溢出。
+- 范围：仅修改浏览器 API 类型、表单投影、HostDialog、样式、测试与 smoke；未修改 Gateway 核心，未连接真实主机。验收：Host 表单支持 server-side `known_hosts` 路径与 Codex SSH transport（默认 `proxy`），非 SSH Host 不提交 `sshKnownHostsPath`/`codexSshTransport`；390px 窄屏对话框与页面无横向溢出。WP4.2 主项与 Issue #5 保持 In Progress。
+- 兼容：`codexSshTransport` 不再参与 Host 身份比对，缺少该字段的旧 SSH 行保存或切换到 `managed-websocket` 后仍保留 verified `path_mappings` 与 `media_refs`；只有 `sshTarget` 等机器身份变化才撤销映射与 ref、清空 verification。可选 `sshPort`/`sshKeyPath`/`sshKnownHostsPath`/`codexSshTransport` 接受 `null` 或空白以显式清除，不再被 PATCH 合并静默保留；非 SSH Host 的 SSH 字段被忽略且不回显。
+- 验证：`npm run typecheck`、`npm test`（231/231）、`npm run smoke:host-dialog` 通过。
 
 ### 2026-11-29 · WP5.4b3 WSL Tier-1 SSH WebSocket/HMR acceptance
 

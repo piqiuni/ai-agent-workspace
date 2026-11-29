@@ -81,12 +81,21 @@ export interface UsersResponse {
 
 export type HostKind = 'local' | 'ssh' | 'ws' | 'agent';
 
+/**
+ * How Gateway reaches a Codex app-server on an SSH Host. This is a Host
+ * startup setting only; it does not grant browser WebSocket/HMR access.
+ */
+export type CodexSshTransport = 'proxy' | 'managed-websocket';
+
 export interface HostInput {
   name: string;
   kind: HostKind;
   sshTarget?: string;
-  sshPort?: number;
-  sshKeyPath?: string;
+  /** `null` clears a stored value on update instead of leaving it untouched. */
+  sshPort?: number | null;
+  sshKeyPath?: string | null;
+  sshKnownHostsPath?: string | null;
+  codexSshTransport?: CodexSshTransport | null;
   wsUrl?: string;
   codexHome?: string;
   codexBin?: string;

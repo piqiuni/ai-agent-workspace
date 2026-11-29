@@ -3,6 +3,7 @@ import { Gauge, HardDrive, MemoryStick, RefreshCw, Trash2, X } from 'lucide-reac
 import {
   api,
   ApiError,
+  type CodexSshTransport,
   type Host,
   type HostInput,
   type HostKind,
@@ -10,6 +11,11 @@ import {
   type ProbeResult,
 } from '../lib/api';
 import { formatRelative, formatTelemetryExpiry } from '../lib/format';
+import {
+  buildHostFormInput,
+  CODEX_SSH_TRANSPORT_OPTIONS,
+  normalizeCodexSshTransport,
+} from '../lib/hostForm';
 import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
 
 const KINDS: { kind: HostKind; title: string; hint: string }[] = [
@@ -53,6 +59,10 @@ export function HostDialog({
   const [sshTarget, setSshTarget] = useState(host?.sshTarget ?? '');
   const [sshPort, setSshPort] = useState(host?.sshPort ? String(host.sshPort) : '');
   const [sshKeyPath, setSshKeyPath] = useState(host?.sshKeyPath ?? '');
+  const [sshKnownHostsPath, setSshKnownHostsPath] = useState(host?.sshKnownHostsPath ?? '');
+  const [codexSshTransport, setCodexSshTransport] = useState<CodexSshTransport>(
+    normalizeCodexSshTransport(host?.codexSshTransport),
+  );
   const [wsUrl, setWsUrl] = useState(host?.wsUrl ?? '');
   const [codexHome, setCodexHome] = useState(host?.codexHome ?? '');
   const [codexBin, setCodexBin] = useState(host?.codexBin ?? '');
@@ -66,37 +76,23 @@ export function HostDialog({
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const buildInput = (): HostInput | null => {
-    if (!name.trim()) {
-      setError('Name is required');
-      return null;
-    }
-    if (kind === 'ssh' && !sshTarget.trim()) {
-      setError('SSH target is required');
-      return null;
-    }
-    if (kind === 'ws' && !wsUrl.trim()) {
-      setError('WS URL is required');
-      return null;
-    }
-    const port = sshPort.trim() ? Number(sshPort) : undefined;
-    if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) {
-      setError('SSH port must be between 1 and 65535');
-      return null;
-    }
-
-    return {
-      name: name.trim(),
+    const result = buildHostFormInput({
+      name,
       kind,
-      sshTarget: kind === 'ssh' ? sshTarget.trim() : undefined,
-      sshPort: kind === 'ssh' ? port : undefined,
-      sshKeyPath: kind === 'ssh' && sshKeyPath.trim() ? sshKeyPath.trim() : undefined,
-      wsUrl: kind === 'ws' ? wsUrl.trim() : undefined,
-      codexHome: codexHome.trim() || undefined,
-      codexBin: codexBin.trim() || undefined,
-      claudeHome: claudeHome.trim(),
-      proxySocket: proxySocket.trim() || undefined,
       enabled,
-    };
+      sshTarget,
+      sshPort,
+      sshKeyPath,
+      sshKnownHostsPath,
+      codexSshTransport,
+      wsUrl,
+      codexHome,
+      codexBin,
+      claudeHome,
+      proxySocket,
+    });
+    if (result.error) setError(result.error);
+    return result.input;
   };
 
   const save = async () => {
@@ -286,6 +282,44 @@ export function HostDialog({
                     placeholder="server-side path"
                     onChange={(event) => setSshKeyPath(event.target.value)}
                   />
+                </div>
+              </div>
+              <div className="form-grid">
+                <div className="form-row">
+                  <label className="field-label" htmlFor="ssh-known-hosts">
+                    Known hosts file
+                  </label>
+                  <input
+                    id="ssh-known-hosts"
+                    value={sshKnownHostsPath}
+                    placeholder="server-side path (optional)"
+                    onChange={(event) => setSshKnownHostsPath(event.target.value)}
+                  />
+                </div>
+                <div className="form-row">
+                  <label className="field-label" htmlFor="codex-ssh-transport">
+                    Codex transport
+                  </label>
+                  <select
+                    id="codex-ssh-transport"
+                    value={codexSshTransport}
+                    onChange={(event) =>
+                      setCodexSshTransport(normalizeCodexSshTransport(event.target.value))
+                    }
+                  >
+                    {CODEX_SSH_TRANSPORT_OPTIONS.map((option) => (
+                      <option value={option.value} key={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="field-hint host-transport-hint">
+                    {
+                      CODEX_SSH_TRANSPORT_OPTIONS.find(
+                        (option) => option.value === codexSshTransport,
+                      )?.hint
+                    }
+                  </span>
                 </div>
               </div>
             </>

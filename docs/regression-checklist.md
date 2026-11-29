@@ -16,9 +16,12 @@ npm test
 | 检查 | 结果 | 覆盖范围 |
 | --- | --- | --- |
 | `npm run typecheck` | 通过 | Hub 与 Web TypeScript 类型检查 |
-| `npm test` | 通过，224/224 | 编译加载、密码与会话签名、媒体类型识别、rollout 扫描、共享 API vocabulary、实体身份、幂等并发、disabled Host 守卫、Host 路径解析、API smoke test、SSH fixture 契约和 Tier-2 preflight 审计 |
+| `npm test` | 通过，231/231 | 编译加载、密码与会话签名、媒体类型识别、rollout 扫描、共享 API vocabulary、实体身份、幂等并发、disabled Host 守卫、Host 路径解析、API smoke test、Host 表单投影、旧 Host 映射/media ref 保留与可选 SSH 字段显式清空、SSH/WS 断线分类、SSH fixture 契约和 Tier-2 preflight 审计 |
+| `npm run smoke:host-dialog` | 通过 | Playwright + 隔离 Hub + 禁用 SSH Host fixture：HostDialog 创建/编辑 `sshKnownHostsPath`/`codexSshTransport` 回写、默认 `proxy`、切换到非 SSH 后不提交这两项、390px 无横向溢出 |
 
 API smoke test 使用临时数据库、回环本地 Host 和独立测试用户；不调用真实模型，不访问生产数据。每次更新基线时应重新执行并记录提交号和结果。
+
+`server/test/api.test.ts` 固定监听 `127.0.0.1:8899`。同一工作区并行跑两套 `npm test` 会抢占该端口，`/api/auth/setup-status` 可能读到另一实例并误报 `required: false`；全量测试请串行执行，孤立失败先单独重跑该文件确认。
 
 ## 本地浏览器开发拓扑
 
@@ -58,6 +61,7 @@ Vite 将 `/api` 和 `/svc` 转发到 Hub，并为两条路径启用 WebSocket up
 | 登录与用户隔离 | `/api/auth/*`、Host 归属检查 | 已覆盖：匿名/错误登录、用户隔离、篡改 Cookie | 增加多用户下 Agent Host/服务访问隔离验证 |
 | Host 列表与探测 | `/api/hosts`、`POST /:id/probe`、`POST /:id/providers/:provider/probe` | 已覆盖：创建、列表、回环 Host probe；Provider found/missing/timeout/unsupported、60 秒缓存、禁用 Host 和幂等排除 | 真实远端 Provider CLI 版本探测、Agent/WS Provider 证据仍未覆盖 |
 | Disabled Host P0 守卫 | `hub.connectionFor`、`HostConnection`、`runRemote*`、Agent/AGY/Claude 适配器、sessions/media/services/terminal | 已覆盖：禁用 ssh/local Host 的零 spawn/fetch/transport；hub 不缓存连接；sessions/media/services/terminal 返回 409 conflict/disabled 且 initialize/client 计数不增长 | 禁用后对已持有旧 `HostConnection` 的强制拆除未独立验证；真实 SSH 断连清理留待 Tier-2 |
+| Host 配置完整性 | `POST/PATCH /api/hosts`、`HostDialog` | 已覆盖：可选 `sshPort`/`sshKeyPath`/`sshKnownHostsPath`/`codexSshTransport` 以 `null` 或空白显式清除、非 SSH Host 忽略且不回显 SSH 字段、缺少 `codexSshTransport` 的旧 SSH 行保存或切换 transport 仍保留 verified mapping 与 media ref、`sshTarget` 变更才撤销；390px 对话框无横向溢出 | 真实 SSH 主机写入与并发 PATCH 仍未验收 |
 | Tier-2 SSH 集成安全骨架 | `scripts/smoke-codex-ssh-tier2.mjs`、`scripts/tier2-preflight.mjs`、`scripts/tier2-ssh-config.mjs`、`scripts/tier2-profiles/` | 已覆盖：默认 dry-run 零网络；缺失/不安全配置退出 1；专用非 root 账号、root 内 key/known_hosts、远端唯一根、隔离 `CODEX_HOME`/workspace、受保护 branch、合成模型 endpoint、严格 SSH 参数与只读 preflight 脚本；named profile、显式环境覆盖、未知/重复/门控键拒绝、缺失 profile、`{runId}` 显式展开、known_hosts 目标条目和单次 runner 编排 | 未连接真实主机；Gateway Host/会话/审批生命周期和断连清理仍未实现 |
 | Host 路径语义与 Workspace 引用 | `contracts.ts`、`server/src/hostPath.ts` | 已覆盖：POSIX / win32 drive / UNC 词法归一化；显式 Host 语义；`unknown` 拒绝绝对路径；bare path、NUL、`..`、绝对路径混入、错误平台、设备路径、跨 Workspace 和大小写边界拒绝 | 尚无 Host adapter 上报并持久化语义、verified `PathMapping`、HTTP 路由或真实远端路径存在性校验 |
 | Codex 会话列表 | `GET /api/hosts/:id/sessions` | 部分覆盖：API smoke test 检查响应形状 | 测试允许空列表；需加入可控 app-server fixture 验证游标、搜索和状态 |
@@ -75,7 +79,7 @@ Vite 将 `/api` 和 `/svc` 转发到 Hub，并为两条路径启用 WebSocket up
 | HTTP 服务代理 | `/svc/:sid/*` | 已覆盖：WSL SSH Host 通过受限 stdio app-server fixture 返回 loopback HMR 页面；既有 local/Agent fixture 继续回归 | 受限 fixture 不代表真实 Codex app-server；仍需覆盖路径、查询、请求体、响应头、重定向、Referer 和未授权矩阵 |
 | WebSocket 服务映射 | `/svc/:sid/*` upgrade、SSH `ssh -N -L`、Agent `svcws` | 条件覆盖：proxy 与 managed-websocket 两条 WSL Tier-1 smoke 均由真实 Edge 验证 SSH `/svc/<id>/hmr`、`vite-hmr`、HMR 更新、浏览器关闭释放和远端停止断连；单测覆盖 1011 forward-exit | 仍需真实 Tier-2 Host、双向二进制/队列上限/未授权矩阵和 UI capability gate；SSH UI 继续只承诺 HTTP |
 
-自动覆盖以 `server/test/*.test.ts`、`web/test/*.test.ts` 和纳入 `npm test` 的 fixture/config tests 为准。当前 `npm test` 224/224 通过证明的是上述自动断言通过，不代表上表“未覆盖”路径已经验收。
+自动覆盖以 `server/test/*.test.ts`、`web/test/*.test.ts` 和纳入 `npm test` 的 fixture/config tests 为准。当前 `npm test` 231/231 通过证明的是上述自动断言通过，不代表上表“未覆盖”路径已经验收。
 
 ## 真实 Provider 验收约束
 

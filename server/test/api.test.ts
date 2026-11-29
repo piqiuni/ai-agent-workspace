@@ -528,10 +528,315 @@ test("api", async (t) => {
   assert.equal(staleRef.status, 404);
   assert.equal((staleRef.body as { code?: string }).code, "media_not_found");
 
+  // A legacy SSH row predates `codexSshTransport`. The dialog shows the runtime
+  // default `proxy`, and saving unchanged must not compare `undefined` against
+  // `proxy` and revoke verified paths. Transport is not Host identity: path
+  // reports always run over the SSH target, not through the Codex transport.
+  const legacySshId = crypto.randomUUID();
+  const legacySshDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  const legacySshNow = Date.now();
+  legacySshDb
+    .prepare("INSERT INTO hosts (id, user_id, config, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
+    .run(
+      legacySshId,
+      userId,
+      JSON.stringify({
+        name: "legacy ssh fixture",
+        kind: "ssh",
+        sshTarget: "fixture.invalid",
+        platform: "posix",
+        caseSensitivity: "sensitive",
+        homePath: "/home/fixture",
+      }),
+      legacySshNow,
+      legacySshNow,
+    );
+  legacySshDb.close();
+  const legacyWorkspaceResult = await call("/api/workspaces", {
+    method: "POST",
+    body: { hostId: legacySshId, cwd: "/srv/fixture" },
+  });
+  assert.equal(legacyWorkspaceResult.status, 201);
+  const legacyWorkspaceId = (
+    legacyWorkspaceResult.body as { workspace: { id: string } }
+  ).workspace.id;
+  const legacySeedToken = crypto.randomBytes(18).toString("hex");
+  const legacySeedDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  const legacySeededAt = Date.now();
+  legacySeedDb
+    .prepare(
+      "INSERT INTO path_mappings (id, user_id, host_id, workspace_id, local_root, host_root, state, platform, case_sensitivity, home_path, verified_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .run(
+      crypto.randomUUID(),
+      userId,
+      legacySshId,
+      legacyWorkspaceId,
+      "/srv/fixture",
+      "/srv/fixture",
+      "verified",
+      "posix",
+      "sensitive",
+      "/home/fixture",
+      legacySeededAt,
+      legacySeededAt,
+      legacySeededAt,
+    );
+  legacySeedDb
+    .prepare(
+      "INSERT INTO media_refs (token, user_id, host_id, scope, workspace_id, path, cwd, kind, mime, name, size, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .run(
+      legacySeedToken,
+      userId,
+      legacySshId,
+      "workspace",
+      legacyWorkspaceId,
+      "pixel.png",
+      "/srv/fixture",
+      "image",
+      "image/png",
+      "pixel.png",
+      5,
+      legacySeededAt,
+      legacySeededAt + 3_600_000,
+    );
+  legacySeedDb.close();
+  const legacyStoredState = () => {
+    const snapshot = new DatabaseSync(path.join(dataDir, "hub.db"));
+    const mappings = snapshot
+      .prepare("SELECT id FROM path_mappings WHERE user_id = ? AND host_id = ?")
+      .all(userId, legacySshId) as Array<{ id: string }>;
+    const refs = snapshot
+      .prepare("SELECT token FROM media_refs WHERE user_id = ? AND host_id = ?")
+      .all(userId, legacySshId) as Array<{ token: string }>;
+    snapshot.close();
+    return { mappings: mappings.length, refs: refs.map((row) => row.token) };
+  };
+
+  const legacySave = await call(`/api/hosts/${legacySshId}`, {
+    method: "PATCH",
+    body: {
+      name: "legacy ssh fixture",
+      kind: "ssh",
+      sshTarget: "fixture.invalid",
+      codexSshTransport: "proxy",
+    },
+  });
+  assert.equal(legacySave.status, 200);
+  const legacyHosts = (await call("/api/hosts")).body as {
+    hosts: Array<Record<string, unknown>>;
+  };
+  const legacyHost = legacyHosts.hosts.find((entry) => entry.id === legacySshId);
+  assert.equal(legacyHost?.platform, "posix");
+  assert.equal(legacyHost?.homePath, "/home/fixture");
+  assert.deepEqual(legacyStoredState(), { mappings: 1, refs: [legacySeedToken] });
+  const legacyWorkspaces = (await call("/api/workspaces")).body as {
+    workspaces: Array<{ id: string; verification: { state: string } | null }>;
+  };
+  assert.equal(
+    legacyWorkspaces.workspaces.find((entry) => entry.id === legacyWorkspaceId)?.verification
+      ?.state,
+    "verified",
+  );
+
+  const transportSwitch = await call(`/api/hosts/${legacySshId}`, {
+    method: "PATCH",
+    body: { codexSshTransport: "managed-websocket" },
+  });
+  assert.equal(transportSwitch.status, 200);
+  assert.deepEqual(legacyStoredState(), { mappings: 1, refs: [legacySeedToken] });
+
+  // The protective behavior still applies when the machine identity changes.
+  const legacyIdentityChange = await call(`/api/hosts/${legacySshId}`, {
+    method: "PATCH",
+    body: { sshTarget: "fixture-two.invalid" },
+  });
+  assert.equal(legacyIdentityChange.status, 200);
+  assert.deepEqual(legacyStoredState(), { mappings: 0, refs: [] });
+  const legacyWorkspacesAfter = (await call("/api/workspaces")).body as {
+    workspaces: Array<{ id: string; verification: Record<string, unknown> | null }>;
+  };
+  assert.equal(
+    legacyWorkspacesAfter.workspaces.find((entry) => entry.id === legacyWorkspaceId)
+      ?.verification,
+    null,
+  );
+  assert.equal((await call(`/api/hosts/${legacySshId}`, { method: "DELETE" })).status, 200);
+
+  // Optional SSH config accepts explicit nulls/blank strings to clear values,
+  // and empty values are never stored as file paths.
+  const optionalSsh = await call("/api/hosts", {
+    method: "POST",
+    body: {
+      name: "ssh optional fixture",
+      kind: "ssh",
+      sshTarget: "fixture.invalid",
+      sshPort: 2222,
+      sshKeyPath: "/fixture/id_ed25519",
+      sshKnownHostsPath: "/fixture/known_hosts",
+      codexSshTransport: "managed-websocket",
+      enabled: false,
+    },
+  });
+  assert.equal(optionalSsh.status, 200);
+  const optionalSshId = (optionalSsh.body as { host: { id: string } }).host.id;
+  const optionalSshHost = (optionalSsh.body as { host: Record<string, unknown> }).host;
+  assert.equal(optionalSshHost.sshPort, 2222);
+  assert.equal(optionalSshHost.sshKeyPath, "/fixture/id_ed25519");
+  assert.equal(optionalSshHost.sshKnownHostsPath, "/fixture/known_hosts");
+  assert.equal(optionalSshHost.codexSshTransport, "managed-websocket");
+
+  const clearedPort = await call(`/api/hosts/${optionalSshId}`, {
+    method: "PATCH",
+    body: { sshPort: null },
+  });
+  assert.equal(clearedPort.status, 200);
+  assert.equal(
+    Object.hasOwn((clearedPort.body as { host: Record<string, unknown> }).host, "sshPort"),
+    false,
+  );
+
+  const clearedPaths = await call(`/api/hosts/${optionalSshId}`, {
+    method: "PATCH",
+    body: { sshKeyPath: null, sshKnownHostsPath: "   " },
+  });
+  assert.equal(clearedPaths.status, 200);
+  const clearedPathsHost = (clearedPaths.body as { host: Record<string, unknown> }).host;
+  assert.equal(Object.hasOwn(clearedPathsHost, "sshKeyPath"), false);
+  assert.equal(Object.hasOwn(clearedPathsHost, "sshKnownHostsPath"), false);
+
+  const resetKnownHosts = await call(`/api/hosts/${optionalSshId}`, {
+    method: "PATCH",
+    body: { sshKnownHostsPath: "/fixture/known_hosts-v2" },
+  });
+  assert.equal(resetKnownHosts.status, 200);
+  assert.equal(
+    (resetKnownHosts.body as { host: Record<string, unknown> }).host.sshKnownHostsPath,
+    "/fixture/known_hosts-v2",
+  );
+
+  const clearedTransport = await call(`/api/hosts/${optionalSshId}`, {
+    method: "PATCH",
+    body: { codexSshTransport: null },
+  });
+  assert.equal(clearedTransport.status, 200);
+  assert.equal(
+    Object.hasOwn(
+      (clearedTransport.body as { host: Record<string, unknown> }).host,
+      "codexSshTransport",
+    ),
+    false,
+  );
+
+  const badTransport = await call(`/api/hosts/${optionalSshId}`, {
+    method: "PATCH",
+    body: { codexSshTransport: "sidecar" },
+  });
+  assert.equal(badTransport.status, 400);
+  assert.equal(
+    (badTransport.body as { error: string }).error,
+    "codexSshTransport must be proxy or managed-websocket",
+  );
+
+  const badPort = await call(`/api/hosts/${optionalSshId}`, {
+    method: "PATCH",
+    body: { sshPort: "2222x" },
+  });
+  assert.equal(badPort.status, 400);
+  assert.equal(
+    (badPort.body as { error: string }).error,
+    "sshPort must be an integer between 1 and 65535",
+  );
+
+  const secretPath = `C:\\secrets\\${crypto.randomUUID()}\\id_ed25519`;
+  const badKeyPath = await call(`/api/hosts/${optionalSshId}`, {
+    method: "PATCH",
+    body: { sshKeyPath: `${secretPath}\u0000root` },
+  });
+  assert.equal(badKeyPath.status, 400);
+  assert.equal((badKeyPath.body as { error: string }).error, "sshKeyPath is invalid");
+  assert.equal(JSON.stringify(badKeyPath.body).includes("secrets"), false);
+
+  const badKnownHosts = await call("/api/hosts", {
+    method: "POST",
+    body: {
+      name: "bad known hosts fixture",
+      kind: "ssh",
+      sshTarget: "fixture.invalid",
+      sshKnownHostsPath: `${secretPath}\u0001`,
+    },
+  });
+  assert.equal(badKnownHosts.status, 400);
+  assert.equal(
+    (badKnownHosts.body as { error: string }).error,
+    "sshKnownHostsPath is invalid",
+  );
+  assert.equal(JSON.stringify(badKnownHosts.body).includes("secrets"), false);
+
+  // An explicit-null create payload (what the dialog sends for empty optional
+  // fields) must not store blank paths.
+  const sshNullCreate = await call("/api/hosts", {
+    method: "POST",
+    body: {
+      name: "ssh null fixture",
+      kind: "ssh",
+      sshTarget: "fixture.invalid",
+      sshPort: null,
+      sshKeyPath: "",
+      sshKnownHostsPath: null,
+      enabled: false,
+    },
+  });
+  assert.equal(sshNullCreate.status, 200);
+  const sshNullCreateHost = (sshNullCreate.body as { host: Record<string, unknown> }).host;
+  const sshNullCreateId = (sshNullCreate.body as { host: { id: string } }).host.id;
+  for (const field of ["sshPort", "sshKeyPath", "sshKnownHostsPath"]) {
+    assert.equal(Object.hasOwn(sshNullCreateHost, field), false);
+  }
+
+  // SSH-only fields are ignored for other Host kinds and never echoed back.
+  const sshOnlyFields = {
+    sshPort: 2222,
+    sshKeyPath: "/fixture/leak-key",
+    sshKnownHostsPath: "/fixture/leak-known-hosts",
+    codexSshTransport: "managed-websocket",
+  };
+  const wsWithSshFields = await call("/api/hosts", {
+    method: "POST",
+    body: {
+      name: "ws ssh field fixture",
+      kind: "ws",
+      wsUrl: "ws://127.0.0.1:1",
+      enabled: false,
+      ...sshOnlyFields,
+    },
+  });
+  assert.equal(wsWithSshFields.status, 200);
+  const wsWithSshFieldsHost = (wsWithSshFields.body as { host: Record<string, unknown> }).host;
+  for (const field of Object.keys(sshOnlyFields)) {
+    assert.equal(Object.hasOwn(wsWithSshFieldsHost, field), false);
+  }
+  const wsWithSshFieldsId = (wsWithSshFields.body as { host: { id: string } }).host.id;
+  const wsSshFieldPatch = await call(`/api/hosts/${wsWithSshFieldsId}`, {
+    method: "PATCH",
+    body: sshOnlyFields,
+  });
+  assert.equal(wsSshFieldPatch.status, 200);
+  for (const field of Object.keys(sshOnlyFields)) {
+    assert.equal(
+      Object.hasOwn((wsSshFieldPatch.body as { host: Record<string, unknown> }).host, field),
+      false,
+    );
+  }
+
   assert.equal((await call(`/api/hosts/${semanticsHostId}`, { method: "DELETE" })).status, 200);
   assert.equal((await call(`/api/hosts/${unreachableMediaHostId}`, { method: "DELETE" })).status, 200);
   assert.equal((await call(`/api/hosts/${fallbackAgentId}`, { method: "DELETE" })).status, 200);
   assert.equal((await call(`/api/hosts/${identityHostId}`, { method: "DELETE" })).status, 200);
+  assert.equal((await call(`/api/hosts/${optionalSshId}`, { method: "DELETE" })).status, 200);
+  assert.equal((await call(`/api/hosts/${sshNullCreateId}`, { method: "DELETE" })).status, 200);
+  assert.equal((await call(`/api/hosts/${wsWithSshFieldsId}`, { method: "DELETE" })).status, 200);
 
   const hostCapabilities = await call(`/api/providers?hostId=${hostId}`);
   assert.equal(hostCapabilities.status, 200);

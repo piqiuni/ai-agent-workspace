@@ -77,6 +77,17 @@ test("agent Hosts support WebSocket HMR while SSH Hosts do not", () => {
   );
 });
 
+test("managed SSH transport does not widen browser WebSocket/HMR support", () => {
+  const preview = describeServicePreview(
+    service(),
+    host({ kind: "ssh", codexSshTransport: "managed-websocket" }),
+  );
+
+  assert.equal(preview.wsSupported, false);
+  assert.equal(preview.viteBase, null);
+  assert.match(preview.warnings.join(" "), /local and agent Hosts only/);
+});
+
 test("disabled Hosts add an explicit failure warning", () => {
   const preview = describeServicePreview(service(), host({ enabled: false }));
 

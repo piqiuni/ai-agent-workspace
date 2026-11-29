@@ -424,7 +424,10 @@ test("SSH HostConnection owns one forwarded app-server transport and cleans both
   firstTransport.handlers.onServerRequest?.(staleRequest);
   const staleHubId = connection.listPendingRequests()[0]!.id;
   firstTransport.closed = true;
-  firstTransport.handlers.onClose?.(new Error("SSH observer disconnected"));
+  firstTransport.handlers.onClose?.(new Error("websocket error at ws://127.0.0.1:45678"));
+  assert.equal(connection.state.status, "offline");
+  assert.equal(connection.state.errorKind, "unreachable");
+  assert.equal(typeof connection.state.lastErrorAt, "number");
   assert.equal(connection.listPendingRequests().length, 0);
   assert.ok(observedEvents.some((event) => event.method === "hub/requestInvalidated"));
   assert.equal(connection.respond(staleHubId, { decision: "cancel" }, "thread-ssh"), "stale");
@@ -511,6 +514,8 @@ test("SSH HostConnection tears down partial runtime when the tunnel never become
   const connection = new HostConnection(host, runtime);
   await assert.rejects(connection.ensureConnected(), /not reachable through the SSH forward/);
   assert.equal(connection.state.status, "offline");
+  assert.equal(connection.state.errorKind, "unreachable");
+  assert.equal(typeof connection.state.lastErrorAt, "number");
   assert.equal(children.length, 3);
   assert.equal(children.slice(0, 2).every(({ killed }) => killed), true);
   assert.ok(children[2]!.args.at(-1)!.includes("ai-agent-workspace-codex-"));

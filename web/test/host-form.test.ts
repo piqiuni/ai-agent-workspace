@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import type { Host } from '../src/lib/api';
+import {
+  buildHostFormInput,
+  DEFAULT_CODEX_SSH_TRANSPORT,
+  hostFormDraft,
+  normalizeCodexSshTransport,
+} from '../src/lib/hostForm';
+
+function host(overrides: Partial<Host> = {}): Host {
+  return {
+    id: 'host-1',
+    name: 'Build box',
+    kind: 'ssh',
+    status: 'disabled',
+    lastSeenAt: null,
+    error: null,
+    serverVersion: null,
+    enabled: false,
+    ...overrides,
+  };
+}
+
+test('new SSH Hosts default to proxy without inventing a known hosts path', () => {
+  const draft = {
+    ...hostFormDraft(null),
+    name: 'New remote',
+    kind: 'ssh' as const,
+    sshTarget: 'ubuntu@fixture.invalid',
+  };
+  const result = buildHostFormInput(draft);
+
+  assert.equal(result.error, null);
+  assert.equal(result.input?.codexSshTransport, DEFAULT_CODEX_SSH_TRANSPORT);
+  // Empty optional SSH fields are explicit nulls so a PATCH can clear them.
+  assert.equal(result.input?.sshKnownHostsPath, null);
+  assert.equal(result.input?.sshKeyPath, null);
+  assert.equal(result.input?.sshPort, null);
+  assert.equal(normalizeCodexSshTransport(undefined), 'proxy');
+  assert.equal(normalizeCodexSshTransport('unexpected'), 'proxy');
+});
+
+test('editing an SSH Host preserves known hosts and managed transport', () => {
+  const draft = hostFormDraft(
+    host({
+      name: 'Managed box',
+      sshTarget: 'ubuntu@fixture.invalid',
+      sshPort: 2222,
+      sshKeyPath: '/fixture/id_ed25519',
+      sshKnownHostsPath: '/fixture/known_hosts',
+      codexSshTransport: 'managed-websocket',
+    }),
+  );
+  const result = buildHostFormInput(draft);
+
+  assert.equal(result.error, null);
+  assert.equal(result.input?.sshKnownHostsPath, '/fixture/known_hosts');
+  assert.equal(result.input?.codexSshTransport, 'managed-websocket');
+  assert.equal(result.input?.sshPort, 2222);
+});
+
+test('changing an SSH Host to another kind drops SSH-only fields', () => {
+  const ssh = hostFormDraft(
+    host({
+      sshTarget: 'ubuntu@fixture.invalid',
+      sshKnownHostsPath: '/fixture/known_hosts',
+      codexSshTransport: 'managed-websocket',
+    }),
+  );
+  const result = buildHostFormInput({
+    ...ssh,
+    kind: 'ws',
+    wsUrl: 'ws://127.0.0.1:8811',
+  });
+
+  assert.equal(result.error, null);
+  assert.equal(result.input?.kind, 'ws');
+  assert.equal(result.input?.sshTarget, undefined);
+  assert.equal(result.input?.sshKnownHostsPath, undefined);
+  assert.equal(result.input?.codexSshTransport, undefined);
+  assert.equal(result.input?.sshPort, undefined);
+  assert.equal(result.input?.sshKeyPath, undefined);
+  assert.equal(Object.hasOwn(result.input ?? {}, 'sshKnownHostsPath'), false);
+  assert.equal(Object.hasOwn(result.input ?? {}, 'codexSshTransport'), false);
+  assert.equal(Object.hasOwn(result.input ?? {}, 'sshPort'), false);
+  assert.equal(Object.hasOwn(result.input ?? {}, 'sshKeyPath'), false);
+});
+
+test('non-SSH drafts do not leak SSH fields when built from scratch', () => {
+  const local = buildHostFormInput({
+    ...hostFormDraft(null),
+    name: 'Local fixture',
+    kind: 'local',
+    sshKnownHostsPath: '/should-not-leak',
+    codexSshTransport: 'managed-websocket',
+  });
+
+  assert.equal(local.error, null);
+  assert.equal(local.input?.sshKnownHostsPath, undefined);
+  assert.equal(local.input?.codexSshTransport, undefined);
+  assert.equal(local.input?.sshPort, undefined);
+  assert.equal(local.input?.sshKeyPath, undefined);
+  assert.equal(Object.hasOwn(local.input ?? {}, 'sshKnownHostsPath'), false);
+  assert.equal(Object.hasOwn(local.input ?? {}, 'codexSshTransport'), false);
+});
+
+test('clearing optional SSH fields sends explicit nulls', () => {
+  const draft = hostFormDraft(
+    host({
+      sshTarget: 'ubuntu@fixture.invalid',
+      sshPort: 2222,
+      sshKeyPath: '/fixture/id_ed25519',
+      sshKnownHostsPath: '/fixture/known_hosts',
+    }),
+  );
+  const result = buildHostFormInput({
+    ...draft,
+    sshPort: '',
+    sshKeyPath: '   ',
+    sshKnownHostsPath: '',
+  });
+
+  assert.equal(result.error, null);
+  assert.equal(result.input?.sshPort, null);
+  assert.equal(result.input?.sshKeyPath, null);
+  assert.equal(result.input?.sshKnownHostsPath, null);
+});
+
+test('form validation stays ahead of serialization', () => {
+  const missingName = buildHostFormInput({
+    ...hostFormDraft(null),
+    kind: 'ssh',
+    sshTarget: 'ubuntu@fixture.invalid',
+  });
+  assert.equal(missingName.input, null);
+  assert.equal(missingName.error, 'Name is required');
+
+  const badPort = buildHostFormInput({
+    ...hostFormDraft(host()),
+    name: 'Bad port',
+    sshTarget: 'ubuntu@fixture.invalid',
+    sshPort: '70000',
+  });
+  assert.equal(badPort.input, null);
+  assert.equal(badPort.error, 'SSH port must be between 1 and 65535');
+});

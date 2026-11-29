@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-11-29
-- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 与 WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同已实现
+- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照已实现并验收（`npm test` 231/231，typecheck/build/HostDialog smoke 通过），认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 
 ## GitHub 跟踪
@@ -229,8 +229,9 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [x] WP4.2a disabled Host 生命周期：公开状态固定为 `disabled`，描述不创建连接，probe/telemetry 在采样前返回 409 conflict；启用后恢复正常探测与采样。
 - [x] WP4.2b Host 状态真实性：列表返回 `lastAttemptAt`、`lastErrorAt`、`errorKind`；Agent Host 使用持久化心跳时间，不再伪造 `Date.now()`。
 - [x] WP4.2c Provider CLI 能力探测：local/SSH Host 可显式探测 `--version`，返回 available/missing/unsupported/unknown，并按 Host/Provider 缓存。
-- [ ] WP4.2d disabled Host 全链路守卫：连接、远端执行、媒体、服务代理、AGY、终端和 WebSocket 隧道在禁用后统一拒绝，不产生副作用。
+- [x] WP4.2d disabled Host 全链路守卫：连接、远端执行、媒体、服务代理、AGY、终端和 WebSocket 隧道在禁用后统一拒绝，不产生副作用。中心连接/子进程原语、Agent/AGY/Claude 适配器与 sessions/media/services/terminal 路由在 `enabled === false` 时返回 409 conflict/disabled，不产生 spawn、WS 或文件读写；服务 WebSocket 在 upgrade 阶段先关闭、不拨号上游。残余缺口：禁用后对既有 `HostConnection` 持有者的强制拆除未独立验证。
 - [x] WP4.2f Tier-2 SSH 集成安全骨架：新增参数化 dry-run/preflight harness，强制专用账号、每轮唯一远端根、独立 `CODEX_HOME`/workspace/branch/SSH key/known_hosts 和临时 app-server 模式；默认不联网，显式 `--preflight` + `CODEX_SSH_TIER2_ALLOW_NETWORK=1` 才执行一次只读检查。WP4.2f-1 增加 `--profile <alias>` / `CODEX_SSH_TIER2_PROFILE` 与本机 `.env` profile，显式环境覆盖 profile；未知/重复键、profile 内的 `RUN_ID`/`ALLOW_NETWORK` 和缺失 profile 均在 SSH 前拒绝，`{runId}` 只由显式 8-32 hex `CODEX_SSH_TIER2_RUN_ID` 展开（ADR 0011）。WSL 继续作为 Tier-1；完整 Gateway 会话/审批生命周期留待后续切片。
+- [x] WP4.2g SSH Host 配置完整性：浏览器 `HostInput`/`HostDialog` 补齐 `sshKnownHostsPath` 与 `codexSshTransport`（默认 `proxy`，`managed-websocket` 仅作为高级 transport）；非 SSH Host 不提交这两项，不改变 HTTP-only 服务预览或 UI SSH WebSocket/HMR capability gate。验收：`web/test/host-form.test.ts` 6 项、`npm run smoke:host-dialog`（创建/编辑字段回写、非 SSH 不泄漏字段、390px 无横向溢出）、`npm run typecheck`、`npm test`（231/231）；`codexSshTransport` 不参与 Host 身份比对，缺少该字段的旧 SSH 行保存或切换 transport 后仍保留 verified `path_mappings`/`media_refs`，只有 `sshTarget` 等身份变化才撤销；可选 SSH 字段以 `null` 或空白显式清空，非 SSH Host 不接收也不回显。未连接真实主机，WP4.2 主项与 Issue #5 保持进行中。
 - [ ] WP4.2e Host 路径映射：先按 ADR 0009 固化 Host 语义、Workspace 相对引用和 verified mapping，再实现只读解析。
 - [x] WP4.2e-1 Host 路径语义与 Workspace 相对解析：新增 `HostPathSemantics` 契约和纯函数 `server/src/hostPath.ts`，只读解析 `workspace:<id>/<relative>`；显式传入 Host 语义，拒绝 bare path、NUL、`..` 越界、绝对路径混入、错误平台、设备路径和跨 Workspace，覆盖 posix、win32 drive 与 UNC。持久化 `PathMapping`、verified mapping、设置 UI 和写委派仍未实现。
 - [x] WP4.2e-2 Host 语义暴露与媒体只读安全切片：`HostConfig`/Host 描述增加只读 `platform`、`caseSensitivity`、`homePath`，默认 `unknown`/`unknown`/`null`，不由浏览器 `HostInput` 写入、不从 Gateway OS 推断；媒体 GET 移除 WS/Agent 失败后读取 Gateway 本地文件的回退，固定脱敏错误；已知平台时用 `hostPath` 词法校验错误平台、`..` 与 `~`（仅 Host 上报 home）。持久化 `PathMapping`、verified mapping、Host 上报写入与设置 UI 仍未实现。
@@ -243,7 +244,6 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [x] WP4.2e-10 PTY cwd scope：本机 Codex 原生终端的 `thread/read.cwd` 不再直接作为 PTY 工作目录，也不再使用 Gateway `fs.statSync` 猜测有效性。目录必须精确匹配当前用户与本 Host 的 verified `PathMapping.hostRoot`，再经 Host 侧 realpath containment 得到 canonical 根；未注册、映射失败、目录已删除或跨 Host 均返回 `409 path_unverified`。恢复已退出的 PTY 会重新授权，Workspace 删除或映射撤销后拒绝 relaunch。非 local Host 在建立连接前拒绝；WS/Agent 不借用 Gateway 文件系统。
 - [x] WP4.2e-11 Workspace verification 设置界面：项目 Workspace 管理复用 `GET /api/workspaces` 的 `verification`，逐条显示 `localRoot`、`hostRoot`、state、`verifiedAt` 和 adapter error；`Verify path` 只按 Workspace ID 调用 `POST /api/workspaces/:id/verify`，浏览器没有 `hostRoot`/`localRoot` 输入。WS/Agent 显示 `Unsupported`，缺失 Host 显示 `Host missing`，禁用 Host 显示 `Host disabled`；SSH 仍可验证并在离线/失败时显示原因。`localRoot` 持久写入协议仍未实现。
 - [x] WP4.2e-3 opaque media refs：上传和显式 Host 文件挂载返回持久化、随机的 `media=<token>`；token 绑定用户与 Host、支持重启后读取、Range 和文本 `/file`，跨用户/跨 Host/过期 token 统一返回 404；默认拒绝裸 `path`，legacy 读取仅在显式开关下保留。该 token 只是间接寻址句柄，不替代 verified Workspace 授权；transcript 路径不会批量铸造持久 ref。
-- [x] WP4.2d disabled Host P0 guard：中心连接/子进程原语、Agent/AGY/Claude 适配器与 sessions/media/services/terminal 路由在 `enabled === false` 时统一返回 409 conflict/disabled，不产生 spawn、WS 或文件读写。
 - [ ] WP4.3 通过 SSH/Agent 串联开发机，不要求开发机公网入站端口；保留当前 codex-hub Agent 兼容。
 - [x] WP4.4 加入低频主机遥测：在线、CPU、内存、磁盘和数据更新时间；GPU 按厂商/驱动能力可选上报。
 - [x] WP4.4a 收敛可信遥测契约：Windows 不伪造 CPU 0%，SSH 采样异步且同 Host 并发去重，错误信息脱敏，非 Linux 明确为 unsupported，客户端显示 fresh/stale/offline/unsupported 与 expiresAt。
@@ -252,6 +252,7 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [x] WP4.5b 新建会话人工选择接入：打开 `NewSessionDialog` 时读取只读建议；仅在用户没有指定或手动选择 Host 时预选第一名，并在 Host 选项中显示 headroom 分数。建议失败不阻塞手动选择，过期/离线 Host 不会成为推荐结果。
 - [ ] WP4.6 Gateway 离线、认证过期、SSH 失败和操作结果未知都可区分，写操作不自动重放。
 - [x] WP4.6a approval dispatch outcome：pending request 回执改为 `accepted | stale | outcome_unknown`。transport 在写入时抛错或关闭返回 409 `operation_outcome_unknown`，同时消费 Hub handle，绝不自动重放。Provider 是否会在 endpoint 重连后重放同一原生 approval request，无法从现有 fixture 判定，需 Astra High 协议分析；本切片不猜测该语义。
+- [x] WP4.6b SSH/WS 传输失败分类：`probe.ts` 识别真实 `ChildProcess` 关闭文本 `app-server exited (code=255, signal=none)`、WebSocket `websocket error at <url>` 与 `transport closed`，统一归为 `unreachable`；同时覆盖 OpenSSH 的 `Connection refused`/`Could not resolve hostname`/`No route to host` 等大写措辞和 `exited (code=127, signal=none)` 的 `cli-missing`。Gateway 自身缺失 `ssh` 可执行文件不再误报为 Host 缺少 Codex CLI，归为 `internal`。HostConnection fixture 断言已建立连接关闭后的 `offline` + `unreachable` + `lastErrorAt`，以及 managed SSH 隧道失败的状态快照。SSH 代理仍丢弃 stderr，认证失败继续保守归为 `unreachable`；未改 UI capability gate、未接真实远端，未做真实 SSH 验收。验证：`npm run build:server`、`unit`/`codex-input` 定向测试 26/26、`npm test`（231/231）、`npm run typecheck`。WP4.6 主项与 Issue #5 保持进行中。
 
 **验收：**Gateway 稳定管理至少三台开发机；SSH 凭据不出 Gateway；离线任务有明确状态；资源读数带 Host、采样时间和过期状态。
 

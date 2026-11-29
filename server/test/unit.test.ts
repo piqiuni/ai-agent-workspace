@@ -329,6 +329,50 @@ test("probe failures map to stable kinds without exposing paths", async () => {
     probe.classifyProbeFailure(new Error("SSH local forward exited with code 255"), "offline").kind,
     "unreachable",
   );
+  // Real ChildProcess exit/close strings from StdioTransport and WebSocketTransport.
+  assert.equal(
+    probe.classifyProbeFailure(new Error("app-server exited (code=255, signal=none)"), "offline").kind,
+    "unreachable",
+  );
+  assert.equal(
+    probe.classifyProbeFailure(new Error("websocket error at ws://127.0.0.1:1"), "offline").kind,
+    "unreachable",
+  );
+  assert.equal(
+    probe.classifyProbeFailure(new Error("transport closed"), "offline").kind,
+    "unreachable",
+  );
+  // Common OpenSSH stderr wording must map to unreachable, not internal.
+  assert.equal(
+    probe.classifyProbeFailure(
+      new Error("ssh: connect to host fixture port 22: Connection refused"),
+      "offline",
+    ).kind,
+    "unreachable",
+  );
+  assert.equal(
+    probe.classifyProbeFailure(
+      new Error("ssh: Could not resolve hostname fixture: Name or service not known"),
+      "offline",
+    ).kind,
+    "unreachable",
+  );
+  assert.equal(
+    probe.classifyProbeFailure(
+      new Error("ssh: connect to host fixture port 22: Connection timed out"),
+      "offline",
+    ).kind,
+    "timeout",
+  );
+  assert.equal(
+    probe.classifyProbeFailure(new Error("app-server exited (code=127, signal=none)"), "offline").kind,
+    "cli-missing",
+  );
+  // A missing Gateway ssh binary must not be reported as a missing Host CLI.
+  assert.equal(
+    probe.classifyProbeFailure(new Error("spawn ssh ENOENT"), "offline").kind,
+    "internal",
+  );
   assert.equal(probe.classifyProbeFailure(new Error("boom"), "offline").kind, "internal");
 
   const missing = probe.classifyProbeFailure(new Error("spawn C:\\tools\\codex.exe ENOENT"), "offline");

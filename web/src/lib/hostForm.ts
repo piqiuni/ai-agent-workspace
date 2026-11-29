@@ -1,0 +1,106 @@
+import type { CodexSshTransport, Host, HostInput, HostKind } from './api';
+
+export interface HostFormDraft {
+  name: string;
+  kind: HostKind;
+  enabled: boolean;
+  sshTarget: string;
+  sshPort: string;
+  sshKeyPath: string;
+  sshKnownHostsPath: string;
+  codexSshTransport: CodexSshTransport;
+  wsUrl: string;
+  codexHome: string;
+  codexBin: string;
+  claudeHome: string;
+  proxySocket: string;
+}
+
+export const DEFAULT_CODEX_SSH_TRANSPORT: CodexSshTransport = 'proxy';
+
+export const CODEX_SSH_TRANSPORT_OPTIONS: ReadonlyArray<{
+  value: CodexSshTransport;
+  label: string;
+  hint: string;
+}> = [
+  {
+    value: 'proxy',
+    label: 'Proxy (default)',
+    hint: 'Starts codex app-server proxy over SSH.',
+  },
+  {
+    value: 'managed-websocket',
+    label: 'Managed WebSocket (advanced)',
+    hint: 'Starts a loopback app-server over SSH. Service pages remain HTTP-only; this does not enable SSH WebSocket/HMR in the UI.',
+  },
+];
+
+export function normalizeCodexSshTransport(
+  value: string | null | undefined,
+): CodexSshTransport {
+  return value === 'managed-websocket'
+    ? 'managed-websocket'
+    : DEFAULT_CODEX_SSH_TRANSPORT;
+}
+
+export function hostFormDraft(host: Host | null): HostFormDraft {
+  return {
+    name: host?.name ?? '',
+    kind: host?.kind ?? 'local',
+    enabled: host?.enabled !== false,
+    sshTarget: host?.sshTarget ?? '',
+    sshPort: host?.sshPort ? String(host.sshPort) : '',
+    sshKeyPath: host?.sshKeyPath ?? '',
+    sshKnownHostsPath: host?.sshKnownHostsPath ?? '',
+    codexSshTransport: normalizeCodexSshTransport(host?.codexSshTransport),
+    wsUrl: host?.wsUrl ?? '',
+    codexHome: host?.codexHome ?? '',
+    codexBin: host?.codexBin ?? '',
+    claudeHome: host?.claudeHome ?? '',
+    proxySocket: host?.proxySocket ?? '',
+  };
+}
+
+export interface HostFormResult {
+  input: HostInput | null;
+  error: string | null;
+}
+
+export function buildHostFormInput(draft: HostFormDraft): HostFormResult {
+  if (!draft.name.trim()) return { input: null, error: 'Name is required' };
+  if (draft.kind === 'ssh' && !draft.sshTarget.trim()) {
+    return { input: null, error: 'SSH target is required' };
+  }
+  if (draft.kind === 'ws' && !draft.wsUrl.trim()) {
+    return { input: null, error: 'WS URL is required' };
+  }
+
+  const port = draft.sshPort.trim() ? Number(draft.sshPort) : undefined;
+  if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) {
+    return { input: null, error: 'SSH port must be between 1 and 65535' };
+  }
+
+  const input: HostInput = {
+    name: draft.name.trim(),
+    kind: draft.kind,
+    codexHome: draft.codexHome.trim() || undefined,
+    codexBin: draft.codexBin.trim() || undefined,
+    claudeHome: draft.claudeHome.trim(),
+    proxySocket: draft.proxySocket.trim() || undefined,
+    enabled: draft.enabled,
+  };
+
+  if (draft.kind === 'ssh') {
+    input.sshTarget = draft.sshTarget.trim();
+    // Explicit nulls so PATCH can clear a stored optional value; an omitted key
+    // would be merged with the existing Host config and silently kept.
+    input.sshPort = port ?? null;
+    input.sshKeyPath = draft.sshKeyPath.trim() || null;
+    input.sshKnownHostsPath = draft.sshKnownHostsPath.trim() || null;
+    input.codexSshTransport = normalizeCodexSshTransport(draft.codexSshTransport);
+  } else if (draft.kind === 'ws') {
+    input.wsUrl = draft.wsUrl.trim();
+  }
+
+  return { input, error: null };
+}

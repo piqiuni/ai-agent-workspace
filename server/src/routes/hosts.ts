@@ -27,6 +27,31 @@ import { rankHostRecommendations } from "../hostRecommendation.js";
 
 export const hostsRouter = express.Router();
 
+const MAX_HOST_PATH_LENGTH = 1024;
+
+/**
+ * Optional SSH path input. `null`, `undefined` and blank strings all mean "not
+ * configured", which lets PATCH explicitly clear a stored value. Invalid input
+ * fails closed with a fixed message so the raw path never reaches the client.
+ */
+function optionalSshPath(value: unknown): string | null | false {
+  if (value === undefined || value === null) return null;
+  const text = String(value).trim();
+  if (!text) return null;
+  if (text.length > MAX_HOST_PATH_LENGTH || /[\u0000-\u001f]/.test(text)) return false;
+  return text;
+}
+
+/** `null`, blank and `0` clear the port; only 1-65535 integers are stored. */
+function optionalSshPort(value: unknown): number | null | false {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "string" && value.trim() === "") return null;
+  const port = typeof value === "number" ? value : Number(String(value).trim());
+  if (port === 0) return null;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+  return port;
+}
+
 function normalizeInput(
   body: Record<string, unknown>,
   preservedSemantics?: Pick<HostConfig, "platform" | "caseSensitivity" | "homePath">,
@@ -47,18 +72,33 @@ function normalizeInput(
     const target = String(body.sshTarget ?? "").trim();
     if (!/^[A-Za-z0-9_.@:/[\]-]{1,200}$/.test(target)) return "sshTarget is invalid";
     config.sshTarget = target;
-    const port = Number(body.sshPort ?? 0);
-    if (port) {
-      if (port < 1 || port > 65535) return "sshPort is out of range";
-      config.sshPort = port;
+    if (Object.prototype.hasOwnProperty.call(body, "sshPort")) {
+      const port = optionalSshPort(body.sshPort);
+      if (port === false) return "sshPort must be an integer between 1 and 65535";
+      if (port === null) delete config.sshPort;
+      else config.sshPort = port;
     }
-    if (body.sshKeyPath) config.sshKeyPath = String(body.sshKeyPath).trim();
-    if (body.sshKnownHostsPath) config.sshKnownHostsPath = String(body.sshKnownHostsPath).trim();
-    if (body.codexSshTransport !== undefined) {
-      if (body.codexSshTransport !== "proxy" && body.codexSshTransport !== "managed-websocket") {
+    if (Object.prototype.hasOwnProperty.call(body, "sshKeyPath")) {
+      const keyPath = optionalSshPath(body.sshKeyPath);
+      if (keyPath === false) return "sshKeyPath is invalid";
+      if (keyPath === null) delete config.sshKeyPath;
+      else config.sshKeyPath = keyPath;
+    }
+    if (Object.prototype.hasOwnProperty.call(body, "sshKnownHostsPath")) {
+      const knownHostsPath = optionalSshPath(body.sshKnownHostsPath);
+      if (knownHostsPath === false) return "sshKnownHostsPath is invalid";
+      if (knownHostsPath === null) delete config.sshKnownHostsPath;
+      else config.sshKnownHostsPath = knownHostsPath;
+    }
+    if (Object.prototype.hasOwnProperty.call(body, "codexSshTransport")) {
+      const transport = body.codexSshTransport;
+      if (transport === null || transport === undefined || transport === "") {
+        delete config.codexSshTransport;
+      } else if (transport !== "proxy" && transport !== "managed-websocket") {
         return "codexSshTransport must be proxy or managed-websocket";
+      } else {
+        config.codexSshTransport = transport;
       }
-      config.codexSshTransport = body.codexSshTransport;
     }
   }
   if (kind === "ws") {
@@ -193,7 +233,6 @@ const HOST_IDENTITY_FIELDS = [
   "sshPort",
   "sshKeyPath",
   "sshKnownHostsPath",
-  "codexSshTransport",
   "wsUrl",
   "proxySocket",
   "agentId",
@@ -204,8 +243,24 @@ const HOST_IDENTITY_FIELDS = [
   "caseSensitivity",
 ] as const;
 
+/**
+ * Verified path mappings are authorized against the machine/user the Host
+ * points at. `codexSshTransport` is deliberately not an identity field: both
+ * transports reach the same SSH target, and path reports always run through
+ * `runRemoteAsync` over that target, so switching transport must not revoke
+ * paths. Blank optional strings also compare equal to an absent field, because
+ * older rows could store `""` where the runtime behaves as unset.
+ */
+function canonicalIdentityValue(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const text = value.trim();
+  return text === "" ? undefined : text;
+}
+
 function hostIdentityChanged(before: HostConfig, after: HostConfig): boolean {
-  return HOST_IDENTITY_FIELDS.some((field) => before[field] !== after[field]);
+  return HOST_IDENTITY_FIELDS.some(
+    (field) => canonicalIdentityValue(before[field]) !== canonicalIdentityValue(after[field]),
+  );
 }
 
 hostsRouter.patch("/:id", requireUser, (req: Request, res: Response) => {

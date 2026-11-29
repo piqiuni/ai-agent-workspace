@@ -49,14 +49,19 @@ export function classifyProbeFailure(error: unknown, status: string): ProbeFailu
   if (/timed? ?out|did not become ready/i.test(message)) {
     return { kind: "timeout", detail: "host did not respond before the deadline" };
   }
-  if (/exited with code 127|ENOENT|command not found/i.test(message)) {
+  // A missing `ssh` executable is a Gateway-side launch failure, not a missing
+  // Codex CLI on the Host. Node reports it as `spawn ssh ENOENT`.
+  if (/\bspawn (?:[^\s]*[\\/])?ssh(?:\.exe)? ENOENT/i.test(message)) {
+    return { kind: "internal", detail: "probe failed" };
+  }
+  if (/(?:exited (?:with )?\(?code[= ]127)|ENOENT|command not found/i.test(message)) {
     return { kind: "cli-missing", detail: "codex CLI was not found on the host" };
   }
   if (error instanceof RpcError && error.code !== null) {
     return { kind: "protocol-error", detail: "provider rejected the connection" };
   }
   if (
-    /cannot open|closed before open|not reachable|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|getaddrinfo|is offline|is not connected|connection closed|exited with code 255/i.test(
+    /cannot open|closed before open|not reachable|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|getaddrinfo|is offline|is not connected|connection closed|transport closed|websocket error|connection refused|connection reset|no route to host|network is unreachable|could not resolve hostname|name or service not known|host key verification failed|exited (?:with )?\(?code[= ]255/i.test(
       message,
     )
   ) {
