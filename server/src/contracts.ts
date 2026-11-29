@@ -265,6 +265,41 @@ export interface ConversationFork {
 export const DELEGATION_PERMISSIONS = ["readonly", "workspace", "full"] as const;
 export type DelegationPermission = (typeof DELEGATION_PERMISSIONS)[number];
 
+/**
+ * Controlled acceptance profile registry. A profile ID is reviewable metadata;
+ * it never authorizes a process. Execution stays blocked until a separately
+ * approved sandbox runner exists. See docs/adr/0010-acceptance-execution-boundary.md.
+ */
+export const DELEGATION_ACCEPTANCE_PROFILE_REGISTRY = [
+  { id: "lint", version: "1" },
+  { id: "unit", version: "1" },
+] as const;
+export type DelegationAcceptanceProfileId =
+  (typeof DELEGATION_ACCEPTANCE_PROFILE_REGISTRY)[number]["id"];
+
+export const MAX_DELEGATION_ACCEPTANCE_PROFILES = 4;
+
+export type DelegationAcceptanceProfileStatus = "recorded" | "unsupported";
+
+/**
+ * Public projection of a stored profile ID. `recorded` means the plan carries
+ * this metadata; it does not mean the profile ran or passed.
+ */
+export interface DelegationAcceptanceProfile {
+  id: string;
+  version: string | null;
+  status: DelegationAcceptanceProfileStatus;
+}
+
+export function describeDelegationAcceptanceProfile(id: string): DelegationAcceptanceProfile {
+  const profile = DELEGATION_ACCEPTANCE_PROFILE_REGISTRY.find((entry) => entry.id === id);
+  return {
+    id,
+    version: profile?.version ?? null,
+    status: profile ? "recorded" : "unsupported",
+  };
+}
+
 export const DELEGATION_STATES = ["planned", "canceled", "expired"] as const;
 export type DelegationState = (typeof DELEGATION_STATES)[number];
 
@@ -346,6 +381,11 @@ export interface DelegationPlan {
   /** Verified Host root at plan creation time. */
   targetWorkspaceRoot: string;
   permission: DelegationPermission;
+  /** Public profile descriptors. Metadata only, never execution permission. */
+  acceptanceProfiles: DelegationAcceptanceProfile[];
+  /** Acceptance execution is blocked until a separate sandbox runner exists. */
+  acceptanceExecution: "blocked";
+  /** Legacy free-form preview metadata; retained for compatibility only. */
   acceptanceCommands: string[];
   /** Same-user delegation plans that must reach a terminal state first. */
   dependsOn: string[];
@@ -414,6 +454,7 @@ export const API_ERROR_CODES = [
   "idempotency_key_reused",
   "operation_in_progress",
   "operation_outcome_unknown",
+  "acceptance_execution_blocked",
 ] as const;
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
 

@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-11-29
-- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 与 WP3 继续实施；WP6.4a/WP9.3a 只读委派 Diff 审查、WP8.5a/WP9.5a 依赖与队列只读合同已实现
+- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 与 WP3 继续实施；WP6.4a/WP9.3a 只读委派 Diff 审查、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据已实现
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 
 ## GitHub 跟踪
@@ -334,6 +334,7 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [ ] WP8.4 ACP 不负责跨主机传输；跨主机 RPC 仍走 Gateway/Hub 自有协议。
 - [ ] WP8.5 子任务包含父子关系、执行权限、工作区、验收命令、取消与超时；失败不能显示为完成。
 - [x] WP8.5a 委派计划依赖合同：`POST /api/delegations` 接受可选 `dependsOn`（最多 20 个同一用户计划）；重复 400、未知/跨用户 404、直接/间接循环 409 `dependency_cycle`；`GET /api/delegations/queue` 只读投影 `blocked_by_dependencies/ready/active/terminal`，不启动执行或运行验收命令。
+- [x] WP8.5b 受控验收 profile 元数据：`POST /api/delegations` 接受可选 `acceptanceProfiles`（注册表 `lint`/`unit`，版本 `1`，最多 4 个）；未知/非字符串/重复/超量 400 `validation_failed`，空数组允许；旧 `acceptanceCommands` 继续兼容读取与展示。公开计划返回 `{ id, version, status }` 与 `acceptanceExecution: "blocked"`。任何真实 runner 或验收执行参数在创建 run 前返回 409 `acceptance_execution_blocked`，不启动进程；fixture 仅写 marker，语义不变。
 - [ ] WP8.6 支持受限的多 Agent 计划评审：任务依赖图、有限轮次、主 Agent 汇总、用户确认；不做自由群聊。
 - [x] WP8.7a delegation fixture executor：`POST /api/delegations/:id/execute` 在创建 run 前重新验证 source Agent、target Host/禁用状态/Workspace verified mapping 与 canonical root；只允许 local Host 和 `executor: "fixture"`，不请求模型。写入 `permission=readonly` 返回 403；`workspace`/`full` 当前共用同一 Worktree 边界。run 为单次不可变记录，Gateway 重启把 queued/running 终止为 `failed/operation_outcome_unknown`，不恢复或重放。
 

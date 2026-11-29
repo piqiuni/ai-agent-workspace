@@ -2,8 +2,12 @@ import crypto from "node:crypto";
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import {
+  DELEGATION_ACCEPTANCE_PROFILE_REGISTRY,
   DELEGATION_PERMISSIONS,
+  MAX_DELEGATION_ACCEPTANCE_PROFILES,
   PROVIDER_IDS,
+  describeDelegationAcceptanceProfile,
+  type DelegationAcceptanceProfileId,
   type DelegationPermission,
   type ProviderId,
 } from "../contracts.js";
@@ -55,7 +59,11 @@ function publicDelegation(delegation: DelegationRow, run = getDelegationRun(dele
     targetWorkspaceId: delegation.targetWorkspaceId,
     targetWorkspaceRoot: delegation.targetWorkspaceRoot,
     permission: delegation.permission,
+    acceptanceProfiles: delegation.acceptanceProfileIds.map((profileId) =>
+      describeDelegationAcceptanceProfile(String(profileId)),
+    ),
     acceptanceCommands: delegation.acceptanceCommands,
+    acceptanceExecution: "blocked",
     dependsOn: delegation.dependsOn,
     status: delegation.status,
     timeoutSeconds: delegation.timeoutSeconds,
@@ -71,6 +79,25 @@ function publicDelegation(delegation: DelegationRow, run = getDelegationRun(dele
 
 function conflict(res: Response, error: string): void {
   res.status(409).json({ error, code: "conflict" });
+}
+
+const ACCEPTANCE_EXECUTION_PARAMETERS = [
+  "acceptance",
+  "acceptanceProfiles",
+  "acceptanceCommands",
+  "acceptanceProfile",
+  "acceptanceExecution",
+  "runAcceptance",
+  "command",
+  "commands",
+  "profile",
+  "profiles",
+  "runner",
+] as const;
+
+function requestsAcceptanceExecution(body: Record<string, unknown>): boolean {
+  if (body.executor !== undefined && body.executor !== "fixture") return true;
+  return ACCEPTANCE_EXECUTION_PARAMETERS.some((key) => body[key] !== undefined);
 }
 
 delegationsRouter.get("/", requireUser, (req: Request, res: Response) => {
@@ -168,18 +195,53 @@ delegationsRouter.post("/", requireUser, (req: Request, res: Response) => {
     return;
   }
 
-  const rawCommands = body.acceptanceCommands;
-  if (!Array.isArray(rawCommands) || rawCommands.length === 0 || rawCommands.length > 8) {
+  const rawProfiles = body.acceptanceProfiles;
+  if (
+    rawProfiles !== undefined &&
+    (!Array.isArray(rawProfiles) || rawProfiles.length > MAX_DELEGATION_ACCEPTANCE_PROFILES)
+  ) {
     res.status(400).json({
-      error: "acceptanceCommands must contain 1-8 commands",
+      error: `acceptanceProfiles must be an array of at most ${MAX_DELEGATION_ACCEPTANCE_PROFILES} profile IDs`,
       code: "validation_failed",
     });
     return;
   }
-  const acceptanceCommands = rawCommands.map((entry) => String(entry).trim());
-  if (acceptanceCommands.some((entry) => !entry || entry.length > 500 || entry.includes("\0"))) {
-    res.status(400).json({ error: "acceptanceCommands contains an invalid command", code: "validation_failed" });
-    return;
+  const acceptanceProfiles: DelegationAcceptanceProfileId[] = [];
+  for (const entry of rawProfiles ?? []) {
+    if (typeof entry !== "string") {
+      res.status(400).json({ error: "acceptanceProfiles contains a non-string profile ID", code: "validation_failed" });
+      return;
+    }
+    const profileId = entry.trim();
+    if (!DELEGATION_ACCEPTANCE_PROFILE_REGISTRY.some((profile) => profile.id === profileId)) {
+      res.status(400).json({ error: "acceptanceProfiles contains an unknown profile ID", code: "validation_failed" });
+      return;
+    }
+    if (acceptanceProfiles.includes(profileId as DelegationAcceptanceProfileId)) {
+      res.status(400).json({ error: "acceptanceProfiles contains a duplicate profile ID", code: "validation_failed" });
+      return;
+    }
+    acceptanceProfiles.push(profileId as DelegationAcceptanceProfileId);
+  }
+
+  // Legacy free-form commands stay preview metadata; omitting them now means
+  // "no command request". Supplying an empty array still fails validation so
+  // existing clients cannot silently send an empty acceptance request.
+  const acceptanceCommands: string[] = [];
+  if (body.acceptanceCommands !== undefined) {
+    const rawCommands = body.acceptanceCommands;
+    if (!Array.isArray(rawCommands) || rawCommands.length === 0 || rawCommands.length > 8) {
+      res.status(400).json({
+        error: "acceptanceCommands must contain 1-8 commands",
+        code: "validation_failed",
+      });
+      return;
+    }
+    acceptanceCommands.push(...rawCommands.map((entry) => String(entry).trim()));
+    if (acceptanceCommands.some((entry) => !entry || entry.length > 500 || entry.includes("\0"))) {
+      res.status(400).json({ error: "acceptanceCommands contains an invalid command", code: "validation_failed" });
+      return;
+    }
   }
 
   const timeoutSeconds =
@@ -248,6 +310,7 @@ delegationsRouter.post("/", requireUser, (req: Request, res: Response) => {
     targetWorkspaceId,
     targetWorkspaceRoot: workspaceRoot,
     permission: permission as DelegationPermission,
+    acceptanceProfileIds: acceptanceProfiles,
     acceptanceCommands,
     dependsOn: dependencyValidation.dependsOn,
     status: "planned",
@@ -300,7 +363,15 @@ delegationsRouter.get("/:id/execution", requireUser, (req: Request, res: Respons
 
 delegationsRouter.post("/:id/execute", requireUser, async (req: Request, res: Response) => {
   const userId = userIdOf(req);
-  const executor = String((req.body ?? {}).executor ?? "");
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const executor = String(body.executor ?? "");
+  if (requestsAcceptanceExecution(body)) {
+    res.status(409).json({
+      error: "acceptance execution is blocked; the fixture executor only records metadata and writes a marker",
+      code: "acceptance_execution_blocked",
+    });
+    return;
+  }
   if (executor !== "fixture") {
     res.status(400).json({
       error: "executor must be fixture; real Provider execution is not enabled",

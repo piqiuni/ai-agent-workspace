@@ -17,6 +17,7 @@ const {
   createUser,
   db,
   failDelegationRun,
+  getDelegation,
   getDelegationRun,
   insertAgent,
   insertDelegation,
@@ -49,6 +50,8 @@ function delegationInput(input: {
   workspaceId: string;
   workspaceRoot: string;
   permission: "readonly" | "workspace" | "full";
+  acceptanceCommands?: string[];
+  acceptanceProfileIds?: string[];
 }) {
   const now = Date.now();
   return {
@@ -61,7 +64,8 @@ function delegationInput(input: {
     targetWorkspaceId: input.workspaceId,
     targetWorkspaceRoot: input.workspaceRoot,
     permission: input.permission,
-    acceptanceCommands: ["npm test"],
+    acceptanceCommands: input.acceptanceCommands ?? ["npm test"],
+    acceptanceProfileIds: input.acceptanceProfileIds,
     status: "planned",
     timeoutSeconds: 3600,
     expiresAt: now + 3600_000,
@@ -179,6 +183,65 @@ test("fixture executor creates an isolated branch, worktree and reviewable diff 
 
   const repeated = cleanupDelegationExecution(userId, delegationId);
   assert.deepEqual(repeated.cleanup, cleaned.cleanup);
+});
+
+test("acceptance metadata is recorded but never executed by the fixture executor", async () => {
+  const userId = "executor-user";
+  const repoRoot = path.join(temp, "repo");
+  const sentinel = path.join(temp, "acceptance-sentinel.txt");
+  const command = process.platform === "win32"
+    ? `node -e "require('fs').writeFileSync(process.argv[1], 'ran')" "${sentinel}"`
+    : `node -e "require('fs').writeFileSync(process.argv[1], 'ran')" '${sentinel}'`;
+  const delegationId = crypto.randomUUID();
+  insertDelegation(delegationInput({
+    id: delegationId,
+    userId,
+    sourceAgentId: "executor-agent",
+    sourceAgentName: "fixture source",
+    hostId: "executor-host",
+    workspaceId: "executor-workspace",
+    workspaceRoot: repoRoot,
+    permission: "workspace",
+    acceptanceCommands: [command],
+    acceptanceProfileIds: ["lint", "unit"],
+  }));
+
+  const executed = await executeFixtureDelegation(userId, delegationId);
+  assert.equal(executed.execution.status, "completed_with_diff");
+  assert.equal(fs.existsSync(sentinel), false, "fixture executor must not run acceptance commands");
+  const receipt = executed.execution.receipt!;
+  const marker = fs.readFileSync(
+    path.join(receipt.worktreePath, ".ai-agent-workspace", `delegation-${delegationId.slice(0, 8)}.md`),
+    "utf8",
+  );
+  assert.match(marker, /Acceptance profiles: lint, unit/);
+  assert.match(marker, /Acceptance commands: 1/);
+  assert.match(marker, /Acceptance execution: blocked \(recorded, not run\)/);
+  assert.doesNotMatch(marker, /writeFileSync/);
+
+  const stored = getDelegation(userId, delegationId);
+  assert.deepEqual(stored?.acceptanceProfileIds, ["lint", "unit"]);
+  assert.deepEqual(stored?.acceptanceCommands, [command]);
+});
+
+test("legacy plans without profile metadata stay readable", () => {
+  const userId = "executor-user";
+  const delegationId = crypto.randomUUID();
+  insertDelegation(delegationInput({
+    id: delegationId,
+    userId,
+    sourceAgentId: "executor-agent",
+    sourceAgentName: "fixture source",
+    hostId: "executor-host",
+    workspaceId: "executor-workspace",
+    workspaceRoot: path.join(temp, "repo"),
+    permission: "workspace",
+    acceptanceCommands: ["npm test"],
+  }));
+
+  const stored = getDelegation(userId, delegationId);
+  assert.deepEqual(stored?.acceptanceProfileIds, []);
+  assert.deepEqual(stored?.acceptanceCommands, ["npm test"]);
 });
 
 test("executor revalidates permission and mapping before creating a run", async () => {

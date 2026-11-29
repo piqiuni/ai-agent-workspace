@@ -1749,6 +1749,7 @@ test("api", async (t) => {
     },
     permission: "workspace",
     acceptanceCommands: ["npm test", "npm run build"],
+    acceptanceProfiles: ["lint", "unit"],
     timeoutSeconds: 60,
   };
   const delegationRpcStart = rpcCalls.length;
@@ -1769,7 +1770,9 @@ test("api", async (t) => {
       targetWorkspaceId: string;
       targetWorkspaceRoot: string;
       permission: string;
+      acceptanceProfiles: Array<{ id: string; version: string | null; status: string }>;
       acceptanceCommands: string[];
+      acceptanceExecution: string;
       dependsOn: string[];
       status: string;
       timeoutSeconds: number;
@@ -1787,6 +1790,11 @@ test("api", async (t) => {
   assert.equal(plan.targetWorkspaceRoot, verifiedScopeRoot);
   assert.equal(plan.permission, "workspace");
   assert.deepEqual(plan.acceptanceCommands, ["npm test", "npm run build"]);
+  assert.deepEqual(plan.acceptanceProfiles, [
+    { id: "lint", version: "1", status: "recorded" },
+    { id: "unit", version: "1", status: "recorded" },
+  ]);
+  assert.equal(plan.acceptanceExecution, "blocked");
   assert.deepEqual(plan.dependsOn, []);
   assert.equal(plan.status, "planned");
   assert.equal(plan.timeoutSeconds, 60);
@@ -1938,6 +1946,77 @@ test("api", async (t) => {
   });
   assert.equal(missingAcceptanceDelegation.status, 400);
 
+  const emptyProfilesDelegation = await call("/api/delegations", {
+    method: "POST",
+    body: { ...delegationBody, acceptanceProfiles: [] },
+  });
+  assert.equal(emptyProfilesDelegation.status, 201);
+  assert.deepEqual(
+    (emptyProfilesDelegation.body as { delegation: { acceptanceProfiles: unknown[] } }).delegation
+      .acceptanceProfiles,
+    [],
+  );
+
+  const unknownAcceptanceProfile = await call("/api/delegations", {
+    method: "POST",
+    body: { ...delegationBody, acceptanceProfiles: ["lint", "shell"] },
+  });
+  assert.equal(unknownAcceptanceProfile.status, 400);
+  assert.equal((unknownAcceptanceProfile.body as { code?: string }).code, "validation_failed");
+
+  const nonStringAcceptanceProfile = await call("/api/delegations", {
+    method: "POST",
+    body: { ...delegationBody, acceptanceProfiles: ["lint", 7] },
+  });
+  assert.equal(nonStringAcceptanceProfile.status, 400);
+  assert.equal((nonStringAcceptanceProfile.body as { code?: string }).code, "validation_failed");
+
+  const duplicateAcceptanceProfile = await call("/api/delegations", {
+    method: "POST",
+    body: { ...delegationBody, acceptanceProfiles: ["lint", "lint"] },
+  });
+  assert.equal(duplicateAcceptanceProfile.status, 400);
+  assert.equal((duplicateAcceptanceProfile.body as { code?: string }).code, "validation_failed");
+
+  const oversizedAcceptanceProfiles = await call("/api/delegations", {
+    method: "POST",
+    body: {
+      ...delegationBody,
+      acceptanceProfiles: ["lint", "unit", "lint", "unit", "lint"],
+    },
+  });
+  assert.equal(oversizedAcceptanceProfiles.status, 400);
+  assert.equal((oversizedAcceptanceProfiles.body as { code?: string }).code, "validation_failed");
+
+  // A profile-only plan is valid now that acceptance metadata is optional. The
+  // old command array remains display-only and cannot become execution rights.
+  const profileOnlyDelegation = await call("/api/delegations", {
+    method: "POST",
+    body: {
+      sourceAgentId: delegationBody.sourceAgentId,
+      target: delegationBody.target,
+      permission: delegationBody.permission,
+      acceptanceProfiles: ["unit"],
+      timeoutSeconds: delegationBody.timeoutSeconds,
+    },
+  });
+  assert.equal(profileOnlyDelegation.status, 201);
+  const profileOnlyPlan = (
+    profileOnlyDelegation.body as {
+      delegation: {
+        acceptanceProfiles: Array<{ id: string; version: string | null; status: string }>;
+        acceptanceCommands: string[];
+        acceptanceExecution: string;
+      };
+    }
+  ).delegation;
+  assert.deepEqual(profileOnlyPlan.acceptanceProfiles, [
+    { id: "unit", version: "1", status: "recorded" },
+  ]);
+  assert.deepEqual(profileOnlyPlan.acceptanceCommands, []);
+  assert.equal(profileOnlyPlan.acceptanceExecution, "blocked");
+  assert.equal(rpcCalls.length, delegationRpcStart);
+
   const delegationList = await call("/api/delegations");
   assert.equal(delegationList.status, 200);
   assert.ok(
@@ -1964,8 +2043,18 @@ test("api", async (t) => {
     method: "POST",
     body: { executor: "real-model" },
   });
-  assert.equal(realExecutor.status, 400);
-  assert.equal((realExecutor.body as { code?: string }).code, "validation_failed");
+  assert.equal(realExecutor.status, 409);
+  assert.equal((realExecutor.body as { code?: string }).code, "acceptance_execution_blocked");
+  const acceptanceParameterExecution = await call(`/api/delegations/${plan.id}/execute`, {
+    method: "POST",
+    body: { executor: "fixture", acceptanceProfiles: ["lint"], acceptanceCommands: ["npm test"] },
+  });
+  assert.equal(acceptanceParameterExecution.status, 409);
+  assert.equal(
+    (acceptanceParameterExecution.body as { code?: string }).code,
+    "acceptance_execution_blocked",
+  );
+  assert.equal((await call(`/api/delegations/${plan.id}/execution`)).status, 404);
   const unsupportedExecution = await call(`/api/delegations/${plan.id}/execute`, {
     method: "POST",
     body: { executor: "fixture" },

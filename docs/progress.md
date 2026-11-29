@@ -29,6 +29,16 @@
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
 
+### 2026-11-29 · WP8.5b acceptance profile metadata and blocked semantics
+
+- 契约：`POST /api/delegations` 接受可选 `acceptanceProfiles`，注册表为 `lint`/`unit`（版本 `1`）。最多 4 个；非字符串、未知 ID、重复 ID 或超量返回 400 `validation_failed`，空数组允许。`acceptanceCommands` 变为可选旧字段，仍按 1-8 条校验并兼容读取/展示，但不具备任何执行权限。计划可以只带 profiles、只带旧 commands、两者都带或都不带。
+- 类型分层：`DelegationPlan` 为公开契约，`acceptanceProfiles` 是 `[{ id, version, status }]` 且包含常量 `acceptanceExecution: "blocked"`；`DelegationRow` 单独保存 `acceptanceProfileIds`，队列与依赖校验只消费窄化的持久字段，避免客户端与服务端类型混用。已知 profile 为 `recorded`，遗留/未来未知 ID 为 `unsupported`，两者都不表示执行或通过。语义引用 [ADR 0010](adr/0010-acceptance-execution-boundary.md)。
+- 数据库：`delegations.acceptance_profiles` 为 JSON 文本，新库默认 `'[]'`；旧数据目录通过 `PRAGMA table_info` 守卫幂等执行 `ALTER TABLE ... ADD COLUMN`。读取时非法 JSON 回退空数组，非字符串/空 ID 被丢弃；`insertDelegation` 省略字段时仍写空数组。旧行 `acceptanceCommands` 继续可读。
+- blocked 分支：`POST /api/delegations/:id/execute` 对任何非 `fixture` executor，或任何 `acceptanceProfiles`/`acceptanceCommands`/`runAcceptance`/`command`/`profile`/`runner` 等验收执行参数返回 409 `acceptance_execution_blocked`，且在创建 run、推进状态或启动进程之前结束。合法 `fixture` 请求语义不变，仍只创建本地 Worktree、写确定性 marker；marker 记录 `Acceptance profiles: ...` 与 `Acceptance execution: blocked (recorded, not run)`，从不把 profiles/commands 传给 shell 或子进程。
+- 测试：新增 `server/test/delegation-acceptance.test.ts`（2 项）覆盖旧 `delegations` 表幂等补列与 profile 描述符；`delegation-executor.test.ts` 新增 2 项，验证 profiles/commands 持久化、marker 标注、验收命令对应 sentinel 未被创建、旧计划无 profile 仍可读。API fixture 覆盖重复/未知/非字符串/超量 400、空数组、profile-only 计划、旧 commands 兼容、真实 runner 与验收参数 409 `acceptance_execution_blocked`、零 Provider RPC 且无 execution 记录。测试文件加入 `package.json` 清单。
+- 验证：`npm run typecheck`、`npm test`（110/110）、`npm run build`、`git diff --check`。
+- 范围与限制：未实现 shell runner、spawn、ACP、SSH executor、merge/apply，未改 UI；acceptance profile 只是可审查元数据，不是沙盒或执行授权。本次不 commit，由主线程统一验证提交。
+
 ### 2026-11-29 · WP8.5a/WP9.5a delegation dependency and queue projection
 
 - 契约：`POST /api/delegations` 接受可选 `dependsOn`（最多 20 个当前用户计划）。重复 ID 返回 400 `validation_failed`，未知或跨用户 ID 返回 404 `not_found`，自身依赖与直接/间接循环返回稳定 409 `dependency_cycle`。`GET /api/delegations/queue` 返回 `computedAt`、`entries` 和四态 `counts`；每个 entry 包含 `dependsOn`、`blockedByDependencies`、`queueState`、`planStatus`、`executionStatus` 和 `expiresAt`。

@@ -5,6 +5,7 @@ import type {
   ConversationFork,
   ConversationForkKind,
   ConversationForkState,
+  DelegationAcceptanceProfileId,
   DelegationCleanupState,
   DelegationExecutionState,
   DelegationPermission,
@@ -226,6 +227,7 @@ CREATE TABLE IF NOT EXISTS delegations (
   target_workspace_root TEXT NOT NULL,
   permission TEXT NOT NULL CHECK (permission IN ('readonly', 'workspace', 'full')),
   acceptance_commands TEXT NOT NULL,
+  acceptance_profiles TEXT NOT NULL DEFAULT '[]',
   depends_on TEXT NOT NULL DEFAULT '[]',
   status TEXT NOT NULL CHECK (status IN ('planned', 'canceled', 'expired')),
   timeout_seconds INTEGER NOT NULL,
@@ -381,6 +383,11 @@ const delegationColumns = new Set(
 );
 if (!delegationColumns.has("depends_on")) {
   db.exec("ALTER TABLE delegations ADD COLUMN depends_on TEXT NOT NULL DEFAULT '[]'");
+}
+// Controlled acceptance profile requests are metadata only. Legacy plans keep
+// an empty profile list; stored commands remain readable for compatibility.
+if (!delegationColumns.has("acceptance_profiles")) {
+  db.exec("ALTER TABLE delegations ADD COLUMN acceptance_profiles TEXT NOT NULL DEFAULT '[]'");
 }
 
 export interface ProjectRow {
@@ -665,8 +672,11 @@ export function listConversationForks(
   return rows.map(rowToConversationFork);
 }
 
-export interface DelegationRow extends DelegationPlan {
+export interface DelegationRow
+  extends Omit<DelegationPlan, "acceptanceProfiles" | "acceptanceExecution"> {
   userId: string;
+  /** Stored controlled profile IDs; public projections add version/status. */
+  acceptanceProfileIds: DelegationAcceptanceProfileId[];
 }
 
 function rowToDelegation(row: Record<string, unknown>): DelegationRow {
@@ -676,6 +686,18 @@ function rowToDelegation(row: Record<string, unknown>): DelegationRow {
     if (Array.isArray(parsed)) acceptanceCommands = parsed.map((entry) => String(entry));
   } catch {
     acceptanceCommands = [];
+  }
+  let acceptanceProfileIds: DelegationAcceptanceProfileId[] = [];
+  try {
+    const parsed = JSON.parse(String(row.acceptance_profiles ?? "[]")) as unknown;
+    if (Array.isArray(parsed)) {
+      acceptanceProfileIds = parsed
+        .filter((entry) => typeof entry === "string")
+        .map((entry) => entry.trim())
+        .filter((entry) => entry.length > 0) as DelegationAcceptanceProfileId[];
+    }
+  } catch {
+    acceptanceProfileIds = [];
   }
   let dependsOn: string[] = [];
   try {
@@ -696,6 +718,7 @@ function rowToDelegation(row: Record<string, unknown>): DelegationRow {
     targetWorkspaceId: String(row.target_workspace_id),
     targetWorkspaceRoot: String(row.target_workspace_root),
     permission: String(row.permission) as DelegationPermission,
+    acceptanceProfileIds,
     acceptanceCommands,
     dependsOn,
     status: String(row.status) as DelegationState,
@@ -711,8 +734,8 @@ function rowToDelegation(row: Record<string, unknown>): DelegationRow {
 
 export type DelegationInsert = Omit<
   DelegationRow,
-  "createdAt" | "updatedAt" | "dependsOn"
-> & { dependsOn?: string[] };
+  "createdAt" | "updatedAt" | "dependsOn" | "acceptanceProfileIds"
+> & { dependsOn?: string[]; acceptanceProfileIds?: DelegationAcceptanceProfileId[] };
 
 export function insertDelegation(input: DelegationInsert): DelegationRow {
   const now = Date.now();
@@ -720,9 +743,9 @@ export function insertDelegation(input: DelegationInsert): DelegationRow {
     `INSERT INTO delegations
       (id, user_id, source_agent_id, target_provider, target_host_id,
        target_workspace_id, target_workspace_root, permission, acceptance_commands,
-       depends_on, status, timeout_seconds, expires_at, canceled_at, created_at,
-       updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       acceptance_profiles, depends_on, status, timeout_seconds, expires_at,
+       canceled_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     input.id,
     input.userId,
@@ -733,6 +756,7 @@ export function insertDelegation(input: DelegationInsert): DelegationRow {
     input.targetWorkspaceRoot,
     input.permission,
     JSON.stringify(input.acceptanceCommands),
+    JSON.stringify(input.acceptanceProfileIds ?? []),
     JSON.stringify(input.dependsOn ?? []),
     input.status,
     input.timeoutSeconds,
@@ -741,7 +765,13 @@ export function insertDelegation(input: DelegationInsert): DelegationRow {
     now,
     now,
   );
-  return { ...input, dependsOn: [...(input.dependsOn ?? [])], createdAt: now, updatedAt: now };
+  return {
+    ...input,
+    acceptanceProfileIds: [...(input.acceptanceProfileIds ?? [])],
+    dependsOn: [...(input.dependsOn ?? [])],
+    createdAt: now,
+    updatedAt: now,
+  };
 }
 
 function delegationSelect(where: string): string {

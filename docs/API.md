@@ -522,7 +522,7 @@ Hub-owned read/archive state without modifying native histories.
 | GET | `/api/delegations` | - | `{ delegations }` |
 | GET | `/api/delegations/queue` | - | `{ queue: { computedAt, entries, counts } }` |
 | GET | `/api/delegations/:id` | - | `{ delegation }` |
-| POST | `/api/delegations` | `{ sourceAgentId, target: { providerId, hostId, workspaceId }, permission, acceptanceCommands, dependsOn?, timeoutSeconds? }` | 201 `{ delegation }` |
+| POST | `/api/delegations` | `{ sourceAgentId, target: { providerId, hostId, workspaceId }, permission, acceptanceProfiles?, acceptanceCommands?, dependsOn?, timeoutSeconds? }` | 201 `{ delegation }` |
 | POST | `/api/delegations/:id/cancel` | - | `{ delegation }` |
 | POST | `/api/delegations/:id/execute` | `{ executor: "fixture" }` | 201 `{ execution, operationToken }` |
 | GET | `/api/delegations/:id/execution` | - | `{ execution }` |
@@ -575,20 +575,32 @@ citation context remains explicitly unsupported.
 Delegation plans are persisted requests, not execution receipts. The source
 Agent must belong to the current user; the target Host must exist and be
 enabled; and the target Workspace must resolve through one current `verified`
-PathMapping. `permission` is explicitly `readonly`, `workspace`, or `full`;
-`acceptanceCommands` contains 1-8 non-empty commands; `timeoutSeconds` defaults
-to 3600 and is clamped to 1-86400. `dependsOn` is optional and contains up to 20
-delegation plan IDs owned by the same user. Duplicate IDs return 400
+PathMapping. `permission` is explicitly `readonly`, `workspace`, or `full`.
+`acceptanceProfiles` is optional and contains at most 4 controlled profile IDs
+from the registry (`lint`, `unit`; currently version `1`). IDs are trimmed; a
+non-string entry, an unknown ID, a duplicate ID, or more than 4 entries returns
+400 `validation_failed`. An empty array is allowed.
+`acceptanceCommands` remains an optional legacy preview field containing 1-8
+non-empty strings when present; it is display-only and never becomes execution
+permission. A plan may carry profiles only, commands only, both, or neither.
+`timeoutSeconds` defaults to 3600 and is clamped to 1-86400. `dependsOn` is
+optional and contains up to 20 delegation plan IDs owned by the same user.
+Duplicate IDs return 400
 `validation_failed`, an unknown or cross-user ID returns 404 `not_found`, and a
 direct or indirect cycle returns 409 `dependency_cycle`. Dependency validation
 reads only the current user's plans; another user's ID is indistinguishable from
 an unknown ID. Creation stores the verified Host root at
-request time and returns `executionMode: "preview_only"` with
-`worktreeCreation: false`. It does not connect to a Provider, start a turn,
-queue work, write files, create a Worktree, or run an acceptance command. Plans
-begin as `planned`; cancel and timeout transitions are Hub metadata only. A
-future executor must add its own queue/receipt, provider-capability check and
-Git/Worktree boundary rather than treating this row as success.
+request time and returns `executionMode: "preview_only"`,
+`worktreeCreation: false`, and `acceptanceExecution: "blocked"`. Each stored
+profile is projected as `{ id, version, status }`; `status` is `recorded` for a
+known registry entry and `unsupported` for a legacy/unknown stored ID. Neither
+`recorded` nor `unsupported` means the profile ran or passed. It does not
+connect to a Provider, start a turn, queue work, write files, create a
+Worktree, or run an acceptance command. Plans begin as `planned`; cancel and
+timeout transitions are Hub metadata only. A future executor must add its own
+queue/receipt, provider-capability check and Git/Worktree boundary rather than
+treating this row as success. Acceptance execution remains blocked under
+[ADR 0010](adr/0010-acceptance-execution-boundary.md).
 
 `GET /api/delegations/queue` is a read-only scheduling projection. Each entry
 contains `delegationId`, `dependsOn`, `blockedByDependencies`, `queueState`,
@@ -602,9 +614,14 @@ GET never changes plan state, enqueues work, runs acceptance commands, or starts
 an executor. The projection adds no scheduler: `planned` rows remain requests,
 and dependency order is an observable contract rather than automatic execution.
 
-`POST /api/delegations/:id/execute` currently accepts only
-`executor: "fixture"`. It re-resolves the source Agent, target Host, disabled
-state and current `verified` Workspace mapping before creating a run. The
+`POST /api/delegations/:id/execute` currently accepts only a body containing
+`executor: "fixture"` and no acceptance execution parameters. Any other
+`executor` value, or any acceptance/command/profile/runner parameter such as
+`acceptanceProfiles`, `acceptanceCommands`, `runAcceptance`, `command`, or
+`profile`, returns 409 `acceptance_execution_blocked` before a run row is
+created or a process is started. It re-resolves the source Agent, target Host,
+disabled state and current `verified` Workspace mapping before creating a run.
+The
 canonical Workspace must still equal the root stored by the plan, the Host must
 be `local`, and the verified root must be the Git repository root. `readonly`
 plans return 403 `permission_denied`; `workspace` and `full` currently share the
@@ -618,7 +635,9 @@ Success creates
 `aiaw/delegation-<delegation>-<token>` and stages changes in a worktree under
 `CODEX_HUB_DATA/delegation-worktrees/`; the receipt contains the base commit,
 branch, worktree path, bounded patch, stat and changed files. Acceptance
-commands are recorded but not executed in this slice.
+profiles and legacy commands are recorded in the plan and marker as
+`recorded, not run`; the fixture executor never passes either to a shell or
+child process.
 
 The short-lived `operationToken` is returned only by the execute response. Its
 SHA-256 hash is persisted, but the token is an execution identity, not path

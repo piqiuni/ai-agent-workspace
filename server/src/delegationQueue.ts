@@ -25,7 +25,13 @@ const TERMINAL_EXECUTION_STATES = new Set<DelegationExecutionState>([
   "completed_with_diff",
 ]);
 
-function planIsTerminal(plan: DelegationPlan, now: number): boolean {
+/** Persisted fields needed for dependency validation and queue projection. */
+type DelegationQueueSourcePlan = Pick<
+  DelegationPlan,
+  "id" | "dependsOn" | "status" | "expiresAt"
+>;
+
+function planIsTerminal(plan: DelegationQueueSourcePlan, now: number): boolean {
   return plan.status === "canceled" || plan.status === "expired" || plan.expiresAt <= now;
 }
 
@@ -38,7 +44,7 @@ function planIsTerminal(plan: DelegationPlan, now: number): boolean {
 export function validateDelegationDependencies(
   candidateId: string,
   requested: string[],
-  plans: DelegationPlan[],
+  plans: DelegationQueueSourcePlan[],
 ): DelegationDependencyValidation {
   const seen = new Set<string>();
   for (const dependencyId of requested) {
@@ -115,7 +121,7 @@ export function validateDelegationDependencies(
  * GET cannot change stored state.
  */
 export function projectDelegationQueue(
-  plans: DelegationPlan[],
+  plans: DelegationQueueSourcePlan[],
   executionStatuses: ReadonlyMap<string, DelegationExecutionState | null>,
   computedAt = Date.now(),
 ): DelegationQueueProjection {
