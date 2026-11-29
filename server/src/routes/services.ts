@@ -74,11 +74,8 @@ servicesRouter.delete("/:id/services/:sid", requireUser, (req: Request, res: Res
 });
 
 function proxyPath(req: Request): string {
-  const wildcard = (req.params as Record<string, string | undefined>)[0] ?? "";
-  const raw = String(req.url ?? "");
-  const queryIndex = raw.indexOf("?");
-  const query = queryIndex >= 0 ? raw.slice(queryIndex) : "";
-  return `/${wildcard}${query}`;
+  const parsed = new URL(String(req.originalUrl ?? req.url ?? "/"), "http://localhost");
+  return `${parsed.pathname}${parsed.search}`;
 }
 
 async function proxyService(
@@ -183,7 +180,7 @@ export function serviceRefererProxy(req: Request, res: Response, next: () => voi
     res,
     user.id,
     service,
-    `${req.path}${query}`,
+    `/svc/${service.id}${req.path}${query}`,
     "path-prefix",
   );
 }

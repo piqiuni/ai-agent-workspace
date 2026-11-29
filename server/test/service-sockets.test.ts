@@ -173,7 +173,7 @@ test("local Host tunnels buffered WebSocket messages without leaking browser coo
     assert.deepEqual(echoed.data, Buffer.from([0, 1, 2, 255]));
 
     assert.equal(upstream.seen.connections, 1);
-    assert.deepEqual(upstream.seen.paths, ["/socket?room=1&token=app-value"]);
+    assert.deepEqual(upstream.seen.paths, [`/svc/${service.id}/socket?room=1&token=app-value`]);
     assert.deepEqual(upstream.seen.cookies, []);
 
     browser.close(1000, "done");
@@ -305,7 +305,7 @@ test("agent Hosts keep the existing svcws frame tunnel", async () => {
 
     const open = await waitForFrame(frames, "open");
     assert.equal(open.port, upstream.port);
-    assert.equal(open.path, "/socket");
+    assert.equal(open.path, `/svc/${service.id}/socket`);
     assert.equal(upstream.seen.connections, 0);
 
     browser.close(1000, "done");

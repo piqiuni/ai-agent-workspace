@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ExternalLink, Globe, Plus, Trash2, X } from 'lucide-react';
 import { api, ApiError, type Host, type ServiceInfo } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
+import { describeServicePreview } from '../lib/servicePreview';
 import { IconButton, Spinner } from '../components/ui';
 
 export function ServicesDialog({
@@ -20,6 +21,7 @@ export function ServicesDialog({
   const [port, setPort] = useState('3000');
   const [label, setLabel] = useState('');
   const [services, setServices] = useState<ServiceInfo[]>([]);
+  const [previewFor, setPreviewFor] = useState<ServiceInfo | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -46,8 +48,7 @@ export function ServicesDialog({
   }, [hostId]);
 
   const open = (service: ServiceInfo) => {
-    const url = service.publicUrl ?? new URL(service.url, window.location.origin).toString();
-    desktopBridge.openExternal(url);
+    setPreviewFor(service);
   };
 
   const create = async () => {
@@ -64,8 +65,8 @@ export function ServicesDialog({
         result.service,
         ...current.filter((entry) => entry.id !== result.service.id),
       ]);
+      setPreviewFor(result.service);
       setLabel('');
-      open(result.service);
     } catch (cause) {
       setError(messageOf(cause, 'Could not open the service'));
     } finally {
@@ -79,6 +80,7 @@ export function ServicesDialog({
     try {
       await api.deleteService(service.hostId, service.id);
       setServices((current) => current.filter((entry) => entry.id !== service.id));
+      setPreviewFor((current) => current?.id === service.id ? null : current);
     } catch (cause) {
       setError(messageOf(cause, 'Could not remove the service'));
     } finally {
@@ -136,7 +138,7 @@ export function ServicesDialog({
               onClick={() => void create()}
             >
               {busy ? <Spinner size={11} /> : <Plus size={12} aria-hidden="true" />}
-              Open
+              Map
             </button>
           </div>
 
@@ -161,7 +163,7 @@ export function ServicesDialog({
                     onClick={() => open(service)}
                   >
                     <ExternalLink size={12} aria-hidden="true" />
-                    Open
+                    Preview
                   </button>
                   <IconButton
                     icon={Trash2}
@@ -173,9 +175,75 @@ export function ServicesDialog({
               ))
             )}
           </div>
+
+          {previewFor ? (
+            <PreviewConfirm
+              service={previewFor}
+              host={hosts.find((entry) => entry.id === previewFor.hostId) ?? null}
+              onCancel={() => setPreviewFor(null)}
+              onOpen={(url) => {
+                desktopBridge.openExternal(url);
+                setPreviewFor(null);
+              }}
+            />
+          ) : null}
         </div>
       </div>
     </div>
+  );
+}
+
+function PreviewConfirm({
+  service,
+  host,
+  onCancel,
+  onOpen,
+}: {
+  service: ServiceInfo;
+  host: Host | null;
+  onCancel: () => void;
+  onOpen: (url: string) => void;
+}) {
+  const preview = describeServicePreview(service, host);
+  const url = preview.previewUrl
+    ? new URL(preview.previewUrl, window.location.origin).toString()
+    : '';
+  return (
+    <section className="service-preview-confirm">
+      <div className="service-preview-head">
+        <span className={`chip ${preview.mode === 'hostname' ? 'chip--ok' : 'chip--warn'}`}>
+          {preview.mode === 'hostname' ? 'Hosted' : 'Hub path'}
+        </span>
+        <span className="service-preview-title">{service.label}</span>
+        <span className="service-preview-url" title={preview.displayUrl}>
+          {preview.displayUrl || 'Preview unavailable'}
+        </span>
+      </div>
+      <ul className="service-preview-warnings">
+        {preview.warnings.map((warning) => (
+          <li key={warning}>{warning}</li>
+        ))}
+      </ul>
+      {preview.viteBase ? (
+        <div className="service-preview-hint">
+          Vite HMR base: <code>{`--base=${preview.viteBase}`}</code>
+        </div>
+      ) : null}
+      <div className="service-preview-actions">
+        <button type="button" className="button button--small button--ghost" onClick={onCancel}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="button button--small button--accent"
+          disabled={!preview.navigable}
+          onClick={() => onOpen(url)}
+        >
+          <ExternalLink size={12} aria-hidden="true" />
+          {preview.navigable ? 'Open preview' : 'Preview unavailable'}
+        </button>
+      </div>
+    </section>
   );
 }
 

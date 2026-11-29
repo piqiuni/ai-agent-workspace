@@ -48,14 +48,14 @@ function cookieValue(header: string | undefined, name: string): string {
   return "";
 }
 
-/** Hostname mode reserves `token` for service auth; path-prefix mode does not. */
+/** Hostname mode strips only the service-auth token; app tokens stay intact. */
 function serviceSocketPath(
   pathname: string,
   search: string,
-  stripServiceToken = false,
+  serviceToken: string | null = null,
 ): string {
   const params = new URLSearchParams(search);
-  if (stripServiceToken) params.delete("token");
+  if (serviceToken && params.get("token") === serviceToken) params.delete("token");
   const query = params.toString();
   return `${pathname}${query ? `?${query}` : ""}`;
 }
@@ -345,7 +345,7 @@ export function handleServiceUpgrade(
     }
     service = getService(user.id, decodeURIComponent(segments[2]));
     host = service ? getHost(user.id, service.hostId) : null;
-    path = serviceSocketPath(`/${segments.slice(3).join("/")}`, url.search);
+    path = serviceSocketPath(url.pathname, url.search);
   } else {
     const hostname = (String(request.headers.host ?? "").split(":")[0] ?? "").toLowerCase();
     const label = hostname.split(".")[0] ?? "";
@@ -359,7 +359,7 @@ export function handleServiceUpgrade(
         return;
       }
       host = getHost(service.userId, service.hostId);
-      path = serviceSocketPath(url.pathname, url.search, true);
+      path = serviceSocketPath(url.pathname, url.search, service.token);
     }
   }
 

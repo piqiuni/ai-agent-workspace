@@ -3407,6 +3407,78 @@ body {
   margin: 8px 0 10px;
 }
 
+.service-preview-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 10px;
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+
+.service-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.service-preview-title {
+  min-width: 0;
+  color: var(--text);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.service-preview-url {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-family: var(--mono-font);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.service-preview-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.service-preview-warnings li::before {
+  content: "-";
+  margin-right: 5px;
+  color: var(--faint);
+}
+
+.service-preview-hint {
+  color: var(--faint);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.service-preview-hint code {
+  font-family: var(--mono-font);
+  color: var(--text);
+}
+
+.service-preview-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+}
+
 .service-create .field-hint {
   flex: 1;
   min-width: 0;

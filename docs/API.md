@@ -1239,16 +1239,24 @@ proxied page are routed to the same service through its Referer; hub routes
 without that Referer keep working normally.
 
 Path mapping shares the hub origin. Do not map untrusted applications this way:
-the proxied page can access same-origin hub APIs and set cookies on the hub
-origin. A wildcard service subdomain with its own cookie scope is the hosted
-mode.
+the proxied page can access same-origin hub APIs and storage. Application
+`Set-Cookie` headers are dropped, but this is not origin isolation. Path-prefix
+requests preserve `/svc/<id>/...` on the upstream side, so an application must
+serve under that base; Vite uses `--base=/svc/<id>/`. A wildcard service
+subdomain with its own cookie scope is the hosted mode.
 
 WebSocket upgrades are mapped too, which covers Vite HMR and socket.io-style
 services. `/svc/:sid/*` authenticates with the hub session cookie; a service
-subdomain authenticates with its `ch_service` token. The hub mirrors frames to
-the agent over the same authenticated control channel, and the agent dials the
-service on `127.0.0.1:<port>`, directly or through a cached `ssh -L` forward.
-This requires an agent host; `local` and `ssh` hosts still proxy HTTP only.
+subdomain authenticates with its `ch_service` token. Local hosts dial
+`127.0.0.1:<port>` from the hub. Agent hosts mirror frames over their
+authenticated control channel and dial the service directly or through a cached
+`ssh -L` forward. SSH hosts still reject WebSocket upgrades.
+
+Path-prefix WebSocket paths also keep `/svc/<id>/...` upstream. Hostname mode
+removes a `token` query parameter only when it equals the service token, so app
+query tokens remain intact. Preview responses display service URLs with the
+token query redacted; navigation accepts only http/https hosted URLs for the
+generated service label or `/svc/<id>/` path-prefix URLs.
 
 For hosted subdomains, add a Cloudflare Tunnel wildcard route (for example
 `*.hmilab.site` to the hub, while keeping the exact public hostnames) and set
