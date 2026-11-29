@@ -89,7 +89,7 @@ Vite 将 `/api` 和 `/svc` 转发到 Hub，并为两条路径启用 WebSocket up
 | HTTP 服务代理 | `/svc/:sid/*` | 已覆盖：WSL SSH Host 通过受限 stdio app-server fixture 返回 loopback HMR 页面；既有 local/Agent fixture 继续回归 | 受限 fixture 不代表真实 Codex app-server；仍需覆盖路径、查询、请求体、响应头、重定向、Referer 和未授权矩阵 |
 | WebSocket 服务映射 | `/svc/:sid/*` upgrade、SSH `ssh -N -L`、Agent `svcws` | 条件覆盖：proxy 与 managed-websocket 两条 WSL Tier-1 smoke 均由真实 Edge 验证 SSH `/svc/<id>/hmr`、`vite-hmr`、HMR 更新、浏览器关闭释放和远端停止断连；单测覆盖 1011 forward-exit | 仍需真实 Tier-2 Host、双向二进制/队列上限/未授权矩阵和 UI capability gate；SSH UI 继续只承诺 HTTP |
 
-自动覆盖以 `server/test/*.test.ts`、`web/test/*.test.ts` 和纳入 `npm test` 的 fixture/config tests 为准。当前 `npm test` 289/289 通过证明的是上述自动断言通过（包括 WP8.3a 的取消竞态、结果脱敏/序列化、跨用户校验、Codex native structured adapter 合同、HostExecutor fail-closed seam 和 WSL Tier-1 structured transport fixture），不代表上表“未覆盖”路径已经验收。
+自动覆盖以 `server/test/*.test.ts`、`web/test/*.test.ts` 和纳入 `npm test` 的 fixture/config tests 为准。当前 `npm test` 291/291 通过证明的是上述自动断言通过（包括 WP8.3a 的取消竞态、结果脱敏/序列化、跨用户校验、Codex native structured adapter 合同、HostExecutor fail-closed seam、DB resolver ownership/root/worktree 复核和 WSL Tier-1 structured transport fixture），不代表上表“未覆盖”路径已经验收。Runtime HTTP 入口的真实 Provider native event stream 仍未接入。
 
 ## 真实 Provider 验收约束
 

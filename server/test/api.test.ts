@@ -151,6 +151,11 @@ test("api", async (t) => {
   const anonymous = await call("/api/me");
   assert.equal(anonymous.status, 401);
   assert.equal((anonymous.body as { code?: string }).code, "unauthenticated");
+  const anonymousRuntime = await call("/api/delegations/unknown/runtime", {
+    method: "POST",
+    body: { taskPrompt: "run" },
+  });
+  assert.equal(anonymousRuntime.status, 401);
 
   const login = await call("/api/auth/login", {
     method: "POST",
@@ -3085,6 +3090,15 @@ test("api", async (t) => {
     dispatchPlanResponse.body as { delegation: { id: string } }
   ).delegation.id;
   const dispatchRpcStart = rpcCalls.length;
+  const unconfirmedRuntime = await call(`/api/delegations/${dispatchPlanId}/runtime`, {
+    method: "POST",
+    body: { taskPrompt: "run before confirmation" },
+  });
+  assert.equal(unconfirmedRuntime.status, 409);
+  assert.equal(
+    (unconfirmedRuntime.body as { code?: string }).code,
+    "dispatch_confirmation_required",
+  );
 
   const queuedIntentResponse = await call(
     `/api/delegations/${dispatchPlanId}/dispatch-intent`,
