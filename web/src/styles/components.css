@@ -2708,6 +2708,104 @@
   overflow-wrap: anywhere;
 }
 
+.device-pairing-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+}
+
+.device-pairing-row,
+.device-pairing-pending {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.device-pairing-label {
+  flex: none;
+  width: 62px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.device-pairing-value {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-family: var(--mono-font);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.device-pairing-value--warn {
+  color: var(--warn);
+}
+
+.device-pairing-pending {
+  flex-wrap: wrap;
+  margin-top: 6px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: #121212;
+}
+
+.device-pairing-code {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.device-pairing-code code {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-family: var(--mono-font);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.device-pairing-expiry {
+  flex: none;
+  color: var(--warn);
+  font-family: var(--mono-font);
+  font-size: 10px;
+}
+
+.device-pairing-note {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.device-pairing-warnings {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--warn);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.device-pairing-warnings li {
+  overflow-wrap: anywhere;
+}
+
+.device-pairing-actions {
+  margin-top: 8px;
+}
+
 .host-list {
   overflow: hidden;
   border: 1px solid var(--line);

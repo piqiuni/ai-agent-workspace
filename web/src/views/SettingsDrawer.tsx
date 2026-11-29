@@ -20,12 +20,14 @@ import {
   api,
   ApiError,
   type AgentInfo,
+  type DevicePairingDescriptor,
   type Host,
   type LogicalProject,
   type RemoteEntryDescriptor,
   type User,
 } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
+import { describeDevicePairingView, pairingIntentError } from '../lib/devicePairing';
 import { formatRelative, shortId } from '../lib/format';
 import { describeRemoteEntryView } from '../lib/remoteEntry';
 import {
@@ -85,6 +87,9 @@ export function SettingsDrawer({
   const [delegationReviewOpen, setDelegationReviewOpen] = useState(false);
   const [remoteEntry, setRemoteEntry] = useState<RemoteEntryDescriptor | null>(null);
   const [remoteEntryError, setRemoteEntryError] = useState('');
+  const [devicePairing, setDevicePairing] = useState<DevicePairingDescriptor | null>(null);
+  const [devicePairingError, setDevicePairingError] = useState('');
+  const [pairingBusy, setPairingBusy] = useState(false);
 
   const toggleHost = async (host: Host) => {
     setBusy(true);
@@ -119,6 +124,38 @@ export function SettingsDrawer({
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .devicePairing()
+      .then((descriptor) => {
+        if (active) setDevicePairing(descriptor);
+      })
+      .catch((cause: unknown) => {
+        if (active) setDevicePairingError(messageOf(cause, 'Could not load device pairing status'));
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const createPairingIntent = async () => {
+    setPairingBusy(true);
+    setDevicePairingError('');
+    try {
+      const descriptor = await api.createDevicePairingIntent();
+      setDevicePairing(descriptor);
+    } catch (cause) {
+      setDevicePairingError(
+        cause instanceof ApiError
+          ? pairingIntentError(cause.status, cause.message)
+          : messageOf(cause, 'Could not create a pairing intent'),
+      );
+    } finally {
+      setPairingBusy(false);
+    }
+  };
 
   const createAgent = async () => {
     setBusy(true);
@@ -252,6 +289,8 @@ export function SettingsDrawer({
     }
   };
 
+  const pairingView = devicePairing ? describeDevicePairingView(devicePairing) : null;
+
   return (
     <div className="settings-layer" role="presentation">
       <aside className="settings-drawer" role="dialog" aria-modal="true" aria-label="Settings">
@@ -286,6 +325,71 @@ export function SettingsDrawer({
                 ))}
               </div>
             </div>
+          </section>
+
+          <section className="settings-section">
+            <div className="settings-section-head">
+              <KeyRound size={13} aria-hidden="true" />
+              <h3 className="settings-section-title">Device pairing</h3>
+              <span className="settings-section-count">no grant</span>
+            </div>
+            {pairingView ? (
+              <>
+                <div className="device-pairing-list">
+                  {pairingView.rows.map((row) => (
+                    <div className="device-pairing-row" key={row.label}>
+                      <span className="device-pairing-label">{row.label}</span>
+                      <span
+                        className={`device-pairing-value${
+                          row.tone === 'warn' ? ' device-pairing-value--warn' : ''
+                        }`}
+                      >
+                        {row.value}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                {pairingView.pending ? (
+                  <div className="device-pairing-pending">
+                    <div className="device-pairing-code">
+                      <span className="device-pairing-label">Code</span>
+                      <code>{pairingView.pending.code}</code>
+                    </div>
+                    <span className="device-pairing-expiry">
+                      {pairingView.pending.expiryLabel}
+                    </span>
+                  </div>
+                ) : null}
+                <p className="device-pairing-note">
+                  Pairing metadata is not a login and grants no session, cookie, or Host
+                  access.
+                </p>
+                {pairingView.warnings.length > 0 ? (
+                  <ul className="device-pairing-warnings">
+                    {pairingView.warnings.map((warning) => (
+                      <li key={warning}>{warning}</li>
+                    ))}
+                  </ul>
+                ) : null}
+                <div className="settings-pref-row device-pairing-actions">
+                  <span className="settings-pref-label">Intent</span>
+                  <button
+                    type="button"
+                    className="button button--small button--accent"
+                    disabled={pairingBusy}
+                    onClick={() => void createPairingIntent()}
+                  >
+                    {pairingBusy ? <Spinner size={12} /> : <KeyRound size={12} aria-hidden="true" />}
+                    Create pairing intent
+                  </button>
+                </div>
+                <FieldError>{devicePairingError}</FieldError>
+              </>
+            ) : devicePairingError ? (
+              <div className="settings-loading">{devicePairingError}</div>
+            ) : (
+              <div className="settings-loading">Loading device pairing status</div>
+            )}
           </section>
 
           <section className="settings-section">

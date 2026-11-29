@@ -16,8 +16,9 @@ npm test
 | 检查 | 结果 | 覆盖范围 |
 | --- | --- | --- |
 | `npm run typecheck` | 通过 | Hub 与 Web TypeScript 类型检查 |
-| `npm test` | 通过，235/235 | 编译加载、密码与会话签名、媒体类型识别、rollout 扫描、共享 API vocabulary、实体身份、幂等并发、disabled Host 守卫、Host 路径解析、API smoke test、Host 表单投影、旧 Host 映射/media ref 保留与可选 SSH 字段显式清空、SSH/WS 断线分类、Host 生命周期事件历史、SSH fixture 契约和 Tier-2 preflight 审计 |
+| `npm test` | 通过，239/239 | 编译加载、密码与会话签名、媒体类型识别、rollout 扫描、共享 API vocabulary、实体身份、幂等并发、disabled Host 守卫、Host 路径解析、API smoke test、设备配对 API/UI 投影、Host 表单投影、旧 Host 映射/media ref 保留与可选 SSH 字段显式清空、SSH/WS 断线分类、Host 生命周期事件历史、SSH fixture 契约和 Tier-2 preflight 审计 |
 | `npm run smoke:host-dialog` | 通过 | Playwright + 隔离 Hub + 禁用 SSH Host fixture：HostDialog 创建/编辑 `sshKnownHostsPath`/`codexSshTransport` 回写、默认 `proxy`、切换到非 SSH 后不提交这两项、390px 无横向溢出 |
+| `npm run smoke:device-pairing` | 通过 | Playwright + 隔离 Hub：Settings 显示 blocked → 创建 201 pending → 短码/过期 → 重复创建 409 → 清 Cookie 后 401；1440px/390px 无横向溢出 |
 | `npm run smoke:approval-inbox` | 通过 | Playwright + 隔离 Hub：审批与委派结果收件箱、Host failures and recovery 区域、刷新失败清空、会话/Review 跳转、1440px/390px 无横向溢出 |
 
 API smoke test 使用临时数据库、回环本地 Host 和独立测试用户；不调用真实模型，不访问生产数据。每次更新基线时应重新执行并记录提交号和结果。
@@ -60,6 +61,7 @@ Vite 将 `/api` 和 `/svc` 转发到 Hub，并为两条路径启用 WebSocket up
 | JSON 写操作幂等 | `Idempotency-Key` middleware、`operations` 表 | 已覆盖：UUID 校验、同请求重放、同进程并发 202、不同请求冲突、用户隔离、未决结果不重放 | 多进程并发不属于当前单 Hub 部署模型；真实断连恢复仍需进程级测试 |
 | 敏感响应与非 JSON | Agent/service 创建、命令执行、媒体上传 | 已覆盖：token-bearing 创建、exec 和媒体请求不进入操作缓存；multipart 绕过 JSON 重放 | 未来新增敏感响应路由时须显式加入排除规则 |
 | 登录与用户隔离 | `/api/auth/*`、Host 归属检查 | 已覆盖：匿名/错误登录、用户隔离、篡改 Cookie | 增加多用户下 Agent Host/服务访问隔离验证 |
+| 设备配对前置 | `/api/auth/device-pairing`、SettingsDrawer | 已覆盖：匿名 GET 401、创建 201、pending 短码/过期、重复创建 409、Settings 原始状态/无授权文案、409/401 可见错误与 1440px/390px 布局 | 尚未消费短码、建立远程登录/会话或授予 Host 权限；无离线恢复 |
 | Host 列表与探测 | `/api/hosts`、`POST /:id/probe`、`POST /:id/providers/:provider/probe` | 已覆盖：创建、列表、回环 Host probe；Provider found/missing/timeout/unsupported、60 秒缓存、禁用 Host 和幂等排除 | 真实远端 Provider CLI 版本探测、Agent/WS Provider 证据仍未覆盖 |
 | Disabled Host P0 守卫 | `hub.connectionFor`、`HostConnection`、`runRemote*`、Agent/AGY/Claude 适配器、sessions/media/services/terminal | 已覆盖：禁用 ssh/local Host 的零 spawn/fetch/transport；hub 不缓存连接；sessions/media/services/terminal 返回 409 conflict/disabled 且 initialize/client 计数不增长 | 禁用后对已持有旧 `HostConnection` 的强制拆除未独立验证；真实 SSH 断连清理留待 Tier-2 |
 | Host 配置完整性 | `POST/PATCH /api/hosts`、`HostDialog` | 已覆盖：可选 `sshPort`/`sshKeyPath`/`sshKnownHostsPath`/`codexSshTransport` 以 `null` 或空白显式清除、非 SSH Host 忽略且不回显 SSH 字段、缺少 `codexSshTransport` 的旧 SSH 行保存或切换 transport 仍保留 verified mapping 与 media ref、`sshTarget` 变更才撤销；390px 对话框无横向溢出 | 真实 SSH 主机写入与并发 PATCH 仍未验收 |

@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-11-29
-- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP5.3c-1 的 Host 恢复历史已完成、会话/turn 失败仍待持久事件源；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照已实现并验收（`npm test` 231/231，typecheck/build/HostDialog smoke 通过），认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
+- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP5.3c-1 的 Host 恢复历史已完成、会话/turn 失败仍待持久事件源；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同、WP5.2a 设备配对只读 Settings 切片已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照已实现并验收（`npm test` 239/239，typecheck/build/HostDialog smoke 通过），认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 
 ## GitHub 跟踪
@@ -290,6 +290,7 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 
 - [ ] WP5.1 以同一 React SPA 运行于远程浏览器；桌面主界面与手机抽屉/全屏对话使用响应式布局。
 - [ ] WP5.2 远程登录、配对、会话查看、打断、审批、排队消息和离线恢复。
+- [x] WP5.2a 设备配对只读前置：复用现有 `GET/POST /api/auth/device-pairing`，在 Settings 显示 `blocked`/`pending_confirmation`、短码与过期时间、明确“不是登录且不授予会话/Host 权限”的边界，并提供创建 intent 按钮；409 冲突和未登录错误可见，不消费短码、不建立远程登录或授予权限。
 - [ ] WP5.3 增加“待我处理”收件箱：审批、失败、离线恢复、委派完成和待审 Diff。
 - [x] WP5.3a 只读展示 Codex command/file-change 待处理审批，提供 Host + 会话跳转；审批决定仍在原会话中完成，收件箱不直接批准或拒绝。
 - [x] WP5.3b 汇总持久化委派失败与 `completed_with_diff` 结果，提供只读 Review 跳转；不在收件箱中重试、清理、合并或应用。
@@ -305,6 +306,8 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [ ] WP5.4b4 SSH WebSocket Tier-2 与 UI capability gate：验证真实开发机/专用账号、断线与审批 marker 失效，再决定是否把 SSH 的 WS/HMR 能力开放到 UI；在此之前 UI 仍只承诺 SSH HTTP 预览。
 - [ ] WP5.5 评估 PWA 安装、推送和离线壳；先交付响应式网页，不让 PWA 成为远程访问的阻塞依赖。
 - [ ] WP5.6 确认部署入口（子域名/路径、Tailscale/自管隧道/Relay）与 Cookie、CSP、CSRF 边界。
+
+**WP5.2a 已完成切片：**现有 pairing contract/API 已覆盖匿名 401、创建 201、pending 与重复创建 409；本轮只接入 Settings，不修改服务端路由。新增类型化 `api.devicePairing()` / `api.createDevicePairingIntent()` 与纯投影 `web/src/lib/devicePairing.ts`，显示原始 `blocked`/`pending_confirmation`、授权未授予、会话边界、入口点、单次短码和相对过期时间；创建按钮复用既有 POST，409 与 401 均映射为可见错误。明确文案保持不变：配对元数据不是登录，不创建会话/Cookie，也不授予 Host 权限；没有消费短码、远程登录、权限授予或离线恢复路径。验证：`npm run typecheck`、`npm test`（239/239）、`npm run build`、`npm run smoke:device-pairing`（1440px/390px）、`git diff --check`。WP5.2 总项仍进行中。
 
 **WP5.3a 已完成切片：**新增跨 Host 的只读审批列表，每次刷新先读取最新 Host 状态，再调用现有 `GET /api/hosts/:id/requests`；只投影在线 Host 上带 thread ID 的 Codex command/file-change approval。Host + request ID 组成列表键；禁用 Host 跳过，单 Host 扫描错误、offline、auth-required、unknown/未观察在线状态均单独提示，不能被误报成“无待处理审批”；未支持或不可路由的 request 计数但不伪装成空列表。一次 Hub 快照同时返回 requests、connected、hostStatus；顶层 Host 列表/扫描失败会清除上次成功的审批行，不把旧审批显示为当前待处理项。入口位于桌面 Rail 与窄屏 Rail；点击 `Open` 关闭收件箱并跳转到对应 Host/session，实际审批操作仍由原会话提供。没有新增服务端路由或收件箱审批写操作。新增投影单测与隔离浏览器 smoke：1440px/390px 验证空/未知状态、审批列表、刷新失败后的清空与恢复、会话跳转、审批及通用 request 回执 POST 为零、无横向溢出。验证：`npm run typecheck`、`npm test`（167/167）、`npm run build`、`npm run smoke:approval-inbox`、`git diff --check`。尚未覆盖其他 server-request 类型、会话/turn 失败历史、委派/Diff 聚合或真实 Codex/SSH 审批场景。
 

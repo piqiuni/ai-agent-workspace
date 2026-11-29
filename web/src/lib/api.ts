@@ -25,10 +25,12 @@ import type {
 } from '../../../server/src/contracts.js';
 import { supportsIdempotency } from '../../../server/src/contracts.js';
 import type { RemoteEntryDescriptor } from '../../../server/src/remoteEntry.js';
+import type { DevicePairingDescriptor } from '../../../server/src/devicePairing.js';
 export type { Workspace, WorkspaceKind } from '../../../server/src/contracts.js';
 export type { PathMapping } from '../../../server/src/contracts.js';
 export type { ProviderId } from '../../../server/src/contracts.js';
 export type { RemoteEntryDescriptor } from '../../../server/src/remoteEntry.js';
+export type { DevicePairingDescriptor } from '../../../server/src/devicePairing.js';
 export type {
   CapabilitySupport,
   ProviderAvailability,
@@ -785,6 +787,14 @@ export const api = {
 
   async remoteEntry(): Promise<RemoteEntryDescriptor> {
     return request<RemoteEntryDescriptor>('/auth/remote-entry');
+  },
+
+  async devicePairing(): Promise<DevicePairingDescriptor> {
+    return request<DevicePairingDescriptor>('/auth/device-pairing');
+  },
+
+  async createDevicePairingIntent(): Promise<DevicePairingDescriptor> {
+    return request<DevicePairingDescriptor>('/auth/device-pairing', { method: 'POST' });
   },
 
   async setupStatus(): Promise<SetupStatus> {

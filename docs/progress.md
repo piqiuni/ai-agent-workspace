@@ -1,7 +1,7 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已完成并验证，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成；WP3 进行中；WP5.3a 只读审批、WP5.3b 持久化委派结果索引、WP5.3c-1 Host 失败/恢复事件历史、WP6.3a Host 生命周期事件持久化、WP5.4a 服务代理/本机及 Agent WebSocket、WP5.4b1 path-prefix Vite HMR 预览、WP5.4b2 hostname 真实 Edge 预览、WP5.4b3 SSH service forward manager + WSL Tier-1 Edge HMR、WP5.4b4a WSL managed-websocket Tier-1 以及 WP5.4b4b Tier-2 只读 preflight 已完成，WP5.3、WP5.4、WP5 总项仍未完成；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同均已完成相应切片；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照已实现并验收（`npm test` 231/231，typecheck/build/HostDialog smoke 通过），认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已完成并验证，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成；WP3 进行中；WP5.3a 只读审批、WP5.3b 持久化委派结果索引、WP5.3c-1 Host 失败/恢复事件历史、WP6.3a Host 生命周期事件持久化、WP5.4a 服务代理/本机及 Agent WebSocket、WP5.4b1 path-prefix Vite HMR 预览、WP5.4b2 hostname 真实 Edge 预览、WP5.4b3 SSH service forward manager + WSL Tier-1 Edge HMR、WP5.4b4a WSL managed-websocket Tier-1 以及 WP5.4b4b Tier-2 只读 preflight 已完成，WP5.3、WP5.4、WP5 总项仍未完成；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同与 WP5.2a Settings 配对只读前置均已完成相应切片；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照已实现并验收（`npm test` 239/239，typecheck/build/HostDialog smoke 通过），认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互；WP5.3a/5.3b 收件箱、WP5.3c-1 Host 失败/恢复历史、WP5.4a 服务代理、WP5.4b1 path-prefix HMR、WP5.4b2 hostname 预览、WP5.4b3 SSH forward manager + WSL Tier-1 SSH HMR、WP5.4b4a WSL managed-websocket Tier-1 及 WP5.4b4b Tier-2 只读 preflight 已完成；会话/turn 失败历史、WP5.4b4 真实 Tier-2、UI capability gate 与审批失效边界待推进
 - 下一步：等待 `zgca_pro6000` 专用账号、一次性 remote root、专用 SSH key 和 pinned known_hosts 准备完成后，使用 `npm run preflight:ssh-tier2 -- --profile zgca_pro6000 --preflight`（并显式设置 `CODEX_SSH_TIER2_ALLOW_NETWORK=1`）执行一次只读连接检查；通过后再验证 SSH WS 断线、审批 marker 失效与 HMR，最后决定 UI capability gate。并行继续用 WP3.1b 的请求清单/diagnose 验证 owner/queue/handoff 竞态及 Gateway 强杀/重启；WP6.3a 已提供 Host 生命周期历史，会话/turn 失败仍需 Provider 持久终态事件源。SSH PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
@@ -28,6 +28,15 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP5.2a Settings device pairing read-only precondition
+
+- 缺口：`GET/POST /api/auth/device-pairing` 与 blocked/pending contract 已存在，但 Settings 没有入口；用户无法看到已有 intent、短码、过期时间，也无法区分“配对准备”与登录授权。
+- API/UI：新增类型化 `api.devicePairing()` / `api.createDevicePairingIntent()`；Settings 新增 Device pairing 区域，显示原始 `blocked` / `pending_confirmation`、not granted、不创建会话/Cookie、无入口点、单次短码与相对过期时间。创建按钮复用现有 POST，409 冲突与未登录 401 都映射为区域内的可见错误。
+- 权限边界：服务端 pairing 路由未改；没有远程登录、短码消费、会话建立、Cookie 修改、Host 权限授予、公开入口或 Relay 创建。文案明确“Pairing metadata is not a login and grants no session, cookie, or Host access.”。
+- 测试：新增 `web/test/device-pairing.test.ts`（4 项），覆盖 blocked/pending 投影、确定性过期标签、409/401 文案和 HubClient GET/POST 路径；新增 `scripts/smoke-device-pairing.mjs` / `npm run smoke:device-pairing`，用隔离 Hub 与真实 Edge 验证 blocked → 201 pending → 短码/过期 → 重复创建 409 → 清 Cookie 后 401，并在 1440px/390px 检查无横向溢出。
+- 验证：`npm run typecheck`、`npm test`（239/239）、`npm run build`、`npm run smoke:device-pairing`、`git diff --check`。
+- 边界：WP5.2 总项仍未完成；配对短码消费、远程登录、会话查看/打断/审批/排队/离线恢复均未实现，本切片不代表任何配对设备已被授权。
 
 ### 2026-11-29 · WP6.3a / WP5.3c-1 Host failure and recovery history
 
