@@ -395,6 +395,27 @@ class AppServerHandler(BaseHTTPRequestHandler):
                 app.log(f"rpc command/exec rejected: {error}")
                 self._respond_error(connection, request_id, -32602, str(error))
             return initialized
+        if method == "codex/test/emit-event-stream":
+            if not initialized:
+                self._respond_error(connection, request_id, -32002, "initialize first")
+                return initialized
+            values = self._native_params(message.get("params"))
+            thread_id = values.get("threadId", "fixture-thread")
+            turn_id = values.get("turnId", "fixture-turn")
+            item_id = values.get("itemId", "fixture-item")
+            if not all(isinstance(value, str) and value for value in (thread_id, turn_id, item_id)):
+                self._respond_error(connection, request_id, -32602, "event ids must be non-empty strings")
+                return initialized
+            notifications = [
+                {"method": "turn/started", "params": {"threadId": thread_id, "turn": {"id": turn_id}}},
+                {"method": "item/started", "params": {"threadId": thread_id, "turnId": turn_id, "item": {"id": item_id, "type": "commandExecution"}}},
+                {"method": "item/completed", "params": {"threadId": thread_id, "turnId": turn_id, "item": {"id": item_id, "type": "commandExecution", "result": {"path": "C:\\Users\\fixture\\secret.txt"}}}},
+                {"method": "turn/completed", "params": {"threadId": thread_id, "turn": {"id": turn_id, "status": "failed", "error": {"message": "failed at C:\\Users\\fixture\\secret.txt"}}}},
+            ]
+            for notification in notifications:
+                send_json(connection, notification)
+            send_json(connection, {"id": request_id, "result": {"emitted": len(notifications)}})
+            return initialized
         if method.startswith("codex/native/"):
             if not initialized:
                 self._respond_error(connection, request_id, -32002, "initialize first")

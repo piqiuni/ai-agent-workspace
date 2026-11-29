@@ -260,6 +260,45 @@ test("HostConnection carries native lifecycle over a real WebSocket", async () =
   });
 });
 
+test("HostConnection observes a deterministic event stream from the fixture", async () => {
+  await withRuntimeFixture("succeed", async (connection) => {
+    const observed: Array<{ method: string; turnId: string; itemId: string | null; error: string | null }> = [];
+    const raw: unknown[] = [];
+    const unsubscribeObserved = connection.subscribeObserved((event) => {
+      observed.push({
+        method: event.method,
+        turnId: event.turnId,
+        itemId: event.itemId,
+        error: event.error,
+      });
+    });
+    const unsubscribeRaw = connection.subscribe((event) => raw.push(event));
+    try {
+      const result = await connection.request<{ emitted: number }>("codex/test/emit-event-stream", {
+        threadId: "event-thread",
+        turnId: "event-turn",
+        itemId: "event-item",
+      });
+      assert.equal(result.emitted, 4);
+      assert.deepEqual(observed.map((event) => event.method), [
+        "turn/started",
+        "item/started",
+        "item/completed",
+        "turn/completed",
+      ]);
+      assert.equal(observed.at(-1)?.error, "failed at <path>");
+      assert.equal(observed.at(1)?.itemId, "event-item");
+      assert.ok(raw.some((event) => typeof event === "object" && event !== null
+        && "method" in event && event.method === "item/completed"));
+      assert.equal(JSON.stringify(raw).includes("secret.txt"), true);
+      assert.equal(JSON.stringify(observed).includes("secret.txt"), false);
+    } finally {
+      unsubscribeObserved();
+      unsubscribeRaw();
+    }
+  });
+});
+
 test("HostConnection carries native cancellation over a real WebSocket", async () => {
   await withRuntimeFixture("cancel", async (connection, store, host) => {
     const request = requestFor("exec-ws-cancel", host.id);

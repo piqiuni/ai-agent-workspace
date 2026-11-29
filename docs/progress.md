@@ -14,7 +14,7 @@
   只读连接检查。通过后再验证 SSH WS 断线、审批 marker 失效与 HMR，最后决定 UI
   capability gate。SSH PTY、ACP 自动调度与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
-- 最新回归：`npm test` 305/305、`npm run typecheck`、`npm run build` 和 `git diff --check` 通过。
+- 最新回归：`npm test` 306/306、`npm run typecheck`、`npm run build` 和 `git diff --check` 通过。
 
 ## 已完成
 
@@ -136,6 +136,22 @@
   `git diff --check`。
 - 边界：仍未接入真实 Codex Provider event stream，不支持事件 replay/cursor，
   不代表 ACP、PTY、delegation runtime 或 UI 写入口已经完成。
+
+### 2026-11-30 · WP3.1b deterministic observer event-stream fixture
+
+- 测试专用 `fake_codex_app_server.py` 新增
+  `codex/test/emit-event-stream`，只在已初始化的隔离 fixture 中推送固定的
+  `turn/started`、`item/started`、`item/completed`、`turn/completed` 四条通知；
+  不调用模型、shell 或用户命令。
+- `HostConnection(kind: "ws")` native 测试验证事件顺序、thread/turn/item 身份、
+  failed 错误和绝对路径脱敏；同时确认 raw subscription 保留原始 payload，而
+  observed channel 不泄露 `secret.txt` 或未知字段。
+- 验证：fixture Python `py_compile`、native 定向测试 5/5、全量
+  `npm test` 306/306、`npm run typecheck`、`npm run build`、
+  `git diff --check`。
+- 该切片只证明 Tier-1 synthetic server-push transport/observer 合同；真实
+  Codex app-server event stream、版本漂移/重连兼容、ACP、UI observer 消费和
+  `zgca_pro6000` Tier-2 仍未验收。
 
 ### 2026-11-29 · WP8.3a ProviderAdapter / HostExecutor runtime contract
 
