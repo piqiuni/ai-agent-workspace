@@ -15,7 +15,6 @@ import {
 import {
   getConversationFork,
   getHost,
-  getWorkspace,
   insertConversationFork,
   listConversationForks,
   completeConversationFork,
@@ -205,11 +204,9 @@ forksRouter.post("/", requireUser, async (req: Request, res: Response) => {
     return;
   }
 
-  const workspace = target.workspaceId ? getWorkspace(user.id, target.workspaceId) : null;
-  if (target.workspaceId && (!workspace || workspace.hostId !== target.hostId)) {
-    res.status(404).json({ error: "target workspace was not found on this host", code: "not_found" });
-    return;
-  }
+  // buildForkPreview already required a verified PathMapping for the target
+  // Workspace; this canonical root is the only cwd authority for the fork.
+  const targetRoot = preview.targetWorkspaceRoot;
   const id = crypto.randomUUID();
   const fork = insertConversationFork({
     id,
@@ -242,7 +239,7 @@ forksRouter.post("/", requireUser, async (req: Request, res: Response) => {
         "thread/fork",
         {
           threadId: source.nativeId,
-          cwd: workspace?.cwd,
+          cwd: targetRoot || undefined,
           excludeTurns: true,
         },
         90_000,
@@ -254,14 +251,14 @@ forksRouter.post("/", requireUser, async (req: Request, res: Response) => {
       const mapped = mapThread(thread);
       session = {
         ...mapped,
-        cwd: workspace?.cwd ?? mapped.cwd,
+        cwd: targetRoot ?? mapped.cwd,
         provider: "codex",
       };
     } else if (target.providerId === "codex") {
       const connection = connectionFor(user.id, targetHost);
       const started = await connection.request<{ thread?: unknown }>(
         "thread/start",
-        workspace?.cwd ? { cwd: workspace.cwd } : {},
+        targetRoot ? { cwd: targetRoot } : {},
         90_000,
       );
       const thread = started.thread as Record<string, unknown> | undefined;
@@ -281,13 +278,13 @@ forksRouter.post("/", requireUser, async (req: Request, res: Response) => {
       const mapped = mapThread(thread);
       session = {
         ...mapped,
-        cwd: workspace?.cwd ?? mapped.cwd,
+        cwd: targetRoot ?? mapped.cwd,
         provider: "codex",
       };
     } else {
       targetNativeId = crypto.randomUUID();
       const state = await openAgyConversation(user.id, targetHost, targetNativeId, {
-        cwd: workspace?.cwd ?? null,
+        cwd: targetRoot ?? null,
         create: true,
       });
       await sendAgyMessage(user.id, targetHost, targetNativeId, preview.content ?? "");

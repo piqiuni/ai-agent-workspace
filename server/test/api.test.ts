@@ -1874,6 +1874,84 @@ test("api", async (t) => {
     forkTargetWorkspaceResponse.body as { workspace: { id: string } }
   ).workspace.id;
 
+  // Fork target cwd must come from a verified mapping, not the Workspace row.
+  // The WS target cannot run a Host report itself, so persist the fixture.
+  // Deliberately differs from the Workspace row so the test proves the
+  // canonical mapping root wins over the stored request path.
+  const forkTargetScopeRoot = "/workspace/fork-target-canonical";
+  const forkTargetScopeDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  const forkTargetScopeNow = Date.now();
+  forkTargetScopeDb.prepare(
+    `INSERT INTO path_mappings
+      (id, user_id, host_id, workspace_id, local_root, host_root, state, platform,
+       case_sensitivity, home_path, verified_at, error_code, error, created_at, updated_at)
+     VALUES (?, ?, ?, ?, NULL, ?, 'verified', 'posix', 'sensitive', NULL, ?,
+       NULL, NULL, ?, ?)`,
+  ).run(
+    crypto.randomUUID(),
+    userId,
+    forkTargetHostId,
+    forkTargetWorkspaceId,
+    forkTargetScopeRoot,
+    forkTargetScopeNow,
+    forkTargetScopeNow,
+    forkTargetScopeNow,
+  );
+  forkTargetScopeDb.close();
+
+  // A target Workspace without a verified mapping must be rejected before any
+  // source read, fork record, or Provider call.
+  const unverifiedForkWorkspace = await call("/api/workspaces", {
+    method: "POST",
+    body: { hostId: rpcHostId, cwd: "/workspace/fork-unverified", branch: "main" },
+  });
+  assert.equal(unverifiedForkWorkspace.status, 201);
+  const unverifiedForkWorkspaceId = (
+    unverifiedForkWorkspace.body as { workspace: { id: string } }
+  ).workspace.id;
+  const forkRejectionRpcCount = rpcCalls.length;
+  const unverifiedForkPreview = await call(
+    `/api/sessions/forks/preview?sourceProviderId=codex&sourceHostId=${rpcHostId}` +
+      `&sourceNativeId=indexed-codex-thread-1&targetProviderId=codex` +
+      `&targetHostId=${rpcHostId}&targetWorkspaceId=${unverifiedForkWorkspaceId}&turns=6`,
+  );
+  assert.equal(unverifiedForkPreview.status, 409);
+  assert.equal((unverifiedForkPreview.body as { code?: string }).code, "path_unverified");
+  assert.equal(rpcCalls.length, forkRejectionRpcCount);
+  const unverifiedForkCreate = await call("/api/sessions/forks", {
+    method: "POST",
+    body: {
+      source: {
+        providerId: "codex",
+        hostId: rpcHostId,
+        nativeId: "indexed-codex-thread-1",
+      },
+      target: {
+        providerId: "codex",
+        hostId: rpcHostId,
+        workspaceId: unverifiedForkWorkspaceId,
+      },
+      turns: 6,
+    },
+  });
+  assert.equal(unverifiedForkCreate.status, 409);
+  assert.equal((unverifiedForkCreate.body as { code?: string }).code, "path_unverified");
+  assert.equal(rpcCalls.length, forkRejectionRpcCount);
+  assert.equal(
+    (await call(`/api/workspaces/${unverifiedForkWorkspaceId}`, { method: "DELETE" })).status,
+    200,
+  );
+
+  // Cross-Host Workspace keeps the existing not-found contract.
+  const crossHostForkPreview = await call(
+    `/api/sessions/forks/preview?sourceProviderId=codex&sourceHostId=${rpcHostId}` +
+      `&sourceNativeId=indexed-codex-thread-1&targetProviderId=codex` +
+      `&targetHostId=${forkTargetHostId}&targetWorkspaceId=${rpcWorkspaceId}&turns=6`,
+  );
+  assert.equal(crossHostForkPreview.status, 404);
+  assert.equal((crossHostForkPreview.body as { code?: string }).code, "not_found");
+  assert.equal(rpcCalls.length, forkRejectionRpcCount);
+
   const contextForkInput = {
     source: {
       providerId: "codex",
@@ -1930,7 +2008,11 @@ test("api", async (t) => {
   assert.equal(contextFork.fork.state, "ready");
   assert.match(contextFork.fork.transferredContent, /context version two/);
   assert.doesNotMatch(contextFork.fork.transferredContent, /git.*status|commandExecution/);
-  assert.equal(contextFork.session.cwd, "/workspace/fork-target");
+  assert.equal(contextFork.session.cwd, forkTargetScopeRoot);
+  const contextForkStart = rpcCalls.find(
+    (entry) => entry.method === "thread/start" && entry.params.cwd === forkTargetScopeRoot,
+  );
+  assert.equal(contextForkStart?.params.cwd, forkTargetScopeRoot);
   assert.equal(contextFork.session.forkOrigin.id, contextFork.fork.id);
   const injectedContext = rpcCalls.find(
     (entry) =>
@@ -1946,7 +2028,7 @@ test("api", async (t) => {
   const indexedTarget = (indexedContextFork.body as {
     sessions: Array<{ id: string; cwd: string; forkOrigin?: { id: string; kind: string } | null }>;
   }).sessions.find((entry) => entry.id === contextFork.session.id);
-  assert.equal(indexedTarget?.cwd, "/workspace/fork-target");
+  assert.equal(indexedTarget?.cwd, forkTargetScopeRoot);
   assert.equal(indexedTarget?.forkOrigin?.id, contextFork.fork.id);
   assert.equal(indexedTarget?.forkOrigin?.kind, "context");
 

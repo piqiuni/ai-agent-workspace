@@ -7,6 +7,7 @@ import {
 import { agentAgy, agentSessionFor } from "./agents.js";
 import { conversationIdentityKey, type ProviderId } from "./contracts.js";
 import { getHost, getWorkspace, type HostRow } from "./db.js";
+import { verifiedWorkspaceScope, WorkspaceScopeError } from "./hostPathScope.js";
 import { connectionFor } from "./hub.js";
 import { listSessions, mapThread, readSession, type SessionSummary, type TranscriptTurn } from "./sessions.js";
 
@@ -32,6 +33,8 @@ export interface ForkPreview {
   targetProviderId: ProviderId;
   targetHostId: string;
   targetWorkspaceId: string | null;
+  /** Canonical Host root from the target Workspace's verified PathMapping. */
+  targetWorkspaceRoot: string | null;
   content: string | null;
   contextHash: string | null;
   includedMessages: number;
@@ -43,7 +46,18 @@ export class ForkRequestError extends Error {
   constructor(
     message: string,
     readonly status: number,
-    readonly code: "validation_failed" | "not_found" | "conflict" | "upstream_failed",
+    readonly code:
+      | "validation_failed"
+      | "not_found"
+      | "conflict"
+      | "upstream_failed"
+      | "invalid_path"
+      | "path_mapping_missing"
+      | "path_unverified"
+      | "path_outside_scope"
+      | "platform_unknown"
+      | "platform_unsupported"
+      | "host_offline",
   ) {
     super(message);
     this.name = "ForkRequestError";
@@ -235,10 +249,21 @@ export async function buildForkPreview(
   if (!targetHost || targetHost.config.enabled === false) {
     throw new ForkRequestError("target host is unavailable", 404, "not_found");
   }
+  // A Workspace row is a request, not path authority. Resolve its canonical
+  // root once here so preview and creation cannot disagree about target cwd.
+  let targetWorkspaceRoot: string | null = null;
   if (target.workspaceId) {
     const workspace = getWorkspace(userId, target.workspaceId);
     if (!workspace || workspace.hostId !== target.hostId) {
       throw new ForkRequestError("target workspace was not found on this host", 404, "not_found");
+    }
+    try {
+      targetWorkspaceRoot = verifiedWorkspaceScope(userId, targetHost, target.workspaceId).root;
+    } catch (error) {
+      if (error instanceof WorkspaceScopeError) {
+        throw new ForkRequestError(error.message, error.status, error.code);
+      }
+      throw error;
     }
   }
   const sourceNativeId = normalizeNativeId(source.providerId, source.nativeId);
@@ -284,6 +309,7 @@ export async function buildForkPreview(
       targetProviderId: target.providerId,
       targetHostId: target.hostId,
       targetWorkspaceId: target.workspaceId,
+      targetWorkspaceRoot,
       content: null,
       contextHash: null,
       includedMessages: 0,
@@ -326,6 +352,7 @@ export async function buildForkPreview(
     targetProviderId: target.providerId,
     targetHostId: target.hostId,
     targetWorkspaceId: target.workspaceId,
+    targetWorkspaceRoot,
     content: packed.content,
     contextHash: createHash("sha256").update(packed.content).digest("hex"),
     includedMessages: selected.length,

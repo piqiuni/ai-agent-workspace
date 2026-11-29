@@ -582,7 +582,16 @@ its transcript is not readable.
 
 `source` is `{ providerId: "codex" | "agy", hostId, nativeId }`.
 `target` is `{ providerId: "codex" | "agy", hostId, workspaceId? }`.
-The target Workspace, when provided, must belong to the selected Host.
+The target Workspace, when provided, must belong to the selected Host and have
+a `verified` `PathMapping` on that Host. A missing or cross-Host Workspace is
+`404 not_found`; an unverified mapping is `409 path_unverified`, and unusable
+Host semantics are `409 platform_unknown` / `409 platform_unsupported`. These
+checks happen before any source read, fork record, or Provider call. Preview
+responses expose the mapping's canonical root as `preview.targetWorkspaceRoot`;
+creation uses that root for `thread/fork`, `thread/start`, AGY conversation
+creation, and the returned target session. The Workspace row's `cwd` is never
+used as execution authority. Forks without `workspaceId` keep the Provider
+default working directory.
 
 Context previews contain the exact bounded snapshot to be sent to the target:
 source metadata plus recent user and assistant text. Tool activity, reasoning,

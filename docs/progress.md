@@ -29,6 +29,15 @@
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
 
+### 2026-11-29 · WP4.2e-9 fork target scope
+
+- 授权：`buildForkPreview` 对 target Workspace 先校验当前用户与 target Host 归属（跨 Host/不存在 `404 not_found`），再调用 `verifiedWorkspaceScope`；未验证映射返回 `409 path_unverified`，语义不足返回 `409 platform_unknown`/`platform_unsupported`。拒绝发生在读取 source、写入 fork 记录和任何 Provider 调用之前。
+- canonical root：`ForkPreview` 新增 `targetWorkspaceRoot`。native `thread/fork`、context `thread/start`、AGY conversation create 和返回 session cwd 统一使用该根；Workspace 表的 `cwd` 不再进入 Provider。
+- 兼容：无 `workspaceId` 的 fork 保持 Provider 默认目录；已有 cross-Host 404 契约不变。
+- 测试：API fixture 为 WS target Host 写入 verified PathMapping，并故意让 canonical root 与 Workspace.cwd 不同以证明映射优先；覆盖未验证 preview/POST 409 `path_unverified`、RPC 计数不增长，以及跨 Host preview 404 `not_found`。
+- 范围：PTY cwd、写委派与跨机器 `@` 仍未接入。
+- 验证：`npm run typecheck`、`npm test`、`npm run build`、`git diff --check`。
+
 ### 2026-11-29 · WP4.2e-8 exec cwd scope
 
 - 授权路径：新增 `verifiedWorkspaceScopeForRoot`，按当前用户与 Host 查找 `verified` PathMapping，并要求请求 cwd 与映射 `hostRoot` 精确一致（遵循 Host 大小写语义）。缓存 `session.cwd` 只作为查找键，实际执行目录取映射根。

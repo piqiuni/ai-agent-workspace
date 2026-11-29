@@ -191,6 +191,7 @@ export interface ForkPreview {
   targetProviderId: ProviderId;
   targetHostId: string;
   targetWorkspaceId: string | null;
+  targetWorkspaceRoot: string | null;
   content: string | null;
   contextHash: string | null;
   includedMessages: number;
