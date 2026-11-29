@@ -128,6 +128,11 @@
   color: var(--danger);
 }
 
+.chip--warn {
+  border-color: rgba(216, 178, 106, 0.34);
+  color: var(--warn);
+}
+
 .chip--accent {
   border-color: rgba(51, 156, 255, 0.34);
   color: var(--accent);
@@ -2340,6 +2345,14 @@
     grid-column: auto;
   }
 
+  .workspace-verification-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workspace-verification-head .button {
+    margin-left: 0;
+  }
+
   .user-row {
     align-items: flex-start;
   }
@@ -2735,6 +2748,20 @@
   font-weight: 500;
 }
 
+.workspace-settings-host {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.workspace-settings-host-meta {
+  color: var(--faint);
+  font-family: var(--mono-font);
+  font-size: 10px;
+}
+
 .workspace-settings-path code {
   overflow-wrap: anywhere;
   color: var(--text);
@@ -2767,6 +2794,89 @@
 
 .workspace-settings-full {
   grid-column: 1 / -1;
+}
+
+.workspace-verification {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  padding: 7px;
+  border: 1px solid #202020;
+  border-radius: var(--radius-sm);
+  background: #101010;
+}
+
+.workspace-verification-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.workspace-verification-title {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+.workspace-verification-head .chip {
+  flex: none;
+}
+
+.workspace-verification-head .button {
+  margin-left: auto;
+}
+
+.workspace-verification-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  min-width: 0;
+}
+
+.workspace-verification-grid > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.workspace-verification-label {
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.workspace-verification-grid code,
+.workspace-verification-time {
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-family: var(--mono-font);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.workspace-verification-error {
+  color: #f0a9ac;
+}
+
+.workspace-verification-detail {
+  overflow-wrap: anywhere;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.workspace-verification-detail--bad {
+  color: #f0a9ac;
+}
+
+.workspace-verification-detail--warn {
+  color: #d9bd86;
+}
+
+.workspace-verification-detail--idle {
+  color: var(--faint);
 }
 
 .workspace-settings-actions {
@@ -3751,6 +3861,111 @@ body {
   padding: 9px;
   color: #6f6f6f;
   font-size: 11px;
+}
+
+.composer-picker-error {
+  color: #ff9f9f;
+}
+
+.composer-picker-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.composer-picker-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  border-bottom: 1px solid #222;
+  color: #7e7e7e;
+}
+
+.composer-picker-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #d8d8d8;
+  font-size: 12px;
+}
+
+.composer-picker-search input::placeholder {
+  color: #6f6f6f;
+}
+
+.composer-picker-item--mention .composer-picker-label--mention {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: inherit;
+  font-weight: 600;
+}
+
+.composer-picker-item--mention .composer-picker-path {
+  flex: none;
+  max-width: 38%;
+}
+
+.citation-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 7px;
+}
+
+.citation-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 7px;
+  border: 1px solid #26333b;
+  border-radius: 6px;
+  background: #12181c;
+}
+
+.citation-row > svg {
+  flex: none;
+  color: #7fa9c7;
+}
+
+.citation-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.citation-title {
+  overflow: hidden;
+  color: #d8d8d8;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.citation-meta {
+  overflow: hidden;
+  color: #7e8c98;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.citation-preview {
+  overflow: hidden;
+  color: #8f8f8f;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .composer-chip--effort {

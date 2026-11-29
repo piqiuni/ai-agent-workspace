@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import type { MentionCitation } from "../../web/src/lib/api.ts";
 
 const repo = path.resolve(import.meta.dirname, "..", "..");
 
@@ -30,6 +31,63 @@ test("slash commands are identified without intercepting inline slash text", asy
   assert.equal(isNativeSlashCommandCandidate("/Users/example/project"), false);
   assert.equal(isNativeSlashCommandCandidate("Explain /model to me"), false);
   assert.equal(isNativeSlashCommandCandidate(""), false);
+});
+
+test("mention chips keep a frozen-safe view and block unsupported sends", async () => {
+  const { mentionChipView, mentionSendError } = await import(
+    "../../web/src/lib/mentions.ts"
+  );
+  const citation: MentionCitation = {
+    readOnly: true,
+    snapshotState: "live",
+    capturedAt: 1700000000000,
+    frozenAt: null,
+    identity: { providerId: "codex", hostId: "host-1", nativeId: "thread-1" },
+    identityKey: 'conversation:v1:["codex","default","host-1","thread-1"]',
+    source: {
+      providerId: "codex",
+      hostId: "host-1",
+      nativeId: "thread-1",
+      href: "/api/hosts/host-1/sessions/thread-1",
+    },
+    summary: {
+      title: "Source conversation",
+      preview: " line one \n line two ",
+      workspaceId: null,
+      updatedAt: 1700000000000,
+      status: "idle",
+    },
+    turns: [],
+    items: [
+      { turnId: "turn-1", itemId: "item-1", type: "userMessage", text: "hello" },
+      { turnId: "turn-1", itemId: "item-2", type: "agentMessage", text: "world" },
+    ],
+    text: "User: hello\n\nAssistant: world",
+    truncated: false,
+    omittedItemIds: [],
+  };
+  const view = mentionChipView(citation, "dev-box");
+  assert.equal(view.title, "Source conversation");
+  assert.equal(view.source, "Codex · dev-box");
+  assert.equal(view.preview, "line one line two");
+  assert.equal(view.snapshot, "Live snapshot");
+  assert.equal(view.itemCount, 2);
+  assert.match(mentionSendError(1) ?? "", /no send protocol/);
+  assert.equal(mentionSendError(0), null);
+
+  const frozen = mentionChipView(
+    {
+      ...citation,
+      snapshotState: "frozen",
+      frozenAt: 1700000001000,
+      summary: { ...citation.summary, preview: "x".repeat(200) },
+    },
+    null,
+  );
+  assert.equal(frozen.source, "Codex · host-1");
+  assert.equal(frozen.snapshot, "Frozen snapshot");
+  assert.equal(frozen.preview.length, 161);
+  assert.ok(frozen.preview.endsWith("…"));
 });
 
 test("password hashing round-trips and rejects wrong passwords", async () => {

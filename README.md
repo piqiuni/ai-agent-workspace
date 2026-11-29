@@ -60,3 +60,34 @@ node scripts/smoke-codex-ssh-approval.mjs `
 ```
 
 失败时脚本保留隔离目录供诊断；成功时删除临时 fixture。该 smoke 不是 SSH PTY 已可供产品使用的声明。
+
+## Tier-2 SSH 集成安全骨架
+
+`scripts/smoke-codex-ssh-tier2.mjs` 面向真实 SSH 开发机的 Tier-2 验收，默认只做 dry-run，不建立网络连接。WSL smoke 仍是 Tier-1 确定性 fixture；Tier-2 不替换它。
+
+脚本要求一个显式的隔离合同：专用非 root 测试账号、独立的 `CODEX_HOME`、工作区和短期分支、仓库外生成的专用 SSH key/known_hosts、每轮唯一远端目录，以及受管临时 app-server 模式。默认 `CODEX_SSH_TIER2_MODEL_MODE=none`，不发起模型请求；合成模式只接受 `http://127.0.0.1:<port>`。`~/.ssh`、`~/.codex`、`main`/`master` 和任何不在本轮远端根内的 workspace 都会在连接前被拒绝。
+
+将一台新开发机接入前，先在该机建立专用账号和一次性目录，例如：
+
+```sh
+# 在开发机上执行；不要使用日常登录账号的 home 或 ~/.codex
+sudo useradd --create-home aiaw-test
+sudo -u aiaw-test install -d -m 700 \
+  /home/aiaw-test/.cache/ai-agent-workspace-tier2-0123abcd
+sudo -u aiaw-test git clone --branch tier2/preflight-0123abcd \
+  <disposable-repository> \
+  /home/aiaw-test/.cache/ai-agent-workspace-tier2-0123abcd/workspace
+```
+
+把专用 public key 放进该账号的 `authorized_keys`，在 Gateway 本机保存对应 private key 和精确的 `known_hosts`。然后 dry-run：
+
+```powershell
+$env:CODEX_SSH_TIER2_HOST = "zgca_pro6000"
+$env:CODEX_SSH_TIER2_USER = "aiaw-test"
+$env:CODEX_SSH_TIER2_ROOT = "$env:TEMP\ai-agent-workspace-tier2-0123abcd"
+$env:CODEX_SSH_TIER2_REMOTE_ROOT = "/home/aiaw-test/.cache/ai-agent-workspace-tier2-0123abcd"
+$env:CODEX_SSH_TIER2_BRANCH = "tier2/preflight-0123abcd"
+npm run smoke:ssh-tier2
+```
+
+只有显式同时设置 `CODEX_SSH_TIER2_ALLOW_NETWORK=1` 并传入 `--preflight`，脚本才会执行一次 20 秒上限、只读的 SSH 检查：账号、主机名、workspace/branch、canonical `CODEX_HOME` 和 Codex 版本。它不写远端文件、不启动 Gateway、不创建会话或审批。完整 Gateway 生命周期与审批 smoke 留给后续切片。

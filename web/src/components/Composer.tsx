@@ -5,6 +5,8 @@ import {
   ChevronUp,
   FileCode2,
   ImagePlus,
+  Link2,
+  Search,
   Shield,
   Send,
   Square,
@@ -15,6 +17,8 @@ import {
   api,
   ApiError,
   type FileHit,
+  type MentionCitation,
+  type MentionHit,
   type MediaRef,
   type ModelInfo,
   type HostProviderCapability,
@@ -22,6 +26,7 @@ import {
 import { desktopBridge } from '../lib/desktop';
 import { basename, formatBytes, shortId } from '../lib/format';
 import { isNativeSlashCommandCandidate } from '../lib/inputSemantics';
+import { mentionChipView, mentionProviderLabel, mentionSendError } from '../lib/mentions';
 import { IconButton, Spinner } from './ui';
 
 interface PendingMessage {
@@ -29,6 +34,12 @@ interface PendingMessage {
   text: string;
   attachments: MediaRef[];
   queued?: boolean;
+}
+
+interface CitationDraft {
+  identityKey: string;
+  hostName: string | null;
+  citation: MentionCitation;
 }
 
 export function Composer({
@@ -75,6 +86,14 @@ export function Composer({
   const [fileHits, setFileHits] = useState<FileHit[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
   const [providerCapability, setProviderCapability] = useState<HostProviderCapability | null>(null);
+  const [citations, setCitations] = useState<CitationDraft[]>([]);
+  const [mentionOpen, setMentionOpen] = useState(false);
+  const [mentionQuery, setMentionQuery] = useState('');
+  const [mentionHits, setMentionHits] = useState<MentionHit[]>([]);
+  const [mentionLoading, setMentionLoading] = useState(false);
+  const [mentionError, setMentionError] = useState('');
+  const [mentionBusyKey, setMentionBusyKey] = useState('');
+  const mentionInputRef = useRef<HTMLInputElement>(null);
 
   const capability =
     providerCapability?.hostId === hostId && providerCapability.provider === provider
@@ -175,6 +194,8 @@ export function Composer({
     setText('');
     setAttachments([]);
     setPicker(null);
+    setCitations([]);
+    setMentionOpen(false);
   };
 
   const pickerItems = picker?.kind === 'files' ? fileHits : [];
@@ -199,6 +220,32 @@ export function Composer({
     };
   }, [picker?.kind === 'files' ? picker.query ?? '' : '', hostId, sessionId]);
 
+  useEffect(() => {
+    if (!mentionOpen) return;
+    let active = true;
+    setMentionLoading(true);
+    setMentionError('');
+    const timer = window.setTimeout(() => {
+      void api
+        .mentionIndex({ search: mentionQuery, archived: 'all', limit: 40 })
+        .then((result) => {
+          if (active) setMentionHits(result.mentions);
+        })
+        .catch((cause) => {
+          if (!active) return;
+          setMentionHits([]);
+          setMentionError(messageOf(cause, 'Could not search conversations'));
+        })
+        .finally(() => {
+          if (active) setMentionLoading(false);
+        });
+    }, mentionQuery.trim() ? 180 : 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [mentionOpen, mentionQuery]);
+
   const syncPicker = (value: string, caret: number) => {
     if (isAgy) {
       setPicker(null);
@@ -217,6 +264,7 @@ export function Composer({
       setPickerIndex(0);
       if (kind === 'files') setFileHits([]);
     }
+    setMentionOpen(false);
     setPicker({ kind, start, end: caret, query });
   };
 
@@ -226,6 +274,56 @@ export function Composer({
     setText(text.slice(0, picker.start) + mention + text.slice(picker.end));
     setPicker(null);
   };
+
+  const toggleMentionPicker = () => {
+    setMenu('none');
+    setMentionError('');
+    if (mentionOpen) {
+      setMentionOpen(false);
+      return;
+    }
+    setMentionQuery('');
+    setMentionOpen(true);
+  };
+
+  const addCitation = async (hit: MentionHit) => {
+    if (mentionBusyKey) return;
+    setMentionBusyKey(hit.identityKey);
+    setMentionError('');
+    try {
+      const result = await api.resolveMention({
+        provider: hit.provider,
+        hostId: hit.hostId,
+        nativeId: hit.nativeId,
+        identityKey: hit.identityKey,
+        turns: 3,
+      });
+      setCitations((current) =>
+        current.some((entry) => entry.identityKey === result.citation.identityKey)
+          ? current
+          : [
+              ...current,
+              {
+                identityKey: result.citation.identityKey,
+                hostName: hit.hostName,
+                citation: result.citation,
+              },
+            ],
+      );
+      setMentionOpen(false);
+      setMentionQuery('');
+    } catch (cause) {
+      setMentionError(messageOf(cause, 'Could not resolve that conversation'));
+    } finally {
+      setMentionBusyKey('');
+    }
+  };
+
+  const removeCitation = (identityKey: string) => {
+    setCitations((current) => current.filter((entry) => entry.identityKey !== identityKey));
+  };
+
+  const citationSendError = mentionSendError(citations.length);
 
   const deliver = async (message: PendingMessage, mode?: 'auto' | 'steer') => {
     if (!hostId || !sessionId) return;
@@ -245,6 +343,10 @@ export function Composer({
 
   const queue = () => {
     if (!text.trim() || disabled) return;
+    if (citationSendError) {
+      setError(citationSendError);
+      return;
+    }
     if (isNativeSlashCommandCandidate(text)) {
       setError('Native slash commands are not available in this composer.');
       return;
@@ -263,6 +365,10 @@ export function Composer({
 
   const send = async () => {
     if (disabled || !text.trim() || busy) return;
+    if (citationSendError) {
+      setError(citationSendError);
+      return;
+    }
     if (isNativeSlashCommandCandidate(text)) {
       setError('Native slash commands are not available in this composer.');
       return;
@@ -309,6 +415,10 @@ export function Composer({
 
   const steer = async (message: PendingMessage) => {
     if (disabled || !hostId || !sessionId || busy) return;
+    if (citationSendError) {
+      setError(citationSendError);
+      return;
+    }
     if (isNativeSlashCommandCandidate(message.text)) {
       setError('Native slash commands are not available in this composer.');
       return;
@@ -408,6 +518,11 @@ export function Composer({
         return;
       }
     }
+    if (mentionOpen && event.key === 'Escape') {
+      event.preventDefault();
+      setMentionOpen(false);
+      return;
+    }
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
       event.preventDefault();
       void send();
@@ -473,6 +588,36 @@ export function Composer({
         </div>
       ) : null}
 
+      {citations.length > 0 ? (
+        <div className="citation-list">
+          {citations.map((entry) => {
+            const view = mentionChipView(entry.citation, entry.hostName);
+            return (
+              <div className="citation-row" key={entry.identityKey}>
+                <Link2 size={13} aria-hidden="true" />
+                <div className="citation-main">
+                  <span className="citation-title" title={entry.citation.summary.title}>
+                    {view.title}
+                  </span>
+                  <span className="citation-meta">
+                    {view.source} · {view.snapshot}
+                    {view.truncated ? ' · truncated' : ''}
+                  </span>
+                  {view.preview ? (
+                    <span className="citation-preview">{view.preview}</span>
+                  ) : null}
+                </div>
+                <IconButton
+                  icon={X}
+                  label="Remove conversation citation"
+                  onClick={() => removeCitation(entry.identityKey)}
+                />
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+
       {confirmInterrupt ? (
         <div className="interrupt-confirm">
           <span>
@@ -530,6 +675,75 @@ export function Composer({
                 </button>
               ) : null,
             )
+          )}
+        </div>
+      ) : null}
+
+      {mentionOpen ? (
+        <div className="composer-picker composer-picker--mention">
+          <div className="composer-picker-head">
+            <Link2 size={12} aria-hidden="true" />
+            <span>Conversations</span>
+            {mentionLoading ? <Spinner size={10} /> : null}
+            <span className="composer-picker-head-actions">
+              <IconButton
+                icon={X}
+                label="Close conversation picker"
+                onClick={() => setMentionOpen(false)}
+              />
+            </span>
+          </div>
+          <div className="composer-picker-search">
+            <Search size={12} aria-hidden="true" />
+            <input
+              ref={mentionInputRef}
+              value={mentionQuery}
+              placeholder="Search conversations"
+              aria-label="Search conversations for a citation"
+              onChange={(event) => setMentionQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  setMentionOpen(false);
+                  return;
+                }
+                if (event.key === 'Enter' && mentionHits[0]) {
+                  event.preventDefault();
+                  void addCitation(mentionHits[0]);
+                }
+              }}
+            />
+          </div>
+          {mentionError ? (
+            <div className="composer-picker-empty composer-picker-error">{mentionError}</div>
+          ) : null}
+          {mentionHits.length === 0 ? (
+            <div className="composer-picker-empty">
+              {mentionLoading
+                ? 'Searching conversations'
+                : mentionQuery.trim()
+                  ? 'No matching conversations'
+                  : 'No conversations available'}
+            </div>
+          ) : (
+            mentionHits.map((hit) => (
+              <button
+                type="button"
+                key={hit.identityKey}
+                className="composer-picker-item composer-picker-item--mention"
+                disabled={Boolean(mentionBusyKey)}
+                onClick={() => void addCitation(hit)}
+              >
+                <Link2 size={12} aria-hidden="true" />
+                <span className="composer-picker-label composer-picker-label--mention">
+                  {hit.title || 'Untitled conversation'}
+                </span>
+                <span className="composer-picker-path">
+                  {mentionProviderLabel(hit.provider)} · {hit.hostName ?? hit.hostId}
+                </span>
+                {mentionBusyKey === hit.identityKey ? <Spinner size={10} /> : null}
+              </button>
+            ))
           )}
         </div>
       ) : null}
@@ -611,6 +825,12 @@ export function Composer({
               </button>
             </>
           ) : null}
+          <IconButton
+            icon={Link2}
+            label="Reference a conversation"
+            disabled={disabled}
+            onClick={toggleMentionPicker}
+          />
           <span className="composer-actions">
           {running ? (
             <>

@@ -1,5 +1,13 @@
 import { useEffect, useState } from 'react';
-import { FolderKanban, Pencil, Plus, Save, Trash2, X } from 'lucide-react';
+import {
+  FolderKanban,
+  Pencil,
+  Plus,
+  Save,
+  ShieldCheck,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   api,
   ApiError,
@@ -8,6 +16,8 @@ import {
   type Workspace,
   type WorkspaceKind,
 } from '../lib/api';
+import { formatRelative } from '../lib/format';
+import { describeWorkspaceVerification } from '../lib/workspaceVerification';
 import { FieldError, IconButton, Spinner } from '../components/ui';
 
 interface WorkspaceDraft {
@@ -49,6 +59,7 @@ export function ProjectWorkspaceSettings({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [busyWorkspaceId, setBusyWorkspaceId] = useState<string | null>(null);
+  const [verifyingWorkspaceId, setVerifyingWorkspaceId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [newProjectName, setNewProjectName] = useState('');
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
@@ -177,6 +188,25 @@ export function ProjectWorkspaceSettings({
       setError(messageOf(cause, 'Could not remove workspace'));
     } finally {
       setBusyWorkspaceId(null);
+    }
+  };
+
+  const verifyWorkspace = async (workspace: Workspace) => {
+    setVerifyingWorkspaceId(workspace.id);
+    setError('');
+    try {
+      const result = await api.verifyWorkspace(workspace.id);
+      setWorkspaces((current) =>
+        current.map((entry) => (entry.id === workspace.id ? result.workspace : entry)),
+      );
+      await refresh();
+    } catch (cause) {
+      const message = messageOf(cause, 'Could not verify workspace path');
+      // A failed Host report is persisted before the route returns its error.
+      await refresh();
+      setError(message);
+    } finally {
+      setVerifyingWorkspaceId(null);
     }
   };
 
@@ -348,11 +378,102 @@ export function ProjectWorkspaceSettings({
               {workspaces.map((workspace) => {
                 const draft = drafts[workspace.id] ?? draftOf(workspace);
                 const host = hosts.find((entry) => entry.id === workspace.hostId);
+                const verificationState = describeWorkspaceVerification(host, workspace);
+                const mapping = workspace.verification;
+                const verifiedAt = mapping?.verifiedAt ?? null;
+                const relativeVerifiedAt = verifiedAt === null ? '' : formatRelative(verifiedAt);
+                const verifiedLabel =
+                  verifiedAt === null
+                    ? 'Never'
+                    : relativeVerifiedAt === 'now'
+                      ? 'Just now'
+                      : relativeVerifiedAt ? `${relativeVerifiedAt} ago` : 'Unknown';
+                const stateTone =
+                  verificationState.tone === 'ok'
+                    ? 'chip--ok'
+                    : verificationState.tone === 'bad'
+                      ? 'chip--bad'
+                      : verificationState.tone === 'warn'
+                        ? 'chip--warn'
+                        : '';
                 return (
                   <div className="workspace-settings-item" key={workspace.id}>
                     <div className="workspace-settings-path" title={workspace.cwd}>
-                      <strong>{host?.name ?? 'Unknown host'}</strong>
+                      <div className="workspace-settings-host">
+                        <strong>{host?.name ?? 'Host not configured'}</strong>
+                        {host ? (
+                          <span className="workspace-settings-host-meta">
+                            {hostKindName(host.kind)} · {host.status}
+                          </span>
+                        ) : null}
+                      </div>
                       <code>{workspace.cwd}</code>
+                    </div>
+                    <div className="workspace-verification">
+                      <div className="workspace-verification-head">
+                        <span className="workspace-verification-title">Path verification</span>
+                        <span className={`chip ${stateTone}`}>{verificationState.label}</span>
+                        <button
+                          type="button"
+                          className="button button--small"
+                          disabled={
+                            !verificationState.canVerify ||
+                            verifyingWorkspaceId === workspace.id
+                          }
+                          title={
+                            verificationState.canVerify
+                              ? 'Ask the Host to verify this Workspace path'
+                              : verificationState.detail ?? 'Path verification is unavailable'
+                          }
+                          onClick={() => void verifyWorkspace(workspace)}
+                        >
+                          {verifyingWorkspaceId === workspace.id ? (
+                            <Spinner size={12} />
+                          ) : (
+                            <ShieldCheck size={12} aria-hidden="true" />
+                          )}
+                          Verify path
+                        </button>
+                      </div>
+                      <div className="workspace-verification-grid">
+                        <div>
+                          <span className="workspace-verification-label">Local root</span>
+                          <code
+                            className={mapping?.localRoot ? undefined : 'muted'}
+                            title={mapping?.localRoot ?? 'No Gateway-local root is mapped'}
+                          >
+                            {mapping?.localRoot ?? 'Not mapped'}
+                          </code>
+                        </div>
+                        <div>
+                          <span className="workspace-verification-label">Host root</span>
+                          <code
+                            className={mapping?.hostRoot ? undefined : 'muted'}
+                            title={mapping?.hostRoot ?? 'No canonical Host root recorded'}
+                          >
+                            {mapping?.hostRoot ?? 'Not recorded'}
+                          </code>
+                        </div>
+                        <div>
+                          <span className="workspace-verification-label">Verified at</span>
+                          <span className="workspace-verification-time">
+                            {verifiedLabel}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="workspace-verification-label">Error</span>
+                          <code className={mapping?.error ? 'workspace-verification-error' : 'muted'}>
+                            {mapping?.error
+                              ? `${mapping.errorCode ? `${mapping.errorCode}: ` : ''}${mapping.error}`
+                              : 'None'}
+                          </code>
+                        </div>
+                      </div>
+                      {verificationState.detail && verificationState.state !== 'failed' ? (
+                        <div className={`workspace-verification-detail workspace-verification-detail--${verificationState.tone}`}>
+                          {verificationState.detail}
+                        </div>
+                      ) : null}
                     </div>
                     <div className="workspace-settings-fields">
                       <label className="field">
@@ -586,4 +707,11 @@ function messageOf(cause: unknown, fallback: string): string {
   if (cause instanceof ApiError) return cause.message;
   if (cause instanceof Error && cause.message) return cause.message;
   return fallback;
+}
+
+function hostKindName(kind: Host['kind']): string {
+  if (kind === 'ssh') return 'SSH';
+  if (kind === 'ws') return 'WS';
+  if (kind === 'agent') return 'Agent';
+  return 'Local';
 }

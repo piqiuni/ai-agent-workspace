@@ -486,8 +486,10 @@ discovery index, a previously authorized citation is returned with
 No snapshot is fabricated for a native ID that was never authorized. This cache
 does not survive a Gateway restart. No send, interrupt, start, fork, queue,
 resume, exec, or source-session state write occurs on this path. The existing
-Composer `@file` picker is unchanged; inserting a cross-session reference still
-requires an explicit UI choice and is not implemented yet.
+Composer `@file` picker is unchanged. The Composer now inserts an explicit,
+removable citation chip from the index/resolve pair. The Gateway message input
+still accepts only text and media, so sending a draft that carries citations is
+blocked until a read-only citation context protocol exists.
 
 Creating a Provider-native session with `workspaceId` uses the verified
 `PathMapping.hostRoot` as its `cwd`; the stored Workspace row is only a request

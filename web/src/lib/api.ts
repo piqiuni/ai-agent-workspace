@@ -4,6 +4,7 @@ import type {
   ConversationForkOrigin,
   Project,
   ProviderCapabilityDescriptor,
+  PathMapping,
   ProviderId,
   SessionLiveOwner,
   SessionOwnership,
@@ -12,6 +13,7 @@ import type {
 } from '../../../server/src/contracts.js';
 import { supportsIdempotency } from '../../../server/src/contracts.js';
 export type { Workspace, WorkspaceKind } from '../../../server/src/contracts.js';
+export type { PathMapping } from '../../../server/src/contracts.js';
 export type { ProviderId } from '../../../server/src/contracts.js';
 export type { CapabilitySupport, ProviderCapability, ProviderCapabilityDescriptor } from '../../../server/src/contracts.js';
 
@@ -303,6 +305,79 @@ export interface SessionsResponse {
 
 export interface SessionIndexResponse extends SessionsResponse {
   warnings: Array<{ hostId: string; provider: ProviderId; message: string }>;
+}
+
+export interface MentionHit {
+  id: string;
+  title: string;
+  provider: ProviderId;
+  hostId: string;
+  hostName: string | null;
+  nativeId: string;
+  identityKey: string;
+  workspaceId: string | null;
+  logicalProjectId: string | null;
+  cwd: string | null;
+  status: SessionStatus;
+  updatedAt: number | null;
+  archived: boolean;
+}
+
+export interface MentionIndexResponse {
+  mentions: MentionHit[];
+  warnings: Array<{ hostId: string; provider: ProviderId; message: string }>;
+}
+
+export interface MentionTextItem {
+  turnId: string;
+  itemId: string;
+  type: 'userMessage' | 'agentMessage';
+  text: string;
+}
+
+export interface MentionCitation {
+  readOnly: true;
+  snapshotState: 'live' | 'frozen';
+  capturedAt: number;
+  frozenAt: number | null;
+  identity: {
+    providerId: ProviderId;
+    hostId: string;
+    nativeId: string;
+  };
+  identityKey: string;
+  source: {
+    providerId: ProviderId;
+    hostId: string;
+    nativeId: string;
+    href: string;
+  };
+  summary: {
+    title: string;
+    preview: string | null;
+    workspaceId: string | null;
+    updatedAt: number | null;
+    status: string;
+  };
+  turns: Array<{
+    id: string;
+    status: string;
+    startedAt: number | null;
+    completedAt: number | null;
+  }>;
+  items: MentionTextItem[];
+  text: string;
+  truncated: boolean;
+  omittedItemIds: string[];
+}
+
+export interface MentionResolveInput {
+  provider: ProviderId;
+  hostId: string;
+  nativeId: string;
+  identityKey?: string;
+  turns?: number;
+  itemIds?: string[];
 }
 
 export interface SessionStateInput {
@@ -695,6 +770,34 @@ export const api = {
     return request<SessionIndexResponse>(`/sessions${suffix}`);
   },
 
+  async mentionIndex(options: {
+    host?: string;
+    project?: string;
+    provider?: ProviderId;
+    status?: SessionStatus;
+    search?: string;
+    archived?: '0' | '1' | 'all';
+    limit?: number;
+  } = {}): Promise<MentionIndexResponse> {
+    const query = new URLSearchParams();
+    if (options.host) query.set('host', options.host);
+    if (options.project) query.set('project', options.project);
+    if (options.provider) query.set('provider', options.provider);
+    if (options.status) query.set('status', options.status);
+    if (options.search?.trim()) query.set('q', options.search.trim());
+    if (options.archived) query.set('archived', options.archived);
+    if (options.limit !== undefined) query.set('limit', String(options.limit));
+    const suffix = query.size > 0 ? `?${query.toString()}` : '';
+    return request<MentionIndexResponse>(`/sessions/mentions${suffix}`);
+  },
+
+  async resolveMention(input: MentionResolveInput): Promise<{ citation: MentionCitation }> {
+    return request('/sessions/mentions/resolve', {
+      method: 'POST',
+      ...jsonBody(input),
+    });
+  },
+
   async updateSessionState(input: SessionStateInput): Promise<{
     archived: boolean;
     lastReadAt: number;
@@ -804,6 +907,16 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
     });
+  },
+
+  async verifyWorkspace(id: string): Promise<{
+    workspace: Workspace;
+    verification: PathMapping;
+  }> {
+    return request<{ workspace: Workspace; verification: PathMapping }>(
+      `/workspaces/${encodeURIComponent(id)}/verify`,
+      { method: 'POST' },
+    );
   },
 
   async deleteWorkspace(id: string): Promise<{ ok: boolean }> {

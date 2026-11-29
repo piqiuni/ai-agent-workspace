@@ -227,6 +227,7 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [x] WP4.2b Host 状态真实性：列表返回 `lastAttemptAt`、`lastErrorAt`、`errorKind`；Agent Host 使用持久化心跳时间，不再伪造 `Date.now()`。
 - [x] WP4.2c Provider CLI 能力探测：local/SSH Host 可显式探测 `--version`，返回 available/missing/unsupported/unknown，并按 Host/Provider 缓存。
 - [ ] WP4.2d disabled Host 全链路守卫：连接、远端执行、媒体、服务代理、AGY、终端和 WebSocket 隧道在禁用后统一拒绝，不产生副作用。
+- [x] WP4.2f Tier-2 SSH 集成安全骨架：新增参数化 dry-run/preflight harness，强制专用账号、每轮唯一远端根、独立 `CODEX_HOME`/workspace/branch/SSH key/known_hosts 和临时 app-server 模式；默认不联网，显式 `--preflight` + `CODEX_SSH_TIER2_ALLOW_NETWORK=1` 才执行一次只读检查。WSL 继续作为 Tier-1；完整 Gateway 会话/审批生命周期留待后续切片。
 - [ ] WP4.2e Host 路径映射：先按 ADR 0009 固化 Host 语义、Workspace 相对引用和 verified mapping，再实现只读解析。
 - [x] WP4.2e-1 Host 路径语义与 Workspace 相对解析：新增 `HostPathSemantics` 契约和纯函数 `server/src/hostPath.ts`，只读解析 `workspace:<id>/<relative>`；显式传入 Host 语义，拒绝 bare path、NUL、`..` 越界、绝对路径混入、错误平台、设备路径和跨 Workspace，覆盖 posix、win32 drive 与 UNC。持久化 `PathMapping`、verified mapping、设置 UI 和写委派仍未实现。
 - [x] WP4.2e-2 Host 语义暴露与媒体只读安全切片：`HostConfig`/Host 描述增加只读 `platform`、`caseSensitivity`、`homePath`，默认 `unknown`/`unknown`/`null`，不由浏览器 `HostInput` 写入、不从 Gateway OS 推断；媒体 GET 移除 WS/Agent 失败后读取 Gateway 本地文件的回退，固定脱敏错误；已知平台时用 `hostPath` 词法校验错误平台、`..` 与 `~`（仅 Host 上报 home）。持久化 `PathMapping`、verified mapping、Host 上报写入与设置 UI 仍未实现。
@@ -237,6 +238,7 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [x] WP4.2e-8 exec cwd scope：`POST /api/hosts/:id/sessions/:sid/exec` 的显式 `cwd`、会话缓存 `cwd` 或显式 `workspaceId` 都必须落到当前用户与本 Host 的 verified mapping。旧 Terminal 的裸 `cwd` 只允许精确匹配 verified `hostRoot`；缓存 summary 只作为查找键，实际执行路径取映射根并通过 Host realpath containment。无 cwd 且无缓存 cwd 时保留 Provider 默认目录。所有路径拒绝发生在 `connectionFor`、`agentExec` 与 Provider `command/exec` 之前。
 - [x] WP4.2e-9 fork target scope：`GET /api/sessions/forks/preview` 与 `POST /api/sessions/forks` 的 target Workspace 必须属于当前用户与 target Host，并取得 verified `PathMapping`。cross-Host/不存在保持 `404 not_found`，未验证返回 `409 path_unverified`，语义不足返回 `409 platform_unknown`/`platform_unsupported`。preview 暴露 canonical `targetWorkspaceRoot`，native fork、context fork、AGY 目标会话与返回 session 均使用该根；拒绝发生在读取 source、写入 fork 记录或调用 Provider 之前。
 - [x] WP4.2e-10 PTY cwd scope：本机 Codex 原生终端的 `thread/read.cwd` 不再直接作为 PTY 工作目录，也不再使用 Gateway `fs.statSync` 猜测有效性。目录必须精确匹配当前用户与本 Host 的 verified `PathMapping.hostRoot`，再经 Host 侧 realpath containment 得到 canonical 根；未注册、映射失败、目录已删除或跨 Host 均返回 `409 path_unverified`。恢复已退出的 PTY 会重新授权，Workspace 删除或映射撤销后拒绝 relaunch。非 local Host 在建立连接前拒绝；WS/Agent 不借用 Gateway 文件系统。
+- [x] WP4.2e-11 Workspace verification 设置界面：项目 Workspace 管理复用 `GET /api/workspaces` 的 `verification`，逐条显示 `localRoot`、`hostRoot`、state、`verifiedAt` 和 adapter error；`Verify path` 只按 Workspace ID 调用 `POST /api/workspaces/:id/verify`，浏览器没有 `hostRoot`/`localRoot` 输入。WS/Agent 显示 `Unsupported`，缺失 Host 显示 `Host missing`，禁用 Host 显示 `Host disabled`；SSH 仍可验证并在离线/失败时显示原因。`localRoot` 持久写入协议仍未实现。
 - [x] WP4.2e-3 opaque media refs：上传和显式 Host 文件挂载返回持久化、随机的 `media=<token>`；token 绑定用户与 Host、支持重启后读取、Range 和文本 `/file`，跨用户/跨 Host/过期 token 统一返回 404；默认拒绝裸 `path`，legacy 读取仅在显式开关下保留。该 token 只是间接寻址句柄，不替代 verified Workspace 授权；transcript 路径不会批量铸造持久 ref。
 - [x] WP4.2d disabled Host P0 guard：中心连接/子进程原语、Agent/AGY/Claude 适配器与 sessions/media/services/terminal 路由在 `enabled === false` 时统一返回 409 conflict/disabled，不产生 spawn、WS 或文件读写。
 - [ ] WP4.3 通过 SSH/Agent 串联开发机，不要求开发机公网入站端口；保留当前 codex-hub Agent 兼容。
@@ -273,6 +275,8 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 
 **WP4.2e-10 已完成切片：**`POST /api/hosts/:id/sessions/:sid/terminal` 不再用 Gateway `fs.statSync` 接受 Provider 返回的任意绝对目录。`prepareTerminalLaunch` 先完成 thread 可用性检查，再把 `thread/read.cwd` 交给 `verifiedWorkspaceScopeForRoot`：该目录必须精确等于当前用户与本 Host 某个 `verified` `PathMapping.hostRoot`（大小写遵循 Host 语义）。随后 `verifyScopedHostRealPath` 用 Host adapter 解析真实根并确认仍等于映射根；local 使用 Gateway 自身 `realpath`，SSH 使用远端 `realpath`/`readlink -f`/`python3`，WS/Agent 明确 `platform_unsupported`。通过的 canonical 根才进入 `pty.spawn` 的 `cwd`。恢复已退出 PTY 时同样重新授权，Workspace 删除或映射撤销返回 `409 path_unverified` 并拒绝 relaunch。非 local Host 在 `ensureHostEnabled` 之后立即拒绝，不建立连接。新增 `server/test/terminal-cwd.test.ts`（8 项）覆盖 verified 根、未注册、失败/缺失映射、目录删除、跨 Host、WS 不借用 Gateway fs、`prepareTerminalLaunch` 在 spawn 前拒绝，以及非 local Host 早拒绝；`prepareTerminalLaunch` 是 `pty.spawn` 之前的最后一步，因此其拒绝在结构上等价于“零 spawn”。验证：`npm run typecheck`、`npm test`、`npm run build`、`git diff --check`。
 
+**WP4.2e-11 已完成切片：**`ProjectWorkspaceSettings` 为每个 Workspace 增加 Path verification 区域。状态来自 `GET /api/workspaces` 的 `verification`，显示 `localRoot`、`hostRoot`、state、`verifiedAt` 与 `error`/`errorCode`；Host 名称旁显示 Local/SSH/WS/Agent 与实际状态，缺 Host、禁用 Host、WS/Agent 各自有明确标签和原因。唯一的操作是按 Workspace ID 调用 `POST /api/workspaces/:id/verify`；没有新增写入协议，也没有浏览器可填写的 `localRoot`/`hostRoot` 字段。失败响应先持久化 `failed` 映射再返回，因此 UI 在错误提示之外会刷新并保留 adapter 原因。新增 `web/src/lib/workspaceVerification.ts` 与 `web/test/workspace-verification.test.ts`（6 项）覆盖 missing Host、WS/Agent unsupported、disabled Host、SSH offline、verified 和 failed。验证：`npm run typecheck`、`npm test`（85/85）、`npm run build`。范围：`localRoot` 持久写入、写委派和跨机器 `@` 仍未实现；未改 Composer、Provider probe 或后端核心。
+
 ## WP5 · 远程网页与手机入口
 
 **优先级：P1。依赖：WP1、WP4。正式发布排在桌面核心之后。**
@@ -303,11 +307,13 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [x] WP7.1 创建全局 Mention Resolver，以项目、Host、Provider、标题和最近活动定位会话。
 - [x] WP7.2 默认生成只读引用包：摘要、用户选中的消息/产物、来源链接和时间戳；离线时标为冻结快照。
 - [x] WP7.3 不自动复制完整 transcript；按需读取内容并记录引用来源和访问范围。
-- [ ] WP7.4 原生 CLI `@file` 等输入不被工作台接管；跨会话引用必须以显式 UI 选择确认。
+- [x] WP7.4 原生 CLI `@file` 等输入不被工作台接管；跨会话引用必须以显式 UI 选择确认。
 
 **验收：**可从任意项目/Host/Provider 选择会话并只读引用；Agent 无法通过引用直接写源会话。
 
-**WP7.1–WP7.3 已完成切片：**`GET /api/sessions/mentions` 复用会话索引，按当前用户、Host、Provider、Project、状态和文本搜索定位会话，返回稳定 identity 与来源元数据，不读取 transcript。`POST /api/sessions/mentions/resolve` 必须显式指定 Provider/Host/native ID，并在 transcript 读取前重新执行同一发现；未知 native ID 返回 `404 not_found`。Codex 只读取 1–8 个 bounded turns，AGY 只调用 Agent `history`，Claude 明确拒绝。引用包仅包含用户/助手文本、摘要、来源链接、抓取时间和有限的 turn 元数据；工具输出、reasoning、审批、媒体被排除，文本上限 16,000 字符、最多 32 条 item。成功后最多缓存 200 份引用；后续 Host 不可达或来源退出索引时返回 `snapshotState: "frozen"` 的已授权快照，不从未授权 native ID 伪造内容。路径上不存在 send/start/queue/resume/fork/exec 或源会话状态写入。原生 Composer `@file` 未被接管；跨会话引用 UI chip 与 WP7.4 验收仍待后续切片。
+**WP7.1–WP7.3 已完成切片：**`GET /api/sessions/mentions` 复用会话索引，按当前用户、Host、Provider、Project、状态和文本搜索定位会话，返回稳定 identity 与来源元数据，不读取 transcript。`POST /api/sessions/mentions/resolve` 必须显式指定 Provider/Host/native ID，并在 transcript 读取前重新执行同一发现；未知 native ID 返回 `404 not_found`。Codex 只读取 1–8 个 bounded turns，AGY 只调用 Agent `history`，Claude 明确拒绝。引用包仅包含用户/助手文本、摘要、来源链接、抓取时间和有限的 turn 元数据；工具输出、reasoning、审批、媒体被排除，文本上限 16,000 字符、最多 32 条 item。成功后最多缓存 200 份引用；后续 Host 不可达或来源退出索引时返回 `snapshotState: "frozen"` 的已授权快照，不从未授权 native ID 伪造内容。路径上不存在 send/start/queue/resume/fork/exec 或源会话状态写入。原生 Composer `@file` 未被接管。
+
+**WP7.4 已完成切片：**Composer 增加独立的会话引用入口，经 `GET /api/sessions/mentions` 搜索并经 `POST /api/sessions/mentions/resolve` 换取只读 citation，以不可编辑、可单独移除的 chip 保留标题、来源、live/frozen 状态和受限预览。chip 不写入输入框，不伪造 Provider 原生 mention/slash，也不改变 `@file` 的解析和选择逻辑。当前消息发送协议只接受文本与媒体，没有 citation context 字段；因此带 chip 的发送/排队/steer 会明确阻止并提示先移除引用，chip 只停留在前端草稿，不向源会话写入任何状态。后续需增加工作台级只读 context 协议后才能发送引用。
 
 ## WP8 · 主 Agent 委派与调度
 
