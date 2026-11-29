@@ -16,3 +16,5 @@ target/
 .DS_Store
 Thumbs.db
 scripts/tier2-profiles/*.env
+__pycache__/
+*.pyc

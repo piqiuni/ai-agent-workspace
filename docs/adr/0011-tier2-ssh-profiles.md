@@ -45,6 +45,12 @@ correct but easy to mistype or partially reuse across runs.
    remote writes.
 7. Local profile files are gitignored; only the `.env.example` template is
    tracked. A profile is machine-local configuration, not a checked-in target.
+8. Every Tier-2 SSH invocation pins OpenSSH to an empty client config source
+   with `-F NUL` on Windows and `-F /dev/null` elsewhere, and pins
+   `GlobalKnownHostsFile` to that same empty source.
+   `CODEX_SSH_TIER2_HOST` must therefore be a directly resolvable hostname or
+   IP. SSH aliases, per-host overrides, and ProxyJump routes that depend on the
+   user's or system's SSH configuration are outside the Tier-2 contract.
 
 ## Consequences
 
@@ -54,9 +60,27 @@ A profile typo fails before SSH. Reusing a profile across runs requires setting
 a new run id and preparing the matching local and remote fixture, so the
 "unique per run" invariant is visible rather than implicit.
 
+An SSH alias that resolves only through `~/.ssh/config` cannot reach the Host
+probe. Operators must provide the actual hostname or IP in the profile.
+
 The harness still does not connect to a real Host during ordinary tests. Full
 Gateway Host, session, approval, disconnect, and cleanup acceptance remains a
 separate slice, and WSL Tier-1 remains mandatory.
+
+## Preflight Audit Entry Point
+
+`node scripts/tier2-preflight.mjs` (also `npm run preflight:ssh-tier2`) is the
+reviewable preflight audit. It defaults to dry-run, resolves the named profile,
+validates the isolation contract, and inspects the local key, known_hosts, and
+artifact root. A plaintext known_hosts entry must match the target host and
+port; hashed entries produce a warning because they cannot be audited locally.
+The report includes the resolved target, isolation paths, artifact state,
+issues, warnings, and explicit boundary flags.
+
+Dry-run never calls an SSH runner. `--preflight` reaches the single bounded
+read-only command only when `CODEX_SSH_TIER2_ALLOW_NETWORK=1` is also set. The
+module does not spawn `ssh` itself; the CLI injects a runner and unit tests use
+a recorded fake runner.
 
 ## Rejected Alternatives
 
@@ -74,7 +98,12 @@ separate slice, and WSL Tier-1 remains mandatory.
 - Unit tests cover profile parsing, unknown/duplicate/forbidden keys, alias
   traversal, missing profiles, explicit environment precedence, and `{runId}`
   expansion with a missing or invalid run id.
+- SSH argument tests assert exactly one `-F` option and the platform-specific
+  empty config source before any other SSH option.
 - Dry-run accepts a reviewed profile and exits nonzero for a missing profile or
   unsafe contract without opening a socket.
 - Preflight remains unavailable unless the CLI flag and network gate are both
   explicit.
+- Preflight orchestration tests cover dry-run isolation, missing artifacts,
+  dangerous values, a known_hosts entry mismatch, a closed network gate,
+  injected runner success/failure, remote path escape, and missing profiles.

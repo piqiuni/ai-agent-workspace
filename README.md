@@ -61,11 +61,19 @@ node scripts/smoke-codex-ssh-approval.mjs `
 
 失败时脚本保留隔离目录供诊断；成功时删除临时 fixture。该 smoke 不是 SSH PTY 已可供产品使用的声明。
 
+## SSH service HMR Tier-1 smoke
+
+`npm run smoke:service-ssh-hmr` 在 Windows + WSL 中启动隔离 Gateway、loopback `sshd`、远端标准库 HMR 页面和受限无模型 app-server fixture。真实 Edge 通过 SSH Host 的 `/svc/<id>/` 页面完成 `vite-hmr` 握手，观察 `HMR marker v1 → v2`，并验证浏览器关闭后 SSH service forward 释放、远端 fixture 停止后 WebSocket 断连。
+
+该 smoke 使用临时 `HOME`/`USERPROFILE`/`CODEX_HOME`、SSH key、pinned `known_hosts` 和 WSL 远端根，不读取默认 SSH 配置、默认 Codex 会话或真实凭据。它是 Tier-1 受控验收，当前使用 `codexSshTransport: proxy` 的受限 stdio app-server，只证明服务代理与 SSH WebSocket forward；不代表 managed-websocket、真实开发机、SSH PTY 或 UI capability gate 已开放。失败时保留隔离目录供诊断，成功时清理本地和 WSL fixture。
+
+`npm run smoke:service-ssh-hmr-managed` 使用同一套隔离 WSL fixture，但把 SSH Host 显式配置为 `codexSshTransport: managed-websocket`，由 Gateway 启动受限 fake app-server 并验证 app-server `initialize`/`command/exec`、服务代理和 HMR。它完成的是 WSL Tier-1 transport 验收，不连接 `zgca_pro6000`，也不开放真实 Tier-2 或 UI capability gate。
+
 ## Tier-2 SSH 集成安全骨架
 
 `scripts/smoke-codex-ssh-tier2.mjs` 面向真实 SSH 开发机的 Tier-2 验收，默认只做 dry-run，不建立网络连接。WSL smoke 仍是 Tier-1 确定性 fixture；Tier-2 不替换它。
 
-脚本要求一个显式的隔离合同：专用非 root 测试账号、独立的 `CODEX_HOME`、工作区和短期分支、仓库外生成的专用 SSH key/known_hosts、每轮唯一远端目录，以及受管临时 app-server 模式。默认 `CODEX_SSH_TIER2_MODEL_MODE=none`，不发起模型请求；合成模式只接受 `http://127.0.0.1:<port>`。`~/.ssh`、`~/.codex`、`main`/`master` 和任何不在本轮远端根内的 workspace 都会在连接前被拒绝。
+脚本要求一个显式的隔离合同：专用非 root 测试账号、独立的 `CODEX_HOME`、工作区和短期分支、仓库外生成的专用 SSH key/known_hosts、每轮唯一远端目录，以及受管临时 app-server 模式。默认 `CODEX_SSH_TIER2_MODEL_MODE=none`，不发起模型请求；合成模式只接受 `http://127.0.0.1:<port>`。`~/.ssh`、`~/.codex`、`main`/`master` 和任何不在本轮远端根内的 workspace 都会在连接前被拒绝。Tier-2 harness 的每次 SSH 调用都以 `-F NUL`（Windows）或 `-F /dev/null`（其他平台）固定空客户端配置源；`CODEX_SSH_TIER2_HOST` 必须是可直接解析的主机名或 IP，不能依赖用户 SSH 配置中的别名或 ProxyJump。
 
 将一台新开发机接入前，先在该机建立专用账号和一次性目录，例如：
 
@@ -87,8 +95,10 @@ $env:CODEX_SSH_TIER2_RUN_ID = "0123abcd"
 npm run smoke:ssh-tier2 -- --profile zgca_pro6000
 ```
 
-`CODEX_SSH_TIER2_RUN_ID` 必须是 8-32 位小写十六进制字符，并替换 profile 中所有 `{runId}`。缺少 run id 时 dry-run 直接失败，不会随机生成一个无法预先准备 fixture 的目录。profile 只接受显式的 Tier-2 隔离键；未知/重复键以及 `PROFILE`、`RUN_ID`、`ALLOW_NETWORK` 会被拒绝。显式环境变量覆盖 profile 值；`CODEX_SSH_TIER2_PROFILE=zgca_pro6000` 也可代替 `--profile`。脚本不会读取 `~/.ssh/config`、默认用户会话或真实 `~/.codex`；profile 不存在时直接失败，不回退到其他配置。
+`CODEX_SSH_TIER2_RUN_ID` 必须是 8-32 位小写十六进制字符，并替换 profile 中所有 `{runId}`。缺少 run id 时 dry-run 直接失败，不会随机生成一个无法预先准备 fixture 的目录。profile 只接受显式的 Tier-2 隔离键；未知/重复键以及 `PROFILE`、`RUN_ID`、`ALLOW_NETWORK` 会被拒绝。显式环境变量覆盖 profile 值；`CODEX_SSH_TIER2_PROFILE=zgca_pro6000` 也可代替 `--profile`。SSH 参数显式以 `-F` 指向空配置源，因此脚本不会读取 `~/.ssh/config` 或系统 SSH 客户端配置；profile 不存在时直接失败，不回退到其他配置。目标别名如果只存在于 SSH 配置中，不会得到 `HostName`/`User`/`Port` 展开；本切片不支持通过 ProxyJump 到达测试机。
 
 不使用 profile 时仍可直接设置 `CODEX_SSH_TIER2_HOST`、`CODEX_SSH_TIER2_USER`、`CODEX_SSH_TIER2_ROOT`、`CODEX_SSH_TIER2_REMOTE_ROOT`、`CODEX_SSH_TIER2_BRANCH` 和 `CODEX_SSH_TIER2_RUN_ID` 后运行 `npm run smoke:ssh-tier2`。profile 只是这组隔离键的命名入口，不改变下面的网络门。
 
 只有显式同时设置 `CODEX_SSH_TIER2_ALLOW_NETWORK=1` 并传入 `--preflight`，脚本才会执行一次 20 秒上限、只读的 SSH 检查：账号、主机名、workspace/branch、canonical `CODEX_HOME` 和 Codex 版本。它不写远端文件、不启动 Gateway、不创建会话或审批。完整 Gateway 生命周期与审批 smoke 留给后续切片。
+
+需要单独审计本地隔离合同时，可运行 `npm run preflight:ssh-tier2 -- --profile zgca_pro6000 --json`；默认仍是 dry-run，不连接网络。只有再加 `--preflight` 并显式设置 `CODEX_SSH_TIER2_ALLOW_NETWORK=1`，才会执行一次有界只读 SSH 检查。

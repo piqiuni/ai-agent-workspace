@@ -50,6 +50,7 @@ const USER_RE = /^[a-z_][a-z0-9_-]{0,31}$/;
 const BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/;
 const REMOTE_ROOT_RE = /^\/(?:[A-Za-z0-9._-]+\/)*ai-agent-workspace-tier2-[a-f0-9]{8,32}$/;
 const LOOPBACK_MODEL_RE = /^http:\/\/127\.0\.0\.1:\d{1,5}(?:[/?#][^\s]*)?$/;
+const EMPTY_SSH_CONFIG_SOURCE = process.platform === "win32" ? "NUL" : "/dev/null";
 
 function trimmed(value) {
   return String(value ?? "").trim();
@@ -267,9 +268,11 @@ export function configFromEnv(env = process.env, profile = {}) {
 export function validateTier2Config(config) {
   const issues = [];
 
-  if (!config.host) addIssue(issues, "missing_config", "CODEX_SSH_TIER2_HOST", "SSH alias or hostname is required");
+  if (!config.host) addIssue(issues, "missing_config", "CODEX_SSH_TIER2_HOST",
+    "directly resolvable hostname or IP is required");
   else if (!HOST_RE.test(config.host) || config.host.includes("@")) {
-    addIssue(issues, "invalid_host", "CODEX_SSH_TIER2_HOST", "host must not include a user or shell syntax");
+    addIssue(issues, "invalid_host", "CODEX_SSH_TIER2_HOST",
+      "host must be a directly resolvable hostname or IP without user or shell syntax");
   }
 
   if (config.port !== null && (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535)) {
@@ -395,19 +398,73 @@ export function validateTier2Config(config) {
   return issues;
 }
 
+function knownHostsCandidates(config) {
+  const candidates = [config.host];
+  if (config.port !== null && config.port !== 22) {
+    candidates.push(`[${config.host}]:${config.port}`, `${config.host}:${config.port}`);
+  }
+  return candidates;
+}
+
+function wildcardMatches(pattern, value) {
+  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  const regex = new RegExp(`^${escaped.replace(/\*/g, ".*").replace(/\?/g, ".")}$`);
+  return regex.test(value);
+}
+
+function knownHostsFieldMatches(field, candidates) {
+  for (const raw of String(field).split(",")) {
+    const entry = raw.trim();
+    if (!entry || entry.startsWith("!") || entry.startsWith("|")) continue;
+    for (const candidate of candidates) {
+      if (entry === candidate) return true;
+      if (/[*?]/.test(entry) && wildcardMatches(entry, candidate)) return true;
+    }
+  }
+  return false;
+}
+
+async function inspectKnownHosts(pathValue, config) {
+  const text = await fs.promises.readFile(pathValue, "utf8");
+  const candidates = knownHostsCandidates(config);
+  let hashed = false;
+  for (const line of text.split(/\r?\n/)) {
+    const value = line.trim();
+    if (!value || value.startsWith("#")) continue;
+    const fields = value.split(/\s+/);
+    let hostField = fields[0];
+    if (hostField.startsWith("@")) hostField = fields[1];
+    if (!hostField) continue;
+    if (hostField.startsWith("|1|") || hostField.includes("|1|")) {
+      hashed = true;
+      continue;
+    }
+    if (knownHostsFieldMatches(hostField, candidates)) return { matched: true, hashed };
+  }
+  return { matched: false, hashed };
+}
+
 export async function validateTier2Artifacts(config) {
   const issues = [];
   const warnings = [];
+  const details = { root: null, sshKey: null, knownHosts: null };
 
+  details.root = { path: config.root, exists: false, isDirectory: false };
   try {
     const root = await fs.promises.stat(config.root);
+    details.root.exists = true;
+    details.root.isDirectory = root.isDirectory();
     if (!root.isDirectory()) addIssue(issues, "root_missing", "CODEX_SSH_TIER2_ROOT", "local artifact root is not a directory");
   } catch {
     addIssue(issues, "root_missing", "CODEX_SSH_TIER2_ROOT", "local artifact root does not exist");
   }
 
+  details.sshKey = { path: config.sshKeyPath, exists: false, isFile: false, mode: null };
   try {
     const key = await fs.promises.stat(config.sshKeyPath);
+    details.sshKey.exists = true;
+    details.sshKey.isFile = key.isFile();
+    details.sshKey.mode = process.platform === "win32" ? null : key.mode & 0o777;
     if (!key.isFile()) addIssue(issues, "key_missing", "CODEX_SSH_TIER2_SSH_KEY", "SSH key is not a file");
     if (process.platform !== "win32" && (key.mode & 0o077) !== 0) {
       warnings.push("SSH key is readable by group or others; use mode 0600");
@@ -416,16 +473,41 @@ export async function validateTier2Artifacts(config) {
     addIssue(issues, "key_missing", "CODEX_SSH_TIER2_SSH_KEY", "dedicated SSH key does not exist");
   }
 
+  details.knownHosts = {
+    path: config.knownHostsPath,
+    exists: false,
+    isFile: false,
+    entryMatched: null,
+    hashedEntries: false,
+  };
   try {
     const knownHosts = await fs.promises.stat(config.knownHostsPath);
-    if (!knownHosts.isFile()) addIssue(issues, "known_hosts_missing", "CODEX_SSH_TIER2_KNOWN_HOSTS",
-      "known_hosts is not a file");
+    details.knownHosts.exists = true;
+    details.knownHosts.isFile = knownHosts.isFile();
+    if (!knownHosts.isFile()) {
+      addIssue(issues, "known_hosts_missing", "CODEX_SSH_TIER2_KNOWN_HOSTS",
+        "known_hosts is not a file");
+    } else {
+      const entry = await inspectKnownHosts(config.knownHostsPath, config);
+      details.knownHosts.entryMatched = entry.matched;
+      details.knownHosts.hashedEntries = entry.hashed;
+      if (!entry.matched) {
+        if (entry.hashed) {
+          warnings.push("known_hosts uses hashed entries; add an explicit plaintext test entry "
+            + "to audit the target host locally");
+        } else {
+          addIssue(issues, "known_hosts_no_entry", "CODEX_SSH_TIER2_KNOWN_HOSTS",
+            `no pinned known_hosts entry matches ${knownHostsCandidates(config).join(" or ")}`);
+        }
+      }
+    }
   } catch {
+    details.knownHosts.exists = false;
     addIssue(issues, "known_hosts_missing", "CODEX_SSH_TIER2_KNOWN_HOSTS",
-      "pinned known_hosts does not exist; import the test host key explicitly");
+      "pinned known_hosts is missing or unreadable; import the test host key explicitly");
   }
 
-  return { issues, warnings };
+  return { issues, warnings, details };
 }
 
 export function shellQuote(value) {
@@ -448,11 +530,13 @@ export function buildPreflightScript(config) {
 
 export function buildSshArgs(config) {
   const args = [
+    "-F", EMPTY_SSH_CONFIG_SOURCE,
     "-T",
     "-o", "BatchMode=yes",
     "-o", "ConnectTimeout=8",
     "-o", "StrictHostKeyChecking=yes",
     "-o", `UserKnownHostsFile=${config.knownHostsPath}`,
+    "-o", `GlobalKnownHostsFile=${EMPTY_SSH_CONFIG_SOURCE}`,
     "-i", config.sshKeyPath,
     "-o", "IdentitiesOnly=yes",
   ];
@@ -517,7 +601,7 @@ export function describePlan(config) {
     },
     steps: [
       "Resolve an optional named profile, then overlay explicit environment values so a reviewed profile cannot hide a local override.",
-      "Validate the explicit isolation contract and local test key; never load ~/.ssh credentials.",
+      "Validate the explicit isolation contract and local test key; host names must resolve directly, without a user SSH alias.",
       "Refuse network access unless --preflight and CODEX_SSH_TIER2_ALLOW_NETWORK=1 are both present.",
       "Run one bounded, read-only SSH preflight: user, hostname, canonical workspace, branch, isolated CODEX_HOME and CLI version.",
       "A later slice starts an isolated Gateway under the local root, creates this SSH Host and exercises probe/telemetry/session cleanup.",
@@ -542,7 +626,7 @@ export function usage() {
     "  node scripts/smoke-codex-ssh-tier2.mjs --preflight     # bounded read-only SSH check",
     "",
     "Required environment:",
-    "  CODEX_SSH_TIER2_HOST             SSH alias or hostname",
+    "  CODEX_SSH_TIER2_HOST             directly resolvable hostname or IP; no SSH alias",
     "  CODEX_SSH_TIER2_USER             dedicated, non-root test account",
     "  CODEX_SSH_TIER2_ROOT             local artifact root, basename ai-agent-workspace-tier2-<id>",
     "  CODEX_SSH_TIER2_REMOTE_ROOT      /.../ai-agent-workspace-tier2-<8-32 hex>",

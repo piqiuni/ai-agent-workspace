@@ -187,6 +187,17 @@ test("preflight is read-only, strict and quotes remote paths", () => {
   assert.equal(shellQuote("a'b"), "'a'\\''b'");
 });
 
+test("preflight pins OpenSSH to an empty client config source", () => {
+  const config = configFromEnv(validEnv);
+  const args = buildSshArgs(config);
+  const emptyConfig = process.platform === "win32" ? "NUL" : "/dev/null";
+  const configOption = args.indexOf("-F");
+
+  assert.equal(configOption, 0);
+  assert.equal(args[configOption + 1], emptyConfig);
+  assert.equal(args.filter((arg) => arg === "-F").length, 1);
+});
+
 test("preflight report must match config and stay inside the remote root", () => {
   const config = configFromEnv(validEnv);
   const report = parsePreflightReport([

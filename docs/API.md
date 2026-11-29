@@ -1280,8 +1280,8 @@ subdomain authenticates with its `ch_service` token. Local hosts dial
 `127.0.0.1:<port>` from the hub. Agent hosts mirror frames over their
 authenticated control channel and dial the service directly or through a cached
 `ssh -L` forward. SSH hosts use an independent loopback `ssh -L` forward for
-WebSocket upgrades; the UI capability gate and real SSH Tier-2/HMR acceptance
-remain separate from this server-side transport.
+WebSocket upgrades. WSL Tier-1 HMR acceptance covers the server-side transport;
+the UI capability gate and real SSH Tier-2 acceptance remain separate.
 
 Path-prefix WebSocket paths also keep `/svc/<id>/...` upstream. Hostname HTTP and
 WebSocket routes consume a `token` query parameter only when it equals the

@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.6 已实现并验证；WP3 进行中；WP5.3a 只读审批、WP5.3b 持久化委派结果索引、WP5.4a 服务代理/本机及 Agent WebSocket、WP5.4b1 path-prefix Vite HMR 预览、WP5.4b2 hostname 真实 Edge 预览以及 WP5.4b3 SSH service forward manager 基础与 `/svc` SSH WebSocket 接入切片已完成，WP5.3、WP5.4、WP5 总项仍未完成；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同均已完成相应切片
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.6 已实现并验证；WP3 进行中；WP5.3a 只读审批、WP5.3b 持久化委派结果索引、WP5.4a 服务代理/本机及 Agent WebSocket、WP5.4b1 path-prefix Vite HMR 预览、WP5.4b2 hostname 真实 Edge 预览、WP5.4b3 SSH service forward manager + WSL Tier-1 Edge HMR、WP5.4b4a WSL managed-websocket Tier-1 以及 WP5.4b4b Tier-2 只读 preflight 已完成，WP5.3、WP5.4、WP5 总项仍未完成；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同均已完成相应切片
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
-- 当前工作包：WP3.1 · Codex Provider 原生交互；WP5.3a/5.3b 收件箱、WP5.4a 服务代理、WP5.4b1 path-prefix HMR、WP5.4b2 hostname 预览及 WP5.4b3 SSH forward manager 基础与 SSH WS 路由切片已完成；WP5.3c、真实 SSH WS Tier-2、UI capability gate 与审批失效边界待推进
-- 下一步：用 WP3.1b 的请求清单/diagnose 继续验证其他 server-request 类型、owner/queue/handoff 竞态及 Gateway 强杀/重启；用真实 `zgca_pro6000`/WSL Tier-2 验证 SSH WS 断线、审批 marker 失效与 HMR，再决定 UI capability gate；基于 WP6.3 状态/事件模型设计 WP5.3c 会话失败与 Host 恢复历史，并推进 Tier-2 SSH 只读 preflight。SSH PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
+- 当前工作包：WP3.1 · Codex Provider 原生交互；WP5.3a/5.3b 收件箱、WP5.4a 服务代理、WP5.4b1 path-prefix HMR、WP5.4b2 hostname 预览、WP5.4b3 SSH forward manager + WSL Tier-1 SSH HMR、WP5.4b4a WSL managed-websocket Tier-1 及 WP5.4b4b Tier-2 只读 preflight 已完成；WP5.3c、WP5.4b4 真实 Tier-2、UI capability gate 与审批失效边界待推进
+- 下一步：等待 `zgca_pro6000` 专用账号、一次性 remote root、专用 SSH key 和 pinned known_hosts 准备完成后，使用 `npm run preflight:ssh-tier2 -- --profile zgca_pro6000 --preflight`（并显式设置 `CODEX_SSH_TIER2_ALLOW_NETWORK=1`）执行一次只读连接检查；通过后再验证 SSH WS 断线、审批 marker 失效与 HMR，最后决定 UI capability gate。并行继续用 WP3.1b 的请求清单/diagnose 验证 owner/queue/handoff 竞态及 Gateway 强杀/重启；基于 WP6.3 状态/事件模型设计 WP5.3c 会话失败与 Host 恢复历史。SSH PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -29,6 +29,30 @@
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
 
+### 2026-11-29 · WP5.4b3 WSL Tier-1 SSH WebSocket/HMR acceptance
+
+- 夹具：新增标准库 `remote_hmr_fixture.py`，仅绑定远端 `127.0.0.1`，提供 `/`、`/healthz` 和 `vite-hmr` WebSocket；新增受限 `synthetic_stdio_app_server.py`，只接受 Hub 服务 HTTP proxy 所需的 `python3 -c` `command/exec`，不启动模型、不创建 thread/turn。
+- 隔离：`smoke-service-ssh-hmr.mjs` 为每轮创建临时 Hub 数据、临时 `HOME`/`USERPROFILE`/`CODEX_HOME`、Windows SSH key、pinned `known_hosts`、WSL 远端根和 loopback `sshd`；Gateway 只连接 `127.0.0.1`，真实开发机、默认 SSH 配置、默认 Codex 会话和凭据均未使用。
+- 真实路径：服务页面先经 SSH Host 的 HTTP proxy 返回，再由 Edge 访问 `/svc/<id>/hmr`；Hub 的 SSH service forward 使用 `ssh -N -L` 把远端 loopback WebSocket 接入浏览器。页面从 `HMR marker v1` 更新到 `v2`，协商子协议为 `vite-hmr`。
+- 生命周期：浏览器关闭后 Gateway 绑定的 SSH forward 从 1 个降到 0；停止远端 fixture 后浏览器 WebSocket 收到断连且同一 forward 被释放。forward 意外退出的 1011 语义仍由 `server/test/service-sockets.test.ts` 覆盖；本次远端服务主动停止观察到的是正常 close `1000`。
+- 验证：`node --check scripts/smoke-service-ssh-hmr.mjs`、`node --test scripts/fixtures/ssh-service/remote-harness.test.mjs scripts/fixtures/ssh-service/wsl-sshd-fixture.test.mjs`（7/7）、两个 Python self-test、`npm run build:server`、`npm run typecheck`、`node scripts/smoke-service-ssh-hmr.mjs`、`git diff --check`。
+- 边界：该 smoke 使用受限 `codexSshTransport: proxy` 作为 HTTP proxy 的无模型 app-server fixture；没有覆盖 managed-websocket、`zgca_pro6000`、真实远端用户、SSH PTY、审批 replay/失效或 UI capability gate。WP5.4b4、WP5.4、WP5 与 Issue #6 继续进行中。
+
+### 2026-11-29 · WP5.4b4a WSL managed-websocket Tier-1 acceptance
+
+- 真实路径：新增 `scripts/smoke-service-ssh-hmr-managed.mjs`，显式创建 `codexSshTransport: "managed-websocket"` 的 SSH Host；Gateway 通过 SSH 启动标准库 `fake_codex_app_server.py`，建立独立 app-server `ssh -L`，再用受限 `command/exec` 代理服务 HTTP。
+- 验收：真实 Edge 观察 `/svc/<id>/hmr`、`vite-hmr` 子协议和 `HMR marker v1 → v2`；浏览器关闭释放 service forward，远端 HMR fixture 停止后浏览器断连且 forward 归零；fake app-server 日志包含 `initialize` 与服务代理 `command/exec`。
+- 隔离：复用临时 WSL `sshd`、临时 key/known_hosts、临时 Gateway 数据与 per-run remote roots；不使用模型、thread、turn、真实 `CODEX_HOME`、真实凭据或 `zgca_pro6000`。`npm run smoke:service-ssh-hmr-managed` 连续运行通过，清理后无本地或远端残留。
+- 边界：完成的是 WSL Tier-1 managed-websocket transport；真实开发机/专用账号 Tier-2、自动重连、审批 marker 失效和 UI capability gate 仍待 WP5.4b4 后续切片。
+
+### 2026-11-29 · WP5.4b4b Tier-2 read-only preflight
+
+- 入口：新增 `scripts/tier2-preflight.mjs` 与 `npm run preflight:ssh-tier2`。默认 dry-run 解析命名 profile、叠加显式环境变量、验证隔离合同和本地测试 artifacts，并输出文本或 `--json` 审计报告。
+- SSH 边界：每次 preflight 固定 `-F NUL`/`-F /dev/null` 和空 `GlobalKnownHostsFile`，`known_hosts` 必须包含目标主机/端口的可审计条目；只有显式 `--preflight` 与 `CODEX_SSH_TIER2_ALLOW_NETWORK=1` 才运行一次 20 秒上限的只读 SSH command。
+- 测试：新增 13 项 preflight 编排测试，覆盖缺失/危险配置、网络门拒绝、known_hosts 错配、注入 runner 单次调用、远端路径逃逸、失败不重试和缺失 profile；与 fixture/config tests 一并纳入 `npm test`。
+- 验证：`npm test`（224/224）、`npm run typecheck`、`npm run build`、`node --check scripts/tier2-preflight.mjs`、`python scripts/fixtures/ssh-service/selftest.py`、`python scripts/fixtures/ssh-service/selftest_app_server.py`。
+- 边界：本轮未连接 `zgca_pro6000`，未启动 Gateway、模型、thread/turn、审批或远端写操作；真实主机 preflight 需后续人工准备专用账号和一次性隔离目录。
+
 ### 2026-11-29 · WP5.4b3 SSH Host WebSocket forward integration
 
 - 路由：`handleServiceUpgrade` 对 `kind: "ssh"` 进入 `openSshTunnel`，经默认 `connectionFor`（测试可注入）取得 HostConnection，仅调用 `connection.forwards.acquire(host.id, host.config, service.port)`；HTTP 代理未改。local 继续直连出口，agent 继续既有 `svcws` 帧隧道，原有鉴权、hostname token 与 disabled 拒绝顺序保持。
@@ -37,7 +61,7 @@
 - 安全边界：forward 意外退出只以 1011 关闭匹配 `hostId + remotePort + localPort` 的 browser tunnel，不改 HostConnection 状态、transport、pending approvals 或服务映射；agent 帧和 agent disconnect 现在只作用于 `mode: "agent"` 的 tunnel，不能误伤 SSH/local tunnel。UI capability gate 未改，SSH 预览菜单仍不会承诺 WS/HMR。
 - 测试：`server/test/service-sockets.test.ts` 增至 10 项，新增 SSH echo（同一 forward lease）、forward exit 仅关闭绑定 tunnel、browser close 释放 lease/订阅、HostConnection close 关闭 tunnel 并退订；`server/test/ssh-forward-manager.test.ts` 增至 9 项，覆盖 readiness 失败回收和 manager 关闭后的 acquire 拒绝。fake runtime 不执行真实 SSH。原有 local/hostname/disabled/鉴权/agent 回归保持。
 - 验证：`npm run typecheck`、`node --import tsx --test server/test/service-sockets.test.ts server/test/ssh-forward-manager.test.ts`（19/19）、`npm test`（201/201）、`npm run build`、`git diff --check`。
-- 未完成/限制：未接入真实 WSL 或 `zgca_pro6000`，未验证真实 SSH 权限、延迟、远端应用 ready、自动重连、审批 marker 失效和真实 Vite HMR；当前 readiness 只证明本机 forward listener 已建立，不证明远端应用协议可用。UI 仍显示 SSH 不支持 WS。WP5.4b3、WP5.4、WP5 与 Issue #6 保持进行中。
+- 未完成/限制：本段只记录 forward manager 基础与 server socket 接入；Tier-1 WSL Edge HMR 验收见本轮后续段落。仍未覆盖真实 `zgca_pro6000`、自动重连、审批 marker 失效和 UI capability gate。WP5.4b4、WP5.4 与 Issue #6 保持进行中。
 
 ### 2026-11-29 · WP5.4b3 SSH forward lifecycle foundation
 
