@@ -385,6 +385,52 @@ export interface WorkspaceInput {
   parentWorkspaceId?: string | null;
 }
 
+export interface MemoryDocumentSummary {
+  kind: 'rules' | 'project_memory';
+  relativePath: string;
+  status: 'present' | 'missing' | 'unsupported' | 'error';
+  bytes: number | null;
+  truncated: boolean;
+  entryCount: number | null;
+  error: string | null;
+}
+
+export interface MemoryScopeResponse {
+  revision: 'memory-scope-v1';
+  readOnly: true;
+  writeAuthority: 'none';
+  automaticWrite: false;
+  scope: {
+    workspaceId: string;
+    projectId: string | null;
+    hostId: string;
+    root: string;
+    pathAuthority: 'verified_workspace';
+  };
+  index: {
+    revision: 'memory-index-v1';
+    documents: MemoryDocumentSummary[];
+    entries: Array<{
+      id: string;
+      title: string;
+      source: string;
+      date: string;
+      appliesTo: string;
+      status: 'active' | 'stale';
+      staleReason: string | null;
+      line: number;
+    }>;
+    diagnostics: Array<{ line: number; message: string }>;
+    boundaries: {
+      crossProjectReads: false;
+      crossHostReads: false;
+      userHomeReads: false;
+      fileWrites: false;
+      providerCalls: false;
+    };
+  };
+}
+
 export interface ModelInfo {
   id: string;
   displayName: string;
@@ -1167,6 +1213,10 @@ export const api = {
 
   async workspaces(): Promise<{ workspaces: Workspace[] }> {
     return request<{ workspaces: Workspace[] }>('/workspaces');
+  },
+
+  async workspaceMemory(id: string): Promise<MemoryScopeResponse> {
+    return request<MemoryScopeResponse>(`/workspaces/${encodeURIComponent(id)}/memory`);
   },
 
   async createProject(name: string): Promise<{ project: Project }> {

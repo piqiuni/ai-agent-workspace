@@ -15,6 +15,7 @@ import {
   type LogicalProject,
   type Workspace,
   type WorkspaceKind,
+  type MemoryScopeResponse,
 } from '../lib/api';
 import { formatRelative } from '../lib/format';
 import { describeWorkspaceVerification } from '../lib/workspaceVerification';
@@ -66,6 +67,8 @@ export function ProjectWorkspaceSettings({
   const [projectNameDraft, setProjectNameDraft] = useState('');
   const [deleteProjectId, setDeleteProjectId] = useState<string | null>(null);
   const [deleteWorkspaceId, setDeleteWorkspaceId] = useState<string | null>(null);
+  const [memoryByWorkspace, setMemoryByWorkspace] = useState<Record<string, MemoryScopeResponse | null>>({});
+  const [memoryBusyId, setMemoryBusyId] = useState<string | null>(null);
   const [newWorkspace, setNewWorkspace] = useState<NewWorkspaceDraft>({
     projectId: '',
     hostId: '',
@@ -207,6 +210,19 @@ export function ProjectWorkspaceSettings({
       setError(message);
     } finally {
       setVerifyingWorkspaceId(null);
+    }
+  };
+
+  const loadMemory = async (workspace: Workspace) => {
+    setMemoryBusyId(workspace.id);
+    try {
+      const result = await api.workspaceMemory(workspace.id);
+      setMemoryByWorkspace((current) => ({ ...current, [workspace.id]: result }));
+    } catch (cause) {
+      setMemoryByWorkspace((current) => ({ ...current, [workspace.id]: null }));
+      setError(messageOf(cause, 'Could not read workspace memory'));
+    } finally {
+      setMemoryBusyId(null);
     }
   };
 
@@ -408,6 +424,52 @@ export function ProjectWorkspaceSettings({
                         ) : null}
                       </div>
                       <code>{workspace.cwd}</code>
+                    </div>
+                    <div className="workspace-memory-panel">
+                      <div className="workspace-verification-head">
+                        <span className="workspace-verification-title">Project memory</span>
+                        <span className="chip">read only</span>
+                        <button
+                          type="button"
+                          className="button button--small"
+                          disabled={memoryBusyId === workspace.id || mapping?.state !== 'verified'}
+                          onClick={() => void loadMemory(workspace)}
+                          title={mapping?.state === 'verified' ? 'Read verified Workspace memory' : 'Verify this Workspace first'}
+                        >
+                          {memoryBusyId === workspace.id ? <Spinner size={12} /> : 'Read memory'}
+                        </button>
+                      </div>
+                      {memoryByWorkspace[workspace.id] ? (
+                        <>
+                          <div className="workspace-memory-docs">
+                            {memoryByWorkspace[workspace.id]!.index.documents.map((document) => (
+                              <div key={document.relativePath} className="workspace-memory-doc">
+                                <code>{document.relativePath}</code>
+                                <span className={`chip ${document.status === 'present' ? 'chip--ok' : 'chip--warn'}`}>
+                                  {document.status}
+                                </span>
+                                {document.error ? <span className="muted">{document.error}</span> : null}
+                              </div>
+                            ))}
+                          </div>
+                          {memoryByWorkspace[workspace.id]!.index.entries.length > 0 ? (
+                            <div className="workspace-memory-entries">
+                              {memoryByWorkspace[workspace.id]!.index.entries.map((entry) => (
+                                <div key={entry.id} className="workspace-memory-entry">
+                                  <strong>{entry.title}</strong>
+                                  <span>{entry.source} · {entry.date} · {entry.appliesTo}</span>
+                                  {entry.status === 'stale' ? <span className="chip chip--warn">stale</span> : null}
+                                </div>
+                              ))}
+                            </div>
+                          ) : <span className="muted">No usable PROJECT_MEMORY.md entries</span>}
+                          {memoryByWorkspace[workspace.id]!.index.diagnostics.length > 0 ? (
+                            <span className="muted">
+                              {memoryByWorkspace[workspace.id]!.index.diagnostics.length} diagnostic(s) excluded from memory
+                            </span>
+                          ) : null}
+                        </>
+                      ) : null}
                     </div>
                     <div className="workspace-verification">
                       <div className="workspace-verification-head">
