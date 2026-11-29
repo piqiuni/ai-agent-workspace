@@ -1,0 +1,317 @@
+import assert from "node:assert/strict";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { createServer } from "node:net";
+import { fileURLToPath } from "node:url";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import { HostConnection } from "../src/rpc/host-connection.js";
+import {
+  cancelHostExecutorExecution,
+  executeHostExecutorRequest,
+  pollHostExecutorEvents,
+  type HostExecutorResolution,
+} from "../src/hostExecutor.js";
+import type {
+  DelegationRuntimeRun,
+  DelegationRuntimeStore,
+  HostExecutorRequestV1,
+} from "../src/delegationRuntime.js";
+import type { HostRow } from "../src/db.js";
+
+const fixturePath = fileURLToPath(
+  new URL("../../scripts/fixtures/ssh-service/fake_codex_app_server.py", import.meta.url),
+);
+const python = process.env.PYTHON ?? (process.platform === "win32" ? "python" : "python3");
+
+class MemoryRuntimeStore implements DelegationRuntimeStore {
+  private readonly runs = new Map<string, DelegationRuntimeRun>();
+
+  insert(input: Parameters<DelegationRuntimeStore["insert"]>[0]): DelegationRuntimeRun | null {
+    if (this.runs.has(input.executionId)) return null;
+    const now = input.now ?? Date.now();
+    const run: DelegationRuntimeRun = {
+      executionId: input.executionId,
+      userId: input.userId,
+      delegationId: input.delegationId,
+      providerId: input.providerId,
+      hostId: input.hostId,
+      workspaceId: input.workspaceId,
+      state: "queued",
+      revision: 0,
+      cancelEpoch: input.cancelEpoch ?? 0,
+      nativeRunId: null,
+      adapterVersion: input.adapterVersion,
+      result: null,
+      errorCode: null,
+      error: null,
+      startedAt: null,
+      endedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.runs.set(input.executionId, run);
+    return run;
+  }
+
+  get(userId: string, executionId: string): DelegationRuntimeRun | null {
+    const run = this.runs.get(executionId);
+    return run?.userId === userId ? run : null;
+  }
+
+  transition(
+    input: Parameters<DelegationRuntimeStore["transition"]>[0],
+  ): DelegationRuntimeRun | null {
+    const run = this.get(input.userId, input.executionId);
+    if (!run || run.revision !== input.expectedRevision || !input.expectedStates.includes(run.state)) {
+      return null;
+    }
+    const next: DelegationRuntimeRun = {
+      ...run,
+      state: input.nextState,
+      revision: run.revision + 1,
+      updatedAt: input.now ?? Date.now(),
+      ...(input.patch ?? {}),
+    };
+    this.runs.set(input.executionId, next);
+    return next;
+  }
+}
+
+async function availablePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    server.close();
+    throw new Error("fixture port was not allocated");
+  }
+  const port = address.port;
+  await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  return port;
+}
+
+async function startFixture(
+  scenario: "succeed" | "cancel" | "method-missing",
+): Promise<{
+  child: ChildProcessWithoutNullStreams;
+  wsUrl: string;
+  runRoot: string;
+  stop: () => Promise<void>;
+}> {
+  const port = await availablePort();
+  const runRoot = await fs.mkdtemp(path.join(os.tmpdir(), "aiaw-native-ws-"));
+  const child = spawn(
+    python,
+    [
+      fixturePath,
+      "app-server",
+      "--listen",
+      `ws://127.0.0.1:${port}`,
+      "--ws-auth",
+      "capability-token",
+      "--ws-token-sha256",
+      "0".repeat(64),
+      "--run-root",
+      runRoot,
+      "--allow-anonymous",
+      "--native-scenario",
+      scenario,
+      "--shutdown-on-stdin",
+    ],
+    { stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
+  );
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  const done = new Promise<void>((resolve) => child.once("close", () => resolve()));
+
+  let output = "";
+  const ready = new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      reject(new Error(`native fixture did not become ready: ${output}`));
+    }, 10_000);
+    child.stdout.on("data", (chunk) => {
+      output += String(chunk);
+      for (const line of output.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        try {
+          const frame = JSON.parse(line) as { status?: string };
+          if (frame.status === "ready") {
+            clearTimeout(timeout);
+            resolve();
+            return;
+          }
+        } catch {
+          // Wait for a complete JSON line.
+        }
+      }
+    });
+    child.once("error", (error) => {
+      clearTimeout(timeout);
+      reject(error);
+    });
+    child.once("close", (code) => {
+      if (code !== 0) {
+        clearTimeout(timeout);
+        reject(new Error(`native fixture exited before ready: ${code}; ${output}`));
+      }
+    });
+  });
+  await ready;
+
+  return {
+    child,
+    wsUrl: `ws://127.0.0.1:${port}`,
+    runRoot,
+    async stop() {
+      if (child.exitCode === null) {
+        child.stdin.end("shutdown\n");
+        await Promise.race([
+          done,
+          new Promise<void>((resolve) => setTimeout(resolve, 3_000)),
+        ]);
+      }
+      if (child.exitCode === null) child.kill();
+      await Promise.race([
+        done,
+        new Promise<void>((resolve) => setTimeout(resolve, 1_000)),
+      ]);
+      await fs.rm(runRoot, { recursive: true, force: true });
+    },
+  };
+}
+
+function requestFor(executionId: string, hostId: string): HostExecutorRequestV1 {
+  return {
+    version: "host-executor-v1",
+    executionId,
+    delegationId: `delegation-${executionId}`,
+    hostId,
+    providerId: "codex",
+    workspace: { id: `workspace-${executionId}`, rootDigest: "a".repeat(64) },
+    worktree: { branch: "main", directoryId: `worktree-${executionId}` },
+    policy: {
+      permission: "workspace",
+      taskPrompt: "native websocket fixture task",
+      acceptanceProfileIds: [],
+      deadline: Date.now() + 60_000,
+      cancelEpoch: 0,
+    },
+  };
+}
+
+async function withRuntimeFixture<T>(
+  scenario: "succeed" | "cancel" | "method-missing",
+  callback: (
+    connection: HostConnection,
+    store: MemoryRuntimeStore,
+    host: HostRow,
+    fixture: Awaited<ReturnType<typeof startFixture>>,
+  ) => Promise<T>,
+): Promise<T> {
+  const fixture = await startFixture(scenario);
+  const host: HostRow = {
+    id: `fixture-host-${scenario}`,
+    userId: "user-1",
+    config: { name: `native-${scenario}`, kind: "ws", wsUrl: fixture.wsUrl },
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const connection = new HostConnection(host);
+  const store = new MemoryRuntimeStore();
+  try {
+    await connection.ensureConnected();
+    return await callback(connection, store, host, fixture);
+  } finally {
+    connection.close();
+    await fixture.stop();
+  }
+}
+
+const resolution = (request: HostExecutorRequestV1): HostExecutorResolution => ({
+  userId: "user-1",
+  hostId: request.hostId,
+  workspaceId: request.workspace.id,
+  workspaceRootDigest: request.workspace.rootDigest,
+  worktreeBranch: request.worktree.branch,
+  worktreeDirectoryId: request.worktree.directoryId,
+});
+
+test("HostConnection carries native lifecycle over a real WebSocket", async () => {
+  await withRuntimeFixture("succeed", async (connection, store, host) => {
+    const request = requestFor("exec-ws-success", host.id);
+    const dependencies = {
+      authenticatedUserId: "user-1",
+      resolver: { resolve: async () => resolution(request) },
+      runtimeStore: store,
+      connection,
+    };
+
+    const running = await executeHostExecutorRequest(request, dependencies);
+    assert.equal(running.state, "running");
+    const settled = await pollHostExecutorEvents(request.executionId, undefined, dependencies);
+    assert.equal(settled.run.state, "succeeded");
+    assert.equal(settled.run.result?.summary, request.policy.taskPrompt);
+  });
+});
+
+test("HostConnection carries native cancellation over a real WebSocket", async () => {
+  await withRuntimeFixture("cancel", async (connection, store, host) => {
+    const request = requestFor("exec-ws-cancel", host.id);
+    const dependencies = {
+      authenticatedUserId: "user-1",
+      resolver: { resolve: async () => resolution(request) },
+      runtimeStore: store,
+      connection,
+    };
+
+    const running = await executeHostExecutorRequest(request, dependencies);
+    assert.equal(running.state, "running");
+    const cancel = await cancelHostExecutorExecution(request.executionId, dependencies);
+    assert.equal(cancel.state, "cancel_requested");
+    const settled = await pollHostExecutorEvents(request.executionId, undefined, dependencies);
+    assert.equal(settled.run.state, "canceled");
+  });
+});
+
+test("native method absence settles the runtime as outcome_unknown", async () => {
+  await withRuntimeFixture("method-missing", async (connection, store, host) => {
+    const request = requestFor("exec-ws-unknown", host.id);
+    const dependencies = {
+      authenticatedUserId: "user-1",
+      resolver: { resolve: async () => resolution(request) },
+      runtimeStore: store,
+      connection,
+    };
+
+    const result = await executeHostExecutorRequest(request, dependencies);
+    assert.equal(result.state, "outcome_unknown");
+    assert.equal(result.errorCode, "adapter_start_outcome_unknown");
+  });
+});
+
+test("transport disconnect settles an accepted native run as outcome_unknown", async () => {
+  await withRuntimeFixture("cancel", async (connection, store, host, fixture) => {
+    const request = requestFor("exec-ws-disconnect", host.id);
+    const dependencies = {
+      authenticatedUserId: "user-1",
+      resolver: { resolve: async () => resolution(request) },
+      runtimeStore: store,
+      connection,
+    };
+
+    const running = await executeHostExecutorRequest(request, dependencies);
+    assert.equal(running.state, "running");
+    fixture.child.kill();
+    connection.close();
+    const result = await pollHostExecutorEvents(request.executionId, undefined, dependencies);
+    assert.equal(result.run.state, "outcome_unknown");
+    assert.equal(result.run.errorCode, "adapter_disconnected");
+  });
+});
+

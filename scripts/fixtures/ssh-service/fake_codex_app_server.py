@@ -10,9 +10,10 @@ Accepts the same managed-websocket invocation as Codex:
         --run-root <absolute per-run dir>
 
 It serves GET /readyz and a WebSocket JSON-RPC endpoint that implements
-`initialize` and a deliberately narrow `command/exec`: only
-`python3 -c <script> [arg]` proxy commands are executed. Every artifact and
-child HOME/TMP lives under --run-root. Loopback binding is mandatory.
+`initialize`, a deliberately narrow `command/exec`, and an opt-in synthetic
+`codex/native/*` lifecycle. The native lifecycle never runs a shell, model, or
+user command; it only returns deterministic protocol fixtures. Every artifact
+and child HOME/TMP lives under --run-root. Loopback binding is mandatory.
 
 Exit codes: 0 graceful stop, 1 runtime failure, 2 invalid arguments or run root.
 """
@@ -47,6 +48,7 @@ MAX_SCRIPT_BYTES = 64 * 1024
 MAX_ARG_BYTES = 256 * 1024
 MAX_EXEC_MS = 60_000
 TOKEN_HASH_RE = re.compile(r"^[a-f0-9]{64}$")
+NATIVE_SCENARIOS = {"succeed", "cancel", "method-missing"}
 
 
 class ArgumentError(Exception):
@@ -160,13 +162,25 @@ def bearer_token(header: str | None) -> str | None:
 
 
 class AppServer:
-    def __init__(self, run_root: Path, listen: str, port: int, token_hash: str) -> None:
+    def __init__(
+        self,
+        run_root: Path,
+        listen: str,
+        port: int,
+        token_hash: str,
+        allow_anonymous: bool = False,
+        native_scenario: str = "succeed",
+    ) -> None:
         self.run_root = run_root
         self.listen = listen
         self.port = port
         self.token_hash = token_hash
+        self.allow_anonymous = allow_anonymous
+        self.native_scenario = native_scenario
         self.stop_event = threading.Event()
         self.stop_reason = "signal"
+        self.native_runs: dict[str, dict[str, Any]] = {}
+        self.native_run_counter = 0
         self.state_path = run_root / "app-server.json"
         self.log_path = run_root / "app-server.log"
         self._log_lock = threading.Lock()
@@ -208,10 +222,21 @@ class AppServer:
         self.stop_event.set()
 
     def token_allowed(self, header: str | None) -> bool:
+        if self.allow_anonymous:
+            return True
         token = bearer_token(header)
         if token is None:
             return False
         return hashlib.sha256(token.encode("utf-8")).hexdigest() == self.token_hash
+
+    def create_native_run(self, task_prompt: str) -> str:
+        self.native_run_counter += 1
+        native_id = f"native-{self.native_run_counter}"
+        self.native_runs[native_id] = {
+            "state": "running",
+            "summary": task_prompt,
+        }
+        return native_id
 
     def child_env(self) -> dict[str, str]:
         home = str(self.run_root / "home")
@@ -370,9 +395,98 @@ class AppServerHandler(BaseHTTPRequestHandler):
                 app.log(f"rpc command/exec rejected: {error}")
                 self._respond_error(connection, request_id, -32602, str(error))
             return initialized
+        if method.startswith("codex/native/"):
+            if not initialized:
+                self._respond_error(connection, request_id, -32002, "initialize first")
+                return initialized
+            self._dispatch_native(app, connection, request_id, method, message.get("params"))
+            return initialized
         if request_id is not None:
             self._respond_error(connection, request_id, -32601, f"method not found: {method}")
         return initialized
+
+    @staticmethod
+    def _native_params(params: Any) -> dict[str, Any]:
+        if params is None:
+            return {}
+        if not isinstance(params, dict):
+            raise ValueError("native params must be an object")
+        return params
+
+    def _dispatch_native(
+        self,
+        app: AppServer,
+        connection: socket.socket,
+        request_id: Any,
+        method: str,
+        params: Any,
+    ) -> None:
+        if app.native_scenario == "method-missing":
+            self._respond_error(connection, request_id, -32601, f"method not found: {method}")
+            return
+        try:
+            values = self._native_params(params)
+            if method == "codex/native/start":
+                task_prompt = values.get("taskPrompt", "synthetic native task")
+                if not isinstance(task_prompt, str) or not task_prompt.strip():
+                    raise ValueError("taskPrompt must be a non-empty string")
+                native_id = app.create_native_run(task_prompt)
+                send_json(
+                    connection,
+                    {"id": request_id, "result": {"accepted": True, "nativeRunId": native_id}},
+                )
+                return
+
+            native_id = values.get("nativeRunId")
+            if not isinstance(native_id, str) or native_id not in app.native_runs:
+                self._respond_error(connection, request_id, -32602, "unknown nativeRunId")
+                return
+            run = app.native_runs[native_id]
+
+            if method == "codex/native/events":
+                if run["state"] == "running" and app.native_scenario == "succeed":
+                    run["state"] = "succeeded"
+                    events = [{
+                        "kind": "terminal",
+                        "nativeRunId": native_id,
+                        "status": "succeeded",
+                    }]
+                elif run["state"] == "canceled":
+                    events = [{
+                        "kind": "terminal",
+                        "nativeRunId": native_id,
+                        "status": "canceled",
+                    }]
+                else:
+                    events = []
+                send_json(connection, {"id": request_id, "result": {"cursor": "1", "events": events}})
+                return
+
+            if method == "codex/native/cancel":
+                if run["state"] == "running":
+                    run["state"] = "canceled"
+                    outcome = "acknowledged"
+                else:
+                    outcome = "unknown"
+                send_json(connection, {"id": request_id, "result": {"outcome": outcome}})
+                return
+
+            if method == "codex/native/collect":
+                send_json(
+                    connection,
+                    {
+                        "id": request_id,
+                        "result": {
+                            "summary": run["summary"],
+                            "error": None if run["state"] == "succeeded" else run["state"],
+                        },
+                    },
+                )
+                return
+
+            self._respond_error(connection, request_id, -32601, f"method not found: {method}")
+        except ValueError as error:
+            self._respond_error(connection, request_id, -32602, str(error))
 
     @staticmethod
     def _respond_error(
@@ -477,6 +591,17 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         action="store_true",
         help="graceful stop on a 'shutdown' line or stdin EOF",
     )
+    parser.add_argument(
+        "--allow-anonymous",
+        action="store_true",
+        help="test-only mode that accepts WebSocket connections without a bearer token",
+    )
+    parser.add_argument(
+        "--native-scenario",
+        choices=sorted(NATIVE_SCENARIOS),
+        default="succeed",
+        help="deterministic codex/native fixture behavior",
+    )
     return parser.parse_args(argv)
 
 
@@ -500,7 +625,14 @@ def run(args: argparse.Namespace) -> int:
     run_root = validate_run_root(args.run_root)
     run_root.mkdir(parents=True, exist_ok=True)
 
-    app = AppServer(run_root, args.listen, port, token_hash)
+    app = AppServer(
+        run_root,
+        args.listen,
+        port,
+        token_hash,
+        allow_anonymous=args.allow_anonymous,
+        native_scenario=args.native_scenario,
+    )
     app.prepare()
     app.started_at = utc_now()
     app.log(f"starting fake app-server on {host}:{port} in {run_root}")
