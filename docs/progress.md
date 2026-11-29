@@ -184,6 +184,36 @@
   `turn/*`/`item/*` event stream、版本漂移、SSH 远程传输、ACP 或 delegation
   runtime 已完成。
 
+### 2026-11-30 · WP3.1b local real Codex turn/item observer smoke
+
+- 新增 `scripts/smoke-codex-local-turn-observer.mjs` 与
+  `smoke:local-turn-observer`。测试 harness 使用临时 `CODEX_HOME`、workspace
+  和 loopback Responses SSE synthetic model；只有 harness 自身调用
+  `thread/start`/`turn/start` 生成测试事件，生产 observer 仍只解析通知。
+- 本机真实 Codex `0.172.0` app-server 成功发出并被
+  `observeCodexNotification` 接受：`turn/started`、`item/started`、
+  `item/completed`、`turn/completed`。`observedMissing=[]`、
+  `itemEventsComplete=true`、`absolutePathLeak=false`。
+- 明确边界：`syntheticModel=true`、`externalModel=false`，未调用真实模型、
+  shell、审批或真实用户会话；缺少必需事件、解析失败或绝对路径泄露均以非零
+  状态 fail closed。
+- 该切片证明真实 app-server 的本机事件形状与 observer parser 可拼接，不证明
+  外部模型、SSH 远程 event stream、版本漂移/重连 cursor、ACP 或 delegation
+  runtime 已完成。
+
+### 2026-11-30 · WP3.1b/WP5 read-only observer activity panel
+
+- 新增 `CodexObserverPanel`，挂接现有会话的 Activity 入口；只有当前 Provider
+  为 Codex 且 observer descriptor 通过 `codex-app-server.v1`、
+  `read_only`、`replay:none` 校验时才订阅 Host observer SSE。
+- 面板只保留最近 12 条 bounded turn/item 活动，展示连接阶段、失败/拒绝状态和
+  脱敏错误；切换会话、重连或组件卸载会清空旧活动。
+- 该切片不写 `TranscriptStore`，不改变 Composer、发送、审批、打断或 delegation；
+  非 Codex、未知 descriptor/event、disabled Host 和上游错误均保持不可用。
+- 验证：`npm run typecheck`、observer 定向测试 3/3、`npm test` 310/310、
+  `npm run build`、`git diff --check`；尚未新增真实浏览器 observer SSE fixture，
+  后续需补 1440px/390px UI smoke 和零写请求断言。
+
 ### 2026-11-29 · WP8.3a ProviderAdapter / HostExecutor runtime contract
 
 - 缺口：ADR 0012 已确认委派要拆成 `ProviderAdapter × HostExecutor × policy`，但运行时还没有内部合同。fixture executor 是一次性本地 Git/FS 流程，不能表达 Provider 原生 run ID、取消请求、断线后未知结果或取消/完成竞态。

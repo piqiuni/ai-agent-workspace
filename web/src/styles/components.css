@@ -1,3 +1,63 @@
+.codex-observer {
+  border-bottom: 1px solid var(--line);
+  background: var(--raised);
+  padding: 8px 12px;
+  font-size: 11px;
+}
+
+.codex-observer__header,
+.codex-observer__list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.codex-observer__header {
+  justify-content: space-between;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.codex-observer__phase {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.codex-observer__phase--live {
+  color: var(--success);
+}
+
+.codex-observer__phase--retrying,
+.codex-observer__phase--connecting {
+  color: var(--warning);
+}
+
+.codex-observer__empty {
+  color: var(--faint);
+  padding-top: 6px;
+}
+
+.codex-observer__list {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.codex-observer__status {
+  min-width: 72px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.codex-observer__error {
+  overflow: hidden;
+  color: var(--danger);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .icon-button {
   display: inline-flex;
   align-items: center;

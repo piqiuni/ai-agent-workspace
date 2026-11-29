@@ -59,6 +59,7 @@ import { Composer } from '../components/Composer';
 import { Rail } from '../components/Rail';
 import { Transcript } from '../components/Transcript';
 import { TerminalPanel } from '../components/TerminalPanel';
+import { CodexObserverPanel } from '../components/CodexObserverPanel';
 import { EmptyState, IconButton, Spinner, StatusDot } from '../components/ui';
 import { HostDialog } from './HostDialog';
 import { ApprovalInboxDialog } from './ApprovalInboxDialog';
@@ -1319,16 +1320,25 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             </EmptyState>
           </div>
         ) : (
-          <Transcript
-            structure={structure}
-            store={store}
-            approvals={approvals}
-            approvalBusyId={approvalBusyId}
-            onApprovalDecision={(approval, decision) => void decideApproval(approval, decision)}
-            showActivity={showActivity}
-            onOpenFile={openLocalFile}
-            onOpenMedia={openMedia}
-          />
+          <>
+            {showActivity ? (
+              <CodexObserverPanel
+                hostId={selectedHostId}
+                threadId={selectedSessionId}
+                enabled={provider === 'codex'}
+              />
+            ) : null}
+            <Transcript
+              structure={structure}
+              store={store}
+              approvals={approvals}
+              approvalBusyId={approvalBusyId}
+              onApprovalDecision={(approval, decision) => void decideApproval(approval, decision)}
+              showActivity={showActivity}
+              onOpenFile={openLocalFile}
+              onOpenMedia={openMedia}
+            />
+          </>
         )}
 
         {selectedClaude ? (
