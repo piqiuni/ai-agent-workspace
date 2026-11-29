@@ -2,6 +2,13 @@ import type {
   ApiErrorCode,
   ConversationForkKind,
   ConversationForkOrigin,
+  DelegationCleanup,
+  DelegationDiffReceipt,
+  DelegationExecution,
+  DelegationExecutionState,
+  DelegationPermission,
+  DelegationPlan,
+  DelegationState,
   Project,
   ProviderCapabilityDescriptor,
   PathMapping,
@@ -16,6 +23,15 @@ export type { Workspace, WorkspaceKind } from '../../../server/src/contracts.js'
 export type { PathMapping } from '../../../server/src/contracts.js';
 export type { ProviderId } from '../../../server/src/contracts.js';
 export type { CapabilitySupport, ProviderCapability, ProviderCapabilityDescriptor } from '../../../server/src/contracts.js';
+export type {
+  DelegationCleanup,
+  DelegationDiffReceipt,
+  DelegationExecution,
+  DelegationExecutionState,
+  DelegationPermission,
+  DelegationPlan,
+  DelegationState,
+} from '../../../server/src/contracts.js';
 
 export interface HostProviderCapability extends ProviderCapabilityDescriptor {
   hostId: string;
@@ -468,6 +484,28 @@ export interface AgentInfo {
   hosts: number;
 }
 
+/**
+ * A persisted delegation plan plus its single optional execution record.
+ *
+ * The execution payload is the same read-only object returned by
+ * GET /api/delegations/:id/execution; it never includes the operation token.
+ */
+export interface DelegationPlanRecord extends DelegationPlan {
+  execution: DelegationExecution | null;
+}
+
+export interface DelegationsResponse {
+  delegations: DelegationPlanRecord[];
+}
+
+export interface DelegationResponse {
+  delegation: DelegationPlanRecord;
+}
+
+export interface DelegationExecutionResponse {
+  execution: DelegationExecution;
+}
+
 export interface ExecResult {
   ok: boolean;
   exitCode: number;
@@ -690,6 +728,20 @@ export const api = {
 
   async agents(): Promise<{ agents: AgentInfo[] }> {
     return request<{ agents: AgentInfo[] }>('/agents');
+  },
+
+  async delegations(): Promise<DelegationsResponse> {
+    return request<DelegationsResponse>('/delegations');
+  },
+
+  async delegation(id: string): Promise<DelegationResponse> {
+    return request<DelegationResponse>(`/delegations/${encodeURIComponent(id)}`);
+  },
+
+  async delegationExecution(id: string): Promise<DelegationExecutionResponse> {
+    return request<DelegationExecutionResponse>(
+      `/delegations/${encodeURIComponent(id)}/execution`,
+    );
   },
 
   async createAgent(name: string): Promise<{ agent: { id: string; name: string }; token: string }> {

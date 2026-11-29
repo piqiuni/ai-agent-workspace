@@ -630,6 +630,18 @@ without another Git command or a second deletion attempt. Partial or failed
 cleanup returns 409 with the execution record; it is never reported as a
 successful merge, application, or cleanup.
 
+`GET /api/delegations/:id/execution` is also the read-only review contract for
+this slice. When the run is `completed_with_diff`, `execution.receipt` contains
+`baseBranch`, `baseCommit`, `branch`, `worktreePath`, the bounded `patch`,
+`patchTruncated`, `stat`, `changedFiles`, and `createdAt`. Every execution
+record carries `status`, `permission`, `executor`, time fields, `errorCode`,
+`error`, and `cleanup`. The workbench reads the plan from
+`GET /api/delegations/:id` and the receipt from this execution route, labels
+the Host and Workspace from the current user's registries, and renders the
+patch as text. It offers no execute, cancel, cleanup, merge, or apply control;
+those remain separate explicit operations, and the operation token is never
+part of either GET response.
+
 Creating a Provider-native session with `workspaceId` uses the verified
 `PathMapping.hostRoot` as its `cwd`; the stored Workspace row is only a request
 and never path authority. The Workspace must belong to this user and Host

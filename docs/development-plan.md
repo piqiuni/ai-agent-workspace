@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-11-29
-- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 与 WP3 继续实施
+- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 与 WP3 继续实施；WP6.4a/WP9.3a 只读委派 Diff 审查已实现
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 
 ## GitHub 跟踪
@@ -301,7 +301,10 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [ ] WP6.2 通知策略：只推需要操作的审批、失败和任务完成，可按设备关闭。
 - [ ] WP6.3 对运行中、排队、停止、重试、结果未知和离线任务提供明确状态机与操作历史。
 - [ ] WP6.4 提供 Git Diff、文件变更和执行结果的审查视图；远程写入/合并前可人工确认。
+- [x] WP6.4a 只读 delegation Diff 审查视图：复用 `GET /api/delegations/:id` 与 `GET /api/delegations/:id/execution`，展示 execution 状态/权限/Host/Workspace/receipt/patch/cleanup；不提供 execute、cancel、cleanup、merge 或 apply 操作。
 - [ ] WP6.5 长会话虚拟列表、媒体按需加载、缓存上限、PTY/子进程资源释放。
+
+**WP6.4a/WP9.3a 已完成切片：**Settings 的 `Delegations` 入口打开只读审查对话框。计划从 `GET /api/delegations/:id` 读取，receipt 从 `GET /api/delegations/:id/execution` 读取；列表显示 plan/execution 状态，详情显示 permission、Host 名称与状态、Workspace cwd/branch、target root、receipt 的 base branch/commit、branch、worktree、stat、changed files 与 bounded patch，以及 cleanup 状态和删除标记。Host/Workspace 缺失时回退到稳定 ID。视图只有刷新、选择和关闭；没有 execute、cancel、cleanup、merge 或 apply 按钮，也没有调用写路由。前端新增 `web/src/lib/delegationReview.ts` 纯投影和 `web/test/delegation-review.test.ts`（5 项），覆盖成功 receipt、失败现场、缺失 execution、HubClient GET execution 路径与 404；`package.json` 测试清单已纳入。响应式布局在 `<=760px` 切换为单列、patch 使用 `pre-wrap` + `overflow-wrap`，不产生页面横向滚动；`npm run smoke:delegation-review` 使用隔离 Hub、临时 Git repo 和 fixture execution 在 1440px/390px 验证真实 receipt、cleanup 文本、无写按钮和页面宽度。真实模型 executor、acceptance command、merge/apply、SSH executor 与 ACP 仍未实现；WP6.4 的人工确认合并和 WP9.3 的独立 lint/unit 编排仍待后续切片。
 
 ## WP7 · 跨机器与跨 CLI 的只读 `@`
 
@@ -348,6 +351,7 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [ ] WP9.2 写权限以工作区/操作 API 执行限制落实，短期 token 仅作身份凭据，不当作沙盒。
 - [x] WP9.2a fixture 写权限与 token 分离：`readonly` 在创建 run 前拒绝；`workspace`/`full` 暂共享同一 Worktree 写边界；token 只作执行身份，不参与路径授权，也不返回给 GET receipt。
 - [ ] WP9.3 独立执行 lint/unit；主 Agent 统一整合 Diff 与冲突，再运行全局验证。
+- [x] WP9.3a 委派 execution receipt 审查契约：`HubClient` 增加只读 delegation/execution 读取与纯投影函数；前端单测覆盖 receipt、失败现场、cleanup 与缺失 execution；独立 lint/unit 执行仍属于 WP9.3。
 - [ ] WP9.4 支持人工审查、合并/应用、放弃和清理；保留失败现场与操作日志。
 - [x] WP9.4a 显式 execution cleanup：只允许 terminal run，重新校验 worktree 路径，
   删除已注册的独立 worktree 与 `aiaw/delegation-*` branch，记录幂等 cleanup

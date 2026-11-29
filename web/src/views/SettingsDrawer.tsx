@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Bot,
   Copy,
+  FileDiff,
   Globe,
   KeyRound,
   LogOut,
@@ -33,6 +34,7 @@ import {
 import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
 import { ProjectWorkspaceSettings } from './ProjectWorkspaceSettings';
 import { ServicesDialog } from './ServicesDialog';
+import { DelegationReviewDialog } from './DelegationReviewDialog';
 
 function shortVersion(value: string | null): string {
   return value ? value.split(/\s+/)[0] ?? value : '';
@@ -77,6 +79,7 @@ export function SettingsDrawer({
   const [copied, setCopied] = useState(false);
   const [fontPreset, setFontPresetState] = useState<FontPreset>(() => loadFontPreset());
   const [servicesOpen, setServicesOpen] = useState(false);
+  const [delegationReviewOpen, setDelegationReviewOpen] = useState(false);
 
   const toggleHost = async (host: Host) => {
     setBusy(true);
@@ -279,6 +282,24 @@ export function SettingsDrawer({
               >
                 <Globe size={12} aria-hidden="true" />
                 Open service
+              </button>
+            </div>
+          </section>
+
+          <section className="settings-section">
+            <div className="settings-section-head">
+              <FileDiff size={13} aria-hidden="true" />
+              <h3 className="settings-section-title">Delegations</h3>
+            </div>
+            <div className="settings-pref-row">
+              <span className="settings-pref-label">Execution diffs</span>
+              <button
+                type="button"
+                className="button button--small button--ghost settings-head-action"
+                onClick={() => setDelegationReviewOpen(true)}
+              >
+                <FileDiff size={12} aria-hidden="true" />
+                Review
               </button>
             </div>
           </section>
@@ -608,6 +629,12 @@ export function SettingsDrawer({
           hosts={hosts}
           initialHostId={hosts.find((host) => host.enabled !== false)?.id ?? null}
           onClose={() => setServicesOpen(false)}
+        />
+      ) : null}
+      {delegationReviewOpen ? (
+        <DelegationReviewDialog
+          hosts={hosts}
+          onClose={() => setDelegationReviewOpen(false)}
         />
       ) : null}
     </div>

@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中；WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5/WP4.2e-6/WP4.2e-7/WP4.2e-8/WP4.2e-9/WP4.2e-10/WP4.2e-11 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root、媒体 scope 授权、symlink realpath、session/exec/fork/PTY cwd 授权与 Workspace verification 设置界面已完成；WP7.1–WP7.3 只读 Mention Resolver 与引用包、WP7.4 Composer 显式 citation chip、WP7.5 Codex citation context 后端闭环、WP8/WP9 最小委派预览与 execution cleanup 合同已完成，WP4.4/WP4.4a 三台真实开发机遥测、WP4.5a 只读 Host 调度建议 API 与 WP4.5b 新建会话人工选择接入已完成
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中；WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5/WP4.2e-6/WP4.2e-7/WP4.2e-8/WP4.2e-9/WP4.2e-10/WP4.2e-11 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root、媒体 scope 授权、symlink realpath、session/exec/fork/PTY cwd 授权与 Workspace verification 设置界面已完成；WP7.1–WP7.3 只读 Mention Resolver 与引用包、WP7.4 Composer 显式 citation chip、WP7.5 Codex citation context 后端闭环、WP8/WP9 最小委派预览与 execution cleanup 合同已完成，WP4.4/WP4.4a 三台真实开发机遥测、WP4.5a 只读 Host 调度建议 API 与 WP4.5b 新建会话人工选择接入、WP6.4a/WP9.3a 只读委派 Diff 审查已完成
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：WP7.1–WP7.5 只读引用前端/后端闭环与 WP8/WP9 委派 fixture 预览/执行/清理合同已完成；下一步补 citation context 的未知 Provider capability 统一展示、委派队列/并行依赖/人工 Diff 审查与 merge/apply，再推进人工 Host 选择的可视化 smoke 与 WP6 Diff 审查入口；并行独立验证 Provider approval replay，验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：WP7.1–WP7.5 只读引用前端/后端闭环、WP8/WP9 委派 fixture 预览/执行/清理合同与 WP6.4a/WP9.3a 只读 Diff 审查已完成；下一步补 citation context 的未知 Provider capability 统一展示、委派队列/并行依赖、人工确认后的 merge/apply 与独立 lint/unit 编排，再推进人工 Host 选择的可视化 smoke；并行独立验证 Provider approval replay，验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,18 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP6.4a/WP9.3a read-only delegation Diff review
+
+- 入口：Settings 新增 `Delegations · Execution diffs · Review`，打开 `DelegationReviewDialog`；桌面和手机抽屉使用同一入口，未重构 Console 工作台。
+- 契约：复用既有 `GET /api/delegations`、`GET /api/delegations/:id` 和 `GET /api/delegations/:id/execution`。`web/src/lib/api.ts` 新增 typed `delegations()`、`delegation()`、`delegationExecution()`；receipt 字段仍来自 `execution.receipt`，不新增重复协议，GET 不返回 operation token。
+- 审查视图：左侧选择 delegation plan，右侧显示 plan/execution 状态、permission、source agent、Provider、Host 名称与状态、Workspace cwd/branch、target root、acceptance commands（标记为 recorded、not run）、receipt 的 base branch/commit、branch、worktree、stat、changed files 与 bounded patch，以及 cleanup 状态、请求/完成时间、worktree/branch 删除标记和错误。Host/Workspace 缺失时显示稳定 ID。
+- 只读边界：视图只有刷新、选择和关闭，没有 execute、cancel、cleanup、merge 或 apply 按钮，也不调用任何写路由；`describeDelegationReview()` 固定返回 `readOnly: true`。
+- 响应式：`<=760px` 时切换单列布局，列表高度有界；patch 使用 `white-space: pre-wrap` 与 `overflow-wrap: anywhere`，长路径、文件和 diff 行不撑出页面。
+- 测试：新增 `web/test/delegation-review.test.ts`（5 项）覆盖成功 receipt/cleanup、失败现场、缺失 Host/Workspace 回退、HubClient execution GET 路径与 404；纳入 `npm test`。
+- 浏览器 smoke：新增 `scripts/smoke-delegation-review.mjs` 和 `npm run smoke:delegation-review`，使用隔离 Hub、临时 Git repo、verified local Workspace、fixture execution；在 1440px 与 390px 打开 Settings → Delegations → Review，断言 receipt/stat/patch、无 apply/merge/execute/cleanup 按钮、document/body/dialog 均无横向溢出、无页面错误。
+- 验证：`npm run typecheck`、`node --import tsx --test web/test/delegation-review.test.ts`（5/5）、`npm test`（103/103）、`npm run build`、`npm run smoke:delegation-review`、`git diff --check`。
+- 范围：未实现真实模型 executor、acceptance command 执行、merge/apply、SSH executor 或 ACP；人工确认后的合并/应用与 WP9.3 独立 lint/unit 编排仍待后续切片。
 
 ### 2026-11-29 · WP4.5b NewSession Host recommendation UI
 
