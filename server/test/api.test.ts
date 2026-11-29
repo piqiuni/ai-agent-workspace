@@ -921,6 +921,150 @@ test("api", async (t) => {
     (verifiedAgain.body as { verification: { state: string } }).verification.state,
     "verified",
   );
+
+  // Markdown memory is bound to a current verified Workspace. Descriptors keep
+  // rules, project facts/decisions and the user-level index distinct; reads
+  // never leave the workspace root and writes only produce a blocked intent.
+  const memoryRoot = verifyRoot;
+  fs.writeFileSync(
+    path.join(memoryRoot, "AGENTS.md"),
+    "# Rules\n\nKeep the workspace root authoritative.\n",
+  );
+  fs.writeFileSync(
+    path.join(memoryRoot, "PROJECT_MEMORY.md"),
+    [
+      "# PROJECT MEMORY",
+      "",
+      "## Verified workspace authority",
+      "- source: docs/adr/0009-host-path-mapping.md",
+      "- date: 2026-11-29",
+      "- applies-to: memory scope",
+      "",
+      "## Incomplete entry",
+      "- applies-to: elsewhere",
+      "",
+    ].join("\n"),
+  );
+  const memoryWorkspaceId = verifiableWorkspaceId;
+
+  const memoryRead = await call(`/api/workspaces/${memoryWorkspaceId}/memory`);
+  assert.equal(memoryRead.status, 200);
+  assert.equal(memoryRead.headers.get("cache-control"), "no-store");
+  const memoryBody = memoryRead.body as {
+    revision: string;
+    readOnly: boolean;
+    writeAuthority: string;
+    automaticWrite: boolean;
+    scope: { workspaceId: string; projectId: string; root: string; pathAuthority: string };
+    documents: Array<{
+      kind: string;
+      relativePath: string;
+      authority: string;
+      writable: boolean;
+      automaticWrite: boolean;
+      readable: boolean;
+      unresolvedReason: string | null;
+    }>;
+    index: {
+      revision: string;
+      workspaceId: string;
+      entries: Array<{
+        title: string;
+        source: string;
+        date: string;
+        appliesTo: string;
+        status: string;
+      }>;
+      diagnostics: Array<{ reason: string; missing: string[] }>;
+      documents: Array<{ relativePath: string; status: string; entryCount: number | null }>;
+      userIndex: { status: string; descriptor: { readable: boolean } };
+      boundaries: Record<string, boolean>;
+    };
+  };
+  assert.equal(memoryBody.revision, "memory-scope-v1");
+  assert.equal(memoryBody.readOnly, true);
+  assert.equal(memoryBody.writeAuthority, "none");
+  assert.equal(memoryBody.automaticWrite, false);
+  assert.equal(memoryBody.scope.workspaceId, memoryWorkspaceId);
+  assert.equal(memoryBody.scope.projectId, projectId);
+  assert.equal(memoryBody.scope.pathAuthority, "verified_workspace");
+  assert.deepEqual(
+    memoryBody.documents.map((entry) => [entry.kind, entry.authority]),
+    [
+      ["rules", "instruction"],
+      ["project_memory", "fact_and_decision"],
+      ["user_memory_index", "index"],
+    ],
+  );
+  assert.ok(memoryBody.documents.every((entry) => !entry.writable && !entry.automaticWrite));
+  assert.equal(memoryBody.documents[2]?.readable, false);
+  assert.match(memoryBody.documents[2]?.unresolvedReason ?? "", /verified Workspace/);
+  assert.deepEqual(
+    memoryBody.index.documents.map((entry) => [entry.relativePath, entry.status]),
+    [
+      ["AGENTS.md", "present"],
+      ["PROJECT_MEMORY.md", "present"],
+    ],
+  );
+  assert.equal(memoryBody.index.documents[1]?.entryCount, 1);
+  assert.equal(memoryBody.index.entries.length, 1);
+  assert.equal(memoryBody.index.entries[0]?.title, "Verified workspace authority");
+  assert.equal(memoryBody.index.entries[0]?.source, "docs/adr/0009-host-path-mapping.md");
+  assert.equal(memoryBody.index.entries[0]?.date, "2026-11-29");
+  assert.equal(memoryBody.index.entries[0]?.appliesTo, "memory scope");
+  assert.equal(memoryBody.index.entries[0]?.status, "active");
+  assert.equal(memoryBody.index.diagnostics[0]?.reason, "missing_metadata");
+  assert.deepEqual(memoryBody.index.diagnostics[0]?.missing, ["source", "date"]);
+  assert.equal(memoryBody.index.userIndex.status, "unresolved");
+  assert.equal(memoryBody.index.userIndex.descriptor.readable, false);
+  assert.deepEqual(memoryBody.index.boundaries, {
+    crossProjectReads: false,
+    crossHostReads: false,
+    userHomeReads: false,
+    fileWrites: false,
+    providerCalls: false,
+  });
+
+  const memoryDiffIntent = await call(
+    `/api/workspaces/${memoryWorkspaceId}/memory/diff-intent`,
+    {
+      method: "POST",
+      body: {
+        document: "PROJECT_MEMORY.md",
+        content: "# PROJECT MEMORY\n\nProposed replacement\n",
+      },
+    },
+  );
+  assert.equal(memoryDiffIntent.status, 409);
+  assert.equal((memoryDiffIntent.body as { code?: string }).code, "memory_write_blocked");
+  const diffBody = memoryDiffIntent.body as {
+    intent: {
+      apply: string;
+      writeAuthority: string;
+      automaticWrite: boolean;
+      currentReadable: boolean;
+      diff: { changed: boolean; lines: Array<{ kind: string }> };
+    };
+  };
+  assert.equal(diffBody.intent.apply, "blocked");
+  assert.equal(diffBody.intent.writeAuthority, "none");
+  assert.equal(diffBody.intent.automaticWrite, false);
+  assert.equal(diffBody.intent.currentReadable, true);
+  assert.equal(diffBody.intent.diff.changed, true);
+  assert.ok(diffBody.intent.diff.lines.some((line) => line.kind === "removed"));
+  assert.equal(
+    fs.readFileSync(path.join(memoryRoot, "PROJECT_MEMORY.md"), "utf8").includes(
+      "Verified workspace authority",
+    ),
+    true,
+  );
+
+  const invalidMemoryDocument = await call(
+    `/api/workspaces/${memoryWorkspaceId}/memory/diff-intent`,
+    { method: "POST", body: { document: "MEMORY.md", content: "x" } },
+  );
+  assert.equal(invalidMemoryDocument.status, 400);
+
   const disabledVerifiedHost = await call(`/api/hosts/${verifyHostId}`, {
     method: "PATCH",
     body: { enabled: false },

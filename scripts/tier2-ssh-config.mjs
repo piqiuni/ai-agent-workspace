@@ -1,10 +1,47 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const TIER2_PREFIX = "ai-agent-workspace-tier2-";
 export const TIER2_APP_SERVER_MODES = ["managed-websocket", "proxy", "none"];
 export const TIER2_MODEL_MODES = ["none", "synthetic-loopback"];
+export const TIER2_PROFILE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "tier2-profiles");
+export const TIER2_PROFILE_ALIAS_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+export const TIER2_RUN_ID_RE = /^[a-f0-9]{8,32}$/;
+export const TIER2_RUN_ID_TOKEN = "{runId}";
+
+export const TIER2_PROFILE_ENV_KEYS = [
+  "CODEX_SSH_TIER2_HOST",
+  "CODEX_SSH_TIER2_PORT",
+  "CODEX_SSH_TIER2_USER",
+  "CODEX_SSH_TIER2_ROOT",
+  "CODEX_SSH_TIER2_SSH_KEY",
+  "CODEX_SSH_TIER2_KNOWN_HOSTS",
+  "CODEX_SSH_TIER2_REMOTE_ROOT",
+  "CODEX_SSH_TIER2_CODEX_HOME",
+  "CODEX_SSH_TIER2_WORKSPACE",
+  "CODEX_SSH_TIER2_BRANCH",
+  "CODEX_SSH_TIER2_APP_SERVER",
+  "CODEX_SSH_TIER2_CODEX_BIN",
+  "CODEX_SSH_TIER2_MODEL_MODE",
+  "CODEX_SSH_TIER2_MODEL_ENDPOINT",
+];
+
+export const TIER2_ENV_KEYS = [
+  ...TIER2_PROFILE_ENV_KEYS,
+  "CODEX_SSH_TIER2_PROFILE",
+  "CODEX_SSH_TIER2_RUN_ID",
+  "CODEX_SSH_TIER2_ALLOW_NETWORK",
+];
+
+const TIER2_PROFILE_KEYS = new Set(TIER2_PROFILE_ENV_KEYS);
+const TIER2_FORBIDDEN_PROFILE_KEYS = new Set([
+  "CODEX_SSH_TIER2_PROFILE",
+  "CODEX_SSH_TIER2_RUN_ID",
+  "CODEX_SSH_TIER2_ALLOW_NETWORK",
+]);
+const TIER2_PROFILE_MAX_BYTES = 64 * 1024;
 
 const PROTECTED_BRANCHES = new Set(["HEAD", "main", "master"]);
 const DEFAULT_SSH_DIR = path.join(os.homedir(), ".ssh");
@@ -33,35 +70,193 @@ function addIssue(issues, code, field, message) {
 }
 
 /**
+ * Parse a Tier-2 profile. Profiles are deliberately a tiny, strict key/value
+ * format: no interpolation, no shell evaluation, no credentials, and no key
+ * that can flip the network gate. Explicit environment values always win.
+ */
+export function parseTier2Profile(text) {
+  const values = {};
+  const issues = [];
+  const seen = new Set();
+
+  for (const [index, raw] of String(text).split(/\r?\n/).entries()) {
+    const lineNo = index + 1;
+    let line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    if (line.startsWith("export ")) line = line.slice("export ".length).trimStart();
+
+    const separator = line.indexOf("=");
+    if (separator <= 0) {
+      addIssue(issues, "profile_syntax", `line ${lineNo}`, "expected KEY=VALUE");
+      continue;
+    }
+
+    const key = line.slice(0, separator).trim();
+    let value = line.slice(separator + 1).trim();
+
+    if (TIER2_FORBIDDEN_PROFILE_KEYS.has(key)) {
+      addIssue(issues, "profile_forbidden_key", key,
+        "profiles cannot set the profile selector, the per-run id, or the network gate");
+      continue;
+    }
+    if (!TIER2_PROFILE_KEYS.has(key)) {
+      addIssue(issues, "profile_unknown_key", key, "unknown Tier-2 profile key");
+      continue;
+    }
+    if (seen.has(key)) {
+      addIssue(issues, "profile_duplicate_key", key, "duplicate profile key");
+      continue;
+    }
+    if (!value) {
+      addIssue(issues, "profile_empty_value", key, "profile values cannot be empty");
+      continue;
+    }
+
+    const quote = value[0] === "'" || value[0] === '"' ? value[0] : null;
+    if (quote) {
+      if (value.length < 2 || !value.endsWith(quote)) {
+        addIssue(issues, "profile_syntax", key, "quoted value is not terminated");
+        continue;
+      }
+      value = value.slice(1, -1);
+    }
+    if (value.includes("\u0000")) {
+      addIssue(issues, "profile_syntax", key, "NUL is not valid in a profile value");
+      continue;
+    }
+
+    values[key] = value;
+    seen.add(key);
+  }
+
+  return { values, issues };
+}
+
+export function validateTier2Env(env = process.env) {
+  const issues = [];
+
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("CODEX_SSH_TIER2_") && !TIER2_ENV_KEYS.includes(key)) {
+      addIssue(issues, "unknown_env_key", key,
+        "unknown Tier-2 environment variable; remove it or extend the explicit contract");
+    }
+  }
+
+  const profile = trimmed(env.CODEX_SSH_TIER2_PROFILE);
+  if (profile && !TIER2_PROFILE_ALIAS_RE.test(profile)) {
+    addIssue(issues, "invalid_profile_alias", "CODEX_SSH_TIER2_PROFILE",
+      "profile alias must be lowercase letters, digits, underscore or dash");
+  }
+
+  const runId = trimmed(env.CODEX_SSH_TIER2_RUN_ID);
+  if (runId && !TIER2_RUN_ID_RE.test(runId)) {
+    addIssue(issues, "invalid_run_id", "CODEX_SSH_TIER2_RUN_ID",
+      "run id must be 8-32 lowercase hex characters");
+  }
+
+  const allowNetwork = trimmed(env.CODEX_SSH_TIER2_ALLOW_NETWORK);
+  if (allowNetwork && allowNetwork !== "1") {
+    addIssue(issues, "invalid_allow_network", "CODEX_SSH_TIER2_ALLOW_NETWORK",
+      "network gate only accepts the exact value 1");
+  }
+
+  return issues;
+}
+
+/**
+ * Load one named profile from the checked-in profile directory. The alias is
+ * validated before it becomes a filename, and the resolved path must remain
+ * inside that directory. A missing profile is a configuration error, not a
+ * reason to fall back to a default session or `~/.ssh`.
+ */
+export async function loadTier2Profile(alias, { profileDir = TIER2_PROFILE_DIR } = {}) {
+  const value = trimmed(alias);
+  const issues = [];
+
+  if (!TIER2_PROFILE_ALIAS_RE.test(value)) {
+    addIssue(issues, "invalid_profile_alias", "CODEX_SSH_TIER2_PROFILE",
+      "profile alias must be lowercase letters, digits, underscore or dash");
+    return { alias: value, path: null, values: {}, issues };
+  }
+
+  const dir = path.resolve(profileDir);
+  const filePath = path.resolve(dir, `${value}.env`);
+  if (!isPathWithin(dir, filePath)) {
+    addIssue(issues, "profile_outside_root", "CODEX_SSH_TIER2_PROFILE",
+      "profile path escaped the profile directory");
+    return { alias: value, path: filePath, values: {}, issues };
+  }
+
+  let text;
+  try {
+    text = await fs.promises.readFile(filePath, "utf8");
+  } catch (error) {
+    const code = error?.code === "ENOENT" ? "profile_not_found" : "profile_unreadable";
+    addIssue(issues, code, "CODEX_SSH_TIER2_PROFILE",
+      code === "profile_not_found"
+        ? `profile ${value} does not exist in ${dir}`
+        : `profile ${value} could not be read`);
+    return { alias: value, path: filePath, values: {}, issues };
+  }
+
+  if (text.length > TIER2_PROFILE_MAX_BYTES) {
+    addIssue(issues, "profile_too_large", "CODEX_SSH_TIER2_PROFILE",
+      `profile exceeds ${TIER2_PROFILE_MAX_BYTES} bytes`);
+    return { alias: value, path: filePath, values: {}, issues };
+  }
+
+  const parsed = parseTier2Profile(text);
+  return { alias: value, path: filePath, values: parsed.values, issues: [...issues, ...parsed.issues] };
+}
+
+/**
  * Resolve the Tier-2 harness contract from environment variables.
  *
  * Paths intentionally default inside the declared harness roots. Anything that
  * points at a default user home, `.ssh`, or a real project path is rejected by
  * `validateTier2Config` before a network call can be considered.
  */
-export function configFromEnv(env = process.env) {
-  const root = trimmed(env.CODEX_SSH_TIER2_ROOT);
-  const remoteRoot = trimmed(env.CODEX_SSH_TIER2_REMOTE_ROOT);
-  const rawPort = trimmed(env.CODEX_SSH_TIER2_PORT);
+export function configFromEnv(env = process.env, profile = {}) {
+  const profileValues = profile.values ?? {};
+  const explicit = {};
+  for (const [key, raw] of Object.entries(env)) {
+    if (TIER2_PROFILE_ENV_KEYS.includes(key) && trimmed(raw) !== "") explicit[key] = String(raw);
+  }
+  const merged = { ...profileValues, ...explicit };
+
+  const runId = trimmed(env.CODEX_SSH_TIER2_RUN_ID);
+  const usesRunIdTemplate = Object.values(merged).some((value) => String(value).includes(TIER2_RUN_ID_TOKEN));
+  const expandRunId = (value) => {
+    const text = String(value ?? "");
+    return runId ? text.replaceAll(TIER2_RUN_ID_TOKEN, runId) : text;
+  };
+
+  const root = expandRunId(merged.CODEX_SSH_TIER2_ROOT);
+  const remoteRoot = expandRunId(merged.CODEX_SSH_TIER2_REMOTE_ROOT);
+  const rawPort = trimmed(merged.CODEX_SSH_TIER2_PORT);
   return {
-    host: trimmed(env.CODEX_SSH_TIER2_HOST),
+    host: trimmed(merged.CODEX_SSH_TIER2_HOST),
     port: rawPort ? Number(rawPort) : null,
-    user: trimmed(env.CODEX_SSH_TIER2_USER),
+    user: trimmed(merged.CODEX_SSH_TIER2_USER),
     root,
-    sshKeyPath: trimmed(env.CODEX_SSH_TIER2_SSH_KEY)
+    sshKeyPath: expandRunId(trimmed(merged.CODEX_SSH_TIER2_SSH_KEY))
       || (root ? path.join(root, "ssh", "id_ed25519") : ""),
-    knownHostsPath: trimmed(env.CODEX_SSH_TIER2_KNOWN_HOSTS)
+    knownHostsPath: expandRunId(trimmed(merged.CODEX_SSH_TIER2_KNOWN_HOSTS))
       || (root ? path.join(root, "ssh", "known_hosts") : ""),
     remoteRoot,
-    codexHome: trimmed(env.CODEX_SSH_TIER2_CODEX_HOME)
+    codexHome: expandRunId(trimmed(merged.CODEX_SSH_TIER2_CODEX_HOME))
       || (remoteRoot ? `${remoteRoot}/codex-home` : ""),
-    workspace: trimmed(env.CODEX_SSH_TIER2_WORKSPACE)
+    workspace: expandRunId(trimmed(merged.CODEX_SSH_TIER2_WORKSPACE))
       || (remoteRoot ? `${remoteRoot}/workspace` : ""),
-    branch: trimmed(env.CODEX_SSH_TIER2_BRANCH),
-    appServer: trimmed(env.CODEX_SSH_TIER2_APP_SERVER) || "managed-websocket",
-    codexBin: trimmed(env.CODEX_SSH_TIER2_CODEX_BIN) || "codex",
-    modelMode: trimmed(env.CODEX_SSH_TIER2_MODEL_MODE) || "none",
-    modelEndpoint: trimmed(env.CODEX_SSH_TIER2_MODEL_ENDPOINT),
+    branch: expandRunId(trimmed(merged.CODEX_SSH_TIER2_BRANCH)),
+    appServer: trimmed(merged.CODEX_SSH_TIER2_APP_SERVER) || "managed-websocket",
+    codexBin: trimmed(merged.CODEX_SSH_TIER2_CODEX_BIN) || "codex",
+    modelMode: trimmed(merged.CODEX_SSH_TIER2_MODEL_MODE) || "none",
+    modelEndpoint: expandRunId(trimmed(merged.CODEX_SSH_TIER2_MODEL_ENDPOINT)),
+    profileAlias: profile.alias ?? (trimmed(env.CODEX_SSH_TIER2_PROFILE) || null),
+    profilePath: profile.path ?? null,
+    runId,
+    usesRunIdTemplate,
   };
 }
 
@@ -79,6 +274,15 @@ export function validateTier2Config(config) {
 
   if (config.port !== null && (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535)) {
     addIssue(issues, "invalid_port", "CODEX_SSH_TIER2_PORT", "port must be an integer in 1..65535");
+  }
+
+  if (config.runId && !TIER2_RUN_ID_RE.test(config.runId)) {
+    addIssue(issues, "invalid_run_id", "CODEX_SSH_TIER2_RUN_ID",
+      "run id must be 8-32 lowercase hex characters");
+  }
+  if (config.usesRunIdTemplate && !config.runId) {
+    addIssue(issues, "missing_config", "CODEX_SSH_TIER2_RUN_ID",
+      `profile uses ${TIER2_RUN_ID_TOKEN}; set a per-run 8-32 hex id explicitly`);
   }
 
   if (!config.user) addIssue(issues, "missing_config", "CODEX_SSH_TIER2_USER", "dedicated test user is required");
@@ -294,6 +498,10 @@ export function describePlan(config) {
   return {
     tier: "tier2",
     defaultMode: "dry-run",
+    profile: config.profileAlias
+      ? { alias: config.profileAlias, path: config.profilePath }
+      : null,
+    runId: config.runId || null,
     target: `${config.user}@${config.host}${config.port ? `:${config.port}` : ""}`,
     isolation: {
       localRoot: config.root,
@@ -308,6 +516,7 @@ export function describePlan(config) {
       modelEndpoint: config.modelMode === "synthetic-loopback" ? config.modelEndpoint : null,
     },
     steps: [
+      "Resolve an optional named profile, then overlay explicit environment values so a reviewed profile cannot hide a local override.",
       "Validate the explicit isolation contract and local test key; never load ~/.ssh credentials.",
       "Refuse network access unless --preflight and CODEX_SSH_TIER2_ALLOW_NETWORK=1 are both present.",
       "Run one bounded, read-only SSH preflight: user, hostname, canonical workspace, branch, isolated CODEX_HOME and CLI version.",
@@ -329,6 +538,7 @@ export function usage() {
   return [
     "Usage:",
     "  node scripts/smoke-codex-ssh-tier2.mjs                 # dry-run plan",
+    "  node scripts/smoke-codex-ssh-tier2.mjs --profile zgca_pro6000",
     "  node scripts/smoke-codex-ssh-tier2.mjs --preflight     # bounded read-only SSH check",
     "",
     "Required environment:",
@@ -339,6 +549,8 @@ export function usage() {
     "  CODEX_SSH_TIER2_BRANCH           disposable branch prefixed tier2- or tier2/",
     "",
     "Optional environment:",
+    "  CODEX_SSH_TIER2_PROFILE         profile alias from scripts/tier2-profiles/<alias>.env",
+    "  CODEX_SSH_TIER2_RUN_ID          8-32 lowercase hex; expands {runId} in profile values",
     "  CODEX_SSH_TIER2_PORT             SSH port",
     "  CODEX_SSH_TIER2_SSH_KEY          default <root>/ssh/id_ed25519",
     "  CODEX_SSH_TIER2_KNOWN_HOSTS      default <root>/ssh/known_hosts",
@@ -349,5 +561,8 @@ export function usage() {
     "  CODEX_SSH_TIER2_MODEL_MODE       none | synthetic-loopback",
     "  CODEX_SSH_TIER2_MODEL_ENDPOINT   required for synthetic-loopback",
     "  CODEX_SSH_TIER2_ALLOW_NETWORK=1  required for --preflight",
+    "",
+    "Explicit environment values override profile values. Profiles cannot set",
+    "PROFILE, RUN_ID or ALLOW_NETWORK, and unknown keys are rejected.",
   ].join("\n");
 }

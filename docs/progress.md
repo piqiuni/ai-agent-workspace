@@ -29,6 +29,25 @@
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
 
+### 2026-11-29 · WP10.1a–WP10.3a read-only Markdown memory scope
+
+- 契约：新增纯 `server/src/memoryScope.ts`，固定三类 descriptor：`AGENTS.md` 为 `rules/instruction`（优先级 1），`PROJECT_MEMORY.md` 为 `project_memory/fact_and_decision`（优先级 2），用户级 `MEMORY.md` 为 `user_memory_index/index` 但 `scope: "user"`、`readable: false`、`status: "unresolved"`。所有文档 `writable: false`、`automaticWrite: false`、`requiresHumanConfirmation: true`。
+- 索引：`GET /api/workspaces/:id/memory` 只接受当前用户、当前 Host 且 `PathMapping` 为 `verified` 的 Workspace；返回 descriptor 与 `memory-index-v1` 投影。`PROJECT_MEMORY.md` 只解析 `##` 条目；`source`/`date`/`applies-to` 必需，`status: stale` 与 `stale-reason` 可标记过期；缺字段、非法日期或非法状态进入 `diagnostics`，不进入 `entries`。代码围栏内的标题忽略。
+- 读取：新增 `server/src/memoryRead.ts`，本地 fs 与 SSH `sh` 均只读 `AGENTS.md`/`PROJECT_MEMORY.md`，每份最多 64 KiB；拒绝符号链接、非文件与 realpath 越界。WS/Agent Host 保持 `platform_unsupported`；`index.boundaries` 明确无跨项目、跨 Host、用户 home 读取、文件写入和 Provider 调用。
+- 写入边界：`POST /api/workspaces/:id/memory/diff-intent` 只返回 `memory-diff-intent-v1` 行 diff 与 `409 memory_write_blocked`，`apply: "blocked"`、`writeAuthority: "none"`；不创建、覆盖、改名或删除文件。
+- 测试：新增 `server/test/memory-scope.test.ts`（7 项）覆盖 descriptor 分离、条目 provenance/stale/diagnostics、路径名限制、缺失文档、本地与 SSH 有界读取、截断和 blocked diff；`server/test/api.test.ts` 增加真实 HTTP fixture，覆盖 descriptor/index、`Cache-Control: no-store`、非法文档 400、diff intent 409 与源文件未改写。
+- 验证：`npx tsc -p server/tsconfig.json --noEmit`、`node --import tsx --test server/test/memory-scope.test.ts`（7/7）、`node --import tsx --test server/test/api.test.ts`（1/1）。
+- 范围与限制：没有用户级 `MEMORY.md` 解析/链接生成、真实人工确认写入、回滚、UI、数据库条目存储或跨项目汇总；本切片不 commit，由主线程统一验证。
+
+### 2026-11-29 · WP8.6b dispatch intent 审查与显式决定
+
+- 投影：新增纯 `describeDelegationDispatchIntent`，把缺省、queued、blocked、confirmed、canceled 转为稳定视图；`doesNotDispatch: true` 与 `dispatchAuthority: "none"` 为字面常量；只有 `currentState === "queued_for_confirmation"` 且非终态时才派生 `canConfirm`，blocked/unknown 不产生确认入口。
+- API：`web/src/lib/api.ts` 增加 `delegationDispatchIntent`、`createDelegationDispatchIntent`、`confirmDelegationDispatchIntent`、`cancelDelegationDispatchIntent`，复用现有 `request` 与 404/ApiError 语义；未新增服务端路由或写权限。
+- UI：`DelegationReviewDialog` 在现有计划/执行/Diff 审查中新增 Dispatch intent 区，显示持久状态、重算 `currentState`、checks（pass/fail/unknown）、unknown 与 blockers。显式操作仅创建待确认意图、取消意图，以及带二次确认的 `Confirm decision`；二次确认写明只记录决定、不启动任务、不联系 Provider，终态不再显示操作按钮。
+- 测试：`web/test/delegation-review.test.ts` 新增 4 组投影测试与 1 组 typed 路径测试（GET/create/confirm/cancel 的 URL 与 method），13/13 通过。`scripts/smoke-delegation-review.mjs` 在 1440px 创建并取消 blocked 意图、创建并二次确认 queued 意图，在 390px 验证 canceled/confirmed 终态与无操作按钮；水平溢出检查保留。
+- 验证：`npx tsc -p web/tsconfig.json --noEmit`、`node --import tsx --test web/test/delegation-review.test.ts`（13/13）、`npm run build:web`、`node scripts/smoke-delegation-review.mjs`（1440px/390px）通过。仓库级 `npm run typecheck` / `npm run build:server` 当前被并发新增的 `server/src/memoryScope.ts` 类型错误阻塞，非本切片文件；本切片未改 server。
+- 边界：不自动调度、不 execute、不 merge/apply、不运行 acceptance；intent confirmed 仍只是人工决定记录。未 commit。
+
 ### 2026-11-29 · WP3.4/WP3.5 provider capability labels and input pass-through
 
 - 契约：新增纯 `web/src/lib/providerCapability.ts`，把 `CapabilitySupport` 统一映射为 `Supported | Unknown | Not supported` 与 `ok | warn | muted` tone；`availability` 也有稳定标签。缺失 descriptor 一律报告 `unknown`，不从 Provider 名称推断。
@@ -194,6 +213,13 @@
 - 测试：新增前端纯规则 unit fixture，覆盖 chip 标题/来源/预览折叠、frozen 状态、长预览截断和发送阻止文案；既有 API fixture 继续覆盖 mention 索引、resolve、非文本拒绝、未知 source 与只读 RPC 断言。
 - 范围：后端 citation context 发送协议待定；本切片未实现引用发送、源会话写入、Provider 原生 mention 或群聊。
 - 验证：`npm run typecheck`、`npm test`（85/85）、`npm run build`、`git diff --check`。
+
+### 2026-11-29 · WP4.2f-1 Tier-2 SSH named profiles
+
+- 入口：新增 `--profile <alias>` 与 `CODEX_SSH_TIER2_PROFILE`，从 `scripts/tier2-profiles/<alias>.env` 读取显式隔离合同；同目录 `zgca_pro6000.env.example` 是模板，本机 `*.env` 被 `.gitignore` 忽略。显式 `CODEX_SSH_TIER2_*` 环境变量覆盖 profile 值；profile 缺失、别名含路径、未知/重复键、空值或引号未闭合都在 SSH 前失败。
+- 安全门控：profile 不能设置 `PROFILE`、`RUN_ID` 或 `ALLOW_NETWORK`；环境里未知的 `CODEX_SSH_TIER2_*` 键和宽松的 network gate 值也被拒绝。`{runId}` 只由显式 8-32 位小写十六进制 `CODEX_SSH_TIER2_RUN_ID` 展开，不随机生成；未提供 run id 时 dry-run 失败，避免无法预先准备 key/known_hosts/远端 fixture。design 记录在 ADR 0011。
+- 范围：仍只支持 dry-run 与一次 20 秒上限的只读 preflight；没有连接 `zgca_pro6000`，没有读取 `~/.ssh/config`、默认用户会话或真实 `~/.codex`，没有启动 Gateway、创建会话/审批或写远端文件。
+- 测试：`scripts/tier2-ssh-config.test.mjs` 增至 11 项，新增 profile 解析、未知/重复/门控键、别名穿越、缺失 profile、显式环境覆盖和 `{runId}` 有效/缺失/非法用例；模板 dry-run 输出 profile、run id 与隔离合同，缺失/非法 profile 与未开网络门均退出 1。验证：`node --check`、`node --test scripts/tier2-ssh-config.test.mjs`（11/11）、临时 profile dry-run。`npm run typecheck` / `npm test` 当前被并行工作包未完成的 `server/src/memoryScope.ts` 类型错误阻塞，与本切片无关。
 
 ### 2026-11-29 · WP4.2f Tier-2 SSH harness safety skeleton
 

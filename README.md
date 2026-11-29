@@ -79,15 +79,16 @@ sudo -u aiaw-test git clone --branch tier2/preflight-0123abcd \
   /home/aiaw-test/.cache/ai-agent-workspace-tier2-0123abcd/workspace
 ```
 
-把专用 public key 放进该账号的 `authorized_keys`，在 Gateway 本机保存对应 private key 和精确的 `known_hosts`。然后 dry-run：
+把专用 public key 放进该账号的 `authorized_keys`，在 Gateway 本机保存对应 private key 和精确的 `known_hosts`。Gateway 本机使用一个显式 profile 描述隔离运行。仓库提供 `scripts/tier2-profiles/zgca_pro6000.env.example`；复制为同目录的 `zgca_pro6000.env`（被 `.gitignore` 忽略），按本机路径调整 local root：
 
 ```powershell
-$env:CODEX_SSH_TIER2_HOST = "zgca_pro6000"
-$env:CODEX_SSH_TIER2_USER = "aiaw-test"
-$env:CODEX_SSH_TIER2_ROOT = "$env:TEMP\ai-agent-workspace-tier2-0123abcd"
-$env:CODEX_SSH_TIER2_REMOTE_ROOT = "/home/aiaw-test/.cache/ai-agent-workspace-tier2-0123abcd"
-$env:CODEX_SSH_TIER2_BRANCH = "tier2/preflight-0123abcd"
-npm run smoke:ssh-tier2
+Copy-Item scripts\tier2-profiles\zgca_pro6000.env.example scripts\tier2-profiles\zgca_pro6000.env
+$env:CODEX_SSH_TIER2_RUN_ID = "0123abcd"
+npm run smoke:ssh-tier2 -- --profile zgca_pro6000
 ```
+
+`CODEX_SSH_TIER2_RUN_ID` 必须是 8-32 位小写十六进制字符，并替换 profile 中所有 `{runId}`。缺少 run id 时 dry-run 直接失败，不会随机生成一个无法预先准备 fixture 的目录。profile 只接受显式的 Tier-2 隔离键；未知/重复键以及 `PROFILE`、`RUN_ID`、`ALLOW_NETWORK` 会被拒绝。显式环境变量覆盖 profile 值；`CODEX_SSH_TIER2_PROFILE=zgca_pro6000` 也可代替 `--profile`。脚本不会读取 `~/.ssh/config`、默认用户会话或真实 `~/.codex`；profile 不存在时直接失败，不回退到其他配置。
+
+不使用 profile 时仍可直接设置 `CODEX_SSH_TIER2_HOST`、`CODEX_SSH_TIER2_USER`、`CODEX_SSH_TIER2_ROOT`、`CODEX_SSH_TIER2_REMOTE_ROOT`、`CODEX_SSH_TIER2_BRANCH` 和 `CODEX_SSH_TIER2_RUN_ID` 后运行 `npm run smoke:ssh-tier2`。profile 只是这组隔离键的命名入口，不改变下面的网络门。
 
 只有显式同时设置 `CODEX_SSH_TIER2_ALLOW_NETWORK=1` 并传入 `--preflight`，脚本才会执行一次 20 秒上限、只读的 SSH 检查：账号、主机名、workspace/branch、canonical `CODEX_HOME` 和 Codex 版本。它不写远端文件、不启动 Gateway、不创建会话或审批。完整 Gateway 生命周期与审批 smoke 留给后续切片。

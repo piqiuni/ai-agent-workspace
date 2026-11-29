@@ -15,3 +15,4 @@ src-tauri/resources/gateway/*
 target/
 .DS_Store
 Thumbs.db
+scripts/tier2-profiles/*.env

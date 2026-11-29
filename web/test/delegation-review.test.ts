@@ -6,6 +6,7 @@ import {
   ApiError,
   configureHubClient,
   createHubClient,
+  type DelegationDispatchIntent,
   type DelegationExecution,
   type DelegationPlanRecord,
   type DelegationQueueEntry,
@@ -14,7 +15,9 @@ import {
 } from "../src/lib/api";
 import {
   dependencyLabel,
+  describeDelegationDispatchIntent,
   describeDelegationReview,
+  dispatchCheckTone,
   receiptCommitLabel,
 } from "../src/lib/delegationReview";
 
@@ -105,6 +108,29 @@ const queueEntry: DelegationQueueEntry = {
   planStatus: "planned",
   executionStatus: null,
   expiresAt: 1_700_000_000_000,
+};
+
+const intent: DelegationDispatchIntent = {
+  delegationId: "delegation-1",
+  revision: "delegation-dispatch-intent-v1",
+  status: "queued_for_confirmation",
+  currentState: "queued_for_confirmation",
+  requiresHumanConfirmation: true,
+  dispatchAuthority: "none",
+  automaticDispatch: false,
+  automaticReplay: false,
+  blockers: [],
+  recordedBlockers: [],
+  unknownChecks: [],
+  checks: [
+    { id: "plan_status", state: "pass", detail: null },
+    { id: "permission_writable", state: "pass", detail: null },
+  ],
+  confirmedAt: null,
+  canceledAt: null,
+  evaluatedAt: 1_600_000_100_000,
+  createdAt: 1_600_000_090_000,
+  updatedAt: 1_600_000_090_000,
 };
 
 test("review projects plan, receipt and cleanup labels without write authority", () => {
@@ -233,6 +259,125 @@ test("HubClient reads the read-only queue projection", async () => {
   assert.deepEqual(calls, ["/api/delegations/queue"]);
   assert.equal(result.queue.entries[0]?.queueState, "blocked_by_dependencies");
   assert.equal(result.queue.counts.blocked_by_dependencies, 1);
+  configureHubClient(createHubClient());
+});
+
+test("absent dispatch intent allows only creation", () => {
+  const view = describeDelegationDispatchIntent(null);
+  assert.equal(view.available, false);
+  assert.equal(view.status, null);
+  assert.equal(view.currentState, null);
+  assert.equal(view.doesNotDispatch, true);
+  assert.equal(view.dispatchAuthority, "none");
+  assert.equal(view.canCreate, true);
+  assert.equal(view.canConfirm, false);
+  assert.equal(view.canCancel, false);
+  assert.equal(view.checks.length, 0);
+  assert.equal(view.unknownChecks.length, 0);
+});
+
+test("clean queued intent exposes confirm but still no dispatch authority", () => {
+  const view = describeDelegationDispatchIntent(intent);
+  assert.equal(view.available, true);
+  assert.equal(view.status, "queued_for_confirmation");
+  assert.equal(view.currentState, "queued_for_confirmation");
+  assert.equal(view.requiresHumanConfirmation, true);
+  assert.equal(view.doesNotDispatch, true);
+  assert.equal(view.dispatchAuthority, "none");
+  assert.equal(view.automaticDispatch, false);
+  assert.equal(view.automaticReplay, false);
+  assert.equal(view.canCreate, false);
+  assert.equal(view.canConfirm, true);
+  assert.equal(view.canCancel, true);
+  assert.equal(view.isTerminal, false);
+  assert.deepEqual(view.checks.map((check) => check.tone), ["ok", "ok"]);
+  assert.equal(dispatchCheckTone("fail"), "bad");
+  assert.equal(dispatchCheckTone("unknown"), "warn");
+});
+
+test("blocked intent keeps unknown checks and never derives a confirm", () => {
+  const blocked: DelegationDispatchIntent = {
+    ...intent,
+    status: "blocked",
+    currentState: "blocked",
+    blockers: ["dependencies_terminal", "dependency_outcome_unknown"],
+    recordedBlockers: ["dependencies_terminal", "dependency_outcome_unknown"],
+    unknownChecks: ["dependency_outcome_unknown"],
+    checks: [
+      { id: "plan_status", state: "pass", detail: null },
+      {
+        id: "dependencies_terminal",
+        state: "fail",
+        detail: "dependencies are not terminal: plan-base-0123456789",
+      },
+      {
+        id: "dependency_outcome_unknown",
+        state: "unknown",
+        detail: "dependency outcome is unknown and must not be replayed",
+      },
+    ],
+  };
+  const view = describeDelegationDispatchIntent(blocked);
+  assert.equal(view.currentState, "blocked");
+  assert.equal(view.canConfirm, false);
+  assert.equal(view.canCancel, true);
+  assert.equal(view.canCreate, false);
+  assert.deepEqual(view.unknownChecks, ["dependency_outcome_unknown"]);
+  assert.deepEqual(view.blockers, blocked.blockers);
+  assert.deepEqual(view.checks.map((check) => check.tone), ["ok", "bad", "warn"]);
+});
+
+test("confirmed and canceled intents are terminal and not actionable", () => {
+  const confirmed = describeDelegationDispatchIntent({
+    ...intent,
+    status: "confirmed",
+    currentState: "confirmed",
+    confirmedAt: 1_600_000_120_000,
+  });
+  assert.equal(confirmed.isTerminal, true);
+  assert.equal(confirmed.canCreate, false);
+  assert.equal(confirmed.canConfirm, false);
+  assert.equal(confirmed.canCancel, false);
+  assert.equal(confirmed.confirmedAt, 1_600_000_120_000);
+
+  const canceled = describeDelegationDispatchIntent({
+    ...intent,
+    status: "canceled",
+    currentState: "canceled",
+    canceledAt: 1_600_000_130_000,
+  });
+  assert.equal(canceled.isTerminal, true);
+  assert.equal(canceled.canCreate, false);
+  assert.equal(canceled.canConfirm, false);
+  assert.equal(canceled.canCancel, false);
+  assert.equal(canceled.canceledAt, 1_600_000_130_000);
+});
+
+test("HubClient reads, creates, confirms and cancels dispatch intent explicitly", async () => {
+  const calls: string[] = [];
+  configureHubClient(
+    createHubClient({
+      fetcher: async (url, init) => {
+        calls.push(`${(init?.method ?? "GET").toUpperCase()} ${String(url)}`);
+        return new Response(JSON.stringify({ intent }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      },
+    }),
+  );
+  const read = await api.delegationDispatchIntent("delegation-1");
+  assert.equal(read.intent.dispatchAuthority, "none");
+  assert.equal(read.intent.automaticReplay, false);
+  await api.createDelegationDispatchIntent("delegation-1");
+  await api.confirmDelegationDispatchIntent("delegation-1");
+  await api.cancelDelegationDispatchIntent("delegation-1");
+  assert.deepEqual(calls, [
+    "GET /api/delegations/delegation-1/dispatch-intent",
+    "POST /api/delegations/delegation-1/dispatch-intent",
+    "POST /api/delegations/delegation-1/dispatch-intent/confirm",
+    "POST /api/delegations/delegation-1/dispatch-intent/cancel",
+  ]);
   configureHubClient(createHubClient());
 });
 

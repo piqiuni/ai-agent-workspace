@@ -1,6 +1,10 @@
 import type {
   DelegationCleanup,
   DelegationDiffReceipt,
+  DelegationDispatchCheck,
+  DelegationDispatchCheckState,
+  DelegationDispatchIntent,
+  DelegationDispatchState,
   DelegationExecutionState,
   DelegationPermission,
   DelegationQueueEntry,
@@ -46,6 +50,42 @@ export interface DelegationReviewQueue {
   blockedByDependencies: string[];
   planStatus: DelegationState | null;
   executionStatus: DelegationExecutionState | null;
+}
+
+export type DelegationDispatchCheckTone = 'ok' | 'warn' | 'bad';
+
+export interface DelegationDispatchCheckView extends DelegationDispatchCheck {
+  tone: DelegationDispatchCheckTone;
+}
+
+/**
+ * Flat projection of one dispatch intent plus derived action eligibility.
+ *
+ * `doesNotDispatch` is a literal so callers cannot mistake an intent decision
+ * for an execution command. `canConfirm` is only true while the freshly
+ * evaluated state is `queued_for_confirmation`; a blocked or unknown posture
+ * never derives an actionable confirm.
+ */
+export interface DelegationDispatchIntentView {
+  available: boolean;
+  status: DelegationDispatchState | null;
+  currentState: DelegationDispatchState | null;
+  requiresHumanConfirmation: true;
+  dispatchAuthority: 'none';
+  doesNotDispatch: true;
+  automaticDispatch: false;
+  automaticReplay: false;
+  blockers: string[];
+  recordedBlockers: string[];
+  unknownChecks: string[];
+  checks: DelegationDispatchCheckView[];
+  confirmedAt: number | null;
+  canceledAt: number | null;
+  evaluatedAt: number | null;
+  canCreate: boolean;
+  canConfirm: boolean;
+  canCancel: boolean;
+  isTerminal: boolean;
 }
 
 /**
@@ -121,4 +161,66 @@ export function dependencyLabel(ids: string[], length = 8): string {
 
 export function receiptCommitLabel(receipt: DelegationDiffReceipt | null): string {
   return receipt ? receipt.baseCommit.slice(0, 12) : '';
+}
+
+export function dispatchCheckTone(state: DelegationDispatchCheckState): DelegationDispatchCheckTone {
+  if (state === 'pass') return 'ok';
+  if (state === 'fail') return 'bad';
+  return 'warn';
+}
+
+/**
+ * Projects a stored intent, or its absence, into the review dialog model.
+ * `blocked` and `unknown` checks keep their details; only a clean
+ * `queued_for_confirmation` posture exposes `canConfirm`.
+ */
+export function describeDelegationDispatchIntent(
+  intent: DelegationDispatchIntent | null,
+): DelegationDispatchIntentView {
+  if (!intent) {
+    return {
+      available: false,
+      status: null,
+      currentState: null,
+      requiresHumanConfirmation: true,
+      dispatchAuthority: 'none',
+      doesNotDispatch: true,
+      automaticDispatch: false,
+      automaticReplay: false,
+      blockers: [],
+      recordedBlockers: [],
+      unknownChecks: [],
+      checks: [],
+      confirmedAt: null,
+      canceledAt: null,
+      evaluatedAt: null,
+      canCreate: true,
+      canConfirm: false,
+      canCancel: false,
+      isTerminal: false,
+    };
+  }
+
+  const isTerminal = intent.status === 'confirmed' || intent.status === 'canceled';
+  return {
+    available: true,
+    status: intent.status,
+    currentState: intent.currentState,
+    requiresHumanConfirmation: true,
+    dispatchAuthority: 'none',
+    doesNotDispatch: true,
+    automaticDispatch: intent.automaticDispatch,
+    automaticReplay: intent.automaticReplay,
+    blockers: intent.blockers,
+    recordedBlockers: intent.recordedBlockers,
+    unknownChecks: intent.unknownChecks,
+    checks: intent.checks.map((check) => ({ ...check, tone: dispatchCheckTone(check.state) })),
+    confirmedAt: intent.confirmedAt,
+    canceledAt: intent.canceledAt,
+    evaluatedAt: intent.evaluatedAt,
+    canCreate: false,
+    canConfirm: !isTerminal && intent.currentState === 'queued_for_confirmation',
+    canCancel: !isTerminal,
+    isTerminal,
+  };
 }

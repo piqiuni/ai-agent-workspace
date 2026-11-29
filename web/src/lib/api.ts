@@ -4,6 +4,8 @@ import type {
   ConversationForkOrigin,
   DelegationCleanup,
   DelegationDiffReceipt,
+  DelegationDispatchCheck,
+  DelegationDispatchIntent,
   DelegationExecution,
   DelegationExecutionState,
   DelegationPermission,
@@ -36,6 +38,8 @@ export type {
 export type {
   DelegationCleanup,
   DelegationDiffReceipt,
+  DelegationDispatchCheck,
+  DelegationDispatchIntent,
   DelegationExecution,
   DelegationExecutionState,
   DelegationPermission,
@@ -523,6 +527,14 @@ export interface DelegationQueueResponse {
   queue: DelegationQueueProjection;
 }
 
+/**
+ * Read-only posture for one persisted dispatch intent. `currentState` is
+ * recomputed by the server on every read; it is not a dispatch command.
+ */
+export interface DelegationDispatchIntentResponse {
+  intent: DelegationDispatchIntent;
+}
+
 export interface ExecResult {
   ok: boolean;
   exitCode: number;
@@ -767,6 +779,41 @@ export const api = {
 
   async delegationQueue(): Promise<DelegationQueueResponse> {
     return request<DelegationQueueResponse>('/delegations/queue');
+  },
+
+  async delegationDispatchIntent(id: string): Promise<DelegationDispatchIntentResponse> {
+    return request<DelegationDispatchIntentResponse>(
+      `/delegations/${encodeURIComponent(id)}/dispatch-intent`,
+    );
+  },
+
+  /** Records a pending intent; it never starts a delegation or contacts a Provider. */
+  async createDelegationDispatchIntent(
+    id: string,
+  ): Promise<DelegationDispatchIntentResponse> {
+    return request<DelegationDispatchIntentResponse>(
+      `/delegations/${encodeURIComponent(id)}/dispatch-intent`,
+      jsonBody({}),
+    );
+  },
+
+  /** Records the human decision; it still never starts a delegation. */
+  async confirmDelegationDispatchIntent(
+    id: string,
+  ): Promise<DelegationDispatchIntentResponse> {
+    return request<DelegationDispatchIntentResponse>(
+      `/delegations/${encodeURIComponent(id)}/dispatch-intent/confirm`,
+      jsonBody({}),
+    );
+  },
+
+  async cancelDelegationDispatchIntent(
+    id: string,
+  ): Promise<DelegationDispatchIntentResponse> {
+    return request<DelegationDispatchIntentResponse>(
+      `/delegations/${encodeURIComponent(id)}/dispatch-intent/cancel`,
+      jsonBody({}),
+    );
   },
 
   async createAgent(name: string): Promise<{ agent: { id: string; name: string }; token: string }> {

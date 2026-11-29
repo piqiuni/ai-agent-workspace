@@ -49,7 +49,16 @@ function git(cwd, args) {
   return result.stdout.trim();
 }
 
-async function checkViewport(browser, url, storageState, width, baseDelegationId, readyDelegationId) {
+async function checkViewport(
+  browser,
+  url,
+  storageState,
+  width,
+  baseDelegationId,
+  readyDelegationId,
+  blockedDelegationId,
+  mutate,
+) {
   const context = await browser.newContext({
     storageState,
     viewport: { width, height: width === 390 ? 844 : 1000 },
@@ -70,19 +79,87 @@ async function checkViewport(browser, url, storageState, width, baseDelegationId
   await settings.getByRole("button", { name: "Review", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Delegation review" });
   await dialog.waitFor();
-  await dialog.getByText("Read-only", { exact: true }).waitFor();
+  await dialog.getByText("Decision only", { exact: true }).waitFor();
   const chips = dialog.locator(".delegation-review-item-foot .chip");
   await chips.filter({ hasText: "blocked_by_dependencies" }).first().waitFor();
   await chips.filter({ hasText: "ready" }).first().waitFor();
   await chips.filter({ hasText: "terminal" }).first().waitFor();
   assert.equal(await chips.filter({ hasText: "unknown" }).count(), 0);
   await dialog.getByText("Read-only scheduling projection").waitFor();
-  await dialog.getByText("Blocked by").waitFor();
+  await dialog.getByText("Blocked by", { exact: true }).waitFor();
+
+  await dialog
+    .getByRole("button", { name: new RegExp(blockedDelegationId.slice(0, 8)) })
+    .click();
   const dependsOn = dialog
     .locator(".delegation-review-field")
     .filter({ hasText: "Depends on" })
     .locator(".delegation-review-value");
+  await dependsOn.waitFor();
   assert.equal(await dependsOn.innerText(), readyDelegationId.slice(0, 8));
+
+  const intentValue = () =>
+    dialog
+      .locator(".delegation-review-field")
+      .filter({ hasText: "Intent" })
+      .first()
+      .locator(".delegation-review-value");
+  const stateValue = () =>
+    dialog
+      .locator(".delegation-review-field")
+      .filter({ hasText: "Current state" })
+      .first()
+      .locator(".delegation-review-value");
+  const actionButtons = () =>
+    dialog.getByRole("button", {
+      name: /Create pending intent|Cancel intent|Confirm intent/,
+    });
+
+  await dialog.getByText("Dispatch intent", { exact: true }).waitFor();
+  await dialog
+    .getByText("Recording an intent never dispatches", { exact: false })
+    .waitFor();
+
+  if (mutate) {
+    assert.equal(await intentValue().innerText(), "not created");
+    await dialog.getByRole("button", { name: "Create pending intent" }).click();
+    await dialog.getByText("Preconditions", { exact: true }).waitFor();
+    assert.equal(await intentValue().innerText(), "blocked");
+    assert.equal(await stateValue().innerText(), "blocked");
+    assert.match(
+      await dialog
+        .locator(".delegation-review-check")
+        .filter({ hasText: "dependencies_terminal" })
+        .innerText(),
+      /fail/,
+    );
+    await dialog.getByRole("button", { name: "Cancel intent" }).click();
+    await intentValue().filter({ hasText: "canceled" }).waitFor();
+    assert.equal(await intentValue().innerText(), "canceled");
+  } else {
+    await intentValue().filter({ hasText: "canceled" }).waitFor();
+  }
+  assert.equal(await actionButtons().count(), 0);
+
+  await dialog
+    .getByRole("button", { name: new RegExp(readyDelegationId.slice(0, 8)) })
+    .click();
+  if (mutate) {
+    await intentValue().filter({ hasText: "not created" }).waitFor();
+    await dialog.getByRole("button", { name: "Create pending intent" }).click();
+    await dialog.getByText("Preconditions", { exact: true }).waitFor();
+    assert.equal(await intentValue().innerText(), "queued_for_confirmation");
+    await dialog.getByRole("button", { name: "Confirm intent" }).click();
+    await dialog
+      .getByText("No task starts and no Provider is contacted", { exact: false })
+      .waitFor();
+    await dialog.getByRole("button", { name: "Confirm decision" }).click();
+    await intentValue().filter({ hasText: "confirmed" }).waitFor();
+    assert.equal(await intentValue().innerText(), "confirmed");
+  } else {
+    await intentValue().filter({ hasText: "confirmed" }).waitFor();
+  }
+  assert.equal(await actionButtons().count(), 0);
 
   await dialog
     .getByRole("button", { name: new RegExp(baseDelegationId.slice(0, 8)) })
@@ -185,8 +262,26 @@ try {
   assert.equal(queueStateOf(blockedDelegation.id), "blocked_by_dependencies");
 
   const storageState = await setup.storageState();
-  await checkViewport(browser, url, storageState, 1440, baseDelegation.id, readyDelegation.id);
-  await checkViewport(browser, url, storageState, 390, baseDelegation.id, readyDelegation.id);
+  await checkViewport(
+    browser,
+    url,
+    storageState,
+    1440,
+    baseDelegation.id,
+    readyDelegation.id,
+    blockedDelegation.id,
+    true,
+  );
+  await checkViewport(
+    browser,
+    url,
+    storageState,
+    390,
+    baseDelegation.id,
+    readyDelegation.id,
+    blockedDelegation.id,
+    false,
+  );
   console.log("delegation review smoke passed");
 } finally {
   await browser?.close();

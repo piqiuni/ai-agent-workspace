@@ -228,7 +228,7 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [x] WP4.2b Host 状态真实性：列表返回 `lastAttemptAt`、`lastErrorAt`、`errorKind`；Agent Host 使用持久化心跳时间，不再伪造 `Date.now()`。
 - [x] WP4.2c Provider CLI 能力探测：local/SSH Host 可显式探测 `--version`，返回 available/missing/unsupported/unknown，并按 Host/Provider 缓存。
 - [ ] WP4.2d disabled Host 全链路守卫：连接、远端执行、媒体、服务代理、AGY、终端和 WebSocket 隧道在禁用后统一拒绝，不产生副作用。
-- [x] WP4.2f Tier-2 SSH 集成安全骨架：新增参数化 dry-run/preflight harness，强制专用账号、每轮唯一远端根、独立 `CODEX_HOME`/workspace/branch/SSH key/known_hosts 和临时 app-server 模式；默认不联网，显式 `--preflight` + `CODEX_SSH_TIER2_ALLOW_NETWORK=1` 才执行一次只读检查。WSL 继续作为 Tier-1；完整 Gateway 会话/审批生命周期留待后续切片。
+- [x] WP4.2f Tier-2 SSH 集成安全骨架：新增参数化 dry-run/preflight harness，强制专用账号、每轮唯一远端根、独立 `CODEX_HOME`/workspace/branch/SSH key/known_hosts 和临时 app-server 模式；默认不联网，显式 `--preflight` + `CODEX_SSH_TIER2_ALLOW_NETWORK=1` 才执行一次只读检查。WP4.2f-1 增加 `--profile <alias>` / `CODEX_SSH_TIER2_PROFILE` 与本机 `.env` profile，显式环境覆盖 profile；未知/重复键、profile 内的 `RUN_ID`/`ALLOW_NETWORK` 和缺失 profile 均在 SSH 前拒绝，`{runId}` 只由显式 8-32 hex `CODEX_SSH_TIER2_RUN_ID` 展开（ADR 0011）。WSL 继续作为 Tier-1；完整 Gateway 会话/审批生命周期留待后续切片。
 - [ ] WP4.2e Host 路径映射：先按 ADR 0009 固化 Host 语义、Workspace 相对引用和 verified mapping，再实现只读解析。
 - [x] WP4.2e-1 Host 路径语义与 Workspace 相对解析：新增 `HostPathSemantics` 契约和纯函数 `server/src/hostPath.ts`，只读解析 `workspace:<id>/<relative>`；显式传入 Host 语义，拒绝 bare path、NUL、`..` 越界、绝对路径混入、错误平台、设备路径和跨 Workspace，覆盖 posix、win32 drive 与 UNC。持久化 `PathMapping`、verified mapping、设置 UI 和写委派仍未实现。
 - [x] WP4.2e-2 Host 语义暴露与媒体只读安全切片：`HostConfig`/Host 描述增加只读 `platform`、`caseSensitivity`、`homePath`，默认 `unknown`/`unknown`/`null`，不由浏览器 `HostInput` 写入、不从 Gateway OS 推断；媒体 GET 移除 WS/Agent 失败后读取 Gateway 本地文件的回退，固定脱敏错误；已知平台时用 `hostPath` 词法校验错误平台、`..` 与 `~`（仅 Host 上报 home）。持久化 `PathMapping`、verified mapping、Host 上报写入与设置 UI 仍未实现。
@@ -341,6 +341,7 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [x] WP8.5b 受控验收 profile 元数据：`POST /api/delegations` 接受可选 `acceptanceProfiles`（注册表 `lint`/`unit`，版本 `1`，最多 4 个）；未知/非字符串/重复/超量 400 `validation_failed`，空数组允许；旧 `acceptanceCommands` 继续兼容读取与展示。公开计划返回 `{ id, version, status }` 与 `acceptanceExecution: "blocked"`。任何真实 runner 或验收执行参数在创建 run 前返回 409 `acceptance_execution_blocked`，不启动进程；fixture 仅写 marker，语义不变。
 - [ ] WP8.6 支持受限的多 Agent 计划评审：任务依赖图、有限轮次、主 Agent 汇总、用户确认；不做自由群聊。
 - [x] WP8.6a 受限计划评审合同：`POST /api/delegation-reviews` 绑定 1–20 个当前用户且仍可评审的计划，声明 `maxRounds`（1–3）与可选主 Agent；投影当前依赖图、`rounds.execution: "blocked"` 和 `summaryStatus: "not_generated"`。`confirm`/`cancel` 只接受显式用户操作，确认前重读计划并拒绝已取消/过期计划；不启动 Provider、不生成汇总、不执行验收命令、不接受自由聊天轮次。
+- [x] WP8.6b dispatch intent 前端垂直切片：在现有委派审查中展示 intent 持久状态、重算 `currentState`、checks 与 unknown/blockers；显式操作限定为创建待确认意图、取消意图和带二次确认的 `Confirm decision`，均只记录人工决定，不启动 Provider；不自动调度、不 execute、不 merge/apply、不运行 acceptance。
 - [x] WP8.7a delegation fixture executor：`POST /api/delegations/:id/execute` 在创建 run 前重新验证 source Agent、target Host/禁用状态/Workspace verified mapping 与 canonical root；只允许 local Host 和 `executor: "fixture"`，不请求模型。写入 `permission=readonly` 返回 403；`workspace`/`full` 当前共用同一 Worktree 边界。run 为单次不可变记录，Gateway 重启把 queued/running 终止为 `failed/operation_outcome_unknown`，不恢复或重放。
 
 **验收：**主 Agent 可以下发到不同 Provider/Host；用户能看见子任务状态和来源；结果回注父对话，失败和权限请求可处理。
@@ -376,9 +377,13 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 **优先级：P2。依赖：WP2、WP8。**
 
 - [ ] WP10.1 区分项目规则 `AGENTS.md` 与事实/决策记忆 `PROJECT_MEMORY.md`。
+- [x] WP10.1a 只读记忆 descriptor：三类 authority 分开，路径只绑定当前 `verified` Workspace root；`AGENTS.md`/`PROJECT_MEMORY.md` 本地与 SSH 有界读取，WS/Agent 明确 `platform_unsupported`。
 - [ ] WP10.2 建立用户级 `MEMORY.md` 索引，链接到项目级记忆；只在任务相关时按需检索。
+- [x] WP10.2a Workspace 只读索引：`GET /api/workspaces/:id/memory` 只列当前 Workspace 的两份文档与 `PROJECT_MEMORY.md` 条目；用户级 `MEMORY.md` 仅声明为 `unresolved`，不读 home 目录、不跨项目汇总。
 - [ ] WP10.3 记忆条目带来源、日期和适用范围；过期内容可标记并由用户修订。
+- [x] WP10.3a 条目 provenance 合同：`source`/`date`/`applies-to` 必需，支持 `status: stale` 与 `stale-reason`；缺字段或非法日期进入 diagnostics，不伪装为可用记忆。
 - [ ] WP10.4 Agent 提议的长期记忆变更以 Markdown Diff 呈现，用户确认后写入。
+- [x] WP10.4a blocked diff intent：`POST /api/workspaces/:id/memory/diff-intent` 只返回行 diff 与 `apply: "blocked"`，不创建/覆盖任何文件，真实确认写入仍待后续切片。
 - [ ] WP10.5 不自动跨项目泄漏代码、凭据、客户信息或私有对话。
 
 **验收：**Codex/AGY/Claude 任务可读取同一项目规则；记忆写入可审计和回滚；无确认时不悄悄修改长期记忆。

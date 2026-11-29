@@ -593,6 +593,125 @@ type PathMapping = {
 };
 ```
 
+### Markdown memory scope
+
+`GET /api/workspaces/:id/memory` returns a read-only descriptor and index for
+one Workspace whose `PathMapping` is currently `verified`. It reads exactly
+`AGENTS.md` and `PROJECT_MEMORY.md` from that mapping's root, at most 64 KiB
+per file, and never lists other Workspaces. A missing mapping answers
+`409 path_unverified`; local and SSH adapters can read, while WS and Agent
+Hosts answer `409 platform_unsupported`.
+
+The descriptor keeps three authorities separate:
+
+- `AGENTS.md` is `kind: "rules"`, `authority: "instruction"`, precedence 1.
+- `PROJECT_MEMORY.md` is `kind: "project_memory"`,
+  `authority: "fact_and_decision"`, precedence 2.
+- `MEMORY.md` is declared as `kind: "user_memory_index"`,
+  `scope: "user"`, `readable: false`. This slice does not resolve a home
+  directory, so the user index stays `status: "unresolved"`.
+
+Every descriptor is `writable: false`, `automaticWrite: false`, and
+`requiresHumanConfirmation: true`. The index projects `##` level-2 entries from
+`PROJECT_MEMORY.md`; each usable entry must declare:
+
+```md
+## Entry title
+- source: docs/progress.md
+- date: 2026-11-29
+- applies-to: memory scope
+```
+
+`status: stale` and `stale-reason: ...` mark outdated content for the user to
+revise. Entries missing `source`, `date` or `applies-to`, or carrying an
+invalid date, are excluded from `entries` and reported in `diagnostics`
+instead of being guessed. Headings inside code fences are ignored.
+`index.boundaries` fixes `crossProjectReads`, `crossHostReads`,
+`userHomeReads`, `fileWrites`, and `providerCalls` to `false`.
+
+```ts
+type MemoryScopeResponse = {
+  revision: 'memory-scope-v1';
+  readOnly: true;
+  writeAuthority: 'none';
+  automaticWrite: false;
+  computedAt: number;
+  scope: {
+    workspaceId: string;
+    projectId: string | null;
+    hostId: string;
+    root: string;
+    pathAuthority: 'verified_workspace';
+  };
+  documents: MemoryDocumentDescriptor[];
+  index: {
+    revision: 'memory-index-v1';
+    computedAt: number;
+    workspaceId: string;
+    projectId: string | null;
+    hostId: string;
+    root: string;
+    documents: Array<{
+      kind: 'rules' | 'project_memory';
+      relativePath: string;
+      status: 'present' | 'missing' | 'unsupported' | 'error';
+      bytes: number | null;
+      truncated: boolean;
+      entryCount: number | null;
+      error: string | null;
+    }>;
+    entries: MemoryEntry[];
+    diagnostics: MemoryEntryDiagnostic[];
+    userIndex: {
+      descriptor: MemoryDocumentDescriptor;
+      status: 'unresolved';
+    };
+    boundaries: {
+      crossProjectReads: false;
+      crossHostReads: false;
+      userHomeReads: false;
+      fileWrites: false;
+      providerCalls: false;
+    };
+  };
+};
+
+type MemoryEntry = {
+  id: string;
+  title: string;
+  source: string;
+  date: string;
+  appliesTo: string;
+  status: 'active' | 'stale';
+  staleReason: string | null;
+  line: number;
+};
+```
+
+`POST /api/workspaces/:id/memory/diff-intent` accepts
+`{ document, content }`, where `document` is `AGENTS.md` or
+`PROJECT_MEMORY.md` and `content` is at most 64 KiB. It answers
+`409 memory_write_blocked` with a line diff intention:
+
+```json
+{
+  "code": "memory_write_blocked",
+  "intent": {
+    "revision": "memory-diff-intent-v1",
+    "apply": "blocked",
+    "writeAuthority": "none",
+    "automaticWrite": false,
+    "requiresHumanConfirmation": true,
+    "currentReadable": true,
+    "diff": { "changed": true, "lines": [] }
+  }
+}
+```
+
+No route in this slice writes, creates, renames, or deletes a Markdown file.
+Diff lines are capped at 600 input lines per side and 400 output lines; larger
+or unreadable documents report `truncated` without a line list.
+
 ## Sessions
 
 A Provider-native session id is preserved. The existing host-scoped routes

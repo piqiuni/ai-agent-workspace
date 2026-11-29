@@ -3,6 +3,7 @@ import { FileDiff, RefreshCw, X } from 'lucide-react';
 import {
   api,
   ApiError,
+  type DelegationDispatchIntent,
   type DelegationExecution,
   type DelegationPlanRecord,
   type DelegationQueueProjection,
@@ -11,6 +12,7 @@ import {
 } from '../lib/api';
 import {
   dependencyLabel,
+  describeDelegationDispatchIntent,
   describeDelegationReview,
   receiptCommitLabel,
 } from '../lib/delegationReview';
@@ -31,6 +33,10 @@ export function DelegationReviewDialog({
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [queue, setQueue] = useState<DelegationQueueProjection | null>(null);
   const [queueError, setQueueError] = useState('');
+  const [intent, setIntent] = useState<DelegationDispatchIntent | null>(null);
+  const [intentError, setIntentError] = useState('');
+  const [intentBusy, setIntentBusy] = useState(false);
+  const [confirmIntentOpen, setConfirmIntentOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState('');
@@ -80,11 +86,26 @@ export function DelegationReviewDialog({
           throw cause;
         }
       }
+      let dispatchIntent: DelegationDispatchIntent | null = null;
+      try {
+        dispatchIntent = (await api.delegationDispatchIntent(id)).intent;
+      } catch (cause) {
+        if (cause instanceof ApiError && cause.status === 404) {
+          dispatchIntent = null;
+        } else {
+          throw cause;
+        }
+      }
       setDelegation(detail.delegation);
       setExecution(run);
+      setIntent(dispatchIntent);
+      setIntentError('');
+      setConfirmIntentOpen(false);
     } catch (cause) {
       setDelegation(null);
       setExecution(null);
+      setIntent(null);
+      setConfirmIntentOpen(false);
       setError(messageOf(cause, 'Could not load delegation execution'));
     } finally {
       setDetailLoading(false);
@@ -114,6 +135,8 @@ export function DelegationReviewDialog({
     if (!selectedId) {
       setDelegation(null);
       setExecution(null);
+      setIntent(null);
+      setConfirmIntentOpen(false);
       return;
     }
     void loadDetail(selectedId);
@@ -122,6 +145,47 @@ export function DelegationReviewDialog({
   const refresh = async () => {
     await loadList();
     if (selectedId) await loadDetail(selectedId);
+  };
+
+  const createIntent = async () => {
+    if (!selectedId) return;
+    setIntentBusy(true);
+    setIntentError('');
+    try {
+      setIntent((await api.createDelegationDispatchIntent(selectedId)).intent);
+    } catch (cause) {
+      setIntentError(messageOf(cause, 'Could not create dispatch intent'));
+    } finally {
+      setIntentBusy(false);
+    }
+  };
+
+  const confirmIntent = async () => {
+    if (!selectedId) return;
+    setIntentBusy(true);
+    setIntentError('');
+    try {
+      setIntent((await api.confirmDelegationDispatchIntent(selectedId)).intent);
+      setConfirmIntentOpen(false);
+    } catch (cause) {
+      setIntentError(messageOf(cause, 'Could not confirm dispatch intent'));
+    } finally {
+      setIntentBusy(false);
+    }
+  };
+
+  const cancelIntent = async () => {
+    if (!selectedId) return;
+    setIntentBusy(true);
+    setIntentError('');
+    setConfirmIntentOpen(false);
+    try {
+      setIntent((await api.cancelDelegationDispatchIntent(selectedId)).intent);
+    } catch (cause) {
+      setIntentError(messageOf(cause, 'Could not cancel dispatch intent'));
+    } finally {
+      setIntentBusy(false);
+    }
   };
 
   const queueEntryOf = (id: string | null) =>
@@ -136,6 +200,7 @@ export function DelegationReviewDialog({
         queueEntryOf(delegation.id),
       )
     : null;
+  const intentView = delegation ? describeDelegationDispatchIntent(intent) : null;
 
   return (
     <div className="dialog-layer" role="presentation">
@@ -149,7 +214,8 @@ export function DelegationReviewDialog({
           <FileDiff size={14} aria-hidden="true" />
           <h2>Delegation review</h2>
           <div className="dialog-head-meta">
-            <span className="chip">Read-only</span>
+            <span className="chip">Review</span>
+            <span className="chip">Decision only</span>
             <span>{delegations.length} plans</span>
           </div>
           <IconButton
@@ -273,6 +339,135 @@ export function DelegationReviewDialog({
                     </div>
                   ) : null}
                 </section>
+
+                {intentView ? (
+                  <section className="delegation-review-section">
+                    <h3 className="delegation-review-title">Dispatch intent</h3>
+                    <div className="delegation-review-grid">
+                      <ReviewField
+                        label="Intent"
+                        value={intentView.available ? intentView.status ?? 'unknown' : 'not created'}
+                      />
+                      <ReviewField
+                        label="Current state"
+                        value={intentView.available ? intentView.currentState ?? 'unknown' : 'unknown'}
+                      />
+                      <ReviewField label="Authority" value="none (decision only)" />
+                      <ReviewField
+                        label="Automatic dispatch"
+                        value={intentView.automaticDispatch ? 'true' : 'false'}
+                      />
+                      <ReviewField
+                        label="Automatic replay"
+                        value={intentView.automaticReplay ? 'true' : 'false'}
+                      />
+                      <ReviewField
+                        label="Evaluated"
+                        value={
+                          intentView.evaluatedAt ? formatRelative(intentView.evaluatedAt) : 'not yet'
+                        }
+                      />
+                      <ReviewField
+                        label="Confirmed"
+                        value={intentView.confirmedAt ? formatRelative(intentView.confirmedAt) : 'never'}
+                      />
+                      <ReviewField
+                        label="Canceled"
+                        value={intentView.canceledAt ? formatRelative(intentView.canceledAt) : 'never'}
+                      />
+                    </div>
+                    {intentView.available ? (
+                      <div className="delegation-review-files">
+                        <span className="delegation-review-caption">Preconditions</span>
+                        <ul className="delegation-review-file-list">
+                          {intentView.checks.map((check) => (
+                            <li key={check.id} className="delegation-review-check">
+                              <span className={`chip chip--${check.tone}`}>{check.state}</span>
+                              <span>{check.id}</span>
+                              {check.detail ? (
+                                <span className="muted">{check.detail}</span>
+                              ) : null}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+                    {intentView.unknownChecks.length > 0 ? (
+                      <div className="delegation-review-error">
+                        <span className="chip chip--warn">unknown outcome</span>
+                        <span>
+                          Unknown checks block this intent and will not be replayed:{" "}
+                          {dependencyLabel(intentView.unknownChecks, 32)}
+                        </span>
+                      </div>
+                    ) : null}
+                    {intentView.blockers.length > 0 ? (
+                      <div className="delegation-review-caption">
+                        Blocked by: {dependencyLabel(intentView.blockers, 32)}
+                      </div>
+                    ) : null}
+                    <div className="delegation-review-actions">
+                      {intentView.canCreate ? (
+                        <button
+                          type="button"
+                          className="button button--small"
+                          disabled={intentBusy}
+                          onClick={() => void createIntent()}
+                        >
+                          Create pending intent
+                        </button>
+                      ) : null}
+                      {intentView.canConfirm && !confirmIntentOpen ? (
+                        <button
+                          type="button"
+                          className="button button--small"
+                          disabled={intentBusy}
+                          onClick={() => setConfirmIntentOpen(true)}
+                        >
+                          Confirm intent
+                        </button>
+                      ) : null}
+                      {intentView.canCancel ? (
+                        <button
+                          type="button"
+                          className="button button--small button--ghost"
+                          disabled={intentBusy}
+                          onClick={() => void cancelIntent()}
+                        >
+                          Cancel intent
+                        </button>
+                      ) : null}
+                    </div>
+                    {intentView.canConfirm && confirmIntentOpen ? (
+                      <div className="confirm-bar">
+                        <span>
+                          Confirm intent? This records your decision only. No task starts and no
+                          Provider is contacted.
+                        </span>
+                        <button
+                          type="button"
+                          className="button button--small"
+                          onClick={() => setConfirmIntentOpen(false)}
+                        >
+                          Back
+                        </button>
+                        <button
+                          type="button"
+                          className="button button--small button--accent"
+                          disabled={intentBusy}
+                          onClick={() => void confirmIntent()}
+                        >
+                          Confirm decision
+                        </button>
+                      </div>
+                    ) : null}
+                    <div className="delegation-review-caption">
+                      Recording an intent never dispatches, executes, merges, applies a patch, or
+                      runs acceptance commands.
+                    </div>
+                    {intentError ? <div className="field-error">{intentError}</div> : null}
+                  </section>
+                ) : null}
 
                 <section className="delegation-review-section">
                   <h3 className="delegation-review-title">Execution</h3>

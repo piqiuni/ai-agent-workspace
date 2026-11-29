@@ -3333,6 +3333,21 @@ body {
   overflow-wrap: anywhere;
 }
 
+.delegation-review-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.delegation-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .delegation-review-error {
   display: flex;
   align-items: flex-start;
