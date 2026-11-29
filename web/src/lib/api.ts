@@ -8,6 +8,9 @@ import type {
   DelegationExecutionState,
   DelegationPermission,
   DelegationPlan,
+  DelegationQueueEntry,
+  DelegationQueueProjection,
+  DelegationQueueState,
   DelegationState,
   Project,
   ProviderCapabilityDescriptor,
@@ -30,6 +33,9 @@ export type {
   DelegationExecutionState,
   DelegationPermission,
   DelegationPlan,
+  DelegationQueueEntry,
+  DelegationQueueProjection,
+  DelegationQueueState,
   DelegationState,
 } from '../../../server/src/contracts.js';
 
@@ -506,6 +512,10 @@ export interface DelegationExecutionResponse {
   execution: DelegationExecution;
 }
 
+export interface DelegationQueueResponse {
+  queue: DelegationQueueProjection;
+}
+
 export interface ExecResult {
   ok: boolean;
   exitCode: number;
@@ -742,6 +752,10 @@ export const api = {
     return request<DelegationExecutionResponse>(
       `/delegations/${encodeURIComponent(id)}/execution`,
     );
+  },
+
+  async delegationQueue(): Promise<DelegationQueueResponse> {
+    return request<DelegationQueueResponse>('/delegations/queue');
   },
 
   async createAgent(name: string): Promise<{ agent: { id: string; name: string }; token: string }> {

@@ -49,7 +49,7 @@ function git(cwd, args) {
   return result.stdout.trim();
 }
 
-async function checkViewport(browser, url, storageState, width) {
+async function checkViewport(browser, url, storageState, width, baseDelegationId, readyDelegationId) {
   const context = await browser.newContext({
     storageState,
     viewport: { width, height: width === 390 ? 844 : 1000 },
@@ -70,7 +70,23 @@ async function checkViewport(browser, url, storageState, width) {
   await settings.getByRole("button", { name: "Review", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Delegation review" });
   await dialog.waitFor();
-  await dialog.getByText("Read-only").waitFor();
+  await dialog.getByText("Read-only", { exact: true }).waitFor();
+  const chips = dialog.locator(".delegation-review-item-foot .chip");
+  await chips.filter({ hasText: "blocked_by_dependencies" }).first().waitFor();
+  await chips.filter({ hasText: "ready" }).first().waitFor();
+  await chips.filter({ hasText: "terminal" }).first().waitFor();
+  assert.equal(await chips.filter({ hasText: "unknown" }).count(), 0);
+  await dialog.getByText("Read-only scheduling projection").waitFor();
+  await dialog.getByText("Blocked by").waitFor();
+  const dependsOn = dialog
+    .locator(".delegation-review-field")
+    .filter({ hasText: "Depends on" })
+    .locator(".delegation-review-value");
+  assert.equal(await dependsOn.innerText(), readyDelegationId.slice(0, 8));
+
+  await dialog
+    .getByRole("button", { name: new RegExp(baseDelegationId.slice(0, 8)) })
+    .click();
   await dialog.getByText("Base branch").waitFor();
   assert.match(await dialog.locator(".delegation-patch").innerText(), /Deterministic fixture executor/);
   assert.match(await dialog.locator(".delegation-stat").innerText(), /1 file changed/);
@@ -136,19 +152,41 @@ try {
   const verified = await post(`/api/workspaces/${workspace.id}/verify`, {});
   assert.equal(verified.verification.state, "verified");
   const agent = await post("/api/agents", { name: "Review planner" });
-  const { delegation } = await post("/api/delegations", {
+  const { delegation: baseDelegation } = await post("/api/delegations", {
     sourceAgentId: agent.agent.id,
     target: { providerId: "codex", hostId: host.id, workspaceId: workspace.id },
     permission: "workspace",
     acceptanceCommands: ["npm test"],
   });
-  const executed = await post(`/api/delegations/${delegation.id}/execute`, { executor: "fixture" });
+  const executed = await post(`/api/delegations/${baseDelegation.id}/execute`, {
+    executor: "fixture",
+  });
   assert.equal(executed.execution.status, "completed_with_diff");
   assert.ok(executed.execution.receipt.changedFiles.length >= 1);
+  const { delegation: readyDelegation } = await post("/api/delegations", {
+    sourceAgentId: agent.agent.id,
+    target: { providerId: "codex", hostId: host.id, workspaceId: workspace.id },
+    permission: "workspace",
+    dependsOn: [baseDelegation.id],
+  });
+  const { delegation: blockedDelegation } = await post("/api/delegations", {
+    sourceAgentId: agent.agent.id,
+    target: { providerId: "codex", hostId: host.id, workspaceId: workspace.id },
+    permission: "workspace",
+    dependsOn: [readyDelegation.id],
+  });
+  const queueResponse = await setup.request.get(`${url}/api/delegations/queue`);
+  assert.ok(queueResponse.ok(), await queueResponse.text());
+  const { queue } = await queueResponse.json();
+  const queueStateOf = (id) =>
+    queue.entries.find((entry) => entry.delegationId === id)?.queueState;
+  assert.equal(queueStateOf(baseDelegation.id), "terminal");
+  assert.equal(queueStateOf(readyDelegation.id), "ready");
+  assert.equal(queueStateOf(blockedDelegation.id), "blocked_by_dependencies");
 
   const storageState = await setup.storageState();
-  await checkViewport(browser, url, storageState, 1440);
-  await checkViewport(browser, url, storageState, 390);
+  await checkViewport(browser, url, storageState, 1440, baseDelegation.id, readyDelegation.id);
+  await checkViewport(browser, url, storageState, 390, baseDelegation.id, readyDelegation.id);
   console.log("delegation review smoke passed");
 } finally {
   await browser?.close();

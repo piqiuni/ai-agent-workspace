@@ -3,10 +3,13 @@ import type {
   DelegationDiffReceipt,
   DelegationExecutionState,
   DelegationPermission,
+  DelegationQueueEntry,
+  DelegationQueueState,
   DelegationState,
   ProviderId,
 } from '../../../server/src/contracts.js';
 import type { DelegationPlanRecord, Host, Workspace } from './api';
+import { shortId } from './format';
 
 export interface DelegationReviewPlan {
   delegationId: string;
@@ -33,6 +36,19 @@ export interface DelegationReviewExecution {
 }
 
 /**
+ * Scheduling posture for one plan. `available: false` means the queue GET did
+ * not return this plan, so the state is unknown rather than "ready".
+ */
+export interface DelegationReviewQueue {
+  available: boolean;
+  queueState: DelegationQueueState | 'unknown';
+  dependsOn: string[];
+  blockedByDependencies: string[];
+  planStatus: DelegationState | null;
+  executionStatus: DelegationExecutionState | null;
+}
+
+/**
  * Read-only projection consumed by the delegation review dialog.
  *
  * `readOnly` is a literal so a future caller cannot accidentally reuse this
@@ -42,6 +58,7 @@ export interface DelegationReviewView {
   readOnly: true;
   plan: DelegationReviewPlan;
   execution: DelegationReviewExecution;
+  queue: DelegationReviewQueue;
   receipt: DelegationDiffReceipt | null;
   cleanup: DelegationCleanup | null;
 }
@@ -51,6 +68,7 @@ export function describeDelegationReview(
   execution: DelegationPlanRecord['execution'],
   hosts: Host[],
   workspaces: Workspace[],
+  queueEntry: DelegationQueueEntry | null = null,
 ): DelegationReviewView {
   const host = hosts.find((entry) => entry.id === delegation.targetHostId);
   const workspace = workspaces.find((entry) => entry.id === delegation.targetWorkspaceId);
@@ -82,9 +100,23 @@ export function describeDelegationReview(
       errorCode: execution?.errorCode ?? null,
       error: execution?.error ?? null,
     },
+    queue: {
+      available: queueEntry !== null,
+      queueState: queueEntry?.queueState ?? 'unknown',
+      dependsOn: queueEntry?.dependsOn ?? delegation.dependsOn,
+      blockedByDependencies: queueEntry?.blockedByDependencies ?? [],
+      planStatus: queueEntry?.planStatus ?? null,
+      executionStatus: queueEntry?.executionStatus ?? null,
+    },
     receipt: execution?.receipt ?? null,
     cleanup: execution?.cleanup ?? null,
   };
+}
+
+/** Stable dependency IDs shortened for layout; the full ID stays on the plan. */
+export function dependencyLabel(ids: string[], length = 8): string {
+  if (ids.length === 0) return 'none';
+  return ids.map((id) => shortId(id, length)).join(', ');
 }
 
 export function receiptCommitLabel(receipt: DelegationDiffReceipt | null): string {

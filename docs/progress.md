@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中；WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5/WP4.2e-6/WP4.2e-7/WP4.2e-8/WP4.2e-9/WP4.2e-10/WP4.2e-11 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root、媒体 scope 授权、symlink realpath、session/exec/fork/PTY cwd 授权与 Workspace verification 设置界面已完成；WP7.1–WP7.3 只读 Mention Resolver 与引用包、WP7.4 Composer 显式 citation chip、WP7.5 Codex citation context 后端闭环、WP8/WP9 最小委派预览与 execution cleanup 合同、WP8.5a/WP9.5a 依赖与队列只读投影已完成，WP4.4/WP4.4a 三台真实开发机遥测、WP4.5a 只读 Host 调度建议 API 与 WP4.5b 新建会话人工选择接入、WP6.4a/WP9.3a 只读委派 Diff 审查已完成
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.6 已实现并验证；WP3 进行中；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查均已完成相应切片
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：WP7.1–WP7.5 只读引用前端/后端闭环、WP8/WP9 委派 fixture 预览/执行/清理合同、WP8.5a/WP9.5a 依赖与队列只读投影与 WP6.4a/WP9.3a 只读 Diff 审查已完成；下一步补 citation context 的未知 Provider capability 统一展示、委派队列执行/并行调度（依赖可见合同已完成）、人工确认后的 merge/apply 与独立 lint/unit 编排，再推进人工 Host 选择的可视化 smoke；并行独立验证 Provider approval replay，验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：先完成 WP8.6 受限多 Agent 计划/人工确认合同与 WP6.4b 人工 merge/apply 设计；随后实现队列的显式确认、取消、依赖就绪检查和受控串行调度。并行推进 Provider approval replay、WP5 远程网页/手机入口和 Tier-2 真实 SSH harness；本机 TUI attach、远端 PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,15 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP8.5c delegation queue read-only UI projection
+
+- 入口：`DelegationReviewDialog` 打开时并行读取 `GET /api/delegations/queue`；`web/src/lib/api.ts` 新增 typed `api.delegationQueue()` 与 `DelegationQueueResponse`，只读 GET，不新增执行、取消、清理或 merge/apply 路径。
+- 列表：每个 plan 的状态 chip 优先显示 `queueState`（`blocked_by_dependencies`/`ready`/`active`/`terminal`）；队列找不到该 plan 时显示 `unknown`，同时用 `title` 保留 plan/execution 状态提示。队列读取失败只显示不可用说明，不覆盖 delegation 列表或详情错误。
+- 详情：Plan 区域显示 Queue state、Queue execution status、Depends on 与 Blocked by；依赖使用稳定 ID 的前 8 位短 ID，空依赖显示 `none`，队列缺失时 Blocked by 明确为 `unknown`。Plan 区域标注 “Read-only scheduling projection. Plans are not started automatically.”，不自动排队、不启动 runner、不运行验收命令。
+- 测试：`web/test/delegation-review.test.ts` 增至 8 项，覆盖 blocked 投影、缺失队列显式 unknown、持久化 `dependsOn` 回退、短 ID 与 HubClient `/api/delegations/queue` 路径；`scripts/smoke-delegation-review.mjs` 使用隔离 Hub 创建 terminal/ready/blocked 三个 plan，在 1440px 与 390px 断言三种 chip、依赖短 ID、只读语义、无写按钮和页面无横向溢出。
+- 验证：`npm run typecheck`、`node --import tsx --test web/test/delegation-review.test.ts`（8/8）、`npm run build`、`npm run smoke:delegation-review`、`git diff --check`。
+- 范围与限制：未实现依赖编辑、队列持久化、自动启动、并行调度、真实 executor、merge/apply 或 SSH executor；本次只改 web、smoke 与进度文档，不 commit，由主线程统一验证。
 
 ### 2026-11-29 · WP8.5b acceptance profile metadata and blocked semantics
 

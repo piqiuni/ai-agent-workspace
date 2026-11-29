@@ -5,10 +5,15 @@ import {
   ApiError,
   type DelegationExecution,
   type DelegationPlanRecord,
+  type DelegationQueueProjection,
   type Host,
   type Workspace,
 } from '../lib/api';
-import { describeDelegationReview, receiptCommitLabel } from '../lib/delegationReview';
+import {
+  dependencyLabel,
+  describeDelegationReview,
+  receiptCommitLabel,
+} from '../lib/delegationReview';
 import { formatRelative, shortId } from '../lib/format';
 import { EmptyState, IconButton, Spinner } from '../components/ui';
 
@@ -24,13 +29,27 @@ export function DelegationReviewDialog({
   const [delegation, setDelegation] = useState<DelegationPlanRecord | null>(null);
   const [execution, setExecution] = useState<DelegationExecution | null>(null);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [queue, setQueue] = useState<DelegationQueueProjection | null>(null);
+  const [queueError, setQueueError] = useState('');
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState('');
 
+  const loadQueue = async () => {
+    try {
+      const result = await api.delegationQueue();
+      setQueue(result.queue);
+      setQueueError('');
+    } catch (cause) {
+      setQueue(null);
+      setQueueError(messageOf(cause, 'Queue projection unavailable'));
+    }
+  };
+
   const loadList = async () => {
     setLoading(true);
     setError('');
+    void loadQueue();
     try {
       const result = await api.delegations();
       setDelegations(result.delegations);
@@ -105,8 +124,17 @@ export function DelegationReviewDialog({
     if (selectedId) await loadDetail(selectedId);
   };
 
+  const queueEntryOf = (id: string | null) =>
+    id ? queue?.entries.find((entry) => entry.delegationId === id) ?? null : null;
+
   const review = delegation
-    ? describeDelegationReview(delegation, execution, hosts, workspaces)
+    ? describeDelegationReview(
+        delegation,
+        execution,
+        hosts,
+        workspaces,
+        queueEntryOf(delegation.id),
+      )
     : null;
 
   return (
@@ -144,7 +172,11 @@ export function DelegationReviewDialog({
             ) : (
               delegations.map((entry) => {
                 const selected = entry.id === selectedId;
-                const status = entry.execution?.status ?? entry.status;
+                const queueEntry = queueEntryOf(entry.id);
+                const queueState = queueEntry?.queueState ?? 'unknown';
+                const queueHint = queueEntry
+                  ? `queue state: ${queueEntry.queueState}; plan: ${queueEntry.planStatus}; execution: ${queueEntry.executionStatus ?? 'none'}`
+                  : 'queue projection unavailable';
                 return (
                   <button
                     type="button"
@@ -160,7 +192,9 @@ export function DelegationReviewDialog({
                       {entry.targetProviderId} / {entry.permission}
                     </span>
                     <span className="delegation-review-item-foot">
-                      <span className={`chip${statusTone(status)}`}>{status}</span>
+                      <span className={`chip${queueTone(queueState)}`} title={queueHint}>
+                        {queueState}
+                      </span>
                       <span className="muted">{shortId(entry.id, 8)}</span>
                     </span>
                   </button>
@@ -171,6 +205,11 @@ export function DelegationReviewDialog({
 
           <div className="delegation-review-detail">
             {error ? <div className="field-error">{error}</div> : null}
+            {queueError ? (
+              <div className="delegation-review-caption">
+                Queue projection unavailable: {queueError}
+              </div>
+            ) : null}
             {!selectedId ? (
               <EmptyState>Select a delegation plan</EmptyState>
             ) : detailLoading && !review ? (
@@ -184,6 +223,15 @@ export function DelegationReviewDialog({
                   <h3 className="delegation-review-title">Plan</h3>
                   <div className="delegation-review-grid">
                     <ReviewField label="Status" value={review.plan.status} />
+                    <ReviewField label="Queue state" value={review.queue.queueState} />
+                    <ReviewField
+                      label="Queue execution"
+                      value={
+                        review.queue.available
+                          ? review.queue.executionStatus ?? 'none'
+                          : 'unknown'
+                      }
+                    />
                     <ReviewField label="Permission" value={review.plan.permission} />
                     <ReviewField label="Source agent" value={review.plan.sourceAgentName} />
                     <ReviewField label="Provider" value={review.plan.targetProviderId} />
@@ -191,9 +239,26 @@ export function DelegationReviewDialog({
                     <ReviewField label="Workspace" value={review.plan.workspaceLabel} />
                     <ReviewField label="Workspace root" value={review.plan.targetWorkspaceRoot} />
                     <ReviewField
+                      label="Depends on"
+                      value={dependencyLabel(review.queue.dependsOn)}
+                      wide
+                    />
+                    <ReviewField
+                      label="Blocked by"
+                      value={
+                        review.queue.available
+                          ? dependencyLabel(review.queue.blockedByDependencies)
+                          : 'unknown'
+                      }
+                      wide
+                    />
+                    <ReviewField
                       label="Expires"
                       value={formatRelative(review.plan.expiresAt)}
                     />
+                  </div>
+                  <div className="delegation-review-caption">
+                    Read-only scheduling projection. Plans are not started automatically.
                   </div>
                   {review.plan.acceptanceCommands.length > 0 ? (
                     <div className="delegation-review-files">
@@ -353,12 +418,10 @@ function ReviewField({
   );
 }
 
-function statusTone(status: string): string {
-  if (status === 'completed_with_diff' || status === 'planned') return ' chip--ok';
-  if (status === 'failed' || status === 'expired') return ' chip--bad';
-  if (status === 'running' || status === 'queued' || status === 'canceled') {
-    return ' chip--warn';
-  }
+function queueTone(state: string): string {
+  if (state === 'ready') return ' chip--ok';
+  if (state === 'active') return ' chip--accent';
+  if (state === 'blocked_by_dependencies') return ' chip--warn';
   return '';
 }
 

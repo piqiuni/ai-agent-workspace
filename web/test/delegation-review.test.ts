@@ -8,10 +8,12 @@ import {
   createHubClient,
   type DelegationExecution,
   type DelegationPlanRecord,
+  type DelegationQueueEntry,
   type Host,
   type Workspace,
 } from "../src/lib/api";
 import {
+  dependencyLabel,
   describeDelegationReview,
   receiptCommitLabel,
 } from "../src/lib/delegationReview";
@@ -47,7 +49,10 @@ const plan: DelegationPlanRecord = {
   targetWorkspaceId: "workspace-1",
   targetWorkspaceRoot: "/srv/repo",
   permission: "workspace",
+  acceptanceProfiles: [],
+  acceptanceExecution: "blocked",
   acceptanceCommands: ["npm test", "npm run lint"],
+  dependsOn: [],
   status: "planned",
   timeoutSeconds: 3600,
   expiresAt: 1_700_000_000_000,
@@ -92,6 +97,16 @@ const execution: DelegationExecution = {
   updatedAt: 1_600_000_070_000,
 };
 
+const queueEntry: DelegationQueueEntry = {
+  delegationId: "delegation-1",
+  dependsOn: ["plan-base-0123456789", "plan-ready-abcdef"],
+  blockedByDependencies: ["plan-base-0123456789"],
+  queueState: "blocked_by_dependencies",
+  planStatus: "planned",
+  executionStatus: null,
+  expiresAt: 1_700_000_000_000,
+};
+
 test("review projects plan, receipt and cleanup labels without write authority", () => {
   const review = describeDelegationReview(plan, execution, [host], [workspace]);
   assert.equal(review.readOnly, true);
@@ -106,6 +121,36 @@ test("review projects plan, receipt and cleanup labels without write authority",
   assert.equal(review.receipt?.changedFiles.length, 1);
   assert.equal(review.cleanup?.status, "cleaned");
   assert.equal(review.cleanup?.worktreeRemoved, true);
+});
+
+test("queue projection keeps stable dependency IDs and reports blocked state", () => {
+  const review = describeDelegationReview(
+    plan,
+    execution,
+    [host],
+    [workspace],
+    queueEntry,
+  );
+  assert.equal(review.readOnly, true);
+  assert.equal(review.queue.available, true);
+  assert.equal(review.queue.queueState, "blocked_by_dependencies");
+  assert.deepEqual(review.queue.dependsOn, queueEntry.dependsOn);
+  assert.deepEqual(review.queue.blockedByDependencies, queueEntry.blockedByDependencies);
+  assert.equal(review.queue.planStatus, "planned");
+  assert.equal(review.queue.executionStatus, null);
+  assert.equal(dependencyLabel(queueEntry.dependsOn), "plan-bas, plan-rea");
+});
+
+test("missing queue entry is explicit unknown and does not block plan fields", () => {
+  const dependent = { ...plan, dependsOn: ["plan-base-0123456789"] };
+  const review = describeDelegationReview(dependent, null, [host], [workspace]);
+  assert.equal(review.queue.available, false);
+  assert.equal(review.queue.queueState, "unknown");
+  assert.deepEqual(review.queue.dependsOn, ["plan-base-0123456789"]);
+  assert.deepEqual(review.queue.blockedByDependencies, []);
+  assert.equal(review.queue.executionStatus, null);
+  assert.equal(dependencyLabel(review.queue.blockedByDependencies), "none");
+  assert.equal(review.plan.hostLabel, "Dev box (local, online)");
 });
 
 test("failed execution keeps its error and omits a receipt", () => {
@@ -157,6 +202,37 @@ test("HubClient reads the execution receipt through the read-only route", async 
   assert.equal(result.execution.receipt?.baseCommit, execution.receipt?.baseCommit);
   assert.equal(result.execution.cleanup.status, "cleaned");
   assert.equal(result.execution.permission, "workspace");
+  configureHubClient(createHubClient());
+});
+
+test("HubClient reads the read-only queue projection", async () => {
+  const calls: string[] = [];
+  configureHubClient(
+    createHubClient({
+      fetcher: async (url) => {
+        calls.push(String(url));
+        return new Response(
+          JSON.stringify({
+            queue: {
+              computedAt: 1_600_000_000_000,
+              entries: [queueEntry],
+              counts: {
+                blocked_by_dependencies: 1,
+                ready: 0,
+                active: 0,
+                terminal: 0,
+              },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    }),
+  );
+  const result = await api.delegationQueue();
+  assert.deepEqual(calls, ["/api/delegations/queue"]);
+  assert.equal(result.queue.entries[0]?.queueState, "blocked_by_dependencies");
+  assert.equal(result.queue.counts.blocked_by_dependencies, 1);
   configureHubClient(createHubClient());
 });
 
