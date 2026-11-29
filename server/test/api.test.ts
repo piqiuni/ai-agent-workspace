@@ -4049,6 +4049,16 @@ test("api", async (t) => {
   });
   assert.equal(initialAgentPoll.status, 200);
   const agySourceId = "550e8400-e29b-41d4-a716-446655440010";
+  const agentTelemetryStdout = [
+    "platform=Linux",
+    "load1=0.50",
+    "cpu_count=4",
+    "memory_total_kb=8388608",
+    "memory_available_kb=4194304",
+    "disk_mount=/fixture",
+    "disk_total_kb=1048576",
+    "disk_available_kb=524288",
+  ].join("\n");
   const agentHello = await fetch(`${BASE}/api/agent/events`, {
     method: "POST",
     headers: agentHeaders,
@@ -4118,8 +4128,21 @@ test("api", async (t) => {
         frames: Array<Record<string, unknown>>;
       };
       const responses = payload.frames
-        .filter((frame) => frame.t === "agy")
+        .filter((frame) => frame.t === "agy" || frame.t === "exec")
         .map((frame) => {
+          if (frame.t === "exec") {
+            return {
+              t: "execResult",
+              hostId: frame.hostId,
+              id: frame.id,
+              result: {
+                exitCode: 0,
+                stdout: agentTelemetryStdout,
+                stderr: "",
+                durationMs: 5,
+              },
+            };
+          }
           const conversationId = String(frame.conversationId ?? "");
           const result =
             frame.op === "list"
@@ -4179,6 +4202,29 @@ test("api", async (t) => {
     if (failure) throw failure;
     return value as T;
   };
+
+  const agentTelemetry = await withAgyAgent(
+    call(`/api/hosts/${agyHost.id}/telemetry`),
+  );
+  assert.equal(agentTelemetry.status, 200);
+  const agentResources = (agentTelemetry.body as {
+    telemetry: {
+      status: string;
+      cpuPercent: number | null;
+      cpuCount: number | null;
+      memory: { percent: number } | null;
+      disk: { percent: number } | null;
+      sampledAt: number | null;
+      error: string | null;
+    };
+  }).telemetry;
+  assert.equal(agentResources.status, "fresh");
+  assert.equal(agentResources.cpuPercent, 12.5);
+  assert.equal(agentResources.cpuCount, 4);
+  assert.equal(agentResources.memory?.percent, 50);
+  assert.equal(agentResources.disk?.percent, 50);
+  assert.equal(typeof agentResources.sampledAt, "number");
+  assert.equal(agentResources.error, null);
 
   const agySourcePreview = await withAgyAgent(
     call(

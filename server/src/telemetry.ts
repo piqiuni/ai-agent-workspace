@@ -2,6 +2,7 @@ import os from "node:os";
 import { statfsSync } from "node:fs";
 import type { HostConfig, HostRow } from "./db.js";
 import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-connection.js";
+import { agentExecForConfig } from "./agents.js";
 
 export type TelemetryStatus = "fresh" | "stale" | "unsupported" | "offline" | "error";
 
@@ -225,6 +226,18 @@ async function remoteTelemetry(config: HostConfig, now: number): Promise<HostTel
   return parseRemoteTelemetry(result.stdout, now);
 }
 
+async function agentTelemetry(config: HostConfig, now: number): Promise<HostTelemetry> {
+  const result = (await agentExecForConfig(config, REMOTE_TELEMETRY_SCRIPT, "")) as {
+    exitCode?: number;
+    stdout?: string;
+    stderr?: string;
+  };
+  if ((result.exitCode ?? 0) !== 0) {
+    throw new Error("agent telemetry command failed");
+  }
+  return parseRemoteTelemetry(result.stdout ?? "", now);
+}
+
 export function hostTelemetryCacheKey(userId: string, hostId: string): string {
   return `${userId}:${hostId}`;
 }
@@ -242,7 +255,7 @@ async function sampleUncached(
   previous: HostTelemetry | null,
   sampler?: HostTelemetrySampler,
 ): Promise<HostTelemetry> {
-  if (host.config.kind === "ws" || host.config.kind === "agent") {
+  if (host.config.kind === "ws") {
     const unsupported = empty("unsupported", "resource telemetry is not available for this Host type");
     cache.set(key, { value: unsupported, expiresAt: now + CACHE_TTL_MS });
     return unsupported;
@@ -253,7 +266,9 @@ async function sampleUncached(
       ? await sampler(host.config, now)
       : host.config.kind === "local"
         ? localTelemetry(now)
-        : await remoteTelemetry(host.config, now);
+        : host.config.kind === "ssh"
+          ? await remoteTelemetry(host.config, now)
+          : await agentTelemetry(host.config, now);
     cache.set(key, { value, expiresAt: value.expiresAt ?? now + CACHE_TTL_MS });
     return value;
   } catch (error) {

@@ -539,14 +539,19 @@ Host listings expose connection truthfulness alongside `status`:
 does not run a background retry loop, so an idle Host shows its last result
 rather than a live re-check.
 
-SSH classification is conservative: BatchMode suppresses stderr and `ssh`
-exits 255 for both unreachable and authentication failures, so those map to
-`unreachable` unless the connection state already reports `auth-required`.
+SSH proxy classification reads bounded stderr only to recognize stable OpenSSH
+authentication text and returns the fixed `ssh authentication failed`; raw
+stderr is never exposed. Managed-websocket SSH startup still does not capture
+stderr and remains conservatively `unreachable`.
 
 Telemetry is read-only and cached by the Gateway for 15 seconds. Local Hosts
 use the Gateway process's OS metrics; SSH Hosts run a bounded read-only
-`/proc`/`df` command on the remote machine. WS and Agent Hosts currently return
-`unsupported`. A failed refresh returns `stale` when a previous sample exists,
+`/proc`/`df` command on the remote machine. Agent Hosts run the same bounded
+script through the outbound Agent connector, so no inbound development-machine
+port is needed; POSIX Agent platforms report `unsupported` when the script
+identifies a non-Linux OS. The Windows Agent exec contract is not validated and
+may report `offline`. WS Hosts return `unsupported`. A failed refresh returns
+`stale` when a previous sample exists,
 or `offline` when no sample has ever succeeded. Every sample includes its
 sampling and expiry timestamps; clients must not treat an expired sample as
 current.

@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-11-29
-- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP5.3c-1 的 Host 恢复历史与 WP5.3c-2 的显式 Provider turn 失败事件历史已完成，未观测通知仍不由快照补猜；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同、WP5.2a 设备配对只读 Settings 切片已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP5.3c-2 Provider turn 终态失败历史已实现并验收（`npm test` 248/248，typecheck/build/HostDialog smoke 通过），认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
+- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP5.3c-1 的 Host 恢复历史与 WP5.3c-2 的显式 Provider turn 失败事件历史已完成，未观测通知仍不由快照补猜；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同、WP5.2a 设备配对只读 Settings 切片已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP5.3c-2 Provider turn 终态失败历史已实现并验收（`npm test` 248/248，typecheck/build/HostDialog smoke 通过），认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 
 ## GitHub 跟踪
@@ -245,6 +245,7 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [x] WP4.2e-11 Workspace verification 设置界面：项目 Workspace 管理复用 `GET /api/workspaces` 的 `verification`，逐条显示 `localRoot`、`hostRoot`、state、`verifiedAt` 和 adapter error；`Verify path` 只按 Workspace ID 调用 `POST /api/workspaces/:id/verify`，浏览器没有 `hostRoot`/`localRoot` 输入。WS/Agent 显示 `Unsupported`，缺失 Host 显示 `Host missing`，禁用 Host 显示 `Host disabled`；SSH 仍可验证并在离线/失败时显示原因。`localRoot` 持久写入协议仍未实现。
 - [x] WP4.2e-3 opaque media refs：上传和显式 Host 文件挂载返回持久化、随机的 `media=<token>`；token 绑定用户与 Host、支持重启后读取、Range 和文本 `/file`，跨用户/跨 Host/过期 token 统一返回 404；默认拒绝裸 `path`，legacy 读取仅在显式开关下保留。该 token 只是间接寻址句柄，不替代 verified Workspace 授权；transcript 路径不会批量铸造持久 ref。
 - [ ] WP4.3 通过 SSH/Agent 串联开发机，不要求开发机公网入站端口；保留当前 codex-hub Agent 兼容。
+- [x] WP4.3a Agent Host 低频遥测：`GET /api/hosts/:id/telemetry` 对 Agent Host 复用现有 outbound Agent `exec` 通道执行有界只读 `/proc`/`df` 脚本，不需要开发机公网入站端口；15 秒缓存、stale/offline 语义不变。WS Host 继续 unsupported；非 Linux 或 Agent 未连接/执行失败返回 unsupported/offline，不伪造指标。
 - [x] WP4.4 加入低频主机遥测：在线、CPU、内存、磁盘和数据更新时间；GPU 按厂商/驱动能力可选上报。
 - [x] WP4.4a 收敛可信遥测契约：Windows 不伪造 CPU 0%，SSH 采样异步且同 Host 并发去重，错误信息脱敏，非 Linux 明确为 unsupported，客户端显示 fresh/stale/offline/unsupported 与 expiresAt。
 - [ ] WP4.5 将资源展示用于人工选择和调度建议；初期不自动把任务发往机器。

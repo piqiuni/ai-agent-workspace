@@ -1,7 +1,7 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已完成并验证，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成；WP3 进行中；WP5.3a 只读审批、WP5.3b 持久化委派结果索引、WP5.3c-1 Host 失败/恢复事件历史、WP6.3a Host 生命周期事件持久化、WP5.4a 服务代理/本机及 Agent WebSocket、WP5.4b1 path-prefix Vite HMR 预览、WP5.4b2 hostname 真实 Edge 预览、WP5.4b3 SSH service forward manager + WSL Tier-1 Edge HMR、WP5.4b4a WSL managed-websocket Tier-1 以及 WP5.4b4b Tier-2 只读 preflight 已完成，WP5.3、WP5.4、WP5 总项仍未完成；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同与 WP5.2a Settings 配对只读前置均已完成相应切片；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP5.3c-2 Provider turn 终态失败历史已实现并验收（`npm test` 248/248，typecheck/build/HostDialog smoke 通过），认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已完成并验证，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成；WP3 进行中；WP5.3a 只读审批、WP5.3b 持久化委派结果索引、WP5.3c-1 Host 失败/恢复事件历史、WP6.3a Host 生命周期事件持久化、WP5.4a 服务代理/本机及 Agent WebSocket、WP5.4b1 path-prefix Vite HMR 预览、WP5.4b2 hostname 真实 Edge 预览、WP5.4b3 SSH service forward manager + WSL Tier-1 Edge HMR、WP5.4b4a WSL managed-websocket Tier-1 以及 WP5.4b4b Tier-2 只读 preflight 已完成，WP5.3、WP5.4、WP5 总项仍未完成；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同与 WP5.2a Settings 配对只读前置均已完成相应切片；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP5.3c-2 Provider turn 终态失败历史已实现并验收（`npm test` 248/248，typecheck/build/HostDialog smoke 通过），认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互；WP5.3a/5.3b 收件箱、WP5.3c-1 Host 失败/恢复历史、WP5.3c-2 Provider turn 终态失败历史、WP5.4a 服务代理、WP5.4b1 path-prefix HMR、WP5.4b2 hostname 预览、WP5.4b3 SSH forward manager + WSL Tier-1 SSH HMR、WP5.4b4a WSL managed-websocket Tier-1 及 WP5.4b4b Tier-2 只读 preflight 已完成；WP5.3c-2 Provider turn 终态失败历史已完成；WP5.4b4 真实 Tier-2、UI capability gate 与审批失效边界待推进
 - 下一步：等待 `zgca_pro6000` 专用账号、一次性 remote root、专用 SSH key 和 pinned known_hosts 准备完成后，使用 `npm run preflight:ssh-tier2 -- --profile zgca_pro6000 --preflight`（并显式设置 `CODEX_SSH_TIER2_ALLOW_NETWORK=1`）执行一次只读连接检查；通过后再验证 SSH WS 断线、审批 marker 失效与 HMR，最后决定 UI capability gate。并行继续用 WP3.1b 的请求清单/diagnose 验证 owner/queue/handoff 竞态及 Gateway 强杀/重启；WP6.3a 已提供 Host 生命周期历史，WP5.3c-2 已提供显式 Provider turn 终态失败事件源；快照补猜仍禁止。SSH PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
@@ -55,6 +55,15 @@
 - 测试：`server/test/unit.test.ts` 增加真实 transport/OpenSSH 文本的分类表；`server/test/codex-input.test.ts` 增加状态快照断言。
 - 验证：`npm run build:server`、`node --import tsx --test server/test/unit.test.ts server/test/codex-input.test.ts`（26/26）、`npm test`（231/231）、`npm run typecheck`。
 - 边界：未连接真实远端、未修改 UI SSH capability gate、未做真实 SSH 验收；SSH 代理仍丢弃 stderr，认证失败继续保守归为 `unreachable`。本次不改变 approval/输入 `outcome_unknown` 语义与不自动重放策略；WP4.6 主项与 Issue #5 保持 In Progress。
+
+### 2026-11-29 · WP4.3a Agent Host telemetry through outbound connector
+
+- 路由：`GET /api/hosts/:id/telemetry` 对 Agent Host 复用现有 Agent `exec` 请求/`execResult` 回执，执行与其他远端相同的 20 秒上限、只读 `/proc`、`getconf`、`df` 脚本；不监听开发机入站端口、不使用 SSH key、不访问默认 Agent 状态。
+- 语义：沿用 15 秒缓存和并发去重；Agent 未连接、执行失败或输出不完整归为 `offline`/`stale`，非 Linux 明确 `unsupported`，WS Host 继续 `unsupported`。错误只返回稳定摘要，不暴露 Agent 命令 stderr。
+- UI：HostDialog 已有 Resources 按钮与 `fresh/stale/offline/unsupported`、CPU/内存/磁盘展示，不新增写入口；推荐排序仍只取 local/SSH，未改变人工选择边界。
+- 测试：API Agent fixture 新增 `execResult` 编排，断言 Agent Host telemetry 为 `fresh`、CPU/内存/磁盘读数、采样时间和无错误；既有 WS unsupported 与 cache 回归保持。
+- 边界：非 Linux Agent 不提供指标；未接真实开发机 Agent，未覆盖 Agent 断线中途、exec 超时或权限错误的产品验收。未提交。
+- 验证：`npm run typecheck`、`node --import tsx --test --test-force-exit server/test/api.test.ts`、`npm test`、`npm run build`。
 
 ### 2026-11-29 · WP4.6c SSH/WS authentication failure classification
 
