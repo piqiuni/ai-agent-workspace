@@ -12,6 +12,7 @@
 npm run typecheck
 npm test
 npm run smoke:ssh-observer
+npm run smoke:local-observer -- <isolated-codex.exe>
 ```
 
 | 检查 | 结果 | 覆盖范围 |
@@ -23,6 +24,7 @@ npm run smoke:ssh-observer
 | `npm run smoke:providers` | 通过 | Playwright + 隔离 Hub + Codex/AGY fixture：Provider 能力筛选、原生 `/` 拦截、`@file` 选择；1440px/390px 输入草稿后刷新并重新选择会话，确认本地草稿恢复；无横向溢出 |
 | `npm run smoke:approval-inbox` | 通过 | Playwright + 隔离 Hub：审批与委派结果收件箱、Host failures and recovery 与 Session failures 区域、刷新失败清空、会话/Review 跳转、1440px/390px 无横向溢出 |
 | `npm run smoke:ssh-observer` | 默认拒绝 | 未设置 `CODEX_SSH_TIER2_OBSERVER_ALLOW=1` 时零网络；显式开启后才进入 Tier-2 隔离 SSH preflight，当前只检查路径/分支/CLI 版本并固定报告 `protocol=unavailable` |
+| `npm run smoke:local-observer -- <isolated-codex.exe>` | 通过 | 临时 `CODEX_HOME` 下真实启动 Codex app-server，仅执行 `initialize`、`initialized`、`thread/list`；清除真实凭据/代理，不发模型请求，不调用 `thread/start`/`turn/start`；本机 Codex `0.172.0` Windows 二进制已通过 |
 
 API smoke test 使用临时数据库、回环本地 Host 和独立测试用户；不调用真实模型，不访问生产数据。每次更新基线时应重新执行并记录提交号和结果。
 
@@ -62,7 +64,7 @@ Vite 将 `/api` 和 `/svc` 转发到 Hub，并为两条路径启用 WebSocket up
 | Ownership / Provider vocabulary | `contracts.ts`、SessionSummary | 已覆盖：稳定枚举、未知 owner 默认值 | `native-external` 与 `linked-readonly` 需要真实多端场景产生 |
 | WP0.4 entity identities | `contracts.ts`、SessionSummary | 已覆盖：Conversation tuple key 包含 Provider/实例/Host/native ID；默认实例规范化；旧 `projectId` alias 保持 Provider-native 语义 | Project/Workspace/Fork 尚无持久化，归类与迁移由 WP2 实现并测试 |
 | JSON 写操作幂等 | `Idempotency-Key` middleware、`operations` 表 | 已覆盖：UUID 校验、同请求重放、同进程并发 202、不同请求冲突、用户隔离、未决结果不重放 | 多进程并发不属于当前单 Hub 部署模型；真实断连恢复仍需进程级测试 |
-| Codex app-server protocol observer | `server/src/codexProtocolObserver.ts`、`server/src/rpc/host-connection.ts`、`server/src/routes/hosts.ts`、`server/test/codex-protocol-observer.test.ts`、`server/test/host-connection-observer.test.ts`、`server/test/host-connection-native.test.ts`、`server/test/api.test.ts` | 已覆盖：版本化 read-only descriptor；明确的 turn/item notification 白名单；thread/turn/item 身份与状态校验；绝对路径/错误脱敏；unknown method、unknown status、缺失字段和原始 transcript 不保留；HostConnection 独立观察订阅、unsubscribe、raw subscribe 兼容、listener 隔离和断线重连后的连接代次边界；Host-level SSE descriptor、`replay:none`、threadId 过滤、started/failed 事件、失败脱敏、raw 字段不泄露、连接关闭清理和 404/409/400/502 边界；测试专用 server-push fixture 固定验证四类通知顺序、ID 关联和 raw/observed 分层 | 尚未接入真实 Provider event stream；版本漂移、跨重连 cursor/replay、真实 Host reconnect 和真实客户端消费仍需专用 fixture；observer 仍无写权限，不能代替 transcript SSE 或 runtime success |
+| Codex app-server protocol observer | `server/src/codexProtocolObserver.ts`、`server/src/rpc/host-connection.ts`、`server/src/routes/hosts.ts`、`server/test/codex-protocol-observer.test.ts`、`server/test/host-connection-observer.test.ts`、`server/test/host-connection-native.test.ts`、`server/test/api.test.ts`、`scripts/smoke-codex-local-observer.mjs` | 已覆盖：版本化 read-only descriptor；明确的 turn/item notification 白名单；thread/turn/item 身份与状态校验；绝对路径/错误脱敏；unknown method、unknown status、缺失字段和原始 transcript 不保留；HostConnection 独立观察订阅、unsubscribe、raw subscribe 兼容、listener 隔离和断线重连后的连接代次边界；Host-level SSE descriptor、`replay:none`、threadId 过滤、started/failed 事件、失败脱敏、raw 字段不泄露、连接关闭清理和 404/409/400/502 边界；测试专用 server-push fixture 固定验证四类通知顺序、ID 关联和 raw/observed 分层；真实本机 Codex `0.172.0` app-server 的 initialize/thread/list 只读 smoke | 尚未接入真实 Provider `turn/*`/`item/*` event stream；版本漂移、跨重连 cursor/replay、真实 SSH Host reconnect 和真实客户端消费仍需专用 fixture；observer 仍无写权限，不能代替 transcript SSE 或 runtime success |
 | 委派运行时合同 | `delegationRuntime.ts`、`delegation_runtime_runs`、`delegation-runtime.test.ts`、`codexNativeAdapter.ts`、`codex-native-adapter.test.ts`、`hostExecutor.ts`、`host-executor.test.ts`、`host-connection-native.test.ts`、`fake_codex_app_server.py`、`structured_host_executor_fixture.py`、`structured-host-executor-wsl.test.mjs`、`api.test.ts`、`DelegationReviewDialog.tsx` | 已覆盖：ProviderAdapter descriptor/start/events/cancel/collect 类型与 fail-closed；HostExecutor v1 拒绝 `command`/`cwd`/`env`、绝对 root 与未知 profile；终端不可变、CAS revision、accepted-and-disconnected、取消竞态与结果收集失败进入 `outcome_unknown`、同 delegation 无 replay、重启回收；WP8.3a 覆盖取消竞态、结果脱敏与序列化边界、跨用户访问校验；Codex adapter 固定 native structured 方法、输入边界、taskPrompt 透传、事件/结果 schema、unsupported/unknown cancel；HostExecutor 在 resolver/runtime/transport 前执行 ownership/user/root/worktree/provider fail-closed，并通过真实 WebSocket HostConnection 覆盖 initialize、native start/events/collect/cancel、method-missing 和 transport disconnect；HTTP fixture 覆盖显式 Codex WS Host 的 dispatch confirmation、runtime start、events/collect、状态查询、latest summary、无 runtime 的 null 语义和终态 cancel 拒绝；WSL Tier-1 通过隔离 JSON-lines 进程再次验证成功、取消、伪造进程字段拒绝和断线 unknown；Review UI 仅展示 runtime summary，不新增执行权限 | 仍无真实 Provider 事件流、ACP、UI 执行入口或 acceptance runner；WebSocket fixture 只提供确定性 native protocol，不执行模型或 shell |
 | 敏感响应与非 JSON | Agent/service 创建、命令执行、媒体上传 | 已覆盖：token-bearing 创建、exec 和媒体请求不进入操作缓存；multipart 绕过 JSON 重放 | 未来新增敏感响应路由时须显式加入排除规则 |
 | 登录与用户隔离 | `/api/auth/*`、Host 归属检查 | 已覆盖：匿名/错误登录、用户隔离、篡改 Cookie | 增加多用户下 Agent Host/服务访问隔离验证 |

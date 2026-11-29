@@ -5,14 +5,12 @@
 - 本轮新增：WP8.3a 内部 ProviderAdapter/HostExecutor 合同、`delegation_runtime_runs` CAS 状态与 fake adapter 竞态测试完成；独立审查修复 dispatching/start、cancel/complete、collect 期间取消和终态回写竞态，并补充跨用户关联、token/path 脱敏、UTF-16 与序列化上限；新增单机 Codex native structured adapter，仅允许固定结构化方法并严格校验请求/事件/结果 schema；新增隔离 WSL Tier-1 structured fixture，通过 stdin/stdout JSON-lines 验证 start/events/cancel/collect、伪造 `command/cwd/env/shell` 拒绝与 transport disconnect → `outcome_unknown`；WSL shell runner 使用 base64 解码修复 Windows→WSL 参数变量丢失；新增按认证用户绑定的 DB HostExecutor resolver、verified Workspace root digest、Worktree identity 校验和 runtime HTTP 入口（start、状态、events、cancel），入口只允许确认后的可写 delegation 且只接受有界 taskPrompt；Host API 现在持久化受限 `providers` 能力声明；API fixture 已覆盖确认后的 HTTP runtime start、native events/collect、状态查询和终态 cancel 拒绝。仍未接 ACP、真实 Provider native event stream、UI 执行入口或 acceptance runner。
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互；WP5.3a/5.3b 收件箱、WP5.3c-1 Host 失败/恢复历史、WP5.3c-2 Provider turn 终态失败历史、WP5.4a 服务代理、WP5.4b1 path-prefix HMR、WP5.4b2 hostname 预览、WP5.4b3 SSH forward manager + WSL Tier-1 SSH HMR、WP5.4b4a WSL managed-websocket Tier-1 及 WP5.4b4b Tier-2 只读 preflight 已完成；WP5.3c-2 Provider turn 终态失败历史已完成；WP5.4b4 真实 Tier-2、UI capability gate 与审批失效边界待推进
-- 下一步：在隔离本机或已准备好的 Tier-2 主机上完成真实 Codex app-server 的只读、
-  版本化 protocol descriptor/observer 验收，覆盖 `initialize`、`thread` 和
-  `turn/*` 通知的有界脱敏观察；未知方法/schema 继续 fail closed，不把
-  `thread/start`/`turn/start` 映射为 delegation runtime。当前
-  `smoke:ssh-observer` 只完成前置隔离检查并固定报告 `protocol=unavailable`，
-  不代表协议已接通。通过后再验证 SSH WS 断线、审批 marker 失效与 HMR，最后决定
-  UI capability gate。SSH PTY、ACP 自动调度与真实 acceptance runner 在安全边界未
-  验收前保持关闭
+- 下一步：在真实本机 smoke 已覆盖 `initialize`/`thread/list` 的基础上，继续完成
+  `turn/*`/`item/*` event stream 的只读、版本化 descriptor/observer 验收；未知
+  方法/schema 继续 fail closed，不把 `thread/start`/`turn/start` 映射为
+  delegation runtime。随后在已准备好的 Tier-2 主机上复用同一合同，验证 SSH WS
+  断线、审批 marker 失效与 HMR，最后决定 UI capability gate。SSH PTY、ACP 自动
+  调度与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 - 最新回归：`npm test` 310/310、`npm run typecheck`、`npm run build` 和 `git diff --check` 通过。
 
@@ -170,6 +168,21 @@
   `node --check` 通过；默认 `npm run smoke:ssh-observer` 按预期拒绝网络。
 - 边界：真实 Codex app-server event stream 仍需在隔离本机/远程环境中完成
   initialize、只读通知和版本兼容验收；当前 preflight 只证明安全前置条件。
+
+### 2026-11-30 · WP3.1b local real Codex app-server read-only smoke
+
+- 新增 `scripts/smoke-codex-local-observer.mjs` 与
+  `smoke:local-observer`。脚本使用临时 `CODEX_HOME`、临时 workspace，清除
+  API key/token/proxy 环境变量，启动真实 Codex app-server WebSocket，并只执行
+  `initialize`、`initialized`、`thread/list`（带有界排序/数量参数）。
+- 明确禁止 `thread/start`、`turn/start`、模型请求、shell、session 写入和
+  delegation；连接失败、认证失败、协议失败和 spawn 错误均 fail closed。
+- 本机使用 Codex CLI `0.172.0` 的实际 Windows 二进制完成 smoke，输出
+  `initialized=true`、`threadList=true`、`model=false`、`shell=false`、
+  `threadStart=false`、`turnStart=false`；未使用真实账户、真实会话或模型端点。
+- 这证明真实 app-server 的初始化和只读 thread/list 可达，不证明
+  `turn/*`/`item/*` event stream、版本漂移、SSH 远程传输、ACP 或 delegation
+  runtime 已完成。
 
 ### 2026-11-29 · WP8.3a ProviderAdapter / HostExecutor runtime contract
 
