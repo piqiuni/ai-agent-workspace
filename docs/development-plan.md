@@ -172,6 +172,9 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 **优先级：P0。依赖：WP0.3、WP2 的最小索引。**
 
 - [ ] WP3.1 Codex 使用现有 app-server/rollout/owner 路径；保留原生 `/`、权限请求、stream、排队和打断能力。
+- [x] WP3.1a structured runtime capability gate：local、SSH 默认 proxy/显式 Codex、
+  以及显式声明 Codex 的 WS Host 可进入 runtime 评估；未声明或不匹配的 Host
+  继续 fail closed。该项不代表真实 Provider 已验收。
 - [ ] WP3.2 AGY 复用现有原生 conversation ID 与 stream-json 接口；写操作按 Host 所有权路由。
 - [ ] WP3.3 Claude Code 先发现并只读导入会话；随后单独验证 PTY 交互、控制键、权限提示和恢复。
 - [ ] WP3.4 每个 Provider 声明 discover/read/stream/send/interrupt/approval/fork/slash/mention 等能力；UI 按能力呈现，不伪装统一支持。

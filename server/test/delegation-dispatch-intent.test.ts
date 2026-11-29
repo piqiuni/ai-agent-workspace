@@ -173,6 +173,52 @@ test("evaluation blocks readonly, unverified Workspace and missing dependencies"
   assert.deepEqual(readyEvaluation.blockers, []);
 });
 
+test("structured runtime capability gate distinguishes SSH and WS advertisements", async () => {
+  const owner = createOwner("dispatch-capabilities");
+  const updateHost = (config: Record<string, unknown>) => {
+    db.prepare("UPDATE hosts SET config = ? WHERE id = ?").run(
+      JSON.stringify(config),
+      owner.host.id,
+    );
+  };
+  const evaluate = () => plan("dispatch-capabilities", owner);
+
+  updateHost({ name: "ssh default", kind: "ssh", sshTarget: "fixture.invalid" });
+  const sshDefault = await evaluateDelegationDispatch("dispatch-capabilities", evaluate().id);
+  assert.equal(sshDefault.blockers.includes("host_local"), false);
+
+  updateHost({
+    name: "ssh codex",
+    kind: "ssh",
+    sshTarget: "fixture.invalid",
+    providers: ["codex"],
+  });
+  const sshCodex = await evaluateDelegationDispatch("dispatch-capabilities", evaluate().id);
+  assert.equal(sshCodex.blockers.includes("host_local"), false);
+
+  updateHost({
+    name: "ssh other provider",
+    kind: "ssh",
+    sshTarget: "fixture.invalid",
+    providers: ["claude"],
+  });
+  const sshOther = await evaluateDelegationDispatch("dispatch-capabilities", evaluate().id);
+  assert.equal(sshOther.blockers.includes("host_local"), true);
+
+  updateHost({ name: "ws missing capability", kind: "ws", wsUrl: "ws://fixture.invalid" });
+  const wsMissing = await evaluateDelegationDispatch("dispatch-capabilities", evaluate().id);
+  assert.equal(wsMissing.blockers.includes("host_local"), true);
+
+  updateHost({
+    name: "ws codex",
+    kind: "ws",
+    wsUrl: "ws://fixture.invalid",
+    providers: ["codex"],
+  });
+  const wsCodex = await evaluateDelegationDispatch("dispatch-capabilities", evaluate().id);
+  assert.equal(wsCodex.blockers.includes("host_local"), false);
+});
+
 test("unknown execution outcomes block and are never replayed", async () => {
   const owner = createOwner("dispatch-unknown");
   const base = plan("dispatch-unknown", owner);

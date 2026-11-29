@@ -96,12 +96,26 @@ export async function evaluateDelegationDispatch(
     add("host_available", "fail", "target Host is disabled");
   } else {
     add("host_available", "pass");
+    const structuredCodexRuntime =
+      host.config.kind === "local"
+      || (
+        host.config.kind === "ssh"
+        && (
+          !Array.isArray(host.config.providers)
+          || host.config.providers.includes("codex")
+        )
+      )
+      || (
+        host.config.kind === "ws"
+        && Array.isArray(host.config.providers)
+        && host.config.providers.includes("codex")
+      );
     add(
       "host_local",
-      host.config.kind === "local" ? "pass" : "fail",
-      host.config.kind === "local"
+      structuredCodexRuntime ? "pass" : "fail",
+      structuredCodexRuntime
         ? null
-        : `fixture dispatch boundary requires a local Host; ${host.config.kind} is not supported`,
+        : "structured runtime requires a local Host or a WS Host that explicitly advertises Codex",
     );
     try {
       const scope = verifiedWorkspaceScope(userId, host, delegation.targetWorkspaceId);

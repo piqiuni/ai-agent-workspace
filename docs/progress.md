@@ -7,7 +7,7 @@
 - 当前工作包：WP3.1 · Codex Provider 原生交互；WP5.3a/5.3b 收件箱、WP5.3c-1 Host 失败/恢复历史、WP5.3c-2 Provider turn 终态失败历史、WP5.4a 服务代理、WP5.4b1 path-prefix HMR、WP5.4b2 hostname 预览、WP5.4b3 SSH forward manager + WSL Tier-1 SSH HMR、WP5.4b4a WSL managed-websocket Tier-1 及 WP5.4b4b Tier-2 只读 preflight 已完成；WP5.3c-2 Provider turn 终态失败历史已完成；WP5.4b4 真实 Tier-2、UI capability gate 与审批失效边界待推进
 - 下一步：为当前 runtime HTTP 入口接入明确版本化的 Codex native event stream（已新增隔离 synthetic app-server fixture，下一步接入 HostConnection structured path），再评估真实 Provider，保持同一 CAS/unknown 语义；随后等待 `zgca_pro6000` 专用账号、一次性 remote root、专用 SSH key 和 pinned known_hosts 准备完成后，使用 `npm run preflight:ssh-tier2 -- --profile zgca_pro6000 --preflight`（并显式设置 `CODEX_SSH_TIER2_ALLOW_NETWORK=1`）执行一次只读连接检查。通过后再验证 SSH WS 断线、审批 marker 失效与 HMR，最后决定 UI capability gate。SSH PTY、ACP 自动调度与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
-- 最新回归：`npm test` 297/297、`npm run typecheck`、`npm run build` 和 `git diff --check` 通过。
+- 最新回归：`npm test` 298/298、`npm run typecheck`、`npm run build` 和 `git diff --check` 通过。
 
 ## 已完成
 
@@ -28,6 +28,15 @@
 - [x] WP1.1：创建 Tauri 2 工程，复用 `web/` React UI；`npm run tauri:dev` 同时启动 Hub/Vite 并连接桌面 WebView。
 
 ## 本轮变更
+
+### 2026-11-30 · WP3.1/WP8 runtime capability gate
+
+- structured runtime 的 Host 能力门禁现在允许 `local`、SSH（`providers` 缺省或包含
+  `codex`）以及显式声明 `providers: ["codex"]` 的 WS Host；未声明能力的 WS、
+  排除 Codex 的 SSH 和 `agent` Host 继续 fail closed。
+- 新增回归测试覆盖 SSH 默认 proxy、显式 Codex、Provider 排除、WS 缺失/声明能力。
+- 该门禁仍只是 capability hint；确认后的 dispatch intent、verified Workspace、
+  root digest、Worktree identity 和 adapter fail-closed 校验仍是写入边界。
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
 
