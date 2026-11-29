@@ -12,7 +12,8 @@
   断线、审批 marker 失效与 HMR，最后决定 UI capability gate。SSH PTY、ACP 自动
   调度与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
-- 最新回归：`npm test` 310/310、`npm run typecheck`、`npm run build` 和 `git diff --check` 通过。
+- 最新回归：`npm test` 316/316、`npm run typecheck`、`npm run build`、
+  `npm run smoke:observer-ui`（1440px/390px）和 `git diff --check` 通过。
 
 ### 2026-11-30 · WP3.1b/WP5.4b4 zgca_pro6000 Tier-2 条件审计
 
@@ -43,9 +44,8 @@
 - 缺失/错误 token 返回 `403 csrf_token_invalid`，跨来源返回
   `403 csrf_origin_rejected`。未接入 pairing 登录，不改变 CSP/HSTS、Secure session
   Cookie、WebSocket 鉴权或 Relay。
-- 新增 `server/test/csrf.test.ts`（3 项）；定向测试 3/3。完整 typecheck 当前仍有
-  既有 `ProjectWorkspaceSettings.tsx` 对 `PathMapping.status` 的类型错误，未由本切片
-  引入。
+- 新增 `server/test/csrf.test.ts`（3 项）；定向测试 3/3。随后完成全量
+  `npm run typecheck`、`npm test`（316/316）和 `npm run build`，未发现类型回归。
 
 ### 2026-11-30 · WP4.4 HostDialog 资源自动刷新
 
@@ -78,6 +78,15 @@
   没有新增执行按钮、后端权限、自动调度或 synthetic fixture 生产化声明。
 - 修正前端版本判断以匹配后端 `CodexNativeStructuredAdapter` 的真实 descriptor
   version `"1"`；定向委派测试 17/17、typecheck 通过。
+
+### 2026-11-30 · WP10.2b Workspace memory 只读 UI
+
+- Workspace Settings 为已验证的 Workspace 增加只读 memory 面板，展示
+  `AGENTS.md`/`PROJECT_MEMORY.md` 的状态、条目 provenance、stale 标记和 diagnostics。
+- 面板只调用现有 `GET /api/workspaces/:id/memory`，未新增写入口；未验证 Workspace
+  不允许读取，diff-intent 仍只显示 blocked 结果。
+- 提交：`5f3abf1`。随后全量回归 `npm test`（316/316）、typecheck、build 和
+  observer UI smoke 均通过。
 
 ## 已完成
 

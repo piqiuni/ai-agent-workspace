@@ -4,7 +4,8 @@
 - 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP5.3c-1 的 Host 恢复历史与 WP5.3c-2 的显式 Provider turn 失败事件历史已完成，未观测通知仍不由快照补猜；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同、WP5.2a 设备配对只读 Settings 切片已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP4.4 HostDialog 资源自动刷新、WP4.5c Agent Host 推荐候选与排除原因、WP5.3c-2 Provider turn 终态失败历史已实现并验收；WP8.3a 已增加真实 stdin/stdout transport 的 WSL Tier-1 structured HostExecutor fixture，并新增受控 DB resolver 与 runtime HTTP 入口，覆盖 Host/Workspace/root digest/worktree 所有权复核与用户确认门槛（`npm test` 310/310），仍未接 ACP、真实 Provider native event stream、UI 执行入口或 acceptance runner
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 - 本轮补充：新增真实 WebSocket `HostConnection(kind: "ws")` native lifecycle fixture，覆盖 initialize、`codex/native/start|events|collect|cancel`、method-missing 和断线 `outcome_unknown`；API fixture 进一步覆盖显式 `providers: ["codex"]` 的 WS Host 从 dispatch confirmation 到 runtime start、events/collect、状态查询和终态 cancel 拒绝；新增独立的 `HostConnection.subscribeObserved()` 只读观察通道，验证通知脱敏、未知方法丢弃、取消订阅、listener 隔离和断线重连后的连接代次边界；新增测试专用 deterministic event-stream fixture，通过固定顺序的 `turn/started`、`item/started`、`item/completed`、`turn/completed` 验证 server-push 观察路径、错误/绝对路径脱敏和 raw/observed 通道边界；新增前端 `codexObserver.ts` 只读消费 helper，严格校验 descriptor 白名单、重连重新握手和事件投影；新增 `smoke:ssh-observer` 的 Tier-2 只读隔离 preflight，远端仅检查隔离目录、分支和 `codex --version`，明确输出 `protocol=unavailable`，不启动 app-server；新增 `smoke:local-observer`，在临时 `CODEX_HOME` 下真实启动本机 Codex app-server，仅执行 `initialize`、`initialized`、`thread/list`，不发模型请求或写入会话；新增 `smoke:local-turn-observer`，在同样隔离的真实 app-server 上由测试 harness 使用 loopback synthetic model 触发一次受控 turn，再由生产 observer parser 验证四类 turn/item 通知、bounded projection 和绝对路径脱敏；仍不代表真实外部模型或 SSH Tier-2 已完成。
-- 最新回归：`npm test` 310/310、`npm run typecheck`、`npm run build` 和 `git diff --check` 通过。
+- 最新回归：`npm test` 316/316、`npm run typecheck`、`npm run build`、
+  `npm run smoke:observer-ui`（1440px/390px）和 `git diff --check` 通过。
 
 ## GitHub 跟踪
 
@@ -511,6 +512,9 @@ app-server 尚未声明或实现 `codex/native/*` 方法，因此 transport/Prov
 - [x] WP10.1a 只读记忆 descriptor：三类 authority 分开，路径只绑定当前 `verified` Workspace root；`AGENTS.md`/`PROJECT_MEMORY.md` 本地与 SSH 有界读取，WS/Agent 明确 `platform_unsupported`。
 - [ ] WP10.2 建立用户级 `MEMORY.md` 索引，链接到项目级记忆；只在任务相关时按需检索。
 - [x] WP10.2a Workspace 只读索引：`GET /api/workspaces/:id/memory` 只列当前 Workspace 的两份文档与 `PROJECT_MEMORY.md` 条目；用户级 `MEMORY.md` 仅声明为 `unresolved`，不读 home 目录、不跨项目汇总。
+- [x] WP10.2b Workspace Settings 只读 memory 面板：已验证 Workspace 可查看
+  `AGENTS.md`/`PROJECT_MEMORY.md` 的文档状态、provenance、stale 标记和 diagnostics；
+  未验证 Workspace 保持不可读，未新增写权限。提交 `5f3abf1`。
 - [ ] WP10.3 记忆条目带来源、日期和适用范围；过期内容可标记并由用户修订。
 - [x] WP10.3a 条目 provenance 合同：`source`/`date`/`applies-to` 必需，支持 `status: stale` 与 `stale-reason`；缺字段或非法日期进入 diagnostics，不伪装为可用记忆。
 - [ ] WP10.4 Agent 提议的长期记忆变更以 Markdown Diff 呈现，用户确认后写入。
