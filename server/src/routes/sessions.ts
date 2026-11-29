@@ -30,6 +30,7 @@ import {
   authorizeMediaRefPath,
   resolveScopedHostPath,
   verifiedWorkspaceScope,
+  type VerifiedWorkspaceScope,
   WorkspaceScopeError,
 } from "../hostPathScope.js";
 import { verifyScopedHostRealPath } from "../hostPathRealPath.js";
@@ -251,14 +252,26 @@ sessionsRouter.post("/:id/sessions", requireUser, async (req: Request, res: Resp
     return;
   }
 
-  let workspace = null;
+  let workspaceScope: VerifiedWorkspaceScope | null = null;
   if (workspaceId) {
-    workspace = getWorkspace(context.userId, workspaceId);
+    const workspace = getWorkspace(context.userId, workspaceId);
     if (!workspace || workspace.hostId !== context.host.id) {
       res.status(404).json({ error: "workspace not found on this host", code: "not_found" });
       return;
     }
+    try {
+      workspaceScope = verifiedWorkspaceScope(context.userId, context.host, workspaceId);
+    } catch (error) {
+      if (error instanceof WorkspaceScopeError) {
+        res.status(error.status).json({ error: error.message, code: error.code });
+        return;
+      }
+      throw error;
+    }
   }
+  // Only the verified adapter report may name a session working directory.
+  // The stored Workspace row is a request, never path authority.
+  const workspaceCwd = workspaceScope?.root ?? null;
 
   if (provider === "claude-code") {
     res.status(409).json({
@@ -286,7 +299,7 @@ sessionsRouter.post("/:id/sessions", requireUser, async (req: Request, res: Resp
     try {
       const conversationId = crypto.randomUUID();
       const state = await openAgyConversation(context.userId, context.host, conversationId, {
-        cwd: workspace?.cwd ?? null,
+        cwd: workspaceCwd,
         create: true,
       });
       res.status(201).json({
@@ -320,7 +333,7 @@ sessionsRouter.post("/:id/sessions", requireUser, async (req: Request, res: Resp
   }
 
   const params: Record<string, unknown> = {};
-  if (workspace) params.cwd = workspace.cwd;
+  if (workspaceCwd) params.cwd = workspaceCwd;
   if (model) params.model = model;
   if (permission === "readonly") {
     params.approvalPolicy = "on-request";
@@ -343,7 +356,7 @@ sessionsRouter.post("/:id/sessions", requireUser, async (req: Request, res: Resp
     const mapped = mapThread(thread);
     const session = {
       ...mapped,
-      cwd: workspace?.cwd ?? mapped.cwd,
+      cwd: workspaceCwd ?? mapped.cwd,
       model: model || mapped.model,
       provider: "codex" as const,
     };

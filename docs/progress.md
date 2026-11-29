@@ -29,6 +29,15 @@
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
 
+### 2026-11-29 · WP4.2e-7 session cwd scope
+
+- 授权：`POST /api/hosts/:id/sessions` 带 `workspaceId` 时必须先通过 `verifiedWorkspaceScope`。Workspace 不属于当前用户或 Host 返回 `404 not_found`；没有 `verified` PathMapping 返回 `409 path_unverified`；语义不足返回 `409 platform_unknown`/`platform_unsupported`。
+- cwd：只使用映射中的 canonical `hostRoot`。Codex 传给 `thread/start`，AGY 传给 conversation create，响应 `session.cwd` 同步使用该值；Workspace 表里的 `cwd` 不再直接成为 Provider cwd。不带 `workspaceId` 的会话保持 Provider 默认 cwd。
+- 边界：WS/Agent 无法获得 verified path report，因此不能创建 Workspace-scoped session，也不借用 Gateway 文件系统。所有拒绝发生在 `connectionFor`/Provider 调用之前。
+- 测试：API fixture 将不带 Workspace 的 Codex 创建作为默认 cwd 基线，并覆盖跨 Host 404、未验证 Workspace 409 `path_unverified` 且 `thread/start` 调用数不增长。
+- 范围：exec、fork、PTY cwd 仍未接入；写委派与跨机器 `@` 继续待办。
+- 验证：`npm run typecheck`、`npm test`、`npm run build`、`git diff --check`。
+
 ### 2026-11-29 · WP4.2e-6 symlink realpath containment
 
 - 防线：新增 `server/src/hostPathRealPath.ts`。workspace-scoped token 在词法范围检查后再让 Host 解析真实根和目标；真实根必须仍等于 `PathMapping.hostRoot`，真实目标必须仍在真实根内。
@@ -36,7 +45,7 @@
 - SSH：参数化、有界、只读脚本，按序尝试 `realpath`、`readlink -f`、`python3 os.path.realpath`；无可用工具返回 `platform_unsupported`，传输失败返回 `host_offline`。WS/Agent 不借用 Gateway `fs`。
 - 接入：`POST /api/hosts/:id/media/ref`、`GET /media`、`GET /file` 和 `localImage` 解析共用该检查。上传 scope 保持 Hub 自己写入的 trust 语义，不受 workspace realpath 限制。
 - 测试：新增 `server/test/host-path-realpath.test.ts`（7 项）覆盖 local 正常文件、Workspace 内 junction/symlink 逃逸、缺失目标、SSH 正常/逃逸/缺失/工具不支持/离线/根变化、WS/Agent unsupported；API 覆盖 `/media/ref` 逃逸与缺失目标，以及直接插入 token 后 `GET /media` 的逃逸拒绝。
-- 范围：未接入 session cwd、fork、exec/PTY 与写委派；`legacy=1` 裸路径仍是 Host 级兼容通道。
+- 范围：session cwd 已由 WP4.2e-7 接入；fork、exec/PTY 与写委派仍未接入；`legacy=1` 裸路径仍是 Host 级兼容通道。
 - 验证：`npm run typecheck`、`npm test`、`npm run build`、`git diff --check`。
 
 ### 2026-11-29 · WP4.2e-5 media scope enforcement

@@ -446,6 +446,7 @@ Hub-owned read/archive state without modifying native histories.
 | GET | `/api/hosts/:id/sessions/:sid/stream` | SSE | `event: snapshot / turn / item / status / request-state / request / request-invalidated / error` |
 | GET | `/api/hosts/:id/requests` | - | `{ requests: [{ id, method, params, at }] }` |
 | POST | `/api/hosts/:id/requests/:requestId` | native result | `{ ok }` for requests without a `threadId` |
+| POST | `/api/hosts/:id/sessions` | `{ provider, workspaceId?, model?, permission? }` | 201 `{ provider, sessionId, session }` |
 | POST | `/api/hosts/:id/sessions/:sid/messages` | body | `{ ok, mode, turnId?, queued? }` |
 | POST | `/api/hosts/:id/sessions/:sid/interrupt` | `{ turnId? }` | `{ ok }` |
 | GET | `/api/hosts/:id/sessions/:sid/input-control` | - | `{ managed, channel, state, operationId? }` |
@@ -459,6 +460,14 @@ includes both. `q` filters title, preview, cwd, native ID, and Host name.
 Warnings identify a Host/Provider discovery failure without discarding results
 from other Providers or Hosts. `identityKey` must match the supplied Provider,
 Host, and native session ID when included.
+
+Creating a Provider-native session with `workspaceId` uses the verified
+`PathMapping.hostRoot` as its `cwd`; the stored Workspace row is only a request
+and never path authority. The Workspace must belong to this user and Host
+(`404 not_found` otherwise) and must have a `verified` mapping
+(`409 path_unverified` otherwise). WS and Agent Hosts cannot produce a verified
+path report, so they cannot create a Workspace-scoped session. The same
+canonical root is passed to Codex `thread/start` and AGY conversation creation.
 
 Read and archive state is Hub metadata, keyed by user and stable conversation
 identity. `readThroughAt` is monotonic: a stale client cannot move the read

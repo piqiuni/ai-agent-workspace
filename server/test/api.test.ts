@@ -1412,7 +1412,6 @@ test("api", async (t) => {
     headers: { "Idempotency-Key": crypto.randomUUID() },
     body: {
       provider: "codex",
-      workspaceId: rpcWorkspaceId,
       model: "gpt-test",
       permission: "readonly",
     },
@@ -1422,7 +1421,7 @@ test("api", async (t) => {
     (readonlySession.body as { sessionId: string }).sessionId,
     "thread-created-1",
   );
-  assert.equal((readonlySession.body as { session: { cwd: string } }).session.cwd, "/workspace/new-session");
+  assert.equal((readonlySession.body as { session: { cwd: string | null } }).session.cwd, null);
   const managedPath = `/api/hosts/${rpcHostId}/sessions/thread-created-1`;
   const unmanagedPath = `/api/hosts/${rpcHostId}/sessions/indexed-codex-thread-1`;
   assert.deepEqual((await call(`${managedPath}/input-control`)).body, {
@@ -1443,7 +1442,6 @@ test("api", async (t) => {
   assert.equal(managedThreadMaterialized, true);
   const readonlyStart = rpcCalls.find((entry) => entry.method === "thread/start");
   assert.deepEqual(readonlyStart?.params, {
-    cwd: "/workspace/new-session",
     model: "gpt-test",
     approvalPolicy: "on-request",
     sandbox: "read-only",
@@ -1466,6 +1464,52 @@ test("api", async (t) => {
   });
   assert.equal(crossHostWorkspaceSession.status, 404);
   assert.equal(rpcCalls.filter((entry) => entry.method === "thread/start").length, 2);
+
+  // A Workspace row alone is not path authority: the selected Host must have
+  // produced a verified mapping before its canonical root becomes a session cwd.
+  const unverifiedWorkspaceSession = await call(`/api/hosts/${rpcHostId}/sessions`, {
+    method: "POST",
+    body: { provider: "codex", workspaceId: rpcWorkspaceId },
+  });
+  assert.equal(unverifiedWorkspaceSession.status, 409);
+  assert.equal((unverifiedWorkspaceSession.body as { code?: string }).code, "path_unverified");
+  assert.equal(rpcCalls.filter((entry) => entry.method === "thread/start").length, 2);
+
+  // A dedicated verified mapping fixture stands in for an adapter report. The
+  // WS Host cannot run path verification itself, so only the persisted result
+  // can authorize this positive route test.
+  const verifiedScopeRoot = "/workspace/new-session";
+  const scopeMappingDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  const scopeMappingNow = Date.now();
+  scopeMappingDb.prepare(
+    `INSERT INTO path_mappings
+      (id, user_id, host_id, workspace_id, local_root, host_root, state, platform,
+       case_sensitivity, home_path, verified_at, error_code, error, created_at, updated_at)
+     VALUES (?, ?, ?, ?, NULL, ?, 'verified', 'posix', 'sensitive', NULL, ?,
+       NULL, NULL, ?, ?)`,
+  ).run(
+    crypto.randomUUID(),
+    userId,
+    rpcHostId,
+    rpcWorkspaceId,
+    verifiedScopeRoot,
+    scopeMappingNow,
+    scopeMappingNow,
+    scopeMappingNow,
+  );
+  scopeMappingDb.close();
+
+  const verifiedWorkspaceSession = await call(`/api/hosts/${rpcHostId}/sessions`, {
+    method: "POST",
+    body: { provider: "codex", workspaceId: rpcWorkspaceId },
+  });
+  assert.equal(verifiedWorkspaceSession.status, 201);
+  assert.equal(
+    (verifiedWorkspaceSession.body as { session: { cwd: string } }).session.cwd,
+    verifiedScopeRoot,
+  );
+  const verifiedStart = rpcCalls.filter((entry) => entry.method === "thread/start").at(-1);
+  assert.deepEqual(verifiedStart?.params, { cwd: verifiedScopeRoot });
 
   const unsupportedClaudeSession = await call(`/api/hosts/${rpcHostId}/sessions`, {
     method: "POST",
