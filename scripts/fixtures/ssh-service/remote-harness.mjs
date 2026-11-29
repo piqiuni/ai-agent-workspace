@@ -173,7 +173,14 @@ export function createWslRunner({ distro = "Ubuntu-24.04", user, wsl = "wsl.exe"
       return [wsl, ...base, ...argv];
     },
     run(argv, options = {}) {
-      return normalize(spawnSync(wsl, [...base, ...argv], {
+      const command = argv[0] === "sh" && argv[1] === "-c" && typeof argv[2] === "string"
+        ? [
+            "sh",
+            "-c",
+            `printf '%s' ${Buffer.from(argv[2]).toString("base64")} | base64 -d | sh`,
+          ]
+        : argv;
+      return normalize(spawnSync(wsl, [...base, ...command], {
         encoding: "utf8",
         windowsHide: true,
         timeout: options.timeoutMs ?? 15_000,
