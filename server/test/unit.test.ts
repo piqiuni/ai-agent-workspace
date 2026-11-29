@@ -50,6 +50,66 @@ test("session token is signed and expires", async () => {
   assert.equal(readSessionToken(undefined), null);
 });
 
+test("mention citations freeze only after an authorized read", async () => {
+  const {
+    buildMentionCitation,
+    frozenMentionCitation,
+    rememberMentionCitation,
+  } = await import("../dist/mentions.js");
+  const identity = {
+    providerId: "codex",
+    hostId: "host-mention",
+    nativeId: "thread-mention",
+  };
+  const citation = buildMentionCitation(
+    identity,
+    {
+      id: "thread-mention",
+      title: "Mention fixture",
+      cwd: null,
+      nativeProjectId: null,
+      projectId: null,
+      source: null,
+      updatedAt: 10,
+      createdAt: 5,
+      status: "idle",
+      model: null,
+      reasoningEffort: null,
+      preview: "fixture",
+      liveOwner: null,
+      ownership: "unknown",
+      rolloutPath: null,
+    },
+    [{
+      id: "turn-mention",
+      status: "completed",
+      startedAt: 10,
+      completedAt: 20,
+      durationMs: 10,
+      error: null,
+      items: [
+        { id: "user-mention", type: "userMessage", text: "question", media: [], raw: null },
+        { id: "tool-mention", type: "commandExecution", text: "secret", media: [], raw: null },
+        { id: "assistant-mention", type: "agentMessage", text: "answer", media: [], raw: null },
+      ],
+    }],
+  );
+  assert.equal(citation.snapshotState, "live");
+  assert.deepEqual(citation.items.map((entry) => entry.itemId), [
+    "user-mention",
+    "assistant-mention",
+  ]);
+  assert.doesNotMatch(citation.text, /secret/);
+
+  assert.equal(frozenMentionCitation("user-mention", citation.identityKey), null);
+  rememberMentionCitation("user-mention", citation);
+  const frozen = frozenMentionCitation("user-mention", citation.identityKey);
+  assert.equal(frozen?.snapshotState, "frozen");
+  assert.equal(frozen?.capturedAt, citation.capturedAt);
+  assert.ok((frozen?.frozenAt ?? 0) >= citation.capturedAt);
+  assert.equal(frozenMentionCitation("other-user", citation.identityKey), null);
+});
+
 test("media detection covers the formats the console renders", async () => {
   const { mediaKindOf } = await import("../dist/sessions.js");
   assert.equal(mediaKindOf("C:/tmp/a.png"), "image");

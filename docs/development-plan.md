@@ -300,12 +300,14 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 
 **优先级：P2。依赖：WP2、WP4、WP6。**
 
-- [ ] WP7.1 创建全局 Mention Resolver，以项目、Host、Provider、标题和最近活动定位会话。
-- [ ] WP7.2 默认生成只读引用包：摘要、用户选中的消息/产物、来源链接和时间戳；离线时标为冻结快照。
-- [ ] WP7.3 不自动复制完整 transcript；按需读取内容并记录引用来源和访问范围。
+- [x] WP7.1 创建全局 Mention Resolver，以项目、Host、Provider、标题和最近活动定位会话。
+- [x] WP7.2 默认生成只读引用包：摘要、用户选中的消息/产物、来源链接和时间戳；离线时标为冻结快照。
+- [x] WP7.3 不自动复制完整 transcript；按需读取内容并记录引用来源和访问范围。
 - [ ] WP7.4 原生 CLI `@file` 等输入不被工作台接管；跨会话引用必须以显式 UI 选择确认。
 
 **验收：**可从任意项目/Host/Provider 选择会话并只读引用；Agent 无法通过引用直接写源会话。
+
+**WP7.1–WP7.3 已完成切片：**`GET /api/sessions/mentions` 复用会话索引，按当前用户、Host、Provider、Project、状态和文本搜索定位会话，返回稳定 identity 与来源元数据，不读取 transcript。`POST /api/sessions/mentions/resolve` 必须显式指定 Provider/Host/native ID，并在 transcript 读取前重新执行同一发现；未知 native ID 返回 `404 not_found`。Codex 只读取 1–8 个 bounded turns，AGY 只调用 Agent `history`，Claude 明确拒绝。引用包仅包含用户/助手文本、摘要、来源链接、抓取时间和有限的 turn 元数据；工具输出、reasoning、审批、媒体被排除，文本上限 16,000 字符、最多 32 条 item。成功后最多缓存 200 份引用；后续 Host 不可达或来源退出索引时返回 `snapshotState: "frozen"` 的已授权快照，不从未授权 native ID 伪造内容。路径上不存在 send/start/queue/resume/fork/exec 或源会话状态写入。原生 Composer `@file` 未被接管；跨会话引用 UI chip 与 WP7.4 验收仍待后续切片。
 
 ## WP8 · 主 Agent 委派与调度
 

@@ -608,6 +608,17 @@ test("api", async (t) => {
   assert.equal(claudeEntry?.status, "unknown");
   assert.equal(claudeEntry?.unread, true);
 
+  const claudeMention = await call("/api/sessions/mentions/resolve", {
+    method: "POST",
+    body: {
+      provider: "claude-code",
+      hostId,
+      nativeId: claudeEntry?.nativeId,
+    },
+  });
+  assert.equal(claudeMention.status, 409);
+  assert.equal((claudeMention.body as { code?: string }).code, "conflict");
+
   const claudeStateRead = await call("/api/sessions/state", {
     method: "PATCH",
     headers: { "Idempotency-Key": crypto.randomUUID() },
@@ -1408,6 +1419,137 @@ test("api", async (t) => {
   assert.equal(codexEntry?.hostId, rpcHostId);
   assert.equal(codexEntry?.workspaceId, rpcWorkspaceId);
   assert.equal(codexEntry?.logicalProjectId, projectId);
+
+  const mentionIndex = await call(
+    `/api/sessions/mentions?provider=codex&host=${rpcHostId}&q=Indexed&limit=10`,
+  );
+  assert.equal(mentionIndex.status, 200);
+  const mention = (mentionIndex.body as {
+    mentions: Array<{
+      identityKey: string;
+      provider: string;
+      hostId: string;
+      nativeId: string;
+      workspaceId: string | null;
+      logicalProjectId: string | null;
+    }>;
+  }).mentions.find((entry) => entry.nativeId === "indexed-codex-thread-1");
+  assert.equal(mention?.provider, "codex");
+  assert.equal(mention?.hostId, rpcHostId);
+  assert.equal(mention?.workspaceId, rpcWorkspaceId);
+  assert.equal(mention?.logicalProjectId, projectId);
+  assert.equal(
+    mention?.identityKey,
+    `conversation:v1:["codex","default","${rpcHostId}","indexed-codex-thread-1"]`,
+  );
+
+  const mentionRpcStart = rpcCalls.length;
+  const mentionCitation = await call("/api/sessions/mentions/resolve", {
+    method: "POST",
+    body: {
+      provider: "codex",
+      hostId: rpcHostId,
+      nativeId: "indexed-codex-thread-1",
+      identityKey: mention?.identityKey,
+      turns: 2,
+    },
+  });
+  assert.equal(mentionCitation.status, 200);
+  const citation = (mentionCitation.body as {
+    citation: {
+      readOnly: boolean;
+      snapshotState: string;
+      identityKey: string;
+      source: { href: string };
+      items: Array<{ itemId: string; type: string; text: string }>;
+      text: string;
+      omittedItemIds: string[];
+    };
+  }).citation;
+  assert.equal(citation.readOnly, true);
+  assert.equal(citation.snapshotState, "live");
+  assert.equal(citation.identityKey, mention?.identityKey);
+  assert.equal(
+    citation.source.href,
+    `/api/hosts/${rpcHostId}/sessions/indexed-codex-thread-1`,
+  );
+  assert.deepEqual(
+    citation.items.map((entry) => entry.itemId),
+    ["source-user-message", "source-assistant-message"],
+  );
+  assert.match(citation.text, /context version one/);
+  assert.match(citation.text, /synthetic assistant response/);
+  assert.doesNotMatch(citation.text, /git status|commandExecution/);
+  assert.deepEqual(citation.omittedItemIds, []);
+  const mentionCalls = rpcCalls.slice(mentionRpcStart);
+  assert.ok(
+    mentionCalls.every(
+      (entry) => !/^(?:turn\/|thread\/start|thread\/fork|thread\/resume|thread\/queue\/)/.test(
+        entry.method,
+      ),
+    ),
+  );
+
+  const selectedMention = await call("/api/sessions/mentions/resolve", {
+    method: "POST",
+    body: {
+      provider: "codex",
+      hostId: rpcHostId,
+      nativeId: "indexed-codex-thread-1",
+      itemIds: ["source-assistant-message"],
+    },
+  });
+  assert.equal(selectedMention.status, 200);
+  assert.deepEqual(
+    (selectedMention.body as {
+      citation: { items: Array<{ itemId: string }> };
+    }).citation.items.map((entry) => entry.itemId),
+    ["source-assistant-message"],
+  );
+
+  const nonTextMention = await call("/api/sessions/mentions/resolve", {
+    method: "POST",
+    body: {
+      provider: "codex",
+      hostId: rpcHostId,
+      nativeId: "indexed-codex-thread-1",
+      itemIds: ["source-tool-call"],
+    },
+  });
+  assert.equal(nonTextMention.status, 409);
+  assert.equal((nonTextMention.body as { code?: string }).code, "conflict");
+
+  const mismatchedMention = await call("/api/sessions/mentions/resolve", {
+    method: "POST",
+    body: {
+      provider: "codex",
+      hostId: rpcHostId,
+      nativeId: "indexed-codex-thread-1",
+      identityKey: "conversation:v1:wrong",
+    },
+  });
+  assert.equal(mismatchedMention.status, 400);
+  assert.equal((mismatchedMention.body as { code?: string }).code, "validation_failed");
+
+  const transcriptReadsBeforeUnknown = rpcCalls.filter(
+    (entry) => entry.method === "thread/timeline/list" || entry.method === "thread/read",
+  ).length;
+  const unknownMention = await call("/api/sessions/mentions/resolve", {
+    method: "POST",
+    body: {
+      provider: "codex",
+      hostId: rpcHostId,
+      nativeId: "not-a-discoverable-session",
+    },
+  });
+  assert.equal(unknownMention.status, 404);
+  assert.equal((unknownMention.body as { code?: string }).code, "not_found");
+  assert.equal(
+    rpcCalls.filter(
+      (entry) => entry.method === "thread/timeline/list" || entry.method === "thread/read",
+    ).length,
+    transcriptReadsBeforeUnknown,
+  );
 
   const readonlySession = await call(`/api/hosts/${rpcHostId}/sessions`, {
     method: "POST",
@@ -2306,6 +2448,41 @@ test("api", async (t) => {
   assert.equal(agyPreview.kind, "context");
   assert.match(agyPreview.content, /AGY source prompt/);
   assert.match(agyPreview.content, /AGY source answer/);
+
+  const agyMentionIndex = await withAgyAgent(
+    call(`/api/sessions/mentions?provider=agy&host=${agyHost.id}&q=AGY`),
+  );
+  assert.equal(agyMentionIndex.status, 200);
+  assert.ok(
+    (agyMentionIndex.body as { mentions: Array<{ nativeId: string }> }).mentions.some(
+      (entry) => entry.nativeId === agySourceId,
+    ),
+  );
+  const agyMentionCitation = await withAgyAgent(
+    call("/api/sessions/mentions/resolve", {
+      method: "POST",
+      body: {
+        provider: "agy",
+        hostId: agyHost.id,
+        nativeId: agySourceId,
+        turns: 2,
+      },
+    }),
+  );
+  assert.equal(agyMentionCitation.status, 200);
+  const agyCitation = (agyMentionCitation.body as {
+    citation: { source: { href: string }; items: Array<{ itemId: string; text: string }> };
+  }).citation;
+  assert.equal(
+    agyCitation.source.href,
+    `/api/hosts/${agyHost.id}/agy/conversations/${agySourceId}`,
+  );
+  assert.deepEqual(
+    agyCitation.items.map((entry) => entry.itemId),
+    ["agy-source-user", "agy-source-assistant"],
+  );
+  assert.match(agyCitation.items.map((entry) => entry.text).join("\n"), /AGY source answer/);
+
   const agyContextForkResponse = await withAgyAgent(
     call("/api/sessions/forks", {
       method: "POST",
@@ -3209,6 +3386,17 @@ test("api", async (t) => {
   assert.equal(forbidden.status, 404);
   const forbiddenAgy = await call(`/api/hosts/${hostId}/agy/conversations`);
   assert.equal(forbiddenAgy.status, 404);
+  const forbiddenMentions = await call(`/api/sessions/mentions?host=${hostId}`);
+  assert.equal(forbiddenMentions.status, 404);
+  const forbiddenMentionResolve = await call("/api/sessions/mentions/resolve", {
+    method: "POST",
+    body: {
+      provider: "codex",
+      hostId,
+      nativeId: "indexed-codex-thread-1",
+    },
+  });
+  assert.equal(forbiddenMentionResolve.status, 404);
 
   // Tampered cookies never authenticate.
   const valid = cookie;

@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5/WP4.2e-6/WP4.2e-7/WP4.2e-8/WP4.2e-9/WP4.2e-10 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root、媒体 scope 授权、symlink realpath、session/exec/fork/PTY cwd 授权已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中；WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5/WP4.2e-6/WP4.2e-7/WP4.2e-8/WP4.2e-9/WP4.2e-10 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root、媒体 scope 授权、symlink realpath、session/exec/fork/PTY cwd 授权已完成；WP7.1–WP7.3 只读 Mention Resolver 与引用包已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：session、exec、fork 目标与本机 PTY cwd 均已接入 verified Workspace scope 与 Host realpath containment；下一切片补 `localRoot` ↔ `hostRoot` 映射 UI，并规划收窄 legacy `?path=` 兼容通道；随后实现只读跨机器 `@` 范围与显式写委派/Worktree 隔离，再补重连状态与更完整错误详情；并行独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：WP7.1–WP7.3 的只读搜索/引用 API 已完成；下一切片把跨会话引用接入显式 Composer chip，保持原生 `@file` 不被接管；随后补 `localRoot` ↔ `hostRoot` 映射 UI、收窄 legacy `?path=`，再实现显式写委派/Worktree 隔离；并行独立验证 Provider approval replay，验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,16 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP7.1–WP7.3 read-only mentions
+
+- 索引：新增 `GET /api/sessions/mentions`，复用 `/api/sessions` 的用户/Host/Provider/Project/status/文本发现路径；只返回稳定 identity、来源、Workspace/Project 和最近活动，不读取 transcript。
+- 引用：新增 `POST /api/sessions/mentions/resolve`。解析前用同一发现器确认当前用户、Host、Provider 确实能看到该 native ID；未知 ID 在 transcript 读取前返回 404。Codex 使用 `readSession` 的 1–8 bounded turns；AGY 只调用 Agent `history`；Claude 明确返回 409。引用包只抽取 user/assistant 文本，排除工具输出、reasoning、审批和媒体，并限制最多 32 条 item / 16,000 字符。
+- 冻结快照：成功引用最多缓存 200 份，按用户与 identity 隔离。后续 Host 不可达或来源退出索引时返回 `snapshotState: "frozen"`，保留原 `capturedAt` 并补 `frozenAt`；不从未授权 ID 伪造快照，Gateway 重启后缓存清空。
+- 只读边界：解析要求显式 Provider/Host/native ID 与匹配 `identityKey`；路径上没有 send、start、queue、resume、fork、exec 或源会话状态写入。原 Composer `@file` 逻辑未改动。
+- 测试：API fixture 覆盖 Codex 搜索与引用、工具输出排除、显式 item 选择、非文本 item 拒绝、identity mismatch、未知 native ID 404 且无 timeline/read、Claude 不可读，以及 AGY 搜索/引用；unit fixture 覆盖 live 引用、工具文本排除、跨用户冻结 miss 与 frozen 时间戳；只读断言检查解析期间没有写入类 RPC。
+- 范围：跨会话引用 UI chip 与 WP7.4 仍未完成；写委派和群聊未实现。
+- 验证：`npm run typecheck`、`npm test`（72/72）、`npm run build`、`git diff --check`。
 
 ### 2026-11-29 · WP4.2e-10 PTY cwd scope
 

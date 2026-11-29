@@ -16,6 +16,16 @@ import { discoverClaudeSessions } from "../claude.js";
 import { listAgyConversations, hostSupportsAgy } from "../agy.js";
 import { listSessions } from "../sessions.js";
 import { connectionFor } from "../hub.js";
+import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
+import {
+  boundedMentionItemIds,
+  boundedMentionTurns,
+  buildMentionCitation,
+  frozenMentionCitation,
+  MentionRequestError,
+  readMention,
+  rememberMentionCitation,
+} from "../mentions.js";
 
 export const conversationsRouter = express.Router();
 
@@ -189,6 +199,77 @@ async function discoverForHost(
   return sessions;
 }
 
+interface IndexedSessionFilters {
+  providers: ProviderId[];
+  hosts: HostRow[];
+  workspaces: WorkspaceRow[];
+  query: string;
+  archiveFilter: string;
+  statusFilter: string;
+  projectFilter: string;
+  limit: number;
+}
+
+async function discoverIndexedSessions(
+  userId: string,
+  filters: IndexedSessionFilters,
+): Promise<{
+  sessions: IndexedSession[];
+  warnings: Array<{ hostId: string; provider: ProviderId; message: string }>;
+}> {
+  const warnings: Array<{ hostId: string; provider: ProviderId; message: string }> = [];
+  const groups = await Promise.all(
+    filters.hosts.map((host) =>
+      discoverForHost(
+        userId,
+        host,
+        filters.providers,
+        filters.query,
+        filters.workspaces,
+        warnings,
+      ),
+    ),
+  );
+  const normalizedQuery = filters.query.toLowerCase();
+  const sessions = groups
+    .flat()
+    .filter((session) => {
+      if (filters.archiveFilter === "0" && session.archived) return false;
+      if (filters.archiveFilter === "1" && !session.archived) return false;
+      if (filters.statusFilter && session.status !== filters.statusFilter) return false;
+      if (filters.projectFilter && session.logicalProjectId !== filters.projectFilter) return false;
+      if (!normalizedQuery) return true;
+      return [
+        session.title,
+        session.preview,
+        session.cwd,
+        session.nativeId,
+        session.hostName,
+      ].some((value) => typeof value === "string" && value.toLowerCase().includes(normalizedQuery));
+    })
+    .sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0))
+    .slice(0, filters.limit);
+  return { sessions, warnings };
+}
+
+async function findDiscoverableSession(
+  userId: string,
+  host: HostRow,
+  provider: ProviderId,
+  nativeId: string,
+): Promise<IndexedSession | null> {
+  const warnings: Array<{ hostId: string; provider: ProviderId; message: string }> = [];
+  const sessions = await discoverForHost(
+    userId,
+    host,
+    [provider],
+    "",
+    listWorkspaces(userId),
+    warnings,
+  );
+  return sessions.find((session) => session.nativeId === nativeId) ?? null;
+}
+
 conversationsRouter.get("/", requireUser, async (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
   const providerFilter = String(req.query.provider ?? "");
@@ -222,32 +303,164 @@ conversationsRouter.get("/", requireUser, async (req: Request, res: Response) =>
     ? [providerFilter as ProviderId]
     : [...PROVIDER_IDS];
   const workspaces = listWorkspaces(user.id);
-  const warnings: Array<{ hostId: string; provider: ProviderId; message: string }> = [];
-  const groups = await Promise.all(
-    hosts.map((host) =>
-      discoverForHost(user.id, host, providers, query, workspaces, warnings),
-    ),
-  );
-  const normalizedQuery = query.toLowerCase();
-  const sessions = groups
-    .flat()
-    .filter((session) => {
-      if (archiveFilter === "0" && session.archived) return false;
-      if (archiveFilter === "1" && !session.archived) return false;
-      if (statusFilter && session.status !== statusFilter) return false;
-      if (projectFilter && session.logicalProjectId !== projectFilter) return false;
-      if (!normalizedQuery) return true;
-      return [
-        session.title,
-        session.preview,
-        session.cwd,
-        session.nativeId,
-        session.hostName,
-      ].some((value) => typeof value === "string" && value.toLowerCase().includes(normalizedQuery));
-    })
-    .sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0))
-    .slice(0, limit);
+  const { sessions, warnings } = await discoverIndexedSessions(user.id, {
+    providers,
+    hosts,
+    workspaces,
+    query,
+    archiveFilter,
+    statusFilter,
+    projectFilter,
+    limit,
+  });
   res.json({ sessions, nextCursor: null, warnings });
+});
+
+/**
+ * Read-only mention index. It shares the session discovery path so a mention
+ * cannot name a conversation the user cannot already see.
+ */
+conversationsRouter.get("/mentions", requireUser, async (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  const providerFilter = String(req.query.provider ?? "");
+  if (providerFilter && !PROVIDER_IDS.includes(providerFilter as ProviderId)) {
+    res.status(400).json({ error: "provider is invalid", code: "validation_failed" });
+    return;
+  }
+  const hostFilter = String(req.query.host ?? "");
+  if (hostFilter && !getHost(user.id, hostFilter)) {
+    res.status(404).json({ error: "host not found", code: "not_found" });
+    return;
+  }
+  const projectFilter = String(req.query.project ?? "");
+  const statusFilter = String(req.query.status ?? "");
+  const statuses = new Set(["running", "waiting", "idle", "error", "unknown"]);
+  if (statusFilter && !statuses.has(statusFilter)) {
+    res.status(400).json({ error: "status is invalid", code: "validation_failed" });
+    return;
+  }
+  const archiveFilter = String(req.query.archived ?? "0");
+  if (!["0", "1", "all"].includes(archiveFilter)) {
+    res.status(400).json({ error: "archived filter is invalid", code: "validation_failed" });
+    return;
+  }
+  const query = String(req.query.q ?? "").trim().slice(0, 160);
+  const limit = Math.min(Math.max(Number(req.query.limit ?? 50) || 50, 1), 100);
+  const hosts = listHosts(user.id).filter(
+    (host) => host.config.enabled !== false && (!hostFilter || host.id === hostFilter),
+  );
+  const providers = providerFilter ? [providerFilter as ProviderId] : [...PROVIDER_IDS];
+  const { sessions, warnings } = await discoverIndexedSessions(user.id, {
+    providers,
+    hosts,
+    workspaces: listWorkspaces(user.id),
+    query,
+    archiveFilter,
+    statusFilter,
+    projectFilter,
+    limit,
+  });
+  res.json({
+    mentions: sessions.map((session) => ({
+      id: session.id,
+      title: session.title,
+      provider: session.provider,
+      hostId: session.hostId,
+      hostName: session.hostName,
+      nativeId: session.nativeId,
+      identityKey: session.identityKey,
+      workspaceId: session.workspaceId,
+      logicalProjectId: session.logicalProjectId,
+      cwd: session.cwd,
+      status: session.status,
+      updatedAt: session.updatedAt,
+      archived: session.archived,
+    })),
+    warnings,
+  });
+});
+
+conversationsRouter.post("/mentions/resolve", requireUser, async (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const provider = String(body.provider ?? "");
+  const hostId = String(body.hostId ?? "");
+  const nativeId = String(body.nativeId ?? "");
+  if (
+    !PROVIDER_IDS.includes(provider as ProviderId) ||
+    !hostId ||
+    hostId.length > 500 ||
+    !nativeId ||
+    nativeId.length > 500 ||
+    /[\u0000-\u001f]/.test(hostId) ||
+    /[\u0000-\u001f]/.test(nativeId)
+  ) {
+    res.status(400).json({ error: "mention identity is invalid", code: "validation_failed" });
+    return;
+  }
+  const host = getHost(user.id, hostId);
+  if (!host) {
+    res.status(404).json({ error: "host not found", code: "not_found" });
+    return;
+  }
+  if (isHostDisabled(host.config)) {
+    res.status(409).json(disabledHostPayload());
+    return;
+  }
+  const identityKey = conversationIdentityKey({
+    providerId: provider as ProviderId,
+    hostId,
+    nativeId,
+  });
+  if (body.identityKey && String(body.identityKey) !== identityKey) {
+    res.status(400).json({ error: "mention identity does not match", code: "validation_failed" });
+    return;
+  }
+
+  try {
+    const turns = boundedMentionTurns(body.turns);
+    const itemIds = boundedMentionItemIds(body.itemIds);
+    // A native ID is not authorization by itself. Resolve must name a session
+    // the current user can already discover on this Host and Provider.
+    const discoverable = await findDiscoverableSession(
+      user.id,
+      host,
+      provider as ProviderId,
+      nativeId,
+    );
+    if (!discoverable) {
+      const frozen = frozenMentionCitation(user.id, identityKey);
+      if (frozen) {
+        res.json({ citation: frozen });
+        return;
+      }
+      res.status(404).json({ error: "mention source was not found", code: "not_found" });
+      return;
+    }
+    const source = await readMention(user.id, host, provider as ProviderId, nativeId, turns);
+    const workspace = workspaceFor(host.id, source.summary.cwd, listWorkspaces(user.id));
+    const citation = buildMentionCitation(source.identity, source.summary, source.turns, {
+      itemIds,
+      workspaceId: workspace?.id ?? null,
+    });
+    rememberMentionCitation(user.id, citation);
+    res.json({ citation });
+  } catch (error) {
+    if (error instanceof MentionRequestError) {
+      res.status(error.status).json({ error: error.message, code: error.code });
+      return;
+    }
+    if (error instanceof Error && /host is disabled/.test(error.message)) {
+      res.status(409).json(disabledHostPayload());
+      return;
+    }
+    const frozen = frozenMentionCitation(user.id, identityKey);
+    if (frozen) {
+      res.json({ citation: frozen });
+      return;
+    }
+    res.status(502).json({ error: (error as Error).message, code: "upstream_failed" });
+  }
 });
 
 conversationsRouter.patch("/state", requireUser, (req: Request, res: Response) => {

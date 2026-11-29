@@ -453,6 +453,8 @@ Hub-owned read/archive state without modifying native histories.
 | GET | `/api/hosts/:id/sessions/:sid/input-control` | - | `{ managed, channel, state, operationId? }` |
 | POST | `/api/hosts/:id/sessions/:sid/approvals/:approvalId` | `{ decision }` | `{ ok }` |
 | GET | `/api/sessions` | `host`, `project`, `provider`, `status`, `q`, `archived=0\|1\|all`, `limit` | `{ sessions, nextCursor, warnings }` |
+| GET | `/api/sessions/mentions` | same filters as `/api/sessions`; `limit<=100` | `{ mentions, warnings }` |
+| POST | `/api/sessions/mentions/resolve` | `{ provider, hostId, nativeId, identityKey?, turns?, itemIds? }` | `{ citation }` |
 | PATCH | `/api/sessions/state` | `{ provider, hostId, nativeId, identityKey?, archived?, readThroughAt? }` | `{ identityKey, archived, lastReadAt }` |
 
 The index scopes all discovery and state to the authenticated user's Hosts.
@@ -461,6 +463,31 @@ includes both. `q` filters title, preview, cwd, native ID, and Host name.
 Warnings identify a Host/Provider discovery failure without discarding results
 from other Providers or Hosts. `identityKey` must match the supplied Provider,
 Host, and native session ID when included.
+
+Mention search reuses the same user-scoped Host/Provider discovery as the
+session index. It never reads transcripts. `POST /api/sessions/mentions/resolve`
+requires an explicit Provider, Host, and native session ID (plus a matching
+`identityKey` when supplied), and then re-runs the same discovery before any
+transcript read. A native ID that the current user cannot discover on that Host
+and Provider returns `404 not_found`; it is not authorization by itself. Codex
+uses bounded `readSession` turns; AGY uses the Agent's read-only `history`
+operation; Claude Code returns `409 conflict` because its transcript is not
+readable. The successful response is a live, non-mutating citation containing
+identity, source link, summary, capture time, bounded turn metadata, and
+selected user/assistant text. Tool output, reasoning, approvals, media, and
+other execution surfaces are excluded. `turns` is clamped to 1–8, `itemIds` to
+32 IDs, and text to 16,000 characters. Missing or non-text selected IDs return
+`409 conflict`; malformed identity returns `400 validation_failed`.
+
+The Gateway keeps up to 200 successful citations in memory per user identity.
+If a later resolve cannot reach the Host, or the source is no longer in the
+discovery index, a previously authorized citation is returned with
+`snapshotState: "frozen"` and `frozenAt` set while `capturedAt` stays original.
+No snapshot is fabricated for a native ID that was never authorized. This cache
+does not survive a Gateway restart. No send, interrupt, start, fork, queue,
+resume, exec, or source-session state write occurs on this path. The existing
+Composer `@file` picker is unchanged; inserting a cross-session reference still
+requires an explicit UI choice and is not implemented yet.
 
 Creating a Provider-native session with `workspaceId` uses the verified
 `PathMapping.hostRoot` as its `cwd`; the stored Workspace row is only a request
