@@ -125,6 +125,16 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     await page.getByRole("button", { name: /example\.ts/ }).click();
     assert.equal(await input.inputValue(), "Review @src/example.ts ");
 
+    // The local draft must survive a reload, including on the mobile drawer.
+    await page.reload();
+    if (width === 390) {
+      await workbench.getByRole("button", { name: "Open session list" }).click();
+    }
+    await page.getByRole("button", { name: /^Resource baseline conversation/ }).click();
+    await page.waitForFunction(
+      () => document.querySelector('[aria-label="Message"]')?.value === "Review @src/example.ts ",
+    );
+
     const approvalRows = page.locator(".transcript-body .approval-row");
     fixture.send({ type: "approval-fixture", action: "publish", id: width, reason: "Fixture approval to expire" });
     const expiredRow = approvalRows.filter({ hasText: "Fixture approval to expire" });

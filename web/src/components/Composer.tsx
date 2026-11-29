@@ -24,6 +24,7 @@ import {
   type HostProviderCapability,
 } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
+import { readComposerDraft, writeComposerDraft } from '../lib/composerDraft';
 import { basename, formatBytes, shortId } from '../lib/format';
 import { isNativeSlashCommandCandidate } from '../lib/inputSemantics';
 import { mentionChipView, mentionProviderLabel, mentionSendError } from '../lib/mentions';
@@ -128,6 +129,15 @@ export function Composer({
     }
   }, [pendingKey]);
 
+  // Restore a local draft when the selected session changes. Drafts belong to
+  // one Host/session pair and never leave this device's storage.
+  useEffect(() => {
+    if (!hostId || !sessionId) return;
+    const draft = readComposerDraft(desktopBridge.storage, hostId, sessionId);
+    setText(draft?.text ?? '');
+    setPicker(null);
+  }, [hostId, sessionId]);
+
   const storePending = (next: PendingMessage[]) => {
     setPending(next);
     if (!pendingKey) return;
@@ -201,10 +211,20 @@ export function Composer({
 
   const resetDraft = () => {
     setText('');
+    if (hostId && sessionId) {
+      writeComposerDraft(desktopBridge.storage, hostId, sessionId, '');
+    }
     setAttachments([]);
     setPicker(null);
     setCitations([]);
     setMentionOpen(false);
+  };
+
+  const persistText = (next: string) => {
+    setText(next);
+    if (hostId && sessionId) {
+      writeComposerDraft(desktopBridge.storage, hostId, sessionId, next);
+    }
   };
 
   const pickerItems = picker?.kind === 'files' ? fileHits : [];
@@ -280,7 +300,7 @@ export function Composer({
   const chooseFile = (hit: FileHit) => {
     if (!picker) return;
     const mention = `@${hit.path} `;
-    setText(text.slice(0, picker.start) + mention + text.slice(picker.end));
+    persistText(text.slice(0, picker.start) + mention + text.slice(picker.end));
     setPicker(null);
   };
 
@@ -800,7 +820,7 @@ export function Composer({
           aria-label="Message"
           onChange={(event) => {
             const value = event.target.value;
-            setText(value);
+            persistText(value);
             syncPicker(value, event.target.selectionStart ?? value.length);
           }}
           onKeyDown={onKeyDown}

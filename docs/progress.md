@@ -29,6 +29,15 @@
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
 
+### 2026-11-29 · WP5.1a Composer local draft persistence
+
+- 缺口：Composer 草稿只存在 React state；切换会话、刷新浏览器或手机端被系统回收重载后，未发送文本会丢失，与 WP5“断线重连不丢草稿”验收不符。
+- 存储：新增纯模块 `web/src/lib/composerDraft.ts`，按 `codex.draft.<hostId>:<sessionId>` 写入设备本地 `DesktopBridge` 存储，记录 `text` 与 `updatedAt`；最多 32,000 字符，空/纯空白文本删除记录，损坏 payload 或存储异常只返回 `null`，不阻塞输入。
+- 接入：Composer 在 Host/会话切换时恢复对应草稿；输入、`@file` 插入同步保存；发送成功、排队或清空时删除。草稿只在本设备，不写 Hub、不跨设备同步，也不保存附件或引用 chip；被截断的 32,000 字符之后内容不恢复。
+- 测试：新增 `web/test/composer-draft.test.ts`（5 项），覆盖 Host/会话隔离、空白删除、损坏 payload、长度上限和存储异常；`scripts/smoke-provider-ui.mjs` 在 1440px 与 390px 真实 Edge 中新增“输入 `Review @src/example.ts ` → 刷新 → 重新选择会话 → 草稿恢复”断言。
+- 验证：`npm run typecheck`、`node --import tsx --test web/test/composer-draft.test.ts`（5/5）、`npm run smoke:providers`（1440px/390px 通过）。
+- 边界：WP5.1 主项仍未完成（远程浏览器真机验收、其他响应式流程未统一验收）；WP5.2 远程登录、配对短码消费、远程审批写操作与离线恢复仍未实现。该草稿不改变任何会话所有权或发送权限。
+
 ### 2026-11-29 · WP5.2a Settings device pairing read-only precondition
 
 - 缺口：`GET/POST /api/auth/device-pairing` 与 blocked/pending contract 已存在，但 Settings 没有入口；用户无法看到已有 intent、短码、过期时间，也无法区分“配对准备”与登录授权。
