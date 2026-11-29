@@ -68,6 +68,22 @@
   通过。该 adapter 仍未接入真实 Provider 或自动调度；下一步是受控单机
   HostExecutor/WSL Tier-1 fixture。
 
+### 2026-11-30 · WP3.1/WP8 Codex native HostExecutor seam
+
+- 新增 `server/src/hostExecutor.ts`，在 HostExecutor v1 请求进入 runtime
+  前重新解析并核对 user、Host、Workspace、root digest、worktree branch 和
+  directory ID；身份不存在或发生变化时分别返回 ownership/identity 错误。
+- HostExecutor 只允许当前 Codex structured adapter；AGY 等未接入 Provider 在
+  resolver、runtime store 和 transport 之前返回 `provider_adapter_unsupported`。
+  调用方不能注入 `command`、`cwd`、`env`、`shell` 或绝对 root。
+- 成功路径通过 `startRuntimeExecution` 接入已有 CAS 状态机；仍没有真实 DB
+  resolver、HTTP/RPC 路由、SSH/WSL fixture、ACP、真实模型或 acceptance runner。
+- 新增 `server/test/host-executor.test.ts`（7 项），覆盖结构化启动、四类伪造
+  进程字段、Workspace identity 变化和非 Codex fail-closed。
+- 验证：`npm test`（283/283）、`npm run typecheck`、`npm run build`、
+  `git diff --check`。下一步是受控 WSL Tier-1 fixture，并保持真实
+  acceptance runner 关闭。
+
 ### 2026-11-29 · WP5.1a Composer local draft persistence
 
 - 缺口：Composer 草稿只存在 React state；切换会话、刷新浏览器或手机端被系统回收重载后，未发送文本会丢失，与 WP5“断线重连不丢草稿”验收不符。

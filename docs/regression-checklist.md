@@ -16,7 +16,7 @@ npm test
 | 检查 | 结果 | 覆盖范围 |
 | --- | --- | --- |
 | `npm run typecheck` | 通过 | Hub 与 Web TypeScript 类型检查 |
-| `npm test` | 通过，276/276 | 编译加载、密码与会话签名、媒体类型识别、rollout 扫描、共享 API vocabulary、实体身份、幂等并发、disabled Host 守卫、Host 路径解析、API smoke test、Composer 本地草稿、设备配对 API/UI 投影、Host 表单投影、旧 Host 映射/media ref 保留与可选 SSH 字段显式清空、SSH/WS 断线与认证失败分类、Host 生命周期事件历史、显式 Provider turn 失败事件历史、委派运行时合同与 CAS、WP8.3a 取消竞态/结果脱敏与序列化/跨用户校验、Codex native structured adapter 合同、SSH fixture 契约和 Tier-2 preflight 审计 |
+| `npm test` | 通过，283/283 | 编译加载、密码与会话签名、媒体类型识别、rollout 扫描、共享 API vocabulary、实体身份、幂等并发、disabled Host 守卫、Host 路径解析、API smoke test、Composer 本地草稿、设备配对 API/UI 投影、Host 表单投影、旧 Host 映射/media ref 保留与可选 SSH 字段显式清空、SSH/WS 断线与认证失败分类、Host 生命周期事件历史、显式 Provider turn 失败事件历史、委派运行时合同与 CAS、WP8.3a 取消竞态/结果脱敏与序列化/跨用户校验、Codex native structured adapter 合同、HostExecutor ownership/root/worktree fail-closed、SSH fixture 契约和 Tier-2 preflight 审计 |
 | `npm run smoke:host-dialog` | 通过 | Playwright + 隔离 Hub + 禁用 SSH Host fixture：HostDialog 创建/编辑 `sshKnownHostsPath`/`codexSshTransport` 回写、默认 `proxy`、切换到非 SSH 后不提交这两项、390px 无横向溢出 |
 | `npm run smoke:device-pairing` | 通过 | Playwright + 隔离 Hub：Settings 显示 blocked → 创建 201 pending → 短码/过期 → 重复创建 409 → 清 Cookie 后 401；1440px/390px 无横向溢出 |
 | `npm run smoke:providers` | 通过 | Playwright + 隔离 Hub + Codex/AGY fixture：Provider 能力筛选、原生 `/` 拦截、`@file` 选择；1440px/390px 输入草稿后刷新并重新选择会话，确认本地草稿恢复；无横向溢出 |
@@ -60,7 +60,7 @@ Vite 将 `/api` 和 `/svc` 转发到 Hub，并为两条路径启用 WebSocket up
 | Ownership / Provider vocabulary | `contracts.ts`、SessionSummary | 已覆盖：稳定枚举、未知 owner 默认值 | `native-external` 与 `linked-readonly` 需要真实多端场景产生 |
 | WP0.4 entity identities | `contracts.ts`、SessionSummary | 已覆盖：Conversation tuple key 包含 Provider/实例/Host/native ID；默认实例规范化；旧 `projectId` alias 保持 Provider-native 语义 | Project/Workspace/Fork 尚无持久化，归类与迁移由 WP2 实现并测试 |
 | JSON 写操作幂等 | `Idempotency-Key` middleware、`operations` 表 | 已覆盖：UUID 校验、同请求重放、同进程并发 202、不同请求冲突、用户隔离、未决结果不重放 | 多进程并发不属于当前单 Hub 部署模型；真实断连恢复仍需进程级测试 |
-| 委派运行时合同 | `delegationRuntime.ts`、`delegation_runtime_runs`、`delegation-runtime.test.ts`、`codexNativeAdapter.ts`、`codex-native-adapter.test.ts` | 已覆盖：ProviderAdapter descriptor/start/events/cancel/collect 类型与 fail-closed；HostExecutor v1 拒绝 `command`/`cwd`/`env`、绝对 root 与未知 profile；终端不可变、CAS revision、accepted-and-disconnected、取消竞态与结果收集失败进入 `outcome_unknown`、同 delegation 无 replay、重启回收；WP8.3a 覆盖取消竞态、结果脱敏与序列化边界、跨用户访问校验；Codex adapter 固定 native structured 方法、输入边界、事件/结果 schema、unsupported/unknown cancel | 仅 fake adapter、Codex adapter transport seam 与 SQLite 测试；无真实 Provider 事件流、HostExecutor RPC、HTTP/UI 入口或 acceptance runner |
+| 委派运行时合同 | `delegationRuntime.ts`、`delegation_runtime_runs`、`delegation-runtime.test.ts`、`codexNativeAdapter.ts`、`codex-native-adapter.test.ts`、`hostExecutor.ts`、`host-executor.test.ts` | 已覆盖：ProviderAdapter descriptor/start/events/cancel/collect 类型与 fail-closed；HostExecutor v1 拒绝 `command`/`cwd`/`env`、绝对 root 与未知 profile；终端不可变、CAS revision、accepted-and-disconnected、取消竞态与结果收集失败进入 `outcome_unknown`、同 delegation 无 replay、重启回收；WP8.3a 覆盖取消竞态、结果脱敏与序列化边界、跨用户访问校验；Codex adapter 固定 native structured 方法、输入边界、事件/结果 schema、unsupported/unknown cancel；HostExecutor 在 resolver/runtime/transport 前执行 ownership/root/worktree/provider fail-closed | 仅 fake adapter、Codex adapter transport seam、HostExecutor seam 与 SQLite 测试；无真实 Provider 事件流、HostExecutor RPC、HTTP/UI 入口或 acceptance runner |
 | 敏感响应与非 JSON | Agent/service 创建、命令执行、媒体上传 | 已覆盖：token-bearing 创建、exec 和媒体请求不进入操作缓存；multipart 绕过 JSON 重放 | 未来新增敏感响应路由时须显式加入排除规则 |
 | 登录与用户隔离 | `/api/auth/*`、Host 归属检查 | 已覆盖：匿名/错误登录、用户隔离、篡改 Cookie | 增加多用户下 Agent Host/服务访问隔离验证 |
 | 设备配对前置 | `/api/auth/device-pairing`、SettingsDrawer | 已覆盖：匿名 GET 401、创建 201、pending 短码/过期、重复创建 409、Settings 原始状态/无授权文案、409/401 可见错误与 1440px/390px 布局 | 尚未消费短码、建立远程登录/会话或授予 Host 权限；无离线恢复 |
@@ -89,7 +89,7 @@ Vite 将 `/api` 和 `/svc` 转发到 Hub，并为两条路径启用 WebSocket up
 | HTTP 服务代理 | `/svc/:sid/*` | 已覆盖：WSL SSH Host 通过受限 stdio app-server fixture 返回 loopback HMR 页面；既有 local/Agent fixture 继续回归 | 受限 fixture 不代表真实 Codex app-server；仍需覆盖路径、查询、请求体、响应头、重定向、Referer 和未授权矩阵 |
 | WebSocket 服务映射 | `/svc/:sid/*` upgrade、SSH `ssh -N -L`、Agent `svcws` | 条件覆盖：proxy 与 managed-websocket 两条 WSL Tier-1 smoke 均由真实 Edge 验证 SSH `/svc/<id>/hmr`、`vite-hmr`、HMR 更新、浏览器关闭释放和远端停止断连；单测覆盖 1011 forward-exit | 仍需真实 Tier-2 Host、双向二进制/队列上限/未授权矩阵和 UI capability gate；SSH UI 继续只承诺 HTTP |
 
-自动覆盖以 `server/test/*.test.ts`、`web/test/*.test.ts` 和纳入 `npm test` 的 fixture/config tests 为准。当前 `npm test` 276/276 通过证明的是上述自动断言通过（包括 WP8.3a 的取消竞态、结果脱敏/序列化、跨用户校验和 Codex native structured adapter 合同），不代表上表“未覆盖”路径已经验收。
+自动覆盖以 `server/test/*.test.ts`、`web/test/*.test.ts` 和纳入 `npm test` 的 fixture/config tests 为准。当前 `npm test` 283/283 通过证明的是上述自动断言通过（包括 WP8.3a 的取消竞态、结果脱敏/序列化、跨用户校验、Codex native structured adapter 合同和 HostExecutor fail-closed seam），不代表上表“未覆盖”路径已经验收。
 
 ## 真实 Provider 验收约束
 
