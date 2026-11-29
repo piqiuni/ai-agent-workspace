@@ -14,7 +14,7 @@
   只读连接检查。通过后再验证 SSH WS 断线、审批 marker 失效与 HMR，最后决定 UI
   capability gate。SSH PTY、ACP 自动调度与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
-- 最新回归：`npm test` 303/303、`npm run typecheck`、`npm run build` 和 `git diff --check` 通过。
+- 最新回归：`npm test` 304/304、`npm run typecheck`、`npm run build` 和 `git diff --check` 通过。
 
 ## 已完成
 
@@ -96,6 +96,19 @@
 - 未知 method、缺失字段、控制字符和未知 turn status 均 fail closed。该切片没有接入
   ACP、PTY、真实模型或 delegation runtime 写入口；真实 Host event stream 仍需专用
   fixture 与版本兼容验收。
+
+### 2026-11-30 · WP3.1b HostConnection read-only observer subscription
+
+- `HostConnection` 新增独立的 `subscribeObserved(listener)` 通道。收到合法 Codex
+  notification 后先经过 `observeCodexNotification`，仅把版本化、bounded、脱敏的
+  观察事件发送给该通道；未知方法、坏 schema 和不支持的通知不会泄露。
+- 原有 `subscribe()` raw notification 通道保持兼容，观察 listener 抛错会被隔离，
+  不改变 transport、turn failure history、server request 或 pending approval 状态。
+- 新增 `server/test/host-connection-observer.test.ts`，使用真实本地 WebSocket
+  验证 initialize、turn completed 事件、绝对路径脱敏、未知 method 丢弃和 unsubscribe。
+- 验证：`npm test` 304/304、`npm run typecheck`、`npm run build`、
+  `git diff --check`。边界仍是只读观察，不启动模型、不接 ACP/PTY、不授予
+  delegation runtime 写权限。
 
 ### 2026-11-29 · WP8.3a ProviderAdapter / HostExecutor runtime contract
 

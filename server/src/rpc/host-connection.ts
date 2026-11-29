@@ -17,6 +17,10 @@ import { quote, remoteCommand, sshArgs, sshOptions } from "./ssh.js";
 import { SshForwardManager } from "./sshForwardManager.js";
 import { terminalTurnFailureFromNotification } from "../turnEvents.js";
 import { classifySshStderr } from "../sshFailure.js";
+import {
+  observeCodexNotification,
+  type ObservedCodexEvent,
+} from "../codexProtocolObserver.js";
 
 export interface HostConnectionRuntime {
   spawn: typeof spawn;
@@ -259,6 +263,7 @@ export class HostConnection {
   private managedChildren = new Set<ReturnType<typeof spawn>>();
   private managedChildErrors = new Map<ReturnType<typeof spawn>, Error>();
   private listeners = new Set<(event: HostEvent) => void>();
+  private observedListeners = new Set<(event: ObservedCodexEvent) => void>();
   private pendingRequests = new Map<string, {
     request: PendingRequest;
     nativeId: ServerRequest["id"];
@@ -300,8 +305,27 @@ export class HostConnection {
     return () => this.listeners.delete(listener);
   }
 
+  /**
+   * Subscribe to the bounded, read-only Codex protocol observation channel.
+   * Raw `subscribe` consumers retain the existing notification semantics.
+   */
+  subscribeObserved(listener: (event: ObservedCodexEvent) => void): () => void {
+    this.observedListeners.add(listener);
+    return () => this.observedListeners.delete(listener);
+  }
+
   private emit(event: HostEvent): void {
     for (const listener of this.listeners) listener(event);
+  }
+
+  private emitObserved(event: ObservedCodexEvent): void {
+    for (const listener of this.observedListeners) {
+      try {
+        listener(event);
+      } catch {
+        // Observation consumers are read-only and must not alter transport state.
+      }
+    }
   }
 
   /**
@@ -396,6 +420,8 @@ export class HostConnection {
       if (entry) this.invalidateRequest(entry.request);
       return;
     }
+    const observed = observeCodexNotification(notification);
+    if (observed) this.emitObserved(observed);
     this.emit(notification);
   }
 
