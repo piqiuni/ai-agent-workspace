@@ -14,6 +14,23 @@
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 - 最新回归：`npm test` 310/310、`npm run typecheck`、`npm run build` 和 `git diff --check` 通过。
 
+### 2026-11-30 · WP3.1b/WP5.4b4 zgca_pro6000 Tier-2 条件审计
+
+- `scripts/tier2-profiles/zgca_pro6000.env` 当前不存在，仓库仅保留不含凭据的
+  `.env.example` 模板；因此尚未执行真实开发机 observer 或 SSH WebSocket 验收。
+- 本机 `ssh -G zgca_pro6000` 显示该 alias 会落到用户 `root`、一个外部地址和自定义
+  端口。它不满足 Tier-2 隔离契约：不能复用 SSH alias、root、默认 `~/.ssh`、
+  默认 `CODEX_HOME` 或真实项目目录。
+- 解除条件：在目标主机创建专用非 root `aiaw-test` 账户，准备独立 SSH key 与 pinned
+  `known_hosts`，确认该账户可在隔离目录执行 `codex --version`；本机将 profile 写入
+  gitignored 的 `scripts/tier2-profiles/zgca_pro6000.env`，并为每次运行设置新的
+  `CODEX_SSH_TIER2_RUN_ID`。profile 必须使用直接可解析的 hostname/IP，不能依赖
+  `~/.ssh/config` 的跳板或用户覆盖。
+- 条件满足后才允许运行：
+  `CODEX_SSH_TIER2_PROFILE=zgca_pro6000 CODEX_SSH_TIER2_RUN_ID=<8-32位小写hex> CODEX_SSH_TIER2_OBSERVER_ALLOW=1 npm run smoke:ssh-observer -- --profile zgca_pro6000`。
+  该命令仍只执行只读 preflight；真实 app-server observer、SSH WS/HMR 和 UI capability
+  gate 需要单独验收。
+
 ## 已完成
 
 - [x] 确认产品方向：Windows 桌面 App 首发、单主机 Gateway、项目优先导航。
