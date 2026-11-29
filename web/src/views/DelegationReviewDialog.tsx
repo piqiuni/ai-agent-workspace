@@ -21,13 +21,15 @@ import { EmptyState, IconButton, Spinner } from '../components/ui';
 
 export function DelegationReviewDialog({
   hosts,
+  initialDelegationId = null,
   onClose,
 }: {
   hosts: Host[];
+  initialDelegationId?: string | null;
   onClose: () => void;
 }) {
   const [delegations, setDelegations] = useState<DelegationPlanRecord[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialDelegationId);
   const [delegation, setDelegation] = useState<DelegationPlanRecord | null>(null);
   const [execution, setExecution] = useState<DelegationExecution | null>(null);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);

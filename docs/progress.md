@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.6 已实现并验证；WP3 进行中；WP5.3a 只读审批收件箱已完成，WP5 仍有远程登录/部署及收件箱后续切片；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同均已完成相应切片
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.6 已实现并验证；WP3 进行中；WP5.3a 只读审批与 WP5.3b 持久化委派结果索引已完成，WP5.3 总项仍未完成，WP5 仍有远程登录/部署及收件箱后续切片；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同均已完成相应切片
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
-- 当前工作包：WP3.1 · Codex Provider 原生交互，以及 WP5.3 · “待我处理”收件箱（其中 WP5.3a 已完成）
-- 下一步：继续验证 WP3.1 的其他 server-request 类型、owner/queue/handoff 竞态及 Gateway 强杀/重启；推进 WP5.3b 的持久化委派结果索引，再基于 WP6.3 状态/事件模型设计会话失败与 Host 恢复历史；并推进 Tier-2 SSH 只读 preflight。SSH PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
+- 当前工作包：WP3.1 · Codex Provider 原生交互，以及 WP5.3 · “待我处理”收件箱（WP5.3a、WP5.3b 已完成）
+- 下一步：继续验证 WP3.1 的其他 server-request 类型、owner/queue/handoff 竞态及 Gateway 强杀/重启；基于 WP6.3 状态/事件模型设计 WP5.3c 会话失败与 Host 恢复历史；并推进 Tier-2 SSH 只读 preflight。SSH PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -37,6 +37,14 @@
 - 验证：`npm run typecheck`、`npm test`（167/167）、`npm run build`、`npm run smoke:approval-inbox`、`node --check scripts/smoke-codex-ssh-approval.mjs`、`git diff --check` 通过。
 - Review 修复：`GET /requests` 快照解释抽为纯函数 `scanApprovalRequests`，只有 `connected: true` 且 `hostStatus: "online"` 才计入成功扫描；断连时丢弃请求列表并把残留 `online` 归为 `unknown`。Host 列表请求失败时清除旧 inbox 与旧检查时间，避免陈旧审批继续显示。首次 Host 列表失败的空态改报“审批状态不可用”。同步修正 `scripts/smoke-codex-ssh-approval.mjs` 的新回执断言。
 - 未完成/风险：其他 server-request 类型只计数，不展示或操作；没有聚合持久化委派结果；当前 Host 在线状态不是恢复历史，也没有会话/turn 失败事件历史；真实 Codex CLI/SSH Host 与真实离线网络故障场景未验收。WP5.3 与 GitHub #6 保持进行中。
+
+### 2026-11-29 · WP5.3b persisted delegation results inbox
+
+- 能力：复用 `GET /api/delegations` 的持久化 plan + `execution`，在收件箱按只读 Delegation results 展示 terminal `failed` 与 `completed_with_diff`；按 `endedAt ?? updatedAt` 倒序，每 plan 最多一条。只接受持久化 execution 状态，不读取 queue、不根据 Host 当前在线状态推断历史，不展示 queued/running/canceled。
+- 操作边界：新增纯投影 `web/src/lib/delegationInbox.ts`；`Review` 只关闭收件箱并打开已有 `DelegationReviewDialog`，通过可选 `initialDelegationId` 预选对应 plan。预选与列表均不创建 dispatch intent、不 retry、不 cancel、不 cleanup、不 merge、不 apply、不 execute；没有新增服务端路由或执行能力。
+- UI/测试：`web/test/delegation-inbox.test.ts`（4 项）覆盖 terminal 过滤、排序、失败/差异字段与空投影；`scripts/smoke-delegation-inbox.mjs` 使用隔离 Hub，经现有 fixture executor 生成一个 `completed_with_diff` 和一个持久化 `failed`，验证空态、排序、Failed/Diff 行、预选 Review 跳转、零委派写请求及 1440px/390px 无横向溢出。
+- 验证：`npm run typecheck`、`npm test`（171/171）、`npm run build`、`npm run smoke:delegation-inbox`、`git diff --check`。
+- 未完成/风险：WP5.3 总项仍未完成；WP5.3c 的会话/turn 失败与 Host 恢复历史依赖 WP6.3 持久状态/事件模型；收件箱不重试、清理、合并或应用，真实 Provider 执行仍未启用。GitHub #6 保持进行中。
 
 ### 2026-11-29 · realpath test fixture isolation
 

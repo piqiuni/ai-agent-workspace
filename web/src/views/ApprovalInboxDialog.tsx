@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Inbox, RefreshCw, X } from 'lucide-react';
+import { ArrowRight, FileDiff, Inbox, RefreshCw, X } from 'lucide-react';
 import { api, ApiError, type Host } from '../lib/api';
 import {
   approvalInboxEmptyMessage,
@@ -8,6 +8,11 @@ import {
   type ApprovalInbox,
   type ApprovalInboxItem,
 } from '../lib/approvalInbox';
+import {
+  buildDelegationInbox,
+  type DelegationInbox,
+  type DelegationInboxItem,
+} from '../lib/delegationInbox';
 import { formatRelative, shortId } from '../lib/format';
 import { IconButton, StatusDot } from '../components/ui';
 
@@ -16,18 +21,24 @@ const REFRESH_INTERVAL_MS = 15_000;
 /**
  * Read-only view over pending Codex command/file-change approvals. Decisions
  * stay in the session composer, so this dialog never answers a request itself.
+ * Persisted delegation results are indexed from GET /api/delegations and open
+ * the existing Review dialog; neither path writes.
  */
 export function ApprovalInboxDialog({
   hosts,
   onClose,
   onOpenSession,
+  onReviewDelegation,
 }: {
   hosts: Host[];
   onClose: () => void;
   onOpenSession: (hostId: string, threadId: string) => void;
+  onReviewDelegation: (delegationId: string) => void;
 }) {
   const refreshing = useRef(false);
   const [inbox, setInbox] = useState<ApprovalInbox | null>(null);
+  const [delegationInbox, setDelegationInbox] = useState<DelegationInbox | null>(null);
+  const [delegationError, setDelegationError] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
@@ -40,6 +51,13 @@ export function ApprovalInboxDialog({
     const version = ++scanVersion.current;
     refreshing.current = true;
     setLoading(true);
+    const delegationRequest = api
+      .delegations()
+      .then((result) => ({ inbox: buildDelegationInbox(result.delegations), error: '' }))
+      .catch((cause) => ({
+        inbox: null,
+        error: messageOf(cause, 'Could not read delegation results'),
+      }));
     try {
       const currentHosts = (await api.hosts()).hosts.filter(
         (host) => host.enabled !== false,
@@ -59,14 +77,20 @@ export function ApprovalInboxDialog({
           }
         }),
       );
+      const delegations = await delegationRequest;
       if (version === scanVersion.current) {
         setInbox(buildApprovalInbox(scans));
+        setDelegationInbox(delegations.inbox);
+        setDelegationError(delegations.error);
         setCheckedAt(Date.now());
         setError('');
       }
     } catch (cause) {
+      const delegations = await delegationRequest;
       if (version === scanVersion.current) {
         setInbox(null);
+        setDelegationInbox(delegations.inbox);
+        setDelegationError(delegations.error);
         setCheckedAt(null);
         setError(messageOf(cause, 'Could not check pending approvals'));
       }
@@ -100,6 +124,7 @@ export function ApprovalInboxDialog({
 
   const items = inbox?.items ?? [];
   const problems = inbox?.problems ?? [];
+  const delegationItems = delegationInbox?.items ?? [];
 
   return (
     <div className="dialog-layer" role="presentation">
@@ -113,7 +138,11 @@ export function ApprovalInboxDialog({
           <Inbox size={14} aria-hidden="true" />
           <h2>Approval inbox</h2>
           <div className="dialog-head-meta">
-            {inbox ? `${items.length} listed` : !loading && error ? 'Unavailable' : 'Checking hosts'}
+            {inbox || delegationInbox
+              ? `${items.length + delegationItems.length} listed`
+              : !loading && error
+                ? 'Unavailable'
+                : 'Checking hosts'}
             {checkedAt ? <span className="approval-inbox-checked">
               {formatRelative(checkedAt)}
             </span> : null}
@@ -130,44 +159,121 @@ export function ApprovalInboxDialog({
         <div className="dialog-body">
           {error ? <div className="field-error">{error}</div> : null}
 
-          {loading && !inbox ? (
+          {loading && !inbox && !delegationInbox ? (
             <div className="settings-loading">Checking hosts</div>
-          ) : items.length === 0 ? (
-            <div className="settings-loading">
-              {approvalInboxEmptyMessage(inbox, Boolean(error))}
-            </div>
           ) : (
-            <div className="approval-inbox-list">
-              {items.map((item) => (
-                <ApprovalRow
-                  key={item.key}
-                  item={item}
-                  onOpen={() => onOpenSession(item.hostId, item.threadId)}
-                />
-              ))}
-            </div>
-          )}
-
-          {inbox && inbox.otherRequests > 0 ? (
-            <div className="approval-inbox-other">
-              {inbox.otherRequests} other pending request
-              {inbox.otherRequests === 1 ? '' : 's'} not listed
-            </div>
-          ) : null}
-
-          {problems.length > 0 ? (
-            <div className="approval-inbox-problems">
-              {problems.map((problem) => (
-                <div className="approval-inbox-problem" key={problem.hostId}>
-                  <StatusDot status={problem.hostStatus} />
-                  <span className="approval-inbox-problem-host">{problem.hostName}</span>
-                  <span className="approval-inbox-problem-text">{problem.message}</span>
+            <>
+              {items.length === 0 ? (
+                <div className="settings-loading">
+                  {approvalInboxEmptyMessage(inbox, Boolean(error))}
                 </div>
-              ))}
-            </div>
-          ) : null}
+              ) : (
+                <div className="approval-inbox-list">
+                  {items.map((item) => (
+                    <ApprovalRow
+                      key={item.key}
+                      item={item}
+                      onOpen={() => onOpenSession(item.hostId, item.threadId)}
+                    />
+                  ))}
+                </div>
+              )}
+
+              {inbox && inbox.otherRequests > 0 ? (
+                <div className="approval-inbox-other">
+                  {inbox.otherRequests} other pending request
+                  {inbox.otherRequests === 1 ? '' : 's'} not listed
+                </div>
+              ) : null}
+
+              {problems.length > 0 ? (
+                <div className="approval-inbox-problems">
+                  {problems.map((problem) => (
+                    <div className="approval-inbox-problem" key={problem.hostId}>
+                      <StatusDot status={problem.hostStatus} />
+                      <span className="approval-inbox-problem-host">{problem.hostName}</span>
+                      <span className="approval-inbox-problem-text">{problem.message}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
+              <section className="approval-inbox-section">
+                <div className="approval-inbox-section-head">
+                  <span>Delegation results</span>
+                  {delegationInbox ? (
+                    <span className="approval-inbox-count">{delegationItems.length}</span>
+                  ) : null}
+                </div>
+                {delegationError ? (
+                  <div className="field-error">{delegationError}</div>
+                ) : null}
+                {delegationItems.length === 0 ? (
+                  <div className="settings-loading">
+                    {delegationInbox
+                      ? 'No failed or reviewable delegation results'
+                      : delegationError
+                        ? 'Delegation results unavailable'
+                        : 'Checking delegation results'}
+                  </div>
+                ) : (
+                  <div className="approval-inbox-list">
+                    {delegationItems.map((item) => (
+                      <DelegationResultRow
+                        key={item.key}
+                        item={item}
+                        onReview={() => onReviewDelegation(item.delegationId)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
+            </>
+          )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function DelegationResultRow({
+  item,
+  onReview,
+}: {
+  item: DelegationInboxItem;
+  onReview: () => void;
+}) {
+  const failed = item.status === 'failed';
+  const at = item.endedAt ?? item.updatedAt;
+  const detail = failed
+    ? item.error ?? item.errorCode ?? 'Execution failed'
+    : `${item.changedFiles} changed file${item.changedFiles === 1 ? '' : 's'}${
+        item.baseBranch ? ` on ${item.baseBranch}` : ''
+      }`;
+  return (
+    <div className="approval-inbox-row">
+      <span className={`chip ${failed ? 'chip--bad' : 'chip--ok'}`}>
+        {failed ? 'Failed' : 'Diff'}
+      </span>
+      <div className="approval-inbox-copy">
+        <span className="approval-inbox-host" title={`${item.sourceAgentName} (${item.delegationId})`}>
+          {item.sourceAgentName} · {shortId(item.targetHostId)}
+        </span>
+        <span className="approval-inbox-summary">{detail}</span>
+        <span className="approval-inbox-meta">
+          {item.targetProviderId} / {item.permission} · {shortId(item.delegationId, 8)} ·{' '}
+          {formatRelative(at)}
+        </span>
+      </div>
+      <button
+        type="button"
+        className="button button--small button--ghost"
+        aria-label={`Review delegation ${shortId(item.delegationId, 8)}`}
+        onClick={onReview}
+      >
+        <FileDiff size={12} aria-hidden="true" />
+        Review
+      </button>
     </div>
   );
 }

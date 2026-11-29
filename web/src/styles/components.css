@@ -3534,6 +3534,26 @@ body {
   font-size: 11px;
 }
 
+.approval-inbox-section {
+  margin-top: 10px;
+}
+
+.approval-inbox-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.approval-inbox-count {
+  color: var(--faint);
+  font-family: var(--mono-font);
+  font-size: 10.5px;
+}
+
 .approval-inbox-problem {
   display: flex;
   align-items: center;

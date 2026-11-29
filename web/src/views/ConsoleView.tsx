@@ -62,6 +62,7 @@ import { TerminalPanel } from '../components/TerminalPanel';
 import { EmptyState, IconButton, Spinner, StatusDot } from '../components/ui';
 import { HostDialog } from './HostDialog';
 import { ApprovalInboxDialog } from './ApprovalInboxDialog';
+import { DelegationReviewDialog } from './DelegationReviewDialog';
 import { SettingsDrawer } from './SettingsDrawer';
 import { ServicesDialog } from './ServicesDialog';
 import { NewSessionDialog } from './NewSessionDialog';
@@ -235,6 +236,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   >(null);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(false);
+  const [delegationReview, setDelegationReview] = useState<{ initialId: string | null } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [artifactOpen, setArtifactOpen] = useState(
@@ -1472,6 +1474,18 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             setInboxOpen(false);
             selectSession(hostId, threadId);
           }}
+          onReviewDelegation={(delegationId) => {
+            setInboxOpen(false);
+            setDelegationReview({ initialId: delegationId });
+          }}
+        />
+      ) : null}
+
+      {delegationReview ? (
+        <DelegationReviewDialog
+          hosts={hosts}
+          initialDelegationId={delegationReview.initialId}
+          onClose={() => setDelegationReview(null)}
         />
       ) : null}
 
