@@ -104,6 +104,7 @@ export async function executeHostExecutorRequest(
       workspaceId: request.workspace.id,
       permission: request.policy.permission,
       taskPrompt: request.policy.taskPrompt,
+      cancelEpoch: request.policy.cancelEpoch,
     },
     dependencies.now,
   );

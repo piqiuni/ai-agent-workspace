@@ -16,7 +16,7 @@ npm test
 | 检查 | 结果 | 覆盖范围 |
 | --- | --- | --- |
 | `npm run typecheck` | 通过 | Hub 与 Web TypeScript 类型检查 |
-| `npm test` | 通过，284/284 | 编译加载、密码与会话签名、媒体类型识别、rollout 扫描、共享 API vocabulary、实体身份、幂等并发、disabled Host 守卫、Host 路径解析、API smoke test、Composer 本地草稿、设备配对 API/UI 投影、Host 表单投影、旧 Host 映射/media ref 保留与可选 SSH 字段显式清空、SSH/WS 断线与认证失败分类、Host 生命周期事件历史、显式 Provider turn 失败事件历史、委派运行时合同与 CAS、WP8.3a 取消竞态/结果脱敏与序列化/跨用户校验、Codex native structured adapter 合同、HostExecutor ownership/user/root/worktree fail-closed 与 taskPrompt 透传、SSH fixture 契约和 Tier-2 preflight 审计 |
+| `npm test` | 通过，284/284 | 编译加载、密码与会话签名、媒体类型识别、rollout 扫描、共享 API vocabulary、实体身份、幂等并发、disabled Host 守卫、Host 路径解析、API smoke test、Composer 本地草稿、设备配对 API/UI 投影、Host 表单投影、旧 Host 映射/media ref 保留与可选 SSH 字段显式清空、SSH/WS 断线与认证失败分类、Host 生命周期事件历史、显式 Provider turn 失败事件历史、委派运行时合同与 CAS、WP8.3a 取消竞态/结果脱敏与序列化/跨用户校验、Codex native structured adapter 合同、HostExecutor ownership/user/root/worktree fail-closed、taskPrompt/cancelEpoch 透传、SSH fixture 契约和 Tier-2 preflight 审计 |
 | `npm run smoke:host-dialog` | 通过 | Playwright + 隔离 Hub + 禁用 SSH Host fixture：HostDialog 创建/编辑 `sshKnownHostsPath`/`codexSshTransport` 回写、默认 `proxy`、切换到非 SSH 后不提交这两项、390px 无横向溢出 |
 | `npm run smoke:device-pairing` | 通过 | Playwright + 隔离 Hub：Settings 显示 blocked → 创建 201 pending → 短码/过期 → 重复创建 409 → 清 Cookie 后 401；1440px/390px 无横向溢出 |
 | `npm run smoke:providers` | 通过 | Playwright + 隔离 Hub + Codex/AGY fixture：Provider 能力筛选、原生 `/` 拦截、`@file` 选择；1440px/390px 输入草稿后刷新并重新选择会话，确认本地草稿恢复；无横向溢出 |

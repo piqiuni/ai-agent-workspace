@@ -1226,7 +1226,7 @@ export function insertDelegationRuntimeRun(
        (execution_id, user_id, delegation_id, provider_id, host_id, workspace_id,
         state, revision, cancel_epoch, adapter_version, created_at, updated_at)
      SELECT ?, ?, delegation.id, ?, delegation.target_host_id, delegation.target_workspace_id,
-            'queued', 0, 0, ?, ?, ?
+            'queued', 0, ?, ?, ?, ?
      FROM delegations AS delegation
      JOIN hosts AS host
        ON host.id = delegation.target_host_id AND host.user_id = delegation.user_id
@@ -1244,6 +1244,7 @@ export function insertDelegationRuntimeRun(
     input.executionId,
     input.userId,
     input.providerId,
+    input.cancelEpoch ?? 0,
     input.adapterVersion,
     now,
     now,

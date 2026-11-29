@@ -544,6 +544,7 @@ export interface DelegationRuntimeInsert {
   hostId: string;
   workspaceId: string;
   adapterVersion: string | null;
+  cancelEpoch?: number;
   now?: number;
 }
 
@@ -588,6 +589,7 @@ export interface StartRuntimeInput {
   workspaceId: string;
   permission: DelegationPermission;
   taskPrompt: string;
+  cancelEpoch: number;
 }
 
 function settleUnknown(
@@ -633,6 +635,7 @@ export async function startRuntimeExecution(
     hostId: input.hostId,
     workspaceId: input.workspaceId,
     adapterVersion: adapter.descriptor.version,
+    cancelEpoch: input.cancelEpoch,
     now,
   });
   if (!created) {

@@ -66,7 +66,7 @@ class MemoryRuntimeStore implements DelegationRuntimeStore {
       workspaceId: input.workspaceId,
       state: "queued",
       revision: 0,
-      cancelEpoch: 0,
+      cancelEpoch: input.cancelEpoch ?? 0,
       nativeRunId: null,
       adapterVersion: input.adapterVersion,
       result: null,
@@ -191,6 +191,7 @@ function runtimeInput(executionId: string) {
     workspaceId: "runtime-workspace",
     permission: "workspace" as const,
     taskPrompt: "run fixture",
+    cancelEpoch: 0,
   };
 }
 

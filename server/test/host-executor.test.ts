@@ -25,7 +25,7 @@ const request: HostExecutorRequestV1 = {
     taskPrompt: "run fixture",
     acceptanceProfileIds: [],
     deadline: 2_000_000_000_000,
-    cancelEpoch: 0,
+    cancelEpoch: 3,
   },
 };
 
@@ -35,7 +35,7 @@ class Store implements DelegationRuntimeStore {
     this.run = {
       executionId: input.executionId, userId: input.userId, delegationId: input.delegationId,
       providerId: input.providerId, hostId: input.hostId, workspaceId: input.workspaceId,
-      state: "queued", revision: 0, cancelEpoch: 0, nativeRunId: null,
+      state: "queued", revision: 0, cancelEpoch: input.cancelEpoch ?? 0, nativeRunId: null,
       adapterVersion: input.adapterVersion, result: null, errorCode: null, error: null,
       startedAt: null, endedAt: null, createdAt: input.now ?? 1, updatedAt: input.now ?? 1,
     };
@@ -72,6 +72,7 @@ test("re-resolves ownership and starts through structured adapter", async () => 
   }};
   const run = await executeHostExecutorRequest(request, deps(connection));
   assert.equal(run.state, "running");
+  assert.equal(run.cancelEpoch, 3);
   assert.equal(connection.calls.length, 1);
   assert.deepEqual(connection.calls[0], [
     "codex/native/start",
