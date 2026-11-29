@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  cancelHostExecutorExecution,
   executeHostExecutorRequest,
   HostExecutorRequestError,
+  pollHostExecutorEvents,
   type HostExecutorResolution,
 } from "../src/hostExecutor.js";
 import type {
@@ -139,4 +141,73 @@ test("rejects a resolver result from a different authenticated user", async () =
       && error.status === 403
       && error.code === "host_executor_user_mismatch",
   );
+});
+
+test("polls structured events and collects a bounded terminal result", async () => {
+  const calls: unknown[] = [];
+  const connection = {
+    calls,
+    async request(method: string, params: unknown) {
+      calls.push([method, params]);
+      if (method.endsWith("/start")) return { accepted: true, nativeRunId: "native-2" };
+      if (method.endsWith("/events")) {
+        return { cursor: "cursor-2", events: [{ kind: "terminal", nativeRunId: "native-2", status: "succeeded" }] };
+      }
+      if (method.endsWith("/collect")) return { summary: "completed", changedFiles: ["src/a.ts"] };
+      return {};
+    },
+  };
+  const dependencies = deps(connection);
+  await executeHostExecutorRequest(request, dependencies);
+  const result = await pollHostExecutorEvents("exec-1", undefined, dependencies);
+  assert.equal(result.cursor, "cursor-2");
+  assert.equal(result.run.state, "succeeded");
+  assert.deepEqual(result.run.result?.changedFiles, ["src/a.ts"]);
+  assert.deepEqual(calls.map((entry) => (entry as [string])[0]), [
+    "codex/native/start",
+    "codex/native/events",
+    "codex/native/collect",
+  ]);
+});
+
+test("cancels through the structured adapter and settles the provider cancel event", async () => {
+  const connection = {
+    calls: [] as unknown[],
+    async request(method: string) {
+      this.calls.push(method);
+      if (method.endsWith("/start")) return { accepted: true, nativeRunId: "native-3" };
+      if (method.endsWith("/cancel")) return { outcome: "acknowledged" };
+      if (method.endsWith("/events")) {
+        return { cursor: null, events: [{ kind: "terminal", nativeRunId: "native-3", status: "canceled" }] };
+      }
+      return {};
+    },
+  };
+  const dependencies = deps(connection);
+  await executeHostExecutorRequest(request, dependencies);
+  const pending = await cancelHostExecutorExecution("exec-1", dependencies);
+  assert.equal(pending.state, "cancel_requested");
+  const settled = await pollHostExecutorEvents("exec-1", undefined, dependencies);
+  assert.equal(settled.run.state, "canceled");
+  assert.deepEqual(connection.calls, [
+    "codex/native/start",
+    "codex/native/cancel",
+    "codex/native/events",
+  ]);
+});
+
+test("turns an events transport failure into outcome_unknown", async () => {
+  const connection = {
+    calls: [] as unknown[],
+    async request(method: string) {
+      this.calls.push(method);
+      if (method.endsWith("/start")) return { accepted: true, nativeRunId: "native-4" };
+      throw new Error("fixture disconnected");
+    },
+  };
+  const dependencies = deps(connection);
+  await executeHostExecutorRequest(request, dependencies);
+  const result = await pollHostExecutorEvents("exec-1", undefined, dependencies);
+  assert.equal(result.run.state, "outcome_unknown");
+  assert.equal(result.run.errorCode, "adapter_disconnected");
 });

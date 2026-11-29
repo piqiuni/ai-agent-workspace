@@ -83,10 +83,14 @@
   自动验收授权。
 - 成功路径通过 `startRuntimeExecution` 接入已有 CAS 状态机；仍没有真实 DB
   resolver、HTTP/RPC 路由、SSH/WSL fixture、ACP、真实模型或 acceptance runner。
-- 新增 `server/test/host-executor.test.ts`（8 项），覆盖结构化启动、taskPrompt
-  透传、四类伪造进程字段、Workspace identity 变化、认证用户不匹配和非 Codex
-  fail-closed。
-- 验证：`npm test`（284/284）、`npm run typecheck`、`npm run build`、
+- 新增结构化 lifecycle seam：`pollHostExecutorEvents` 将 Provider events 逐项
+  交给 CAS（含 terminal collect 与断线 `outcome_unknown`），
+  `cancelHostExecutorExecution` 复用既有取消状态机；不新增 shell、PTY 或 HTTP
+  权限。
+- `server/test/host-executor.test.ts` 现为 11 项，覆盖结构化启动、taskPrompt/
+  cancelEpoch 透传、events/collect、cancel、断线 unknown、四类伪造进程字段、
+  Workspace identity 变化、认证用户不匹配和非 Codex fail-closed。
+- 验证：`npm test`（287/287）、`npm run typecheck`、`npm run build`、
   `git diff --check`。下一步是受控 WSL Tier-1 fixture，并保持真实
   acceptance runner 关闭。
 

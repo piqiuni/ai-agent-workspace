@@ -1,9 +1,11 @@
 import type { StructuredRequestConnection } from "./codexNativeAdapter.js";
 import { createCodexNativeStructuredAdapter } from "./codexNativeAdapter.js";
 import {
+  applyRuntimeEvent,
   type DelegationRuntimeRun,
   type DelegationRuntimeStore,
   type HostExecutorRequestV1,
+  requestRuntimeCancellation,
   startRuntimeExecution,
   validateHostExecutorRequest,
 } from "./delegationRuntime.js";
@@ -24,6 +26,13 @@ export interface HostExecutorResolver {
 export interface HostExecutorDependencies {
   authenticatedUserId: string;
   resolver: HostExecutorResolver;
+  runtimeStore: DelegationRuntimeStore;
+  connection: StructuredRequestConnection;
+  now?: number;
+}
+
+export interface HostExecutorRuntimeDependencies {
+  authenticatedUserId: string;
   runtimeStore: DelegationRuntimeStore;
   connection: StructuredRequestConnection;
   now?: number;
@@ -106,6 +115,82 @@ export async function executeHostExecutorRequest(
       taskPrompt: request.policy.taskPrompt,
       cancelEpoch: request.policy.cancelEpoch,
     },
+    dependencies.now,
+  );
+}
+
+function runtimeAdapter(
+  executionId: string,
+  dependencies: HostExecutorRuntimeDependencies,
+) {
+  const run = dependencies.runtimeStore.get(dependencies.authenticatedUserId, executionId);
+  if (!run) {
+    throw new HostExecutorRequestError(404, "runtime_execution_not_found", "runtime execution not found");
+  }
+  if (run.providerId !== "codex") {
+    throw new HostExecutorRequestError(
+      409,
+      "provider_adapter_unsupported",
+      `HostExecutor has no structured adapter for ${run.providerId}`,
+    );
+  }
+  return {
+    run,
+    adapter: createCodexNativeStructuredAdapter(dependencies.connection),
+  };
+}
+
+export async function pollHostExecutorEvents(
+  executionId: string,
+  cursor: string | undefined,
+  dependencies: HostExecutorRuntimeDependencies,
+): Promise<{ run: DelegationRuntimeRun; cursor: string | null }> {
+  const { run, adapter } = runtimeAdapter(executionId, dependencies);
+  if (!run.nativeRunId) {
+    throw new HostExecutorRequestError(
+      409,
+      "runtime_native_run_missing",
+      "runtime execution has no Provider run ID",
+    );
+  }
+  let batch;
+  try {
+    batch = await adapter.events(run.nativeRunId, cursor);
+  } catch {
+    const disconnected = await applyRuntimeEvent(
+      dependencies.runtimeStore,
+      adapter,
+      dependencies.authenticatedUserId,
+      executionId,
+      { kind: "disconnected", nativeRunId: run.nativeRunId },
+      dependencies.now,
+    );
+    return { run: disconnected, cursor: cursor ?? null };
+  }
+  let current = run;
+  for (const event of batch.events) {
+    current = await applyRuntimeEvent(
+      dependencies.runtimeStore,
+      adapter,
+      dependencies.authenticatedUserId,
+      executionId,
+      event,
+      dependencies.now,
+    );
+  }
+  return { run: current, cursor: batch.cursor };
+}
+
+export async function cancelHostExecutorExecution(
+  executionId: string,
+  dependencies: HostExecutorRuntimeDependencies,
+): Promise<DelegationRuntimeRun> {
+  const { adapter } = runtimeAdapter(executionId, dependencies);
+  return requestRuntimeCancellation(
+    dependencies.runtimeStore,
+    adapter,
+    dependencies.authenticatedUserId,
+    executionId,
     dependencies.now,
   );
 }
