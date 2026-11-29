@@ -14,7 +14,7 @@
   只读连接检查。通过后再验证 SSH WS 断线、审批 marker 失效与 HMR，最后决定 UI
   capability gate。SSH PTY、ACP 自动调度与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
-- 最新回归：`npm test` 299/299、`npm run typecheck`、`npm run build` 和 `git diff --check` 通过。
+- 最新回归：`npm test` 303/303、`npm run typecheck`、`npm run build` 和 `git diff --check` 通过。
 
 ## 已完成
 
@@ -82,7 +82,20 @@
   adapter 版本和 bounded summary/error；不增加启动、取消、Provider、ACP、shell 或
   acceptance 操作。
 - API 回归覆盖无 runtime 的 null、有 runtime 的最新 executionId/state；验证结果：
-  `npm test` 299/299、`npm run typecheck`、`npm run build`、`git diff --check`。
+  `npm test` 303/303、`npm run typecheck`、`npm run build`、`git diff --check`。
+
+### 2026-11-30 · WP3.1b read-only Codex protocol observer
+
+- 新增 `server/src/codexProtocolObserver.ts`，冻结
+  `codex-app-server.v1` descriptor：read 方法仅列出 `initialize`、`thread/list`、
+  `thread/read`、`thread/loaded/list`；写方法仅作为明确的“不可由 observer 执行”
+  描述，不授予任何权限。
+- `observeCodexNotification` 只接受 `turn/started|completed` 与
+  `item/started|completed`，要求有效 thread/turn/item 身份和已知状态，输出不含原始
+  params/transcript 的 bounded 结构；失败错误最多 500 字符并脱敏绝对路径。
+- 未知 method、缺失字段、控制字符和未知 turn status 均 fail closed。该切片没有接入
+  ACP、PTY、真实模型或 delegation runtime 写入口；真实 Host event stream 仍需专用
+  fixture 与版本兼容验收。
 
 ### 2026-11-29 · WP8.3a ProviderAdapter / HostExecutor runtime contract
 
