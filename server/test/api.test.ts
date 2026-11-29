@@ -1770,6 +1770,7 @@ test("api", async (t) => {
       targetWorkspaceRoot: string;
       permission: string;
       acceptanceCommands: string[];
+      dependsOn: string[];
       status: string;
       timeoutSeconds: number;
       expiresAt: number;
@@ -1786,6 +1787,7 @@ test("api", async (t) => {
   assert.equal(plan.targetWorkspaceRoot, verifiedScopeRoot);
   assert.equal(plan.permission, "workspace");
   assert.deepEqual(plan.acceptanceCommands, ["npm test", "npm run build"]);
+  assert.deepEqual(plan.dependsOn, []);
   assert.equal(plan.status, "planned");
   assert.equal(plan.timeoutSeconds, 60);
   assert.ok(plan.expiresAt > Date.now());
@@ -1805,6 +1807,97 @@ test("api", async (t) => {
     (delegationReplay.body as { delegation: { id: string } }).delegation.id,
     plan.id,
   );
+
+  const dependencyPlanResponse = await call("/api/delegations", {
+    method: "POST",
+    body: delegationBody,
+  });
+  assert.equal(dependencyPlanResponse.status, 201);
+  const dependencyPlanId = (
+    dependencyPlanResponse.body as { delegation: { id: string } }
+  ).delegation.id;
+  const dependentPlanResponse = await call("/api/delegations", {
+    method: "POST",
+    body: { ...delegationBody, dependsOn: [dependencyPlanId] },
+  });
+  assert.equal(dependentPlanResponse.status, 201);
+  const dependentPlan = (
+    dependentPlanResponse.body as { delegation: { id: string; dependsOn: string[] } }
+  ).delegation;
+  assert.deepEqual(dependentPlan.dependsOn, [dependencyPlanId]);
+
+  const unknownDependency = await call("/api/delegations", {
+    method: "POST",
+    body: { ...delegationBody, dependsOn: ["00000000-0000-4000-8000-000000000000"] },
+  });
+  assert.equal(unknownDependency.status, 404);
+  assert.equal((unknownDependency.body as { code?: string }).code, "not_found");
+
+  const duplicateDependency = await call("/api/delegations", {
+    method: "POST",
+    body: {
+      ...delegationBody,
+      dependsOn: [dependencyPlanId, dependencyPlanId],
+    },
+  });
+  assert.equal(duplicateDependency.status, 400);
+  assert.equal((duplicateDependency.body as { code?: string }).code, "validation_failed");
+
+  const queueBefore = await call("/api/delegations/queue");
+  assert.equal(queueBefore.status, 200);
+  const queueBeforeBody = queueBefore.body as {
+    queue: {
+      entries: Array<{
+        delegationId: string;
+        blockedByDependencies: string[];
+        queueState: string;
+      }>;
+      counts: Record<string, number>;
+    };
+  };
+  assert.equal(
+    queueBeforeBody.queue.entries.find((entry) => entry.delegationId === dependentPlan.id)
+      ?.queueState,
+    "blocked_by_dependencies",
+  );
+  assert.deepEqual(
+    queueBeforeBody.queue.entries.find((entry) => entry.delegationId === dependentPlan.id)
+      ?.blockedByDependencies,
+    [dependencyPlanId],
+  );
+  assert.equal(rpcCalls.length, delegationRpcStart);
+
+  const dependencyCancel = await call(`/api/delegations/${dependencyPlanId}/cancel`, {
+    method: "POST",
+  });
+  assert.equal(dependencyCancel.status, 200);
+  const queueAfter = await call("/api/delegations/queue");
+  assert.equal(queueAfter.status, 200);
+  assert.equal(
+    (
+      queueAfter.body as {
+        queue: { entries: Array<{ delegationId: string; queueState: string }> };
+      }
+    ).queue.entries.find((entry) => entry.delegationId === dependentPlan.id)?.queueState,
+    "ready",
+  );
+
+  // A legacy/corrupt row pair can form a cycle that a new plan must not join.
+  const cycleDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  cycleDb
+    .prepare("UPDATE delegations SET depends_on = ? WHERE id = ?")
+    .run(JSON.stringify([dependentPlan.id]), dependencyPlanId);
+  cycleDb
+    .prepare("UPDATE delegations SET depends_on = ? WHERE id = ?")
+    .run(JSON.stringify([dependencyPlanId]), dependentPlan.id);
+  cycleDb.close();
+  const cyclicDependency = await call("/api/delegations", {
+    method: "POST",
+    body: { ...delegationBody, dependsOn: [dependencyPlanId] },
+  });
+  assert.equal(cyclicDependency.status, 409);
+  assert.equal((cyclicDependency.body as { code?: string }).code, "dependency_cycle");
+  assert.equal(rpcCalls.length, delegationRpcStart);
 
   const unverifiedDelegation = await call("/api/delegations", {
     method: "POST",

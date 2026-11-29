@@ -347,6 +347,8 @@ export interface DelegationPlan {
   targetWorkspaceRoot: string;
   permission: DelegationPermission;
   acceptanceCommands: string[];
+  /** Same-user delegation plans that must reach a terminal state first. */
+  dependsOn: string[];
   status: DelegationState;
   timeoutSeconds: number;
   expiresAt: number;
@@ -355,6 +357,35 @@ export interface DelegationPlan {
   updatedAt: number;
   executionMode: "preview_only";
   worktreeCreation: false;
+}
+
+/**
+ * Read-only scheduling posture derived from persisted plans and execution rows.
+ * It is a projection, not a stored state and not an execution trigger.
+ */
+export const DELEGATION_QUEUE_STATES = [
+  "blocked_by_dependencies",
+  "ready",
+  "active",
+  "terminal",
+] as const;
+export type DelegationQueueState = (typeof DELEGATION_QUEUE_STATES)[number];
+
+export interface DelegationQueueEntry {
+  delegationId: string;
+  dependsOn: string[];
+  /** Dependencies that have not reached a terminal plan or execution state. */
+  blockedByDependencies: string[];
+  queueState: DelegationQueueState;
+  planStatus: DelegationState;
+  executionStatus: DelegationExecutionState | null;
+  expiresAt: number;
+}
+
+export interface DelegationQueueProjection {
+  computedAt: number;
+  entries: DelegationQueueEntry[];
+  counts: Record<DelegationQueueState, number>;
 }
 
 export const SESSION_OWNERSHIPS = [

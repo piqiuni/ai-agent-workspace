@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-11-29
-- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 与 WP3 继续实施；WP6.4a/WP9.3a 只读委派 Diff 审查已实现
+- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 与 WP3 继续实施；WP6.4a/WP9.3a 只读委派 Diff 审查、WP8.5a/WP9.5a 依赖与队列只读合同已实现
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 
 ## GitHub 跟踪
@@ -333,6 +333,7 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [ ] WP8.3 子任务适配顺序：Provider 原生接口优先，ACP 可用时作为结构化 Adapter，PTY 作为明确标注的兼容路径。
 - [ ] WP8.4 ACP 不负责跨主机传输；跨主机 RPC 仍走 Gateway/Hub 自有协议。
 - [ ] WP8.5 子任务包含父子关系、执行权限、工作区、验收命令、取消与超时；失败不能显示为完成。
+- [x] WP8.5a 委派计划依赖合同：`POST /api/delegations` 接受可选 `dependsOn`（最多 20 个同一用户计划）；重复 400、未知/跨用户 404、直接/间接循环 409 `dependency_cycle`；`GET /api/delegations/queue` 只读投影 `blocked_by_dependencies/ready/active/terminal`，不启动执行或运行验收命令。
 - [ ] WP8.6 支持受限的多 Agent 计划评审：任务依赖图、有限轮次、主 Agent 汇总、用户确认；不做自由群聊。
 - [x] WP8.7a delegation fixture executor：`POST /api/delegations/:id/execute` 在创建 run 前重新验证 source Agent、target Host/禁用状态/Workspace verified mapping 与 canonical root；只允许 local Host 和 `executor: "fixture"`，不请求模型。写入 `permission=readonly` 返回 403；`workspace`/`full` 当前共用同一 Worktree 边界。run 为单次不可变记录，Gateway 重启把 queued/running 终止为 `failed/operation_outcome_unknown`，不恢复或重放。
 
@@ -350,13 +351,14 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [x] WP9.1a local fixture Worktree/branch：执行前确认 verified Git root；worktree 固定落在 Hub 数据目录，branch/commit/路径写入 receipt；不支持 SSH/WS/Agent Host。
 - [ ] WP9.2 写权限以工作区/操作 API 执行限制落实，短期 token 仅作身份凭据，不当作沙盒。
 - [x] WP9.2a fixture 写权限与 token 分离：`readonly` 在创建 run 前拒绝；`workspace`/`full` 暂共享同一 Worktree 写边界；token 只作执行身份，不参与路径授权，也不返回给 GET receipt。
-- [ ] WP9.3 独立执行 lint/unit；主 Agent 统一整合 Diff 与冲突，再运行全局验证。
+- [ ] WP9.3 独立执行 lint/unit；主 Agent 统一整合 Diff 与冲突，再运行全局验证。执行边界见 [ADR 0010](adr/0010-acceptance-execution-boundary.md)；自由格式 `acceptanceCommands` 在 sandbox runner 前保持 preview-only。
 - [x] WP9.3a 委派 execution receipt 审查契约：`HubClient` 增加只读 delegation/execution 读取与纯投影函数；前端单测覆盖 receipt、失败现场、cleanup 与缺失 execution；独立 lint/unit 执行仍属于 WP9.3。
 - [ ] WP9.4 支持人工审查、合并/应用、放弃和清理；保留失败现场与操作日志。
 - [x] WP9.4a 显式 execution cleanup：只允许 terminal run，重新校验 worktree 路径，
   删除已注册的独立 worktree 与 `aiaw/delegation-*` branch，记录幂等 cleanup
   状态；不包含人工审查、merge/apply、放弃或 Provider 调用。
 - [ ] WP9.5 同一文件或目录有依赖的任务串行调度；独立任务可并行。
+- [x] WP9.5a 依赖串行可见合同：队列投影按直接依赖是否 terminal 标记 blocked/ready，并把 queued/running 标为 active、canceled/expired/失败/完成标为 terminal；只作为可观察 contract，不自动排队、不合并、不复用 Worktree。
 
 **验收：**两个独立任务并行时互不改写同一工作目录；用户可先审 Diff 再合并；崩溃后任务状态可恢复。
 

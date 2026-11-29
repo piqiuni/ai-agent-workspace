@@ -17,8 +17,14 @@ import {
   insertDelegation,
   listAgents,
   listDelegations,
+  listDelegationRuns,
   type DelegationRow,
 } from "../db.js";
+import {
+  MAX_DELEGATION_DEPENDENCIES,
+  projectDelegationQueue,
+  validateDelegationDependencies,
+} from "../delegationQueue.js";
 import {
   cleanupDelegationExecution,
   DelegationExecutionError,
@@ -50,6 +56,7 @@ function publicDelegation(delegation: DelegationRow, run = getDelegationRun(dele
     targetWorkspaceRoot: delegation.targetWorkspaceRoot,
     permission: delegation.permission,
     acceptanceCommands: delegation.acceptanceCommands,
+    dependsOn: delegation.dependsOn,
     status: delegation.status,
     timeoutSeconds: delegation.timeoutSeconds,
     expiresAt: delegation.expiresAt,
@@ -70,6 +77,18 @@ delegationsRouter.get("/", requireUser, (req: Request, res: Response) => {
   const userId = userIdOf(req);
   expireDelegationPlans(userId);
   res.json({ delegations: listDelegations(userId).map((delegation) => publicDelegation(delegation)) });
+});
+
+/**
+ * Read-only queue posture. It does not expire rows, enqueue work, resolve
+ * dependencies, or start an executor.
+ */
+delegationsRouter.get("/queue", requireUser, (req: Request, res: Response) => {
+  const userId = userIdOf(req);
+  const executionStatuses = new Map(
+    listDelegationRuns(userId).map((run) => [run.delegationId, run.status]),
+  );
+  res.json({ queue: projectDelegationQueue(listDelegations(userId), executionStatuses) });
 });
 
 delegationsRouter.get("/:id", requireUser, (req: Request, res: Response) => {
@@ -177,9 +196,50 @@ delegationsRouter.post("/", requireUser, (req: Request, res: Response) => {
     return;
   }
 
+  const rawDependsOn = body.dependsOn;
+  if (
+    rawDependsOn !== undefined &&
+    (!Array.isArray(rawDependsOn) || rawDependsOn.length > MAX_DELEGATION_DEPENDENCIES)
+  ) {
+    res.status(400).json({
+      error: `dependsOn must be an array of at most ${MAX_DELEGATION_DEPENDENCIES} delegation IDs`,
+      code: "validation_failed",
+    });
+    return;
+  }
+  const requestedDependencies: string[] = [];
+  for (const entry of rawDependsOn ?? []) {
+    const dependencyId = optionalId(entry, 100);
+    if (!dependencyId) {
+      res.status(400).json({ error: "dependsOn contains an invalid delegation ID", code: "validation_failed" });
+      return;
+    }
+    requestedDependencies.push(dependencyId);
+  }
+
+  const delegationId = crypto.randomUUID();
+  const dependencyValidation = validateDelegationDependencies(
+    delegationId,
+    requestedDependencies,
+    listDelegations(userId),
+  );
+  if (dependencyValidation.error) {
+    const { code, message } = dependencyValidation.error;
+    if (code === "dependency_not_found") {
+      res.status(404).json({ error: message, code: "not_found" });
+      return;
+    }
+    if (code === "dependency_cycle") {
+      res.status(409).json({ error: message, code: "dependency_cycle" });
+      return;
+    }
+    res.status(400).json({ error: message, code: "validation_failed" });
+    return;
+  }
+
   const now = Date.now();
   const delegation = insertDelegation({
-    id: crypto.randomUUID(),
+    id: delegationId,
     userId,
     sourceAgentId: sourceAgent.id,
     sourceAgentName: sourceAgent.name,
@@ -189,6 +249,7 @@ delegationsRouter.post("/", requireUser, (req: Request, res: Response) => {
     targetWorkspaceRoot: workspaceRoot,
     permission: permission as DelegationPermission,
     acceptanceCommands,
+    dependsOn: dependencyValidation.dependsOn,
     status: "planned",
     timeoutSeconds,
     expiresAt: now + timeoutSeconds * 1000,

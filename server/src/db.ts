@@ -226,6 +226,7 @@ CREATE TABLE IF NOT EXISTS delegations (
   target_workspace_root TEXT NOT NULL,
   permission TEXT NOT NULL CHECK (permission IN ('readonly', 'workspace', 'full')),
   acceptance_commands TEXT NOT NULL,
+  depends_on TEXT NOT NULL DEFAULT '[]',
   status TEXT NOT NULL CHECK (status IN ('planned', 'canceled', 'expired')),
   timeout_seconds INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
@@ -370,6 +371,16 @@ if (!delegationRunColumns.has("cleanup_branch_removed")) {
 }
 if (!delegationRunColumns.has("cleanup_error")) {
   db.exec("ALTER TABLE delegation_runs ADD COLUMN cleanup_error TEXT");
+}
+
+// Legacy delegation tables predate dependency metadata. Existing plans keep an
+// empty dependency list until a future explicit update operation exists.
+const delegationColumns = new Set(
+  (db.prepare("PRAGMA table_info(delegations)").all() as Array<{ name: string }>)
+    .map((column) => column.name),
+);
+if (!delegationColumns.has("depends_on")) {
+  db.exec("ALTER TABLE delegations ADD COLUMN depends_on TEXT NOT NULL DEFAULT '[]'");
 }
 
 export interface ProjectRow {
@@ -666,6 +677,15 @@ function rowToDelegation(row: Record<string, unknown>): DelegationRow {
   } catch {
     acceptanceCommands = [];
   }
+  let dependsOn: string[] = [];
+  try {
+    const parsed = JSON.parse(String(row.depends_on ?? "[]")) as unknown;
+    if (Array.isArray(parsed)) {
+      dependsOn = parsed.filter((entry) => typeof entry === "string");
+    }
+  } catch {
+    dependsOn = [];
+  }
   return {
     id: String(row.id),
     userId: String(row.user_id),
@@ -677,6 +697,7 @@ function rowToDelegation(row: Record<string, unknown>): DelegationRow {
     targetWorkspaceRoot: String(row.target_workspace_root),
     permission: String(row.permission) as DelegationPermission,
     acceptanceCommands,
+    dependsOn,
     status: String(row.status) as DelegationState,
     timeoutSeconds: Number(row.timeout_seconds),
     expiresAt: Number(row.expires_at),
@@ -688,16 +709,20 @@ function rowToDelegation(row: Record<string, unknown>): DelegationRow {
   };
 }
 
-export function insertDelegation(
-  input: Omit<DelegationRow, "createdAt" | "updatedAt">,
-): DelegationRow {
+export type DelegationInsert = Omit<
+  DelegationRow,
+  "createdAt" | "updatedAt" | "dependsOn"
+> & { dependsOn?: string[] };
+
+export function insertDelegation(input: DelegationInsert): DelegationRow {
   const now = Date.now();
   db.prepare(
     `INSERT INTO delegations
       (id, user_id, source_agent_id, target_provider, target_host_id,
        target_workspace_id, target_workspace_root, permission, acceptance_commands,
-       status, timeout_seconds, expires_at, canceled_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       depends_on, status, timeout_seconds, expires_at, canceled_at, created_at,
+       updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     input.id,
     input.userId,
@@ -708,6 +733,7 @@ export function insertDelegation(
     input.targetWorkspaceRoot,
     input.permission,
     JSON.stringify(input.acceptanceCommands),
+    JSON.stringify(input.dependsOn ?? []),
     input.status,
     input.timeoutSeconds,
     input.expiresAt,
@@ -715,7 +741,7 @@ export function insertDelegation(
     now,
     now,
   );
-  return { ...input, createdAt: now, updatedAt: now };
+  return { ...input, dependsOn: [...(input.dependsOn ?? [])], createdAt: now, updatedAt: now };
 }
 
 function delegationSelect(where: string): string {
@@ -737,6 +763,13 @@ export function listDelegations(userId: string): DelegationRow[] {
     .prepare(delegationSelect("delegations.user_id = ? ORDER BY delegations.created_at DESC"))
     .all(userId) as Record<string, unknown>[];
   return rows.map(rowToDelegation);
+}
+
+export function listDelegationRuns(userId: string): DelegationRunRow[] {
+  const rows = db
+    .prepare("SELECT * FROM delegation_runs WHERE user_id = ? ORDER BY created_at DESC")
+    .all(userId) as Record<string, unknown>[];
+  return rows.map(rowToDelegationRun);
 }
 
 export function expireDelegationPlans(userId: string, now = Date.now()): number {

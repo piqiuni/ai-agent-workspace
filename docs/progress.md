@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中；WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5/WP4.2e-6/WP4.2e-7/WP4.2e-8/WP4.2e-9/WP4.2e-10/WP4.2e-11 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root、媒体 scope 授权、symlink realpath、session/exec/fork/PTY cwd 授权与 Workspace verification 设置界面已完成；WP7.1–WP7.3 只读 Mention Resolver 与引用包、WP7.4 Composer 显式 citation chip、WP7.5 Codex citation context 后端闭环、WP8/WP9 最小委派预览与 execution cleanup 合同已完成，WP4.4/WP4.4a 三台真实开发机遥测、WP4.5a 只读 Host 调度建议 API 与 WP4.5b 新建会话人工选择接入、WP6.4a/WP9.3a 只读委派 Diff 审查已完成
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中；WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5/WP4.2e-6/WP4.2e-7/WP4.2e-8/WP4.2e-9/WP4.2e-10/WP4.2e-11 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root、媒体 scope 授权、symlink realpath、session/exec/fork/PTY cwd 授权与 Workspace verification 设置界面已完成；WP7.1–WP7.3 只读 Mention Resolver 与引用包、WP7.4 Composer 显式 citation chip、WP7.5 Codex citation context 后端闭环、WP8/WP9 最小委派预览与 execution cleanup 合同、WP8.5a/WP9.5a 依赖与队列只读投影已完成，WP4.4/WP4.4a 三台真实开发机遥测、WP4.5a 只读 Host 调度建议 API 与 WP4.5b 新建会话人工选择接入、WP6.4a/WP9.3a 只读委派 Diff 审查已完成
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：WP7.1–WP7.5 只读引用前端/后端闭环、WP8/WP9 委派 fixture 预览/执行/清理合同与 WP6.4a/WP9.3a 只读 Diff 审查已完成；下一步补 citation context 的未知 Provider capability 统一展示、委派队列/并行依赖、人工确认后的 merge/apply 与独立 lint/unit 编排，再推进人工 Host 选择的可视化 smoke；并行独立验证 Provider approval replay，验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：WP7.1–WP7.5 只读引用前端/后端闭环、WP8/WP9 委派 fixture 预览/执行/清理合同、WP8.5a/WP9.5a 依赖与队列只读投影与 WP6.4a/WP9.3a 只读 Diff 审查已完成；下一步补 citation context 的未知 Provider capability 统一展示、委派队列执行/并行调度（依赖可见合同已完成）、人工确认后的 merge/apply 与独立 lint/unit 编排，再推进人工 Host 选择的可视化 smoke；并行独立验证 Provider approval replay，验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,15 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP8.5a/WP9.5a delegation dependency and queue projection
+
+- 契约：`POST /api/delegations` 接受可选 `dependsOn`（最多 20 个当前用户计划）。重复 ID 返回 400 `validation_failed`，未知或跨用户 ID 返回 404 `not_found`，自身依赖与直接/间接循环返回稳定 409 `dependency_cycle`。`GET /api/delegations/queue` 返回 `computedAt`、`entries` 和四态 `counts`；每个 entry 包含 `dependsOn`、`blockedByDependencies`、`queueState`、`planStatus`、`executionStatus` 和 `expiresAt`。
+- 数据库：`delegations.depends_on` 为 JSON 文本，新库默认 `'[]'`；旧数据目录通过 `PRAGMA table_info` 守卫幂等执行 `ALTER TABLE ... ADD COLUMN`。读取时非法 JSON 回退空数组，非字符串条目被丢弃；`insertDelegation` 省略字段时仍写空数组，不要求迁移后补数据。
+- 语义：plan 的 `canceled`/`expired`、`expiresAt <= computedAt`，或 run 的 `failed`/`canceled`/`completed_with_diff` 视为 terminal；run 的 `queued`/`running` 视为 active；未 terminal 的直接依赖使 plan 进入 `blocked_by_dependencies`，其余为 `ready`。queue GET 不调用 `expireDelegationPlans`，不写数据库、不启动 executor、不运行 acceptance command、不创建 Worktree、不做 merge/apply；`preview_only` 与 fixture executor 语义未改。
+- 测试：新增 `server/test/delegation-queue.test.ts`（3 项）覆盖跨用户/自身/直接与预置间接循环、四态投影及无写入、旧行空依赖与畸形 JSON；API fixture 覆盖依赖持久化、未知 404、重复 400、队列 blocked→ready 投影、预置环 409 与全程零 RPC。测试文件已加入 `package.json` 清单。
+- 验证：`npm run typecheck`、`npm test`（106/106）、`git diff --check`。
+- 范围与限制：本切片没有依赖编辑路由，因此正常 API 创建只能引用已有计划；间接环检测覆盖预置/遗留/未来更新产生的图。WP9.5 的实际串行调度、队列持久化、自动启动、并行执行和 acceptance command 仍未实现，本次不 commit，由主线程统一验证。
 
 ### 2026-11-29 · WP6.4a/WP9.3a read-only delegation Diff review
 

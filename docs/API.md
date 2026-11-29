@@ -520,8 +520,9 @@ Hub-owned read/archive state without modifying native histories.
 | POST | `/api/sessions/mentions/resolve` | `{ provider, hostId, nativeId, identityKey?, turns?, itemIds? }` | `{ citation }` |
 | PATCH | `/api/sessions/state` | `{ provider, hostId, nativeId, identityKey?, archived?, readThroughAt? }` | `{ identityKey, archived, lastReadAt }` |
 | GET | `/api/delegations` | - | `{ delegations }` |
+| GET | `/api/delegations/queue` | - | `{ queue: { computedAt, entries, counts } }` |
 | GET | `/api/delegations/:id` | - | `{ delegation }` |
-| POST | `/api/delegations` | `{ sourceAgentId, target: { providerId, hostId, workspaceId }, permission, acceptanceCommands, timeoutSeconds? }` | 201 `{ delegation }` |
+| POST | `/api/delegations` | `{ sourceAgentId, target: { providerId, hostId, workspaceId }, permission, acceptanceCommands, dependsOn?, timeoutSeconds? }` | 201 `{ delegation }` |
 | POST | `/api/delegations/:id/cancel` | - | `{ delegation }` |
 | POST | `/api/delegations/:id/execute` | `{ executor: "fixture" }` | 201 `{ execution, operationToken }` |
 | GET | `/api/delegations/:id/execution` | - | `{ execution }` |
@@ -576,13 +577,30 @@ Agent must belong to the current user; the target Host must exist and be
 enabled; and the target Workspace must resolve through one current `verified`
 PathMapping. `permission` is explicitly `readonly`, `workspace`, or `full`;
 `acceptanceCommands` contains 1-8 non-empty commands; `timeoutSeconds` defaults
-to 3600 and is clamped to 1-86400. Creation stores the verified Host root at
+to 3600 and is clamped to 1-86400. `dependsOn` is optional and contains up to 20
+delegation plan IDs owned by the same user. Duplicate IDs return 400
+`validation_failed`, an unknown or cross-user ID returns 404 `not_found`, and a
+direct or indirect cycle returns 409 `dependency_cycle`. Dependency validation
+reads only the current user's plans; another user's ID is indistinguishable from
+an unknown ID. Creation stores the verified Host root at
 request time and returns `executionMode: "preview_only"` with
 `worktreeCreation: false`. It does not connect to a Provider, start a turn,
 queue work, write files, create a Worktree, or run an acceptance command. Plans
 begin as `planned`; cancel and timeout transitions are Hub metadata only. A
 future executor must add its own queue/receipt, provider-capability check and
 Git/Worktree boundary rather than treating this row as success.
+
+`GET /api/delegations/queue` is a read-only scheduling projection. Each entry
+contains `delegationId`, `dependsOn`, `blockedByDependencies`, `queueState`,
+`planStatus`, `executionStatus`, and `expiresAt`; `counts` totals the four queue
+states. `queueState` is `blocked_by_dependencies` when any dependency has not
+reached a terminal plan or execution state, `active` when its execution row is
+`queued` or `running`, and `terminal` for `canceled`, `expired`, or
+`completed_with_diff`, `failed`, `canceled` executions. Otherwise it is `ready`.
+Expiry is evaluated against `computedAt` without updating stored rows, so this
+GET never changes plan state, enqueues work, runs acceptance commands, or starts
+an executor. The projection adds no scheduler: `planned` rows remain requests,
+and dependency order is an observable contract rather than automatic execution.
 
 `POST /api/delegations/:id/execute` currently accepts only
 `executor: "fixture"`. It re-resolves the source Agent, target Host, disabled
