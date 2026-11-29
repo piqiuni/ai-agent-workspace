@@ -45,7 +45,9 @@ function fakeRuntime(options: { stubbornClose?: boolean } = {}) {
   const children: SpawnRecord[] = [];
   let nextPort = 45_678;
   let failSpawn = false;
-  const runtime: Pick<HostConnectionRuntime, "spawn" | "availablePort"> = {
+  const runtime: Pick<HostConnectionRuntime, "spawn" | "availablePort"> & {
+    waitForPort: (port: number, timeoutMs: number) => Promise<void>;
+  } = {
     spawn(command: string, args: string[]) {
       if (failSpawn) throw new Error("ssh fixture could not start");
       const child = new EventEmitter() as FakeChild;
@@ -68,6 +70,7 @@ function fakeRuntime(options: { stubbornClose?: boolean } = {}) {
     async availablePort() {
       return nextPort++;
     },
+    async waitForPort() {},
   };
   return {
     runtime,
@@ -243,6 +246,21 @@ test("disabled Hosts and invalid targets fail before spawning", async () => {
   recovered.release();
 });
 
+test("forward readiness failure cleans the spawned SSH child", async () => {
+  const fake = fakeRuntime();
+  fake.runtime.waitForPort = async () => {
+    throw new Error("listener did not become ready");
+  };
+  const manager = new SshForwardManager(fake.runtime);
+
+  await assert.rejects(
+    manager.acquire("host-a", sshConfig, 5173),
+    /listener did not become ready/,
+  );
+  assert.equal(fake.children.length, 1);
+  assert.equal(fake.children[0]!.killed, true);
+});
+
 test("HostConnection closeAsync owns and clears service forwards", async () => {
   const fake = fakeRuntime();
   const row: HostRow = {
@@ -266,6 +284,10 @@ test("HostConnection closeAsync owns and clears service forwards", async () => {
   await connection.closeAsync();
   assert.equal(fake.children[1]!.killed, true);
   assert.equal(duringShutdown.alive, false);
+  await assert.rejects(
+    connection.forwards.acquire(row.id, sshConfig, 7000),
+    /forward manager is closed/,
+  );
 });
 
 test("close does not wait forever for a stubborn SSH child", async () => {

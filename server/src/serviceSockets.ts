@@ -3,6 +3,8 @@ import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
 import { readSessionToken } from "./auth.js";
 import { findUserById, getHost, touchServiceRow, type HostRow } from "./db.js";
+import { connectionFor } from "./hub.js";
+import type { HostConnection } from "./rpc/host-connection.js";
 import {
   agentServiceSocketForHost,
   onAgentServiceSocket,
@@ -10,17 +12,21 @@ import {
 } from "./agents.js";
 import { isHostDisabled } from "./hostDisabled.js";
 import { getService, serviceByHostLabel, type ServiceRecord } from "./services.js";
+import type { SshForwardLease } from "./rpc/sshForwardManager.js";
 
 interface Tunnel {
   id: number;
   agentId: string;
   hostId: string;
   browser: WebSocket;
+  mode: "agent" | "local" | "ssh";
   opened: boolean;
   closed: boolean;
   pending: Array<{ data: Buffer; binary: boolean }>;
   pendingBytes: number;
   direct: WebSocket | null;
+  lease: SshForwardLease | null;
+  unsubscribeForward: (() => void) | null;
 }
 
 const tunnels = new Map<number, Tunnel>();
@@ -88,18 +94,31 @@ function sendToAgent(tunnel: Tunnel, frame: Record<string, unknown>): boolean {
 function closeBrowser(tunnel: Tunnel, code: number, reason: string): void {
   if (tunnel.closed) return;
   tunnel.closed = true;
-  tunnels.delete(tunnel.id);
-  if (tunnel.direct) {
-    try {
-      tunnel.direct.close(serviceCloseCode(code), reason.slice(0, 120));
-    } catch {
-      /* already gone */
-    }
-  }
+  if (tunnels.get(tunnel.id) === tunnel) tunnels.delete(tunnel.id);
+  releaseTunnelResources(tunnel, code, reason);
   try {
     tunnel.browser.close(serviceCloseCode(code), reason.slice(0, 120));
   } catch {
     /* already gone */
+  }
+}
+
+/** Every SSH forward lease and manager subscription is released at most once. */
+function releaseTunnelResources(tunnel: Tunnel, code: number, reason: string): void {
+  const unsubscribe = tunnel.unsubscribeForward;
+  tunnel.unsubscribeForward = null;
+  if (unsubscribe) unsubscribe();
+  const lease = tunnel.lease;
+  tunnel.lease = null;
+  if (lease) lease.release();
+  const direct = tunnel.direct;
+  tunnel.direct = null;
+  if (direct) {
+    try {
+      direct.close(serviceCloseCode(code), reason.slice(0, 120));
+    } catch {
+      /* already gone */
+    }
   }
 }
 
@@ -139,11 +158,11 @@ function forwardToService(tunnel: Tunnel, data: Buffer, binary: boolean): void {
  */
 function openDirectTunnel(
   tunnel: Tunnel,
-  service: ServiceRecord,
+  localPort: number,
   path: string,
   protocols: string[],
 ): void {
-  const url = `ws://127.0.0.1:${service.port}${path}`;
+  const url = `ws://127.0.0.1:${localPort}${path}`;
   let socket: WebSocket;
   try {
     socket = protocols.length ? new WebSocket(url, protocols) : new WebSocket(url);
@@ -188,9 +207,14 @@ function openTunnel(
   service: ServiceRecord,
   path: string,
   protocols: string[],
+  resolveConnection: (userId: string, host: HostRow) => HostConnection,
 ): void {
-  if (host.config.kind !== "agent" && host.config.kind !== "local") {
-    browser.close(1011, "websocket mapping requires an agent or local host");
+  if (
+    host.config.kind !== "agent" &&
+    host.config.kind !== "local" &&
+    host.config.kind !== "ssh"
+  ) {
+    browser.close(1011, "websocket mapping requires an agent, local or SSH host");
     return;
   }
   if (isHostDisabled(host.config)) {
@@ -203,11 +227,14 @@ function openTunnel(
     agentId: String(host.config.agentId ?? ""),
     hostId: host.id,
     browser,
+    mode: host.config.kind,
     opened: false,
     closed: false,
     pending: [],
     pendingBytes: 0,
     direct: null,
+    lease: null,
+    unsubscribeForward: null,
   };
   tunnels.set(id, tunnel);
   touchServiceRow(service.id);
@@ -230,18 +257,10 @@ function openTunnel(
   browser.on("close", (code, reason) => {
     if (tunnel.closed) return;
     tunnel.closed = true;
-    tunnels.delete(id);
-    if (tunnel.direct) {
-      try {
-        tunnel.direct.close(
-          serviceCloseCode(code),
-          String(reason || "browser closed").slice(0, 120),
-        );
-      } catch {
-        /* already gone */
-      }
-      return;
-    }
+    if (tunnels.get(id) === tunnel) tunnels.delete(id);
+    const hadDirect = tunnel.direct !== null;
+    releaseTunnelResources(tunnel, code, String(reason || "browser closed"));
+    if (hadDirect || tunnel.mode !== "agent") return;
     sendToAgent(tunnel, {
       t: "svcws",
       id,
@@ -254,7 +273,12 @@ function openTunnel(
   browser.on("error", () => closeBrowser(tunnel, 1011, "browser socket failed"));
 
   if (host.config.kind === "local") {
-    openDirectTunnel(tunnel, service, path, protocols);
+    openDirectTunnel(tunnel, service.port, path, protocols);
+    return;
+  }
+
+  if (host.config.kind === "ssh") {
+    void openSshTunnel(tunnel, host, service, path, protocols, resolveConnection);
     return;
   }
 
@@ -270,10 +294,53 @@ function openTunnel(
   if (!opened) closeBrowser(tunnel, 1011, "agent is not connected");
 }
 
+/**
+ * SSH service sockets share one Host-owned forward per remote port. The lease
+ * belongs to this browser tunnel only; losing the forward closes that tunnel
+ * and never touches the Host connection, approvals or app-server transport.
+ */
+async function openSshTunnel(
+  tunnel: Tunnel,
+  host: HostRow,
+  service: ServiceRecord,
+  path: string,
+  protocols: string[],
+  resolveConnection: (userId: string, host: HostRow) => HostConnection,
+): Promise<void> {
+  try {
+    const connection = resolveConnection(host.userId, host);
+    const lease = await connection.forwards.acquire(host.id, host.config, service.port);
+    if (tunnel.closed) {
+      lease.release();
+      return;
+    }
+    tunnel.lease = lease;
+    tunnel.unsubscribeForward = connection.forwards.subscribe((event) => {
+      if (tunnel.closed) return;
+      if (
+        event.hostId !== host.id ||
+        event.remotePort !== service.port ||
+        event.localPort !== lease.localPort
+      ) {
+        return;
+      }
+      closeBrowser(tunnel, 1011, "SSH forward closed");
+    });
+    if (!lease.alive) {
+      closeBrowser(tunnel, 1011, "SSH forward closed");
+      return;
+    }
+    openDirectTunnel(tunnel, lease.localPort, path, protocols);
+  } catch {
+    closeBrowser(tunnel, 1011, "SSH forward unavailable");
+  }
+}
+
 function handleAgentServiceSocket(frame: Record<string, unknown>): void {
   const id = Number(frame.id ?? 0);
   const tunnel = tunnels.get(id);
-  if (!tunnel) return;
+  // SSH and local tunnels are not addressable by agent frames.
+  if (!tunnel || tunnel.mode !== "agent") return;
   const op = String(frame.op ?? "");
   if (op === "open") {
     if (frame.error) {
@@ -312,7 +379,9 @@ function handleAgentServiceSocket(frame: Record<string, unknown>): void {
 onAgentServiceSocket(handleAgentServiceSocket);
 onAgentSocketClosed((agentId) => {
   for (const tunnel of [...tunnels.values()]) {
-    if (tunnel.agentId === agentId) closeBrowser(tunnel, 1011, "agent disconnected");
+    if (tunnel.mode === "agent" && tunnel.agentId === agentId) {
+      closeBrowser(tunnel, 1011, "agent disconnected");
+    }
   }
 });
 
@@ -321,10 +390,16 @@ onAgentSocketClosed((agentId) => {
  * A wildcard service subdomain authenticates with its ch_service token instead,
  * which gives each mapped app an independent cookie and origin scope.
  */
+export interface ServiceUpgradeOptions {
+  /** Test seam and future Gateway replacement hook; defaults to the shared hub. */
+  connectionFor?: (userId: string, host: HostRow) => HostConnection;
+}
+
 export function handleServiceUpgrade(
   request: IncomingMessage,
   socket: Duplex,
   head: Buffer,
+  options: ServiceUpgradeOptions = {},
 ): void {
   const url = new URL(request.url ?? "/", "http://localhost");
   const segments = url.pathname.split("/");
@@ -368,6 +443,6 @@ export function handleServiceUpgrade(
   }
 
   serviceSocketServer.handleUpgrade(request, socket, head, (browser) => {
-    openTunnel(browser, host, service, path, protocols);
+    openTunnel(browser, host, service, path, protocols, options.connectionFor ?? connectionFor);
   });
 }

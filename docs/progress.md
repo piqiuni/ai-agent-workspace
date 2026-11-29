@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.6 已实现并验证；WP3 进行中；WP5.3a 只读审批、WP5.3b 持久化委派结果索引、WP5.4a 服务代理/本机及 Agent WebSocket、WP5.4b1 path-prefix Vite HMR 预览、WP5.4b2 hostname 真实 Edge 预览以及 WP5.4b3 SSH service forward manager 基础切片已完成，WP5.3、WP5.4、WP5 总项仍未完成；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同均已完成相应切片
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.6 已实现并验证；WP3 进行中；WP5.3a 只读审批、WP5.3b 持久化委派结果索引、WP5.4a 服务代理/本机及 Agent WebSocket、WP5.4b1 path-prefix Vite HMR 预览、WP5.4b2 hostname 真实 Edge 预览以及 WP5.4b3 SSH service forward manager 基础与 `/svc` SSH WebSocket 接入切片已完成，WP5.3、WP5.4、WP5 总项仍未完成；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同均已完成相应切片
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
-- 当前工作包：WP3.1 · Codex Provider 原生交互；WP5.3a/5.3b 收件箱、WP5.4a 服务代理、WP5.4b1 path-prefix HMR、WP5.4b2 hostname 预览及 WP5.4b3 SSH forward manager 基础切片已完成；WP5.3c、SSH WS preview 路由与审批失效边界待推进
-- 下一步：用 WP3.1b 的请求清单/diagnose 继续验证其他 server-request 类型、owner/queue/handoff 竞态及 Gateway 强杀/重启；把已落地的 SSH forward manager 接入 `/svc` SSH WebSocket 路由，并验证审批失效与断线清理；基于 WP6.3 状态/事件模型设计 WP5.3c 会话失败与 Host 恢复历史，并推进 Tier-2 SSH 只读 preflight。SSH PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
+- 当前工作包：WP3.1 · Codex Provider 原生交互；WP5.3a/5.3b 收件箱、WP5.4a 服务代理、WP5.4b1 path-prefix HMR、WP5.4b2 hostname 预览及 WP5.4b3 SSH forward manager 基础与 SSH WS 路由切片已完成；WP5.3c、真实 SSH WS Tier-2、UI capability gate 与审批失效边界待推进
+- 下一步：用 WP3.1b 的请求清单/diagnose 继续验证其他 server-request 类型、owner/queue/handoff 竞态及 Gateway 强杀/重启；用真实 `zgca_pro6000`/WSL Tier-2 验证 SSH WS 断线、审批 marker 失效与 HMR，再决定 UI capability gate；基于 WP6.3 状态/事件模型设计 WP5.3c 会话失败与 Host 恢复历史，并推进 Tier-2 SSH 只读 preflight。SSH PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -29,14 +29,23 @@
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
 
+### 2026-11-29 · WP5.4b3 SSH Host WebSocket forward integration
+
+- 路由：`handleServiceUpgrade` 对 `kind: "ssh"` 进入 `openSshTunnel`，经默认 `connectionFor`（测试可注入）取得 HostConnection，仅调用 `connection.forwards.acquire(host.id, host.config, service.port)`；HTTP 代理未改。local 继续直连出口，agent 继续既有 `svcws` 帧隧道，原有鉴权、hostname token 与 disabled 拒绝顺序保持。
+- 生命周期：每个 browser tunnel 持有自己的 `SshForwardLease` 与 manager 订阅；forward 建立后复用 `lease.localPort` 建 loopback WS。browser close、browser error、direct socket 失败、manager `stopped`/forward exit、HostConnection `closeAsync` 都走同一个幂等清理：先退订、再 `lease.release()`、再关闭 direct socket，最后关闭 browser。Host 被替换时旧 manager 的 stopped 事件会关闭旧 tunnel 并释放订阅。
+- 安全边界：forward 意外退出只以 1011 关闭匹配 `hostId + remotePort + localPort` 的 browser tunnel，不改 HostConnection 状态、transport、pending approvals 或服务映射；agent 帧和 agent disconnect 现在只作用于 `mode: "agent"` 的 tunnel，不能误伤 SSH/local tunnel。UI capability gate 未改，SSH 预览菜单仍不会承诺 WS/HMR。
+- 测试：`server/test/service-sockets.test.ts` 增至 10 项，新增 SSH echo（同一 forward lease）、forward exit 仅关闭绑定 tunnel、browser close 释放 lease/订阅、HostConnection close 关闭 tunnel 并退订；`server/test/ssh-forward-manager.test.ts` 增至 9 项，覆盖 readiness 失败回收和 manager 关闭后的 acquire 拒绝。fake runtime 不执行真实 SSH。原有 local/hostname/disabled/鉴权/agent 回归保持。
+- 验证：`npm run typecheck`、`node --import tsx --test server/test/service-sockets.test.ts server/test/ssh-forward-manager.test.ts`（19/19）、`npm test`（201/201）、`npm run build`、`git diff --check`。
+- 未完成/限制：未接入真实 WSL 或 `zgca_pro6000`，未验证真实 SSH 权限、延迟、远端应用 ready、自动重连、审批 marker 失效和真实 Vite HMR；当前 readiness 只证明本机 forward listener 已建立，不证明远端应用协议可用。UI 仍显示 SSH 不支持 WS。WP5.4b3、WP5.4、WP5 与 Issue #6 保持进行中。
+
 ### 2026-11-29 · WP5.4b3 SSH forward lifecycle foundation
 
 - 抽象：新增 `server/src/rpc/sshForwardManager.ts`，以 Host + 远端 service port 为键管理 `ssh -N -L` 生命周期。并发 `acquire` 共享同一个 forward、分配一个本地端口并引用计数；最后一个 lease `release` 时才结束进程。意外退出只广播 `SshForwardExit` 给绑定 tunnel，不读写 Host 状态或 app-server transport。
-- 解耦：forward 进程不进入 `managedChildren`，也不由 `trackManagedChild` 的 close 回调关闭 transport。`HostConnection` 只持有一个独立 manager；`closeAsync` 追加 `closeAll()`，使禁用 Host、配置替换与 Gateway 关闭都能清理 forwards。`acquire` 在 disabled Host、缺失 target 或非法 port 时于 spawn 前拒绝。
+- 解耦：forward 进程不进入 `managedChildren`，也不由 `trackManagedChild` 的 close 回调关闭 transport。`HostConnection` 只持有一个独立 manager；`closeAsync` 追加 `closeAll()`，使禁用 Host、配置替换与 Gateway 关闭都能清理 forwards；manager 关闭后拒绝新的 acquire。`acquire` 在 disabled Host、缺失 target 或非法 port 时于 spawn 前拒绝，SSH 子进程启动后还需通过有界 loopback listener readiness probe。
 - 参数复用：把 `quote`/`sshOptions`/`sshArgs`/`remoteCommand` 移到 `server/src/rpc/ssh.ts`，`HostConnection` 与 forward manager 共用同一组 SSH 参数约定；forward 额外固定 `-N`、`ExitOnForwardFailure=yes` 与 loopback `-L`，不注入 `CODEX_HOME`。
-- 测试：新增 `server/test/ssh-forward-manager.test.ts`（8 项），覆盖同一远端端口单飞、不同端口独立、意外退出只关闭绑定 tunnel、旧 lease 不误杀 replacement、`closeHost`/`closeAll`、disabled/非法参数/启动失败后重试、`HostConnection.closeAsync` 清理与不把 Host 标记 offline，以及顽固子进程的有界关闭。`package.json` 的测试清单已纳入。
+- 测试：新增 `server/test/ssh-forward-manager.test.ts`（9 项），覆盖同一远端端口单飞、不同端口独立、意外退出只关闭绑定 tunnel、旧 lease 不误杀 replacement、`closeHost`/`closeAll`、disabled/非法参数/启动失败后重试、readiness 失败回收子进程、关闭后拒绝 acquire、`HostConnection.closeAsync` 清理与不把 Host 标记 offline，以及顽固子进程的有界关闭。`package.json` 的测试清单已纳入。
 - 验证：`npm run typecheck`、`node --import tsx --test server/test/ssh-forward-manager.test.ts`（8/8）、`npm test`（197/197）、`npm run build`、`git diff --check`。
-- 未完成/限制：`handleServiceUpgrade` 仍拒绝 SSH Host，SSH 服务预览继续只承诺 HTTP；未接入真实 `zgca_pro6000` 或 WSL SSH Tier-2，未验证真实 SSH 权限、延迟、审批 marker 失效与 WS HMR。manager 未做远端 ready 探测或自动重连，首次连接失败仍需后续 tunnel 层处理。WP5.4b3、WP5.4、WP5 与 Issue #6 保持进行中。
+- 未完成/限制：`handleServiceUpgrade` 已接入 SSH Host，但 UI 仍只承诺 HTTP；未接入真实 `zgca_pro6000` 或 WSL SSH Tier-2，未验证真实 SSH 权限、延迟、远端应用 ready、审批 marker 失效与 WS HMR。manager 未做远端自动重连；当前 readiness 只覆盖本机 listener。WP5.4b3、WP5.4、WP5 与 Issue #6 保持进行中。
 
 ### 2026-11-29 · WP3.1b read-only request inventory and handoff diagnose
 

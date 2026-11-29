@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import net from "node:net";
 import type { HostConfig } from "../db.js";
 import { ensureHostEnabled } from "../hostDisabled.js";
 import type { HostConnectionRuntime } from "./host-connection.js";
@@ -10,7 +11,13 @@ type ManagedChild = ReturnType<typeof spawn>;
  * Only the process-specific parts of the Host runtime are relevant here. A
  * service forward must not borrow the app-server transport lifecycle.
  */
-export type SshForwardRuntime = Pick<HostConnectionRuntime, "spawn" | "availablePort">;
+export type SshForwardRuntime = Pick<HostConnectionRuntime, "spawn" | "availablePort"> & {
+  /**
+   * Test seam for the local listener probe. Production uses a loopback TCP
+   * probe; fixtures can provide a deterministic readiness implementation.
+   */
+  waitForPort?: (port: number, timeoutMs: number) => Promise<void>;
+};
 
 export interface SshForwardLease {
   readonly hostId: string;
@@ -50,12 +57,18 @@ interface ForwardEntry {
 export class SshForwardManager {
   private readonly runtime: SshForwardRuntime;
   private readonly closeTimeoutMs: number;
+  private readonly readyTimeoutMs: number;
   private readonly entries = new Map<string, ForwardEntry>();
   private readonly listeners = new Set<(event: SshForwardExit) => void>();
+  private closed = false;
 
-  constructor(runtime: SshForwardRuntime, options: { closeTimeoutMs?: number } = {}) {
+  constructor(
+    runtime: SshForwardRuntime,
+    options: { closeTimeoutMs?: number; readyTimeoutMs?: number } = {},
+  ) {
     this.runtime = runtime;
     this.closeTimeoutMs = options.closeTimeoutMs ?? 2_000;
+    this.readyTimeoutMs = options.readyTimeoutMs ?? 5_000;
   }
 
   subscribe(listener: (event: SshForwardExit) => void): () => void {
@@ -63,7 +76,12 @@ export class SshForwardManager {
     return () => this.listeners.delete(listener);
   }
 
+  get subscriberCount(): number {
+    return this.listeners.size;
+  }
+
   async acquire(hostId: string, config: HostConfig, remotePort: number): Promise<SshForwardLease> {
+    if (this.closed) throw new Error("ssh forward manager is closed");
     ensureHostEnabled(config);
     if (!Number.isInteger(remotePort) || remotePort < 1 || remotePort > 65_535) {
       throw new Error("remote service port must be between 1 and 65535");
@@ -81,8 +99,7 @@ export class SshForwardManager {
       await entry.started;
     } catch (error) {
       entry.refs = Math.max(0, entry.refs - 1);
-      if (this.entries.get(key) === entry) this.entries.delete(key);
-      entry.alive = false;
+      await this.stopEntry(entry, "stopped");
       throw error;
     }
 
@@ -118,6 +135,7 @@ export class SshForwardManager {
 
   /** Gateway shutdown: every tunnel process belongs to this manager. */
   async closeAll(): Promise<void> {
+    this.closed = true;
     const entries = [...this.entries.values()];
     await Promise.all(entries.map((entry) => this.stopEntry(entry, "stopped")));
   }
@@ -167,6 +185,33 @@ export class SshForwardManager {
     child.once("error", () => this.settleExit(entry, child, "error", null, null));
     child.once("close", (code, signal) =>
       this.settleExit(entry, child, "exited", code, signal));
+    await this.waitForReady(entry, localPort);
+  }
+
+  private async waitForReady(entry: ForwardEntry, localPort: number): Promise<void> {
+    const child = entry.child;
+    if (!child) throw new Error("ssh forward process was not created");
+    if (child.exitCode !== null || !entry.alive) {
+      throw new Error("ssh forward exited before becoming ready");
+    }
+
+    let closed = false;
+    let onClose: (() => void) | null = null;
+    const exited = new Promise<never>((_, reject) => {
+      onClose = () => {
+        closed = true;
+        reject(new Error("ssh forward exited before becoming ready"));
+      };
+      child.once("close", onClose);
+    });
+    const probe = this.runtime.waitForPort
+      ? this.runtime.waitForPort(localPort, this.readyTimeoutMs)
+      : waitForLoopbackPort(localPort, this.readyTimeoutMs);
+    try {
+      await Promise.race([probe, exited]);
+    } finally {
+      if (!closed && onClose) child.removeListener("close", onClose);
+    }
   }
 
   /**
@@ -248,4 +293,41 @@ export class SshForwardManager {
       }
     }
   }
+}
+
+function waitForLoopbackPort(port: number, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    let retryTimer: NodeJS.Timeout | null = null;
+
+    const finish = (error?: Error): void => {
+      if (settled) return;
+      settled = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      if (error) reject(error);
+      else resolve();
+    };
+
+    const attempt = (): void => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        finish(new Error(`ssh forward listener was not ready on port ${port}`));
+        return;
+      }
+      const socket = net.createConnection({ host: "127.0.0.1", port });
+      socket.once("connect", () => {
+        socket.destroy();
+        finish();
+      });
+      socket.once("error", () => {
+        socket.destroy();
+        if (!settled) {
+          retryTimer = setTimeout(attempt, Math.min(50, Math.max(10, remaining)));
+        }
+      });
+    };
+
+    attempt();
+  });
 }
