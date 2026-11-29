@@ -27,7 +27,7 @@ npm run smoke:local-turn-observer -- <isolated-codex.exe>
 | `npm run smoke:ssh-observer` | 默认拒绝 | 未设置 `CODEX_SSH_TIER2_OBSERVER_ALLOW=1` 时零网络；显式开启后才进入 Tier-2 隔离 SSH preflight，当前只检查路径/分支/CLI 版本并固定报告 `protocol=unavailable` |
 | `npm run smoke:local-observer -- <isolated-codex.exe>` | 通过 | 临时 `CODEX_HOME` 下真实启动 Codex app-server，仅执行 `initialize`、`initialized`、`thread/list`；清除真实凭据/代理，不发模型请求，不调用 `thread/start`/`turn/start`；本机 Codex `0.172.0` Windows 二进制已通过 |
 | `npm run smoke:local-turn-observer -- <isolated-codex.exe>` | 通过 | 真实 app-server + loopback synthetic Responses SSE；仅测试 harness 调用 `thread/start`/`turn/start` 生成事件，生产 observer parser 验证 turn/item 通知、bounded projection 和路径脱敏；不调用外部模型、shell、审批或真实会话 |
-| Codex Activity observer panel | 已通过类型/组件回归，浏览器 smoke 待补 | Activity 入口只在 Codex descriptor 合法时显示只读 turn/item 活动；不写 transcript、不发送请求；切换会话/重连清空活动 |
+| Codex Activity observer panel | `npm run smoke:observer-ui` 通过 | 1440px/390px synthetic Hub/SSE fixture 验证合法 Codex descriptor 的只读活动显示与零 POST/PUT/PATCH/DELETE；未知 descriptor/非-Codex 隐藏仍由组件/单测覆盖 |
 
 API smoke test 使用临时数据库、回环本地 Host 和独立测试用户；不调用真实模型，不访问生产数据。每次更新基线时应重新执行并记录提交号和结果。
 

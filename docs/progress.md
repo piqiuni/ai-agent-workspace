@@ -214,6 +214,14 @@
   `npm run build`、`git diff --check`；尚未新增真实浏览器 observer SSE fixture，
   后续需补 1440px/390px UI smoke 和零写请求断言。
 
+### 2026-11-30 · WP3.1b/WP5 observer browser smoke
+
+- 新增 `scripts/smoke-codex-observer-ui.mjs` 与 `smoke:observer-ui`，使用临时
+  Hub、合成 WebSocket/SSE fixture 和 Edge，覆盖 1440px/390px。
+- 断言合法 Codex observer descriptor 后显示只读 turn/item 活动，并通过请求路由
+  证明 observer 交互不产生 POST/PUT/PATCH/DELETE；不连接真实模型、ACP 或 SSH。
+  未知 descriptor/非-Codex 隐藏仍由组件/单测覆盖，本 smoke 不宣称覆盖该场景。
+
 ### 2026-11-29 · WP8.3a ProviderAdapter / HostExecutor runtime contract
 
 - 缺口：ADR 0012 已确认委派要拆成 `ProviderAdapter × HostExecutor × policy`，但运行时还没有内部合同。fixture executor 是一次性本地 Git/FS 流程，不能表达 Provider 原生 run ID、取消请求、断线后未知结果或取消/完成竞态。

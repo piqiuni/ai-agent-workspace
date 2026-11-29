@@ -66,7 +66,33 @@ const server = http.createServer((request, response) => {
 });
 
 const sockets = new WebSocketServer({ server });
+const pushObserverEvents = () => {
+  const at = Date.now();
+  for (const socket of sockets.clients) {
+    if (socket.readyState !== 1) continue;
+    socket.send(JSON.stringify({
+      method: "turn/started",
+      params: { threadId, turn: { id: turnId, status: "in_progress", startedAt: at } },
+    }));
+    socket.send(JSON.stringify({
+      method: "item/completed",
+      params: {
+        threadId,
+        turnId,
+        item: { id: "fixture-observer-item", status: "completed", type: "agentMessage", completedAt: at },
+      },
+    }));
+    socket.send(JSON.stringify({
+      method: "turn/completed",
+      params: { threadId, turn: { id: turnId, status: "completed", completedAt: at } },
+    }));
+  }
+};
 process.on("message", (message) => {
+  if (message?.type === "observer-push") {
+    pushObserverEvents();
+    return;
+  }
   if (message?.type !== "approval-fixture") return;
   const frame = message.action === "resolve"
     ? { method: "serverRequest/resolved", params: { threadId, requestId: message.id } }

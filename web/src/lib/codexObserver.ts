@@ -111,7 +111,7 @@ export function connectCodexObserver(
 ): StreamHandle {
   let accepted = false;
   const query = threadId ? `?threadId=${encodeURIComponent(threadId)}` : '';
-  return connectEventStream(`/api/hosts/${encodeURIComponent(hostId)}/codex/observer${query}`, {
+  return connectEventStream(`/hosts/${encodeURIComponent(hostId)}/codex/observer${query}`, {
     onPhase(phase, attempt) {
       if (phase === 'connecting' || phase === 'retrying') accepted = false;
       callbacks.onPhase?.(phase, attempt);
