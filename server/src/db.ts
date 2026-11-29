@@ -1203,6 +1203,18 @@ export function getDelegationRuntimeRun(
   return row ? rowToDelegationRuntimeRun(row) : null;
 }
 
+export function getLatestDelegationRuntimeRun(
+  userId: string,
+  delegationId: string,
+): DelegationRuntimeRun | null {
+  const row = db
+    .prepare(
+      "SELECT * FROM delegation_runtime_runs WHERE user_id = ? AND delegation_id = ? ORDER BY created_at DESC LIMIT 1",
+    )
+    .get(userId, delegationId) as Record<string, unknown> | undefined;
+  return row ? rowToDelegationRuntimeRun(row) : null;
+}
+
 export function listDelegationRuntimeRuns(userId: string): DelegationRuntimeRun[] {
   const rows = db
     .prepare(

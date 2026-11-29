@@ -396,6 +396,7 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [x] WP8.6a 受限计划评审合同：`POST /api/delegation-reviews` 绑定 1–20 个当前用户且仍可评审的计划，声明 `maxRounds`（1–3）与可选主 Agent；投影当前依赖图、`rounds.execution: "blocked"` 和 `summaryStatus: "not_generated"`。`confirm`/`cancel` 只接受显式用户操作，确认前重读计划并拒绝已取消/过期计划；不启动 Provider、不生成汇总、不执行验收命令、不接受自由聊天轮次。
 - [x] WP8.6b dispatch intent 前端垂直切片：在现有委派审查中展示 intent 持久状态、重算 `currentState`、checks 与 unknown/blockers；显式操作限定为创建待确认意图、取消意图和带二次确认的 `Confirm decision`，均只记录人工决定，不启动 Provider；不自动调度、不 execute、不 merge/apply、不运行 acceptance。
 - [x] WP8.7a delegation fixture executor：`POST /api/delegations/:id/execute` 在创建 run 前重新验证 source Agent、target Host/禁用状态/Workspace verified mapping 与 canonical root；只允许 local Host 和 `executor: "fixture"`，不请求模型。写入 `permission=readonly` 返回 403；`workspace`/`full` 当前共用同一 Worktree 边界。run 为单次不可变记录，Gateway 重启把 queued/running 终止为 `failed/operation_outcome_unknown`，不恢复或重放。
+- [x] WP8.3b runtime summary 只读审查切片：新增 `GET /api/delegations/:id/runtime`，按当前用户返回该 delegation 最新 `delegation_runtime_runs` 记录；存在计划但尚无 runtime 时返回 `{ execution: null }`。`DelegationReviewDialog` 仅展示 state、revision、时间、adapter、summary/error，不启动、取消、连接 Provider 或改变 dispatch intent。
 
 - [x] WP8.3a 内部运行时合同：新增 `server/src/delegationRuntime.ts` 的
   ProviderAdapter `descriptor/start/events/cancel/collect` 合同、HostExecutor
@@ -418,7 +419,8 @@ app-server fixture，并通过真实 `HostConnection(kind: "ws")` 验证
 `initialize`、`codex/native/start|events|cancel|collect`、method-missing
 和连接断开；WSL runner 的 shell 脚本通过
 base64 解码执行，避免 Windows→WSL 参数转换破坏变量和引号。新增入口为
-`POST /api/delegations/:id/runtime`、只读状态/事件查询和取消路由；入口只接受有界
+`POST /api/delegations/:id/runtime`、只读状态/事件查询和取消路由；另有只读
+`GET /api/delegations/:id/runtime` 返回最新 runtime summary；入口只接受有界
 `taskPrompt`，Host、Workspace、权限、截止时间、Worktree 身份和 root digest 均由
 服务端数据库与当前 verified mapping 派生，并要求 dispatch intent 已确认。真实
 真实 Codex Provider 事件流、ACP 调度、UI 执行入口或 acceptance runner 仍未完成。现有 Codex

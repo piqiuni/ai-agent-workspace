@@ -26,6 +26,7 @@ import type {
 import { supportsIdempotency } from '../../../server/src/contracts.js';
 import type { RemoteEntryDescriptor } from '../../../server/src/remoteEntry.js';
 import type { DevicePairingDescriptor } from '../../../server/src/devicePairing.js';
+import type { DelegationRuntimeState } from '../../../server/src/delegationRuntime.js';
 export type { Workspace, WorkspaceKind } from '../../../server/src/contracts.js';
 export type { PathMapping } from '../../../server/src/contracts.js';
 export type { ProviderId } from '../../../server/src/contracts.js';
@@ -592,6 +593,37 @@ export interface DelegationExecutionResponse {
   execution: DelegationExecution;
 }
 
+export interface DelegationRuntimeExecution {
+  executionId: string;
+  delegationId: string;
+  providerId: ProviderId;
+  hostId: string;
+  workspaceId: string;
+  state: DelegationRuntimeState;
+  revision: number;
+  cancelEpoch: number;
+  nativeRunId: string | null;
+  adapterVersion: string | null;
+  result: {
+    summary: string | null;
+    changedFiles: string[];
+    artifactRefs: string[];
+    errorCode: string | null;
+    error: string | null;
+    collectedAt: number;
+  } | null;
+  errorCode: string | null;
+  error: string | null;
+  startedAt: number | null;
+  endedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface DelegationRuntimeResponse {
+  execution: DelegationRuntimeExecution | null;
+}
+
 export interface DelegationQueueResponse {
   queue: DelegationQueueProjection;
 }
@@ -851,6 +883,12 @@ export const api = {
   async delegationExecution(id: string): Promise<DelegationExecutionResponse> {
     return request<DelegationExecutionResponse>(
       `/delegations/${encodeURIComponent(id)}/execution`,
+    );
+  },
+
+  async delegationRuntime(id: string): Promise<DelegationRuntimeResponse> {
+    return request<DelegationRuntimeResponse>(
+      `/delegations/${encodeURIComponent(id)}/runtime`,
     );
   },
 

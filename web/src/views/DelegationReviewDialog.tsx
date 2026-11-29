@@ -7,6 +7,7 @@ import {
   type DelegationExecution,
   type DelegationPlanRecord,
   type DelegationQueueProjection,
+  type DelegationRuntimeExecution,
   type Host,
   type Workspace,
 } from '../lib/api';
@@ -36,6 +37,7 @@ export function DelegationReviewDialog({
   const [queue, setQueue] = useState<DelegationQueueProjection | null>(null);
   const [queueError, setQueueError] = useState('');
   const [intent, setIntent] = useState<DelegationDispatchIntent | null>(null);
+  const [runtime, setRuntime] = useState<DelegationRuntimeExecution | null>(null);
   const [intentError, setIntentError] = useState('');
   const [intentBusy, setIntentBusy] = useState(false);
   const [confirmIntentOpen, setConfirmIntentOpen] = useState(false);
@@ -101,12 +103,14 @@ export function DelegationReviewDialog({
       setDelegation(detail.delegation);
       setExecution(run);
       setIntent(dispatchIntent);
+      setRuntime((await api.delegationRuntime(id)).execution);
       setIntentError('');
       setConfirmIntentOpen(false);
     } catch (cause) {
       setDelegation(null);
       setExecution(null);
       setIntent(null);
+      setRuntime(null);
       setConfirmIntentOpen(false);
       setError(messageOf(cause, 'Could not load delegation execution'));
     } finally {
@@ -138,6 +142,7 @@ export function DelegationReviewDialog({
       setDelegation(null);
       setExecution(null);
       setIntent(null);
+      setRuntime(null);
       setConfirmIntentOpen(false);
       return;
     }
@@ -287,6 +292,32 @@ export function DelegationReviewDialog({
               </div>
             ) : review ? (
               <>
+                <section className="delegation-review-section">
+                  <h3 className="delegation-review-title">Runtime</h3>
+                  {runtime ? (
+                    <>
+                      <div className="delegation-review-grid">
+                        <ReviewField label="State" value={runtime.state} />
+                        <ReviewField label="Revision" value={String(runtime.revision)} />
+                        <ReviewField label="Started" value={formatRelative(runtime.startedAt)} />
+                        <ReviewField label="Ended" value={formatRelative(runtime.endedAt)} />
+                        <ReviewField label="Adapter" value={runtime.adapterVersion ?? 'unknown'} />
+                      </div>
+                      {runtime.result?.summary ? (
+                        <div className="delegation-review-caption">{runtime.result.summary}</div>
+                      ) : null}
+                      {runtime.error ? (
+                        <div className="delegation-review-error">
+                          <span className="chip chip--bad">{runtime.errorCode ?? 'error'}</span>
+                          <span>{runtime.error}</span>
+                        </div>
+                      ) : null}
+                    </>
+                  ) : (
+                    <div className="settings-loading">No runtime execution</div>
+                  )}
+                </section>
+
                 <section className="delegation-review-section">
                   <h3 className="delegation-review-title">Plan</h3>
                   <div className="delegation-review-grid">

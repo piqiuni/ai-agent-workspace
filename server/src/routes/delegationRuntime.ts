@@ -5,6 +5,7 @@ import {
   getDelegation,
   getDelegationDispatchIntent,
   getDelegationRuntimeRun,
+  getLatestDelegationRuntimeRun,
   getHost,
   getWorkspace,
 } from "../db.js";
@@ -222,6 +223,21 @@ delegationRuntimeRouter.get("/:id/runtime/:executionId", requireUser, (req: Requ
   }
   res.json({ execution: publicRuntime(run) });
 });
+
+delegationRuntimeRouter.get(
+  "/:id/runtime",
+  requireUser,
+  (req: Request, res: Response) => {
+    const userId = userIdOf(req);
+    const delegationId = String(req.params.id);
+    if (!getDelegation(userId, delegationId)) {
+      res.status(404).json({ error: "delegation plan not found", code: "not_found" });
+      return;
+    }
+    const run = getLatestDelegationRuntimeRun(userId, delegationId);
+    res.json({ execution: run ? publicRuntime(run) : null });
+  },
+);
 
 delegationRuntimeRouter.get(
   "/:id/runtime/:executionId/events",

@@ -810,6 +810,7 @@ Hub-owned read/archive state without modifying native histories.
 | GET | `/api/delegations` | - | `{ delegations }` |
 | GET | `/api/delegations/queue` | - | `{ queue: { computedAt, entries, counts } }` |
 | GET | `/api/delegations/:id` | - | `{ delegation }` |
+| GET | `/api/delegations/:id/runtime` | - | `{ execution: null | <latest runtime> }`; read-only and user-scoped |
 | POST | `/api/delegations` | `{ sourceAgentId, target: { providerId, hostId, workspaceId }, permission, acceptanceProfiles?, acceptanceCommands?, dependsOn?, timeoutSeconds? }` | 201 `{ delegation }` |
 | POST | `/api/delegations/:id/cancel` | - | `{ delegation }` |
 | POST | `/api/delegations/:id/execute` | `{ executor: "fixture" }` | 201 `{ execution, operationToken }` |

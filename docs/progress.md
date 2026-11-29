@@ -66,6 +66,17 @@
   它证明 HTTP route、DB resolver、HostConnection、native adapter 和 CAS 的纵向拼接，
   不证明真实 Codex app-server 已实现 `codex/native/*`。
 
+### 2026-11-30 · WP8.3b read-only runtime summary
+
+- 新增 `GET /api/delegations/:id/runtime`，先按认证用户检查 delegation，再按
+  `created_at DESC` 读取最新 `delegation_runtime_runs`；计划存在但没有 runtime
+  时返回 `execution: null`，跨用户或未知计划返回 404。
+- `DelegationReviewDialog` 读取该只读 summary，展示 state/revision、开始/结束时间、
+  adapter 版本和 bounded summary/error；不增加启动、取消、Provider、ACP、shell 或
+  acceptance 操作。
+- API 回归覆盖无 runtime 的 null、有 runtime 的最新 executionId/state；验证结果：
+  `npm test` 298/298、`npm run typecheck`、`npm run build`、`git diff --check`。
+
 ### 2026-11-29 · WP8.3a ProviderAdapter / HostExecutor runtime contract
 
 - 缺口：ADR 0012 已确认委派要拆成 `ProviderAdapter × HostExecutor × policy`，但运行时还没有内部合同。fixture executor 是一次性本地 Git/FS 流程，不能表达 Provider 原生 run ID、取消请求、断线后未知结果或取消/完成竞态。

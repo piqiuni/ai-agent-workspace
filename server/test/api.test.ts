@@ -874,6 +874,81 @@ test("api", async (t) => {
   const invalidProvider = await call(`/api/providers/not-a-provider?hostId=${hostId}`);
   assert.equal(invalidProvider.status, 404);
 
+  const providerContractHost = await call("/api/hosts", {
+    method: "POST",
+    body: {
+      name: "provider contract fixture",
+      kind: "local",
+      providers: ["codex", "claude-code"],
+    },
+  });
+  assert.equal(providerContractHost.status, 200);
+  const providerContractHostId = (providerContractHost.body as { host: { id: string } }).host.id;
+
+  const duplicateProviders = await call("/api/hosts", {
+    method: "POST",
+    body: {
+      name: "duplicate provider fixture",
+      kind: "local",
+      providers: ["codex", "codex"],
+    },
+  });
+  assert.equal(duplicateProviders.status, 400);
+  assert.equal((duplicateProviders.body as { code?: string }).code, "validation_failed");
+
+  const emptyProviders = await call(`/api/hosts/${providerContractHostId}`, {
+    method: "PATCH",
+    body: { providers: [] },
+  });
+  assert.equal(emptyProviders.status, 200);
+  assert.deepEqual(
+    (emptyProviders.body as { host: { providers?: string[] } }).host.providers,
+    [],
+  );
+
+  const preservedProviders = await call(`/api/hosts/${providerContractHostId}`, {
+    method: "PATCH",
+    body: { name: "provider contract fixture renamed" },
+  });
+  assert.equal(preservedProviders.status, 200);
+  assert.deepEqual(
+    (preservedProviders.body as { host: { providers?: string[] } }).host.providers,
+    [],
+  );
+
+  const restoredProviders = await call(`/api/hosts/${providerContractHostId}`, {
+    method: "PATCH",
+    body: { providers: ["agy"] },
+  });
+  assert.equal(restoredProviders.status, 200);
+  assert.deepEqual(
+    (restoredProviders.body as { host: { providers?: string[] } }).host.providers,
+    ["agy"],
+  );
+  const clearedProviders = await call(`/api/hosts/${providerContractHostId}`, {
+    method: "PATCH",
+    body: { providers: [] },
+  });
+  assert.equal(clearedProviders.status, 200);
+  assert.deepEqual(
+    (clearedProviders.body as { host: { providers?: string[] } }).host.providers,
+    [],
+  );
+
+  cookie = "";
+  const crossUserCapabilities = await call(`/api/providers?hostId=${providerContractHostId}`);
+  assert.equal(crossUserCapabilities.status, 401);
+  const crossUserList = await call("/api/providers");
+  assert.equal(crossUserList.status, 401);
+
+  cookie = "";
+  const adminRelogin = await call("/api/auth/login", {
+    method: "POST",
+    body: { username: "admin", password: "admin-password-123" },
+  });
+  assert.equal(adminRelogin.status, 200);
+  assert.equal((await call(`/api/hosts/${providerContractHostId}`, { method: "DELETE" })).status, 200);
+
   const missingCli = path.join(dataDir, "missing-provider-cli");
   const probeHostCreated = await call("/api/hosts", {
     method: "POST",
@@ -5437,6 +5512,12 @@ test("api", async (t) => {
     (explicitProviderIntent.body as { intent: { status: string } }).intent.status,
     "queued_for_confirmation",
   );
+  const runtimeBeforeStart = await call(`/api/delegations/${explicitProviderPlanId}/runtime`);
+  assert.equal(runtimeBeforeStart.status, 200);
+  assert.equal(
+    (runtimeBeforeStart.body as { execution: unknown }).execution,
+    null,
+  );
   const explicitProviderConfirmation = await call(
     `/api/delegations/${explicitProviderPlanId}/dispatch-intent/confirm`,
     { method: "POST" },
@@ -5495,6 +5576,17 @@ test("api", async (t) => {
   assert.equal(runtimeAfterEvents.status, 200);
   assert.equal(
     (runtimeAfterEvents.body as { execution: { state: string } }).execution.state,
+    "succeeded",
+  );
+  const runtimeSummary = await call(`/api/delegations/${explicitProviderPlanId}/runtime`);
+  assert.equal(runtimeSummary.status, 200);
+  assert.equal(
+    (runtimeSummary.body as { execution: { executionId: string; state: string } }).execution
+      .executionId,
+    runtimeExecution.executionId,
+  );
+  assert.equal(
+    (runtimeSummary.body as { execution: { state: string } }).execution.state,
     "succeeded",
   );
   const terminalCancel = await call(
