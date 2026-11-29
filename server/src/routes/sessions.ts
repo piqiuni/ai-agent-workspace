@@ -28,8 +28,10 @@ import { RpcError } from "../rpc/transport.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import {
   authorizeMediaRefPath,
+  pathWithinVerifiedScope,
   resolveScopedHostPath,
   verifiedWorkspaceScope,
+  verifiedWorkspaceScopeForRoot,
   type VerifiedWorkspaceScope,
   WorkspaceScopeError,
 } from "../hostPathScope.js";
@@ -483,11 +485,42 @@ function clipOutput(value: string | undefined): string {
   return text.length > MAX_EXEC_OUTPUT ? `${text.slice(0, MAX_EXEC_OUTPUT)}\n… truncated` : text;
 }
 
+async function authorizedExecCwd(
+  userId: string,
+  host: HostRow,
+  body: Record<string, unknown>,
+  knownCwd: string,
+): Promise<string> {
+  const workspaceId = String(body.workspaceId ?? "").trim();
+  const requestedCwd = typeof body.cwd === "string" ? body.cwd.trim() : "";
+  let scope: VerifiedWorkspaceScope | null = null;
+  let target = "";
+
+  if (workspaceId) {
+    scope = verifiedWorkspaceScope(userId, host, workspaceId);
+    if (requestedCwd) target = resolveScopedHostPath(requestedCwd, scope);
+    else if (knownCwd) target = pathWithinVerifiedScope(knownCwd, scope);
+    else target = scope.root;
+  } else if (requestedCwd) {
+    // The existing Terminal UI sends a bare cwd. It is accepted only when it
+    // exactly names a currently verified Workspace root on this Host.
+    scope = verifiedWorkspaceScopeForRoot(userId, host, requestedCwd);
+    target = scope.root;
+  } else if (knownCwd) {
+    // A cached session cwd is a lookup key, never an authorization grant.
+    scope = verifiedWorkspaceScopeForRoot(userId, host, knownCwd);
+    target = scope.root;
+  } else {
+    return "";
+  }
+
+  return await verifyScopedHostRealPath(host.config, scope, target);
+}
+
 sessionsRouter.post("/:id/sessions/:sid/exec", requireUser, async (req: Request, res: Response) => {
   const context = hostOr404(req, res);
   if (!context?.host) return;
   const threadId = String(req.params.sid);
-  const connection = connectionFor(context.userId, context.host);
   const body = (req.body ?? {}) as Record<string, unknown>;
   const command = String(body.command ?? "").trim();
   if (!command) {
@@ -499,7 +532,22 @@ sessionsRouter.post("/:id/sessions/:sid/exec", requireUser, async (req: Request,
     return;
   }
   const known = cachedSummary(context.host.id, threadId);
-  const cwd = String(body.cwd ?? known?.cwd ?? "").trim();
+  let cwd: string;
+  try {
+    cwd = await authorizedExecCwd(
+      context.userId,
+      context.host,
+      body,
+      String(known?.cwd ?? "").trim(),
+    );
+  } catch (error) {
+    if (error instanceof WorkspaceScopeError) {
+      res.status(error.status).json({ error: error.message, code: error.code });
+      return;
+    }
+    throw error;
+  }
+  const connection = connectionFor(context.userId, context.host);
   const started = Date.now();
   // The Windows app-server rejects command/exec (sandbox setup), so go straight
   // to the agent's PowerShell runner for hosts whose Codex home is a drive path.

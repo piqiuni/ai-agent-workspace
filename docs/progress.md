@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5/WP4.2e-6 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root、媒体 scope 授权与 symlink realpath 防线已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已实现并验证；WP2.6 的归档级联已实现，委派 pending 延后 WP8；WP3 进行中，WP4.2a/WP4.2b/WP4.2c/WP4.2e-1/WP4.2e-2/WP4.2e-3/WP4.2e-4/WP4.2e-5/WP4.2e-6/WP4.2e-7/WP4.2e-8 Host 生命周期、状态真实性、Provider CLI 探测、Host 路径语义、媒体只读安全、opaque media refs、verified workspace root、媒体 scope 授权、symlink realpath、session 与 exec cwd 授权已完成，WP4.4/WP4.4a 三台真实开发机遥测已验收
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：媒体已接入 verified Workspace scope，并补上 Host 侧 realpath 防线；下一切片把同一授权解析器接入会话创建、fork 目标、exec cwd 与 PTY 工作目录，补 `localRoot` 映射 UI；legacy `?path=` 仍是 Host 级兼容通道，需规划收窄；随后实现只读 `@` 范围与显式写委派，再补重连状态与更完整错误详情；并行独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
+- 下一步：session 与 exec cwd 已接入 verified Workspace scope 和 Host realpath containment；下一切片把同一授权解析器接入 fork 目标与 PTY 工作目录，补 `localRoot` 映射 UI；legacy `?path=` 仍是 Host 级兼容通道，需规划收窄；随后实现只读 `@` 范围与显式写委派，再补重连状态与更完整错误详情；并行独立验证 Provider approval replay，随后验收断连期间 owner/queue/handoff 守卫和 Gateway 强杀/重启；本机 TUI attach 和远端 PTY 生命周期未验收前，SSH PTY 保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -29,13 +29,22 @@
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
 
+### 2026-11-29 · WP4.2e-8 exec cwd scope
+
+- 授权路径：新增 `verifiedWorkspaceScopeForRoot`，按当前用户与 Host 查找 `verified` PathMapping，并要求请求 cwd 与映射 `hostRoot` 精确一致（遵循 Host 大小写语义）。缓存 `session.cwd` 只作为查找键，实际执行目录取映射根。
+- exec 规则：显式 `workspaceId` 通过 `verifiedWorkspaceScope` 解析；旧 Terminal 的裸 `cwd` 通过精确根匹配；无显式 cwd 时仅对缓存 cwd 做同一精确根匹配。无 cwd 且无缓存 cwd 保持 Provider 默认目录。所有通过的路径再交给 `verifyScopedHostRealPath`。
+- 拒绝顺序：跨 Host Workspace 返回 403 `path_outside_scope`；无匹配 verified 根返回 409 `path_unverified`；WS/Agent 无 Host realpath 能力返回 409 `platform_unsupported`。这些分支都发生在 `connectionFor`、Agent exec 与 Provider `command/exec` 之前。
+- 测试：API fixture 覆盖裸 cwd 未匹配、跨 Host、已验证根在 WS 上无法完成 realpath、缓存 session cwd 重新授权，以及无 cwd 请求正常执行；拒绝分支断言 RPC 计数不增长。
+- 范围：fork、PTY 与写委派仍未接入；未改变 Terminal UI 的 `{command,cwd}` 请求形状。
+- 验证：`npm run typecheck`、`npm test`、`npm run build`、`git diff --check`。
+
 ### 2026-11-29 · WP4.2e-7 session cwd scope
 
 - 授权：`POST /api/hosts/:id/sessions` 带 `workspaceId` 时必须先通过 `verifiedWorkspaceScope`。Workspace 不属于当前用户或 Host 返回 `404 not_found`；没有 `verified` PathMapping 返回 `409 path_unverified`；语义不足返回 `409 platform_unknown`/`platform_unsupported`。
 - cwd：只使用映射中的 canonical `hostRoot`。Codex 传给 `thread/start`，AGY 传给 conversation create，响应 `session.cwd` 同步使用该值；Workspace 表里的 `cwd` 不再直接成为 Provider cwd。不带 `workspaceId` 的会话保持 Provider 默认 cwd。
 - 边界：WS/Agent 无法获得 verified path report，因此不能创建 Workspace-scoped session，也不借用 Gateway 文件系统。所有拒绝发生在 `connectionFor`/Provider 调用之前。
 - 测试：API fixture 将不带 Workspace 的 Codex 创建作为默认 cwd 基线，并覆盖跨 Host 404、未验证 Workspace 409 `path_unverified` 且 `thread/start` 调用数不增长。
-- 范围：exec、fork、PTY cwd 仍未接入；写委派与跨机器 `@` 继续待办。
+- 范围：exec cwd 已在 WP4.2e-8 接入；fork、PTY cwd、写委派与跨机器 `@` 继续待办。
 - 验证：`npm run typecheck`、`npm test`、`npm run build`、`git diff --check`。
 
 ### 2026-11-29 · WP4.2e-6 symlink realpath containment

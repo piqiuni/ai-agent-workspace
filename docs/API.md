@@ -447,6 +447,7 @@ Hub-owned read/archive state without modifying native histories.
 | GET | `/api/hosts/:id/requests` | - | `{ requests: [{ id, method, params, at }] }` |
 | POST | `/api/hosts/:id/requests/:requestId` | native result | `{ ok }` for requests without a `threadId` |
 | POST | `/api/hosts/:id/sessions` | `{ provider, workspaceId?, model?, permission? }` | 201 `{ provider, sessionId, session }` |
+| POST | `/api/hosts/:id/sessions/:sid/exec` | `{ command, workspaceId?, cwd? }` | `{ ok, exitCode, stdout, stderr, cwd, durationMs }` |
 | POST | `/api/hosts/:id/sessions/:sid/messages` | body | `{ ok, mode, turnId?, queued? }` |
 | POST | `/api/hosts/:id/sessions/:sid/interrupt` | `{ turnId? }` | `{ ok }` |
 | GET | `/api/hosts/:id/sessions/:sid/input-control` | - | `{ managed, channel, state, operationId? }` |
@@ -468,6 +469,17 @@ and never path authority. The Workspace must belong to this user and Host
 (`409 path_unverified` otherwise). WS and Agent Hosts cannot produce a verified
 path report, so they cannot create a Workspace-scoped session. The same
 canonical root is passed to Codex `thread/start` and AGY conversation creation.
+
+Session execution accepts no cwd, an explicit `cwd` with `workspaceId`, or the
+legacy bare cwd used by the Terminal UI. A bare cwd is accepted only when it
+exactly equals the `hostRoot` of a currently verified Workspace on this Host;
+a cached session cwd follows the same lookup and is never authorization by
+itself. The resolved target is checked again through Host-side realpath
+containment before any Provider connection or command execution. A Workspace
+from another Host returns `403 path_outside_scope`, a root without a verified
+mapping returns `409 path_unverified`, and WS/Agent Hosts cannot provide the
+Host-side realpath proof (`409 platform_unsupported`). A request with no cwd
+and no known session cwd keeps the Provider default working directory.
 
 Read and archive state is Hub metadata, keyed by user and stable conversation
 identity. `readThroughAt` is monotonic: a stale client cannot move the read

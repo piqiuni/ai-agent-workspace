@@ -2,6 +2,7 @@ import type { HostPathErrorCode, HostPathSemantics } from "./contracts.js";
 import {
   getPathMappingForWorkspace,
   getWorkspace,
+  listWorkspaces,
   type HostRow,
   type MediaRefRow,
   type PathMappingRow,
@@ -109,6 +110,50 @@ export function verifiedWorkspaceScope(
     },
     mapping,
   };
+}
+
+function sameHostPath(left: string, right: string, semantics: HostPathSemantics): boolean {
+  try {
+    const normalizedLeft = normalizeHostAbsolutePath(left, semantics);
+    const normalizedRight = normalizeHostAbsolutePath(right, semantics);
+    if (semantics.caseSensitivity === "insensitive") {
+      return normalizedLeft.toLowerCase() === normalizedRight.toLowerCase();
+    }
+    return normalizedLeft === normalizedRight;
+  } catch (error) {
+    return asScopeError(error);
+  }
+}
+
+/**
+ * Resolve path authority from an already registered root. The caller may have
+ * remembered the root from a session summary, but that memory is only a lookup
+ * key: the returned scope still comes from a current verified PathMapping.
+ */
+export function verifiedWorkspaceScopeForRoot(
+  userId: string,
+  host: HostRow,
+  candidateRoot: string,
+): VerifiedWorkspaceScope {
+  const candidate = String(candidateRoot ?? "").trim();
+  if (!candidate) {
+    throw new WorkspaceScopeError("path_mapping_missing", "cwd is required");
+  }
+  for (const workspace of listWorkspaces(userId)) {
+    if (workspace.hostId !== host.id) continue;
+    let scope: VerifiedWorkspaceScope;
+    try {
+      scope = verifiedWorkspaceScope(userId, host, workspace.id);
+    } catch (error) {
+      if (error instanceof WorkspaceScopeError) continue;
+      throw error;
+    }
+    if (sameHostPath(scope.root, candidate, scope.semantics)) return scope;
+  }
+  throw new WorkspaceScopeError(
+    "path_unverified",
+    "cwd does not match a verified workspace root on this Host",
+  );
 }
 
 function contextOf(scope: VerifiedWorkspaceScope): WorkspacePathContext {

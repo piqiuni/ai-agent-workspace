@@ -1096,6 +1096,8 @@ test("api", async (t) => {
               ? { data: [], nextCursor: null }
             : request.method === "thread/resume" && failThreadResume
               ? null
+            : request.method === "command/exec"
+              ? { exitCode: 0, stdout: "fixture exec\n" }
           : request.method === "turn/start"
               ? { turn: { id: "fixture-turn-started", status: "inProgress" } }
             : {};
@@ -1504,12 +1506,90 @@ test("api", async (t) => {
     body: { provider: "codex", workspaceId: rpcWorkspaceId },
   });
   assert.equal(verifiedWorkspaceSession.status, 201);
+  const verifiedSessionId = (
+    verifiedWorkspaceSession.body as { sessionId: string }
+  ).sessionId;
   assert.equal(
     (verifiedWorkspaceSession.body as { session: { cwd: string } }).session.cwd,
     verifiedScopeRoot,
   );
   const verifiedStart = rpcCalls.filter((entry) => entry.method === "thread/start").at(-1);
   assert.deepEqual(verifiedStart?.params, { cwd: verifiedScopeRoot });
+
+  const unverifiedExecWorkspace = await call("/api/workspaces", {
+    method: "POST",
+    body: {
+      projectId: null,
+      hostId: rpcHostId,
+      cwd: "/workspace/exec-unverified",
+      branch: "main",
+    },
+  });
+  assert.equal(unverifiedExecWorkspace.status, 201);
+  const unverifiedExecWorkspaceId = (
+    unverifiedExecWorkspace.body as { workspace: { id: string } }
+  ).workspace.id;
+
+  const rejectedExecRpcCount = rpcCalls.length;
+  const bareExecCwd = await call(`/api/hosts/${rpcHostId}/sessions/${verifiedSessionId}/exec`, {
+    method: "POST",
+    body: { command: "whoami", cwd: "/workspace/exec-unverified" },
+  });
+  assert.equal(bareExecCwd.status, 409);
+  assert.equal((bareExecCwd.body as { code?: string }).code, "path_unverified");
+  assert.equal(rpcCalls.length, rejectedExecRpcCount);
+  assert.equal(
+    (await call(`/api/workspaces/${unverifiedExecWorkspaceId}`, { method: "DELETE" })).status,
+    200,
+  );
+
+  const crossHostExecWorkspace = await call(
+    `/api/hosts/${rpcHostId}/sessions/${verifiedSessionId}/exec`,
+    {
+      method: "POST",
+      body: { command: "whoami", workspaceId: rootWorkspaceId, cwd: verifiedScopeRoot },
+    },
+  );
+  assert.equal(crossHostExecWorkspace.status, 403);
+  assert.equal(
+    (crossHostExecWorkspace.body as { code?: string }).code,
+    "path_outside_scope",
+  );
+  assert.equal(rpcCalls.length, rejectedExecRpcCount);
+
+  // The fake app-server Host is a WS Host, so it can prove the mapping lookup
+  // reached realpath containment but cannot claim a Host-side real path.
+  const wsExecCwd = await call(`/api/hosts/${rpcHostId}/sessions/${verifiedSessionId}/exec`, {
+    method: "POST",
+    body: { command: "whoami", cwd: verifiedScopeRoot },
+  });
+  assert.equal(wsExecCwd.status, 409);
+  assert.equal((wsExecCwd.body as { code?: string }).code, "platform_unsupported");
+  assert.equal(rpcCalls.length, rejectedExecRpcCount);
+
+  const sessionsForExecCache = await call(
+    `/api/sessions?provider=codex&host=${rpcHostId}`,
+  );
+  assert.equal(sessionsForExecCache.status, 200);
+  const cachedExecRpcCount = rpcCalls.length;
+  const cachedExecCwd = await call(
+    `/api/hosts/${rpcHostId}/sessions/${verifiedSessionId}/exec`,
+    { method: "POST", body: { command: "whoami" } },
+  );
+  assert.equal(cachedExecCwd.status, 409);
+  assert.equal((cachedExecCwd.body as { code?: string }).code, "platform_unsupported");
+  assert.equal(rpcCalls.length, cachedExecRpcCount);
+
+  const execWithoutCwd = await call(
+    `/api/hosts/${rpcHostId}/sessions/thread-created-1/exec`,
+    { method: "POST", body: { command: "printf fixture" } },
+  );
+  assert.equal(execWithoutCwd.status, 200);
+  assert.equal((execWithoutCwd.body as { cwd: string }).cwd, "");
+  const noCwdExecCall = rpcCalls.filter((entry) => entry.method === "command/exec").at(-1);
+  assert.deepEqual(noCwdExecCall?.params, {
+    command: ["/bin/sh", "-c", "printf fixture"],
+  });
 
   const unsupportedClaudeSession = await call(`/api/hosts/${rpcHostId}/sessions`, {
     method: "POST",
