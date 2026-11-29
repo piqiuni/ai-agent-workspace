@@ -773,19 +773,24 @@ export function createHubClient(options: HubClientOptions = {}): HubClient {
 }
 
 let activeHubClient = createHubClient();
+let csrfToken: string | null = null;
 
 export function configureHubClient(client: HubClient): void {
   activeHubClient = client;
+  csrfToken = null;
 }
 
 export function fetchHubStream(path: string, init?: RequestInit): Promise<Response> {
   return activeHubClient.fetch(path, init);
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, retried = false): Promise<T> {
   const method = (init?.method ?? 'GET').toUpperCase();
   const headers = new Headers(init?.headers);
   headers.set('Accept', 'application/json');
+  if (csrfToken && method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+    headers.set('X-CSRF-Token', csrfToken);
+  }
   if (
     supportsIdempotency(method, path) &&
     !headers.has('Idempotency-Key')
@@ -798,26 +803,19 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
 
   if (!response.ok) {
-    let detail = response.statusText || `HTTP ${response.status}`;
-    let code: ApiErrorCode | null = null;
-    let operationId: string | null = null;
-    try {
-      const body = await response.json() as {
-        code?: ApiErrorCode;
-        error?: unknown;
-        message?: unknown;
-        operationId?: unknown;
-      };
-      const candidate = body.error ?? body.message;
-      if (typeof candidate === 'string' && candidate.trim()) {
-        detail = candidate;
-      }
-      code = body.code ?? null;
-      operationId = typeof body.operationId === 'string' ? body.operationId : null;
-    } catch {
-      // Non-JSON error bodies keep the status text.
+    const error = await parseApiError(response);
+    if (
+      method !== 'GET' &&
+      method !== 'HEAD' &&
+      method !== 'OPTIONS' &&
+      response.status === 403 &&
+      error.code === ('csrf_token_invalid' as ApiErrorCode) &&
+      !retried
+    ) {
+      await fetchCsrfToken();
+      return request<T>(path, init, true);
     }
-    throw new ApiError(response.status, detail, code, operationId);
+    throw error;
   }
 
   const text = await response.text();
@@ -825,6 +823,38 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     return {} as T;
   }
   return JSON.parse(text) as T;
+}
+
+async function parseApiError(response: Response): Promise<ApiError> {
+  let detail = response.statusText || `HTTP ${response.status}`;
+  let code: ApiErrorCode | null = null;
+  let operationId: string | null = null;
+  try {
+    const body = await response.json() as {
+      code?: ApiErrorCode;
+      error?: unknown;
+      message?: unknown;
+      operationId?: unknown;
+    };
+    const candidate = body.error ?? body.message;
+    if (typeof candidate === 'string' && candidate.trim()) detail = candidate;
+    code = body.code ?? null;
+    operationId = typeof body.operationId === 'string' ? body.operationId : null;
+  } catch {
+    // Non-JSON error bodies keep the status text.
+  }
+  return new ApiError(response.status, detail, code, operationId);
+}
+
+async function fetchCsrfToken(): Promise<void> {
+  const response = await activeHubClient.fetch('/auth/csrf');
+  if (!response.ok) throw await parseApiError(response);
+  const body = await response.json() as { token?: unknown; csrfToken?: unknown };
+  const token = typeof body.token === 'string'
+    ? body.token
+    : typeof body.csrfToken === 'string' ? body.csrfToken : null;
+  if (!token) throw new ApiError(response.status, 'CSRF token response was invalid');
+  csrfToken = token;
 }
 
 function jsonBody(value: unknown): RequestInit {
@@ -1442,15 +1472,28 @@ export const api = {
     );
   },
 
-  async uploadMedia(hostId: string, file: File): Promise<MediaRef> {
+  async uploadMedia(hostId: string, file: File, retried = false): Promise<MediaRef> {
     const body = new FormData();
     body.set('file', file);
     const response = await activeHubClient.fetch(
       `/hosts/${encodeURIComponent(hostId)}/media`,
-      { method: 'POST', body },
+      {
+        method: 'POST',
+        body,
+        headers: csrfToken ? { 'X-CSRF-Token': csrfToken } : undefined,
+      },
     );
     if (!response.ok) {
-      throw new ApiError(response.status, response.statusText || 'Upload failed');
+      const error = await parseApiError(response);
+      if (
+        !retried &&
+        response.status === 403 &&
+        error.code === ('csrf_token_invalid' as ApiErrorCode)
+      ) {
+        await fetchCsrfToken();
+        return this.uploadMedia(hostId, file, true);
+      }
+      throw error;
     }
     return await response.json() as MediaRef;
   },
