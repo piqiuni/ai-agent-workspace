@@ -129,8 +129,8 @@
   不转发 raw notification、原始 params、transcript、工具输出或 Provider
   请求体，不提供 Last-Event-ID replay/cursor，也不启动或执行任何写操作。
 - API fixture 覆盖未知 Host `404`、非法 `threadId` `400`、disabled `409`、
-  descriptor、合法 `turn/started`、失败事件的绝对路径脱敏、raw 字段不泄露和
-  连接关闭后的取消订阅；连接失败 `502` 仍是路由契约，尚未单独加入 fixture。
+  不可达上游 `502`、descriptor、合法 `turn/started`、失败事件的绝对路径脱敏、
+  raw 字段不泄露和连接关闭后的取消订阅。
 - 验证：`node --import tsx --test server/test/api.test.ts`（1/1）及本轮
   `npm test`（305/305）、`npm run typecheck`、`npm run build`、
   `git diff --check`。

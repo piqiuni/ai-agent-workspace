@@ -2115,6 +2115,17 @@ test("api", async (t) => {
   assert.equal(unreachableHistory[0]?.status, "offline");
   assert.equal(unreachableHistory[0]?.previousStatus, "unknown");
   assert.equal(unreachableHistory[0]?.errorKind, "unreachable");
+  // Observer SSE must fail closed when its upstream WebSocket is unreachable.
+  // Assert only the stable API contract, not platform-specific ECONNREFUSED text.
+  const unreachableObserver = await call(
+    `/api/hosts/${unreachableHostId}/codex/observer`,
+  );
+  assert.equal(unreachableObserver.status, 502);
+  assert.equal(
+    (unreachableObserver.body as { code?: string }).code,
+    "upstream_failed",
+  );
+  assert.equal(typeof (unreachableObserver.body as { error?: unknown }).error, "string");
   assert.equal((await call(`/api/hosts/events?hostId=missing`)).status, 404);
   assert.equal((await call(`/api/hosts/${unreachableHostId}`, { method: "DELETE" })).status, 200);
 
