@@ -1,7 +1,11 @@
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import { getHost } from "../db.js";
-import { pendingRequestsFor, respondToRequest } from "../hub.js";
+import {
+  pendingRequestsFor,
+  pendingRequestsSnapshotFor,
+  respondToRequest,
+} from "../hub.js";
 import { assertStructuredApprovalOwner, InputWriteError } from "../codexInput.js";
 
 export const requestsRouter = express.Router();
@@ -20,7 +24,9 @@ requestsRouter.get("/:id/requests", requireUser, (req: Request, res: Response) =
     res.status(404).json({ error: "host not found" });
     return;
   }
-  res.json({ requests: pendingRequestsFor(user.id, host.id) });
+  // One read is the source of truth for both the request list and whether the
+  // Host was connected while that list was captured.
+  res.json(pendingRequestsSnapshotFor(user.id, host.id));
 });
 
 requestsRouter.post("/:id/requests/:requestId", requireUser, (req: Request, res: Response) => {

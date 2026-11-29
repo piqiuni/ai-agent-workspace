@@ -113,6 +113,12 @@ export interface HostsResponse {
   hosts: Host[];
 }
 
+export interface RequestsResponse {
+  requests: PendingRequest[];
+  connected: boolean;
+  hostStatus: HostStatus;
+}
+
 export interface HostResponse {
   host: Host;
 }
@@ -1263,8 +1269,8 @@ export const api = {
     );
   },
 
-  async requests(hostId: string): Promise<{ requests: PendingRequest[] }> {
-    return request<{ requests: PendingRequest[] }>(
+  async requests(hostId: string): Promise<RequestsResponse> {
+    return request<RequestsResponse>(
       `/hosts/${encodeURIComponent(hostId)}/requests`,
     );
   },

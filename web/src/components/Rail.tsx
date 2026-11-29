@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Folder,
+  Inbox,
   Plus,
   Search,
   Settings,
@@ -71,6 +72,7 @@ export interface RailProps {
   onSelectSession: (hostId: string, sessionId: string) => void;
   onToggleArchive: (hostId: string, session: SessionSummary, archived: boolean) => void;
   onNewSession: () => void;
+  onOpenInbox: () => void;
   onAddHost: () => void;
   onEditHost: (host: Host) => void;
   onOpenSettings: () => void;
@@ -135,6 +137,7 @@ export function Rail({
   onSelectSession,
   onToggleArchive,
   onNewSession,
+  onOpenInbox,
   onAddHost,
   onEditHost,
   onOpenSettings,
@@ -177,6 +180,7 @@ export function Rail({
             ))}
           </select>
         </label>
+        <IconButton icon={Inbox} label="Approval inbox" onClick={onOpenInbox} />
         <IconButton icon={Plus} label="New session" onClick={onNewSession} />
       </div>
 

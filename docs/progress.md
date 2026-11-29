@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.6 已实现并验证；WP3 进行中；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同均已完成相应切片
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.6 已实现并验证；WP3 进行中；WP5.3a 只读审批收件箱已完成，WP5 仍有远程登录/部署及收件箱后续切片；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同均已完成相应切片
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
-- 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：WP3.1 同一 app-server 下的 command approval 客户端断线重放已完成一个隔离验收切片；继续验证其他 server-request 类型、owner/queue/handoff 竞态及 Gateway 强杀/重启。并行推进 WP5 远程网页/手机入口和 Tier-2 SSH 只读 preflight；SSH PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
+- 当前工作包：WP3.1 · Codex Provider 原生交互，以及 WP5.3 · “待我处理”收件箱（其中 WP5.3a 已完成）
+- 下一步：继续验证 WP3.1 的其他 server-request 类型、owner/queue/handoff 竞态及 Gateway 强杀/重启；推进 WP5.3b 的持久化委派结果索引，再基于 WP6.3 状态/事件模型设计会话失败与 Host 恢复历史；并推进 Tier-2 SSH 只读 preflight。SSH PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,21 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP5.3a read-only approval inbox
+
+- 能力：新增跨 Host 只读审批索引，只显示在线 Host 上可路由的 Codex command/file-change approval；每次刷新先拉取最新 Host 状态，显示 Host、会话、请求摘要与时间，并区分其他未支持请求、Host 扫描失败、offline、auth-required 和 unknown。offline/unknown/auth-required 不会被误报为空审批。每 15 秒轮询并支持手动刷新。
+- 操作边界：收件箱只调用现有 `GET /api/hosts/:id/requests`；无批准/拒绝按钮、无新服务端路由、无审批写请求。`Open` 关闭收件箱并跳转至对应 Host/session，由原会话处理审批。该读取现在在同一次 Hub 快照中返回 `requests`、`connected` 与 `hostStatus`，因此 Host 在请求之间掉线不会被误报为“在线且为空”；15 秒刷新不会让慢扫描持续作废自身。
+- UI/测试：桌面 Rail 与窄屏入口可打开对话框；新增 `web/src/lib/approvalInbox.ts` 与 `web/test/approval-inbox.test.ts`（10 项）。`scripts/smoke-approval-inbox.mjs` 使用隔离 Hub 与 app-server fixture，并添加未连接 Host；在 1440px 和 390px 验证空/未知状态、pending approval 展示、Hub 列表请求失败后旧行清空并可恢复、会话跳转、审批及通用 request 回执零 POST、长 Host 名与页面无横向溢出。
+- 验证：`npm run typecheck`、`npm test`（167/167）、`npm run build`、`npm run smoke:approval-inbox`、`node --check scripts/smoke-codex-ssh-approval.mjs`、`git diff --check` 通过。
+- Review 修复：`GET /requests` 快照解释抽为纯函数 `scanApprovalRequests`，只有 `connected: true` 且 `hostStatus: "online"` 才计入成功扫描；断连时丢弃请求列表并把残留 `online` 归为 `unknown`。Host 列表请求失败时清除旧 inbox 与旧检查时间，避免陈旧审批继续显示。首次 Host 列表失败的空态改报“审批状态不可用”。同步修正 `scripts/smoke-codex-ssh-approval.mjs` 的新回执断言。
+- 未完成/风险：其他 server-request 类型只计数，不展示或操作；没有聚合持久化委派结果；当前 Host 在线状态不是恢复历史，也没有会话/turn 失败事件历史；真实 Codex CLI/SSH Host 与真实离线网络故障场景未验收。WP5.3 与 GitHub #6 保持进行中。
+
+### 2026-11-29 · realpath test fixture isolation
+
+- 根因：多个 Node test 文件并行运行时各自编译到共享 `server/dist`；TypeScript 输出短暂截断期间，realpath 测试可能读到不完整模块。
+- 修复：`server/test/host-path-realpath.test.ts` 编译至独立的 `server/dist/realpath-test` 子目录，并从该 fixture 导入模块；新增隔离与 `HostPathError` 导出回归断言。
+- 验证：realpath 定向测试 8/8，通过并发复现组 50/50；当前工作区全量 `npm test` 167/167。其他旧测试 fixture 仍有共享输出目录，若再次观察到同类竞态，应继续隔离。
 
 ### 2026-11-29 · WP3.1 same-runtime Provider approval replay
 

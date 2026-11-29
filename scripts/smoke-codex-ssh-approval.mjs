@@ -857,7 +857,9 @@ LogLevel VERBOSE
   assert.equal(reconnectedSession.cwd, productWorkspace);
   assert.equal(remoteRuntimes().length, 1, "reconnect should create exactly one app-server");
   const pendingAfterReconnect = await gatewayRequest(`/api/hosts/${host.id}/requests`);
-  assert.deepEqual(pendingAfterReconnect, { requests: [] });
+  assert.deepEqual(pendingAfterReconnect.requests, [], "reconnect must not replay the disconnected approval");
+  assert.equal(pendingAfterReconnect.connected, true);
+  assert.equal(pendingAfterReconnect.hostStatus, "online");
   const reconnectStreamResponse = await fetch(`${gatewayUrl}${sessionsPath}/${sessionId}/stream`, {
     headers: { accept: "text/event-stream", cookie: gatewayCookie },
     signal: AbortSignal.timeout(timeoutMs),

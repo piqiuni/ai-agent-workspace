@@ -726,7 +726,7 @@ Hub-owned read/archive state without modifying native histories.
 | GET | `/api/hosts/:id/projects` | - | `{ projects: [{ id, name, roots }] }` |
 | GET | `/api/hosts/:id/models` | - | `{ models: [{ id, displayName, isDefault, supportedReasoningEfforts }] }` |
 | GET | `/api/hosts/:id/sessions/:sid/stream` | SSE | `event: snapshot / turn / item / status / request-state / request / request-invalidated / error` |
-| GET | `/api/hosts/:id/requests` | - | `{ requests: [{ id, method, params, at }] }` |
+| GET | `/api/hosts/:id/requests` | - | `{ requests: [{ id, method, params, at }], connected, hostStatus }` |
 | POST | `/api/hosts/:id/requests/:requestId` | native result | `{ ok }` for requests without a `threadId` |
 | POST | `/api/hosts/:id/sessions` | `{ provider, workspaceId?, model?, permission? }` | 201 `{ provider, sessionId, session }` |
 | POST | `/api/hosts/:id/sessions/:sid/exec` | `{ command, workspaceId?, cwd? }` | `{ ok, exitCode, stdout, stderr, cwd, durationMs }` |
@@ -1313,3 +1313,12 @@ transport throws or closes while the decision is being written, the endpoint
 returns 409 `operation_outcome_unknown`. The Hub consumes that pending handle
 in the same operation, so it cannot be replayed; the response is not evidence
 that the Provider accepted or rejected the decision.
+
+`GET /api/hosts/:id/requests` captures `requests`, `connected`, and
+`hostStatus` in one synchronous Hub read. An empty array with
+`connected: false` is not an empty approval state; the Host may have closed
+after an earlier Host-list read, so readers must display the status or a
+problem instead of treating the scan as successfully empty. Only
+`connected: true` together with `hostStatus: "online"` is a successful scan;
+when `connected` is false the request array must not be shown, and an
+`online` label without a live connection is reported as `unknown`.

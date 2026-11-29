@@ -23,6 +23,32 @@ export function pendingRequestsFor(userId: string, hostId: string): PendingReque
   return observedConnectionFor(userId, hostId)?.listPendingRequests() ?? [];
 }
 
+export interface PendingRequestsSnapshot {
+  requests: PendingRequest[];
+  connected: boolean;
+  hostStatus: HostConnection["state"]["status"];
+}
+
+/**
+ * Read requests and the connection status in one synchronous step. Callers
+ * must not combine this with a separate Host-status read: the connection can
+ * close between those two requests and make an empty scan look successful.
+ */
+export function pendingRequestsSnapshotFor(
+  userId: string,
+  hostId: string,
+): PendingRequestsSnapshot {
+  const connection = observedConnectionFor(userId, hostId);
+  if (!connection) {
+    return { requests: [], connected: false, hostStatus: "unknown" };
+  }
+  return {
+    requests: connection.listPendingRequests(),
+    connected: connection.connected,
+    hostStatus: connection.state.status,
+  };
+}
+
 export function respondToRequest(
   userId: string,
   hostId: string,

@@ -10,6 +10,7 @@ import {
   Globe,
   GitBranch,
   GitFork,
+  Inbox,
   ListFilter,
   Menu,
   PanelRight,
@@ -60,6 +61,7 @@ import { Transcript } from '../components/Transcript';
 import { TerminalPanel } from '../components/TerminalPanel';
 import { EmptyState, IconButton, Spinner, StatusDot } from '../components/ui';
 import { HostDialog } from './HostDialog';
+import { ApprovalInboxDialog } from './ApprovalInboxDialog';
 import { SettingsDrawer } from './SettingsDrawer';
 import { ServicesDialog } from './ServicesDialog';
 import { NewSessionDialog } from './NewSessionDialog';
@@ -232,6 +234,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     | null
   >(null);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
+  const [inboxOpen, setInboxOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [artifactOpen, setArtifactOpen] = useState(
@@ -1049,6 +1052,10 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         });
     },
     onNewSession: () => setNewSessionOpen(true),
+    onOpenInbox: () => {
+      setDrawerOpen(false);
+      setInboxOpen(true);
+    },
     onAddHost: () => setHostDialog({ host: null }),
     onEditHost: (host: Host) => setHostDialog({ host }),
     onOpenSettings: () => setSettingsOpen(true),
@@ -1085,6 +1092,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           <span className="strip-host-name">{selectedHost?.name ?? hosts[0]?.name ?? 'No host'}</span>
         </span>
         <IconButton icon={Plus} label="Add host" onClick={() => setHostDialog({ host: null })} />
+        <IconButton icon={Inbox} label="Approval inbox" onClick={() => setInboxOpen(true)} />
         <IconButton icon={Settings} label="Settings" onClick={() => setSettingsOpen(true)} />
       </div>
 
@@ -1453,6 +1461,17 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           }}
           onClose={() => setSettingsOpen(false)}
           onSignedOut={onSignedOut}
+        />
+      ) : null}
+
+      {inboxOpen ? (
+        <ApprovalInboxDialog
+          hosts={hosts}
+          onClose={() => setInboxOpen(false)}
+          onOpenSession={(hostId, threadId) => {
+            setInboxOpen(false);
+            selectSession(hostId, threadId);
+          }}
         />
       ) : null}
 

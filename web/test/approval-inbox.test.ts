@@ -1,0 +1,245 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import type { Host, PendingRequest } from "../src/lib/api";
+import {
+  approvalInboxEmptyMessage,
+  approvalInboxItem,
+  approvalInboxKind,
+  buildApprovalInbox,
+  scanApprovalRequests,
+} from "../src/lib/approvalInbox";
+
+function host(overrides: Partial<Host> = {}): Host {
+  return {
+    id: "host-a",
+    name: "Build box",
+    kind: "ssh",
+    status: "online",
+    lastSeenAt: null,
+    error: null,
+    serverVersion: null,
+    ...overrides,
+  };
+}
+
+test("only command and file-change approvals are actionable", () => {
+  assert.equal(approvalInboxKind("item/commandExecution/requestApproval"), "command");
+  assert.equal(approvalInboxKind("item/fileChange/requestApproval"), "file-change");
+  assert.equal(approvalInboxKind("item/userInput/request"), null);
+  assert.equal(approvalInboxKind("serverRequest/elicitation"), null);
+});
+
+test("a request without a thread ID is not offered for navigation", () => {
+  const item = approvalInboxItem(host(), {
+    id: 7,
+    method: "item/commandExecution/requestApproval",
+    params: { turnId: "turn-1", itemId: "item-1" },
+  });
+  assert.equal(item, null);
+
+  const nonApproval = approvalInboxItem(host(), {
+    id: 8,
+    method: "serverRequest/elicitation",
+    params: { threadId: "thread-1" },
+  });
+  assert.equal(nonApproval, null);
+});
+
+test("pending approvals carry navigation and provenance fields", () => {
+  const item = approvalInboxItem(host(), {
+    id: 12,
+    method: "item/fileChange/requestApproval",
+    at: 1_700_000_000_000,
+    params: {
+      threadId: "thread-9",
+      reason: "Touch the deploy script",
+      turnId: "turn-4",
+      itemId: "item-2",
+    },
+  });
+  assert.deepEqual(item, {
+    key: "host-a:12",
+    hostId: "host-a",
+    hostName: "Build box",
+    hostStatus: "online",
+    requestId: "12",
+    method: "item/fileChange/requestApproval",
+    kind: "file-change",
+    threadId: "thread-9",
+    summary: "Touch the deploy script",
+    turnId: "turn-4",
+    itemId: "item-2",
+    requestedAt: 1_700_000_000_000,
+  });
+});
+
+test("disabled Hosts are never scanned and scan failures stay visible", () => {
+  const inbox = buildApprovalInbox([
+    { host: host({ id: "host-off", enabled: false }), requests: [] },
+    {
+      host: host({ id: "host-a", name: "Build box" }),
+      requests: [
+        {
+          id: "r-1",
+          method: "item/commandExecution/requestApproval",
+          params: { threadId: "thread-1" },
+        },
+        { id: "r-2", method: "serverRequest/elicitation", params: { threadId: "thread-1" } },
+      ],
+    },
+    {
+      host: host({ id: "host-b", name: "Remote lab", status: "offline" }),
+      requests: [],
+      error: "Gateway is offline",
+    },
+  ]);
+
+  assert.equal(inbox.scannedHosts, 1);
+  assert.equal(inbox.items.length, 1);
+  assert.equal(inbox.otherRequests, 1);
+  assert.equal(inbox.items[0].requestId, "r-1");
+  assert.deepEqual(inbox.problems, [
+    {
+      hostId: "host-b",
+      hostName: "Remote lab",
+      hostStatus: "offline",
+      message: "Gateway is offline",
+    },
+  ]);
+});
+
+test("unknown and offline Hosts are not reported as successfully empty", () => {
+  const inbox = buildApprovalInbox([
+    { host: host({ id: "host-unknown", name: "Unknown", status: "unknown" }), requests: [] },
+    { host: host({ id: "host-offline", name: "Offline", status: "offline" }), requests: [] },
+    { host: host({ id: "host-auth", name: "Auth required", status: "auth-required" }), requests: [] },
+  ]);
+
+  assert.equal(inbox.scannedHosts, 0);
+  assert.deepEqual(
+    inbox.problems.map((problem) => problem.message),
+    [
+      "Host requires authentication; approval status is unknown.",
+      "Host is offline; approval status is unknown.",
+      "Host has not been observed online; approval status is unknown.",
+    ],
+  );
+});
+
+test("newest approvals sort first without merging Hosts", () => {
+  const inbox = buildApprovalInbox([
+    {
+      host: host({ id: "host-a", name: "Alpha" }),
+      requests: [
+        {
+          id: 1,
+          method: "item/fileChange/requestApproval",
+          at: 1,
+          params: { threadId: "thread-a-1" },
+        },
+        {
+          id: 2,
+          method: "item/commandExecution/requestApproval",
+          at: 3,
+          params: { threadId: "thread-a-2" },
+        },
+      ],
+    },
+    {
+      host: host({ id: "host-b", name: "Beta" }),
+      requests: [
+        {
+          id: 2,
+          method: "item/commandExecution/requestApproval",
+          at: 2,
+          params: { threadId: "thread-b-2" },
+        },
+      ],
+    },
+  ]);
+
+  assert.deepEqual(inbox.items.map((item) => item.key), [
+    "host-a:2",
+    "host-b:2",
+    "host-a:1",
+  ]);
+  assert.equal(new Set(inbox.items.map((item) => item.key)).size, 3);
+  assert.equal(inbox.otherRequests, 0);
+});
+
+test("only a live online snapshot is a successful scan", () => {
+  const request: PendingRequest = {
+    id: "r-live",
+    method: "item/commandExecution/requestApproval",
+    params: { threadId: "thread-live" },
+  };
+  const scan = scanApprovalRequests(host(), {
+    requests: [request],
+    connected: true,
+    hostStatus: "online",
+  });
+
+  assert.equal(scan.host.status, "online");
+  assert.deepEqual(scan.requests, [request]);
+  assert.equal(scan.error, null);
+  const inbox = buildApprovalInbox([scan]);
+  assert.equal(inbox.scannedHosts, 1);
+  assert.equal(inbox.items[0].requestId, "r-live");
+});
+
+test("a disconnected online Host becomes unknown and drops stale approvals", () => {
+  const stale: PendingRequest = {
+    id: "r-stale",
+    method: "item/fileChange/requestApproval",
+    params: { threadId: "thread-stale" },
+  };
+  const scan = scanApprovalRequests(host(), {
+    requests: [stale],
+    connected: false,
+    hostStatus: "online",
+  });
+
+  assert.equal(scan.host.status, "unknown");
+  assert.deepEqual(scan.requests, []);
+  assert.match(String(scan.error), /connection is not observed/);
+  const inbox = buildApprovalInbox([scan]);
+  assert.equal(inbox.scannedHosts, 0);
+  assert.equal(inbox.items.length, 0);
+  assert.equal(inbox.problems[0].hostStatus, "unknown");
+  assert.match(inbox.problems[0].message, /connection is not observed/);
+});
+
+test("a connected non-online snapshot never carries requests forward", () => {
+  const stale: PendingRequest = {
+    id: "r-stale",
+    method: "item/commandExecution/requestApproval",
+    params: { threadId: "thread-stale" },
+  };
+  for (const hostStatus of ["offline", "auth-required", "unknown"] as const) {
+    const scan = scanApprovalRequests(host(), {
+      requests: [stale],
+      connected: true,
+      hostStatus,
+    });
+    assert.equal(scan.host.status, hostStatus);
+    assert.deepEqual(scan.requests, []);
+    assert.equal(scan.error, null);
+    const inbox = buildApprovalInbox([scan]);
+    assert.equal(inbox.scannedHosts, 0);
+    assert.equal(inbox.items.length, 0);
+    assert.equal(inbox.problems.length, 1);
+  }
+});
+
+test("an empty inbox after a failed Host read is unavailable, not checking", () => {
+  assert.equal(approvalInboxEmptyMessage(null, true), "Approval status is unavailable");
+  assert.equal(approvalInboxEmptyMessage(null, false), "Checking hosts");
+  assert.equal(
+    approvalInboxEmptyMessage(
+      { items: [], problems: [], scannedHosts: 0, otherRequests: 0 },
+      false,
+    ),
+    "No enabled Hosts to check",
+  );
+});

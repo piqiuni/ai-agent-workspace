@@ -3461,6 +3461,105 @@ body {
   font-size: 10.5px;
 }
 
+.approval-inbox .dialog-body {
+  padding-bottom: 6px;
+}
+
+.approval-inbox-checked {
+  color: var(--faint);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.approval-inbox-list {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: #121212;
+}
+
+.approval-inbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-bottom: 1px solid #202020;
+}
+
+.approval-inbox-row:last-child {
+  border-bottom: 0;
+}
+
+.approval-inbox-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+
+.approval-inbox-host {
+  color: var(--text);
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.approval-inbox-meta {
+  color: var(--muted);
+  font-family: var(--mono-font);
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+
+.approval-inbox-summary {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.approval-inbox-problems {
+  margin-top: 9px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+
+.approval-inbox-other {
+  margin-top: 8px;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.approval-inbox-problem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  font-size: 11px;
+}
+
+.approval-inbox-problem-host {
+  flex: none;
+  min-width: 0;
+  max-width: 38%;
+  color: var(--text);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.approval-inbox-problem-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 .pane-splitter {
   position: absolute;
   top: 0;

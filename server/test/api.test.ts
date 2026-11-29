@@ -4372,7 +4372,14 @@ test("api", async (t) => {
   assert.match(approvalEvent, /Run the requested test command/);
   const pendingRequests = await call(`/api/hosts/${rpcHostId}/requests`);
   assert.equal(pendingRequests.status, 200);
-  const approvalId = (pendingRequests.body as { requests: Array<{ id: string }> }).requests[0]?.id;
+  const pendingSnapshot = pendingRequests.body as {
+    requests: Array<{ id: string }>;
+    connected: boolean;
+    hostStatus: string;
+  };
+  assert.equal(pendingSnapshot.connected, true);
+  assert.equal(pendingSnapshot.hostStatus, "online");
+  const approvalId = pendingSnapshot.requests[0]?.id;
   assert.match(String(approvalId), /^[0-9a-f-]{36}$/i);
   assert.match(approvalEvent, new RegExp(String(approvalId)));
   const approvalPath = (requestId: string, thread = "indexed-codex-thread-1") =>
@@ -4411,7 +4418,9 @@ test("api", async (t) => {
   const originalSocket = indexedThreadSocket;
   originalSocket.terminate();
   assert.match(await invalidated, new RegExp(oldId));
-  assert.deepEqual((await call(`/api/hosts/${rpcHostId}/requests`)).body, { requests: [] });
+  assert.deepEqual((await call(`/api/hosts/${rpcHostId}/requests`)).body, {
+    requests: [], connected: false, hostStatus: "offline",
+  });
   await firstReader.cancel();
 
   const reconnect = await fetch(streamUrl, {
