@@ -57,6 +57,7 @@ const resolution: HostExecutorResolution = {
 
 function deps(connection: { calls: unknown[]; request: (method: string, params: unknown) => Promise<unknown> }) {
   return {
+    authenticatedUserId: "user-1",
     resolver: { resolve: async () => resolution },
     runtimeStore: new Store(),
     connection,
@@ -72,6 +73,16 @@ test("re-resolves ownership and starts through structured adapter", async () => 
   const run = await executeHostExecutorRequest(request, deps(connection));
   assert.equal(run.state, "running");
   assert.equal(connection.calls.length, 1);
+  assert.deepEqual(connection.calls[0], [
+    "codex/native/start",
+    {
+      executionId: "exec-1",
+      delegationId: "del-1",
+      providerId: "codex",
+      permission: "workspace",
+      taskPrompt: "run fixture",
+    },
+  ]);
 });
 
 for (const field of ["command", "cwd", "env", "shell"]) {
@@ -114,4 +125,17 @@ test("fails closed for agy before resolving ownership or inserting runtime", asy
   assert.equal(resolved, false);
   assert.equal(store.run, null);
   assert.equal(connection.calls.length, 0);
+});
+
+test("rejects a resolver result from a different authenticated user", async () => {
+  await assert.rejects(
+    executeHostExecutorRequest(request, {
+      ...deps({ calls: [], async request() { return { accepted: true, nativeRunId: "unused" }; } }),
+      resolver: { resolve: async () => ({ ...resolution, userId: "user-2" }) },
+    }),
+    (error: unknown) =>
+      error instanceof HostExecutorRequestError
+      && error.status === 403
+      && error.code === "host_executor_user_mismatch",
+  );
 });

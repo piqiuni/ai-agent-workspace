@@ -19,6 +19,7 @@ test("codex native adapter uses only structured request methods", async () => {
     delegationId: "d1",
     providerId: "codex",
     permission: "readonly",
+    taskPrompt: "inspect",
   })).accepted, true);
   await adapter.events("run-1", "0");
   await adapter.cancel("run-1");
@@ -43,6 +44,7 @@ test("codex native adapter rejects unknown provider and malformed responses", as
     delegationId: "d1",
     providerId: "agy",
     permission: "readonly",
+    taskPrompt: "inspect",
   });
   assert.deepEqual(rejected, {
     accepted: false,
@@ -55,6 +57,7 @@ test("codex native adapter rejects unknown provider and malformed responses", as
       delegationId: "d1",
       providerId: "codex",
       permission: "readonly",
+      taskPrompt: "inspect",
     }),
     /invalid nativeRunId/,
   );
@@ -107,6 +110,7 @@ test("codex native adapter rejects malformed request identifiers before transpor
     delegationId: "d1",
     providerId: "codex",
     permission: "readonly",
+    taskPrompt: "inspect",
   }), /invalid executionId/);
   assert.equal(calls, 0);
 });

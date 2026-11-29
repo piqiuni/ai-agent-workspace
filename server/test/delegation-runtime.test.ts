@@ -190,6 +190,7 @@ function runtimeInput(executionId: string) {
     hostId: "runtime-host",
     workspaceId: "runtime-workspace",
     permission: "workspace" as const,
+    taskPrompt: "run fixture",
   };
 }
 

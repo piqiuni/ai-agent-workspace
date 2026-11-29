@@ -22,6 +22,7 @@ export interface HostExecutorResolver {
 }
 
 export interface HostExecutorDependencies {
+  authenticatedUserId: string;
   resolver: HostExecutorResolver;
   runtimeStore: DelegationRuntimeStore;
   connection: StructuredRequestConnection;
@@ -69,6 +70,13 @@ export async function executeHostExecutorRequest(
       "host, workspace or worktree is not owned by the requesting user",
     );
   }
+  if (resolved.userId !== dependencies.authenticatedUserId) {
+    throw new HostExecutorRequestError(
+      403,
+      "host_executor_user_mismatch",
+      "resolved ownership does not match the authenticated user",
+    );
+  }
   if (
     resolved.hostId !== request.hostId
     || resolved.workspaceId !== request.workspace.id
@@ -95,6 +103,7 @@ export async function executeHostExecutorRequest(
       hostId: request.hostId,
       workspaceId: request.workspace.id,
       permission: request.policy.permission,
+      taskPrompt: request.policy.taskPrompt,
     },
     dependencies.now,
   );

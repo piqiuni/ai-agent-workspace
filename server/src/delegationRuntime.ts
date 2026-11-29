@@ -266,6 +266,8 @@ export interface ProviderStartRequest {
   delegationId: string;
   providerId: ProviderId;
   permission: DelegationPermission;
+  /** Bounded task text validated by the HostExecutor request contract. */
+  taskPrompt: string;
 }
 
 export interface ProviderStartAccepted {
@@ -585,6 +587,7 @@ export interface StartRuntimeInput {
   hostId: string;
   workspaceId: string;
   permission: DelegationPermission;
+  taskPrompt: string;
 }
 
 function settleUnknown(
@@ -659,6 +662,7 @@ export async function startRuntimeExecution(
       delegationId: input.delegationId,
       providerId: input.providerId,
       permission: input.permission,
+      taskPrompt: input.taskPrompt,
     });
   } catch (cause) {
     const current = store.get(input.userId, input.executionId);

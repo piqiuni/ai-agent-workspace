@@ -75,12 +75,17 @@
   directory ID；身份不存在或发生变化时分别返回 ownership/identity 错误。
 - HostExecutor 只允许当前 Codex structured adapter；AGY 等未接入 Provider 在
   resolver、runtime store 和 transport 之前返回 `provider_adapter_unsupported`。
-  调用方不能注入 `command`、`cwd`、`env`、`shell` 或绝对 root。
+  调用方不能注入 `command`、`cwd`、`env`、`shell` 或绝对 root；已认证用户
+  由 HostExecutor dependency 显式绑定，resolver 返回其他用户时拒绝。
+- 已将经过验证的 `taskPrompt` 原样作为有界结构化字段传入 Provider start；
+  acceptance profile、deadline 和 cancel epoch 仍是 Hub/runtime policy，
+  尚未被当作 Provider 执行权限或自动验收授权。
 - 成功路径通过 `startRuntimeExecution` 接入已有 CAS 状态机；仍没有真实 DB
   resolver、HTTP/RPC 路由、SSH/WSL fixture、ACP、真实模型或 acceptance runner。
-- 新增 `server/test/host-executor.test.ts`（7 项），覆盖结构化启动、四类伪造
-  进程字段、Workspace identity 变化和非 Codex fail-closed。
-- 验证：`npm test`（283/283）、`npm run typecheck`、`npm run build`、
+- 新增 `server/test/host-executor.test.ts`（8 项），覆盖结构化启动、taskPrompt
+  透传、四类伪造进程字段、Workspace identity 变化、认证用户不匹配和非 Codex
+  fail-closed。
+- 验证：`npm test`（284/284）、`npm run typecheck`、`npm run build`、
   `git diff --check`。下一步是受控 WSL Tier-1 fixture，并保持真实
   acceptance runner 关闭。
 

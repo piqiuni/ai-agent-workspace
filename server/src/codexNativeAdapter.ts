@@ -113,6 +113,7 @@ export class CodexNativeStructuredAdapter implements ProviderAdapter {
       delegationId: request.delegationId,
       providerId: request.providerId,
       permission: request.permission,
+      taskPrompt: request.taskPrompt,
     }));
     if (response.accepted === false) {
       return {
