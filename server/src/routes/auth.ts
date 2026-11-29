@@ -22,8 +22,11 @@ import {
 } from "../db.js";
 import { env } from "../env.js";
 import { dropUserConnections } from "../hub.js";
+import { remoteEntryRouter } from "./remoteEntry.js";
 
 export const authRouter = express.Router();
+
+authRouter.use("/remote-entry", remoteEntryRouter);
 
 authRouter.get("/setup-status", (_req: Request, res: Response) => {
   res.json({ required: env.allowInitialSetup && listUsers().length === 0 });

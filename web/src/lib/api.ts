@@ -22,9 +22,11 @@ import type {
   WorkspaceKind,
 } from '../../../server/src/contracts.js';
 import { supportsIdempotency } from '../../../server/src/contracts.js';
+import type { RemoteEntryDescriptor } from '../../../server/src/remoteEntry.js';
 export type { Workspace, WorkspaceKind } from '../../../server/src/contracts.js';
 export type { PathMapping } from '../../../server/src/contracts.js';
 export type { ProviderId } from '../../../server/src/contracts.js';
+export type { RemoteEntryDescriptor } from '../../../server/src/remoteEntry.js';
 export type { CapabilitySupport, ProviderCapability, ProviderCapabilityDescriptor } from '../../../server/src/contracts.js';
 export type {
   DelegationCleanup,
@@ -714,6 +716,10 @@ function messageAttachments(images: MediaRef[] | undefined): unknown[] {
 export const api = {
   async me(): Promise<MeResponse> {
     return request<MeResponse>('/me');
+  },
+
+  async remoteEntry(): Promise<RemoteEntryDescriptor> {
+    return request<RemoteEntryDescriptor>('/auth/remote-entry');
   },
 
   async setupStatus(): Promise<SetupStatus> {

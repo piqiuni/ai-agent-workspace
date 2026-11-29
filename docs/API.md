@@ -141,6 +141,51 @@ Workspace path mappings without copying transcript data.
 | POST | `/api/auth/login` | `{ username, password }` | `{ user: { id, username, role } }` |
 | POST | `/api/auth/logout` | - | `{ ok: true }` |
 | GET | `/api/me` | - | `{ user: { id, username, role } }` |
+| GET | `/api/auth/remote-entry` | - | `RemoteEntryDescriptor` (authenticated) |
+
+### Remote entry capability
+
+`GET /api/auth/remote-entry` returns a read-only description of the current
+browser/mobile entry boundary. It is authenticated, sends `Cache-Control:
+no-store`, and never changes the bind address, session cookie, CSRF policy,
+CSP, or Relay state.
+
+```ts
+type RemoteEntryDescriptor = {
+  revision: 'remote-entry-v1';
+  readOnly: true;
+  gateway: {
+    host: string;
+    port: number;
+    exposure: 'loopback' | 'all_interfaces' | 'specific_address';
+  };
+  entrypoints: {
+    browser: 'same_spa';
+    mobile: 'responsive_same_spa';
+  };
+  session: {
+    cookieName: 'ch_session';
+    httpOnly: true;
+    sameSite: 'lax';
+    secure: false;
+    ttlSeconds: number;
+  };
+  headers: {
+    referrerPolicy: 'no-referrer';
+    frameOptions: 'SAMEORIGIN';
+    contentTypeOptions: 'nosniff';
+  };
+  csrf: { status: 'not_enforced'; detail: string };
+  csp: { status: 'not_set'; detail: string };
+  relay: { status: 'not_configured'; detail: string };
+  warnings: string[];
+};
+```
+
+The descriptor records the current implementation rather than a release
+promise. `exposure` classifies `HOST` as loopback, all interfaces, or a
+specific address. Non-loopback binds, non-Secure cookies, missing CSRF, and
+missing CSP produce explicit warnings. No Relay is created or joined.
 
 ## Users (admin only)
 
@@ -528,6 +573,12 @@ Hub-owned read/archive state without modifying native histories.
 | GET | `/api/delegations/:id/execution` | - | `{ execution }` |
 | POST | `/api/delegations/:id/execution/cancel` | - | `{ execution }` |
 | POST | `/api/delegations/:id/execution/cleanup` | - | `{ execution }`; 409 `execution_active` / `cleanup_*` |
+| GET | `/api/delegations/:id/apply-preflight` | - | `{ preflight }`; 404 `not_found` |
+| GET | `/api/delegation-reviews` | - | `{ reviews }` |
+| GET | `/api/delegation-reviews/:id` | - | `{ review }` |
+| POST | `/api/delegation-reviews` | `{ planIds, maxRounds?, aggregationAgentId? }` | 201 `{ review }` |
+| POST | `/api/delegation-reviews/:id/confirm` | - | `{ review }`; 409 `conflict` / `review_plan_terminal` |
+| POST | `/api/delegation-reviews/:id/cancel` | - | `{ review }` |
 
 The index scopes all discovery and state to the authenticated user's Hosts.
 `archived=0` is the default, `archived=1` lists archived entries, and `all`
@@ -614,6 +665,29 @@ GET never changes plan state, enqueues work, runs acceptance commands, or starts
 an executor. The projection adds no scheduler: `planned` rows remain requests,
 and dependency order is an observable contract rather than automatic execution.
 
+`POST /api/delegation-reviews` declares a bounded plan review over 1–20 of the
+current user's delegation plans. `planIds` must be unique and refer to plans
+that are neither canceled nor expired; unknown IDs return 404, and a terminal
+plan returns 409 `review_plan_terminal`. `maxRounds` is an integer from 1 to 3
+(default 1), and `aggregationAgentId` optionally names the current user's main
+Agent that will own the aggregation. The stored review begins in
+`pending_confirmation`. Its public projection contains `rounds`
+(`limit`, `completed`, `execution: "blocked"`), `aggregation` (`mode:
+"main-agent"`, optional Agent ID/name, `summaryStatus: "not_generated"`), an
+explicit `confirmation` block, and a `graph` computed on read from the current
+plans and execution rows. The graph lists reviewable nodes with their queue
+state, declared `dependsOn` edges, unresolved plan IDs, and queue-state counts.
+No Provider connection, Agent turn, free-form chat turn, summary, acceptance
+command, or Worktree is involved.
+
+`POST /api/delegation-reviews/:id/confirm` records the authenticated user's
+decision once, from `pending_confirmation` only. It re-reads the referenced
+plans and returns 409 `review_plan_terminal` if any has since been canceled or
+expired, so confirmation cannot silently accept a stale request. Repeating
+confirmation, or canceling a confirmed review, returns 409 `conflict`.
+`POST /api/delegation-reviews/:id/cancel` is also pending-only. Neither route
+starts work, and GET routes never mutate plan or review rows.
+
 `POST /api/delegations/:id/execute` currently accepts only a body containing
 `executor: "fixture"` and no acceptance execution parameters. Any other
 `executor` value, or any acceptance/command/profile/runner parameter such as
@@ -678,6 +752,36 @@ the Host and Workspace from the current user's registries, and renders the
 patch as text. It offers no execute, cancel, cleanup, merge, or apply control;
 those remain separate explicit operations, and the operation token is never
 part of either GET response.
+
+`GET /api/delegations/:id/apply-preflight` is a read-only manual merge/apply
+contract. Its fixed literals are `revision:
+"delegation-apply-preflight-v1"`, `applyMode: "manual_confirmation_only"`,
+`executionAuthority: "none"`, and `requiresHumanConfirmation: true`. The
+`state` is `ready_for_human_confirmation` only when every listed check passes;
+`blocked` when at least one definite precondition fails; and
+`outcome_unknown` when any observation is indeterminate, including a
+`queued`/`running` execution, a run recovered as
+`operation_outcome_unknown`, or a failed Git read. `blockers` contains the
+IDs of checks that are not `pass`.
+
+The preflight re-reads the plan, execution and Host rather than trusting a
+previous review: permission is not `readonly`; the Host still exists, is
+enabled, and is `local`; the Workspace still resolves through a `verified`
+PathMapping to the plan's recorded root; and that root is still the canonical
+Git repository root. It then inspects the source checkout branch, HEAD and
+working-tree cleanliness, the receipt branch's `aiaw/delegation-*` ownership,
+whether that branch exists, whether the recorded worktree stays inside
+`CODEX_HUB_DATA/delegation-worktrees` after symlink/canonical checks and is
+registered to the source repository on that branch, whether the worktree HEAD
+equals the branch tip, whether the branch descends from the receipt base
+commit, and whether cleanup already recorded a terminal result. Any failed
+mapping, path, or Git observation is surfaced as a check instead of being
+silently treated as mergeable.
+
+No preflight state is persisted. Repeating the GET recomputes the same
+observations and only `evaluatedAt` changes. It never merges, applies, checks
+out, resets, advances, pushes, cleans up, or executes acceptance profiles; a
+future merge remains an explicit human operation outside this Gateway route.
 
 Creating a Provider-native session with `workspaceId` uses the verified
 `PathMapping.hostRoot` as its `cwd`; the stored Workspace row is only a request

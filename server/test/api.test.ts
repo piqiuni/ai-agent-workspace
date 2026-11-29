@@ -142,6 +142,10 @@ test("api", async (t) => {
   assert.equal((repeatedSetup.body as { code?: string }).code, "conflict");
   cookie = "";
 
+  const anonymousRemoteEntry = await call("/api/auth/remote-entry");
+  assert.equal(anonymousRemoteEntry.status, 401);
+  assert.equal((anonymousRemoteEntry.body as { code?: string }).code, "unauthenticated");
+
   const anonymous = await call("/api/me");
   assert.equal(anonymous.status, 401);
   assert.equal((anonymous.body as { code?: string }).code, "unauthenticated");
@@ -159,6 +163,29 @@ test("api", async (t) => {
   assert.equal(login.status, 200);
   assert.equal((login.body as { user: { role: string } }).user.role, "admin");
   const userId = (login.body as { user: { id: string } }).user.id;
+
+  const remoteEntry = await call("/api/auth/remote-entry");
+  const remoteEntryBody = remoteEntry.body as {
+    readOnly: boolean;
+    gateway: { host: string; port: number; exposure: string };
+    session: { secure: boolean; cookieName: string };
+    csrf: { status: string };
+    csp: { status: string };
+    relay: { status: string };
+  };
+  assert.equal(remoteEntry.status, 200);
+  assert.equal(remoteEntry.headers.get("cache-control"), "no-store");
+  assert.equal(remoteEntryBody.readOnly, true);
+  assert.deepEqual(remoteEntryBody.gateway, {
+    host: "127.0.0.1",
+    port: PORT,
+    exposure: "loopback",
+  });
+  assert.equal(remoteEntryBody.session.cookieName, "ch_session");
+  assert.equal(remoteEntryBody.session.secure, false);
+  assert.equal(remoteEntryBody.csrf.status, "not_enforced");
+  assert.equal(remoteEntryBody.csp.status, "not_set");
+  assert.equal(remoteEntryBody.relay.status, "not_configured");
 
   const badLogin = await call("/api/auth/login", {
     method: "POST",
@@ -2155,6 +2182,227 @@ test("api", async (t) => {
     method: "POST",
   });
   assert.equal(expiredCancel.status, 409);
+
+  // WP8.6: bounded plan review contract. These routes persist declarations and
+  // explicit user decisions only; no Provider call, turn, or acceptance run.
+  const reviewPlanAResponse = await call("/api/delegations", {
+    method: "POST",
+    body: delegationBody,
+  });
+  assert.equal(reviewPlanAResponse.status, 201);
+  const reviewPlanAId = (
+    reviewPlanAResponse.body as { delegation: { id: string } }
+  ).delegation.id;
+  const reviewPlanBResponse = await call("/api/delegations", {
+    method: "POST",
+    body: delegationBody,
+  });
+  assert.equal(reviewPlanBResponse.status, 201);
+  const reviewPlanBId = (
+    reviewPlanBResponse.body as { delegation: { id: string } }
+  ).delegation.id;
+
+  const reviewRpcStart = rpcCalls.length;
+  const createdReviewResponse = await call("/api/delegation-reviews", {
+    method: "POST",
+    body: {
+      planIds: [reviewPlanAId, reviewPlanBId],
+      maxRounds: 2,
+      aggregationAgentId: delegationAgent.id,
+    },
+  });
+  assert.equal(createdReviewResponse.status, 201);
+  const createdReview = (createdReviewResponse.body as {
+    review: {
+      id: string;
+      status: string;
+      planIds: string[];
+      rounds: { limit: number; completed: number; execution: string };
+      aggregation: {
+        mode: string;
+        agentId: string | null;
+        agentName: string | null;
+        summaryStatus: string;
+      };
+      confirmation: {
+        required: boolean;
+        state: string;
+        confirmedAt: number | null;
+        canceledAt: number | null;
+      };
+      graph: {
+        nodes: Array<{ delegationId: string; queueState: string }>;
+        edges: Array<{ from: string; to: string }>;
+        unresolvedPlanIds: string[];
+        counts: Record<string, number>;
+      };
+    };
+  }).review;
+  assert.equal(createdReview.status, "pending_confirmation");
+  assert.deepEqual(createdReview.planIds, [reviewPlanAId, reviewPlanBId]);
+  assert.deepEqual(createdReview.rounds, { limit: 2, completed: 0, execution: "blocked" });
+  assert.deepEqual(createdReview.aggregation, {
+    mode: "main-agent",
+    agentId: delegationAgent.id,
+    agentName: "delegation source",
+    summaryStatus: "not_generated",
+  });
+  assert.equal(createdReview.confirmation.required, true);
+  assert.equal(createdReview.confirmation.state, "pending");
+  assert.equal(createdReview.confirmation.confirmedAt, null);
+  assert.equal(createdReview.confirmation.canceledAt, null);
+  assert.equal(createdReview.graph.nodes.length, 2);
+  assert.deepEqual(createdReview.graph.edges, []);
+  assert.deepEqual(createdReview.graph.unresolvedPlanIds, []);
+  assert.equal(createdReview.graph.counts.ready, 2);
+  assert.equal(rpcCalls.length, reviewRpcStart);
+
+  const reviewList = await call("/api/delegation-reviews");
+  assert.equal(reviewList.status, 200);
+  assert.ok(
+    (reviewList.body as { reviews: Array<{ id: string }> }).reviews.some(
+      (entry) => entry.id === createdReview.id,
+    ),
+  );
+  const reviewDetail = await call(`/api/delegation-reviews/${createdReview.id}`);
+  assert.equal(reviewDetail.status, 200);
+  assert.equal(
+    (reviewDetail.body as { review: { status: string } }).review.status,
+    "pending_confirmation",
+  );
+
+  const duplicateReviewPlan = await call("/api/delegation-reviews", {
+    method: "POST",
+    body: { planIds: [reviewPlanAId, reviewPlanAId] },
+  });
+  assert.equal(duplicateReviewPlan.status, 400);
+  assert.equal((duplicateReviewPlan.body as { code?: string }).code, "validation_failed");
+  const unknownReviewPlan = await call("/api/delegation-reviews", {
+    method: "POST",
+    body: { planIds: ["00000000-0000-4000-8000-000000000000"] },
+  });
+  assert.equal(unknownReviewPlan.status, 404);
+  assert.equal((unknownReviewPlan.body as { code?: string }).code, "not_found");
+  const emptyReview = await call("/api/delegation-reviews", {
+    method: "POST",
+    body: { planIds: [] },
+  });
+  assert.equal(emptyReview.status, 400);
+  const zeroRoundsReview = await call("/api/delegation-reviews", {
+    method: "POST",
+    body: { planIds: [reviewPlanAId], maxRounds: 0 },
+  });
+  assert.equal(zeroRoundsReview.status, 400);
+  const excessiveRoundsReview = await call("/api/delegation-reviews", {
+    method: "POST",
+    body: { planIds: [reviewPlanAId], maxRounds: 4 },
+  });
+  assert.equal(excessiveRoundsReview.status, 400);
+  const fractionalRoundsReview = await call("/api/delegation-reviews", {
+    method: "POST",
+    body: { planIds: [reviewPlanAId], maxRounds: 1.5 },
+  });
+  assert.equal(fractionalRoundsReview.status, 400);
+  const unknownAggregationAgent = await call("/api/delegation-reviews", {
+    method: "POST",
+    body: {
+      planIds: [reviewPlanAId],
+      aggregationAgentId: "00000000-0000-4000-8000-000000000000",
+    },
+  });
+  assert.equal(unknownAggregationAgent.status, 404);
+  assert.equal(rpcCalls.length, reviewRpcStart);
+
+  const terminalReviewPlan = await call("/api/delegations", {
+    method: "POST",
+    body: delegationBody,
+  });
+  const terminalReviewPlanId = (
+    terminalReviewPlan.body as { delegation: { id: string } }
+  ).delegation.id;
+  assert.equal(
+    (await call(`/api/delegations/${terminalReviewPlanId}/cancel`, { method: "POST" })).status,
+    200,
+  );
+  const terminalPlanReview = await call("/api/delegation-reviews", {
+    method: "POST",
+    body: { planIds: [terminalReviewPlanId] },
+  });
+  assert.equal(terminalPlanReview.status, 409);
+  assert.equal((terminalPlanReview.body as { code?: string }).code, "review_plan_terminal");
+
+  const confirmedReview = await call(`/api/delegation-reviews/${createdReview.id}/confirm`, {
+    method: "POST",
+  });
+  assert.equal(confirmedReview.status, 200);
+  const confirmedReviewBody = confirmedReview.body as {
+    review: { status: string; confirmation: { state: string; confirmedAt: number | null } };
+  };
+  assert.equal(confirmedReviewBody.review.status, "confirmed");
+  assert.equal(confirmedReviewBody.review.confirmation.state, "confirmed");
+  assert.ok(confirmedReviewBody.review.confirmation.confirmedAt);
+  const repeatedConfirmation = await call(
+    `/api/delegation-reviews/${createdReview.id}/confirm`,
+    { method: "POST" },
+  );
+  assert.equal(repeatedConfirmation.status, 409);
+  assert.equal((repeatedConfirmation.body as { code?: string }).code, "conflict");
+  const cancelConfirmedReview = await call(
+    `/api/delegation-reviews/${createdReview.id}/cancel`,
+    { method: "POST" },
+  );
+  assert.equal(cancelConfirmedReview.status, 409);
+
+  const cancelableReviewResponse = await call("/api/delegation-reviews", {
+    method: "POST",
+    body: { planIds: [reviewPlanAId, reviewPlanBId] },
+  });
+  assert.equal(cancelableReviewResponse.status, 201);
+  const cancelableReviewId = (
+    cancelableReviewResponse.body as { review: { id: string } }
+  ).review.id;
+  const canceledReview = await call(`/api/delegation-reviews/${cancelableReviewId}/cancel`, {
+    method: "POST",
+  });
+  assert.equal(canceledReview.status, 200);
+  const canceledReviewBody = canceledReview.body as {
+    review: { status: string; confirmation: { state: string; canceledAt: number | null } };
+  };
+  assert.equal(canceledReviewBody.review.status, "canceled");
+  assert.equal(canceledReviewBody.review.confirmation.state, "canceled");
+  assert.ok(canceledReviewBody.review.confirmation.canceledAt);
+  assert.equal(
+    (await call(`/api/delegation-reviews/${cancelableReviewId}/cancel`, { method: "POST" })).status,
+    409,
+  );
+  assert.equal(rpcCalls.length, reviewRpcStart);
+
+  // A plan that expires after declaration makes confirmation fail instead of
+  // silently accepting a review of a request that is no longer live.
+  const expiringReviewResponse = await call("/api/delegation-reviews", {
+    method: "POST",
+    body: { planIds: [reviewPlanAId] },
+  });
+  assert.equal(expiringReviewResponse.status, 201);
+  const expiringReviewId = (
+    expiringReviewResponse.body as { review: { id: string } }
+  ).review.id;
+  const reviewExpiryDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  reviewExpiryDb.prepare("UPDATE delegations SET expires_at = ? WHERE id = ?").run(
+    Date.now() - 1_000,
+    reviewPlanAId,
+  );
+  reviewExpiryDb.close();
+  const expiredPlanConfirmation = await call(
+    `/api/delegation-reviews/${expiringReviewId}/confirm`,
+    { method: "POST" },
+  );
+  assert.equal(expiredPlanConfirmation.status, 409);
+  assert.equal(
+    (expiredPlanConfirmation.body as { code?: string }).code,
+    "review_plan_terminal",
+  );
+  assert.equal(rpcCalls.length, reviewRpcStart);
 
   assert.equal(
     (await call(`/api/workspaces/${unverifiedDelegationWorkspaceId}`, { method: "DELETE" })).status,

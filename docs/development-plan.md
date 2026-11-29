@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-11-29
-- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 与 WP3 继续实施；WP6.4a/WP9.3a 只读委派 Diff 审查、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据已实现
+- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 与 WP3 继续实施；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同已实现
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 
 ## GitHub 跟踪
@@ -291,6 +291,8 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [ ] WP5.5 评估 PWA 安装、推送和离线壳；先交付响应式网页，不让 PWA 成为远程访问的阻塞依赖。
 - [ ] WP5.6 确认部署入口（子域名/路径、Tailscale/自管隧道/Relay）与 Cookie、CSP、CSRF 边界。
 
+**WP5.6a 已完成切片：**新增认证接口 `GET /api/auth/remote-entry`、纯 descriptor `server/src/remoteEntry.ts` 与 Settings 的 read-only “Remote entry” 面板。响应区分 `loopback`、`all_interfaces` 和 `specific_address`，并明确记录当前 Cookie 为 `HttpOnly`/`SameSite=Lax`/非 `Secure`，CSRF 未强制、CSP 未设置、Relay 未配置，同时列出 warnings。`Cache-Control: no-store`；不改变 bind、Cookie、CSRF、CSP 或 Relay，不提供配对、公网暴露或远程写操作。路由挂在现有 `authRouter`，未修改 `index.ts` 的共享路由表。测试覆盖 bind 分类、descriptor、认证 401/200、响应形状、`no-store` 和前端只读视图。
+
 **验收：**手机可查看和控制受支持会话、处理审批并打开远程网页；断线重连不丢草稿；敏感操作有回执。
 
 ## WP6 · 可靠性、搜索与变更审查
@@ -302,6 +304,7 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [ ] WP6.3 对运行中、排队、停止、重试、结果未知和离线任务提供明确状态机与操作历史。
 - [ ] WP6.4 提供 Git Diff、文件变更和执行结果的审查视图；远程写入/合并前可人工确认。
 - [x] WP6.4a 只读 delegation Diff 审查视图：复用 `GET /api/delegations/:id` 与 `GET /api/delegations/:id/execution`，展示 execution 状态/权限/Host/Workspace/receipt/patch/cleanup；不提供 execute、cancel、cleanup、merge 或 apply 操作。
+- [x] WP6.4b 人工 merge/apply 只读 preflight：`GET /api/delegations/:id/apply-preflight` 固定 `executionAuthority: "none"`、`applyMode: "manual_confirmation_only"` 与 `requiresHumanConfirmation: true`，重读 Host/Workspace/canonical repo/source branch-commit-clean/receipt branch/worktree registry/ancestry/cleanup，并以 `ready_for_human_confirmation | blocked | outcome_unknown` 与逐项 `checks` 表达；不执行 merge/apply、checkout、reset、push 或 acceptance runner。
 - [ ] WP6.5 长会话虚拟列表、媒体按需加载、缓存上限、PTY/子进程资源释放。
 
 **WP6.4a/WP9.3a 已完成切片：**Settings 的 `Delegations` 入口打开只读审查对话框。计划从 `GET /api/delegations/:id` 读取，receipt 从 `GET /api/delegations/:id/execution` 读取；列表显示 plan/execution 状态，详情显示 permission、Host 名称与状态、Workspace cwd/branch、target root、receipt 的 base branch/commit、branch、worktree、stat、changed files 与 bounded patch，以及 cleanup 状态和删除标记。Host/Workspace 缺失时回退到稳定 ID。视图只有刷新、选择和关闭；没有 execute、cancel、cleanup、merge 或 apply 按钮，也没有调用写路由。前端新增 `web/src/lib/delegationReview.ts` 纯投影和 `web/test/delegation-review.test.ts`（5 项），覆盖成功 receipt、失败现场、缺失 execution、HubClient GET execution 路径与 404；`package.json` 测试清单已纳入。响应式布局在 `<=760px` 切换为单列、patch 使用 `pre-wrap` + `overflow-wrap`，不产生页面横向滚动；`npm run smoke:delegation-review` 使用隔离 Hub、临时 Git repo 和 fixture execution 在 1440px/390px 验证真实 receipt、cleanup 文本、无写按钮和页面宽度。真实模型 executor、acceptance command、merge/apply、SSH executor 与 ACP 仍未实现；WP6.4 的人工确认合并和 WP9.3 的独立 lint/unit 编排仍待后续切片。
@@ -336,6 +339,7 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [x] WP8.5a 委派计划依赖合同：`POST /api/delegations` 接受可选 `dependsOn`（最多 20 个同一用户计划）；重复 400、未知/跨用户 404、直接/间接循环 409 `dependency_cycle`；`GET /api/delegations/queue` 只读投影 `blocked_by_dependencies/ready/active/terminal`，不启动执行或运行验收命令。
 - [x] WP8.5b 受控验收 profile 元数据：`POST /api/delegations` 接受可选 `acceptanceProfiles`（注册表 `lint`/`unit`，版本 `1`，最多 4 个）；未知/非字符串/重复/超量 400 `validation_failed`，空数组允许；旧 `acceptanceCommands` 继续兼容读取与展示。公开计划返回 `{ id, version, status }` 与 `acceptanceExecution: "blocked"`。任何真实 runner 或验收执行参数在创建 run 前返回 409 `acceptance_execution_blocked`，不启动进程；fixture 仅写 marker，语义不变。
 - [ ] WP8.6 支持受限的多 Agent 计划评审：任务依赖图、有限轮次、主 Agent 汇总、用户确认；不做自由群聊。
+- [x] WP8.6a 受限计划评审合同：`POST /api/delegation-reviews` 绑定 1–20 个当前用户且仍可评审的计划，声明 `maxRounds`（1–3）与可选主 Agent；投影当前依赖图、`rounds.execution: "blocked"` 和 `summaryStatus: "not_generated"`。`confirm`/`cancel` 只接受显式用户操作，确认前重读计划并拒绝已取消/过期计划；不启动 Provider、不生成汇总、不执行验收命令、不接受自由聊天轮次。
 - [x] WP8.7a delegation fixture executor：`POST /api/delegations/:id/execute` 在创建 run 前重新验证 source Agent、target Host/禁用状态/Workspace verified mapping 与 canonical root；只允许 local Host 和 `executor: "fixture"`，不请求模型。写入 `permission=readonly` 返回 403；`workspace`/`full` 当前共用同一 Worktree 边界。run 为单次不可变记录，Gateway 重启把 queued/running 终止为 `failed/operation_outcome_unknown`，不恢复或重放。
 
 **验收：**主 Agent 可以下发到不同 Provider/Host；用户能看见子任务状态和来源；结果回注父对话，失败和权限请求可处理。
@@ -343,6 +347,8 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 **WP8/WP9 最小安全合同切片：**新增持久 `delegations` 表与 `/api/delegations` 预览 API。请求必须显式给出属于当前用户的 source Agent、target Provider/Host/Workspace、`readonly | workspace | full` 权限、1–8 条验收命令和 1–86400 秒超时；创建时只复用 current `verified` Workspace scope，并保存当时的 Host root。响应固定 `executionMode: "preview_only"` 与 `worktreeCreation: false`。生命周期仅为 `planned | canceled | expired` 的 Hub 元数据；创建、列表、读取、取消都不连接 Provider、不启动 turn、不排队、不写文件、不执行验收命令、不创建 Worktree，也不产生结果或成功 receipt。真正执行、写令牌、队列/恢复和 Git Worktree 隔离仍属于后续 WP8/WP9 验收，不能把这条记录当作已完成子任务。
 
 **WP8.7a/WP9.1a 已完成切片：**新增独立 `delegation_runs` 表与 fixture executor。执行前重新读取 source Agent、Host、disabled 状态和 current verified mapping，并要求 root 与计划时记录一致、Host 为 local、verified root 就是 Git repository root。成功后创建独立 `aiaw/delegation-*` branch 与 `CODEX_HUB_DATA/delegation-worktrees/<id>` worktree，仅在 worktree 写确定性 marker，stage Diff 并返回 bounded patch/stat/changed files。不自动 merge、不推进 source checkout、不运行 acceptance commands、不调用模型。操作 token 每次 15 分钟上限并仅持久化 SHA-256；权限检查与 path 授权独立。run 只允许一次，Gateway 重启将 queued/running 标为 failed/operation_outcome_unknown，不恢复或重放。
+
+**WP6.4b/WP9.4b 已完成切片：**新增 `GET /api/delegations/:id/apply-preflight` 与 `server/src/delegationApply.ts`，作为人工 merge/apply 的只读合同而非授权。响应固定 `revision: "delegation-apply-preflight-v1"`、`applyMode: "manual_confirmation_only"`、`executionAuthority: "none"` 与 `requiresHumanConfirmation: true`；`state` 只在全部 `checks` 通过时为 `ready_for_human_confirmation`，任一确定前置条件失败为 `blocked`，任一读取不确定或 run 为 queued/running/operation_outcome_unknown 时为 `outcome_unknown`。每次读取重新校验 `readonly` 权限、Host 存在/启用/local、Workspace current verified mapping 与计划 root、canonical Git repo root、source branch/HEAD/working tree clean、receipt branch 的 `aiaw/delegation-*` 归属与存在性、worktree 位于 `CODEX_HUB_DATA/delegation-worktrees` 内的 symlink/canonical 检查与 Git worktree registry/branch、worktree HEAD 与 branch tip 一致、branch 仍以 receipt base commit 为祖先，以及 cleanup 尚未记录。GET 不写数据库、不 merge/apply、不 checkout/reset/push、不清理 worktree、不运行 acceptance profile；重复请求只重算，仅 `evaluatedAt` 变化。
 
 ## WP9 · Worktree 和写权限隔离
 
@@ -358,6 +364,7 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - [x] WP9.4a 显式 execution cleanup：只允许 terminal run，重新校验 worktree 路径，
   删除已注册的独立 worktree 与 `aiaw/delegation-*` branch，记录幂等 cleanup
   状态；不包含人工审查、merge/apply、放弃或 Provider 调用。
+- [x] WP9.4b 人工 merge/apply preflight 合同：对 terminal receipt 做只读再校验，明确 `outcome_unknown` 优先于 `blocked`，重复 GET 只重算不持久化；真正的 merge/apply、source checkout 推进、push、放弃与操作日志仍待后续安全切片。
 - [ ] WP9.5 同一文件或目录有依赖的任务串行调度；独立任务可并行。
 - [x] WP9.5a 依赖串行可见合同：队列投影按直接依赖是否 terminal 标记 blocked/ready，并把 queued/running 标为 active、canceled/expired/失败/完成标为 terminal；只作为可观察 contract，不自动排队、不合并、不复用 Worktree。
 

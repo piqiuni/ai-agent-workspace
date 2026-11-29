@@ -35,6 +35,7 @@ import {
   executeFixtureDelegation,
   publicDelegationExecution,
 } from "../delegationExecutor.js";
+import { DelegationApplyError, preflightDelegationApply } from "../delegationApply.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import { verifiedWorkspaceScope, WorkspaceScopeError } from "../hostPathScope.js";
 
@@ -359,6 +360,24 @@ delegationsRouter.get("/:id/execution", requireUser, (req: Request, res: Respons
     return;
   }
   res.json({ execution: publicDelegationExecution(run) });
+});
+
+/**
+ * Read-only merge/apply preflight. It never merges, applies, checks out,
+ * resets, pushes, cleans up, or executes acceptance profiles.
+ */
+delegationsRouter.get("/:id/apply-preflight", requireUser, async (req: Request, res: Response) => {
+  const userId = userIdOf(req);
+  try {
+    const preflight = await preflightDelegationApply(userId, String(req.params.id));
+    res.json({ preflight });
+  } catch (cause) {
+    if (cause instanceof DelegationApplyError) {
+      res.status(cause.status).json({ error: cause.message, code: cause.code });
+      return;
+    }
+    throw cause;
+  }
 });
 
 delegationsRouter.post("/:id/execute", requireUser, async (req: Request, res: Response) => {

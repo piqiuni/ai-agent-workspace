@@ -9,6 +9,7 @@ import {
   Pencil,
   Plus,
   Server,
+  ShieldCheck,
   Trash2,
   Type,
   UserRound,
@@ -21,10 +22,12 @@ import {
   type AgentInfo,
   type Host,
   type LogicalProject,
+  type RemoteEntryDescriptor,
   type User,
 } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
 import { formatRelative, shortId } from '../lib/format';
+import { describeRemoteEntryView } from '../lib/remoteEntry';
 import {
   FONT_PRESETS,
   loadFontPreset,
@@ -80,6 +83,8 @@ export function SettingsDrawer({
   const [fontPreset, setFontPresetState] = useState<FontPreset>(() => loadFontPreset());
   const [servicesOpen, setServicesOpen] = useState(false);
   const [delegationReviewOpen, setDelegationReviewOpen] = useState(false);
+  const [remoteEntry, setRemoteEntry] = useState<RemoteEntryDescriptor | null>(null);
+  const [remoteEntryError, setRemoteEntryError] = useState('');
 
   const toggleHost = async (host: Host) => {
     setBusy(true);
@@ -98,6 +103,21 @@ export function SettingsDrawer({
       .agents()
       .then((result) => setAgents(result.agents))
       .catch(() => setAgents([]));
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .remoteEntry()
+      .then((entry) => {
+        if (active) setRemoteEntry(entry);
+      })
+      .catch((cause: unknown) => {
+        if (active) setRemoteEntryError(messageOf(cause, 'Could not load remote entry status'));
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const createAgent = async () => {
@@ -266,6 +286,43 @@ export function SettingsDrawer({
                 ))}
               </div>
             </div>
+          </section>
+
+          <section className="settings-section">
+            <div className="settings-section-head">
+              <ShieldCheck size={13} aria-hidden="true" />
+              <h3 className="settings-section-title">Remote entry</h3>
+              <span className="settings-section-count">read-only</span>
+            </div>
+            {remoteEntry ? (
+              <>
+                <div className="remote-entry-list">
+                  {describeRemoteEntryView(remoteEntry).rows.map((row) => (
+                    <div className="remote-entry-row" key={row.label}>
+                      <span className="remote-entry-label">{row.label}</span>
+                      <span
+                        className={`remote-entry-value${
+                          row.tone === 'warn' ? ' remote-entry-value--warn' : ''
+                        }`}
+                      >
+                        {row.value}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                {remoteEntry.warnings.length > 0 ? (
+                  <ul className="remote-entry-warnings">
+                    {remoteEntry.warnings.map((warning) => (
+                      <li key={warning}>{warning}</li>
+                    ))}
+                  </ul>
+                ) : null}
+              </>
+            ) : remoteEntryError ? (
+              <div className="settings-loading">{remoteEntryError}</div>
+            ) : (
+              <div className="settings-loading">Loading remote entry status</div>
+            )}
           </section>
 
           <section className="settings-section">

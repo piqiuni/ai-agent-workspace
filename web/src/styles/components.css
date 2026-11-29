@@ -2624,6 +2624,57 @@
   flex: 1;
 }
 
+.remote-entry-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+}
+
+.remote-entry-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.remote-entry-label {
+  flex: none;
+  width: 62px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.remote-entry-value {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-family: var(--mono-font);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.remote-entry-value--warn {
+  color: var(--warn);
+}
+
+.remote-entry-warnings {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--warn);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.remote-entry-warnings li {
+  overflow-wrap: anywhere;
+}
+
 .host-list {
   overflow: hidden;
   border: 1px solid var(--line);

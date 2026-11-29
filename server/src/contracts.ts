@@ -428,6 +428,71 @@ export interface DelegationQueueProjection {
   counts: Record<DelegationQueueState, number>;
 }
 
+/**
+ * A bounded multi-Agent plan review is a declarative record over existing
+ * delegation plans. It never starts a Provider turn, never accepts free-form
+ * chat turns, and cannot advance without an explicit authenticated user action.
+ */
+export const DELEGATION_REVIEW_STATES = [
+  "pending_confirmation",
+  "confirmed",
+  "canceled",
+] as const;
+export type DelegationReviewState = (typeof DELEGATION_REVIEW_STATES)[number];
+
+export interface DelegationReviewNode {
+  delegationId: string;
+  sourceAgentId: string;
+  sourceAgentName: string;
+  planStatus: DelegationState;
+  queueState: DelegationQueueState;
+  dependsOn: string[];
+  blockedByDependencies: string[];
+  expiresAt: number;
+}
+
+/**
+ * Current dependency graph for the reviewed plans. It is derived on read from
+ * stored plans and execution rows, so it is a projection and not a snapshot
+ * that could drift away from the actual plans.
+ */
+export interface DelegationReviewGraph {
+  computedAt: number;
+  nodes: DelegationReviewNode[];
+  /** `from` depends on `to`. Declared edges are kept even if a node vanished. */
+  edges: Array<{ from: string; to: string }>;
+  unresolvedPlanIds: string[];
+  counts: Record<DelegationQueueState, number>;
+}
+
+export interface DelegationReview {
+  id: string;
+  status: DelegationReviewState;
+  planIds: string[];
+  /** Requested round bound. Zero rounds have been executed in this slice. */
+  rounds: {
+    limit: number;
+    completed: number;
+    execution: "blocked";
+  };
+  /** The main Agent owns aggregation; no summary is generated here. */
+  aggregation: {
+    mode: "main-agent";
+    agentId: string | null;
+    agentName: string | null;
+    summaryStatus: "not_generated";
+  };
+  confirmation: {
+    required: true;
+    state: "pending" | "confirmed" | "canceled";
+    confirmedAt: number | null;
+    canceledAt: number | null;
+  };
+  graph: DelegationReviewGraph;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export const SESSION_OWNERSHIPS = [
   "hub-owned",
   "native-external",

@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.6 已实现并验证；WP3 进行中；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查均已完成相应切片
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.6 已实现并验证；WP3 进行中；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据均已完成相应切片
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互（本机受管 PTY、unknown 人工核对和 Gateway 重启恢复已验收，WP3.1 继续进行）
-- 下一步：先完成 WP8.6 受限多 Agent 计划/人工确认合同与 WP6.4b 人工 merge/apply 设计；随后实现队列的显式确认、取消、依赖就绪检查和受控串行调度。并行推进 Provider approval replay、WP5 远程网页/手机入口和 Tier-2 真实 SSH harness；本机 TUI attach、远端 PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
+- 下一步：WP6.4b 已提供人工 merge/apply 只读 preflight，下一步实现显式确认/放弃状态与受控串行调度；WP8.6a 的受限计划评审继续停留在声明合同。并行推进 Provider approval replay、WP5 远程网页/手机入口和 Tier-2 真实 SSH harness；本机 TUI attach、远端 PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,35 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP6.4b/WP9.4b manual merge/apply read-only preflight
+
+- 契约：新增 `GET /api/delegations/:id/apply-preflight` 与 `server/src/delegationApply.ts`。响应固定 `revision: "delegation-apply-preflight-v1"`、`applyMode: "manual_confirmation_only"`、`executionAuthority: "none"`、`requiresHumanConfirmation: true`；`state` 为 `ready_for_human_confirmation | blocked | outcome_unknown`，`blockers` 汇总所有非 `pass` 的稳定 check ID，`source` 与 `execution` 给出本次读取的分支/commit/clean 与 receipt 摘要。
+- 再校验：每次 GET 重新读取 `readonly` 权限、Host 存在/启用/local、Workspace current `verified` mapping 与计划 root 一致、canonical Git repository root、source checkout branch/HEAD/clean、receipt branch 的 `aiaw/delegation-*` 归属与存在性、worktree 是否位于 `CODEX_HUB_DATA/delegation-worktrees`（含 symlink/canonical 检查）且已注册到该 branch、worktree HEAD 是否等于 branch tip、branch 是否仍以 receipt base commit 为祖先、cleanup 是否已记录。任何失败或无法读取的路径/Git 观察都进入 `checks`，不会被当作可合并。
+- 幂等与 unknown：GET 不写数据库、不持久化确认状态；重复读取只重算，仅 `evaluatedAt` 变化。queued/running、Gateway 重启后的 `operation_outcome_unknown`、或 Git 读取不确定都会使 state 为 `outcome_unknown`，优先于确定失败；`operation_outcome_unknown` 不会被重放或当作 ready。
+- 边界：不 merge/apply、不 checkout/reset/advance/push、不清理 worktree、不运行 acceptance profile、不打开真实 runner；未修改队列前端 UI、`db.ts` 或 `index.ts`。真正的人工确认/放弃状态、merge/apply 执行和操作日志仍待后续安全切片。
+- 测试：新增 `server/test/delegation-apply.test.ts`（5 项）覆盖 ready/只读幂等、queued 与 outcome-unknown、篡改 worktree/外部 branch、dirty source 与 readonly 计划、cleanup 后阻断；纳入 `package.json`。
+- 验证：`npm run typecheck`、`node --import tsx --test server/test/delegation-apply.test.ts`（5/5）。
+
+### 2026-11-29 · WP5.6a remote entry capability inventory
+
+- 入口：`GET /api/auth/remote-entry` 挂到现有 `authRouter`，未改 `server/src/index.ts` 的共享路由表；`requireUser` 保证未认证返回 401，响应带 `Cache-Control: no-store`。
+- 契约：新增纯 `server/src/remoteEntry.ts`，固定 `revision: "remote-entry-v1"`、`readOnly: true`、same-SPA/响应式手机入口标记。`gateway.exposure` 分类 `loopback` / `all_interfaces` / `specific_address`；明确记录 Cookie `ch_session`、`HttpOnly`、`SameSite=Lax`、当前 `Secure=false`、TTL；记录 CSRF `not_enforced`、CSP `not_set`、Relay `not_configured`，并列出可读 warnings。
+- 边界：本切片只声明现状，不改变 HOST/PORT、Cookie、CSRF、CSP、CSP header 或 Relay；没有公网默认暴露、配对流程、远程写操作或真实 Relay。手机入口仍复用同一 React SPA 的现有响应式布局。
+- 前端：`web/src/lib/api.ts` 增加 typed `api.remoteEntry()`；`web/src/lib/remoteEntry.ts` 生成只读行与 tone；`SettingsDrawer` 增加 “Remote entry” 区块，显示 Bind、Exposure、Session、CSRF、CSP、Relay 和 warnings，无操作按钮。新增 wrapping 样式避免窄屏溢出。
+- 测试：新增 `server/test/remote-entry.test.ts`（3 项）覆盖 bind 分类、descriptor 与非 loopback warning；`server/test/api.test.ts` 增加未认证 401、认证 200、`no-store`、响应形状断言；新增 `web/test/remote-entry.test.ts`（2 项）覆盖视图标签/tone 与 `/api/auth/remote-entry` HubClient 路径。三份测试已加入 `package.json` 清单。
+- 验证：`npx tsc -p server/tsconfig.json --noEmit`、`npx tsc -p web/tsconfig.json --noEmit`、`node --import tsx --test server/test/remote-entry.test.ts web/test/remote-entry.test.ts`（5/5）、`node --import tsx --test server/test/api.test.ts`（1/1）、`git diff --check`。
+- 范围与限制：未实现远程登录配对、CSP/CSRF 强制、Secure Cookie 开关、子域名/隧道入口、PWA、设备撤销或真实 Relay；本次不 commit，由主线程统一验证。
+
+### 2026-11-29 · WP8.6a bounded delegation plan review contract
+
+- 契约：新增 `GET /api/delegation-reviews`、`GET /api/delegation-reviews/:id`、`POST /api/delegation-reviews`、`POST /api/delegation-reviews/:id/confirm`、`POST /api/delegation-reviews/:id/cancel`。创建接受 1–20 个唯一 `planIds`、`maxRounds`（1–3，默认 1）和可选 `aggregationAgentId`；未知计划 404、重复 400、已取消/过期计划 409 `review_plan_terminal`。
+- 投影：`review` 仅暴露 `pending_confirmation | confirmed | canceled`、声明轮次上限、`rounds.execution: "blocked"`、`aggregation.mode: "main-agent"` 与 `summaryStatus: "not_generated"`。`graph` 在读取时由当前计划和 execution 行计算节点、`dependsOn` 边、未解析计划 ID 和队列计数，不写回状态。
+- 确认：`confirm` 仅在 `pending_confirmation` 执行一次，重新读取计划并拒绝后来取消/过期的计划；重复确认或取消已确认评审返回 409 `conflict`。`cancel` 同样只接受 pending。所有路由不建立 Provider 连接、不启动 turn、不生成汇总、不执行验收命令、不接受自由聊天轮次。
+- 数据库：新增 `delegation_reviews` 表，`plan_ids` 为 JSON 文本，读取时非法 JSON 回退空数组；旧数据目录通过 `CREATE TABLE IF NOT EXISTS` 补表。确认/取消为单次 SQL 转换，不覆盖已确认时间。
+- 测试：新增 `server/test/delegation-review-contract.test.ts`（3 项）覆盖用户隔离、单次确认/取消、畸形 `plan_ids`、依赖图投影与无写入；`server/test/api.test.ts` 覆盖创建/列表/详情、投影字段、参数与终态校验、确认/取消竞态、过期后确认拒绝，并断言全程零 Provider RPC。
+- 验证：`npm run typecheck`、`node --import tsx --test server/test/delegation-review-contract.test.ts`（3/3）、`node --import tsx --test server/test/api.test.ts`（1/1）。
+- 范围与限制：本切片没有多 Agent 轮次执行器、Provider 汇总、自由群聊、计划草案编辑、评审结果回注、队列自动启动、merge/apply 或 UI；`confirm` 只是用户决定记录，不启动任何任务。本次不 commit。
 
 ### 2026-11-29 · WP8.5c delegation queue read-only UI projection
 
