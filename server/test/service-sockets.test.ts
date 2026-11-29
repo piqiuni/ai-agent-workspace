@@ -224,6 +224,36 @@ test("hostname tunnel strips the service token before dialing upstream", async (
   }
 });
 
+test("hostname tunnel preserves an app query token when the service cookie authenticates", async () => {
+  const upstream = await startUpstream();
+  const hub = await startHub();
+  const service = createService(user.id, "local-service-host", upstream.port, "App Token WS");
+  const browser = new WebSocket(
+    `ws://127.0.0.1:${hub.port}/socket?room=3&token=app-value`,
+    {
+      headers: {
+        host: `${service.hostLabel}.localhost`,
+        cookie: `ch_service=${service.token}`,
+      },
+    },
+  );
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      browser.once("open", () => resolve());
+      browser.once("error", reject);
+    });
+
+    const reply = nextMessage(browser);
+    browser.send("app-token");
+    assert.deepEqual(await reply, { data: "app-token", binary: false });
+    assert.deepEqual(upstream.seen.paths, ["/socket?room=3&token=app-value"]);
+    assert.deepEqual(upstream.seen.cookies, []);
+  } finally {
+    await closePortal(browser, upstream.server, hub.server);
+  }
+});
+
 test("disabled Host closes before dialing the service port", async () => {
   const upstream = await startUpstream();
   const hub = await startHub();

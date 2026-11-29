@@ -111,7 +111,10 @@ export function createService(
 export function publicServiceUrl(record: ServiceRecord): string | null {
   const domain = String(process.env.CODEX_HUB_SERVICE_DOMAIN ?? "").trim();
   if (!domain) return null;
-  return `https://${record.hostLabel}.${domain}/?token=${record.token}`;
+  const scheme = String(process.env.CODEX_HUB_SERVICE_SCHEME ?? "https")
+    .trim()
+    .toLowerCase();
+  return `${scheme === "http" ? "http" : "https"}://${record.hostLabel}.${domain}/?token=${record.token}`;
 }
 
 export function serviceByHostLabel(label: string): ServiceRecord | null {

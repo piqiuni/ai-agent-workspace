@@ -1,10 +1,10 @@
 # 开发进度
 
 - 更新时间：2026-11-29
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.6 已实现并验证；WP3 进行中；WP5.3a 只读审批、WP5.3b 持久化委派结果索引、WP5.4a 服务代理/本机及 Agent WebSocket，以及 WP5.4b1 path-prefix Vite HMR 预览已完成切片，WP5.3、WP5.4、WP5 总项仍未完成；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同均已完成相应切片
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.6 已实现并验证；WP3 进行中；WP5.3a 只读审批、WP5.3b 持久化委派结果索引、WP5.4a 服务代理/本机及 Agent WebSocket、WP5.4b1 path-prefix Vite HMR 预览以及 WP5.4b2 hostname 真实 Edge 预览已完成切片，WP5.3、WP5.4、WP5 总项仍未完成；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同均已完成相应切片
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
-- 当前工作包：WP3.1 · Codex Provider 原生交互；WP5.3a/5.3b 收件箱、WP5.4a 服务代理与 WP5.4b1 path-prefix HMR 预览切片已完成，WP5.3c、WP5.4b 后续 hostname/SSH 验收待推进
-- 下一步：继续验证 WP3.1 的其他 server-request 类型、owner/queue/handoff 竞态及 Gateway 强杀/重启；推进 WP5.4b 的 hostname 真实浏览器验收与 SSH-kind WebSocket 生命周期评估；基于 WP6.3 状态/事件模型设计 WP5.3c 会话失败与 Host 恢复历史，并推进 Tier-2 SSH 只读 preflight。SSH PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
+- 当前工作包：WP3.1 · Codex Provider 原生交互；WP5.3a/5.3b 收件箱、WP5.4a 服务代理、WP5.4b1 path-prefix HMR 与 WP5.4b2 hostname 预览切片已完成，WP5.3c、SSH-kind WebSocket 生命周期待推进
+- 下一步：继续验证 WP3.1 的其他 server-request 类型、owner/queue/handoff 竞态及 Gateway 强杀/重启；评估 SSH-kind WebSocket 所需的 runtime 生命周期；基于 WP6.3 状态/事件模型设计 WP5.3c 会话失败与 Host 恢复历史，并推进 Tier-2 SSH 只读 preflight。SSH PTY 与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 
 ## 已完成
@@ -28,6 +28,14 @@
 ## 本轮变更
 
 开始实现后，每轮按下面格式追加，不抄写所有历史任务：
+
+### 2026-11-29 · WP5.4b2 hostname Vite HMR and cookie acceptance
+
+- 入口：新增 `CODEX_HUB_SERVICE_SCHEME`，默认仍为 HTTPS；验收使用 `CODEX_HUB_SERVICE_DOMAIN=localhost:<hubPort>` 与 `CODEX_HUB_SERVICE_SCHEME=http`，浏览器直接访问 `http://<label>.localhost:<port>/`，不修改 hosts、不配置 DNS/TLS、不使用真实凭据。
+- 协议：hostname HTTP 和 WS 仅在 query `token` 等于 `service.token` 时消费并移除认证 token；`ch_service` Cookie 已认证时，同名应用 query token 保留。首个 service token 请求铸造 host-only `ch_service`，Hub `ch_session` 不进入服务子域，浏览器 Cookie 仍不转发给上游应用。
+- 验收：新增 `npm run smoke:service-hostname`，使用隔离 Hub 数据目录、随机登录凭据、合成 Agent Host 与 Vite 6。真实 Edge 验证 Hosted/脱敏预览 UI、首请求 Cookie、无 token 的 Cookie 复用、HTTP echo 保留 `token=app-token`、WS 经 hostname origin 完成 `src/main.js` HMR 更新。
+- 验证：`npm run typecheck`、`npm test`（185/185）、`npm run smoke:service-hostname`、`git diff --check`。
+- 未完成/限制：hostname 预览仍依赖通配子域或本机 `*.localhost` 映射；SSH-kind WebSocket runtime 生命周期仍未验收，因此 SSH 预览继续只承诺 HTTP。WP5.4b 总项、WP5.4、WP5 与 Issue #6 保持进行中。
 
 ### 2026-11-29 · WP5.4a service preview transport and proxy policy
 

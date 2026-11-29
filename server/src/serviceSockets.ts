@@ -351,10 +351,9 @@ export function handleServiceUpgrade(
     const label = hostname.split(".")[0] ?? "";
     service = label ? serviceByHostLabel(label) : null;
     if (service) {
-      const token =
-        String(url.searchParams.get("token") ?? "") ||
-        cookieValue(request.headers.cookie, "ch_service");
-      if (!token || token !== service.token) {
+      const queryToken = String(url.searchParams.get("token") ?? "");
+      const cookieToken = cookieValue(request.headers.cookie, "ch_service");
+      if (queryToken !== service.token && cookieToken !== service.token) {
         rejectUpgrade(socket, 401, "service token is required");
         return;
       }

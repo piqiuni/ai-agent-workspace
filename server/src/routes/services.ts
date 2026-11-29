@@ -201,19 +201,19 @@ export function serviceHostProxy(req: Request, res: Response, next: () => void):
   const cookieToken = String(
     ((req as Request & { cookies?: Record<string, string> }).cookies ?? {}).ch_service ?? "",
   );
-  const token = queryToken || cookieToken;
-  if (!token || token !== service.token) {
+  const tokenQueryAuthenticates = queryToken === service.token;
+  if (cookieToken !== service.token && !tokenQueryAuthenticates) {
     res.status(401).json({ error: "service token is required" });
     return;
   }
-  if (queryToken) {
+  if (tokenQueryAuthenticates && cookieToken !== service.token) {
     res.setHeader(
       "set-cookie",
       `ch_service=${service.token}; Path=/; HttpOnly; SameSite=Lax`,
     );
   }
   const parsed = new URL(req.originalUrl, "http://localhost");
-  parsed.searchParams.delete("token");
+  if (tokenQueryAuthenticates) parsed.searchParams.delete("token");
   const path = `${parsed.pathname}${parsed.search}`;
   void proxyService(req, res, service.userId, service, path, "hostname");
 }

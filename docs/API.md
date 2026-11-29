@@ -1252,11 +1252,13 @@ subdomain authenticates with its `ch_service` token. Local hosts dial
 authenticated control channel and dial the service directly or through a cached
 `ssh -L` forward. SSH hosts still reject WebSocket upgrades.
 
-Path-prefix WebSocket paths also keep `/svc/<id>/...` upstream. Hostname mode
-removes a `token` query parameter only when it equals the service token, so app
-query tokens remain intact. Preview responses display service URLs with the
-token query redacted; navigation accepts only http/https hosted URLs for the
-generated service label or `/svc/<id>/` path-prefix URLs.
+Path-prefix WebSocket paths also keep `/svc/<id>/...` upstream. Hostname HTTP and
+WebSocket routes consume a `token` query parameter only when it equals the
+service token. Once the host-only `ch_service` cookie authenticates the request,
+an application query token with the same name remains intact. Preview responses
+display service URLs with the service token query redacted; navigation accepts
+only http/https hosted URLs for the generated service label or `/svc/<id>/`
+path-prefix URLs.
 
 For hosted subdomains, add a Cloudflare Tunnel wildcard route (for example
 `*.hmilab.site` to the hub, while keeping the exact public hostnames) and set
@@ -1264,6 +1266,12 @@ For hosted subdomains, add a Cloudflare Tunnel wildcard route (for example
 `https://<hostLabel>.hmilab.site/?token=<token>` URL. The first request sets an
 HttpOnly `ch_service` cookie scoped to that subdomain; assets and `/api` calls
 use the cookie without forwarding the hub `ch_session` cookie.
+
+`CODEX_HUB_SERVICE_SCHEME` changes only the generated public URL scheme; it
+defaults to `https`. A loopback browser fixture can set `CODEX_HUB_SERVICE_DOMAIN`
+to `localhost:<hubPort>` and `CODEX_HUB_SERVICE_SCHEME=http`, then open
+`http://<hostLabel>.localhost:<hubPort>/`. Service requests still use fixed
+HTTP loopback upstream regardless of this setting.
 
 ## SSE conventions
 

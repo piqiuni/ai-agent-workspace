@@ -24,6 +24,7 @@
     "smoke:delegation-inbox": "npm run build && node scripts/smoke-delegation-inbox.mjs",
     "smoke:delegation-review": "npm run build && node scripts/smoke-delegation-review.mjs",
     "smoke:service-hmr": "npm run build && node scripts/smoke-service-hmr.mjs",
+    "smoke:service-hostname": "npm run build && node scripts/smoke-service-hostname.mjs",
     "smoke:host-telemetry": "npm run build && node scripts/smoke-host-telemetry.mjs",
     "smoke:ssh-tier2": "node scripts/smoke-codex-ssh-tier2.mjs",
     "typecheck": "tsc -p server/tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit",
