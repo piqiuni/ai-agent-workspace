@@ -1225,18 +1225,33 @@ export function insertDelegationRuntimeRun(
     `INSERT INTO delegation_runtime_runs
        (execution_id, user_id, delegation_id, provider_id, host_id, workspace_id,
         state, revision, cancel_epoch, adapter_version, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'queued', 0, 0, ?, ?, ?)
+     SELECT ?, ?, delegation.id, ?, delegation.target_host_id, delegation.target_workspace_id,
+            'queued', 0, 0, ?, ?, ?
+     FROM delegations AS delegation
+     JOIN hosts AS host
+       ON host.id = delegation.target_host_id AND host.user_id = delegation.user_id
+     JOIN workspaces AS workspace
+       ON workspace.id = delegation.target_workspace_id
+       AND workspace.user_id = delegation.user_id
+       AND workspace.host_id = host.id
+     WHERE delegation.id = ?
+       AND delegation.user_id = ?
+       AND delegation.target_provider = ?
+       AND delegation.target_host_id = ?
+       AND delegation.target_workspace_id = ?
      ON CONFLICT DO NOTHING`,
   ).run(
     input.executionId,
     input.userId,
-    input.delegationId,
     input.providerId,
-    input.hostId,
-    input.workspaceId,
     input.adapterVersion,
     now,
     now,
+    input.delegationId,
+    input.userId,
+    input.providerId,
+    input.hostId,
+    input.workspaceId,
   );
   if (Number(result.changes) !== 1) return null;
   return getDelegationRuntimeRun(input.userId, input.executionId);

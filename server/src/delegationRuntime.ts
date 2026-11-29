@@ -44,7 +44,7 @@ const RUNTIME_TRANSITIONS: Record<
   queued: ["dispatching", "canceled", "failed"],
   dispatching: ["running", "failed", "cancel_requested", "outcome_unknown"],
   running: ["succeeded", "failed", "canceled", "cancel_requested", "outcome_unknown"],
-  cancel_requested: ["canceled", "outcome_unknown"],
+  cancel_requested: ["cancel_requested", "canceled", "outcome_unknown"],
   succeeded: [],
   failed: [],
   canceled: [],
@@ -77,11 +77,22 @@ function fail(status: number, code: string, message: string): never {
   throw new DelegationRuntimeError(status, code, message);
 }
 
+function validNativeRunId(value: unknown): value is string {
+  return typeof value === "string"
+    && value.length > 0
+    && value.length <= 512
+    && !/[\u0000-\u001f\u007f]/.test(value);
+}
+
 export const RUNTIME_RESULT_SUMMARY_LIMIT = 16_000;
 export const RUNTIME_RESULT_ERROR_LIMIT = 2_000;
 export const RUNTIME_RESULT_FILES_LIMIT = 512;
 export const RUNTIME_RESULT_ARTIFACT_LIMIT = 32;
+export const RUNTIME_RESULT_SERIALIZED_LIMIT = 256 * 1024;
 export const RUNTIME_TASK_PROMPT_LIMIT = 32_000;
+const RUNTIME_RESULT_FILE_TEXT_LIMIT = 16_000;
+const RUNTIME_RESULT_ARTIFACT_TEXT_LIMIT = 2_000;
+const RUNTIME_RESULT_SCAN_MULTIPLIER = 4;
 
 /**
  * The persisted result is deliberately smaller than a Provider response. It
@@ -105,10 +116,46 @@ export interface ProviderAdapterResult {
   error?: string | null;
 }
 
+function truncateUtf16(value: string, limit: number): string {
+  if (value.length <= limit) return value;
+  let end = limit;
+  const last = end > 0 ? value.charCodeAt(end - 1) : 0;
+  const next = end < value.length ? value.charCodeAt(end) : 0;
+  if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
+function redactRuntimeSecrets(value: string): string {
+  return value
+    .replace(/\bBearer\s+\S+/gi, "Bearer <redacted>")
+    .replace(
+      /(["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|password|secret)["']?\s*[:=]\s*["']?)[^"'\s,&;]+/gi,
+      "$1<redacted>",
+    )
+    .replace(
+      /([?&](?:access_token|refresh_token|token|api_key|key|secret|password)=)[^&#\s]*/gi,
+      "$1<redacted>",
+    )
+    .replace(/\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}\b/g, "<redacted>")
+    .replace(/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, "<redacted>")
+    .replace(/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, "<redacted>")
+    .replace(/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, "<redacted>")
+    .replace(/\bAKIA[0-9A-Z]{16}\b/g, "<redacted>");
+}
+
 function boundedText(value: string | null | undefined, limit: number): string | null {
   if (typeof value !== "string") return null;
-  const redacted = redactAbsolutePaths(value.trim()) ?? "";
-  return redacted ? redacted.slice(0, limit) : null;
+  const redacted = redactRuntimeSecrets(redactAbsolutePaths(value.trim()) ?? "");
+  const bounded = truncateUtf16(redacted, limit);
+  return bounded || null;
+}
+
+function boundedErrorCode(value: string | null | undefined): string | null {
+  return typeof value === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(value)
+    ? value
+    : null;
 }
 
 function repoRelativeFile(value: string): string | null {
@@ -125,35 +172,73 @@ export function boundRuntimeResult(
   input: ProviderAdapterResult,
   now = Date.now(),
 ): DelegationRuntimeResult {
-  const changedFiles = Array.isArray(input.changedFiles)
-    ? input.changedFiles
-        .filter((entry): entry is string => typeof entry === "string")
-        .map(repoRelativeFile)
-        .filter((entry): entry is string => entry !== null)
-        .slice(0, RUNTIME_RESULT_FILES_LIMIT)
-    : [];
-  const artifactRefs = Array.isArray(input.artifactRefs)
-    ? input.artifactRefs
-        .filter(
-          (entry) =>
-            typeof entry === "string"
-            && /^[A-Za-z0-9._:@-]{1,200}$/.test(entry.trim()),
-        )
-        .map((entry) => entry.trim())
-        .slice(0, RUNTIME_RESULT_ARTIFACT_LIMIT)
-    : [];
-  const errorCode =
-    typeof input.errorCode === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(input.errorCode)
-      ? input.errorCode
-      : null;
-  return {
+  const changedFiles: string[] = [];
+  let changedFileTextLength = 0;
+  if (Array.isArray(input.changedFiles)) {
+    const scanLimit = Math.min(
+      input.changedFiles.length,
+      RUNTIME_RESULT_FILES_LIMIT * RUNTIME_RESULT_SCAN_MULTIPLIER,
+    );
+    for (
+      let index = 0;
+      index < scanLimit && changedFiles.length < RUNTIME_RESULT_FILES_LIMIT;
+      index += 1
+    ) {
+      const entry: unknown = input.changedFiles[index];
+      if (typeof entry !== "string") continue;
+      const file = repoRelativeFile(entry);
+      if (
+        file === null
+        || changedFileTextLength + file.length > RUNTIME_RESULT_FILE_TEXT_LIMIT
+      ) continue;
+      changedFiles.push(file);
+      changedFileTextLength += file.length;
+    }
+  }
+
+  const artifactRefs: string[] = [];
+  let artifactTextLength = 0;
+  if (Array.isArray(input.artifactRefs)) {
+    const scanLimit = Math.min(
+      input.artifactRefs.length,
+      RUNTIME_RESULT_ARTIFACT_LIMIT * RUNTIME_RESULT_SCAN_MULTIPLIER,
+    );
+    for (
+      let index = 0;
+      index < scanLimit && artifactRefs.length < RUNTIME_RESULT_ARTIFACT_LIMIT;
+      index += 1
+    ) {
+      const entry: unknown = input.artifactRefs[index];
+      if (typeof entry !== "string" || entry.length > 200) continue;
+      const artifactRef = entry.trim();
+      if (
+        !/^[A-Za-z0-9._:@-]{1,200}$/.test(artifactRef)
+        || artifactTextLength + artifactRef.length > RUNTIME_RESULT_ARTIFACT_TEXT_LIMIT
+      ) continue;
+      artifactRefs.push(artifactRef);
+      artifactTextLength += artifactRef.length;
+    }
+  }
+
+  const result: DelegationRuntimeResult = {
     summary: boundedText(input.summary, RUNTIME_RESULT_SUMMARY_LIMIT),
     changedFiles,
     artifactRefs,
-    errorCode,
+    errorCode: boundedErrorCode(input.errorCode),
     error: boundedText(input.error, RUNTIME_RESULT_ERROR_LIMIT),
     collectedAt: now,
   };
+  if (Buffer.byteLength(JSON.stringify(result), "utf8") <= RUNTIME_RESULT_SERIALIZED_LIMIT) {
+    return result;
+  }
+
+  // The component bounds above normally guarantee this; retain a final guard
+  // at the persistence boundary if a future field changes those assumptions.
+  result.changedFiles = [];
+  result.artifactRefs = [];
+  result.summary = truncateUtf16(result.summary ?? "", 8_000) || null;
+  result.error = truncateUtf16(result.error ?? "", 1_000) || null;
+  return result;
 }
 
 export type ProviderAdapterMode = "native-structured" | "acp" | "pty-opaque";
@@ -576,10 +661,15 @@ export async function startRuntimeExecution(
       permission: input.permission,
     });
   } catch (cause) {
+    const current = store.get(input.userId, input.executionId);
+    if (!current) {
+      fail(409, "runtime_state_conflict", "runtime execution disappeared during adapter start");
+    }
+    if (isTerminalRuntimeState(current.state)) return current;
     const detail = cause instanceof Error ? cause.message : "adapter start threw";
     return settleUnknown(
       store,
-      dispatching,
+      current,
       "adapter_start_outcome_unknown",
       `Provider adapter did not return a start result: ${detail}`,
       now,
@@ -604,7 +694,7 @@ export async function startRuntimeExecution(
       expectedStates: ["dispatching"],
       nextState: "failed",
       patch: {
-        errorCode: boundedText(start.code, 128),
+        errorCode: boundedErrorCode(start.code),
         error: boundedText(start.message, RUNTIME_RESULT_ERROR_LIMIT),
         endedAt: now,
       },
@@ -614,6 +704,16 @@ export async function startRuntimeExecution(
       fail(409, "runtime_state_conflict", "runtime state changed before start rejection was recorded");
     }
     return rejected;
+  }
+
+  if (!validNativeRunId(start.nativeRunId)) {
+    return settleUnknown(
+      store,
+      dispatching,
+      "adapter_start_invalid_run_id",
+      "Provider accepted a run but returned an unusable native run ID; the outcome is unknown",
+      now,
+    );
   }
 
   const running = store.transition({
@@ -633,17 +733,60 @@ export async function startRuntimeExecution(
     const current = store.get(input.userId, input.executionId);
     if (current?.state === "cancel_requested") {
       try {
-        await adapter.cancel(start.nativeRunId);
+        const withNativeRunId = store.transition({
+          userId: input.userId,
+          executionId: input.executionId,
+          expectedRevision: current.revision,
+          expectedStates: ["cancel_requested"],
+          nextState: "cancel_requested",
+          patch: {
+            nativeRunId: start.nativeRunId,
+            adapterVersion: adapter.descriptor.version,
+          },
+          now,
+        });
+        if (!withNativeRunId) {
+          const latest = store.get(input.userId, input.executionId);
+          if (!latest) fail(409, "runtime_state_conflict", "runtime execution disappeared after adapter start");
+          if (isTerminalRuntimeState(latest.state)) return latest;
+          return settleUnknown(
+            store,
+            latest,
+            "cancel_race_after_start",
+            "Cancellation raced with adapter start and the native run could not be recorded",
+            now,
+          );
+        }
+        const outcome = await adapter.cancel(start.nativeRunId);
+        if (outcome !== "acknowledged") {
+          return settleUnknown(
+            store,
+            withNativeRunId,
+            "cancel_outcome_unknown",
+            `Provider cancellation returned ${outcome}; the run must not be replayed`,
+            now,
+          );
+        }
       } catch {
-        /* the unknown outcome below is authoritative */
+        const latest = store.get(input.userId, input.executionId);
+        if (!latest) {
+          fail(409, "runtime_state_conflict", "runtime execution disappeared after adapter start");
+        }
+        if (isTerminalRuntimeState(latest.state)) return latest;
+        return settleUnknown(
+          store,
+          latest,
+          "cancel_outcome_unknown",
+          "Provider cancellation did not return a result; the run must not be replayed",
+          now,
+        );
       }
-      return settleUnknown(
-        store,
-        current,
-        "cancel_race_after_start",
-        "Cancellation was requested while the adapter accepted a run; outcome is unknown and will not be replayed",
-        now,
-      );
+      const latest = store.get(input.userId, input.executionId);
+      if (!latest) {
+        fail(409, "runtime_state_conflict", "runtime execution disappeared after adapter start");
+      }
+      if (isTerminalRuntimeState(latest.state)) return latest;
+      return latest;
     }
     fail(409, "runtime_state_conflict", "runtime state changed before the accepted run was recorded");
   }
@@ -692,16 +835,10 @@ export async function requestRuntimeCancellation(
     fail(409, "runtime_state_conflict", "runtime execution was already claimed");
   }
 
-  // Dispatching without a native run ID cannot be confirmed either way: the
-  // adapter may still accept after the cancel request. Do not invent success.
+  // The start call may still return a native run ID. Leave cancellation pending
+  // until that response can be canceled or restart recovery marks it unknown.
   if (requested.state === "cancel_requested" && !requested.nativeRunId) {
-    return settleUnknown(
-      store,
-      requested,
-      "cancel_outcome_unknown",
-      "Cancellation was requested before a native run ID existed; outcome is unknown",
-      now,
-    );
+    return requested;
   }
 
   let outcome: ProviderCancelOutcome;
@@ -710,16 +847,19 @@ export async function requestRuntimeCancellation(
   } catch {
     outcome = "unknown";
   }
+  const current = store.get(userId, executionId);
+  if (!current) fail(404, "runtime_execution_not_found", "runtime execution not found");
+  if (isTerminalRuntimeState(current.state)) return current;
   if (outcome !== "acknowledged") {
     return settleUnknown(
       store,
-      requested,
+      current,
       "cancel_outcome_unknown",
       `Provider cancellation returned ${outcome}; the run must not be replayed`,
       now,
     );
   }
-  return requested;
+  return current;
 }
 
 export async function applyRuntimeEvent(
@@ -796,7 +936,7 @@ export async function applyRuntimeEvent(
           { errorCode: event.errorCode, error: event.error },
           now,
         ),
-        errorCode: boundedText(event.errorCode, 128),
+        errorCode: boundedErrorCode(event.errorCode),
         error: boundedText(event.error, RUNTIME_RESULT_ERROR_LIMIT),
         endedAt: now,
       },
@@ -814,10 +954,13 @@ export async function applyRuntimeEvent(
   try {
     outcome = await adapter.collect(event.nativeRunId);
   } catch (cause) {
+    const current = store.get(userId, executionId);
+    if (!current) fail(404, "runtime_execution_not_found", "runtime execution not found");
+    if (isTerminalRuntimeState(current.state)) return current;
     const detail = cause instanceof Error ? cause.message : "adapter collect threw";
     return settleUnknown(
       store,
-      run,
+      current,
       "result_collection_outcome_unknown",
       `Provider reported success but its result could not be collected: ${detail}`,
       now,
@@ -833,6 +976,20 @@ export async function applyRuntimeEvent(
     patch: { result, endedAt: now },
     now,
   });
-  if (!succeeded) fail(409, "runtime_state_conflict", "runtime execution was already claimed");
+  if (!succeeded) {
+    const current = store.get(userId, executionId);
+    if (!current) fail(404, "runtime_execution_not_found", "runtime execution not found");
+    if (isTerminalRuntimeState(current.state)) return current;
+    if (current.state === "cancel_requested") {
+      return settleUnknown(
+        store,
+        current,
+        "cancel_race",
+        "Provider reported success while cancellation was pending; outcome is unknown",
+        now,
+      );
+    }
+    fail(409, "runtime_state_conflict", "runtime execution was already claimed");
+  }
   return succeeded;
 }

@@ -28,6 +28,7 @@ const {
   canTransitionRuntime,
   DelegationRuntimeError,
   requestRuntimeCancellation,
+  RUNTIME_RESULT_SERIALIZED_LIMIT,
   startRuntimeExecution,
   validateHostExecutorRequest,
 } = await import("../src/delegationRuntime.js");
@@ -170,6 +171,16 @@ function fakeAdapter(options: FakeAdapterOptions = {}) {
   } };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (cause: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
 function runtimeInput(executionId: string) {
   return {
     userId: "runtime-user",
@@ -268,6 +279,43 @@ test("cancel requested before dispatch settles canceled without starting", async
   assert.equal(fake.counters.cancel, 0);
 });
 
+test("cancel during adapter start waits for the run ID then attempts provider cancellation", async () => {
+  const store = new MemoryRuntimeStore();
+  const start = deferred<{ accepted: true; nativeRunId: string } | {
+    accepted: false;
+    code: string;
+    message: string;
+  }>();
+  const fake = fakeAdapter({ start: () => start.promise });
+  const starting = startRuntimeExecution(store, fake.adapter, runtimeInput("exec-start-cancel"), 100);
+
+  const requested = await requestRuntimeCancellation(
+    store,
+    fake.adapter,
+    "runtime-user",
+    "exec-start-cancel",
+    200,
+  );
+  assert.equal(requested.state, "cancel_requested");
+  assert.equal(fake.counters.cancel, 0);
+
+  start.resolve({ accepted: true, nativeRunId: "native-run-start-cancel" });
+  const pending = await starting;
+  assert.equal(pending.state, "cancel_requested");
+  assert.equal(pending.nativeRunId, "native-run-start-cancel");
+  assert.equal(fake.counters.cancel, 1);
+
+  const canceled = await applyRuntimeEvent(
+    store,
+    fake.adapter,
+    "runtime-user",
+    "exec-start-cancel",
+    { kind: "terminal", nativeRunId: "native-run-start-cancel", status: "canceled" },
+    300,
+  );
+  assert.equal(canceled.state, "canceled");
+});
+
 test("cancel/completion race becomes unknown and collection is never attempted", async () => {
   const store = new MemoryRuntimeStore();
   const fake = fakeAdapter();
@@ -294,6 +342,63 @@ test("cancel/completion race becomes unknown and collection is never attempted",
   assert.equal(unknown.state, "outcome_unknown");
   assert.equal(unknown.errorCode, "cancel_race");
   assert.equal(fake.counters.collect, 0);
+});
+
+test("cancel during result collection settles unknown instead of leaving cancel_requested", async () => {
+  const store = new MemoryRuntimeStore();
+  const collection = deferred<{ summary?: string }>();
+  const fake = fakeAdapter({ collect: () => collection.promise });
+  await startRuntimeExecution(store, fake.adapter, runtimeInput("exec-collect-cancel"), 100);
+
+  const completing = applyRuntimeEvent(
+    store,
+    fake.adapter,
+    "runtime-user",
+    "exec-collect-cancel",
+    { kind: "terminal", nativeRunId: "native-run-1", status: "succeeded" },
+    200,
+  );
+  const requested = await requestRuntimeCancellation(
+    store,
+    fake.adapter,
+    "runtime-user",
+    "exec-collect-cancel",
+    300,
+  );
+  assert.equal(requested.state, "cancel_requested");
+
+  collection.resolve({ summary: "late collection" });
+  const unknown = await completing;
+  assert.equal(unknown.state, "outcome_unknown");
+  assert.equal(unknown.errorCode, "cancel_race");
+  assert.equal(store.get("runtime-user", "exec-collect-cancel")?.state, "outcome_unknown");
+});
+
+test("terminal cancellation received while adapter.cancel is pending is returned as terminal", async () => {
+  const store = new MemoryRuntimeStore();
+  const cancellation = deferred<"acknowledged" | "unsupported" | "unknown">();
+  const fake = fakeAdapter({ cancel: () => cancellation.promise });
+  await startRuntimeExecution(store, fake.adapter, runtimeInput("exec-cancel-event-race"), 100);
+
+  const requesting = requestRuntimeCancellation(
+    store,
+    fake.adapter,
+    "runtime-user",
+    "exec-cancel-event-race",
+    200,
+  );
+  const canceled = await applyRuntimeEvent(
+    store,
+    fake.adapter,
+    "runtime-user",
+    "exec-cancel-event-race",
+    { kind: "terminal", nativeRunId: "native-run-1", status: "canceled" },
+    300,
+  );
+  assert.equal(canceled.state, "canceled");
+
+  cancellation.resolve("unknown");
+  assert.equal((await requesting).state, "canceled");
 });
 
 test("acknowledged cancel followed by an explicit provider cancel settles canceled", async () => {
@@ -370,7 +475,7 @@ test("unsupported or opaque adapters fail closed before a row is created", async
 
 test("bounded result drops absolute paths, traversal and oversized collections", () => {
   const result = boundRuntimeResult({
-    summary: `x${"y".repeat(20_000)}`,
+    summary: `Bearer very-secret-token api_key="hidden-value" ?token=hidden-query-token ${"y".repeat(20_000)}`,
     changedFiles: [
       "/etc/passwd",
       "..\\escape.ts",
@@ -378,13 +483,35 @@ test("bounded result drops absolute paths, traversal and oversized collections",
       "src/ok.ts",
     ],
     artifactRefs: Array.from({ length: 40 }, (_, index) => `artifact-${index}`),
-    error: "failed at C:\\Users\\admin\\secret.txt",
+    error: "failed at C:\\Users\\admin\\secret.txt?token=hidden-query-token",
   }, 7);
   assert.equal(result.summary?.length, 16_000);
+  assert.equal(result.summary?.includes("very-secret-token"), false);
+  assert.equal(result.summary?.includes("hidden-value"), false);
   assert.deepEqual(result.changedFiles, ["src/ok.ts"]);
   assert.equal(result.artifactRefs.length, 32);
   assert.equal(result.error?.includes("<path>"), true);
+  assert.equal(result.error?.includes("hidden-query-token"), false);
   assert.equal(result.collectedAt, 7);
+  assert.equal(
+    Buffer.byteLength(JSON.stringify(result), "utf8") <= RUNTIME_RESULT_SERIALIZED_LIMIT,
+    true,
+  );
+});
+
+test("bounded result truncation preserves UTF-16 pairs and serialized byte bounds", () => {
+  const result = boundRuntimeResult({
+    summary: `${"a".repeat(15_999)}🙂${"\u0000".repeat(20_000)}`,
+    error: "\u0000".repeat(2_100),
+    changedFiles: Array.from({ length: 512 }, (_, index) => `${"x".repeat(500)}-${index}`),
+  });
+  assert.equal(result.summary?.length, 15_999);
+  const last = result.summary?.charCodeAt((result.summary?.length ?? 1) - 1) ?? 0;
+  assert.equal(last >= 0xd800 && last <= 0xdbff, false);
+  assert.equal(
+    Buffer.byteLength(JSON.stringify(result), "utf8") <= RUNTIME_RESULT_SERIALIZED_LIMIT,
+    true,
+  );
 });
 
 test("host executor contract rejects caller process authority", () => {
@@ -498,6 +625,37 @@ test("SQLite runtime CAS rejects stale revisions and terminal transitions", () =
     executionMode: "preview_only",
     worktreeCreation: false,
   });
+
+  createUser({
+    id: "runtime-other-user",
+    username: "runtime-other-owner",
+    passwordHash: "fixture",
+    role: "member",
+  });
+  insertHost("runtime-other-user", "runtime-other-host", {
+    name: "other local",
+    kind: "local",
+  });
+  insertWorkspace({
+    id: "runtime-other-workspace",
+    userId: "runtime-other-user",
+    projectId: null,
+    hostId: "runtime-other-host",
+    cwd: temp,
+    branch: null,
+    kind: "checkout",
+    parentWorkspaceId: null,
+  });
+  const crossUser = insertDelegationRuntimeRun({
+    executionId: "cross-user-exec",
+    userId: "runtime-other-user",
+    delegationId: "runtime-delegation",
+    providerId: "codex",
+    hostId: "runtime-other-host",
+    workspaceId: "runtime-other-workspace",
+    adapterVersion: "0.0.1",
+  });
+  assert.equal(crossUser, null);
 
   const created = insertDelegationRuntimeRun({
     executionId: "db-exec-1",
