@@ -17,6 +17,7 @@ import {
   type DelegationRunRow,
   type HostRow,
 } from "./db.js";
+import { recoverDelegationRuntimeRuns } from "./delegationRuntimeStore.js";
 import { env } from "./env.js";
 import { isHostDisabled } from "./hostDisabled.js";
 import { verifyScopedHostRealPath } from "./hostPathRealPath.js";
@@ -277,6 +278,7 @@ export function cleanupDelegationExecution(
 }
 
 recoverAbandonedDelegationRuns();
+recoverDelegationRuntimeRuns();
 
 /**
  * Execute a planned delegation in a local Git worktree with a deterministic,

@@ -20,6 +20,15 @@ import type {
   PathMappingState,
   ProviderId,
 } from "./contracts.js";
+import {
+  DELEGATION_RUNTIME_STATES,
+  canTransitionRuntime,
+  type DelegationRuntimeInsert,
+  type DelegationRuntimeResult,
+  type DelegationRuntimeRun,
+  type DelegationRuntimeState,
+  type DelegationRuntimeTransition,
+} from "./delegationRuntime.js";
 import { ensureDataDir, env } from "./env.js";
 
 export type Role = "admin" | "member";
@@ -301,6 +310,30 @@ CREATE TABLE IF NOT EXISTS delegation_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_delegation_runs_status
   ON delegation_runs(user_id, status, created_at);
+CREATE TABLE IF NOT EXISTS delegation_runtime_runs (
+  execution_id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  delegation_id TEXT NOT NULL UNIQUE REFERENCES delegations(id) ON DELETE CASCADE,
+  provider_id TEXT NOT NULL,
+  host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  state TEXT NOT NULL
+    CHECK (state IN ('queued', 'dispatching', 'running', 'cancel_requested',
+                     'succeeded', 'failed', 'canceled', 'outcome_unknown')),
+  revision INTEGER NOT NULL DEFAULT 0,
+  cancel_epoch INTEGER NOT NULL DEFAULT 0,
+  native_run_id TEXT,
+  adapter_version TEXT,
+  result_json TEXT,
+  error_code TEXT,
+  error TEXT,
+  started_at INTEGER,
+  ended_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_delegation_runtime_runs_user_state
+  ON delegation_runtime_runs(user_id, state, created_at);
 CREATE TABLE IF NOT EXISTS delegation_reviews (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -1120,6 +1153,178 @@ export function recoverAbandonedDelegationRuns(now = Date.now()): number {
          error = 'Gateway restarted before execution completed; the worktree was not replayed',
          ended_at = ?, updated_at = ?
      WHERE status IN ('queued', 'running')`,
+  ).run(now, now);
+  return Number(result.changes);
+}
+
+function rowToDelegationRuntimeRun(row: Record<string, unknown>): DelegationRuntimeRun {
+  let result: DelegationRuntimeResult | null = null;
+  if (row.result_json != null) {
+    try {
+      const parsed = JSON.parse(String(row.result_json)) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        result = parsed as DelegationRuntimeResult;
+      }
+    } catch {
+      result = null;
+    }
+  }
+  return {
+    executionId: String(row.execution_id),
+    userId: String(row.user_id),
+    delegationId: String(row.delegation_id),
+    providerId: String(row.provider_id) as ProviderId,
+    hostId: String(row.host_id),
+    workspaceId: String(row.workspace_id),
+    state: String(row.state) as DelegationRuntimeState,
+    revision: Number(row.revision),
+    cancelEpoch: Number(row.cancel_epoch),
+    nativeRunId: row.native_run_id == null ? null : String(row.native_run_id),
+    adapterVersion: row.adapter_version == null ? null : String(row.adapter_version),
+    result,
+    errorCode: row.error_code == null ? null : String(row.error_code),
+    error: row.error == null ? null : String(row.error),
+    startedAt: row.started_at == null ? null : Number(row.started_at),
+    endedAt: row.ended_at == null ? null : Number(row.ended_at),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export function getDelegationRuntimeRun(
+  userId: string,
+  executionId: string,
+): DelegationRuntimeRun | null {
+  const row = db
+    .prepare(
+      "SELECT * FROM delegation_runtime_runs WHERE user_id = ? AND execution_id = ?",
+    )
+    .get(userId, executionId) as Record<string, unknown> | undefined;
+  return row ? rowToDelegationRuntimeRun(row) : null;
+}
+
+export function listDelegationRuntimeRuns(userId: string): DelegationRuntimeRun[] {
+  const rows = db
+    .prepare(
+      "SELECT * FROM delegation_runtime_runs WHERE user_id = ? ORDER BY created_at DESC",
+    )
+    .all(userId) as Record<string, unknown>[];
+  return rows.map(rowToDelegationRuntimeRun);
+}
+
+/**
+ * Insert exactly one runtime execution per delegation. The unique delegation
+ * key is the no-replay guard; an existing queued/running/unknown row is never
+ * overwritten by a later dispatch attempt.
+ */
+export function insertDelegationRuntimeRun(
+  input: DelegationRuntimeInsert,
+): DelegationRuntimeRun | null {
+  const now = input.now ?? Date.now();
+  const result = db.prepare(
+    `INSERT INTO delegation_runtime_runs
+       (execution_id, user_id, delegation_id, provider_id, host_id, workspace_id,
+        state, revision, cancel_epoch, adapter_version, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'queued', 0, 0, ?, ?, ?)
+     ON CONFLICT DO NOTHING`,
+  ).run(
+    input.executionId,
+    input.userId,
+    input.delegationId,
+    input.providerId,
+    input.hostId,
+    input.workspaceId,
+    input.adapterVersion,
+    now,
+    now,
+  );
+  if (Number(result.changes) !== 1) return null;
+  return getDelegationRuntimeRun(input.userId, input.executionId);
+}
+
+/**
+ * Compare-and-swap one runtime state transition. The caller must present the
+ * revision and states it observed; if another writer already moved the row the
+ * update changes nothing and returns null. A lost race is never retried here.
+ */
+export function transitionDelegationRuntimeRun(
+  input: DelegationRuntimeTransition,
+): DelegationRuntimeRun | null {
+  if (input.expectedStates.length === 0) {
+    throw new Error("expectedStates may not be empty");
+  }
+  for (const state of input.expectedStates) {
+    if (!(DELEGATION_RUNTIME_STATES as readonly string[]).includes(state)) {
+      throw new Error(`invalid expected runtime state: ${state}`);
+    }
+    if (!canTransitionRuntime(state, input.nextState)) {
+      throw new Error(`invalid runtime transition: ${state} -> ${input.nextState}`);
+    }
+  }
+  if (!(DELEGATION_RUNTIME_STATES as readonly string[]).includes(input.nextState)) {
+    throw new Error(`invalid next runtime state: ${input.nextState}`);
+  }
+
+  const now = input.now ?? Date.now();
+  const sets = ["state = ?", "revision = revision + 1", "updated_at = ?"];
+  const values: (string | number | null)[] = [input.nextState, now];
+  const patch = input.patch ?? {};
+  if ("nativeRunId" in patch) {
+    sets.push("native_run_id = ?");
+    values.push(patch.nativeRunId ?? null);
+  }
+  if ("adapterVersion" in patch) {
+    sets.push("adapter_version = ?");
+    values.push(patch.adapterVersion ?? null);
+  }
+  if ("result" in patch) {
+    sets.push("result_json = ?");
+    values.push(patch.result ? JSON.stringify(patch.result) : null);
+  }
+  if ("errorCode" in patch) {
+    sets.push("error_code = ?");
+    values.push(patch.errorCode ?? null);
+  }
+  if ("error" in patch) {
+    sets.push("error = ?");
+    values.push(patch.error ?? null);
+  }
+  if ("cancelEpoch" in patch) {
+    sets.push("cancel_epoch = ?");
+    values.push(patch.cancelEpoch ?? 0);
+  }
+  if ("startedAt" in patch) {
+    sets.push("started_at = ?");
+    values.push(patch.startedAt ?? null);
+  }
+  if ("endedAt" in patch) {
+    sets.push("ended_at = ?");
+    values.push(patch.endedAt ?? null);
+  }
+
+  values.push(input.userId, input.executionId, input.expectedRevision);
+  const statePlaceholders = input.expectedStates.map(() => "?").join(", ");
+  const result = db.prepare(
+    `UPDATE delegation_runtime_runs
+     SET ${sets.join(", ")}
+     WHERE user_id = ? AND execution_id = ? AND revision = ? AND state IN (${statePlaceholders})`,
+  ).run(...values, ...input.expectedStates);
+  if (Number(result.changes) !== 1) return null;
+  return getDelegationRuntimeRun(input.userId, input.executionId);
+}
+
+/**
+ * Gateway restart reconciliation. A runtime execution that has not reached an
+ * explicit terminal state is unknown, not successful and not replayable.
+ */
+export function recoverAbandonedDelegationRuntimeRuns(now = Date.now()): number {
+  const result = db.prepare(
+    `UPDATE delegation_runtime_runs
+     SET state = 'outcome_unknown',
+         error_code = 'operation_outcome_unknown',
+         error = 'Gateway restarted before the runtime execution reached a terminal state; it was not replayed',
+         ended_at = ?, updated_at = ?, revision = revision + 1
+     WHERE state IN ('queued', 'dispatching', 'running', 'cancel_requested')`,
   ).run(now, now);
   return Number(result.changes);
 }
