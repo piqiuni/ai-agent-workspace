@@ -408,10 +408,11 @@ cursor/replay、UI capability gate 仍需后续 Host fixture 验收。
 
 **优先级：P1。依赖：WP2、WP4。**
 
-- [ ] WP6.1 全局快速搜索和快捷跳转，支持 Project/Host/Provider/status 组合过滤。
+- [x] WP6.1 全局快速搜索和快捷跳转，支持 Project/Host/Provider/status 组合过滤；
+  `Ctrl/Cmd+K` 聚焦搜索，`ArrowDown` 聚焦首条结果，`Enter` 打开首个匹配会话。
 - [x] WP6.1a 会话侧栏已支持 Provider、status、逻辑 Project 与 Host 组合过滤；`Ctrl/Cmd+K`
-  聚焦全局搜索框，`/api/sessions` 透传组合筛选参数。浏览器 smoke 覆盖 1440px 与 390px，
-  仍待补齐独立的命令面板/快速跳转行为后再关闭 WP6.1。
+  聚焦全局搜索框，`/api/sessions` 透传组合筛选参数。Edge smoke 覆盖筛选请求、键盘跳转、
+  移动抽屉收起、1440px/390px 布局和无水平溢出。
 - [ ] WP6.2 通知策略：只推需要操作的审批、失败和任务完成，可按设备关闭。
 - [ ] WP6.3 对运行中、排队、停止、重试、结果未知和离线任务提供明确状态机与操作历史。
 - [x] WP6.3a Host 生命周期事件历史：真实连接结算时写入 `host_events`，按 Host 保留最新 200 条；`GET /api/hosts/events` 只读返回，不探测、不重试、不把陈旧状态提升为恢复。

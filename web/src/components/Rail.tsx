@@ -244,6 +244,29 @@ export function Rail({
           value={search}
           placeholder="Search all sessions"
           aria-label="Search sessions"
+          aria-keyshortcuts="Control+K Meta+K"
+          onKeyDown={(event) => {
+            if (event.altKey || event.shiftKey) return;
+            if (event.key === 'ArrowDown') {
+              const firstResult = event.currentTarget
+                .closest('.rail')
+                ?.querySelector<HTMLButtonElement>('.rail-list button.session-row:not(:disabled)');
+              if (firstResult) {
+                event.preventDefault();
+                firstResult.focus();
+              }
+              return;
+            }
+            if (event.key === 'Enter' && search.trim()) {
+              const firstResult = event.currentTarget
+                .closest('.rail')
+                ?.querySelector<HTMLButtonElement>('.rail-list button.session-row:not(:disabled)');
+              if (firstResult) {
+                event.preventDefault();
+                firstResult.click();
+              }
+            }
+          }}
           onChange={(event) => onSearch(event.target.value)}
         />
         <kbd className="rail-search-key">Ctrl/Cmd+K</kbd>

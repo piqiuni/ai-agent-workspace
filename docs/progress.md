@@ -8,15 +8,17 @@
 
 - 2026-11-30 WP6.1a 会话筛选切片完成：会话侧栏新增 Provider、status、逻辑 Project
   与 Host 组合过滤，`Ctrl/Cmd+K` 聚焦全局搜索框；API 客户端覆盖组合 query 参数，
-  Edge smoke 覆盖 1440px/390px 控件存在、快捷键聚焦、请求筛选和无水平溢出。命令面板
-  与更完整的快速跳转仍保留在 WP6.1。
+  Edge smoke 覆盖 1440px/390px 控件存在、快捷键聚焦、请求筛选和无水平溢出。
+- 2026-11-30 WP6.1 快速跳转完成：搜索框 `ArrowDown` 聚焦首条匹配会话，`Enter` 打开该会话；
+  移动抽屉在跳转后关闭。`npm run smoke:providers` 已在 Edge 1440px/390px 验证搜索请求、
+  键盘焦点、会话跳转和页面布局。
 
 - 更新时间：2026-11-30
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已完成并验证，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成；WP3 进行中；WP5.3a 只读审批、WP5.3b 持久化委派结果索引、WP5.3c-1 Host 失败/恢复事件历史、WP6.3a Host 生命周期事件持久化、WP5.4a 服务代理/本机及 Agent WebSocket、WP5.4b1 path-prefix Vite HMR 预览、WP5.4b2 hostname 真实 Edge 预览、WP5.4b3 SSH service forward manager + WSL Tier-1 Edge HMR、WP5.4b4a WSL managed-websocket Tier-1 以及 WP5.4b4b Tier-2 只读 preflight 已完成，WP5.3、WP5.4、WP5 总项仍未完成；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、HostDialog 资源自动刷新、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同与 WP5.2a Settings 配对只读前置均已完成相应切片；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP4.5c Agent Host 推荐候选与排除原因、WP5.3c-2 Provider turn 终态失败历史已实现并验收；本轮完成 WP8.5j/WP9.5i runtime reservation、Host 配置版本绑定的 capability evidence 失效保护、legacy/structured 互斥、capacity 竞态与 plan-cancel 竞态收敛；生产 evidence publisher 尚未接入，真实 runtime 保持 fail closed。认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
 - 本轮新增：WP8.3a 内部 ProviderAdapter/HostExecutor 合同、`delegation_runtime_runs` CAS 状态与 fake adapter 竞态测试完成；独立审查修复 dispatching/start、cancel/complete、collect 期间取消和终态回写竞态，并补充跨用户关联、token/path 脱敏、UTF-16 与序列化上限；新增单机 Codex native structured adapter，仅允许固定结构化方法并严格校验请求/事件/结果 schema；新增隔离 WSL Tier-1 structured fixture，通过 stdin/stdout JSON-lines 验证 start/events/cancel/collect、伪造 `command/cwd/env/shell` 拒绝与 transport disconnect → `outcome_unknown`；WSL shell runner 使用 base64 解码修复 Windows→WSL 参数变量丢失；新增按认证用户绑定的 DB HostExecutor resolver、verified Workspace root digest、Worktree identity 校验和 runtime HTTP 入口（start、状态、events、cancel），入口只允许确认后的可写 delegation 且只接受有界 taskPrompt；Host API 现在持久化受限 `providers` 能力声明；API fixture 已覆盖确认后的 HTTP runtime start、native events/collect、状态查询和终态 cancel 拒绝。仍未接 ACP、真实 Provider native event stream、UI 执行入口或 acceptance runner。
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互；WP3.3a Claude transcript + 本机原生 PTY 可写续接、
-  WP3.3b 真实 Claude CLI 隔离 smoke 和 WP6.1a 会话筛选切片已完成，
+  WP3.3b Claude terminal 隔离 smoke、WP6.1 全局搜索/快速跳转已完成，
   WP3.3c SSH PTY 仍待推进；WP5.3a/5.3b 收件箱、
   WP5.3c-1 Host 失败/恢复历史、WP5.3c-2 Provider turn 终态失败历史、WP5.4a 服务代理、
   WP5.4b1 path-prefix HMR、WP5.4b2 hostname 预览、WP5.4b3 SSH forward manager + WSL
@@ -56,8 +58,11 @@
   账号，避免把测试凭据写入本机数据。
 - 2026-11-30 WP6.1a 后再次生成 Windows MSI/NSIS 包；默认 Cargo target 因 Windows 文件锁
   无法完成构建，成功构建到隔离目录 `.tauri-target-wp61`。MSI 为 83.08 MiB，NSIS 为
-  42.07 MiB。本轮确认打包完成，未重复安装/启动验收；安装包保留在该本机目录且已加入
+  42.07 MiB。本轮仅确认打包完成，未重复安装/启动验收；安装包保留在该本机目录且已加入
   `.git/info/exclude`，不进入版本库。
+- 2026-11-30 WP6.1 键盘快速跳转后重新构建 Windows MSI/NSIS 包，已包含会话筛选和
+  `ArrowDown`/`Enter` 跳转：MSI 83.47 MiB，NSIS 42.22 MiB。输出位于
+  `.tauri-target-wp61/release/bundle/`；仅构建验收，未重复安装/启动验收。
 - 2026-11-30 新增 WP8.5c/WP9.5b：`GET /api/delegations/admission` 只读暴露确定性的多委派准入投影，支持有界并发参数并复用用户隔离的 queue/run 状态；不确认、不执行、不写库。新增纯函数和 API 回归，真实 Provider 动态调度仍未启用。
 - 2026-11-30 新增 WP8.5d/WP9.5c：`GET /api/delegations/schedule` 复用 admission 投影，输出可审计的 Subagent 候选、依赖、Host/Workspace 冲突组、owner、timeout 和 acceptance 元数据；调度策略固定为当前模型 `low`，DeepSeek 明确禁用，执行权保持 `projection_only`。API 回归覆盖并发限制、用户隔离和 GET 不写库。
 - 2026-11-30 新增 WP8.5e/WP9.5d：委派审查界面只读消费 scheduler projection，展示 model/reasoning/deepseek/execution policy 及选中任务的 decision、reason、冲突组、owner、timeout、acceptance；没有新增执行、确认或取消入口。

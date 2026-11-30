@@ -196,6 +196,31 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
       statusFilter.selectOption("idle"),
     ]);
     assert.equal(statusResponse.status(), 200);
+
+    await providerFilter.selectOption("all");
+    await statusFilter.selectOption("all");
+    await search.fill("Resource baseline");
+    const [searchResponse] = await Promise.all([
+      page.waitForResponse((response) => {
+        const requestUrl = new URL(response.url());
+        return (
+          requestUrl.pathname === "/api/sessions" &&
+          requestUrl.searchParams.get("q") === "Resource baseline" &&
+          requestUrl.searchParams.get("archived") === "0"
+        );
+      }),
+      page.waitForTimeout(300),
+    ]);
+    assert.equal(searchResponse.status(), 200);
+    const firstResult = rail.locator(".rail-list button.session-row").first();
+    await firstResult.waitFor();
+    await search.press("ArrowDown");
+    assert.equal(await firstResult.evaluate((element) => document.activeElement === element), true);
+    await search.focus();
+    await search.press("Enter");
+    if (width === 390) {
+      await rail.waitFor({ state: "hidden" });
+    }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.deepEqual(errors, []);
     console.log(`Provider UI passed at ${width}px.`);
