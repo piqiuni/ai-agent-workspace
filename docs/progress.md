@@ -13,7 +13,8 @@
   调度与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 - 最新回归：`npm test` 324/324、`npm run typecheck`、`npm run build`、
-  `npm run smoke:observer-ui`（1440px/390px）和 `git diff --check` 通过。
+  `npm run smoke:observer-ui`、`npm run smoke:delegation-review`
+  （1440px/390px）和 `git diff --check` 通过。
 - 2026-11-30 新增 WP8.5c/WP9.5b：`GET /api/delegations/admission` 只读暴露确定性的多委派准入投影，支持有界并发参数并复用用户隔离的 queue/run 状态；不确认、不执行、不写库。新增纯函数和 API 回归，真实 Provider 动态调度仍未启用。
 - 2026-11-30 新增 WP8.5d/WP9.5c：`GET /api/delegations/schedule` 复用 admission 投影，输出可审计的 Subagent 候选、依赖、Host/Workspace 冲突组、owner、timeout 和 acceptance 元数据；调度策略固定为当前模型 `low`，DeepSeek 明确禁用，执行权保持 `projection_only`。API 回归覆盖并发限制、用户隔离和 GET 不写库。
 - 2026-11-30 新增 WP8.5e/WP9.5d：委派审查界面只读消费 scheduler projection，展示 model/reasoning/deepseek/execution policy 及选中任务的 decision、reason、冲突组、owner、timeout、acceptance；没有新增执行、确认或取消入口。
@@ -23,7 +24,8 @@
 - 只读 `GET /api/delegations/admission` 已合并并推送（`ccc8312`、`1b064ec`）。
 - 投影按依赖、过期时间、队列/执行状态以及全局、Host、Workspace 并发上限确定性选择 `admitted`；其余任务返回明确的 deferred reason。
 - 当前接口不确认 dispatch intent、不启动 Provider、不创建 Worktree、不执行 acceptance，也不写数据库；它是调度前的可观测输入，不是执行器。
-- 验证：`npm test` 324/324、`npm run typecheck`、`npm run build`、`git diff --check`。
+- 验证：`npm test` 324/324、`npm run typecheck`、`npm run build`、
+  `npm run smoke:delegation-review`、`git diff --check`。
 
 ### 2026-11-30 · WP8.5d/WP9.5c subagent schedule projection 验收
 
