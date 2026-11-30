@@ -18,6 +18,7 @@
 - 2026-11-30 新增 WP8.5c/WP9.5b：`GET /api/delegations/admission` 只读暴露确定性的多委派准入投影，支持有界并发参数并复用用户隔离的 queue/run 状态；不确认、不执行、不写库。新增纯函数和 API 回归，真实 Provider 动态调度仍未启用。
 - 2026-11-30 新增 WP8.5d/WP9.5c：`GET /api/delegations/schedule` 复用 admission 投影，输出可审计的 Subagent 候选、依赖、Host/Workspace 冲突组、owner、timeout 和 acceptance 元数据；调度策略固定为当前模型 `low`，DeepSeek 明确禁用，执行权保持 `projection_only`。API 回归覆盖并发限制、用户隔离和 GET 不写库。
 - 2026-11-30 新增 WP8.5e/WP9.5d：委派审查界面只读消费 scheduler projection，展示 model/reasoning/deepseek/execution policy 及选中任务的 decision、reason、冲突组、owner、timeout、acceptance；没有新增执行、确认或取消入口。
+- 2026-11-30 新增 WP8.5f/WP9.5e：`POST /api/delegations/schedule/dispatch-intents` 支持用户显式选择多个 admitted delegation，重新计算 schedule 后以 SQLite 事务创建待确认 intents；selected 任一 deferred/unknown/既有 intent 时整体返回 409，验证零写入。该入口仍不确认、不启动 Provider、不创建 Worktree、不执行 acceptance。
 
 ### 2026-11-30 · WP8.5c/WP9.5b admission projection 验收
 
@@ -39,6 +40,13 @@
 - `HubClient.delegationSchedule()` 读取只读调度投影；委派审查按选中计划展示策略和调度结果。
 - UI 仅显示 `projection_only` 与 `acceptance=blocked`，不把 admitted 误报为已执行，也不新增 Provider、Worktree 或 acceptance 操作。
 - 验证：`npm test` 324/324、`npm run typecheck`、`npm run build`、`git diff --check`。
+
+### 2026-11-30 · WP8.5f/WP9.5e batch dispatch-intent preparation 验收
+
+- 新增批量 intent 预备 API；请求必须显式列出当前用户的 delegation IDs，且全部通过最新 admission projection。
+- DB 使用 `BEGIN IMMEDIATE`/`COMMIT`/`ROLLBACK` 原子创建 intents；容量不足、依赖未满足、缺失计划或已有 intent 都不会留下部分写入。
+- 返回的 intents 状态固定为 `queued_for_confirmation`；不会产生 runtime、run、Provider 连接、Worktree 或 acceptance 执行。
+- 验证：`server/test/api.test.ts`、`npm test` 324/324、`npm run typecheck`、`npm run build`、`git diff --check`。
 
 ### 2026-11-30 · WP3.1b/WP5.4b4 zgca_pro6000 Tier-2 条件审计
 
