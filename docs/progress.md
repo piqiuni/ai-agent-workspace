@@ -1,5 +1,18 @@
 # 开发进度
 
+- 2026-12-01 WP6.3b 手动 Host 重连闭环完成：收件箱的 Host failures and recovery 只对每个
+  Host 最新一条未恢复失败、且本次刷新仍为 enabled 的 Host 显示 Reconnect。动作复用既有
+  `POST /api/hosts/:id/probe`，请求期间禁用所有 Reconnect；成功显示 `Host reconnected`，
+  失败按稳定 kind 显示固定文案，不暴露原始错误。probe 完成后重新读取 Host 历史，仅成功时
+  通过 ConsoleView 的 `sessionsReloadKey` 刷新会话索引；没有自动重试、背景轮询、Host 配置
+  写入、审批/委派重放或新后端路由。关闭收件箱本身不刷新索引，该切片已确认并补齐回调。
+  扫描中的刷新请求合并为一次有界补跑，probe 等待补跑完成；卸载清理 waiter 并阻止 state
+  写回。unknown/internal 使用通用错误文案，409 conflict 映射 Host is disabled；smoke 还覆盖
+  不可达 Host 失败时保持按钮且不刷新会话索引。
+  验证：`npm test` 364/364、`npm run typecheck`、`npm run build`、
+  `npm run smoke:approval-inbox`（1440px/390px；独立可控 WS fixture 断开与恢复、一次 probe、
+  固定文案、按钮消失和 `/api/sessions` 重载）与 `git diff --check` 通过。本轮未安装、启动
+  或覆盖现有 WinApp/Gateway。
 - 2026-12-01 WP2.4a/WP6.1b UI 收敛切片完成：侧栏会话行改为标题加一行
   Provider/Host/状态/时间元数据；筛选闭合披露并显示 active 数量；触控设备归档动作常驻；
   Inspector 初始与切换会话后默认关闭；工作台级 `Ctrl/Cmd+K` 在窄屏打开抽屉并聚焦搜索；
@@ -77,7 +90,7 @@
   键盘焦点、会话跳转和页面布局。
 
 - 更新时间：2026-12-01
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已完成并验证，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成；WP3 进行中；WP5.3a 只读审批、WP5.3b 持久化委派结果索引、WP5.3c-1 Host 失败/恢复事件历史、WP6.3a Host 生命周期事件持久化、WP5.4a 服务代理/本机及 Agent WebSocket、WP5.4b1 path-prefix Vite HMR 预览、WP5.4b2 hostname 真实 Edge 预览、WP5.4b3 SSH service forward manager + WSL Tier-1 Edge HMR、WP5.4b4a WSL managed-websocket Tier-1 以及 WP5.4b4b Tier-2 只读 preflight 已完成，WP5.3、WP5.4、WP5 总项仍未完成；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、HostDialog 资源自动刷新、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同与 WP5.2a Settings 配对只读前置均已完成相应切片；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP4.5c Agent Host 推荐候选与排除原因、WP5.3c-2 Provider turn 终态失败历史已实现并验收；本轮完成 WP8.5j/WP9.5i runtime reservation、Host 配置版本绑定的 capability evidence 失效保护、legacy/structured 互斥、capacity 竞态与 plan-cancel 竞态收敛；生产 evidence publisher 尚未接入，真实 runtime 保持 fail closed。认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已完成并验证，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成；WP3 进行中；WP5.3a 只读审批、WP5.3b 持久化委派结果索引、WP5.3c-1 Host 失败/恢复事件历史、WP6.3a Host 生命周期事件持久化、WP6.3b 手动 Host 重连、WP5.4a 服务代理/本机及 Agent WebSocket、WP5.4b1 path-prefix Vite HMR 预览、WP5.4b2 hostname 真实 Edge 预览、WP5.4b3 SSH service forward manager + WSL Tier-1 Edge HMR、WP5.4b4a WSL managed-websocket Tier-1 以及 WP5.4b4b Tier-2 只读 preflight 已完成，WP5.3、WP5.4、WP5 总项仍未完成；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、HostDialog 资源自动刷新、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同与 WP5.2a Settings 配对只读前置均已完成相应切片；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP4.5c Agent Host 推荐候选与排除原因、WP5.3c-2 Provider turn 终态失败历史已实现并验收；本轮完成 WP8.5j/WP9.5i runtime reservation、Host 配置版本绑定的 capability evidence 失效保护、legacy/structured 互斥、capacity 竞态与 plan-cancel 竞态收敛；生产 evidence publisher 尚未接入，真实 runtime 保持 fail closed。认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
 - 本轮新增：WP8.3a 内部 ProviderAdapter/HostExecutor 合同、`delegation_runtime_runs` CAS 状态与 fake adapter 竞态测试完成；独立审查修复 dispatching/start、cancel/complete、collect 期间取消和终态回写竞态，并补充跨用户关联、token/path 脱敏、UTF-16 与序列化上限；新增单机 Codex native structured adapter，仅允许固定结构化方法并严格校验请求/事件/结果 schema；新增隔离 WSL Tier-1 structured fixture，通过 stdin/stdout JSON-lines 验证 start/events/cancel/collect、伪造 `command/cwd/env/shell` 拒绝与 transport disconnect → `outcome_unknown`；WSL shell runner 使用 base64 解码修复 Windows→WSL 参数变量丢失；新增按认证用户绑定的 DB HostExecutor resolver、verified Workspace root digest、Worktree identity 校验和 runtime HTTP 入口（start、状态、events、cancel），入口只允许确认后的可写 delegation 且只接受有界 taskPrompt；Host API 现在持久化受限 `providers` 能力声明；API fixture 已覆盖确认后的 HTTP runtime start、native events/collect、状态查询和终态 cancel 拒绝。仍未接 ACP、真实 Provider native event stream、UI 执行入口或 acceptance runner。
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互；WP3.3a Claude transcript + 本机原生 PTY 可写续接、

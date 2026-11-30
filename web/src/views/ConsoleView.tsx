@@ -1615,6 +1615,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             setInboxOpen(false);
             setDelegationReview({ initialId: delegationId });
           }}
+          onHostRecovered={() => setSessionsReloadKey((key) => key + 1)}
         />
       ) : null}
 

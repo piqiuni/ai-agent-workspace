@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, FileDiff, Inbox, RefreshCw, X } from 'lucide-react';
+import { ArrowRight, FileDiff, Inbox, RefreshCw, RotateCw, X } from 'lucide-react';
 import { api, ApiError, type Host } from '../lib/api';
 import {
   approvalInboxEmptyMessage,
@@ -17,6 +17,8 @@ import {
 import {
   buildHostHistory,
   hostHistoryEmptyMessage,
+  reconnectFailureMessage,
+  unresolvedFailureKeys,
   type HostHistoryItem,
 } from '../lib/hostHistory';
 import {
@@ -41,11 +43,13 @@ export function ApprovalInboxDialog({
   onClose,
   onOpenSession,
   onReviewDelegation,
+  onHostRecovered,
 }: {
   hosts: Host[];
   onClose: () => void;
   onOpenSession: (hostId: string, threadId: string) => void;
   onReviewDelegation: (delegationId: string) => void;
+  onHostRecovered: () => void;
 }) {
   const refreshing = useRef(false);
   const [inbox, setInbox] = useState<ApprovalInbox | null>(null);
@@ -58,12 +62,25 @@ export function ApprovalInboxDialog({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
+  const [reconnectingHostId, setReconnectingHostId] = useState<string | null>(null);
+  const [reconnectNotice, setReconnectNotice] = useState<{
+    tone: 'ok' | 'bad';
+    text: string;
+  } | null>(null);
+  const [enabledHostIds, setEnabledHostIds] = useState<Set<string>>(
+    () => new Set(hosts.filter((host) => host.enabled !== false).map((host) => host.id)),
+  );
   const mounted = useRef(false);
   const scanVersion = useRef(0);
   const refreshRef = useRef<() => Promise<void>>(async () => {});
+  const queuedRefresh = useRef(false);
+  const refreshWaiters = useRef<Array<() => void>>([]);
 
   const refresh = async () => {
-    if (refreshing.current) return;
+    if (refreshing.current) {
+      queuedRefresh.current = true;
+      return;
+    }
     const version = ++scanVersion.current;
     refreshing.current = true;
     setLoading(true);
@@ -112,6 +129,7 @@ export function ApprovalInboxDialog({
       const failures = await sessionFailureRequest;
       if (version === scanVersion.current) {
         setInbox(buildApprovalInbox(scans));
+        setEnabledHostIds(new Set(currentHosts.map((host) => host.id)));
         setDelegationInbox(delegations.inbox);
         setDelegationError(delegations.error);
         setHostHistory(history.items);
@@ -127,6 +145,7 @@ export function ApprovalInboxDialog({
       const failures = await sessionFailureRequest;
       if (version === scanVersion.current) {
         setInbox(null);
+        setEnabledHostIds(new Set());
         setDelegationInbox(delegations.inbox);
         setDelegationError(delegations.error);
         setHostHistory(history.items);
@@ -138,20 +157,35 @@ export function ApprovalInboxDialog({
       }
     } finally {
       refreshing.current = false;
-      if (mounted.current && version !== scanVersion.current) {
+      const rerun = mounted.current && (version !== scanVersion.current || queuedRefresh.current);
+      queuedRefresh.current = false;
+      if (rerun) {
         void refreshRef.current();
-      } else if (version === scanVersion.current) {
-        setLoading(false);
+        return;
       }
+      if (version === scanVersion.current) setLoading(false);
+      const waiters = refreshWaiters.current.splice(0);
+      for (const resolve of waiters) resolve();
     }
   };
   refreshRef.current = refresh;
+
+  // A second refresh request never stacks work: it waits for one coalesced
+  // follow-up pass, so a probe that finishes mid-scan still reads Host events.
+  const refreshAfterCurrent = (): Promise<void> => {
+    if (!refreshing.current) return refresh();
+    queuedRefresh.current = true;
+    return new Promise<void>((resolve) => refreshWaiters.current.push(resolve));
+  };
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      queuedRefresh.current = false;
       scanVersion.current += 1;
+      const waiters = refreshWaiters.current.splice(0);
+      for (const resolve of waiters) resolve();
     };
   }, []);
 
@@ -170,6 +204,35 @@ export function ApprovalInboxDialog({
   const delegationItems = delegationInbox?.items ?? [];
   const historyItems = hostHistory ?? [];
   const failureItems = sessionFailures ?? [];
+  const reconnectableKeys = new Set(unresolvedFailureKeys(historyItems, enabledHostIds));
+
+  const reconnect = async (hostId: string) => {
+    if (reconnectingHostId) return;
+    setReconnectingHostId(hostId);
+    setReconnectNotice(null);
+    let recovered = false;
+    try {
+      const result = await api.probeHost(hostId);
+      recovered = result.ok;
+      setReconnectNotice({
+        tone: result.ok ? 'ok' : 'bad',
+        text: result.ok ? 'Host reconnected' : reconnectFailureMessage({ kind: result.kind }),
+      });
+    } catch (cause) {
+      setReconnectNotice({
+        tone: 'bad',
+        text: reconnectFailureMessage({
+          status: cause instanceof ApiError ? cause.status : null,
+          code: cause instanceof ApiError ? cause.code : null,
+        }),
+      });
+    } finally {
+      await refreshAfterCurrent();
+      if (!mounted.current) return;
+      setReconnectingHostId(null);
+      if (recovered) onHostRecovered();
+    }
+  };
 
   return (
     <div className="dialog-layer" role="presentation">
@@ -266,6 +329,14 @@ export function ApprovalInboxDialog({
                 {hostHistoryError ? (
                   <div className="field-error">{hostHistoryError}</div>
                 ) : null}
+                {reconnectNotice ? (
+                  <div className="approval-inbox-problem" role="status" aria-live="polite">
+                    <span className={`chip ${reconnectNotice.tone === 'ok' ? 'chip--ok' : 'chip--bad'}`}>
+                      {reconnectNotice.tone === 'ok' ? 'Reconnected' : 'Reconnect failed'}
+                    </span>
+                    <span className="approval-inbox-problem-text">{reconnectNotice.text}</span>
+                  </div>
+                ) : null}
                 {historyItems.length === 0 ? (
                   <div className="settings-loading">
                     {hostHistoryEmptyMessage(hostHistory, Boolean(hostHistoryError))}
@@ -273,7 +344,13 @@ export function ApprovalInboxDialog({
                 ) : (
                   <div className="approval-inbox-list">
                     {historyItems.map((item) => (
-                      <HostHistoryRow key={item.key} item={item} />
+                      <HostHistoryRow
+                        key={item.key}
+                        item={item}
+                        reconnectable={reconnectableKeys.has(item.key)}
+                        reconnecting={reconnectingHostId !== null}
+                        onReconnect={() => void reconnect(item.hostId)}
+                      />
                     ))}
                   </div>
                 )}
@@ -382,7 +459,17 @@ function SessionFailureRow({
   );
 }
 
-function HostHistoryRow({ item }: { item: HostHistoryItem }) {
+function HostHistoryRow({
+  item,
+  reconnectable,
+  reconnecting,
+  onReconnect,
+}: {
+  item: HostHistoryItem;
+  reconnectable: boolean;
+  reconnecting: boolean;
+  onReconnect: () => void;
+}) {
   const failed = item.tone === 'failure';
   return (
     <div className="approval-inbox-row">
@@ -394,6 +481,18 @@ function HostHistoryRow({ item }: { item: HostHistoryItem }) {
         <span className="approval-inbox-summary">{item.detail}</span>
         <span className="approval-inbox-meta">{formatRelative(item.at)}</span>
       </div>
+      {reconnectable ? (
+        <button
+          type="button"
+          className="button button--small button--ghost"
+          aria-label={`Reconnect ${item.hostName}`}
+          disabled={reconnecting}
+          onClick={onReconnect}
+        >
+          <RotateCw size={12} aria-hidden="true" />
+          Reconnect
+        </button>
+      ) : null}
     </div>
   );
 }

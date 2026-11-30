@@ -3,16 +3,19 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
+import http from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
+import { WebSocketServer } from "ws";
 
 const tempBase = await realpath(tmpdir());
 const temp = await mkdtemp(path.join(tempBase, "agent-workspace-approval-inbox-"));
 const children = [];
 let browser;
+let reconnectFixture;
 
 async function freePort() {
   const server = createServer();
@@ -42,7 +45,64 @@ async function ready(url, child) {
   throw new Error(`Fixture did not start: ${url}`);
 }
 
-async function verifyInbox(browser, url, storageState, hostId, width, fixture) {
+async function startReconnectFixture() {
+  const server = http.createServer((request, response) => {
+    if (request.url === "/readyz") {
+      response.writeHead(200, { "content-type": "text/plain" });
+      response.end("ready\n");
+      return;
+    }
+    response.writeHead(404);
+    response.end();
+  });
+  const sockets = new WebSocketServer({ server });
+  sockets.on("connection", (socket) => {
+    socket.on("message", (raw) => {
+      let message;
+      try {
+        message = JSON.parse(String(raw));
+      } catch {
+        return;
+      }
+      if (message.id === undefined || typeof message.method !== "string") return;
+      let result = {};
+      if (message.method === "initialize") {
+        result = { userAgent: "Codex Desktop/0.172.0 (reconnect fixture)", codexHome: temp };
+      } else if (message.method === "thread/list") {
+        result = { data: [], nextCursor: null };
+      } else if (message.method === "thread/loaded/list") {
+        result = { data: [] };
+      }
+      socket.send(JSON.stringify({ id: message.id, result }));
+    });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return {
+    port: server.address().port,
+    drop() {
+      for (const socket of sockets.clients) {
+        socket.close(1011, "reconnect fixture dropped");
+      }
+    },
+    close() {
+      sockets.close();
+      server.close();
+    },
+  };
+}
+
+async function verifyInbox(
+  browser,
+  url,
+  storageState,
+  hostId,
+  width,
+  fixture,
+  reconnectFixture,
+  reconnectHostId,
+  unavailableHostId,
+) {
   const context = await browser.newContext({
     storageState,
     viewport: { width, height: width === 390 ? 844 : 900 },
@@ -52,6 +112,10 @@ async function verifyInbox(browser, url, storageState, hostId, width, fixture) {
     page.setDefaultTimeout(12_000);
     const errors = [];
     let decisionPosts = 0;
+    let reconnectProbes = 0;
+    let unavailableProbes = 0;
+    let sessionIndexGets = 0;
+    let hostHistoryRequests = 0;
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("request", (request) => {
       const pathname = new URL(request.url()).pathname;
@@ -61,6 +125,24 @@ async function verifyInbox(browser, url, storageState, hostId, width, fixture) {
       ) {
         decisionPosts += 1;
       }
+      if (
+        request.method() === "POST" &&
+        pathname === `/api/hosts/${reconnectHostId}/probe`
+      ) {
+        reconnectProbes += 1;
+      }
+      if (
+        request.method() === "POST" &&
+        pathname === `/api/hosts/${unavailableHostId}/probe`
+      ) {
+        unavailableProbes += 1;
+      }
+      if (request.method() === "GET" && pathname === "/api/sessions") {
+        sessionIndexGets += 1;
+      }
+      if (request.method() === "GET" && pathname === "/api/hosts/events") {
+        hostHistoryRequests += 1;
+      }
     });
     await page.goto(url);
 
@@ -68,7 +150,15 @@ async function verifyInbox(browser, url, storageState, hostId, width, fixture) {
     if (width === 390) {
       await workbench.getByRole("button", { name: "Open session list" }).click();
     }
-    await page.getByRole("button", { name: /^Resource baseline conversation/ }).click();
+    const railRegion = page.locator(
+      width === 390 ? "aside.rail--drawer" : "aside.rail:not(.rail--drawer)",
+    );
+    const railSession = railRegion
+      .locator("button.session-row")
+      .filter({ hasText: "Resource baseline conversation" });
+    await railSession.waitFor();
+    assert.equal(await railSession.count(), 1, "expected one session row in the rail");
+    await railSession.click();
     await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
 
     const openInbox = async () => {
@@ -89,6 +179,94 @@ async function verifyInbox(browser, url, storageState, hostId, width, fixture) {
     await dialog.waitFor();
     await dialog.getByText(/approval status is unknown\./).first().waitFor();
     assert.equal(await dialog.getByText("No pending approvals", { exact: true }).count(), 0);
+    await dialog.getByRole("button", { name: "Close approval inbox" }).click();
+    await dialog.waitFor({ state: "detached" });
+
+    reconnectFixture.drop();
+    await delay(400);
+    await openInbox();
+    await dialog.waitFor();
+    const reconnectRow = dialog
+      .locator(".approval-inbox-row")
+      .filter({ hasText: "Recoverable fixture" })
+      .first();
+    await reconnectRow.waitFor();
+    const reconnectButton = reconnectRow.getByRole("button", {
+      name: "Reconnect Recoverable fixture",
+    });
+    await reconnectButton.waitFor();
+    assert.equal(
+      await dialog.getByRole("button", { name: "Reconnect Recoverable fixture" }).count(),
+      1,
+      "expected only the newest unresolved failure row to offer reconnect",
+    );
+    reconnectProbes = 0;
+    sessionIndexGets = 0;
+    hostHistoryRequests = 0;
+    let staleHistoryCaptured = 0;
+    let releaseStaleCapture = () => {};
+    const staleCaptureReady = new Promise((resolve) => {
+      releaseStaleCapture = resolve;
+    });
+    await page.route("**/api/hosts/events*", async (route) => {
+      if (staleHistoryCaptured > 0) {
+        await route.continue();
+        return;
+      }
+      staleHistoryCaptured += 1;
+      const stale = await route.fetch();
+      releaseStaleCapture();
+      await delay(900);
+      await route.fulfill({ response: stale });
+    });
+    await dialog.getByRole("button", { name: "Refresh approvals" }).click();
+    await Promise.race([
+      staleCaptureReady,
+      delay(5_000).then(() => {
+        throw new Error("expected a Host history request before reconnecting");
+      }),
+    ]);
+    await reconnectButton.click();
+    await dialog.getByText("Host reconnected").waitFor();
+    assert.equal(reconnectProbes, 1);
+    await Promise.race([
+      (async () => {
+        while (hostHistoryRequests < 2) await delay(20);
+      })(),
+      delay(5_000).then(() => {
+        throw new Error("expected a coalesced Host history refresh after the probe finished mid-scan");
+      }),
+    ]);
+    await dialog
+      .locator(".approval-inbox-row")
+      .filter({ hasText: "Recoverable fixture" })
+      .filter({ hasText: "Recovered" })
+      .first()
+      .waitFor();
+    await page.unroute("**/api/hosts/events*");
+    assert.equal(
+      await dialog
+        .getByRole("button", { name: "Reconnect Recoverable fixture" })
+        .count(),
+      0,
+    );
+    await delay(300);
+    assert.ok(sessionIndexGets > 0, "expected a session index reload after reconnect");
+
+    unavailableProbes = 0;
+    sessionIndexGets = 0;
+    const unavailableRow = dialog
+      .locator(".approval-inbox-row")
+      .filter({ hasText: "Unavailable fixture" })
+      .first();
+    await unavailableRow.waitFor();
+    await unavailableRow
+      .getByRole("button", { name: /^Reconnect Unavailable fixture/ })
+      .click();
+    await dialog.getByText("Host is still unreachable").waitFor();
+    assert.equal(unavailableProbes, 1);
+    await delay(200);
+    assert.equal(sessionIndexGets, 0, "failed reconnect must not reload the session index");
     await dialog.getByRole("button", { name: "Close approval inbox" }).click();
     await dialog.waitFor({ state: "detached" });
 
@@ -147,6 +325,7 @@ async function verifyInbox(browser, url, storageState, hostId, width, fixture) {
     await dialog.waitFor({ state: "detached" });
     await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
     assert.equal(decisionPosts, 0);
+    assert.equal(reconnectProbes, 1);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.deepEqual(errors, []);
     fixture.send({
@@ -169,6 +348,7 @@ try {
   const hubPort = await freePort();
   const url = `http://127.0.0.1:${hubPort}`;
   const fixturePort = await freePort();
+  reconnectFixture = await startReconnectFixture();
   const fixture = start("scripts/fixtures/resource-baseline-app-server.mjs", {
     RESOURCE_BASELINE_FIXTURE_PORT: String(fixturePort),
     RESOURCE_BASELINE_CODEX_HOME: temp,
@@ -201,17 +381,45 @@ try {
     kind: "ws",
     wsUrl: `ws://127.0.0.1:${fixturePort}`,
   });
-  await post("/api/hosts", {
+  const { host: unavailableHost } = await post("/api/hosts", {
     name: "Unavailable fixture with a deliberately long host label",
     kind: "ws",
     wsUrl: "ws://127.0.0.1:1",
   });
+  await post(`/api/hosts/${unavailableHost.id}/probe`, {});
+  const { host: reconnectHost } = await post("/api/hosts", {
+    name: "Recoverable fixture",
+    kind: "ws",
+    wsUrl: `ws://127.0.0.1:${reconnectFixture.port}`,
+  });
+  await post(`/api/hosts/${reconnectHost.id}/probe`, {});
   const storageState = await setup.storageState();
 
-  await verifyInbox(browser, url, storageState, host.id, 1440, fixture);
-  await verifyInbox(browser, url, storageState, host.id, 390, fixture);
+  await verifyInbox(
+    browser,
+    url,
+    storageState,
+    host.id,
+    1440,
+    fixture,
+    reconnectFixture,
+    reconnectHost.id,
+    unavailableHost.id,
+  );
+  await verifyInbox(
+    browser,
+    url,
+    storageState,
+    host.id,
+    390,
+    fixture,
+    reconnectFixture,
+    reconnectHost.id,
+    unavailableHost.id,
+  );
 } finally {
   await browser?.close();
+  reconnectFixture?.close();
   await Promise.all(children.map(async (child) => {
     if (child.exitCode !== null || child.signalCode !== null) return;
     const exited = once(child, "exit");

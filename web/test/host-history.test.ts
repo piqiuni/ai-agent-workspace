@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { HostHistoryEvent } from '../src/lib/api';
-import { buildHostHistory, hostHistoryEmptyMessage } from '../src/lib/hostHistory';
+import {
+  buildHostHistory,
+  hostHistoryEmptyMessage,
+  reconnectFailureMessage,
+  unresolvedFailureKeys,
+} from '../src/lib/hostHistory';
 
 const event = (overrides: Partial<HostHistoryEvent> = {}): HostHistoryEvent => ({
   id: 'e1',
@@ -57,4 +62,44 @@ test('host history bounds rows and exposes empty-state text', () => {
   assert.equal(hostHistoryEmptyMessage([], false), 'No Host failures or recoveries recorded');
   assert.equal(hostHistoryEmptyMessage(null, true), 'Host history is unavailable');
   assert.equal(hostHistoryEmptyMessage(null, false), 'Checking Host history');
+});
+
+test('only the newest unresolved failure on an enabled Host is reconnectable', () => {
+  const items = buildHostHistory([
+    event({ id: 'alpha-failed', hostId: 'alpha', at: 10 }),
+    event({ id: 'beta-failed', hostId: 'beta', at: 20 }),
+    event({
+      id: 'beta-recovered',
+      hostId: 'beta',
+      status: 'online',
+      previousStatus: 'offline',
+      errorKind: null,
+      error: null,
+      at: 30,
+    }),
+    event({ id: 'gamma-failed', hostId: 'gamma', at: 40 }),
+    event({ id: 'alpha-failed-again', hostId: 'alpha', at: 50 }),
+  ]);
+
+  assert.deepEqual(unresolvedFailureKeys(items, new Set(['alpha', 'beta', 'gamma'])), [
+    'alpha-failed-again',
+    'gamma-failed',
+  ]);
+  assert.deepEqual(unresolvedFailureKeys(items, new Set(['alpha'])), ['alpha-failed-again']);
+  assert.deepEqual(unresolvedFailureKeys(items, new Set()), []);
+});
+
+test('reconnect feedback distinguishes known failures from generic errors', () => {
+  assert.equal(reconnectFailureMessage({ status: 409, code: 'conflict' }), 'Host is disabled');
+  assert.equal(reconnectFailureMessage({ kind: 'auth-required' }), 'Login is still required');
+  assert.equal(reconnectFailureMessage({ kind: 'unreachable' }), 'Host is still unreachable');
+  assert.equal(
+    reconnectFailureMessage({ kind: 'unknown' }),
+    'Host could not be reconnected',
+  );
+  assert.equal(
+    reconnectFailureMessage({ kind: 'internal' }),
+    'Host could not be reconnected',
+  );
+  assert.equal(reconnectFailureMessage({}), 'Host could not be reconnected');
 });

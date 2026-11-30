@@ -74,3 +74,54 @@ export function hostHistoryEmptyMessage(
   if (!items) return error ? 'Host history is unavailable' : 'Checking Host history';
   return 'No Host failures or recoveries recorded';
 }
+
+/**
+ * Pick the newest Host history row per Host, then return only unresolved
+ * failures whose Host is currently enabled. A later recovery makes an older
+ * failure non-actionable, and a disabled Host must not be probed from here.
+ */
+export function unresolvedFailureKeys(
+  items: HostHistoryItem[],
+  enabledHostIds: ReadonlySet<string>,
+): string[] {
+  const seen = new Set<string>();
+  const keys: string[] = [];
+  for (const item of items) {
+    if (seen.has(item.hostId)) continue;
+    seen.add(item.hostId);
+    if (item.tone === 'failure' && enabledHostIds.has(item.hostId)) keys.push(item.key);
+  }
+  return keys;
+}
+
+/**
+ * Fixed reconnect feedback for the inbox. Unknown Provider kinds and internal
+ * failures get a generic message instead of claiming the Host is unreachable.
+ */
+export function reconnectFailureMessage({
+  kind,
+  status,
+  code,
+}: {
+  kind?: string | null;
+  status?: number | null;
+  code?: string | null;
+}): string {
+  if (status === 409 && code === 'conflict') return 'Host is disabled';
+  switch (kind) {
+    case 'auth-required':
+      return 'Login is still required';
+    case 'timeout':
+      return 'Host did not respond';
+    case 'cli-missing':
+      return 'Codex CLI is missing on the Host';
+    case 'protocol-error':
+      return 'Provider rejected the connection';
+    case 'disabled':
+      return 'Host is disabled';
+    case 'unreachable':
+      return 'Host is still unreachable';
+    default:
+      return 'Host could not be reconnected';
+  }
+}
