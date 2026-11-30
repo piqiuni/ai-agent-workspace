@@ -51,6 +51,10 @@ test("projects low current-model policy without executing", () => {
   });
   assert.equal(result.tasks[0]?.execution, "not_started");
   assert.equal(result.tasks[0]?.acceptanceExecution, "blocked");
+  assert.equal(result.tasks[0]?.ownerAgentId, "agent-1");
+  assert.equal(result.tasks[0]?.ownerAgentName, "main");
+  assert.equal(result.tasks[0]?.createdAt, 1);
+  assert.equal(result.tasks[0]?.expiresAt, 10_000);
 });
 
 test("retains dependencies and defers by host capacity", () => {

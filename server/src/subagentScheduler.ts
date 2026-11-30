@@ -21,11 +21,15 @@ export interface SubagentScheduleTask {
   model: "current";
   reasoning: "low";
   owner: string | null;
+  ownerAgentId: string;
+  ownerAgentName: string;
   targetHostId: string;
   targetWorkspaceId: string;
   dependsOn: string[];
   conflictGroup: string;
   timeoutSeconds: number;
+  createdAt: number;
+  expiresAt: number;
   acceptanceProfiles: DelegationAcceptanceProfile[];
   acceptanceExecution: "blocked";
   execution: "not_started";
@@ -67,11 +71,15 @@ export function projectSubagentSchedule(
         model: "current" as const,
         reasoning: "low" as const,
         owner: options.owner ?? null,
+        ownerAgentId: plan.sourceAgentId,
+        ownerAgentName: plan.sourceAgentName,
         targetHostId: plan.targetHostId,
         targetWorkspaceId: plan.targetWorkspaceId,
         dependsOn: [...plan.dependsOn],
         conflictGroup: conflictGroup(plan),
         timeoutSeconds: plan.timeoutSeconds,
+        createdAt: plan.createdAt,
+        expiresAt: plan.expiresAt,
         acceptanceProfiles: plan.acceptanceProfiles.map((profile) => ({ ...profile })),
         acceptanceExecution: "blocked" as const,
         execution: "not_started" as const,
