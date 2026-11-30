@@ -34,6 +34,7 @@
     "smoke:ssh-observer": "node scripts/smoke-codex-cli-observer.mjs",
     "smoke:local-observer": "node scripts/smoke-codex-local-observer.mjs",
     "smoke:local-turn-observer": "npm run build:server && node scripts/smoke-codex-local-turn-observer.mjs",
+    "smoke:claude-terminal": "node scripts/smoke-claude-terminal.mjs",
     "smoke:observer-ui": "npm run build && node scripts/smoke-codex-observer-ui.mjs",
     "preflight:ssh-tier2": "node scripts/tier2-preflight.mjs",
     "typecheck": "tsc -p server/tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit",

@@ -189,8 +189,10 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
   `claude:<nativeId>` 精确身份校验、verified Workspace cwd、显式 `claudeBin`/`CLAUDE_CONFIG_DIR`
   和 `claude --resume <nativeId>` ConPTY/WebSocket 输入输出；Claude 自己处理 `/`、`@` 与权限提示，
   Hub 不伪造 Composer `send`、approval 或 input owner。
-- [ ] WP3.3b Claude 真实 CLI 隔离 smoke：用独立 `CLAUDE_CONFIG_DIR`、合成会话和测试 binary
-  验证版本契约、resume 行为、退出/重连清理及 transcript 回写；确认后再允许真实用户会话验收。
+- [x] WP3.3b Claude 真实 CLI 隔离 smoke：通过真实隔离 Gateway、登录 Cookie、Host/Workspace
+  验证、鉴权 WebSocket 和 PTY 路由，使用独立 `CLAUDE_CONFIG_DIR`、合成会话和测试 binary
+  验证精确 `--resume` 参数、输入回执、退出/重启重连和 transcript JSONL 回写；该 smoke
+  不使用真实账号、默认 `HOME`、默认凭据或真实项目，真实用户会话仍需单独验收。
 - [ ] WP3.3c Claude SSH PTY 与跨主机恢复：需要 Host-side PTY/`ssh -tt` 的独立安全合同，
   在 Tier-2 隔离账户和 key/known_hosts 下验收；本机 PTY 不能代表 SSH 可用。
 - [ ] WP3.4 每个 Provider 声明 discover/read/stream/send/interrupt/approval/fork/slash/mention 等能力；UI 按能力呈现，不伪装统一支持。
