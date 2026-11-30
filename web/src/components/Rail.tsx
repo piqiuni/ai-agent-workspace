@@ -26,6 +26,7 @@ import type {
 import { desktopBridge } from '../lib/desktop';
 import { formatRelative } from '../lib/format';
 import { groupProjectSessions } from '../lib/projectGroups';
+import type { SessionIndexWarningSummary } from '../lib/sessionIndexWarnings';
 import { EmptyState, IconButton, StatusDot } from './ui';
 
 const COLLAPSED_PROJECTS_KEY = 'codex.rail.collapsedProjects';
@@ -72,8 +73,10 @@ export interface RailProps {
   selectedHostId: string | null;
   unread: Set<string>;
   runningStarts: Map<string, number | null>;
+  indexWarning: SessionIndexWarningSummary | null;
   drawer?: boolean;
   onSearch: (value: string) => void;
+  onRetrySessions: () => void;
   onArchivedView: (value: boolean) => void;
   onHostFilter: (value: string) => void;
   onProviderFilter: (value: ProviderId | 'all') => void;
@@ -145,8 +148,10 @@ export function Rail({
   selectedHostId,
   unread,
   runningStarts,
+  indexWarning,
   drawer = false,
   onSearch,
+  onRetrySessions,
   onArchivedView,
   onHostFilter,
   onProviderFilter,
@@ -352,6 +357,14 @@ export function Rail({
         ) : (
           renderProjectGroups()
         )}
+        {indexWarning && !loadingSessions ? (
+          <div className="rail-loading" title={indexWarning.detail}>
+            <span>{indexWarning.summary}</span>
+            <button type="button" className="button button--small" onClick={onRetrySessions}>
+              Retry
+            </button>
+          </div>
+        ) : null}
       </div>
 
       <footer className="rail-foot">

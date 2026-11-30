@@ -10,6 +10,21 @@
   820px touch 通过。smoke 断言范围：三档宽度 Recent sessions 空态；筛选默认闭合、计数与
   请求参数；桌面 `Ctrl+K` 聚焦；390px 抽屉打开并聚焦搜索；桌面 Inspector 默认关闭与 slash
   警示清除；820px touch 归档可见。AGY 运行到结束的蓝点/计时未断言。
+- 2026-12-01 WP6.1c 会话索引与界面可用性切片完成：聚合索引将 Codex thread/list、AGY 列表和 SSH
+  Claude 元数据扫描限制在 15 秒 Provider 预算内，Codex loaded-list ownership hint 为 2 秒；
+  SSH Claude 改为异步子进程。失败时返回已成功 Provider 的结果和脱敏告警，工作台以非阻塞提示、
+  Retry 和同筛选条件下的旧行保留处理部分失败；普通 Host 会话列表接口保持原时限与语义。
+  被保留的旧行若最后状态为 running，会降级为 unknown，避免仅凭旧索引让 Composer 进入
+  steer/queue；Retry 或筛选变化后的新结果仍优先替换旧行。
+  视觉整理修复无效 CSS token、元数据对比度、会话选中层级、触控目标尺寸、移动端输入字号和 reduced-motion 动画。
+  验证：`npm test` 362/362、`npm run typecheck`、`npm run build`、
+  `node scripts/smoke-provider-ui.mjs`（Edge 1440px/390px/820px touch）和 `git diff --check` 通过。
+  浏览器烟测不等于 WinApp 安装/快捷键验收；本轮未安装、启动或覆盖现有 App/Gateway。
+- 2026-12-01 Windows `0.1.6` build-only delivery：使用独立 Cargo target 完成
+  `npm run tauri:build`。MSI 为 91,736,355 B（87.49 MiB），NSIS 为 46,198,500 B
+  （44.06 MiB），输出在 `artifacts/windows-0.1.6-wp6.1c-20261201/`；
+  EXE FileVersion/ProductVersion 均为 `0.1.6`。两个安装包均未签名，SHA-256 记录在该目录的
+  `SHA256SUMS.txt`。未安装、升级或启动 App，现有 Gateway 未触碰。
 - smoke 范围：隔离 fixture 的搜索只指向 Codex fixture host；重叠或 all-host fixture 查询
   可能卡住，原因尚未确定，因此 all-host live connector 搜索未验证，不能视为真实多 Host
   搜索验收。WP2.4、WP6.1、WP1.6 与 Issue/Milestone 状态不变。
@@ -93,9 +108,9 @@
   `claudeBin` 时公开支持，PTY 子进程过滤 Gateway secret/token/API key 环境变量，畸形 WS
   路径 fail closed。当前机器检测到 Claude Code `2.1.138`，真实用户会话仍需单独验收。
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
-- 最新回归：`npm test` 349/349、`npm run typecheck`、`npm run build`、
+- 最新回归：`npm test` 362/362、`npm run typecheck`、`npm run build`、
   `npm run smoke:observer-ui`、`npm run smoke:delegation-review` 与
-  `npm run smoke:providers`（1440px/390px）、`git diff --check` 通过。
+  `node scripts/smoke-provider-ui.mjs`（1440px/390px/820px touch）、`git diff --check` 通过。
 - 2026-11-30 Windows 可用包验收：重新执行 `npm run tauri:build`，生成
   `src-tauri/target/release/bundle/msi/AI Agent Workspace_0.1.1_x64_en-US.msi`
   （82.33 MiB）和

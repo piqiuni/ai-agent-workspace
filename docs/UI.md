@@ -190,3 +190,20 @@ requirements and not copied behavior.
 - Smoke scope: the isolated fixture search targets only the Codex fixture host.
   Overlapping or all-host fixture searches could stall; the cause is not
   established. All-host live connector search is therefore not verified.
+- The visual pass keeps the quiet dark workbench while improving metadata
+  contrast and selection hierarchy, restoring undefined surface/status tokens,
+  and enlarging coarse-pointer composer/archive targets. Reduced-motion mode
+  disables the stream animation. These changes were browser-checked; 40px touch
+  targets do not claim strict 44pt compliance, and no physical phone or installed
+  WinApp was used for this pass.
+- Partial-index warnings appear in the rail and Recent sessions view with an
+  explicit Retry action. Existing rows for a failed Host/Provider are retained
+  only while the active search/filter signature is unchanged; a retained row
+  whose last known status was running is downgraded to unknown so stale index
+  data cannot make the Composer steer/queue a turn.
+- Verification for this pass: `npm test` 362/362, typecheck, production build,
+  `node scripts/smoke-provider-ui.mjs` at 1440px/390px/820px touch, and
+  `git diff --check` passed. The browser smoke covers the responsive workbench
+  but does not assert warning chrome; Recent sessions warning rendering, the
+  stale-running downgrade, and retention/merge logic are covered by unit tests.
+  WinApp install and native global-shortcut behavior were not tested.

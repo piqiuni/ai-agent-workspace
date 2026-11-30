@@ -55,6 +55,11 @@ import {
   type StreamPhase,
 } from '../lib/sse';
 import { TranscriptStore, type TurnView } from '../lib/transcriptStore';
+import {
+  mergePartialSessionIndex,
+  summarizeSessionIndexWarnings,
+  type SessionIndexWarning,
+} from '../lib/sessionIndexWarnings';
 import { ArtifactPanel } from '../components/ArtifactPanel';
 import { Composer } from '../components/Composer';
 import { Rail } from '../components/Rail';
@@ -217,6 +222,9 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [logicalProjects, setLogicalProjects] = useState<LogicalProject[]>([]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionsReloadKey, setSessionsReloadKey] = useState(0);
+  const [indexFilterKey, setIndexFilterKey] = useState('');
+  const [indexWarnings, setIndexWarnings] = useState<SessionIndexWarning[]>([]);
   const [provider, setProvider] = useState<'codex' | 'agy' | 'claude-code'>('codex');
   const [archivedView, setArchivedView] = useState(false);
   const [hostFilter, setHostFilter] = useState('all');
@@ -270,6 +278,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       ? sessionsByHost.get(selectedHostId)?.find((entry) => entry.id === selectedSessionId) ?? null
       : null;
   const selectedForkOrigin = selectedIndexedSession?.forkOrigin ?? session?.forkOrigin ?? null;
+  const indexWarning = summarizeSessionIndexWarnings(indexWarnings, hosts);
 
   const startResize = (side: 'rail' | 'artifact', event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;
@@ -430,15 +439,27 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     if (hosts.length === 0) {
       setSessionsByHost(new Map());
       setProjectsByHost(new Map());
+      setIndexWarnings([]);
       return;
     }
     const activeHosts = hosts.filter((host) => host.enabled !== false);
     if (activeHosts.length === 0) {
       setSessionsByHost(new Map());
       setProjectsByHost(new Map());
+      setIndexWarnings([]);
       return;
     }
     let active = true;
+    const previousSessions = sessionsByHost;
+    const filterKey = JSON.stringify([
+      hostFilter,
+      search,
+      archivedView,
+      providerFilter,
+      statusFilter,
+      projectFilter,
+    ]);
+    const retainPrevious = indexFilterKey !== '' && indexFilterKey === filterKey;
     setSessionsLoading(true);
     const timer = window.setTimeout(() => {
       void api
@@ -453,6 +474,8 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         })
         .then((result) => {
           if (!active) return;
+          const warnings = result.warnings ?? [];
+          setIndexWarnings(warnings);
           const next = new Map<string, SessionSummary[]>(
             activeHosts.map((host) => [host.id, []]),
           );
@@ -460,37 +483,54 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             const list = next.get(item.hostId ?? '');
             if (list) list.push(item);
           }
-        setSessionsByHost(next);
-        setRunningStarts((current) => {
-          const merged = new Map(current);
-          for (const [hostId, sessions] of next) {
-            for (const item of sessions) {
-              if (
-                item.status === 'running' &&
-                (!item.provider || item.provider === 'codex') &&
-                !merged.has(sessionKey(hostId, item.id))
-              ) {
-                merged.set(sessionKey(hostId, item.id), normalizeTimestamp(item.updatedAt));
+          const mergedSessions = mergePartialSessionIndex(
+            previousSessions,
+            next,
+            warnings,
+            retainPrevious,
+          );
+          setIndexFilterKey(filterKey);
+          setSessionsByHost(mergedSessions);
+          setRunningStarts((current) => {
+            const merged = new Map(current);
+            for (const [hostId, sessions] of mergedSessions) {
+              for (const item of sessions) {
+                if (
+                  item.status === 'running' &&
+                  (!item.provider || item.provider === 'codex') &&
+                  !merged.has(sessionKey(hostId, item.id))
+                ) {
+                  merged.set(sessionKey(hostId, item.id), normalizeTimestamp(item.updatedAt));
+                }
               }
             }
-          }
-          return merged;
+            return merged;
+          });
+          setSessionsLoading(false);
+          if (!search) void refreshLiveStatus(activeHosts.map((host) => host.id));
+        })
+        .catch((cause: unknown) => {
+          if (!active) return;
+          setSessionsLoading(false);
+          setIndexWarnings([]);
+          setError(messageOf(cause, 'Could not load sessions'));
         });
-        setSessionsLoading(false);
-        if (!search) void refreshLiveStatus(activeHosts.map((host) => host.id));
-      })
-      .catch((cause: unknown) => {
-        if (!active) return;
-        setSessionsLoading(false);
-        setError(messageOf(cause, 'Could not load sessions'));
-      });
     }, search ? 220 : 0);
 
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [hosts, hostFilter, search, archivedView, providerFilter, statusFilter, projectFilter]);
+  }, [
+    hosts,
+    hostFilter,
+    search,
+    archivedView,
+    providerFilter,
+    statusFilter,
+    projectFilter,
+    sessionsReloadKey,
+  ]);
 
   // Project names turn the rail from "last path segment" into the same folders
   // the app shows. The hub caches this for five minutes per host.
@@ -1087,7 +1127,9 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     selectedHostId,
     unread,
     runningStarts,
+    indexWarning,
     onSearch: setSearch,
+    onRetrySessions: () => setSessionsReloadKey((key) => key + 1),
     onArchivedView: setArchivedView,
     onHostFilter: setHostFilter,
     onProviderFilter: setProviderFilter,
@@ -1389,6 +1431,8 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                 sessionsByHost={sessionsByHost}
                 loading={sessionsLoading}
                 archived={archivedView}
+                warning={indexWarning}
+                onRetry={() => setSessionsReloadKey((key) => key + 1)}
                 onSelect={selectSession}
                 onNew={() => setNewSessionOpen(true)}
               />

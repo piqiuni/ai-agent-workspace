@@ -189,6 +189,7 @@ export async function listAgyConversations(
     search?: string;
     includeInternal?: boolean;
     includeEmpty?: boolean;
+    timeoutMs?: number;
   } = {},
 ): Promise<{ conversations: AgyConversation[]; warning: string | null }> {
   ensureHostEnabled(host.config);
@@ -202,7 +203,13 @@ export async function listAgyConversations(
     return { conversations: cached.conversations, warning: null };
   }
   try {
-    const result = (await agentAgy(session, host.id, "list", {}, 30_000)) as {
+    const result = (await agentAgy(
+      session,
+      host.id,
+      "list",
+      {},
+      options.timeoutMs ?? 30_000,
+    )) as {
       conversations?: Record<string, unknown>[];
     };
     const conversations = (result?.conversations ?? [])

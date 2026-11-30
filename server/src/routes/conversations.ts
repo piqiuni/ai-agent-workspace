@@ -30,6 +30,9 @@ import {
 
 export const conversationsRouter = express.Router();
 
+const SESSION_INDEX_PROVIDER_TIMEOUT_MS = 15_000;
+const SESSION_INDEX_OWNERSHIP_TIMEOUT_MS = 2_000;
+
 interface IndexedSession extends Record<string, unknown> {
   id: string;
   title: string;
@@ -98,6 +101,17 @@ function providerAvailable(host: HostRow, provider: ProviderId): boolean {
   );
 }
 
+function discoveryWarning(error: unknown): string {
+  const message = error instanceof Error ? error.message : "";
+  if (/timed? ?out/i.test(message)) {
+    return "Session discovery timed out. Try again or filter by host/provider.";
+  }
+  if (/not connected|offline|closed/i.test(message)) {
+    return "Host is disconnected. Its sessions could not be refreshed.";
+  }
+  return "Session discovery failed. Other available results are still shown.";
+}
+
 function stateOf(
   userId: string,
   provider: ProviderId,
@@ -161,6 +175,8 @@ async function discoverForHost(
             const result = await listSessions(connectionFor(userId, host), {
               limit: 150,
               search: query || null,
+              requestTimeoutMs: SESSION_INDEX_PROVIDER_TIMEOUT_MS,
+              ownershipTimeoutMs: SESSION_INDEX_OWNERSHIP_TIMEOUT_MS,
             });
             sessions.push(
               ...result.sessions.map((session) =>
@@ -170,7 +186,10 @@ async function discoverForHost(
             return;
           }
           if (provider === "agy") {
-            const result = await listAgyConversations(userId, host, { search: query });
+            const result = await listAgyConversations(userId, host, {
+              search: query,
+              timeoutMs: SESSION_INDEX_PROVIDER_TIMEOUT_MS,
+            });
             sessions.push(
               ...result.conversations.map((session) =>
                 stateOf(
@@ -183,17 +202,27 @@ async function discoverForHost(
                 ),
               ),
             );
-            if (result.warning) warnings.push({ hostId: host.id, provider, message: result.warning });
+            if (result.warning) {
+              warnings.push({
+                hostId: host.id,
+                provider,
+                message: "Showing cached AGY conversations; the latest list could not be refreshed.",
+              });
+            }
             return;
           }
-          const result = await discoverClaudeSessions(host.config, 250);
+          const result = await discoverClaudeSessions(
+            host.config,
+            250,
+            SESSION_INDEX_PROVIDER_TIMEOUT_MS,
+          );
           sessions.push(
             ...result.map((session) =>
               stateOf(userId, provider, host, session.nativeId, session as unknown as Record<string, unknown>, workspaces),
             ),
           );
         } catch (error) {
-          warnings.push({ hostId: host.id, provider, message: (error as Error).message });
+          warnings.push({ hostId: host.id, provider, message: discoveryWarning(error) });
         }
       }),
   );

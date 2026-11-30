@@ -306,6 +306,8 @@ export interface ListOptions {
   limit?: number;
   cursor?: string | null;
   search?: string | null;
+  requestTimeoutMs?: number;
+  ownershipTimeoutMs?: number;
 }
 
 const summaryCache = new Map<string, SessionSummary>();
@@ -329,7 +331,7 @@ export async function listSessions(
       useStateDbOnly: false,
       searchTerm: options.search?.trim() || null,
     },
-    90_000,
+    options.requestTimeoutMs ?? 90_000,
   );
   const rows = Array.isArray(result?.data) ? result.data : [];
   const sessions = rows.map(mapThread).filter((session) => session.id);
@@ -340,7 +342,11 @@ export async function listSessions(
   }
   if (connection.host.config.kind !== "agent") {
     try {
-      const loaded = await connection.request<{ data?: unknown[] }>("thread/loaded/list", {}, 10_000);
+      const loaded = await connection.request<{ data?: unknown[] }>(
+        "thread/loaded/list",
+        {},
+        options.ownershipTimeoutMs ?? 10_000,
+      );
       const loadedIds = new Set((loaded.data ?? []).map((id) => String(id)));
       for (const session of sessions) {
         if (loadedIds.has(session.id)) {

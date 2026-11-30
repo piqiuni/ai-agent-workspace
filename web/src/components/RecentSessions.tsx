@@ -2,6 +2,7 @@ import { ArrowUpRight, MessageSquare, Plus } from 'lucide-react';
 import type { Host, SessionSummary, SessionStatus } from '../lib/api';
 import { formatRelative, normalizeTimestamp } from '../lib/format';
 import { mentionProviderLabel } from '../lib/mentions';
+import type { SessionIndexWarningSummary } from '../lib/sessionIndexWarnings';
 import { Spinner, StatusDot } from './ui';
 
 const statusLabels: Record<SessionStatus, string> = {
@@ -13,12 +14,14 @@ const statusLabels: Record<SessionStatus, string> = {
 };
 
 export function RecentSessions({
-  hosts, sessionsByHost, loading, archived, onSelect, onNew,
+  hosts, sessionsByHost, loading, archived, warning, onRetry, onSelect, onNew,
 }: {
   hosts: Host[];
   sessionsByHost: Map<string, SessionSummary[]>;
   loading: boolean;
   archived: boolean;
+  warning: SessionIndexWarningSummary | null;
+  onRetry: () => void;
   onSelect: (hostId: string, sessionId: string) => void;
   onNew: () => void;
 }) {
@@ -38,6 +41,14 @@ export function RecentSessions({
           New session
         </button>
       </header>
+      {warning && !loading ? (
+        <p className="recent-sessions__empty" title={warning.detail}>
+          <span>{warning.summary}</span>
+          <button type="button" className="button button--small" onClick={onRetry}>
+            Retry
+          </button>
+        </p>
+      ) : null}
       {loading ? (
         <p className="recent-sessions__empty"><Spinner /> Loading sessions</p>
       ) : rows.length === 0 ? (

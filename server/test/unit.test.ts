@@ -620,6 +620,32 @@ test("session summary distinguishes ownership from active writer", async () => {
   assert.equal(preferred.projectId, "native-project-2");
 });
 
+test("session discovery forwards bounded list and ownership request budgets", async () => {
+  const { listSessions } = await import(distModule("sessions.js"));
+  const calls: Array<{ method: string; timeoutMs: number | undefined }> = [];
+  const connection = {
+    host: { id: "host-1", config: { kind: "local" } },
+    async request(method: string, _params: unknown, timeoutMs?: number) {
+      calls.push({ method, timeoutMs });
+      return method === "thread/list"
+        ? { data: [{ id: "thread-1", name: "Fixture thread" }] }
+        : { data: [] };
+    },
+  };
+
+  const result = await listSessions(connection, {
+    limit: 10,
+    requestTimeoutMs: 15_000,
+    ownershipTimeoutMs: 2_000,
+  });
+
+  assert.deepEqual(result.sessions.map((session: { id: string }) => session.id), ["thread-1"]);
+  assert.deepEqual(calls, [
+    { method: "thread/list", timeoutMs: 15_000 },
+    { method: "thread/loaded/list", timeoutMs: 2_000 },
+  ]);
+});
+
 test("rollout scan finds the active turn and its items", async () => {
   const { scanRollout } = await import(distModule("rollout.js"));
   const lines = [

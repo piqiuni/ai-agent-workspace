@@ -1595,6 +1595,7 @@ test("api", async (t) => {
   let failThreadResume = false;
   let managedWriteBehavior: "normal" | "hold" | "disconnect" = "normal";
   let releaseManagedWrite: (() => void) | null = null;
+  let failIndexedThreadList = false;
   let nativeRunNumber = 0;
   const nativeRuns = new Map<string, { taskPrompt: string; state: "running" | "canceled" }>();
   const createdThreads: Record<string, unknown>[] = [];
@@ -1670,6 +1671,16 @@ test("api", async (t) => {
       }
       if (request.method === "initialize" && (request.params?.clientInfo as { name?: string })?.name === "codex_hub_agent") {
         agentProviderSocket = socket;
+      }
+      if (request.method === "thread/list" && failIndexedThreadList) {
+        socket.send(JSON.stringify({
+          id: request.id,
+          error: {
+            code: -32000,
+            message: "fixture error containing /private/host/path and an internal detail",
+          },
+        }));
+        return;
       }
       if (request.method === "initialize" && upgrade.url === "/requires-login") {
         socket.send(JSON.stringify({
@@ -2347,6 +2358,20 @@ test("api", async (t) => {
   assert.equal(codexEntry?.hostId, rpcHostId);
   assert.equal(codexEntry?.workspaceId, rpcWorkspaceId);
   assert.equal(codexEntry?.logicalProjectId, projectId);
+
+  failIndexedThreadList = true;
+  const partialSessionIndex = await call(`/api/sessions?provider=codex&host=${rpcHostId}`);
+  failIndexedThreadList = false;
+  assert.equal(partialSessionIndex.status, 200);
+  assert.deepEqual((partialSessionIndex.body as { sessions: unknown[] }).sessions, []);
+  const indexWarnings = (partialSessionIndex.body as {
+    warnings: Array<{ hostId: string; provider: string; message: string }>;
+  }).warnings;
+  assert.equal(indexWarnings.length, 1);
+  assert.equal(indexWarnings[0]?.hostId, rpcHostId);
+  assert.equal(indexWarnings[0]?.provider, "codex");
+  assert.match(indexWarnings[0]?.message ?? "", /Session discovery failed/);
+  assert.doesNotMatch(indexWarnings[0]?.message ?? "", /private\/host\/path|internal detail/);
 
   const mentionIndex = await call(
     `/api/sessions/mentions?provider=codex&host=${rpcHostId}&q=Indexed&limit=10`,

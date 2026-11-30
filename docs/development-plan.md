@@ -445,6 +445,8 @@ params/transcript，也不提供任何写入口。连接关闭时取消订阅，
   移动抽屉收起、1440px/390px 布局和无水平溢出。
 - [x] WP6.1b 键盘与警示收敛：`Ctrl/Cmd+K` 由工作台统一处理，侧栏折叠为抽屉时先打开抽屉并聚焦
   搜索；slash/capability 警示从当前草稿文本与 descriptor 派生，编辑或切换会话后失效即清除。
+- [x] WP6.1c 有界会话索引：多 Host/Provider 搜索使用有限请求预算，单个 Provider 失败时返回其余结果与脱敏警告；
+  相同筛选条件下保留已有的失败 Provider 会话行，并提供非阻塞 Retry。普通 Host 会话分页读取不变。
 
 **WP2.4a/WP6.1b 验收结果：**
 
@@ -464,6 +466,13 @@ params/transcript，也不提供任何写入口。连接关闭时取消订阅，
 - WP2.4、WP6.1、WP1.6 主项和 Issue/Milestone 完成状态不变；0.1.5 为独立 agent 的
   build-only 交付（隔离构建、未签名 MSI/NSIS、未安装/启动/部署，明细见 `docs/progress.md`），
   本文不声称 Release 完成。
+- WP6.1c 验收结果：`/api/sessions` 聚合索引按 Provider 设置 15 秒预算，Codex ownership hint
+  最多再等 2 秒；AGY 使用同一 Provider 预算，SSH Claude 元数据扫描改为异步子进程并受预算约束。
+  Provider 失败时返回已获取的其他会话与 Host/Provider 级通用告警，不向 UI 暴露底层异常文本；
+  `/api/hosts/:id/sessions` 普通分页读取保持原有时限。侧栏和 Recent sessions 显示告警并提供 Retry；
+  同筛选条件只保留告警对应 Provider 的旧行，新结果优先，搜索/筛选变化则按新条件替换。
+  保留行中最后状态为 running 的会话降级为 unknown，避免旧索引状态驱动 Composer steer/queue。
+  API、budget forwarding、UI 合并策略测试以及浏览器 smoke、typecheck、build、全量测试结果见 `docs/progress.md`。
 - [ ] WP6.2 通知策略：只推需要操作的审批、失败和任务完成，可按设备关闭。
 - [ ] WP6.3 对运行中、排队、停止、重试、结果未知和离线任务提供明确状态机与操作历史。
 - [x] WP6.3a Host 生命周期事件历史：真实连接结算时写入 `host_events`，按 Host 保留最新 200 条；`GET /api/hosts/events` 只读返回，不探测、不重试、不把陈旧状态提升为恢复。

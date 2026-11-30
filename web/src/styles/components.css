@@ -25,7 +25,7 @@
 }
 
 .codex-observer__warning {
-  color: var(--warning);
+  color: var(--warn);
 }
 
 .codex-observer__phase {
@@ -34,12 +34,12 @@
 }
 
 .codex-observer__phase--live {
-  color: var(--success);
+  color: var(--ok);
 }
 
 .codex-observer__phase--retrying,
 .codex-observer__phase--connecting {
-  color: var(--warning);
+  color: var(--warn);
 }
 
 .codex-observer__empty {
@@ -614,7 +614,7 @@
   padding: 0 6px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  background: var(--panel);
+  background: var(--raised);
   color: var(--muted);
   font-size: 10px;
 }
@@ -2136,8 +2136,8 @@
   gap: 9px;
   margin-top: 12px;
   padding: 10px 11px;
-  border: 1px solid var(--border);
-  background: var(--panel);
+  border: 1px solid var(--line);
+  background: var(--raised);
 }
 
 .telemetry-panel--stale,
@@ -2166,7 +2166,7 @@
 .telemetry-status {
   flex-shrink: 0;
   padding: 2px 7px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 4px;
   color: var(--muted);
   font-family: var(--mono-font);
@@ -2213,7 +2213,7 @@
   row-gap: 2px;
   min-width: 0;
   padding: 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   color: var(--faint);
   font-size: 11px;
 }
@@ -3790,8 +3790,8 @@ body {
 }
 
 .session-row--selected {
-  border-color: #31506b;
-  background: #151c22;
+  border-color: var(--line);
+  background: var(--raised);
   box-shadow: inset 2px 0 var(--accent);
 }
 
@@ -3809,28 +3809,28 @@ body {
   justify-content: flex-start;
   gap: 5px;
   min-width: 0;
-  font-size: 10px;
+  font-size: var(--fs-meta);
 }
 
 .session-host-label {
   max-width: 82px;
   overflow: hidden;
-  color: var(--faint);
+  color: var(--muted);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .session-time {
   margin-left: auto;
-  color: var(--faint);
+  color: var(--muted);
 }
 
 .provider-label {
-  height: 15px;
-  padding: 0 4px;
-  border-color: #35424d;
-  color: #b2c9dc;
-  font-size: 9px;
+  height: auto;
+  padding: 0;
+  border: 0;
+  color: var(--muted);
+  font-size: var(--fs-meta);
 }
 
 .session-archive {
@@ -4097,7 +4097,7 @@ body {
   gap: 8px;
   margin-top: 10px;
   padding-top: 10px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--line);
 }
 
 .delegation-review-file-list {
@@ -5345,4 +5345,47 @@ body {
 
 .composer-input {
   font-size: var(--fs-input);
+}
+
+/* Coarse pointers cannot hover, so the row action and composer controls keep
+   a dependable hit area instead of a 26px glyph target. */
+@media (hover: none), (pointer: coarse) {
+  .composer-tools .icon-button,
+  .session-archive {
+    width: 40px;
+    height: 40px;
+  }
+
+  .project-scope-group .session-row {
+    padding-right: 46px;
+  }
+
+  .session-archive {
+    right: 1px;
+  }
+
+  .mobile-menu {
+    width: 34px;
+    height: 34px;
+  }
+}
+
+/* Must follow the font presets: the mobile input needs 16px so iOS does not
+   zoom the transcript when the composer takes focus. */
+@media (max-width: 639px) {
+  .composer-input {
+    font-size: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stream-chip-icon {
+    animation: none;
+  }
+
+  .composer,
+  .icon-button,
+  .summary-chevron {
+    transition: none;
+  }
 }

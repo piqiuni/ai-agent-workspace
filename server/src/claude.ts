@@ -8,7 +8,7 @@ import type {
   TranscriptItem,
   TranscriptTurn,
 } from "./sessions.js";
-import { runRemote } from "./rpc/host-connection.js";
+import { runRemote, runRemoteAsync } from "./rpc/host-connection.js";
 import { ensureHostEnabled } from "./hostDisabled.js";
 
 const MAX_SESSIONS = 250;
@@ -350,6 +350,7 @@ print(json.dumps({"sessions": result}, ensure_ascii=False))
 export async function discoverClaudeSessions(
   config: HostConfig,
   limit = MAX_SESSIONS,
+  timeoutMs = 30_000,
 ): Promise<ClaudeSessionSummary[]> {
   ensureHostEnabled(config);
   const home = config.claudeHome || "~/.claude";
@@ -362,9 +363,13 @@ export async function discoverClaudeSessions(
   if (config.kind !== "ssh") {
     throw new Error("Claude Code discovery is available only for local and SSH hosts");
   }
-  const result = runRemote(config, ["python3", "-c", REMOTE_SCAN, home], 30_000);
+  const result = await runRemoteAsync(
+    config,
+    ["python3", "-c", REMOTE_SCAN, home],
+    timeoutMs,
+  );
   if (!result.ok) {
-    throw new Error(result.stderr.trim() || "could not scan Claude Code session metadata");
+    throw new Error(result.timedOut ? "Claude Code session metadata scan timed out" : "could not scan Claude Code session metadata");
   }
   const parsed = JSON.parse(result.stdout) as { sessions?: unknown[] };
   return (parsed.sessions ?? []).filter(
