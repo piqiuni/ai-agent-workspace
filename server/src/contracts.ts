@@ -1,5 +1,6 @@
 import type { HostStatus } from "./rpc/host-connection.js";
 import type { TelemetryStatus } from "./telemetry.js";
+import type { DelegationRuntimeState } from "./delegationRuntime.js";
 
 export const PROVIDER_IDS = ["codex", "agy", "claude-code"] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
@@ -311,6 +312,9 @@ export const DELEGATION_EXECUTION_STATES = [
   "completed_with_diff",
 ] as const;
 export type DelegationExecutionState = (typeof DELEGATION_EXECUTION_STATES)[number];
+export type DelegationQueueExecutionStatus =
+  | DelegationExecutionState
+  | DelegationRuntimeState;
 
 export const DELEGATION_CLEANUP_STATES = [
   "not_requested",
@@ -407,6 +411,7 @@ export const DELEGATION_QUEUE_STATES = [
   "blocked_by_dependencies",
   "ready",
   "active",
+  "unknown",
   "terminal",
 ] as const;
 export type DelegationQueueState = (typeof DELEGATION_QUEUE_STATES)[number];
@@ -418,7 +423,7 @@ export interface DelegationQueueEntry {
   blockedByDependencies: string[];
   queueState: DelegationQueueState;
   planStatus: DelegationState;
-  executionStatus: DelegationExecutionState | null;
+  executionStatus: DelegationQueueExecutionStatus | null;
   expiresAt: number;
 }
 

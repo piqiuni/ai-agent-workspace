@@ -817,7 +817,7 @@ function ReviewField({
 function queueTone(state: string): string {
   if (state === 'ready') return ' chip--ok';
   if (state === 'active') return ' chip--accent';
-  if (state === 'blocked_by_dependencies') return ' chip--warn';
+  if (state === 'blocked_by_dependencies' || state === 'unknown') return ' chip--warn';
   return '';
 }
 

@@ -12,7 +12,7 @@
   断线、审批 marker 失效与 HMR，最后决定 UI capability gate。SSH PTY、ACP 自动
   调度与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
-- 最新回归：`npm test` 328/328、`npm run typecheck`、`npm run build`、
+- 最新回归：`npm test` 331/331、`npm run typecheck`、`npm run build`、
   `npm run smoke:observer-ui`、`npm run smoke:delegation-review`
   （1440px/390px）和 `git diff --check` 通过。
 - 2026-11-30 新增 WP8.5c/WP9.5b：`GET /api/delegations/admission` 只读暴露确定性的多委派准入投影，支持有界并发参数并复用用户隔离的 queue/run 状态；不确认、不执行、不写库。新增纯函数和 API 回归，真实 Provider 动态调度仍未启用。
@@ -20,6 +20,7 @@
 - 2026-11-30 新增 WP8.5e/WP9.5d：委派审查界面只读消费 scheduler projection，展示 model/reasoning/deepseek/execution policy 及选中任务的 decision、reason、冲突组、owner、timeout、acceptance；没有新增执行、确认或取消入口。
 - 2026-11-30 新增 WP8.5f/WP9.5e：`POST /api/delegations/schedule/dispatch-intents` 支持用户显式选择多个 admitted delegation，重新计算 schedule 后以 SQLite 事务创建待确认 intents；selected 任一 deferred/unknown/既有 intent 时整体返回 409，验证零写入。该入口仍不确认、不启动 Provider、不创建 Worktree、不执行 acceptance。
 - 2026-11-30 新增 WP8.5g/WP9.5f：委派审查支持 checkbox 多选和 `Prepare intents` 显式动作；客户端把 delegation IDs 放入 JSON body、并发限制放入 query，服务端返回的 `selected/admitted/created/deferred` 与 UI 类型一致。UI 不新增 confirm/execute/Provider/Worktree/acceptance 操作。
+- 2026-11-30 新增 WP8.5i/WP9.5h runtime-aware queue/admission：统一合并 legacy `delegation_runs` 与 `delegation_runtime_runs`，使 active/unknown 执行正确占用全局、Host、Workspace 槽位；过期计划上的活跃执行继续占位，unknown 不解锁依赖或允许重放。两种执行记录的插入互斥，阻止同一计划重复建立 legacy/runtime run。该项修复调度输入，不会自动启动 Provider 或子 Agent；scheduler 策略仍为当前模型 low，DeepSeek 未启用。
 
 ### 2026-11-30 · WP8.5c/WP9.5b admission projection 验收
 
@@ -157,6 +158,14 @@
 - [x] WP1.1：创建 Tauri 2 工程，复用 `web/` React UI；`npm run tauri:dev` 同时启动 Hub/Vite 并连接桌面 WebView。
 
 ## 本轮变更
+
+### 2026-11-30 · WP8.5i/WP9.5h runtime-aware queue and admission
+
+- Queue、admission、schedule、review 与 dispatch-intent evaluator 现在统一读取 legacy 与 structured runtime 执行状态；`outcome_unknown` 保留为 unknown，不被误投影为普通 failed。
+- Active/unknown 执行会占用 global、Host、Workspace 容量；计划过期不会释放仍在运行或结果未知的执行槽位。Unknown 依赖保持阻塞，也不会被重新 admitted。
+- SQLite 条件插入在 legacy 与 structured runtime 两侧互相排斥，防止同一 delegation 同时拥有两套执行记录；冲突路径返回前不会继续启动执行。
+- 验证：`npm test` 331/331、`npm run typecheck`、`npm run smoke:delegation-review`（1440px/390px）通过；smoke 同时完成生产 build。`git diff --check` 在提交前复查。
+- 范围边界：本轮没有新增动态 Provider 启动、自动子 Agent 调度、ACP 或 acceptance runner；策略仍使用当前模型 low，DeepSeek 禁用。
 
 ### 2026-11-30 · WP8.5d1/WP8.5h/WP9.5g Subagent audit and batch confirmation
 

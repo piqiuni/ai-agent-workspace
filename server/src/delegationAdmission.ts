@@ -1,8 +1,9 @@
 import type {
-  DelegationExecutionState,
+  DelegationQueueExecutionStatus,
   DelegationQueueEntry,
   DelegationQueueState,
 } from "./contracts.js";
+import { delegationExecutionReservesCapacity } from "./delegationQueue.js";
 
 export interface DelegationAdmissionCandidate {
   delegationId: string;
@@ -11,7 +12,7 @@ export interface DelegationAdmissionCandidate {
   createdAt: number;
   expiresAt: number;
   queueState: DelegationQueueState;
-  executionStatus: DelegationExecutionState | null;
+  executionStatus: DelegationQueueExecutionStatus | null;
   blockedByDependencies: string[];
 }
 
@@ -75,8 +76,26 @@ export function projectDelegationAdmission(
   );
   const hostCounts = new Map<string, number>();
   const workspaceCounts = new Map<string, number>();
+  let globalCount = 0;
   const decisions: DelegationAdmissionDecision[] = [];
   const admitted: string[] = [];
+
+  // Existing work reserves capacity before any new ready candidate is considered.
+  for (const candidate of ordered) {
+    if (
+      candidate.queueState !== "active"
+      && candidate.queueState !== "unknown"
+      && !delegationExecutionReservesCapacity(candidate.executionStatus)
+    ) {
+      continue;
+    }
+    globalCount += 1;
+    hostCounts.set(candidate.targetHostId, (hostCounts.get(candidate.targetHostId) ?? 0) + 1);
+    workspaceCounts.set(
+      candidate.targetWorkspaceId,
+      (workspaceCounts.get(candidate.targetWorkspaceId) ?? 0) + 1,
+    );
+  }
 
   for (const candidate of ordered) {
     let reason: DelegationAdmissionDecision["reason"] = "admitted";
@@ -86,7 +105,7 @@ export function projectDelegationAdmission(
       || candidate.executionStatus !== null
       || candidate.blockedByDependencies.length > 0
     ) reason = "not_ready";
-    else if (admitted.length >= limits.maxParallel) reason = "global_capacity";
+    else if (globalCount >= limits.maxParallel) reason = "global_capacity";
     else if ((hostCounts.get(candidate.targetHostId) ?? 0) >= limits.maxPerHost) reason = "host_capacity";
     else if ((workspaceCounts.get(candidate.targetWorkspaceId) ?? 0) >= limits.maxPerWorkspace) {
       reason = "workspace_capacity";
@@ -94,6 +113,7 @@ export function projectDelegationAdmission(
 
     if (reason === "admitted") {
       admitted.push(candidate.delegationId);
+      globalCount += 1;
       hostCounts.set(candidate.targetHostId, (hostCounts.get(candidate.targetHostId) ?? 0) + 1);
       workspaceCounts.set(
         candidate.targetWorkspaceId,

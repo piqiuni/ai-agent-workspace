@@ -38,7 +38,7 @@ test("serializes work in one workspace and defers blocked or active plans", () =
       candidate("d4", { blockedByDependencies: ["d0"] }),
       candidate("d5", { expiresAt: 1 }),
     ],
-    { computedAt: 10, maxParallel: 5 },
+    { computedAt: 10, maxParallel: 5, maxPerHost: 5 },
   );
   assert.deepEqual(result.admitted, ["d1"]);
   assert.equal(result.decisions.find((entry) => entry.delegationId === "d2")?.reason, "workspace_capacity");

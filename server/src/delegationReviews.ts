@@ -1,6 +1,6 @@
 import {
   DELEGATION_QUEUE_STATES,
-  type DelegationExecutionState,
+  type DelegationQueueExecutionStatus,
   type DelegationPlan,
   type DelegationQueueState,
   type DelegationReviewGraph,
@@ -44,7 +44,7 @@ export function terminalReviewPlanIds(
 export function collectDelegationReviewGraph(
   planIds: string[],
   plans: DelegationReviewSourcePlan[],
-  executionStatuses: ReadonlyMap<string, DelegationExecutionState | null>,
+  executionStatuses: ReadonlyMap<string, DelegationQueueExecutionStatus | null>,
   computedAt = Date.now(),
 ): DelegationReviewGraph {
   const queue = projectDelegationQueue(plans, executionStatuses, computedAt);

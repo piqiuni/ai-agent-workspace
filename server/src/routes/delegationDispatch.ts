@@ -10,7 +10,7 @@ import {
   insertDelegationDispatchIntentsAtomic,
   confirmDelegationDispatchIntentsAtomic,
   listDelegations,
-  listDelegationRuns,
+  listDelegationQueueExecutionStatuses,
 } from "../db.js";
 import { describeDelegationAcceptanceProfile } from "../contracts.js";
 import { candidatesFromQueue } from "../delegationAdmission.js";
@@ -73,9 +73,7 @@ delegationDispatchRouter.post(
       });
       return;
     }
-    const executionStatuses = new Map(
-      listDelegationRuns(userId).map((run) => [run.delegationId, run.status]),
-    );
+    const executionStatuses = listDelegationQueueExecutionStatuses(userId);
     const queue = projectDelegationQueue(plans, executionStatuses);
     const schedule = projectSubagentSchedule(
       plans.map((plan) => ({

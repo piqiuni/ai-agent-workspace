@@ -21,7 +21,7 @@ import {
   insertDelegation,
   listAgents,
   listDelegations,
-  listDelegationRuns,
+  listDelegationQueueExecutionStatuses,
   type DelegationRow,
 } from "../db.js";
 import {
@@ -115,9 +115,7 @@ delegationsRouter.get("/", requireUser, (req: Request, res: Response) => {
  */
 delegationsRouter.get("/queue", requireUser, (req: Request, res: Response) => {
   const userId = userIdOf(req);
-  const executionStatuses = new Map(
-    listDelegationRuns(userId).map((run) => [run.delegationId, run.status]),
-  );
+  const executionStatuses = listDelegationQueueExecutionStatuses(userId);
   res.json({ queue: projectDelegationQueue(listDelegations(userId), executionStatuses) });
 });
 
@@ -128,9 +126,7 @@ delegationsRouter.get("/queue", requireUser, (req: Request, res: Response) => {
 delegationsRouter.get("/admission", requireUser, (req: Request, res: Response) => {
   const userId = userIdOf(req);
   const plans = listDelegations(userId);
-  const executionStatuses = new Map(
-    listDelegationRuns(userId).map((run) => [run.delegationId, run.status]),
-  );
+  const executionStatuses = listDelegationQueueExecutionStatuses(userId);
   const queue = projectDelegationQueue(plans, executionStatuses);
   const parseLimit = (value: unknown): number | undefined => {
     if (value === undefined) return undefined;
@@ -166,9 +162,7 @@ delegationsRouter.get("/admission", requireUser, (req: Request, res: Response) =
 delegationsRouter.get("/schedule", requireUser, (req: Request, res: Response) => {
   const userId = userIdOf(req);
   const plans = listDelegations(userId);
-  const executionStatuses = new Map(
-    listDelegationRuns(userId).map((run) => [run.delegationId, run.status]),
-  );
+  const executionStatuses = listDelegationQueueExecutionStatuses(userId);
   const queue = projectDelegationQueue(plans, executionStatuses);
   const parseLimit = (value: unknown): number | undefined => {
     if (value === undefined) return undefined;

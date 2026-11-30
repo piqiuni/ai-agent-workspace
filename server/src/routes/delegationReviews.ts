@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import type {
-  DelegationExecutionState,
+  DelegationQueueExecutionStatus,
   DelegationReview,
 } from "../contracts.js";
 import {
@@ -12,7 +12,7 @@ import {
   insertDelegationReview,
   listAgents,
   listDelegationReviews,
-  listDelegationRuns,
+  listDelegationQueueExecutionStatuses,
   listDelegations,
   type DelegationReviewRow,
 } from "../db.js";
@@ -37,15 +37,13 @@ function optionalId(value: unknown, maximum: number): string | null {
 
 interface ReviewContext {
   plans: DelegationReviewSourcePlan[];
-  executionStatuses: Map<string, DelegationExecutionState | null>;
+  executionStatuses: Map<string, DelegationQueueExecutionStatus>;
 }
 
 function reviewContext(userId: string): ReviewContext {
   return {
     plans: listDelegations(userId),
-    executionStatuses: new Map(
-      listDelegationRuns(userId).map((run) => [run.delegationId, run.status]),
-    ),
+    executionStatuses: listDelegationQueueExecutionStatuses(userId),
   };
 }
 

@@ -1,6 +1,6 @@
 import {
   DELEGATION_QUEUE_STATES,
-  type DelegationExecutionState,
+  type DelegationQueueExecutionStatus,
   type DelegationPlan,
   type DelegationQueueEntry,
   type DelegationQueueProjection,
@@ -19,11 +19,35 @@ export interface DelegationDependencyValidation {
   error: { code: DelegationDependencyErrorCode; message: string } | null;
 }
 
-const TERMINAL_EXECUTION_STATES = new Set<DelegationExecutionState>([
+const TERMINAL_EXECUTION_STATES = new Set<DelegationQueueExecutionStatus>([
+  "succeeded",
   "failed",
   "canceled",
   "completed_with_diff",
 ]);
+const CAPACITY_RESERVING_EXECUTION_STATES = new Set<DelegationQueueExecutionStatus>([
+  "queued",
+  "dispatching",
+  "running",
+  "cancel_requested",
+  "outcome_unknown",
+]);
+
+function executionQueueState(
+  status: DelegationQueueExecutionStatus | null,
+): "active" | "unknown" | "terminal" | null {
+  if (!status) return null;
+  if (status === "outcome_unknown") return "unknown";
+  if (CAPACITY_RESERVING_EXECUTION_STATES.has(status)) return "active";
+  if (TERMINAL_EXECUTION_STATES.has(status)) return "terminal";
+  return null;
+}
+
+export function delegationExecutionReservesCapacity(
+  status: DelegationQueueExecutionStatus | null,
+): boolean {
+  return status !== null && CAPACITY_RESERVING_EXECUTION_STATES.has(status);
+}
 
 /** Persisted fields needed for dependency validation and queue projection. */
 type DelegationQueueSourcePlan = Pick<
@@ -122,30 +146,29 @@ export function validateDelegationDependencies(
  */
 export function projectDelegationQueue(
   plans: DelegationQueueSourcePlan[],
-  executionStatuses: ReadonlyMap<string, DelegationExecutionState | null>,
+  executionStatuses: ReadonlyMap<string, DelegationQueueExecutionStatus | null>,
   computedAt = Date.now(),
 ): DelegationQueueProjection {
   const planById = new Map(plans.map((plan) => [plan.id, plan]));
   const terminal = (id: string): boolean => {
     const plan = planById.get(id);
     if (!plan) return false;
-    const executionStatus = executionStatuses.get(id);
-    return (
-      planIsTerminal(plan, computedAt) ||
-      (executionStatus !== undefined &&
-        executionStatus !== null &&
-        TERMINAL_EXECUTION_STATES.has(executionStatus))
-    );
+    const executionState = executionQueueState(executionStatuses.get(id) ?? null);
+    if (executionState === "active" || executionState === "unknown") return false;
+    return executionState === "terminal" || planIsTerminal(plan, computedAt);
   };
 
   const entries: DelegationQueueEntry[] = plans.map((plan) => {
     const executionStatus = executionStatuses.get(plan.id) ?? null;
     const blockedByDependencies = plan.dependsOn.filter((id) => !terminal(id));
+    const executionState = executionQueueState(executionStatus);
     let queueState: DelegationQueueState;
-    if (planIsTerminal(plan, computedAt) || (executionStatus && TERMINAL_EXECUTION_STATES.has(executionStatus))) {
-      queueState = "terminal";
-    } else if (executionStatus === "queued" || executionStatus === "running") {
+    if (executionState === "active") {
       queueState = "active";
+    } else if (executionState === "unknown") {
+      queueState = "unknown";
+    } else if (executionState === "terminal" || planIsTerminal(plan, computedAt)) {
+      queueState = "terminal";
     } else if (blockedByDependencies.length > 0) {
       queueState = "blocked_by_dependencies";
     } else {

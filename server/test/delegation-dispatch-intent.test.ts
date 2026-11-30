@@ -22,10 +22,12 @@ const {
   insertDelegation,
   insertDelegationDispatchIntent,
   insertDelegationRun,
+  insertDelegationRuntimeRun,
   insertHost,
   insertWorkspace,
   listDelegationDispatchIntents,
   savePathMapping,
+  transitionDelegationRuntimeRun,
 } = await import("../src/db.js");
 const {
   evaluateDelegationDispatch,
@@ -240,6 +242,40 @@ test("unknown execution outcomes block and are never replayed", async () => {
   const evaluation = await evaluateDelegationDispatch("dispatch-unknown", dependent.id);
   assert.equal(evaluation.currentState, "blocked");
   assert.ok(evaluation.unknownChecks.includes("dependency_outcome_unknown"));
+
+  const runtimeBase = plan("dispatch-unknown", owner);
+  const queuedRuntime = insertDelegationRuntimeRun({
+    executionId: "dispatch-runtime-unknown-execution",
+    userId: "dispatch-unknown",
+    delegationId: runtimeBase.id,
+    providerId: "codex",
+    hostId: owner.host.id,
+    workspaceId: owner.workspace.id,
+    adapterVersion: "fixture-v1",
+  });
+  assert.equal(queuedRuntime?.state, "queued");
+  const dispatchingRuntime = transitionDelegationRuntimeRun({
+    userId: "dispatch-unknown",
+    executionId: queuedRuntime!.executionId,
+    expectedRevision: queuedRuntime!.revision,
+    expectedStates: ["queued"],
+    nextState: "dispatching",
+  });
+  const unknownRuntime = transitionDelegationRuntimeRun({
+    userId: "dispatch-unknown",
+    executionId: queuedRuntime!.executionId,
+    expectedRevision: dispatchingRuntime!.revision,
+    expectedStates: ["dispatching"],
+    nextState: "outcome_unknown",
+  });
+  assert.equal(unknownRuntime?.state, "outcome_unknown");
+  const runtimeDependent = plan("dispatch-unknown", owner, "workspace", [runtimeBase.id]);
+  const runtimeEvaluation = await evaluateDelegationDispatch(
+    "dispatch-unknown",
+    runtimeDependent.id,
+  );
+  assert.equal(runtimeEvaluation.currentState, "blocked");
+  assert.ok(runtimeEvaluation.unknownChecks.includes("dependency_outcome_unknown"));
 
   const own = plan("dispatch-unknown", owner);
   insertDelegationRun({

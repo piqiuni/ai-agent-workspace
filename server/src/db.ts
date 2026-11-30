@@ -9,6 +9,7 @@ import type {
   DelegationCleanupState,
   DelegationDispatchState,
   DelegationExecutionState,
+  DelegationQueueExecutionStatus,
   DelegationPermission,
   DelegationPlan,
   DelegationReviewState,
@@ -892,6 +893,46 @@ export function listDelegationRuns(userId: string): DelegationRunRow[] {
   return rows.map(rowToDelegationRun);
 }
 
+function mergeDelegationQueueExecutionStatus(
+  current: DelegationQueueExecutionStatus | undefined,
+  incoming: DelegationQueueExecutionStatus,
+): DelegationQueueExecutionStatus {
+  if (!current) return incoming;
+  if (current === "outcome_unknown" || incoming === "outcome_unknown") {
+    return "outcome_unknown";
+  }
+  const reservesCapacity = (status: DelegationQueueExecutionStatus): boolean =>
+    status === "queued"
+    || status === "dispatching"
+    || status === "running"
+    || status === "cancel_requested";
+  if (reservesCapacity(incoming)) return incoming;
+  if (reservesCapacity(current)) return current;
+  return incoming;
+}
+
+export function listDelegationQueueExecutionStatuses(
+  userId: string,
+): Map<string, DelegationQueueExecutionStatus> {
+  const statuses = new Map<string, DelegationQueueExecutionStatus>();
+  for (const run of listDelegationRuns(userId)) {
+    const status = run.errorCode === "operation_outcome_unknown"
+      ? "outcome_unknown"
+      : run.status;
+    statuses.set(
+      run.delegationId,
+      mergeDelegationQueueExecutionStatus(statuses.get(run.delegationId), status),
+    );
+  }
+  for (const run of listDelegationRuntimeRuns(userId)) {
+    statuses.set(
+      run.delegationId,
+      mergeDelegationQueueExecutionStatus(statuses.get(run.delegationId), run.state),
+    );
+  }
+  return statuses;
+}
+
 export function expireDelegationPlans(userId: string, now = Date.now()): number {
   const result = db
     .prepare(
@@ -1009,7 +1050,12 @@ export function insertDelegationRun(input: {
     `INSERT INTO delegation_runs
       (delegation_id, user_id, executor, status, permission, operation_token_hash,
        operation_token_expires_at, created_at, updated_at)
-     VALUES (?, ?, 'fixture', 'queued', ?, ?, ?, ?, ?)`,
+     SELECT ?, ?, 'fixture', 'queued', ?, ?, ?, ?, ?
+     WHERE NOT EXISTS (
+       SELECT 1 FROM delegation_runtime_runs
+       WHERE user_id = ? AND delegation_id = ?
+     )
+     ON CONFLICT DO NOTHING`,
   ).run(
     input.delegationId,
     input.userId,
@@ -1018,6 +1064,8 @@ export function insertDelegationRun(input: {
     input.operationTokenExpiresAt,
     now,
     now,
+    input.userId,
+    input.delegationId,
   );
   return Number(result.changes) === 1 ? getDelegationRun(input.userId, input.delegationId) : null;
 }
@@ -1251,6 +1299,11 @@ export function insertDelegationRuntimeRun(
        AND delegation.target_provider = ?
        AND delegation.target_host_id = ?
        AND delegation.target_workspace_id = ?
+       AND NOT EXISTS (
+         SELECT 1 FROM delegation_runs AS legacy_run
+         WHERE legacy_run.user_id = delegation.user_id
+           AND legacy_run.delegation_id = delegation.id
+       )
      ON CONFLICT DO NOTHING`,
   ).run(
     input.executionId,

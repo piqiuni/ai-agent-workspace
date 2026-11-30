@@ -11,6 +11,8 @@ import {
   getHost,
   listDelegations,
   listDelegationRuns,
+  listDelegationQueueExecutionStatuses,
+  listDelegationRuntimeRuns,
   type DelegationDispatchIntentRow,
 } from "./db.js";
 import { projectDelegationQueue } from "./delegationQueue.js";
@@ -140,9 +142,11 @@ export async function evaluateDelegationDispatch(
 
   const runs = listDelegationRuns(userId);
   const runById = new Map(runs.map((run) => [run.delegationId, run]));
+  const runtimeRuns = listDelegationRuntimeRuns(userId);
+  const runtimeRunById = new Map(runtimeRuns.map((run) => [run.delegationId, run]));
   const queue = projectDelegationQueue(
     listDelegations(userId),
-    new Map(runs.map((run) => [run.delegationId, run.status])),
+    listDelegationQueueExecutionStatuses(userId),
     now,
   );
   const queueEntry = queue.entries.find((entry) => entry.delegationId === delegationId);
@@ -165,7 +169,9 @@ export async function evaluateDelegationDispatch(
   // A failed run can be terminal for queue projection, but an unknown outcome
   // must never unlock a dependent dispatch as if it had succeeded.
   const unknownDependencies = delegation.dependsOn.filter(
-    (dependencyId) => runById.get(dependencyId)?.errorCode === "operation_outcome_unknown",
+    (dependencyId) =>
+      runById.get(dependencyId)?.errorCode === "operation_outcome_unknown"
+      || runtimeRunById.get(dependencyId)?.state === "outcome_unknown",
   );
   add(
     "dependency_outcome_unknown",
@@ -176,19 +182,31 @@ export async function evaluateDelegationDispatch(
   );
 
   const run = runById.get(delegationId) ?? null;
-  if (!run) {
+  const runtimeRun = runtimeRunById.get(delegationId) ?? null;
+  if (!run && !runtimeRun) {
     add("execution_absent", "pass");
-  } else if (run.errorCode === "operation_outcome_unknown") {
+  } else if (
+    run?.errorCode === "operation_outcome_unknown"
+    || runtimeRun?.state === "outcome_unknown"
+  ) {
     add(
       "execution_absent",
       "unknown",
       "recorded execution outcome is unknown; it must not be replayed",
     );
-  } else if (run.status === "queued" || run.status === "running") {
+  } else if (
+    run?.status === "queued"
+    || run?.status === "running"
+    || runtimeRun?.state === "queued"
+    || runtimeRun?.state === "dispatching"
+    || runtimeRun?.state === "running"
+    || runtimeRun?.state === "cancel_requested"
+  ) {
+    const status = runtimeRun?.state ?? run?.status;
     add(
       "execution_absent",
       "fail",
-      `delegation execution is ${run.status}; another dispatch intent is not safe`,
+      `delegation execution is ${status}; another dispatch intent is not safe`,
     );
   } else {
     add(

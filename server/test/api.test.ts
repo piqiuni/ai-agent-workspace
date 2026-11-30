@@ -5845,6 +5845,21 @@ test("api", async (t) => {
   const explicitProviderPlanId = (
     explicitProviderPlan.body as { delegation: { id: string } }
   ).delegation.id;
+  const explicitProviderSibling = await call("/api/delegations", {
+    method: "POST",
+    body: {
+      ...delegationBody,
+      target: {
+        providerId: "codex",
+        hostId: explicitProviderHostId,
+        workspaceId: explicitProviderWorkspaceId,
+      },
+    },
+  });
+  assert.equal(explicitProviderSibling.status, 201);
+  const explicitProviderSiblingId = (
+    explicitProviderSibling.body as { delegation: { id: string } }
+  ).delegation.id;
   const explicitProviderIntent = await call(
     `/api/delegations/${explicitProviderPlanId}/dispatch-intent`,
     { method: "POST" },
@@ -5893,6 +5908,75 @@ test("api", async (t) => {
   ).execution;
   assert.equal(runtimeExecution.state, "running");
   assert.match(runtimeExecution.nativeRunId ?? "", /^api-native-/);
+  const runtimeQueue = await call("/api/delegations/queue");
+  assert.equal(runtimeQueue.status, 200);
+  const runtimeQueueEntry = (
+    runtimeQueue.body as {
+      queue: {
+        entries: Array<{
+          delegationId: string;
+          queueState: string;
+          executionStatus: string | null;
+        }>;
+      };
+    }
+  ).queue.entries.find((entry) => entry.delegationId === explicitProviderPlanId);
+  assert.equal(runtimeQueueEntry?.queueState, "active");
+  assert.equal(runtimeQueueEntry?.executionStatus, "running");
+
+  const runtimeAdmission = await call(
+    "/api/delegations/admission?maxParallel=100&maxPerHost=100&maxPerWorkspace=1",
+  );
+  assert.equal(runtimeAdmission.status, 200);
+  const runtimeAdmissionDecisions = (
+    runtimeAdmission.body as {
+      decisions: Array<{ delegationId: string; decision: string; reason: string }>;
+    }
+  ).decisions;
+  assert.deepEqual(
+    runtimeAdmissionDecisions.find((entry) => entry.delegationId === explicitProviderPlanId),
+    {
+      delegationId: explicitProviderPlanId,
+      decision: "deferred",
+      reason: "not_ready",
+    },
+  );
+  assert.equal(
+    runtimeAdmissionDecisions.find((entry) => entry.delegationId === explicitProviderSiblingId)
+      ?.reason,
+    "workspace_capacity",
+  );
+  const runtimeSchedule = await call(
+    "/api/delegations/schedule?maxParallel=100&maxPerHost=100&maxPerWorkspace=1",
+  );
+  assert.equal(runtimeSchedule.status, 200);
+  const runtimeScheduleTasks = (
+    runtimeSchedule.body as {
+      tasks: Array<{ delegationId: string; decision: string; reason: string }>;
+    }
+  ).tasks;
+  assert.equal(
+    runtimeScheduleTasks.find((entry) => entry.delegationId === explicitProviderPlanId)
+      ?.decision,
+    "deferred",
+  );
+  assert.equal(
+    runtimeScheduleTasks.find((entry) => entry.delegationId === explicitProviderSiblingId)
+      ?.reason,
+    "workspace_capacity",
+  );
+  const runtimeIntentState = await call(`/api/delegations/${explicitProviderPlanId}/dispatch-intent`);
+  assert.equal(runtimeIntentState.status, 200);
+  assert.equal(
+    (
+      runtimeIntentState.body as {
+        intent: {
+          checks: Array<{ id: string; state: string }>;
+        };
+      }
+    ).intent.checks.find((check) => check.id === "execution_absent")?.state,
+    "fail",
+  );
   const runtimeBeforeEvents = await call(
     `/api/delegations/${explicitProviderPlanId}/runtime/${runtimeExecution.executionId}`,
   );
@@ -5924,6 +6008,16 @@ test("api", async (t) => {
   assert.equal(
     (runtimeAfterEvents.body as { execution: { state: string } }).execution.state,
     "succeeded",
+  );
+  const terminalRuntimeQueue = await call("/api/delegations/queue");
+  assert.equal(terminalRuntimeQueue.status, 200);
+  assert.equal(
+    (
+      terminalRuntimeQueue.body as {
+        queue: { entries: Array<{ delegationId: string; queueState: string }> };
+      }
+    ).queue.entries.find((entry) => entry.delegationId === explicitProviderPlanId)?.queueState,
+    "terminal",
   );
   const runtimeSummary = await call(`/api/delegations/${explicitProviderPlanId}/runtime`);
   assert.equal(runtimeSummary.status, 200);

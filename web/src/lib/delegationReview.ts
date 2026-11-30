@@ -8,6 +8,7 @@ import type {
   DelegationExecutionState,
   DelegationPermission,
   DelegationQueueEntry,
+  DelegationQueueExecutionStatus,
   DelegationQueueState,
   DelegationState,
   ProviderId,
@@ -91,7 +92,7 @@ export interface DelegationReviewQueue {
   dependsOn: string[];
   blockedByDependencies: string[];
   planStatus: DelegationState | null;
-  executionStatus: DelegationExecutionState | null;
+  executionStatus: DelegationQueueExecutionStatus | null;
 }
 
 export type DelegationDispatchCheckTone = 'ok' | 'warn' | 'bad';
