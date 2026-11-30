@@ -678,12 +678,18 @@ export interface DelegationScheduleEntry {
   delegationId: string;
   decision: 'admitted' | 'deferred';
   reason: string;
+  ownerAgentId: string;
+  ownerAgentName: string;
   targetHostId: string;
   targetWorkspaceId: string;
   conflictGroup: string | null;
   owner: string | null;
   timeoutSeconds: number;
+  createdAt: number;
+  expiresAt: number;
+  acceptanceProfiles: Array<{ id: string; version: string | null; status: 'recorded' | 'unsupported' }>;
   acceptanceExecution: 'blocked';
+  execution: 'not_started';
 }
 
 export interface DelegationScheduleResponse {

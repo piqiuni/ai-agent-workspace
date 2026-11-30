@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canPrepareDelegationIntents, delegationScheduleView } from "../src/lib/delegationReview";
+import {
+  canConfirmDelegationIntents,
+  canPrepareDelegationIntents,
+  delegationScheduleView,
+} from "../src/lib/delegationReview";
 
 import {
   api,
@@ -500,24 +504,48 @@ test("projects scheduler task into read-only display fields", () => {
     delegationId: "d1",
     decision: "deferred",
     reason: "workspace_capacity",
+    ownerAgentId: "agent-1",
+    ownerAgentName: "planner",
     targetHostId: "h1",
     targetWorkspaceId: "w1",
     conflictGroup: "workspace:w1",
     owner: null,
     timeoutSeconds: 60,
+    createdAt: 1,
+    expiresAt: 10_000,
+    acceptanceProfiles: [],
     acceptanceExecution: "blocked",
+    execution: "not_started",
   }), {
     decision: "deferred",
     reason: "workspace_capacity",
     conflictGroup: "workspace:w1",
     owner: "unknown",
+    ownerAgent: "planner",
     timeout: "60s",
+    expiresAt: 10_000,
     acceptance: "blocked",
   });
 });
 
 test("batch intent preparation requires all selected tasks admitted and without intents", () => {
-  const task = { delegationId: "d1", decision: "admitted", reason: "admitted", targetHostId: "h", targetWorkspaceId: "w", conflictGroup: null, owner: null, timeoutSeconds: 1, acceptanceExecution: "blocked" as const };
+  const task = { delegationId: "d1", decision: "admitted", reason: "admitted", ownerAgentId: "agent", ownerAgentName: "main", targetHostId: "h", targetWorkspaceId: "w", conflictGroup: null, owner: null, timeoutSeconds: 1, createdAt: 1, expiresAt: 2, acceptanceProfiles: [], acceptanceExecution: "blocked" as const, execution: "not_started" as const };
   assert.equal(canPrepareDelegationIntents([task], new Set(["d1"])), true);
   assert.equal(canPrepareDelegationIntents([task], new Set(["d1"]), new Set(["d1"])), false);
+});
+
+test("batch intent confirmation requires every selected task to be currently confirmable", () => {
+  const tasks = [
+    { delegationId: "d1", decision: "admitted", reason: "admitted", ownerAgentId: "a", ownerAgentName: "main", targetHostId: "h", targetWorkspaceId: "w", conflictGroup: "h:w", owner: null, timeoutSeconds: 1, createdAt: 1, expiresAt: 2, acceptanceProfiles: [], acceptanceExecution: "blocked" as const, execution: "not_started" as const },
+    { delegationId: "d2", decision: "deferred", reason: "global_capacity", ownerAgentId: "a", ownerAgentName: "main", targetHostId: "h", targetWorkspaceId: "w2", conflictGroup: "h:w2", owner: null, timeoutSeconds: 1, createdAt: 1, expiresAt: 2, acceptanceProfiles: [], acceptanceExecution: "blocked" as const, execution: "not_started" as const },
+  ];
+  const queued = {
+    d1: { status: "queued_for_confirmation", currentState: "queued_for_confirmation" },
+    d2: { status: "queued_for_confirmation", currentState: "queued_for_confirmation" },
+  };
+  assert.equal(canConfirmDelegationIntents(tasks, new Set(["d1"]), queued), true);
+  assert.equal(canConfirmDelegationIntents(tasks, new Set(["d1", "d2"]), queued), false);
+  assert.equal(canConfirmDelegationIntents(tasks, new Set(["d1"]), {
+    d1: { status: "queued_for_confirmation", currentState: "blocked" },
+  }), false);
 });

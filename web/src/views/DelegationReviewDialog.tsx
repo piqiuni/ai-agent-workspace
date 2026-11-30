@@ -19,6 +19,7 @@ import {
   receiptCommitLabel,
   delegationScheduleView,
   canPrepareDelegationIntents,
+  canConfirmDelegationIntents,
 } from '../lib/delegationReview';
 import { describeDelegationRuntimeReadiness } from '../lib/delegationRuntimeReadiness';
 import { formatRelative, shortId } from '../lib/format';
@@ -219,11 +220,8 @@ export function DelegationReviewDialog({
     selectedIds,
     intent && selectedId ? new Set([selectedId]) : new Set(),
   );
-  const batchConfirmIds = [...selectedIds].filter((id) =>
-    scheduleTasks.some((task) => task.delegationId === id && task.decision === 'admitted') &&
-    selectedIntents[id]?.status === 'queued_for_confirmation' &&
-    selectedIntents[id]?.currentState === 'queued_for_confirmation',
-  );
+  const canConfirmBatch = canConfirmDelegationIntents(scheduleTasks, selectedIds, selectedIntents);
+  const batchConfirmIds = canConfirmBatch ? [...selectedIds] : [];
 
   const prepareIntents = async () => {
     if (!canPrepare) return;
@@ -413,9 +411,9 @@ export function DelegationReviewDialog({
                 <button type="button" disabled={!canPrepare || intentBusy} onClick={() => void prepareIntents()}>
                   Prepare intents
                 </button>
-                {batchConfirmIds.length > 0 ? (
+                {selectedIds.size > 0 && [...selectedIds].some((id) => selectedIntents[id]) ? (
                   <button type="button" disabled={intentBusy} onClick={() => void confirmSelectedIntents()}>
-                    Confirm intents ({batchConfirmIds.length})
+                    Confirm intents ({batchConfirmIds.length}/{selectedIds.size})
                   </button>
                 ) : null}
               </div>
@@ -519,7 +517,9 @@ export function DelegationReviewDialog({
                         <ReviewField label="Reason" value={delegationScheduleView(schedule)!.reason} />
                         <ReviewField label="Conflict group" value={delegationScheduleView(schedule)!.conflictGroup} />
                         <ReviewField label="Owner" value={delegationScheduleView(schedule)!.owner} />
+                        <ReviewField label="Owner agent" value={delegationScheduleView(schedule)!.ownerAgent} />
                         <ReviewField label="Timeout" value={delegationScheduleView(schedule)!.timeout} />
+                        <ReviewField label="Plan expires" value={formatRelative(delegationScheduleView(schedule)!.expiresAt)} />
                         <ReviewField label="Acceptance" value={delegationScheduleView(schedule)!.acceptance} />
                       </div>
                     </div>

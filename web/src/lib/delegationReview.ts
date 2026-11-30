@@ -46,7 +46,9 @@ export function delegationScheduleView(entry: DelegationScheduleEntry | null) {
     reason: entry.reason,
     conflictGroup: entry.conflictGroup ?? 'none',
     owner: entry.owner ?? 'unknown',
+    ownerAgent: entry.ownerAgentName || entry.ownerAgentId,
     timeout: `${entry.timeoutSeconds}s`,
+    expiresAt: entry.expiresAt,
     acceptance: entry.acceptanceExecution,
   };
 }
@@ -61,6 +63,21 @@ export function canPrepareDelegationIntents(
     && selected.length > 0
     && selected.every(
       (task) => task.decision === 'admitted' && !existingIntentIds.has(task.delegationId),
+    );
+}
+
+export function canConfirmDelegationIntents(
+  tasks: DelegationScheduleEntry[],
+  selectedIds: ReadonlySet<string>,
+  intents: Readonly<Record<string, { status: string; currentState: string } | undefined>>,
+): boolean {
+  const selected = tasks.filter((task) => selectedIds.has(task.delegationId));
+  return selected.length === selectedIds.size
+    && selected.length > 0
+    && selected.every((task) =>
+      task.decision === 'admitted'
+      && intents[task.delegationId]?.status === 'queued_for_confirmation'
+      && intents[task.delegationId]?.currentState === 'queued_for_confirmation',
     );
 }
 
