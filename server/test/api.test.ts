@@ -2714,6 +2714,20 @@ test("api", async (t) => {
   );
   assert.equal(rpcCalls.length, delegationRpcStart);
 
+  const admission = await call("/api/delegations/admission?maxParallel=1&maxPerHost=1&maxPerWorkspace=1");
+  assert.equal(admission.status, 200);
+  const admissionBody = admission.body as {
+    revision: string;
+    admitted: string[];
+    limits: { maxParallel: number };
+    decisions: Array<{ delegationId: string; decision: string; reason: string }>;
+  };
+  assert.equal(admissionBody.revision, "delegation-admission-v1");
+  assert.equal(admissionBody.limits.maxParallel, 1);
+  assert.equal(admissionBody.admitted.length, 1);
+  assert.equal(admissionBody.decisions.some((entry) => entry.reason === "not_ready"), true);
+  assert.equal(rpcCalls.length, delegationRpcStart);
+
   const dependencyCancel = await call(`/api/delegations/${dependencyPlanId}/cancel`, {
     method: "POST",
   });

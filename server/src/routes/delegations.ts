@@ -29,6 +29,7 @@ import {
   projectDelegationQueue,
   validateDelegationDependencies,
 } from "../delegationQueue.js";
+import { candidatesFromQueue, projectDelegationAdmission } from "../delegationAdmission.js";
 import {
   cleanupDelegationExecution,
   DelegationExecutionError,
@@ -117,6 +118,44 @@ delegationsRouter.get("/queue", requireUser, (req: Request, res: Response) => {
     listDelegationRuns(userId).map((run) => [run.delegationId, run.status]),
   );
   res.json({ queue: projectDelegationQueue(listDelegations(userId), executionStatuses) });
+});
+
+/**
+ * Read-only admission projection. It never confirms dispatch intents, starts
+ * Providers, creates worktrees, or mutates persisted delegation state.
+ */
+delegationsRouter.get("/admission", requireUser, (req: Request, res: Response) => {
+  const userId = userIdOf(req);
+  const plans = listDelegations(userId);
+  const executionStatuses = new Map(
+    listDelegationRuns(userId).map((run) => [run.delegationId, run.status]),
+  );
+  const queue = projectDelegationQueue(plans, executionStatuses);
+  const parseLimit = (value: unknown): number | undefined => {
+    if (value === undefined) return undefined;
+    const parsed = Number(value);
+    return Number.isInteger(parsed) && parsed > 0 && parsed <= 100 ? parsed : undefined;
+  };
+  const options = {
+    maxParallel: parseLimit(req.query.maxParallel),
+    maxPerHost: parseLimit(req.query.maxPerHost),
+    maxPerWorkspace: parseLimit(req.query.maxPerWorkspace),
+    computedAt: queue.computedAt,
+  };
+  const projection = projectDelegationAdmission(
+    candidatesFromQueue(
+      plans.map((plan) => ({
+        id: plan.id,
+        targetHostId: plan.targetHostId,
+        targetWorkspaceId: plan.targetWorkspaceId,
+        createdAt: plan.createdAt,
+        expiresAt: plan.expiresAt,
+      })),
+      queue.entries,
+    ),
+    options,
+  );
+  res.json(projection);
 });
 
 delegationsRouter.get("/:id", requireUser, (req: Request, res: Response) => {

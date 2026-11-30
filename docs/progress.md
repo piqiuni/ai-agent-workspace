@@ -14,6 +14,7 @@
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
 - 最新回归：`npm test` 319/319、`npm run typecheck`、`npm run build`、
   `npm run smoke:observer-ui`（1440px/390px）和 `git diff --check` 通过。
+- 2026-11-30 新增 WP8.5c/WP9.5b：`GET /api/delegations/admission` 只读暴露确定性的多委派准入投影，支持有界并发参数并复用用户隔离的 queue/run 状态；不确认、不执行、不写库。新增纯函数和 API 回归，真实 Provider 动态调度仍未启用。
 
 ### 2026-11-30 · WP3.1b/WP5.4b4 zgca_pro6000 Tier-2 条件审计
 
