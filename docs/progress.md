@@ -1,5 +1,9 @@
 # 开发进度
 
+- 2026-12-01 Windows 交付构建升至 `0.1.2`，版本号已同步 package、Cargo 与 Tauri 配置；
+  MSI（83.47 MiB）和 NSIS（42.23 MiB）构建成功，release exe 元数据为 `0.1.2`。
+  安装包包含 WP6.1 快速跳转。本轮未安装、启动或覆盖现有 App；WP1.5 的旧版升级验收
+  不等价于本构建的安装/升级 smoke。
 - 2026-11-30 WP3.3b 隔离 smoke 已完成：`npm run smoke:claude-terminal` 启动临时
   Gateway，使用登录 Cookie、真实生产 HTTP/WS 路由、临时 `CLAUDE_CONFIG_DIR`、`HOME`、
   `XDG_CONFIG_HOME` 和 workspace；合成 CLI 严格要求 `--resume <nativeId>`，验证 PTY
@@ -13,7 +17,7 @@
   移动抽屉在跳转后关闭。`npm run smoke:providers` 已在 Edge 1440px/390px 验证搜索请求、
   键盘焦点、会话跳转和页面布局。
 
-- 更新时间：2026-11-30
+- 更新时间：2026-12-01
 - 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已完成并验证，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成；WP3 进行中；WP5.3a 只读审批、WP5.3b 持久化委派结果索引、WP5.3c-1 Host 失败/恢复事件历史、WP6.3a Host 生命周期事件持久化、WP5.4a 服务代理/本机及 Agent WebSocket、WP5.4b1 path-prefix Vite HMR 预览、WP5.4b2 hostname 真实 Edge 预览、WP5.4b3 SSH service forward manager + WSL Tier-1 Edge HMR、WP5.4b4a WSL managed-websocket Tier-1 以及 WP5.4b4b Tier-2 只读 preflight 已完成，WP5.3、WP5.4、WP5 总项仍未完成；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、HostDialog 资源自动刷新、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同与 WP5.2a Settings 配对只读前置均已完成相应切片；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP4.5c Agent Host 推荐候选与排除原因、WP5.3c-2 Provider turn 终态失败历史已实现并验收；本轮完成 WP8.5j/WP9.5i runtime reservation、Host 配置版本绑定的 capability evidence 失效保护、legacy/structured 互斥、capacity 竞态与 plan-cancel 竞态收敛；生产 evidence publisher 尚未接入，真实 runtime 保持 fail closed。认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
 - 本轮新增：WP8.3a 内部 ProviderAdapter/HostExecutor 合同、`delegation_runtime_runs` CAS 状态与 fake adapter 竞态测试完成；独立审查修复 dispatching/start、cancel/complete、collect 期间取消和终态回写竞态，并补充跨用户关联、token/path 脱敏、UTF-16 与序列化上限；新增单机 Codex native structured adapter，仅允许固定结构化方法并严格校验请求/事件/结果 schema；新增隔离 WSL Tier-1 structured fixture，通过 stdin/stdout JSON-lines 验证 start/events/cancel/collect、伪造 `command/cwd/env/shell` 拒绝与 transport disconnect → `outcome_unknown`；WSL shell runner 使用 base64 解码修复 Windows→WSL 参数变量丢失；新增按认证用户绑定的 DB HostExecutor resolver、verified Workspace root digest、Worktree identity 校验和 runtime HTTP 入口（start、状态、events、cancel），入口只允许确认后的可写 delegation 且只接受有界 taskPrompt；Host API 现在持久化受限 `providers` 能力声明；API fixture 已覆盖确认后的 HTTP runtime start、native events/collect、状态查询和终态 cancel 拒绝。仍未接 ACP、真实 Provider native event stream、UI 执行入口或 acceptance runner。
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
