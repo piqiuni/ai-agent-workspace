@@ -2728,6 +2728,37 @@ test("api", async (t) => {
   assert.equal(admissionBody.decisions.some((entry) => entry.reason === "not_ready"), true);
   assert.equal(rpcCalls.length, delegationRpcStart);
 
+  const scheduleDbBefore = new DatabaseSync(path.join(dataDir, "hub.db"));
+  const scheduleRowsBefore = Number(
+    scheduleDbBefore.prepare("SELECT COUNT(*) AS count FROM delegations").get()?.count,
+  );
+  scheduleDbBefore.close();
+  const schedule = await call(
+    "/api/delegations/schedule?maxParallel=1&maxPerHost=1&maxPerWorkspace=1",
+  );
+  assert.equal(schedule.status, 200);
+  const scheduleBody = schedule.body as {
+    revision: string;
+    policy: { model: string; reasoning: string; deepseek: string; execution: string };
+    admission: { limits: { maxParallel: number }; decisions: Array<{ decision: string }> };
+    tasks: Array<{ decision: string }>;
+  };
+  assert.equal(scheduleBody.revision, "subagent-scheduler-v1");
+  assert.deepEqual(scheduleBody.policy, {
+    model: "current",
+    reasoning: "low",
+    deepseek: "forbidden",
+    execution: "projection_only",
+  });
+  assert.equal(scheduleBody.admission.limits.maxParallel, 1);
+  assert.equal(scheduleBody.tasks.some((task) => task.decision === "deferred"), true);
+  const scheduleDbAfter = new DatabaseSync(path.join(dataDir, "hub.db"));
+  const scheduleRowsAfter = Number(
+    scheduleDbAfter.prepare("SELECT COUNT(*) AS count FROM delegations").get()?.count,
+  );
+  scheduleDbAfter.close();
+  assert.equal(scheduleRowsAfter, scheduleRowsBefore);
+
   const dependencyCancel = await call(`/api/delegations/${dependencyPlanId}/cancel`, {
     method: "POST",
   });
@@ -5688,6 +5719,9 @@ test("api", async (t) => {
   assert.notEqual((memberOperation.body as { host: { id: string } }).host.id, operationHostId);
   const memberHosts = await call("/api/hosts");
   assert.equal((memberHosts.body as { hosts: unknown[] }).hosts.length, 1);
+  const memberSchedule = await call("/api/delegations/schedule");
+  assert.equal(memberSchedule.status, 200);
+  assert.deepEqual((memberSchedule.body as { tasks: unknown[] }).tasks, []);
   const memberHostId = (memberOperation.body as { host: { id: string } }).host.id;
   const memberCapabilities = await call("/api/providers");
   assert.equal(memberCapabilities.status, 200);
