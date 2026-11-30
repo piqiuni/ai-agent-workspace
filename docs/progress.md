@@ -1,5 +1,18 @@
 # 开发进度
 
+- 2026-12-01 Windows `0.1.7` build-only delivery：从 `2ee510c`（WP6.3b 已推送）出发，
+  将 package、package-lock、Cargo、Cargo.lock 与 Tauri 版本同步到 `0.1.7`，并使用独立
+  `CARGO_TARGET_DIR=artifacts/windows-0.1.7-wp63b-20261201/.cargo-target` 完成
+  `npm run tauri:build`，未触碰 `src-tauri/target`、现有 App/Gateway 或旧安装包。
+  交付文件位于 `artifacts/windows-0.1.7-wp63b-20261201/`：
+  `AI Agent Workspace_0.1.7_x64_en-US.msi` 93,425,087 B（89.10 MiB），
+  `AI Agent Workspace_0.1.7_x64-setup.exe` 46,704,539 B（44.54 MiB）。
+  release EXE 的 FileVersion/ProductVersion 均为 `0.1.7`。SHA-256：
+  `a2b08475c35d2066669d01cfac9e55acf9c8635a2f100b6dee42822833a338fc`（MSI）、
+  `91963af3ebce2ccdf986ea34b54783694b68c2f1e5ec33d6d17daaa728040537`（NSIS setup）。
+  两个安装包均未签名；本轮未安装、升级、启动或覆盖 App，也未验证首启、快捷键或安装/卸载，
+  因此这是 build-only 交付，不是 Release 或安装验收。独立 Cargo target 构建缓存保留在交付
+  目录的 `.cargo-target/` 下，未纳入 Git。
 - 2026-12-01 WP6.3b 手动 Host 重连闭环完成：收件箱的 Host failures and recovery 只对每个
   Host 最新一条未恢复失败、且本次刷新仍为 enabled 的 Host 显示 Reconnect。动作复用既有
   `POST /api/hosts/:id/probe`，请求期间禁用所有 Reconnect；成功显示 `Host reconnected`，
