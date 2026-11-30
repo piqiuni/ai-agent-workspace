@@ -151,6 +151,51 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     ]);
     assert.ok(decision.ok());
     await activeRow.waitFor({ state: "detached" });
+
+    if (width === 390) {
+      await page.locator('button[aria-label="Open session list"]:visible').first().click();
+    }
+    const rail = width === 390
+      ? page.locator("aside.rail--drawer")
+      : page.locator("aside.rail").first();
+    await rail.waitFor();
+    const search = rail.getByRole("searchbox", { name: "Search sessions" });
+    const providerFilter = rail.getByLabel("Provider filter", { exact: true });
+    const statusFilter = rail.getByLabel("Status filter", { exact: true });
+    const projectFilter = rail.getByLabel("Project filter", { exact: true });
+    assert.equal(await providerFilter.isVisible(), true);
+    assert.equal(await statusFilter.isVisible(), true);
+    assert.equal(await projectFilter.isVisible(), true);
+    assert.equal(await projectFilter.locator("option").first().textContent(), "All projects");
+    await page.keyboard.press("Control+K");
+    assert.equal(await search.evaluate((element) => document.activeElement === element), true);
+
+    const [providerResponse] = await Promise.all([
+      page.waitForResponse((response) => {
+        const requestUrl = new URL(response.url());
+        return (
+          requestUrl.pathname === "/api/sessions" &&
+          requestUrl.searchParams.get("provider") === "codex" &&
+          requestUrl.searchParams.get("archived") === "0"
+        );
+      }),
+      providerFilter.selectOption("codex"),
+    ]);
+    assert.equal(providerResponse.status(), 200);
+
+    const [statusResponse] = await Promise.all([
+      page.waitForResponse((response) => {
+        const requestUrl = new URL(response.url());
+        return (
+          requestUrl.pathname === "/api/sessions" &&
+          requestUrl.searchParams.get("provider") === "codex" &&
+          requestUrl.searchParams.get("status") === "idle" &&
+          requestUrl.searchParams.get("archived") === "0"
+        );
+      }),
+      statusFilter.selectOption("idle"),
+    ]);
+    assert.equal(statusResponse.status(), 200);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.deepEqual(errors, []);
     console.log(`Provider UI passed at ${width}px.`);

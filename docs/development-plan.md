@@ -4,8 +4,8 @@
 - 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP5.3c-1 的 Host 恢复历史与 WP5.3c-2 的显式 Provider turn 失败事件历史已完成，未观测通知仍不由快照补猜；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同、WP5.2a 设备配对只读 Settings 切片已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP4.4 HostDialog 资源自动刷新、WP4.5c Agent Host 推荐候选与排除原因、WP5.3c-2 Provider turn 终态失败历史已实现并验收；WP8.3a 已增加真实 stdin/stdout transport 的 WSL Tier-1 structured HostExecutor fixture，并新增受控 DB resolver 与 runtime HTTP 入口，覆盖 Host/Workspace/root digest/worktree 所有权复核与用户确认门槛；本轮再完成 runtime capacity reservation、版本化 Host capability evidence 复核与执行前失效保护、legacy/structured runtime 互斥和 plan-cancel 竞态收敛（`npm test` 336/336），仍未接 ACP、真实 Provider native event stream、UI 执行入口或 acceptance runner
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 - 本轮补充：新增真实 WebSocket `HostConnection(kind: "ws")` native lifecycle fixture，覆盖 initialize、`codex/native/start|events|collect|cancel`、method-missing 和断线 `outcome_unknown`；API fixture 进一步覆盖显式 `providers: ["codex"]` 的 WS Host 从 dispatch confirmation 到 runtime start、events/collect、状态查询和终态 cancel 拒绝；新增独立的 `HostConnection.subscribeObserved()` 只读观察通道，验证通知脱敏、未知方法丢弃、取消订阅、listener 隔离和断线重连后的连接代次边界；新增测试专用 deterministic event-stream fixture，通过固定顺序的 `turn/started`、`item/started`、`item/completed`、`turn/completed` 验证 server-push 观察路径、错误/绝对路径脱敏和 raw/observed 通道边界；新增前端 `codexObserver.ts` 只读消费 helper，严格校验 descriptor 白名单、重连重新握手和事件投影；新增 `smoke:ssh-observer` 的 Tier-2 只读隔离 preflight，远端仅检查隔离目录、分支和 `codex --version`，明确输出 `protocol=unavailable`，不启动 app-server；新增 `smoke:local-observer`，在临时 `CODEX_HOME` 下真实启动本机 Codex app-server，仅执行 `initialize`、`initialized`、`thread/list`，不发模型请求或写入会话；新增 `smoke:local-turn-observer`，在同样隔离的真实 app-server 上由测试 harness 使用 loopback synthetic model 触发一次受控 turn，再由生产 observer parser 验证四类 turn/item 通知、bounded projection 和绝对路径脱敏；仍不代表真实外部模型或 SSH Tier-2 已完成。
-- 最新回归：`npm test` 346/346、`npm run typecheck`、`npm run build`、
-  `npm run smoke:observer-ui`、`npm run smoke:delegation-review`
+- 最新回归：`npm test` 347/347、`npm run typecheck`、`npm run build`、
+  `npm run smoke:observer-ui`、`npm run smoke:delegation-review`、`npm run smoke:providers`
   （1440px/390px）和 `git diff --check` 通过。
 
 ## GitHub 跟踪
@@ -409,6 +409,9 @@ cursor/replay、UI capability gate 仍需后续 Host fixture 验收。
 **优先级：P1。依赖：WP2、WP4。**
 
 - [ ] WP6.1 全局快速搜索和快捷跳转，支持 Project/Host/Provider/status 组合过滤。
+- [x] WP6.1a 会话侧栏已支持 Provider、status、逻辑 Project 与 Host 组合过滤；`Ctrl/Cmd+K`
+  聚焦全局搜索框，`/api/sessions` 透传组合筛选参数。浏览器 smoke 覆盖 1440px 与 390px，
+  仍待补齐独立的命令面板/快速跳转行为后再关闭 WP6.1。
 - [ ] WP6.2 通知策略：只推需要操作的审批、失败和任务完成，可按设备关闭。
 - [ ] WP6.3 对运行中、排队、停止、重试、结果未知和离线任务提供明确状态机与操作历史。
 - [x] WP6.3a Host 生命周期事件历史：真实连接结算时写入 `host_events`，按 Host 保留最新 200 条；`GET /api/hosts/events` 只读返回，不探测、不重试、不把陈旧状态提升为恢复。

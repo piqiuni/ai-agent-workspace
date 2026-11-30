@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -17,6 +17,8 @@ import type {
   Host,
   LogicalProject,
   ProjectInfo,
+  ProviderId,
+  SessionStatus,
   SessionSummary,
   User,
 } from '../lib/api';
@@ -60,7 +62,11 @@ export interface RailProps {
   logicalProjects: LogicalProject[];
   archivedView: boolean;
   hostFilter: string;
+  providerFilter: ProviderId | 'all';
+  statusFilter: SessionStatus | 'all';
+  projectFilter: string;
   search: string;
+  searchInputRef?: { current: HTMLInputElement | null };
   selectedSessionId: string | null;
   selectedHostId: string | null;
   unread: Set<string>;
@@ -69,6 +75,9 @@ export interface RailProps {
   onSearch: (value: string) => void;
   onArchivedView: (value: boolean) => void;
   onHostFilter: (value: string) => void;
+  onProviderFilter: (value: ProviderId | 'all') => void;
+  onStatusFilter: (value: SessionStatus | 'all') => void;
+  onProjectFilter: (value: string) => void;
   onSelectSession: (hostId: string, sessionId: string) => void;
   onToggleArchive: (hostId: string, session: SessionSummary, archived: boolean) => void;
   onNewSession: () => void;
@@ -125,7 +134,11 @@ export function Rail({
   logicalProjects,
   archivedView,
   hostFilter,
+  providerFilter,
+  statusFilter,
+  projectFilter,
   search,
+  searchInputRef,
   selectedSessionId,
   selectedHostId,
   unread,
@@ -134,6 +147,9 @@ export function Rail({
   onSearch,
   onArchivedView,
   onHostFilter,
+  onProviderFilter,
+  onStatusFilter,
+  onProjectFilter,
   onSelectSession,
   onToggleArchive,
   onNewSession,
@@ -143,6 +159,8 @@ export function Rail({
   onOpenSettings,
   onCloseDrawer,
 }: RailProps) {
+  const localSearchRef = useRef<HTMLInputElement>(null);
+  const effectiveSearchRef = searchInputRef ?? localSearchRef;
   const visibleHosts =
     hostFilter === 'all' ? hosts : hosts.filter((host) => host.id === hostFilter);
   const focusedHost = hosts.find((host) => host.id === hostFilter) ?? hosts[0] ?? null;
@@ -156,6 +174,18 @@ export function Rail({
     loadCollapsedSet(COLLAPSED_PROJECTS_KEY),
   );
   const [extraVisible, setExtraVisible] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        effectiveSearchRef.current?.focus();
+        effectiveSearchRef.current?.select();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [effectiveSearchRef]);
 
   return (
     <aside className={`rail${drawer ? ' rail--drawer' : ''}`} aria-label="Sessions">
@@ -209,12 +239,51 @@ export function Rail({
       <div className="rail-search">
         <Search size={13} aria-hidden="true" />
         <input
+          ref={effectiveSearchRef}
           type="search"
           value={search}
-          placeholder="Search sessions"
+          placeholder="Search all sessions"
           aria-label="Search sessions"
           onChange={(event) => onSearch(event.target.value)}
         />
+        <kbd className="rail-search-key">Ctrl/Cmd+K</kbd>
+      </div>
+
+      <div className="rail-filters" aria-label="Session filters">
+        <select
+          value={providerFilter}
+          aria-label="Provider filter"
+          onChange={(event) => onProviderFilter(event.target.value as ProviderId | 'all')}
+        >
+          <option value="all">All providers</option>
+          <option value="codex">Codex</option>
+          <option value="agy">AGY</option>
+          <option value="claude-code">Claude</option>
+        </select>
+        <select
+          value={statusFilter}
+          aria-label="Status filter"
+          onChange={(event) => onStatusFilter(event.target.value as SessionStatus | 'all')}
+        >
+          <option value="all">All statuses</option>
+          <option value="running">Running</option>
+          <option value="waiting">Waiting</option>
+          <option value="idle">Idle</option>
+          <option value="error">Error</option>
+          <option value="unknown">Unknown</option>
+        </select>
+        <select
+          value={projectFilter}
+          aria-label="Project filter"
+          onChange={(event) => onProjectFilter(event.target.value)}
+        >
+          <option value="all">All projects</option>
+          {logicalProjects.map((project) => (
+            <option value={project.id} key={project.id}>
+              {project.name}
+            </option>
+          ))}
+        </select>
       </div>
 
       <div className="rail-list">

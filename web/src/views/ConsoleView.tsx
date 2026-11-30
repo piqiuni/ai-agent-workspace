@@ -32,6 +32,7 @@ import {
   type MediaRef,
   type NewSessionResult,
   type ProjectInfo,
+  type ProviderId,
   type SessionStatus,
   type SessionSummary,
   type Turn,
@@ -218,7 +219,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [provider, setProvider] = useState<'codex' | 'agy' | 'claude-code'>('codex');
   const [archivedView, setArchivedView] = useState(false);
   const [hostFilter, setHostFilter] = useState('all');
+  const [providerFilter, setProviderFilter] = useState<ProviderId | 'all'>('all');
+  const [statusFilter, setStatusFilter] = useState<SessionStatus | 'all'>('all');
+  const [projectFilter, setProjectFilter] = useState('all');
   const [search, setSearch] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [session, setSession] = useState<SessionSummary | null>(null);
@@ -438,7 +443,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     const timer = window.setTimeout(() => {
       void api
         .indexedSessions({
+          host: hostFilter === 'all' ? undefined : hostFilter,
           search,
+          provider: providerFilter === 'all' ? undefined : providerFilter,
+          status: statusFilter === 'all' ? undefined : statusFilter,
+          project: projectFilter === 'all' ? undefined : projectFilter,
           archived: archivedView ? '1' : '0',
           limit: 500,
         })
@@ -481,7 +490,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       active = false;
       window.clearTimeout(timer);
     };
-  }, [hosts, search, archivedView]);
+  }, [hosts, hostFilter, search, archivedView, providerFilter, statusFilter, projectFilter]);
 
   // Project names turn the rail from "last path segment" into the same folders
   // the app shows. The hub caches this for five minutes per host.
@@ -1025,7 +1034,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     archivedView,
     loadingSessions: sessionsLoading,
     hostFilter,
+    providerFilter,
+    statusFilter,
+    projectFilter,
     search,
+    searchInputRef,
     selectedSessionId,
     selectedHostId,
     unread,
@@ -1033,6 +1046,9 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     onSearch: setSearch,
     onArchivedView: setArchivedView,
     onHostFilter: setHostFilter,
+    onProviderFilter: setProviderFilter,
+    onStatusFilter: setStatusFilter,
+    onProjectFilter: setProjectFilter,
     onSelectSession: selectSession,
     onToggleArchive: (hostId: string, indexed: SessionSummary, archived: boolean) => {
       const providerId =

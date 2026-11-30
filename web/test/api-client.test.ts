@@ -103,6 +103,28 @@ test('reads delegation scheduler projection with bounded policy query', async ()
   assert.equal(calls[0]?.method, 'GET');
 });
 
+test('sends the combined global session search filters', async () => {
+  const { calls } = installFetcher(() =>
+    jsonResponse({ sessions: [], nextCursor: null, warnings: [] }),
+  );
+
+  await api.indexedSessions({
+    host: 'host-1',
+    project: 'project-1',
+    provider: 'claude-code',
+    status: 'running',
+    search: 'relay',
+    archived: 'all',
+    limit: 40,
+  });
+
+  assert.equal(
+    calls[0]?.path,
+    '/api/sessions?host=host-1&project=project-1&provider=claude-code&status=running&q=relay&archived=all&limit=40',
+  );
+  assert.equal(calls[0]?.method, 'GET');
+});
+
 test('prepares admitted delegation intents with ids in the body and limits in the query', async () => {
   const { calls } = installFetcher(() =>
     jsonResponse({
