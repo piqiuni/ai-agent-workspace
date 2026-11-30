@@ -12,7 +12,7 @@
   断线、审批 marker 失效与 HMR，最后决定 UI capability gate。SSH PTY、ACP 自动
   调度与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
-- 最新回归：`npm test` 326/326、`npm run typecheck`、`npm run build`、
+- 最新回归：`npm test` 328/328、`npm run typecheck`、`npm run build`、
   `npm run smoke:observer-ui`、`npm run smoke:delegation-review`
   （1440px/390px）和 `git diff --check` 通过。
 - 2026-11-30 新增 WP8.5c/WP9.5b：`GET /api/delegations/admission` 只读暴露确定性的多委派准入投影，支持有界并发参数并复用用户隔离的 queue/run 状态；不确认、不执行、不写库。新增纯函数和 API 回归，真实 Provider 动态调度仍未启用。
@@ -157,6 +157,16 @@
 - [x] WP1.1：创建 Tauri 2 工程，复用 `web/` React UI；`npm run tauri:dev` 同时启动 Hub/Vite 并连接桌面 WebView。
 
 ## 本轮变更
+
+### 2026-11-30 · WP8.5d1/WP8.5h/WP9.5g Subagent audit and batch confirmation
+
+- Scheduler projection 新增 owner Agent ID/name 与计划创建/过期时间；审查 UI 显示 owner agent 和计划过期时间，不把这些审计字段解释为执行授权。
+- 批量 dispatch-intent confirmation 重新评估所选任务；SQLite 使用 `BEGIN IMMEDIATE`，逐条要求 user/delegation/status 匹配，整批成功或回滚。未知、blocked、终态、跨用户、重复确认或竞态均 fail closed。
+- API 测试覆盖全成功、确认后无 execution run、混合有效/终态项零部分更新、重复确认、未知 ID、跨用户以及并发双确认只有一个成功。
+- 前端只在所选任务全部 admitted 且 intent/currentState 都是 `queued_for_confirmation` 时启用批量确认；成功只刷新 projection，409 保留选择并显示错误。后端仍不启动 Provider/runtime、不创建 Worktree、不运行 acceptance。
+- 验证：`npm test` 328/328、`npm run typecheck`、定向 Web 测试 26/26、
+  `npm run build`、`npm run smoke:delegation-review`（1440px/390px）及
+  `git diff --check` 通过。
 
 ### 2026-11-30 · WP3.1/WP8 runtime capability gate
 

@@ -412,7 +412,7 @@ export function DelegationReviewDialog({
                   Prepare intents
                 </button>
                 {selectedIds.size > 0 && [...selectedIds].some((id) => selectedIntents[id]) ? (
-                  <button type="button" disabled={intentBusy} onClick={() => void confirmSelectedIntents()}>
+                  <button type="button" disabled={!canConfirmBatch || intentBusy} onClick={() => void confirmSelectedIntents()}>
                     Confirm intents ({batchConfirmIds.length}/{selectedIds.size})
                   </button>
                 ) : null}
