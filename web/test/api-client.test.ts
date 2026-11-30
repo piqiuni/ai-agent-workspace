@@ -81,6 +81,26 @@ test('retries upload after CSRF refresh and does not retry a GET', async () => {
   assert.equal(calls[3]?.headers.get('X-CSRF-Token'), 'csrf-2');
 });
 
+test('reads delegation scheduler projection with bounded policy query', async () => {
+  const { calls } = installFetcher(() =>
+    jsonResponse({
+      revision: 'delegation-schedule-v1',
+      computedAt: 1,
+      policy: { readOnly: true },
+      admission: { limits: { maxParallel: 2, maxPerHost: 1, maxPerWorkspace: 1 } },
+      tasks: [],
+    }),
+  );
+  const result = await api.delegationSchedule({
+    maxParallel: 2,
+    maxPerHost: 1,
+    maxPerWorkspace: 1,
+  });
+  assert.equal(result.revision, 'delegation-schedule-v1');
+  assert.equal(calls[0]?.path, '/api/delegations/schedule?maxParallel=2&maxPerHost=1&maxPerWorkspace=1');
+  assert.equal(calls[0]?.method, 'GET');
+});
+
 test('a cached token is cleared when the HubClient changes', async () => {
   let first = true;
   installFetcher((call) => {

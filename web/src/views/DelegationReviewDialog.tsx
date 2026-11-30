@@ -7,6 +7,7 @@ import {
   type DelegationExecution,
   type DelegationPlanRecord,
   type DelegationQueueProjection,
+  type DelegationScheduleEntry,
   type DelegationRuntimeExecution,
   type Host,
   type Workspace,
@@ -37,6 +38,7 @@ export function DelegationReviewDialog({
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [queue, setQueue] = useState<DelegationQueueProjection | null>(null);
   const [queueError, setQueueError] = useState('');
+  const [schedule, setSchedule] = useState<DelegationScheduleEntry | null>(null);
   const [intent, setIntent] = useState<DelegationDispatchIntent | null>(null);
   const [runtime, setRuntime] = useState<DelegationRuntimeExecution | null>(null);
   const [intentError, setIntentError] = useState('');
@@ -105,6 +107,12 @@ export function DelegationReviewDialog({
       setExecution(run);
       setIntent(dispatchIntent);
       setRuntime((await api.delegationRuntime(id)).execution);
+      try {
+        const projection = await api.delegationSchedule();
+        setSchedule(projection.tasks.find((entry) => entry.delegationId === id) ?? null);
+      } catch {
+        setSchedule(null);
+      }
       setIntentError('');
       setConfirmIntentOpen(false);
     } catch (cause) {
@@ -112,6 +120,7 @@ export function DelegationReviewDialog({
       setExecution(null);
       setIntent(null);
       setRuntime(null);
+      setSchedule(null);
       setConfirmIntentOpen(false);
       setError(messageOf(cause, 'Could not load delegation execution'));
     } finally {
@@ -379,6 +388,19 @@ export function DelegationReviewDialog({
                       value={formatRelative(review.plan.expiresAt)}
                     />
                   </div>
+                  {schedule ? (
+                    <div className="delegation-review-readiness">
+                      <div className="delegation-review-caption">Scheduler projection (read-only)</div>
+                      <div className="delegation-review-grid">
+                        <ReviewField label="Decision" value={schedule.decision} />
+                        <ReviewField label="Reason" value={schedule.reason} />
+                        <ReviewField label="Conflict group" value={schedule.conflictGroup ?? 'none'} />
+                        <ReviewField label="Owner" value={schedule.owner ?? 'unknown'} />
+                        <ReviewField label="Timeout" value={`${schedule.timeoutSeconds}s`} />
+                        <ReviewField label="Acceptance" value={schedule.acceptanceExecution} />
+                      </div>
+                    </div>
+                  ) : null}
                   <div className="delegation-review-caption">
                     Read-only scheduling projection. Plans are not started automatically.
                   </div>

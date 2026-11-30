@@ -674,6 +674,32 @@ export interface DelegationQueueResponse {
   queue: DelegationQueueProjection;
 }
 
+export interface DelegationScheduleEntry {
+  delegationId: string;
+  decision: 'admitted' | 'deferred';
+  reason: string;
+  targetHostId: string;
+  targetWorkspaceId: string;
+  conflictGroup: string | null;
+  owner: string | null;
+  timeoutSeconds: number;
+  acceptanceExecution: 'blocked';
+}
+
+export interface DelegationScheduleResponse {
+  revision: string;
+  computedAt: number;
+  policy: Record<string, unknown>;
+  admission: {
+    limits: {
+      maxParallel: number;
+      maxPerHost: number;
+      maxPerWorkspace: number;
+    };
+  };
+  tasks: DelegationScheduleEntry[];
+}
+
 /**
  * Read-only posture for one persisted dispatch intent. `currentState` is
  * recomputed by the server on every read; it is not a dispatch command.
@@ -970,6 +996,19 @@ export const api = {
 
   async delegationQueue(): Promise<DelegationQueueResponse> {
     return request<DelegationQueueResponse>('/delegations/queue');
+  },
+
+  async delegationSchedule(options: {
+    maxParallel?: number;
+    maxPerHost?: number;
+    maxPerWorkspace?: number;
+  } = {}): Promise<DelegationScheduleResponse> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(options)) {
+      if (value !== undefined) params.set(key, String(value));
+    }
+    const suffix = params.toString() ? `?${params.toString()}` : '';
+    return request<DelegationScheduleResponse>(`/delegations/schedule${suffix}`);
   },
 
   async delegationDispatchIntent(id: string): Promise<DelegationDispatchIntentResponse> {
