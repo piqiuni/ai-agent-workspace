@@ -51,6 +51,19 @@ export function delegationScheduleView(entry: DelegationScheduleEntry | null) {
   };
 }
 
+export function canPrepareDelegationIntents(
+  tasks: DelegationScheduleEntry[],
+  selectedIds: ReadonlySet<string>,
+  existingIntentIds: ReadonlySet<string> = new Set(),
+): boolean {
+  const selected = tasks.filter((task) => selectedIds.has(task.delegationId));
+  return selected.length === selectedIds.size
+    && selected.length > 0
+    && selected.every(
+      (task) => task.decision === 'admitted' && !existingIntentIds.has(task.delegationId),
+    );
+}
+
 /**
  * Scheduling posture for one plan. `available: false` means the queue GET did
  * not return this plan, so the state is unknown rather than "ready".

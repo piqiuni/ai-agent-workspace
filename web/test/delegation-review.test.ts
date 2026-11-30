@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { delegationScheduleView } from "../src/lib/delegationReview";
+import { canPrepareDelegationIntents, delegationScheduleView } from "../src/lib/delegationReview";
 
 import {
   api,
@@ -514,4 +514,10 @@ test("projects scheduler task into read-only display fields", () => {
     timeout: "60s",
     acceptance: "blocked",
   });
+});
+
+test("batch intent preparation requires all selected tasks admitted and without intents", () => {
+  const task = { delegationId: "d1", decision: "admitted", reason: "admitted", targetHostId: "h", targetWorkspaceId: "w", conflictGroup: null, owner: null, timeoutSeconds: 1, acceptanceExecution: "blocked" as const };
+  assert.equal(canPrepareDelegationIntents([task], new Set(["d1"])), true);
+  assert.equal(canPrepareDelegationIntents([task], new Set(["d1"]), new Set(["d1"])), false);
 });

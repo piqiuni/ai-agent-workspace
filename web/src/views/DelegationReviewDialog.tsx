@@ -18,6 +18,7 @@ import {
   describeDelegationReview,
   receiptCommitLabel,
   delegationScheduleView,
+  canPrepareDelegationIntents,
 } from '../lib/delegationReview';
 import { describeDelegationRuntimeReadiness } from '../lib/delegationRuntimeReadiness';
 import { formatRelative, shortId } from '../lib/format';
@@ -40,6 +41,9 @@ export function DelegationReviewDialog({
   const [queue, setQueue] = useState<DelegationQueueProjection | null>(null);
   const [queueError, setQueueError] = useState('');
   const [schedule, setSchedule] = useState<DelegationScheduleEntry | null>(null);
+  const [scheduleTasks, setScheduleTasks] = useState<DelegationScheduleEntry[]>([]);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [prepareError, setPrepareError] = useState('');
   const [schedulePolicy, setSchedulePolicy] = useState<string[]>([]);
   const [intent, setIntent] = useState<DelegationDispatchIntent | null>(null);
   const [runtime, setRuntime] = useState<DelegationRuntimeExecution | null>(null);
@@ -111,6 +115,7 @@ export function DelegationReviewDialog({
       setRuntime((await api.delegationRuntime(id)).execution);
       try {
         const projection = await api.delegationSchedule();
+        setScheduleTasks(projection.tasks);
         setSchedule(projection.tasks.find((entry) => entry.delegationId === id) ?? null);
         setSchedulePolicy([
           `model=${projection.policy.model}`,
@@ -172,6 +177,39 @@ export function DelegationReviewDialog({
   const refresh = async () => {
     await loadList();
     if (selectedId) await loadDetail(selectedId);
+  };
+
+  const toggleSelected = (id: string) => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const selectedTasks = [...selectedIds]
+    .map((id) => scheduleTasks.find((task) => task.delegationId === id))
+    .filter((task): task is DelegationScheduleEntry => Boolean(task));
+  const canPrepare = canPrepareDelegationIntents(
+    scheduleTasks,
+    selectedIds,
+    intent && selectedId ? new Set([selectedId]) : new Set(),
+  );
+
+  const prepareIntents = async () => {
+    if (!canPrepare) return;
+    setPrepareError('');
+    setIntentBusy(true);
+    try {
+      await api.prepareDelegationScheduleIntents([...selectedIds]);
+      setSelectedIds(new Set());
+      await refresh();
+    } catch (cause) {
+      setPrepareError(messageOf(cause, 'Could not prepare dispatch intents'));
+    } finally {
+      setIntentBusy(false);
+    }
   };
 
   const createIntent = async () => {
@@ -289,6 +327,13 @@ export function DelegationReviewDialog({
                       {entry.sourceAgentName}
                     </span>
                     <span className="delegation-review-item-meta">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(entry.id)}
+                        onChange={() => toggleSelected(entry.id)}
+                        onClick={(event) => event.stopPropagation()}
+                        aria-label={`Select ${entry.sourceAgentName}`}
+                      />
                       {entry.targetProviderId} / {entry.permission}
                     </span>
                     <span className="delegation-review-item-foot">
@@ -310,6 +355,15 @@ export function DelegationReviewDialog({
                 Queue projection unavailable: {queueError}
               </div>
             ) : null}
+            {selectedIds.size > 0 ? (
+              <div className="delegation-review-caption">
+                Selected {selectedIds.size}; admitted {selectedTasks.length}
+                <button type="button" disabled={!canPrepare || intentBusy} onClick={() => void prepareIntents()}>
+                  Prepare intents
+                </button>
+              </div>
+            ) : null}
+            {prepareError ? <div className="field-error">{prepareError}</div> : null}
             {!selectedId ? (
               <EmptyState>Select a delegation plan</EmptyState>
             ) : detailLoading && !review ? (

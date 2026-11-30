@@ -705,6 +705,10 @@ export interface DelegationScheduleResponse {
   tasks: DelegationScheduleEntry[];
 }
 
+export interface DelegationScheduleIntentPreparationResponse {
+  prepared: Array<{ delegationId: string; intent: DelegationDispatchIntent }>;
+}
+
 /**
  * Read-only posture for one persisted dispatch intent. `currentState` is
  * recomputed by the server on every read; it is not a dispatch command.
@@ -1014,6 +1018,16 @@ export const api = {
     }
     const suffix = params.toString() ? `?${params.toString()}` : '';
     return request<DelegationScheduleResponse>(`/delegations/schedule${suffix}`);
+  },
+
+  async prepareDelegationScheduleIntents(
+    delegationIds: string[],
+    limits: { maxParallel?: number; maxPerHost?: number; maxPerWorkspace?: number } = {},
+  ): Promise<DelegationScheduleIntentPreparationResponse> {
+    return request<DelegationScheduleIntentPreparationResponse>(
+      '/delegations/schedule/dispatch-intents',
+      jsonBody({ delegationIds, ...limits }),
+    );
   },
 
   async delegationDispatchIntent(id: string): Promise<DelegationDispatchIntentResponse> {
