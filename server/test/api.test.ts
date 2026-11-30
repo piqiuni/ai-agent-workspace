@@ -2797,6 +2797,232 @@ test("api", async (t) => {
     "ready",
   );
 
+  const dispatchHostDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  const dispatchHostConfig = JSON.parse(
+    (
+      dispatchHostDb
+        .prepare("SELECT config FROM hosts WHERE id = ?")
+        .get(rpcHostId) as { config: string }
+    ).config,
+  ) as Record<string, unknown>;
+  dispatchHostDb
+    .prepare("UPDATE hosts SET config = ? WHERE id = ?")
+    .run(JSON.stringify({ ...dispatchHostConfig, providers: ["codex"] }), rpcHostId);
+  dispatchHostDb.close();
+
+  // Batch dispatch intents are projection-only until confirmation, and the
+  // confirmation endpoint must commit the whole batch or none of it.
+  const scheduledBatch = await call(
+    "/api/delegations/schedule/dispatch-intents?maxParallel=100&maxPerHost=100&maxPerWorkspace=100",
+    { method: "POST", body: { delegationIds: [plan.id, dependentPlan.id] } },
+  );
+  assert.equal(scheduledBatch.status, 201);
+  assert.deepEqual(
+    (scheduledBatch.body as { admitted: string[] }).admitted.sort(),
+    [plan.id, dependentPlan.id].sort(),
+  );
+  assert.equal(
+    (scheduledBatch.body as { created: Array<{ status: string }> }).created.every(
+      (entry) => entry.status === "queued_for_confirmation",
+    ),
+    true,
+  );
+  assert.equal(rpcCalls.length, delegationRpcStart);
+
+  const confirmedBatch = await call("/api/delegations/schedule/dispatch-intents/confirm", {
+    method: "POST",
+    body: { delegationIds: [plan.id, dependentPlan.id] },
+  });
+  assert.equal(confirmedBatch.status, 200, JSON.stringify(confirmedBatch.body));
+  assert.deepEqual(
+    (confirmedBatch.body as { intents: Array<{ delegationId: string; status: string }> }).intents
+      .map((entry) => entry.status),
+    ["confirmed", "confirmed"],
+  );
+  assert.equal(
+    (confirmedBatch.body as { dispatchAuthority: string }).dispatchAuthority,
+    "none",
+  );
+  const confirmedRunsDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  const confirmedRunCount = Number(
+    confirmedRunsDb
+      .prepare("SELECT COUNT(*) AS count FROM delegation_runs WHERE delegation_id IN (?, ?)")
+      .get(plan.id, dependentPlan.id)?.count,
+  );
+  confirmedRunsDb.close();
+  assert.equal(confirmedRunCount, 0);
+
+  const repeatBatch = await call("/api/delegations/schedule/dispatch-intents/confirm", {
+    method: "POST",
+    body: { delegationIds: [plan.id, dependentPlan.id] },
+  });
+  assert.equal(repeatBatch.status, 409);
+  assert.equal(
+    (repeatBatch.body as { code?: string }).code,
+    "dispatch_not_confirmable",
+  );
+  assert.equal(
+    (repeatBatch.body as { dispatchAuthority?: string }).dispatchAuthority,
+    "none",
+  );
+
+  const rollbackPlanResponse = await call("/api/delegations", {
+    method: "POST",
+    body: delegationBody,
+  });
+  assert.equal(rollbackPlanResponse.status, 201);
+  const rollbackPlanId = (
+    rollbackPlanResponse.body as { delegation: { id: string } }
+  ).delegation.id;
+  const rollbackDependentResponse = await call("/api/delegations", {
+    method: "POST",
+    body: delegationBody,
+  });
+  assert.equal(rollbackDependentResponse.status, 201);
+  const rollbackDependentId = (
+    rollbackDependentResponse.body as { delegation: { id: string } }
+  ).delegation.id;
+  assert.equal(
+    (
+      await call(
+        "/api/delegations/schedule/dispatch-intents?maxParallel=100&maxPerHost=100&maxPerWorkspace=100",
+        {
+          method: "POST",
+          body: { delegationIds: [rollbackPlanId, rollbackDependentId] },
+        },
+      )
+    ).status,
+    201,
+  );
+  const canceledBeforeConfirm = await call(`/api/delegations/${rollbackDependentId}/cancel`, {
+    method: "POST",
+  });
+  assert.equal(canceledBeforeConfirm.status, 200);
+  const mixedCanceledIntent = await call(
+    `/api/delegations/${rollbackDependentId}/dispatch-intent/cancel`,
+    { method: "POST" },
+  );
+  assert.equal(mixedCanceledIntent.status, 200);
+  assert.equal(
+    (mixedCanceledIntent.body as { intent: { status: string } }).intent.status,
+    "canceled",
+  );
+  const mixedConfirm = await call("/api/delegations/schedule/dispatch-intents/confirm", {
+    method: "POST",
+    body: { delegationIds: [rollbackPlanId, rollbackDependentId] },
+  });
+  assert.equal(mixedConfirm.status, 409);
+  assert.equal(
+    (mixedConfirm.body as { code?: string }).code,
+    "dispatch_not_confirmable",
+  );
+  assert.equal(
+    (mixedConfirm.body as { dispatchAuthority?: string }).dispatchAuthority,
+    "none",
+  );
+  const mixedItems = (mixedConfirm.body as {
+    items: Array<{ delegationId: string; status: string; blockers: string[] }>;
+  }).items;
+  assert.equal(mixedItems[0]?.delegationId, rollbackPlanId);
+  assert.equal(mixedItems[0]?.status, "queued_for_confirmation");
+  assert.equal(mixedItems[1]?.delegationId, rollbackDependentId);
+  assert.equal(mixedItems[1]?.status, "canceled");
+  assert.ok(mixedItems[1]?.blockers.includes("plan_status"));
+  const rollbackRows = new DatabaseSync(path.join(dataDir, "hub.db"));
+  const rollbackStatuses = rollbackRows
+    .prepare(
+      "SELECT delegation_id AS delegationId, status FROM delegation_dispatch_intents WHERE delegation_id IN (?, ?)",
+    )
+    .all(rollbackPlanId, rollbackDependentId) as Array<{
+    delegationId: string;
+    status: string;
+  }>;
+  rollbackRows.close();
+  assert.equal(
+    rollbackStatuses.find((row) => row.delegationId === rollbackPlanId)?.status,
+    "queued_for_confirmation",
+  );
+  assert.equal(
+    rollbackStatuses.find((row) => row.delegationId === rollbackDependentId)?.status,
+    "canceled",
+  );
+
+  const batchUnknownConfirm = await call("/api/delegations/schedule/dispatch-intents/confirm", {
+    method: "POST",
+    body: { delegationIds: ["00000000-0000-4000-8000-000000000000"] },
+  });
+  assert.equal(batchUnknownConfirm.status, 409);
+  assert.equal((batchUnknownConfirm.body as { code?: string }).code, "dispatch_not_confirmable");
+  const secondUser = await call("/api/users", {
+    method: "POST",
+    body: { username: "dispatch-other", password: "dispatch-other-password" },
+  });
+  assert.equal(secondUser.status, 200);
+  const secondLogin = await call("/api/auth/login", {
+    method: "POST",
+    body: { username: "dispatch-other", password: "dispatch-other-password" },
+  });
+  assert.equal(secondLogin.status, 200);
+  const crossUserConfirm = await call("/api/delegations/schedule/dispatch-intents/confirm", {
+    method: "POST",
+    body: { delegationIds: [rollbackPlanId] },
+  });
+  assert.equal(crossUserConfirm.status, 409);
+  assert.equal((crossUserConfirm.body as { code?: string }).code, "dispatch_not_confirmable");
+  const restoreAdmin = await call("/api/auth/login", {
+    method: "POST",
+    body: {
+      username: (setup.body as { user: { username: string } }).user.username,
+      password:
+        (setup.body as { user: { username: string } }).user.username === "admin"
+          ? "admin-password-123"
+          : "second-password-123",
+    },
+  });
+  assert.equal(restoreAdmin.status, 200);
+
+  const concurrentPlanResponse = await call("/api/delegations", {
+    method: "POST",
+    body: delegationBody,
+  });
+  assert.equal(concurrentPlanResponse.status, 201);
+  const concurrentPlanId = (
+    concurrentPlanResponse.body as { delegation: { id: string } }
+  ).delegation.id;
+  assert.equal(
+    (
+      await call(
+        "/api/delegations/schedule/dispatch-intents?maxParallel=100&maxPerHost=100&maxPerWorkspace=100",
+        { method: "POST", body: { delegationIds: [concurrentPlanId] } },
+      )
+    ).status,
+    201,
+  );
+  const concurrentConfirms = await Promise.all([
+    call("/api/delegations/schedule/dispatch-intents/confirm", {
+      method: "POST",
+      body: { delegationIds: [concurrentPlanId] },
+    }),
+    call("/api/delegations/schedule/dispatch-intents/confirm", {
+      method: "POST",
+      body: { delegationIds: [concurrentPlanId] },
+    }),
+  ]);
+  assert.deepEqual(
+    concurrentConfirms.map((result) => result.status).sort(),
+    [200, 409],
+  );
+  assert.equal(
+    (concurrentConfirms.find((result) => result.status === 409)?.body as { dispatchAuthority?: string })
+      .dispatchAuthority,
+    "none",
+  );
+  const restoreDispatchHostDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  restoreDispatchHostDb
+    .prepare("UPDATE hosts SET config = ? WHERE id = ?")
+    .run(JSON.stringify(dispatchHostConfig), rpcHostId);
+  restoreDispatchHostDb.close();
+
   // A legacy/corrupt row pair can form a cycle that a new plan must not join.
   const cycleDb = new DatabaseSync(path.join(dataDir, "hub.db"));
   cycleDb
