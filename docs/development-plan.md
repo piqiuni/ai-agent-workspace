@@ -80,7 +80,7 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 - [x] WP1.1 创建 Tauri 2 工程，复用 `web/` React UI；`npm run tauri:dev` 连接 Vite `devUrl` 并启动 Hub/Vite，不为每次 UI 修改构建安装包。
 - [x] WP1.2 实现可配置的 `HubClient` 和 `DesktopBridge` 边界；网页与 Tauri 使用相同业务组件，网络、存储、剪贴板和外链 API 经统一接口进入。
 - [x] WP1.3 App 启动、探活、停止本机 Gateway/Node sidecar；窗口关闭与退出行为明确，崩溃有日志和可见错误。
-- [x] WP1.4 实现单实例、托盘和基础窗口恢复；全局快捷键列为后续体验验收，不阻塞首个桌面闭环。
+- [x] WP1.4 实现单实例、托盘和基础窗口恢复；快捷唤出轻对话框在 WP1.6 单独验收。
 - [x] WP1.5 创建 Windows 安装包并做一次干净环境安装/卸载/升级 smoke test。
 
 **WP1.2 验收：**业务 API、SSE、媒体 URL 共用可配置 `HubClient`；浏览器默认 `DesktopBridge` 与可注入桌面实现使用同一契约；React 组件不直接访问 localStorage、剪贴板或外链打开 API；类型检查、单元测试和生产构建通过。
@@ -99,7 +99,7 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 - Tauri 注册单实例插件；重复启动只唤醒并聚焦已有主窗口，不创建第二个 App/Gateway 实例。
 - 托盘左键和 `Open AI Agent Workspace` 菜单恢复主窗口；关闭窗口继续隐藏到托盘，`Quit` 触发正常 App 退出路径。
 - 注册窗口状态插件并开放 `window-state:default` capability，窗口位置、大小、最大化状态由插件持久化恢复。
-- 全局快捷键不纳入本工作包，留到后续体验工作包；不影响首个桌面闭环。
+- 快捷唤出轻对话框不纳入本工作包，留在 WP1.6；不影响首个桌面闭环。
 - 验证：`cargo check`、`npm run typecheck`、`npm test`（14/14）；Tauri dev 重复启动实测 App 进程数 1、Gateway listener 数 1。
 
 **WP1.5 验收结果：**
@@ -109,6 +109,22 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 - MSI：静默安装 `0.1.0`，注册表显示版本正确且 Gateway health 返回 `0.1.0`；同目录升级到 `0.1.1` 后注册版本和 health 均为 `0.1.1`；静默卸载退出码 0，程序目录清理且 Hub 数据保留。
 - 安装包在本机隔离安装目录完成冒烟测试；不是独立 Windows 虚拟机/全新用户配置文件测试。安装日志保存在本机临时目录，不纳入仓库。
 - 验证：`npm run typecheck`、`npm test`（14/14）、`cargo check`、`npm run tauri:build`；MSI 0.1.1 约 39.44 MiB，NSIS 0.1.1 约 25.59 MiB。
+
+## WP1.6 · Windows Quick Compose
+
+**优先级：P1。依赖：WP1.1–WP1.4、WP3.4 capability descriptor。**
+
+- [x] `Ctrl+Shift+Space` 全局快捷键切换轻量独立窗口；不抢占 Windows `Alt+Space`。
+- [x] 轻窗口复用 Web UI，通过搜索选择最近会话；开发态复用 Vite origin，发布态固定使用已就绪的本机 Gateway URL。
+- [x] 发送按 Host/Provider descriptor fail closed；首批仅允许明确声明 `send=supported` 的 Codex/AGY，Claude 与未知能力不可写。
+- [x] 原生 slash 能力不支持时拒绝 slash 候选，不改写正文；普通消息继续走现有 Provider API。
+- [x] 覆盖搜索、能力拒绝、slash 防护、AGY 发送及 1440px/390px 布局的 Edge smoke。
+
+**WP1.6 验收结果：**
+
+- Tauri 按 `Ctrl+Shift+Space` 显示/聚焦或隐藏 Quick Compose；Gateway 未就绪时回到主窗口。已存在窗口复用，不重复创建。
+- 快捷视图通过 `?quick=1` 复用 Web App 与现有认证/API；不新增 Hub 写 API，也不接管 Provider 的原生输入语义。
+- 验证：`npm run typecheck`、`npm run test:quick-compose`、`npm run smoke:quick-compose`、`cargo check` 通过。真实 Windows 快捷键窗口交互仍需在已登录桌面会话中人工确认；安装包构建不等同于安装/升级验收。
 
 **WP1 整体验收：**无需手工启动命令行即可打开 App；UI 修改可在浏览器和 Tauri dev 里快速反馈；安装包只在阶段验收使用；Gateway 不因关掉主窗口而意外丢失运行任务。
 
@@ -120,6 +136,10 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 - [x] WP2.2 支持一个逻辑项目关联多个 Host Workspace、路径、分支与 Worktree。
 - [x] WP2.3 新建会话时显式选择 Provider、Host、Workspace、模型和该 Provider 的权限模式。
 - [x] WP2.4 统一 Codex、AGY、Claude 的会话索引、搜索、最近活动、未读/运行/失败状态和归档。
+- [x] WP2.4a 侧栏会话行收敛为一个标题加一行 Provider/Host/状态/时间元数据；筛选保持闭合披露并显示
+  active 数量；归档动作在触控设备常驻而非 hover-only；右侧 Inspector 初始与切换会话后默认关闭；
+  AGY 蓝点仍按服务端状态显示。AGY 运行到结束的状态收敛是未验证状态规范，本 UI 切片未改状态逻辑。
+  验收以桌面和 390px 浏览器检查为准，不以协议 smoke 代替。
 - [x] WP2.5 Codex 同 Host 原生 fork 使用原生能力；跨 Host/Provider 的 Codex 与 AGY 分支使用带来源关系、可审查快照的上下文分支。
 - [ ] WP2.6 父子会话、委派任务和归档状态一致联动；归档级联与离线状态需明确，未完成的远端委派操作不得假报成功。
 
@@ -423,6 +443,27 @@ params/transcript，也不提供任何写入口。连接关闭时取消订阅，
 - [x] WP6.1a 会话侧栏已支持 Provider、status、逻辑 Project 与 Host 组合过滤；`Ctrl/Cmd+K`
   聚焦全局搜索框，`/api/sessions` 透传组合筛选参数。Edge smoke 覆盖筛选请求、键盘跳转、
   移动抽屉收起、1440px/390px 布局和无水平溢出。
+- [x] WP6.1b 键盘与警示收敛：`Ctrl/Cmd+K` 由工作台统一处理，侧栏折叠为抽屉时先打开抽屉并聚焦
+  搜索；slash/capability 警示从当前草稿文本与 descriptor 派生，编辑或切换会话后失效即清除。
+
+**WP2.4a/WP6.1b 验收结果：**
+
+- 侧栏会话行合并为标题与一行 Provider/Host/状态/时间元数据；筛选保持闭合披露并显示 active
+  数量；触控设备归档动作常驻；右侧 Inspector 初始与切换会话后默认关闭；工作台级
+  `Ctrl/Cmd+K` 在窄屏打开抽屉并聚焦搜索；slash 警示随当前草稿与 capability 派生并在失效时
+  清除。AGY 运行标记仍按服务端状态通信，没有新增运行到结束的状态逻辑，该转换未验证。
+- 验证：`npm run build`、`npm run typecheck`、`npm test` 350/350、`node --check`、
+  `git diff --check` 通过；`node scripts/smoke-provider-ui.mjs` 在 Edge 1440px、390px 和
+  820px touch 通过。本轮没有安装或启动 WinApp，未验证原生快捷键或窗口行为。
+- smoke 断言范围：三档宽度均断言 Recent sessions 空态；筛选默认闭合、计数与请求参数；桌面
+  `Ctrl+K` 聚焦；390px 抽屉打开并聚焦搜索；桌面 Inspector 默认关闭与 slash 警示清除；
+  820px touch 断言归档可见。AGY 运行到结束的蓝点/计时未断言。
+- smoke 范围：隔离 fixture 的搜索只指向 Codex fixture host；重叠或 all-host fixture 查询
+  可能卡住，原因尚未确定，因此没有验证 all-host live connector 搜索，不能视为真实多 Host
+  搜索验收。
+- WP2.4、WP6.1、WP1.6 主项和 Issue/Milestone 完成状态不变；0.1.5 为独立 agent 的
+  build-only 交付（隔离构建、未签名 MSI/NSIS、未安装/启动/部署，明细见 `docs/progress.md`），
+  本文不声称 Release 完成。
 - [ ] WP6.2 通知策略：只推需要操作的审批、失败和任务完成，可按设备关闭。
 - [ ] WP6.3 对运行中、排队、停止、重试、结果未知和离线任务提供明确状态机与操作历史。
 - [x] WP6.3a Host 生命周期事件历史：真实连接结算时写入 `host_events`，按 Host 保留最新 200 条；`GET /api/hosts/events` 只读返回，不探测、不重试、不把陈旧状态提升为恢复。

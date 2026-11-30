@@ -9,7 +9,7 @@ import {
   Search,
   Shield,
   Send,
-  Square,
+  CircleStop,
   Trash2,
   X,
 } from 'lucide-react';
@@ -29,7 +29,6 @@ import { basename, formatBytes, shortId } from '../lib/format';
 import { isNativeSlashCommandCandidate } from '../lib/inputSemantics';
 import { mentionChipView, mentionProviderLabel, mentionSendError } from '../lib/mentions';
 import {
-  composerCapabilityRows,
   composerInterruptAllowed,
   composerMentionMode,
   composerSendAllowed,
@@ -112,7 +111,10 @@ export function Composer({
   const disabled = !hasSession || !composerSendAllowed(capability);
   const canInterrupt = hasSession && composerInterruptAllowed(capability);
   const slashBlockReason = nativeSlashBlockReason(capability);
-  const capabilityRows = composerCapabilityRows(capability);
+  const slashWarning =
+    slashBlockReason && error !== slashBlockReason && isNativeSlashCommandCandidate(text)
+      ? slashBlockReason
+      : '';
   const pendingKey = hostId && sessionId ? `codex.pending.${hostId}:${sessionId}` : '';
 
   useEffect(() => {
@@ -675,18 +677,7 @@ export function Composer({
 
       {error ? <div className="composer-error">{error}</div> : null}
 
-      {capabilityRows.length > 0 ? (
-        <div className="composer-capability" aria-label="Provider capability">
-          {capabilityRows.map((row) => (
-            <span
-              key={row.capability}
-              className={`composer-capability-chip composer-capability-chip--${row.tone}`}
-            >
-              {row.name} · {row.label}
-            </span>
-          ))}
-        </div>
-      ) : null}
+      {slashWarning ? <div className="composer-capability-warning">{slashWarning}</div> : null}
 
       {picker ? (
         <div className="composer-picker">
@@ -820,6 +811,7 @@ export function Composer({
           aria-label="Message"
           onChange={(event) => {
             const value = event.target.value;
+            if (error === slashBlockReason) setError('');
             persistText(value);
             syncPicker(value, event.target.selectionStart ?? value.length);
           }}
@@ -849,7 +841,7 @@ export function Composer({
                     ? 'Workspace'
                     : permission === 'readonly'
                       ? 'Read only'
-                      : 'Follow app'}
+                      : 'Session default'}
               </button>
               <button
                 type="button"
@@ -884,7 +876,7 @@ export function Composer({
           {running ? (
             <>
             <IconButton
-              icon={Square}
+              icon={CircleStop}
               label="Interrupt current turn"
               variant="danger"
               disabled={!canInterrupt || busy}
@@ -896,7 +888,6 @@ export function Composer({
                 label="Wait for the current turn"
                 variant="accent"
                 disabled
-                onClick={() => undefined}
               />
             ) : (
               <IconButton
@@ -924,7 +915,7 @@ export function Composer({
       {menu === 'permission' ? (
         <div className="composer-menu composer-menu--permission">
           {[
-            ['default', 'Follow app', 'Use the permissions already set for this session'],
+            ['default', 'Session default', 'Use the permissions already set for this session'],
             ['readonly', 'Read only', 'No writes, no commands'],
             ['workspace', 'Workspace write', 'Write inside the workspace, ask beyond it'],
             ['full', 'Full access', 'No sandbox and no approvals'],

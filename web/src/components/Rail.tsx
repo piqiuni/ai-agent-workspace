@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Folder,
   Inbox,
+  ListFilter,
   Plus,
   Search,
   Settings,
@@ -82,6 +83,7 @@ export interface RailProps {
   onToggleArchive: (hostId: string, session: SessionSummary, archived: boolean) => void;
   onNewSession: () => void;
   onOpenInbox: () => void;
+  onOpenWorkspace: () => void;
   onAddHost: () => void;
   onEditHost: (host: Host) => void;
   onOpenSettings: () => void;
@@ -154,6 +156,7 @@ export function Rail({
   onToggleArchive,
   onNewSession,
   onOpenInbox,
+  onOpenWorkspace,
   onAddHost,
   onEditHost,
   onOpenSettings,
@@ -173,19 +176,14 @@ export function Rail({
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() =>
     loadCollapsedSet(COLLAPSED_PROJECTS_KEY),
   );
+  const [searchCollapsedProjects, setSearchCollapsedProjects] = useState<Set<string>>(
+    () => new Set<string>(),
+  );
   const [extraVisible, setExtraVisible] = useState<Record<string, number>>({});
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault();
-        effectiveSearchRef.current?.focus();
-        effectiveSearchRef.current?.select();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [effectiveSearchRef]);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filterCount = Number(providerFilter !== 'all') + Number(statusFilter !== 'all') +
+    Number(projectFilter !== 'all');
+  const searching = Boolean(search.trim());
 
   return (
     <aside className={`rail${drawer ? ' rail--drawer' : ''}`} aria-label="Sessions">
@@ -193,7 +191,7 @@ export function Rail({
         {drawer ? (
           <IconButton icon={X} label="Close sessions" onClick={onCloseDrawer} />
         ) : (
-          <SquareTerminal size={15} aria-hidden="true" className="rail-mark" />
+          <IconButton icon={SquareTerminal} label="Workspace overview" onClick={onOpenWorkspace} />
         )}
         <label className="host-switch">
           <span className="host-switch-label">Host</span>
@@ -211,7 +209,7 @@ export function Rail({
           </select>
         </label>
         <IconButton icon={Inbox} label="Approval inbox" onClick={onOpenInbox} />
-        <IconButton icon={Plus} label="New session" onClick={onNewSession} />
+        <IconButton icon={Plus} label="New session" variant="accent" onClick={onNewSession} />
       </div>
 
       <div className="rail-providers" role="tablist" aria-label="Session visibility">
@@ -269,10 +267,31 @@ export function Rail({
           }}
           onChange={(event) => onSearch(event.target.value)}
         />
-        <kbd className="rail-search-key">Ctrl/Cmd+K</kbd>
+        <button
+          type="button"
+          className={`icon-button rail-filter-toggle${filterCount ? ' icon-button--solid' : ''}`}
+          aria-label="Session filters"
+          aria-expanded={filtersOpen}
+          aria-controls="rail-session-filters"
+          title={filterCount ? `Session filters (${filterCount} active)` : 'Session filters'}
+          onClick={() => setFiltersOpen((open) => !open)}
+        >
+          <ListFilter size={15} aria-hidden="true" />
+          {filterCount ? <span className="rail-filter-count" aria-hidden="true">{filterCount}</span> : null}
+        </button>
       </div>
 
-      <div className="rail-filters" aria-label="Session filters">
+      {filtersOpen ? <div
+        className="rail-filters"
+        id="rail-session-filters"
+        aria-label="Session filter options"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            setFiltersOpen(false);
+          }
+        }}
+      >
         <select
           value={providerFilter}
           aria-label="Provider filter"
@@ -307,7 +326,7 @@ export function Rail({
             </option>
           ))}
         </select>
-      </div>
+      </div> : null}
 
       <div className="rail-list">
         {hosts.length === 0 ? (
@@ -360,14 +379,21 @@ export function Rail({
       <>
         {projectGroups.map((group) => {
           const { hosts: groupHosts, name, sessions } = group;
-          const projectCollapsed = collapsedProjects.has(group.key);
+          const projectCollapsed = searching
+            ? searchCollapsedProjects.has(group.key)
+            : collapsedProjects.has(group.key);
           return (
             <section className="project-scope-group" key={group.key}>
               <button
                 type="button"
                 className="project-head project-head--root"
+                aria-expanded={!projectCollapsed}
                 title={`${name} · ${groupHosts.map((host) => host.name).join(', ')}${group.root ? `\n${group.root}` : ''}`}
                 onClick={() => {
+                  if (searching) {
+                    setSearchCollapsedProjects((current) => toggled(current, group.key));
+                    return;
+                  }
                   const next = toggled(collapsedProjects, group.key);
                   setCollapsedProjects(next);
                   saveCollapsedSet(COLLAPSED_PROJECTS_KEY, next);
@@ -380,14 +406,6 @@ export function Rail({
                 )}
                 <Folder size={13} aria-hidden="true" />
                 <span className="project-name">{name}</span>
-                <span className="project-host-statuses" aria-hidden="true">
-                  {groupHosts.slice(0, 3).map((host) => (
-                    <StatusDot status={host.status} key={host.id} />
-                  ))}
-                </span>
-                <span className="project-host">
-                  {groupHosts.length === 1 ? groupHosts[0]?.name : `${groupHosts.length} hosts`}
-                </span>
                 <span className="project-count">{sessions.length}</span>
               </button>
 
@@ -412,6 +430,7 @@ export function Rail({
                         <button
                           type="button"
                           className={`session-row${selected ? ' session-row--selected' : ''}`}
+                          aria-current={selected ? 'true' : undefined}
                           onClick={() => onSelectSession(host.id, session.id)}
                           title={session.title || session.id}
                         >
@@ -419,24 +438,14 @@ export function Rail({
                             <span className="session-title">
                               {session.title || 'Untitled session'}
                             </span>
-                            {session.preview ? (
-                              <span className="session-preview">{session.preview}</span>
-                            ) : null}
                           </span>
                           <span className="session-row-meta">
-                            {groupHosts.length > 1 ? (
-                              <span className="session-host-label" title={host.name}>
-                                {host.name}
-                              </span>
-                            ) : null}
                             <span className={`provider-label provider-label--${providerId}`}>
                               {providerLabel}
                             </span>
+                            <span className="session-host-label" title={host.name}>{host.name}</span>
                             {providerId === 'agy' && session.internal ? (
                               <span className="agy-badge">internal</span>
-                            ) : null}
-                            {session.archived ? (
-                              <span className="agy-badge agy-badge--archived">archived</span>
                             ) : null}
                             {unread.has(key) && !selected ? (
                               <span className="unread-dot" title="Unread" aria-label="Unread" />

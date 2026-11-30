@@ -61,6 +61,7 @@ import { Rail } from '../components/Rail';
 import { Transcript } from '../components/Transcript';
 import { TerminalPanel } from '../components/TerminalPanel';
 import { CodexObserverPanel } from '../components/CodexObserverPanel';
+import { RecentSessions } from '../components/RecentSessions';
 import { EmptyState, IconButton, Spinner, StatusDot } from '../components/ui';
 import { HostDialog } from './HostDialog';
 import { ApprovalInboxDialog } from './ApprovalInboxDialog';
@@ -245,9 +246,8 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [delegationReview, setDelegationReview] = useState<{ initialId: string | null } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [artifactOpen, setArtifactOpen] = useState(
-    () => window.matchMedia('(min-width: 1024px)').matches,
-  );
+  const [focusDrawerSearch, setFocusDrawerSearch] = useState(false);
+  const [artifactOpen, setArtifactOpen] = useState(false);
   const [preview, setPreview] = useState<MediaRef | null>(null);
   const [panelMode, setPanelMode] = useState<'artifacts' | 'terminal'>('artifacts');
   const [servicesOpen, setServicesOpen] = useState(false);
@@ -858,7 +858,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     setPreview(null);
     setPanelMode('artifacts');
     setDrawerOpen(false);
-    setArtifactOpen(window.matchMedia('(min-width: 1024px)').matches);
+    setArtifactOpen(false);
     if (indexed) markIndexedSessionRead(hostId, indexed);
     else markReadSession(sessionKey(hostId, sessionId));
   };
@@ -887,7 +887,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     setSelectedSessionId(indexed.id);
     setSession(indexed);
     setDrawerOpen(false);
-    setArtifactOpen(window.matchMedia('(min-width: 1024px)').matches);
+    setArtifactOpen(false);
     setError('');
     setSessionsByHost((current) => {
       const next = new Map(current);
@@ -1025,6 +1025,50 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     return () => media.removeEventListener('change', onChange);
   }, []);
 
+  // One global owner for Ctrl/Cmd+K: focus the visible rail, or open the
+  // drawer first when the rail is hidden at narrow and tablet widths.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.altKey ||
+        event.shiftKey ||
+        !(event.ctrlKey || event.metaKey) ||
+        event.key.toLowerCase() !== 'k'
+      ) {
+        return;
+      }
+      event.preventDefault();
+      const rail = document.querySelector<HTMLElement>('aside.rail:not(.rail--drawer)');
+      const visibleRail = rail && rail.getClientRects().length ? rail : null;
+      const drawer = document.querySelector<HTMLElement>('aside.rail--drawer');
+      const input = (visibleRail ?? drawer)?.querySelector<HTMLInputElement>(
+        'input[aria-label="Search sessions"]',
+      );
+      if (input) {
+        input.focus();
+        input.select();
+        return;
+      }
+      if (!visibleRail) {
+        setDrawerOpen(true);
+        setFocusDrawerSearch(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (!focusDrawerSearch || !drawerOpen) return;
+    const input = document.querySelector<HTMLInputElement>(
+      'aside.rail--drawer input[aria-label="Search sessions"]',
+    );
+    input?.focus();
+    input?.select();
+    setFocusDrawerSearch(false);
+  }, [drawerOpen, focusDrawerSearch]);
+
   const railProps = {
     user,
     hosts: visibleHosts,
@@ -1096,6 +1140,14 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     onOpenInbox: () => {
       setDrawerOpen(false);
       setInboxOpen(true);
+    },
+    onOpenWorkspace: () => {
+      setSelectedHostId(null);
+      setSelectedSessionId(null);
+      setSession(null);
+      setPreview(null);
+      setArtifactOpen(false);
+      setDrawerOpen(false);
     },
     onAddHost: () => setHostDialog({ host: null }),
     onEditHost: (host: Host) => setHostDialog({ host }),
@@ -1332,19 +1384,14 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                 No hosts configured
               </EmptyState>
             ) : (
-              <EmptyState
-                action={
-                  <button
-                    type="button"
-                    className="button button--small button--accent"
-                    onClick={() => setNewSessionOpen(true)}
-                  >
-                    New session
-                  </button>
-                }
-              >
-                {archivedView ? 'Select an archived session' : 'Select a session'}
-              </EmptyState>
+              <RecentSessions
+                hosts={visibleHosts}
+                sessionsByHost={sessionsByHost}
+                loading={sessionsLoading}
+                archived={archivedView}
+                onSelect={selectSession}
+                onNew={() => setNewSessionOpen(true)}
+              />
             )}
           </div>
         ) : sessionLoading && structure.length === 0 ? (

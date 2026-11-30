@@ -7,6 +7,9 @@ import { SetupView } from './views/SetupView';
 import { IconButton, Spinner } from './components/ui';
 import { applyFontPreset, loadFontPreset } from './lib/prefs';
 import { desktopBridge, type GatewayStatus } from './lib/desktop';
+import { QuickComposeView } from './views/QuickComposeView';
+
+const quickComposeRoute = new URLSearchParams(window.location.search).get('quick') === '1';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -144,6 +147,8 @@ export default function App() {
     }
     return <LoginView onAuthenticated={setUser} />;
   }
+
+  if (quickComposeRoute) return <QuickComposeView user={user} />;
 
   return <ConsoleView user={user} onSignedOut={() => setUser(null)} />;
 }

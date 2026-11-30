@@ -1,0 +1,246 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { LoaderCircle, Search, Send, X } from 'lucide-react';
+import { api, ApiError, type Host, type HostProviderCapability, type ProviderId, type SessionSummary, type User } from '../lib/api';
+import { desktopBridge } from '../lib/desktop';
+import { isNativeSlashCommandCandidate } from '../lib/inputSemantics';
+import { nativeSlashBlockReason } from '../lib/providerCapability';
+import { quickComposeCanSend } from '../lib/quickCompose';
+
+const PROVIDER_LABELS: Record<ProviderId, string> = {
+  codex: 'Codex',
+  agy: 'AGY',
+  'claude-code': 'Claude Code',
+};
+
+export function QuickComposeView({ user }: { user: User }) {
+  const [hosts, setHosts] = useState<Host[]>([]);
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [selected, setSelected] = useState<SessionSummary | null>(null);
+  const [search, setSearch] = useState('');
+  const [message, setMessage] = useState('');
+  const [capability, setCapability] = useState<HostProviderCapability | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [capabilityLoading, setCapabilityLoading] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [warning, setWarning] = useState('');
+  const [error, setError] = useState('');
+  const messageRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    void api.hosts()
+      .then(({ hosts: result }) => {
+        if (active) setHosts(result);
+      })
+      .catch((cause) => {
+        if (active) setError(messageOf(cause, 'Could not load Hosts'));
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      void api.indexedSessions({ search, archived: '0', limit: 24 })
+        .then((result) => {
+          if (!active) return;
+          setSessions(result.sessions);
+          setWarning(result.warnings.length > 0 ? 'Some Hosts could not be searched.' : '');
+          setSelected((current) => current
+            ?? result.sessions.find((session) => session.provider === 'codex' || session.provider === 'agy')
+            ?? result.sessions[0]
+            ?? null);
+        })
+        .catch((cause) => {
+          if (active) {
+            setSessions([]);
+            setError(messageOf(cause, 'Could not search conversations'));
+          }
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    }, 120);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [search]);
+
+  useEffect(() => {
+    if (!selected?.hostId || !selected.provider) {
+      setCapability(null);
+      return;
+    }
+    let active = true;
+    setCapability(null);
+    setCapabilityLoading(true);
+    void api.providerCapabilities(selected.hostId)
+      .then(({ providers }) => {
+        if (!active) return;
+        setCapability(providers.find((item) => item.hostId === selected.hostId
+          && item.provider === selected.provider) ?? null);
+      })
+      .catch(() => {
+        if (active) setCapability(null);
+      })
+      .finally(() => {
+        if (active) setCapabilityLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selected?.hostId, selected?.provider]);
+
+  const hostById = useMemo(() => new Map(hosts.map((host) => [host.id, host])), [hosts]);
+  const canSend = quickComposeCanSend(selected?.provider, capability ?? undefined) && !capabilityLoading;
+  const slashBlockReason = nativeSlashBlockReason(capability ?? undefined);
+
+  const hide = () => {
+    void desktopBridge.hideQuickCompose?.();
+  };
+
+  const send = async () => {
+    if (!selected || !canSend || sending || !message.trim()) return;
+    if (slashBlockReason && isNativeSlashCommandCandidate(message)) {
+      setError(slashBlockReason);
+      messageRef.current?.focus();
+      return;
+    }
+    setSending(true);
+    setError('');
+    try {
+      const nativeId = selected.nativeId ?? selected.id;
+      if (selected.provider === 'agy') {
+        await api.agySend(
+          selected.hostId!,
+          selected.conversationId ?? nativeId,
+          message,
+        );
+      } else if (selected.provider === 'codex') {
+        await api.sendMessage(selected.hostId!, nativeId, { text: message });
+      }
+      setMessage('');
+      hide();
+    } catch (cause) {
+      setError(messageOf(cause, 'Could not send the message'));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const onMessageKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      void send();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      hide();
+    }
+  };
+
+  return (
+    <main className="quick-compose">
+      <header className="quick-compose__header">
+        <div className="quick-compose__title">
+          <strong>Quick Compose</strong>
+          <span>{user.username}</span>
+        </div>
+        <button className="icon-button" type="button" aria-label="Close Quick Compose" onClick={hide}>
+          <X size={15} aria-hidden="true" />
+        </button>
+      </header>
+
+      <label className="quick-compose__search">
+        <Search size={15} aria-hidden="true" />
+        <input
+          aria-label="Search conversations"
+          placeholder="Search conversations"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          autoComplete="off"
+        />
+        {loading ? <LoaderCircle className="quick-compose__spinner" size={14} aria-label="Searching" /> : null}
+      </label>
+
+      <section className="quick-compose__results" aria-label="Recent conversations">
+        {sessions.map((session) => {
+          const provider = session.provider;
+          const host = session.hostId ? hostById.get(session.hostId) : null;
+          const isSelected = selected?.identityKey === session.identityKey;
+          return (
+            <button
+              className={`quick-compose__result${isSelected ? ' quick-compose__result--selected' : ''}`}
+              type="button"
+              key={session.identityKey ?? `${session.hostId}:${session.id}`}
+              aria-pressed={isSelected}
+              onClick={() => {
+                setSelected(session);
+                setError('');
+                window.setTimeout(() => messageRef.current?.focus(), 0);
+              }}
+            >
+              <span className="quick-compose__result-main">
+                <strong>{session.title || 'Untitled conversation'}</strong>
+                <span>{host?.name ?? session.hostName ?? 'Unknown Host'} · {provider ? PROVIDER_LABELS[provider] : 'Unknown Provider'}</span>
+              </span>
+              <span className={`quick-compose__status quick-compose__status--${session.status}`}>
+                {session.status}
+              </span>
+            </button>
+          );
+        })}
+        {!loading && sessions.length === 0 ? (
+          <div className="quick-compose__empty">No matching conversations</div>
+        ) : null}
+      </section>
+
+      <section className="quick-compose__editor" aria-label="Message">
+        <div className="quick-compose__target">
+          <span>To</span>
+          <strong>{selected?.title ?? 'Select a conversation'}</strong>
+          {selected?.provider ? <span>{PROVIDER_LABELS[selected.provider]}</span> : null}
+        </div>
+        <textarea
+          ref={messageRef}
+          aria-label="Message"
+          placeholder="Write a message"
+          value={message}
+          onChange={(event) => {
+            setMessage(event.target.value);
+            if (error) setError('');
+          }}
+          onKeyDown={onMessageKeyDown}
+          disabled={!selected || !canSend || sending}
+          rows={4}
+        />
+        {warning ? <div className="quick-compose__notice">{warning}</div> : null}
+        {selected && !capabilityLoading && !canSend ? (
+          <div className="quick-compose__notice">Sending is not available for this Provider on the selected Host.</div>
+        ) : null}
+        {error ? <div className="quick-compose__error" role="alert">{error}</div> : null}
+        <div className="quick-compose__actions">
+          <span>{selected ? hostById.get(selected.hostId ?? '')?.status ?? 'unknown' : ''}</span>
+          <button
+            className="button button--accent"
+            type="button"
+            disabled={!canSend || sending || !message.trim()}
+            onClick={() => void send()}
+          >
+            {sending ? <LoaderCircle className="quick-compose__spinner" size={14} aria-hidden="true" /> : <Send size={14} aria-hidden="true" />}
+            Send
+          </button>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function messageOf(cause: unknown, fallback: string): string {
+  if (cause instanceof ApiError) return cause.message;
+  if (cause instanceof Error && cause.message) return cause.message;
+  return fallback;
+}

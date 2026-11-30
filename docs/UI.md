@@ -11,7 +11,8 @@ paragraphs about the product inside the app.
 Layout:
 
 - Desktop (>= 1024px): three columns. Left rail 280px (`hosts` switcher at top,
-  search, session list grouped by host, footer with host status and settings),
+  search, session list grouped by logical project with Host/Provider shown per
+  row, footer with host status and settings),
   center transcript (fluid), right panel 320px for artifacts/diffs/approvals
   detail, collapsible.
 - Tablet / narrow desktop (640-1023px): rail collapses to an icon strip; right
@@ -59,14 +60,133 @@ State rules:
 
 - The session list shows a live dot and an elapsed timer only when the server
   says a turn is running; never infer running state from the local clock alone.
+- The running mark is a terminal condition, not a decoration: when the server
+  reports the turn finished, failed or unknown, the dot and timer leave with
+  it. AGY sessions in particular should not keep a blue running dot after their
+  stream goes idle; this is an unverified status-model requirement, not a
+  behavior changed by the UI-only slice. An `unknown` state is neutral, never a
+  spinner.
 - Unread dots are client-side `localStorage`, cleared when a session is opened.
 - A dropped SSE connection shows a reconnect chip and retries with
   `Last-Event-ID`; it must not blank the transcript.
 - Empty states: no hosts -> one line plus "Add host" action; no sessions ->
-  one line; no session selected -> keep the rail usable.
+  one line inside Recent sessions; no session selected -> the main pane shows a
+  `Recent sessions` section (or `No hosts configured` with `Add host` when
+  empty) and the rail stays usable.
 
 Accessibility:
 
 - Every icon-only button has `aria-label` and a `title`.
 - Focus ring visible on keyboard focus for all interactive controls.
 - Contrast >= 4.5:1 for body text on surfaces.
+
+## Session rows (WP2.4 follow-up)
+
+- A session row is a title and one muted metadata line: provider, host, state
+  and relative activity time. Do not stack a second badge block under the
+  title. When the rail is narrow, drop the host label before wrapping the
+  metadata onto another line; the row keeps a stable height.
+- Unread and running marks stay inside that metadata line, next to the time.
+  They are status, not navigation: they must not displace the title or change
+  the row's hit target.
+- Archived rows remain selectable and keep the same metadata line. The archive
+  view uses the same row component as the active list, including the action.
+
+Filters:
+
+- Filters are a disclosure, closed on first render even when a query already
+  carries an active filter. The trigger is an icon-only button with
+  `aria-label`/`title` "Session filters", `aria-expanded`, and a visible
+  active-count badge; opening it must not scroll the list or change selection.
+- `Escape` closes the open filter disclosure. The drawer closes through its own
+  close control; it is not closed by the same shortcut.
+- Search is the primary control; filters refine it. A filter change keeps the
+  current selection unless that session is filtered out; then the transcript
+  shows the neutral empty state rather than an error.
+
+Archive action:
+
+- Archive/unarchive is revealed on desktop when the row is hovered or holds
+  focus (`focus-within`), and is always visible on coarse-pointer/touch
+  layouts. Selection alone does not reveal it. It is never hover-only on touch:
+  a phone user must be able to archive without a desktop pointer.
+- The action is icon-only with `aria-label` and `title` naming the session and
+  the direction. It sends only Hub metadata; it never sends an archive command
+  to a CLI and never claims remote success while the Host is offline.
+
+## Inspector
+
+- The right inspector is closed on initial load and after switching sessions.
+  It opens only from an explicit artifacts or terminal action, and opening one
+  mode replaces the other rather than stacking panels.
+- Streaming text, media arrival, approvals and observer events do not force it
+  open. Those surfaces live in the transcript; the inspector is opt-in.
+- Closing the inspector is not a session mutation. It must not interrupt a
+  turn, clear unread state or discard a draft.
+
+## Keyboard
+
+- `Ctrl+K` / `Cmd+K` is handled once at the workbench level, so it works at
+  every width. With the rail mounted it focuses the rail search; with the rail
+  collapsed into a drawer it opens the drawer and focuses that search.
+- `Escape` closes the open filter disclosure, not the drawer. Neither shortcut
+  sends a message or changes the selected session.
+
+## Composer capability warnings
+
+- A slash or capability warning is derived from the current draft text plus the
+  selected Provider/Host descriptor. It is not an accumulated event: editing
+  the draft so it no longer matches, or changing capability by switching
+  session, clears the warning.
+- A rejected slash send leaves an inline explanation for that attempt only. The
+  next valid edit or send starts without the old error, and the warning never
+  outlives the capability state that produced it.
+
+## Reference notes (visual inspiration only)
+
+These are grounded observations from the upstream primary docs, not product
+requirements and not copied behavior.
+
+- T3 Code separates Active from a Working section, treats archive as an
+  explicit lifecycle (archived threads leave sidebar and search), and exposes
+  one command palette for threads and environments. Its thread sidebar and
+  composer docs also describe queue/steer as a per-client default.
+  https://github.com/pingdotgg/t3code/blob/main/docs/user/thread-sidebar.md
+  https://github.com/pingdotgg/t3code/blob/main/docs/user/composer.md
+- T3 Code's Diff pane treats diff source selection (turn, uncommitted, branch,
+  commits) and diff layout as explicit settings, with line-specific review
+  comments attaching to the composer as chips.
+  https://github.com/pingdotgg/t3code/blob/main/docs/user/diffs.md
+- Paseo's design doc derives hierarchy from weight and color rather than size,
+  allows at most one accent CTA per surface, and keeps touch controls at the
+  44pt hit region. Its mobile panel doc models left list, center content and
+  right explorer as one selection with one normalized position, so two drawers
+  cannot both claim to be open.
+  https://github.com/getpaseo/paseo/blob/main/docs/design.md
+  https://github.com/getpaseo/paseo/blob/main/docs/mobile-panels.md
+- Paseo's running-indicator doc stops perpetual animation under reduced motion,
+  when hidden or backgrounded, and animates transform/opacity only. Use this as
+  a cost rule for a live dot, not as a reason to keep a stale one.
+  https://github.com/getpaseo/paseo/blob/main/docs/running-indicators.md
+
+## Verification state
+
+- WP2.4a sidebar/composer convergence and the WP6.1 keyboard/filter follow-up
+  were implemented and verified on 2026-12-01. Checks: `npm run build`,
+  `npm run typecheck`, `npm test` 350/350, `node --check` and
+  `git diff --check`; `node scripts/smoke-provider-ui.mjs` passed in Edge at
+  1440px, 390px and 820px touch.
+- Smoke coverage: Recent sessions heading and empty state at all three widths;
+  closed filter disclosure, its active count and request filters; desktop
+  `Ctrl+K` focus; 390px drawer open plus search focus; default-closed artifact
+  inspector and slash warning/clearing at desktop; touch archive visibility at
+  820px. AGY run-to-idle dot/timer cleanup was not asserted, and this slice did
+  not change status logic.
+- This was browser verification only. No WinApp package was installed or
+  launched, so native shortcut/window behavior is not claimed here. WP2.4,
+  WP6.1 and WP1.6 as whole items stay open. The separate 0.1.5 delivery is
+  build-only: isolated bundle, unsigned installers, no install, launch or
+  deployment; details are recorded in `docs/progress.md`.
+- Smoke scope: the isolated fixture search targets only the Codex fixture host.
+  Overlapping or all-host fixture searches could stall; the cause is not
+  established. All-host live connector search is therefore not verified.

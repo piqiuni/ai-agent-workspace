@@ -1,5 +1,37 @@
 # 开发进度
 
+- 2026-12-01 WP2.4a/WP6.1b UI 收敛切片完成：侧栏会话行改为标题加一行
+  Provider/Host/状态/时间元数据；筛选闭合披露并显示 active 数量；触控设备归档动作常驻；
+  Inspector 初始与切换会话后默认关闭；工作台级 `Ctrl/Cmd+K` 在窄屏打开抽屉并聚焦搜索；
+  slash 警示从当前草稿与 capability 派生。AGY 蓝点仍按服务端状态通信，本切片未改状态逻辑，
+  运行到结束的清理仍属于未验证状态规范。
+  验证：`npm run build`、`npm run typecheck`、`npm test` 350/350、`node --check`、
+  `git diff --check` 通过；`node scripts/smoke-provider-ui.mjs` 在 Edge 1440px、390px 和
+  820px touch 通过。smoke 断言范围：三档宽度 Recent sessions 空态；筛选默认闭合、计数与
+  请求参数；桌面 `Ctrl+K` 聚焦；390px 抽屉打开并聚焦搜索；桌面 Inspector 默认关闭与 slash
+  警示清除；820px touch 归档可见。AGY 运行到结束的蓝点/计时未断言。
+- smoke 范围：隔离 fixture 的搜索只指向 Codex fixture host；重叠或 all-host fixture 查询
+  可能卡住，原因尚未确定，因此 all-host live connector 搜索未验证，不能视为真实多 Host
+  搜索验收。WP2.4、WP6.1、WP1.6 与 Issue/Milestone 状态不变。
+  上游参考仅使用 T3 Code 的 thread sidebar/composer/diffs 文档与 Paseo 的
+  design/mobile panels/running indicators 文档作视觉线索，不引入其许可证下的代码。
+  本轮未提交、未推送、未改 GitHub Issue/Project。
+- 2026-12-01 Windows `0.1.5` build-only delivery：隔离现有运行实例，`cargo check` 与
+  `npm run tauri:build` 通过，产物位于 `artifacts/windows-0.1.5-delivery-20261201/`：
+  `AI Agent Workspace_0.1.5_x64_en-US.msi` 90,428,702 B（86.24 MiB）与
+  `AI Agent Workspace_0.1.5_x64-setup.exe` 45,625,611 B（43.51 MiB）。MSI、NSIS 与
+  executable 文件版本均为 `0.1.5`，`SHA256SUMS.txt` 已生成；两个安装包均未签名。
+  本轮未安装、未升级、未启动 App，原生安装/升级与全局快捷键交互未检查；这是构建交付，
+  不表示部署或 Release 完成。
+- 2026-12-01 WP1.6 Windows Quick Compose：新增 `Ctrl+Shift+Space` 轻窗口、会话搜索与
+  基于 Host/Provider capability 的发送门禁；未验证/不支持的 Provider 不可写，原生 slash
+  不支持时明确拦截。版本升至 `0.1.4`。验证：`npm test` 350/350、`npm run typecheck`、
+  `npm run smoke:quick-compose`（Edge，搜索、能力拒绝、slash 防护、AGY 发送及 1440px/390px）、
+  `cargo check` 与 MSI/NSIS Release 构建通过。安装包位于
+  `artifacts/windows-0.1.4-quick-compose-20261201/`，MSI 84.42 MiB、NSIS 42.75 MiB；
+  release exe ProductVersion/FileVersion 均为 `0.1.4`。未安装或升级，也未在真实桌面会话
+  中手工验收全局快捷键；现有 App/Gateway 未触碰。GitHub WP1.6 Issue #15 已加入 M1
+  Project，状态 Review。
 - 2026-12-01 Windows `0.1.3` delivery build：版本已同步 package、Cargo 与 Tauri 配置；
   MSI（83.90 MiB）与 NSIS（42.25 MiB）构建成功，release exe 的 ProductVersion/FileVersion
   均为 `0.1.3`。产物保存在忽略目录

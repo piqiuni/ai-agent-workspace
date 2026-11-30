@@ -60,6 +60,32 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     });
     await page.goto(url);
     const workbench = page.locator(".workbench");
+    const empty = workbench.locator(".workbench-empty");
+    await empty.waitFor();
+    await empty.getByRole("heading", { name: "Recent sessions", exact: true }).waitFor();
+    const recent = empty.locator("section[aria-label=\"Recent sessions\"]");
+    await recent.waitFor();
+    const recentRow = recent.getByRole("button", { name: /Resource baseline conversation/ });
+    await recentRow.waitFor();
+    assert.equal(await recentRow.isEnabled(), true);
+    if (width === 390) {
+      assert.equal(await recent.locator(".recent-session .status-dot").first().isVisible(), true);
+      assert.equal(
+        await recent
+          .locator(".recent-session__time")
+          .first()
+          .evaluate((element) => getComputedStyle(element).whiteSpace),
+        "nowrap",
+      );
+    }
+    await recentRow.click();
+    await empty.waitFor({ state: "detached" });
+    await page
+      .locator(".workbench-title-text")
+      .filter({ hasText: "Resource baseline conversation" })
+      .waitFor();
+    await page.reload();
+    await empty.waitFor();
     if (width !== 390) {
       await page.getByRole("button", { name: "Settings" }).click();
       const settings = page.getByRole("dialog", { name: "Settings" });
@@ -97,7 +123,9 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     if (width === 390) {
       await workbench.getByRole("button", { name: "Open session list" }).click();
     }
-    const conversation = page.getByRole("button", { name: /^Resource baseline conversation/ });
+    const conversation = page.locator(
+      '.rail-list:visible button.session-row[title="Resource baseline conversation"]',
+    ).first();
     const [scoped] = await Promise.all([
       page.waitForResponse((response) => {
         const requestUrl = new URL(response.url());
@@ -112,9 +140,13 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     const codexCapability = providers.find((descriptor) => descriptor.provider === "codex");
     assert.equal(codexCapability?.runtimeStatus, "online");
     assert.equal(codexCapability?.version, "0.172.0");
-    const capabilityChips = page.locator(".composer-capability .composer-capability-chip");
-    await capabilityChips.filter({ hasText: "Native / · Not supported" }).waitFor();
-    await capabilityChips.filter({ hasText: "Native @ · Not supported" }).waitFor();
+    if (width !== 390) {
+      const artifactsToggle = page.getByRole("button", { name: "Show artifacts", exact: true });
+      await artifactsToggle.waitFor();
+      assert.equal(await page.locator("aside.artifact-panel").count(), 0);
+    }
+    assert.equal(await page.locator(".composer-capability .composer-capability-chip").count(), 0);
+    assert.equal(await page.locator(".composer-capability-warning").count(), 0);
     const input = page.getByRole("textbox", { name: "Message", exact: true });
     await input.fill("/model");
     await page.getByRole("button", { name: "Send message (Ctrl+Enter)", exact: true }).click();
@@ -122,6 +154,8 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     assert.equal(messagePosts, 0);
     assert.equal(await input.inputValue(), "/model");
     await input.fill("Review @example");
+    assert.equal(await page.locator(".composer-error").count(), 0);
+    assert.equal(await page.locator(".composer-capability-warning").count(), 0);
     await page.getByRole("button", { name: /example\.ts/ }).click();
     assert.equal(await input.inputValue(), "Review @src/example.ts ");
 
@@ -130,7 +164,9 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     if (width === 390) {
       await workbench.getByRole("button", { name: "Open session list" }).click();
     }
-    await page.getByRole("button", { name: /^Resource baseline conversation/ }).click();
+    await page.locator(
+      '.rail-list:visible button.session-row[title="Resource baseline conversation"]',
+    ).click();
     await page.waitForFunction(
       () => document.querySelector('[aria-label="Message"]')?.value === "Review @src/example.ts ",
     );
@@ -153,16 +189,28 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     await activeRow.waitFor({ state: "detached" });
 
     if (width === 390) {
-      await page.locator('button[aria-label="Open session list"]:visible').first().click();
+      await page.keyboard.press("Control+K");
     }
     const rail = width === 390
       ? page.locator("aside.rail--drawer")
       : page.locator("aside.rail").first();
     await rail.waitFor();
+    // Keep every rail query scoped to the Codex fixture. A fresh all-host
+    // index waits on the fixture's live AGY connector and would wedge.
+    await rail.getByLabel("Host", { exact: true }).selectOption(hosts.codex);
     const search = rail.getByRole("searchbox", { name: "Search sessions" });
+    const filtersToggle = rail.getByRole("button", { name: "Session filters", exact: true });
+    await filtersToggle.waitFor();
     const providerFilter = rail.getByLabel("Provider filter", { exact: true });
     const statusFilter = rail.getByLabel("Status filter", { exact: true });
     const projectFilter = rail.getByLabel("Project filter", { exact: true });
+    assert.equal(await filtersToggle.getAttribute("aria-expanded"), "false");
+    assert.equal(await filtersToggle.getAttribute("aria-controls"), "rail-session-filters");
+    assert.equal(await providerFilter.isVisible(), false);
+    assert.equal(await statusFilter.isVisible(), false);
+    assert.equal(await projectFilter.isVisible(), false);
+    await filtersToggle.click();
+    assert.equal(await filtersToggle.getAttribute("aria-expanded"), "true");
     assert.equal(await providerFilter.isVisible(), true);
     assert.equal(await statusFilter.isVisible(), true);
     assert.equal(await projectFilter.isVisible(), true);
@@ -197,8 +245,12 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     ]);
     assert.equal(statusResponse.status(), 200);
 
-    await providerFilter.selectOption("all");
-    await statusFilter.selectOption("all");
+    await providerFilter.focus();
+    await page.keyboard.press("Escape");
+    assert.equal(await filtersToggle.getAttribute("aria-expanded"), "false");
+    assert.equal(await providerFilter.isVisible(), false);
+
+    await page.waitForTimeout(1_000);
     await search.fill("Resource baseline");
     const [searchResponse] = await Promise.all([
       page.waitForResponse((response) => {
@@ -208,10 +260,29 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
           requestUrl.searchParams.get("q") === "Resource baseline" &&
           requestUrl.searchParams.get("archived") === "0"
         );
-      }),
+      }, { timeout: 30_000 }),
       page.waitForTimeout(300),
     ]);
     assert.equal(searchResponse.status(), 200);
+    // A search-expanded project may toggle locally, but never rewrites the
+    // persistent collapsed set.
+    const projectHead = rail.locator("button.project-head").first();
+    await projectHead.waitFor();
+    assert.equal(await projectHead.getAttribute("aria-expanded"), "true");
+    const collapsedKey = "codex.rail.collapsedProjects";
+    const persistedCollapsed = await page.evaluate(
+      (key) => window.localStorage.getItem(key),
+      collapsedKey,
+    );
+    await projectHead.click();
+    assert.equal(await projectHead.getAttribute("aria-expanded"), "false");
+    assert.equal(
+      await page.evaluate((key) => window.localStorage.getItem(key), collapsedKey),
+      persistedCollapsed,
+    );
+    await projectHead.click();
+    assert.equal(await projectHead.getAttribute("aria-expanded"), "true");
+
     const firstResult = rail.locator(".rail-list button.session-row").first();
     await firstResult.waitFor();
     await search.press("ArrowDown");
@@ -224,6 +295,52 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.deepEqual(errors, []);
     console.log(`Provider UI passed at ${width}px.`);
+  } finally {
+    await context.close();
+  }
+}
+
+async function verifyTabletTouch(browser, url, storageState) {
+  const context = await browser.newContext({
+    storageState,
+    viewport: { width: 820, height: 1000 },
+    hasTouch: true,
+  });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(12_000);
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto(url);
+    const empty = page.locator(".workbench-empty");
+    await empty.waitFor();
+    const recent = empty.locator('section[aria-label="Recent sessions"]');
+    await recent.waitFor();
+    assert.equal(
+      await page.evaluate(() => window.matchMedia("(pointer: coarse)").matches),
+      true,
+    );
+    await page.getByRole("button", { name: "Open session list" }).click();
+    const rail = page.locator("aside.rail--drawer");
+    await rail.waitFor();
+    const row = rail
+      .locator(".session-row-wrap")
+      .filter({ has: page.getByRole("button", { name: /Resource baseline conversation/ }) })
+      .first();
+    const archive = row.getByRole("button", { name: /^Archive / });
+    await archive.waitFor();
+    const style = await archive.evaluate((element) => ({
+      opacity: getComputedStyle(element).opacity,
+      pointerEvents: getComputedStyle(element).pointerEvents,
+    }));
+    assert.deepEqual(style, { opacity: "1", pointerEvents: "auto" });
+    const archiveBox = await archive.boundingBox();
+    const timeBox = await row.locator(".session-time").boundingBox();
+    assert.ok(archiveBox && timeBox);
+    assert.ok(archiveBox.x >= timeBox.x + timeBox.width - 1);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    assert.deepEqual(errors, []);
+    console.log("Provider UI tablet touch passed at 820px.");
   } finally {
     await context.close();
   }
@@ -296,6 +413,7 @@ try {
   agentPoll = { stop, poll };
   await verifyPage(browser, url, storageState, { codex: codex.id, agy: agy.id }, 1440, fixture);
   await verifyPage(browser, url, storageState, { codex: codex.id, agy: agy.id }, 390, fixture);
+  await verifyTabletTouch(browser, url, storageState);
 } finally {
   agentPoll?.stop.abort();
   try {

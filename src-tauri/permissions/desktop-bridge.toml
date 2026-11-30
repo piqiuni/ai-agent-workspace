@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-desktop-bridge"
+description = "Allows the UI to read and restart the Gateway and hide Quick Compose."
+commands.allow = ["gateway_status", "restart_gateway", "hide_quick_compose"]

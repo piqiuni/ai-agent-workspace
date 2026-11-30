@@ -18,6 +18,7 @@ export interface DesktopBridge {
   openExternal(url: string): void;
   gatewayStatus?: () => Promise<GatewayStatus | null>;
   restartGateway?: () => Promise<GatewayStatus | null>;
+  hideQuickCompose?: () => Promise<void>;
 }
 
 export function createBrowserDesktopBridge(target?: Window): DesktopBridge {
@@ -78,6 +79,13 @@ export async function configureDesktopRuntime(): Promise<void> {
         };
       }
     },
+    async hideQuickCompose() {
+      try {
+        await invoke('hide_quick_compose');
+      } catch {
+        // A browser preview has no native Quick Compose window to hide.
+      }
+    },
   });
 }
 
@@ -91,4 +99,5 @@ export const desktopBridge: DesktopBridge = {
   openExternal: (url) => activeDesktopBridge.openExternal(url),
   gatewayStatus: () => activeDesktopBridge.gatewayStatus?.() ?? Promise.resolve(null),
   restartGateway: () => activeDesktopBridge.restartGateway?.() ?? Promise.resolve(null),
+  hideQuickCompose: () => activeDesktopBridge.hideQuickCompose?.() ?? Promise.resolve(),
 };

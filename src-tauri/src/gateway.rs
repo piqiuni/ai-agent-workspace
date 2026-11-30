@@ -11,7 +11,7 @@ use std::{
 };
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use url::Url;
 
 const DEFAULT_PORT: u16 = 8060;
@@ -297,6 +297,7 @@ pub struct GatewayState {
 
 struct GatewayControl {
     manager: Mutex<GatewayManager>,
+    quick_compose: Mutex<()>,
     status: RwLock<GatewayStatus>,
 }
 
@@ -307,12 +308,69 @@ impl Default for GatewayState {
             inner: Arc::new(GatewayControl {
                 status: RwLock::new(manager.status()),
                 manager: Mutex::new(manager),
+                quick_compose: Mutex::new(()),
             }),
         }
     }
 }
 
 impl GatewayState {
+    pub fn toggle_quick_compose(&self, app: &AppHandle) -> Result<(), String> {
+        let _guard = self
+            .inner
+            .quick_compose
+            .lock()
+            .map_err(|_| "Quick Compose window lock is unavailable".to_string())?;
+        if let Some(window) = app.get_webview_window("quick-compose") {
+            if window.is_visible().unwrap_or(false) {
+                return window.hide().map_err(|error| error.to_string());
+            }
+            window.show().map_err(|error| error.to_string())?;
+            return window.set_focus().map_err(|error| error.to_string());
+        }
+
+        let status = self.status();
+        if status.phase != "ready" {
+            if let Some(window) = app.get_webview_window("main") {
+                window.show().map_err(|error| error.to_string())?;
+                window.set_focus().map_err(|error| error.to_string())?;
+                return Ok(());
+            }
+            return Err("Gateway is not ready".to_string());
+        }
+
+        let main = app
+            .get_webview_window("main")
+            .ok_or_else(|| "Main application window is unavailable".to_string())?;
+        let base_url = status
+            .base_url
+            .ok_or_else(|| "Gateway URL is unavailable".to_string())?;
+        let mut url = if cfg!(debug_assertions) {
+            main.url().map_err(|error| error.to_string())?
+        } else {
+            Url::parse(&base_url).map_err(|error| error.to_string())?
+        };
+        url.query_pairs_mut().append_pair("quick", "1");
+
+        WebviewWindowBuilder::new(app, "quick-compose", WebviewUrl::External(url))
+            .title("Quick Compose")
+            .inner_size(640.0, 560.0)
+            .min_inner_size(520.0, 440.0)
+            .resizable(true)
+            .always_on_top(true)
+            .center()
+            .build()
+            .map(|_| ())
+            .map_err(|error| format!("Could not open Quick Compose: {error}"))
+    }
+
+    pub fn hide_quick_compose(&self, app: &AppHandle) -> Result<(), String> {
+        let window = app
+            .get_webview_window("quick-compose")
+            .ok_or_else(|| "Quick Compose window is unavailable".to_string())?;
+        window.hide().map_err(|error| error.to_string())
+    }
+
     pub fn start_background(&self, app: AppHandle) {
         let state = self.clone();
         thread::spawn(move || {

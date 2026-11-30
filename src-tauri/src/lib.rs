@@ -1,11 +1,13 @@
 mod gateway;
 
 use gateway::{GatewayState, GatewayStatus};
+use std::thread;
 use tauri::{
     Manager, RunEvent, State, WindowEvent,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 #[tauri::command]
 fn gateway_status(state: State<'_, GatewayState>) -> GatewayStatus {
@@ -15,6 +17,14 @@ fn gateway_status(state: State<'_, GatewayState>) -> GatewayStatus {
 #[tauri::command]
 fn restart_gateway(app: tauri::AppHandle, state: State<'_, GatewayState>) -> GatewayStatus {
     state.restart(&app)
+}
+
+#[tauri::command]
+fn hide_quick_compose(
+    app: tauri::AppHandle,
+    state: State<'_, GatewayState>,
+) -> Result<(), String> {
+    state.hide_quick_compose(&app)
 }
 
 fn show_main(app: &tauri::AppHandle) {
@@ -64,9 +74,14 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             show_main(app);
         }))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(GatewayState::default())
-        .invoke_handler(tauri::generate_handler![gateway_status, restart_gateway])
+        .invoke_handler(tauri::generate_handler![
+            gateway_status,
+            restart_gateway,
+            hide_quick_compose
+        ])
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -76,6 +91,23 @@ pub fn run() {
                 )?;
             }
             install_tray(app)?;
+            let shortcut_result = app.global_shortcut().on_shortcut(
+                "CTRL+SHIFT+SPACE",
+                |app, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        let app = app.clone();
+                        thread::spawn(move || {
+                            let state = app.state::<GatewayState>();
+                            if let Err(error) = state.toggle_quick_compose(&app) {
+                                log::warn!("Could not toggle Quick Compose: {error}");
+                            }
+                        });
+                    }
+                },
+            );
+            if let Err(error) = shortcut_result {
+                log::warn!("Could not register Ctrl+Shift+Space: {error}");
+            }
             app.state::<GatewayState>()
                 .start_background(app.handle().clone());
             Ok(())
