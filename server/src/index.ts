@@ -40,6 +40,11 @@ import {
   codexTerminalRouter,
   handleCodexTerminalUpgrade,
 } from "./codexTerminal.js";
+import {
+  claudeTerminalRouter,
+  closeClaudeTerminals,
+  handleClaudeTerminalUpgrade,
+} from "./claudeTerminal.js";
 import { env } from "./env.js";
 import { apiErrorContract, apiErrorHandler } from "./apiErrors.js";
 import { idempotencyContract } from "./idempotency.js";
@@ -182,6 +187,7 @@ app.use("/api/users", usersRouter);
 app.use("/api/agents", agentsRouter);
 app.use("/api/hosts", hostsRouter);
 app.use("/api/hosts", sessionsRouter);
+app.use("/api/hosts", claudeTerminalRouter);
 app.use("/api/hosts", codexTerminalRouter);
 app.use("/api/hosts", agyRouter);
 app.use("/api/hosts", requestsRouter);
@@ -295,6 +301,7 @@ server.on("upgrade", (request, socket, head) => {
     socket.destroy();
     return;
   }
+  if (handleClaudeTerminalUpgrade(request, socket, head)) return;
   if (handleCodexTerminalUpgrade(request, socket, head)) return;
   if (pathname !== "/api/agent/ws") {
     handleServiceUpgrade(request, socket, head);
@@ -353,6 +360,7 @@ const shutdown = (): void => {
     ...serviceSocketServer.clients,
   ];
   closeCodexTerminals();
+  closeClaudeTerminals();
   for (const client of clients) {
     if (client.readyState === WebSocket.OPEN) {
       client.close(1001, "Gateway shutting down");

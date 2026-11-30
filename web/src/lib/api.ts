@@ -581,6 +581,7 @@ export interface SessionResponse {
   session: SessionSummary;
   turns: Turn[];
   nextCursor: string | null;
+  warning?: string | null;
 }
 
 export interface SendMessageInput {
@@ -1463,6 +1464,23 @@ export const api = {
   },
 
   async stopCodexTerminal(hostId: string, sessionId: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/terminal`,
+      { method: 'DELETE' },
+    );
+  },
+
+  async startClaudeTerminal(
+    hostId: string,
+    sessionId: string,
+  ): Promise<{ terminalId: string; cwd: string; running: boolean }> {
+    return request<{ terminalId: string; cwd: string; running: boolean }>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/terminal`,
+      jsonBody({}),
+    );
+  },
+
+  async stopClaudeTerminal(hostId: string, sessionId: string): Promise<{ ok: boolean }> {
     return request<{ ok: boolean }>(
       `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/terminal`,
       { method: 'DELETE' },

@@ -5,6 +5,7 @@ import { getHost, getMediaRef, getWorkspace, type HostRow } from "../db.js";
 import { env } from "../env.js";
 import { connectionFor, newClientMessageId } from "../hub.js";
 import { agySessionId, hostSupportsAgy, openAgyConversation, snapshotAgyState } from "../agy.js";
+import { ClaudeTranscriptError, readClaudeTranscript } from "../claude.js";
 import {
   cachedSession,
   cachedSummary,
@@ -57,14 +58,22 @@ export function invalidateSessionListCache(userId: string, hostId: string): void
 }
 
 sessionsRouter.use("/:id/sessions/:sid", requireUser, (req: Request, res: Response, next) => {
-  if (String(req.params.sid).startsWith("claude:")) {
-    res.status(409).json({
-      error: "Claude Code session discovery is read-only",
-      code: "conflict",
-    });
+  if (!String(req.params.sid).startsWith("claude:")) {
+    next();
     return;
   }
-  next();
+  const remainder = req.url.split("?")[0];
+  const transcriptRead = req.method === "GET" && (remainder === "" || remainder === "/");
+  const nativeTerminal = remainder === "/terminal" &&
+    (req.method === "POST" || req.method === "DELETE");
+  if (transcriptRead || nativeTerminal) {
+    next();
+    return;
+  }
+  res.status(409).json({
+    error: "Claude Code sessions only support transcript reads and the native terminal",
+    code: "conflict",
+  });
 });
 
 function streamBuffer(key: string): StreamBuffer {
@@ -444,6 +453,27 @@ sessionsRouter.get("/:id/models", requireUser, async (req: Request, res: Respons
 sessionsRouter.get("/:id/sessions/:sid", requireUser, async (req: Request, res: Response) => {
   const context = hostOr404(req, res);
   if (!context?.host) return;
+  const sessionId = String(req.params.sid);
+  if (sessionId.startsWith("claude:")) {
+    try {
+      const result = await readClaudeTranscript(
+        context.host.config,
+        sessionId.slice("claude:".length),
+        { turns: Number(req.query.turns ?? 20) },
+      );
+      res.json(result);
+    } catch (error) {
+      if (error instanceof ClaudeTranscriptError) {
+        res.status(error.status).json({ error: error.message, code: error.code });
+        return;
+      }
+      res.status(502).json({
+        error: "could not read Claude Code session transcript",
+        code: "upstream_failed",
+      });
+    }
+    return;
+  }
   const connection = connectionFor(context.userId, context.host);
   try {
     const result = await readSession(connection, context.host.id, String(req.params.sid), {

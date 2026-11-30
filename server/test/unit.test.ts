@@ -402,6 +402,7 @@ test("shared API vocabulary keeps provider, ownership and error values stable", 
     "fork",
     "slash",
     "mention",
+    "terminal",
   ]);
   assert.deepEqual(contracts.SESSION_OWNERSHIPS, [
     "hub-owned",

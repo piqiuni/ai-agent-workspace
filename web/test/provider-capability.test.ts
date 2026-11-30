@@ -33,6 +33,7 @@ function descriptor(
       fork: "unsupported",
       slash: "unsupported",
       mention: "unsupported",
+      terminal: "unsupported",
       ...overrides,
     },
     probe: null,

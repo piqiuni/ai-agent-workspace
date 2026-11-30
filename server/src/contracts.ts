@@ -15,6 +15,7 @@ export const PROVIDER_CAPABILITIES = [
   "fork",
   "slash",
   "mention",
+  "terminal",
 ] as const;
 export type ProviderCapability = (typeof PROVIDER_CAPABILITIES)[number];
 

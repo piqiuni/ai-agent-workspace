@@ -1,0 +1,248 @@
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { pathToFileURL } from "node:url";
+import { prepareServerDist } from "./dist-fixture.ts";
+
+const distDir = prepareServerDist();
+const distModule = (name: string) => pathToFileURL(path.join(distDir, name)).href;
+
+const dataDir = path.join(os.tmpdir(), `codex-hub-claude-terminal-${crypto.randomUUID()}`);
+fs.mkdirSync(dataDir, { recursive: true });
+process.env.CODEX_HUB_DATA = dataDir;
+
+const {
+  db,
+  createUser,
+  getHost,
+  insertHost,
+  insertWorkspace,
+  savePathMapping,
+} = await import(distModule("db.js"));
+const {
+  prepareClaudeTerminalLaunch,
+  claudeChildEnvironment,
+  openClaudeTerminal,
+  handleClaudeTerminalUpgrade,
+} = await import(distModule("claudeTerminal.js"));
+const { HostDisabledError } = await import(distModule("hostDisabled.js"));
+import type { HostRow } from "../../server/src/db.js";
+
+const platform = process.platform === "win32" ? "win32" : "posix";
+const caseSensitivity =
+  process.platform === "win32" ? "insensitive" : process.platform === "darwin" ? "unknown" : "sensitive";
+
+createUser({
+  id: "user-claude-terminal",
+  username: "claude-terminal-fixture",
+  passwordHash: "unused",
+  role: "admin",
+});
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "claude-terminal-root-"));
+const claudeHome = path.join(os.tmpdir(), `claude-terminal-home-${crypto.randomUUID()}`);
+const project = path.join(claudeHome, "projects", "fixture-project");
+fs.mkdirSync(project, { recursive: true });
+fs.writeFileSync(
+  path.join(project, "session-1.jsonl"),
+  JSON.stringify({
+    type: "user",
+    uuid: "user-1",
+    timestamp: "2026-11-27T10:00:00.000Z",
+    cwd: root,
+    message: { role: "user", content: [{ type: "text", text: "fixture prompt" }] },
+  }),
+);
+
+const host = insertHost("user-claude-terminal", "host-claude-terminal", {
+  name: "Claude terminal fixture",
+  kind: "local",
+  claudeHome,
+  claudeBin: "claude-fixture",
+});
+assert.ok(host);
+
+function registerWorkspace(id: string, state: "verified" | "failed" = "verified"): void {
+  insertWorkspace({
+    id,
+    userId: host.userId,
+    projectId: null,
+    hostId: host.id,
+    cwd: root,
+    branch: null,
+    kind: "checkout",
+    parentWorkspaceId: null,
+  });
+  savePathMapping({
+    userId: host.userId,
+    hostId: host.id,
+    workspaceId: id,
+    localRoot: null,
+    hostRoot: state === "verified" ? fs.realpathSync(root) : null,
+    state,
+    platform,
+    caseSensitivity,
+    homePath: null,
+    verifiedAt: state === "verified" ? Date.now() : null,
+    errorCode: state === "verified" ? null : "path_unverified",
+    error: state === "verified" ? null : "fixture failure",
+  });
+}
+
+registerWorkspace("workspace-claude-terminal");
+
+test.after(() => {
+  db.close();
+  fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(claudeHome, { recursive: true, force: true });
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+function codeOf(error: unknown, name: string, code: string): boolean {
+  return (
+    error instanceof Error &&
+    error.name === name &&
+    (error as { code?: string }).code === code
+  );
+}
+
+test("Claude terminal preparation resolves native identity, cwd, binary and config dir", async () => {
+  const prepared = await prepareClaudeTerminalLaunch(host as HostRow, host.userId, "claude:session-1");
+  assert.equal(prepared.nativeId, "session-1");
+  assert.equal(prepared.cwd, fs.realpathSync(root));
+  assert.equal(prepared.binary, "claude-fixture");
+  assert.equal(prepared.configDir, claudeHome);
+});
+
+test("Claude terminal rejects unknown, malformed and traversal identities", async () => {
+  await assert.rejects(
+    prepareClaudeTerminalLaunch(host as HostRow, host.userId, "claude:missing-session"),
+    (error: unknown) => codeOf(error, "ClaudeTerminalError", "not_found"),
+  );
+  await assert.rejects(
+    prepareClaudeTerminalLaunch(host as HostRow, host.userId, "claude:../session-1"),
+    (error: unknown) => codeOf(error, "ClaudeTerminalError", "validation_failed"),
+  );
+  await assert.rejects(
+    prepareClaudeTerminalLaunch(host as HostRow, host.userId, "codex:session-1"),
+    (error: unknown) => codeOf(error, "ClaudeTerminalError", "validation_failed"),
+  );
+});
+
+test("Claude terminal requires a verified workspace and explicit binary", async () => {
+  const unverified = insertHost("user-claude-terminal", "host-claude-terminal-unverified", {
+    name: "Claude terminal unverified fixture",
+    kind: "local",
+    claudeHome,
+  });
+  await assert.rejects(
+    prepareClaudeTerminalLaunch(unverified as HostRow, unverified.userId, "claude:session-1"),
+    (error: unknown) => codeOf(error, "ClaudeTerminalError", "path_unverified"),
+  );
+
+  const noBinary = insertHost("user-claude-terminal", "host-claude-terminal-no-bin", {
+    name: "Claude terminal no binary fixture",
+    kind: "local",
+    claudeHome,
+  });
+  insertWorkspace({
+    id: "workspace-claude-terminal-no-bin",
+    userId: noBinary.userId,
+    projectId: null,
+    hostId: noBinary.id,
+    cwd: root,
+    branch: null,
+    kind: "checkout",
+    parentWorkspaceId: null,
+  });
+  savePathMapping({
+    userId: noBinary.userId,
+    hostId: noBinary.id,
+    workspaceId: "workspace-claude-terminal-no-bin",
+    localRoot: null,
+    hostRoot: fs.realpathSync(root),
+    state: "verified",
+    platform,
+    caseSensitivity,
+    homePath: null,
+    verifiedAt: Date.now(),
+    errorCode: null,
+    error: null,
+  });
+  await assert.rejects(
+    prepareClaudeTerminalLaunch(noBinary as HostRow, noBinary.userId, "claude:session-1"),
+    (error: unknown) => codeOf(error, "ClaudeTerminalError", "conflict"),
+  );
+});
+
+test("Claude terminal fails closed for non-local and disabled Hosts", async () => {
+  const sshHost = insertHost("user-claude-terminal", "host-claude-terminal-ssh", {
+    name: "Claude terminal ssh fixture",
+    kind: "ssh",
+    sshTarget: "fixture@127.0.0.1",
+    claudeHome,
+    claudeBin: "claude-fixture",
+  });
+  await assert.rejects(
+    openClaudeTerminal(sshHost as HostRow, sshHost.userId, "claude:session-1"),
+    (error: unknown) => codeOf(error, "ClaudeTerminalError", "conflict"),
+  );
+
+  await assert.rejects(
+    prepareClaudeTerminalLaunch(
+      { ...(getHost(host.userId, host.id) as HostRow), config: { ...host.config, enabled: false } },
+      host.userId,
+      "claude:session-1",
+    ),
+    HostDisabledError,
+  );
+});
+
+test("Claude terminal websocket upgrade claims only Claude sessions", () => {
+  const codexRequest = {
+    url: "/api/hosts/h/sessions/thread-1/terminal/socket?terminalId=x",
+    headers: {},
+  } as never;
+  assert.equal(
+    handleClaudeTerminalUpgrade(codexRequest, { write() {}, destroy() {} } as never, Buffer.alloc(0)),
+    false,
+  );
+
+  let response = "";
+  const socket = {
+    write(chunk: unknown) {
+      response += String(chunk);
+    },
+    destroy() {},
+  } as never;
+  const claudeRequest = {
+    url: "/api/hosts/h/sessions/claude:session-1/terminal/socket?terminalId=x",
+    headers: {},
+  } as never;
+  assert.equal(handleClaudeTerminalUpgrade(claudeRequest, socket, Buffer.alloc(0)), true);
+  assert.match(response, /401 unauthenticated/);
+});
+
+test("Claude PTY environment excludes Gateway secrets", () => {
+  const child = claudeChildEnvironment(
+    {
+      PATH: "C:\\Windows",
+      HOME: "C:\\Users\\fixture",
+      CODEX_HUB_SECRET: "hub-secret",
+      CODEX_HUB_ADMIN_PASSWORD: "admin-password",
+      ANTHROPIC_API_KEY: "provider-key",
+      SAFE_FLAG: "1",
+    },
+    "C:\\Users\\fixture\\.claude",
+  );
+  assert.equal(child.PATH, "C:\\Windows");
+  assert.equal(child.HOME, "C:\\Users\\fixture");
+  assert.equal(child.SAFE_FLAG, "1");
+  assert.equal(child.CLAUDE_CONFIG_DIR, "C:\\Users\\fixture\\.claude");
+  assert.equal(child.CODEX_HUB_SECRET, undefined);
+  assert.equal(child.CODEX_HUB_ADMIN_PASSWORD, undefined);
+  assert.equal(child.ANTHROPIC_API_KEY, undefined);
+});

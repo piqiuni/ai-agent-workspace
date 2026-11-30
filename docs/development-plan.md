@@ -4,7 +4,7 @@
 - 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP5.3c-1 的 Host 恢复历史与 WP5.3c-2 的显式 Provider turn 失败事件历史已完成，未观测通知仍不由快照补猜；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同、WP5.2a 设备配对只读 Settings 切片已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP4.4 HostDialog 资源自动刷新、WP4.5c Agent Host 推荐候选与排除原因、WP5.3c-2 Provider turn 终态失败历史已实现并验收；WP8.3a 已增加真实 stdin/stdout transport 的 WSL Tier-1 structured HostExecutor fixture，并新增受控 DB resolver 与 runtime HTTP 入口，覆盖 Host/Workspace/root digest/worktree 所有权复核与用户确认门槛；本轮再完成 runtime capacity reservation、版本化 Host capability evidence 复核与执行前失效保护、legacy/structured runtime 互斥和 plan-cancel 竞态收敛（`npm test` 336/336），仍未接 ACP、真实 Provider native event stream、UI 执行入口或 acceptance runner
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 - 本轮补充：新增真实 WebSocket `HostConnection(kind: "ws")` native lifecycle fixture，覆盖 initialize、`codex/native/start|events|collect|cancel`、method-missing 和断线 `outcome_unknown`；API fixture 进一步覆盖显式 `providers: ["codex"]` 的 WS Host 从 dispatch confirmation 到 runtime start、events/collect、状态查询和终态 cancel 拒绝；新增独立的 `HostConnection.subscribeObserved()` 只读观察通道，验证通知脱敏、未知方法丢弃、取消订阅、listener 隔离和断线重连后的连接代次边界；新增测试专用 deterministic event-stream fixture，通过固定顺序的 `turn/started`、`item/started`、`item/completed`、`turn/completed` 验证 server-push 观察路径、错误/绝对路径脱敏和 raw/observed 通道边界；新增前端 `codexObserver.ts` 只读消费 helper，严格校验 descriptor 白名单、重连重新握手和事件投影；新增 `smoke:ssh-observer` 的 Tier-2 只读隔离 preflight，远端仅检查隔离目录、分支和 `codex --version`，明确输出 `protocol=unavailable`，不启动 app-server；新增 `smoke:local-observer`，在临时 `CODEX_HOME` 下真实启动本机 Codex app-server，仅执行 `initialize`、`initialized`、`thread/list`，不发模型请求或写入会话；新增 `smoke:local-turn-observer`，在同样隔离的真实 app-server 上由测试 harness 使用 loopback synthetic model 触发一次受控 turn，再由生产 observer parser 验证四类 turn/item 通知、bounded projection 和绝对路径脱敏；仍不代表真实外部模型或 SSH Tier-2 已完成。
-- 最新回归：`npm test` 336/336、`npm run typecheck`、`npm run build`、
+- 最新回归：`npm test` 346/346、`npm run typecheck`、`npm run build`、
   `npm run smoke:observer-ui`、`npm run smoke:delegation-review`
   （1440px/390px）和 `git diff --check` 通过。
 
@@ -185,12 +185,21 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
   Codex-only 只读活动带；真实外部模型、SSH Tier-2、版本漂移/重连 cursor 和
   UI 浏览器 smoke 仍未完成。
 - [ ] WP3.2 AGY 复用现有原生 conversation ID 与 stream-json 接口；写操作按 Host 所有权路由。
-- [ ] WP3.3 Claude Code 先发现并只读导入会话；随后单独验证 PTY 交互、控制键、权限提示和恢复。
+- [x] WP3.3a Claude Code transcript 读取与本机原生 PTY 可写续接：已完成 bounded transcript、
+  `claude:<nativeId>` 精确身份校验、verified Workspace cwd、显式 `claudeBin`/`CLAUDE_CONFIG_DIR`
+  和 `claude --resume <nativeId>` ConPTY/WebSocket 输入输出；Claude 自己处理 `/`、`@` 与权限提示，
+  Hub 不伪造 Composer `send`、approval 或 input owner。
+- [ ] WP3.3b Claude 真实 CLI 隔离 smoke：用独立 `CLAUDE_CONFIG_DIR`、合成会话和测试 binary
+  验证版本契约、resume 行为、退出/重连清理及 transcript 回写；确认后再允许真实用户会话验收。
+- [ ] WP3.3c Claude SSH PTY 与跨主机恢复：需要 Host-side PTY/`ssh -tt` 的独立安全合同，
+  在 Tier-2 隔离账户和 key/known_hosts 下验收；本机 PTY 不能代表 SSH 可用。
 - [ ] WP3.4 每个 Provider 声明 discover/read/stream/send/interrupt/approval/fork/slash/mention 等能力；UI 按能力呈现，不伪装统一支持。
 - [ ] WP3.5 原生 `/` 命令从 Provider 提供；输入默认原样透传，工作台不重写命令语义。
 - [ ] WP3.6 原生 `@` 与工作台 `@session` 选择器分离；工作台引用以显式 chip 插入，不吞掉 CLI 原有输入。
 
-**验收：**Codex/AGY 原有控制不回归；Claude 的只读能力与 PTY 控制状态分别标注；不依赖屏幕抓取伪造结构化事件。
+**验收：**Codex/AGY 原有控制不回归；Claude transcript 与 PTY 控制状态分别标注。
+Claude 的 PTY 写入只表示原始字节已写入终端，不等价于结构化 turn 完成或 Provider 独占；
+不依赖屏幕抓取伪造结构化事件。
 
 **WP3.1b 当前切片：**新增 `server/src/codexProtocolObserver.ts` 与版本化
 `codex-app-server.v1` descriptor。观察器只接受明确的 `turn/started`,
@@ -460,7 +469,10 @@ cursor/replay、UI capability gate 仍需后续 Host fixture 验收。
 - [ ] WP8.3d trusted Host capability evidence publisher：由受信任的 Host/Provider
   adapter 根据实际协议版本和方法探测发布版本化证据，并绑定当前 Host 配置版本；
   不提供浏览器可写入口。未知或缺失方法继续 fail closed，不能把 transport 连通
-  或测试夹具响应当成生产能力。
+  或测试夹具响应当成生产能力。当前已实现内部 probe/evidence 解析、构造和持久化
+  publisher 合同；但 Codex app-server 尚无已验证的 capability inventory 方法，生产
+  HostConnection 未接入该 publisher，也不能发布 `supported` 生产证据，因此本工作包
+  仍未完成且 runtime 保持 fail closed。
 
 - [x] WP8.3a 内部运行时合同：新增 `server/src/delegationRuntime.ts` 的
   ProviderAdapter `descriptor/start/events/cancel/collect` 合同、HostExecutor
@@ -491,8 +503,11 @@ base64 解码执行，避免 Windows→WSL 参数转换破坏变量和引号。�
 app-server 尚未声明或实现 `codex/native/*` 方法，因此 transport/Provider 返回未知时
 只能得到 `outcome_unknown`，不得把 HTTP 202 或连接成功解释为任务成功。当前没有生产
 evidence publisher；API fixture 直接向隔离数据库注入 host-report evidence，因此普通
-Host 不能启动 runtime，仍 fail closed。下一步先完成版本化 capability 探测/发布合同，
-只有真实方法得到明确验证后再接入 event stream，并评估真实开发机 Tier-2。
+Host 不能启动 runtime，仍 fail closed。已新增内部
+`providerRuntimeCapabilityEvidence.ts` probe/evidence 合同和持久化 publisher，但当前 Codex
+app-server 没有已验证的 `codex/native/capabilities` inventory 方法，生产 HostConnection
+没有接入，未知/缺失结果只形成全 `unknown` evidence。下一步须先有真实协议能力
+inventory 及 schema 验收，再接入生产 publisher，并评估真实开发机 Tier-2。
 
 **验收：**主 Agent 可以下发到不同 Provider/Host；用户能看见子任务状态和来源；结果回注父对话，失败和权限请求可处理。
 

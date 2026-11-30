@@ -39,6 +39,10 @@ const {
   validateHostExecutorRequest,
 } = await import("../src/delegationRuntime.js");
 const { DelegationAdmissionError } = await import("../src/delegationAdmission.js");
+const {
+  failClosedProbeReport,
+  publishCodexRuntimeCapabilityEvidence,
+} = await import("../src/providerRuntimeCapabilityEvidence.js");
 
 import type { DelegationRuntimeRun, DelegationRuntimeStore } from "../src/delegationRuntime.js";
 import { seedRuntimeDbFixture } from "./runtime-db-fixture.js";
@@ -49,6 +53,35 @@ test.after(async () => {
   assert.equal(path.dirname(target), tempBase);
   assert.match(path.basename(target), /^workspace-delegation-runtime-/);
   await rm(target, { recursive: true, force: true });
+});
+
+test("internal capability publisher binds observed methods to the persisted Host version", async () => {
+  const userId = "publisher-user";
+  createUser({ id: userId, username: userId, passwordHash: "fixture", role: "member" });
+  const host = insertHost(userId, "publisher-host", { name: "publisher fixture", kind: "local" });
+  const now = Date.now();
+  const report = failClosedProbeReport(host, now);
+  report.methods.start.presence = "present";
+  report.methods.start.schema = "v1";
+  report.methods.events.presence = "missing";
+  const published = await publishCodexRuntimeCapabilityEvidence(userId, host, {
+    async request<T>(method: string) {
+      assert.equal(method, "codex/native/capabilities");
+      return report as T;
+    },
+  }, { now });
+  assert.deepEqual(published.capabilities, {
+    start: "supported", events: "unsupported", cancel: "unknown", collect: "unknown",
+  });
+  assert.deepEqual(getHostRuntimeCapabilityEvidence(userId, host.id, "codex"), published);
+  assert.equal(getHostRuntimeCapabilityEvidence("other-user", host.id, "codex"), null);
+  await assert.rejects(publishCodexRuntimeCapabilityEvidence(userId, host, {
+    async request<T>() {
+      updateHost(userId, host.id, { ...host.config, name: "updated fixture" });
+      return report as T;
+    },
+  }, { now }), /outdated Host configuration/);
+  assert.equal(getHostRuntimeCapabilityEvidence(userId, host.id, "codex"), null);
 });
 
 test("runtime reservation rejects Host capability evidence invalidated after it was read", () => {

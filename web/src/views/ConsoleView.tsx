@@ -560,9 +560,31 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     setApprovals([]);
     setError('');
     if (selectedClaude) {
-      setSessionLoading(false);
+      setSessionLoading(true);
       setStreamPhase('stopped');
-      return () => markReadSession(key);
+      void api
+        .session(selectedHostId, selectedSessionId, { turns: 20 })
+        .then((detail) => {
+          if (!active) return;
+          setSession(detail.session);
+          store.reset(detail.turns);
+          delivered = true;
+          markIndexedSessionRead(selectedHostId, {
+            ...detail.session,
+            provider: 'claude-code',
+            nativeId: selectedSessionId.slice('claude:'.length),
+          });
+        })
+        .catch((cause: unknown) => {
+          if (active) setError(messageOf(cause, 'Could not open Claude session'));
+        })
+        .finally(() => {
+          if (active) setSessionLoading(false);
+        });
+      return () => {
+        active = false;
+        markReadSession(key);
+      };
     }
     setSessionLoading(true);
     setStreamPhase('connecting');
@@ -1196,7 +1218,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                 </span>
               </span>
             ) : null}
-            {session && !selectedClaude ? (
+            {session ? (
               <>
                 {selectedForkOrigin?.id ? (
                   <IconButton
@@ -1224,30 +1246,34 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                     }}
                   />
                 ) : null}
-                <IconButton
-                  icon={Globe}
-                  label="Web services"
-                  variant={servicesOpen ? 'solid' : 'ghost'}
-                  onClick={() => setServicesOpen(true)}
-                />
-                <IconButton
-                  icon={ListFilter}
-                  label={showActivity ? 'Hide activity' : 'Show activity'}
-                  onClick={() => setShowActivity((current) => !current)}
-                />
-                <IconButton
-                  icon={artifactOpen && panelMode === 'artifacts' ? PanelRightClose : PanelRight}
-                  label={artifactOpen && panelMode === 'artifacts' ? 'Hide artifacts' : 'Show artifacts'}
-                  variant={artifactOpen && panelMode === 'artifacts' ? 'solid' : 'ghost'}
-                  onClick={() => {
-                    if (artifactOpen && panelMode === 'artifacts') {
-                      setArtifactOpen(false);
-                      return;
-                    }
-                    setPanelMode('artifacts');
-                    setArtifactOpen(true);
-                  }}
-                />
+                {!selectedClaude ? (
+                  <>
+                    <IconButton
+                      icon={Globe}
+                      label="Web services"
+                      variant={servicesOpen ? 'solid' : 'ghost'}
+                      onClick={() => setServicesOpen(true)}
+                    />
+                    <IconButton
+                      icon={ListFilter}
+                      label={showActivity ? 'Hide activity' : 'Show activity'}
+                      onClick={() => setShowActivity((current) => !current)}
+                    />
+                    <IconButton
+                      icon={artifactOpen && panelMode === 'artifacts' ? PanelRightClose : PanelRight}
+                      label={artifactOpen && panelMode === 'artifacts' ? 'Hide artifacts' : 'Show artifacts'}
+                      variant={artifactOpen && panelMode === 'artifacts' ? 'solid' : 'ghost'}
+                      onClick={() => {
+                        if (artifactOpen && panelMode === 'artifacts') {
+                          setArtifactOpen(false);
+                          return;
+                        }
+                        setPanelMode('artifacts');
+                        setArtifactOpen(true);
+                      }}
+                    />
+                  </>
+                ) : null}
                 <IconButton
                   icon={SquareTerminal}
                   label={artifactOpen && panelMode === 'terminal' ? 'Hide terminal' : 'Show terminal'}
@@ -1312,16 +1338,9 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               Opening session
             </span>
           </div>
-        ) : selectedClaude ? (
-          <div className="workbench-empty">
-            <EmptyState>
-              Claude Code metadata is available in the index. Session transcript reading is not
-              connected yet.
-            </EmptyState>
-          </div>
         ) : (
           <>
-            {showActivity ? (
+            {showActivity && !selectedClaude ? (
               <CodexObserverPanel
                 hostId={selectedHostId}
                 threadId={selectedSessionId}
@@ -1334,7 +1353,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               approvals={approvals}
               approvalBusyId={approvalBusyId}
               onApprovalDecision={(approval, decision) => void decideApproval(approval, decision)}
-              showActivity={showActivity}
+              showActivity={showActivity && !selectedClaude}
               onOpenFile={openLocalFile}
               onOpenMedia={openMedia}
             />
@@ -1343,7 +1362,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
 
         {selectedClaude ? (
           <div className="composer-readonly">
-            Claude Code session discovery is read-only.
+            Claude Code runs in the native terminal.
           </div>
         ) : (
           <Composer
@@ -1360,7 +1379,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         )}
       </main>
 
-      {artifactOpen && session && !selectedClaude ? (
+      {artifactOpen && session && (!selectedClaude || panelMode === 'terminal') ? (
         <>
           <div
             className={`pane-splitter pane-splitter--artifact${
@@ -1375,6 +1394,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               hostId={selectedHostId}
               sessionId={selectedSessionId}
               cwd={session.cwd}
+              provider={selectedClaude ? 'claude-code' : 'codex'}
               onClose={() => setArtifactOpen(false)}
             />
           ) : (

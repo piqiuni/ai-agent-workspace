@@ -18,19 +18,24 @@ export function TerminalPanel({
   hostId,
   sessionId,
   cwd,
+  provider = 'codex',
   onClose,
 }: {
   hostId: string | null;
   sessionId: string | null;
   cwd: string | null;
+  provider?: 'codex' | 'claude-code';
   onClose: () => void;
 }) {
   const [command, setCommand] = useState('');
   const [entries, setEntries] = useState<TerminalEntry[]>([]);
   const [busy, setBusy] = useState(false);
-  const [mode, setMode] = useState<'commands' | 'codex'>('commands');
+  const [mode, setMode] = useState<'commands' | 'codex'>(
+    provider === 'claude-code' ? 'codex' : 'commands',
+  );
   const logRef = useRef<HTMLDivElement | null>(null);
   const followBottom = useRef(true);
+  const nativeMode = provider === 'claude-code' || mode === 'codex';
 
   useEffect(() => {
     const node = logRef.current;
@@ -84,26 +89,30 @@ export function TerminalPanel({
             : null}
         </div>
         <div className="terminal-actions">
-          <div className="terminal-mode" role="tablist" aria-label="Terminal mode">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'commands'}
-              className={mode === 'commands' ? 'is-active' : ''}
-              onClick={() => setMode('commands')}
-            >
-              Commands
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'codex'}
-              className={mode === 'codex' ? 'is-active' : ''}
-              onClick={() => setMode('codex')}
-            >
-              Codex TUI
-            </button>
-          </div>
+          {provider === 'codex' ? (
+            <div className="terminal-mode" role="tablist" aria-label="Terminal mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'commands'}
+                className={mode === 'commands' ? 'is-active' : ''}
+                onClick={() => setMode('commands')}
+              >
+                Commands
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'codex'}
+                className={mode === 'codex' ? 'is-active' : ''}
+                onClick={() => setMode('codex')}
+              >
+                Codex TUI
+              </button>
+            </div>
+          ) : (
+            <span className="terminal-provider">Claude TUI</span>
+          )}
           {entries.length > 0 ? (
             <IconButton
               icon={Trash2}
@@ -115,9 +124,9 @@ export function TerminalPanel({
         </div>
       </header>
 
-      {mode === 'codex' && hostId && sessionId ? (
+      {nativeMode && hostId && sessionId ? (
         <Suspense fallback={<div className="codex-tui-loading"><Spinner /> Loading terminal</div>}>
-          <CodexTuiTerminal hostId={hostId} sessionId={sessionId} />
+          <CodexTuiTerminal hostId={hostId} sessionId={sessionId} provider={provider} />
         </Suspense>
       ) : (
         <>

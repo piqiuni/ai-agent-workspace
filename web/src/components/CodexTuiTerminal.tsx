@@ -18,10 +18,14 @@ type TerminalFrame = {
 export function CodexTuiTerminal({
   hostId,
   sessionId,
+  provider = 'codex',
 }: {
   hostId: string;
   sessionId: string;
+  provider?: 'codex' | 'claude-code';
 }) {
+  const isClaude = provider === 'claude-code';
+  const providerLabel = isClaude ? 'Claude' : 'Codex';
   const containerRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
@@ -62,7 +66,10 @@ export function CodexTuiTerminal({
     terminal.open(container);
     terminalRef.current = terminal;
 
-    void api.startCodexTerminal(hostId, sessionId).then(
+    const start = isClaude
+      ? api.startClaudeTerminal(hostId, sessionId)
+      : api.startCodexTerminal(hostId, sessionId);
+    void start.then(
       ({ terminalId }) => {
         if (disposed) return;
         socket = new WebSocket(codexTerminalSocketUrl(hostId, sessionId, terminalId));
@@ -104,7 +111,7 @@ export function CodexTuiTerminal({
                 : frame.error ?? 'Terminal input failed',
             );
           } else if (frame.type === 'exit') {
-            setNotice('Codex terminal exited');
+            setNotice(`${providerLabel} terminal exited`);
           } else if (frame.type === 'closing') {
             setNotice(frame.error ?? 'Input control returned to chat');
           }
@@ -119,7 +126,7 @@ export function CodexTuiTerminal({
           }
         });
         socket.addEventListener('error', () => {
-          if (!disposed) setNotice('Could not connect to the Codex terminal');
+          if (!disposed) setNotice(`Could not connect to the ${providerLabel} terminal`);
         });
 
         inputSubscription = terminal?.onData((data) => {
@@ -148,7 +155,11 @@ export function CodexTuiTerminal({
         if (error instanceof ApiError && error.code === 'operation_outcome_unknown') {
           setUnknownOperationId(error.operationId);
         }
-        setNotice(error instanceof ApiError || error instanceof Error ? error.message : 'Could not start Codex terminal');
+        setNotice(
+          error instanceof ApiError || error instanceof Error
+            ? error.message
+            : `Could not start ${providerLabel} terminal`,
+        );
       },
     );
 
@@ -161,7 +172,7 @@ export function CodexTuiTerminal({
       terminal?.dispose();
       if (terminalRef.current === terminal) terminalRef.current = null;
     };
-  }, [hostId, sessionId, retry]);
+  }, [hostId, sessionId, retry, isClaude, providerLabel]);
 
   const reconcileInput = async () => {
     if (!unknownOperationId || stopping) return;
@@ -192,8 +203,9 @@ export function CodexTuiTerminal({
     setStopping(true);
     setNotice('');
     try {
-      await api.stopCodexTerminal(hostId, sessionId);
-      setNotice('Input control returned to chat');
+      if (isClaude) await api.stopClaudeTerminal(hostId, sessionId);
+      else await api.stopCodexTerminal(hostId, sessionId);
+      setNotice(isClaude ? 'Claude terminal closed' : 'Input control returned to chat');
       socketRef.current?.close();
     } catch (error) {
       setNotice(error instanceof ApiError || error instanceof Error ? error.message : 'Could not return input control');
@@ -216,12 +228,12 @@ export function CodexTuiTerminal({
           onClick={() => void returnControl()}
         >
           {stopping ? <Spinner size={11} /> : <ArrowLeft size={13} aria-hidden="true" />}
-          Return control to chat
+          {isClaude ? 'Close terminal' : 'Return control to chat'}
         </button>
       </div>
       <div className="codex-tui__screen" ref={containerRef} />
       {notice ? <div className="codex-tui__notice" role="status">{notice}</div> : null}
-      {unknownOperationId ? (
+      {unknownOperationId && !isClaude ? (
         <div className="codex-tui__reconcile" role="alert">
           <div>
             <strong>Input result unknown</strong>

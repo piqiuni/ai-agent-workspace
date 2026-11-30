@@ -11,6 +11,7 @@ import type { HostConfig, HostRow } from "./db.js";
 import { agentHasRecentHeartbeat, agentSessionFor } from "./agents.js";
 import { observedConnectionFor } from "./hub.js";
 import { cachedProviderProbe } from "./provider-probe.js";
+import { env } from "./env.js";
 
 function capabilities(
   values: Partial<Record<ProviderCapability, CapabilitySupport>>,
@@ -88,6 +89,11 @@ function adapterDescriptor(
     version: null,
     capabilities: capabilities({
       discover: "supported",
+      read: "supported",
+      terminal:
+        host.kind === "local" && Boolean(host.claudeBin || env.claudeBin)
+          ? "supported"
+          : "unsupported",
     }),
     probe: null,
   };

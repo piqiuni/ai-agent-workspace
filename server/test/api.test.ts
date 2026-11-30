@@ -869,7 +869,8 @@ test("api", async (t) => {
     (entry) => entry.provider === "claude-code",
   );
   assert.equal(claudeCapabilities?.capabilities.discover, "supported");
-  assert.equal(claudeCapabilities?.capabilities.read, "unsupported");
+  assert.equal(claudeCapabilities?.capabilities.read, "supported");
+  assert.equal(claudeCapabilities?.capabilities.terminal, "unsupported");
   assert.equal(claudeCapabilities?.capabilities.send, "unsupported");
   const invalidProvider = await call(`/api/providers/not-a-provider?hostId=${hostId}`);
   assert.equal(invalidProvider.status, 404);
@@ -1101,6 +1102,36 @@ test("api", async (t) => {
   assert.equal(claudeEntry?.provider, "claude-code");
   assert.equal(claudeEntry?.status, "unknown");
   assert.equal(claudeEntry?.unread, true);
+
+  const claudeTranscript = await call(
+    `/api/hosts/${hostId}/sessions/claude:claude-session-1?turns=5`,
+  );
+  assert.equal(claudeTranscript.status, 200);
+  const claudeRead = claudeTranscript.body as {
+    session: { id: string };
+    turns: Array<{ items: Array<{ text: string | null }> }>;
+  };
+  assert.equal(claudeRead.session.id, "claude:claude-session-1");
+  assert.equal(claudeRead.turns[0]?.items[0]?.text, "fixture prompt");
+
+  const claudeTerminal = await call(
+    `/api/hosts/${hostId}/sessions/claude:claude-session-1/terminal`,
+    { method: "POST", body: {} },
+  );
+  assert.equal(claudeTerminal.status, 409);
+  assert.equal((claudeTerminal.body as { code?: string }).code, "path_unverified");
+
+  const claudeTerminalClose = await call(
+    `/api/hosts/${hostId}/sessions/claude:claude-session-1/terminal`,
+    { method: "DELETE" },
+  );
+  assert.equal(claudeTerminalClose.status, 404);
+  assert.equal((claudeTerminalClose.body as { code?: string }).code, "not_found");
+
+  const claudeFiles = await call(
+    `/api/hosts/${hostId}/sessions/claude:claude-session-1/files`,
+  );
+  assert.equal(claudeFiles.status, 409);
 
   const claudeMention = await call("/api/sessions/mentions/resolve", {
     method: "POST",
