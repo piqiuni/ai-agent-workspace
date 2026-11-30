@@ -26,6 +26,7 @@ import {
 import { hostPathSemanticsFrom } from "../hostPath.js";
 import { rankHostRecommendations } from "../hostRecommendation.js";
 import { CODEX_PROTOCOL_DESCRIPTOR, type ObservedCodexEvent } from "../codexProtocolObserver.js";
+import { MAX_OBSERVED_REPLAY_EVENTS } from "../rpc/host-connection.js";
 
 export const hostsRouter = express.Router();
 
@@ -266,8 +267,7 @@ hostsRouter.get("/recommendation", requireUser, async (req: Request, res: Respon
  * Host-level read-only Codex observation stream. This deliberately has a
  * separate endpoint from transcript/session SSE: it emits only the frozen
  * structural observer contract and never forwards raw notification params.
- * There is no replay buffer; reconnecting clients receive a new descriptor and
- * only events observed after the new subscription is attached.
+ * Reconnects can replay a bounded cursor window from the current HostConnection.
  */
 hostsRouter.get("/:id/codex/observer", requireUser, async (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
@@ -309,25 +309,41 @@ hostsRouter.get("/:id/codex/observer", requireUser, async (req: Request, res: Re
   });
 
   let closed = false;
-  let nextId = 0;
-  const send = (event: string, data: unknown): void => {
+  const send = (event: string, data: unknown, eventId?: string): void => {
     if (closed) return;
-    nextId += 1;
-    res.write(`id: ${nextId}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    const idLine = eventId ? `id: ${eventId}\n` : "";
+    res.write(`${idLine}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
+  const subscription = connection.subscribeObservedWithReplay(
+    req.header("Last-Event-ID"),
+    (event: ObservedCodexEvent, cursor: string) => {
+      if (threadId && event.threadId !== threadId) return;
+      send("codex-observed", event, cursor);
+    },
+  );
   send("observer-descriptor", {
     hostId: host.id,
     descriptor: CODEX_PROTOCOL_DESCRIPTOR,
-    replay: "none",
+    replay: "bounded",
+    replayCapacity: MAX_OBSERVED_REPLAY_EVENTS,
+    cursorScope: "host-connection",
+    replayStatus: subscription.replay.status,
   });
-
-  const unsubscribe = connection.subscribeObserved((event: ObservedCodexEvent) => {
-    if (threadId && event.threadId !== threadId) return;
-    send("codex-observed", event);
-  });
+  if (subscription.replay.status === "reset") {
+    send(
+      "observer-reset",
+      { reason: subscription.replay.reason },
+      subscription.replay.cursor,
+    );
+  } else {
+    for (const entry of subscription.replay.events) {
+      if (threadId && entry.event.threadId !== threadId) continue;
+      send("codex-observed", entry.event, entry.cursor);
+    }
+  }
   res.on("close", () => {
     closed = true;
-    unsubscribe();
+    subscription.unsubscribe();
   });
 });
 

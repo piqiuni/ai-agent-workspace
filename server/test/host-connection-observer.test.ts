@@ -89,7 +89,7 @@ test("HostConnection exposes a sanitized read-only observer channel", async () =
     });
     await waitFor(() => events.length === 1);
     assert.deepEqual(events[0], {
-      protocol: "codex-app-server.v1",
+      protocol: "codex-app-server.v2",
       kind: "turn",
       method: "turn/completed",
       threadId: "thread-1",
@@ -178,6 +178,108 @@ test("HostConnection observation is scoped to the live transport generation", as
     assert.deepEqual(raw, ["turn/completed", "turn/completed"]);
   } finally {
     await connection.closeAsync();
+    await server.close();
+  }
+});
+
+test("observer cursor replays bounded events and reports an expired history gap", async () => {
+  const server = await startServer();
+  const host: HostRow = {
+    id: "observer-replay-host",
+    userId: "observer-user",
+    config: { name: "observer-replay", kind: "ws", wsUrl: server.url },
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const connection = new HostConnection(host);
+  const received: Array<{ turnId: string; cursor: string }> = [];
+  const unsubscribe = connection.subscribeObserved((event, cursor) => {
+    received.push({ turnId: event.turnId, cursor });
+  });
+  try {
+    await connection.ensureConnected();
+    const sendTurn = (turnId: string): void => {
+      server.send({
+        method: "turn/completed",
+        params: {
+          threadId: "replay-thread",
+          turn: { id: turnId, status: "completed" },
+        },
+      });
+    };
+
+    sendTurn("turn-1");
+    await waitFor(() => received.length === 1);
+    const firstCursor = received[0]!.cursor;
+    sendTurn("turn-2");
+    await waitFor(() => received.length === 2);
+
+    const resumed = connection.subscribeObservedWithReplay(firstCursor, () => {});
+    assert.equal(resumed.replay.status, "replayed");
+    assert.deepEqual(resumed.replay.events.map((entry) => entry.event.turnId), ["turn-2"]);
+    assert.equal(resumed.replay.events[0]?.cursor, received[1]?.cursor);
+    resumed.unsubscribe();
+
+    for (let index = 0; index < 202; index += 1) sendTurn(`overflow-${index}`);
+    await waitFor(() => received.length === 204);
+    const expired = connection.subscribeObservedWithReplay(firstCursor, () => {});
+    assert.equal(expired.replay.status, "reset");
+    assert.equal(expired.replay.reason, "buffer_overrun");
+    assert.deepEqual(expired.replay.events, []);
+    expired.unsubscribe();
+
+    const epoch = firstCursor.split(":")[0];
+    const future = connection.subscribeObservedWithReplay(`${epoch}:9999`, () => {});
+    assert.equal(future.replay.status, "reset");
+    assert.equal(future.replay.reason, "future_cursor");
+    future.unsubscribe();
+
+    const invalid = connection.subscribeObservedWithReplay("not-a-cursor", () => {});
+    assert.equal(invalid.replay.status, "reset");
+    assert.equal(invalid.replay.reason, "invalid_cursor");
+    invalid.unsubscribe();
+  } finally {
+    unsubscribe();
+    await connection.closeAsync();
+    await server.close();
+  }
+});
+
+test("observer cursor is reset when a HostConnection is replaced", async () => {
+  const server = await startServer();
+  const host: HostRow = {
+    id: "observer-replaced-host",
+    userId: "observer-user",
+    config: { name: "observer-replaced", kind: "ws", wsUrl: server.url },
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const original = new HostConnection(host);
+  const replacement = new HostConnection(host);
+  let cursor: string | null = null;
+  const unsubscribe = original.subscribeObserved((_event, nextCursor) => {
+    cursor = nextCursor;
+  });
+  try {
+    await original.ensureConnected();
+    server.send({
+      method: "turn/completed",
+      params: {
+        threadId: "replace-thread",
+        turn: { id: "replace-turn", status: "completed" },
+      },
+    });
+    await waitFor(() => cursor !== null);
+    await replacement.ensureConnected();
+
+    const resumed = replacement.subscribeObservedWithReplay(cursor, () => {});
+    assert.equal(resumed.replay.status, "reset");
+    assert.equal(resumed.replay.reason, "connection_replaced");
+    resumed.unsubscribe();
+  } finally {
+    unsubscribe();
+    await original.closeAsync();
+    await replacement.closeAsync();
     await server.close();
   }
 });

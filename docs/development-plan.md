@@ -4,7 +4,7 @@
 - 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP5.3c-1 的 Host 恢复历史与 WP5.3c-2 的显式 Provider turn 失败事件历史已完成，未观测通知仍不由快照补猜；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同、WP5.2a 设备配对只读 Settings 切片已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP4.4 HostDialog 资源自动刷新、WP4.5c Agent Host 推荐候选与排除原因、WP5.3c-2 Provider turn 终态失败历史已实现并验收；WP8.3a 已增加真实 stdin/stdout transport 的 WSL Tier-1 structured HostExecutor fixture，并新增受控 DB resolver 与 runtime HTTP 入口，覆盖 Host/Workspace/root digest/worktree 所有权复核与用户确认门槛；本轮再完成 runtime capacity reservation、版本化 Host capability evidence 复核与执行前失效保护、legacy/structured runtime 互斥和 plan-cancel 竞态收敛（`npm test` 336/336），仍未接 ACP、真实 Provider native event stream、UI 执行入口或 acceptance runner
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 - 本轮补充：新增真实 WebSocket `HostConnection(kind: "ws")` native lifecycle fixture，覆盖 initialize、`codex/native/start|events|collect|cancel`、method-missing 和断线 `outcome_unknown`；API fixture 进一步覆盖显式 `providers: ["codex"]` 的 WS Host 从 dispatch confirmation 到 runtime start、events/collect、状态查询和终态 cancel 拒绝；新增独立的 `HostConnection.subscribeObserved()` 只读观察通道，验证通知脱敏、未知方法丢弃、取消订阅、listener 隔离和断线重连后的连接代次边界；新增测试专用 deterministic event-stream fixture，通过固定顺序的 `turn/started`、`item/started`、`item/completed`、`turn/completed` 验证 server-push 观察路径、错误/绝对路径脱敏和 raw/observed 通道边界；新增前端 `codexObserver.ts` 只读消费 helper，严格校验 descriptor 白名单、重连重新握手和事件投影；新增 `smoke:ssh-observer` 的 Tier-2 只读隔离 preflight，远端仅检查隔离目录、分支和 `codex --version`，明确输出 `protocol=unavailable`，不启动 app-server；新增 `smoke:local-observer`，在临时 `CODEX_HOME` 下真实启动本机 Codex app-server，仅执行 `initialize`、`initialized`、`thread/list`，不发模型请求或写入会话；新增 `smoke:local-turn-observer`，在同样隔离的真实 app-server 上由测试 harness 使用 loopback synthetic model 触发一次受控 turn，再由生产 observer parser 验证四类 turn/item 通知、bounded projection 和绝对路径脱敏；仍不代表真实外部模型或 SSH Tier-2 已完成。
-- 最新回归：`npm test` 347/347、`npm run typecheck`、`npm run build`、
+- 最新回归：`npm test` 349/349、`npm run typecheck`、`npm run build`、
   `npm run smoke:observer-ui`、`npm run smoke:delegation-review`、`npm run smoke:providers`
   （1440px/390px）和 `git diff --check` 通过。
 
@@ -182,8 +182,9 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
   观察和有界、脱敏的失败事件；未知方法和 schema 继续 fail closed。不得把
   `thread/start`/`turn/start` 映射为 delegation runtime，直到真实 event-stream
   合同完成版本化验收。当前已完成本机 synthetic-model turn/item smoke 与
-  Codex-only 只读活动带；真实外部模型、SSH Tier-2、版本漂移/重连 cursor 和
-  UI 浏览器 smoke 仍未完成。
+  Codex-only 只读活动带、同一 HostConnection 内最多 200 条的内存重连 replay、
+  buffer gap/reset 合同与 1440px/390px UI smoke；真实外部模型、SSH Tier-2、
+  Provider 版本漂移及 Gateway/HostConnection 替换恢复仍未完成。
 - [ ] WP3.2 AGY 复用现有原生 conversation ID 与 stream-json 接口；写操作按 Host 所有权路由。
 - [x] WP3.3a Claude Code transcript 读取与本机原生 PTY 可写续接：已完成 bounded transcript、
   `claude:<nativeId>` 精确身份校验、verified Workspace cwd、显式 `claudeBin`/`CLAUDE_CONFIG_DIR`
@@ -204,23 +205,32 @@ Claude 的 PTY 写入只表示原始字节已写入终端，不等价于结构�
 不依赖屏幕抓取伪造结构化事件。
 
 **WP3.1b 当前切片：**新增 `server/src/codexProtocolObserver.ts` 与版本化
-`codex-app-server.v1` descriptor。观察器只接受明确的 `turn/started`,
+`codex-app-server.v2` descriptor。观察器只接受明确的 `turn/started`,
 `turn/completed`, `item/started`, `item/completed` 通知，输出 bounded 的
 thread/turn/item 身份、状态、item 类型和脱敏错误；不保留原始 params/transcript，
 不发送任何 Provider 写请求。未知方法、缺失身份、未知状态和非法 schema 均返回
 `null`。`HostConnection.subscribeObserved()` 将观察器接到独立订阅面，原有
 `subscribe()` raw notification 语义保持不变；观察 listener 异常不会影响 transport。
 新增 `GET /api/hosts/:id/codex/observer` Host 级 SSE，只发送
-`observer-descriptor` 和 `codex-observed`，支持可选 `threadId` 过滤；无
-cursor/replay，不转发 raw params/transcript，也不提供任何写入口。连接关闭时
-取消订阅，未知 Host、非法 `threadId`、disabled Host 和连接失败分别返回明确的
-404/400/409/502。API fixture 已覆盖 404/400/409、descriptor、合法 started/failed
-事件、thread 过滤、错误/绝对路径脱敏和 raw 字段不泄露；SSE 建连成功不等于
-Provider/runtime 成功。真实 Provider event stream、版本兼容、跨重连
-cursor/replay、UI capability gate 仍需后续 Host fixture 验收。
+`observer-descriptor` 和 `codex-observed`，支持可选 `threadId` 过滤；每个
+`HostConnection` 保留最多 200 条已脱敏观察事件。SSE `Last-Event-ID` 使用连接
+epoch + 单调序号，当前连接内可重放；cursor 非法、超前、缓冲溢出或连接替换时
+发送明确 `observer-reset`。缓冲只在内存，不跨 Gateway 重启；不转发 raw
+params/transcript，也不提供任何写入口。连接关闭时取消订阅，未知 Host、非法
+`threadId`、disabled Host 和连接失败分别返回明确的 404/400/409/502。API fixture
+已覆盖错误边界、descriptor、合法 started/failed 事件、thread 过滤、错误/绝对路径
+脱敏、断线后 cursor 重放及 raw 字段不泄露；UI smoke 覆盖 1440px/390px。SSE 建连
+成功不等于 Provider/runtime 成功。真实 Provider 外部模型/SSH event stream、
+版本兼容和 Gateway 重启恢复仍待验收。
 
 **WP3.1 当前验收进度：**
 
+- Host observer SSE 已实现 bounded replay：每个 HostConnection 保留最近 200 条
+  脱敏结构事件；`Last-Event-ID` 游标绑定连接 epoch，非法/future/
+  connection-replaced/buffer-overrun 时明确 reset。API 集成测试验证客户端断开后
+  重连可取回同一失败事件与原 cursor；reset 不伪装为状态快照。
+- Observer 消费端严格校验 v2 descriptor 与 cursor，历史 gap 时清空本地活动并提示；
+  Edge smoke 在 1440px/390px 验证只读活动及零写请求。
 - 合成 app-server 集成 fixture 已覆盖空闲会话发送的 model/effort/readonly 参数、运行中 steer、`thread/queue/add`、活动 turn interrupt、无活动 turn 拒绝，以及外部 writer 冲突后的排队回退。
 - 合成 app-server fixture 已覆盖 SSE 首次 snapshot、turn 增量通知和 `Last-Event-ID` 重连重放；断开连接会在 Provider 异步读取期间清理监听器。
 - 合成 app-server fixture 已覆盖会话内审批请求、pending 列表、跨会话回执拒绝，以及正确会话将相同 JSON-RPC ID 和 decision 回传给 Provider。

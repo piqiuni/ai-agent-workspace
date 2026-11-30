@@ -1,7 +1,7 @@
 import type { Notification } from "./rpc/transport.js";
 import { redactAbsolutePaths } from "./probe.js";
 
-export const CODEX_PROTOCOL_DESCRIPTOR_VERSION = "codex-app-server.v1" as const;
+export const CODEX_PROTOCOL_DESCRIPTOR_VERSION = "codex-app-server.v2" as const;
 
 const READ_METHODS = Object.freeze([
   "initialize",

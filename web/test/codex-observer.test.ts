@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   CODEX_OBSERVER_PROTOCOL,
+  CODEX_OBSERVER_REPLAY_CAPACITY,
   isCodexObserverDescriptor,
   isCodexObservedEvent,
   projectObserverActivity,
@@ -17,7 +18,10 @@ const descriptor = {
     writeMethods: ['thread/start', 'thread/fork', 'turn/start', 'turn/interrupt'],
     observationMode: 'read_only',
   },
-  replay: 'none',
+  replay: 'bounded',
+  replayCapacity: CODEX_OBSERVER_REPLAY_CAPACITY,
+  cursorScope: 'host-connection',
+  replayStatus: 'initial',
 };
 
 test('accepts only the frozen observer descriptor', () => {
@@ -25,6 +29,10 @@ test('accepts only the frozen observer descriptor', () => {
   assert.equal(isCodexObserverDescriptor({
     ...descriptor,
     descriptor: { ...descriptor.descriptor, writeMethods: ['turn/start'] },
+  }), false);
+  assert.equal(isCodexObserverDescriptor({
+    ...descriptor,
+    replayStatus: 'unknown',
   }), false);
 });
 

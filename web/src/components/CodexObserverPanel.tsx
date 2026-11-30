@@ -18,10 +18,12 @@ export function CodexObserverPanel({
   const [events, setEvents] = useState<ObserverActivity[]>([]);
   const [phase, setPhase] = useState<'connecting' | 'live' | 'retrying' | 'stopped'>('connecting');
   const [rejected, setRejected] = useState(false);
+  const [historyGap, setHistoryGap] = useState(false);
 
   useEffect(() => {
     setEvents([]);
     setRejected(false);
+    setHistoryGap(false);
     if (!enabled) {
       setPhase('stopped');
       return;
@@ -29,6 +31,10 @@ export function CodexObserverPanel({
     const handle = connectCodexObserver(hostId, {
       onPhase: (next) => setPhase(next),
       onRejected: () => setRejected(true),
+      onReplayReset: () => {
+        setEvents([]);
+        setHistoryGap(true);
+      },
       onActivity: (activity) => {
         setEvents((current) => [...current, activity].slice(-MAX_EVENTS));
       },
@@ -41,13 +47,20 @@ export function CodexObserverPanel({
     <section className="codex-observer" aria-label="Codex activity">
       <div className="codex-observer__header">
         <span>Codex activity</span>
-        <span className={`codex-observer__phase codex-observer__phase--${phase}`}>
-          {rejected ? 'unavailable' : phase}
+        <span className="codex-observer__indicators">
+          {historyGap ? <span className="codex-observer__warning">history gap</span> : null}
+          <span className={`codex-observer__phase codex-observer__phase--${phase}`}>
+            {rejected ? 'unavailable' : phase}
+          </span>
         </span>
       </div>
       {events.length === 0 ? (
         <div className="codex-observer__empty">
-          {rejected ? 'Observer contract rejected.' : 'Waiting for read-only activity…'}
+          {rejected
+            ? 'Observer contract rejected.'
+            : historyGap
+              ? 'Recent observer history expired; live activity will appear here.'
+              : 'Waiting for read-only activity…'}
         </div>
       ) : (
         <ol className="codex-observer__list">

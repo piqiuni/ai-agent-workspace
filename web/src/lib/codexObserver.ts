@@ -1,6 +1,7 @@
 import { connectEventStream, type StreamHandle, type StreamPhase } from './sse';
 
-export const CODEX_OBSERVER_PROTOCOL = 'codex-app-server.v1' as const;
+export const CODEX_OBSERVER_PROTOCOL = 'codex-app-server.v2' as const;
+export const CODEX_OBSERVER_REPLAY_CAPACITY = 200;
 const READ_METHODS = ['initialize', 'thread/list', 'thread/read', 'thread/loaded/list'] as const;
 const OBSERVED_NOTIFICATIONS = ['turn/started', 'turn/completed', 'item/started', 'item/completed'] as const;
 const WRITE_METHODS = ['thread/start', 'thread/fork', 'turn/start', 'turn/interrupt'] as const;
@@ -17,8 +18,17 @@ export interface CodexObserverDescriptor {
     writeMethods: readonly string[];
     observationMode: 'read_only';
   };
-  replay: 'none';
+  replay: 'bounded';
+  replayCapacity: typeof CODEX_OBSERVER_REPLAY_CAPACITY;
+  cursorScope: 'host-connection';
+  replayStatus: 'initial' | 'replayed' | 'reset';
 }
+
+export type CodexObserverReplayResetReason =
+  | 'invalid_cursor'
+  | 'connection_replaced'
+  | 'future_cursor'
+  | 'buffer_overrun';
 
 export interface CodexObservedEvent {
   protocol: typeof CODEX_OBSERVER_PROTOCOL;
@@ -47,6 +57,7 @@ export interface CodexObserverCallbacks {
   onActivity(activity: ObserverActivity): void;
   onPhase?(phase: StreamPhase, attempt: number): void;
   onRejected?(reason: string): void;
+  onReplayReset?(reason: CodexObserverReplayResetReason): void;
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -64,6 +75,7 @@ function equalTuple(value: unknown, expected: readonly string[]): boolean {
 export function isCodexObserverDescriptor(value: unknown): value is CodexObserverDescriptor {
   const root = record(value);
   const descriptor = record(root?.descriptor);
+  const replayStatuses = new Set(['initial', 'replayed', 'reset']);
   return (
     typeof root?.hostId === 'string' &&
     descriptor?.version === CODEX_OBSERVER_PROTOCOL &&
@@ -71,8 +83,26 @@ export function isCodexObserverDescriptor(value: unknown): value is CodexObserve
     equalTuple(descriptor.readMethods, READ_METHODS) &&
     equalTuple(descriptor.observedNotifications, OBSERVED_NOTIFICATIONS) &&
     equalTuple(descriptor.writeMethods, WRITE_METHODS) &&
-    root?.replay === 'none'
+    root?.replay === 'bounded' &&
+    root?.replayCapacity === CODEX_OBSERVER_REPLAY_CAPACITY &&
+    root?.cursorScope === 'host-connection' &&
+    typeof root?.replayStatus === 'string' &&
+    replayStatuses.has(root.replayStatus)
   );
+}
+
+function isObserverCursor(value: string | null): value is string {
+  if (!value) return false;
+  const match = /^([0-9a-f-]{36}):(0|[1-9]\d*)$/i.exec(value);
+  return Boolean(match && Number.isSafeInteger(Number(match[2])));
+}
+
+function isReplayReset(value: unknown): value is { reason: CodexObserverReplayResetReason } {
+  const root = record(value);
+  return root?.reason === 'invalid_cursor'
+    || root?.reason === 'connection_replaced'
+    || root?.reason === 'future_cursor'
+    || root?.reason === 'buffer_overrun';
 }
 
 export function isCodexObservedEvent(value: unknown): value is CodexObservedEvent {
@@ -116,7 +146,7 @@ export function connectCodexObserver(
       if (phase === 'connecting' || phase === 'retrying') accepted = false;
       callbacks.onPhase?.(phase, attempt);
     },
-    onEvent(event, data) {
+    onEvent(event, data, eventId) {
       if (event === 'observer-descriptor') {
         if (accepted || !isCodexObserverDescriptor(data) || data.hostId !== hostId) {
           callbacks.onRejected?.('observer descriptor rejected');
@@ -125,12 +155,20 @@ export function connectCodexObserver(
         accepted = true;
         return;
       }
+      if (event === 'observer-reset') {
+        if (!accepted || !isReplayReset(data) || !isObserverCursor(eventId)) {
+          callbacks.onRejected?.('observer reset rejected');
+          return;
+        }
+        callbacks.onReplayReset?.(data.reason);
+        return;
+      }
       if (event !== 'codex-observed') return;
       if (!accepted) {
         callbacks.onRejected?.('observer event received before descriptor');
         return;
       }
-      if (!isCodexObservedEvent(data)) {
+      if (!isCodexObservedEvent(data) || !isObserverCursor(eventId)) {
         callbacks.onRejected?.('observer event rejected');
         return;
       }

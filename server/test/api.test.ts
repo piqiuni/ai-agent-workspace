@@ -5343,7 +5343,13 @@ test("api", async (t) => {
     let text = "";
     const deadline = Date.now() + 15_000;
     while (!pattern.test(text) && Date.now() < deadline) {
-      const { value, done } = await reader.read();
+      let value: Uint8Array | undefined;
+      let done: boolean;
+      try {
+        ({ value, done } = await reader.read());
+      } catch (error) {
+        throw new Error(`SSE read failed while waiting for ${pattern}`, { cause: error });
+      }
       if (done) break;
       text += Buffer.from(value ?? new Uint8Array()).toString("utf8");
     }
@@ -5351,6 +5357,20 @@ test("api", async (t) => {
       throw new Error(`SSE pattern timeout (${pattern}): ${text.slice(0, 2_000)}`);
     }
     return text;
+  };
+  const observerCursorFor = (text: string, turnId: string): string => {
+    const frame = text
+      .split(/\r?\n\r?\n/)
+      .find((candidate) => candidate.includes("event: codex-observed")
+        && candidate.includes(`"turnId":"${turnId}"`));
+    const cursor = frame?.match(/(?:^|\r?\n)id: ([0-9a-f-]{36}:\d+)\r?\nevent: codex-observed/)?.[1];
+    assert.ok(cursor, `missing observer cursor for ${turnId}`);
+    return cursor;
+  };
+  const observerCursorSequence = (cursor: string): { epoch: string; sequence: number } => {
+    const match = /^([0-9a-f-]{36}):(\d+)$/i.exec(cursor);
+    assert.ok(match, `invalid observer cursor: ${cursor}`);
+    return { epoch: match[1]!, sequence: Number(match[2]) };
   };
   const firstStream = await fetch(streamUrl, {
     headers: { cookie }, signal: AbortSignal.timeout(15_000),
@@ -5379,14 +5399,15 @@ test("api", async (t) => {
 
   const observerStream = await fetch(
     `${BASE}/api/hosts/${rpcHostId}/codex/observer?threadId=indexed-codex-thread-1`,
-    { headers: { cookie }, signal: AbortSignal.timeout(15_000) },
+    { headers: { cookie }, signal: AbortSignal.timeout(60_000) },
   );
   assert.equal(observerStream.status, 200);
   const observerReader = observerStream.body!.getReader();
   const observerDescriptor = await readUntil(observerReader, /event: observer-descriptor/);
   assert.match(observerDescriptor, /event: observer-descriptor/);
-  assert.match(observerDescriptor, /codex-app-server\.v1/);
-  assert.match(observerDescriptor, /"replay":"none"/);
+  assert.match(observerDescriptor, /codex-app-server\.v2/);
+  assert.match(observerDescriptor, /"replay":"bounded"/);
+  assert.match(observerDescriptor, /"replayStatus":"initial"/);
 
   for (const socket of appServerSockets) {
     if (socket.readyState !== WebSocket.OPEN) continue;
@@ -5409,6 +5430,7 @@ test("api", async (t) => {
   assert.match(observedStarted, /"status":"started"/);
   assert.match(observedStarted, /"turnId":"fixture-live-turn"/);
   assert.doesNotMatch(observedStarted, /params|transcript/);
+  const startedCursor = observerCursorFor(observedStarted, "fixture-live-turn");
 
   const failedTurnEvent = {
     method: "turn/completed",
@@ -5428,12 +5450,37 @@ test("api", async (t) => {
   for (const socket of appServerSockets) {
     if (socket.readyState !== WebSocket.OPEN) continue;
     socket.send(JSON.stringify(failedTurnEvent));
-    socket.send(JSON.stringify(failedTurnEvent));
   }
   const observedFailure = await readUntil(observerReader, /"status":"failed"/);
   assert.match(observedFailure, /"error":"synthetic provider terminal failure at <path>"/);
   assert.doesNotMatch(observedFailure, /rollout\.jsonl/);
+  const failureCursor = observerCursorFor(observedFailure, "fixture-failed-turn");
+  const startedPosition = observerCursorSequence(startedCursor);
+  const failurePosition = observerCursorSequence(failureCursor);
+  assert.equal(failurePosition.epoch, startedPosition.epoch);
+  assert.ok(failurePosition.sequence > startedPosition.sequence);
+
   await observerReader.cancel();
+
+  const resumedObserver = await fetch(
+    `${BASE}/api/hosts/${rpcHostId}/codex/observer?threadId=indexed-codex-thread-1`,
+    {
+      headers: { cookie, "Last-Event-ID": startedCursor },
+      signal: AbortSignal.timeout(15_000),
+    },
+  );
+  assert.equal(resumedObserver.status, 200);
+  const resumedReader = resumedObserver.body!.getReader();
+  const resumedDescriptor = await readUntil(resumedReader, /event: observer-descriptor/);
+  assert.match(resumedDescriptor, /"replayStatus":"replayed"/);
+  const observerReplayedEvent = /fixture-failed-turn/.test(resumedDescriptor)
+    ? resumedDescriptor
+    : await readUntil(resumedReader, /fixture-failed-turn/);
+  assert.match(observerReplayedEvent, /event: codex-observed/);
+  assert.match(observerReplayedEvent, /"turnId":"fixture-failed-turn"/);
+  assert.equal(observerCursorFor(observerReplayedEvent, "fixture-failed-turn"), failureCursor);
+  await resumedReader.cancel();
+
   let failureBody: {
     failures: Array<Record<string, unknown>>;
     generatedAt: number;

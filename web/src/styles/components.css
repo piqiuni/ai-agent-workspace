@@ -18,6 +18,16 @@
   font-weight: 600;
 }
 
+.codex-observer__indicators {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.codex-observer__warning {
+  color: var(--warning);
+}
+
 .codex-observer__phase {
   color: var(--muted);
   font-weight: 400;

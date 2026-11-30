@@ -4,6 +4,12 @@
   MSI（83.47 MiB）和 NSIS（42.23 MiB）构建成功，release exe 元数据为 `0.1.2`。
   安装包包含 WP6.1 快速跳转。本轮未安装、启动或覆盖现有 App；WP1.5 的旧版升级验收
   不等价于本构建的安装/升级 smoke。
+- 2026-12-01 WP3.1b Observer bounded replay slice：descriptor 升为 v2；
+  HostConnection 为最多 200 条脱敏事件分配连接 epoch cursor，接受 `Last-Event-ID`
+  并在历史缺口/连接替换时发显式 reset。重放只覆盖当前内存中的 HostConnection，
+  不跨 Gateway 重启。验证：observer 定向测试 4/4、API 集成 1/1、全量
+  `npm test` 349/349、typecheck、production build、`smoke:observer-ui`
+  （Edge 1440px/390px）通过。真实 SSH Tier-2/外部模型未验收，WP3 仍进行中。
 - 2026-11-30 WP3.3b 隔离 smoke 已完成：`npm run smoke:claude-terminal` 启动临时
   Gateway，使用登录 Cookie、真实生产 HTTP/WS 路由、临时 `CLAUDE_CONFIG_DIR`、`HOME`、
   `XDG_CONFIG_HOME` 和 workspace；合成 CLI 严格要求 `--resume <nativeId>`，验证 PTY
@@ -49,9 +55,9 @@
   `claudeBin` 时公开支持，PTY 子进程过滤 Gateway secret/token/API key 环境变量，畸形 WS
   路径 fail closed。当前机器检测到 Claude Code `2.1.138`，真实用户会话仍需单独验收。
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
-- 最新回归：`npm test` 347/347、`npm run typecheck`、`npm run build`、
-  `npm run smoke:delegation-review` 与 `npm run smoke:providers`（1440px/390px）、
-  `git diff --check` 通过。
+- 最新回归：`npm test` 349/349、`npm run typecheck`、`npm run build`、
+  `npm run smoke:observer-ui`、`npm run smoke:delegation-review` 与
+  `npm run smoke:providers`（1440px/390px）、`git diff --check` 通过。
 - 2026-11-30 Windows 可用包验收：重新执行 `npm run tauri:build`，生成
   `src-tauri/target/release/bundle/msi/AI Agent Workspace_0.1.1_x64_en-US.msi`
   （82.33 MiB）和
@@ -224,6 +230,23 @@
 - [x] WP1.1：创建 Tauri 2 工程，复用 `web/` React UI；`npm run tauri:dev` 同时启动 Hub/Vite 并连接桌面 WebView。
 
 ## 本轮变更
+
+### 2026-12-01 · WP3.1b bounded observer replay
+
+- `HostConnection` 为已经脱敏、投影的 Codex turn/item 事件分配
+  `<connection-epoch>:<sequence>` cursor，并保留最近 200 条；raw notification
+  通道及 Provider 写入、审批、owner 语义未改变。
+- Observer SSE 接受 `Last-Event-ID`，descriptor 声明 `replayStatus`。同一连接的缓冲
+  覆盖 cursor 时重放之后的事件；非法、超前、连接代次变化或历史溢出发送
+  `observer-reset` 与当前 cursor。服务端不伪造状态快照，也不持久化事件。
+- Web client 校验 v2 descriptor、事件 cursor 与 reset reason；遇到 history gap 清空
+  本地活动并提示。API fixture 验证断线后能取得同一失败事件及原 cursor。
+- 验证：observer 定向测试 4/4、API 集成 1/1、`npm test` 349/349、
+  `npm run typecheck`、`npm run build`、`npm run smoke:observer-ui`
+  （1440px/390px）通过。未触碰现有 App/Gateway；当前 0.1.2 安装包不包含本轮改动。
+- 边界：这是当前 HostConnection 生命周期内的 bounded replay，不是跨 Gateway 的持久
+  历史；真实 SSH Tier-2、外部模型、Provider 版本漂移和 Gateway 重启恢复仍未验收。
+  WP3 Issue #4 / M1 继续 Open / In Progress。
 
 ### 2026-11-30 · WP8.3d internal capability evidence publisher contract
 

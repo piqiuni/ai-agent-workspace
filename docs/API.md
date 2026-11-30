@@ -1401,39 +1401,48 @@ resolved or disconnected request returns 404 even if the Provider reuses its
 original ID. Session-bound decisions must use the session approval endpoint.
 
 `GET /api/hosts/:id/codex/observer` is a separate Host-level observation stream.
-It first emits:
+It first emits a versioned descriptor:
 
 ```
 event: observer-descriptor
-data: { hostId, descriptor: "codex-app-server.v1", replay: "none" }
+data: {
+  hostId,
+  descriptor: {
+    version: "codex-app-server.v2",
+    readMethods: ["initialize", "thread/list", "thread/read", "thread/loaded/list"],
+    observedNotifications: ["turn/started", "turn/completed", "item/started", "item/completed"],
+    writeMethods: ["thread/start", "thread/fork", "turn/start", "turn/interrupt"],
+    observationMode: "read_only"
+  },
+  replay: "bounded",
+  replayCapacity: 200,
+  cursorScope: "host-connection",
+  replayStatus: "initial" | "replayed" | "reset"
+}
 ```
 
 It then emits `event: codex-observed` only for the versioned observer events
-accepted by `codex-app-server.v1` (`turn/started`, `turn/completed`,
+accepted by `codex-app-server.v2` (`turn/started`, `turn/completed`,
 `item/started`, and `item/completed`). `threadId` optionally filters the
 stream. Event payloads are bounded structural identities/statuses with
 absolute paths and failure text redacted; raw notification `params`,
 transcripts, tool output, and Provider request bodies are never forwarded or
-persisted. Reconnecting receives a new descriptor and only events observed
-after the new subscription; there is no cursor or replay contract.
-
-The descriptor is:
-
-```ts
-{
-  version: "codex-app-server.v1",
-  readMethods: ["initialize", "thread/list", "thread/read", "thread/loaded/list"],
-  observedNotifications: ["turn/started", "turn/completed", "item/started", "item/completed"],
-  writeMethods: ["thread/start", "thread/fork", "turn/start", "turn/interrupt"],
-  observationMode: "read_only"
-}
-```
+persisted. The Gateway keeps at most 200 sanitized observed events in memory per
+HostConnection; the buffer is not durable and is discarded when that connection
+is replaced or the Gateway restarts.
 
 Each observed event is bounded to
 `{ protocol, kind, method, threadId, turnId, itemId, status, itemType,
 errorCode, error, at }`. Failure text is limited to 500 characters after
-absolute-path redaction. SSE `id` values are local monotonically increasing
-connection sequence numbers; they are not a replay cursor.
+absolute-path redaction. Every `codex-observed` SSE frame has an `id` cursor in
+`<connection-epoch>:<sequence>` form. Reconnecting clients send the last cursor
+as `Last-Event-ID`; events after it are replayed when they remain in the current
+HostConnection buffer. Sequence numbers cover all observed events for that
+HostConnection, including events omitted by an optional `threadId` filter.
+Invalid, future, replaced-connection, or overrun cursors produce an
+`observer-reset` event with a stable reason and the current cursor; clients must
+discard assumptions about the missing interval and continue from the new
+cursor. A reset is not a Provider or session state snapshot.
 
 The observer endpoint is authenticated and user/Host scoped. Unknown Hosts return
 `404 not_found`; invalid `threadId` values (over 256 characters or containing
