@@ -12,9 +12,16 @@
   断线、审批 marker 失效与 HMR，最后决定 UI capability gate。SSH PTY、ACP 自动
   调度与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
-- 最新回归：`npm test` 319/319、`npm run typecheck`、`npm run build`、
+- 最新回归：`npm test` 322/322、`npm run typecheck`、`npm run build`、
   `npm run smoke:observer-ui`（1440px/390px）和 `git diff --check` 通过。
 - 2026-11-30 新增 WP8.5c/WP9.5b：`GET /api/delegations/admission` 只读暴露确定性的多委派准入投影，支持有界并发参数并复用用户隔离的 queue/run 状态；不确认、不执行、不写库。新增纯函数和 API 回归，真实 Provider 动态调度仍未启用。
+
+### 2026-11-30 · WP8.5c/WP9.5b admission projection 验收
+
+- 只读 `GET /api/delegations/admission` 已合并并推送（`ccc8312`、`1b064ec`）。
+- 投影按依赖、过期时间、队列/执行状态以及全局、Host、Workspace 并发上限确定性选择 `admitted`；其余任务返回明确的 deferred reason。
+- 当前接口不确认 dispatch intent、不启动 Provider、不创建 Worktree、不执行 acceptance，也不写数据库；它是调度前的可观测输入，不是执行器。
+- 验证：`npm test` 322/322、`npm run typecheck`、`npm run build`、`git diff --check`。
 
 ### 2026-11-30 · WP3.1b/WP5.4b4 zgca_pro6000 Tier-2 条件审计
 
