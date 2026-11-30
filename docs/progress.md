@@ -15,6 +15,7 @@
 - 最新回归：`npm test` 322/322、`npm run typecheck`、`npm run build`、
   `npm run smoke:observer-ui`（1440px/390px）和 `git diff --check` 通过。
 - 2026-11-30 新增 WP8.5c/WP9.5b：`GET /api/delegations/admission` 只读暴露确定性的多委派准入投影，支持有界并发参数并复用用户隔离的 queue/run 状态；不确认、不执行、不写库。新增纯函数和 API 回归，真实 Provider 动态调度仍未启用。
+- 2026-11-30 新增 WP8.5d/WP9.5c：`GET /api/delegations/schedule` 复用 admission 投影，输出可审计的 Subagent 候选、依赖、Host/Workspace 冲突组、owner、timeout 和 acceptance 元数据；调度策略固定为当前模型 `low`，DeepSeek 明确禁用，执行权保持 `projection_only`。API 回归覆盖并发限制、用户隔离和 GET 不写库。
 
 ### 2026-11-30 · WP8.5c/WP9.5b admission projection 验收
 
@@ -22,6 +23,13 @@
 - 投影按依赖、过期时间、队列/执行状态以及全局、Host、Workspace 并发上限确定性选择 `admitted`；其余任务返回明确的 deferred reason。
 - 当前接口不确认 dispatch intent、不启动 Provider、不创建 Worktree、不执行 acceptance，也不写数据库；它是调度前的可观测输入，不是执行器。
 - 验证：`npm test` 322/322、`npm run typecheck`、`npm run build`、`git diff --check`。
+
+### 2026-11-30 · WP8.5d/WP9.5c subagent schedule projection 验收
+
+- 新增 `subagent-scheduler-v1` 纯函数和只读 `GET /api/delegations/schedule`。
+- 多任务投影保留依赖关系、Host/Workspace 冲突组、并发延后原因、owner、超时与 acceptance profile；策略返回 `model=current`、`reasoning=low`、`deepseek=forbidden`。
+- `execution=projection_only`、任务 `execution=not_started`，不确认、不执行、不创建 Worktree、不运行 acceptance、不写数据库。
+- 验证：API 定向测试通过；全量 `npm test` 322/322、`npm run typecheck`、`npm run build`、`git diff --check` 通过。
 
 ### 2026-11-30 · WP3.1b/WP5.4b4 zgca_pro6000 Tier-2 条件审计
 
