@@ -1556,6 +1556,32 @@ export function insertDelegationDispatchIntent(input: {
   return getDelegationDispatchIntent(input.userId, input.delegationId);
 }
 
+export function insertDelegationDispatchIntentsAtomic(input: {
+  delegationIds: string[];
+  userId: string;
+}): DelegationDispatchIntentRow[] {
+  const now = Date.now();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const insert = db.prepare(
+      `INSERT INTO delegation_dispatch_intents
+        (delegation_id, user_id, status, blockers, created_at, updated_at)
+       VALUES (?, ?, 'queued_for_confirmation', '[]', ?, ?)`,
+    );
+    for (const delegationId of input.delegationIds) {
+      insert.run(delegationId, input.userId, now, now);
+    }
+    const rows = input.delegationIds.map((delegationId) =>
+      getDelegationDispatchIntent(input.userId, delegationId),
+    );
+    db.exec("COMMIT");
+    return rows.filter((row): row is DelegationDispatchIntentRow => row !== null);
+  } catch (cause) {
+    db.exec("ROLLBACK");
+    throw cause;
+  }
+}
+
 /**
  * Confirmation, cancellation and blocking are one-way explicit transitions.
  * They only apply while the intent is still pending; a confirmed or canceled

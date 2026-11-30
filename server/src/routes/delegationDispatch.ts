@@ -7,6 +7,7 @@ import {
   getDelegation,
   getDelegationDispatchIntent,
   insertDelegationDispatchIntent,
+  insertDelegationDispatchIntentsAtomic,
   listDelegations,
   listDelegationRuns,
 } from "../db.js";
@@ -92,22 +93,36 @@ delegationDispatchRouter.post(
         })),
         queue.entries,
       ),
-      { computedAt: queue.computedAt, maxParallel: Number(req.query.maxParallel) || undefined },
+      {
+        computedAt: queue.computedAt,
+        maxParallel: Number(req.query.maxParallel) || undefined,
+        maxPerHost: Number(req.query.maxPerHost) || undefined,
+        maxPerWorkspace: Number(req.query.maxPerWorkspace) || undefined,
+      },
     );
     const selectedSet = new Set(delegationIds);
     const tasks = schedule.tasks.filter((task) => selectedSet.has(task.delegationId));
     const deferred = tasks
       .filter((task) => task.decision !== "admitted")
       .map((task) => ({ delegationId: task.delegationId, reason: task.reason }));
+    const missing = delegationIds.filter((id) => !tasks.some((task) => task.delegationId === id));
+    if (missing.length > 0 || deferred.length > 0) {
+      res.status(409).json({
+        error: "one or more delegations are not admitted",
+        code: "schedule_not_admitted",
+        selected: delegationIds,
+        deferred,
+        missing,
+      });
+      return;
+    }
+    const createdRows = insertDelegationDispatchIntentsAtomic({
+      delegationIds,
+      userId,
+    });
     const created = tasks
       .filter((task) => task.decision === "admitted")
-      .map((task) => insertDelegationDispatchIntent({
-        delegationId: task.delegationId,
-        userId,
-        status: "queued_for_confirmation",
-        blockers: [],
-      }))
-      .filter((intent): intent is NonNullable<typeof intent> => intent !== null)
+      .map((task) => createdRows.find((intent) => intent.delegationId === task.delegationId)!)
       .map((intent) => ({
         delegationId: intent.delegationId,
         status: intent.status,

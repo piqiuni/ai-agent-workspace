@@ -2758,6 +2758,23 @@ test("api", async (t) => {
   );
   scheduleDbAfter.close();
   assert.equal(scheduleRowsAfter, scheduleRowsBefore);
+  const intentsDbBefore = new DatabaseSync(path.join(dataDir, "hub.db"));
+  const intentsBeforeBatch = Number(
+    intentsDbBefore.prepare("SELECT COUNT(*) AS count FROM delegation_dispatch_intents").get()?.count,
+  );
+  intentsDbBefore.close();
+  const rejectedBatch = await call(
+    "/api/delegations/schedule/dispatch-intents?maxParallel=1&maxPerHost=1&maxPerWorkspace=1",
+    { method: "POST", body: { delegationIds: [plan.id, dependentPlan.id] } },
+  );
+  assert.equal(rejectedBatch.status, 409);
+  assert.equal((rejectedBatch.body as { code?: string }).code, "schedule_not_admitted");
+  const intentsDbAfter = new DatabaseSync(path.join(dataDir, "hub.db"));
+  const intentsAfterBatch = Number(
+    intentsDbAfter.prepare("SELECT COUNT(*) AS count FROM delegation_dispatch_intents").get()?.count,
+  );
+  intentsDbAfter.close();
+  assert.equal(intentsAfterBatch, intentsBeforeBatch);
 
   const dependencyCancel = await call(`/api/delegations/${dependencyPlanId}/cancel`, {
     method: "POST",
