@@ -14,7 +14,8 @@
   并在历史缺口/连接替换时发显式 reset。重放只覆盖当前内存中的 HostConnection，
   不跨 Gateway 重启。验证：observer 定向测试 4/4、API 集成 1/1、全量
   `npm test` 349/349、typecheck、production build、`smoke:observer-ui`
-  （Edge 1440px/390px）通过。真实 SSH Tier-2/外部模型未验收，WP3 仍进行中。
+  （Edge 1440px/390px，含 cursor 重连与 reset 后清空 UI）通过。真实 SSH
+  Tier-2/外部模型未验收，WP3 仍进行中。
 - 2026-11-30 WP3.3b 隔离 smoke 已完成：`npm run smoke:claude-terminal` 启动临时
   Gateway，使用登录 Cookie、真实生产 HTTP/WS 路由、临时 `CLAUDE_CONFIG_DIR`、`HOME`、
   `XDG_CONFIG_HOME` 和 workspace；合成 CLI 严格要求 `--resume <nativeId>`，验证 PTY
@@ -245,7 +246,8 @@
   覆盖 cursor 时重放之后的事件；非法、超前、连接代次变化或历史溢出发送
   `observer-reset` 与当前 cursor。服务端不伪造状态快照，也不持久化事件。
 - Web client 校验 v2 descriptor、事件 cursor 与 reset reason；遇到 history gap 清空
-  本地活动并提示。API fixture 验证断线后能取得同一失败事件及原 cursor。
+  本地活动并提示。API fixture 验证断线后能取得同一失败事件及原 cursor；Edge smoke
+  验证自动重连携带 `Last-Event-ID`、reset 清空旧活动并显示 history-gap，且无写请求。
 - 验证：observer 定向测试 4/4、API 集成 1/1、`npm test` 349/349、
   `npm run typecheck`、`npm run build`、`npm run smoke:observer-ui`
   （1440px/390px）通过。未触碰现有 App/Gateway；当前 `0.1.3` MSI/NSIS 已独立构建，

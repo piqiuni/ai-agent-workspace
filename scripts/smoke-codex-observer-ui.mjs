@@ -75,6 +75,65 @@ try {
   fixture.send({ type: "observer-push" });
   await page.locator(".codex-observer__list li").first().waitFor();
   assert.equal(writes, 0);
+
+  await page.getByRole("button", { name: "Hide activity" }).click();
+  const cursorEpoch = "123e4567-e89b-12d3-a456-426614174000";
+  const observerDescriptor = (replayStatus) => ({
+    hostId: host.id,
+    descriptor: {
+      version: "codex-app-server.v2",
+      readMethods: ["initialize", "thread/list", "thread/read", "thread/loaded/list"],
+      observedNotifications: ["turn/started", "turn/completed", "item/started", "item/completed"],
+      writeMethods: ["thread/start", "thread/fork", "turn/start", "turn/interrupt"],
+      observationMode: "read_only",
+    },
+    replay: "bounded",
+    replayCapacity: 200,
+    cursorScope: "host-connection",
+    replayStatus,
+  });
+  const cursorEvent = {
+    protocol: "codex-app-server.v2",
+    kind: "turn",
+    method: "turn/completed",
+    threadId: "b24d3482-899d-4d1c-81b6-b2da92831d21",
+    turnId: "synthetic-replayed-turn",
+    itemId: null,
+    status: "completed",
+    itemType: null,
+    errorCode: null,
+    error: null,
+    at: Date.now(),
+  };
+  const sseFrame = (event, data, id) =>
+    `${id ? `id: ${id}\n` : ""}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  let observerRequests = 0;
+  let resumedFrom = null;
+  await page.route("**/api/hosts/*/codex/observer**", async (route) => {
+    observerRequests += 1;
+    const body = observerRequests === 1
+      ? sseFrame("observer-descriptor", observerDescriptor("initial"))
+        + sseFrame("codex-observed", cursorEvent, `${cursorEpoch}:1`)
+      : sseFrame("observer-descriptor", observerDescriptor("reset"))
+        + sseFrame("observer-reset", { reason: "buffer_overrun" }, `${cursorEpoch}:2`);
+    if (observerRequests === 2) {
+      resumedFrom = route.request().headers()["last-event-id"] ?? null;
+    }
+    await route.fulfill({
+      status: 200,
+      headers: { "content-type": "text/event-stream", "cache-control": "no-cache" },
+      body,
+    });
+  });
+  await page.getByRole("button", { name: "Show activity" }).click();
+  await page.locator(".codex-observer__list li").first().waitFor();
+  await page.getByText("Recent observer history expired; live activity will appear here.").waitFor();
+  assert.equal(observerRequests >= 2, true, "observer should reconnect after the synthetic stream ends");
+  assert.equal(resumedFrom, `${cursorEpoch}:1`, "reconnect should send the last observed cursor");
+  assert.equal(await page.locator(".codex-observer__list").count(), 0, "history reset should clear stale activity");
+  assert.equal(await page.getByText("history gap").count(), 1);
+  assert.equal(writes, 0);
+
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -82,7 +141,7 @@ try {
   await page.close();
   await context.close();
   await setup.close();
-  console.log("Codex observer UI smoke passed at 1440px and 390px.");
+  console.log("Codex observer UI smoke passed at 1440px and 390px, including replay reset recovery.");
 } finally {
   await browser?.close();
   await Promise.all(children.map(async (child) => { if (child.exitCode === null) { child.kill(); await once(child, "exit"); } }));
