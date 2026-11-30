@@ -7,7 +7,13 @@ import {
   getDelegation,
   getDelegationDispatchIntent,
   insertDelegationDispatchIntent,
+  listDelegations,
+  listDelegationRuns,
 } from "../db.js";
+import { describeDelegationAcceptanceProfile } from "../contracts.js";
+import { candidatesFromQueue } from "../delegationAdmission.js";
+import { projectDelegationQueue } from "../delegationQueue.js";
+import { projectSubagentSchedule } from "../subagentScheduler.js";
 import {
   DelegationDispatchError,
   evaluateDelegationDispatch,
@@ -29,6 +35,97 @@ function dispatchError(res: Response, cause: unknown): boolean {
   res.status(cause.status).json({ error: cause.message, code: cause.code });
   return true;
 }
+
+delegationDispatchRouter.post(
+  "/schedule/dispatch-intents",
+  requireUser,
+  (req: Request, res: Response) => {
+    const userId = userIdOf(req);
+    const ids = (req.body as { delegationIds?: unknown } | undefined)?.delegationIds;
+    if (
+      !Array.isArray(ids) ||
+      ids.length < 1 ||
+      ids.length > 20 ||
+      ids.some((id) => typeof id !== "string" || !id.trim())
+    ) {
+      res.status(400).json({ error: "delegationIds must contain 1-20 IDs", code: "validation_failed" });
+      return;
+    }
+    const delegationIds = [...new Set(ids as string[])];
+    if (delegationIds.length !== ids.length) {
+      res.status(400).json({ error: "delegationIds must be unique", code: "validation_failed" });
+      return;
+    }
+    const plans = listDelegations(userId);
+    const selected = plans.filter((plan) => delegationIds.includes(plan.id));
+    if (selected.length !== delegationIds.length) {
+      res.status(404).json({ error: "delegation plan not found", code: "not_found" });
+      return;
+    }
+    const existing = selected.filter((plan) => getDelegationDispatchIntent(userId, plan.id));
+    if (existing.length > 0) {
+      res.status(409).json({
+        error: "one or more delegation dispatch intents already exist",
+        code: "dispatch_intent_exists",
+        delegationIds: existing.map((plan) => plan.id),
+      });
+      return;
+    }
+    const executionStatuses = new Map(
+      listDelegationRuns(userId).map((run) => [run.delegationId, run.status]),
+    );
+    const queue = projectDelegationQueue(plans, executionStatuses);
+    const schedule = projectSubagentSchedule(
+      plans.map((plan) => ({
+        ...plan,
+        acceptanceProfiles: plan.acceptanceProfileIds.map((id) =>
+          describeDelegationAcceptanceProfile(String(id))),
+        acceptanceExecution: "blocked" as const,
+      })),
+      candidatesFromQueue(
+        plans.map((plan) => ({
+          id: plan.id,
+          targetHostId: plan.targetHostId,
+          targetWorkspaceId: plan.targetWorkspaceId,
+          createdAt: plan.createdAt,
+          expiresAt: plan.expiresAt,
+        })),
+        queue.entries,
+      ),
+      { computedAt: queue.computedAt, maxParallel: Number(req.query.maxParallel) || undefined },
+    );
+    const selectedSet = new Set(delegationIds);
+    const tasks = schedule.tasks.filter((task) => selectedSet.has(task.delegationId));
+    const deferred = tasks
+      .filter((task) => task.decision !== "admitted")
+      .map((task) => ({ delegationId: task.delegationId, reason: task.reason }));
+    const created = tasks
+      .filter((task) => task.decision === "admitted")
+      .map((task) => insertDelegationDispatchIntent({
+        delegationId: task.delegationId,
+        userId,
+        status: "queued_for_confirmation",
+        blockers: [],
+      }))
+      .filter((intent): intent is NonNullable<typeof intent> => intent !== null)
+      .map((intent) => ({
+        delegationId: intent.delegationId,
+        status: intent.status,
+        blockers: intent.blockers,
+        confirmedAt: intent.confirmedAt,
+        canceledAt: intent.canceledAt,
+        createdAt: intent.createdAt,
+        updatedAt: intent.updatedAt,
+      }));
+    res.status(201).json({
+      revision: "subagent-scheduler-v1",
+      selected: delegationIds,
+      admitted: created.map((intent) => intent.delegationId),
+      created,
+      deferred,
+    });
+  },
+);
 
 /**
  * Read-only intent posture. The stored decision is returned unchanged while
