@@ -30,6 +30,7 @@ import {
   validateDelegationDependencies,
 } from "../delegationQueue.js";
 import { candidatesFromQueue, projectDelegationAdmission } from "../delegationAdmission.js";
+import { projectSubagentSchedule } from "../subagentScheduler.js";
 import {
   cleanupDelegationExecution,
   DelegationExecutionError,
@@ -154,6 +155,47 @@ delegationsRouter.get("/admission", requireUser, (req: Request, res: Response) =
       queue.entries,
     ),
     options,
+  );
+  res.json(projection);
+});
+
+/**
+ * Read-only subagent schedule projection. It never confirms intents, starts
+ * Providers, writes delegation state, creates worktrees, or runs acceptance.
+ */
+delegationsRouter.get("/schedule", requireUser, (req: Request, res: Response) => {
+  const userId = userIdOf(req);
+  const plans = listDelegations(userId);
+  const executionStatuses = new Map(
+    listDelegationRuns(userId).map((run) => [run.delegationId, run.status]),
+  );
+  const queue = projectDelegationQueue(plans, executionStatuses);
+  const parseLimit = (value: unknown): number | undefined => {
+    if (value === undefined) return undefined;
+    const parsed = Number(value);
+    return Number.isInteger(parsed) && parsed > 0 && parsed <= 100 ? parsed : undefined;
+  };
+  const projection = projectSubagentSchedule(
+    plans.map((plan) => {
+      const projected = publicDelegation(plan);
+      return { ...projected, acceptanceExecution: "blocked" as const };
+    }),
+    candidatesFromQueue(
+      plans.map((plan) => ({
+        id: plan.id,
+        targetHostId: plan.targetHostId,
+        targetWorkspaceId: plan.targetWorkspaceId,
+        createdAt: plan.createdAt,
+        expiresAt: plan.expiresAt,
+      })),
+      queue.entries,
+    ),
+    {
+      maxParallel: parseLimit(req.query.maxParallel),
+      maxPerHost: parseLimit(req.query.maxPerHost),
+      maxPerWorkspace: parseLimit(req.query.maxPerWorkspace),
+      computedAt: queue.computedAt,
+    },
   );
   res.json(projection);
 });
