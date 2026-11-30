@@ -1,5 +1,10 @@
 # 开发进度
 
+- 2026-12-01 Windows `0.1.3` delivery build：版本已同步 package、Cargo 与 Tauri 配置；
+  MSI（83.90 MiB）与 NSIS（42.25 MiB）构建成功，release exe 的 ProductVersion/FileVersion
+  均为 `0.1.3`。产物保存在忽略目录
+  `artifacts/windows-0.1.3-observer-replay-20261201/`。使用独立临时 Cargo target；
+  未安装、启动或覆盖现有 App/Gateway，因此安装、升级与首启流程仍待验证。
 - 2026-12-01 Windows 交付构建升至 `0.1.2`，版本号已同步 package、Cargo 与 Tauri 配置；
   MSI（83.47 MiB）和 NSIS（42.23 MiB）构建成功，release exe 元数据为 `0.1.2`。
   安装包包含 WP6.1 快速跳转。本轮未安装、启动或覆盖现有 App；WP1.5 的旧版升级验收
@@ -243,7 +248,8 @@
   本地活动并提示。API fixture 验证断线后能取得同一失败事件及原 cursor。
 - 验证：observer 定向测试 4/4、API 集成 1/1、`npm test` 349/349、
   `npm run typecheck`、`npm run build`、`npm run smoke:observer-ui`
-  （1440px/390px）通过。未触碰现有 App/Gateway；当前 0.1.2 安装包不包含本轮改动。
+  （1440px/390px）通过。未触碰现有 App/Gateway；当前 `0.1.3` MSI/NSIS 已独立构建，
+  但尚未安装、启动或升级验收，`0.1.2` 安装包不包含本轮改动。
 - 边界：这是当前 HostConnection 生命周期内的 bounded replay，不是跨 Gateway 的持久
   历史；真实 SSH Tier-2、外部模型、Provider 版本漂移和 Gateway 重启恢复仍未验收。
   WP3 Issue #4 / M1 继续 Open / In Progress。
