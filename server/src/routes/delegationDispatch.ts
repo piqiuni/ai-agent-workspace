@@ -8,6 +8,7 @@ import {
   getDelegationDispatchIntent,
   insertDelegationDispatchIntent,
   insertDelegationDispatchIntentsAtomic,
+  confirmDelegationDispatchIntentsAtomic,
   listDelegations,
   listDelegationRuns,
 } from "../db.js";
@@ -139,6 +140,73 @@ delegationDispatchRouter.post(
       created,
       deferred,
     });
+  },
+);
+
+delegationDispatchRouter.post(
+  "/schedule/dispatch-intents/confirm",
+  requireUser,
+  async (req: Request, res: Response) => {
+    const userId = userIdOf(req);
+    const ids = (req.body as { delegationIds?: unknown } | undefined)?.delegationIds;
+    if (!Array.isArray(ids) || ids.length < 1 || ids.length > 20 || ids.some((id) => typeof id !== "string")) {
+      res.status(400).json({ error: "delegationIds must contain 1-20 IDs", code: "validation_failed" });
+      return;
+    }
+    const delegationIds = [...new Set(ids as string[])];
+    if (delegationIds.length !== ids.length) {
+      res.status(400).json({ error: "delegationIds must be unique", code: "validation_failed" });
+      return;
+    }
+    const evaluations = await Promise.all(delegationIds.map(async (delegationId) => {
+      const intent = getDelegationDispatchIntent(userId, delegationId);
+      if (!intent) return { delegationId, intent: null, evaluation: null };
+      try {
+        return { delegationId, intent, evaluation: await evaluateDelegationDispatch(userId, delegationId) };
+      } catch {
+        return { delegationId, intent, evaluation: null };
+      }
+    }));
+    const invalid = evaluations.filter((entry) =>
+      !entry.intent ||
+      !entry.evaluation ||
+      entry.intent.status === "confirmed" ||
+      entry.intent.status === "canceled" ||
+      entry.evaluation.currentState !== "queued_for_confirmation",
+    );
+    if (invalid.length > 0) {
+      res.status(409).json({
+        error: "one or more dispatch intents are not confirmable",
+        code: "dispatch_not_confirmable",
+        items: evaluations.map((entry) => ({
+          delegationId: entry.delegationId,
+          status: entry.intent?.status ?? null,
+          blockers: entry.evaluation?.blockers ?? ["intent_not_found"],
+          unknownChecks: entry.evaluation?.unknownChecks ?? [],
+        })),
+        dispatchAuthority: "none",
+      });
+      return;
+    }
+    try {
+      const confirmed = confirmDelegationDispatchIntentsAtomic({ delegationIds, userId });
+      res.json({
+        revision: "subagent-scheduler-v1",
+        dispatchAuthority: "none",
+        intents: confirmed.map((intent) => ({
+          delegationId: intent.delegationId,
+          status: intent.status,
+          confirmedAt: intent.confirmedAt,
+          canceledAt: intent.canceledAt,
+        })),
+      });
+    } catch {
+      res.status(409).json({
+        error: "dispatch intents changed before confirmation",
+        code: "dispatch_not_confirmable",
+        dispatchAuthority: "none",
+      });
+    }
   },
 );
 

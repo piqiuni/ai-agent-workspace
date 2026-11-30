@@ -2775,6 +2775,12 @@ test("api", async (t) => {
   );
   intentsDbAfter.close();
   assert.equal(intentsAfterBatch, intentsBeforeBatch);
+  const confirmMissing = await call("/api/delegations/schedule/dispatch-intents/confirm", {
+    method: "POST",
+    body: { delegationIds: [plan.id] },
+  });
+  assert.equal(confirmMissing.status, 409);
+  assert.equal((confirmMissing.body as { dispatchAuthority?: string }).dispatchAuthority, "none");
 
   const dependencyCancel = await call(`/api/delegations/${dependencyPlanId}/cancel`, {
     method: "POST",
