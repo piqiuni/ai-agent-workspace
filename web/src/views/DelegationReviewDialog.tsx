@@ -40,6 +40,7 @@ export function DelegationReviewDialog({
   const [queue, setQueue] = useState<DelegationQueueProjection | null>(null);
   const [queueError, setQueueError] = useState('');
   const [schedule, setSchedule] = useState<DelegationScheduleEntry | null>(null);
+  const [schedulePolicy, setSchedulePolicy] = useState<string[]>([]);
   const [intent, setIntent] = useState<DelegationDispatchIntent | null>(null);
   const [runtime, setRuntime] = useState<DelegationRuntimeExecution | null>(null);
   const [intentError, setIntentError] = useState('');
@@ -111,8 +112,15 @@ export function DelegationReviewDialog({
       try {
         const projection = await api.delegationSchedule();
         setSchedule(projection.tasks.find((entry) => entry.delegationId === id) ?? null);
+        setSchedulePolicy([
+          `model=${projection.policy.model}`,
+          `reasoning=${projection.policy.reasoning}`,
+          `deepseek=${projection.policy.deepseek}`,
+          `execution=${projection.policy.execution}`,
+        ]);
       } catch {
         setSchedule(null);
+        setSchedulePolicy([]);
       }
       setIntentError('');
       setConfirmIntentOpen(false);
@@ -122,6 +130,7 @@ export function DelegationReviewDialog({
       setIntent(null);
       setRuntime(null);
       setSchedule(null);
+      setSchedulePolicy([]);
       setConfirmIntentOpen(false);
       setError(messageOf(cause, 'Could not load delegation execution'));
     } finally {
@@ -392,6 +401,7 @@ export function DelegationReviewDialog({
                   {delegationScheduleView(schedule) ? (
                     <div className="delegation-review-readiness">
                       <div className="delegation-review-caption">Scheduler projection (read-only)</div>
+                      <div className="delegation-review-caption">{schedulePolicy.join(' · ')}</div>
                       <div className="delegation-review-grid">
                         <ReviewField label="Decision" value={delegationScheduleView(schedule)!.decision} />
                         <ReviewField label="Reason" value={delegationScheduleView(schedule)!.reason} />
