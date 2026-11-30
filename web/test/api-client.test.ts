@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { api, configureHubClient, createHubClient } from '../src/lib/api';
+
+type Call = {
+  path: string;
+  method: string;
+  headers: Headers;
+};
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function installFetcher(
+  handler: (call: Call, index: number) => Response | Promise<Response>,
+): { calls: Call[] } {
+  const calls: Call[] = [];
+  configureHubClient(
+    createHubClient({
+      baseUrl: '/api',
+      fetcher: async (input, init) => {
+        const url = new URL(String(input), 'http://localhost');
+        const call = {
+          path: `${url.pathname}${url.search}`,
+          method: (init?.method ?? 'GET').toUpperCase(),
+          headers: new Headers(init?.headers),
+        };
+        calls.push(call);
+        return handler(call, calls.length - 1);
+      },
+    }),
+  );
+  return { calls };
+}
+
+test('refreshes CSRF once and retries a rejected JSON mutation', async () => {
+  const { calls } = installFetcher((call) => {
+    if (call.path === '/api/projects' && calls.length === 1) {
+      return jsonResponse({ error: 'csrf token required', code: 'csrf_token_invalid' }, 403);
+    }
+    if (call.path === '/api/auth/csrf') return jsonResponse({ token: 'csrf-1' });
+    return jsonResponse({ project: { id: 'p1', name: 'Demo' } });
+  });
+
+  await api.createProject('Demo');
+
+  assert.deepEqual(calls.map(({ path, method }) => `${method} ${path}`), [
+    'POST /api/projects',
+    'GET /api/auth/csrf',
+    'POST /api/projects',
+  ]);
+  assert.equal(calls[2]?.headers.get('X-CSRF-Token'), 'csrf-1');
+});
+
+test('retries upload after CSRF refresh and does not retry a GET', async () => {
+  const { calls } = installFetcher((call) => {
+    if (call.path === '/api/hosts' && call.method === 'GET') {
+      return jsonResponse({ error: 'forbidden', code: 'csrf_token_invalid' }, 403);
+    }
+    if (call.path === '/api/auth/csrf') return jsonResponse({ token: 'csrf-2' });
+    if (call.path === '/api/hosts/h1/media' && !call.headers.get('X-CSRF-Token')) {
+      return jsonResponse({ error: 'csrf token required', code: 'csrf_token_invalid' }, 403);
+    }
+    if (call.path === '/api/hosts/h1/media') return jsonResponse({ id: 'm1' });
+    return jsonResponse({ ok: true });
+  });
+
+  await assert.rejects(() => api.hosts(), /forbidden/);
+  await api.uploadMedia('h1', {} as File);
+
+  assert.deepEqual(calls.map(({ path, method }) => `${method} ${path}`), [
+    'GET /api/hosts',
+    'POST /api/hosts/h1/media',
+    'GET /api/auth/csrf',
+    'POST /api/hosts/h1/media',
+  ]);
+  assert.equal(calls[3]?.headers.get('X-CSRF-Token'), 'csrf-2');
+});
+
+test('a cached token is cleared when the HubClient changes', async () => {
+  let first = true;
+  installFetcher((call) => {
+    if (call.path === '/api/projects' && first) {
+      first = false;
+      return jsonResponse({ error: 'csrf token required', code: 'csrf_token_invalid' }, 403);
+    }
+    if (call.path === '/api/auth/csrf') return jsonResponse({ token: 'old-token' });
+    return jsonResponse({ project: { id: 'p1', name: 'Demo' } });
+  });
+  await api.createProject('Demo');
+
+  const second = installFetcher((call) => {
+    if (call.path === '/api/projects' && !call.headers.get('X-CSRF-Token')) {
+      return jsonResponse({ error: 'csrf token required', code: 'csrf_token_invalid' }, 403);
+    }
+    if (call.path === '/api/auth/csrf') return jsonResponse({ token: 'new-token' });
+    return jsonResponse({ project: { id: 'p2', name: 'Demo 2' } });
+  });
+  await api.createProject('Demo 2');
+
+  assert.equal(second.calls[0]?.headers.get('X-CSRF-Token'), null);
+  assert.equal(second.calls[2]?.headers.get('X-CSRF-Token'), 'new-token');
+});

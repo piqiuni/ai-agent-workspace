@@ -4,7 +4,7 @@
 - 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP5.3c-1 的 Host 恢复历史与 WP5.3c-2 的显式 Provider turn 失败事件历史已完成，未观测通知仍不由快照补猜；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同、WP5.2a 设备配对只读 Settings 切片已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP4.4 HostDialog 资源自动刷新、WP4.5c Agent Host 推荐候选与排除原因、WP5.3c-2 Provider turn 终态失败历史已实现并验收；WP8.3a 已增加真实 stdin/stdout transport 的 WSL Tier-1 structured HostExecutor fixture，并新增受控 DB resolver 与 runtime HTTP 入口，覆盖 Host/Workspace/root digest/worktree 所有权复核与用户确认门槛（`npm test` 310/310），仍未接 ACP、真实 Provider native event stream、UI 执行入口或 acceptance runner
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 - 本轮补充：新增真实 WebSocket `HostConnection(kind: "ws")` native lifecycle fixture，覆盖 initialize、`codex/native/start|events|collect|cancel`、method-missing 和断线 `outcome_unknown`；API fixture 进一步覆盖显式 `providers: ["codex"]` 的 WS Host 从 dispatch confirmation 到 runtime start、events/collect、状态查询和终态 cancel 拒绝；新增独立的 `HostConnection.subscribeObserved()` 只读观察通道，验证通知脱敏、未知方法丢弃、取消订阅、listener 隔离和断线重连后的连接代次边界；新增测试专用 deterministic event-stream fixture，通过固定顺序的 `turn/started`、`item/started`、`item/completed`、`turn/completed` 验证 server-push 观察路径、错误/绝对路径脱敏和 raw/observed 通道边界；新增前端 `codexObserver.ts` 只读消费 helper，严格校验 descriptor 白名单、重连重新握手和事件投影；新增 `smoke:ssh-observer` 的 Tier-2 只读隔离 preflight，远端仅检查隔离目录、分支和 `codex --version`，明确输出 `protocol=unavailable`，不启动 app-server；新增 `smoke:local-observer`，在临时 `CODEX_HOME` 下真实启动本机 Codex app-server，仅执行 `initialize`、`initialized`、`thread/list`，不发模型请求或写入会话；新增 `smoke:local-turn-observer`，在同样隔离的真实 app-server 上由测试 harness 使用 loopback synthetic model 触发一次受控 turn，再由生产 observer parser 验证四类 turn/item 通知、bounded projection 和绝对路径脱敏；仍不代表真实外部模型或 SSH Tier-2 已完成。
-- 最新回归：`npm test` 316/316、`npm run typecheck`、`npm run build`、
+- 最新回归：`npm test` 319/319、`npm run typecheck`、`npm run build`、
   `npm run smoke:observer-ui`（1440px/390px）和 `git diff --check` 通过。
 
 ## GitHub 跟踪
@@ -336,8 +336,12 @@ cursor/replay、UI capability gate 仍需后续 Host fixture 验收。
   `ch_csrf` Cookie 与 `X-CSRF-Token`，并拒绝不匹配的 `Origin`。默认
   `loopback-dev` 完全旁路，Bearer Agent 请求不受浏览器 Cookie CSRF middleware 影响。
   本切片不接入 pairing 登录、不设置 CSP/HSTS、不改变 WebSocket 鉴权或部署切换。
-  定向测试覆盖缺失/错误/正确 token、same-origin、cross-origin；现有 typecheck 仍受
-  既有 `ProjectWorkspaceSettings` PathMapping 类型错误阻塞。
+  定向测试覆盖缺失/错误/正确 token、same-origin、cross-origin；随后全量
+  `npm run typecheck`、`npm test`（319/319）和 `npm run build` 均通过。
+- [x] WP5.2c 前端 CSRF token recovery：`HubClient` 对 remote-secure 的
+  `403 csrf_token_invalid` 只刷新 token 并重试原 mutation 一次，覆盖 JSON mutation
+  与媒体上传；GET、匿名登录/setup 和其他 403 不自动重放，切换 HubClient 清除缓存。
+  提交 `ac3b534`，测试见 `web/test/api-client.test.ts`。
 - [x] WP5.2a 设备配对只读前置：复用现有 `GET/POST /api/auth/device-pairing`，在 Settings 显示 `blocked`/`pending_confirmation`、短码与过期时间、明确“不是登录且不授予会话/Host 权限”的边界，并提供创建 intent 按钮；409 冲突和未登录错误可见，不消费短码、不建立远程登录或授予权限。
 - [ ] WP5.3 增加“待我处理”收件箱：审批、失败、离线恢复、委派完成和待审 Diff。
 - [x] WP5.3a 只读展示 Codex command/file-change 待处理审批，提供 Host + 会话跳转；审批决定仍在原会话中完成，收件箱不直接批准或拒绝。

@@ -12,7 +12,7 @@
   断线、审批 marker 失效与 HMR，最后决定 UI capability gate。SSH PTY、ACP 自动
   调度与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
-- 最新回归：`npm test` 316/316、`npm run typecheck`、`npm run build`、
+- 最新回归：`npm test` 319/319、`npm run typecheck`、`npm run build`、
   `npm run smoke:observer-ui`（1440px/390px）和 `git diff --check` 通过。
 
 ### 2026-11-30 · WP3.1b/WP5.4b4 zgca_pro6000 Tier-2 条件审计
@@ -45,7 +45,7 @@
   `403 csrf_origin_rejected`。未接入 pairing 登录，不改变 CSP/HSTS、Secure session
   Cookie、WebSocket 鉴权或 Relay。
 - 新增 `server/test/csrf.test.ts`（3 项）；定向测试 3/3。随后完成全量
-  `npm run typecheck`、`npm test`（316/316）和 `npm run build`，未发现类型回归。
+  `npm run typecheck`、`npm test`（319/319）和 `npm run build`，未发现类型回归。
 
 ### 2026-11-30 · WP4.4 HostDialog 资源自动刷新
 
@@ -85,8 +85,18 @@
   `AGENTS.md`/`PROJECT_MEMORY.md` 的状态、条目 provenance、stale 标记和 diagnostics。
 - 面板只调用现有 `GET /api/workspaces/:id/memory`，未新增写入口；未验证 Workspace
   不允许读取，diff-intent 仍只显示 blocked 结果。
-- 提交：`5f3abf1`。随后全量回归 `npm test`（316/316）、typecheck、build 和
+- 提交：`5f3abf1`。随后全量回归 `npm test`（319/319）、typecheck、build 和
   observer UI smoke 均通过。
+
+### 2026-11-30 · WP5.2c 前端 CSRF token recovery
+
+- `HubClient` 在 `remote-secure` 写请求收到 `403 csrf_token_invalid` 时，通过当前
+  HubClient 获取 `/auth/csrf` token，并只重试原 mutation 一次；GET、匿名登录/setup
+  和其他 403 不会被自动重放。
+- JSON mutation 与媒体上传共用同一缓存 token；切换 HubClient 时清除 token，避免
+  跨用户或跨 Gateway 复用。token 只进入 `X-CSRF-Token` header，不进入 URL 或日志。
+- 提交：`ac3b534`；新增 `web/test/api-client.test.ts` 覆盖 JSON mutation、上传、
+  GET 不重试和 HubClient 切换，随后全量回归 `npm test` 319/319。
 
 ## 已完成
 
