@@ -17,6 +17,7 @@ import {
   describeDelegationDispatchIntent,
   describeDelegationReview,
   receiptCommitLabel,
+  delegationScheduleView,
 } from '../lib/delegationReview';
 import { describeDelegationRuntimeReadiness } from '../lib/delegationRuntimeReadiness';
 import { formatRelative, shortId } from '../lib/format';
@@ -388,16 +389,16 @@ export function DelegationReviewDialog({
                       value={formatRelative(review.plan.expiresAt)}
                     />
                   </div>
-                  {schedule ? (
+                  {delegationScheduleView(schedule) ? (
                     <div className="delegation-review-readiness">
                       <div className="delegation-review-caption">Scheduler projection (read-only)</div>
                       <div className="delegation-review-grid">
-                        <ReviewField label="Decision" value={schedule.decision} />
-                        <ReviewField label="Reason" value={schedule.reason} />
-                        <ReviewField label="Conflict group" value={schedule.conflictGroup ?? 'none'} />
-                        <ReviewField label="Owner" value={schedule.owner ?? 'unknown'} />
-                        <ReviewField label="Timeout" value={`${schedule.timeoutSeconds}s`} />
-                        <ReviewField label="Acceptance" value={schedule.acceptanceExecution} />
+                        <ReviewField label="Decision" value={delegationScheduleView(schedule)!.decision} />
+                        <ReviewField label="Reason" value={delegationScheduleView(schedule)!.reason} />
+                        <ReviewField label="Conflict group" value={delegationScheduleView(schedule)!.conflictGroup} />
+                        <ReviewField label="Owner" value={delegationScheduleView(schedule)!.owner} />
+                        <ReviewField label="Timeout" value={delegationScheduleView(schedule)!.timeout} />
+                        <ReviewField label="Acceptance" value={delegationScheduleView(schedule)!.acceptance} />
                       </div>
                     </div>
                   ) : null}

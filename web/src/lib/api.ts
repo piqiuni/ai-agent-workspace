@@ -689,7 +689,12 @@ export interface DelegationScheduleEntry {
 export interface DelegationScheduleResponse {
   revision: string;
   computedAt: number;
-  policy: Record<string, unknown>;
+  policy: {
+    model: string;
+    reasoning: string;
+    deepseek: 'forbidden';
+    execution: 'projection_only';
+  };
   admission: {
     limits: {
       maxParallel: number;

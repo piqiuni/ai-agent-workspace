@@ -12,7 +12,7 @@ import type {
   DelegationState,
   ProviderId,
 } from '../../../server/src/contracts.js';
-import type { DelegationPlanRecord, Host, Workspace } from './api';
+import type { DelegationPlanRecord, DelegationScheduleEntry, Host, Workspace } from './api';
 import { shortId } from './format';
 
 export interface DelegationReviewPlan {
@@ -37,6 +37,18 @@ export interface DelegationReviewExecution {
   endedAt: number | null;
   errorCode: string | null;
   error: string | null;
+}
+
+export function delegationScheduleView(entry: DelegationScheduleEntry | null) {
+  if (!entry) return null;
+  return {
+    decision: entry.decision,
+    reason: entry.reason,
+    conflictGroup: entry.conflictGroup ?? 'none',
+    owner: entry.owner ?? 'unknown',
+    timeout: `${entry.timeoutSeconds}s`,
+    acceptance: entry.acceptanceExecution,
+  };
 }
 
 /**

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { delegationScheduleView } from "../src/lib/delegationReview";
 
 import {
   api,
@@ -492,4 +493,25 @@ test("missing execution returns ApiError 404 rather than an empty receipt", asyn
     (cause: unknown) => cause instanceof ApiError && cause.status === 404,
   );
   configureHubClient(createHubClient());
+});
+
+test("projects scheduler task into read-only display fields", () => {
+  assert.deepEqual(delegationScheduleView({
+    delegationId: "d1",
+    decision: "deferred",
+    reason: "workspace_capacity",
+    targetHostId: "h1",
+    targetWorkspaceId: "w1",
+    conflictGroup: "workspace:w1",
+    owner: null,
+    timeoutSeconds: 60,
+    acceptanceExecution: "blocked",
+  }), {
+    decision: "deferred",
+    reason: "workspace_capacity",
+    conflictGroup: "workspace:w1",
+    owner: "unknown",
+    timeout: "60s",
+    acceptance: "blocked",
+  });
 });
