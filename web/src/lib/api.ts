@@ -706,7 +706,19 @@ export interface DelegationScheduleResponse {
 }
 
 export interface DelegationScheduleIntentPreparationResponse {
-  prepared: Array<{ delegationId: string; intent: DelegationDispatchIntent }>;
+  revision: 'subagent-scheduler-v1';
+  selected: string[];
+  admitted: string[];
+  created: Array<{
+    delegationId: string;
+    status: DelegationDispatchIntent['status'];
+    blockers: string[];
+    confirmedAt: number | null;
+    canceledAt: number | null;
+    createdAt: number;
+    updatedAt: number;
+  }>;
+  deferred: Array<{ delegationId: string; reason: string }>;
 }
 
 /**
@@ -1024,9 +1036,14 @@ export const api = {
     delegationIds: string[],
     limits: { maxParallel?: number; maxPerHost?: number; maxPerWorkspace?: number } = {},
   ): Promise<DelegationScheduleIntentPreparationResponse> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(limits)) {
+      if (value !== undefined) params.set(key, String(value));
+    }
+    const suffix = params.toString() ? `?${params.toString()}` : '';
     return request<DelegationScheduleIntentPreparationResponse>(
-      '/delegations/schedule/dispatch-intents',
-      jsonBody({ delegationIds, ...limits }),
+      `/delegations/schedule/dispatch-intents${suffix}`,
+      jsonBody({ delegationIds }),
     );
   },
 

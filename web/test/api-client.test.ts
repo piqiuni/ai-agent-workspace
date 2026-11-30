@@ -6,6 +6,7 @@ type Call = {
   path: string;
   method: string;
   headers: Headers;
+  body?: BodyInit | null;
 };
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -28,6 +29,7 @@ function installFetcher(
           path: `${url.pathname}${url.search}`,
           method: (init?.method ?? 'GET').toUpperCase(),
           headers: new Headers(init?.headers),
+          body: init?.body,
         };
         calls.push(call);
         return handler(call, calls.length - 1);
@@ -99,6 +101,38 @@ test('reads delegation scheduler projection with bounded policy query', async ()
   assert.equal(result.revision, 'delegation-schedule-v1');
   assert.equal(calls[0]?.path, '/api/delegations/schedule?maxParallel=2&maxPerHost=1&maxPerWorkspace=1');
   assert.equal(calls[0]?.method, 'GET');
+});
+
+test('prepares admitted delegation intents with ids in the body and limits in the query', async () => {
+  const { calls } = installFetcher(() =>
+    jsonResponse({
+      revision: 'subagent-scheduler-v1',
+      selected: ['d1'],
+      admitted: ['d1'],
+      created: [{
+        delegationId: 'd1',
+        status: 'queued_for_confirmation',
+        blockers: [],
+        confirmedAt: null,
+        canceledAt: null,
+        createdAt: 1,
+        updatedAt: 1,
+      }],
+      deferred: [],
+    }),
+  );
+  const result = await api.prepareDelegationScheduleIntents(['d1'], {
+    maxParallel: 2,
+    maxPerHost: 1,
+    maxPerWorkspace: 1,
+  });
+  assert.deepEqual(result.admitted, ['d1']);
+  assert.equal(
+    calls[0]?.path,
+    '/api/delegations/schedule/dispatch-intents?maxParallel=2&maxPerHost=1&maxPerWorkspace=1',
+  );
+  assert.equal(calls[0]?.method, 'POST');
+  assert.deepEqual(calls[0]?.body, JSON.stringify({ delegationIds: ['d1'] }));
 });
 
 test('a cached token is cleared when the HubClient changes', async () => {

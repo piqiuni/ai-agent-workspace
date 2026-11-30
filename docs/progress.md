@@ -12,20 +12,21 @@
   断线、审批 marker 失效与 HMR，最后决定 UI capability gate。SSH PTY、ACP 自动
   调度与真实 acceptance runner 在安全边界未验收前保持关闭
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
-- 最新回归：`npm test` 324/324、`npm run typecheck`、`npm run build`、
+- 最新回归：`npm test` 326/326、`npm run typecheck`、`npm run build`、
   `npm run smoke:observer-ui`、`npm run smoke:delegation-review`
   （1440px/390px）和 `git diff --check` 通过。
 - 2026-11-30 新增 WP8.5c/WP9.5b：`GET /api/delegations/admission` 只读暴露确定性的多委派准入投影，支持有界并发参数并复用用户隔离的 queue/run 状态；不确认、不执行、不写库。新增纯函数和 API 回归，真实 Provider 动态调度仍未启用。
 - 2026-11-30 新增 WP8.5d/WP9.5c：`GET /api/delegations/schedule` 复用 admission 投影，输出可审计的 Subagent 候选、依赖、Host/Workspace 冲突组、owner、timeout 和 acceptance 元数据；调度策略固定为当前模型 `low`，DeepSeek 明确禁用，执行权保持 `projection_only`。API 回归覆盖并发限制、用户隔离和 GET 不写库。
 - 2026-11-30 新增 WP8.5e/WP9.5d：委派审查界面只读消费 scheduler projection，展示 model/reasoning/deepseek/execution policy 及选中任务的 decision、reason、冲突组、owner、timeout、acceptance；没有新增执行、确认或取消入口。
 - 2026-11-30 新增 WP8.5f/WP9.5e：`POST /api/delegations/schedule/dispatch-intents` 支持用户显式选择多个 admitted delegation，重新计算 schedule 后以 SQLite 事务创建待确认 intents；selected 任一 deferred/unknown/既有 intent 时整体返回 409，验证零写入。该入口仍不确认、不启动 Provider、不创建 Worktree、不执行 acceptance。
+- 2026-11-30 新增 WP8.5g/WP9.5f：委派审查支持 checkbox 多选和 `Prepare intents` 显式动作；客户端把 delegation IDs 放入 JSON body、并发限制放入 query，服务端返回的 `selected/admitted/created/deferred` 与 UI 类型一致。UI 不新增 confirm/execute/Provider/Worktree/acceptance 操作。
 
 ### 2026-11-30 · WP8.5c/WP9.5b admission projection 验收
 
 - 只读 `GET /api/delegations/admission` 已合并并推送（`ccc8312`、`1b064ec`）。
 - 投影按依赖、过期时间、队列/执行状态以及全局、Host、Workspace 并发上限确定性选择 `admitted`；其余任务返回明确的 deferred reason。
 - 当前接口不确认 dispatch intent、不启动 Provider、不创建 Worktree、不执行 acceptance，也不写数据库；它是调度前的可观测输入，不是执行器。
-- 验证：`npm test` 324/324、`npm run typecheck`、`npm run build`、
+- 验证：`npm test` 326/326、`npm run typecheck`、`npm run build`、
   `npm run smoke:delegation-review`、`git diff --check`。
 
 ### 2026-11-30 · WP8.5d/WP9.5c subagent schedule projection 验收
@@ -33,20 +34,26 @@
 - 新增 `subagent-scheduler-v1` 纯函数和只读 `GET /api/delegations/schedule`。
 - 多任务投影保留依赖关系、Host/Workspace 冲突组、并发延后原因、owner、超时与 acceptance profile；策略返回 `model=current`、`reasoning=low`、`deepseek=forbidden`。
 - `execution=projection_only`、任务 `execution=not_started`，不确认、不执行、不创建 Worktree、不运行 acceptance、不写数据库。
-- 验证：API 定向测试通过；全量 `npm test` 324/324、`npm run typecheck`、`npm run build`、`git diff --check` 通过。
+- 验证：API 定向测试通过；全量 `npm test` 326/326、`npm run typecheck`、`npm run build`、`git diff --check` 通过。
 
 ### 2026-11-30 · WP8.5e/WP9.5d scheduler projection UI 验收
 
 - `HubClient.delegationSchedule()` 读取只读调度投影；委派审查按选中计划展示策略和调度结果。
 - UI 仅显示 `projection_only` 与 `acceptance=blocked`，不把 admitted 误报为已执行，也不新增 Provider、Worktree 或 acceptance 操作。
-- 验证：`npm test` 324/324、`npm run typecheck`、`npm run build`、`git diff --check`。
+- 验证：`npm test` 326/326、`npm run typecheck`、`npm run build`、`git diff --check`。
 
 ### 2026-11-30 · WP8.5f/WP9.5e batch dispatch-intent preparation 验收
 
 - 新增批量 intent 预备 API；请求必须显式列出当前用户的 delegation IDs，且全部通过最新 admission projection。
 - DB 使用 `BEGIN IMMEDIATE`/`COMMIT`/`ROLLBACK` 原子创建 intents；容量不足、依赖未满足、缺失计划或已有 intent 都不会留下部分写入。
 - 返回的 intents 状态固定为 `queued_for_confirmation`；不会产生 runtime、run、Provider 连接、Worktree 或 acceptance 执行。
-- 验证：`server/test/api.test.ts`、`npm test` 324/324、`npm run typecheck`、`npm run build`、`git diff --check`。
+- 验证：`server/test/api.test.ts`、`npm test` 326/326、`npm run typecheck`、`npm run build`、`git diff --check`。
+
+### 2026-11-30 · WP8.5g/WP9.5f batch intent UI 验收
+
+- 委派审查列表支持多选；只有选中任务全部为 `admitted` 且没有已知 intent 时，`Prepare intents` 才可用。
+- 409 会保留选择并显示服务端原因；成功后只刷新 intent 状态，任务仍处于待确认状态。
+- 验证：API/UI 定向测试 24/24、全量 `npm test` 326/326、`npm run typecheck`、`npm run build`、`npm run smoke:delegation-review`、`git diff --check`。
 
 ### 2026-11-30 · WP3.1b/WP5.4b4 zgca_pro6000 Tier-2 条件审计
 
