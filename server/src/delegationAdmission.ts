@@ -23,6 +23,24 @@ export interface DelegationAdmissionOptions {
   computedAt?: number;
 }
 
+export const DEFAULT_DELEGATION_ADMISSION_LIMITS = Object.freeze({
+  maxParallel: 4,
+  maxPerHost: 2,
+  maxPerWorkspace: 1,
+});
+
+export type DelegationAdmissionCapacityReason =
+  | "global_capacity"
+  | "host_capacity"
+  | "workspace_capacity";
+
+export class DelegationAdmissionError extends Error {
+  constructor(readonly reason: DelegationAdmissionCapacityReason) {
+    super(`delegation runtime ${reason.replace("_", " ")} limit reached`);
+    this.name = "DelegationAdmissionError";
+  }
+}
+
 export interface DelegationAdmissionDecision {
   delegationId: string;
   decision: "admitted" | "deferred";
@@ -47,10 +65,6 @@ export interface DelegationAdmissionProjection {
   decisions: DelegationAdmissionDecision[];
 }
 
-const DEFAULT_MAX_PARALLEL = 4;
-const DEFAULT_MAX_PER_HOST = 2;
-const DEFAULT_MAX_PER_WORKSPACE = 1;
-
 function positiveLimit(value: number | undefined, fallback: number): number {
   return Number.isInteger(value) && value! > 0 ? value! : fallback;
 }
@@ -67,9 +81,12 @@ export function projectDelegationAdmission(
 ): DelegationAdmissionProjection {
   const computedAt = options.computedAt ?? Date.now();
   const limits = {
-    maxParallel: positiveLimit(options.maxParallel, DEFAULT_MAX_PARALLEL),
-    maxPerHost: positiveLimit(options.maxPerHost, DEFAULT_MAX_PER_HOST),
-    maxPerWorkspace: positiveLimit(options.maxPerWorkspace, DEFAULT_MAX_PER_WORKSPACE),
+    maxParallel: positiveLimit(options.maxParallel, DEFAULT_DELEGATION_ADMISSION_LIMITS.maxParallel),
+    maxPerHost: positiveLimit(options.maxPerHost, DEFAULT_DELEGATION_ADMISSION_LIMITS.maxPerHost),
+    maxPerWorkspace: positiveLimit(
+      options.maxPerWorkspace,
+      DEFAULT_DELEGATION_ADMISSION_LIMITS.maxPerWorkspace,
+    ),
   };
   const ordered = [...candidates].sort(
     (left, right) => left.createdAt - right.createdAt || left.delegationId.localeCompare(right.delegationId),

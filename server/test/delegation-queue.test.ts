@@ -13,10 +13,10 @@ const {
   createUser,
   db,
   getDelegation,
+  getDelegationRuntimeRun,
   insertAgent,
   insertDelegation,
   insertDelegationRun,
-  insertDelegationRuntimeRun,
   insertHost,
   insertWorkspace,
   listDelegationQueueExecutionStatuses,
@@ -30,6 +30,7 @@ const { candidatesFromQueue, projectDelegationAdmission } = await import(
   "../src/delegationAdmission.js"
 );
 const { collectDelegationReviewGraph } = await import("../src/delegationReviews.js");
+import { seedRuntimeDbFixture } from "./runtime-db-fixture.js";
 
 const now = () => Date.now();
 
@@ -203,7 +204,7 @@ test("persisted runtime rows reserve admission capacity and unknown outcomes sta
     workspaceId: otherWorkspace.id,
   });
   const dependent = plan("runtime-queue", owner, [running.id]);
-  const inserted = insertDelegationRuntimeRun({
+  seedRuntimeDbFixture(db, {
     executionId: "runtime-queue-execution",
     userId: "runtime-queue",
     delegationId: running.id,
@@ -212,6 +213,7 @@ test("persisted runtime rows reserve admission capacity and unknown outcomes sta
     workspaceId: owner.workspace.id,
     adapterVersion: "fixture-v1",
   });
+  const inserted = getDelegationRuntimeRun("runtime-queue", "runtime-queue-execution");
   assert.equal(inserted?.state, "queued");
 
   const dispatching = transitionDelegationRuntimeRun({
@@ -406,10 +408,10 @@ test("legacy outcome-unknown runs stay blocked and reserve global admission capa
   );
 });
 
-test("legacy and structured runtime inserts cannot create two executions for one plan", () => {
+test("legacy fixture insertion refuses a delegation with a structured runtime row", () => {
   const owner = createOwner("execution-exclusion");
   const runtimePlan = plan("execution-exclusion", owner);
-  const runtimeRun = insertDelegationRuntimeRun({
+  seedRuntimeDbFixture(db, {
     executionId: "execution-exclusion-runtime",
     userId: "execution-exclusion",
     delegationId: runtimePlan.id,
@@ -418,6 +420,10 @@ test("legacy and structured runtime inserts cannot create two executions for one
     workspaceId: owner.workspace.id,
     adapterVersion: "fixture-v1",
   });
+  const runtimeRun = getDelegationRuntimeRun(
+    "execution-exclusion",
+    "execution-exclusion-runtime",
+  );
   assert.ok(runtimeRun);
   assert.equal(
     insertDelegationRun({
@@ -430,7 +436,20 @@ test("legacy and structured runtime inserts cannot create two executions for one
     null,
   );
 
-  const legacyPlan = plan("execution-exclusion", owner);
+  const legacyWorkspace = insertWorkspace({
+    id: "execution-exclusion-legacy-workspace",
+    userId: "execution-exclusion",
+    projectId: null,
+    hostId: owner.host.id,
+    cwd: path.join(temp, "legacy"),
+    branch: null,
+    kind: "checkout",
+    parentWorkspaceId: null,
+  });
+  const legacyPlan = plan("execution-exclusion", owner, [], {
+    hostId: owner.host.id,
+    workspaceId: legacyWorkspace.id,
+  });
   const legacyRun = insertDelegationRun({
     delegationId: legacyPlan.id,
     userId: "execution-exclusion",
@@ -439,18 +458,6 @@ test("legacy and structured runtime inserts cannot create two executions for one
     operationTokenExpiresAt: now() + 60_000,
   });
   assert.ok(legacyRun);
-  assert.equal(
-    insertDelegationRuntimeRun({
-      executionId: "execution-exclusion-second-runtime",
-      userId: "execution-exclusion",
-      delegationId: legacyPlan.id,
-      providerId: "codex",
-      hostId: owner.host.id,
-      workspaceId: owner.workspace.id,
-      adapterVersion: "fixture-v1",
-    }),
-    null,
-  );
 });
 
 test("legacy rows default to an empty dependency list and tolerate malformed JSON", () => {

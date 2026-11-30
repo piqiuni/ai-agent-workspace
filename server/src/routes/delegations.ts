@@ -17,6 +17,7 @@ import {
   expireDelegationPlans,
   getDelegation,
   getDelegationRun,
+  getLatestDelegationRuntimeRun,
   getHost,
   insertDelegation,
   listAgents,
@@ -29,7 +30,11 @@ import {
   projectDelegationQueue,
   validateDelegationDependencies,
 } from "../delegationQueue.js";
-import { candidatesFromQueue, projectDelegationAdmission } from "../delegationAdmission.js";
+import {
+  candidatesFromQueue,
+  DelegationAdmissionError,
+  projectDelegationAdmission,
+} from "../delegationAdmission.js";
 import { projectSubagentSchedule } from "../subagentScheduler.js";
 import {
   cleanupDelegationExecution,
@@ -415,13 +420,28 @@ delegationsRouter.post("/:id/cancel", requireUser, (req: Request, res: Response)
     conflict(res, "delegation plan is already canceled");
     return;
   }
-  if (getDelegationRun(userId, current.id)) {
+  if (
+    getDelegationRun(userId, current.id)
+    || getLatestDelegationRuntimeRun(userId, current.id)
+  ) {
     conflict(res, "delegation has an execution record and cannot be canceled at plan level");
     return;
   }
   const canceled = cancelDelegation(userId, current.id);
   if (!canceled) {
-    res.status(404).json({ error: "delegation plan not found", code: "not_found" });
+    const latest = getDelegation(userId, current.id);
+    if (!latest) {
+      res.status(404).json({ error: "delegation plan not found", code: "not_found" });
+      return;
+    }
+    if (
+      getDelegationRun(userId, current.id)
+      || getLatestDelegationRuntimeRun(userId, current.id)
+    ) {
+      conflict(res, "delegation has an execution record and cannot be canceled at plan level");
+      return;
+    }
+    conflict(res, "delegation plan changed before cancellation");
     return;
   }
   res.json({ delegation: publicDelegation(canceled) });
@@ -480,6 +500,14 @@ delegationsRouter.post("/:id/execute", requireUser, async (req: Request, res: Re
       operationToken: result.operationToken,
     });
   } catch (cause) {
+    if (cause instanceof DelegationAdmissionError) {
+      res.status(409).json({
+        error: cause.message,
+        code: "runtime_capacity_exceeded",
+        reason: cause.reason,
+      });
+      return;
+    }
     if (cause instanceof DelegationExecutionError) {
       res.status(cause.status).json({ error: cause.message, code: cause.code });
       return;

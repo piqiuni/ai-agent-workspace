@@ -152,6 +152,7 @@ function dependencies(connection, executionId) {
         cancelEpoch: input.cancelEpoch ?? 0,
         nativeRunId: null,
         adapterVersion: input.adapterVersion,
+	        capabilityEvidence: input.capabilityEvidence ?? null,
         result: null,
         errorCode: null,
         error: null,
@@ -195,6 +196,23 @@ function dependencies(connection, executionId) {
     },
     runtimeStore,
     connection,
+	    runtimeCapabilities: {
+	      revision: "provider-runtime-capabilities-v1",
+	      providerId: "codex",
+	      hostId: "host-1",
+	      hostUpdatedAt: 10,
+	      adapterId: "codex-native-structured",
+	      adapterVersion: "fixture-v1",
+	      capabilities: {
+	        start: "supported",
+	        events: "supported",
+	        cancel: "supported",
+	        collect: "supported",
+	      },
+	      source: "test-fixture",
+	      observedAt: 10,
+	    },
+	    allowTestFixtureCapabilities: true,
     now: 10,
   };
 }

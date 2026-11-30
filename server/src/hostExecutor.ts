@@ -2,9 +2,12 @@ import type { StructuredRequestConnection } from "./codexNativeAdapter.js";
 import { createCodexNativeStructuredAdapter } from "./codexNativeAdapter.js";
 import {
   applyRuntimeEvent,
+  assertUsableProviderRuntimeCapabilities,
+  DelegationRuntimeError,
   type DelegationRuntimeRun,
   type DelegationRuntimeStore,
   type HostExecutorRequestV1,
+  type ProviderRuntimeCapabilityEvidenceV1,
   requestRuntimeCancellation,
   startRuntimeExecution,
   validateHostExecutorRequest,
@@ -28,6 +31,8 @@ export interface HostExecutorDependencies {
   resolver: HostExecutorResolver;
   runtimeStore: DelegationRuntimeStore;
   connection: StructuredRequestConnection;
+  runtimeCapabilities?: ProviderRuntimeCapabilityEvidenceV1 | null;
+  allowTestFixtureCapabilities?: boolean;
   now?: number;
 }
 
@@ -71,6 +76,30 @@ export async function executeHostExecutorRequest(
       `HostExecutor has no structured adapter for ${request.providerId}`,
     );
   }
+  let runtimeCapabilities: ProviderRuntimeCapabilityEvidenceV1;
+  try {
+    runtimeCapabilities = assertUsableProviderRuntimeCapabilities(
+      dependencies.runtimeCapabilities,
+      { providerId: request.providerId, hostId: request.hostId, now: dependencies.now },
+      { allowTestFixture: dependencies.allowTestFixtureCapabilities },
+    );
+  } catch (cause) {
+    if (cause instanceof DelegationRuntimeError) {
+      throw new HostExecutorRequestError(
+        cause.status,
+        cause.code,
+        cause.message,
+      );
+    }
+    throw cause;
+  }
+  if (runtimeCapabilities.adapterId !== "codex-native-structured") {
+    throw new HostExecutorRequestError(
+      409,
+      "provider_adapter_mismatch",
+      "runtime capability evidence names an unexpected Codex adapter",
+    );
+  }
   const resolved = await dependencies.resolver.resolve(request);
   if (!resolved) {
     throw new HostExecutorRequestError(
@@ -100,7 +129,10 @@ export async function executeHostExecutorRequest(
     );
   }
 
-  const adapter = createCodexNativeStructuredAdapter(dependencies.connection);
+  const adapter = createCodexNativeStructuredAdapter(
+    dependencies.connection,
+    runtimeCapabilities,
+  );
   return startRuntimeExecution(
     dependencies.runtimeStore,
     adapter,
@@ -114,6 +146,7 @@ export async function executeHostExecutorRequest(
       permission: request.policy.permission,
       taskPrompt: request.policy.taskPrompt,
       cancelEpoch: request.policy.cancelEpoch,
+      capabilityEvidence: runtimeCapabilities,
     },
     dependencies.now,
   );
@@ -134,9 +167,21 @@ function runtimeAdapter(
       `HostExecutor has no structured adapter for ${run.providerId}`,
     );
   }
+  const runtimeCapabilities = assertUsableProviderRuntimeCapabilities(
+    run.capabilityEvidence,
+    { providerId: run.providerId, hostId: run.hostId },
+    { allowTestFixture: true, allowStale: true },
+  );
+  if (runtimeCapabilities.adapterId !== "codex-native-structured") {
+    throw new HostExecutorRequestError(
+      409,
+      "provider_adapter_mismatch",
+      "runtime capability evidence names an unexpected Codex adapter",
+    );
+  }
   return {
     run,
-    adapter: createCodexNativeStructuredAdapter(dependencies.connection),
+    adapter: createCodexNativeStructuredAdapter(dependencies.connection, runtimeCapabilities),
   };
 }
 

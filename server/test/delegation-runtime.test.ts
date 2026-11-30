@@ -12,14 +12,20 @@ const {
   createUser,
   db,
   getDelegationRuntimeRun,
+  getHostRuntimeCapabilityEvidence,
   insertAgent,
   insertDelegation,
-  insertDelegationRuntimeRun,
+  insertDelegationDispatchIntent,
   insertHost,
   insertWorkspace,
   listDelegationRuntimeRuns,
+  confirmDelegationDispatchIntent,
+  cancelDelegation,
   recoverAbandonedDelegationRuntimeRuns,
+  reserveDelegationRuntimeRun,
+  saveHostRuntimeCapabilityEvidence,
   transitionDelegationRuntimeRun,
+  updateHost,
 } = await import("../src/db.js");
 const {
   applyRuntimeEvent,
@@ -32,8 +38,10 @@ const {
   startRuntimeExecution,
   validateHostExecutorRequest,
 } = await import("../src/delegationRuntime.js");
+const { DelegationAdmissionError } = await import("../src/delegationAdmission.js");
 
 import type { DelegationRuntimeRun, DelegationRuntimeStore } from "../src/delegationRuntime.js";
+import { seedRuntimeDbFixture } from "./runtime-db-fixture.js";
 
 test.after(async () => {
   db.close();
@@ -41,6 +49,332 @@ test.after(async () => {
   assert.equal(path.dirname(target), tempBase);
   assert.match(path.basename(target), /^workspace-delegation-runtime-/);
   await rm(target, { recursive: true, force: true });
+});
+
+test("runtime reservation rejects Host capability evidence invalidated after it was read", () => {
+  createUser({
+    id: "runtime-evidence-user",
+    username: "runtime-evidence-owner",
+    passwordHash: "fixture",
+    role: "member",
+  });
+  const host = insertHost("runtime-evidence-user", "runtime-evidence-host", {
+    name: "runtime evidence fixture",
+    kind: "local",
+  });
+  const observedAt = Date.now();
+  const evidence = {
+    revision: "provider-runtime-capabilities-v1" as const,
+    providerId: "codex" as const,
+    hostId: host.id,
+    hostUpdatedAt: host.updatedAt,
+    adapterId: "codex-native-structured",
+    adapterVersion: "fixture-v1",
+    capabilities: {
+      start: "supported" as const,
+      events: "supported" as const,
+      cancel: "supported" as const,
+      collect: "supported" as const,
+    },
+    source: "host-report" as const,
+    observedAt,
+  };
+  saveHostRuntimeCapabilityEvidence("runtime-evidence-user", evidence, observedAt);
+  assert.deepEqual(
+    getHostRuntimeCapabilityEvidence("runtime-evidence-user", host.id, "codex", observedAt),
+    evidence,
+  );
+  const newerEvidence = { ...evidence, observedAt: observedAt + 10 };
+  saveHostRuntimeCapabilityEvidence("runtime-evidence-user", newerEvidence, observedAt + 10);
+  assert.throws(
+    () => saveHostRuntimeCapabilityEvidence(
+      "runtime-evidence-user",
+      { ...evidence, observedAt: observedAt + 5 },
+      observedAt + 10,
+    ),
+    /older runtime capability evidence/,
+  );
+  assert.deepEqual(
+    getHostRuntimeCapabilityEvidence("runtime-evidence-user", host.id, "codex", observedAt + 10),
+    newerEvidence,
+  );
+
+  const updatedHost = updateHost("runtime-evidence-user", host.id, {
+    ...host.config,
+    name: "updated runtime evidence fixture",
+  });
+  assert.ok(updatedHost);
+  assert.ok(updatedHost.updatedAt > host.updatedAt);
+  assert.equal(getHostRuntimeCapabilityEvidence("runtime-evidence-user", host.id, "codex"), null);
+  assert.throws(
+    () => saveHostRuntimeCapabilityEvidence("runtime-evidence-user", evidence),
+    /outdated Host configuration/,
+  );
+  const currentEvidence = {
+    ...evidence,
+    hostUpdatedAt: updatedHost.updatedAt,
+    observedAt: Date.now(),
+  };
+  saveHostRuntimeCapabilityEvidence("runtime-evidence-user", currentEvidence);
+  assert.deepEqual(
+    getHostRuntimeCapabilityEvidence("runtime-evidence-user", host.id, "codex"),
+    currentEvidence,
+  );
+  assert.throws(
+    () => reserveDelegationRuntimeRun({
+      executionId: "runtime-evidence-stale",
+      userId: "runtime-evidence-user",
+      delegationId: "missing-plan",
+      providerId: "codex",
+      hostId: host.id,
+      workspaceId: "missing-workspace",
+      adapterVersion: evidence.adapterVersion,
+      capabilityEvidence: evidence,
+      now: observedAt,
+    }),
+    (cause: unknown) =>
+      cause instanceof DelegationRuntimeError
+      && cause.code === "provider_adapter_unverified",
+  );
+  assert.deepEqual(listDelegationRuntimeRuns("runtime-evidence-user"), []);
+});
+
+test("concurrent runtime reservations enforce workspace, Host, and global limits", async () => {
+  const userId = "runtime-capacity-user";
+  createUser({ id: userId, username: "runtime-capacity-owner", passwordHash: "fixture", role: "member" });
+  const agent = insertAgent(userId, "runtime-capacity-agent", "capacity source", "token-hash-capacity");
+  const host1 = insertHost(userId, "runtime-capacity-host-1", { name: "capacity host 1", kind: "local" });
+  const host2 = insertHost(userId, "runtime-capacity-host-2", { name: "capacity host 2", kind: "local" });
+  const workspace = (id: string, hostId: string) => insertWorkspace({
+    id,
+    userId,
+    projectId: null,
+    hostId,
+    cwd: path.join(temp, id),
+    branch: null,
+    kind: "checkout",
+    parentWorkspaceId: null,
+  });
+  const workspaces = [
+    workspace("runtime-capacity-w1a", host1.id),
+    workspace("runtime-capacity-w1b", host1.id),
+    workspace("runtime-capacity-w1c", host1.id),
+    workspace("runtime-capacity-w2a", host2.id),
+    workspace("runtime-capacity-w2b", host2.id),
+    workspace("runtime-capacity-w2c", host2.id),
+  ];
+  const observedAt = Date.now();
+  const evidenceFor = (host: ReturnType<typeof insertHost>) => ({
+    revision: "provider-runtime-capabilities-v1" as const,
+    providerId: "codex" as const,
+    hostId: host.id,
+    hostUpdatedAt: host.updatedAt,
+    adapterId: "codex-native-structured",
+    adapterVersion: "fixture-v1",
+    capabilities: {
+      start: "supported" as const,
+      events: "supported" as const,
+      cancel: "supported" as const,
+      collect: "supported" as const,
+    },
+    source: "host-report" as const,
+    observedAt,
+  });
+  const evidence1 = evidenceFor(host1);
+  const evidence2 = evidenceFor(host2);
+  saveHostRuntimeCapabilityEvidence(userId, evidence1, observedAt);
+  saveHostRuntimeCapabilityEvidence(userId, evidence2, observedAt);
+
+  const addConfirmedPlan = (id: string, targetWorkspaceId: string, hostId: string) => {
+    insertDelegation({
+      id,
+      userId,
+      sourceAgentId: agent.id,
+      sourceAgentName: agent.name,
+      targetProviderId: "codex",
+      targetHostId: hostId,
+      targetWorkspaceId,
+      targetWorkspaceRoot: temp,
+      permission: "workspace",
+      acceptanceCommands: [],
+      acceptanceProfileIds: [],
+      status: "planned",
+      timeoutSeconds: 600,
+      expiresAt: Date.now() + 600_000,
+      canceledAt: null,
+      executionMode: "preview_only",
+      worktreeCreation: false,
+    });
+    insertDelegationDispatchIntent({
+      delegationId: id,
+      userId,
+      status: "queued_for_confirmation",
+      blockers: [],
+    });
+    assert.ok(confirmDelegationDispatchIntent(userId, id));
+  };
+  const planIds = [
+    ["capacity-w1a-1", workspaces[0]!, host1.id],
+    ["capacity-w1a-2", workspaces[0]!, host1.id],
+    ["capacity-w1b", workspaces[1]!, host1.id],
+    ["capacity-w1c", workspaces[2]!, host1.id],
+    ["capacity-w2a", workspaces[3]!, host2.id],
+    ["capacity-w2b", workspaces[4]!, host2.id],
+    ["capacity-w2c", workspaces[5]!, host2.id],
+  ] as const;
+  for (const [id, workspaceRow, hostId] of planIds) {
+    addConfirmedPlan(id, workspaceRow.id, hostId);
+  }
+
+  const attempt = (id: string, targetWorkspaceId: string, hostId: string, evidence: typeof evidence1) =>
+    Promise.resolve().then(() => {
+      try {
+        return reserveDelegationRuntimeRun({
+          executionId: `exec-${id}`,
+          userId,
+          delegationId: id,
+          providerId: "codex",
+          hostId,
+          workspaceId: targetWorkspaceId,
+          adapterVersion: evidence.adapterVersion,
+          capabilityEvidence: evidence,
+        });
+      } catch (cause) {
+        return cause;
+      }
+    });
+
+  const sameWorkspace = await Promise.all([
+    attempt("capacity-w1a-1", workspaces[0]!.id, host1.id, evidence1),
+    attempt("capacity-w1a-2", workspaces[0]!.id, host1.id, evidence1),
+  ]);
+  assert.equal(sameWorkspace.filter((result) => result && !(result instanceof Error)).length, 1);
+  assert.equal(
+    sameWorkspace.find((result) => result instanceof DelegationAdmissionError)?.reason,
+    "workspace_capacity",
+  );
+
+  const hostLimit = await Promise.all([
+    attempt("capacity-w1b", workspaces[1]!.id, host1.id, evidence1),
+    attempt("capacity-w1c", workspaces[2]!.id, host1.id, evidence1),
+  ]);
+  assert.equal(hostLimit.filter((result) => result && !(result instanceof Error)).length, 1);
+  assert.equal(
+    hostLimit.find((result) => result instanceof DelegationAdmissionError)?.reason,
+    "host_capacity",
+  );
+
+  const globalLimit = await Promise.all([
+    attempt("capacity-w2a", workspaces[3]!.id, host2.id, evidence2),
+    attempt("capacity-w2b", workspaces[4]!.id, host2.id, evidence2),
+    attempt("capacity-w2c", workspaces[5]!.id, host2.id, evidence2),
+  ]);
+  assert.equal(globalLimit.filter((result) => result && !(result instanceof Error)).length, 2);
+  assert.equal(
+    globalLimit.find((result) => result instanceof DelegationAdmissionError)?.reason,
+    "global_capacity",
+  );
+  for (const run of listDelegationRuntimeRuns(userId)) {
+    if (!["queued", "dispatching", "running", "cancel_requested"].includes(run.state)) continue;
+    transitionDelegationRuntimeRun({
+      userId,
+      executionId: run.executionId,
+      expectedRevision: run.revision,
+      expectedStates: [run.state],
+      nextState: "canceled",
+      patch: { endedAt: Date.now() },
+    });
+  }
+});
+
+test("plan cancellation and runtime reservation cannot both win", async () => {
+  const userId = "runtime-cancel-race-user";
+  createUser({ id: userId, username: "runtime-cancel-race-owner", passwordHash: "fixture", role: "member" });
+  const agent = insertAgent(userId, "runtime-cancel-race-agent", "cancel source", "token-hash-cancel");
+  const host = insertHost(userId, "runtime-cancel-race-host", { name: "cancel host", kind: "local" });
+  const workspace = insertWorkspace({
+    id: "runtime-cancel-race-workspace",
+    userId,
+    projectId: null,
+    hostId: host.id,
+    cwd: temp,
+    branch: null,
+    kind: "checkout",
+    parentWorkspaceId: null,
+  });
+  const observedAt = Date.now();
+  const evidence = {
+    revision: "provider-runtime-capabilities-v1" as const,
+    providerId: "codex" as const,
+    hostId: host.id,
+    hostUpdatedAt: host.updatedAt,
+    adapterId: "codex-native-structured",
+    adapterVersion: "fixture-v1",
+    capabilities: {
+      start: "supported" as const,
+      events: "supported" as const,
+      cancel: "supported" as const,
+      collect: "supported" as const,
+    },
+    source: "host-report" as const,
+    observedAt,
+  };
+  saveHostRuntimeCapabilityEvidence(userId, evidence, observedAt);
+  const delegationId = "runtime-cancel-race-plan";
+  insertDelegation({
+    id: delegationId,
+    userId,
+    sourceAgentId: agent.id,
+    sourceAgentName: agent.name,
+    targetProviderId: "codex",
+    targetHostId: host.id,
+    targetWorkspaceId: workspace.id,
+    targetWorkspaceRoot: temp,
+    permission: "workspace",
+    acceptanceCommands: [],
+    acceptanceProfileIds: [],
+    status: "planned",
+    timeoutSeconds: 600,
+    expiresAt: Date.now() + 600_000,
+    canceledAt: null,
+    executionMode: "preview_only",
+    worktreeCreation: false,
+  });
+  insertDelegationDispatchIntent({
+    delegationId,
+    userId,
+    status: "queued_for_confirmation",
+    blockers: [],
+  });
+  assert.ok(confirmDelegationDispatchIntent(userId, delegationId));
+
+  const [reservation, cancellation] = await Promise.all([
+    Promise.resolve().then(() => reserveDelegationRuntimeRun({
+      executionId: "runtime-cancel-race-execution",
+      userId,
+      delegationId,
+      providerId: "codex",
+      hostId: host.id,
+      workspaceId: workspace.id,
+      adapterVersion: evidence.adapterVersion,
+      capabilityEvidence: evidence,
+    })),
+    Promise.resolve().then(() => cancelDelegation(userId, delegationId)),
+  ]);
+  assert.equal(reservation !== null && cancellation !== null, false);
+  if (reservation) {
+    assert.equal(cancellation, null);
+    transitionDelegationRuntimeRun({
+      userId,
+      executionId: reservation.executionId,
+      expectedRevision: reservation.revision,
+      expectedStates: ["queued"],
+      nextState: "canceled",
+      patch: { endedAt: Date.now() },
+    });
+  } else {
+    assert.equal(cancellation?.status, "canceled");
+  }
 });
 
 /**
@@ -69,6 +403,7 @@ class MemoryRuntimeStore implements DelegationRuntimeStore {
       cancelEpoch: input.cancelEpoch ?? 0,
       nativeRunId: null,
       adapterVersion: input.adapterVersion,
+      capabilityEvidence: input.capabilityEvidence ?? null,
       result: null,
       errorCode: null,
       error: null,
@@ -316,6 +651,38 @@ test("cancel during adapter start waits for the run ID then attempts provider ca
     300,
   );
   assert.equal(canceled.state, "canceled");
+});
+
+test("accepted start with an invalid run ID settles the latest cancel state as unknown", async () => {
+  const store = new MemoryRuntimeStore();
+  const start = deferred<{ accepted: true; nativeRunId: string } | {
+    accepted: false;
+    code: string;
+    message: string;
+  }>();
+  const fake = fakeAdapter({ start: () => start.promise });
+  const starting = startRuntimeExecution(
+    store,
+    fake.adapter,
+    runtimeInput("exec-invalid-start-cancel"),
+    100,
+  );
+
+  const requested = await requestRuntimeCancellation(
+    store,
+    fake.adapter,
+    "runtime-user",
+    "exec-invalid-start-cancel",
+    200,
+  );
+  assert.equal(requested.state, "cancel_requested");
+  start.resolve({ accepted: true, nativeRunId: "bad\u0000run-id" });
+
+  const unknown = await starting;
+  assert.equal(unknown.state, "outcome_unknown");
+  assert.equal(unknown.errorCode, "adapter_start_invalid_run_id");
+  assert.equal(unknown.nativeRunId, null);
+  assert.equal(fake.counters.cancel, 0);
 });
 
 test("cancel/completion race becomes unknown and collection is never attempted", async () => {
@@ -577,7 +944,7 @@ test("SQLite runtime CAS rejects stale revisions and terminal transitions", () =
     passwordHash: "fixture",
     role: "member",
   });
-  insertAgent("runtime-user", "runtime-agent", "runtime source", "token-hash");
+  insertAgent("runtime-user", "runtime-agent", "runtime source", "token-hash-cas");
   insertHost("runtime-user", "runtime-host", { name: "runtime local", kind: "local" });
   insertWorkspace({
     id: "runtime-workspace",
@@ -648,18 +1015,7 @@ test("SQLite runtime CAS rejects stale revisions and terminal transitions", () =
     kind: "checkout",
     parentWorkspaceId: null,
   });
-  const crossUser = insertDelegationRuntimeRun({
-    executionId: "cross-user-exec",
-    userId: "runtime-other-user",
-    delegationId: "runtime-delegation",
-    providerId: "codex",
-    hostId: "runtime-other-host",
-    workspaceId: "runtime-other-workspace",
-    adapterVersion: "0.0.1",
-  });
-  assert.equal(crossUser, null);
-
-  const created = insertDelegationRuntimeRun({
+  seedRuntimeDbFixture(db, {
     executionId: "db-exec-1",
     userId: "runtime-user",
     delegationId: "runtime-delegation",
@@ -668,6 +1024,7 @@ test("SQLite runtime CAS rejects stale revisions and terminal transitions", () =
     workspaceId: "runtime-workspace",
     adapterVersion: "0.0.1",
   });
+  const created = getDelegationRuntimeRun("runtime-user", "db-exec-1");
   assert.ok(created);
   assert.equal(created.state, "queued");
   assert.equal(created.revision, 0);
@@ -717,7 +1074,7 @@ test("SQLite runtime CAS rejects stale revisions and terminal transitions", () =
     /invalid runtime transition: outcome_unknown -> running/,
   );
 
-  const second = insertDelegationRuntimeRun({
+  assert.throws(() => seedRuntimeDbFixture(db, {
     executionId: "db-exec-2",
     userId: "runtime-user",
     delegationId: "runtime-delegation",
@@ -725,10 +1082,9 @@ test("SQLite runtime CAS rejects stale revisions and terminal transitions", () =
     hostId: "runtime-host",
     workspaceId: "runtime-workspace",
     adapterVersion: "0.0.1",
-  });
-  assert.equal(second, null);
+  }));
 
-  const queued = insertDelegationRuntimeRun({
+  seedRuntimeDbFixture(db, {
     executionId: "db-exec-3",
     userId: "runtime-user",
     delegationId: "runtime-delegation-2",
@@ -737,6 +1093,7 @@ test("SQLite runtime CAS rejects stale revisions and terminal transitions", () =
     workspaceId: "runtime-workspace",
     adapterVersion: "0.0.1",
   });
+  const queued = getDelegationRuntimeRun("runtime-user", "db-exec-3");
   assert.equal(queued?.state, "queued");
 
   const recovered = recoverAbandonedDelegationRuntimeRuns(50);

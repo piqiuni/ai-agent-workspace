@@ -38,7 +38,9 @@ class Store implements DelegationRuntimeStore {
       executionId: input.executionId, userId: input.userId, delegationId: input.delegationId,
       providerId: input.providerId, hostId: input.hostId, workspaceId: input.workspaceId,
       state: "queued", revision: 0, cancelEpoch: input.cancelEpoch ?? 0, nativeRunId: null,
-      adapterVersion: input.adapterVersion, result: null, errorCode: null, error: null,
+      adapterVersion: input.adapterVersion,
+      capabilityEvidence: input.capabilityEvidence ?? null,
+      result: null, errorCode: null, error: null,
       startedAt: null, endedAt: null, createdAt: input.now ?? 1, updatedAt: input.now ?? 1,
     };
     return this.run;
@@ -57,12 +59,33 @@ const resolution: HostExecutorResolution = {
   workspaceRootDigest: "a".repeat(64), worktreeBranch: "main", worktreeDirectoryId: "wt-1",
 };
 
+function fixtureRuntimeCapabilities(hostId: string, observedAt = Date.now()) {
+  return {
+    revision: "provider-runtime-capabilities-v1" as const,
+    providerId: "codex" as const,
+    hostId,
+    hostUpdatedAt: 1,
+    adapterId: "codex-native-structured",
+    adapterVersion: "1",
+    capabilities: {
+      start: "supported" as const,
+      events: "supported" as const,
+      cancel: "supported" as const,
+      collect: "supported" as const,
+    },
+    source: "test-fixture" as const,
+    observedAt,
+  };
+}
+
 function deps(connection: { calls: unknown[]; request: (method: string, params: unknown) => Promise<unknown> }) {
   return {
     authenticatedUserId: "user-1",
     resolver: { resolve: async () => resolution },
     runtimeStore: new Store(),
     connection,
+    runtimeCapabilities: fixtureRuntimeCapabilities("host-1", 10),
+    allowTestFixtureCapabilities: true,
     now: 10,
   };
 }
@@ -86,6 +109,30 @@ test("re-resolves ownership and starts through structured adapter", async () => 
       taskPrompt: "run fixture",
     },
   ]);
+});
+
+test("missing capability evidence fails closed before resolution, row creation or Provider RPC", async () => {
+  const store = new Store();
+  let resolved = false;
+  const connection = { calls: [] as unknown[], async request() {
+    connection.calls.push("request");
+    return { accepted: true, nativeRunId: "must-not-start" };
+  }};
+  await assert.rejects(
+    executeHostExecutorRequest(request, {
+      authenticatedUserId: "user-1",
+      resolver: { resolve: async () => { resolved = true; return resolution; } },
+      runtimeStore: store,
+      connection,
+    }),
+    (cause: unknown) =>
+      cause instanceof HostExecutorRequestError
+      && cause.status === 409
+      && cause.code === "provider_adapter_unverified",
+  );
+  assert.equal(resolved, false);
+  assert.equal(store.run, null);
+  assert.equal(connection.calls.length, 0);
 });
 
 for (const field of ["command", "cwd", "env", "shell"]) {

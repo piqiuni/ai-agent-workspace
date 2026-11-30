@@ -7,6 +7,7 @@ import {
   getDelegationRuntimeRun,
   getLatestDelegationRuntimeRun,
   getHost,
+  getHostRuntimeCapabilityEvidence,
   getWorkspace,
 } from "../db.js";
 import {
@@ -20,6 +21,7 @@ import { HostDisabledError, isHostDisabled } from "../hostDisabled.js";
 import { connectionFor } from "../hub.js";
 import { verifiedWorkspaceScope, WorkspaceScopeError } from "../hostPathScope.js";
 import { DelegationRuntimeError, RUNTIME_TASK_PROMPT_LIMIT, type HostExecutorRequestV1 } from "../delegationRuntime.js";
+import { DelegationAdmissionError } from "../delegationAdmission.js";
 import { delegationRuntimeStore } from "../delegationRuntimeStore.js";
 import type { StructuredRequestConnection } from "../codexNativeAdapter.js";
 import { evaluateDelegationDispatch, DelegationDispatchError } from "../delegationDispatch.js";
@@ -53,6 +55,14 @@ function publicRuntime(run: NonNullable<ReturnType<typeof getDelegationRuntimeRu
 }
 
 function sendRuntimeError(res: Response, cause: unknown): boolean {
+  if (cause instanceof DelegationAdmissionError) {
+    res.status(409).json({
+      error: cause.message,
+      code: "runtime_capacity_exceeded",
+      reason: cause.reason,
+    });
+    return true;
+  }
   if (
     cause instanceof HostExecutorRequestError
     || cause instanceof DelegationRuntimeError
@@ -208,6 +218,7 @@ delegationRuntimeRouter.post("/:id/runtime", requireUser, async (req: Request, r
       resolver: dbHostExecutorResolver(userId),
       runtimeStore: delegationRuntimeStore,
       connection: structuredConnection,
+      runtimeCapabilities: getHostRuntimeCapabilityEvidence(userId, host.id, request.providerId),
     });
     res.status(202).json({ execution: publicRuntime(run) });
   } catch (cause) {

@@ -5829,6 +5829,37 @@ test("api", async (t) => {
     explicitProviderScopeNow,
     explicitProviderScopeNow,
   );
+  // This local fake app-server fixture explicitly reports the versioned
+  // runtime contract; the user-facing Host API cannot write this evidence.
+  const explicitProviderCapabilityEvidence = {
+    revision: "provider-runtime-capabilities-v1",
+    providerId: "codex",
+    hostId: explicitProviderHostId,
+    hostUpdatedAt: Number(
+      explicitProviderScopeDb.prepare("SELECT updated_at FROM hosts WHERE id = ?")
+        .get(explicitProviderHostId)?.updated_at,
+    ),
+    adapterId: "codex-native-structured",
+    adapterVersion: "fixture-1",
+    capabilities: {
+      start: "supported",
+      events: "supported",
+      cancel: "supported",
+      collect: "supported",
+    },
+    source: "host-report",
+    observedAt: explicitProviderScopeNow,
+  };
+  explicitProviderScopeDb.prepare(
+    `INSERT INTO provider_runtime_capabilities
+       (user_id, host_id, provider_id, evidence_json, updated_at)
+     VALUES (?, ?, 'codex', ?, ?)`,
+  ).run(
+    userId,
+    explicitProviderHostId,
+    JSON.stringify(explicitProviderCapabilityEvidence),
+    explicitProviderScopeNow,
+  );
   explicitProviderScopeDb.close();
   const explicitProviderPlan = await call("/api/delegations", {
     method: "POST",
@@ -5908,6 +5939,48 @@ test("api", async (t) => {
   ).execution;
   assert.equal(runtimeExecution.state, "running");
   assert.match(runtimeExecution.nativeRunId ?? "", /^api-native-/);
+  const cancelPlanDuringRuntime = await call(
+    `/api/delegations/${explicitProviderPlanId}/cancel`,
+    { method: "POST" },
+  );
+  assert.equal(cancelPlanDuringRuntime.status, 409);
+  assert.equal(
+    (await call(`/api/delegations/${explicitProviderPlanId}`)).status,
+    200,
+  );
+  const runtimeSiblingIntent = await call(
+    `/api/delegations/${explicitProviderSiblingId}/dispatch-intent`,
+    { method: "POST" },
+  );
+  assert.equal(runtimeSiblingIntent.status, 201);
+  const runtimeSiblingConfirmation = await call(
+    `/api/delegations/${explicitProviderSiblingId}/dispatch-intent/confirm`,
+    { method: "POST" },
+  );
+  assert.equal(runtimeSiblingConfirmation.status, 200);
+  const capacityConflictStarts = nativeRunNumber;
+  const runtimeSiblingStart = await call(
+    `/api/delegations/${explicitProviderSiblingId}/runtime`,
+    { method: "POST", body: { taskPrompt: "must remain unstarted at capacity" } },
+  );
+  assert.equal(runtimeSiblingStart.status, 409);
+  assert.equal(
+    (runtimeSiblingStart.body as { code?: string; reason?: string }).code,
+    "runtime_capacity_exceeded",
+  );
+  assert.equal(
+    (runtimeSiblingStart.body as { reason?: string }).reason,
+    "workspace_capacity",
+  );
+  assert.equal(nativeRunNumber, capacityConflictStarts);
+  const runtimeCapacityDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  assert.equal(
+    Number(runtimeCapacityDb.prepare(
+      "SELECT COUNT(*) AS count FROM delegation_runtime_runs WHERE delegation_id = ?",
+    ).get(explicitProviderSiblingId)?.count),
+    0,
+  );
+  runtimeCapacityDb.close();
   const runtimeQueue = await call("/api/delegations/queue");
   assert.equal(runtimeQueue.status, 200);
   const runtimeQueueEntry = (
@@ -6035,6 +6108,22 @@ test("api", async (t) => {
     { method: "POST" },
   );
   assert.equal(terminalCancel.status, 409);
+  const updatedRuntimeHost = await call(`/api/hosts/${explicitProviderHostId}`, {
+    method: "PATCH",
+    body: { name: "updated runtime fixture" },
+  });
+  assert.equal(updatedRuntimeHost.status, 200);
+  const startsBeforeEvidenceInvalidation = nativeRunNumber;
+  const runtimeAfterHostUpdate = await call(
+    `/api/delegations/${explicitProviderSiblingId}/runtime`,
+    { method: "POST", body: { taskPrompt: "must remain unstarted after Host update" } },
+  );
+  assert.equal(runtimeAfterHostUpdate.status, 409);
+  assert.equal(
+    (runtimeAfterHostUpdate.body as { code?: string }).code,
+    "provider_adapter_unverified",
+  );
+  assert.equal(nativeRunNumber, startsBeforeEvidenceInvalidation);
   assert.equal(
     (await call(`/api/hosts/${explicitProviderHostId}`, { method: "DELETE" })).status,
     200,

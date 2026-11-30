@@ -1,26 +1,44 @@
 # 开发进度
 
 - 更新时间：2026-11-30
-- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已完成并验证，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成；WP3 进行中；WP5.3a 只读审批、WP5.3b 持久化委派结果索引、WP5.3c-1 Host 失败/恢复事件历史、WP6.3a Host 生命周期事件持久化、WP5.4a 服务代理/本机及 Agent WebSocket、WP5.4b1 path-prefix Vite HMR 预览、WP5.4b2 hostname 真实 Edge 预览、WP5.4b3 SSH service forward manager + WSL Tier-1 Edge HMR、WP5.4b4a WSL managed-websocket Tier-1 以及 WP5.4b4b Tier-2 只读 preflight 已完成，WP5.3、WP5.4、WP5 总项仍未完成；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、HostDialog 资源自动刷新、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同与 WP5.2a Settings 配对只读前置均已完成相应切片；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP4.5c Agent Host 推荐候选与排除原因、WP5.3c-2 Provider turn 终态失败历史已实现并验收（`npm test` 310/310，typecheck/build/observer UI smoke 通过），认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
+- 总体状态：M0 已完成；WP1.1–WP1.5、WP2.1–WP2.5 已完成并验证，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成；WP3 进行中；WP5.3a 只读审批、WP5.3b 持久化委派结果索引、WP5.3c-1 Host 失败/恢复事件历史、WP6.3a Host 生命周期事件持久化、WP5.4a 服务代理/本机及 Agent WebSocket、WP5.4b1 path-prefix Vite HMR 预览、WP5.4b2 hostname 真实 Edge 预览、WP5.4b3 SSH service forward manager + WSL Tier-1 Edge HMR、WP5.4b4a WSL managed-websocket Tier-1 以及 WP5.4b4b Tier-2 只读 preflight 已完成，WP5.3、WP5.4、WP5 总项仍未完成；Host 生命周期、状态真实性、Provider CLI 探测、Host 路径与 Workspace verification、媒体只读安全、只读跨会话引用、委派预览/fixture/清理、依赖与队列投影、队列只读前端、Host 遥测与人工推荐、HostDialog 资源自动刷新、委派 Diff 审查、人工 merge/apply 只读 preflight、受限计划评审合同、远程入口安全元数据、设备配对意图合同与 WP5.2a Settings 配对只读前置均已完成相应切片；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP4.5c Agent Host 推荐候选与排除原因、WP5.3c-2 Provider turn 终态失败历史已实现并验收；本轮完成 WP8.5j/WP9.5i runtime reservation、Host 配置版本绑定的 capability evidence 失效保护、legacy/structured 互斥、capacity 竞态与 plan-cancel 竞态收敛；生产 evidence publisher 尚未接入，真实 runtime 保持 fail closed。认证失败仍保守归为 `unreachable`、未做真实 SSH 验收，WP4.2/WP4.6 主项与 Issue #5 仍进行中
 - 本轮新增：WP8.3a 内部 ProviderAdapter/HostExecutor 合同、`delegation_runtime_runs` CAS 状态与 fake adapter 竞态测试完成；独立审查修复 dispatching/start、cancel/complete、collect 期间取消和终态回写竞态，并补充跨用户关联、token/path 脱敏、UTF-16 与序列化上限；新增单机 Codex native structured adapter，仅允许固定结构化方法并严格校验请求/事件/结果 schema；新增隔离 WSL Tier-1 structured fixture，通过 stdin/stdout JSON-lines 验证 start/events/cancel/collect、伪造 `command/cwd/env/shell` 拒绝与 transport disconnect → `outcome_unknown`；WSL shell runner 使用 base64 解码修复 Windows→WSL 参数变量丢失；新增按认证用户绑定的 DB HostExecutor resolver、verified Workspace root digest、Worktree identity 校验和 runtime HTTP 入口（start、状态、events、cancel），入口只允许确认后的可写 delegation 且只接受有界 taskPrompt；Host API 现在持久化受限 `providers` 能力声明；API fixture 已覆盖确认后的 HTTP runtime start、native events/collect、状态查询和终态 cancel 拒绝。仍未接 ACP、真实 Provider native event stream、UI 执行入口或 acceptance runner。
 - 当前 Milestone：M1 · Windows 桌面核心（进行中）
 - 当前工作包：WP3.1 · Codex Provider 原生交互；WP5.3a/5.3b 收件箱、WP5.3c-1 Host 失败/恢复历史、WP5.3c-2 Provider turn 终态失败历史、WP5.4a 服务代理、WP5.4b1 path-prefix HMR、WP5.4b2 hostname 预览、WP5.4b3 SSH forward manager + WSL Tier-1 SSH HMR、WP5.4b4a WSL managed-websocket Tier-1 及 WP5.4b4b Tier-2 只读 preflight 已完成；WP5.3c-2 Provider turn 终态失败历史已完成；WP5.4b4 真实 Tier-2、UI capability gate 与审批失效边界待推进
-- 下一步：在真实本机 smoke 已覆盖 `initialize`/`thread/list` 的基础上，继续完成
-  `turn/*`/`item/*` event stream 的只读、版本化 descriptor/observer 验收；未知
-  方法/schema 继续 fail closed，不把 `thread/start`/`turn/start` 映射为
-  delegation runtime。随后在已准备好的 Tier-2 主机上复用同一合同，验证 SSH WS
-  断线、审批 marker 失效与 HMR，最后决定 UI capability gate。SSH PTY、ACP 自动
-  调度与真实 acceptance runner 在安全边界未验收前保持关闭
+- 下一步：
+  - WP3.1：在真实本机 smoke 已覆盖 `initialize`/`thread/list` 的基础上，继续验收
+    `turn/*`/`item/*` event stream 的只读、版本化 descriptor/observer；未知
+    方法/schema 继续 fail closed，不把 `thread/start`/`turn/start` 映射为
+    delegation runtime。
+  - WP8.3d：实现可信 Host/Provider capability evidence 探测与发布器，并绑定当前
+    Host 配置版本；在真实协议与方法能力得到验证前，生产 runtime 继续 fail closed。
+  - Tier-2：只有专用非 root 账户、独立 SSH key/known_hosts、CODEX_HOME 和
+    workspace/profile 均满足隔离条件后，才复用同一合同验证 SSH WS 断线、
+    approval marker 失效与 HMR；当前目标机尚未满足这些条件。
+  - SSH PTY、ACP 自动调度与真实 acceptance runner 在安全边界未验收前保持关闭。
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
-- 最新回归：`npm test` 331/331、`npm run typecheck`、`npm run build`、
-  `npm run smoke:observer-ui`、`npm run smoke:delegation-review`
-  （1440px/390px）和 `git diff --check` 通过。
+- 最新回归：`npm test` 336/336、`npm run typecheck`、`npm run build`、
+  `npm run smoke:delegation-review`（1440px/390px）和 `git diff --check` 通过。
 - 2026-11-30 新增 WP8.5c/WP9.5b：`GET /api/delegations/admission` 只读暴露确定性的多委派准入投影，支持有界并发参数并复用用户隔离的 queue/run 状态；不确认、不执行、不写库。新增纯函数和 API 回归，真实 Provider 动态调度仍未启用。
 - 2026-11-30 新增 WP8.5d/WP9.5c：`GET /api/delegations/schedule` 复用 admission 投影，输出可审计的 Subagent 候选、依赖、Host/Workspace 冲突组、owner、timeout 和 acceptance 元数据；调度策略固定为当前模型 `low`，DeepSeek 明确禁用，执行权保持 `projection_only`。API 回归覆盖并发限制、用户隔离和 GET 不写库。
 - 2026-11-30 新增 WP8.5e/WP9.5d：委派审查界面只读消费 scheduler projection，展示 model/reasoning/deepseek/execution policy 及选中任务的 decision、reason、冲突组、owner、timeout、acceptance；没有新增执行、确认或取消入口。
 - 2026-11-30 新增 WP8.5f/WP9.5e：`POST /api/delegations/schedule/dispatch-intents` 支持用户显式选择多个 admitted delegation，重新计算 schedule 后以 SQLite 事务创建待确认 intents；selected 任一 deferred/unknown/既有 intent 时整体返回 409，验证零写入。该入口仍不确认、不启动 Provider、不创建 Worktree、不执行 acceptance。
 - 2026-11-30 新增 WP8.5g/WP9.5f：委派审查支持 checkbox 多选和 `Prepare intents` 显式动作；客户端把 delegation IDs 放入 JSON body、并发限制放入 query，服务端返回的 `selected/admitted/created/deferred` 与 UI 类型一致。UI 不新增 confirm/execute/Provider/Worktree/acceptance 操作。
 - 2026-11-30 新增 WP8.5i/WP9.5h runtime-aware queue/admission：统一合并 legacy `delegation_runs` 与 `delegation_runtime_runs`，使 active/unknown 执行正确占用全局、Host、Workspace 槽位；过期计划上的活跃执行继续占位，unknown 不解锁依赖或允许重放。两种执行记录的插入互斥，阻止同一计划重复建立 legacy/runtime run。该项修复调度输入，不会自动启动 Provider 或子 Agent；scheduler 策略仍为当前模型 low，DeepSeek 未启用。
+
+### 2026-11-30 · WP8.5j/WP9.5i runtime reservation and capability evidence
+
+- structured runtime 的插入改为 SQLite `BEGIN IMMEDIATE` 原子预留：在任何 Provider RPC 前重新确认当前用户、已确认 dispatch intent、计划仍可执行、Provider/Host/Workspace 绑定一致，并检查默认全局 4、单 Host 2、单 Workspace 1 的容量。预留行在 adapter `start` 请求期间就占槽位，避免多个并发启动越过只读 admission projection。
+- legacy fixture executor 与 structured runtime 共用同一容量统计和 delegation 互斥检查；active、cancel-requested、以及 `outcome_unknown` 均继续占用容量，计划过期不会释放仍在执行或结果未知的槽位。
+- runtime 记录持久化版本化 `provider-runtime-capabilities-v1` evidence，并绑定单调递增的 Host 配置版本。Host 更新与 evidence 清理在同一事务内完成；延迟到达的旧 Host 报告因配置版本不匹配而拒绝；同一配置版本内更旧的 evidence report 也不能覆盖更新报告。执行前重新读取当前 Host evidence；stale、changed、fixture-only 或能力不完整均 fail closed。
+- 计划取消现在在 SQL 条件中拒绝已有 legacy 或 structured runtime 记录，并在路由层二次检查，以避免取消与执行插入之间的竞态产生“已取消但仍运行”的计划。
+- 将底层 runtime insert 收窄为 reservation 内部实现；测试专用 SQLite fixture 只用于持久状态和队列投影测试，不能被生产模块调用绕过能力、intent 或容量门禁。
+- 修复 accepted-but-malformed Provider start 与并发 cancel 的竞态：重新读取当前 CAS 状态，终态原样返回，非终态收敛到 `outcome_unknown`，不再遗留无法轮询的 `cancel_requested`。
+- 新增并发 reservation、默认 Workspace/Host/global 容量上限和 cancel/reserve 原子互斥回归。生产 capability evidence publisher 尚未接入；API fixture 直接在隔离测试 DB 注入 evidence，因此普通 Host 的 runtime 入口仍 fail closed。
+- 边界：本轮没有新增动态 Provider 启动、ACP、真实 Codex native event stream、UI execute 入口、Worktree 创建或 acceptance runner；多 Subagent 调度仍是可审计 `projection_only`，策略使用当前模型 `low`，DeepSeek 明确禁用。
+- 验证：`npm test` 336/336、`npm run typecheck`、`npm run build`、
+  `npm run smoke:delegation-review`（1440px/390px）通过；`git diff --check`
+  在提交前复查。
 
 ### 2026-11-30 · WP8.5c/WP9.5b admission projection 验收
 

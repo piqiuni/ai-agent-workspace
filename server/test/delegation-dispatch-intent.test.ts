@@ -18,17 +18,18 @@ const {
   failDelegationRun,
   getDelegation,
   getDelegationDispatchIntent,
+  getDelegationRuntimeRun,
   insertAgent,
   insertDelegation,
   insertDelegationDispatchIntent,
   insertDelegationRun,
-  insertDelegationRuntimeRun,
   insertHost,
   insertWorkspace,
   listDelegationDispatchIntents,
   savePathMapping,
   transitionDelegationRuntimeRun,
 } = await import("../src/db.js");
+import { seedRuntimeDbFixture } from "./runtime-db-fixture.js";
 const {
   evaluateDelegationDispatch,
   publicDelegationDispatchIntent,
@@ -244,7 +245,7 @@ test("unknown execution outcomes block and are never replayed", async () => {
   assert.ok(evaluation.unknownChecks.includes("dependency_outcome_unknown"));
 
   const runtimeBase = plan("dispatch-unknown", owner);
-  const queuedRuntime = insertDelegationRuntimeRun({
+  seedRuntimeDbFixture(db, {
     executionId: "dispatch-runtime-unknown-execution",
     userId: "dispatch-unknown",
     delegationId: runtimeBase.id,
@@ -253,6 +254,10 @@ test("unknown execution outcomes block and are never replayed", async () => {
     workspaceId: owner.workspace.id,
     adapterVersion: "fixture-v1",
   });
+  const queuedRuntime = getDelegationRuntimeRun(
+    "dispatch-unknown",
+    "dispatch-runtime-unknown-execution",
+  );
   assert.equal(queuedRuntime?.state, "queued");
   const dispatchingRuntime = transitionDelegationRuntimeRun({
     userId: "dispatch-unknown",
@@ -277,7 +282,39 @@ test("unknown execution outcomes block and are never replayed", async () => {
   assert.equal(runtimeEvaluation.currentState, "blocked");
   assert.ok(runtimeEvaluation.unknownChecks.includes("dependency_outcome_unknown"));
 
-  const own = plan("dispatch-unknown", owner);
+  const ownHost = insertHost("dispatch-unknown", "dispatch-unknown-own-host", {
+    name: "dispatch unknown own host",
+    kind: "local",
+  });
+  const ownWorkspace = insertWorkspace({
+    id: "dispatch-unknown-own-workspace",
+    userId: "dispatch-unknown",
+    projectId: null,
+    hostId: ownHost.id,
+    cwd: temp,
+    branch: null,
+    kind: "checkout",
+    parentWorkspaceId: null,
+  });
+  savePathMapping({
+    userId: "dispatch-unknown",
+    hostId: ownHost.id,
+    workspaceId: ownWorkspace.id,
+    localRoot: temp,
+    hostRoot: temp,
+    state: "verified",
+    platform: process.platform === "win32" ? "win32" : "posix",
+    caseSensitivity: process.platform === "win32" ? "insensitive" : "sensitive",
+    homePath: null,
+    verifiedAt: now(),
+    errorCode: null,
+    error: null,
+  });
+  const own = plan("dispatch-unknown", {
+    ...owner,
+    host: ownHost,
+    workspace: ownWorkspace,
+  });
   insertDelegationRun({
     delegationId: own.id,
     userId: "dispatch-unknown",

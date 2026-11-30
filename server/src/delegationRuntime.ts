@@ -250,6 +250,86 @@ export interface ProviderAdapterCapabilities {
   collect: CapabilitySupport;
 }
 
+export interface ProviderRuntimeCapabilityEvidenceV1 {
+  revision: "provider-runtime-capabilities-v1";
+  providerId: ProviderId;
+  hostId: string;
+  hostUpdatedAt: number;
+  adapterId: string;
+  adapterVersion: string;
+  capabilities: ProviderAdapterCapabilities;
+  source: "host-report" | "test-fixture";
+  observedAt: number;
+}
+
+export const PROVIDER_RUNTIME_CAPABILITY_EVIDENCE_MAX_AGE_MS = 5 * 60_000;
+
+export function parseProviderRuntimeCapabilityEvidence(
+  value: unknown,
+): ProviderRuntimeCapabilityEvidenceV1 | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const evidence = value as Partial<ProviderRuntimeCapabilityEvidenceV1>;
+  const capabilities = evidence.capabilities;
+  if (
+    evidence.revision !== "provider-runtime-capabilities-v1"
+    || typeof evidence.providerId !== "string"
+    || typeof evidence.hostId !== "string"
+    || !Number.isSafeInteger(evidence.hostUpdatedAt)
+    || evidence.hostUpdatedAt! <= 0
+    || typeof evidence.adapterId !== "string"
+    || !evidence.adapterId
+    || typeof evidence.adapterVersion !== "string"
+    || !evidence.adapterVersion
+    || (evidence.source !== "host-report" && evidence.source !== "test-fixture")
+    || !Number.isSafeInteger(evidence.observedAt)
+    || !capabilities
+    || !["supported", "unsupported", "unknown"].includes(capabilities.start)
+    || !["supported", "unsupported", "unknown"].includes(capabilities.events)
+    || !["supported", "unsupported", "unknown"].includes(capabilities.cancel)
+    || !["supported", "unsupported", "unknown"].includes(capabilities.collect)
+  ) {
+    return null;
+  }
+  return evidence as ProviderRuntimeCapabilityEvidenceV1;
+}
+
+export function assertUsableProviderRuntimeCapabilities(
+  value: unknown,
+  expected: { providerId: ProviderId; hostId: string; now?: number },
+  options: { allowTestFixture?: boolean; allowStale?: boolean } = {},
+): ProviderRuntimeCapabilityEvidenceV1 {
+  const evidence = parseProviderRuntimeCapabilityEvidence(value);
+  if (
+    !evidence
+    || evidence.revision !== "provider-runtime-capabilities-v1"
+    || evidence.providerId !== expected.providerId
+    || evidence.hostId !== expected.hostId
+  ) {
+    fail(409, "provider_adapter_unverified", "versioned Provider runtime capability evidence is missing or invalid");
+  }
+  if (evidence.source === "test-fixture" && options.allowTestFixture !== true) {
+    fail(409, "provider_adapter_unverified", "test-fixture capability evidence cannot authorize production runtime");
+  }
+  const now = expected.now ?? Date.now();
+  if (evidence.observedAt! > now + 60_000
+    || (!options.allowStale && now - evidence.observedAt! > PROVIDER_RUNTIME_CAPABILITY_EVIDENCE_MAX_AGE_MS)) {
+    fail(409, "provider_adapter_unverified", "Provider runtime capability evidence is stale");
+  }
+  const capabilities = evidence.capabilities;
+  for (const capability of ["start", "events", "cancel", "collect"] as const) {
+    if (capabilities[capability] !== "supported") {
+      fail(
+        409,
+        capabilities[capability] === "unknown"
+          ? "provider_adapter_unverified"
+          : "provider_adapter_unsupported",
+        `Provider runtime ${capability} capability is ${capabilities[capability]}`,
+      );
+    }
+  }
+  return evidence;
+}
+
 export interface ProviderAdapterDescriptor {
   providerId: ProviderId;
   adapterId: string;
@@ -348,6 +428,13 @@ export function assertUsableProviderAdapter(
         `adapter ${capability} capability is ${descriptor.capabilities[capability]}`,
       );
     }
+  }
+  if (descriptor.capabilities.cancel !== "supported") {
+    fail(
+      409,
+      "provider_adapter_unsupported",
+      `adapter cancel capability is ${descriptor.capabilities.cancel}`,
+    );
   }
 }
 
@@ -527,6 +614,7 @@ export interface DelegationRuntimeRun {
   cancelEpoch: number;
   nativeRunId: string | null;
   adapterVersion: string | null;
+  capabilityEvidence: ProviderRuntimeCapabilityEvidenceV1 | null;
   result: DelegationRuntimeResult | null;
   errorCode: string | null;
   error: string | null;
@@ -544,6 +632,7 @@ export interface DelegationRuntimeInsert {
   hostId: string;
   workspaceId: string;
   adapterVersion: string | null;
+  capabilityEvidence?: ProviderRuntimeCapabilityEvidenceV1;
   cancelEpoch?: number;
   now?: number;
 }
@@ -590,6 +679,7 @@ export interface StartRuntimeInput {
   permission: DelegationPermission;
   taskPrompt: string;
   cancelEpoch: number;
+  capabilityEvidence?: ProviderRuntimeCapabilityEvidenceV1;
 }
 
 function settleUnknown(
@@ -635,6 +725,7 @@ export async function startRuntimeExecution(
     hostId: input.hostId,
     workspaceId: input.workspaceId,
     adapterVersion: adapter.descriptor.version,
+    capabilityEvidence: input.capabilityEvidence,
     cancelEpoch: input.cancelEpoch,
     now,
   });
@@ -714,9 +805,14 @@ export async function startRuntimeExecution(
   }
 
   if (!validNativeRunId(start.nativeRunId)) {
+    const current = store.get(input.userId, input.executionId);
+    if (!current) {
+      fail(409, "runtime_state_conflict", "runtime execution disappeared during adapter start");
+    }
+    if (isTerminalRuntimeState(current.state)) return current;
     return settleUnknown(
       store,
-      dispatching,
+      current,
       "adapter_start_invalid_run_id",
       "Provider accepted a run but returned an unusable native run ID; the outcome is unknown",
       now,

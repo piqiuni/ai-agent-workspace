@@ -5,6 +5,7 @@ import type {
   ProviderAdapterEventBatch,
   ProviderAdapterResult,
   ProviderCancelOutcome,
+  ProviderRuntimeCapabilityEvidenceV1,
   ProviderStartOutcome,
   ProviderStartRequest,
 } from "./delegationRuntime.js";
@@ -27,12 +28,12 @@ const descriptor: ProviderAdapterDescriptor = Object.freeze({
   version: "1",
   mode: "native-structured",
   capabilities: Object.freeze({
-    start: "supported",
-    events: "supported",
-    cancel: "supported",
-    collect: "supported",
+    start: "unknown",
+    events: "unknown",
+    cancel: "unknown",
+    collect: "unknown",
   }),
-  evidence: "fixed structured request methods; no PTY or shell transport",
+  evidence: null,
   observedAt: null,
 });
 
@@ -98,9 +99,22 @@ function validateResult(value: unknown): ProviderAdapterResult {
 }
 
 export class CodexNativeStructuredAdapter implements ProviderAdapter {
-  readonly descriptor = descriptor;
+  readonly descriptor: ProviderAdapterDescriptor;
 
-  constructor(private readonly connection: StructuredRequestConnection) {}
+  constructor(
+    private readonly connection: StructuredRequestConnection,
+    capabilityEvidence?: ProviderRuntimeCapabilityEvidenceV1,
+  ) {
+    this.descriptor = capabilityEvidence
+      ? Object.freeze({
+          ...descriptor,
+          version: capabilityEvidence.adapterVersion,
+          capabilities: Object.freeze({ ...capabilityEvidence.capabilities }),
+          evidence: `${capabilityEvidence.revision}:${capabilityEvidence.source}`,
+          observedAt: capabilityEvidence.observedAt,
+        })
+      : descriptor;
+  }
 
   async start(request: ProviderStartRequest): Promise<ProviderStartOutcome> {
     boundedId(request.executionId, "executionId");
@@ -152,8 +166,9 @@ export class CodexNativeStructuredAdapter implements ProviderAdapter {
 
 export function createCodexNativeStructuredAdapter(
   connection: StructuredRequestConnection,
+  capabilityEvidence?: ProviderRuntimeCapabilityEvidenceV1,
 ): CodexNativeStructuredAdapter {
-  return new CodexNativeStructuredAdapter(connection);
+  return new CodexNativeStructuredAdapter(connection, capabilityEvidence);
 }
 
 export type CodexNativeProviderId = Extract<ProviderId, "codex">;

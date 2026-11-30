@@ -1,10 +1,10 @@
 # 开发计划
 
 - 更新时间：2026-11-30
-- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP5.3c-1 的 Host 恢复历史与 WP5.3c-2 的显式 Provider turn 失败事件历史已完成，未观测通知仍不由快照补猜；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同、WP5.2a 设备配对只读 Settings 切片已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP4.4 HostDialog 资源自动刷新、WP4.5c Agent Host 推荐候选与排除原因、WP5.3c-2 Provider turn 终态失败历史已实现并验收；WP8.3a 已增加真实 stdin/stdout transport 的 WSL Tier-1 structured HostExecutor fixture，并新增受控 DB resolver 与 runtime HTTP 入口，覆盖 Host/Workspace/root digest/worktree 所有权复核与用户确认门槛（`npm test` 310/310），仍未接 ACP、真实 Provider native event stream、UI 执行入口或 acceptance runner
+- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP5.3c-1 的 Host 恢复历史与 WP5.3c-2 的显式 Provider turn 失败事件历史已完成，未观测通知仍不由快照补猜；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同、WP5.2a 设备配对只读 Settings 切片已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP4.4 HostDialog 资源自动刷新、WP4.5c Agent Host 推荐候选与排除原因、WP5.3c-2 Provider turn 终态失败历史已实现并验收；WP8.3a 已增加真实 stdin/stdout transport 的 WSL Tier-1 structured HostExecutor fixture，并新增受控 DB resolver 与 runtime HTTP 入口，覆盖 Host/Workspace/root digest/worktree 所有权复核与用户确认门槛；本轮再完成 runtime capacity reservation、版本化 Host capability evidence 复核与执行前失效保护、legacy/structured runtime 互斥和 plan-cancel 竞态收敛（`npm test` 336/336），仍未接 ACP、真实 Provider native event stream、UI 执行入口或 acceptance runner
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 - 本轮补充：新增真实 WebSocket `HostConnection(kind: "ws")` native lifecycle fixture，覆盖 initialize、`codex/native/start|events|collect|cancel`、method-missing 和断线 `outcome_unknown`；API fixture 进一步覆盖显式 `providers: ["codex"]` 的 WS Host 从 dispatch confirmation 到 runtime start、events/collect、状态查询和终态 cancel 拒绝；新增独立的 `HostConnection.subscribeObserved()` 只读观察通道，验证通知脱敏、未知方法丢弃、取消订阅、listener 隔离和断线重连后的连接代次边界；新增测试专用 deterministic event-stream fixture，通过固定顺序的 `turn/started`、`item/started`、`item/completed`、`turn/completed` 验证 server-push 观察路径、错误/绝对路径脱敏和 raw/observed 通道边界；新增前端 `codexObserver.ts` 只读消费 helper，严格校验 descriptor 白名单、重连重新握手和事件投影；新增 `smoke:ssh-observer` 的 Tier-2 只读隔离 preflight，远端仅检查隔离目录、分支和 `codex --version`，明确输出 `protocol=unavailable`，不启动 app-server；新增 `smoke:local-observer`，在临时 `CODEX_HOME` 下真实启动本机 Codex app-server，仅执行 `initialize`、`initialized`、`thread/list`，不发模型请求或写入会话；新增 `smoke:local-turn-observer`，在同样隔离的真实 app-server 上由测试 harness 使用 loopback synthetic model 触发一次受控 turn，再由生产 observer parser 验证四类 turn/item 通知、bounded projection 和绝对路径脱敏；仍不代表真实外部模型或 SSH Tier-2 已完成。
-- 最新回归：`npm test` 331/331、`npm run typecheck`、`npm run build`、
+- 最新回归：`npm test` 336/336、`npm run typecheck`、`npm run build`、
   `npm run smoke:observer-ui`、`npm run smoke:delegation-review`
   （1440px/390px）和 `git diff --check` 通过。
 
@@ -445,6 +445,7 @@ cursor/replay、UI capability gate 仍需后续 Host fixture 验收。
 - [x] WP8.5g/WP9.5f batch intent UI：委派审查列表支持多选，只有选中任务全部 admitted 且没有已知 intent 时才提供 `Prepare intents`；409 保留选择并显示原因，成功后只刷新待确认 intent 状态，不新增 confirm/execute/Provider/Worktree/acceptance 操作。
 - [x] WP8.5h/WP9.5g batch intent confirmation：`POST /api/delegations/schedule/dispatch-intents/confirm` 接受 1–20 个显式 delegation IDs，重新评估全部 intent，只有全部仍处于 `queued_for_confirmation` 才以 SQLite `BEGIN IMMEDIATE` 原子改为 `confirmed`；任一缺失、阻塞、unknown、已确认/取消或并发状态变化都会整体拒绝且不留下部分变更。该确认只记录人工决定并返回 `dispatchAuthority: "none"`，不会创建 execution/run、启动 Provider、创建 Worktree 或执行 acceptance。UI 要求所选项全部 admitted 且当前可确认，否则禁用批量确认。
 - [x] WP8.5i/WP9.5h runtime-aware queue/admission：queue、admission、schedule、review 与 dispatch-intent evaluator 统一读取 legacy/runtime execution 状态；active 与 `outcome_unknown` 执行占用全局、Host、Workspace 容量（包括计划已过期但执行仍 active 的情况），unknown 不解锁依赖、不允许重放；legacy 与 structured runtime 插入互斥，避免同一计划形成两条执行记录。该切片修正准入投影，不代表自动调度或启用 DeepSeek。
+- [x] WP8.5j/WP9.5i runtime reservation and capability evidence：structured runtime 在 SQLite `BEGIN IMMEDIATE` 中重新校验用户、确认后的 dispatch intent、计划状态、Provider/Host/Workspace 绑定和版本化 Host capability evidence，再以默认 `global=4 / Host=2 / Workspace=1` 原子预留执行槽位；legacy 与 structured runtime 插入共享互斥检查。Evidence 绑定单调递增的 Host 配置版本，Host 更新与旧 evidence 清理原子完成，延迟到达的旧报告不能复活，同一配置版本内更旧的 evidence report 也不能覆盖更新报告；执行前拒绝 stale/changed/fixture evidence。计划取消拒绝已有 legacy 或 structured execution record，避免取消与启动竞态。当前尚无生产 evidence publisher，因此真实 runtime 仍 fail closed。该切片不接 ACP、不创建 Worktree、不执行 acceptance，调度策略继续使用当前模型 `low`，DeepSeek 保持禁用。
 - [x] WP8.5b 受控验收 profile 元数据：`POST /api/delegations` 接受可选 `acceptanceProfiles`（注册表 `lint`/`unit`，版本 `1`，最多 4 个）；未知/非字符串/重复/超量 400 `validation_failed`，空数组允许；旧 `acceptanceCommands` 继续兼容读取与展示。公开计划返回 `{ id, version, status }` 与 `acceptanceExecution: "blocked"`。任何真实 runner 或验收执行参数在创建 run 前返回 409 `acceptance_execution_blocked`，不启动进程；fixture 仅写 marker，语义不变。
 - [ ] WP8.6 支持受限的多 Agent 计划评审：任务依赖图、有限轮次、主 Agent 汇总、用户确认；不做自由群聊。
 - [x] WP8.6a 受限计划评审合同：`POST /api/delegation-reviews` 绑定 1–20 个当前用户且仍可评审的计划，声明 `maxRounds`（1–3）与可选主 Agent；投影当前依赖图、`rounds.execution: "blocked"` 和 `summaryStatus: "not_generated"`。`confirm`/`cancel` 只接受显式用户操作，确认前重读计划并拒绝已取消/过期计划；不启动 Provider、不生成汇总、不执行验收命令、不接受自由聊天轮次。
@@ -456,6 +457,10 @@ cursor/replay、UI capability gate 仍需后续 Host fixture 验收。
   `unverified`、synthetic fixture `not_production` 与
   `executionAuthority: none`。Codex 以外 Provider、缺失/禁用 Host 和未知
   adapter version 显示 blocked；不新增执行按钮、后端权限或自动调度。
+- [ ] WP8.3d trusted Host capability evidence publisher：由受信任的 Host/Provider
+  adapter 根据实际协议版本和方法探测发布版本化证据，并绑定当前 Host 配置版本；
+  不提供浏览器可写入口。未知或缺失方法继续 fail closed，不能把 transport 连通
+  或测试夹具响应当成生产能力。
 
 - [x] WP8.3a 内部运行时合同：新增 `server/src/delegationRuntime.ts` 的
   ProviderAdapter `descriptor/start/events/cancel/collect` 合同、HostExecutor
@@ -484,9 +489,10 @@ base64 解码执行，避免 Windows→WSL 参数转换破坏变量和引号。�
 服务端数据库与当前 verified mapping 派生，并要求 dispatch intent 已确认。真实
 真实 Codex Provider 事件流、ACP 调度、UI 执行入口或 acceptance runner 仍未完成。现有 Codex
 app-server 尚未声明或实现 `codex/native/*` 方法，因此 transport/Provider 返回未知时
-只能得到 `outcome_unknown`，不得把 HTTP 202 或连接成功解释为任务成功。下一步是在
-现有 HTTP runtime/HostConnection/CAS 入口上接入真实 Host 的明确 native event stream，
-再评估真实开发机 Tier-2。
+只能得到 `outcome_unknown`，不得把 HTTP 202 或连接成功解释为任务成功。当前没有生产
+evidence publisher；API fixture 直接向隔离数据库注入 host-report evidence，因此普通
+Host 不能启动 runtime，仍 fail closed。下一步先完成版本化 capability 探测/发布合同，
+只有真实方法得到明确验证后再接入 event stream，并评估真实开发机 Tier-2。
 
 **验收：**主 Agent 可以下发到不同 Provider/Host；用户能看见子任务状态和来源；结果回注父对话，失败和权限请求可处理。
 
@@ -581,4 +587,4 @@ UI、API 契约测试和 Provider capability 梳理可以并行；跨机器引�
 
 ## 下一步
 
-WP1.1–WP1.5、WP2.1–WP2.5 已完成。WP2.6 的 fork 归档级联已实现；依赖真实委派运行时的 pending-settle 延后到 WP8。当前推进 WP3.1：Gateway 本机受管 Codex TUI、`outcome_unknown` 人工核对与本机 Gateway 重启后的 owner 恢复均通过隔离验收。SSH PTY 候选拓扑为远端 loopback app-server + SSH 本地端口转发；真实隔离 SSH fixture 已验证 command/file-change approval、同一 app-server 下 command approval 的客户端重连重放、Gateway stale approval 失效、pending runtime 的精确 TERM→KILL 清理、local-forward 断连重连和 sshd 离线恢复；HostConnection 合成测试覆盖请求生命周期和 reconnect ID 隔离。其他 server-request 类型、owner/handoff 断连与 Gateway 强杀/重启尚未验收，继续保持远端 PTY 失败关闭。
+WP1.1–WP1.5、WP2.1–WP2.5 已完成。WP2.6 的 fork 归档级联已实现；依赖真实委派运行时的 pending-settle 延后到 WP8。WP3.1 继续推进只读、版本化的 Codex observer/event-stream 验收；WP8.3d 推进可信 Host/Provider capability evidence 探测与发布，并绑定 Host 配置版本，真实证据未验证前 runtime 保持 fail closed。SSH PTY 候选拓扑为远端 loopback app-server + SSH 本地端口转发；真实隔离 SSH fixture 已验证 command/file-change approval、同一 app-server 下 command approval 的客户端重连重放、Gateway stale approval 失效、pending runtime 的精确 TERM→KILL 清理、local-forward 断连重连和 sshd 离线恢复；HostConnection 合成测试覆盖请求生命周期和 reconnect ID 隔离。其他 server-request 类型、owner/handoff 断连与 Gateway 强杀/重启尚未验收，继续保持远端 PTY 失败关闭。Tier-2 验收只在专用非 root 账户、独立凭据、CODEX_HOME、workspace 和 profile 等隔离条件满足后启动；当前目标机尚未满足。

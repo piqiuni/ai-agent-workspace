@@ -23,13 +23,22 @@ import type {
 } from "./contracts.js";
 import {
   DELEGATION_RUNTIME_STATES,
+  assertUsableProviderRuntimeCapabilities,
   canTransitionRuntime,
+  DelegationRuntimeError,
   type DelegationRuntimeInsert,
   type DelegationRuntimeResult,
   type DelegationRuntimeRun,
   type DelegationRuntimeState,
   type DelegationRuntimeTransition,
+  type ProviderRuntimeCapabilityEvidenceV1,
+  parseProviderRuntimeCapabilityEvidence,
+  PROVIDER_RUNTIME_CAPABILITY_EVIDENCE_MAX_AGE_MS,
 } from "./delegationRuntime.js";
+import {
+  DEFAULT_DELEGATION_ADMISSION_LIMITS,
+  DelegationAdmissionError,
+} from "./delegationAdmission.js";
 import { ensureDataDir, env } from "./env.js";
 
 export type Role = "admin" | "member";
@@ -93,6 +102,14 @@ CREATE TABLE IF NOT EXISTS hosts (
   config TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS provider_runtime_capabilities (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+  provider_id TEXT NOT NULL,
+  evidence_json TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, host_id, provider_id)
 );
 CREATE TABLE IF NOT EXISTS host_events (
   id TEXT PRIMARY KEY,
@@ -325,6 +342,7 @@ CREATE TABLE IF NOT EXISTS delegation_runtime_runs (
   cancel_epoch INTEGER NOT NULL DEFAULT 0,
   native_run_id TEXT,
   adapter_version TEXT,
+  capability_evidence_json TEXT,
   result_json TEXT,
   error_code TEXT,
   error TEXT,
@@ -393,6 +411,14 @@ CREATE TABLE IF NOT EXISTS media_refs (
 CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
   ON media_refs(user_id, host_id);
 `);
+
+const delegationRuntimeColumns = new Set(
+  (db.prepare("PRAGMA table_info(delegation_runtime_runs)").all() as Array<{ name: string }>)
+    .map((column) => column.name),
+);
+if (!delegationRuntimeColumns.has("capability_evidence_json")) {
+  db.exec("ALTER TABLE delegation_runtime_runs ADD COLUMN capability_evidence_json TEXT");
+}
 
 const codexInputColumns = new Set(
   (db.prepare("PRAGMA table_info(codex_input_ownership)").all() as Array<{ name: string }>)
@@ -893,6 +919,62 @@ export function listDelegationRuns(userId: string): DelegationRunRow[] {
   return rows.map(rowToDelegationRun);
 }
 
+function inImmediateTransaction<T>(operation: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = operation();
+    db.exec("COMMIT");
+    return result;
+  } catch (cause) {
+    db.exec("ROLLBACK");
+    throw cause;
+  }
+}
+
+function assertDelegationRuntimeCapacity(
+  userId: string,
+  hostId: string,
+  workspaceId: string,
+): void {
+  const usage = db.prepare(
+    `WITH active_executions AS (
+       SELECT delegation.id, delegation.target_host_id, delegation.target_workspace_id
+       FROM delegations AS delegation
+       JOIN delegation_runs AS legacy
+         ON legacy.user_id = delegation.user_id AND legacy.delegation_id = delegation.id
+       WHERE delegation.user_id = ?
+         AND (
+           legacy.status IN ('queued', 'running')
+           OR legacy.error_code = 'operation_outcome_unknown'
+         )
+       UNION
+       SELECT delegation.id, delegation.target_host_id, delegation.target_workspace_id
+       FROM delegations AS delegation
+       JOIN delegation_runtime_runs AS runtime
+         ON runtime.user_id = delegation.user_id AND runtime.delegation_id = delegation.id
+       WHERE delegation.user_id = ?
+         AND runtime.state IN ('queued', 'dispatching', 'running', 'cancel_requested', 'outcome_unknown')
+     )
+     SELECT COUNT(*) AS global_count,
+            SUM(CASE WHEN target_host_id = ? THEN 1 ELSE 0 END) AS host_count,
+            SUM(CASE WHEN target_workspace_id = ? THEN 1 ELSE 0 END) AS workspace_count
+     FROM active_executions`,
+  ).get(userId, userId, hostId, workspaceId) as {
+    global_count: number;
+    host_count: number | null;
+    workspace_count: number | null;
+  };
+  if (Number(usage.global_count) >= DEFAULT_DELEGATION_ADMISSION_LIMITS.maxParallel) {
+    throw new DelegationAdmissionError("global_capacity");
+  }
+  if (Number(usage.host_count ?? 0) >= DEFAULT_DELEGATION_ADMISSION_LIMITS.maxPerHost) {
+    throw new DelegationAdmissionError("host_capacity");
+  }
+  if (Number(usage.workspace_count ?? 0) >= DEFAULT_DELEGATION_ADMISSION_LIMITS.maxPerWorkspace) {
+    throw new DelegationAdmissionError("workspace_capacity");
+  }
+}
+
 function mergeDelegationQueueExecutionStatus(
   current: DelegationQueueExecutionStatus | undefined,
   incoming: DelegationQueueExecutionStatus,
@@ -949,12 +1031,22 @@ export function cancelDelegation(
   id: string,
   now = Date.now(),
 ): DelegationRow | null {
-  db.prepare(
+  const result = db.prepare(
     `UPDATE delegations
      SET status = 'canceled', canceled_at = ?, updated_at = ?
-     WHERE user_id = ? AND id = ? AND status = 'planned' AND expires_at > ?`,
+     WHERE user_id = ? AND id = ? AND status = 'planned' AND expires_at > ?
+       AND NOT EXISTS (
+         SELECT 1 FROM delegation_runs AS legacy
+         WHERE legacy.user_id = delegations.user_id
+           AND legacy.delegation_id = delegations.id
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM delegation_runtime_runs AS runtime
+         WHERE runtime.user_id = delegations.user_id
+           AND runtime.delegation_id = delegations.id
+       )`,
   ).run(now, now, userId, id, now);
-  return getDelegation(userId, id);
+  return Number(result.changes) === 1 ? getDelegation(userId, id) : null;
 }
 
 export interface DelegationRunRow {
@@ -1046,28 +1138,56 @@ export function insertDelegationRun(input: {
   now?: number;
 }): DelegationRunRow | null {
   const now = input.now ?? Date.now();
-  const result = db.prepare(
-    `INSERT INTO delegation_runs
-      (delegation_id, user_id, executor, status, permission, operation_token_hash,
-       operation_token_expires_at, created_at, updated_at)
-     SELECT ?, ?, 'fixture', 'queued', ?, ?, ?, ?, ?
-     WHERE NOT EXISTS (
-       SELECT 1 FROM delegation_runtime_runs
-       WHERE user_id = ? AND delegation_id = ?
-     )
-     ON CONFLICT DO NOTHING`,
-  ).run(
-    input.delegationId,
-    input.userId,
-    input.permission,
-    input.operationTokenHash,
-    input.operationTokenExpiresAt,
-    now,
-    now,
-    input.userId,
-    input.delegationId,
-  );
-  return Number(result.changes) === 1 ? getDelegationRun(input.userId, input.delegationId) : null;
+  return inImmediateTransaction(() => {
+    const target = db.prepare(
+      `SELECT target_host_id, target_workspace_id
+       FROM delegations
+       WHERE user_id = ? AND id = ? AND status = 'planned' AND expires_at > ?`,
+    ).get(input.userId, input.delegationId, now) as {
+      target_host_id: string;
+      target_workspace_id: string;
+    } | undefined;
+    if (!target) return null;
+    const existing = db.prepare(
+      `SELECT 1 FROM delegation_runs WHERE delegation_id = ?
+       UNION ALL
+       SELECT 1 FROM delegation_runtime_runs WHERE delegation_id = ?
+       LIMIT 1`,
+    ).get(input.delegationId, input.delegationId);
+    if (existing) return null;
+
+    assertDelegationRuntimeCapacity(
+      input.userId,
+      target.target_host_id,
+      target.target_workspace_id,
+    );
+    const result = db.prepare(
+      `INSERT INTO delegation_runs
+        (delegation_id, user_id, executor, status, permission, operation_token_hash,
+         operation_token_expires_at, created_at, updated_at)
+       SELECT delegation.id, delegation.user_id, 'fixture', 'queued', ?, ?, ?, ?, ?
+       FROM delegations AS delegation
+       WHERE delegation.id = ? AND delegation.user_id = ?
+         AND delegation.status = 'planned' AND delegation.expires_at > ?
+         AND NOT EXISTS (
+           SELECT 1 FROM delegation_runtime_runs
+           WHERE delegation_id = delegation.id
+         )
+       ON CONFLICT DO NOTHING`,
+    ).run(
+      input.permission,
+      input.operationTokenHash,
+      input.operationTokenExpiresAt,
+      now,
+      now,
+      input.delegationId,
+      input.userId,
+      now,
+    );
+    return Number(result.changes) === 1
+      ? getDelegationRun(input.userId, input.delegationId)
+      : null;
+  });
 }
 
 export function markDelegationRunRunning(
@@ -1217,6 +1337,21 @@ function rowToDelegationRuntimeRun(row: Record<string, unknown>): DelegationRunt
       result = null;
     }
   }
+  let capabilityEvidence: ProviderRuntimeCapabilityEvidenceV1 | null = null;
+  if (row.capability_evidence_json != null) {
+    try {
+      capabilityEvidence = assertUsableProviderRuntimeCapabilities(
+        JSON.parse(String(row.capability_evidence_json)),
+        {
+          providerId: String(row.provider_id) as ProviderId,
+          hostId: String(row.host_id),
+        },
+        { allowTestFixture: true, allowStale: true },
+      );
+    } catch {
+      capabilityEvidence = null;
+    }
+  }
   return {
     executionId: String(row.execution_id),
     userId: String(row.user_id),
@@ -1229,6 +1364,7 @@ function rowToDelegationRuntimeRun(row: Record<string, unknown>): DelegationRunt
     cancelEpoch: Number(row.cancel_epoch),
     nativeRunId: row.native_run_id == null ? null : String(row.native_run_id),
     adapterVersion: row.adapter_version == null ? null : String(row.adapter_version),
+    capabilityEvidence,
     result,
     errorCode: row.error_code == null ? null : String(row.error_code),
     error: row.error == null ? null : String(row.error),
@@ -1273,20 +1409,20 @@ export function listDelegationRuntimeRuns(userId: string): DelegationRuntimeRun[
 }
 
 /**
- * Insert exactly one runtime execution per delegation. The unique delegation
- * key is the no-replay guard; an existing queued/running/unknown row is never
- * overwritten by a later dispatch attempt.
+ * Insert exactly one runtime execution. Only the reservation function may call
+ * this after capability, intent, plan, and capacity checks have passed.
  */
-export function insertDelegationRuntimeRun(
+function insertDelegationRuntimeRun(
   input: DelegationRuntimeInsert,
 ): DelegationRuntimeRun | null {
   const now = input.now ?? Date.now();
   const result = db.prepare(
     `INSERT INTO delegation_runtime_runs
        (execution_id, user_id, delegation_id, provider_id, host_id, workspace_id,
-        state, revision, cancel_epoch, adapter_version, created_at, updated_at)
+        state, revision, cancel_epoch, adapter_version, capability_evidence_json,
+        created_at, updated_at)
      SELECT ?, ?, delegation.id, ?, delegation.target_host_id, delegation.target_workspace_id,
-            'queued', 0, ?, ?, ?, ?
+            'queued', 0, ?, ?, ?, ?, ?
      FROM delegations AS delegation
      JOIN hosts AS host
        ON host.id = delegation.target_host_id AND host.user_id = delegation.user_id
@@ -1311,6 +1447,7 @@ export function insertDelegationRuntimeRun(
     input.providerId,
     input.cancelEpoch ?? 0,
     input.adapterVersion,
+    input.capabilityEvidence ? JSON.stringify(input.capabilityEvidence) : null,
     now,
     now,
     input.delegationId,
@@ -1321,6 +1458,82 @@ export function insertDelegationRuntimeRun(
   );
   if (Number(result.changes) !== 1) return null;
   return getDelegationRuntimeRun(input.userId, input.executionId);
+}
+
+/**
+ * Atomically reserve one fixed-capacity runtime slot and insert its queued row.
+ * The transaction ends before any Provider RPC; the row itself reserves the
+ * slot while the adapter start request is in flight.
+ */
+export function reserveDelegationRuntimeRun(
+  input: DelegationRuntimeInsert,
+): DelegationRuntimeRun | null {
+  if (!input.capabilityEvidence) {
+    throw new DelegationRuntimeError(
+      409,
+      "provider_adapter_unverified",
+      "runtime capability evidence is required before reserving execution",
+    );
+  }
+  return inImmediateTransaction(() => {
+    const now = input.now ?? Date.now();
+    const requestedEvidence = assertUsableProviderRuntimeCapabilities(
+      input.capabilityEvidence,
+      { providerId: input.providerId, hostId: input.hostId, now },
+    );
+    const currentEvidence = getHostRuntimeCapabilityEvidence(
+      input.userId,
+      input.hostId,
+      input.providerId,
+      now,
+    );
+    if (!currentEvidence || !sameProviderRuntimeCapabilityEvidence(currentEvidence, requestedEvidence)) {
+      throw new DelegationRuntimeError(
+        409,
+        "provider_adapter_unverified",
+        "Provider runtime capability evidence changed before execution reservation",
+      );
+    }
+    const capabilityEvidence = assertUsableProviderRuntimeCapabilities(
+      currentEvidence,
+      { providerId: input.providerId, hostId: input.hostId, now },
+    );
+    const target = db.prepare(
+      `SELECT delegation.target_host_id, delegation.target_workspace_id
+       FROM delegations AS delegation
+       JOIN delegation_dispatch_intents AS intent
+         ON intent.user_id = delegation.user_id
+         AND intent.delegation_id = delegation.id
+         AND intent.status = 'confirmed'
+       WHERE delegation.user_id = ? AND delegation.id = ?
+         AND delegation.status = 'planned' AND delegation.expires_at > ?
+         AND delegation.permission <> 'readonly'
+         AND delegation.target_provider = ?
+         AND delegation.target_host_id = ?
+         AND delegation.target_workspace_id = ?`,
+    ).get(
+      input.userId,
+      input.delegationId,
+      now,
+      input.providerId,
+      input.hostId,
+      input.workspaceId,
+    ) as { target_host_id: string; target_workspace_id: string } | undefined;
+    if (!target) return null;
+    const existing = db.prepare(
+      `SELECT 1 FROM delegation_runs WHERE delegation_id = ?
+       UNION ALL
+       SELECT 1 FROM delegation_runtime_runs WHERE delegation_id = ?
+       LIMIT 1`,
+    ).get(input.delegationId, input.delegationId);
+    if (existing) return null;
+    assertDelegationRuntimeCapacity(
+      input.userId,
+      target.target_host_id,
+      target.target_workspace_id,
+    );
+    return insertDelegationRuntimeRun({ ...input, capabilityEvidence });
+  });
 }
 
 /**
@@ -2419,6 +2632,112 @@ export function getHost(userId: string, id: string): HostRow | null {
   return row ? rowToHost(row) : null;
 }
 
+export function getHostRuntimeCapabilityEvidence(
+  userId: string,
+  hostId: string,
+  providerId: ProviderId,
+  now = Date.now(),
+): ProviderRuntimeCapabilityEvidenceV1 | null {
+  const row = db.prepare(
+    `SELECT evidence_json FROM provider_runtime_capabilities
+     WHERE user_id = ? AND host_id = ? AND provider_id = ?`,
+  ).get(userId, hostId, providerId) as { evidence_json: string } | undefined;
+  if (!row) return null;
+  try {
+    const evidence = parseProviderRuntimeCapabilityEvidence(JSON.parse(row.evidence_json));
+    if (
+      !evidence
+      || evidence.source !== "host-report"
+      || evidence.providerId !== providerId
+      || evidence.hostId !== hostId
+      || evidence.hostUpdatedAt !== getHost(userId, hostId)?.updatedAt
+      || evidence.observedAt > now + 60_000
+      || now - evidence.observedAt > PROVIDER_RUNTIME_CAPABILITY_EVIDENCE_MAX_AGE_MS
+    ) {
+      return null;
+    }
+    return evidence;
+  } catch {
+    return null;
+  }
+}
+
+function sameProviderRuntimeCapabilityEvidence(
+  left: ProviderRuntimeCapabilityEvidenceV1,
+  right: ProviderRuntimeCapabilityEvidenceV1,
+): boolean {
+  return left.revision === right.revision
+    && left.providerId === right.providerId
+    && left.hostId === right.hostId
+    && left.hostUpdatedAt === right.hostUpdatedAt
+    && left.adapterId === right.adapterId
+    && left.adapterVersion === right.adapterVersion
+    && left.source === right.source
+    && left.observedAt === right.observedAt
+    && left.capabilities.start === right.capabilities.start
+    && left.capabilities.events === right.capabilities.events
+    && left.capabilities.cancel === right.capabilities.cancel
+    && left.capabilities.collect === right.capabilities.collect;
+}
+
+/** Internal adapter boundary only; there is intentionally no browser write route. */
+export function saveHostRuntimeCapabilityEvidence(
+  userId: string,
+  evidence: ProviderRuntimeCapabilityEvidenceV1,
+  now = Date.now(),
+): void {
+  const parsed = parseProviderRuntimeCapabilityEvidence(evidence);
+  if (
+    !parsed
+    || parsed.source !== "host-report"
+    || parsed.observedAt > now + 60_000
+    || now - parsed.observedAt > PROVIDER_RUNTIME_CAPABILITY_EVIDENCE_MAX_AGE_MS
+  ) {
+    throw new Error("fresh host-reported runtime capability evidence is required");
+  }
+  inImmediateTransaction(() => {
+    const host = getHost(userId, evidence.hostId);
+    if (!host) throw new Error("runtime capability Host is not owned by this user");
+    if (parsed.hostUpdatedAt !== host.updatedAt) {
+      throw new Error("runtime capability evidence was observed against an outdated Host configuration");
+    }
+    const previousRow = db.prepare(
+      `SELECT evidence_json FROM provider_runtime_capabilities
+       WHERE user_id = ? AND host_id = ? AND provider_id = ?`,
+    ).get(userId, host.id, parsed.providerId) as { evidence_json: string } | undefined;
+    if (previousRow) {
+      let previous: ProviderRuntimeCapabilityEvidenceV1 | null = null;
+      try {
+        previous = parseProviderRuntimeCapabilityEvidence(JSON.parse(previousRow.evidence_json));
+      } catch {
+        previous = null;
+      }
+      if (previous?.hostUpdatedAt === parsed.hostUpdatedAt) {
+        if (parsed.observedAt < previous.observedAt) {
+          throw new Error("older runtime capability evidence cannot replace a newer report");
+        }
+        if (parsed.observedAt === previous.observedAt) {
+          if (sameProviderRuntimeCapabilityEvidence(previous, parsed)) return;
+          throw new Error("conflicting runtime capability evidence has the same observation time");
+        }
+      }
+    }
+    db.prepare(
+      `INSERT INTO provider_runtime_capabilities
+         (user_id, host_id, provider_id, evidence_json, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, host_id, provider_id)
+       DO UPDATE SET evidence_json = excluded.evidence_json, updated_at = excluded.updated_at`,
+    ).run(
+      userId,
+      evidence.hostId,
+      evidence.providerId,
+      JSON.stringify(evidence),
+      now,
+    );
+  });
+}
+
 export function insertHost(userId: string, id: string, config: HostConfig): HostRow {
   const now = Date.now();
   db.prepare(
@@ -2428,13 +2747,23 @@ export function insertHost(userId: string, id: string, config: HostConfig): Host
 }
 
 export function updateHost(userId: string, id: string, config: HostConfig): HostRow | null {
-  db.prepare("UPDATE hosts SET config = ?, updated_at = ? WHERE user_id = ? AND id = ?").run(
-    JSON.stringify(config),
-    Date.now(),
-    userId,
-    id,
-  );
-  return getHost(userId, id);
+  return inImmediateTransaction(() => {
+    const current = db.prepare(
+      "SELECT updated_at FROM hosts WHERE user_id = ? AND id = ?",
+    ).get(userId, id) as { updated_at: number } | undefined;
+    if (!current) return null;
+    const updatedAt = Math.max(Date.now(), Number(current.updated_at) + 1);
+    db.prepare("UPDATE hosts SET config = ?, updated_at = ? WHERE user_id = ? AND id = ?").run(
+      JSON.stringify(config),
+      updatedAt,
+      userId,
+      id,
+    );
+    db.prepare(
+      "DELETE FROM provider_runtime_capabilities WHERE user_id = ? AND host_id = ?",
+    ).run(userId, id);
+    return getHost(userId, id);
+  });
 }
 
 export function deleteHost(userId: string, id: string): void {

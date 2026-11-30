@@ -75,6 +75,42 @@ function delegationInput(input: {
   } as const;
 }
 
+function createExecutorWorkspace(id: string) {
+  const userId = "executor-user";
+  const hostId = "executor-host";
+  const root = path.join(temp, "workspace-roots", id);
+  fs.mkdirSync(path.dirname(root), { recursive: true });
+  execFileSync("git", ["clone", "--quiet", "--no-hardlinks", path.join(temp, "repo"), root], {
+    windowsHide: true,
+  });
+  const canonicalRoot = fs.realpathSync(root);
+  const workspace = insertWorkspace({
+    id,
+    userId,
+    projectId: null,
+    hostId,
+    cwd: canonicalRoot,
+    branch: git(canonicalRoot, ["rev-parse", "--abbrev-ref", "HEAD"]),
+    kind: "checkout",
+    parentWorkspaceId: null,
+  });
+  savePathMapping({
+    userId,
+    hostId,
+    workspaceId: id,
+    localRoot: canonicalRoot,
+    hostRoot: canonicalRoot,
+    state: "verified",
+    platform: process.platform === "win32" ? "win32" : "posix",
+    caseSensitivity: process.platform === "win32" ? "insensitive" : "sensitive",
+    homePath: null,
+    verifiedAt: Date.now(),
+    errorCode: null,
+    error: null,
+  });
+  return workspace;
+}
+
 test.after(async () => {
   db.close();
   const target = await realpath(temp);
@@ -338,14 +374,15 @@ test("queued and running executions are terminated as unknown after restart, nev
 test("canceled execution cannot later be reported as completed", () => {
   const userId = "executor-user";
   const delegationId = crypto.randomUUID();
+  const workspace = createExecutorWorkspace("executor-workspace-canceled");
   insertDelegation(delegationInput({
     id: delegationId,
     userId,
     sourceAgentId: "executor-agent",
     sourceAgentName: "fixture source",
     hostId: "executor-host",
-    workspaceId: "executor-workspace",
-    workspaceRoot: path.join(temp, "repo"),
+    workspaceId: workspace.id,
+    workspaceRoot: workspace.cwd,
     permission: "workspace",
   }));
   insertDelegationRun({
@@ -371,21 +408,21 @@ test("canceled execution cannot later be reported as completed", () => {
 
 test("cleanup revalidates the stored worktree path before touching Git", () => {
   const userId = "executor-user";
-  const repoRoot = path.join(temp, "repo");
+  const workspace = createExecutorWorkspace("executor-workspace-cleanup-path");
+  const repoRoot = workspace.cwd;
   const delegationId = crypto.randomUUID();
   const branch = `aiaw/delegation-${delegationId.slice(0, 8)}-deadbeef`;
   git(repoRoot, ["branch", branch]);
   const outside = path.join(temp, "outside-cleanup");
   fs.mkdirSync(outside, { recursive: true });
   fs.writeFileSync(path.join(outside, "keep.txt"), "keep\n");
-
   insertDelegation(delegationInput({
     id: delegationId,
     userId,
     sourceAgentId: "executor-agent",
     sourceAgentName: "fixture source",
     hostId: "executor-host",
-    workspaceId: "executor-workspace",
+    workspaceId: workspace.id,
     workspaceRoot: repoRoot,
     permission: "workspace",
   }));
@@ -418,19 +455,19 @@ test("cleanup revalidates the stored worktree path before touching Git", () => {
 
 test("failed executions can clean up a leftover worktree discovered from Git", () => {
   const userId = "executor-user";
-  const repoRoot = path.join(temp, "repo");
+  const workspace = createExecutorWorkspace("executor-workspace-failed-cleanup");
+  const repoRoot = workspace.cwd;
   const delegationId = crypto.randomUUID();
   const branch = `aiaw/delegation-${delegationId.slice(0, 8)}-feedface`;
   const worktreePath = path.join(temp, "delegation-worktrees", delegationId);
   git(repoRoot, ["worktree", "add", "-b", branch, worktreePath, "HEAD"]);
-
   insertDelegation(delegationInput({
     id: delegationId,
     userId,
     sourceAgentId: "executor-agent",
     sourceAgentName: "fixture source",
     hostId: "executor-host",
-    workspaceId: "executor-workspace",
+    workspaceId: workspace.id,
     workspaceRoot: repoRoot,
     permission: "workspace",
   }));

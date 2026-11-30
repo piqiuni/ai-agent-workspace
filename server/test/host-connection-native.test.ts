@@ -44,6 +44,7 @@ class MemoryRuntimeStore implements DelegationRuntimeStore {
       cancelEpoch: input.cancelEpoch ?? 0,
       nativeRunId: null,
       adapterVersion: input.adapterVersion,
+      capabilityEvidence: input.capabilityEvidence ?? null,
       result: null,
       errorCode: null,
       error: null,
@@ -242,6 +243,23 @@ const resolution = (request: HostExecutorRequestV1): HostExecutorResolution => (
   worktreeDirectoryId: request.worktree.directoryId,
 });
 
+const runtimeCapabilities = (hostId: string) => ({
+  revision: "provider-runtime-capabilities-v1" as const,
+  providerId: "codex" as const,
+  hostId,
+  hostUpdatedAt: 1,
+  adapterId: "codex-native-structured",
+  adapterVersion: "1",
+  capabilities: {
+    start: "supported" as const,
+    events: "supported" as const,
+    cancel: "supported" as const,
+    collect: "supported" as const,
+  },
+  source: "test-fixture" as const,
+  observedAt: Date.now(),
+});
+
 test("HostConnection carries native lifecycle over a real WebSocket", async () => {
   await withRuntimeFixture("succeed", async (connection, store, host) => {
     const request = requestFor("exec-ws-success", host.id);
@@ -250,6 +268,8 @@ test("HostConnection carries native lifecycle over a real WebSocket", async () =
       resolver: { resolve: async () => resolution(request) },
       runtimeStore: store,
       connection,
+      runtimeCapabilities: runtimeCapabilities(host.id),
+      allowTestFixtureCapabilities: true,
     };
 
     const running = await executeHostExecutorRequest(request, dependencies);
@@ -307,6 +327,8 @@ test("HostConnection carries native cancellation over a real WebSocket", async (
       resolver: { resolve: async () => resolution(request) },
       runtimeStore: store,
       connection,
+      runtimeCapabilities: runtimeCapabilities(host.id),
+      allowTestFixtureCapabilities: true,
     };
 
     const running = await executeHostExecutorRequest(request, dependencies);
@@ -326,6 +348,8 @@ test("native method absence settles the runtime as outcome_unknown", async () =>
       resolver: { resolve: async () => resolution(request) },
       runtimeStore: store,
       connection,
+      runtimeCapabilities: runtimeCapabilities(host.id),
+      allowTestFixtureCapabilities: true,
     };
 
     const result = await executeHostExecutorRequest(request, dependencies);
@@ -342,6 +366,8 @@ test("transport disconnect settles an accepted native run as outcome_unknown", a
       resolver: { resolve: async () => resolution(request) },
       runtimeStore: store,
       connection,
+      runtimeCapabilities: runtimeCapabilities(host.id),
+      allowTestFixtureCapabilities: true,
     };
 
     const running = await executeHostExecutorRequest(request, dependencies);
