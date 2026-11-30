@@ -729,6 +729,17 @@ export interface DelegationDispatchIntentResponse {
   intent: DelegationDispatchIntent;
 }
 
+export interface DelegationScheduleIntentConfirmationResponse {
+  revision: 'subagent-scheduler-v1';
+  dispatchAuthority: 'none';
+  intents: Array<{
+    delegationId: string;
+    status: DelegationDispatchIntent['status'];
+    confirmedAt: number | null;
+    canceledAt: number | null;
+  }>;
+}
+
 export interface ExecResult {
   ok: boolean;
   exitCode: number;
@@ -1043,6 +1054,15 @@ export const api = {
     const suffix = params.toString() ? `?${params.toString()}` : '';
     return request<DelegationScheduleIntentPreparationResponse>(
       `/delegations/schedule/dispatch-intents${suffix}`,
+      jsonBody({ delegationIds }),
+    );
+  },
+
+  async confirmDelegationScheduleIntents(
+    delegationIds: string[],
+  ): Promise<DelegationScheduleIntentConfirmationResponse> {
+    return request<DelegationScheduleIntentConfirmationResponse>(
+      '/delegations/schedule/dispatch-intents/confirm',
       jsonBody({ delegationIds }),
     );
   },

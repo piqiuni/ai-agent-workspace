@@ -135,6 +135,26 @@ test('prepares admitted delegation intents with ids in the body and limits in th
   assert.deepEqual(calls[0]?.body, JSON.stringify({ delegationIds: ['d1'] }));
 });
 
+test('confirms a batch of queued delegation intents through the scheduler route', async () => {
+  const { calls } = installFetcher(() =>
+    jsonResponse({
+      revision: 'subagent-scheduler-v1',
+      dispatchAuthority: 'none',
+      intents: [{
+        delegationId: 'd1',
+        status: 'confirmed',
+        confirmedAt: 2,
+        canceledAt: null,
+      }],
+    }),
+  );
+  const result = await api.confirmDelegationScheduleIntents(['d1']);
+  assert.equal(result.dispatchAuthority, 'none');
+  assert.deepEqual(calls[0]?.body, JSON.stringify({ delegationIds: ['d1'] }));
+  assert.equal(calls[0]?.path, '/api/delegations/schedule/dispatch-intents/confirm');
+  assert.equal(calls[0]?.method, 'POST');
+});
+
 test('a cached token is cleared when the HubClient changes', async () => {
   let first = true;
   installFetcher((call) => {

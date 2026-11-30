@@ -43,7 +43,9 @@ export function DelegationReviewDialog({
   const [schedule, setSchedule] = useState<DelegationScheduleEntry | null>(null);
   const [scheduleTasks, setScheduleTasks] = useState<DelegationScheduleEntry[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [selectedIntents, setSelectedIntents] = useState<Record<string, DelegationDispatchIntent>>({});
   const [prepareError, setPrepareError] = useState('');
+  const [batchConfirmError, setBatchConfirmError] = useState('');
   const [schedulePolicy, setSchedulePolicy] = useState<string[]>([]);
   const [intent, setIntent] = useState<DelegationDispatchIntent | null>(null);
   const [runtime, setRuntime] = useState<DelegationRuntimeExecution | null>(null);
@@ -174,6 +176,27 @@ export function DelegationReviewDialog({
     void loadDetail(selectedId);
   }, [selectedId]);
 
+  useEffect(() => {
+    let active = true;
+    if (selectedIds.size === 0) {
+      setSelectedIntents({});
+      return;
+    }
+    void Promise.all([...selectedIds].map(async (id) => {
+      try {
+        return [id, (await api.delegationDispatchIntent(id)).intent] as const;
+      } catch {
+        return null;
+      }
+    })).then((entries) => {
+      if (!active) return;
+      setSelectedIntents(Object.fromEntries(entries.filter((entry): entry is readonly [string, DelegationDispatchIntent] => entry !== null)));
+    });
+    return () => {
+      active = false;
+    };
+  }, [selectedIds]);
+
   const refresh = async () => {
     await loadList();
     if (selectedId) await loadDetail(selectedId);
@@ -196,6 +219,11 @@ export function DelegationReviewDialog({
     selectedIds,
     intent && selectedId ? new Set([selectedId]) : new Set(),
   );
+  const batchConfirmIds = [...selectedIds].filter((id) =>
+    scheduleTasks.some((task) => task.delegationId === id && task.decision === 'admitted') &&
+    selectedIntents[id]?.status === 'queued_for_confirmation' &&
+    selectedIntents[id]?.currentState === 'queued_for_confirmation',
+  );
 
   const prepareIntents = async () => {
     if (!canPrepare) return;
@@ -207,6 +235,30 @@ export function DelegationReviewDialog({
       await refresh();
     } catch (cause) {
       setPrepareError(messageOf(cause, 'Could not prepare dispatch intents'));
+    } finally {
+      setIntentBusy(false);
+    }
+  };
+
+  const confirmSelectedIntents = async () => {
+    if (batchConfirmIds.length === 0) return;
+    setIntentBusy(true);
+    setBatchConfirmError('');
+    try {
+      await api.confirmDelegationScheduleIntents(batchConfirmIds);
+      setSelectedIds(new Set());
+      await loadQueue();
+      const projection = await api.delegationSchedule();
+      setScheduleTasks(projection.tasks);
+      if (selectedId) {
+        try {
+          setIntent((await api.delegationDispatchIntent(selectedId)).intent);
+        } catch {
+          setIntent(null);
+        }
+      }
+    } catch (cause) {
+      setBatchConfirmError(messageOf(cause, 'Could not confirm dispatch intents'));
     } finally {
       setIntentBusy(false);
     }
@@ -361,9 +413,15 @@ export function DelegationReviewDialog({
                 <button type="button" disabled={!canPrepare || intentBusy} onClick={() => void prepareIntents()}>
                   Prepare intents
                 </button>
+                {batchConfirmIds.length > 0 ? (
+                  <button type="button" disabled={intentBusy} onClick={() => void confirmSelectedIntents()}>
+                    Confirm intents ({batchConfirmIds.length})
+                  </button>
+                ) : null}
               </div>
             ) : null}
             {prepareError ? <div className="field-error">{prepareError}</div> : null}
+            {batchConfirmError ? <div className="field-error">{batchConfirmError}</div> : null}
             {!selectedId ? (
               <EmptyState>Select a delegation plan</EmptyState>
             ) : detailLoading && !review ? (
