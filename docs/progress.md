@@ -17,10 +17,12 @@
     `npm run smoke:providers`（1440px/390px/820px touch、空工作区、搜索空态、索引
     告警）、`npm run smoke:quick-compose`、`npm run smoke:claude-terminal`、
     `npm run smoke:observer-ui` 和 `git diff --check` 均通过。
-  - 边界：app-server timeline/turn/SSE item 没有 rollout provenance 时继续 fail-open，
+  - Windows 可试用候选为 `0.1.16`（MSI SHA-256
+    `5ae7ade2b019ffa278ef5855a34da34f042688807fecc2bd06937f21531f8afe`，unsigned，
+    隔离验收 14/14）；本地文件位于 `artifacts/windows-0.1.16-20261201/`，未上传仓库。
+    边界：app-server timeline/turn/SSE item 没有 rollout provenance 时继续 fail-open，
     不根据文本猜测过滤；正式 MSI 首启、注册式升级/卸载、托盘 Quit 和真实用户 Claude
-    会话仍未验收。现有 `0.1.15` unsigned MSI 仍是可试用候选，不把本轮源码改动宣称为
-    已打包 Release。
+    会话仍未验收。不把该候选宣称为正式 Release。
 - 2026-12-01 WP1.5b 首个会话 loopback synthetic turn → 刷新索引 → 重开回复（隔离
   浏览器验收；非外部模型）：证据 `artifacts/wp15b-firstuse-turn-20261201/`
   （`evidence.json`、`01-setup.png`、`02-workspace-verified.png`、`05-first-turn.png`、
