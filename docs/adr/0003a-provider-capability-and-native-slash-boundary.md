@@ -1,4 +1,4 @@
-# ADR 0003: Provider Capability Descriptors and Native Slash Boundary
+# ADR 0003a: Provider Capability Descriptors and Native Slash Boundary
 
 - Status: Accepted
 - Date: 2026-11-28

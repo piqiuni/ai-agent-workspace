@@ -7,10 +7,10 @@
 ## 当前状态
 
 - 产品与架构方向：已确认。
-- Windows 桌面开发壳：WP1.1–WP1.5 已完成，Tauri 原生启动、Gateway sidecar、单实例、托盘、窗口恢复及 MSI/NSIS 安装升级流程已验证。
-- 当前进度：WP2.1–WP2.5 已完成；WP3.1 正在验收 Codex 输入所有权及 SSH app-server 共享传输。SSH 正常断连重连、sshd 离线恢复、command/file-change approval、Gateway 层 stale approval 失效和 pending runtime 强制清理已通过隔离 smoke；WP4.4 已开始接入本机/SSH Host 资源遥测。
-- 当前下一步：继续验证独立 Provider approval replay、断连期间 owner/queue/handoff 与 Gateway 强杀/重启，并扩展三台开发机遥测验收；SSH PTY 仍关闭。
-- 仓库：[piqiuni/ai-agent-workspace](https://github.com/piqiuni/ai-agent-workspace)（私有）；Issues 表示任务，Milestones 表示交付阶段，Projects 用于看板和状态跟踪。
+- Windows 桌面开发壳：WP1.1–WP1.5 已完成，Tauri 原生启动、Gateway sidecar、单实例、托盘与窗口恢复可用；安装包完成隔离验收，真实注册式安装/升级/卸载仍未验收。
+- 当前进度：M0 已完成；WP2.1–WP2.5、Codex/Claude SSH PTY（WSL 隔离拓扑）、跨项目只读 memory index、PWA 壳与 Host config inventory 已落地；WP3/WP4/WP5 的跨层切片仍在推进。最近 `npm test` 544/544。
+- 当前下一步：真实开发机 Tier-2、真实账号/外部模型、注册式安装与托盘 Quit 验收；再按垂直切片推进委派调度与 Worktree。
+- 仓库：[piqiuni/ai-agent-workspace](https://github.com/piqiuni/ai-agent-workspace)（公开）；Issues 表示任务，Milestones 表示交付阶段，Projects 用于看板和状态跟踪。
 
 ## 从哪里开始
 

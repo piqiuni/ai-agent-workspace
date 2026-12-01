@@ -1,5 +1,12 @@
 # 开发约定
 
+## 当前状态（2026-12-02）
+
+- 仓库：[piqiuni/ai-agent-workspace](https://github.com/piqiuni/ai-agent-workspace)（公开）。
+- SSH Claude/Codex PTY：已在 WSL 隔离 sshd + 远端 app-server 拓扑验收；真实开发机 Tier-2、真实账号与外部模型未验收。
+- Windows 安装：0.1.20 候选完成 14/14 隔离验收；真实注册式安装/升级/卸载、托盘 Quit 与已安装 App 桌面首启未验收。工作树版本元数据为 0.1.21，尚无构建/验收记录。
+- 进度与阻塞：见 `docs/progress.md`；工作包与验收见 `docs/development-plan.md`。
+
 ## 开始任务前
 
 1. 阅读本文件、`docs/ai-agent-workspace-design.md`、`docs/development-plan.md` 和 `docs/progress.md`。
