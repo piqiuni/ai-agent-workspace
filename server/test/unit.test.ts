@@ -316,6 +316,13 @@ test("probe failures map to stable kinds without exposing paths", async () => {
   );
   assert.equal(
     probe.classifyProbeFailure(
+      new Error("Codex CLI not found. Set CODEX_HUB_CODEX_BIN or install Codex CLI."),
+      "offline",
+    ).kind,
+    "cli-missing",
+  );
+  assert.equal(
+    probe.classifyProbeFailure(
       new transport.RpcError("initialize", "bad request", -32600),
       "offline",
     ).kind,

@@ -54,7 +54,11 @@ export function classifyProbeFailure(error: unknown, status: string): ProbeFailu
   if (/\bspawn (?:[^\s]*[\\/])?ssh(?:\.exe)? ENOENT/i.test(message)) {
     return { kind: "internal", detail: "probe failed" };
   }
-  if (/(?:exited (?:with )?\(?code[= ]127)|ENOENT|command not found/i.test(message)) {
+  if (
+    /(?:exited (?:with )?\(?code[= ]127)|ENOENT|command not found|Codex CLI not found/i.test(
+      message,
+    )
+  ) {
     return { kind: "cli-missing", detail: "codex CLI was not found on the host" };
   }
   if (error instanceof RpcError && error.code !== null) {

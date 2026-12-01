@@ -8,6 +8,7 @@ import {
 import type { HostConfig, HostRow } from "./db.js";
 import { env } from "./env.js";
 import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-connection.js";
+import { resolveGatewayCodexBinary } from "./codexTerminalPrereq.js";
 
 export const PROVIDER_PROBE_TTL_MS = 60_000;
 const PROBE_TIMEOUT_MS = 8_000;
@@ -81,7 +82,13 @@ function providerBinary(config: HostConfig, provider: ProviderId): string | null
           ? config.agyBin || env.agyBin
           : null;
   const trimmed = binary?.trim();
-  return trimmed || null;
+  if (!trimmed) return null;
+  // A local Codex probe must launch the same absolute binary the managed
+  // app-server uses; PATH-only `codex` is npm's non-executable .cmd shim.
+  if (provider === "codex" && config.kind === "local") {
+    return resolveGatewayCodexBinary(trimmed) ?? trimmed;
+  }
+  return trimmed;
 }
 
 function versionOf(stdout: string): string | null {

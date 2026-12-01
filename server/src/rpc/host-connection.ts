@@ -734,7 +734,13 @@ export class HostConnection {
    */
   private async openLocalManaged(config: HostConfig): Promise<Transport> {
     const port = managedCodexAppServerPort(this.host.id);
-    const bin = config.codexBin || env.codexBin;
+    // Explorer-launched Gateways only carry npm's `codex.cmd` shims on PATH,
+    // which spawn() cannot run. Resolve the absolute executable up front and
+    // keep the bare name out of spawn entirely.
+    const bin = resolveGatewayCodexBinary(config.codexBin || env.codexBin);
+    if (!bin) {
+      throw new Error("Codex CLI not found. Set CODEX_HUB_CODEX_BIN or install Codex CLI.");
+    }
     const token = crypto.randomBytes(32).toString("hex");
     this.managedToken = token;
     this.managedTerminalUrl = `ws://127.0.0.1:${port}`;
@@ -1024,7 +1030,8 @@ export class HostConnection {
       binary:
         config.kind === "ssh"
           ? resolveGatewayCodexBinary(env.codexBin) ?? env.codexBin
-          : config.codexBin || env.codexBin,
+          : resolveGatewayCodexBinary(config.codexBin || env.codexBin) ??
+            (config.codexBin || env.codexBin),
       // The Codex home belongs to the machine that owns the app-server. Never
       // hand a remote home (or remote credentials) to the Gateway child.
       ...(config.kind === "local" && config.codexHome ? { codexHome: config.codexHome } : {}),

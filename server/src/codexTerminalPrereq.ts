@@ -61,6 +61,7 @@ export function codexVersionFromOutput(output: string | null | undefined): strin
 
 function executableNames(binary: string): string[] {
   if (process.platform !== "win32") return [binary];
+  if (/\.(exe|com)$/i.test(binary)) return [binary];
   // node-pty spawns a Windows executable, not a shell script shim. Only
   // extensions CreateProcess can launch are candidates for the Gateway TUI.
   const extensions = (process.env.PATHEXT || ".EXE;.COM")
@@ -68,6 +69,72 @@ function executableNames(binary: string): string[] {
     .map((value) => value.trim())
     .filter((value) => /^\.(exe|com)$/i.test(value));
   return extensions.map((extension) => `${binary}${extension.toLowerCase()}`);
+}
+
+function isRunnableFile(candidate: string): boolean {
+  try {
+    if (!fs.statSync(candidate).isFile()) return false;
+    if (process.platform !== "win32") fs.accessSync(candidate, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** `codex`, `codex.exe`, `codex.com` all name the same Windows executable. */
+function isDefaultCodexCommand(binary: string): boolean {
+  const base = path.basename(binary).toLowerCase();
+  return base === "codex" || base === "codex.exe" || base === "codex.com";
+}
+
+function windowsAppsCodexCandidates(): string[] {
+  const programFiles = process.env.ProgramFiles || process.env.ProgramW6432 || "C:\\Program Files";
+  const root = path.join(programFiles, "WindowsApps");
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const packages = entries
+    .filter((entry) => entry.isDirectory() && /^OpenAI\.Codex_/i.test(entry.name))
+    .map((entry) => {
+      const version = /_([0-9]+(?:\.[0-9]+)*)_/.exec(entry.name)?.[1] ?? "";
+      return {
+        name: entry.name,
+        version: version ? version.split(".").map(Number) : [],
+      };
+    });
+  // Newest package first; an older install may survive an upgrade and must not
+  // shadow the current CLI.
+  packages.sort((a, b) => {
+    const length = Math.max(a.version.length, b.version.length);
+    for (let index = 0; index < length; index += 1) {
+      const diff = (b.version[index] ?? 0) - (a.version[index] ?? 0);
+      if (diff !== 0) return diff;
+    }
+    return b.name.localeCompare(a.name);
+  });
+  return packages.map(({ name }) => path.join(root, name, "app", "resources", "codex.exe"));
+}
+
+/**
+ * Places an Explorer-launched Gateway can still find the desktop app's CLI.
+ * npm only installs `codex.cmd`/`codex.ps1` shims on Windows; Node's spawn()
+ * cannot execute those, so they are never candidates.
+ */
+function windowsCodexFallbackCandidates(): string[] {
+  const candidates: string[] = [];
+  const localAppData = process.env.LOCALAPPDATA;
+  if (localAppData) {
+    candidates.push(path.join(localAppData, "Microsoft", "WindowsApps", "codex.exe"));
+  }
+  const appData = process.env.APPDATA;
+  if (appData) candidates.push(path.join(appData, "npm", "codex.exe"));
+  const userProfile = process.env.USERPROFILE;
+  if (userProfile) candidates.push(path.join(userProfile, ".codex", "bin", "codex.exe"));
+  candidates.push(...windowsAppsCodexCandidates());
+  return candidates;
 }
 
 /**
@@ -81,9 +148,7 @@ export function resolveGatewayCodexBinary(
   if (!trimmed) return null;
   const explicitPath =
     path.isAbsolute(trimmed) || trimmed.includes("/") || trimmed.includes("\\");
-  if (process.platform === "win32" && explicitPath && !/\.(exe|com)$/i.test(trimmed)) {
-    return null;
-  }
+  if (process.platform === "win32" && explicitPath && !/\.(exe|com)$/i.test(trimmed)) return null;
   const directories = explicitPath
     ? [path.dirname(trimmed)]
     : (process.env.PATH || "").split(path.delimiter).filter(Boolean);
@@ -92,13 +157,14 @@ export function resolveGatewayCodexBinary(
   for (const directory of directories) {
     for (const name of names) {
       const candidate = path.join(directory, name);
-      try {
-        if (!fs.statSync(candidate).isFile()) continue;
-        if (process.platform !== "win32") fs.accessSync(candidate, fs.constants.X_OK);
-        return candidate;
-      } catch {
-        /* keep looking */
-      }
+      if (isRunnableFile(candidate)) return candidate;
+    }
+  }
+  // PATH is not enough for an install-started Gateway: Explorer does not add the
+  // packaged app or app-execution aliases. Keep POSIX lookup PATH-only.
+  if (process.platform === "win32" && !explicitPath && isDefaultCodexCommand(trimmed)) {
+    for (const candidate of windowsCodexFallbackCandidates()) {
+      if (isRunnableFile(candidate)) return candidate;
     }
   }
   return null;

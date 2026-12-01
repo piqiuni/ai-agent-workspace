@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
 import test from "node:test";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -519,5 +521,67 @@ test("provider probe treats whitespace-only Claude binaries as unsupported witho
 
   for (const host of [explicit, inherited, configured]) {
     probe.clearProviderProbes("probe-user", host.id);
+  }
+});
+
+test("local Codex probe launches the resolved absolute binary", async () => {
+  const probe = await import(distModule("provider-probe.js"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "probe-resolved-bin-"));
+  const binName = process.platform === "win32" ? "codex.exe" : "codex";
+  const stub = (directory: string): string => {
+    fs.mkdirSync(directory, { recursive: true });
+    const file = path.join(directory, binName);
+    fs.writeFileSync(file, "");
+    if (process.platform !== "win32") fs.chmodSync(file, 0o755);
+    return file;
+  };
+  const previous = {
+    PATH: process.env.PATH,
+    LOCALAPPDATA: process.env.LOCALAPPDATA,
+    APPDATA: process.env.APPDATA,
+    USERPROFILE: process.env.USERPROFILE,
+    ProgramFiles: process.env.ProgramFiles,
+  };
+  const restore = (): void => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  };
+
+  try {
+    let expected: string;
+    if (process.platform === "win32") {
+      // The install-started Gateway only has npm's .cmd shims on PATH.
+      const npm = path.join(root, "npm");
+      fs.mkdirSync(npm, { recursive: true });
+      fs.writeFileSync(path.join(npm, "codex.cmd"), "");
+      process.env.PATH = npm;
+      process.env.LOCALAPPDATA = path.join(root, "local");
+      process.env.APPDATA = path.join(root, "roaming");
+      process.env.USERPROFILE = path.join(root, "profile");
+      process.env.ProgramFiles = path.join(root, "program-files");
+      expected = stub(path.join(root, "local", "Microsoft", "WindowsApps"));
+    } else {
+      expected = stub(path.join(root, "bin"));
+      process.env.PATH = path.join(root, "bin");
+    }
+
+    const commands: string[][] = [];
+    const host = localHost("probe-resolved-binary", "probe-user");
+    const value = await probe.probeProvider("probe-user", host, "codex", {
+      now: 1_000,
+      runner: async (_config: unknown, command: string[], timeoutMs: number) => {
+        commands.push(command);
+        return fakeCli("found")(undefined, command, timeoutMs);
+      },
+    });
+    assert.equal(value.availability, "available");
+    assert.ok(commands.length >= 2);
+    assert.ok(commands.every((command) => command[0] === expected));
+    probe.clearProviderProbes("probe-user", host.id);
+  } finally {
+    restore();
   }
 });
