@@ -76,6 +76,17 @@
     真机 probe 返回 authenticated，序列化结果不含 `sk-`/原始输出。
   - `npm test` 594/594；UI 文案 `Signed in, or using a configured API key...`，
     不显示 key。0.1.24 正在构建。
+- 2026-12-02 安装态 Codex CLI 解析修复（提交 `821f258`）：
+  - 真机首启后 Host `win` 报 `codex app-server failed: spawn codex ENOENT`、
+    `/api/sessions` warning。根因：安装态 Explorer PATH 只提供 npm 的
+    `codex.cmd`/`codex.ps1`，Node `spawn("codex")` 不执行 `.cmd`；开发 shell
+    额外有真实 `codex.exe`。
+  - `resolveGatewayCodexBinary` 在 Windows 回退搜索 WindowsApps 别名、npm 目录、
+    `~/.codex/bin` 与 `Program Files\WindowsApps\OpenAI.Codex_*\app\resources\codex.exe`，
+    按版本排序取可用 exe，明确拒绝 `.cmd/.ps1`。`openLocalManaged` 用绝对路径
+    spawn，失败返回可操作错误；SSH 仍使用远端 `codexBin`。
+  - 真实机器 PATH 仅 npm 时解析到 Codex `0.171.0-alpha.13.2` 打包 exe；
+    `npm test` 600/600。0.1.25 正在构建并升级安装。
 - 2026-12-02 0.1.22 候选与 CI 稳定化（提交 `9603d72`、`a9f1ddc`）：
   - Windows 0.1.22：MSI 124,871,582 B SHA-256
     `0c5a38f82958a1da5335c52aab996b94bda65875116e7fa1e22fcb12828e943c`；
