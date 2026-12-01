@@ -1,5 +1,26 @@
 # 开发进度
 
+- 2026-12-01 Windows 可用性与 UI/会话投影收敛（并行切片，未重打安装包）：
+  - `server/src/chatProjection.ts` 现在只在结构化 provenance/kind 明确命中时过滤
+    `AGENTS.md`、harness 和 environment 上下文；真实 user/assistant、未知 metadata
+    和无 metadata 文本均保留。`rollout` 的 `response_item`/`item_completed` 与
+    `mapTurn` 共用该投影，新增 9 项回归。没有用文本猜测删除消息。
+  - Windows 托管 Gateway 绑定 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`；正常退出仍走
+    Gateway shutdown，强制终止桌面进程时由 Job Object 回收 Gateway 及其派生 CLI。
+    `cargo check` 通过，独立 Windows probe 验证关闭最后一个 Job handle 后子进程在
+    5 秒内退出。真实 Tauri 强杀和托盘 Quit 尚未重新运行验收。
+  - 参考 T3 Code 的项目/会话渐进披露与 Paseo 的低装饰、稳定 hitbox，补充共享 surface
+    token、Rail/Transcript/Composer 层级、选中行 accent、空态和移动 coarse-pointer
+    触控尺寸；不改会话/API 语义。截图保存在本机忽略目录
+    `artifacts/ui-polish-20261201/`。
+  - 验证：`npm test` 472/472、`npm run typecheck`、`npm run build`、`cargo check`、
+    `npm run smoke:providers`（1440px/390px/820px touch、空工作区、搜索空态、索引
+    告警）、`npm run smoke:quick-compose`、`npm run smoke:claude-terminal`、
+    `npm run smoke:observer-ui` 和 `git diff --check` 均通过。
+  - 边界：app-server timeline/turn/SSE item 没有 rollout provenance 时继续 fail-open，
+    不根据文本猜测过滤；正式 MSI 首启、注册式升级/卸载、托盘 Quit 和真实用户 Claude
+    会话仍未验收。现有 `0.1.15` unsigned MSI 仍是可试用候选，不把本轮源码改动宣称为
+    已打包 Release。
 - 2026-12-01 WP1.5b 首个会话 loopback synthetic turn → 刷新索引 → 重开回复（隔离
   浏览器验收；非外部模型）：证据 `artifacts/wp15b-firstuse-turn-20261201/`
   （`evidence.json`、`01-setup.png`、`02-workspace-verified.png`、`05-first-turn.png`、
