@@ -1,5 +1,7 @@
+mod attention;
 mod gateway;
 
+use attention::{AttentionState, INBOX_MENU_ID, TRAY_ID};
 use gateway::{GatewayState, GatewayStatus};
 use std::thread;
 use tauri::{
@@ -36,14 +38,16 @@ fn show_main(app: &tauri::AppHandle) {
 }
 
 fn install_tray(app: &mut tauri::App) -> tauri::Result<()> {
+    let inbox = MenuItem::with_id(app, INBOX_MENU_ID, "Approval inbox", true, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Open AI Agent Workspace", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &quit])?;
+    let menu = Menu::with_items(app, &[&inbox, &open, &quit])?;
 
-    let mut tray = TrayIconBuilder::new()
+    let mut tray = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
+            "inbox" => show_main(app),
             "open" => show_main(app),
             "quit" => app.exit(0),
             _ => {}
@@ -65,6 +69,7 @@ fn install_tray(app: &mut tauri::App) -> tauri::Result<()> {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
+    app.state::<AttentionState>().attach_inbox_item(inbox);
     Ok(())
 }
 
@@ -77,10 +82,13 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(GatewayState::default())
+        .manage(AttentionState::default())
         .invoke_handler(tauri::generate_handler![
             gateway_status,
             restart_gateway,
-            hide_quick_compose
+            hide_quick_compose,
+            attention::attention_snapshot,
+            attention::set_attention_muted
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {
@@ -110,6 +118,7 @@ pub fn run() {
             }
             app.state::<GatewayState>()
                 .start_background(app.handle().clone());
+            attention::start_monitor(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {

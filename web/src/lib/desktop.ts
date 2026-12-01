@@ -12,6 +12,17 @@ export interface GatewayStatus {
   managed: boolean;
 }
 
+/**
+ * Counts the native shell renders on the tray and broadcasts to the UI. They
+ * are projections of Hub snapshots; the shell never derives or answers
+ * approvals from them.
+ */
+export interface AttentionSnapshot {
+  approvals: number;
+  failures: number;
+  muted: boolean;
+}
+
 export interface DesktopBridge {
   storage: KeyValueStore;
   copyText(text: string): Promise<void>;
@@ -19,6 +30,11 @@ export interface DesktopBridge {
   gatewayStatus?: () => Promise<GatewayStatus | null>;
   restartGateway?: () => Promise<GatewayStatus | null>;
   hideQuickCompose?: () => Promise<void>;
+  /** Latest native attention snapshot, used to seed the badge after a reload. */
+  attentionSnapshot?: () => Promise<AttentionSnapshot | null>;
+  setAttentionMuted?: (muted: boolean) => Promise<void>;
+  /** Native tray snapshot subscription; resolves to a no-op unsubscriber elsewhere. */
+  serveAttention?: (handler: (snapshot: AttentionSnapshot) => void) => Promise<() => void>;
 }
 
 export function createBrowserDesktopBridge(target?: Window): DesktopBridge {
@@ -86,10 +102,41 @@ export async function configureDesktopRuntime(): Promise<void> {
         // A browser preview has no native Quick Compose window to hide.
       }
     },
+    async setAttentionMuted(muted) {
+      try {
+        await invoke('set_attention_muted', { muted });
+      } catch {
+        // A browser preview has no native tray to mute.
+      }
+    },
+    async attentionSnapshot() {
+      try {
+        return await invoke<AttentionSnapshot>('attention_snapshot');
+      } catch {
+        return null;
+      }
+    },
+    async serveAttention(handler) {
+      try {
+        const { listen } = await import('@tauri-apps/api/event');
+        const unlisten = await listen<AttentionSnapshot>('attention', (event) => {
+          handler(event.payload);
+        });
+        return unlisten;
+      } catch {
+        return () => {};
+      }
+    },
   });
 }
 
-export const desktopBridge: DesktopBridge = {
+type DesktopBridgeReady = DesktopBridge & {
+  attentionSnapshot: () => Promise<AttentionSnapshot | null>;
+  setAttentionMuted: (muted: boolean) => Promise<void>;
+  serveAttention: (handler: (snapshot: AttentionSnapshot) => void) => Promise<() => void>;
+};
+
+export const desktopBridge: DesktopBridgeReady = {
   storage: {
     getItem: (key) => activeDesktopBridge.storage.getItem(key),
     setItem: (key, value) => activeDesktopBridge.storage.setItem(key, value),
@@ -100,4 +147,10 @@ export const desktopBridge: DesktopBridge = {
   gatewayStatus: () => activeDesktopBridge.gatewayStatus?.() ?? Promise.resolve(null),
   restartGateway: () => activeDesktopBridge.restartGateway?.() ?? Promise.resolve(null),
   hideQuickCompose: () => activeDesktopBridge.hideQuickCompose?.() ?? Promise.resolve(),
+  attentionSnapshot: () =>
+    activeDesktopBridge.attentionSnapshot?.() ?? Promise.resolve(null),
+  setAttentionMuted: (muted) =>
+    activeDesktopBridge.setAttentionMuted?.(muted) ?? Promise.resolve(),
+  serveAttention: (handler) =>
+    activeDesktopBridge.serveAttention?.(handler) ?? Promise.resolve(() => {}),
 };

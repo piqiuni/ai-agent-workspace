@@ -102,6 +102,8 @@ export interface HostInput {
   wsUrl?: string;
   codexHome?: string;
   codexBin?: string;
+  /** Local Claude CLI used by the Claude terminal and metadata scan. `null` clears it. */
+  claudeBin?: string | null;
   claudeHome?: string;
   proxySocket?: string;
   enabled?: boolean;

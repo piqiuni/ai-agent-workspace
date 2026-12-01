@@ -6,6 +6,7 @@ interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   label: string;
   iconSize?: number;
   variant?: 'ghost' | 'solid' | 'danger' | 'accent';
+  badge?: number;
 }
 
 export function IconButton({
@@ -13,6 +14,7 @@ export function IconButton({
   label,
   iconSize = 15,
   variant = 'ghost',
+  badge,
   className,
   ...rest
 }: IconButtonProps) {
@@ -26,6 +28,11 @@ export function IconButton({
       {...rest}
     >
       <Glyph aria-hidden="true" size={iconSize} />
+      {badge && badge > 0 ? (
+        <span className="icon-button__badge" aria-hidden="true">
+          {badge > 99 ? '99+' : badge}
+        </span>
+      ) : null}
     </button>
   );
 }

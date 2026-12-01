@@ -1,0 +1,610 @@
+use std::{
+    collections::{HashSet, VecDeque},
+    io::{Read, Write},
+    net::{SocketAddr, TcpStream},
+    sync::Mutex,
+    thread,
+    time::Duration,
+};
+
+use serde_json::Value;
+use tauri::{menu::MenuItem, AppHandle, Emitter, Manager, State, UserAttentionType, Wry};
+use url::Url;
+
+use crate::gateway::GatewayState;
+
+pub const TRAY_ID: &str = "attention-tray";
+pub const INBOX_MENU_ID: &str = "inbox";
+pub const EVENT_NAME: &str = "attention";
+
+const MAX_COUNT: u32 = 999;
+const POLL_INTERVAL: Duration = Duration::from_secs(30);
+const CONNECT_TIMEOUT: Duration = Duration::from_millis(400);
+const READ_TIMEOUT: Duration = Duration::from_millis(1500);
+const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+// Seen-set bounds. Pending approvals are bounded by the live scans (a few) but
+// we still cap them; failure identities are capped with oldest-first eviction.
+const MAX_APPROVAL_KEYS: usize = 512;
+const MAX_FAILURE_KEYS: usize = 512;
+// The Hub session cookie name (server/src/auth.ts). Only the value is read, in
+// memory, from the WebView2 cookie store; it is never persisted or logged.
+const SESSION_COOKIE: &str = "ch_session";
+
+const APPROVAL_METHODS: [&str; 2] = [
+    "item/commandExecution/requestApproval",
+    "item/fileChange/requestApproval",
+];
+
+/// Counts the shell renders on the tray. They are projections of Hub snapshots
+/// and never of Provider state local to the shell.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttentionSnapshot {
+    pub approvals: u32,
+    pub failures: u32,
+    pub muted: bool,
+}
+
+impl AttentionSnapshot {
+    fn bounded(self) -> Self {
+        Self {
+            approvals: self.approvals.min(MAX_COUNT),
+            failures: self.failures.min(MAX_COUNT),
+            muted: self.muted,
+        }
+    }
+
+    fn alert_total(&self) -> u32 {
+        self.approvals + self.failures
+    }
+}
+
+struct AttentionInner {
+    inbox_item: Option<MenuItem<Wry>>,
+    last: AttentionSnapshot,
+    muted: bool,
+}
+
+pub struct AttentionState {
+    inner: Mutex<AttentionInner>,
+}
+
+impl Default for AttentionState {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::new(AttentionInner {
+                inbox_item: None,
+                last: AttentionSnapshot::default(),
+                muted: false,
+            }),
+        }
+    }
+}
+
+impl AttentionState {
+    pub fn attach_inbox_item(&self, item: MenuItem<Wry>) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.inbox_item = Some(item);
+        }
+    }
+
+    fn muted(&self) -> bool {
+        self.inner.lock().map(|inner| inner.muted).unwrap_or(false)
+    }
+
+    fn last(&self) -> AttentionSnapshot {
+        self
+            .inner
+            .lock()
+            .map(|inner| inner.last)
+            .unwrap_or_default()
+    }
+}
+
+fn tooltip_text(snapshot: AttentionSnapshot) -> String {
+    if snapshot.muted {
+        return "AI Agent Workspace - tray alerts muted".to_string();
+    }
+    let mut parts = Vec::new();
+    if snapshot.approvals > 0 {
+        parts.push(format!("{} awaiting approval", snapshot.approvals));
+    }
+    if snapshot.failures > 0 {
+        parts.push(format!("{} new turn failure", snapshot.failures));
+    }
+    if parts.is_empty() {
+        "AI Agent Workspace".to_string()
+    } else {
+        format!("AI Agent Workspace - {}", parts.join(", "))
+    }
+}
+
+fn inbox_label(approvals: u32) -> String {
+    match approvals {
+        0 => "Approval inbox".to_string(),
+        count => format!("Approval inbox ({count})"),
+    }
+}
+
+/// Device-level mute. Suppresses the native flash and tooltip summary; it does
+/// not hide the in-app inbox or the count badge.
+#[tauri::command]
+pub fn set_attention_muted(app: AppHandle, state: State<'_, AttentionState>, muted: bool) {
+    let last = match state.inner.lock() {
+        Ok(mut inner) => {
+            inner.muted = muted;
+            inner.last = AttentionSnapshot {
+                approvals: inner.last.approvals,
+                failures: inner.last.failures,
+                muted,
+            };
+            inner.last
+        }
+        Err(_) => return,
+    };
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        if let Err(error) = tray.set_tooltip(Some(tooltip_text(last))) {
+            log::warn!("Could not set tray tooltip: {error}");
+        }
+    }
+}
+
+/// Latest snapshot the worker published. Lets a reloaded or newly shown WebView
+/// seed its badge without waiting for the next `attention` event.
+#[tauri::command]
+pub fn attention_snapshot(state: State<'_, AttentionState>) -> AttentionSnapshot {
+    state.last()
+}
+
+/// Publish a bounded snapshot to the tray, main window and web UI.
+fn apply(app: &AppHandle, snapshot: AttentionSnapshot, new_alerts: u32) {
+    let mut snapshot = snapshot.bounded();
+    let state = app.state::<AttentionState>();
+    let (previous, inbox_item) = match state.inner.lock() {
+        Ok(mut inner) => {
+            // A poll samples mute before doing network work; a concurrent
+            // toggle is newer and the stored flag is authoritative.
+            snapshot.muted = inner.muted;
+            let previous = inner.last;
+            inner.last = snapshot;
+            (previous, inner.inbox_item.clone())
+        }
+        Err(_) => return,
+    };
+
+    // MenuItem::set_text dispatches to the main thread. Clone the item out of
+    // the lock first so UI work never runs while the state mutex is held.
+    if let Some(item) = inbox_item {
+        if let Err(error) = item.set_text(inbox_label(snapshot.approvals)) {
+            log::warn!("Could not set inbox menu label: {error}");
+        }
+    }
+
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        if let Err(error) = tray.set_tooltip(Some(tooltip_text(snapshot))) {
+            log::warn!("Could not set tray tooltip: {error}");
+        }
+    }
+
+    if snapshot != previous {
+        // Counts only: no session titles, paths, cookies or model names.
+        let _ = app.emit(EVENT_NAME, snapshot);
+    }
+
+    if snapshot.muted {
+        return;
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        if new_alerts > 0 && snapshot.alert_total() > 0 {
+            if !window.is_focused().unwrap_or(false) {
+                if let Err(error) =
+                    window.request_user_attention(Some(UserAttentionType::Informational))
+                {
+                    log::warn!("Could not request user attention: {error}");
+                }
+            }
+        } else if snapshot.alert_total() == 0 && previous.alert_total() > 0 {
+            let _ = window.request_user_attention(None);
+        }
+    }
+}
+
+/// Poll the local Hub from a worker thread every 30 seconds.
+///
+/// The session cookie is read through the WebView2 cookie store from this
+/// worker thread: Tauri documents that `WebviewWindow::cookies()` deadlocks on
+/// Windows when called synchronously from the UI thread.
+pub fn start_monitor(app: AppHandle) {
+    thread::spawn(move || {
+        // Give the event loop and the login page time to start before the first
+        // cookie read; a premature read is treated as unavailable, not logout.
+        thread::sleep(Duration::from_secs(5));
+        let mut memory = MonitorMemory::new();
+        loop {
+            poll_once(&app, &mut memory);
+            thread::sleep(POLL_INTERVAL);
+        }
+    });
+}
+
+fn poll_once(app: &AppHandle, memory: &mut MonitorMemory) {
+    let muted = app.state::<AttentionState>().muted();
+    let cookie = match read_session_cookie(app) {
+        CookieRead::Found(cookie) => cookie,
+        CookieRead::Missing => {
+            // Logged out: clear attention and drop the previous account's
+            // baseline instead of carrying a stale badge or key set.
+            *memory = MonitorMemory::new();
+            apply(
+                app,
+                AttentionSnapshot {
+                    approvals: 0,
+                    failures: 0,
+                    muted,
+                },
+                0,
+            );
+            return;
+        }
+        CookieRead::Unavailable => return,
+    };
+
+    let Some(address) = gateway_address(app) else {
+        return;
+    };
+
+    // Unreadable snapshot: keep the previous tray state instead of presenting
+    // an unobserved zero.
+    let Some(hosts) = get_json(address, "/api/hosts", &cookie) else {
+        return;
+    };
+
+    let mut approval_keys = Vec::new();
+    let mut complete = true;
+    for host_id in online_host_ids(&hosts) {
+        if let Some(requests) = get_json(address, &requests_path(&host_id), &cookie) {
+            approval_keys.extend(actionable_request_keys(&requests, &host_id));
+        } else {
+            complete = false;
+        }
+    }
+    // A partly unreadable scan must not shrink the seen set: keys would look
+    // new again on the next successful read.
+    let new_approvals = if complete {
+        memory.observe_approvals(approval_keys)
+    } else {
+        0
+    };
+
+    let new_failures = match get_json(address, "/api/sessions/failures?limit=50", &cookie) {
+        Some(value) => memory.observe_failures(failure_keys(&value)),
+        None => 0,
+    };
+
+    apply(
+        app,
+        AttentionSnapshot {
+            approvals: memory.approvals(),
+            failures: memory.failures(),
+            muted,
+        },
+        new_approvals + new_failures,
+    );
+}
+
+/// Key-based dedupe: a replacement approval or failure that keeps the aggregate
+/// count constant is still a newly entering identity and alerts.
+struct MonitorMemory {
+    /// Every actionable approval identity observed since the first successful
+    /// scan (which baselines the current keys). Insertion ordered and capped by
+    /// MAX_APPROVAL_KEYS with oldest-first eviction, so a request that returns
+    /// after a Host reconnect does not re-alert.
+    approvals_seen: Option<HashSet<String>>,
+    approval_order: VecDeque<String>,
+    /// Keys from the latest complete scan, used for the aggregate badge/tooltip.
+    approvals_current: HashSet<String>,
+    /// Fixed failure identities from the first successful failure read. They
+    /// stay visible in the inbox but never re-alert.
+    failure_baseline: Option<HashSet<String>>,
+    /// Failure identities first observed after the baseline, insertion ordered,
+    /// capped at MAX_FAILURE_KEYS with oldest-first eviction.
+    failure_new: HashSet<String>,
+    failure_order: VecDeque<String>,
+}
+
+impl MonitorMemory {
+    fn new() -> Self {
+        Self {
+            approvals_seen: None,
+            approval_order: VecDeque::new(),
+            approvals_current: HashSet::new(),
+            failure_baseline: None,
+            failure_new: HashSet::new(),
+            failure_order: VecDeque::new(),
+        }
+    }
+
+    fn approvals(&self) -> u32 {
+        self.approvals_current.len() as u32
+    }
+
+    fn failures(&self) -> u32 {
+        self.failure_new.len() as u32
+    }
+
+    fn observe_approvals(&mut self, keys: Vec<String>) -> u32 {
+        let current: HashSet<String> = keys.into_iter().take(MAX_APPROVAL_KEYS).collect();
+        self.approvals_current = current.clone();
+        if self.approvals_seen.is_none() {
+            self.approvals_seen = Some(current.clone());
+            self.approval_order.extend(current.iter().cloned());
+            return 0;
+        }
+        let Some(seen) = self.approvals_seen.as_mut() else {
+            return 0;
+        };
+        let mut fresh = 0;
+        for key in current {
+            if seen.contains(&key) {
+                continue;
+            }
+            if seen.len() >= MAX_APPROVAL_KEYS {
+                if let Some(oldest) = self.approval_order.pop_front() {
+                    seen.remove(&oldest);
+                }
+            }
+            seen.insert(key.clone());
+            self.approval_order.push_back(key);
+            fresh += 1;
+        }
+        fresh
+    }
+
+    fn observe_failures(&mut self, keys: Vec<String>) -> u32 {
+        if self.failure_baseline.is_none() {
+            self.failure_baseline = Some(keys.into_iter().take(MAX_FAILURE_KEYS).collect());
+            return 0;
+        }
+        let Some(baseline) = self.failure_baseline.as_ref() else {
+            return 0;
+        };
+        let mut fresh = 0;
+        for key in keys {
+            if baseline.contains(&key) || self.failure_new.contains(&key) {
+                continue;
+            }
+            if self.failure_new.len() >= MAX_FAILURE_KEYS {
+                // Oldest-first eviction. Evicted identities are the oldest new
+                // observations, which fall outside the newest-50 read window.
+                if let Some(oldest) = self.failure_order.pop_front() {
+                    self.failure_new.remove(&oldest);
+                }
+            }
+            self.failure_new.insert(key.clone());
+            self.failure_order.push_back(key);
+            fresh += 1;
+        }
+        fresh
+    }
+}
+
+enum CookieRead {
+    Found(String),
+    Missing,
+    Unavailable,
+}
+
+fn read_session_cookie(app: &AppHandle) -> CookieRead {
+    let Some(window) = app.get_webview_window("main") else {
+        return CookieRead::Unavailable;
+    };
+    let cookies = match window.cookies() {
+        Ok(cookies) => cookies,
+        Err(error) => {
+            log::warn!("Could not read attention cookies: {error}");
+            return CookieRead::Unavailable;
+        },
+    };
+    match cookies
+        .into_iter()
+        .find(|cookie| cookie.name() == SESSION_COOKIE)
+        .map(|cookie| cookie.value().to_string())
+    {
+        Some(value) if is_safe_cookie_value(&value) => CookieRead::Found(value),
+        Some(_) => CookieRead::Unavailable,
+        None => CookieRead::Missing,
+    }
+}
+
+fn is_safe_cookie_value(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 4096
+        && value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(byte, b'-' | b'_' | b'.' | b'~' | b'+' | b'/' | b'=')
+        })
+}
+
+fn gateway_address(app: &AppHandle) -> Option<SocketAddr> {
+    let status = app.state::<GatewayState>().status();
+    let Some(base_url) = status.base_url else {
+        return None;
+    };
+    let url = Url::parse(&base_url).ok()?;
+    let host = url.host_str();
+    if host != Some("127.0.0.1") && host != Some("localhost") {
+        return None;
+    }
+    let port = url.port().unwrap_or(8060);
+    Some(SocketAddr::from(([127, 0, 0, 1], port)))
+}
+
+fn requests_path(host_id: &str) -> String {
+    format!("/api/hosts/{host_id}/requests")
+}
+
+fn online_host_ids(value: &Value) -> Vec<String> {
+    value
+        .get("hosts")
+        .and_then(Value::as_array)
+        .map(|hosts| {
+            hosts
+                .iter()
+                .filter(|host| host.get("enabled").and_then(Value::as_bool) != Some(false))
+                .filter(|host| host.get("status").and_then(Value::as_str) == Some("online"))
+                .filter_map(|host| host.get("id").and_then(Value::as_str))
+                .filter(|id| {
+                    !id.is_empty()
+                        && id
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                })
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Mirror of the web approval projection: only command/file-change requests
+/// with a routable thread are actionable, and only a live online Host counts.
+fn actionable_request_keys(value: &Value, host_id: &str) -> Vec<String> {
+    if value.get("connected").and_then(Value::as_bool) != Some(true) {
+        return Vec::new();
+    }
+    if value.get("hostStatus").and_then(Value::as_str) != Some("online") {
+        return Vec::new();
+    }
+    value
+        .get("requests")
+        .and_then(Value::as_array)
+        .map(|requests| {
+            requests
+                .iter()
+                .filter(|request| is_actionable_request(request))
+                .filter_map(|request| request_key(request, host_id))
+                .collect::<Vec<String>>()
+        })
+        .unwrap_or_default()
+}
+
+fn is_actionable_request(request: &Value) -> bool {
+    let method = request.get("method").and_then(Value::as_str).unwrap_or("");
+    if !APPROVAL_METHODS.contains(&method) {
+        return false;
+    }
+    if request.get("id").is_none() {
+        return false;
+    }
+    request
+        .get("params")
+        .and_then(|params| params.get("threadId"))
+        .and_then(Value::as_str)
+        .map(|thread| !thread.trim().is_empty())
+        .unwrap_or(false)
+}
+
+/// `hostId:requestId`, using the Host that produced the read when the request
+/// payload does not carry its own host.
+fn request_key(request: &Value, host_id: &str) -> Option<String> {
+    let id = match request.get("id") {
+        Some(Value::String(id)) => id.clone(),
+        Some(Value::Number(id)) => id.to_string(),
+        _ => return None,
+    };
+    if id.is_empty() {
+        return None;
+    }
+    let owner = request
+        .get("hostId")
+        .and_then(Value::as_str)
+        .filter(|owner| !owner.is_empty())
+        .unwrap_or(host_id);
+    Some(format!("{owner}:{id}"))
+}
+
+fn failure_keys(value: &Value) -> Vec<String> {
+    value
+        .get("failures")
+        .and_then(Value::as_array)
+        .map(|failures| {
+            failures
+                .iter()
+                .filter_map(failure_key)
+                .collect::<Vec<String>>()
+        })
+        .unwrap_or_default()
+}
+
+fn failure_key(failure: &Value) -> Option<String> {
+    let host_id = failure.get("hostId").and_then(Value::as_str).unwrap_or("");
+    let thread_id = failure
+        .get("threadId")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let turn_id = failure.get("turnId").and_then(Value::as_str).unwrap_or("");
+    if host_id.is_empty() || thread_id.is_empty() || turn_id.is_empty() {
+        return None;
+    }
+    Some(format!("{host_id}:{thread_id}:{turn_id}"))
+}
+
+fn get_json(address: SocketAddr, path: &str, cookie: &str) -> Option<Value> {
+    let mut stream = match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
+        Ok(stream) => stream,
+        Err(_) => return None,
+    };
+    let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(READ_TIMEOUT));
+
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nAccept: application/json\r\nCookie: {cookie_name}={cookie}\r\nConnection: close\r\n\r\n",
+        host = address.ip(),
+        port = address.port(),
+        cookie_name = SESSION_COOKIE,
+        cookie = cookie,
+    );
+    if stream.write_all(request.as_bytes()).is_err() {
+        return None;
+    }
+
+    let mut response = Vec::new();
+    let mut buffer = [0u8; 8192];
+    while response.len() < MAX_RESPONSE_BYTES {
+        match stream.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => response.extend_from_slice(&buffer[..read]),
+            Err(_) => break,
+        }
+    }
+    if response.len() >= MAX_RESPONSE_BYTES {
+        return None;
+    }
+    if response.is_empty() {
+        return None;
+    }
+
+    let Some((headers, body)) = split_response(&response) else {
+        return None;
+    };
+    let status_ok = headers
+        .lines()
+        .next()
+        .is_some_and(|line| {
+            line.starts_with("HTTP/1.1 200 ") || line.starts_with("HTTP/1.0 200 ")
+        });
+    if !status_ok {
+        return None;
+    }
+    serde_json::from_slice(&body).ok()
+}
+
+fn split_response(response: &[u8]) -> Option<(String, Vec<u8>)> {
+    let index = response
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n");
+    let Some(index) = index else {
+        return None;
+    };
+    let headers = String::from_utf8(response[..index].to_vec()).ok();
+    headers.map(|headers| (headers, response[index + 4..].to_vec()))
+}

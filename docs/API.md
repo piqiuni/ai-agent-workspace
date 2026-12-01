@@ -291,7 +291,7 @@ type HostInput = {
   // common
   codexHome?: string;      // optional remote CODEX_HOME
   codexBin?: string;       // optional remote codex binary
-  claudeBin?: string;      // optional Claude Code binary; omitted means unsupported
+  claudeBin?: string | null; // Claude Code binary; local-only PTY + local/SSH --version probe
   agyBin?: string;         // optional AGY binary; omitted means unsupported
   claudeHome?: string;     // optional local/SSH Claude Code data home; defaults to ~/.claude
   proxySocket?: string;    // optional app-server control socket path
@@ -327,6 +327,20 @@ type HostTelemetry = {
   error: string | null;
 };
 ```
+
+`claudeBin` is per-Host configuration for the Claude Code executable, not a
+capability grant. It is trimmed on POST/PATCH; input longer than 1,024
+characters or containing C0 control characters (`\u0000` to `\u001f`) is
+rejected with `400 { error: "claudeBin is invalid" }`. An explicit `null` or a
+blank string clears a stored value on PATCH, and omitting the field leaves it
+unchanged. `CODEX_HUB_CLAUDE_BIN` is the Gateway-wide default when a Host sets
+none, on local and SSH alike; with neither configured, a local Host reports
+Claude Code `terminal` as `unsupported`, and the explicit CLI probe answers
+`unsupported` without running a command. A configured value feeds that Host's
+bounded `--version` probe on `local` and `ssh` Hosts. The Claude Code PTY
+itself is still local-only: an SSH Host rejects Claude terminal requests with
+`409 conflict`, so `claudeBin` there never starts a process beyond the
+read-only probe.
 
 `errorKind: "auth-required"` also covers an explicit WebSocket HTTP 401 upgrade
 and stable OpenSSH authentication failures (`Permission denied (...)`,

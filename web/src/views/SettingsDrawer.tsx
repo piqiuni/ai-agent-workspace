@@ -36,6 +36,7 @@ import {
   setFontPreset,
   type FontPreset,
 } from '../lib/prefs';
+import { loadAttentionMuted, saveAttentionMuted } from '../lib/attention';
 import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
 import { ProjectWorkspaceSettings } from './ProjectWorkspaceSettings';
 import { ServicesDialog } from './ServicesDialog';
@@ -54,6 +55,7 @@ export function SettingsDrawer({
   onAddHost,
   onEditHost,
   onClose,
+  onAttentionMutedChange,
   onSignedOut,
 }: {
   user: User;
@@ -64,6 +66,7 @@ export function SettingsDrawer({
   onAddHost: () => void;
   onEditHost: (host: Host) => void;
   onClose: () => void;
+  onAttentionMutedChange: (muted: boolean) => void;
   onSignedOut: () => void;
 }) {
   const admin = user.role === 'admin';
@@ -83,6 +86,7 @@ export function SettingsDrawer({
   const [revokeAgentFor, setRevokeAgentFor] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [fontPreset, setFontPresetState] = useState<FontPreset>(() => loadFontPreset());
+  const [attentionMuted, setAttentionMutedState] = useState(() => loadAttentionMuted());
   const [servicesOpen, setServicesOpen] = useState(false);
   const [delegationReviewOpen, setDelegationReviewOpen] = useState(false);
   const [remoteEntry, setRemoteEntry] = useState<RemoteEntryDescriptor | null>(null);
@@ -324,6 +328,27 @@ export function SettingsDrawer({
                   </button>
                 ))}
               </div>
+            </div>
+            <div className="settings-pref-row">
+              <span className="settings-pref-label">Tray alerts</span>
+              <span className="settings-pref-state">
+                {attentionMuted ? 'Muted' : 'On'}
+              </span>
+              <button
+                type="button"
+                className={`toggle${attentionMuted ? '' : ' is-on'}`}
+                aria-pressed={!attentionMuted}
+                aria-label={attentionMuted ? 'Enable tray alerts' : 'Mute tray alerts'}
+                title={attentionMuted ? 'Enable tray alerts' : 'Mute tray alerts'}
+                onClick={() => {
+                  const next = !attentionMuted;
+                  saveAttentionMuted(next);
+                  setAttentionMutedState(next);
+                  onAttentionMutedChange(next);
+                }}
+              >
+                <span className="toggle-knob" aria-hidden="true" />
+              </button>
             </div>
           </section>
 

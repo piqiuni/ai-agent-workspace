@@ -12,6 +12,7 @@ export interface HostFormDraft {
   wsUrl: string;
   codexHome: string;
   codexBin: string;
+  claudeBin: string;
   claudeHome: string;
   proxySocket: string;
 }
@@ -56,6 +57,7 @@ export function hostFormDraft(host: Host | null): HostFormDraft {
     wsUrl: host?.wsUrl ?? '',
     codexHome: host?.codexHome ?? '',
     codexBin: host?.codexBin ?? '',
+    claudeBin: host?.claudeBin ?? '',
     claudeHome: host?.claudeHome ?? '',
     proxySocket: host?.proxySocket ?? '',
   };
@@ -100,6 +102,16 @@ export function buildHostFormInput(draft: HostFormDraft): HostFormResult {
     input.codexSshTransport = normalizeCodexSshTransport(draft.codexSshTransport);
   } else if (draft.kind === 'ws') {
     input.wsUrl = draft.wsUrl.trim();
+  }
+
+  if (draft.kind === 'local') {
+    // Explicit null clears a stored path; the local Claude terminal only reads
+    // Host claudeBin, never a browser-supplied executable.
+    const claudeBin = draft.claudeBin.trim();
+    if (claudeBin.length > 1024 || /[\u0000-\u001f]/.test(claudeBin)) {
+      return { input: null, error: 'Claude binary path is invalid' };
+    }
+    input.claudeBin = claudeBin || null;
   }
 
   return { input, error: null };

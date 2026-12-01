@@ -86,6 +86,7 @@ export interface RailProps {
   onToggleArchive: (hostId: string, session: SessionSummary, archived: boolean) => void;
   onNewSession: () => void;
   onOpenInbox: () => void;
+  inboxBadge?: number;
   onOpenWorkspace: () => void;
   onAddHost: () => void;
   onEditHost: (host: Host) => void;
@@ -161,6 +162,7 @@ export function Rail({
   onToggleArchive,
   onNewSession,
   onOpenInbox,
+  inboxBadge,
   onOpenWorkspace,
   onAddHost,
   onEditHost,
@@ -213,7 +215,12 @@ export function Rail({
             ))}
           </select>
         </label>
-        <IconButton icon={Inbox} label="Approval inbox" onClick={onOpenInbox} />
+        <IconButton
+          icon={Inbox}
+          label={inboxBadge ? `Approval inbox, ${inboxBadge} needing attention` : 'Approval inbox'}
+          badge={inboxBadge}
+          onClick={onOpenInbox}
+        />
         <IconButton icon={Plus} label="New session" variant="accent" onClick={onNewSession} />
       </div>
 

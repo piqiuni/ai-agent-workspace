@@ -1,5 +1,57 @@
 # 开发进度
 
+- 2026-12-01 Windows `0.1.9` build-only delivery（未测试、未安装、未启动）：从当前未提交工作区
+  （HEAD `42bba55`，含 WP3.3a 与 WP6.2a 未提交代码）出发，将 package、package-lock、Cargo、
+  Cargo.lock 与 Tauri 版本同步到 `0.1.9`，使用独立
+  `CARGO_TARGET_DIR=artifacts/windows-0.1.9-wp62a-local-claude-20261201/.cargo-target` 完成
+  `npm run tauri:build`，未触碰 `src-tauri/target`、`target-quick-compose-check/` 或 0.1.8 及更早安装包。
+  首轮 Rust 编译因 WP6.2a `src-tauri/src/attention.rs` 的 4 个类型/可变性错误失败，原始日志保留为
+  `build.log`；随后仅做最小编译修复（审批/失败身份键 `insert` 前 clone、在线 Host id
+  `map(str::to_owned)`、`TcpStream` 绑定改 `mut`），未改行为逻辑，第二轮日志为 `build-retry.log`
+  并成功产出首版 MSI/NSIS。随后 DeepSeek 修复 Rail `inboxBadge` 白屏 P0，以及 attention 在锁外
+  调用 `set_text`、静音状态旧采样竞态；本轮复跑 `npm run typecheck`（首次因 ConsoleView 4 处
+  可选 attention 回调报 TS2722，补 `DesktopBridgeReady` 类型收窄后通过；未运行 tests），重新生成
+  `web/dist`（入口 bundle 由 `index-DAyaodqU.js` 变为 `index-C6-VB-ul.js`），并使用同一隔离
+  `CARGO_TARGET_DIR` 重打包，覆盖交付目录中修复前安装包，日志为 `rebuild-0.1.9-inbox-fix.log`。
+  交付文件位于 `artifacts/windows-0.1.9-wp62a-local-claude-20261201/`：
+  `AI Agent Workspace_0.1.9_x64_en-US.msi` 95,659,741 B（91.23 MiB）、
+  `AI Agent Workspace_0.1.9_x64-setup.exe` 47,373,119 B（45.18 MiB）。
+  release EXE FileVersion/ProductVersion 均为 `0.1.9`。SHA-256：
+  `84e4ab2ea8e68056f73885bd2eb907096b804cf8b5cd693d098e6eafbf124699`（MSI）、
+  `561b37e373d9fab4478dd29aaa3e9d1e4650b87f9728b6477c7a57d3df4411b3`（NSIS setup）。
+  两个安装包均未签名；本轮未安装、升级、启动或覆盖 App，未运行 tests 或浏览器 smoke，未验证首启、
+  Rail inboxBadge 白屏、托盘注意信号、静音竞态、快捷键、WP3.3a Claude binary 配置或安装/卸载，
+  因此这是 compile-only build 交付，不是 Release 或安装验收。独立 Cargo target 构建缓存保留在
+  交付目录的 `.cargo-target/` 下，未纳入 Git；版本号、编译修复、类型收窄与本文档均未提交或推送，
+  GitHub Issue/Project 未改动。
+- 2026-12-01 WP3.3a 本机 Claude 可执行路径配置切片（代码完成，未运行验证）：Host 对话框
+  仅对 local Host 显示 `Claude binary` 并写入 `claudeBin`；POST/PATCH 修剪空白，
+  超过 1024 字符或含控制字符返回 400 `claudeBin is invalid`，空值或 `null` 删除存储。
+  Provider descriptor 在未设置 `CODEX_HUB_CLAUDE_BIN` 时也可按 Host `claudeBin`
+  报告本机 `terminal=supported`，复用现有本机 Claude PTY 入口。未改变 SSH Claude PTY、
+  `claudeSshTerminal` 或远程终端行为；WP3.3c 与 WP3 主项继续保持未完成。按本轮约束
+  未运行测试、typecheck、build 或 UI smoke，因此该切片代码未验证，也未提交或推送。
+- 2026-12-01 WP6.2a Windows 托盘注意信号（代码完成，未运行验证）：新增
+  `src-tauri/src/attention.rs` 独立工作线程，每 30 秒从 WebView2 cookie store 读取
+  `ch_session`（仅内存、校验字符集与长度、不持久化/不写日志/不进事件 payload），
+  再用既有 `TcpStream` 健康探针模式对有界 GET `/api/hosts`、
+  `/api/hosts/:id/requests`、`/api/sessions/failures?limit=50` 做只读投影。审批与失败
+  分别以 `hostId:requestId`、`hostId:threadId:turnId` 身份键去重：首次成功扫描建立两类
+  基线，之后仅新进入键触发托盘提示/`request_user_attention(Informational)`，计数不变但
+  身份替换也会提示；审批键集合每次扫描替换（上限 512），失败新键插入有序、上限 512、
+  最旧优先淘汰，登出清空基线，cookie 读取失败保留上次状态。托盘工具提示与
+  ConsoleView 收件箱徽标使用审批加失败聚合计数；托盘 `Approval inbox (n)` 菜单项只统计
+  当前审批数，不含失败。`attention` 事件只发 `{approvals, failures, muted}`。
+  Settings 增加设备级 `Tray alerts` 静音
+  （`codex.prefs.attentionMuted` + `set_attention_muted`），只关闭托盘闪烁/提示文案，
+  不隐藏徽标；托盘 `Approval inbox` 菜单项只显示/聚焦主窗口，不审批、不发送、不重试、
+  不写库。自定义 `allow-desktop-bridge` 权限增加 `attention_snapshot`/`set_attention_muted`；
+  远程 loopback origin 能力只授予 `core:event:allow-listen`/`allow-unlisten`（Tauri 2.12 的
+  `listen` 无 scope，不能按事件名收窄），ConsoleView 挂载时用 `attention_snapshot` 补读
+  隐藏/重载期间漏掉的事件。边界：无任务完成通知、运行中计数、Windows Toast 或跨 Gateway 重启基线；
+  `cookies()` 由工作线程触发仍会短暂经过 WebView2 UI 线程；按本轮执行范围未运行
+  `cargo check`、typecheck、测试或启动 App，托盘闪烁、徽标与静音均未经运行验证。
+  未提交、未推送、未改 GitHub Issue/Project；未安装、启动或覆盖现有 App/Gateway。
 - 2026-12-01 Windows `0.1.8` build-only delivery：从 `59e4b40`（Quiet workbench UI 已推送）出发，
   将 package、package-lock、Cargo、Cargo.lock 与 Tauri 版本同步到 `0.1.8`，使用独立
   `CARGO_TARGET_DIR=artifacts/windows-0.1.8-quiet-workbench-20261201/.cargo-target` 完成
@@ -154,6 +206,8 @@
     workspace/profile 均满足隔离条件后，才复用同一合同验证 SSH WS 断线、
     approval marker 失效与 HMR；当前目标机尚未满足这些条件。
   - SSH PTY、ACP 自动调度与真实 acceptance runner 在安全边界未验收前保持关闭。
+  - WP6.2a：托盘审批/失败注意信号已代码完成；下一步需在真实 Tauri 会话验收托盘提示、
+    失焦闪烁、徽标与设备静音，并再补任务完成通知与运行中计数。
 - Claude 可写当前仍限定为 Gateway 本机原生 PTY：不开放 Claude 结构化 Composer `send`、
   `interrupt` 或 approval API；PTY `input-ack` 只确认字节写入。`npm run smoke:claude-terminal`
   已通过隔离合成 CLI 验证 `--resume`、断开重连和 transcript 回写，但不等价于真实用户账号

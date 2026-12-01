@@ -66,6 +66,7 @@ export function HostDialog({
   const [wsUrl, setWsUrl] = useState(host?.wsUrl ?? '');
   const [codexHome, setCodexHome] = useState(host?.codexHome ?? '');
   const [codexBin, setCodexBin] = useState(host?.codexBin ?? '');
+  const [claudeBin, setClaudeBin] = useState(host?.claudeBin ?? '');
   const [claudeHome, setClaudeHome] = useState(host?.claudeHome ?? '');
   const [proxySocket, setProxySocket] = useState(host?.proxySocket ?? '');
   const [busy, setBusy] = useState(false);
@@ -89,6 +90,7 @@ export function HostDialog({
       wsUrl,
       codexHome,
       codexBin,
+      claudeBin,
       claudeHome,
       proxySocket,
     });
@@ -376,6 +378,18 @@ export function HostDialog({
               />
             </div>
           </div>
+
+          {kind === 'local' ? (
+            <div className="form-row">
+              <label className="field-label" htmlFor="claude-bin">Claude binary</label>
+              <input
+                id="claude-bin"
+                value={claudeBin}
+                placeholder="claude"
+                onChange={(event) => setClaudeBin(event.target.value)}
+              />
+            </div>
+          ) : null}
 
           <div className="form-row">
             <label className="field-label" htmlFor="claude-home">Claude data home</label>

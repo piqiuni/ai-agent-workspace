@@ -45,6 +45,15 @@ function optionalSshPath(value: unknown): string | null | false {
   return text;
 }
 
+/** Optional provider executable. Blank/null clears; control characters fail closed. */
+function optionalProviderBinary(value: unknown): string | null | false {
+  if (value === undefined || value === null) return null;
+  const text = String(value).trim();
+  if (!text) return null;
+  if (text.length > MAX_HOST_PATH_LENGTH || /[\u0000-\u001f]/.test(text)) return false;
+  return text;
+}
+
 /** `null`, blank and `0` clear the port; only 1-65535 integers are stored. */
 function optionalSshPort(value: unknown): number | null | false {
   if (value === undefined || value === null) return null;
@@ -125,7 +134,12 @@ function normalizeInput(
   }
   if (body.codexHome) config.codexHome = String(body.codexHome).trim();
   if (body.codexBin) config.codexBin = String(body.codexBin).trim();
-  if (body.claudeBin) config.claudeBin = String(body.claudeBin).trim();
+  if (Object.prototype.hasOwnProperty.call(body, "claudeBin")) {
+    const claudeBin = optionalProviderBinary(body.claudeBin);
+    if (claudeBin === false) return "claudeBin is invalid";
+    if (claudeBin === null) delete config.claudeBin;
+    else config.claudeBin = claudeBin;
+  }
   if (body.agyBin) config.agyBin = String(body.agyBin).trim();
   if (Object.prototype.hasOwnProperty.call(body, "claudeHome")) {
     const claudeHome = String(body.claudeHome).trim();

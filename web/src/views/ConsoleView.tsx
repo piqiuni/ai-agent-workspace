@@ -39,7 +39,12 @@ import {
   type User,
   type Workspace,
 } from '../lib/api';
-import { desktopBridge } from '../lib/desktop';
+import { desktopBridge, type AttentionSnapshot } from '../lib/desktop';
+import {
+  attentionBadgeCount,
+  attentionBadgeLabel,
+  loadAttentionMuted,
+} from '../lib/attention';
 import {
   asRecord,
   formatDuration,
@@ -251,6 +256,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   >(null);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(false);
+  const [attention, setAttention] = useState<AttentionSnapshot | null>(null);
   const [delegationReview, setDelegationReview] = useState<{ initialId: string | null } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -279,6 +285,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       : null;
   const selectedForkOrigin = selectedIndexedSession?.forkOrigin ?? session?.forkOrigin ?? null;
   const indexWarning = summarizeSessionIndexWarnings(indexWarnings, hosts);
+  const attentionCount = attentionBadgeCount(attention);
 
   const startResize = (side: 'rail' | 'artifact', event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;
@@ -376,6 +383,32 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
 
   useEffect(() => {
     void loadHosts();
+  }, []);
+
+  // Native tray attention is detected by the Rust worker; this only mirrors the
+  // counts into the badge and re-applies the per-device mute preference.
+  useEffect(() => {
+    let unsubscribe: (() => void) | null = null;
+    let closed = false;
+    void desktopBridge
+      .serveAttention((snapshot) => setAttention(snapshot))
+      .then((unlisten) => {
+        if (closed) unlisten();
+        else unsubscribe = unlisten;
+      });
+    // Recover the badge if the webview was hidden or reloaded while the worker
+    // published an event we could not receive.
+    void desktopBridge.attentionSnapshot().then((snapshot) => {
+      if (snapshot && !closed) {
+        // Never overwrite an event that already arrived after this read.
+        setAttention((current) => current ?? snapshot);
+      }
+    });
+    void desktopBridge.setAttentionMuted(loadAttentionMuted());
+    return () => {
+      closed = true;
+      unsubscribe?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -1183,6 +1216,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       setDrawerOpen(false);
       setInboxOpen(true);
     },
+    inboxBadge: attentionCount,
     onOpenWorkspace: () => {
       setSelectedHostId(null);
       setSelectedSessionId(null);
@@ -1227,7 +1261,12 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           <span className="strip-host-name">{selectedHost?.name ?? hosts[0]?.name ?? 'No host'}</span>
         </span>
         <IconButton icon={Plus} label="Add host" onClick={() => setHostDialog({ host: null })} />
-        <IconButton icon={Inbox} label="Approval inbox" onClick={() => setInboxOpen(true)} />
+        <IconButton
+          icon={Inbox}
+          label={attentionBadgeLabel(attentionCount)}
+          badge={attentionCount}
+          onClick={() => setInboxOpen(true)}
+        />
         <IconButton icon={Settings} label="Settings" onClick={() => setSettingsOpen(true)} />
       </div>
 
@@ -1599,6 +1638,9 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             setHostDialog({ host });
           }}
           onClose={() => setSettingsOpen(false)}
+          onAttentionMutedChange={(muted) => {
+            void desktopBridge.setAttentionMuted(muted);
+          }}
           onSignedOut={onSignedOut}
         />
       ) : null}

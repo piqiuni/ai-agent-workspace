@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "gateway-remote",
-  "description": "Allows the loopback Gateway and Vite dev server to use the three required desktop commands.",
+  "description": "Allows the loopback Gateway and Vite dev server to use the required desktop commands and to subscribe to the read-only attention event.",
   "local": false,
   "windows": [
     "main",
@@ -14,6 +14,8 @@
     ]
   },
   "permissions": [
-    "allow-desktop-bridge"
+    "allow-desktop-bridge",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
   ]
 }
