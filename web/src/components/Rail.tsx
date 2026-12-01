@@ -187,6 +187,10 @@ export function Rail({
     projectsByHost,
     logicalProjects,
   );
+  const visibleSessionCount = projectGroups.reduce(
+    (total, group) => total + group.sessions.length,
+    0,
+  );
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() =>
     loadCollapsedSet(COLLAPSED_PROJECTS_KEY),
   );
@@ -210,6 +214,9 @@ export function Rail({
         <div className="rail-title">
           <Folder size={13} aria-hidden="true" />
           <span>Projects</span>
+          {visibleSessionCount > 0 ? (
+            <span className="rail-title-count">{visibleSessionCount}</span>
+          ) : null}
         </div>
         <IconButton
           icon={Inbox}

@@ -72,6 +72,8 @@ function renderRail(
   sessionsByHost: Map<string, ReturnType<typeof session>[]>,
   logicalProjects: unknown[] = [],
   search = "",
+  selectedHostId: string | null = null,
+  selectedSessionId: string | null = null,
 ) {
   return renderToStaticMarkup(
     createElement(Rail, {
@@ -87,8 +89,8 @@ function renderRail(
       statusFilter: "all",
       projectFilter: "all",
       search,
-      selectedSessionId: null,
-      selectedHostId: null,
+      selectedSessionId,
+      selectedHostId,
       unread: new Set(),
       runningStarts: new Map(),
       indexWarning: null,
@@ -129,6 +131,19 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
     );
     await render(`<div style="width:272px">${singleRail}</div>`, 1440);
 
+    assert.equal(await page.locator(".rail-title-count").innerText(), "2");
+    assert.equal(
+      await page.locator(".rail-top .icon-button").first().evaluate(
+        (element) => element.getBoundingClientRect().width,
+      ),
+      30,
+    );
+    assert.equal(
+      await page.locator(".rail-title").evaluate(
+        (element) => getComputedStyle(element).fontSize,
+      ),
+      "12px",
+    );
     assert.equal(await page.locator(".project-host").count(), 0);
     assert.equal(await page.locator(".session-host-label").count(), 0);
     for (const meta of await page.locator(".session-row-meta").all()) {
@@ -137,6 +152,38 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
       );
       assert.equal(fits, true, "session metadata must not be clipped");
     }
+    const baseRow = await page.locator(".session-row").first().boundingBox();
+    assert.ok(baseRow && baseRow.height >= 42, "rail rows keep the compact two-line height");
+    assert.equal(
+      await page.locator(".session-title").first().evaluate(
+        (element) => getComputedStyle(element).fontWeight,
+      ),
+      "400",
+    );
+
+    const selectedRail = renderRail(
+      [singleHost],
+      new Map([
+        [
+          singleHost.id,
+          [
+            session("one", "First task", "/work/alpha", now),
+            session("two", "Second task", "/work/alpha", now - 60_000),
+          ],
+        ],
+      ]),
+      [],
+      "",
+      singleHost.id,
+      "one",
+    );
+    await render(`<div style="width:272px">${selectedRail}</div>`, 1440);
+    assert.deepEqual(
+      await page.locator(".session-title").evaluateAll((elements) =>
+        elements.map((element) => getComputedStyle(element).fontWeight),
+      ),
+      ["500", "400"],
+    );
 
     const hostA = host("host-a", "Alpha");
     const hostB = host("host-b", "Beta");
@@ -268,12 +315,94 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
         true,
         "390px touch header must not overflow horizontally",
       );
+
+      const drawer = renderToStaticMarkup(
+        createElement(
+          "div",
+          { className: "drawer-layer" },
+          createElement(
+            "aside",
+            { className: "rail rail--drawer" },
+            createElement(
+              "div",
+              { className: "rail-top" },
+              createElement("button", { className: "icon-button", title: "Close sessions" }, "x"),
+              createElement("div", { className: "rail-title" }, "Projects"),
+            ),
+            createElement(
+              "div",
+              { className: "rail-foot" },
+              createElement("span", { className: "rail-user" }, "touch"),
+            ),
+          ),
+        ),
+      );
+      await touchPage.setContent(`<style>${styles}</style>${drawer}`);
+      const closeBox = await touchPage.locator('[title="Close sessions"]').boundingBox();
+      assert.ok(closeBox && closeBox.width >= 44 && closeBox.height >= 44);
+      assert.equal(
+        await touchPage.locator(".rail--drawer").evaluate(
+          (element) => element.getBoundingClientRect().width,
+        ),
+        390,
+      );
+      assert.equal(
+        await touchPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        true,
+        "390px drawer must not overflow horizontally",
+      );
     } finally {
       await touchContext.close();
     }
 
     await render(header, 900);
     assert.notEqual(await page.locator(".workbench-meta").evaluate((element) => getComputedStyle(element).display), "none");
+
+    const composerMarkup = `
+      <div class="composer-zone">
+        <div class="composer">
+          <textarea class="composer-input" rows="1"></textarea>
+          <div class="composer-tools">
+            <button class="icon-button" title="Attach images"></button>
+            <button class="composer-chip">Default</button>
+          </div>
+          <div class="composer-actions">
+            <button class="icon-button icon-button--accent" disabled title="Send message"></button>
+          </div>
+        </div>
+        <div class="composer-menu composer-menu--permission" style="bottom: 54px">
+          <button class="composer-menu-item">Default</button>
+        </div>
+      </div>`;
+    await render(composerMarkup, 1440);
+    const composerInput = await page.locator(".composer-input").boundingBox();
+    assert.ok(composerInput && composerInput.height === 38, "desktop composer keeps one compact input row");
+    assert.equal(
+      await page.locator(".composer-tools .icon-button").evaluate(
+        (element) => element.getBoundingClientRect().width,
+      ),
+      28,
+    );
+    assert.deepEqual(
+      await page.locator(".composer-actions .icon-button--accent").evaluate((element) => {
+        const style = getComputedStyle(element);
+        return {
+          background: style.backgroundColor,
+          width: element.getBoundingClientRect().width,
+          opacity: style.opacity,
+        };
+      }),
+      { background: "rgba(0, 0, 0, 0)", width: 32, opacity: "1" },
+    );
+
+    await render(composerMarkup, 390);
+    const permissionMenu = await page.locator(".composer-menu--permission").boundingBox();
+    assert.ok(permissionMenu, "permission menu must render");
+    assert.ok(permissionMenu.x >= 0, "permission menu must not cross the left edge");
+    assert.ok(
+      permissionMenu.x + permissionMenu.width <= 390,
+      "permission menu must not cross the right edge",
+    );
 
     const settingsRow = renderToStaticMarkup(
       createElement(

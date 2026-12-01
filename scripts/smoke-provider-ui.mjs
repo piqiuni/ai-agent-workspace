@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -32,6 +32,13 @@ function start(entry, env, ipc = false) {
   });
   children.push(child);
   return child;
+}
+
+async function snapshot(page, name) {
+  const dir = process.env.SMOKE_SNAPSHOT_DIR;
+  if (!dir) return;
+  await mkdir(dir, { recursive: true });
+  await page.screenshot({ path: path.join(dir, `${name}.png`) });
 }
 
 async function ready(url, child) {
@@ -84,6 +91,15 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
       .locator(".workbench-title-text")
       .filter({ hasText: "Resource baseline conversation" })
       .waitFor();
+    if (width !== 390) {
+      const selectedTitle = page.locator(".rail .session-row--selected .session-title");
+      await selectedTitle.waitFor();
+      assert.equal(
+        await selectedTitle.evaluate((element) => getComputedStyle(element).fontWeight),
+        "500",
+      );
+    }
+    await snapshot(page, `session-${width}`);
     await page.reload();
     await empty.waitFor();
     if (width !== 390) {
@@ -144,6 +160,14 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
       const artifactsToggle = page.getByRole("button", { name: "Show artifacts", exact: true });
       await artifactsToggle.waitFor();
       assert.equal(await page.locator("aside.artifact-panel").count(), 0);
+      await artifactsToggle.click();
+      const inspector = page.locator("aside.artifact-panel");
+      await inspector.waitFor();
+      const inspectorBox = await inspector.boundingBox();
+      assert.ok(inspectorBox && inspectorBox.width <= 340);
+      await snapshot(page, "inspector-1440");
+      await page.getByRole("button", { name: "Close artifacts", exact: true }).click();
+      await inspector.waitFor({ state: "detached" });
     }
     assert.equal(await page.locator(".composer-capability .composer-capability-chip").count(), 0);
     assert.equal(await page.locator(".composer-capability-warning").count(), 0);
@@ -170,6 +194,21 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     await page.waitForFunction(
       () => document.querySelector('[aria-label="Message"]')?.value === "Review @src/example.ts ",
     );
+    if (width === 390) {
+      const modelChip = page.locator(".composer-chip--model");
+      await modelChip.click();
+      const modelMenu = page.locator(".composer-menu--model");
+      await modelMenu.waitFor();
+      const menuBox = await modelMenu.boundingBox();
+      assert.ok(menuBox, "composer menu must render");
+      assert.ok(menuBox.x >= 0, "composer menu must not cross the left edge");
+      assert.ok(
+        menuBox.x + menuBox.width <= 390,
+        "composer menu must not cross the right edge",
+      );
+      await page.keyboard.press("Escape");
+      await modelMenu.waitFor({ state: "detached" });
+    }
 
     const approvalRows = page.locator(".transcript-body .approval-row");
     fixture.send({ type: "approval-fixture", action: "publish", id: width, reason: "Fixture approval to expire" });
@@ -195,6 +234,7 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
       ? page.locator("aside.rail--drawer")
       : page.locator("aside.rail").first();
     await rail.waitFor();
+    await snapshot(page, `rail-${width}`);
     // Keep every rail query scoped to the Codex fixture. A fresh all-host
     // index waits on the fixture's live AGY connector and would wedge.
     await rail.getByLabel("Host", { exact: true }).selectOption(hosts.codex);
@@ -323,6 +363,10 @@ async function verifyTabletTouch(browser, url, storageState) {
     await page.getByRole("button", { name: "Open session list" }).click();
     const rail = page.locator("aside.rail--drawer");
     await rail.waitFor();
+    await snapshot(page, "rail-820-touch");
+    const closeDrawer = rail.getByRole("button", { name: "Close sessions", exact: true });
+    const closeBox = await closeDrawer.boundingBox();
+    assert.ok(closeBox && closeBox.width >= 44 && closeBox.height >= 44);
     const row = rail
       .locator(".session-row-wrap")
       .filter({ has: page.getByRole("button", { name: /Resource baseline conversation/ }) })

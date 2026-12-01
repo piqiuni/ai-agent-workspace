@@ -1,6 +1,6 @@
 # 开发进度
 
-- 2026-12-01 WP6.2b 显式 turn 活动与托盘完成/运行计数（未 commit/push、未安装/启动 App）：
+- 2026-12-01 WP6.2b 显式 turn 活动与托盘完成/运行计数（commit `12b332c` 已推送；未安装/启动 App）：
   `turn_activity` 只由 `HostConnection` 收到的显式 `turn/started`、`turn/completed`
   通知写入；重复 start 不会覆盖终态，成功完成只认 `status=completed`，失败/中断/取消
   不会计为完成。Host transport 关闭和 Gateway 启动时，未终结 turn 一律收敛为
@@ -22,7 +22,7 @@
   completions，并复用 `onOpenSession` 打开对应 Host/thread。审批徽标仍只计审批与
   失败，静音语义不变。Activity 行与其 Provider 数据保持只读；Open 复用常规
   `selectSession`，对 indexed session 会 PATCH 常规已读水位，因此不是零写动作。
-  验证：此前全量 `npm test` 415/415；第二轮定向 `turn-events` + `services`
+  验证：最终全量 `npm test` 421/421（初轮 415/415）；第二轮定向 `turn-events` + `services`
   7/7（含 505 running 与 pending 单次消费）、`npm run typecheck`、API fixture
   （精确 `runningCount`、
   started → running、completed → completions、缺失 Host 404）、
@@ -40,6 +40,16 @@
   （`build.rs` 的 `rustc-link-arg-tests` 或测试包装器注入），本轮只记录、未实施。
   边界：未做真实 Tauri 托盘闪烁/焦点和点击菜单运行态验收，未覆盖 AGY、Claude 或
   未通过 HostConnection 观察到的外部会话；WP6.2 主项仍进行中。
+- 2026-12-01 WP2.4a 第三轮 Rail/Composer/Inspector 视觉收敛：Rail 恢复未选标题 400、
+  选中标题 500 的层级，增加当前可见会话数，并压紧桌面 rail 顶部、筛选、项目行和会话
+  两行节奏；Composer 桌面输入高度 38px、手机保持 40px/16px，禁用发送按钮改为描边低强调，
+  菜单限制在视口内并支持 Escape；移动抽屉与 Inspector 增加宽度约束、滚动隔离、安全区，
+  触控关闭按钮至少 44px。无 API、会话状态或 Provider 行为变化。验证：
+  `npm run typecheck`、`npm run build`、`npm run smoke:providers`（1440px/390px/820px touch）、
+  `npm test` 421/421、`git diff --check`；截图在忽略目录
+  `artifacts/ui-snapshots-20261201-next/`，不入库。未验证物理触控或安装后的 Windows App。
+- 2026-12-01 WP6.2b 补充回归：最终工作区全量 `npm test` 为 421/421；在提交前完成
+  `npm run build` 与最新 UI 下 `npm run smoke:providers`（1440px、390px、820px touch）。
 - 2026-12-01 Windows `0.1.13` 可试用候选（未签名、未注册安装、未启动 App；未 git add/commit/push）：
   版本从 `0.1.12` 升至稳定 `0.1.13`，同步 `package.json`、`package-lock.json` 两处、
   `src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 自有包块与 `src-tauri/tauri.conf.json`；

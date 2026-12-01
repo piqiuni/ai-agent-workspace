@@ -570,7 +570,17 @@ export function Composer({
   };
 
   return (
-    <div className="composer-zone">
+    <div
+      className="composer-zone"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        if (menu === 'none' && !mentionOpen && !picker) return;
+        event.preventDefault();
+        setMenu('none');
+        setMentionOpen(false);
+        setPicker(null);
+      }}
+    >
       {pending.length > 0 ? (
         <div className="pending-list">
           {pending.map((message) => (
@@ -726,7 +736,7 @@ export function Composer({
       ) : null}
 
       {mentionOpen ? (
-        <div className="composer-picker composer-picker--mention">
+        <div className="composer-picker composer-picker--mention" id="composer-mention-picker">
           <div className="composer-picker-head">
             <Link2 size={12} aria-hidden="true" />
             <span>Conversations</span>
@@ -837,6 +847,9 @@ export function Composer({
                 type="button"
                 className={`composer-chip${permission === 'full' ? ' composer-chip--danger' : ''}`}
                 title="Permissions for the next turn"
+                aria-haspopup="menu"
+                aria-expanded={menu === 'permission'}
+                aria-controls="composer-menu-permission"
                 disabled={disabled}
                 onClick={() => setMenu(menu === 'permission' ? 'none' : 'permission')}
               >
@@ -853,6 +866,9 @@ export function Composer({
                 type="button"
                 className="composer-chip composer-chip--model"
                 title="Model for the next turn"
+                aria-haspopup="menu"
+                aria-expanded={menu === 'model'}
+                aria-controls="composer-menu-model"
                 disabled={disabled}
                 onClick={() => setMenu(menu === 'model' ? 'none' : 'model')}
               >
@@ -863,6 +879,9 @@ export function Composer({
                 type="button"
                 className="composer-chip composer-chip--effort"
                 title="Reasoning effort for the next turn"
+                aria-haspopup="menu"
+                aria-expanded={menu === 'effort'}
+                aria-controls="composer-menu-effort"
                 disabled={disabled}
                 onClick={() => setMenu(menu === 'effort' ? 'none' : 'effort')}
               >
@@ -875,6 +894,8 @@ export function Composer({
           <IconButton
             icon={Link2}
             label="Reference a conversation"
+            aria-expanded={mentionOpen}
+            aria-controls="composer-mention-picker"
             disabled={disabled}
             onClick={toggleMentionPicker}
           />
@@ -919,7 +940,10 @@ export function Composer({
       </div>
 
       {menu === 'permission' ? (
-        <div className="composer-menu composer-menu--permission">
+        <div
+          className="composer-menu composer-menu--permission"
+          id="composer-menu-permission"
+        >
           {[
             ['default', 'Default', 'Use the permissions already set for this session'],
             ['readonly', 'Read only', 'No writes, no commands'],
@@ -942,7 +966,7 @@ export function Composer({
       ) : null}
 
       {menu === 'model' ? (
-        <div className="composer-menu composer-menu--model">
+        <div className="composer-menu composer-menu--model" id="composer-menu-model">
           {models.length === 0 ? (
             <div className="composer-menu-empty">No models reported by this host</div>
           ) : (
@@ -981,7 +1005,7 @@ export function Composer({
       ) : null}
 
       {menu === 'effort' ? (
-        <div className="composer-menu composer-menu--effort">
+        <div className="composer-menu composer-menu--effort" id="composer-menu-effort">
           <div className="composer-menu-title">Reasoning effort</div>
           {effortOptions.length === 0 ? (
             <div className="composer-menu-empty">This model exposes no effort levels</div>

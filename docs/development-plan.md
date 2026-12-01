@@ -178,6 +178,15 @@ Composer 调整输入区与工具排的间距、chip 尺寸和圆形发送按钮
 `npm run build`、`npm run smoke:providers`（1440px/390px/820px touch），另以临时浏览器
 harness 确认 hover 前后会话时间元素位置不变；全量测试随后通过。截图保存在本机忽略目录
 `artifacts/ui-snapshots-20261201/`，不纳入仓库。
+
+**WP2.4a 第三轮 Rail/Composer/Inspector 收敛：**Rail 恢复未选会话标题 400、选中标题 500 的
+层级，增加当前可见会话数，并收紧桌面 rail 顶部、筛选、项目行和两行会话节奏；Composer
+桌面输入高度降至 38px、手机维持 40px/16px，禁用发送按钮改为低强调描边，菜单限制在视口内并
+支持 Escape；抽屉和 Inspector 增加视口宽度约束、滚动隔离与安全区，触控关闭按钮至少 44px。
+未改变会话/API 语义，保留原有 smoke 选择器。验证：`npm run typecheck`、`npm run build`、
+`npm run smoke:providers`（1440px/390px/820px touch）、`npm test`（421/421）、
+`git diff --check`；截图保存在忽略目录 `artifacts/ui-snapshots-20261201-next/`。
+未验证物理触控或已安装 Windows App。此视觉切片属于 WP2.4a，不改变 WP2 总项状态。
 - [x] WP2.5 Codex 同 Host 原生 fork 使用原生能力；跨 Host/Provider 的 Codex 与 AGY 分支使用带来源关系、可审查快照的上下文分支。
 - [ ] WP2.6 父子会话、委派任务和归档状态一致联动；归档级联与离线状态需明确，未完成的远端委派操作不得假报成功。
 
@@ -575,7 +584,7 @@ params/transcript，也不提供任何写入口。连接关闭时取消订阅，
   completions，并复用 `onOpenSession` 进入 Host/thread。Activity 数据本身只读；
   Open 复用常规选择路径，对 indexed session 会写常规已读水位，不是零写动作。
   审批徽标与静音语义不变。
-  验证：此前全量 `npm test` 415/415；第二轮定向 7/7（含 505 running 与 pending
+  验证：最终全量 `npm test` 421/421（初轮 415/415）；第二轮定向 7/7（含 505 running 与 pending
   单次消费）、`turn-events` 2/2、`activity-open` 5/5、`approval-inbox` 12/12、
   `npm run typecheck`、API fixture、`cargo check --lib`、
   `npm run smoke:approval-inbox`（1440px/390px，含真实活动行与导航）。
