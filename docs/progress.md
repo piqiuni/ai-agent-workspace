@@ -11,9 +11,11 @@
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
 - 回归：自动发现 90 个测试文件，`npm test` 593/593、`npm run typecheck`、`npm run build`、Rust 13/13 通过。
-- 候选：0.1.23 已完成 14/14 + 13/13 与真实 UIA Quit；正在做 Program Files 升级安装验收。
+- 交付：0.1.23 已升级安装到 `C:\Program Files\AI Agent Workspace`，首启/Diagnostics/
+  Settings Quit 真机通过；当前已安装但未运行，可双击使用。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
-- 阻塞：Daily Driver 真机首轮体验尚未完成；托盘 Quit 菜单仍未自动化（Settings Quit 已验证）；真实外部模型/Tier-2 SSH 仍未验收。
+- 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 仍未自动化（Settings Quit 已验证）；
+  自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
 - 下一步（冻结 M3/M4 新功能）：Windows 真机可用闭环 → 用户体验反馈修复 → 再落 WP8 reserve/dispatch + supervisor。
 - 详情与设计取舍：待办见 [development-plan.md](development-plan.md)，原因见 [docs/adr](adr/)。
 
@@ -44,6 +46,17 @@
     安装包 14/14、T1 lifecycle 13/13、MSI payload 与 web/dist 421/421 字节一致。
   - 已知缺陷：自定义 `AI_AGENT_WORKSPACE_PORT` 时 Tauri capability 仍只允许 8060/5173，
     桌面命令会不可用；生产 8060 正常。托盘菜单 Quit 仍无自动化证据。
+- 2026-12-02 Daily Driver 安装闭环（0.1.23）：
+  - 静默升级 exit 0；旧 ProductCode `{A6C83BE1...}` 移除，新 `{42D5BEBA...}` State 5，
+    UpgradeCode `{2718213F...}` 相同，WIX_UPGRADE_DETECTED + RemoveExistingProducts。
+  - 安装目录 `C:\Program Files\AI Agent Workspace`，File/ProductVersion 0.1.23，
+    5776 文件；升级前后用户数据均 586 文件、SHA `c5b282f1...7713`。
+  - 首启：App 139972 / Gateway 155056，health 200，setup-status required=false，
+    WebView2 版本 0.1.23；Diagnostics 显示 Codex `available · v0.171.0-alpha.13.2 ·
+    login unknown`、Claude/AGY `not configured`。
+  - Settings → Diagnostics → Quit app UIA 实际点击：App exit 0、Gateway stopped、
+    8060 释放、约 4.9s、无残留进程，未强杀。
+  - 最终用户数据 595 文件 59,137,714 B（正常日志/缓存增长），安装未重置。
 - 2026-12-02 0.1.22 候选与 CI 稳定化（提交 `9603d72`、`a9f1ddc`）：
   - Windows 0.1.22：MSI 124,871,582 B SHA-256
     `0c5a38f82958a1da5335c52aab996b94bda65875116e7fa1e22fcb12828e943c`；
