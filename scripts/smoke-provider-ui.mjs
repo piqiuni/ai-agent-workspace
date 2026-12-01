@@ -518,6 +518,61 @@ async function verifyEmptyWorkspace(browser, url, storageState) {
     );
     assert.deepEqual(hostErrors, []);
 
+    const sessionsFailure = await context.newPage();
+    sessionsFailure.setDefaultTimeout(12_000);
+    await sessionsFailure.route("**/api/sessions**", async (route) => {
+      const request = route.request();
+      if (request.method() === "GET" && new URL(request.url()).pathname === "/api/sessions") {
+        await route.abort("failed");
+        return;
+      }
+      await route.continue();
+    });
+    await sessionsFailure.goto(url);
+    const unavailableSessions = sessionsFailure.locator(".workbench-empty .workbench-start");
+    await unavailableSessions
+      .getByRole("heading", { level: 1, name: "Sessions unavailable", exact: true })
+      .waitFor();
+    assert.equal(
+      await unavailableSessions.getByRole("heading", { level: 1 }).innerText(),
+      "Sessions unavailable",
+    );
+    assert.equal(
+      await unavailableSessions.getByRole("button", { name: "Retry", exact: true }).count(),
+      1,
+    );
+    const railWarning = sessionsFailure.locator(".rail-list .rail-loading");
+    await railWarning.waitFor();
+    assert.match(await railWarning.innerText(), /Sessions could not be refreshed\./);
+    assert.equal(
+      await railWarning.getByRole("button", { name: "Retry", exact: true }).count(),
+      1,
+    );
+
+    const hostsFailure = await context.newPage();
+    hostsFailure.setDefaultTimeout(12_000);
+    await hostsFailure.route("**/api/hosts**", async (route) => {
+      const request = route.request();
+      if (request.method() === "GET" && new URL(request.url()).pathname === "/api/hosts") {
+        await route.abort("failed");
+        return;
+      }
+      await route.continue();
+    });
+    await hostsFailure.goto(url);
+    const unavailableHosts = hostsFailure.locator(".workbench-empty .workbench-start");
+    await unavailableHosts
+      .getByRole("heading", { level: 1, name: "Hosts unavailable", exact: true })
+      .waitFor();
+    assert.equal(
+      await unavailableHosts.getByRole("heading", { level: 1 }).innerText(),
+      "Hosts unavailable",
+    );
+    assert.equal(
+      await unavailableHosts.getByRole("button", { name: "Retry", exact: true }).count(),
+      1,
+    );
+
     const mobile = await browser.newContext({
       storageState,
       viewport: { width: 390, height: 844 },

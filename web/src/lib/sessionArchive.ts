@@ -27,6 +27,18 @@ export function unarchiveBlockedReason(session: SessionSummary): string | null {
   return 'This session is archived with an ancestor session. Restore that ancestor to bring it back.';
 }
 
+/**
+ * The rail has two mutually exclusive views: Active lists unarchived rows and
+ * Archived lists archived rows. A successful toggle must move the row between
+ * them, otherwise a restored row keeps looking archived in the Archived view.
+ */
+export function sessionFitsArchiveView(
+  session: SessionSummary,
+  archivedView: boolean,
+): boolean {
+  return (session.archived === true) === archivedView;
+}
+
 
 /** Short rail label for a ready fork, or `null` when there is no usable origin. */
 export function forkOriginLabel(session: SessionSummary): string | null {

@@ -19,12 +19,16 @@ export function QuickComposeView({ user }: { user: User }) {
   const [search, setSearch] = useState('');
   const [message, setMessage] = useState('');
   const [capability, setCapability] = useState<HostProviderCapability | null>(null);
+  const [capabilitySettledKey, setCapabilitySettledKey] = useState('');
   const [loading, setLoading] = useState(true);
   const [capabilityLoading, setCapabilityLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [warning, setWarning] = useState('');
   const [error, setError] = useState('');
   const messageRef = useRef<HTMLTextAreaElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const initialFocusDone = useRef(false);
+  const [focusMessageOnReady, setFocusMessageOnReady] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -83,9 +87,12 @@ export function QuickComposeView({ user }: { user: User }) {
         if (!active) return;
         setCapability(providers.find((item) => item.hostId === selected.hostId
           && item.provider === selected.provider) ?? null);
+        setCapabilitySettledKey(`${selected.hostId}:${selected.provider}`);
       })
       .catch(() => {
-        if (active) setCapability(null);
+        if (!active) return;
+        setCapability(null);
+        setCapabilitySettledKey(`${selected.hostId}:${selected.provider}`);
       })
       .finally(() => {
         if (active) setCapabilityLoading(false);
@@ -98,6 +105,26 @@ export function QuickComposeView({ user }: { user: User }) {
   const hostById = useMemo(() => new Map(hosts.map((host) => [host.id, host])), [hosts]);
   const canSend = quickComposeCanSend(selected?.provider, capability ?? undefined) && !capabilityLoading;
   const slashBlockReason = nativeSlashBlockReason(capability ?? undefined);
+
+  // The hotkey opens this window to type immediately. Wait for the default
+  // conversation's capability, then focus the composer when it can send. A
+  // blocked default must leave focus on search instead of a disabled textarea.
+  useEffect(() => {
+    if (initialFocusDone.current || loading) return;
+    const selectionKey = selected ? `${selected.hostId}:${selected.provider}` : '';
+    if (selected && capabilitySettledKey !== selectionKey) return;
+    initialFocusDone.current = true;
+    if (selected && canSend) messageRef.current?.focus();
+    else searchRef.current?.focus();
+  }, [loading, selected, capabilitySettledKey, canSend]);
+
+  // Clicking a result is an explicit intent to write. The textarea is still
+  // disabled until its capability resolves, so focus it after it becomes usable.
+  useEffect(() => {
+    if (!focusMessageOnReady || !canSend) return;
+    setFocusMessageOnReady(false);
+    messageRef.current?.focus();
+  }, [focusMessageOnReady, canSend]);
 
   const hide = () => {
     void desktopBridge.hideQuickCompose?.();
@@ -157,6 +184,7 @@ export function QuickComposeView({ user }: { user: User }) {
       <label className="quick-compose__search">
         <Search size={15} aria-hidden="true" />
         <input
+          ref={searchRef}
           aria-label="Search conversations"
           placeholder="Search conversations"
           value={search}
@@ -180,7 +208,7 @@ export function QuickComposeView({ user }: { user: User }) {
               onClick={() => {
                 setSelected(session);
                 setError('');
-                window.setTimeout(() => messageRef.current?.focus(), 0);
+                setFocusMessageOnReady(true);
               }}
             >
               <span className="quick-compose__result-main">

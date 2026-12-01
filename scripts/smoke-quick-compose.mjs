@@ -149,6 +149,11 @@ try {
   await page.getByText("Quick Compose", { exact: true }).waitFor();
   await page.getByText("Sending is not available for this Provider on the selected Host.").waitFor();
   assert.equal(await page.getByRole("textbox", { name: "Message" }).isDisabled(), true);
+  await page.waitForFunction(
+    () => document.activeElement?.getAttribute("aria-label") === "Search conversations",
+    null,
+    { timeout: 5_000 },
+  );
 
   const search = page.getByLabel("Search conversations");
   const searchResponse = page.waitForResponse((response) => {
@@ -163,6 +168,11 @@ try {
     const textarea = document.querySelector(".quick-compose__editor textarea");
     return textarea instanceof HTMLTextAreaElement && !textarea.disabled;
   });
+  await page.waitForFunction(
+    () => document.activeElement === document.querySelector(".quick-compose__editor textarea"),
+    null,
+    { timeout: 5_000 },
+  );
 
   await message.fill("/model");
   await page.keyboard.press("Control+Enter");

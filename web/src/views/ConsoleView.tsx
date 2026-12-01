@@ -64,7 +64,10 @@ import {
   type StreamPhase,
 } from '../lib/sse';
 import { TranscriptStore, type TurnView } from '../lib/transcriptStore';
-import { unarchiveBlockedReason } from '../lib/sessionArchive';
+import {
+  sessionFitsArchiveView,
+  unarchiveBlockedReason,
+} from '../lib/sessionArchive';
 import {
   capabilityBoundToHost,
   type BoundCapabilityDescriptor,
@@ -244,11 +247,13 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [structure, setStructure] = useState<TurnView[]>([]);
   const [hosts, setHosts] = useState<Host[]>([]);
   const [hostsLoading, setHostsLoading] = useState(true);
+  const [hostsLoadError, setHostsLoadError] = useState('');
   const [sessionsByHost, setSessionsByHost] = useState<Map<string, SessionSummary[]>>(new Map());
   const [projectsByHost, setProjectsByHost] = useState<Map<string, ProjectInfo[]>>(new Map());
   const [logicalProjects, setLogicalProjects] = useState<LogicalProject[]>([]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionsLoadError, setSessionsLoadError] = useState('');
   const [sessionsReloadKey, setSessionsReloadKey] = useState(0);
   const [indexFilterKey, setIndexFilterKey] = useState('');
   const [indexWarnings, setIndexWarnings] = useState<SessionIndexWarning[]>([]);
@@ -319,7 +324,13 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       ? sessionsByHost.get(selectedHostId)?.find((entry) => entry.id === selectedSessionId) ?? null
       : null;
   const selectedForkOrigin = selectedIndexedSession?.forkOrigin ?? session?.forkOrigin ?? null;
-  const indexWarning = summarizeSessionIndexWarnings(indexWarnings, hosts);
+  const indexWarning = sessionsLoadError
+    ? {
+        hosts: [],
+        summary: 'Sessions could not be refreshed.',
+        detail: sessionsLoadError,
+      }
+    : summarizeSessionIndexWarnings(indexWarnings, hosts);
   const attentionCount = attentionBadgeCount(attention);
 
   const startResize = (side: 'rail' | 'artifact', event: ReactPointerEvent<HTMLElement>) => {
@@ -410,12 +421,12 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
 
   const loadHosts = async () => {
     setHostsLoading(true);
-    setError('');
+    setHostsLoadError('');
     try {
       const result = await api.hosts();
       setHosts(result.hosts);
     } catch (cause) {
-      setError(messageOf(cause, 'Could not load hosts'));
+      setHostsLoadError(messageOf(cause, 'Could not load hosts'));
     } finally {
       setHostsLoading(false);
     }
@@ -553,6 +564,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       setSessionsByHost(new Map());
       setProjectsByHost(new Map());
       setIndexWarnings([]);
+      setSessionsLoadError('');
       return;
     }
     const activeHosts = hosts.filter((host) => host.enabled !== false);
@@ -560,6 +572,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       setSessionsByHost(new Map());
       setProjectsByHost(new Map());
       setIndexWarnings([]);
+      setSessionsLoadError('');
       return;
     }
     let active = true;
@@ -587,6 +600,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         })
         .then((result) => {
           if (!active) return;
+          setSessionsLoadError('');
           const warnings = result.warnings ?? [];
           setIndexWarnings(warnings);
           const next = new Map<string, SessionSummary[]>(
@@ -626,7 +640,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           if (!active) return;
           setSessionsLoading(false);
           setIndexWarnings([]);
-          setError(messageOf(cause, 'Could not load sessions'));
+          setSessionsLoadError(messageOf(cause, 'Could not load sessions'));
         });
     }, search ? 220 : 0);
 
@@ -1440,7 +1454,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                       }
                     : entry,
                 )
-                .filter((entry) => archivedView || !entry.archived),
+                .filter((entry) => sessionFitsArchiveView(entry, archivedView)),
             );
             return next;
           });
@@ -1583,7 +1597,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                   <span className="workbench-title-text">Projects</span>
                 </div>
                 <div className="workbench-meta">
-                  {hostsLoading ? 'Loading hosts' : scopeLabel}
+                  {hostsLoading
+                    ? 'Loading hosts'
+                    : hostsLoadError && hosts.length === 0
+                      ? 'Hosts unavailable'
+                      : scopeLabel}
                 </div>
               </>
             )}
@@ -1778,6 +1796,27 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                 <Spinner />
                 Loading hosts
               </span>
+            ) : hostsLoadError && hosts.length === 0 ? (
+              <section className="workbench-start" aria-label="Hosts unavailable">
+                <p className="workbench-start__scope">
+                  <Folder size={13} aria-hidden="true" />
+                  <span>Projects</span>
+                  <span aria-hidden="true">·</span>
+                  <Monitor size={13} aria-hidden="true" />
+                  <span>Hosts unavailable</span>
+                </p>
+                <h1>Hosts unavailable</h1>
+                <p className="workbench-start__detail">
+                  The Host list could not be loaded. Retry before adding or setting up a Host.
+                </p>
+                <button
+                  type="button"
+                  className="button button--small button--accent"
+                  onClick={() => void loadHosts()}
+                >
+                  Retry
+                </button>
+              </section>
             ) : hosts.length === 0 || visibleHosts.length === 0 ? (
               <section className="workbench-start" aria-label="Workspace overview">
                 <p className="workbench-start__scope">
@@ -1813,24 +1852,28 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                   <span>{scopeHostName}</span>
                 </p>
                 <h1>
-                  {matchEmpty
-                    ? 'No matching sessions'
-                    : visibleSessionCount > 0
-                      ? 'No session open'
-                      : archivedView
-                        ? 'No archived sessions'
-                        : 'No sessions yet'}
+                  {sessionsLoadError
+                    ? 'Sessions unavailable'
+                    : matchEmpty
+                      ? 'No matching sessions'
+                      : visibleSessionCount > 0
+                        ? 'No session open'
+                        : archivedView
+                          ? 'No archived sessions'
+                          : 'No sessions yet'}
                 </h1>
                 <p className="workbench-start__detail">
-                  {matchEmpty
-                    ? `${loadedSessionLabel} ${matchVerb} the current search and filters across ${loadedHostLabel}.`
-                    : visibleSessionCount > 0
-                      ? hasQuery
-                        ? `${loadedSessionLabel} ${matchVerb} the current search and filters across ${loadedHostLabel}. Choose one in Projects.`
-                        : `${loadedSessionLabel} loaded across ${loadedHostLabel}. Choose one in Projects.`
-                      : archivedView
-                        ? `0 archived sessions across ${loadedHostLabel}.`
-                        : `0 sessions loaded from ${loadedHostLabel}. Start one in ${scopeHostName}.`}
+                  {sessionsLoadError
+                    ? 'The session index could not be loaded. Retry to refresh the list.'
+                    : matchEmpty
+                      ? `${loadedSessionLabel} ${matchVerb} the current search and filters across ${loadedHostLabel}.`
+                      : visibleSessionCount > 0
+                        ? hasQuery
+                          ? `${loadedSessionLabel} ${matchVerb} the current search and filters across ${loadedHostLabel}. Choose one in Projects.`
+                          : `${loadedSessionLabel} loaded across ${loadedHostLabel}. Choose one in Projects.`
+                        : archivedView
+                          ? `0 archived sessions across ${loadedHostLabel}.`
+                          : `0 sessions loaded from ${loadedHostLabel}. Start one in ${scopeHostName}.`}
                 </p>
                 {sessionsLoading ? (
                   <p className="workbench-start__loading">
@@ -1838,7 +1881,15 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                     Loading sessions
                   </p>
                 ) : null}
-                {hasSearch ? (
+                {sessionsLoadError ? (
+                  <button
+                    type="button"
+                    className="button button--small button--accent"
+                    onClick={() => setSessionsReloadKey((key) => key + 1)}
+                  >
+                    Retry
+                  </button>
+                ) : hasSearch ? (
                   <button
                     type="button"
                     className="button button--small button--accent"

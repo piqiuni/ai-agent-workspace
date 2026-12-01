@@ -7,6 +7,7 @@ import {
   archiveAncestors,
   archiveOriginUnresolved,
   forkOriginLabel,
+  sessionFitsArchiveView,
   unarchiveBlockedReason,
 } from "../src/lib/sessionArchive";
 
@@ -86,6 +87,18 @@ test("an unreadable archive link fails closed instead of claiming no ancestor", 
     unarchiveBlockedReason(session({ archived: true, archivedByUnresolved: false })),
     null,
   );
+});
+
+test("a toggle moves restored rows back out of the Archived view", () => {
+  assert.equal(sessionFitsArchiveView(session({ archived: true }), true), true);
+  assert.equal(sessionFitsArchiveView(session({ archived: false }), true), false);
+  // Restored rows belong to Active only; this is what removed them from the
+  // Archived list after a successful PATCH instead of leaving a stale row.
+  assert.equal(sessionFitsArchiveView(session({ archived: false }), false), true);
+  assert.equal(sessionFitsArchiveView(session({ archived: true }), false), false);
+  // Older index rows may omit the flag; only an explicit true is archived.
+  assert.equal(sessionFitsArchiveView(session(), false), true);
+  assert.equal(sessionFitsArchiveView(session(), true), false);
 });
 
 test("the Console archive handler blocks inherited and unresolved PATCHes", () => {
