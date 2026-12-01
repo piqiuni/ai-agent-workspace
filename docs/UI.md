@@ -78,7 +78,10 @@ Accessibility:
 
 - Every icon-only button has `aria-label` and a `title`.
 - Focus ring visible on keyboard focus for all interactive controls.
-- Contrast >= 4.5:1 for body text on surfaces.
+- Normal text tokens target >= 4.5:1 on the surfaces where they are used.
+  `--faint` is `#858585`, measured at 4.54:1 on `--surface-hover` and 4.78:1
+  on `--surface-raised`; `--muted` is at least 4.91:1 there. Browser smoke does
+  not measure rendered pixels.
 
 ## Session rows (WP2.4 follow-up)
 
@@ -142,6 +145,34 @@ Archive action:
   next valid edit or send starts without the old error, and the warning never
   outlives the capability state that produced it.
 
+## Quiet workbench pass
+
+- Shared surface and text contrast tokens: `--surface`, `--surface-raised`,
+  `--surface-hover`, `--line-strong`, `--line-accent`, `--text-soft` and
+  `--danger-text`. Composer surfaces, selected session rows, workbench error
+  text and inspector hierarchy consume these tokens instead of local hex
+  values. Existing accent blue remains the only action accent.
+- The rail keeps the top header divider, the search band divider and the footer
+  boundary. Provider tabs and the filter disclosure drop their stacked rules;
+  spacing and hover/active surfaces keep those sections distinct.
+- Composer chips (permission, model and effort) are transparent low-emphasis
+  controls with a border only on hover/focus. Send remains the single filled
+  accent control; pending `Steer` is a ghost button. No send, queue, interrupt
+  or capability behavior changed. The default permission chip reads `Default`;
+  its menu row keeps the explanatory hint about the session's existing policy.
+- Inspector labels use one hierarchy: sentence-case section labels in muted
+  text, a stronger session title, and sentence-case 12px/500 detail labels.
+  Counts and metadata stay muted. This is a visual grouping change only.
+- Session titles are 13px/400 in the rail and 500 when selected. Selection uses
+  the `surface-raised` background and `line-strong` border without an accent
+  inset stripe; the row hit target is unchanged.
+- The 390px drawer/composer structure and shared breakpoints are unchanged, but
+  coarse-pointer geometry is larger: composer toolbar icon buttons and
+  permission/model/effort chips are 44px high with at least a 44px hit width;
+  archive actions are also 44px. The 820px touch smoke must remain clean.
+- Picker paths, empty text, placeholders, menu hints and effort labels consume
+  the shared muted/faint tokens instead of low-contrast local hex values.
+
 ## Reference notes (visual inspiration only)
 
 These are grounded observations from the upstream primary docs, not product
@@ -193,9 +224,9 @@ requirements and not copied behavior.
 - The visual pass keeps the quiet dark workbench while improving metadata
   contrast and selection hierarchy, restoring undefined surface/status tokens,
   and enlarging coarse-pointer composer/archive targets. Reduced-motion mode
-  disables the stream animation. These changes were browser-checked; 40px touch
-  targets do not claim strict 44pt compliance, and no physical phone or installed
-  WinApp was used for this pass.
+  disables the stream animation. That earlier pass used 40px targets and did not
+  claim strict 44pt compliance; the later quiet pass raises the current coarse
+  targets to 44px. No physical phone or installed WinApp was used.
 - Partial-index warnings appear in the rail and Recent sessions view with an
   explicit Retry action. Existing rows for a failed Host/Provider are retained
   only while the active search/filter signature is unchanged; a retained row
@@ -207,3 +238,11 @@ requirements and not copied behavior.
   but does not assert warning chrome; Recent sessions warning rendering, the
   stale-running downgrade, and retention/merge logic are covered by unit tests.
   WinApp install and native global-shortcut behavior were not tested.
+- Quiet workbench visual pass (2026-12-01): `npm run typecheck`, `npm run build`
+  and `node scripts/smoke-provider-ui.mjs` passed at 1440px, 390px and 820px
+  touch. Smoke covers the same interaction and no-horizontal-overflow checks as
+  the prior pass; it does not measure pixel contrast, typography rendering or
+  touch target size. Token contrast was checked numerically against the used
+  surfaces, not sampled from rendered pixels. No native app, physical phone or
+  screenshot comparison was used. The native build path is not affected by this
+  CSS pass; the separate 0.1.7 delivery remains unsigned and build-only.

@@ -141,6 +141,21 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
   active 数量；归档动作在触控设备常驻而非 hover-only；右侧 Inspector 初始与切换会话后默认关闭；
   AGY 蓝点仍按服务端状态显示。AGY 运行到结束的状态收敛是未验证状态规范，本 UI 切片未改状态逻辑。
   验收以桌面和 390px 浏览器检查为准，不以协议 smoke 代替。
+
+**WP2.4a Quiet workbench 视觉收敛：**新增共享 `surface` / `surface-raised` / `surface-hover` /
+`line-strong` / `line-accent` / `text-soft` / `danger-text` token，用于 composer、选中会话行、
+workbench 错误文本与 Inspector 层级；rail 保留顶部、搜索带和底部边界，仅去掉 provider tabs 与
+filter disclosure 的叠加横向分隔线；composer 的 permission/model/effort chip 改为透明低强调，
+hover/focus 才出现边框，Send 保持唯一实心 accent，pending Steer 改为 ghost；Inspector 标签
+保留 sentence case，统一为弱化 section / 强 session title / 12px 500 detail label 层级；会话标题
+普通态 13px/400、选中态 500，选中背景使用 `surface-raised` + `line-strong` 边框，不保留 accent
+inset；coarse-pointer 下 composer toolbar icon button、permission/model/effort chip 与 archive
+动作均为 44px 高，chip 至少 44px 宽；390px/820px 结构与共享断点不变，仅 coarse-pointer
+hit area 增大。`--faint` 提升到 `#858585`，picker path、
+empty、placeholder 与 menu hint 改用共享 muted/faint token；数值检查下 `--faint` 在实际 surface
+上最低 4.54:1，`--muted` 最低 4.91:1。验证：`npm run typecheck`、`npm run build`、
+`node scripts/smoke-provider-ui.mjs`（1440px、390px、820px touch）与 `git diff --check`；浏览器
+smoke 不包含像素级 contrast、字体渲染或物理触控验收。WP2 总项仍不完成。
 - [x] WP2.5 Codex 同 Host 原生 fork 使用原生能力；跨 Host/Provider 的 Codex 与 AGY 分支使用带来源关系、可审查快照的上下文分支。
 - [ ] WP2.6 父子会话、委派任务和归档状态一致联动；归档级联与离线状态需明确，未完成的远端委派操作不得假报成功。
 

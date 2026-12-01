@@ -1,5 +1,21 @@
 # 开发进度
 
+- 2026-12-01 Quiet workbench 视觉收敛完成：在 `theme.css` 增加共享
+  `surface`/`surface-raised`/`surface-hover`/`line-strong`/`line-accent`/`text-soft`/
+  `danger-text` token，并用于 composer、选中会话行、workbench 错误与 Inspector 层级。
+  rail 保留顶部、搜索带和底部边界，只去掉 provider tabs 与 filter disclosure 的叠加分隔线；
+  composer 的 permission/model/effort chip 改为透明低强调，仅 hover/focus 显示边框，Send 是
+  唯一实心 accent，pending Steer 改为 ghost。Inspector 标签去掉全大写并统一弱化 section、
+  强化 session title、12px 500 detail label 层级；会话标题普通态 13px/400、选中态 500，选中
+  行使用 `surface-raised` + `line-strong` 边框，不保留 accent inset。`--faint` 提升到
+  `#858585`，picker path/empty/placeholder 与 menu hint 改用共享 muted/faint token；数值检查
+  下 `--faint` 在实际 surface 上最低 4.54:1、`--muted` 最低 4.91:1。coarse-pointer 下
+  composer toolbar icon button、permission/model/effort chip 与 archive 动作均为 44px 高，
+  chip 至少 44px 宽；390px 抽屉/composer 结构与共享断点未改，但 coarse-pointer 目标尺寸
+  增大。未触碰 0.1.7 安装包或运行中的 App。
+  验证：`npm run typecheck`、`npm run build`、
+  `node scripts/smoke-provider-ui.mjs`（1440px、390px、820px touch）与 `git diff --check`。
+  浏览器 smoke 不验证像素级 contrast、字体渲染或物理触控尺寸；WP2/WP6 主项仍不完成。
 - 2026-12-01 Windows `0.1.7` build-only delivery：从 `2ee510c`（WP6.3b 已推送）出发，
   将 package、package-lock、Cargo、Cargo.lock 与 Tauri 版本同步到 `0.1.7`，并使用独立
   `CARGO_TARGET_DIR=artifacts/windows-0.1.7-wp63b-20261201/.cargo-target` 完成

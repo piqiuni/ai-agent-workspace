@@ -585,7 +585,7 @@ export function Composer({
               ) : (
                 <button
                   type="button"
-                  className="button button--small button--accent pending-steer"
+                  className="button button--small button--ghost pending-steer"
                   disabled={busy || disabled}
                   onClick={() => void steer(message)}
                 >
@@ -841,7 +841,7 @@ export function Composer({
                     ? 'Workspace'
                     : permission === 'readonly'
                       ? 'Read only'
-                      : 'Session default'}
+                      : 'Default'}
               </button>
               <button
                 type="button"
@@ -915,7 +915,7 @@ export function Composer({
       {menu === 'permission' ? (
         <div className="composer-menu composer-menu--permission">
           {[
-            ['default', 'Session default', 'Use the permissions already set for this session'],
+            ['default', 'Default', 'Use the permissions already set for this session'],
             ['readonly', 'Read only', 'No writes, no commands'],
             ['workspace', 'Workspace write', 'Write inside the workspace, ask beyond it'],
             ['full', 'Full access', 'No sandbox and no approvals'],

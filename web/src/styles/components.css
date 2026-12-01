@@ -5352,8 +5352,13 @@ body {
 @media (hover: none), (pointer: coarse) {
   .composer-tools .icon-button,
   .session-archive {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
+  }
+
+  .composer-tools .composer-chip {
+    min-width: 44px;
+    height: 44px;
   }
 
   .project-scope-group .session-row {
@@ -5388,4 +5393,179 @@ body {
   .summary-chevron {
     transition: none;
   }
+}
+
+/* Quiet workbench pass: one extra rail divider, quieter composer controls and a
+   compact inspector hierarchy. Layout dimensions and breakpoints stay intact. */
+.rail-providers,
+.rail-filters {
+  border-bottom: 0;
+}
+
+.composer {
+  border-color: var(--line-strong);
+  background: var(--surface);
+}
+
+.composer:focus-within {
+  border-color: var(--line-accent);
+  background: var(--surface-raised);
+}
+
+.composer-chip {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-soft);
+}
+
+.composer-chip:hover {
+  border-color: var(--line);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.composer-chip--danger {
+  border-color: transparent;
+  color: var(--danger);
+}
+
+.composer-chip-effort {
+  background: transparent;
+  color: var(--muted);
+}
+
+.composer-chip.is-active {
+  border-color: var(--line);
+  background: var(--raised);
+  color: var(--text);
+}
+
+.composer-capability-chip {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.composer-capability-chip--warn {
+  border-color: rgba(224, 108, 117, 0.34);
+  color: var(--danger-text);
+}
+
+.artifact-title,
+.artifact-section-title,
+.detail-section-label {
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.artifact-title,
+.artifact-section-title {
+  color: var(--muted);
+}
+
+.artifact-section-title {
+  margin-bottom: 6px;
+}
+
+.artifact-session {
+  padding: 10px 12px;
+  border-bottom-color: var(--line);
+}
+
+.artifact-session-title {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.artifact-session-meta,
+.artifact-count {
+  color: var(--muted);
+}
+
+.detail-label {
+  color: var(--text-soft);
+  font-weight: 500;
+}
+
+.detail-section-label {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.session-title {
+  color: var(--text-soft);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.session-row:hover {
+  background: var(--surface-hover);
+}
+
+.session-row--selected {
+  border-color: var(--line-strong);
+  background: var(--surface-raised);
+  box-shadow: none;
+}
+
+.session-row--selected .session-title {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.composer-picker {
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+.composer-picker-head,
+.composer-picker-search {
+  border-bottom-color: var(--line);
+}
+
+.composer-picker-head,
+.composer-picker-item {
+  color: var(--text-soft);
+}
+
+.composer-picker-item:hover,
+.composer-picker-item.is-active {
+  background: var(--surface-hover);
+}
+
+.composer-picker-item svg,
+.composer-picker-path,
+.composer-picker-empty,
+.composer-picker-search,
+.composer-picker-search input::placeholder {
+  color: var(--faint);
+}
+
+.composer-picker-error {
+  color: var(--danger-text);
+}
+
+.composer-menu {
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+.composer-menu-item {
+  color: var(--text-soft);
+}
+
+.composer-menu-item:hover {
+  background: var(--surface-hover);
+}
+
+.composer-menu-hint,
+.composer-effort-label,
+.composer-chip-effort-key {
+  color: var(--muted);
+}
+
+.composer-effort-row {
+  border-top-color: var(--line);
 }

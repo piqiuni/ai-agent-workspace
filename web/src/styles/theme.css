@@ -4,14 +4,21 @@
   --rail: #101010;
   --raised: #161616;
   --hover: #1b1b1b;
+  --surface: #121416;
+  --surface-raised: #16191c;
+  --surface-hover: #1b1e21;
   --line: #262626;
+  --line-strong: #30363b;
+  --line-accent: #3e667e;
   --text: #e8e8e8;
+  --text-soft: #b8b8b8;
   --muted: #8b8b8b;
-  --faint: #7f7f7f;
+  --faint: #858585;
   --accent: #339cff;
   --accent-hover: #248ee9;
   --accent-soft: rgba(51, 156, 255, 0.12);
   --danger: #e06c75;
+  --danger-text: #f0a9ac;
   --danger-soft: rgba(224, 108, 117, 0.09);
   --ok: #7fbd8a;
   --warn: #d8b26a;
@@ -241,7 +248,7 @@ a:hover {
   padding: 5px 9px 5px 14px;
   border-bottom: 1px solid rgba(224, 108, 117, 0.35);
   background: var(--danger-soft);
-  color: #f0a9ac;
+  color: var(--danger-text);
   font-size: 11px;
 }
 
