@@ -164,10 +164,26 @@ function memoryLockPath(root: string): string {
   return path.join(root, `.${MEMORY_APPLY_DOCUMENT}.apply.lock`);
 }
 
+/** Stable, non-reversible identity so diagnostics never echo a workspace path. */
+function memoryRootIdentity(root: string): string {
+  return crypto.createHash("sha256").update(root).digest("hex").slice(0, 12);
+}
+
+/** Error identity only: messages can embed absolute paths. */
+function memoryDiagnosticCode(error: unknown): string {
+  if (error && typeof error === "object") {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === "string" || typeof code === "number") return String(code).slice(0, 40);
+    const name = (error as { name?: unknown }).name;
+    if (typeof name === "string" && name) return name.slice(0, 40);
+  }
+  return typeof error === "string" ? error.slice(0, 40) : "unknown";
+}
+
 function logMemoryWriteFailure(operation: string, root: string, reason: string): void {
   try {
     process.stderr.write(
-      `[memory-write] ${JSON.stringify({ operation, root, reason })}\n`,
+      `[memory-write] ${JSON.stringify({ operation, rootHash: memoryRootIdentity(root), reason })}\n`,
     );
   } catch {
     /* diagnostics are best-effort */
@@ -214,7 +230,7 @@ async function acquireLocalWriteLock(
         logMemoryWriteFailure(
           "local_lock_open",
           root,
-          error instanceof Error ? error.message : "lock open failed",
+          memoryDiagnosticCode(error),
         );
         throw new MemoryApplyError("write_failed", "memory_write_failed");
       }
@@ -222,8 +238,9 @@ async function acquireLocalWriteLock(
       if (stat && Date.now() - stat.mtimeMs > staleMs) {
         try {
           fs.unlinkSync(lockPath);
-        } catch {
+        } catch (error) {
           /* another process may have reclaimed it first */
+          logMemoryWriteFailure("local_lock_reclaim_unlink", root, memoryDiagnosticCode(error));
         }
         continue;
       }
@@ -240,18 +257,20 @@ async function acquireLocalWriteLock(
     } catch (error) {
       try {
         fs.closeSync(handle);
-      } catch {
+      } catch (error) {
         /* the handle is already unusable */
+        logMemoryWriteFailure("local_lock_handle_close", root, memoryDiagnosticCode(error));
       }
       try {
         fs.unlinkSync(lockPath);
-      } catch {
+      } catch (error) {
         /* best-effort lock cleanup */
+        logMemoryWriteFailure("local_lock_abandon_unlink", root, memoryDiagnosticCode(error));
       }
       logMemoryWriteFailure(
         "local_lock_write",
         root,
-        error instanceof Error ? error.message : "lock write failed",
+        memoryDiagnosticCode(error),
       );
       throw new MemoryApplyError("write_failed", "memory_write_failed");
     }
@@ -259,14 +278,16 @@ async function acquireLocalWriteLock(
     return () => {
       try {
         fs.closeSync(handle);
-      } catch {
+      } catch (error) {
         /* already closed */
+        logMemoryWriteFailure("local_lock_release_close", root, memoryDiagnosticCode(error));
       }
       try {
         // Never delete a lock another process owns after a stale takeover.
         if (fs.readFileSync(lockPath, "utf8") === token) fs.unlinkSync(lockPath);
-      } catch {
+      } catch (error) {
         /* the lock may already be gone */
+        logMemoryWriteFailure("local_lock_release_unlink", root, memoryDiagnosticCode(error));
       }
     };
   }
@@ -301,6 +322,7 @@ function canonicalWorkspaceRoot(scope: MemoryApplyScope): string {
         : fs.realpathSync(scope.root);
     normalizeHostAbsolutePath(canonical, scope.semantics);
   } catch {
+    // A root that cannot be canonicalized is surfaced as `path_unverified`.
     throw new MemoryApplyError("path_unverified", "workspace root is not readable");
   }
   if (!isHostPathWithinScope(scope.root, canonical, scope.semantics)) {
@@ -394,14 +416,19 @@ function writeLocalAtomic(
   } catch (error) {
     try {
       fs.rmSync(temporary, { force: true });
-    } catch {
+    } catch (cleanupError) {
       /* the temporary file may already have been renamed */
+      logMemoryWriteFailure(
+        "local_tmp_cleanup",
+        confirmedRoot,
+        memoryDiagnosticCode(cleanupError),
+      );
     }
     if (error instanceof MemoryApplyError) throw error;
     logMemoryWriteFailure(
       "local_rename",
       confirmedRoot,
-      error instanceof Error ? error.message : "memory write failed",
+      memoryDiagnosticCode(error),
     );
     throw new MemoryApplyError(
       "write_failed",
@@ -571,6 +598,7 @@ async function applySsh(
   try {
     registeredRoot = normalizeHostAbsolutePath(scope.root, scope.semantics);
   } catch {
+    // Normalization failure is surfaced as `path_unverified`; no raw path is logged.
     throw new MemoryApplyError(
       "path_unverified",
       "workspace root cannot be normalized for this host",

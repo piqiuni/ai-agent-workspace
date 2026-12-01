@@ -23,6 +23,33 @@ const MAX_TRANSCRIPT_ITEM_TEXT = 8000;
 const MAX_TRANSCRIPT_RECORDS = 20_000;
 const CLAUDE_NATIVE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
+function logClaudeDiagnostic(
+  context: string,
+  code: string,
+  extra: Record<string, unknown> = {},
+): void {
+  try {
+    process.stderr.write(`[claude] ${JSON.stringify({ context, code, ...extra })}\n`);
+  } catch {
+    /* diagnostics are best-effort */
+  }
+}
+
+/** Error identity only: messages can embed transcript or home paths. */
+function claudeDiagnosticCode(error: unknown): string {
+  if (error && typeof error === "object") {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === "string" || typeof code === "number") return String(code).slice(0, 40);
+    const name = (error as { name?: unknown }).name;
+    if (typeof name === "string" && name) return name.slice(0, 40);
+  }
+  return typeof error === "string" ? error.slice(0, 40) : "unknown";
+}
+
+function isMissingPathError(error: unknown): boolean {
+  return (error as { code?: unknown } | null)?.code === "ENOENT";
+}
+
 export class ClaudeTranscriptError extends Error {
   readonly status: number;
   readonly code: string;
@@ -89,6 +116,7 @@ export function parseClaudeSessionTail(
   let preview = "";
   let createdAt: number | null = null;
   let updatedAt: number | null = null;
+  let malformedLines = 0;
 
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
@@ -96,6 +124,8 @@ export function parseClaudeSessionTail(
     try {
       entry = JSON.parse(line) as Record<string, unknown>;
     } catch {
+      /* malformed JSONL lines are reported once per file below */
+      malformedLines += 1;
       continue;
     }
     if (typeof entry.cwd === "string" && entry.cwd.trim()) cwd = entry.cwd;
@@ -121,6 +151,9 @@ export function parseClaudeSessionTail(
     preview = body;
   }
 
+  if (malformedLines > 0) {
+    logClaudeDiagnostic("session_tail_parse", "invalid_json", { skipped: malformedLines });
+  }
   const resolvedTitle = title || firstUserText || "Claude Code session";
   return {
     id: `claude:${nativeId}`,
@@ -176,7 +209,10 @@ export function discoverClaudeSessionsFromHome(
   let projects: fs.Dir;
   try {
     projects = fs.opendirSync(root);
-  } catch {
+  } catch (error) {
+    if (!isMissingPathError(error)) {
+      logClaudeDiagnostic("session_discovery_root", claudeDiagnosticCode(error));
+    }
     return [];
   }
 
@@ -197,7 +233,8 @@ export function discoverClaudeSessionsFromHome(
       let files: fs.Dir;
       try {
         files = fs.opendirSync(path.join(root, project.name));
-      } catch {
+      } catch (error) {
+        logClaudeDiagnostic("session_discovery_project", claudeDiagnosticCode(error));
         continue;
       }
       try {
@@ -218,8 +255,9 @@ export function discoverClaudeSessionsFromHome(
               id: nativeId,
               updatedAt: fs.statSync(absolute).mtimeMs,
             });
-          } catch {
+          } catch (error) {
             /* a session may disappear while the directory is being scanned */
+            logClaudeDiagnostic("session_discovery_stat", claudeDiagnosticCode(error));
           }
         }
       } finally {
@@ -236,7 +274,8 @@ export function discoverClaudeSessionsFromHome(
     .map(({ path: filePath, id, updatedAt }) => {
       try {
         return parseClaudeSessionTail(readTail(filePath), id, updatedAt);
-      } catch {
+      } catch (error) {
+        logClaudeDiagnostic("session_discovery_read", claudeDiagnosticCode(error));
         return null;
       }
     })
@@ -404,7 +443,17 @@ function findClaudeSessionFileFromHome(
   let projects: fs.Dir;
   try {
     projects = fs.opendirSync(root);
-  } catch {
+  } catch (error) {
+    if (!isMissingPathError(error)) {
+      // A missing Claude home is "not found"; any other IO failure is upstream.
+      const code = claudeDiagnosticCode(error);
+      logClaudeDiagnostic("session_find_root", code);
+      throw new ClaudeTranscriptError(
+        "could not read Claude Code session directory",
+        502,
+        "upstream_failed",
+      );
+    }
     return null;
   }
 
@@ -420,7 +469,8 @@ function findClaudeSessionFileFromHome(
       let files: fs.Dir;
       try {
         files = fs.opendirSync(path.join(root, project.name));
-      } catch {
+      } catch (error) {
+        logClaudeDiagnostic("session_find_project", claudeDiagnosticCode(error));
         continue;
       }
       try {
@@ -433,7 +483,16 @@ function findClaudeSessionFileFromHome(
           try {
             const stat = fs.statSync(absolute);
             return { path: absolute, updatedAt: stat.mtimeMs, size: stat.size };
-          } catch {
+          } catch (error) {
+            if (!isMissingPathError(error)) {
+              const code = claudeDiagnosticCode(error);
+              logClaudeDiagnostic("session_find_stat", code);
+              throw new ClaudeTranscriptError(
+                "could not stat Claude Code session transcript",
+                502,
+                "upstream_failed",
+              );
+            }
             return null;
           }
         }
@@ -632,6 +691,7 @@ export function parseClaudeTranscript(
   const turns: TranscriptTurn[] = [];
   let current: TranscriptTurn | null = null;
   let records = 0;
+  let malformedLines = 0;
 
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
@@ -641,6 +701,8 @@ export function parseClaudeTranscript(
     try {
       entry = JSON.parse(line) as Record<string, unknown>;
     } catch {
+      /* malformed JSONL lines are reported once per transcript below */
+      malformedLines += 1;
       continue;
     }
     if (!entry || typeof entry !== "object") continue;
@@ -690,6 +752,9 @@ export function parseClaudeTranscript(
         : null;
   }
 
+  if (malformedLines > 0) {
+    logClaudeDiagnostic("session_transcript_parse", "invalid_json", { skipped: malformedLines });
+  }
   const summary = parseClaudeSessionTail(text, nativeId, updatedAt);
   return {
     session: summary,
@@ -736,7 +801,8 @@ export async function readClaudeTranscript(
       config.kind === "local"
         ? readLocalTranscript(file.path)
         : readRemoteTranscript(config, file);
-  } catch {
+  } catch (error) {
+    logClaudeDiagnostic("session_read", claudeDiagnosticCode(error));
     throw new ClaudeTranscriptError(
       "could not read Claude Code session transcript",
       502,

@@ -65,6 +65,17 @@ function logManagedDiagnostic(message: string): void {
   }
 }
 
+/** Error identity only: never include `message`, which may embed a path. */
+function managedDiagnosticCode(error: unknown): string {
+  if (error && typeof error === "object") {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === "string" || typeof code === "number") return String(code).slice(0, 40);
+    const name = (error as { name?: unknown }).name;
+    if (typeof name === "string" && name) return name.slice(0, 40);
+  }
+  return typeof error === "string" ? error.slice(0, 40) : "unknown";
+}
+
 export interface HostState {
   status: HostStatus;
   lastSeenAt: number | null;
@@ -231,15 +242,17 @@ export async function runRemoteAsync(
       timedOut = true;
       try {
         child?.kill("SIGTERM");
-      } catch {
+      } catch (error) {
         /* best-effort bounded probe */
+        logManagedDiagnostic(`probe_sigterm_failed code=${managedDiagnosticCode(error)}`);
       }
       finish(null);
       setTimeout(() => {
         try {
           child?.kill("SIGKILL");
-        } catch {
+        } catch (error) {
           /* the probe was already abandoned */
+          logManagedDiagnostic(`probe_sigkill_failed code=${managedDiagnosticCode(error)}`);
         }
       }, 1_000);
     }, timeoutMs);
@@ -432,8 +445,9 @@ export class HostConnection {
     for (const listener of this.observedListeners) {
       try {
         listener(event, cursor);
-      } catch {
+      } catch (error) {
         // Observation consumers are read-only and must not alter transport state.
+        logManagedDiagnostic(`observer_listener_failed code=${managedDiagnosticCode(error)}`);
       }
     }
   }
@@ -463,9 +477,10 @@ export class HostConnection {
         errorKind: next === "online" ? null : classifyHostError(error ?? this.state.error, next),
         error: message,
       });
-    } catch {
+    } catch (error) {
       // History is best-effort. A storage failure must never change a live
       // connection's settled state or turn a successful handshake into an error.
+      logManagedDiagnostic(`host_history_write_failed code=${managedDiagnosticCode(error)}`);
     }
   }
 
@@ -519,8 +534,9 @@ export class HostConnection {
           at: failure.at,
         });
       }
-    } catch {
+    } catch (error) {
       // Failure history is best-effort; never change live transport semantics.
+      logManagedDiagnostic(`turn_failure_write_failed code=${managedDiagnosticCode(error)}`);
     }
     if (notification.method === "serverRequest/resolved") {
       const { requestId, threadId } = notification.params;
@@ -547,8 +563,9 @@ export class HostConnection {
               at: observed.at,
             });
           }
-        } catch {
+        } catch (error) {
           // Activity history is best-effort; live notifications must still flow.
+          logManagedDiagnostic(`turn_activity_write_failed code=${managedDiagnosticCode(error)}`);
         }
       }
       this.emitObserved(observed);
@@ -647,8 +664,9 @@ export class HostConnection {
             if (getHost(this.host.userId, this.host.id)) {
               markHostTurnActivityUnknown(this.host.userId, this.host.id);
             }
-          } catch {
+          } catch (error) {
             // Activity cleanup is best-effort and must not alter transport state.
+            logManagedDiagnostic(`turn_activity_unknown_failed code=${managedDiagnosticCode(error)}`);
           }
           void this.stopManagedChildren();
         }
@@ -732,16 +750,19 @@ export class HostConnection {
     });
     this.trackManagedChild(child);
     const started = this.runtime.now();
+    let lastReadyCode = "none";
     while (this.runtime.now() - started < 15_000) {
       await this.runtime.sleep(250);
       this.assertManagedChildRunning(child, "codex app-server");
       try {
         const response = await this.runtime.fetch(`http://127.0.0.1:${port}/readyz`);
         if (response.ok) return this.openManagedWebSocket(`ws://127.0.0.1:${port}`, token);
-      } catch {
+      } catch (error) {
         /* not ready yet */
+        lastReadyCode = managedDiagnosticCode(error);
       }
     }
+    logManagedDiagnostic(`managed_app_server_not_ready code=${lastReadyCode}`);
     throw new Error("managed Codex app-server did not become ready");
   }
 
@@ -784,6 +805,7 @@ export class HostConnection {
     const url = `ws://127.0.0.1:${localPort}`;
     try {
       const started = this.runtime.now();
+      let lastReadyCode = "none";
       while (this.runtime.now() - started < 15_000) {
         await this.runtime.sleep(250);
         this.assertManagedChildRunning(server, "remote Codex app-server SSH session");
@@ -797,10 +819,12 @@ export class HostConnection {
             this.managedTerminalUrl = url;
             return await this.openManagedWebSocket(url, token);
           }
-        } catch {
+        } catch (error) {
           /* wait for the remote listener and forward */
+          lastReadyCode = managedDiagnosticCode(error);
         }
       }
+      logManagedDiagnostic(`remote_app_server_not_ready code=${lastReadyCode}`);
       throw new Error("remote Codex app-server was not reachable through the SSH forward");
     } catch (error) {
       await this.stopManagedChildren();
@@ -851,8 +875,9 @@ export class HostConnection {
         if (child.exitCode !== null) continue;
         try {
           child.kill();
-        } catch {
+        } catch (error) {
           /* best-effort process cleanup */
+          logManagedDiagnostic(`managed_child_kill_failed code=${managedDiagnosticCode(error)}`);
         }
       }
       await Promise.all(children.map((child) => new Promise<void>((resolve) => {
@@ -883,9 +908,9 @@ export class HostConnection {
   private retainRemoteCleanup(entry: ManagedRemoteCleanup): void {
     if (this.remoteCleanups.some((current) => current.pidFile === entry.pidFile)) return;
     if (this.remoteCleanups.length >= MAX_RETAINED_REMOTE_CLEANUPS) {
-      const dropped = this.remoteCleanups.shift();
+      this.remoteCleanups.shift();
       logManagedDiagnostic(
-        `dropping unconfirmed remote cleanup ${dropped?.pidFile ?? "<unknown>"} after ${MAX_RETAINED_REMOTE_CLEANUPS} retained identities`,
+        `dropping unconfirmed remote cleanup after ${MAX_RETAINED_REMOTE_CLEANUPS} retained identities`,
       );
     }
     this.remoteCleanups.push(entry);
@@ -928,14 +953,13 @@ export class HostConnection {
       if (!confirmed && cleanup.exitCode === null) {
         try {
           cleanup.kill();
-        } catch {
+        } catch (error) {
           /* the Gateway must not wait indefinitely for SSH cleanup */
+          logManagedDiagnostic(`remote_cleanup_kill_failed code=${managedDiagnosticCode(error)}`);
         }
       }
     } catch (error) {
-      logManagedDiagnostic(
-        `remote cleanup could not start for ${entry.pidFile}: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      logManagedDiagnostic(`remote_cleanup_start_failed code=${managedDiagnosticCode(error)}`);
     }
     if (confirmed) {
       this.remoteCleanups = this.remoteCleanups.filter(
@@ -944,7 +968,7 @@ export class HostConnection {
       return;
     }
     logManagedDiagnostic(
-      `remote cleanup unconfirmed for ${entry.pidFile} (attempt ${entry.attempts}/${MAX_REMOTE_CLEANUP_ATTEMPTS})`,
+      `remote cleanup unconfirmed (attempt ${entry.attempts}/${MAX_REMOTE_CLEANUP_ATTEMPTS})`,
     );
   }
 
@@ -1020,8 +1044,11 @@ export class HostConnection {
     try {
       entry.transport.respond(entry.nativeId, result);
       if (this.transport !== entry.transport || entry.transport.closed) outcome = "outcome_unknown";
-    } catch {
+    } catch (error) {
       outcome = "outcome_unknown";
+      logManagedDiagnostic(
+        `request_response_write_failed context=${entry.request.method} code=${managedDiagnosticCode(error)}`,
+      );
     } finally {
       if (this.pendingRequests.has(id)) this.invalidateRequest(entry.request);
     }
@@ -1039,8 +1066,9 @@ export class HostConnection {
       if (getHost(this.host.userId, this.host.id)) {
         markHostTurnActivityUnknown(this.host.userId, this.host.id);
       }
-    } catch {
+    } catch (error) {
       // Activity cleanup is best-effort.
+      logManagedDiagnostic(`turn_activity_unknown_close_failed code=${managedDiagnosticCode(error)}`);
     }
     if (transport) {
       transport.close();
