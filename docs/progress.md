@@ -1,5 +1,24 @@
 # 开发进度
 
+- 2026-12-01 WP1.5b T1 Tauri 首启测试变体实测（docs-only 记录；不是正式 MSI 验收）：
+  来源干净 `HEAD 9d61863`（`0.1.15`）。以临时 `--config` 只覆盖独立 identifier
+  `com.piqiuni.aiagentworkspace.t1acceptance`、绝对 `appDirectoriesOverride` 与
+  隐藏窗口标题，`--no-bundle` 构建；产物仅在
+  `artifacts/windows-0.1.15-tauri-first-launch-t1-20261201/`，exe SHA-256
+  `0C8D4AA5D7CB86F1586DC9FE3DFC0F0DDD15208C7431B04D4036D22F4A7A59A4`。运行时
+  隔离端口 `23996` health `{"ok":true,"product":"ai-agent-workspace","version":
+  "0.1.15"}`，`/api/auth/setup-status` 为 `{"required":true}`；窗口枚举见真实
+  `Tauri Window`（标题 `AI Agent Workspace [T1 first-launch acceptance 0.1.15]`、
+  visible=False）、`tray_icon_app` 与 `global_hotkey_app`；`msedgewebview2.exe`
+  使用 `<app-root>\EBWebView`，History/Cache 含 `127.0.0.1:23996`；Gateway 子进程
+  使用变体自带 runtime，日志含 listening 与 health check passed；
+  `CTRL+SHIFT+SPACE` 启动前空闲、运行中探测返回 `1409`。生产 profile 625 项元数据
+  运行前/中/后 SHA-256 均为 `B966B3BD...`，8060 前后空闲。
+  终止时强制结束父进程，Gateway 子进程未随父进程退出、`23996` 仍监听；已按测试
+  PID 定向清理子进程后释放端口。正常托盘 Quit 未测。
+  边界：T1 只是测试变体，不是用户安装版本；未重打/未安装 MSI/NSIS，未验收正式
+  MSI 桌面首启、注册式安装/升级/卸载、托盘 Quit、单实例转发、全新用户/VM 或完整
+  DOM 交互。Issue #17 / Project 状态同步；本轮不改代码、不加 artifacts。
 - 2026-12-01 P1 Workspace verification 成功/失败竞态保护 + Windows 0.1.15 候选（提交并推送）：
   验证路由在 bounded probe 前记录 Host `updatedAt`、Workspace 身份与 `cwd`、
   PathMapping 快照。成功分支通过 `commitVerifiedPathReport` 先复核这些状态仍当前，

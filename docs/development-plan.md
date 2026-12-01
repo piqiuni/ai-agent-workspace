@@ -131,7 +131,9 @@ shell launch 报告 `unsupported`，因为产品数据目录固定，脚本无 `
 - [x] 新建首个 Codex 会话前检查 Host 上 Codex CLI 的路径、版本与登录/运行就绪状态；仅在 CLI 明确缺失时阻止创建并说明安装/配置路径，未知、未登录或探测失败显示警告并允许尝试，不展示误导性的“可用”状态。
 - [x] 新用户隔离验收覆盖（浏览器级即时帧，证据 `artifacts/wp15b-firstuse-browser-20261201/`）：创建管理员 → 配置/发现 Local Host → 检查 CLI readiness → 选择已验证 Workspace → 创建会话；缺少 CLI 和未登录两种路径均可诊断，修复后能重新检查。
 - [ ] 首个会话的首条消息与刷新恢复：浏览器 run 已创建 `Untitled session`，但未发送消息，重载后索引为 0；不得据此宣称持久化索引、已登录或模型可用。
-- [ ] 为 Tauri 首启增加不触碰真实用户 `%LOCALAPPDATA%` 与既有进程的桌面运行验收方式；未建立数据目录隔离之前，不在当前用户配置上直接启动候选包。
+- [x] Tauri 首启**测试变体**实测（2026-12-01，T1）：临时 `--config` 只覆盖独立 identifier、绝对 `appDirectoriesOverride` 和隐藏窗口标题，`--no-bundle` 构建；真实 Tauri 窗口/WebView2/Gateway/托盘/全局快捷键均在隔离根下启动。证据 `artifacts/windows-0.1.15-tauri-first-launch-t1-20261201/TEST-INFO.txt`。该变体不是用户安装版本。
+- [ ] 把 T1 手工步骤固化为仓库内验收脚本，并覆盖强制终止后的 Gateway 回收；正常托盘 Quit 尚未测试。
+- [ ] **正式 MSI 桌面首启与注册式安装/升级/卸载**仍未验收；T1 不替代正式包首启，也不证明托盘 Quit、单实例转发或升级/卸载。
 
 **WP1.5b 已实现切片（2026-12-01）：**
 
@@ -182,8 +184,30 @@ shell launch 报告 `unsupported`，因为产品数据目录固定，脚本无 `
   索引 0，不声称持久化索引/已登录/模型可用/Tauri 首启。未使用真实凭据、真实 CLI
   probe 或模型请求。
 - 未完成边界：首个会话的首条消息与刷新恢复仍未验收，远端真实 Host 未覆盖；Tauri
-  首启隔离验收仍未实现。WP1.5b 因此保持 In Progress；Issue #17 / Milestone M1 /
-  Project In Progress 随本轮 commit/push 同步。
+  正式首启隔离验收仍未实现。T1 已实测测试变体的隔离桌面运行方式，但尚未固化为
+  仓库脚本，也不覆盖正式 MSI 桌面首启、托盘 Quit、单实例转发或升级/卸载。
+  WP1.5b 因此保持 In Progress；Issue #17 / Milestone M1 / Project In Progress
+  随本轮 docs-only commit/push 同步。
+
+**WP1.5b T1 Tauri 首启测试变体实测（2026-12-01，非正式验收）：**
+
+- 来源：干净 `HEAD 9d61863`（`0.1.15`）；产物仅在
+  `artifacts/windows-0.1.15-tauri-first-launch-t1-20261201/`，未重打 MSI/NSIS、
+  未注册安装、未启动已安装 App。
+- 变体：identifier `com.piqiuni.aiagentworkspace.t1acceptance`、绝对
+  `appDirectoriesOverride`、标题 `AI Agent Workspace [T1 first-launch acceptance
+  0.1.15]`、`visible=false`、`--no-bundle`；exe SHA-256
+  `0C8D4AA5D7CB86F1586DC9FE3DFC0F0DDD15208C7431B04D4036D22F4A7A59A4`。
+- 实测：隔离 Gateway `23996` health `0.1.15`、`setup-status={"required":true}`；
+  真实 `Tauri Window`（标题一致、隐藏）、`tray_icon_app`、`global_hotkey_app`；
+  `msedgewebview2.exe --user-data-dir=<app-root>\EBWebView`，History/Cache 含
+  `127.0.0.1:23996`；`CTRL+SHIFT+SPACE` 启动前空闲、运行中探测 `1409` 已占用。
+- 隔离：生产 `%LOCALAPPDATA%\com.piqiuni.aiagentworkspace` 625 项元数据运行前/
+  中/后 SHA-256 均为 `B966B3BD...`；8060 前后均空闲。
+- 终止：强制结束父进程后 Gateway 子进程存活、`23996` 仍监听；已按测试 PID
+  定向清理后端口释放。正常托盘 Quit 未测。
+- 不覆盖：正式 MSI 桌面首启、注册式安装/升级/卸载、托盘 Quit、单实例转发、
+  全新用户/VM、完整 DOM 交互；不得作为用户安装版本交付。
 
 ## WP1.6 · Windows Quick Compose
 
