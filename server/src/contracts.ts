@@ -348,6 +348,9 @@ export interface ConversationFork {
 export const DELEGATION_PERMISSIONS = ["readonly", "workspace", "full"] as const;
 export type DelegationPermission = (typeof DELEGATION_PERMISSIONS)[number];
 
+/** Bounded task metadata accepted by plan creation and runtime start. */
+export const MAX_DELEGATION_TASK_PROMPT_LENGTH = 32_000;
+
 /**
  * Controlled acceptance profile registry. A profile ID is reviewable metadata;
  * it never authorizes a process. Execution stays blocked until a separately
@@ -466,6 +469,8 @@ export interface DelegationPlan {
   targetWorkspaceId: WorkspaceId;
   /** Verified Host root at plan creation time. */
   targetWorkspaceRoot: string;
+  /** Recorded task intent only; runtime start must submit its own taskPrompt. */
+  taskPrompt: string;
   permission: DelegationPermission;
   /** Public profile descriptors. Metadata only, never execution permission. */
   acceptanceProfiles: DelegationAcceptanceProfile[];

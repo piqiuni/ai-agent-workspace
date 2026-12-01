@@ -57,6 +57,7 @@ const plan: DelegationPlanRecord = {
   targetHostId: "host-1",
   targetWorkspaceId: "workspace-1",
   targetWorkspaceRoot: "/srv/repo",
+  taskPrompt: "Run the focused regression suite",
   permission: "workspace",
   acceptanceProfiles: [],
   acceptanceExecution: "blocked",

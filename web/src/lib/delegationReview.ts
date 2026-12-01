@@ -25,6 +25,7 @@ export interface DelegationReviewPlan {
   targetHostId: string;
   targetWorkspaceId: string;
   targetWorkspaceRoot: string;
+  taskPrompt: string;
   hostLabel: string;
   workspaceLabel: string;
   acceptanceCommands: string[];
@@ -166,6 +167,7 @@ export function describeDelegationReview(
       targetHostId: delegation.targetHostId,
       targetWorkspaceId: delegation.targetWorkspaceId,
       targetWorkspaceRoot: delegation.targetWorkspaceRoot,
+      taskPrompt: delegation.taskPrompt,
       hostLabel: host
         ? `${host.name} (${host.kind}, ${host.status})`
         : delegation.targetHostId,

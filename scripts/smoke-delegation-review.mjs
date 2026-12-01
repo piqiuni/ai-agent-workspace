@@ -68,7 +68,51 @@ async function checkViewport(
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(url);
+  if (width === 1440) {
+    await page.locator(".rail").getByRole("button", { name: "Delegate task", exact: true }).click();
+    const compose = page.getByRole("dialog", { name: "Delegate task" });
+    await compose.waitFor();
+    await compose.getByText("Plan only", { exact: true }).waitFor();
+    await compose
+      .locator("#delegation-source-agent option")
+      .filter({ hasText: "Review planner" })
+      .waitFor({ state: "attached" });
+    await compose
+      .locator("#delegation-target-workspace option")
+      .first()
+      .waitFor({ state: "attached" });
+    assert.ok(await compose.locator("#delegation-source-agent").inputValue());
+    assert.ok(await compose.locator("#delegation-target-workspace").inputValue());
+    await compose.locator("#delegation-task").fill("Smoke task from the workbench composer");
+    await compose.getByRole("button", { name: "Create plan" }).click();
+    const review = page.getByRole("dialog", { name: "Delegation review" });
+    await review.waitFor();
+    await review.locator(".delegation-review-item").first().click();
+    const taskField = review
+      .locator(".delegation-review-field")
+      .filter({ hasText: "Task" })
+      .first()
+      .locator(".delegation-review-value");
+    assert.equal(await taskField.innerText(), "Smoke task from the workbench composer");
+    await review.getByRole("button", { name: "Close delegation review" }).click();
+    await review.waitFor({ state: "detached" });
+  }
   if (width === 390) {
+    await page.locator(".mobile-menu").click();
+    const drawer = page.locator(".rail--drawer");
+    await drawer.getByRole("button", { name: "Delegate task", exact: true }).click();
+    const compose = page.getByRole("dialog", { name: "Delegate task" });
+    await compose.waitFor();
+    const composeMetrics = await compose.evaluate((element) => ({
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+    }));
+    assert.ok(
+      composeMetrics.scrollWidth <= composeMetrics.clientWidth + 1,
+      JSON.stringify(composeMetrics),
+    );
+    await compose.getByRole("button", { name: "Cancel" }).click();
+    await compose.waitFor({ state: "detached" });
     await page.locator(".mobile-menu").click();
     await page.locator(".rail--drawer").getByRole("button", { name: "Settings" }).click();
   } else {
@@ -96,6 +140,7 @@ async function checkViewport(
     .filter({ hasText: "Depends on" })
     .locator(".delegation-review-value");
   await dependsOn.waitFor();
+  await dependsOn.filter({ hasText: readyDelegationId.slice(0, 8) }).waitFor();
   assert.equal(await dependsOn.innerText(), readyDelegationId.slice(0, 8));
 
   const intentValue = () =>

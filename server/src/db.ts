@@ -296,6 +296,7 @@ CREATE TABLE IF NOT EXISTS delegations (
   target_host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
   target_workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   target_workspace_root TEXT NOT NULL,
+  task_prompt TEXT NOT NULL DEFAULT '',
   permission TEXT NOT NULL CHECK (permission IN ('readonly', 'workspace', 'full')),
   acceptance_commands TEXT NOT NULL,
   acceptance_profiles TEXT NOT NULL DEFAULT '[]',
@@ -521,6 +522,10 @@ if (!delegationColumns.has("depends_on")) {
 // an empty profile list; stored commands remain readable for compatibility.
 if (!delegationColumns.has("acceptance_profiles")) {
   db.exec("ALTER TABLE delegations ADD COLUMN acceptance_profiles TEXT NOT NULL DEFAULT '[]'");
+}
+// Task text is review metadata. Runtime start does not reuse it implicitly.
+if (!delegationColumns.has("task_prompt")) {
+  db.exec("ALTER TABLE delegations ADD COLUMN task_prompt TEXT NOT NULL DEFAULT ''");
 }
 
 export interface ProjectRow {
@@ -850,6 +855,7 @@ function rowToDelegation(row: Record<string, unknown>): DelegationRow {
     targetHostId: String(row.target_host_id),
     targetWorkspaceId: String(row.target_workspace_id),
     targetWorkspaceRoot: String(row.target_workspace_root),
+    taskPrompt: String(row.task_prompt ?? ""),
     permission: String(row.permission) as DelegationPermission,
     acceptanceProfileIds,
     acceptanceCommands,
@@ -867,18 +873,22 @@ function rowToDelegation(row: Record<string, unknown>): DelegationRow {
 
 export type DelegationInsert = Omit<
   DelegationRow,
-  "createdAt" | "updatedAt" | "dependsOn" | "acceptanceProfileIds"
-> & { dependsOn?: string[]; acceptanceProfileIds?: DelegationAcceptanceProfileId[] };
+  "createdAt" | "updatedAt" | "dependsOn" | "acceptanceProfileIds" | "taskPrompt"
+> & {
+  taskPrompt?: string;
+  dependsOn?: string[];
+  acceptanceProfileIds?: DelegationAcceptanceProfileId[];
+};
 
 export function insertDelegation(input: DelegationInsert): DelegationRow {
   const now = Date.now();
   db.prepare(
     `INSERT INTO delegations
       (id, user_id, source_agent_id, target_provider, target_host_id,
-       target_workspace_id, target_workspace_root, permission, acceptance_commands,
-       acceptance_profiles, depends_on, status, timeout_seconds, expires_at,
-       canceled_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       target_workspace_id, target_workspace_root, task_prompt, permission,
+       acceptance_commands, acceptance_profiles, depends_on, status,
+       timeout_seconds, expires_at, canceled_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     input.id,
     input.userId,
@@ -887,6 +897,7 @@ export function insertDelegation(input: DelegationInsert): DelegationRow {
     input.targetHostId,
     input.targetWorkspaceId,
     input.targetWorkspaceRoot,
+    input.taskPrompt ?? "",
     input.permission,
     JSON.stringify(input.acceptanceCommands),
     JSON.stringify(input.acceptanceProfileIds ?? []),
@@ -900,6 +911,7 @@ export function insertDelegation(input: DelegationInsert): DelegationRow {
   );
   return {
     ...input,
+    taskPrompt: input.taskPrompt ?? "",
     acceptanceProfileIds: [...(input.acceptanceProfileIds ?? [])],
     dependsOn: [...(input.dependsOn ?? [])],
     createdAt: now,

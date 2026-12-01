@@ -672,6 +672,25 @@ export interface DelegationResponse {
   delegation: DelegationPlanRecord;
 }
 
+/**
+ * Records a review-only delegation plan. The target Workspace must already
+ * have a verified root mapping on the target Host.
+ */
+export interface CreateDelegationInput {
+  sourceAgentId: string;
+  target: {
+    providerId: ProviderId;
+    hostId: string;
+    workspaceId: string;
+  };
+  taskPrompt: string;
+  permission: DelegationPermission;
+  acceptanceProfiles?: string[];
+  acceptanceCommands?: string[];
+  timeoutSeconds?: number;
+  dependsOn?: string[];
+}
+
 export interface DelegationExecutionResponse {
   execution: DelegationExecution;
 }
@@ -1051,6 +1070,10 @@ export const api = {
 
   async delegations(): Promise<DelegationsResponse> {
     return request<DelegationsResponse>('/delegations');
+  },
+
+  async createDelegation(input: CreateDelegationInput): Promise<DelegationResponse> {
+    return request<DelegationResponse>('/delegations', jsonBody(input));
   },
 
   async delegation(id: string): Promise<DelegationResponse> {

@@ -4,7 +4,10 @@ import type {
   DelegationPermission,
   ProviderId,
 } from "./contracts.js";
-import { DELEGATION_ACCEPTANCE_PROFILE_REGISTRY } from "./contracts.js";
+import {
+  DELEGATION_ACCEPTANCE_PROFILE_REGISTRY,
+  MAX_DELEGATION_TASK_PROMPT_LENGTH,
+} from "./contracts.js";
 import { redactAbsolutePaths } from "./probe.js";
 
 /**
@@ -89,7 +92,7 @@ export const RUNTIME_RESULT_ERROR_LIMIT = 2_000;
 export const RUNTIME_RESULT_FILES_LIMIT = 512;
 export const RUNTIME_RESULT_ARTIFACT_LIMIT = 32;
 export const RUNTIME_RESULT_SERIALIZED_LIMIT = 256 * 1024;
-export const RUNTIME_TASK_PROMPT_LIMIT = 32_000;
+export const RUNTIME_TASK_PROMPT_LIMIT = MAX_DELEGATION_TASK_PROMPT_LENGTH;
 const RUNTIME_RESULT_FILE_TEXT_LIMIT = 16_000;
 const RUNTIME_RESULT_ARTIFACT_TEXT_LIMIT = 2_000;
 const RUNTIME_RESULT_SCAN_MULTIPLIER = 4;

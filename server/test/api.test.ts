@@ -1014,8 +1014,8 @@ test("api", async (t) => {
     mention: "unsupported",
   });
 
-  // SSH Hosts may store the field, but the descriptor keeps the PTY capability
-  // local-only until WP3.3c has its own isolated SSH contract.
+  // SSH Hosts require their own explicit remote executable; the descriptor
+  // mirrors that launch precondition instead of inheriting the Gateway env.
   const sshClaudeBinHost = await call("/api/hosts", {
     method: "POST",
     body: {
@@ -1037,9 +1037,25 @@ test("api", async (t) => {
   );
   assert.equal(
     (sshClaudeDescriptor.body as { capabilities: Record<string, string> }).capabilities.terminal,
-    "unsupported",
+    "supported",
   );
   assert.deepEqual((sshClaudeDescriptor.body as { nativeInput: unknown }).nativeInput, {
+    slash: "native-pty",
+    mention: "native-pty",
+  });
+  await call(`/api/hosts/${sshClaudeBinHostId}`, {
+    method: "PATCH",
+    body: { claudeBin: null },
+  });
+  const clearedSshClaudeDescriptor = await call(
+    `/api/providers/claude-code?hostId=${sshClaudeBinHostId}`,
+  );
+  assert.equal(
+    (clearedSshClaudeDescriptor.body as { capabilities: Record<string, string> }).capabilities
+      .terminal,
+    "unsupported",
+  );
+  assert.deepEqual((clearedSshClaudeDescriptor.body as { nativeInput: unknown }).nativeInput, {
     slash: "unsupported",
     mention: "unsupported",
   });
@@ -1336,6 +1352,13 @@ test("api", async (t) => {
   assert.equal(claudeRead.session.id, "claude:claude-session-1");
   assert.equal(claudeRead.turns[0]?.items[0]?.text, "fixture prompt");
 
+  // The terminal now checks the explicit binary before attempting path
+  // authorization; configure the fixture executable so this assertion still
+  // exercises the unverified transcript cwd instead of missing configuration.
+  await call(`/api/hosts/${hostId}`, {
+    method: "PATCH",
+    body: { claudeBin: "/fixture/claude" },
+  });
   const claudeTerminal = await call(
     `/api/hosts/${hostId}/sessions/claude:claude-session-1/terminal`,
     { method: "POST", body: {} },
@@ -1349,6 +1372,10 @@ test("api", async (t) => {
   );
   assert.equal(claudeTerminalClose.status, 404);
   assert.equal((claudeTerminalClose.body as { code?: string }).code, "not_found");
+  await call(`/api/hosts/${hostId}`, {
+    method: "PATCH",
+    body: { claudeBin: null },
+  });
 
   const claudeFiles = await call(
     `/api/hosts/${hostId}/sessions/claude:claude-session-1/files`,
@@ -2952,6 +2979,7 @@ test("api", async (t) => {
       hostId: rpcHostId,
       workspaceId: rpcWorkspaceId,
     },
+    taskPrompt: "Review the workspace diff and report focused findings",
     permission: "workspace",
     acceptanceCommands: ["npm test", "npm run build"],
     acceptanceProfiles: ["lint", "unit"],
@@ -2974,6 +3002,7 @@ test("api", async (t) => {
       targetHostId: string;
       targetWorkspaceId: string;
       targetWorkspaceRoot: string;
+      taskPrompt: string;
       permission: string;
       acceptanceProfiles: Array<{ id: string; version: string | null; status: string }>;
       acceptanceCommands: string[];
@@ -2993,6 +3022,7 @@ test("api", async (t) => {
   assert.equal(plan.targetHostId, rpcHostId);
   assert.equal(plan.targetWorkspaceId, rpcWorkspaceId);
   assert.equal(plan.targetWorkspaceRoot, verifiedScopeRoot);
+  assert.equal(plan.taskPrompt, delegationBody.taskPrompt);
   assert.equal(plan.permission, "workspace");
   assert.deepEqual(plan.acceptanceCommands, ["npm test", "npm run build"]);
   assert.deepEqual(plan.acceptanceProfiles, [
@@ -3019,6 +3049,26 @@ test("api", async (t) => {
   assert.equal(
     (delegationReplay.body as { delegation: { id: string } }).delegation.id,
     plan.id,
+  );
+
+  const nonStringPrompt = await call("/api/delegations", {
+    method: "POST",
+    body: { ...delegationBody, taskPrompt: 42 },
+  });
+  assert.equal(nonStringPrompt.status, 400);
+  assert.equal(
+    (nonStringPrompt.body as { code: string }).code,
+    "validation_failed",
+  );
+
+  const oversizedPrompt = await call("/api/delegations", {
+    method: "POST",
+    body: { ...delegationBody, taskPrompt: "x".repeat(32_001) },
+  });
+  assert.equal(oversizedPrompt.status, 400);
+  assert.equal(
+    (oversizedPrompt.body as { code: string }).code,
+    "validation_failed",
   );
 
   const dependencyPlanResponse = await call("/api/delegations", {

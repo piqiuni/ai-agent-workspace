@@ -4,6 +4,7 @@ import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import {
   DELEGATION_ACCEPTANCE_PROFILE_REGISTRY,
   DELEGATION_PERMISSIONS,
+  MAX_DELEGATION_TASK_PROMPT_LENGTH,
   MAX_DELEGATION_ACCEPTANCE_PROFILES,
   PROVIDER_IDS,
   describeDelegationAcceptanceProfile,
@@ -66,6 +67,7 @@ function publicDelegation(delegation: DelegationRow, run = getDelegationRun(dele
     targetHostId: delegation.targetHostId,
     targetWorkspaceId: delegation.targetWorkspaceId,
     targetWorkspaceRoot: delegation.targetWorkspaceRoot,
+    taskPrompt: delegation.taskPrompt,
     permission: delegation.permission,
     acceptanceProfiles: delegation.acceptanceProfileIds.map((profileId) =>
       describeDelegationAcceptanceProfile(String(profileId)),
@@ -276,6 +278,25 @@ delegationsRouter.post("/", requireUser, (req: Request, res: Response) => {
     return;
   }
 
+  // Task text is review metadata. Runtime start still requires its own
+  // explicit taskPrompt, so a saved plan never becomes implicit execution.
+  if (body.taskPrompt !== undefined && typeof body.taskPrompt !== "string") {
+    res.status(400).json({
+      error: "taskPrompt must be a string",
+      code: "validation_failed",
+    });
+    return;
+  }
+  const taskPrompt =
+    typeof body.taskPrompt === "string" ? body.taskPrompt.trim() : "";
+  if (taskPrompt.length > MAX_DELEGATION_TASK_PROMPT_LENGTH) {
+    res.status(400).json({
+      error: `taskPrompt must be at most ${MAX_DELEGATION_TASK_PROMPT_LENGTH} characters`,
+      code: "validation_failed",
+    });
+    return;
+  }
+
   const rawProfiles = body.acceptanceProfiles;
   if (
     rawProfiles !== undefined &&
@@ -390,6 +411,7 @@ delegationsRouter.post("/", requireUser, (req: Request, res: Response) => {
     targetHostId: host.id,
     targetWorkspaceId,
     targetWorkspaceRoot: workspaceRoot,
+    taskPrompt,
     permission: permission as DelegationPermission,
     acceptanceProfileIds: acceptanceProfiles,
     acceptanceCommands,

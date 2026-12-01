@@ -51,6 +51,7 @@ function plan(
     targetHostId: "host-1",
     targetWorkspaceId: "workspace-1",
     targetWorkspaceRoot: "/repo",
+    taskPrompt: "Delegated fixture task",
     permission: "workspace",
     acceptanceProfiles: [],
     acceptanceCommands: [],

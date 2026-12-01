@@ -8,6 +8,7 @@ import {
   CornerDownRight,
   Folder,
   GitFork,
+  GitPullRequest,
   Inbox,
   ListFilter,
   Plus,
@@ -92,6 +93,7 @@ export interface RailProps {
   onSelectSession: (hostId: string, sessionId: string) => void;
   onToggleArchive: (hostId: string, session: SessionSummary, archived: boolean) => void;
   onNewSession: (projectId?: string | null) => void;
+  onDelegateTask: () => void;
   onOpenInbox: () => void;
   inboxBadge?: number;
   onOpenWorkspace: () => void;
@@ -168,6 +170,7 @@ export function Rail({
   onSelectSession,
   onToggleArchive,
   onNewSession,
+  onDelegateTask,
   onOpenInbox,
   inboxBadge,
   onOpenWorkspace,
@@ -224,6 +227,7 @@ export function Rail({
           badge={inboxBadge}
           onClick={onOpenInbox}
         />
+        <IconButton icon={GitPullRequest} label="Delegate task" onClick={onDelegateTask} />
         <IconButton
           icon={Plus}
           label="New session"

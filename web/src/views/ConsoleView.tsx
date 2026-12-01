@@ -93,6 +93,7 @@ import { CodexObserverPanel } from '../components/CodexObserverPanel';
 import { IconButton, Spinner, StatusDot } from '../components/ui';
 import { HostDialog } from './HostDialog';
 import { ApprovalInboxDialog } from './ApprovalInboxDialog';
+import { DelegationComposeDialog } from './DelegationComposeDialog';
 import { DelegationReviewDialog } from './DelegationReviewDialog';
 import { SettingsDrawer } from './SettingsDrawer';
 import { ServicesDialog } from './ServicesDialog';
@@ -286,6 +287,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [newSessionOpen, setNewSessionOpen] = useState(false);
   const [newSessionProjectId, setNewSessionProjectId] = useState<string | null>(null);
   const [inboxOpen, setInboxOpen] = useState(false);
+  const [delegationComposeOpen, setDelegationComposeOpen] = useState(false);
   const [attention, setAttention] = useState<AttentionSnapshot | null>(null);
   const [delegationReview, setDelegationReview] = useState<{ initialId: string | null } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -1487,6 +1489,10 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         });
     },
     onNewSession: openNewSession,
+    onDelegateTask: () => {
+      setDrawerOpen(false);
+      setDelegationComposeOpen(true);
+    },
     onOpenInbox: () => {
       setDrawerOpen(false);
       setInboxOpen(true);
@@ -2178,6 +2184,20 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           hosts={hosts}
           initialDelegationId={delegationReview.initialId}
           onClose={() => setDelegationReview(null)}
+        />
+      ) : null}
+
+      {delegationComposeOpen ? (
+        <DelegationComposeDialog
+          hosts={hosts}
+          workspaces={workspaces}
+          sessionHostId={selectedHostId}
+          sessionProviderId={session?.provider ?? provider}
+          onClose={() => setDelegationComposeOpen(false)}
+          onCreated={(delegationId) => {
+            setDelegationComposeOpen(false);
+            setDelegationReview({ initialId: delegationId });
+          }}
         />
       ) : null}
 

@@ -490,6 +490,11 @@ export function DelegationReviewDialog({
                     <ReviewField label="Workspace" value={review.plan.workspaceLabel} />
                     <ReviewField label="Workspace root" value={review.plan.targetWorkspaceRoot} />
                     <ReviewField
+                      label="Task"
+                      value={review.plan.taskPrompt || 'none recorded'}
+                      wide
+                    />
+                    <ReviewField
                       label="Depends on"
                       value={dependencyLabel(review.queue.dependsOn)}
                       wide

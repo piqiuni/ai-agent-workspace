@@ -4312,6 +4312,40 @@ body {
   max-width: min(96vw, 940px);
 }
 
+.delegation-compose-dialog {
+  width: 620px;
+  max-width: min(94vw, 620px);
+}
+
+.delegation-compose-task {
+  width: 100%;
+  min-height: 86px;
+  resize: vertical;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.delegation-compose-task:focus {
+  border-color: var(--accent);
+}
+
+.delegation-compose-profiles {
+  align-items: flex-start;
+}
+
+.delegation-compose-profile {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  font-size: 12px;
+}
+
 .delegation-review-body {
   display: grid;
   grid-template-columns: minmax(0, 232px) minmax(0, 1fr);
