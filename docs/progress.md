@@ -1,5 +1,29 @@
 # 开发进度
 
+- 2026-12-02 Codex SSH 终端 HTTP/WS 闭环、跨项目记忆索引与设备身份 ADR（提交
+  `ec2b373`、`89770f9`、`163ebed`，已推送）：
+  - 新增 `scripts/smoke-codex-ssh-terminal-http.mjs`：隔离 WSL sshd + 远端
+    app-server + 独立 Gateway，通过 HTTP 建用户/Host/Workspace/session/terminal，
+    走鉴权终端 WebSocket 输入 `/`、`status` 和 Enter 读 TUI 输出；断线收到 `exit`，
+    重开成功，DELETE 释放 TUI/spawn 目录，优雅关闭回收隧道与远端 app-server；
+    `production8060Listeners=[]`、`defaultCredentialsTouched=false`。
+  - 该 smoke 抓出并修复两个真实 bug：SSH 断线后新 app-server thread 为
+    `notLoaded`，直接 reopen 502，现在仅在该错误下先 `thread/resume` 再复核 owner；
+    Windows DELETE 同步删 spawn 目录时 conhost 仍占用 cwd，改为首次同步后有界
+    异步重试（6 × 250ms）。
+  - WP10.2 跨项目记忆索引：`GET /api/memory/index` 只读当前用户、enabled Host、
+    verified Workspace 的 `PROJECT_MEMORY.md`；最多 32 Workspace、每 Workspace 40 条、
+    全局 120 条、文档 64 KiB、摘要 200 字符；不读默认 HOME、不遍历任意目录、
+    不返回全文、不写文件；未验证/disabled/WS/Agent 跳过，单 Workspace 失败标
+    `error` 而非空。UI Settings 增加 Memory index 搜索视图。
+  - ADR 0016 设备身份与配对合同：Ed25519/X25519 私钥只存 OS 密钥库，Hub 只存公钥与
+    fingerprint；单次 code 只创建 pending request，owner 按 fingerprint + scope
+    显式批准；Tauri IPC 仅 loopback；D0/D1 切片，不含 SecretBundle。
+  - 验证：`npm test` 536/536、`npm run typecheck`、`memory-index` 8/8、
+    `smoke:codex-ssh-terminal-http` 连续两次通过、`smoke:providers` 通过。
+  - 边界：强杀 Gateway/断电不保证清理远端 app-server；DELETE 保留 Host 级隧道；
+    记忆索引只做读取与搜索，不做用户级 `MEMORY.md`；设备身份仅合同与 ADR，
+    尚无代码实现。
 - 2026-12-02 Windows 0.1.20 最终候选（提交 `720a804`，已推送）：
   - 干净源码窗口构建：HEAD `9577c8c`，tracked diff 指纹构建前后一致
     `d4560bbc...`，MSI payload 403 个文件与 `web/dist` 字节一致。

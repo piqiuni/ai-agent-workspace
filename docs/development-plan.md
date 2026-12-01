@@ -401,8 +401,13 @@ Create，`create()` 内二次守门。全局新建仍保留 Provider 默认位�
   serverVersion 完全一致才开放；本地 TUI 使用专用空目录，远端 cwd 仅校验；
   PTY 退出后重开重新获取 target/version/Workspace 并原子替换；SSH 终端提示
   `@` 来自 Gateway 本机。WSL 真实拓扑 smoke 通过（0.172.0）。
-  未完成：Gateway HTTP 浏览器终端 WebSocket、真实审批重放/owner 竞争、强杀后远端
-  app-server HUP 验收；`ssh -tt` 远端 TUI 保留为后置 spike。
+  未完成：真实审批重放/owner 竞争、强杀后远端 app-server HUP 验收；`ssh -tt`
+  远端 TUI 保留为后置 spike。
+- [x] WP3.1d Codex SSH 终端 Gateway HTTP/WS 闭环：新增
+  `scripts/smoke-codex-ssh-terminal-http.mjs`，HTTP 建 terminal + 鉴权终端
+  WebSocket 输入 `/`、`status`、Enter 并读 TUI 输出；断线 exit、重开、DELETE
+  清理、优雅关闭回收隧道与远端 app-server、8060 与默认凭据不变。过程中修复
+  `notLoaded` 重开 502 与 Windows conhost 占用 spawn 目录两个真实 bug。
 - [ ] WP3.2 AGY 复用现有原生 conversation ID 与 stream-json 接口；写操作按 Host 所有权路由。
 - [x] WP3.3a Claude Code transcript 读取与本机原生 PTY 可写续接：已完成 bounded transcript、
   `claude:<nativeId>` 精确身份校验、verified Workspace cwd、显式 `claudeBin`/`CLAUDE_CONFIG_DIR`
@@ -871,6 +876,10 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
 - [ ] WP10.1 区分项目规则 `AGENTS.md` 与事实/决策记忆 `PROJECT_MEMORY.md`。
 - [x] WP10.1a 只读记忆 descriptor：三类 authority 分开，路径只绑定当前 `verified` Workspace root；`AGENTS.md`/`PROJECT_MEMORY.md` 本地与 SSH 有界读取，WS/Agent 明确 `platform_unsupported`。
 - [ ] WP10.2 建立用户级 `MEMORY.md` 索引，链接到项目级记忆；只在任务相关时按需检索。
+- [x] WP10.2c 跨项目只读记忆索引：`GET /api/memory/index` 只扫当前用户、enabled
+  Host、verified Workspace 的 `PROJECT_MEMORY.md`，有界（32 Workspace/40 条/120
+  全局/64 KiB/200 字符摘要），支持项目/Host/Provider/关键词过滤；不读默认 HOME、
+  不返回全文、不写文件。用户级 `MEMORY.md` 与自动提议仍未做。
 - [x] WP10.2a Workspace 只读索引：`GET /api/workspaces/:id/memory` 只列当前 Workspace 的两份文档与 `PROJECT_MEMORY.md` 条目；用户级 `MEMORY.md` 仅声明为 `unresolved`，不读 home 目录、不跨项目汇总。
 - [x] WP10.2b Workspace Settings 只读 memory 面板：已验证 Workspace 可查看
   `AGENTS.md`/`PROJECT_MEMORY.md` 的文档状态、provenance、stale 标记和 diagnostics；
@@ -893,6 +902,9 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
 
 - [ ] WP11.1 Profile、SecretRef 和 SecretBundle 分离；不复制整个 `~/.codex` 或 `~/.claude`。
 - [ ] WP11.2 设备配对、密钥轮换、端到端加密、按 Provider/Host 授权和撤销。
+- [x] WP11.2a ADR 0016 设备身份合同：Ed25519/X25519 私钥只存 OS 密钥库，Hub 只存
+  公钥/fingerprint；单次 code 只创建 pending request，owner 按 fingerprint+scope
+  显式批准；Tauri IPC 仅 loopback；D0/D1 切片，不含 SecretBundle。代码未实现。
 - [ ] WP11.3 Hub 只存密文；明文不落日志、不进入 Project Board、不写进 Markdown。
 - [ ] WP11.4 先实现显式导入/授权，默认同步策略由 ADR 确认。
 - [x] WP11.4a 只读配置 inventory：Host 暴露 `configRevision`（`updated_at`）；
