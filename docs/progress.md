@@ -1,5 +1,23 @@
 # 开发进度
 
+- 2026-12-02 Windows 0.1.19 可试用候选（提交 `52fb1cf`，已推送）：
+  - 从 `63d2e64` + 版本元数据构建，MSI 与 T1 变体在同一源码窗口内完成，web chunk
+    字节级一致。产物在本机忽略目录 `artifacts/windows-0.1.19-20261202/`：
+    MSI 119,709,848 B，SHA-256
+    `2ae86f414e4ffdd4ef4c624350e596cf744049693dac8a5aaff6ab33adfeaec7`；
+    NSIS 55,744,514 B，SHA-256
+    `847c0b8478244dbee98f0ee657bfe115857f8c2a6e295e927f2ed21b2c7cb65b`；
+    均为 unsigned，未注册安装、未启动已安装 App。
+  - 安装包隔离验收 14/14：版本一致性、payload、文件版本、隔离 Gateway health
+    `0.1.19`、setup required、静态资源、Edge 首启无 pageerror、优雅退出、端口释放、
+    临时目录清理；端口 20465，8060 前后不可达。
+  - T1 生命周期验收 13/13：托盘/热键窗口、单实例转发、强杀后 WebView2/Gateway
+    回收、端口 25835 释放、生产 profile 625 项摘要不变；T1 exe SHA-256
+    `4e95499acb2c18e1e0d567f77c22ca1c2b7c6b6b59e9dbe32f95cca407221035`。
+  - 本候选包含：SSH Claude PTY、委派创建入口与 taskPrompt、nativeInput 能力描述、
+    项目记忆确认写入、归档/索引错误态与 Quick Compose 焦点修复、UI 第二轮。
+  - 构建后安全审阅发现的 SSH/memory 竞态修复仍在进行，未进入本候选；因此本包可用，
+    但不含后续硬化。托盘 Quit、注册式安装/升级/卸载、NSIS 运行态仍未验收。
 - 2026-12-02 WP10.4 用户确认后的项目记忆写入（提交 `63d2e64`，已推送）：
   - 新增 `server/src/memoryWrite.ts`：只允许写 `PROJECT_MEMORY.md`；`AGENTS.md`
     返回 `403 memory_rules_immutable`；要求 verified Workspace root、Host enabled、
