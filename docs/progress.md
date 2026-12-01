@@ -10,17 +10,40 @@
 | M3 · 跨 CLI 编排 | In Progress | 只读 `@` 引用、委派审查/队列投影、runtime 合同与受限入口已实现；ACP、真实 Provider event stream、自动调度与 acceptance runner 未接。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 回归：自动发现 87 个测试文件，`npm test` 569/569、`npm run typecheck`、`npm run build` 通过。
-- 候选：0.1.22 已构建并 14/14 + 13/13 验收（MSI sha256 `0c5a38f8…943c`）；unsigned、未注册安装。
+- 回归：自动发现 90 个测试文件，`npm test` 593/593、`npm run typecheck`、`npm run build`、Rust 13/13 通过。
+- 候选：0.1.23 已完成 14/14 + 13/13 与真实 UIA Quit；正在做 Program Files 升级安装验收。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
-- 阻塞：真实注册式 MSI 安装/升级/卸载、托盘 Quit、已安装 App 桌面首启、NSIS 运行态、真实用户 Claude/Codex 账号与外部模型、真实 Tier-2 SSH 主机仍未验收；CI 首跑已暴露 3 处平台假设，修复后复跑。
-- 下一步：按垂直切片推进 WP3.1 adapter contract、WP4 单主机 Gateway/遥测、WP5 远程入口、WP7 只读跨机 `@`、WP8 委派调度/WP9 worktree，并同步 Issue/Milestone/Project。
+- 阻塞：Daily Driver 真机首轮体验尚未完成；托盘 Quit 菜单仍未自动化（Settings Quit 已验证）；真实外部模型/Tier-2 SSH 仍未验收。
+- 下一步（冻结 M3/M4 新功能）：Windows 真机可用闭环 → 用户体验反馈修复 → 再落 WP8 reserve/dispatch + supervisor。
 - 详情与设计取舍：待办见 [development-plan.md](development-plan.md)，原因见 [docs/adr](adr/)。
 
 ## 最近进度
 
 （以下保留最新 17 条原始记录；更早记录见文末归档。）
 
+- 2026-12-02 Daily Driver 交付波次（提交 `7600377`、`4d8218f`、`dbb926b`、`810ac1d`、
+  `6f6f1e3`）：
+  - 底座：HTTP gzip/multipart 与 Agent WS gz 帧统一 32 MiB 上限，超限 413/丢弃帧；
+    gunzip `maxOutputLength`；WS heartbeat 检查 `readyState`、close/error 清理并 unref。
+  - CI：Linux 与 windows-latest 都执行 `cargo test --lib`（Windows 用 manifest wrapper
+    解决 TaskDialogIndirect 加载失败，13/13 真实通过）；CI 连续两次 success。
+  - Diagnostics：Settings 显示 App/Gateway 版本、phase、URL、日志目录，提供 Restart
+    Gateway、Open logs、Quit app（二次确认）；`quit_app` 触发 RunEvent::Exit，
+    Gateway graceful stop。T1 WebView 的真实 UIA 点击验证：app exit 0、
+    `Gateway stopped`、8060 释放、无残留。
+  - Local CLI：Diagnostics 汇总本机 Codex/Claude/AGY availability/version/loginStatus，
+    missing/unauthenticated/unknown 给出可操作文案；Check again 强制刷新，首读用缓存。
+  - 实验能力收敛：`Delegate task` 从 rail 移到 Settings → Labs，文案明确 review-only；
+    Config inventory 仅留在 HostDialog；主流程不再出现必 409 的入口。
+  - 安装路径根因修复：WiX AppSearch 读取 HKCU 遗留无名 InstallDir，卸载器只清命名值；
+    已清理并重装到 `C:\Program Files\AI Agent Workspace`。
+  - 0.1.23：MSI 126,806,940 B SHA-256
+    `6b88d14312d6c40a44d4c9726a2cdfc8313364fe0c038923c3bb9de4d97bf60d`；
+    NSIS 58,614,657 B SHA-256
+    `77b202dce0495d66527cf285610c6b0a85fb5148829659fc4d20f3f4d9255481`；
+    安装包 14/14、T1 lifecycle 13/13、MSI payload 与 web/dist 421/421 字节一致。
+  - 已知缺陷：自定义 `AI_AGENT_WORKSPACE_PORT` 时 Tauri capability 仍只允许 8060/5173，
+    桌面命令会不可用；生产 8060 正常。托盘菜单 Quit 仍无自动化证据。
 - 2026-12-02 0.1.22 候选与 CI 稳定化（提交 `9603d72`、`a9f1ddc`）：
   - Windows 0.1.22：MSI 124,871,582 B SHA-256
     `0c5a38f82958a1da5335c52aab996b94bda65875116e7fa1e22fcb12828e943c`；
