@@ -95,12 +95,23 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
       await page.locator(".workbench-head .workbench-actions .icon-button").count(),
       3,
     );
+    if (width === 390) {
+      assert.equal(
+        await page.locator(".workbench-actions .workbench-action--secondary:visible").count(),
+        0,
+        "phone header keeps secondary actions inside the overflow menu",
+      );
+    }
     const moreActions = page.getByRole("button", { name: "More session actions", exact: true });
     await moreActions.click();
     const actionMenu = page.locator("#session-actions-menu");
     await actionMenu.waitFor();
     assert.equal(await actionMenu.getAttribute("role"), null);
-    assert.equal(await actionMenu.locator("button").count(), 3);
+    assert.equal(
+      await actionMenu.locator("button").count(),
+      width === 390 ? 5 : 3,
+      "compact header moves artifacts and terminal into the overflow menu",
+    );
     assert.equal(await moreActions.getAttribute("aria-expanded"), "true");
     await page.keyboard.press("Escape");
     await actionMenu.waitFor({ state: "detached" });
@@ -212,6 +223,27 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
       () => document.querySelector('[aria-label="Message"]')?.value === "Review @src/example.ts ",
     );
     if (width === 390) {
+      const permissionChip = page.locator(".composer-chip--permission");
+      await permissionChip.waitFor();
+      assert.equal(await permissionChip.isVisible(), true, "phone permission entry is reachable");
+      const permissionBox = await permissionChip.boundingBox();
+      assert.ok(permissionBox, "phone permission chip must render");
+      assert.ok(
+        permissionBox.x >= 0 && permissionBox.x + permissionBox.width <= 390,
+        "phone permission chip must fit the viewport",
+      );
+      await permissionChip.click();
+      const permissionMenu = page.locator(".composer-menu--permission");
+      await permissionMenu.waitFor();
+      assert.equal(await permissionMenu.locator("button").count(), 4);
+      const permissionMenuBox = await permissionMenu.boundingBox();
+      assert.ok(permissionMenuBox, "phone permission menu must render");
+      assert.ok(
+        permissionMenuBox.x >= 0 && permissionMenuBox.x + permissionMenuBox.width <= 390,
+        "phone permission menu must fit the viewport",
+      );
+      await page.keyboard.press("Escape");
+      await permissionMenu.waitFor({ state: "detached" });
       const modelChip = page.locator(".composer-chip--model");
       await modelChip.click();
       const modelMenu = page.locator(".composer-menu--model");
@@ -384,6 +416,21 @@ async function verifyTabletTouch(browser, url, storageState) {
     const closeDrawer = rail.getByRole("button", { name: "Close sessions", exact: true });
     const closeBox = await closeDrawer.boundingBox();
     assert.ok(closeBox && closeBox.width >= 44 && closeBox.height >= 44);
+    const drawerTitle = await rail.locator(".rail-title").boundingBox();
+    assert.ok(drawerTitle && drawerTitle.width >= 96, "tablet drawer title keeps 96px");
+    const projectActions = rail.getByRole("button", { name: /More project actions/ });
+    await projectActions.click();
+    const projectActionMenu = page.locator("#rail-project-actions-menu");
+    await projectActionMenu.waitFor();
+    assert.equal(await projectActionMenu.locator("button").count(), 2);
+    const projectActionBox = await projectActionMenu.boundingBox();
+    assert.ok(projectActionBox, "drawer overflow menu must render");
+    assert.ok(
+      projectActionBox.x >= 0 && projectActionBox.x + projectActionBox.width <= 820,
+      "drawer overflow menu must fit the viewport",
+    );
+    await projectActions.click();
+    await projectActionMenu.waitFor({ state: "detached" });
     const row = rail
       .locator(".session-row-wrap")
       .filter({ has: page.getByRole("button", { name: /Resource baseline conversation/ }) })

@@ -188,8 +188,8 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
       ["500", "400"],
     );
 
-    const hostA = host("host-a", "Alpha");
-    const hostB = host("host-b", "Beta");
+    const hostA = host("host-a", "Studio workstation alpha");
+    const hostB = host("host-b", "Remote build lab beta");
     const sharedProject = {
       id: "project-1",
       name: "Shared workspace",
@@ -210,19 +210,27 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
 
     assert.equal(await page.locator(".project-host").innerText(), "2 hosts");
     assert.equal(await page.locator(".session-host-label").count(), 2);
+    for (const meta of await page.locator(".session-row-meta").all()) {
+      const fits = await meta.evaluate(
+        (element) => element.scrollWidth <= element.clientWidth,
+      );
+      assert.equal(fits, true, "multi-host metadata must wrap instead of clipping");
+      const box = await meta.boundingBox();
+      assert.ok(box && box.height <= 40, "multi-host metadata stays a compact block");
+    }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
     const emptyRail = renderRail([singleHost], new Map([[singleHost.id, []]]));
     await render(`<div style="width:272px">${emptyRail}</div>`, 1440);
-    assert.equal(await page.locator(".rail-list .empty-state").innerText(), "No sessions");
-    assert.equal(await page.locator(".rail-list .empty-state button").count(), 0);
+    assert.equal(await page.locator(".rail-empty-note").innerText(), "No sessions");
+    assert.equal(await page.locator(".rail-list .empty-state").count(), 0);
     assert.equal(await page.locator(".rail-top .icon-button--accent").count(), 0);
     assert.equal(await page.locator(".rail-top .icon-button--solid").count(), 1);
 
     const searchRail = renderRail([singleHost], new Map([[singleHost.id, []]]), [], "missing");
     await render(`<div style="width:272px">${searchRail}</div>`, 1440);
-    assert.equal(await page.locator(".rail-list .empty-state").innerText(), "No matching sessions");
-    assert.equal(await page.locator(".rail-list .empty-state button").count(), 0);
+    assert.equal(await page.locator(".rail-empty-note").innerText(), "No matching sessions");
+    assert.equal(await page.locator(".rail-list .empty-state").count(), 0);
 
     const drawerSearchRail = renderRail(
       [singleHost],
@@ -259,6 +267,10 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
       createElement(
         "header",
         { className: "workbench-head" },
+        createElement("button", {
+          className: "icon-button mobile-menu",
+          title: "Open session list",
+        }),
         createElement(
           "div",
           { className: "workbench-title" },
@@ -282,7 +294,12 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
           { className: "workbench-actions" },
           createElement("span", { className: "session-status session-status--idle" }, "Idle"),
           ...Array.from({ length: actionCount }, (_, index) =>
-            createElement("button", { className: "icon-button", title: `Action ${index}` }),
+            createElement("button", {
+              className: `icon-button${
+                index >= actionCount - 2 ? " workbench-action--secondary" : ""
+              }`,
+              title: `Action ${index}`,
+            }),
           ),
         ),
       ),
@@ -308,7 +325,7 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
     try {
       const touchPage = await touchContext.newPage();
       await touchPage.setContent(
-        `<meta name="viewport" content="width=device-width, initial-scale=1"><style>${styles}</style>${renderHeader(6)}`,
+        `<meta name="viewport" content="width=device-width, initial-scale=1"><style>${styles}</style>${renderHeader(5)}`,
       );
       assert.equal(await touchPage.evaluate(() => innerWidth), 390);
       const touchMedia = await touchPage.evaluate(() => ({
@@ -318,58 +335,74 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
       assert.ok(touchMedia.coarse || touchMedia.noHover, "touch context must expose a coarse media query");
 
       const targets = await touchPage
-        .locator(".workbench-actions .icon-button")
+        .locator(".workbench-actions .icon-button:visible")
         .evaluateAll((elements) =>
           elements.map((element) => {
             const box = element.getBoundingClientRect();
             return { width: box.width, height: box.height };
           }),
         );
-      assert.equal(targets.length, 6, "every workbench action must remain available on touch");
+      assert.equal(targets.length, 3, "primary workbench actions stay visible on touch");
       for (const target of targets) {
         assert.ok(target.width >= 44 && target.height >= 44, "touch targets must be at least 44x44");
       }
+      assert.equal(
+        await touchPage.locator(".workbench-action--secondary:visible").count(),
+        0,
+        "secondary header actions move into the overflow menu",
+      );
+      const menuBox = await touchPage.locator(".workbench-head .mobile-menu").boundingBox();
+      assert.ok(menuBox && menuBox.width >= 44 && menuBox.height >= 44);
+      const touchTitle = await touchPage.locator(".workbench-title-text").boundingBox();
+      assert.ok(touchTitle && touchTitle.width >= 96, "touch header keeps the title readable");
       assert.equal(
         await touchPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
         true,
         "390px touch header must not overflow horizontally",
       );
 
-      const drawer = renderToStaticMarkup(
-        createElement(
-          "div",
-          { className: "drawer-layer" },
-          createElement(
-            "aside",
-            { className: "rail rail--drawer" },
-            createElement(
-              "div",
-              { className: "rail-top" },
-              createElement("button", { className: "icon-button", title: "Close sessions" }, "x"),
-              createElement("div", { className: "rail-title" }, "Projects"),
-            ),
-            createElement(
-              "div",
-              { className: "rail-foot" },
-              createElement("span", { className: "rail-user" }, "touch"),
-            ),
-          ),
-        ),
+      const drawer = renderRail(
+        [singleHost],
+        new Map([[singleHost.id, []]]),
+        [],
+        "",
+        null,
+        null,
+        true,
       );
-      await touchPage.setContent(`<style>${styles}</style>${drawer}`);
+      await touchPage.setViewportSize({ width: 820, height: 1000 });
+      await touchPage.setContent(
+        `<style>${styles}</style><div class="drawer-layer">${drawer}</div>`,
+      );
       const closeBox = await touchPage.locator('[title="Close sessions"]').boundingBox();
       assert.ok(closeBox && closeBox.width >= 44 && closeBox.height >= 44);
+      const drawerTitle = touchPage.locator(".rail--drawer .rail-title");
+      const drawerTitleBox = await drawerTitle.boundingBox();
+      assert.ok(drawerTitleBox && drawerTitleBox.width >= 96, "drawer title keeps 96px");
+      assert.equal(
+        await drawerTitle.evaluate((element) => element.scrollWidth <= element.clientWidth),
+        true,
+        "drawer title must not be clipped",
+      );
+      assert.equal(await drawerTitle.innerText(), "Projects");
+      const projectActions = touchPage.getByRole("button", { name: /More project actions/ });
+      const projectActionsBox = await projectActions.boundingBox();
+      assert.ok(
+        projectActionsBox && projectActionsBox.width >= 44 && projectActionsBox.height >= 44,
+        "drawer overflow trigger keeps a 44px target",
+      );
       assert.equal(
         await touchPage.locator(".rail--drawer").evaluate(
           (element) => element.getBoundingClientRect().width,
         ),
-        390,
+        280,
       );
       assert.equal(
         await touchPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
         true,
-        "390px drawer must not overflow horizontally",
+        "820px drawer must not overflow horizontally",
       );
+      await touchPage.setViewportSize({ width: 390, height: 844 });
 
       const touchRail = renderToStaticMarkup(
         createElement(
@@ -412,6 +445,33 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
         true,
         "390px touch rail must not overflow horizontally",
       );
+
+      await touchPage.setContent(
+        `<style>${styles}</style>
+        <div class="composer-zone"><div class="composer"><div class="composer-tools">
+          <button class="icon-button" title="Attach images"></button>
+          <button class="composer-chip composer-chip--permission" title="Permissions">
+            <span class="composer-chip-label">Default</span>
+          </button>
+          <button class="composer-chip composer-chip--model"><span class="composer-chip-label">fixture-model</span></button>
+          <button class="composer-chip composer-chip--effort"><span class="composer-chip-effort">default</span></button>
+          <button class="icon-button" title="Reference"></button>
+          <span class="composer-actions"><button class="icon-button icon-button--accent" title="Send"></button></span>
+        </div></div></div>`,
+      );
+      const touchPermission = await touchPage
+        .locator(".composer-chip--permission")
+        .boundingBox();
+      assert.ok(
+        touchPermission && touchPermission.width >= 44 && touchPermission.height >= 44,
+        "touch permission entry keeps a 44px target",
+      );
+      assert.equal(await touchPage.locator(".composer-chip--permission").isVisible(), true);
+      assert.equal(
+        await touchPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        true,
+        "390px touch composer must not overflow horizontally",
+      );
     } finally {
       await touchContext.close();
     }
@@ -425,10 +485,19 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
           <textarea class="composer-input" rows="1"></textarea>
           <div class="composer-tools">
             <button class="icon-button" title="Attach images"></button>
-            <button class="composer-chip">Default</button>
-          </div>
-          <div class="composer-actions">
-            <button class="icon-button icon-button--accent" disabled title="Send message"></button>
+            <button class="composer-chip composer-chip--permission" aria-label="Permissions: Default" title="Permissions for the next turn">
+              <span class="composer-chip-label">Default</span>
+            </button>
+            <button class="composer-chip composer-chip--model" title="Model for the next turn">
+              <span class="composer-chip-label">fixture-model</span>
+            </button>
+            <button class="composer-chip composer-chip--effort" title="Reasoning effort for the next turn">
+              <span class="composer-chip-effort">default</span>
+            </button>
+            <button class="icon-button" title="Reference a conversation"></button>
+            <span class="composer-actions">
+              <button class="icon-button icon-button--accent" disabled title="Send message"></button>
+            </span>
           </div>
         </div>
         <div class="composer-menu composer-menu--permission" style="bottom: 54px">
@@ -439,10 +508,17 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
     const composerInput = await page.locator(".composer-input").boundingBox();
     assert.ok(composerInput && composerInput.height === 38, "desktop composer keeps one compact input row");
     assert.equal(
-      await page.locator(".composer-tools .icon-button").evaluate(
+      await page.locator(".composer-tools .icon-button").first().evaluate(
         (element) => element.getBoundingClientRect().width,
       ),
       28,
+    );
+    assert.notEqual(
+      await page.locator(".composer-chip--permission .composer-chip-label").evaluate(
+        (element) => getComputedStyle(element).display,
+      ),
+      "none",
+      "desktop keeps the permission label",
     );
     assert.deepEqual(
       await page.locator(".composer-actions .icon-button--accent").evaluate((element) => {
@@ -457,6 +533,25 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
     );
 
     await render(composerMarkup, 390);
+    const phonePermission = page.locator(".composer-chip--permission");
+    assert.equal(await phonePermission.isVisible(), true, "phone permission entry stays reachable");
+    assert.equal(
+      await page.locator(".composer-chip--permission .composer-chip-label").evaluate(
+        (element) => getComputedStyle(element).display,
+      ),
+      "none",
+      "phone permission entry compacts to its icon",
+    );
+    const phonePermissionBox = await phonePermission.boundingBox();
+    assert.ok(
+      phonePermissionBox && phonePermissionBox.width <= 44 && phonePermissionBox.height <= 44,
+      "phone permission entry stays compact",
+    );
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      true,
+      "390px composer must not overflow horizontally",
+    );
     const permissionMenu = await page.locator(".composer-menu--permission").boundingBox();
     assert.ok(permissionMenu, "permission menu must render");
     assert.ok(permissionMenu.x >= 0, "permission menu must not cross the left edge");

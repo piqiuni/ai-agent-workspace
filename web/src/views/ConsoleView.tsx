@@ -292,6 +292,9 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [delegationReview, setDelegationReview] = useState<{ initialId: string | null } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [compactHeader, setCompactHeader] = useState(() =>
+    window.matchMedia('(max-width: 639px)').matches,
+  );
   const [focusDrawerSearch, setFocusDrawerSearch] = useState(false);
   const [artifactOpen, setArtifactOpen] = useState(false);
   // `undefined` while the descriptor is loading, `null` when it could not be
@@ -1341,6 +1344,14 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     return () => media.removeEventListener('change', onChange);
   }, []);
 
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 639px)');
+    const sync = () => setCompactHeader(media.matches);
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
+
   // One global owner for Ctrl/Cmd+K: focus the visible rail, or open the
   // drawer first when the rail is hidden at narrow and tablet widths.
   useEffect(() => {
@@ -1732,6 +1743,54 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                               <ListFilter size={14} aria-hidden="true" />
                               <span>{showActivity ? 'Hide activity' : 'Show activity'}</span>
                             </button>
+                            {compactHeader ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="session-actions__item"
+                                  onClick={() => {
+                                    setSessionActionsOpen(false);
+                                    if (artifactOpen && panelMode === 'artifacts') {
+                                      setArtifactOpen(false);
+                                      return;
+                                    }
+                                    setPanelMode('artifacts');
+                                    setArtifactOpen(true);
+                                  }}
+                                >
+                                  {artifactOpen && panelMode === 'artifacts' ? (
+                                    <PanelRightClose size={14} aria-hidden="true" />
+                                  ) : (
+                                    <PanelRight size={14} aria-hidden="true" />
+                                  )}
+                                  <span>
+                                    {artifactOpen && panelMode === 'artifacts'
+                                      ? 'Hide artifacts'
+                                      : 'Show artifacts'}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="session-actions__item"
+                                  onClick={() => {
+                                    setSessionActionsOpen(false);
+                                    if (artifactOpen && panelMode === 'terminal') {
+                                      setArtifactOpen(false);
+                                      return;
+                                    }
+                                    setPanelMode('terminal');
+                                    setArtifactOpen(true);
+                                  }}
+                                >
+                                  <SquareTerminal size={14} aria-hidden="true" />
+                                  <span>
+                                    {artifactOpen && panelMode === 'terminal'
+                                      ? 'Hide terminal'
+                                      : 'Show terminal'}
+                                  </span>
+                                </button>
+                              </>
+                            ) : null}
                           </>
                         ) : null}
                       </div>
@@ -1743,6 +1802,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                     icon={artifactOpen && panelMode === 'artifacts' ? PanelRightClose : PanelRight}
                     label={artifactOpen && panelMode === 'artifacts' ? 'Hide artifacts' : 'Show artifacts'}
                     variant={artifactOpen && panelMode === 'artifacts' ? 'solid' : 'ghost'}
+                    className="workbench-action--secondary"
                     onClick={() => {
                       if (artifactOpen && panelMode === 'artifacts') {
                         setArtifactOpen(false);
@@ -1760,6 +1820,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                       artifactOpen && panelMode === 'terminal' ? 'Hide terminal' : 'Show terminal'
                     }
                     variant={artifactOpen && panelMode === 'terminal' ? 'solid' : 'ghost'}
+                    className={!selectedClaude ? 'workbench-action--secondary' : undefined}
                     onClick={() => {
                       if (artifactOpen && panelMode === 'terminal') {
                         setArtifactOpen(false);
@@ -2045,6 +2106,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               hostId={selectedHostId}
               sessionId={selectedSessionId}
               cwd={session.cwd}
+              hostKind={selectedHost?.kind ?? null}
               provider={selectedClaude ? 'claude-code' : 'codex'}
               onClose={() => setArtifactOpen(false)}
             />

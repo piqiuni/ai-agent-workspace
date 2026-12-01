@@ -170,6 +170,14 @@ export function Composer({
     ? matchedModel?.displayName ?? modelOverride
     : sessionModel ?? matchedModel?.displayName ?? 'Model';
   const displayEffort = effortOverride || sessionEffort || '';
+  const permissionLabel =
+    permission === 'full'
+      ? 'Full access'
+      : permission === 'workspace'
+        ? 'Workspace'
+        : permission === 'readonly'
+          ? 'Read only'
+          : 'Default';
   const baseEfforts = matchedModel?.supportedReasoningEfforts?.length
     ? matchedModel.supportedReasoningEfforts
     : sessionModel
@@ -848,8 +856,11 @@ export function Composer({
               {uploading ? <Spinner /> : null}
               <button
                 type="button"
-                className={`composer-chip${permission === 'full' ? ' composer-chip--danger' : ''}`}
+                className={`composer-chip composer-chip--permission${
+                  permission === 'full' ? ' composer-chip--danger' : ''
+                }`}
                 title="Permissions for the next turn"
+                aria-label={`Permissions: ${permissionLabel}`}
                 aria-haspopup="menu"
                 aria-expanded={menu === 'permission'}
                 aria-controls="composer-menu-permission"
@@ -857,13 +868,7 @@ export function Composer({
                 onClick={() => setMenu(menu === 'permission' ? 'none' : 'permission')}
               >
                 <Shield size={12} aria-hidden="true" />
-                {permission === 'full'
-                  ? 'Full access'
-                  : permission === 'workspace'
-                    ? 'Workspace'
-                    : permission === 'readonly'
-                      ? 'Read only'
-                      : 'Default'}
+                <span className="composer-chip-label">{permissionLabel}</span>
               </button>
               <button
                 type="button"

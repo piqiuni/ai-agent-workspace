@@ -11,6 +11,7 @@ import {
   GitPullRequest,
   Inbox,
   ListFilter,
+  MoreHorizontal,
   Plus,
   Search,
   Settings,
@@ -202,6 +203,7 @@ export function Rail({
   );
   const [extraVisible, setExtraVisible] = useState<Record<string, number>>({});
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [projectActionsOpen, setProjectActionsOpen] = useState(false);
   const filterCount = Number(providerFilter !== 'all') + Number(statusFilter !== 'all') +
     Number(projectFilter !== 'all');
   const searching = Boolean(search.trim());
@@ -221,13 +223,58 @@ export function Rail({
             <span className="rail-title-count">{visibleSessionCount}</span>
           ) : null}
         </div>
-        <IconButton
-          icon={Inbox}
-          label={inboxBadge ? `Approval inbox, ${inboxBadge} needing attention` : 'Approval inbox'}
-          badge={inboxBadge}
-          onClick={onOpenInbox}
-        />
-        <IconButton icon={GitPullRequest} label="Delegate task" onClick={onDelegateTask} />
+        {drawer ? (
+          <div className="session-actions rail-actions">
+            <IconButton
+              icon={MoreHorizontal}
+              label={
+                inboxBadge
+                  ? `More project actions, ${inboxBadge} needing attention`
+                  : 'More project actions'
+              }
+              badge={inboxBadge}
+              aria-expanded={projectActionsOpen}
+              aria-controls="rail-project-actions-menu"
+              onClick={() => setProjectActionsOpen((open) => !open)}
+            />
+            {projectActionsOpen ? (
+              <div className="session-actions__menu rail-actions__menu" id="rail-project-actions-menu">
+                <button
+                  type="button"
+                  className="session-actions__item"
+                  onClick={() => {
+                    setProjectActionsOpen(false);
+                    onOpenInbox();
+                  }}
+                >
+                  <Inbox size={14} aria-hidden="true" />
+                  <span>Approval inbox</span>
+                </button>
+                <button
+                  type="button"
+                  className="session-actions__item"
+                  onClick={() => {
+                    setProjectActionsOpen(false);
+                    onDelegateTask();
+                  }}
+                >
+                  <GitPullRequest size={14} aria-hidden="true" />
+                  <span>Delegate task</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <>
+            <IconButton
+              icon={Inbox}
+              label={inboxBadge ? `Approval inbox, ${inboxBadge} needing attention` : 'Approval inbox'}
+              badge={inboxBadge}
+              onClick={onOpenInbox}
+            />
+            <IconButton icon={GitPullRequest} label="Delegate task" onClick={onDelegateTask} />
+          </>
+        )}
         <IconButton
           icon={Plus}
           label="New session"
@@ -366,21 +413,31 @@ export function Rail({
         ) : loadingSessions ? (
           <div className="rail-loading">Loading sessions</div>
         ) : projectGroups.length === 0 ? (
-          <EmptyState
-            action={
-              drawer && search ? (
-                <button type="button" className="button button--small" onClick={() => onSearch('')}>
-                  Clear search
-                </button>
-              ) : undefined
-            }
-          >
-            {search
-              ? 'No matching sessions'
-              : archivedView
-                ? 'No archived sessions'
-                : 'No sessions'}
-          </EmptyState>
+          drawer ? (
+            <EmptyState
+              action={
+                search ? (
+                  <button type="button" className="button button--small" onClick={() => onSearch('')}>
+                    Clear search
+                  </button>
+                ) : undefined
+              }
+            >
+              {search
+                ? 'No matching sessions'
+                : archivedView
+                  ? 'No archived sessions'
+                  : 'No sessions'}
+            </EmptyState>
+          ) : (
+            <div className="rail-empty-note">
+              {search
+                ? 'No matching sessions'
+                : archivedView
+                  ? 'No archived sessions'
+                  : 'No sessions'}
+            </div>
+          )
         ) : (
           renderProjectGroups()
         )}
@@ -508,30 +565,34 @@ export function Rail({
                             </span>
                           </span>
                           <span className="session-row-meta">
-                            <span className={`provider-label provider-label--${providerId}`}>
-                              {providerLabel}
-                            </span>
-                            {groupHosts.length > 1 ? (
-                              <span className="session-host-label" title={host.name}>{host.name}</span>
-                            ) : null}
-                            {lineageLabel ? (
-                              <span
-                                className="session-fork-mark"
-                                title={lineageLabel}
-                                aria-label="Forked session"
-                              >
-                                <GitFork size={11} aria-hidden="true" />
+                            <span className="session-meta-primary">
+                              <span className={`provider-label provider-label--${providerId}`}>
+                                {providerLabel}
                               </span>
-                            ) : null}
-                            {providerId === 'agy' && session.internal ? (
-                              <span className="agy-badge">internal</span>
-                            ) : null}
-                            {unread.has(key) && !selected ? (
-                              <span className="unread-dot" title="Unread" aria-label="Unread" />
-                            ) : null}
-                            <SessionMark session={session} />
-                            <span className="session-time">
-                              {formatRelative(session.updatedAt)}
+                              {lineageLabel ? (
+                                <span
+                                  className="session-fork-mark"
+                                  title={lineageLabel}
+                                  aria-label="Forked session"
+                                >
+                                  <GitFork size={11} aria-hidden="true" />
+                                </span>
+                              ) : null}
+                              {providerId === 'agy' && session.internal ? (
+                                <span className="agy-badge">internal</span>
+                              ) : null}
+                              {unread.has(key) && !selected ? (
+                                <span className="unread-dot" title="Unread" aria-label="Unread" />
+                              ) : null}
+                              <SessionMark session={session} />
+                            </span>
+                            <span className="session-meta-secondary">
+                              {groupHosts.length > 1 ? (
+                                <span className="session-host-label" title={host.name}>{host.name}</span>
+                              ) : null}
+                              <span className="session-time">
+                                {formatRelative(session.updatedAt)}
+                              </span>
                             </span>
                           </span>
                         </button>

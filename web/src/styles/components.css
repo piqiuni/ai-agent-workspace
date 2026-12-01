@@ -2383,6 +2383,65 @@
   font-size: 10px;
 }
 
+.config-inventory {
+  display: grid;
+  gap: 9px;
+  margin-top: 12px;
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  background: var(--raised);
+}
+
+.config-inventory-groups {
+  display: grid;
+  gap: 7px;
+}
+
+.config-inventory-row {
+  display: grid;
+  grid-template-columns: minmax(78px, 112px) minmax(0, 1fr);
+  align-items: start;
+  gap: 7px;
+  min-width: 0;
+  font-size: 10.5px;
+}
+
+.config-inventory-label {
+  color: var(--muted);
+}
+
+.config-inventory-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.config-inventory-field {
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--text);
+  font-family: var(--mono-font);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.config-inventory-field.is-unset {
+  border-style: dashed;
+  color: var(--faint);
+}
+
+.config-inventory-field.is-ok {
+  border-color: rgba(127, 189, 138, 0.45);
+  color: var(--ok);
+}
+
+.config-inventory-field.is-bad {
+  border-color: rgba(224, 108, 117, 0.45);
+  color: var(--danger);
+}
+
 .telemetry-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -3721,6 +3780,10 @@
   margin-top: 2px;
   color: #6f6f6f;
   font-size: 10.5px;
+}
+
+.host-inventory-meta {
+  flex-wrap: wrap;
 }
 
 .host-meta .muted {
@@ -5762,7 +5825,16 @@ body {
     max-width: 96px;
   }
 
-  .composer-tools .composer-chip:not(.composer-chip--model):not(.composer-chip--effort) {
+  /* Permissions stay reachable on phones; the menu carries the full labels. */
+  .composer-tools .composer-chip--permission {
+    width: 34px;
+    min-width: 34px;
+    height: 26px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .composer-chip--permission .composer-chip-label {
     display: none;
   }
 
@@ -7114,6 +7186,88 @@ body {
   .artifact-head .icon-button,
   .artifact-preview-head .icon-button {
     width: 44px;
+    height: 44px;
+  }
+}
+
+/* UI review 2026-12-02: keep phone capabilities reachable, give coarse
+   pointers real header targets, and split rail metadata by priority. */
+.rail-empty-note {
+  display: block;
+  padding: 10px 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rail-actions {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.rail-actions__menu {
+  right: 0;
+  min-width: 200px;
+}
+
+.session-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 6px;
+}
+
+.session-meta-primary,
+.session-meta-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.session-meta-primary {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+}
+
+.session-meta-secondary {
+  flex: none;
+  margin-left: auto;
+  max-width: 100%;
+}
+
+.session-host-label {
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 639px) {
+  .workbench-actions .workbench-action--secondary {
+    display: none;
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .workbench-head .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  /* theme.css pins the menu to 26px with !important for the phone header. */
+  .workbench-head .mobile-menu {
+    width: 44px !important;
+    height: 44px !important;
+  }
+
+  .composer-tools .composer-chip--permission {
+    width: 44px;
+    min-width: 44px;
     height: 44px;
   }
 }
