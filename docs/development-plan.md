@@ -224,6 +224,18 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
 - 验证：集成测试覆盖原生 fork、跨 Host 上下文快照、工具项过滤、预览过期冲突、来源索引/详情、实际目标内容、Workspace cwd 和跨用户隔离；类型检查、全量测试、构建和差异检查结果记录在 `docs/progress.md`。
 - WP2.6 父子会话归档/离线 pending 尚未完成；WP2 Issue #3、Milestone M1 和 Project 状态继续保持 Open / In Progress。
 
+**WP2.3a 项目内新建任务与 Host 范围下沉：**Rail 项目头的 New task 入口携带
+`logicalProjectId` 打开新建会话对话框；对话框用 `newSessionScope` 按逻辑项目收窄 Host 与
+Workspace。项目上下文 fail closed：`initialProjectId` 已失效时返回空范围并显示项目不可用，
+不再静默放开到全局；项目上下文不再提供 "Provider default location"，多个 Workspace 必须
+显式选择，未选、非本项目或非本 Host 的 Workspace 由 `projectLaunchGate` 拦截并禁用
+Create，`create()` 内二次守门。全局新建仍保留 Provider 默认位置。没有会话但有 Workspace
+的逻辑项目可从 Settings 的 Logical projects 列表用 `New task in <项目>` 进入，与 Rail
+共用同一个打开回调并收起设置抽屉。未新增 native project 入口，Rail 的 Host filter 仍未
+传入对话框。验证：`npm run typecheck`、`npm test` 387/387、`npm run build`、
+`npm run smoke:quick-compose`、`git diff --check`。剩余缺口：Rail 仍按会话派生，零会话
+项目只能在 Settings 进入；真实项目按钮的组件级/E2E 覆盖缺失。
+
 ## WP3 · Provider Adapter 和原生交互
 
 **优先级：P0。依赖：WP0.3、WP2 的最小索引。**

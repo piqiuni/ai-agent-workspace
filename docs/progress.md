@@ -1,5 +1,19 @@
 # 开发进度
 
+- 2026-12-01 WP2.3a 项目内新建任务与 Host 范围下沉：Rail 项目头新增项目内 New task 按钮，
+  通过 `onNewSession(logicalProjectId)` 把项目上下文传给 `NewSessionDialog`。新增
+  `web/src/lib/newSessionScope.ts` 与 `web/test/new-session-scope.test.ts`，按逻辑项目收窄
+  Host/Workspace。审阅发现的 P1 已改为 fail closed：失效 `initialProjectId` 返回空范围并
+  显示项目不可用；项目上下文移除 "Provider default location"，多个 Workspace 必须显式选择；
+  `projectLaunchGate` 拦截未选、非本项目、跨 Host 的 Workspace，Create 禁用并在
+  `create()` 内二次守门；全局新建行为不变。没有会话但有 Workspace 的逻辑项目可从 Settings
+  的 Logical projects 列表用 `New task in <项目>` 进入（`ProjectWorkspaceSettings` 可选
+  回调，`SettingsDrawer` 透传），未改 API。剩余缺口：Rail 仍由会话派生，零会话项目在侧栏
+  不显示；native project 入口、Rail Host filter 传入对话框、快照与实时 Workspace 的并集
+  语义未做；真实项目按钮的组件级/E2E 覆盖缺失；`rail-badge-layout.test.ts` 仍渲染旧的
+  `host-switch` 结构。验证：`npm run typecheck`、`npm test` 387/387、`npm run build`、
+  `npm run smoke:quick-compose`（1440px/390px，隔离端口）、`git diff --check`。未启动或
+  安装 App，未触碰既有 Gateway 与 `target-quick-compose-check/`。
 - 2026-12-01 Windows `0.1.11` 可用候选交付：`npm run tauri:build` 使用独立 Cargo target 完成，
   MSI `artifacts/windows-0.1.11-20261201/AI Agent Workspace_0.1.11_x64_en-US.msi`
   97,873,490 B，SHA-256 `92ab121ac681f2c25495397cedd21d7a655f9ccae5c019e3b444dbcf842288d3`；

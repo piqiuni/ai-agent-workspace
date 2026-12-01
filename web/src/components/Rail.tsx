@@ -84,7 +84,7 @@ export interface RailProps {
   onProjectFilter: (value: string) => void;
   onSelectSession: (hostId: string, sessionId: string) => void;
   onToggleArchive: (hostId: string, session: SessionSummary, archived: boolean) => void;
-  onNewSession: () => void;
+  onNewSession: (projectId?: string | null) => void;
   onOpenInbox: () => void;
   inboxBadge?: number;
   onOpenWorkspace: () => void;
@@ -200,28 +200,22 @@ export function Rail({
         ) : (
           <IconButton icon={SquareTerminal} label="Workspace overview" onClick={onOpenWorkspace} />
         )}
-        <label className="host-switch">
-          <span className="host-switch-label">Host</span>
-          <select
-            value={hostFilter}
-            aria-label="Host"
-            onChange={(event) => onHostFilter(event.target.value)}
-          >
-            <option value="all">All hosts</option>
-            {hosts.map((host) => (
-              <option value={host.id} key={host.id}>
-                {host.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="rail-title">
+          <Folder size={13} aria-hidden="true" />
+          <span>Projects</span>
+        </div>
         <IconButton
           icon={Inbox}
           label={inboxBadge ? `Approval inbox, ${inboxBadge} needing attention` : 'Approval inbox'}
           badge={inboxBadge}
           onClick={onOpenInbox}
         />
-        <IconButton icon={Plus} label="New session" variant="accent" onClick={onNewSession} />
+        <IconButton
+          icon={Plus}
+          label="New session"
+          variant="accent"
+          onClick={() => onNewSession()}
+        />
       </div>
 
       <div className="rail-providers" role="tablist" aria-label="Session visibility">
@@ -379,16 +373,25 @@ export function Rail({
           <CircleUserRound size={13} aria-hidden="true" />
           <span className="rail-user">{user.username}</span>
         </div>
-        <div className="rail-status">
-          {focusedHost ? (
-            <>
-              <StatusDot status={focusedHost.status} />
-              <span className="rail-host-name">{focusedHost.name}</span>
-            </>
-          ) : (
-            <span className="muted">No host</span>
-          )}
-        </div>
+        {hosts.length > 0 ? (
+          <label className="rail-host-scope" title="Host scope">
+            <StatusDot status={focusedHost?.status ?? 'unknown'} />
+            <select
+              value={hostFilter}
+              aria-label="Host"
+              onChange={(event) => onHostFilter(event.target.value)}
+            >
+              <option value="all">All hosts</option>
+              {hosts.map((host) => (
+                <option value={host.id} key={host.id}>
+                  {host.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <span className="muted rail-status">No host</span>
+        )}
         <IconButton icon={Settings} label="Settings" onClick={onOpenSettings} />
       </footer>
     </aside>
@@ -404,30 +407,41 @@ export function Rail({
             : collapsedProjects.has(group.key);
           return (
             <section className="project-scope-group" key={group.key}>
-              <button
-                type="button"
-                className="project-head project-head--root"
-                aria-expanded={!projectCollapsed}
-                title={`${name} · ${groupHosts.map((host) => host.name).join(', ')}${group.root ? `\n${group.root}` : ''}`}
-                onClick={() => {
-                  if (searching) {
-                    setSearchCollapsedProjects((current) => toggled(current, group.key));
-                    return;
-                  }
-                  const next = toggled(collapsedProjects, group.key);
-                  setCollapsedProjects(next);
-                  saveCollapsedSet(COLLAPSED_PROJECTS_KEY, next);
-                }}
-              >
-                {projectCollapsed ? (
-                  <ChevronRight size={12} aria-hidden="true" />
-                ) : (
-                  <ChevronDown size={12} aria-hidden="true" />
-                )}
-                <Folder size={13} aria-hidden="true" />
-                <span className="project-name">{name}</span>
-                <span className="project-count">{sessions.length}</span>
-              </button>
+              <div className="project-head-row">
+                <button
+                  type="button"
+                  className="project-head project-head--root"
+                  aria-expanded={!projectCollapsed}
+                  title={`${name} · ${groupHosts.map((host) => host.name).join(', ')}${group.root ? `\n${group.root}` : ''}`}
+                  onClick={() => {
+                    if (searching) {
+                      setSearchCollapsedProjects((current) => toggled(current, group.key));
+                      return;
+                    }
+                    const next = toggled(collapsedProjects, group.key);
+                    setCollapsedProjects(next);
+                    saveCollapsedSet(COLLAPSED_PROJECTS_KEY, next);
+                  }}
+                >
+                  {projectCollapsed ? (
+                    <ChevronRight size={12} aria-hidden="true" />
+                  ) : (
+                    <ChevronDown size={12} aria-hidden="true" />
+                  )}
+                  <Folder size={13} aria-hidden="true" />
+                  <span className="project-name">{name}</span>
+                  <span className="project-count">{sessions.length}</span>
+                </button>
+                {group.logicalProjectId ? (
+                  <IconButton
+                    className="project-new-task"
+                    icon={Plus}
+                    iconSize={12}
+                    label={`New task in ${name}`}
+                    onClick={() => onNewSession(group.logicalProjectId)}
+                  />
+                ) : null}
+              </div>
 
               {!projectCollapsed &&
                 sessions

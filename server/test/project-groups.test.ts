@@ -45,6 +45,7 @@ test("project groups preserve host scope and order conversations by activity", (
   assert.equal(groups.length, 2);
   assert.equal(groups[0]?.hosts[0]?.id, "host-b");
   assert.equal(groups[0]?.name, "Workspace");
+  assert.equal(groups[0]?.logicalProjectId, null);
   assert.deepEqual(groups[1]?.sessions.map((entry) => entry.session.id), ["new", "old"]);
   assert.notEqual(groups[0]?.key, groups[1]?.key);
 });
@@ -113,6 +114,7 @@ test("explicit logical workspaces group conversations across hosts", () => {
 
   assert.equal(groups.length, 1);
   assert.equal(groups[0]?.name, "Shared app");
+  assert.equal(groups[0]?.logicalProjectId, "logical-app");
   assert.deepEqual(groups[0]?.hosts.map((entry) => entry.id), ["host-a", "host-b"]);
   assert.deepEqual(
     groups[0]?.sessions.map((entry) => [entry.host.id, entry.session.id]),

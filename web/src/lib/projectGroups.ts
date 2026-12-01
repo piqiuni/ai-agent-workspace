@@ -14,6 +14,7 @@ export interface ProjectSessionGroup {
   key: string;
   name: string;
   root: string | null;
+  logicalProjectId: string | null;
   hosts: Host[];
   sessions: ProjectSessionEntry[];
   at: number;
@@ -50,7 +51,12 @@ function projectForSession(
   session: SessionSummary,
   projects: ProjectInfo[],
   logicalProjects: LogicalProject[],
-): { projectName: string | null; scope: string | null; root: string | null } {
+): {
+  projectName: string | null;
+  scope: string | null;
+  root: string | null;
+  logicalProjectId: string | null;
+} {
   const logicalMatches = logicalProjects
     .flatMap((project) =>
       project.workspaces
@@ -65,6 +71,7 @@ function projectForSession(
       projectName: logical.project.name,
       scope: `logical:${logical.project.id}`,
       root: null,
+      logicalProjectId: logical.project.id,
     };
   }
 
@@ -75,18 +82,31 @@ function projectForSession(
       projectName: byId.name,
       scope: `native:${byId.id}`,
       root: byId.roots[0] ?? null,
+      logicalProjectId: null,
     };
   }
 
-  if (!session.cwd) return { projectName: null, scope: nativeProjectId ? `native:${nativeProjectId}` : null, root: null };
+  if (!session.cwd) {
+    return {
+      projectName: null,
+      scope: nativeProjectId ? `native:${nativeProjectId}` : null,
+      root: null,
+      logicalProjectId: null,
+    };
+  }
   const matches = projects
     .map((project) => ({ project, root: rootOf(project, session.cwd!) }))
     .filter((entry): entry is { project: ProjectInfo; root: string } => entry.root !== null)
     .sort((left, right) => right.root.length - left.root.length);
   const match = matches[0];
   return match
-    ? { projectName: match.project.name, scope: `native:${match.project.id}`, root: match.root }
-    : { projectName: null, scope: null, root: null };
+    ? {
+        projectName: match.project.name,
+        scope: `native:${match.project.id}`,
+        root: match.root,
+        logicalProjectId: null,
+      }
+    : { projectName: null, scope: null, root: null, logicalProjectId: null };
 }
 
 function folderName(path: string | null, fallback: string): string {
@@ -116,6 +136,7 @@ export function groupProjectSessions(
         key,
         name: match.projectName || folderName(match.root ?? session.cwd, 'Chats'),
         root: match.scope?.startsWith('logical:') ? null : match.root ?? session.cwd,
+        logicalProjectId: match.logicalProjectId,
         hosts: [],
         sessions: [],
         at: 0,

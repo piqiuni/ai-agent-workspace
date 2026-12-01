@@ -18,6 +18,7 @@ import {
   recommendationForHost,
   recommendationScoreLabel,
 } from '../lib/hostRecommendation';
+import { newSessionScope, projectLaunchGate } from '../lib/newSessionScope';
 
 type CreatableProvider = 'codex' | 'agy';
 type PermissionMode = 'default' | 'readonly' | 'workspace' | 'full';
@@ -70,6 +71,7 @@ export function NewSessionDialog({
   hosts,
   projects,
   initialHostId,
+  initialProjectId = null,
   initialProvider: requestedProvider,
   initialCwd,
   onClose,
@@ -78,11 +80,22 @@ export function NewSessionDialog({
   hosts: Host[];
   projects: LogicalProject[];
   initialHostId: string | null;
+  initialProjectId?: string | null;
   initialProvider: ProviderId;
   initialCwd: string | null;
   onClose: () => void;
   onCreated: (hostId: string, result: NewSessionResult) => void;
 }) {
+  const projectSnapshot =
+    initialProjectId === null
+      ? null
+      : projects.find((project) => project.id === initialProjectId) ?? null;
+  const initialProjectHostIds = new Set(
+    (projectSnapshot?.workspaces ?? []).map((workspace) => workspace.hostId),
+  );
+  const initialScopedHosts = projectSnapshot
+    ? hosts.filter((host) => initialProjectHostIds.has(host.id))
+    : hosts;
   const [providerCapabilities, setProviderCapabilities] = useState<HostProviderCapability[]>([]);
   const [recommendations, setRecommendations] = useState<HostRecommendation[]>([]);
   const [recommendationWarning, setRecommendationWarning] = useState('');
@@ -90,7 +103,7 @@ export function NewSessionDialog({
   const providerChanged = useRef(false);
   const hostChanged = useRef(Boolean(initialHostId));
   const [provider, setProvider] = useState<ProviderId>(() =>
-    initialProvider(requestedProvider, hosts, []),
+    initialProvider(requestedProvider, initialScopedHosts, []),
   );
   const [hostId, setHostId] = useState(initialHostId ?? '');
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -105,25 +118,35 @@ export function NewSessionDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  const scope = useMemo(
+    () => newSessionScope(projects, initialProjectId, hosts, workspaces),
+    [projects, initialProjectId, hosts, workspaces],
+  );
+  const scopedHosts = scope.hosts;
+  const launchGate = projectLaunchGate(scope, workspaceId, hostId);
   const providers: { id: ProviderId; label: string; available: boolean }[] = [
     {
       id: 'codex',
       label: 'Codex',
-      available: hosts.some((host) => supportsProvider(host, 'codex', providerCapabilities)),
+      available: scopedHosts.some((host) =>
+        supportsProvider(host, 'codex', providerCapabilities),
+      ),
     },
     {
       id: 'agy',
       label: 'Antigravity AGY',
-      available: hosts.some((host) => supportsProvider(host, 'agy', providerCapabilities)),
+      available: scopedHosts.some((host) =>
+        supportsProvider(host, 'agy', providerCapabilities),
+      ),
     },
     { id: 'claude-code', label: 'Claude Code (not available yet)', available: false },
   ];
   const providerHosts = useMemo(
-    () => hosts.filter((host) => supportsProvider(host, provider, providerCapabilities)),
-    [hosts, provider, providerCapabilities],
+    () => scopedHosts.filter((host) => supportsProvider(host, provider, providerCapabilities)),
+    [scopedHosts, provider, providerCapabilities],
   );
   const selectedHost = providerHosts.find((host) => host.id === hostId) ?? null;
-  const hostWorkspaces = workspaces.filter((workspace) => workspace.hostId === hostId);
+  const hostWorkspaces = scope.workspaces.filter((workspace) => workspace.hostId === hostId);
   const selectedWorkspace = hostWorkspaces.find((workspace) => workspace.id === workspaceId) ?? null;
 
   useEffect(() => {
@@ -135,7 +158,7 @@ export function NewSessionDialog({
         setProviderCapabilities(result.providers);
         setCapabilityWarning('');
         if (!providerChanged.current) {
-          setProvider(initialProvider(requestedProvider, hosts, result.providers));
+          setProvider(initialProvider(requestedProvider, scopedHosts, result.providers));
         }
       })
       .catch((cause: unknown) => {
@@ -144,7 +167,7 @@ export function NewSessionDialog({
     return () => {
       active = false;
     };
-  }, [hosts, requestedProvider]);
+  }, [scopedHosts, requestedProvider]);
 
   useEffect(() => {
     let active = true;
@@ -154,8 +177,15 @@ export function NewSessionDialog({
         if (!active) return;
         setRecommendations(result.recommendations);
         setRecommendationWarning('');
-        if (!hostChanged.current && !initialHostId && result.recommendations[0]) {
-          setHostId(result.recommendations[0].hostId);
+        const preferred = result.recommendations.find((recommendation) =>
+          scopedHosts.some((host) => host.id === recommendation.hostId),
+        );
+        if (
+          !hostChanged.current &&
+          (!initialHostId || !scopedHosts.some((host) => host.id === initialHostId)) &&
+          preferred
+        ) {
+          setHostId(preferred.hostId);
         }
       })
       .catch((cause: unknown) => {
@@ -167,7 +197,7 @@ export function NewSessionDialog({
     return () => {
       active = false;
     };
-  }, [initialHostId]);
+  }, [initialHostId, scopedHosts]);
 
   useEffect(() => {
     let active = true;
@@ -260,6 +290,10 @@ export function NewSessionDialog({
 
   const create = async () => {
     if (!selectedHost || !canStartOnHost(selectedHost) || busy) return;
+    if (launchGate.blocked) {
+      setError(launchGate.message ?? 'This project cannot create a task yet.');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -282,7 +316,7 @@ export function NewSessionDialog({
       <section className="dialog new-session-dialog" role="dialog" aria-modal="true" aria-labelledby="new-session-title">
         <header className="dialog-head">
           <h2 id="new-session-title">New session</h2>
-          <span className="dialog-head-meta" />
+          <span className="dialog-head-meta">{scope.project?.name ?? ''}</span>
           <IconButton icon={X} label="Close new session" onClick={onClose} />
         </header>
 
@@ -359,7 +393,13 @@ export function NewSessionDialog({
               onChange={(event) => setWorkspaceId(event.target.value)}
               disabled={workspacesLoading || !hostId}
             >
-              <option value="">Provider default location</option>
+              {scope.project ? (
+                <option value="">
+                  {workspacesLoading ? 'Loading workspaces...' : 'Select a project workspace'}
+                </option>
+              ) : (
+                <option value="">Provider default location</option>
+              )}
               {hostWorkspaces.map((workspace) => {
                 const projectName = projects.find((project) => project.id === workspace.projectId)?.name;
                 const branch = workspace.branch ? ` · ${workspace.branch}` : '';
@@ -373,6 +413,7 @@ export function NewSessionDialog({
             </select>
           </div>
           {workspaceWarning ? <div className="field-hint">{workspaceWarning}</div> : null}
+          {launchGate.message ? <div className="field-error">{launchGate.message}</div> : null}
 
           {provider === 'codex' ? (
             <>
@@ -439,7 +480,7 @@ export function NewSessionDialog({
           <button
             type="button"
             className="button button--small button--accent"
-            disabled={busy || !selectedHost || !canStartOnHost(selectedHost)}
+            disabled={busy || !selectedHost || !canStartOnHost(selectedHost) || launchGate.blocked}
             onClick={() => void create()}
           >
             {busy ? <Spinner /> : null}

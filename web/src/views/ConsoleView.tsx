@@ -260,6 +260,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     | null
   >(null);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
+  const [newSessionProjectId, setNewSessionProjectId] = useState<string | null>(null);
   const [inboxOpen, setInboxOpen] = useState(false);
   const [attention, setAttention] = useState<AttentionSnapshot | null>(null);
   const [delegationReview, setDelegationReview] = useState<{ initialId: string | null } | null>(null);
@@ -1188,6 +1189,12 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     setFocusDrawerSearch(false);
   }, [drawerOpen, focusDrawerSearch]);
 
+  const openNewSession = (projectId?: string | null) => {
+    setSettingsOpen(false);
+    setNewSessionProjectId(projectId ?? null);
+    setNewSessionOpen(true);
+  };
+
   const railProps = {
     user,
     hosts: visibleHosts,
@@ -1257,7 +1264,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           setError(messageOf(cause, 'Could not update archive state'));
         });
     },
-    onNewSession: () => setNewSessionOpen(true),
+    onNewSession: openNewSession,
     onOpenInbox: () => {
       setDrawerOpen(false);
       setInboxOpen(true);
@@ -1659,9 +1666,13 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           hosts={hosts}
           projects={logicalProjects}
           initialHostId={selectedHostId}
+          initialProjectId={newSessionProjectId}
           initialProvider={provider === 'agy' ? 'agy' : 'codex'}
           initialCwd={session?.cwd ?? null}
-          onClose={() => setNewSessionOpen(false)}
+          onClose={() => {
+            setNewSessionOpen(false);
+            setNewSessionProjectId(null);
+          }}
           onCreated={(hostId, result: NewSessionResult) => {
             setProvider(result.provider);
             setHostFilter(hostId);
@@ -1677,6 +1688,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             };
             setSession(createdSession);
             setNewSessionOpen(false);
+            setNewSessionProjectId(null);
             setDrawerOpen(false);
             setError('');
             setSessionsByHost((current) => {
@@ -1712,6 +1724,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           onAttentionMutedChange={(muted) => {
             void desktopBridge.setAttentionMuted(muted);
           }}
+          onNewSession={(projectId) => openNewSession(projectId)}
           onSignedOut={onSignedOut}
         />
       ) : null}

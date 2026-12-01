@@ -57,6 +57,7 @@ export function SettingsDrawer({
   onClose,
   onAttentionMutedChange,
   onSignedOut,
+  onNewSession,
 }: {
   user: User;
   hosts: Host[];
@@ -68,6 +69,7 @@ export function SettingsDrawer({
   onClose: () => void;
   onAttentionMutedChange: (muted: boolean) => void;
   onSignedOut: () => void;
+  onNewSession: (projectId: string) => void;
 }) {
   const admin = user.role === 'admin';
   const [users, setUsers] = useState<User[]>([]);
@@ -494,6 +496,7 @@ export function SettingsDrawer({
             hosts={hosts}
             projects={logicalProjects}
             onProjectsChange={onLogicalProjectsChange}
+            onNewSession={onNewSession}
           />
 
           <section className="settings-section">

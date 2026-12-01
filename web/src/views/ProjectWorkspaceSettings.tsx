@@ -50,10 +50,12 @@ export function ProjectWorkspaceSettings({
   hosts,
   projects,
   onProjectsChange,
+  onNewSession,
 }: {
   hosts: Host[];
   projects: LogicalProject[];
   onProjectsChange: (projects: LogicalProject[]) => void;
+  onNewSession?: (projectId: string) => void;
 }) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [drafts, setDrafts] = useState<Record<string, WorkspaceDraft>>({});
@@ -324,6 +326,13 @@ export function ProjectWorkspaceSettings({
                             {workspaceCount} workspaces
                           </span>
                         </div>
+                        {onNewSession && workspaceCount > 0 ? (
+                          <IconButton
+                            icon={Plus}
+                            label={`New task in ${project.name}`}
+                            onClick={() => onNewSession(project.id)}
+                          />
+                        ) : null}
                         <IconButton
                           icon={Pencil}
                           label={`Rename ${project.name}`}
