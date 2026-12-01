@@ -22,8 +22,10 @@
   两个安装包均未签名；本轮未安装、升级、启动或覆盖 App，未运行 tests 或浏览器 smoke，未验证首启、
   Rail inboxBadge 白屏、托盘注意信号、静音竞态、快捷键、WP3.3a Claude binary 配置或安装/卸载，
   因此这是 compile-only build 交付，不是 Release 或安装验收。独立 Cargo target 构建缓存保留在
-  交付目录的 `.cargo-target/` 下，未纳入 Git；版本号、编译修复、类型收窄与本文档均未提交或推送，
-  GitHub Issue/Project 未改动。
+  交付目录的 `.cargo-target/` 下，未纳入 Git。版本号、编译修复与类型收窄已提交并推送至
+  `b6abe0d`（main）；本次进度文档随后补记此状态。Issue #4/#7 留有 compile-only 进度评论，
+  相关 Project 均保持 In Progress。
+  安装包仍未签名、未安装或启动，WP 运行验收仍未完成。
 - 2026-12-01 WP3.3a 本机 Claude 可执行路径配置切片（代码完成，未运行验证）：Host 对话框
   仅对 local Host 显示 `Claude binary` 并写入 `claudeBin`；POST/PATCH 修剪空白，
   超过 1024 字符或含控制字符返回 400 `claudeBin is invalid`，空值或 `null` 删除存储。
