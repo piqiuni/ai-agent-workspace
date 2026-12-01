@@ -175,20 +175,25 @@ test('invalid Claude binary never reaches serialization', () => {
   }
 });
 
-test('Claude binary is local-only and omitted for other Host kinds', () => {
+test('Claude binary is shared by local and SSH, omitted for other Host kinds', () => {
   const draft = {
     ...hostFormDraft(null),
     name: 'Non-local Claude',
     claudeBin: '/fixture/claude',
   };
-  for (const kind of ['ssh', 'ws'] as const) {
-    const result = buildHostFormInput({
-      ...draft,
-      kind,
-      sshTarget: 'ubuntu@fixture.invalid',
-      wsUrl: 'ws://127.0.0.1:8811',
-    });
-    assert.equal(result.error, null);
-    assert.equal(Object.hasOwn(result.input ?? {}, 'claudeBin'), false);
-  }
+  const ssh = buildHostFormInput({
+    ...draft,
+    kind: 'ssh',
+    sshTarget: 'ubuntu@fixture.invalid',
+  });
+  assert.equal(ssh.error, null);
+  assert.equal(ssh.input?.claudeBin, '/fixture/claude');
+
+  const ws = buildHostFormInput({
+    ...draft,
+    kind: 'ws',
+    wsUrl: 'ws://127.0.0.1:8811',
+  });
+  assert.equal(ws.error, null);
+  assert.equal(Object.hasOwn(ws.input ?? {}, 'claudeBin'), false);
 });

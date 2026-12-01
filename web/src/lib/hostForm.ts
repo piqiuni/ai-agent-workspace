@@ -104,9 +104,9 @@ export function buildHostFormInput(draft: HostFormDraft): HostFormResult {
     input.wsUrl = draft.wsUrl.trim();
   }
 
-  if (draft.kind === 'local') {
-    // Explicit null clears a stored path; the local Claude terminal only reads
-    // Host claudeBin, never a browser-supplied executable.
+  if (draft.kind === 'local' || draft.kind === 'ssh') {
+    // Explicit null clears a stored path. The Claude terminal only reads the
+    // Host field; on SSH it is the remote executable path.
     const claudeBin = draft.claudeBin.trim();
     if (claudeBin.length > 1024 || /[\u0000-\u001f]/.test(claudeBin)) {
       return { input: null, error: 'Claude binary path is invalid' };

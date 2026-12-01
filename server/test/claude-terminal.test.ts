@@ -138,6 +138,7 @@ test("Claude terminal requires a verified workspace and explicit binary", async 
     name: "Claude terminal unverified fixture",
     kind: "local",
     claudeHome,
+    claudeBin: "claude-fixture",
   });
   await assert.rejects(
     prepareClaudeTerminalLaunch(unverified as HostRow, unverified.userId, "claude:session-1"),
@@ -179,16 +180,55 @@ test("Claude terminal requires a verified workspace and explicit binary", async 
   );
 });
 
-test("Claude terminal fails closed for non-local and disabled Hosts", async () => {
+test("Claude SSH preparation requires an explicit Host binary and keeps the remote home", async () => {
   const sshHost = insertHost("user-claude-terminal", "host-claude-terminal-ssh", {
     name: "Claude terminal ssh fixture",
     kind: "ssh",
     sshTarget: "fixture@127.0.0.1",
-    claudeHome,
+    claudeHome: "/srv/claude-home",
+    claudeBin: "/usr/local/bin/claude",
+  });
+  const prepared = await prepareClaudeTerminalLaunch(
+    sshHost as HostRow,
+    sshHost.userId,
+    "claude:session-1",
+    {
+      readTranscript: async () => ({ session: { cwd: "/srv/project" } }) as never,
+      authorizeCwd: async () => "/srv/project",
+    },
+  );
+  assert.equal(prepared.binary, "/usr/local/bin/claude");
+  assert.equal(prepared.configDir, "/srv/claude-home");
+  assert.equal(prepared.cwd, "/srv/project");
+
+  const noBinary = insertHost("user-claude-terminal", "host-claude-terminal-ssh-no-bin", {
+    name: "Claude terminal ssh no binary fixture",
+    kind: "ssh",
+    sshTarget: "fixture@127.0.0.1",
+    claudeHome: "/srv/claude-home",
+  });
+  let readTranscriptCalled = false;
+  await assert.rejects(
+    prepareClaudeTerminalLaunch(noBinary as HostRow, noBinary.userId, "claude:session-1", {
+      readTranscript: async () => {
+        readTranscriptCalled = true;
+        return { session: { cwd: "/srv/project" } } as never;
+      },
+    }),
+    (error: unknown) => codeOf(error, "ClaudeTerminalError", "conflict"),
+  );
+  assert.equal(readTranscriptCalled, false);
+});
+
+test("Claude terminal fails closed for other Host kinds and disabled Hosts", async () => {
+  const wsHost = insertHost("user-claude-terminal", "host-claude-terminal-ws", {
+    name: "Claude terminal ws fixture",
+    kind: "ws",
+    wsUrl: "ws://127.0.0.1:8811",
     claudeBin: "claude-fixture",
   });
   await assert.rejects(
-    openClaudeTerminal(sshHost as HostRow, sshHost.userId, "claude:session-1"),
+    prepareClaudeTerminalLaunch(wsHost as HostRow, wsHost.userId, "claude:session-1"),
     (error: unknown) => codeOf(error, "ClaudeTerminalError", "conflict"),
   );
 

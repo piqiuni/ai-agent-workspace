@@ -366,7 +366,7 @@ const shutdown = (): void => {
     ...serviceSocketServer.clients,
   ];
   closeCodexTerminals();
-  closeClaudeTerminals();
+  const claudeTerminalsClosed = closeClaudeTerminals();
   for (const client of clients) {
     if (client.readyState === WebSocket.OPEN) {
       client.close(1001, "Gateway shutting down");
@@ -393,7 +393,7 @@ const shutdown = (): void => {
       resolve();
     });
   });
-  void Promise.allSettled([closeHostConnections(), serverClosed]).then(() => {
+  void Promise.allSettled([closeHostConnections(), claudeTerminalsClosed, serverClosed]).then(() => {
     clearTimeout(forceClose);
     process.exit(0);
   });

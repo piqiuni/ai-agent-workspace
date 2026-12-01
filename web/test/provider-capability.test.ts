@@ -303,7 +303,7 @@ const readyInput = {
   workspaces: [] as Workspace[],
 };
 
-test("Claude readiness names a missing CLI and never claims an SSH terminal", () => {
+test("Claude readiness names a missing CLI and follows the descriptor for SSH", () => {
   const needsBinary = claudeTerminalReadiness({
     ...readyInput,
     descriptor: claudeDescriptor({ terminal: "unsupported" }),
@@ -316,8 +316,17 @@ test("Claude readiness names a missing CLI and never claims an SSH terminal", ()
     descriptor: claudeDescriptor({ terminal: "unsupported" }),
     hostKind: "ssh",
   });
-  assert.equal(ssh.mode, "blocked");
-  assert.match(ssh.detail, /Gateway Local Host/);
+  assert.equal(ssh.mode, "needs_binary");
+  assert.match(ssh.detail, /Claude CLI path/);
+
+  const sshReady = claudeTerminalReadiness({
+    ...readyInput,
+    descriptor: claudeDescriptor({ terminal: "supported" }),
+    hostKind: "ssh",
+    workspaces: [workspace()],
+  });
+  assert.equal(sshReady.mode, "ready");
+  assert.equal(sshReady.workspace?.id, "workspace-a");
 
   const missing = claudeTerminalReadiness({ ...readyInput, descriptor: null });
   assert.equal(missing.mode, "blocked");

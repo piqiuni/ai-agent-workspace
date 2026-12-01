@@ -379,7 +379,7 @@ export function HostDialog({
             </div>
           </div>
 
-          {kind === 'local' ? (
+          {kind === 'local' || kind === 'ssh' ? (
             <div className="form-row">
               <label className="field-label" htmlFor="claude-bin">Claude binary</label>
               <input

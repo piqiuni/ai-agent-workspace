@@ -104,8 +104,14 @@ function adapterDescriptor(
     };
   }
 
+  // A local Host may use the Gateway env fallback, but an SSH Host must carry
+  // its own remote executable path; the Gateway cannot execute env.claudeBin
+  // on another machine.
   const claudeTerminal =
-    host.kind === "local" && Boolean((host.claudeBin || env.claudeBin || "").trim());
+    (host.kind === "local" || host.kind === "ssh") &&
+    Boolean(
+      (host.claudeBin || (host.kind === "local" ? env.claudeBin : "") || "").trim(),
+    );
   return {
     provider,
     availability: "available",
@@ -119,8 +125,8 @@ function adapterDescriptor(
         claudeTerminal ? "supported" : "unsupported",
     }),
     // Claude Code owns `/`, `@` and approval prompts inside its own terminal.
-    // Only a verified local PTY can carry them; the transcript reader is
-    // read-only and SSH Claude stays closed.
+    // A local ConPTY and an SSH `-tt` stream can both carry them; the
+    // transcript reader alone remains read-only.
     nativeInput: nativeInput(
       claudeTerminal
         ? { slash: "native-pty", mention: "native-pty" }

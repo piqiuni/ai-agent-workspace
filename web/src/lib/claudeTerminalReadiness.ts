@@ -178,10 +178,10 @@ function registeredWorkspaceFor(
 }
 
 /**
- * Describe what a user must do before an existing local Claude session can be
- * continued in its native PTY. Registration matching and authorization hints
- * are resolved separately; only the persisted canonical `hostRoot` may report
- * `ready`, and setup actions never widen an existing Workspace.
+ * Describe what a user must do before an existing Claude session can be
+ * continued in its native terminal. Registration matching and authorization
+ * hints are resolved separately; only the persisted canonical `hostRoot` may
+ * report `ready`, and setup actions never widen an existing Workspace.
  */
 export function claudeTerminalReadiness(
   inputs: ClaudeTerminalReadinessInput,
@@ -197,15 +197,12 @@ export function claudeTerminalReadiness(
       workspace: null,
     };
   }
-  if (inputs.hostKind !== 'local') {
+  if (inputs.hostKind !== 'local' && inputs.hostKind !== 'ssh') {
     return {
       mode: 'blocked',
       action: null,
       headline: base.headline,
-      detail:
-        inputs.hostKind === 'ssh'
-          ? 'Claude Code terminal input is currently available only on the Gateway Local Host; SSH Claude terminals have no verified PTY contract.'
-          : base.detail,
+      detail: base.detail,
       cwd: inputs.sessionCwd ?? null,
       workspace: null,
     };
@@ -216,7 +213,7 @@ export function claudeTerminalReadiness(
       action: null,
       headline: 'Claude CLI path is not configured',
       detail:
-        'Set the Claude CLI path for this Local Host to enable its native terminal. Claude Code handles /, @ and approvals itself.',
+        'Set the Claude CLI path for this Host to enable its native terminal. Claude Code handles /, @ and approvals itself.',
       cwd: inputs.sessionCwd ?? null,
       workspace: null,
     };

@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { spawn } from "node:child_process";
 import type { IncomingMessage } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -22,10 +23,14 @@ import {
   isHostDisabled,
 } from "./hostDisabled.js";
 import { WorkspaceScopeError } from "./hostPathScope.js";
+import { runRemoteAsync } from "./rpc/host-connection.js";
+import { quote, remoteCommand, sshArgs } from "./rpc/ssh.js";
+import { classifySshStderr } from "./sshFailure.js";
 
 const MAX_INPUT_BYTES = 16 * 1024;
 const MAX_PENDING_INPUT_BYTES = 256 * 1024;
 const MAX_OUTPUT_BYTES = 512 * 1024;
+const MAX_REMOTE_STDERR_BYTES = 8 * 1024;
 const CLAUDE_SESSION_PREFIX = "claude:";
 const sessions = new Map<string, ClaudeTerminalSession>();
 const starting = new Map<string, Promise<ClaudeTerminalSession>>();
@@ -51,11 +56,26 @@ interface ClaudeTerminalSession {
   cwd: string;
   binary: string;
   configDir: string;
-  process: IPty | null;
+  process: ClaudeTerminalProcess | null;
   output: string;
   socket: WebSocket | null;
   exited: { code: number; signal?: number } | null;
   pendingInputBytes: number;
+  remote: RemoteTerminalIdentity | null;
+  cleanup: Promise<void> | null;
+}
+
+/** The small surface shared by a Gateway ConPTY child and an SSH `-tt` stream. */
+export interface ClaudeTerminalProcess {
+  write(data: string): void;
+  resize(cols: number, rows: number): void;
+  kill(): void;
+}
+
+interface RemoteTerminalIdentity {
+  pidFile: string;
+  binary: string;
+  nativeId: string;
 }
 
 export interface ClaudeTerminalInputReceipt {
@@ -107,6 +127,12 @@ export interface ClaudeTerminalLaunch {
   configDir: string;
 }
 
+export interface ClaudeTerminalPreparationRuntime {
+  /** Test seam; never replaces the Host's transcript binding in production. */
+  readTranscript?: typeof readClaudeTranscript;
+  authorizeCwd?: typeof authorizedTerminalCwd;
+}
+
 function sessionKey(userId: string, hostId: string, sessionId: string): string {
   return JSON.stringify([userId, hostId, sessionId]);
 }
@@ -128,11 +154,12 @@ export async function prepareClaudeTerminalLaunch(
   host: HostRow,
   userId: string,
   sessionId: string,
+  runtime: ClaudeTerminalPreparationRuntime = {},
 ): Promise<ClaudeTerminalLaunch> {
   ensureHostEnabled(host.config);
-  if (host.config.kind !== "local") {
+  if (host.config.kind !== "local" && host.config.kind !== "ssh") {
     throw new ClaudeTerminalError(
-      "Claude Code terminal is currently available only on the Gateway host",
+      "Claude Code terminal is available only on local and SSH hosts",
       409,
       "conflict",
     );
@@ -145,9 +172,45 @@ export async function prepareClaudeTerminalLaunch(
     throw new ClaudeTerminalError("Claude Code session ID is invalid", 400, "validation_failed");
   }
 
+  // A Gateway-local executable path cannot be executed on an SSH Host. Remote
+  // Claude therefore requires an explicit Host value, never the env fallback.
+  const binary = String(
+    host.config.kind === "ssh"
+      ? host.config.claudeBin || ""
+      : host.config.claudeBin || env.claudeBin || "",
+  ).trim();
+  if (!binary) {
+    throw new ClaudeTerminalError(
+      host.config.kind === "ssh"
+        ? "claudeBin is not configured for this SSH Host"
+        : "claudeBin is not configured for this Host",
+      409,
+      "conflict",
+    );
+  }
+
+  const configuredHome = String(host.config.claudeHome ?? "").trim();
+  if (
+    host.config.kind === "ssh" &&
+    configuredHome &&
+    !configuredHome.startsWith("/") &&
+    configuredHome !== "~" &&
+    !configuredHome.startsWith("~/")
+  ) {
+    throw new ClaudeTerminalError(
+      "Claude data home must be absolute or start with ~ on an SSH Host",
+      400,
+      "validation_failed",
+    );
+  }
+
   let transcript;
   try {
-    transcript = await readClaudeTranscript(host.config, nativeId, { turns: 1 });
+    transcript = await (runtime.readTranscript ?? readClaudeTranscript)(
+      host.config,
+      nativeId,
+      { turns: 1 },
+    );
   } catch (error) {
     if (error instanceof ClaudeTranscriptError) {
       throw new ClaudeTerminalError(error.message, error.status, error.code);
@@ -169,7 +232,7 @@ export async function prepareClaudeTerminalLaunch(
   }
   let cwd: string;
   try {
-    cwd = await authorizedTerminalCwd(userId, host, providerCwd);
+    cwd = await (runtime.authorizeCwd ?? authorizedTerminalCwd)(userId, host, providerCwd);
   } catch (error) {
     if (error instanceof WorkspaceScopeError) {
       throw new ClaudeTerminalError(error.message, error.status, error.code);
@@ -177,20 +240,14 @@ export async function prepareClaudeTerminalLaunch(
     throw error;
   }
 
-  const binary = String(host.config.claudeBin || env.claudeBin || "").trim();
-  if (!binary) {
-    throw new ClaudeTerminalError(
-      "claudeBin is not configured for this Host",
-      409,
-      "conflict",
-    );
-  }
-
   return {
     nativeId,
     cwd,
     binary,
-    configDir: claudeConfigDir(host.config.claudeHome || "~/.claude"),
+    configDir:
+      host.config.kind === "ssh"
+        ? configuredHome
+        : claudeConfigDir(host.config.claudeHome || "~/.claude"),
   };
 }
 
@@ -218,7 +275,7 @@ export function claudeChildEnvironment(
   return childEnv;
 }
 
-function launch(session: ClaudeTerminalSession): void {
+function launchLocal(session: ClaudeTerminalSession): void {
   const childEnv = claudeChildEnvironment(process.env, session.configDir);
 
   const child = pty.spawn(
@@ -234,6 +291,7 @@ function launch(session: ClaudeTerminalSession): void {
     },
   );
   session.process = child;
+  session.remote = null;
   session.exited = null;
   child.onData((data) => appendOutput(session, data));
   child.onExit(({ exitCode, signal }) => {
@@ -241,6 +299,119 @@ function launch(session: ClaudeTerminalSession): void {
     session.exited = { code: exitCode, ...(signal ? { signal } : {}) };
     send(session.socket, { type: "exit", ...session.exited });
   });
+}
+
+/**
+ * `ssh -tt` gives the remote CLI a real terminal. The Gateway only forwards
+ * bytes to that SSH stream; it does not create a local PTY or parse the
+ * remote terminal output.
+ */
+function launchRemote(session: ClaudeTerminalSession): void {
+  const config = session.host.config;
+  const runtimeId = crypto.randomBytes(8).toString("hex");
+  const pidFile = `/tmp/aiaw-claude-pty-${runtimeId}.pid`;
+  const script = [
+    "umask 077",
+    `cd ${quote(session.cwd)}`,
+    `(set -C; printf '%s\\n' "$$" > ${quote(pidFile)}) || exit 1`,
+    ...(session.configDir ? [remoteConfigDirExport(session.configDir)] : []),
+    `exec ${quote(session.binary)} --resume ${quote(session.nativeId)}`,
+  ].join("\n");
+
+  const child = spawn(
+    "ssh",
+    [
+      ...sshArgs(config, 15, { allocateTty: true }),
+      remoteCommand(config, ["sh", "-c", script]),
+    ],
+    { stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
+  );
+  session.remote = { pidFile, binary: session.binary, nativeId: session.nativeId };
+  session.exited = null;
+  let stderr = "";
+  let settled = false;
+
+  const finish = (code: number | null): void => {
+    if (settled) return;
+    settled = true;
+    session.process = null;
+    session.exited = { code: code ?? 1 };
+    const reason = classifySshStderr(stderr);
+    send(session.socket, { type: "exit", ...session.exited, ...(reason ? { reason } : {}) });
+    void cleanupRemote(session);
+  };
+
+  child.stdout?.on("data", (chunk: Buffer) => appendOutput(session, chunk.toString("utf8")));
+  child.stderr?.on("data", (chunk: Buffer) => {
+    if (stderr.length < MAX_REMOTE_STDERR_BYTES) {
+      stderr = (stderr + chunk.toString("utf8")).slice(-MAX_REMOTE_STDERR_BYTES);
+    }
+  });
+  child.once("error", () => finish(1));
+  child.once("close", (code) => finish(code));
+
+  session.process = {
+    write(data: string) {
+      if (!child.stdin?.writable) throw new Error("SSH Claude terminal is not running");
+      child.stdin.write(data);
+    },
+    resize() {
+      // A remote PTY size cannot be changed through plain `ssh -tt`; keep the
+      // remote session on its default size instead of pretending to resize it.
+    },
+    kill() {
+      child.kill();
+    },
+  };
+}
+
+function remoteConfigDirExport(dir: string): string {
+  if (dir === "~") return 'export CLAUDE_CONFIG_DIR="$HOME"';
+  if (dir.startsWith("~/")) {
+    return `export CLAUDE_CONFIG_DIR="$HOME"${quote(dir.slice(1))}`;
+  }
+  return `export CLAUDE_CONFIG_DIR=${quote(dir)}`;
+}
+
+function launch(session: ClaudeTerminalSession): void {
+  if (session.host.config.kind === "ssh") launchRemote(session);
+  else launchLocal(session);
+}
+
+/**
+ * Best-effort precise cleanup of a remote Claude process. The PID comes from
+ * our own no-clobber file, and the command line must still contain both the
+ * configured executable and this native session ID before any signal is sent.
+ */
+function cleanupRemote(session: ClaudeTerminalSession): Promise<void> {
+  if (session.cleanup) return session.cleanup;
+  const remote = session.remote;
+  if (!remote) return Promise.resolve();
+  const marker = `--resume ${remote.nativeId}`;
+  const script = [
+    "set -u",
+    `pid_file=${quote(remote.pidFile)}`,
+    'test -s "$pid_file" || exit 0',
+    'pid=$(cat "$pid_file")',
+    'case "$pid" in ""|*[!0-9]*) exit 0 ;; esac',
+    'test -r "/proc/$pid/cmdline" || { rm -f -- "$pid_file"; exit 0; }',
+    'args=$(tr "\\0" " " < "/proc/$pid/cmdline")',
+    `case "$args" in *${quote(remote.binary)}*${quote(marker)}*)`,
+    '  kill -TERM "$pid" 2>/dev/null || true',
+    '  for _ in 1 2; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done',
+    '  args=$(tr "\\0" " " < "/proc/$pid/cmdline" 2>/dev/null || true)',
+    `  case "$args" in *${quote(remote.binary)}*${quote(marker)}*) kill -KILL "$pid" 2>/dev/null || true ;; esac`,
+    ";; esac",
+    'rm -f -- "$pid_file"',
+  ].join("\n");
+  // Stay inside the Gateway's shutdown grace period even when SSH is slow.
+  const operation = runRemoteAsync(session.host.config, ["sh", "-c", script], 6_000, 4)
+    .then(() => undefined, () => undefined)
+    .finally(() => {
+      if (session.cleanup === operation) session.cleanup = null;
+    });
+  session.cleanup = operation;
+  return operation;
 }
 
 /**
@@ -259,6 +430,9 @@ async function createOrAttach(
   if (current) {
     if (!current.process) {
       const prepared = await prepareClaudeTerminalLaunch(host, userId, sessionId);
+      // A prior SSH disconnect may still be reclaiming its remote process.
+      // Relaunch only after that bounded cleanup settles.
+      if (current.cleanup) await current.cleanup;
       current.cwd = prepared.cwd;
       current.binary = prepared.binary;
       current.configDir = prepared.configDir;
@@ -285,6 +459,8 @@ async function createOrAttach(
       socket: null,
       exited: null,
       pendingInputBytes: 0,
+      remote: null,
+      cleanup: null,
     };
     launch(session);
     sessions.set(key, session);
@@ -359,6 +535,7 @@ claudeTerminalRouter.delete(
     send(session.socket, { type: "closing", reason: "Claude terminal closed" });
     session.socket?.close(1000, "Claude terminal closed");
     session.process?.kill();
+    await cleanupRemote(session);
     sessions.delete(sessionKey(user.id, host.id, sessionId));
     res.json({ ok: true });
   },
@@ -496,10 +673,13 @@ export function handleClaudeTerminalUpgrade(
   return true;
 }
 
-export function closeClaudeTerminals(): void {
+export async function closeClaudeTerminals(): Promise<void> {
+  const cleanup: Promise<void>[] = [];
   for (const session of sessions.values()) {
     session.socket?.close(1001, "Gateway shutting down");
     session.process?.kill();
+    cleanup.push(cleanupRemote(session));
   }
   sessions.clear();
+  await Promise.allSettled(cleanup);
 }

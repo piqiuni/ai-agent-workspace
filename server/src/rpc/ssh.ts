@@ -9,9 +9,22 @@ export function quote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-export function sshOptions(config: HostConfig, connectTimeoutSeconds = 15): string[] {
+export interface SshArgumentOptions {
+  /**
+   * Allocate a remote pseudo-terminal. `false` keeps the existing batch
+   * `-T` behavior; `true` swaps it for `-tt` so an interactive remote CLI
+   * receives a real PTY instead of a pipe.
+   */
+  allocateTty?: boolean;
+}
+
+export function sshOptions(
+  config: HostConfig,
+  connectTimeoutSeconds = 15,
+  options: SshArgumentOptions = {},
+): string[] {
   const args = [
-    "-T",
+    options.allocateTty ? "-tt" : "-T",
     "-o", "BatchMode=yes",
     "-o", `ConnectTimeout=${connectTimeoutSeconds}`,
     "-o", `ServerAliveInterval=${SSH_SERVER_ALIVE_INTERVAL_SECONDS}`,
@@ -28,8 +41,12 @@ export function sshOptions(config: HostConfig, connectTimeoutSeconds = 15): stri
   return args;
 }
 
-export function sshArgs(config: HostConfig, connectTimeoutSeconds = 15): string[] {
-  const args = sshOptions(config, connectTimeoutSeconds);
+export function sshArgs(
+  config: HostConfig,
+  connectTimeoutSeconds = 15,
+  options: SshArgumentOptions = {},
+): string[] {
+  const args = sshOptions(config, connectTimeoutSeconds, options);
   const target = String(config.sshTarget || "").trim();
   if (!target) throw new Error("sshTarget is required for an ssh host");
   args.push("--", target);
