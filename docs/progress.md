@@ -10,10 +10,10 @@
 | M3 · 跨 CLI 编排 | In Progress | 只读 `@` 引用、委派审查/队列投影、runtime 合同与受限入口已实现；ACP、真实 Provider event stream、自动调度与 acceptance runner 未接。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 回归：工作树 `npm test` 544/544、`npm run typecheck`、`npm run build` 通过；0.1.20 验收时为 536/536。
-- 候选：0.1.21 版本元数据已在工作树，尚未构建或验收；最后验收候选为 0.1.20（MSI 14/14 隔离验收、unsigned、未注册安装）。
+- 回归：自动发现 87 个测试文件，`npm test` 569/569、`npm run typecheck`、`npm run build` 通过。
+- 候选：0.1.21 已构建并 14/14 + 13/13 验收；P0/P1 修复后正在重建 0.1.22。最近交付仍为 unsigned、未注册安装候选。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
-- 阻塞：真实注册式 MSI 安装/升级/卸载、托盘 Quit、已安装 App 桌面首启、NSIS 运行态、真实用户 Claude/Codex 账号与外部模型、真实 Tier-2 SSH 主机仍未验收；CI workflow 已存在但未提交/未运行，属 CI 前状态。
+- 阻塞：真实注册式 MSI 安装/升级/卸载、托盘 Quit、已安装 App 桌面首启、NSIS 运行态、真实用户 Claude/Codex 账号与外部模型、真实 Tier-2 SSH 主机仍未验收；CI 已提交并在首次 push 运行。
 - 下一步：按垂直切片推进 WP3.1 adapter contract、WP4 单主机 Gateway/遥测、WP5 远程入口、WP7 只读跨机 `@`、WP8 委派调度/WP9 worktree，并同步 Issue/Milestone/Project。
 - 详情与设计取舍：待办见 [development-plan.md](development-plan.md)，原因见 [docs/adr](adr/)。
 
@@ -21,6 +21,26 @@
 
 （以下保留最新 17 条原始记录；更早记录见文末归档。）
 
+- 2026-12-02 P0/P1 工程整改（提交 `ac55fca`、`0dbadf5`、`00b9f6c`、`9337aea`、
+  `e92d5d6`、`cdcdb0f`、`202eeef`）：
+  - CI 与测试发现：新增 `.github/workflows/ci.yml` 与 `scripts/run-tests.mjs`，
+    自动扫描 87 个测试文件（原 package.json 硬编码 80 个，补回
+    `subagent-scheduler`、`host-dialog-telemetry`、`host-overlay`），`npm test`
+    569/569。CI 跑 typecheck/test/build + `cargo check`，不跑注册安装/凭据/WSL。
+  - 文档瘦身：`docs/progress.md` 2260 -> 435 行，历史按 11/12 月归档到
+    `docs/archive/`；`development-plan.md` 第 4 行千字状态串改为紧凑状态块；
+    AGENTS.md/README 当前状态同步；ADR 重复 `0003` 改为 `0003a` 并修引用。
+  - 空 catch 治理：`host-connection.ts`、`db.ts`、`claude.ts`、`memoryWrite.ts`
+    关键清理/IO/协议错误改为结构化诊断，保留 intentional ignore 注释；新增 5 项
+    可观测测试，日志不含密钥或 workspace 原文。
+  - `web/src/lib/api.ts` 1945 -> 37 行 barrel，按 auth/hosts/sessions/providers/
+    delegations/memory/services/terminal/media 拆分，89 个方法逐字等价；新增结构测试。
+  - `server/src/db.ts` 3511 -> 2579 行，迁出 schema/core/hosts（schema 450、
+    hosts 485、core 66），启动迁移幂等；新增 db split 结构测试。
+  - `ConsoleView.tsx` 2318 -> 2142 行，`useState` 59 -> 48，抽出
+    `useHostsData`/`useSessionIndex`，保留 220ms debounce、partial-index 旧行与错误文案。
+  - 未做：`ConsoleView` 剩余状态、API 类型按域再拆、Rust attention.rs 拆分、
+    真实注册安装验收；0.1.22 构建中。
 - 2026-12-02 Codex SSH 终端 HTTP/WS 闭环、跨项目记忆索引与设备身份 ADR（提交
   `ec2b373`、`89770f9`、`163ebed`，已推送）：
   - 新增 `scripts/smoke-codex-ssh-terminal-http.mjs`：隔离 WSL sshd + 远端
