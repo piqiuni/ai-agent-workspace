@@ -24,6 +24,25 @@ export type ProviderAvailability = "available" | "missing" | "unsupported" | "un
 export type ProviderRuntimeStatus = "unknown" | "online" | "offline" | "auth-required";
 
 /**
+ * Where a Provider's own `/` and `@` syntax actually lives. This is additive
+ * to `capabilities.slash` / `capabilities.mention`, which only describe the
+ * workbench's structured input path. A Provider may accept native slash or
+ * mention input in its PTY while the Composer can only send plain prompts.
+ */
+export const NATIVE_INPUT_CHANNELS = [
+  "native-pty",
+  "native-transcript",
+  "unsupported",
+  "unknown",
+] as const;
+export type NativeInputChannel = (typeof NATIVE_INPUT_CHANNELS)[number];
+
+export interface NativeInputChannels {
+  slash: NativeInputChannel;
+  mention: NativeInputChannel;
+}
+
+/**
  * Result of a bounded, read-only CLI presence check on a local or SSH Host.
  * This is separate from `ProviderAvailability`, which describes whether the
  * configured adapter can target the Provider at all.
@@ -50,7 +69,12 @@ export interface ProviderCapabilityDescriptor {
   availability: ProviderAvailability;
   runtimeStatus?: ProviderRuntimeStatus;
   version: string | null;
+  /** Capabilities exercised by the workbench's structured input/read paths.
+   * Use `nativeInput` to describe the Provider's own terminal syntax. */
   capabilities: Record<ProviderCapability, CapabilitySupport>;
+  /** Provenance for the Provider's own input syntax; absent on older
+   * descriptors and treated as `unknown` by consumers. */
+  nativeInput?: NativeInputChannels;
   /** Additive cached CLI probe; absent for older callers and always `null`
    * until an explicit provider probe has run. It does not change capability
    * grants. */

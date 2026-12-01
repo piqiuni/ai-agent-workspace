@@ -2,6 +2,7 @@ import {
   PROVIDER_CAPABILITIES,
   PROVIDER_IDS,
   type CapabilitySupport,
+  type NativeInputChannels,
   type ProviderCapability,
   type ProviderCapabilityDescriptor,
   type ProviderId,
@@ -19,6 +20,13 @@ function capabilities(
   return Object.fromEntries(
     PROVIDER_CAPABILITIES.map((capability) => [capability, values[capability] ?? "unsupported"]),
   ) as Record<ProviderCapability, CapabilitySupport>;
+}
+
+function nativeInput(values: Partial<NativeInputChannels>): NativeInputChannels {
+  return {
+    slash: values.slash ?? "unknown",
+    mention: values.mention ?? "unknown",
+  };
 }
 
 function available(host: HostConfig, provider: ProviderId): boolean {
@@ -59,6 +67,16 @@ function adapterDescriptor(
         slash: "unsupported",
         mention: "unsupported",
       }),
+      // The Composer sends structured prompts, and app-server turn/start does
+      // not parse TUI slash commands or file mentions. Only a Gateway-local
+      // Host can reach the native codex TUI in codexTerminal.ts, which owns
+      // both (verified by scripts/codex-pty-smoke); SSH/WS/Agent Hosts cannot
+      // claim that channel.
+      nativeInput: nativeInput(
+        host.kind === "local"
+          ? { slash: "native-pty", mention: "native-pty" }
+          : { slash: "unsupported", mention: "unsupported" },
+      ),
       probe: null,
     };
   }
@@ -79,10 +97,15 @@ function adapterDescriptor(
         slash: "unknown",
         mention: "unknown",
       }),
+      // AGY stream-json accepts a user message as opaque text; no code here
+      // proves whether the CLI parses `/` or `@` from it.
+      nativeInput: nativeInput({ slash: "unknown", mention: "unknown" }),
       probe: null,
     };
   }
 
+  const claudeTerminal =
+    host.kind === "local" && Boolean((host.claudeBin || env.claudeBin || "").trim());
   return {
     provider,
     availability: "available",
@@ -93,10 +116,16 @@ function adapterDescriptor(
       terminal:
         // Match the PTY launch precondition: a whitespace-only env value is
         // not a configured executable.
-        host.kind === "local" && Boolean((host.claudeBin || env.claudeBin || "").trim())
-          ? "supported"
-          : "unsupported",
+        claudeTerminal ? "supported" : "unsupported",
     }),
+    // Claude Code owns `/`, `@` and approval prompts inside its own terminal.
+    // Only a verified local PTY can carry them; the transcript reader is
+    // read-only and SSH Claude stays closed.
+    nativeInput: nativeInput(
+      claudeTerminal
+        ? { slash: "native-pty", mention: "native-pty" }
+        : { slash: "unsupported", mention: "unsupported" },
+    ),
     probe: null,
   };
 }

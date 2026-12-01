@@ -904,6 +904,7 @@ test("api", async (t) => {
       provider: string;
       availability: string;
       capabilities: Record<string, string>;
+      nativeInput?: { slash: string; mention: string };
     }>;
   };
   assert.equal(capabilityBody.hostId, hostId);
@@ -917,6 +918,12 @@ test("api", async (t) => {
   assert.equal(codexCapabilities?.capabilities.send, "supported");
   assert.equal(codexCapabilities?.capabilities.slash, "unsupported");
   assert.equal(codexCapabilities?.capabilities.mention, "unsupported");
+  // Structured app-server input has no slash/mention parser, but the native
+  // Codex TUI terminal does. Keep those claims separate.
+  assert.deepEqual(codexCapabilities?.nativeInput, {
+    slash: "native-pty",
+    mention: "native-pty",
+  });
   const claudeCapabilities = capabilityBody.providers.find(
     (entry) => entry.provider === "claude-code",
   );
@@ -924,6 +931,10 @@ test("api", async (t) => {
   assert.equal(claudeCapabilities?.capabilities.read, "supported");
   assert.equal(claudeCapabilities?.capabilities.terminal, "unsupported");
   assert.equal(claudeCapabilities?.capabilities.send, "unsupported");
+  assert.deepEqual(claudeCapabilities?.nativeInput, {
+    slash: "unsupported",
+    mention: "unsupported",
+  });
   const invalidProvider = await call(`/api/providers/not-a-provider?hostId=${hostId}`);
   assert.equal(invalidProvider.status, 404);
 
@@ -976,6 +987,10 @@ test("api", async (t) => {
     (claudeBinDescriptor.body as { capabilities: Record<string, string> }).capabilities.send,
     "unsupported",
   );
+  assert.deepEqual((claudeBinDescriptor.body as { nativeInput: unknown }).nativeInput, {
+    slash: "native-pty",
+    mention: "native-pty",
+  });
 
   const clearedClaudeBin = await call(`/api/hosts/${claudeBinHostId}`, {
     method: "PATCH",
@@ -994,6 +1009,10 @@ test("api", async (t) => {
       .terminal,
     "unsupported",
   );
+  assert.deepEqual((clearedClaudeDescriptor.body as { nativeInput: unknown }).nativeInput, {
+    slash: "unsupported",
+    mention: "unsupported",
+  });
 
   // SSH Hosts may store the field, but the descriptor keeps the PTY capability
   // local-only until WP3.3c has its own isolated SSH contract.
@@ -1020,6 +1039,10 @@ test("api", async (t) => {
     (sshClaudeDescriptor.body as { capabilities: Record<string, string> }).capabilities.terminal,
     "unsupported",
   );
+  assert.deepEqual((sshClaudeDescriptor.body as { nativeInput: unknown }).nativeInput, {
+    slash: "unsupported",
+    mention: "unsupported",
+  });
 
   for (const id of [
     (blankClaudeBinHost.body as { host: { id: string } }).host.id,
@@ -4956,6 +4979,10 @@ test("api", async (t) => {
   assert.equal(agyCapability.status, 200);
   assert.equal((agyCapability.body as { runtimeStatus: string }).runtimeStatus, "unknown");
   assert.equal((agyCapability.body as { version: string | null }).version, null);
+  assert.deepEqual((agyCapability.body as { nativeInput: unknown }).nativeInput, {
+    slash: "unknown",
+    mention: "unknown",
+  });
 
   const withAgyAgent = async <T>(task: Promise<T>): Promise<T> => {
     let settled = false;

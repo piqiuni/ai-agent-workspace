@@ -1,5 +1,6 @@
 import type {
   CapabilitySupport,
+  NativeInputChannel,
   ProviderAvailability,
   ProviderCapability,
   ProviderCapabilityDescriptor,
@@ -90,6 +91,29 @@ export function composerCapabilityRows(
     .filter((row) => row.support !== 'supported');
 }
 
+const NATIVE_INPUT_LABELS: Record<NativeInputChannel, string> = {
+  'native-pty': 'Native terminal',
+  'native-transcript': 'Transcript only',
+  unsupported: 'Not supported',
+  unknown: 'Unknown',
+};
+
+/**
+ * The Provider's own `/` or `@` syntax lives outside the structured Composer.
+ * This is read from the additive descriptor field and never inferred from
+ * `capabilities`, which only covers the workbench input path.
+ */
+export function nativeInputChannel(
+  descriptor: ProviderCapabilityDescriptor | null | undefined,
+  capability: 'slash' | 'mention',
+): NativeInputChannel {
+  return descriptor?.nativeInput?.[capability] ?? 'unknown';
+}
+
+export function nativeInputLabel(channel: NativeInputChannel): string {
+  return NATIVE_INPUT_LABELS[channel];
+}
+
 /**
  * Native slash stays the Provider's syntax. Only an explicit `unsupported`
  * claim lets the workbench intercept a slash-shaped draft; `supported` and
@@ -107,6 +131,13 @@ export function nativeSlashBlockReason(
   descriptor: ProviderCapabilityDescriptor | null | undefined,
 ): string | null {
   if (nativeSlashMode(descriptor) !== 'blocked') return null;
+  const native = nativeInputChannel(descriptor, 'slash');
+  if (native === 'native-pty') {
+    return 'Native slash commands run in the Provider terminal, not in this composer.';
+  }
+  if (native === 'native-transcript') {
+    return 'Native slash commands only appear in the Provider transcript; this composer cannot run them.';
+  }
   return descriptor
     ? 'Native slash commands are not available in this composer.'
     : 'Provider capability metadata is unavailable, so native slash commands cannot be verified here.';

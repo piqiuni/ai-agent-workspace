@@ -39,6 +39,7 @@ export type { DevicePairingDescriptor } from '../../../server/src/devicePairing.
 export type {
   ConversationArchiveAncestor,
   CapabilitySupport,
+  NativeInputChannel,
   ProviderAvailability,
   ProviderCapability,
   ProviderCapabilityDescriptor,

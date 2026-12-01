@@ -25,6 +25,8 @@ import {
   composerMentionMode,
   composerSendBlockReason,
   composerSendAllowed,
+  nativeInputChannel,
+  nativeInputLabel,
   nativeSlashBlockReason,
   nativeSlashMode,
 } from "../src/lib/providerCapability";
@@ -129,6 +131,48 @@ test("native slash is only intercepted when the Provider declares it unsupported
     nativeSlashBlockReason(null),
     "Provider capability metadata is unavailable, so native slash commands cannot be verified here.",
   );
+});
+
+test("descriptor provenance keeps native PTY input separate from the Composer", () => {
+  assert.equal(nativeInputChannel(null, "slash"), "unknown");
+  assert.equal(nativeInputChannel(descriptor({}), "mention"), "unknown");
+
+  const codex = {
+    ...descriptor({ slash: "unsupported", mention: "unsupported" }),
+    nativeInput: { slash: "native-pty", mention: "native-pty" },
+  };
+  // The structured Composer is still blocked, but the reason points at the
+  // Provider terminal instead of implying the CLI has no slash commands.
+  assert.equal(nativeSlashMode(codex), "blocked");
+  assert.equal(
+    nativeSlashBlockReason(codex),
+    "Native slash commands run in the Provider terminal, not in this composer.",
+  );
+  assert.equal(nativeInputLabel(nativeInputChannel(codex, "slash")), "Native terminal");
+  assert.equal(nativeInputChannel(codex, "mention"), "native-pty");
+
+  const transcriptOnly = {
+    ...descriptor({ slash: "unsupported" }),
+    nativeInput: { slash: "native-transcript", mention: "unsupported" },
+  };
+  assert.equal(
+    nativeSlashBlockReason(transcriptOnly),
+    "Native slash commands only appear in the Provider transcript; this composer cannot run them.",
+  );
+  assert.equal(nativeInputLabel("native-transcript"), "Transcript only");
+});
+
+test("line-start slash and native mention stay untouched when the Provider owns them", () => {
+  for (const support of ["supported", "unknown"] as const) {
+    const providerOwned = descriptor({ slash: support, mention: support });
+    assert.equal(nativeSlashMode(providerOwned), "passthrough");
+    assert.equal(nativeSlashBlockReason(providerOwned), null);
+    assert.equal(composerMentionMode(providerOwned), "passthrough");
+  }
+
+  const unsupported = descriptor({ slash: "unsupported", mention: "unsupported" });
+  assert.equal(nativeSlashMode(unsupported), "blocked");
+  assert.equal(composerMentionMode(unsupported), "picker");
 });
 
 test("the workbench @ picker never swallows an undeclared native mention channel", () => {

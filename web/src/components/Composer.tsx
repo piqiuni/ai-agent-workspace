@@ -280,6 +280,9 @@ export function Composer({
   }, [mentionOpen, mentionQuery]);
 
   const syncPicker = (value: string, caret: number) => {
+    // The typed `@` file picker is a workbench convenience only. When the
+    // Provider owns native mention syntax the draft is left untouched; the
+    // separate conversation citation picker opens from its explicit chip.
     if (isAgy || composerMentionMode(capability) !== 'picker') {
       setPicker(null);
       return;
