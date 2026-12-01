@@ -1,5 +1,22 @@
 # 开发进度
 
+- 2026-12-01 WP1.5b 首个会话 loopback synthetic turn → 刷新索引 → 重开回复（隔离
+  浏览器验收；非外部模型）：证据 `artifacts/wp15b-firstuse-turn-20261201/`
+  （`evidence.json`、`01-setup.png`、`02-workspace-verified.png`、`05-first-turn.png`、
+  `06-first-session-indexed.png`、`07-reopened-session.png`、`hub.log`、`harness.mjs`）。
+  隔离 Hub `127.0.0.1:6830`、loopback `127.0.0.1:6829/v1/responses`，独立
+  `CODEX_HUB_DATA`/`CODEX_HUB_WEB`/`CODEX_HOME` 与 workspace；真实 Codex CLI
+  `0.171.0-alpha.13.2`，剥离 `ALL_PROXY`/`HTTPS_PROXY`/`HTTP_PROXY`；loopback
+  仅收到 1 次 `POST /v1/responses`，`externalModel=false`。Edge 完成 setup →
+  Local Host → logical project → verified Workspace → Codex session → Composer 发送
+  `Synthetic first message`；即时帧显示用户消息、`Synthetic loopback reply.` 与
+  Idle；重载后 rail 索引 1 条 `Synthetic first message`，点击重开可见回复；
+  `pageErrors=[]`。
+  边界：合成 turn 完成过快，未捕获 Running 帧；未验证外部模型、真实网络或真实
+  凭据；重开后额外渲染大段 AGENTS/environment 上下文为 assistant 块，rollout 无
+  对应 assistant 文本，疑似 transcript 投影 bug，另 agent 正在定位。不代替正式
+  MSI/Tauri 桌面首启、安装/升级/卸载验收（T1 仍只是测试变体）。本轮 docs-only，
+  不改代码或版本；WP1.5b 保持 In Progress。
 - 2026-12-01 WP1.5b T1 Tauri 首启测试变体实测（docs-only 记录；不是正式 MSI 验收）：
   来源干净 `HEAD 9d61863`（`0.1.15`）。以临时 `--config` 只覆盖独立 identifier
   `com.piqiuni.aiagentworkspace.t1acceptance`、绝对 `appDirectoriesOverride` 与

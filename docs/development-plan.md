@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-12-01
-- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP1.5b 已有 Local Host 引导、Codex readiness、Workspace verified gate 与 verify 成功/失败竞态保护（定向 8/8、全量 453/453）但仍为 In Progress（浏览器级新用户点击流已在隔离 Gateway+Edge 验收，尚缺首个会话首条消息/刷新恢复与 Tauri 正式首启隔离验收；Windows 0.1.15 MSI 已 14/14 隔离验收、unsigned，未注册安装、未启动桌面），WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP6.3b 为最新失败且 enabled 的 Host 增加手动 Reconnect，WP5.3c-1 的 Host 恢复历史与 WP5.3c-2 的显式 Provider turn 失败事件历史已完成，未观测通知仍不由快照补猜；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同、WP5.2a 设备配对只读 Settings 切片已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP4.4 HostDialog 资源自动刷新、WP4.5c Agent Host 推荐候选与排除原因、WP5.3c-2 Provider turn 终态失败历史已实现并验收；WP8.3a 已增加真实 stdin/stdout transport 的 WSL Tier-1 structured HostExecutor fixture，并新增受控 DB resolver 与 runtime HTTP 入口，覆盖 Host/Workspace/root digest/worktree 所有权复核与用户确认门槛；本轮再完成 runtime capacity reservation、版本化 Host capability evidence 复核与执行前失效保护、legacy/structured runtime 互斥和 plan-cancel 竞态收敛（`npm test` 336/336），仍未接 ACP、真实 Provider native event stream、UI 执行入口或 acceptance runner；本轮另完成 WP6.2a 托盘审批/失败注意信号与设备静音（代码完成、未运行验证）
+- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP1.5b 已有 Local Host 引导、Codex readiness、Workspace verified gate 与 verify 成功/失败竞态保护（定向 8/8、全量 453/453）但仍为 In Progress（浏览器级新用户点击流、首个会话 loopback synthetic turn→刷新索引→重开见回复均已隔离验收；未见 Running 帧、未验证外部模型，重开额外上下文块待定位，Tauri 正式首启隔离验收仍未开展；Windows 0.1.15 MSI 已 14/14 隔离验收、unsigned，未注册安装、未启动桌面），WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP6.3b 为最新失败且 enabled 的 Host 增加手动 Reconnect，WP5.3c-1 的 Host 恢复历史与 WP5.3c-2 的显式 Provider turn 失败事件历史已完成，未观测通知仍不由快照补猜；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同、WP5.2a 设备配对只读 Settings 切片已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP4.4 HostDialog 资源自动刷新、WP4.5c Agent Host 推荐候选与排除原因、WP5.3c-2 Provider turn 终态失败历史已实现并验收；WP8.3a 已增加真实 stdin/stdout transport 的 WSL Tier-1 structured HostExecutor fixture，并新增受控 DB resolver 与 runtime HTTP 入口，覆盖 Host/Workspace/root digest/worktree 所有权复核与用户确认门槛；本轮再完成 runtime capacity reservation、版本化 Host capability evidence 复核与执行前失效保护、legacy/structured runtime 互斥和 plan-cancel 竞态收敛（`npm test` 336/336），仍未接 ACP、真实 Provider native event stream、UI 执行入口或 acceptance runner；本轮另完成 WP6.2a 托盘审批/失败注意信号与设备静音（代码完成、未运行验证）
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 - 本轮补充：新增真实 WebSocket `HostConnection(kind: "ws")` native lifecycle fixture，覆盖 initialize、`codex/native/start|events|collect|cancel`、method-missing 和断线 `outcome_unknown`；API fixture 进一步覆盖显式 `providers: ["codex"]` 的 WS Host 从 dispatch confirmation 到 runtime start、events/collect、状态查询和终态 cancel 拒绝；新增独立的 `HostConnection.subscribeObserved()` 只读观察通道，验证通知脱敏、未知方法丢弃、取消订阅、listener 隔离和断线重连后的连接代次边界；新增测试专用 deterministic event-stream fixture，通过固定顺序的 `turn/started`、`item/started`、`item/completed`、`turn/completed` 验证 server-push 观察路径、错误/绝对路径脱敏和 raw/observed 通道边界；新增前端 `codexObserver.ts` 只读消费 helper，严格校验 descriptor 白名单、重连重新握手和事件投影；新增 `smoke:ssh-observer` 的 Tier-2 只读隔离 preflight，远端仅检查隔离目录、分支和 `codex --version`，明确输出 `protocol=unavailable`，不启动 app-server；新增 `smoke:local-observer`，在临时 `CODEX_HOME` 下真实启动本机 Codex app-server，仅执行 `initialize`、`initialized`、`thread/list`，不发模型请求或写入会话；新增 `smoke:local-turn-observer`，在同样隔离的真实 app-server 上由测试 harness 使用 loopback synthetic model 触发一次受控 turn，再由生产 observer parser 验证四类 turn/item 通知、bounded projection 和绝对路径脱敏；仍不代表真实外部模型或 SSH Tier-2 已完成。
 - 最新回归：`npm test` 364/364、`npm run typecheck`、`npm run build`、
@@ -130,7 +130,7 @@ shell launch 报告 `unsupported`，因为产品数据目录固定，脚本无 `
 - [x] 首次创建管理员后幂等建立或引导配置唯一的 Local Host；重启不得重复创建，失败时提供可恢复入口。
 - [x] 新建首个 Codex 会话前检查 Host 上 Codex CLI 的路径、版本与登录/运行就绪状态；仅在 CLI 明确缺失时阻止创建并说明安装/配置路径，未知、未登录或探测失败显示警告并允许尝试，不展示误导性的“可用”状态。
 - [x] 新用户隔离验收覆盖（浏览器级即时帧，证据 `artifacts/wp15b-firstuse-browser-20261201/`）：创建管理员 → 配置/发现 Local Host → 检查 CLI readiness → 选择已验证 Workspace → 创建会话；缺少 CLI 和未登录两种路径均可诊断，修复后能重新检查。
-- [ ] 首个会话的首条消息与刷新恢复：浏览器 run 已创建 `Untitled session`，但未发送消息，重载后索引为 0；不得据此宣称持久化索引、已登录或模型可用。
+- [x] 首个会话的首条消息与刷新恢复（2026-12-01，隔离 loopback synthetic turn）：Edge 发送 `Synthetic first message`，loopback 收到恰好 1 次 `POST /v1/responses`，即时帧显示用户消息与 `Synthetic loopback reply.`；重载后 rail 索引 1 条 `Synthetic first message`，点击重开可见回复。证据 `artifacts/wp15b-firstuse-turn-20261201/evidence.json`。未捕获 Running 帧，未验证外部真实模型；重开额外出现 AGENTS/environment 上下文块（无对应 assistant 文本，另 agent 正在定位），不得据此宣称模型可用或正式桌面验收。
 - [x] Tauri 首启**测试变体**实测（2026-12-01，T1）：临时 `--config` 只覆盖独立 identifier、绝对 `appDirectoriesOverride` 和隐藏窗口标题，`--no-bundle` 构建；真实 Tauri 窗口/WebView2/Gateway/托盘/全局快捷键均在隔离根下启动。证据 `artifacts/windows-0.1.15-tauri-first-launch-t1-20261201/TEST-INFO.txt`。该变体不是用户安装版本。
 - [ ] 把 T1 手工步骤固化为仓库内验收脚本，并覆盖强制终止后的 Gateway 回收；正常托盘 Quit 尚未测试。
 - [ ] **正式 MSI 桌面首启与注册式安装/升级/卸载**仍未验收；T1 不替代正式包首启，也不证明托盘 Quit、单实例转发或升级/卸载。
@@ -183,11 +183,12 @@ shell launch 报告 `unsupported`，因为产品数据目录固定，脚本无 `
   警告 → Check again → 新建 `Untitled session`；未发送消息、未发起模型请求、重载后
   索引 0，不声称持久化索引/已登录/模型可用/Tauri 首启。未使用真实凭据、真实 CLI
   probe 或模型请求。
-- 未完成边界：首个会话的首条消息与刷新恢复仍未验收，远端真实 Host 未覆盖；Tauri
-  正式首启隔离验收仍未实现。T1 已实测测试变体的隔离桌面运行方式，但尚未固化为
-  仓库脚本，也不覆盖正式 MSI 桌面首启、托盘 Quit、单实例转发或升级/卸载。
-  WP1.5b 因此保持 In Progress；Issue #17 / Milestone M1 / Project In Progress
-  随本轮 docs-only commit/push 同步。
+- 未完成边界：首个会话的首条消息与刷新恢复已用隔离 loopback synthetic turn 验收，
+  但未见 Running 帧、未验证外部模型，重开额外上下文块的定位仍未完成；远端真实
+  Host 未覆盖；Tauri 正式首启隔离验收仍未开展（T1 仅为测试变体）。T1 已实测
+  测试变体的隔离桌面运行方式，但尚未固化为仓库脚本，也不覆盖正式 MSI 桌面首启、
+  托盘 Quit、单实例转发或升级/卸载。WP1.5b 因此保持 In Progress；Issue #17 /
+  Milestone M1 / Project In Progress 随本轮 docs-only commit/push 同步。
 
 **WP1.5b T1 Tauri 首启测试变体实测（2026-12-01，非正式验收）：**
 
@@ -208,6 +209,24 @@ shell launch 报告 `unsupported`，因为产品数据目录固定，脚本无 `
   定向清理后端口释放。正常托盘 Quit 未测。
 - 不覆盖：正式 MSI 桌面首启、注册式安装/升级/卸载、托盘 Quit、单实例转发、
   全新用户/VM、完整 DOM 交互；不得作为用户安装版本交付。
+
+**WP1.5b 首个会话 loopback synthetic turn 验收（2026-12-01，浏览器级；非外部模型）：**
+
+- 环境：隔离 Hub `127.0.0.1:6830`、loopback Responses
+  `127.0.0.1:6829/v1/responses`、独立 `CODEX_HUB_DATA`/`CODEX_HUB_WEB`/
+  `CODEX_HOME` 与 workspace；真实 Windows Codex CLI `0.171.0-alpha.13.2`；
+  剥离 `ALL_PROXY`、`HTTPS_PROXY`、`HTTP_PROXY`。证据
+  `artifacts/wp15b-firstuse-turn-20261201/`（`evidence.json`、`01-setup.png`、
+  `02-workspace-verified.png`、`05-first-turn.png`、`06-first-session-indexed.png`、
+  `07-reopened-session.png`、`hub.log`、`harness.mjs`）。
+- 流程：setup → Local Host → logical project → verified Workspace → Codex session →
+  Composer 发送 `Synthetic first message` → loopback 仅 1 次 `POST /v1/responses` →
+  即时帧显示用户消息、`Synthetic loopback reply.` 与 Idle → 重载后 rail 索引 1 条
+  `Synthetic first message` → 点击重开可见回复；`pageErrors=[]`。
+- 边界：合成 turn 完成过快，未捕获 Running 帧；`externalModel=false`，未验证外部
+  模型、真实网络或真实凭据；重开后额外渲染大段 AGENTS/environment 上下文为
+  assistant 块，rollout 无对应 assistant 文本，疑似 transcript 投影 bug，另 agent
+  正在定位；不代替正式 MSI/Tauri 桌面首启、安装/升级/卸载验收。
 
 ## WP1.6 · Windows Quick Compose
 
