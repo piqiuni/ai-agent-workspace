@@ -1,6 +1,6 @@
 [package]
 name = "ai-agent-workspace"
-version = "0.1.17"
+version = "0.1.19"
 description = "Desktop shell for AI Agent Workspace"
 repository = "https://github.com/piqiuni/ai-agent-workspace"
 edition = "2024"
