@@ -132,7 +132,11 @@ shell launch 报告 `unsupported`，因为产品数据目录固定，脚本无 `
 - [x] 新用户隔离验收覆盖（浏览器级即时帧，证据 `artifacts/wp15b-firstuse-browser-20261201/`）：创建管理员 → 配置/发现 Local Host → 检查 CLI readiness → 选择已验证 Workspace → 创建会话；缺少 CLI 和未登录两种路径均可诊断，修复后能重新检查。
 - [x] 首个会话的首条消息与刷新恢复（2026-12-01，隔离 loopback synthetic turn）：Edge 发送 `Synthetic first message`，loopback 收到恰好 1 次 `POST /v1/responses`，即时帧显示用户消息与 `Synthetic loopback reply.`；重载后 rail 索引 1 条 `Synthetic first message`，点击重开可见回复。证据 `artifacts/wp15b-firstuse-turn-20261201/evidence.json`。未捕获 Running 帧，未验证外部真实模型；重开额外出现 AGENTS/environment 上下文块（无对应 assistant 文本，另 agent 正在定位），不得据此宣称模型可用或正式桌面验收。
 - [x] Tauri 首启**测试变体**实测（2026-12-01，T1）：临时 `--config` 只覆盖独立 identifier、绝对 `appDirectoriesOverride` 和隐藏窗口标题，`--no-bundle` 构建；真实 Tauri 窗口/WebView2/Gateway/托盘/全局快捷键均在隔离根下启动。证据 `artifacts/windows-0.1.15-tauri-first-launch-t1-20261201/TEST-INFO.txt`。该变体不是用户安装版本。
-- [ ] 把 T1 手工步骤固化为仓库内验收脚本，并覆盖强制终止后的 Gateway 回收；正常托盘 Quit 尚未测试。
+- [x] 把 T1 手工步骤固化为仓库内验收脚本 `scripts/tauri-lifecycle-acceptance.mjs`：
+  强制显式隔离 identifier、绝对 app root、非 8060 端口；检查变体元数据、Gateway
+  health、tray/hotkey 窗口、单实例转发、强制终止后的 Job Object 回收与端口释放，
+  并比对生产 profile 摘要。托盘 Quit 需要人工点击，脚本不伪造。
+- [ ] 用该脚本在 `0.1.17` 新变体上实测并归档结果；真实托盘 Quit、注册式安装/升级/卸载仍待验收。
 - [ ] **正式 MSI 桌面首启与注册式安装/升级/卸载**仍未验收；T1 不替代正式包首启，也不证明托盘 Quit、单实例转发或升级/卸载。
 
 **WP1.5b 已实现切片（2026-12-01）：**
@@ -397,6 +401,9 @@ Create，`create()` 内二次守门。全局新建仍保留 Provider 默认位�
   API 集成、表单单元、Host 对话框与合成 PTY smoke 验证：非法值 400、空白清除、
   descriptor 随 Host `claudeBin` 翻转，SSH Host 仍保持 `terminal=unsupported`。
   真实用户 Claude 会话验收与 SSH Claude PTY 仍属于未完成的 WP3.3c，不因此改变 WP3 状态。
+- [x] WP3.3a-1 Claude 本机 PTY 输入回执隔离测试：抽出 `writeClaudeTerminalInput`，
+  覆盖 ack、非法/超大帧、backlog、PTY 未运行与 write 异常；能力文案明确 ack
+  不代表 turn 完成，`send=unsupported` 与 SSH 边界不变。
 - [x] WP3.3b Claude 真实 CLI 隔离 smoke：通过真实隔离 Gateway、登录 Cookie、Host/Workspace
   验证、鉴权 WebSocket 和 PTY 路由，使用独立 `CLAUDE_CONFIG_DIR`、合成会话和测试 binary
   验证精确 `--resume` 参数、输入回执、退出/重启重连和 transcript JSONL 回写；该 smoke

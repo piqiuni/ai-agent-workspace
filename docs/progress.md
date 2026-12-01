@@ -1,5 +1,32 @@
 # 开发进度
 
+- 2026-12-01 Claude 输入回执、UI 第二轮与 Tauri 生命周期验收脚本（提交 `958e2d9`、
+  `058e080`、`583b8e7`，已推送）：
+  - `server/src/claudeTerminal.ts` 把 WebSocket terminal input 帧处理抽为
+    `writeClaudeTerminalInput`：帧 id 必填且 <=100 字符、单帧 <=16 KiB、
+    backlog <=256 KiB，原始字符串（含 `\r`、NUL、ESC）直接交给 `IPty.write`；
+    成功返回 `input-ack`，进程未运行、write 抛错、非法/超大帧与 backlog 满返回
+    `input-error`，失败帧不消耗预算。新增 3 组隔离单测，不 spawn 真实 PTY。
+    `web/src/lib/providerCapability.ts` 明确 ack 仅表示字节到达终端，不代表 turn
+    完成；Claude `send` 仍为 unsupported，写入口仍是 `terminal`。
+  - UI 第二轮：`Active / Archived` 收敛为分段控件（桌面 28px、触控 44px），
+    项目/会话层级与折叠权重收敛，rail 搜索 48px、项目头 44px、归档按钮 40px、
+    设置 44px 的触控 hitbox；Inspector 标题改为 sentence case、计数 chip、
+    摘要独立 surface 与安静空态。截图证据在本机忽略目录
+    `artifacts/ui-polish2-20261201/`（1440/390/820 touch、空态与 inspector）。
+  - 新增 `scripts/tauri-lifecycle-acceptance.mjs` 与其单测：强制显式隔离变体
+    identifier、绝对 app root、非 8060 端口；检查变体元数据、Gateway health、
+    tray/hotkey 窗口、单实例转发、强制终止后的 Job Object 回收与端口释放，
+    并在前后比对生产 profile 摘要。托盘 Quit 需要人工点击，脚本不伪造。
+  - 验证：`npm test` 482/482、`npm run typecheck`、
+    `node --test scripts/tauri-lifecycle-acceptance.test.mjs` 7/7、
+    `npm run smoke:providers`（1440/390/820 touch、空态、搜索态、索引告警）、
+    `npm run smoke:quick-compose` 与 `git diff --check` 通过。
+  - 边界：首次全量测试曾出现一次 WSL fixture 冷启动间歇失败
+    （`installFixtureSource` 在 45s 处 `exit unknown`），单独重跑与后续全量
+    复跑均通过，未修改该夹具；真实 Tauri 运行态（托盘 Quit、强杀回收）
+    要等本脚本在新变体上实际执行后才算验收。Windows `0.1.16` 候选包尚未包含
+    本轮 UI/Claude 改动，需要重打 `0.1.17`。
 - 2026-12-01 Windows 可用性与 UI/会话投影收敛（并行切片，未重打安装包）：
   - `server/src/chatProjection.ts` 现在只在结构化 provenance/kind 明确命中时过滤
     `AGENTS.md`、harness 和 environment 上下文；真实 user/assistant、未知 metadata
