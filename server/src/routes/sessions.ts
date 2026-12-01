@@ -6,6 +6,7 @@ import { env } from "../env.js";
 import { connectionFor, newClientMessageId } from "../hub.js";
 import { agySessionId, hostSupportsAgy, openAgyConversation, snapshotAgyState } from "../agy.js";
 import { ClaudeTranscriptError, readClaudeTranscript } from "../claude.js";
+import { isHarnessContextItem } from "../chatProjection.js";
 import {
   cachedSession,
   cachedSummary,
@@ -719,6 +720,7 @@ sessionsRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Request
     if (method.startsWith("item/")) {
       const item = params.item as Record<string, unknown> | undefined;
       if (item && typeof item === "object") {
+        if (isHarnessContextItem(item)) return;
         send("item", {
           turnId: String(params.turnId ?? ""),
           item: mapItem(item, hostId, metaSession?.cwd ?? null),

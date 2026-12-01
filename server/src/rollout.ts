@@ -3,6 +3,7 @@ import { mapItem, type TranscriptItem } from "./sessions.js";
 import { runRemote } from "./rpc/host-connection.js";
 import type { HostConfig } from "./db.js";
 import { agentTailForConfig, agentWindowForConfig } from "./agents.js";
+import { isHarnessContextItem } from "./chatProjection.js";
 
 // One tail read drives both the transcript and each SSE tick; 384 KiB covers
 // several turns of typical sessions and keeps the control-plane stall short.
@@ -182,6 +183,7 @@ export function scanRollout(text: string, hostId: string, cwd: string | null, ma
     if (payloadType === "message") {
       const role = String(payload.role ?? "");
       if (role !== "assistant" && role !== "user") continue;
+      if (isHarnessContextItem(payload)) continue;
       const itemTurnId = turnId || activeTurnId || lastTurnId;
       if (!itemTurnId) continue;
       const turn = ensureTurn(itemTurnId);
@@ -211,6 +213,7 @@ export function scanRollout(text: string, hostId: string, cwd: string | null, ma
     }
     if (payloadType === "item_completed" && payload.item) {
       const item = payload.item as Record<string, unknown>;
+      if (isHarnessContextItem(item)) continue;
       const itemTurnId = turnId || activeTurnId;
       if (!itemTurnId) continue;
       const turn = ensureTurn(itemTurnId);

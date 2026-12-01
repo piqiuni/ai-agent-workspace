@@ -298,3 +298,68 @@ test("an unchanged Host commits the verification and returns the current Workspa
   assert.equal(getHost(userId, host.id)?.config.platform, platform);
   assert.equal(getHost(userId, host.id)?.config.caseSensitivity, caseSensitivity);
 });
+
+test("two Workspaces on a Host with known semantics both commit from one snapshot", () => {
+  const { host, workspace } = fixture("parallel-a");
+  const second = insertWorkspace({
+    id: "workspace-verify-race-parallel-b",
+    userId,
+    projectId: null,
+    hostId: host.id,
+    cwd: path.join(temp, "parallel-b"),
+    branch: null,
+    kind: "checkout",
+    parentWorkspaceId: null,
+  });
+  // Adapter semantics are already known on this Host. A successful verification
+  // must not rewrite the identical config, bump updatedAt or clear capabilities.
+  const seeded = updateHost(userId, host.id, {
+    ...host.config,
+    platform,
+    caseSensitivity,
+  });
+  assert.ok(seeded);
+  db.prepare(
+    `INSERT INTO provider_runtime_capabilities
+       (user_id, host_id, provider_id, evidence_json, updated_at)
+     VALUES (?, ?, 'codex', '{}', ?)`,
+  ).run(userId, host.id, Date.now());
+  const capabilityRows = () =>
+    Number(
+      db
+        .prepare(
+          "SELECT COUNT(*) AS count FROM provider_runtime_capabilities WHERE user_id = ? AND host_id = ?",
+        )
+        .get(userId, host.id)?.count,
+    );
+
+  const hostBefore = getHost(userId, host.id)!;
+  const mappingBeforeA = getPathMappingForWorkspace(userId, workspace.id);
+  const mappingBeforeB = getPathMappingForWorkspace(userId, second.id);
+
+  const first = commitVerifiedPathReport(
+    userId,
+    hostBefore,
+    workspace,
+    report,
+    mappingBeforeA,
+    hostBefore.updatedAt,
+  );
+  assert.equal(first.conflict, false);
+  assert.equal(getHost(userId, host.id)?.updatedAt, hostBefore.updatedAt);
+  assert.equal(capabilityRows(), 1);
+
+  const secondCommit = commitVerifiedPathReport(
+    userId,
+    hostBefore,
+    second,
+    report,
+    mappingBeforeB,
+    hostBefore.updatedAt,
+  );
+  assert.equal(secondCommit.conflict, false);
+  assert.equal(getPathMappingForWorkspace(userId, workspace.id)?.state, "verified");
+  assert.equal(getPathMappingForWorkspace(userId, second.id)?.state, "verified");
+  assert.equal(getHost(userId, host.id)?.updatedAt, hostBefore.updatedAt);
+  assert.equal(capabilityRows(), 1);
+});

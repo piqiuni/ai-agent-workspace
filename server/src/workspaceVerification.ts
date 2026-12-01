@@ -98,14 +98,23 @@ export function commitVerifiedPathReport(
   if (mappingBefore && mappingBefore.hostRoot !== report.hostRoot) {
     deleteMediaRefsForWorkspace(userId, workspace.id);
   }
-  const nextConfig = {
-    ...host.config,
-    platform: report.platform,
-    caseSensitivity: report.caseSensitivity,
-  };
-  if (report.homePath) nextConfig.homePath = report.homePath;
-  else delete nextConfig.homePath;
-  updateHost(userId, host.id, nextConfig);
+  // Rewriting an identical config would bump the Host revision, clear provider
+  // capabilities and make a sibling Workspace verification from the same
+  // snapshot look stale. Only persist adapter semantics that actually changed.
+  const semanticsChanged =
+    host.config.platform !== report.platform ||
+    host.config.caseSensitivity !== report.caseSensitivity ||
+    (host.config.homePath ?? null) !== (report.homePath ?? null);
+  if (semanticsChanged) {
+    const nextConfig = {
+      ...host.config,
+      platform: report.platform,
+      caseSensitivity: report.caseSensitivity,
+    };
+    if (report.homePath) nextConfig.homePath = report.homePath;
+    else delete nextConfig.homePath;
+    updateHost(userId, host.id, nextConfig);
+  }
   // Respond with the row current after the write instead of the stale snapshot.
   return {
     conflict: false,

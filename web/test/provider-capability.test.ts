@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { CapabilitySupport, ProviderCapabilityDescriptor } from "../src/lib/api";
+import type {
+  CapabilitySupport,
+  PathMapping,
+  ProviderCapabilityDescriptor,
+  Workspace,
+} from "../src/lib/api";
+import {
+  claudeDetailFor,
+  claudeSetupFor,
+  claudeTerminalReadiness,
+} from "../src/lib/claudeTerminalReadiness";
 import {
   availabilityLabel,
   capabilityBoundToHost,
@@ -198,4 +208,258 @@ test("a Host-scoped descriptor is never rendered for a different Host", () => {
   // A failed read is still bound to its Host and renders the blocked notice.
   assert.equal(capabilityBoundToHost({ hostId: "host-a", descriptor: null }, "host-a"), null);
   assert.equal(capabilityBoundToHost({ hostId: "host-a", descriptor: null }, "host-b"), undefined);
+});
+
+function claudeDescriptor(
+  overrides: Partial<Record<string, CapabilitySupport>> = {},
+): ProviderCapabilityDescriptor {
+  return { ...descriptor(overrides), provider: "claude-code" };
+}
+
+function mapping(overrides: Partial<PathMapping> = {}): PathMapping {
+  return {
+    id: "mapping-a",
+    hostId: "host-a",
+    workspaceId: "workspace-a",
+    localRoot: null,
+    hostRoot: "/srv/repo",
+    state: "verified",
+    platform: "posix",
+    caseSensitivity: "sensitive",
+    homePath: null,
+    verifiedAt: 1,
+    errorCode: null,
+    error: null,
+    ...overrides,
+  };
+}
+
+function workspace(overrides: Partial<Workspace> = {}): Workspace {
+  return {
+    id: "workspace-a",
+    projectId: null,
+    hostId: "host-a",
+    cwd: "/srv/repo",
+    branch: null,
+    kind: "checkout",
+    parentWorkspaceId: null,
+    verification: mapping(),
+    ...overrides,
+  };
+}
+
+const readyInput = {
+  descriptor: claudeDescriptor({ terminal: "supported" }),
+  hostKind: "local",
+  hostId: "host-a",
+  sessionCwd: "/srv/repo",
+  workspaces: [] as Workspace[],
+};
+
+test("Claude readiness names a missing CLI and never claims an SSH terminal", () => {
+  const needsBinary = claudeTerminalReadiness({
+    ...readyInput,
+    descriptor: claudeDescriptor({ terminal: "unsupported" }),
+  });
+  assert.equal(needsBinary.mode, "needs_binary");
+  assert.match(needsBinary.detail, /Claude CLI path/);
+
+  const ssh = claudeTerminalReadiness({
+    ...readyInput,
+    descriptor: claudeDescriptor({ terminal: "unsupported" }),
+    hostKind: "ssh",
+  });
+  assert.equal(ssh.mode, "blocked");
+  assert.match(ssh.detail, /Gateway Local Host/);
+
+  const missing = claudeTerminalReadiness({ ...readyInput, descriptor: null });
+  assert.equal(missing.mode, "blocked");
+
+  const unavailable = claudeTerminalReadiness({
+    ...readyInput,
+    descriptor: { ...claudeDescriptor({ terminal: "supported" }), availability: "unsupported" },
+  });
+  assert.equal(unavailable.mode, "blocked");
+});
+
+test("Claude readiness only opens on an exactly verified Workspace root", () => {
+  const unregistered = claudeTerminalReadiness(readyInput);
+  assert.equal(unregistered.mode, "needs_workspace");
+  assert.equal(unregistered.action, "register");
+  assert.equal(unregistered.workspace, null);
+
+  const unverified = claudeTerminalReadiness({
+    ...readyInput,
+    workspaces: [workspace({ verification: mapping({ state: "failed", hostRoot: null }) })],
+  });
+  assert.equal(unverified.mode, "needs_workspace");
+  assert.equal(unverified.action, "verify");
+  assert.equal(unverified.workspace?.id, "workspace-a");
+
+  const ready = claudeTerminalReadiness({ ...readyInput, workspaces: [workspace()] });
+  assert.equal(ready.mode, "ready");
+  assert.equal(ready.action, null);
+  assert.equal(ready.workspace?.id, "workspace-a");
+
+  // A verified state without a canonical root cannot authorize a PTY.
+  const noRoot = claudeTerminalReadiness({
+    ...readyInput,
+    workspaces: [workspace({ verification: mapping({ hostRoot: null }) })],
+  });
+  assert.equal(noRoot.mode, "needs_workspace");
+  assert.equal(noRoot.action, "verify");
+
+  const otherHost = claudeTerminalReadiness({
+    ...readyInput,
+    workspaces: [workspace({ hostId: "host-b" })],
+  });
+  assert.equal(otherHost.mode, "needs_workspace");
+  assert.equal(otherHost.action, "register");
+
+  // A subdirectory is not the verified root; the hint must not widen scope.
+  const subdir = claudeTerminalReadiness({
+    ...readyInput,
+    sessionCwd: "/srv/repo/src",
+    workspaces: [workspace()],
+  });
+  assert.equal(subdir.mode, "needs_workspace");
+  assert.equal(subdir.action, "register");
+});
+
+test("Claude readiness compares the persisted canonical root, not the registered alias", () => {
+  const alias = workspace({
+    cwd: "/link/repo",
+    verification: mapping({ hostRoot: "/real/repo" }),
+  });
+  // The backend compares its canonical hostRoot with the session directory, so
+  // a registered alias cwd must not be reported ready.
+  const aliasCwd = claudeTerminalReadiness({
+    ...readyInput,
+    sessionCwd: "/link/repo",
+    workspaces: [alias],
+  });
+  assert.equal(aliasCwd.mode, "blocked");
+  assert.equal(aliasCwd.action, null);
+  assert.match(aliasCwd.detail, /\/real\/repo/);
+
+  // A canonical session cwd is authorized by the mapping even when the
+  // registered Workspace row still names the alias.
+  const canonicalCwd = claudeTerminalReadiness({
+    ...readyInput,
+    sessionCwd: "/real/repo",
+    workspaces: [alias],
+  });
+  assert.equal(canonicalCwd.mode, "ready");
+  assert.equal(canonicalCwd.workspace?.id, "workspace-a");
+});
+
+test("Claude registration matching mirrors the server duplicate normalization", () => {
+  // C:\repo and C:/repo are one registration target; readiness must offer the
+  // existing row instead of looping through createWorkspace -> 409.
+  const windowsRow = workspace({
+    cwd: "C:\\repo",
+    verification: mapping({
+      state: "failed",
+      hostRoot: null,
+      platform: "win32",
+      caseSensitivity: "insensitive",
+    }),
+  });
+  const matched = claudeTerminalReadiness({
+    ...readyInput,
+    sessionCwd: "C:/repo",
+    workspaces: [windowsRow],
+  });
+  assert.equal(matched.mode, "needs_workspace");
+  assert.equal(matched.action, "verify");
+  assert.equal(matched.workspace?.id, "workspace-a");
+
+  // POSIX trailing separators are normalized away by both sides.
+  const posix = claudeTerminalReadiness({
+    ...readyInput,
+    sessionCwd: "/srv/repo/",
+    workspaces: [workspace()],
+  });
+  assert.equal(posix.mode, "ready");
+});
+
+test("Claude canonical comparison follows the persisted case semantics", () => {
+  const insensitive = workspace({
+    cwd: "C:\\Repo",
+    verification: mapping({
+      hostRoot: "C:\\Repo",
+      platform: "win32",
+      caseSensitivity: "insensitive",
+    }),
+  });
+  assert.equal(
+    claudeTerminalReadiness({
+      ...readyInput,
+      sessionCwd: "c:/repo",
+      workspaces: [insensitive],
+    }).mode,
+    "ready",
+  );
+
+  const sensitive = workspace({
+    cwd: "C:\\Repo",
+    verification: mapping({
+      hostRoot: "C:\\Repo",
+      platform: "win32",
+      caseSensitivity: "sensitive",
+    }),
+  });
+  const mismatched = claudeTerminalReadiness({
+    ...readyInput,
+    sessionCwd: "c:/repo",
+    workspaces: [sensitive],
+  });
+  assert.equal(mismatched.mode, "blocked");
+  assert.equal(mismatched.action, null);
+});
+
+test("Claude readiness waits for a transcript detail bound to Host and session", () => {
+  assert.equal(claudeDetailFor(null, "host-a", "claude:x"), null);
+  const stale = { hostId: "host-a", sessionId: "claude:old", cwd: "/srv/repo" };
+  assert.equal(claudeDetailFor(stale, "host-a", "claude:new"), null);
+  assert.equal(claudeDetailFor(stale, "host-b", "claude:old"), null);
+  assert.equal(claudeDetailFor(stale, null, null), null);
+  const current = { hostId: "host-a", sessionId: "claude:new", cwd: "/srv/repo" };
+  assert.deepEqual(claudeDetailFor(current, "host-a", "claude:new"), current);
+});
+
+test("Claude setup spinner and error stay with the Host and session that started them", () => {
+  assert.equal(claudeSetupFor(null, "host-a:claude:x"), null);
+  assert.equal(
+    claudeSetupFor({ key: "host-a:claude:x", busy: true, error: "" }, "host-a:claude:y"),
+    null,
+  );
+  const here = claudeSetupFor(
+    { key: "host-a:claude:x", busy: true, error: "failed" },
+    "host-a:claude:x",
+  );
+  assert.equal(here?.busy, true);
+  assert.equal(here?.error, "failed");
+});
+
+test("Claude readiness respects persisted Windows semantics and a missing cwd", () => {
+  const ready = claudeTerminalReadiness({
+    ...readyInput,
+    sessionCwd: "c:\\Repo\\",
+    workspaces: [
+      workspace({
+        cwd: "C:\\Repo",
+        verification: mapping({
+          hostRoot: "C:\\Repo",
+          platform: "win32",
+          caseSensitivity: "insensitive",
+        }),
+      }),
+    ],
+  });
+  assert.equal(ready.mode, "ready");
+
+  const noCwd = claudeTerminalReadiness({ ...readyInput, sessionCwd: null });
+  assert.equal(noCwd.mode, "blocked");
+  assert.match(noCwd.detail, /working directory/);
 });

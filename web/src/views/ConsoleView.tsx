@@ -67,9 +67,15 @@ import { TranscriptStore, type TurnView } from '../lib/transcriptStore';
 import { unarchiveBlockedReason } from '../lib/sessionArchive';
 import {
   capabilityBoundToHost,
-  claudeComposerState,
   type BoundCapabilityDescriptor,
 } from '../lib/providerCapability';
+import {
+  claudeDetailFor,
+  claudeSetupFor,
+  claudeTerminalReadiness,
+  type ClaudeSetupState,
+  type ClaudeTranscriptDetail,
+} from '../lib/claudeTerminalReadiness';
 import {
   mergePartialSessionIndex,
   summarizeSessionIndexWarnings,
@@ -287,6 +293,9 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [claudeCapability, setClaudeCapability] = useState<
     BoundCapabilityDescriptor | undefined
   >(undefined);
+  const [claudeDetail, setClaudeDetail] = useState<ClaudeTranscriptDetail | null>(null);
+  const [claudeSetup, setClaudeSetup] = useState<ClaudeSetupState | null>(null);
+  const [claudeCapabilityReload, setClaudeCapabilityReload] = useState(0);
   const [preview, setPreview] = useState<MediaRef | null>(null);
   const [panelMode, setPanelMode] = useState<'artifacts' | 'terminal'>('artifacts');
   const [servicesOpen, setServicesOpen] = useState(false);
@@ -305,8 +314,6 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     selectedSessionId?.startsWith('agy:') ? selectedSessionId.slice(4) : null;
   const selectedClaude = selectedSessionId?.startsWith('claude:') ?? false;
   const claudeDescriptor = capabilityBoundToHost(claudeCapability, selectedHostId);
-  const claudeState =
-    claudeDescriptor === undefined ? null : claudeComposerState(claudeDescriptor);
   const selectedIndexedSession =
     selectedHostId && selectedSessionId
       ? sessionsByHost.get(selectedHostId)?.find((entry) => entry.id === selectedSessionId) ?? null
@@ -704,6 +711,8 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       store.reset([]);
       setApprovals([]);
       setStreamPhase('stopped');
+      setClaudeDetail(null);
+      setClaudeSetup(null);
       return;
     }
 
@@ -717,11 +726,17 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     if (selectedClaude) {
       setSessionLoading(true);
       setStreamPhase('stopped');
+      setClaudeDetail(null);
       void api
         .session(selectedHostId, selectedSessionId, { turns: 20 })
         .then((detail) => {
           if (!active) return;
           setSession(detail.session);
+          setClaudeDetail({
+            hostId: selectedHostId,
+            sessionId: selectedSessionId,
+            cwd: detail.session.cwd ?? null,
+          });
           store.reset(detail.turns);
           delivered = true;
           markIndexedSessionRead(selectedHostId, {
@@ -964,7 +979,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     return () => {
       active = false;
     };
-  }, [selectedClaude, selectedHostId]);
+  }, [selectedClaude, selectedHostId, claudeCapabilityReload]);
 
   const addApproval = (approval: ApprovalEvent) => {
     setApprovals((current) =>
@@ -1116,6 +1131,61 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const running = session?.status === 'running';
   const activeTurn = lastRunningTurnView(structure);
   const selectedHost = hosts.find((host) => host.id === selectedHostId) ?? null;
+  // UI hint only: the Claude PTY route re-resolves the verified Workspace and
+  // real path before accepting input, so this never grants authority. Readiness
+  // waits for the transcript detail for this exact Host+session; an indexed
+  // session's cached cwd is not evidence that the detail loaded.
+  const claudeScopeKey =
+    selectedHostId && selectedSessionId ? `${selectedHostId}:${selectedSessionId}` : null;
+  const claudeTranscript = claudeDetailFor(claudeDetail, selectedHostId, selectedSessionId);
+  const claudeReadiness =
+    selectedClaude && claudeDescriptor !== undefined && claudeTranscript
+      ? claudeTerminalReadiness({
+          descriptor: claudeDescriptor,
+          hostKind: selectedHost?.kind ?? null,
+          hostId: selectedHostId,
+          sessionCwd: claudeTranscript.cwd,
+          workspaces,
+        })
+      : null;
+  const claudeSetupHere = claudeSetupFor(claudeSetup, claudeScopeKey);
+  const claudeWorkspaceBusy = Boolean(claudeSetupHere?.busy);
+  const claudeWorkspaceError = claudeSetupHere?.error ?? '';
+
+  const prepareClaudeWorkspace = async () => {
+    if (!selectedHostId || !claudeScopeKey || claudeWorkspaceBusy || !claudeReadiness?.cwd) {
+      return;
+    }
+    const key = claudeScopeKey;
+    const cwd = claudeReadiness.cwd;
+    setClaudeSetup({ key, busy: true, error: '' });
+    try {
+      const workspaceId =
+        (claudeReadiness.action === 'verify' ? claudeReadiness.workspace?.id : null) ??
+        (await api.createWorkspace({ hostId: selectedHostId, cwd })).workspace.id;
+      const result = await api.verifyWorkspace(workspaceId);
+      setWorkspaces((current) =>
+        current.some((entry) => entry.id === result.workspace.id)
+          ? current.map((entry) => (entry.id === result.workspace.id ? result.workspace : entry))
+          : [...current, result.workspace],
+      );
+      setClaudeSetup({ key, busy: false, error: '' });
+    } catch (cause) {
+      setClaudeSetup({
+        key,
+        busy: false,
+        error: messageOf(cause, 'Could not prepare this Claude Workspace'),
+      });
+      // Registration or verification may have persisted a row before failing;
+      // refresh so the next action targets the server's current state.
+      try {
+        const refreshed = await api.workspaces();
+        setWorkspaces(refreshed.workspaces);
+      } catch {
+        /* keep the action error */
+      }
+    }
+  };
 
   const visibleHosts = hosts.filter((host) => host.enabled !== false);
   const scopeProjectName =
@@ -1659,7 +1729,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                     }}
                   />
                 ) : null}
-                {!selectedClaude || claudeState?.mode === 'terminal' ? (
+                {!selectedClaude || claudeReadiness?.mode === 'ready' ? (
                   <IconButton
                     icon={SquareTerminal}
                     label={
@@ -1828,14 +1898,16 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         {selectedClaude ? (
           <div
             className={`composer-readonly${
-              claudeState?.mode === 'blocked' ? ' composer-readonly--blocked' : ''
+              claudeReadiness && claudeReadiness.mode !== 'ready'
+                ? ' composer-readonly--blocked'
+                : ''
             }`}
           >
-            {claudeState ? (
+            {claudeReadiness ? (
               <>
-                <span className="composer-readonly-headline">{claudeState.headline}</span>
-                <span className="composer-readonly-detail">{claudeState.detail}</span>
-                {claudeState.mode === 'terminal' ? (
+                <span className="composer-readonly-headline">{claudeReadiness.headline}</span>
+                <span className="composer-readonly-detail">{claudeReadiness.detail}</span>
+                {claudeReadiness.mode === 'ready' ? (
                   <button
                     type="button"
                     className="button button--small composer-readonly-action"
@@ -1845,9 +1917,45 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                     Open Claude terminal
                   </button>
                 ) : null}
+                {claudeReadiness.mode === 'needs_binary' ? (
+                  <button
+                    type="button"
+                    className="button button--small composer-readonly-action"
+                    onClick={() => {
+                      if (selectedHost) setHostDialog({ host: selectedHost });
+                    }}
+                  >
+                    <Settings size={12} aria-hidden="true" />
+                    Set Claude CLI path
+                  </button>
+                ) : null}
+                {claudeReadiness.mode === 'needs_workspace' ? (
+                  <button
+                    type="button"
+                    className="button button--small composer-readonly-action"
+                    disabled={claudeWorkspaceBusy}
+                    onClick={() => void prepareClaudeWorkspace()}
+                  >
+                    {claudeWorkspaceBusy ? (
+                      <Spinner />
+                    ) : (
+                      <Folder size={12} aria-hidden="true" />
+                    )}
+                    {claudeReadiness.action === 'verify'
+                      ? 'Verify workspace'
+                      : 'Register & verify workspace'}
+                  </button>
+                ) : null}
+                {claudeWorkspaceError ? (
+                  <span className="field-error">{claudeWorkspaceError}</span>
+                ) : null}
               </>
             ) : (
-              <span className="composer-readonly-detail">Checking Claude terminal capability...</span>
+              <span className="composer-readonly-detail">
+                {selectedClaude && !sessionLoading
+                  ? 'Claude session detail is unavailable; the terminal stays closed.'
+                  : 'Checking Claude terminal capability...'}
+              </span>
             )}
           </div>
         ) : selectedHostId && selectedSessionId ? (
@@ -1912,6 +2020,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                 ? current.map((entry) => (entry.id === saved.id ? saved : entry))
                 : [...current, saved];
             });
+            // A Claude CLI path change must re-read the descriptor; otherwise
+            // the blocked notice keeps the old capability claim.
+            if (saved.id === selectedHostId && selectedClaude) {
+              setClaudeCapabilityReload((key) => key + 1);
+            }
           }}
           onDeleted={(id) => {
             setHosts((current) => current.filter((entry) => entry.id !== id));

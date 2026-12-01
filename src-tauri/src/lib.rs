@@ -1,5 +1,6 @@
 mod attention;
 mod gateway;
+mod job;
 
 use attention::{ACTIVITY_EVENT_NAME, ACTIVITY_MENU_ID, AttentionState, INBOX_MENU_ID, TRAY_ID};
 use gateway::{GatewayState, GatewayStatus};

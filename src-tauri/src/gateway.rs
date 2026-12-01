@@ -1,3 +1,4 @@
+use crate::job::ManagedProcessJob;
 use serde::Serialize;
 use std::{
     fs::{self, OpenOptions},
@@ -53,6 +54,7 @@ impl GatewayStatus {
 
 pub struct GatewayManager {
     child: Option<Child>,
+    job: Option<ManagedProcessJob>,
     port: u16,
     status: GatewayStatus,
 }
@@ -61,6 +63,7 @@ impl Default for GatewayManager {
     fn default() -> Self {
         Self {
             child: None,
+            job: None,
             port: DEFAULT_PORT,
             status: GatewayStatus {
                 phase: "starting".to_string(),
@@ -160,11 +163,29 @@ impl GatewayManager {
         #[cfg(target_os = "windows")]
         command.creation_flags(0x08000000);
 
-        self.child = Some(
-            command
-                .spawn()
-                .map_err(|error| format!("Cannot start the bundled Node Gateway: {error}"))?,
-        );
+        let child = command
+            .spawn()
+            .map_err(|error| format!("Cannot start the bundled Node Gateway: {error}"))?;
+        let pid = child.id();
+        self.child = Some(child);
+        // Best effort: a missing job weakens forced-kill cleanup but must not
+        // prevent an otherwise usable Gateway from starting.
+        self.job = match ManagedProcessJob::attach(pid) {
+            Ok(job) => {
+                append_log(
+                    &self.status.log_path,
+                    &format!("Gateway process job attached for pid {pid}"),
+                );
+                Some(job)
+            },
+            Err(error) => {
+                append_log(
+                    &self.status.log_path,
+                    &format!("Gateway process job unavailable: {error}"),
+                );
+                None
+            }
+        };
         append_log(&self.status.log_path, &format!("Started Gateway on {base_url}"));
 
         let deadline = Instant::now() + STARTUP_TIMEOUT;
@@ -173,6 +194,7 @@ impl GatewayManager {
                 match child.try_wait() {
                     Ok(Some(status)) => {
                         self.child = None;
+                        self.job = None;
                         return Err(format!(
                             "Gateway exited during startup with status {status}"
                         ));
@@ -262,6 +284,9 @@ impl GatewayManager {
             }
             append_log(&self.status.log_path, "Gateway stopped");
         }
+        // Closing the job handle terminates any descendants the Gateway left
+        // behind during its own shutdown.
+        self.job = None;
     }
 
     fn observe_exit(&mut self) -> bool {
@@ -275,6 +300,7 @@ impl GatewayManager {
         };
 
         self.child = None;
+        self.job = None;
         if self.status.phase == "stopped" {
             return false;
         }

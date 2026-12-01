@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "ai-agent-workspace"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "log",
  "serde",
@@ -31,6 +31,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-window-state",
  "url",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

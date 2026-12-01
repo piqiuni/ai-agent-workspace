@@ -698,6 +698,67 @@ test("rollout scan finds the active turn and its items", async () => {
   assert.equal(turn?.items[0]?.type, "agentMessage");
 });
 
+test("rollout scan skips harness context without dropping user text", async () => {
+  const { scanRollout } = await import(distModule("rollout.js"));
+  const lines = [
+    {
+      timestamp: "2026-11-25T00:00:00.000Z",
+      type: "event_msg",
+      payload: { type: "task_started", turn_id: "turn-context" },
+    },
+    {
+      timestamp: "2026-11-25T00:00:01.000Z",
+      type: "response_item",
+      payload: {
+        type: "message",
+        id: "context-1",
+        role: "user",
+        content: [{ type: "input_text", text: "# AGENTS.md instructions" }],
+        internal_chat_message_metadata_passthrough: {
+          content_item_kinds: ["agents_md.instructions", "environments.environment_context"],
+          content_item_metadata: [
+            { provenance: { type: "agents_md" } },
+            { provenance: { type: "harness", hook: false } },
+          ],
+        },
+      },
+    },
+    {
+      timestamp: "2026-11-25T00:00:02.000Z",
+      type: "response_item",
+      payload: {
+        type: "message",
+        id: "user-1",
+        role: "user",
+        content: [{ type: "input_text", text: "real user text" }],
+        internal_chat_message_metadata_passthrough: {
+          content_item_kinds: ["user.text"],
+          content_item_metadata: [{ provenance: { type: "user" } }],
+        },
+      },
+    },
+    {
+      timestamp: "2026-11-25T00:00:03.000Z",
+      type: "response_item",
+      payload: {
+        type: "message",
+        id: "agent-1",
+        role: "assistant",
+        content: [{ type: "output_text", text: "agent reply" }],
+      },
+    },
+  ].map((entry) => JSON.stringify(entry));
+  const snapshot = scanRollout(lines.join("\n"), "host-1", "/repo");
+  const turn = snapshot.turns.find((entry) => entry.id === "turn-context");
+  assert.deepEqual(
+    turn?.items.map((item) => ({ id: item.id, type: item.type, text: item.text })),
+    [
+      { id: "user-1", type: "userMessage", text: "real user text" },
+      { id: "agent-1", type: "agentMessage", text: "agent reply" },
+    ],
+  );
+});
+
 test("service proxy policy scopes redirect paths and cookies by proxy mode", async () => {
   const policy = await import(distModule("serviceProxyPolicy.js"));
 

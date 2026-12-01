@@ -1,6 +1,6 @@
 [package]
 name = "ai-agent-workspace"
-version = "0.1.15"
+version = "0.1.16"
 description = "Desktop shell for AI Agent Workspace"
 repository = "https://github.com/piqiuni/ai-agent-workspace"
 edition = "2024"
@@ -25,3 +25,11 @@ url = "2"
 tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-window-state = "2.5.0"
 tauri-plugin-global-shortcut = "2.3.2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }

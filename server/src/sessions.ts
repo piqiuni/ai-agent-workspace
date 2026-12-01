@@ -1,5 +1,6 @@
 import type { HostConnection } from "./rpc/host-connection.js";
 import { readRolloutTail, readRolloutWindow, scanRollout } from "./rollout.js";
+import { withoutHarnessContext } from "./chatProjection.js";
 import type { SessionLiveOwner, SessionOwnership } from "./contracts.js";
 
 export type SessionStatus = "running" | "waiting" | "idle" | "error" | "unknown";
@@ -244,7 +245,7 @@ export function mapTurn(raw: unknown, hostId: string, cwd: string | null): Trans
     startedAt,
     completedAt,
     durationMs: Number.isFinite(Number(record.durationMs)) ? Number(record.durationMs) : null,
-    items: items.map((item) => mapItem(item, hostId, cwd)),
+    items: withoutHarnessContext(items).map((item) => mapItem(item, hostId, cwd)),
     error: record.error ? String((record.error as Record<string, unknown>).message ?? record.error) : null,
   };
 }
@@ -621,7 +622,7 @@ export async function readSession(
     }
 
     mapped = turnOrder.map((id) => {
-      const items = itemsByTurn.get(id) ?? [];
+      const items = withoutHarnessContext(itemsByTurn.get(id) ?? []);
       const meta = metaByTurn.get(id) ?? {};
       const first = items[0] as Record<string, unknown> | undefined;
       const startedAt =
