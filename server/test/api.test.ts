@@ -10,6 +10,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 import { prepareServerDist } from "./dist-fixture.ts";
+import { gatewayCodexBinary } from "./codex-cli.ts";
 
 const repo = path.resolve(import.meta.dirname, "..", "..");
 const PORT = 8899;
@@ -5741,7 +5742,15 @@ test("api", async (t) => {
 
   const probe = await call(`/api/hosts/${hostId}/probe`, { method: "POST" });
   assert.equal(probe.status, 200);
-  assert.equal((probe.body as { ok: boolean }).ok, true);
+  const probeBody = probe.body as { ok: boolean; kind?: string };
+  if (gatewayCodexBinary()) {
+    assert.equal(probeBody.ok, true);
+  } else {
+    // A runner without the Codex CLI still answers the probe; the local host
+    // simply reports the missing executable instead of connected.
+    assert.equal(probeBody.ok, false);
+    assert.equal(probeBody.kind, "cli-missing");
+  }
 
   // Service registry is scoped to the authenticated user; creating a mapping
   // must not require an SSH probe and deleting it must remove the proxy entry.
@@ -5777,8 +5786,13 @@ test("api", async (t) => {
   assert.equal((removedService.body as { ok: boolean }).ok, true);
 
   const sessions = await call(`/api/hosts/${hostId}/sessions?limit=3`);
-  assert.equal(sessions.status, 200);
-  const list = (sessions.body as { sessions: Array<{ id: string }> }).sessions;
+  const hasCodex = gatewayCodexBinary();
+  // Session listing needs a live local app-server; a runner without the Codex
+  // CLI reports the missing upstream instead of an empty list.
+  assert.equal(sessions.status, hasCodex ? 200 : 502);
+  const list = hasCodex
+    ? (sessions.body as { sessions: Array<{ id: string }> }).sessions
+    : [];
   assert.ok(Array.isArray(list));
 
   // AGY is an agent-provider capability; a plain local Codex host must not

@@ -108,6 +108,24 @@ function registerWorkspace(host: HostRow, id: string): void {
 
 registerWorkspace(managedSshHost, "workspace-ssh-managed");
 
+/**
+ * Put a platform-valid `codex` stub on PATH so Gateway binary resolution is
+ * covered on runners (CI) without a real Codex CLI.
+ */
+function installGatewayCodexStub(): () => void {
+  const dir = path.join(temp, "gateway-codex-bin");
+  fs.mkdirSync(dir, { recursive: true });
+  const stub = path.join(dir, process.platform === "win32" ? "codex.exe" : "codex");
+  fs.writeFileSync(stub, "");
+  if (process.platform !== "win32") fs.chmodSync(stub, 0o755);
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${dir}${path.delimiter}${previousPath ?? ""}`;
+  return () => {
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+  };
+}
+
 // No unit test in this file may reach a real PTY. The monkeypatched spawner
 // exposes a controllable fake so lifecycle tests never create a process.
 interface FakePty {
@@ -345,6 +363,7 @@ test("a managed SSH target keeps the token local and never returns the remote Co
   const runtime = onlineRuntime();
   const connection = new HostConnection(managedSshHost, runtime);
   await connection.ensureConnected();
+  const restorePath = installGatewayCodexStub();
   const target = await connection.managedCodexTerminalTarget();
 
   assert.equal(target.kind, "ssh");
@@ -354,6 +373,7 @@ test("a managed SSH target keeps the token local and never returns the remote Co
   assert.equal(target.codexHome, undefined);
   assert.notEqual(target.binary, "/opt/codex/bin/codex");
   assert.ok(resolveGatewayCodexBinary(target.binary), "Gateway Codex binary resolves");
+  restorePath();
   assert.equal(runtime.remoteCommands().some((command) => command.includes(target.token)), false);
   assert.equal(
     runtime.remoteCommands().some((command) => command.includes("CODEX_HOME='/tmp/remote-codex-home'")),

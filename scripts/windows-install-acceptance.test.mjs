@@ -230,7 +230,14 @@ test("Gateway environment drops inherited hub settings before isolation", () => 
   assert.equal(env.HOST, "127.0.0.1");
   assert.equal(env.PORT, "19000");
   assert.equal(env.CODEX_HUB_DATA, "C:\\temp\\hub-data");
-  assert.equal(env.CODEX_HUB_WEB, "C:\\temp\\gateway\\web");
+  // The join itself is platform-specific: assert the Windows separator only on
+  // Windows, and the runner's native join everywhere else.
+  assert.equal(
+    env.CODEX_HUB_WEB,
+    process.platform === "win32"
+      ? "C:\\temp\\gateway\\web"
+      : path.join("C:\\temp\\gateway", "web"),
+  );
   assert.equal(env.CODEX_HUB_ALLOW_INITIAL_SETUP, "1");
   assert.equal(env.CODEX_HUB_MANAGED, "1");
   assert.deepEqual(
