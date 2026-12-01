@@ -1,6 +1,6 @@
 # Windows 安装隔离验收
 
-状态：0.1.13 MSI 已通过隔离验收（脚本当前 14 gate 全 true）；注册式安装、签名与真实桌面会话仍未验收。
+状态：0.1.14 MSI 已通过隔离验收（脚本当前 14 gate 全 true）；注册式安装、签名与真实桌面会话仍未验收。
 
 ## 目的
 
@@ -69,6 +69,29 @@ health ok、product 正确、health version 与包名版本一致、setup requir
   重定向到临时目录；因此报告中 `shell launch` 恒为 `unsupported`，脚本没有任何
   读取、创建或删除 `%LOCALAPPDATA%` 的代码路径，也不执行 `taskkill`。
 - 不读取真实用户数据，不触碰 `target-quick-compose-check/`。
+
+## 2026-12-01 0.1.14 最终验收
+
+- 候选基于已推送的 `main` HEAD `61a3351`，版本升至 `0.1.14`；同步
+  `package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`
+  自有 package 块和 `src-tauri/tauri.conf.json`。独立 Cargo target 位于
+  `artifacts/windows-0.1.14-20261201/.cargo-target`，`npm run tauri:build` 成功。
+- MSI `AI Agent Workspace_0.1.14_x64_en-US.msi`：106,699,799 B，
+  SHA-256 `8c4b31749490094a3d65551dfa125213ccb9ce3a68eebe0ba260c20f28a43c72`。
+  NSIS `AI Agent Workspace_0.1.14_x64-setup.exe`：51,277,365 B，
+  SHA-256 `77a309384c6f32a917f8dd30763bf45c7e52aaa8a5569331a27ce66c6b986eb5`。
+  `SHA256SUMS` 与独立哈希复核一致；两包 Authenticode 均为 `NotSigned`。
+- MSI 使用显式 `--expected-sha256` 通过全部 14 个 gate（`accepted=true`）：
+  payload 完整；exe ProductVersion/FileVersion 均为 `0.1.14`；隔离 Gateway 在临时
+  `CODEX_HUB_DATA` 和端口 `23994` 返回 health 200、product 正确、version `0.1.14`；
+  setup required；静态资源 2/2 和 Edge 首启 UI 通过且无 pageerror；Gateway 经 stdin
+  优雅退出、端口释放、临时目录删除。
+- 现有 App PID 7620 与既有 8060 Gateway 未触碰；未启动候选 Tauri App、未注册式安装、
+  未测试卸载/升级；NSIS 未运行。shell launch 仍为 `unsupported`，因此这是可试用的
+  未签名开发候选，不等同正式 Release 或已验证安装态桌面程序。
+- 文件与构建日志在本机忽略目录 `artifacts/windows-0.1.14-20261201/`；JSON 验收报告
+  记录了每项 gate 与清理状态。下一步先完成 WP1.5b 首次使用的 Local Host 与 Codex
+  readiness 引导，再建设不触碰真实用户数据的 Tauri 桌面验收路径。
 
 ## 2026-12-01 0.1.13 最终验收
 

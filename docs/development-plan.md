@@ -125,6 +125,13 @@ shell launch 报告 `unsupported`，因为产品数据目录固定，脚本无 `
 修订后的脚本与 0.1.11 MSI 已通过，见 `docs/windows-install-acceptance.md`；
 该切片不替代未签名候选的注册式安装/卸载/升级、NSIS 和真实桌面会话验收。
 
+## WP1.5b · Windows 首次使用闭环（下一优先级）
+
+- [ ] 首次创建管理员后幂等建立或引导配置唯一的 Local Host；重启不得重复创建，失败时提供可恢复入口。
+- [ ] 新建首个 Codex 会话前检查 Host 上 Codex CLI 的路径、版本与登录/运行就绪状态；未知或缺失时明确阻止创建并说明如何安装、配置或登录，不展示误导性的“可用”状态。
+- [ ] 新用户隔离验收覆盖：创建管理员 → 配置/发现 Local Host → 检查 CLI readiness → 选择已验证 Workspace → 创建会话；缺少 CLI 和未登录两种路径均应可诊断，修复后能重新检查。
+- [ ] 为 Tauri 首启增加不触碰真实用户 `%LOCALAPPDATA%` 与既有进程的桌面运行验收方式；未建立数据目录隔离之前，不在当前用户配置上直接启动候选包。
+
 ## WP1.6 · Windows Quick Compose
 
 **优先级：P1。依赖：WP1.1–WP1.4、WP3.4 capability descriptor。**

@@ -1,5 +1,23 @@
 # 开发进度
 
+- 2026-12-01 Windows `0.1.14` 可试用候选（MSI 通过 14/14 隔离验收；未注册安装或启动 App）：
+  版本从 `0.1.13` 升至 `0.1.14`，同步 `package.json`、`package-lock.json` 两处、
+  `src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 自有包块与 `src-tauri/tauri.conf.json`。
+  使用独立 `CARGO_TARGET_DIR=artifacts/windows-0.1.14-20261201/.cargo-target`
+  完成 `npm run tauri:build`；MSI `AI Agent Workspace_0.1.14_x64_en-US.msi`
+  106,699,799 B（SHA-256
+  `8c4b31749490094a3d65551dfa125213ccb9ce3a68eebe0ba260c20f28a43c72`），
+  NSIS `AI Agent Workspace_0.1.14_x64-setup.exe` 51,277,365 B
+  （`77a309384c6f32a917f8dd30763bf45c7e52aaa8a5569331a27ce66c6b986eb5`）；
+  `SHA256SUMS` 与独立 `Get-FileHash`/`certutil` 一致，两包均为 `NotSigned`。
+  MSI acceptance `accepted=true`：14 个 gate 全通过，包含包哈希、payload、exe 版本、
+  health `version=0.1.14`、首次设置页、Gateway 优雅退出、端口释放和临时目录删除；
+  使用隔离端口 `23994` 与临时 `CODEX_HUB_DATA`。现有 App PID 7620 和既有 8060
+  Gateway 未触碰，未注册式安装、未启动 Tauri App；NSIS 未运行，因此本候选不等于正式
+  Release，也未覆盖安装/升级/卸载及托盘、快捷键和桌面 WebView 运行态。
+  构建日志与 JSON 验收报告位于 `artifacts/windows-0.1.14-20261201/`（本地忽略目录）。
+  只读使用性审阅指出，首次创建管理员后仍需手工添加本机 Host，且 Codex CLI 存在/登录
+  尚无安装后就绪引导；下一步优先完成开发计划中的 WP1.5b。
 - 2026-12-01 WP6.2b 显式 turn 活动与托盘完成/运行计数（commit `12b332c` 已推送；未安装/启动 App）：
   `turn_activity` 只由 `HostConnection` 收到的显式 `turn/started`、`turn/completed`
   通知写入；重复 start 不会覆盖终态，成功完成只认 `status=completed`，失败/中断/取消
