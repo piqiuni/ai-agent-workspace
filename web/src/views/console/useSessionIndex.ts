@@ -1,0 +1,296 @@
+import { useEffect, useState } from 'react';
+import {
+  api,
+  ApiError,
+  type Host,
+  type LogicalProject,
+  type ProjectInfo,
+  type ProviderId,
+  type SessionIndexResponse,
+  type SessionStatus,
+  type SessionSummary,
+  type Workspace,
+} from '../../lib/api';
+import { normalizeTimestamp } from '../../lib/format';
+import {
+  mergePartialSessionIndex,
+  type SessionIndexWarning,
+} from '../../lib/sessionIndexWarnings';
+
+export interface SessionIndexFilters {
+  hostFilter: string;
+  search: string;
+  archivedView: boolean;
+  providerFilter: ProviderId | 'all';
+  statusFilter: SessionStatus | 'all';
+  projectFilter: string;
+}
+
+interface SessionIndexRequest {
+  hostFilter: string;
+  search: string;
+  archivedView: boolean;
+  providerFilter: ProviderId | 'all';
+  statusFilter: SessionStatus | 'all';
+  projectFilter: string;
+  onSessionsMerged?: (sessions: Map<string, SessionSummary[]>) => void;
+  onWorkspacesLoaded?: (workspaces: Workspace[]) => void;
+}
+
+/**
+ * Owns the console's session index, project-name index, and logical-project
+ * list. Transport calls stay identical to the previous in-view effects.
+ */
+export function useSessionIndex({
+  hostFilter,
+  search,
+  archivedView,
+  providerFilter,
+  statusFilter,
+  projectFilter,
+  onSessionsMerged,
+  onWorkspacesLoaded,
+  hosts,
+}: SessionIndexRequest & { hosts: readonly Host[] }) {
+  const [sessionsByHost, setSessionsByHost] = useState<Map<string, SessionSummary[]>>(new Map());
+  const [projectsByHost, setProjectsByHost] = useState<Map<string, ProjectInfo[]>>(new Map());
+  const [logicalProjects, setLogicalProjects] = useState<LogicalProject[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionsLoadError, setSessionsLoadError] = useState('');
+  const [sessionsReloadKey, setSessionsReloadKey] = useState(0);
+  const [indexFilterKey, setIndexFilterKey] = useState('');
+  const [indexWarnings, setIndexWarnings] = useState<SessionIndexWarning[]>([]);
+
+  const retrySessions = () => setSessionsReloadKey((key) => key + 1);
+
+  // Logical Projects and Workspaces share one request so a failure clears both
+  // sources, matching the four-minute cache refresh path in Settings.
+  useEffect(() => {
+    let active = true;
+    void Promise.all([api.logicalProjects(), api.workspaces()])
+      .then(([projects, workspaceList]) => {
+        if (!active) return;
+        setLogicalProjects(projects.projects);
+        onWorkspacesLoaded?.(workspaceList.workspaces);
+      })
+      .catch(() => {
+        if (!active) return;
+        setLogicalProjects([]);
+        onWorkspacesLoaded?.([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // The fast list paints the rail immediately. Statuses for the visible head of
+  // each host are enriched right after, so a spinner or red dot appears as soon
+  // as the agent answers instead of delaying the whole list.
+  const refreshLiveStatus = async (hostIds: string[]) => {
+    const updates = await Promise.all(
+      hostIds.map(async (hostId) => {
+        try {
+          const result = await api.sessions(hostId, { limit: 12, live: true });
+          return { hostId, sessions: result.sessions };
+        } catch {
+          return { hostId, sessions: [] };
+        }
+      }),
+    );
+    setSessionsByHost((current) => {
+      const next = new Map(current);
+      for (const update of updates) {
+        const list = next.get(update.hostId);
+        if (!list || update.sessions.length === 0) continue;
+        const liveById = new Map(update.sessions.map((entry) => [entry.id, entry]));
+        next.set(
+          update.hostId,
+          list.map((entry) => {
+            if (entry.provider && entry.provider !== 'codex') return entry;
+            const live = liveById.get(entry.id);
+            if (!live) return entry;
+            return {
+              ...entry,
+              status: live.status,
+              lastTurnStatus: live.lastTurnStatus ?? null,
+              updatedAt: live.updatedAt ?? entry.updatedAt,
+            };
+          }),
+        );
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (hosts.length === 0) {
+      setSessionsByHost(new Map());
+      setProjectsByHost(new Map());
+      setIndexWarnings([]);
+      setSessionsLoadError('');
+      return;
+    }
+    const activeHosts = hosts.filter((host) => host.enabled !== false);
+    if (activeHosts.length === 0) {
+      setSessionsByHost(new Map());
+      setProjectsByHost(new Map());
+      setIndexWarnings([]);
+      setSessionsLoadError('');
+      return;
+    }
+    let active = true;
+    const previousSessions = sessionsByHost;
+    const filters: SessionIndexFilters = {
+      hostFilter,
+      search,
+      archivedView,
+      providerFilter,
+      statusFilter,
+      projectFilter,
+    };
+    const filterKey = sessionIndexFilterKey(filters);
+    const retainPrevious = indexFilterKey !== '' && indexFilterKey === filterKey;
+    setSessionsLoading(true);
+    const timer = window.setTimeout(() => {
+      void api
+        .indexedSessions(sessionIndexQuery(filters))
+        .then((result) => {
+          if (!active) return;
+          setSessionsLoadError('');
+          const { sessionsByHost: mergedSessions, warnings } = buildSessionIndex(
+            activeHosts,
+            previousSessions,
+            result,
+            retainPrevious,
+          );
+          setIndexWarnings(warnings);
+          setIndexFilterKey(filterKey);
+          setSessionsByHost(mergedSessions);
+          setSessionsLoading(false);
+          onSessionsMerged?.(mergedSessions);
+          if (!search) void refreshLiveStatus(activeHosts.map((host) => host.id));
+        })
+        .catch((cause: unknown) => {
+          if (!active) return;
+          setSessionsLoading(false);
+          setIndexWarnings([]);
+          setSessionsLoadError(sessionIndexLoadErrorMessage(cause, 'Could not load sessions'));
+        });
+    }, sessionIndexDebounceMs(search));
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [
+    hosts,
+    hostFilter,
+    search,
+    archivedView,
+    providerFilter,
+    statusFilter,
+    projectFilter,
+    sessionsReloadKey,
+  ]);
+
+  // Project names turn the rail from "last path segment" into the same folders
+  // the app shows. The hub caches this for five minutes per host.
+  useEffect(() => {
+    if (hosts.length === 0) return;
+    const activeHosts = hosts.filter((host) => host.enabled !== false);
+    if (activeHosts.length === 0) {
+      setProjectsByHost(new Map());
+      return;
+    }
+    void Promise.all(
+      activeHosts.map(async (host) => {
+        try {
+          const result = await api.projects(host.id);
+          return { hostId: host.id, projects: result.projects };
+        } catch {
+          return { hostId: host.id, projects: [] };
+        }
+      }),
+    ).then((groups) => {
+      const next = new Map<string, ProjectInfo[]>();
+      for (const group of groups) next.set(group.hostId, group.projects);
+      setProjectsByHost(next);
+    });
+  }, [hosts]);
+
+  return {
+    sessionsByHost,
+    setSessionsByHost,
+    projectsByHost,
+    logicalProjects,
+    setLogicalProjects,
+    sessionsLoading,
+    sessionsLoadError,
+    indexWarnings,
+    retrySessions,
+  };
+}
+
+export function sessionIndexFilterKey(filters: SessionIndexFilters): string {
+  return JSON.stringify([
+    filters.hostFilter,
+    filters.search,
+    filters.archivedView,
+    filters.providerFilter,
+    filters.statusFilter,
+    filters.projectFilter,
+  ]);
+}
+
+/** Search keeps the 220ms typing debounce; other filter changes repaint at once. */
+export function sessionIndexDebounceMs(search: string): number {
+  return search ? 220 : 0;
+}
+
+export function sessionIndexQuery(filters: SessionIndexFilters): {
+  host?: string;
+  search: string;
+  provider?: ProviderId;
+  status?: SessionStatus;
+  project?: string;
+  archived: '0' | '1';
+  limit: number;
+} {
+  return {
+    host: filters.hostFilter === 'all' ? undefined : filters.hostFilter,
+    search: filters.search,
+    provider: filters.providerFilter === 'all' ? undefined : filters.providerFilter,
+    status: filters.statusFilter === 'all' ? undefined : filters.statusFilter,
+    project: filters.projectFilter === 'all' ? undefined : filters.projectFilter,
+    archived: filters.archivedView ? '1' : '0',
+    limit: 500,
+  };
+}
+
+/**
+ * Groups an index response by active Host and keeps the last known rows for a
+ * Provider that reported a partial failure without a filter change.
+ */
+export function buildSessionIndex(
+  activeHosts: readonly Host[],
+  previousSessions: ReadonlyMap<string, SessionSummary[]>,
+  result: SessionIndexResponse,
+  retainPrevious: boolean,
+): { sessionsByHost: Map<string, SessionSummary[]>; warnings: SessionIndexWarning[] } {
+  const warnings = result.warnings ?? [];
+  const next = new Map<string, SessionSummary[]>(activeHosts.map((host) => [host.id, []]));
+  for (const item of result.sessions) {
+    const list = next.get(item.hostId ?? '');
+    if (list) list.push(item);
+  }
+  return {
+    sessionsByHost: mergePartialSessionIndex(previousSessions, next, warnings, retainPrevious),
+    warnings,
+  };
+}
+
+export function sessionIndexLoadErrorMessage(cause: unknown, fallback: string): string {
+  if (cause instanceof ApiError) return cause.message;
+  if (cause instanceof Error && cause.message) return cause.message;
+  return fallback;
+}

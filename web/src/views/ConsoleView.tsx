@@ -31,10 +31,8 @@ import {
   type ApprovalEvent,
   type Host,
   type Item,
-  type LogicalProject,
   type MediaRef,
   type NewSessionResult,
-  type ProjectInfo,
   type ProviderId,
   type SessionStatus,
   type SessionSummary,
@@ -79,11 +77,7 @@ import {
   type ClaudeSetupState,
   type ClaudeTranscriptDetail,
 } from '../lib/claudeTerminalReadiness';
-import {
-  mergePartialSessionIndex,
-  summarizeSessionIndexWarnings,
-  type SessionIndexWarning,
-} from '../lib/sessionIndexWarnings';
+import { summarizeSessionIndexWarnings } from '../lib/sessionIndexWarnings';
 import { ArtifactPanel } from '../components/ArtifactPanel';
 import { Composer } from '../components/Composer';
 import { Rail } from '../components/Rail';
@@ -99,6 +93,8 @@ import { SettingsDrawer } from './SettingsDrawer';
 import { ServicesDialog } from './ServicesDialog';
 import { NewSessionDialog } from './NewSessionDialog';
 import { ForkDetailsDialog, ForkSessionDialog } from './ForkDialogs';
+import { useHostsData } from './console/useHostsData';
+import { useSessionIndex } from './console/useSessionIndex';
 
 const READ_KEY = 'codex-hub.read.v1';
 
@@ -246,18 +242,8 @@ function lastRunningTurnView(turns: TurnView[]): TurnView | null {
 export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
   const store = useRef(new TranscriptStore()).current;
   const [structure, setStructure] = useState<TurnView[]>([]);
-  const [hosts, setHosts] = useState<Host[]>([]);
-  const [hostsLoading, setHostsLoading] = useState(true);
-  const [hostsLoadError, setHostsLoadError] = useState('');
-  const [sessionsByHost, setSessionsByHost] = useState<Map<string, SessionSummary[]>>(new Map());
-  const [projectsByHost, setProjectsByHost] = useState<Map<string, ProjectInfo[]>>(new Map());
-  const [logicalProjects, setLogicalProjects] = useState<LogicalProject[]>([]);
+  const { hosts, setHosts, hostsLoading, hostsLoadError, loadHosts } = useHostsData();
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
-  const [sessionsLoading, setSessionsLoading] = useState(false);
-  const [sessionsLoadError, setSessionsLoadError] = useState('');
-  const [sessionsReloadKey, setSessionsReloadKey] = useState(0);
-  const [indexFilterKey, setIndexFilterKey] = useState('');
-  const [indexWarnings, setIndexWarnings] = useState<SessionIndexWarning[]>([]);
   const [provider, setProvider] = useState<'codex' | 'agy' | 'claude-code'>('codex');
   const [archivedView, setArchivedView] = useState(false);
   const [hostFilter, setHostFilter] = useState('all');
@@ -319,6 +305,43 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     loadWidth('codex.prefs.artifactWidth', 312, 260, 620),
   );
   const [resizing, setResizing] = useState<'rail' | 'artifact' | null>(null);
+  const {
+    sessionsByHost,
+    setSessionsByHost,
+    projectsByHost,
+    logicalProjects,
+    setLogicalProjects,
+    sessionsLoading,
+    sessionsLoadError,
+    indexWarnings,
+    retrySessions,
+  } = useSessionIndex({
+    hosts,
+    hostFilter,
+    search,
+    archivedView,
+    providerFilter,
+    statusFilter,
+    projectFilter,
+    onWorkspacesLoaded: setWorkspaces,
+    onSessionsMerged: (mergedSessions) => {
+      setRunningStarts((current) => {
+        const merged = new Map(current);
+        for (const [hostId, sessions] of mergedSessions) {
+          for (const item of sessions) {
+            if (
+              item.status === 'running' &&
+              (!item.provider || item.provider === 'codex') &&
+              !merged.has(sessionKey(hostId, item.id))
+            ) {
+              merged.set(sessionKey(hostId, item.id), normalizeTimestamp(item.updatedAt));
+            }
+          }
+        }
+        return merged;
+      });
+    },
+  });
 
   const selectedAgyId =
     selectedSessionId?.startsWith('agy:') ? selectedSessionId.slice(4) : null;
@@ -424,19 +447,6 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       });
   };
 
-  const loadHosts = async () => {
-    setHostsLoading(true);
-    setHostsLoadError('');
-    try {
-      const result = await api.hosts();
-      setHosts(result.hosts);
-    } catch (cause) {
-      setHostsLoadError(messageOf(cause, 'Could not load hosts'));
-    } finally {
-      setHostsLoading(false);
-    }
-  };
-
   const setUpLocalHost = async () => {
     if (localSetupBusy) return;
     setLocalSetupBusy(true);
@@ -454,10 +464,6 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       setLocalSetupBusy(false);
     }
   };
-
-  useEffect(() => {
-    void loadHosts();
-  }, []);
 
   // Native tray attention is detected by the Rust worker; this only mirrors the
   // counts into the badge and re-applies the per-device mute preference.
@@ -485,24 +491,6 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     };
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    void Promise.all([api.logicalProjects(), api.workspaces()])
-      .then(([projects, workspaceList]) => {
-        if (!active) return;
-        setLogicalProjects(projects.projects);
-        setWorkspaces(workspaceList.workspaces);
-      })
-      .catch(() => {
-        if (!active) return;
-        setLogicalProjects([]);
-        setWorkspaces([]);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
   // The native Activity menu is a navigation command, not a write action. It
   // opens the same read-only inbox dialog that already owns session routing.
   useEffect(() => {
@@ -524,170 +512,6 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       unsubscribe = null;
     };
   }, []);
-
-  // The fast list paints the rail immediately. Statuses for the visible head of
-  // each host are enriched right after, so a spinner or red dot appears as soon
-  // as the agent answers instead of delaying the whole list.
-  const refreshLiveStatus = async (hostIds: string[]) => {
-    const updates = await Promise.all(
-      hostIds.map(async (hostId) => {
-        try {
-          const result = await api.sessions(hostId, { limit: 12, live: true });
-          return { hostId, sessions: result.sessions };
-        } catch {
-          return { hostId, sessions: [] };
-        }
-      }),
-    );
-    setSessionsByHost((current) => {
-      const next = new Map(current);
-      for (const update of updates) {
-        const list = next.get(update.hostId);
-        if (!list || update.sessions.length === 0) continue;
-        const liveById = new Map(update.sessions.map((entry) => [entry.id, entry]));
-        next.set(
-          update.hostId,
-          list.map((entry) => {
-              if (entry.provider && entry.provider !== 'codex') return entry;
-            const live = liveById.get(entry.id);
-            if (!live) return entry;
-            return {
-              ...entry,
-              status: live.status,
-              lastTurnStatus: live.lastTurnStatus ?? null,
-              updatedAt: live.updatedAt ?? entry.updatedAt,
-            };
-          }),
-        );
-      }
-      return next;
-    });
-  };
-
-  useEffect(() => {
-    if (hosts.length === 0) {
-      setSessionsByHost(new Map());
-      setProjectsByHost(new Map());
-      setIndexWarnings([]);
-      setSessionsLoadError('');
-      return;
-    }
-    const activeHosts = hosts.filter((host) => host.enabled !== false);
-    if (activeHosts.length === 0) {
-      setSessionsByHost(new Map());
-      setProjectsByHost(new Map());
-      setIndexWarnings([]);
-      setSessionsLoadError('');
-      return;
-    }
-    let active = true;
-    const previousSessions = sessionsByHost;
-    const filterKey = JSON.stringify([
-      hostFilter,
-      search,
-      archivedView,
-      providerFilter,
-      statusFilter,
-      projectFilter,
-    ]);
-    const retainPrevious = indexFilterKey !== '' && indexFilterKey === filterKey;
-    setSessionsLoading(true);
-    const timer = window.setTimeout(() => {
-      void api
-        .indexedSessions({
-          host: hostFilter === 'all' ? undefined : hostFilter,
-          search,
-          provider: providerFilter === 'all' ? undefined : providerFilter,
-          status: statusFilter === 'all' ? undefined : statusFilter,
-          project: projectFilter === 'all' ? undefined : projectFilter,
-          archived: archivedView ? '1' : '0',
-          limit: 500,
-        })
-        .then((result) => {
-          if (!active) return;
-          setSessionsLoadError('');
-          const warnings = result.warnings ?? [];
-          setIndexWarnings(warnings);
-          const next = new Map<string, SessionSummary[]>(
-            activeHosts.map((host) => [host.id, []]),
-          );
-          for (const item of result.sessions) {
-            const list = next.get(item.hostId ?? '');
-            if (list) list.push(item);
-          }
-          const mergedSessions = mergePartialSessionIndex(
-            previousSessions,
-            next,
-            warnings,
-            retainPrevious,
-          );
-          setIndexFilterKey(filterKey);
-          setSessionsByHost(mergedSessions);
-          setRunningStarts((current) => {
-            const merged = new Map(current);
-            for (const [hostId, sessions] of mergedSessions) {
-              for (const item of sessions) {
-                if (
-                  item.status === 'running' &&
-                  (!item.provider || item.provider === 'codex') &&
-                  !merged.has(sessionKey(hostId, item.id))
-                ) {
-                  merged.set(sessionKey(hostId, item.id), normalizeTimestamp(item.updatedAt));
-                }
-              }
-            }
-            return merged;
-          });
-          setSessionsLoading(false);
-          if (!search) void refreshLiveStatus(activeHosts.map((host) => host.id));
-        })
-        .catch((cause: unknown) => {
-          if (!active) return;
-          setSessionsLoading(false);
-          setIndexWarnings([]);
-          setSessionsLoadError(messageOf(cause, 'Could not load sessions'));
-        });
-    }, search ? 220 : 0);
-
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [
-    hosts,
-    hostFilter,
-    search,
-    archivedView,
-    providerFilter,
-    statusFilter,
-    projectFilter,
-    sessionsReloadKey,
-  ]);
-
-  // Project names turn the rail from "last path segment" into the same folders
-  // the app shows. The hub caches this for five minutes per host.
-  useEffect(() => {
-    if (hosts.length === 0) return;
-    const activeHosts = hosts.filter((host) => host.enabled !== false);
-    if (activeHosts.length === 0) {
-      setProjectsByHost(new Map());
-      return;
-    }
-    void Promise.all(
-      activeHosts.map(async (host) => {
-        try {
-          const result = await api.projects(host.id);
-          return { hostId: host.id, projects: result.projects };
-        } catch {
-          return { hostId: host.id, projects: [] };
-        }
-      }),
-    ).then((groups) => {
-      const next = new Map<string, ProjectInfo[]>();
-      for (const group of groups) next.set(group.hostId, group.projects);
-      setProjectsByHost(next);
-    });
-  }, [hosts]);
 
   useEffect(() => {
     if (hosts.length === 0) return;
@@ -1422,7 +1246,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     runningStarts,
     indexWarning,
     onSearch: setSearch,
-    onRetrySessions: () => setSessionsReloadKey((key) => key + 1),
+    onRetrySessions: retrySessions,
     onArchivedView: setArchivedView,
     onHostFilter: setHostFilter,
     onProviderFilter: setProviderFilter,
@@ -1842,7 +1666,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             <button
               type="button"
               className="button button--small"
-              onClick={() => setSessionsReloadKey((key) => key + 1)}
+              onClick={retrySessions}
             >
               Retry
             </button>
@@ -1952,7 +1776,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                   <button
                     type="button"
                     className="button button--small button--accent"
-                    onClick={() => setSessionsReloadKey((key) => key + 1)}
+                    onClick={retrySessions}
                   >
                     Retry
                   </button>
@@ -2237,7 +2061,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             setInboxOpen(false);
             setDelegationReview({ initialId: delegationId });
           }}
-          onHostRecovered={() => setSessionsReloadKey((key) => key + 1)}
+          onHostRecovered={retrySessions}
         />
       ) : null}
 
