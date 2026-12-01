@@ -11,9 +11,9 @@
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
 - 回归：自动发现 87 个测试文件，`npm test` 569/569、`npm run typecheck`、`npm run build` 通过。
-- 候选：0.1.21 已构建并 14/14 + 13/13 验收；P0/P1 修复后正在重建 0.1.22。最近交付仍为 unsigned、未注册安装候选。
+- 候选：0.1.22 已构建并 14/14 + 13/13 验收（MSI sha256 `0c5a38f8…943c`）；unsigned、未注册安装。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
-- 阻塞：真实注册式 MSI 安装/升级/卸载、托盘 Quit、已安装 App 桌面首启、NSIS 运行态、真实用户 Claude/Codex 账号与外部模型、真实 Tier-2 SSH 主机仍未验收；CI 已提交并在首次 push 运行。
+- 阻塞：真实注册式 MSI 安装/升级/卸载、托盘 Quit、已安装 App 桌面首启、NSIS 运行态、真实用户 Claude/Codex 账号与外部模型、真实 Tier-2 SSH 主机仍未验收；CI 首跑已暴露 3 处平台假设，修复后复跑。
 - 下一步：按垂直切片推进 WP3.1 adapter contract、WP4 单主机 Gateway/遥测、WP5 远程入口、WP7 只读跨机 `@`、WP8 委派调度/WP9 worktree，并同步 Issue/Milestone/Project。
 - 详情与设计取舍：待办见 [development-plan.md](development-plan.md)，原因见 [docs/adr](adr/)。
 
@@ -21,6 +21,18 @@
 
 （以下保留最新 17 条原始记录；更早记录见文末归档。）
 
+- 2026-12-02 0.1.22 候选与 CI 稳定化（提交 `9603d72`、`a9f1ddc`）：
+  - Windows 0.1.22：MSI 124,871,582 B SHA-256
+    `0c5a38f82958a1da5335c52aab996b94bda65875116e7fa1e22fcb12828e943c`；
+    NSIS 57,618,407 B SHA-256
+    `861512ee46c01abe06a4334a76b3010507078bd80e2c196fd821b266ed2099c6`；
+    unsigned，位于 `artifacts/windows-0.1.22-20261202/`。安装包 14/14、T1
+    lifecycle 13/13、MSI payload 与 web/dist 410/410 文件字节一致。
+  - CI 首跑（ubuntu）暴露 3 处平台假设，已改为环境感知：Windows 路径断言按平台；
+    Codex CLI 缺失时 probe 断言 200 + `cli-missing`，不伪造会话；SSH terminal
+    测试用平台合法 `codex` stub 覆盖真实解析分支。本地 569/569。
+  - 仍未做注册式安装/托盘 Quit/NSIS；`ConsoleView` 仍 2142 行/48 useState，
+    `db.ts` 仍 2579 行、类型按域拆分与 `attention.rs` 拆分留在后续切片。
 - 2026-12-02 P0/P1 工程整改（提交 `ac55fca`、`0dbadf5`、`00b9f6c`、`9337aea`、
   `e92d5d6`、`cdcdb0f`、`202eeef`）：
   - CI 与测试发现：新增 `.github/workflows/ci.yml` 与 `scripts/run-tests.mjs`，
