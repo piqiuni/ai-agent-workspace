@@ -27,6 +27,7 @@ const {
   claudeChildEnvironment,
   openClaudeTerminal,
   handleClaudeTerminalUpgrade,
+  writeClaudeTerminalInput,
 } = await import(distModule("claudeTerminal.js"));
 const { HostDisabledError } = await import(distModule("hostDisabled.js"));
 import type { HostRow } from "../../server/src/db.js";
@@ -245,4 +246,82 @@ test("Claude PTY environment excludes Gateway secrets", () => {
   assert.equal(child.CODEX_HUB_SECRET, undefined);
   assert.equal(child.CODEX_HUB_ADMIN_PASSWORD, undefined);
   assert.equal(child.ANTHROPIC_API_KEY, undefined);
+});
+
+test("Claude terminal writes raw input bytes and acknowledges the frame", () => {
+  const written: string[] = [];
+  const target = {
+    process: { write: (data: string) => written.push(data) },
+    pendingInputBytes: 0,
+  };
+  const data = "hello\r\u0000\u001b[A";
+  assert.deepEqual(
+    writeClaudeTerminalInput(target, { type: "input", id: "frame-1", data }),
+    { type: "input-ack", id: "frame-1" },
+  );
+  // Bytes are handed over verbatim; no trimming or newline normalization.
+  assert.deepEqual(written, [data]);
+  assert.equal(target.pendingInputBytes, 0);
+
+  // Resize and unknown frames are not Claude input and keep their own handler.
+  assert.equal(
+    writeClaudeTerminalInput(target, { type: "resize", cols: 100, rows: 30 }),
+    null,
+  );
+  assert.equal(writeClaudeTerminalInput(target, { type: "unknown" }), null);
+});
+
+test("Claude terminal reports invalid, oversized and backlogged input failures", () => {
+  const write = () => {};
+  assert.deepEqual(
+    writeClaudeTerminalInput({ process: { write }, pendingInputBytes: 0 }, {
+      type: "input",
+      id: "",
+      data: "payload",
+    }),
+    { type: "input-error", id: "", error: "terminal input frame is invalid or too large" },
+  );
+  assert.deepEqual(
+    writeClaudeTerminalInput({ process: { write }, pendingInputBytes: 0 }, {
+      type: "input",
+      id: "too-long",
+      data: "x".repeat(16 * 1024 + 1),
+    }),
+    {
+      type: "input-error",
+      id: "too-long",
+      error: "terminal input frame is invalid or too large",
+    },
+  );
+
+  const backlogged = { process: { write }, pendingInputBytes: 256 * 1024 };
+  assert.deepEqual(
+    writeClaudeTerminalInput(backlogged, { type: "input", id: "full", data: "x" }),
+    { type: "input-error", id: "full", error: "terminal input backlog is full" },
+  );
+  // A rejected frame must not consume the accounting budget.
+  assert.equal(backlogged.pendingInputBytes, 256 * 1024);
+});
+
+test("Claude terminal fails closed when the PTY is not running or the write throws", () => {
+  const stopped = { process: null, pendingInputBytes: 0 };
+  assert.deepEqual(
+    writeClaudeTerminalInput(stopped, { type: "input", id: "stopped", data: "prompt\r" }),
+    { type: "input-error", id: "stopped", error: "Claude terminal process is not running" },
+  );
+  assert.equal(stopped.pendingInputBytes, 0);
+
+  const throwing = {
+    process: {
+      write: () => {
+        throw new Error("pty stream is closed");
+      },
+    },
+    pendingInputBytes: 0,
+  };
+  assert.deepEqual(
+    writeClaudeTerminalInput(throwing, { type: "input", id: "throwing", data: "prompt\r" }),
+    { type: "input-error", id: "throwing", error: "pty stream is closed" },
+  );
+  assert.equal(throwing.pendingInputBytes, 0);
 });

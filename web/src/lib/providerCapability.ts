@@ -204,7 +204,7 @@ export function claudeComposerState(
       mode: 'terminal',
       headline: 'Claude Code runs in its native terminal',
       detail:
-        'Type in the Claude terminal; Claude handles /, @ and approval prompts itself. The chat composer does not send structured prompts.',
+        'Type in the Claude terminal. Claude handles /, @ and approval prompts itself. Input is written as raw terminal bytes; an acknowledgement means the bytes reached the terminal, not that a turn completed. The chat composer does not send structured prompts.',
     };
   }
   return {

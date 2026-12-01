@@ -58,6 +58,48 @@ interface ClaudeTerminalSession {
   pendingInputBytes: number;
 }
 
+export interface ClaudeTerminalInputReceipt {
+  type: "input-ack" | "input-error";
+  id: string;
+  error?: string;
+}
+
+/**
+ * Apply one WebSocket frame to the Claude PTY. Returns `null` for frames that
+ * are not terminal input so the caller keeps ownership of resize/unknown
+ * frames. A successful receipt means the bytes were handed to `IPty.write`,
+ * never that Claude parsed them or completed a turn.
+ */
+export function writeClaudeTerminalInput(
+  target: { process: Pick<IPty, "write"> | null; pendingInputBytes: number },
+  message: Record<string, unknown>,
+): ClaudeTerminalInputReceipt | null {
+  if (message.type !== "input") return null;
+  const id = String(message.id ?? "");
+  const data = String(message.data ?? "");
+  if (!id || id.length > 100 || Buffer.byteLength(data, "utf8") > MAX_INPUT_BYTES) {
+    return { type: "input-error", id, error: "terminal input frame is invalid or too large" };
+  }
+  const bytes = Buffer.byteLength(data, "utf8");
+  if (target.pendingInputBytes + bytes > MAX_PENDING_INPUT_BYTES) {
+    return { type: "input-error", id, error: "terminal input backlog is full" };
+  }
+  target.pendingInputBytes += bytes;
+  try {
+    if (!target.process) throw new Error("Claude terminal process is not running");
+    target.process.write(data);
+    return { type: "input-ack", id };
+  } catch (error) {
+    return {
+      type: "input-error",
+      id,
+      error: error instanceof Error ? error.message : "Claude terminal input failed",
+    };
+  } finally {
+    target.pendingInputBytes = Math.max(0, target.pendingInputBytes - bytes);
+  }
+}
+
 export interface ClaudeTerminalLaunch {
   nativeId: string;
   cwd: string;
@@ -152,7 +194,7 @@ export async function prepareClaudeTerminalLaunch(
   };
 }
 
-function send(socket: WebSocket | null, message: Record<string, unknown>): void {
+function send(socket: WebSocket | null, message: object): void {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
 }
 
@@ -441,32 +483,8 @@ export function handleClaudeTerminalUpgrade(
         }
         return;
       }
-      if (message.type !== "input") return;
-      const id = String(message.id ?? "");
-      const data = String(message.data ?? "");
-      if (!id || id.length > 100 || Buffer.byteLength(data, "utf8") > MAX_INPUT_BYTES) {
-        send(ws, { type: "input-error", id, error: "terminal input frame is invalid or too large" });
-        return;
-      }
-      const bytes = Buffer.byteLength(data, "utf8");
-      if (session.pendingInputBytes + bytes > MAX_PENDING_INPUT_BYTES) {
-        send(ws, { type: "input-error", id, error: "terminal input backlog is full" });
-        return;
-      }
-      session.pendingInputBytes += bytes;
-      try {
-        if (!session.process) throw new Error("Claude terminal process is not running");
-        session.process.write(data);
-        send(ws, { type: "input-ack", id });
-      } catch (error) {
-        send(ws, {
-          type: "input-error",
-          id,
-          error: error instanceof Error ? error.message : "Claude terminal input failed",
-        });
-      } finally {
-        session.pendingInputBytes = Math.max(0, session.pendingInputBytes - bytes);
-      }
+      const receipt = writeClaudeTerminalInput(session, message);
+      if (receipt) send(ws, receipt);
     });
     ws.on("close", () => {
       if (session.socket === ws) session.socket = null;

@@ -171,6 +171,9 @@ test("Claude input only opens through a verified terminal capability", () => {
   assert.equal(local.mode, "terminal");
   assert.equal(local.headline, "Claude Code runs in its native terminal");
   assert.match(local.detail, /Claude handles \/, @ and approval prompts itself/);
+  // Writable means raw PTY bytes, not a structured turn acknowledgement.
+  assert.match(local.detail, /raw terminal bytes/);
+  assert.match(local.detail, /not that a turn completed/);
 
   // SSH Claude reports terminal=unsupported; it must not claim a terminal.
   const ssh = claudeComposerState(descriptor({ terminal: "unsupported" }));
