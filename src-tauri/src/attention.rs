@@ -8,7 +8,7 @@ use std::{
 };
 
 use serde_json::Value;
-use tauri::{menu::MenuItem, AppHandle, Emitter, Manager, State, UserAttentionType, Wry};
+use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType, Wry, menu::MenuItem};
 use url::Url;
 
 use crate::gateway::GatewayState;
@@ -93,8 +93,7 @@ impl AttentionState {
     }
 
     fn last(&self) -> AttentionSnapshot {
-        self
-            .inner
+        self.inner
             .lock()
             .map(|inner| inner.last)
             .unwrap_or_default()
@@ -126,6 +125,12 @@ fn inbox_label(approvals: u32) -> String {
     }
 }
 
+fn stop_user_attention(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.request_user_attention(None);
+    }
+}
+
 /// Device-level mute. Suppresses the native flash and tooltip summary; it does
 /// not hide the in-app inbox or the count badge.
 #[tauri::command]
@@ -146,6 +151,9 @@ pub fn set_attention_muted(app: AppHandle, state: State<'_, AttentionState>, mut
         if let Err(error) = tray.set_tooltip(Some(tooltip_text(last))) {
             log::warn!("Could not set tray tooltip: {error}");
         }
+    }
+    if muted {
+        stop_user_attention(&app);
     }
 }
 
@@ -192,6 +200,7 @@ fn apply(app: &AppHandle, snapshot: AttentionSnapshot, new_alerts: u32) {
     }
 
     if snapshot.muted {
+        stop_user_attention(app);
         return;
     }
     if let Some(window) = app.get_webview_window("main") {
@@ -232,18 +241,7 @@ fn poll_once(app: &AppHandle, memory: &mut MonitorMemory) {
     let cookie = match read_session_cookie(app) {
         CookieRead::Found(cookie) => cookie,
         CookieRead::Missing => {
-            // Logged out: clear attention and drop the previous account's
-            // baseline instead of carrying a stale badge or key set.
-            *memory = MonitorMemory::new();
-            apply(
-                app,
-                AttentionSnapshot {
-                    approvals: 0,
-                    failures: 0,
-                    muted,
-                },
-                0,
-            );
+            clear_attention(app, memory, muted);
             return;
         }
         CookieRead::Unavailable => return,
@@ -255,30 +253,40 @@ fn poll_once(app: &AppHandle, memory: &mut MonitorMemory) {
 
     // Unreadable snapshot: keep the previous tray state instead of presenting
     // an unobserved zero.
-    let Some(hosts) = get_json(address, "/api/hosts", &cookie) else {
-        return;
+    let hosts = match get_json(address, "/api/hosts", &cookie) {
+        JsonRead::Ok(value) => value,
+        JsonRead::Unauthorized => {
+            clear_attention(app, memory, muted);
+            return;
+        }
+        JsonRead::Error => return,
     };
 
     let mut approval_keys = Vec::new();
-    let mut complete = true;
     for host_id in online_host_ids(&hosts) {
-        if let Some(requests) = get_json(address, &requests_path(&host_id), &cookie) {
-            approval_keys.extend(actionable_request_keys(&requests, &host_id));
-        } else {
-            complete = false;
+        match get_json(address, &requests_path(&host_id), &cookie) {
+            JsonRead::Ok(requests) => {
+                approval_keys.extend(actionable_request_keys(&requests, &host_id));
+            }
+            JsonRead::Unauthorized => {
+                clear_attention(app, memory, muted);
+                return;
+            }
+            JsonRead::Error => {}
         }
     }
-    // A partly unreadable scan must not shrink the seen set: keys would look
-    // new again on the next successful read.
-    let new_approvals = if complete {
-        memory.observe_approvals(approval_keys)
-    } else {
-        0
-    };
+    // The current badge is the union of this scan's readable Hosts. A Host that
+    // could not be sampled must not contribute stale approvals, while its keys
+    // remain in the dedupe history so a reconnect does not re-alert.
+    let new_approvals = memory.observe_approvals(approval_keys);
 
     let new_failures = match get_json(address, "/api/sessions/failures?limit=50", &cookie) {
-        Some(value) => memory.observe_failures(failure_keys(&value)),
-        None => 0,
+        JsonRead::Ok(value) => memory.observe_failures(failure_keys(&value)),
+        JsonRead::Unauthorized => {
+            clear_attention(app, memory, muted);
+            return;
+        }
+        JsonRead::Error => 0,
     };
 
     apply(
@@ -289,6 +297,19 @@ fn poll_once(app: &AppHandle, memory: &mut MonitorMemory) {
             muted,
         },
         new_approvals + new_failures,
+    );
+}
+
+fn clear_attention(app: &AppHandle, memory: &mut MonitorMemory, muted: bool) {
+    *memory = MonitorMemory::new();
+    apply(
+        app,
+        AttentionSnapshot {
+            approvals: 0,
+            failures: 0,
+            muted,
+        },
+        0,
     );
 }
 
@@ -403,7 +424,7 @@ fn read_session_cookie(app: &AppHandle) -> CookieRead {
         Err(error) => {
             log::warn!("Could not read attention cookies: {error}");
             return CookieRead::Unavailable;
-        },
+        }
     };
     match cookies
         .into_iter()
@@ -548,10 +569,16 @@ fn failure_key(failure: &Value) -> Option<String> {
     Some(format!("{host_id}:{thread_id}:{turn_id}"))
 }
 
-fn get_json(address: SocketAddr, path: &str, cookie: &str) -> Option<Value> {
+enum JsonRead {
+    Ok(Value),
+    Unauthorized,
+    Error,
+}
+
+fn get_json(address: SocketAddr, path: &str, cookie: &str) -> JsonRead {
     let mut stream = match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
         Ok(stream) => stream,
-        Err(_) => return None,
+        Err(_) => return JsonRead::Error,
     };
     let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
     let _ = stream.set_write_timeout(Some(READ_TIMEOUT));
@@ -564,7 +591,7 @@ fn get_json(address: SocketAddr, path: &str, cookie: &str) -> Option<Value> {
         cookie = cookie,
     );
     if stream.write_all(request.as_bytes()).is_err() {
-        return None;
+        return JsonRead::Error;
     }
 
     let mut response = Vec::new();
@@ -577,34 +604,240 @@ fn get_json(address: SocketAddr, path: &str, cookie: &str) -> Option<Value> {
         }
     }
     if response.len() >= MAX_RESPONSE_BYTES {
-        return None;
+        return JsonRead::Error;
     }
     if response.is_empty() {
-        return None;
+        return JsonRead::Error;
     }
 
     let Some((headers, body)) = split_response(&response) else {
-        return None;
+        return JsonRead::Error;
     };
-    let status_ok = headers
-        .lines()
-        .next()
-        .is_some_and(|line| {
-            line.starts_with("HTTP/1.1 200 ") || line.starts_with("HTTP/1.0 200 ")
-        });
-    if !status_ok {
-        return None;
+    match response_status(&headers) {
+        Some(200) => match serde_json::from_slice(&body) {
+            Ok(value) => JsonRead::Ok(value),
+            Err(_) => JsonRead::Error,
+        },
+        Some(401 | 403) => JsonRead::Unauthorized,
+        _ => JsonRead::Error,
     }
-    serde_json::from_slice(&body).ok()
+}
+
+fn response_status(headers: &str) -> Option<u16> {
+    headers
+        .lines()
+        .next()?
+        .split_ascii_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()
 }
 
 fn split_response(response: &[u8]) -> Option<(String, Vec<u8>)> {
-    let index = response
-        .windows(4)
-        .position(|window| window == b"\r\n\r\n");
+    let index = response.windows(4).position(|window| window == b"\r\n\r\n");
     let Some(index) = index else {
         return None;
     };
     let headers = String::from_utf8(response[..index].to_vec()).ok();
     headers.map(|headers| (headers, response[index + 4..].to_vec()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        net::TcpListener,
+        sync::mpsc,
+        time::{Duration, Instant},
+    };
+
+    fn approval(host_id: &str, request_id: u64) -> Value {
+        serde_json::json!({
+            "id": request_id,
+            "method": APPROVAL_METHODS[0],
+            "params": { "threadId": "thread-1" },
+            "hostId": host_id,
+        })
+    }
+
+    fn failure(host_id: &str, turn_id: &str) -> Value {
+        serde_json::json!({
+            "hostId": host_id,
+            "threadId": "thread-1",
+            "turnId": turn_id,
+        })
+    }
+
+    #[test]
+    fn approval_badge_uses_readable_hosts_without_forgetting_dead_hosts() {
+        let mut memory = MonitorMemory::new();
+        let first = actionable_request_keys(
+            &serde_json::json!({
+                "connected": true,
+                "hostStatus": "online",
+                "requests": [approval("host-a", 1), approval("host-b", 2)],
+            }),
+            "host-a",
+        );
+        assert_eq!(memory.observe_approvals(first), 0);
+        assert_eq!(memory.approvals(), 2);
+
+        let partial = actionable_request_keys(
+            &serde_json::json!({
+                "connected": true,
+                "hostStatus": "online",
+                "requests": [approval("host-a", 1)],
+            }),
+            "host-a",
+        );
+        assert_eq!(memory.observe_approvals(partial), 0);
+        assert_eq!(memory.approvals(), 1);
+
+        let reconnected = actionable_request_keys(
+            &serde_json::json!({
+                "connected": true,
+                "hostStatus": "online",
+                "requests": [approval("host-a", 1), approval("host-b", 2)],
+            }),
+            "host-a",
+        );
+        assert_eq!(memory.observe_approvals(reconnected), 0);
+        assert_eq!(memory.approvals(), 2);
+    }
+
+    #[test]
+    fn approval_identity_replacement_alerts_even_when_count_is_unchanged() {
+        let mut memory = MonitorMemory::new();
+        assert_eq!(
+            memory.observe_approvals(actionable_request_keys(
+                &serde_json::json!({
+                    "connected": true,
+                    "hostStatus": "online",
+                    "requests": [approval("host-a", 1)],
+                }),
+                "host-a",
+            )),
+            0
+        );
+        assert_eq!(
+            memory.observe_approvals(actionable_request_keys(
+                &serde_json::json!({
+                    "connected": true,
+                    "hostStatus": "online",
+                    "requests": [approval("host-a", 2)],
+                }),
+                "host-a",
+            )),
+            1
+        );
+        assert_eq!(memory.approvals(), 1);
+    }
+
+    #[test]
+    fn failure_baseline_is_not_reported_again() {
+        let mut memory = MonitorMemory::new();
+        assert_eq!(
+            memory.observe_failures(vec![failure_key(&failure("host-a", "turn-1")).unwrap()]),
+            0
+        );
+        assert_eq!(
+            memory.observe_failures(vec![
+                failure_key(&failure("host-a", "turn-1")).unwrap(),
+                failure_key(&failure("host-a", "turn-2")).unwrap(),
+            ]),
+            1
+        );
+        assert_eq!(memory.failures(), 1);
+    }
+
+    #[test]
+    fn response_status_is_strict() {
+        assert_eq!(response_status("HTTP/1.1 200 OK\r\n"), Some(200));
+        assert_eq!(response_status("HTTP/1.0 401 Unauthorized\r\n"), Some(401));
+        assert_eq!(response_status("HTTP/1.1 403 Forbidden\r\n"), Some(403));
+        assert_eq!(response_status("not http"), None);
+    }
+
+    #[test]
+    fn cookie_values_are_bounded_and_printable_without_spaces() {
+        assert!(is_safe_cookie_value("abc_123-XYZ.~+/="));
+        assert!(!is_safe_cookie_value(""));
+        assert!(!is_safe_cookie_value("has space"));
+        assert!(!is_safe_cookie_value("semi;colon"));
+        assert!(!is_safe_cookie_value(&"a".repeat(4097)));
+    }
+
+    fn serve_once(status: &'static str, body: &'static str) -> (SocketAddr, mpsc::Receiver<()>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let (done_tx, done_rx) = mpsc::channel();
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request);
+            let response = format!(
+                "{status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+            let _ = done_tx.send(());
+        });
+        (address, done_rx)
+    }
+
+    fn wait_for_server(done: mpsc::Receiver<()>) {
+        done.recv_timeout(Duration::from_secs(2))
+            .expect("local HTTP fixture did not receive a request");
+    }
+
+    #[test]
+    fn http_fixture_distinguishes_success_and_session_expiry() {
+        let (address, done) = serve_once("HTTP/1.1 200 OK", "{\"ok\":true}");
+        assert!(matches!(
+            get_json(address, "/api/hosts", "session"),
+            JsonRead::Ok(value) if value["ok"] == true
+        ));
+        wait_for_server(done);
+
+        let (address, done) = serve_once("HTTP/1.1 401 Unauthorized", "{}");
+        assert!(matches!(
+            get_json(address, "/api/hosts", "session"),
+            JsonRead::Unauthorized
+        ));
+        wait_for_server(done);
+
+        let (address, done) = serve_once("HTTP/1.1 403 Forbidden", "{}");
+        assert!(matches!(
+            get_json(address, "/api/hosts", "session"),
+            JsonRead::Unauthorized
+        ));
+        wait_for_server(done);
+    }
+
+    #[test]
+    fn http_fixture_treats_other_failures_as_transient() {
+        let (address, done) = serve_once("HTTP/1.1 500 Internal Server Error", "{}");
+        assert!(matches!(
+            get_json(address, "/api/hosts", "session"),
+            JsonRead::Error
+        ));
+        wait_for_server(done);
+    }
+
+    #[test]
+    fn http_request_times_out_without_hanging_the_worker() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let started = Instant::now();
+        let handle = thread::spawn(move || {
+            let (_stream, _) = listener.accept().unwrap();
+            thread::sleep(Duration::from_millis(1700));
+        });
+        assert!(matches!(
+            get_json(address, "/api/hosts", "session"),
+            JsonRead::Error
+        ));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        handle.join().unwrap();
+    }
 }

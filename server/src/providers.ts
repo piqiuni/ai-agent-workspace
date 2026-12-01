@@ -91,7 +91,9 @@ function adapterDescriptor(
       discover: "supported",
       read: "supported",
       terminal:
-        host.kind === "local" && Boolean(host.claudeBin || env.claudeBin)
+        // Match the PTY launch precondition: a whitespace-only env value is
+        // not a configured executable.
+        host.kind === "local" && Boolean((host.claudeBin || env.claudeBin || "").trim())
           ? "supported"
           : "unsupported",
     }),

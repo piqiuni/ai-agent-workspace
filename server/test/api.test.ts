@@ -875,6 +875,108 @@ test("api", async (t) => {
   const invalidProvider = await call(`/api/providers/not-a-provider?hostId=${hostId}`);
   assert.equal(invalidProvider.status, 404);
 
+  // WP3.3a: `claudeBin` is the only Host-level Claude executable source. The
+  // descriptor must flip `terminal` from that field alone, and malformed input
+  // must fail closed before anything is stored.
+  const invalidClaudeBin = await call("/api/hosts", {
+    method: "POST",
+    body: { name: "claude binary invalid", kind: "local", claudeBin: "bad\u0000bin" },
+  });
+  assert.equal(invalidClaudeBin.status, 400);
+  assert.equal((invalidClaudeBin.body as { error?: string }).error, "claudeBin is invalid");
+  assert.equal((invalidClaudeBin.body as { code?: string }).code, "validation_failed");
+
+  const longClaudeBin = await call("/api/hosts", {
+    method: "POST",
+    body: { name: "claude binary long", kind: "local", claudeBin: `/${"a".repeat(1024)}` },
+  });
+  assert.equal(longClaudeBin.status, 400);
+  assert.equal((longClaudeBin.body as { error?: string }).error, "claudeBin is invalid");
+
+  const blankClaudeBinHost = await call("/api/hosts", {
+    method: "POST",
+    body: { name: "claude binary blank", kind: "local", claudeBin: "   " },
+  });
+  assert.equal(blankClaudeBinHost.status, 200);
+  assert.equal(
+    Object.hasOwn((blankClaudeBinHost.body as { host: Record<string, unknown> }).host, "claudeBin"),
+    false,
+  );
+
+  const claudeBinHost = await call("/api/hosts", {
+    method: "POST",
+    body: { name: "claude binary fixture", kind: "local", claudeBin: "  /fixture/claude  " },
+  });
+  assert.equal(claudeBinHost.status, 200);
+  const claudeBinHostBody = claudeBinHost.body as { host: { id: string; claudeBin?: string } };
+  assert.equal(claudeBinHostBody.host.claudeBin, "/fixture/claude");
+  const claudeBinHostId = claudeBinHostBody.host.id;
+
+  const claudeBinDescriptor = await call(
+    `/api/providers/claude-code?hostId=${claudeBinHostId}`,
+  );
+  assert.equal(claudeBinDescriptor.status, 200);
+  assert.equal(
+    (claudeBinDescriptor.body as { capabilities: Record<string, string> }).capabilities.terminal,
+    "supported",
+  );
+  assert.equal(
+    (claudeBinDescriptor.body as { capabilities: Record<string, string> }).capabilities.send,
+    "unsupported",
+  );
+
+  const clearedClaudeBin = await call(`/api/hosts/${claudeBinHostId}`, {
+    method: "PATCH",
+    body: { claudeBin: null },
+  });
+  assert.equal(clearedClaudeBin.status, 200);
+  assert.equal(
+    Object.hasOwn((clearedClaudeBin.body as { host: Record<string, unknown> }).host, "claudeBin"),
+    false,
+  );
+  const clearedClaudeDescriptor = await call(
+    `/api/providers/claude-code?hostId=${claudeBinHostId}`,
+  );
+  assert.equal(
+    (clearedClaudeDescriptor.body as { capabilities: Record<string, string> }).capabilities
+      .terminal,
+    "unsupported",
+  );
+
+  // SSH Hosts may store the field, but the descriptor keeps the PTY capability
+  // local-only until WP3.3c has its own isolated SSH contract.
+  const sshClaudeBinHost = await call("/api/hosts", {
+    method: "POST",
+    body: {
+      name: "ssh claude binary fixture",
+      kind: "ssh",
+      sshTarget: "fixture.invalid",
+      claudeBin: "/fixture/claude",
+    },
+  });
+  assert.equal(sshClaudeBinHost.status, 200);
+  const sshClaudeBinHostId = (sshClaudeBinHost.body as { host: { id: string } }).host.id;
+  const sshClaudeDescriptor = await call(
+    `/api/providers/claude-code?hostId=${sshClaudeBinHostId}`,
+  );
+  assert.equal(sshClaudeDescriptor.status, 200);
+  assert.equal(
+    (sshClaudeDescriptor.body as { availability: string }).availability,
+    "available",
+  );
+  assert.equal(
+    (sshClaudeDescriptor.body as { capabilities: Record<string, string> }).capabilities.terminal,
+    "unsupported",
+  );
+
+  for (const id of [
+    (blankClaudeBinHost.body as { host: { id: string } }).host.id,
+    claudeBinHostId,
+    sshClaudeBinHostId,
+  ]) {
+    assert.equal((await call(`/api/hosts/${id}`, { method: "DELETE" })).status, 200);
+  }
+
   const providerContractHost = await call("/api/hosts", {
     method: "POST",
     body: {

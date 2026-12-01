@@ -33,6 +33,13 @@
   --fs-code: 12px;
   --fs-head: 14px;
   --fs-input: 13px;
+  --rail-row-title: 13px;
+  --rail-row-meta: 11.5px;
+  --rail-row-min: 44px;
+  --rail-row-indent: 24px;
+  --rail-row-gutter: 34px;
+  --rail-row-gutter-touch: 46px;
+  --composer-input-min: 46px;
 }
 
 * {

@@ -128,6 +128,9 @@ try {
     XDG_CONFIG_HOME: root,
     ANTHROPIC_API_KEY: "must-not-reach-pty",
     CODEX_HUB_SECRET: "must-not-reach-pty",
+    // Keep the descriptor dependent on the Host field so clearing it proves
+    // the local-only capability really flips.
+    CODEX_HUB_CLAUDE_BIN: "",
   };
   for (const key of Object.keys(env)) {
     if (/^(OPENAI_API_KEY|CODEX_API_KEY|CODEX_ACCESS_TOKEN|HTTPS?_PROXY|ALL_PROXY)$/i.test(key)) delete env[key];
@@ -158,6 +161,13 @@ try {
     method: "POST",
     body: { name: "isolated Claude fixture", kind: "local", claudeHome: configDir, claudeBin: binary },
   });
+  const claudeDescriptor = () =>
+    call(base, `/api/providers/claude-code?hostId=${host.id}`);
+  assert.equal((await claudeDescriptor()).capabilities.terminal, "supported");
+  await call(base, `/api/hosts/${host.id}`, { method: "PATCH", body: { claudeBin: null } });
+  assert.equal((await claudeDescriptor()).capabilities.terminal, "unsupported");
+  await call(base, `/api/hosts/${host.id}`, { method: "PATCH", body: { claudeBin: binary } });
+  assert.equal((await claudeDescriptor()).capabilities.terminal, "supported");
   const { workspace: workspaceRecord } = await call(base, "/api/workspaces", {
     method: "POST",
     body: { hostId: host.id, cwd: workspace, kind: "checkout" },

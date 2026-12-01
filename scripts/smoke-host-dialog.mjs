@@ -78,7 +78,11 @@ async function verifyDesktop(browser, url, storageState) {
 
     assert.equal(await dialog.locator("#ssh-known-hosts").count(), 0);
     assert.equal(await dialog.locator("#codex-ssh-transport").count(), 0);
+    // Claude binary is a local-only control: visible for the default Local
+    // kind, hidden once the connection kind becomes SSH.
+    assert.equal(await dialog.locator("#claude-bin").count(), 1);
     await dialog.getByRole("button", { name: "SSH", exact: true }).click();
+    assert.equal(await dialog.locator("#claude-bin").count(), 0);
 
     const knownHosts = dialog.locator("#ssh-known-hosts");
     const transport = dialog.locator("#codex-ssh-transport");
@@ -147,6 +151,29 @@ async function verifyDesktop(browser, url, storageState) {
     assert.equal(await dialog.getByRole("button", { name: "SSH", exact: true }).isVisible(), true);
     assert.equal(await page.locator(".host-transport-hint").innerText(), "Starts codex app-server proxy over SSH.");
     await page.getByRole("button", { name: "Close host dialog" }).click();
+
+    settings = await openSettings(page);
+    await settings.getByRole("button", { name: "Edit Local Claude fixture" }).click();
+    dialog = page.getByRole("dialog", { name: "Edit host" });
+    await dialog.waitFor();
+    const claudeBin = dialog.locator("#claude-bin");
+    assert.equal(await claudeBin.inputValue(), "/fixture/claude");
+    await claudeBin.fill("/fixture/claude-next");
+    const [claudeUpdated] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          /^\/api\/hosts\/[^/]+$/.test(new URL(response.url()).pathname) &&
+          response.request().method() === "PATCH",
+      ),
+      dialog.getByRole("button", { name: "Save", exact: true }).click(),
+    ]);
+    assert.ok(claudeUpdated.ok(), `update claude binary: ${claudeUpdated.status()}`);
+    await page.getByRole("button", { name: "Close host dialog" }).click();
+    const localClaudeHost = (await apiHosts(page, url)).find(
+      (host) => host.name === "Local Claude fixture",
+    );
+    assert.ok(localClaudeHost);
+    assert.equal(localClaudeHost.claudeBin, "/fixture/claude-next");
 
     assert.deepEqual(errors, []);
   } finally {
@@ -226,6 +253,12 @@ try {
     name: "SSH proxy fixture",
     kind: "ssh",
     sshTarget: "fixture.invalid",
+    enabled: false,
+  });
+  await post("/api/hosts", {
+    name: "Local Claude fixture",
+    kind: "local",
+    claudeBin: "/fixture/claude",
     enabled: false,
   });
   const storageState = await setup.storageState();

@@ -146,3 +146,49 @@ test('form validation stays ahead of serialization', () => {
   assert.equal(badPort.input, null);
   assert.equal(badPort.error, 'SSH port must be between 1 and 65535');
 });
+
+test('local Claude binary round-trips and trims, blank clears', () => {
+  const draft = hostFormDraft(
+    host({ kind: 'local', claudeBin: '/fixture/claude' }),
+  );
+  assert.equal(draft.claudeBin, '/fixture/claude');
+
+  const unchanged = buildHostFormInput(draft);
+  assert.equal(unchanged.error, null);
+  assert.equal(unchanged.input?.claudeBin, '/fixture/claude');
+
+  const trimmed = buildHostFormInput({ ...draft, claudeBin: '  /fixture/claude-next  ' });
+  assert.equal(trimmed.error, null);
+  assert.equal(trimmed.input?.claudeBin, '/fixture/claude-next');
+
+  const cleared = buildHostFormInput({ ...draft, claudeBin: '   ' });
+  assert.equal(cleared.error, null);
+  assert.equal(cleared.input?.claudeBin, null);
+});
+
+test('invalid Claude binary never reaches serialization', () => {
+  const draft = hostFormDraft(host({ kind: 'local' }));
+  for (const value of ['/fixture/ba\u0000d', `/${'a'.repeat(1024)}`]) {
+    const result = buildHostFormInput({ ...draft, claudeBin: value });
+    assert.equal(result.input, null);
+    assert.equal(result.error, 'Claude binary path is invalid');
+  }
+});
+
+test('Claude binary is local-only and omitted for other Host kinds', () => {
+  const draft = {
+    ...hostFormDraft(null),
+    name: 'Non-local Claude',
+    claudeBin: '/fixture/claude',
+  };
+  for (const kind of ['ssh', 'ws'] as const) {
+    const result = buildHostFormInput({
+      ...draft,
+      kind,
+      sshTarget: 'ubuntu@fixture.invalid',
+      wsUrl: 'ws://127.0.0.1:8811',
+    });
+    assert.equal(result.error, null);
+    assert.equal(Object.hasOwn(result.input ?? {}, 'claudeBin'), false);
+  }
+});

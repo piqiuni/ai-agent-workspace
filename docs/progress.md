@@ -1,5 +1,48 @@
 # 开发进度
 
+- 2026-12-01 Windows `0.1.10` build-only 交付（未签名、未安装、未启动、未做真实托盘验收）：从当前
+  未提交工作区（HEAD `637ee14`，含本轮 WP2.4a Rail/Composer、WP3.3a 本机 Claude binary 与
+  WP6.2a 托盘修复；这些改动的验证记录见本文件上一条与 `docs/development-plan.md`，此处不重复）
+  将 package/package-lock、Cargo/Cargo.lock 与 Tauri 版本同步到 `0.1.10`，使用交付目录内的隔离
+  `CARGO_TARGET_DIR=artifacts/windows-0.1.10-core-ui-tray-20261201/.cargo-target` 完成
+  `npm run tauri:build`（日志 `build.log`），未触碰 `src-tauri/target`、既有安装包、App 或 Gateway。
+  产物位于 `artifacts/windows-0.1.10-core-ui-tray-20261201/`：
+  `AI Agent Workspace_0.1.10_x64_en-US.msi` 96,114,838 B（91.66 MiB）、
+  `AI Agent Workspace_0.1.10_x64-setup.exe` 47,496,953 B（45.30 MiB）。SHA-256：
+  `5af7f4ac5e505ab2aa97ccf3a06f3ebeb4fca4e4003f2331e808d903f6596bd3`（MSI）、
+  `d7989c02df634b7cd4a2646f8c6c420895ccea270bd91658c4d77be4300d913a`（NSIS setup），
+  与目录内 `SHA256SUMS.txt` 一致。两个安装包均为 `NotSigned`；本轮未安装、升级、启动或覆盖 App，
+  未验证首启、托盘闪烁/菜单/焦点、静音竞态、Rail/Composer 或 Claude binary 的桌面运行态，因此
+  这是 compile-only build 交付，不是 Release 或安装验收。既有 App（PID 7620）与 Gateway（8060）
+  未触碰；`target-quick-compose-check/` 未纳入构建或交付。构建缓存保留在交付目录
+  `.cargo-target/` 下，未纳入 Git。
+- 2026-12-01 Windows 体验与托盘逻辑加固：参考 T3 Code 会话分组/渐进披露与 Paseo 低装饰、
+  稳定几何的设计原则，完成第二轮 Rail/Composer 收敛。会话行固定保留归档按钮尾槽，hover
+  不再挤动元信息；Provider/Host/时间层级更清楚，Composer 间距、工具排、chip 与发送按钮
+  在桌面和窄屏更稳定。没有迁移控件或改变 API/会话状态。`npm run smoke:providers` 在
+  1440px、390px、820px touch 通过，临时 harness 确认 hover 前后时间元素位置一致。
+  同时加固 WP6.2a：审批徽标按本轮可读 Host 更新，失败 Host 的旧审批不再残留计数而其
+  历史身份仍参与去重；401/403 清空旧会话提示状态；静音时主动停止托盘闪烁。Rust
+  定向测试 8/8，`rustfmt --check` 通过。主线复验：`npm test` 367/367、`npm run typecheck`、
+  `npm run build`、`npm run smoke:providers`、`npm run smoke:host-dialog`、
+  `npm run smoke:claude-terminal`、`git diff --check` 通过。未安装、启动或覆盖现有 App/Gateway；
+  托盘真实闪烁/焦点/菜单仍未运行态验收。WP6.2 未完成，任务完成提醒与运行中计数仍缺失。
+- 2026-12-01 WP3.3a 本机 Claude binary 配置隔离验证闭环：补齐 API 集成断言
+  `claudeBin` 含控制字符或超过 1024 字符返回 400 `claudeBin is invalid`、空白值不落库、
+  前后空白修剪、`PATCH { claudeBin: null }` 清除；同 Host 的 `claude-code` descriptor
+  在 `CODEX_HUB_CLAUDE_BIN` 为空时随 Host `claudeBin` 从 `terminal=unsupported` 变为
+  `supported`，清除后回退 `unsupported`；SSH Host 即使存储 `claudeBin` 仍为
+  `terminal=unsupported`，不被误当作 WP3.3c。同时修正 descriptor 的空白判断：
+  `CODEX_HUB_CLAUDE_BIN` 仅含空格时不再报告 `terminal=supported`，与 PTY 启动共用
+  trim 语义。`web/test/host-form.test.ts` 增加 local
+  往返/trim/清空/非法拒绝与非 local 不泄漏字段断言；`smoke:host-dialog` 断言对话框
+  默认 Local 显示 `#claude-bin`、切换 SSH 后隐藏，并编辑 Local fixture 写回
+  `/fixture/claude-next`；`smoke:claude-terminal` 在 `CODEX_HUB_CLAUDE_BIN=""` 下验证
+  descriptor 翻转后，仍由 Host `claudeBin` 启动隔离合成 PTY。验证：
+  `npm run typecheck`、host-form 9/9、`server/test/api.test.ts`、`npm run build`、
+  `npm run smoke:host-dialog`（Edge 1440px/390px）与 `npm run smoke:claude-terminal`
+  通过；未使用真实 Claude 账号、默认 `HOME`、默认凭据或真实项目，未安装/启动/覆盖现有
+  App。剩余：真实用户 Claude 会话验收与 SSH Claude PTY（WP3.3c）；WP3 主项仍未完成。
 - 2026-12-01 Windows `0.1.9` build-only delivery（未测试、未安装、未启动）：从当前未提交工作区
   （HEAD `42bba55`，含 WP3.3a 与 WP6.2a 未提交代码）出发，将 package、package-lock、Cargo、
   Cargo.lock 与 Tauri 版本同步到 `0.1.9`，使用独立
@@ -219,9 +262,10 @@
   `claudeBin` 时公开支持，PTY 子进程过滤 Gateway secret/token/API key 环境变量，畸形 WS
   路径 fail closed。当前机器检测到 Claude Code `2.1.138`，真实用户会话仍需单独验收。
 - 阻塞：无；本机 Tauri/Rust/MSVC/WebView2 开发工具链已安装
-- 最新回归：`npm test` 362/362、`npm run typecheck`、`npm run build`、
-  `npm run smoke:observer-ui`、`npm run smoke:delegation-review` 与
-  `node scripts/smoke-provider-ui.mjs`（1440px/390px/820px touch）、`git diff --check` 通过。
+- 最新回归（WP3.3a 验证闭环）：`npm test` 367/367、`npm run typecheck`、`npm run build`、
+  `npm run smoke:host-dialog`（Edge 1440px/390px）、`npm run smoke:claude-terminal` 与
+  `git diff --check` 通过；此前 `smoke:observer-ui`、`smoke:delegation-review`、
+  `node scripts/smoke-provider-ui.mjs`（1440px/390px/820px touch）记录保持有效。
 - 2026-11-30 Windows 可用包验收：重新执行 `npm run tauri:build`，生成
   `src-tauri/target/release/bundle/msi/AI Agent Workspace_0.1.1_x64_en-US.msi`
   （82.33 MiB）和

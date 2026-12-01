@@ -156,6 +156,14 @@ empty、placeholder 与 menu hint 改用共享 muted/faint token；数值检查�
 上最低 4.54:1，`--muted` 最低 4.91:1。验证：`npm run typecheck`、`npm run build`、
 `node scripts/smoke-provider-ui.mjs`（1440px、390px、820px touch）与 `git diff --check`；浏览器
 smoke 不包含像素级 contrast、字体渲染或物理触控验收。WP2 总项仍不完成。
+
+**WP2.4a 第二轮 Rail/Composer 收敛：**会话行固定预留归档按钮尾槽，hover 只改变按钮显示，不再
+改变行内 padding；标题、Provider/Host/时间元信息的层级更清晰，Provider 使用小色点标识；
+Composer 调整输入区与工具排的间距、chip 尺寸和圆形发送按钮，窄屏继续保留 16px 输入字号与
+触控尺寸。没有迁移操作、重排 Host 控件或改变会话状态/API。验证：`npm run typecheck`、
+`npm run build`、`npm run smoke:providers`（1440px/390px/820px touch），另以临时浏览器
+harness 确认 hover 前后会话时间元素位置不变；全量测试随后通过。截图保存在本机忽略目录
+`artifacts/ui-snapshots-20261201/`，不纳入仓库。
 - [x] WP2.5 Codex 同 Host 原生 fork 使用原生能力；跨 Host/Provider 的 Codex 与 AGY 分支使用带来源关系、可审查快照的上下文分支。
 - [ ] WP2.6 父子会话、委派任务和归档状态一致联动；归档级联与离线状态需明确，未完成的远端委派操作不得假报成功。
 
@@ -227,8 +235,10 @@ WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；�
   和 `claude --resume <nativeId>` ConPTY/WebSocket 输入输出；Claude 自己处理 `/`、`@` 与权限提示，
   Hub 不伪造 Composer `send`、approval 或 input owner。本机 Host 对话框现可直接配置
   `claudeBin`；Host API 校验长度/控制字符并支持空值清除，Provider descriptor 在没有
-  `CODEX_HUB_CLAUDE_BIN` 时也可报告本机 `terminal=supported`。该配置切片代码完成但
-  未运行验证；SSH Claude PTY 仍属于未完成的 WP3.3c，不因此改变 WP3 状态。
+  `CODEX_HUB_CLAUDE_BIN` 时也可报告本机 `terminal=supported`。该配置切片已通过隔离
+  API 集成、表单单元、Host 对话框与合成 PTY smoke 验证：非法值 400、空白清除、
+  descriptor 随 Host `claudeBin` 翻转，SSH Host 仍保持 `terminal=unsupported`。
+  真实用户 Claude 会话验收与 SSH Claude PTY 仍属于未完成的 WP3.3c，不因此改变 WP3 状态。
 - [x] WP3.3b Claude 真实 CLI 隔离 smoke：通过真实隔离 Gateway、登录 Cookie、Host/Workspace
   验证、鉴权 WebSocket 和 PTY 路由，使用独立 `CLAUDE_CONFIG_DIR`、合成会话和测试 binary
   验证精确 `--resume` 参数、输入回执、退出/重启重连和 transcript JSONL 回写；该 smoke
@@ -493,7 +503,7 @@ params/transcript，也不提供任何写入口。连接关闭时取消订阅，
   保留行中最后状态为 running 的会话降级为 unknown，避免旧索引状态驱动 Composer steer/queue。
   API、budget forwarding、UI 合并策略测试以及浏览器 smoke、typecheck、build、全量测试结果见 `docs/progress.md`。
 - [ ] WP6.2 通知策略：只推需要操作的审批、失败和任务完成，可按设备关闭。
-- [x] WP6.2a Windows 托盘注意信号（代码完成，未运行验证）：Tauri 工作线程每 30s 以异步方式读取 WebView2 `ch_session` cookie，经本机 Gateway 只读 `/api/hosts`、`/api/hosts/:id/requests`、`/api/sessions/failures`；按 `hostId:requestId` 与 `hostId:threadId:turnId` 身份键去重，首次成功扫描建立基线，之后仅新进入的键触发托盘提示/`request_user_attention`。托盘工具提示与菜单项显示聚合审批数量，收件箱按钮显示聚合徽标；Settings 提供设备级静音。托盘动作只显示主窗口，不审批、不发送、不写库。未做任务完成通知、运行中计数、真实指针/焦点验收。
+- [x] WP6.2a Windows 托盘注意信号逻辑（代码与定向测试完成，未做桌面运行验收）：Tauri 工作线程每 30s 读取 WebView2 `ch_session` cookie，经本机 Gateway 只读 `/api/hosts`、`/api/hosts/:id/requests`、`/api/sessions/failures`；按 `hostId:requestId` 与 `hostId:threadId:turnId` 身份键去重，首次成功扫描建立基线，之后仅新进入的键触发托盘提示/`request_user_attention`。托盘审批徽标按本轮可读 Host 更新，认证失效会清空该会话计数，普通网络错误保留上次可观测值；Settings 提供设备级静音，静音时主动停止当前托盘闪烁。托盘动作只显示主窗口，不审批、不发送、不写库。`cargo test --lib` 8/8 通过；真实指针/焦点/托盘菜单运行态仍待隔离验收。未做任务完成通知、运行中计数，因此 WP6.2 仍未完成。
 - [ ] WP6.3 对运行中、排队、停止、重试、结果未知和离线任务提供明确状态机与操作历史。
 - [x] WP6.3a Host 生命周期事件历史：真实连接结算时写入 `host_events`，按 Host 保留最新 200 条；`GET /api/hosts/events` 只读返回，不探测、不重试、不把陈旧状态提升为恢复。
 - [x] WP6.3b 手动 Host 重连：只对最新未恢复失败且 enabled 的 Host 显示 Reconnect；复用 `POST /api/hosts/:id/probe`，请求期间禁用动作，成功后刷新 Host 事件与会话索引；不自动重试、不重放审批/委派、不新增后端路由。
@@ -502,7 +512,7 @@ params/transcript，也不提供任何写入口。连接关闭时取消订阅，
 - [x] WP6.4b 人工 merge/apply 只读 preflight：`GET /api/delegations/:id/apply-preflight` 固定 `executionAuthority: "none"`、`applyMode: "manual_confirmation_only"` 与 `requiresHumanConfirmation: true`，重读 Host/Workspace/canonical repo/source branch-commit-clean/receipt branch/worktree registry/ancestry/cleanup，并以 `ready_for_human_confirmation | blocked | outcome_unknown` 与逐项 `checks` 表达；不执行 merge/apply、checkout、reset、push 或 acceptance runner。
 - [ ] WP6.5 长会话虚拟列表、媒体按需加载、缓存上限、PTY/子进程资源释放。
 
-**WP6.2a 已完成切片（代码完成，未运行验证）：**`src-tauri/src/attention.rs` 在独立工作线程每 30 秒读取 WebView2 cookie（Tauri 2.12.5 明确要求 Windows 上不能从 UI 线程同步调用 `cookies()`），仅提取 `ch_session`，校验字符集与长度并在内存中使用，不持久化、不写日志、不进入事件 payload。随后复用既有 `TcpStream` 健康探针模式向 `127.0.0.1:<Gateway 端口>` 发起有界 HTTP/1.1 GET（400ms 连接、1500ms 读取、1MiB 上限、仅接受 200），读取 `/api/hosts`、`/api/hosts/:id/requests`、`/api/sessions/failures?limit=50`；判定规则与 `approvalInbox` 投影一致（enabled、`status=online`、`connected`、`hostStatus=online`、command/file-change 且 `params.threadId` 非空）。去重以身份键为准：审批 `hostId:requestId`，失败 `hostId:threadId:turnId`；首次成功扫描为两类分别建立基线，之后只有新进入键触发 `request_user_attention(Informational)`，计数不变但身份替换仍会提示。审批身份键维护累计 seen 集合（上限 512、最旧优先淘汰，Host 重连不重复提示），聚合徽标取最近一次完整扫描的待审批数量；失败新键按插入顺序保留、上限 512 且最旧优先淘汰；登出清空基线，cookie 读取失败保留上次状态而不发布未观测的 0。托盘工具提示与 `Approval inbox (n)` 菜单项、ConsoleView 收件箱徽标使用聚合计数；`attention` 事件只发 `{approvals, failures, muted}`。Settings 的 `Tray alerts` 写设备级 `codex.prefs.attentionMuted` 并调用 `set_attention_muted`；静音只关闭托盘闪烁与提示文案，不隐藏徽标。托盘 `Approval inbox` 菜单项只显示/聚焦主窗口；没有任何通知动作会审批、发送、重试或写库。自定义 `allow-desktop-bridge` 权限同时允许 `attention_snapshot` 与 `set_attention_muted`（主窗口 `core:default` 已含事件监听）；远程 loopback origin 能力只额外授予 `core:event:allow-listen` 与 `core:event:allow-unlisten`，而不是完整 `core:event:default`，因为 Tauri 2.12 的 `listen` 没有可配置 scope，ACL 无法按事件名收窄。ConsoleView 挂载时调用 `attention_snapshot` 补读 WebView 隐藏/重载期间漏掉的事件。边界：没有任务完成通知、运行中计数、Windows Toast、埋点或跨 Gateway 重启的基线；工作线程调用 `cookies()` 仍会短暂经过 WebView2 UI 线程；本轮按执行范围未运行 `cargo check`、typecheck、测试或启动 App，托盘闪烁与徽标均未经运行验证。
+**WP6.2a 已完成切片（代码完成，未运行验证）：**`src-tauri/src/attention.rs` 在独立工作线程每 30 秒读取 WebView2 cookie（Tauri 2.12.5 明确要求 Windows 上不能从 UI 线程同步调用 `cookies()`），仅提取 `ch_session`，校验字符集与长度并在内存中使用，不持久化、不写日志、不进入事件 payload。随后复用既有 `TcpStream` 健康探针模式向 `127.0.0.1:<Gateway 端口>` 发起有界 HTTP/1.1 GET（400ms 连接、1500ms 读取、1MiB 上限、仅接受 200），读取 `/api/hosts`、`/api/hosts/:id/requests`、`/api/sessions/failures?limit=50`；判定规则与 `approvalInbox` 投影一致（enabled、`status=online`、`connected`、`hostStatus=online`、command/file-change 且 `params.threadId` 非空）。去重以身份键为准：审批 `hostId:requestId`，失败 `hostId:threadId:turnId`；首次成功扫描为两类分别建立基线，之后只有新进入键触发 `request_user_attention(Informational)`，计数不变但身份替换仍会提示。审批身份键维护累计 seen 集合（上限 512、最旧优先淘汰，Host 重连不重复提示），当前审批徽标更新为本轮可读 Host 的并集，失败 Host 的历史键继续保留去重；失败新键按插入顺序保留、上限 512 且最旧优先淘汰；登出或 API 返回 401/403 时清空本会话基线并发布零计数，cookie 读取失败及普通网络/服务错误保留上次可观测状态。托盘工具提示与 `Approval inbox (n)` 菜单项、ConsoleView 收件箱徽标使用聚合计数；`attention` 事件只发 `{approvals, failures, muted}`。Settings 的 `Tray alerts` 写设备级 `codex.prefs.attentionMuted` 并调用 `set_attention_muted`；静音会停止已开始的托盘闪烁，不隐藏徽标。托盘 `Approval inbox` 菜单项只显示/聚焦主窗口；没有任何通知动作会审批、发送、重试或写库。自定义 `allow-desktop-bridge` 权限同时允许 `attention_snapshot` 与 `set_attention_muted`（主窗口 `core:default` 已含事件监听）；远程 loopback origin 能力只额外授予 `core:event:allow-listen` 与 `core:event:allow-unlisten`，而不是完整 `core:event:default`，因为 Tauri 2.12 的 `listen` 没有可配置 scope，ACL 无法按事件名收窄。ConsoleView 挂载时调用 `attention_snapshot` 补读 WebView 隐藏/重载期间漏掉的事件。边界：没有任务完成通知、运行中计数、Windows Toast、埋点或跨 Gateway 重启的基线；工作线程调用 `cookies()` 仍会短暂经过 WebView2 UI 线程；定向验证：`cargo test --lib` 8/8、`rustfmt --check` 通过；尚未安装/启动隔离 Tauri 实例，托盘闪烁、菜单与焦点运行态仍未验证。
 
 **WP6.4a/WP9.3a 已完成切片：**Settings 的 `Delegations` 入口打开只读审查对话框。计划从 `GET /api/delegations/:id` 读取，receipt 从 `GET /api/delegations/:id/execution` 读取；列表显示 plan/execution 状态，详情显示 permission、Host 名称与状态、Workspace cwd/branch、target root、receipt 的 base branch/commit、branch、worktree、stat、changed files 与 bounded patch，以及 cleanup 状态和删除标记。Host/Workspace 缺失时回退到稳定 ID。视图只有刷新、选择和关闭；没有 execute、cancel、cleanup、merge 或 apply 按钮，也没有调用写路由。前端新增 `web/src/lib/delegationReview.ts` 纯投影和 `web/test/delegation-review.test.ts`（5 项），覆盖成功 receipt、失败现场、缺失 execution、HubClient GET execution 路径与 404；`package.json` 测试清单已纳入。响应式布局在 `<=760px` 切换为单列、patch 使用 `pre-wrap` + `overflow-wrap`，不产生页面横向滚动；`npm run smoke:delegation-review` 使用隔离 Hub、临时 Git repo 和 fixture execution 在 1440px/390px 验证真实 receipt、cleanup 文本、无写按钮和页面宽度。真实模型 executor、acceptance command、merge/apply、SSH executor 与 ACP 仍未实现；WP6.4 的人工确认合并和 WP9.3 的独立 lint/unit 编排仍待后续切片。
 
