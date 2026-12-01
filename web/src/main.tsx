@@ -20,4 +20,14 @@ async function mount(container: HTMLElement): Promise<void> {
   );
 }
 
+async function registerOfflineShell(): Promise<void> {
+  if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
+  try {
+    await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+  } catch (cause) {
+    console.warn('Offline app shell could not be registered', cause);
+  }
+}
+
 void mount(root);
+void registerOfflineShell();

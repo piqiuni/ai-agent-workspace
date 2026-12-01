@@ -8,6 +8,7 @@ import { IconButton, Spinner } from './components/ui';
 import { applyFontPreset, loadFontPreset } from './lib/prefs';
 import { desktopBridge, type GatewayStatus } from './lib/desktop';
 import { QuickComposeView } from './views/QuickComposeView';
+import { unreachableGatewayMessage } from './lib/offlineShell';
 
 const quickComposeRoute = new URLSearchParams(window.location.search).get('quick') === '1';
 
@@ -160,6 +161,8 @@ function delay(milliseconds: number): Promise<void> {
 
 function messageOf(cause: unknown, fallback: string): string {
   if (cause instanceof ApiError) return cause.message;
+  const unreachable = unreachableGatewayMessage(cause, navigator.onLine);
+  if (unreachable) return unreachable;
   if (cause instanceof Error && cause.message) return cause.message;
   return fallback;
 }
