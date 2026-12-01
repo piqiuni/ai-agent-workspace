@@ -394,7 +394,44 @@ for line in sys.stdin:
     { method: "DELETE" },
   );
   assert.equal(stopped.ok, true);
+  assert.ok(
+    stopped.cleanup === "cleaned" || stopped.cleanup === "process_not_found",
+    `DELETE did not confirm remote cleanup: ${JSON.stringify(stopped)}`,
+  );
   await waitForRemoteExit("DELETE remote cleanup");
+
+  // Close a terminal immediately after launch. DELETE must either confirm the
+  // bounded cleanup handshake or report cleanup_unverified explicitly; it must
+  // never return a bare ok while the remote process is still starting.
+  terminalOutput = "";
+  frames.length = 0;
+  await openTerminal();
+  const earlyResponse = await fetch(
+    `${base}/api/hosts/${host.id}/sessions/${encodeURIComponent(sessionId)}/terminal`,
+    { method: "DELETE", headers: { cookie } },
+  );
+  const earlyText = await earlyResponse.text();
+  let earlyBody = earlyText;
+  try {
+    earlyBody = JSON.parse(earlyText);
+  } catch {
+    // Keep plain text for diagnostics.
+  }
+  if (earlyResponse.ok) {
+    assert.equal(earlyBody.ok, true);
+    assert.ok(
+      earlyBody.cleanup === "cleaned" || earlyBody.cleanup === "process_not_found",
+      `startup DELETE did not confirm cleanup: ${JSON.stringify(earlyBody)}`,
+    );
+  } else {
+    assert.equal(earlyResponse.status, 409);
+    assert.equal(earlyBody.code, "cleanup_unverified");
+    assert.ok(
+      earlyBody.cleanup?.status,
+      `startup DELETE did not report a cleanup status: ${JSON.stringify(earlyBody)}`,
+    );
+  }
+  await waitForRemoteExit("DELETE during startup cleanup");
 
   console.log(JSON.stringify({
     ok: true,
@@ -406,6 +443,7 @@ for line in sys.stdin:
     reconnect: true,
     disconnectCleanup: true,
     deleteCleanup: true,
+    startupDeleteReported: true,
     transcriptWritten: true,
     gatewaySecretsReachedRemote: false,
     realClaude: false,

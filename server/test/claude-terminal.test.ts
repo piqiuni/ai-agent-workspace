@@ -25,8 +25,10 @@ const {
 const {
   prepareClaudeTerminalLaunch,
   claudeChildEnvironment,
+  sshChildEnvironment,
   openClaudeTerminal,
   handleClaudeTerminalUpgrade,
+  remoteCleanupStatus,
   writeClaudeTerminalInput,
 } = await import(distModule("claudeTerminal.js"));
 const { HostDisabledError } = await import(distModule("hostDisabled.js"));
@@ -286,6 +288,97 @@ test("Claude PTY environment excludes Gateway secrets", () => {
   assert.equal(child.CODEX_HUB_SECRET, undefined);
   assert.equal(child.CODEX_HUB_ADMIN_PASSWORD, undefined);
   assert.equal(child.ANTHROPIC_API_KEY, undefined);
+});
+
+test("SSH child environment keeps transport needs and drops Gateway secrets", () => {
+  const child = sshChildEnvironment({
+    PATH: "/usr/bin:/bin",
+    Path: "C:\\Windows\\System32",
+    HOME: "/home/fixture",
+    ProgramData: "C:\\ProgramData",
+    SSH_AUTH_SOCK: "/run/user/1000/agent.sock",
+    HTTPS_PROXY: "http://proxy.internal:8080",
+    http_proxy: "http://proxy.internal:8080",
+    LANG: "C.UTF-8",
+    CODEX_HUB_SECRET: "hub-secret",
+    CODEX_HUB_ADMIN_PASSWORD: "admin-password",
+    ANTHROPIC_API_KEY: "provider-key",
+    OPENAI_API_KEY: "provider-key",
+    CODEX_HOME: "/home/fixture/.codex",
+    NODE_OPTIONS: "--require=/tmp/hook.js",
+    UNRELATED_SECRET: "secret",
+  });
+  assert.equal(child.PATH, "/usr/bin:/bin");
+  assert.equal(child.Path, "C:\\Windows\\System32");
+  assert.equal(child.HOME, "/home/fixture");
+  assert.equal(child.ProgramData, "C:\\ProgramData");
+  assert.equal(child.SSH_AUTH_SOCK, "/run/user/1000/agent.sock");
+  assert.equal(child.HTTPS_PROXY, "http://proxy.internal:8080");
+  assert.equal(child.http_proxy, "http://proxy.internal:8080");
+  assert.equal(child.LANG, "C.UTF-8");
+  assert.equal(child.CODEX_HUB_SECRET, undefined);
+  assert.equal(child.CODEX_HUB_ADMIN_PASSWORD, undefined);
+  assert.equal(child.ANTHROPIC_API_KEY, undefined);
+  assert.equal(child.OPENAI_API_KEY, undefined);
+  assert.equal(child.CODEX_HOME, undefined);
+  assert.equal(child.NODE_OPTIONS, undefined);
+  assert.equal(child.UNRELATED_SECRET, undefined);
+});
+
+test("SSH cleanup exit codes keep missing PID files distinct from success", () => {
+  assert.equal(remoteCleanupStatus(0), "cleaned");
+  assert.equal(remoteCleanupStatus(10), "pid_file_missing");
+  assert.equal(remoteCleanupStatus(11), "pid_file_incomplete");
+  assert.equal(remoteCleanupStatus(12), "process_not_found");
+  assert.equal(remoteCleanupStatus(13), "unverified");
+  assert.equal(remoteCleanupStatus(14), "still_running");
+  assert.equal(remoteCleanupStatus(1), "failed");
+  assert.equal(remoteCleanupStatus(null), "failed");
+  assert.equal(remoteCleanupStatus(null, true), "failed");
+});
+
+test("concurrent Claude SSH reconnects prepare and launch only once", async () => {
+  const sshHost = insertHost("user-claude-terminal", "host-claude-terminal-reconnect", {
+    name: "Claude terminal reconnect fixture",
+    kind: "ssh",
+    sshTarget: "fixture@127.0.0.1",
+    claudeHome: "/srv/claude-home",
+    claudeBin: "/usr/local/bin/claude",
+  });
+  let preparations = 0;
+  let launches = 0;
+  const runtime = {
+    readTranscript: async () => {
+      preparations += 1;
+      return { session: { cwd: "/srv/project" } } as never;
+    },
+    authorizeCwd: async () => "/srv/project",
+    launch: (session: { process: unknown }) => {
+      launches += 1;
+      session.process = { write() {}, resize() {}, kill() {} };
+    },
+  };
+
+  const first = await openClaudeTerminal(
+    sshHost,
+    sshHost.userId,
+    "claude:session-1",
+    runtime,
+  );
+  assert.equal(launches, 1);
+  assert.equal(preparations, 1);
+  assert.ok(first.process);
+
+  // Simulate an exited process, then attach from two concurrent callers.
+  first.process = null;
+  const [left, right] = await Promise.all([
+    openClaudeTerminal(sshHost, sshHost.userId, "claude:session-1", runtime),
+    openClaudeTerminal(sshHost, sshHost.userId, "claude:session-1", runtime),
+  ]);
+  assert.equal(left.id, right.id);
+  assert.equal(launches, 2);
+  assert.equal(preparations, 2);
+  assert.ok(left.process);
 });
 
 test("Claude terminal writes raw input bytes and acknowledges the frame", () => {

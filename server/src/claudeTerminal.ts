@@ -14,7 +14,7 @@ import {
   readClaudeTranscript,
 } from "./claude.js";
 import { authorizedTerminalCwd } from "./codexTerminal.js";
-import { getHost, type HostRow } from "./db.js";
+import { getHost, type HostConfig, type HostRow } from "./db.js";
 import { env } from "./env.js";
 import {
   HostDisabledError,
@@ -62,7 +62,10 @@ interface ClaudeTerminalSession {
   exited: { code: number; signal?: number } | null;
   pendingInputBytes: number;
   remote: RemoteTerminalIdentity | null;
-  cleanup: Promise<void> | null;
+  cleanup: Promise<RemoteCleanupResult> | null;
+  relaunching: Promise<void> | null;
+  startedAt: number;
+  lastCleanup?: RemoteCleanupResult;
 }
 
 /** The small surface shared by a Gateway ConPTY child and an SSH `-tt` stream. */
@@ -76,6 +79,23 @@ interface RemoteTerminalIdentity {
   pidFile: string;
   binary: string;
   nativeId: string;
+}
+
+export type RemoteCleanupStatus =
+  | "not_remote"
+  | "cleaned"
+  | "process_not_found"
+  | "pid_file_missing"
+  | "pid_file_incomplete"
+  | "unverified"
+  | "still_running"
+  | "failed";
+
+export interface RemoteCleanupResult {
+  status: RemoteCleanupStatus;
+  code: number | null;
+  attempts: number;
+  timedOut: boolean;
 }
 
 export interface ClaudeTerminalInputReceipt {
@@ -131,6 +151,11 @@ export interface ClaudeTerminalPreparationRuntime {
   /** Test seam; never replaces the Host's transcript binding in production. */
   readTranscript?: typeof readClaudeTranscript;
   authorizeCwd?: typeof authorizedTerminalCwd;
+}
+
+export interface ClaudeTerminalRuntime extends ClaudeTerminalPreparationRuntime {
+  /** Test seam for the PTY/SSH spawn; production uses the default launchers. */
+  launch?: (session: ClaudeTerminalSession) => void;
 }
 
 function sessionKey(userId: string, hostId: string, sessionId: string): string {
@@ -275,6 +300,58 @@ export function claudeChildEnvironment(
   return childEnv;
 }
 
+/**
+ * The Gateway's ssh client needs a usable PATH, terminal-ish locals and the
+ * agent socket, plus proxy settings its configured ProxyCommand may consult.
+ * Everything else - Hub credentials, provider API keys, unrelated secrets -
+ * stays out of the child process.
+ */
+const SSH_ENV_ALLOWLIST = [
+  "PATH",
+  // Windows spells PATH as Path and OpenSSH reads its system config from
+  // ProgramData; without it ssh.exe exits 255 before printing a diagnostic.
+  "Path",
+  "HOME",
+  "USERPROFILE",
+  "ProgramData",
+  "SystemRoot",
+  "SYSTEMROOT",
+  "windir",
+  "SystemDrive",
+  "ComSpec",
+  "PATHEXT",
+  "TEMP",
+  "TMP",
+  "TMPDIR",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TERM",
+  "SSH_AUTH_SOCK",
+  "SSH_AGENT_PID",
+  "SSH_ASKPASS",
+  "DISPLAY",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "ALL_PROXY",
+  "NO_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "all_proxy",
+  "no_proxy",
+] as const;
+
+export function sshChildEnvironment(
+  source: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  const childEnv: Record<string, string> = {};
+  for (const key of SSH_ENV_ALLOWLIST) {
+    const value = source[key];
+    if (typeof value === "string") childEnv[key] = value;
+  }
+  return childEnv;
+}
+
 function launchLocal(session: ClaudeTerminalSession): void {
   const childEnv = claudeChildEnvironment(process.env, session.configDir);
 
@@ -324,7 +401,11 @@ function launchRemote(session: ClaudeTerminalSession): void {
       ...sshArgs(config, 15, { allocateTty: true }),
       remoteCommand(config, ["sh", "-c", script]),
     ],
-    { stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
+    {
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+      env: sshChildEnvironment(),
+    },
   );
   session.remote = { pidFile, binary: session.binary, nativeId: session.nativeId };
   session.exited = null;
@@ -373,45 +454,191 @@ function remoteConfigDirExport(dir: string): string {
   return `export CLAUDE_CONFIG_DIR=${quote(dir)}`;
 }
 
-function launch(session: ClaudeTerminalSession): void {
+function launch(
+  session: ClaudeTerminalSession,
+  runtime: ClaudeTerminalRuntime = {},
+): void {
+  session.startedAt = Date.now();
+  if (runtime.launch) {
+    runtime.launch(session);
+    return;
+  }
   if (session.host.config.kind === "ssh") launchRemote(session);
   else launchLocal(session);
 }
 
-/**
- * Best-effort precise cleanup of a remote Claude process. The PID comes from
- * our own no-clobber file, and the command line must still contain both the
- * configured executable and this native session ID before any signal is sent.
- */
-function cleanupRemote(session: ClaudeTerminalSession): Promise<void> {
-  if (session.cleanup) return session.cleanup;
-  const remote = session.remote;
-  if (!remote) return Promise.resolve();
+function cleanupResult(
+  status: RemoteCleanupStatus,
+  code: number | null,
+  attempts = 0,
+  timedOut = false,
+): RemoteCleanupResult {
+  return { status, code, attempts, timedOut };
+}
+
+/** Map cleanup exit codes without ever treating an unclear result as success. */
+export function remoteCleanupStatus(
+  code: number | null,
+  timedOut = false,
+): RemoteCleanupStatus {
+  if (timedOut) return "failed";
+  switch (code) {
+    case 0:
+      return "cleaned";
+    case 10:
+      return "pid_file_missing";
+    case 11:
+      return "pid_file_incomplete";
+    case 12:
+      // The PID file existed but its process is gone; nothing live remains.
+      return "process_not_found";
+    case 13:
+      return "unverified";
+    case 14:
+      return "still_running";
+    default:
+      return "failed";
+  }
+}
+
+function cleanupConfirmed(status: RemoteCleanupStatus): boolean {
+  return status === "cleaned" || status === "process_not_found";
+}
+
+function cleanupScript(remote: RemoteTerminalIdentity): string {
   const marker = `--resume ${remote.nativeId}`;
-  const script = [
+  return [
     "set -u",
     `pid_file=${quote(remote.pidFile)}`,
-    'test -s "$pid_file" || exit 0',
-    'pid=$(cat "$pid_file")',
-    'case "$pid" in ""|*[!0-9]*) exit 0 ;; esac',
-    'test -r "/proc/$pid/cmdline" || { rm -f -- "$pid_file"; exit 0; }',
-    'args=$(tr "\\0" " " < "/proc/$pid/cmdline")',
+    'if [ ! -e "$pid_file" ]; then exit 10; fi',
+    'if [ ! -s "$pid_file" ]; then exit 11; fi',
+    'pid=$(cat -- "$pid_file" 2>/dev/null) || exit 11',
+    'case "$pid" in ""|*[!0-9]*) rm -f -- "$pid_file"; exit 11 ;; esac',
+    'if [ ! -r "/proc/$pid/cmdline" ]; then rm -f -- "$pid_file"; exit 12; fi',
+    'args=$(tr "\\0" " " < "/proc/$pid/cmdline" 2>/dev/null || true)',
     `case "$args" in *${quote(remote.binary)}*${quote(marker)}*)`,
     '  kill -TERM "$pid" 2>/dev/null || true',
     '  for _ in 1 2; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done',
     '  args=$(tr "\\0" " " < "/proc/$pid/cmdline" 2>/dev/null || true)',
     `  case "$args" in *${quote(remote.binary)}*${quote(marker)}*) kill -KILL "$pid" 2>/dev/null || true ;; esac`,
-    ";; esac",
+    '  if kill -0 "$pid" 2>/dev/null; then exit 14; fi',
+    '  ;;',
+    '*)',
+    '  exit 13',
+    '  ;;',
+    'esac',
     'rm -f -- "$pid_file"',
   ].join("\n");
-  // Stay inside the Gateway's shutdown grace period even when SSH is slow.
-  const operation = runRemoteAsync(session.host.config, ["sh", "-c", script], 6_000, 4)
-    .then(() => undefined, () => undefined)
-    .finally(() => {
-      if (session.cleanup === operation) session.cleanup = null;
-    });
+}
+
+function runCleanupScript(
+  config: HostConfig,
+  script: string,
+  timeoutMs: number,
+): Promise<{ code: number | null; timedOut: boolean }> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let timedOut = false;
+    let child: ReturnType<typeof spawn> | null = null;
+    const finish = (code: number | null): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ code, timedOut });
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        child?.kill("SIGTERM");
+      } catch {
+        /* bounded cleanup */
+      }
+      finish(null);
+      setTimeout(() => {
+        try {
+          child?.kill("SIGKILL");
+        } catch {
+          /* abandoned */
+        }
+      }, 1_000);
+    }, timeoutMs);
+    try {
+      child = spawn(
+        "ssh",
+        [...sshArgs(config, 4), remoteCommand(config, ["sh", "-c", script])],
+        {
+          stdio: ["ignore", "ignore", "pipe"],
+          windowsHide: true,
+          env: sshChildEnvironment(),
+        },
+      );
+    } catch {
+      finish(null);
+      return;
+    }
+    child.once("error", () => finish(null));
+    child.once("close", (code) => finish(code));
+  });
+}
+
+/**
+ * Precise cleanup of a remote Claude process. The PID comes from our own
+ * no-clobber file, and the command line must still contain both the configured
+ * executable and this native session ID before any signal is sent.
+ *
+ * "PID file missing" and "cleanup complete" stay distinct. A terminal closed
+ * during startup gets a bounded handshake window for the PID file to appear.
+ */
+async function cleanupRemote(
+  session: ClaudeTerminalSession,
+  options: { waitMs?: number } = {},
+): Promise<RemoteCleanupResult> {
+  const remote = session.remote;
+  if (!remote) return cleanupResult("not_remote", 0);
+
+  const previous = session.cleanup;
+  if (previous) {
+    const result = await previous;
+    if (cleanupConfirmed(result.status)) return result;
+  }
+
+  const recentlyStarted = Date.now() - session.startedAt < 10_000;
+  const waitMs = options.waitMs ?? (recentlyStarted ? 2_000 : 0);
+  const deadline = Date.now() + waitMs;
+  const operation = (async (): Promise<RemoteCleanupResult> => {
+    const script = cleanupScript(remote);
+    let attempts = 0;
+    let result: RemoteCleanupResult;
+    for (;;) {
+      attempts += 1;
+      // Stay inside the Gateway's shutdown grace period even when SSH is slow.
+      const outcome = await runCleanupScript(session.host.config, script, 6_000);
+      const status = remoteCleanupStatus(outcome.code, outcome.timedOut);
+      result = cleanupResult(status, outcome.code, attempts, outcome.timedOut);
+      if (cleanupConfirmed(status)) break;
+      // During startup the PID file can appear before the shell execs Claude,
+      // so an unverified command line is retryable inside the window too.
+      if (
+        status !== "pid_file_missing" &&
+        status !== "pid_file_incomplete" &&
+        status !== "unverified" &&
+        status !== "still_running"
+      ) {
+        break;
+      }
+      if (Date.now() >= deadline) break;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    session.lastCleanup = result;
+    return result;
+  })();
+
   session.cleanup = operation;
-  return operation;
+  try {
+    return await operation;
+  } finally {
+    if (session.cleanup === operation) session.cleanup = null;
+  }
 }
 
 /**
@@ -419,32 +646,57 @@ function cleanupRemote(session: ClaudeTerminalSession): Promise<void> {
  * transport or Codex input owner; ownership here is limited to Gateway
  * terminals and never claims that the user's native Claude process is absent.
  */
+async function relaunchIfStopped(
+  current: ClaudeTerminalSession,
+  host: HostRow,
+  userId: string,
+  sessionId: string,
+  runtime: ClaudeTerminalRuntime,
+): Promise<void> {
+  if (current.process) return;
+  if (current.relaunching) {
+    await current.relaunching;
+    return;
+  }
+  const operation = (async () => {
+    const prepared = await prepareClaudeTerminalLaunch(host, userId, sessionId, runtime);
+    // A prior SSH disconnect may still be reclaiming its remote process.
+    // Relaunch only after that bounded cleanup settles.
+    if (current.cleanup) await current.cleanup;
+    // Another caller may have launched while we were preparing. Check again
+    // after every await so two reconnects cannot start two remote processes.
+    if (current.process) return;
+    current.cwd = prepared.cwd;
+    current.binary = prepared.binary;
+    current.configDir = prepared.configDir;
+    launch(current, runtime);
+  })();
+  current.relaunching = operation;
+  try {
+    await operation;
+  } finally {
+    if (current.relaunching === operation) current.relaunching = null;
+  }
+}
+
 async function createOrAttach(
   host: HostRow,
   userId: string,
   sessionId: string,
+  runtime: ClaudeTerminalRuntime = {},
 ): Promise<ClaudeTerminalSession> {
   ensureHostEnabled(host.config);
   const key = sessionKey(userId, host.id, sessionId);
   const current = sessions.get(key);
   if (current) {
-    if (!current.process) {
-      const prepared = await prepareClaudeTerminalLaunch(host, userId, sessionId);
-      // A prior SSH disconnect may still be reclaiming its remote process.
-      // Relaunch only after that bounded cleanup settles.
-      if (current.cleanup) await current.cleanup;
-      current.cwd = prepared.cwd;
-      current.binary = prepared.binary;
-      current.configDir = prepared.configDir;
-      launch(current);
-    }
+    if (!current.process) await relaunchIfStopped(current, host, userId, sessionId, runtime);
     return current;
   }
   const pending = starting.get(key);
   if (pending) return pending;
 
   const operation = (async () => {
-    const prepared = await prepareClaudeTerminalLaunch(host, userId, sessionId);
+    const prepared = await prepareClaudeTerminalLaunch(host, userId, sessionId, runtime);
     const session: ClaudeTerminalSession = {
       id: crypto.randomUUID(),
       userId,
@@ -461,8 +713,10 @@ async function createOrAttach(
       pendingInputBytes: 0,
       remote: null,
       cleanup: null,
+      relaunching: null,
+      startedAt: Date.now(),
     };
-    launch(session);
+    launch(session, runtime);
     sessions.set(key, session);
     return session;
   })();
@@ -535,9 +789,24 @@ claudeTerminalRouter.delete(
     send(session.socket, { type: "closing", reason: "Claude terminal closed" });
     session.socket?.close(1000, "Claude terminal closed");
     session.process?.kill();
-    await cleanupRemote(session);
+    const cleanup = await cleanupRemote(session, { waitMs: 3_000 });
+    if (
+      cleanup.status !== "not_remote" &&
+      cleanup.status !== "cleaned" &&
+      cleanup.status !== "process_not_found"
+    ) {
+      // Fail closed: the Gateway killed its ssh client, but that is not proof
+      // that the remote Claude process stopped. Keep the session addressable so
+      // a retry can confirm cleanup instead of reporting a silent success.
+      res.status(409).json({
+        error: "remote Claude process was not confirmed stopped",
+        code: "cleanup_unverified",
+        cleanup,
+      });
+      return;
+    }
     sessions.delete(sessionKey(user.id, host.id, sessionId));
-    res.json({ ok: true });
+    res.json({ ok: true, cleanup: cleanup.status });
   },
 );
 
@@ -674,7 +943,7 @@ export function handleClaudeTerminalUpgrade(
 }
 
 export async function closeClaudeTerminals(): Promise<void> {
-  const cleanup: Promise<void>[] = [];
+  const cleanup: Promise<RemoteCleanupResult>[] = [];
   for (const session of sessions.values()) {
     session.socket?.close(1001, "Gateway shutting down");
     session.process?.kill();
