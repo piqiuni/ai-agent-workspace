@@ -57,6 +57,16 @@
   - Settings → Diagnostics → Quit app UIA 实际点击：App exit 0、Gateway stopped、
     8060 释放、约 4.9s、无残留进程，未强杀。
   - 最终用户数据 595 文件 59,137,714 B（正常日志/缓存增长），安装未重置。
+- 2026-12-02 托盘菜单 Quit 真机验收（0.1.23 安装版）：
+  - 托盘按钮 UIA `AutomationId=NotifyItemIcon`，位于隐藏图标溢出窗；右键打开
+    Win32 `#32768` 菜单，UIA 读到 Approval inbox / Activity / Open / Quit 四项。
+  - 真实鼠标点击 `Quit`：`gateway.log` 只追加 `Gateway stopped`（+0.46s），
+    8060 拒连 +2.44s，App 进程消失 +2.52s，App/Gateway/WebView2 残留均为 0；
+    全程未使用 Stop-Process。
+  - 两次通过（手工链路 + 脚本一体化链路）；证据 `artifacts/tray-quit-20261202/`
+    （report.md、run3.log、菜单截图、脚本）。
+  - 边界：纯键盘选择未成功，依赖 UIA 菜单项坐标点击；未覆盖审批/owner/SSH
+    生命周期中的退出；NSIS 运行态与全新用户/VM 首启仍未验收。
 - 2026-12-02 0.1.22 候选与 CI 稳定化（提交 `9603d72`、`a9f1ddc`）：
   - Windows 0.1.22：MSI 124,871,582 B SHA-256
     `0c5a38f82958a1da5335c52aab996b94bda65875116e7fa1e22fcb12828e943c`；

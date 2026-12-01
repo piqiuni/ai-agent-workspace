@@ -141,8 +141,12 @@ shell launch 报告 `unsupported`，因为产品数据目录固定，脚本无 `
   `artifacts/windows-0.1.17-20261201/lifecycle-acceptance.json`：托盘/热键窗口、
   单实例转发、强制终止后 Gateway 回收、端口释放、生产 profile 摘要不变。
   修复了脚本 `processById` 对已退出 PID 的 pwsh 退出码缺陷。
-- [ ] 真实托盘 Quit、注册式 MSI 安装/升级/卸载、已安装 App 桌面首启与 NSIS 运行态仍待验收。
-- [ ] **正式 MSI 桌面首启与注册式安装/升级/卸载**仍未验收；T1 不替代正式包首启，也不证明托盘 Quit、单实例转发或升级/卸载。
+- [x] 真实托盘 Quit、注册式 MSI 安装/升级/卸载、已安装 App 桌面首启：0.1.23
+  安装到 `C:\Program Files\AI Agent Workspace`，首启 health 200/setup required=false；
+  UpgradeCode 升级保留用户数据；托盘菜单 `Quit` 经 UIA 真实点击两次通过
+  （Gateway stopped、8060 释放、无残留）。证据
+  `artifacts/tray-quit-20261202/`。
+- [ ] NSIS 运行态、签名包与全新用户/VM 首启仍待验收；T1 不替代这些边界。
 
 **WP1.5b 已实现切片（2026-12-01）：**
 
