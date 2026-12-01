@@ -1,5 +1,24 @@
 # 开发进度
 
+- 2026-12-02 WP10.4 用户确认后的项目记忆写入（提交 `63d2e64`，已推送）：
+  - 新增 `server/src/memoryWrite.ts`：只允许写 `PROJECT_MEMORY.md`；`AGENTS.md`
+    返回 `403 memory_rules_immutable`；要求 verified Workspace root、Host enabled、
+    非符号链接目标；`baselineHash` 必须等于 diff-intent 返回的哈希（或 `missing`），
+    过期或并发变化返回 `409 baseline_mismatch`。本地用同目录临时文件 + fsync +
+    rename；SSH 用远端 sha256 校验 + 临时文件 + `mv`，失败清理临时文件。
+  - 确认合同：`POST /api/workspaces/:id/memory/apply` 接收
+    `{ document, content, baselineHash }`；diff-intent 继续拒绝写入并返回
+    `baseline.state/hash`、`proposedHash`、`applyEndpoint`；同一 Workspace 的写入
+    串行化，重复/并发确认只有一个成功。审计返回旧/新 hash、旧/新字节数、
+    `entryCount`、`diagnosticCount`，不跨 Workspace 读写。
+  - UI：Workspace Settings 的 memory 面板增加草稿、Diff 预览、显式 Apply 和
+    二次确认文案；预览阶段文件不变，确认后才写入并显示 `applied` 审计。
+  - 验证：`npm test` 496/496、`npm run typecheck`、`npm run build:web`、
+    `memory-scope` 11/11、`api` 路由集成、`api-client` 10/10，以及浏览器
+    Playwright smoke（预览不写、Apply 二次确认、Confirm 后写入）通过。
+  - 边界：既有 `PROJECT_MEMORY.md` 超过 1 MiB 时 baseline 不可用并拒绝写入；
+    SSH 极端断链可能残留 `.PROJECT_MEMORY.md.apply.*` 临时文件，但目标文件不会被
+    半写覆盖；未做跨项目用户级 `MEMORY.md` 索引，也未做自动记忆提议。
 - 2026-12-02 SSH Claude PTY 与委派创建入口（提交 `6eadce7`、`ef3b201`，已推送）：
   - Claude SSH 原生续接：`ssh -tt` 远端 `sh -c` 在已验证 canonical cwd 内执行
     `claude --resume <nativeId>`，只转发原始字节；前置为 Host enabled、kind=ssh、
