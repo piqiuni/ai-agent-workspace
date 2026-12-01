@@ -30,11 +30,19 @@ import {
   type HostTelemetry,
   type LogicalProject,
   type ProbeResult,
+  type ProviderId,
+  type ProviderProbe,
   type RemoteEntryDescriptor,
   type User,
 } from '../lib/api';
 import { desktopBridge, type GatewayStatus } from '../lib/desktop';
-import { describeDiagnostics, QUIT_APP_CONFIRMATION } from '../lib/diagnostics';
+import {
+  describeDiagnostics,
+  describeLocalCliRows,
+  enabledLocalHost,
+  probeLocalClis,
+  QUIT_APP_CONFIRMATION,
+} from '../lib/diagnostics';
 import { describeDevicePairingView, pairingIntentError } from '../lib/devicePairing';
 import {
   batchItems,
@@ -141,12 +149,18 @@ export function SettingsDrawer({
   const [probes, setProbes] = useState<Record<string, ProbeResult>>({});
   const [samplingResources, setSamplingResources] = useState(false);
   const [probeBusyId, setProbeBusyId] = useState<string | null>(null);
+  const [localCliProbes, setLocalCliProbes] = useState<
+    Partial<Record<ProviderId, ProviderProbe>>
+  >({});
+  const [localCliFailed, setLocalCliFailed] = useState<ProviderId[]>([]);
+  const [localCliBusy, setLocalCliBusy] = useState(false);
   // Probe and toggle results replace the prop snapshot they were based on.
   const [hostOverlay, setHostOverlay] = useState<HostOverlay>({});
   // A later sample supersedes an older one; stale batches never overwrite rows.
   const resourceRun = useRef(0);
   const displayHosts = overlayHosts(hosts, hostOverlay);
   const hostCounts = environmentCounts(displayHosts);
+  const localCliHost = enabledLocalHost(displayHosts);
 
   // A parent revision wins over a probe result recorded against older props.
   useEffect(() => {
@@ -167,6 +181,42 @@ export function SettingsDrawer({
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!localCliHost) {
+      setLocalCliProbes({});
+      setLocalCliFailed([]);
+      return;
+    }
+    let active = true;
+    setLocalCliBusy(true);
+    void probeLocalClis(localCliHost.id, api.probeProvider, { force: false })
+      .then((outcome) => {
+        if (!active) return;
+        setLocalCliProbes(outcome.probes);
+        setLocalCliFailed(outcome.failed);
+      })
+      .finally(() => {
+        if (active) setLocalCliBusy(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [localCliHost?.id, localCliHost?.configRevision]);
+
+  const checkLocalClis = async () => {
+    if (!localCliHost || localCliBusy) return;
+    setLocalCliBusy(true);
+    try {
+      const outcome = await probeLocalClis(localCliHost.id, api.probeProvider, {
+        force: true,
+      });
+      setLocalCliProbes(outcome.probes);
+      setLocalCliFailed(outcome.failed);
+    } finally {
+      setLocalCliBusy(false);
+    }
+  };
 
   const toggleHost = async (base: Host, host: Host) => {
     setBusy(true);
@@ -475,6 +525,10 @@ export function SettingsDrawer({
 
   const pairingView = devicePairing ? describeDevicePairingView(devicePairing) : null;
   const diagnostics = describeDiagnostics(gatewayStatus, desktopBridge.hasNativeShell);
+  const localCliRows = describeLocalCliRows(localCliHost, localCliProbes, {
+    loading: localCliBusy,
+    failed: localCliFailed,
+  });
 
   return (
     <div className="settings-layer" role="presentation">
@@ -553,6 +607,60 @@ export function SettingsDrawer({
                 </div>
               ))}
             </div>
+            <div className="settings-pref-row settings-cli-head">
+              <span className="settings-pref-label">Local CLI</span>
+              <span className="settings-pref-state">
+                {localCliHost ? localCliHost.name : 'No enabled local Host'}
+              </span>
+              {localCliHost ? (
+                <>
+                  <button
+                    type="button"
+                    className="button button--small button--ghost"
+                    disabled={localCliBusy}
+                    onClick={() => void checkLocalClis()}
+                  >
+                    {localCliBusy ? (
+                      <Spinner size={12} />
+                    ) : (
+                      <RefreshCw size={12} aria-hidden="true" />
+                    )}
+                    Check again
+                  </button>
+                  <button
+                    type="button"
+                    className="button button--small button--ghost"
+                    onClick={() => onEditHost(localCliHost)}
+                  >
+                    <Pencil size={12} aria-hidden="true" />
+                    Host settings
+                  </button>
+                </>
+              ) : null}
+            </div>
+            {localCliRows.length > 0 ? (
+              <div className="remote-entry-list local-cli-list" aria-label="Local CLI">
+                {localCliRows.map((row) => (
+                  <div
+                    className="remote-entry-row local-cli-row"
+                    key={row.provider}
+                    data-cli-provider={row.provider}
+                  >
+                    <span className="remote-entry-label">{row.label}</span>
+                    <span
+                      className={`remote-entry-value local-cli-value local-cli-value--${row.tone}`}
+                    >
+                      <span className="local-cli-headline">{row.headline}</span>
+                      <span className="local-cli-detail">{row.detail}</span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="settings-note">
+                Enable a Local Host to check Codex, Claude, and AGY on this computer.
+              </p>
+            )}
             {desktopBridge.hasNativeShell ? (
               <div className="settings-pref-row diagnostics-actions">
                 <button

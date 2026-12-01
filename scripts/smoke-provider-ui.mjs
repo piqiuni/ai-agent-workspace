@@ -785,6 +785,111 @@ async function verifyPartialIndexWarning(browser, url, storageState, hosts) {
   }
 }
 
+async function verifyLocalCliSummary(browser, url, storageState, localHostId) {
+  const context = await browser.newContext({
+    storageState,
+    viewport: { width: 1440, height: 900 },
+  });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(12_000);
+    const errors = [];
+    const probeBodies = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.route("**/api/hosts/*/providers/*/probe", async (route) => {
+      const pathname = new URL(route.request().url()).pathname;
+      const parts = pathname.split("/");
+      const provider = parts[5];
+      const body = JSON.parse(route.request().postData() || "{}");
+      probeBodies.push({ provider, force: body.force });
+      const result = provider === "codex"
+        ? {
+            availability: "available",
+            version: "0.171.2",
+            loginStatus: "unauthenticated",
+            error: null,
+          }
+        : provider === "claude-code"
+          ? {
+              availability: "available",
+              version: "2.0.1",
+              loginStatus: null,
+              error: null,
+            }
+          : {
+              availability: "unsupported",
+              version: null,
+              loginStatus: null,
+              error: "provider CLI is not configured for this Host",
+            };
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          hostId: localHostId,
+          provider,
+          ...result,
+          probedAt: Date.now(),
+          expiresAt: Date.now() + 60_000,
+        }),
+      });
+    });
+
+    await page.goto(url);
+    await page.getByRole("button", { name: "Settings" }).click();
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.waitFor();
+    const localCli = settings.locator('.local-cli-list[aria-label="Local CLI"]');
+    await localCli.waitFor();
+    assert.equal(await localCli.locator(".local-cli-row").count(), 3);
+    assert.equal(
+      await settings.getByRole("button", { name: "Check again", exact: true }).count(),
+      1,
+    );
+    assert.equal(
+      await settings.getByRole("button", { name: "Host settings", exact: true }).count(),
+      1,
+    );
+
+    const codex = localCli.locator('.local-cli-row[data-cli-provider="codex"]');
+    assert.match(await codex.locator(".local-cli-headline").innerText(), /available/);
+    assert.match(await codex.locator(".local-cli-headline").innerText(), /not signed in/);
+    assert.match(await codex.locator(".local-cli-detail").innerText(), /codex login/);
+    const claude = localCli.locator('.local-cli-row[data-cli-provider="claude-code"]');
+    assert.match(await claude.locator(".local-cli-headline").innerText(), /login unknown/);
+    assert.match(await claude.locator(".local-cli-detail").innerText(), /Check again/);
+    const agy = localCli.locator('.local-cli-row[data-cli-provider="agy"]');
+    assert.match(await agy.locator(".local-cli-headline").innerText(), /not configured/);
+    assert.match(await agy.locator(".local-cli-detail").innerText(), /CODEX_HUB_AGY_BIN/);
+    assert.doesNotMatch(
+      await localCli.innerText(),
+      /sk-live|stderr|API key/i,
+    );
+    assert.equal(probeBodies.length, 3);
+    assert.equal(probeBodies.every((body) => body.force === false), true);
+    await snapshot(page, "local-cli-1440");
+
+    await settings.getByRole("button", { name: "Check again", exact: true }).click();
+    for (let attempt = 0; attempt < 80; attempt++) {
+      if (probeBodies.filter((body) => body.force === true).length === 3) break;
+      await delay(100);
+    }
+    assert.equal(probeBodies.filter((body) => body.force === true).length, 3);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      true,
+      "390px Diagnostics local CLI block must not overflow horizontally",
+    );
+    await snapshot(page, "local-cli-390");
+    assert.deepEqual(errors, []);
+    console.log("Provider UI local CLI summary passed.");
+  } finally {
+    await context.close();
+  }
+}
+
 try {
   const hubPort = await freePort();
   const url = `http://127.0.0.1:${hubPort}`;
@@ -856,6 +961,13 @@ try {
   await verifyEmptyWorkspace(browser, url, storageState);
   await verifySearchState(browser, url, storageState);
   await verifyPartialIndexWarning(browser, url, storageState, { codex: codex.id, agy: agy.id });
+  const { host: localFixture } = await post("/api/hosts", {
+    name: "Local fixture",
+    kind: "local",
+    codexBin: "/fixture/codex",
+    claudeBin: "/fixture/claude",
+  });
+  await verifyLocalCliSummary(browser, url, storageState, localFixture.id);
 } finally {
   agentPoll?.stop.abort();
   try {

@@ -3238,6 +3238,52 @@
   margin-top: 8px;
 }
 
+.settings-cli-head {
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.settings-cli-head .settings-pref-state {
+  min-width: 80px;
+}
+
+.local-cli-list {
+  margin-top: 6px;
+}
+
+.local-cli-value {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: var(--ui-font);
+}
+
+.local-cli-headline {
+  font-weight: 500;
+}
+
+.local-cli-value--ok .local-cli-headline {
+  color: var(--ok);
+}
+
+.local-cli-value--warn .local-cli-headline {
+  color: var(--warn);
+}
+
+.local-cli-value--error .local-cli-headline {
+  color: var(--danger-text);
+}
+
+.local-cli-value--muted .local-cli-headline {
+  color: var(--muted);
+}
+
+.local-cli-detail {
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
 .remote-entry-list {
   display: flex;
   flex-direction: column;
