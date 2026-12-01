@@ -1,5 +1,32 @@
 # 开发进度
 
+- 2026-12-02 SSH Claude PTY 与委派创建入口（提交 `6eadce7`、`ef3b201`，已推送）：
+  - Claude SSH 原生续接：`ssh -tt` 远端 `sh -c` 在已验证 canonical cwd 内执行
+    `claude --resume <nativeId>`，只转发原始字节；前置为 Host enabled、kind=ssh、
+    显式 Host `claudeBin`、transcript 能找到该 native session、verified Workspace
+    映射。local 仍允许 `CODEX_HUB_CLAUDE_BIN` 回退，SSH 不继承 Gateway env。
+    `input-ack` 仅表示写入 SSH stdin，不代表 turn 完成。
+  - 远端回收：关闭 SSH 子进程触发 HUP；随后以唯一 `/tmp/aiaw-claude-pty-*` PID
+    文件、进程 argv 同时匹配 binary 与 `--resume <nativeId>` 才 `TERM`，短暂等待
+    后仍匹配才 `KILL`；DELETE 等待回收，Gateway shutdown 有界等待。
+  - Provider descriptor 对 SSH Claude 只在显式 `claudeBin` 时声明
+    `terminal=supported` / `nativeInput=native-pty`；HostDialog 可为 SSH Host
+    配置远端 Claude binary。
+  - 委派入口：rail 头部新增 `Delegate task`，`DelegationComposeDialog` 选择
+    source Agent、目标 Host/verified Workspace/Provider、任务文本、permission、
+    acceptanceProfiles；提交后直接进入 `DelegationReviewDialog`。`POST
+    /api/delegations` 新增可选 `taskPrompt`（32k 上限，幂等 DB 迁移），仅作为
+    评审元数据；runtime start 仍必须提交自己的 taskPrompt，不因计划文本隐式执行。
+  - 验证：`npm test` 491/491、`npm run typecheck`、`npm run build`、
+    `smoke:claude-terminal`（local，`realClaude=false`）、
+    `smoke:claude-ssh-terminal`（真实 WSL sshd + `ssh -tt`；sshTty/resume/reconnect/
+    disconnectCleanup/deleteCleanup/transcriptWritten=true，
+    gatewaySecretsReachedRemote=false）、`smoke:delegation-review`（桌面创建计划 +
+    移动端布局）通过。
+  - 边界：远端 resize 是显式 no-op（`ssh -tt` 无独立 resize 通道）；回收是
+    best-effort，SSH 不可达或 Host 禁用时主要依赖远端 HUP，机器断电/Gateway 强杀
+    未覆盖；未使用真实 Claude 账号，不证明真实模型行为；委派仍是 review-only，
+    不启动 Provider、不创建 Worktree、不执行 acceptance；Codex SSH PTY 未完成。
 - 2026-12-02 WP3.4 原生 `/`、`@` 通道与结构化 Composer 分离（提交 `8e95795`，已推送）：
   - `ProviderCapabilityDescriptor` 新增 `nativeInput.slash/mention`，取值
     `native-pty | native-transcript | unsupported | unknown`；它描述 Provider

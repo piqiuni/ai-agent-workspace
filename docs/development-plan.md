@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-12-01
-- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP1.5b 已有 Local Host 引导、Codex readiness、Workspace verified gate、verify 竞态保护、结构化 transcript projection 与 Gateway Job Object 回收与 0.1.17 T1 生命周期实测 13/13（全量 `npm test` 483/483）但仍为 In Progress（托盘 Quit/注册式安装验收未完成，timeline/SSE provenance 缺失时 projection 保持 fail-open，外部模型与真实用户 Claude 会话未验收；Windows 0.1.17 MSI 已 14/14 隔离验收、unsigned，未注册安装、未启动桌面），WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP6.3b 为最新失败且 enabled 的 Host 增加手动 Reconnect，WP5.3c-1 的 Host 恢复历史与 WP5.3c-2 的显式 Provider turn 失败事件历史已完成，未观测通知仍不由快照补猜；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同、WP5.2a 设备配对只读 Settings 切片已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP4.4 HostDialog 资源自动刷新、WP4.5c Agent Host 推荐候选与排除原因、WP5.3c-2 Provider turn 终态失败历史已实现并验收；WP8.3a 已增加真实 stdin/stdout transport 的 WSL Tier-1 structured HostExecutor fixture，并新增受控 DB resolver 与 runtime HTTP 入口，覆盖 Host/Workspace/root digest/worktree 所有权复核与用户确认门槛；本轮再完成 runtime capacity reservation、版本化 Host capability evidence 复核与执行前失效保护、legacy/structured runtime 互斥和 plan-cancel 竞态收敛（`npm test` 336/336），仍未接 ACP、真实 Provider native event stream、UI 执行入口或 acceptance runner；本轮另完成 WP6.2a 托盘审批/失败注意信号与设备静音（代码完成、未运行验证）
+- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP1.5b 已有 Local Host 引导、Codex readiness、Workspace verified gate、verify 竞态保护、结构化 transcript projection 与 Gateway Job Object 回收与 0.1.17 T1 生命周期实测 13/13（全量 `npm test` 491/491）但仍为 In Progress（托盘 Quit/注册式安装验收未完成，timeline/SSE provenance 缺失时 projection 保持 fail-open，外部模型与真实用户 Claude 会话未验收，Claude SSH PTY 已用 WSL sshd 隔离验收；Windows 0.1.17 MSI 已 14/14 隔离验收、unsigned，未注册安装、未启动桌面），WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP6.3b 为最新失败且 enabled 的 Host 增加手动 Reconnect，WP5.3c-1 的 Host 恢复历史与 WP5.3c-2 的显式 Provider turn 失败事件历史已完成，未观测通知仍不由快照补猜；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同、WP5.2a 设备配对只读 Settings 切片已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP4.4 HostDialog 资源自动刷新、WP4.5c Agent Host 推荐候选与排除原因、WP5.3c-2 Provider turn 终态失败历史已实现并验收；WP8.3a 已增加真实 stdin/stdout transport 的 WSL Tier-1 structured HostExecutor fixture，并新增受控 DB resolver 与 runtime HTTP 入口，覆盖 Host/Workspace/root digest/worktree 所有权复核与用户确认门槛；本轮再完成 runtime capacity reservation、版本化 Host capability evidence 复核与执行前失效保护、legacy/structured runtime 互斥和 plan-cancel 竞态收敛（`npm test` 336/336），仍未接 ACP、真实 Provider native event stream、UI 执行入口或 acceptance runner；本轮另完成 WP6.2a 托盘审批/失败注意信号与设备静音（代码完成、未运行验证）
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 - 本轮补充：新增真实 WebSocket `HostConnection(kind: "ws")` native lifecycle fixture，覆盖 initialize、`codex/native/start|events|collect|cancel`、method-missing 和断线 `outcome_unknown`；API fixture 进一步覆盖显式 `providers: ["codex"]` 的 WS Host 从 dispatch confirmation 到 runtime start、events/collect、状态查询和终态 cancel 拒绝；新增独立的 `HostConnection.subscribeObserved()` 只读观察通道，验证通知脱敏、未知方法丢弃、取消订阅、listener 隔离和断线重连后的连接代次边界；新增测试专用 deterministic event-stream fixture，通过固定顺序的 `turn/started`、`item/started`、`item/completed`、`turn/completed` 验证 server-push 观察路径、错误/绝对路径脱敏和 raw/observed 通道边界；新增前端 `codexObserver.ts` 只读消费 helper，严格校验 descriptor 白名单、重连重新握手和事件投影；新增 `smoke:ssh-observer` 的 Tier-2 只读隔离 preflight，远端仅检查隔离目录、分支和 `codex --version`，明确输出 `protocol=unavailable`，不启动 app-server；新增 `smoke:local-observer`，在临时 `CODEX_HOME` 下真实启动本机 Codex app-server，仅执行 `initialize`、`initialized`、`thread/list`，不发模型请求或写入会话；新增 `smoke:local-turn-observer`，在同样隔离的真实 app-server 上由测试 harness 使用 loopback synthetic model 触发一次受控 turn，再由生产 observer parser 验证四类 turn/item 通知、bounded projection 和绝对路径脱敏；仍不代表真实外部模型或 SSH Tier-2 已完成。
  - 最新回归：`npm test` 472/472、`npm run typecheck`、`npm run build`、
@@ -412,8 +412,12 @@ Create，`create()` 内二次守门。全局新建仍保留 Provider 默认位�
   验证、鉴权 WebSocket 和 PTY 路由，使用独立 `CLAUDE_CONFIG_DIR`、合成会话和测试 binary
   验证精确 `--resume` 参数、输入回执、退出/重启重连和 transcript JSONL 回写；该 smoke
   不使用真实账号、默认 `HOME`、默认凭据或真实项目，真实用户会话仍需单独验收。
-- [ ] WP3.3c Claude SSH PTY 与跨主机恢复：需要 Host-side PTY/`ssh -tt` 的独立安全合同，
-  在 Tier-2 隔离账户和 key/known_hosts 下验收；本机 PTY 不能代表 SSH 可用。
+- [x] WP3.3c Claude SSH PTY：`ssh -tt` + 远端 verified canonical cwd + 显式 Host
+  `claudeBin` + transcript 绑定的 native session；原始字节转发，ack 不代表 turn
+  完成；断线 HUP + PID/argv 双重匹配回收。WSL sshd 隔离 smoke 覆盖 sshTty/resume/
+  reconnect/disconnectCleanup/deleteCleanup/transcript 与 Gateway 密钥不外泄。
+  剩余边界：远端 resize 为 no-op，回收 best-effort，机器断电/Gateway 强杀未覆盖，
+  真实用户 Claude 账号未验收；Codex SSH PTY 仍属 WP3.1。
 - [ ] WP3.4 每个 Provider 声明 discover/read/stream/send/interrupt/approval/fork/slash/mention 等能力；UI 按能力呈现，不伪装统一支持。
 - [x] WP3.4a 原生输入通道描述：descriptor 增加 `nativeInput.slash/mention`
   （`native-pty | native-transcript | unsupported | unknown`），与结构化
@@ -752,6 +756,11 @@ params/transcript，也不提供任何写入口。连接关闭时取消订阅，
 **优先级：P2。依赖：WP3、WP4、WP7。**
 
 - [ ] WP8.1 用户可选主 CLI；主 Agent 通过受控 `delegate_task` 工具/CLI 命令请求子任务。
+- [x] WP8.1a 评审委派入口：rail `Delegate task` → `DelegationComposeDialog`，
+  选择 source Agent / 目标 Host / verified Workspace / Provider / permission /
+  acceptanceProfiles，`taskPrompt` 作为 32k 评审元数据持久化；提交后进入
+  `DelegationReviewDialog`。仍为 review-only，不启动 Provider、不创建 Worktree、
+  不执行 acceptance；主 Agent 工具调用与自动调度仍未接。
 - [ ] WP8.2 Hub/Orchestrator 负责任务记录、依赖、Provider/Host 选择、事件流和结果回收，不代替主 Agent 做对话推理。
 - [ ] WP8.3 子任务适配顺序：Provider 原生接口优先，ACP 可用时作为结构化 Adapter，PTY 作为明确标注的兼容路径。
 - [ ] WP8.4 ACP 不负责跨主机传输；跨主机 RPC 仍走 Gateway/Hub 自有协议。
