@@ -1,0 +1,226 @@
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import {
+  acceptanceStatus,
+  acceptanceGates,
+  gatewayEnvironment,
+  inspectPackage,
+  normalizePort,
+  normalizeExpectedSha256,
+  packageVersionFromName,
+  parseAcceptanceArgs,
+  resolveAdminInstallAppDir,
+  validatePayloadLayout,
+} from "./windows-install-acceptance.mjs";
+
+test("acceptance arguments fail closed without an explicit package", () => {
+  assert.throws(() => parseAcceptanceArgs([]), /--package/);
+  assert.throws(() => parseAcceptanceArgs(["--package"]), /requires a value/);
+  assert.throws(() => parseAcceptanceArgs(["--package", "x.msi", "--unknown"]), /unknown argument/);
+  assert.throws(
+    () => parseAcceptanceArgs(["--package", "x.msi", "--launch-shell"]),
+    /unknown argument/,
+  );
+  assert.throws(
+    () => parseAcceptanceArgs(["--package", "x.msi", "--mode", "install"]),
+    /mode must be one of/,
+  );
+});
+
+test("acceptance arguments never target the user Gateway port", () => {
+  assert.throws(() => normalizePort("8060"), /user Gateway/);
+  assert.throws(() => normalizePort("80"), /between 1024 and 65535/);
+  assert.equal(normalizePort("18060"), 18_060);
+  assert.equal(normalizePort(null), null);
+
+  const options = parseAcceptanceArgs([
+    "--package",
+    "AI Agent Workspace_0.1.10_x64_en-US.msi",
+    "--expected-sha256",
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "--port",
+    "19000",
+    "--timeout",
+    "45000",
+    "--json",
+  ]);
+  assert.equal(options.mode, "acceptance");
+  assert.equal(
+    options.expectedSha256,
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  );
+  assert.equal(options.port, 19_000);
+  assert.equal(options.timeoutMs, 45_000);
+  assert.equal("launchShell" in options, false);
+  assert.equal(options.json, true);
+});
+
+test("acceptance requires a package hash while dry-run stays diagnostic", () => {
+  assert.throws(
+    () => parseAcceptanceArgs(["--package", "x.msi"]),
+    /--expected-sha256/,
+  );
+  assert.throws(
+    () => parseAcceptanceArgs(["--package", "x.msi", "--expected-sha256", "abc"]),
+    /64-character hexadecimal/,
+  );
+  assert.throws(() => normalizeExpectedSha256("g".repeat(64)), /64-character hexadecimal/);
+
+  const dryRun = parseAcceptanceArgs(["--package", "x.msi", "--mode", "dry-run"]);
+  assert.equal(dryRun.expectedSha256, null);
+  const status = acceptanceStatus("dry-run", {});
+  assert.equal(status.accepted, false);
+  assert.equal(status.diagnosticOnly, true);
+  assert.equal(status.exitCode, 0);
+  assert.equal(status.gates, null);
+});
+
+test("expected hashes are normalized and mismatches close the gate", () => {
+  const expectedSha256 = "A".repeat(64);
+  assert.equal(normalizeExpectedSha256(expectedSha256), "a".repeat(64));
+
+  const report = {
+    package: { sha256MatchesExpected: true },
+  };
+  assert.equal(acceptanceGates(report).gates.sha256Matches, true);
+  assert.equal(
+    acceptanceGates({ package: { sha256MatchesExpected: false } }).gates.sha256Matches,
+    false,
+  );
+  assert.equal(acceptanceGates({ package: {} }).gates.sha256Matches, false);
+});
+
+test("package versions come from the delivery filename, not a guessed path", () => {
+  assert.equal(
+    packageVersionFromName("AI Agent Workspace_0.1.10_x64_en-US.msi"),
+    "0.1.10",
+  );
+  assert.equal(packageVersionFromName("setup.exe"), null);
+});
+
+test("payload layout requires the packaged runtime, server, web and dependencies", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "windows-install-layout-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const appDir = resolveAdminInstallAppDir(root);
+  const gatewayDir = path.join(appDir, "gateway");
+  assert.equal(validatePayloadLayout(appDir).ok, false);
+
+  await mkdir(path.join(gatewayDir, "runtime"), { recursive: true });
+  await mkdir(path.join(gatewayDir, "server", "dist"), { recursive: true });
+  await mkdir(path.join(gatewayDir, "web"), { recursive: true });
+  await mkdir(path.join(gatewayDir, "node_modules", "express"), { recursive: true });
+  await writeFile(path.join(appDir, "ai-agent-workspace.exe"), "");
+  await writeFile(path.join(gatewayDir, "runtime", "node.exe"), "");
+  await writeFile(path.join(gatewayDir, "server", "dist", "index.js"), "");
+  await writeFile(path.join(gatewayDir, "web", "index.html"), "");
+  await writeFile(path.join(gatewayDir, "node_modules", "express", "package.json"), "{}");
+
+  const layout = validatePayloadLayout(appDir);
+  assert.equal(layout.ok, true);
+  assert.deepEqual(layout.missing, []);
+});
+
+test("acceptance gates only pass when every declared check passed", () => {
+  const passing = {
+    package: { sha256MatchesExpected: true },
+    extraction: { layout: { ok: true } },
+    payload: { productVersionMatches: true, fileVersionMatches: true },
+    gateway: {
+      health: { ok: true, product: "ai-agent-workspace" },
+      setupStatus: { body: { required: true } },
+      termination: { graceful: true },
+      portReleased: true,
+    },
+    ui: {
+      static: { assets: 2, assetFailures: [] },
+      browser: { ok: true },
+    },
+    cleanup: { removed: true },
+  };
+  const pass = acceptanceGates(passing);
+  assert.equal(pass.ok, true);
+  assert.equal(Object.values(pass.gates).every(Boolean), true);
+
+  const failures = {
+    gracefulShutdown: {
+      ...passing,
+      gateway: { ...passing.gateway, termination: { graceful: false } },
+    },
+    portReleased: {
+      ...passing,
+      gateway: { ...passing.gateway, portReleased: false },
+    },
+    browserUi: {
+      ...passing,
+      ui: { ...passing.ui, browser: { ok: false, error: "browser" } },
+    },
+    cleanupRemoved: { ...passing, cleanup: { removed: false } },
+    sha256Matches: { ...passing, package: { sha256MatchesExpected: false } },
+    productVersionMatches: {
+      ...passing,
+      payload: { ...passing.payload, productVersionMatches: false },
+    },
+    fileVersionMatches: {
+      ...passing,
+      payload: { ...passing.payload, fileVersionMatches: false },
+    },
+  };
+  for (const [field, report] of Object.entries(failures)) {
+    const result = acceptanceGates(report);
+    assert.equal(result.gates[field], false);
+    assert.equal(result.ok, false);
+  }
+});
+
+test("Gateway environment drops inherited hub settings before isolation", () => {
+  const env = gatewayEnvironment(
+    {
+      PATH: "C:\\tools",
+      SystemRoot: "C:\\Windows",
+      NODE_OPTIONS: "--inspect",
+      CODEX_HUB_DATA: "C:\\real-user-data",
+      CODEX_HUB_SECRET: "real-secret",
+      CODEX_HUB_ADMIN_USER: "real-admin",
+      CODEX_HUB_CODEX_BIN: "C:\\real-codex.exe",
+      codex_hub_session_ttl_ms: "1",
+    },
+    {
+      gatewayDir: "C:\\temp\\gateway",
+      dataDir: "C:\\temp\\hub-data",
+      port: 19_000,
+    },
+  );
+
+  assert.equal(env.PATH, "C:\\tools");
+  assert.equal(env.SystemRoot, "C:\\Windows");
+  assert.equal("NODE_OPTIONS" in env, false);
+  assert.equal("codex_hub_session_ttl_ms" in env, false);
+  assert.equal(env.HOST, "127.0.0.1");
+  assert.equal(env.PORT, "19000");
+  assert.equal(env.CODEX_HUB_DATA, "C:\\temp\\hub-data");
+  assert.equal(env.CODEX_HUB_WEB, "C:\\temp\\gateway\\web");
+  assert.equal(env.CODEX_HUB_ALLOW_INITIAL_SETUP, "1");
+  assert.equal(env.CODEX_HUB_MANAGED, "1");
+  assert.deepEqual(
+    Object.keys(env).filter((key) => key.startsWith("CODEX_HUB_")).sort(),
+    [
+      "CODEX_HUB_ALLOW_INITIAL_SETUP",
+      "CODEX_HUB_DATA",
+      "CODEX_HUB_MANAGED",
+      "CODEX_HUB_WEB",
+    ],
+  );
+});
+
+test("package metadata fails closed when the filename has no version", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "windows-install-name-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const unnamed = path.join(root, "setup.msi");
+  await writeFile(unnamed, "not a real msi");
+  await assert.rejects(() => inspectPackage(unnamed), /cannot derive a version/);
+});

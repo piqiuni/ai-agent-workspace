@@ -291,6 +291,12 @@
     border-color 90ms ease;
 }
 
+.icon-button:has(.icon-button__badge) {
+  width: 38px;
+  gap: 1px;
+  padding: 0;
+}
+
 .icon-button:hover:not(:disabled) {
   border-color: var(--line);
   background: var(--hover);
@@ -304,18 +310,21 @@
 }
 
 .icon-button__badge {
-  position: absolute;
-  top: -4px;
-  right: -4px;
-  min-width: 14px;
+  position: static;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
   height: 13px;
-  padding: 0 3px;
+  padding: 0;
   border: 1px solid var(--line-strong);
   border-radius: 7px;
   background: var(--accent);
   color: #fff;
   font-size: 9px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   line-height: 11px;
   text-align: center;
   pointer-events: none;
@@ -1550,6 +1559,26 @@
   background: var(--raised);
   color: var(--muted);
   font-size: 12px;
+}
+
+.composer-readonly-headline {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.composer-readonly--blocked .composer-readonly-headline {
+  color: var(--warn);
+}
+
+.composer-readonly-detail {
+  display: block;
+  line-height: 1.5;
+}
+
+.composer-readonly-action {
+  margin-top: 8px;
 }
 
 .composer {

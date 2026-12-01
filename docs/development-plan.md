@@ -111,6 +111,17 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 - 安装包在本机隔离安装目录完成冒烟测试；不是独立 Windows 虚拟机/全新用户配置文件测试。安装日志保存在本机临时目录，不纳入仓库。
 - 验证：`npm run typecheck`、`npm test`（14/14）、`cargo check`、`npm run tauri:build`；MSI 0.1.1 约 39.44 MiB，NSIS 0.1.1 约 25.59 MiB。
 
+**WP1.5a Windows 安装隔离验收脚本：**新增 `scripts/windows-install-acceptance.mjs`，
+默认 fail closed，要求显式 `--package`；acceptance 还要求调用方传入独立核对的
+`--expected-sha256`。使用无管理员 `msiexec /a` 解包到临时目录，再以清理过继承
+`CODEX_HUB_*` 的进程环境、独立 `CODEX_HUB_DATA` 和隔离端口启动自带 Gateway；
+分别校验 ProductVersion/FileVersion、包 SHA、payload、health、首次启动 UI 和优雅退出。
+dry-run 只输出诊断信息，`accepted=false`。现有 App/Gateway 仅观察不触碰；
+shell launch 报告 `unsupported`，因为产品数据目录固定，脚本无 `%LOCALAPPDATA%`
+读写路径且不执行 `taskkill`。全部 12 个 gate 在进程清理和临时目录删除后才计算。
+修订后的脚本与 0.1.11 MSI 已通过，见 `docs/windows-install-acceptance.md`；
+该切片不替代未签名候选的注册式安装/卸载/升级、NSIS 和真实桌面会话验收。
+
 ## WP1.6 · Windows Quick Compose
 
 **优先级：P1。依赖：WP1.1–WP1.4、WP3.4 capability descriptor。**

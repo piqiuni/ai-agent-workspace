@@ -51,10 +51,16 @@ export function clearProviderProbes(userId: string, hostId: string): void {
 }
 
 function providerBinary(config: HostConfig, provider: ProviderId): string | null {
-  if (provider === "codex") return config.codexBin || env.codexBin;
-  if (provider === "claude-code") return config.claudeBin || env.claudeBin;
-  if (provider === "agy") return config.agyBin || env.agyBin;
-  return null;
+  const binary =
+    provider === "codex"
+      ? config.codexBin || env.codexBin
+      : provider === "claude-code"
+        ? config.claudeBin || env.claudeBin
+        : provider === "agy"
+          ? config.agyBin || env.agyBin
+          : null;
+  const trimmed = binary?.trim();
+  return trimmed || null;
 }
 
 function versionOf(stdout: string): string | null {

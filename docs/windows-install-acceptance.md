@@ -1,0 +1,100 @@
+# Windows 安装隔离验收
+
+状态：修订后的隔离验收脚本与 0.1.11 MSI 已通过；注册式安装、签名与真实桌面会话仍未验收。
+
+## 目的
+
+把 Windows "build-only" 交付推进到可解包、可启动、可探活、可清理的自动化验收。
+该切片只验证安装包携带的产品 payload 与自带 Gateway/Web UI，不改变产品逻辑，
+也不覆盖用户正在运行的 App/Gateway。
+
+## 为什么不是注册式安装
+
+- 当前安装包为 `NotSigned`，注册式安装需要管理员权限与系统级写入。
+- Tauri App 使用固定的 `com.piqiuni.aiagentworkspace` 单实例标识和
+  `%LOCALAPPDATA%\com.piqiuni.aiagentworkspace` 数据目录，无法通过环境变量
+  重定向；在已有运行的 App 和真实用户数据时直接启动会唤醒用户窗口或写入真实数据。
+- 因此默认验收使用 `msiexec /a` 的**无管理员行政解包**到临时目录，然后直接启动
+  解包内的 `gateway/runtime/node.exe` + `gateway/server/dist/index.js`，
+  使用独立 `CODEX_HUB_DATA` 和隔离端口。这不是注册式安装，也不验证卸载/升级。
+- NSIS `setup.exe` 需要提权安装并写注册表，本切片 fail closed，不猜路径也不静默安装。
+
+## 命令
+
+`--package` 必须显式传入；正式隔离验收还必须提供独立核对的
+`--expected-sha256`。脚本绝不扫描交付目录或猜测版本。
+
+```powershell
+# 只做诊断：哈希、签名、现有进程与 8060 Gateway 观察
+npm run acceptance:windows-install -- --package "artifacts/windows-0.1.11-20261201/AI Agent Workspace_0.1.11_x64_en-US.msi" --mode dry-run
+
+# 完整隔离验收：解包、启动 payload Gateway、health、UI、清理
+npm run acceptance:windows-install -- --package "artifacts/windows-0.1.11-20261201/AI Agent Workspace_0.1.11_x64_en-US.msi" --expected-sha256 92ab121ac681f2c25495397cedd21d7a655f9ccae5c019e3b444dbcf842288d3
+
+# 其他可控参数
+#   --port <1024-65535>   不能是用户 Gateway 8060；默认随机选取空闲端口
+#   --timeout <ms>        Gateway health 等待，5000-120000
+#   --keep                保留临时目录并打印路径（removed=false，验收必为 FAIL）
+#   --json                输出完整 JSON 报告
+#   acceptance 模式必须提供 --expected-sha256 <64hex>；dry-run 只诊断，accepted=false
+```
+
+## 验收项
+
+1. 安装包 SHA-256 与显式预期值一致；Authenticode 状态有记录；文件名版本与 exe
+   `ProductVersion` 和 `FileVersion` 分别一致。
+2. 观察现有 App 进程与 8060 Gateway，只记录，不停止、不重启。
+3. `msiexec /a` 解包退出码 0，且 `gateway/runtime/node.exe`、
+   `gateway/server/dist/index.js`、`gateway/web/index.html`、
+   `gateway/node_modules/express` 完整。
+4. 在临时 `CODEX_HUB_DATA` 和隔离端口启动自带 Gateway，`/api/health`
+   返回 `ok: true`、`product: "ai-agent-workspace"`；`/api/auth/setup-status`
+   在空数据目录返回 `required: true`。
+5. 静态资源可加载；Edge 渲染首次启动页面（`.login-card`、密码输入、无 pageerror）。
+6. 通过 stdin `shutdown` 优雅退出 Gateway，端口释放，临时目录删除。
+
+PASS 只在以下 gate 全部为 true 后计算，且计算发生在进程清理与临时目录删除之后：
+SHA-256 与显式预期值一致、payload 完整、ProductVersion 与 FileVersion 分别匹配包名版本、
+health ok、product 正确、setup required、静态/浏览器 UI、`termination.graceful=true`、
+`portReleased=true`、`cleanup.removed=true`。dry-run 输出 `DIAGNOSTIC` 且
+`accepted=false`，不构成验收。
+
+## 安全边界
+
+- 解包、数据目录、日志和 `CODEX_HUB_DATA` 都位于 `%TEMP%\agent-workspace-install-*`。
+- 清理前校验目标仍在 `realpath(%TEMP%)` 之内。
+- Gateway 子进程只由脚本启动；退出时只写它的 stdin 或 kill 该子进程。
+- 不提供 shell 启动模式。Tauri `app_local_data_dir` 固定，无法把真实 App 数据目录
+  重定向到临时目录；因此报告中 `shell launch` 恒为 `unsupported`，脚本没有任何
+  读取、创建或删除 `%LOCALAPPDATA%` 的代码路径，也不执行 `taskkill`。
+- 不读取真实用户数据，不触碰 `target-quick-compose-check/`。
+
+## 2026-12-01 最终验收
+
+- 包：`AI Agent Workspace_0.1.11_x64_en-US.msi`，97,873,490 B，
+  SHA-256 `92ab121ac681f2c25495397cedd21d7a655f9ccae5c019e3b444dbcf842288d3`，
+  与单独传入的 `--expected-sha256` 一致；Authenticode 为 `NotSigned`。
+- MSI 行政解包 payload 完整；exe `ProductVersion` 和 `FileVersion` 均为 `0.1.11`，
+  分别通过版本 gate。
+- 隔离 Gateway 使用临时数据目录和端口 `20157`；health 200、product 正确，
+  `/api/auth/setup-status` 返回 `required=true`。health 的 `version` 目前仍硬编码为
+  `0.1.5`，只记录、不作为构建身份或验收 gate。
+- 静态资源 2/2 成功；Edge 首启页面渲染成功（2 个密码输入框、无 pageerror）。
+- Gateway 通过 stdin 优雅退出，端口释放，临时目录删除；PID 7620 与既有 8060
+  Gateway 保持不变，验收子进程无残留。
+- shell launch 报告为 `unsupported`（Tauri 固定数据目录无法隔离），没有启动 App。
+- 定向验收脚本测试 9/9、`npm test` 381/381、`npm run typecheck` 和
+  `git diff --check` 通过。`--mode dry-run` 输出 `DIAGNOSTIC`、`accepted=false`。
+- 同目录 NSIS `.exe` 未运行；没有做注册式 MSI/NSIS 安装、卸载、升级或真实 Tauri
+  WebView/托盘/快捷键运行验收。因此这是通过隔离 payload 验收的**未签名开发候选**，
+  不等同正式 Windows Release。
+
+## 限制与下一步
+
+- Gateway `/api/health` 的 `version` 目前固定为 `0.1.5`，不能作为构建身份；
+  本脚本以文件名和 exe `ProductVersion`、`FileVersion` 校验版本，health 版本仅记录。
+- 行政解包不创建注册表卸载项，不能代替注册式安装/卸载/升级验收。
+- 托盘、全局快捷键、单实例与真实桌面 WebView2 仍需未来增加可隔离的实例/数据目录
+  设计后另行验收；当前切片不启动 App。
+- 建议下一步：签名安装包，在干净受控机器上执行注册式 MSI/NSIS 安装、首启、
+  卸载与覆盖升级；把该脚本作为构建后的固定 gate。

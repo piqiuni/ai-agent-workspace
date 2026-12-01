@@ -31,6 +31,7 @@ import { mentionChipView, mentionProviderLabel, mentionSendError } from '../lib/
 import {
   composerInterruptAllowed,
   composerMentionMode,
+  composerSendBlockReason,
   composerSendAllowed,
   nativeSlashBlockReason,
 } from '../lib/providerCapability';
@@ -110,6 +111,7 @@ export function Composer({
   const hasSession = !!hostId && !!sessionId;
   const disabled = !hasSession || !composerSendAllowed(capability);
   const canInterrupt = hasSession && composerInterruptAllowed(capability);
+  const sendBlockReason = composerSendBlockReason(capability);
   const slashBlockReason = nativeSlashBlockReason(capability);
   const slashWarning =
     slashBlockReason && error !== slashBlockReason && isNativeSlashCommandCandidate(text)
@@ -677,6 +679,10 @@ export function Composer({
 
       {error ? <div className="composer-error">{error}</div> : null}
 
+      {hasSession && sendBlockReason ? (
+        <div className="composer-capability-warning">{sendBlockReason}</div>
+      ) : null}
+
       {slashWarning ? <div className="composer-capability-warning">{slashWarning}</div> : null}
 
       {picker ? (
@@ -804,7 +810,7 @@ export function Composer({
           rows={1}
           placeholder={
             !hasSession ? 'Select a session to write'
-              : disabled ? 'Sending is unavailable'
+              : disabled ? sendBlockReason ?? 'Sending is unavailable'
                 : isAgy ? 'Message Antigravity' : 'Message Codex'
           }
           disabled={disabled}

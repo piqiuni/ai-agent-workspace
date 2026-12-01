@@ -6,6 +6,9 @@ import { prepareServerDist } from "./dist-fixture.ts";
 
 const distDir = prepareServerDist();
 const distModule = (name: string) => pathToFileURL(path.join(distDir, name)).href;
+// Loaded by provider-probe.js on first import. Keep the environment path
+// whitespace-only so the descriptor and probe exercise the same unsupported case.
+process.env.CODEX_HUB_CLAUDE_BIN = " \t ";
 
 type FakeCliOutcome = "found" | "missing" | "timeout";
 
@@ -131,4 +134,56 @@ test("provider probe reports unsupported without launching on other Host kinds",
   assert.ok(probes.every((entry) => entry.version === null));
 
   probe.clearProviderProbes("probe-user", host.id);
+});
+
+test("provider probe treats whitespace-only Claude binaries as unsupported without spawning", async () => {
+  const probe = await import(distModule("provider-probe.js"));
+  const providers = await import(distModule("providers.js"));
+  let calls = 0;
+  const commands: string[][] = [];
+  const runner = async (_config: unknown, command: string[], _timeoutMs: number) => {
+    calls += 1;
+    commands.push(command);
+    return fakeCli("found")(undefined, command, 0);
+  };
+
+  const explicit = localHost("probe-explicit-blank", "probe-user");
+  explicit.config.claudeBin = " \t ";
+  assert.equal(
+    providers.providerCapabilityDescriptor(explicit, "claude-code").capabilities.terminal,
+    "unsupported",
+  );
+  const explicitProbe = await probe.probeProvider("probe-user", explicit, "claude-code", {
+    now: 1_000,
+    runner,
+  });
+  assert.equal(explicitProbe.availability, "unsupported");
+  assert.equal(explicitProbe.error, "provider CLI is not configured for this Host");
+
+  const inherited = localHost("probe-env-blank", "probe-user");
+  delete inherited.config.claudeBin;
+  assert.equal(
+    providers.providerCapabilityDescriptor(inherited, "claude-code").capabilities.terminal,
+    "unsupported",
+  );
+  const inheritedProbe = await probe.probeProvider("probe-user", inherited, "claude-code", {
+    now: 1_000,
+    runner,
+  });
+  assert.equal(inheritedProbe.availability, "unsupported");
+  assert.equal(inheritedProbe.error, "provider CLI is not configured for this Host");
+  assert.equal(calls, 0, "a whitespace-only binary must not reach the runner");
+
+  const configured = localHost("probe-trimmed-binary", "probe-user");
+  configured.config.claudeBin = "  /fixture/claude  ";
+  const configuredProbe = await probe.probeProvider("probe-user", configured, "claude-code", {
+    now: 1_000,
+    runner,
+  });
+  assert.equal(configuredProbe.availability, "available");
+  assert.deepEqual(commands, [["/fixture/claude", "--version"]]);
+
+  for (const host of [explicit, inherited, configured]) {
+    probe.clearProviderProbes("probe-user", host.id);
+  }
 });

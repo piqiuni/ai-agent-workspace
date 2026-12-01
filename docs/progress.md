@@ -1,5 +1,24 @@
 # 开发进度
 
+- 2026-12-01 Windows `0.1.11` 可用候选交付：`npm run tauri:build` 使用独立 Cargo target 完成，
+  MSI `artifacts/windows-0.1.11-20261201/AI Agent Workspace_0.1.11_x64_en-US.msi`
+  97,873,490 B，SHA-256 `92ab121ac681f2c25495397cedd21d7a655f9ccae5c019e3b444dbcf842288d3`；
+  NSIS `AI Agent Workspace_0.1.11_x64-setup.exe` 48,176,051 B，SHA-256
+  `08fa46c63205479b9bc804330024b3a0dc10a4e44b28ab3f21a4fe482ff09463`。两包均未签名。
+  修订后的 MSI 隔离验收显式核对预期 SHA、ProductVersion/FileVersion 和 12 个验收 gate；
+  Edge 首启页通过，Gateway 优雅退出，端口和临时目录清理通过。用户 App PID 7620、
+  8060 Gateway 未触碰。验证：Windows acceptance 12/12 gate、验收脚本 9/9、
+  `npm test` 381/381、`npm run typecheck`、`git diff --check`；dry-run 仅为
+  `DIAGNOSTIC`，不标记 accepted。`/api/health.version` 仍显示旧常量 `0.1.5`。
+  这是可试用的未签名开发候选，不是正式 Release：尚未注册式安装、卸载/升级、
+  NSIS 运行、真实 Tauri 窗口/托盘/快捷键验收。此前 0.1.10 的隔离验收记录已由本次
+  修订后的 0.1.11 验收取代。详细记录见 `docs/windows-install-acceptance.md`。
+- 2026-12-01 Windows 安装隔离验收切片：新增 `scripts/windows-install-acceptance.mjs`、
+  `npm run acceptance:windows-install` 与最初 4 个单元测试；当时用无管理员 `msiexec /a`
+  对 0.1.10 MSI 做早期脚本验证。脚本后续修复了 PASS/清理门禁并扩为 9 项测试；
+  早期运行结果不再作为最终验收依据，当前证据见上方 0.1.11 记录和
+  `docs/windows-install-acceptance.md`。
+  未提交、未推送、未改 GitHub Issue/Project；未安装到用户目录。
 - 2026-12-01 Windows `0.1.10` build-only 交付（未签名、未安装、未启动、未做真实托盘验收）：从当前
   未提交工作区（HEAD `637ee14`，含本轮 WP2.4a Rail/Composer、WP3.3a 本机 Claude binary 与
   WP6.2a 托盘修复；这些改动的验证记录见本文件上一条与 `docs/development-plan.md`，此处不重复）

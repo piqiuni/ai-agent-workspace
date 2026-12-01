@@ -106,20 +106,23 @@ export function nativeSlashMode(
 export function nativeSlashBlockReason(
   descriptor: ProviderCapabilityDescriptor | null | undefined,
 ): string | null {
-  return nativeSlashMode(descriptor) === 'blocked'
+  if (nativeSlashMode(descriptor) !== 'blocked') return null;
+  return descriptor
     ? 'Native slash commands are not available in this composer.'
-    : null;
+    : 'Provider capability metadata is unavailable, so native slash commands cannot be verified here.';
 }
 
 /**
  * The workspace file picker is a workbench feature, not the Provider's mention
  * parser. It may only take over `@` when the Provider explicitly has no native
- * mention channel; otherwise `@` belongs to the CLI and stays untouched.
+ * mention channel; otherwise `@` belongs to the CLI and stays untouched. A
+ * missing descriptor is not evidence, so the picker also stays closed rather
+ * than capturing input the Provider may parse itself.
  */
 export function composerMentionMode(
   descriptor: ProviderCapabilityDescriptor | null | undefined,
 ): MentionInputMode {
-  if (!descriptor) return 'picker';
+  if (!descriptor) return 'passthrough';
   return descriptor.capabilities.mention === 'unsupported' ? 'picker' : 'passthrough';
 }
 
@@ -130,8 +133,86 @@ export function composerSendAllowed(
   return !descriptor || descriptor.capabilities.send === 'supported';
 }
 
+export function composerSendBlockReason(
+  descriptor: ProviderCapabilityDescriptor | null | undefined,
+): string | null {
+  if (composerSendAllowed(descriptor)) return null;
+  return descriptor?.capabilities.send === 'unsupported'
+    ? 'This Provider does not support sending from the workbench.'
+    : 'Sending stays unavailable until this Provider reports send support.';
+}
+
 export function composerInterruptAllowed(
   descriptor: ProviderCapabilityDescriptor | null | undefined,
 ): boolean {
   return !descriptor || descriptor.capabilities.interrupt === 'supported';
+}
+
+export interface BoundCapabilityDescriptor {
+  hostId: string;
+  descriptor: ProviderCapabilityDescriptor | null;
+}
+
+/**
+ * Capability reads are Host-scoped. A descriptor kept from the previously
+ * selected Host must not be rendered against the new one, even for the single
+ * render before the next request resolves. `undefined` means "not loaded for
+ * this Host"; `null` means the read failed for this Host.
+ */
+export function capabilityBoundToHost(
+  bound: BoundCapabilityDescriptor | null | undefined,
+  hostId: string | null,
+): ProviderCapabilityDescriptor | null | undefined {
+  if (!bound || !hostId || bound.hostId !== hostId) return undefined;
+  return bound.descriptor;
+}
+
+export type ClaudeComposerMode = 'terminal' | 'blocked';
+
+export interface ClaudeComposerState {
+  mode: ClaudeComposerMode;
+  headline: string;
+  detail: string;
+}
+
+/**
+ * Claude Code owns `/`, `@` and approvals inside its own terminal. The
+ * workbench has no structured Claude send path, so this notice may only point
+ * at a verified terminal. A missing descriptor, an unavailable adapter, an
+ * unknown terminal capability or an SSH Host all stay closed.
+ */
+export function claudeComposerState(
+  descriptor: ProviderCapabilityDescriptor | null | undefined,
+): ClaudeComposerState {
+  if (!descriptor) {
+    return {
+      mode: 'blocked',
+      headline: 'Claude Code input is unavailable',
+      detail:
+        'Provider capability metadata could not be loaded, so neither a terminal nor structured sending can be verified.',
+    };
+  }
+  if (descriptor.availability !== 'available') {
+    return {
+      mode: 'blocked',
+      headline: 'Claude Code input is unavailable',
+      detail: `This Host reports Claude Code as ${availabilityLabel(descriptor.availability).toLowerCase()}.`,
+    };
+  }
+  if (descriptor.capabilities.terminal === 'supported') {
+    return {
+      mode: 'terminal',
+      headline: 'Claude Code runs in its native terminal',
+      detail:
+        'Type in the Claude terminal; Claude handles /, @ and approval prompts itself. The chat composer does not send structured prompts.',
+    };
+  }
+  return {
+    mode: 'blocked',
+    headline: 'Claude Code has no verified terminal on this Host',
+    detail:
+      descriptor.capabilities.terminal === 'unknown'
+        ? 'Terminal support is unknown for this Host, so structured sending and terminal input stay disabled until it is verified.'
+        : 'This Host does not report terminal support (for example, an SSH Claude Host). Structured sending is not available.',
+  };
 }

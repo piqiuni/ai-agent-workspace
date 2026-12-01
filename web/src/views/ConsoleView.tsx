@@ -61,6 +61,11 @@ import {
 } from '../lib/sse';
 import { TranscriptStore, type TurnView } from '../lib/transcriptStore';
 import {
+  capabilityBoundToHost,
+  claudeComposerState,
+  type BoundCapabilityDescriptor,
+} from '../lib/providerCapability';
+import {
   mergePartialSessionIndex,
   summarizeSessionIndexWarnings,
   type SessionIndexWarning,
@@ -262,6 +267,12 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [focusDrawerSearch, setFocusDrawerSearch] = useState(false);
   const [artifactOpen, setArtifactOpen] = useState(false);
+  // `undefined` while the descriptor is loading, `null` when it could not be
+  // read. Both non-terminal states leave Claude input closed. The hostId keeps
+  // a descriptor from the previous Host out of the new selection's render.
+  const [claudeCapability, setClaudeCapability] = useState<
+    BoundCapabilityDescriptor | undefined
+  >(undefined);
   const [preview, setPreview] = useState<MediaRef | null>(null);
   const [panelMode, setPanelMode] = useState<'artifacts' | 'terminal'>('artifacts');
   const [servicesOpen, setServicesOpen] = useState(false);
@@ -279,6 +290,9 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const selectedAgyId =
     selectedSessionId?.startsWith('agy:') ? selectedSessionId.slice(4) : null;
   const selectedClaude = selectedSessionId?.startsWith('claude:') ?? false;
+  const claudeDescriptor = capabilityBoundToHost(claudeCapability, selectedHostId);
+  const claudeState =
+    claudeDescriptor === undefined ? null : claudeComposerState(claudeDescriptor);
   const selectedIndexedSession =
     selectedHostId && selectedSessionId
       ? sessionsByHost.get(selectedHostId)?.find((entry) => entry.id === selectedSessionId) ?? null
@@ -317,6 +331,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', stop);
+  };
+
+  const openClaudeTerminal = () => {
+    setPanelMode('terminal');
+    setArtifactOpen(true);
   };
 
   useEffect(() => {
@@ -865,6 +884,33 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       markReadSession(key);
     };
   }, [selectedHostId, selectedSessionId, selectedClaude, store]);
+
+  // Claude has no structured send path. Only a verified local terminal may be
+  // offered; an SSH Host, an unknown descriptor or a failed read stays closed.
+  useEffect(() => {
+    if (!selectedClaude || !selectedHostId) {
+      setClaudeCapability(undefined);
+      return;
+    }
+    const hostId = selectedHostId;
+    let active = true;
+    setClaudeCapability(undefined);
+    void api
+      .providerCapabilities(hostId)
+      .then((result) => {
+        if (!active) return;
+        setClaudeCapability({
+          hostId,
+          descriptor: result.providers.find((entry) => entry.provider === 'claude-code') ?? null,
+        });
+      })
+      .catch(() => {
+        if (active) setClaudeCapability({ hostId, descriptor: null });
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedClaude, selectedHostId]);
 
   const addApproval = (approval: ApprovalEvent) => {
     setApprovals((current) =>
@@ -1423,19 +1469,23 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                     />
                   </>
                 ) : null}
-                <IconButton
-                  icon={SquareTerminal}
-                  label={artifactOpen && panelMode === 'terminal' ? 'Hide terminal' : 'Show terminal'}
-                  variant={artifactOpen && panelMode === 'terminal' ? 'solid' : 'ghost'}
-                  onClick={() => {
-                    if (artifactOpen && panelMode === 'terminal') {
-                      setArtifactOpen(false);
-                      return;
+                {!selectedClaude || claudeState?.mode === 'terminal' ? (
+                  <IconButton
+                    icon={SquareTerminal}
+                    label={
+                      artifactOpen && panelMode === 'terminal' ? 'Hide terminal' : 'Show terminal'
                     }
-                    setPanelMode('terminal');
-                    setArtifactOpen(true);
-                  }}
-                />
+                    variant={artifactOpen && panelMode === 'terminal' ? 'solid' : 'ghost'}
+                    onClick={() => {
+                      if (artifactOpen && panelMode === 'terminal') {
+                        setArtifactOpen(false);
+                        return;
+                      }
+                      setPanelMode('terminal');
+                      setArtifactOpen(true);
+                    }}
+                  />
+                ) : null}
               </>
             ) : null}
           </div>
@@ -1507,8 +1557,29 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         )}
 
         {selectedClaude ? (
-          <div className="composer-readonly">
-            Claude Code runs in the native terminal.
+          <div
+            className={`composer-readonly${
+              claudeState?.mode === 'blocked' ? ' composer-readonly--blocked' : ''
+            }`}
+          >
+            {claudeState ? (
+              <>
+                <span className="composer-readonly-headline">{claudeState.headline}</span>
+                <span className="composer-readonly-detail">{claudeState.detail}</span>
+                {claudeState.mode === 'terminal' ? (
+                  <button
+                    type="button"
+                    className="button button--small composer-readonly-action"
+                    onClick={openClaudeTerminal}
+                  >
+                    <SquareTerminal size={12} aria-hidden="true" />
+                    Open Claude terminal
+                  </button>
+                ) : null}
+              </>
+            ) : (
+              <span className="composer-readonly-detail">Checking Claude terminal capability...</span>
+            )}
           </div>
         ) : (
           <Composer
