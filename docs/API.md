@@ -100,14 +100,32 @@ read-only `<cli> --version` on a local or SSH Host and returns
 this Host/Provider has no CLI probe contract (AGY/Claude Code require an
 explicit binary), and `unknown` covers timeouts, SSH reachability failures,
 or an unclassified exit. The command is fixed and never writes on the
-target. Results are cached per user/Host/Provider for 60 seconds and
-concurrent probes share one subprocess. GET descriptors stay passive and
-surface the cached result as `probe`; they never launch a CLI probe. `probe`
-is additive and may be `null` until an explicit probe has run; it does not
-change descriptor `availability` or capability grants. A disabled Host
-returns `409 conflict/disabled`, and a WS or Agent Host returns
-`409 conflict/unsupported` before any probe runs. The route is a repeatable
-diagnostic and is not wrapped by `Idempotency-Key` operation replay.
+target. The JSON body is optional: `{ force?: boolean }`. Omitting it or
+sending `true` forces a fresh bounded probe; `force: false` reuses a valid
+60-second cache entry and only launches the CLI when no cache exists.
+Concurrent probes for the same user/Host/Provider share one subprocess.
+Changing Host configuration advances that Host's probe epoch, so cached and
+in-flight results from the old configuration are never reused. GET
+descriptors stay passive and surface the cached result as `probe`; they never
+launch a CLI probe. `probe` is additive and may be `null` until an explicit
+probe has run; it does not change descriptor `availability` or capability
+grants. A disabled Host returns `409 conflict/disabled`, and a WS or Agent
+Host returns `409 conflict/unsupported` before any probe runs. The route is a
+repeatable diagnostic and is not wrapped by `Idempotency-Key` operation
+replay.
+
+For Codex on a `local` or `ssh` Host, a successful `--version` probe is
+followed by one bounded `<cli> login status`. `loginStatus` is
+`authenticated` (a positive logged-in message), `unauthenticated` (a
+not-logged-in message, even when the CLI exits 0), or `unknown`; it is `null`
+for other Providers and skipped probes. A bare exit 0 without a recognizable
+status is not treated as authenticated. It reports CLI login state only, never
+model or network reachability, and raw CLI output is never returned.
+
+`availability: "missing"` means the Host actually ran the CLI lookup and did
+not find it. On an SSH Host, a Gateway-side failure to start the local `ssh`
+executable is `availability: "unknown"` (the remote CLI was never checked), so
+the UI does not send the user to install Codex on the wrong machine.
 
 ## Stable entity identities
 
@@ -274,11 +292,12 @@ The existing cookie, CSRF, CSP, and Relay posture is unchanged; use
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
 | GET | `/api/hosts` | - | `{ hosts: [Host] }` |
+| POST | `/api/hosts/local-default` | - | `{ host: Host, created: boolean, restored: boolean }` |
 | POST | `/api/hosts` | HostInput | `{ host: Host }` |
 | PATCH | `/api/hosts/:id` | Partial<HostInput> | `{ host: Host }` |
 | DELETE | `/api/hosts/:id` | - | `{ ok: true }` |
 | POST | `/api/hosts/:id/probe` | - | `{ ok, detail, codexVersion?, latencyMs, code?, kind? }` |
-| POST | `/api/hosts/:id/providers/:provider/probe` | - | `{ hostId, provider, availability, version, probedAt, expiresAt, error }` |
+| POST | `/api/hosts/:id/providers/:provider/probe` | `{ force?: boolean }` | `{ hostId, provider, availability, version, loginStatus, probedAt, expiresAt, error }` |
 | GET | `/api/hosts/:id/telemetry` | - | `{ telemetry: HostTelemetry }` |
 | GET | `/api/hosts/recommendation` | - | `{ generatedAt, recommendations: [HostRecommendation], excluded: [HostRecommendationExclusion] }` |
 | GET | `/api/hosts/events` | optional `hostId`, `limit` | `{ events: [HostHistoryEvent], generatedAt }` |
@@ -286,6 +305,12 @@ The existing cookie, CSRF, CSP, and Relay posture is unchanged; use
 | GET | `/api/sessions/activity` | optional `hostId`, `limit` | `{ running: [SessionActivity], runningCount, completions: [SessionActivity], generatedAt }` |
 | GET | `/api/providers` | optional `hostId` | `{ providers: [{ hostId, provider, availability, runtimeStatus, version, capabilities, probe }] }` |
 | GET | `/api/providers/:provider` | required `hostId` | `{ hostId, provider, availability, runtimeStatus, version, capabilities, probe }` |
+
+`POST /api/hosts/local-default` is the explicit first-use recovery action. It
+reuses the first Local Host or inserts `{ name: "Local", kind: "local" }` inside
+one immediate transaction. If that Local Host was disabled, the route
+re-enables it and reports `restored: true`; `created` stays `false`. Repeated
+calls return the same Host and never create a second Local Host.
 
 ```ts
 type HostInput = {
@@ -663,9 +688,27 @@ read-only report and persists it as a `PathMapping`. Local Hosts report the
 Gateway's own canonical directory, platform, case sensitivity, and home path.
 SSH Hosts ask the remote shell for `pwd -P`, `uname -s`, and `$HOME`. WS and
 Agent Hosts answer `409 platform_unsupported` until they have a verified path
-capability. The browser never supplies these fields. A failed check is stored as
-`state: "failed"` with a stable error code; a successful check stores
-`state: "verified"` and `hostRoot`.
+capability. The browser never supplies these fields. A failed check is recorded
+as `state: "failed"` with a stable error code. Only a deterministic path
+rejection (`invalid_path`, `path_unverified`, or `path_outside_scope`) may
+revoke an existing verified mapping and delete its media refs. Transport,
+authentication, capability, and other non-deterministic failures do not revoke
+an existing verified mapping: the request still returns its error status and
+code (for example `502 host_offline`), so callers must re-read
+`GET /api/workspaces` to observe the preserved `state: "verified"` mapping. If
+no verified mapping existed, the failed attempt may still be recorded as
+`failed`. A successful check stores `state: "verified"` and `hostRoot`.
+
+A late verification response cannot overwrite a newer result or a Host edit.
+Both success and failure commits compare the Host `updatedAt`, the Workspace
+identity and `cwd`, and the `PathMapping` fields captured before the bounded
+probe with fresh reads. If any of them changed, the stale write is discarded:
+a stale failure is not persisted, and a stale success returns
+`409 { error, code: "conflict" }` without saving a mapping, updating Host path
+semantics, or deleting media refs. A successful commit responds with the
+Workspace and PathMapping re-read after the write. The route still only records
+authorization evidence and never grants file, execution, media, or
+cross-machine access by itself.
 
 This route only records authorization evidence. It does not by itself grant
 media reads, session execution, file writes, or cross-machine `@` authority.

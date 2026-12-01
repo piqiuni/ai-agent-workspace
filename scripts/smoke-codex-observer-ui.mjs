@@ -35,6 +35,13 @@ async function ready(url, child) {
   }
   throw new Error(`fixture not ready: ${url}`);
 }
+async function clickSessionAction(page, name) {
+  await page.getByRole("button", { name: "More session actions", exact: true }).click();
+  const menu = page.locator("#session-actions-menu");
+  await menu.waitFor();
+  await menu.getByRole("button", { name, exact: true }).click();
+  await menu.waitFor({ state: "detached" });
+}
 try {
   const hubPort = await port();
   const fixturePort = await port();
@@ -70,13 +77,13 @@ try {
   await page.getByRole("button", { name: /^Resource baseline conversation/ }).click();
   await page.waitForTimeout(500);
   writes = 0;
-  await page.getByRole("button", { name: "Show activity" }).click();
+  await clickSessionAction(page, "Show activity");
   await page.getByLabel("Codex activity").waitFor();
   fixture.send({ type: "observer-push" });
   await page.locator(".codex-observer__list li").first().waitFor();
   assert.equal(writes, 0);
 
-  await page.getByRole("button", { name: "Hide activity" }).click();
+  await clickSessionAction(page, "Hide activity");
   const cursorEpoch = "123e4567-e89b-12d3-a456-426614174000";
   const observerDescriptor = (replayStatus) => ({
     hostId: host.id,
@@ -125,7 +132,7 @@ try {
       body,
     });
   });
-  await page.getByRole("button", { name: "Show activity" }).click();
+  await clickSessionAction(page, "Show activity");
   await page.locator(".codex-observer__list li").first().waitFor();
   await page.getByText("Recent observer history expired; live activity will appear here.").waitFor();
   assert.equal(observerRequests >= 2, true, "observer should reconnect after the synthetic stream ends");

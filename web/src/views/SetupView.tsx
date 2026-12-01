@@ -3,12 +3,19 @@ import { SquareTerminal } from 'lucide-react';
 import { api, ApiError, type User } from '../lib/api';
 import { Spinner } from '../components/ui';
 
-export function SetupView({ onAuthenticated }: { onAuthenticated: (user: User) => void }) {
+export function SetupView({
+  onAuthenticated,
+  onAlreadyConfigured,
+}: {
+  onAuthenticated: (user: User) => void;
+  onAlreadyConfigured?: () => void;
+}) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [alreadyConfigured, setAlreadyConfigured] = useState(false);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -24,7 +31,12 @@ export function SetupView({ onAuthenticated }: { onAuthenticated: (user: User) =
       const result = await api.setup(username.trim(), password);
       onAuthenticated(result.user);
     } catch (cause) {
-      setError(messageOf(cause, 'Could not create the administrator account'));
+      if (cause instanceof ApiError && cause.status === 409) {
+        setAlreadyConfigured(true);
+        setError('');
+      } else {
+        setError(messageOf(cause, 'Could not create the administrator account'));
+      }
     } finally {
       setBusy(false);
     }
@@ -75,15 +87,26 @@ export function SetupView({ onAuthenticated }: { onAuthenticated: (user: User) =
             onChange={(event) => setConfirmPassword(event.target.value)}
           />
         </label>
+        {alreadyConfigured ? (
+          <div className="field-hint">
+            Administrator setup is already complete. Sign in with the existing account.
+          </div>
+        ) : null}
         {error ? <div className="field-error">{error}</div> : null}
-        <button
-          type="submit"
-          className="button button--accent login-submit"
-          disabled={busy || !username.trim() || password.length < 8 || !confirmPassword}
-        >
-          {busy ? <Spinner /> : null}
-          Create administrator
-        </button>
+        {alreadyConfigured && onAlreadyConfigured ? (
+          <button type="button" className="button button--accent login-submit" onClick={onAlreadyConfigured}>
+            Sign in
+          </button>
+        ) : (
+          <button
+            type="submit"
+            className="button button--accent login-submit"
+            disabled={busy || !username.trim() || password.length < 8 || !confirmPassword}
+          >
+            {busy ? <Spinner /> : null}
+            Create administrator
+          </button>
+        )}
       </form>
     </div>
   );

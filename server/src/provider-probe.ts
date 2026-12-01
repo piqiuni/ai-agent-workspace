@@ -1,6 +1,7 @@
 import {
   PROVIDER_IDS,
   type ProviderId,
+  type ProviderLoginStatus,
   type ProviderProbe,
   type ProviderProbeAvailability,
 } from "./contracts.js";
@@ -28,6 +29,7 @@ const defaultRunner: ProviderProbeRunner = (config, command, timeoutMs) =>
 interface CachedProbe {
   value: ProviderProbe;
   expiresAt: number;
+  epoch: number;
 }
 
 export interface ProviderProbeOptions {
@@ -38,15 +40,34 @@ export interface ProviderProbeOptions {
 
 const cache = new Map<string, CachedProbe>();
 const inFlight = new Map<string, Promise<ProviderProbe>>();
+/**
+ * Bumped whenever a Host's configuration changes. Cache and in-flight keys
+ * carry the epoch so a probe started against an old binary or SSH target can
+ * never be joined or persisted after the Host is edited.
+ */
+const hostEpochs = new Map<string, number>();
+
+function hostKey(userId: string, hostId: string): string {
+  return `${userId}:${hostId}`;
+}
+
+function currentEpoch(userId: string, hostId: string): number {
+  return hostEpochs.get(hostKey(userId, hostId)) ?? 0;
+}
 
 export function providerProbeCacheKey(userId: string, hostId: string, provider: ProviderId): string {
-  return `${userId}:${hostId}:${provider}`;
+  return `${userId}:${hostId}:${provider}:${currentEpoch(userId, hostId)}`;
 }
 
 export function clearProviderProbes(userId: string, hostId: string): void {
+  hostEpochs.set(hostKey(userId, hostId), currentEpoch(userId, hostId) + 1);
   const prefix = `${userId}:${hostId}:`;
   for (const key of cache.keys()) {
     if (key.startsWith(prefix)) cache.delete(key);
+  }
+  // A newer probe must not join a subprocess launched against the old config.
+  for (const key of inFlight.keys()) {
+    if (key.startsWith(prefix)) inFlight.delete(key);
   }
 }
 
@@ -72,13 +93,26 @@ function versionOf(stdout: string): string | null {
  * Map a bounded probe onto a stable availability value. Raw stderr can contain
  * server-side paths or credentials, so only fixed summaries leave this module.
  */
-function classifyProbe(result: RemoteAsyncResult): {
+function classifyProbe(
+  result: RemoteAsyncResult,
+  config: HostConfig,
+): {
   availability: ProviderProbeAvailability;
   error: string | null;
 } {
   if (result.timedOut) return { availability: "unknown", error: "provider probe timed out" };
 
   const output = `${result.stdout}\n${result.stderr}`.toLowerCase();
+  // On an SSH Host the Gateway spawns `ssh`; ENOENT/EACCES here describes the
+  // Gateway transport, not the remote Codex CLI, so do not send the user to
+  // install Codex on the wrong machine.
+  if (
+    config.kind === "ssh" &&
+    result.code === null &&
+    /spawn\s+ssh\b.*\b(?:enoent|eacces)\b/i.test(output)
+  ) {
+    return { availability: "unknown", error: "SSH transport could not start on the Gateway" };
+  }
   if (
     /command not found|not recognized as an internal|enoent|no such file|cannot find/.test(output)
   ) {
@@ -97,6 +131,26 @@ function classifyProbe(result: RemoteAsyncResult): {
   return { availability: "unknown", error: "provider CLI probe failed" };
 }
 
+/**
+ * Map a bounded `<cli> login status` onto a stable login state. Raw output can
+ * contain account identifiers, so it never leaves this module.
+ */
+function classifyLoginStatus(result: RemoteAsyncResult): ProviderLoginStatus {
+  if (result.timedOut || result.code === null) return "unknown";
+  const output = `${result.stdout}\n${result.stderr}`.toLowerCase();
+  // Some CLI versions exit 0 even while printing a not-logged-in message, so
+  // the output is checked before the exit code is trusted.
+  if (/not logged in|not authenticated|no credentials|not signed in|login required/i.test(output)) {
+    return "unauthenticated";
+  }
+  if (result.code !== 0) return "unknown";
+  if (/logged in|authenticated|signed in|using (chatgpt|api key)/i.test(output)) {
+    return "authenticated";
+  }
+  // A bare exit 0 is not positive evidence of a usable login.
+  return "unknown";
+}
+
 async function probeUncached(
   config: HostConfig,
   provider: ProviderId,
@@ -109,6 +163,7 @@ async function probeUncached(
       provider,
       availability: "unsupported",
       version: null,
+      loginStatus: null,
       probedAt: now,
       expiresAt,
       error: "provider probing is available only for local and SSH hosts",
@@ -121,6 +176,7 @@ async function probeUncached(
       provider,
       availability: "unsupported",
       version: null,
+      loginStatus: null,
       probedAt: now,
       expiresAt,
       error: "provider CLI is not configured for this Host",
@@ -128,11 +184,17 @@ async function probeUncached(
   }
 
   const result = await runner(config, [binary, "--version"], PROBE_TIMEOUT_MS);
-  const { availability, error } = classifyProbe(result);
+  const { availability, error } = classifyProbe(result, config);
+  let loginStatus: ProviderLoginStatus | null = null;
+  if (provider === "codex" && availability === "available") {
+    const loginResult = await runner(config, [binary, "login", "status"], PROBE_TIMEOUT_MS);
+    loginStatus = classifyLoginStatus(loginResult);
+  }
   return {
     provider,
     availability,
     version: availability === "available" ? versionOf(result.stdout) : null,
+    loginStatus,
     probedAt: now,
     expiresAt,
     error,
@@ -146,7 +208,8 @@ export function cachedProviderProbe(
   now = Date.now(),
 ): ProviderProbe | null {
   const cached = cache.get(providerProbeCacheKey(userId, hostId, provider));
-  if (!cached || cached.expiresAt <= now) return null;
+  const epoch = currentEpoch(userId, hostId);
+  if (!cached || cached.epoch !== epoch || cached.expiresAt <= now) return null;
   return cached.value;
 }
 
@@ -172,10 +235,15 @@ export async function probeProvider(
   const pending = inFlight.get(key);
   if (pending) return pending;
 
+  const epoch = currentEpoch(userId, host.id);
   const runner = options.runner ?? defaultRunner;
   const task = probeUncached(host.config, provider, now, runner)
     .then((value) => {
-      cache.set(key, { value, expiresAt: value.expiresAt });
+      // A configuration change during the probe makes this result stale; do not
+      // overwrite the fresh cache entry a later request may already have filled.
+      if (currentEpoch(userId, host.id) === epoch) {
+        cache.set(key, { value, expiresAt: value.expiresAt, epoch });
+      }
       return value;
     })
     .finally(() => {

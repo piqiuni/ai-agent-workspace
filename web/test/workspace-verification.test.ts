@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { describeWorkspaceVerification } from "../src/lib/workspaceVerification";
+import {
+  describeWorkspaceVerification,
+  workspaceLaunchGate,
+} from "../src/lib/workspaceVerification";
 import type { Host, Workspace } from "../src/lib/api";
 
 function host(overrides: Partial<Host> = {}): Host {
@@ -74,12 +77,25 @@ test("disabled Host cannot verify a path", () => {
   assert.equal(view.canVerify, false);
 });
 
-test("SSH Host remains verifiable while offline and explains the state", () => {
+test("offline and auth-required Hosts do not offer path verification", () => {
   const view = describeWorkspaceVerification(host({ status: "offline" }), workspace());
   assert.equal(view.state, "unverified");
   assert.equal(view.tone, "warn");
-  assert.equal(view.canVerify, true);
+  assert.equal(view.label, "Host offline");
+  assert.equal(view.canVerify, false);
   assert.match(view.detail ?? "", /SSH Host is offline/);
+  assert.match(view.detail ?? "", /then run Verify workspace/);
+  assert.doesNotMatch(view.detail ?? "", /when it reconnects/);
+
+  const auth = describeWorkspaceVerification(
+    host({ status: "auth-required" }),
+    workspace(),
+  );
+  assert.equal(auth.state, "unverified");
+  assert.equal(auth.tone, "warn");
+  assert.equal(auth.label, "Host sign-in required");
+  assert.equal(auth.canVerify, false);
+  assert.match(auth.detail ?? "", /requires sign-in/);
 });
 
 test("verified mapping reports the Host root", () => {
@@ -88,6 +104,17 @@ test("verified mapping reports the Host root", () => {
   assert.equal(view.tone, "ok");
   assert.equal(view.canVerify, true);
   assert.equal(workspace(mapping()).verification?.hostRoot, "/srv/repo");
+});
+
+test("a persisted verified mapping keeps its state when the Host is offline", () => {
+  const view = describeWorkspaceVerification(
+    host({ status: "offline" }),
+    workspace(mapping()),
+  );
+  assert.equal(view.state, "verified");
+  assert.equal(view.tone, "ok");
+  assert.equal(view.canVerify, false);
+  assert.match(view.detail ?? "", /Last verified result/);
 });
 
 test("failed mapping keeps the adapter error visible", () => {
@@ -107,4 +134,42 @@ test("failed mapping keeps the adapter error visible", () => {
   assert.equal(view.tone, "bad");
   assert.equal(view.canVerify, true);
   assert.match(view.detail ?? "", /^path_unverified: /);
+});
+
+test("session launch requires a verified Workspace mapping", () => {
+  assert.equal(workspaceLaunchGate(host(), workspace(mapping())).blocked, false);
+  assert.equal(workspaceLaunchGate(host(), null).blocked, false);
+
+  const unverified = workspaceLaunchGate(host(), workspace());
+  assert.equal(unverified.blocked, true);
+  assert.match(unverified.message ?? "", /not ready for a session/);
+  assert.match(unverified.message ?? "", /Unverified/);
+
+  const failed = workspaceLaunchGate(
+    host(),
+    workspace(
+      mapping({
+        state: "failed",
+        hostRoot: null,
+        verifiedAt: null,
+        errorCode: "path_unverified",
+        error: "workspace root does not exist",
+      }),
+    ),
+  );
+  assert.equal(failed.blocked, true);
+  assert.match(failed.message ?? "", /path_unverified/);
+});
+
+test("disabled and unsupported Hosts block session Workspaces with the reason", () => {
+  const disabled = workspaceLaunchGate(
+    host({ kind: "local", status: "disabled", enabled: false }),
+    workspace(),
+  );
+  assert.equal(disabled.blocked, true);
+  assert.match(disabled.message ?? "", /Enable this Host/);
+
+  const ws = workspaceLaunchGate(host({ kind: "ws" }), workspace());
+  assert.equal(ws.blocked, true);
+  assert.match(ws.message ?? "", /do not report verified workspace paths/);
 });

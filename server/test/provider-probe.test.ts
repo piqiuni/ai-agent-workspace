@@ -11,20 +11,47 @@ const distModule = (name: string) => pathToFileURL(path.join(distDir, name)).hre
 process.env.CODEX_HUB_CLAUDE_BIN = " \t ";
 
 type FakeCliOutcome = "found" | "missing" | "timeout";
+type FakeLoginOutcome = "authenticated" | "unauthenticated" | "unknown";
 
-/** Fake CLI fixture: returns bounded `--version` results without a real CLI. */
-function fakeCli(outcome: FakeCliOutcome) {
+/**
+ * Fake CLI fixture: returns bounded `--version` and `login status` results
+ * without a real CLI.
+ */
+function fakeCli(outcome: FakeCliOutcome, login: FakeLoginOutcome = "authenticated") {
   return async (
     _config: unknown,
     command: string[],
     _timeoutMs: number,
-  ) => ({
-    ok: outcome === "found",
-    stdout: outcome === "found" ? "codex-cli 0.172.0\n" : "",
-    stderr: outcome === "missing" ? `spawn ${command[0]} ENOENT` : "",
-    code: outcome === "found" ? 0 : null,
-    timedOut: outcome === "timeout",
-  });
+  ) => {
+    if (command[1] === "login" && command[2] === "status") {
+      if (login === "authenticated") {
+        return {
+          ok: true,
+          stdout: "Logged in as fixture@example.test\n",
+          stderr: "",
+          code: 0,
+          timedOut: false,
+        };
+      }
+      if (login === "unauthenticated") {
+        return {
+          ok: false,
+          stdout: "",
+          stderr: "Not logged in. Run `codex login`.\n",
+          code: 1,
+          timedOut: false,
+        };
+      }
+      return { ok: false, stdout: "", stderr: "unexpected CLI output\n", code: 2, timedOut: false };
+    }
+    return {
+      ok: outcome === "found",
+      stdout: outcome === "found" ? "codex-cli 0.172.0\n" : "",
+      stderr: outcome === "missing" ? `spawn ${command[0]} ENOENT` : "",
+      code: outcome === "found" ? 0 : null,
+      timedOut: outcome === "timeout",
+    };
+  };
 }
 
 function localHost(id: string, userId: string) {
@@ -43,6 +70,20 @@ function localHost(id: string, userId: string) {
   };
 }
 
+function sshHost(id: string, userId: string) {
+  return {
+    ...localHost(id, userId),
+    config: {
+      name: "SSH probe fixture",
+      kind: "ssh",
+      sshTarget: "fixture@example.test",
+      codexBin: "codex",
+      claudeBin: "claude",
+      agyBin: "agy",
+    },
+  };
+}
+
 test("provider probe fixture distinguishes found, missing and timeout", async () => {
   const probe = await import(distModule("provider-probe.js"));
   const host = localHost("probe-outcomes", "probe-user");
@@ -53,6 +94,7 @@ test("provider probe fixture distinguishes found, missing and timeout", async ()
   });
   assert.equal(found.availability, "available");
   assert.equal(found.version, "0.172.0");
+  assert.equal(found.loginStatus, "authenticated");
   assert.equal(found.error, null);
   assert.equal(found.expiresAt, 1_000 + probe.PROVIDER_PROBE_TTL_MS);
 
@@ -75,42 +117,226 @@ test("provider probe fixture distinguishes found, missing and timeout", async ()
   probe.clearProviderProbes("probe-user", host.id);
 });
 
+test("SSH transport startup failures never masquerade as a missing remote CLI", async () => {
+  const probe = await import(distModule("provider-probe.js"));
+
+  const transportHost = sshHost("probe-ssh-transport", "probe-user");
+  const transport = await probe.probeProvider("probe-user", transportHost, "codex", {
+    now: 1_000,
+    runner: async () => ({
+      ok: false,
+      stdout: "",
+      stderr: "spawn ssh ENOENT",
+      code: null,
+      timedOut: false,
+    }),
+  });
+  assert.equal(transport.availability, "unknown");
+  assert.equal(transport.error, "SSH transport could not start on the Gateway");
+  assert.equal(transport.version, null);
+  assert.equal(transport.loginStatus, null);
+  assert.match(transport.error ?? "", /Gateway/);
+
+  // The same ENOENT shape on a local Host still means the local CLI is absent.
+  const localMissing = await probe.probeProvider("probe-user", localHost("probe-local-spawn", "probe-user"), "codex", {
+    now: 1_000,
+    runner: async () => ({
+      ok: false,
+      stdout: "",
+      stderr: "spawn codex ENOENT",
+      code: null,
+      timedOut: false,
+    }),
+  });
+  assert.equal(localMissing.availability, "missing");
+
+  // A remote shell that ran but could not find the CLI is a real missing CLI.
+  const remoteHost = sshHost("probe-ssh-remote-missing", "probe-user");
+  const remoteMissing = await probe.probeProvider("probe-user", remoteHost, "codex", {
+    now: 1_000,
+    runner: async () => ({
+      ok: false,
+      stdout: "",
+      stderr: "bash: line 1: codex: command not found\n",
+      code: 127,
+      timedOut: false,
+    }),
+  });
+  assert.equal(remoteMissing.availability, "missing");
+  assert.equal(remoteMissing.error, "provider CLI was not found on the host");
+
+  probe.clearProviderProbes("probe-user", transportHost.id);
+  probe.clearProviderProbes("probe-user", remoteHost.id);
+});
+
+test("codex login status is classified without leaking raw CLI output", async () => {
+  const probe = await import(distModule("provider-probe.js"));
+  const cases: Array<[FakeLoginOutcome, string]> = [
+    ["authenticated", "authenticated"],
+    ["unauthenticated", "unauthenticated"],
+    ["unknown", "unknown"],
+  ];
+
+  for (const [login, expected] of cases) {
+    const host = localHost(`probe-login-${login}`, "probe-user");
+    const value = await probe.probeProvider("probe-user", host, "codex", {
+      now: 1_000,
+      runner: fakeCli("found", login),
+    });
+    assert.equal(value.availability, "available");
+    assert.equal(value.loginStatus, expected);
+    assert.deepEqual(Object.keys(value).sort(), [
+      "availability",
+      "error",
+      "expiresAt",
+      "loginStatus",
+      "probedAt",
+      "provider",
+      "version",
+    ]);
+    assert.ok(!("stdout" in value) && !("stderr" in value));
+    probe.clearProviderProbes("probe-user", host.id);
+  }
+
+  const claudeHost = localHost("probe-login-claude", "probe-user");
+  const claude = await probe.probeProvider("probe-user", claudeHost, "claude-code", {
+    now: 1_000,
+    runner: fakeCli("found"),
+  });
+  assert.equal(claude.loginStatus, null);
+  probe.clearProviderProbes("probe-user", claudeHost.id);
+});
+
+test("an exit 0 does not override a not-logged-in message", async () => {
+  const probe = await import(distModule("provider-probe.js"));
+  const host = localHost("probe-login-exit-zero", "probe-user");
+  const runner = async (_config: unknown, command: string[], _timeoutMs: number) => {
+    if (command[1] === "login" && command[2] === "status") {
+      // Some CLI versions keep exit 0 while reporting the negative state.
+      return {
+        ok: true,
+        stdout: "Not logged in. Run `codex login`.\n",
+        stderr: "",
+        code: 0,
+        timedOut: false,
+      };
+    }
+    return {
+      ok: true,
+      stdout: "codex-cli 0.172.0\n",
+      stderr: "",
+      code: 0,
+      timedOut: false,
+    };
+  };
+
+  const value = await probe.probeProvider("probe-user", host, "codex", {
+    now: 1_000,
+    runner,
+  });
+  assert.equal(value.availability, "available");
+  assert.equal(value.loginStatus, "unauthenticated");
+
+  const silent = await probe.probeProvider("probe-user", host, "codex", {
+    now: 1_000,
+    force: true,
+    runner: async (_config: unknown, command: string[], _timeoutMs: number) =>
+      command[1] === "login"
+        ? { ok: true, stdout: "", stderr: "", code: 0, timedOut: false }
+        : { ok: true, stdout: "codex-cli 0.172.0\n", stderr: "", code: 0, timedOut: false },
+  });
+  // A bare exit 0 with no status text is not positive evidence of a login.
+  assert.equal(silent.loginStatus, "unknown");
+  probe.clearProviderProbes("probe-user", host.id);
+});
+
 test("provider probe cache is reused until it expires and descriptors surface it", async () => {
   const probe = await import(distModule("provider-probe.js"));
   const providers = await import(distModule("providers.js"));
   const host = localHost("probe-cache", "probe-user");
   const now = Date.now();
   let calls = 0;
-  const runner = async () => {
+  const runner = async (_config: unknown, command: string[], _timeoutMs: number) => {
     calls += 1;
-    return fakeCli("found")(undefined, ["codex"], 0);
+    return fakeCli("found")(undefined, command, 0);
   };
 
   const first = await probe.probeHostProviders("probe-user", host, { now, runner });
   assert.equal(first.length, 3);
-  assert.equal(calls, 3);
+  assert.equal(calls, 4, "Codex adds one bounded login-status command");
 
   const cached = probe.cachedProviderProbe("probe-user", host.id, "codex", now + 1_000);
   assert.equal(cached?.availability, "available");
+  assert.equal(cached?.loginStatus, "authenticated");
   assert.equal(cached?.probedAt, now);
 
   const reused = await probe.probeHostProviders("probe-user", host, { now: now + 1_000, runner });
   assert.equal(reused[0]?.probedAt, now);
-  assert.equal(calls, 3, "a read inside the cache window must not launch another probe");
+  assert.equal(calls, 4, "a read inside the cache window must not launch another probe");
 
   const descriptor = providers.providerCapabilityDescriptor(host, "codex");
   assert.equal(descriptor.probe?.availability, "available");
   assert.equal(descriptor.probe?.version, "0.172.0");
+  assert.equal(descriptor.probe?.loginStatus, "authenticated");
 
   await probe.probeHostProviders("probe-user", host, {
     now: now + probe.PROVIDER_PROBE_TTL_MS + 1,
     runner,
     force: true,
   });
-  assert.equal(calls, 6, "an explicit probe refreshes all three entries");
+  assert.equal(calls, 8, "an explicit probe refreshes all three entries");
 
   probe.clearProviderProbes("probe-user", host.id);
   assert.equal(probe.cachedProviderProbe("probe-user", host.id, "codex", now + 1_000), null);
+});
+
+test("a Host configuration change does not reuse an in-flight probe", async () => {
+  const probe = await import(distModule("provider-probe.js"));
+  const host = localHost("probe-in-flight", "probe-user");
+  let releaseLogin: (() => void) | null = null;
+  const slowLogin = new Promise<{
+    ok: boolean;
+    stdout: string;
+    stderr: string;
+    code: number | null;
+    timedOut: boolean;
+  }>((resolve) => {
+    releaseLogin = () =>
+      resolve({ ok: false, stdout: "", stderr: "Not logged in.\n", code: 1, timedOut: false });
+  });
+  const slowRunner = async (_config: unknown, command: string[], _timeoutMs: number) => {
+    if (command[1] === "login") return slowLogin;
+    return { ok: true, stdout: "codex-cli 0.1.0\n", stderr: "", code: 0, timedOut: false };
+  };
+  const first = probe.probeProvider("probe-user", host, "codex", {
+    now: 1_000,
+    runner: slowRunner,
+  });
+
+  // Editing the Host empties the cache and advances the probe epoch while the
+  // old subprocess is still waiting for its login-status command.
+  probe.clearProviderProbes("probe-user", host.id);
+
+  const fastRunner = async (_config: unknown, command: string[], _timeoutMs: number) =>
+    command[1] === "login"
+      ? { ok: true, stdout: "Logged in\n", stderr: "", code: 0, timedOut: false }
+      : { ok: true, stdout: "codex-cli 9.9.9\n", stderr: "", code: 0, timedOut: false };
+  const second = await probe.probeProvider("probe-user", host, "codex", {
+    now: 2_000,
+    runner: fastRunner,
+  });
+  assert.equal(second.version, "9.9.9");
+  assert.equal(second.loginStatus, "authenticated");
+
+  releaseLogin?.();
+  const stale = await first;
+  assert.equal(stale.version, "0.1.0");
+  assert.equal(stale.loginStatus, "unauthenticated");
+  // The stale probe must not overwrite the result cached for the new config.
+  const cached = probe.cachedProviderProbe("probe-user", host.id, "codex", 2_000);
+  assert.equal(cached?.version, "9.9.9");
+  assert.equal(cached?.loginStatus, "authenticated");
+  probe.clearProviderProbes("probe-user", host.id);
 });
 
 test("provider probe reports unsupported without launching on other Host kinds", async () => {
@@ -132,6 +358,7 @@ test("provider probe reports unsupported without launching on other Host kinds",
   assert.equal(calls, 0);
   assert.ok(probes.every((entry) => entry.availability === "unsupported"));
   assert.ok(probes.every((entry) => entry.version === null));
+  assert.ok(probes.every((entry) => entry.loginStatus === null));
 
   probe.clearProviderProbes("probe-user", host.id);
 });

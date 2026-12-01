@@ -227,7 +227,7 @@ export function Rail({
         <IconButton
           icon={Plus}
           label="New session"
-          variant="accent"
+          variant={selectedHostId && selectedSessionId ? 'accent' : 'solid'}
           onClick={() => onNewSession()}
         />
       </div>
@@ -364,15 +364,11 @@ export function Rail({
         ) : projectGroups.length === 0 ? (
           <EmptyState
             action={
-              search ? (
+              drawer && search ? (
                 <button type="button" className="button button--small" onClick={() => onSearch('')}>
                   Clear search
                 </button>
-              ) : archivedView ? null : (
-                <button type="button" className="button button--small" onClick={() => onNewSession()}>
-                  New session
-                </button>
-              )
+              ) : undefined
             }
           >
             {search

@@ -56,16 +56,27 @@ export function describeWorkspaceVerification(
     };
   }
 
+  const hostUnavailable = host.status === 'offline' || host.status === 'auth-required';
+  const hostLabel = host.kind === 'ssh' ? 'SSH Host' : 'Host';
   const mapping = workspace.verification;
   if (!mapping) {
+    if (hostUnavailable) {
+      return {
+        state: 'unverified',
+        tone: 'warn',
+        label: host.status === 'offline' ? 'Host offline' : 'Host sign-in required',
+        detail:
+          host.status === 'offline'
+            ? `${hostLabel} is offline. Reconnect it, then run Verify workspace.`
+            : `${hostLabel} requires sign-in. Sign in to it, then run Verify workspace.`,
+        canVerify: false,
+      };
+    }
     return {
       state: 'unverified',
-      tone: host.status === 'offline' || host.status === 'auth-required' ? 'warn' : 'idle',
+      tone: 'idle',
       label: 'Unverified',
-      detail:
-        host.kind === 'ssh' && (host.status === 'offline' || host.status === 'auth-required')
-          ? `SSH Host is ${host.status}; verification will run when it reconnects.`
-          : null,
+      detail: null,
       canVerify: true,
     };
   }
@@ -75,8 +86,10 @@ export function describeWorkspaceVerification(
       state: 'verified',
       tone: 'ok',
       label: 'Verified',
-      detail: null,
-      canVerify: true,
+      detail: hostUnavailable
+        ? `Last verified result; ${hostLabel} is ${host.status}.`
+        : null,
+      canVerify: !hostUnavailable,
     };
   }
 
@@ -87,15 +100,39 @@ export function describeWorkspaceVerification(
       tone: 'bad',
       label: 'Failed',
       detail: mapping.error ? `${code}${mapping.error}` : mapping.errorCode,
-      canVerify: true,
+      canVerify: !hostUnavailable,
     };
   }
 
   return {
     state: 'unverified',
-    tone: 'idle',
+    tone: hostUnavailable ? 'warn' : 'idle',
     label: 'Unverified',
     detail: mapping.error,
-    canVerify: true,
+    canVerify: !hostUnavailable,
+  };
+}
+
+export interface WorkspaceLaunchGate {
+  blocked: boolean;
+  message: string | null;
+}
+
+/**
+ * A session that names a Workspace is rejected by the Host unless that
+ * Workspace has a verified path mapping. Surface that before submit instead of
+ * letting the only failure appear after the dialog has collected every choice.
+ */
+export function workspaceLaunchGate(
+  host: Host | undefined,
+  workspace: Workspace | null,
+): WorkspaceLaunchGate {
+  if (!workspace) return { blocked: false, message: null };
+  const view = describeWorkspaceVerification(host, workspace);
+  if (view.state === 'verified') return { blocked: false, message: null };
+  const reason = view.detail ? `${view.label}: ${view.detail}` : view.label;
+  return {
+    blocked: true,
+    message: `This Workspace is not ready for a session on this Host (${reason}).`,
   };
 }

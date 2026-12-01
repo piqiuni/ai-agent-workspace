@@ -5,6 +5,7 @@ import {
   deletePathMappingsForHost,
   deleteMediaRefsForHost,
   deleteHost,
+  ensureDefaultLocalHost,
   getAgent,
   getHost,
   insertHost,
@@ -209,6 +210,16 @@ hostsRouter.get("/", requireUser, (req: Request, res: Response) => {
   res.json({
     hosts: listHosts(user.id).map((host) => describe(user.id, host.id, host.config)),
   });
+});
+
+/**
+ * Explicit first-use recovery path. It is intentionally not a login/setup side
+ * effect: the caller asks for the default Local Host and retries idempotently.
+ */
+hostsRouter.post("/local-default", requireUser, (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  const { host, created, restored } = ensureDefaultLocalHost(user.id);
+  res.json({ host: describe(user.id, host.id, host.config), created, restored });
 });
 
 /**
@@ -518,6 +529,11 @@ hostsRouter.post("/:id/probe", requireUser, async (req: Request, res: Response) 
  * Explicit, bounded, read-only `<cli> --version` probe for one Provider on one
  * local or SSH Host. Nothing is written on the target. GET descriptor routes
  * stay passive and only surface the cached result.
+ *
+ * `force` defaults to true so existing explicit probes keep refreshing. An
+ * automatic readiness check may send `{ "force": false }` to reuse the one
+ * minute cache instead of launching another SSH CLI probe on every dialog
+ * open; an empty cache still probes once.
  */
 hostsRouter.post("/:id/providers/:provider/probe", requireUser, async (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
@@ -547,10 +563,12 @@ hostsRouter.post("/:id/providers/:provider/probe", requireUser, async (req: Requ
     });
     return;
   }
+  const body = req.body as Record<string, unknown> | undefined;
+  const force = !(body && typeof body === "object" && body.force === false);
   try {
     res.json({
       hostId: host.id,
-      ...await probeProvider(user.id, host, provider, { force: true }),
+      ...await probeProvider(user.id, host, provider, { force }),
     });
   } catch (error) {
     res.status(502).json({

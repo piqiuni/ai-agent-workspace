@@ -19,6 +19,8 @@ import type {
   ProviderCapabilityDescriptor,
   PathMapping,
   ProviderId,
+  ProviderLoginStatus,
+  ProviderProbe,
   SessionLiveOwner,
   SessionOwnership,
   Workspace,
@@ -31,6 +33,7 @@ import type { DelegationRuntimeState } from '../../../server/src/delegationRunti
 export type { Workspace, WorkspaceKind } from '../../../server/src/contracts.js';
 export type { PathMapping } from '../../../server/src/contracts.js';
 export type { ProviderId } from '../../../server/src/contracts.js';
+export type { ProviderLoginStatus, ProviderProbe } from '../../../server/src/contracts.js';
 export type { RemoteEntryDescriptor } from '../../../server/src/remoteEntry.js';
 export type { DevicePairingDescriptor } from '../../../server/src/devicePairing.js';
 export type {
@@ -1171,6 +1174,12 @@ export const api = {
     return request<HostsResponse>('/hosts');
   },
 
+  async ensureLocalHost(): Promise<{ host: Host; created: boolean; restored: boolean }> {
+    return request<{ host: Host; created: boolean; restored: boolean }>('/hosts/local-default', {
+      method: 'POST',
+    });
+  },
+
   async hostEvents(limit = 50): Promise<HostEventsResponse> {
     return request<HostEventsResponse>(`/hosts/events?limit=${limit}`);
   },
@@ -1208,6 +1217,21 @@ export const api = {
     return request<ProbeResult>(
       `/hosts/${encodeURIComponent(id)}/probe`,
       { method: 'POST' },
+    );
+  },
+
+  async probeProvider(
+    hostId: string,
+    provider: ProviderId,
+    options: { force?: boolean } = {},
+  ): Promise<ProviderProbe> {
+    return request<ProviderProbe>(
+      `/hosts/${encodeURIComponent(hostId)}/providers/${encodeURIComponent(provider)}/probe`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force: options.force ?? true }),
+      },
     );
   },
 

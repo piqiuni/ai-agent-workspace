@@ -142,6 +142,7 @@ export default function App() {
             setSetupRequired(false);
             setUser(authenticatedUser);
           }}
+          onAlreadyConfigured={() => setSetupRequired(false)}
         />
       );
     }

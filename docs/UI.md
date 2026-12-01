@@ -22,6 +22,25 @@ Layout:
   (`100dvh`, `env(safe-area-inset-bottom)`), input font-size 16px to stop iOS
   zoom-on-focus.
 
+Header actions (session selected):
+
+- Desktop keeps direct artifact and terminal icon buttons in the session
+  header; each opens the right inspector in its own mode. Claude has no
+  artifacts toggle, and its terminal toggle appears only in a verified
+  terminal mode.
+- Secondary session actions live in one icon-only `More session actions`
+  disclosure, not as extra header buttons. It is an ordinary disclosure with
+  `aria-expanded` and `aria-controls="session-actions-menu"`, not a
+  `role="menu"` popup. The panel holds fork details/conversation where the
+  Provider supports it; Codex/AGY also expose Web services and the activity
+  toggle there. `Escape` closes it and returns focus to the trigger; a pointer
+  press outside the control also closes it.
+
+With no session selected, the header title reads `Projects` and the meta line
+carries the Host scope. The rail's `New session` control is secondary (solid)
+while the center empty panel shows the accent CTA; it becomes the accent
+control only when a session is selected.
+
 Screens:
 
 1. `LoginView`: username + password, inline error, submit disabled while busy.
@@ -55,6 +74,8 @@ Composer behaviour:
   displayed turn.
 - Attachments: images via file picker, sent as `localImage` when the path is on
   the host, otherwise uploaded to the hub first.
+- The composer is not mounted when no Host/session is selected. The start
+  panel owns the primary action instead of leaving a disabled composer.
 
 State rules:
 
@@ -69,10 +90,18 @@ State rules:
 - Unread dots are client-side `localStorage`, cleared when a session is opened.
 - A dropped SSE connection shows a reconnect chip and retries with
   `Last-Event-ID`; it must not blank the transcript.
-- Empty states: no hosts -> one line plus "Add host" action; no sessions ->
-  one line inside Recent sessions; no session selected -> the main pane shows a
-  `Recent sessions` section (or `No hosts configured` with `Add host` when
-  empty) and the rail stays usable.
+- Empty states are one start panel in the main pane, not a session list. It
+  carries a scope line (`Projects` · the scoped Host, or `No active host`), one
+  heading, one explanatory line and exactly one accent CTA: `Set up this
+  computer` when no Host is configured or none is enabled, `New session` when
+  sessions exist but none is open, `Clear search` while a search is active, or
+  `Clear filters` when only filters hide every row. The pane never repeats
+  Recent sessions and does not put a second `Add host` action beside the setup
+  CTA. The rail stays usable.
+- When search or filters produce no rows, the heading is `No matching sessions`
+  and the detail reports `0 sessions match the current search and filters
+  across N loaded hosts`; the copy does not blame an empty project. The mobile
+  drawer keeps its own `Clear search` action for a search with no results.
 
 Accessibility:
 
@@ -176,7 +205,8 @@ Archive action:
 ## Reference notes (visual inspiration only)
 
 These are grounded observations from the upstream primary docs, not product
-requirements and not copied behavior.
+requirements and not copied behavior. The docs were read only; neither
+project was built or launched for this slice.
 
 - T3 Code separates Active from a Working section, treats archive as an
   explicit lifecycle (archived threads leave sidebar and search), and exposes
@@ -246,3 +276,21 @@ requirements and not copied behavior.
   surfaces, not sampled from rendered pixels. No native app, physical phone or
   screenshot comparison was used. The native build path is not affected by this
   CSS pass; the separate 0.1.7 delivery remains unsigned and build-only.
+- Empty-state and header convergence, including the final follow-up
+  (2026-12-01): the implementer reported `npm run typecheck`, `npm run build`,
+  `npm test` 442/442, `node scripts/smoke-provider-ui.mjs`,
+  `node scripts/smoke-codex-observer-ui.mjs` and `git diff --check` passing.
+  This documentation pass reran `npm test` 442/442, `npm run typecheck` and
+  `npm run smoke:providers` (which includes the production build) at 1440px,
+  390px, 820px touch and the empty-workspace fixture; all passed. The smoke
+  asserts the start-panel scope, one accent CTA and no second `Add host`, no
+  composer while no session
+  is selected, no `.recent-sessions`, filtered no-result copy plus
+  `Clear search`, the mobile drawer's retained `Clear search`, and the ordinary
+  More actions disclosure with `aria-controls` where `Escape` closes it and
+  restores trigger focus. Unit tests cover the first-frame pending probe block,
+  the probe-failure warning, the failed Workspace mapping and the SSH path
+  label. Browser smoke and unit coverage only: no Tauri launch or install,
+  physical touch device or real isolated-new-user Hub click-through was used.
+  WP1.5b therefore stays In Progress: the real new-user Hub click-through and
+  the Tauri first-launch isolation acceptance are still missing.

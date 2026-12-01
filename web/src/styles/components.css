@@ -479,6 +479,75 @@
   display: inline-flex;
 }
 
+.empty-state__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.codex-readiness {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0 0 9px;
+  padding: 8px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  font-size: 11px;
+  min-width: 0;
+}
+
+.codex-readiness__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.codex-readiness__label {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.codex-readiness--ok .codex-readiness__label {
+  color: var(--ok);
+}
+
+.codex-readiness--warn .codex-readiness__label {
+  color: var(--warn);
+}
+
+.codex-readiness--error .codex-readiness__label {
+  color: var(--danger-text);
+}
+
+.codex-readiness__detail {
+  color: var(--muted);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.codex-readiness__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--muted);
+  font-family: var(--mono-font);
+  font-size: 10px;
+  min-width: 0;
+}
+
+.codex-readiness__meta span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .spinner {
   display: inline-block;
   border: 1.5px solid var(--line);
@@ -3746,6 +3815,154 @@ body {
 .workbench-empty {
   align-items: flex-start;
   overflow-y: auto;
+}
+
+/* The rail is hidden below 1024px. Keep the partial-index warning reachable
+   without opening the drawer, and let the rail own it on desktop. */
+.workbench-index-warning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.workbench-index-warning span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+@media (min-width: 1024px) {
+  .workbench-index-warning {
+    display: none;
+  }
+}
+
+/* One primary action and an explicit scope before a conversation is open. */
+.workbench-start {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  width: min(560px, calc(100% - 48px));
+  margin: clamp(32px, 9vh, 88px) auto 36px;
+  min-width: 0;
+}
+
+.workbench-start__scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+  min-width: 0;
+}
+
+.workbench-start__scope svg {
+  color: var(--faint);
+}
+
+.workbench-start h1 {
+  margin: 0;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.workbench-start__detail {
+  margin: 0;
+  max-width: 52ch;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.workbench-start__loading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.workbench-start .button {
+  align-self: flex-start;
+  height: 30px;
+  margin-top: 2px;
+}
+
+.session-actions {
+  position: relative;
+  display: inline-flex;
+}
+
+.session-actions__menu {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-width: 184px;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
+}
+
+.session-actions__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: left;
+  min-width: 0;
+}
+
+.session-actions__item svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.session-actions__item span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-actions__item:hover,
+.session-actions__item:focus-visible {
+  background: var(--hover);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .session-actions__menu {
+    min-width: 200px;
+  }
+
+  .session-actions__item {
+    min-height: 44px;
+  }
+
+  .workbench-start .button {
+    height: 44px;
+  }
 }
 
 .recent-sessions {

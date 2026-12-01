@@ -1,5 +1,123 @@
 # 开发进度
 
+- 2026-12-01 P1 Workspace verification 成功/失败竞态保护 + Windows 0.1.15 候选（提交并推送）：
+  验证路由在 bounded probe 前记录 Host `updatedAt`、Workspace 身份与 `cwd`、
+  PathMapping 快照。成功分支通过 `commitVerifiedPathReport` 先复核这些状态仍当前，
+  否则返回 `409 { code: "conflict" }`，不保存 verified、不更新 Host
+  platform/caseSensitivity/homePath、不删除媒体 refs；成功响应重新读取写入后的
+  Workspace 与 PathMapping。失败分支复用同一复核：确定性路径拒绝仍可记录 failed 并
+  撤销 verified；非确定性失败保留已有 verified 映射和媒体 refs；迟到失败不会覆盖
+  探测期间发生的 Host/Workspace/映射变化。真实桌面首启仍是独立未完成验收。
+  同一 Host 上两个 Workspace 并行 Verify 时，后完成者可能因 Host `updatedAt` 已变
+  收到 `409 conflict`，可安全重试；这是刻意的 fail-closed 取舍，P2 跟进为按 Host
+  语义合并写回，不牺牲映射与媒体安全。
+  验证：`server/test/workspace-verify-race.test.ts` 8/8（Host 编辑、映射更新、
+  Workspace 删除/迁移/`cwd` 变化、Host disable、identity 重配、正常提交）；
+  `npm test` 453/453、`npm run typecheck`、`npm run build`、
+  `npm run smoke:providers`（Edge 1440px/390px/820px touch、empty workspace、
+  search-state copy、partial-index warning）与 `git diff --check` 通过。
+  Windows 0.1.15 MSI/NSIS 位于 `artifacts/windows-0.1.15-20261201/`（本地忽略
+  目录），MSI SHA-256
+  `0f084b0f89e0df32c11d662af89dfcfffd4927d72852887a781ea42b921627eb`，
+  `SHA256SUMS` 与 `acceptance.json` 一致；MSI 14/14 隔离验收、unsigned、未注册
+  安装、未启动桌面 App，本地试用可用。真实桌面首启/点击流仍未验收（浏览器子任务
+  仍在跑）。
+- 2026-12-01 WP1.5b verification/readiness 契约与窄屏 UI 修复（随本轮提交；仅单元测试与
+  浏览器 smoke）：
+  ConsoleView 在无选中会话时，只有搜索/筛选生效且匹配数为 0 才显示
+  `No matching sessions`；存在匹配时显示 `No session open` 并使用实际会话计数。
+  窄屏 drawer 关闭时不再隐藏索引部分失败警告：主工作区提供摘要和 Retry，1024px
+  以上隐藏该重复提示，桌面仍由 rail 展示。NewSessionDialog 对
+  offline/auth-required Workspace 隐藏 Verify workspace，文案要求先重连或登录后
+  手动验证，不再承诺重连后自动验证；已有 verified 映射继续展示持久化状态。
+  服务端 P1 修复：失败结果仍可记录为 failed，但只有 `invalid_path`、
+  `path_unverified`、`path_outside_scope` 这类确定性路径拒绝才能覆盖已有 verified
+  映射并删除媒体 refs；transport、auth、capability 等非确定性失败返回错误但保留
+  已有 verified 映射。验证前读取 Host
+  `updatedAt` 与 PathMapping 行，结束时复核，迟到结果不能覆盖更新后的映射或 Host
+  编辑。readiness 自动 probe 发送 `force:false` 复用 60 秒有效缓存；Check again
+  发送 `force:true` 强制刷新。Host 配置变更推进 probe epoch，旧配置的缓存和
+  in-flight 结果不会复用。API 契约见 `docs/API.md`。
+  验证：`npm test` 445/445（该切片时点；本轮全量见上方 453/453）、`npm run typecheck`、`npm run smoke:providers`
+  （含生产构建；1440px/390px/820px touch、empty workspace、搜索命中计数和窄屏
+  索引警告场景）通过；定向 `server/test/api.test.ts` 1/1、
+  `server/test/provider-probe.test.ts` 8/8 通过；`git diff --check` 通过。
+  边界：WP1.5b 仍为 In Progress；真实隔离新用户 Hub 点击流（含 CLI 缺失/未登录
+  修复后重试）和 Tauri 正式首启隔离验收仍未完成。未使用真实凭据、真实 CLI probe
+  或模型请求；随本轮 commit/push。
+- 2026-12-01 WP1.5b UI 空态与 session 菜单收敛（随本轮提交；仅单元测试与浏览器 smoke）：
+  ConsoleView 主空态不再渲染 `Recent sessions` 列表，改为单一
+  `workbench-start` 面板：`Projects` + 当前 scope Host（无启用 Host 时为
+  `No active host`）的 scope 行、一个标题、一句说明和恰好一个 accent CTA
+  （无配置或未启用 Host 时 `Set up this computer`，有启用 Host 但无打开会话时
+  `New session`，搜索中 `Clear search`）；主面板不重复列会话，也未在 setup CTA 旁再放
+  `Add host`。会话头桌面保留 artifacts/terminal 直接图标入口，各自打开右侧
+  inspector；Claude 无 artifacts，terminal 仅在已验证终端模式显示。Fork、
+  Web services、activity 等次要会话动作收进单个 `More session actions` 图标
+  菜单，暴露 `aria-expanded`，`Escape` 与菜单外 pointer 按下关闭。不改 API、
+  会话状态、Provider 行为或 rail 交互。验证：定向 `codex-readiness` /
+  `workspace-verification` / `workbench-layout` 单元测试 24/24；文档同步时
+  复跑 `npm test` 442/442、`npm run typecheck`、`npm run smoke:providers`
+  （含生产构建）在 Edge 1440px/390px/820px touch 与 empty workspace fixture
+  通过，断言 scope 行、单一 accent CTA、无 `Add host`、空面板无
+  `.recent-sessions`（1024px/390px）、头部 3 个图标按钮和 More 菜单 3 项可
+  Escape 关闭。边界：仅浏览器 smoke/单元测试，未安装或启动 WinApp、未使用
+  物理触控设备、未跑真实隔离新用户 Hub 点击流。设计参考（只读公开
+  文档，未运行原项目 UI）：T3 Code 把 archive 作为显式生命周期、以单一
+  command palette 管线程与环境，队列/steer 是每客户端默认
+  https://github.com/pingdotgg/t3code/blob/main/docs/user/thread-sidebar.md
+  https://github.com/pingdotgg/t3code/blob/main/docs/user/composer.md
+  Paseo 以字重/颜色而非字号建立层级、每个 surface 至多一个 accent CTA、
+  触控目标 44pt，并把移动端左/右抽屉建模为单一 normalized position
+  https://github.com/getpaseo/paseo/blob/main/docs/design.md
+  https://github.com/getpaseo/paseo/blob/main/docs/mobile-panels.md
+  以上只作为已核对的原则引用，不等同本项目验收。
+- 2026-12-01 WP1.5b Windows 首次使用纵向切片（随本轮提交；未安装或启动 App）：
+  后端新增幂等 `POST /api/hosts/local-default`。`ensureDefaultLocalHost` 在 SQLite
+  immediate transaction 内复用用户首个 `kind=local` Host，或只插入一个
+  `{ name: "Local", kind: "local", enabled: true }`；重复调用返回同一 Host 与
+  `created=false`，并发重试不会产生第二个 Local Host。若已存在的 Local Host 被
+  disabled，该显式恢复动作会重新启用它并返回 `restored=true`；无启用 Host 时
+  ConsoleView 仍显示 “Set up this computer”，避免恢复流程假成功或丢失入口。该动作
+  只由显式首次使用入口或 API 触发，不在 setup、login、页面挂载时隐式写库。首次
+  设置提交遇到已有管理员时返回 `409`，Web 端改为显示“设置已完成，请登录”并提供
+  返回登录页的入口。
+  `ProviderProbe` 增加可选 `loginStatus`：Codex 在 local/SSH Host 上通过既有注入
+  runner 再执行一次有界 `<cli> login status`。先匹配 not-logged-in 文本再判断退出码，
+  因此“exit 0 + Not logged in”不再误报 `authenticated`；只有明确的 logged-in 文本
+  才算 `authenticated`，裸 exit 0 视为 `unknown`。原始 stdout/stderr 和 API key 文本
+  都不返回客户端，结果沿用 60 秒缓存。Host 配置变更会推进 probe epoch 并清掉缓存与
+  in-flight 引用，旧配置上的慢探测不能加入或回写新配置的缓存。该字段只表示 CLI
+  登录态，不代表网络或模型可用。
+  SSH Host 上 Gateway 本机 `ssh` 可执行文件缺失/不可执行（例如 `spawn ssh ENOENT`）
+  归为 `availability=unknown`，表示 transport 未启动、远端 CLI 尚未被检查；远端
+  shell 真正返回 `command not found` 才归为 `missing`，避免误导用户去远端安装 Codex。
+  新建 Codex 会话前，NewSessionDialog 对 local/SSH Host 显式执行该 probe，展示 CLI
+  版本、配置路径（SSH 空值为 Host 默认 CLI，local 为 Gateway 默认）与登录态，并提供
+  Check again。loading 与 CLI 缺失会阻断创建并给出安装/配置指引；probe 错误、未登录、
+  未知可用性或未知登录态只显示警告而不硬锁 session，因为 CLI 可能通过 API key 或
+  环境认证，Host 仍在真正
+  启动时校验。authenticated 文案明确说明模型与网络可达性要到发送请求时才检查。无
+  Host 时 ConsoleView 提供 “Set up this computer” 幂等入口；手动 Add host 保留在
+  Projects/rail 中，空态不重复第二个入口；不自动创建 Host。Workspace 选择现在直接
+  显示 verified/unverified/failed 状态：未 verified 时禁用 Create session 并提供
+  Verify workspace 按钮，不再等提交后才失败。
+  本轮修复后的边界：NewSessionDialog 首帧与 Host 切换时把 probe pending 记为
+  loading 并 fail-closed，上一 Host 的 settled 结果不能解除新 Host 的阻断；
+  Verify workspace 失败后重新读取 `/api/workspaces`，展示 adapter 已持久化的
+  failed 映射而不是保留旧行，刷新失败单独显示警告；SSH Host 上空 `codexBin`
+  文案为 `Path Host default CLI`，local/其他 Host 仍为 `Path Gateway
+  default`，避免把 Gateway 路径说成远端路径。
+  测试：新增 `web/test/codex-readiness.test.ts` 并注册到 `npm test`；
+  provider-probe 覆盖 authenticated/unauthenticated/unknown、exit 0 假阳性、配置
+  变更竞态与无原始输出泄漏；API fixture 覆盖 local-default 的 `created=true/false`、
+  disabled Local Host `restored=true` 和 `loginStatus` 形状；workspace verification
+  测试覆盖未验证 Workspace 在提交前阻断。`npm test`、`npm run typecheck`、
+  `npm run build`、`git diff --check` 结果见本轮终端。边界：WP1.5b 整体仍未完成；
+  没有使用真实凭据、真实 Codex CLI probe 或模型请求；真实隔离新用户 Hub 点击流
+  （含 CLI 缺失/未登录修复后重试）仍未验收，Tauri 首次启动隔离验收仍未实现。
+  GitHub：Issue #17、Milestone M1、Project In Progress 随本轮 commit/push 同步；
+  仍为 In Progress。
 - 2026-12-01 Windows `0.1.14` 可试用候选（MSI 通过 14/14 隔离验收；未注册安装或启动 App）：
   版本从 `0.1.13` 升至 `0.1.14`，同步 `package.json`、`package-lock.json` 两处、
   `src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 自有包块与 `src-tauri/tauri.conf.json`。
@@ -15,7 +133,9 @@
   使用隔离端口 `23994` 与临时 `CODEX_HUB_DATA`。现有 App PID 7620 和既有 8060
   Gateway 未触碰，未注册式安装、未启动 Tauri App；NSIS 未运行，因此本候选不等于正式
   Release，也未覆盖安装/升级/卸载及托盘、快捷键和桌面 WebView 运行态。
-  构建日志与 JSON 验收报告位于 `artifacts/windows-0.1.14-20261201/`（本地忽略目录）。
+  构建日志、两个安装包与 `SHA256SUMS` 位于
+  `artifacts/windows-0.1.14-20261201/`（本地忽略目录）；验收 JSON 只在终端返回，
+  未保存为文件。
   只读使用性审阅指出，首次创建管理员后仍需手工添加本机 Host，且 Codex CLI 存在/登录
   尚无安装后就绪引导；下一步优先完成开发计划中的 WP1.5b。
 - 2026-12-01 WP6.2b 显式 turn 活动与托盘完成/运行计数（commit `12b332c` 已推送；未安装/启动 App）：

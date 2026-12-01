@@ -2786,6 +2786,48 @@ export function insertHost(userId: string, id: string, config: HostConfig): Host
   return { id, userId, config, createdAt: now, updatedAt: now };
 }
 
+/**
+ * Explicit recovery path for first use: return the user's first Local Host or
+ * atomically insert one default. A Local Host that still exists but was
+ * disabled is re-enabled so the caller gets a usable entry instead of a silent
+ * success that leaves the only Host hidden. The immediate transaction keeps
+ * concurrent retries from creating a second Local Host.
+ */
+export function ensureDefaultLocalHost(
+  userId: string,
+): { host: HostRow; created: boolean; restored: boolean } {
+  return inImmediateTransaction(() => {
+    const rows = db
+      .prepare("SELECT * FROM hosts WHERE user_id = ? ORDER BY created_at ASC")
+      .all(userId) as Record<string, unknown>[];
+    const existing = rows.map(rowToHost).find((host) => host.config.kind === "local");
+    if (existing) {
+      if (existing.config.enabled === false) {
+        const config = { ...existing.config, enabled: true };
+        const updatedAt = Math.max(Date.now(), existing.updatedAt + 1);
+        db.prepare("UPDATE hosts SET config = ?, updated_at = ? WHERE user_id = ? AND id = ?").run(
+          JSON.stringify(config),
+          updatedAt,
+          userId,
+          existing.id,
+        );
+        return {
+          host: { ...existing, config, updatedAt },
+          created: false,
+          restored: true,
+        };
+      }
+      return { host: existing, created: false, restored: false };
+    }
+    const host = insertHost(userId, crypto.randomUUID(), {
+      name: "Local",
+      kind: "local",
+      enabled: true,
+    });
+    return { host, created: true, restored: false };
+  });
+}
+
 export function updateHost(userId: string, id: string, config: HostConfig): HostRow | null {
   return inImmediateTransaction(() => {
     const current = db.prepare(

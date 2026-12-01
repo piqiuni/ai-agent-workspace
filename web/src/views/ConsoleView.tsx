@@ -7,12 +7,15 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
+  Folder,
   Globe,
   GitBranch,
   GitFork,
   Inbox,
   ListFilter,
   Menu,
+  Monitor,
+  MoreHorizontal,
   PanelRight,
   PanelRightClose,
   Plus,
@@ -78,8 +81,7 @@ import { Rail } from '../components/Rail';
 import { Transcript } from '../components/Transcript';
 import { TerminalPanel } from '../components/TerminalPanel';
 import { CodexObserverPanel } from '../components/CodexObserverPanel';
-import { RecentSessions } from '../components/RecentSessions';
-import { EmptyState, IconButton, Spinner, StatusDot } from '../components/ui';
+import { IconButton, Spinner, StatusDot } from '../components/ui';
 import { HostDialog } from './HostDialog';
 import { ApprovalInboxDialog } from './ApprovalInboxDialog';
 import { DelegationReviewDialog } from './DelegationReviewDialog';
@@ -262,6 +264,8 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [showActivity, setShowActivity] = useState(false);
   const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [localSetupBusy, setLocalSetupBusy] = useState(false);
+  const [sessionActionsOpen, setSessionActionsOpen] = useState(false);
   const [hostDialog, setHostDialog] = useState<{ host: Host | null } | null>(null);
   const [forkDialog, setForkDialog] = useState<
     | { kind: 'create'; hostId: string; source: SessionSummary }
@@ -407,6 +411,24 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       setError(messageOf(cause, 'Could not load hosts'));
     } finally {
       setHostsLoading(false);
+    }
+  };
+
+  const setUpLocalHost = async () => {
+    if (localSetupBusy) return;
+    setLocalSetupBusy(true);
+    setError('');
+    try {
+      const result = await api.ensureLocalHost();
+      setHosts((current) =>
+        current.some((entry) => entry.id === result.host.id)
+          ? current.map((entry) => (entry.id === result.host.id ? result.host : entry))
+          : [...current, result.host],
+      );
+    } catch (cause) {
+      setError(messageOf(cause, 'Could not set up this computer'));
+    } finally {
+      setLocalSetupBusy(false);
     }
   };
 
@@ -1096,6 +1118,63 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const selectedHost = hosts.find((host) => host.id === selectedHostId) ?? null;
 
   const visibleHosts = hosts.filter((host) => host.enabled !== false);
+  const scopeProjectName =
+    projectFilter === 'all'
+      ? 'All projects'
+      : logicalProjects.find((project) => project.id === projectFilter)?.name ?? 'Selected project';
+  const scopeHostName =
+    hostFilter === 'all'
+      ? 'All hosts'
+      : hosts.find((host) => host.id === hostFilter)?.name ?? 'Unavailable host';
+  const scopeLabel = `Projects · ${scopeProjectName} · ${
+    visibleHosts.length === 0 ? 'No active hosts' : scopeHostName
+  }`;
+  const hasSearch = search.trim().length > 0;
+  const filtersActive =
+    providerFilter !== 'all' ||
+    statusFilter !== 'all' ||
+    projectFilter !== 'all' ||
+    hostFilter !== 'all';
+  const hasQuery = hasSearch || filtersActive;
+  const visibleSessionCount = visibleHosts.reduce(
+    (total, host) => total + (sessionsByHost.get(host.id)?.length ?? 0),
+    0,
+  );
+  const loadedHostLabel = `${visibleHosts.length} loaded host${visibleHosts.length === 1 ? '' : 's'}`;
+  const loadedSessionLabel = `${visibleSessionCount} session${visibleSessionCount === 1 ? '' : 's'}`;
+  const matchVerb = visibleSessionCount === 1 ? 'matches' : 'match';
+  const matchEmpty = hasQuery && visibleSessionCount === 0;
+
+  const clearSessionFilters = () => {
+    setHostFilter('all');
+    setProviderFilter('all');
+    setStatusFilter('all');
+    setProjectFilter('all');
+  };
+  useEffect(() => {
+    setSessionActionsOpen(false);
+  }, [selectedHostId, selectedSessionId]);
+
+  useEffect(() => {
+    if (!sessionActionsOpen) return;
+    const close = () => setSessionActionsOpen(false);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        close();
+        document.getElementById('session-actions-trigger')?.focus();
+      }
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target?.closest('.session-actions')) close();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [sessionActionsOpen]);
 
   const setHostEnabled = async (host: Host, enabled: boolean): Promise<Host> => {
     const result = await api.updateHost(host.id, { enabled });
@@ -1430,11 +1509,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             ) : (
               <>
                 <div className="workbench-title-line">
-                  <SquareTerminal size={14} aria-hidden="true" />
-                  <span className="workbench-title-text">Codex</span>
+                  <Folder size={14} aria-hidden="true" />
+                  <span className="workbench-title-text">Projects</span>
                 </div>
                 <div className="workbench-meta">
-                  {hostsLoading ? 'Loading hosts' : `${visibleHosts.length} hosts`}
+                  {hostsLoading ? 'Loading hosts' : scopeLabel}
                 </div>
               </>
             )}
@@ -1483,59 +1562,102 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             ) : null}
             {session ? (
               <>
-                {selectedForkOrigin?.id ? (
-                  <IconButton
-                    icon={GitBranch}
-                    label="Fork details"
-                    onClick={() => setForkDialog({ kind: 'details', forkId: selectedForkOrigin.id })}
-                  />
-                ) : null}
-                {provider === 'codex' || provider === 'agy' ? (
-                  <IconButton
-                    icon={GitFork}
-                    label="Fork conversation"
-                    onClick={() => {
-                      if (!selectedHostId) return;
-                      setForkDialog({
-                        kind: 'create',
-                        hostId: selectedHostId,
-                        source: {
-                          ...session,
-                          provider,
-                          hostId: selectedHostId,
-                          nativeId: selectedAgyId ?? session.nativeId ?? selectedSessionId ?? undefined,
-                        },
-                      });
-                    }}
-                  />
+                {selectedForkOrigin?.id ||
+                provider === 'codex' ||
+                provider === 'agy' ||
+                !selectedClaude ? (
+                  <div className="session-actions">
+                    <IconButton
+                      id="session-actions-trigger"
+                      icon={MoreHorizontal}
+                      label="More session actions"
+                      aria-expanded={sessionActionsOpen}
+                      aria-controls="session-actions-menu"
+                      onClick={() => setSessionActionsOpen((open) => !open)}
+                    />
+                    {sessionActionsOpen ? (
+                      <div className="session-actions__menu" id="session-actions-menu">
+                        {selectedForkOrigin?.id ? (
+                          <button
+                            type="button"
+                            className="session-actions__item"
+                            onClick={() => {
+                              setSessionActionsOpen(false);
+                              setForkDialog({ kind: 'details', forkId: selectedForkOrigin.id });
+                            }}
+                          >
+                            <GitBranch size={14} aria-hidden="true" />
+                            <span>Fork details</span>
+                          </button>
+                        ) : null}
+                        {provider === 'codex' || provider === 'agy' ? (
+                          <button
+                            type="button"
+                            className="session-actions__item"
+                            onClick={() => {
+                              setSessionActionsOpen(false);
+                              if (!selectedHostId) return;
+                              setForkDialog({
+                                kind: 'create',
+                                hostId: selectedHostId,
+                                source: {
+                                  ...session,
+                                  provider,
+                                  hostId: selectedHostId,
+                                  nativeId:
+                                    selectedAgyId ?? session.nativeId ?? selectedSessionId ?? undefined,
+                                },
+                              });
+                            }}
+                          >
+                            <GitFork size={14} aria-hidden="true" />
+                            <span>Fork conversation</span>
+                          </button>
+                        ) : null}
+                        {!selectedClaude ? (
+                          <>
+                            <button
+                              type="button"
+                              className="session-actions__item"
+                              onClick={() => {
+                                setSessionActionsOpen(false);
+                                setServicesOpen(true);
+                              }}
+                            >
+                              <Globe size={14} aria-hidden="true" />
+                              <span>Web services</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="session-actions__item"
+                              onClick={() => {
+                                setSessionActionsOpen(false);
+                                setShowActivity((current) => !current);
+                              }}
+                            >
+                              <ListFilter size={14} aria-hidden="true" />
+                              <span>{showActivity ? 'Hide activity' : 'Show activity'}</span>
+                            </button>
+                          </>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
                 ) : null}
                 {!selectedClaude ? (
-                  <>
-                    <IconButton
-                      icon={Globe}
-                      label="Web services"
-                      variant={servicesOpen ? 'solid' : 'ghost'}
-                      onClick={() => setServicesOpen(true)}
-                    />
-                    <IconButton
-                      icon={ListFilter}
-                      label={showActivity ? 'Hide activity' : 'Show activity'}
-                      onClick={() => setShowActivity((current) => !current)}
-                    />
-                    <IconButton
-                      icon={artifactOpen && panelMode === 'artifacts' ? PanelRightClose : PanelRight}
-                      label={artifactOpen && panelMode === 'artifacts' ? 'Hide artifacts' : 'Show artifacts'}
-                      variant={artifactOpen && panelMode === 'artifacts' ? 'solid' : 'ghost'}
-                      onClick={() => {
-                        if (artifactOpen && panelMode === 'artifacts') {
-                          setArtifactOpen(false);
-                          return;
-                        }
-                        setPanelMode('artifacts');
-                        setArtifactOpen(true);
-                      }}
-                    />
-                  </>
+                  <IconButton
+                    icon={artifactOpen && panelMode === 'artifacts' ? PanelRightClose : PanelRight}
+                    label={artifactOpen && panelMode === 'artifacts' ? 'Hide artifacts' : 'Show artifacts'}
+                    variant={artifactOpen && panelMode === 'artifacts' ? 'solid' : 'ghost'}
+                    onClick={() => {
+                      if (artifactOpen && panelMode === 'artifacts') {
+                        setArtifactOpen(false);
+                        return;
+                      }
+                      setPanelMode('artifacts');
+                      setArtifactOpen(true);
+                    }}
+                  />
                 ) : null}
                 {!selectedClaude || claudeState?.mode === 'terminal' ? (
                   <IconButton
@@ -1559,6 +1681,19 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           </div>
         </header>
 
+        {indexWarning && !sessionsLoading ? (
+          <div className="workbench-index-warning" title={indexWarning.detail}>
+            <span>{indexWarning.summary}</span>
+            <button
+              type="button"
+              className="button button--small"
+              onClick={() => setSessionsReloadKey((key) => key + 1)}
+            >
+              Retry
+            </button>
+          </div>
+        ) : null}
+
         {error ? (
           <div className="console-error">
             <span>{error}</span>
@@ -1568,31 +1703,97 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
 
         {!selectedSessionId || !selectedHostId ? (
           <div className="workbench-empty">
-            {hosts.length === 0 ? (
-              <EmptyState
-                action={
+            {hostsLoading ? (
+              <span className="session-loading">
+                <Spinner />
+                Loading hosts
+              </span>
+            ) : hosts.length === 0 || visibleHosts.length === 0 ? (
+              <section className="workbench-start" aria-label="Workspace overview">
+                <p className="workbench-start__scope">
+                  <Folder size={13} aria-hidden="true" />
+                  <span>Projects</span>
+                  <span aria-hidden="true">·</span>
+                  <Monitor size={13} aria-hidden="true" />
+                  <span>{visibleHosts.length === 0 ? 'No active host' : scopeHostName}</span>
+                </p>
+                <h1>{hosts.length === 0 ? 'No hosts configured' : 'No active hosts'}</h1>
+                <p className="workbench-start__detail">
+                  {hosts.length === 0
+                    ? 'Set up this computer to use the local Codex runtime, or add a host from Projects.'
+                    : 'Enable a host in Projects, or set up this computer to start a session.'}
+                </p>
+                <button
+                  type="button"
+                  className="button button--small button--accent"
+                  disabled={localSetupBusy}
+                  onClick={() => void setUpLocalHost()}
+                >
+                  {localSetupBusy ? <Spinner /> : null}
+                  Set up this computer
+                </button>
+              </section>
+            ) : (
+              <section className="workbench-start" aria-label="Workspace overview">
+                <p className="workbench-start__scope">
+                  <Folder size={13} aria-hidden="true" />
+                  <span>Projects</span>
+                  <span aria-hidden="true">·</span>
+                  <Monitor size={13} aria-hidden="true" />
+                  <span>{scopeHostName}</span>
+                </p>
+                <h1>
+                  {matchEmpty
+                    ? 'No matching sessions'
+                    : visibleSessionCount > 0
+                      ? 'No session open'
+                      : archivedView
+                        ? 'No archived sessions'
+                        : 'No sessions yet'}
+                </h1>
+                <p className="workbench-start__detail">
+                  {matchEmpty
+                    ? `${loadedSessionLabel} ${matchVerb} the current search and filters across ${loadedHostLabel}.`
+                    : visibleSessionCount > 0
+                      ? hasQuery
+                        ? `${loadedSessionLabel} ${matchVerb} the current search and filters across ${loadedHostLabel}. Choose one in Projects.`
+                        : `${loadedSessionLabel} loaded across ${loadedHostLabel}. Choose one in Projects.`
+                      : archivedView
+                        ? `0 archived sessions across ${loadedHostLabel}.`
+                        : `0 sessions loaded from ${loadedHostLabel}. Start one in ${scopeHostName}.`}
+                </p>
+                {sessionsLoading ? (
+                  <p className="workbench-start__loading">
+                    <Spinner />
+                    Loading sessions
+                  </p>
+                ) : null}
+                {hasSearch ? (
                   <button
                     type="button"
                     className="button button--small button--accent"
-                    onClick={() => setHostDialog({ host: null })}
+                    onClick={() => setSearch('')}
                   >
-                    Add host
+                    Clear search
                   </button>
-                }
-              >
-                No hosts configured
-              </EmptyState>
-            ) : (
-              <RecentSessions
-                hosts={visibleHosts}
-                sessionsByHost={sessionsByHost}
-                loading={sessionsLoading}
-                archived={archivedView}
-                warning={indexWarning}
-                onRetry={() => setSessionsReloadKey((key) => key + 1)}
-                onSelect={selectSession}
-                onNew={() => setNewSessionOpen(true)}
-              />
+                ) : filtersActive ? (
+                  <button
+                    type="button"
+                    className="button button--small button--accent"
+                    onClick={clearSessionFilters}
+                  >
+                    Clear filters
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="button button--small button--accent"
+                    onClick={() => setNewSessionOpen(true)}
+                  >
+                    New session
+                  </button>
+                )}
+              </section>
             )}
           </div>
         ) : sessionLoading && structure.length === 0 ? (
@@ -1649,7 +1850,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               <span className="composer-readonly-detail">Checking Claude terminal capability...</span>
             )}
           </div>
-        ) : (
+        ) : selectedHostId && selectedSessionId ? (
           <Composer
             hostId={selectedHostId}
             sessionId={selectedSessionId}
@@ -1661,7 +1862,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             sessionEffort={session?.reasoningEffort ?? null}
             cwd={session?.cwd ?? null}
           />
-        )}
+        ) : null}
       </main>
 
       {artifactOpen && session && (!selectedClaude || panelMode === 'terminal') ? (

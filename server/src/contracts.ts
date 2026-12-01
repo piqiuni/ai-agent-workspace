@@ -30,10 +30,16 @@ export type ProviderRuntimeStatus = "unknown" | "online" | "offline" | "auth-req
  */
 export type ProviderProbeAvailability = "available" | "missing" | "unsupported" | "unknown";
 
+/** CLI login state reported by a bounded `<cli> login status`; never a model
+ * or network reachability claim. */
+export type ProviderLoginStatus = "authenticated" | "unauthenticated" | "unknown";
+
 export interface ProviderProbe {
   provider: ProviderId;
   availability: ProviderProbeAvailability;
   version: string | null;
+  /** Additive Codex CLI login state; `null` for other Providers and skipped probes. */
+  loginStatus?: ProviderLoginStatus | null;
   probedAt: number;
   expiresAt: number;
   error: string | null;

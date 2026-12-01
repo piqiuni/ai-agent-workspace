@@ -10,6 +10,7 @@ import {
   type HostProviderCapability,
   type HostRecommendation,
   type ProviderId,
+  type ProviderProbe,
   type Workspace,
 } from '../lib/api';
 import { FieldError, IconButton, Spinner } from '../components/ui';
@@ -19,6 +20,11 @@ import {
   recommendationScoreLabel,
 } from '../lib/hostRecommendation';
 import { newSessionScope, projectLaunchGate } from '../lib/newSessionScope';
+import { codexCliPathLabel, codexReadinessView } from '../lib/codexReadiness';
+import {
+  describeWorkspaceVerification,
+  workspaceLaunchGate,
+} from '../lib/workspaceVerification';
 
 type CreatableProvider = 'codex' | 'agy';
 type PermissionMode = 'default' | 'readonly' | 'workspace' | 'full';
@@ -65,6 +71,12 @@ function messageOf(cause: unknown, fallback: string): string {
   if (cause instanceof ApiError) return cause.message;
   if (cause instanceof Error && cause.message) return cause.message;
   return fallback;
+}
+
+function loginStatusLabel(status: ProviderProbe['loginStatus'] | undefined): string {
+  if (status === 'authenticated') return 'Login signed in';
+  if (status === 'unauthenticated') return 'Login not signed in';
+  return 'Login unknown';
 }
 
 export function NewSessionDialog({
@@ -117,6 +129,14 @@ export function NewSessionDialog({
   const [permission, setPermission] = useState<PermissionMode>('readonly');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [codexProbe, setCodexProbe] = useState<ProviderProbe | null>(null);
+  const [codexProbeHostId, setCodexProbeHostId] = useState<string | null>(null);
+  const [codexProbeLoading, setCodexProbeLoading] = useState(false);
+  const [codexProbeError, setCodexProbeError] = useState('');
+  const [codexProbeAttempt, setCodexProbeAttempt] = useState(0);
+  const [codexProbeForce, setCodexProbeForce] = useState(false);
+  const [workspaceVerifyBusy, setWorkspaceVerifyBusy] = useState(false);
+  const [workspaceVerifyError, setWorkspaceVerifyError] = useState('');
 
   const scope = useMemo(
     () => newSessionScope(projects, initialProjectId, hosts, workspaces),
@@ -148,6 +168,72 @@ export function NewSessionDialog({
   const selectedHost = providerHosts.find((host) => host.id === hostId) ?? null;
   const hostWorkspaces = scope.workspaces.filter((workspace) => workspace.hostId === hostId);
   const selectedWorkspace = hostWorkspaces.find((workspace) => workspace.id === workspaceId) ?? null;
+  const workspaceReadiness = selectedWorkspace
+    ? describeWorkspaceVerification(selectedHost ?? undefined, selectedWorkspace)
+    : null;
+  const workspaceGate = workspaceLaunchGate(selectedHost ?? undefined, selectedWorkspace);
+  const codexProbeable =
+    provider === 'codex' &&
+    (selectedHost?.kind === 'local' || selectedHost?.kind === 'ssh');
+  const requestedProbeHostId = codexProbeable ? selectedHost?.id ?? null : null;
+  // A probe result is only valid for the Host it was requested for; never let
+  // a previous Host's authenticated result unblock a new selection.
+  const activeProbe =
+    codexProbeHostId === requestedProbeHostId ? codexProbe : null;
+  const codexProbePending =
+    codexProbeable && codexProbeHostId !== requestedProbeHostId;
+  const codexProbeInFlight = codexProbeLoading || codexProbePending;
+  const readiness = codexReadinessView(codexProbeable ? activeProbe : null, {
+    loading: codexProbeLoading,
+    error: codexProbeError,
+    probeable: codexProbeable,
+    hostName: selectedHost?.name ?? 'this Host',
+    codexBin: selectedHost?.codexBin ?? '',
+    requestedHostId: requestedProbeHostId,
+    settledHostId: codexProbeHostId,
+  });
+  const readinessBlocked = provider === 'codex' && readiness.blocked;
+  const showWorkspaceReadiness =
+    workspaceReadiness !== null &&
+    (workspaceGate.blocked || workspaceReadiness.state === 'verified');
+
+  useEffect(() => {
+    if (!requestedProbeHostId) {
+      setCodexProbe(null);
+      setCodexProbeHostId(null);
+      setCodexProbeLoading(false);
+      setCodexProbeError('');
+      return;
+    }
+    let active = true;
+    setCodexProbe(null);
+    setCodexProbeLoading(true);
+    setCodexProbeError('');
+    const force = codexProbeForce;
+    void api
+      .probeProvider(requestedProbeHostId, 'codex', { force })
+      .then((result) => {
+        if (active) {
+          setCodexProbeHostId(requestedProbeHostId);
+          setCodexProbe(result);
+        }
+      })
+      .catch((cause: unknown) => {
+        if (active) {
+          setCodexProbeHostId(requestedProbeHostId);
+          setCodexProbeError(messageOf(cause, 'Could not check the Codex CLI login state'));
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setCodexProbeLoading(false);
+          setCodexProbeForce(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [requestedProbeHostId, codexProbeAttempt]);
 
   useEffect(() => {
     let active = true;
@@ -276,6 +362,7 @@ export function NewSessionDialog({
     providerChanged.current = true;
     setProvider(next as CreatableProvider);
     setError('');
+    setWorkspaceVerifyError('');
     setModelId('');
     setWorkspaceId('');
   };
@@ -286,10 +373,19 @@ export function NewSessionDialog({
     setWorkspaceId('');
     setModelId('');
     setError('');
+    setWorkspaceVerifyError('');
   };
 
   const create = async () => {
     if (!selectedHost || !canStartOnHost(selectedHost) || busy) return;
+    if (readinessBlocked) {
+      setError(readiness.detail);
+      return;
+    }
+    if (workspaceGate.blocked) {
+      setError(workspaceGate.message ?? 'This Workspace is not verified yet.');
+      return;
+    }
     if (launchGate.blocked) {
       setError(launchGate.message ?? 'This project cannot create a task yet.');
       return;
@@ -308,6 +404,35 @@ export function NewSessionDialog({
       setError(messageOf(cause, 'Could not create a session'));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const verifySelectedWorkspace = async () => {
+    if (!selectedWorkspace || workspaceVerifyBusy) return;
+    setWorkspaceVerifyBusy(true);
+    setWorkspaceVerifyError('');
+    try {
+      const result = await api.verifyWorkspace(selectedWorkspace.id);
+      setWorkspaces((current) =>
+        current.some((entry) => entry.id === result.workspace.id)
+          ? current.map((entry) => (entry.id === result.workspace.id ? result.workspace : entry))
+          : [...current, result.workspace],
+      );
+    } catch (cause) {
+      setWorkspaceVerifyError(messageOf(cause, 'Could not verify this Workspace'));
+      // The verify route persists the adapter's failed mapping before it
+      // rejects the request, so refresh instead of keeping the pre-verify row.
+      try {
+        const refreshed = await api.workspaces();
+        setWorkspaces(refreshed.workspaces);
+        setWorkspaceWarning('');
+      } catch (refreshCause) {
+        setWorkspaceWarning(
+          messageOf(refreshCause, 'Could not refresh workspaces after verification failed'),
+        );
+      }
+    } finally {
+      setWorkspaceVerifyBusy(false);
     }
   };
 
@@ -385,12 +510,45 @@ export function NewSessionDialog({
             <div className="field-error">{selectedHost.error || 'This host is unavailable.'}</div>
           ) : null}
 
+          {provider === 'codex' && selectedHost && codexProbeable ? (
+            <div
+              className={`codex-readiness codex-readiness--${readiness.tone}`}
+              role="group"
+              aria-label="Codex CLI readiness"
+            >
+              <div className="codex-readiness__head">
+                <span className="codex-readiness__label">{readiness.label}</span>
+                <button
+                  type="button"
+                  className="button button--small"
+                  disabled={codexProbeInFlight}
+                  onClick={() => {
+                    setCodexProbeForce(true);
+                    setCodexProbeAttempt((attempt) => attempt + 1);
+                  }}
+                >
+                  {codexProbeInFlight ? <Spinner /> : null}
+                  Check again
+                </button>
+              </div>
+              <div className="codex-readiness__detail">{readiness.detail}</div>
+              <div className="codex-readiness__meta">
+                <span>{activeProbe?.version ? `CLI ${activeProbe.version}` : 'CLI version unknown'}</span>
+                <span>{codexCliPathLabel(selectedHost.codexBin, selectedHost.kind)}</span>
+                <span>{loginStatusLabel(activeProbe?.loginStatus)}</span>
+              </div>
+            </div>
+          ) : null}
+
           <div className="form-row">
             <label className="field-label" htmlFor="new-session-workspace">Workspace</label>
             <select
               id="new-session-workspace"
               value={workspaceId}
-              onChange={(event) => setWorkspaceId(event.target.value)}
+              onChange={(event) => {
+                setWorkspaceId(event.target.value);
+                setWorkspaceVerifyError('');
+              }}
               disabled={workspacesLoading || !hostId}
             >
               {scope.project ? (
@@ -413,6 +571,34 @@ export function NewSessionDialog({
             </select>
           </div>
           {workspaceWarning ? <div className="field-hint">{workspaceWarning}</div> : null}
+          {showWorkspaceReadiness && workspaceReadiness ? (
+            <div
+              className={`codex-readiness codex-readiness--${
+                workspaceReadiness.tone === 'bad' ? 'error' : workspaceReadiness.tone
+              }`}
+              role="group"
+              aria-label="Workspace verification"
+            >
+              <div className="codex-readiness__head">
+                <span className="codex-readiness__label">{workspaceReadiness.label}</span>
+                {workspaceReadiness.canVerify ? (
+                  <button
+                    type="button"
+                    className="button button--small"
+                    disabled={workspaceVerifyBusy}
+                    onClick={() => void verifySelectedWorkspace()}
+                  >
+                    {workspaceVerifyBusy ? <Spinner /> : null}
+                    Verify workspace
+                  </button>
+                ) : null}
+              </div>
+              <div className="codex-readiness__detail">
+                {workspaceReadiness.detail ?? workspaceGate.message}
+              </div>
+            </div>
+          ) : null}
+          {workspaceVerifyError ? <div className="field-error">{workspaceVerifyError}</div> : null}
           {launchGate.message ? <div className="field-error">{launchGate.message}</div> : null}
 
           {provider === 'codex' ? (
@@ -480,7 +666,14 @@ export function NewSessionDialog({
           <button
             type="button"
             className="button button--small button--accent"
-            disabled={busy || !selectedHost || !canStartOnHost(selectedHost) || launchGate.blocked}
+            disabled={
+              busy ||
+              !selectedHost ||
+              !canStartOnHost(selectedHost) ||
+              launchGate.blocked ||
+              readinessBlocked ||
+              workspaceGate.blocked
+            }
             onClick={() => void create()}
           >
             {busy ? <Spinner /> : null}

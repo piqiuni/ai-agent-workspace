@@ -1,7 +1,7 @@
 # 开发计划
 
 - 更新时间：2026-12-01
-- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP6.3b 为最新失败且 enabled 的 Host 增加手动 Reconnect，WP5.3c-1 的 Host 恢复历史与 WP5.3c-2 的显式 Provider turn 失败事件历史已完成，未观测通知仍不由快照补猜；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同、WP5.2a 设备配对只读 Settings 切片已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP4.4 HostDialog 资源自动刷新、WP4.5c Agent Host 推荐候选与排除原因、WP5.3c-2 Provider turn 终态失败历史已实现并验收；WP8.3a 已增加真实 stdin/stdout transport 的 WSL Tier-1 structured HostExecutor fixture，并新增受控 DB resolver 与 runtime HTTP 入口，覆盖 Host/Workspace/root digest/worktree 所有权复核与用户确认门槛；本轮再完成 runtime capacity reservation、版本化 Host capability evidence 复核与执行前失效保护、legacy/structured runtime 互斥和 plan-cancel 竞态收敛（`npm test` 336/336），仍未接 ACP、真实 Provider native event stream、UI 执行入口或 acceptance runner；本轮另完成 WP6.2a 托盘审批/失败注意信号与设备静音（代码完成、未运行验证）
+- 状态：路线已拆分；M0 已完成，M1 的 WP1.1–WP1.5、WP2.1–WP2.5 已完成，WP1.5b 已有 Local Host 引导、Codex readiness、Workspace verified gate 与 verify 成功/失败竞态保护（定向 8/8、全量 453/453）但仍为 In Progress（尚缺真实新用户 Hub 点击流和 Tauri 正式首启隔离验收；Windows 0.1.15 MSI 已 14/14 隔离验收、unsigned，未注册安装、未启动桌面），WP2.6 的 fork 归档级联已实现、依赖 WP8 的 pending-settle 未完成，WP3 继续实施；WP5.4a 服务代理与本机/Agent WebSocket、WP5.4b1 path-prefix HMR、WP5.4b2 hostname HMR、WP5.4b3 SSH Host WSL Tier-1 HMR、WP5.4b4a WSL managed-websocket Tier-1、WP5.4b4b Tier-2 只读 preflight 已实现，WP5.4 仍待真实 Tier-2 与 UI capability gate；WP6.3a Host 连接失败/恢复事件历史已持久化并接入只读收件箱，WP6.3b 为最新失败且 enabled 的 Host 增加手动 Reconnect，WP5.3c-1 的 Host 恢复历史与 WP5.3c-2 的显式 Provider turn 失败事件历史已完成，未观测通知仍不由快照补猜；WP6.4a/WP9.3a 只读委派 Diff 审查、WP6.4b/WP9.4b 人工 merge/apply 只读 preflight、WP8.5a/WP9.5a 依赖与队列只读合同、WP8.5b acceptanceProfiles blocked 元数据、WP8.6a 受限计划评审合同、WP5.2a 设备配对只读 Settings 切片已实现；WP4.2g SSH Host 配置完整性、WP4.6b SSH/WS 传输失败分类与状态快照、WP4.6c SSH/WS 认证失败分类、WP4.3a Agent Host 经 outbound connector 的低频遥测、WP4.4 HostDialog 资源自动刷新、WP4.5c Agent Host 推荐候选与排除原因、WP5.3c-2 Provider turn 终态失败历史已实现并验收；WP8.3a 已增加真实 stdin/stdout transport 的 WSL Tier-1 structured HostExecutor fixture，并新增受控 DB resolver 与 runtime HTTP 入口，覆盖 Host/Workspace/root digest/worktree 所有权复核与用户确认门槛；本轮再完成 runtime capacity reservation、版本化 Host capability evidence 复核与执行前失效保护、legacy/structured runtime 互斥和 plan-cancel 竞态收敛（`npm test` 336/336），仍未接 ACP、真实 Provider native event stream、UI 执行入口或 acceptance runner；本轮另完成 WP6.2a 托盘审批/失败注意信号与设备静音（代码完成、未运行验证）
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 - 本轮补充：新增真实 WebSocket `HostConnection(kind: "ws")` native lifecycle fixture，覆盖 initialize、`codex/native/start|events|collect|cancel`、method-missing 和断线 `outcome_unknown`；API fixture 进一步覆盖显式 `providers: ["codex"]` 的 WS Host 从 dispatch confirmation 到 runtime start、events/collect、状态查询和终态 cancel 拒绝；新增独立的 `HostConnection.subscribeObserved()` 只读观察通道，验证通知脱敏、未知方法丢弃、取消订阅、listener 隔离和断线重连后的连接代次边界；新增测试专用 deterministic event-stream fixture，通过固定顺序的 `turn/started`、`item/started`、`item/completed`、`turn/completed` 验证 server-push 观察路径、错误/绝对路径脱敏和 raw/observed 通道边界；新增前端 `codexObserver.ts` 只读消费 helper，严格校验 descriptor 白名单、重连重新握手和事件投影；新增 `smoke:ssh-observer` 的 Tier-2 只读隔离 preflight，远端仅检查隔离目录、分支和 `codex --version`，明确输出 `protocol=unavailable`，不启动 app-server；新增 `smoke:local-observer`，在临时 `CODEX_HOME` 下真实启动本机 Codex app-server，仅执行 `initialize`、`initialized`、`thread/list`，不发模型请求或写入会话；新增 `smoke:local-turn-observer`，在同样隔离的真实 app-server 上由测试 harness 使用 loopback synthetic model 触发一次受控 turn，再由生产 observer parser 验证四类 turn/item 通知、bounded projection 和绝对路径脱敏；仍不代表真实外部模型或 SSH Tier-2 已完成。
 - 最新回归：`npm test` 364/364、`npm run typecheck`、`npm run build`、
@@ -127,10 +127,58 @@ shell launch 报告 `unsupported`，因为产品数据目录固定，脚本无 `
 
 ## WP1.5b · Windows 首次使用闭环（下一优先级）
 
-- [ ] 首次创建管理员后幂等建立或引导配置唯一的 Local Host；重启不得重复创建，失败时提供可恢复入口。
-- [ ] 新建首个 Codex 会话前检查 Host 上 Codex CLI 的路径、版本与登录/运行就绪状态；未知或缺失时明确阻止创建并说明如何安装、配置或登录，不展示误导性的“可用”状态。
+- [x] 首次创建管理员后幂等建立或引导配置唯一的 Local Host；重启不得重复创建，失败时提供可恢复入口。
+- [x] 新建首个 Codex 会话前检查 Host 上 Codex CLI 的路径、版本与登录/运行就绪状态；仅在 CLI 明确缺失时阻止创建并说明安装/配置路径，未知、未登录或探测失败显示警告并允许尝试，不展示误导性的“可用”状态。
 - [ ] 新用户隔离验收覆盖：创建管理员 → 配置/发现 Local Host → 检查 CLI readiness → 选择已验证 Workspace → 创建会话；缺少 CLI 和未登录两种路径均应可诊断，修复后能重新检查。
 - [ ] 为 Tauri 首启增加不触碰真实用户 `%LOCALAPPDATA%` 与既有进程的桌面运行验收方式；未建立数据目录隔离之前，不在当前用户配置上直接启动候选包。
+
+**WP1.5b 已实现切片（2026-12-01）：**
+
+- Local Host 采用显式恢复/引导入口 `POST /api/hosts/local-default`，不在 setup、login
+  或页面挂载时隐式写库。`ensureDefaultLocalHost` 在 SQLite immediate transaction 内
+  复用首个 local Host 或创建一个默认 `Local`，重复调用返回同一 Host 与
+  `created=false`；若该 Local Host 已被 disabled，则重新启用并返回 `restored=true`。
+  无启用 Host 的 ConsoleView 提供 “Set up this computer” 幂等按钮；手动 Add
+  host 仍保留在 Projects/rail 中，空态不重复放置第二个入口。setup 已完成后重试
+  返回 409 时，SetupView 显示登录引导而不重复创建。
+- Codex readiness 复用 `POST /api/hosts/:id/providers/:provider/probe`：local/SSH Host
+  在 `<cli> --version` 后执行一次有界 `<cli> login status`，`ProviderProbe.loginStatus`
+  只返回 `authenticated | unauthenticated | unknown | null`，不返回原始 CLI 输出或 API
+  key 文本，也不声称网络/模型可达。分类先看输出再看退出码，exit 0 伴随 not-logged-in
+  文本仍为 `unauthenticated`，裸 exit 0 为 `unknown`。Host 配置变更推进 probe epoch，
+  旧配置上的 in-flight 探测不会回写或复用。SSH Host 上 Gateway 本机 `ssh` 启动失败
+  归为 `unknown`（transport 未就绪），只有远端 shell 真正找不到 CLI 才是 `missing`。
+  NewSessionDialog 展示版本、配置路径（SSH 空值显示 Host 默认 CLI，local 显示
+  Gateway 默认）与登录态；CLI 缺失时阻断创建并给出安装/配置指引，未登录或状态未知
+  只显示警告而不硬锁 session（CLI 可能通过 API key/环境认证）。自动 readiness probe
+  使用 `force:false` 复用 60 秒有效缓存；Check again 使用 `force:true` 强制重新探测。
+  Workspace 选择直接展示 verified/unverified/failed，未 verified 时禁用 Create session
+  并提供 Verify workspace，不再等到提交后才失败；offline/auth-required Host 不提供
+  Verify 按钮，文案要求先重连或登录再手动验证，不声称重连后会自动验证。
+- Workspace verification 服务端的失败结果仍可记录为 failed，但只有确定性路径拒绝
+  （`invalid_path`、`path_unverified`、`path_outside_scope`）才能覆盖已有 verified
+  映射；transport/auth/capability 等非确定性失败返回错误，但保留已有 verified 映射
+  和媒体 refs。成功与失败写回都复核探测前的 Host `updatedAt`、Workspace 身份/`cwd`
+  和 PathMapping；状态已变化时丢弃迟到结果。成功分支冲突返回
+  `409 { code: "conflict" }`，不写映射、不改 Host 语义、不删媒体 refs。
+- UI 空态只在搜索/筛选生效且匹配数为 0 时显示 `No matching sessions`；有匹配但没有
+  打开会话时显示 `No session open` 和真实计数。窄屏 drawer 关闭时主工作区保留索引
+  部分失败摘要与 Retry，桌面继续由 rail 承载，避免重复提示。
+- 验证：新增 `web/test/codex-readiness.test.ts` 并登记到 `npm test`；
+  provider-probe 覆盖 exit 0 假阳性与配置变更竞态，workspace verification 覆盖提交前
+  阻断、offline/auth-required 不可验证、保留 verified 映射。本轮收尾新增
+  `server/test/workspace-verify-race.test.ts` 8/8：Host 编辑、映射更新、Workspace
+  删除/迁移/`cwd` 变化、Host disable、identity 重配均使迟到的成功结果返回
+  `409 { code: "conflict" }` 且不写映射/配置/媒体，正常提交路径覆盖最新响应对象。
+  复跑 `npm test` 453/453、`npm run typecheck`、`npm run build`、
+  `npm run smoke:providers`（Edge 1440px/390px/820px touch、empty workspace、
+  search-state copy、partial-index warning）与 `git diff --check` 通过。
+  Windows 0.1.15 MSI/NSIS 位于 `artifacts/windows-0.1.15-20261201/`，MSI 14/14
+  隔离验收、unsigned、未注册安装、未启动桌面 App；真实桌面首启/点击流仍待独立
+  浏览器验收（子任务在跑）。未使用真实凭据、真实 CLI probe 或模型请求。
+- 未完成边界：新用户隔离验收尚未覆盖真实 Hub 点击流、真实 CLI 缺失/未登录修复后重试
+  和远端真实 Host；Tauri 首启隔离验收仍未实现。WP1.5b 因此保持 In Progress；
+  Issue #17 / Milestone M1 / Project In Progress 随本轮 commit/push 同步。
 
 ## WP1.6 · Windows Quick Compose
 

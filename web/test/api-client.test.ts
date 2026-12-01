@@ -201,3 +201,41 @@ test('a cached token is cleared when the HubClient changes', async () => {
   assert.equal(second.calls[0]?.headers.get('X-CSRF-Token'), null);
   assert.equal(second.calls[2]?.headers.get('X-CSRF-Token'), 'new-token');
 });
+
+test('an automatic readiness probe reuses the cache with force=false', async () => {
+  const { calls } = installFetcher(() =>
+    jsonResponse({
+      hostId: 'host-1',
+      provider: 'codex',
+      availability: 'available',
+      version: '1.0.0',
+      loginStatus: 'authenticated',
+      error: null,
+      expiresAt: Date.now() + 60_000,
+    }),
+  );
+
+  await api.probeProvider('host-1', 'codex', { force: false });
+
+  assert.equal(calls[0]?.path, '/api/hosts/host-1/providers/codex/probe');
+  assert.equal(calls[0]?.method, 'POST');
+  assert.deepEqual(JSON.parse(String(calls[0]?.body)), { force: false });
+});
+
+test('an explicit Check again probe keeps the forced default', async () => {
+  const { calls } = installFetcher(() =>
+    jsonResponse({
+      hostId: 'host-1',
+      provider: 'codex',
+      availability: 'available',
+      version: '1.0.0',
+      loginStatus: 'authenticated',
+      error: null,
+      expiresAt: Date.now() + 60_000,
+    }),
+  );
+
+  await api.probeProvider('host-1', 'codex');
+
+  assert.deepEqual(JSON.parse(String(calls[0]?.body)), { force: true });
+});

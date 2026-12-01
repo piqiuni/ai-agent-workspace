@@ -171,6 +171,58 @@ test("api", async (t) => {
   assert.equal((login.body as { user: { role: string } }).user.role, "admin");
   const userId = (login.body as { user: { id: string } }).user.id;
 
+  // First-use recovery is an explicit, idempotent call. Login/setup must not
+  // have created a Host, so this fixture starts from an empty Host list.
+  const localDefault = await call("/api/hosts/local-default", { method: "POST" });
+  assert.equal(localDefault.status, 200);
+  const localDefaultBody = localDefault.body as {
+    host: { id: string; name: string; kind: string; enabled?: boolean };
+    created: boolean;
+    restored: boolean;
+  };
+  assert.equal(localDefaultBody.created, true);
+  assert.equal(localDefaultBody.restored, false);
+  assert.equal(localDefaultBody.host.name, "Local");
+  assert.equal(localDefaultBody.host.kind, "local");
+  assert.equal(localDefaultBody.host.enabled, true);
+  const localDefaultId = localDefaultBody.host.id;
+
+  const localDefaultAgain = await call("/api/hosts/local-default", { method: "POST" });
+  assert.equal(localDefaultAgain.status, 200);
+  const localDefaultAgainBody = localDefaultAgain.body as {
+    host: { id: string };
+    created: boolean;
+    restored: boolean;
+  };
+  assert.equal(localDefaultAgainBody.created, false);
+  assert.equal(localDefaultAgainBody.restored, false);
+  assert.equal(localDefaultAgainBody.host.id, localDefaultId);
+  const localDefaultHosts = await call("/api/hosts");
+  assert.equal(
+    (localDefaultHosts.body as { hosts: Array<{ id: string; kind: string }> }).hosts.length,
+    1,
+  );
+
+  // A Local Host the user disabled is re-enabled by the explicit recovery
+  // route instead of returning a hidden Host as a false success.
+  const disabled = await call(`/api/hosts/${localDefaultId}`, {
+    method: "PATCH",
+    body: { enabled: false },
+  });
+  assert.equal(disabled.status, 200);
+  const restored = await call("/api/hosts/local-default", { method: "POST" });
+  assert.equal(restored.status, 200);
+  const restoredBody = restored.body as {
+    host: { id: string; enabled?: boolean };
+    created: boolean;
+    restored: boolean;
+  };
+  assert.equal(restoredBody.created, false);
+  assert.equal(restoredBody.restored, true);
+  assert.equal(restoredBody.host.id, localDefaultId);
+  assert.equal(restoredBody.host.enabled, true);
+  assert.equal((await call(`/api/hosts/${localDefaultId}`, { method: "DELETE" })).status, 200);
+
   const remoteEntry = await call("/api/auth/remote-entry");
   const remoteEntryBody = remoteEntry.body as {
     readOnly: boolean;
@@ -1075,6 +1127,7 @@ test("api", async (t) => {
       provider: string;
       availability: string;
       version: string | null;
+      loginStatus: string | null;
       error: string | null;
       probedAt: number;
       expiresAt: number;
@@ -1083,6 +1136,7 @@ test("api", async (t) => {
     assert.equal(providerProbeBody.provider, provider);
     assert.equal(providerProbeBody.availability, "missing");
     assert.equal(providerProbeBody.version, null);
+    assert.equal(providerProbeBody.loginStatus, null);
     assert.equal(providerProbeBody.error, "provider CLI was not found on the host");
     assert.equal(providerProbeBody.expiresAt, providerProbeBody.probedAt + 60_000);
   }
@@ -1122,10 +1176,53 @@ test("api", async (t) => {
     provider: string;
     availability: string;
     version: string | null;
+    loginStatus: string | null;
+    probedAt: number;
+    expiresAt: number;
   };
   assert.equal(foundProbeBody.provider, "codex");
   assert.equal(foundProbeBody.availability, "available");
   assert.match(foundProbeBody.version ?? "", /^\d+\.\d+\.\d+/);
+  // `node login status` is not a Codex session, so only a truthful `unknown`
+  // (or a skipped `null`) is acceptable here.
+  assert.ok(foundProbeBody.loginStatus === null || foundProbeBody.loginStatus === "unknown");
+
+  // An automatic readiness check may reuse the bounded cache. The existing
+  // manual POST (no body) keeps forcing a fresh probe, and an explicit
+  // `force: true` is equivalent to it.
+  const automaticFoundProbe = await call(
+    `/api/hosts/${foundProbeHostId}/providers/codex/probe`,
+    { method: "POST", body: { force: false } },
+  );
+  assert.equal(automaticFoundProbe.status, 200);
+  const automaticFoundProbeBody = automaticFoundProbe.body as {
+    availability: string;
+    probedAt: number;
+    expiresAt: number;
+  };
+  assert.equal(automaticFoundProbeBody.availability, "available");
+  assert.equal(automaticFoundProbeBody.probedAt, foundProbeBody.probedAt);
+  assert.equal(automaticFoundProbeBody.expiresAt, foundProbeBody.expiresAt);
+
+  const forcedFoundProbe = await call(
+    `/api/hosts/${foundProbeHostId}/providers/codex/probe`,
+    { method: "POST", body: { force: true } },
+  );
+  assert.equal(forcedFoundProbe.status, 200);
+  const forcedFoundProbeBody = forcedFoundProbe.body as {
+    probedAt: number;
+    expiresAt: number;
+  };
+  assert.ok(forcedFoundProbeBody.probedAt > foundProbeBody.probedAt);
+  assert.equal(forcedFoundProbeBody.expiresAt, forcedFoundProbeBody.probedAt + 60_000);
+  const cachedAfterForce = await call(
+    `/api/hosts/${foundProbeHostId}/providers/codex/probe`,
+    { method: "POST", body: { force: false } },
+  );
+  assert.equal(
+    (cachedAfterForce.body as { probedAt: number }).probedAt,
+    forcedFoundProbeBody.probedAt,
+  );
 
   // No verified Claude Code CLI contract: without an explicit binary the
   // probe must report unsupported instead of guessing an executable name.
@@ -1623,6 +1720,94 @@ test("api", async (t) => {
     }
   ).workspaces.find((workspace) => workspace.id === missingWorkspaceId);
   assert.equal(listedFailure?.verification?.state, "failed");
+
+  // A temporary transport failure must not revoke an existing verified mapping
+  // or delete its media tokens. The fixture seeds the mapping directly and uses
+  // an unreachable local SSH target so the route can only answer host_offline.
+  const preserveHostResult = await call("/api/hosts", {
+    method: "POST",
+    body: {
+      name: "verify preserve fixture",
+      kind: "ssh",
+      sshTarget: "127.0.0.1",
+      sshPort: 1,
+    },
+  });
+  assert.equal(preserveHostResult.status, 200);
+  const preserveHostId = (preserveHostResult.body as { host: { id: string } }).host.id;
+  const preserveWorkspaceResult = await call("/api/workspaces", {
+    method: "POST",
+    body: { hostId: preserveHostId, cwd: "/tmp/verify-preserve" },
+  });
+  assert.equal(preserveWorkspaceResult.status, 201);
+  const preserveWorkspaceId = (
+    preserveWorkspaceResult.body as { workspace: { id: string } }
+  ).workspace.id;
+  const seededAt = Date.now();
+  const seededDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  seededDb
+    .prepare(
+      `INSERT INTO path_mappings
+         (id, user_id, host_id, workspace_id, local_root, host_root, state,
+          platform, case_sensitivity, home_path, verified_at, error_code, error,
+          created_at, updated_at)
+       VALUES (?, ?, ?, ?, NULL, '/tmp/verify-preserve', 'verified', 'posix',
+               'sensitive', NULL, ?, NULL, NULL, ?, ?)`,
+    )
+    .run(
+      crypto.randomUUID(),
+      userId,
+      preserveHostId,
+      preserveWorkspaceId,
+      seededAt,
+      seededAt,
+      seededAt,
+    );
+  seededDb
+    .prepare(
+      `INSERT INTO media_refs
+         (token, user_id, host_id, workspace_id, path, kind, mime, name, size,
+          created_at, expires_at)
+       VALUES (?, ?, ?, ?, '/tmp/verify-preserve/a.png', 'image', 'image/png',
+               'a.png', 3, ?, ?)`,
+    )
+    .run(
+      crypto.randomBytes(16).toString("base64url"),
+      userId,
+      preserveHostId,
+      preserveWorkspaceId,
+      seededAt,
+      seededAt + 3_600_000,
+    );
+  seededDb.close();
+
+  const offlineVerify = await call(`/api/workspaces/${preserveWorkspaceId}/verify`, {
+    method: "POST",
+  });
+  assert.equal(offlineVerify.status, 502);
+  assert.equal((offlineVerify.body as { code?: string }).code, "host_offline");
+  const preservedDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  const preservedMapping = preservedDb
+    .prepare(
+      "SELECT state, host_root, error_code FROM path_mappings WHERE workspace_id = ?",
+    )
+    .get(preserveWorkspaceId) as
+    | { state: string; host_root: string | null; error_code: string | null }
+    | undefined;
+  assert.equal(preservedMapping?.state, "verified");
+  assert.equal(preservedMapping?.host_root, "/tmp/verify-preserve");
+  assert.equal(preservedMapping?.error_code, null);
+  assert.equal(
+    Number(
+      preservedDb
+        .prepare("SELECT COUNT(*) AS count FROM media_refs WHERE workspace_id = ?")
+        .get(preserveWorkspaceId)?.count,
+    ),
+    1,
+  );
+  preservedDb.close();
+  assert.equal((await call(`/api/workspaces/${preserveWorkspaceId}`, { method: "DELETE" })).status, 200);
+  assert.equal((await call(`/api/hosts/${preserveHostId}`, { method: "DELETE" })).status, 200);
 
   const unsupportedWsHost = await call("/api/hosts", {
     method: "POST",

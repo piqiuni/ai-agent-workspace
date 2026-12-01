@@ -15,7 +15,6 @@ import {
   listWorkspaces,
   savePathMapping,
   updateProject,
-  updateHost,
   updateWorkspace,
   type PathMappingRow,
   type WorkspaceRow,
@@ -26,6 +25,10 @@ import {
   HostPathReportError,
   reportHostPath,
 } from "../hostPathReport.js";
+import {
+  commitVerifiedPathReport,
+  verificationWriteStillCurrent,
+} from "../workspaceVerification.js";
 
 export const projectsRouter = express.Router();
 
@@ -371,39 +374,28 @@ projectsRouter.post("/workspaces/:id/verify", requireUser, async (req: Request, 
     return;
   }
 
+  const mappingBefore = getPathMappingForWorkspace(userId, workspace.id);
+  const hostUpdatedAt = host.updatedAt;
   try {
     const report = await reportHostPath(host.config, workspace.cwd);
-    const previous = getPathMappingForWorkspace(userId, workspace.id);
-    const mapping = savePathMapping({
+    const commit = commitVerifiedPathReport(
       userId,
-      hostId: host.id,
-      workspaceId: workspace.id,
-      localRoot: null,
-      hostRoot: report.hostRoot,
-      state: "verified",
-      platform: report.platform,
-      caseSensitivity: report.caseSensitivity,
-      homePath: report.homePath,
-      verifiedAt: Date.now(),
-      errorCode: null,
-      error: null,
-    });
-    // Tokens minted under a different root must not resurface if the root is
-    // later re-verified back to that path.
-    if (previous && previous.hostRoot !== report.hostRoot) {
-      deleteMediaRefsForWorkspace(userId, workspace.id);
+      host,
+      workspace,
+      report,
+      mappingBefore,
+      hostUpdatedAt,
+    );
+    if (commit.conflict) {
+      res.status(409).json({
+        error: "Host, Workspace or path mapping changed during verification; retry",
+        code: "conflict",
+      });
+      return;
     }
-    const nextConfig = {
-      ...host.config,
-      platform: report.platform,
-      caseSensitivity: report.caseSensitivity,
-    };
-    if (report.homePath) nextConfig.homePath = report.homePath;
-    else delete nextConfig.homePath;
-    updateHost(userId, host.id, nextConfig);
     res.json({
-      workspace: publicWorkspace(workspace),
-      verification: publicPathMapping(mapping),
+      workspace: publicWorkspace(commit.workspace),
+      verification: publicPathMapping(commit.mapping),
     });
   } catch (error) {
     const semantic = hostPathSemanticsFrom(host.config);
@@ -415,21 +407,44 @@ projectsRouter.post("/workspaces/:id/verify", requireUser, async (req: Request, 
       error instanceof HostPathReportError || error instanceof HostPathError
         ? error.message
         : "host path report failed";
-    savePathMapping({
-      userId,
-      hostId: host.id,
-      workspaceId: workspace.id,
-      localRoot: null,
-      hostRoot: null,
-      state: "failed",
-      platform: semantic.platform,
-      caseSensitivity: semantic.caseSensitivity,
-      homePath: semantic.homePath,
-      verifiedAt: null,
-      errorCode: code,
-      error: message,
-    });
-    deleteMediaRefsForWorkspace(userId, workspace.id);
+    // Only a definite "this path is not a usable Workspace root" may revoke an
+    // existing verified mapping. Transport, authentication and capability
+    // failures say nothing about the path; overwriting the mapping there would
+    // silently strip path authority and delete media tokens on a temporary
+    // outage.
+    const deterministicPathRejection =
+      code === "invalid_path" ||
+      code === "path_unverified" ||
+      code === "path_outside_scope";
+    const preserveVerifiedMapping =
+      mappingBefore?.state === "verified" && !deterministicPathRejection;
+    if (
+      !preserveVerifiedMapping &&
+      verificationWriteStillCurrent(
+        userId,
+        host.id,
+        hostUpdatedAt,
+        workspace.id,
+        workspace.cwd,
+        mappingBefore,
+      )
+    ) {
+      savePathMapping({
+        userId,
+        hostId: host.id,
+        workspaceId: workspace.id,
+        localRoot: null,
+        hostRoot: null,
+        state: "failed",
+        platform: semantic.platform,
+        caseSensitivity: semantic.caseSensitivity,
+        homePath: semantic.homePath,
+        verifiedAt: null,
+        errorCode: code,
+        error: message,
+      });
+      deleteMediaRefsForWorkspace(userId, workspace.id);
+    }
     const status =
       code === "invalid_path" || code === "path_mapping_missing" || code === "path_outside_scope"
         ? 400

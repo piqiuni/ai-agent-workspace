@@ -74,6 +74,7 @@ function renderRail(
   search = "",
   selectedHostId: string | null = null,
   selectedSessionId: string | null = null,
+  drawer = false,
 ) {
   return renderToStaticMarkup(
     createElement(Rail, {
@@ -91,6 +92,7 @@ function renderRail(
       search,
       selectedSessionId,
       selectedHostId,
+      drawer,
       unread: new Set(),
       runningStarts: new Map(),
       indexWarning: null,
@@ -178,6 +180,7 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
       "one",
     );
     await render(`<div style="width:272px">${selectedRail}</div>`, 1440);
+    assert.equal(await page.locator(".rail-top .icon-button--accent").count(), 1);
     assert.deepEqual(
       await page.locator(".session-title").evaluateAll((elements) =>
         elements.map((element) => getComputedStyle(element).fontWeight),
@@ -211,10 +214,26 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
 
     const emptyRail = renderRail([singleHost], new Map([[singleHost.id, []]]));
     await render(`<div style="width:272px">${emptyRail}</div>`, 1440);
-    assert.equal(await page.locator(".rail-list .empty-state button").innerText(), "New session");
+    assert.equal(await page.locator(".rail-list .empty-state").innerText(), "No sessions");
+    assert.equal(await page.locator(".rail-list .empty-state button").count(), 0);
+    assert.equal(await page.locator(".rail-top .icon-button--accent").count(), 0);
+    assert.equal(await page.locator(".rail-top .icon-button--solid").count(), 1);
 
     const searchRail = renderRail([singleHost], new Map([[singleHost.id, []]]), [], "missing");
     await render(`<div style="width:272px">${searchRail}</div>`, 1440);
+    assert.equal(await page.locator(".rail-list .empty-state").innerText(), "No matching sessions");
+    assert.equal(await page.locator(".rail-list .empty-state button").count(), 0);
+
+    const drawerSearchRail = renderRail(
+      [singleHost],
+      new Map([[singleHost.id, []]]),
+      [],
+      "missing",
+      null,
+      null,
+      true,
+    );
+    await render(`<div style="width:390px">${drawerSearchRail}</div>`, 390);
     assert.equal(await page.locator(".rail-list .empty-state button").innerText(), "Clear search");
 
     const inheritedArchive = session("child", "Inherited archive", "/work/alpha", now);
