@@ -1,5 +1,23 @@
 # 开发进度
 
+- 2026-12-02 Windows 0.1.20 最终候选（提交 `720a804`，已推送）：
+  - 干净源码窗口构建：HEAD `9577c8c`，tracked diff 指纹构建前后一致
+    `d4560bbc...`，MSI payload 403 个文件与 `web/dist` 字节一致。
+  - MSI 123,214,324 B，SHA-256
+    `12180c771e28e26822fe3ed96d6bd7a502031cf2c74ba2869c3c36e71f97a908`；
+    NSIS 57,086,971 B，SHA-256
+    `66c51490a19921fa9b09d947b9b41644387dc9479bfcb95d394cd3cf5193eb6d`；
+    unsigned，位于本机忽略目录 `artifacts/windows-0.1.20-20261202/`。
+  - 安装包隔离验收 14/14（隔离端口 26103，版本 0.1.20，Graceful shutdown，
+    临时目录清理，8060 前后不可达）；T1 生命周期 13/13（端口 26358，
+    托盘/热键/单实例/强杀回收，生产 profile 625 项摘要不变）。
+  - 本候选包含：Codex SSH PTY、Claude SSH PTY 硬化、委派入口与兼容性/焦点修复、
+    Host config inventory、nativeInput 能力描述、项目记忆确认写入与竞态硬化、
+    PWA 壳、UI 权限可达与触控/标题/metadata 修复、归档与索引错误态、Quick Compose
+    焦点。验证：`npm test` 536/536、typecheck、build、全部定向 smoke 测试。
+  - 仍未验收：注册式 MSI 安装/升级/卸载、NSIS 运行态、已安装 App 桌面首启、
+    托盘 Quit 人工点击、签名包、全新用户/VM；Codex SSH PTY 未走 Gateway HTTP
+    浏览器终端 WebSocket，真实审批重放与强杀远端 app-server HUP 未验收。
 - 2026-12-02 并行波次：PWA、安全硬化、配置 inventory、Codex SSH PTY 与 UI 修复（提交
   `6892b74`、`5a43b0b`、`49839f9`、`2df6079`、`aa2adfe`、`d025644`、`43ddd99`、
   `4907808`，已推送）：
