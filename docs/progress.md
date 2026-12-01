@@ -67,6 +67,15 @@
     （report.md、run3.log、菜单截图、脚本）。
   - 边界：纯键盘选择未成功，依赖 UIA 菜单项坐标点击；未覆盖审批/owner/SSH
     生命周期中的退出；NSIS 运行态与全新用户/VM 首启仍未验收。
+- 2026-12-02 Codex API key 认证分类修复（提交 `b87d57b`）：
+  - `codex login status` 实际输出 `API key configured - sk-...`，原 probe 分类为
+    unknown，Diagnostics 误报未登录。现在大小写/前缀兼容地把 `API key configured`
+    且 exit 0 分类为 authenticated；负向文案优先，exit 非 0 仍 unknown；裸 exit 0
+    仍 unknown。
+  - 测试覆盖 stdout/stderr、混合大小写、`-` 前缀、exit 非 0 与 key 泄漏断言；
+    真机 probe 返回 authenticated，序列化结果不含 `sk-`/原始输出。
+  - `npm test` 594/594；UI 文案 `Signed in, or using a configured API key...`，
+    不显示 key。0.1.24 正在构建。
 - 2026-12-02 0.1.22 候选与 CI 稳定化（提交 `9603d72`、`a9f1ddc`）：
   - Windows 0.1.22：MSI 124,871,582 B SHA-256
     `0c5a38f82958a1da5335c52aab996b94bda65875116e7fa1e22fcb12828e943c`；
