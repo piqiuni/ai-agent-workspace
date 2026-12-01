@@ -5,6 +5,16 @@ All endpoints are JSON. Authentication is a signed session cookie set by
 routes requires that cookie. A user may only ever see hosts and sessions owned
 by that user; ownership is checked server-side on every request.
 
+## Product health
+
+`GET /api/health` is unauthenticated and returns
+`{ ok: true, product: "ai-agent-workspace", version: "<product version>" }`.
+`version` is deployment metadata, not request input. It is resolved in this
+order: `CODEX_HUB_VERSION` from the process supervisor, `version.json` stamped
+into the packaged Gateway resource root by `prepare:tauri-gateway`, then the
+repository `package.json`. `"unknown"` means no readable descriptor was found;
+callers must not treat it as a build identity.
+
 ## Errors, ownership, and operation IDs
 
 API errors use `{ error, code, operationId? }`. The human-readable `error` field
@@ -821,7 +831,7 @@ Hub-owned read/archive state without modifying native histories.
 | GET | `/api/sessions` | `host`, `project`, `provider`, `status`, `q`, `archived=0\|1\|all`, `limit` | `{ sessions, nextCursor, warnings }` |
 | GET | `/api/sessions/mentions` | same filters as `/api/sessions`; `limit<=100` | `{ mentions, warnings }` |
 | POST | `/api/sessions/mentions/resolve` | `{ provider, hostId, nativeId, identityKey?, turns?, itemIds? }` | `{ citation }` |
-| PATCH | `/api/sessions/state` | `{ provider, hostId, nativeId, identityKey?, archived?, readThroughAt? }` | `{ identityKey, archived, lastReadAt }` |
+| PATCH | `/api/sessions/state` | `{ provider, hostId, nativeId, identityKey?, archived?, readThroughAt? }` | `{ identityKey, archived, archivedBy, archivedByUnresolved, lastReadAt }` |
 | GET | `/api/delegations` | - | `{ delegations }` |
 | GET | `/api/delegations/queue` | - | `{ queue: { computedAt, entries, counts } }` |
 | GET | `/api/delegations/:id` | - | `{ delegation }` |
@@ -1120,6 +1130,19 @@ from an already archived conversation, the child inherits the effective
 archived state. Archive state is Hub metadata and can be updated while a Host is
 offline; the response returns the effective state. No remote CLI archive action
 is implied.
+
+Indexed sessions and the state response expose `archivedBy`: a bounded,
+stable insertion-order list of ancestor conversations (`identityKey`,
+`providerId`, `hostId`, `nativeId`) whose archive currently cascades to this
+session. It is empty for a session archived on its own. Restoring a derived
+child alone cannot succeed while its ancestor remains archived, so PATCH with
+`archived: false` returns the effective `archived: true` plus the same
+`archivedBy` instead of pretending the child re-entered the active list.
+
+`archivedByUnresolved` is `true` when at least one stored archive link could not
+be parsed into a conversation identity. The session stays archived and the
+unreadable identity is omitted from `archivedBy`; clients must not treat an
+empty `archivedBy` as "archived on its own" while this flag is set.
 
 Claude Code discovery is currently metadata-only on local and SSH Hosts. It
 scans at most 2,000 project directories and 10,000 entries, examines at most

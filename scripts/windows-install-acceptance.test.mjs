@@ -9,6 +9,7 @@ import {
   acceptanceGates,
   gatewayEnvironment,
   inspectPackage,
+  isStableProductVersion,
   normalizePort,
   normalizeExpectedSha256,
   packageVersionFromName,
@@ -100,6 +101,13 @@ test("package versions come from the delivery filename, not a guessed path", () 
     "0.1.10",
   );
   assert.equal(packageVersionFromName("setup.exe"), null);
+  assert.equal(
+    packageVersionFromName("AI Agent Workspace_0.1.12-beta.1_x64_en-US.msi"),
+    null,
+  );
+  assert.equal(isStableProductVersion("0.1.12"), true);
+  assert.equal(isStableProductVersion("0.1.12-beta.1"), false);
+  assert.equal(isStableProductVersion("0.1"), false);
 });
 
 test("payload layout requires the packaged runtime, server, web and dependencies", async (t) => {
@@ -115,6 +123,7 @@ test("payload layout requires the packaged runtime, server, web and dependencies
   await mkdir(path.join(gatewayDir, "web"), { recursive: true });
   await mkdir(path.join(gatewayDir, "node_modules", "express"), { recursive: true });
   await writeFile(path.join(appDir, "ai-agent-workspace.exe"), "");
+  await writeFile(path.join(gatewayDir, "version.json"), "{}");
   await writeFile(path.join(gatewayDir, "runtime", "node.exe"), "");
   await writeFile(path.join(gatewayDir, "server", "dist", "index.js"), "");
   await writeFile(path.join(gatewayDir, "web", "index.html"), "");
@@ -127,11 +136,15 @@ test("payload layout requires the packaged runtime, server, web and dependencies
 
 test("acceptance gates only pass when every declared check passed", () => {
   const passing = {
-    package: { sha256MatchesExpected: true },
+    package: { sha256MatchesExpected: true, versionFromName: "0.1.12" },
     extraction: { layout: { ok: true } },
-    payload: { productVersionMatches: true, fileVersionMatches: true },
+    payload: {
+      executableVersion: { productVersion: "0.1.12", fileVersion: "0.1.12" },
+      productVersionMatches: true,
+      fileVersionMatches: true,
+    },
     gateway: {
-      health: { ok: true, product: "ai-agent-workspace" },
+      health: { ok: true, product: "ai-agent-workspace", version: "0.1.12" },
       setupStatus: { body: { required: true } },
       termination: { graceful: true },
       portReleased: true,
@@ -161,6 +174,13 @@ test("acceptance gates only pass when every declared check passed", () => {
     },
     cleanupRemoved: { ...passing, cleanup: { removed: false } },
     sha256Matches: { ...passing, package: { sha256MatchesExpected: false } },
+    stableVersions: {
+      ...passing,
+      gateway: {
+        ...passing.gateway,
+        health: { ...passing.gateway.health, version: "0.1.12-beta.1" },
+      },
+    },
     productVersionMatches: {
       ...passing,
       payload: { ...passing.payload, productVersionMatches: false },
@@ -168,6 +188,13 @@ test("acceptance gates only pass when every declared check passed", () => {
     fileVersionMatches: {
       ...passing,
       payload: { ...passing.payload, fileVersionMatches: false },
+    },
+    gatewayVersionMatchesPackage: {
+      ...passing,
+      gateway: {
+        ...passing.gateway,
+        health: { ...passing.gateway.health, version: "0.1.5" },
+      },
     },
   };
   for (const [field, report] of Object.entries(failures)) {
@@ -223,4 +250,12 @@ test("package metadata fails closed when the filename has no version", async (t)
   const unnamed = path.join(root, "setup.msi");
   await writeFile(unnamed, "not a real msi");
   await assert.rejects(() => inspectPackage(unnamed), /cannot derive a version/);
+});
+
+test("package metadata explicitly rejects prerelease versions", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "windows-install-prerelease-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const prerelease = path.join(root, "AI Agent Workspace_1.2.3-beta.1_x64_en-US.msi");
+  await writeFile(prerelease, "not a real msi");
+  await assert.rejects(() => inspectPackage(prerelease), /stable x\.y\.z release/);
 });

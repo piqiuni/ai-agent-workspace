@@ -5,7 +5,9 @@ import {
   CircleUserRound,
   ChevronDown,
   ChevronRight,
+  CornerDownRight,
   Folder,
+  GitFork,
   Inbox,
   ListFilter,
   Plus,
@@ -26,6 +28,11 @@ import type {
 import { desktopBridge } from '../lib/desktop';
 import { formatRelative } from '../lib/format';
 import { groupProjectSessions } from '../lib/projectGroups';
+import {
+  archiveAncestors,
+  archiveOriginUnresolved,
+  forkOriginLabel,
+} from '../lib/sessionArchive';
 import type { SessionIndexWarningSummary } from '../lib/sessionIndexWarnings';
 import { EmptyState, IconButton, StatusDot } from './ui';
 
@@ -348,7 +355,19 @@ export function Rail({
         ) : loadingSessions ? (
           <div className="rail-loading">Loading sessions</div>
         ) : projectGroups.length === 0 ? (
-          <EmptyState>
+          <EmptyState
+            action={
+              search ? (
+                <button type="button" className="button button--small" onClick={() => onSearch('')}>
+                  Clear search
+                </button>
+              ) : archivedView ? null : (
+                <button type="button" className="button button--small" onClick={() => onNewSession()}>
+                  New session
+                </button>
+              )
+            }
+          >
             {search
               ? 'No matching sessions'
               : archivedView
@@ -430,6 +449,11 @@ export function Rail({
                   )}
                   <Folder size={13} aria-hidden="true" />
                   <span className="project-name">{name}</span>
+                  {groupHosts.length > 1 ? (
+                    <span className="project-host" title={groupHosts.map((host) => host.name).join(', ')}>
+                      {groupHosts.length} hosts
+                    </span>
+                  ) : null}
                   <span className="project-count">{sessions.length}</span>
                 </button>
                 {group.logicalProjectId ? (
@@ -459,6 +483,9 @@ export function Rail({
                         : providerId === 'agy'
                           ? 'AGY'
                           : 'Codex';
+                    const lineageLabel = forkOriginLabel(session);
+                    const inheritedArchive =
+                      archiveAncestors(session).length > 0 || archiveOriginUnresolved(session);
                     return (
                       <div className="session-row-wrap" key={key}>
                         <button
@@ -477,7 +504,18 @@ export function Rail({
                             <span className={`provider-label provider-label--${providerId}`}>
                               {providerLabel}
                             </span>
-                            <span className="session-host-label" title={host.name}>{host.name}</span>
+                            {groupHosts.length > 1 ? (
+                              <span className="session-host-label" title={host.name}>{host.name}</span>
+                            ) : null}
+                            {lineageLabel ? (
+                              <span
+                                className="session-fork-mark"
+                                title={lineageLabel}
+                                aria-label="Forked session"
+                              >
+                                <GitFork size={11} aria-hidden="true" />
+                              </span>
+                            ) : null}
                             {providerId === 'agy' && session.internal ? (
                               <span className="agy-badge">internal</span>
                             ) : null}
@@ -492,13 +530,31 @@ export function Rail({
                         </button>
                         <button
                           type="button"
-                          className="session-archive"
-                          title={session.archived ? 'Unarchive session' : 'Archive session'}
-                          aria-label={`${session.archived ? 'Unarchive' : 'Archive'} ${session.title || 'session'}`}
-                          onClick={() => onToggleArchive(host.id, session, !session.archived)}
+                          className={`session-archive${inheritedArchive ? ' session-archive--inherited' : ''}`}
+                          title={
+                            inheritedArchive
+                              ? 'Archived with an ancestor session'
+                              : session.archived
+                                ? 'Unarchive session'
+                                : 'Archive session'
+                          }
+                          aria-label={
+                            inheritedArchive
+                              ? 'Archived with an ancestor session'
+                              : `${session.archived ? 'Unarchive' : 'Archive'} ${session.title || 'session'}`
+                          }
+                          disabled={inheritedArchive}
+                          onClick={() => {
+                            if (inheritedArchive) return;
+                            onToggleArchive(host.id, session, !session.archived);
+                          }}
                         >
                           {session.archived ? (
-                            <ArchiveRestore size={13} aria-hidden="true" />
+                            inheritedArchive ? (
+                              <CornerDownRight size={13} aria-hidden="true" />
+                            ) : (
+                              <ArchiveRestore size={13} aria-hidden="true" />
+                            )
                           ) : (
                             <Archive size={13} aria-hidden="true" />
                           )}

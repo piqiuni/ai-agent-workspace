@@ -5,6 +5,7 @@ import {
   getConversationState,
   getHost,
   isConversationEffectivelyArchived,
+  listConversationArchiveAncestors,
   listHosts,
   listTurnFailures,
   listWorkspaces,
@@ -12,7 +13,13 @@ import {
   type HostRow,
   type WorkspaceRow,
 } from "../db.js";
-import { conversationIdentityKey, PROVIDER_IDS, type ProviderId } from "../contracts.js";
+import {
+  conversationIdentityKey,
+  parseConversationIdentityKey,
+  PROVIDER_IDS,
+  type ConversationArchiveAncestor,
+  type ProviderId,
+} from "../contracts.js";
 import { discoverClaudeSessions } from "../claude.js";
 import { listAgyConversations, hostSupportsAgy } from "../agy.js";
 import { cachedSummary, listSessions } from "../sessions.js";
@@ -47,6 +54,18 @@ interface IndexedSession extends Record<string, unknown> {
   workspaceId: string | null;
   logicalProjectId: string | null;
   archived: boolean;
+  /**
+   * Ancestors whose archived state cascades to this session. Empty for a
+   * session archived on its own; a non-empty list means restoring this session
+   * alone cannot bring it back into the active list.
+   */
+  archivedBy: ConversationArchiveAncestor[];
+  /**
+   * True when at least one stored archive link could not be parsed into a
+   * conversation identity. The session stays archived; the client must not
+   * pretend there is no ancestor just because the provenance is corrupt.
+   */
+  archivedByUnresolved: boolean;
   unread: boolean;
   forkOrigin?: {
     id: string;
@@ -112,6 +131,29 @@ function discoveryWarning(error: unknown): string {
   return "Session discovery failed. Other available results are still shown.";
 }
 
+function archivedByOf(
+  userId: string,
+  identityKey: string,
+): { ancestors: ConversationArchiveAncestor[]; unresolved: boolean } {
+  let unresolved = false;
+  const ancestors = listConversationArchiveAncestors(userId, identityKey).flatMap((ancestorId) => {
+    const identity = parseConversationIdentityKey(ancestorId);
+    if (!identity) {
+      unresolved = true;
+      return [];
+    }
+    return [
+      {
+        identityKey: ancestorId,
+        providerId: identity.providerId,
+        hostId: identity.hostId,
+        nativeId: identity.nativeId,
+      },
+    ];
+  });
+  return { ancestors, unresolved };
+}
+
 function stateOf(
   userId: string,
   provider: ProviderId,
@@ -127,6 +169,7 @@ function stateOf(
   });
   const saved = getConversationState(userId, identityKey);
   const fork = getConversationForkByTarget(userId, identityKey);
+  const archivedBy = archivedByOf(userId, identityKey);
   const cwd = typeof session.cwd === "string" ? session.cwd : null;
   const workspace = workspaceFor(host.id, cwd, workspaces);
   const updatedAt = typeof session.updatedAt === "number" ? session.updatedAt : null;
@@ -141,6 +184,8 @@ function stateOf(
     workspaceId: workspace?.id ?? null,
     logicalProjectId: workspace?.projectId ?? null,
     archived: isConversationEffectivelyArchived(userId, identityKey),
+    archivedBy: archivedBy.ancestors,
+    archivedByUnresolved: archivedBy.unresolved,
     unread: updatedAt !== null && updatedAt > (saved?.lastReadAt ?? 0),
     forkOrigin: fork
       ? {
@@ -578,8 +623,11 @@ conversationsRouter.patch("/state", requireUser, (req: Request, res: Response) =
     ...(hasArchived ? { archived: body.archived as boolean } : {}),
     ...(lastReadAt === undefined ? {} : { lastReadAt }),
   });
+  const archivedBy = archivedByOf(user.id, identityKey);
   res.json({
     archived: isConversationEffectivelyArchived(user.id, identityKey),
+    archivedBy: archivedBy.ancestors,
+    archivedByUnresolved: archivedBy.unresolved,
     lastReadAt: state.lastReadAt,
     identityKey,
   });

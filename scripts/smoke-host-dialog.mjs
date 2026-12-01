@@ -69,9 +69,43 @@ async function verifyDesktop(browser, url, storageState) {
     page.setDefaultTimeout(12_000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
+    const telemetryHits = [];
+    page.on("request", (request) => {
+      const pathname = new URL(request.url()).pathname;
+      if (/^\/api\/hosts\/[^/]+\/telemetry$/.test(pathname)) telemetryHits.push(pathname);
+    });
     await page.goto(url);
 
     let settings = await openSettings(page);
+    await page.waitForTimeout(400);
+    assert.equal(
+      telemetryHits.length,
+      0,
+      "opening Settings must not sample resources",
+    );
+    assert.equal(
+      await settings.getByRole("button", { name: "Refresh resources", exact: true }).count(),
+      1,
+    );
+    const localRow = settings.locator(".host-item", { hasText: "Local Claude fixture" });
+    await localRow
+      .getByRole("button", { name: "Enable Local Claude fixture", exact: true })
+      .click();
+    await localRow
+      .getByRole("button", { name: "Probe Local Claude fixture", exact: true })
+      .waitFor();
+    const sampledBeforeRefresh = telemetryHits.length;
+    const [refreshed] = await Promise.all([
+      page.waitForResponse((response) =>
+        /\/api\/hosts\/[^/]+\/telemetry$/.test(new URL(response.url()).pathname),
+      ),
+      settings.getByRole("button", { name: "Refresh resources", exact: true }).click(),
+    ]);
+    assert.ok(refreshed.ok(), `refresh resources: ${refreshed.status()}`);
+    assert.ok(
+      telemetryHits.length > sampledBeforeRefresh,
+      "explicit refresh must sample resources",
+    );
     await settings.getByRole("button", { name: "Add host", exact: true }).click();
     let dialog = page.getByRole("dialog", { name: "Add host" });
     await dialog.waitFor();
@@ -218,6 +252,51 @@ async function verifyNarrow(browser, url, storageState) {
   }
 }
 
+async function verifyCompact(browser, url, storageState) {
+  const context = await browser.newContext({
+    storageState,
+    viewport: { width: 360, height: 740 },
+  });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(12_000);
+    await page.goto(url);
+    const settings = await openSettings(page, true);
+
+    const drawer = await settings.evaluate((element) => ({
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+    }));
+    assert.ok(
+      drawer.scrollWidth <= drawer.clientWidth + 1,
+      `settings drawer overflows at 360px: ${JSON.stringify(drawer)}`,
+    );
+
+    const heads = settings.locator(".settings-section-head");
+    const headCount = await heads.count();
+    for (let index = 0; index < headCount; index += 1) {
+      const metrics = await heads.nth(index).evaluate((element) => ({
+        scrollWidth: element.scrollWidth,
+        clientWidth: element.clientWidth,
+      }));
+      assert.ok(
+        metrics.scrollWidth <= metrics.clientWidth + 1,
+        `settings section header overflows at 360px: ${JSON.stringify({ index, ...metrics })}`,
+      );
+    }
+
+    // Disabled hosts are hidden from the rail, so the summary reports them
+    // separately instead of diluting the online ratio.
+    const summaries = await settings.locator(".settings-section-count").allInnerTexts();
+    const summary = summaries.find((text) => /(online|disabled)$/.test(text.trim()));
+    assert.ok(summary, `no host summary at 360px: ${JSON.stringify(summaries)}`);
+    assert.match(summary, /\d+\/\d+ online/);
+    assert.match(summary, /\d+ disabled/);
+  } finally {
+    await context.close();
+  }
+}
+
 try {
   const hubPort = await freePort();
   const url = `http://127.0.0.1:${hubPort}`;
@@ -265,6 +344,7 @@ try {
 
   await verifyDesktop(browser, url, storageState);
   await verifyNarrow(browser, url, storageState);
+  await verifyCompact(browser, url, storageState);
   await setup.close();
 } finally {
   await browser?.close();

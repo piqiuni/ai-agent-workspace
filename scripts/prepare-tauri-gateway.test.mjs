@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { pathToFileURL } from "node:url";
+import {
+  assertVersionAgreement,
+  normalizeBundleVersion,
+} from "./prepare-tauri-gateway.mjs";
+
+const repo = path.resolve(import.meta.dirname, "..");
+
+function readJson(relative) {
+  return JSON.parse(fs.readFileSync(path.join(repo, relative), "utf8"));
+}
+
+test("bundle version grammar matches the Gateway health grammar", async () => {
+  const dist = path.join(repo, "server", "dist", "productVersion.js");
+  if (!fs.existsSync(dist)) return;
+  const server = await import(pathToFileURL(dist).href);
+  const samples = [
+    "0.1.12",
+    " 1.0.0-beta.2 ",
+    "",
+    "   ",
+    "0.1.12 extra",
+    "0.1.12\n0.1.13",
+    "x".repeat(65),
+    42,
+    null,
+  ];
+  for (const sample of samples) {
+    assert.equal(
+      normalizeBundleVersion(sample),
+      server.normalizeProductVersion(sample),
+      `grammar drifted for ${JSON.stringify(sample)}`,
+    );
+  }
+});
+
+test("version agreement normalizes whitespace and returns the shared version", () => {
+  assert.equal(assertVersionAgreement(" 0.1.12 ", "0.1.12"), "0.1.12");
+});
+
+test("a one-sided version bump fails before bundling", () => {
+  assert.throws(
+    () => assertVersionAgreement("0.1.13", "0.1.12"),
+    (error) => {
+      assert.match(error.message, /version mismatch/);
+      assert.match(error.message, /package\.json 0\.1\.13/);
+      assert.match(error.message, /tauri\.conf\.json 0\.1\.12/);
+      assert.match(error.message, /Bump both before building/);
+      return true;
+    },
+  );
+});
+
+test("invalid versions are rejected with the offending source", () => {
+  assert.throws(
+    () => assertVersionAgreement("", "0.1.12"),
+    /package\.json version is not a valid product version/,
+  );
+  assert.throws(
+    () => assertVersionAgreement("0.1.12", "0.1.12 beta"),
+    /tauri\.conf\.json version is not a valid product version/,
+  );
+});
+
+test("the repository version sources currently agree", () => {
+  const packageJson = readJson("package.json");
+  const tauriConfig = readJson("src-tauri/tauri.conf.json");
+  assert.equal(
+    assertVersionAgreement(packageJson.version, tauriConfig.version),
+    packageJson.version.trim(),
+  );
+});

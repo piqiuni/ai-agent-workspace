@@ -1977,6 +1977,10 @@ export function setConversationArchiveCascade(
 }
 
 export function inheritConversationArchive(userId: string, sourceConversationId: string): void {
+  // Link origins must be conversations the user archived directly. A
+  // transitively archived parent may appear in the ancestor chain, but writing
+  // a link from it would leave the new child archived after the real root is
+  // restored. The direct archived root still covers the inherited child.
   const rows = db
     .prepare(
       `WITH RECURSIVE ancestors(conversation_id) AS (
@@ -1993,12 +1997,9 @@ export function inheritConversationArchive(userId: string, sourceConversationId:
          SELECT 1 FROM conversation_state AS state
          WHERE state.user_id = ? AND state.conversation_id = ancestors.conversation_id
            AND state.archived = 1
-       ) OR EXISTS(
-         SELECT 1 FROM conversation_archive_links AS links
-         WHERE links.user_id = ? AND links.descendant_conversation_id = ancestors.conversation_id
        )`,
     )
-    .all(sourceConversationId, userId, userId, userId) as Array<Record<string, unknown>>;
+    .all(sourceConversationId, userId, userId) as Array<Record<string, unknown>>;
   const now = Date.now();
   const insert = db.prepare(
     `INSERT OR IGNORE INTO conversation_archive_links
@@ -2033,6 +2034,29 @@ export function isConversationEffectivelyArchived(
     )
     .get(userId, conversationId, userId, conversationId) as Record<string, unknown>;
   return Number(row.archived) === 1;
+}
+
+/**
+ * Live archive links for one conversation. A link exists only while its
+ * ancestor is archived; restoring the ancestor removes the link, so the list
+ * is safe to expose as current provenance. Bounded to keep the index payload
+ * stable for pathological fork graphs.
+ */
+export function listConversationArchiveAncestors(
+  userId: string,
+  conversationId: string,
+  limit = 20,
+): string[] {
+  const rows = db
+    .prepare(
+      `SELECT ancestor_conversation_id
+       FROM conversation_archive_links
+       WHERE user_id = ? AND descendant_conversation_id = ?
+       ORDER BY created_at ASC, ancestor_conversation_id ASC
+       LIMIT ?`,
+    )
+    .all(userId, conversationId, limit) as Array<Record<string, unknown>>;
+  return rows.map((row) => String(row.ancestor_conversation_id));
 }
 
 function rowToConversationState(row: Record<string, unknown>): ConversationStateRow {

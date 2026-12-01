@@ -228,6 +228,57 @@ export function conversationIdentityKey(identity: ConversationIdentity): Convers
   ])}`;
 }
 
+/**
+ * Parse a versioned conversation identity key. Returns `null` for malformed
+ * tuples so callers never trust a database string blindly.
+ */
+export function parseConversationIdentityKey(
+  key: string,
+): ConversationIdentity | null {
+  const prefix = "conversation:v1:";
+  if (typeof key !== "string" || !key.startsWith(prefix)) return null;
+  let tuple: unknown;
+  try {
+    tuple = JSON.parse(key.slice(prefix.length));
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(tuple) || tuple.length !== 4) return null;
+  const [providerId, providerInstanceId, hostId, nativeId] = tuple;
+  if (
+    typeof providerId !== "string" ||
+    !PROVIDER_IDS.includes(providerId as ProviderId) ||
+    typeof providerInstanceId !== "string" ||
+    typeof hostId !== "string" ||
+    typeof nativeId !== "string" ||
+    !hostId ||
+    !nativeId ||
+    hostId.length > 500 ||
+    nativeId.length > 500 ||
+    /[\u0000-\u001f]/.test(hostId) ||
+    /[\u0000-\u001f]/.test(nativeId)
+  ) {
+    return null;
+  }
+  return {
+    providerId: providerId as ProviderId,
+    providerInstanceId,
+    hostId,
+    nativeId,
+  };
+}
+
+/**
+ * An ancestor conversation whose archive cascades to this session. Archive is
+ * Hub metadata, so this provenance is known even while the Host is offline.
+ */
+export interface ConversationArchiveAncestor {
+  identityKey: ConversationId;
+  providerId: ProviderId;
+  hostId: string;
+  nativeId: string;
+}
+
 export type ConversationForkKind = "native" | "context";
 export type ConversationForkState = "creating" | "ready" | "failed";
 

@@ -1,6 +1,6 @@
 # Windows 安装隔离验收
 
-状态：修订后的隔离验收脚本与 0.1.12 MSI 已通过；注册式安装、签名与真实桌面会话仍未验收。
+状态：0.1.13 MSI 已通过隔离验收（脚本当前 14 gate 全 true）；注册式安装、签名与真实桌面会话仍未验收。
 
 ## 目的
 
@@ -48,14 +48,15 @@ npm run acceptance:windows-install -- --package "artifacts/windows-0.1.11-202612
    `gateway/server/dist/index.js`、`gateway/web/index.html`、
    `gateway/node_modules/express` 完整。
 4. 在临时 `CODEX_HUB_DATA` 和隔离端口启动自带 Gateway，`/api/health`
-   返回 `ok: true`、`product: "ai-agent-workspace"`；`/api/auth/setup-status`
-   在空数据目录返回 `required: true`。
+   返回 `ok: true`、`product: "ai-agent-workspace"`、`version` 与包名版本一致；
+   `/api/auth/setup-status` 在空数据目录返回 `required: true`。
 5. 静态资源可加载；Edge 渲染首次启动页面（`.login-card`、密码输入、无 pageerror）。
 6. 通过 stdin `shutdown` 优雅退出 Gateway，端口释放，临时目录删除。
 
 PASS 只在以下 gate 全部为 true 后计算，且计算发生在进程清理与临时目录删除之后：
 SHA-256 与显式预期值一致、payload 完整、ProductVersion 与 FileVersion 分别匹配包名版本、
-health ok、product 正确、setup required、静态/浏览器 UI、`termination.graceful=true`、
+health ok、product 正确、health version 与包名版本一致、setup required、静态/浏览器 UI、
+`termination.graceful=true`、
 `portReleased=true`、`cleanup.removed=true`。dry-run 输出 `DIAGNOSTIC` 且
 `accepted=false`，不构成验收。
 
@@ -68,6 +69,38 @@ health ok、product 正确、setup required、静态/浏览器 UI、`termination
   重定向到临时目录；因此报告中 `shell launch` 恒为 `unsupported`，脚本没有任何
   读取、创建或删除 `%LOCALAPPDATA%` 的代码路径，也不执行 `taskkill`。
 - 不读取真实用户数据，不触碰 `target-quick-compose-check/`。
+
+## 2026-12-01 0.1.13 最终验收
+
+- 候选来自 `main` HEAD `c758f39` 上的未提交工作区，版本升至稳定 `0.1.13`
+  （`package.json`、`package-lock.json` 两处、`src-tauri/Cargo.toml`、
+  `src-tauri/Cargo.lock` 自有包块、`src-tauri/tauri.conf.json`）。
+  `prepare:tauri-gateway` 在打包前通过版本一致性断言并写入 `gateway/version.json`。
+- 包：`AI Agent Workspace_0.1.13_x64_en-US.msi`，103,567,958 B，
+  SHA-256 `22bd5f2530e45fe6405b9e0ff974245c00613c93d615867b040df40d5da156e9`，
+  与单独传入的 `--expected-sha256` 一致；Authenticode 为 `NotSigned`。
+  NSIS `AI Agent Workspace_0.1.13_x64-setup.exe` 50,219,388 B，
+  SHA-256 `c7df8a65ec57e07443c775b5ae635b819aed3c4c385aacfa2593aad14838f149`，
+  同样未签名且本轮未运行。两包与 `SHA256SUMS` 位于
+  `artifacts/windows-0.1.13-20261201/`。
+- 验收脚本当前共 14 个布尔 gate，全部为 true。新增的第 13 个 gate
+  `gatewayVersionMatchesPackage` 首次在真实构建上通过。
+- MSI 行政解包 payload 完整；exe `ProductVersion` 和 `FileVersion` 均为 `0.1.13`。
+- 隔离 Gateway 使用临时数据目录和端口 `19940`；health 200、product
+  `ai-agent-workspace`、`version=0.1.13`，`/api/auth/setup-status` 返回
+  `required=true`。
+- 静态资源 2/2 成功；浏览器首启页面渲染成功（`Codex Hub`，2 个密码输入框，
+  无 pageerror）。
+- Gateway 经 stdin 优雅退出（`termination.graceful=true`、`forced=false`），
+  端口释放，临时目录删除（`cleanup.removed=true`）。现有 PID 7620 App 与
+  8060 Gateway 保持不变，验收子进程无残留。
+- shell launch 仍为 `unsupported`（Tauri 固定数据目录无法隔离），没有启动 App。
+- 基线：`npm test` 414/414、`npm run typecheck`、`git diff --check` 通过。
+  日志：`artifacts/windows-0.1.13-20261201/tauri-build.log`、
+  `acceptance-0.1.13.json.log`。
+- 同目录 NSIS `.exe` 未运行；没有做注册式 MSI/NSIS 安装、卸载、升级或真实 Tauri
+  WebView/托盘/快捷键运行验收。因此这是通过隔离 payload 验收的**未签名开发候选**，
+  不等同正式 Windows Release。
 
 ## 2026-12-01 0.1.12 最终验收
 
@@ -82,8 +115,8 @@ health ok、product 正确、setup required、静态/浏览器 UI、`termination
 - MSI 行政解包 payload 完整；exe `ProductVersion` 和 `FileVersion` 均为 `0.1.12`，
   分别通过版本 gate。
 - 隔离 Gateway 使用临时数据目录和端口 `19508`；health 200、product 正确，
-  `/api/auth/setup-status` 返回 `required=true`。health 的 `version` 目前仍硬编码为
-  `0.1.5`，只记录、不作为构建身份或验收 gate。
+  `/api/auth/setup-status` 返回 `required=true`。该产物构建于版本来源修复之前，
+  health `version` 仍是旧常量 `0.1.5`；本轮验收当时只有 12 个 gate，未比对版本。
 - 静态资源 2/2 成功；Edge 首启页面渲染成功（2 个密码输入框、无 pageerror）。
 - Gateway 通过 stdin 优雅退出，端口释放，临时目录删除；PID 7620 与既有 8060
   Gateway 保持不变，验收子进程无残留。
@@ -96,10 +129,27 @@ health ok、product 正确、setup required、静态/浏览器 UI、`termination
   WebView/托盘/快捷键运行验收。因此这是通过隔离 payload 验收的**未签名开发候选**，
   不等同正式 Windows Release。
 
+## 2026-12-01 health.version 来源修复
+
+- Gateway `/api/health` 的 `version` 不再使用硬编码常量。`server/src/productVersion.ts`
+  依次读取部署控制的 `CODEX_HUB_VERSION`、打包 Gateway 根目录的 `version.json`
+  （由 `prepare:tauri-gateway` 从 `package.json` 生成）和仓库 `package.json`；
+  不读取请求、Cookie 或用户提供的路径。无法解析时返回 `unknown`。
+- `prepare:tauri-gateway` 在写 `version.json` 前断言 `package.json` 与
+  `src-tauri/tauri.conf.json` 的版本经同一语法校验后相等；单侧改版本会在打包前
+  失败，不再等到安装包验收才暴露。语法一致性由
+  `scripts/prepare-tauri-gateway.test.mjs` 对照 `server/dist/productVersion.js` 校验。
+- 验收新增第 13 个 gate `gatewayVersionMatchesPackage`：health `version` 必须等于
+  MSI 文件名中的版本。0.1.12 产物构建于本修复之前，health 仍为 `0.1.5`，因此
+  该 gate 会在旧产物上失败；这不改写上面的历史 12-gate 记录，需在下一次构建后
+  重新验收。
+- 验证：`server/test/product-version.test.ts` 4/4、`scripts/prepare-tauri-gateway.test.mjs`
+  5/5、`scripts/windows-install-acceptance.test.mjs` 9/9、`npm run typecheck`；
+  本轮未重新构建或安装安装包，未启动 App/Gateway。
+
 ## 限制与下一步
 
-- Gateway `/api/health` 的 `version` 目前固定为 `0.1.5`，不能作为构建身份；
-  本脚本以文件名和 exe `ProductVersion`、`FileVersion` 校验版本，health 版本仅记录。
+- 打包链路已由 0.1.13 验证 health `version` 与包名版本一致；后续构建仍需保持该一致性。
 - 行政解包不创建注册表卸载项，不能代替注册式安装/卸载/升级验收。
 - 托盘、全局快捷键、单实例与真实桌面 WebView2 仍需未来增加可隔离的实例/数据目录
   设计后另行验收；当前切片不启动 App。

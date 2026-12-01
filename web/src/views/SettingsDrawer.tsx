@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Bot,
   Copy,
@@ -8,6 +8,7 @@ import {
   LogOut,
   Pencil,
   Plus,
+  RefreshCw,
   Server,
   ShieldCheck,
   Trash2,
@@ -22,13 +23,31 @@ import {
   type AgentInfo,
   type DevicePairingDescriptor,
   type Host,
+  type HostTelemetry,
   type LogicalProject,
+  type ProbeResult,
   type RemoteEntryDescriptor,
   type User,
 } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
 import { describeDevicePairingView, pairingIntentError } from '../lib/devicePairing';
+import {
+  batchItems,
+  effectiveTelemetryStatus,
+  environmentCounts,
+  environmentSummaryLabel,
+  hostTrouble,
+  probeSummary,
+  resourceMetrics,
+  telemetryTargets,
+} from '../lib/environmentsSummary';
 import { formatRelative, shortId } from '../lib/format';
+import {
+  overlayHosts,
+  reconcileHostOverlay,
+  recordHostOverlay,
+  type HostOverlay,
+} from '../lib/hostOverlay';
 import { describeRemoteEntryView } from '../lib/remoteEntry';
 import {
   FONT_PRESETS,
@@ -45,6 +64,14 @@ import { DelegationReviewDialog } from './DelegationReviewDialog';
 function shortVersion(value: string | null): string {
   return value ? value.split(/\s+/)[0] ?? value : '';
 }
+
+const TELEMETRY_LABELS: Record<string, string> = {
+  fresh: 'Fresh',
+  stale: 'Stale',
+  offline: 'Offline',
+  unsupported: 'Unsupported',
+  error: 'Error',
+};
 
 export function SettingsDrawer({
   user,
@@ -96,16 +123,95 @@ export function SettingsDrawer({
   const [devicePairing, setDevicePairing] = useState<DevicePairingDescriptor | null>(null);
   const [devicePairingError, setDevicePairingError] = useState('');
   const [pairingBusy, setPairingBusy] = useState(false);
+  const [telemetry, setTelemetry] = useState<Record<string, HostTelemetry | null>>({});
+  const [probes, setProbes] = useState<Record<string, ProbeResult>>({});
+  const [samplingResources, setSamplingResources] = useState(false);
+  const [probeBusyId, setProbeBusyId] = useState<string | null>(null);
+  // Probe and toggle results replace the prop snapshot they were based on.
+  const [hostOverlay, setHostOverlay] = useState<HostOverlay>({});
+  // A later sample supersedes an older one; stale batches never overwrite rows.
+  const resourceRun = useRef(0);
+  const displayHosts = overlayHosts(hosts, hostOverlay);
+  const hostCounts = environmentCounts(displayHosts);
 
-  const toggleHost = async (host: Host) => {
+  // A parent revision wins over a probe result recorded against older props.
+  useEffect(() => {
+    setHostOverlay((current) => reconcileHostOverlay(hosts, current));
+  }, [hosts]);
+
+  const toggleHost = async (base: Host, host: Host) => {
     setBusy(true);
     setError('');
     try {
-      await onSetHostEnabled(host, host.enabled === false);
+      const updated = await onSetHostEnabled(host, host.enabled === false);
+      setHostOverlay((current) => recordHostOverlay(current, base, updated));
+      if (updated.enabled !== false) {
+        try {
+          const sample = await api.hostTelemetry(updated.id);
+          setTelemetry((current) => ({ ...current, [updated.id]: sample.telemetry }));
+        } catch {
+          setTelemetry((current) => ({ ...current, [updated.id]: null }));
+        }
+      }
     } catch (cause) {
       setError(messageOf(cause, `Could not update ${host.name}`));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const sampleResources = async () => {
+    const run = ++resourceRun.current;
+    setSamplingResources(true);
+    try {
+      for (const group of batchItems(telemetryTargets(displayHosts), 2)) {
+        const results = await Promise.all(
+          group.map(async (id): Promise<[string, HostTelemetry | null]> => {
+            try {
+              return [id, (await api.hostTelemetry(id)).telemetry];
+            } catch {
+              return [id, null];
+            }
+          }),
+        );
+        if (run !== resourceRun.current) return;
+        setTelemetry((known) => {
+          const next = { ...known };
+          for (const [id, sample] of results) next[id] = sample;
+          return next;
+        });
+      }
+    } finally {
+      if (run === resourceRun.current) setSamplingResources(false);
+    }
+  };
+
+  const probeHost = async (base: Host, host: Host) => {
+    if (probeBusyId || host.enabled === false) return;
+    setProbeBusyId(host.id);
+    setError('');
+    try {
+      const result = await api.probeHost(host.id);
+      setProbes((current) => ({ ...current, [host.id]: result }));
+      try {
+        const refreshed = await api.hosts();
+        const resolved = refreshed.hosts.find((entry) => entry.id === base.id);
+        if (resolved) {
+          setHostOverlay((current) => recordHostOverlay(current, base, resolved));
+        }
+      } catch {
+        // The probe result stays visible even if the host list refresh fails.
+      }
+      try {
+        const sample = await api.hostTelemetry(host.id);
+        setTelemetry((current) => ({ ...current, [host.id]: sample.telemetry }));
+      } catch {
+        setTelemetry((current) => ({ ...current, [host.id]: null }));
+      }
+    } catch (cause) {
+      setError(messageOf(cause, `Could not probe ${host.name}`));
+    } finally {
+      setProbeBusyId(null);
     }
   };
 
@@ -531,7 +637,15 @@ export function SettingsDrawer({
             <div className="settings-section-head">
               <Server size={13} aria-hidden="true" />
               <h3 className="settings-section-title">Hosts</h3>
-              <span className="settings-section-count">{hosts.length}</span>
+              <span className="settings-section-count">
+                {environmentSummaryLabel(hostCounts)}
+              </span>
+              <IconButton
+                icon={RefreshCw}
+                label="Refresh resources"
+                disabled={samplingResources}
+                onClick={() => void sampleResources()}
+              />
               <button
                 type="button"
                 className="button button--small button--ghost settings-head-action"
@@ -541,51 +655,130 @@ export function SettingsDrawer({
                 Add host
               </button>
             </div>
-            {hosts.length === 0 ? (
+            {displayHosts.length === 0 ? (
               <div className="settings-loading">No hosts yet</div>
             ) : (
               <div className="host-list">
-                {hosts.map((host) => {
-                  const enabled = host.enabled !== false;
+                {displayHosts.map((current, index) => {
+                  // The overlay preserves prop order, so this is the snapshot the
+                  // resolved row replaced; fall back to it if the list shifted.
+                  const host = hosts[index] ?? current;
+                  const enabled = current.enabled !== false;
+                  const sample = telemetry[host.id];
+                  const metrics = resourceMetrics(sample ?? null);
+                  const telemetryStatus = effectiveTelemetryStatus(sample);
+                  const probe = probeSummary(probes[host.id] ?? null);
+                  const trouble = hostTrouble(current);
                   return (
                     <div
                       className={`host-item${enabled ? '' : ' host-item--off'}`}
                       key={host.id}
                     >
-                      <StatusDot status={host.status} />
+                      <StatusDot status={current.status} />
                       <div className="host-copy">
-                        <div className="host-name">{host.name}</div>
+                      <div className="host-name">{current.name}</div>
                         <div className="host-meta">
-                          <span className="chip">{host.kind}</span>
+                          <span className="chip">{current.kind}</span>
                           <span
                             className={`chip${
-                              enabled && host.status === 'online' ? ' chip--ok' : ''
+                              enabled && current.status === 'online' ? ' chip--ok' : ''
                             }`}
                           >
-                            {enabled ? host.status : 'disabled'}
+                            {enabled ? current.status : 'disabled'}
                           </span>
-                          <span className="muted" title={host.serverVersion ?? undefined}>
+                          <span className="muted" title={current.serverVersion ?? undefined}>
                             {enabled
-                              ? host.error ?? shortVersion(host.serverVersion) ?? ''
+                              ? shortVersion(current.serverVersion) ?? ''
                               : 'hidden from rail'}
                           </span>
+                          {trouble ? (
+                            <span className="chip chip--warn" title={trouble.detail}>
+                              {trouble.label}
+                            </span>
+                          ) : null}
+                          {trouble?.detail ? (
+                            <span className="muted" title={trouble.detail}>
+                              {trouble.detail.length > 80
+                                ? `${trouble.detail.slice(0, 77)}...`
+                                : trouble.detail}
+                            </span>
+                          ) : null}
                         </div>
+                        {enabled ? (
+                          <div className="host-meta">
+                            {telemetryStatus ? (
+                              <span
+                                className={`telemetry-status telemetry-status--${telemetryStatus}`}
+                              >
+                                {TELEMETRY_LABELS[telemetryStatus] ?? telemetryStatus}
+                              </span>
+                            ) : samplingResources ? (
+                              <span className="muted">
+                                <Spinner size={10} /> Sampling resources
+                              </span>
+                            ) : (
+                              <span className="muted">
+                                {sample === null
+                                  ? 'Resources unavailable'
+                                  : 'Resources not sampled'}
+                              </span>
+                            )}
+                            {metrics.map((metric) => (
+                              <span className="muted" key={metric.key}>
+                                {metric.label} {metric.percent}%
+                              </span>
+                            ))}
+                            {sample?.sampledAt ? (
+                              <span className="muted">
+                                sampled {formatRelative(sample.sampledAt)}
+                              </span>
+                            ) : null}
+                            {telemetryStatus && telemetryStatus !== 'fresh' && sample?.error ? (
+                              <span className="muted" title={sample.error}>
+                                {sample.error.length > 120
+                                  ? `${sample.error.slice(0, 117)}...`
+                                  : sample.error}
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        {probe ? (
+                          <div className="probe-badge">
+                            <span className="probe-state">{probe.label}</span>
+                            {probe.detail ? (
+                              <span className="probe-detail">{probe.detail}</span>
+                            ) : null}
+                            {probes[host.id]?.latencyMs !== undefined ? (
+                              <span className="probe-latency">
+                                {probes[host.id]?.latencyMs} ms
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : null}
                       </div>
+                      {enabled ? (
+                        <IconButton
+                          icon={RefreshCw}
+                          label={`Probe ${current.name}`}
+                          disabled={probeBusyId !== null}
+                          onClick={() => void probeHost(host, current)}
+                        />
+                      ) : null}
                       <button
                         type="button"
                         className={`toggle${enabled ? ' is-on' : ''}`}
                         aria-pressed={enabled}
-                        aria-label={`${enabled ? 'Disable' : 'Enable'} ${host.name}`}
+                        aria-label={`${enabled ? 'Disable' : 'Enable'} ${current.name}`}
                         title={enabled ? 'Disable host' : 'Enable host'}
                         disabled={busy}
-                        onClick={() => void toggleHost(host)}
+                        onClick={() => void toggleHost(host, current)}
                       >
                         <span className="toggle-knob" aria-hidden="true" />
                       </button>
                       <IconButton
                         icon={Pencil}
-                        label={`Edit ${host.name}`}
-                        onClick={() => onEditHost(host)}
+                        label={`Edit ${current.name}`}
+                        onClick={() => onEditHost(current)}
                       />
                     </div>
                   );

@@ -1,5 +1,6 @@
 import type {
   ApiErrorCode,
+  ConversationArchiveAncestor,
   ConversationForkKind,
   ConversationForkOrigin,
   DelegationCleanup,
@@ -33,6 +34,7 @@ export type { ProviderId } from '../../../server/src/contracts.js';
 export type { RemoteEntryDescriptor } from '../../../server/src/remoteEntry.js';
 export type { DevicePairingDescriptor } from '../../../server/src/devicePairing.js';
 export type {
+  ConversationArchiveAncestor,
   CapabilitySupport,
   ProviderAvailability,
   ProviderCapability,
@@ -299,6 +301,13 @@ export interface SessionSummary {
   logicalProjectId?: string | null;
   unread?: boolean;
   archived?: boolean;
+  /**
+   * Ancestor conversations whose archive cascades to this session. A non-empty
+   * list means this session cannot be restored on its own.
+   */
+  archivedBy?: ConversationArchiveAncestor[];
+  /** A stored archive link exists but could not be parsed into an identity. */
+  archivedByUnresolved?: boolean;
   internal?: boolean;
   conversationId?: string;
   forkOrigin?: ConversationForkOrigin | null;
@@ -1273,6 +1282,8 @@ export const api = {
 
   async updateSessionState(input: SessionStateInput): Promise<{
     archived: boolean;
+    archivedBy: ConversationArchiveAncestor[];
+    archivedByUnresolved: boolean;
     lastReadAt: number;
     identityKey: string;
   }> {

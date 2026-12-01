@@ -9,6 +9,48 @@ const resourceRoot = path.join(repoRoot, "src-tauri", "resources", "gateway");
 const nodeModulesRoot = path.join(repoRoot, "node_modules");
 const bundledModules = path.join(resourceRoot, "node_modules");
 
+export const MAX_VERSION_LENGTH = 64;
+export const VERSION_PATTERN = /^[0-9A-Za-z][0-9A-Za-z.+_-]*$/;
+
+/**
+ * Same grammar as the Gateway health version. Rejects blank, oversized and
+ * printable-but-unsafe values so a bad version cannot be stamped and later
+ * rejected only after an installer has been built.
+ */
+export function normalizeBundleVersion(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > MAX_VERSION_LENGTH) return null;
+  return VERSION_PATTERN.test(trimmed) ? trimmed : null;
+}
+
+/**
+ * Fail the build before bundling when the two version sources disagree.
+ * `package.json` feeds the Gateway health descriptor; `tauri.conf.json` feeds
+ * the MSI/exe ProductVersion and FileVersion.
+ */
+export function assertVersionAgreement(packageVersion, tauriVersion) {
+  const fromPackage = normalizeBundleVersion(packageVersion);
+  if (!fromPackage) {
+    throw new Error(
+      `package.json version is not a valid product version: ${JSON.stringify(packageVersion)}`,
+    );
+  }
+  const fromTauri = normalizeBundleVersion(tauriVersion);
+  if (!fromTauri) {
+    throw new Error(
+      `src-tauri/tauri.conf.json version is not a valid product version: ${JSON.stringify(tauriVersion)}`,
+    );
+  }
+  if (fromPackage !== fromTauri) {
+    throw new Error(
+      `version mismatch: package.json ${fromPackage} != src-tauri/tauri.conf.json ${fromTauri}. ` +
+        "Bump both before building.",
+    );
+  }
+  return fromPackage;
+}
+
 function npmProductionPaths() {
   const npmCli =
     process.env.npm_execpath ??
@@ -49,9 +91,22 @@ function copyDirectory(source, destination) {
   }
 }
 
-try {
+function prepareTauriGateway() {
   fs.mkdirSync(path.join(resourceRoot, "runtime"), { recursive: true });
   fs.mkdirSync(path.join(resourceRoot, "server"), { recursive: true });
+  const packageJson = JSON.parse(
+    fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"),
+  );
+  const tauriConfig = JSON.parse(
+    fs.readFileSync(path.join(repoRoot, "src-tauri", "tauri.conf.json"), "utf8"),
+  );
+  const version = assertVersionAgreement(packageJson.version, tauriConfig.version);
+  // The Gateway health endpoint reads this descriptor at runtime; the packaged
+  // resource tree has no repository package.json.
+  fs.writeFileSync(
+    path.join(resourceRoot, "version.json"),
+    `${JSON.stringify({ version })}\n`,
+  );
   fs.copyFileSync(
     process.execPath,
     path.join(resourceRoot, "runtime", process.platform === "win32" ? "node.exe" : "node"),
@@ -60,7 +115,16 @@ try {
   copyDirectory(path.join(repoRoot, "web", "dist"), path.join(resourceRoot, "web"));
   copyProductionDependencies();
   console.log(`Prepared Tauri Gateway resources at ${resourceRoot}`);
-} catch (error) {
-  console.error(error);
-  process.exitCode = 1;
+}
+
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  try {
+    prepareTauriGateway();
+  } catch (error) {
+    console.error(error);
+    process.exitCode = 1;
+  }
 }

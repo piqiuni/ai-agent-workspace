@@ -1,5 +1,72 @@
 # 开发进度
 
+- 2026-12-01 Windows `0.1.13` 可试用候选（未签名、未注册安装、未启动 App；未 git add/commit/push）：
+  版本从 `0.1.12` 升至稳定 `0.1.13`，同步 `package.json`、`package-lock.json` 两处、
+  `src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 自有包块与 `src-tauri/tauri.conf.json`；
+  `beforeBuildCommand` 的版本一致性断言通过并生成 `gateway/version.json`。基线保留：
+  `npm test` 414/414、`npm run typecheck`、`git diff --check` 通过。
+  `CARGO_TARGET_DIR=artifacts/windows-0.1.13-20261201/.cargo-target` 构建：
+  MSI 103,567,958 B（SHA-256 `22bd5f25…56e9`），NSIS 50,219,388 B
+  （`c7df8a65…f149`），均 `NotSigned`；两包复制到交付目录并写入 `SHA256SUMS`。
+  隔离 MSI 验收 `accepted=true`：脚本当前 14 个 gate 全 true，含新增的第 13 个
+  `gatewayVersionMatchesPackage`，health `version=0.1.13`；隔离端口 19940，
+  setup required、静态资源 2/2、浏览器 UI 成功；Gateway 经 stdin 优雅退出、
+  端口释放、临时目录删除；既有 PID 7620 App 与 8060 Gateway 未触碰，未启动 App。
+  日志：`artifacts/windows-0.1.13-20261201/tauri-build.log`、
+  `acceptance-0.1.13.json.log`。
+- 2026-12-01 WP4.3b Settings 环境汇总切片（未提交、未启动/安装 App/Gateway）：
+  Settings > Hosts 增加 `online/total · need attention` 汇总、每台 Host 的遥测状态与
+  `CPU/Memory/Disk` 百分比、采样时间、错误分类、`Probe` 与 `Refresh resources`。
+  资源读取改为显式触发：打开 Settings 不再自动调用 `/api/hosts/:id/telemetry`，
+  未采样行显示 `Resources not sampled`；刷新按最多 2 并发采样，跳过
+  disabled/offline/auth-required Host。新增纯函数 `effectiveTelemetryStatus`，
+  超过 `expiresAt` 的 `fresh` 投影为 `stale`，过期缓存不再显示为 Fresh。Probe 复用
+  `POST /api/hosts/:id/probe` 并在设置内合并状态；启用 Host 后采样其资源。
+  验证：`web/test/environments-summary.test.ts` 8/8（汇总、null-safe 指标、probe
+  摘要、错误截断、采样目标、分批、过期投影）、`npx tsc -p web/tsconfig.json --noEmit`、
+  `npm run build:web`、`npm run smoke:host-dialog`（Edge 1440px/390px；新增断言：
+  打开 Settings 期间 0 个 telemetry 请求，显式 Refresh 产生 telemetry 响应，
+  启用 Host 后出现 Probe）。未改版本号、无 schema 变更，未触碰
+  `target-quick-compose-check/`。
+- 2026-12-01 Gateway `health.version` 来源修复（未构建、未安装、未启动 App/Gateway）：
+  新增 `server/src/productVersion.ts`，health 版本按 `CODEX_HUB_VERSION` → 打包
+  `version.json` → 仓库 `package.json` 解析，规范化后仅接受 1-64 字符版本形字符串，
+  失败返回 `unknown`，不再硬编码 `0.1.5`。`scripts/prepare-tauri-gateway.mjs` 在
+  `beforeBuildCommand` 中先用同一版本语法校验并断言 `package.json` 与
+  `src-tauri/tauri.conf.json` 版本一致（不一致或非法时直接终止打包），再把该版本
+  写入 Gateway 资源根目录 `version.json`；隔离验收新增第 13 个 gate
+  `gatewayVersionMatchesPackage`，
+  要求 health `version` 等于 MSI 文件名版本。0.1.12 产物构建于修复前，health 仍为
+  `0.1.5`，该 gate 会在旧产物上失败，需下一次构建重新验收。验证：
+  `server/test/product-version.test.ts` 4/4、`scripts/prepare-tauri-gateway.test.mjs`
+  5/5（含与服务端版本语法一致性）、`scripts/windows-install-acceptance.test.mjs` 9/9、
+  `npm run build:server`、`npm run typecheck`、`node --check` 和
+  `git diff --check` 通过。未触碰 `server/test/api.test.ts`、`unit.test.ts`、
+  WP2.6 会话生命周期文件、版本号、`target-quick-compose-check/`。
+- 2026-12-01 WP2.6a 归档溯源与子会话可识别（未提交、未启动/安装 App/Gateway）：
+  `server/src/db.ts` 新增有界 `listConversationArchiveAncestors`；会话索引与
+  PATCH `/api/sessions/state` 新增只读 `archivedBy`（用户隔离、最多 20 条、稳定
+  插入顺序）与 `archivedByUnresolved`：畸形归档链接不进入 `archivedBy` 但标记
+  unresolved，客户端不得把空列表当作“自身归档”。`server/src/contracts.ts` 新增
+  严格 `parseConversationIdentityKey`。侧栏对 ready fork 显示来源徽标；由祖先
+  归档进入归档视图的会话改用“与祖先一起归档”的控件/文案；取消归档始终以服务端
+  真实结果为准，若仍被级联则解释需恢复哪个层级。归档仍是 Hub 元数据，Host 离线
+  时确定性更新，不调用或伪造原生 CLI archive。委派任务没有父会话来源字段且真实
+  运行时属于 WP8，`pending-settle` 未在本切片伪造。
+  本轮修复 P2 级联根因：`inheritConversationArchive` 原先把“派生归档”的祖先也当作
+  链接来源。现场为“A 归档 → B 派生归档 → 从 B fork C”时会写入 B→C；恢复 A 后 B
+  解除归档而 C 仍被 B 的陈旧链接扣住，`archivedBy` 也错误指向未归档的 B。现在只有
+  自身 `conversation_state.archived=1` 的祖先可以建立链接，直接归档根 A→C 保留。
+  回归断言：C 的 `archivedBy` 仅含 A（不含 B），恢复 A 后 B 与 C 同时回到活动列表
+  且 C 的 `archivedBy` 为空。
+  验证：`npm run typecheck`、`server/test/unit.test.ts` 21/21、
+  `server/test/api.test.ts`、`web/test/session-archive.test.ts` 5/5、
+  `npm test` 410/410（含并行切片的用例）、`npm run build:web`、
+  `npm run smoke:providers`
+  （1440px/390px/820px touch）、`git diff --check`。共享工作区同时存在
+  `health.version`/Host 资源 UI 的并行改动，本切片未回退它们。剩余边界：真实
+  CLI 多层 fork 图与端到端浏览器视觉尚未验收；父会话到委派子任务的归档级联待
+  WP8 提供真实来源链与执行器。
 - 2026-12-01 Windows `0.1.12` 可用候选交付（来自 `main` HEAD `c758f39`，含 WP2.3a 项目内
   新建任务与失败关闭修复）：package/package-lock、`src-tauri/Cargo.toml`/自有
   `Cargo.lock` package 块与 `src-tauri/tauri.conf.json` 同步到 `0.1.12`；使用交付目录内

@@ -115,10 +115,13 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 默认 fail closed，要求显式 `--package`；acceptance 还要求调用方传入独立核对的
 `--expected-sha256`。使用无管理员 `msiexec /a` 解包到临时目录，再以清理过继承
 `CODEX_HUB_*` 的进程环境、独立 `CODEX_HUB_DATA` 和隔离端口启动自带 Gateway；
-分别校验 ProductVersion/FileVersion、包 SHA、payload、health、首次启动 UI 和优雅退出。
+分别校验 ProductVersion/FileVersion、包 SHA、payload、health（`version` 必须等于
+包名版本）、首次启动 UI 和优雅退出；构建前 `prepare:tauri-gateway` 断言
+`package.json` 与 `src-tauri/tauri.conf.json` 版本一致，单侧改版本会直接终止打包。
 dry-run 只输出诊断信息，`accepted=false`。现有 App/Gateway 仅观察不触碰；
 shell launch 报告 `unsupported`，因为产品数据目录固定，脚本无 `%LOCALAPPDATA%`
-读写路径且不执行 `taskkill`。全部 12 个 gate 在进程清理和临时目录删除后才计算。
+读写路径且不执行 `taskkill`。全部 13 个 gate（含 health `version` 与包名版本一致）
+在进程清理和临时目录删除后才计算。
 修订后的脚本与 0.1.11 MSI 已通过，见 `docs/windows-install-acceptance.md`；
 该切片不替代未签名候选的注册式安装/卸载/升级、NSIS 和真实桌面会话验收。
 
@@ -235,6 +238,26 @@ Create，`create()` 内二次守门。全局新建仍保留 Provider 默认位�
 传入对话框。验证：`npm run typecheck`、`npm test` 387/387、`npm run build`、
 `npm run smoke:quick-compose`、`git diff --check`。剩余缺口：Rail 仍按会话派生，零会话
 项目只能在 Settings 进入；真实项目按钮的组件级/E2E 覆盖缺失。
+
+**WP2.6a 归档溯源与子会话可识别：**会话索引与 PATCH `/api/sessions/state`
+新增只读 `archivedBy`（用户隔离、最多 20 条、稳定插入顺序）与
+`archivedByUnresolved`；`parseConversationIdentityKey` 对持久化字符串做严格
+版本/元组校验，畸形链接不进入 `archivedBy` 但会标记 unresolved，客户端不得把
+空 `archivedBy` 当作“自身归档”。侧栏为 ready fork 显示来源徽标；由祖先归档进入
+归档视图的会话改用“与祖先一起归档”的控件与文案，取消归档始终以服务端真实结果
+为准并解释需恢复哪个层级。归档仍是 Hub 元数据，Host 离线时可确定更新，不调用或
+伪造原生 CLI archive。委派任务与 `pending-settle` 尚无真实执行器（WP8），本切片
+不创建虚假队列状态；父会话到委派子任务的来源链仍需在 WP8 落地，WP2.6 主项保持
+未完成。
+
+本轮修复祖先级联的派生链接根因：`inheritConversationArchive` 只允许自身
+`conversation_state.archived=1` 的祖先成为链接来源。此前“A 归档 → B 派生归档 →
+从 B fork C”会额外写入 B→C，恢复 A 后 B 解除归档而 C 仍被 B 的陈旧链接扣住，
+`archivedBy` 也会错误指向未归档的 B。回归覆盖：C 的 `archivedBy` 仅含 A，
+恢复 A 后 B 与 C 同时回到活动列表且 C 的 `archivedBy` 为空。验证：
+`npm run typecheck`、`server/test/unit.test.ts` 21/21、
+`server/test/api.test.ts`、`web/test/session-archive.test.ts` 5/5、
+`npm test`、`npm run smoke:providers`（1440px/390px/820px touch）。
 
 ## WP3 · Provider Adapter 和原生交互
 
@@ -371,6 +394,15 @@ params/transcript，也不提供任何写入口。连接关闭时取消订阅，
 - [x] WP4.2e-3 opaque media refs：上传和显式 Host 文件挂载返回持久化、随机的 `media=<token>`；token 绑定用户与 Host、支持重启后读取、Range 和文本 `/file`，跨用户/跨 Host/过期 token 统一返回 404；默认拒绝裸 `path`，legacy 读取仅在显式开关下保留。该 token 只是间接寻址句柄，不替代 verified Workspace 授权；transcript 路径不会批量铸造持久 ref。
 - [ ] WP4.3 通过 SSH/Agent 串联开发机，不要求开发机公网入站端口；保留当前 codex-hub Agent 兼容。
 - [x] WP4.3a Agent Host 低频遥测：`GET /api/hosts/:id/telemetry` 对 Agent Host 复用现有 outbound Agent `exec` 通道执行有界只读 `/proc`/`df` 脚本，不需要开发机公网入站端口；15 秒缓存、stale/offline 语义不变。WS Host 继续 unsupported；非 Linux 或 Agent 未连接/执行失败返回 unsupported/offline，不伪造指标。
+- [x] WP4.3b Settings 环境汇总与显式资源采样：Settings > Hosts 显示 online 汇总、
+  每台 Host 的遥测状态与 CPU/内存/磁盘百分比、错误分类、Probe 与 Refresh resources。
+  打开 Settings 不再自动调用 `/api/hosts/:id/telemetry`，未采样行显示
+  `Resources not sampled`；显式刷新最多 2 并发，跳过 disabled/offline/auth-required。
+  `effectiveTelemetryStatus` 把超过 `expiresAt` 的 `fresh` 投影为 `stale`，过期缓存不再
+  显示为 Fresh。Probe 复用既有 `POST /api/hosts/:id/probe`，启用 Host 后采样其资源。
+  验证：`web/test/environments-summary.test.ts` 8/8、`npx tsc -p web/tsconfig.json --noEmit`、
+  `npm run build:web`、`npm run smoke:host-dialog`（含“打开 Settings 零 telemetry 请求、
+  显式 Refresh 产生 telemetry 响应”断言）。无 schema 变更；WP4.3 主项仍未完成。
 - [x] WP4.4 加入低频主机遥测：在线、CPU、内存、磁盘和数据更新时间；GPU 按厂商/驱动能力可选上报。
 - [x] WP4.4a 收敛可信遥测契约：Windows 不伪造 CPU 0%，SSH 采样异步且同 Host 并发去重，错误信息脱敏，非 Linux 明确为 unsupported，客户端显示 fresh/stale/offline/unsupported 与 expiresAt。
 - [x] WP4.4b HostDialog 资源自动刷新：首次读取后按 15 秒周期刷新；请求代次保证

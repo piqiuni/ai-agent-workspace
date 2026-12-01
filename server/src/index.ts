@@ -50,9 +50,11 @@ import { apiErrorContract, apiErrorHandler } from "./apiErrors.js";
 import { idempotencyContract } from "./idempotency.js";
 import { closeHostConnections } from "./hub.js";
 import { csrfProtection } from "./csrf.js";
+import { productVersion } from "./productVersion.js";
 
 const app = express();
 app.disable("x-powered-by");
+const PRODUCT_VERSION = productVersion();
 
 // Multipart uploads are kept as a raw buffer so the media route can parse the
 // single `file` field without pulling in a full multipart middleware.
@@ -125,7 +127,7 @@ app.use((_req, res, next) => {
 app.use(apiErrorContract);
 
 app.get("/api/health", (_req: Request, res: Response) => {
-  res.json({ ok: true, product: "ai-agent-workspace", version: "0.1.5" });
+  res.json({ ok: true, product: "ai-agent-workspace", version: PRODUCT_VERSION });
 });
 
 app.get("/api/me", (req: Request, res: Response) => {

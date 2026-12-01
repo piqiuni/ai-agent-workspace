@@ -4519,9 +4519,57 @@ test("api", async (t) => {
     `/api/sessions?provider=codex&host=${forkTargetHostId}&archived=1`,
   );
   const archivedChild = (archivedChildIndex.body as {
-    sessions: Array<{ id: string; archived: boolean }>;
+    sessions: Array<{
+      id: string;
+      archived: boolean;
+      archivedBy: Array<{ identityKey: string; providerId: string; hostId: string; nativeId: string }>;
+    }>;
   }).sessions.find((entry) => entry.id === contextFork.session.id);
   assert.equal(archivedChild?.archived, true);
+  assert.equal(archivedChild?.archivedBy.length, 1);
+  assert.equal(archivedChild?.archivedBy[0]?.providerId, "codex");
+  assert.equal(archivedChild?.archivedBy[0]?.hostId, rpcHostId);
+  assert.equal(archivedChild?.archivedBy[0]?.nativeId, "indexed-codex-thread-1");
+
+  // Unarchiving the child alone is a no-op: the parent still cascades. The
+  // response must stay honest instead of implying the child was restored.
+  const unarchiveArchivedChild = await call("/api/sessions/state", {
+    method: "PATCH",
+    body: {
+      provider: "codex",
+      hostId: forkTargetHostId,
+      nativeId: contextFork.session.id,
+      archived: false,
+    },
+  });
+  assert.equal(unarchiveArchivedChild.status, 200);
+  assert.equal(
+    (unarchiveArchivedChild.body as { archived: boolean }).archived,
+    true,
+  );
+  assert.equal(
+    (unarchiveArchivedChild.body as {
+      archivedBy: Array<{ nativeId: string }>;
+    }).archivedBy[0]?.nativeId,
+    "indexed-codex-thread-1",
+  );
+  const stillArchivedChildIndex = await call(
+    `/api/sessions?provider=codex&host=${forkTargetHostId}&archived=0`,
+  );
+  assert.ok(
+    !(stillArchivedChildIndex.body as { sessions: Array<{ id: string }> }).sessions.some(
+      (entry) => entry.id === contextFork.session.id,
+    ),
+  );
+
+  const archivedParentIndex = await call(
+    `/api/sessions?provider=codex&host=${rpcHostId}&archived=1`,
+  );
+  const archivedParent = (archivedParentIndex.body as {
+    sessions: Array<{ id: string; archived: boolean; archivedBy: unknown[] }>;
+  }).sessions.find((entry) => entry.id === "indexed-codex-thread-1");
+  assert.equal(archivedParent?.archived, true);
+  assert.equal(archivedParent?.archivedBy.length, 0);
   const activeChildIndex = await call(
     `/api/sessions?provider=codex&host=${forkTargetHostId}&archived=0`,
   );
@@ -4561,11 +4609,19 @@ test("api", async (t) => {
   const inheritedArchiveIndex = await call(
     `/api/sessions?provider=codex&host=${rpcHostId}&archived=1`,
   );
-  assert.ok(
-    (inheritedArchiveIndex.body as { sessions: Array<{ id: string }> }).sessions.some(
-      (entry) => entry.id === nestedFork.id,
-    ),
-  );
+  const inheritedArchive = (inheritedArchiveIndex.body as {
+    sessions: Array<{
+      id: string;
+      archivedBy: Array<{ nativeId: string; hostId: string }>;
+      archivedByUnresolved: boolean;
+    }>;
+  }).sessions.find((entry) => entry.id === nestedFork.id);
+  // Only the directly archived root may originate a cascade link. The
+  // transitively archived parent must not become C's archive source.
+  assert.equal(inheritedArchive?.archivedBy.length, 1);
+  assert.equal(inheritedArchive?.archivedBy[0]?.nativeId, "indexed-codex-thread-1");
+  assert.equal(inheritedArchive?.archivedBy[0]?.hostId, rpcHostId);
+  assert.equal(inheritedArchive?.archivedByUnresolved, false);
 
   const unarchiveSource = await call("/api/sessions/state", {
     method: "PATCH",
@@ -4585,6 +4641,16 @@ test("api", async (t) => {
       (entry) => entry.id === contextFork.session.id,
     ),
   );
+  const restoredGrandchildIndex = await call(
+    `/api/sessions?provider=codex&host=${rpcHostId}&archived=0`,
+  );
+  const restoredGrandchild = (restoredGrandchildIndex.body as {
+    sessions: Array<{ id: string; archived: boolean; archivedBy: unknown[] }>;
+  }).sessions.find((entry) => entry.id === nestedFork.id);
+  // Regression: the inherited fork used to keep a link from the transitively
+  // archived parent, so restoring the root left the grandchild archived.
+  assert.equal(restoredGrandchild?.archived, false);
+  assert.equal(restoredGrandchild?.archivedBy.length, 0);
 
   await call("/api/sessions/state", {
     method: "PATCH",

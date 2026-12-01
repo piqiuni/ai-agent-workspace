@@ -20,6 +20,7 @@ const EXTRACT_TIMEOUT_MS = 240_000;
 const USER_GATEWAY_PORT = 8060;
 const APP_DIR_NAME = "AI Agent Workspace";
 const SHA256_PATTERN = /^[a-f0-9]{64}$/i;
+const STABLE_VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 function trimmed(value) {
   return String(value ?? "").trim();
@@ -165,6 +166,12 @@ export async function inspectPackage(packagePath) {
   }
   const versionFromName = packageVersionFromName(absolute);
   if (!versionFromName) {
+    const rawVersion = path.basename(absolute).match(/_([^_]+)_x64/i)?.[1];
+    if (rawVersion) {
+      throw new Error(
+        `package version ${rawVersion} must be a stable x.y.z release; prerelease and non-stable versions are not accepted`,
+      );
+    }
     throw new Error(
       `cannot derive a version from ${path.basename(absolute)}; expected _<version>_x64 in the MSI name`,
     );
@@ -177,9 +184,13 @@ export async function inspectPackage(packagePath) {
   };
 }
 
+export function isStableProductVersion(value) {
+  return typeof value === "string" && STABLE_VERSION_PATTERN.test(value);
+}
+
 export function packageVersionFromName(packagePath) {
-  const match = path.basename(packagePath).match(/_(\d+\.\d+\.\d+)_x64/i);
-  return match?.[1] ?? null;
+  const match = path.basename(packagePath).match(/_([^_]+)_x64/i);
+  return match && isStableProductVersion(match[1]) ? match[1] : null;
 }
 
 export function authenticodeSignature(packagePath) {
@@ -252,6 +263,7 @@ export function validatePayloadLayout(appDir) {
   const gatewayDir = path.join(appDir, "gateway");
   const required = [
     path.join(appDir, "ai-agent-workspace.exe"),
+    path.join(gatewayDir, "version.json"),
     path.join(gatewayDir, "runtime", "node.exe"),
     path.join(gatewayDir, "server", "dist", "index.js"),
     path.join(gatewayDir, "web", "index.html"),
@@ -453,10 +465,18 @@ export function acceptanceGates(report) {
   const gates = {
     sha256Matches: report.package?.sha256MatchesExpected === true,
     payloadComplete: report.extraction?.layout?.ok === true,
+    stableVersions:
+      isStableProductVersion(report.package?.versionFromName) &&
+      isStableProductVersion(report.payload?.executableVersion?.productVersion) &&
+      isStableProductVersion(report.payload?.executableVersion?.fileVersion) &&
+      isStableProductVersion(report.gateway?.health?.version),
     productVersionMatches: report.payload?.productVersionMatches === true,
     fileVersionMatches: report.payload?.fileVersionMatches === true,
     gatewayHealthy: report.gateway?.health?.ok === true,
     gatewayProduct: report.gateway?.health?.product === "ai-agent-workspace",
+    gatewayVersionMatchesPackage:
+      typeof report.package?.versionFromName === "string" &&
+      report.gateway?.health?.version === report.package?.versionFromName,
     setupRequired: report.gateway?.setupStatus?.body?.required === true,
     staticAssets: report.ui?.static?.assets > 0 && report.ui?.static?.assetFailures?.length === 0,
     browserUi: report.ui?.browser?.ok === true,

@@ -480,7 +480,9 @@ test("Claude discovery reads bounded metadata and leaves native session state un
 });
 
 test("conversation identity keys remain stable and collision-resistant across tuple fields", async () => {
-  const { conversationIdentityKey } = await import(distModule("contracts.js"));
+  const { conversationIdentityKey, parseConversationIdentityKey } = await import(
+    distModule("contracts.js")
+  );
   const identity = {
     providerId: "codex",
     hostId: "host:one",
@@ -517,6 +519,30 @@ test("conversation identity keys remain stable and collision-resistant across tu
       hostId: "host",
       nativeId: "one:thread:one",
     }),
+  );
+
+  // Archive provenance stores identity keys in SQLite, so parsing must reject
+  // anything that is not exactly the versioned tuple shape.
+  assert.deepEqual(parseConversationIdentityKey(key), {
+    providerId: "codex",
+    providerInstanceId: "default",
+    hostId: "host:one",
+    nativeId: "thread:one",
+  });
+  assert.equal(parseConversationIdentityKey("thread:one"), null);
+  assert.equal(parseConversationIdentityKey("conversation:v1:not json"), null);
+  assert.equal(parseConversationIdentityKey("conversation:v1:[1,2,3]"), null);
+  assert.equal(
+    parseConversationIdentityKey('conversation:v1:["unknown","default","h","n"]'),
+    null,
+  );
+  assert.equal(
+    parseConversationIdentityKey('conversation:v1:["codex","default","","n"]'),
+    null,
+  );
+  assert.equal(
+    parseConversationIdentityKey('conversation:v1:["codex","default","h","n","extra"]'),
+    null,
   );
 });
 

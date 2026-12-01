@@ -60,6 +60,7 @@ import {
   type StreamPhase,
 } from '../lib/sse';
 import { TranscriptStore, type TurnView } from '../lib/transcriptStore';
+import { unarchiveBlockedReason } from '../lib/sessionArchive';
 import {
   capabilityBoundToHost,
   claudeComposerState,
@@ -203,6 +204,13 @@ function readPendingRequest(data: unknown): ApprovalEvent | null {
 
 function isRunningStatus(status: string): boolean {
   return /run|inprogress|active/i.test(status);
+}
+
+export function archiveToggleBlockedReason(
+  session: SessionSummary,
+  archived: boolean,
+): string | null {
+  return archived ? null : unarchiveBlockedReason(session);
 }
 
 function latestRunningTurn(turns: Turn[]): Turn | null {
@@ -1223,6 +1231,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     onProjectFilter: setProjectFilter,
     onSelectSession: selectSession,
     onToggleArchive: (hostId: string, indexed: SessionSummary, archived: boolean) => {
+      const blockedReason = archiveToggleBlockedReason(indexed, archived);
+      if (blockedReason) {
+        setError(blockedReason);
+        return;
+      }
       const providerId =
         indexed.provider ?? (indexed.id.startsWith('agy:') ? 'agy' : 'codex');
       const nativeId =
@@ -1247,7 +1260,12 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               list
                 .map((entry) =>
                   entry.id === indexed.id
-                    ? { ...entry, archived: effectiveArchived }
+                    ? {
+                        ...entry,
+                        archived: effectiveArchived,
+                        archivedBy: result.archivedBy,
+                        archivedByUnresolved: result.archivedByUnresolved,
+                      }
                     : entry,
                 )
                 .filter((entry) => archivedView || !entry.archived),
@@ -1256,9 +1274,27 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           });
           setSession((current) =>
             current?.id === indexed.id
-              ? { ...current, archived: effectiveArchived }
+              ? {
+                  ...current,
+                  archived: effectiveArchived,
+                  archivedBy: result.archivedBy,
+                  archivedByUnresolved: result.archivedByUnresolved,
+                }
               : current,
           );
+          if (effectiveArchived !== archived) {
+            setError(
+              archived
+                ? 'The session is still archived. Refresh the session index and try again.'
+                : unarchiveBlockedReason({
+                    ...indexed,
+                    archived: true,
+                    archivedBy: result.archivedBy,
+                    archivedByUnresolved: result.archivedByUnresolved,
+                  }) ??
+                  'This session could not be restored. Refresh the session index and try again.',
+            );
+          }
         })
         .catch((cause: unknown) => {
           setError(messageOf(cause, 'Could not update archive state'));
@@ -1391,7 +1427,9 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             ) : null}
             {session ? (
               <span
-                className={`session-status${running ? ' session-status--running' : ''}`}
+                className={`session-status session-status--${
+                  running ? 'running' : session.status
+                }`}
                 title={running ? 'Turn running' : 'Session idle'}
               >
                 <span className="session-status-dot" aria-hidden="true" />

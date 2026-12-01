@@ -823,6 +823,15 @@
   color: var(--text);
 }
 
+.session-archive--inherited {
+  color: var(--faint);
+}
+
+.session-archive--inherited:hover,
+.session-archive--inherited:focus-visible {
+  color: var(--danger-text);
+}
+
 .session-row:hover {
   background: var(--hover);
 }
@@ -971,6 +980,13 @@
   flex: none;
   color: var(--muted);
   font-size: 11px;
+}
+
+.session-fork-mark {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: var(--muted);
 }
 
 .session-time {
@@ -3021,8 +3037,9 @@
 
 .settings-section-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 7px;
+  gap: 4px 7px;
   margin-bottom: 8px;
 }
 
@@ -3032,6 +3049,7 @@
 }
 
 .settings-section-title {
+  flex: none;
   margin: 0;
   color: #8b8b8b;
   font-size: 11px;
@@ -3041,6 +3059,11 @@
 }
 
 .settings-section-count {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: #5f5f5f;
   font-family: var(--mono-font);
   font-size: 10px;
@@ -5845,5 +5868,86 @@ body {
 
   .composer-chip {
     height: 26px;
+  }
+}
+
+/* Rail hierarchy, compact header, and settings affordances. Kept last so these
+   narrow layout rules stay predictable next to the older density tuning. */
+.rail-list .empty-state {
+  padding: 18px 6px;
+}
+
+.project-host {
+  flex: none;
+  max-width: 64px;
+  font-size: 10px;
+  line-height: 1.2;
+}
+
+.session-mark--error {
+  box-shadow: 0 0 0 2px rgba(224, 108, 117, 0.18);
+}
+
+.session-status--waiting .session-status-dot {
+  background: var(--warn);
+}
+
+.session-status--error .session-status-dot {
+  background: var(--danger);
+}
+
+.session-status--unknown .session-status-dot {
+  background: var(--faint);
+}
+
+.settings-pref-label {
+  width: auto;
+  min-width: 62px;
+  flex: none;
+  white-space: nowrap;
+}
+
+.settings-section-count {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+@media (max-width: 639px) {
+  /* The meta line has no room to stay legible and only echoes the title. */
+  .workbench-meta {
+    display: none;
+  }
+
+  .workbench-actions {
+    gap: 4px;
+  }
+
+  .workbench-actions .icon-button {
+    width: 24px;
+    height: 24px;
+  }
+
+  .session-status {
+    padding: 0 6px;
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  /* Touch pointers keep the compact glyph but need a dependable 44px target. */
+  .workbench-head {
+    min-height: 46px;
+  }
+
+  .workbench-actions .icon-button {
+    width: 44px;
+    height: 44px;
   }
 }
