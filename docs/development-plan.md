@@ -415,6 +415,10 @@ Create，`create()` 内二次守门。全局新建仍保留 Provider 默认位�
 - [ ] WP3.3c Claude SSH PTY 与跨主机恢复：需要 Host-side PTY/`ssh -tt` 的独立安全合同，
   在 Tier-2 隔离账户和 key/known_hosts 下验收；本机 PTY 不能代表 SSH 可用。
 - [ ] WP3.4 每个 Provider 声明 discover/read/stream/send/interrupt/approval/fork/slash/mention 等能力；UI 按能力呈现，不伪装统一支持。
+- [x] WP3.4a 原生输入通道描述：descriptor 增加 `nativeInput.slash/mention`
+  （`native-pty | native-transcript | unsupported | unknown`），与结构化
+  Composer 能力分开；Codex/Claude 本机 PTY、SSH、AGY 的矩阵已用测试固定。
+- [ ] WP3.4b 剩余能力仍需逐个 Provider 用真实协议验证，尤其 fork/approval/mention。
 - [ ] WP3.5 原生 `/` 命令从 Provider 提供；输入默认原样透传，工作台不重写命令语义。
 - [ ] WP3.6 原生 `@` 与工作台 `@session` 选择器分离；工作台引用以显式 chip 插入，不吞掉 CLI 原有输入。
 

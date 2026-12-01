@@ -1,5 +1,22 @@
 # 开发进度
 
+- 2026-12-02 WP3.4 原生 `/`、`@` 通道与结构化 Composer 分离（提交 `8e95795`，已推送）：
+  - `ProviderCapabilityDescriptor` 新增 `nativeInput.slash/mention`，取值
+    `native-pty | native-transcript | unsupported | unknown`；它描述 Provider
+    自身语法所在的通道，`capabilities.slash/mention` 继续只描述工作台结构化输入。
+  - 能力矩阵：Codex 结构化 Composer `unsupported`（app-server `turn/start` 不解析
+    TUI slash 或 mention），Codex 本机 TUI `native-pty`（`codexTerminal.ts` +
+    PTY smoke），Codex SSH/WS/Agent `unsupported`；Claude 本机配置 `claudeBin`
+    的 PTY `native-pty`，SSH/无 binary `unsupported`；AGY stream-json `unknown`
+    （仓库内无 CLI 解析 `/`、`@` 的证据）。
+  - Composer 继续原样透传行首 `/` 和原生 `@`；`@session` 选择器使用独立 chip，
+    不吞掉 Provider 原生 mention。结构化路径不会因存在原生 PTY 而放行 slash，
+    避免把 `/model` 之类静默当普通 prompt 发送；拦截原因会指出应在 Provider
+    终端运行。
+  - 验证：`npm test` 485/485、`npm run typecheck`、`provider-capability` 19 项、
+    `server/test/api.test.ts` 与 `npm run smoke:providers` 通过。
+  - 边界：Codex/Claude SSH PTY 仍未实现；AGY 原生解析未验证；工作台尚无把
+    slash 草稿一键路由到 Provider 终端的交互，本轮只保证能力描述与透传不被吞。
 - 2026-12-02 Windows 0.1.17 候选、真实 Tauri 生命周期验收与日常可用性修复（提交
   `dea335f`、`61ee66d`、`8fc4192`，已推送）：
   - Windows `0.1.17` 候选已构建并通过隔离验收，产物在本机忽略目录
