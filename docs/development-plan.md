@@ -559,6 +559,33 @@ params/transcript，也不提供任何写入口。连接关闭时取消订阅，
   API、budget forwarding、UI 合并策略测试以及浏览器 smoke、typecheck、build、全量测试结果见 `docs/progress.md`。
 - [ ] WP6.2 通知策略：只推需要操作的审批、失败和任务完成，可按设备关闭。
 - [x] WP6.2a Windows 托盘注意信号逻辑（代码与定向测试完成，未做桌面运行验收）：Tauri 工作线程每 30s 读取 WebView2 `ch_session` cookie，经本机 Gateway 只读 `/api/hosts`、`/api/hosts/:id/requests`、`/api/sessions/failures`；按 `hostId:requestId` 与 `hostId:threadId:turnId` 身份键去重，首次成功扫描建立基线，之后仅新进入的键触发托盘提示/`request_user_attention`。托盘审批徽标按本轮可读 Host 更新，认证失效会清空该会话计数，普通网络错误保留上次可观测值；Settings 提供设备级静音，静音时主动停止当前托盘闪烁。托盘动作只显示主窗口，不审批、不发送、不写库。`cargo test --lib` 8/8 通过；真实指针/焦点/托盘菜单运行态仍待隔离验收。未做任务完成通知、运行中计数，因此 WP6.2 仍未完成。
+- [x] WP6.2b 显式 turn 活动与托盘完成/运行计数：`turn_activity` 只由
+  `HostConnection` 的 `turn/started`/`turn/completed` 通知写入，成功完成仅接受
+  `status=completed`；Host 断线与 Gateway 重启把未终结 turn 收敛为
+  `outcome_unknown`。`GET /api/sessions/activity` 的 running 列表仍 bounded，
+  `runningCount` 由 DB COUNT 精确返回；历史清理只淘汰终态行，running 行不会被
+  500 条上限删除，断线/重启把 running 收敛为 `outcome_unknown` 后也立即执行同一
+  上限清理。托盘新增完成去重提醒、精确运行数 tooltip 和 Activity 菜单项；running
+  计数使用精确 `u64`，不共享审批/失败/完成的 999 上限。
+  菜单先写 pending 再发出 `open-activity`；ConsoleView 订阅后消费命令，事件回调
+  走同一路径，启动前点击不丢且不会重复导航。模块级 owner broker 处理卸载竞态：
+  跨 teardown 完成的消费转交给活动 owner 或保留给下一订阅，旧 view 不 drain
+  pending。随后打开现有
+  `ApprovalInboxDialog`；新增 Turn activity 区段消费 API，显示 running 与最近成功
+  completions，并复用 `onOpenSession` 进入 Host/thread。Activity 数据本身只读；
+  Open 复用常规选择路径，对 indexed session 会写常规已读水位，不是零写动作。
+  审批徽标与静音语义不变。
+  验证：此前全量 `npm test` 415/415；第二轮定向 7/7（含 505 running 与 pending
+  单次消费）、`turn-events` 2/2、`activity-open` 5/5、`approval-inbox` 12/12、
+  `npm run typecheck`、API fixture、`cargo check --lib`、
+  `npm run smoke:approval-inbox`（1440px/390px，含真实活动行与导航）。
+  Rust 生命周期单测已加入；本机 `cargo test --lib` 的
+  `0xc0000139 STATUS_ENTRYPOINT_NOT_FOUND` 已定位为测试目标缺少 Common Controls
+  v6 manifest：默认 `comctl32.dll` v5.82 缺少 `TaskDialogIndirect` 导出，不是源码
+  断言失败；对测试 exe 副本注入 v6 manifest 后 12/12 通过。永久修复候选为 test
+  target manifest / `build.rs` 的 `rustc-link-arg-tests`，本轮未实施。
+  未做真实托盘菜单点击/闪烁运行态验收；AGY/Claude 与未进入 HostConnection 的外部
+  会话不在该事件源内，WP6.2 主项仍进行中。
 - [ ] WP6.3 对运行中、排队、停止、重试、结果未知和离线任务提供明确状态机与操作历史。
 - [x] WP6.3a Host 生命周期事件历史：真实连接结算时写入 `host_events`，按 Host 保留最新 200 条；`GET /api/hosts/events` 只读返回，不探测、不重试、不把陈旧状态提升为恢复。
 - [x] WP6.3b 手动 Host 重连：只对最新未恢复失败且 enabled 的 Host 显示 Reconnect；复用 `POST /api/hosts/:id/probe`，请求期间禁用动作，成功后刷新 Host 事件与会话索引；不自动重试、不重放审批/委派、不新增后端路由。

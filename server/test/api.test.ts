@@ -5707,6 +5707,56 @@ test("api", async (t) => {
     404,
   );
 
+  for (const socket of appServerSockets) {
+    if (socket.readyState !== WebSocket.OPEN) continue;
+    socket.send(JSON.stringify({
+      method: "turn/completed",
+      params: {
+        threadId: "indexed-codex-thread-1",
+        turn: {
+          id: "fixture-completed-turn",
+          status: "completed",
+          completedAt: Math.floor(Date.now() / 1000),
+        },
+      },
+    }));
+  }
+  let activityBody: {
+    running: Array<Record<string, unknown>>;
+    runningCount: number;
+    completions: Array<Record<string, unknown>>;
+    generatedAt: number;
+  } | null = null;
+  for (let attempt = 0; attempt < 20 && !activityBody; attempt += 1) {
+    const response = await call(`/api/sessions/activity?hostId=${rpcHostId}`);
+    if (response.status === 200) {
+      const body = response.body as {
+        running: Array<Record<string, unknown>>;
+        runningCount: number;
+        completions: Array<Record<string, unknown>>;
+        generatedAt: number;
+      };
+      if (body.completions.length) activityBody = body;
+    }
+    if (!activityBody) await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.ok(activityBody);
+  assert.equal(activityBody.completions.length, 1);
+  assert.equal(activityBody.completions[0]?.turnId, "fixture-completed-turn");
+  assert.equal(activityBody.completions[0]?.status, "completed");
+  assert.equal(activityBody.completions[0]?.hostName, "fake app-server host");
+  assert.equal(activityBody.completions[0]?.threadId, "indexed-codex-thread-1");
+  assert.equal(activityBody.runningCount, 1);
+  assert.equal(Number.isFinite(activityBody.generatedAt), true);
+  assert.equal(
+    activityBody.running.some((turn) => turn.turnId === "fixture-live-turn"),
+    true,
+  );
+  assert.equal(
+    (await call(`/api/sessions/activity?hostId=missing-host`)).status,
+    404,
+  );
+
   assert.ok(indexedThreadSocket);
   indexedThreadSocket.send(JSON.stringify({
     id: 9001,

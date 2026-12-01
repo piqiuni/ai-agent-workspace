@@ -5,7 +5,9 @@ import { StdioTransport, WebSocketTransport, type Notification, type ServerReque
 import { env } from "../env.js";
 import {
   getHost,
+  markHostTurnActivityUnknown,
   recordHostEvent,
+  recordTurnActivity,
   recordTurnFailure,
   type HostConfig,
   type HostRow,
@@ -498,7 +500,28 @@ export class HostConnection {
       return;
     }
     const observed = observeCodexNotification(notification);
-    if (observed) this.emitObserved(observed);
+    if (observed) {
+      if (observed.kind === "turn") {
+        try {
+          if (getHost(this.host.userId, this.host.id)) {
+            recordTurnActivity({
+              userId: this.host.userId,
+              hostId: this.host.id,
+              threadId: observed.threadId,
+              turnId: observed.turnId,
+              status:
+                observed.status === "started"
+                  ? "running"
+                  : (observed.status as "completed" | "failed" | "interrupted" | "canceled"),
+              at: observed.at,
+            });
+          }
+        } catch {
+          // Activity history is best-effort; live notifications must still flow.
+        }
+      }
+      this.emitObserved(observed);
+    }
     this.emit(notification);
   }
 
@@ -589,6 +612,13 @@ export class HostConnection {
           this.state.lastErrorAt = Date.now();
           this.state.errorKind = classifyHostError(error ?? this.state.error, this.state.status);
           this.recordLifecycle(prior, "offline", this.state.error);
+          try {
+            if (getHost(this.host.userId, this.host.id)) {
+              markHostTurnActivityUnknown(this.host.userId, this.host.id);
+            }
+          } catch {
+            // Activity cleanup is best-effort and must not alter transport state.
+          }
           void this.stopManagedChildren();
         }
         this.detachTransport(transport);
@@ -910,6 +940,13 @@ export class HostConnection {
   closeAsync(): Promise<void> {
     this.disposed = true;
     const transport = this.transport;
+    try {
+      if (getHost(this.host.userId, this.host.id)) {
+        markHostTurnActivityUnknown(this.host.userId, this.host.id);
+      }
+    } catch {
+      // Activity cleanup is best-effort.
+    }
     if (transport) {
       transport.close();
       this.detachTransport(transport);

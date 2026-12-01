@@ -283,6 +283,7 @@ The existing cookie, CSRF, CSP, and Relay posture is unchanged; use
 | GET | `/api/hosts/recommendation` | - | `{ generatedAt, recommendations: [HostRecommendation], excluded: [HostRecommendationExclusion] }` |
 | GET | `/api/hosts/events` | optional `hostId`, `limit` | `{ events: [HostHistoryEvent], generatedAt }` |
 | GET | `/api/sessions/failures` | optional `hostId`, `limit` | `{ failures: [SessionFailure], generatedAt }` |
+| GET | `/api/sessions/activity` | optional `hostId`, `limit` | `{ running: [SessionActivity], runningCount, completions: [SessionActivity], generatedAt }` |
 | GET | `/api/providers` | optional `hostId` | `{ providers: [{ hostId, provider, availability, runtimeStatus, version, capabilities, probe }] }` |
 | GET | `/api/providers/:provider` | required `hostId` | `{ hostId, provider, availability, runtimeStatus, version, capabilities, probe }` |
 
@@ -377,6 +378,18 @@ with `turn.status: "failed"`; interrupted, completed, missing, or stale session
 snapshots never become failures. Duplicate notifications for the same
 Host/thread/turn are ignored, history is bounded to 200 per Host, and the route
 never reads a Provider session, probes, retries, or replays a turn.
+
+`GET /api/sessions/activity` returns explicit turn observations persisted from
+app-server notifications. `running` is a bounded list of `turn/started`
+identities without a terminal event; `runningCount` is the exact `COUNT(*)` for
+those rows and must not be derived from the bounded list. The 500-row history
+prune applies only to non-running terminal rows, so it can never lower
+`runningCount`. `completions` contains only `turn/completed` notifications with
+`turn.status: "completed"`. A replayed start never overwrites a terminal row.
+Transport close and Gateway restart move unfinished turns to `outcome_unknown`,
+which is not a completion. Duplicate Host/thread/turn rows are coalesced, history
+is bounded per Host, and the route never reads a session snapshot, probes a
+Provider, retries, or invokes a turn.
 
 ```ts
 type HostHistoryEvent = {

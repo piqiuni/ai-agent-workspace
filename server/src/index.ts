@@ -51,10 +51,14 @@ import { idempotencyContract } from "./idempotency.js";
 import { closeHostConnections } from "./hub.js";
 import { csrfProtection } from "./csrf.js";
 import { productVersion } from "./productVersion.js";
+import { recoverAbandonedTurnActivity } from "./db.js";
 
 const app = express();
 app.disable("x-powered-by");
 const PRODUCT_VERSION = productVersion();
+// A started turn from a previous Gateway process has no observable terminal
+// event. It is unknown, never a successful completion.
+recoverAbandonedTurnActivity();
 
 // Multipart uploads are kept as a raw buffer so the media route can parse the
 // single `file` field without pulling in a full multipart middleware.

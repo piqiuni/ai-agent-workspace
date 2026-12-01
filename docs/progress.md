@@ -1,5 +1,45 @@
 # 开发进度
 
+- 2026-12-01 WP6.2b 显式 turn 活动与托盘完成/运行计数（未 commit/push、未安装/启动 App）：
+  `turn_activity` 只由 `HostConnection` 收到的显式 `turn/started`、`turn/completed`
+  通知写入；重复 start 不会覆盖终态，成功完成只认 `status=completed`，失败/中断/取消
+  不会计为完成。Host transport 关闭和 Gateway 启动时，未终结 turn 一律收敛为
+  `outcome_unknown`，不重放。新增只读 `GET /api/sessions/activity`：`running` 列表
+  bounded，`runningCount` 由 DB `COUNT(*)` 精确返回；`completions` 只含显式成功
+  完成，不读会话索引、不探活、不执行 Provider。每 Host 500 条历史清理只淘汰
+  `status <> 'running'` 的终态行，running 行不会被清理；定向测试插入 505 个
+  running 后断言 DB count 505、列表上限 500。断线或 Gateway 重启把 running 收敛
+  为 `outcome_unknown` 后也执行同一上限清理；定向测试覆盖 505 running → unknown
+  后终态保留 500，其他 Host 的 running 不被误删。
+  Windows 托盘新增 `Activity` 菜单项、精确运行数 tooltip、成功完成去重提醒。菜单
+  先写 Rust `activity_open_pending` 再发 `open-activity` 事件；ConsoleView 先订阅，
+  订阅完成后通过 `consume_activity_open` 消费 pending（事件回调走同一命令），因此
+  启动前点击不丢、重复请求不会叠加导航。pending 消费由模块级 owner broker 串行：
+  若消费跨越卸载完成，请求转交给当前活动 owner，或在无活动 owner 时保留给下一次
+  订阅，旧 view 不会 drain pending。托盘 running 计数内部/JSON/tooltip 使用精确
+  `u64`，不再与审批/失败/完成共享 999 上限。随后打开现有 `ApprovalInboxDialog`；
+  新 “Turn activity” 区段消费 `api.sessionActivity()`，展示 running 与最近 successful
+  completions，并复用 `onOpenSession` 打开对应 Host/thread。审批徽标仍只计审批与
+  失败，静音语义不变。Activity 行与其 Provider 数据保持只读；Open 复用常规
+  `selectSession`，对 indexed session 会 PATCH 常规已读水位，因此不是零写动作。
+  验证：此前全量 `npm test` 415/415；第二轮定向 `turn-events` + `services`
+  7/7（含 505 running 与 pending 单次消费）、`npm run typecheck`、API fixture
+  （精确 `runningCount`、
+  started → running、completed → completions、缺失 Host 404）、
+  `npm run smoke:approval-inbox`（1440px/390px，真实活动区 1 running、1 completed、
+  2 个 Open 导航）、`cargo check --lib`、`git diff --check` 通过。本轮 P2 复核另跑
+  `turn-events` 2/2、`activity-open` 5/5（含跨卸载消费转交与无 owner 暂存）、
+  `approval-inbox` 12/12、Rust lib 12/12（manifest 注入副本）、`npm run typecheck`、
+  `npm run smoke:approval-inbox`（1440px/390px）、`cargo check --lib` 与
+  attention.rs 定向 rustfmt 通过。本机 `cargo test --lib` 的
+  `0xc0000139 STATUS_ENTRYPOINT_NOT_FOUND`
+  已定位为**测试目标缺少 Common Controls v6 manifest**：系统按默认清单加载
+  `comctl32.dll` v5.82 时，不导出测试 exe 导入的 `TaskDialogIndirect`，因此加载器
+  在进入测试前终止；这不是源码断言失败。对测试 exe 副本注入 v6 manifest 后
+  Rust lib 测试 12/12 通过。永久修复候选是让 test target 也嵌入同一清单
+  （`build.rs` 的 `rustc-link-arg-tests` 或测试包装器注入），本轮只记录、未实施。
+  边界：未做真实 Tauri 托盘闪烁/焦点和点击菜单运行态验收，未覆盖 AGY、Claude 或
+  未通过 HostConnection 观察到的外部会话；WP6.2 主项仍进行中。
 - 2026-12-01 Windows `0.1.13` 可试用候选（未签名、未注册安装、未启动 App；未 git add/commit/push）：
   版本从 `0.1.12` 升至稳定 `0.1.13`，同步 `package.json`、`package-lock.json` 两处、
   `src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 自有包块与 `src-tauri/tauri.conf.json`；

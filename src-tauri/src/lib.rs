@@ -1,11 +1,11 @@
 mod attention;
 mod gateway;
 
-use attention::{AttentionState, INBOX_MENU_ID, TRAY_ID};
+use attention::{ACTIVITY_EVENT_NAME, ACTIVITY_MENU_ID, AttentionState, INBOX_MENU_ID, TRAY_ID};
 use gateway::{GatewayState, GatewayStatus};
 use std::thread;
 use tauri::{
-    Manager, RunEvent, State, WindowEvent,
+    Emitter, Manager, RunEvent, State, WindowEvent,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
@@ -39,15 +39,21 @@ fn show_main(app: &tauri::AppHandle) {
 
 fn install_tray(app: &mut tauri::App) -> tauri::Result<()> {
     let inbox = MenuItem::with_id(app, INBOX_MENU_ID, "Approval inbox", true, None::<&str>)?;
+    let activity = MenuItem::with_id(app, ACTIVITY_MENU_ID, "Activity", true, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Open AI Agent Workspace", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&inbox, &open, &quit])?;
+    let menu = Menu::with_items(app, &[&inbox, &activity, &open, &quit])?;
 
     let mut tray = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "inbox" => show_main(app),
+            "activity" => {
+                show_main(app);
+                app.state::<AttentionState>().mark_activity_open();
+                let _ = app.emit(ACTIVITY_EVENT_NAME, ());
+            }
             "open" => show_main(app),
             "quit" => app.exit(0),
             _ => {}
@@ -70,6 +76,7 @@ fn install_tray(app: &mut tauri::App) -> tauri::Result<()> {
     }
     tray.build(app)?;
     app.state::<AttentionState>().attach_inbox_item(inbox);
+    app.state::<AttentionState>().attach_activity_item(activity);
     Ok(())
 }
 
@@ -88,7 +95,8 @@ pub fn run() {
             restart_gateway,
             hide_quick_compose,
             attention::attention_snapshot,
-            attention::set_attention_muted
+            attention::set_attention_muted,
+            attention::consume_activity_open
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {

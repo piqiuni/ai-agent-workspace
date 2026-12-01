@@ -20,6 +20,8 @@ export interface GatewayStatus {
 export interface AttentionSnapshot {
   approvals: number;
   failures: number;
+  completed: number;
+  running: number;
   muted: boolean;
 }
 
@@ -35,6 +37,10 @@ export interface DesktopBridge {
   setAttentionMuted?: (muted: boolean) => Promise<void>;
   /** Native tray snapshot subscription; resolves to a no-op unsubscriber elsewhere. */
   serveAttention?: (handler: (snapshot: AttentionSnapshot) => void) => Promise<() => void>;
+  /** Native Activity menu request; resolves to a no-op unsubscriber elsewhere. */
+  serveActivityOpen?: (handler: () => void) => Promise<() => void>;
+  /** Consume a native Activity request that may predate the WebView listener. */
+  consumeActivityOpen?: () => Promise<boolean>;
 }
 
 export function createBrowserDesktopBridge(target?: Window): DesktopBridge {
@@ -59,6 +65,12 @@ export function createBrowserDesktopBridge(target?: Window): DesktopBridge {
     },
     openExternal(url) {
       browserWindow?.open(url, '_blank', 'noopener,noreferrer');
+    },
+    async serveActivityOpen(handler) {
+      return () => {};
+    },
+    async consumeActivityOpen() {
+      return false;
     },
   };
 }
@@ -127,6 +139,21 @@ export async function configureDesktopRuntime(): Promise<void> {
         return () => {};
       }
     },
+    async serveActivityOpen(handler) {
+      try {
+        const { listen } = await import('@tauri-apps/api/event');
+        return await listen('open-activity', () => handler());
+      } catch {
+        return () => {};
+      }
+    },
+    async consumeActivityOpen() {
+      try {
+        return await invoke<boolean>('consume_activity_open');
+      } catch {
+        return false;
+      }
+    },
   });
 }
 
@@ -134,6 +161,8 @@ type DesktopBridgeReady = DesktopBridge & {
   attentionSnapshot: () => Promise<AttentionSnapshot | null>;
   setAttentionMuted: (muted: boolean) => Promise<void>;
   serveAttention: (handler: (snapshot: AttentionSnapshot) => void) => Promise<() => void>;
+  serveActivityOpen: (handler: () => void) => Promise<() => void>;
+  consumeActivityOpen: () => Promise<boolean>;
 };
 
 export const desktopBridge: DesktopBridgeReady = {
@@ -153,4 +182,8 @@ export const desktopBridge: DesktopBridgeReady = {
     activeDesktopBridge.setAttentionMuted?.(muted) ?? Promise.resolve(),
   serveAttention: (handler) =>
     activeDesktopBridge.serveAttention?.(handler) ?? Promise.resolve(() => {}),
+  serveActivityOpen: (handler) =>
+    activeDesktopBridge.serveActivityOpen?.(handler) ?? Promise.resolve(() => {}),
+  consumeActivityOpen: () =>
+    activeDesktopBridge.consumeActivityOpen?.() ?? Promise.resolve(false),
 };

@@ -26,6 +26,12 @@ import {
   sessionFailuresEmptyMessage,
   type SessionFailureItem,
 } from '../lib/sessionFailures';
+import {
+  buildSessionActivity,
+  sessionActivityEmptyMessage,
+  type SessionActivityItem,
+  type SessionActivityView,
+} from '../lib/sessionActivity';
 import { formatRelative, shortId } from '../lib/format';
 import { IconButton, StatusDot } from '../components/ui';
 
@@ -36,7 +42,9 @@ const REFRESH_INTERVAL_MS = 15_000;
  * stay in the session composer, so this dialog never answers a request itself.
  * Persisted delegation results are indexed from GET /api/delegations and open
  * the existing Review dialog. Persisted Provider turn failures come from
- * GET /api/sessions/failures; neither path writes.
+ * GET /api/sessions/failures; neither path writes. Opening an activity row is
+ * ordinary session navigation: the item/provider itself is read-only, while an
+ * indexed session records the same read watermark as any other session row.
  */
 export function ApprovalInboxDialog({
   hosts,
@@ -59,6 +67,8 @@ export function ApprovalInboxDialog({
   const [hostHistoryError, setHostHistoryError] = useState('');
   const [sessionFailures, setSessionFailures] = useState<SessionFailureItem[] | null>(null);
   const [sessionFailuresError, setSessionFailuresError] = useState('');
+  const [sessionActivity, setSessionActivity] = useState<SessionActivityView | null>(null);
+  const [sessionActivityError, setSessionActivityError] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
@@ -105,6 +115,13 @@ export function ApprovalInboxDialog({
         items: null,
         error: messageOf(cause, 'Could not read session failures'),
       }));
+    const sessionActivityRequest = api
+      .sessionActivity(50)
+      .then((result) => ({ activity: buildSessionActivity(result), error: '' }))
+      .catch((cause) => ({
+        activity: null,
+        error: messageOf(cause, 'Could not read turn activity'),
+      }));
     try {
       const currentHosts = (await api.hosts()).hosts.filter(
         (host) => host.enabled !== false,
@@ -127,6 +144,7 @@ export function ApprovalInboxDialog({
       const delegations = await delegationRequest;
       const history = await hostHistoryRequest;
       const failures = await sessionFailureRequest;
+      const activity = await sessionActivityRequest;
       if (version === scanVersion.current) {
         setInbox(buildApprovalInbox(scans));
         setEnabledHostIds(new Set(currentHosts.map((host) => host.id)));
@@ -136,6 +154,8 @@ export function ApprovalInboxDialog({
         setHostHistoryError(history.error);
         setSessionFailures(failures.items);
         setSessionFailuresError(failures.error);
+        setSessionActivity(activity.activity);
+        setSessionActivityError(activity.error);
         setCheckedAt(Date.now());
         setError('');
       }
@@ -143,6 +163,7 @@ export function ApprovalInboxDialog({
       const delegations = await delegationRequest;
       const history = await hostHistoryRequest;
       const failures = await sessionFailureRequest;
+      const activity = await sessionActivityRequest;
       if (version === scanVersion.current) {
         setInbox(null);
         setEnabledHostIds(new Set());
@@ -152,6 +173,8 @@ export function ApprovalInboxDialog({
         setHostHistoryError(history.error);
         setSessionFailures(failures.items);
         setSessionFailuresError(failures.error);
+        setSessionActivity(activity.activity);
+        setSessionActivityError(activity.error);
         setCheckedAt(null);
         setError(messageOf(cause, 'Could not check pending approvals'));
       }
@@ -204,6 +227,8 @@ export function ApprovalInboxDialog({
   const delegationItems = delegationInbox?.items ?? [];
   const historyItems = hostHistory ?? [];
   const failureItems = sessionFailures ?? [];
+  const activityRunning = sessionActivity?.running ?? [];
+  const activityCompletions = sessionActivity?.completions ?? [];
   const reconnectableKeys = new Set(unresolvedFailureKeys(historyItems, enabledHostIds));
 
   const reconnect = async (hostId: string) => {
@@ -254,6 +279,11 @@ export function ApprovalInboxDialog({
             {checkedAt ? <span className="approval-inbox-checked">
               {formatRelative(checkedAt)}
             </span> : null}
+            {sessionActivity ? (
+              <span className="approval-inbox-checked">
+                {sessionActivity.runningCount} running
+              </span>
+            ) : null}
           </div>
           <IconButton
             icon={RefreshCw}
@@ -318,6 +348,51 @@ export function ApprovalInboxDialog({
                   ))}
                 </div>
               ) : null}
+
+              <section className="approval-inbox-section">
+                <div className="approval-inbox-section-head">
+                  <span>Turn activity</span>
+                  {sessionActivity ? (
+                    <span className="approval-inbox-count">
+                      {sessionActivity.runningCount} running
+                    </span>
+                  ) : null}
+                </div>
+                {sessionActivityError ? (
+                  <div className="field-error">{sessionActivityError}</div>
+                ) : null}
+                {!sessionActivity ? (
+                  <div className="settings-loading">
+                    {sessionActivityEmptyMessage(null, Boolean(sessionActivityError))}
+                  </div>
+                ) : sessionActivity.runningCount === 0 && activityCompletions.length === 0 ? (
+                  <div className="settings-loading">
+                    {sessionActivityEmptyMessage(sessionActivity, Boolean(sessionActivityError))}
+                  </div>
+                ) : (
+                  <div className="approval-inbox-list">
+                    {activityRunning.map((item) => (
+                      <SessionActivityRow
+                        key={`running:${item.key}`}
+                        item={item}
+                        onOpen={() => onOpenSession(item.hostId, item.threadId)}
+                      />
+                    ))}
+                    {sessionActivity && activityRunning.length < sessionActivity.runningCount ? (
+                      <div className="settings-loading">
+                        Showing {activityRunning.length} of {sessionActivity.runningCount} running
+                      </div>
+                    ) : null}
+                    {activityCompletions.map((item) => (
+                      <SessionActivityRow
+                        key={`completed:${item.key}`}
+                        item={item}
+                        onOpen={() => onOpenSession(item.hostId, item.threadId)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
 
               <section className="approval-inbox-section">
                 <div className="approval-inbox-section-head">
@@ -450,6 +525,42 @@ function SessionFailureRow({
         type="button"
         className="button button--small button--ghost"
         aria-label={`Open ${item.hostName} failed session ${shortId(item.threadId)}`}
+        onClick={onOpen}
+      >
+        <ArrowRight size={12} aria-hidden="true" />
+        Open
+      </button>
+    </div>
+  );
+}
+
+function SessionActivityRow({
+  item,
+  onOpen,
+}: {
+  item: SessionActivityItem;
+  onOpen: () => void;
+}) {
+  const running = item.status === 'running';
+  const at = running ? item.startedAt ?? item.at : item.endedAt ?? item.at;
+  return (
+    <div className="approval-inbox-row">
+      <span className={`chip ${running ? 'chip--accent' : 'chip--ok'}`}>
+        {running ? 'Running' : 'Completed'}
+      </span>
+      <div className="approval-inbox-copy">
+        <span className="approval-inbox-host" title={`${item.hostName} (${item.hostId})`}>
+          {item.hostName} · {shortId(item.hostId)}
+        </span>
+        <span className="approval-inbox-summary">{item.threadTitle}</span>
+        <span className="approval-inbox-meta">
+          Turn {shortId(item.turnId, 8)} · {formatRelative(at)}
+        </span>
+      </div>
+      <button
+        type="button"
+        className="button button--small button--ghost"
+        aria-label={`Open ${item.hostName} activity session ${shortId(item.threadId)}`}
         onClick={onOpen}
       >
         <ArrowRight size={12} aria-hidden="true" />

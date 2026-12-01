@@ -9,6 +9,10 @@ import {
   buildApprovalInbox,
   scanApprovalRequests,
 } from "../src/lib/approvalInbox";
+import {
+  buildSessionActivity,
+  sessionActivityEmptyMessage,
+} from "../src/lib/sessionActivity";
 
 function host(overrides: Partial<Host> = {}): Host {
   return {
@@ -325,4 +329,72 @@ test("an empty inbox after a failed Host read is unavailable, not checking", () 
     ),
     "No enabled Hosts to check",
   );
+});
+
+test("turn activity keeps the exact running count while bounding visible rows", () => {
+  const activity = buildSessionActivity({
+    running: [
+      {
+        id: "a",
+        hostId: "host-a",
+        hostName: "Build box",
+        hostKind: "ssh",
+        threadId: "thread-1",
+        threadTitle: "Long task",
+        turnId: "turn-1",
+        status: "running",
+        startedAt: 10,
+        endedAt: null,
+        at: 10,
+      },
+      {
+        id: "b",
+        hostId: "host-b",
+        hostName: "Lab",
+        hostKind: "ws",
+        threadId: "thread-2",
+        threadTitle: null,
+        turnId: "turn-2",
+        status: "running",
+        startedAt: 20,
+        endedAt: null,
+        at: 20,
+      },
+    ],
+    runningCount: 250,
+    completions: [
+      {
+        id: "c",
+        hostId: "host-a",
+        hostName: "Build box",
+        hostKind: "ssh",
+        threadId: "thread-1",
+        threadTitle: "Long task",
+        turnId: "turn-0",
+        status: "completed",
+        startedAt: 1,
+        endedAt: 9,
+        at: 9,
+      },
+    ],
+    generatedAt: 30,
+  });
+
+  assert.equal(activity.runningCount, 250);
+  assert.deepEqual(activity.running.map((item) => item.turnId), ["turn-2", "turn-1"]);
+  assert.equal(activity.running[0].threadTitle, "Session thread-2");
+  assert.deepEqual(activity.completions.map((item) => item.turnId), ["turn-0"]);
+  assert.equal(
+    sessionActivityEmptyMessage(
+      buildSessionActivity({
+        running: [],
+        runningCount: 0,
+        completions: [],
+        generatedAt: 30,
+      }),
+      false,
+    ),
+    "No running turns or recorded completions",
+  );
+  assert.equal(sessionActivityEmptyMessage(null, true), "Turn activity is unavailable");
 });

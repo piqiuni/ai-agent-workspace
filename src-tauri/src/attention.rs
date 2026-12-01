@@ -8,13 +8,15 @@ use std::{
 };
 
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType, Wry, menu::MenuItem};
+use tauri::{menu::MenuItem, AppHandle, Emitter, Manager, State, UserAttentionType, Wry};
 use url::Url;
 
 use crate::gateway::GatewayState;
 
 pub const TRAY_ID: &str = "attention-tray";
 pub const INBOX_MENU_ID: &str = "inbox";
+pub const ACTIVITY_MENU_ID: &str = "activity";
+pub const ACTIVITY_EVENT_NAME: &str = "open-activity";
 pub const EVENT_NAME: &str = "attention";
 
 const MAX_COUNT: u32 = 999;
@@ -26,6 +28,7 @@ const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 // we still cap them; failure identities are capped with oldest-first eviction.
 const MAX_APPROVAL_KEYS: usize = 512;
 const MAX_FAILURE_KEYS: usize = 512;
+const MAX_COMPLETION_KEYS: usize = 512;
 // The Hub session cookie name (server/src/auth.ts). Only the value is read, in
 // memory, from the WebView2 cookie store; it is never persisted or logged.
 const SESSION_COOKIE: &str = "ch_session";
@@ -42,6 +45,8 @@ const APPROVAL_METHODS: [&str; 2] = [
 pub struct AttentionSnapshot {
     pub approvals: u32,
     pub failures: u32,
+    pub completed: u32,
+    pub running: u64,
     pub muted: bool,
 }
 
@@ -50,6 +55,8 @@ impl AttentionSnapshot {
         Self {
             approvals: self.approvals.min(MAX_COUNT),
             failures: self.failures.min(MAX_COUNT),
+            completed: self.completed.min(MAX_COUNT),
+            running: self.running,
             muted: self.muted,
         }
     }
@@ -61,8 +68,10 @@ impl AttentionSnapshot {
 
 struct AttentionInner {
     inbox_item: Option<MenuItem<Wry>>,
+    activity_item: Option<MenuItem<Wry>>,
     last: AttentionSnapshot,
     muted: bool,
+    activity_open_pending: bool,
 }
 
 pub struct AttentionState {
@@ -74,8 +83,10 @@ impl Default for AttentionState {
         Self {
             inner: Mutex::new(AttentionInner {
                 inbox_item: None,
+                activity_item: None,
                 last: AttentionSnapshot::default(),
                 muted: false,
+                activity_open_pending: false,
             }),
         }
     }
@@ -86,6 +97,25 @@ impl AttentionState {
         if let Ok(mut inner) = self.inner.lock() {
             inner.inbox_item = Some(item);
         }
+    }
+
+    pub fn attach_activity_item(&self, item: MenuItem<Wry>) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.activity_item = Some(item);
+        }
+    }
+
+    pub fn mark_activity_open(&self) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.activity_open_pending = true;
+        }
+    }
+
+    fn take_activity_open(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|mut inner| std::mem::take(&mut inner.activity_open_pending))
+            .unwrap_or(false)
     }
 
     fn muted(&self) -> bool {
@@ -111,6 +141,12 @@ fn tooltip_text(snapshot: AttentionSnapshot) -> String {
     if snapshot.failures > 0 {
         parts.push(format!("{} new turn failure", snapshot.failures));
     }
+    if snapshot.completed > 0 {
+        parts.push(format!("{} task completed", snapshot.completed));
+    }
+    if snapshot.running > 0 {
+        parts.push(format!("{} turn running", snapshot.running));
+    }
     if parts.is_empty() {
         "AI Agent Workspace".to_string()
     } else {
@@ -122,6 +158,13 @@ fn inbox_label(approvals: u32) -> String {
     match approvals {
         0 => "Approval inbox".to_string(),
         count => format!("Approval inbox ({count})"),
+    }
+}
+
+fn activity_label(running: u64) -> String {
+    match running {
+        0 => "Activity".to_string(),
+        count => format!("Running ({count})"),
     }
 }
 
@@ -141,6 +184,8 @@ pub fn set_attention_muted(app: AppHandle, state: State<'_, AttentionState>, mut
             inner.last = AttentionSnapshot {
                 approvals: inner.last.approvals,
                 failures: inner.last.failures,
+                completed: inner.last.completed,
+                running: inner.last.running,
                 muted,
             };
             inner.last
@@ -164,18 +209,29 @@ pub fn attention_snapshot(state: State<'_, AttentionState>) -> AttentionSnapshot
     state.last()
 }
 
+/// Consume one native Activity navigation request. The shell sets the flag
+/// before emitting, so a menu click made before React subscribes is not lost.
+#[tauri::command]
+pub fn consume_activity_open(state: State<'_, AttentionState>) -> bool {
+    state.take_activity_open()
+}
+
 /// Publish a bounded snapshot to the tray, main window and web UI.
 fn apply(app: &AppHandle, snapshot: AttentionSnapshot, new_alerts: u32) {
     let mut snapshot = snapshot.bounded();
     let state = app.state::<AttentionState>();
-    let (previous, inbox_item) = match state.inner.lock() {
+    let (previous, inbox_item, activity_item) = match state.inner.lock() {
         Ok(mut inner) => {
             // A poll samples mute before doing network work; a concurrent
             // toggle is newer and the stored flag is authoritative.
             snapshot.muted = inner.muted;
             let previous = inner.last;
             inner.last = snapshot;
-            (previous, inner.inbox_item.clone())
+            (
+                previous,
+                inner.inbox_item.clone(),
+                inner.activity_item.clone(),
+            )
         }
         Err(_) => return,
     };
@@ -185,6 +241,11 @@ fn apply(app: &AppHandle, snapshot: AttentionSnapshot, new_alerts: u32) {
     if let Some(item) = inbox_item {
         if let Err(error) = item.set_text(inbox_label(snapshot.approvals)) {
             log::warn!("Could not set inbox menu label: {error}");
+        }
+    }
+    if let Some(item) = activity_item {
+        if let Err(error) = item.set_text(activity_label(snapshot.running)) {
+            log::warn!("Could not set activity menu label: {error}");
         }
     }
 
@@ -204,7 +265,7 @@ fn apply(app: &AppHandle, snapshot: AttentionSnapshot, new_alerts: u32) {
         return;
     }
     if let Some(window) = app.get_webview_window("main") {
-        if new_alerts > 0 && snapshot.alert_total() > 0 {
+        if new_alerts > 0 {
             if !window.is_focused().unwrap_or(false) {
                 if let Err(error) =
                     window.request_user_attention(Some(UserAttentionType::Informational))
@@ -289,14 +350,28 @@ fn poll_once(app: &AppHandle, memory: &mut MonitorMemory) {
         JsonRead::Error => 0,
     };
 
+    let new_completions = match get_json(address, "/api/sessions/activity?limit=50", &cookie) {
+        JsonRead::Ok(value) => {
+            memory.observe_running(running_count(&value));
+            memory.observe_completions(completion_keys(&value))
+        }
+        JsonRead::Unauthorized => {
+            clear_attention(app, memory, muted);
+            return;
+        }
+        JsonRead::Error => 0,
+    };
+
     apply(
         app,
         AttentionSnapshot {
             approvals: memory.approvals(),
             failures: memory.failures(),
+            completed: memory.completions(),
+            running: memory.running(),
             muted,
         },
-        new_approvals + new_failures,
+        new_approvals + new_failures + new_completions,
     );
 }
 
@@ -307,6 +382,8 @@ fn clear_attention(app: &AppHandle, memory: &mut MonitorMemory, muted: bool) {
         AttentionSnapshot {
             approvals: 0,
             failures: 0,
+            completed: 0,
+            running: 0,
             muted,
         },
         0,
@@ -331,6 +408,13 @@ struct MonitorMemory {
     /// capped at MAX_FAILURE_KEYS with oldest-first eviction.
     failure_new: HashSet<String>,
     failure_order: VecDeque<String>,
+    /// Successful completions from the first successful activity read are the
+    /// baseline; only later explicit completions alert.
+    completion_baseline: Option<HashSet<String>>,
+    completion_new: HashSet<String>,
+    completion_order: VecDeque<String>,
+    /// Explicitly observed started turns without a terminal event or disconnect.
+    running: u64,
 }
 
 impl MonitorMemory {
@@ -342,6 +426,10 @@ impl MonitorMemory {
             failure_baseline: None,
             failure_new: HashSet::new(),
             failure_order: VecDeque::new(),
+            completion_baseline: None,
+            completion_new: HashSet::new(),
+            completion_order: VecDeque::new(),
+            running: 0,
         }
     }
 
@@ -351,6 +439,18 @@ impl MonitorMemory {
 
     fn failures(&self) -> u32 {
         self.failure_new.len() as u32
+    }
+
+    fn completions(&self) -> u32 {
+        self.completion_new.len() as u32
+    }
+
+    fn running(&self) -> u64 {
+        self.running
+    }
+
+    fn observe_running(&mut self, running: u64) {
+        self.running = running;
     }
 
     fn observe_approvals(&mut self, keys: Vec<String>) -> u32 {
@@ -403,6 +503,31 @@ impl MonitorMemory {
             }
             self.failure_new.insert(key.clone());
             self.failure_order.push_back(key);
+            fresh += 1;
+        }
+        fresh
+    }
+
+    fn observe_completions(&mut self, keys: Vec<String>) -> u32 {
+        if self.completion_baseline.is_none() {
+            self.completion_baseline = Some(keys.into_iter().take(MAX_COMPLETION_KEYS).collect());
+            return 0;
+        }
+        let Some(baseline) = self.completion_baseline.as_ref() else {
+            return 0;
+        };
+        let mut fresh = 0;
+        for key in keys {
+            if baseline.contains(&key) || self.completion_new.contains(&key) {
+                continue;
+            }
+            if self.completion_new.len() >= MAX_COMPLETION_KEYS {
+                if let Some(oldest) = self.completion_order.pop_front() {
+                    self.completion_new.remove(&oldest);
+                }
+            }
+            self.completion_new.insert(key.clone());
+            self.completion_order.push_back(key);
             fresh += 1;
         }
         fresh
@@ -569,6 +694,42 @@ fn failure_key(failure: &Value) -> Option<String> {
     Some(format!("{host_id}:{thread_id}:{turn_id}"))
 }
 
+fn activity_key(activity: &Value) -> Option<String> {
+    let host_id = activity.get("hostId").and_then(Value::as_str).unwrap_or("");
+    let thread_id = activity
+        .get("threadId")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let turn_id = activity.get("turnId").and_then(Value::as_str).unwrap_or("");
+    if host_id.is_empty() || thread_id.is_empty() || turn_id.is_empty() {
+        return None;
+    }
+    Some(format!("{host_id}:{thread_id}:{turn_id}"))
+}
+
+fn completion_keys(value: &Value) -> Vec<String> {
+    value
+        .get("completions")
+        .and_then(Value::as_array)
+        .map(|completions| {
+            completions
+                .iter()
+                .filter(|completion| {
+                    completion.get("status").and_then(Value::as_str) == Some("completed")
+                })
+                .filter_map(activity_key)
+                .collect::<Vec<String>>()
+        })
+        .unwrap_or_default()
+}
+
+fn running_count(value: &Value) -> u64 {
+    value
+        .get("runningCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+}
+
 enum JsonRead {
     Ok(Value),
     Unauthorized,
@@ -669,6 +830,15 @@ mod tests {
     }
 
     #[test]
+    fn activity_open_pending_is_consumed_exactly_once() {
+        let state = AttentionState::default();
+        assert_eq!(state.take_activity_open(), false);
+        state.mark_activity_open();
+        assert_eq!(state.take_activity_open(), true);
+        assert_eq!(state.take_activity_open(), false);
+    }
+
+    #[test]
     fn approval_badge_uses_readable_hosts_without_forgetting_dead_hosts() {
         let mut memory = MonitorMemory::new();
         let first = actionable_request_keys(
@@ -748,6 +918,82 @@ mod tests {
             1
         );
         assert_eq!(memory.failures(), 1);
+    }
+
+    fn activity(host_id: &str, turn_id: &str, status: &str) -> Value {
+        serde_json::json!({
+            "hostId": host_id,
+            "threadId": "thread-1",
+            "turnId": turn_id,
+            "status": status,
+        })
+    }
+
+    #[test]
+    fn completion_baseline_alerts_only_for_new_successful_turns() {
+        let mut memory = MonitorMemory::new();
+        let initial = serde_json::json!({
+            "completions": [
+                activity("host-a", "turn-1", "completed"),
+                activity("host-a", "turn-2", "failed"),
+            ],
+        });
+        assert_eq!(memory.observe_completions(completion_keys(&initial)), 0);
+        assert_eq!(memory.completions(), 0);
+
+        let later = serde_json::json!({
+            "completions": [
+                activity("host-a", "turn-1", "completed"),
+                activity("host-a", "turn-3", "completed"),
+                activity("host-b", "turn-4", "completed"),
+            ],
+        });
+        assert_eq!(memory.observe_completions(completion_keys(&later)), 2);
+        assert_eq!(memory.completions(), 2);
+        assert_eq!(memory.observe_completions(completion_keys(&later)), 0);
+    }
+
+    #[test]
+    fn running_count_uses_the_exact_server_total_not_the_bounded_list() {
+        let value = serde_json::json!({
+            "runningCount": 250,
+            "running": [
+                activity("host-a", "turn-1", "running"),
+                activity("host-b", "turn-3", "completed"),
+            ],
+        });
+        assert_eq!(running_count(&value), 250);
+        let mut memory = MonitorMemory::new();
+        memory.observe_running(running_count(&value));
+        assert_eq!(memory.running(), 250);
+    }
+
+    #[test]
+    fn running_count_stays_exact_above_the_alert_count_cap() {
+        let value = serde_json::json!({
+            "runningCount": 1234,
+            "running": [activity("host-a", "turn-1", "running")],
+        });
+        assert_eq!(running_count(&value), 1234);
+
+        let mut memory = MonitorMemory::new();
+        memory.observe_running(running_count(&value));
+        assert_eq!(memory.running(), 1234);
+
+        let snapshot = AttentionSnapshot {
+            approvals: MAX_COUNT + 1,
+            failures: MAX_COUNT + 1,
+            completed: MAX_COUNT + 1,
+            running: 1234,
+            muted: false,
+        }
+        .bounded();
+        assert_eq!(snapshot.approvals, MAX_COUNT);
+        assert_eq!(snapshot.failures, MAX_COUNT);
+        assert_eq!(snapshot.completed, MAX_COUNT);
+        assert_eq!(snapshot.running, 1234);
+        assert_eq!(activity_label(snapshot.running), "Running (1234)");
+        assert!(tooltip_text(snapshot).contains("1234 turn running"));
     }
 
     #[test]

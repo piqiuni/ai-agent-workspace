@@ -45,6 +45,7 @@ import {
   attentionBadgeLabel,
   loadAttentionMuted,
 } from '../lib/attention';
+import { attachActivityOpen } from '../lib/activityOpen';
 import {
   asRecord,
   formatDuration,
@@ -454,6 +455,28 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       });
     return () => {
       active = false;
+    };
+  }, []);
+
+  // The native Activity menu is a navigation command, not a write action. It
+  // opens the same read-only inbox dialog that already owns session routing.
+  useEffect(() => {
+    let unsubscribe: (() => void) | null = null;
+    let closed = false;
+    const openActivity = () => {
+      if (closed) return;
+      setDrawerOpen(false);
+      setInboxOpen(true);
+    };
+    void attachActivityOpen(desktopBridge, openActivity, () => closed)
+      .then((unlisten) => {
+        if (closed) unlisten();
+        else unsubscribe = unlisten;
+      });
+    return () => {
+      closed = true;
+      unsubscribe?.();
+      unsubscribe = null;
     };
   }, []);
 
@@ -1773,6 +1796,8 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           onClose={() => setInboxOpen(false)}
           onOpenSession={(hostId, threadId) => {
             setInboxOpen(false);
+            // Activity rows are read-only; Open reuses normal session selection,
+            // including the existing read watermark for indexed sessions.
             selectSession(hostId, threadId);
           }}
           onReviewDelegation={(delegationId) => {

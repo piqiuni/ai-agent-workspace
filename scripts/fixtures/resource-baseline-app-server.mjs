@@ -8,6 +8,7 @@ const codexHome = process.env.RESOURCE_BASELINE_CODEX_HOME || os.tmpdir();
 const now = Math.floor(Date.now() / 1000);
 const threadId = "b24d3482-899d-4d1c-81b6-b2da92831d21";
 const turnId = "5b4bd481-36a9-48bc-8cb6-33c7cfd26011";
+const runningTurnId = "fixture-running-turn";
 const workspace = path.join(os.tmpdir(), "resource-baseline-synthetic-workspace");
 
 const thread = {
@@ -91,6 +92,20 @@ const pushObserverEvents = () => {
 process.on("message", (message) => {
   if (message?.type === "observer-push") {
     pushObserverEvents();
+    return;
+  }
+  if (message?.type === "observer-running") {
+    const at = Date.now();
+    for (const socket of sockets.clients) {
+      if (socket.readyState !== 1) continue;
+      socket.send(JSON.stringify({
+        method: "turn/started",
+        params: {
+          threadId,
+          turn: { id: runningTurnId, status: "in_progress", startedAt: at },
+        },
+      }));
+    }
     return;
   }
   if (message?.type !== "approval-fixture") return;

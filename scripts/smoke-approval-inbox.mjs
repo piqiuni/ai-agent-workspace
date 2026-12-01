@@ -160,6 +160,9 @@ async function verifyInbox(
     assert.equal(await railSession.count(), 1, "expected one session row in the rail");
     await railSession.click();
     await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
+    fixture.send({ type: "observer-push" });
+    fixture.send({ type: "observer-running" });
+    await delay(150);
 
     const openInbox = async () => {
       if (width === 390) {
@@ -177,6 +180,29 @@ async function verifyInbox(
 
     const dialog = page.getByRole("dialog", { name: "Approval inbox" });
     await dialog.waitFor();
+    const activitySection = dialog
+      .locator(".approval-inbox-section")
+      .filter({ hasText: "Turn activity" });
+    await activitySection.waitFor();
+    await activitySection.getByText("1 running", { exact: true }).first().waitFor();
+    const activityRows = activitySection.locator(".approval-inbox-row");
+    assert.equal(
+      await activityRows.filter({ hasText: "Completed" }).count(),
+      1,
+      "expected one explicit successful turn in activity",
+    );
+    assert.equal(
+      await activityRows.filter({ hasText: "Running" }).count(),
+      1,
+      "expected one explicitly started turn in activity",
+    );
+    assert.equal(
+      await activitySection
+        .getByRole("button", { name: /^Open Codex fixture activity session/ })
+        .count(),
+      2,
+      "expected both activity rows to route into the existing session",
+    );
     await dialog.getByText(/approval status is unknown\./).first().waitFor();
     assert.equal(await dialog.getByText("No pending approvals", { exact: true }).count(), 0);
     await dialog.getByRole("button", { name: "Close approval inbox" }).click();

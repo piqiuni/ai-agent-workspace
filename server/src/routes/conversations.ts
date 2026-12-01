@@ -1,12 +1,14 @@
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import {
+  countTurnActivity,
   getConversationForkByTarget,
   getConversationState,
   getHost,
   isConversationEffectivelyArchived,
   listConversationArchiveAncestors,
   listHosts,
+  listTurnActivity,
   listTurnFailures,
   listWorkspaces,
   saveConversationStateWithArchiveCascade,
@@ -426,6 +428,58 @@ conversationsRouter.get("/failures", requireUser, (req: Request, res: Response) 
     };
   });
   res.json({ failures, generatedAt: Date.now() });
+});
+
+/**
+ * Read-only explicit Codex turn activity. Running rows come from observed
+ * `turn/started` notifications and completions from explicit `turn/completed`
+ * with status `completed`; this route never infers either from a session index.
+ */
+conversationsRouter.get("/activity", requireUser, (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  const hosts = listHosts(user.id);
+  const byId = new Map(hosts.map((host) => [host.id, host]));
+  const hostId = typeof req.query.hostId === "string" ? req.query.hostId : undefined;
+  if (hostId && !byId.has(hostId)) {
+    res.status(404).json({ error: "host not found", code: "not_found" });
+    return;
+  }
+  const limitValue = Number(req.query.limit ?? 50);
+  const completionLimit = Number.isFinite(limitValue)
+    ? Math.min(Math.max(Math.trunc(limitValue), 1), 100)
+    : 50;
+  const decorate = (row: ReturnType<typeof listTurnActivity>[number]) => {
+    const host = byId.get(row.hostId);
+    const summary = cachedSummary(row.hostId, row.threadId);
+    return {
+      id: row.id,
+      hostId: row.hostId,
+      hostName: host?.config.name ?? row.hostId,
+      hostKind: host?.config.kind ?? "unknown",
+      threadId: row.threadId,
+      threadTitle: summary?.title ?? null,
+      turnId: row.turnId,
+      status: row.status,
+      startedAt: row.startedAt,
+      endedAt: row.endedAt,
+      at: row.updatedAt,
+    };
+  };
+  const running = listTurnActivity(user.id, {
+    hostId,
+    status: "running",
+    limit: 200,
+  }).map(decorate);
+  const runningCount = countTurnActivity(user.id, {
+    hostId,
+    status: "running",
+  });
+  const completions = listTurnActivity(user.id, {
+    hostId,
+    status: "completed",
+    limit: completionLimit,
+  }).map(decorate);
+  res.json({ running, runningCount, completions, generatedAt: Date.now() });
 });
 
 /**

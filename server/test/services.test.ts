@@ -11,6 +11,7 @@ import {
   createBrowserDesktopBridge,
   desktopBridge,
 } from '../../web/src/lib/desktop.js';
+import { consumeActivityOpenRequest } from '../../web/src/lib/activityOpen.js';
 
 test('HubClient resolves API paths and applies its configured credentials', async () => {
   let requestedUrl = '';
@@ -85,10 +86,12 @@ test('browser DesktopBridge delegates storage, clipboard and external links', as
   assert.equal(copiedText, 'copy me');
   assert.equal(openedUrl, 'https://example.test');
   assert.equal(bridge.storage.getItem('draft'), null);
+  assert.equal(await bridge.consumeActivityOpen(), false);
 });
 
 test('DesktopBridge routes UI calls through the configured shell implementation', async () => {
   const calls: string[] = [];
+  let activityConsumed = false;
   configureDesktopBridge({
     storage: {
       getItem: (key) => `value:${key}`,
@@ -97,6 +100,16 @@ test('DesktopBridge routes UI calls through the configured shell implementation'
     },
     copyText: async (text) => { calls.push(`copy:${text}`); },
     openExternal: (url) => calls.push(`open:${url}`),
+    consumeActivityOpen: async () => {
+      calls.push('consume:activity');
+      activityConsumed = true;
+      return true;
+    },
+    serveActivityOpen: async (handler) => {
+      calls.push('serve:activity');
+      handler();
+      return () => calls.push('unlisten:activity');
+    },
   });
 
   try {
@@ -105,13 +118,44 @@ test('DesktopBridge routes UI calls through the configured shell implementation'
     desktopBridge.storage.removeItem('draft');
     await desktopBridge.copyText('copy me');
     desktopBridge.openExternal('https://example.test');
+    assert.equal(await desktopBridge.consumeActivityOpen(), true);
+    assert.equal(activityConsumed, true);
+    const unlisten = await desktopBridge.serveActivityOpen(() => calls.push('event:activity'));
+    unlisten();
     assert.deepEqual(calls, [
       'set:draft:hello',
       'remove:draft',
       'copy:copy me',
       'open:https://example.test',
+      'consume:activity',
+      'serve:activity',
+      'event:activity',
+      'unlisten:activity',
     ]);
   } finally {
     configureDesktopBridge(createBrowserDesktopBridge());
   }
+});
+
+test('a pre-subscription Activity request is consumed exactly once', async () => {
+  let pending = true;
+  let opened = 0;
+  const source = {
+    consumeActivityOpen: async () => {
+      const value = pending;
+      pending = false;
+      return value;
+    },
+  };
+
+  assert.equal(
+    await consumeActivityOpenRequest(source, () => { opened += 1; }),
+    true,
+  );
+  assert.equal(opened, 1);
+  assert.equal(
+    await consumeActivityOpenRequest(source, () => { opened += 1; }),
+    false,
+  );
+  assert.equal(opened, 1);
 });
