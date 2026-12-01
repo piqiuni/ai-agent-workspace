@@ -1,5 +1,36 @@
 # 开发进度
 
+- 2026-12-02 Windows 0.1.17 候选、真实 Tauri 生命周期验收与日常可用性修复（提交
+  `dea335f`、`61ee66d`、`8fc4192`，已推送）：
+  - Windows `0.1.17` 候选已构建并通过隔离验收，产物在本机忽略目录
+    `artifacts/windows-0.1.17-20261201/`：MSI 116,847,611 B，SHA-256
+    `e25c0b9be3cecf682018bb527557180babefdb5d087bd09a23eb7819ab962f07`；NSIS
+    54,675,880 B，SHA-256
+    `f358638e868623b1d6193f3a63e1bcb3e6e29ff89496330cc68c99cf80ac9364`；均为
+    unsigned。安装包验收 14/14（版本一致性、payload、文件版本、隔离 Gateway
+    health `0.1.17`、setup required、静态资源、Edge 首启无 pageerror、优雅退出、
+    端口释放、临时目录清理）；隔离端口 19686，8060 前后均不可达。
+  - `scripts/tauri-lifecycle-acceptance.mjs` 在 `0.1.17` T1 变体上实测 13/13：
+    identifier/app root 嵌入、Gateway health、tray 与 hotkey 窗口、
+    hotkey 归应用占用（1409）、第二实例转发 exit 0、单进程、强制终止后
+    WebView2 + Gateway 子进程回收、端口 23995 释放、生产 profile 625 项摘要不变。
+    证据 `artifacts/windows-0.1.17-20261201/lifecycle-acceptance.json`，T1 exe
+    SHA-256 `68d4b3519c91e79a53ee416e8e5ea40fd9f7c1e17e6a601173742e1f710a0e90`。
+  - 验收脚本自身缺陷已修：`processById` 改用 `Get-CimInstance Win32_Process`，
+    不再因 `Get-Process` 对已退出 PID 返回 exit 1 而在清理循环中断；修复后
+    正式脚本复跑仍为 13/13。
+  - 日常可用性修复：归档恢复成功后行立即移出 Archived（Active/Archived 只保留
+    各自视图的行）；Hosts 与会话索引加载失败显示 `Hosts unavailable` /
+    `Sessions unavailable` 与 Retry，不再误报 `No hosts configured` 或空会话；
+    Quick Compose 打开后等待默认会话 capability，可发送时聚焦消息框、不可发送时
+    聚焦搜索框，点击结果后在 textarea 启用后再聚焦。
+  - 验证：`npm test` 483/483、`npm run typecheck`、`cargo check`、安装包验收
+    14/14、T1 lifecycle 13/13、`npm run smoke:providers`（新增 hosts/sessions
+    失败恢复场景）与 `npm run smoke:quick-compose`（新增初始焦点断言）通过。
+  - 候选包对应源码状态：`dea335f` + `61ee66d`（`BUILD-INFO.txt` 记录的 tracked
+    diff fingerprint `af37d16...` 即这两次提交的内容）；`8fc4192` 仅改验收脚本，
+    不影响安装包。未注册安装、未启动已安装 App、未执行 NSIS、托盘 Quit 与
+    升级/卸载仍未验收；不得称为正式 Release。
 - 2026-12-01 Claude 输入回执、UI 第二轮与 Tauri 生命周期验收脚本（提交 `958e2d9`、
   `058e080`、`583b8e7`，已推送）：
   - `server/src/claudeTerminal.ts` 把 WebSocket terminal input 帧处理抽为
