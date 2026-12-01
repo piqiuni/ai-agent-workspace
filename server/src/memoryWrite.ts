@@ -133,6 +133,10 @@ export interface MemoryApplyRuntime {
     timeoutMs?: number,
     connectTimeoutSeconds?: number,
   ) => Promise<RemoteAsyncResult>;
+  /** Bounded wait for the cross-process apply lock (default 5s). */
+  lockTimeoutMs?: number;
+  /** Age after which an abandoned apply lock may be reclaimed (default 60s). */
+  lockStaleMs?: number;
 }
 
 export interface MemoryApplyOptions {
@@ -148,6 +152,28 @@ interface CurrentDocument {
 
 const writeTails = new Map<string, Promise<void>>();
 
+const DEFAULT_LOCK_TIMEOUT_MS = 5_000;
+const DEFAULT_LOCK_STALE_MS = 60_000;
+const LOCK_POLL_INTERVAL_MS = 25;
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function memoryLockPath(root: string): string {
+  return path.join(root, `.${MEMORY_APPLY_DOCUMENT}.apply.lock`);
+}
+
+function logMemoryWriteFailure(operation: string, root: string, reason: string): void {
+  try {
+    process.stderr.write(
+      `[memory-write] ${JSON.stringify({ operation, root, reason })}\n`,
+    );
+  } catch {
+    /* diagnostics are best-effort */
+  }
+}
+
 async function acquireMemoryWriteLock(key: string): Promise<() => void> {
   const previous = writeTails.get(key) ?? Promise.resolve();
   let release!: () => void;
@@ -161,6 +187,89 @@ async function acquireMemoryWriteLock(key: string): Promise<() => void> {
     release();
     if (writeTails.get(key) === tail) writeTails.delete(key);
   };
+}
+
+/**
+ * Cross-process exclusion for local memory writes. The in-process queue above
+ * only serializes one Gateway; an O_EXCL lock file keeps two Gateway processes
+ * from replacing the same PROJECT_MEMORY.md at once. A lock abandoned by a
+ * dead process is reclaimed once its mtime is older than `lockStaleMs`.
+ */
+async function acquireLocalWriteLock(
+  root: string,
+  runtime: MemoryApplyRuntime,
+): Promise<() => void> {
+  const lockPath = memoryLockPath(root);
+  const token = crypto.randomUUID();
+  const timeoutMs = runtime.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
+  const staleMs = runtime.lockStaleMs ?? DEFAULT_LOCK_STALE_MS;
+  const deadline = Date.now() + timeoutMs;
+
+  for (;;) {
+    let handle: number | undefined;
+    try {
+      handle = fs.openSync(lockPath, "wx", 0o600);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+        logMemoryWriteFailure(
+          "local_lock_open",
+          root,
+          error instanceof Error ? error.message : "lock open failed",
+        );
+        throw new MemoryApplyError("write_failed", "memory_write_failed");
+      }
+      const stat = fs.statSync(lockPath, { throwIfNoEntry: false });
+      if (stat && Date.now() - stat.mtimeMs > staleMs) {
+        try {
+          fs.unlinkSync(lockPath);
+        } catch {
+          /* another process may have reclaimed it first */
+        }
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new MemoryApplyError("write_failed", "memory_write_lock_timeout");
+      }
+      await delay(LOCK_POLL_INTERVAL_MS);
+      continue;
+    }
+
+    try {
+      fs.writeFileSync(handle, token, "utf8");
+      fs.fsyncSync(handle);
+    } catch (error) {
+      try {
+        fs.closeSync(handle);
+      } catch {
+        /* the handle is already unusable */
+      }
+      try {
+        fs.unlinkSync(lockPath);
+      } catch {
+        /* best-effort lock cleanup */
+      }
+      logMemoryWriteFailure(
+        "local_lock_write",
+        root,
+        error instanceof Error ? error.message : "lock write failed",
+      );
+      throw new MemoryApplyError("write_failed", "memory_write_failed");
+    }
+
+    return () => {
+      try {
+        fs.closeSync(handle);
+      } catch {
+        /* already closed */
+      }
+      try {
+        // Never delete a lock another process owns after a stale takeover.
+        if (fs.readFileSync(lockPath, "utf8") === token) fs.unlinkSync(lockPath);
+      } catch {
+        /* the lock may already be gone */
+      }
+    };
+  }
 }
 
 function assertBaselineHash(value: string): void {
@@ -230,10 +339,37 @@ function readLocalCurrent(root: string): CurrentDocument {
   return { present: true, hash: memoryBufferHash(data), bytes: data.byteLength };
 }
 
-function writeLocalAtomic(root: string, content: string): void {
-  const target = targetPathOf(root);
+/**
+ * Replace PROJECT_MEMORY.md only after re-confirming, immediately before the
+ * rename, that the workspace root still resolves inside its registered scope
+ * and the target still has the reviewed baseline hash. The target is checked
+ * with lstat again so a symlink swapped in during the write is refused.
+ */
+function writeLocalAtomic(
+  scope: MemoryApplyScope,
+  root: string,
+  content: string,
+  baselineHash: string,
+): void {
+  const confirmedRoot = canonicalWorkspaceRoot(scope);
+  if (confirmedRoot !== root) {
+    throw new MemoryApplyError(
+      "workspace_changed",
+      "workspace root changed while the memory write was pending",
+    );
+  }
+  const observed = readLocalCurrent(confirmedRoot);
+  if (observed.hash !== baselineHash) {
+    throw new MemoryApplyError(
+      "baseline_mismatch",
+      "PROJECT_MEMORY.md changed since the diff was proposed",
+      observed.hash,
+    );
+  }
+
+  const target = targetPathOf(confirmedRoot);
   const temporary = path.join(
-    root,
+    confirmedRoot,
     `.${MEMORY_APPLY_DOCUMENT}.${crypto.randomUUID()}.tmp`,
   );
   try {
@@ -244,6 +380,16 @@ function writeLocalAtomic(root: string, content: string): void {
     } finally {
       fs.closeSync(handle);
     }
+    // Compare-and-swap again after the temporary file exists: an external
+    // writer may have changed the target while we were writing it.
+    const finalCheck = readLocalCurrent(confirmedRoot);
+    if (finalCheck.hash !== baselineHash) {
+      throw new MemoryApplyError(
+        "baseline_mismatch",
+        "PROJECT_MEMORY.md changed since the diff was proposed",
+        finalCheck.hash,
+      );
+    }
     fs.renameSync(temporary, target);
   } catch (error) {
     try {
@@ -251,9 +397,15 @@ function writeLocalAtomic(root: string, content: string): void {
     } catch {
       /* the temporary file may already have been renamed */
     }
+    if (error instanceof MemoryApplyError) throw error;
+    logMemoryWriteFailure(
+      "local_rename",
+      confirmedRoot,
+      error instanceof Error ? error.message : "memory write failed",
+    );
     throw new MemoryApplyError(
       "write_failed",
-      error instanceof Error ? error.message : "memory write failed",
+      "memory_write_failed",
     );
   }
 }
@@ -261,20 +413,77 @@ function writeLocalAtomic(root: string, content: string): void {
 const SSH_MEMORY_APPLY_SCRIPT = `
 set -e
 root=$1
-rel=$2
-baseline=$3
-proposed=$4
-payload=$5
+registered=$2
+rel=$3
+baseline=$4
+proposed=$5
+payload=$6
+case "$rel" in
+  ""|*/*) exit 3 ;;
+esac
 if [ ! -d "$root" ]; then
   exit 3
 fi
-cd "$root"
+# Resolve the registered root with cd -P. A root that is now a symlink to
+# somewhere else must not become the write target just because it exists.
+real=$(cd -P "$root" 2>/dev/null && pwd -P) || exit 3
+if [ "$real" != "$registered" ]; then
+  printf '@@MEMORYAPPLY:outside:%s\\n' "$real"
+  exit 12
+fi
+cd -P "$real" || exit 3
 if [ -L "$rel" ]; then
   exit 4
 fi
 if [ -e "$rel" ] && { [ ! -f "$rel" ] || [ ! -r "$rel" ]; }; then
   exit 5
 fi
+tmp=
+lock_owned=0
+lock="$real/.$rel.apply.lock"
+cleanup_apply() {
+  if [ -n "$tmp" ]; then
+    rm -f -- "$tmp" 2>/dev/null || true
+  fi
+  if [ "$lock_owned" = 1 ]; then
+    rm -rf -- "$lock" 2>/dev/null || true
+  fi
+}
+trap cleanup_apply EXIT HUP INT TERM
+# Serialize across Gateway processes with an O_EXCL-style lock directory. The
+# owner PID lets a later process reclaim a lock abandoned by a dead writer.
+tries=0
+while ! mkdir -- "$lock" 2>/dev/null; do
+  if [ ! -d "$lock" ]; then
+    rm -f -- "$lock" 2>/dev/null || true
+  else
+    owner=
+    if [ -r "$lock/pid" ]; then
+      owner=$(cat -- "$lock/pid" 2>/dev/null || true)
+    fi
+    case "$owner" in
+      ""|*[!0-9]*)
+        now=$(date +%s 2>/dev/null || echo 0)
+        mtime=$(stat -c %Y -- "$lock" 2>/dev/null || echo 0)
+        if [ "$now" -gt 0 ] && [ "$mtime" -gt 0 ] && [ $((now - mtime)) -gt 30 ]; then
+          rm -rf -- "$lock" 2>/dev/null || true
+        fi
+        ;;
+      *)
+        if [ ! -d "/proc/$owner" ]; then
+          rm -rf -- "$lock" 2>/dev/null || true
+        fi
+        ;;
+    esac
+  fi
+  tries=$((tries + 1))
+  if [ "$tries" -ge 200 ]; then
+    exit 13
+  fi
+  sleep 0.05
+done
+lock_owned=1
+printf '%s\\n' "$$" > "$lock/pid" || exit 13
 hash_file() {
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$1" | cut -d' ' -f1
@@ -298,14 +507,26 @@ if [ "$old" != "$baseline" ]; then
   exit 6
 fi
 tmp=$(mktemp ".$rel.apply.XXXXXXXX") || exit 7
-trap 'rm -f "$tmp"' EXIT
 printf '%s' "$payload" | base64 -d > "$tmp" || exit 8
 new=$(hash_file "$tmp")
 if [ "$new" != "$proposed" ]; then
   exit 9
 fi
+# Compare-and-swap immediately before mv: a concurrent writer may have
+# changed the target while the temporary file was being prepared.
+if [ -e "$rel" ]; then
+  confirmed=$(hash_file "$rel")
+else
+  confirmed=missing
+fi
+if [ "$confirmed" != "$baseline" ]; then
+  printf '@@MEMORYAPPLY:mismatch:%s\\n' "$confirmed"
+  exit 6
+fi
 mv -f "$tmp" "$rel" || exit 10
-trap - EXIT
+tmp=
+trap - EXIT HUP INT TERM
+rm -rf -- "$lock" 2>/dev/null || true
 printf '@@MEMORYAPPLY:ok:%s:%s:%s\\n' "$old" "$new" "$old_bytes"
 `;
 
@@ -346,6 +567,15 @@ async function applySsh(
   runtime: MemoryApplyRuntime,
 ): Promise<{ oldHash: string | null; newHash: string; oldBytes: number | null }> {
   const run = runtime.runRemoteAsync ?? runRemoteAsync;
+  let registeredRoot: string;
+  try {
+    registeredRoot = normalizeHostAbsolutePath(scope.root, scope.semantics);
+  } catch {
+    throw new MemoryApplyError(
+      "path_unverified",
+      "workspace root cannot be normalized for this host",
+    );
+  }
   const result = await run(
     config,
     [
@@ -354,6 +584,7 @@ async function applySsh(
       SSH_MEMORY_APPLY_SCRIPT,
       "sh",
       scope.root,
+      registeredRoot,
       MEMORY_APPLY_DOCUMENT,
       request.baselineHash,
       memoryContentHash(request.content),
@@ -396,6 +627,15 @@ async function applySsh(
       "write_failed",
       "remote host has no sha256 utility for an atomic baseline check",
     );
+  }
+  if (result.code === 12) {
+    throw new MemoryApplyError(
+      "path_outside_scope",
+      "workspace root resolves outside the registered scope on this host",
+    );
+  }
+  if (result.code === 13) {
+    throw new MemoryApplyError("write_failed", "memory_write_lock_timeout");
   }
   if (!result.ok) {
     throw new MemoryApplyError(
@@ -456,16 +696,21 @@ export async function applyWorkspaceMemory(
     let current: CurrentDocument;
     if (config.kind === "local") {
       const root = canonicalWorkspaceRoot(scope);
-      current = readLocalCurrent(root);
-      if (current.hash !== request.baselineHash) {
-        throw new MemoryApplyError(
-          "baseline_mismatch",
-          "PROJECT_MEMORY.md changed since the diff was proposed",
-          current.hash,
-        );
+      const releaseFile = await acquireLocalWriteLock(root, runtime);
+      try {
+        current = readLocalCurrent(root);
+        if (current.hash !== request.baselineHash) {
+          throw new MemoryApplyError(
+            "baseline_mismatch",
+            "PROJECT_MEMORY.md changed since the diff was proposed",
+            current.hash,
+          );
+        }
+        options.revalidate?.();
+        writeLocalAtomic(scope, root, request.content, request.baselineHash);
+      } finally {
+        releaseFile();
       }
-      options.revalidate?.();
-      writeLocalAtomic(root, request.content);
     } else {
       options.revalidate?.();
       const receipt = await applySsh(config, scope, request, runtime);

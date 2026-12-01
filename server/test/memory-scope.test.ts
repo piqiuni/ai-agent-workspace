@@ -448,3 +448,234 @@ test("apply re-checks a disabled Host and serializes concurrent confirms", async
 
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test("apply refuses a target overwritten after the reviewed baseline", async () => {
+  const root = path.join(os.tmpdir(), `memory-apply-cas-${crypto.randomUUID()}`);
+  fs.mkdirSync(root, { recursive: true });
+  const target = path.join(root, "PROJECT_MEMORY.md");
+  const before = "reviewed\n";
+  fs.writeFileSync(target, before);
+
+  const raced = await applyWorkspaceMemory(
+    { name: "memory apply fixture", kind: "local" },
+    { workspaceId: "workspace-a", root, semantics: semantics() },
+    {
+      document: "PROJECT_MEMORY.md",
+      content: "proposed\n",
+      baselineHash: memoryContentHash(before),
+    },
+    {},
+    {
+      revalidate: () => {
+        // Simulate an external writer between the initial read and rename.
+        fs.writeFileSync(target, "external\n");
+      },
+    },
+  ).catch((error: unknown) => error);
+
+  assert.ok(raced instanceof MemoryApplyError);
+  assert.equal(raced.code, "baseline_mismatch");
+  assert.equal(raced.currentHash, memoryContentHash("external\n"));
+  assert.equal(fs.readFileSync(target, "utf8"), "external\n");
+
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("apply refuses a target replaced by a symlink after the baseline read", async () => {
+  if (process.platform === "win32") return;
+  const root = path.join(os.tmpdir(), `memory-apply-swap-${crypto.randomUUID()}`);
+  const outside = path.join(os.tmpdir(), `memory-apply-swap-out-${crypto.randomUUID()}`);
+  fs.mkdirSync(root, { recursive: true });
+  fs.mkdirSync(outside, { recursive: true });
+  const target = path.join(root, "PROJECT_MEMORY.md");
+  const outsideFile = path.join(outside, "PROJECT_MEMORY.md");
+  fs.writeFileSync(target, "reviewed\n");
+  fs.writeFileSync(outsideFile, "outside\n");
+
+  const raced = await applyWorkspaceMemory(
+    { name: "memory apply fixture", kind: "local" },
+    { workspaceId: "workspace-a", root, semantics: semantics() },
+    {
+      document: "PROJECT_MEMORY.md",
+      content: "proposed\n",
+      baselineHash: memoryContentHash("reviewed\n"),
+    },
+    {},
+    {
+      revalidate: () => {
+        fs.rmSync(target);
+        fs.symlinkSync(outsideFile, target);
+      },
+    },
+  ).catch((error: unknown) => error);
+
+  assert.ok(raced instanceof MemoryApplyError);
+  assert.equal(raced.code, "target_symlink");
+  assert.equal(fs.readFileSync(outsideFile, "utf8"), "outside\n");
+
+  fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(outside, { recursive: true, force: true });
+});
+
+test("apply refuses a workspace root swapped to a symlink", async () => {
+  if (process.platform === "win32") return;
+  const root = path.join(os.tmpdir(), `memory-apply-root-${crypto.randomUUID()}`);
+  const moved = path.join(os.tmpdir(), `memory-apply-root-moved-${crypto.randomUUID()}`);
+  const outside = path.join(os.tmpdir(), `memory-apply-root-out-${crypto.randomUUID()}`);
+  fs.mkdirSync(root, { recursive: true });
+  fs.mkdirSync(outside, { recursive: true });
+  fs.writeFileSync(path.join(root, "PROJECT_MEMORY.md"), "reviewed\n");
+  fs.writeFileSync(path.join(outside, "PROJECT_MEMORY.md"), "outside\n");
+
+  const raced = await applyWorkspaceMemory(
+    { name: "memory apply fixture", kind: "local" },
+    { workspaceId: "workspace-a", root, semantics: semantics() },
+    {
+      document: "PROJECT_MEMORY.md",
+      content: "proposed\n",
+      baselineHash: memoryContentHash("reviewed\n"),
+    },
+    {},
+    {
+      revalidate: () => {
+        fs.renameSync(root, moved);
+        fs.symlinkSync(outside, root);
+      },
+    },
+  ).catch((error: unknown) => error);
+
+  assert.ok(raced instanceof MemoryApplyError);
+  assert.equal(raced.code, "path_outside_scope");
+  assert.equal(fs.readFileSync(path.join(outside, "PROJECT_MEMORY.md"), "utf8"), "outside\n");
+
+  fs.rmSync(root, { force: true });
+  fs.rmSync(moved, { recursive: true, force: true });
+  fs.rmSync(outside, { recursive: true, force: true });
+});
+
+test("apply lock file fails closed and reclaims only a stale lock", async () => {
+  const root = path.join(os.tmpdir(), `memory-apply-lock-${crypto.randomUUID()}`);
+  const target = path.join(root, "PROJECT_MEMORY.md");
+  const lock = path.join(root, ".PROJECT_MEMORY.md.apply.lock");
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(target, "reviewed\n");
+  fs.writeFileSync(lock, "another-gateway\n");
+
+  const blocked = await applyWorkspaceMemory(
+    { name: "memory apply fixture", kind: "local" },
+    { workspaceId: "workspace-a", root, semantics: semantics() },
+    {
+      document: "PROJECT_MEMORY.md",
+      content: "proposed\n",
+      baselineHash: memoryContentHash("reviewed\n"),
+    },
+    { lockTimeoutMs: 60 },
+  ).catch((error: unknown) => error);
+
+  assert.ok(blocked instanceof MemoryApplyError);
+  assert.equal(blocked.code, "write_failed");
+  assert.equal(blocked.message, "memory_write_lock_timeout");
+  assert.equal(fs.readFileSync(target, "utf8"), "reviewed\n");
+
+  // An abandoned lock older than lockStaleMs is reclaimed, never ignored.
+  const stale = new Date(Date.now() - 120_000);
+  fs.utimesSync(lock, stale, stale);
+  const receipt = await applyWorkspaceMemory(
+    { name: "memory apply fixture", kind: "local" },
+    { workspaceId: "workspace-a", root, semantics: semantics() },
+    {
+      document: "PROJECT_MEMORY.md",
+      content: "proposed\n",
+      baselineHash: memoryContentHash("reviewed\n"),
+    },
+  );
+  assert.equal(receipt.applied, true);
+  assert.equal(fs.readFileSync(target, "utf8"), "proposed\n");
+  assert.equal(fs.existsSync(lock), false);
+
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("SSH apply script resolves the registered root and re-hashes before mv", async () => {
+  const content = "# remote\n";
+  let command: string[] = [];
+  const receipt = await applyWorkspaceMemory(
+    { name: "ssh fixture", kind: "ssh", sshTarget: "fixture@example" },
+    {
+      workspaceId: "workspace-a",
+      root: "/work/a",
+      semantics: { platform: "posix", caseSensitivity: "sensitive", homePath: "/home/u" },
+    },
+    {
+      document: "PROJECT_MEMORY.md",
+      content,
+      baselineHash: "missing",
+    },
+    {
+      runRemoteAsync: async (_config, args) => {
+        command = args;
+        return {
+          ok: true,
+          stdout: `@@MEMORYAPPLY:ok:missing:${memoryContentHash(content)}:\n`,
+          stderr: "",
+          code: 0,
+          timedOut: false,
+        };
+      },
+    },
+  );
+  assert.equal(receipt.applied, true);
+  assert.equal(command[4], "/work/a");
+  assert.equal(command[5], "/work/a");
+  const script = command[2]!;
+  assert.match(script, /real=\$\(cd -P "\$root"/);
+  assert.match(script, /pwd -P/);
+  assert.match(script, /"\$real" != "\$registered"/);
+  assert.match(script, /mkdir -- "\$lock"/);
+  const finalHash = script.indexOf("confirmed=$(hash_file");
+  const replace = script.indexOf("mv -f");
+  assert.ok(finalHash >= 0 && replace > finalHash);
+
+  const outside = await applyWorkspaceMemory(
+    { name: "ssh fixture", kind: "ssh", sshTarget: "fixture@example" },
+    {
+      workspaceId: "workspace-a",
+      root: "/work/a",
+      semantics: { platform: "posix", caseSensitivity: "sensitive", homePath: "/home/u" },
+    },
+    { document: "PROJECT_MEMORY.md", content, baselineHash: "missing" },
+    {
+      runRemoteAsync: async () => ({
+        ok: false,
+        stdout: "@@MEMORYAPPLY:outside:/elsewhere\n",
+        stderr: "",
+        code: 12,
+        timedOut: false,
+      }),
+    },
+  ).catch((error: unknown) => error);
+  assert.ok(outside instanceof MemoryApplyError);
+  assert.equal(outside.code, "path_outside_scope");
+
+  const locked = await applyWorkspaceMemory(
+    { name: "ssh fixture", kind: "ssh", sshTarget: "fixture@example" },
+    {
+      workspaceId: "workspace-a",
+      root: "/work/a",
+      semantics: { platform: "posix", caseSensitivity: "sensitive", homePath: "/home/u" },
+    },
+    { document: "PROJECT_MEMORY.md", content, baselineHash: "missing" },
+    {
+      runRemoteAsync: async () => ({
+        ok: false,
+        stdout: "",
+        stderr: "",
+        code: 13,
+        timedOut: false,
+      }),
+    },
+  ).catch((error: unknown) => error);
+  assert.ok(locked instanceof MemoryApplyError);
+  assert.equal(locked.code, "write_failed");
+  assert.equal(locked.message, "memory_write_lock_timeout");
+});
