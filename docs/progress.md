@@ -1,5 +1,18 @@
 # 开发进度
 
+- 2026-12-01 Windows `0.1.8` build-only delivery：从 `59e4b40`（Quiet workbench UI 已推送）出发，
+  将 package、package-lock、Cargo、Cargo.lock 与 Tauri 版本同步到 `0.1.8`，使用独立
+  `CARGO_TARGET_DIR=artifacts/windows-0.1.8-quiet-workbench-20261201/.cargo-target` 完成
+  `npm run tauri:build`，未触碰 `src-tauri/target`、现有 App/Gateway 或 0.1.7 及更早安装包。
+  交付文件位于 `artifacts/windows-0.1.8-quiet-workbench-20261201/`：
+  `AI Agent Workspace_0.1.8_x64_en-US.msi` 94,765,796 B（90.38 MiB），
+  `AI Agent Workspace_0.1.8_x64-setup.exe` 47,082,641 B（44.90 MiB）。
+  release EXE FileVersion/ProductVersion 均为 `0.1.8`。SHA-256：
+  `1e3cd6c552774e479d55643346ad231ae7bd51b22fce9ceb68167333d4b78e44`（MSI）、
+  `565bbc999138450e9e38e7627912c49a69d2832657e92fdfc723c17162faa1ea`（NSIS setup）。
+  两个安装包均未签名；本轮未安装、升级、启动或覆盖 App，也未验证首启、快捷键或安装/卸载，
+  因此这是 build-only 交付，不是 Release 或安装验收。独立 Cargo target 构建缓存保留在交付
+  目录的 `.cargo-target/` 下，未纳入 Git。
 - 2026-12-01 Quiet workbench 视觉收敛完成：在 `theme.css` 增加共享
   `surface`/`surface-raised`/`surface-hover`/`line-strong`/`line-accent`/`text-soft`/
   `danger-text` token，并用于 composer、选中会话行、workbench 错误与 Inspector 层级。
