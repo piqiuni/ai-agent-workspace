@@ -1,0 +1,485 @@
+import crypto from "node:crypto";
+import type {
+  HostCaseSensitivity,
+  HostPathErrorCode,
+  HostPlatform,
+  PathMapping,
+  PathMappingState,
+  ProviderId,
+} from "../contracts.js";
+import {
+  PROVIDER_RUNTIME_CAPABILITY_EVIDENCE_MAX_AGE_MS,
+  parseProviderRuntimeCapabilityEvidence,
+  type ProviderRuntimeCapabilityEvidenceV1,
+} from "../delegationRuntime.js";
+import {
+  db,
+  dbDiagnosticCode,
+  inImmediateTransaction,
+  logDbDiagnostic,
+  parseJsonSafe,
+} from "./core.js";
+
+export interface HostConfig {
+  name: string;
+  kind: "local" | "ssh" | "ws" | "agent";
+  /** Adapter-reported semantics, not browser-writable HostInput; omitted means unknown. */
+  platform?: HostPlatform;
+  caseSensitivity?: HostCaseSensitivity;
+  homePath?: string;
+  sshTarget?: string;
+  sshPort?: number;
+  sshKeyPath?: string;
+  sshKnownHostsPath?: string;
+  codexSshTransport?: "proxy" | "managed-websocket";
+  wsUrl?: string;
+  codexHome?: string;
+  codexBin?: string;
+  claudeBin?: string;
+  agyBin?: string;
+  claudeHome?: string;
+  proxySocket?: string;
+  agentId?: string;
+  agentAlias?: string;
+  providers?: string[];
+  enabled?: boolean;
+}
+
+export interface HostRow {
+  id: string;
+  userId: string;
+  config: HostConfig;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface WorkspaceRow {
+  id: string;
+  userId: string;
+  projectId: string | null;
+  hostId: string;
+  cwd: string;
+  branch: string | null;
+  kind: "checkout" | "worktree";
+  parentWorkspaceId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PathMappingRow extends PathMapping {
+  userId: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+function rowToWorkspace(row: Record<string, unknown>): WorkspaceRow {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    projectId: row.project_id == null ? null : String(row.project_id),
+    hostId: String(row.host_id),
+    cwd: String(row.cwd),
+    branch: row.branch == null ? null : String(row.branch),
+    kind: String(row.kind) === "worktree" ? "worktree" : "checkout",
+    parentWorkspaceId: row.parent_workspace_id == null ? null : String(row.parent_workspace_id),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export function listWorkspaces(userId: string, projectId?: string): WorkspaceRow[] {
+  const rows = (
+    projectId
+      ? db
+          .prepare(
+            "SELECT * FROM workspaces WHERE user_id = ? AND project_id = ? ORDER BY host_id, cwd",
+          )
+          .all(userId, projectId)
+      : db
+          .prepare("SELECT * FROM workspaces WHERE user_id = ? ORDER BY host_id, cwd")
+          .all(userId)
+  ) as Record<string, unknown>[];
+  return rows.map(rowToWorkspace);
+}
+
+export function getWorkspace(userId: string, id: string): WorkspaceRow | null {
+  const row = db
+    .prepare("SELECT * FROM workspaces WHERE user_id = ? AND id = ?")
+    .get(userId, id) as Record<string, unknown> | undefined;
+  return row ? rowToWorkspace(row) : null;
+}
+
+export function insertWorkspace(input: {
+  id: string;
+  userId: string;
+  projectId: string | null;
+  hostId: string;
+  cwd: string;
+  branch: string | null;
+  kind: "checkout" | "worktree";
+  parentWorkspaceId: string | null;
+}): WorkspaceRow {
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO workspaces
+      (id, user_id, project_id, host_id, cwd, branch, kind, parent_workspace_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    input.id,
+    input.userId,
+    input.projectId,
+    input.hostId,
+    input.cwd,
+    input.branch,
+    input.kind,
+    input.parentWorkspaceId,
+    now,
+    now,
+  );
+  return { ...input, createdAt: now, updatedAt: now };
+}
+
+export function updateWorkspace(
+  userId: string,
+  id: string,
+  input: {
+    projectId: string | null;
+    branch: string | null;
+    kind: "checkout" | "worktree";
+    parentWorkspaceId: string | null;
+  },
+): WorkspaceRow | null {
+  db.prepare(
+    `UPDATE workspaces
+     SET project_id = ?, branch = ?, kind = ?, parent_workspace_id = ?, updated_at = ?
+     WHERE user_id = ? AND id = ?`,
+  ).run(
+    input.projectId,
+    input.branch,
+    input.kind,
+    input.parentWorkspaceId,
+    Date.now(),
+    userId,
+    id,
+  );
+  return getWorkspace(userId, id);
+}
+
+export function deleteWorkspace(userId: string, id: string): boolean {
+  const result = db.prepare("DELETE FROM workspaces WHERE user_id = ? AND id = ?").run(userId, id);
+  return Number(result.changes) === 1;
+}
+
+function rowToPathMapping(row: Record<string, unknown>): PathMappingRow {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    hostId: String(row.host_id),
+    workspaceId: row.workspace_id == null ? null : String(row.workspace_id),
+    localRoot: row.local_root == null ? null : String(row.local_root),
+    hostRoot: row.host_root == null ? null : String(row.host_root),
+    state: String(row.state) as PathMappingState,
+    platform: String(row.platform) as HostPlatform,
+    caseSensitivity: String(row.case_sensitivity) as HostCaseSensitivity,
+    homePath: row.home_path == null ? null : String(row.home_path),
+    verifiedAt: row.verified_at == null ? null : Number(row.verified_at),
+    errorCode: row.error_code == null ? null : String(row.error_code) as HostPathErrorCode,
+    error: row.error == null ? null : String(row.error),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export function getPathMappingForWorkspace(
+  userId: string,
+  workspaceId: string,
+): PathMappingRow | null {
+  const row = db
+    .prepare(
+      "SELECT * FROM path_mappings WHERE user_id = ? AND workspace_id = ? ORDER BY updated_at DESC LIMIT 1",
+    )
+    .get(userId, workspaceId) as Record<string, unknown> | undefined;
+  return row ? rowToPathMapping(row) : null;
+}
+
+/**
+ * Persist the latest verification result for a Workspace. The adapter report is
+ * authoritative; callers must not let browser fields overwrite it.
+ */
+export function savePathMapping(input: {
+  userId: string;
+  hostId: string;
+  workspaceId: string | null;
+  localRoot: string | null;
+  hostRoot: string | null;
+  state: PathMappingState;
+  platform: HostPlatform;
+  caseSensitivity: HostCaseSensitivity;
+  homePath: string | null;
+  verifiedAt: number | null;
+  errorCode: HostPathErrorCode | null;
+  error: string | null;
+}): PathMappingRow {
+  const now = Date.now();
+  const existing =
+    input.workspaceId == null ? null : getPathMappingForWorkspace(input.userId, input.workspaceId);
+  const id = existing?.id ?? crypto.randomUUID();
+  if (existing) {
+    db.prepare(
+      `UPDATE path_mappings
+       SET host_id = ?, local_root = ?, host_root = ?, state = ?, platform = ?,
+           case_sensitivity = ?, home_path = ?, verified_at = ?, error_code = ?, error = ?,
+           updated_at = ?
+       WHERE user_id = ? AND id = ?`,
+    ).run(
+      input.hostId,
+      input.localRoot,
+      input.hostRoot,
+      input.state,
+      input.platform,
+      input.caseSensitivity,
+      input.homePath,
+      input.verifiedAt,
+      input.errorCode,
+      input.error,
+      now,
+      input.userId,
+      id,
+    );
+  } else {
+    db.prepare(
+      `INSERT INTO path_mappings
+        (id, user_id, host_id, workspace_id, local_root, host_root, state, platform,
+         case_sensitivity, home_path, verified_at, error_code, error, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      id,
+      input.userId,
+      input.hostId,
+      input.workspaceId,
+      input.localRoot,
+      input.hostRoot,
+      input.state,
+      input.platform,
+      input.caseSensitivity,
+      input.homePath,
+      input.verifiedAt,
+      input.errorCode,
+      input.error,
+      now,
+      now,
+    );
+  }
+  return {
+    ...input,
+    id,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  };
+}
+
+/** Host identity changed or verification was revoked. */
+export function deletePathMappingsForHost(userId: string, hostId: string): void {
+  db.prepare("DELETE FROM path_mappings WHERE user_id = ? AND host_id = ?").run(userId, hostId);
+}
+
+function rowToHost(row: Record<string, unknown>): HostRow {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    config: JSON.parse(String(row.config)) as HostConfig,
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export function listHosts(userId: string): HostRow[] {
+  const rows = db
+    .prepare("SELECT * FROM hosts WHERE user_id = ? ORDER BY created_at ASC")
+    .all(userId) as Record<string, unknown>[];
+  return rows.map(rowToHost);
+}
+
+export function getHost(userId: string, id: string): HostRow | null {
+  const row = db.prepare("SELECT * FROM hosts WHERE user_id = ? AND id = ?").get(userId, id) as
+    | Record<string, unknown>
+    | undefined;
+  return row ? rowToHost(row) : null;
+}
+
+export function getHostRuntimeCapabilityEvidence(
+  userId: string,
+  hostId: string,
+  providerId: ProviderId,
+  now = Date.now(),
+): ProviderRuntimeCapabilityEvidenceV1 | null {
+  const row = db.prepare(
+    `SELECT evidence_json FROM provider_runtime_capabilities
+     WHERE user_id = ? AND host_id = ? AND provider_id = ?`,
+  ).get(userId, hostId, providerId) as { evidence_json: string } | undefined;
+  if (!row) return null;
+  const evidence = parseProviderRuntimeCapabilityEvidence(parseJsonSafe(row.evidence_json));
+  if (
+    !evidence ||
+    evidence.source !== "host-report" ||
+    evidence.providerId !== providerId ||
+    evidence.hostId !== hostId ||
+    evidence.hostUpdatedAt !== getHost(userId, hostId)?.updatedAt ||
+    evidence.observedAt > now + 60_000 ||
+    now - evidence.observedAt > PROVIDER_RUNTIME_CAPABILITY_EVIDENCE_MAX_AGE_MS
+  ) {
+    return null;
+  }
+  return evidence;
+}
+
+export function sameProviderRuntimeCapabilityEvidence(
+  left: ProviderRuntimeCapabilityEvidenceV1,
+  right: ProviderRuntimeCapabilityEvidenceV1,
+): boolean {
+  return left.revision === right.revision &&
+    left.providerId === right.providerId &&
+    left.hostId === right.hostId &&
+    left.hostUpdatedAt === right.hostUpdatedAt &&
+    left.adapterId === right.adapterId &&
+    left.adapterVersion === right.adapterVersion &&
+    left.source === right.source &&
+    left.observedAt === right.observedAt &&
+    left.capabilities.start === right.capabilities.start &&
+    left.capabilities.events === right.capabilities.events &&
+    left.capabilities.cancel === right.capabilities.cancel &&
+    left.capabilities.collect === right.capabilities.collect;
+}
+
+/** Internal adapter boundary only; there is intentionally no browser write route. */
+export function saveHostRuntimeCapabilityEvidence(
+  userId: string,
+  evidence: ProviderRuntimeCapabilityEvidenceV1,
+  now = Date.now(),
+): void {
+  const parsed = parseProviderRuntimeCapabilityEvidence(evidence);
+  if (
+    !parsed ||
+    parsed.source !== "host-report" ||
+    parsed.observedAt > now + 60_000 ||
+    now - parsed.observedAt > PROVIDER_RUNTIME_CAPABILITY_EVIDENCE_MAX_AGE_MS
+  ) {
+    throw new Error("fresh host-reported runtime capability evidence is required");
+  }
+  inImmediateTransaction(() => {
+    const host = getHost(userId, evidence.hostId);
+    if (!host) throw new Error("runtime capability Host is not owned by this user");
+    if (parsed.hostUpdatedAt !== host.updatedAt) {
+      throw new Error("runtime capability evidence was observed against an outdated Host configuration");
+    }
+    const previousRow = db.prepare(
+      `SELECT evidence_json FROM provider_runtime_capabilities
+       WHERE user_id = ? AND host_id = ? AND provider_id = ?`,
+    ).get(userId, host.id, parsed.providerId) as { evidence_json: string } | undefined;
+    if (previousRow) {
+      let previous: ProviderRuntimeCapabilityEvidenceV1 | null = null;
+      try {
+        previous = parseProviderRuntimeCapabilityEvidence(JSON.parse(previousRow.evidence_json));
+      } catch (error) {
+        previous = null;
+        logDbDiagnostic("host_runtime_capabilities_previous", dbDiagnosticCode(error));
+      }
+      if (previous?.hostUpdatedAt === parsed.hostUpdatedAt) {
+        if (parsed.observedAt < previous.observedAt) {
+          throw new Error("older runtime capability evidence cannot replace a newer report");
+        }
+        if (parsed.observedAt === previous.observedAt) {
+          if (sameProviderRuntimeCapabilityEvidence(previous, parsed)) return;
+          throw new Error("conflicting runtime capability evidence has the same observation time");
+        }
+      }
+    }
+    db.prepare(
+      `INSERT INTO provider_runtime_capabilities
+         (user_id, host_id, provider_id, evidence_json, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, host_id, provider_id)
+       DO UPDATE SET evidence_json = excluded.evidence_json, updated_at = excluded.updated_at`,
+    ).run(
+      userId,
+      evidence.hostId,
+      evidence.providerId,
+      JSON.stringify(evidence),
+      now,
+    );
+  });
+}
+
+export function insertHost(userId: string, id: string, config: HostConfig): HostRow {
+  const now = Date.now();
+  db.prepare(
+    "INSERT INTO hosts (id, user_id, config, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+  ).run(id, userId, JSON.stringify(config), now, now);
+  return { id, userId, config, createdAt: now, updatedAt: now };
+}
+
+/**
+ * Explicit recovery path for first use: return the user's first Local Host or
+ * atomically insert one default. A Local Host that still exists but was
+ * disabled is re-enabled so the caller gets a usable entry instead of a silent
+ * success that leaves the only Host hidden. The immediate transaction keeps
+ * concurrent retries from creating a second Local Host.
+ */
+export function ensureDefaultLocalHost(
+  userId: string,
+): { host: HostRow; created: boolean; restored: boolean } {
+  return inImmediateTransaction(() => {
+    const rows = db
+      .prepare("SELECT * FROM hosts WHERE user_id = ? ORDER BY created_at ASC")
+      .all(userId) as Record<string, unknown>[];
+    const existing = rows.map(rowToHost).find((host) => host.config.kind === "local");
+    if (existing) {
+      if (existing.config.enabled === false) {
+        const config = { ...existing.config, enabled: true };
+        const updatedAt = Math.max(Date.now(), existing.updatedAt + 1);
+        db.prepare("UPDATE hosts SET config = ?, updated_at = ? WHERE user_id = ? AND id = ?").run(
+          JSON.stringify(config),
+          updatedAt,
+          userId,
+          existing.id,
+        );
+        return {
+          host: { ...existing, config, updatedAt },
+          created: false,
+          restored: true,
+        };
+      }
+      return { host: existing, created: false, restored: false };
+    }
+    const host = insertHost(userId, crypto.randomUUID(), {
+      name: "Local",
+      kind: "local",
+      enabled: true,
+    });
+    return { host, created: true, restored: false };
+  });
+}
+
+export function updateHost(userId: string, id: string, config: HostConfig): HostRow | null {
+  return inImmediateTransaction(() => {
+    const current = db.prepare(
+      "SELECT updated_at FROM hosts WHERE user_id = ? AND id = ?",
+    ).get(userId, id) as { updated_at: number } | undefined;
+    if (!current) return null;
+    const updatedAt = Math.max(Date.now(), Number(current.updated_at) + 1);
+    db.prepare("UPDATE hosts SET config = ?, updated_at = ? WHERE user_id = ? AND id = ?").run(
+      JSON.stringify(config),
+      updatedAt,
+      userId,
+      id,
+    );
+    db.prepare(
+      "DELETE FROM provider_runtime_capabilities WHERE user_id = ? AND host_id = ?",
+    ).run(userId, id);
+    return getHost(userId, id);
+  });
+}
+
+export function deleteHost(userId: string, id: string): void {
+  db.prepare("DELETE FROM hosts WHERE user_id = ? AND id = ?").run(userId, id);
+}

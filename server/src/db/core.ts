@@ -1,0 +1,66 @@
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { ensureDataDir, env } from "../env.js";
+
+ensureDataDir();
+
+/** The single SQLite connection shared by every db module. */
+export const db = new DatabaseSync(path.join(env.dataDir, "hub.db"));
+db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+
+/** Structured stderr only; never echo a data path or row content. */
+export function logDbDiagnostic(
+  context: string,
+  code: string,
+  extra: Record<string, unknown> = {},
+): void {
+  try {
+    process.stderr.write(`[db] ${JSON.stringify({ context, code, ...extra })}\n`);
+  } catch {
+    /* diagnostics are best-effort */
+  }
+}
+
+/** Error identity only: messages can embed data paths. */
+export function dbDiagnosticCode(error: unknown): string {
+  if (error && typeof error === "object") {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === "string" || typeof code === "number") return String(code).slice(0, 40);
+    const name = (error as { name?: unknown }).name;
+    if (typeof name === "string" && name) return name.slice(0, 40);
+  }
+  return typeof error === "string" ? error.slice(0, 40) : "unknown";
+}
+
+/**
+ * A ROLLBACK failure must not replace the operation's original error, and it
+ * must not disappear either. The original cause is always rethrown.
+ */
+export function rollbackAndRethrow(cause: unknown): never {
+  try {
+    db.exec("ROLLBACK");
+  } catch (error) {
+    logDbDiagnostic("transaction_rollback", dbDiagnosticCode(error));
+  }
+  throw cause;
+}
+
+export function inImmediateTransaction<T>(operation: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = operation();
+    db.exec("COMMIT");
+    return result;
+  } catch (cause) {
+    rollbackAndRethrow(cause);
+  }
+}
+
+/** JSON stored in a nullable TEXT column; malformed payloads yield null. */
+export function parseJsonSafe<T = unknown>(value: unknown): T | null {
+  try {
+    return JSON.parse(String(value)) as T;
+  } catch {
+    return null;
+  }
+}
