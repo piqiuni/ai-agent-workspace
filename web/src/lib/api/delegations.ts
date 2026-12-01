@@ -1,0 +1,115 @@
+import type {
+  CreateDelegationInput,
+  DelegationDispatchIntentResponse,
+  DelegationExecutionResponse,
+  DelegationQueueResponse,
+  DelegationResponse,
+  DelegationRuntimeResponse,
+  DelegationScheduleIntentConfirmationResponse,
+  DelegationScheduleIntentPreparationResponse,
+  DelegationScheduleResponse,
+  DelegationsResponse,
+} from './types';
+import { request, jsonBody } from './core';
+
+export const delegationsApi = {
+  async delegations(): Promise<DelegationsResponse> {
+    return request<DelegationsResponse>('/delegations');
+  },
+
+  async createDelegation(input: CreateDelegationInput): Promise<DelegationResponse> {
+    return request<DelegationResponse>('/delegations', jsonBody(input));
+  },
+
+  async delegation(id: string): Promise<DelegationResponse> {
+    return request<DelegationResponse>(`/delegations/${encodeURIComponent(id)}`);
+  },
+
+  async delegationExecution(id: string): Promise<DelegationExecutionResponse> {
+    return request<DelegationExecutionResponse>(
+      `/delegations/${encodeURIComponent(id)}/execution`,
+    );
+  },
+
+  async delegationRuntime(id: string): Promise<DelegationRuntimeResponse> {
+    return request<DelegationRuntimeResponse>(
+      `/delegations/${encodeURIComponent(id)}/runtime`,
+    );
+  },
+
+  async delegationQueue(): Promise<DelegationQueueResponse> {
+    return request<DelegationQueueResponse>('/delegations/queue');
+  },
+
+  async delegationSchedule(options: {
+    maxParallel?: number;
+    maxPerHost?: number;
+    maxPerWorkspace?: number;
+  } = {}): Promise<DelegationScheduleResponse> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(options)) {
+      if (value !== undefined) params.set(key, String(value));
+    }
+    const suffix = params.toString() ? `?${params.toString()}` : '';
+    return request<DelegationScheduleResponse>(`/delegations/schedule${suffix}`);
+  },
+
+  async prepareDelegationScheduleIntents(
+    delegationIds: string[],
+    limits: { maxParallel?: number; maxPerHost?: number; maxPerWorkspace?: number } = {},
+  ): Promise<DelegationScheduleIntentPreparationResponse> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(limits)) {
+      if (value !== undefined) params.set(key, String(value));
+    }
+    const suffix = params.toString() ? `?${params.toString()}` : '';
+    return request<DelegationScheduleIntentPreparationResponse>(
+      `/delegations/schedule/dispatch-intents${suffix}`,
+      jsonBody({ delegationIds }),
+    );
+  },
+
+  async confirmDelegationScheduleIntents(
+    delegationIds: string[],
+  ): Promise<DelegationScheduleIntentConfirmationResponse> {
+    return request<DelegationScheduleIntentConfirmationResponse>(
+      '/delegations/schedule/dispatch-intents/confirm',
+      jsonBody({ delegationIds }),
+    );
+  },
+
+  async delegationDispatchIntent(id: string): Promise<DelegationDispatchIntentResponse> {
+    return request<DelegationDispatchIntentResponse>(
+      `/delegations/${encodeURIComponent(id)}/dispatch-intent`,
+    );
+  },
+
+  /** Records a pending intent; it never starts a delegation or contacts a Provider. */
+  async createDelegationDispatchIntent(
+    id: string,
+  ): Promise<DelegationDispatchIntentResponse> {
+    return request<DelegationDispatchIntentResponse>(
+      `/delegations/${encodeURIComponent(id)}/dispatch-intent`,
+      jsonBody({}),
+    );
+  },
+
+  /** Records the human decision; it still never starts a delegation. */
+  async confirmDelegationDispatchIntent(
+    id: string,
+  ): Promise<DelegationDispatchIntentResponse> {
+    return request<DelegationDispatchIntentResponse>(
+      `/delegations/${encodeURIComponent(id)}/dispatch-intent/confirm`,
+      jsonBody({}),
+    );
+  },
+
+  async cancelDelegationDispatchIntent(
+    id: string,
+  ): Promise<DelegationDispatchIntentResponse> {
+    return request<DelegationDispatchIntentResponse>(
+      `/delegations/${encodeURIComponent(id)}/dispatch-intent/cancel`,
+      jsonBody({}),
+    );
+  },
+};

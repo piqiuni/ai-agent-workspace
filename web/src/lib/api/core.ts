@@ -1,0 +1,158 @@
+import type { ApiErrorCode } from '../../../../server/src/contracts.js';
+import { supportsIdempotency } from '../../../../server/src/contracts.js';
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: ApiErrorCode | null;
+  readonly operationId: string | null;
+  readonly payload: Record<string, unknown> | null;
+
+  constructor(
+    status: number,
+    message: string,
+    code: ApiErrorCode | null = null,
+    operationId: string | null = null,
+    payload: Record<string, unknown> | null = null,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.operationId = operationId;
+    this.payload = payload;
+  }
+}
+
+export interface HubClientOptions {
+  baseUrl?: string;
+  fetcher?: typeof fetch;
+  credentials?: RequestCredentials;
+}
+
+export interface HubClient {
+  readonly baseUrl: string;
+  url(path: string): string;
+  fetch(path: string, init?: RequestInit): Promise<Response>;
+}
+
+export function createHubClient(options: HubClientOptions = {}): HubClient {
+  const baseUrl = (options.baseUrl ?? '/api').replace(/\/+$/, '');
+  const fetcher = options.fetcher ?? globalThis.fetch.bind(globalThis);
+  const credentials = options.credentials ?? 'same-origin';
+  const url = (path: string) => `${baseUrl}/${path.replace(/^\/+/, '')}`;
+
+  return {
+    baseUrl,
+    url,
+    fetch(path, init) {
+      return fetcher(url(path), {
+        credentials,
+        ...init,
+      });
+    },
+  };
+}
+
+let activeHubClient = createHubClient();
+let csrfToken: string | null = null;
+
+export function configureHubClient(client: HubClient): void {
+  activeHubClient = client;
+  csrfToken = null;
+}
+
+export function fetchHubStream(path: string, init?: RequestInit): Promise<Response> {
+  return activeHubClient.fetch(path, init);
+}
+
+export function hubUrl(path: string): string {
+  return activeHubClient.url(path);
+}
+
+/** CSRF header for raw (non-JSON) mutations such as media uploads. */
+export function csrfAuthHeaders(): Record<string, string> | undefined {
+  return csrfToken ? { 'X-CSRF-Token': csrfToken } : undefined;
+}
+
+export async function request<T>(path: string, init?: RequestInit, retried = false): Promise<T> {
+  const method = (init?.method ?? 'GET').toUpperCase();
+  const headers = new Headers(init?.headers);
+  headers.set('Accept', 'application/json');
+  if (csrfToken && method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+    headers.set('X-CSRF-Token', csrfToken);
+  }
+  if (
+    supportsIdempotency(method, path) &&
+    !headers.has('Idempotency-Key')
+  ) {
+    headers.set('Idempotency-Key', globalThis.crypto.randomUUID());
+  }
+  const response = await activeHubClient.fetch(path, {
+    ...init,
+    headers,
+  });
+
+  if (!response.ok) {
+    const error = await parseApiError(response);
+    if (
+      method !== 'GET' &&
+      method !== 'HEAD' &&
+      method !== 'OPTIONS' &&
+      response.status === 403 &&
+      error.code === ('csrf_token_invalid' as ApiErrorCode) &&
+      !retried
+    ) {
+      await fetchCsrfToken();
+      return request<T>(path, init, true);
+    }
+    throw error;
+  }
+
+  const text = await response.text();
+  if (!text) {
+    return {} as T;
+  }
+  return JSON.parse(text) as T;
+}
+
+export async function parseApiError(response: Response): Promise<ApiError> {
+  let detail = response.statusText || `HTTP ${response.status}`;
+  let code: ApiErrorCode | null = null;
+  let operationId: string | null = null;
+  let payload: Record<string, unknown> | null = null;
+  try {
+    const body = await response.json() as {
+      code?: ApiErrorCode;
+      error?: unknown;
+      message?: unknown;
+      operationId?: unknown;
+    };
+    payload = body as Record<string, unknown>;
+    const candidate = body.error ?? body.message;
+    if (typeof candidate === 'string' && candidate.trim()) detail = candidate;
+    code = body.code ?? null;
+    operationId = typeof body.operationId === 'string' ? body.operationId : null;
+  } catch {
+    // Non-JSON error bodies keep the status text.
+  }
+  return new ApiError(response.status, detail, code, operationId, payload);
+}
+
+export async function fetchCsrfToken(): Promise<void> {
+  const response = await activeHubClient.fetch('/auth/csrf');
+  if (!response.ok) throw await parseApiError(response);
+  const body = await response.json() as { token?: unknown; csrfToken?: unknown };
+  const token = typeof body.token === 'string'
+    ? body.token
+    : typeof body.csrfToken === 'string' ? body.csrfToken : null;
+  if (!token) throw new ApiError(response.status, 'CSRF token response was invalid');
+  csrfToken = token;
+}
+
+export function jsonBody(value: unknown): RequestInit {
+  return {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(value),
+  };
+}

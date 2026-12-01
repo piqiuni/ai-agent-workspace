@@ -1,0 +1,85 @@
+import type { ApiErrorCode } from '../../../../server/src/contracts.js';
+import type { FileHit, MediaRef } from './types';
+import {
+  csrfAuthHeaders,
+  fetchCsrfToken,
+  fetchHubStream,
+  hubUrl,
+  parseApiError,
+  request,
+} from './core';
+
+export function mediaUrlOf(hostId: string, media: string): string {
+  return hubUrl(
+    `/hosts/${encodeURIComponent(hostId)}/media?${new URLSearchParams({ media })}`,
+  );
+}
+
+export const mediaApi = {
+  async files(hostId: string, sessionId: string, query: string): Promise<{ files: FileHit[] }> {
+    const suffix = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : '';
+    return request<{ files: FileHit[] }>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/files${suffix}`,
+    );
+  },
+
+  async fileText(
+    hostId: string,
+    media: string,
+  ): Promise<{ text: string; bytes: number; name?: string; mime?: string }> {
+    return request<{ text: string; bytes: number; name?: string; mime?: string }>(
+      `/hosts/${encodeURIComponent(hostId)}/file?${new URLSearchParams({ media })}`,
+    );
+  },
+
+  async mountMedia(
+    hostId: string,
+    path: string,
+    cwd?: string | null,
+    workspaceId?: string | null,
+  ): Promise<MediaRef> {
+    return request<MediaRef>(`/hosts/${encodeURIComponent(hostId)}/media/ref`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path, cwd, workspaceId }),
+    });
+  },
+
+  async legacyFileText(
+    hostId: string,
+    path: string,
+    cwd?: string | null,
+  ): Promise<{ text: string; bytes: number }> {
+    const query = new URLSearchParams({ path, legacy: '1' });
+    if (cwd) query.set('cwd', cwd);
+    return request<{ text: string; bytes: number }>(
+      `/hosts/${encodeURIComponent(hostId)}/file?${query.toString()}`,
+    );
+  },
+
+  async uploadMedia(hostId: string, file: File, retried = false): Promise<MediaRef> {
+    const body = new FormData();
+    body.set('file', file);
+    const response = await fetchHubStream(
+      `/hosts/${encodeURIComponent(hostId)}/media`,
+      {
+        method: 'POST',
+        body,
+        headers: csrfAuthHeaders(),
+      },
+    );
+    if (!response.ok) {
+      const error = await parseApiError(response);
+      if (
+        !retried &&
+        response.status === 403 &&
+        error.code === ('csrf_token_invalid' as ApiErrorCode)
+      ) {
+        await fetchCsrfToken();
+        return this.uploadMedia(hostId, file, true);
+      }
+      throw error;
+    }
+    return await response.json() as MediaRef;
+  },
+};

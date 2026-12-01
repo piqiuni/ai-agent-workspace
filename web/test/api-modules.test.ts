@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import {
+  ApiError,
+  api,
+  agyStreamPath,
+  codexTerminalSocketUrl,
+  configureHubClient,
+  createHubClient,
+  fetchHubStream,
+  mediaUrlOf,
+  streamPath,
+} from '../src/lib/api';
+import type {
+  DelegationPlanRecord,
+  Host,
+  HostConfigInventory,
+  MemoryIndexResponse,
+  ProviderCapabilityDescriptor,
+  RemoteEntryDescriptor,
+  SessionSummary,
+  Workspace,
+} from '../src/lib/api';
+import { authApi } from '../src/lib/api/auth';
+import { delegationsApi } from '../src/lib/api/delegations';
+import { hostsApi } from '../src/lib/api/hosts';
+import { mediaApi } from '../src/lib/api/media';
+import { memoryApi } from '../src/lib/api/memory';
+import { projectsApi } from '../src/lib/api/projects';
+import { providersApi } from '../src/lib/api/providers';
+import { servicesApi } from '../src/lib/api/services';
+import { sessionsApi } from '../src/lib/api/sessions';
+import { terminalApi } from '../src/lib/api/terminal';
+
+const EXPECTED_METHODS = [
+  'me', 'remoteEntry', 'devicePairing', 'createDevicePairingIntent', 'setupStatus',
+  'setup', 'login', 'logout', 'users', 'agents', 'createAgent', 'deleteAgent',
+  'createUser', 'deleteUser', 'setUserPassword',
+  'delegations', 'createDelegation', 'delegation', 'delegationExecution',
+  'delegationRuntime', 'delegationQueue', 'delegationSchedule',
+  'prepareDelegationScheduleIntents', 'confirmDelegationScheduleIntents',
+  'delegationDispatchIntent', 'createDelegationDispatchIntent',
+  'confirmDelegationDispatchIntent', 'cancelDelegationDispatchIntent',
+  'hosts', 'ensureLocalHost', 'hostEvents', 'createHost', 'updateHost',
+  'deleteHost', 'probeHost', 'hostTelemetry', 'hostConfigInventory',
+  'hostRecommendations', 'providerCapabilities', 'probeProvider',
+  'services', 'createService', 'deleteService',
+  'sessionFailures', 'sessionActivity', 'sessions', 'indexedSessions',
+  'mentionIndex', 'resolveMention', 'updateSessionState', 'agyConversations',
+  'agySession', 'agySend', 'agyInterrupt', 'session', 'models', 'createSession',
+  'forkPreview', 'createConversationFork', 'conversationFork', 'sendMessage',
+  'interrupt', 'decideApproval', 'requests',
+  'projects', 'logicalProjects', 'workspaces', 'createProject', 'updateProject',
+  'deleteProject', 'createWorkspace', 'updateWorkspace', 'verifyWorkspace',
+  'deleteWorkspace',
+  'workspaceMemory', 'memoryIndex', 'workspaceMemoryDiffIntent', 'workspaceMemoryApply',
+  'files', 'fileText', 'mountMedia', 'legacyFileText', 'uploadMedia',
+  'exec', 'reconcileCodexInput', 'startCodexTerminal', 'stopCodexTerminal',
+  'startClaudeTerminal', 'stopClaudeTerminal',
+];
+
+const MODULES = {
+  auth: authApi,
+  delegations: delegationsApi,
+  hosts: hostsApi,
+  media: mediaApi,
+  memory: memoryApi,
+  projects: projectsApi,
+  providers: providersApi,
+  services: servicesApi,
+  sessions: sessionsApi,
+  terminal: terminalApi,
+};
+
+test('barrel composes every domain module without duplicate methods', () => {
+  const seen = new Map<string, string>();
+  for (const [module, methods] of Object.entries(MODULES)) {
+    for (const key of Object.keys(methods)) {
+      const owner = seen.get(key);
+      assert.equal(owner, undefined, `${key} is exported by both ${owner} and ${module}`);
+      seen.set(key, module);
+    }
+  }
+
+  assert.deepEqual(Object.keys(api).sort(), [...seen.keys()].sort());
+  assert.deepEqual(Object.keys(api).sort(), [...EXPECTED_METHODS].sort());
+  for (const method of EXPECTED_METHODS) {
+    assert.equal(typeof (api as Record<string, unknown>)[method], 'function', `${method} missing`);
+  }
+});
+
+test('barrel keeps the hub client, errors, and stream URL helpers', () => {
+  for (const helper of [
+    configureHubClient,
+    createHubClient,
+    fetchHubStream,
+    agyStreamPath,
+    codexTerminalSocketUrl,
+    mediaUrlOf,
+    streamPath,
+  ]) {
+    assert.equal(typeof helper, 'function');
+  }
+  assert.equal(ApiError.name, 'ApiError');
+  assert.equal(new ApiError(403, 'denied').status, 403);
+  assert.equal(createHubClient().baseUrl, '/api');
+  assert.equal(streamPath('h1', 's 1'), '/hosts/h1/sessions/s%201/stream');
+  assert.equal(agyStreamPath('h1', 'c1'), '/hosts/h1/agy/conversations/c1/stream');
+  assert.equal(mediaUrlOf('h1', 'a.png'), '/api/hosts/h1/media?media=a.png');
+});
+
+test('barrel still exports the domain types', () => {
+  type Surface = [
+    Host,
+    SessionSummary,
+    DelegationPlanRecord,
+    MemoryIndexResponse,
+    HostConfigInventory,
+    ProviderCapabilityDescriptor,
+    Workspace,
+    RemoteEntryDescriptor,
+  ];
+  const surface: Surface | null = null;
+  assert.equal(surface, null);
+});
+
+test('api submodules never import the barrel', () => {
+  const apiDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'lib', 'api');
+  for (const entry of readdirSync(apiDir)) {
+    if (!entry.endsWith('.ts')) continue;
+    const source = readFileSync(join(apiDir, entry), 'utf8');
+    for (const match of source.matchAll(/from\s+'([^']+)'/g)) {
+      const specifier = match[1];
+      assert.ok(
+        !(specifier === '../api' || specifier === './api' || specifier.endsWith('/lib/api')),
+        `${entry} must not import the api barrel via ${specifier}`,
+      );
+    }
+  }
+});

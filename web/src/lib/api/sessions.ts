@@ -1,0 +1,277 @@
+import type {
+  AgyConversation,
+  ApprovalDecision,
+  ConversationArchiveAncestor,
+  ConversationForkRecord,
+  ForkPreview,
+  ForkRequestInput,
+  MentionCitation,
+  MentionIndexResponse,
+  MentionResolveInput,
+  MediaRef,
+  ModelInfo,
+  NewSessionInput,
+  NewSessionResult,
+  ProviderId,
+  RequestsResponse,
+  SendMessageInput,
+  SendMessageResult,
+  SessionActivityResponse,
+  SessionFailuresResponse,
+  SessionIndexResponse,
+  SessionResponse,
+  SessionStateInput,
+  SessionStatus,
+  SessionSummary,
+  SessionsResponse,
+  Turn,
+} from './types';
+import { request, jsonBody } from './core';
+
+function messageAttachments(images: MediaRef[] | undefined): unknown[] {
+  if (!images) return [];
+  return images.map((image) =>
+    image.media
+      ? { type: 'localImage', media: image.media }
+      : image.path
+      ? {
+          type: 'localImage',
+          path: image.path,
+          workspaceId: image.workspaceId ?? undefined,
+        }
+      : { type: 'image', url: image.url },
+  );
+}
+
+export const sessionsApi = {
+  async sessionFailures(limit = 50): Promise<SessionFailuresResponse> {
+    return request<SessionFailuresResponse>(`/sessions/failures?limit=${limit}`);
+  },
+
+  async sessionActivity(limit = 50): Promise<SessionActivityResponse> {
+    return request<SessionActivityResponse>(`/sessions/activity?limit=${limit}`);
+  },
+
+  async sessions(
+    hostId: string,
+    options: { limit?: number; cursor?: string | null; search?: string; live?: boolean },
+  ): Promise<SessionsResponse> {
+    const query = new URLSearchParams();
+    if (options.limit !== undefined) query.set('limit', String(options.limit));
+    if (options.cursor) query.set('cursor', options.cursor);
+    if (options.search?.trim()) query.set('search', options.search.trim());
+    if (options.live) query.set('live', '1');
+    const suffix = query.size > 0 ? `?${query.toString()}` : '';
+    return request<SessionsResponse>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions${suffix}`,
+    );
+  },
+
+  async indexedSessions(options: {
+    host?: string;
+    project?: string;
+    provider?: ProviderId;
+    status?: SessionStatus;
+    search?: string;
+    archived?: '0' | '1' | 'all';
+    limit?: number;
+  } = {}): Promise<SessionIndexResponse> {
+    const query = new URLSearchParams();
+    if (options.host) query.set('host', options.host);
+    if (options.project) query.set('project', options.project);
+    if (options.provider) query.set('provider', options.provider);
+    if (options.status) query.set('status', options.status);
+    if (options.search?.trim()) query.set('q', options.search.trim());
+    if (options.archived) query.set('archived', options.archived);
+    if (options.limit !== undefined) query.set('limit', String(options.limit));
+    const suffix = query.size > 0 ? `?${query.toString()}` : '';
+    return request<SessionIndexResponse>(`/sessions${suffix}`);
+  },
+
+  async mentionIndex(options: {
+    host?: string;
+    project?: string;
+    provider?: ProviderId;
+    status?: SessionStatus;
+    search?: string;
+    archived?: '0' | '1' | 'all';
+    limit?: number;
+  } = {}): Promise<MentionIndexResponse> {
+    const query = new URLSearchParams();
+    if (options.host) query.set('host', options.host);
+    if (options.project) query.set('project', options.project);
+    if (options.provider) query.set('provider', options.provider);
+    if (options.status) query.set('status', options.status);
+    if (options.search?.trim()) query.set('q', options.search.trim());
+    if (options.archived) query.set('archived', options.archived);
+    if (options.limit !== undefined) query.set('limit', String(options.limit));
+    const suffix = query.size > 0 ? `?${query.toString()}` : '';
+    return request<MentionIndexResponse>(`/sessions/mentions${suffix}`);
+  },
+
+  async resolveMention(input: MentionResolveInput): Promise<{ citation: MentionCitation }> {
+    return request('/sessions/mentions/resolve', {
+      method: 'POST',
+      ...jsonBody(input),
+    });
+  },
+
+  async updateSessionState(input: SessionStateInput): Promise<{
+    archived: boolean;
+    archivedBy: ConversationArchiveAncestor[];
+    archivedByUnresolved: boolean;
+    lastReadAt: number;
+    identityKey: string;
+  }> {
+    return request('/sessions/state', {
+      method: 'PATCH',
+      ...jsonBody(input),
+    });
+  },
+
+  async agyConversations(
+    hostId: string,
+    options: { search?: string; refresh?: boolean } = {},
+  ): Promise<{ conversations: AgyConversation[]; warning?: string | null }> {
+    const query = new URLSearchParams();
+    if (options.search?.trim()) query.set('search', options.search.trim());
+    if (options.refresh) query.set('refresh', '1');
+    const suffix = query.size > 0 ? `?${query.toString()}` : '';
+    return request<{ conversations: AgyConversation[]; warning?: string | null }>(
+      `/hosts/${encodeURIComponent(hostId)}/agy/conversations${suffix}`,
+    );
+  },
+
+  async agySession(
+    hostId: string,
+    sessionId: string,
+  ): Promise<{ session: SessionSummary; turns: Turn[]; provider: 'agy' }> {
+    return request<{ session: SessionSummary; turns: Turn[]; provider: 'agy' }>(
+      `/hosts/${encodeURIComponent(hostId)}/agy/conversations/${encodeURIComponent(sessionId)}`,
+    );
+  },
+
+  async agySend(
+    hostId: string,
+    sessionId: string,
+    text: string,
+  ): Promise<{ ok: boolean; mode: string }> {
+    return request<{ ok: boolean; mode: string }>(
+      `/hosts/${encodeURIComponent(hostId)}/agy/conversations/${encodeURIComponent(sessionId)}/messages`,
+      jsonBody({ text }),
+    );
+  },
+
+  async agyInterrupt(hostId: string, sessionId: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(
+      `/hosts/${encodeURIComponent(hostId)}/agy/conversations/${encodeURIComponent(sessionId)}/interrupt`,
+      { method: 'POST' },
+    );
+  },
+
+  async session(
+    hostId: string,
+    sessionId: string,
+    options: { turns?: number } = {},
+  ): Promise<SessionResponse> {
+    const query = new URLSearchParams();
+    if (options.turns !== undefined) query.set('turns', String(options.turns));
+    const suffix = query.size > 0 ? `?${query.toString()}` : '';
+    return request<SessionResponse>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}${suffix}`,
+    );
+  },
+
+  async models(hostId: string): Promise<{ models: ModelInfo[]; warning?: string | null }> {
+    return request<{ models: ModelInfo[]; warning?: string | null }>(
+      `/hosts/${encodeURIComponent(hostId)}/models`,
+    );
+  },
+
+  async createSession(hostId: string, input: NewSessionInput): Promise<NewSessionResult> {
+    return request<NewSessionResult>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions`,
+      jsonBody(input),
+    );
+  },
+
+  async forkPreview(input: ForkRequestInput): Promise<{ preview: ForkPreview }> {
+    const query = new URLSearchParams({
+      sourceProviderId: input.source.providerId,
+      sourceHostId: input.source.hostId,
+      sourceNativeId: input.source.nativeId,
+      targetProviderId: input.target.providerId,
+      targetHostId: input.target.hostId,
+      turns: String(input.turns ?? 6),
+    });
+    if (input.target.workspaceId) query.set('targetWorkspaceId', input.target.workspaceId);
+    return request<{ preview: ForkPreview }>(`/sessions/forks/preview?${query.toString()}`);
+  },
+
+  async createConversationFork(
+    input: ForkRequestInput & { previewHash?: string | null },
+  ): Promise<{ fork: ConversationForkRecord; session: SessionSummary }> {
+    return request<{ fork: ConversationForkRecord; session: SessionSummary }>(
+      '/sessions/forks',
+      jsonBody({
+        source: input.source,
+        target: input.target,
+        turns: input.turns ?? 6,
+        previewHash: input.previewHash ?? null,
+      }),
+    );
+  },
+
+  async conversationFork(id: string): Promise<{ fork: ConversationForkRecord }> {
+    return request<{ fork: ConversationForkRecord }>(
+      `/sessions/forks/${encodeURIComponent(id)}`,
+    );
+  },
+
+  async sendMessage(
+    hostId: string,
+    sessionId: string,
+    input: SendMessageInput,
+  ): Promise<SendMessageResult> {
+    return request<SendMessageResult>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/messages`,
+      jsonBody({
+        text: input.text,
+        mode: input.mode ?? 'auto',
+        attachments: messageAttachments(input.images),
+        model: input.model,
+        effort: input.effort,
+        permission: input.permission,
+      }),
+    );
+  },
+
+  async interrupt(
+    hostId: string,
+    sessionId: string,
+    turnId?: string,
+  ): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/interrupt`,
+      jsonBody({ turnId }),
+    );
+  },
+
+  async decideApproval(
+    hostId: string,
+    sessionId: string,
+    approvalId: string,
+    decision: ApprovalDecision,
+  ): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}`,
+      jsonBody({ decision }),
+    );
+  },
+
+  async requests(hostId: string): Promise<RequestsResponse> {
+    return request<RequestsResponse>(
+      `/hosts/${encodeURIComponent(hostId)}/requests`,
+    );
+  },
+};

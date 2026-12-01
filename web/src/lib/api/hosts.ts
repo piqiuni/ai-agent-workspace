@@ -1,0 +1,71 @@
+import type {
+  Host,
+  HostConfigInventory,
+  HostEventsResponse,
+  HostInput,
+  HostRecommendationsResponse,
+  HostResponse,
+  HostTelemetryResponse,
+  HostsResponse,
+  ProbeResult,
+} from './types';
+import { request, jsonBody } from './core';
+
+export const hostsApi = {
+  async hosts(): Promise<HostsResponse> {
+    return request<HostsResponse>('/hosts');
+  },
+
+  async ensureLocalHost(): Promise<{ host: Host; created: boolean; restored: boolean }> {
+    return request<{ host: Host; created: boolean; restored: boolean }>('/hosts/local-default', {
+      method: 'POST',
+    });
+  },
+
+  async hostEvents(limit = 50): Promise<HostEventsResponse> {
+    return request<HostEventsResponse>(`/hosts/events?limit=${limit}`);
+  },
+
+  async createHost(input: HostInput): Promise<HostResponse> {
+    return request<HostResponse>('/hosts', jsonBody(input));
+  },
+
+  async updateHost(id: string, input: Partial<HostInput>): Promise<HostResponse> {
+    return request<HostResponse>(`/hosts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+  },
+
+  async deleteHost(id: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(`/hosts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  async probeHost(id: string): Promise<ProbeResult> {
+    return request<ProbeResult>(
+      `/hosts/${encodeURIComponent(id)}/probe`,
+      { method: 'POST' },
+    );
+  },
+
+  async hostTelemetry(id: string): Promise<HostTelemetryResponse> {
+    return request<HostTelemetryResponse>(
+      `/hosts/${encodeURIComponent(id)}/telemetry`,
+    );
+  },
+
+  async hostConfigInventory(
+    id: string,
+    options: { validate?: boolean } = {},
+  ): Promise<HostConfigInventory> {
+    const query = options.validate ? '?validate=1' : '';
+    return request<HostConfigInventory>(
+      `/hosts/${encodeURIComponent(id)}/config/inventory${query}`,
+    );
+  },
+
+  async hostRecommendations(): Promise<HostRecommendationsResponse> {
+    return request<HostRecommendationsResponse>('/hosts/recommendation');
+  },
+};
