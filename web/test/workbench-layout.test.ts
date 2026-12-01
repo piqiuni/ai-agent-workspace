@@ -370,6 +370,48 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
         true,
         "390px drawer must not overflow horizontally",
       );
+
+      const touchRail = renderToStaticMarkup(
+        createElement(
+          "aside",
+          { className: "rail rail--drawer" },
+          createElement(
+            "div",
+            { className: "rail-providers", role: "tablist" },
+            createElement(
+              "button",
+              { className: "provider-tab provider-tab--active" },
+              "Active",
+            ),
+            createElement("button", { className: "provider-tab" }, "Archived"),
+          ),
+          createElement(
+            "div",
+            { className: "rail-search" },
+            createElement("input", { "aria-label": "Search sessions" }),
+            createElement("button", {
+              className: "icon-button rail-filter-toggle",
+              title: "Session filters",
+            }),
+          ),
+        ),
+      );
+      await touchPage.setContent(`<style>${styles}</style>${touchRail}`);
+      const tabTargets = await touchPage
+        .locator(".provider-tab")
+        .evaluateAll((elements) =>
+          elements.map((element) => element.getBoundingClientRect().height),
+        );
+      assert.deepEqual(tabTargets, [44, 44], "rail modes keep a 44px touch target");
+      const searchBox = await touchPage.locator(".rail-search").boundingBox();
+      const searchInput = await touchPage.locator(".rail-search input").boundingBox();
+      assert.ok(searchBox && searchBox.height >= 44, "rail search keeps a touch-sized hit area");
+      assert.ok(searchInput && searchInput.height >= 32, "rail search input stays readable");
+      assert.equal(
+        await touchPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        true,
+        "390px touch rail must not overflow horizontally",
+      );
     } finally {
       await touchContext.close();
     }
@@ -421,6 +463,33 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
     assert.ok(
       permissionMenu.x + permissionMenu.width <= 390,
       "permission menu must not cross the right edge",
+    );
+
+    const inspector = `
+      <aside class="artifact-panel">
+        <header class="artifact-head">
+          <div class="artifact-title"><span>Artifacts</span></div>
+        </header>
+        <div class="artifact-scroll">
+          <div class="empty-state"><span>No artifacts in this session</span></div>
+        </div>
+      </aside>`;
+    await render(inspector, 900);
+    assert.equal(
+      await page.locator(".artifact-title").evaluate(
+        (element) => getComputedStyle(element).textTransform,
+      ),
+      "none",
+      "inspector title uses sentence case rather than admin uppercase",
+    );
+    const inspectorEmpty = page.locator(".artifact-scroll .empty-state");
+    assert.equal(
+      await inspectorEmpty.evaluate((element) => getComputedStyle(element).textAlign),
+      "left",
+    );
+    assert.equal(
+      await inspectorEmpty.evaluate((element) => getComputedStyle(element).borderTopWidth),
+      "1px",
     );
 
     const settingsRow = renderToStaticMarkup(
