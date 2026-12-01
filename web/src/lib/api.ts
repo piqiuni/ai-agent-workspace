@@ -490,6 +490,96 @@ export interface MemoryDiffLine {
   text: string;
 }
 
+export interface MemoryIndexQuery {
+  projectId: string | null;
+  hostId: string | null;
+  provider: string | null;
+  q: string | null;
+  limit: number;
+}
+
+export interface MemoryIndexEntry {
+  id: string;
+  workspaceId: string;
+  projectId: string | null;
+  hostId: string;
+  hostName: string;
+  workspaceCwd: string;
+  title: string;
+  source: string;
+  date: string;
+  appliesTo: string;
+  status: 'active' | 'stale';
+  staleReason: string | null;
+  summary: string;
+  line: number;
+}
+
+export interface MemoryIndexSource {
+  workspaceId: string;
+  projectId: string | null;
+  hostId: string;
+  hostName: string;
+  hostKind: HostKind | null;
+  hostProviders: string[];
+  workspaceCwd: string;
+  branch: string | null;
+  status: 'ok' | 'empty' | 'error' | 'skipped';
+  skipReason: string | null;
+  skipDetail: string | null;
+  errorCode: string | null;
+  error: string | null;
+  document: {
+    status: 'present' | 'missing' | 'error';
+    bytes: number | null;
+    truncated: boolean;
+    entryCount: number;
+    diagnosticCount: number;
+  } | null;
+  entryCount: number;
+  truncated: boolean;
+}
+
+export interface MemoryIndexResponse {
+  revision: 'memory-cross-project-index-v1';
+  readOnly: true;
+  writeAuthority: 'none';
+  automaticWrite: false;
+  computedAt: number;
+  query: MemoryIndexQuery;
+  limits: {
+    maxWorkspaces: number;
+    maxEntriesPerWorkspace: number;
+    maxEntries: number;
+    maxSummaryChars: number;
+    maxKeywordChars: number;
+    maxIdChars: number;
+    maxProviderChars: number;
+    maxDocumentBytes: number;
+  };
+  boundaries: {
+    userOnly: true;
+    enabledHostsOnly: true;
+    verifiedWorkspacesOnly: true;
+    userHomeReads: false;
+    arbitraryDirectoryTraversal: false;
+    documentFullText: false;
+    fileWrites: false;
+    providerCalls: false;
+  };
+  sources: MemoryIndexSource[];
+  entries: MemoryIndexEntry[];
+  totals: {
+    workspacesPlanned: number;
+    workspacesScanned: number;
+    skipped: number;
+    errors: number;
+    entriesMatched: number;
+    entriesReturned: number;
+    truncated: boolean;
+  };
+}
+
 export interface MemoryDiffIntent {
   revision: 'memory-diff-intent-v1';
   workspaceId: string;
@@ -1543,6 +1633,18 @@ export const api = {
 
   async workspaceMemory(id: string): Promise<MemoryScopeResponse> {
     return request<MemoryScopeResponse>(`/workspaces/${encodeURIComponent(id)}/memory`);
+  },
+
+  async memoryIndex(
+    query: { projectId?: string; hostId?: string; provider?: string; q?: string; limit?: number },
+  ): Promise<MemoryIndexResponse> {
+    const params: string[] = [];
+    for (const [key, value] of Object.entries(query)) {
+      if (value === undefined || value === null || value === '') continue;
+      params.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`);
+    }
+    const suffix = params.length > 0 ? `?${params.join('&')}` : '';
+    return request<MemoryIndexResponse>(`/memory/index${suffix}`);
   },
 
   async workspaceMemoryDiffIntent(

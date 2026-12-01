@@ -6,6 +6,7 @@ import {
   Pencil,
   Plus,
   Save,
+  Search,
   ShieldCheck,
   Trash2,
   X,
@@ -19,6 +20,7 @@ import {
   type WorkspaceKind,
   type MemoryApplyReceipt,
   type MemoryDiffIntent,
+  type MemoryIndexResponse,
   type MemoryScopeResponse,
 } from '../lib/api';
 import { formatRelative } from '../lib/format';
@@ -85,6 +87,15 @@ export function ProjectWorkspaceSettings({
   const [memoryByWorkspace, setMemoryByWorkspace] = useState<Record<string, MemoryScopeResponse | null>>({});
   const [memoryBusyId, setMemoryBusyId] = useState<string | null>(null);
   const [memoryEdits, setMemoryEdits] = useState<Record<string, MemoryEditState>>({});
+  const [memoryIndexQuery, setMemoryIndexQuery] = useState({
+    projectId: '',
+    hostId: '',
+    provider: '',
+    q: '',
+  });
+  const [memoryIndex, setMemoryIndex] = useState<MemoryIndexResponse | null>(null);
+  const [memoryIndexBusy, setMemoryIndexBusy] = useState(false);
+  const [memoryIndexError, setMemoryIndexError] = useState('');
   const [newWorkspace, setNewWorkspace] = useState<NewWorkspaceDraft>({
     projectId: '',
     hostId: '',
@@ -239,6 +250,25 @@ export function ProjectWorkspaceSettings({
       setError(messageOf(cause, 'Could not read workspace memory'));
     } finally {
       setMemoryBusyId(null);
+    }
+  };
+
+  const searchMemoryIndex = async () => {
+    setMemoryIndexBusy(true);
+    setMemoryIndexError('');
+    try {
+      const result = await api.memoryIndex({
+        projectId: memoryIndexQuery.projectId || undefined,
+        hostId: memoryIndexQuery.hostId || undefined,
+        provider: memoryIndexQuery.provider || undefined,
+        q: memoryIndexQuery.q.trim() || undefined,
+      });
+      setMemoryIndex(result);
+    } catch (cause) {
+      setMemoryIndex(null);
+      setMemoryIndexError(messageOf(cause, 'Could not read the memory index'));
+    } finally {
+      setMemoryIndexBusy(false);
     }
   };
 
@@ -947,6 +977,133 @@ export function ProjectWorkspaceSettings({
               })}
             </div>
           )}
+
+          <div className="project-settings-subhead">Memory index</div>
+          <div className="memory-index-toolbar">
+            <input
+              value={memoryIndexQuery.q}
+              placeholder="Keyword"
+              aria-label="Memory index keyword"
+              maxLength={100}
+              onChange={(event) =>
+                setMemoryIndexQuery((current) => ({ ...current, q: event.target.value }))
+              }
+            />
+            <select
+              value={memoryIndexQuery.projectId}
+              aria-label="Memory index project"
+              onChange={(event) =>
+                setMemoryIndexQuery((current) => ({ ...current, projectId: event.target.value }))
+              }
+            >
+              <option value="">All projects</option>
+              {projects.map((project) => (
+                <option value={project.id} key={project.id}>{project.name}</option>
+              ))}
+            </select>
+            <select
+              value={memoryIndexQuery.hostId}
+              aria-label="Memory index host"
+              onChange={(event) =>
+                setMemoryIndexQuery((current) => ({ ...current, hostId: event.target.value }))
+              }
+            >
+              <option value="">All hosts</option>
+              {hosts.map((host) => (
+                <option value={host.id} key={host.id}>{host.name}</option>
+              ))}
+            </select>
+            <select
+              value={memoryIndexQuery.provider}
+              aria-label="Memory index provider"
+              onChange={(event) =>
+                setMemoryIndexQuery((current) => ({ ...current, provider: event.target.value }))
+              }
+            >
+              <option value="">All providers</option>
+              {Array.from(new Set(hosts.flatMap((host) => host.providers ?? [])))
+                .sort()
+                .map((provider) => (
+                  <option value={provider} key={provider}>{provider}</option>
+                ))}
+            </select>
+            <button
+              type="button"
+              className="button button--small"
+              disabled={memoryIndexBusy}
+              onClick={() => void searchMemoryIndex()}
+            >
+              {memoryIndexBusy ? <Spinner size={12} /> : <Search size={12} aria-hidden="true" />}
+              Search
+            </button>
+          </div>
+          {memoryIndexError ? <FieldError>{memoryIndexError}</FieldError> : null}
+          {memoryIndex ? (
+            <>
+              <div className="memory-index-summary">
+                <span>
+                  {memoryIndex.totals.entriesReturned} of{' '}
+                  {memoryIndex.totals.entriesMatched} entries
+                </span>
+                <span className="muted">
+                  {memoryIndex.totals.workspacesScanned} scanned ·{' '}
+                  {memoryIndex.totals.skipped} skipped · {memoryIndex.totals.errors} error(s)
+                </span>
+                {memoryIndex.totals.truncated ? (
+                  <span className="chip chip--warn">truncated</span>
+                ) : (
+                  <span className="chip">read only</span>
+                )}
+              </div>
+              {memoryIndex.entries.length > 0 ? (
+                <div className="memory-index-list">
+                  {memoryIndex.entries.map((entry) => {
+                    const projectName =
+                      projects.find((project) => project.id === entry.projectId)?.name ??
+                      entry.projectId ??
+                      'Unassigned';
+                    return (
+                      <div className="memory-index-entry" key={entry.id}>
+                        <div className="memory-index-entry-head">
+                          <strong>{entry.title}</strong>
+                          {entry.status === 'stale' ? (
+                            <span className="chip chip--warn">stale</span>
+                          ) : null}
+                        </div>
+                        <div className="memory-index-entry-meta">
+                          {projectName} · {entry.hostName} · {entry.date} · {entry.appliesTo}
+                        </div>
+                        <div className="memory-index-entry-source">{entry.source}</div>
+                        {entry.summary ? (
+                          <div className="memory-index-entry-summary">{entry.summary}</div>
+                        ) : null}
+                        {entry.staleReason ? (
+                          <div className="memory-index-entry-stale">{entry.staleReason}</div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="settings-loading">No matching memory entries</div>
+              )}
+              {memoryIndex.sources.some((source) => source.status === 'error') ? (
+                <div className="memory-index-errors">
+                  {memoryIndex.sources
+                    .filter((source) => source.status === 'error')
+                    .map((source) => (
+                      <div className="memory-index-error" key={source.workspaceId}>
+                        <code>{source.workspaceCwd}</code>
+                        <span>
+                          {source.hostName} · {source.errorCode ?? 'error'} ·{' '}
+                          {source.error ?? 'memory read failed'}
+                        </span>
+                      </div>
+                    ))}
+                </div>
+              ) : null}
+            </>
+          ) : null}
 
           <div className="project-settings-subhead">Add workspace</div>
           {hosts.length === 0 ? (

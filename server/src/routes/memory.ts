@@ -1,7 +1,15 @@
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import type { HostPathSemantics } from "../contracts.js";
-import { getHost, getWorkspace, type HostConfig } from "../db.js";
+import {
+  getHost,
+  getPathMappingForWorkspace,
+  getProject,
+  getWorkspace,
+  listHosts,
+  listWorkspaces,
+  type HostConfig,
+} from "../db.js";
 import {
   disabledHostPayload,
   HostDisabledError,
@@ -13,6 +21,14 @@ import {
   MemoryReadError,
   readWorkspaceMemoryDocuments,
 } from "../memoryRead.js";
+import {
+  MEMORY_INDEX_LIMITS,
+  MemoryIndexQueryError,
+  buildMemoryIndexResponse,
+  parseMemoryIndexQuery,
+  planMemoryIndexWorkspaces,
+  scanMemoryIndexWorkspaces,
+} from "../memoryIndex.js";
 import {
   applyWorkspaceMemory,
   MEMORY_APPLY_DOCUMENT,
@@ -55,6 +71,52 @@ function respondScopeError(res: Response, error: unknown): boolean {
   }
   return false;
 }
+
+/**
+ * Cross-project PROJECT_MEMORY.md index. Candidate Workspaces are resolved
+ * from the requesting user's own records; disabled Hosts, unverified mappings
+ * and unsupported Host kinds are skipped rather than read, and a failed read
+ * is reported per Workspace instead of being folded into "no entries".
+ */
+memoryRouter.get("/memory/index", requireUser, async (req: Request, res: Response) => {
+  const userId = userIdOf(req);
+  let query;
+  try {
+    query = parseMemoryIndexQuery(req.query as Record<string, unknown>);
+  } catch (error) {
+    if (error instanceof MemoryIndexQueryError) {
+      res.status(error.status).json({ error: error.message, code: error.code });
+      return;
+    }
+    throw error;
+  }
+  if (query.projectId && !getProject(userId, query.projectId)) {
+    res.status(404).json({ error: "project not found", code: "not_found" });
+    return;
+  }
+  if (query.hostId && !getHost(userId, query.hostId)) {
+    res.status(404).json({ error: "host not found", code: "not_found" });
+    return;
+  }
+
+  const workspaces = listWorkspaces(userId);
+  const capped = workspaces.slice(0, MEMORY_INDEX_LIMITS.maxWorkspaces);
+  const plans = planMemoryIndexWorkspaces(
+    userId,
+    capped,
+    listHosts(userId),
+    (workspaceId) => getPathMappingForWorkspace(userId, workspaceId),
+  );
+  const scans = await scanMemoryIndexWorkspaces(plans);
+  res.setHeader("Cache-Control", "no-store");
+  res.json(
+    buildMemoryIndexResponse({
+      query,
+      scans,
+      workspaceTruncated: workspaces.length > capped.length,
+    }),
+  );
+});
 
 interface MemoryTarget {
   workspace: {

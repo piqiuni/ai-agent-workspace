@@ -3732,6 +3732,156 @@
   font-size: 10px;
 }
 
+.memory-index-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.memory-index-toolbar input {
+  flex: 1 1 180px;
+  min-width: 0;
+  height: 27px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  color: var(--text);
+  font-size: 11px;
+}
+
+.memory-index-toolbar select {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 180px;
+  height: 27px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  color: var(--text);
+  font-size: 11px;
+}
+
+.memory-index-toolbar .button {
+  flex: none;
+}
+
+.memory-index-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.memory-index-list {
+  overflow: hidden;
+  margin-top: 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #121212;
+}
+
+.memory-index-entry {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 7px;
+  border-bottom: 1px solid #202020;
+}
+
+.memory-index-entry:last-child {
+  border-bottom: 0;
+}
+
+.memory-index-entry-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.memory-index-entry-head strong {
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.memory-index-entry-meta {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.memory-index-entry-source {
+  overflow-wrap: anywhere;
+  color: var(--faint);
+  font-family: var(--mono-font);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.memory-index-entry-summary {
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.memory-index-entry-stale {
+  overflow-wrap: anywhere;
+  color: #d9bd86;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.memory-index-errors {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.memory-index-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 6px 7px;
+  border: 1px solid #2a2020;
+  border-radius: var(--radius-sm);
+  background: #141010;
+  color: #f0a9ac;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.memory-index-error code,
+.memory-index-error span {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .memory-index-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .memory-index-toolbar input,
+  .memory-index-toolbar select {
+    width: 100%;
+    max-width: none;
+  }
+}
+
 .workspace-settings-actions {
   display: flex;
   flex-wrap: wrap;
