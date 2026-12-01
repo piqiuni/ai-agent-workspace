@@ -23,6 +23,7 @@ import {
   observeCodexNotification,
   type ObservedCodexEvent,
 } from "../codexProtocolObserver.js";
+import { resolveGatewayCodexBinary } from "../codexTerminalPrereq.js";
 
 export interface HostConnectionRuntime {
   spawn: typeof spawn;
@@ -34,6 +35,35 @@ export interface HostConnectionRuntime {
 }
 
 export type HostStatus = "unknown" | "online" | "offline" | "auth-required";
+
+const SSH_CLEANUP_CONNECT_TIMEOUT_SECONDS = 15;
+const REMOTE_TERM_WINDOW_SECONDS = 5;
+const REMOTE_KILL_MARGIN_MS = 3_000;
+/**
+ * One cleanup attempt must be able to reach the host, deliver TERM, wait the
+ * full TERM window, and still have room to KILL. A shorter local timeout would
+ * abandon an SSH session that is still winding down remotely.
+ */
+export const MANAGED_REMOTE_CLEANUP_BUDGET_MS =
+  (SSH_CLEANUP_CONNECT_TIMEOUT_SECONDS + REMOTE_TERM_WINDOW_SECONDS) * 1_000 +
+  REMOTE_KILL_MARGIN_MS;
+const MAX_REMOTE_CLEANUP_ATTEMPTS = 2;
+const MAX_RETAINED_REMOTE_CLEANUPS = 4;
+
+export interface ManagedRemoteCleanup {
+  pidFile: string;
+  tokenHash: string;
+  attempts: number;
+  lastAttemptAt: number | null;
+}
+
+function logManagedDiagnostic(message: string): void {
+  try {
+    process.stderr.write(`[host-connection] ${message}\n`);
+  } catch {
+    /* diagnostics must never alter connection state */
+  }
+}
 
 export interface HostState {
   status: HostStatus;
@@ -303,7 +333,8 @@ export class HostConnection {
   private lastUsedAt = Date.now();
   private managedToken: string | null = null;
   private managedTerminalUrl: string | null = null;
-  private remoteCleanup: { pidFile: string; tokenHash: string } | null = null;
+  /** Remote runtime identities that may still hold listeners. */
+  private remoteCleanups: ManagedRemoteCleanup[] = [];
   private readonly serviceForwards: SshForwardManager;
 
   constructor(
@@ -739,7 +770,7 @@ export class HostConnection {
       ]),
     ], { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
     this.trackManagedChild(server);
-    this.remoteCleanup = { pidFile, tokenHash };
+    this.retainRemoteCleanup({ pidFile, tokenHash, attempts: 0, lastAttemptAt: null });
 
     const tunnel = this.runtime.spawn("ssh", [
       ...sshOptions(config),
@@ -812,10 +843,9 @@ export class HostConnection {
   private stopManagedChildren(): Promise<void> {
     if (this.managedCleanup) return this.managedCleanup;
     const children = [...this.managedChildren];
-    const remoteCleanup = this.remoteCleanup;
+    const remoteCleanups = [...this.remoteCleanups];
     this.managedToken = null;
     this.managedTerminalUrl = null;
-    this.remoteCleanup = null;
     const cleanup = (async () => {
       for (const child of [...children].reverse()) {
         if (child.exitCode !== null) continue;
@@ -835,53 +865,8 @@ export class HostConnection {
       })));
       this.managedChildren.clear();
       this.managedChildErrors.clear();
-      if (remoteCleanup && this.host.config.kind === "ssh") {
-        const script = [
-          `pid_file=${quote(remoteCleanup.pidFile)}`,
-          `expected=${quote(remoteCleanup.tokenHash)}`,
-          'if [ -r "$pid_file" ]; then',
-          '  pid=$(cat "$pid_file")',
-          '  case "$pid" in ""|*[!0-9]*) exit 0 ;; esac',
-          '  args=$(ps -p "$pid" -o args= 2>/dev/null || true)',
-          '  case "$args" in *"$expected"*)',
-          '    kill -TERM "$pid" 2>/dev/null || true',
-          '    for _ in 1 2 3 4 5; do',
-          '      kill -0 "$pid" 2>/dev/null || break',
-          '      sleep 1',
-          '    done',
-          '    args=$(ps -p "$pid" -o args= 2>/dev/null || true)',
-          '    case "$args" in *"$expected"*) kill -KILL "$pid" 2>/dev/null || true ;; esac',
-          '  ;; esac',
-          '  rm -f -- "$pid_file"',
-          'fi',
-        ].join("\n");
-        try {
-          const cleanup = this.runtime.spawn("ssh", [
-            ...sshArgs(this.host.config),
-            remoteCommand(this.host.config, ["sh", "-c", script]),
-          ], { stdio: "ignore", windowsHide: true });
-          const closed = await new Promise<boolean>((resolve) => {
-            if (cleanup.exitCode !== null) return resolve(true);
-            const timer = setTimeout(() => resolve(false), 3_000);
-            cleanup.once("close", () => {
-              clearTimeout(timer);
-              resolve(true);
-            });
-            cleanup.once("error", () => {
-              clearTimeout(timer);
-              resolve(true);
-            });
-          });
-          if (!closed && cleanup.exitCode === null) {
-            try {
-              cleanup.kill();
-            } catch {
-              /* the Gateway must not wait indefinitely for SSH cleanup */
-            }
-          }
-        } catch {
-          /* SSH may already be unavailable; never broaden remote process cleanup. */
-        }
+      if (this.host.config.kind === "ssh") {
+        await Promise.all(remoteCleanups.map((entry) => this.cleanupRemote(entry)));
       }
     })();
     this.managedCleanup = cleanup.finally(() => {
@@ -890,25 +875,135 @@ export class HostConnection {
     return this.managedCleanup;
   }
 
+  /**
+   * Keep the remote runtime identity until a cleanup attempt is confirmed. A
+   * bounded number of retained identities prevents unbounded growth, but a
+   * dropped identity is reported rather than silently forgotten.
+   */
+  private retainRemoteCleanup(entry: ManagedRemoteCleanup): void {
+    if (this.remoteCleanups.some((current) => current.pidFile === entry.pidFile)) return;
+    if (this.remoteCleanups.length >= MAX_RETAINED_REMOTE_CLEANUPS) {
+      const dropped = this.remoteCleanups.shift();
+      logManagedDiagnostic(
+        `dropping unconfirmed remote cleanup ${dropped?.pidFile ?? "<unknown>"} after ${MAX_RETAINED_REMOTE_CLEANUPS} retained identities`,
+      );
+    }
+    this.remoteCleanups.push(entry);
+  }
+
+  private async cleanupRemote(entry: ManagedRemoteCleanup): Promise<void> {
+    if (entry.attempts >= MAX_REMOTE_CLEANUP_ATTEMPTS) {
+      // The identity stays retained for operator inspection; automatic retries
+      // are exhausted so shutdown cannot keep extending its own budget.
+      return;
+    }
+    entry.attempts += 1;
+    entry.lastAttemptAt = this.runtime.now();
+    const script = [
+      `pid_file=${quote(entry.pidFile)}`,
+      `expected=${quote(entry.tokenHash)}`,
+      'if [ -r "$pid_file" ]; then',
+      '  pid=$(cat "$pid_file")',
+      '  case "$pid" in ""|*[!0-9]*) exit 0 ;; esac',
+      '  args=$(ps -p "$pid" -o args= 2>/dev/null || true)',
+      '  case "$args" in *"$expected"*)',
+      '    kill -TERM "$pid" 2>/dev/null || true',
+      '    for _ in 1 2 3 4 5; do',
+      '      kill -0 "$pid" 2>/dev/null || break',
+      '      sleep 1',
+      '    done',
+      '    args=$(ps -p "$pid" -o args= 2>/dev/null || true)',
+      '    case "$args" in *"$expected"*) kill -KILL "$pid" 2>/dev/null || true ;; esac',
+      '  ;; esac',
+      '  rm -f -- "$pid_file"',
+      'fi',
+    ].join("\n");
+    let confirmed = false;
+    try {
+      const cleanup = this.runtime.spawn("ssh", [
+        ...sshArgs(this.host.config, SSH_CLEANUP_CONNECT_TIMEOUT_SECONDS),
+        remoteCommand(this.host.config, ["sh", "-c", script]),
+      ], { stdio: "ignore", windowsHide: true });
+      confirmed = await this.waitForRemoteCleanup(cleanup);
+      if (!confirmed && cleanup.exitCode === null) {
+        try {
+          cleanup.kill();
+        } catch {
+          /* the Gateway must not wait indefinitely for SSH cleanup */
+        }
+      }
+    } catch (error) {
+      logManagedDiagnostic(
+        `remote cleanup could not start for ${entry.pidFile}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    if (confirmed) {
+      this.remoteCleanups = this.remoteCleanups.filter(
+        (current) => current.pidFile !== entry.pidFile,
+      );
+      return;
+    }
+    logManagedDiagnostic(
+      `remote cleanup unconfirmed for ${entry.pidFile} (attempt ${entry.attempts}/${MAX_REMOTE_CLEANUP_ATTEMPTS})`,
+    );
+  }
+
+  private async waitForRemoteCleanup(
+    cleanup: ReturnType<typeof spawn>,
+  ): Promise<boolean> {
+    if (cleanup.exitCode !== null) return cleanup.exitCode === 0;
+    let closed = false;
+    const markClosed = (): void => {
+      closed = true;
+    };
+    cleanup.once("close", markClosed);
+    cleanup.once("error", markClosed);
+    const deadline = this.runtime.now() + MANAGED_REMOTE_CLEANUP_BUDGET_MS;
+    while (!closed && cleanup.exitCode === null && this.runtime.now() < deadline) {
+      await this.runtime.sleep(250);
+    }
+    cleanup.removeListener("close", markClosed);
+    cleanup.removeListener("error", markClosed);
+    return (closed || cleanup.exitCode !== null) && cleanup.exitCode === 0;
+  }
+
   async managedCodexTerminalTarget(): Promise<{
+    kind: "local" | "ssh";
     url: string;
     token: string;
     binary: string;
+    serverVersion: string | null;
     codexHome?: string;
   }> {
     ensureHostEnabled(this.host.config);
-    if (this.host.config.kind !== "local") {
-      throw new Error("Native Codex terminal is currently available only on the Gateway host");
+    const config = this.host.config;
+    const managedSsh =
+      config.kind === "ssh" && config.codexSshTransport === "managed-websocket";
+    if (config.kind !== "local" && !managedSsh) {
+      throw new Error(
+        "managed Codex terminal requires the Gateway host or an SSH host with managed-websocket transport",
+      );
     }
     await this.ensureConnected();
     if (!this.managedToken || !this.managedTerminalUrl) {
       throw new Error("managed Codex app-server is unavailable");
     }
     return {
+      kind: config.kind as "local" | "ssh",
       url: this.managedTerminalUrl,
       token: this.managedToken,
-      binary: this.host.config.codexBin || env.codexBin,
-      ...(this.host.config.codexHome ? { codexHome: this.host.config.codexHome } : {}),
+      serverVersion: this.state.serverVersion,
+      // A remote `codexBin` names the SSH host's executable. The Gateway TUI
+      // must run the Gateway's own CLI; the remote app-server owns the thread,
+      // and the initialize user agent is compared against this binary's
+      // version before launch.
+      binary:
+        config.kind === "ssh"
+          ? resolveGatewayCodexBinary(env.codexBin) ?? env.codexBin
+          : config.codexBin || env.codexBin,
+      // The Codex home belongs to the machine that owns the app-server. Never
+      // hand a remote home (or remote credentials) to the Gateway child.
+      ...(config.kind === "local" && config.codexHome ? { codexHome: config.codexHome } : {}),
     };
   }
 

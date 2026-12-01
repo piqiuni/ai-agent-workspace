@@ -171,7 +171,13 @@ test("terminal preparation rejects before the spawn step", async () => {
   let requestCalls = 0;
   const connection = {
     async managedCodexTerminalTarget() {
-      return { url: "ws://127.0.0.1:1", token: "fixture", binary: "codex" };
+      return {
+        kind: "local",
+        url: "ws://127.0.0.1:1",
+        token: "fixture",
+        binary: "codex",
+        serverVersion: null,
+      };
     },
     async request<T>(method: string): Promise<T> {
       requestCalls += 1;
@@ -189,7 +195,13 @@ test("terminal preparation rejects before the spawn step", async () => {
 
   const verified = {
     async managedCodexTerminalTarget() {
-      return { url: "ws://127.0.0.1:1", token: "fixture", binary: "codex" };
+      return {
+        kind: "local",
+        url: "ws://127.0.0.1:1",
+        token: "fixture",
+        binary: "codex",
+        serverVersion: null,
+      };
     },
     async request<T>(method: string): Promise<T> {
       if (method === "thread/turns/list") return { data: [{ id: "fixture-turn" }] } as T;
@@ -205,7 +217,7 @@ test("terminal preparation rejects before the spawn step", async () => {
   assert.equal(prepared.cwd, fs.realpathSync(root));
 });
 
-test("a non-local Host is refused before any connection is attempted", async () => {
+test("an SSH Host without the managed transport is refused before any connection", async () => {
   const sshHost = insertHost("user-terminal", "host-terminal-ssh", {
     name: "ssh terminal fixture",
     kind: "ssh",
@@ -215,6 +227,7 @@ test("a non-local Host is refused before any connection is attempted", async () 
     openCodexTerminal(sshHost, sshHost.userId, "fixture-thread"),
     (error: unknown) =>
       error instanceof Error &&
-      /available only on the Gateway host/.test(error.message),
+      (error as { code?: string }).code === "conflict" &&
+      /managed app-server transport/.test(error.message),
   );
 });

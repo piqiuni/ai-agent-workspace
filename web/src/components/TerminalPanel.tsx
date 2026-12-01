@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Play, SquareTerminal, Trash2, X } from 'lucide-react';
 import { api, ApiError, type ExecResult } from '../lib/api';
+import { sshCodexTerminalNotice } from '../lib/providerCapability';
 import { IconButton, Spinner } from './ui';
 
 const CodexTuiTerminal = lazy(() =>
@@ -18,12 +19,14 @@ export function TerminalPanel({
   hostId,
   sessionId,
   cwd,
+  hostKind,
   provider = 'codex',
   onClose,
 }: {
   hostId: string | null;
   sessionId: string | null;
   cwd: string | null;
+  hostKind: string | null;
   provider?: 'codex' | 'claude-code';
   onClose: () => void;
 }) {
@@ -36,6 +39,7 @@ export function TerminalPanel({
   const logRef = useRef<HTMLDivElement | null>(null);
   const followBottom = useRef(true);
   const nativeMode = provider === 'claude-code' || mode === 'codex';
+  const scopeNotice = sshCodexTerminalNotice(hostKind, provider);
 
   useEffect(() => {
     const node = logRef.current;
@@ -123,6 +127,10 @@ export function TerminalPanel({
           <IconButton icon={X} label="Close terminal" onClick={onClose} />
         </div>
       </header>
+
+      {scopeNotice ? (
+        <div className="codex-tui__notice" role="note">{scopeNotice}</div>
+      ) : null}
 
       {nativeMode && hostId && sessionId ? (
         <Suspense fallback={<div className="codex-tui-loading"><Spinner /> Loading terminal</div>}>

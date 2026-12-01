@@ -114,6 +114,20 @@ export function nativeInputLabel(channel: NativeInputChannel): string {
   return NATIVE_INPUT_LABELS[channel];
 }
 
+export const SSH_CODEX_TERMINAL_NOTICE =
+  'Codex runs on the Gateway. Its terminal and @ file suggestions use Gateway-local files, and selected file contents may be sent to the remote session.';
+
+/**
+ * The Codex SSH TUI is a Gateway process attached to the remote app-server.
+ * The notice is required before the panel can claim native `@` support.
+ */
+export function sshCodexTerminalNotice(
+  hostKind: string | null | undefined,
+  provider: string | null | undefined,
+): string | null {
+  return hostKind === 'ssh' && provider === 'codex' ? SSH_CODEX_TERMINAL_NOTICE : null;
+}
+
 /**
  * Native slash stays the Provider's syntax. Only an explicit `unsupported`
  * claim lets the workbench intercept a slash-shaped draft; `supported` and

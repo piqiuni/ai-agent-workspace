@@ -13,6 +13,7 @@ import { agentHasRecentHeartbeat, agentSessionFor } from "./agents.js";
 import { observedConnectionFor } from "./hub.js";
 import { cachedProviderProbe } from "./provider-probe.js";
 import { env } from "./env.js";
+import { parseCodexVersion, resolveGatewayCodexBinary } from "./codexTerminalPrereq.js";
 
 function capabilities(
   values: Partial<Record<ProviderCapability, CapabilitySupport>>,
@@ -52,6 +53,14 @@ function adapterDescriptor(
   }
 
   if (provider === "codex") {
+    // The SSH terminal is the Gateway's own Codex TUI attached to the managed
+    // remote app-server. It is only real when the managed transport is opted in
+    // and the Gateway can actually resolve its CLI.
+    const codexSshTerminal =
+      host.kind === "ssh" &&
+      host.codexSshTransport === "managed-websocket" &&
+      Boolean(resolveGatewayCodexBinary(env.codexBin));
+    const nativeCodexTerminal = host.kind === "local" || codexSshTerminal;
     return {
       provider,
       availability: "available",
@@ -68,12 +77,11 @@ function adapterDescriptor(
         mention: "unsupported",
       }),
       // The Composer sends structured prompts, and app-server turn/start does
-      // not parse TUI slash commands or file mentions. Only a Gateway-local
-      // Host can reach the native codex TUI in codexTerminal.ts, which owns
-      // both (verified by scripts/codex-pty-smoke); SSH/WS/Agent Hosts cannot
-      // claim that channel.
+      // not parse TUI slash commands or file mentions. codexTerminal.ts can own
+      // both in a Gateway-local ConPTY, or in a Gateway TUI attached to the
+      // managed SSH app-server. WS/Agent/proxy Hosts cannot claim that channel.
       nativeInput: nativeInput(
-        host.kind === "local"
+        nativeCodexTerminal
           ? { slash: "native-pty", mention: "native-pty" }
           : { slash: "unsupported", mention: "unsupported" },
       ),
@@ -137,9 +145,7 @@ function adapterDescriptor(
 }
 
 function codexVersion(userAgent: string | null | undefined): string | null {
-  if (typeof userAgent !== "string") return null;
-  const version = /^(?:codex(?: [a-z][a-z0-9_-]*)*|codex[-_][a-z0-9_-]+)[ /](\d+\.\d+\.\d+(?:[-+][a-z0-9.+-]+)?)(?=\s|$)/i;
-  return version.exec(userAgent)?.[1] ?? null;
+  return parseCodexVersion(userAgent);
 }
 
 function observeRuntime(

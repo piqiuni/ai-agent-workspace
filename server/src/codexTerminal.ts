@@ -21,7 +21,18 @@ import {
   isHostDisabled,
 } from "./hostDisabled.js";
 import { verifiedWorkspaceScopeForRoot, WorkspaceScopeError } from "./hostPathScope.js";
-import { verifyScopedHostRealPath } from "./hostPathRealPath.js";
+import {
+  verifyScopedHostRealPath,
+  type HostPathRealPathRuntime,
+} from "./hostPathRealPath.js";
+import { redactAbsolutePaths } from "./probe.js";
+import {
+  codexVersionFromUserAgent,
+  createSshTerminalSpawnDir,
+  probeGatewayCodexVersion,
+  removeSshTerminalSpawnDir,
+  type CodexVersionProbeResult,
+} from "./codexTerminalPrereq.js";
 
 const MAX_INPUT_BYTES = 16 * 1024;
 const MAX_PENDING_INPUT_BYTES = 256 * 1024;
@@ -34,20 +45,27 @@ interface TerminalSession {
   userId: string;
   host: HostRow;
   threadId: string;
+  /** Local process cwd. Equal to `scopeCwd` on the Gateway host. */
   cwd: string;
-  target: { url: string; token: string; binary: string; codexHome?: string };
+  /** Verified thread/workspace root on the Host; remote-only for SSH. */
+  scopeCwd: string;
+  target: TerminalTarget;
+  connection: TerminalRequester;
   process: IPty | null;
   output: string;
   socket: WebSocket | null;
   exited: { code: number; signal?: number } | null;
   inputTail: Promise<void>;
   pendingInputBytes: number;
+  disconnectWatch: NodeJS.Timeout | null;
 }
 
 interface TerminalTarget {
+  kind: "local" | "ssh";
   url: string;
   token: string;
   binary: string;
+  serverVersion: string | null;
   codexHome?: string;
 }
 
@@ -55,6 +73,17 @@ interface TerminalTarget {
 export interface TerminalRequester {
   managedCodexTerminalTarget(): Promise<TerminalTarget>;
   request<T = unknown>(method: string, params?: unknown, timeoutMs?: number): Promise<T>;
+  listPendingRequests(): Array<{ params: Record<string, unknown> }>;
+  readonly connected?: boolean;
+}
+
+export interface TerminalLaunchOptions {
+  /** Deterministic test seam; production always resolves the Hub connection. */
+  connection?: TerminalRequester;
+  /** Deterministic test seam for the Gateway TUI version probe. */
+  probeVersion?: (binary: string) => CodexVersionProbeResult;
+  /** Deterministic test seam for remote realpath verification. */
+  realPathRuntime?: HostPathRealPathRuntime;
 }
 
 /**
@@ -66,10 +95,11 @@ export async function authorizedTerminalCwd(
   userId: string,
   host: HostRow,
   providerCwd: string,
+  runtime: HostPathRealPathRuntime = {},
 ): Promise<string> {
   try {
     const scope = verifiedWorkspaceScopeForRoot(userId, host, providerCwd);
-    return await verifyScopedHostRealPath(host.config, scope, scope.root);
+    return await verifyScopedHostRealPath(host.config, scope, scope.root, runtime);
   } catch (error) {
     if (error instanceof WorkspaceScopeError) {
       throw new WorkspaceScopeError(
@@ -90,8 +120,19 @@ export async function prepareTerminalLaunch(
   userId: string,
   threadId: string,
   connection: TerminalRequester,
-): Promise<{ cwd: string; target: TerminalTarget }> {
+  options: TerminalLaunchOptions = {},
+): Promise<{ cwd: string; scopeCwd: string; target: TerminalTarget }> {
   const target = await connection.managedCodexTerminalTarget();
+  if (target.kind === "ssh") {
+    const remoteVersion = codexVersionFromUserAgent(target.serverVersion);
+    const local = (options.probeVersion ?? probeGatewayCodexVersion)(target.binary);
+    if (!local.ok || !local.version || !remoteVersion || local.version !== remoteVersion) {
+      throw new InputWriteError(
+        "conflict",
+        "Codex SSH terminal requires matching Gateway and host Codex CLI versions",
+      );
+    }
+  }
   let turns: { data?: unknown };
   try {
     turns = await connection.request<{ data?: unknown }>(
@@ -124,8 +165,16 @@ export async function prepareTerminalLaunch(
     20_000,
   );
   const providerCwd = typeof result.thread?.cwd === "string" ? result.thread.cwd : "";
-  const cwd = await authorizedTerminalCwd(userId, host, providerCwd);
-  return { cwd, target };
+  const scopeCwd = await authorizedTerminalCwd(
+    userId,
+    host,
+    providerCwd,
+    options.realPathRuntime,
+  );
+  // The remote app-server reads the thread cwd. The Gateway TUI must not start
+  // in the Gateway user's home while the remote cwd is only being verified.
+  const cwd = target.kind === "ssh" ? createSshTerminalSpawnDir() : scopeCwd;
+  return { cwd, scopeCwd, target };
 }
 
 function sessionKey(userId: string, hostId: string, threadId: string): string {
@@ -141,7 +190,14 @@ function appendOutput(session: TerminalSession, data: string): void {
   send(session.socket, { type: "output", data });
 }
 
+function stopDisconnectWatch(session: TerminalSession): void {
+  if (!session.disconnectWatch) return;
+  clearInterval(session.disconnectWatch);
+  session.disconnectWatch = null;
+}
+
 function launch(session: TerminalSession): void {
+  stopDisconnectWatch(session);
   const env: Record<string, string> = Object.fromEntries(
     Object.entries(process.env).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
   );
@@ -172,40 +228,110 @@ function launch(session: TerminalSession): void {
   session.exited = null;
   child.onData((data) => appendOutput(session, data));
   child.onExit(({ exitCode, signal }) => {
+    stopDisconnectWatch(session);
     session.process = null;
     session.exited = { code: exitCode, ...(signal ? { signal } : {}) };
     send(session.socket, { type: "exit", ...session.exited });
   });
+  if (session.target.kind === "ssh") {
+    // The remote app-server transport is the terminal's only route. Once that
+    // connection is gone the TUI is disconnected: let it exit and never
+    // relaunch it on our own.
+    session.disconnectWatch = setInterval(() => {
+      if (session.process && session.connection.connected === false) {
+        stopDisconnectWatch(session);
+        try {
+          session.process.kill();
+        } catch {
+          /* onExit still reports the child's own termination */
+        }
+      }
+    }, 1_000);
+  }
 }
 
-async function createOrAttach(host: HostRow, userId: string, threadId: string): Promise<TerminalSession> {
+/**
+ * A PTY that exited or lost its transport must not be relaunched on the old
+ * target. Re-run the complete launch prerequisites, then swap the session's
+ * target, connection, and directories in one step. A rejection drops the stale
+ * session and every temporary directory it owned, so the next request starts
+ * from a clean, fully checked launch instead of a half-updated terminal.
+ */
+async function reopenTerminal(
+  session: TerminalSession,
+  host: HostRow,
+  userId: string,
+  threadId: string,
+  options: TerminalLaunchOptions,
+): Promise<TerminalSession> {
+  const staleCwd = session.cwd;
+  let freshCwd: string | null = null;
+  try {
+    const owner = codexInputStatus(host, threadId);
+    if (!owner.managed || owner.channel !== "pty") {
+      throw new InputWriteError("conflict", "Native terminal no longer owns this Codex session");
+    }
+    if (owner.state === "outcome_unknown") {
+      throw new InputWriteError(
+        "operation_outcome_unknown",
+        "Session input outcome is unknown; terminal recovery is blocked",
+        owner.operationId,
+      );
+    }
+    const connection = options.connection ?? connectionFor(userId, host);
+    await revalidateCodexInputOwner(host, threadId, "pty", connection);
+    const prepared = await prepareTerminalLaunch(
+      host,
+      userId,
+      threadId,
+      connection,
+      options,
+    );
+    freshCwd = prepared.cwd;
+    session.host = host;
+    session.target = prepared.target;
+    session.connection = connection;
+    session.cwd = prepared.cwd;
+    session.scopeCwd = prepared.scopeCwd;
+    launch(session);
+    if (staleCwd !== prepared.cwd) removeSshTerminalSpawnDir(staleCwd);
+    return session;
+  } catch (error) {
+    sessions.delete(sessionKey(userId, host.id, threadId));
+    removeSshTerminalSpawnDir(staleCwd);
+    if (freshCwd) removeSshTerminalSpawnDir(freshCwd);
+    session.socket?.close(1001, "terminal prerequisites failed");
+    throw error;
+  }
+}
+
+async function createOrAttach(
+  host: HostRow,
+  userId: string,
+  threadId: string,
+  options: TerminalLaunchOptions = {},
+): Promise<TerminalSession> {
   ensureHostEnabled(host.config);
-  // Refuse other Host kinds before a connection or PTY attempt; a WS/Agent
-  // Host cannot prove Host-side paths.
-  if (host.config.kind !== "local") {
-    throw new Error("Native Codex terminal is currently available only on the Gateway host");
+  // Refuse Host kinds before a connection or PTY attempt. SSH only qualifies
+  // through the managed app-server transport that shares the observed runtime.
+  if (host.config.kind === "ssh") {
+    if (host.config.codexSshTransport !== "managed-websocket") {
+      throw new InputWriteError(
+        "conflict",
+        "Codex SSH terminal requires the managed app-server transport",
+      );
+    }
+  } else if (host.config.kind !== "local") {
+    throw new InputWriteError(
+      "conflict",
+      "Native Codex terminal is available only on the Gateway host or a managed SSH Host",
+    );
   }
   const key = sessionKey(userId, host.id, threadId);
   const current = sessions.get(key);
   if (current) {
     if (!current.process) {
-      const owner = codexInputStatus(host, threadId);
-      if (!owner.managed || owner.channel !== "pty") {
-        throw new InputWriteError("conflict", "Native terminal no longer owns this Codex session");
-      }
-      if (owner.state === "outcome_unknown") {
-        throw new InputWriteError(
-          "operation_outcome_unknown",
-          "Session input outcome is unknown; terminal recovery is blocked",
-          owner.operationId,
-        );
-      }
-      const connection = connectionFor(userId, host);
-      await revalidateCodexInputOwner(host, threadId, "pty", connection);
-      // The Workspace may have been deleted or its mapping revoked while the
-      // PTY was down; relaunch only under a currently verified root.
-      current.cwd = await authorizedTerminalCwd(userId, host, current.cwd);
-      launch(current);
+      await reopenTerminal(current, host, userId, threadId, options);
     }
     return current;
   }
@@ -228,32 +354,41 @@ async function createOrAttach(host: HostRow, userId: string, threadId: string): 
       throw new InputWriteError("conflict", "Session input control is busy");
     }
 
-    const connection = connectionFor(userId, host);
-    const { cwd, target } = await prepareTerminalLaunch(host, userId, threadId, connection);
+    const connection = options.connection ?? connectionFor(userId, host);
+    const { cwd, scopeCwd, target } = await prepareTerminalLaunch(
+      host,
+      userId,
+      threadId,
+      connection,
+      options,
+    );
 
     let handedOff = false;
-    if (owner.channel === "structured") {
-      await handoffCodexInput(host, threadId, "structured", "pty", connection);
-      handedOff = true;
-    } else if (owner.channel !== "pty") {
-      throw new InputWriteError("conflict", "Session input is owned by another channel");
-    }
-
-    const session: TerminalSession = {
-      id: crypto.randomUUID(),
-      userId,
-      host,
-      threadId,
-      cwd,
-      target,
-      process: null,
-      output: "",
-      socket: null,
-      exited: null,
-      inputTail: Promise.resolve(),
-      pendingInputBytes: 0,
-    };
     try {
+      if (owner.channel === "structured") {
+        await handoffCodexInput(host, threadId, "structured", "pty", connection);
+        handedOff = true;
+      } else if (owner.channel !== "pty") {
+        throw new InputWriteError("conflict", "Session input is owned by another channel");
+      }
+
+      const session: TerminalSession = {
+        id: crypto.randomUUID(),
+        userId,
+        host,
+        threadId,
+        cwd,
+        scopeCwd,
+        target,
+        connection,
+        process: null,
+        output: "",
+        socket: null,
+        exited: null,
+        inputTail: Promise.resolve(),
+        pendingInputBytes: 0,
+        disconnectWatch: null,
+      };
       launch(session);
       sessions.set(key, session);
       return session;
@@ -265,6 +400,7 @@ async function createOrAttach(host: HostRow, userId: string, threadId: string): 
           /* preserve the PTY owner if safe recovery cannot be proven */
         }
       }
+      if (target.kind === "ssh") removeSshTerminalSpawnDir(cwd);
       throw error;
     }
   })();
@@ -291,6 +427,73 @@ function findSession(
 
 export const codexTerminalRouter = express.Router();
 
+function logTerminalDiagnostic(context: string, error: unknown): void {
+  try {
+    const detail =
+      error instanceof Error ? (error.stack ?? error.message) : String(error);
+    process.stderr.write(`[codex-terminal] ${context}: ${detail}\n`);
+  } catch {
+    /* diagnostics must never turn a handled failure into an unhandled one */
+  }
+}
+
+/** The Gateway spawn directory is local process state, not a remote path. */
+export function codexTerminalResponse(
+  session: {
+    id: string;
+    process: unknown | null;
+    cwd: string;
+    target: { kind: "local" | "ssh" };
+  },
+): Record<string, unknown> {
+  return {
+    terminalId: session.id,
+    running: Boolean(session.process),
+    ...(session.target.kind === "ssh" ? {} : { cwd: session.cwd }),
+  };
+}
+
+export interface CodexTerminalErrorResponse {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+/**
+ * Stable error codes and path-redacted messages leave the Gateway. Raw
+ * exceptions are written only to the process diagnostic stream.
+ */
+export function codexTerminalErrorResponse(error: unknown): CodexTerminalErrorResponse {
+  if (error instanceof HostDisabledError) {
+    return { status: 409, body: disabledHostPayload() };
+  }
+  if (error instanceof WorkspaceScopeError) {
+    return {
+      status: error.status,
+      body: { error: redactAbsolutePaths(error.message), code: error.code },
+    };
+  }
+  if (error instanceof InputWriteError) {
+    return {
+      status: 409,
+      body: {
+        error: redactAbsolutePaths(error.message),
+        code: error.code,
+        ...(error.operationId ? { operationId: error.operationId } : {}),
+      },
+    };
+  }
+  logTerminalDiagnostic("terminal launch failed", error);
+  const message =
+    error instanceof Error ? redactAbsolutePaths(error.message) : null;
+  return {
+    status: 502,
+    body: {
+      error: message || "Codex terminal launch failed",
+      code: "terminal_launch_failed",
+    },
+  };
+}
+
 codexTerminalRouter.post(
   "/:id/sessions/:sid/terminal",
   requireUser,
@@ -303,23 +506,10 @@ codexTerminalRouter.post(
     }
     try {
       const session = await createOrAttach(host, user.id, String(req.params.sid));
-      res.json({ terminalId: session.id, cwd: session.cwd, running: Boolean(session.process) });
+      res.json(codexTerminalResponse(session));
     } catch (error) {
-      if (error instanceof HostDisabledError) {
-        res.status(409).json(disabledHostPayload());
-        return;
-      }
-      if (error instanceof WorkspaceScopeError) {
-        res.status(error.status).json({ error: error.message, code: error.code });
-        return;
-      }
-      const status = error instanceof InputWriteError ? 409 : 502;
-      res.status(status).json({
-        error: (error as Error).message,
-        ...(error instanceof InputWriteError
-          ? { code: error.code, operationId: error.operationId }
-          : {}),
-      });
+      const response = codexTerminalErrorResponse(error);
+      res.status(response.status).json(response.body);
     }
   },
 );
@@ -353,17 +543,14 @@ codexTerminalRouter.delete(
       }
       send(session.socket, { type: "closing", reason: "input control returned to chat" });
       session.socket?.close(1000, "input control returned to chat");
+      stopDisconnectWatch(session);
       session.process?.kill();
       sessions.delete(sessionKey(user.id, host.id, session.threadId));
+      if (session.target.kind === "ssh") removeSshTerminalSpawnDir(session.cwd);
       res.json({ ok: true });
     } catch (error) {
-      const status = error instanceof InputWriteError ? 409 : 502;
-      res.status(status).json({
-        error: (error as Error).message,
-        ...(error instanceof InputWriteError
-          ? { code: error.code, operationId: error.operationId }
-          : {}),
-      });
+      const response = codexTerminalErrorResponse(error);
+      res.status(response.status).json(response.body);
     }
   },
 );
@@ -506,7 +693,9 @@ export function handleCodexTerminalUpgrade(
 export function closeCodexTerminals(): void {
   for (const session of sessions.values()) {
     session.socket?.close(1001, "Gateway shutting down");
+    stopDisconnectWatch(session);
     session.process?.kill();
+    if (session.target.kind === "ssh") removeSshTerminalSpawnDir(session.cwd);
   }
   sessions.clear();
 }

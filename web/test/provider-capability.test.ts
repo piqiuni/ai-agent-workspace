@@ -29,6 +29,7 @@ import {
   nativeInputLabel,
   nativeSlashBlockReason,
   nativeSlashMode,
+  sshCodexTerminalNotice,
 } from "../src/lib/providerCapability";
 
 function descriptor(
@@ -173,6 +174,16 @@ test("line-start slash and native mention stay untouched when the Provider owns 
   const unsupported = descriptor({ slash: "unsupported", mention: "unsupported" });
   assert.equal(nativeSlashMode(unsupported), "blocked");
   assert.equal(composerMentionMode(unsupported), "picker");
+});
+
+test("an SSH Codex terminal names the Gateway-local file semantics", () => {
+  assert.equal(
+    sshCodexTerminalNotice("ssh", "codex"),
+    "Codex runs on the Gateway. Its terminal and @ file suggestions use Gateway-local files, and selected file contents may be sent to the remote session.",
+  );
+  assert.equal(sshCodexTerminalNotice("local", "codex"), null);
+  assert.equal(sshCodexTerminalNotice("ssh", "claude-code"), null);
+  assert.equal(sshCodexTerminalNotice(null, "codex"), null);
 });
 
 test("the workbench @ picker never swallows an undeclared native mention channel", () => {
