@@ -20,8 +20,19 @@
   目录），MSI SHA-256
   `0f084b0f89e0df32c11d662af89dfcfffd4927d72852887a781ea42b921627eb`，
   `SHA256SUMS` 与 `acceptance.json` 一致；MSI 14/14 隔离验收、unsigned、未注册
-  安装、未启动桌面 App，本地试用可用。真实桌面首启/点击流仍未验收（浏览器子任务
-  仍在跑）。
+  安装、未启动桌面 App，本地试用可用。真实 Gateway+Edge 首次使用点击流已在隔离
+  浏览器完成（见下条）；真实桌面首启仍未验收。
+- 2026-12-01 WP1.5b 真实 Gateway+Edge 首次使用点击流（隔离浏览器验收，docs-only
+  补充）：证据 `artifacts/wp15b-firstuse-browser-20261201/`（`evidence-summary.md`、
+  `evidence.json`、01–06 截图、`harness.mjs`、`hub.log`）。隔离 Gateway
+  `127.0.0.1:10314`、独立 `CODEX_HUB_DATA`/`CODEX_HUB_WEB`/`CODEX_HOME` 与
+  workspace；Edge 完成：创建管理员 → `Set up this computer` 建立唯一 Local Host →
+  Settings 注册并 Verify Workspace → 缺 CLI 时显示 `Codex CLI not installed` 且禁用
+  Create session → 恢复真实 Codex（隔离 `CODEX_HOME`）后显示 `Codex CLI not signed
+  in`、CLI `0.171.0-alpha.13.2`、不阻断创建 → Check again 结果一致 → 新建
+  `Untitled session` 成功、对话框关闭、composer 出现。未发送首条消息、未发起模型
+  请求、未使用真实凭据；未证明刷新后索引持久化（重载后 session 索引为 0），不声称
+  已登录、模型可用或 Tauri 首启。首条消息与刷新恢复仍待验收。
 - 2026-12-01 WP1.5b verification/readiness 契约与窄屏 UI 修复（随本轮提交；仅单元测试与
   浏览器 smoke）：
   ConsoleView 在无选中会话时，只有搜索/筛选生效且匹配数为 0 才显示
@@ -42,9 +53,9 @@
   （含生产构建；1440px/390px/820px touch、empty workspace、搜索命中计数和窄屏
   索引警告场景）通过；定向 `server/test/api.test.ts` 1/1、
   `server/test/provider-probe.test.ts` 8/8 通过；`git diff --check` 通过。
-  边界：WP1.5b 仍为 In Progress；真实隔离新用户 Hub 点击流（含 CLI 缺失/未登录
-  修复后重试）和 Tauri 正式首启隔离验收仍未完成。未使用真实凭据、真实 CLI probe
-  或模型请求；随本轮 commit/push。
+  边界：WP1.5b 仍为 In Progress；首条消息与刷新后的索引恢复仍未验收，Tauri 正式
+  首启隔离验收仍未完成。未使用真实凭据、真实 CLI probe 或模型请求；随本轮
+  commit/push。
 - 2026-12-01 WP1.5b UI 空态与 session 菜单收敛（随本轮提交；仅单元测试与浏览器 smoke）：
   ConsoleView 主空态不再渲染 `Recent sessions` 列表，改为单一
   `workbench-start` 面板：`Projects` + 当前 scope Host（无启用 Host 时为
