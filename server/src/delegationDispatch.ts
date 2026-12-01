@@ -18,6 +18,7 @@ import {
 import { projectDelegationQueue } from "./delegationQueue.js";
 import { isHostDisabled } from "./hostDisabled.js";
 import { verifiedWorkspaceScope, WorkspaceScopeError } from "./hostPathScope.js";
+import { providerCapabilityDescriptor } from "./providers.js";
 
 export class DelegationDispatchError extends Error {
   constructor(
@@ -98,26 +99,42 @@ export async function evaluateDelegationDispatch(
     add("host_available", "fail", "target Host is disabled");
   } else {
     add("host_available", "pass");
-    const structuredCodexRuntime =
-      host.config.kind === "local"
-      || (
-        host.config.kind === "ssh"
-        && (
-          !Array.isArray(host.config.providers)
-          || host.config.providers.includes("codex")
+    const targetProviderId = delegation.targetProviderId;
+    const providerDescriptor = providerCapabilityDescriptor(host, targetProviderId);
+    add(
+      "provider_supported",
+      providerDescriptor.availability === "available" ? "pass" : "fail",
+      providerDescriptor.availability === "available"
+        ? null
+        : `target Host does not advertise ${targetProviderId}`,
+    );
+    // The structured runtime currently dispatches Codex only. Keep that limit
+    // explicit instead of projecting another Provider as runnable.
+    const structuredRuntime =
+      targetProviderId === "codex"
+      && (
+        host.config.kind === "local"
+        || (
+          host.config.kind === "ssh"
+          && (
+            !Array.isArray(host.config.providers)
+            || host.config.providers.includes("codex")
+          )
         )
-      )
-      || (
-        host.config.kind === "ws"
-        && Array.isArray(host.config.providers)
-        && host.config.providers.includes("codex")
+        || (
+          host.config.kind === "ws"
+          && Array.isArray(host.config.providers)
+          && host.config.providers.includes("codex")
+        )
       );
     add(
       "host_local",
-      structuredCodexRuntime ? "pass" : "fail",
-      structuredCodexRuntime
+      structuredRuntime ? "pass" : "fail",
+      structuredRuntime
         ? null
-        : "structured runtime requires a local Host or a WS Host that explicitly advertises Codex",
+        : targetProviderId === "codex"
+          ? "structured runtime requires a local Host or a WS Host that explicitly advertises Codex"
+          : `structured dispatch runtime is Codex-only; ${targetProviderId} is projected as blocked`,
     );
     try {
       const scope = verifiedWorkspaceScope(userId, host, delegation.targetWorkspaceId);

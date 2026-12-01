@@ -75,13 +75,14 @@ function plan(
   owner: ReturnType<typeof createOwner>,
   permission: "readonly" | "workspace" | "full" = "workspace",
   dependsOn: string[] = [],
+  targetProviderId: "codex" | "agy" | "claude-code" = "codex",
 ) {
   return insertDelegation({
     id: crypto.randomUUID(),
     userId,
     sourceAgentId: owner.agent.id,
     sourceAgentName: owner.agent.name,
-    targetProviderId: "codex",
+    targetProviderId,
     targetHostId: owner.host.id,
     targetWorkspaceId: owner.workspace.id,
     targetWorkspaceRoot: temp,
@@ -189,6 +190,7 @@ test("structured runtime capability gate distinguishes SSH and WS advertisements
   updateHost({ name: "ssh default", kind: "ssh", sshTarget: "fixture.invalid" });
   const sshDefault = await evaluateDelegationDispatch("dispatch-capabilities", evaluate().id);
   assert.equal(sshDefault.blockers.includes("host_local"), false);
+  assert.equal(sshDefault.blockers.includes("provider_supported"), false);
 
   updateHost({
     name: "ssh codex",
@@ -198,6 +200,7 @@ test("structured runtime capability gate distinguishes SSH and WS advertisements
   });
   const sshCodex = await evaluateDelegationDispatch("dispatch-capabilities", evaluate().id);
   assert.equal(sshCodex.blockers.includes("host_local"), false);
+  assert.equal(sshCodex.blockers.includes("provider_supported"), false);
 
   updateHost({
     name: "ssh other provider",
@@ -207,10 +210,12 @@ test("structured runtime capability gate distinguishes SSH and WS advertisements
   });
   const sshOther = await evaluateDelegationDispatch("dispatch-capabilities", evaluate().id);
   assert.equal(sshOther.blockers.includes("host_local"), true);
+  assert.equal(sshOther.blockers.includes("provider_supported"), true);
 
   updateHost({ name: "ws missing capability", kind: "ws", wsUrl: "ws://fixture.invalid" });
   const wsMissing = await evaluateDelegationDispatch("dispatch-capabilities", evaluate().id);
   assert.equal(wsMissing.blockers.includes("host_local"), true);
+  assert.equal(wsMissing.blockers.includes("provider_supported"), false);
 
   updateHost({
     name: "ws codex",
@@ -220,6 +225,24 @@ test("structured runtime capability gate distinguishes SSH and WS advertisements
   });
   const wsCodex = await evaluateDelegationDispatch("dispatch-capabilities", evaluate().id);
   assert.equal(wsCodex.blockers.includes("host_local"), false);
+  assert.equal(wsCodex.blockers.includes("provider_supported"), false);
+
+  updateHost({
+    name: "local claude",
+    kind: "local",
+    providers: ["claude-code"],
+  });
+  const claudePlan = plan("dispatch-capabilities", owner, "workspace", [], "claude-code");
+  const claudeEvaluation = await evaluateDelegationDispatch(
+    "dispatch-capabilities",
+    claudePlan.id,
+  );
+  assert.equal(claudeEvaluation.blockers.includes("provider_supported"), false);
+  assert.equal(claudeEvaluation.blockers.includes("host_local"), true);
+  assert.match(
+    claudeEvaluation.checks.find((check) => check.id === "host_local")?.detail ?? "",
+    /Codex-only/,
+  );
 });
 
 test("unknown execution outcomes block and are never replayed", async () => {

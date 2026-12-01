@@ -156,6 +156,9 @@ test("api", async (t) => {
     body: { taskPrompt: "run" },
   });
   assert.equal(anonymousRuntime.status, 401);
+  const anonymousInventory = await call("/api/hosts/unknown/config/inventory");
+  assert.equal(anonymousInventory.status, 401);
+  assert.equal((anonymousInventory.body as { code?: string }).code, "unauthenticated");
 
   const login = await call("/api/auth/login", {
     method: "POST",
@@ -202,6 +205,147 @@ test("api", async (t) => {
     (localDefaultHosts.body as { hosts: Array<{ id: string; kind: string }> }).hosts.length,
     1,
   );
+
+  // WP11.4: read-only config inventory. The default read is passive; only an
+  // explicit validate=1 asks for path metadata, and nothing may be written.
+  type InventoryBody = {
+    hostId: string;
+    kind: string;
+    configRevision: number;
+    validate: boolean;
+    generatedAt: number;
+    fields: Array<{ field: string; class: string; kind: string; present: boolean }>;
+    pathReferences: Array<{
+      field: string;
+      scope: string;
+      state: string;
+      kind: string | null;
+    }>;
+    unknownFields: Array<{ field: string; valueType: string }>;
+    providerProbes: Array<{
+      provider: string;
+      cached: boolean;
+      availability: string | null;
+    }>;
+  };
+  const missingInventory = await call(`/api/hosts/${crypto.randomUUID()}/config/inventory`);
+  assert.equal(missingInventory.status, 404);
+  assert.equal((missingInventory.body as { code?: string }).code, "not_found");
+
+  const inventoryDir = fs.mkdtempSync(path.join(os.tmpdir(), "host-inventory-api-"));
+  const inventoryBinary = path.join(inventoryDir, "codex");
+  fs.writeFileSync(inventoryBinary, "fixture\n");
+  const inventoryCreated = await call("/api/hosts", {
+    method: "POST",
+    body: {
+      name: "inventory fixture",
+      kind: "local",
+      codexBin: inventoryBinary,
+      codexHome: path.join(inventoryDir, "missing-home"),
+    },
+  });
+  assert.equal(inventoryCreated.status, 200);
+  const inventoryHostId = (inventoryCreated.body as { host: { id: string } }).host.id;
+  const inventoryRevision = (inventoryCreated.body as {
+    host: { configRevision?: number };
+  }).host.configRevision;
+  assert.equal(typeof inventoryRevision, "number");
+
+  const passiveInventory = await call(`/api/hosts/${inventoryHostId}/config/inventory`);
+  assert.equal(passiveInventory.status, 200);
+  const passiveBody = passiveInventory.body as InventoryBody;
+  assert.equal(passiveBody.hostId, inventoryHostId);
+  assert.equal(passiveBody.configRevision, inventoryRevision);
+  assert.equal(passiveBody.validate, false);
+  assert.deepEqual(passiveBody.unknownFields, []);
+  assert.equal(
+    passiveBody.fields.find((field) => field.field === "name")?.class,
+    "local-only",
+  );
+  assert.equal(
+    passiveBody.fields.find((field) => field.field === "providers")?.class,
+    "syncable",
+  );
+  assert.equal(
+    passiveBody.fields.find((field) => field.field === "codexBin")?.class,
+    "reference",
+  );
+  assert.equal(
+    passiveBody.fields.find((field) => field.field === "sshKeyPath")?.class,
+    "authorization",
+  );
+  const passivePaths = new Map(
+    passiveBody.pathReferences.map((entry) => [entry.field, entry]),
+  );
+  assert.equal(passivePaths.get("codexBin")?.state, "not_checked");
+  assert.equal(passivePaths.get("codexHome")?.state, "not_checked");
+  assert.equal(passivePaths.get("sshKeyPath")?.state, "unset");
+  assert.equal(passiveBody.providerProbes.every((entry) => entry.cached === false), true);
+
+  const validatedInventory = await call(
+    `/api/hosts/${inventoryHostId}/config/inventory?validate=1`,
+  );
+  assert.equal(validatedInventory.status, 200);
+  const validatedBody = validatedInventory.body as InventoryBody;
+  assert.equal(validatedBody.validate, true);
+  assert.equal(validatedBody.configRevision, inventoryRevision);
+  const validatedPaths = new Map(
+    validatedBody.pathReferences.map((entry) => [entry.field, entry]),
+  );
+  assert.equal(validatedPaths.get("codexBin")?.state, "resolves");
+  assert.equal(validatedPaths.get("codexBin")?.kind, "file");
+  assert.equal(validatedPaths.get("codexHome")?.state, "missing");
+
+  // A stored config change bumps the monotonic revision exposed to clients.
+  const inventoryRenamed = await call(`/api/hosts/${inventoryHostId}`, {
+    method: "PATCH",
+    body: { name: "inventory fixture renamed" },
+  });
+  assert.equal(inventoryRenamed.status, 200);
+  const renamedRevision = (inventoryRenamed.body as {
+    host: { configRevision: number };
+  }).host.configRevision;
+  assert.ok(renamedRevision > Number(inventoryRevision));
+  const revisedInventory = await call(`/api/hosts/${inventoryHostId}/config/inventory`);
+  assert.equal(revisedInventory.status, 200);
+  assert.equal((revisedInventory.body as InventoryBody).configRevision, renamedRevision);
+
+  // Legacy/foreign keys are diagnostics only; the route must not reject them.
+  const unknownInventoryId = crypto.randomUUID();
+  const unknownInventoryDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  const unknownInventoryNow = Date.now();
+  unknownInventoryDb
+    .prepare(
+      "INSERT INTO hosts (id, user_id, config, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+    )
+    .run(
+      unknownInventoryId,
+      userId,
+      JSON.stringify({
+        name: "legacy inventory fixture",
+        kind: "local",
+        legacyToken: "redacted-fixture",
+      }),
+      unknownInventoryNow,
+      unknownInventoryNow,
+    );
+  unknownInventoryDb.close();
+  const unknownInventory = await call(
+    `/api/hosts/${unknownInventoryId}/config/inventory`,
+  );
+  assert.equal(unknownInventory.status, 200);
+  const unknownInventoryBody = unknownInventory.body as InventoryBody;
+  assert.deepEqual(unknownInventoryBody.unknownFields, [
+    { field: "legacyToken", valueType: "string" },
+  ]);
+  assert.equal(
+    unknownInventoryBody.fields.every((field) => field.field !== "legacyToken"),
+    true,
+  );
+
+  assert.equal((await call(`/api/hosts/${unknownInventoryId}`, { method: "DELETE" })).status, 200);
+  assert.equal((await call(`/api/hosts/${inventoryHostId}`, { method: "DELETE" })).status, 200);
+  fs.rmSync(inventoryDir, { recursive: true, force: true });
 
   // A Local Host the user disabled is re-enabled by the explicit recovery
   // route instead of returning a hidden Host as a false success.
@@ -3657,6 +3801,35 @@ test("api", async (t) => {
   assert.equal(
     (unknownProviderDelegation.body as { code?: string }).code,
     "validation_failed",
+  );
+
+  const claudeOnlyHostResponse = await call("/api/hosts", {
+    method: "POST",
+    body: {
+      name: "claude-only fixture host",
+      kind: "local",
+      providers: ["claude-code"],
+    },
+  });
+  assert.equal(claudeOnlyHostResponse.status, 200);
+  const claudeOnlyHostId = (
+    claudeOnlyHostResponse.body as { host: { id: string } }
+  ).host.id;
+  const unsupportedProviderDelegation = await call("/api/delegations", {
+    method: "POST",
+    body: {
+      ...delegationBody,
+      target: {
+        providerId: "codex",
+        hostId: claudeOnlyHostId,
+        workspaceId: "unused-because-the-provider-check-comes-first",
+      },
+    },
+  });
+  assert.equal(unsupportedProviderDelegation.status, 409);
+  assert.equal(
+    (unsupportedProviderDelegation.body as { code?: string }).code,
+    "provider_not_supported",
   );
 
   const missingAcceptanceDelegation = await call("/api/delegations", {

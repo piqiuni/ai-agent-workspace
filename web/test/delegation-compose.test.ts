@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { Host, Workspace } from "../src/lib/api";
+import type { AgentInfo, Host, Workspace } from "../src/lib/api";
 import {
+  advertisedProvidersForHost,
   buildDelegationCreateInput,
   delegationDefaults,
   delegationDraftError,
+  hostSupportsProvider,
+  initialSourceAgentId,
+  nextTabStopIndex,
   unverifiedWorkspaceCount,
   verifiedWorkspacesOnHost,
   type DelegationDraft,
@@ -92,6 +96,25 @@ test("only verified Workspaces on the selected Host are selectable", () => {
   );
 });
 
+test("Provider choices follow each Host's advertisement and adapter rules", () => {
+  assert.deepEqual(advertisedProvidersForHost(hosts[0]), ["codex"]);
+  assert.deepEqual(advertisedProvidersForHost(hosts[1]), ["claude-code"]);
+  assert.deepEqual(advertisedProvidersForHost(hosts[2]), []);
+  assert.equal(hostSupportsProvider(hosts[1], "codex"), false);
+  assert.equal(hostSupportsProvider(hosts[2], "codex"), false);
+
+  const sshDefault: Host = { ...hosts[1], providers: undefined };
+  assert.deepEqual(advertisedProvidersForHost(sshDefault), ["codex", "claude-code"]);
+  assert.deepEqual(
+    advertisedProvidersForHost({ ...sshDefault, kind: "ws" }),
+    ["codex"],
+  );
+  assert.deepEqual(
+    advertisedProvidersForHost({ ...sshDefault, kind: "agent" }),
+    ["codex", "agy"],
+  );
+});
+
 test("defaults follow the current session Host and Provider", () => {
   assert.deepEqual(
     delegationDefaults({
@@ -99,6 +122,22 @@ test("defaults follow the current session Host and Provider", () => {
       workspaces,
       sessionHostId: "host-b",
       sessionProviderId: "claude-code",
+    }),
+    {
+      targetHostId: "host-b",
+      targetWorkspaceId: "workspace-c",
+      targetProviderId: "claude-code",
+    },
+  );
+});
+
+test("defaults drop a session Provider the Host does not advertise", () => {
+  assert.deepEqual(
+    delegationDefaults({
+      hosts,
+      workspaces,
+      sessionHostId: "host-b",
+      sessionProviderId: "codex",
     }),
     {
       targetHostId: "host-b",
@@ -152,6 +191,51 @@ test("draft validation reports the first missing or unsafe field", () => {
   assert.equal(delegationDraftError(draft), "");
 });
 
+test("draft validation rejects a Provider the target Host does not advertise", () => {
+  assert.equal(
+    delegationDraftError({ ...draft, targetProviderId: "claude-code" }, hosts),
+    "The target Host does not advertise this Provider.",
+  );
+  assert.equal(
+    delegationDraftError({ ...draft, targetProviderId: "" }, hosts),
+    "Choose a Provider the target Host advertises.",
+  );
+  assert.equal(delegationDraftError(draft, hosts), "");
+});
+
+test("a source Agent is only preselected when the session resolved it", () => {
+  const agents: AgentInfo[] = [
+    {
+      id: "agent-1",
+      name: "Planner",
+      online: true,
+      createdAt: 1,
+      lastSeenAt: 2,
+      hosts: 1,
+    },
+    {
+      id: "agent-2",
+      name: "Reviewer",
+      online: false,
+      createdAt: 1,
+      lastSeenAt: null,
+      hosts: 0,
+    },
+  ];
+  assert.equal(initialSourceAgentId(agents, null), "");
+  assert.equal(initialSourceAgentId(agents, "agent-1"), "agent-1");
+  assert.equal(initialSourceAgentId(agents, "agent-unknown"), "");
+});
+
+test("Tab stops wrap inside the dialog", () => {
+  assert.equal(nextTabStopIndex(2, 3, false), 0);
+  assert.equal(nextTabStopIndex(0, 3, true), 2);
+  assert.equal(nextTabStopIndex(1, 3, false), 2);
+  assert.equal(nextTabStopIndex(-1, 3, false), 0);
+  assert.equal(nextTabStopIndex(-1, 3, true), 2);
+  assert.equal(nextTabStopIndex(0, 0, false), -1);
+});
+
 test("create input trims task text and keeps the explicit boundaries", () => {
   const input = buildDelegationCreateInput(draft);
   assert.equal(input.taskPrompt, "Inspect the failing test");
@@ -165,5 +249,9 @@ test("create input trims task text and keeps the explicit boundaries", () => {
   assert.throws(
     () => buildDelegationCreateInput({ ...draft, taskPrompt: "" }),
     /Describe the task/,
+  );
+  assert.throws(
+    () => buildDelegationCreateInput({ ...draft, targetProviderId: "" }),
+    /Choose a Provider/,
   );
 });

@@ -70,13 +70,34 @@ async function checkViewport(
   await page.goto(url);
   if (width === 1440) {
     await page.locator(".rail").getByRole("button", { name: "Delegate task", exact: true }).click();
-    const compose = page.getByRole("dialog", { name: "Delegate task" });
+    let compose = page.getByRole("dialog", { name: "Delegate task" });
     await compose.waitFor();
     await compose.getByText("Plan only", { exact: true }).waitFor();
+    const focusInsideDialog = () =>
+      compose.evaluate((element) => element.contains(document.activeElement));
+    assert.ok(await focusInsideDialog(), "dialog should focus a control on open");
+    await page.keyboard.press("Escape");
+    await compose.waitFor({ state: "detached" });
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.getAttribute("aria-label")),
+      "Delegate task",
+      "Escape should restore focus to the trigger",
+    );
+    await page.locator(".rail").getByRole("button", { name: "Delegate task", exact: true }).click();
+    compose = page.getByRole("dialog", { name: "Delegate task" });
+    await compose.waitFor();
+    await compose.getByRole("button", { name: "Cancel" }).focus();
+    await page.keyboard.press("Tab");
+    assert.ok(await focusInsideDialog(), "Tab should stay inside the dialog");
     await compose
       .locator("#delegation-source-agent option")
       .filter({ hasText: "Review planner" })
       .waitFor({ state: "attached" });
+    const sourceAgentId = await compose
+      .locator("#delegation-source-agent option")
+      .filter({ hasText: "Review planner" })
+      .getAttribute("value");
+    await compose.locator("#delegation-source-agent").selectOption(sourceAgentId);
     await compose
       .locator("#delegation-target-workspace option")
       .first()

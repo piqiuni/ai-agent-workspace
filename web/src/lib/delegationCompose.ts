@@ -1,4 +1,4 @@
-import type { CreateDelegationInput, Host, Workspace } from './api';
+import type { AgentInfo, CreateDelegationInput, Host, Workspace } from './api';
 import {
   DELEGATION_ACCEPTANCE_PROFILE_REGISTRY,
   DELEGATION_PERMISSIONS,
@@ -12,7 +12,7 @@ export interface DelegationDraft {
   sourceAgentId: string;
   targetHostId: string;
   targetWorkspaceId: string;
-  targetProviderId: ProviderId;
+  targetProviderId: ProviderId | '';
   taskPrompt: string;
   permission: DelegationPermission;
   acceptanceProfiles: string[];
@@ -21,8 +21,52 @@ export interface DelegationDraft {
 export interface DelegationDefaults {
   targetHostId: string;
   targetWorkspaceId: string;
-  targetProviderId: ProviderId;
+  targetProviderId: ProviderId | '';
 }
+
+/**
+ * Mirrors the Gateway's Provider listing rules: an explicit `providers` array
+ * is an advertisement the Host can serve, while an omitted array falls back to
+ * the adapters each Host kind supports. AGY is Agent-only; Claude Code needs a
+ * local or SSH executable path.
+ */
+export function hostSupportsProvider(host: Host | null, providerId: ProviderId): boolean {
+  if (!host || host.enabled === false) return false;
+  if (Array.isArray(host.providers) && !host.providers.includes(providerId)) return false;
+  if (providerId === 'agy') return host.kind === 'agent';
+  if (providerId === 'claude-code') return host.kind === 'local' || host.kind === 'ssh';
+  return true;
+}
+
+export function advertisedProvidersForHost(host: Host | null): ProviderId[] {
+  return PROVIDER_IDS.filter((providerId) => hostSupportsProvider(host, providerId));
+}
+
+/**
+ * A session can only name its source Agent when the caller resolved it. There
+ * is no safe fallback: an unrelated Agent must never become the default
+ * attribution for a delegation.
+ */
+export function initialSourceAgentId(
+  agents: AgentInfo[],
+  sessionAgentId: string | null,
+): string {
+  if (!sessionAgentId) return '';
+  return agents.some((agent) => agent.id === sessionAgentId) ? sessionAgentId : '';
+}
+
+/**
+ * Wraps a Tab/Shift+Tab stop inside the dialog instead of letting focus leave
+ * the modal. `-1` means there is nothing focusable.
+ */
+export function nextTabStopIndex(activeIndex: number, count: number, backwards: boolean): number {
+  if (count <= 0) return -1;
+  if (activeIndex < 0) return backwards ? count - 1 : 0;
+  return backwards ? (activeIndex - 1 + count) % count : (activeIndex + 1) % count;
+}
+
+export const DELEGATION_DIALOG_TAB_STOP_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /**
  * Plan creation only accepts a Workspace whose root has a current verified
@@ -59,13 +103,11 @@ export function delegationDefaults({
     enabledHosts.find((entry) => entry.id === sessionHostId) ??
     enabledHosts[0] ??
     null;
-  const advertised = host?.providers?.find((providerId) =>
-    PROVIDER_IDS.includes(providerId),
-  );
+  const advertised = advertisedProvidersForHost(host);
   const targetProviderId =
-    sessionProviderId && PROVIDER_IDS.includes(sessionProviderId)
+    sessionProviderId && advertised.includes(sessionProviderId)
       ? sessionProviderId
-      : advertised ?? PROVIDER_IDS[0];
+      : advertised[0] ?? '';
   const targetWorkspaceId =
     host ? verifiedWorkspacesOnHost(workspaces, host.id)[0]?.id ?? '' : '';
   return {
@@ -75,12 +117,22 @@ export function delegationDefaults({
   };
 }
 
-/** Returns the first human-readable blocker, or an empty string when valid. */
-export function delegationDraftError(draft: DelegationDraft): string {
+/**
+ * Returns the first human-readable blocker, or an empty string when valid.
+ * Passing `hosts` also enforces the target Host's own Provider advertisement.
+ */
+export function delegationDraftError(draft: DelegationDraft, hosts?: Host[]): string {
   if (!draft.sourceAgentId) return 'Choose a source Agent.';
   if (!draft.targetHostId) return 'Choose a target Host.';
   if (!draft.targetWorkspaceId) return 'Choose a verified target Workspace.';
+  if (!draft.targetProviderId) return 'Choose a Provider the target Host advertises.';
   if (!PROVIDER_IDS.includes(draft.targetProviderId)) return 'Choose a valid Provider.';
+  if (hosts) {
+    const host = hosts.find((entry) => entry.id === draft.targetHostId) ?? null;
+    if (!hostSupportsProvider(host, draft.targetProviderId)) {
+      return 'The target Host does not advertise this Provider.';
+    }
+  }
   if (!DELEGATION_PERMISSIONS.includes(draft.permission)) {
     return 'Choose a valid permission.';
   }
@@ -108,7 +160,7 @@ export function buildDelegationCreateInput(draft: DelegationDraft): CreateDelega
   return {
     sourceAgentId: draft.sourceAgentId,
     target: {
-      providerId: draft.targetProviderId,
+      providerId: draft.targetProviderId as ProviderId,
       hostId: draft.targetHostId,
       workspaceId: draft.targetWorkspaceId,
     },

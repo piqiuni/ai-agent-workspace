@@ -46,6 +46,7 @@ import {
 import { DelegationApplyError, preflightDelegationApply } from "../delegationApply.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import { verifiedWorkspaceScope, WorkspaceScopeError } from "../hostPathScope.js";
+import { providerCapabilityDescriptor } from "../providers.js";
 
 export const delegationsRouter = express.Router();
 
@@ -255,6 +256,16 @@ delegationsRouter.post("/", requireUser, (req: Request, res: Response) => {
   }
   if (isHostDisabled(host.config)) {
     res.status(409).json(disabledHostPayload());
+    return;
+  }
+  const providerDescriptor = providerCapabilityDescriptor(host, targetProviderId as ProviderId);
+  if (providerDescriptor.availability !== "available") {
+    res.status(409).json({
+      error: `target Host does not advertise ${targetProviderId}`,
+      code: "provider_not_supported",
+      hostId: host.id,
+      providerId: targetProviderId,
+    });
     return;
   }
 

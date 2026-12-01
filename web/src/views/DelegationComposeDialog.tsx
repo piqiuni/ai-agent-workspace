@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { FileDiff, X } from 'lucide-react';
 import {
   api,
@@ -9,15 +9,18 @@ import {
 } from '../lib/api';
 import {
   buildDelegationCreateInput,
+  DELEGATION_DIALOG_TAB_STOP_SELECTOR,
+  advertisedProvidersForHost,
   delegationDefaults,
   delegationDraftError,
+  initialSourceAgentId,
+  nextTabStopIndex,
   unverifiedWorkspaceCount,
   verifiedWorkspacesOnHost,
   type DelegationDraft,
 } from '../lib/delegationCompose';
 import {
   DELEGATION_ACCEPTANCE_PROFILE_REGISTRY,
-  PROVIDER_IDS,
   type DelegationPermission,
   type ProviderId,
 } from '../../../server/src/contracts.js';
@@ -44,6 +47,7 @@ export function DelegationComposeDialog({
   workspaces,
   sessionHostId,
   sessionProviderId,
+  sessionAgentId,
   onClose,
   onCreated,
 }: {
@@ -51,6 +55,8 @@ export function DelegationComposeDialog({
   workspaces: Workspace[];
   sessionHostId: string | null;
   sessionProviderId: ProviderId | null;
+  /** Only pass a resolved Agent; an ambiguous session must fall back to manual selection. */
+  sessionAgentId?: string | null;
   onClose: () => void;
   onCreated: (delegationId: string) => void;
 }) {
@@ -74,6 +80,20 @@ export function DelegationComposeDialog({
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const dialogRef = useRef<HTMLElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const previous = document.activeElement;
+    restoreFocusRef.current =
+      previous instanceof HTMLElement && !dialog.contains(previous) ? previous : null;
+    const firstControl = dialog.querySelector<HTMLElement>(
+      '#delegation-source-agent:enabled, #delegation-target-host:enabled, #delegation-task',
+    );
+    (firstControl ?? dialog.querySelector<HTMLElement>('#delegation-compose-title'))?.focus();
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -87,10 +107,7 @@ export function DelegationComposeDialog({
             ? current
             : {
                 ...current,
-                sourceAgentId:
-                  result.agents.find((agent) => agent.online)?.id ??
-                  result.agents[0]?.id ??
-                  '',
+                sourceAgentId: initialSourceAgentId(result.agents, sessionAgentId ?? null),
               },
         );
       })
@@ -107,18 +124,21 @@ export function DelegationComposeDialog({
 
   const targetWorkspaces = verifiedWorkspacesOnHost(workspaces, draft.targetHostId);
   const unverifiedCount = unverifiedWorkspaceCount(workspaces, draft.targetHostId);
-  const blocker = delegationDraftError(draft);
+  const selectedHost = hosts.find((host) => host.id === draft.targetHostId) ?? null;
+  const targetProviders = advertisedProvidersForHost(selectedHost);
+  const blocker = delegationDraftError(draft, hosts);
+  const sessionAgent = sessionAgentId
+    ? agents.find((agent) => agent.id === sessionAgentId) ?? null
+    : null;
 
   const changeHost = (hostId: string) => {
     const host = hosts.find((entry) => entry.id === hostId) ?? null;
-    const advertised = host?.providers?.find((providerId) =>
-      PROVIDER_IDS.includes(providerId),
-    );
+    const advertised = advertisedProvidersForHost(host);
     setDraft((current) => ({
       ...current,
       targetHostId: hostId,
       targetWorkspaceId: verifiedWorkspacesOnHost(workspaces, hostId)[0]?.id ?? '',
-      targetProviderId: advertised ?? current.targetProviderId,
+      targetProviderId: advertised[0] ?? '',
     }));
   };
 
@@ -135,6 +155,10 @@ export function DelegationComposeDialog({
   };
 
   const create = async () => {
+    if (blocker) {
+      setError(blocker);
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -147,22 +171,49 @@ export function DelegationComposeDialog({
     }
   };
 
+  const closeDialog = () => {
+    onClose();
+    const target = restoreFocusRef.current;
+    if (target?.isConnected) target.focus();
+  };
+
+  const onDialogKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeDialog();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    // Keep focus inside the modal instead of letting Tab reach the page rail.
+    const stops = Array.from(
+      dialog.querySelectorAll<HTMLElement>(DELEGATION_DIALOG_TAB_STOP_SELECTOR),
+    );
+    const activeIndex = stops.findIndex((stop) => stop === document.activeElement);
+    const next = nextTabStopIndex(activeIndex, stops.length, event.shiftKey);
+    event.preventDefault();
+    const target = next >= 0 ? stops[next] : null;
+    target?.focus();
+  };
+
   return (
-    <div className="dialog-layer" role="presentation">
+    <div className="dialog-layer" role="presentation" onKeyDown={onDialogKeyDown}>
       <section
         className="dialog delegation-compose-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby="delegation-compose-title"
+        ref={dialogRef}
       >
         <header className="dialog-head">
           <FileDiff size={14} aria-hidden="true" />
-          <h2 id="delegation-compose-title">Delegate task</h2>
+          <h2 id="delegation-compose-title" tabIndex={-1}>Delegate task</h2>
           <div className="dialog-head-meta">
             <span className="chip">Plan only</span>
             <span>No execution</span>
           </div>
-          <IconButton icon={X} label="Close delegate task" onClick={onClose} />
+          <IconButton icon={X} label="Close delegate task" onClick={closeDialog} />
         </header>
 
         <div className="dialog-body">
@@ -179,6 +230,9 @@ export function DelegationComposeDialog({
               }
             >
               {agents.length === 0 ? <option value="">No Agents</option> : null}
+              {agents.length > 0 && !draft.sourceAgentId ? (
+                <option value="">Select an Agent</option>
+              ) : null}
               {agents.map((agent) => (
                 <option value={agent.id} key={agent.id}>
                   {agent.name} · {agent.online ? 'online' : 'offline'}
@@ -202,6 +256,16 @@ export function DelegationComposeDialog({
               {sessionProviderId ? PROVIDER_LABELS[sessionProviderId] : 'no Provider'}
             </div>
           ) : null}
+          {sessionAgent ? (
+            <div className="field-hint">
+              Source Agent from the current session · {sessionAgent.name}
+            </div>
+          ) : (
+            <div className="field-hint">
+              Source Agent is manual attribution metadata; it is not inferred from the
+              current session.
+            </div>
+          )}
 
           <div className="form-row">
             <label className="field-label" htmlFor="delegation-target-host">
@@ -271,6 +335,7 @@ export function DelegationComposeDialog({
             <select
               id="delegation-target-provider"
               value={draft.targetProviderId}
+              disabled={targetProviders.length === 0}
               onChange={(event) =>
                 setDraft((current) => ({
                   ...current,
@@ -278,13 +343,19 @@ export function DelegationComposeDialog({
                 }))
               }
             >
-              {PROVIDER_IDS.map((providerId) => (
+              {targetProviders.length === 0 ? (
+                <option value="">No advertised Provider</option>
+              ) : null}
+              {targetProviders.map((providerId) => (
                 <option value={providerId} key={providerId}>
                   {PROVIDER_LABELS[providerId]}
                 </option>
               ))}
             </select>
           </div>
+          {targetProviders.length === 0 ? (
+            <FieldError>This Host does not advertise a Provider.</FieldError>
+          ) : null}
 
           <div className="form-row">
             <label className="field-label" htmlFor="delegation-task">
@@ -342,7 +413,12 @@ export function DelegationComposeDialog({
         </div>
 
         <footer className="dialog-foot">
-          <button type="button" className="button button--small" disabled={busy} onClick={onClose}>
+          <button
+            type="button"
+            className="button button--small"
+            disabled={busy}
+            onClick={closeDialog}
+          >
             Cancel
           </button>
           <button
