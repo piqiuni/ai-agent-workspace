@@ -1,5 +1,43 @@
 # 开发进度
 
+- 2026-12-02 并行波次：PWA、安全硬化、配置 inventory、Codex SSH PTY 与 UI 修复（提交
+  `6892b74`、`5a43b0b`、`49839f9`、`2df6079`、`aa2adfe`、`d025644`、`43ddd99`、
+  `4907808`，已推送）：
+  - PWA：manifest（standalone、192/256/512 图标）、最小 service worker 仅缓存应用壳
+    与静态资源；`/api`、`/svc`、`/auth`、`/media`、`/hmr`、`/ws` 直接放行；离线
+    重载显示 `The Gateway is unreachable...`，不伪造数据。生产构建注册 SW，开发模式
+    不注册。安装需 HTTPS 或浏览器认可的 loopback。
+  - 安全硬化：memory apply 增加远端 `cd -P` realpath 校验、本地/SSH 写入前 baseline
+    CAS、O_EXCL 跨进程锁（5s 超时/60s stale 回收）、稳定错误码；Claude SSH 重连
+    single-flight、清理预算 23s、`pid_file_missing/incomplete/unverified` 可观测、
+    DELETE 未确认返回 409、SSH 子进程最小环境白名单（保留 ProgramData 等必要项）。
+  - 委派：UI 只列目标 Host 支持的 Provider；服务端 `provider_not_supported` 409；
+    调度投影使用实际 targetProvider 并显式 blocked；modal 打开聚焦、Escape 关闭、
+    Tab 圈定、关闭返还焦点；Source Agent 必须显式选择。
+  - 配置 inventory：`GET /api/hosts/:id/config/inventory` 与 Host
+    `configRevision`；字段分级 syncable/reference/local-only/authorization；默认零
+    stat/零 SSH/不读 auth.json，`validate=1` 才做有界只读检查；Settings/HostDialog
+    展示 revision、路径状态、probe 摘要与未知字段。
+  - Codex SSH PTY（切片 A）：远端 loopback app-server + SSH local forward +
+    Gateway 本地 node-pty TUI；明文 token 不进远端，版本不一致/未 managed/offline/
+    disabled 全部 fail closed。PTY 退出后重开重新获取 target/port/token/版本/
+    Workspace 并原子替换；SSH 终端常驻提示 `@` 文件来自 Gateway 本机；对外响应
+    省略临时 cwd、错误脱敏；版本解析严格化。
+  - UI：390px 权限 chip 恢复可达（34px 图标/44px 触控 + 4 项菜单）；粗指针 header
+    44px；桌面 rail 空态收敛为单行，主区保留行动入口；移动 header 次要动作进
+    overflow 菜单，标题最小 96px；session metadata 分主/次并允许换行。
+  - ADR：[0014 Codex SSH PTY 拓扑](adr/0014-codex-ssh-pty-topology.md)、
+    [0015 CLI Profile/SecretBundle 同步边界](adr/0015-cli-profile-secret-sync-boundary.md)。
+  - 验证：`npm test` 536/536、`npm run typecheck`、`npm run build`、
+    `smoke:providers`（1440/390/820 touch 与权限位）、`smoke:host-dialog`、
+    `smoke:delegation-review`、`smoke:claude-ssh-terminal`、`smoke:codex-ssh-terminal`
+    （真实 WSL sshd + 远端 app-server + Gateway TUI attach，0.172.0）与
+    `web/test/pwa.test.ts` 8/8 通过。
+  - 边界：PWA 推送/离线数据未做；Codex SSH PTY 未走 Gateway HTTP 浏览器终端
+    WebSocket，真实审批重放/owner 竞争未验收，强杀不清理远端 app-server；SSH
+    Claude 未确认真实账号；SecretBundle/设备身份未实现（ADR 0015 仅合同）；
+    `delegationApply` 仍有 local-kind 遗留条件；UI 未做真实超长标题与
+    Windows 125%/150% 缩放验收。
 - 2026-12-02 Windows 0.1.19 可试用候选（提交 `52fb1cf`，已推送）：
   - 从 `63d2e64` + 版本元数据构建，MSI 与 T1 变体在同一源码窗口内完成，web chunk
     字节级一致。产物在本机忽略目录 `artifacts/windows-0.1.19-20261202/`：
