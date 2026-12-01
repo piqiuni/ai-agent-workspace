@@ -4,6 +4,12 @@ import path from "node:path";
 import readline from "node:readline";
 import { WebSocket, WebSocketServer } from "ws";
 import zlib from "node:zlib";
+import {
+  bindAgentSocketLifecycle,
+  createBufferedBodyMiddleware,
+  decodeAgentGzFrame,
+  logTransportDiagnostic,
+} from "./transportLimits.js";
 import { currentUser } from "./auth.js";
 import {
   agentSessionByToken,
@@ -61,35 +67,9 @@ const PRODUCT_VERSION = productVersion();
 recoverAbandonedTurnActivity();
 
 // Multipart uploads are kept as a raw buffer so the media route can parse the
-// single `file` field without pulling in a full multipart middleware.
-app.use((req: Request, _res: Response, next) => {
-  const contentType = String(req.headers["content-type"] ?? "");
-  const gzipped = /gzip/i.test(String(req.headers["content-encoding"] ?? ""));
-  if (!gzipped && !/^multipart\/form-data/i.test(contentType)) {
-    next();
-    return;
-  }
-  const chunks: Buffer[] = [];
-  req.on("data", (chunk: Buffer) => chunks.push(chunk));
-  req.on("end", () => {
-    const body = Buffer.concat(chunks);
-    if (gzipped) {
-      try {
-        (req as Request & { body: unknown }).body = JSON.parse(
-          zlib.gunzipSync(body).toString("utf8"),
-        );
-        // Keep body-parser from trying to read the consumed stream again.
-        req.headers["content-type"] = "application/x-agent-gzip";
-      } catch {
-        (req as Request & { body: unknown }).body = {};
-      }
-    } else {
-      (req as Request & { body: Buffer }).body = body;
-    }
-    next();
-  });
-  req.on("error", () => next());
-});
+// single `file` field without pulling in a full multipart middleware. The same
+// buffer path limits gzip and multipart bodies before they can grow unbounded.
+app.use(createBufferedBodyMiddleware());
 
 const serviceRaw = express.raw({ type: () => true, limit: "32mb" });
 app.use((req: Request, res: Response, next) => {
@@ -328,27 +308,25 @@ server.on("upgrade", (request, socket, head) => {
         return;
       }
       if (frame.t === "gz" && typeof frame.data === "string") {
+        const decoded = decodeAgentGzFrame(frame.data);
+        if (!decoded.ok) {
+          logTransportDiagnostic("agent_ws_gzip", decoded.code, {
+            encodedLength: frame.data.length,
+          });
+          return;
+        }
         try {
-          frame = JSON.parse(zlib.gunzipSync(Buffer.from(frame.data, "base64")).toString("utf8")) as Record<
-            string,
-            unknown
-          >;
+          frame = JSON.parse(decoded.body.toString("utf8")) as Record<string, unknown>;
         } catch {
           return;
         }
       }
       handleAgentFrame(session, frame);
     });
-    ws.on("close", () => dropAgentSocket(session.agentId, session));
-    ws.on("error", () => dropAgentSocket(session.agentId, session));
-
     // Cloudflare and SSH relays both close idle sockets. A heartbeat keeps the
     // agent circuit warm and turns a silently dead link into a fast failure
     // instead of a 60 second request timeout.
-    const heartbeat = setInterval(() => {
-      ws.send(JSON.stringify({ t: "ping", at: Date.now() }));
-    }, 15_000);
-    ws.on("close", () => clearInterval(heartbeat));
+    bindAgentSocketLifecycle(ws, () => dropAgentSocket(session.agentId, session));
   });
 });
 
