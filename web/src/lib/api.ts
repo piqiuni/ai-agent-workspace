@@ -467,6 +467,81 @@ export interface MemoryScopeResponse {
   };
 }
 
+export interface MemoryDiffLine {
+  kind: 'context' | 'added' | 'removed';
+  text: string;
+}
+
+export interface MemoryDiffIntent {
+  revision: 'memory-diff-intent-v1';
+  workspaceId: string;
+  projectId: string | null;
+  hostId: string;
+  document: {
+    kind: 'rules' | 'project_memory';
+    relativePath: string;
+    scope: 'workspace';
+  };
+  currentReadable: boolean;
+  currentBytes: number | null;
+  proposedBytes: number;
+  baseline: {
+    state: 'present' | 'missing' | 'truncated' | 'unreadable';
+    hash: string | null;
+  };
+  proposedHash: string;
+  diff: {
+    revision: 'memory-diff-v1';
+    changed: boolean;
+    beforeBytes: number;
+    afterBytes: number;
+    truncated: boolean;
+    lines: MemoryDiffLine[];
+  };
+  apply: 'blocked';
+  writeAuthority: 'none';
+  automaticWrite: false;
+  requiresHumanConfirmation: true;
+  reason: 'memory_writes_require_human_confirmation';
+  applyEndpoint: {
+    method: 'POST';
+    path: string;
+    requiresBaselineHash: true;
+  };
+}
+
+export interface MemoryApplyInput {
+  document: 'PROJECT_MEMORY.md';
+  content: string;
+  baselineHash: string;
+}
+
+export interface MemoryApplyReceipt {
+  revision: 'memory-apply-v1';
+  workspaceId: string;
+  projectId: string | null;
+  hostId: string;
+  document: {
+    kind: 'project_memory';
+    relativePath: 'PROJECT_MEMORY.md';
+    scope: 'workspace';
+  };
+  applied: true;
+  confirmation: 'explicit_user_confirmation';
+  writeAuthority: 'confirmed_user';
+  automaticWrite: false;
+  audit: {
+    previouslyPresent: boolean;
+    oldHash: string | null;
+    newHash: string;
+    oldBytes: number | null;
+    newBytes: number;
+    entryCount: number;
+    diagnosticCount: number;
+    replacedAt: number;
+  };
+}
+
 export interface ModelInfo {
   id: string;
   displayName: string;
@@ -847,18 +922,21 @@ export class ApiError extends Error {
   readonly status: number;
   readonly code: ApiErrorCode | null;
   readonly operationId: string | null;
+  readonly payload: Record<string, unknown> | null;
 
   constructor(
     status: number,
     message: string,
     code: ApiErrorCode | null = null,
     operationId: string | null = null,
+    payload: Record<string, unknown> | null = null,
   ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.operationId = operationId;
+    this.payload = payload;
   }
 }
 
@@ -949,6 +1027,7 @@ async function parseApiError(response: Response): Promise<ApiError> {
   let detail = response.statusText || `HTTP ${response.status}`;
   let code: ApiErrorCode | null = null;
   let operationId: string | null = null;
+  let payload: Record<string, unknown> | null = null;
   try {
     const body = await response.json() as {
       code?: ApiErrorCode;
@@ -956,6 +1035,7 @@ async function parseApiError(response: Response): Promise<ApiError> {
       message?: unknown;
       operationId?: unknown;
     };
+    payload = body as Record<string, unknown>;
     const candidate = body.error ?? body.message;
     if (typeof candidate === 'string' && candidate.trim()) detail = candidate;
     code = body.code ?? null;
@@ -963,7 +1043,7 @@ async function parseApiError(response: Response): Promise<ApiError> {
   } catch {
     // Non-JSON error bodies keep the status text.
   }
-  return new ApiError(response.status, detail, code, operationId);
+  return new ApiError(response.status, detail, code, operationId, payload);
 }
 
 async function fetchCsrfToken(): Promise<void> {
@@ -1435,6 +1515,36 @@ export const api = {
 
   async workspaceMemory(id: string): Promise<MemoryScopeResponse> {
     return request<MemoryScopeResponse>(`/workspaces/${encodeURIComponent(id)}/memory`);
+  },
+
+  async workspaceMemoryDiffIntent(
+    id: string,
+    document: 'PROJECT_MEMORY.md',
+    content: string,
+  ): Promise<MemoryDiffIntent> {
+    try {
+      return await request<MemoryDiffIntent>(
+        `/workspaces/${encodeURIComponent(id)}/memory/diff-intent`,
+        jsonBody({ document, content }),
+      );
+    } catch (cause) {
+      if (
+        cause instanceof ApiError &&
+        cause.status === 409 &&
+        String(cause.code) === 'memory_write_blocked'
+      ) {
+        const intent = cause.payload?.intent as MemoryDiffIntent | undefined;
+        if (intent) return intent;
+      }
+      throw cause;
+    }
+  },
+
+  async workspaceMemoryApply(id: string, input: MemoryApplyInput): Promise<MemoryApplyReceipt> {
+    return request<MemoryApplyReceipt>(
+      `/workspaces/${encodeURIComponent(id)}/memory/apply`,
+      jsonBody(input),
+    );
   },
 
   async createProject(name: string): Promise<{ project: Project }> {

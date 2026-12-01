@@ -177,6 +177,78 @@ test('confirms a batch of queued delegation intents through the scheduler route'
   assert.equal(calls[0]?.method, 'POST');
 });
 
+test('unwraps the blocked memory diff intent and posts an explicit apply', async () => {
+  const intent = {
+    revision: 'memory-diff-intent-v1',
+    workspaceId: 'w1',
+    projectId: null,
+    hostId: 'h1',
+    document: {
+      kind: 'project_memory',
+      relativePath: 'PROJECT_MEMORY.md',
+      scope: 'workspace',
+    },
+    currentReadable: true,
+    currentBytes: 3,
+    proposedBytes: 4,
+    baseline: { state: 'present', hash: 'a'.repeat(64) },
+    proposedHash: 'b'.repeat(64),
+    diff: {
+      revision: 'memory-diff-v1',
+      changed: true,
+      beforeBytes: 3,
+      afterBytes: 4,
+      truncated: false,
+      lines: [{ kind: 'removed', text: 'old' }, { kind: 'added', text: 'new!' }],
+    },
+    apply: 'blocked',
+    writeAuthority: 'none',
+    automaticWrite: false,
+    requiresHumanConfirmation: true,
+    reason: 'memory_writes_require_human_confirmation',
+    applyEndpoint: {
+      method: 'POST',
+      path: '/api/workspaces/w1/memory/apply',
+      requiresBaselineHash: true,
+    },
+  };
+  const { calls } = installFetcher((call) => {
+    if (call.path === '/api/workspaces/w1/memory/diff-intent') {
+      return jsonResponse(
+        {
+          error: 'memory writes require explicit human confirmation; this route only returns a diff intent',
+          code: 'memory_write_blocked',
+          intent,
+        },
+        409,
+      );
+    }
+    return jsonResponse({
+      revision: 'memory-apply-v1',
+      applied: true,
+      audit: { newHash: 'b'.repeat(64) },
+    });
+  });
+
+  const preview = await api.workspaceMemoryDiffIntent('w1', 'PROJECT_MEMORY.md', 'new!');
+  assert.equal(preview.apply, 'blocked');
+  assert.equal(preview.baseline.hash, 'a'.repeat(64));
+
+  await api.workspaceMemoryApply('w1', {
+    document: 'PROJECT_MEMORY.md',
+    content: 'new!',
+    baselineHash: preview.baseline.hash,
+  });
+  assert.equal(calls[0]?.method, 'POST');
+  assert.equal(calls[0]?.path, '/api/workspaces/w1/memory/diff-intent');
+  assert.equal(calls[1]?.path, '/api/workspaces/w1/memory/apply');
+  assert.deepEqual(calls[1]?.body, JSON.stringify({
+    document: 'PROJECT_MEMORY.md',
+    content: 'new!',
+    baselineHash: 'a'.repeat(64),
+  }));
+});
+
 test('a cached token is cleared when the HubClient changes', async () => {
   let first = true;
   installFetcher((call) => {

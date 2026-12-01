@@ -14,6 +14,11 @@ import {
   readWorkspaceMemoryDocuments,
 } from "../memoryRead.js";
 import {
+  applyWorkspaceMemory,
+  MEMORY_APPLY_DOCUMENT,
+  MemoryApplyError,
+} from "../memoryWrite.js";
+import {
   buildMemoryDiffIntent,
   buildWorkspaceMemoryIndex,
   isWorkspaceMemoryDocumentName,
@@ -38,6 +43,14 @@ function respondScopeError(res: Response, error: unknown): boolean {
   }
   if (error instanceof MemoryReadError) {
     res.status(error.status).json({ error: error.message, code: error.code });
+    return true;
+  }
+  if (error instanceof MemoryApplyError) {
+    res.status(error.status).json({
+      error: error.message,
+      code: error.code,
+      currentHash: error.currentHash ?? null,
+    });
     return true;
   }
   return false;
@@ -194,6 +207,14 @@ memoryRouter.post(
         [document as WorkspaceMemoryDocumentName],
       );
       const read = reads[0];
+      const currentState =
+        read?.status === "present"
+          ? read.truncated
+            ? "truncated"
+            : "present"
+          : read?.status === "missing"
+            ? "missing"
+            : "unreadable";
       const current =
         read?.status === "present" ? read.text : read?.status === "missing" ? "" : null;
       const intent = buildMemoryDiffIntent({
@@ -203,6 +224,7 @@ memoryRouter.post(
         document: document as WorkspaceMemoryDocumentName,
         current,
         proposed: content,
+        currentState,
       });
       res.status(409).json({
         error:
@@ -210,6 +232,85 @@ memoryRouter.post(
         code: "memory_write_blocked",
         intent,
       });
+    } catch (error) {
+      if (respondScopeError(res, error)) return;
+      throw error;
+    }
+  },
+);
+
+memoryRouter.post(
+  "/workspaces/:id/memory/apply",
+  requireUser,
+  async (req: Request, res: Response) => {
+    const userId = userIdOf(req);
+    const workspaceId = String(req.params.id);
+    let target: MemoryTarget;
+    try {
+      target = memoryTarget(userId, workspaceId);
+    } catch (error) {
+      if (respondScopeError(res, error)) return;
+      throw error;
+    }
+    if (isHostDisabled(target.host.config)) {
+      res.status(409).json(disabledHostPayload());
+      return;
+    }
+
+    const document = String(req.body?.document ?? "");
+    if (document !== MEMORY_APPLY_DOCUMENT) {
+      res.status(403).json({
+        error: "AGENTS.md is an instruction file; only PROJECT_MEMORY.md may be applied",
+        code: "memory_rules_immutable",
+      });
+      return;
+    }
+    const content = req.body?.content;
+    const baselineHash = req.body?.baselineHash;
+    if (typeof content !== "string") {
+      res.status(400).json({ error: "content must be a string", code: "validation_failed" });
+      return;
+    }
+    if (typeof baselineHash !== "string" || !baselineHash.trim()) {
+      res.status(400).json({
+        error: "baselineHash from the reviewed diff intent is required",
+        code: "validation_failed",
+      });
+      return;
+    }
+
+    try {
+      const receipt = await applyWorkspaceMemory(
+        target.host.config,
+        {
+          workspaceId: target.scope.workspaceId,
+          projectId: target.workspace.projectId,
+          hostId: target.workspace.hostId,
+          root: target.scope.root,
+          semantics: target.scope.semantics,
+        },
+        {
+          document: MEMORY_APPLY_DOCUMENT,
+          content,
+          baselineHash: baselineHash.trim(),
+        },
+        {},
+        {
+          revalidate: () => {
+            // A confirmation is valid only while the same Workspace mapping and
+            // enabled Host still hold immediately before the write.
+            const current = memoryTarget(userId, workspaceId);
+            if (current.scope.root !== target.scope.root) {
+              throw new MemoryApplyError(
+                "workspace_changed",
+                "workspace root changed after the diff was reviewed",
+              );
+            }
+          },
+        },
+      );
+      res.setHeader("Cache-Control", "no-store");
+      res.json(receipt);
     } catch (error) {
       if (respondScopeError(res, error)) return;
       throw error;

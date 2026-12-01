@@ -1706,6 +1706,9 @@ test("api", async (t) => {
       writeAuthority: string;
       automaticWrite: boolean;
       currentReadable: boolean;
+      baseline: { state: string; hash: string | null };
+      proposedHash: string;
+      applyEndpoint: { method: string; path: string; requiresBaselineHash: boolean };
       diff: { changed: boolean; lines: Array<{ kind: string }> };
     };
   };
@@ -1715,6 +1718,26 @@ test("api", async (t) => {
   assert.equal(diffBody.intent.currentReadable, true);
   assert.equal(diffBody.intent.diff.changed, true);
   assert.ok(diffBody.intent.diff.lines.some((line) => line.kind === "removed"));
+  assert.equal(diffBody.intent.baseline.state, "present");
+  assert.equal(
+    diffBody.intent.baseline.hash,
+    crypto
+      .createHash("sha256")
+      .update(fs.readFileSync(path.join(memoryRoot, "PROJECT_MEMORY.md")))
+      .digest("hex"),
+  );
+  assert.equal(
+    diffBody.intent.proposedHash,
+    crypto
+      .createHash("sha256")
+      .update("# PROJECT MEMORY\n\nProposed replacement\n")
+      .digest("hex"),
+  );
+  assert.deepEqual(diffBody.intent.applyEndpoint, {
+    method: "POST",
+    path: `/api/workspaces/${memoryWorkspaceId}/memory/apply`,
+    requiresBaselineHash: true,
+  });
   assert.equal(
     fs.readFileSync(path.join(memoryRoot, "PROJECT_MEMORY.md"), "utf8").includes(
       "Verified workspace authority",
@@ -1727,6 +1750,133 @@ test("api", async (t) => {
     { method: "POST", body: { document: "MEMORY.md", content: "x" } },
   );
   assert.equal(invalidMemoryDocument.status, 400);
+
+  const confirmedContent = [
+    "# PROJECT MEMORY",
+    "",
+    "## Confirmed memory apply",
+    "- source: docs/development-plan.md",
+    "- date: 2026-12-02",
+    "- applies-to: memory apply",
+    "",
+  ].join("\n");
+  const confirmedApply = await call(
+    `/api/workspaces/${memoryWorkspaceId}/memory/apply`,
+    {
+      method: "POST",
+      body: {
+        document: "PROJECT_MEMORY.md",
+        content: confirmedContent,
+        baselineHash: diffBody.intent.baseline.hash,
+      },
+    },
+  );
+  assert.equal(confirmedApply.status, 200);
+  assert.equal(confirmedApply.headers.get("cache-control"), "no-store");
+  const applyReceipt = confirmedApply.body as {
+    revision: string;
+    applied: boolean;
+    confirmation: string;
+    writeAuthority: string;
+    automaticWrite: boolean;
+    audit: {
+      previouslyPresent: boolean;
+      oldHash: string | null;
+      newHash: string;
+      entryCount: number;
+      diagnosticCount: number;
+    };
+  };
+  assert.equal(applyReceipt.revision, "memory-apply-v1");
+  assert.equal(applyReceipt.applied, true);
+  assert.equal(applyReceipt.confirmation, "explicit_user_confirmation");
+  assert.equal(applyReceipt.writeAuthority, "confirmed_user");
+  assert.equal(applyReceipt.automaticWrite, false);
+  assert.equal(applyReceipt.audit.oldHash, diffBody.intent.baseline.hash);
+  assert.equal(
+    applyReceipt.audit.newHash,
+    crypto.createHash("sha256").update(confirmedContent).digest("hex"),
+  );
+  assert.equal(applyReceipt.audit.entryCount, 1);
+  assert.equal(
+    fs.readFileSync(path.join(memoryRoot, "PROJECT_MEMORY.md"), "utf8"),
+    confirmedContent,
+  );
+
+  const repeatedApply = await call(
+    `/api/workspaces/${memoryWorkspaceId}/memory/apply`,
+    {
+      method: "POST",
+      body: {
+        document: "PROJECT_MEMORY.md",
+        content: "# second write\n",
+        baselineHash: diffBody.intent.baseline.hash,
+      },
+    },
+  );
+  assert.equal(repeatedApply.status, 409);
+  assert.equal((repeatedApply.body as { code?: string }).code, "baseline_mismatch");
+  assert.equal(
+    fs.readFileSync(path.join(memoryRoot, "PROJECT_MEMORY.md"), "utf8"),
+    confirmedContent,
+  );
+
+  const rulesApply = await call(
+    `/api/workspaces/${memoryWorkspaceId}/memory/apply`,
+    {
+      method: "POST",
+      body: {
+        document: "AGENTS.md",
+        content: "# changed rules\n",
+        baselineHash: crypto
+          .createHash("sha256")
+          .update(fs.readFileSync(path.join(memoryRoot, "AGENTS.md")))
+          .digest("hex"),
+      },
+    },
+  );
+  assert.equal(rulesApply.status, 403);
+  assert.equal((rulesApply.body as { code?: string }).code, "memory_rules_immutable");
+
+  const currentHash = crypto
+    .createHash("sha256")
+    .update(confirmedContent)
+    .digest("hex");
+  const concurrentContent = "# one confirmed write\n";
+  const concurrent = await Promise.all([
+    call(`/api/workspaces/${memoryWorkspaceId}/memory/apply`, {
+      method: "POST",
+      body: {
+        document: "PROJECT_MEMORY.md",
+        content: concurrentContent,
+        baselineHash: currentHash,
+      },
+    }),
+    call(`/api/workspaces/${memoryWorkspaceId}/memory/apply`, {
+      method: "POST",
+      body: {
+        document: "PROJECT_MEMORY.md",
+        content: concurrentContent,
+        baselineHash: currentHash,
+      },
+    }),
+  ]);
+  assert.deepEqual(
+    concurrent.map((entry) => entry.status).sort(),
+    [200, 409],
+  );
+  assert.equal(
+    (
+      concurrent.filter((entry) => entry.status === 409)[0]?.body as {
+        code?: string;
+      }
+    )?.code,
+    "baseline_mismatch",
+  );
+  assert.equal(
+    fs.readFileSync(path.join(memoryRoot, "PROJECT_MEMORY.md"), "utf8"),
+    concurrentContent,
+  );
 
   const disabledVerifiedHost = await call(`/api/hosts/${verifyHostId}`, {
     method: "PATCH",
@@ -1743,6 +1893,26 @@ test("api", async (t) => {
     0,
   );
   mappingsAfterDisable.close();
+  const disabledApply = await call(
+    `/api/workspaces/${memoryWorkspaceId}/memory/apply`,
+    {
+      method: "POST",
+      body: {
+        document: "PROJECT_MEMORY.md",
+        content: "# disabled host write\n",
+        baselineHash: crypto
+          .createHash("sha256")
+          .update(concurrentContent)
+          .digest("hex"),
+      },
+    },
+  );
+  assert.equal(disabledApply.status, 409);
+  assert.equal((disabledApply.body as { code?: string }).code, "conflict");
+  assert.equal(
+    fs.readFileSync(path.join(memoryRoot, "PROJECT_MEMORY.md"), "utf8"),
+    concurrentContent,
+  );
   const reenabledVerifiedHost = await call(`/api/hosts/${verifyHostId}`, {
     method: "PATCH",
     body: { enabled: true },

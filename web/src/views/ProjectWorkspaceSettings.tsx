@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
+  Check,
+  FileDiff,
   FolderKanban,
   Pencil,
   Plus,
@@ -15,6 +17,8 @@ import {
   type LogicalProject,
   type Workspace,
   type WorkspaceKind,
+  type MemoryApplyReceipt,
+  type MemoryDiffIntent,
   type MemoryScopeResponse,
 } from '../lib/api';
 import { formatRelative } from '../lib/format';
@@ -35,6 +39,15 @@ interface NewWorkspaceDraft {
   branch: string;
   kind: WorkspaceKind;
   parentWorkspaceId: string;
+}
+
+interface MemoryEditState {
+  content: string;
+  preview: MemoryDiffIntent | null;
+  receipt: MemoryApplyReceipt | null;
+  confirming: boolean;
+  busy: boolean;
+  error: string;
 }
 
 function draftOf(workspace: Workspace): WorkspaceDraft {
@@ -71,6 +84,7 @@ export function ProjectWorkspaceSettings({
   const [deleteWorkspaceId, setDeleteWorkspaceId] = useState<string | null>(null);
   const [memoryByWorkspace, setMemoryByWorkspace] = useState<Record<string, MemoryScopeResponse | null>>({});
   const [memoryBusyId, setMemoryBusyId] = useState<string | null>(null);
+  const [memoryEdits, setMemoryEdits] = useState<Record<string, MemoryEditState>>({});
   const [newWorkspace, setNewWorkspace] = useState<NewWorkspaceDraft>({
     projectId: '',
     hostId: '',
@@ -225,6 +239,113 @@ export function ProjectWorkspaceSettings({
       setError(messageOf(cause, 'Could not read workspace memory'));
     } finally {
       setMemoryBusyId(null);
+    }
+  };
+
+  const openMemoryDraft = (workspaceId: string) => {
+    setMemoryEdits((current) =>
+      current[workspaceId]
+        ? current
+        : {
+            ...current,
+            [workspaceId]: {
+              content: '',
+              preview: null,
+              receipt: null,
+              confirming: false,
+              busy: false,
+              error: '',
+            },
+          },
+    );
+  };
+
+  const closeMemoryDraft = (workspaceId: string) => {
+    setMemoryEdits((current) => {
+      const next = { ...current };
+      delete next[workspaceId];
+      return next;
+    });
+  };
+
+  const updateMemoryDraft = (workspaceId: string, content: string) => {
+    setMemoryEdits((current) => {
+      const edit = current[workspaceId];
+      if (!edit) return current;
+      return {
+        ...current,
+        [workspaceId]: { ...edit, content, preview: null, confirming: false, receipt: null },
+      };
+    });
+  };
+
+  const previewMemory = async (workspaceId: string) => {
+    const edit = memoryEdits[workspaceId];
+    if (!edit || !edit.content.trim()) return;
+    setMemoryEdits((current) => ({
+      ...current,
+      [workspaceId]: { ...edit, busy: true, error: '', confirming: false, receipt: null },
+    }));
+    try {
+      const intent = await api.workspaceMemoryDiffIntent(
+        workspaceId,
+        'PROJECT_MEMORY.md',
+        edit.content,
+      );
+      setMemoryEdits((current) => ({
+        ...current,
+        [workspaceId]: { ...edit, preview: intent, busy: false, error: '', confirming: false },
+      }));
+    } catch (cause) {
+      setMemoryEdits((current) => ({
+        ...current,
+        [workspaceId]: {
+          ...edit,
+          busy: false,
+          preview: null,
+          confirming: false,
+          error: messageOf(cause, 'Could not build a memory diff'),
+        },
+      }));
+    }
+  };
+
+  const confirmMemoryApply = async (workspaceId: string, workspace: Workspace) => {
+    const edit = memoryEdits[workspaceId];
+    const baselineHash = edit?.preview?.baseline.hash;
+    if (!edit || !baselineHash) return;
+    setMemoryEdits((current) => ({
+      ...current,
+      [workspaceId]: { ...edit, busy: true, error: '' },
+    }));
+    try {
+      const receipt = await api.workspaceMemoryApply(workspaceId, {
+        document: 'PROJECT_MEMORY.md',
+        content: edit.content,
+        baselineHash,
+      });
+      setMemoryEdits((current) => ({
+        ...current,
+        [workspaceId]: {
+          ...edit,
+          busy: false,
+          preview: null,
+          confirming: false,
+          receipt,
+          error: '',
+        },
+      }));
+      await loadMemory(workspace);
+    } catch (cause) {
+      setMemoryEdits((current) => ({
+        ...current,
+        [workspaceId]: {
+          ...edit,
+          busy: false,
+          confirming: false,
+          error: messageOf(cause, 'Could not apply the memory diff'),
+        },
+      }));
     }
   };
 
@@ -478,6 +599,178 @@ export function ProjectWorkspaceSettings({
                             </span>
                           ) : null}
                         </>
+                      ) : null}
+                      <div className="workspace-memory-actions">
+                        <button
+                          type="button"
+                          className="button button--small"
+                          disabled={mapping?.state !== 'verified'}
+                          title={
+                            mapping?.state === 'verified'
+                              ? 'Draft a PROJECT_MEMORY.md replacement and review its diff'
+                              : 'Verify this Workspace first'
+                          }
+                          onClick={() => openMemoryDraft(workspace.id)}
+                        >
+                          <Pencil size={12} aria-hidden="true" />
+                          Propose update
+                        </button>
+                        {memoryEdits[workspace.id] ? (
+                          <button
+                            type="button"
+                            className="button button--small"
+                            onClick={() => closeMemoryDraft(workspace.id)}
+                          >
+                            <X size={12} aria-hidden="true" />
+                            Close draft
+                          </button>
+                        ) : null}
+                      </div>
+                      {memoryEdits[workspace.id] ? (
+                        <div className="workspace-memory-draft">
+                          <label className="field">
+                            <span className="field-label">Proposed PROJECT_MEMORY.md</span>
+                            <textarea
+                              value={memoryEdits[workspace.id]!.content}
+                              aria-label="Proposed project memory"
+                              rows={8}
+                              maxLength={65536}
+                              placeholder="## Decision&#10;- source: docs/progress.md&#10;- date: 2026-12-02&#10;- applies-to: topic"
+                              onChange={(event) =>
+                                updateMemoryDraft(workspace.id, event.target.value)
+                              }
+                            />
+                          </label>
+                          <div className="workspace-memory-actions">
+                            <button
+                              type="button"
+                              className="button button--small"
+                              disabled={
+                                memoryEdits[workspace.id]!.busy ||
+                                !memoryEdits[workspace.id]!.content.trim()
+                              }
+                              onClick={() => void previewMemory(workspace.id)}
+                            >
+                              {memoryEdits[workspace.id]!.busy ? (
+                                <Spinner size={12} />
+                              ) : (
+                                <FileDiff size={12} aria-hidden="true" />
+                              )}
+                              Preview diff
+                            </button>
+                          </div>
+                          {memoryEdits[workspace.id]!.error ? (
+                            <FieldError>{memoryEdits[workspace.id]!.error}</FieldError>
+                          ) : null}
+                          {memoryEdits[workspace.id]!.preview ? (
+                            <div className="workspace-memory-diff">
+                              <div className="workspace-memory-diff-head">
+                                <span className="chip chip--warn">
+                                  write blocked until confirmation
+                                </span>
+                                <span className="muted">
+                                  {memoryEdits[workspace.id]!.preview!.diff.changed
+                                    ? `${memoryEdits[workspace.id]!.preview!.diff.lines.length} diff line(s)`
+                                    : 'No changes'}
+                                </span>
+                              </div>
+                              {memoryEdits[workspace.id]!.preview!.diff.lines.map(
+                                (line, index) => (
+                                  <div
+                                    key={`${index}-${line.kind}`}
+                                    className={`workspace-memory-diff-line workspace-memory-diff-line--${line.kind}`}
+                                  >
+                                    {line.text || '\u00a0'}
+                                  </div>
+                                ),
+                              )}
+                              {memoryEdits[workspace.id]!.preview!.baseline.hash ? (
+                                memoryEdits[workspace.id]!.confirming ? (
+                                  <div className="workspace-memory-confirm">
+                                    <span>
+                                      Write this replacement to PROJECT_MEMORY.md now? It
+                                      replaces the reviewed file immediately and cannot be
+                                      undone automatically.
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className="button button--small button--danger"
+                                      disabled={memoryEdits[workspace.id]!.busy}
+                                      onClick={() =>
+                                        void confirmMemoryApply(workspace.id, workspace)
+                                      }
+                                    >
+                                      {memoryEdits[workspace.id]!.busy ? (
+                                        <Spinner size={12} />
+                                      ) : (
+                                        <Check size={12} aria-hidden="true" />
+                                      )}
+                                      Confirm write
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="button button--small"
+                                      onClick={() =>
+                                        setMemoryEdits((current) => {
+                                          const edit = current[workspace.id];
+                                          if (!edit) return current;
+                                          return {
+                                            ...current,
+                                            [workspace.id]: { ...edit, confirming: false },
+                                          };
+                                        })
+                                      }
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="workspace-memory-confirm">
+                                    <span className="muted">
+                                      Baseline {memoryEdits[workspace.id]!.preview!.baseline.state}
+                                      · only this reviewed diff can be written
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className="button button--small button--accent"
+                                      onClick={() =>
+                                        setMemoryEdits((current) => {
+                                          const edit = current[workspace.id];
+                                          if (!edit) return current;
+                                          return {
+                                            ...current,
+                                            [workspace.id]: { ...edit, confirming: true },
+                                          };
+                                        })
+                                      }
+                                    >
+                                      <Check size={12} aria-hidden="true" />
+                                      Apply
+                                    </button>
+                                  </div>
+                                )
+                              ) : (
+                                <span className="muted">
+                                  Baseline is unavailable for this document; resolve its state
+                                  before applying.
+                                </span>
+                              )}
+                            </div>
+                          ) : null}
+                          {memoryEdits[workspace.id]!.receipt ? (
+                            <div className="workspace-memory-audit">
+                              <span className="chip chip--ok">applied</span>
+                              <code>
+                                old {memoryEdits[workspace.id]!.receipt!.audit.oldHash ?? 'missing'}
+                              </code>
+                              <code>new {memoryEdits[workspace.id]!.receipt!.audit.newHash}</code>
+                              <span className="muted">
+                                {memoryEdits[workspace.id]!.receipt!.audit.entryCount} entry(s) ·{' '}
+                                {memoryEdits[workspace.id]!.receipt!.audit.newBytes} bytes
+                              </span>
+                            </div>
+                          ) : null}
+                        </div>
                       ) : null}
                     </div>
                     <div className="workspace-verification">

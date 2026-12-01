@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { HostPathError } from "./hostPath.js";
 import { resolveWorkspaceRef, type WorkspacePathContext } from "./hostPath.js";
 
@@ -12,6 +13,17 @@ import { resolveWorkspaceRef, type WorkspacePathContext } from "./hostPath.js";
 
 export const WORKSPACE_MEMORY_DOCUMENTS = ["AGENTS.md", "PROJECT_MEMORY.md"] as const;
 export type WorkspaceMemoryDocumentName = (typeof WORKSPACE_MEMORY_DOCUMENTS)[number];
+
+/** Baseline marker used when the target memory document does not exist yet. */
+export const MISSING_MEMORY_HASH = "missing";
+
+export function memoryBufferHash(data: Buffer): string {
+  return crypto.createHash("sha256").update(data).digest("hex");
+}
+
+export function memoryContentHash(text: string): string {
+  return memoryBufferHash(Buffer.from(text, "utf8"));
+}
 
 export type MemoryDocumentKind = "rules" | "project_memory" | "user_memory_index";
 export type MemoryDocumentAuthority = "instruction" | "fact_and_decision" | "index";
@@ -538,12 +550,22 @@ export interface MemoryDiffIntent {
   currentReadable: boolean;
   currentBytes: number | null;
   proposedBytes: number;
+  baseline: {
+    state: "present" | "missing" | "truncated" | "unreadable";
+    hash: string | null;
+  };
+  proposedHash: string;
   diff: MemoryDiff;
   apply: "blocked";
   writeAuthority: "none";
   automaticWrite: false;
   requiresHumanConfirmation: true;
   reason: "memory_writes_require_human_confirmation";
+  applyEndpoint: {
+    method: "POST";
+    path: string;
+    requiresBaselineHash: true;
+  };
 }
 
 export function buildMemoryDiffIntent(input: {
@@ -553,9 +575,18 @@ export function buildMemoryDiffIntent(input: {
   document: WorkspaceMemoryDocumentName;
   current: string | null;
   proposed: string;
+  currentState?: "present" | "missing" | "truncated" | "unreadable";
 }): MemoryDiffIntent {
   const descriptor =
     input.document === "AGENTS.md" ? RULES_DESCRIPTOR : PROJECT_MEMORY_DESCRIPTOR;
+  const baselineState =
+    input.currentState ?? (input.current === null ? "unreadable" : "present");
+  const baselineHash =
+    baselineState === "present" && input.current !== null
+      ? memoryContentHash(input.current)
+      : baselineState === "missing"
+        ? MISSING_MEMORY_HASH
+        : null;
   const diff =
     input.current === null
       ? {
@@ -580,11 +611,21 @@ export function buildMemoryDiffIntent(input: {
     currentReadable: input.current !== null,
     currentBytes: input.current === null ? null : bytesOf(input.current),
     proposedBytes: bytesOf(input.proposed),
+    baseline: {
+      state: baselineState,
+      hash: baselineHash,
+    },
+    proposedHash: memoryContentHash(input.proposed),
     diff,
     apply: "blocked",
     writeAuthority: "none",
     automaticWrite: false,
     requiresHumanConfirmation: true,
     reason: "memory_writes_require_human_confirmation",
+    applyEndpoint: {
+      method: "POST",
+      path: `/api/workspaces/${input.workspaceId}/memory/apply`,
+      requiresBaselineHash: true,
+    },
   };
 }

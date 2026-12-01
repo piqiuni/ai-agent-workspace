@@ -5,15 +5,18 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { HostPathSemantics } from "../src/contracts.js";
+import { HostDisabledError } from "../src/hostDisabled.js";
 import { readWorkspaceMemoryDocuments } from "../src/memoryRead.js";
 import {
   bindWorkspaceMemoryDocument,
   buildMemoryDiff,
   buildMemoryDiffIntent,
   buildWorkspaceMemoryIndex,
+  memoryContentHash,
   memoryDocumentDescriptors,
   parseProjectMemory,
 } from "../src/memoryScope.js";
+import { applyWorkspaceMemory, MemoryApplyError } from "../src/memoryWrite.js";
 
 function semantics(): HostPathSemantics {
   return {
@@ -226,6 +229,14 @@ test("diff intent stays blocked and never claims write authority", () => {
   assert.equal(intent.requiresHumanConfirmation, true);
   assert.equal(intent.currentReadable, true);
   assert.equal(intent.diff.changed, true);
+  assert.equal(intent.baseline.state, "present");
+  assert.equal(intent.baseline.hash, memoryContentHash("a\nb"));
+  assert.equal(intent.proposedHash, memoryContentHash("a\nc"));
+  assert.deepEqual(intent.applyEndpoint, {
+    method: "POST",
+    path: "/api/workspaces/workspace-a/memory/apply",
+    requiresBaselineHash: true,
+  });
 
   const unreadable = buildMemoryDiffIntent({
     workspaceId: "workspace-a",
@@ -238,4 +249,202 @@ test("diff intent stays blocked and never claims write authority", () => {
   assert.equal(unreadable.currentReadable, false);
   assert.equal(unreadable.diff.truncated, true);
   assert.equal(unreadable.diff.lines.length, 0);
+});
+
+test("confirmed apply writes PROJECT_MEMORY.md atomically with an audit", async () => {
+  const root = path.join(os.tmpdir(), `memory-apply-${crypto.randomUUID()}`);
+  fs.mkdirSync(root, { recursive: true });
+  const before = [
+    "# PROJECT MEMORY",
+    "",
+    "## Old decision",
+    "- source: docs/progress.md",
+    "- date: 2026-11-30",
+    "- applies-to: memory",
+    "",
+  ].join("\n");
+  fs.writeFileSync(path.join(root, "PROJECT_MEMORY.md"), before);
+
+  const after = [
+    "# PROJECT MEMORY",
+    "",
+    "## Applied decision",
+    "- source: docs/development-plan.md",
+    "- date: 2026-12-02",
+    "- applies-to: memory apply",
+    "",
+  ].join("\n");
+  const receipt = await applyWorkspaceMemory(
+    { name: "memory apply fixture", kind: "local" },
+    {
+      workspaceId: "workspace-a",
+      projectId: "project-a",
+      hostId: "host-a",
+      root,
+      semantics: semantics(),
+    },
+    {
+      document: "PROJECT_MEMORY.md",
+      content: after,
+      baselineHash: memoryContentHash(before),
+    },
+  );
+
+  assert.equal(receipt.revision, "memory-apply-v1");
+  assert.equal(receipt.applied, true);
+  assert.equal(receipt.confirmation, "explicit_user_confirmation");
+  assert.equal(receipt.writeAuthority, "confirmed_user");
+  assert.equal(receipt.automaticWrite, false);
+  assert.equal(receipt.audit.previouslyPresent, true);
+  assert.equal(receipt.audit.oldHash, memoryContentHash(before));
+  assert.equal(receipt.audit.newHash, memoryContentHash(after));
+  assert.equal(receipt.audit.entryCount, 1);
+  assert.equal(fs.readFileSync(path.join(root, "PROJECT_MEMORY.md"), "utf8"), after);
+  assert.equal(
+    fs.readdirSync(root).filter((entry) => entry.includes(".tmp")).length,
+    0,
+  );
+
+  const repeated = await applyWorkspaceMemory(
+    { name: "memory apply fixture", kind: "local" },
+    { workspaceId: "workspace-a", root, semantics: semantics() },
+    {
+      document: "PROJECT_MEMORY.md",
+      content: before,
+      baselineHash: memoryContentHash(before),
+    },
+  ).catch((error: unknown) => error);
+  assert.ok(repeated instanceof MemoryApplyError);
+  assert.equal(repeated.code, "baseline_mismatch");
+  assert.equal(fs.readFileSync(path.join(root, "PROJECT_MEMORY.md"), "utf8"), after);
+
+  fs.rmSync(path.join(root, "PROJECT_MEMORY.md"));
+  const created = await applyWorkspaceMemory(
+    { name: "memory apply fixture", kind: "local" },
+    { workspaceId: "workspace-a", root, semantics: semantics() },
+    {
+      document: "PROJECT_MEMORY.md",
+      content: "# created\n",
+      baselineHash: "missing",
+    },
+  );
+  assert.equal(created.audit.previouslyPresent, false);
+  assert.equal(created.audit.oldHash, null);
+  assert.equal(fs.readFileSync(path.join(root, "PROJECT_MEMORY.md"), "utf8"), "# created\n");
+
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("apply rejects stale baselines and instruction files without writing", async () => {
+  const root = path.join(os.tmpdir(), `memory-apply-stale-${crypto.randomUUID()}`);
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(path.join(root, "PROJECT_MEMORY.md"), "current\n");
+  fs.writeFileSync(path.join(root, "AGENTS.md"), "rules\n");
+
+  const stale = await applyWorkspaceMemory(
+    { name: "memory apply fixture", kind: "local" },
+    { workspaceId: "workspace-a", root, semantics: semantics() },
+    {
+      document: "PROJECT_MEMORY.md",
+      content: "replacement\n",
+      baselineHash: memoryContentHash("older\n"),
+    },
+  ).catch((error: unknown) => error);
+  assert.ok(stale instanceof MemoryApplyError);
+  assert.equal(stale.code, "baseline_mismatch");
+  assert.equal(stale.currentHash, memoryContentHash("current\n"));
+  assert.equal(fs.readFileSync(path.join(root, "PROJECT_MEMORY.md"), "utf8"), "current\n");
+
+  const rules = await applyWorkspaceMemory(
+    { name: "memory apply fixture", kind: "local" },
+    { workspaceId: "workspace-a", root, semantics: semantics() },
+    {
+      document: "AGENTS.md",
+      content: "changed rules\n",
+      baselineHash: memoryContentHash("rules\n"),
+    },
+  ).catch((error: unknown) => error);
+  assert.ok(rules instanceof MemoryApplyError);
+  assert.equal(rules.code, "rules_not_writable");
+  assert.equal(fs.readFileSync(path.join(root, "AGENTS.md"), "utf8"), "rules\n");
+
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("apply rejects symbolic-link targets that could escape the workspace", async () => {
+  if (process.platform === "win32") return;
+  const root = path.join(os.tmpdir(), `memory-apply-link-${crypto.randomUUID()}`);
+  const outside = path.join(os.tmpdir(), `memory-apply-outside-${crypto.randomUUID()}`);
+  fs.mkdirSync(root, { recursive: true });
+  fs.mkdirSync(outside, { recursive: true });
+  const outsideFile = path.join(outside, "PROJECT_MEMORY.md");
+  fs.writeFileSync(outsideFile, "outside\n");
+  fs.symlinkSync(outsideFile, path.join(root, "PROJECT_MEMORY.md"));
+
+  const blocked = await applyWorkspaceMemory(
+    { name: "memory apply fixture", kind: "local" },
+    { workspaceId: "workspace-a", root, semantics: semantics() },
+    {
+      document: "PROJECT_MEMORY.md",
+      content: "replacement\n",
+      baselineHash: memoryContentHash("outside\n"),
+    },
+  ).catch((error: unknown) => error);
+  assert.ok(blocked instanceof MemoryApplyError);
+  assert.equal(blocked.code, "target_symlink");
+  assert.equal(fs.readFileSync(outsideFile, "utf8"), "outside\n");
+
+  fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(outside, { recursive: true, force: true });
+});
+
+test("apply re-checks a disabled Host and serializes concurrent confirms", async () => {
+  const root = path.join(os.tmpdir(), `memory-apply-race-${crypto.randomUUID()}`);
+  fs.mkdirSync(root, { recursive: true });
+  const before = "initial\n";
+  fs.writeFileSync(path.join(root, "PROJECT_MEMORY.md"), before);
+
+  const disabled = await applyWorkspaceMemory(
+    { name: "memory apply fixture", kind: "local", enabled: false },
+    { workspaceId: "workspace-a", root, semantics: semantics() },
+    {
+      document: "PROJECT_MEMORY.md",
+      content: "disabled\n",
+      baselineHash: memoryContentHash(before),
+    },
+  ).catch((error: unknown) => error);
+  assert.ok(disabled instanceof HostDisabledError);
+  assert.equal(disabled.code, "conflict");
+  assert.equal(fs.readFileSync(path.join(root, "PROJECT_MEMORY.md"), "utf8"), before);
+
+  const after = "once\n";
+  const attempts = await Promise.all([
+    applyWorkspaceMemory(
+      { name: "memory apply fixture", kind: "local" },
+      { workspaceId: "workspace-a", root, semantics: semantics() },
+      {
+        document: "PROJECT_MEMORY.md",
+        content: after,
+        baselineHash: memoryContentHash(before),
+      },
+    ).catch((error: unknown) => error),
+    applyWorkspaceMemory(
+      { name: "memory apply fixture", kind: "local" },
+      { workspaceId: "workspace-a", root, semantics: semantics() },
+      {
+        document: "PROJECT_MEMORY.md",
+        content: after,
+        baselineHash: memoryContentHash(before),
+      },
+    ).catch((error: unknown) => error),
+  ]);
+  assert.equal(attempts.filter((entry) => !(entry instanceof Error)).length, 1);
+  assert.equal(attempts.filter((entry) => entry instanceof MemoryApplyError).length, 1);
+  assert.equal(
+    (attempts.find((entry) => entry instanceof MemoryApplyError) as MemoryApplyError).code,
+    "baseline_mismatch",
+  );
+  assert.equal(fs.readFileSync(path.join(root, "PROJECT_MEMORY.md"), "utf8"), after);
+
+  fs.rmSync(root, { recursive: true, force: true });
 });
