@@ -1,5 +1,23 @@
 # 开发进度
 
+- 2026-12-01 Windows `0.1.12` 可用候选交付（来自 `main` HEAD `c758f39`，含 WP2.3a 项目内
+  新建任务与失败关闭修复）：package/package-lock、`src-tauri/Cargo.toml`/自有
+  `Cargo.lock` package 块与 `src-tauri/tauri.conf.json` 同步到 `0.1.12`；使用交付目录内
+  绝对 `CARGO_TARGET_DIR=artifacts/windows-0.1.12-20261201/.cargo-target` 完成
+  `npm run tauri:build`（日志 `build.log`）。产物：
+  `artifacts/windows-0.1.12-20261201/AI Agent Workspace_0.1.12_x64_en-US.msi` 99,168,855 B
+  （SHA-256 `414cce38227c254191e045dae38294fe9c74948ddfbc2aa0f3e63b449b4bcbd1`）与
+  `AI Agent Workspace_0.1.12_x64-setup.exe` 48,719,328 B
+  （SHA-256 `e78b7d87def336a48c0f79b833cfc94fbab6cd7cc692d3d64f4b39ed6df405ea`），
+  两个包均为 `NotSigned`，`SHA256SUMS.txt` 已生成并与文件一致。
+  隔离验收以显式 `--expected-sha256` 通过 12/12 gate（`accepted=true`）：payload 完整、
+  exe ProductVersion/FileVersion 均为 `0.1.12`、health 200、product 正确、
+  setup required、静态资源与 Edge 首启页通过、stdin 优雅退出、端口释放、临时目录删除；
+  隔离端口 19508。用户 App PID 7620 与既有 8060 Gateway 未触碰，验收子进程无残留。
+  `/api/health.version` 仍固定为旧常量 `0.1.5`，只记录不作为构建身份。这是未签名开发
+  候选，不是正式 Release：尚未注册式安装、卸载/升级、NSIS 运行与真实 Tauri
+  窗口/托盘/快捷键验收。未安装到用户目录、未执行 taskkill、未触碰
+  `target-quick-compose-check/`；artifacts 仍在 `.gitignore` 覆盖范围内，不纳入 Git。
 - 2026-12-01 WP2.3a 项目内新建任务与 Host 范围下沉：Rail 项目头新增项目内 New task 按钮，
   通过 `onNewSession(logicalProjectId)` 把项目上下文传给 `NewSessionDialog`。新增
   `web/src/lib/newSessionScope.ts` 与 `web/test/new-session-scope.test.ts`，按逻辑项目收窄

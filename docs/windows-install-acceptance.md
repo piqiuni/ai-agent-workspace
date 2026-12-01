@@ -1,6 +1,6 @@
 # Windows 安装隔离验收
 
-状态：修订后的隔离验收脚本与 0.1.11 MSI 已通过；注册式安装、签名与真实桌面会话仍未验收。
+状态：修订后的隔离验收脚本与 0.1.12 MSI 已通过；注册式安装、签名与真实桌面会话仍未验收。
 
 ## 目的
 
@@ -69,22 +69,29 @@ health ok、product 正确、setup required、静态/浏览器 UI、`termination
   读取、创建或删除 `%LOCALAPPDATA%` 的代码路径，也不执行 `taskkill`。
 - 不读取真实用户数据，不触碰 `target-quick-compose-check/`。
 
-## 2026-12-01 最终验收
+## 2026-12-01 0.1.12 最终验收
 
-- 包：`AI Agent Workspace_0.1.11_x64_en-US.msi`，97,873,490 B，
-  SHA-256 `92ab121ac681f2c25495397cedd21d7a655f9ccae5c019e3b444dbcf842288d3`，
+- 候选来自 `main` HEAD `c758f39`，版本提升到 `0.1.12`（package/package-lock、
+  `src-tauri/Cargo.toml`/自有 `Cargo.lock` package 块、`src-tauri/tauri.conf.json`）。
+- 包：`AI Agent Workspace_0.1.12_x64_en-US.msi`，99,168,855 B，
+  SHA-256 `414cce38227c254191e045dae38294fe9c74948ddfbc2aa0f3e63b449b4bcbd1`，
   与单独传入的 `--expected-sha256` 一致；Authenticode 为 `NotSigned`。
-- MSI 行政解包 payload 完整；exe `ProductVersion` 和 `FileVersion` 均为 `0.1.11`，
+  NSIS `AI Agent Workspace_0.1.12_x64-setup.exe` 48,719,328 B，
+  SHA-256 `e78b7d87def336a48c0f79b833cfc94fbab6cd7cc692d3d64f4b39ed6df405ea`，
+  同样未签名且本轮未运行。
+- MSI 行政解包 payload 完整；exe `ProductVersion` 和 `FileVersion` 均为 `0.1.12`，
   分别通过版本 gate。
-- 隔离 Gateway 使用临时数据目录和端口 `20157`；health 200、product 正确，
+- 隔离 Gateway 使用临时数据目录和端口 `19508`；health 200、product 正确，
   `/api/auth/setup-status` 返回 `required=true`。health 的 `version` 目前仍硬编码为
   `0.1.5`，只记录、不作为构建身份或验收 gate。
 - 静态资源 2/2 成功；Edge 首启页面渲染成功（2 个密码输入框、无 pageerror）。
 - Gateway 通过 stdin 优雅退出，端口释放，临时目录删除；PID 7620 与既有 8060
   Gateway 保持不变，验收子进程无残留。
 - shell launch 报告为 `unsupported`（Tauri 固定数据目录无法隔离），没有启动 App。
-- 定向验收脚本测试 9/9、`npm test` 381/381、`npm run typecheck` 和
+- 定向验收脚本测试 9/9、`npm test` 387/387、`npm run typecheck` 和
   `git diff --check` 通过。`--mode dry-run` 输出 `DIAGNOSTIC`、`accepted=false`。
+- 0.1.11 候选（97,873,490 B，SHA-256 `92ab121a…f842288d3`）曾在同一脚本下通过；
+  本轮 0.1.12 取代其为最新可试用候选。
 - 同目录 NSIS `.exe` 未运行；没有做注册式 MSI/NSIS 安装、卸载、升级或真实 Tauri
   WebView/托盘/快捷键运行验收。因此这是通过隔离 payload 验收的**未签名开发候选**，
   不等同正式 Windows Release。
