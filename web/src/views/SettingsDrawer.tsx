@@ -3,11 +3,14 @@ import {
   Bot,
   Copy,
   FileDiff,
+  FlaskConical,
+  FolderOpen,
   Globe,
   KeyRound,
   LogOut,
   Pencil,
   Plus,
+  Power,
   RefreshCw,
   Server,
   ShieldCheck,
@@ -15,6 +18,7 @@ import {
   Type,
   UserRound,
   Users,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -23,14 +27,14 @@ import {
   type AgentInfo,
   type DevicePairingDescriptor,
   type Host,
-  type HostConfigInventory,
   type HostTelemetry,
   type LogicalProject,
   type ProbeResult,
   type RemoteEntryDescriptor,
   type User,
 } from '../lib/api';
-import { desktopBridge } from '../lib/desktop';
+import { desktopBridge, type GatewayStatus } from '../lib/desktop';
+import { describeDiagnostics, QUIT_APP_CONFIRMATION } from '../lib/diagnostics';
 import { describeDevicePairingView, pairingIntentError } from '../lib/devicePairing';
 import {
   batchItems,
@@ -86,6 +90,7 @@ export function SettingsDrawer({
   onAttentionMutedChange,
   onSignedOut,
   onNewSession,
+  onDelegateTask,
 }: {
   user: User;
   hosts: Host[];
@@ -98,6 +103,7 @@ export function SettingsDrawer({
   onAttentionMutedChange: (muted: boolean) => void;
   onSignedOut: () => void;
   onNewSession: (projectId: string) => void;
+  onDelegateTask: () => void;
 }) {
   const admin = user.role === 'admin';
   const [users, setUsers] = useState<User[]>([]);
@@ -124,8 +130,14 @@ export function SettingsDrawer({
   const [devicePairing, setDevicePairing] = useState<DevicePairingDescriptor | null>(null);
   const [devicePairingError, setDevicePairingError] = useState('');
   const [pairingBusy, setPairingBusy] = useState(false);
+  const [gatewayStatus, setGatewayStatus] = useState<GatewayStatus | null>(null);
+  const [gatewayBusy, setGatewayBusy] = useState(false);
+  const [gatewayError, setGatewayError] = useState('');
+  const [logsError, setLogsError] = useState('');
+  const [quitConfirm, setQuitConfirm] = useState(false);
+  const [quitBusy, setQuitBusy] = useState(false);
+  const [quitError, setQuitError] = useState('');
   const [telemetry, setTelemetry] = useState<Record<string, HostTelemetry | null>>({});
-  const [hostInventory, setHostInventory] = useState<Record<string, HostConfigInventory | null>>({});
   const [probes, setProbes] = useState<Record<string, ProbeResult>>({});
   const [samplingResources, setSamplingResources] = useState(false);
   const [probeBusyId, setProbeBusyId] = useState<string | null>(null);
@@ -141,20 +153,20 @@ export function SettingsDrawer({
     setHostOverlay((current) => reconcileHostOverlay(hosts, current));
   }, [hosts]);
 
-  const readInventory = async (id: string) => {
-    try {
-      const inventory = await api.hostConfigInventory(id);
-      setHostInventory((current) => ({ ...current, [id]: inventory }));
-    } catch {
-      setHostInventory((current) => ({ ...current, [id]: null }));
-    }
-  };
-
-  // Passive, per-row inventory. The response is not sampled or revalidated.
   useEffect(() => {
-    const pending = displayHosts.filter((host) => hostInventory[host.id] === undefined);
-    for (const host of pending) void readInventory(host.id);
-  }, [hosts]);
+    let active = true;
+    void desktopBridge
+      .gatewayStatus()
+      .then((status) => {
+        if (active) setGatewayStatus(status);
+      })
+      .catch(() => {
+        if (active) setGatewayStatus(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const toggleHost = async (base: Host, host: Host) => {
     setBusy(true);
@@ -162,7 +174,6 @@ export function SettingsDrawer({
     try {
       const updated = await onSetHostEnabled(host, host.enabled === false);
       setHostOverlay((current) => recordHostOverlay(current, base, updated));
-      void readInventory(updated.id);
       if (updated.enabled !== false) {
         try {
           const sample = await api.hostTelemetry(updated.id);
@@ -338,6 +349,49 @@ export function SettingsDrawer({
     }
   };
 
+  const restartGateway = async () => {
+    if (!desktopBridge.hasNativeShell) return;
+    setGatewayBusy(true);
+    setGatewayError('');
+    try {
+      const status = await desktopBridge.restartGateway();
+      if (!status) throw new Error('Gateway did not report a status');
+      setGatewayStatus(status);
+      if (status.phase === 'failed') {
+        setGatewayError(status.message ?? 'Gateway restart failed');
+      }
+    } catch (cause) {
+      setGatewayError(messageOf(cause, 'Could not restart Gateway'));
+    } finally {
+      setGatewayBusy(false);
+    }
+  };
+
+  const openLogs = async () => {
+    setLogsError('');
+    const result = await desktopBridge.openLogsDir();
+    if (!result) {
+      setLogsError('Logs are only available in the desktop app');
+      return;
+    }
+    if (!result.ok) {
+      setLogsError(result.error?.message ?? 'Could not open the logs folder');
+    }
+  };
+
+  const quitApp = async () => {
+    setQuitBusy(true);
+    setQuitError('');
+    try {
+      const accepted = await desktopBridge.quitApp();
+      if (!accepted) setQuitError('Quit is only available in the desktop app');
+    } catch (cause) {
+      setQuitError(messageOf(cause, 'Could not quit the app'));
+    } finally {
+      setQuitBusy(false);
+    }
+  };
+
   useEffect(() => {
     if (!admin) return;
     let active = true;
@@ -420,6 +474,7 @@ export function SettingsDrawer({
   };
 
   const pairingView = devicePairing ? describeDevicePairingView(devicePairing) : null;
+  const diagnostics = describeDiagnostics(gatewayStatus, desktopBridge.hasNativeShell);
 
   return (
     <div className="settings-layer" role="presentation">
@@ -476,6 +531,91 @@ export function SettingsDrawer({
                 <span className="toggle-knob" aria-hidden="true" />
               </button>
             </div>
+          </section>
+
+          <section className="settings-section">
+            <div className="settings-section-head">
+              <Wrench size={13} aria-hidden="true" />
+              <h3 className="settings-section-title">Diagnostics</h3>
+              <span className="settings-section-count">{diagnostics.phase}</span>
+            </div>
+            <div className="remote-entry-list">
+              {diagnostics.rows.map((row) => (
+                <div className="remote-entry-row" key={row.label}>
+                  <span className="remote-entry-label">{row.label}</span>
+                  <span
+                    className={`remote-entry-value${
+                      row.tone === 'warn' ? ' remote-entry-value--warn' : ''
+                    }`}
+                  >
+                    {row.value}
+                  </span>
+                </div>
+              ))}
+            </div>
+            {desktopBridge.hasNativeShell ? (
+              <div className="settings-pref-row diagnostics-actions">
+                <button
+                  type="button"
+                  className="button button--small button--ghost"
+                  disabled={gatewayBusy}
+                  onClick={() => void restartGateway()}
+                >
+                  {gatewayBusy ? (
+                    <Spinner size={12} />
+                  ) : (
+                    <RefreshCw size={12} aria-hidden="true" />
+                  )}
+                  Restart Gateway
+                </button>
+                <button
+                  type="button"
+                  className="button button--small button--ghost"
+                  onClick={() => void openLogs()}
+                >
+                  <FolderOpen size={12} aria-hidden="true" />
+                  Open logs
+                </button>
+                <button
+                  type="button"
+                  className="button button--small button--danger"
+                  onClick={() => {
+                    setQuitError('');
+                    setQuitConfirm(true);
+                  }}
+                >
+                  <Power size={12} aria-hidden="true" />
+                  Quit app
+                </button>
+              </div>
+            ) : (
+              <div className="settings-loading">
+                Native app commands are unavailable in the browser preview.
+              </div>
+            )}
+            <FieldError>{gatewayError || logsError}</FieldError>
+            {quitConfirm ? (
+              <div className="confirm-bar">
+                <span>{QUIT_APP_CONFIRMATION}</span>
+                <button
+                  type="button"
+                  className="button button--small"
+                  onClick={() => setQuitConfirm(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="button button--small button--danger"
+                  disabled={quitBusy}
+                  onClick={() => void quitApp()}
+                >
+                  {quitBusy ? <Spinner size={12} /> : <Power size={12} aria-hidden="true" />}
+                  Quit and stop Gateway
+                </button>
+              </div>
+            ) : null}
+            <FieldError>{quitError}</FieldError>
           </section>
 
           <section className="settings-section">
@@ -598,11 +738,27 @@ export function SettingsDrawer({
             </div>
           </section>
 
-          <section className="settings-section">
+          <section className="settings-section" data-settings-section="labs">
             <div className="settings-section-head">
-              <FileDiff size={13} aria-hidden="true" />
-              <h3 className="settings-section-title">Delegations</h3>
+              <FlaskConical size={13} aria-hidden="true" />
+              <h3 className="settings-section-title">Labs</h3>
+              <span className="settings-section-count">review-only</span>
             </div>
+            <div className="settings-pref-row">
+              <span className="settings-pref-label">Delegate task</span>
+              <button
+                type="button"
+                className="button button--small button--ghost settings-head-action"
+                title="Creates a review plan only; it does not run an agent."
+                onClick={onDelegateTask}
+              >
+                <FileDiff size={12} aria-hidden="true" />
+                Plan
+              </button>
+            </div>
+            <p className="settings-note">
+              Creates a review plan only; it does not run an agent.
+            </p>
             <div className="settings-pref-row">
               <span className="settings-pref-label">Execution diffs</span>
               <button
@@ -687,13 +843,6 @@ export function SettingsDrawer({
                   const telemetryStatus = effectiveTelemetryStatus(sample);
                   const probe = probeSummary(probes[host.id] ?? null);
                   const trouble = hostTrouble(current);
-                  const inventory = hostInventory[current.id];
-                  const localOnlyFields = inventory?.fields
-                    .filter((field) => field.class === 'local-only')
-                    .map((field) => field.field);
-                  const syncableFields = inventory?.fields
-                    .filter((field) => field.class === 'syncable')
-                    .map((field) => field.field);
                   return (
                     <div
                       className={`host-item${enabled ? '' : ' host-item--off'}`}
@@ -729,25 +878,6 @@ export function SettingsDrawer({
                             </span>
                           ) : null}
                         </div>
-                        {inventory ? (
-                          <div className="host-meta host-inventory-meta">
-                            <span className="chip" title="Host configuration revision">
-                              rev {inventory.configRevision}
-                            </span>
-                            <span
-                              className="chip"
-                              title={`Local only: ${(localOnlyFields ?? []).join(', ')}`}
-                            >
-                              {(localOnlyFields ?? []).length} local-only
-                            </span>
-                            <span
-                              className="chip"
-                              title={`Syncable suggestions: ${(syncableFields ?? []).join(', ')}`}
-                            >
-                              {(syncableFields ?? []).length} syncable
-                            </span>
-                          </div>
-                        ) : null}
                         {enabled ? (
                           <div className="host-meta">
                             {telemetryStatus ? (

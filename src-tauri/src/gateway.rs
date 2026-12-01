@@ -28,6 +28,10 @@ pub struct GatewayStatus {
     pub log_path: String,
     pub base_url: Option<String>,
     pub managed: bool,
+    /// Version reported by the Gateway `/api/health` endpoint.
+    pub version: Option<String>,
+    /// Desktop shell product version, independent of the Gateway process.
+    pub product_version: String,
 }
 
 impl GatewayStatus {
@@ -38,6 +42,8 @@ impl GatewayStatus {
             log_path: log_path.to_string(),
             base_url: Some(base_url.to_string()),
             managed: false,
+            version: None,
+            product_version: product_version(),
         }
     }
 
@@ -48,8 +54,14 @@ impl GatewayStatus {
             log_path: log_path.to_string(),
             base_url,
             managed: false,
+            version: None,
+            product_version: product_version(),
         }
     }
+}
+
+fn product_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
 }
 
 pub struct GatewayManager {
@@ -71,6 +83,8 @@ impl Default for GatewayManager {
                 log_path: String::new(),
                 base_url: Some(format!("http://127.0.0.1:{DEFAULT_PORT}")),
                 managed: false,
+                version: None,
+                product_version: product_version(),
             },
         }
     }
@@ -103,13 +117,15 @@ impl GatewayManager {
             .map_err(|error| format!("Cannot create Gateway log directory: {error}"))?;
 
         match probe_gateway(self.port) {
-            ProbeResult::Healthy => {
+            ProbeResult::Healthy { version } => {
                 self.status = GatewayStatus {
                     phase: "ready".to_string(),
                     message: Some("Using an already-running local Gateway.".to_string()),
                     log_path: log_path.to_string_lossy().into_owned(),
                     base_url: Some(base_url),
                     managed: false,
+                    version,
+                    product_version: product_version(),
                 };
                 return Ok(());
             }
@@ -208,13 +224,15 @@ impl GatewayManager {
             }
 
             match probe_gateway(self.port) {
-                ProbeResult::Healthy => {
+                ProbeResult::Healthy { version } => {
                     self.status = GatewayStatus {
                         phase: "ready".to_string(),
                         message: None,
                         log_path: self.status.log_path.clone(),
                         base_url: Some(base_url),
                         managed: true,
+                        version,
+                        product_version: product_version(),
                     };
                     append_log(&self.status.log_path, "Gateway health check passed");
                     return Ok(());
@@ -567,7 +585,7 @@ fn normal_process_path(path: PathBuf) -> PathBuf {
 }
 
 enum ProbeResult {
-    Healthy,
+    Healthy { version: Option<String> },
     Unavailable,
     Conflict(String),
 }
@@ -618,17 +636,112 @@ fn probe_gateway(port: u16) -> ProbeResult {
         .lines()
         .next()
         .is_some_and(|line| line.starts_with("HTTP/1.1 200 ") || line.starts_with("HTTP/1.0 200 "));
-    let body_ok = serde_json::from_str::<serde_json::Value>(body)
-        .ok()
-        .is_some_and(|value| {
-            value.get("ok").and_then(serde_json::Value::as_bool) == Some(true)
-                && value.get("product").and_then(serde_json::Value::as_str)
-                    == Some("ai-agent-workspace")
-        });
+    let parsed = serde_json::from_str::<serde_json::Value>(body).ok();
+    let body_ok = parsed.as_ref().is_some_and(|value| {
+        value.get("ok").and_then(serde_json::Value::as_bool) == Some(true)
+            && value.get("product").and_then(serde_json::Value::as_str)
+                == Some("ai-agent-workspace")
+    });
+    let version = parsed
+        .as_ref()
+        .and_then(|value| value.get("version"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
     if status_ok && body_ok {
-        ProbeResult::Healthy
+        ProbeResult::Healthy { version }
     } else {
         ProbeResult::Conflict(format!("Port {port} is occupied by a non-Gateway service"))
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogsDirOutcome {
+    pub ok: bool,
+    pub path: Option<String>,
+    pub error: Option<LogsDirError>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogsDirError {
+    pub code: String,
+    pub message: String,
+}
+
+/// Open the Gateway log directory with the platform's file browser. The path is
+/// always derived from the application data directory, never from the caller.
+pub fn open_logs_dir(app: &AppHandle) -> LogsDirOutcome {
+    let dir = match app.path().app_local_data_dir() {
+        Ok(dir) => dir.join("logs"),
+        Err(error) => {
+            return logs_dir_error(
+                "app_data_unavailable",
+                format!("Cannot resolve app data directory: {error}"),
+            );
+        }
+    };
+    if let Err(error) = fs::create_dir_all(&dir) {
+        return logs_dir_error(
+            "create_failed",
+            format!("Cannot create Gateway log directory: {error}"),
+        );
+    }
+
+    let path = normal_process_path(dir);
+    if let Err(error) = open_with_system_shell(&path) {
+        return logs_dir_error(
+            "open_failed",
+            format!("Could not open {}: {error}", path.display()),
+        );
+    }
+    LogsDirOutcome {
+        ok: true,
+        path: Some(path.to_string_lossy().into_owned()),
+        error: None,
+    }
+}
+
+fn logs_dir_error(code: &str, message: String) -> LogsDirOutcome {
+    LogsDirOutcome {
+        ok: false,
+        path: None,
+        error: Some(LogsDirError {
+            code: code.to_string(),
+            message,
+        }),
+    }
+}
+
+fn open_with_system_shell(path: &PathBuf) -> std::io::Result<()> {
+    let mut command = if cfg!(target_os = "windows") {
+        Command::new("explorer.exe")
+    } else if cfg!(target_os = "macos") {
+        Command::new("open")
+    } else {
+        Command::new("xdg-open")
+    };
+    command.arg(path).spawn().map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gateway_status_exposes_diagnostics_fields() {
+        let status = GatewayStatus {
+            phase: "ready".to_string(),
+            message: None,
+            log_path: "logs/gateway.log".to_string(),
+            base_url: Some("http://127.0.0.1:8060".to_string()),
+            managed: true,
+            version: Some("0.1.22".to_string()),
+            product_version: product_version(),
+        };
+        let value = serde_json::to_value(&status).expect("GatewayStatus must serialize");
+        assert_eq!(value["version"], "0.1.22");
+        assert_eq!(value["productVersion"], product_version());
     }
 }
 

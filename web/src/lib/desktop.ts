@@ -10,6 +10,16 @@ export interface GatewayStatus {
   logPath: string;
   baseUrl: string | null;
   managed: boolean;
+  /** Version reported by the Gateway `/api/health` endpoint. */
+  version: string | null;
+  /** Desktop shell product version. */
+  productVersion: string | null;
+}
+
+export interface OpenLogsResult {
+  ok: boolean;
+  path: string | null;
+  error: { code: string; message: string } | null;
 }
 
 /**
@@ -27,10 +37,16 @@ export interface AttentionSnapshot {
 
 export interface DesktopBridge {
   storage: KeyValueStore;
+  /** True only when the native Tauri shell owns this WebView. */
+  hasNativeShell: boolean;
   copyText(text: string): Promise<void>;
   openExternal(url: string): void;
   gatewayStatus?: () => Promise<GatewayStatus | null>;
   restartGateway?: () => Promise<GatewayStatus | null>;
+  /** Native quit path; false means the command is unavailable. */
+  quitApp?: () => Promise<boolean>;
+  /** Open the Gateway log directory through the platform file browser. */
+  openLogsDir?: () => Promise<OpenLogsResult | null>;
   hideQuickCompose?: () => Promise<void>;
   /** Latest native attention snapshot, used to seed the badge after a reload. */
   attentionSnapshot?: () => Promise<AttentionSnapshot | null>;
@@ -47,6 +63,7 @@ export function createBrowserDesktopBridge(target?: Window): DesktopBridge {
   const browserWindow = target ?? (typeof window === 'undefined' ? undefined : window);
 
   return {
+    hasNativeShell: false,
     storage: {
       getItem(key) {
         return browserWindow?.localStorage.getItem(key) ?? null;
@@ -81,12 +98,19 @@ export function configureDesktopBridge(bridge: DesktopBridge): void {
   activeDesktopBridge = bridge;
 }
 
-export async function configureDesktopRuntime(): Promise<void> {
-  const { invoke, isTauri } = await import('@tauri-apps/api/core');
-  if (!isTauri()) return;
+export type InvokeCommand = <T>(
+  command: string,
+  args?: Record<string, unknown>,
+) => Promise<T>;
 
-  configureDesktopBridge({
+/**
+ * Build the native bridge from an injected `invoke` so command mapping stays
+ * unit-testable without a running Tauri WebView.
+ */
+export function createTauriDesktopBridge(invoke: InvokeCommand): DesktopBridge {
+  return {
     ...createBrowserDesktopBridge(),
+    hasNativeShell: true,
     async gatewayStatus() {
       try {
         return await invoke<GatewayStatus>('gateway_status');
@@ -104,6 +128,30 @@ export async function configureDesktopRuntime(): Promise<void> {
           logPath: '',
           baseUrl: null,
           managed: false,
+          version: null,
+          productVersion: null,
+        };
+      }
+    },
+    async quitApp() {
+      try {
+        await invoke('quit_app');
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    async openLogsDir() {
+      try {
+        return await invoke<OpenLogsResult>('open_logs_dir');
+      } catch (cause) {
+        return {
+          ok: false,
+          path: null,
+          error: {
+            code: 'invoke_failed',
+            message: cause instanceof Error ? cause.message : String(cause),
+          },
         };
       }
     },
@@ -154,10 +202,21 @@ export async function configureDesktopRuntime(): Promise<void> {
         return false;
       }
     },
-  });
+  };
+}
+
+export async function configureDesktopRuntime(): Promise<void> {
+  const { invoke, isTauri } = await import('@tauri-apps/api/core');
+  if (!isTauri()) return;
+
+  configureDesktopBridge(createTauriDesktopBridge(invoke));
 }
 
 type DesktopBridgeReady = DesktopBridge & {
+  gatewayStatus: () => Promise<GatewayStatus | null>;
+  restartGateway: () => Promise<GatewayStatus | null>;
+  quitApp: () => Promise<boolean>;
+  openLogsDir: () => Promise<OpenLogsResult | null>;
   attentionSnapshot: () => Promise<AttentionSnapshot | null>;
   setAttentionMuted: (muted: boolean) => Promise<void>;
   serveAttention: (handler: (snapshot: AttentionSnapshot) => void) => Promise<() => void>;
@@ -166,6 +225,9 @@ type DesktopBridgeReady = DesktopBridge & {
 };
 
 export const desktopBridge: DesktopBridgeReady = {
+  get hasNativeShell() {
+    return activeDesktopBridge.hasNativeShell;
+  },
   storage: {
     getItem: (key) => activeDesktopBridge.storage.getItem(key),
     setItem: (key, value) => activeDesktopBridge.storage.setItem(key, value),
@@ -175,6 +237,8 @@ export const desktopBridge: DesktopBridgeReady = {
   openExternal: (url) => activeDesktopBridge.openExternal(url),
   gatewayStatus: () => activeDesktopBridge.gatewayStatus?.() ?? Promise.resolve(null),
   restartGateway: () => activeDesktopBridge.restartGateway?.() ?? Promise.resolve(null),
+  quitApp: () => activeDesktopBridge.quitApp?.() ?? Promise.resolve(false),
+  openLogsDir: () => activeDesktopBridge.openLogsDir?.() ?? Promise.resolve(null),
   hideQuickCompose: () => activeDesktopBridge.hideQuickCompose?.() ?? Promise.resolve(),
   attentionSnapshot: () =>
     activeDesktopBridge.attentionSnapshot?.() ?? Promise.resolve(null),

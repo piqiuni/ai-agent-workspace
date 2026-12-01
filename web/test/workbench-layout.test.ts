@@ -12,6 +12,7 @@ import type { RailProps } from "../src/components/Rail";
 // The tsx test loader uses the classic JSX transform, while Vite uses react-jsx.
 Object.assign(globalThis, { React });
 const { Rail } = await import("../src/components/Rail");
+const { SettingsDrawer } = await import("../src/views/SettingsDrawer");
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const styles = ["theme.css", "components.css"]
@@ -101,6 +102,25 @@ function renderRail(
   );
 }
 
+function renderLabsDrawer(host: ReturnType<typeof host>) {
+  return renderToStaticMarkup(
+    createElement(SettingsDrawer, {
+      user: { id: "user-1", username: "layout", role: "member" },
+      hosts: [host],
+      logicalProjects: [],
+      onLogicalProjectsChange: () => {},
+      onSetHostEnabled: async () => host,
+      onAddHost: () => {},
+      onEditHost: () => {},
+      onClose: () => {},
+      onAttentionMutedChange: () => {},
+      onSignedOut: () => {},
+      onNewSession: () => {},
+      onDelegateTask: () => {},
+    }),
+  );
+}
+
 test("rail hierarchy and compact workbench controls hold their layout", async (context) => {
   let browser;
   try {
@@ -161,6 +181,11 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
         (element) => getComputedStyle(element).fontWeight,
       ),
       "400",
+    );
+    assert.equal(
+      await page.locator(".rail").getByRole("button", { name: "Delegate task", exact: true }).count(),
+      0,
+      "the desktop rail has no Delegate task primary action",
     );
 
     const selectedRail = renderRail(
@@ -243,6 +268,14 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
     );
     await render(`<div style="width:390px">${drawerSearchRail}</div>`, 390);
     assert.equal(await page.locator(".rail-list .empty-state button").innerText(), "Clear search");
+    assert.equal(
+      await page
+        .locator(".rail--drawer")
+        .getByRole("button", { name: "Delegate task", exact: true })
+        .count(),
+      0,
+      "the phone drawer has no Delegate task primary action",
+    );
 
     const inheritedArchive = session("child", "Inherited archive", "/work/alpha", now);
     inheritedArchive.archived = true;
@@ -374,6 +407,14 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
       await touchPage.setContent(
         `<style>${styles}</style><div class="drawer-layer">${drawer}</div>`,
       );
+      assert.equal(
+        await touchPage
+          .locator(".rail--drawer")
+          .getByRole("button", { name: "Delegate task", exact: true })
+          .count(),
+        0,
+        "the tablet touch drawer has no Delegate task primary action",
+      );
       const closeBox = await touchPage.locator('[title="Close sessions"]').boundingBox();
       assert.ok(closeBox && closeBox.width >= 44 && closeBox.height >= 44);
       const drawerTitle = touchPage.locator(".rail--drawer .rail-title");
@@ -402,6 +443,14 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
         true,
         "820px drawer must not overflow horizontally",
       );
+      await touchPage.setContent(`<style>${styles}</style>${renderLabsDrawer(singleHost)}`);
+      const tabletLabs = touchPage.locator('[data-settings-section="labs"]');
+      assert.equal(
+        await tabletLabs.getByRole("button", { name: "Plan", exact: true }).count(),
+        1,
+        "the tablet touch Labs section keeps the review-only planner",
+      );
+      assert.match(await tabletLabs.innerText(), /Creates a review plan only; it does not run an agent\./);
       await touchPage.setViewportSize({ width: 390, height: 844 });
 
       const touchRail = renderToStaticMarkup(
@@ -597,8 +646,8 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
           createElement(
             "div",
             { className: "settings-section-head" },
-            createElement("h3", { className: "settings-section-title" }, "Delegations"),
-            createElement("span", { className: "settings-section-count" }, "read-only"),
+            createElement("h3", { className: "settings-section-title" }, "Labs"),
+            createElement("span", { className: "settings-section-count" }, "review-only"),
           ),
           createElement(
             "div",
@@ -616,6 +665,21 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
     assert.equal(labelLines, 1, "settings labels must stay on one line");
     const countChip = await page.locator(".settings-section-count").boundingBox();
     assert.ok(countChip && countChip.height === 16, "section status must use the compact chip");
+
+    await render(renderLabsDrawer(singleHost), 1440);
+    const labs = page.locator('[data-settings-section="labs"]');
+    assert.equal(await labs.count(), 1, "Settings keeps a Labs section");
+    assert.equal(await labs.getByRole("heading", { level: 3 }).textContent(), "Labs");
+    assert.equal(
+      await labs.getByRole("button", { name: "Plan", exact: true }).count(),
+      1,
+      "the review-only delegation planner stays reachable from Labs",
+    );
+    assert.match(
+      await labs.innerText(),
+      /Creates a review plan only; it does not run an agent\./,
+      "Labs must spell out that the planner does not run an agent",
+    );
   } finally {
     await browser.close();
   }

@@ -1324,10 +1324,6 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         });
     },
     onNewSession: openNewSession,
-    onDelegateTask: () => {
-      setDrawerOpen(false);
-      setDelegationComposeOpen(true);
-    },
     onOpenInbox: () => {
       setDrawerOpen(false);
       setInboxOpen(true);
@@ -2044,6 +2040,9 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           }}
           onNewSession={(projectId) => openNewSession(projectId)}
           onSignedOut={onSignedOut}
+          onDelegateTask={() => {
+            setDelegationComposeOpen(true);
+          }}
         />
       ) : null}
 

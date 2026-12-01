@@ -422,7 +422,11 @@ async function verifyTabletTouch(browser, url, storageState) {
     await projectActions.click();
     const projectActionMenu = page.locator("#rail-project-actions-menu");
     await projectActionMenu.waitFor();
-    assert.equal(await projectActionMenu.locator("button").count(), 2);
+    assert.equal(
+      await projectActionMenu.locator("button").count(),
+      1,
+      "the drawer overflow keeps only Daily Driver actions",
+    );
     const projectActionBox = await projectActionMenu.boundingBox();
     assert.ok(projectActionBox, "drawer overflow menu must render");
     assert.ok(

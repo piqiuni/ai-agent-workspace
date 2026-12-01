@@ -23,6 +23,19 @@ fn restart_gateway(app: tauri::AppHandle, state: State<'_, GatewayState>) -> Gat
 }
 
 #[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    // `AppHandle::exit` follows the normal RunEvent::Exit path, where the
+    // `app.run` callback stops the managed Gateway. Repeated calls are safe:
+    // the process is already exiting.
+    app.exit(0);
+}
+
+#[tauri::command]
+fn open_logs_dir(app: tauri::AppHandle) -> gateway::LogsDirOutcome {
+    gateway::open_logs_dir(&app)
+}
+
+#[tauri::command]
 fn hide_quick_compose(
     app: tauri::AppHandle,
     state: State<'_, GatewayState>,
@@ -94,6 +107,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             gateway_status,
             restart_gateway,
+            quit_app,
+            open_logs_dir,
             hide_quick_compose,
             attention::attention_snapshot,
             attention::set_attention_muted,

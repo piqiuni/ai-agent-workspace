@@ -1,9 +1,11 @@
 [[permission]]
 identifier = "allow-desktop-bridge"
-description = "Allows the UI to read and restart the Gateway, hide Quick Compose, read or mute tray attention counts, and consume Activity navigation."
+description = "Allows the UI to read, restart or quit the Gateway, open its logs, hide Quick Compose, read or mute tray attention counts, and consume Activity navigation."
 commands.allow = [
   "gateway_status",
   "restart_gateway",
+  "quit_app",
+  "open_logs_dir",
   "hide_quick_compose",
   "attention_snapshot",
   "set_attention_muted",

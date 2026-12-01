@@ -62,30 +62,63 @@ async function checkViewport(
   const context = await browser.newContext({
     storageState,
     viewport: { width, height: width === 390 ? 844 : 1000 },
+    hasTouch: width === 820,
   });
   const page = await context.newPage();
   page.setDefaultTimeout(12_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(url);
-  if (width === 1440) {
-    await page.locator(".rail").getByRole("button", { name: "Delegate task", exact: true }).click();
-    let compose = page.getByRole("dialog", { name: "Delegate task" });
-    await compose.waitFor();
-    await compose.getByText("Plan only", { exact: true }).waitFor();
-    const focusInsideDialog = () =>
-      compose.evaluate((element) => element.contains(document.activeElement));
-    assert.ok(await focusInsideDialog(), "dialog should focus a control on open");
-    await page.keyboard.press("Escape");
-    await compose.waitFor({ state: "detached" });
-    assert.equal(
-      await page.evaluate(() => document.activeElement?.getAttribute("aria-label")),
-      "Delegate task",
-      "Escape should restore focus to the trigger",
+  if (width === 390) {
+    await page.locator(".mobile-menu").click();
+    await page.locator(".rail--drawer").getByRole("button", { name: "Settings" }).click();
+  } else {
+    await page.getByRole("button", { name: "Settings" }).click();
+  }
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.waitFor();
+  assert.equal(
+    await page
+      .locator(".rail")
+      .getByRole("button", { name: "Delegate task", exact: true })
+      .count(),
+    0,
+    "Delegate task must not be a rail primary action",
+  );
+  const labs = settings.locator('[data-settings-section="labs"]');
+  await labs
+    .getByText("Creates a review plan only; it does not run an agent.", { exact: true })
+    .waitFor();
+  const openPlanner = labs.getByRole("button", { name: "Plan", exact: true });
+  await openPlanner.click();
+  let compose = page.getByRole("dialog", { name: "Delegate task" });
+  await compose.waitFor();
+  await compose.getByText("Plan only", { exact: true }).waitFor();
+  const focusInsideDialog = () =>
+    compose.evaluate((element) => element.contains(document.activeElement));
+  assert.ok(await focusInsideDialog(), "dialog should focus a control on open");
+  await page.keyboard.press("Escape");
+  await compose.waitFor({ state: "detached" });
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.textContent?.trim()),
+    "Plan",
+    "Escape should restore focus to the Labs planner",
+  );
+  await openPlanner.click();
+  compose = page.getByRole("dialog", { name: "Delegate task" });
+  await compose.waitFor();
+  if (width === 390) {
+    const composeMetrics = await compose.evaluate((element) => ({
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+    }));
+    assert.ok(
+      composeMetrics.scrollWidth <= composeMetrics.clientWidth + 1,
+      JSON.stringify(composeMetrics),
     );
-    await page.locator(".rail").getByRole("button", { name: "Delegate task", exact: true }).click();
-    compose = page.getByRole("dialog", { name: "Delegate task" });
-    await compose.waitFor();
+    await compose.getByRole("button", { name: "Cancel" }).click();
+    await compose.waitFor({ state: "detached" });
+  } else {
     await compose.getByRole("button", { name: "Cancel" }).focus();
     await page.keyboard.press("Tab");
     assert.ok(await focusInsideDialog(), "Tab should stay inside the dialog");
@@ -118,29 +151,6 @@ async function checkViewport(
     await review.getByRole("button", { name: "Close delegation review" }).click();
     await review.waitFor({ state: "detached" });
   }
-  if (width === 390) {
-    await page.locator(".mobile-menu").click();
-    const drawer = page.locator(".rail--drawer");
-    await drawer.getByRole("button", { name: "Delegate task", exact: true }).click();
-    const compose = page.getByRole("dialog", { name: "Delegate task" });
-    await compose.waitFor();
-    const composeMetrics = await compose.evaluate((element) => ({
-      scrollWidth: element.scrollWidth,
-      clientWidth: element.clientWidth,
-    }));
-    assert.ok(
-      composeMetrics.scrollWidth <= composeMetrics.clientWidth + 1,
-      JSON.stringify(composeMetrics),
-    );
-    await compose.getByRole("button", { name: "Cancel" }).click();
-    await compose.waitFor({ state: "detached" });
-    await page.locator(".mobile-menu").click();
-    await page.locator(".rail--drawer").getByRole("button", { name: "Settings" }).click();
-  } else {
-    await page.getByRole("button", { name: "Settings" }).click();
-  }
-  const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.waitFor();
   await settings.getByRole("button", { name: "Review", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Delegation review" });
   await dialog.waitFor();
@@ -343,6 +353,16 @@ try {
     url,
     storageState,
     390,
+    baseDelegation.id,
+    readyDelegation.id,
+    blockedDelegation.id,
+    false,
+  );
+  await checkViewport(
+    browser,
+    url,
+    storageState,
+    820,
     baseDelegation.id,
     readyDelegation.id,
     blockedDelegation.id,

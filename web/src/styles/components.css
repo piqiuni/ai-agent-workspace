@@ -3226,6 +3226,18 @@
   font-size: 11px;
 }
 
+.settings-note {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.diagnostics-actions {
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
 .remote-entry-list {
   display: flex;
   flex-direction: column;
