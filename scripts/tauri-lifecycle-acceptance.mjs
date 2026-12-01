@@ -261,10 +261,12 @@ export function isolatedEnvironment(source, { port }) {
 }
 
 export function processById(processId) {
+  // Get-Process exits 1 on a missing PID even with -ErrorAction SilentlyContinue,
+  // which the cleanup loop hits for every already-exited Gateway child.
   const script = [
-    `$item = Get-Process -Id ${Number(processId)} -ErrorAction SilentlyContinue | Select-Object -First 1`,
+    `$item = Get-CimInstance Win32_Process -Filter "ProcessId = ${Number(processId)}" | Select-Object -First 1`,
     `if ($item) {`,
-    `  [pscustomobject]@{ id = $item.Id; name = $item.ProcessName; path = $item.Path } | ConvertTo-Json -Compress`,
+    `  [pscustomobject]@{ id = $item.ProcessId; name = $item.Name; path = $item.ExecutablePath } | ConvertTo-Json -Compress`,
     `}`,
   ].join("\n");
   return parseJson(runPowerShell(script));
