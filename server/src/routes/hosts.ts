@@ -26,6 +26,7 @@ import {
 } from "../contracts.js";
 import { hostPathSemanticsFrom } from "../hostPath.js";
 import { rankHostRecommendations } from "../hostRecommendation.js";
+import { inventoryHostConfig } from "../hostConfigInventory.js";
 import { CODEX_PROTOCOL_DESCRIPTOR, type ObservedCodexEvent } from "../codexProtocolObserver.js";
 import { MAX_OBSERVED_REPLAY_EVENTS } from "../rpc/host-connection.js";
 
@@ -157,13 +158,19 @@ function normalizeInput(
   return config;
 }
 
-function describe(userId: string, hostId: string, config: HostConfig): Record<string, unknown> {
+function describe(
+  userId: string,
+  hostId: string,
+  config: HostConfig,
+  configRevision: number,
+): Record<string, unknown> {
   const pathSemantics = hostPathSemanticsFrom(config);
   if (config.enabled === false) {
     return {
       id: hostId,
       ...config,
       ...pathSemantics,
+      configRevision,
       status: "disabled",
       lastSeenAt: null,
       lastAttemptAt: null,
@@ -181,6 +188,7 @@ function describe(userId: string, hostId: string, config: HostConfig): Record<st
       id: hostId,
       ...config,
       ...pathSemantics,
+      configRevision,
       status,
       lastSeenAt: agent?.lastSeenAt ?? null,
       lastAttemptAt: null,
@@ -195,6 +203,7 @@ function describe(userId: string, hostId: string, config: HostConfig): Record<st
     id: hostId,
     ...config,
     ...pathSemantics,
+    configRevision,
     status: connection.state.status,
     lastSeenAt: connection.state.lastSeenAt,
     lastAttemptAt: connection.state.lastAttemptAt,
@@ -208,7 +217,9 @@ function describe(userId: string, hostId: string, config: HostConfig): Record<st
 hostsRouter.get("/", requireUser, (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
   res.json({
-    hosts: listHosts(user.id).map((host) => describe(user.id, host.id, host.config)),
+    hosts: listHosts(user.id).map((host) =>
+      describe(user.id, host.id, host.config, host.updatedAt),
+    ),
   });
 });
 
@@ -219,7 +230,11 @@ hostsRouter.get("/", requireUser, (req: Request, res: Response) => {
 hostsRouter.post("/local-default", requireUser, (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
   const { host, created, restored } = ensureDefaultLocalHost(user.id);
-  res.json({ host: describe(user.id, host.id, host.config), created, restored });
+  res.json({
+    host: describe(user.id, host.id, host.config, host.updatedAt),
+    created,
+    restored,
+  });
 });
 
 /**
@@ -276,7 +291,7 @@ hostsRouter.get("/recommendation", requireUser, async (req: Request, res: Respon
   );
   const telemetryByHostId = new Map(samples);
   const candidates = hosts.map((host) => {
-    const description = describe(user.id, host.id, host.config);
+    const description = describe(user.id, host.id, host.config, host.updatedAt);
     return {
       id: host.id,
       name: host.config.name,
@@ -384,8 +399,8 @@ hostsRouter.post("/", requireUser, (req: Request, res: Response) => {
     return;
   }
   const id = crypto.randomUUID();
-  insertHost(user.id, id, config);
-  res.json({ host: describe(user.id, id, config) });
+  const inserted = insertHost(user.id, id, config);
+  res.json({ host: describe(user.id, id, config, inserted.updatedAt) });
 });
 
 const HOST_IDENTITY_FIELDS = [
@@ -448,8 +463,10 @@ hostsRouter.patch("/:id", requireUser, (req: Request, res: Response) => {
     delete config.homePath;
   }
   if (config.enabled === false) deletePathMappingsForHost(user.id, host.id);
-  updateHost(user.id, host.id, config);
-  res.json({ host: describe(user.id, host.id, config) });
+  const updated = updateHost(user.id, host.id, config);
+  res.json({
+    host: describe(user.id, host.id, config, updated?.updatedAt ?? host.updatedAt),
+  });
 });
 
 hostsRouter.delete("/:id", requireUser, (req: Request, res: Response) => {
@@ -480,6 +497,30 @@ hostsRouter.get("/:id/telemetry", requireUser, async (req: Request, res: Respons
     res.json({ telemetry: await sampleHostTelemetry(user.id, host) });
   } catch (error) {
     res.status(502).json({ error: (error as Error).message, code: "upstream_failed" });
+  }
+});
+
+/**
+ * Read-only configuration inventory. The default request is fully passive: it
+ * classifies stored fields, reports the cached Provider probe summary, and does
+ * not stat paths, open sockets, or spawn SSH. `validate=1` explicitly asks for a
+ * bounded metadata-only path check; nothing is written to the Host or database.
+ */
+hostsRouter.get("/:id/config/inventory", requireUser, async (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  const host = getHost(user.id, String(req.params.id));
+  if (!host) {
+    res.status(404).json({ error: "host not found", code: "not_found" });
+    return;
+  }
+  const validate = req.query.validate === "1";
+  try {
+    res.json(await inventoryHostConfig(user.id, host, { validate }));
+  } catch (error) {
+    res.status(502).json({
+      error: redactAbsolutePaths((error as Error).message) || "config inventory failed",
+      code: "upstream_failed",
+    });
   }
 });
 

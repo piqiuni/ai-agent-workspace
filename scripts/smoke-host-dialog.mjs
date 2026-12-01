@@ -74,6 +74,15 @@ async function verifyDesktop(browser, url, storageState) {
       const pathname = new URL(request.url()).pathname;
       if (/^\/api\/hosts\/[^/]+\/telemetry$/.test(pathname)) telemetryHits.push(pathname);
     });
+    // Configuration inventory is read-only by default; the UI must never ask
+    // the Gateway to stat paths or open connections behind the user's back.
+    const inventoryHits = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (/^\/api\/hosts\/[^/]+\/config\/inventory$/.test(url.pathname)) {
+        inventoryHits.push(url);
+      }
+    });
     await page.goto(url);
 
     let settings = await openSettings(page);
@@ -112,11 +121,15 @@ async function verifyDesktop(browser, url, storageState) {
 
     assert.equal(await dialog.locator("#ssh-known-hosts").count(), 0);
     assert.equal(await dialog.locator("#codex-ssh-transport").count(), 0);
-    // Claude binary is a local-only control: visible for the default Local
-    // kind, hidden once the connection kind becomes SSH.
+    // The Claude binary is the Host's Claude executable: a local absolute path
+    // for the Local kind and a remote executable path for SSH, so the control
+    // stays visible after switching kinds.
+    const claudeBinLabel = dialog.locator('label[for="claude-bin"]');
     assert.equal(await dialog.locator("#claude-bin").count(), 1);
+    assert.equal((await claudeBinLabel.innerText()).trim(), "Claude binary");
     await dialog.getByRole("button", { name: "SSH", exact: true }).click();
-    assert.equal(await dialog.locator("#claude-bin").count(), 0);
+    assert.equal(await dialog.locator("#claude-bin").count(), 1);
+    assert.equal((await claudeBinLabel.innerText()).trim(), "Claude binary");
 
     const knownHosts = dialog.locator("#ssh-known-hosts");
     const transport = dialog.locator("#codex-ssh-transport");
@@ -127,6 +140,7 @@ async function verifyDesktop(browser, url, storageState) {
     await dialog.locator("#ssh-target").fill("fixture.invalid");
     await knownHosts.fill("/fixture/create_known_hosts");
     await transport.selectOption("managed-websocket");
+    await dialog.locator("#claude-bin").fill("/fixture/remote-claude");
     const disable = dialog.locator(".host-enabled-control button");
     assert.match(await disable.getAttribute("aria-label"), /^Disable /);
     assert.equal(await disable.getAttribute("aria-pressed"), "true");
@@ -150,6 +164,8 @@ async function verifyDesktop(browser, url, storageState) {
     assert.ok(createdHost);
     assert.equal(createdHost.sshKnownHostsPath, "/fixture/create_known_hosts");
     assert.equal(createdHost.codexSshTransport, "managed-websocket");
+    // On SSH this is the remote executable path, stored as typed.
+    assert.equal(createdHost.claudeBin, "/fixture/remote-claude");
     assert.equal(createdHost.enabled, false);
 
     settings = await openSettings(page);
@@ -158,6 +174,19 @@ async function verifyDesktop(browser, url, storageState) {
     await dialog.waitFor();
     assert.equal(await dialog.locator("#ssh-known-hosts").inputValue(), "/fixture/edit_known_hosts");
     assert.equal(await dialog.locator("#codex-ssh-transport").inputValue(), "managed-websocket");
+    assert.equal(await dialog.locator("#claude-bin").inputValue(), "/fixture/edit_claude");
+
+    // Inventory loads for a saved Host and stays passive: no validate=1 probe.
+    const inventoryPanel = dialog.locator(".config-inventory");
+    await inventoryPanel.waitFor();
+    assert.ok(inventoryHits.length > 0, "config inventory must request the Gateway");
+    for (const hit of inventoryHits) {
+      assert.equal(hit.searchParams.has("validate"), false, `inventory hit: ${hit}`);
+    }
+    assert.ok(
+      (await inventoryPanel.locator(".config-inventory-row").count()) > 0,
+      "config inventory must render rows",
+    );
 
     const [updated] = await Promise.all([
       page.waitForResponse(
@@ -176,6 +205,7 @@ async function verifyDesktop(browser, url, storageState) {
     assert.ok(editedHost);
     assert.equal(editedHost.sshKnownHostsPath, "/fixture/edit_known_hosts");
     assert.equal(editedHost.codexSshTransport, "managed-websocket");
+    assert.equal(editedHost.claudeBin, "/fixture/edit_claude");
 
     settings = await openSettings(page);
     await settings.getByRole("button", { name: "Edit SSH proxy fixture" }).click();
@@ -240,6 +270,25 @@ async function verifyNarrow(browser, url, storageState) {
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       true,
+    );
+
+    // The configuration inventory wraps its field lists instead of widening
+    // the dialog with a horizontal scrollbar at narrow widths.
+    const inventory = dialog.locator(".config-inventory");
+    await inventory.waitFor();
+    const inventoryMetrics = await inventory.evaluate((element) => ({
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+    }));
+    assert.ok(
+      inventoryMetrics.scrollWidth <= inventoryMetrics.clientWidth + 1,
+      `config inventory overflows at 390px: ${JSON.stringify(inventoryMetrics)}`,
+    );
+    const inventoryBox = await inventory.boundingBox();
+    assert.ok(inventoryBox, "config inventory has no layout box");
+    assert.ok(
+      inventoryBox.x >= 0 && inventoryBox.x + inventoryBox.width <= 390,
+      `config inventory overflows the viewport: ${JSON.stringify(inventoryBox)}`,
     );
 
     for (const selector of ["#ssh-known-hosts", "#codex-ssh-transport", ".host-transport-hint"]) {
@@ -326,6 +375,7 @@ try {
     sshTarget: "fixture.invalid",
     sshKnownHostsPath: "/fixture/edit_known_hosts",
     codexSshTransport: "managed-websocket",
+    claudeBin: "/fixture/edit_claude",
     enabled: false,
   });
   await post("/api/hosts", {

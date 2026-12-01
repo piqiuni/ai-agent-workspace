@@ -23,6 +23,7 @@ import {
   type AgentInfo,
   type DevicePairingDescriptor,
   type Host,
+  type HostConfigInventory,
   type HostTelemetry,
   type LogicalProject,
   type ProbeResult,
@@ -124,6 +125,7 @@ export function SettingsDrawer({
   const [devicePairingError, setDevicePairingError] = useState('');
   const [pairingBusy, setPairingBusy] = useState(false);
   const [telemetry, setTelemetry] = useState<Record<string, HostTelemetry | null>>({});
+  const [hostInventory, setHostInventory] = useState<Record<string, HostConfigInventory | null>>({});
   const [probes, setProbes] = useState<Record<string, ProbeResult>>({});
   const [samplingResources, setSamplingResources] = useState(false);
   const [probeBusyId, setProbeBusyId] = useState<string | null>(null);
@@ -139,12 +141,28 @@ export function SettingsDrawer({
     setHostOverlay((current) => reconcileHostOverlay(hosts, current));
   }, [hosts]);
 
+  const readInventory = async (id: string) => {
+    try {
+      const inventory = await api.hostConfigInventory(id);
+      setHostInventory((current) => ({ ...current, [id]: inventory }));
+    } catch {
+      setHostInventory((current) => ({ ...current, [id]: null }));
+    }
+  };
+
+  // Passive, per-row inventory. The response is not sampled or revalidated.
+  useEffect(() => {
+    const pending = displayHosts.filter((host) => hostInventory[host.id] === undefined);
+    for (const host of pending) void readInventory(host.id);
+  }, [hosts]);
+
   const toggleHost = async (base: Host, host: Host) => {
     setBusy(true);
     setError('');
     try {
       const updated = await onSetHostEnabled(host, host.enabled === false);
       setHostOverlay((current) => recordHostOverlay(current, base, updated));
+      void readInventory(updated.id);
       if (updated.enabled !== false) {
         try {
           const sample = await api.hostTelemetry(updated.id);
@@ -669,6 +687,13 @@ export function SettingsDrawer({
                   const telemetryStatus = effectiveTelemetryStatus(sample);
                   const probe = probeSummary(probes[host.id] ?? null);
                   const trouble = hostTrouble(current);
+                  const inventory = hostInventory[current.id];
+                  const localOnlyFields = inventory?.fields
+                    .filter((field) => field.class === 'local-only')
+                    .map((field) => field.field);
+                  const syncableFields = inventory?.fields
+                    .filter((field) => field.class === 'syncable')
+                    .map((field) => field.field);
                   return (
                     <div
                       className={`host-item${enabled ? '' : ' host-item--off'}`}
@@ -704,6 +729,25 @@ export function SettingsDrawer({
                             </span>
                           ) : null}
                         </div>
+                        {inventory ? (
+                          <div className="host-meta host-inventory-meta">
+                            <span className="chip" title="Host configuration revision">
+                              rev {inventory.configRevision}
+                            </span>
+                            <span
+                              className="chip"
+                              title={`Local only: ${(localOnlyFields ?? []).join(', ')}`}
+                            >
+                              {(localOnlyFields ?? []).length} local-only
+                            </span>
+                            <span
+                              className="chip"
+                              title={`Syncable suggestions: ${(syncableFields ?? []).join(', ')}`}
+                            >
+                              {(syncableFields ?? []).length} syncable
+                            </span>
+                          </div>
+                        ) : null}
                         {enabled ? (
                           <div className="host-meta">
                             {telemetryStatus ? (

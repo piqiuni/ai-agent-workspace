@@ -30,12 +30,28 @@ import { supportsIdempotency } from '../../../server/src/contracts.js';
 import type { RemoteEntryDescriptor } from '../../../server/src/remoteEntry.js';
 import type { DevicePairingDescriptor } from '../../../server/src/devicePairing.js';
 import type { DelegationRuntimeState } from '../../../server/src/delegationRuntime.js';
+import type {
+  HostConfigFieldClass,
+  HostConfigInventory,
+  HostConfigInventoryField,
+  HostConfigInventoryProviderProbe,
+  HostConfigPathReference,
+  HostConfigUnknownField,
+} from '../../../server/src/hostConfigInventory.js';
 export type { Workspace, WorkspaceKind } from '../../../server/src/contracts.js';
 export type { PathMapping } from '../../../server/src/contracts.js';
 export type { ProviderId } from '../../../server/src/contracts.js';
 export type { ProviderLoginStatus, ProviderProbe } from '../../../server/src/contracts.js';
 export type { RemoteEntryDescriptor } from '../../../server/src/remoteEntry.js';
 export type { DevicePairingDescriptor } from '../../../server/src/devicePairing.js';
+export type {
+  HostConfigFieldClass,
+  HostConfigInventory,
+  HostConfigInventoryField,
+  HostConfigInventoryProviderProbe,
+  HostConfigPathReference,
+  HostConfigUnknownField,
+} from '../../../server/src/hostConfigInventory.js';
 export type {
   ConversationArchiveAncestor,
   CapabilitySupport,
@@ -119,6 +135,8 @@ export type HostStatus = 'unknown' | 'online' | 'offline' | 'auth-required' | 'd
 
 export interface Host extends HostInput {
   id: string;
+  /** Monotonic Hosts.updated_at: changes whenever the stored config changes. */
+  configRevision?: number;
   status: HostStatus;
   lastSeenAt: number | null;
   lastAttemptAt?: number | null;
@@ -1342,6 +1360,16 @@ export const api = {
   async hostTelemetry(id: string): Promise<HostTelemetryResponse> {
     return request<HostTelemetryResponse>(
       `/hosts/${encodeURIComponent(id)}/telemetry`,
+    );
+  },
+
+  async hostConfigInventory(
+    id: string,
+    options: { validate?: boolean } = {},
+  ): Promise<HostConfigInventory> {
+    const query = options.validate ? '?validate=1' : '';
+    return request<HostConfigInventory>(
+      `/hosts/${encodeURIComponent(id)}/config/inventory${query}`,
     );
   },
 

@@ -5,6 +5,9 @@ import {
   ApiError,
   type CodexSshTransport,
   type Host,
+  type HostConfigFieldClass,
+  type HostConfigInventory,
+  type HostConfigPathReference,
   type HostInput,
   type HostKind,
   type HostTelemetry,
@@ -42,6 +45,25 @@ const PROBE_KIND_LABELS: Record<NonNullable<ProbeResult['kind']>, string> = {
   internal: 'Probe failed',
 };
 
+const INVENTORY_GROUPS: { class: HostConfigFieldClass; label: string }[] = [
+  { class: 'syncable', label: 'Syncable profile' },
+  { class: 'reference', label: 'References' },
+  { class: 'local-only', label: 'Local only' },
+  { class: 'authorization', label: 'Authorization' },
+];
+
+const PATH_STATE_LABELS: Record<HostConfigPathReference['state'], string> = {
+  unset: 'unset',
+  not_checked: 'not checked',
+  resolves: 'found',
+  missing: 'missing',
+  unsupported: 'unsupported',
+  disabled: 'disabled',
+  timeout: 'timed out',
+  error: 'error',
+  invalid: 'invalid',
+};
+
 export function HostDialog({
   host,
   onClose,
@@ -73,6 +95,7 @@ export function HostDialog({
   const [error, setError] = useState('');
   const [probe, setProbe] = useState<ProbeResult | null>(null);
   const [telemetry, setTelemetry] = useState<HostTelemetry | null>(null);
+  const [inventory, setInventory] = useState<HostConfigInventory | null>(null);
   const [savedHost, setSavedHost] = useState<Host | null>(host);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const telemetryRequestRef = useRef(0);
@@ -109,11 +132,21 @@ export function HostDialog({
         ? await api.updateHost(savedHost.id, input)
         : await api.createHost(input);
       setSavedHost(result.host);
+      // A new Host id triggers the effect below; an edit keeps the same id.
+      if (savedHost) void readInventory(result.host.id);
       onSaved(result.host);
     } catch (cause) {
       setError(messageOf(cause, 'Could not save host'));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const readInventory = async (id: string) => {
+    try {
+      setInventory(await api.hostConfigInventory(id));
+    } catch {
+      setInventory(null);
     }
   };
 
@@ -202,6 +235,14 @@ export function HostDialog({
       telemetryRequestRef.current += 1;
     };
   }, [savedHost?.id, savedHost?.enabled, telemetry]);
+
+  useEffect(() => {
+    if (!savedHost) {
+      setInventory(null);
+      return;
+    }
+    void readInventory(savedHost.id);
+  }, [savedHost?.id]);
 
   return (
     <div className="dialog-layer" role="presentation">
@@ -425,6 +466,102 @@ export function HostDialog({
               ) : null}
               {probe.latencyMs !== undefined ? (
                 <span className="probe-latency">{probe.latencyMs} ms</span>
+              ) : null}
+            </div>
+          ) : null}
+
+          {inventory ? (
+            <div className="config-inventory">
+              <div className="telemetry-head">
+                <span className="telemetry-title">Configuration inventory</span>
+                <span className="telemetry-status">rev {inventory.configRevision}</span>
+              </div>
+              <div className="config-inventory-groups">
+                {INVENTORY_GROUPS.map((group) => {
+                  const fields = inventory.fields.filter((field) => field.class === group.class);
+                  if (fields.length === 0) return null;
+                  return (
+                    <div className="config-inventory-row" key={group.class}>
+                      <span className="config-inventory-label">{group.label}</span>
+                      <div className="config-inventory-fields">
+                        {fields.map((field) => (
+                          <span
+                            className={`config-inventory-field${field.present ? '' : ' is-unset'}`}
+                            title={field.present ? field.kind : `${field.kind} not configured`}
+                            key={field.field}
+                          >
+                            {field.field}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {inventory.pathReferences.some((reference) => reference.state !== 'unset') ? (
+                <div className="config-inventory-row">
+                  <span className="config-inventory-label">Path references</span>
+                  <div className="config-inventory-fields">
+                    {inventory.pathReferences
+                      .filter((reference) => reference.state !== 'unset')
+                      .map((reference) => (
+                        <span
+                          className={`config-inventory-field${
+                            reference.state === 'missing' || reference.state === 'error'
+                              ? ' is-bad'
+                              : reference.state === 'resolves'
+                                ? ' is-ok'
+                                : ''
+                          }`}
+                          title={`${reference.scope} path: ${PATH_STATE_LABELS[reference.state]}${
+                            reference.kind ? ` (${reference.kind})` : ''
+                          }`}
+                          key={reference.field}
+                        >
+                          {reference.field}: {PATH_STATE_LABELS[reference.state]}
+                        </span>
+                      ))}
+                  </div>
+                </div>
+              ) : null}
+              <div className="config-inventory-row">
+                <span className="config-inventory-label">Cached probes</span>
+                <div className="config-inventory-fields">
+                  {inventory.providerProbes.some((entry) => entry.cached) ? (
+                    inventory.providerProbes
+                      .filter((entry) => entry.cached)
+                      .map((entry) => (
+                        <span
+                          className={`config-inventory-field${
+                            entry.availability === 'available' ? ' is-ok' : ''
+                          }`}
+                          title={entry.error ?? `${entry.provider} probe cached`}
+                          key={entry.provider}
+                        >
+                          {entry.provider}: {entry.availability ?? 'unknown'}
+                          {entry.version ? ` ${entry.version}` : ''}
+                        </span>
+                      ))
+                  ) : (
+                    <span className="config-inventory-field is-unset">none yet</span>
+                  )}
+                </div>
+              </div>
+              {inventory.unknownFields.length > 0 ? (
+                <div className="config-inventory-row">
+                  <span className="config-inventory-label">Unrecognized</span>
+                  <div className="config-inventory-fields">
+                    {inventory.unknownFields.map((field) => (
+                      <span
+                        className="config-inventory-field is-bad"
+                        title="Unknown stored field; never used by this Gateway"
+                        key={field.field}
+                      >
+                        {field.field} ({field.valueType})
+                      </span>
+                    ))}
+                  </div>
+                </div>
               ) : null}
             </div>
           ) : null}
