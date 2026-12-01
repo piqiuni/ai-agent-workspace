@@ -96,6 +96,9 @@ test('an available CLI shows version and login state', () => {
   assert.match(codex.headline, /available/);
   assert.match(codex.headline, /v0\.171\.2/);
   assert.match(codex.headline, /signed in/);
+  assert.match(codex.detail, /Signed in/);
+  assert.match(codex.detail, /API key/);
+  assert.doesNotMatch(codex.detail, /sk-/);
 });
 
 test('unauthenticated CLIs name their login command', () => {

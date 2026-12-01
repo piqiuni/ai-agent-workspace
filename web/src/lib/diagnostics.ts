@@ -219,7 +219,7 @@ function describeLocalCliRow(
       loginStatus,
       tone: 'ok',
       headline,
-      detail: 'Signed in. Model access is checked when a request is sent.',
+      detail: 'Signed in, or using a configured API key. Model access is checked when a request is sent.',
     };
   }
   if (loginStatus === 'unauthenticated') {

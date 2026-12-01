@@ -144,7 +144,13 @@ function classifyLoginStatus(result: RemoteAsyncResult): ProviderLoginStatus {
     return "unauthenticated";
   }
   if (result.code !== 0) return "unknown";
-  if (/logged in|authenticated|signed in|using (chatgpt|api key)/i.test(output)) {
+  // Current CLIs report API-key auth as "API key configured" and exit 0; older
+  // token wording and interactive logins stay supported beside it.
+  if (
+    /logged in|authenticated|signed in|using (chatgpt|api key)|api[ _-]?key\s+(?:is\s+)?configured/i.test(
+      output,
+    )
+  ) {
     return "authenticated";
   }
   // A bare exit 0 is not positive evidence of a usable login.

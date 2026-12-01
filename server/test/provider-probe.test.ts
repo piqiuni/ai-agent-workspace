@@ -250,6 +250,113 @@ test("an exit 0 does not override a not-logged-in message", async () => {
   probe.clearProviderProbes("probe-user", host.id);
 });
 
+test("API key configured is authenticated without leaking the key", async () => {
+  const probe = await import(distModule("provider-probe.js"));
+  const cases: Array<{
+    name: string;
+    stdout: string;
+    stderr?: string;
+    code: number;
+    expected: "authenticated" | "unauthenticated" | "unknown";
+  }> = [
+    {
+      name: "canonical",
+      stdout: "API key configured - sk-live-secret\n",
+      code: 0,
+      expected: "authenticated",
+    },
+    {
+      name: "dash-prefix",
+      stdout: "- API key configured - sk-live-secret\n",
+      code: 0,
+      expected: "authenticated",
+    },
+    {
+      name: "mixed-case",
+      stdout: "aPi KeY CoNfIgUrEd\n",
+      code: 0,
+      expected: "authenticated",
+    },
+    {
+      name: "stderr",
+      stdout: "",
+      stderr: "API key configured - sk-live-secret\n",
+      code: 0,
+      expected: "authenticated",
+    },
+    {
+      name: "logged-in",
+      stdout: "Logged in as fixture@example.test\n",
+      code: 0,
+      expected: "authenticated",
+    },
+    {
+      name: "not-logged-in-exit-zero",
+      stdout: "Not logged in. Run `codex login`.\n",
+      code: 0,
+      expected: "unauthenticated",
+    },
+    {
+      name: "not-logged-in-exit-one",
+      stdout: "",
+      stderr: "Not logged in. Run `codex login`.\n",
+      code: 1,
+      expected: "unauthenticated",
+    },
+    {
+      name: "silent-exit-zero",
+      stdout: "",
+      code: 0,
+      expected: "unknown",
+    },
+    {
+      name: "silent-exit-one",
+      stdout: "",
+      code: 1,
+      expected: "unknown",
+    },
+    {
+      name: "api-key-nonzero-exit",
+      stdout: "API key configured - sk-live-secret\n",
+      code: 1,
+      expected: "unknown",
+    },
+  ];
+
+  for (const entry of cases) {
+    const host = localHost(`probe-login-${entry.name}`, "probe-user");
+    const runner = async (_config: unknown, command: string[], _timeoutMs: number) => {
+      if (command[1] === "login" && command[2] === "status") {
+        return {
+          ok: entry.code === 0,
+          stdout: entry.stdout,
+          stderr: entry.stderr ?? "",
+          code: entry.code,
+          timedOut: false,
+        };
+      }
+      return {
+        ok: true,
+        stdout: "codex-cli 0.172.0\n",
+        stderr: "",
+        code: 0,
+        timedOut: false,
+      };
+    };
+
+    const value = await probe.probeProvider("probe-user", host, "codex", {
+      now: 1_000,
+      runner,
+    });
+    assert.equal(value.availability, "available");
+    assert.equal(value.loginStatus, entry.expected, entry.name);
+    // Only the enum leaves the probe: no raw stdout/stderr or key fragment.
+    const serialized = JSON.stringify(value);
+    assert.doesNotMatch(serialized, /sk-|api key|logged in|not logged in/i, entry.name);
+    probe.clearProviderProbes("probe-user", host.id);
+  }
+});
+
 test("provider probe cache is reused until it expires and descriptors surface it", async () => {
   const probe = await import(distModule("provider-probe.js"));
   const providers = await import(distModule("providers.js"));
