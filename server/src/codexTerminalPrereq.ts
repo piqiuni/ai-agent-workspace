@@ -147,9 +147,17 @@ export function removeSshTerminalSpawnDir(directory: string | null | undefined):
   const base = path.resolve(env.dataDir, SSH_SPAWN_BASE);
   const target = path.resolve(directory);
   if (path.dirname(target) !== base) return;
-  try {
-    fs.rmSync(target, { recursive: true, force: true });
-  } catch {
-    /* terminal cleanup must not mask the response */
-  }
+  // Windows refuses to remove a directory that is still a live PTY host's
+  // cwd. DELETE kills the PTY immediately before this call, so retry briefly
+  // instead of silently leaking an empty spawn directory.
+  let attempts = 0;
+  const remove = (): void => {
+    try {
+      fs.rmSync(target, { recursive: true, force: true });
+    } catch {
+      if (attempts++ >= 6) return;
+      setTimeout(remove, 250);
+    }
+  };
+  remove();
 }

@@ -279,7 +279,21 @@ async function reopenTerminal(
       );
     }
     const connection = options.connection ?? connectionFor(userId, host);
-    await revalidateCodexInputOwner(host, threadId, "pty", connection);
+    try {
+      await revalidateCodexInputOwner(host, threadId, "pty", connection);
+    } catch (error) {
+      // A freshly reconnected SSH app-server has not loaded the rollout yet.
+      // Resuming is what a chat message does; only then can ownership
+      // revalidation observe a settled idle thread.
+      if (
+        !(error instanceof Error) ||
+        error.message !== "Codex thread is not loaded or has an unknown status"
+      ) {
+        throw error;
+      }
+      await connection.request("thread/resume", { threadId }, 30_000);
+      await revalidateCodexInputOwner(host, threadId, "pty", connection);
+    }
     const prepared = await prepareTerminalLaunch(
       host,
       userId,
