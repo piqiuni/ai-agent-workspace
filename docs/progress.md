@@ -11,7 +11,7 @@
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
 - 回归：自动发现 96 个测试文件，`npm test` 624/624，主 chunk 209 kB 无警告、`npm run typecheck`、`npm run build`、Rust 13/13 通过。
-- 交付：0.1.25 已安装为 Daily Driver（Program Files），会话加载/Diagnostics/Quit/单实例/Quick Compose/Restart Gateway 真机通过；UI 重塑 0.1.26 正在构建。
+- 交付：0.1.25 已安装为 Daily Driver（Program Files），会话加载/Diagnostics/Quit/单实例/Quick Compose/Restart Gateway 真机通过；UI 重塑 0.1.26 构建中发现 PATCH 404，已修复并重建 0.1.27。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
@@ -33,7 +33,8 @@
     smoke 验证 3 tabs/单一 SSE/reload 恢复/dormant 回退/终端 DELETE。
   - 切片 3：Settings 五分组；配对/Remote/Labs/Users 收进 Security；配对说明语义去重；
     7 对话框懒加载 + LazyPanel；Vite manualChunks 后主 chunk 570.58 → 209 kB。
-  - flaky heartbeat 测试改 fake clock 手动 tick；全量 624/624。
+  - 真实 WebView 发现 `updateSessionState` 被 `jsonBody()` 覆盖成 POST 导致 `/api/sessions/state` 404；修复为先展开 body 再设 `method: PATCH`，并加回归测试；全量 625/625。
+  - flaky heartbeat 测试改 fake clock 手动 tick。
   - 边界：Paseo 命令面板未实现；Service path-prefix 仍只 handoff；Ctrl+W/T 浏览器
     保留需 Tauri 验收；LazyPanel 构建产物缺失时 Retry 仍失败。
 - 2026-12-02 Daily Driver 交付波次（提交 `7600377`、`4d8218f`、`dbb926b`、`810ac1d`、
