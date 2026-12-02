@@ -91,6 +91,19 @@ function copyDirectory(source, destination) {
   }
 }
 
+function removeDirectory(directory) {
+  if (!fs.existsSync(directory)) return;
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const full = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      removeDirectory(full);
+    } else {
+      fs.unlinkSync(full);
+    }
+  }
+  fs.rmdirSync(directory);
+}
+
 function prepareTauriGateway() {
   fs.mkdirSync(path.join(resourceRoot, "runtime"), { recursive: true });
   fs.mkdirSync(path.join(resourceRoot, "server"), { recursive: true });
@@ -111,6 +124,10 @@ function prepareTauriGateway() {
     process.execPath,
     path.join(resourceRoot, "runtime", process.platform === "win32" ? "node.exe" : "node"),
   );
+  // Replace, never overlay: a previous build's hashed assets would otherwise
+  // survive here and ship inside the installer.
+  removeDirectory(path.join(resourceRoot, "server", "dist"));
+  removeDirectory(path.join(resourceRoot, "web"));
   copyDirectory(path.join(repoRoot, "server", "dist"), path.join(resourceRoot, "server", "dist"));
   copyDirectory(path.join(repoRoot, "web", "dist"), path.join(resourceRoot, "web"));
   copyProductionDependencies();
