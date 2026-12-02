@@ -78,6 +78,7 @@ import {
   type ClaudeTranscriptDetail,
 } from '../lib/claudeTerminalReadiness';
 import { summarizeSessionIndexWarnings } from '../lib/sessionIndexWarnings';
+import { loadedHostCount } from '../lib/loadedHosts';
 import { ArtifactPanel } from '../components/ArtifactPanel';
 import { Composer } from '../components/Composer';
 import { Rail } from '../components/Rail';
@@ -1053,7 +1054,8 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     (total, host) => total + (sessionsByHost.get(host.id)?.length ?? 0),
     0,
   );
-  const loadedHostLabel = `${visibleHosts.length} loaded host${visibleHosts.length === 1 ? '' : 's'}`;
+  const loadedHosts = loadedHostCount(visibleHosts, indexWarnings);
+  const loadedHostLabel = `${loadedHosts} loaded host${loadedHosts === 1 ? '' : 's'}`;
   const loadedSessionLabel = `${visibleSessionCount} session${visibleSessionCount === 1 ? '' : 's'}`;
   const matchVerb = visibleSessionCount === 1 ? 'matches' : 'match';
   const matchEmpty = hasQuery && visibleSessionCount === 0;

@@ -73,6 +73,7 @@ import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
 import { ProjectWorkspaceSettings } from './ProjectWorkspaceSettings';
 import { ServicesDialog } from './ServicesDialog';
 import { DelegationReviewDialog } from './DelegationReviewDialog';
+import { useDialogFocus } from '../lib/dialogFocus';
 
 function shortVersion(value: string | null): string {
   return value ? value.split(/\s+/)[0] ?? value : '';
@@ -154,6 +155,7 @@ export function SettingsDrawer({
   >({});
   const [localCliFailed, setLocalCliFailed] = useState<ProviderId[]>([]);
   const [localCliBusy, setLocalCliBusy] = useState(false);
+  const { dialogRef, close, onKeyDown } = useDialogFocus(onClose, '.settings-head h2');
   // Probe and toggle results replace the prop snapshot they were based on.
   const [hostOverlay, setHostOverlay] = useState<HostOverlay>({});
   // A later sample supersedes an older one; stale batches never overwrite rows.
@@ -532,10 +534,17 @@ export function SettingsDrawer({
 
   return (
     <div className="settings-layer" role="presentation">
-      <aside className="settings-drawer" role="dialog" aria-modal="true" aria-label="Settings">
+      <aside
+        className="settings-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Settings"
+        ref={dialogRef}
+        onKeyDown={onKeyDown}
+      >
         <header className="settings-head">
-          <h2>Settings</h2>
-          <IconButton icon={X} label="Close settings" onClick={onClose} />
+          <h2 tabIndex={-1}>Settings</h2>
+          <IconButton icon={X} label="Close settings" onClick={close} />
         </header>
 
         <div className="settings-scroll">
@@ -774,7 +783,7 @@ export function SettingsDrawer({
                   <span className="settings-pref-label">Intent</span>
                   <button
                     type="button"
-                    className="button button--small button--accent"
+                    className="button button--small"
                     disabled={pairingBusy}
                     onClick={() => void createPairingIntent()}
                   >
@@ -1133,7 +1142,7 @@ export function SettingsDrawer({
               />
               <button
                 type="button"
-                className="button button--small button--accent"
+                className="button button--small"
                 disabled={busy}
                 onClick={() => void createAgent()}
               >
@@ -1217,7 +1226,7 @@ export function SettingsDrawer({
                           </button>
                           <button
                             type="button"
-                            className="button button--small button--accent"
+                            className="button button--small"
                             disabled={busy || !newPassword}
                             onClick={() => void savePassword()}
                           >
@@ -1274,7 +1283,7 @@ export function SettingsDrawer({
                 </select>
                 <button
                   type="button"
-                  className="button button--small button--accent"
+                  className="button button--small"
                   disabled={busy || !username.trim() || !password}
                   onClick={() => void createUser()}
                 >

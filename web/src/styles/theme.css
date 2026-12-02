@@ -1,23 +1,28 @@
 :root {
   color-scheme: dark;
-  --bg: #0f1114;
-  --rail: #14171b;
-  --raised: #1b2025;
-  --hover: #232a30;
-  --surface: #12161a;
-  --surface-raised: #191e23;
-  --surface-hover: #22282e;
-  --line: #2b3137;
-  --line-strong: #3a434b;
+  /* Three neutral layers: rail, canvas, and raised surfaces. */
+  --bg: #18181b;
+  --rail: #141416;
+  --raised: #1f1f24;
+  --hover: #26262c;
+  --surface: #18181b;
+  --surface-raised: #1f1f24;
+  --surface-hover: #26262c;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.14);
   --line-accent: #4a7fa3;
   --accent-line: rgba(75, 155, 240, 0.46);
-  --text: #eef1f4;
-  --text-soft: #c8ced4;
-  --muted: #9099a1;
-  --faint: #707a83;
+  --text: #ededef;
+  --text-soft: #c8c8cd;
+  --muted: #8e8e98;
+  --faint: #8a8a8f;
+  --placeholder: #5e5e68;
   --accent: #4b9bf0;
   --accent-hover: #3a8be2;
   --accent-soft: rgba(75, 155, 240, 0.13);
+  --disabled-bg: #2a2a2f;
+  --disabled-text: #9c9ca3;
+  --disabled-border: rgba(255, 255, 255, 0.12);
   --danger: #e06c75;
   --danger-text: #f0a9ac;
   --danger-soft: rgba(224, 108, 117, 0.09);
@@ -29,12 +34,12 @@
     Roboto, Helvetica, Arial, sans-serif;
   --mono-font: "Cascadia Code", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Consolas,
     monospace;
-  --fs-body: 13px;
+  --fs-body: 14px;
   --fs-meta: 11px;
-  --fs-title: 13px;
+  --fs-title: 14px;
   --fs-code: 12px;
-  --fs-head: 14px;
-  --fs-input: 13px;
+  --fs-head: 15px;
+  --fs-input: 14px;
   --rail-row-title: 12.5px;
   --rail-row-meta: 11px;
   --rail-row-min: 42px;
@@ -64,8 +69,8 @@ body {
   margin: 0;
   color: var(--text);
   font-family: var(--ui-font);
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: var(--fs-body);
+  line-height: 1.55;
   letter-spacing: 0;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -320,7 +325,7 @@ a:hover {
   padding: 18px 20px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--rail);
+  background: var(--surface-raised);
 }
 
 .login-mark {

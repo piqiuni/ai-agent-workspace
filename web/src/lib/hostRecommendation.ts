@@ -1,4 +1,31 @@
-import type { HostRecommendation } from './api';
+import type { Host, HostProviderCapability, HostRecommendation } from './api';
+
+/**
+ * A Host may appear in the recommendation feed while its Provider CLI is not
+ * installed, or after it dropped offline. Neither state has usable headroom,
+ * so both the score and the "Recommended" banner stay hidden.
+ */
+export function recommendationEligible(
+  host: Host,
+  descriptor: HostProviderCapability | undefined,
+): boolean {
+  if (host.enabled === false) return false;
+  if (
+    host.status === 'offline' ||
+    host.status === 'auth-required' ||
+    host.status === 'disabled'
+  ) {
+    return false;
+  }
+  const runtime = descriptor?.runtimeStatus;
+  if (runtime === 'offline' || runtime === 'auth-required') {
+    return false;
+  }
+  return (
+    descriptor?.availability !== 'missing' &&
+    descriptor?.probe?.availability !== 'missing'
+  );
+}
 
 export function recommendationForHost(
   recommendations: HostRecommendation[],

@@ -29,7 +29,7 @@ export function LoginView({ onAuthenticated }: { onAuthenticated: (user: User) =
       <form className="login-card" onSubmit={(event) => void submit(event)}>
         <div className="login-mark">
           <SquareTerminal size={18} aria-hidden="true" />
-          <span>Codex Hub</span>
+          <span>AI Agent Workspace</span>
         </div>
         <label className="field">
           <span className="field-label">Username</span>

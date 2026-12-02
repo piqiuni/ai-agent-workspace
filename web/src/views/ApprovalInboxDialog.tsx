@@ -34,6 +34,7 @@ import {
 } from '../lib/sessionActivity';
 import { formatRelative, shortId } from '../lib/format';
 import { IconButton, StatusDot } from '../components/ui';
+import { useDialogFocus } from '../lib/dialogFocus';
 
 const REFRESH_INTERVAL_MS = 15_000;
 
@@ -79,6 +80,10 @@ export function ApprovalInboxDialog({
   } | null>(null);
   const [enabledHostIds, setEnabledHostIds] = useState<Set<string>>(
     () => new Set(hosts.filter((host) => host.enabled !== false).map((host) => host.id)),
+  );
+  const { dialogRef, close, onKeyDown } = useDialogFocus<HTMLDivElement>(
+    onClose,
+    '.dialog-head h2',
   );
   const mounted = useRef(false);
   const scanVersion = useRef(0);
@@ -260,16 +265,17 @@ export function ApprovalInboxDialog({
   };
 
   return (
-    <div className="dialog-layer" role="presentation">
+    <div className="dialog-layer" role="presentation" onKeyDown={onKeyDown}>
       <div
         className="dialog approval-inbox"
         role="dialog"
         aria-modal="true"
         aria-label="Approval inbox"
+        ref={dialogRef}
       >
         <header className="dialog-head">
           <Inbox size={14} aria-hidden="true" />
-          <h2>Approval inbox</h2>
+          <h2 tabIndex={-1}>Approval inbox</h2>
           <div className="dialog-head-meta">
             {inbox || delegationInbox
               ? `${items.length + delegationItems.length + failureItems.length} listed`
@@ -291,7 +297,7 @@ export function ApprovalInboxDialog({
             disabled={loading}
             onClick={() => void refresh()}
           />
-          <IconButton icon={X} label="Close approval inbox" onClick={onClose} />
+          <IconButton icon={X} label="Close approval inbox" onClick={close} />
         </header>
 
         <div className="dialog-body">

@@ -537,7 +537,7 @@ export function ProjectWorkspaceSettings({
             />
             <button
               type="button"
-              className="button button--small button--accent"
+              className="button button--small"
               disabled={busy || !newProjectName.trim()}
               onClick={() => void createProject()}
             >
@@ -762,7 +762,7 @@ export function ProjectWorkspaceSettings({
                                     </span>
                                     <button
                                       type="button"
-                                      className="button button--small button--accent"
+                                      className="button button--small"
                                       onClick={() =>
                                         setMemoryEdits((current) => {
                                           const edit = current[workspace.id];
@@ -937,7 +937,7 @@ export function ProjectWorkspaceSettings({
                     <div className="workspace-settings-actions">
                       <button
                         type="button"
-                        className="button button--small button--accent"
+                        className="button button--small"
                         disabled={busyWorkspaceId === workspace.id}
                         onClick={() => void saveWorkspace(workspace)}
                       >
@@ -1208,7 +1208,7 @@ export function ProjectWorkspaceSettings({
               </div>
               <button
                 type="button"
-                className="button button--small button--accent workspace-settings-add"
+                className="button button--small workspace-settings-add"
                 disabled={busy || !newWorkspace.hostId || !newWorkspace.cwd.trim()}
                 onClick={() => void createWorkspace()}
               >

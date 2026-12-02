@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { SquareTerminal } from 'lucide-react';
 import { api, ApiError, type User } from '../lib/api';
 import { Spinner } from '../components/ui';
+import { SETUP_USERNAME_PATTERN } from '../lib/setupForm';
 
 export function SetupView({
   onAuthenticated,
@@ -58,7 +59,7 @@ export function SetupView({
             autoFocus
             minLength={3}
             maxLength={64}
-            pattern="[A-Za-z0-9._-]+"
+            pattern={SETUP_USERNAME_PATTERN}
             required
             onChange={(event) => setUsername(event.target.value)}
           />

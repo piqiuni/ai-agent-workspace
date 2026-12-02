@@ -16,6 +16,7 @@ import {
 import { FieldError, IconButton, Spinner } from '../components/ui';
 import {
   recommendationBanner,
+  recommendationEligible,
   recommendationForHost,
   recommendationScoreLabel,
 } from '../lib/hostRecommendation';
@@ -25,6 +26,7 @@ import {
   describeWorkspaceVerification,
   workspaceLaunchGate,
 } from '../lib/workspaceVerification';
+import { useDialogFocus } from '../lib/dialogFocus';
 
 type CreatableProvider = 'codex' | 'agy';
 type PermissionMode = 'default' | 'readonly' | 'workspace' | 'full';
@@ -71,6 +73,27 @@ function messageOf(cause: unknown, fallback: string): string {
   if (cause instanceof ApiError) return cause.message;
   if (cause instanceof Error && cause.message) return cause.message;
   return fallback;
+}
+
+function providerLabel(provider: ProviderId): string {
+  return provider === 'agy' ? 'AGY' : provider === 'claude-code' ? 'Claude Code' : 'Codex';
+}
+
+function hostStartBlock(
+  host: Host,
+  descriptor: HostProviderCapability | undefined,
+  provider: ProviderId,
+): string | null {
+  if (host.status === 'offline' || descriptor?.runtimeStatus === 'offline') {
+    return 'This Host is offline. Reconnect it from Settings or the Approval inbox, then choose it again.';
+  }
+  if (host.status === 'auth-required' || descriptor?.runtimeStatus === 'auth-required') {
+    return 'This Host requires sign-in. Update its credentials in Settings, then choose it again.';
+  }
+  if (descriptor?.availability === 'missing') {
+    return `The ${providerLabel(provider)} CLI is not installed on this Host. Install it or set its path in Host settings, then choose this Host again.`;
+  }
+  return null;
 }
 
 function loginStatusLabel(status: ProviderProbe['loginStatus'] | undefined): string {
@@ -137,6 +160,7 @@ export function NewSessionDialog({
   const [codexProbeForce, setCodexProbeForce] = useState(false);
   const [workspaceVerifyBusy, setWorkspaceVerifyBusy] = useState(false);
   const [workspaceVerifyError, setWorkspaceVerifyError] = useState('');
+  const { dialogRef, close, onKeyDown } = useDialogFocus(onClose, '#new-session-provider');
 
   const scope = useMemo(
     () => newSessionScope(projects, initialProjectId, hosts, workspaces),
@@ -166,6 +190,14 @@ export function NewSessionDialog({
     [scopedHosts, provider, providerCapabilities],
   );
   const selectedHost = providerHosts.find((host) => host.id === hostId) ?? null;
+  const selectedDescriptor = selectedHost
+    ? providerCapabilities.find(
+        (entry) => entry.hostId === selectedHost.id && entry.provider === provider,
+      )
+    : undefined;
+  const selectedHostBlock = selectedHost
+    ? hostStartBlock(selectedHost, selectedDescriptor, provider)
+    : null;
   const hostWorkspaces = scope.workspaces.filter((workspace) => workspace.hostId === hostId);
   const selectedWorkspace = hostWorkspaces.find((workspace) => workspace.id === workspaceId) ?? null;
   const workspaceReadiness = selectedWorkspace
@@ -193,6 +225,13 @@ export function NewSessionDialog({
     settledHostId: codexProbeHostId,
   });
   const readinessBlocked = provider === 'codex' && readiness.blocked;
+  const selectedRecommendable =
+    selectedHost !== null &&
+    recommendationEligible(selectedHost, selectedDescriptor) &&
+    !readinessBlocked;
+  const selectedRecommendation = selectedRecommendable
+    ? recommendationForHost(recommendations, selectedHost!.id)
+    : null;
   const showWorkspaceReadiness =
     workspaceReadiness !== null &&
     (workspaceGate.blocked || workspaceReadiness.state === 'verified');
@@ -263,9 +302,14 @@ export function NewSessionDialog({
         if (!active) return;
         setRecommendations(result.recommendations);
         setRecommendationWarning('');
-        const preferred = result.recommendations.find((recommendation) =>
-          scopedHosts.some((host) => host.id === recommendation.hostId),
-        );
+        const preferred = result.recommendations.find((recommendation) => {
+          const host = scopedHosts.find((entry) => entry.id === recommendation.hostId);
+          if (!host || !canStartOnHost(host)) return false;
+          const descriptor = providerCapabilities.find(
+            (entry) => entry.hostId === host.id && entry.provider === provider,
+          );
+          return recommendationEligible(host, descriptor);
+        });
         if (
           !hostChanged.current &&
           (!initialHostId || !scopedHosts.some((host) => host.id === initialHostId)) &&
@@ -437,12 +481,18 @@ export function NewSessionDialog({
   };
 
   return (
-    <div className="dialog-layer" role="presentation">
-      <section className="dialog new-session-dialog" role="dialog" aria-modal="true" aria-labelledby="new-session-title">
+    <div className="dialog-layer" role="presentation" onKeyDown={onKeyDown}>
+      <section
+        className="dialog new-session-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="new-session-title"
+        ref={dialogRef}
+      >
         <header className="dialog-head">
           <h2 id="new-session-title">New session</h2>
           <span className="dialog-head-meta">{scope.project?.name ?? ''}</span>
-          <IconButton icon={X} label="Close new session" onClick={onClose} />
+          <IconButton icon={X} label="Close new session" onClick={close} />
         </header>
 
         <div className="dialog-body">
@@ -451,7 +501,6 @@ export function NewSessionDialog({
             <select
               id="new-session-provider"
               value={provider}
-              autoFocus
               onChange={(event) => changeProvider(event.target.value as ProviderId)}
             >
               {providers.map((option) => (
@@ -481,7 +530,9 @@ export function NewSessionDialog({
                 );
                 const runtime = descriptor?.runtimeStatus;
                 const status = runtime === 'unknown' ? 'unverified' : runtime ?? host.status;
-                const recommendation = recommendationForHost(recommendations, host.id);
+                const recommendation = recommendationEligible(host, descriptor)
+                  ? recommendationForHost(recommendations, host.id)
+                  : null;
                 const score = recommendationScoreLabel(recommendation);
                 return (
                   <option value={host.id} key={host.id} disabled={!canStartOnHost(host)}>
@@ -501,13 +552,13 @@ export function NewSessionDialog({
           ) : null}
           {capabilityWarning ? <div className="field-hint">{capabilityWarning}</div> : null}
           {recommendationWarning ? <div className="field-hint">{recommendationWarning}</div> : null}
-          {recommendationBanner(recommendations[0] ?? null, hostId) ? (
+          {recommendationBanner(selectedRecommendation, hostId) ? (
             <div className="field-hint">
-              {recommendationBanner(recommendations[0] ?? null, hostId)}
+              {recommendationBanner(selectedRecommendation, hostId)}
             </div>
           ) : null}
-          {selectedHost && !canStartOnHost(selectedHost) ? (
-            <div className="field-error">{selectedHost.error || 'This host is unavailable.'}</div>
+          {selectedHostBlock ? (
+            <div className="field-error">{selectedHostBlock}</div>
           ) : null}
 
           {provider === 'codex' && selectedHost && codexProbeable ? (
@@ -660,7 +711,7 @@ export function NewSessionDialog({
         </div>
 
         <footer className="dialog-foot">
-          <button type="button" className="button button--small" disabled={busy} onClick={onClose}>
+          <button type="button" className="button button--small" disabled={busy} onClick={close}>
             Cancel
           </button>
           <button
