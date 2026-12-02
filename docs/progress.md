@@ -10,17 +10,28 @@
 | M3 · 跨 CLI 编排 | In Progress | 只读 `@` 引用、委派审查/队列投影、runtime 合同与受限入口已实现；ACP、真实 Provider event stream、自动调度与 acceptance runner 未接。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 回归：自动发现 115 个测试文件，`npm test` 726/726，主 chunk 379.46 kB 无 >500 kB 警告、typecheck、build 通过；Windows 0.1.32 候选包隔离验收 14/14。
-- 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。0.1.32 候选包（MSI/NSIS）已在独立 worktree 构建，未做注册安装。
+- 回归：自动发现 115 个测试文件，`npm test` 727/727，主 chunk 380.27 kB 无 >500 kB 警告、typecheck、build 通过；Windows 0.1.34 候选包隔离验收 14/14。
+- 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。0.1.34 候选包（MSI `b29d8817…` / NSIS `3c36aec6…`）已在独立 worktree 构建并 14/14，未做注册安装；该包对应阶段 1–3 收口，不含之后的 WP9.1b。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
-- 下一步：WP2.7 / WP3.7 / WP8.8 三阶段全部 Done；按初始计划进入 **WP9.1 可写 Worktree 隔离**，它同时解锁可写 Worker 与多 Agent 并行写隔离。
+- 下一步：WP9.1b 本地可写 Worker Worktree Done；继续 **WP9.1c SSH 可写 Worktree** 与 **WP9.4c Worker Worktree 清理**，然后进入多 Agent 并行调度验收。
 - 详情与设计取舍：待办见 [development-plan.md](development-plan.md)，原因见 [docs/adr](adr/)。
 
 ## 最近进度
 
 （以下保留最新 20 条原始记录；更早记录见文末归档。）
+
+- 2026-12-04 WP9.1b 本地可写 Codex Worker Worktree 隔离：
+  - `workspace/full` 委派在 `CODEX_HUB_DATA/delegation-worktrees/worker-<execution>`
+    创建独立 `aiaw/worker-*` branch，Worker cwd 固定为该 worktree 并使用
+    `workspace-write`；源 checkout 不被直接改写。
+  - Worker 结果记录 branch/base/changed files/diff stat；UI Worker Inspector
+    显示 worktree branch 与变更文件数。`readonly` 委派继续 `-s read-only`；
+    非 Git Workspace 与 SSH/WS 可写明确回退 `read-only` 并在 Inspector 标记，
+    不静默伪称可写。
+  - 测试：临时 Git repo 内 fixture Worker 写入 marker，验证 branch、worktree
+    文件、changed files 与 `worker-result-v1`；源 checkout 无变化。
 
 - 2026-12-03 阶段 3 / WP8.8 完成收口（Done）：
   - 委派新增 `sourceHostId` / `sourceSessionId` 绑定；`DelegationComposeDialog`

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -44,6 +46,8 @@ async function createDelegation(
   id: string,
   permission: "workspace" | "full" | "readonly",
   taskPrompt = "Run the fixture worker",
+  cwd = workspaceDir,
+  branch = "main",
 ): Promise<string> {
   const hostId = `worker-host-${id}`;
   const workspaceId = `worker-workspace-${id}`;
@@ -58,8 +62,8 @@ async function createDelegation(
     userId,
     projectId: null,
     hostId,
-    cwd: workspaceDir,
-    branch: "main",
+    cwd,
+    branch,
     kind: "checkout",
     parentWorkspaceId: null,
   });
@@ -68,12 +72,12 @@ async function createDelegation(
     userId,
     hostId,
     workspaceId,
-    localRoot: workspaceDir,
-    hostRoot: workspaceDir,
+    localRoot: cwd,
+    hostRoot: cwd,
     state: "verified",
     platform: process.platform === "win32" ? "win32" : "posix",
     caseSensitivity: process.platform === "win32" ? "insensitive" : "sensitive",
-    homePath: path.dirname(workspaceDir),
+    homePath: path.dirname(cwd),
     verifiedAt: now,
     errorCode: null,
     error: null,
@@ -85,7 +89,7 @@ async function createDelegation(
     targetProviderId: "codex",
     targetHostId: hostId,
     targetWorkspaceId: workspaceId,
-    targetWorkspaceRoot: workspaceDir,
+    targetWorkspaceRoot: cwd,
     taskPrompt,
     permission,
     acceptanceCommands: [],
@@ -146,6 +150,8 @@ test("worker runs out-of-band, bounds result.md and parses tokens used", async (
   const snapshot = supervisor.getWorkerSnapshot(userId, delegationId);
   assert.ok(snapshot);
   assert.equal(snapshot.worker?.tokensUsed, 1234);
+  assert.equal(snapshot.worker?.readonlyFallback, true);
+  assert.equal(snapshot.worker?.worktree, null);
   assert.equal(snapshot.worker?.summaryTruncated, true);
   assert.ok(snapshot.execution.result?.summary?.includes("fixture result"));
   assert.ok((snapshot.execution.result?.summary?.split("\n").length ?? 0) <= 31);
@@ -200,6 +206,86 @@ test("worker failure is explicit and never reported as success", async () => {
   const snapshot = supervisor.getWorkerSnapshot(userId, delegationId);
   assert.equal(snapshot?.execution.errorCode, "worker_process_failed");
   assert.match(String(snapshot?.execution.error), /exited/);
+});
+
+test("a writable worker runs in an isolated Git worktree", async () => {
+  const repo = await mkdtemp(path.join(tempBase, "aiaw-worker-repo-"));
+  const git = (args: string[]) => {
+    const result = spawnSync("git", ["-C", repo, ...args], {
+      encoding: "utf8",
+      windowsHide: true,
+    });
+    assert.equal(result.status, 0, String(result.stderr ?? "git failed"));
+    return String(result.stdout ?? "").trim();
+  };
+  let worktreePath = "";
+  try {
+    git(["init"]);
+    git(["config", "user.email", "worker@example.com"]);
+    git(["config", "user.name", "Worker fixture"]);
+    git(["commit", "--allow-empty", "-m", "initial"]);
+    git(["branch", "-M", "main"]);
+
+    const delegationId = await createDelegation(
+      "worker-write",
+      "workspace",
+      "write a marker",
+      repo,
+    );
+    const started = await supervisor.startCodexWorker(userId, delegationId, {
+      taskPrompt: "write a marker",
+      workerExecutable: launch("write").workerExecutable,
+    });
+    await waitFor(
+      () => supervisor.getWorkerSnapshot(userId, delegationId)?.execution.state === "succeeded",
+      "writable worker success",
+    );
+    const snapshot = supervisor.getWorkerSnapshot(userId, delegationId);
+    assert.ok(snapshot);
+    const worktree = snapshot.worker?.worktree;
+    assert.ok(worktree);
+    assert.equal(snapshot.worker?.readonlyFallback, false);
+    assert.match(worktree.branch, /^aiaw\/worker-/);
+    assert.equal(worktree.baseBranch, "main");
+    assert.ok(git(["rev-parse", "--verify", worktree.branch]));
+    worktreePath = path.join(
+      dataDir,
+      "delegation-worktrees",
+      `worker-${snapshot.execution.executionId}`,
+    );
+    assert.ok(
+      fs.existsSync(path.join(worktreePath, ".ai-agent-workspace", "worker-write.txt")),
+      "the writable worker should create the marker inside its worktree",
+    );
+    assert.ok(
+      worktree.changedFiles.some((file) => file.endsWith("worker-write.txt")),
+      "changed files should point at the worktree marker",
+    );
+    assert.ok(
+      snapshot.execution.result?.changedFiles.some((file) =>
+        file.endsWith("worker-write.txt"),
+      ),
+      "the bounded runtime result should carry the changed file",
+    );
+    const resultLog = supervisor.readWorkerLog(
+      userId,
+      delegationId,
+      snapshot.execution.executionId,
+      "result",
+    );
+    const parsed = workerResult.parseWorkerResult(resultLog.text);
+    assert.ok(parsed);
+    assert.ok(parsed.changedFiles.some((file) => file.endsWith("worker-write.txt")));
+    assert.ok(fs.existsSync(path.join(repo, ".git")));
+  } finally {
+    if (worktreePath) {
+      spawnSync("git", ["-C", repo, "worktree", "remove", "--force", worktreePath], {
+        encoding: "utf8",
+        windowsHide: true,
+      });
+    }
+    await rm(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
 });
 
 test("summary injection starts an idle conversation and queues into a running one", async () => {

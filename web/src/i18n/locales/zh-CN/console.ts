@@ -237,6 +237,8 @@ export const console = {
   'worker.tokens': '{count} tokens',
   'worker.tokensUnknown': '未知 tokens',
   'worker.logBytes': '{bytes} 字节 stdout',
+  'worker.worktree': 'Worktree {branch} · {count} 个文件',
+  'worker.readonlyFallback': '当前 Host/Workspace 不支持可写 Worktree，本次 Worker 以只读模式运行。',
   'worker.logs': '日志',
   'worker.result': 'result.md',
   'worker.copySummary': '复制摘要',

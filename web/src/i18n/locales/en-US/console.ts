@@ -237,6 +237,8 @@ export const console = {
   'worker.tokens': '{count} tokens',
   'worker.tokensUnknown': 'unknown tokens',
   'worker.logBytes': '{bytes} bytes stdout',
+  'worker.worktree': 'Worktree {branch} · {count} files',
+  'worker.readonlyFallback': 'This Host/Workspace cannot create a writable Worktree, so this Worker ran read-only.',
   'worker.logs': 'Logs',
   'worker.result': 'result.md',
   'worker.copySummary': 'Copy summary',

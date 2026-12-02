@@ -6592,6 +6592,29 @@ body {
   margin-top: 4px;
 }
 
+.worker-run__worktree {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+  color: var(--muted);
+  font-family: var(--mono-font);
+  font-size: var(--fs-meta);
+}
+
+.worker-run__diffstat {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-family: var(--mono-font);
+  font-size: var(--fs-code);
+  white-space: pre-wrap;
+}
+
 .worker-run__summary,
 .worker-log__text {
   max-height: 220px;

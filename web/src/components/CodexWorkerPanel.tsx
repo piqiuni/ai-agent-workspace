@@ -471,6 +471,24 @@ export function CodexWorkerPanel({
                     })}
                   </span>
                 </div>
+                {snapshot.worker?.worktree ? (
+                  <div className="worker-run__worktree">
+                    <span>
+                      {t('worker.worktree', {
+                        branch: snapshot.worker.worktree.branch,
+                        count: snapshot.worker.worktree.changedFiles.length,
+                      })}
+                    </span>
+                    {snapshot.worker.worktree.diffStat ? (
+                      <pre className="worker-run__diffstat">
+                        {snapshot.worker.worktree.diffStat}
+                      </pre>
+                    ) : null}
+                  </div>
+                ) : null}
+                {snapshot.worker?.readonlyFallback ? (
+                  <div className="field-hint">{t('worker.readonlyFallback')}</div>
+                ) : null}
                 {snapshot.execution.result?.summary ? (
                   <pre className="worker-run__summary">
                     {snapshot.execution.result.summary}

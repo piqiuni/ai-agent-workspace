@@ -249,6 +249,12 @@ try {
     await page.locator(".worker-run").first().waitFor();
     assert.match(await page.locator(".worker-run__state").first().innerText(), /succeeded/);
     assert.match(await page.locator(".worker-run__summary").first().innerText(), /fixture result/);
+    assert.ok(
+      (await page.locator(".worker-run .field-hint").first().innerText()).includes(
+        "只读模式运行",
+      ),
+      "a non-Git workspace should explicitly mark the read-only fallback",
+    );
     assert.match(
       await page.locator(".worker-cost__session").first().innerText(),
       /worker-smoke-thread/,
@@ -265,11 +271,13 @@ try {
     await mkdir(path.dirname(shot), { recursive: true });
     await page.screenshot({ path: shot });
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(300);
     if ((await page.locator(".worker-panel").count()) === 0) {
       const trigger = page.getByRole("button", { name: "Codex Worker", exact: true });
       if ((await trigger.count()) > 0) await trigger.first().click();
       await page.locator(".worker-panel").waitFor({ timeout: 5_000 });
     }
+    await page.waitForTimeout(300);
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       true,
@@ -296,7 +304,10 @@ try {
         })),
       };
     });
-    assert.ok(innerWidths, "worker panel or launcher is missing");
+    assert.ok(
+      innerWidths.panel && innerWidths.launcher,
+      `worker panel or launcher is missing at 390px: ${JSON.stringify(innerWidths)}`,
+    );
     assert.ok(
       innerWidths.panel.scroll <= innerWidths.panel.client &&
         innerWidths.launcher.scroll <= innerWidths.launcher.client,

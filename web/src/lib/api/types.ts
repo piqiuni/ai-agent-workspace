@@ -747,6 +747,14 @@ export interface CodexWorkerMeta {
   tokensUsed: number | null;
   summaryTruncated: boolean;
   logBytes: { stdout: number; stderr: number; result: number };
+  worktree?: {
+    branch: string;
+    baseBranch: string;
+    baseCommit: string;
+    changedFiles: string[];
+    diffStat: string;
+  } | null;
+  readonlyFallback?: boolean;
   startedAt: number;
   endedAt: number | null;
 }

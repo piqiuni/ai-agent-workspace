@@ -929,7 +929,7 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
 
 - [x] WP8.8.1 生命周期显式接入：`server/src/index.ts` 启动时调用 `recoverAbandonedDelegationRuntimeRuns()`，`shutdown()` 内有界调用 `stopDelegationSupervisor()`；Gateway 重启把 dispatching/running 标为 `outcome_unknown`，不重放。
 - [x] WP8.8.2 单一真源：supervisor 只驱动 `delegation_runtime_runs`；新路径不再写 legacy `delegation_runs`，legacy 仅保留读取兼容；顺势拆出 `server/src/db/delegations.ts`，`db.ts` barrel 兼容。
-- [x] WP8.8.3 Gateway 托管 `codex exec` Worker：每任务独立目录/进程/日志，stdout 落盘隔离，轮询/流式输出有界；右侧 Worker Inspector 实时查看；结束归一化 `worker-result-v1`（状态、变更文件、命令、测试、失败原因、`tokens used`），解析尾部 `tokens used` 作为成本证据。WP8.8 强制 `-s read-only`；变更文件/测试当前为空数组，不从原始文本猜测。
+- [x] WP8.8.3 Gateway 托管 `codex exec` Worker：每任务独立目录/进程/日志，stdout 落盘隔离，轮询/流式输出有界；右侧 Worker Inspector 实时查看；结束归一化 `worker-result-v1`（状态、变更文件、命令、测试、失败原因、`tokens used`），解析尾部 `tokens used` 作为成本证据。`readonly` 委派保持 `-s read-only`；支持 Worktree 的 `workspace/full` 委派使用 `workspace-write`，其他 Host/Workspace 明确标记只读回退。
 - [x] WP8.8.4 双模式调度：默认“一键半自动门禁”，每次 dispatch 需人工确认；显式开启“托管连续调度”时才自动排队，预算为 `maxWorkers`（并行）/`maxRuns`（累计）/`maxTokens`/`maxWallMs`，熔断后停止新任务、保留审计状态。
 - [x] WP8.8.5 硬约束：不做自定义 Handoff，完全保留各 CLI 原生上下文机制；只在 Tab/顶栏显示轻量步数与上下文水位，`>300k`/`>400k` 平台期变色提醒；成本归因面板按来源会话聚合 Worker 次数、累计 tokens、步数与峰值上下文，不从文本猜测 token。
 - [x] WP8.8.6 验收：单条本地 Codex 路径完成 `reserve → dispatch → running → terminal event → cancel/recover`；WSL 隔离 fixture 覆盖断线与重启；Worker Inspector 1440×900/390×844 无溢出；原始 stdout 只在受控 Inspector 读取，不进入 API 全量响应或日志。真实 `codex exec` 0.172.0 已通过 Gateway 跑通 Semi-auto 与 Continuous 两种摘要回注；Tier-2 长期回收与可写 Worker 属于后续 WP9.1 验收边界。
@@ -950,6 +950,12 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
 
 - [ ] WP9.1 每个可写子任务建立独立 Git Worktree/branch；运行前确认仓库与目标路径。
 - [x] WP9.1a local fixture Worktree/branch：执行前确认 verified Git root；worktree 固定落在 Hub 数据目录，branch/commit/路径写入 receipt；不支持 SSH/WS/Agent Host。
+- [x] WP9.1b local writable Codex Worker Worktree：`workspace/full` 委派在
+  `CODEX_HUB_DATA/delegation-worktrees/worker-<execution>` 创建独立
+  `aiaw/worker-*` branch，Worker cwd 固定为该 worktree 并使用
+  `workspace-write`；结束记录 branch/base/changed files/diff stat，源 checkout
+  不变。非 Git Workspace 与 SSH/WS 可写暂回退 `read-only`，并在 Inspector
+  明确标记，不静默伪称可写；SSH 可写 Worktree 等待后续切片。
 - [ ] WP9.2 写权限以工作区/操作 API 执行限制落实，短期 token 仅作身份凭据，不当作沙盒。
 - [x] WP9.2a fixture 写权限与 token 分离：`readonly` 在创建 run 前拒绝；`workspace`/`full` 暂共享同一 Worktree 写边界；token 只作执行身份，不参与路径授权，也不返回给 GET receipt。
 - [ ] WP9.3 独立执行 lint/unit；主 Agent 统一整合 Diff 与冲突，再运行全局验证。执行边界见 [ADR 0010](adr/0010-acceptance-execution-boundary.md)；自由格式 `acceptanceCommands` 在 sandbox runner 前保持 preview-only。

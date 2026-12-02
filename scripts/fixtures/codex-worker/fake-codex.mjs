@@ -31,6 +31,11 @@ process.stdin.on("end", async () => {
     process.stderr.write("fixture worker failed deliberately\n");
     process.exit(2);
   }
+  if (mode === "write") {
+    const marker = path.join(cwd, ".ai-agent-workspace", "worker-write.txt");
+    fs.mkdirSync(path.dirname(marker), { recursive: true });
+    fs.writeFileSync(marker, "fixture worker wrote this file\n", { mode: 0o600 });
+  }
   process.stdout.write(`worker cwd=${cwd}\n`);
   process.stdout.write("debug api_key=fixture-secret-value\n");
   process.stdout.write("Authorization: Bearer fixture-secret-token\n");
