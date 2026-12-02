@@ -65,6 +65,10 @@ import {
 } from '../lib/sse';
 import { TranscriptStore, type TurnView } from '../lib/transcriptStore';
 import {
+  resolveSessionStream,
+  sessionProviderFor,
+} from '../lib/sessionStream';
+import {
   sessionFitsArchiveView,
   unarchiveBlockedReason,
 } from '../lib/sessionArchive';
@@ -97,7 +101,7 @@ import { IconButton, Spinner, StatusDot } from '../components/ui';
 import { SettingsDrawer } from './SettingsDrawer';
 import { LazyPanel } from '../components/LazyPanel';
 import { useHostsData } from './console/useHostsData';
-import { useSessionIndex } from './console/useSessionIndex';
+import { mergeKnownSessionIndex, useSessionIndex } from './console/useSessionIndex';
 import { useWorkspaceTabs } from './console/useWorkspaceTabs';
 
 const READ_KEY = 'codex-hub.read.v1';
@@ -262,13 +266,16 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [sessionLoading, setSessionLoading] = useState(false);
   const [streamPhase, setStreamPhase] = useState<StreamPhase>('connecting');
   const [streamAttempt, setStreamAttempt] = useState(0);
+  const [streamRetryKey, setStreamRetryKey] = useState(0);
   const [approvals, setApprovals] = useState<ApprovalEvent[]>([]);
   const [showActivity, setShowActivity] = useState(false);
   const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [localSetupBusy, setLocalSetupBusy] = useState(false);
   const [sessionActionsOpen, setSessionActionsOpen] = useState(false);
-  const [hostDialog, setHostDialog] = useState<{ host: Host | null } | null>(null);
+  const [hostDialog, setHostDialog] = useState<
+    { host: Host | null; importOpen?: boolean } | null
+  >(null);
   const [forkDialog, setForkDialog] = useState<
     | { kind: 'create'; hostId: string; source: SessionSummary }
     | { kind: 'details'; forkId: string }
@@ -316,6 +323,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [resizing, setResizing] = useState<'rail' | 'artifact' | null>(null);
   const {
     sessionsByHost,
+    knownSessionsByHost,
     setSessionsByHost,
     projectsByHost,
     logicalProjects,
@@ -352,13 +360,27 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     },
   });
 
+  // Validity follows the union of the filtered index and every row this Host
+  // has reported before. A search debounce or live-status refresh therefore
+  // cannot turn the open tab into "missing" and swap the active session.
+  const tabSessionsByHost = useMemo(
+    () =>
+      mergeKnownSessionIndex(
+        knownSessionsByHost,
+        sessionsByHost,
+        hosts.filter((host) => host.enabled !== false).map((host) => host.id),
+      ),
+    [knownSessionsByHost, sessionsByHost, hosts],
+  );
+
   const selectedAgyId =
     selectedSessionId?.startsWith('agy:') ? selectedSessionId.slice(4) : null;
   const selectedClaude = selectedSessionId?.startsWith('claude:') ?? false;
   const claudeDescriptor = capabilityBoundToHost(claudeCapability, selectedHostId);
   const selectedIndexedSession =
     selectedHostId && selectedSessionId
-      ? sessionsByHost.get(selectedHostId)?.find((entry) => entry.id === selectedSessionId) ?? null
+      ? tabSessionsByHost.get(selectedHostId)?.find((entry) => entry.id === selectedSessionId) ??
+        null
       : null;
   const selectedForkOrigin = selectedIndexedSession?.forkOrigin ?? session?.forkOrigin ?? null;
   const indexWarning = sessionsLoadError
@@ -382,7 +404,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const workspaceTabs = useWorkspaceTabs({
     userId: user.id,
     hosts,
-    sessions: sessionsByHost,
+    sessions: tabSessionsByHost,
     services,
     modalOpen,
     shortcuts: true,
@@ -427,6 +449,16 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const activeTabView = workspaceTabs.activeTab;
   const activeTab = activeTabView?.tab ?? null;
   const activeTabKind = activeTab?.kind ?? null;
+  const streamRef = useMemo(
+    () =>
+      resolveSessionStream({
+        hostId: selectedHostId,
+        sessionId: selectedSessionId,
+        provider: sessionProviderFor(selectedSessionId),
+        surface: activeTabKind,
+      }),
+    [selectedHostId, selectedSessionId, activeTabKind],
+  );
 
   const startResize = (side: 'rail' | 'artifact', event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;
@@ -656,60 +688,60 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     });
   }, [hosts, sessionsByHost]);
 
+  // One stream per stable identity. Index metadata is deliberately absent from
+  // these dependencies: a summary patch or a 220ms search refresh must never
+  // reset the transcript or open a second SSE connection.
   useEffect(() => {
-    if (
-      !selectedHostId ||
-      !selectedSessionId ||
-      activeTabKind !== 'agent' ||
-      activeTabView?.dormant
-    ) {
+    const ref = streamRef;
+    if (!ref || ref.surface !== 'agent') {
       setStructure([]);
       store.reset([]);
       setApprovals([]);
       setStreamPhase('stopped');
       setClaudeDetail(null);
       setClaudeSetup(null);
-      if (activeTabKind === 'terminal') {
+      if (ref?.surface === 'terminal') {
         const indexed =
-          selectedHostId && selectedSessionId
-            ? sessionsByHost.get(selectedHostId)?.find(
-                (entry) => entry.id === selectedSessionId,
-              ) ?? null
-            : null;
+          tabSessionsByHost.get(ref.hostId)?.find((entry) => entry.id === ref.sessionId) ??
+          null;
         if (indexed) setSession(indexed);
-      } else if (activeTabKind === 'service' || !selectedHostId || !selectedSessionId) {
+      } else if (ref?.surface === 'service') {
         setSession(null);
       }
       return;
     }
 
-    const key = sessionKey(selectedHostId, selectedSessionId);
+    const hostId = ref.hostId;
+    const sessionId = ref.sessionId;
+    const agyId = ref.provider === 'agy' ? sessionId.slice('agy:'.length) : null;
+    const claude = ref.provider === 'claude-code';
+    const key = sessionKey(hostId, sessionId);
     let active = true;
     let handle: StreamHandle | null = null;
     let delivered = false;
     store.reset([]);
     setApprovals([]);
     setError('');
-    if (selectedClaude) {
+    if (claude) {
       setSessionLoading(true);
       setStreamPhase('stopped');
       setClaudeDetail(null);
       void api
-        .session(selectedHostId, selectedSessionId, { turns: 20 })
+        .session(hostId, sessionId, { turns: 20 })
         .then((detail) => {
           if (!active) return;
           setSession(detail.session);
           setClaudeDetail({
-            hostId: selectedHostId,
-            sessionId: selectedSessionId,
+            hostId,
+            sessionId,
             cwd: detail.session.cwd ?? null,
           });
           store.reset(detail.turns);
           delivered = true;
-          markIndexedSessionRead(selectedHostId, {
+          markIndexedSessionRead(hostId, {
             ...detail.session,
             provider: 'claude-code',
-            nativeId: selectedSessionId.slice('claude:'.length),
+            nativeId: sessionId.slice('claude:'.length),
           });
         })
         .catch((cause: unknown) => {
@@ -727,182 +759,182 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     setStreamPhase('connecting');
 
     const streamCallbacks: StreamCallbacks = {
-          onPhase: (phase, attempt) => {
-            if (!active) return;
-            setStreamPhase(phase);
-            setStreamAttempt(attempt);
-            if (phase === 'retrying' && !selectedAgyId) setApprovals([]);
-          },
-          onEvent: (event, data) => {
-            if (!active) return;
-            if (event === 'meta') {
-              const record = asRecord(data);
-              const sessionRecord = record ? asRecord(record.session) : null;
-              if (!sessionRecord) return;
-              delivered = true;
-              const metaSession = {
-                ...(sessionRecord as unknown as SessionSummary),
-                provider: selectedAgyId ? 'agy' : 'codex',
-                nativeId: selectedAgyId ?? selectedSessionId,
-              } satisfies SessionSummary;
-              setSession(metaSession);
-              setSessionLoading(false);
-              patchSessionSummary(selectedHostId, selectedSessionId, metaSession);
-              return;
+      onPhase: (phase, attempt) => {
+        if (!active) return;
+        setStreamPhase(phase);
+        setStreamAttempt(attempt);
+        if (phase === 'retrying' && !agyId) setApprovals([]);
+      },
+      onEvent: (event, data) => {
+        if (!active) return;
+        if (event === 'meta') {
+          const record = asRecord(data);
+          const sessionRecord = record ? asRecord(record.session) : null;
+          if (!sessionRecord) return;
+          delivered = true;
+          const metaSession = {
+            ...(sessionRecord as unknown as SessionSummary),
+            provider: agyId ? 'agy' : 'codex',
+            nativeId: agyId ?? sessionId,
+          } satisfies SessionSummary;
+          setSession(metaSession);
+          setSessionLoading(false);
+          patchSessionSummary(hostId, sessionId, metaSession);
+          return;
+        }
+        if (event === 'snapshot') {
+          const snapshot = readSnapshot(data);
+          if (!snapshot) return;
+          delivered = true;
+          setSessionLoading(false);
+          const indexedSession = {
+            ...snapshot.session,
+            provider: agyId ? 'agy' : 'codex',
+            nativeId: agyId ?? sessionId,
+          } satisfies SessionSummary;
+          setSession(indexedSession);
+          store.reset(snapshot.turns);
+          markIndexedSessionRead(hostId, indexedSession);
+          patchSessionSummary(hostId, sessionId, {
+            ...indexedSession,
+            lastTurnStatus: snapshot.turns.at(-1)?.status ?? null,
+          });
+          const runningTurn = latestRunningTurn(snapshot.turns);
+          setRunningStarts((current) =>
+            new Map(current).set(
+              key,
+              normalizeTimestamp(runningTurn?.startedAt) ??
+                normalizeTimestamp(snapshot.session.updatedAt),
+            ),
+          );
+          return;
+        }
+        if (event === 'patch') {
+          const record = asRecord(data);
+          const sessionRecord = record ? asRecord(record.session) : null;
+          if (sessionRecord) {
+            delivered = true;
+            const patchedSession = {
+              ...(sessionRecord as unknown as SessionSummary),
+              provider: agyId ? 'agy' : 'codex',
+              nativeId: agyId ?? sessionId,
+            } satisfies SessionSummary;
+            setSession(patchedSession);
+            const patchedTurns =
+              record && Array.isArray(record.turns)
+                ? (record.turns as unknown[]).filter(isTurnRecord) as Turn[]
+                : [];
+            patchSessionSummary(hostId, sessionId, {
+              ...patchedSession,
+              lastTurnStatus: patchedTurns.at(-1)?.status ?? patchedSession.lastTurnStatus,
+            });
+          }
+          if (record && Array.isArray(record.turns)) {
+            for (const candidate of record.turns) {
+              if (isTurnRecord(candidate)) store.applyTurn(candidate as Turn);
             }
-            if (event === 'snapshot') {
-              const snapshot = readSnapshot(data);
-              if (!snapshot) return;
-              delivered = true;
-              setSessionLoading(false);
-              const indexedSession = {
-                ...snapshot.session,
-                provider: selectedAgyId ? 'agy' : 'codex',
-                nativeId: selectedAgyId ?? selectedSessionId,
-              } satisfies SessionSummary;
-              setSession(indexedSession);
-              store.reset(snapshot.turns);
-              markIndexedSessionRead(selectedHostId, indexedSession);
-              patchSessionSummary(selectedHostId, selectedSessionId, {
-                ...indexedSession,
-                lastTurnStatus: snapshot.turns.at(-1)?.status ?? null,
-              });
-              const runningTurn = latestRunningTurn(snapshot.turns);
-              setRunningStarts((current) =>
-                new Map(current).set(
-                  key,
-                  normalizeTimestamp(runningTurn?.startedAt) ??
-                    normalizeTimestamp(snapshot.session.updatedAt),
-                ),
-              );
-              return;
-            }
-            if (event === 'patch') {
-              const record = asRecord(data);
-              const sessionRecord = record ? asRecord(record.session) : null;
-              if (sessionRecord) {
-                delivered = true;
-                const patchedSession = {
-                  ...(sessionRecord as unknown as SessionSummary),
-                  provider: selectedAgyId ? 'agy' : 'codex',
-                  nativeId: selectedAgyId ?? selectedSessionId,
-                } satisfies SessionSummary;
-                setSession(patchedSession);
-                const patchedTurns =
-                  record && Array.isArray(record.turns)
-                    ? (record.turns as unknown[]).filter(isTurnRecord) as Turn[]
-                    : [];
-                patchSessionSummary(selectedHostId, selectedSessionId, {
-                  ...patchedSession,
-                  lastTurnStatus: patchedTurns.at(-1)?.status ?? patchedSession.lastTurnStatus,
-                });
-              }
-              if (record && Array.isArray(record.turns)) {
-                for (const candidate of record.turns) {
-                  if (isTurnRecord(candidate)) store.applyTurn(candidate as Turn);
-                }
-              }
-              setSessionLoading(false);
-              return;
-            }
-            if (event === 'turn') {
-              const record = asRecord(data);
-              const turn = readTurn(data);
-              if (turn) {
-                store.applyTurn(turn);
-              }
-              const turnId = record ? readString(record, 'turnId') : null;
-              const turnStatus = record ? readString(record, 'status') : null;
-              if (turnId && turnStatus) store.setTurnStatus(turnId, turnStatus);
-              if (turn && isRunningStatus(turn.status) && turn.startedAt) {
-                setRunningStarts((current) =>
-                  new Map(current).set(key, normalizeTimestamp(turn.startedAt)),
-                );
-              }
-              return;
-            }
-            if (event === 'item') {
-              const itemEvent = readItemEvent(data);
-              if (!itemEvent) return;
-              store.upsertItem(itemEvent.turnId, itemEvent.item);
-              return;
-            }
-            if (event === 'status') {
-              const status = readStatusEvent(data);
-              if (!status) return;
-              setSession((current) =>
-                current ? { ...current, status: status.status } : current,
-              );
-              patchSessionStatus(selectedHostId, selectedSessionId, status.status);
-              if (status.status === 'running') {
-                const runningTurn = lastRunningTurnView(store.getStructure());
-                setRunningStarts((current) =>
-                  new Map(current).set(
-                    key,
-                    normalizeTimestamp(runningTurn?.startedAt) ?? current.get(key) ?? null,
-                  ),
-                );
-              }
-              return;
-            }
-            if (event === 'approval') {
-              const approval = readApprovalEvent(data);
-              if (!approval) return;
-              addApproval(approval);
-              return;
-            }
-            if (event === 'request') {
-              const approval = readPendingRequest(data);
-              if (approval) addApproval(approval);
-              return;
-            }
-            if (event === 'request-state') {
-              const requests = asRecord(data)?.requests;
-              if (Array.isArray(requests)) {
-                setApprovals(requests.flatMap((request) => {
-                  const approval = readPendingRequest(request);
-                  return approval ? [approval] : [];
-                }));
-              }
-              return;
-            }
-            if (event === 'request-invalidated') {
-              const id = asRecord(data)?.id;
-              setApprovals((current) => current.filter((entry) => entry.approvalId !== id));
-              return;
-            }
-            if (event === 'error') {
-              const record = asRecord(data);
-              const message = record ? readString(record, 'message') : null;
-              setError(message ?? 'The session stream reported an error');
-              return;
-            }
-            if (event === 'warning') {
-              const record = asRecord(data);
-              const message = record ? readString(record, 'message') : null;
-              if (message) setError(message);
-            }
-          },
-        };
-    handle = selectedAgyId
-      ? connectAgyStream(selectedHostId, selectedAgyId, streamCallbacks)
-      : connectSessionStream(selectedHostId, selectedSessionId, streamCallbacks);
+          }
+          setSessionLoading(false);
+          return;
+        }
+        if (event === 'turn') {
+          const record = asRecord(data);
+          const turn = readTurn(data);
+          if (turn) {
+            store.applyTurn(turn);
+          }
+          const turnId = record ? readString(record, 'turnId') : null;
+          const turnStatus = record ? readString(record, 'status') : null;
+          if (turnId && turnStatus) store.setTurnStatus(turnId, turnStatus);
+          if (turn && isRunningStatus(turn.status) && turn.startedAt) {
+            setRunningStarts((current) =>
+              new Map(current).set(key, normalizeTimestamp(turn.startedAt)),
+            );
+          }
+          return;
+        }
+        if (event === 'item') {
+          const itemEvent = readItemEvent(data);
+          if (!itemEvent) return;
+          store.upsertItem(itemEvent.turnId, itemEvent.item);
+          return;
+        }
+        if (event === 'status') {
+          const status = readStatusEvent(data);
+          if (!status) return;
+          setSession((current) =>
+            current ? { ...current, status: status.status } : current,
+          );
+          patchSessionStatus(hostId, sessionId, status.status);
+          if (status.status === 'running') {
+            const runningTurn = lastRunningTurnView(store.getStructure());
+            setRunningStarts((current) =>
+              new Map(current).set(
+                key,
+                normalizeTimestamp(runningTurn?.startedAt) ?? current.get(key) ?? null,
+              ),
+            );
+          }
+          return;
+        }
+        if (event === 'approval') {
+          const approval = readApprovalEvent(data);
+          if (!approval) return;
+          addApproval(approval);
+          return;
+        }
+        if (event === 'request') {
+          const approval = readPendingRequest(data);
+          if (approval) addApproval(approval);
+          return;
+        }
+        if (event === 'request-state') {
+          const requests = asRecord(data)?.requests;
+          if (Array.isArray(requests)) {
+            setApprovals(requests.flatMap((request) => {
+              const approval = readPendingRequest(request);
+              return approval ? [approval] : [];
+            }));
+          }
+          return;
+        }
+        if (event === 'request-invalidated') {
+          const id = asRecord(data)?.id;
+          setApprovals((current) => current.filter((entry) => entry.approvalId !== id));
+          return;
+        }
+        if (event === 'error') {
+          const record = asRecord(data);
+          const message = record ? readString(record, 'message') : null;
+          setError(message ?? 'The session stream reported an error');
+          return;
+        }
+        if (event === 'warning') {
+          const record = asRecord(data);
+          const message = record ? readString(record, 'message') : null;
+          if (message) setError(message);
+        }
+      },
+    };
+    handle = agyId
+      ? connectAgyStream(hostId, agyId, streamCallbacks)
+      : connectSessionStream(hostId, sessionId, streamCallbacks);
 
     // The SSE stream sends header + snapshot itself. Reading the same thread a
     // second time here doubled the first-open latency, so only fall back when
     // the stream produced nothing at all.
-    const fallback = selectedAgyId ? null : window.setTimeout(() => {
+    const fallback = agyId ? null : window.setTimeout(() => {
       if (!active || delivered) return;
       void api
-        .session(selectedHostId, selectedSessionId, { turns: 8 })
+        .session(hostId, sessionId, { turns: 8 })
         .then((detail) => {
           if (!active) return;
           setSession(detail.session);
           store.reset(detail.turns);
-          markIndexedSessionRead(selectedHostId, {
+          markIndexedSessionRead(hostId, {
             ...detail.session,
             provider: 'codex',
-            nativeId: selectedSessionId,
+            nativeId: sessionId,
           });
         })
         .catch((cause: unknown) => {
@@ -919,15 +951,18 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       handle?.close();
       markReadSession(key);
     };
-  }, [
-    selectedHostId,
-    selectedSessionId,
-    selectedClaude,
-    activeTabKind,
-    activeTabView?.dormant,
-    sessionsByHost,
-    store,
-  ]);
+  }, [streamRef?.key ?? null, streamRetryKey]);
+
+  // Terminal tabs own no SSE stream; keep their indexed summary fresh without
+  // touching the transcript store.
+  useEffect(() => {
+    if (streamRef?.surface !== 'terminal') return;
+    const indexed =
+      tabSessionsByHost.get(streamRef.hostId)?.find(
+        (entry) => entry.id === streamRef.sessionId,
+      ) ?? null;
+    if (indexed) setSession(indexed);
+  }, [streamRef?.key ?? null, tabSessionsByHost]);
 
   // Claude has no structured send path. Only a verified local terminal may be
   // offered; an SSH Host, an unknown descriptor or a failed read stays closed.
@@ -1011,7 +1046,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
 
   const selectSession = (hostId: string, sessionId: string) => {
     const indexed =
-      sessionsByHost.get(hostId)?.find((entry) => entry.id === sessionId) ?? null;
+      tabSessionsByHost.get(hostId)?.find((entry) => entry.id === sessionId) ?? null;
     const providerId =
       indexed?.provider ?? (sessionId.startsWith('agy:') ? 'agy' : 'codex');
     setProvider(providerId);
@@ -1022,6 +1057,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     setPanelMode('changes');
     setDrawerOpen(false);
     setArtifactOpen(false);
+    // Re-selecting the open session is the user's retry gesture after a stream
+    // error; an ordinary metadata refresh must stay a no-op.
+    if (hostId === selectedHostId && sessionId === selectedSessionId && error) {
+      setStreamRetryKey((key) => key + 1);
+    }
     workspaceTabs.openAgent(hostId, sessionId);
     if (indexed) markIndexedSessionRead(hostId, indexed);
     else markReadSession(sessionKey(hostId, sessionId));
@@ -1121,7 +1161,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       };
     }
     const indexed =
-      sessionsByHost.get(tab.hostId)?.find((entry) => entry.id === tab.sessionId) ?? null;
+      tabSessionsByHost.get(tab.hostId)?.find((entry) => entry.id === tab.sessionId) ?? null;
     return {
       id: tab.id,
       kind: tab.kind,
@@ -1174,7 +1214,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       return;
     }
     const indexed =
-      sessionsByHost.get(activeTab.hostId)?.find(
+      tabSessionsByHost.get(activeTab.hostId)?.find(
         (entry) => entry.id === activeTab.sessionId,
       ) ?? null;
     setSelectedHostId(activeTab.hostId);
@@ -2062,6 +2102,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           render={(HostDialog) => (
             <HostDialog
               host={hostDialog.host}
+              initialImportOpen={hostDialog.importOpen === true}
               onClose={() => setHostDialog(null)}
               onSaved={(saved: Host) => {
                 setHosts((current) => {
@@ -2158,6 +2199,10 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           onAddHost={() => {
             setSettingsOpen(false);
             setHostDialog({ host: null });
+          }}
+          onImportSshConfig={() => {
+            setSettingsOpen(false);
+            setHostDialog({ host: null, importOpen: true });
           }}
           onEditHost={(host) => {
             setSettingsOpen(false);

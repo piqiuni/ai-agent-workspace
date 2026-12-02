@@ -53,6 +53,14 @@ export function useSessionIndex({
   hosts,
 }: SessionIndexRequest & { hosts: readonly Host[] }) {
   const [sessionsByHost, setSessionsByHost] = useState<Map<string, SessionSummary[]>>(new Map());
+  /**
+   * Union of every index row seen for the active Hosts. Search, status, and
+   * provider filters legitimately hide rows; tab identity must not be rebuilt
+   * from a filtered response, or a metadata refresh looks like a lost session.
+   */
+  const [knownSessionsByHost, setKnownSessionsByHost] = useState<
+    Map<string, SessionSummary[]>
+  >(new Map());
   const [projectsByHost, setProjectsByHost] = useState<Map<string, ProjectInfo[]>>(new Map());
   const [logicalProjects, setLogicalProjects] = useState<LogicalProject[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
@@ -125,6 +133,7 @@ export function useSessionIndex({
   useEffect(() => {
     if (hosts.length === 0) {
       setSessionsByHost(new Map());
+      setKnownSessionsByHost(new Map());
       setProjectsByHost(new Map());
       setIndexWarnings([]);
       setSessionsLoadError('');
@@ -133,6 +142,7 @@ export function useSessionIndex({
     const activeHosts = hosts.filter((host) => host.enabled !== false);
     if (activeHosts.length === 0) {
       setSessionsByHost(new Map());
+      setKnownSessionsByHost(new Map());
       setProjectsByHost(new Map());
       setIndexWarnings([]);
       setSessionsLoadError('');
@@ -166,6 +176,13 @@ export function useSessionIndex({
           setIndexWarnings(warnings);
           setIndexFilterKey(filterKey);
           setSessionsByHost(mergedSessions);
+          setKnownSessionsByHost((current) =>
+            mergeKnownSessionIndex(
+              current,
+              mergedSessions,
+              activeHosts.map((host) => host.id),
+            ),
+          );
           setSessionsLoading(false);
           onSessionsMerged?.(mergedSessions);
           if (!search) void refreshLiveStatus(activeHosts.map((host) => host.id));
@@ -220,6 +237,7 @@ export function useSessionIndex({
 
   return {
     sessionsByHost,
+    knownSessionsByHost,
     setSessionsByHost,
     projectsByHost,
     logicalProjects,
@@ -240,6 +258,27 @@ export function sessionIndexFilterKey(filters: SessionIndexFilters): string {
     filters.statusFilter,
     filters.projectFilter,
   ]);
+}
+
+/**
+ * Keeps a Host-scoped identity registry across filtered index responses.
+ * Incoming rows win for the same `${hostId}:${sessionId}` key, retained rows
+ * fill the gaps left by search/status/provider filters, and Hosts that left
+ * the active set are dropped.
+ */
+export function mergeKnownSessionIndex(
+  previous: ReadonlyMap<string, SessionSummary[]>,
+  incoming: ReadonlyMap<string, SessionSummary[]>,
+  hostIds: readonly string[],
+): Map<string, SessionSummary[]> {
+  const merged = new Map<string, SessionSummary[]>();
+  for (const hostId of hostIds) {
+    const byId = new Map<string, SessionSummary>();
+    for (const row of previous.get(hostId) ?? []) byId.set(row.id, row);
+    for (const row of incoming.get(hostId) ?? []) byId.set(row.id, row);
+    if (byId.size > 0) merged.set(hostId, [...byId.values()]);
+  }
+  return merged;
 }
 
 /** Search keeps the 220ms typing debounce; other filter changes repaint at once. */
