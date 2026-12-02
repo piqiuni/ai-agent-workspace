@@ -515,7 +515,10 @@ test("api", async (t) => {
       JSON.stringify({
         type: "user",
         timestamp: "2026-11-27T10:00:00.000Z",
-        cwd: "C:\\Projects\\claude-fixture",
+        cwd:
+          process.platform === "win32"
+            ? "C:\\Projects\\claude-fixture"
+            : "/projects/claude-fixture",
         slug: "Claude fixture conversation",
         message: { role: "user", content: [{ type: "text", text: "fixture prompt" }] },
       }),
