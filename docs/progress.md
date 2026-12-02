@@ -91,7 +91,13 @@
     Codex sessions、`warnings=null`；Diagnostics 显示
     `Codex available · v0.171.0-alpha.13.2 · signed in`。MSI 127,502,207 B
     SHA-256 `8567fac442ec4ccd5db03249a733b1815b5e8a89aefc40829626fb0c1fbf86f0`，
-    安装包 14/14、T1 lifecycle 13/13、payload 423/423；正在升级生产安装。
+    安装包 14/14、T1 lifecycle 13/13、payload 423/423。
+  - 生产安装已升级到 0.1.25（Program Files），升级前后用户数据不变；真机
+    `/api/sessions?limit=5` 返回 5 条、warnings 空，UI “100 sessions loaded
+    across 1 loaded host”，不再出现 `win` 加载失败。Diagnostics
+    `Codex available · v0.172.0 · signed in`（Host `codexBin` 指向 npm 0.172；
+    默认解析器仍会优先 WindowsApps 0.171 包）。Settings Quit 优雅退出 exit 0、
+    Gateway stopped、8060 释放、无残留。
 - 2026-12-02 0.1.22 候选与 CI 稳定化（提交 `9603d72`、`a9f1ddc`）：
   - Windows 0.1.22：MSI 124,871,582 B SHA-256
     `0c5a38f82958a1da5335c52aab996b94bda65875116e7fa1e22fcb12828e943c`；
