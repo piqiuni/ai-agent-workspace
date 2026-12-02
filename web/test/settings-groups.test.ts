@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as React from 'react';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+
+import { configureDesktopBridge, createBrowserDesktopBridge } from '../src/lib/desktop';
+import {
+  dedupePairingWarnings,
+  DEVICE_PAIRING_NOTE,
+} from '../src/lib/devicePairing';
+import {
+  DEFAULT_SETTINGS_GROUP,
+  SETTINGS_GROUPS,
+  SETTINGS_SECTION_IDS,
+} from '../src/views/settings/groups';
+import type { SettingsPanelSnapshot } from '../src/views/settings/types';
+
+// The tsx test loader uses the classic JSX transform, while Vite uses react-jsx.
+Object.assign(globalThis, { React });
+const { SettingsDrawer } = await import('../src/views/SettingsDrawer');
+const { SecurityPanel } = await import('../src/views/settings/SecurityPanel');
+
+function settingsMarkup(initialGroup?: string): string {
+  configureDesktopBridge(createBrowserDesktopBridge());
+  return renderToStaticMarkup(
+    createElement(SettingsDrawer, {
+      user: { id: 'user-1', username: 'groups', role: 'admin' },
+      hosts: [],
+      logicalProjects: [],
+      onLogicalProjectsChange: () => {},
+      onSetHostEnabled: async () => {
+        throw new Error('not used by static render');
+      },
+      onAddHost: () => {},
+      onEditHost: () => {},
+      onClose: () => {},
+      onAttentionMutedChange: () => {},
+      onSignedOut: () => {},
+      onNewSession: () => {},
+      onDelegateTask: () => {},
+      initialGroup,
+    }),
+  );
+}
+
+test('settings groups cover every section exactly once', () => {
+  assert.equal(SETTINGS_GROUPS.length, 5);
+  assert.equal(SETTINGS_SECTION_IDS.length, 12);
+  assert.equal(new Set(SETTINGS_SECTION_IDS).size, SETTINGS_SECTION_IDS.length);
+  assert.equal(DEFAULT_SETTINGS_GROUP, 'hosts');
+});
+
+test('settings groups render one active tab and one panel', () => {
+  const markup = settingsMarkup();
+  assert.equal((markup.match(/role="tab"/g) ?? []).length, 5);
+  assert.equal((markup.match(/role="tabpanel"/g) ?? []).length, 1);
+  assert.match(markup, /aria-label="Hosts &amp; CLIs"/);
+  assert.match(markup, /aria-selected="true"/);
+  assert.match(markup, /Hosts &amp; CLIs/);
+  assert.doesNotMatch(markup, /data-settings-section="preferences"/);
+});
+
+test('default Hosts group keeps Hosts, Agents, Local CLI and Web services', () => {
+  const markup = settingsMarkup();
+  assert.match(markup, /data-settings-section="hosts"/);
+  assert.match(markup, /data-settings-section="agents"/);
+  assert.match(markup, /data-settings-section="local-cli"/);
+  assert.match(markup, /data-settings-section="web-services"/);
+  assert.doesNotMatch(markup, /data-settings-section="preferences"/);
+  assert.doesNotMatch(markup, /data-settings-section="device-pairing"/);
+  assert.match(markup, /Enable a Local Host to check Codex, Claude, and AGY/);
+});
+
+test('initialGroup selects Security and keeps section headings singular', () => {
+  const markup = settingsMarkup('security');
+  for (const section of ['device-pairing', 'remote-entry', 'labs', 'users']) {
+    assert.equal(
+      (markup.match(new RegExp(`data-settings-section="${section}"`, 'g')) ?? []).length,
+      1,
+    );
+  }
+  assert.match(markup, /Device pairing/);
+  assert.match(markup, /Security &amp; Advanced/);
+  assert.doesNotMatch(markup, /data-settings-section="hosts"/);
+});
+
+test('device pairing note is rendered once even when a warning repeats it', () => {
+  const warnings = [
+    DEVICE_PAIRING_NOTE,
+    `  ${DEVICE_PAIRING_NOTE.toUpperCase()}  `,
+    'Pairing metadata is not a login. It cannot create a session, set a cookie, or grant Host access.',
+    'Pairing stays review-only.',
+  ];
+  const snapshot = {
+    user: { id: 'user-1', username: 'groups', role: 'admin' },
+    hosts: [],
+    displayHosts: [],
+    hostCounts: { online: 0, offline: 0, disabled: 0 },
+    logicalProjects: [],
+    telemetry: {},
+    probes: {},
+    samplingResources: false,
+    probeBusyId: null,
+    busy: false,
+    localCliHost: null,
+    localCliRows: [],
+    localCliBusy: false,
+    localCliProbes: {},
+    agents: [],
+    agentName: '',
+    agentToken: null,
+    copied: false,
+    revokeAgentFor: null,
+    users: [],
+    loadingUsers: false,
+    username: '',
+    password: '',
+    role: 'member',
+    passwordFor: null,
+    newPassword: '',
+    deleteFor: null,
+    fontPreset: 'medium',
+    attentionMuted: false,
+    diagnostics: {
+      rows: [],
+      phase: 'unknown',
+      canRestartGateway: false,
+      canOpenLogs: false,
+      canQuitApp: false,
+    },
+    pairingView: {
+      state: 'blocked',
+      stateLabel: 'Blocked',
+      rows: [],
+      pending: null,
+      warnings,
+    },
+    pairingWarnings: dedupePairingWarnings(warnings),
+    pairingBusy: false,
+    devicePairingError: '',
+    devicePairing: null,
+    remoteEntry: null,
+    remoteEntryError: '',
+    gatewayStatus: null,
+    gatewayBusy: false,
+    gatewayError: '',
+    logsError: '',
+    quitConfirm: false,
+    quitBusy: false,
+    quitError: '',
+  } as unknown as SettingsPanelSnapshot;
+
+  const markup = renderToStaticMarkup(
+    createElement(SecurityPanel, {
+      snapshot,
+      actions: {},
+    }),
+  );
+  assert.equal((markup.match(/Pairing metadata is not a login/gi) ?? []).length, 1);
+  assert.doesNotMatch(markup, /It cannot create a session/);
+  assert.equal((markup.match(/Pairing stays review-only/g) ?? []).length, 1);
+});

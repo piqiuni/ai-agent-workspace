@@ -3150,7 +3150,7 @@
 
 /* Settings */
 .settings-drawer {
-  width: min(440px, 100vw);
+  width: min(720px, 100vw);
 }
 
 .settings-head {
@@ -3164,6 +3164,158 @@
 
 .settings-scroll {
   padding: 14px 14px 20px;
+}
+
+.settings-body {
+  display: grid;
+  grid-template-columns: 188px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+
+.settings-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 10px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+}
+
+.settings-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-group:hover,
+.settings-group--active {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.settings-group svg {
+  flex: none;
+  color: #767676;
+}
+
+.settings-group-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-group-meta {
+  flex: none;
+  color: #5f5f5f;
+  font-family: var(--mono-font);
+  font-size: 9px;
+}
+
+.settings-panel {
+  min-width: 0;
+}
+
+.lazy-panel {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.lazy-panel--error {
+  flex-direction: column;
+  align-items: flex-start;
+  color: #e8a3a6;
+}
+
+.lazy-panel-label {
+  min-width: 0;
+}
+
+.lazy-panel-detail {
+  color: var(--muted);
+  font-family: var(--mono-font);
+  font-size: 10px;
+}
+
+.lazy-panel-actions {
+  display: flex;
+  gap: 6px;
+}
+
+@media (max-width: 1023px) {
+  .settings-drawer {
+    width: min(560px, 100vw);
+  }
+
+  .settings-body {
+    display: block;
+  }
+
+  .settings-groups {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    gap: 4px;
+    padding: 6px 8px;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .settings-group {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 32px;
+  }
+
+  .settings-group-meta {
+    display: none;
+  }
+}
+
+@media (max-width: 639px) {
+  .settings-drawer {
+    width: 100vw;
+  }
+
+  .settings-groups {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 2px;
+    padding: 8px;
+    overflow: visible;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .settings-group {
+    flex: none;
+    width: 100%;
+    height: 30px;
+    padding: 0 6px;
+  }
+
+  .settings-group-label {
+    font-size: 11px;
+  }
 }
 
 .settings-section {

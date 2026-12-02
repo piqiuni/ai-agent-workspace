@@ -92,14 +92,8 @@ import { ServiceTabView } from '../components/ServiceTabView';
 import { WorkspaceHeader, type InspectorMode } from '../components/WorkspaceHeader';
 import { WorkspaceTabBar, type WorkspaceTabItem } from '../components/WorkspaceTabBar';
 import { IconButton, Spinner, StatusDot } from '../components/ui';
-import { HostDialog } from './HostDialog';
-import { ApprovalInboxDialog } from './ApprovalInboxDialog';
-import { DelegationComposeDialog } from './DelegationComposeDialog';
-import { DelegationReviewDialog } from './DelegationReviewDialog';
 import { SettingsDrawer } from './SettingsDrawer';
-import { ServicesDialog } from './ServicesDialog';
-import { NewSessionDialog } from './NewSessionDialog';
-import { ForkDetailsDialog, ForkSessionDialog } from './ForkDialogs';
+import { LazyPanel } from '../components/LazyPanel';
 import { useHostsData } from './console/useHostsData';
 import { useSessionIndex } from './console/useSessionIndex';
 import { useWorkspaceTabs } from './console/useWorkspaceTabs';
@@ -2108,74 +2102,100 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       ) : null}
 
       {hostDialog ? (
-        <HostDialog
-          host={hostDialog.host}
+        <LazyPanel
+          label="Host settings"
           onClose={() => setHostDialog(null)}
-          onSaved={(saved) => {
-            setHosts((current) => {
-              const exists = current.some((entry) => entry.id === saved.id);
-              return exists
-                ? current.map((entry) => (entry.id === saved.id ? saved : entry))
-                : [...current, saved];
-            });
-            // A Claude CLI path change must re-read the descriptor; otherwise
-            // the blocked notice keeps the old capability claim.
-            if (saved.id === selectedHostId && selectedClaude) {
-              setClaudeCapabilityReload((key) => key + 1);
-            }
-          }}
-          onDeleted={(id) => {
-            setHosts((current) => current.filter((entry) => entry.id !== id));
-            if (selectedHostId === id) {
-              setSelectedHostId(null);
-              setSelectedSessionId(null);
-            }
-          }}
+          load={() =>
+            import('./HostDialog').then((module) => ({
+              default: module.HostDialog,
+            }))
+          }
+          render={(HostDialog) => (
+            <HostDialog
+              host={hostDialog.host}
+              onClose={() => setHostDialog(null)}
+              onSaved={(saved: Host) => {
+                setHosts((current) => {
+                  const exists = current.some((entry) => entry.id === saved.id);
+                  return exists
+                    ? current.map((entry) => (entry.id === saved.id ? saved : entry))
+                    : [...current, saved];
+                });
+                // A Claude CLI path change must re-read the descriptor; otherwise
+                // the blocked notice keeps the old capability claim.
+                if (saved.id === selectedHostId && selectedClaude) {
+                  setClaudeCapabilityReload((key) => key + 1);
+                }
+              }}
+              onDeleted={(id: string) => {
+                setHosts((current) => current.filter((entry) => entry.id !== id));
+                if (selectedHostId === id) {
+                  setSelectedHostId(null);
+                  setSelectedSessionId(null);
+                }
+              }}
+            />
+          )}
         />
       ) : null}
 
       {newSessionOpen ? (
-        <NewSessionDialog
-          hosts={hosts}
-          projects={logicalProjects}
-          initialHostId={selectedHostId}
-          initialProjectId={newSessionProjectId}
-          initialProvider={provider === 'agy' ? 'agy' : 'codex'}
-          initialCwd={session?.cwd ?? null}
+        <LazyPanel
+          label="New session"
           onClose={() => {
             setNewSessionOpen(false);
             setNewSessionProjectId(null);
           }}
-          onCreated={(hostId, result: NewSessionResult) => {
-            setProvider(result.provider);
-            setHostFilter(hostId);
-            setSelectedHostId(hostId);
-            setSelectedSessionId(result.sessionId);
-            const createdSession: SessionSummary = {
-              ...result.session,
-              provider: result.provider,
-              nativeId:
-                result.provider === 'agy'
-                  ? result.session.conversationId ?? result.session.id.replace(/^agy:/, '')
-                  : result.session.id,
-            };
-            setSession(createdSession);
-            setNewSessionOpen(false);
-            setNewSessionProjectId(null);
-            setDrawerOpen(false);
-            setError('');
-            setSessionsByHost((current) => {
-              const next = new Map(current);
-              const existing = next.get(hostId) ?? [];
-              next.set(hostId, [
-                createdSession,
-                ...existing.filter((entry) => entry.id !== createdSession.id),
-              ]);
-              return next;
-            });
-            workspaceTabs.openAgent(hostId, createdSession.id);
-            markIndexedSessionRead(hostId, createdSession);
-          }}
+          load={() =>
+            import('./NewSessionDialog').then((module) => ({
+              default: module.NewSessionDialog,
+            }))
+          }
+          render={(NewSessionDialog) => (
+            <NewSessionDialog
+              hosts={hosts}
+              projects={logicalProjects}
+              initialHostId={selectedHostId}
+              initialProjectId={newSessionProjectId}
+              initialProvider={provider === 'agy' ? 'agy' : 'codex'}
+              initialCwd={session?.cwd ?? null}
+              onClose={() => {
+                setNewSessionOpen(false);
+                setNewSessionProjectId(null);
+              }}
+              onCreated={(hostId: string, result: NewSessionResult) => {
+                setProvider(result.provider);
+                setHostFilter(hostId);
+                setSelectedHostId(hostId);
+                setSelectedSessionId(result.sessionId);
+                const createdSession: SessionSummary = {
+                  ...result.session,
+                  provider: result.provider,
+                  nativeId:
+                    result.provider === 'agy'
+                      ? result.session.conversationId ??
+                        result.session.id.replace(/^agy:/, '')
+                      : result.session.id,
+                };
+                setSession(createdSession);
+                setNewSessionOpen(false);
+                setNewSessionProjectId(null);
+                setDrawerOpen(false);
+                setError('');
+                setSessionsByHost((current) => {
+                  const next = new Map(current);
+                  const existing = next.get(hostId) ?? [];
+                  next.set(hostId, [
+                    createdSession,
+                    ...existing.filter((entry) => entry.id !== createdSession.id),
+                  ]);
+                  return next;
+                });
+                workspaceTabs.openAgent(hostId, createdSession.id);
+                markIndexedSessionRead(hostId, createdSession);
+              }}
+            />
+          )}
         />
       ) : null}
 
@@ -2207,72 +2227,141 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       ) : null}
 
       {inboxOpen ? (
-        <ApprovalInboxDialog
-          hosts={hosts}
+        <LazyPanel
+          label="Approval inbox"
           onClose={() => setInboxOpen(false)}
-          onOpenSession={(hostId, threadId) => {
-            setInboxOpen(false);
-            // Activity rows are read-only; Open reuses normal session selection,
-            // including the existing read watermark for indexed sessions.
-            selectSession(hostId, threadId);
-          }}
-          onReviewDelegation={(delegationId) => {
-            setInboxOpen(false);
-            setDelegationReview({ initialId: delegationId });
-          }}
-          onHostRecovered={retrySessions}
+          load={() =>
+            import('./ApprovalInboxDialog').then((module) => ({
+              default: module.ApprovalInboxDialog,
+            }))
+          }
+          render={(ApprovalInboxDialog) => (
+            <ApprovalInboxDialog
+              hosts={hosts}
+              onClose={() => setInboxOpen(false)}
+              onOpenSession={(hostId: string, threadId: string) => {
+                setInboxOpen(false);
+                // Activity rows are read-only; Open reuses normal session selection,
+                // including the existing read watermark for indexed sessions.
+                selectSession(hostId, threadId);
+              }}
+              onReviewDelegation={(delegationId: string) => {
+                setInboxOpen(false);
+                setDelegationReview({ initialId: delegationId });
+              }}
+              onHostRecovered={retrySessions}
+            />
+          )}
         />
       ) : null}
 
       {delegationReview ? (
-        <DelegationReviewDialog
-          hosts={hosts}
-          initialDelegationId={delegationReview.initialId}
+        <LazyPanel
+          label="Delegation review"
           onClose={() => setDelegationReview(null)}
+          load={() =>
+            import('./DelegationReviewDialog').then((module) => ({
+              default: module.DelegationReviewDialog,
+            }))
+          }
+          render={(DelegationReviewDialog) => (
+            <DelegationReviewDialog
+              hosts={hosts}
+              initialDelegationId={delegationReview.initialId}
+              onClose={() => setDelegationReview(null)}
+            />
+          )}
         />
       ) : null}
 
       {delegationComposeOpen ? (
-        <DelegationComposeDialog
-          hosts={hosts}
-          workspaces={workspaces}
-          sessionHostId={selectedHostId}
-          sessionProviderId={session?.provider ?? provider}
+        <LazyPanel
+          label="Delegate task"
           onClose={() => setDelegationComposeOpen(false)}
-          onCreated={(delegationId) => {
-            setDelegationComposeOpen(false);
-            setDelegationReview({ initialId: delegationId });
-          }}
+          load={() =>
+            import('./DelegationComposeDialog').then((module) => ({
+              default: module.DelegationComposeDialog,
+            }))
+          }
+          render={(DelegationComposeDialog) => (
+            <DelegationComposeDialog
+              hosts={hosts}
+              workspaces={workspaces}
+              sessionHostId={selectedHostId}
+              sessionProviderId={session?.provider ?? provider}
+              onClose={() => setDelegationComposeOpen(false)}
+              onCreated={(delegationId: string) => {
+                setDelegationComposeOpen(false);
+                setDelegationReview({ initialId: delegationId });
+              }}
+            />
+          )}
         />
       ) : null}
 
       {servicesOpen ? (
-        <ServicesDialog
-          hosts={hosts}
-          initialHostId={selectedHostId}
+        <LazyPanel
+          label="Web services"
           onClose={() => setServicesOpen(false)}
+          load={() =>
+            import('./ServicesDialog').then((module) => ({
+              default: module.ServicesDialog,
+            }))
+          }
+          render={(ServicesDialog) => (
+            <ServicesDialog
+              hosts={hosts}
+              initialHostId={selectedHostId}
+              onClose={() => setServicesOpen(false)}
+            />
+          )}
         />
       ) : null}
 
       {forkDialog?.kind === 'create' ? (
-        <ForkSessionDialog
-          source={forkDialog.source}
-          sourceHostId={forkDialog.hostId}
-          hosts={hosts}
+        <LazyPanel
+          label="Fork conversation"
           onClose={() => setForkDialog(null)}
-          onCreated={handleForkCreated}
-          onOpenSource={() => {
-            const source = sourceIdentityForDialog(forkDialog.source, forkDialog.hostId);
-            if (source) selectForkSource(source);
-          }}
+          load={() =>
+            import('./ForkDialogs').then((module) => ({
+              default: module.ForkSessionDialog,
+            }))
+          }
+          render={(ForkSessionDialog) => (
+            <ForkSessionDialog
+              source={forkDialog.source}
+              sourceHostId={forkDialog.hostId}
+              hosts={hosts}
+              onClose={() => setForkDialog(null)}
+              onCreated={handleForkCreated}
+              onOpenSource={() => {
+                const source = sourceIdentityForDialog(
+                  forkDialog.source,
+                  forkDialog.hostId,
+                );
+                if (source) selectForkSource(source);
+              }}
+            />
+          )}
         />
       ) : forkDialog?.kind === 'details' ? (
-        <ForkDetailsDialog
-          forkId={forkDialog.forkId}
+        <LazyPanel
+          label="Fork details"
           onClose={() => setForkDialog(null)}
-          onOpenSource={() => {
-            if (selectedForkOrigin) selectForkSource(selectedForkOrigin);
-          }}
+          load={() =>
+            import('./ForkDialogs').then((module) => ({
+              default: module.ForkDetailsDialog,
+            }))
+          }
+          render={(ForkDetailsDialog) => (
+            <ForkDetailsDialog
+              forkId={forkDialog.forkId}
+              onClose={() => setForkDialog(null)}
+              onOpenSource={() => {
+                if (selectedForkOrigin) selectForkSource(selectedForkOrigin);
+              }}
+            />
+          )}
         />
       ) : null}
     </div>

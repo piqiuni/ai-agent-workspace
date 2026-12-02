@@ -4,6 +4,7 @@ web/dist/
 data/
 data-test/
 artifacts/
+smoke-artifacts/
 *.log
 .env
 .env.local

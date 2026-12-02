@@ -1,0 +1,114 @@
+import type {
+  AgentInfo,
+  DevicePairingDescriptor,
+  Host,
+  HostTelemetry,
+  LogicalProject,
+  ProbeResult,
+  ProviderId,
+  ProviderProbe,
+  RemoteEntryDescriptor,
+  User,
+} from '../../lib/api';
+import type { GatewayStatus } from '../../lib/desktop';
+import type { DiagnosticsView, LocalCliRow } from '../../lib/diagnostics';
+import type { DevicePairingView } from '../../lib/devicePairing';
+import type { EnvironmentCounts } from '../../lib/environmentsSummary';
+import type { FontPreset } from '../../lib/prefs';
+
+export type AgentToken = { name: string; token: string } | null;
+
+/**
+ * A read-only snapshot of everything a group panel may display. Temporary
+ * edit/confirm state stays in SettingsDrawer; panels never own it.
+ */
+export interface SettingsPanelSnapshot {
+  user: User;
+  hosts: Host[];
+  displayHosts: Host[];
+  hostCounts: EnvironmentCounts;
+  logicalProjects: LogicalProject[];
+  telemetry: Record<string, HostTelemetry | null>;
+  probes: Record<string, ProbeResult>;
+  samplingResources: boolean;
+  probeBusyId: string | null;
+  busy: boolean;
+  localCliHost: Host | null;
+  localCliRows: LocalCliRow[];
+  localCliBusy: boolean;
+  localCliProbes: Partial<Record<ProviderId, ProviderProbe>>;
+  agents: AgentInfo[];
+  agentName: string;
+  agentToken: AgentToken;
+  copied: boolean;
+  revokeAgentFor: string | null;
+  users: User[];
+  loadingUsers: boolean;
+  username: string;
+  password: string;
+  role: string;
+  passwordFor: string | null;
+  newPassword: string;
+  deleteFor: string | null;
+  fontPreset: FontPreset;
+  attentionMuted: boolean;
+  diagnostics: DiagnosticsView;
+  pairingView: DevicePairingView | null;
+  pairingWarnings: readonly string[];
+  pairingBusy: boolean;
+  devicePairingError: string;
+  devicePairing: DevicePairingDescriptor | null;
+  remoteEntry: RemoteEntryDescriptor | null;
+  remoteEntryError: string;
+  gatewayStatus: GatewayStatus | null;
+  gatewayBusy: boolean;
+  gatewayError: string;
+  logsError: string;
+  quitConfirm: boolean;
+  quitBusy: boolean;
+  quitError: string;
+}
+
+/** Callbacks handed to panels. They mutate parent state, never panel state. */
+export interface SettingsPanelActions {
+  sampleResources: () => void;
+  toggleHost: (base: Host, host: Host) => void;
+  probeHost: (base: Host, host: Host) => void;
+  onAddHost: () => void;
+  onEditHost: (host: Host) => void;
+  checkLocalClis: () => void;
+  createAgent: () => void;
+  revokeAgent: (id: string) => void;
+  copyToken: () => void;
+  setAgentName: (name: string) => void;
+  setRevokeAgentFor: (id: string | null) => void;
+  createUser: () => void;
+  signOut: () => void;
+  setPasswordFor: (id: string | null) => void;
+  setDeleteFor: (id: string | null) => void;
+  setNewPassword: (value: string) => void;
+  setUsername: (value: string) => void;
+  setPassword: (value: string) => void;
+  setRole: (value: string) => void;
+  savePassword: () => void;
+  removeUser: () => void;
+  restartGateway: () => void;
+  openLogs: () => void;
+  quitApp: () => void;
+  setQuitConfirm: (confirm: boolean) => void;
+  setQuitError: (value: string) => void;
+  setFontPreset: (preset: FontPreset) => void;
+  setAttentionMuted: (muted: boolean) => void;
+  onAttentionMutedChange: (muted: boolean) => void;
+  createPairingIntent: () => void;
+  onLogicalProjectsChange: (projects: LogicalProject[]) => void;
+  onNewSession: (projectId: string) => void;
+  onDelegateTask: () => void;
+  setServicesOpen: (open: boolean) => void;
+  setDelegationReviewOpen: (open: boolean) => void;
+}
+
+export interface SettingsPanelProps {
+  snapshot: SettingsPanelSnapshot;
+  actions: SettingsPanelActions;
+}

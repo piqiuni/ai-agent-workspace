@@ -69,14 +69,15 @@ async function checkViewport(
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(url);
-  if (width === 390) {
-    await page.locator(".mobile-menu").click();
-    await page.locator(".rail--drawer").getByRole("button", { name: "Settings" }).click();
-  } else {
-    await page.getByRole("button", { name: "Settings" }).click();
-  }
+  await page
+    .locator(".workspace-header")
+    .getByRole("button", { name: "Settings" })
+    .click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.waitFor();
+  await settings
+    .getByRole("tab", { name: "Security & Advanced", exact: true })
+    .click();
   assert.equal(
     await page
       .locator(".rail")

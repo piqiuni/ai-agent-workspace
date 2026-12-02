@@ -121,6 +121,7 @@ test('settings render native diagnostics actions before confirmation', () => {
       onSignedOut: () => {},
       onNewSession: () => {},
       onDelegateTask: () => {},
+      initialGroup: 'diagnostics',
     }),
   );
 
@@ -150,6 +151,7 @@ test('settings render an unsupported state instead of native buttons in a browse
       onSignedOut: () => {},
       onNewSession: () => {},
       onDelegateTask: () => {},
+      initialGroup: 'diagnostics',
     }),
   );
 

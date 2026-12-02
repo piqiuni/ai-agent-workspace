@@ -1,0 +1,156 @@
+import {
+  Component,
+  Suspense,
+  lazy,
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from 'react';
+
+function errorMessage(cause: unknown): string {
+  if (cause instanceof Error && cause.message) return cause.message;
+  return 'The panel could not be loaded.';
+}
+
+export function LazyStatus({
+  label,
+  onClose,
+}: {
+  label: string;
+  onClose: (() => void) | undefined;
+}) {
+  return (
+    <div className="lazy-panel" role="status">
+      <span className="lazy-panel-label">Loading {label}...</span>
+      {onClose ? (
+        <button type="button" className="button button--small" onClick={onClose}>
+          Close
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+interface LazyErrorBoundaryProps {
+  label: string;
+  onClose: (() => void) | undefined;
+  onRetry: () => void;
+  children: ReactNode;
+}
+
+export function LazyErrorState({
+  label,
+  error,
+  onClose,
+  onRetry,
+}: {
+  label: string;
+  error: string;
+  onClose: (() => void) | undefined;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="lazy-panel lazy-panel--error" role="status">
+      <span className="lazy-panel-label">{label} could not be loaded.</span>
+      <span className="lazy-panel-detail">{error}</span>
+      <div className="lazy-panel-actions">
+        <button type="button" className="button button--small" onClick={onRetry}>
+          Retry
+        </button>
+        {onClose ? (
+          <button
+            type="button"
+            className="button button--small button--ghost"
+            onClick={onClose}
+          >
+            Close
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export class LazyErrorBoundary extends Component<
+  LazyErrorBoundaryProps,
+  { error: string | null }
+> {
+  state = { error: null as string | null };
+
+  static getDerivedStateFromError(cause: unknown) {
+    return { error: errorMessage(cause) };
+  }
+
+  retry = () => {
+    this.setState({ error: null });
+    this.props.onRetry();
+  };
+
+  render() {
+    if (this.state.error) {
+      return (
+        <LazyErrorState
+          label={this.props.label}
+          error={this.state.error}
+          onClose={this.props.onClose}
+          onRetry={this.retry}
+        />
+      );
+    }
+    return this.props.children;
+  }
+}
+
+interface LazyPanelProps {
+  label: string;
+  onClose?: () => void;
+  load?: () => Promise<{ default: ComponentType<any> }>;
+  render?: (Component: ComponentType<any>) => ReactNode;
+  children?: ReactNode;
+}
+
+/**
+ * One Suspense boundary and one shared fallback/error surface per lazy panel.
+ * Retry builds a fresh React.lazy wrapper so a failed import can be attempted
+ * again instead of being stuck on the rejected promise.
+ */
+export function LazyPanel({
+  label,
+  onClose,
+  load,
+  render,
+  children,
+}: LazyPanelProps) {
+  const [attempt, setAttempt] = useState(0);
+  const LazyComponent = useMemo(
+    () => (load ? lazy<ComponentType<any>>(load) : null),
+    [attempt],
+  );
+
+  useEffect(() => {
+    if (!onClose) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
+
+  const content =
+    LazyComponent && render ? render(LazyComponent) : children;
+
+  return (
+    <Suspense fallback={<LazyStatus label={label} onClose={onClose} />}>
+      <LazyErrorBoundary
+        label={label}
+        onClose={onClose}
+        onRetry={() => setAttempt((value) => value + 1)}
+      >
+        {content}
+      </LazyErrorBoundary>
+    </Suspense>
+  );
+}

@@ -1,26 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  Bot,
-  Copy,
-  FileDiff,
-  FlaskConical,
-  FolderOpen,
-  Globe,
-  KeyRound,
-  LogOut,
-  Pencil,
-  Plus,
-  Power,
-  RefreshCw,
-  Server,
-  ShieldCheck,
-  Trash2,
-  Type,
-  UserRound,
-  Users,
-  Wrench,
-  X,
-} from 'lucide-react';
+import { X } from 'lucide-react';
 import {
   api,
   ApiError,
@@ -41,51 +20,44 @@ import {
   describeLocalCliRows,
   enabledLocalHost,
   probeLocalClis,
-  QUIT_APP_CONFIRMATION,
 } from '../lib/diagnostics';
-import { describeDevicePairingView, pairingIntentError } from '../lib/devicePairing';
+import {
+  dedupePairingWarnings,
+  describeDevicePairingView,
+  pairingIntentError,
+} from '../lib/devicePairing';
 import {
   batchItems,
-  effectiveTelemetryStatus,
   environmentCounts,
-  environmentSummaryLabel,
-  hostTrouble,
-  probeSummary,
-  resourceMetrics,
   telemetryTargets,
 } from '../lib/environmentsSummary';
-import { formatRelative, shortId } from '../lib/format';
 import {
   overlayHosts,
   reconcileHostOverlay,
   recordHostOverlay,
   type HostOverlay,
 } from '../lib/hostOverlay';
-import { describeRemoteEntryView } from '../lib/remoteEntry';
-import {
-  FONT_PRESETS,
-  loadFontPreset,
-  setFontPreset,
-  type FontPreset,
-} from '../lib/prefs';
 import { loadAttentionMuted, saveAttentionMuted } from '../lib/attention';
-import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
-import { ProjectWorkspaceSettings } from './ProjectWorkspaceSettings';
-import { ServicesDialog } from './ServicesDialog';
-import { DelegationReviewDialog } from './DelegationReviewDialog';
+import { loadFontPreset, setFontPreset } from '../lib/prefs';
+import { LazyPanel } from '../components/LazyPanel';
+import { FieldError, IconButton } from '../components/ui';
 import { useDialogFocus } from '../lib/dialogFocus';
-
-function shortVersion(value: string | null): string {
-  return value ? value.split(/\s+/)[0] ?? value : '';
-}
-
-const TELEMETRY_LABELS: Record<string, string> = {
-  fresh: 'Fresh',
-  stale: 'Stale',
-  offline: 'Offline',
-  unsupported: 'Unsupported',
-  error: 'Error',
-};
+import {
+  DEFAULT_SETTINGS_GROUP,
+  isSettingsGroupId,
+  settingsGroupDefinition,
+  type SettingsGroupId,
+} from './settings/groups';
+import { SettingsGroupTabs } from './settings/SettingsGroupTabs';
+import { HostsPanel } from './settings/HostsPanel';
+import { ProjectsPanel } from './settings/ProjectsPanel';
+import { GeneralPanel } from './settings/GeneralPanel';
+import { DiagnosticsPanel } from './settings/DiagnosticsPanel';
+import { SecurityPanel } from './settings/SecurityPanel';
+import type {
+  SettingsPanelActions,
+  SettingsPanelSnapshot,
+} from './settings/types';
 
 export function SettingsDrawer({
   user,
@@ -100,6 +72,7 @@ export function SettingsDrawer({
   onSignedOut,
   onNewSession,
   onDelegateTask,
+  initialGroup = DEFAULT_SETTINGS_GROUP,
 }: {
   user: User;
   hosts: Host[];
@@ -113,8 +86,12 @@ export function SettingsDrawer({
   onSignedOut: () => void;
   onNewSession: (projectId: string) => void;
   onDelegateTask: () => void;
+  initialGroup?: SettingsGroupId;
 }) {
   const admin = user.role === 'admin';
+  const [group, setGroup] = useState<SettingsGroupId>(() =>
+    isSettingsGroupId(initialGroup) ? initialGroup : DEFAULT_SETTINGS_GROUP,
+  );
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(admin);
   const [busy, setBusy] = useState(false);
@@ -130,7 +107,7 @@ export function SettingsDrawer({
   const [agentToken, setAgentToken] = useState<{ name: string; token: string } | null>(null);
   const [revokeAgentFor, setRevokeAgentFor] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [fontPreset, setFontPresetState] = useState<FontPreset>(() => loadFontPreset());
+  const [fontPreset, setFontPresetState] = useState(() => loadFontPreset());
   const [attentionMuted, setAttentionMutedState] = useState(() => loadAttentionMuted());
   const [servicesOpen, setServicesOpen] = useState(false);
   const [delegationReviewOpen, setDelegationReviewOpen] = useState(false);
@@ -532,6 +509,111 @@ export function SettingsDrawer({
     failed: localCliFailed,
   });
 
+  const snapshot: SettingsPanelSnapshot = {
+    user,
+    hosts,
+    displayHosts,
+    hostCounts,
+    logicalProjects,
+    telemetry,
+    probes,
+    samplingResources,
+    probeBusyId,
+    busy,
+    localCliHost,
+    localCliRows,
+    localCliBusy,
+    localCliProbes,
+    agents,
+    agentName,
+    agentToken,
+    copied,
+    revokeAgentFor,
+    users,
+    loadingUsers: loading,
+    username,
+    password,
+    role,
+    passwordFor,
+    newPassword,
+    deleteFor,
+    fontPreset,
+    attentionMuted,
+    diagnostics,
+    pairingView,
+    pairingWarnings: pairingView ? dedupePairingWarnings(pairingView.warnings) : [],
+    pairingBusy,
+    devicePairingError,
+    devicePairing,
+    remoteEntry,
+    remoteEntryError,
+    gatewayStatus,
+    gatewayBusy,
+    gatewayError,
+    logsError,
+    quitConfirm,
+    quitBusy,
+    quitError,
+  };
+
+  const actions: SettingsPanelActions = {
+    sampleResources,
+    toggleHost,
+    probeHost,
+    onAddHost,
+    onEditHost,
+    checkLocalClis,
+    createAgent,
+    revokeAgent,
+    copyToken,
+    setAgentName,
+    setRevokeAgentFor,
+    createUser,
+    signOut,
+    setPasswordFor,
+    setDeleteFor,
+    setNewPassword,
+    setUsername,
+    setPassword,
+    setRole,
+    savePassword,
+    removeUser,
+    restartGateway,
+    openLogs,
+    quitApp,
+    setQuitConfirm,
+    setQuitError,
+    setFontPreset: (preset) => {
+      setFontPreset(preset);
+      setFontPresetState(preset);
+    },
+    setAttentionMuted: (muted) => {
+      saveAttentionMuted(muted);
+      setAttentionMutedState(muted);
+    },
+    onAttentionMutedChange,
+    createPairingIntent,
+    onLogicalProjectsChange,
+    onNewSession,
+    onDelegateTask,
+    setServicesOpen,
+    setDelegationReviewOpen,
+  };
+
+  const groupDefinition = settingsGroupDefinition(group);
+  const panel =
+    group === 'hosts' ? (
+      <HostsPanel snapshot={snapshot} actions={actions} />
+    ) : group === 'projects' ? (
+      <ProjectsPanel snapshot={snapshot} actions={actions} />
+    ) : group === 'general' ? (
+      <GeneralPanel snapshot={snapshot} actions={actions} />
+    ) : group === 'diagnostics' ? (
+      <DiagnosticsPanel snapshot={snapshot} actions={actions} />
+    ) : (
+      <SecurityPanel snapshot={snapshot} actions={actions} />
+    );
+
   return (
     <div className="settings-layer" role="presentation">
       <aside
@@ -547,767 +629,54 @@ export function SettingsDrawer({
           <IconButton icon={X} label="Close settings" onClick={close} />
         </header>
 
-        <div className="settings-scroll">
-          <section className="settings-section">
-            <div className="settings-section-head">
-              <Type size={13} aria-hidden="true" />
-              <h3 className="settings-section-title">Preferences</h3>
+        <div className="settings-body">
+          <SettingsGroupTabs active={group} onSelect={setGroup} />
+          <div className="settings-scroll">
+            <div
+              className="settings-panel"
+              id="settings-panel"
+              role="tabpanel"
+              aria-label={groupDefinition.label}
+            >
+              {panel}
             </div>
-            <div className="settings-pref-row">
-              <span className="settings-pref-label">Text size</span>
-              <div className="segmented">
-                {FONT_PRESETS.map((preset) => (
-                  <button
-                    type="button"
-                    key={preset.value}
-                    className={`segment${
-                      fontPreset === preset.value ? ' segment--active' : ''
-                    }`}
-                    onClick={() => {
-                      setFontPreset(preset.value);
-                      setFontPresetState(preset.value);
-                    }}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="settings-pref-row">
-              <span className="settings-pref-label">Tray alerts</span>
-              <span className="settings-pref-state">
-                {attentionMuted ? 'Muted' : 'On'}
-              </span>
-              <button
-                type="button"
-                className={`toggle${attentionMuted ? '' : ' is-on'}`}
-                aria-pressed={!attentionMuted}
-                aria-label={attentionMuted ? 'Enable tray alerts' : 'Mute tray alerts'}
-                title={attentionMuted ? 'Enable tray alerts' : 'Mute tray alerts'}
-                onClick={() => {
-                  const next = !attentionMuted;
-                  saveAttentionMuted(next);
-                  setAttentionMutedState(next);
-                  onAttentionMutedChange(next);
-                }}
-              >
-                <span className="toggle-knob" aria-hidden="true" />
-              </button>
-            </div>
-          </section>
-
-          <section className="settings-section">
-            <div className="settings-section-head">
-              <Wrench size={13} aria-hidden="true" />
-              <h3 className="settings-section-title">Diagnostics</h3>
-              <span className="settings-section-count">{diagnostics.phase}</span>
-            </div>
-            <div className="remote-entry-list">
-              {diagnostics.rows.map((row) => (
-                <div className="remote-entry-row" key={row.label}>
-                  <span className="remote-entry-label">{row.label}</span>
-                  <span
-                    className={`remote-entry-value${
-                      row.tone === 'warn' ? ' remote-entry-value--warn' : ''
-                    }`}
-                  >
-                    {row.value}
-                  </span>
-                </div>
-              ))}
-            </div>
-            <div className="settings-pref-row settings-cli-head">
-              <span className="settings-pref-label">Local CLI</span>
-              <span className="settings-pref-state">
-                {localCliHost ? localCliHost.name : 'No enabled local Host'}
-              </span>
-              {localCliHost ? (
-                <>
-                  <button
-                    type="button"
-                    className="button button--small button--ghost"
-                    disabled={localCliBusy}
-                    onClick={() => void checkLocalClis()}
-                  >
-                    {localCliBusy ? (
-                      <Spinner size={12} />
-                    ) : (
-                      <RefreshCw size={12} aria-hidden="true" />
-                    )}
-                    Check again
-                  </button>
-                  <button
-                    type="button"
-                    className="button button--small button--ghost"
-                    onClick={() => onEditHost(localCliHost)}
-                  >
-                    <Pencil size={12} aria-hidden="true" />
-                    Host settings
-                  </button>
-                </>
-              ) : null}
-            </div>
-            {localCliRows.length > 0 ? (
-              <div className="remote-entry-list local-cli-list" aria-label="Local CLI">
-                {localCliRows.map((row) => (
-                  <div
-                    className="remote-entry-row local-cli-row"
-                    key={row.provider}
-                    data-cli-provider={row.provider}
-                  >
-                    <span className="remote-entry-label">{row.label}</span>
-                    <span
-                      className={`remote-entry-value local-cli-value local-cli-value--${row.tone}`}
-                    >
-                      <span className="local-cli-headline">{row.headline}</span>
-                      <span className="local-cli-detail">{row.detail}</span>
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="settings-note">
-                Enable a Local Host to check Codex, Claude, and AGY on this computer.
-              </p>
-            )}
-            {desktopBridge.hasNativeShell ? (
-              <div className="settings-pref-row diagnostics-actions">
-                <button
-                  type="button"
-                  className="button button--small button--ghost"
-                  disabled={gatewayBusy}
-                  onClick={() => void restartGateway()}
-                >
-                  {gatewayBusy ? (
-                    <Spinner size={12} />
-                  ) : (
-                    <RefreshCw size={12} aria-hidden="true" />
-                  )}
-                  Restart Gateway
-                </button>
-                <button
-                  type="button"
-                  className="button button--small button--ghost"
-                  onClick={() => void openLogs()}
-                >
-                  <FolderOpen size={12} aria-hidden="true" />
-                  Open logs
-                </button>
-                <button
-                  type="button"
-                  className="button button--small button--danger"
-                  onClick={() => {
-                    setQuitError('');
-                    setQuitConfirm(true);
-                  }}
-                >
-                  <Power size={12} aria-hidden="true" />
-                  Quit app
-                </button>
-              </div>
-            ) : (
-              <div className="settings-loading">
-                Native app commands are unavailable in the browser preview.
-              </div>
-            )}
-            <FieldError>{gatewayError || logsError}</FieldError>
-            {quitConfirm ? (
-              <div className="confirm-bar">
-                <span>{QUIT_APP_CONFIRMATION}</span>
-                <button
-                  type="button"
-                  className="button button--small"
-                  onClick={() => setQuitConfirm(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="button button--small button--danger"
-                  disabled={quitBusy}
-                  onClick={() => void quitApp()}
-                >
-                  {quitBusy ? <Spinner size={12} /> : <Power size={12} aria-hidden="true" />}
-                  Quit and stop Gateway
-                </button>
-              </div>
-            ) : null}
-            <FieldError>{quitError}</FieldError>
-          </section>
-
-          <section className="settings-section">
-            <div className="settings-section-head">
-              <KeyRound size={13} aria-hidden="true" />
-              <h3 className="settings-section-title">Device pairing</h3>
-              <span className="settings-section-count">no grant</span>
-            </div>
-            {pairingView ? (
-              <>
-                <div className="device-pairing-list">
-                  {pairingView.rows.map((row) => (
-                    <div className="device-pairing-row" key={row.label}>
-                      <span className="device-pairing-label">{row.label}</span>
-                      <span
-                        className={`device-pairing-value${
-                          row.tone === 'warn' ? ' device-pairing-value--warn' : ''
-                        }`}
-                      >
-                        {row.value}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                {pairingView.pending ? (
-                  <div className="device-pairing-pending">
-                    <div className="device-pairing-code">
-                      <span className="device-pairing-label">Code</span>
-                      <code>{pairingView.pending.code}</code>
-                    </div>
-                    <span className="device-pairing-expiry">
-                      {pairingView.pending.expiryLabel}
-                    </span>
-                  </div>
-                ) : null}
-                <p className="device-pairing-note">
-                  Pairing metadata is not a login and grants no session, cookie, or Host
-                  access.
-                </p>
-                {pairingView.warnings.length > 0 ? (
-                  <ul className="device-pairing-warnings">
-                    {pairingView.warnings.map((warning) => (
-                      <li key={warning}>{warning}</li>
-                    ))}
-                  </ul>
-                ) : null}
-                <div className="settings-pref-row device-pairing-actions">
-                  <span className="settings-pref-label">Intent</span>
-                  <button
-                    type="button"
-                    className="button button--small"
-                    disabled={pairingBusy}
-                    onClick={() => void createPairingIntent()}
-                  >
-                    {pairingBusy ? <Spinner size={12} /> : <KeyRound size={12} aria-hidden="true" />}
-                    Create pairing intent
-                  </button>
-                </div>
-                <FieldError>{devicePairingError}</FieldError>
-              </>
-            ) : devicePairingError ? (
-              <div className="settings-loading">{devicePairingError}</div>
-            ) : (
-              <div className="settings-loading">Loading device pairing status</div>
-            )}
-          </section>
-
-          <section className="settings-section">
-            <div className="settings-section-head">
-              <ShieldCheck size={13} aria-hidden="true" />
-              <h3 className="settings-section-title">Remote entry</h3>
-              <span className="settings-section-count">read-only</span>
-            </div>
-            {remoteEntry ? (
-              <>
-                <div className="remote-entry-list">
-                  {describeRemoteEntryView(remoteEntry).rows.map((row) => (
-                    <div className="remote-entry-row" key={row.label}>
-                      <span className="remote-entry-label">{row.label}</span>
-                      <span
-                        className={`remote-entry-value${
-                          row.tone === 'warn' ? ' remote-entry-value--warn' : ''
-                        }`}
-                      >
-                        {row.value}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                {remoteEntry.warnings.length > 0 ? (
-                  <ul className="remote-entry-warnings">
-                    {remoteEntry.warnings.map((warning) => (
-                      <li key={warning}>{warning}</li>
-                    ))}
-                  </ul>
-                ) : null}
-              </>
-            ) : remoteEntryError ? (
-              <div className="settings-loading">{remoteEntryError}</div>
-            ) : (
-              <div className="settings-loading">Loading remote entry status</div>
-            )}
-          </section>
-
-          <section className="settings-section">
-            <div className="settings-section-head">
-              <Globe size={13} aria-hidden="true" />
-              <h3 className="settings-section-title">Web services</h3>
-            </div>
-            <div className="settings-pref-row">
-              <span className="settings-pref-label">Services</span>
-              <button
-                type="button"
-                className="button button--small button--ghost settings-head-action"
-                onClick={() => setServicesOpen(true)}
-              >
-                <Globe size={12} aria-hidden="true" />
-                Open service
-              </button>
-            </div>
-          </section>
-
-          <section className="settings-section" data-settings-section="labs">
-            <div className="settings-section-head">
-              <FlaskConical size={13} aria-hidden="true" />
-              <h3 className="settings-section-title">Labs</h3>
-              <span className="settings-section-count">review-only</span>
-            </div>
-            <div className="settings-pref-row">
-              <span className="settings-pref-label">Delegate task</span>
-              <button
-                type="button"
-                className="button button--small button--ghost settings-head-action"
-                title="Creates a review plan only; it does not run an agent."
-                onClick={onDelegateTask}
-              >
-                <FileDiff size={12} aria-hidden="true" />
-                Plan
-              </button>
-            </div>
-            <p className="settings-note">
-              Creates a review plan only; it does not run an agent.
-            </p>
-            <div className="settings-pref-row">
-              <span className="settings-pref-label">Execution diffs</span>
-              <button
-                type="button"
-                className="button button--small button--ghost settings-head-action"
-                onClick={() => setDelegationReviewOpen(true)}
-              >
-                <FileDiff size={12} aria-hidden="true" />
-                Review
-              </button>
-            </div>
-          </section>
-
-          <ProjectWorkspaceSettings
-            hosts={hosts}
-            projects={logicalProjects}
-            onProjectsChange={onLogicalProjectsChange}
-            onNewSession={onNewSession}
-          />
-
-          <section className="settings-section">
-            <div className="settings-section-head">
-              <UserRound size={13} aria-hidden="true" />
-              <h3 className="settings-section-title">Account</h3>
-            </div>
-            <div className="account-row">
-              <div className="account-avatar">
-                <UserRound size={16} aria-hidden="true" />
-              </div>
-              <div className="account-copy">
-                <div className="account-name">{user.username}</div>
-                <div className="account-meta">
-                  <span className={`chip${admin ? ' chip--accent' : ''}`}>{user.role}</span>
-                  <span className="muted">{shortId(user.id, 10)}</span>
-                </div>
-              </div>
-              <button
-                type="button"
-                className="button button--small button--ghost"
-                disabled={busy}
-                onClick={() => void signOut()}
-              >
-                {busy ? <Spinner /> : <LogOut size={13} aria-hidden="true" />}
-                Sign out
-              </button>
-            </div>
-          </section>
-
-          <section className="settings-section">
-            <div className="settings-section-head">
-              <Server size={13} aria-hidden="true" />
-              <h3 className="settings-section-title">Hosts</h3>
-              <span className="settings-section-count">
-                {environmentSummaryLabel(hostCounts)}
-              </span>
-              <IconButton
-                icon={RefreshCw}
-                label="Refresh resources"
-                disabled={samplingResources}
-                onClick={() => void sampleResources()}
-              />
-              <button
-                type="button"
-                className="button button--small button--ghost settings-head-action"
-                onClick={onAddHost}
-              >
-                <Plus size={12} aria-hidden="true" />
-                Add host
-              </button>
-            </div>
-            {displayHosts.length === 0 ? (
-              <div className="settings-loading">No hosts yet</div>
-            ) : (
-              <div className="host-list">
-                {displayHosts.map((current, index) => {
-                  // The overlay preserves prop order, so this is the snapshot the
-                  // resolved row replaced; fall back to it if the list shifted.
-                  const host = hosts[index] ?? current;
-                  const enabled = current.enabled !== false;
-                  const sample = telemetry[host.id];
-                  const metrics = resourceMetrics(sample ?? null);
-                  const telemetryStatus = effectiveTelemetryStatus(sample);
-                  const probe = probeSummary(probes[host.id] ?? null);
-                  const trouble = hostTrouble(current);
-                  return (
-                    <div
-                      className={`host-item${enabled ? '' : ' host-item--off'}`}
-                      key={host.id}
-                    >
-                      <StatusDot status={current.status} />
-                      <div className="host-copy">
-                      <div className="host-name">{current.name}</div>
-                        <div className="host-meta">
-                          <span className="chip">{current.kind}</span>
-                          <span
-                            className={`chip${
-                              enabled && current.status === 'online' ? ' chip--ok' : ''
-                            }`}
-                          >
-                            {enabled ? current.status : 'disabled'}
-                          </span>
-                          <span className="muted" title={current.serverVersion ?? undefined}>
-                            {enabled
-                              ? shortVersion(current.serverVersion) ?? ''
-                              : 'hidden from rail'}
-                          </span>
-                          {trouble ? (
-                            <span className="chip chip--warn" title={trouble.detail}>
-                              {trouble.label}
-                            </span>
-                          ) : null}
-                          {trouble?.detail ? (
-                            <span className="muted" title={trouble.detail}>
-                              {trouble.detail.length > 80
-                                ? `${trouble.detail.slice(0, 77)}...`
-                                : trouble.detail}
-                            </span>
-                          ) : null}
-                        </div>
-                        {enabled ? (
-                          <div className="host-meta">
-                            {telemetryStatus ? (
-                              <span
-                                className={`telemetry-status telemetry-status--${telemetryStatus}`}
-                              >
-                                {TELEMETRY_LABELS[telemetryStatus] ?? telemetryStatus}
-                              </span>
-                            ) : samplingResources ? (
-                              <span className="muted">
-                                <Spinner size={10} /> Sampling resources
-                              </span>
-                            ) : (
-                              <span className="muted">
-                                {sample === null
-                                  ? 'Resources unavailable'
-                                  : 'Resources not sampled'}
-                              </span>
-                            )}
-                            {metrics.map((metric) => (
-                              <span className="muted" key={metric.key}>
-                                {metric.label} {metric.percent}%
-                              </span>
-                            ))}
-                            {sample?.sampledAt ? (
-                              <span className="muted">
-                                sampled {formatRelative(sample.sampledAt)}
-                              </span>
-                            ) : null}
-                            {telemetryStatus && telemetryStatus !== 'fresh' && sample?.error ? (
-                              <span className="muted" title={sample.error}>
-                                {sample.error.length > 120
-                                  ? `${sample.error.slice(0, 117)}...`
-                                  : sample.error}
-                              </span>
-                            ) : null}
-                          </div>
-                        ) : null}
-                        {probe ? (
-                          <div className="probe-badge">
-                            <span className="probe-state">{probe.label}</span>
-                            {probe.detail ? (
-                              <span className="probe-detail">{probe.detail}</span>
-                            ) : null}
-                            {probes[host.id]?.latencyMs !== undefined ? (
-                              <span className="probe-latency">
-                                {probes[host.id]?.latencyMs} ms
-                              </span>
-                            ) : null}
-                          </div>
-                        ) : null}
-                      </div>
-                      {enabled ? (
-                        <IconButton
-                          icon={RefreshCw}
-                          label={`Probe ${current.name}`}
-                          disabled={probeBusyId !== null}
-                          onClick={() => void probeHost(host, current)}
-                        />
-                      ) : null}
-                      <button
-                        type="button"
-                        className={`toggle${enabled ? ' is-on' : ''}`}
-                        aria-pressed={enabled}
-                        aria-label={`${enabled ? 'Disable' : 'Enable'} ${current.name}`}
-                        title={enabled ? 'Disable host' : 'Enable host'}
-                        disabled={busy}
-                        onClick={() => void toggleHost(host, current)}
-                      >
-                        <span className="toggle-knob" aria-hidden="true" />
-                      </button>
-                      <IconButton
-                        icon={Pencil}
-                        label={`Edit ${current.name}`}
-                        onClick={() => onEditHost(current)}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          <section className="settings-section">
-            <div className="settings-section-head">
-              <Bot size={13} aria-hidden="true" />
-              <h3 className="settings-section-title">Agents</h3>
-              <span className="settings-section-count">{agents.length}</span>
-            </div>
-            {agents.length === 0 ? (
-              <div className="settings-loading">No agents paired</div>
-            ) : (
-              <div className="host-list">
-                {agents.map((agent) => (
-                  <div className="host-item" key={agent.id}>
-                    <StatusDot status={agent.online ? 'online' : 'offline'} />
-                    <div className="host-copy">
-                      <div className="host-name">{agent.name}</div>
-                      <div className="host-meta">
-                        <span className="chip">{agent.hosts} hosts</span>
-                        <span className={`chip${agent.online ? ' chip--ok' : ''}`}>
-                          {agent.online ? 'online' : 'offline'}
-                        </span>
-                        {agent.lastSeenAt ? (
-                          <span className="muted">{formatRelative(agent.lastSeenAt)}</span>
-                        ) : null}
-                      </div>
-                    </div>
-                    <IconButton
-                      icon={Trash2}
-                      label={`Revoke ${agent.name}`}
-                      variant="danger"
-                      onClick={() => setRevokeAgentFor(agent.id)}
-                    />
-                  </div>
-                ))}
-              </div>
-            )}
-            {revokeAgentFor ? (
-              <div className="confirm-bar">
-                <span>Revoke this agent? Its hosts will disappear.</span>
-                <button
-                  type="button"
-                  className="button button--small"
-                  onClick={() => setRevokeAgentFor(null)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="button button--small button--danger"
-                  disabled={busy}
-                  onClick={() => void revokeAgent(revokeAgentFor)}
-                >
-                  Revoke
-                </button>
-              </div>
-            ) : null}
-            <div className="create-agent">
-              <input
-                value={agentName}
-                placeholder="Agent name"
-                aria-label="Agent name"
-                onChange={(event) => setAgentName(event.target.value)}
-              />
-              <button
-                type="button"
-                className="button button--small"
-                disabled={busy}
-                onClick={() => void createAgent()}
-              >
-                <Plus size={12} aria-hidden="true" />
-                Create token
-              </button>
-            </div>
-            {agentToken ? (
-              <div className="agent-token">
-                <div className="agent-token-head">
-                  <span>{agentToken.name}</span>
-                  <button
-                    type="button"
-                    className="button button--small"
-                    onClick={() => void copyToken()}
-                  >
-                    <Copy size={12} aria-hidden="true" />
-                    {copied ? 'Copied' : 'Copy'}
-                  </button>
-                </div>
-                <code className="agent-token-value">{agentToken.token}</code>
-              </div>
-            ) : null}
-          </section>
-
-          {admin ? (
-            <section className="settings-section">
-              <div className="settings-section-head">
-                <Users size={13} aria-hidden="true" />
-                <h3 className="settings-section-title">Users</h3>
-                <span className="settings-section-count">{users.length}</span>
-              </div>
-              {loading ? (
-                <div className="settings-loading">Loading users</div>
-              ) : (
-                <div className="user-list">
-                  {users.map((member) => (
-                    <div className="user-row" key={member.id}>
-                      <span className="user-name">{member.username}</span>
-                      <span className={`chip${member.role === 'admin' ? ' chip--accent' : ''}`}>
-                        {member.role}
-                      </span>
-                      {member.createdAt ? (
-                        <span className="user-created">{formatRelative(member.createdAt)}</span>
-                      ) : null}
-                      <div className="user-actions">
-                        <IconButton
-                          icon={KeyRound}
-                          label={`Change password for ${member.username}`}
-                          onClick={() => {
-                            setPasswordFor(member.id);
-                            setNewPassword('');
-                            setDeleteFor(null);
-                          }}
-                        />
-                        <IconButton
-                          icon={Trash2}
-                          label={`Delete ${member.username}`}
-                          variant="danger"
-                          onClick={() => {
-                            setDeleteFor(member.id);
-                            setPasswordFor(null);
-                          }}
-                        />
-                      </div>
-                      {passwordFor === member.id ? (
-                        <div className="user-inline-form">
-                          <input
-                            type="password"
-                            value={newPassword}
-                            placeholder="New password"
-                            aria-label={`New password for ${member.username}`}
-                            onChange={(event) => setNewPassword(event.target.value)}
-                          />
-                          <button
-                            type="button"
-                            className="button button--small"
-                            onClick={() => setPasswordFor(null)}
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            className="button button--small"
-                            disabled={busy || !newPassword}
-                            onClick={() => void savePassword()}
-                          >
-                            Save
-                          </button>
-                        </div>
-                      ) : null}
-                      {deleteFor === member.id ? (
-                        <div className="user-inline-form">
-                          <span>Delete {member.username}?</span>
-                          <button
-                            type="button"
-                            className="button button--small"
-                            onClick={() => setDeleteFor(null)}
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            className="button button--small button--danger"
-                            disabled={busy}
-                            onClick={() => void removeUser()}
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <div className="create-user">
-                <input
-                  value={username}
-                  placeholder="Username"
-                  aria-label="New username"
-                  onChange={(event) => setUsername(event.target.value)}
-                />
-                <input
-                  type="password"
-                  value={password}
-                  placeholder="Password"
-                  aria-label="New password"
-                  onChange={(event) => setPassword(event.target.value)}
-                />
-                <select
-                  value={role}
-                  aria-label="New user role"
-                  onChange={(event) => setRole(event.target.value)}
-                >
-                  <option value="member">member</option>
-                  <option value="admin">admin</option>
-                </select>
-                <button
-                  type="button"
-                  className="button button--small"
-                  disabled={busy || !username.trim() || !password}
-                  onClick={() => void createUser()}
-                >
-                  <Plus size={13} aria-hidden="true" />
-                  Add user
-                </button>
-              </div>
-            </section>
-          ) : null}
-
-          <FieldError>{error}</FieldError>
+            <FieldError>{error}</FieldError>
+          </div>
         </div>
       </aside>
       {servicesOpen ? (
-        <ServicesDialog
-          hosts={hosts}
-          initialHostId={hosts.find((host) => host.enabled !== false)?.id ?? null}
+        <LazyPanel
+          label="Web services"
           onClose={() => setServicesOpen(false)}
+          load={() =>
+            import('./ServicesDialog').then((module) => ({
+              default: module.ServicesDialog,
+            }))
+          }
+          render={(ServicesDialog) => (
+            <ServicesDialog
+              hosts={hosts}
+              initialHostId={hosts.find((host) => host.enabled !== false)?.id ?? null}
+              onClose={() => setServicesOpen(false)}
+            />
+          )}
         />
       ) : null}
       {delegationReviewOpen ? (
-        <DelegationReviewDialog
-          hosts={hosts}
+        <LazyPanel
+          label="Delegation review"
           onClose={() => setDelegationReviewOpen(false)}
+          load={() =>
+            import('./DelegationReviewDialog').then((module) => ({
+              default: module.DelegationReviewDialog,
+            }))
+          }
+          render={(DelegationReviewDialog) => (
+            <DelegationReviewDialog
+              hosts={hosts}
+              onClose={() => setDelegationReviewOpen(false)}
+            />
+          )}
         />
       ) : null}
     </div>

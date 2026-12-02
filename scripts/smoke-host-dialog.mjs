@@ -43,11 +43,10 @@ async function ready(url, child) {
 }
 
 async function openSettings(page, mobile = false) {
-  if (mobile) {
-    await page.getByRole("button", { name: "Open session list" }).click();
-    await page.locator(".drawer-layer").waitFor();
-  }
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page
+    .locator(".workspace-header")
+    .getByRole("button", { name: "Settings" })
+    .click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.waitFor();
   return settings;

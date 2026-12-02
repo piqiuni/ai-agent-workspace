@@ -101,3 +101,33 @@ export function pairingIntentError(status: number, message?: string): string {
   const detail = message?.trim();
   return detail ? detail : `Device pairing request failed (HTTP ${status}).`;
 }
+
+export const DEVICE_PAIRING_NOTE =
+  'Pairing metadata is not a login and grants no session, cookie, or Host access.';
+
+/** Compare operator copy ignoring whitespace, case, and trailing punctuation. */
+export function normalizePairingText(text: string): string {
+  return text.replace(/\s+/g, ' ').trim().toLowerCase().replace(/[\s.;!]+$/, '');
+}
+
+/**
+ * The server may echo the persistent note as a warning. Keep the note in its
+ * fixed location and render only genuinely different warnings below it.
+ */
+export function dedupePairingWarnings(
+  warnings: readonly string[],
+  note: string = DEVICE_PAIRING_NOTE,
+): string[] {
+  const normalizedNote = normalizePairingText(note);
+  const hasNote = normalizedNote.length > 0;
+  return warnings.filter((warning) => {
+    const normalized = normalizePairingText(warning);
+    if (normalized === normalizedNote) return false;
+    // The server restates the same "not a login" boundary in slightly
+    // different words. One operator-facing note is enough.
+    if (hasNote && normalized.startsWith("pairing metadata is not a login")) {
+      return false;
+    }
+    return true;
+  });
+}

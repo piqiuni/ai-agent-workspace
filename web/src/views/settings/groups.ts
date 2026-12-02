@@ -1,0 +1,56 @@
+export type SettingsGroupId = 'hosts' | 'projects' | 'general' | 'diagnostics' | 'security';
+
+export interface SettingsGroupDefinition {
+  id: SettingsGroupId;
+  label: string;
+  meta: string;
+  /** Stable section identifiers, one per section rendered in this group. */
+  sections: readonly string[];
+}
+
+export const SETTINGS_GROUPS: readonly SettingsGroupDefinition[] = [
+  {
+    id: 'hosts',
+    label: 'Hosts & CLIs',
+    meta: '4',
+    sections: ['hosts', 'agents', 'local-cli', 'web-services'],
+  },
+  {
+    id: 'projects',
+    label: 'Projects & Workspaces',
+    meta: '1',
+    sections: ['projects-workspaces'],
+  },
+  {
+    id: 'general',
+    label: 'General & Appearance',
+    meta: '2',
+    sections: ['preferences', 'account'],
+  },
+  {
+    id: 'diagnostics',
+    label: 'Diagnostics & Logs',
+    meta: '1',
+    sections: ['diagnostics'],
+  },
+  {
+    id: 'security',
+    label: 'Security & Advanced',
+    meta: '4',
+    sections: ['device-pairing', 'remote-entry', 'labs', 'users'],
+  },
+];
+
+export const DEFAULT_SETTINGS_GROUP: SettingsGroupId = 'hosts';
+
+export const SETTINGS_SECTION_IDS: readonly string[] = SETTINGS_GROUPS.flatMap(
+  (group) => group.sections,
+);
+
+export function isSettingsGroupId(value: string | undefined): value is SettingsGroupId {
+  return SETTINGS_GROUPS.some((group) => group.id === value);
+}
+
+export function settingsGroupDefinition(id: SettingsGroupId): SettingsGroupDefinition {
+  return SETTINGS_GROUPS.find((group) => group.id === id) ?? SETTINGS_GROUPS[0]!;
+}

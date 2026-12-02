@@ -117,6 +117,7 @@ function renderLabsDrawer(host: ReturnType<typeof host>) {
       onSignedOut: () => {},
       onNewSession: () => {},
       onDelegateTask: () => {},
+      initialGroup: "security",
     }),
   );
 }
