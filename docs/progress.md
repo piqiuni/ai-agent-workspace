@@ -11,7 +11,7 @@
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
 - 回归：自动发现 117 个测试文件，`npm test` 743/743，主 chunk 381.33 kB 无 >500 kB 警告、typecheck、build 通过；Windows 0.1.35 候选包隔离验收 14/14。
-- 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。0.1.35 候选包（MSI `84b88adb…` / NSIS `40149d4c…`）已在独立 worktree 构建并 14/14，未做注册安装；该包对应 `d3f2918`，不含之后的 WP9.1c/9.4c。
+- 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。0.1.36 候选包（MSI `52c61205…` / NSIS `0ad534fa…`）已在独立 worktree 构建并 14/14，未做注册安装；该包对应 `fb19fde`，包含 WP9.1c SSH Worktree 与 WP9.4c 清理。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
@@ -36,6 +36,11 @@
     显式清理、取消）全部通过；`smoke-worker-worktree-ui.mjs` 通过真实浏览器
     点击「清理 Worktree」并核验 API/Git/文件系统，截图位于
     `artifacts/worker-worktree-cleanup-20261204/`。
+  - 0.1.36 候选包：MSI 54,059,483 B / SHA-256
+    `52c61205d7d51baf4f498f1457b4da6847e91a945e6ae1a183cb70aed613ee65`；
+    NSIS 33,554,250 B / SHA-256
+    `0ad534fa691879e1e27627fd346d25a4f4aa82ef318b320df0d7a70c5d043c56`；
+    隔离验收 14/14，未签名，未注册安装。
 
 - 2026-12-04 WP9.1b 本地可写 Codex Worker Worktree 隔离：
   - `workspace/full` 委派在 `CODEX_HUB_DATA/delegation-worktrees/worker-<execution>`
