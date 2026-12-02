@@ -11,7 +11,7 @@
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
 - 回归：自动发现 97 个测试文件，`npm test` 626/626，主 chunk 209 kB 无警告、`npm run typecheck`、`npm run build`、Rust 13/13 通过。
-- 交付：0.1.25 已安装为 Daily Driver（Program Files），会话加载/Diagnostics/Quit/单实例/Quick Compose/Restart Gateway 真机通过；UI 重塑已在 0.1.26/0.1.27 验证；最终收口版 0.1.28 正在构建并升级安装。
+- 交付：0.1.25 已安装为 Daily Driver（Program Files），会话加载/Diagnostics/Quit/单实例/Quick Compose/Restart Gateway 真机通过；0.1.28 已升级安装到 Program Files（MSI 56.4 MB，payload 23/23 字节一致），首屏 100 sessions、PATCH 归档/恢复 200、Quit 无残留。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
@@ -32,7 +32,8 @@
   - 真实 WebView 发现 `updateSessionState` 被 `jsonBody()` 覆盖成 POST 导致
     `/api/sessions/state` 404；修复为先展开 body 再设 PATCH，并加回归测试。
   - 验证：typecheck、626/626、build（主 chunk 209 kB 无警告）、1440/390 截图、
-    Settings 标题完整、移动入口可达。
+    Settings 标题完整、移动入口可达；0.1.28 MSI 56,415,036 B，payload 与干净
+    web/dist 23/23 字节一致；prepare 脚本先清理旧 gateway assets，消除 orphan chunk。
 - 2026-12-02 Paseo 风格 UI 重塑三切片（提交 `3c07859`、`75f9097`、`c4718f5`、
   `0dbe23a`、`aa35150`）：
   - 切片 1：三层中性暗色表面、1px 低对比边框、禁用按钮 5.23:1、SetupView `/v`
