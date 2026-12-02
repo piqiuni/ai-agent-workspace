@@ -86,7 +86,12 @@
     按版本排序取可用 exe，明确拒绝 `.cmd/.ps1`。`openLocalManaged` 用绝对路径
     spawn，失败返回可操作错误；SSH 仍使用远端 `codexBin`。
   - 真实机器 PATH 仅 npm 时解析到 Codex `0.171.0-alpha.13.2` 打包 exe；
-    `npm test` 600/600。0.1.25 正在构建并升级安装。
+    `npm test` 600/600。
+  - 0.1.25 安装态复现：PATH 仅 npm 的 T1 环境 Host `win` 返回 60 条真实
+    Codex sessions、`warnings=null`；Diagnostics 显示
+    `Codex available · v0.171.0-alpha.13.2 · signed in`。MSI 127,502,207 B
+    SHA-256 `8567fac442ec4ccd5db03249a733b1815b5e8a89aefc40829626fb0c1fbf86f0`，
+    安装包 14/14、T1 lifecycle 13/13、payload 423/423；正在升级生产安装。
 - 2026-12-02 0.1.22 候选与 CI 稳定化（提交 `9603d72`、`a9f1ddc`）：
   - Windows 0.1.22：MSI 124,871,582 B SHA-256
     `0c5a38f82958a1da5335c52aab996b94bda65875116e7fa1e22fcb12828e943c`；
