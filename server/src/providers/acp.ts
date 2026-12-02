@@ -964,6 +964,12 @@ export async function createAcpSession(
     args: launch.args,
     cwd: host.config.kind === "local" ? cwd : null,
   });
+  const earlyUpdates: Record<string, unknown>[] = [];
+  let detachEarly = adapter.onMessage((message) => {
+    if (message.method === "session/update" && message.params) {
+      earlyUpdates.push(message.params);
+    }
+  });
   try {
     const init = (await adapter.request("initialize", initializeParams(), 20_000)) as Record<
       string,
@@ -1010,10 +1016,18 @@ export async function createAcpSession(
       error: null,
     };
     applyConfigOptions(state, result?.configOptions);
+    detachEarly();
+    detachEarly = () => {};
     attachSession(state);
+    for (const update of earlyUpdates) {
+      if (String(update.sessionId ?? "") === acpSessionId) {
+        handleSessionUpdate(state, update);
+      }
+    }
     sessions.set(sessionKey(userId, host.id, canonicalId), state);
     return state;
   } catch (error) {
+    detachEarly();
     adapter.close();
     if (error instanceof AcpProviderError) throw error;
     const stderr = adapter.stderrSummary;
