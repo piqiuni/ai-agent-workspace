@@ -63,7 +63,44 @@ function fakeSocket(): FakeSocket {
   return socket;
 }
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+interface FakeIntervalClock {
+  /** Fires every live interval callback once, like one elapsed period. */
+  tick(): void;
+  live(): number;
+  restore(): void;
+}
+
+/**
+ * deterministic heartbeat timing: intervals only fire when `tick()` is called,
+ * and a cleared interval stops firing, exactly like the real timer.
+ */
+function installFakeIntervalClock(): FakeIntervalClock {
+  const realSetInterval = globalThis.setInterval;
+  const realClearInterval = globalThis.clearInterval;
+  const callbacks = new Map<object, () => void>();
+
+  globalThis.setInterval = ((callback: () => void) => {
+    const handle = { unref() {} };
+    callbacks.set(handle, callback);
+    return handle as unknown as NodeJS.Timeout;
+  }) as typeof globalThis.setInterval;
+  globalThis.clearInterval = ((handle?: NodeJS.Timeout) => {
+    if (handle) callbacks.delete(handle);
+  }) as typeof globalThis.clearInterval;
+
+  return {
+    tick(): void {
+      for (const callback of [...callbacks.values()]) callback();
+    },
+    live(): number {
+      return callbacks.size;
+    },
+    restore(): void {
+      globalThis.setInterval = realSetInterval;
+      globalThis.clearInterval = realClearInterval;
+    },
+  };
+}
 
 test("transport limits use 32 MiB caps", () => {
   assert.equal(MAX_BUFFERED_HTTP_BODY_BYTES, 32 * 1024 * 1024);
@@ -147,39 +184,80 @@ test("gunzip below the cap still decodes", () => {
   assert.equal(result.body.toString("utf8"), "hello");
 });
 
-test("heartbeat stops after close and error without duplicate cleanup", async () => {
-  const socket = fakeSocket();
-  let drops = 0;
-  bindAgentSocketLifecycle(socket, () => {
-    drops += 1;
-  }, 10);
+test("heartbeat ticks, then stops after close without duplicate cleanup", () => {
+  const clock = installFakeIntervalClock();
+  try {
+    const socket = fakeSocket();
+    let drops = 0;
+    bindAgentSocketLifecycle(socket, () => {
+      drops += 1;
+    }, 10);
 
-  await wait(35);
-  const sentBeforeClose = socket.sent.length;
-  assert.ok(sentBeforeClose >= 2);
-  assert.ok(socket.sent.every((frame) => JSON.parse(frame).t === "ping"));
+    clock.tick();
+    clock.tick();
+    assert.equal(socket.sent.length, 2);
+    assert.ok(socket.sent.every((frame) => JSON.parse(frame).t === "ping"));
 
-  socket.emit("close");
-  await wait(30);
-  assert.equal(socket.sent.length, sentBeforeClose);
-  assert.equal(drops, 1);
+    socket.emit("close");
+    const sentAtClose = socket.sent.length;
+    assert.equal(clock.live(), 0);
 
-  socket.emit("error");
-  await wait(30);
-  assert.equal(socket.sent.length, sentBeforeClose);
-  assert.equal(drops, 1);
+    clock.tick();
+    assert.equal(socket.sent.length, sentAtClose);
+    assert.equal(drops, 1);
+
+    socket.emit("close");
+    socket.emit("error");
+    clock.tick();
+    assert.equal(socket.sent.length, sentAtClose);
+    assert.equal(drops, 1);
+  } finally {
+    clock.restore();
+  }
 });
 
-test("heartbeat does not send while the socket is not open", async () => {
-  const socket = fakeSocket();
-  socket.readyState = WebSocket.CLOSING;
-  let drops = 0;
-  bindAgentSocketLifecycle(socket, () => {
-    drops += 1;
-  }, 10);
+test("heartbeat reports a drop exactly once after error", () => {
+  const clock = installFakeIntervalClock();
+  try {
+    const socket = fakeSocket();
+    let drops = 0;
+    bindAgentSocketLifecycle(socket, () => {
+      drops += 1;
+    }, 10);
 
-  await wait(35);
+    clock.tick();
+    assert.equal(socket.sent.length, 1);
 
-  assert.equal(socket.sent.length, 0);
-  assert.equal(drops, 0);
+    socket.emit("error");
+    assert.equal(clock.live(), 0);
+    assert.equal(drops, 1);
+
+    clock.tick();
+    socket.emit("error");
+    assert.equal(socket.sent.length, 1);
+    assert.equal(drops, 1);
+  } finally {
+    clock.restore();
+  }
+});
+
+test("heartbeat does not send while the socket is not open", () => {
+  const clock = installFakeIntervalClock();
+  try {
+    const socket = fakeSocket();
+    socket.readyState = WebSocket.CLOSING;
+    let drops = 0;
+    bindAgentSocketLifecycle(socket, () => {
+      drops += 1;
+    }, 10);
+
+    clock.tick();
+    clock.tick();
+
+    assert.equal(socket.sent.length, 0);
+    assert.equal(drops, 0);
+    assert.equal(clock.live(), 0);
+  } finally {
+    clock.restore();
+  }
 });
