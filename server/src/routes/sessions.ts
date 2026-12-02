@@ -749,6 +749,7 @@ sessionsRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Request
   });
 
   let lastSignature = "";
+  let lastVersion = "";
   let lastTurnId = "";
   let lastStatus = "";
   let lastFullAt = 0;
@@ -769,14 +770,24 @@ sessionsRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Request
       session: metaSession,
     });
     if (!metaSession) metaSession = result.session;
-    const signature = JSON.stringify(
-      result.turns.map((turn) => [turn.id, turn.status, turn.items.length]),
-    );
     lastFullAt = Date.now();
     lastTurnId = result.turns.at(-1)?.id ?? "";
     const statusChanged = result.session.status !== lastStatus;
     lastStatus = result.session.status;
     if (statusChanged) send("status", { threadId, status: result.session.status });
+
+    // One stat is enough to know nothing changed: skip the snapshot signature
+    // and the event entirely instead of rebuilding it every timer tick.
+    if (result.version) {
+      if (result.version === lastVersion) return;
+      lastVersion = result.version;
+    } else {
+      lastVersion = "";
+    }
+
+    const signature = JSON.stringify(
+      result.turns.map((turn) => [turn.id, turn.status, turn.items.length]),
+    );
     if (signature === lastSignature) return;
     lastSignature = signature;
 

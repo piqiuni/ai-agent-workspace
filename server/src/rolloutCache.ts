@@ -1,0 +1,608 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import type { HostConnection } from "./rpc/host-connection.js";
+import {
+  createRolloutScanState,
+  readRolloutWindow,
+  scanRolloutInto,
+  scanRolloutSnapshot,
+  trimRolloutTurns,
+  type LiveSnapshot,
+  type LiveTurn,
+  type RolloutScanState,
+} from "./rollout.js";
+
+/**
+ * A rollout file grows from the end. Caching the parsed state together with
+ * the byte offset lets a poll stat one number and return without reading the
+ * 1.5-2s transcript again; a growing poll reads only the appended records.
+ */
+const MAX_ENTRIES = 24;
+const MAX_ENTRIES_PER_HOST = 8;
+const MAX_TURNS = 32;
+const MAX_ITEMS_PER_TURN = 400;
+const WINDOW_BYTES = 12 * 1024 * 1024;
+const FALLBACK_BYTES = 2 * 1024 * 1024;
+const BOUNDARY_BYTES = 64;
+const MAX_INCREMENT_BYTES = 8 * 1024 * 1024;
+const TASK_STARTED_MARKER = '"type":"task_started"';
+
+export const ROLLOUT_CACHE_LIMITS = {
+  entries: MAX_ENTRIES,
+  entriesPerHost: MAX_ENTRIES_PER_HOST,
+  turns: MAX_TURNS,
+};
+
+export interface RolloutIdentity {
+  size: number;
+  mtimeMs: number;
+  ino: number | null;
+}
+
+export interface RolloutLoadResult {
+  turns: LiveTurn[];
+  running: boolean;
+  version: string;
+  parsed: boolean;
+  cached: boolean;
+  mode: "cached" | "append" | "full" | "text" | "missing" | "unavailable";
+  bytesRead: number;
+}
+
+interface RolloutCacheEntry {
+  key: string;
+  hostId: string;
+  threadId: string;
+  path: string;
+  cwd: string | null;
+  mode: "stat" | "text";
+  identity: RolloutIdentity | null;
+  offset: number;
+  boundary: Buffer;
+  digest: string;
+  state: RolloutScanState;
+  version: string;
+  lastAccessAt: number;
+  parsedCount: number;
+}
+
+const cache = new Map<string, RolloutCacheEntry>();
+
+const counters = {
+  stats: 0,
+  reads: 0,
+  parses: 0,
+  fullParses: 0,
+  appendParses: 0,
+  bytesRead: 0,
+  cachedHits: 0,
+};
+
+export function rolloutCacheStats(): {
+  entries: number;
+  stats: number;
+  reads: number;
+  parses: number;
+  fullParses: number;
+  appendParses: number;
+  bytesRead: number;
+  cachedHits: number;
+  byHost: Record<string, number>;
+} {
+  const byHost: Record<string, number> = {};
+  for (const entry of cache.values()) {
+    byHost[entry.hostId] = (byHost[entry.hostId] ?? 0) + 1;
+  }
+  return { entries: cache.size, ...counters, byHost };
+}
+
+export function clearRolloutCache(hostId?: string): void {
+  if (!hostId) {
+    cache.clear();
+    return;
+  }
+  for (const [key, entry] of cache) {
+    if (entry.hostId === hostId) cache.delete(key);
+  }
+}
+
+function hashOf(text: string): string {
+  return crypto.createHash("sha1").update(text).digest("hex");
+}
+
+function boundaryOf(bytes: Buffer): Buffer {
+  return bytes.length > BOUNDARY_BYTES ? bytes.subarray(bytes.length - BOUNDARY_BYTES) : bytes;
+}
+
+function sameIdentity(left: RolloutIdentity, right: RolloutIdentity): boolean {
+  return left.size === right.size && left.mtimeMs === right.mtimeMs && left.ino === right.ino;
+}
+
+function sameBuffer(left: Buffer, right: Buffer): boolean {
+  return left.length === right.length && left.equals(right);
+}
+
+function shellQuote(value: string): string {
+  return value.replace(/'/g, `'\\''`);
+}
+
+function statKind(connection: HostConnection, filePath: string): "local" | "remote" | "text" {
+  if (connection.host.config.kind === "local") return "local";
+  if (/^[A-Za-z]:[\\/]/.test(filePath)) return "text";
+  return "remote";
+}
+
+function localStat(filePath: string): RolloutIdentity | "missing" | null {
+  try {
+    const stat = fs.statSync(filePath);
+    return { size: stat.size, mtimeMs: stat.mtimeMs, ino: Number(stat.ino) };
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : null;
+  }
+}
+
+async function remoteStat(
+  connection: HostConnection,
+  filePath: string,
+): Promise<RolloutIdentity | "missing" | null> {
+  const quoted = shellQuote(filePath);
+  const script =
+    `if [ ! -e '${quoted}' ]; then printf 'missing\n'; exit 0; fi; ` +
+    `s=$(stat -c %s -- '${quoted}' 2>/dev/null || stat -f %z -- '${quoted}' 2>/dev/null) || { printf 'unsupported\n'; exit 0; }; ` +
+    `i=$(stat -c %i -- '${quoted}' 2>/dev/null || stat -f %i -- '${quoted}' 2>/dev/null) || i=0; ` +
+    `m=$(date -r '${quoted}' +%s%3N 2>/dev/null); ` +
+    `if [ -z "$m" ]; then ` +
+    `sm=$(stat -c %Y -- '${quoted}' 2>/dev/null || stat -f %m -- '${quoted}' 2>/dev/null); ` +
+    `if [ -n "$sm" ]; then m=$((sm * 1000)); else m=0; fi; fi; ` +
+    `printf '%s %s %s\n' "$s" "$m" "$i"`;
+  try {
+    counters.stats += 1;
+    const result = await connection.request<{ stdout?: string; exitCode?: number }>(
+      "command/exec",
+      { command: ["/bin/sh", "-c", script] },
+      8_000,
+    );
+    if (result.exitCode !== 0) return null;
+    const line = String(result.stdout ?? "").trim();
+    if (line === "missing") return "missing";
+    if (line === "unsupported" || !line) return null;
+    const [size, mtime, ino] = line.split(/\s+/);
+    if (!size || !mtime) return null;
+    const parsedSize = Number(size);
+    const parsedMtime = Number(mtime);
+    if (!Number.isFinite(parsedSize) || !Number.isFinite(parsedMtime)) return null;
+    const parsedIno = Number(ino);
+    return {
+      size: parsedSize,
+      mtimeMs: parsedMtime,
+      ino: Number.isFinite(parsedIno) ? parsedIno : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function statRollout(
+  connection: HostConnection,
+  filePath: string,
+): Promise<RolloutIdentity | "missing" | null> {
+  const kind = statKind(connection, filePath);
+  if (kind === "local") {
+    counters.stats += 1;
+    return localStat(filePath);
+  }
+  if (kind === "remote") return remoteStat(connection, filePath);
+  return null;
+}
+
+function readLocalRange(filePath: string, start: number): Buffer {
+  const handle = fs.openSync(filePath, "r");
+  try {
+    const size = fs.fstatSync(handle).size;
+    const from = Math.max(0, Math.min(start, size));
+    const length = Math.max(0, size - from);
+    const buffer = Buffer.alloc(length);
+    let read = 0;
+    while (read < length) {
+      const count = fs.readSync(handle, buffer, read, length - read, from + read);
+      if (count <= 0) break;
+      read += count;
+    }
+    return read === length ? buffer : buffer.subarray(0, read);
+  } finally {
+    fs.closeSync(handle);
+  }
+}
+
+async function readRangeToEnd(
+  connection: HostConnection,
+  filePath: string,
+  start: number,
+): Promise<Buffer | null> {
+  const kind = statKind(connection, filePath);
+  if (kind === "local") {
+    counters.reads += 1;
+    return readLocalRange(filePath, start);
+  }
+  if (kind === "text") return null;
+  const quoted = shellQuote(filePath);
+  counters.reads += 1;
+  try {
+    const result = await connection.request<{ stdout?: string; exitCode?: number }>(
+      "command/exec",
+      // base64 keeps the byte boundary exact when the overlap starts inside a
+      // multi-byte UTF-8 character.
+      { command: ["/bin/sh", "-c", `tail -c +${start + 1} -- '${quoted}' | base64`] },
+      20_000,
+    );
+    if (result.exitCode !== 0) return null;
+    return Buffer.from(String(result.stdout ?? "").replace(/\s+/g, ""), "base64");
+  } catch {
+    return null;
+  }
+}
+
+function readLocalWindow(filePath: string, turns: number): string {
+  const size = fs.statSync(filePath).size;
+  const tailBytes = Math.min(size, WINDOW_BYTES);
+  const tail = readLocalRange(filePath, size - tailBytes);
+  const marker = Buffer.from(TASK_STARTED_MARKER);
+  let searchAt = tail.length;
+  let boundary = -1;
+  for (let found = 0; found < turns; found += 1) {
+    const previous = tail.lastIndexOf(marker, searchAt - 1);
+    if (previous < 0) break;
+    boundary = previous;
+    searchAt = previous;
+  }
+  let start: number;
+  if (boundary >= 0) {
+    const newline = tail.lastIndexOf(0x0a, boundary);
+    start = size - tailBytes + newline + 1;
+  } else {
+    start = Math.max(0, size - FALLBACK_BYTES);
+  }
+  return readLocalRange(filePath, start).toString("utf8");
+}
+
+async function readWindowText(
+  connection: HostConnection,
+  filePath: string,
+  turns: number,
+): Promise<string | null> {
+  const normalized = Math.max(1, turns);
+  const kind = statKind(connection, filePath);
+  if (kind === "local") {
+    counters.reads += 1;
+    return readLocalWindow(filePath, normalized);
+  }
+  if (kind === "text") {
+    if (connection.host.config.kind !== "agent") return null;
+    counters.reads += 1;
+    return readRolloutWindow(connection.host.config, filePath, normalized);
+  }
+  const quoted = shellQuote(filePath);
+  const script =
+    `o=$(grep -b '${TASK_STARTED_MARKER}' -- '${quoted}' | tail -n ${normalized} | head -n 1 | cut -d: -f1); ` +
+    `if [ -n "$o" ]; then tail -c +$((o+1)) -- '${quoted}'; ` +
+    `else tail -c ${FALLBACK_BYTES} -- '${quoted}'; fi | tail -c ${WINDOW_BYTES}`;
+  counters.reads += 1;
+  try {
+    const result = await connection.request<{ stdout?: string; exitCode?: number }>(
+      "command/exec",
+      { command: ["/bin/sh", "-c", script] },
+      40_000,
+    );
+    if (result.exitCode === 0 && result.stdout) return String(result.stdout);
+  } catch {
+    /* fall through to the agent window */
+  }
+  if (connection.host.config.kind === "agent") {
+    counters.reads += 1;
+    try {
+      return await readRolloutWindow(connection.host.config, filePath, normalized);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function snapshotOf(entry: RolloutCacheEntry): LiveSnapshot {
+  return scanRolloutSnapshot(entry.state);
+}
+
+function resultOf(
+  entry: RolloutCacheEntry,
+  parsed: boolean,
+  cached: boolean,
+  mode: RolloutLoadResult["mode"],
+  bytesRead: number,
+): RolloutLoadResult {
+  const snapshot = snapshotOf(entry);
+  return {
+    turns: snapshot.turns,
+    running: snapshot.running,
+    version: entry.version,
+    parsed,
+    cached,
+    mode,
+    bytesRead,
+  };
+}
+
+function missingResult(mode: "missing" | "unavailable"): RolloutLoadResult {
+  return {
+    turns: [],
+    running: false,
+    version: mode,
+    parsed: false,
+    cached: false,
+    mode,
+    bytesRead: 0,
+  };
+}
+
+function touch(entry: RolloutCacheEntry): void {
+  entry.lastAccessAt = Date.now();
+  cache.set(entry.key, entry);
+  enforceLimits(entry.hostId);
+}
+
+/** Bounded by both the Host count and the total session count. */
+function enforceLimits(hostId: string): void {
+  const perHost = [...cache.values()]
+    .filter((entry) => entry.hostId === hostId)
+    .sort((left, right) => left.lastAccessAt - right.lastAccessAt);
+  while (perHost.length > MAX_ENTRIES_PER_HOST) {
+    const oldest = perHost.shift();
+    if (oldest) cache.delete(oldest.key);
+  }
+  while (cache.size > MAX_ENTRIES) {
+    const oldest = [...cache.values()].sort(
+      (left, right) => left.lastAccessAt - right.lastAccessAt,
+    )[0];
+    if (!oldest) break;
+    cache.delete(oldest.key);
+  }
+}
+
+function logParse(
+  entry: RolloutCacheEntry,
+  mode: "full" | "append",
+  bytesRead: number,
+  startedAt: number,
+): void {
+  const snapshot = snapshotOf(entry);
+  const items = snapshot.turns.reduce((total, turn) => total + turn.items.length, 0);
+  process.stdout.write(
+    `[session] ${entry.threadId.slice(0, 8)} source=rollout turns=${snapshot.turns.length} ` +
+      `items=${items} mode=${mode} bytes=${bytesRead} ${Date.now() - startedAt}ms\n`,
+  );
+}
+
+async function loadTextWindow(
+  connection: HostConnection,
+  key: string,
+  hostId: string,
+  threadId: string,
+  filePath: string,
+  cwd: string | null,
+  turns: number,
+  known: RolloutCacheEntry | null,
+): Promise<RolloutLoadResult> {
+  const startedAt = Date.now();
+  let text: string | null = null;
+  try {
+    text = await readWindowText(connection, filePath, Math.min(turns, 4));
+  } catch {
+    text = null;
+  }
+  if (text === null) return missingResult("unavailable");
+  const bytesRead = Buffer.byteLength(text, "utf8");
+  counters.bytesRead += bytesRead;
+  const digest = hashOf(text);
+  if (known && known.mode === "text" && known.digest === digest) {
+    counters.cachedHits += 1;
+    known.lastAccessAt = Date.now();
+    touch(known);
+    return resultOf(known, false, true, "cached", 0);
+  }
+
+  const state = createRolloutScanState(MAX_ITEMS_PER_TURN);
+  scanRolloutInto(state, text, hostId, cwd);
+  trimRolloutTurns(state, MAX_TURNS);
+  counters.parses += 1;
+  counters.fullParses += 1;
+  const entry: RolloutCacheEntry = {
+    key,
+    hostId,
+    threadId,
+    path: filePath,
+    cwd,
+    mode: "text",
+    identity: null,
+    offset: 0,
+    boundary: Buffer.alloc(0),
+    digest,
+    state,
+    version: `text:${digest}`,
+    lastAccessAt: Date.now(),
+    parsedCount: (known?.parsedCount ?? 0) + 1,
+  };
+  touch(entry);
+  logParse(entry, "full", bytesRead, startedAt);
+  return resultOf(entry, true, false, "text", bytesRead);
+}
+
+async function appendParse(
+  connection: HostConnection,
+  entry: RolloutCacheEntry,
+  identity: RolloutIdentity,
+): Promise<RolloutLoadResult | null> {
+  const startedAt = Date.now();
+  const overlap = Math.min(BOUNDARY_BYTES, entry.offset);
+  const chunk = await readRangeToEnd(connection, entry.path, entry.offset - overlap);
+  if (!chunk) return null;
+  counters.bytesRead += chunk.length;
+  if (chunk.length < overlap) return null;
+  if (!sameBuffer(chunk.subarray(0, overlap), entry.boundary)) return null;
+
+  const freshText = chunk.subarray(overlap).toString("utf8");
+  const cut = freshText.lastIndexOf("\n") + 1;
+  let parsed = false;
+  if (cut > 0) {
+    const consumed = freshText.slice(0, cut);
+    scanRolloutInto(entry.state, consumed, entry.hostId, entry.cwd);
+    trimRolloutTurns(entry.state, MAX_TURNS);
+    const consumedBytes = Buffer.byteLength(consumed, "utf8");
+    entry.offset += consumedBytes;
+    entry.boundary = boundaryOf(Buffer.concat([entry.boundary, Buffer.from(consumed, "utf8")]));
+    entry.digest = hashOf(`${entry.digest}:${consumed}`);
+    counters.parses += 1;
+    counters.appendParses += 1;
+    parsed = true;
+  }
+
+  let after: RolloutIdentity | "missing" | null = null;
+  try {
+    after = await statRollout(connection, entry.path);
+  } catch {
+    after = null;
+  }
+  entry.identity = after && after !== "missing" ? after : identity;
+  entry.version = `${entry.mode}:${entry.identity.size}:${entry.offset}:${entry.digest}`;
+  touch(entry);
+  if (parsed) logParse(entry, "append", chunk.length, startedAt);
+  return resultOf(entry, parsed, false, "append", chunk.length);
+}
+
+async function fullParse(
+  connection: HostConnection,
+  key: string,
+  hostId: string,
+  threadId: string,
+  filePath: string,
+  cwd: string | null,
+  turns: number,
+  identity: RolloutIdentity,
+  known: RolloutCacheEntry | null,
+): Promise<RolloutLoadResult> {
+  const startedAt = Date.now();
+  let text: string | null = null;
+  try {
+    text = await readWindowText(connection, filePath, Math.min(turns, 4));
+  } catch {
+    text = null;
+  }
+  if (text === null) {
+    cache.delete(key);
+    return missingResult("unavailable");
+  }
+  const textBytes = Buffer.byteLength(text, "utf8");
+  counters.bytesRead += textBytes;
+
+  const state = createRolloutScanState(MAX_ITEMS_PER_TURN);
+  scanRolloutInto(state, text, hostId, cwd);
+  trimRolloutTurns(state, MAX_TURNS);
+  const cut = text.lastIndexOf("\n") + 1;
+  const consumed = text.slice(0, cut);
+  const consumedBytes = Buffer.byteLength(consumed, "utf8");
+  const start = Math.max(0, identity.size - textBytes);
+
+  let after: RolloutIdentity | "missing" | null = null;
+  try {
+    after = await statRollout(connection, filePath);
+  } catch {
+    after = null;
+  }
+  const current = after && after !== "missing" ? after : identity;
+  counters.parses += 1;
+  counters.fullParses += 1;
+  const entry: RolloutCacheEntry = {
+    key,
+    hostId,
+    threadId,
+    path: filePath,
+    cwd,
+    mode: "stat",
+    identity: current,
+    offset: start + consumedBytes,
+    boundary: boundaryOf(Buffer.from(consumed, "utf8")),
+    digest: hashOf(consumed),
+    state,
+    version: `stat:${current.size}:${start + consumedBytes}:${hashOf(consumed)}`,
+    lastAccessAt: Date.now(),
+    parsedCount: (known?.parsedCount ?? 0) + 1,
+  };
+  touch(entry);
+  logParse(entry, "full", textBytes, startedAt);
+  return resultOf(entry, true, false, "full", textBytes);
+}
+
+export async function loadRollout(
+  connection: HostConnection,
+  hostId: string,
+  threadId: string,
+  filePath: string,
+  options: { turns?: number; cwd?: string | null } = {},
+): Promise<RolloutLoadResult> {
+  const key = `${hostId}:${threadId}`;
+  const cwd = options.cwd ?? null;
+  const turns = Math.min(Math.max(Number(options.turns || 20), 1), 100);
+  let entry: RolloutCacheEntry | null = cache.get(key) ?? null;
+  if (entry && (entry.path !== filePath || entry.cwd !== cwd)) {
+    cache.delete(key);
+    entry = null;
+  }
+
+  const kind = statKind(connection, filePath);
+  if (kind === "text") {
+    if (entry?.mode === "stat") {
+      cache.delete(key);
+      entry = null;
+    }
+    return await loadTextWindow(connection, key, hostId, threadId, filePath, cwd, turns, entry);
+  }
+  if (entry?.mode === "text") {
+    cache.delete(key);
+    entry = null;
+  }
+
+  const identity = await statRollout(connection, filePath);
+  if (identity === "missing") {
+    cache.delete(key);
+    return missingResult("missing");
+  }
+  if (!identity) {
+    // A transient probe failure is not a reason to fall back to the expensive
+    // thread/timeline read; keep serving the parsed state until the probe works.
+    if (entry?.identity) {
+      counters.cachedHits += 1;
+      touch(entry);
+      return resultOf(entry, false, true, "cached", 0);
+    }
+    if (connection.host.config.kind === "agent") {
+      return await loadTextWindow(connection, key, hostId, threadId, filePath, cwd, turns, entry);
+    }
+    return missingResult("unavailable");
+  }
+
+  if (entry?.identity && sameIdentity(entry.identity, identity)) {
+    counters.cachedHits += 1;
+    touch(entry);
+    return resultOf(entry, false, true, "cached", 0);
+  }
+
+  if (
+    entry?.identity &&
+    entry.identity.ino === identity.ino &&
+    identity.size > entry.offset &&
+    identity.size - entry.offset <= MAX_INCREMENT_BYTES
+  ) {
+    const appended = await appendParse(connection, entry, identity);
+    if (appended) return appended;
+  }
+
+  return await fullParse(connection, key, hostId, threadId, filePath, cwd, turns, identity, entry);
+}

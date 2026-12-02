@@ -1,5 +1,5 @@
 import type { HostConnection } from "./rpc/host-connection.js";
-import { readRolloutTail, readRolloutWindow, scanRollout } from "./rollout.js";
+import { loadRollout } from "./rolloutCache.js";
 import { withoutHarnessContext } from "./chatProjection.js";
 import type { SessionLiveOwner, SessionOwnership } from "./contracts.js";
 
@@ -367,6 +367,8 @@ export interface SessionReadResult {
   turns: TranscriptTurn[];
   nextCursor: string | null;
   warning: string | null;
+  /** Rollout content revision; SSE uses it to skip unchanged snapshots. */
+  version?: string;
 }
 
 export interface FileHit {
@@ -406,51 +408,24 @@ export async function searchFiles(
   return hits;
 }
 
-const sessionCache = new Map<string, { at: number; value: SessionReadResult }>();
+const sessionCache = new Map<
+  string,
+  { at: number; value: SessionReadResult; version?: string }
+>();
+const MAX_SESSION_CACHE_ENTRIES = 64;
 
-const TAIL_BYTES = 768 * 1024;
-
-/**
- * Reading the rollout through the app-server avoids spawning a fresh SSH
- * connection per poll; on slow hosts that handshake costs more than the file.
- */
-async function tailRolloutViaRpc(
-  connection: HostConnection,
-  filePath: string,
-  bytes = TAIL_BYTES,
-): Promise<string> {
-  const quoted = filePath.replace(/'/g, `'\\''`);
-  const result = await connection.request<{ stdout?: string; exitCode?: number }>(
-    "command/exec",
-    { command: ["/bin/sh", "-c", `tail -c ${bytes} -- '${quoted}'`] },
-    20_000,
-  );
-  if (result.exitCode !== 0) throw new Error("command/exec cannot read the rollout");
-  return result.stdout ?? "";
-}
-
-/**
- * Start at the task_started line of the N-th last turn, then read to EOF.
- * A plain byte tail starts mid-item and is why transcripts looked like they
- * began in the middle of a sentence.
- */
-async function rolloutTurnWindow(
-  connection: HostConnection,
-  filePath: string,
-  turns: number,
-): Promise<string> {
-  const quoted = filePath.replace(/'/g, `'\\''`);
-  const script =
-    `o=$(grep -b '"type":"task_started"' -- '${quoted}' | tail -n ${turns} | head -n 1 | cut -d: -f1); ` +
-    `if [ -n "$o" ]; then tail -c +$((o+1)) -- '${quoted}'; ` +
-    `else tail -c 2097152 -- '${quoted}'; fi | tail -c 12582912`;
-  const result = await connection.request<{ stdout?: string; exitCode?: number }>(
-    "command/exec",
-    { command: ["/bin/sh", "-c", script] },
-    40_000,
-  );
-  if (result.exitCode !== 0) throw new Error("command/exec cannot read the rollout");
-  return result.stdout ?? "";
+function rememberSession(
+  key: string,
+  entry: { at: number; value: SessionReadResult; version?: string },
+): void {
+  sessionCache.set(key, entry);
+  while (sessionCache.size > MAX_SESSION_CACHE_ENTRIES) {
+    const oldest = [...sessionCache.entries()].sort(
+      (left, right) => left[1].at - right[1].at,
+    )[0];
+    if (!oldest) break;
+    sessionCache.delete(oldest[0]);
+  }
 }
 
 export function cachedSession(hostId: string, threadId: string): SessionReadResult | null {
@@ -478,8 +453,13 @@ export async function readSession(
 
   const limit = Math.min(Math.max(Number(options.turns || 20), 1), 100);
   let warning: string | null = null;
-  const known = options.session ?? cachedSummary(hostId, threadId);
-  let session = !options.fresh && known ? { ...known } : null;
+  const suppliedSummary = options.session ?? null;
+  const known = suppliedSummary ?? cachedSummary(hostId, threadId);
+  // SSE already owns the thread summary: a fresh transcript poll must not pay
+  // another thread/read on every tick. An API `fresh=1` without a supplied
+  // summary still refreshes metadata.
+  let session =
+    suppliedSummary ? { ...suppliedSummary } : !options.fresh && known ? { ...known } : null;
   let rolloutPath = session?.rolloutPath ?? "";
 
   // The header arrives first on the SSE path, so it is not read twice. A
@@ -517,35 +497,22 @@ export async function readSession(
     }
   }
 
-  // The rollout file is the fastest source: the agent tails it in one hop,
-  // while thread/timeline/list re-scans the whole thread inside the
-  // app-server (11s on long threads). Timeline stays as the fallback.
+  // The rollout file is the fastest source: the cache stats it in one hop and
+  // parses only appended records, while thread/timeline/list re-scans the
+  // whole thread inside the app-server (11s on long threads).
   let mapped: TranscriptTurn[] = [];
   let source = "empty";
+  let version: string | undefined;
   if (rolloutPath) {
-    let tail = "";
-    const windowsPath = /^[A-Za-z]:[\\/]/.test(rolloutPath);
-    if (!windowsPath) {
-      try {
-        tail = await rolloutTurnWindow(connection, rolloutPath, Math.min(limit, 4));
-      } catch {
-        tail = "";
-      }
-    }
-    if (!tail) {
-      tail = await readRolloutWindow(
-        connection.host.config,
-        rolloutPath,
-        Math.min(limit, 4),
-      );
-      if (!tail) {
-        tail = await readRolloutTail(connection.host.config, rolloutPath, TAIL_BYTES);
-      }
-    }
-    if (tail) {
-      const live = scanRollout(tail, hostId, session.cwd, Math.max(limit * 60, 800));
-      if (live.running) session.status = "running";
-      mapped = live.turns.slice(-limit).map((turn) => ({
+    try {
+      const loaded = await loadRollout(connection, hostId, threadId, rolloutPath, {
+        turns: limit,
+        cwd: session.cwd,
+      });
+      version = loaded.version;
+      if (loaded.running) session.status = "running";
+      else if (session.status === "running") session.status = "idle";
+      mapped = loaded.turns.slice(-limit).map((turn) => ({
         id: turn.id,
         status: turn.status,
         startedAt: turn.startedAt,
@@ -558,6 +525,8 @@ export async function readSession(
         error: null,
       }));
       if (mapped.length) source = "rollout";
+    } catch (error) {
+      warning = warning ?? (error as Error).message;
     }
   }
 
@@ -655,17 +624,22 @@ export async function readSession(
 
   const newest = mapped.at(-1);
   if (newest && /inprogress|running|active/i.test(newest.status)) session.status = "running";
+  // Timeline has no rollout revision; SSE must fall back to signature dedupe.
+  if (source !== "rollout") version = undefined;
 
-  process.stdout.write(
-    `[session] ${threadId.slice(0, 8)} source=${source} turns=${mapped.length} ` +
-      `items=${mapped.reduce((total, turn) => total + turn.items.length, 0)} ` +
-      `${Date.now() - startedAt}ms\n`,
-  );
+  // rolloutCache logs only an actual parse; a cached poll stays quiet.
+  if (source !== "rollout") {
+    process.stdout.write(
+      `[session] ${threadId.slice(0, 8)} source=${source} turns=${mapped.length} ` +
+        `items=${mapped.reduce((total, turn) => total + turn.items.length, 0)} ` +
+        `${Date.now() - startedAt}ms\n`,
+    );
+  }
 
   const cachedSummaryEntry = summaryCache.get(`${hostId}:${threadId}`);
   if (cachedSummaryEntry) cachedSummaryEntry.lastTurnStatus = mapped.at(-1)?.status ?? null;
 
-  const value: SessionReadResult = { session, turns: mapped, nextCursor: null, warning };
-  sessionCache.set(cacheKey, { at: Date.now(), value });
+  const value: SessionReadResult = { session, turns: mapped, nextCursor: null, warning, version };
+  rememberSession(cacheKey, { at: Date.now(), value, version });
   return value;
 }

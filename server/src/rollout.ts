@@ -99,21 +99,78 @@ export interface LiveSnapshot {
 }
 
 /**
+ * Parsed rollout state that can be extended with newly appended lines. The
+ * cache keeps this instead of the raw JSONL text, so an unchanged poll costs
+ * no file read and a growing poll parses only the appended records.
+ */
+export interface RolloutScanState {
+  turns: Map<string, LiveTurn>;
+  activeTurnId: string | null;
+  lastTurnId: string | null;
+  lastEventAt: number | null;
+  lastCompleteOrdinal: number;
+  lastContentOrdinal: number;
+  maxItems: number;
+}
+
+export function createRolloutScanState(maxItems = 400): RolloutScanState {
+  return {
+    turns: new Map(),
+    activeTurnId: null,
+    lastTurnId: null,
+    lastEventAt: null,
+    lastCompleteOrdinal: -Infinity,
+    lastContentOrdinal: -Infinity,
+    maxItems,
+  };
+}
+
+export function scanRolloutSnapshot(state: RolloutScanState): LiveSnapshot {
+  const ordered = [...state.turns.values()].sort(
+    (left, right) => (left.lastEventAt ?? 0) - (right.lastEventAt ?? 0),
+  );
+  // A tail window can start after task_started, so absence of task_complete is
+  // also evidence of an in-flight turn.
+  const running =
+    state.activeTurnId !== null ||
+    (state.lastContentOrdinal > state.lastCompleteOrdinal &&
+      state.lastContentOrdinal > -Infinity);
+  return {
+    running,
+    turnId: state.activeTurnId ?? state.lastTurnId,
+    lastEventAt: state.lastEventAt,
+    turns: ordered,
+  };
+}
+
+/** Keep memory proportional to the transcript window the API can request. */
+export function trimRolloutTurns(state: RolloutScanState, maxTurns: number): void {
+  if (state.turns.size <= maxTurns) return;
+  const ordered = [...state.turns.values()].sort(
+    (left, right) => (left.lastEventAt ?? 0) - (right.lastEventAt ?? 0),
+  );
+  for (const turn of ordered) {
+    if (state.turns.size <= maxTurns) break;
+    if (turn.id === state.activeTurnId || turn.id === state.lastTurnId) continue;
+    state.turns.delete(turn.id);
+  }
+}
+
+/**
  * The desktop app and the CLI append every item to a rollout JSONL file as it
  * happens. Reading the tail is the only fully non-intrusive way to follow a
  * turn that another app-server owns, so it drives live progress.
  */
-export function scanRollout(text: string, hostId: string, cwd: string | null, maxItems = 400): LiveSnapshot {
+export function scanRolloutInto(
+  state: RolloutScanState,
+  text: string,
+  hostId: string,
+  cwd: string | null,
+): void {
   const lines = text.split(/\r?\n/);
-  const turns = new Map<string, LiveTurn>();
-  let activeTurnId: string | null = null;
-  let lastTurnId: string | null = null;
-  let lastEventAt: number | null = null;
-  let lastCompleteOrdinal = -Infinity;
-  let lastContentOrdinal = -Infinity;
 
   const ensureTurn = (turnId: string): LiveTurn => {
-    const existing = turns.get(turnId);
+    const existing = state.turns.get(turnId);
     if (existing) return existing;
     const created: LiveTurn = {
       id: turnId,
@@ -124,7 +181,7 @@ export function scanRollout(text: string, hostId: string, cwd: string | null, ma
       startedAt: null,
       completedAt: null,
     };
-    turns.set(turnId, created);
+    state.turns.set(turnId, created);
     return created;
   };
 
@@ -138,7 +195,9 @@ export function scanRollout(text: string, hostId: string, cwd: string | null, ma
     }
     const timestamp = Date.parse(String(record.timestamp ?? ""));
     const ordinal = Number(record.ordinal);
-    if (Number.isFinite(timestamp)) lastEventAt = Math.max(lastEventAt ?? 0, timestamp);
+    if (Number.isFinite(timestamp)) {
+      state.lastEventAt = Math.max(state.lastEventAt ?? 0, timestamp);
+    }
     const payload = record.payload as Record<string, unknown> | undefined;
     if (!payload) continue;
     if (record.type !== "event_msg" && record.type !== "response_item") continue;
@@ -148,8 +207,8 @@ export function scanRollout(text: string, hostId: string, cwd: string | null, ma
     );
 
     if (payloadType === "task_started" && turnId) {
-      activeTurnId = turnId;
-      lastTurnId = turnId;
+      state.activeTurnId = turnId;
+      state.lastTurnId = turnId;
       const turn = ensureTurn(turnId);
       turn.running = true;
       turn.status = "inProgress";
@@ -163,8 +222,10 @@ export function scanRollout(text: string, hostId: string, cwd: string | null, ma
       turn.status = "completed";
       turn.lastEventAt = timestamp;
       turn.completedAt = Number.isFinite(timestamp) ? timestamp : null;
-      if (activeTurnId === turnId) activeTurnId = null;
-      if (Number.isFinite(ordinal)) lastCompleteOrdinal = Math.max(lastCompleteOrdinal, ordinal);
+      if (state.activeTurnId === turnId) state.activeTurnId = null;
+      if (Number.isFinite(ordinal)) {
+        state.lastCompleteOrdinal = Math.max(state.lastCompleteOrdinal, ordinal);
+      }
       continue;
     }
     if (payloadType === "turn_aborted" && turnId) {
@@ -173,8 +234,10 @@ export function scanRollout(text: string, hostId: string, cwd: string | null, ma
       turn.status = "interrupted";
       turn.lastEventAt = timestamp;
       turn.completedAt = Number.isFinite(timestamp) ? timestamp : null;
-      if (activeTurnId === turnId) activeTurnId = null;
-      if (Number.isFinite(ordinal)) lastCompleteOrdinal = Math.max(lastCompleteOrdinal, ordinal);
+      if (state.activeTurnId === turnId) state.activeTurnId = null;
+      if (Number.isFinite(ordinal)) {
+        state.lastCompleteOrdinal = Math.max(state.lastCompleteOrdinal, ordinal);
+      }
       continue;
     }
     // Assistant commentary is written as a normal response item before the
@@ -184,7 +247,7 @@ export function scanRollout(text: string, hostId: string, cwd: string | null, ma
       const role = String(payload.role ?? "");
       if (role !== "assistant" && role !== "user") continue;
       if (isHarnessContextItem(payload)) continue;
-      const itemTurnId = turnId || activeTurnId || lastTurnId;
+      const itemTurnId = turnId || state.activeTurnId || state.lastTurnId;
       if (!itemTurnId) continue;
       const turn = ensureTurn(itemTurnId);
       const mapped = mapItem(
@@ -205,16 +268,20 @@ export function scanRollout(text: string, hostId: string, cwd: string | null, ma
         );
       if (mapped.id && !sameUserText && !turn.items.some((entry) => entry.id === mapped.id)) {
         turn.items.push(mapped);
-        if (turn.items.length > maxItems) turn.items.splice(0, turn.items.length - maxItems);
+        if (turn.items.length > state.maxItems) {
+          turn.items.splice(0, turn.items.length - state.maxItems);
+        }
         turn.lastEventAt = timestamp;
-        if (Number.isFinite(ordinal)) lastContentOrdinal = Math.max(lastContentOrdinal, ordinal);
+        if (Number.isFinite(ordinal)) {
+          state.lastContentOrdinal = Math.max(state.lastContentOrdinal, ordinal);
+        }
       }
       continue;
     }
     if (payloadType === "item_completed" && payload.item) {
       const item = payload.item as Record<string, unknown>;
       if (isHarnessContextItem(item)) continue;
-      const itemTurnId = turnId || activeTurnId;
+      const itemTurnId = turnId || state.activeTurnId;
       if (!itemTurnId) continue;
       const turn = ensureTurn(itemTurnId);
       const mapped = mapItem(item, hostId, cwd);
@@ -231,23 +298,18 @@ export function scanRollout(text: string, hostId: string, cwd: string | null, ma
       }
       turn.items.push(mapped);
       turn.lastEventAt = timestamp;
-      if (Number.isFinite(ordinal)) lastContentOrdinal = Math.max(lastContentOrdinal, ordinal);
-      if (turn.items.length > maxItems) turn.items.splice(0, turn.items.length - maxItems);
+      if (Number.isFinite(ordinal)) {
+        state.lastContentOrdinal = Math.max(state.lastContentOrdinal, ordinal);
+      }
+      if (turn.items.length > state.maxItems) {
+        turn.items.splice(0, turn.items.length - state.maxItems);
+      }
     }
   }
+}
 
-  const ordered = [...turns.values()].sort(
-    (left, right) => (left.lastEventAt ?? 0) - (right.lastEventAt ?? 0),
-  );
-  // A tail window can start after task_started, so absence of task_complete is
-  // also evidence of an in-flight turn.
-  const running =
-    activeTurnId !== null ||
-    (lastContentOrdinal > lastCompleteOrdinal && lastContentOrdinal > -Infinity);
-  return {
-    running,
-    turnId: activeTurnId ?? lastTurnId,
-    lastEventAt,
-    turns: ordered,
-  };
+export function scanRollout(text: string, hostId: string, cwd: string | null, maxItems = 400): LiveSnapshot {
+  const state = createRolloutScanState(maxItems);
+  scanRolloutInto(state, text, hostId, cwd);
+  return scanRolloutSnapshot(state);
 }
