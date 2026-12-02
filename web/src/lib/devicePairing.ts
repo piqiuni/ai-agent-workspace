@@ -1,5 +1,6 @@
 import type { DevicePairingDescriptor } from './api';
 import { formatTelemetryExpiry } from './format';
+import type { Translator } from '../i18n/store';
 
 export type DevicePairingTone = 'ok' | 'warn' | 'muted';
 
@@ -32,33 +33,38 @@ export interface DevicePairingView {
 export function describeDevicePairingView(
   descriptor: DevicePairingDescriptor,
   now = Date.now(),
+  t?: Translator['t'],
 ): DevicePairingView {
   const pending = descriptor.pending;
   return {
     state: descriptor.state,
     stateLabel:
-      descriptor.state === 'pending_confirmation' ? 'Pending confirmation' : 'Blocked',
+      descriptor.state === 'pending_confirmation'
+        ? t ? t('settings.security.pairingPending') : 'Pending confirmation'
+        : t ? t('settings.security.pairingBlocked') : 'Blocked',
     rows: [
       {
-        label: 'State',
+        label: t ? t('common.label.state') : 'State',
         value: descriptor.state,
         tone: descriptor.state === 'pending_confirmation' ? 'warn' : 'muted',
       },
       {
-        label: 'Authorization',
+        label: t ? t('common.label.authorization') : 'Authorization',
         value:
           descriptor.authorization.status === 'not_granted'
-            ? 'not granted; human confirmation required'
+            ? t ? t('settings.security.notGranted') : 'not granted; human confirmation required'
             : descriptor.authorization.status,
         tone: 'warn',
       },
       {
-        label: 'Session',
+        label: t ? t('common.label.session') : 'Session',
         value:
           descriptor.sessionBoundary.createsSession ||
           descriptor.sessionBoundary.modifiesCookie
-            ? 'session boundary changed'
-            : 'current user required; does not create a session',
+            ? t ? t('settings.security.sessionChanged') : 'session boundary changed'
+            : t
+              ? t('settings.security.sessionRequired')
+              : 'current user required; does not create a session',
         tone:
           descriptor.sessionBoundary.createsSession ||
           descriptor.sessionBoundary.modifiesCookie
@@ -66,7 +72,7 @@ export function describeDevicePairingView(
             : 'muted',
       },
       {
-        label: 'Entrypoint',
+        label: t ? t('common.label.entrypoint') : 'Entrypoint',
         value:
           descriptor.exposure.publicBindCreated ||
           descriptor.exposure.entrypoint !== 'none'
@@ -91,15 +97,27 @@ export function describeDevicePairingView(
   };
 }
 
-export function pairingIntentError(status: number, message?: string): string {
+export function pairingIntentError(
+  status: number,
+  message?: string,
+  t?: Translator['t'],
+): string {
   if (status === 401) {
-    return 'Not signed in. Sign in again before creating a pairing intent.';
+    return t
+      ? t('settings.security.pairingSignIn')
+      : 'Not signed in. Sign in again before creating a pairing intent.';
   }
   if (status === 409) {
-    return 'A pairing intent is already pending. Wait for it to expire before creating another.';
+    return t
+      ? t('settings.security.pairingPendingError')
+      : 'A pairing intent is already pending. Wait for it to expire before creating another.';
   }
   const detail = message?.trim();
-  return detail ? detail : `Device pairing request failed (HTTP ${status}).`;
+  return detail
+    ? detail
+    : t
+      ? t('settings.security.pairingHttpError', { status })
+      : `Device pairing request failed (HTTP ${status}).`;
 }
 
 export const DEVICE_PAIRING_NOTE =

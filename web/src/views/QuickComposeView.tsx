@@ -5,6 +5,7 @@ import { desktopBridge } from '../lib/desktop';
 import { isNativeSlashCommandCandidate } from '../lib/inputSemantics';
 import { nativeSlashBlockReason } from '../lib/providerCapability';
 import { quickComposeCanSend } from '../lib/quickCompose';
+import { useT } from '../i18n/store';
 
 const PROVIDER_LABELS: Record<ProviderId, string> = {
   codex: 'Codex',
@@ -13,6 +14,7 @@ const PROVIDER_LABELS: Record<ProviderId, string> = {
 };
 
 export function QuickComposeView({ user }: { user: User }) {
+  const { t } = useT();
   const [hosts, setHosts] = useState<Host[]>([]);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [selected, setSelected] = useState<SessionSummary | null>(null);
@@ -37,7 +39,7 @@ export function QuickComposeView({ user }: { user: User }) {
         if (active) setHosts(result);
       })
       .catch((cause) => {
-        if (active) setError(messageOf(cause, 'Could not load Hosts'));
+        if (active) setError(messageOf(cause, t('dialog.quick.error.hosts')));
       });
     return () => {
       active = false;
@@ -52,7 +54,7 @@ export function QuickComposeView({ user }: { user: User }) {
         .then((result) => {
           if (!active) return;
           setSessions(result.sessions);
-          setWarning(result.warnings.length > 0 ? 'Some Hosts could not be searched.' : '');
+          setWarning(result.warnings.length > 0 ? t('dialog.quick.someHostsUnavailable') : '');
           setSelected((current) => current
             ?? result.sessions.find((session) => session.provider === 'codex' || session.provider === 'agy')
             ?? result.sessions[0]
@@ -61,7 +63,7 @@ export function QuickComposeView({ user }: { user: User }) {
         .catch((cause) => {
           if (active) {
             setSessions([]);
-            setError(messageOf(cause, 'Could not search conversations'));
+            setError(messageOf(cause, t('dialog.quick.error.search')));
           }
         })
         .finally(() => {
@@ -153,7 +155,7 @@ export function QuickComposeView({ user }: { user: User }) {
       setMessage('');
       hide();
     } catch (cause) {
-      setError(messageOf(cause, 'Could not send the message'));
+      setError(messageOf(cause, t('dialog.quick.error.send')));
     } finally {
       setSending(false);
     }
@@ -173,10 +175,15 @@ export function QuickComposeView({ user }: { user: User }) {
     <main className="quick-compose">
       <header className="quick-compose__header">
         <div className="quick-compose__title">
-          <strong>Quick Compose</strong>
+          <strong>{t('dialog.quick.title')}</strong>
           <span>{user.username}</span>
         </div>
-        <button className="icon-button" type="button" aria-label="Close Quick Compose" onClick={hide}>
+        <button
+          className="icon-button"
+          type="button"
+          aria-label={t('dialog.quick.close')}
+          onClick={hide}
+        >
           <X size={15} aria-hidden="true" />
         </button>
       </header>
@@ -185,16 +192,22 @@ export function QuickComposeView({ user }: { user: User }) {
         <Search size={15} aria-hidden="true" />
         <input
           ref={searchRef}
-          aria-label="Search conversations"
-          placeholder="Search conversations"
+          aria-label={t('dialog.quick.search')}
+          placeholder={t('dialog.quick.search')}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           autoComplete="off"
         />
-        {loading ? <LoaderCircle className="quick-compose__spinner" size={14} aria-label="Searching" /> : null}
+        {loading ? (
+          <LoaderCircle
+            className="quick-compose__spinner"
+            size={14}
+            aria-label={t('dialog.quick.searching')}
+          />
+        ) : null}
       </label>
 
-      <section className="quick-compose__results" aria-label="Recent conversations">
+      <section className="quick-compose__results" aria-label={t('dialog.quick.recent')}>
         {sessions.map((session) => {
           const provider = session.provider;
           const host = session.hostId ? hostById.get(session.hostId) : null;
@@ -212,8 +225,11 @@ export function QuickComposeView({ user }: { user: User }) {
               }}
             >
               <span className="quick-compose__result-main">
-                <strong>{session.title || 'Untitled conversation'}</strong>
-                <span>{host?.name ?? session.hostName ?? 'Unknown Host'} · {provider ? PROVIDER_LABELS[provider] : 'Unknown Provider'}</span>
+                <strong>{session.title || t('dialog.quick.untitled')}</strong>
+                <span>
+                  {host?.name ?? session.hostName ?? t('dialog.quick.unknownHost')} ·{' '}
+                  {provider ? PROVIDER_LABELS[provider] : t('dialog.quick.unknownProvider')}
+                </span>
               </span>
               <span className={`quick-compose__status quick-compose__status--${session.status}`}>
                 {session.status}
@@ -222,20 +238,20 @@ export function QuickComposeView({ user }: { user: User }) {
           );
         })}
         {!loading && sessions.length === 0 ? (
-          <div className="quick-compose__empty">No matching conversations</div>
+          <div className="quick-compose__empty">{t('dialog.quick.noMatches')}</div>
         ) : null}
       </section>
 
-      <section className="quick-compose__editor" aria-label="Message">
+      <section className="quick-compose__editor" aria-label={t('dialog.quick.message')}>
         <div className="quick-compose__target">
-          <span>To</span>
-          <strong>{selected?.title ?? 'Select a conversation'}</strong>
+          <span>{t('dialog.quick.to')}</span>
+          <strong>{selected?.title ?? t('dialog.quick.selectConversation')}</strong>
           {selected?.provider ? <span>{PROVIDER_LABELS[selected.provider]}</span> : null}
         </div>
         <textarea
           ref={messageRef}
-          aria-label="Message"
-          placeholder="Write a message"
+          aria-label={t('dialog.quick.message')}
+          placeholder={t('dialog.quick.writeMessage')}
           value={message}
           onChange={(event) => {
             setMessage(event.target.value);
@@ -247,7 +263,7 @@ export function QuickComposeView({ user }: { user: User }) {
         />
         {warning ? <div className="quick-compose__notice">{warning}</div> : null}
         {selected && !capabilityLoading && !canSend ? (
-          <div className="quick-compose__notice">Sending is not available for this Provider on the selected Host.</div>
+          <div className="quick-compose__notice">{t('dialog.quick.sendUnavailable')}</div>
         ) : null}
         {error ? <div className="quick-compose__error" role="alert">{error}</div> : null}
         <div className="quick-compose__actions">
@@ -259,7 +275,7 @@ export function QuickComposeView({ user }: { user: User }) {
             onClick={() => void send()}
           >
             {sending ? <LoaderCircle className="quick-compose__spinner" size={14} aria-hidden="true" /> : <Send size={14} aria-hidden="true" />}
-            Send
+            {t('dialog.quick.send')}
           </button>
         </div>
       </section>

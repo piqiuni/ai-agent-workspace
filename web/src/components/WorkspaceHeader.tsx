@@ -11,6 +11,7 @@ import {
   SquareTerminal,
 } from 'lucide-react';
 import { IconButton } from './ui';
+import { useT } from '../i18n/store';
 
 export type InspectorMode = 'changes' | 'terminal' | 'preview';
 
@@ -46,17 +47,20 @@ export function WorkspaceHeader({
   showSettings?: boolean;
   sessionActions?: ReactNode;
 }) {
+  const { t } = useT();
   const choices: Array<[InspectorMode, LucideIcon, string]> = [
-    ['changes', PanelRight, 'Changes'],
-    ['terminal', SquareTerminal, 'Terminal'],
-    ['preview', Globe, 'Preview'],
+    ['changes', PanelRight, t('workspace.inspector.changes')],
+    ['terminal', SquareTerminal, t('workspace.inspector.terminal')],
+    ['preview', Globe, t('workspace.inspector.preview')],
   ];
 
   return (
-    <header className="workspace-header" aria-label="Workspace header">
+    <header className="workspace-header" aria-label={t('common.label.workspaceHeader')}>
       <IconButton
         icon={railCollapsed ? PanelLeft : PanelLeftClose}
-        label={railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+        label={
+          railCollapsed ? t('common.action.expandSidebar') : t('common.action.collapseSidebar')
+        }
         className="workspace-header__rail"
         onClick={onToggleRail}
       />
@@ -68,11 +72,15 @@ export function WorkspaceHeader({
         {sessionActions}
         <IconButton
           icon={Inbox}
-          label={approvalCount ? `Approval inbox, ${approvalCount} needing attention` : 'Approval inbox'}
+          label={
+            approvalCount
+              ? t('common.label.approvalInboxCount', { count: approvalCount })
+              : t('common.label.approvalInbox')
+          }
           badge={approvalCount}
           onClick={onOpenInbox}
         />
-        <div className="inspector-switch" role="group" aria-label="Inspector view">
+        <div className="inspector-switch" role="group" aria-label={t('common.label.inspectorView')}>
           {choices.map(([mode, Glyph, label]) => {
             const available = inspectorAvailable[mode] !== false;
             const active = available && inspectorOpen && inspector === mode;
@@ -83,9 +91,9 @@ export function WorkspaceHeader({
                 className={`inspector-switch__button${
                   active ? ' is-active' : ''
                 }`}
-                aria-label={`Show ${label}`}
+                aria-label={t('workspace.inspector.show', { name: label })}
                 aria-pressed={active}
-                title={`Show ${label}`}
+                title={t('workspace.inspector.show', { name: label })}
                 disabled={!available}
                 onClick={() => onInspector(mode)}
               >
@@ -95,7 +103,7 @@ export function WorkspaceHeader({
           })}
         </div>
         {showSettings ? (
-          <IconButton icon={Settings} label="Settings" onClick={onOpenSettings} />
+          <IconButton icon={Settings} label={t('common.label.settings')} onClick={onOpenSettings} />
         ) : null}
       </div>
     </header>

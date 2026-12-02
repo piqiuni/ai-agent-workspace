@@ -37,6 +37,17 @@ import {
   nativeSlashBlockReason,
 } from '../lib/providerCapability';
 import { IconButton, Spinner } from './ui';
+import { tNow, useT } from '../i18n/store';
+import type { MessageKey } from '../i18n/types';
+
+type Permission = 'default' | 'readonly' | 'workspace' | 'full';
+
+const PERMISSION_ITEMS: Array<[Permission, MessageKey, MessageKey]> = [
+  ['default', 'composer.permission.default', 'composer.permission.defaultHint'],
+  ['readonly', 'composer.permission.readonly', 'composer.permission.readonlyHint'],
+  ['workspace', 'composer.permission.workspace', 'composer.permission.workspaceHint'],
+  ['full', 'composer.permission.full', 'composer.permission.fullHint'],
+];
 
 interface PendingMessage {
   id: string;
@@ -73,6 +84,7 @@ export function Composer({
   provider?: 'codex' | 'agy';
   agyConversationId?: string | null;
 }) {
+  const { t } = useT();
   const [text, setText] = useState('');
   const [attachments, setAttachments] = useState<MediaRef[]>([]);
   const [pending, setPending] = useState<PendingMessage[]>([]);
@@ -82,9 +94,7 @@ export function Composer({
   const [confirmInterrupt, setConfirmInterrupt] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const [permission, setPermission] = useState<'default' | 'readonly' | 'workspace' | 'full'>(
-    'default',
-  );
+  const [permission, setPermission] = useState<Permission>('default');
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [modelOverride, setModelOverride] = useState('');
   const [effortOverride, setEffortOverride] = useState('');
@@ -112,8 +122,8 @@ export function Composer({
   const hasSession = !!hostId && !!sessionId;
   const disabled = !hasSession || !composerSendAllowed(capability);
   const canInterrupt = hasSession && composerInterruptAllowed(capability);
-  const sendBlockReason = composerSendBlockReason(capability);
-  const slashBlockReason = nativeSlashBlockReason(capability);
+  const sendBlockReason = composerSendBlockReason(capability, t);
+  const slashBlockReason = nativeSlashBlockReason(capability, t);
   const slashWarning =
     slashBlockReason && error !== slashBlockReason && isNativeSlashCommandCandidate(text)
       ? slashBlockReason
@@ -169,16 +179,16 @@ export function Composer({
     models.find((entry) => entry.id === sessionModel || entry.displayName === sessionModel);
   const displayModel = modelOverride
     ? matchedModel?.displayName ?? modelOverride
-    : sessionModel ?? matchedModel?.displayName ?? 'Model';
+    : sessionModel ?? matchedModel?.displayName ?? t('composer.display.model');
   const displayEffort = effortOverride || sessionEffort || '';
   const permissionLabel =
     permission === 'full'
-      ? 'Full access'
+      ? t('composer.permission.full')
       : permission === 'workspace'
-        ? 'Workspace'
+        ? t('composer.permission.workspace')
         : permission === 'readonly'
-          ? 'Read only'
-          : 'Default';
+          ? t('composer.permission.readonly')
+          : t('composer.permission.default');
   const baseEfforts = matchedModel?.supportedReasoningEfforts?.length
     ? matchedModel.supportedReasoningEfforts
     : sessionModel
@@ -276,7 +286,7 @@ export function Composer({
         .catch((cause) => {
           if (!active) return;
           setMentionHits([]);
-          setMentionError(messageOf(cause, 'Could not search conversations'));
+          setMentionError(messageOf(cause, t('composer.error.searchConversations')));
         })
         .finally(() => {
           if (active) setMentionLoading(false);
@@ -358,7 +368,7 @@ export function Composer({
       setMentionOpen(false);
       setMentionQuery('');
     } catch (cause) {
-      setMentionError(messageOf(cause, 'Could not resolve that conversation'));
+      setMentionError(messageOf(cause, t('composer.error.resolveConversation')));
     } finally {
       setMentionBusyKey('');
     }
@@ -368,7 +378,7 @@ export function Composer({
     setCitations((current) => current.filter((entry) => entry.identityKey !== identityKey));
   };
 
-  const citationSendError = mentionSendError(citations.length, !isAgy);
+  const citationSendError = mentionSendError(citations.length, !isAgy, t);
 
   const deliver = async (message: PendingMessage, mode?: 'auto' | 'steer') => {
     if (!hostId || !sessionId) return;
@@ -459,7 +469,7 @@ export function Composer({
         ]);
       }
     } catch (cause) {
-      setError(messageOf(cause, 'Could not send message'));
+      setError(messageOf(cause, t('composer.error.send')));
     } finally {
       setBusy(false);
     }
@@ -481,7 +491,7 @@ export function Composer({
       await deliver(message, 'steer');
       storePending(pending.filter((item) => item.id !== message.id));
     } catch (cause) {
-      setError(messageOf(cause, 'Could not steer the session'));
+      setError(messageOf(cause, t('composer.error.steer')));
     } finally {
       setBusy(false);
     }
@@ -496,7 +506,7 @@ export function Composer({
       else await api.interrupt(hostId, sessionId, activeTurnId ?? undefined);
       setConfirmInterrupt(false);
     } catch (cause) {
-      setError(messageOf(cause, 'Could not interrupt the turn'));
+      setError(messageOf(cause, t('composer.error.interrupt')));
     } finally {
       setBusy(false);
     }
@@ -518,7 +528,7 @@ export function Composer({
             (cause.status === 404 || cause.status === 405)
           ) {
             if (file.size > 5 * 1024 * 1024) {
-              throw new Error(`${file.name} is larger than 5 MB`);
+              throw new Error(t('composer.error.fileTooLarge', { name: file.name }));
             }
             next.push({
               kind: 'image',
@@ -534,7 +544,7 @@ export function Composer({
       }
       setAttachments((current) => [...current, ...next]);
     } catch (cause) {
-      setError(messageOf(cause, 'Attachment upload is unavailable'));
+      setError(messageOf(cause, t('composer.error.attachmentUnavailable')));
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -602,10 +612,12 @@ export function Composer({
                 {message.text}
               </span>
               {message.attachments.length > 0 ? (
-                <span className="pending-note">{message.attachments.length} image</span>
+                <span className="pending-note">
+                  {t('composer.pending.images', { count: message.attachments.length })}
+                </span>
               ) : null}
               {message.queued ? (
-                <span className="pending-note">Queued for next turn</span>
+                <span className="pending-note">{t('composer.pending.queued')}</span>
               ) : (
                 <button
                   type="button"
@@ -614,12 +626,16 @@ export function Composer({
                   onClick={() => void steer(message)}
                 >
                   <ArrowRight size={12} aria-hidden="true" />
-                  Steer
+                  {t('composer.pending.steer')}
                 </button>
               )}
               <IconButton
                 icon={X}
-                label={message.queued ? 'Hide queued message' : 'Dismiss queued message'}
+                label={
+                  message.queued
+                    ? t('composer.pending.hide')
+                    : t('composer.pending.dismiss')
+                }
                 onClick={() =>
                   storePending(pending.filter((item) => item.id !== message.id))
                 }
@@ -634,13 +650,17 @@ export function Composer({
           {attachments.map((attachment, index) => (
             <div className="attachment-row" key={`${attachment.url}-${index}`}>
               <ImagePlus size={12} aria-hidden="true" />
-              <span>{attachment.name ?? basename(attachment.path ?? '') ?? 'Image'}</span>
+              <span>
+                {attachment.name ??
+                  basename(attachment.path ?? '') ??
+                  t('composer.attachment.image')}
+              </span>
               {attachment.bytes ? (
                 <span className="muted">{formatBytes(attachment.bytes)}</span>
               ) : null}
               <IconButton
                 icon={Trash2}
-                label="Remove attachment"
+                label={t('composer.aria.removeAttachment')}
                 onClick={() =>
                   setAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index))
                 }
@@ -653,7 +673,7 @@ export function Composer({
       {citations.length > 0 ? (
         <div className="citation-list">
           {citations.map((entry) => {
-            const view = mentionChipView(entry.citation, entry.hostName);
+            const view = mentionChipView(entry.citation, entry.hostName, t);
             return (
               <div className="citation-row" key={entry.identityKey}>
                 <Link2 size={13} aria-hidden="true" />
@@ -663,7 +683,7 @@ export function Composer({
                   </span>
                   <span className="citation-meta">
                     {view.source} · {view.snapshot}
-                    {view.truncated ? ' · truncated' : ''}
+                    {view.truncated ? ` · ${t('composer.citation.truncated')}` : ''}
                   </span>
                   {view.preview ? (
                     <span className="citation-preview">{view.preview}</span>
@@ -671,7 +691,7 @@ export function Composer({
                 </div>
                 <IconButton
                   icon={X}
-                  label="Remove conversation citation"
+                  label={t('composer.aria.removeCitation')}
                   onClick={() => removeCitation(entry.identityKey)}
                 />
               </div>
@@ -683,10 +703,12 @@ export function Composer({
       {confirmInterrupt ? (
         <div className="interrupt-confirm">
           <span>
-            Interrupt turn <code>{activeTurnId ? shortId(activeTurnId, 8) : 'current'}</code>?
+            {t('composer.interrupt.confirm', {
+              id: activeTurnId ? shortId(activeTurnId, 8) : t('composer.interrupt.current'),
+            })}
           </span>
           <button type="button" className="button button--small" onClick={() => setConfirmInterrupt(false)}>
-            Cancel
+            {t('common.action.cancel')}
           </button>
           <button
             type="button"
@@ -694,7 +716,7 @@ export function Composer({
             disabled={busy || !canInterrupt}
             onClick={() => void interrupt()}
           >
-            Interrupt
+            {t('composer.action.interrupt')}
           </button>
         </div>
       ) : null}
@@ -713,7 +735,7 @@ export function Composer({
             {picker.kind === 'files' ? (
               <>
                 <AtSign size={12} aria-hidden="true" />
-                <span>Files</span>
+                <span>{t('composer.picker.files')}</span>
                 {filesLoading ? <Spinner size={10} /> : null}
               </>
             ) : null}
@@ -722,11 +744,11 @@ export function Composer({
             <div className="composer-picker-empty">
               {picker.kind === 'files'
                 ? filesLoading
-                  ? 'Searching workspace'
+                  ? t('composer.picker.searchingWorkspace')
                   : cwd
-                    ? 'No matching files'
-                    : 'This session has no workspace'
-                : 'No matching files'}
+                    ? t('composer.picker.noMatchingFiles')
+                    : t('composer.picker.noWorkspace')
+                : t('composer.picker.noMatchingFiles')}
             </div>
           ) : (
             pickerItems.map((entry, index) =>
@@ -751,12 +773,12 @@ export function Composer({
         <div className="composer-picker composer-picker--mention" id="composer-mention-picker">
           <div className="composer-picker-head">
             <Link2 size={12} aria-hidden="true" />
-            <span>Conversations</span>
+            <span>{t('composer.picker.conversations')}</span>
             {mentionLoading ? <Spinner size={10} /> : null}
             <span className="composer-picker-head-actions">
               <IconButton
                 icon={X}
-                label="Close conversation picker"
+                label={t('composer.aria.closePicker')}
                 onClick={() => setMentionOpen(false)}
               />
             </span>
@@ -766,8 +788,8 @@ export function Composer({
             <input
               ref={mentionInputRef}
               value={mentionQuery}
-              placeholder="Search conversations"
-              aria-label="Search conversations for a citation"
+              placeholder={t('composer.picker.conversations')}
+              aria-label={t('composer.aria.searchCitation')}
               onChange={(event) => setMentionQuery(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === 'Escape') {
@@ -788,10 +810,10 @@ export function Composer({
           {mentionHits.length === 0 ? (
             <div className="composer-picker-empty">
               {mentionLoading
-                ? 'Searching conversations'
+                ? t('composer.picker.searchingConversations')
                 : mentionQuery.trim()
-                  ? 'No matching conversations'
-                  : 'No conversations available'}
+                  ? t('composer.picker.noMatchingConversations')
+                  : t('composer.picker.noConversations')}
             </div>
           ) : (
             mentionHits.map((hit) => (
@@ -804,7 +826,7 @@ export function Composer({
               >
                 <Link2 size={12} aria-hidden="true" />
                 <span className="composer-picker-label composer-picker-label--mention">
-                  {hit.title || 'Untitled conversation'}
+                  {hit.title || t('composer.picker.untitled')}
                 </span>
                 <span className="composer-picker-path">
                   {mentionProviderLabel(hit.provider)} · {hit.hostName ?? hit.hostId}
@@ -831,12 +853,16 @@ export function Composer({
           value={text}
           rows={1}
           placeholder={
-            !hasSession ? 'Select a session to write'
-              : disabled ? sendBlockReason ?? 'Sending is unavailable'
-                : isAgy ? 'Message Antigravity' : 'Message Codex'
+            !hasSession
+              ? t('composer.placeholder.noSession')
+              : disabled
+                ? sendBlockReason ?? t('composer.placeholder.unavailable')
+                : isAgy
+                  ? t('composer.placeholder.agy')
+                  : t('composer.placeholder.codex')
           }
           disabled={disabled}
-          aria-label="Message"
+          aria-label={t('composer.aria.message')}
           onChange={(event) => {
             const value = event.target.value;
             if (error === slashBlockReason) setError('');
@@ -846,7 +872,10 @@ export function Composer({
           onKeyDown={onKeyDown}
         />
         <div className="composer-tools">
-          <span className="composer-chip composer-chip--provider" title="Provider for the next turn">
+          <span
+            className="composer-chip composer-chip--provider"
+            title={t('composer.title.provider')}
+          >
             <Bot size={12} aria-hidden="true" />
             <span className="composer-chip-label">
               {provider === 'agy' ? 'AGY' : 'Codex'}
@@ -856,7 +885,7 @@ export function Composer({
             <>
               <IconButton
                 icon={ImagePlus}
-                label="Attach images"
+                label={t('composer.aria.attachImages')}
                 disabled={disabled || uploading}
                 onClick={() => fileInputRef.current?.click()}
               />
@@ -866,8 +895,8 @@ export function Composer({
                 className={`composer-chip composer-chip--permission${
                   permission === 'full' ? ' composer-chip--danger' : ''
                 }`}
-                title="Permissions for the next turn"
-                aria-label={`Permissions: ${permissionLabel}`}
+                title={t('composer.title.permissions')}
+                aria-label={t('composer.aria.permissions', { value: permissionLabel })}
                 aria-haspopup="menu"
                 aria-expanded={menu === 'permission'}
                 aria-controls="composer-menu-permission"
@@ -880,7 +909,7 @@ export function Composer({
               <button
                 type="button"
                 className="composer-chip composer-chip--model"
-                title="Model for the next turn"
+                title={t('composer.title.model')}
                 aria-haspopup="menu"
                 aria-expanded={menu === 'model'}
                 aria-controls="composer-menu-model"
@@ -893,22 +922,26 @@ export function Composer({
               <button
                 type="button"
                 className="composer-chip composer-chip--effort"
-                title="Reasoning effort for the next turn"
+                title={t('composer.title.effort')}
                 aria-haspopup="menu"
                 aria-expanded={menu === 'effort'}
                 aria-controls="composer-menu-effort"
                 disabled={disabled}
                 onClick={() => setMenu(menu === 'effort' ? 'none' : 'effort')}
               >
-                <span className="composer-chip-effort-key">effort</span>
-                <span className="composer-chip-effort">{displayEffort || 'default'}</span>
+                <span className="composer-chip-effort-key">
+                  {t('composer.display.effortKey')}
+                </span>
+                <span className="composer-chip-effort">
+                  {displayEffort || t('composer.display.effortDefault')}
+                </span>
                 <ChevronUp size={12} aria-hidden="true" />
               </button>
             </>
           ) : null}
           <IconButton
             icon={Link2}
-            label="Reference a conversation"
+            label={t('composer.aria.reference')}
             aria-expanded={mentionOpen}
             aria-controls="composer-mention-picker"
             disabled={disabled}
@@ -919,7 +952,7 @@ export function Composer({
             <>
             <IconButton
               icon={CircleStop}
-              label="Interrupt current turn"
+              label={t('composer.aria.interrupt')}
               variant="danger"
               disabled={!canInterrupt || busy}
               onClick={() => setConfirmInterrupt(true)}
@@ -927,14 +960,14 @@ export function Composer({
             {isAgy ? (
               <IconButton
                 icon={Send}
-                label="Wait for the current turn"
+                label={t('composer.aria.waitTurn')}
                 variant="accent"
                 disabled
               />
             ) : (
               <IconButton
                 icon={Send}
-                label="Queue message"
+                label={t('composer.aria.queueMessage')}
                 variant="accent"
                 disabled={disabled || busy || !text.trim()}
                 onClick={queue}
@@ -944,7 +977,7 @@ export function Composer({
           ) : (
             <IconButton
               icon={Send}
-              label="Send message (Ctrl+Enter)"
+              label={t('composer.aria.sendMessage')}
               variant="accent"
               disabled={disabled || busy || !text.trim()}
               onClick={() => void send()}
@@ -959,22 +992,17 @@ export function Composer({
           className="composer-menu composer-menu--permission"
           id="composer-menu-permission"
         >
-          {[
-            ['default', 'Default', 'Use the permissions already set for this session'],
-            ['readonly', 'Read only', 'No writes, no commands'],
-            ['workspace', 'Workspace write', 'Write inside the workspace, ask beyond it'],
-            ['full', 'Full access', 'No sandbox and no approvals'],
-          ].map(([value, label, hint]) => (
+          {PERMISSION_ITEMS.map(([value, label, hint]) => (
             <button
               type="button"
               className={`composer-menu-item${permission === value ? ' is-active' : ''}`}
               onClick={() => {
-                setPermission(value as 'default' | 'readonly' | 'workspace' | 'full');
+                setPermission(value);
                 setMenu('none');
               }}
             >
-              <span>{label}</span>
-              <span className="composer-menu-hint">{hint}</span>
+              <span>{t(label)}</span>
+              <span className="composer-menu-hint">{t(hint)}</span>
             </button>
           ))}
         </div>
@@ -983,7 +1011,7 @@ export function Composer({
       {menu === 'model' ? (
         <div className="composer-menu composer-menu--model" id="composer-menu-model">
           {models.length === 0 ? (
-            <div className="composer-menu-empty">No models reported by this host</div>
+            <div className="composer-menu-empty">{t('composer.menu.noModels')}</div>
           ) : (
             models.map((entry) => (
               <button
@@ -1012,8 +1040,12 @@ export function Composer({
                 setMenu('none');
               }}
             >
-              <span>Use session model</span>
-              <span className="composer-menu-hint">Back to {sessionModel ?? 'the model chosen in the app'}</span>
+              <span>{t('composer.menu.useSessionModel')}</span>
+              <span className="composer-menu-hint">
+                {t('composer.menu.backToModel', {
+                  name: sessionModel ?? t('composer.menu.appModel'),
+                })}
+              </span>
             </button>
           ) : null}
         </div>
@@ -1021,9 +1053,9 @@ export function Composer({
 
       {menu === 'effort' ? (
         <div className="composer-menu composer-menu--effort" id="composer-menu-effort">
-          <div className="composer-menu-title">Reasoning effort</div>
+          <div className="composer-menu-title">{t('composer.menu.effortTitle')}</div>
           {effortOptions.length === 0 ? (
-            <div className="composer-menu-empty">This model exposes no effort levels</div>
+            <div className="composer-menu-empty">{t('composer.menu.noEfforts')}</div>
           ) : (
             effortOptions.map((value) => (
               <button
@@ -1040,8 +1072,8 @@ export function Composer({
                 <span>{value}</span>
                 <span className="composer-menu-hint">
                   {(effortOverride || sessionEffort) === value
-                    ? 'Current setting'
-                    : 'Use for the next turn'}
+                    ? t('composer.menu.currentSetting')
+                    : t('composer.menu.useNextTurn')}
                 </span>
               </button>
             ))
@@ -1055,8 +1087,12 @@ export function Composer({
                 setMenu('none');
               }}
             >
-              <span>Follow session</span>
-              <span className="composer-menu-hint">Use {sessionEffort ?? 'the app setting'}</span>
+              <span>{t('composer.menu.followSession')}</span>
+              <span className="composer-menu-hint">
+                {t('composer.menu.useEffort', {
+                  value: sessionEffort ?? t('composer.menu.appEffort'),
+                })}
+              </span>
             </button>
           ) : null}
         </div>
@@ -1074,10 +1110,11 @@ function messageOf(cause: unknown, fallback: string): string {
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
+    reader.onerror = () =>
+      reject(new Error(tNow('composer.error.readFile', { name: file.name })));
     reader.onload = () => {
       if (typeof reader.result === 'string') resolve(reader.result);
-      else reject(new Error(`Could not read ${file.name}`));
+      else reject(new Error(tNow('composer.error.readFile', { name: file.name })));
     };
     reader.readAsDataURL(file);
   });

@@ -1,14 +1,15 @@
 import { FolderOpen, Power, RefreshCw, Wrench } from 'lucide-react';
 import { FieldError, Spinner } from '../../components/ui';
-import { QUIT_APP_CONFIRMATION } from '../../lib/diagnostics';
 import type { SettingsPanelProps } from './view';
+import { useT } from '../../i18n/store';
 
 export function DiagnosticsPanel({ snapshot, actions }: SettingsPanelProps) {
+  const { t } = useT();
   return (
     <section className="settings-section" data-settings-section="diagnostics">
       <div className="settings-section-head">
         <Wrench size={13} aria-hidden="true" />
-        <h3 className="settings-section-title">Diagnostics</h3>
+        <h3 className="settings-section-title">{t('settings.section.diagnostics')}</h3>
         <span className="settings-section-count">{snapshot.diagnostics.phase}</span>
       </div>
       <div className="remote-entry-list">
@@ -38,7 +39,7 @@ export function DiagnosticsPanel({ snapshot, actions }: SettingsPanelProps) {
             ) : (
               <RefreshCw size={12} aria-hidden="true" />
             )}
-            Restart Gateway
+            {t('common.action.restartGateway')}
           </button>
           <button
             type="button"
@@ -46,7 +47,7 @@ export function DiagnosticsPanel({ snapshot, actions }: SettingsPanelProps) {
             onClick={actions.openLogs}
           >
             <FolderOpen size={12} aria-hidden="true" />
-            Open logs
+            {t('common.action.openLogs')}
           </button>
           <button
             type="button"
@@ -57,24 +58,24 @@ export function DiagnosticsPanel({ snapshot, actions }: SettingsPanelProps) {
             }}
           >
             <Power size={12} aria-hidden="true" />
-            Quit app
+            {t('common.action.quitApp')}
           </button>
         </div>
       ) : (
         <div className="settings-loading">
-          Native app commands are unavailable in the browser preview.
+          {t('settings.diagnostics.nativeUnavailable')}
         </div>
       )}
       <FieldError>{snapshot.gatewayError || snapshot.logsError}</FieldError>
       {snapshot.quitConfirm ? (
         <div className="confirm-bar">
-          <span>{QUIT_APP_CONFIRMATION}</span>
+          <span>{t('settings.diagnostics.quitConfirm')}</span>
           <button
             type="button"
             className="button button--small"
             onClick={() => actions.setQuitConfirm(false)}
           >
-            Cancel
+            {t('common.action.cancel')}
           </button>
           <button
             type="button"
@@ -87,7 +88,7 @@ export function DiagnosticsPanel({ snapshot, actions }: SettingsPanelProps) {
             ) : (
               <Power size={12} aria-hidden="true" />
             )}
-            Quit and stop Gateway
+            {t('common.action.quitAndStop')}
           </button>
         </div>
       ) : null}

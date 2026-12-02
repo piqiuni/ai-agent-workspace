@@ -7,6 +7,9 @@ import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { chromium } from "playwright-core";
+import { setLocale } from '../src/i18n/store';
+
+setLocale('en-US');
 import type { RailProps } from "../src/components/Rail";
 
 // The tsx test loader uses the classic JSX transform, while Vite uses react-jsx.

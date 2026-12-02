@@ -1,0 +1,40 @@
+import { getLocale } from './store';
+import type { Locale } from './types';
+
+export function formatDate(
+  timestamp: number,
+  locale: Locale = getLocale(),
+): string {
+  return new Date(timestamp).toLocaleDateString(locale, {
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+export function formatRelativeTime(
+  deltaMs: number,
+  locale: Locale = getLocale(),
+): string {
+  const format = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
+  const seconds = Math.round(deltaMs / 1000);
+  if (Math.abs(seconds) < 45) return format.format(0, 'second');
+  const minutes = Math.round(deltaMs / 60_000);
+  if (Math.abs(minutes) < 60) return format.format(-minutes, 'minute');
+  const hours = Math.round(deltaMs / 3_600_000);
+  if (Math.abs(hours) < 24) return format.format(-hours, 'hour');
+  const days = Math.round(deltaMs / 86_400_000);
+  if (Math.abs(days) < 7) return format.format(-days, 'day');
+  return formatDate(new Date().getTime() - deltaMs, locale);
+}
+
+export function formatExpiry(
+  remainingMs: number,
+  locale: Locale = getLocale(),
+): string {
+  if (remainingMs <= 0) return locale === 'zh-CN' ? '已过期' : 'expired';
+  const seconds = Math.ceil(remainingMs / 1000);
+  if (seconds < 60) return locale === 'zh-CN' ? `${seconds} 秒后过期` : `expires in ${seconds}s`;
+  return locale === 'zh-CN'
+    ? `${Math.ceil(seconds / 60)} 分钟后过期`
+    : `expires in ${Math.ceil(seconds / 60)}m`;
+}

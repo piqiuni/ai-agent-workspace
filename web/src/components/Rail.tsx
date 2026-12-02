@@ -39,6 +39,7 @@ import {
 import type { SessionIndexWarningSummary } from '../lib/sessionIndexWarnings';
 import { RailModeTabs, type RailMode } from './RailModeTabs';
 import { EmptyState, IconButton, StatusDot } from './ui';
+import { useT } from '../i18n/store';
 
 const COLLAPSED_PROJECTS_KEY = 'codex.rail.collapsedProjects';
 
@@ -125,15 +126,16 @@ function sessionMarkOf(session: SessionSummary): SessionMark {
 }
 
 function SessionMark({ session }: { session: SessionSummary }) {
+  const { t } = useT();
   const mark = sessionMarkOf(session);
   const label =
     mark === 'running'
-      ? 'In progress'
+      ? t('rail.session.inProgress')
       : mark === 'done'
-        ? 'Completed'
+        ? t('rail.session.completed')
         : mark === 'error'
-          ? 'Failed'
-          : 'Unknown';
+          ? t('rail.session.failed')
+          : t('rail.session.unknown');
   return (
     <span
       className={`session-mark session-mark--${mark}`}
@@ -184,6 +186,7 @@ export function Rail({
   onImportProjects,
   onSearchAllSessions,
 }: RailProps) {
+  const { t } = useT();
   const localSearchRef = useRef<HTMLInputElement>(null);
   const effectiveSearchRef = searchInputRef ?? localSearchRef;
   const visibleHosts =
@@ -231,16 +234,20 @@ export function Rail({
   const openImport = onImportProjects ?? (() => {});
 
   return (
-    <aside className={`rail${drawer ? ' rail--drawer' : ''}`} aria-label="Sessions">
+    <aside className={`rail${drawer ? ' rail--drawer' : ''}`} aria-label={t('common.label.sessions')}>
       <div className="rail-top">
         {drawer ? (
-          <IconButton icon={X} label="Close sessions" onClick={onCloseDrawer} />
+          <IconButton icon={X} label={t('common.action.closeSessions')} onClick={onCloseDrawer} />
         ) : (
-          <IconButton icon={SquareTerminal} label="Workspace overview" onClick={onOpenWorkspace} />
+          <IconButton
+            icon={SquareTerminal}
+            label={t('common.action.showWorkspace')}
+            onClick={onOpenWorkspace}
+          />
         )}
         <div className="rail-title">
           <Folder size={13} aria-hidden="true" />
-          <span>Projects</span>
+          <span>{t('rail.title.projects')}</span>
           {visibleSessionCount > 0 ? (
             <span className="rail-title-count">{visibleSessionCount}</span>
           ) : null}
@@ -249,7 +256,7 @@ export function Rail({
           <div className="session-actions rail-actions">
             <IconButton
               icon={MoreHorizontal}
-              label="More project actions"
+              label={t('common.action.moreProjectActions')}
               aria-expanded={projectActionsOpen}
               aria-controls="rail-project-actions-menu"
               onClick={() => setProjectActionsOpen((open) => !open)}
@@ -265,7 +272,11 @@ export function Rail({
                   }}
                 >
                   <Archive size={14} aria-hidden="true" />
-                  <span>{archivedView ? 'Show active sessions' : 'Show archived sessions'}</span>
+                  <span>
+                    {archivedView
+                      ? t('common.action.showActiveSessions')
+                      : t('common.action.showArchivedSessions')}
+                  </span>
                 </button>
               </div>
             ) : null}
@@ -273,7 +284,7 @@ export function Rail({
         ) : null}
         <IconButton
           icon={Plus}
-          label="New session"
+          label={t('common.action.newSession')}
           variant={selectedHostId && selectedSessionId ? 'accent' : 'solid'}
           onClick={() => onNewSession()}
         />
@@ -292,8 +303,8 @@ export function Rail({
           ref={effectiveSearchRef}
           type="search"
           value={search}
-          placeholder="Search all sessions"
-          aria-label="Search sessions"
+          placeholder={t('rail.search.placeholder')}
+          aria-label={t('common.label.searchSessions')}
           aria-keyshortcuts="Control+K Meta+K"
           onKeyDown={(event) => {
             if (event.altKey || event.shiftKey) return;
@@ -322,10 +333,14 @@ export function Rail({
         <button
           type="button"
           className={`icon-button rail-filter-toggle${filterCount ? ' icon-button--solid' : ''}`}
-          aria-label="Session filters"
+          aria-label={t('rail.filter.title')}
           aria-expanded={filtersOpen}
           aria-controls="rail-session-filters"
-          title={filterCount ? `Session filters (${filterCount} active)` : 'Session filters'}
+          title={
+            filterCount
+              ? t('rail.filter.activeTitle', { count: filterCount })
+              : t('rail.filter.title')
+          }
           onClick={() => setFiltersOpen((open) => !open)}
         >
           <ListFilter size={15} aria-hidden="true" />
@@ -336,7 +351,7 @@ export function Rail({
       {filtersOpen ? <div
         className="rail-filters"
         id="rail-session-filters"
-        aria-label="Session filter options"
+        aria-label={t('common.label.sessionFilterOptions')}
         onKeyDown={(event) => {
           if (event.key === 'Escape') {
             event.preventDefault();
@@ -346,32 +361,32 @@ export function Rail({
       >
         <select
           value={providerFilter}
-          aria-label="Provider filter"
+          aria-label={t('common.label.providerFilter')}
           onChange={(event) => onProviderFilter(event.target.value as ProviderId | 'all')}
         >
-          <option value="all">All providers</option>
-          <option value="codex">Codex</option>
-          <option value="agy">AGY</option>
-          <option value="claude-code">Claude</option>
+          <option value="all">{t('rail.filter.allProviders')}</option>
+          <option value="codex">{t('rail.filter.providerCodex')}</option>
+          <option value="agy">{t('rail.filter.providerAgy')}</option>
+          <option value="claude-code">{t('rail.filter.providerClaude')}</option>
         </select>
         <select
           value={statusFilter}
-          aria-label="Status filter"
+          aria-label={t('common.label.statusFilter')}
           onChange={(event) => onStatusFilter(event.target.value as SessionStatus | 'all')}
         >
-          <option value="all">All statuses</option>
-          <option value="running">Running</option>
-          <option value="waiting">Waiting</option>
-          <option value="idle">Idle</option>
-          <option value="error">Error</option>
-          <option value="unknown">Unknown</option>
+          <option value="all">{t('rail.filter.allStatuses')}</option>
+          <option value="running">{t('rail.filter.running')}</option>
+          <option value="waiting">{t('rail.filter.waiting')}</option>
+          <option value="idle">{t('rail.filter.idle')}</option>
+          <option value="error">{t('rail.filter.error')}</option>
+          <option value="unknown">{t('rail.filter.unknown')}</option>
         </select>
         <select
           value={projectFilter}
-          aria-label="Project filter"
+          aria-label={t('common.label.projectFilter')}
           onChange={(event) => onProjectFilter(event.target.value)}
         >
-          <option value="all">All projects</option>
+          <option value="all">{t('rail.filter.allProjects')}</option>
           {logicalProjects.map((project) => (
             <option value={project.id} key={project.id}>
               {project.name}
@@ -382,13 +397,19 @@ export function Rail({
           type="button"
           className={`rail-filters__archive${archivedView ? ' is-active' : ''}`}
           aria-pressed={archivedView}
-          title={archivedView ? 'Showing archived sessions' : 'Show archived sessions'}
+          title={
+            archivedView
+              ? t('rail.filter.showArchivedTitle')
+              : t('rail.filter.showArchived')
+          }
           onClick={() => onArchivedView(!archivedView)}
         >
           <Archive size={12} aria-hidden="true" />
-          <span>{archivedView ? 'Archived sessions' : 'Archived'}</span>
+          <span>
+            {archivedView ? t('rail.filter.archivedSessions') : t('rail.filter.archived')}
+          </span>
           <span className="rail-filters__archive-state">
-            {archivedView ? 'On' : 'Off'}
+            {archivedView ? t('rail.filter.archivedOn') : t('rail.filter.archivedOff')}
           </span>
         </button>
       </div> : null}
@@ -398,14 +419,14 @@ export function Rail({
           <EmptyState
             action={
               <button type="button" className="button button--small" onClick={onAddHost}>
-                Add host
+                {t('common.action.addHostShort')}
               </button>
             }
           >
-            No hosts
+            {t('rail.empty.noHosts')}
           </EmptyState>
         ) : loadingSessions ? (
-          <div className="rail-loading">Loading sessions</div>
+          <div className="rail-loading">{t('rail.empty.loadingSessions')}</div>
         ) : projectGroups.length === 0 ? (
           drawer ? (
             <EmptyState action={emptyRailActions()}>
@@ -424,23 +445,23 @@ export function Rail({
           <div className="rail-loading" title={indexWarning.detail}>
             <span>{indexWarning.summary}</span>
             <button type="button" className="button button--small" onClick={onRetrySessions}>
-              Retry
+              {t('rail.empty.retry')}
             </button>
           </div>
         ) : null}
       </div>
 
-      <footer className="rail-foot rail-hostbar" aria-label="Host status">
+      <footer className="rail-foot rail-hostbar" aria-label={t('common.label.hostStatus')}>
         <StatusDot status={focusedHost?.status ?? 'unknown'} />
         {hosts.length > 0 ? (
           <select
             className="rail-hostbar__select"
             value={hostFilter}
-            aria-label="Host"
-            title={focusedHost?.name ?? 'All hosts'}
+            aria-label={t('common.label.host')}
+            title={focusedHost?.name ?? t('rail.session.allHosts')}
             onChange={(event) => onHostFilter(event.target.value)}
           >
-            <option value="all">All hosts</option>
+            <option value="all">{t('rail.host.allHosts')}</option>
             {hosts.map((host) => (
               <option value={host.id} key={host.id}>
                 {host.name}
@@ -448,10 +469,10 @@ export function Rail({
             ))}
           </select>
         ) : (
-          <span className="muted rail-status">No host</span>
+          <span className="muted rail-status">{t('rail.session.noHost')}</span>
         )}
-        <IconButton icon={Plus} label="Add Host" onClick={onAddHost} />
-        <IconButton icon={Settings} label="Settings" onClick={onOpenSettings} />
+        <IconButton icon={Plus} label={t('common.action.addHost')} onClick={onAddHost} />
+        <IconButton icon={Settings} label={t('common.label.settings')} onClick={onOpenSettings} />
       </footer>
     </aside>
   );
@@ -491,7 +512,7 @@ export function Rail({
                   <span className="project-name">{name}</span>
                   {groupHosts.length > 1 ? (
                     <span className="project-host" title={groupHosts.map((host) => host.name).join(', ')}>
-                      {groupHosts.length} hosts
+                      {t('rail.project.hosts', { count: groupHosts.length })}
                     </span>
                   ) : null}
                   <span className="project-count">{sessions.length}</span>
@@ -501,7 +522,7 @@ export function Rail({
                     className="project-new-task"
                     icon={Plus}
                     iconSize={12}
-                    label={`New task in ${name}`}
+                    label={t('rail.project.newTask', { name })}
                     onClick={() => onNewSession(group.logicalProjectId)}
                   />
                 ) : null}
@@ -521,7 +542,9 @@ export function Rail({
                   let previousWorkspace: string | null = null;
                   return visibleSessions.map(({ host, session }) => {
                     const workspaceKey = session.cwd ?? '';
-                    const workspaceLabel = session.cwd ? basename(session.cwd) : 'Chats';
+                    const workspaceLabel = session.cwd
+                      ? basename(session.cwd)
+                      : t('common.label.chats');
                     const showWorkspace = workspaceKey !== previousWorkspace;
                     previousWorkspace = workspaceKey;
                     const key = sessionKey(host.id, session.id);
@@ -542,7 +565,10 @@ export function Rail({
                     return (
                       <Fragment key={key}>
                         {showWorkspace ? (
-                          <div className="rail-workspace" title={session.cwd ?? 'No workspace'}>
+                          <div
+                            className="rail-workspace"
+                            title={session.cwd ?? t('common.label.noWorkspace')}
+                          >
                             <Folder size={11} aria-hidden="true" />
                             <span className="rail-workspace__name">{workspaceLabel}</span>
                             {session.cwd ? (
@@ -563,7 +589,7 @@ export function Rail({
                         >
                           <span className="session-row-main">
                             <span className="session-title">
-                              {session.title || 'Untitled session'}
+                              {session.title || t('common.label.untitledSession')}
                             </span>
                           </span>
                           <span className="session-row-meta">
@@ -575,16 +601,20 @@ export function Rail({
                                 <span
                                   className="session-fork-mark"
                                   title={lineageLabel}
-                                  aria-label="Forked session"
+                                  aria-label={t('common.label.forkedSession')}
                                 >
                                   <GitFork size={11} aria-hidden="true" />
                                 </span>
                               ) : null}
                               {providerId === 'agy' && session.internal ? (
-                                <span className="agy-badge">internal</span>
+                                <span className="agy-badge">{t('rail.session.internal')}</span>
                               ) : null}
                               {unread.has(key) && !selected ? (
-                                <span className="unread-dot" title="Unread" aria-label="Unread" />
+                                <span
+                                  className="unread-dot"
+                                  title={t('common.label.unread')}
+                                  aria-label={t('common.label.unread')}
+                                />
                               ) : null}
                               <SessionMark session={session} />
                             </span>
@@ -603,15 +633,21 @@ export function Rail({
                           className={`session-archive${inheritedArchive ? ' session-archive--inherited' : ''}`}
                           title={
                             inheritedArchive
-                              ? 'Archived with an ancestor session'
+                              ? t('rail.session.inheritedArchive')
                               : session.archived
-                                ? 'Unarchive session'
-                                : 'Archive session'
+                                ? t('common.action.unarchiveSession')
+                                : t('common.action.archiveSession')
                           }
                           aria-label={
                             inheritedArchive
-                              ? 'Archived with an ancestor session'
-                              : `${session.archived ? 'Unarchive' : 'Archive'} ${session.title || 'session'}`
+                              ? t('rail.session.inheritedArchive')
+                              : session.archived
+                                ? t('rail.session.unarchiveTitle', {
+                                    name: session.title || t('common.label.sessions'),
+                                  })
+                                : t('rail.session.archiveTitle', {
+                                    name: session.title || t('common.label.sessions'),
+                                  })
                           }
                           disabled={inheritedArchive}
                           onClick={() => {
@@ -645,7 +681,7 @@ export function Rail({
                     }))
                   }
                 >
-                  Show more
+                  {t('rail.session.showMore')}
                   <span className="show-more-count">
                     {sessions.length - 5 - (extraVisible[group.key] ?? 0)}
                   </span>
@@ -660,17 +696,17 @@ export function Rail({
 
   function emptyRailMessage(): string {
     if (railMode === 'projects') {
-      if (search) return 'No matching imported sessions';
-      if (archivedView) return 'No imported archived sessions';
+      if (search) return t('rail.empty.noMatchingImported');
+      if (archivedView) return t('rail.empty.noImportedArchived');
       return logicalProjects.length === 0
-        ? 'No imported projects'
-        : 'No sessions in imported projects';
+        ? t('rail.empty.noImportedProjects')
+        : t('rail.empty.noSessionsInImported');
     }
     return search
-      ? 'No matching sessions'
+      ? t('rail.empty.noMatchingSessions')
       : archivedView
-        ? 'No archived sessions'
-        : 'No sessions';
+        ? t('rail.empty.noArchivedSessions')
+        : t('rail.empty.noSessions');
   }
 
   function emptyRailActions() {
@@ -679,16 +715,16 @@ export function Rail({
         <>
           {search ? (
             <button type="button" className="button button--small" onClick={switchToSessions}>
-              Search all sessions
+              {t('common.action.searchAllSessions')}
             </button>
           ) : (
             <button type="button" className="button button--small" onClick={openImport}>
-              Import projects
+              {t('common.action.importProjects')}
             </button>
           )}
           {search ? (
             <button type="button" className="button button--small button--ghost" onClick={() => onSearch('')}>
-              Clear search
+              {t('common.action.clearSearch')}
             </button>
           ) : null}
         </>
@@ -696,7 +732,7 @@ export function Rail({
     }
     return search ? (
       <button type="button" className="button button--small" onClick={() => onSearch('')}>
-        Clear search
+        {t('common.action.clearSearch')}
       </button>
     ) : undefined;
   }

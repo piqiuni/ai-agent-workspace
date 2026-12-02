@@ -92,7 +92,7 @@ test('pending pairing projects the single-use code and deterministic expiry', ()
   assert.equal(view.rows[0]?.tone, 'warn');
   assert.equal(view.pending?.code, 'pairing-code-for-operator');
   assert.equal(view.pending?.ttlSeconds, 600);
-  assert.equal(view.pending?.expiryLabel, 'expires in 10m');
+  assert.equal(view.pending?.expiryLabel, '10 分钟后过期');
   assert.equal(view.rows[1]?.value, 'not granted; human confirmation required');
   assert.equal(view.rows[2]?.value, 'current user required; does not create a session');
 });

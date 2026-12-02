@@ -3,6 +3,7 @@ import { Play, SquareTerminal, Trash2, X } from 'lucide-react';
 import { api, ApiError, type ExecResult } from '../lib/api';
 import { sshCodexTerminalNotice } from '../lib/providerCapability';
 import { IconButton, Spinner } from './ui';
+import { useT } from '../i18n/store';
 
 const CodexTuiTerminal = lazy(() =>
   import('./CodexTuiTerminal').then((module) => ({ default: module.CodexTuiTerminal })),
@@ -30,6 +31,7 @@ export function TerminalPanel({
   provider?: 'codex' | 'claude-code';
   onClose: () => void;
 }) {
+  const { t } = useT();
   const [command, setCommand] = useState('');
   const [entries, setEntries] = useState<TerminalEntry[]>([]);
   const [busy, setBusy] = useState(false);
@@ -39,7 +41,7 @@ export function TerminalPanel({
   const logRef = useRef<HTMLDivElement | null>(null);
   const followBottom = useRef(true);
   const nativeMode = provider === 'claude-code' || mode === 'codex';
-  const scopeNotice = sshCodexTerminalNotice(hostKind, provider);
+  const scopeNotice = sshCodexTerminalNotice(hostKind, provider, t);
 
   useEffect(() => {
     const node = logRef.current;
@@ -66,7 +68,13 @@ export function TerminalPanel({
       setEntries((current) =>
         current.map((item) =>
           item.id === entry.id
-            ? { ...item, error: cause instanceof ApiError || cause instanceof Error ? cause.message : 'Command failed' }
+            ? {
+                ...item,
+                error:
+                  cause instanceof ApiError || cause instanceof Error
+                    ? cause.message
+                    : t('composer.error.commandFailed'),
+              }
             : item,
         ),
       );
@@ -83,18 +91,18 @@ export function TerminalPanel({
   };
 
   return (
-    <aside className="artifact-panel terminal-panel" aria-label="Terminal">
+    <aside className="artifact-panel terminal-panel" aria-label={t('console.terminal.title')}>
       <header className="artifact-head">
         <div className="artifact-title">
           <SquareTerminal size={13} aria-hidden="true" />
-          <span>Terminal</span>
+          <span>{t('console.terminal.title')}</span>
           {mode === 'commands' && entries.length > 0
             ? <span className="artifact-count">{entries.length}</span>
             : null}
         </div>
         <div className="terminal-actions">
           {provider === 'codex' ? (
-            <div className="terminal-mode" role="tablist" aria-label="Terminal mode">
+            <div className="terminal-mode" role="tablist" aria-label={t('console.terminal.mode')}>
               <button
                 type="button"
                 role="tab"
@@ -102,7 +110,7 @@ export function TerminalPanel({
                 className={mode === 'commands' ? 'is-active' : ''}
                 onClick={() => setMode('commands')}
               >
-                Commands
+                {t('console.terminal.commands')}
               </button>
               <button
                 type="button"
@@ -111,20 +119,20 @@ export function TerminalPanel({
                 className={mode === 'codex' ? 'is-active' : ''}
                 onClick={() => setMode('codex')}
               >
-                Codex TUI
+                {t('console.terminal.codexTui')}
               </button>
             </div>
           ) : (
-            <span className="terminal-provider">Claude TUI</span>
+            <span className="terminal-provider">{t('console.terminal.claudeTui')}</span>
           )}
           {entries.length > 0 ? (
             <IconButton
               icon={Trash2}
-              label="Clear terminal"
+              label={t('console.terminal.clear')}
               onClick={() => setEntries([])}
             />
           ) : null}
-          <IconButton icon={X} label="Close terminal" onClick={onClose} />
+          <IconButton icon={X} label={t('console.terminal.close')} onClick={onClose} />
         </div>
       </header>
 
@@ -133,13 +141,19 @@ export function TerminalPanel({
       ) : null}
 
       {nativeMode && hostId && sessionId ? (
-        <Suspense fallback={<div className="codex-tui-loading"><Spinner /> Loading terminal</div>}>
+        <Suspense
+          fallback={
+            <div className="codex-tui-loading">
+              <Spinner /> {t('console.terminal.loading')}
+            </div>
+          }
+        >
           <CodexTuiTerminal hostId={hostId} sessionId={sessionId} provider={provider} />
         </Suspense>
       ) : (
         <>
           <div className="terminal-cwd" title={cwd ?? undefined}>
-            <span>{cwd ?? 'No workspace'}</span>
+            <span>{cwd ?? t('console.terminal.noWorkspace')}</span>
           </div>
           <div
             className="terminal-log"
@@ -153,7 +167,7 @@ export function TerminalPanel({
           >
             {entries.length === 0 ? (
               <div className="terminal-empty">
-                Commands run inside the session workspace
+                {t('console.terminal.empty')}
               </div>
             ) : (
               entries.map((entry) => (
@@ -163,7 +177,7 @@ export function TerminalPanel({
                     {entry.result ? (
                       <>
                         <span className={`chip chip--${entry.result.ok ? 'ok' : 'bad'}`}>
-                          exit {entry.result.exitCode}
+                          {t('console.terminal.exit', { code: entry.result.exitCode })}
                         </span>
                         <span className="terminal-duration">{entry.result.durationMs}ms</span>
                       </>
@@ -183,7 +197,7 @@ export function TerminalPanel({
                     </pre>
                   ) : null}
                   {entry.result && !entry.result.stdout && !entry.result.stderr ? (
-                    <div className="terminal-empty">No output</div>
+                    <div className="terminal-empty">{t('console.terminal.noOutput')}</div>
                   ) : null}
                 </section>
               ))
@@ -195,15 +209,15 @@ export function TerminalPanel({
             <input
               className="terminal-input"
               value={command}
-              placeholder="Run a command"
-              aria-label="Terminal command"
+              placeholder={t('console.terminal.placeholder')}
+              aria-label={t('console.terminal.inputLabel')}
               disabled={!hostId || !sessionId}
               onChange={(event) => setCommand(event.target.value)}
               onKeyDown={onKeyDown}
             />
             <IconButton
               icon={Play}
-              label="Run command"
+              label={t('console.terminal.run')}
               variant="accent"
               disabled={busy || !command.trim()}
               onClick={() => void run()}

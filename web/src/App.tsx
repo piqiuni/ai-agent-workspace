@@ -9,10 +9,12 @@ import { applyFontPreset, loadFontPreset } from './lib/prefs';
 import { desktopBridge, type GatewayStatus } from './lib/desktop';
 import { QuickComposeView } from './views/QuickComposeView';
 import { unreachableGatewayMessage } from './lib/offlineShell';
+import { useT } from './i18n/store';
 
 const quickComposeRoute = new URLSearchParams(window.location.search).get('quick') === '1';
 
 export default function App() {
+  const { t } = useT();
   const [user, setUser] = useState<User | null>(null);
   const [setupRequired, setSetupRequired] = useState(false);
   const [checking, setChecking] = useState(true);
@@ -33,10 +35,10 @@ export default function App() {
           const setup = await api.setupStatus();
           setSetupRequired(setup.required);
         } catch (statusError) {
-          setBootError(messageOf(statusError, 'Could not check local account setup'));
+          setBootError(messageOf(statusError, t('auth.boot.checkSetupFailed')));
         }
       } else {
-        setBootError(messageOf(cause, 'Could not reach the hub'));
+        setBootError(messageOf(cause, t('auth.boot.hubUnreachable')));
       }
     } finally {
       setChecking(false);
@@ -66,7 +68,7 @@ export default function App() {
       }
       if (!active) return;
       if (status && status.phase !== 'ready') {
-        setBootError(status.message || 'The local Gateway is not running');
+        setBootError(status.message || t('auth.boot.gatewayNotRunning'));
         setChecking(false);
         return;
       }
@@ -88,7 +90,7 @@ export default function App() {
           if (!status) return;
           setGatewayStatus(status);
           if (status.phase !== 'ready') {
-            setBootError(status.message || 'The local Gateway stopped unexpectedly');
+            setBootError(status.message || t('auth.boot.gatewayStopped'));
           }
         })
         .catch(() => undefined)
@@ -113,7 +115,7 @@ export default function App() {
         const restarted = await desktopBridge.restartGateway?.();
         if (restarted?.phase === 'failed') {
           setGatewayStatus(restarted);
-          setBootError(restarted.message || 'The local Gateway failed to start');
+          setBootError(restarted.message || t('auth.boot.gatewayStartFailed'));
           return;
         }
         if (restarted) setGatewayStatus(restarted);
@@ -127,7 +129,11 @@ export default function App() {
           <span>{bootError}</span>
           <IconButton
             icon={RefreshCw}
-            label={gatewayStatus && gatewayStatus.phase !== 'ready' ? 'Restart Gateway' : 'Retry connection'}
+            label={
+              gatewayStatus && gatewayStatus.phase !== 'ready'
+                ? t('auth.boot.restartGateway')
+                : t('auth.boot.retryConnection')
+            }
             onClick={() => void retry()}
           />
         </div>

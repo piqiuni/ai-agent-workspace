@@ -12,6 +12,7 @@ import {
   type Workspace,
 } from '../lib/api';
 import { IconButton, Spinner } from '../components/ui';
+import { useT } from '../i18n/store';
 
 type ForkableProvider = 'codex' | 'agy';
 
@@ -45,25 +46,28 @@ function ForkRecordView({
   fork: ConversationForkRecord;
   onOpenSource: () => void;
 }) {
+  const { t } = useT();
   return (
     <div className="dialog-body fork-dialog-body">
       <div className={`fork-state fork-state--${fork.state}`}>
-        {fork.state === 'ready' ? 'Fork created' : fork.state}
+        {fork.state === 'ready' ? t('dialog.fork.created') : fork.state}
       </div>
       <div className="fork-record-meta">
         <div>
-          <span>Source</span>
+          <span>{t('dialog.fork.source')}</span>
           <strong>{fork.sourceTitle}</strong>
           <small>
             {fork.sourceProviderId} · {fork.sourceHostId}
           </small>
         </div>
         <div>
-          <span>Target</span>
+          <span>{t('dialog.fork.target')}</span>
           <strong>
             {fork.targetProviderId} · {fork.targetHostId}
           </strong>
-          <small>{fork.kind === 'native' ? 'Provider-native fork' : 'Context branch'}</small>
+          <small>
+            {fork.kind === 'native' ? t('dialog.fork.native') : t('dialog.fork.contextBranch')}
+          </small>
         </div>
       </div>
       {fork.state === 'failed' && fork.error ? (
@@ -72,25 +76,23 @@ function ForkRecordView({
       {fork.kind === 'context' ? (
         <>
           <p className="field-hint">
-            Exact text delivered to the target conversation. It is a snapshot; the source history
-            and its tool state remain unchanged.
+            {t('dialog.fork.exactText')}
           </p>
           <textarea
             className="fork-context-preview"
-            aria-label="Transferred context"
+            aria-label={t('dialog.fork.transferredContext')}
             readOnly
             value={fork.transferredContent ?? ''}
           />
         </>
       ) : (
         <p className="field-hint">
-          Codex created this branch using its native fork operation. No custom context prompt was
-          injected.
+          {t('dialog.fork.nativeHint')}
         </p>
       )}
       <div className="fork-source-action">
         <button type="button" className="button button--small" onClick={onOpenSource}>
-          Open source conversation
+          {t('dialog.fork.openSource')}
         </button>
       </div>
     </div>
@@ -112,6 +114,7 @@ export function ForkSessionDialog({
   onCreated: (hostId: string, session: SessionSummary) => void;
   onOpenSource: () => void;
 }) {
+  const { t } = useT();
   const sourceRef = useMemo(() => sourceIdentity({ ...source, hostId: sourceHostId }), [source, sourceHostId]);
   const [provider, setProvider] = useState<ForkableProvider>(
     source.provider === 'agy' ? 'agy' : 'codex',
@@ -211,9 +214,11 @@ export function ForkSessionDialog({
         aria-labelledby="fork-session-title"
       >
         <header className="dialog-head">
-          <h2 id="fork-session-title">{result ? 'Fork details' : 'Fork conversation'}</h2>
+          <h2 id="fork-session-title">
+            {result ? t('dialog.fork.detailsTitle') : t('dialog.fork.title')}
+          </h2>
           <span className="dialog-head-meta" />
-          <IconButton icon={X} label="Close fork dialog" onClick={onClose} />
+          <IconButton icon={X} label={t('dialog.fork.close')} onClick={onClose} />
         </header>
         {result ? (
           <ForkRecordView fork={result} onOpenSource={onOpenSource} />
@@ -221,22 +226,24 @@ export function ForkSessionDialog({
           <>
             <div className="dialog-body fork-dialog-body">
               <div className="fork-source-summary">
-                <span>Source conversation</span>
-                <strong>{source.title || 'Untitled session'}</strong>
+                <span>{t('dialog.fork.sourceConversation')}</span>
+                <strong>{source.title || t('dialog.fork.untitled')}</strong>
                 <small>
                   {source.provider} · {sourceHostId} · {source.status}
                 </small>
               </div>
               {!sourceRef ? (
                 <div className="field-error">
-                  This provider's transcript is not available for forking yet.
+                  {t('dialog.fork.noTranscript')}
                 </div>
               ) : source.status === 'running' ? (
-                <div className="field-error">Wait for the source turn to finish before forking.</div>
+                <div className="field-error">{t('dialog.fork.waitTurn')}</div>
               ) : null}
 
               <div className="form-row">
-                <label className="field-label" htmlFor="fork-provider">Target provider</label>
+                <label className="field-label" htmlFor="fork-provider">
+                  {t('dialog.fork.targetProvider')}
+                </label>
                 <select
                   id="fork-provider"
                   value={provider}
@@ -251,7 +258,9 @@ export function ForkSessionDialog({
                 </select>
               </div>
               <div className="form-row">
-                <label className="field-label" htmlFor="fork-host">Target host</label>
+                <label className="field-label" htmlFor="fork-host">
+                  {t('dialog.fork.targetHost')}
+                </label>
                 <select
                   id="fork-host"
                   value={targetHostId}
@@ -261,7 +270,9 @@ export function ForkSessionDialog({
                   }}
                   disabled={targetHosts.length === 0}
                 >
-                  {targetHosts.length === 0 ? <option value="">No available hosts</option> : null}
+                  {targetHosts.length === 0 ? (
+                    <option value="">{t('dialog.fork.noHosts')}</option>
+                  ) : null}
                   {targetHosts.map((host) => (
                     <option key={host.id} value={host.id}>
                       {host.name} · {host.status}
@@ -270,14 +281,16 @@ export function ForkSessionDialog({
                 </select>
               </div>
               <div className="form-row">
-                <label className="field-label" htmlFor="fork-workspace">Target workspace</label>
+                <label className="field-label" htmlFor="fork-workspace">
+                  {t('dialog.fork.targetWorkspace')}
+                </label>
                 <select
                   id="fork-workspace"
                   value={workspaceId}
                   onChange={(event) => setWorkspaceId(event.target.value)}
                   disabled={!targetHost}
                 >
-                  <option value="">Provider default</option>
+                  <option value="">{t('dialog.fork.providerDefault')}</option>
                   {targetWorkspaces.map((workspace) => (
                     <option value={workspace.id} key={workspace.id}>
                       {workspace.cwd}{workspace.branch ? ` · ${workspace.branch}` : ''}
@@ -288,7 +301,9 @@ export function ForkSessionDialog({
               {preview?.kind === 'context' ? (
                 <>
                   <div className="form-row">
-                    <label className="field-label" htmlFor="fork-turns">Recent turns</label>
+                    <label className="field-label" htmlFor="fork-turns">
+                      {t('dialog.fork.recentTurns')}
+                    </label>
                     <select
                       id="fork-turns"
                       value={turns}
@@ -300,33 +315,35 @@ export function ForkSessionDialog({
                     </select>
                   </div>
                   <p className="field-hint">
-                    Context branches transfer user and assistant text only. Tool activity,
-                    reasoning, approvals, files, images, and live workspace state are not copied.
+                    {t('dialog.fork.contextHint')}{' '}
                     {preview.omittedItems || preview.omittedMessages
-                      ? ` Omitted items: ${preview.omittedItems + preview.omittedMessages}.`
+                      ? t('dialog.fork.omitted', {
+                          count: preview.omittedItems + preview.omittedMessages,
+                        })
                       : ''}
                   </p>
                   <textarea
                     className="fork-context-preview"
-                    aria-label="Context that will be transferred"
+                    aria-label={t('dialog.fork.transferredContext')}
                     readOnly
                     value={preview.content ?? ''}
                   />
                 </>
               ) : preview?.kind === 'native' ? (
                 <p className="field-hint">
-                  Codex will create a native fork on the source host. No context prompt is copied
-                  by this workspace.
+                  {t('dialog.fork.nativeWillCreate')}
                 </p>
               ) : null}
               {previewLoading ? (
-                <span className="session-loading"><Spinner /> Preparing context preview</span>
+                <span className="session-loading">
+                  <Spinner /> {t('dialog.fork.preparing')}
+                </span>
               ) : null}
               {error ? <div className="field-error">{error}</div> : null}
             </div>
             <footer className="dialog-foot">
               <button type="button" className="button button--small" onClick={onClose}>
-                Cancel
+                {t('common.action.cancel')}
               </button>
               <button
                 type="button"
@@ -343,7 +360,7 @@ export function ForkSessionDialog({
                 onClick={() => void create()}
               >
                 {busy ? <Spinner /> : null}
-                Create fork
+                {t('dialog.fork.create')}
               </button>
             </footer>
           </>
@@ -362,6 +379,7 @@ export function ForkDetailsDialog({
   onClose: () => void;
   onOpenSource: () => void;
 }) {
+  const { t } = useT();
   const [fork, setFork] = useState<ConversationForkRecord | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -371,7 +389,7 @@ export function ForkDetailsDialog({
         if (active) setFork(response.fork);
       })
       .catch((cause: unknown) => {
-        if (active) setError(errorMessage(cause, 'Could not load fork details'));
+        if (active) setError(errorMessage(cause, t('dialog.fork.error.details')));
       });
     return () => {
       active = false;
@@ -387,9 +405,9 @@ export function ForkDetailsDialog({
         aria-labelledby="fork-details-title"
       >
         <header className="dialog-head">
-          <h2 id="fork-details-title">Fork details</h2>
+          <h2 id="fork-details-title">{t('dialog.fork.detailsTitle')}</h2>
           <span className="dialog-head-meta" />
-          <IconButton icon={X} label="Close fork details" onClick={onClose} />
+          <IconButton icon={X} label={t('dialog.fork.closeDetails')} onClick={onClose} />
         </header>
         {fork ? (
           <ForkRecordView fork={fork} onOpenSource={onOpenSource} />

@@ -6,6 +6,7 @@ import '@xterm/xterm/css/xterm.css';
 import { ApiError, api, codexTerminalSocketUrl } from '../lib/api';
 import { terminalTheme } from '../lib/prefs';
 import { IconButton, Spinner } from './ui';
+import { useT } from '../i18n/store';
 
 type TerminalFrame = {
   type?: string;
@@ -25,6 +26,7 @@ export function CodexTuiTerminal({
   sessionId: string;
   provider?: 'codex' | 'claude-code';
 }) {
+  const { t } = useT();
   const isClaude = provider === 'claude-code';
   const providerLabel = isClaude ? 'Claude' : 'Codex';
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -235,7 +237,7 @@ export function CodexTuiTerminal({
           onClick={() => void returnControl()}
         >
           {stopping ? <Spinner size={11} /> : <ArrowLeft size={13} aria-hidden="true" />}
-          {isClaude ? 'Close terminal' : 'Return control to chat'}
+          {isClaude ? t('console.tui.closeTerminal') : t('console.tui.returnToChat')}
         </button>
       </div>
       <div className="codex-tui__screen" ref={containerRef} />
@@ -243,8 +245,8 @@ export function CodexTuiTerminal({
       {unknownOperationId && !isClaude ? (
         <div className="codex-tui__reconcile" role="alert">
           <div>
-            <strong>Input result unknown</strong>
-            <span>Operation {unknownOperationId}. It may have reached Codex; do not send it again.</span>
+            <strong>{t('console.tui.inputUnknown')}</strong>
+            <span>{t('console.tui.operationHint', { id: unknownOperationId })}</span>
           </div>
           <button
             type="button"
@@ -253,7 +255,7 @@ export function CodexTuiTerminal({
             onClick={() => void reconcileInput()}
           >
             {stopping ? <Spinner size={11} /> : null}
-            Confirm reviewed and check Codex
+            {t('console.tui.confirmReviewed')}
           </button>
         </div>
       ) : null}

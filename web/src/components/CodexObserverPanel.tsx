@@ -3,6 +3,7 @@ import {
   connectCodexObserver,
   type ObserverActivity,
 } from '../lib/codexObserver';
+import { useT } from '../i18n/store';
 
 const MAX_EVENTS = 12;
 
@@ -15,6 +16,7 @@ export function CodexObserverPanel({
   threadId: string;
   enabled: boolean;
 }) {
+  const { t } = useT();
   const [events, setEvents] = useState<ObserverActivity[]>([]);
   const [phase, setPhase] = useState<'connecting' | 'live' | 'retrying' | 'stopped'>('connecting');
   const [rejected, setRejected] = useState(false);
@@ -44,23 +46,25 @@ export function CodexObserverPanel({
 
   if (!enabled) return null;
   return (
-    <section className="codex-observer" aria-label="Codex activity">
+    <section className="codex-observer" aria-label={t('console.observer.activity')}>
       <div className="codex-observer__header">
-        <span>Codex activity</span>
+        <span>{t('console.observer.activity')}</span>
         <span className="codex-observer__indicators">
-          {historyGap ? <span className="codex-observer__warning">history gap</span> : null}
+          {historyGap ? (
+            <span className="codex-observer__warning">{t('console.observer.historyGap')}</span>
+          ) : null}
           <span className={`codex-observer__phase codex-observer__phase--${phase}`}>
-            {rejected ? 'unavailable' : phase}
+            {rejected ? t('console.observer.unavailable') : phase}
           </span>
         </span>
       </div>
       {events.length === 0 ? (
         <div className="codex-observer__empty">
           {rejected
-            ? 'Observer contract rejected.'
+            ? t('console.observer.rejected')
             : historyGap
-              ? 'Recent observer history expired; live activity will appear here.'
-              : 'Waiting for read-only activity…'}
+              ? t('console.observer.expired')
+              : t('console.observer.waiting')}
         </div>
       ) : (
         <ol className="codex-observer__list">

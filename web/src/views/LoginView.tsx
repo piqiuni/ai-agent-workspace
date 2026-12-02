@@ -2,8 +2,10 @@ import { useState, type FormEvent } from 'react';
 import { SquareTerminal } from 'lucide-react';
 import { api, ApiError, type User } from '../lib/api';
 import { Spinner } from '../components/ui';
+import { useT } from '../i18n/store';
 
 export function LoginView({ onAuthenticated }: { onAuthenticated: (user: User) => void }) {
+  const { t } = useT();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -18,7 +20,7 @@ export function LoginView({ onAuthenticated }: { onAuthenticated: (user: User) =
       const result = await api.login(username.trim(), password);
       onAuthenticated(result.user);
     } catch (cause) {
-      setError(messageOf(cause, 'Sign in failed'));
+      setError(messageOf(cause, t('auth.login.failed')));
     } finally {
       setBusy(false);
     }
@@ -29,10 +31,10 @@ export function LoginView({ onAuthenticated }: { onAuthenticated: (user: User) =
       <form className="login-card" onSubmit={(event) => void submit(event)}>
         <div className="login-mark">
           <SquareTerminal size={18} aria-hidden="true" />
-          <span>AI Agent Workspace</span>
+          <span>{t('auth.login.brand')}</span>
         </div>
         <label className="field">
-          <span className="field-label">Username</span>
+          <span className="field-label">{t('auth.login.username')}</span>
           <input
             name="username"
             value={username}
@@ -43,7 +45,7 @@ export function LoginView({ onAuthenticated }: { onAuthenticated: (user: User) =
           />
         </label>
         <label className="field">
-          <span className="field-label">Password</span>
+          <span className="field-label">{t('auth.login.password')}</span>
           <input
             name="password"
             type="password"
@@ -60,7 +62,7 @@ export function LoginView({ onAuthenticated }: { onAuthenticated: (user: User) =
           disabled={busy || !username.trim() || !password}
         >
           {busy ? <Spinner /> : null}
-          Sign in
+          {t('auth.login.submit')}
         </button>
       </form>
     </div>

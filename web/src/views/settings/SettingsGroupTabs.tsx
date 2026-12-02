@@ -7,6 +7,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { SETTINGS_GROUPS, type SettingsGroupId } from './groups';
+import { useT } from '../../i18n/store';
 
 const GROUP_ICONS: Record<SettingsGroupId, LucideIcon> = {
   hosts: Server,
@@ -23,8 +24,9 @@ export function SettingsGroupTabs({
   active: SettingsGroupId;
   onSelect: (group: SettingsGroupId) => void;
 }) {
+  const { t } = useT();
   return (
-    <div className="settings-groups" role="tablist" aria-label="Settings groups">
+    <div className="settings-groups" role="tablist" aria-label={t('common.label.settingsGroups')}>
       {SETTINGS_GROUPS.map((group) => {
         const Icon = GROUP_ICONS[group.id];
         return (
@@ -36,13 +38,13 @@ export function SettingsGroupTabs({
             className={`settings-group${
               group.id === active ? ' settings-group--active' : ''
             }`}
-            aria-label={group.label}
+            aria-label={t(group.labelKey)}
             aria-selected={group.id === active}
             aria-controls="settings-panel"
             onClick={() => onSelect(group.id)}
           >
             <Icon size={13} aria-hidden="true" />
-            <span className="settings-group-label">{group.label}</span>
+            <span className="settings-group-label">{t(group.labelKey)}</span>
             <span className="settings-group-meta">{group.meta}</span>
           </button>
         );

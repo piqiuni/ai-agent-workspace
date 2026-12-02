@@ -105,6 +105,7 @@ import { LazyPanel } from '../components/LazyPanel';
 import { useHostsData } from './console/useHostsData';
 import { mergeKnownSessionIndex, useSessionIndex } from './console/useSessionIndex';
 import { useWorkspaceTabs } from './console/useWorkspaceTabs';
+import { useT } from '../i18n/store';
 
 const READ_KEY = 'codex-hub.read.v1';
 
@@ -250,6 +251,7 @@ function lastRunningTurnView(turns: TurnView[]): TurnView | null {
 }
 
 export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
+  const { t } = useT();
   const store = useRef(new TranscriptStore()).current;
   const [structure, setStructure] = useState<TurnView[]>([]);
   const { hosts, setHosts, hostsLoading, hostsLoadError, loadHosts } = useHostsData();
@@ -314,7 +316,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [services, setServices] = useState<ServiceInfo[]>([]);
   const [cliProbe, setCliProbe] = useState<
     { status: 'unknown' | 'ready' | 'missing' | 'checking'; detail: string }
-  >({ status: 'unknown', detail: 'Not checked yet' });
+  >({ status: 'unknown', detail: t('console.cli.notChecked') });
   const [readMap, setReadMap] = useState<Record<string, number>>(loadReadMap);
   const [runningStarts, setRunningStarts] = useState<Map<string, number | null>>(new Map());
   const [clock, setClock] = useState(() => Date.now());
@@ -390,7 +392,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const indexWarning = sessionsLoadError
     ? {
         hosts: [],
-        summary: 'Sessions could not be refreshed.',
+        summary: t('console.error.sessionRefresh'),
         detail: sessionsLoadError,
       }
     : summarizeSessionIndexWarnings(indexWarnings, hosts);
@@ -568,38 +570,44 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         checkCliForHost,
       );
     } catch (cause) {
-      setError(messageOf(cause, 'Could not set up this computer'));
+      setError(messageOf(cause, t('console.error.setupLocal')));
     } finally {
       setLocalSetupBusy(false);
     }
   };
 
   const checkCliForHost = async (host: Host) => {
-    setCliProbe({ status: 'checking', detail: `Checking ${host.name}...` });
+    setCliProbe({
+      status: 'checking',
+      detail: t('console.cli.checking', { name: host.name }),
+    });
     try {
       const result = await api.providerCapabilities(host.id);
       const available = result.providers.filter(
         (provider) => provider.availability === 'available',
       );
       if (available.length > 0) {
+        const providers = available
+          .map((provider) =>
+            provider.provider === 'claude-code'
+              ? t('console.cli.providerClaude')
+              : provider.provider.toUpperCase(),
+          )
+          .join(' + ');
         setCliProbe({
           status: 'ready',
-          detail: available
-            .map((provider) =>
-              provider.provider === 'claude-code' ? 'Claude' : provider.provider.toUpperCase(),
-            )
-            .join(' + ') + ` ready on ${host.name}`,
+          detail: t('console.cli.ready', { providers, name: host.name }),
         });
       } else {
         setCliProbe({
           status: 'missing',
-          detail: `No agent CLI is available on ${host.name}. Install one or set its path.`,
+          detail: t('console.cli.none', { name: host.name }),
         });
       }
     } catch (cause) {
       setCliProbe({
         status: 'missing',
-        detail: messageOf(cause, `Could not check ${host.name}`),
+        detail: messageOf(cause, t('console.error.checkCli', { name: host.name })),
       });
     }
   };
@@ -612,7 +620,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     if (!host) {
       setCliProbe({
         status: 'missing',
-        detail: 'No Host is available. Set up this computer or add a Host first.',
+        detail: t('console.cli.noHost'),
       });
       return;
     }
@@ -758,7 +766,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           });
         })
         .catch((cause: unknown) => {
-          if (active) setError(messageOf(cause, 'Could not open Claude session'));
+          if (active) setError(messageOf(cause, t('console.error.openClaude')));
         })
         .finally(() => {
           if (active) setSessionLoading(false);
@@ -919,7 +927,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         if (event === 'error') {
           const record = asRecord(data);
           const message = record ? readString(record, 'message') : null;
-          setError(message ?? 'The session stream reported an error');
+          setError(message ?? t('console.error.stream'));
           return;
         }
         if (event === 'warning') {
@@ -951,7 +959,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           });
         })
         .catch((cause: unknown) => {
-          if (active) setError(messageOf(cause, 'Could not open session'));
+          if (active) setError(messageOf(cause, t('console.error.openSession')));
         })
         .finally(() => {
           if (active) setSessionLoading(false);
@@ -1134,7 +1142,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       if (cause instanceof ApiError && cause.status === 404) {
         setApprovals((current) => current.filter((entry) => entry.approvalId !== approval.approvalId));
       }
-      setError(messageOf(cause, 'Could not submit approval'));
+      setError(messageOf(cause, t('console.error.approval')));
     } finally {
       setApprovalBusyId(null);
     }
@@ -1181,7 +1189,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       title:
         tab.kind === 'terminal'
           ? `Terminal · ${indexed?.title || 'session'}`
-          : indexed?.title || 'Untitled session',
+          : indexed?.title || t('console.title.untitledSession'),
       running: indexed?.status === 'running' || indexed?.status === 'waiting',
       approval:
         tab.kind === 'agent' &&
@@ -1244,7 +1252,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
 
   const projectTitle = (() => {
     if (activeTab?.kind === 'service') {
-      return currentService?.label ?? 'Service preview';
+      return currentService?.label ?? t('console.title.servicePreview');
     }
     const cwd = session?.cwd ?? null;
     if (cwd && selectedHostId) {
@@ -1263,11 +1271,14 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       const named = logicalProjects.find((project) => project.id === session.projectId);
       if (named) return named.name;
     }
-    if (cwd) return basename(cwd) || 'Workspace';
+    if (cwd) return basename(cwd) || t('console.title.workspace');
     if (projectFilter !== 'all') {
-      return logicalProjects.find((project) => project.id === projectFilter)?.name ?? 'Selected project';
+      return (
+        logicalProjects.find((project) => project.id === projectFilter)?.name ??
+        t('console.title.selectedProject')
+      );
     }
-    return 'Workspace';
+    return t('console.title.workspace');
   })();
 
   const running = session?.status === 'running';
@@ -1316,7 +1327,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       setClaudeSetup({
         key,
         busy: false,
-        error: messageOf(cause, 'Could not prepare this Claude Workspace'),
+        error: messageOf(cause, t('console.error.prepareClaude')),
       });
       // Registration or verification may have persisted a row before failing;
       // refresh so the next action targets the server's current state.
@@ -1332,14 +1343,16 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const visibleHosts = hosts.filter((host) => host.enabled !== false);
   const scopeProjectName =
     projectFilter === 'all'
-      ? 'All projects'
-      : logicalProjects.find((project) => project.id === projectFilter)?.name ?? 'Selected project';
+      ? t('console.title.allProjects')
+      : logicalProjects.find((project) => project.id === projectFilter)?.name ??
+        t('console.title.selectedProject');
   const scopeHostName =
     hostFilter === 'all'
-      ? 'All hosts'
-      : hosts.find((host) => host.id === hostFilter)?.name ?? 'Unavailable host';
+      ? t('console.title.allHosts')
+      : hosts.find((host) => host.id === hostFilter)?.name ??
+        t('console.title.unavailableHost');
   const scopeLabel = `Projects · ${scopeProjectName} · ${
-    visibleHosts.length === 0 ? 'No active hosts' : scopeHostName
+    visibleHosts.length === 0 ? t('console.title.noActiveHosts') : scopeHostName
   }`;
   const hasSearch = search.trim().length > 0;
   const filtersActive =
@@ -1432,7 +1445,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     const workspaceId = workspaceIdForSession(selectedHostId, session?.cwd ?? null);
     if (!workspaceId) {
       setPreview(null);
-      setError('This file is outside a registered workspace');
+      setError(t('console.error.openFileOutside'));
       return;
     }
     setPanelMode('changes');
@@ -1443,7 +1456,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       .then((media) => setPreview(media))
       .catch((cause: unknown) => {
         setPreview(null);
-        setError(messageOf(cause, 'Could not open file'));
+        setError(messageOf(cause, t('console.error.openFile')));
       });
   };
 
@@ -1538,7 +1551,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         setWorkspaces(workspaceResult.workspaces);
       })
       .catch((cause: unknown) => {
-        setError(messageOf(cause, 'Could not refresh projects after import'));
+        setError(messageOf(cause, t('console.error.refreshProjects')));
       })
       .finally(() => retrySessions());
   };
@@ -1626,19 +1639,19 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           if (effectiveArchived !== archived) {
             setError(
               archived
-                ? 'The session is still archived. Refresh the session index and try again.'
+                ? t('console.error.sessionStillArchived')
                 : unarchiveBlockedReason({
                     ...indexed,
                     archived: true,
                     archivedBy: result.archivedBy,
                     archivedByUnresolved: result.archivedByUnresolved,
                   }) ??
-                  'This session could not be restored. Refresh the session index and try again.',
+                  t('console.error.sessionRestoreFailed'),
             );
           }
         })
         .catch((cause: unknown) => {
-          setError(messageOf(cause, 'Could not update archive state'));
+          setError(messageOf(cause, t('console.error.archiveState')));
         });
     },
     onNewSession: openNewSession,
@@ -1692,7 +1705,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       <IconButton
         id="session-actions-trigger"
         icon={MoreHorizontal}
-        label="More session actions"
+        label={t('console.action.moreSessionActions')}
         aria-expanded={sessionActionsOpen}
         aria-controls="session-actions-menu"
         onClick={() => setSessionActionsOpen((open) => !open)}
@@ -1709,7 +1722,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               }}
             >
               <GitBranch size={14} aria-hidden="true" />
-              <span>Fork details</span>
+              <span>{t('console.action.forkDetails')}</span>
             </button>
           ) : null}
           {provider === 'codex' || provider === 'agy' ? (
@@ -1733,7 +1746,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               }}
             >
               <GitFork size={14} aria-hidden="true" />
-              <span>Fork conversation</span>
+              <span>{t('console.action.forkConversation')}</span>
             </button>
           ) : null}
           {!selectedClaude ? (
@@ -1747,7 +1760,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                 }}
               >
                 <Globe size={14} aria-hidden="true" />
-                <span>Web services</span>
+                <span>{t('console.action.webServices')}</span>
               </button>
               <button
                 type="button"
@@ -1758,7 +1771,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                 }}
               >
                 <ListFilter size={14} aria-hidden="true" />
-                <span>{showActivity ? 'Hide activity' : 'Show activity'}</span>
+                <span>
+                  {showActivity
+                    ? t('console.action.hideActivity')
+                    : t('console.action.showActivity')}
+                </span>
               </button>
             </>
           ) : null}
@@ -1784,27 +1801,41 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           resizing === 'rail' ? ' pane-splitter--active' : ''
         }`}
         role="separator"
-        aria-label="Resize session rail"
+        aria-label={t('console.action.resizeRail')}
         onPointerDown={(event) => startResize('rail', event)}
       />
 
-      <div className="rail-strip" aria-label="Session rail">
-        <IconButton icon={Menu} label="Open session list" onClick={() => setDrawerOpen(true)} />
+      <div className="rail-strip" aria-label={t('console.action.sessionRail')}>
+        <IconButton
+          icon={Menu}
+          label={t('console.action.openSessionList')}
+          onClick={() => setDrawerOpen(true)}
+        />
         <span
           className="strip-host"
-          title={selectedHost?.name ?? hosts[0]?.name ?? 'No host'}
+          title={selectedHost?.name ?? hosts[0]?.name ?? t('console.start.noHost')}
         >
           <StatusDot status={selectedHost?.status ?? hosts[0]?.status ?? 'unknown'} />
-          <span className="strip-host-name">{selectedHost?.name ?? hosts[0]?.name ?? 'No host'}</span>
+          <span className="strip-host-name">
+            {selectedHost?.name ?? hosts[0]?.name ?? t('console.start.noHost')}
+          </span>
         </span>
-        <IconButton icon={Plus} label="Add host" onClick={() => setHostDialog({ host: null })} />
+        <IconButton
+          icon={Plus}
+          label={t('common.action.addHostShort')}
+          onClick={() => setHostDialog({ host: null })}
+        />
         <IconButton
           icon={Inbox}
           label={attentionBadgeLabel(attentionCount)}
           badge={attentionCount}
           onClick={() => setInboxOpen(true)}
         />
-        <IconButton icon={Settings} label="Settings" onClick={() => setSettingsOpen(true)} />
+        <IconButton
+          icon={Settings}
+          label={t('common.label.settings')}
+          onClick={() => setSettingsOpen(true)}
+        />
       </div>
 
       {drawerOpen ? (
@@ -1860,7 +1891,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               className="button button--small"
               onClick={retrySessions}
             >
-              Retry
+              {t('common.action.retry')}
             </button>
           </div>
         ) : null}
@@ -1868,7 +1899,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         {error ? (
           <div className="console-error">
             <span>{error}</span>
-            <IconButton icon={X} label="Dismiss error" onClick={() => setError('')} />
+            <IconButton
+              icon={X}
+              label={t('console.action.dismissError')}
+              onClick={() => setError('')}
+            />
           </div>
         ) : null}
 
@@ -1877,43 +1912,53 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             {hostsLoading ? (
               <span className="session-loading">
                 <Spinner />
-                Loading hosts
+                {t('console.start.loadingHosts')}
               </span>
             ) : hostsLoadError && hosts.length === 0 ? (
-              <section className="workbench-start" aria-label="Hosts unavailable">
+              <section
+                className="workbench-start"
+                aria-label={t('console.start.hostsUnavailable')}
+              >
                 <p className="workbench-start__scope">
                   <Folder size={13} aria-hidden="true" />
-                  <span>Projects</span>
+                  <span>{t('common.label.projects')}</span>
                   <span aria-hidden="true">·</span>
                   <Monitor size={13} aria-hidden="true" />
-                  <span>Hosts unavailable</span>
+                  <span>{t('console.start.hostsUnavailable')}</span>
                 </p>
-                <h1>Hosts unavailable</h1>
+                <h1>{t('console.start.hostsUnavailable')}</h1>
                 <p className="workbench-start__detail">
-                  The Host list could not be loaded. Retry before adding or setting up a Host.
+                  {t('console.start.hostsUnavailableDetail')}
                 </p>
                 <button
                   type="button"
                   className="button button--small button--accent"
                   onClick={() => void loadHosts()}
                 >
-                  Retry
+                  {t('common.action.retry')}
                 </button>
               </section>
             ) : visibleHosts.length === 0 ? (
-              <section className="workbench-start" aria-label="Workspace overview">
+              <section
+                className="workbench-start"
+                aria-label={t('console.start.workspaceOverview')}
+              >
                 <p className="workbench-start__scope">
                   <Folder size={13} aria-hidden="true" />
-                  <span>Projects</span>
+                  <span>{t('common.label.projects')}</span>
                   <span aria-hidden="true">·</span>
                   <Monitor size={13} aria-hidden="true" />
-                  <span>{hosts.length === 0 ? 'No host' : scopeHostName}</span>
+                  <span>{hosts.length === 0 ? t('console.start.noHost') : scopeHostName}</span>
                 </p>
-                <h1>{hosts.length === 0 ? 'No hosts configured' : 'No active hosts'}</h1>
+                <h1>
+                  {hosts.length === 0
+                    ? t('console.start.noHostsConfigured')
+                    : t('console.start.noActiveHosts')}
+                </h1>
                 <p className="workbench-start__detail">
                   {hosts.length === 0
-                    ? 'Set up this computer to use the local Codex runtime, or add a host.'
-                    : 'Enable a host, or set up this computer to start a session.'}
+                    ? t('console.start.detailLocal')
+                    : t('console.start.detailEnable')}
                 </p>
                 <button
                   type="button"
@@ -1922,21 +1967,21 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                   onClick={() => void setUpLocalHost()}
                 >
                   {localSetupBusy ? <Spinner /> : null}
-                  Set up this computer
+                  {t('console.start.setupLocal')}
                 </button>
               </section>
             ) : logicalProjects.length === 0 ? (
-              <section className="workbench-start" aria-label="Import projects">
+              <section className="workbench-start" aria-label={t('console.start.importTitle')}>
                 <p className="workbench-start__scope">
                   <Folder size={13} aria-hidden="true" />
-                  <span>Projects</span>
+                  <span>{t('common.label.projects')}</span>
                   <span aria-hidden="true">·</span>
                   <Monitor size={13} aria-hidden="true" />
                   <span>{scopeHostName}</span>
                 </p>
-                <h1>Import projects</h1>
+                <h1>{t('console.start.importTitle')}</h1>
                 <p className="workbench-start__detail">
-                  Map native projects and session folders into this workspace.
+                  {t('console.start.importDetail')}
                 </p>
                 <button
                   type="button"
@@ -1944,7 +1989,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                   onClick={openProjectImport}
                 >
                   <FolderInput size={12} aria-hidden="true" />
-                  Import projects
+                  {t('common.action.importProjects')}
                 </button>
               </section>
             ) : (
@@ -1968,17 +2013,20 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             />
           ) : (
             <div className="workbench-empty">
-              <section className="workbench-start" aria-label="Service unavailable">
-                <h1>Service unavailable</h1>
+              <section
+                className="workbench-start"
+                aria-label={t('console.start.serviceUnavailable')}
+              >
+                <h1>{t('console.start.serviceUnavailable')}</h1>
                 <p className="workbench-start__detail">
-                  This service is no longer mapped on its Host. Close the tab or reload services.
+                  {t('console.start.serviceDetail')}
                 </p>
                 <button
                   type="button"
                   className="button button--small"
                   onClick={() => workspaceTabs.close(activeTab.id)}
                 >
-                  Close tab
+                  {t('console.start.closeTab')}
                 </button>
               </section>
             </div>
@@ -1996,7 +2044,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           <div className="workbench-empty">
             <span className="session-loading">
               <Spinner />
-              Opening session
+              {t('console.start.openingSession')}
             </span>
           </div>
         ) : (
@@ -2040,7 +2088,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                     onClick={openClaudeTerminal}
                   >
                     <SquareTerminal size={12} aria-hidden="true" />
-                    Open Claude terminal
+                    {t('console.claude.openTerminal')}
                   </button>
                 ) : null}
                 {claudeReadiness.mode === 'needs_binary' ? (
@@ -2052,7 +2100,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                     }}
                   >
                     <Settings size={12} aria-hidden="true" />
-                    Set Claude CLI path
+                    {t('console.claude.setPath')}
                   </button>
                 ) : null}
                 {claudeReadiness.mode === 'needs_workspace' ? (
@@ -2068,8 +2116,8 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                       <Folder size={12} aria-hidden="true" />
                     )}
                     {claudeReadiness.action === 'verify'
-                      ? 'Verify workspace'
-                      : 'Register & verify workspace'}
+                      ? t('console.claude.verifyWorkspace')
+                      : t('console.claude.registerVerify')}
                   </button>
                 ) : null}
                 {claudeWorkspaceError ? (
@@ -2079,8 +2127,8 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             ) : (
               <span className="composer-readonly-detail">
                 {selectedClaude && !sessionLoading
-                  ? 'Claude session detail is unavailable; the terminal stays closed.'
-                  : 'Checking Claude terminal capability...'}
+                  ? t('console.claude.detailUnavailable')
+                  : t('console.claude.checkingCapability')}
               </span>
             )}
           </div>
@@ -2109,7 +2157,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               resizing === 'artifact' ? ' pane-splitter--active' : ''
             }`}
             role="separator"
-            aria-label="Resize artifacts panel"
+            aria-label={t('console.action.resizeArtifact')}
             onPointerDown={(event) => startResize('artifact', event)}
           />
           {panelMode === 'preview' ? (
@@ -2149,7 +2197,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
 
       {hostDialog ? (
         <LazyPanel
-          label="Host settings"
+          label={t('common.action.hostSettings')}
           onClose={() => setHostDialog(null)}
           load={() =>
             import('./HostDialog').then((module) => ({
@@ -2188,7 +2236,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
 
       {newSessionOpen ? (
         <LazyPanel
-          label="New session"
+          label={t('common.action.newSession')}
           onClose={() => {
             setNewSessionOpen(false);
             setNewSessionProjectId(null);
@@ -2280,7 +2328,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
 
       {projectImportOpen ? (
         <LazyPanel
-          label="Import projects"
+          label={t('common.action.importProjects')}
           onClose={() => setProjectImportOpen(false)}
           load={() =>
             import('./ProjectImportDialog').then((module) => ({
@@ -2300,7 +2348,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
 
       {inboxOpen ? (
         <LazyPanel
-          label="Approval inbox"
+          label={t('common.label.approvalInbox')}
           onClose={() => setInboxOpen(false)}
           load={() =>
             import('./ApprovalInboxDialog').then((module) => ({
@@ -2329,7 +2377,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
 
       {delegationReview ? (
         <LazyPanel
-          label="Delegation review"
+          label={t('common.action.review')}
           onClose={() => setDelegationReview(null)}
           load={() =>
             import('./DelegationReviewDialog').then((module) => ({
@@ -2348,7 +2396,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
 
       {delegationComposeOpen ? (
         <LazyPanel
-          label="Delegate task"
+          label={t('settings.security.delegateTask')}
           onClose={() => setDelegationComposeOpen(false)}
           load={() =>
             import('./DelegationComposeDialog').then((module) => ({
@@ -2373,7 +2421,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
 
       {servicesOpen ? (
         <LazyPanel
-          label="Web services"
+          label={t('settings.section.webServices')}
           onClose={() => setServicesOpen(false)}
           load={() =>
             import('./ServicesDialog').then((module) => ({
@@ -2392,7 +2440,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
 
       {forkDialog?.kind === 'create' ? (
         <LazyPanel
-          label="Fork conversation"
+          label={t('console.action.forkConversation')}
           onClose={() => setForkDialog(null)}
           load={() =>
             import('./ForkDialogs').then((module) => ({
@@ -2418,7 +2466,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         />
       ) : forkDialog?.kind === 'details' ? (
         <LazyPanel
-          label="Fork details"
+          label={t('console.action.forkDetails')}
           onClose={() => setForkDialog(null)}
           load={() =>
             import('./ForkDialogs').then((module) => ({

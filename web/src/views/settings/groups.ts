@@ -1,8 +1,10 @@
+import type { MessageKey } from '../../i18n/types';
+
 export type SettingsGroupId = 'hosts' | 'projects' | 'general' | 'diagnostics' | 'security';
 
 export interface SettingsGroupDefinition {
   id: SettingsGroupId;
-  label: string;
+  labelKey: MessageKey;
   meta: string;
   /** Stable section identifiers, one per section rendered in this group. */
   sections: readonly string[];
@@ -11,31 +13,31 @@ export interface SettingsGroupDefinition {
 export const SETTINGS_GROUPS: readonly SettingsGroupDefinition[] = [
   {
     id: 'hosts',
-    label: 'Hosts & CLIs',
+    labelKey: 'settings.group.hosts',
     meta: '4',
     sections: ['hosts', 'agents', 'local-cli', 'web-services'],
   },
   {
     id: 'projects',
-    label: 'Projects',
+    labelKey: 'settings.group.projects',
     meta: '1',
     sections: ['projects-workspaces'],
   },
   {
     id: 'general',
-    label: 'Appearance',
+    labelKey: 'settings.group.general',
     meta: '2',
     sections: ['preferences', 'account'],
   },
   {
     id: 'diagnostics',
-    label: 'Diagnostics',
+    labelKey: 'settings.group.diagnostics',
     meta: '1',
     sections: ['diagnostics'],
   },
   {
     id: 'security',
-    label: 'Security',
+    labelKey: 'settings.group.security',
     meta: '4',
     sections: ['device-pairing', 'remote-entry', 'labs', 'users'],
   },

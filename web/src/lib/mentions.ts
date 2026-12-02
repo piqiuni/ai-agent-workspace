@@ -1,10 +1,11 @@
 import type { MentionCitation, ProviderId } from './api';
+import type { Translator } from '../i18n/store';
 
 export interface MentionChipView {
   title: string;
   source: string;
   preview: string;
-  snapshot: 'Live snapshot' | 'Frozen snapshot';
+  snapshot: string;
   capturedAt: number;
   itemCount: number;
   truncated: boolean;
@@ -23,17 +24,23 @@ function collapse(value: string): string {
 export function mentionChipView(
   citation: MentionCitation,
   hostName?: string | null,
+  t?: Translator['t'],
 ): MentionChipView {
   const previewSource = citation.summary.preview || citation.items[0]?.text || '';
   const preview = collapse(previewSource);
   return {
-    title: collapse(citation.summary.title) || 'Untitled conversation',
+    title:
+      collapse(citation.summary.title) ||
+      (t ? t('composer.picker.untitled') : 'Untitled conversation'),
     source: `${mentionProviderLabel(citation.source.providerId)} · ${
       hostName || citation.source.hostId
     }`,
     preview:
       preview.length > 160 ? `${preview.slice(0, 160).trimEnd()}…` : preview,
-    snapshot: citation.snapshotState === 'frozen' ? 'Frozen snapshot' : 'Live snapshot',
+    snapshot:
+      citation.snapshotState === 'frozen'
+        ? t ? t('composer.snapshot.frozen') : 'Frozen snapshot'
+        : t ? t('composer.snapshot.live') : 'Live snapshot',
     capturedAt: citation.capturedAt,
     itemCount: citation.items.length,
     truncated: citation.truncated,
@@ -44,9 +51,15 @@ export function mentionChipView(
  * AGY does not yet expose the read-only context contract. Codex can send
  * explicit snapshot IDs; neither provider receives pasted transcript text.
  */
-export function mentionSendError(count: number, supported = true): string | null {
+export function mentionSendError(
+  count: number,
+  supported = true,
+  t?: Translator['t'],
+): string | null {
   if (count <= 0) return null;
   return supported
     ? null
-    : 'Conversation citations are not supported by this provider. Remove them to send this draft.';
+    : t
+      ? t('composer.block.citationsUnsupported')
+      : 'Conversation citations are not supported by this provider. Remove them to send this draft.';
 }

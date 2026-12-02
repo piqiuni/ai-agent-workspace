@@ -190,10 +190,10 @@ test("telemetry expiry labels describe the cache window", async () => {
   const { formatTelemetryExpiry } = await import("../../web/src/lib/format.ts");
   const now = 1_700_000_000_000;
   assert.equal(formatTelemetryExpiry(null), "");
-  assert.equal(formatTelemetryExpiry(now + 15_000, now), "expires in 15s");
-  assert.equal(formatTelemetryExpiry(now + 90_000, now), "expires in 2m");
-  assert.equal(formatTelemetryExpiry(now, now), "expired");
-  assert.equal(formatTelemetryExpiry(now, now + 1_000), "expired");
+  assert.equal(formatTelemetryExpiry(now + 15_000, now), "15 秒后过期");
+  assert.equal(formatTelemetryExpiry(now + 90_000, now), "2 分钟后过期");
+  assert.equal(formatTelemetryExpiry(now, now), "已过期");
+  assert.equal(formatTelemetryExpiry(now, now + 1_000), "已过期");
 });
 
 test("host telemetry cache reuses a fresh sample until it expires", async () => {

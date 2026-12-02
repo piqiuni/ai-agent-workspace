@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { WorkspaceTabKind } from '../lib/workspaceTabs';
 import { IconButton } from './ui';
+import { useT, type Translator } from '../i18n/store';
 
 export interface WorkspaceTabItem {
   id: string;
@@ -31,11 +32,11 @@ function KindGlyph({ kind, size = 13 }: { kind: WorkspaceTabKind; size?: number 
   return <Glyph size={size} aria-hidden="true" />;
 }
 
-function statusLabel(item: WorkspaceTabItem): string {
-  if (item.approval) return 'Approval needed';
-  if (item.running) return 'Running';
-  if (item.dormant) return 'Dormant';
-  return 'Idle';
+function statusLabel(item: WorkspaceTabItem, t: Translator['t']): string {
+  if (item.approval) return t('workspace.tabs.statusApproval');
+  if (item.running) return t('workspace.tabs.statusRunning');
+  if (item.dormant) return t('workspace.tabs.statusDormant');
+  return t('workspace.tabs.statusIdle');
 }
 
 export function WorkspaceTabBar({
@@ -55,11 +56,14 @@ export function WorkspaceTabBar({
   onNewSession: () => void;
   onOpenTerminal: () => void;
 }) {
+  const { t } = useT();
   const active = items.find((item) => item.id === activeId) ?? null;
   const hasTerminalTarget = items.some(
     (item) => item.kind !== 'service' && !item.dormant,
   );
-  const terminalLabel = hasTerminalTarget ? 'Open terminal' : 'Open terminal (no session)';
+  const terminalLabel = hasTerminalTarget
+    ? t('common.action.openTerminal')
+    : t('common.action.openTerminalEmpty');
   const [menuOpen, setMenuOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
@@ -85,7 +89,7 @@ export function WorkspaceTabBar({
 
   if (compact) {
     return (
-      <nav className="workspace-tabs workspace-tabs--compact" aria-label="Workspace tabs">
+      <nav className="workspace-tabs workspace-tabs--compact" aria-label={t('common.label.workspaceTabs')}>
         <button
           type="button"
           ref={triggerRef}
@@ -97,10 +101,12 @@ export function WorkspaceTabBar({
         >
           {active ? <KindGlyph kind={active.kind} /> : <MessageSquare size={13} aria-hidden="true" />}
           <span className="workspace-tabs__trigger-title">
-            {active?.title ?? 'No open tab'}
+            {active?.title ?? t('workspace.tabs.noOpen')}
           </span>
           {items.length > 0 ? (
-            <span className="workspace-tabs__trigger-count">{items.length} open</span>
+            <span className="workspace-tabs__trigger-count">
+              {t('workspace.tabs.count', { count: items.length })}
+            </span>
           ) : null}
           {menuOpen ? (
             <ChevronUp size={13} aria-hidden="true" />
@@ -108,11 +114,11 @@ export function WorkspaceTabBar({
             <ChevronDown size={13} aria-hidden="true" />
           )}
         </button>
-        <IconButton icon={Plus} label="New session" onClick={onNewSession} />
+        <IconButton icon={Plus} label={t('common.action.newSession')} onClick={onNewSession} />
         {menuOpen ? (
           <div className="workspace-tab-menu" id="workspace-tab-menu" role="menu">
             {items.length === 0 ? (
-              <div className="workspace-tab-menu__empty">No open tabs</div>
+              <div className="workspace-tab-menu__empty">{t('workspace.tabs.empty')}</div>
             ) : (
               items.map((item) => (
                 <div
@@ -143,15 +149,15 @@ export function WorkspaceTabBar({
                               ? ' workspace-tab__dot--dormant'
                               : ''
                       }`}
-                      title={statusLabel(item)}
-                      aria-label={statusLabel(item)}
+                      title={statusLabel(item, t)}
+                      aria-label={statusLabel(item, t)}
                     />
                   </button>
                   <button
                     type="button"
                     className="workspace-tab-menu__close"
-                    aria-label={`Close ${item.title}`}
-                    title={`Close ${item.title}`}
+                    aria-label={t('workspace.tabs.close', { name: item.title })}
+                    title={t('workspace.tabs.close', { name: item.title })}
                     onClick={() => onClose(item.id)}
                   >
                     <X size={13} aria-hidden="true" />
@@ -166,10 +172,10 @@ export function WorkspaceTabBar({
   }
 
   return (
-    <nav className="workspace-tabs" aria-label="Workspace tabs">
+    <nav className="workspace-tabs" aria-label={t('common.label.workspaceTabs')}>
       <div className="workspace-tabs__scroll" role="tablist">
         {items.length === 0 ? (
-          <span className="workspace-tabs__empty">No open tabs</span>
+          <span className="workspace-tabs__empty">{t('workspace.tabs.empty')}</span>
         ) : (
           items.map((item) => {
             const selected = item.id === activeId;
@@ -201,16 +207,16 @@ export function WorkspaceTabBar({
                             ? ' workspace-tab__dot--dormant'
                             : ''
                     }`}
-                    title={statusLabel(item)}
-                    aria-label={statusLabel(item)}
+                    title={statusLabel(item, t)}
+                    aria-label={statusLabel(item, t)}
                     role="img"
                   />
                 </button>
                 <button
                   type="button"
                   className="workspace-tab__close"
-                  aria-label={`Close ${item.title}`}
-                  title={`Close ${item.title}`}
+                  aria-label={t('workspace.tabs.close', { name: item.title })}
+                  title={t('workspace.tabs.close', { name: item.title })}
                   onClick={() => onClose(item.id)}
                 >
                   <X size={12} aria-hidden="true" />
@@ -221,7 +227,7 @@ export function WorkspaceTabBar({
         )}
       </div>
       <div className="workspace-tabs__actions">
-        <IconButton icon={Plus} label="New session" onClick={onNewSession} />
+        <IconButton icon={Plus} label={t('common.action.newSession')} onClick={onNewSession} />
         <IconButton
           icon={TerminalSquare}
           label={terminalLabel}

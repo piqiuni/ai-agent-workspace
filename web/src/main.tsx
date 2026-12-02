@@ -5,6 +5,7 @@ import './styles/theme.css';
 import './styles/components.css';
 import { configureDesktopRuntime } from './lib/desktop';
 import { initTheme } from './lib/prefs';
+import { initLocale } from './i18n/store';
 
 const root = document.getElementById('root');
 
@@ -13,6 +14,7 @@ if (!root) {
 }
 
 initTheme();
+initLocale();
 
 async function mount(container: HTMLElement): Promise<void> {
   await configureDesktopRuntime();

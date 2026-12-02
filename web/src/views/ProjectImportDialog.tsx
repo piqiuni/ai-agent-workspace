@@ -20,6 +20,7 @@ import {
   type ProjectImportHostGroup,
 } from '../lib/projectImport';
 import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
+import { useT } from '../i18n/store';
 
 function messageOf(cause: unknown, fallback: string): string {
   if (cause instanceof ApiError) return cause.message;
@@ -38,6 +39,7 @@ export function ProjectImportDialog({
   onClose: () => void;
   onImported: (result: ProjectImportResult) => void;
 }) {
+  const { t } = useT();
   const [groups, setGroups] = useState<ProjectImportHostGroup[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
@@ -166,24 +168,28 @@ export function ProjectImportDialog({
         aria-labelledby="project-import-title"
       >
         <header className="dialog-head">
-          <h2 id="project-import-title">Import projects</h2>
+          <h2 id="project-import-title">{t('dialog.projectImport.title')}</h2>
           <div className="dialog-head-meta">
             <FolderInput size={13} aria-hidden="true" />
-            <span>{summary.total} selected</span>
+            <span>{t('dialog.projectImport.selected', { count: summary.total })}</span>
           </div>
-          <IconButton icon={X} label="Close import projects" onClick={onClose} />
+          <IconButton icon={X} label={t('dialog.projectImport.close')} onClick={onClose} />
         </header>
 
         <div className="dialog-body project-import-body">
           {loading ? (
             <div className="settings-loading">
               <Spinner />
-              Loading projects
+              {t('dialog.projectImport.loading')}
             </div>
           ) : (
             <>
               <div className="project-import-target">
-                <div className="project-import-segmented" role="tablist" aria-label="Import target">
+                <div
+                  className="project-import-segmented"
+                  role="tablist"
+                  aria-label={t('dialog.projectImport.target')}
+                >
                   <button
                     type="button"
                     role="tab"
@@ -191,7 +197,7 @@ export function ProjectImportDialog({
                     className={targetMode === 'new' ? 'is-active' : ''}
                     onClick={() => setTargetMode('new')}
                   >
-                    New project
+                    {t('dialog.projectImport.new')}
                   </button>
                   <button
                     type="button"
@@ -201,21 +207,21 @@ export function ProjectImportDialog({
                     disabled={logicalProjects.length === 0}
                     onClick={() => setTargetMode('existing')}
                   >
-                    Existing project
+                    {t('dialog.projectImport.existing')}
                   </button>
                 </div>
                 {targetMode === 'new' ? (
                   <input
                     value={name}
                     maxLength={100}
-                    placeholder="Project name"
-                    aria-label="Project name"
+                    placeholder={t('dialog.projectImport.projectName')}
+                    aria-label={t('dialog.projectImport.projectName')}
                     onChange={(event) => setName(event.target.value)}
                   />
                 ) : (
                   <select
                     value={targetProjectId}
-                    aria-label="Existing project"
+                    aria-label={t('dialog.projectImport.existing')}
                     onChange={(event) => setTargetProjectId(event.target.value)}
                   >
                     {logicalProjects.map((project) => (
@@ -228,7 +234,7 @@ export function ProjectImportDialog({
               </div>
 
               {groups.length === 0 ? (
-                <div className="settings-loading">No Hosts available for import</div>
+                <div className="settings-loading">{t('dialog.projectImport.noHosts')}</div>
               ) : (
                 groups.map((group) => (
                   <section className="project-import-host" key={group.hostId}>
@@ -245,7 +251,9 @@ export function ProjectImportDialog({
                       </div>
                     ))}
                     {group.candidates.length === 0 ? (
-                      <div className="project-import-empty">No project paths reported</div>
+                      <div className="project-import-empty">
+                        {t('dialog.projectImport.noPaths')}
+                      </div>
                     ) : (
                       <div className="project-import-list">
                         {group.candidates.map((candidate) => {
@@ -261,7 +269,9 @@ export function ProjectImportDialog({
                                 type="checkbox"
                                 checked={selected.has(candidate.key)}
                                 disabled={!selectable || busy}
-                                aria-label={`Import ${candidate.name}`}
+                                aria-label={t('dialog.projectImport.importCandidate', {
+                                  name: candidate.name,
+                                })}
                                 onChange={() => toggle(candidate)}
                               />
                               <span className="project-import-row__copy">
@@ -306,11 +316,15 @@ export function ProjectImportDialog({
 
         <footer className="dialog-foot">
           <span className="project-import-preview">
-            Will create {summary.createCount} Workspace{summary.createCount === 1 ? '' : 's'}
-            {summary.reuseCount > 0 ? ` · ${summary.reuseCount} reused` : ''}
+            {summary.reuseCount > 0
+              ? t('dialog.projectImport.previewReused', {
+                  count: summary.createCount,
+                  reused: summary.reuseCount,
+                })
+              : t('dialog.projectImport.preview', { count: summary.createCount })}
           </span>
           <button type="button" className="button button--small" onClick={onClose}>
-            Cancel
+            {t('common.action.cancel')}
           </button>
           <button
             type="button"
@@ -319,7 +333,7 @@ export function ProjectImportDialog({
             onClick={() => void submit()}
           >
             {busy ? <Spinner /> : null}
-            Import
+            {t('common.action.import')}
           </button>
         </footer>
       </div>

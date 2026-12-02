@@ -4,6 +4,7 @@ import { api, ApiError, type Host, type ServiceInfo } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
 import { describeServicePreview } from '../lib/servicePreview';
 import { IconButton, Spinner } from '../components/ui';
+import { useT } from '../i18n/store';
 
 export function ServicesDialog({
   hosts,
@@ -14,6 +15,7 @@ export function ServicesDialog({
   initialHostId: string | null;
   onClose: () => void;
 }) {
+  const { t } = useT();
   const enabled = hosts.filter((host) => host.enabled !== false);
   const [hostId, setHostId] = useState(
     () => initialHostId ?? enabled[0]?.id ?? "",
@@ -37,7 +39,7 @@ export function ServicesDialog({
       const result = await api.services(id);
       setServices(result.services);
     } catch (cause) {
-      setError(messageOf(cause, 'Could not load services'));
+      setError(messageOf(cause, t('dialog.services.error.load')));
     } finally {
       setLoading(false);
     }
@@ -54,7 +56,7 @@ export function ServicesDialog({
   const create = async () => {
     const numericPort = Number(port);
     if (!hostId || !Number.isInteger(numericPort) || numericPort < 1 || numericPort > 65535) {
-      setError('Port must be between 1 and 65535');
+      setError(t('dialog.services.error.port'));
       return;
     }
     setBusy(true);
@@ -68,7 +70,7 @@ export function ServicesDialog({
       setPreviewFor(result.service);
       setLabel('');
     } catch (cause) {
-      setError(messageOf(cause, 'Could not open the service'));
+      setError(messageOf(cause, t('dialog.services.error.open')));
     } finally {
       setBusy(false);
     }
@@ -82,7 +84,7 @@ export function ServicesDialog({
       setServices((current) => current.filter((entry) => entry.id !== service.id));
       setPreviewFor((current) => current?.id === service.id ? null : current);
     } catch (cause) {
-      setError(messageOf(cause, 'Could not remove the service'));
+      setError(messageOf(cause, t('dialog.services.error.remove')));
     } finally {
       setBusy(false);
     }
@@ -90,17 +92,24 @@ export function ServicesDialog({
 
   return (
     <div className="dialog-layer" role="presentation">
-      <div className="dialog services-dialog" role="dialog" aria-modal="true" aria-label="Web services">
+      <div
+        className="dialog services-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('dialog.services.title')}
+      >
         <header className="dialog-head">
           <Globe size={14} aria-hidden="true" />
-          <h2>Web services</h2>
+          <h2>{t('dialog.services.title')}</h2>
           <div className="dialog-head-meta" />
-          <IconButton icon={X} label="Close web services" onClick={onClose} />
+          <IconButton icon={X} label={t('dialog.services.close')} onClick={onClose} />
         </header>
 
         <div className="dialog-body">
           <div className="form-row">
-            <label className="field-label" htmlFor="service-host">Host</label>
+            <label className="field-label" htmlFor="service-host">
+              {t('dialog.services.host')}
+            </label>
             <select
               id="service-host"
               value={hostId}
@@ -118,14 +127,14 @@ export function ServicesDialog({
             <input
               value={port}
               inputMode="numeric"
-              placeholder="Port"
-              aria-label="Service port"
+              placeholder={t('dialog.services.port')}
+              aria-label={t('dialog.services.port')}
               onChange={(event) => setPort(event.target.value)}
             />
             <input
               value={label}
-              placeholder="Label"
-              aria-label="Service label"
+              placeholder={t('dialog.services.label')}
+              aria-label={t('dialog.services.label')}
               onChange={(event) => setLabel(event.target.value)}
             />
           </div>
@@ -146,9 +155,9 @@ export function ServicesDialog({
 
           <div className="service-list">
             {loading ? (
-              <div className="settings-loading">Loading services</div>
+              <div className="settings-loading">{t('dialog.services.loading')}</div>
             ) : services.length === 0 ? (
-              <div className="settings-loading">No mapped services</div>
+              <div className="settings-loading">{t('dialog.services.empty')}</div>
             ) : (
               services.map((service) => (
                 <div className="service-row" key={service.id}>
@@ -167,7 +176,7 @@ export function ServicesDialog({
                   </button>
                   <IconButton
                     icon={Trash2}
-                    label={`Remove ${service.label}`}
+                    label={t('dialog.services.remove', { name: service.label })}
                     variant="danger"
                     onClick={() => void remove(service)}
                   />
@@ -204,6 +213,7 @@ function PreviewConfirm({
   onCancel: () => void;
   onOpen: (url: string) => void;
 }) {
+  const { t } = useT();
   const preview = describeServicePreview(service, host);
   const url = preview.previewUrl
     ? new URL(preview.previewUrl, window.location.origin).toString()
@@ -212,11 +222,13 @@ function PreviewConfirm({
     <section className="service-preview-confirm">
       <div className="service-preview-head">
         <span className={`chip ${preview.mode === 'hostname' ? 'chip--ok' : 'chip--warn'}`}>
-          {preview.mode === 'hostname' ? 'Hosted' : 'Hub path'}
+          {preview.mode === 'hostname'
+            ? t('dialog.services.hosted')
+            : t('dialog.services.hubPath')}
         </span>
         <span className="service-preview-title">{service.label}</span>
         <span className="service-preview-url" title={preview.displayUrl}>
-          {preview.displayUrl || 'Preview unavailable'}
+          {preview.displayUrl || t('dialog.services.previewUnavailable')}
         </span>
       </div>
       <ul className="service-preview-warnings">
@@ -231,7 +243,7 @@ function PreviewConfirm({
       ) : null}
       <div className="service-preview-actions">
         <button type="button" className="button button--small button--ghost" onClick={onCancel}>
-          Cancel
+          {t('common.action.cancel')}
         </button>
         <button
           type="button"
@@ -240,7 +252,9 @@ function PreviewConfirm({
           onClick={() => onOpen(url)}
         >
           <ExternalLink size={12} aria-hidden="true" />
-          {preview.navigable ? 'Open preview' : 'Preview unavailable'}
+          {preview.navigable
+            ? t('dialog.services.openPreview')
+            : t('dialog.services.previewUnavailable')}
         </button>
       </div>
     </section>

@@ -1,3 +1,6 @@
+import { formatExpiry, formatRelativeTime } from '../i18n/format';
+import { getLocale } from '../i18n/store';
+
 export function formatBytes(bytes: number | null | undefined): string {
   if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) {
     return '';
@@ -44,11 +47,7 @@ export function formatRelative(timestamp: number | null | undefined): string {
   const date = new Date(normalized);
   if (Number.isNaN(date.getTime())) return '';
   const delta = Date.now() - normalized;
-  if (delta < 45_000) return 'now';
-  if (delta < 3_600_000) return `${Math.max(1, Math.round(delta / 60_000))}m`;
-  if (delta < 86_400_000) return `${Math.round(delta / 3_600_000)}h`;
-  if (delta < 7 * 86_400_000) return `${Math.round(delta / 86_400_000)}d`;
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return formatRelativeTime(delta);
 }
 
 export function formatClock(timestamp: number | null | undefined): string {
@@ -56,7 +55,7 @@ export function formatClock(timestamp: number | null | undefined): string {
   if (normalized === null) return '';
   const date = new Date(normalized);
   if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  return date.toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit' });
 }
 
 /** Human label for a telemetry cache window. Empty when the host never sampled. */
@@ -67,10 +66,7 @@ export function formatTelemetryExpiry(
   const normalized = normalizeTimestamp(expiresAt);
   if (normalized === null) return '';
   const remaining = normalized - now;
-  if (remaining <= 0) return 'expired';
-  const seconds = Math.ceil(remaining / 1000);
-  if (seconds < 60) return `expires in ${seconds}s`;
-  return `expires in ${Math.ceil(seconds / 60)}m`;
+  return formatExpiry(remaining);
 }
 
 export function shortId(id: string, length = 8): string {
@@ -137,3 +133,4 @@ export function secondsSince(timestamp: number | null, now = Date.now()): number
   if (timestamp === null) return 0;
   return Math.max(0, now - timestamp);
 }
+

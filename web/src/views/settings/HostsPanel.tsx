@@ -20,20 +20,31 @@ import {
 import { formatRelative } from '../../lib/format';
 import type { Host } from '../../lib/api';
 import { TELEMETRY_LABELS, type SettingsPanelProps, shortVersion } from './view';
+import { useT } from '../../i18n/store';
+import type { MessageKey } from '../../i18n/types';
+
+const TELEMETRY_KEYS: Record<string, MessageKey> = {
+  fresh: 'settings.hosts.telemetryFresh',
+  stale: 'settings.hosts.telemetryStale',
+  offline: 'settings.hosts.telemetryOffline',
+  unsupported: 'settings.hosts.telemetryUnknown',
+  error: 'settings.hosts.telemetryError',
+};
 
 export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
+  const { t } = useT();
   return (
     <>
       <section className="settings-section" data-settings-section="hosts">
         <div className="settings-section-head">
           <Server size={13} aria-hidden="true" />
-          <h3 className="settings-section-title">Hosts</h3>
+          <h3 className="settings-section-title">{t('settings.section.hosts')}</h3>
           <span className="settings-section-count">
-            {environmentSummaryLabel(snapshot.hostCounts)}
+            {environmentSummaryLabel(snapshot.hostCounts, t)}
           </span>
           <IconButton
             icon={RefreshCw}
-            label="Refresh resources"
+            label={t('common.action.refreshResources')}
             disabled={snapshot.samplingResources}
             onClick={actions.sampleResources}
           />
@@ -43,7 +54,7 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
             onClick={actions.onAddHost}
           >
             <Plus size={12} aria-hidden="true" />
-            Add host
+            {t('common.action.addHostShort')}
           </button>
           <button
             type="button"
@@ -51,11 +62,11 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
             onClick={actions.onImportSshConfig}
           >
             <FileDown size={12} aria-hidden="true" />
-            Import from SSH config
+            {t('common.action.importSshConfig')}
           </button>
         </div>
         {snapshot.displayHosts.length === 0 ? (
-          <div className="settings-loading">No hosts yet</div>
+          <div className="settings-loading">{t('settings.hosts.empty')}</div>
         ) : (
           <div className="host-list">
             {snapshot.displayHosts.map((current, index) => {
@@ -64,9 +75,9 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
               const host: Host = snapshot.hosts[index] ?? current;
               const enabled = current.enabled !== false;
               const sample = snapshot.telemetry[host.id];
-              const metrics = resourceMetrics(sample ?? null);
+              const metrics = resourceMetrics(sample ?? null, t);
               const telemetryStatus = effectiveTelemetryStatus(sample);
-              const probe = probeSummary(snapshot.probes[host.id] ?? null);
+              const probe = probeSummary(snapshot.probes[host.id] ?? null, t);
               const trouble = hostTrouble(current);
               return (
                 <div
@@ -83,12 +94,12 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                           enabled && current.status === 'online' ? ' chip--ok' : ''
                         }`}
                       >
-                        {enabled ? current.status : 'disabled'}
+                        {enabled ? current.status : t('settings.hosts.disabled')}
                       </span>
                       <span className="muted" title={current.serverVersion ?? undefined}>
                         {enabled
                           ? shortVersion(current.serverVersion) ?? ''
-                          : 'hidden from rail'}
+                          : t('settings.hosts.hiddenFromRail')}
                       </span>
                       {trouble ? (
                         <span className="chip chip--warn" title={trouble.detail}>
@@ -109,17 +120,19 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                           <span
                             className={`telemetry-status telemetry-status--${telemetryStatus}`}
                           >
-                            {TELEMETRY_LABELS[telemetryStatus] ?? telemetryStatus}
+                            {TELEMETRY_KEYS[telemetryStatus]
+                              ? t(TELEMETRY_KEYS[telemetryStatus])
+                              : TELEMETRY_LABELS[telemetryStatus] ?? telemetryStatus}
                           </span>
                         ) : snapshot.samplingResources ? (
                           <span className="muted">
-                            <Spinner size={10} /> Sampling resources
+                            <Spinner size={10} /> {t('settings.hosts.sampling')}
                           </span>
                         ) : (
                           <span className="muted">
                             {sample === null
-                              ? 'Resources unavailable'
-                              : 'Resources not sampled'}
+                              ? t('settings.hosts.resourcesUnavailable')
+                              : t('settings.hosts.resourcesNotSampled')}
                           </span>
                         )}
                         {metrics.map((metric) => (
@@ -129,7 +142,9 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                         ))}
                         {sample?.sampledAt ? (
                           <span className="muted">
-                            sampled {formatRelative(sample.sampledAt)}
+                            {t('common.label.sampledAt', {
+                              value: formatRelative(sample.sampledAt),
+                            })}
                           </span>
                         ) : null}
                         {telemetryStatus && telemetryStatus !== 'fresh' && sample?.error ? (
@@ -158,7 +173,7 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                   {enabled ? (
                     <IconButton
                       icon={RefreshCw}
-                      label={`Probe ${current.name}`}
+                      label={t('common.action.probeHost', { name: current.name })}
                       disabled={snapshot.probeBusyId !== null}
                       onClick={() => actions.probeHost(host, current)}
                     />
@@ -167,8 +182,14 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                     type="button"
                     className={`toggle${enabled ? ' is-on' : ''}`}
                     aria-pressed={enabled}
-                    aria-label={`${enabled ? 'Disable' : 'Enable'} ${current.name}`}
-                    title={enabled ? 'Disable host' : 'Enable host'}
+                    aria-label={
+                      enabled
+                        ? t('common.action.disableHostNamed', { name: current.name })
+                        : t('common.action.enableHostNamed', { name: current.name })
+                    }
+                    title={
+                      enabled ? t('common.action.disableHost') : t('common.action.enableHost')
+                    }
                     disabled={snapshot.busy}
                     onClick={() => actions.toggleHost(host, current)}
                   >
@@ -176,7 +197,7 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                   </button>
                   <IconButton
                     icon={Pencil}
-                    label={`Edit ${current.name}`}
+                    label={t('common.action.editHost', { name: current.name })}
                     onClick={() => actions.onEditHost(current)}
                   />
                 </div>
@@ -189,11 +210,11 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
       <section className="settings-section" data-settings-section="agents">
         <div className="settings-section-head">
           <Bot size={13} aria-hidden="true" />
-          <h3 className="settings-section-title">Agents</h3>
+          <h3 className="settings-section-title">{t('settings.section.agents')}</h3>
           <span className="settings-section-count">{snapshot.agents.length}</span>
         </div>
         {snapshot.agents.length === 0 ? (
-          <div className="settings-loading">No agents paired</div>
+          <div className="settings-loading">{t('settings.hosts.noAgents')}</div>
         ) : (
           <div className="host-list">
             {snapshot.agents.map((agent) => (
@@ -202,9 +223,13 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                 <div className="host-copy">
                   <div className="host-name">{agent.name}</div>
                   <div className="host-meta">
-                    <span className="chip">{agent.hosts} hosts</span>
+                    <span className="chip">
+                      {t('settings.hosts.agentHosts', { count: agent.hosts })}
+                    </span>
                     <span className={`chip${agent.online ? ' chip--ok' : ''}`}>
-                      {agent.online ? 'online' : 'offline'}
+                      {agent.online
+                        ? t('settings.hosts.agentOnline')
+                        : t('settings.hosts.agentOffline')}
                     </span>
                     {agent.lastSeenAt ? (
                       <span className="muted">{formatRelative(agent.lastSeenAt)}</span>
@@ -213,7 +238,7 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                 </div>
                 <IconButton
                   icon={Trash2}
-                  label={`Revoke ${agent.name}`}
+                  label={t('common.action.revokeAgentNamed', { name: agent.name })}
                   variant="danger"
                   onClick={() => actions.setRevokeAgentFor(agent.id)}
                 />
@@ -223,13 +248,13 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
         )}
         {snapshot.revokeAgentFor ? (
           <div className="confirm-bar">
-            <span>Revoke this agent? Its hosts will disappear.</span>
+            <span>{t('settings.hosts.revokeAgentConfirm')}</span>
             <button
               type="button"
               className="button button--small"
               onClick={() => actions.setRevokeAgentFor(null)}
             >
-              Cancel
+              {t('common.action.cancel')}
             </button>
             <button
               type="button"
@@ -237,15 +262,15 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
               disabled={snapshot.busy}
               onClick={() => actions.revokeAgent(snapshot.revokeAgentFor!)}
             >
-              Revoke
+              {t('common.action.revoke')}
             </button>
           </div>
         ) : null}
         <div className="create-agent">
           <input
             value={snapshot.agentName}
-            placeholder="Agent name"
-            aria-label="Agent name"
+            placeholder={t('settings.hosts.agentName')}
+            aria-label={t('settings.hosts.agentName')}
             onChange={(event) => actions.setAgentName(event.target.value)}
           />
           <button
@@ -255,7 +280,7 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
             onClick={actions.createAgent}
           >
             <Plus size={12} aria-hidden="true" />
-            Create token
+            {t('common.action.createToken')}
           </button>
         </div>
         {snapshot.agentToken ? (
@@ -268,7 +293,7 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                 onClick={actions.copyToken}
               >
                 <Copy size={12} aria-hidden="true" />
-                {snapshot.copied ? 'Copied' : 'Copy'}
+                {snapshot.copied ? t('common.action.copied') : t('common.action.copy')}
               </button>
             </div>
             <code className="agent-token-value">{snapshot.agentToken.token}</code>
@@ -279,12 +304,14 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
       <section className="settings-section" data-settings-section="local-cli">
         <div className="settings-section-head">
           <Bot size={13} aria-hidden="true" />
-          <h3 className="settings-section-title">Local CLI</h3>
+          <h3 className="settings-section-title">{t('settings.section.localCli')}</h3>
         </div>
         <div className="settings-pref-row settings-cli-head">
-          <span className="settings-pref-label">Local CLI</span>
+          <span className="settings-pref-label">{t('settings.section.localCli')}</span>
           <span className="settings-pref-state">
-            {snapshot.localCliHost ? snapshot.localCliHost.name : 'No enabled local Host'}
+            {snapshot.localCliHost
+              ? snapshot.localCliHost.name
+              : t('settings.hosts.localCliNone')}
           </span>
           {snapshot.localCliHost ? (
             <>
@@ -299,7 +326,7 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                 ) : (
                   <RefreshCw size={12} aria-hidden="true" />
                 )}
-                Check again
+                {t('common.action.checkAgain')}
               </button>
               <button
                 type="button"
@@ -307,13 +334,16 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                 onClick={() => actions.onEditHost(snapshot.localCliHost!)}
               >
                 <Pencil size={12} aria-hidden="true" />
-                Host settings
+                {t('common.action.hostSettings')}
               </button>
             </>
           ) : null}
         </div>
         {snapshot.localCliRows.length > 0 ? (
-          <div className="remote-entry-list local-cli-list" aria-label="Local CLI">
+            <div
+              className="remote-entry-list local-cli-list"
+              aria-label={t('common.label.localCli')}
+            >
             {snapshot.localCliRows.map((row) => (
               <div
                 className="remote-entry-row local-cli-row"
@@ -332,7 +362,7 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
           </div>
         ) : (
           <p className="settings-note">
-            Enable a Local Host to check Codex, Claude, and AGY on this computer.
+            {t('settings.hosts.localCliHint')}
           </p>
         )}
       </section>
@@ -340,17 +370,17 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
       <section className="settings-section" data-settings-section="web-services">
         <div className="settings-section-head">
           <Globe size={13} aria-hidden="true" />
-          <h3 className="settings-section-title">Web services</h3>
+          <h3 className="settings-section-title">{t('settings.section.webServices')}</h3>
         </div>
         <div className="settings-pref-row">
-          <span className="settings-pref-label">Services</span>
+          <span className="settings-pref-label">{t('settings.section.webServices')}</span>
           <button
             type="button"
             className="button button--small button--ghost settings-head-action"
             onClick={() => actions.setServicesOpen(true)}
           >
             <Globe size={12} aria-hidden="true" />
-            Open service
+            {t('common.action.openService')}
           </button>
         </div>
       </section>

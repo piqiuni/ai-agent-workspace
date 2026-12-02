@@ -1,5 +1,6 @@
 import type { Host, HostTelemetry, ProbeResult } from './api';
 import { formatBytes } from './format';
+import type { Translator } from '../i18n/store';
 
 export type EnvironmentTone = 'ok' | 'warn' | 'bad' | 'idle';
 
@@ -31,13 +32,36 @@ export function environmentCounts(hosts: Host[]): EnvironmentCounts {
  * One-line overview for the Hosts header. Disabled hosts are hidden from the
  * rail, so they are reported separately instead of diluting the online ratio.
  */
-export function environmentSummaryLabel(counts: EnvironmentCounts): string {
-  if (counts.total === 0) return '0';
+export function environmentSummaryLabel(
+  counts: EnvironmentCounts,
+  t?: Translator['t'],
+): string {
+  if (counts.total === 0) return t ? t('settings.hosts.summaryZero') : '0';
   const enabled = counts.total - counts.disabled;
-  if (enabled === 0) return `${counts.disabled} disabled`;
-  const parts = [`${counts.online}/${enabled} online`];
-  if (counts.attention > 0) parts.push(`${counts.attention} need attention`);
-  if (counts.disabled > 0) parts.push(`${counts.disabled} disabled`);
+  if (enabled === 0) {
+    return t
+      ? t('settings.hosts.summaryDisabled', { count: counts.disabled })
+      : `${counts.disabled} disabled`;
+  }
+  const parts = [
+    t
+      ? t('settings.hosts.summaryOnline', { online: counts.online, enabled })
+      : `${counts.online}/${enabled} online`,
+  ];
+  if (counts.attention > 0) {
+    parts.push(
+      t
+        ? t('settings.hosts.summaryAttention', { count: counts.attention })
+        : `${counts.attention} need attention`,
+    );
+  }
+  if (counts.disabled > 0) {
+    parts.push(
+      t
+        ? t('settings.hosts.summaryDisabledPart', { count: counts.disabled })
+        : `${counts.disabled} disabled`,
+    );
+  }
   return parts.join(' · ');
 }
 
@@ -57,7 +81,10 @@ function percentOf(value: number): number {
  * Resource metrics the UI may show for a telemetry snapshot. Null samples stay
  * absent instead of rendering a fake 0% reading.
  */
-export function resourceMetrics(telemetry: HostTelemetry | null): EnvironmentMetric[] {
+export function resourceMetrics(
+  telemetry: HostTelemetry | null,
+  t?: Translator['t'],
+): EnvironmentMetric[] {
   if (!telemetry) return [];
   const metrics: EnvironmentMetric[] = [];
   if (telemetry.cpuPercent !== null) {
@@ -71,7 +98,7 @@ export function resourceMetrics(telemetry: HostTelemetry | null): EnvironmentMet
   if (telemetry.memory) {
     metrics.push({
       key: 'memory',
-      label: 'Memory',
+      label: t ? t('settings.hosts.metricMemory') : 'Memory',
       percent: percentOf(telemetry.memory.percent),
       detail: `${formatBytes(telemetry.memory.usedBytes)} / ${formatBytes(telemetry.memory.totalBytes)}`,
     });
@@ -79,7 +106,7 @@ export function resourceMetrics(telemetry: HostTelemetry | null): EnvironmentMet
   if (telemetry.disk) {
     metrics.push({
       key: 'disk',
-      label: 'Disk',
+      label: t ? t('settings.hosts.metricDisk') : 'Disk',
       percent: percentOf(telemetry.disk.percent),
       detail: `${formatBytes(telemetry.disk.usedBytes)} / ${formatBytes(telemetry.disk.totalBytes)}`,
     });
@@ -103,13 +130,47 @@ export interface ProbeSummary {
   detail: string;
 }
 
-export function probeSummary(probe: ProbeResult | null): ProbeSummary | null {
+export function probeSummary(
+  probe: ProbeResult | null,
+  t?: Translator['t'],
+): ProbeSummary | null {
   if (!probe) return null;
   const detail = probe.detail ?? '';
-  if (probe.disabled) return { tone: 'warn', label: 'Disabled', detail };
-  if (probe.ok) return { tone: 'ok', label: 'Reachable', detail };
-  const label = probe.kind ? PROBE_KIND_LABELS[probe.kind] ?? 'Unreachable' : 'Unreachable';
+  if (probe.disabled) {
+    return {
+      tone: 'warn',
+      label: t ? t('settings.hosts.probeDisabled') : 'Disabled',
+      detail,
+    };
+  }
+  if (probe.ok) {
+    return { tone: 'ok', label: t ? t('settings.hosts.probeReachable') : 'Reachable', detail };
+  }
+  const fallback = probe.kind ? PROBE_KIND_LABELS[probe.kind] ?? 'Unreachable' : 'Unreachable';
+  const label = t ? probeLabel(probe.kind, t) : fallback;
   return { tone: 'bad', label, detail };
+}
+
+function probeLabel(
+  kind: string | undefined,
+  t: Translator['t'],
+): string {
+  switch (kind) {
+    case 'disabled':
+      return t('settings.hosts.probeDisabled');
+    case 'auth-required':
+      return t('settings.hosts.probeLoginRequired');
+    case 'timeout':
+      return t('settings.hosts.probeTimeout');
+    case 'cli-missing':
+      return t('settings.hosts.probeCliMissing');
+    case 'protocol-error':
+      return t('settings.hosts.probeProtocolError');
+    case 'internal':
+      return t('settings.hosts.probeFailed');
+    default:
+      return t('settings.hosts.probeUnreachable');
+  }
 }
 
 /**

@@ -63,6 +63,7 @@ import type {
   SettingsPanelActions,
   SettingsPanelSnapshot,
 } from './settings/types';
+import { getLocale, setLocale, useT } from '../i18n/store';
 
 export function SettingsDrawer({
   user,
@@ -97,6 +98,7 @@ export function SettingsDrawer({
   onDelegateTask: () => void;
   initialGroup?: SettingsGroupId;
 }) {
+  const { t } = useT();
   const admin = user.role === 'admin';
   const [group, setGroup] = useState<SettingsGroupId>(() =>
     isSettingsGroupId(initialGroup) ? initialGroup : DEFAULT_SETTINGS_GROUP,
@@ -222,7 +224,9 @@ export function SettingsDrawer({
         }
       }
     } catch (cause) {
-      setError(messageOf(cause, `Could not update ${host.name}`));
+      setError(
+        messageOf(cause, t('settings.error.updateHost', { name: host.name })),
+      );
     } finally {
       setBusy(false);
     }
@@ -277,7 +281,9 @@ export function SettingsDrawer({
         setTelemetry((current) => ({ ...current, [host.id]: null }));
       }
     } catch (cause) {
-      setError(messageOf(cause, `Could not probe ${host.name}`));
+      setError(
+        messageOf(cause, t('settings.error.probeHost', { name: host.name })),
+      );
     } finally {
       setProbeBusyId(null);
     }
@@ -298,7 +304,9 @@ export function SettingsDrawer({
         if (active) setRemoteEntry(entry);
       })
       .catch((cause: unknown) => {
-        if (active) setRemoteEntryError(messageOf(cause, 'Could not load remote entry status'));
+        if (active) {
+          setRemoteEntryError(messageOf(cause, t('settings.error.loadRemoteEntry')));
+        }
       });
     return () => {
       active = false;
@@ -313,7 +321,9 @@ export function SettingsDrawer({
         if (active) setDevicePairing(descriptor);
       })
       .catch((cause: unknown) => {
-        if (active) setDevicePairingError(messageOf(cause, 'Could not load device pairing status'));
+        if (active) {
+          setDevicePairingError(messageOf(cause, t('settings.error.loadDevicePairing')));
+        }
       });
     return () => {
       active = false;
@@ -329,8 +339,8 @@ export function SettingsDrawer({
     } catch (cause) {
       setDevicePairingError(
         cause instanceof ApiError
-          ? pairingIntentError(cause.status, cause.message)
-          : messageOf(cause, 'Could not create a pairing intent'),
+          ? pairingIntentError(cause.status, cause.message, t)
+          : messageOf(cause, t('settings.error.createPairingIntent')),
       );
     } finally {
       setPairingBusy(false);
@@ -357,7 +367,7 @@ export function SettingsDrawer({
       setAgentName('Local agent');
       setCopied(false);
     } catch (cause) {
-      setError(messageOf(cause, 'Could not create an agent'));
+      setError(messageOf(cause, t('settings.error.createAgent')));
     } finally {
       setBusy(false);
     }
@@ -371,7 +381,7 @@ export function SettingsDrawer({
       setAgents((current) => current.filter((entry) => entry.id !== id));
       setRevokeAgentFor(null);
     } catch (cause) {
-      setError(messageOf(cause, 'Could not revoke the agent'));
+      setError(messageOf(cause, t('settings.error.revokeAgent')));
     } finally {
       setBusy(false);
     }
@@ -394,13 +404,13 @@ export function SettingsDrawer({
     setGatewayError('');
     try {
       const status = await desktopBridge.restartGateway();
-      if (!status) throw new Error('Gateway did not report a status');
+      if (!status) throw new Error(t('settings.error.gatewayNoStatus'));
       setGatewayStatus(status);
       if (status.phase === 'failed') {
-        setGatewayError(status.message ?? 'Gateway restart failed');
+        setGatewayError(status.message ?? t('settings.error.gatewayRestartFailed'));
       }
     } catch (cause) {
-      setGatewayError(messageOf(cause, 'Could not restart Gateway'));
+      setGatewayError(messageOf(cause, t('settings.error.restartGateway')));
     } finally {
       setGatewayBusy(false);
     }
@@ -410,11 +420,11 @@ export function SettingsDrawer({
     setLogsError('');
     const result = await desktopBridge.openLogsDir();
     if (!result) {
-      setLogsError('Logs are only available in the desktop app');
+      setLogsError(t('settings.error.logsDesktopOnly'));
       return;
     }
     if (!result.ok) {
-      setLogsError(result.error?.message ?? 'Could not open the logs folder');
+      setLogsError(result.error?.message ?? t('settings.error.openLogs'));
     }
   };
 
@@ -423,9 +433,9 @@ export function SettingsDrawer({
     setQuitError('');
     try {
       const accepted = await desktopBridge.quitApp();
-      if (!accepted) setQuitError('Quit is only available in the desktop app');
+      if (!accepted) setQuitError(t('settings.error.quitDesktopOnly'));
     } catch (cause) {
-      setQuitError(messageOf(cause, 'Could not quit the app'));
+      setQuitError(messageOf(cause, t('settings.error.quit')));
     } finally {
       setQuitBusy(false);
     }
@@ -440,7 +450,7 @@ export function SettingsDrawer({
         if (active) setUsers(result.users);
       })
       .catch((cause: unknown) => {
-        if (active) setError(messageOf(cause, 'Could not load users'));
+        if (active) setError(messageOf(cause, t('settings.error.loadUsers')));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -457,14 +467,14 @@ export function SettingsDrawer({
       await api.logout();
       onSignedOut();
     } catch (cause) {
-      setError(messageOf(cause, 'Could not sign out'));
+      setError(messageOf(cause, t('settings.error.signOut')));
       setBusy(false);
     }
   };
 
   const createUser = async () => {
     if (!username.trim() || !password) {
-      setError('Username and password are required');
+      setError(t('settings.security.usersRequired'));
       return;
     }
     setBusy(true);
@@ -476,7 +486,7 @@ export function SettingsDrawer({
       setPassword('');
       setRole('member');
     } catch (cause) {
-      setError(messageOf(cause, 'Could not create user'));
+      setError(messageOf(cause, t('settings.error.createUser')));
     } finally {
       setBusy(false);
     }
@@ -491,7 +501,7 @@ export function SettingsDrawer({
       setPasswordFor(null);
       setNewPassword('');
     } catch (cause) {
-      setError(messageOf(cause, 'Could not change password'));
+      setError(messageOf(cause, t('settings.error.changePassword')));
     } finally {
       setBusy(false);
     }
@@ -506,18 +516,18 @@ export function SettingsDrawer({
       setUsers((current) => current.filter((item) => item.id !== deleteFor));
       setDeleteFor(null);
     } catch (cause) {
-      setError(messageOf(cause, 'Could not delete user'));
+      setError(messageOf(cause, t('settings.error.deleteUser')));
     } finally {
       setBusy(false);
     }
   };
 
-  const pairingView = devicePairing ? describeDevicePairingView(devicePairing) : null;
-  const diagnostics = describeDiagnostics(gatewayStatus, desktopBridge.hasNativeShell);
+  const pairingView = devicePairing ? describeDevicePairingView(devicePairing, Date.now(), t) : null;
+  const diagnostics = describeDiagnostics(gatewayStatus, desktopBridge.hasNativeShell, t);
   const localCliRows = describeLocalCliRows(localCliHost, localCliProbes, {
     loading: localCliBusy,
     failed: localCliFailed,
-  });
+  }, t);
 
   const snapshot: SettingsPanelSnapshot = {
     user,
@@ -549,6 +559,7 @@ export function SettingsDrawer({
     deleteFor,
     fontPreset,
     themeMode,
+    locale: getLocale(),
     attentionMuted,
     diagnostics,
     pairingView,
@@ -603,6 +614,7 @@ export function SettingsDrawer({
       setThemeMode(mode);
       setThemeModeState(mode);
     },
+    setLocale,
     setAttentionMuted: (muted) => {
       saveAttentionMuted(muted);
       setAttentionMutedState(muted);
@@ -637,13 +649,13 @@ export function SettingsDrawer({
         className="settings-drawer"
         role="dialog"
         aria-modal="true"
-        aria-label="Settings"
+        aria-label={t('settings.title')}
         ref={dialogRef}
         onKeyDown={onKeyDown}
       >
         <header className="settings-head">
-          <h2 tabIndex={-1}>Settings</h2>
-          <IconButton icon={X} label="Close settings" onClick={close} />
+          <h2 tabIndex={-1}>{t('settings.title')}</h2>
+          <IconButton icon={X} label={t('common.action.closeSettings')} onClick={close} />
         </header>
 
         <div className="settings-body">
@@ -653,7 +665,7 @@ export function SettingsDrawer({
               className="settings-panel"
               id="settings-panel"
               role="tabpanel"
-              aria-label={groupDefinition.label}
+              aria-label={t(groupDefinition.labelKey)}
             >
               {panel}
             </div>
@@ -663,7 +675,7 @@ export function SettingsDrawer({
       </aside>
       {servicesOpen ? (
         <LazyPanel
-          label="Web services"
+          label={t('settings.section.webServices')}
           onClose={() => setServicesOpen(false)}
           load={() =>
             import('./ServicesDialog').then((module) => ({
@@ -681,7 +693,7 @@ export function SettingsDrawer({
       ) : null}
       {delegationReviewOpen ? (
         <LazyPanel
-          label="Delegation review"
+          label={t('common.action.review')}
           onClose={() => setDelegationReviewOpen(false)}
           load={() =>
             import('./DelegationReviewDialog').then((module) => ({

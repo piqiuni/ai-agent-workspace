@@ -3,6 +3,9 @@ import test from 'node:test';
 import * as React from 'react';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { setLocale } from '../src/i18n/store';
+
+setLocale('en-US');
 
 import type { Host, ProviderId, ProviderProbe } from '../src/lib/api';
 import { configureDesktopBridge, createBrowserDesktopBridge } from '../src/lib/desktop';

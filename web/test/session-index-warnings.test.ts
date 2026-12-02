@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import React, { createElement } from 'react';
+import { setLocale } from '../src/i18n/store';
+
+setLocale('en-US');
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import { RecentSessions } from '../src/components/RecentSessions';

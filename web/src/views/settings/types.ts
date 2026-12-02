@@ -15,6 +15,7 @@ import type { DiagnosticsView, LocalCliRow } from '../../lib/diagnostics';
 import type { DevicePairingView } from '../../lib/devicePairing';
 import type { EnvironmentCounts } from '../../lib/environmentsSummary';
 import type { FontPreset, ThemeMode } from '../../lib/prefs';
+import type { Locale } from '../../i18n/types';
 
 export type AgentToken = { name: string; token: string } | null;
 
@@ -52,6 +53,7 @@ export interface SettingsPanelSnapshot {
   deleteFor: string | null;
   fontPreset: FontPreset;
   themeMode: ThemeMode;
+  locale: Locale;
   attentionMuted: boolean;
   diagnostics: DiagnosticsView;
   pairingView: DevicePairingView | null;
@@ -101,6 +103,7 @@ export interface SettingsPanelActions {
   setQuitError: (value: string) => void;
   setFontPreset: (preset: FontPreset) => void;
   setThemeMode: (mode: ThemeMode) => void;
+  setLocale: (locale: Locale) => void;
   setAttentionMuted: (muted: boolean) => void;
   onAttentionMutedChange: (muted: boolean) => void;
   createPairingIntent: () => void;

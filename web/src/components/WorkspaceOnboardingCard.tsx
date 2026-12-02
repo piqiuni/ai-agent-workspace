@@ -1,5 +1,6 @@
 import { Folder } from 'lucide-react';
 import { Spinner } from './ui';
+import { useT } from '../i18n/store';
 
 export type WorkspaceOnboardingProbeStatus = 'unknown' | 'ready' | 'missing' | 'checking';
 
@@ -20,11 +21,12 @@ export function WorkspaceOnboardingCard({
   onAddHost: () => void;
   onNewSession: () => void;
 }) {
+  const { t } = useT();
   return (
-    <section className="workbench-guide" aria-label="Workspace setup guide">
+    <section className="workbench-guide" aria-label={t('common.label.workspaceSetupGuide')}>
       <header className="workbench-guide__head">
         <Folder size={14} aria-hidden="true" />
-        <h1>Start a workspace</h1>
+        <h1>{t('workspace.onboarding.title')}</h1>
         <span>{scopeHostName}</span>
       </header>
       <ol className="workbench-guide__steps">
@@ -35,7 +37,7 @@ export function WorkspaceOnboardingCard({
         >
           <span className="workbench-guide__index" aria-hidden="true">1</span>
           <div className="workbench-guide__copy">
-            <span className="workbench-guide__title">Detect an agent CLI</span>
+            <span className="workbench-guide__title">{t('workspace.onboarding.detectCli')}</span>
             <span className="workbench-guide__detail">{cliProbe.detail}</span>
           </div>
           <button
@@ -45,16 +47,18 @@ export function WorkspaceOnboardingCard({
             onClick={onCheckCli}
           >
             {cliProbe.status === 'checking' ? <Spinner /> : null}
-            Check CLI
+            {t('workspace.onboarding.checkCli')}
           </button>
         </li>
         <li className="workbench-guide__step">
           <span className="workbench-guide__index" aria-hidden="true">2</span>
           <div className="workbench-guide__copy">
-            <span className="workbench-guide__title">Add a project or Host</span>
+            <span className="workbench-guide__title">{t('workspace.onboarding.addProject')}</span>
             <span className="workbench-guide__detail">
-              {hostCount} host{hostCount === 1 ? '' : 's'} configured ·{' '}
-              {visibleSessionCount} session{visibleSessionCount === 1 ? '' : 's'} indexed
+              {t('workspace.onboarding.stats', {
+                hosts: hostCount,
+                sessions: visibleSessionCount,
+              })}
             </span>
           </div>
           <button
@@ -62,15 +66,15 @@ export function WorkspaceOnboardingCard({
             className="button button--small"
             onClick={onAddHost}
           >
-            Add Host
+            {t('workspace.onboarding.addHost')}
           </button>
         </li>
         <li className="workbench-guide__step">
           <span className="workbench-guide__index" aria-hidden="true">3</span>
           <div className="workbench-guide__copy">
-            <span className="workbench-guide__title">Open your first tab</span>
+            <span className="workbench-guide__title">{t('workspace.onboarding.openFirstTab')}</span>
             <span className="workbench-guide__detail">
-              Pick a session in the rail, or start a new one here.
+              {t('workspace.onboarding.pickSession')}
             </span>
           </div>
           <button
@@ -78,7 +82,7 @@ export function WorkspaceOnboardingCard({
             className="button button--small button--accent"
             onClick={onNewSession}
           >
-            New session
+            {t('workspace.onboarding.newSession')}
           </button>
         </li>
       </ol>

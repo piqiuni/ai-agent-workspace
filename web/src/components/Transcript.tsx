@@ -3,6 +3,7 @@ import type { ApprovalDecision, ApprovalEvent, MediaRef } from '../lib/api';
 import type { TranscriptStore, TurnView } from '../lib/transcriptStore';
 import { ApprovalRow, TranscriptItem } from './TranscriptItem';
 import { EmptyState } from './ui';
+import { useT } from '../i18n/store';
 
 export function Transcript({
   structure,
@@ -23,6 +24,7 @@ export function Transcript({
   onOpenFile?: (path: string) => void;
   onOpenMedia?: (media: MediaRef) => void;
 }) {
+  const { t } = useT();
   const [expandedTurns, setExpandedTurns] = useState<Set<string>>(() => new Set());
   const toggleTurn = (turnId: string) => {
     setExpandedTurns((current) => {
@@ -50,7 +52,7 @@ export function Transcript({
   if (structure.length === 0 && approvals.length === 0) {
     return (
       <div className="transcript-empty">
-        <EmptyState>No transcript yet</EmptyState>
+        <EmptyState>{t('console.transcript.empty')}</EmptyState>
       </div>
     );
   }
@@ -63,8 +65,8 @@ export function Transcript({
             <button
               type="button"
               key={turn.id}
-              aria-label={`Jump to turn ${index + 1}`}
-              title={`Turn ${index + 1}`}
+              aria-label={t('console.transcript.jump', { index: index + 1 })}
+              title={t('console.transcript.turn', { index: index + 1 })}
               onClick={() => {
                 const target = document.getElementById(`turn-${turn.id}`);
                 target?.scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -99,9 +101,11 @@ export function Transcript({
                   className="activity-fold"
                   onClick={() => toggleTurn(turn.id)}
                 >
-                  {hidden.length} activity items
+                  {t('console.transcript.activityCount', { count: hidden.length })}
                   <span aria-hidden="true">·</span>
-                  {expanded ? 'hide' : 'show'}
+                  {expanded
+                    ? t('console.transcript.hideActivity')
+                    : t('console.transcript.showActivity')}
                 </button>
               );
             })()}

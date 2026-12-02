@@ -27,6 +27,7 @@ import {
 import { formatRelative } from '../lib/format';
 import { describeWorkspaceVerification } from '../lib/workspaceVerification';
 import { FieldError, IconButton, Spinner } from '../components/ui';
+import { useT } from '../i18n/store';
 
 interface WorkspaceDraft {
   projectId: string;
@@ -77,6 +78,7 @@ export function ProjectWorkspaceSettings({
   onImportProjects?: () => void;
   revision?: number;
 }) {
+  const { t } = useT();
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [drafts, setDrafts] = useState<Record<string, WorkspaceDraft>>({});
   const [loading, setLoading] = useState(true);
@@ -131,7 +133,7 @@ export function ProjectWorkspaceSettings({
         hostId: current.hostId || hosts[0]?.id || '',
       }));
     } catch (cause) {
-      setError(messageOf(cause, 'Could not load projects and workspaces'));
+      setError(messageOf(cause, t('settings.projects.error.load')));
     } finally {
       setLoading(false);
     }
@@ -162,7 +164,7 @@ export function ProjectWorkspaceSettings({
       setNewProjectName('');
       await refresh();
     } catch (cause) {
-      setError(messageOf(cause, 'Could not create project'));
+      setError(messageOf(cause, t('settings.projects.error.create')));
     } finally {
       setBusy(false);
     }
@@ -176,7 +178,7 @@ export function ProjectWorkspaceSettings({
       setEditingProjectId(null);
       await refresh();
     } catch (cause) {
-      setError(messageOf(cause, 'Could not rename project'));
+      setError(messageOf(cause, t('settings.projects.error.rename')));
     } finally {
       setBusy(false);
     }
@@ -190,7 +192,7 @@ export function ProjectWorkspaceSettings({
       setDeleteProjectId(null);
       await refresh();
     } catch (cause) {
-      setError(messageOf(cause, 'Could not delete project'));
+      setError(messageOf(cause, t('settings.projects.error.delete')));
     } finally {
       setBusy(false);
     }
@@ -210,7 +212,7 @@ export function ProjectWorkspaceSettings({
       });
       await refresh();
     } catch (cause) {
-      setError(messageOf(cause, 'Could not update workspace'));
+      setError(messageOf(cause, t('settings.projects.error.updateWorkspace')));
     } finally {
       setBusyWorkspaceId(null);
     }
@@ -224,7 +226,7 @@ export function ProjectWorkspaceSettings({
       setDeleteWorkspaceId(null);
       await refresh();
     } catch (cause) {
-      setError(messageOf(cause, 'Could not remove workspace'));
+      setError(messageOf(cause, t('settings.projects.error.removeWorkspace')));
     } finally {
       setBusyWorkspaceId(null);
     }
@@ -240,7 +242,7 @@ export function ProjectWorkspaceSettings({
       );
       await refresh();
     } catch (cause) {
-      const message = messageOf(cause, 'Could not verify workspace path');
+      const message = messageOf(cause, t('settings.projects.error.verifyPath'));
       // A failed Host report is persisted before the route returns its error.
       await refresh();
       setError(message);
@@ -256,7 +258,7 @@ export function ProjectWorkspaceSettings({
       setMemoryByWorkspace((current) => ({ ...current, [workspace.id]: result }));
     } catch (cause) {
       setMemoryByWorkspace((current) => ({ ...current, [workspace.id]: null }));
-      setError(messageOf(cause, 'Could not read workspace memory'));
+      setError(messageOf(cause, t('settings.projects.error.memory')));
     } finally {
       setMemoryBusyId(null);
     }
@@ -275,7 +277,7 @@ export function ProjectWorkspaceSettings({
       setMemoryIndex(result);
     } catch (cause) {
       setMemoryIndex(null);
-      setMemoryIndexError(messageOf(cause, 'Could not read the memory index'));
+      setMemoryIndexError(messageOf(cause, t('settings.projects.error.memoryIndex')));
     } finally {
       setMemoryIndexBusy(false);
     }
@@ -343,7 +345,7 @@ export function ProjectWorkspaceSettings({
           busy: false,
           preview: null,
           confirming: false,
-          error: messageOf(cause, 'Could not build a memory diff'),
+          error: messageOf(cause, t('settings.projects.error.memoryDiff')),
         },
       }));
     }
@@ -382,7 +384,7 @@ export function ProjectWorkspaceSettings({
           ...edit,
           busy: false,
           confirming: false,
-          error: messageOf(cause, 'Could not apply the memory diff'),
+          error: messageOf(cause, t('settings.projects.error.memoryApply')),
         },
       }));
     }
@@ -410,7 +412,7 @@ export function ProjectWorkspaceSettings({
       }));
       await refresh();
     } catch (cause) {
-      setError(messageOf(cause, 'Could not add workspace'));
+      setError(messageOf(cause, t('settings.projects.error.addWorkspace')));
     } finally {
       setBusy(false);
     }
@@ -440,7 +442,7 @@ export function ProjectWorkspaceSettings({
     <section className="settings-section">
       <div className="settings-section-head">
         <FolderKanban size={13} aria-hidden="true" />
-        <h3 className="settings-section-title">Logical projects</h3>
+        <h3 className="settings-section-title">{t('settings.projects.logical')}</h3>
         <span className="settings-section-count">{projects.length}</span>
         {onImportProjects ? (
           <button
@@ -449,17 +451,19 @@ export function ProjectWorkspaceSettings({
             onClick={onImportProjects}
           >
             <FolderInput size={12} aria-hidden="true" />
-            Import projects
+            {t('settings.projects.importLabel')}
           </button>
         ) : null}
       </div>
 
       {loading ? (
-        <div className="settings-loading"><Spinner /> Loading projects</div>
+        <div className="settings-loading">
+          <Spinner /> {t('settings.projects.loading')}
+        </div>
       ) : (
         <>
           {projects.length === 0 ? (
-            <div className="settings-loading">No logical projects yet</div>
+            <div className="settings-loading">{t('settings.projects.empty')}</div>
           ) : (
             <div className="project-settings-list">
               {projects.map((project) => {
@@ -472,19 +476,19 @@ export function ProjectWorkspaceSettings({
                       <div className="project-settings-name-form">
                         <input
                           value={projectNameDraft}
-                          aria-label={`Project name for ${project.name}`}
+                          aria-label={t('dialog.projectImport.projectName')}
                           maxLength={100}
                           onChange={(event) => setProjectNameDraft(event.target.value)}
                         />
                         <IconButton
                           icon={Save}
-                          label={`Save ${project.name}`}
+                          label={t('common.action.save')}
                           disabled={busy || !projectNameDraft.trim()}
                           onClick={() => void saveProjectName(project.id)}
                         />
                         <IconButton
                           icon={X}
-                          label="Cancel project rename"
+                          label={t('common.action.cancel')}
                           onClick={() => setEditingProjectId(null)}
                         />
                       </div>
@@ -493,19 +497,19 @@ export function ProjectWorkspaceSettings({
                         <div className="project-settings-copy">
                           <span className="project-settings-name">{project.name}</span>
                           <span className="project-settings-meta">
-                            {workspaceCount} workspaces
+                            {t('settings.projects.workspaceCount', { count: workspaceCount })}
                           </span>
                         </div>
                         {onNewSession && workspaceCount > 0 ? (
                           <IconButton
                             icon={Plus}
-                            label={`New task in ${project.name}`}
+                            label={t('settings.projects.newTask', { name: project.name })}
                             onClick={() => onNewSession(project.id)}
                           />
                         ) : null}
                         <IconButton
                           icon={Pencil}
-                          label={`Rename ${project.name}`}
+                          label={t('settings.projects.rename', { name: project.name })}
                           onClick={() => {
                             setEditingProjectId(project.id);
                             setProjectNameDraft(project.name);
@@ -514,7 +518,7 @@ export function ProjectWorkspaceSettings({
                         />
                         <IconButton
                           icon={Trash2}
-                          label={`Delete ${project.name}`}
+                          label={t('settings.projects.delete', { name: project.name })}
                           variant="danger"
                           onClick={() => setDeleteProjectId(project.id)}
                         />
@@ -522,13 +526,13 @@ export function ProjectWorkspaceSettings({
                     )}
                     {deleteProjectId === project.id ? (
                       <div className="project-settings-confirm">
-                        <span>Delete project? Its workspaces will be unassigned.</span>
+                        <span>{t('settings.projects.deleteConfirm')}</span>
                         <button
                           type="button"
                           className="button button--small"
                           onClick={() => setDeleteProjectId(null)}
                         >
-                          Cancel
+                          {t('common.action.cancel')}
                         </button>
                         <button
                           type="button"
@@ -536,7 +540,7 @@ export function ProjectWorkspaceSettings({
                           disabled={busy}
                           onClick={() => void removeProject(project.id)}
                         >
-                          Delete
+                          {t('common.action.delete')}
                         </button>
                       </div>
                     ) : null}
@@ -549,8 +553,8 @@ export function ProjectWorkspaceSettings({
           <div className="project-settings-create">
             <input
               value={newProjectName}
-              placeholder="New project name"
-              aria-label="New project name"
+              placeholder={t('settings.projects.newName')}
+              aria-label={t('settings.projects.newName')}
               maxLength={100}
               onChange={(event) => setNewProjectName(event.target.value)}
             />
@@ -561,13 +565,13 @@ export function ProjectWorkspaceSettings({
               onClick={() => void createProject()}
             >
               <Plus size={12} aria-hidden="true" />
-              Add project
+              {t('settings.projects.add')}
             </button>
           </div>
 
-          <div className="project-settings-subhead">Workspaces</div>
+          <div className="project-settings-subhead">{t('settings.projects.workspaces')}</div>
           {workspaces.length === 0 ? (
-            <div className="settings-loading">No workspaces registered</div>
+            <div className="settings-loading">{t('settings.projects.noWorkspaces')}</div>
           ) : (
             <div className="workspace-settings-list">
               {workspaces.map((workspace) => {
@@ -606,8 +610,10 @@ export function ProjectWorkspaceSettings({
                     </div>
                     <div className="workspace-memory-panel">
                       <div className="workspace-verification-head">
-                        <span className="workspace-verification-title">Project memory</span>
-                        <span className="chip">read only</span>
+                        <span className="workspace-verification-title">
+                          {t('settings.projects.memory')}
+                        </span>
+                        <span className="chip">{t('settings.projects.readOnly')}</span>
                         <button
                           type="button"
                           className="button button--small"
@@ -637,11 +643,19 @@ export function ProjectWorkspaceSettings({
                                 <div key={entry.id} className="workspace-memory-entry">
                                   <strong>{entry.title}</strong>
                                   <span>{entry.source} · {entry.date} · {entry.appliesTo}</span>
-                                  {entry.status === 'stale' ? <span className="chip chip--warn">stale</span> : null}
+                                  {entry.status === 'stale' ? (
+                                    <span className="chip chip--warn">
+                                      {t('settings.projects.stale')}
+                                    </span>
+                                  ) : null}
                                 </div>
                               ))}
                             </div>
-                          ) : <span className="muted">No usable PROJECT_MEMORY.md entries</span>}
+                          ) : (
+                            <span className="muted">
+                              {t('settings.projects.noMemoryEntries')}
+                            </span>
+                          )}
                           {memoryByWorkspace[workspace.id]!.index.diagnostics.length > 0 ? (
                             <span className="muted">
                               {memoryByWorkspace[workspace.id]!.index.diagnostics.length} diagnostic(s) excluded from memory
@@ -678,10 +692,12 @@ export function ProjectWorkspaceSettings({
                       {memoryEdits[workspace.id] ? (
                         <div className="workspace-memory-draft">
                           <label className="field">
-                            <span className="field-label">Proposed PROJECT_MEMORY.md</span>
+                            <span className="field-label">
+                              {t('settings.projects.proposedMemory')}
+                            </span>
                             <textarea
                               value={memoryEdits[workspace.id]!.content}
-                              aria-label="Proposed project memory"
+                              aria-label={t('settings.projects.proposedMemory')}
                               rows={8}
                               maxLength={65536}
                               placeholder="## Decision&#10;- source: docs/progress.md&#10;- date: 2026-12-02&#10;- applies-to: topic"
@@ -808,7 +824,9 @@ export function ProjectWorkspaceSettings({
                           ) : null}
                           {memoryEdits[workspace.id]!.receipt ? (
                             <div className="workspace-memory-audit">
-                              <span className="chip chip--ok">applied</span>
+                              <span className="chip chip--ok">
+                                {t('settings.projects.applied')}
+                              </span>
                               <code>
                                 old {memoryEdits[workspace.id]!.receipt!.audit.oldHash ?? 'missing'}
                               </code>
@@ -824,7 +842,9 @@ export function ProjectWorkspaceSettings({
                     </div>
                     <div className="workspace-verification">
                       <div className="workspace-verification-head">
-                        <span className="workspace-verification-title">Path verification</span>
+                        <span className="workspace-verification-title">
+                          {t('settings.projects.pathVerification')}
+                        </span>
                         <span className={`chip ${stateTone}`}>{verificationState.label}</span>
                         <button
                           type="button"
@@ -850,7 +870,9 @@ export function ProjectWorkspaceSettings({
                       </div>
                       <div className="workspace-verification-grid">
                         <div>
-                          <span className="workspace-verification-label">Local root</span>
+                          <span className="workspace-verification-label">
+                            {t('settings.projects.localRoot')}
+                          </span>
                           <code
                             className={mapping?.localRoot ? undefined : 'muted'}
                             title={mapping?.localRoot ?? 'No Gateway-local root is mapped'}
@@ -859,7 +881,9 @@ export function ProjectWorkspaceSettings({
                           </code>
                         </div>
                         <div>
-                          <span className="workspace-verification-label">Host root</span>
+                          <span className="workspace-verification-label">
+                            {t('settings.projects.hostRoot')}
+                          </span>
                           <code
                             className={mapping?.hostRoot ? undefined : 'muted'}
                             title={mapping?.hostRoot ?? 'No canonical Host root recorded'}
@@ -868,13 +892,17 @@ export function ProjectWorkspaceSettings({
                           </code>
                         </div>
                         <div>
-                          <span className="workspace-verification-label">Verified at</span>
+                          <span className="workspace-verification-label">
+                            {t('settings.projects.verifiedAt')}
+                          </span>
                           <span className="workspace-verification-time">
                             {verifiedLabel}
                           </span>
                         </div>
                         <div>
-                          <span className="workspace-verification-label">Error</span>
+                          <span className="workspace-verification-label">
+                            {t('settings.projects.errorLabel')}
+                          </span>
                           <code className={mapping?.error ? 'workspace-verification-error' : 'muted'}>
                             {mapping?.error
                               ? `${mapping.errorCode ? `${mapping.errorCode}: ` : ''}${mapping.error}`
@@ -890,25 +918,25 @@ export function ProjectWorkspaceSettings({
                     </div>
                     <div className="workspace-settings-fields">
                       <label className="field">
-                        <span className="field-label">Project</span>
+                        <span className="field-label">{t('settings.projects.project')}</span>
                         <select
                           value={draft.projectId}
-                          aria-label={`Project for ${workspace.cwd}`}
+                          aria-label={t('settings.projects.workspaceProject')}
                           onChange={(event) =>
                             workspaceDraftChange(workspace.id, { projectId: event.target.value })
                           }
                         >
-                          <option value="">Unassigned</option>
+                          <option value="">{t('settings.projects.unassigned')}</option>
                           {projects.map((project) => (
                             <option value={project.id} key={project.id}>{project.name}</option>
                           ))}
                         </select>
                       </label>
                       <label className="field">
-                        <span className="field-label">Branch</span>
+                        <span className="field-label">{t('settings.projects.branch')}</span>
                         <input
                           value={draft.branch}
-                          aria-label={`Branch for ${workspace.cwd}`}
+                          aria-label={t('settings.projects.workspaceBranch')}
                           maxLength={255}
                           onChange={(event) =>
                             workspaceDraftChange(workspace.id, { branch: event.target.value })
@@ -916,10 +944,10 @@ export function ProjectWorkspaceSettings({
                         />
                       </label>
                       <label className="field">
-                        <span className="field-label">Kind</span>
+                        <span className="field-label">{t('settings.projects.kind')}</span>
                         <select
                           value={draft.kind}
-                          aria-label={`Workspace kind for ${workspace.cwd}`}
+                          aria-label={t('settings.projects.workspaceKind')}
                           onChange={(event) => {
                             const kind = event.target.value as WorkspaceKind;
                             workspaceDraftChange(workspace.id, {
@@ -929,23 +957,25 @@ export function ProjectWorkspaceSettings({
                             });
                           }}
                         >
-                          <option value="checkout">Checkout</option>
-                          <option value="worktree">Worktree</option>
+                          <option value="checkout">{t('settings.projects.checkout')}</option>
+                          <option value="worktree">{t('settings.projects.worktree')}</option>
                         </select>
                       </label>
                       {draft.kind === 'worktree' ? (
                         <label className="field">
-                          <span className="field-label">Parent workspace</span>
+                          <span className="field-label">
+                            {t('settings.projects.parentWorkspace')}
+                          </span>
                           <select
                             value={draft.parentWorkspaceId}
-                            aria-label={`Parent workspace for ${workspace.cwd}`}
+                            aria-label={t('settings.projects.workspaceParent')}
                             onChange={(event) =>
                               workspaceDraftChange(workspace.id, {
                                 parentWorkspaceId: event.target.value,
                               })
                             }
                           >
-                            <option value="">No parent</option>
+                            <option value="">{t('settings.projects.noParent')}</option>
                             {parentOptions(workspace.hostId, workspace.id).map((parent) => (
                               <option value={parent.id} key={parent.id}>{parent.cwd}</option>
                             ))}
@@ -965,7 +995,7 @@ export function ProjectWorkspaceSettings({
                       </button>
                       {deleteWorkspaceId === workspace.id ? (
                         <>
-                          <span className="muted">Remove this path?</span>
+                          <span className="muted">{t('settings.projects.removePath')}</span>
                           <button
                             type="button"
                             className="button button--small"
@@ -985,7 +1015,7 @@ export function ProjectWorkspaceSettings({
                       ) : (
                         <IconButton
                           icon={Trash2}
-                          label={`Remove workspace ${workspace.cwd}`}
+                          label={t('settings.projects.delete', { name: workspace.cwd })}
                           variant="danger"
                           onClick={() => setDeleteWorkspaceId(workspace.id)}
                         />
@@ -997,12 +1027,12 @@ export function ProjectWorkspaceSettings({
             </div>
           )}
 
-          <div className="project-settings-subhead">Memory index</div>
+          <div className="project-settings-subhead">{t('settings.projects.memoryIndex')}</div>
           <div className="memory-index-toolbar">
             <input
               value={memoryIndexQuery.q}
-              placeholder="Keyword"
-              aria-label="Memory index keyword"
+              placeholder={t('settings.projects.keyword')}
+              aria-label={t('settings.projects.memoryIndexKeyword')}
               maxLength={100}
               onChange={(event) =>
                 setMemoryIndexQuery((current) => ({ ...current, q: event.target.value }))
@@ -1010,36 +1040,36 @@ export function ProjectWorkspaceSettings({
             />
             <select
               value={memoryIndexQuery.projectId}
-              aria-label="Memory index project"
+              aria-label={t('settings.projects.memoryIndexProject')}
               onChange={(event) =>
                 setMemoryIndexQuery((current) => ({ ...current, projectId: event.target.value }))
               }
             >
-              <option value="">All projects</option>
+              <option value="">{t('settings.projects.allProjects')}</option>
               {projects.map((project) => (
                 <option value={project.id} key={project.id}>{project.name}</option>
               ))}
             </select>
             <select
               value={memoryIndexQuery.hostId}
-              aria-label="Memory index host"
+              aria-label={t('settings.projects.memoryIndexHost')}
               onChange={(event) =>
                 setMemoryIndexQuery((current) => ({ ...current, hostId: event.target.value }))
               }
             >
-              <option value="">All hosts</option>
+              <option value="">{t('settings.projects.allHosts')}</option>
               {hosts.map((host) => (
                 <option value={host.id} key={host.id}>{host.name}</option>
               ))}
             </select>
             <select
               value={memoryIndexQuery.provider}
-              aria-label="Memory index provider"
+              aria-label={t('settings.projects.memoryIndexProvider')}
               onChange={(event) =>
                 setMemoryIndexQuery((current) => ({ ...current, provider: event.target.value }))
               }
             >
-              <option value="">All providers</option>
+              <option value="">{t('settings.projects.allProviders')}</option>
               {Array.from(new Set(hosts.flatMap((host) => host.providers ?? [])))
                 .sort()
                 .map((provider) => (
@@ -1069,9 +1099,9 @@ export function ProjectWorkspaceSettings({
                   {memoryIndex.totals.skipped} skipped · {memoryIndex.totals.errors} error(s)
                 </span>
                 {memoryIndex.totals.truncated ? (
-                  <span className="chip chip--warn">truncated</span>
+                  <span className="chip chip--warn">{t('settings.projects.truncated')}</span>
                 ) : (
-                  <span className="chip">read only</span>
+                  <span className="chip">{t('settings.projects.readOnly')}</span>
                 )}
               </div>
               {memoryIndex.entries.length > 0 ? (
@@ -1086,7 +1116,7 @@ export function ProjectWorkspaceSettings({
                         <div className="memory-index-entry-head">
                           <strong>{entry.title}</strong>
                           {entry.status === 'stale' ? (
-                            <span className="chip chip--warn">stale</span>
+                            <span className="chip chip--warn">{t('settings.projects.stale')}</span>
                           ) : null}
                         </div>
                         <div className="memory-index-entry-meta">
@@ -1104,7 +1134,9 @@ export function ProjectWorkspaceSettings({
                   })}
                 </div>
               ) : (
-                <div className="settings-loading">No matching memory entries</div>
+                <div className="settings-loading">
+                  {t('settings.projects.noMatchingMemory')}
+                </div>
               )}
               {memoryIndex.sources.some((source) => source.status === 'error') ? (
                 <div className="memory-index-errors">
@@ -1124,32 +1156,32 @@ export function ProjectWorkspaceSettings({
             </>
           ) : null}
 
-          <div className="project-settings-subhead">Add workspace</div>
+          <div className="project-settings-subhead">{t('settings.projects.addWorkspace')}</div>
           {hosts.length === 0 ? (
-            <div className="settings-loading">Add a host before registering a workspace</div>
+            <div className="settings-loading">{t('settings.projects.addHostFirst')}</div>
           ) : (
             <>
               <div className="workspace-settings-form">
                 <label className="field">
-                  <span className="field-label">Project</span>
+                  <span className="field-label">{t('settings.projects.project')}</span>
                   <select
                     value={newWorkspace.projectId}
-                    aria-label="Workspace project"
+                    aria-label={t('settings.projects.workspaceProject')}
                     onChange={(event) =>
                       setNewWorkspace((current) => ({ ...current, projectId: event.target.value }))
                     }
                   >
-                    <option value="">Unassigned</option>
+                    <option value="">{t('settings.projects.unassigned')}</option>
                     {projects.map((project) => (
                       <option value={project.id} key={project.id}>{project.name}</option>
                     ))}
                   </select>
                 </label>
                 <label className="field">
-                  <span className="field-label">Host</span>
+                  <span className="field-label">{t('settings.projects.workspaceHost')}</span>
                   <select
                     value={newWorkspace.hostId}
-                    aria-label="Workspace host"
+                    aria-label={t('settings.projects.workspaceHost')}
                     onChange={(event) =>
                       setNewWorkspace((current) => ({
                         ...current,
@@ -1164,11 +1196,11 @@ export function ProjectWorkspaceSettings({
                   </select>
                 </label>
                 <label className="field workspace-settings-full">
-                  <span className="field-label">Absolute path on host</span>
+                  <span className="field-label">{t('settings.projects.absolutePath')}</span>
                   <input
                     value={newWorkspace.cwd}
                     placeholder="C:\Projects\repo or /home/user/repo"
-                    aria-label="Workspace path"
+                    aria-label={t('settings.projects.workspacePath')}
                     maxLength={2048}
                     onChange={(event) =>
                       setNewWorkspace((current) => ({ ...current, cwd: event.target.value }))
@@ -1176,10 +1208,10 @@ export function ProjectWorkspaceSettings({
                   />
                 </label>
                 <label className="field">
-                  <span className="field-label">Branch</span>
+                  <span className="field-label">{t('settings.projects.branch')}</span>
                   <input
                     value={newWorkspace.branch}
-                    aria-label="Workspace branch"
+                    aria-label={t('settings.projects.workspaceBranch')}
                     maxLength={255}
                     onChange={(event) =>
                       setNewWorkspace((current) => ({ ...current, branch: event.target.value }))
@@ -1187,10 +1219,10 @@ export function ProjectWorkspaceSettings({
                   />
                 </label>
                 <label className="field">
-                  <span className="field-label">Kind</span>
+                  <span className="field-label">{t('settings.projects.kind')}</span>
                   <select
                     value={newWorkspace.kind}
-                    aria-label="New workspace kind"
+                    aria-label={t('settings.projects.workspaceKind')}
                     onChange={(event) => {
                       const kind = event.target.value as WorkspaceKind;
                       setNewWorkspace((current) => ({
@@ -1200,16 +1232,18 @@ export function ProjectWorkspaceSettings({
                       }));
                     }}
                   >
-                    <option value="checkout">Checkout</option>
-                    <option value="worktree">Worktree</option>
+                    <option value="checkout">{t('settings.projects.checkout')}</option>
+                    <option value="worktree">{t('settings.projects.worktree')}</option>
                   </select>
                 </label>
                 {newWorkspace.kind === 'worktree' ? (
                   <label className="field workspace-settings-full">
-                    <span className="field-label">Parent workspace</span>
+                    <span className="field-label">
+                      {t('settings.projects.parentWorkspace')}
+                    </span>
                     <select
                       value={newWorkspace.parentWorkspaceId}
-                      aria-label="New workspace parent"
+                      aria-label={t('settings.projects.workspaceParent')}
                       onChange={(event) =>
                         setNewWorkspace((current) => ({
                           ...current,
@@ -1217,7 +1251,7 @@ export function ProjectWorkspaceSettings({
                         }))
                       }
                     >
-                      <option value="">No parent</option>
+                      <option value="">{t('settings.projects.noParent')}</option>
                       {parentOptions(newWorkspace.hostId).map((parent) => (
                         <option value={parent.id} key={parent.id}>{parent.cwd}</option>
                       ))}

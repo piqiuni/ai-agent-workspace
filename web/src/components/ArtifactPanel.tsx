@@ -16,6 +16,7 @@ import {
   readFileChanges,
 } from './TranscriptItem';
 import { EmptyState, IconButton } from './ui';
+import { useT } from '../i18n/store';
 
 const TEXTUAL =
   /\.(txt|md|markdown|json|jsonl|log|py|ts|tsx|js|jsx|css|html|sh|ps1|yml|yaml|toml|ini|cfg|csv|tsv|xml|sql|go|rs|c|cc|cpp|h|hpp|java|rb|php|env)$/i;
@@ -45,6 +46,7 @@ export function ArtifactPanel({
   onClearPreview: () => void;
   onOpenMedia: (media: MediaRef) => void;
 }) {
+  const { t } = useT();
   const [text, setText] = useState('');
   const [textError, setTextError] = useState('');
 
@@ -71,7 +73,9 @@ export function ArtifactPanel({
         if (active) setText(result.text);
       })
       .catch((cause: unknown) => {
-        if (active) setTextError(cause instanceof Error ? cause.message : 'Could not read file');
+        if (active) {
+          setTextError(cause instanceof Error ? cause.message : t('console.error.openFile'));
+        }
       });
     return () => {
       active = false;
@@ -108,13 +112,13 @@ export function ArtifactPanel({
   const count = approvals.length + media.length + files.length;
 
   return (
-    <aside className="artifact-panel" aria-label="Artifacts">
+    <aside className="artifact-panel" aria-label={t('console.artifact.title')}>
       <header className="artifact-head">
         <div className="artifact-title">
-          <span>Artifacts</span>
+          <span>{t('console.artifact.title')}</span>
           {count > 0 ? <span className="artifact-count">{count}</span> : null}
         </div>
-        <IconButton icon={X} label="Close artifacts" onClick={onClose} />
+        <IconButton icon={X} label={t('console.artifact.close')} onClick={onClose} />
       </header>
 
       <div className="artifact-scroll">
@@ -122,11 +126,19 @@ export function ArtifactPanel({
           <section className="artifact-preview">
             <header className="artifact-preview-head">
               <span className="artifact-preview-name">{preview.name ?? basename(preview.path ?? '')}</span>
-              <IconButton icon={X} label="Close preview" onClick={onClearPreview} />
+              <IconButton
+                icon={X}
+                label={t('console.artifact.closePreview')}
+                onClick={onClearPreview}
+              />
             </header>
             <div className="artifact-preview-body">
               {preview.kind === 'image' ? (
-                <img className="artifact-preview-image" src={preview.url} alt={preview.name ?? 'File'} />
+                <img
+                  className="artifact-preview-image"
+                  src={preview.url}
+                  alt={preview.name ?? t('console.artifact.file')}
+                />
               ) : preview.kind === 'video' ? (
                 <video className="artifact-preview-video" controls preload="metadata" src={preview.url} />
               ) : preview.kind === 'audio' ? (
@@ -135,11 +147,13 @@ export function ArtifactPanel({
                 textError ? (
                 <div className="artifact-preview-error">{textError}</div>
                 ) : (
-                <pre className="artifact-preview-text">{text || 'Loading file'}</pre>
+                <pre className="artifact-preview-text">
+                  {text || t('console.artifact.loadingFile')}
+                </pre>
                 )
               ) : (
                 <div className="artifact-preview-binary">
-                  This file has no inline preview. Use Open original.
+                  {t('console.artifact.noInlinePreview')}
                 </div>
               )}
             </div>
@@ -154,7 +168,7 @@ export function ArtifactPanel({
                   target="_blank"
                   rel="noreferrer noopener"
                 >
-                  Open original
+                  {t('console.artifact.openOriginal')}
                 </a>
               ) : (
                 <span className="media-size">{formatBytes(preview.bytes)}</span>
@@ -165,7 +179,9 @@ export function ArtifactPanel({
 
         {session ? (
           <div className="artifact-session">
-            <div className="artifact-session-title">{session.title || 'Untitled session'}</div>
+            <div className="artifact-session-title">
+              {session.title || t('console.title.untitledSession')}
+            </div>
             <div className="artifact-session-meta">
               {session.model ?? 'Codex'}
               {session.cwd ? <span title={session.cwd}>{basename(session.cwd)}</span> : null}
@@ -174,12 +190,12 @@ export function ArtifactPanel({
         ) : null}
 
         {count === 0 ? (
-          <EmptyState>No artifacts in this session</EmptyState>
+          <EmptyState>{t('console.artifact.empty')}</EmptyState>
         ) : (
           <>
             {approvals.length > 0 ? (
               <section className="artifact-section">
-                <h3 className="artifact-section-title">Approvals</h3>
+                <h3 className="artifact-section-title">{t('console.artifact.approvals')}</h3>
                 {approvals.map((approval) => (
                   <ApprovalRow
                     key={approval.approvalId}
@@ -193,14 +209,14 @@ export function ArtifactPanel({
 
             {media.length > 0 ? (
               <section className="artifact-section">
-                <h3 className="artifact-section-title">Media</h3>
+                <h3 className="artifact-section-title">{t('console.artifact.media')}</h3>
                 <MediaGallery media={media} onOpen={onOpenMedia} />
               </section>
             ) : null}
 
             {files.length > 0 ? (
               <section className="artifact-section">
-                <h3 className="artifact-section-title">Changes</h3>
+                <h3 className="artifact-section-title">{t('console.artifact.changes')}</h3>
                 <div className="artifact-files">
                   {files.map((file, index) => (
                     <details className="artifact-file" key={`${file.path}-${index}`}>

@@ -3,6 +3,7 @@ import type { Host, ServiceInfo } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
 import { describeServicePreview } from '../lib/servicePreview';
 import { IconButton } from './ui';
+import { useT } from '../i18n/store';
 
 export function ServicePanel({
   services,
@@ -17,19 +18,20 @@ export function ServicePanel({
   onOpenService: (service: ServiceInfo) => void;
   onClose: () => void;
 }) {
+  const { t } = useT();
   return (
-    <aside className="artifact-panel service-panel" aria-label="Web services">
+    <aside className="artifact-panel service-panel" aria-label={t('settings.section.webServices')}>
       <header className="artifact-head">
         <div className="artifact-title">
           <Globe size={13} aria-hidden="true" />
-          <span>Preview</span>
+          <span>{t('console.service.preview')}</span>
         </div>
-        <IconButton icon={X} label="Close preview" onClick={onClose} />
+        <IconButton icon={X} label={t('console.service.closePreview')} onClick={onClose} />
       </header>
       <div className="artifact-scroll service-panel__scroll">
         {services.length === 0 ? (
           <div className="empty-state">
-            <span>No mapped services</span>
+            <span>{t('console.service.empty')}</span>
           </div>
         ) : (
           services.map((service) => {
@@ -44,7 +46,7 @@ export function ServicePanel({
                   type="button"
                   className="service-panel__main"
                   onClick={() => onOpenService(service)}
-                  title={`Open ${service.label} as a tab`}
+                  title={t('console.service.openAsTab', { name: service.label })}
                 >
                   <Globe size={13} aria-hidden="true" />
                   <span className="service-panel__label">{service.label}</span>
@@ -52,7 +54,7 @@ export function ServicePanel({
                     {host?.name ?? service.hostId} · localhost:{service.port}
                   </span>
                   {activeServiceId === service.id ? (
-                    <span className="chip chip--ok">Open</span>
+                    <span className="chip chip--ok">{t('console.service.open')}</span>
                   ) : null}
                 </button>
                 <button
@@ -62,7 +64,7 @@ export function ServicePanel({
                   onClick={() => desktopBridge.openExternal(url)}
                 >
                   <ExternalLink size={12} aria-hidden="true" />
-                  Open
+                  {t('console.service.open')}
                 </button>
               </section>
             );

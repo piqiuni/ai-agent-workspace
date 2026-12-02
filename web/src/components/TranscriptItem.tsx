@@ -26,6 +26,8 @@ import {
 import { Markdown } from '../lib/markdown';
 import type { TranscriptStore } from '../lib/transcriptStore';
 import { IconButton, Spinner } from './ui';
+import { useT } from '../i18n/store';
+import type { MessageKey } from '../i18n/types';
 
 function normalizeType(type: string): string {
   return type.toLowerCase().replace(/[_\s-]/g, '');
@@ -98,15 +100,16 @@ function UserMessage({
   onOpenFile?: (path: string) => void;
   onOpenMedia?: (media: MediaRef) => void;
 }) {
+  const { t } = useT();
   return (
     <div className="item-row item-row--user">
       <div className="user-message">
-        <div className="item-author">You</div>
+        <div className="item-author">{t('console.item.you')}</div>
         <div className="user-content">
           {item.text ? (
             <Markdown source={item.text} onOpenFile={onOpenFile} />
           ) : (
-            <span className="muted">Empty message</span>
+            <span className="muted">{t('console.item.emptyMessage')}</span>
           )}
           <MediaGallery media={collectMedia(item)} onOpen={onOpenMedia} />
         </div>
@@ -124,11 +127,16 @@ function AgentMessage({
   onOpenFile?: (path: string) => void;
   onOpenMedia?: (media: MediaRef) => void;
 }) {
+  const { t } = useT();
   const text = item.text ?? '';
   const media = collectMedia(item);
   return (
     <div className="item-row item-row--agent" data-item-id={item.id}>
-      {text ? <Markdown source={text} onOpenFile={onOpenFile} /> : <span className="muted">Working</span>}
+      {text ? (
+        <Markdown source={text} onOpenFile={onOpenFile} />
+      ) : (
+        <span className="muted">{t('console.item.working')}</span>
+      )}
       <MediaGallery media={media} onOpen={onOpenMedia} />
     </div>
   );
@@ -155,6 +163,7 @@ function firstLine(text: string): string {
 }
 
 function ReasoningItem({ item }: { item: Item }) {
+  const { t } = useT();
   const text = reasoningText(item);
   const summary = firstLine(text);
   const hasSummary = summary !== '' && summary.toLowerCase() !== 'reasoning';
@@ -162,14 +171,14 @@ function ReasoningItem({ item }: { item: Item }) {
     <details className="item-row item-row--detail reasoning">
       <summary>
         <ChevronRight size={13} aria-hidden="true" className="summary-chevron" />
-        <span className="detail-label">Reasoning</span>
+        <span className="detail-label">{t('console.item.reasoning')}</span>
         {hasSummary ? <span className="detail-summary">{clampText(summary, 140)}</span> : null}
       </summary>
       <div className="detail-body">
         {text ? (
           <pre className="reasoning-text">{text}</pre>
         ) : (
-          <div className="detail-empty">No reasoning detail</div>
+          <div className="detail-empty">{t('console.item.noReasoning')}</div>
         )}
       </div>
     </details>
@@ -235,6 +244,7 @@ function displayCommand(item: Item, raw: Record<string, unknown> | null): string
 }
 
 function CommandItem({ item }: { item: Item }) {
+  const { t } = useT();
   const raw = asRecord(item.raw);
   const command = fullCommand(item, raw);
   const commandPreview = displayCommand(item, raw);
@@ -282,7 +292,7 @@ function CommandItem({ item }: { item: Item }) {
         {output ? (
           <pre className="command-output">{output}</pre>
         ) : (
-          <div className="detail-empty">No output</div>
+          <div className="detail-empty">{t('console.item.noOutput')}</div>
         )}
       </div>
     </details>
@@ -337,12 +347,13 @@ function diffCounts(diff: string): { added: number; removed: number } {
 }
 
 function FileChangeItem({ item }: { item: Item }) {
+  const { t } = useT();
   const files = readFileChanges(item);
   return (
     <div className="item-row item-row--detail file-change">
       <div className="detail-heading">
         <FileDiff size={14} aria-hidden="true" />
-        <span className="detail-label">File changes</span>
+        <span className="detail-label">{t('console.item.fileChanges')}</span>
         <span className="detail-count">{files.length} files</span>
       </div>
       <div className="file-list">
@@ -388,6 +399,7 @@ function FileChangeItem({ item }: { item: Item }) {
 }
 
 function McpItem({ item }: { item: Item }) {
+  const { t } = useT();
   const raw = asRecord(item.raw);
   const name =
     readString(raw, 'tool') ??
@@ -411,18 +423,18 @@ function McpItem({ item }: { item: Item }) {
       <div className="detail-body">
         {args !== undefined ? (
           <div className="detail-section">
-            <div className="detail-section-label">Arguments</div>
+            <div className="detail-section-label">{t('console.item.arguments')}</div>
             <pre className="detail-pre">{serializeUnknown(args)}</pre>
           </div>
         ) : null}
         {result !== undefined ? (
           <div className="detail-section">
-            <div className="detail-section-label">Result</div>
+            <div className="detail-section-label">{t('console.item.result')}</div>
             <pre className="detail-pre">{serializeUnknown(result)}</pre>
           </div>
         ) : null}
         {args === undefined && result === undefined ? (
-          <div className="detail-empty">No arguments or result</div>
+            <div className="detail-empty">{t('console.item.noArguments')}</div>
         ) : null}
       </div>
     </details>
@@ -470,6 +482,7 @@ export function MediaGallery({
   media: MediaRef[];
   onOpen?: (media: MediaRef) => void;
 }) {
+  const { t } = useT();
   if (media.length === 0) return null;
   const [failed, setFailed] = useState<Set<string>>(() => new Set());
   return (
@@ -482,18 +495,18 @@ export function MediaGallery({
           return (
             <figure className="media-card" key={`${entry.url}-${index}`}>
               {unavailable ? (
-                <div className="media-missing">Image unavailable</div>
+                <div className="media-missing">{t('console.item.imageUnavailable')}</div>
               ) : onOpen ? (
                 <button
                   type="button"
                   className="media-image-link"
-                  title={label || 'Preview image'}
+                  title={label || t('console.item.previewImage')}
                   onClick={() => onOpen(entry)}
                 >
                   <img
                     className="media-image"
                     src={entry.url}
-                    alt={label || 'Attached image'}
+                    alt={label || t('console.item.attachedImage')}
                     onError={() =>
                       setFailed((current) => new Set(current).add(entry.url))
                     }
@@ -505,12 +518,12 @@ export function MediaGallery({
                   href={entry.url}
                   target="_blank"
                   rel="noreferrer noopener"
-                  title={label || 'Open image'}
+                  title={label || t('console.item.openImage')}
                 >
                   <img
                     className="media-image"
                     src={entry.url}
-                    alt={label || 'Attached image'}
+                    alt={label || t('console.item.attachedImage')}
                     onError={() =>
                       setFailed((current) => new Set(current).add(entry.url))
                     }
@@ -519,18 +532,18 @@ export function MediaGallery({
               )}
               <figcaption>
                 <ImageIcon size={12} aria-hidden="true" />
-                <span className="media-name">{label || 'Image'}</span>
+                <span className="media-name">{label || t('console.item.image')}</span>
                 {size ? <span className="media-size">{size}</span> : null}
               {onOpen ? (
                 <button
                   type="button"
                   className="media-open"
-                  aria-label="Preview image in panel"
-                  title="Preview in panel"
+                  aria-label={t('console.item.previewInPanel')}
+                  title={t('console.item.previewInPanel')}
                   onClick={() => onOpen(entry)}
                 >
                   <Maximize2 size={12} aria-hidden="true" />
-                  <span>Preview</span>
+                  <span>{t('console.item.preview')}</span>
                 </button>
               ) : (
                 <a
@@ -538,11 +551,11 @@ export function MediaGallery({
                   href={entry.url}
                   target="_blank"
                   rel="noreferrer noopener"
-                  aria-label="Open image full view"
-                  title="Open image full view"
+                  aria-label={t('console.item.fullView')}
+                  title={t('console.item.fullView')}
                 >
                   <Maximize2 size={12} aria-hidden="true" />
-                  <span>Full view</span>
+                  <span>{t('console.item.fullView')}</span>
                 </a>
               )}
               </figcaption>
@@ -557,18 +570,18 @@ export function MediaGallery({
               </div>
               <figcaption>
                 <Video size={12} aria-hidden="true" />
-                <span className="media-name">{label || 'Video'}</span>
+                <span className="media-name">{label || t('console.item.video')}</span>
                 {size ? <span className="media-size">{size}</span> : null}
                 {onOpen ? (
                   <button
                     type="button"
                     className="media-open"
-                    aria-label="Preview video in panel"
-                    title="Preview in panel"
+                    aria-label={t('console.item.previewInPanel')}
+                    title={t('console.item.previewInPanel')}
                     onClick={() => onOpen(entry)}
                   >
                     <Maximize2 size={12} aria-hidden="true" />
-                    <span>Preview</span>
+                    <span>{t('console.item.preview')}</span>
                   </button>
                 ) : (
                   <a
@@ -576,19 +589,19 @@ export function MediaGallery({
                     href={entry.url}
                     target="_blank"
                     rel="noreferrer noopener"
-                    aria-label="Open video full view"
-                    title="Open video full view"
+                    aria-label={t('console.item.fullView')}
+                    title={t('console.item.fullView')}
                   >
                     <Maximize2 size={12} aria-hidden="true" />
-                    <span>Full view</span>
+                    <span>{t('console.item.fullView')}</span>
                   </a>
                 )}
                 <a
                   className="icon-button icon-button--ghost media-download"
                   href={entry.url}
                   download
-                  aria-label="Download video"
-                  title="Download video"
+                  aria-label={t('console.item.downloadVideo')}
+                  title={t('console.item.downloadVideo')}
                 >
                   <Download size={13} aria-hidden="true" />
                 </a>
@@ -604,18 +617,18 @@ export function MediaGallery({
               </div>
               <figcaption>
                 <Music size={12} aria-hidden="true" />
-                <span className="media-name">{label || 'Audio'}</span>
+                <span className="media-name">{label || t('console.item.audio')}</span>
                 {size ? <span className="media-size">{size}</span> : null}
                 {onOpen ? (
                   <button
                     type="button"
                     className="media-open"
-                    aria-label="Preview audio in panel"
-                    title="Preview in panel"
+                    aria-label={t('console.item.previewInPanel')}
+                    title={t('console.item.previewInPanel')}
                     onClick={() => onOpen(entry)}
                   >
                     <Maximize2 size={12} aria-hidden="true" />
-                    <span>Preview</span>
+                    <span>{t('console.item.preview')}</span>
                   </button>
                 ) : (
                   <a
@@ -623,11 +636,11 @@ export function MediaGallery({
                     href={entry.url}
                     target="_blank"
                     rel="noreferrer noopener"
-                    aria-label="Open audio full view"
-                    title="Open audio full view"
+                    aria-label={t('console.item.fullView')}
+                    title={t('console.item.fullView')}
                   >
                     <Maximize2 size={12} aria-hidden="true" />
-                    <span>Full view</span>
+                    <span>{t('console.item.fullView')}</span>
                   </a>
                 )}
               </figcaption>
@@ -666,6 +679,7 @@ function MediaItem({
   item: Item;
   onOpenMedia?: (media: MediaRef) => void;
 }) {
+  const { t } = useT();
   const media = collectMedia(item);
   return (
     <div className="item-row item-row--media">
@@ -673,24 +687,26 @@ function MediaItem({
       {media.length > 0 ? (
         <MediaGallery media={media} onOpen={onOpenMedia} />
       ) : (
-        <div className="detail-empty">Media unavailable</div>
+        <div className="detail-empty">{t('console.item.mediaUnavailable')}</div>
       )}
     </div>
   );
 }
 
 function ErrorItem({ item }: { item: Item }) {
+  const { t } = useT();
   return (
     <div className="item-row item-row--error">
       <div className="error-banner">
         <AlertTriangle size={14} aria-hidden="true" />
-        <span>{item.text ?? 'The session reported an error'}</span>
+        <span>{item.text ?? t('console.item.sessionError')}</span>
       </div>
     </div>
   );
 }
 
 function GenericItem({ item }: { item: Item }) {
+  const { t } = useT();
   const raw = item.raw;
   const body = item.text ?? serializeUnknown(raw);
   return (
@@ -701,17 +717,21 @@ function GenericItem({ item }: { item: Item }) {
         <span className="detail-meta">{clampText(body, 80)}</span>
       </summary>
       <div className="detail-body">
-        {body ? <pre className="detail-pre">{body}</pre> : <div className="detail-empty">No detail</div>}
+        {body ? (
+          <pre className="detail-pre">{body}</pre>
+        ) : (
+          <div className="detail-empty">{t('console.item.noDetail')}</div>
+        )}
       </div>
     </details>
   );
 }
 
-const APPROVAL_ACTIONS: { decision: ApprovalDecision; label: string }[] = [
-  { decision: 'approved', label: 'Allow' },
-  { decision: 'approved_for_session', label: 'Allow for session' },
-  { decision: 'denied', label: 'Deny' },
-  { decision: 'abort', label: 'Deny + stop' },
+const APPROVAL_ACTIONS: { decision: ApprovalDecision; label: MessageKey }[] = [
+  { decision: 'approved', label: 'console.approval.allow' },
+  { decision: 'approved_for_session', label: 'console.approval.allowSession' },
+  { decision: 'denied', label: 'console.approval.denyAction' },
+  { decision: 'abort', label: 'console.approval.denyStop' },
 ];
 
 export function ApprovalRow({
@@ -723,12 +743,15 @@ export function ApprovalRow({
   busy: boolean;
   onDecision: (decision: ApprovalDecision) => void;
 }) {
+  const { t } = useT();
   const details = useMemo(() => serializeUnknown(approval.params), [approval.params]);
   return (
     <div className="approval-row">
       <div className="approval-head">
         <AlertTriangle size={14} aria-hidden="true" />
-        <span className="approval-kind">{approval.kind || 'Approval required'}</span>
+        <span className="approval-kind">
+          {approval.kind || t('console.approval.required')}
+        </span>
         {busy ? <Spinner /> : null}
       </div>
       {details ? <pre className="approval-detail">{details}</pre> : null}
@@ -741,7 +764,7 @@ export function ApprovalRow({
             disabled={busy}
             onClick={() => onDecision(action.decision)}
           >
-            {action.label}
+            {t(action.label)}
           </button>
         ))}
       </div>

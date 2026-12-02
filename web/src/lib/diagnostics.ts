@@ -1,5 +1,31 @@
 import type { GatewayStatus } from './desktop';
 import type { Host, ProviderId, ProviderProbe } from './api';
+import type { MessageKey } from '../i18n/types';
+import type { Translator } from '../i18n/store';
+
+const LOCAL_CLI_HINTS: Record<
+  ProviderId,
+  Record<'login' | 'check' | 'missing' | 'unconfigured', MessageKey>
+> = {
+  codex: {
+    login: 'settings.localCli.codexLoginHint',
+    check: 'settings.localCli.codexCheckHint',
+    missing: 'settings.localCli.missingHint',
+    unconfigured: 'settings.localCli.unconfiguredHint',
+  },
+  'claude-code': {
+    login: 'settings.localCli.claudeLoginHint',
+    check: 'settings.localCli.claudeCheckHint',
+    missing: 'settings.localCli.claudeMissingHint',
+    unconfigured: 'settings.localCli.claudeUnconfiguredHint',
+  },
+  agy: {
+    login: 'settings.localCli.agyLoginHint',
+    check: 'settings.localCli.agyCheckHint',
+    missing: 'settings.localCli.agyMissingHint',
+    unconfigured: 'settings.localCli.agyUnconfiguredHint',
+  },
+};
 
 export interface DiagnosticsRow {
   label: string;
@@ -121,17 +147,18 @@ function localCliLoginStatus(probe: ProviderProbe | undefined): LocalCliLoginSta
   return 'unknown';
 }
 
-function loginLabel(status: LocalCliLoginStatus): string {
-  if (status === 'authenticated') return 'signed in';
-  if (status === 'unauthenticated') return 'not signed in';
-  if (status === 'missing') return 'missing';
-  return 'login unknown';
+function loginLabel(status: LocalCliLoginStatus, t?: Translator['t']): string {
+  if (status === 'authenticated') return t ? t('settings.localCli.signedIn') : 'signed in';
+  if (status === 'unauthenticated') return t ? t('settings.localCli.notSignedIn') : 'not signed in';
+  if (status === 'missing') return t ? t('settings.localCli.missing') : 'missing';
+  return t ? t('settings.localCli.loginUnknown') : 'login unknown';
 }
 
 function describeLocalCliRow(
   provider: LocalCliProvider,
   probe: ProviderProbe | undefined,
   options: { loading?: boolean; failed?: boolean },
+  t?: Translator['t'],
 ): LocalCliRow {
   if (options.loading) {
     return {
@@ -141,8 +168,10 @@ function describeLocalCliRow(
       version: null,
       loginStatus: 'unknown',
       tone: 'muted',
-      headline: 'checking',
-      detail: 'Waiting for this computer to report its CLI.',
+      headline: t ? t('settings.localCli.checking') : 'checking',
+      detail: t
+        ? t('settings.localCli.waiting')
+        : 'Waiting for this computer to report its CLI.',
     };
   }
   if (options.failed) {
@@ -153,8 +182,10 @@ function describeLocalCliRow(
       version: null,
       loginStatus: 'unknown',
       tone: 'warn',
-      headline: 'unknown',
-      detail: 'The CLI check did not complete. Check again.',
+      headline: t ? t('settings.hosts.telemetryUnknown') : 'unknown',
+      detail: t
+        ? t('settings.localCli.failed')
+        : 'The CLI check did not complete. Check again.',
     };
   }
   if (!probe) {
@@ -165,8 +196,10 @@ function describeLocalCliRow(
       version: null,
       loginStatus: 'unknown',
       tone: 'muted',
-      headline: 'not checked',
-      detail: 'No CLI result has been reported for this computer yet.',
+      headline: t ? t('settings.localCli.notChecked') : 'not checked',
+      detail: t
+        ? t('settings.localCli.noResult')
+        : 'No CLI result has been reported for this computer yet.',
     };
   }
 
@@ -179,8 +212,8 @@ function describeLocalCliRow(
       version: null,
       loginStatus,
       tone: 'error',
-      headline: 'missing',
-      detail: provider.missingHint,
+      headline: t ? t('settings.localCli.missing') : 'missing',
+      detail: t ? t(LOCAL_CLI_HINTS[provider.id].missing) : provider.missingHint,
     };
   }
   if (probe.availability === 'unsupported') {
@@ -191,8 +224,8 @@ function describeLocalCliRow(
       version: null,
       loginStatus,
       tone: 'muted',
-      headline: 'not configured',
-      detail: provider.unconfiguredHint,
+      headline: t ? t('settings.localCli.notConfigured') : 'not configured',
+      detail: t ? t(LOCAL_CLI_HINTS[provider.id].unconfigured) : provider.unconfiguredHint,
     };
   }
   if (probe.availability !== 'available') {
@@ -203,13 +236,22 @@ function describeLocalCliRow(
       version: null,
       loginStatus,
       tone: 'warn',
-      headline: 'unknown',
-      detail: 'The CLI check did not complete. Check again.',
+      headline: t ? t('settings.hosts.telemetryUnknown') : 'unknown',
+      detail: t
+        ? t('settings.localCli.failed')
+        : 'The CLI check did not complete. Check again.',
     };
   }
 
-  const version = probe.version ? `v${probe.version}` : 'version unknown';
-  const headline = `available \u00b7 ${version} \u00b7 ${loginLabel(loginStatus)}`;
+  const version = probe.version
+    ? `v${probe.version}`
+    : t ? t('settings.localCli.versionUnknown') : 'version unknown';
+  const headline = t
+    ? t('settings.localCli.availableLine', {
+        version,
+        login: loginLabel(loginStatus, t),
+      })
+    : `available \u00b7 ${version} \u00b7 ${loginLabel(loginStatus)}`;
   if (loginStatus === 'authenticated') {
     return {
       provider: provider.id,
@@ -219,7 +261,9 @@ function describeLocalCliRow(
       loginStatus,
       tone: 'ok',
       headline,
-      detail: 'Signed in, or using a configured API key. Model access is checked when a request is sent.',
+      detail: t
+        ? t('settings.localCli.signedInDetail')
+        : 'Signed in, or using a configured API key. Model access is checked when a request is sent.',
     };
   }
   if (loginStatus === 'unauthenticated') {
@@ -231,7 +275,7 @@ function describeLocalCliRow(
       loginStatus,
       tone: 'warn',
       headline,
-      detail: provider.loginHint,
+      detail: t ? t(LOCAL_CLI_HINTS[provider.id].login) : provider.loginHint,
     };
   }
   return {
@@ -242,7 +286,7 @@ function describeLocalCliRow(
     loginStatus,
     tone: 'warn',
     headline,
-    detail: provider.checkHint,
+    detail: t ? t(LOCAL_CLI_HINTS[provider.id].check) : provider.checkHint,
   };
 }
 
@@ -254,6 +298,7 @@ export function describeLocalCliRows(
   host: Host | null,
   probes: Partial<Record<ProviderId, ProviderProbe>>,
   options: { loading?: boolean; failed?: readonly ProviderId[] } = {},
+  t?: Translator['t'],
 ): LocalCliRow[] {
   if (!host) return [];
   const failed = options.failed ?? [];
@@ -261,7 +306,7 @@ export function describeLocalCliRows(
     describeLocalCliRow(provider, probes[provider.id], {
       loading: options.loading,
       failed: failed.includes(provider.id),
-    }),
+    }, t),
   );
 }
 
@@ -283,20 +328,35 @@ export function logsDirectory(logPath: string): string {
 export function describeDiagnostics(
   status: GatewayStatus | null,
   nativeShell: boolean,
+  t?: Translator['t'],
 ): DiagnosticsView {
   const gateway = status
     ? [status.phase, status.version ?? ''].filter(Boolean).join(' \u00b7 ')
     : 'unknown';
-  const gatewayRow: DiagnosticsRow = { label: 'Gateway', value: gateway };
+  const gatewayRow: DiagnosticsRow = {
+    label: t ? t('common.label.gateway') : 'Gateway',
+    value: gateway,
+  };
   if (status?.phase === 'failed') gatewayRow.tone = 'warn';
   return {
     rows: [
-      { label: 'App', value: status?.productVersion || 'unknown' },
+      {
+        label: t ? t('common.label.app') : 'App',
+        value: status?.productVersion || (t ? t('common.state.unknown') : 'unknown'),
+      },
       gatewayRow,
-      { label: 'URL', value: status?.baseUrl || 'unavailable' },
-      { label: 'Logs', value: logsDirectory(status?.logPath ?? '') || 'unavailable' },
+      {
+        label: t ? t('common.label.url') : 'URL',
+        value: status?.baseUrl || (t ? t('common.state.unavailable') : 'unavailable'),
+      },
+      {
+        label: t ? t('common.label.logs') : 'Logs',
+        value:
+          logsDirectory(status?.logPath ?? '') ||
+          (t ? t('common.state.unavailable') : 'unavailable'),
+      },
     ],
-    phase: status?.phase ?? 'unknown',
+    phase: status?.phase ?? (t ? t('common.state.unknown') : 'unknown'),
     canRestartGateway: nativeShell,
     canOpenLogs: nativeShell,
     canQuitApp: nativeShell,

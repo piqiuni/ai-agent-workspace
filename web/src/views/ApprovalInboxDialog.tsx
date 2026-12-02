@@ -35,6 +35,7 @@ import {
 import { formatRelative, shortId } from '../lib/format';
 import { IconButton, StatusDot } from '../components/ui';
 import { useDialogFocus } from '../lib/dialogFocus';
+import { tNow, useT, type Translator } from '../i18n/store';
 
 const REFRESH_INTERVAL_MS = 15_000;
 
@@ -60,6 +61,7 @@ export function ApprovalInboxDialog({
   onReviewDelegation: (delegationId: string) => void;
   onHostRecovered: () => void;
 }) {
+  const { t } = useT();
   const refreshing = useRef(false);
   const [inbox, setInbox] = useState<ApprovalInbox | null>(null);
   const [delegationInbox, setDelegationInbox] = useState<DelegationInbox | null>(null);
@@ -270,18 +272,18 @@ export function ApprovalInboxDialog({
         className="dialog approval-inbox"
         role="dialog"
         aria-modal="true"
-        aria-label="Approval inbox"
+        aria-label={t('dialog.approval.title')}
         ref={dialogRef}
       >
         <header className="dialog-head">
           <Inbox size={14} aria-hidden="true" />
-          <h2 tabIndex={-1}>Approval inbox</h2>
+          <h2 tabIndex={-1}>{t('dialog.approval.title')}</h2>
           <div className="dialog-head-meta">
             {inbox || delegationInbox
               ? `${items.length + delegationItems.length + failureItems.length} listed`
               : !loading && error
-                ? 'Unavailable'
-                : 'Checking hosts'}
+                ? t('dialog.approval.unavailable')
+                : t('dialog.approval.checkingHosts')}
             {checkedAt ? <span className="approval-inbox-checked">
               {formatRelative(checkedAt)}
             </span> : null}
@@ -293,18 +295,18 @@ export function ApprovalInboxDialog({
           </div>
           <IconButton
             icon={RefreshCw}
-            label="Refresh approvals"
+            label={t('dialog.approval.refresh')}
             disabled={loading}
             onClick={() => void refresh()}
           />
-          <IconButton icon={X} label="Close approval inbox" onClick={close} />
+          <IconButton icon={X} label={t('dialog.approval.close')} onClick={close} />
         </header>
 
         <div className="dialog-body">
           {error ? <div className="field-error">{error}</div> : null}
 
           {loading && !inbox && !delegationInbox ? (
-            <div className="settings-loading">Checking hosts</div>
+            <div className="settings-loading">{t('dialog.approval.checkingHosts')}</div>
           ) : (
             <>
               {items.length === 0 ? (
@@ -326,7 +328,7 @@ export function ApprovalInboxDialog({
               {otherItems.length > 0 ? (
                 <section className="approval-inbox-section">
                   <div className="approval-inbox-section-head">
-                    <span>Other pending requests</span>
+                    <span>{t('dialog.approval.otherPending')}</span>
                     <span className="approval-inbox-count">{otherItems.length}</span>
                   </div>
                   <div className="approval-inbox-list approval-inbox-actionable">
@@ -357,7 +359,7 @@ export function ApprovalInboxDialog({
 
               <section className="approval-inbox-section">
                 <div className="approval-inbox-section-head">
-                  <span>Turn activity</span>
+                  <span>{t('dialog.approval.turnActivity')}</span>
                   {sessionActivity ? (
                     <span className="approval-inbox-count">
                       {sessionActivity.runningCount} running
@@ -402,7 +404,7 @@ export function ApprovalInboxDialog({
 
               <section className="approval-inbox-section">
                 <div className="approval-inbox-section-head">
-                  <span>Host failures and recovery</span>
+                  <span>{t('dialog.approval.hostFailures')}</span>
                   {hostHistory ? (
                     <span className="approval-inbox-count">{historyItems.length}</span>
                   ) : null}
@@ -413,7 +415,9 @@ export function ApprovalInboxDialog({
                 {reconnectNotice ? (
                   <div className="approval-inbox-problem" role="status" aria-live="polite">
                     <span className={`chip ${reconnectNotice.tone === 'ok' ? 'chip--ok' : 'chip--bad'}`}>
-                      {reconnectNotice.tone === 'ok' ? 'Reconnected' : 'Reconnect failed'}
+                      {reconnectNotice.tone === 'ok'
+                        ? t('dialog.approval.reconnected')
+                        : t('dialog.approval.reconnectFailed')}
                     </span>
                     <span className="approval-inbox-problem-text">{reconnectNotice.text}</span>
                   </div>
@@ -439,7 +443,7 @@ export function ApprovalInboxDialog({
 
               <section className="approval-inbox-section">
                 <div className="approval-inbox-section-head">
-                  <span>Session failures</span>
+                  <span>{t('dialog.approval.sessionFailures')}</span>
                   {sessionFailures ? (
                     <span className="approval-inbox-count">{failureItems.length}</span>
                   ) : null}
@@ -469,7 +473,7 @@ export function ApprovalInboxDialog({
 
               <section className="approval-inbox-section">
                 <div className="approval-inbox-section-head">
-                  <span>Delegation results</span>
+                  <span>{t('dialog.approval.delegationResults')}</span>
                   {delegationInbox ? (
                     <span className="approval-inbox-count">{delegationItems.length}</span>
                   ) : null}
@@ -480,10 +484,10 @@ export function ApprovalInboxDialog({
                 {delegationItems.length === 0 ? (
                   <div className="settings-loading">
                     {delegationInbox
-                      ? 'No failed or reviewable delegation results'
+                      ? t('dialog.approval.noDelegationResults')
                       : delegationError
-                        ? 'Delegation results unavailable'
-                        : 'Checking delegation results'}
+                        ? t('dialog.approval.delegationUnavailable')
+                        : t('dialog.approval.checkingDelegations')}
                   </div>
                 ) : (
                   <div className="approval-inbox-list">
@@ -516,12 +520,13 @@ function SessionFailureRow({
   item: SessionFailureItem;
   onOpen: () => void;
 }) {
+  const { t } = useT();
   return (
     <div
       className="approval-inbox-row"
       title={`${item.hostName} (${item.hostId}) · ${item.threadTitle} · turn ${item.turnId}`}
     >
-      <span className="chip chip--bad">Failed</span>
+      <span className="chip chip--bad">{t('dialog.approval.failed')}</span>
       <div className="approval-inbox-copy">
         <span className="approval-inbox-host" title={`${item.hostName} (${item.hostId})`}>
           {item.hostName}
@@ -537,11 +542,14 @@ function SessionFailureRow({
       <button
         type="button"
         className="button button--small button--ghost"
-        aria-label={`Open ${item.hostName} failed session ${shortId(item.threadId)}`}
+        aria-label={t('dialog.approval.openFailed', {
+          host: item.hostName,
+          id: shortId(item.threadId),
+        })}
         onClick={onOpen}
       >
         <ArrowRight size={12} aria-hidden="true" />
-        Open
+        {t('common.action.open')}
       </button>
     </div>
   );
@@ -554,6 +562,7 @@ function SessionActivityRow({
   item: SessionActivityItem;
   onOpen: () => void;
 }) {
+  const { t } = useT();
   const running = item.status === 'running';
   const at = running ? item.startedAt ?? item.at : item.endedAt ?? item.at;
   return (
@@ -562,7 +571,9 @@ function SessionActivityRow({
       title={`${item.hostName} (${item.hostId}) · ${item.threadTitle} · turn ${item.turnId}`}
     >
       <span className={`chip ${running ? 'chip--accent' : 'chip--ok'}`}>
-        {running ? 'Running' : 'Completed'}
+        {running
+          ? t('dialog.approval.running')
+          : t('dialog.approval.completed')}
       </span>
       <div className="approval-inbox-copy">
         <span className="approval-inbox-host" title={`${item.hostName} (${item.hostId})`}>
@@ -576,11 +587,14 @@ function SessionActivityRow({
       <button
         type="button"
         className="button button--small button--ghost"
-        aria-label={`Open ${item.hostName} activity session ${shortId(item.threadId)}`}
+        aria-label={t('dialog.approval.openActivity', {
+          host: item.hostName,
+          id: shortId(item.threadId),
+        })}
         onClick={onOpen}
       >
         <ArrowRight size={12} aria-hidden="true" />
-        Open
+        {t('common.action.open')}
       </button>
     </div>
   );
@@ -597,6 +611,7 @@ function HostHistoryRow({
   reconnecting: boolean;
   onReconnect: () => void;
 }) {
+  const { t } = useT();
   const failed = item.tone === 'failure';
   return (
     <div
@@ -615,12 +630,12 @@ function HostHistoryRow({
         <button
           type="button"
           className="button button--small button--ghost"
-          aria-label={`Reconnect ${item.hostName}`}
+          aria-label={t('dialog.approval.reconnect', { host: item.hostName })}
           disabled={reconnecting}
           onClick={onReconnect}
         >
           <RotateCw size={12} aria-hidden="true" />
-          Reconnect
+          {t('dialog.approval.reconnectAction')}
         </button>
       ) : null}
     </div>
@@ -636,20 +651,24 @@ function DelegationResultRow({
   hostName: string;
   onReview: () => void;
 }) {
+  const { t } = useT();
   const failed = item.status === 'failed';
   const at = item.endedAt ?? item.updatedAt;
   const detail = failed
-    ? item.error ?? item.errorCode ?? 'Execution failed'
-    : `${item.changedFiles} changed file${item.changedFiles === 1 ? '' : 's'}${
-        item.baseBranch ? ` on ${item.baseBranch}` : ''
-      }`;
+    ? item.error ?? item.errorCode ?? t('dialog.approval.executionFailed')
+    : item.baseBranch
+      ? t('dialog.approval.changedFilesOn', {
+          count: item.changedFiles,
+          branch: item.baseBranch,
+        })
+      : t('dialog.approval.changedFiles', { count: item.changedFiles });
   return (
     <div
       className="approval-inbox-row"
       title={`${hostName} · ${item.sourceAgentName} · delegation ${item.delegationId} · target ${item.targetHostId}`}
     >
       <span className={`chip ${failed ? 'chip--bad' : 'chip--ok'}`}>
-        {failed ? 'Failed' : 'Diff'}
+        {failed ? t('dialog.approval.failed') : t('dialog.approval.diff')}
       </span>
       <div className="approval-inbox-copy">
         <span className="approval-inbox-host" title={`${hostName} (${item.targetHostId})`}>
@@ -664,11 +683,13 @@ function DelegationResultRow({
       <button
         type="button"
         className="button button--small button--ghost"
-        aria-label={`Review delegation ${shortId(item.delegationId, 8)}`}
+        aria-label={t('dialog.approval.reviewDelegation', {
+          id: shortId(item.delegationId, 8),
+        })}
         onClick={onReview}
       >
         <FileDiff size={12} aria-hidden="true" />
-        Review
+        {t('dialog.approval.reviewAction')}
       </button>
     </div>
   );
@@ -681,7 +702,9 @@ export function ApprovalRow({
   item: ApprovalInboxItem;
   onOpen: () => void;
 }) {
-  const kindLabel = item.kind === 'command' ? 'Command' : 'File change';
+  const { t } = useT();
+  const kindLabel =
+    item.kind === 'command' ? t('dialog.approval.kindCommand') : t('dialog.approval.kindFileChange');
   const context = [item.turnId, item.itemId].filter(Boolean).join(' / ');
   return (
     <div
@@ -701,17 +724,22 @@ export function ApprovalRow({
           <span className="approval-inbox-summary">{item.summary}</span>
         ) : null}
         <span className="approval-inbox-meta">
-          {item.requestedAt ? formatRelative(item.requestedAt) : 'Pending request'}
+          {item.requestedAt
+            ? formatRelative(item.requestedAt)
+            : t('dialog.approval.pendingRequest')}
         </span>
       </div>
       <button
         type="button"
         className="button button--small button--ghost"
-        aria-label={`Open ${item.hostName} session ${shortId(item.threadId)}`}
+        aria-label={t('dialog.approval.openSession', {
+          host: item.hostName,
+          id: shortId(item.threadId),
+        })}
         onClick={onOpen}
       >
         <ArrowRight size={12} aria-hidden="true" />
-        Open
+        {t('common.action.open')}
       </button>
     </div>
   );
@@ -724,6 +752,7 @@ function OtherRequestRow({
   item: ApprovalInboxOtherItem;
   onOpen: (() => void) | null;
 }) {
+  const { t } = useT();
   return (
     <div
       className="approval-inbox-row"
@@ -745,14 +774,17 @@ function OtherRequestRow({
         <button
           type="button"
           className="button button--small button--ghost"
-          aria-label={`Open ${item.hostName} session ${shortId(item.threadId ?? '')}`}
+          aria-label={t('dialog.approval.openSession', {
+            host: item.hostName,
+            id: shortId(item.threadId ?? ''),
+          })}
           onClick={onOpen}
         >
           <ArrowRight size={12} aria-hidden="true" />
-          Open
+          {t('common.action.open')}
         </button>
       ) : (
-        <span className="approval-inbox-meta">No session</span>
+        <span className="approval-inbox-meta">{t('dialog.approval.noSession')}</span>
       )}
     </div>
   );
@@ -761,19 +793,19 @@ function OtherRequestRow({
 function requestCategoryLabel(category: string): string {
   switch (category) {
     case 'approval':
-      return 'Approval';
+      return tNow('dialog.approval.kindApproval');
     case 'user-input':
-      return 'Input';
+      return tNow('dialog.approval.kindInput');
     case 'elicitation':
-      return 'Elicitation';
+      return tNow('dialog.approval.kindElicitation');
     case 'tool':
-      return 'Tool';
+      return tNow('dialog.approval.kindTool');
     case 'auth':
-      return 'Auth';
+      return tNow('dialog.approval.kindAuth');
     case 'attestation':
-      return 'Attestation';
+      return tNow('dialog.approval.kindAttestation');
     default:
-      return 'Request';
+      return tNow('dialog.approval.kindRequest');
   }
 }
 

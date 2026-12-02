@@ -3,18 +3,34 @@ import { Spinner } from '../../components/ui';
 import { FONT_PRESETS, THEME_MODES } from '../../lib/prefs';
 import { shortId } from '../../lib/format';
 import type { SettingsPanelProps } from './view';
+import { useT } from '../../i18n/store';
+import type { MessageKey } from '../../i18n/types';
+
+const FONT_LABELS: Record<string, MessageKey> = {
+  small: 'settings.general.fontSmall',
+  medium: 'settings.general.fontMedium',
+  large: 'settings.general.fontLarge',
+  xlarge: 'settings.general.fontXlarge',
+};
+
+const THEME_LABELS: Record<string, MessageKey> = {
+  system: 'settings.general.themeSystem',
+  light: 'settings.general.themeLight',
+  dark: 'settings.general.themeDark',
+};
 
 export function GeneralPanel({ snapshot, actions }: SettingsPanelProps) {
+  const { t } = useT();
   const admin = snapshot.user.role === 'admin';
   return (
     <>
       <section className="settings-section" data-settings-section="preferences">
         <div className="settings-section-head">
           <Type size={13} aria-hidden="true" />
-          <h3 className="settings-section-title">Preferences</h3>
+          <h3 className="settings-section-title">{t('settings.section.preferences')}</h3>
         </div>
         <div className="settings-pref-row">
-          <span className="settings-pref-label">Text size</span>
+          <span className="settings-pref-label">{t('settings.general.textSize')}</span>
           <div className="segmented">
             {FONT_PRESETS.map((preset) => (
               <button
@@ -25,13 +41,13 @@ export function GeneralPanel({ snapshot, actions }: SettingsPanelProps) {
                 }`}
                 onClick={() => actions.setFontPreset(preset.value)}
               >
-                {preset.label}
+                {t(FONT_LABELS[preset.value] ?? 'settings.general.fontMedium')}
               </button>
             ))}
           </div>
         </div>
         <div className="settings-pref-row">
-          <span className="settings-pref-label">Theme</span>
+          <span className="settings-pref-label">{t('settings.general.theme')}</span>
           <div className="segmented">
             {THEME_MODES.map((mode) => (
               <button
@@ -41,24 +57,30 @@ export function GeneralPanel({ snapshot, actions }: SettingsPanelProps) {
                 aria-pressed={snapshot.themeMode === mode.value}
                 onClick={() => actions.setThemeMode(mode.value)}
               >
-                {mode.label}
+                {t(THEME_LABELS[mode.value] ?? 'settings.general.themeSystem')}
               </button>
             ))}
           </div>
         </div>
         <div className="settings-pref-row">
-          <span className="settings-pref-label">Tray alerts</span>
+          <span className="settings-pref-label">{t('settings.general.trayAlerts')}</span>
           <span className="settings-pref-state">
-            {snapshot.attentionMuted ? 'Muted' : 'On'}
+            {snapshot.attentionMuted ? t('settings.general.muted') : t('settings.general.on')}
           </span>
           <button
             type="button"
             className={`toggle${snapshot.attentionMuted ? '' : ' is-on'}`}
             aria-pressed={!snapshot.attentionMuted}
             aria-label={
-              snapshot.attentionMuted ? 'Enable tray alerts' : 'Mute tray alerts'
+              snapshot.attentionMuted
+                ? t('common.action.enableTray')
+                : t('common.action.muteTray')
             }
-            title={snapshot.attentionMuted ? 'Enable tray alerts' : 'Mute tray alerts'}
+            title={
+              snapshot.attentionMuted
+                ? t('common.action.enableTray')
+                : t('common.action.muteTray')
+            }
             onClick={() => {
               const next = !snapshot.attentionMuted;
               actions.setAttentionMuted(next);
@@ -68,12 +90,33 @@ export function GeneralPanel({ snapshot, actions }: SettingsPanelProps) {
             <span className="toggle-knob" aria-hidden="true" />
           </button>
         </div>
+        <div className="settings-pref-row">
+          <span className="settings-pref-label">{t('settings.general.language')}</span>
+          <div className="segmented">
+            <button
+              type="button"
+              className={`segment${snapshot.locale === 'zh-CN' ? ' segment--active' : ''}`}
+              aria-pressed={snapshot.locale === 'zh-CN'}
+              onClick={() => actions.setLocale('zh-CN')}
+            >
+              {t('settings.general.languageZh')}
+            </button>
+            <button
+              type="button"
+              className={`segment${snapshot.locale === 'en-US' ? ' segment--active' : ''}`}
+              aria-pressed={snapshot.locale === 'en-US'}
+              onClick={() => actions.setLocale('en-US')}
+            >
+              {t('settings.general.languageEn')}
+            </button>
+          </div>
+        </div>
       </section>
 
       <section className="settings-section" data-settings-section="account">
         <div className="settings-section-head">
           <UserRound size={13} aria-hidden="true" />
-          <h3 className="settings-section-title">Account</h3>
+          <h3 className="settings-section-title">{t('settings.section.account')}</h3>
         </div>
         <div className="account-row">
           <div className="account-avatar">
@@ -95,7 +138,7 @@ export function GeneralPanel({ snapshot, actions }: SettingsPanelProps) {
             onClick={actions.signOut}
           >
             {snapshot.busy ? <Spinner /> : <LogOut size={13} aria-hidden="true" />}
-            Sign out
+            {t('common.action.signOut')}
           </button>
         </div>
       </section>

@@ -3,6 +3,7 @@ import { SquareTerminal } from 'lucide-react';
 import { api, ApiError, type User } from '../lib/api';
 import { Spinner } from '../components/ui';
 import { SETUP_USERNAME_PATTERN } from '../lib/setupForm';
+import { useT } from '../i18n/store';
 
 export function SetupView({
   onAuthenticated,
@@ -11,6 +12,7 @@ export function SetupView({
   onAuthenticated: (user: User) => void;
   onAlreadyConfigured?: () => void;
 }) {
+  const { t } = useT();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -22,7 +24,7 @@ export function SetupView({
     event.preventDefault();
     if (busy || !username.trim() || password.length < 8) return;
     if (password !== confirmPassword) {
-      setError('Passwords do not match');
+      setError(t('auth.setup.passwordMismatch'));
       return;
     }
 
@@ -36,7 +38,7 @@ export function SetupView({
         setAlreadyConfigured(true);
         setError('');
       } else {
-        setError(messageOf(cause, 'Could not create the administrator account'));
+        setError(messageOf(cause, t('auth.setup.failed')));
       }
     } finally {
       setBusy(false);
@@ -48,10 +50,10 @@ export function SetupView({
       <form className="login-card" onSubmit={(event) => void submit(event)}>
         <div className="login-mark">
           <SquareTerminal size={18} aria-hidden="true" />
-          <span>Set up AI Agent Workspace</span>
+          <span>{t('auth.setup.brand')}</span>
         </div>
         <label className="field">
-          <span className="field-label">Administrator username</span>
+          <span className="field-label">{t('auth.setup.adminUsername')}</span>
           <input
             name="username"
             value={username}
@@ -65,7 +67,7 @@ export function SetupView({
           />
         </label>
         <label className="field">
-          <span className="field-label">Password</span>
+          <span className="field-label">{t('auth.setup.password')}</span>
           <input
             name="password"
             type="password"
@@ -77,7 +79,7 @@ export function SetupView({
           />
         </label>
         <label className="field">
-          <span className="field-label">Confirm password</span>
+          <span className="field-label">{t('auth.setup.confirmPassword')}</span>
           <input
             name="confirmPassword"
             type="password"
@@ -90,13 +92,13 @@ export function SetupView({
         </label>
         {alreadyConfigured ? (
           <div className="field-hint">
-            Administrator setup is already complete. Sign in with the existing account.
+            {t('auth.setup.alreadyConfigured')}
           </div>
         ) : null}
         {error ? <div className="field-error">{error}</div> : null}
         {alreadyConfigured && onAlreadyConfigured ? (
           <button type="button" className="button button--accent login-submit" onClick={onAlreadyConfigured}>
-            Sign in
+            {t('auth.login.submit')}
           </button>
         ) : (
           <button
@@ -105,7 +107,7 @@ export function SetupView({
             disabled={busy || !username.trim() || password.length < 8 || !confirmPassword}
           >
             {busy ? <Spinner /> : null}
-            Create administrator
+            {t('auth.setup.submit')}
           </button>
         )}
       </form>

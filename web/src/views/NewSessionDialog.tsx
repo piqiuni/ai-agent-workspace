@@ -27,6 +27,7 @@ import {
   workspaceLaunchGate,
 } from '../lib/workspaceVerification';
 import { useDialogFocus } from '../lib/dialogFocus';
+import { useT, type Translator } from '../i18n/store';
 
 type CreatableProvider = 'codex' | 'agy';
 type PermissionMode = 'default' | 'readonly' | 'workspace' | 'full';
@@ -83,23 +84,27 @@ function hostStartBlock(
   host: Host,
   descriptor: HostProviderCapability | undefined,
   provider: ProviderId,
+  t: Translator['t'],
 ): string | null {
   if (host.status === 'offline' || descriptor?.runtimeStatus === 'offline') {
-    return 'This Host is offline. Reconnect it from Settings or the Approval inbox, then choose it again.';
+    return t('dialog.newSession.offline');
   }
   if (host.status === 'auth-required' || descriptor?.runtimeStatus === 'auth-required') {
-    return 'This Host requires sign-in. Update its credentials in Settings, then choose it again.';
+    return t('dialog.newSession.signInRequired');
   }
   if (descriptor?.availability === 'missing') {
-    return `The ${providerLabel(provider)} CLI is not installed on this Host. Install it or set its path in Host settings, then choose this Host again.`;
+    return t('dialog.newSession.cliMissing', { provider: providerLabel(provider) });
   }
   return null;
 }
 
-function loginStatusLabel(status: ProviderProbe['loginStatus'] | undefined): string {
-  if (status === 'authenticated') return 'Login signed in';
-  if (status === 'unauthenticated') return 'Login not signed in';
-  return 'Login unknown';
+function loginStatusLabel(
+  status: ProviderProbe['loginStatus'] | undefined,
+  t: Translator['t'],
+): string {
+  if (status === 'authenticated') return t('dialog.newSession.loginSignedIn');
+  if (status === 'unauthenticated') return t('dialog.newSession.loginNotSignedIn');
+  return t('dialog.newSession.loginUnknown');
 }
 
 export function NewSessionDialog({
@@ -121,6 +126,7 @@ export function NewSessionDialog({
   onClose: () => void;
   onCreated: (hostId: string, result: NewSessionResult) => void;
 }) {
+  const { t } = useT();
   const projectSnapshot =
     initialProjectId === null
       ? null
@@ -196,7 +202,7 @@ export function NewSessionDialog({
       )
     : undefined;
   const selectedHostBlock = selectedHost
-    ? hostStartBlock(selectedHost, selectedDescriptor, provider)
+    ? hostStartBlock(selectedHost, selectedDescriptor, provider, t)
     : null;
   const hostWorkspaces = scope.workspaces.filter((workspace) => workspace.hostId === hostId);
   const selectedWorkspace = hostWorkspaces.find((workspace) => workspace.id === workspaceId) ?? null;
@@ -260,7 +266,7 @@ export function NewSessionDialog({
       .catch((cause: unknown) => {
         if (active) {
           setCodexProbeHostId(requestedProbeHostId);
-          setCodexProbeError(messageOf(cause, 'Could not check the Codex CLI login state'));
+          setCodexProbeError(messageOf(cause, t('dialog.newSession.error.checkLogin')));
         }
       })
       .finally(() => {
@@ -287,7 +293,7 @@ export function NewSessionDialog({
         }
       })
       .catch((cause: unknown) => {
-        if (active) setCapabilityWarning(messageOf(cause, 'Provider capabilities are unavailable'));
+        if (active) setCapabilityWarning(messageOf(cause, t('dialog.newSession.error.capabilities')));
       });
     return () => {
       active = false;
@@ -321,7 +327,7 @@ export function NewSessionDialog({
       .catch((cause: unknown) => {
         if (active) {
           setRecommendations([]);
-          setRecommendationWarning(messageOf(cause, 'Resource recommendations are unavailable'));
+          setRecommendationWarning(messageOf(cause, t('dialog.newSession.error.recommendations')));
         }
       });
     return () => {
@@ -337,7 +343,7 @@ export function NewSessionDialog({
         if (active) setWorkspaces(result.workspaces);
       })
       .catch((cause: unknown) => {
-        if (active) setWorkspaceWarning(messageOf(cause, 'Could not load workspaces'));
+        if (active) setWorkspaceWarning(messageOf(cause, t('dialog.newSession.error.workspaces')));
       })
       .finally(() => {
         if (active) setWorkspacesLoading(false);
@@ -390,7 +396,7 @@ export function NewSessionDialog({
       .catch((cause: unknown) => {
         if (!active) return;
         setModels([]);
-        setModelWarning(messageOf(cause, 'Model list is unavailable'));
+        setModelWarning(messageOf(cause, t('dialog.newSession.error.models')));
         setModelId('');
       })
       .finally(() => {
@@ -427,11 +433,11 @@ export function NewSessionDialog({
       return;
     }
     if (workspaceGate.blocked) {
-      setError(workspaceGate.message ?? 'This Workspace is not verified yet.');
+      setError(workspaceGate.message ?? t('dialog.newSession.error.unverified'));
       return;
     }
     if (launchGate.blocked) {
-      setError(launchGate.message ?? 'This project cannot create a task yet.');
+      setError(launchGate.message ?? t('dialog.newSession.error.projectGate'));
       return;
     }
     setBusy(true);
@@ -445,7 +451,7 @@ export function NewSessionDialog({
       });
       onCreated(selectedHost.id, result);
     } catch (cause) {
-      setError(messageOf(cause, 'Could not create a session'));
+      setError(messageOf(cause, t('dialog.newSession.error.create')));
     } finally {
       setBusy(false);
     }
@@ -463,7 +469,7 @@ export function NewSessionDialog({
           : [...current, result.workspace],
       );
     } catch (cause) {
-      setWorkspaceVerifyError(messageOf(cause, 'Could not verify this Workspace'));
+      setWorkspaceVerifyError(messageOf(cause, t('dialog.newSession.error.verify')));
       // The verify route persists the adapter's failed mapping before it
       // rejects the request, so refresh instead of keeping the pre-verify row.
       try {
@@ -472,7 +478,7 @@ export function NewSessionDialog({
         setWorkspaceWarning('');
       } catch (refreshCause) {
         setWorkspaceWarning(
-          messageOf(refreshCause, 'Could not refresh workspaces after verification failed'),
+          messageOf(refreshCause, t('dialog.newSession.error.refreshAfterVerify')),
         );
       }
     } finally {
@@ -490,14 +496,16 @@ export function NewSessionDialog({
         ref={dialogRef}
       >
         <header className="dialog-head">
-          <h2 id="new-session-title">New session</h2>
+          <h2 id="new-session-title">{t('dialog.newSession.title')}</h2>
           <span className="dialog-head-meta">{scope.project?.name ?? ''}</span>
-          <IconButton icon={X} label="Close new session" onClick={close} />
+          <IconButton icon={X} label={t('dialog.newSession.close')} onClick={close} />
         </header>
 
         <div className="dialog-body">
           <div className="form-row">
-            <label className="field-label" htmlFor="new-session-provider">Provider</label>
+            <label className="field-label" htmlFor="new-session-provider">
+              {t('dialog.newSession.provider')}
+            </label>
             <select
               id="new-session-provider"
               value={provider}
@@ -516,14 +524,18 @@ export function NewSessionDialog({
           </div>
 
           <div className="form-row">
-            <label className="field-label" htmlFor="new-session-host">Host</label>
+            <label className="field-label" htmlFor="new-session-host">
+              {t('dialog.newSession.host')}
+            </label>
             <select
               id="new-session-host"
               value={hostId}
               onChange={(event) => changeHost(event.target.value)}
               disabled={providerHosts.length === 0}
             >
-              {providerHosts.length === 0 ? <option value="">No supported hosts</option> : null}
+              {providerHosts.length === 0 ? (
+                <option value="">{t('dialog.newSession.noSupportedHosts')}</option>
+              ) : null}
               {providerHosts.map((host) => {
                 const descriptor = providerCapabilities.find(
                   (entry) => entry.hostId === host.id && entry.provider === provider,
@@ -546,8 +558,8 @@ export function NewSessionDialog({
           {providerHosts.length === 0 ? (
             <div className="field-error">
               {provider === 'agy'
-                ? 'No host advertises AGY support.'
-                : 'No host is available for this provider.'}
+                ? t('dialog.newSession.agyNoSupport')
+                : t('dialog.newSession.noHostProvider')}
             </div>
           ) : null}
           {capabilityWarning ? <div className="field-hint">{capabilityWarning}</div> : null}
@@ -565,7 +577,7 @@ export function NewSessionDialog({
             <div
               className={`codex-readiness codex-readiness--${readiness.tone}`}
               role="group"
-              aria-label="Codex CLI readiness"
+              aria-label={t('dialog.newSession.codexReadiness')}
             >
               <div className="codex-readiness__head">
                 <span className="codex-readiness__label">{readiness.label}</span>
@@ -579,20 +591,26 @@ export function NewSessionDialog({
                   }}
                 >
                   {codexProbeInFlight ? <Spinner /> : null}
-                  Check again
+                  {t('common.action.checkAgain')}
                 </button>
               </div>
               <div className="codex-readiness__detail">{readiness.detail}</div>
               <div className="codex-readiness__meta">
-                <span>{activeProbe?.version ? `CLI ${activeProbe.version}` : 'CLI version unknown'}</span>
+                <span>
+                  {activeProbe?.version
+                    ? t('dialog.newSession.cliVersion', { version: activeProbe.version })
+                    : t('dialog.newSession.cliVersionUnknown')}
+                </span>
                 <span>{codexCliPathLabel(selectedHost.codexBin, selectedHost.kind)}</span>
-                <span>{loginStatusLabel(activeProbe?.loginStatus)}</span>
+                <span>{loginStatusLabel(activeProbe?.loginStatus, t)}</span>
               </div>
             </div>
           ) : null}
 
           <div className="form-row">
-            <label className="field-label" htmlFor="new-session-workspace">Workspace</label>
+            <label className="field-label" htmlFor="new-session-workspace">
+              {t('dialog.newSession.workspace')}
+            </label>
             <select
               id="new-session-workspace"
               value={workspaceId}
@@ -604,10 +622,12 @@ export function NewSessionDialog({
             >
               {scope.project ? (
                 <option value="">
-                  {workspacesLoading ? 'Loading workspaces...' : 'Select a project workspace'}
+                  {workspacesLoading
+                    ? t('dialog.newSession.loadingWorkspaces')
+                    : t('dialog.newSession.selectWorkspace')}
                 </option>
               ) : (
-                <option value="">Provider default location</option>
+                <option value="">{t('dialog.newSession.providerDefaultLocation')}</option>
               )}
               {hostWorkspaces.map((workspace) => {
                 const projectName = projects.find((project) => project.id === workspace.projectId)?.name;
@@ -628,7 +648,7 @@ export function NewSessionDialog({
                 workspaceReadiness.tone === 'bad' ? 'error' : workspaceReadiness.tone
               }`}
               role="group"
-              aria-label="Workspace verification"
+              aria-label={t('dialog.newSession.workspaceVerification')}
             >
               <div className="codex-readiness__head">
                 <span className="codex-readiness__label">{workspaceReadiness.label}</span>
@@ -640,7 +660,7 @@ export function NewSessionDialog({
                     onClick={() => void verifySelectedWorkspace()}
                   >
                     {workspaceVerifyBusy ? <Spinner /> : null}
-                    Verify workspace
+                    {t('dialog.newSession.verifyWorkspace')}
                   </button>
                 ) : null}
               </div>
@@ -655,14 +675,16 @@ export function NewSessionDialog({
           {provider === 'codex' ? (
             <>
               <div className="form-row">
-                <label className="field-label" htmlFor="new-session-model">Model</label>
+                <label className="field-label" htmlFor="new-session-model">
+                  {t('dialog.newSession.model')}
+                </label>
                 <select
                   id="new-session-model"
                   value={modelId}
                   onChange={(event) => setModelId(event.target.value)}
                   disabled={modelsLoading || !hostId}
                 >
-                  <option value="">Provider default</option>
+                  <option value="">{t('dialog.newSession.providerDefault')}</option>
                   {models.map((model) => (
                     <option value={model.id} key={model.id}>
                       {model.displayName}{model.isDefault ? ' · default' : ''}
@@ -672,16 +694,18 @@ export function NewSessionDialog({
               </div>
               {modelWarning ? <div className="field-hint">{modelWarning}</div> : null}
               <div className="form-row">
-                <label className="field-label" htmlFor="new-session-permission">Permission mode</label>
+                <label className="field-label" htmlFor="new-session-permission">
+                  {t('dialog.newSession.permission')}
+                </label>
                 <select
                   id="new-session-permission"
                   value={permission}
                   onChange={(event) => setPermission(event.target.value as PermissionMode)}
                 >
-                  <option value="default">Provider default</option>
-                  <option value="readonly">Read only</option>
-                  <option value="workspace">Workspace write</option>
-                  <option value="full">Full access</option>
+                  <option value="default">{t('dialog.newSession.providerDefault')}</option>
+                  <option value="readonly">{t('dialog.newSession.readOnly')}</option>
+                  <option value="workspace">{t('dialog.newSession.workspaceWrite')}</option>
+                  <option value="full">{t('dialog.newSession.fullAccess')}</option>
                 </select>
               </div>
               {permission === 'full' ? (
@@ -693,15 +717,19 @@ export function NewSessionDialog({
           ) : (
             <>
               <div className="form-row">
-                <label className="field-label" htmlFor="new-session-agy-model">Model</label>
+                <label className="field-label" htmlFor="new-session-agy-model">
+                  {t('dialog.newSession.model')}
+                </label>
                 <select id="new-session-agy-model" value="provider" disabled>
-                  <option value="provider">Provider managed</option>
+                  <option value="provider">{t('dialog.newSession.providerManaged')}</option>
                 </select>
               </div>
               <div className="form-row">
-                <label className="field-label" htmlFor="new-session-agy-permission">Permission mode</label>
+                <label className="field-label" htmlFor="new-session-agy-permission">
+                  {t('dialog.newSession.permission')}
+                </label>
                 <select id="new-session-agy-permission" value="provider" disabled>
-                  <option value="provider">Provider managed</option>
+                  <option value="provider">{t('dialog.newSession.providerManaged')}</option>
                 </select>
               </div>
             </>
@@ -712,7 +740,7 @@ export function NewSessionDialog({
 
         <footer className="dialog-foot">
           <button type="button" className="button button--small" disabled={busy} onClick={close}>
-            Cancel
+            {t('common.action.cancel')}
           </button>
           <button
             type="button"
@@ -728,7 +756,7 @@ export function NewSessionDialog({
             onClick={() => void create()}
           >
             {busy ? <Spinner /> : null}
-            Create session
+            {t('dialog.newSession.create')}
           </button>
         </footer>
       </section>

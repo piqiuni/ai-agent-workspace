@@ -5,6 +5,7 @@ import type {
   ProviderCapability,
   ProviderCapabilityDescriptor,
 } from './api';
+import type { Translator } from '../i18n/store';
 
 export type CapabilityTone = 'ok' | 'warn' | 'muted';
 export type NativeInputMode = 'passthrough' | 'blocked';
@@ -124,8 +125,10 @@ export const SSH_CODEX_TERMINAL_NOTICE =
 export function sshCodexTerminalNotice(
   hostKind: string | null | undefined,
   provider: string | null | undefined,
+  t?: Translator['t'],
 ): string | null {
-  return hostKind === 'ssh' && provider === 'codex' ? SSH_CODEX_TERMINAL_NOTICE : null;
+  if (hostKind !== 'ssh' || provider !== 'codex') return null;
+  return t ? t('composer.notice.sshCodex') : SSH_CODEX_TERMINAL_NOTICE;
 }
 
 /**
@@ -143,17 +146,27 @@ export function nativeSlashMode(
 
 export function nativeSlashBlockReason(
   descriptor: ProviderCapabilityDescriptor | null | undefined,
+  t?: Translator['t'],
 ): string | null {
   if (nativeSlashMode(descriptor) !== 'blocked') return null;
   const native = nativeInputChannel(descriptor, 'slash');
   if (native === 'native-pty') {
-    return 'Native slash commands run in the Provider terminal, not in this composer.';
+    return t
+      ? t('composer.block.slashTerminal')
+      : 'Native slash commands run in the Provider terminal, not in this composer.';
   }
   if (native === 'native-transcript') {
-    return 'Native slash commands only appear in the Provider transcript; this composer cannot run them.';
+    return t
+      ? t('composer.block.slashTranscript')
+      : 'Native slash commands only appear in the Provider transcript; this composer cannot run them.';
   }
-  return descriptor
-    ? 'Native slash commands are not available in this composer.'
+  if (descriptor) {
+    return t
+      ? t('composer.block.slashUnavailable')
+      : 'Native slash commands are not available in this composer.';
+  }
+  return t
+    ? t('composer.block.slashNoMetadata')
     : 'Provider capability metadata is unavailable, so native slash commands cannot be verified here.';
 }
 
@@ -180,10 +193,16 @@ export function composerSendAllowed(
 
 export function composerSendBlockReason(
   descriptor: ProviderCapabilityDescriptor | null | undefined,
+  t?: Translator['t'],
 ): string | null {
   if (composerSendAllowed(descriptor)) return null;
-  return descriptor?.capabilities.send === 'unsupported'
-    ? 'This Provider does not support sending from the workbench.'
+  if (descriptor?.capabilities.send === 'unsupported') {
+    return t
+      ? t('composer.block.sendUnsupported')
+      : 'This Provider does not support sending from the workbench.';
+  }
+  return t
+    ? t('composer.block.sendUnknown')
     : 'Sending stays unavailable until this Provider reports send support.';
 }
 

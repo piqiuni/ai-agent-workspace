@@ -9,19 +9,20 @@ import {
 } from 'lucide-react';
 import { FieldError, IconButton, Spinner } from '../../components/ui';
 import { formatRelative } from '../../lib/format';
-import { DEVICE_PAIRING_NOTE } from '../../lib/devicePairing';
 import { describeRemoteEntryView } from '../../lib/remoteEntry';
 import type { SettingsPanelProps } from './view';
+import { useT } from '../../i18n/store';
 
 export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
+  const { t } = useT();
   const admin = snapshot.user.role === 'admin';
   return (
     <>
       <section className="settings-section" data-settings-section="device-pairing">
         <div className="settings-section-head">
           <KeyRound size={13} aria-hidden="true" />
-          <h3 className="settings-section-title">Device pairing</h3>
-          <span className="settings-section-count">no grant</span>
+          <h3 className="settings-section-title">{t('settings.section.devicePairing')}</h3>
+          <span className="settings-section-count">{t('settings.security.noGrant')}</span>
         </div>
         {snapshot.pairingView ? (
           <>
@@ -42,7 +43,7 @@ export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
             {snapshot.pairingView.pending ? (
               <div className="device-pairing-pending">
                 <div className="device-pairing-code">
-                  <span className="device-pairing-label">Code</span>
+                  <span className="device-pairing-label">{t('common.label.code')}</span>
                   <code>{snapshot.pairingView.pending.code}</code>
                 </div>
                 <span className="device-pairing-expiry">
@@ -50,7 +51,7 @@ export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
                 </span>
               </div>
             ) : null}
-            <p className="device-pairing-note">{DEVICE_PAIRING_NOTE}</p>
+            <p className="device-pairing-note">{t('settings.security.pairingNote')}</p>
             {snapshot.pairingWarnings.length > 0 ? (
               <ul className="device-pairing-warnings">
                 {snapshot.pairingWarnings.map((warning) => (
@@ -59,7 +60,7 @@ export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
               </ul>
             ) : null}
             <div className="settings-pref-row device-pairing-actions">
-              <span className="settings-pref-label">Intent</span>
+              <span className="settings-pref-label">{t('common.label.intent')}</span>
               <button
                 type="button"
                 className="button button--small"
@@ -71,7 +72,7 @@ export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
                 ) : (
                   <KeyRound size={12} aria-hidden="true" />
                 )}
-                Create pairing intent
+                {t('common.action.createPairingIntent')}
               </button>
             </div>
             <FieldError>{snapshot.devicePairingError}</FieldError>
@@ -79,20 +80,20 @@ export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
         ) : snapshot.devicePairingError ? (
           <div className="settings-loading">{snapshot.devicePairingError}</div>
         ) : (
-          <div className="settings-loading">Loading device pairing status</div>
+          <div className="settings-loading">{t('settings.security.loadingPairing')}</div>
         )}
       </section>
 
       <section className="settings-section" data-settings-section="remote-entry">
         <div className="settings-section-head">
           <ShieldCheck size={13} aria-hidden="true" />
-          <h3 className="settings-section-title">Remote entry</h3>
-          <span className="settings-section-count">read-only</span>
+          <h3 className="settings-section-title">{t('settings.section.remoteEntry')}</h3>
+          <span className="settings-section-count">{t('settings.security.readOnly')}</span>
         </div>
         {snapshot.remoteEntry ? (
           <>
             <div className="remote-entry-list">
-              {describeRemoteEntryView(snapshot.remoteEntry).rows.map((row) => (
+              {describeRemoteEntryView(snapshot.remoteEntry, t).rows.map((row) => (
                 <div className="remote-entry-row" key={row.label}>
                   <span className="remote-entry-label">{row.label}</span>
                   <span
@@ -116,40 +117,40 @@ export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
         ) : snapshot.remoteEntryError ? (
           <div className="settings-loading">{snapshot.remoteEntryError}</div>
         ) : (
-          <div className="settings-loading">Loading remote entry status</div>
+          <div className="settings-loading">{t('settings.security.loadingRemote')}</div>
         )}
       </section>
 
       <section className="settings-section" data-settings-section="labs">
         <div className="settings-section-head">
           <FlaskConical size={13} aria-hidden="true" />
-          <h3 className="settings-section-title">Labs</h3>
-          <span className="settings-section-count">review-only</span>
+          <h3 className="settings-section-title">{t('settings.section.labs')}</h3>
+          <span className="settings-section-count">{t('settings.security.reviewOnly')}</span>
         </div>
         <div className="settings-pref-row">
-          <span className="settings-pref-label">Delegate task</span>
+          <span className="settings-pref-label">{t('settings.security.delegateTask')}</span>
           <button
             type="button"
             className="button button--small button--ghost settings-head-action"
-            title="Creates a review plan only; it does not run an agent."
+            title={t('settings.security.planNote')}
             onClick={actions.onDelegateTask}
           >
             <FileDiff size={12} aria-hidden="true" />
-            Plan
+            {t('common.action.plan')}
           </button>
         </div>
         <p className="settings-note">
-          Creates a review plan only; it does not run an agent.
+          {t('settings.security.planNote')}
         </p>
         <div className="settings-pref-row">
-          <span className="settings-pref-label">Execution diffs</span>
+          <span className="settings-pref-label">{t('settings.security.executionDiffs')}</span>
           <button
             type="button"
             className="button button--small button--ghost settings-head-action"
             onClick={() => actions.setDelegationReviewOpen(true)}
           >
             <FileDiff size={12} aria-hidden="true" />
-            Review
+            {t('common.action.review')}
           </button>
         </div>
       </section>
@@ -158,11 +159,11 @@ export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
         <section className="settings-section" data-settings-section="users">
           <div className="settings-section-head">
             <Users size={13} aria-hidden="true" />
-            <h3 className="settings-section-title">Users</h3>
+            <h3 className="settings-section-title">{t('settings.section.users')}</h3>
             <span className="settings-section-count">{snapshot.users.length}</span>
           </div>
           {snapshot.loadingUsers ? (
-            <div className="settings-loading">Loading users</div>
+            <div className="settings-loading">{t('settings.security.loadingUsers')}</div>
           ) : (
             <div className="user-list">
               {snapshot.users.map((member) => (
@@ -181,7 +182,7 @@ export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
                   <div className="user-actions">
                     <IconButton
                       icon={KeyRound}
-                      label={`Change password for ${member.username}`}
+                      label={t('settings.security.changePasswordFor', { name: member.username })}
                       onClick={() => {
                         actions.setPasswordFor(member.id);
                         actions.setNewPassword('');
@@ -190,7 +191,7 @@ export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
                     />
                     <IconButton
                       icon={Trash2}
-                      label={`Delete ${member.username}`}
+                      label={t('settings.security.deleteUser', { name: member.username })}
                       variant="danger"
                       onClick={() => {
                         actions.setDeleteFor(member.id);
@@ -203,8 +204,10 @@ export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
                       <input
                         type="password"
                         value={snapshot.newPassword}
-                        placeholder="New password"
-                        aria-label={`New password for ${member.username}`}
+                        placeholder={t('settings.security.newPassword')}
+                        aria-label={t('settings.security.newPasswordFor', {
+                          name: member.username,
+                        })}
                         onChange={(event) => actions.setNewPassword(event.target.value)}
                       />
                       <button
@@ -212,7 +215,7 @@ export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
                         className="button button--small"
                         onClick={() => actions.setPasswordFor(null)}
                       >
-                        Cancel
+                        {t('common.action.cancel')}
                       </button>
                       <button
                         type="button"
@@ -220,19 +223,19 @@ export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
                         disabled={snapshot.busy || !snapshot.newPassword}
                         onClick={actions.savePassword}
                       >
-                        Save
+                        {t('common.action.save')}
                       </button>
                     </div>
                   ) : null}
                   {snapshot.deleteFor === member.id ? (
                     <div className="user-inline-form">
-                      <span>Delete {member.username}?</span>
+                      <span>{t('settings.security.deleteConfirm', { name: member.username })}</span>
                       <button
                         type="button"
                         className="button button--small"
                         onClick={() => actions.setDeleteFor(null)}
                       >
-                        Cancel
+                        {t('common.action.cancel')}
                       </button>
                       <button
                         type="button"
@@ -240,7 +243,7 @@ export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
                         disabled={snapshot.busy}
                         onClick={actions.removeUser}
                       >
-                        Delete
+                        {t('common.action.delete')}
                       </button>
                     </div>
                   ) : null}
@@ -251,24 +254,24 @@ export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
           <div className="create-user">
             <input
               value={snapshot.username}
-              placeholder="Username"
-              aria-label="New username"
+              placeholder={t('settings.security.username')}
+              aria-label={t('settings.security.newUsername')}
               onChange={(event) => actions.setUsername(event.target.value)}
             />
             <input
               type="password"
               value={snapshot.password}
-              placeholder="Password"
-              aria-label="New password"
+              placeholder={t('settings.security.password')}
+              aria-label={t('settings.security.newPassword')}
               onChange={(event) => actions.setPassword(event.target.value)}
             />
             <select
               value={snapshot.role}
-              aria-label="New user role"
+              aria-label={t('settings.security.newUserRole')}
               onChange={(event) => actions.setRole(event.target.value)}
             >
-              <option value="member">member</option>
-              <option value="admin">admin</option>
+              <option value="member">{t('settings.security.roleMember')}</option>
+              <option value="admin">{t('settings.security.roleAdmin')}</option>
             </select>
             <button
               type="button"
@@ -277,7 +280,7 @@ export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
               onClick={actions.createUser}
             >
               <Plus size={13} aria-hidden="true" />
-              Add user
+              {t('common.action.addUser')}
             </button>
           </div>
         </section>

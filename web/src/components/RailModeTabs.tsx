@@ -1,5 +1,6 @@
 import { Folder, FolderInput, MessageSquare } from 'lucide-react';
 import { IconButton } from './ui';
+import { useT } from '../i18n/store';
 
 export type RailMode = 'projects' | 'sessions';
 
@@ -14,8 +15,9 @@ export function RailModeTabs({
   onMode: (mode: RailMode) => void;
   onImportProjects: () => void;
 }) {
+  const { t } = useT();
   return (
-    <div className="rail-mode-tabs" role="tablist" aria-label="Rail workspace mode">
+    <div className="rail-mode-tabs" role="tablist" aria-label={t('common.label.railWorkspaceMode')}>
       <button
         type="button"
         role="tab"
@@ -24,7 +26,7 @@ export function RailModeTabs({
         onClick={() => onMode('projects')}
       >
         <Folder size={12} aria-hidden="true" />
-        <span>Projects</span>
+        <span>{t('rail.mode.projects')}</span>
       </button>
       <button
         type="button"
@@ -34,24 +36,24 @@ export function RailModeTabs({
         onClick={() => onMode('sessions')}
       >
         <MessageSquare size={12} aria-hidden="true" />
-        <span>Sessions</span>
+        <span>{t('rail.mode.sessions')}</span>
       </button>
       {unimportedCount > 0 ? (
         <button
           type="button"
           className="rail-mode-count"
-          title={`${unimportedCount} session${unimportedCount === 1 ? '' : 's'} outside imported projects`}
-          aria-label={`Show ${unimportedCount} unimported sessions`}
+          title={t('rail.mode.unimportedTitle', { count: unimportedCount })}
+          aria-label={t('rail.mode.unimportedAria', { count: unimportedCount })}
           onClick={() => onMode('sessions')}
         >
           {unimportedCount}
-          <span aria-hidden="true">unimported</span>
+          <span aria-hidden="true">{t('rail.mode.unimported')}</span>
         </button>
       ) : null}
       <IconButton
         className="rail-mode-import"
         icon={FolderInput}
-        label="Import projects"
+        label={t('rail.mode.importProjects')}
         onClick={onImportProjects}
       />
     </div>

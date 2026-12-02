@@ -3,6 +3,7 @@ import type { Host, ServiceInfo } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
 import { describeServicePreview } from '../lib/servicePreview';
 import { IconButton } from './ui';
+import { useT } from '../i18n/store';
 
 /**
  * A service tab reuses the read-only preview policy rather than cloning
@@ -18,21 +19,24 @@ export function ServiceTabView({
   host: Host | null;
   onClose: () => void;
 }) {
+  const { t } = useT();
   const preview = describeServicePreview(service, host);
   const url = preview.previewUrl
     ? new URL(preview.previewUrl, window.location.origin).toString()
     : '';
 
   return (
-    <section className="service-tab-view" aria-label={`${service.label} preview`}>
+    <section className="service-tab-view" aria-label={t('console.service.preview')}>
       <header className="service-tab-head">
         <Globe size={14} aria-hidden="true" />
         <span className="service-tab-title">{service.label}</span>
         <span className={`chip ${preview.mode === 'hostname' ? 'chip--ok' : 'chip--warn'}`}>
-          {preview.mode === 'hostname' ? 'Hosted' : 'Hub path'}
+          {preview.mode === 'hostname'
+            ? t('console.service.hosted')
+            : t('console.service.hubPath')}
         </span>
         <span className="service-tab-url" title={preview.displayUrl}>
-          {preview.displayUrl || 'Preview unavailable'}
+          {preview.displayUrl || t('console.service.previewUnavailable')}
         </span>
         <button
           type="button"
@@ -41,9 +45,9 @@ export function ServiceTabView({
           onClick={() => desktopBridge.openExternal(url)}
         >
           <ExternalLink size={12} aria-hidden="true" />
-          Open
+          {t('console.service.open')}
         </button>
-        <IconButton icon={X} label="Close service tab" onClick={onClose} />
+        <IconButton icon={X} label={t('console.service.closeTab')} onClick={onClose} />
       </header>
       {preview.warnings.length > 0 ? (
         <div className="service-tab-notice" role="note">
@@ -51,10 +55,14 @@ export function ServiceTabView({
         </div>
       ) : null}
       {preview.navigable && url ? (
-        <iframe className="service-tab-frame" src={url} title={`${service.label} preview`} />
+        <iframe
+          className="service-tab-frame"
+          src={url}
+          title={t('console.service.preview')}
+        />
       ) : (
         <div className="service-tab-empty">
-          This service cannot be previewed. {preview.warnings.join(' ')}
+          {t('console.service.notPreviewable')} {preview.warnings.join(' ')}
         </div>
       )}
     </section>

@@ -36,6 +36,7 @@ import {
   toggleSshImportSelection,
 } from '../lib/sshConfigImport';
 import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
+import { useT } from '../i18n/store';
 
 const KINDS: { kind: HostKind; title: string; hint: string }[] = [
   { kind: 'local', title: 'Local', hint: 'codex app-server proxy on this machine' },
@@ -93,6 +94,7 @@ export function HostDialog({
   onSaved: (host: Host) => void;
   onDeleted: (id: string) => void;
 }) {
+  const { t } = useT();
   const [name, setName] = useState(host?.name ?? '');
   const [kind, setKind] = useState<HostKind>(host?.kind ?? 'local');
   const [enabled, setEnabled] = useState(host?.enabled !== false);
@@ -159,7 +161,7 @@ export function HostDialog({
       if (savedHost) void readInventory(result.host.id);
       onSaved(result.host);
     } catch (cause) {
-      setError(messageOf(cause, 'Could not save host'));
+      setError(messageOf(cause, t('dialog.host.error.save')));
     } finally {
       setBusy(false);
     }
@@ -179,7 +181,7 @@ export function HostDialog({
       setProbe({
         ok: false,
         disabled: true,
-        detail: 'Host is disabled',
+        detail: t('dialog.host.hostDisabled'),
         code: 'conflict',
         kind: 'disabled',
       });
@@ -206,7 +208,7 @@ export function HostDialog({
         onSaved(updated);
       }
     } catch (cause) {
-      setError(messageOf(cause, 'Probe failed'));
+      setError(messageOf(cause, t('dialog.host.error.probe')));
     } finally {
       setBusy(false);
     }
@@ -221,7 +223,7 @@ export function HostDialog({
       onDeleted(savedHost.id);
       onClose();
     } catch (cause) {
-      setError(messageOf(cause, 'Could not delete host'));
+      setError(messageOf(cause, t('dialog.host.error.delete')));
     } finally {
       setBusy(false);
     }
@@ -238,7 +240,7 @@ export function HostDialog({
     } catch (cause) {
       setSshConfig(null);
       setSshSelectedAliases([]);
-      setSshConfigError(messageOf(cause, 'Could not read the SSH config'));
+      setSshConfigError(messageOf(cause, t('dialog.host.error.readSsh')));
     } finally {
       setSshConfigBusy(false);
     }
@@ -265,7 +267,10 @@ export function HostDialog({
       }
     } catch (cause) {
       setSshConfigError(
-        `${messageOf(cause, 'Could not import SSH hosts')} (${created} of ${inputs.length} imported)`,
+        t('dialog.host.error.importSsh', {
+          created,
+          total: inputs.length,
+        }),
       );
     } finally {
       setSshConfigBusy(false);
@@ -293,7 +298,7 @@ export function HostDialog({
       }
     } catch (cause) {
       if (requestId === telemetryRequestRef.current) {
-        setError(messageOf(cause, 'Could not read host resources'));
+        setError(messageOf(cause, t('dialog.host.error.telemetry')));
       }
     } finally {
       if (interactive) setBusy(false);
@@ -334,7 +339,9 @@ export function HostDialog({
     <div className="dialog-layer" role="presentation">
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="host-dialog-title">
         <header className="dialog-head">
-          <h2 id="host-dialog-title">{savedHost ? 'Edit host' : 'Add host'}</h2>
+          <h2 id="host-dialog-title">
+            {savedHost ? t('dialog.host.edit') : t('dialog.host.add')}
+          </h2>
           <div className="dialog-head-meta">
             {savedHost ? (
               <>
@@ -348,12 +355,14 @@ export function HostDialog({
               </>
             ) : null}
           </div>
-          <IconButton icon={X} label="Close host dialog" onClick={onClose} />
+          <IconButton icon={X} label={t('dialog.host.close')} onClick={onClose} />
         </header>
 
         <div className="dialog-body">
           <div className="form-row">
-            <label className="field-label" htmlFor="host-name">Name</label>
+            <label className="field-label" htmlFor="host-name">
+              {t('dialog.host.name')}
+            </label>
             <input
               id="host-name"
               value={name}
@@ -364,8 +373,8 @@ export function HostDialog({
           </div>
 
           <div className="form-row">
-            <span className="field-label">Connection</span>
-            <div className="segmented" role="group" aria-label="Connection kind">
+            <span className="field-label">{t('dialog.host.connection')}</span>
+            <div className="segmented" role="group" aria-label={t('dialog.host.connectionKind')}>
               {KINDS.map((option) => (
                 <button
                   type="button"
@@ -388,10 +397,10 @@ export function HostDialog({
               onClick={openSshImport}
             >
               <FileDown size={12} aria-hidden="true" />
-              Import from SSH config
+              {t('dialog.host.importSsh')}
             </button>
             <span className="field-hint">
-              Read-only aliases; key paths are referenced, never opened.
+              {t('dialog.host.importSshHint')}
             </span>
           </div>
 
@@ -399,26 +408,26 @@ export function HostDialog({
             <div className="ssh-import-panel">
               <div className="ssh-import-head">
                 <FileDown size={13} aria-hidden="true" />
-                <span className="ssh-import-title">SSH config hosts</span>
+                <span className="ssh-import-title">{t('dialog.host.sshConfigHosts')}</span>
                 {sshConfig ? (
                   <span className="meta-chip">{sshConfig.source}</span>
                 ) : null}
                 <IconButton
                   icon={RefreshCw}
-                  label="Reload SSH config"
+                  label={t('dialog.host.reloadSsh')}
                   disabled={sshConfigBusy}
                   onClick={() => void loadSshConfig()}
                 />
                 <IconButton
                   icon={X}
-                  label="Close SSH config import"
+                  label={t('dialog.host.closeSsh')}
                   onClick={() => setSshImportOpen(false)}
                 />
               </div>
 
               {sshConfigBusy && !sshConfig ? (
                 <div className="settings-loading">
-                  <Spinner size={12} /> Reading SSH config
+                  <Spinner size={12} /> {t('dialog.host.readingSsh')}
                 </div>
               ) : null}
               <FieldError>{sshConfigError}</FieldError>
@@ -427,7 +436,7 @@ export function HostDialog({
                 <>
                   {sshImportable.length === 0 ? (
                     <div className="settings-note">
-                      No importable Host aliases in this SSH config.
+                      {t('dialog.host.noImportable')}
                     </div>
                   ) : (
                     <div className="ssh-import-list">
@@ -436,7 +445,9 @@ export function HostDialog({
                           <input
                             type="checkbox"
                             checked={sshSelectedAliases.includes(candidate.alias)}
-                            aria-label={`Import ${candidate.alias}`}
+                            aria-label={t('dialog.host.importAlias', {
+                              name: candidate.alias,
+                            })}
                             onChange={() =>
                               setSshSelectedAliases((current) =>
                                 toggleSshImportSelection(current, candidate.alias),
@@ -448,18 +459,26 @@ export function HostDialog({
                             <span className="ssh-import-target">{candidate.target}</span>
                             <span className="host-meta">
                               {candidate.user ? (
-                                <span className="chip">user {candidate.user}</span>
+                                <span className="chip">
+                                  {t('dialog.host.user', { name: candidate.user })}
+                                </span>
                               ) : null}
                               {candidate.port ? (
-                                <span className="chip">port {candidate.port}</span>
+                                <span className="chip">
+                                  {t('dialog.host.port', { port: candidate.port })}
+                                </span>
                               ) : null}
                               {candidate.identityFile ? (
                                 <span className="muted" title={candidate.identityFile}>
-                                  key {candidate.identityFile}
+                                  {t('dialog.host.key', { path: candidate.identityFile })}
                                 </span>
                               ) : null}
                               {candidate.aliases.length > 1 ? (
-                                <span className="chip">{candidate.aliases.length} aliases</span>
+                                <span className="chip">
+                                  {t('dialog.host.aliases', {
+                                    count: candidate.aliases.length,
+                                  })}
+                                </span>
                               ) : null}
                             </span>
                           </span>
@@ -483,7 +502,10 @@ export function HostDialog({
 
                   <div className="ssh-import-actions">
                     <span className="muted">
-                      {sshSelectedCount} of {sshImportable.length} selected
+                      {t('dialog.host.selectedCount', {
+                        selected: sshSelectedCount,
+                        total: sshImportable.length,
+                      })}
                     </span>
                     <button
                       type="button"
@@ -492,7 +514,9 @@ export function HostDialog({
                       onClick={() => void importSelectedSshHosts()}
                     >
                       {sshConfigBusy ? <Spinner size={12} /> : null}
-                      Import {sshSelectedCount === 1 ? 'host' : `${sshSelectedCount} hosts`}
+                      {sshSelectedCount === 1
+                        ? t('dialog.host.importHost')
+                        : t('dialog.host.importHosts', { count: sshSelectedCount })}
                     </button>
                   </div>
                 </>
@@ -501,26 +525,40 @@ export function HostDialog({
           ) : null}
 
           <div className="form-row">
-            <span className="field-label">Enabled</span>
+            <span className="field-label">{t('dialog.host.enabled')}</span>
             <div className="host-enabled-control">
               <button
                 type="button"
                 className={`toggle${enabled ? ' is-on' : ''}`}
                 aria-pressed={enabled}
-                aria-label={`${enabled ? 'Disable' : 'Enable'} ${savedHost?.name || name || 'host'}`}
-                title={enabled ? 'Disable on save' : 'Enable on save'}
+                aria-label={
+                  enabled
+                    ? t('common.action.disableHostNamed', {
+                        name: savedHost?.name || name || t('common.label.host'),
+                      })
+                    : t('common.action.enableHostNamed', {
+                        name: savedHost?.name || name || t('common.label.host'),
+                      })
+                }
+                title={
+                  enabled ? t('dialog.host.disableOnSave') : t('dialog.host.enableOnSave')
+                }
                 onClick={() => setEnabled((current) => !current)}
               >
                 <span className="toggle-knob" aria-hidden="true" />
               </button>
-              <span className="host-enabled-state">{enabled ? 'Enabled' : 'Disabled'}</span>
+              <span className="host-enabled-state">
+                {enabled ? t('dialog.host.enabled') : t('dialog.host.disabled')}
+              </span>
             </div>
           </div>
 
           {kind === 'ssh' ? (
             <>
               <div className="form-row">
-                <label className="field-label" htmlFor="ssh-target">SSH target</label>
+                <label className="field-label" htmlFor="ssh-target">
+                  {t('dialog.host.sshTarget')}
+                </label>
                 <input
                   id="ssh-target"
                   value={sshTarget}
@@ -530,23 +568,27 @@ export function HostDialog({
               </div>
               <div className="form-grid">
                 <div className="form-row">
-                  <label className="field-label" htmlFor="ssh-port">Port</label>
+                  <label className="field-label" htmlFor="ssh-port">
+                    {t('dialog.host.portLabel')}
+                  </label>
                   <input
                     id="ssh-port"
                     type="number"
                     min={1}
                     max={65535}
                     value={sshPort}
-                    placeholder="from ssh config"
+                    placeholder={t('dialog.host.fromSshConfig')}
                     onChange={(event) => setSshPort(event.target.value)}
                   />
                 </div>
                 <div className="form-row">
-                  <label className="field-label" htmlFor="ssh-key">Key path</label>
+                  <label className="field-label" htmlFor="ssh-key">
+                    {t('dialog.host.keyPath')}
+                  </label>
                   <input
                     id="ssh-key"
                     value={sshKeyPath}
-                    placeholder="server-side path"
+                    placeholder={t('dialog.host.serverSidePath')}
                     onChange={(event) => setSshKeyPath(event.target.value)}
                   />
                 </div>
@@ -554,18 +596,18 @@ export function HostDialog({
               <div className="form-grid">
                 <div className="form-row">
                   <label className="field-label" htmlFor="ssh-known-hosts">
-                    Known hosts file
+                    {t('dialog.host.knownHosts')}
                   </label>
                   <input
                     id="ssh-known-hosts"
                     value={sshKnownHostsPath}
-                    placeholder="server-side path (optional)"
+                    placeholder={t('dialog.host.optionalPath')}
                     onChange={(event) => setSshKnownHostsPath(event.target.value)}
                   />
                 </div>
                 <div className="form-row">
                   <label className="field-label" htmlFor="codex-ssh-transport">
-                    Codex transport
+                    {t('dialog.host.codexTransport')}
                   </label>
                   <select
                     id="codex-ssh-transport"
@@ -594,7 +636,9 @@ export function HostDialog({
 
           {kind === 'ws' ? (
             <div className="form-row">
-              <label className="field-label" htmlFor="ws-url">WS URL</label>
+              <label className="field-label" htmlFor="ws-url">
+                {t('dialog.host.wsUrl')}
+              </label>
               <input
                 id="ws-url"
                 value={wsUrl}
@@ -606,20 +650,24 @@ export function HostDialog({
 
           <div className="form-grid">
             <div className="form-row">
-              <label className="field-label" htmlFor="codex-home">CODEX_HOME</label>
+              <label className="field-label" htmlFor="codex-home">
+                {t('dialog.host.codexHome')}
+              </label>
               <input
                 id="codex-home"
                 value={codexHome}
-                placeholder="optional"
+                placeholder={t('dialog.host.optional')}
                 onChange={(event) => setCodexHome(event.target.value)}
               />
             </div>
             <div className="form-row">
-              <label className="field-label" htmlFor="codex-bin">codex binary</label>
+              <label className="field-label" htmlFor="codex-bin">
+                {t('dialog.host.codexBinary')}
+              </label>
               <input
                 id="codex-bin"
                 value={codexBin}
-                placeholder="optional"
+                placeholder={t('dialog.host.optional')}
                 onChange={(event) => setCodexBin(event.target.value)}
               />
             </div>
@@ -627,7 +675,9 @@ export function HostDialog({
 
           {kind === 'local' || kind === 'ssh' ? (
             <div className="form-row">
-              <label className="field-label" htmlFor="claude-bin">Claude binary</label>
+              <label className="field-label" htmlFor="claude-bin">
+                {t('dialog.host.claudeBinary')}
+              </label>
               <input
                 id="claude-bin"
                 value={claudeBin}
@@ -638,7 +688,9 @@ export function HostDialog({
           ) : null}
 
           <div className="form-row">
-            <label className="field-label" htmlFor="claude-home">Claude data home</label>
+            <label className="field-label" htmlFor="claude-home">
+              {t('dialog.host.claudeHome')}
+            </label>
             <input
               id="claude-home"
               value={claudeHome}
@@ -648,7 +700,9 @@ export function HostDialog({
           </div>
 
           <div className="form-row">
-            <label className="field-label" htmlFor="proxy-socket">Proxy socket</label>
+            <label className="field-label" htmlFor="proxy-socket">
+              {t('dialog.host.proxySocket')}
+            </label>
             <input
               id="proxy-socket"
               value={proxySocket}
@@ -660,7 +714,11 @@ export function HostDialog({
           {probe ? (
             <div className={`probe-badge probe-badge--${probe.ok ? 'ok' : 'bad'}`}>
               <span className="probe-state">
-                {probe.disabled ? 'Disabled' : probe.ok ? 'Reachable' : 'Unreachable'}
+                {probe.disabled
+                  ? t('dialog.host.disabled')
+                  : probe.ok
+                    ? t('dialog.host.reachable')
+                    : t('dialog.host.unreachable')}
               </span>
               <span className="probe-detail">{probe.detail}</span>
               {probe.kind && !probe.disabled ? (
@@ -678,8 +736,10 @@ export function HostDialog({
           {inventory ? (
             <div className="config-inventory">
               <div className="telemetry-head">
-                <span className="telemetry-title">Configuration inventory</span>
-                <span className="telemetry-status">rev {inventory.configRevision}</span>
+                <span className="telemetry-title">{t('dialog.host.configInventory')}</span>
+                <span className="telemetry-status">
+                  {t('dialog.host.rev', { value: inventory.configRevision })}
+                </span>
               </div>
               <div className="config-inventory-groups">
                 {INVENTORY_GROUPS.map((group) => {
@@ -687,12 +747,24 @@ export function HostDialog({
                   if (fields.length === 0) return null;
                   return (
                     <div className="config-inventory-row" key={group.class}>
-                      <span className="config-inventory-label">{group.label}</span>
+                      <span className="config-inventory-label">
+                        {group.label.startsWith('Syncable')
+                          ? t('dialog.host.syncable')
+                          : group.label.startsWith('References')
+                            ? t('dialog.host.references')
+                            : group.label.startsWith('Local')
+                              ? t('dialog.host.localOnly')
+                              : t('dialog.host.authorization')}
+                      </span>
                       <div className="config-inventory-fields">
                         {fields.map((field) => (
                           <span
                             className={`config-inventory-field${field.present ? '' : ' is-unset'}`}
-                            title={field.present ? field.kind : `${field.kind} not configured`}
+                            title={
+                              field.present
+                                ? field.kind
+                                : t('dialog.host.notConfigured', { kind: field.kind })
+                            }
                             key={field.field}
                           >
                             {field.field}
@@ -705,7 +777,7 @@ export function HostDialog({
               </div>
               {inventory.pathReferences.some((reference) => reference.state !== 'unset') ? (
                 <div className="config-inventory-row">
-                  <span className="config-inventory-label">Path references</span>
+                  <span className="config-inventory-label">{t('dialog.host.pathReferences')}</span>
                   <div className="config-inventory-fields">
                     {inventory.pathReferences
                       .filter((reference) => reference.state !== 'unset')
@@ -730,7 +802,7 @@ export function HostDialog({
                 </div>
               ) : null}
               <div className="config-inventory-row">
-                <span className="config-inventory-label">Cached probes</span>
+                <span className="config-inventory-label">{t('dialog.host.cachedProbes')}</span>
                 <div className="config-inventory-fields">
                   {inventory.providerProbes.some((entry) => entry.cached) ? (
                     inventory.providerProbes
@@ -748,18 +820,20 @@ export function HostDialog({
                         </span>
                       ))
                   ) : (
-                    <span className="config-inventory-field is-unset">none yet</span>
+                    <span className="config-inventory-field is-unset">
+                      {t('dialog.host.noneYet')}
+                    </span>
                   )}
                 </div>
               </div>
               {inventory.unknownFields.length > 0 ? (
                 <div className="config-inventory-row">
-                  <span className="config-inventory-label">Unrecognized</span>
+                  <span className="config-inventory-label">{t('dialog.host.unrecognized')}</span>
                   <div className="config-inventory-fields">
                     {inventory.unknownFields.map((field) => (
                       <span
                         className="config-inventory-field is-bad"
-                        title="Unknown stored field; never used by this Gateway"
+                        title={t('dialog.host.unknownStoredField')}
                         key={field.field}
                       >
                         {field.field} ({field.valueType})
@@ -774,14 +848,18 @@ export function HostDialog({
           {telemetry ? (
             <div className={`telemetry-panel telemetry-panel--${telemetry.status}`}>
               <div className="telemetry-head">
-                <span className="telemetry-title">Resources</span>
+                <span className="telemetry-title">{t('dialog.host.resources')}</span>
                 <span className={`telemetry-status telemetry-status--${telemetry.status}`}>
                   {TELEMETRY_LABELS[telemetry.status]}
                 </span>
               </div>
               <div className="telemetry-meta">
                 {telemetry.sampledAt ? (
-                  <span className="muted">sampled {formatRelative(telemetry.sampledAt)}</span>
+                  <span className="muted">
+                    {t('dialog.host.sampled', {
+                      value: formatRelative(telemetry.sampledAt),
+                    })}
+                  </span>
                 ) : null}
                 {formatTelemetryExpiry(telemetry.expiresAt) ? (
                   <span className="muted">{formatTelemetryExpiry(telemetry.expiresAt)}</span>
@@ -800,7 +878,7 @@ export function HostDialog({
                   {telemetry.memory ? (
                     <div className="telemetry-metric">
                       <MemoryStick size={13} aria-hidden="true" />
-                      <span>Memory</span>
+                      <span>{t('settings.hosts.metricMemory')}</span>
                       <strong>{telemetry.memory.percent}%</strong>
                       <small>{formatBytes(telemetry.memory.usedBytes)} / {formatBytes(telemetry.memory.totalBytes)}</small>
                     </div>
@@ -808,7 +886,7 @@ export function HostDialog({
                   {telemetry.disk ? (
                     <div className="telemetry-metric">
                       <HardDrive size={13} aria-hidden="true" />
-                      <span>Disk</span>
+                      <span>{t('settings.hosts.metricDisk')}</span>
                       <strong>{telemetry.disk.percent}%</strong>
                       <small>{formatBytes(telemetry.disk.usedBytes)} / {formatBytes(telemetry.disk.totalBytes)}</small>
                     </div>
@@ -816,7 +894,7 @@ export function HostDialog({
                 </div>
               ) : null}
               {telemetry.gpu === null ? (
-                <span className="field-hint">GPU telemetry is not available for this Host.</span>
+                <span className="field-hint">{t('dialog.host.gpuUnavailable')}</span>
               ) : null}
             </div>
           ) : null}
@@ -826,13 +904,17 @@ export function HostDialog({
 
           {confirmDelete ? (
             <div className="confirm-bar">
-              <span>Delete {savedHost?.name ?? 'host'}?</span>
+              <span>
+                {t('dialog.host.deleteConfirm', {
+                  name: savedHost?.name ?? t('common.label.host'),
+                })}
+              </span>
               <button
                 type="button"
                 className="button button--small"
                 onClick={() => setConfirmDelete(false)}
               >
-                Cancel
+                {t('common.action.cancel')}
               </button>
               <button
                 type="button"
@@ -840,7 +922,7 @@ export function HostDialog({
                 disabled={busy}
                 onClick={() => void remove()}
               >
-                Delete
+                {t('common.action.delete')}
               </button>
             </div>
           ) : null}
@@ -855,7 +937,7 @@ export function HostDialog({
               onClick={() => setConfirmDelete(true)}
             >
               <Trash2 size={13} aria-hidden="true" />
-              Delete
+              {t('common.action.delete')}
             </button>
           ) : null}
           <button
@@ -865,7 +947,7 @@ export function HostDialog({
             onClick={() => void runProbe()}
           >
             {busy ? <Spinner /> : <RefreshCw size={13} aria-hidden="true" />}
-            Probe
+            {t('dialog.host.probe')}
           </button>
           <button
             type="button"
@@ -874,7 +956,7 @@ export function HostDialog({
             onClick={() => void readTelemetry()}
           >
             {busy ? <Spinner /> : <Gauge size={13} aria-hidden="true" />}
-            Resources
+            {t('dialog.host.resourcesAction')}
           </button>
           <button
             type="button"
@@ -883,7 +965,7 @@ export function HostDialog({
             onClick={() => void save()}
           >
             {busy ? <Spinner /> : null}
-            Save
+            {t('common.action.save')}
           </button>
         </footer>
       </div>

@@ -24,6 +24,7 @@ import {
 import { describeDelegationRuntimeReadiness } from '../lib/delegationRuntimeReadiness';
 import { formatRelative, shortId } from '../lib/format';
 import { EmptyState, IconButton, Spinner } from '../components/ui';
+import { useT } from '../i18n/store';
 
 export function DelegationReviewDialog({
   hosts,
@@ -34,6 +35,7 @@ export function DelegationReviewDialog({
   initialDelegationId?: string | null;
   onClose: () => void;
 }) {
+  const { t } = useT();
   const [delegations, setDelegations] = useState<DelegationPlanRecord[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(initialDelegationId);
   const [delegation, setDelegation] = useState<DelegationPlanRecord | null>(null);
@@ -64,7 +66,7 @@ export function DelegationReviewDialog({
       setQueueError('');
     } catch (cause) {
       setQueue(null);
-      setQueueError(messageOf(cause, 'Queue projection unavailable'));
+      setQueueError(messageOf(cause, t('dialog.review.error.queue')));
     }
   };
 
@@ -81,7 +83,7 @@ export function DelegationReviewDialog({
           : result.delegations[0]?.id ?? null,
       );
     } catch (cause) {
-      setError(messageOf(cause, 'Could not load delegation plans'));
+      setError(messageOf(cause, t('dialog.review.error.loadPlans')));
     } finally {
       setLoading(false);
     }
@@ -140,7 +142,7 @@ export function DelegationReviewDialog({
       setSchedule(null);
       setSchedulePolicy([]);
       setConfirmIntentOpen(false);
-      setError(messageOf(cause, 'Could not load delegation execution'));
+      setError(messageOf(cause, t('dialog.review.error.loadExecution')));
     } finally {
       setDetailLoading(false);
     }
@@ -232,7 +234,7 @@ export function DelegationReviewDialog({
       setSelectedIds(new Set());
       await refresh();
     } catch (cause) {
-      setPrepareError(messageOf(cause, 'Could not prepare dispatch intents'));
+      setPrepareError(messageOf(cause, t('dialog.review.error.prepare')));
     } finally {
       setIntentBusy(false);
     }
@@ -256,7 +258,7 @@ export function DelegationReviewDialog({
         }
       }
     } catch (cause) {
-      setBatchConfirmError(messageOf(cause, 'Could not confirm dispatch intents'));
+      setBatchConfirmError(messageOf(cause, t('dialog.review.error.confirmBatch')));
     } finally {
       setIntentBusy(false);
     }
@@ -269,7 +271,7 @@ export function DelegationReviewDialog({
     try {
       setIntent((await api.createDelegationDispatchIntent(selectedId)).intent);
     } catch (cause) {
-      setIntentError(messageOf(cause, 'Could not create dispatch intent'));
+      setIntentError(messageOf(cause, t('dialog.review.error.createIntent')));
     } finally {
       setIntentBusy(false);
     }
@@ -283,7 +285,7 @@ export function DelegationReviewDialog({
       setIntent((await api.confirmDelegationDispatchIntent(selectedId)).intent);
       setConfirmIntentOpen(false);
     } catch (cause) {
-      setIntentError(messageOf(cause, 'Could not confirm dispatch intent'));
+      setIntentError(messageOf(cause, t('dialog.review.error.confirmIntent')));
     } finally {
       setIntentBusy(false);
     }
@@ -297,7 +299,7 @@ export function DelegationReviewDialog({
     try {
       setIntent((await api.cancelDelegationDispatchIntent(selectedId)).intent);
     } catch (cause) {
-      setIntentError(messageOf(cause, 'Could not cancel dispatch intent'));
+      setIntentError(messageOf(cause, t('dialog.review.error.cancelIntent')));
     } finally {
       setIntentBusy(false);
     }
@@ -330,22 +332,22 @@ export function DelegationReviewDialog({
         className="dialog delegation-review-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Delegation review"
+        aria-label={t('dialog.review.title')}
       >
         <header className="dialog-head">
           <FileDiff size={14} aria-hidden="true" />
-          <h2>Delegation review</h2>
+          <h2>{t('dialog.review.title')}</h2>
           <div className="dialog-head-meta">
-            <span className="chip">Review</span>
-            <span className="chip">Decision only</span>
+            <span className="chip">{t('dialog.review.review')}</span>
+            <span className="chip">{t('dialog.review.decisionOnly')}</span>
             <span>{delegations.length} plans</span>
           </div>
           <IconButton
             icon={RefreshCw}
-            label="Refresh delegation review"
+            label={t('dialog.review.refresh')}
             onClick={() => void refresh()}
           />
-          <IconButton icon={X} label="Close delegation review" onClick={onClose} />
+          <IconButton icon={X} label={t('dialog.review.close')} onClick={onClose} />
         </header>
 
         <div className="dialog-body delegation-review-body">
@@ -356,7 +358,7 @@ export function DelegationReviewDialog({
                 Loading plans
               </div>
             ) : delegations.length === 0 ? (
-              <div className="settings-loading">No delegation plans</div>
+              <div className="settings-loading">{t('dialog.review.noPlans')}</div>
             ) : (
               delegations.map((entry) => {
                 const selected = entry.id === selectedId;
@@ -421,7 +423,7 @@ export function DelegationReviewDialog({
             {prepareError ? <div className="field-error">{prepareError}</div> : null}
             {batchConfirmError ? <div className="field-error">{batchConfirmError}</div> : null}
             {!selectedId ? (
-              <EmptyState>Select a delegation plan</EmptyState>
+              <EmptyState>{t('dialog.review.selectPlan')}</EmptyState>
             ) : detailLoading && !review ? (
               <div className="settings-loading">
                 <Spinner size={12} />
@@ -430,15 +432,15 @@ export function DelegationReviewDialog({
             ) : review ? (
               <>
                 <section className="delegation-review-section">
-                  <h3 className="delegation-review-title">Runtime</h3>
+                  <h3 className="delegation-review-title">{t('dialog.review.runtime')}</h3>
                   {runtime ? (
                     <>
                       <div className="delegation-review-grid">
-                        <ReviewField label="State" value={runtime.state} />
-                        <ReviewField label="Revision" value={String(runtime.revision)} />
-                        <ReviewField label="Started" value={formatRelative(runtime.startedAt)} />
-                        <ReviewField label="Ended" value={formatRelative(runtime.endedAt)} />
-                        <ReviewField label="Adapter" value={runtime.adapterVersion ?? 'unknown'} />
+                        <ReviewField label={t('dialog.review.field.state')} value={runtime.state} />
+                        <ReviewField label={t('dialog.review.field.revision')} value={String(runtime.revision)} />
+                        <ReviewField label={t('dialog.review.field.started')} value={formatRelative(runtime.startedAt)} />
+                        <ReviewField label={t('dialog.review.field.ended')} value={formatRelative(runtime.endedAt)} />
+                        <ReviewField label={t('dialog.review.field.adapter')} value={runtime.adapterVersion ?? 'unknown'} />
                       </div>
                       {runtime.result?.summary ? (
                         <div className="delegation-review-caption">{runtime.result.summary}</div>
@@ -451,17 +453,19 @@ export function DelegationReviewDialog({
                       ) : null}
                     </>
                   ) : (
-                    <div className="settings-loading">No runtime execution</div>
+                    <div className="settings-loading">{t('dialog.review.noRuntime')}</div>
                   )}
                   {runtimeReadiness ? (
                     <div className="delegation-review-readiness">
-                      <div className="delegation-review-caption">Runtime readiness</div>
+                      <div className="delegation-review-caption">
+                        {t('dialog.review.caption.runtimeReadiness')}
+                      </div>
                       <div className="delegation-review-grid">
-                        <ReviewField label="State" value={runtimeReadiness.state} />
-                        <ReviewField label="Adapter contract" value={runtimeReadiness.adapterContract} />
-                        <ReviewField label="Provider event stream" value={runtimeReadiness.providerEventStream} />
-                        <ReviewField label="Synthetic fixture" value={runtimeReadiness.syntheticFixture} />
-                        <ReviewField label="Execution authority" value={runtimeReadiness.executionAuthority} />
+                        <ReviewField label={t('dialog.review.field.state')} value={runtimeReadiness.state} />
+                        <ReviewField label={t('dialog.review.field.adapterContract')} value={runtimeReadiness.adapterContract} />
+                        <ReviewField label={t('dialog.review.field.providerEventStream')} value={runtimeReadiness.providerEventStream} />
+                        <ReviewField label={t('dialog.review.field.syntheticFixture')} value={runtimeReadiness.syntheticFixture} />
+                        <ReviewField label={t('dialog.review.field.executionAuthority')} value={runtimeReadiness.executionAuthority} />
                       </div>
                       <div className="delegation-review-caption">
                         {runtimeReadiness.reason} No automatic dispatch or execution is enabled.
@@ -471,36 +475,36 @@ export function DelegationReviewDialog({
                 </section>
 
                 <section className="delegation-review-section">
-                  <h3 className="delegation-review-title">Plan</h3>
+                  <h3 className="delegation-review-title">{t('dialog.review.plan')}</h3>
                   <div className="delegation-review-grid">
-                    <ReviewField label="Status" value={review.plan.status} />
-                    <ReviewField label="Queue state" value={review.queue.queueState} />
+                    <ReviewField label={t('dialog.review.field.status')} value={review.plan.status} />
+                    <ReviewField label={t('dialog.review.field.queueState')} value={review.queue.queueState} />
                     <ReviewField
-                      label="Queue execution"
+                      label={t('dialog.review.field.queueExecution')}
                       value={
                         review.queue.available
                           ? review.queue.executionStatus ?? 'none'
                           : 'unknown'
                       }
                     />
-                    <ReviewField label="Permission" value={review.plan.permission} />
-                    <ReviewField label="Source agent" value={review.plan.sourceAgentName} />
+                    <ReviewField label={t('dialog.review.field.permission')} value={review.plan.permission} />
+                    <ReviewField label={t('dialog.review.field.sourceAgent')} value={review.plan.sourceAgentName} />
                     <ReviewField label="Provider" value={review.plan.targetProviderId} />
                     <ReviewField label="Host" value={review.plan.hostLabel} />
                     <ReviewField label="Workspace" value={review.plan.workspaceLabel} />
-                    <ReviewField label="Workspace root" value={review.plan.targetWorkspaceRoot} />
+                    <ReviewField label={t('dialog.review.field.workspaceRoot')} value={review.plan.targetWorkspaceRoot} />
                     <ReviewField
-                      label="Task"
+                      label={t('dialog.review.field.task')}
                       value={review.plan.taskPrompt || 'none recorded'}
                       wide
                     />
                     <ReviewField
-                      label="Depends on"
+                      label={t('dialog.review.field.dependsOn')}
                       value={dependencyLabel(review.queue.dependsOn)}
                       wide
                     />
                     <ReviewField
-                      label="Blocked by"
+                      label={t('dialog.review.field.blockedBy')}
                       value={
                         review.queue.available
                           ? dependencyLabel(review.queue.blockedByDependencies)
@@ -509,23 +513,25 @@ export function DelegationReviewDialog({
                       wide
                     />
                     <ReviewField
-                      label="Expires"
+                      label={t('dialog.review.field.expires')}
                       value={formatRelative(review.plan.expiresAt)}
                     />
                   </div>
                   {delegationScheduleView(schedule) ? (
                     <div className="delegation-review-readiness">
-                      <div className="delegation-review-caption">Scheduler projection (read-only)</div>
+                      <div className="delegation-review-caption">
+                        {t('dialog.review.caption.scheduler')}
+                      </div>
                       <div className="delegation-review-caption">{schedulePolicy.join(' · ')}</div>
                       <div className="delegation-review-grid">
-                        <ReviewField label="Decision" value={delegationScheduleView(schedule)!.decision} />
-                        <ReviewField label="Reason" value={delegationScheduleView(schedule)!.reason} />
-                        <ReviewField label="Conflict group" value={delegationScheduleView(schedule)!.conflictGroup} />
-                        <ReviewField label="Owner" value={delegationScheduleView(schedule)!.owner} />
-                        <ReviewField label="Owner agent" value={delegationScheduleView(schedule)!.ownerAgent} />
-                        <ReviewField label="Timeout" value={delegationScheduleView(schedule)!.timeout} />
-                        <ReviewField label="Plan expires" value={formatRelative(delegationScheduleView(schedule)!.expiresAt)} />
-                        <ReviewField label="Acceptance" value={delegationScheduleView(schedule)!.acceptance} />
+                        <ReviewField label={t('dialog.review.field.decision')} value={delegationScheduleView(schedule)!.decision} />
+                        <ReviewField label={t('dialog.review.field.reason')} value={delegationScheduleView(schedule)!.reason} />
+                        <ReviewField label={t('dialog.review.field.conflictGroup')} value={delegationScheduleView(schedule)!.conflictGroup} />
+                        <ReviewField label={t('dialog.review.field.owner')} value={delegationScheduleView(schedule)!.owner} />
+                        <ReviewField label={t('dialog.review.field.ownerAgent')} value={delegationScheduleView(schedule)!.ownerAgent} />
+                        <ReviewField label={t('dialog.review.field.timeout')} value={delegationScheduleView(schedule)!.timeout} />
+                        <ReviewField label={t('dialog.review.field.planExpires')} value={formatRelative(delegationScheduleView(schedule)!.expiresAt)} />
+                        <ReviewField label={t('dialog.review.field.acceptance')} value={delegationScheduleView(schedule)!.acceptance} />
                       </div>
                     </div>
                   ) : null}
@@ -548,43 +554,45 @@ export function DelegationReviewDialog({
 
                 {intentView ? (
                   <section className="delegation-review-section">
-                    <h3 className="delegation-review-title">Dispatch intent</h3>
+                    <h3 className="delegation-review-title">{t('dialog.review.dispatch')}</h3>
                     <div className="delegation-review-grid">
                       <ReviewField
-                        label="Intent"
+                        label={t('dialog.review.field.intent')}
                         value={intentView.available ? intentView.status ?? 'unknown' : 'not created'}
                       />
                       <ReviewField
-                        label="Current state"
+                        label={t('dialog.review.field.currentState')}
                         value={intentView.available ? intentView.currentState ?? 'unknown' : 'unknown'}
                       />
-                      <ReviewField label="Authority" value="none (decision only)" />
+                      <ReviewField label={t('dialog.review.field.authority')} value="none (decision only)" />
                       <ReviewField
-                        label="Automatic dispatch"
+                        label={t('dialog.review.field.automaticDispatch')}
                         value={intentView.automaticDispatch ? 'true' : 'false'}
                       />
                       <ReviewField
-                        label="Automatic replay"
+                        label={t('dialog.review.field.automaticReplay')}
                         value={intentView.automaticReplay ? 'true' : 'false'}
                       />
                       <ReviewField
-                        label="Evaluated"
+                        label={t('dialog.review.field.evaluated')}
                         value={
                           intentView.evaluatedAt ? formatRelative(intentView.evaluatedAt) : 'not yet'
                         }
                       />
                       <ReviewField
-                        label="Confirmed"
+                        label={t('dialog.review.field.confirmed')}
                         value={intentView.confirmedAt ? formatRelative(intentView.confirmedAt) : 'never'}
                       />
                       <ReviewField
-                        label="Canceled"
+                        label={t('dialog.review.field.canceled')}
                         value={intentView.canceledAt ? formatRelative(intentView.canceledAt) : 'never'}
                       />
                     </div>
                     {intentView.available ? (
                       <div className="delegation-review-files">
-                        <span className="delegation-review-caption">Preconditions</span>
+                        <span className="delegation-review-caption">
+                          {t('dialog.review.caption.preconditions')}
+                        </span>
                         <ul className="delegation-review-file-list">
                           {intentView.checks.map((check) => (
                             <li key={check.id} className="delegation-review-check">
@@ -600,7 +608,9 @@ export function DelegationReviewDialog({
                     ) : null}
                     {intentView.unknownChecks.length > 0 ? (
                       <div className="delegation-review-error">
-                        <span className="chip chip--warn">unknown outcome</span>
+                        <span className="chip chip--warn">
+                          {t('dialog.review.unknownOutcome')}
+                        </span>
                         <span>
                           Unknown checks block this intent and will not be replayed:{" "}
                           {dependencyLabel(intentView.unknownChecks, 32)}
@@ -676,21 +686,21 @@ export function DelegationReviewDialog({
                 ) : null}
 
                 <section className="delegation-review-section">
-                  <h3 className="delegation-review-title">Execution</h3>
+                  <h3 className="delegation-review-title">{t('dialog.review.execution')}</h3>
                   {review.execution.status ? (
                     <>
                       <div className="delegation-review-grid">
-                        <ReviewField label="Status" value={review.execution.status} />
+                        <ReviewField label={t('dialog.review.field.status')} value={review.execution.status} />
                         <ReviewField
-                          label="Executor"
+                          label={t('dialog.review.field.executor')}
                           value={review.execution.executor ?? 'unknown'}
                         />
                         <ReviewField
-                          label="Started"
+                          label={t('dialog.review.field.started')}
                           value={formatRelative(review.execution.startedAt)}
                         />
                         <ReviewField
-                          label="Ended"
+                          label={t('dialog.review.field.ended')}
                           value={formatRelative(review.execution.endedAt)}
                         />
                       </div>
@@ -704,30 +714,30 @@ export function DelegationReviewDialog({
                       ) : null}
                     </>
                   ) : (
-                    <div className="settings-loading">No execution record</div>
+                    <div className="settings-loading">{t('dialog.review.noRecord')}</div>
                   )}
                 </section>
 
                 <section className="delegation-review-section">
-                  <h3 className="delegation-review-title">Receipt</h3>
+                  <h3 className="delegation-review-title">{t('dialog.review.receipt')}</h3>
                   {review.receipt ? (
                     <>
                       <div className="delegation-review-grid">
                         <ReviewField
-                          label="Base branch"
+                          label={t('dialog.review.field.baseBranch')}
                           value={review.receipt.baseBranch}
                         />
                         <ReviewField
-                          label="Base commit"
+                          label={t('dialog.review.field.baseCommit')}
                           value={receiptCommitLabel(review.receipt)}
                         />
-                        <ReviewField label="Branch" value={review.receipt.branch} />
+                        <ReviewField label={t('dialog.review.field.branch')} value={review.receipt.branch} />
                         <ReviewField
-                          label="Created"
+                          label={t('dialog.review.field.created')}
                           value={formatRelative(review.receipt.createdAt)}
                         />
                         <ReviewField
-                          label="Worktree"
+                          label={t('dialog.review.field.worktree')}
                           value={review.receipt.worktreePath}
                           wide
                         />
@@ -746,7 +756,9 @@ export function DelegationReviewDialog({
                       <pre className="delegation-stat">{review.receipt.stat}</pre>
                       {review.receipt.patchTruncated ? (
                         <div className="delegation-review-error">
-                          <span className="chip chip--warn">Patch truncated</span>
+                          <span className="chip chip--warn">
+                            {t('dialog.review.patchTruncated')}
+                          </span>
                         </div>
                       ) : null}
                       <pre className="delegation-patch">{review.receipt.patch}</pre>
@@ -754,32 +766,32 @@ export function DelegationReviewDialog({
                   ) : (
                     <div className="settings-loading">
                       {review.execution.status
-                        ? 'This execution has no diff receipt'
-                        : 'No execution receipt yet'}
+                        ? t('dialog.review.noReceiptDiff')
+                        : t('dialog.review.noReceipt')}
                     </div>
                   )}
                 </section>
 
                 <section className="delegation-review-section">
-                  <h3 className="delegation-review-title">Cleanup</h3>
+                  <h3 className="delegation-review-title">{t('dialog.review.cleanup')}</h3>
                   {review.cleanup ? (
                     <>
                       <div className="delegation-review-grid">
-                        <ReviewField label="Status" value={review.cleanup.status} />
+                        <ReviewField label={t('dialog.review.field.status')} value={review.cleanup.status} />
                         <ReviewField
-                          label="Requested"
+                          label={t('dialog.review.field.requested')}
                           value={formatRelative(review.cleanup.requestedAt)}
                         />
                         <ReviewField
-                          label="Completed"
+                          label={t('dialog.review.field.completed')}
                           value={formatRelative(review.cleanup.completedAt)}
                         />
                         <ReviewField
-                          label="Worktree removed"
+                          label={t('dialog.review.field.worktreeRemoved')}
                           value={review.cleanup.worktreeRemoved ? 'true' : 'false'}
                         />
                         <ReviewField
-                          label="Branch removed"
+                          label={t('dialog.review.field.branchRemoved')}
                           value={review.cleanup.branchRemoved ? 'true' : 'false'}
                         />
                       </div>
@@ -788,12 +800,12 @@ export function DelegationReviewDialog({
                       ) : null}
                     </>
                   ) : (
-                    <div className="settings-loading">No execution cleanup state</div>
+                    <div className="settings-loading">{t('dialog.review.noCleanup')}</div>
                   )}
                 </section>
               </>
             ) : (
-              <div className="settings-loading">No delegation selected</div>
+              <div className="settings-loading">{t('dialog.review.noSelected')}</div>
             )}
           </div>
         </div>

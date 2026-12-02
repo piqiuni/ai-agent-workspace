@@ -1,14 +1,16 @@
 import { useState } from 'react';
 import { LazyPanel } from '../../components/LazyPanel';
 import type { SettingsPanelProps } from './view';
+import { useT } from '../../i18n/store';
 
 export function ProjectsPanel({ snapshot, actions }: SettingsPanelProps) {
+  const { t } = useT();
   const [importOpen, setImportOpen] = useState(false);
   const [revision, setRevision] = useState(0);
   return (
     <>
       <LazyPanel
-        label="Projects and workspaces"
+        label={t('settings.projects.panelLabel')}
         load={() =>
           import('../ProjectWorkspaceSettings').then((module) => ({
             default: module.ProjectWorkspaceSettings,
@@ -27,7 +29,7 @@ export function ProjectsPanel({ snapshot, actions }: SettingsPanelProps) {
       />
       {importOpen ? (
         <LazyPanel
-          label="Import projects"
+          label={t('settings.projects.importLabel')}
           onClose={() => setImportOpen(false)}
           load={() =>
             import('../ProjectImportDialog').then((module) => ({

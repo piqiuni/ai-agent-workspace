@@ -25,6 +25,8 @@ import {
   type ProviderId,
 } from '../../../server/src/contracts.js';
 import { FieldError, IconButton, Spinner } from '../components/ui';
+import { useT } from '../i18n/store';
+import type { MessageKey } from '../i18n/types';
 
 const PROVIDER_LABELS: Record<ProviderId, string> = {
   codex: 'Codex',
@@ -32,10 +34,10 @@ const PROVIDER_LABELS: Record<ProviderId, string> = {
   'claude-code': 'Claude Code',
 };
 
-const PERMISSION_LABELS: Array<{ id: DelegationPermission; label: string }> = [
-  { id: 'readonly', label: 'Read only' },
-  { id: 'workspace', label: 'Workspace write' },
-  { id: 'full', label: 'Full access' },
+const PERMISSION_LABELS: Array<{ id: DelegationPermission; label: MessageKey }> = [
+  { id: 'readonly', label: 'dialog.delegation.permissionReadonly' },
+  { id: 'workspace', label: 'dialog.delegation.permissionWorkspace' },
+  { id: 'full', label: 'dialog.delegation.permissionFull' },
 ];
 
 /**
@@ -60,6 +62,7 @@ export function DelegationComposeDialog({
   onClose: () => void;
   onCreated: (delegationId: string) => void;
 }) {
+  const { t } = useT();
   const defaults = delegationDefaults({
     hosts,
     workspaces,
@@ -208,18 +211,24 @@ export function DelegationComposeDialog({
       >
         <header className="dialog-head">
           <FileDiff size={14} aria-hidden="true" />
-          <h2 id="delegation-compose-title" tabIndex={-1}>Delegate task</h2>
+          <h2 id="delegation-compose-title" tabIndex={-1}>
+            {t('dialog.delegation.title')}
+          </h2>
           <div className="dialog-head-meta">
-            <span className="chip">Plan only</span>
-            <span>No execution</span>
+            <span className="chip">{t('dialog.delegation.planOnly')}</span>
+            <span>{t('dialog.delegation.noExecution')}</span>
           </div>
-          <IconButton icon={X} label="Close delegate task" onClick={closeDialog} />
+          <IconButton
+            icon={X}
+            label={t('dialog.delegation.close')}
+            onClick={closeDialog}
+          />
         </header>
 
         <div className="dialog-body">
           <div className="form-row">
             <label className="field-label" htmlFor="delegation-source-agent">
-              Source Agent
+              {t('dialog.delegation.sourceAgent')}
             </label>
             <select
               id="delegation-source-agent"
@@ -229,47 +238,54 @@ export function DelegationComposeDialog({
                 setDraft((current) => ({ ...current, sourceAgentId: event.target.value }))
               }
             >
-              {agents.length === 0 ? <option value="">No Agents</option> : null}
+              {agents.length === 0 ? (
+                <option value="">{t('dialog.delegation.noAgents')}</option>
+              ) : null}
               {agents.length > 0 && !draft.sourceAgentId ? (
-                <option value="">Select an Agent</option>
+                <option value="">{t('dialog.delegation.selectAgent')}</option>
               ) : null}
               {agents.map((agent) => (
                 <option value={agent.id} key={agent.id}>
-                  {agent.name} · {agent.online ? 'online' : 'offline'}
+                  {agent.name} ·{' '}
+                  {agent.online ? t('common.state.online') : t('common.state.offline')}
                 </option>
               ))}
             </select>
           </div>
           {agentsLoading ? (
             <div className="field-hint">
-              <Spinner size={12} /> Loading Agents
+              <Spinner size={12} /> {t('dialog.delegation.loadingAgents')}
             </div>
           ) : null}
           {agentsError ? <FieldError>{agentsError}</FieldError> : null}
           {!agentsLoading && agents.length === 0 ? (
-            <FieldError>No Agent is registered for this account.</FieldError>
+            <FieldError>{t('dialog.delegation.noAgentRegistered')}</FieldError>
           ) : null}
           {sessionHostId || sessionProviderId ? (
             <div className="field-hint">
-              Current session ·{' '}
-              {hosts.find((host) => host.id === sessionHostId)?.name ?? 'no Host'} ·{' '}
-              {sessionProviderId ? PROVIDER_LABELS[sessionProviderId] : 'no Provider'}
+              {t('dialog.delegation.currentSession', {
+                host:
+                  hosts.find((host) => host.id === sessionHostId)?.name ??
+                  t('dialog.delegation.noHost'),
+                provider: sessionProviderId
+                  ? PROVIDER_LABELS[sessionProviderId]
+                  : t('dialog.delegation.noProviderShort'),
+              })}
             </div>
           ) : null}
           {sessionAgent ? (
             <div className="field-hint">
-              Source Agent from the current session · {sessionAgent.name}
+              {t('dialog.delegation.sourceFromSession', { name: sessionAgent.name })}
             </div>
           ) : (
             <div className="field-hint">
-              Source Agent is manual attribution metadata; it is not inferred from the
-              current session.
+              {t('dialog.delegation.sourceManual')}
             </div>
           )}
 
           <div className="form-row">
             <label className="field-label" htmlFor="delegation-target-host">
-              Target Host
+              {t('dialog.delegation.targetHost')}
             </label>
             <select
               id="delegation-target-host"
@@ -284,14 +300,14 @@ export function DelegationComposeDialog({
                   </option>
                 ))}
               {hosts.every((host) => host.enabled === false) ? (
-                <option value="">No enabled Hosts</option>
+                <option value="">{t('dialog.delegation.noHosts')}</option>
               ) : null}
             </select>
           </div>
 
           <div className="form-row">
             <label className="field-label" htmlFor="delegation-target-workspace">
-              Target Workspace
+              {t('dialog.delegation.targetWorkspace')}
             </label>
             <select
               id="delegation-target-workspace"
@@ -305,7 +321,7 @@ export function DelegationComposeDialog({
               }
             >
               {targetWorkspaces.length === 0 ? (
-                <option value="">No verified Workspace</option>
+                <option value="">{t('dialog.delegation.noWorkspace')}</option>
               ) : null}
               {targetWorkspaces.map((workspace) => (
                 <option value={workspace.id} key={workspace.id}>
@@ -317,20 +333,18 @@ export function DelegationComposeDialog({
           </div>
           {targetWorkspaces.length === 0 ? (
             <FieldError>
-              Verify a Workspace root on this Host before creating a delegation plan.
+              {t('dialog.delegation.verifyWorkspaceRoot')}
             </FieldError>
           ) : null}
           {unverifiedCount > 0 ? (
             <div className="field-hint">
-              {unverifiedCount} Workspace
-              {unverifiedCount === 1 ? '' : 's'} on this Host are not verified and cannot be
-              selected.
+              {t('dialog.delegation.unverifiedCount', { count: unverifiedCount })}
             </div>
           ) : null}
 
           <div className="form-row">
             <label className="field-label" htmlFor="delegation-target-provider">
-              Target Provider
+              {t('dialog.delegation.targetProvider')}
             </label>
             <select
               id="delegation-target-provider"
@@ -344,7 +358,7 @@ export function DelegationComposeDialog({
               }
             >
               {targetProviders.length === 0 ? (
-                <option value="">No advertised Provider</option>
+                <option value="">{t('dialog.delegation.noProvider')}</option>
               ) : null}
               {targetProviders.map((providerId) => (
                 <option value={providerId} key={providerId}>
@@ -354,18 +368,18 @@ export function DelegationComposeDialog({
             </select>
           </div>
           {targetProviders.length === 0 ? (
-            <FieldError>This Host does not advertise a Provider.</FieldError>
+            <FieldError>{t('dialog.delegation.hostNoProvider')}</FieldError>
           ) : null}
 
           <div className="form-row">
             <label className="field-label" htmlFor="delegation-task">
-              Task
+              {t('dialog.delegation.task')}
             </label>
             <textarea
               id="delegation-task"
               className="delegation-compose-task"
               value={draft.taskPrompt}
-              placeholder="Describe the task for the delegated Agent"
+              placeholder={t('dialog.delegation.taskPlaceholder')}
               onChange={(event) =>
                 setDraft((current) => ({ ...current, taskPrompt: event.target.value }))
               }
@@ -374,7 +388,7 @@ export function DelegationComposeDialog({
 
           <div className="form-row">
             <label className="field-label" htmlFor="delegation-permission">
-              Permission
+              {t('dialog.delegation.permission')}
             </label>
             <select
               id="delegation-permission"
@@ -387,16 +401,18 @@ export function DelegationComposeDialog({
               }
             >
               {PERMISSION_LABELS.map((option) => (
-                <option value={option.id} key={option.id}>{option.label}</option>
+                <option value={option.id} key={option.id}>
+                  {t(option.label)}
+                </option>
               ))}
             </select>
           </div>
           {draft.permission === 'full' ? (
-            <FieldError>Full access removes the Workspace write boundary.</FieldError>
+            <FieldError>{t('dialog.delegation.fullAccessWarning')}</FieldError>
           ) : null}
 
           <div className="form-row delegation-compose-profiles">
-            <span className="field-label">Acceptance profiles</span>
+            <span className="field-label">{t('dialog.delegation.acceptanceProfiles')}</span>
             {DELEGATION_ACCEPTANCE_PROFILE_REGISTRY.map((profile) => (
               <label className="delegation-compose-profile" key={profile.id}>
                 <input
@@ -419,17 +435,17 @@ export function DelegationComposeDialog({
             disabled={busy}
             onClick={closeDialog}
           >
-            Cancel
+            {t('common.action.cancel')}
           </button>
           <button
             type="button"
             className="button button--small button--accent"
             disabled={busy || Boolean(blocker)}
-            title={blocker || 'Create delegation plan'}
+            title={blocker || t('dialog.delegation.createPlan')}
             onClick={() => void create()}
           >
             {busy ? <Spinner /> : null}
-            Create plan
+            {t('dialog.delegation.createPlanAction')}
           </button>
         </footer>
       </section>
