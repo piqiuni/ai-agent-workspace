@@ -135,16 +135,19 @@ test("Claude terminal rejects unknown, malformed and traversal identities", asyn
   );
 });
 
-test("Claude terminal requires a verified workspace and explicit binary", async () => {
+test("Claude terminal requires a cwd inside the Host home or a verified workspace, and an explicit binary", async () => {
   const unverified = insertHost("user-claude-terminal", "host-claude-terminal-unverified", {
     name: "Claude terminal unverified fixture",
     kind: "local",
     claudeHome,
     claudeBin: "claude-fixture",
+    platform,
+    caseSensitivity,
+    homePath: fs.mkdtempSync(path.join(dataDir, "claude-terminal-unverified-home-")),
   });
   await assert.rejects(
     prepareClaudeTerminalLaunch(unverified as HostRow, unverified.userId, "claude:session-1"),
-    (error: unknown) => codeOf(error, "ClaudeTerminalError", "path_unverified"),
+    (error: unknown) => codeOf(error, "ClaudeTerminalError", "path_outside_scope"),
   );
 
   const noBinary = insertHost("user-claude-terminal", "host-claude-terminal-no-bin", {

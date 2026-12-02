@@ -12,7 +12,6 @@ process.env.CODEX_HUB_DATA = temp;
 const {
   db,
   createUser,
-  deletePathMappingsForHost,
   insertHost,
   insertWorkspace,
   savePathMapping,
@@ -39,9 +38,14 @@ createUser({
   role: "admin",
 });
 
+const localHome = fs.mkdtempSync(path.join(temp, "workspace-terminal-home-"));
+
 const localHost = insertHost("user-terminal", "host-terminal", {
   name: "local terminal fixture",
   kind: "local",
+  platform,
+  caseSensitivity,
+  homePath: localHome,
 });
 
 function assertCode(error: unknown, code: string): boolean {
@@ -85,6 +89,33 @@ function registerWorkspace(
   return workspace.id;
 }
 
+function registerRemoteWorkspace(id: string, host: HostRow, hostRoot: string): void {
+  insertWorkspace({
+    id,
+    userId: host.userId,
+    projectId: null,
+    hostId: host.id,
+    cwd: hostRoot,
+    branch: null,
+    kind: "checkout",
+    parentWorkspaceId: null,
+  });
+  savePathMapping({
+    userId: host.userId,
+    hostId: host.id,
+    workspaceId: id,
+    localRoot: null,
+    hostRoot,
+    state: "verified",
+    platform: "posix",
+    caseSensitivity: "sensitive",
+    homePath: "/home/fixture",
+    verifiedAt: Date.now(),
+    errorCode: null,
+    error: null,
+  });
+}
+
 test.after(async () => {
   db.close();
   const target = await realpath(temp);
@@ -101,27 +132,51 @@ test("verified workspace root becomes the PTY cwd", async () => {
   assert.equal(cwd, fs.realpathSync(root));
 });
 
-test("unregistered Provider cwd is refused", async () => {
+test("unregistered local session cwd inside the Host home is allowed", async () => {
+  const sessionCwd = fs.mkdtempSync(path.join(localHome, "session-cwd-"));
+  const cwd = await authorizedTerminalCwd(localHost.userId, localHost, sessionCwd);
+  assert.equal(cwd, fs.realpathSync(sessionCwd));
+});
+
+test("unregistered local session cwd outside the Host home is refused", async () => {
   const stranger = fs.mkdtempSync(path.join(tempBase, "workspace-terminal-stranger-"));
   await assert.rejects(
     authorizedTerminalCwd(localHost.userId, localHost, stranger),
-    (error: unknown) => assertCode(error, "path_unverified"),
+    (error: unknown) =>
+      assertCode(error, "path_outside_scope") &&
+      /register and verify a workspace/i.test((error as Error).message),
   );
 });
 
-test("failed or missing mapping is refused", async () => {
+test("a missing local session cwd is refused with an actionable code", async () => {
+  const missing = path.join(localHome, "missing-session-cwd");
+  await assert.rejects(
+    authorizedTerminalCwd(localHost.userId, localHost, missing),
+    (error: unknown) =>
+      assertCode(error, "path_unverified") &&
+      /register and verify/i.test((error as Error).message),
+  );
+});
+
+test("a failed mapping does not grant a cwd outside the Host home", async () => {
   const root = fs.mkdtempSync(path.join(tempBase, "workspace-terminal-failed-"));
   registerWorkspace("workspace-terminal-failed", localHost, root, "failed");
   await assert.rejects(
     authorizedTerminalCwd(localHost.userId, localHost, root),
-    (error: unknown) => assertCode(error, "path_unverified"),
+    (error: unknown) => assertCode(error, "path_outside_scope"),
   );
+});
 
-  deletePathMappingsForHost(localHost.userId, localHost.id);
+test("a local symlink that escapes the Host home is refused", async () => {
+  const outside = fs.mkdtempSync(path.join(tempBase, "workspace-terminal-escape-"));
+  const link = path.join(localHome, "escape-link");
+  fs.symlinkSync(outside, link, process.platform === "win32" ? "junction" : "dir");
+
   await assert.rejects(
-    authorizedTerminalCwd(localHost.userId, localHost, root),
-    (error: unknown) => assertCode(error, "path_unverified"),
+    authorizedTerminalCwd(localHost.userId, localHost, link),
+    (error: unknown) => assertCode(error, "path_outside_scope"),
   );
+  fs.unlinkSync(link);
 });
 
 test("a removed workspace directory is refused by the Host realpath check", async () => {
@@ -145,7 +200,7 @@ test("another Host's workspace cannot authorize this Host's PTY", async () => {
 
   await assert.rejects(
     authorizedTerminalCwd(localHost.userId, localHost, otherRoot),
-    (error: unknown) => assertCode(error, "path_unverified"),
+    (error: unknown) => assertCode(error, "path_outside_scope"),
   );
 });
 
@@ -229,5 +284,83 @@ test("an SSH Host without the managed transport is refused before any connection
       error instanceof Error &&
       (error as { code?: string }).code === "conflict" &&
       /managed app-server transport/.test(error.message),
+  );
+});
+
+test("an SSH Host without a verified workspace refuses with an actionable code", async () => {
+  const sshHost = insertHost("user-terminal", "host-terminal-ssh-unmapped", {
+    name: "unmapped ssh terminal fixture",
+    kind: "ssh",
+    sshTarget: "fixture@127.0.0.1",
+    platform: "posix",
+    caseSensitivity: "sensitive",
+    homePath: "/home/fixture",
+  });
+
+  await assert.rejects(
+    authorizedTerminalCwd(sshHost.userId, sshHost, "/home/fixture/repo"),
+    (error: unknown) =>
+      assertCode(error, "path_unverified") &&
+      /register and verify a workspace/i.test((error as Error).message),
+  );
+});
+
+test("SSH cwd containment and path failures stay distinct", async () => {
+  const sshHost = insertHost("user-terminal", "host-terminal-ssh-mapped", {
+    name: "mapped ssh terminal fixture",
+    kind: "ssh",
+    sshTarget: "fixture@127.0.0.1",
+    platform: "posix",
+    caseSensitivity: "sensitive",
+    homePath: "/home/fixture",
+  });
+  registerRemoteWorkspace("workspace-terminal-ssh-mapped", sshHost, "/srv/repo");
+
+  const inside = await authorizedTerminalCwd(sshHost.userId, sshHost, "/srv/repo/sub", {
+    runRemoteAsync: async () => ({
+      ok: true,
+      stdout: "root=/srv/repo\ntarget=/srv/repo/sub\n",
+      stderr: "",
+      code: 0,
+      timedOut: false,
+    }),
+  });
+  assert.equal(inside, "/srv/repo/sub");
+
+  await assert.rejects(
+    authorizedTerminalCwd(sshHost.userId, sshHost, "/srv/other"),
+    (error: unknown) =>
+      assertCode(error, "path_outside_scope") &&
+      /register and verify the workspace/i.test((error as Error).message),
+  );
+
+  await assert.rejects(
+    authorizedTerminalCwd(sshHost.userId, sshHost, "/srv/repo/missing", {
+      runRemoteAsync: async () => ({
+        ok: false,
+        stdout: "",
+        stderr: "",
+        code: 4,
+        timedOut: false,
+      }),
+    }),
+    (error: unknown) =>
+      assertCode(error, "path_unverified") &&
+      /verify the workspace root/i.test((error as Error).message),
+  );
+
+  await assert.rejects(
+    authorizedTerminalCwd(sshHost.userId, sshHost, "/srv/repo", {
+      runRemoteAsync: async () => ({
+        ok: false,
+        stdout: "",
+        stderr: "connection lost",
+        code: 255,
+        timedOut: false,
+      }),
+    }),
+    (error: unknown) =>
+      assertCode(error, "host_offline") &&
+      /SSH Host is online/i.test((error as Error).message),
   );
 });

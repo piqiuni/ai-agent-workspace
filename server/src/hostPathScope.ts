@@ -125,6 +125,24 @@ function sameHostPath(left: string, right: string, semantics: HostPathSemantics)
   }
 }
 
+/** Every Workspace on this Host whose PathMapping is currently verified. */
+export function verifiedWorkspaceScopes(
+  userId: string,
+  host: HostRow,
+): VerifiedWorkspaceScope[] {
+  const scopes: VerifiedWorkspaceScope[] = [];
+  for (const workspace of listWorkspaces(userId)) {
+    if (workspace.hostId !== host.id) continue;
+    try {
+      scopes.push(verifiedWorkspaceScope(userId, host, workspace.id));
+    } catch (error) {
+      if (error instanceof WorkspaceScopeError) continue;
+      throw error;
+    }
+  }
+  return scopes;
+}
+
 /**
  * Resolve path authority from an already registered root. The caller may have
  * remembered the root from a session summary, but that memory is only a lookup
@@ -139,20 +157,70 @@ export function verifiedWorkspaceScopeForRoot(
   if (!candidate) {
     throw new WorkspaceScopeError("path_mapping_missing", "cwd is required");
   }
-  for (const workspace of listWorkspaces(userId)) {
-    if (workspace.hostId !== host.id) continue;
-    let scope: VerifiedWorkspaceScope;
-    try {
-      scope = verifiedWorkspaceScope(userId, host, workspace.id);
-    } catch (error) {
-      if (error instanceof WorkspaceScopeError) continue;
-      throw error;
-    }
+  for (const scope of verifiedWorkspaceScopes(userId, host)) {
     if (sameHostPath(scope.root, candidate, scope.semantics)) return scope;
   }
   throw new WorkspaceScopeError(
     "path_unverified",
     "cwd does not match a verified workspace root on this Host",
+  );
+}
+
+/**
+ * Resolve the most specific verified Workspace that contains a path. A session
+ * cwd from a provider transcript may be a subdirectory of a registered root;
+ * containment is still derived from a current PathMapping, never from the path
+ * itself.
+ */
+export function verifiedWorkspaceScopeContaining(
+  userId: string,
+  host: HostRow,
+  candidatePath: string,
+): VerifiedWorkspaceScope {
+  const candidate = String(candidatePath ?? "").trim();
+  if (!candidate) {
+    throw new WorkspaceScopeError("path_mapping_missing", "cwd is required");
+  }
+  const scopes = verifiedWorkspaceScopes(userId, host);
+  if (scopes.length === 0) {
+    throw new WorkspaceScopeError(
+      "path_unverified",
+      "no verified workspace is registered on this Host; register and verify a workspace, then retry",
+    );
+  }
+
+  let best: VerifiedWorkspaceScope | null = null;
+  let bestRootLength = -1;
+  let candidateWasCheckable = false;
+  for (const scope of scopes) {
+    let normalizedCandidate: string;
+    let normalizedRoot: string;
+    try {
+      normalizedCandidate = normalizeHostAbsolutePath(candidate, scope.semantics);
+      normalizedRoot = normalizeHostAbsolutePath(scope.root, scope.semantics);
+    } catch (error) {
+      if (error instanceof HostPathError) continue;
+      throw error;
+    }
+    candidateWasCheckable = true;
+    if (!isHostPathWithinScope(normalizedRoot, normalizedCandidate, scope.semantics)) {
+      continue;
+    }
+    if (normalizedRoot.length > bestRootLength) {
+      best = scope;
+      bestRootLength = normalizedRoot.length;
+    }
+  }
+  if (best) return best;
+  if (!candidateWasCheckable) {
+    throw new WorkspaceScopeError(
+      "invalid_path",
+      "session cwd is not an absolute path that can be checked on this Host",
+    );
+  }
+  throw new WorkspaceScopeError(
+    "path_outside_scope",
+    "session cwd is outside every verified workspace root on this Host; register and verify the workspace that contains it, then retry",
   );
 }
 
