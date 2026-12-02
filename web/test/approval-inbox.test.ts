@@ -13,6 +13,14 @@ import {
   buildSessionActivity,
   sessionActivityEmptyMessage,
 } from "../src/lib/sessionActivity";
+import { translate } from "../src/i18n/store";
+import type { Translator } from "../src/i18n/store";
+import type { Locale } from "../src/i18n/types";
+
+const tFor = (locale: Locale): Translator["t"] =>
+  (key, vars) => translate(locale, key, vars);
+const tEn = tFor("en-US");
+const tZh = tFor("zh-CN");
 
 function host(overrides: Partial<Host> = {}): Host {
   return {
@@ -332,6 +340,32 @@ test("an empty inbox after a failed Host read is unavailable, not checking", () 
   );
 });
 
+test("localized approval helpers cover empty states, scan failures and Host warnings", () => {
+  const disconnected = scanApprovalRequests(
+    host(),
+    { requests: [], connected: false, hostStatus: "online" },
+    tZh,
+  );
+  assert.equal(disconnected.error, "尚未观测到 Host 连接；审批状态未知。");
+
+  const inbox = buildApprovalInbox(
+    [{ host: host({ name: "Remote lab", status: "offline" }), requests: [] }],
+    tZh,
+  );
+  assert.equal(inbox.problems[0]?.message, "Host 离线；审批状态未知。");
+  assert.equal(approvalInboxEmptyMessage(inbox, false, tZh), "审批状态不可用");
+  assert.equal(
+    approvalInboxEmptyMessage(
+      { items: [], problems: [], scannedHosts: 0, otherRequests: 0 },
+      false,
+      tEn,
+    ),
+    "No enabled Hosts to check",
+  );
+  assert.equal(approvalInboxEmptyMessage(null, true, tZh), "审批状态不可用");
+  assert.equal(approvalInboxEmptyMessage(null, false, tZh), "正在检查 Host");
+});
+
 test("turn activity keeps the exact running count while bounding visible rows", () => {
   const activity = buildSessionActivity({
     running: [
@@ -398,4 +432,45 @@ test("turn activity keeps the exact running count while bounding visible rows", 
     "No running turns or recorded completions",
   );
   assert.equal(sessionActivityEmptyMessage(null, true), "Turn activity is unavailable");
+});
+
+test("localized turn activity covers session fallback titles and empty states", () => {
+  const activity = buildSessionActivity(
+    {
+      running: [
+        {
+          id: "a",
+          hostId: "host-a",
+          hostName: "Build box",
+          hostKind: "ssh",
+          threadId: "thread-2",
+          threadTitle: null,
+          turnId: "turn-2",
+          status: "running",
+          startedAt: 20,
+          endedAt: null,
+          at: 20,
+        },
+      ],
+      runningCount: 1,
+      completions: [],
+      generatedAt: 30,
+    },
+    tZh,
+  );
+  assert.equal(activity.running[0]?.threadTitle, "会话 thread-2");
+  assert.equal(sessionActivityEmptyMessage(null, true, tZh), "回合活动不可用");
+  assert.equal(sessionActivityEmptyMessage(null, false, tZh), "正在检查回合活动");
+  assert.equal(
+    sessionActivityEmptyMessage(activity, false, tZh),
+    "没有观测到回合活动",
+  );
+  const empty = buildSessionActivity(
+    { running: [], runningCount: 0, completions: [], generatedAt: 30 },
+    tEn,
+  );
+  assert.equal(
+    sessionActivityEmptyMessage(empty, false, tEn),
+    "No running turns or recorded completions",
+  );
 });

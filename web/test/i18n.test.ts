@@ -79,6 +79,65 @@ const NEW_DIALOG_KEYS: MessageKey[] = [
   'dialog.host.skippedInvalid',
 ];
 
+const LOCALIZED_HELPER_KEYS: MessageKey[] = [
+  'dialog.approval.scanUnobserved',
+  'dialog.approval.emptyUnavailable',
+  'dialog.approval.emptyChecking',
+  'dialog.approval.emptyNoHosts',
+  'dialog.approval.emptyNoSupported',
+  'dialog.approval.emptyNoAvailable',
+  'dialog.approval.emptyNone',
+  'dialog.approval.hostProblemOffline',
+  'dialog.approval.hostProblemAuthRequired',
+  'dialog.approval.hostProblemDisabled',
+  'dialog.approval.hostProblemUnobserved',
+  'dialog.approval.sessionFallbackTitle',
+  'dialog.approval.history.unavailable',
+  'dialog.approval.history.checking',
+  'dialog.approval.history.empty',
+  'dialog.approval.history.loginRequired',
+  'dialog.approval.history.offline',
+  'dialog.approval.history.recovered',
+  'dialog.approval.history.providerLogin',
+  'dialog.approval.history.unreachable',
+  'dialog.approval.history.timeout',
+  'dialog.approval.history.cliMissing',
+  'dialog.approval.history.protocolError',
+  'dialog.approval.history.failed',
+  'dialog.approval.history.restored',
+  'dialog.approval.history.reconnectDisabled',
+  'dialog.approval.history.reconnectAuthRequired',
+  'dialog.approval.history.reconnectTimeout',
+  'dialog.approval.history.reconnectCliMissing',
+  'dialog.approval.history.reconnectProtocolError',
+  'dialog.approval.history.reconnectUnreachable',
+  'dialog.approval.history.reconnectFailed',
+  'dialog.approval.sessionFailures.unavailable',
+  'dialog.approval.sessionFailures.checking',
+  'dialog.approval.sessionFailures.empty',
+  'dialog.approval.sessionFailures.turnFailed',
+  'dialog.approval.turnActivity.unavailable',
+  'dialog.approval.turnActivity.checking',
+  'dialog.approval.turnActivity.observedEmpty',
+  'dialog.approval.turnActivity.empty',
+  'dialog.delegation.blocker.sourceAgent',
+  'dialog.delegation.blocker.targetHost',
+  'dialog.delegation.blocker.verifiedWorkspace',
+  'dialog.delegation.blocker.advertisedProvider',
+  'dialog.delegation.blocker.validProvider',
+  'dialog.delegation.blocker.hostProvider',
+  'dialog.delegation.blocker.permission',
+  'dialog.delegation.blocker.task',
+  'dialog.delegation.blocker.taskTooLong',
+  'dialog.delegation.blocker.acceptanceProfiles',
+  'dialog.delegation.blocker.duplicateProfiles',
+  'dialog.projectImport.warning.hostUnavailable',
+  'dialog.projectImport.warning.broadRootOne',
+  'dialog.projectImport.warning.broadRoots',
+  'dialog.projectImport.folderFallbackWorkspace',
+  'dialog.projectImport.folderFallbackChats',
+];
+
 const RAW_FALLBACK_AUDITS: Array<{ file: string; literals: string[] }> = [
   {
     file: 'ApprovalInboxDialog.tsx',
@@ -117,7 +176,6 @@ const RAW_FALLBACK_AUDITS: Array<{ file: string; literals: string[] }> = [
       'Select at least one project or Workspace to import.',
       'Choose an existing project.',
       'Could not import projects',
-      'importCandidateStateLabel',
     ],
   },
   {
@@ -139,6 +197,19 @@ const RAW_FALLBACK_AUDITS: Array<{ file: string; literals: string[] }> = [
 
 test('newly localized dialog keys carry copy in both catalogs', () => {
   for (const key of NEW_DIALOG_KEYS) {
+    for (const [locale, catalog] of [
+      ['zh-CN', zhCN],
+      ['en-US', enUS],
+    ] as const) {
+      const value = catalog[key];
+      assert.equal(typeof value, 'string', `${locale} ${key}`);
+      assert.ok(value.trim().length > 0, `${locale} ${key} is empty`);
+    }
+  }
+});
+
+test('localized helper keys carry copy in both catalogs', () => {
+  for (const key of LOCALIZED_HELPER_KEYS) {
     for (const [locale, catalog] of [
       ['zh-CN', zhCN],
       ['en-US', enUS],

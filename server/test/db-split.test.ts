@@ -38,6 +38,37 @@ test("db barrel keeps its public surface after the slice", async () => {
     "deletePathMappingsForHost",
     "insertDelegation",
     "getDelegation",
+    "listDelegations",
+    "insertDelegationRun",
+    "getDelegationRun",
+    "listDelegationRuns",
+    "markDelegationRunRunning",
+    "completeDelegationRun",
+    "failDelegationRun",
+    "cancelDelegationRun",
+    "beginDelegationRunCleanup",
+    "finishDelegationRunCleanup",
+    "recoverAbandonedDelegationRuns",
+    "getDelegationRuntimeRun",
+    "getLatestDelegationRuntimeRun",
+    "listDelegationRuntimeRuns",
+    "reserveDelegationRuntimeRun",
+    "transitionDelegationRuntimeRun",
+    "recoverAbandonedDelegationRuntimeRuns",
+    "insertDelegationReview",
+    "getDelegationReview",
+    "listDelegationReviews",
+    "confirmDelegationReview",
+    "cancelDelegationReview",
+    "getDelegationDispatchIntent",
+    "listDelegationDispatchIntents",
+    "insertDelegationDispatchIntent",
+    "insertDelegationDispatchIntentsAtomic",
+    "confirmDelegationDispatchIntentsAtomic",
+    "confirmDelegationDispatchIntent",
+    "cancelDelegationDispatchIntent",
+    "blockDelegationDispatchIntent",
+    "listDelegationQueueExecutionStatuses",
     "getConversationState",
     "saveConversationState",
     "recordHostEvent",
@@ -80,6 +111,8 @@ test("schema initialization is idempotent and converges legacy columns", async (
     "path_mappings",
     "delegations",
     "delegation_runtime_runs",
+    "delegation_reviews",
+    "delegation_dispatch_intents",
     "media_refs",
   ]) {
     assert.ok(tables.has(table), `expected schema table ${table}`);
@@ -272,6 +305,206 @@ test("Hosts, Workspaces and PathMappings round-trip through the new modules", as
   assert.equal(deleteWorkspace("user-split", "workspace-split"), true);
   deleteHost("user-split", "host-split");
   assert.equal(getHost("user-split", "host-split"), null);
+});
+
+test("Delegation storage round-trips through the barrel and preserves runtime CAS recovery", async () => {
+  const barrel = await import("../src/db.js");
+  const delegations = await import("../src/db/delegations.js");
+  for (const name of [
+    "insertDelegation",
+    "insertDelegationRun",
+    "reserveDelegationRuntimeRun",
+    "transitionDelegationRuntimeRun",
+    "insertDelegationReview",
+    "insertDelegationDispatchIntent",
+  ] as const) {
+    assert.equal(barrel[name], delegations[name], `db barrel must re-export ${name}`);
+  }
+
+  const {
+    confirmDelegationDispatchIntent,
+    confirmDelegationReview,
+    createUser,
+    getDelegation,
+    getDelegationReview,
+    getDelegationRun,
+    getDelegationRuntimeRun,
+    insertAgent,
+    insertDelegation,
+    insertDelegationDispatchIntent,
+    insertDelegationReview,
+    insertDelegationRun,
+    insertHost,
+    insertWorkspace,
+    listDelegations,
+    markDelegationRunRunning,
+    recoverAbandonedDelegationRuns,
+    recoverAbandonedDelegationRuntimeRuns,
+    reserveDelegationRuntimeRun,
+    saveHostRuntimeCapabilityEvidence,
+    transitionDelegationRuntimeRun,
+  } = barrel;
+
+  const userId = "user-delegation-split";
+  createUser({
+    id: userId,
+    username: "delegation-split-user",
+    passwordHash: "hash",
+    role: "member",
+  });
+  const agent = insertAgent(userId, "delegation-split-agent", "Delegation Split Agent", "token-hash");
+  const host = insertHost(userId, "delegation-split-host", {
+    name: "Delegation Split Host",
+    kind: "local",
+  });
+  const runtimeWorkspace = insertWorkspace({
+    id: "delegation-split-runtime-workspace",
+    userId,
+    projectId: null,
+    hostId: host.id,
+    cwd: "/srv/delegation-runtime",
+    branch: "main",
+    kind: "checkout",
+    parentWorkspaceId: null,
+  });
+  const legacyWorkspace = insertWorkspace({
+    id: "delegation-split-legacy-workspace",
+    userId,
+    projectId: null,
+    hostId: host.id,
+    cwd: "/srv/delegation-legacy",
+    branch: "main",
+    kind: "checkout",
+    parentWorkspaceId: null,
+  });
+  const now = Date.now();
+  const plan = (id: string, targetWorkspaceId: string) =>
+    insertDelegation({
+      id,
+      userId,
+      sourceAgentId: agent.id,
+      sourceAgentName: agent.name,
+      targetProviderId: "codex",
+      targetHostId: host.id,
+      targetWorkspaceId,
+      targetWorkspaceRoot: `/srv/${targetWorkspaceId}`,
+      taskPrompt: "Exercise the delegation barrel",
+      permission: "workspace",
+      acceptanceCommands: ["npm test"],
+      acceptanceProfileIds: ["lint"],
+      status: "planned",
+      timeoutSeconds: 600,
+      expiresAt: now + 600_000,
+      canceledAt: null,
+      executionMode: "preview_only",
+      worktreeCreation: false,
+    });
+
+  const runtimePlan = plan("delegation-split-runtime-plan", runtimeWorkspace.id);
+  const legacyPlan = plan("delegation-split-legacy-plan", legacyWorkspace.id);
+  assert.equal(getDelegation(userId, runtimePlan.id)?.taskPrompt, "Exercise the delegation barrel");
+  assert.deepEqual(
+    listDelegations(userId).map((entry) => entry.id).sort(),
+    [legacyPlan.id, runtimePlan.id].sort(),
+  );
+  assert.deepEqual(getDelegation(userId, legacyPlan.id)?.acceptanceProfileIds, ["lint"]);
+
+  const legacyRun = insertDelegationRun({
+    delegationId: legacyPlan.id,
+    userId,
+    permission: "workspace",
+    operationTokenHash: "a".repeat(64),
+    operationTokenExpiresAt: now + 60_000,
+  });
+  assert.equal(legacyRun?.status, "queued");
+  assert.equal(legacyRun?.operationTokenHash, "a".repeat(64));
+  assert.equal(markDelegationRunRunning(userId, legacyPlan.id, now + 1)?.status, "running");
+  assert.equal(recoverAbandonedDelegationRuns(now + 2), 1);
+  const recoveredLegacy = getDelegationRun(userId, legacyPlan.id);
+  assert.equal(recoveredLegacy?.status, "failed");
+  assert.equal(recoveredLegacy?.errorCode, "operation_outcome_unknown");
+
+  const evidence = {
+    revision: "provider-runtime-capabilities-v1" as const,
+    providerId: "codex" as const,
+    hostId: host.id,
+    hostUpdatedAt: host.updatedAt,
+    adapterId: "codex-native-structured",
+    adapterVersion: "fixture-v1",
+    capabilities: {
+      start: "supported" as const,
+      events: "supported" as const,
+      cancel: "supported" as const,
+      collect: "supported" as const,
+    },
+    source: "host-report" as const,
+    observedAt: now,
+  };
+  saveHostRuntimeCapabilityEvidence(userId, evidence, now);
+  const intent = insertDelegationDispatchIntent({
+    delegationId: runtimePlan.id,
+    userId,
+    status: "queued_for_confirmation",
+    blockers: [],
+  });
+  assert.equal(intent?.status, "queued_for_confirmation");
+  assert.equal(confirmDelegationDispatchIntent(userId, runtimePlan.id, now + 3)?.status, "confirmed");
+
+  const reserved = reserveDelegationRuntimeRun({
+    executionId: "delegation-split-runtime-execution",
+    userId,
+    delegationId: runtimePlan.id,
+    providerId: "codex",
+    hostId: host.id,
+    workspaceId: runtimeWorkspace.id,
+    adapterVersion: evidence.adapterVersion,
+    capabilityEvidence: evidence,
+    now: now + 4,
+  });
+  assert.equal(reserved?.state, "queued");
+  assert.equal(reserved?.revision, 0);
+  assert.equal(reserved?.capabilityEvidence?.source, "host-report");
+
+  const dispatching = transitionDelegationRuntimeRun({
+    userId,
+    executionId: reserved!.executionId,
+    expectedRevision: reserved!.revision,
+    expectedStates: ["queued"],
+    nextState: "dispatching",
+    now: now + 5,
+  });
+  assert.equal(dispatching?.state, "dispatching");
+  assert.equal(dispatching?.revision, 1);
+  const running = transitionDelegationRuntimeRun({
+    userId,
+    executionId: reserved!.executionId,
+    expectedRevision: dispatching!.revision,
+    expectedStates: ["dispatching"],
+    nextState: "running",
+    now: now + 6,
+  });
+  assert.equal(running?.state, "running");
+  assert.equal(running?.revision, 2);
+
+  assert.equal(recoverAbandonedDelegationRuntimeRuns(now + 7), 1);
+  const recoveredRuntime = getDelegationRuntimeRun(userId, reserved!.executionId);
+  assert.equal(recoveredRuntime?.state, "outcome_unknown");
+  assert.equal(recoveredRuntime?.errorCode, "operation_outcome_unknown");
+  assert.equal(recoveredRuntime?.revision, 3);
+
+  const review = insertDelegationReview({
+    id: "delegation-split-review",
+    userId,
+    aggregationAgentId: agent.id,
+    aggregationAgentName: agent.name,
+    maxRounds: 2,
+    planIds: [runtimePlan.id, legacyPlan.id],
+  });
+  assert.equal(review.status, "pending_confirmation");
+  assert.deepEqual(getDelegationReview(userId, review.id)?.planIds, [runtimePlan.id, legacyPlan.id]);
+  const confirmedReview = confirmDelegationReview(userId, review.id, now + 8);
+  assert.equal(confirmedReview?.status, "confirmed");
+  assert.equal(confirmedReview?.confirmedAt, now + 8);
 });
 
 test.after(() => {

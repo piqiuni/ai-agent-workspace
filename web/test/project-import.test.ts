@@ -7,6 +7,14 @@ import {
   isSelectableImportCandidate,
   summarizeImportSelection,
 } from "../src/lib/projectImport.js";
+import { translate } from "../src/i18n/store";
+import type { Translator } from "../src/i18n/store";
+import type { Locale } from "../src/i18n/types";
+
+const tFor = (locale: Locale): Translator["t"] =>
+  (key, vars) => translate(locale, key, vars);
+const tEn = tFor("en-US");
+const tZh = tFor("zh-CN");
 
 const host = (
   id: string,
@@ -195,4 +203,31 @@ test("broad Host homes stay excluded even without a verified mapping", () => {
   });
   assert.deepEqual(result.groups[0]!.candidates, []);
   assert.equal(result.excluded[0]?.reason, "broad-root");
+});
+
+test("project import warnings and candidate labels localize in both catalogs", () => {
+  const hostA = host("host-a", "offline");
+  const input = {
+    hosts: [hostA],
+    projectsByHost: new Map([[hostA.id, []]]),
+    sessionsByHost: new Map([[hostA.id, [session("home", "/home/tester")]]]),
+    logicalProjects: [],
+    workspaces: [],
+    errorsByHost: new Map([[hostA.id, "raw gateway error"]]),
+  };
+  assert.deepEqual(deriveProjectImportCandidates(input, tEn).groups[0]!.warnings, [
+    "raw gateway error",
+    "host-a is offline; showing only metadata already cached by the Hub.",
+    "1 filesystem root excluded.",
+  ]);
+  assert.deepEqual(deriveProjectImportCandidates(input, tZh).groups[0]!.warnings, [
+    "raw gateway error",
+    "host-a 当前为 offline；仅显示 Hub 已缓存的元数据。",
+    "已排除 1 个文件系统根目录。",
+  ]);
+
+  assert.equal(importCandidateStateLabel("new", tEn), "New");
+  assert.equal(importCandidateStateLabel("registered-unassigned", tZh), "已注册");
+  assert.equal(importCandidateStateLabel("partially-imported", tZh), "部分导入");
+  assert.equal(importCandidateStateLabel("imported", tEn), "Imported");
 });

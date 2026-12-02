@@ -110,21 +110,21 @@ export function ApprovalInboxDialog({
       }));
     const hostHistoryRequest = api
       .hostEvents(50)
-      .then((result) => ({ items: buildHostHistory(result.events), error: '' }))
+      .then((result) => ({ items: buildHostHistory(result.events, 12, t), error: '' }))
       .catch((cause) => ({
         items: null,
         error: messageOf(cause, t('dialog.approval.error.hostHistory')),
       }));
     const sessionFailureRequest = api
       .sessionFailures(50)
-      .then((result) => ({ items: buildSessionFailures(result.failures), error: '' }))
+      .then((result) => ({ items: buildSessionFailures(result.failures, t), error: '' }))
       .catch((cause) => ({
         items: null,
         error: messageOf(cause, t('dialog.approval.error.sessionFailures')),
       }));
     const sessionActivityRequest = api
       .sessionActivity(50)
-      .then((result) => ({ activity: buildSessionActivity(result), error: '' }))
+      .then((result) => ({ activity: buildSessionActivity(result, t), error: '' }))
       .catch((cause) => ({
         activity: null,
         error: messageOf(cause, t('dialog.approval.error.turnActivity')),
@@ -138,7 +138,7 @@ export function ApprovalInboxDialog({
           if (host.status !== 'online') return { host, requests: [] };
           try {
             const result = await api.requests(host.id);
-            return scanApprovalRequests(host, result);
+            return scanApprovalRequests(host, result, t);
           } catch (cause) {
             return {
               host,
@@ -153,7 +153,7 @@ export function ApprovalInboxDialog({
       const failures = await sessionFailureRequest;
       const activity = await sessionActivityRequest;
       if (version === scanVersion.current) {
-        setInbox(buildApprovalInbox(scans));
+        setInbox(buildApprovalInbox(scans, t));
         setEnabledHostIds(new Set(currentHosts.map((host) => host.id)));
         setDelegationInbox(delegations.inbox);
         setDelegationError(delegations.error);
@@ -250,15 +250,18 @@ export function ApprovalInboxDialog({
         tone: result.ok ? 'ok' : 'bad',
         text: result.ok
           ? t('dialog.approval.reconnectedNotice')
-          : reconnectFailureMessage({ kind: result.kind }),
+          : reconnectFailureMessage({ kind: result.kind }, t),
       });
     } catch (cause) {
       setReconnectNotice({
         tone: 'bad',
-        text: reconnectFailureMessage({
-          status: cause instanceof ApiError ? cause.status : null,
-          code: cause instanceof ApiError ? cause.code : null,
-        }),
+        text: reconnectFailureMessage(
+          {
+            status: cause instanceof ApiError ? cause.status : null,
+            code: cause instanceof ApiError ? cause.code : null,
+          },
+          t,
+        ),
       });
     } finally {
       await refreshAfterCurrent();
@@ -315,7 +318,7 @@ export function ApprovalInboxDialog({
             <>
               {items.length === 0 ? (
                 <div className="settings-loading">
-                  {approvalInboxEmptyMessage(inbox, Boolean(error))}
+                  {approvalInboxEmptyMessage(inbox, Boolean(error), t)}
                 </div>
               ) : (
                 <div className="approval-inbox-list approval-inbox-actionable">
@@ -377,11 +380,11 @@ export function ApprovalInboxDialog({
                 ) : null}
                 {!sessionActivity ? (
                   <div className="settings-loading">
-                    {sessionActivityEmptyMessage(null, Boolean(sessionActivityError))}
+                    {sessionActivityEmptyMessage(null, Boolean(sessionActivityError), t)}
                   </div>
                 ) : sessionActivity.runningCount === 0 && activityCompletions.length === 0 ? (
                   <div className="settings-loading">
-                    {sessionActivityEmptyMessage(sessionActivity, Boolean(sessionActivityError))}
+                    {sessionActivityEmptyMessage(sessionActivity, Boolean(sessionActivityError), t)}
                   </div>
                 ) : (
                   <div className="approval-inbox-list">
@@ -433,7 +436,7 @@ export function ApprovalInboxDialog({
                 ) : null}
                 {historyItems.length === 0 ? (
                   <div className="settings-loading">
-                    {hostHistoryEmptyMessage(hostHistory, Boolean(hostHistoryError))}
+                    {hostHistoryEmptyMessage(hostHistory, Boolean(hostHistoryError), t)}
                   </div>
                 ) : (
                   <div className="approval-inbox-list">
@@ -465,6 +468,7 @@ export function ApprovalInboxDialog({
                     {sessionFailuresEmptyMessage(
                       sessionFailures,
                       Boolean(sessionFailuresError),
+                      t,
                     )}
                   </div>
                 ) : (

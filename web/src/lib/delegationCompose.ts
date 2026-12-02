@@ -1,4 +1,5 @@
 import type { AgentInfo, CreateDelegationInput, Host, Workspace } from './api';
+import type { Translator } from '../i18n/store';
 import {
   DELEGATION_ACCEPTANCE_PROFILE_REGISTRY,
   DELEGATION_PERMISSIONS,
@@ -121,41 +122,72 @@ export function delegationDefaults({
  * Returns the first human-readable blocker, or an empty string when valid.
  * Passing `hosts` also enforces the target Host's own Provider advertisement.
  */
-export function delegationDraftError(draft: DelegationDraft, hosts?: Host[]): string {
-  if (!draft.sourceAgentId) return 'Choose a source Agent.';
-  if (!draft.targetHostId) return 'Choose a target Host.';
-  if (!draft.targetWorkspaceId) return 'Choose a verified target Workspace.';
-  if (!draft.targetProviderId) return 'Choose a Provider the target Host advertises.';
-  if (!PROVIDER_IDS.includes(draft.targetProviderId)) return 'Choose a valid Provider.';
+export function delegationDraftError(
+  draft: DelegationDraft,
+  hosts?: Host[],
+  t?: Translator['t'],
+): string {
+  if (!draft.sourceAgentId) {
+    return t ? t('dialog.delegation.blocker.sourceAgent') : 'Choose a source Agent.';
+  }
+  if (!draft.targetHostId) {
+    return t ? t('dialog.delegation.blocker.targetHost') : 'Choose a target Host.';
+  }
+  if (!draft.targetWorkspaceId) {
+    return t
+      ? t('dialog.delegation.blocker.verifiedWorkspace')
+      : 'Choose a verified target Workspace.';
+  }
+  if (!draft.targetProviderId) {
+    return t
+      ? t('dialog.delegation.blocker.advertisedProvider')
+      : 'Choose a Provider the target Host advertises.';
+  }
+  if (!PROVIDER_IDS.includes(draft.targetProviderId)) {
+    return t ? t('dialog.delegation.blocker.validProvider') : 'Choose a valid Provider.';
+  }
   if (hosts) {
     const host = hosts.find((entry) => entry.id === draft.targetHostId) ?? null;
     if (!hostSupportsProvider(host, draft.targetProviderId)) {
-      return 'The target Host does not advertise this Provider.';
+      return t
+        ? t('dialog.delegation.blocker.hostProvider')
+        : 'The target Host does not advertise this Provider.';
     }
   }
   if (!DELEGATION_PERMISSIONS.includes(draft.permission)) {
-    return 'Choose a valid permission.';
+    return t ? t('dialog.delegation.blocker.permission') : 'Choose a valid permission.';
   }
   const taskPrompt = draft.taskPrompt.trim();
-  if (!taskPrompt) return 'Describe the task.';
+  if (!taskPrompt) return t ? t('dialog.delegation.blocker.task') : 'Describe the task.';
   if (taskPrompt.length > MAX_DELEGATION_TASK_PROMPT_LENGTH) {
-    return `Keep the task under ${MAX_DELEGATION_TASK_PROMPT_LENGTH} characters.`;
+    return t
+      ? t('dialog.delegation.blocker.taskTooLong', {
+          max: MAX_DELEGATION_TASK_PROMPT_LENGTH,
+        })
+      : `Keep the task under ${MAX_DELEGATION_TASK_PROMPT_LENGTH} characters.`;
   }
   if (
     draft.acceptanceProfiles.some(
       (id) => !DELEGATION_ACCEPTANCE_PROFILE_REGISTRY.some((profile) => profile.id === id),
     )
   ) {
-    return 'Choose only registered acceptance profiles.';
+    return t
+      ? t('dialog.delegation.blocker.acceptanceProfiles')
+      : 'Choose only registered acceptance profiles.';
   }
   if (new Set(draft.acceptanceProfiles).size !== draft.acceptanceProfiles.length) {
-    return 'Acceptance profiles must not repeat.';
+    return t
+      ? t('dialog.delegation.blocker.duplicateProfiles')
+      : 'Acceptance profiles must not repeat.';
   }
   return '';
 }
 
-export function buildDelegationCreateInput(draft: DelegationDraft): CreateDelegationInput {
-  const error = delegationDraftError(draft);
+export function buildDelegationCreateInput(
+  draft: DelegationDraft,
+  t?: Translator['t'],
+): CreateDelegationInput {
+  const error = delegationDraftError(draft, undefined, t);
   if (error) throw new Error(error);
   return {
     sourceAgentId: draft.sourceAgentId,

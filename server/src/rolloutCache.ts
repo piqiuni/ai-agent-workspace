@@ -11,6 +11,7 @@ import {
   type LiveTurn,
   type RolloutScanState,
 } from "./rollout.js";
+import type { SessionUsage } from "./sessions.js";
 
 /**
  * A rollout file grows from the end. Caching the parsed state together with
@@ -47,6 +48,7 @@ export interface RolloutLoadResult {
   cached: boolean;
   mode: "cached" | "append" | "full" | "text" | "missing" | "unavailable";
   bytesRead: number;
+  usage: SessionUsage | null;
 }
 
 interface RolloutCacheEntry {
@@ -328,6 +330,7 @@ function resultOf(
     cached,
     mode,
     bytesRead,
+    usage: snapshot.usage,
   };
 }
 
@@ -340,6 +343,7 @@ function missingResult(mode: "missing" | "unavailable"): RolloutLoadResult {
     cached: false,
     mode,
     bytesRead: 0,
+    usage: null,
   };
 }
 

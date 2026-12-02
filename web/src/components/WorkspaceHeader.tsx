@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import {
+  Bot,
   Folder,
   Globe,
   Inbox,
@@ -13,7 +14,7 @@ import {
 import { IconButton } from './ui';
 import { useT } from '../i18n/store';
 
-export type InspectorMode = 'changes' | 'terminal' | 'preview';
+export type InspectorMode = 'changes' | 'terminal' | 'preview' | 'worker';
 
 /**
  * The stable 40px workspace header. It owns only global Workspace actions;
@@ -29,6 +30,7 @@ export function WorkspaceHeader({
   inspector,
   inspectorOpen = true,
   onInspector,
+  onOpenWorker,
   inspectorAvailable = { changes: true, terminal: true, preview: true },
   onOpenSettings,
   showSettings = false,
@@ -42,6 +44,7 @@ export function WorkspaceHeader({
   inspector: InspectorMode;
   inspectorOpen?: boolean;
   onInspector: (mode: InspectorMode) => void;
+  onOpenWorker?: () => void;
   inspectorAvailable?: Partial<Record<InspectorMode, boolean>>;
   onOpenSettings: () => void;
   showSettings?: boolean;
@@ -80,6 +83,13 @@ export function WorkspaceHeader({
           badge={approvalCount}
           onClick={onOpenInbox}
         />
+        {onOpenWorker ? (
+          <IconButton
+            icon={Bot}
+            label={t('worker.title')}
+            onClick={onOpenWorker}
+          />
+        ) : null}
         <div className="inspector-switch" role="group" aria-label={t('common.label.inspectorView')}>
           {choices.map(([mode, Glyph, label]) => {
             const available = inspectorAvailable[mode] !== false;

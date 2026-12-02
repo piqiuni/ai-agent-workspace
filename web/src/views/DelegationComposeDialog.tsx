@@ -129,7 +129,7 @@ export function DelegationComposeDialog({
   const unverifiedCount = unverifiedWorkspaceCount(workspaces, draft.targetHostId);
   const selectedHost = hosts.find((host) => host.id === draft.targetHostId) ?? null;
   const targetProviders = advertisedProvidersForHost(selectedHost);
-  const blocker = delegationDraftError(draft, hosts);
+  const blocker = delegationDraftError(draft, hosts, t);
   const sessionAgent = sessionAgentId
     ? agents.find((agent) => agent.id === sessionAgentId) ?? null
     : null;
@@ -165,7 +165,7 @@ export function DelegationComposeDialog({
     setBusy(true);
     setError('');
     try {
-      const result = await api.createDelegation(buildDelegationCreateInput(draft));
+      const result = await api.createDelegation(buildDelegationCreateInput(draft, t));
       onCreated(result.delegation.id);
     } catch (cause) {
       setError(messageOf(cause, t('dialog.delegation.error.create')));

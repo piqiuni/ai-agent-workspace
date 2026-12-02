@@ -41,7 +41,7 @@ import type {
   HostConfigPathReference,
   HostConfigUnknownField,
 } from '../../../../server/src/hostConfigInventory.js';
-import type { ToolCallInfo } from '../../../../server/src/sessions.js';
+import type { SessionUsage, ToolCallInfo } from '../../../../server/src/sessions.js';
 export type { ToolCallInfo } from '../../../../server/src/sessions.js';
 export type {
   AcpAvailableCommand,
@@ -737,6 +737,57 @@ export interface SessionsResponse {
   nextCursor: string | null;
 }
 
+export interface CodexWorkerMeta {
+  adapter: 'codex-exec-worker-v1';
+  mode: 'semi-auto' | 'continuous';
+  pid: number | null;
+  exitCode: number | null;
+  signal: string | null;
+  tokensUsed: number | null;
+  summaryTruncated: boolean;
+  logBytes: { stdout: number; stderr: number; result: number };
+  startedAt: number;
+  endedAt: number | null;
+}
+
+export interface CodexWorkerRun {
+  executionId: string;
+  delegationId: string;
+  state: string;
+  revision: number;
+  errorCode: string | null;
+  error: string | null;
+  startedAt: number | null;
+  endedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+  result: {
+    summary: string | null;
+    changedFiles: string[];
+    artifactRefs: string[];
+    errorCode: string | null;
+    error: string | null;
+    collectedAt: number;
+  } | null;
+}
+
+export interface CodexWorkerSnapshot {
+  execution: CodexWorkerRun;
+  worker: CodexWorkerMeta | null;
+}
+
+export interface WorkerSupervisorStatus {
+  enabled: boolean;
+  paused: boolean;
+  startedAt: number | null;
+  maxWorkers: number | null;
+  maxTokens: number | null;
+  maxWallMs: number | null;
+  spentTokens: number;
+  activeWorkers: number;
+  lastError: string | null;
+}
+
 export interface SessionIndexResponse extends SessionsResponse {
   warnings: Array<{ hostId: string; provider: ProviderId; message: string }>;
 }
@@ -829,6 +880,7 @@ export interface SessionResponse {
   turns: Turn[];
   nextCursor: string | null;
   warning?: string | null;
+  usage?: SessionUsage | null;
 }
 
 export interface SendMessageInput {

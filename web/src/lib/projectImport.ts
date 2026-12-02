@@ -6,6 +6,7 @@ import type {
   SessionSummary,
   Workspace,
 } from './api';
+import type { Translator } from '../i18n/store';
 
 export type ProjectImportCandidateState =
   | 'new'
@@ -102,6 +103,7 @@ function logicalProjectIds(logicalProjects: readonly LogicalProject[]): Set<stri
  */
 export function deriveProjectImportCandidates(
   input: ProjectImportCandidateInput,
+  t?: Translator['t'],
 ): ProjectImportCandidates {
   const groups: ProjectImportHostGroup[] = [];
   const excluded: Array<{ hostId: string; cwd: string; reason: string }> = [];
@@ -122,6 +124,10 @@ export function deriveProjectImportCandidates(
     const byPath = new Map<string, ProjectImportCandidate>();
     const excludedKeys = new Set<string>();
     let broadRootsExcluded = 0;
+    const workspaceFallback = t
+      ? t('dialog.projectImport.folderFallbackWorkspace')
+      : 'Workspace';
+    const chatsFallback = t ? t('dialog.projectImport.folderFallbackChats') : 'Chats';
 
     const add = (
       cwd: string,
@@ -145,7 +151,7 @@ export function deriveProjectImportCandidates(
         hostId: host.id,
         hostName: host.name,
         cwd,
-        name: name || folderName(cwd, 'Workspace'),
+        name: name || folderName(cwd, workspaceFallback),
         nativeProjectId,
         state: 'new',
         registeredWorkspaceId: null,
@@ -158,7 +164,7 @@ export function deriveProjectImportCandidates(
     // session currently points at it.
     for (const workspace of hostWorkspaces) {
       if (workspace.projectId === null) {
-        add(workspace.cwd, folderName(workspace.cwd, 'Workspace'), null);
+        add(workspace.cwd, folderName(workspace.cwd, workspaceFallback), null);
       }
     }
     for (const project of nativeProjects) {
@@ -169,7 +175,7 @@ export function deriveProjectImportCandidates(
       if (!cwd) continue;
       if (nativeRoots.some((root) => containsPath(root, cwd))) continue;
       if (registeredRoots.some((root) => containsPath(root, cwd))) continue;
-      add(cwd, folderName(cwd, 'Chats'), session.nativeProjectId ?? session.projectId ?? null);
+      add(cwd, folderName(cwd, chatsFallback), session.nativeProjectId ?? session.projectId ?? null);
     }
 
     for (const candidate of byPath.values()) {
@@ -217,11 +223,27 @@ export function deriveProjectImportCandidates(
     const requestError = input.errorsByHost?.get(host.id);
     if (requestError) warnings.push(requestError);
     if (host.status === 'offline' || host.status === 'auth-required') {
-      warnings.push(`${host.name} is ${host.status}; showing only metadata already cached by the Hub.`);
+      warnings.push(
+        t
+          ? t('dialog.projectImport.warning.hostUnavailable', {
+              host: host.name,
+              status: host.status,
+            })
+          : `${host.name} is ${host.status}; showing only metadata already cached by the Hub.`,
+      );
     }
     if (broadRootsExcluded > 0) {
       warnings.push(
-        `${broadRootsExcluded} filesystem root${broadRootsExcluded === 1 ? '' : 's'} excluded.`,
+        t
+          ? t(
+              broadRootsExcluded === 1
+                ? 'dialog.projectImport.warning.broadRootOne'
+                : 'dialog.projectImport.warning.broadRoots',
+              { count: broadRootsExcluded },
+            )
+          : `${broadRootsExcluded} filesystem root${
+              broadRootsExcluded === 1 ? '' : 's'
+            } excluded.`,
       );
     }
 
@@ -278,7 +300,22 @@ export function summarizeImportSelection(
   };
 }
 
-export function importCandidateStateLabel(state: ProjectImportCandidateState): string {
+export function importCandidateStateLabel(
+  state: ProjectImportCandidateState,
+  t?: Translator['t'],
+): string {
+  if (t) {
+    switch (state) {
+      case 'registered-unassigned':
+        return t('dialog.projectImport.state.registeredUnassigned');
+      case 'partially-imported':
+        return t('dialog.projectImport.state.partiallyImported');
+      case 'imported':
+        return t('dialog.projectImport.state.imported');
+      default:
+        return t('dialog.projectImport.state.new');
+    }
+  }
   if (state === 'registered-unassigned') return 'Registered';
   if (state === 'partially-imported') return 'Partial';
   if (state === 'imported') return 'Imported';

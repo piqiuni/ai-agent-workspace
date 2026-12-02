@@ -38,6 +38,7 @@
   --danger-border: rgba(224, 108, 117, 0.34);
   --danger-border-strong: rgba(224, 108, 117, 0.45);
   --danger-ring: rgba(224, 108, 117, 0.18);
+  --usage-hot: #e08a4a;
   --ok: #7fbd8a;
   --ok-text: #9fc4a6;
   --ok-text-soft: #9cc79c;
@@ -146,6 +147,7 @@
   --danger-border: rgba(192, 57, 63, 0.24);
   --danger-border-strong: rgba(192, 57, 63, 0.36);
   --danger-ring: rgba(192, 57, 63, 0.16);
+  --usage-hot: #b26022;
   --ok: #2f7d4f;
   --ok-text: #286b41;
   --ok-text-soft: #2a6d44;

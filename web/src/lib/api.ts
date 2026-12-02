@@ -22,6 +22,7 @@ import { providersApi } from './api/providers';
 import { servicesApi } from './api/services';
 import { sessionsApi } from './api/sessions';
 import { terminalApi } from './api/terminal';
+import { workersApi } from './api/workers';
 
 export const api = {
   ...authApi,
@@ -33,5 +34,6 @@ export const api = {
   ...projectsApi,
   ...memoryApi,
   ...terminalApi,
+  ...workersApi,
   ...mediaApi,
 };

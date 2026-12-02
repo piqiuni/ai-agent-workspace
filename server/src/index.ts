@@ -39,6 +39,7 @@ import { forksRouter } from "./routes/forks.js";
 import { delegationsRouter } from "./routes/delegations.js";
 import { delegationDispatchRouter } from "./routes/delegationDispatch.js";
 import { delegationRuntimeRouter } from "./routes/delegationRuntime.js";
+import { delegationWorkerRouter } from "./routes/delegationWorker.js";
 import { delegationReviewsRouter } from "./routes/delegationReviews.js";
 import { providersRouter } from "./routes/providers.js";
 import { handleServiceUpgrade, serviceSocketServer } from "./serviceSockets.js";
@@ -53,13 +54,17 @@ import {
   handleClaudeTerminalUpgrade,
 } from "./claudeTerminal.js";
 import { closeAllAcpSessions } from "./providers/acp.js";
+import { stopDelegationSupervisor } from "./delegationSupervisor.js";
 import { env } from "./env.js";
 import { apiErrorContract, apiErrorHandler } from "./apiErrors.js";
 import { idempotencyContract } from "./idempotency.js";
 import { closeHostConnections } from "./hub.js";
 import { csrfProtection } from "./csrf.js";
 import { productVersion } from "./productVersion.js";
-import { recoverAbandonedTurnActivity } from "./db.js";
+import {
+  recoverAbandonedDelegationRuntimeRuns,
+  recoverAbandonedTurnActivity,
+} from "./db.js";
 
 const app = express();
 app.disable("x-powered-by");
@@ -67,6 +72,7 @@ const PRODUCT_VERSION = productVersion();
 // A started turn from a previous Gateway process has no observable terminal
 // event. It is unknown, never a successful completion.
 recoverAbandonedTurnActivity();
+recoverAbandonedDelegationRuntimeRuns();
 
 // Multipart uploads are kept as a raw buffer so the media route can parse the
 // single `file` field without pulling in a full multipart middleware. The same
@@ -188,6 +194,7 @@ app.use("/api/sessions/forks", forksRouter);
 app.use("/api/delegations", delegationsRouter);
 app.use("/api/delegations", delegationDispatchRouter);
 app.use("/api/delegations", delegationRuntimeRouter);
+app.use("/api", delegationWorkerRouter);
 app.use("/api/delegation-reviews", delegationReviewsRouter);
 app.use("/api/sessions", conversationsRouter);
 app.use("/api/providers", providersRouter);
@@ -367,6 +374,7 @@ const shutdown = (): void => {
     process.stderr.write("Gateway shutdown exceeded its grace period; exiting.\n");
     process.exit(1);
   }, 7_000);
+  const supervisorStopped = stopDelegationSupervisor(2_000);
 
   const serverClosed = new Promise<void>((resolve) => {
     server.close(() => {
@@ -375,7 +383,12 @@ const shutdown = (): void => {
       resolve();
     });
   });
-  void Promise.allSettled([closeHostConnections(), claudeTerminalsClosed, serverClosed]).then(() => {
+  void Promise.allSettled([
+    closeHostConnections(),
+    claudeTerminalsClosed,
+    serverClosed,
+    supervisorStopped,
+  ]).then(() => {
     clearTimeout(forceClose);
     process.exit(0);
   });

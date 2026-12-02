@@ -7,6 +7,14 @@ import {
   reconnectFailureMessage,
   unresolvedFailureKeys,
 } from '../src/lib/hostHistory';
+import { translate } from '../src/i18n/store';
+import type { Translator } from '../src/i18n/store';
+import type { Locale } from '../src/i18n/types';
+
+const tFor = (locale: Locale): Translator['t'] =>
+  (key, vars) => translate(locale, key, vars);
+const tEn = tFor('en-US');
+const tZh = tFor('zh-CN');
 
 const event = (overrides: Partial<HostHistoryEvent> = {}): HostHistoryEvent => ({
   id: 'e1',
@@ -102,4 +110,33 @@ test('reconnect feedback distinguishes known failures from generic errors', () =
     'Host could not be reconnected',
   );
   assert.equal(reconnectFailureMessage({}), 'Host could not be reconnected');
+});
+
+test('localized Host history covers labels, details and reconnect feedback', () => {
+  const events = [
+    event({ id: 'auth', status: 'auth-required', errorKind: 'auth-required', error: null, at: 30 }),
+    event({ id: 'recovered', status: 'online', previousStatus: 'auth-required', errorKind: null, error: null, at: 40 }),
+    event({ id: 'provider-detail', error: 'provider supplied detail', at: 50 }),
+  ];
+  const english = buildHostHistory(events, 12, tEn);
+  assert.deepEqual(english.map((item) => item.label), ['Offline', 'Recovered', 'Login required']);
+  assert.equal(english[0]?.detail, 'provider supplied detail');
+  assert.equal(english[1]?.detail, 'Host connection restored');
+  assert.equal(english[2]?.detail, 'Provider requires login');
+
+  const chinese = buildHostHistory(events, 12, tZh);
+  assert.deepEqual(chinese.map((item) => item.label), ['离线', '已恢复', '需要登录']);
+  assert.equal(chinese[0]?.detail, 'provider supplied detail');
+  assert.equal(chinese[1]?.detail, 'Host 连接已恢复');
+  assert.equal(chinese[2]?.detail, 'Provider 需要登录');
+
+  assert.equal(hostHistoryEmptyMessage(null, true, tEn), 'Host history is unavailable');
+  assert.equal(hostHistoryEmptyMessage(null, false, tZh), '正在检查 Host 历史');
+  assert.equal(hostHistoryEmptyMessage([], false, tZh), '没有记录 Host 失败或恢复');
+  assert.equal(reconnectFailureMessage({ kind: 'timeout' }, tEn), 'Host did not respond');
+  assert.equal(reconnectFailureMessage({ kind: 'timeout' }, tZh), 'Host 没有响应');
+  assert.equal(
+    reconnectFailureMessage({ status: 409, code: 'conflict' }, tZh),
+    'Host 已禁用',
+  );
 });

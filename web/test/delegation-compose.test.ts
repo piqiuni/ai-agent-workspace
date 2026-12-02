@@ -14,6 +14,14 @@ import {
   verifiedWorkspacesOnHost,
   type DelegationDraft,
 } from "../src/lib/delegationCompose";
+import { translate } from "../src/i18n/store";
+import type { Translator } from "../src/i18n/store";
+import type { Locale } from "../src/i18n/types";
+
+const tFor = (locale: Locale): Translator["t"] =>
+  (key, vars) => translate(locale, key, vars);
+const tEn = tFor("en-US");
+const tZh = tFor("zh-CN");
 
 const hosts: Host[] = [
   {
@@ -253,5 +261,34 @@ test("create input trims task text and keeps the explicit boundaries", () => {
   assert.throws(
     () => buildDelegationCreateInput({ ...draft, targetProviderId: "" }),
     /Choose a Provider/,
+  );
+});
+
+test("draft blockers and create errors localize in both catalogs", () => {
+  assert.equal(
+    delegationDraftError({ ...draft, sourceAgentId: "" }, undefined, tZh),
+    "请选择来源 Agent。",
+  );
+  assert.equal(
+    delegationDraftError({ ...draft, targetWorkspaceId: "" }, undefined, tZh),
+    "请选择已验证的目标工作区。",
+  );
+  assert.equal(
+    delegationDraftError({ ...draft, targetProviderId: "claude-code" }, hosts, tZh),
+    "目标 Host 未声明支持此 Provider。",
+  );
+  assert.equal(
+    delegationDraftError({ ...draft, acceptanceProfiles: ["lint", "lint"] }, undefined, tZh),
+    "验收配置不能重复。",
+  );
+  assert.equal(
+    delegationDraftError({ ...draft, targetHostId: "" }, undefined, tEn),
+    "Choose a target Host.",
+  );
+  assert.equal(delegationDraftError(draft, hosts, tEn), "");
+  assert.equal(delegationDraftError(draft, hosts, tZh), "");
+  assert.throws(
+    () => buildDelegationCreateInput({ ...draft, taskPrompt: "" }, tZh),
+    /请描述任务/,
   );
 });

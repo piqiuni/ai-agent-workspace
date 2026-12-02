@@ -14,21 +14,13 @@ import {
   defaultImportSelection,
   deriveProjectImportCandidates,
   isSelectableImportCandidate,
+  importCandidateStateLabel,
   summarizeImportSelection,
   type ProjectImportCandidate,
-  type ProjectImportCandidateState,
   type ProjectImportHostGroup,
 } from '../lib/projectImport';
 import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
 import { useT } from '../i18n/store';
-import type { MessageKey } from '../i18n/types';
-
-const CANDIDATE_STATE_LABELS: Record<ProjectImportCandidateState, MessageKey> = {
-  new: 'dialog.projectImport.state.new',
-  'registered-unassigned': 'dialog.projectImport.state.registeredUnassigned',
-  'partially-imported': 'dialog.projectImport.state.partiallyImported',
-  imported: 'dialog.projectImport.state.imported',
-};
 
 function messageOf(cause: unknown, fallback: string): string {
   if (cause instanceof ApiError) return cause.message;
@@ -109,14 +101,17 @@ export function ProjectImportDialog({
           sessionsByHost.set(result.hostId, result.sessions);
           if (result.error) errorsByHost.set(result.hostId, result.error);
         }
-        const derived = deriveProjectImportCandidates({
-          hosts,
-          projectsByHost,
-          sessionsByHost,
-          logicalProjects,
-          workspaces: workspaceResult.workspaces,
-          errorsByHost,
-        });
+        const derived = deriveProjectImportCandidates(
+          {
+            hosts,
+            projectsByHost,
+            sessionsByHost,
+            logicalProjects,
+            workspaces: workspaceResult.workspaces,
+            errorsByHost,
+          },
+          t,
+        );
         setGroups(derived.groups);
         setSelected(defaultImportSelection(derived.groups));
       })
@@ -300,7 +295,7 @@ export function ProjectImportDialog({
                                 <span
                                   className={`project-import-state project-import-state--${candidate.state}`}
                                 >
-                                  {t(CANDIDATE_STATE_LABELS[candidate.state])}
+                                  {importCandidateStateLabel(candidate.state, t)}
                                 </span>
                                 {candidate.sessionCount > 0 ? (
                                   <span className="project-import-sessions">

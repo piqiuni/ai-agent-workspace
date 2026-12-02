@@ -746,6 +746,24 @@ export interface SessionReadResult {
   warning: string | null;
   /** Rollout content revision; SSE uses it to skip unchanged snapshots. */
   version?: string;
+  /**
+   * Latest rollout token_count sample. `steps` is the number of tool calls
+   * observed in the bounded rollout scan, not a fabricated session total.
+   */
+  usage?: SessionUsage | null;
+}
+
+export interface SessionUsage {
+  /** Latest turn context usage (`last_token_usage.input_tokens`). */
+  used: number | null;
+  /** Model context window (`model_context_window`). */
+  size: number | null;
+  /** Cumulative session tokens (`total_token_usage.total_tokens`). */
+  totalTokens: number | null;
+  /** Tool/function calls observed in the bounded rollout scan. */
+  steps: number;
+  /** Rollout timestamp of the newest token_count sample, epoch milliseconds. */
+  sampledAt: number | null;
 }
 
 export interface FileHit {
@@ -880,6 +898,7 @@ export async function readSession(
   let mapped: TranscriptTurn[] = [];
   let source = "empty";
   let version: string | undefined;
+  let usage: SessionUsage | null = null;
   if (rolloutPath) {
     try {
       const loaded = await loadRollout(connection, hostId, threadId, rolloutPath, {
@@ -887,6 +906,7 @@ export async function readSession(
         cwd: session.cwd,
       });
       version = loaded.version;
+      usage = loaded.usage;
       if (loaded.running) session.status = "running";
       else if (session.status === "running") session.status = "idle";
       mapped = loaded.turns.slice(-limit).map((turn) => ({
@@ -1016,7 +1036,14 @@ export async function readSession(
   const cachedSummaryEntry = summaryCache.get(`${hostId}:${threadId}`);
   if (cachedSummaryEntry) cachedSummaryEntry.lastTurnStatus = mapped.at(-1)?.status ?? null;
 
-  const value: SessionReadResult = { session, turns: mapped, nextCursor: null, warning, version };
+  const value: SessionReadResult = {
+    session,
+    turns: mapped,
+    nextCursor: null,
+    warning,
+    version,
+    usage,
+  };
   rememberSession(cacheKey, { at: Date.now(), value, version });
   return value;
 }

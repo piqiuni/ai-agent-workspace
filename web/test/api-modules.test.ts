@@ -35,6 +35,7 @@ import { providersApi } from '../src/lib/api/providers';
 import { servicesApi } from '../src/lib/api/services';
 import { sessionsApi } from '../src/lib/api/sessions';
 import { terminalApi } from '../src/lib/api/terminal';
+import { workersApi } from '../src/lib/api/workers';
 
 const EXPECTED_METHODS = [
   'me', 'remoteEntry', 'devicePairing', 'createDevicePairingIntent', 'setupStatus',
@@ -61,6 +62,8 @@ const EXPECTED_METHODS = [
   'files', 'fileText', 'mountMedia', 'legacyFileText', 'uploadMedia',
   'exec', 'reconcileCodexInput', 'startCodexTerminal', 'stopCodexTerminal',
   'startClaudeTerminal', 'stopClaudeTerminal',
+  'workers', 'worker', 'startWorker', 'workerLog', 'cancelWorker',
+  'workerSupervisor', 'setWorkerSupervisor',
 ];
 
 const MODULES = {
@@ -74,6 +77,7 @@ const MODULES = {
   services: servicesApi,
   sessions: sessionsApi,
   terminal: terminalApi,
+  workers: workersApi,
 };
 
 test('barrel composes every domain module without duplicate methods', () => {

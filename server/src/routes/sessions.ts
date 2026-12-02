@@ -799,6 +799,7 @@ sessionsRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Request
   let lastFullAt = 0;
   let lastTurnIds = "";
   let lastTurns = new Map<string, string>();
+  let lastUsageSignature = "";
   let failures = 0;
 
   const fullSnapshot = async (
@@ -819,6 +820,16 @@ sessionsRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Request
     const statusChanged = result.session.status !== lastStatus;
     lastStatus = result.session.status;
     if (statusChanged) send("status", { threadId, status: result.session.status });
+
+    // usage is a side channel: it must not make an unchanged transcript look
+    // changed, but a new token_count sample should still reach the UI.
+    if (result.usage) {
+      const usageSignature = JSON.stringify(result.usage);
+      if (usageSignature !== lastUsageSignature) {
+        lastUsageSignature = usageSignature;
+        send("usage", result.usage);
+      }
+    }
 
     // One stat is enough to know nothing changed: skip the snapshot signature
     // and the event entirely instead of rebuilding it every timer tick.

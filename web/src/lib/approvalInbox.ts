@@ -4,6 +4,7 @@ import type {
   RequestsResponse,
   RequestInventory,
 } from './api';
+import type { Translator } from '../i18n/store';
 
 const APPROVAL_METHODS: Record<string, ApprovalInboxKind> = {
   'item/commandExecution/requestApproval': 'command',
@@ -75,6 +76,7 @@ export interface ApprovalInbox {
 export function scanApprovalRequests(
   host: Host,
   snapshot: RequestsResponse,
+  t?: Translator['t'],
 ): ApprovalInboxScan {
   if (!snapshot.connected) {
     const hostStatus = snapshot.hostStatus === 'online' ? 'unknown' : snapshot.hostStatus;
@@ -83,7 +85,9 @@ export function scanApprovalRequests(
       requests: [],
       error:
         hostStatus === 'unknown'
-          ? 'Host connection is not observed; approval status is unknown.'
+          ? t
+            ? t('dialog.approval.scanUnobserved')
+            : 'Host connection is not observed; approval status is unknown.'
           : null,
     };
   }
@@ -105,15 +109,25 @@ export function scanApprovalRequests(
 export function approvalInboxEmptyMessage(
   inbox: ApprovalInbox | null,
   failed: boolean,
+  t?: Translator['t'],
 ): string {
-  if (!inbox) return failed ? 'Approval status is unavailable' : 'Checking hosts';
-  if (inbox.scannedHosts === 0 && inbox.problems.length === 0) {
-    return 'No enabled Hosts to check';
+  const unavailable = t
+    ? t('dialog.approval.emptyUnavailable')
+    : 'Approval status is unavailable';
+  if (!inbox) {
+    return failed ? unavailable : t ? t('dialog.approval.emptyChecking') : 'Checking hosts';
   }
-  if (inbox.scannedHosts === 0) return 'Approval status is unavailable';
-  if (inbox.otherRequests > 0) return 'No supported approvals to list';
-  if (inbox.problems.length > 0) return 'No approvals found on available Hosts';
-  return 'No pending approvals';
+  if (inbox.scannedHosts === 0 && inbox.problems.length === 0) {
+    return t ? t('dialog.approval.emptyNoHosts') : 'No enabled Hosts to check';
+  }
+  if (inbox.scannedHosts === 0) return unavailable;
+  if (inbox.otherRequests > 0) {
+    return t ? t('dialog.approval.emptyNoSupported') : 'No supported approvals to list';
+  }
+  if (inbox.problems.length > 0) {
+    return t ? t('dialog.approval.emptyNoAvailable') : 'No approvals found on available Hosts';
+  }
+  return t ? t('dialog.approval.emptyNone') : 'No pending approvals';
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -194,16 +208,24 @@ function otherRequestItem(
   };
 }
 
-function hostUnavailableMessage(host: Host): string {
+function hostUnavailableMessage(host: Host, t?: Translator['t']): string {
   switch (host.status) {
     case 'offline':
-      return 'Host is offline; approval status is unknown.';
+      return t
+        ? t('dialog.approval.hostProblemOffline')
+        : 'Host is offline; approval status is unknown.';
     case 'auth-required':
-      return 'Host requires authentication; approval status is unknown.';
+      return t
+        ? t('dialog.approval.hostProblemAuthRequired')
+        : 'Host requires authentication; approval status is unknown.';
     case 'disabled':
-      return 'Host is disabled; approval status is unknown.';
+      return t
+        ? t('dialog.approval.hostProblemDisabled')
+        : 'Host is disabled; approval status is unknown.';
     default:
-      return 'Host has not been observed online; approval status is unknown.';
+      return t
+        ? t('dialog.approval.hostProblemUnobserved')
+        : 'Host has not been observed online; approval status is unknown.';
   }
 }
 
@@ -212,7 +234,10 @@ function hostUnavailableMessage(host: Host): string {
  * without a request; Hosts that could not be scanned are reported separately so
  * an unreachable machine never looks like "nothing to do".
  */
-export function buildApprovalInbox(scans: ApprovalInboxScan[]): ApprovalInbox {
+export function buildApprovalInbox(
+  scans: ApprovalInboxScan[],
+  t?: Translator['t'],
+): ApprovalInbox {
   const items: ApprovalInboxItem[] = [];
   const otherItems: ApprovalInboxOtherItem[] = [];
   const problems: ApprovalInboxHostProblem[] = [];
@@ -225,7 +250,7 @@ export function buildApprovalInbox(scans: ApprovalInboxScan[]): ApprovalInbox {
         hostId: scan.host.id,
         hostName: scan.host.name,
         hostStatus: scan.host.status,
-        message: scan.error || hostUnavailableMessage(scan.host),
+        message: scan.error || hostUnavailableMessage(scan.host, t),
       });
       continue;
     }

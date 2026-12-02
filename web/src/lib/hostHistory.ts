@@ -1,4 +1,5 @@
 import type { HostHistoryEvent } from './api';
+import type { Translator } from '../i18n/store';
 
 export type HostHistoryTone = 'failure' | 'recovery';
 
@@ -14,22 +15,38 @@ export interface HostHistoryItem {
 
 const FAILURE_STATUSES = new Set<HostHistoryEvent['status']>(['offline', 'auth-required']);
 
-function failureDetail(event: HostHistoryEvent): string {
+function failureLabel(event: HostHistoryEvent, t?: Translator['t']): string {
+  if (event.status === 'auth-required') {
+    return t ? t('dialog.approval.history.loginRequired') : 'Login required';
+  }
+  return t ? t('dialog.approval.history.offline') : 'Offline';
+}
+
+function failureDetail(event: HostHistoryEvent, t?: Translator['t']): string {
   if (event.status === 'auth-required' || event.errorKind === 'auth-required') {
-    return event.error ?? 'Provider requires login';
+    return (
+      event.error ??
+      (t ? t('dialog.approval.history.providerLogin') : 'Provider requires login')
+    );
   }
   if (event.error) return event.error;
   switch (event.errorKind) {
     case 'unreachable':
-      return 'Host could not be reached';
+      return t ? t('dialog.approval.history.unreachable') : 'Host could not be reached';
     case 'timeout':
-      return 'Host did not respond before the deadline';
+      return t
+        ? t('dialog.approval.history.timeout')
+        : 'Host did not respond before the deadline';
     case 'cli-missing':
-      return 'Codex CLI was not found on the Host';
+      return t
+        ? t('dialog.approval.history.cliMissing')
+        : 'Codex CLI was not found on the Host';
     case 'protocol-error':
-      return 'Provider rejected the connection';
+      return t
+        ? t('dialog.approval.history.protocolError')
+        : 'Provider rejected the connection';
     default:
-      return 'Host connection failed';
+      return t ? t('dialog.approval.history.failed') : 'Host connection failed';
   }
 }
 
@@ -41,6 +58,7 @@ function failureDetail(event: HostHistoryEvent): string {
 export function buildHostHistory(
   events: HostHistoryEvent[],
   limit = 12,
+  t?: Translator['t'],
 ): HostHistoryItem[] {
   const items: HostHistoryItem[] = [];
   for (const event of events) {
@@ -55,11 +73,15 @@ export function buildHostHistory(
       hostName: event.hostName,
       tone: failure ? 'failure' : 'recovery',
       label: failure
-        ? event.status === 'auth-required'
-          ? 'Login required'
-          : 'Offline'
-        : 'Recovered',
-      detail: failure ? failureDetail(event) : 'Host connection restored',
+        ? failureLabel(event, t)
+        : t
+          ? t('dialog.approval.history.recovered')
+          : 'Recovered',
+      detail: failure
+        ? failureDetail(event, t)
+        : t
+          ? t('dialog.approval.history.restored')
+          : 'Host connection restored',
       at: event.at,
     });
   }
@@ -70,9 +92,20 @@ export function buildHostHistory(
 export function hostHistoryEmptyMessage(
   items: HostHistoryItem[] | null,
   error: boolean,
+  t?: Translator['t'],
 ): string {
-  if (!items) return error ? 'Host history is unavailable' : 'Checking Host history';
-  return 'No Host failures or recoveries recorded';
+  if (!items) {
+    return error
+      ? t
+        ? t('dialog.approval.history.unavailable')
+        : 'Host history is unavailable'
+      : t
+        ? t('dialog.approval.history.checking')
+        : 'Checking Host history';
+  }
+  return t
+    ? t('dialog.approval.history.empty')
+    : 'No Host failures or recoveries recorded';
 }
 
 /**
@@ -98,30 +131,49 @@ export function unresolvedFailureKeys(
  * Fixed reconnect feedback for the inbox. Unknown Provider kinds and internal
  * failures get a generic message instead of claiming the Host is unreachable.
  */
-export function reconnectFailureMessage({
-  kind,
-  status,
-  code,
-}: {
-  kind?: string | null;
-  status?: number | null;
-  code?: string | null;
-}): string {
-  if (status === 409 && code === 'conflict') return 'Host is disabled';
+export function reconnectFailureMessage(
+  {
+    kind,
+    status,
+    code,
+  }: {
+    kind?: string | null;
+    status?: number | null;
+    code?: string | null;
+  },
+  t?: Translator['t'],
+): string {
+  if (status === 409 && code === 'conflict') {
+    return t
+      ? t('dialog.approval.history.reconnectDisabled')
+      : 'Host is disabled';
+  }
   switch (kind) {
     case 'auth-required':
-      return 'Login is still required';
+      return t
+        ? t('dialog.approval.history.reconnectAuthRequired')
+        : 'Login is still required';
     case 'timeout':
-      return 'Host did not respond';
+      return t ? t('dialog.approval.history.reconnectTimeout') : 'Host did not respond';
     case 'cli-missing':
-      return 'Codex CLI is missing on the Host';
+      return t
+        ? t('dialog.approval.history.reconnectCliMissing')
+        : 'Codex CLI is missing on the Host';
     case 'protocol-error':
-      return 'Provider rejected the connection';
+      return t
+        ? t('dialog.approval.history.reconnectProtocolError')
+        : 'Provider rejected the connection';
     case 'disabled':
-      return 'Host is disabled';
+      return t
+        ? t('dialog.approval.history.reconnectDisabled')
+        : 'Host is disabled';
     case 'unreachable':
-      return 'Host is still unreachable';
+      return t
+        ? t('dialog.approval.history.reconnectUnreachable')
+        : 'Host is still unreachable';
     default:
-      return 'Host could not be reconnected';
+      return t
+        ? t('dialog.approval.history.reconnectFailed')
+        : 'Host could not be reconnected';
   }
 }

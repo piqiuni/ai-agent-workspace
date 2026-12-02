@@ -71,6 +71,7 @@ import {
   resolveSessionStream,
   sessionProviderFor,
 } from '../lib/sessionStream';
+import { readUsage } from '../lib/sessionUsage';
 import {
   sessionFitsArchiveView,
   unarchiveBlockedReason,
@@ -95,8 +96,10 @@ import { Rail } from '../components/Rail';
 import { Transcript } from '../components/Transcript';
 import { TerminalPanel } from '../components/TerminalPanel';
 import { CodexObserverPanel } from '../components/CodexObserverPanel';
+import { CodexWorkerPanel } from '../components/CodexWorkerPanel';
 import { ServicePanel } from '../components/ServicePanel';
 import { ServiceTabView } from '../components/ServiceTabView';
+import { SessionUsageMetrics } from '../components/SessionUsageMetrics';
 import { WorkspaceHeader, type InspectorMode } from '../components/WorkspaceHeader';
 import { WorkspaceOnboardingCard } from '../components/WorkspaceOnboardingCard';
 import { WorkspaceTabBar, type WorkspaceTabItem } from '../components/WorkspaceTabBar';
@@ -153,7 +156,9 @@ function saveReadMap(map: Record<string, number>): void {
   }
 }
 
-function readSnapshot(data: unknown): { session: SessionSummary; turns: Turn[] } | null {
+function readSnapshot(
+  data: unknown,
+): { session: SessionSummary; turns: Turn[]; usage: AcpUsage | null } | null {
   const record = asRecord(data);
   if (!record) return null;
   const session = asRecord(record.session);
@@ -161,6 +166,7 @@ function readSnapshot(data: unknown): { session: SessionSummary; turns: Turn[] }
   return {
     session: session as unknown as SessionSummary,
     turns: record.turns.filter(isTurnRecord) as Turn[],
+    usage: readUsage(record.usage),
   };
 }
 
@@ -225,24 +231,6 @@ function readPendingRequest(data: unknown): ApprovalEvent | null {
     approvalId: String(rawId),
     kind: method,
     params: record.params,
-  };
-}
-
-function readAcpUsage(data: unknown): AcpUsage | null {
-  const record = asRecord(data);
-  if (!record) return null;
-  const used = readNumber(record, 'used');
-  const size = readNumber(record, 'size');
-  const steps = readNumber(record, 'steps') ?? 0;
-  const cost = asRecord(record.cost);
-  const amount = cost ? readNumber(cost, 'amount') : null;
-  const currency = cost ? readString(cost, 'currency') : null;
-  return {
-    used,
-    size,
-    cost: amount !== null && currency ? { amount, currency } : null,
-    steps,
-    updatedAt: readNumber(record, 'updatedAt') ?? Date.now(),
   };
 }
 
@@ -883,6 +871,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           } satisfies SessionSummary;
           setSession(indexedSession);
           store.reset(snapshot.turns);
+          if (snapshot.usage) setAcpUsage(snapshot.usage);
           markIndexedSessionRead(hostId, indexedSession);
           patchSessionSummary(hostId, sessionId, {
             ...indexedSession,
@@ -967,7 +956,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           return;
         }
         if (event === 'usage') {
-          const usage = readAcpUsage(data);
+          const usage = readUsage(data);
           if (usage) setAcpUsage(usage);
           return;
         }
@@ -1962,6 +1951,10 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           inspectorOpen={artifactOpen}
           onInspector={showInspector}
           inspectorAvailable={inspectorAvailable}
+          onOpenWorker={() => {
+            setPanelMode('worker');
+            setArtifactOpen(true);
+          }}
           onOpenSettings={() => setSettingsOpen(true)}
           showSettings={showHeaderSettings({
             compactHeader,
@@ -2166,19 +2159,15 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           </>
         )}
 
-        {provider === 'agy' && activeTabKind === 'agent' && acpUsage ? (
-          <div className="acp-usage" role="status" aria-label={t('console.acp.status')}>
-            <span className="acp-usage__metric">
-              {t('console.acp.context')}
-              {' '}
-              {acpUsage.used !== null
-                ? acpUsage.used.toLocaleString()
-                : t('console.acp.unknown')}
-              {acpUsage.size !== null ? ` / ${acpUsage.size.toLocaleString()}` : ''}
-            </span>
-            <span className="acp-usage__metric">
-              {t('console.acp.steps', { count: acpUsage.steps })}
-            </span>
+        {(provider === 'agy' || provider === 'codex') && activeTabKind === 'agent' && acpUsage ? (
+          <div
+            className="acp-usage"
+            role="status"
+            aria-label={
+              provider === 'agy' ? t('console.acp.status') : t('console.acp.codexStatus')
+            }
+          >
+            <SessionUsageMetrics usage={acpUsage} />
             {acpUsage.cost ? (
               <span className="acp-usage__metric">
                 {t('console.acp.cost', {
@@ -2187,32 +2176,34 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                 })}
               </span>
             ) : null}
-            {acpConfigOptions
-              .filter(
-                (option) =>
-                  option.type === 'select' &&
-                  ['thought_level', 'model', 'speed', 'model_config'].includes(
-                    option.category ?? '',
-                  ),
-              )
-              .map((option) => (
-                <label className="acp-usage__config" key={option.id}>
-                  <span>{option.name}</span>
-                  <select
-                    value={String(option.currentValue)}
-                    disabled={acpConfigBusy}
-                    onChange={(event) =>
-                      void updateAcpConfig(option.id, event.target.value)
-                    }
-                  >
-                    {(option.options ?? []).map((entry) => (
-                      <option value={entry.value} key={entry.value}>
-                        {entry.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ))}
+            {provider === 'agy'
+              ? acpConfigOptions
+                  .filter(
+                    (option) =>
+                      option.type === 'select' &&
+                      ['thought_level', 'model', 'speed', 'model_config'].includes(
+                        option.category ?? '',
+                      ),
+                  )
+                  .map((option) => (
+                    <label className="acp-usage__config" key={option.id}>
+                      <span>{option.name}</span>
+                      <select
+                        value={String(option.currentValue)}
+                        disabled={acpConfigBusy}
+                        onChange={(event) =>
+                          void updateAcpConfig(option.id, event.target.value)
+                        }
+                      >
+                        {(option.options ?? []).map((entry) => (
+                          <option value={entry.value} key={entry.value}>
+                            {entry.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ))
+              : null}
           </div>
         ) : null}
 
@@ -2295,7 +2286,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       </main>
 
       {artifactOpen &&
-      (panelMode === 'preview'
+      (panelMode === 'preview' || panelMode === 'worker'
         ? true
         : session && (!selectedClaude || panelMode === 'terminal')) ? (
         <>
@@ -2307,7 +2298,9 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             aria-label={t('console.action.resizeArtifact')}
             onPointerDown={(event) => startResize('artifact', event)}
           />
-          {panelMode === 'preview' ? (
+          {panelMode === 'worker' ? (
+            <CodexWorkerPanel onClose={() => setArtifactOpen(false)} />
+          ) : panelMode === 'preview' ? (
             <ServicePanel
               services={services}
               hosts={hosts}

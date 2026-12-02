@@ -1,5 +1,11 @@
 import fs from "node:fs";
-import { isToolItemType, mapItem, upsertToolItem, type TranscriptItem } from "./sessions.js";
+import {
+  isToolItemType,
+  mapItem,
+  upsertToolItem,
+  type SessionUsage,
+  type TranscriptItem,
+} from "./sessions.js";
 import { runRemote } from "./rpc/host-connection.js";
 import type { HostConfig } from "./db.js";
 import { agentTailForConfig, agentWindowForConfig } from "./agents.js";
@@ -8,6 +14,24 @@ import { isHarnessContextItem } from "./chatProjection.js";
 // One tail read drives both the transcript and each SSE tick; 384 KiB covers
 // several turns of typical sessions and keeps the control-plane stall short.
 const TAIL_BYTES = 384 * 1024;
+
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function tokenAmount(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.round(value)
+    : null;
+}
+
+function contextWindow(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? Math.round(value)
+    : null;
+}
 
 export async function readRolloutTail(
   config: HostConfig,
@@ -96,6 +120,7 @@ export interface LiveSnapshot {
   turnId: string | null;
   lastEventAt: number | null;
   turns: LiveTurn[];
+  usage: SessionUsage | null;
 }
 
 /**
@@ -111,6 +136,7 @@ export interface RolloutScanState {
   lastCompleteOrdinal: number;
   lastContentOrdinal: number;
   maxItems: number;
+  usage: SessionUsage | null;
 }
 
 export function createRolloutScanState(maxItems = 400): RolloutScanState {
@@ -122,7 +148,21 @@ export function createRolloutScanState(maxItems = 400): RolloutScanState {
     lastCompleteOrdinal: -Infinity,
     lastContentOrdinal: -Infinity,
     maxItems,
+    usage: null,
   };
+}
+
+function countToolSteps(turns: LiveTurn[]): number {
+  const calls = new Set<string>();
+  let unidentified = 0;
+  for (const turn of turns) {
+    for (const item of turn.items) {
+      if (!item.tool) continue;
+      if (item.tool.callId) calls.add(item.tool.callId);
+      else if (!/output$/i.test(item.type)) unidentified += 1;
+    }
+  }
+  return calls.size + unidentified;
 }
 
 export function scanRolloutSnapshot(state: RolloutScanState): LiveSnapshot {
@@ -140,6 +180,7 @@ export function scanRolloutSnapshot(state: RolloutScanState): LiveSnapshot {
     turnId: state.activeTurnId ?? state.lastTurnId,
     lastEventAt: state.lastEventAt,
     turns: ordered,
+    usage: state.usage ? { ...state.usage, steps: countToolSteps(ordered) } : null,
   };
 }
 
@@ -211,6 +252,22 @@ export function scanRolloutInto(
         (payload.turn_attribution as Record<string, unknown> | undefined)?.turn_id ??
         "",
     );
+
+    if (payloadType === "token_count") {
+      const info = recordOf(payload.info);
+      if (info) {
+        const lastUsage = recordOf(info.last_token_usage);
+        const totalUsage = recordOf(info.total_token_usage);
+        state.usage = {
+          used: tokenAmount(lastUsage?.input_tokens),
+          size: contextWindow(info.model_context_window),
+          totalTokens: tokenAmount(totalUsage?.total_tokens),
+          steps: 0,
+          sampledAt: Number.isFinite(timestamp) ? timestamp : null,
+        };
+      }
+      continue;
+    }
 
     if (payloadType === "task_started" && turnId) {
       state.activeTurnId = turnId;

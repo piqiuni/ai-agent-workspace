@@ -1,4 +1,5 @@
 import type { SessionFailure } from './api';
+import type { Translator } from '../i18n/store';
 
 export interface SessionFailureItem {
   key: string;
@@ -18,7 +19,10 @@ export interface SessionFailureItem {
  * from explicit `turn/completed` notifications; this projection never infers a
  * failure from session status or a rollout snapshot.
  */
-export function buildSessionFailures(failures: SessionFailure[]): SessionFailureItem[] {
+export function buildSessionFailures(
+  failures: SessionFailure[],
+  t?: Translator['t'],
+): SessionFailureItem[] {
   const seen = new Set<string>();
   return failures
     .filter((failure) => failure.status === 'failed' && failure.hostId && failure.threadId)
@@ -35,9 +39,15 @@ export function buildSessionFailures(failures: SessionFailure[]): SessionFailure
           hostKind: failure.hostKind,
           threadId: failure.threadId,
           threadTitle:
-            failure.threadTitle?.trim() || `Session ${failure.threadId.slice(0, 8)}`,
+            failure.threadTitle?.trim() ||
+            (t
+              ? t('dialog.approval.sessionFallbackTitle', { id: failure.threadId.slice(0, 8) })
+              : `Session ${failure.threadId.slice(0, 8)}`),
           turnId: failure.turnId,
-          detail: failure.error?.trim() || failure.errorCode?.trim() || 'Turn failed',
+          detail:
+            failure.error?.trim() ||
+            failure.errorCode?.trim() ||
+            (t ? t('dialog.approval.sessionFailures.turnFailed') : 'Turn failed'),
           errorCode: failure.errorCode,
           at: failure.at,
         },
@@ -48,8 +58,17 @@ export function buildSessionFailures(failures: SessionFailure[]): SessionFailure
 export function sessionFailuresEmptyMessage(
   items: SessionFailureItem[] | null,
   failed: boolean,
+  t?: Translator['t'],
 ): string {
-  if (failed) return 'Session failures are unavailable';
-  if (!items) return 'Checking session failures';
-  return 'No Provider terminal session failures recorded';
+  if (failed) {
+    return t
+      ? t('dialog.approval.sessionFailures.unavailable')
+      : 'Session failures are unavailable';
+  }
+  if (!items) {
+    return t ? t('dialog.approval.sessionFailures.checking') : 'Checking session failures';
+  }
+  return t
+    ? t('dialog.approval.sessionFailures.empty')
+    : 'No Provider terminal session failures recorded';
 }

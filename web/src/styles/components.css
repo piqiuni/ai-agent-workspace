@@ -6362,6 +6362,14 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.acp-usage__context--warn {
+  color: var(--warn);
+}
+
+.acp-usage__context--hot {
+  color: var(--usage-hot);
+}
+
 .acp-usage__config {
   display: inline-flex;
   align-items: center;
@@ -6378,6 +6386,206 @@ body {
   background: var(--rail);
   color: var(--text);
   font-size: var(--fs-meta);
+}
+
+.worker-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(440px, 44vw);
+  min-width: 320px;
+  height: 100%;
+  border-left: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.worker-panel__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-raised);
+}
+
+.worker-panel__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-head);
+  font-weight: 600;
+}
+
+.worker-panel__head-meta {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.worker-panel__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px;
+}
+
+.worker-launcher,
+.worker-supervisor,
+.worker-runs,
+.worker-log {
+  margin-bottom: 12px;
+}
+
+.worker-launcher__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.worker-launcher__row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.worker-launcher__row select,
+.worker-supervisor input {
+  height: 26px;
+  max-width: 220px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--rail);
+  color: var(--text);
+  font-size: var(--fs-meta);
+}
+
+.worker-launcher__prompt {
+  width: 100%;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-family: var(--mono-font);
+  font-size: var(--fs-code);
+  resize: vertical;
+}
+
+.worker-supervisor {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.worker-supervisor__title {
+  color: var(--text-soft);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+}
+
+.worker-supervisor label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.worker-runs {
+  border-top: 1px solid var(--line);
+}
+
+.worker-empty {
+  padding: 12px 2px;
+  color: var(--faint);
+  font-size: var(--fs-meta);
+}
+
+.worker-run {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.worker-run__head,
+.worker-run__meta,
+.worker-run__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.worker-run__state {
+  color: var(--text);
+  font-family: var(--mono-font);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+}
+
+.worker-run__delegation,
+.worker-run__time,
+.worker-run__meta {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.worker-run__meta {
+  margin-top: 4px;
+}
+
+.worker-run__summary,
+.worker-log__text {
+  max-height: 220px;
+  margin: 8px 0 0;
+  padding: 6px 8px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-family: var(--mono-font);
+  font-size: var(--fs-code);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.worker-run__actions {
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.worker-log__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--text-soft);
+  font-size: var(--fs-meta);
+}
+
+.worker-log__text {
+  max-height: 320px;
+}
+
+@media (max-width: 900px) {
+  .worker-panel {
+    width: 100%;
+    min-width: 0;
+    border-left: 0;
+  }
 }
 
 .composer-menu-title {
