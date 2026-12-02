@@ -12,6 +12,7 @@ import {
   getDelegationDispatchIntent,
   getHost,
   getWorkspace,
+  listDelegationQueueExecutionStatuses,
   listDelegations,
 } from "./db.js";
 import { env, ensureDataDir } from "./env.js";
@@ -41,6 +42,7 @@ import {
   type CodexWorkerRun,
 } from "./delegationWorkerStore.js";
 import { renderWorkerResult, WORKER_RESULT_VERSION } from "./delegationWorkerResult.js";
+import { scheduleDelegationWorkers } from "./delegationWorkerSchedule.js";
 import { injectSessionText } from "./sessionInjection.js";
 import {
   createWorkerWorktree,
@@ -67,6 +69,7 @@ const SUPERVISOR_STOP_TIMEOUT_MS = 3_000;
 const CONTINUOUS_TICK_MS = 2_000;
 const CONTINUOUS_MAX_RUNS_DEFAULT = 8;
 const CONTINUOUS_MAX_RUNS_LIMIT = 50;
+const CONTINUOUS_LAST_ERROR_MAX_BYTES = 1_000;
 const WORKER_EXECUTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type CodexWorkerMode = "semi-auto" | "continuous";
@@ -117,6 +120,7 @@ interface ActiveWorker {
   userId: string;
   executionId: string;
   delegationId: string;
+  workspaceId: string;
   stdoutPath: string;
   stderrPath: string;
   resultPath: string;
@@ -936,6 +940,7 @@ export async function startCodexWorker(
     userId,
     executionId,
     delegationId,
+    workspaceId: workspace.id,
     stdoutPath,
     stderrPath,
     resultPath,
@@ -1336,28 +1341,59 @@ export async function tickContinuous(userId: string): Promise<void> {
   }
   const running = activeForUser(userId);
   if (running.length >= controller.maxWorkers) return;
-  const plans = listDelegations(userId).filter(
-    (plan) =>
-      plan.status === "planned" &&
-      plan.targetProviderId === "codex" &&
-      plan.permission !== "readonly" &&
-      plan.expiresAt > Date.now(),
+  const plans = listDelegations(userId);
+  const planById = new Map(plans.map((plan) => [plan.id, plan]));
+  const confirmed = new Set(
+    plans
+      .filter(
+        (plan) =>
+          getDelegationDispatchIntent(userId, plan.id)?.status === "confirmed",
+      )
+      .map((plan) => plan.id),
   );
-  for (const plan of plans) {
-    if (running.length >= controller.maxWorkers) return;
-    const intent = getDelegationDispatchIntent(userId, plan.id);
-    if (!intent || intent.status !== "confirmed") continue;
-    if (getLatestCodexWorkerRun(userId, plan.id)) continue;
+  const executions = [...listDelegationQueueExecutionStatuses(userId)].map(
+    ([delegationId, status]) => ({ delegationId, status }),
+  );
+  const candidates = scheduleDelegationWorkers({
+    plans,
+    executions,
+    activeWorkers: running.map((worker) => ({
+      delegationId: worker.delegationId,
+      hostId: worker.host.id,
+      workspaceId: worker.workspaceId,
+    })),
+    dispatchConfirmedIds: confirmed,
+    maxWorkers: controller.maxWorkers,
+  });
+  for (const candidate of candidates) {
+    if (Date.now() - controller.startedAt > controller.maxWallMs) {
+      controller.paused = true;
+      controller.lastError = "worker time budget exhausted";
+      return;
+    }
+    if (spentTokens(userId) >= controller.maxTokens) {
+      controller.paused = true;
+      controller.lastError = "worker token budget exhausted";
+      return;
+    }
+    if (controller.runsStarted >= controller.maxRuns) break;
+    if (activeForUser(userId).length >= controller.maxWorkers) break;
+    if (getLatestCodexWorkerRun(userId, candidate.delegationId)) continue;
+    const plan = planById.get(candidate.delegationId);
+    if (!plan) continue;
     try {
       await startCodexWorker(userId, plan.id, {
         taskPrompt: plan.taskPrompt,
         mode: "continuous",
       });
       controller.runsStarted += 1;
-      return;
     } catch (error) {
-      controller.lastError =
-        error instanceof Error ? error.message : "continuous worker dispatch failed";
+      controller.lastError = boundedText(
+        error instanceof Error
+          ? error.message
+          : "continuous worker dispatch failed",
+        CONTINUOUS_LAST_ERROR_MAX_BYTES,
+      );
     }
   }
 }

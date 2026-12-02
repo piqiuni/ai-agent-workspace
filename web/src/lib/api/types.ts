@@ -765,6 +765,32 @@ export interface CodexWorkerWorktreeCleanup {
   removed: boolean;
 }
 
+export interface CodexWorkerCheckReceipt {
+  check: 'typecheck' | 'unit';
+  status:
+    | 'passed'
+    | 'failed'
+    | 'timed_out'
+    | 'dependencies_missing'
+    | 'unsupported'
+    | 'error';
+  command: string;
+  transport: 'local' | 'ssh';
+  dependencySource: 'worktree' | 'source' | null;
+  timeoutMs: number;
+  exitCode: number | null;
+  durationMs: number;
+  executedAt: number;
+  stdout: string;
+  stderr: string;
+  truncated: boolean;
+  summary: string;
+}
+
+export type CodexWorkerChecks = Partial<
+  Record<'typecheck' | 'unit', CodexWorkerCheckReceipt>
+>;
+
 export interface CodexWorkerRun {
   executionId: string;
   delegationId: string;
@@ -777,6 +803,7 @@ export interface CodexWorkerRun {
   createdAt: number;
   updatedAt: number;
   worktreeCleanup: CodexWorkerWorktreeCleanup | null;
+  checks: CodexWorkerChecks | null;
   result: {
     summary: string | null;
     changedFiles: string[];

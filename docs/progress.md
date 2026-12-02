@@ -10,17 +10,26 @@
 | M3 · 跨 CLI 编排 | In Progress | 只读 `@` 引用、委派审查/队列投影、runtime 合同与受限入口已实现；ACP、真实 Provider event stream、自动调度与 acceptance runner 未接。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 回归：自动发现 117 个测试文件，`npm test` 743/743，主 chunk 381.33 kB 无 >500 kB 警告、typecheck、build 通过；Windows 0.1.35 候选包隔离验收 14/14。
+- 回归：自动发现 119 个测试文件，`npm test` 766/766，主 chunk 384.88 kB 无 >500 kB 警告、typecheck、build 通过；Windows 0.1.36 候选包隔离验收 14/14。
 - 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。0.1.36 候选包（MSI `52c61205…` / NSIS `0ad534fa…`）已在独立 worktree 构建并 14/14，未做注册安装；该包对应 `fb19fde`，包含 WP9.1c SSH Worktree 与 WP9.4c 清理。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
-- 下一步：WP9.1b/9.1c/9.4c Done；继续 **WP9.3 独立 lint/unit 执行**、**WP9.5 依赖串行调度** 与真实写权限策略，然后进入多 Agent 并行调度验收。
+- 下一步：WP9.3/9.5 Done；继续 **WP9.2 真实写权限策略** 与多 Agent 并行验收，随后进入 WP10 记忆/WP11 同步等初始计划后续工作包。
 - 详情与设计取舍：待办见 [development-plan.md](development-plan.md)，原因见 [docs/adr](adr/)。
 
 ## 最近进度
 
 （以下保留最新 20 条原始记录；更早记录见文末归档。）
+
+- 2026-12-04 WP9.3 Worktree 校验 + WP9.5 依赖/冲突调度：
+  - `typecheck` 固定 registry：worktree 内执行，缺依赖时回退 source checkout
+    `node_modules`；两边缺失返回 `dependencies_missing`；`unit` 明确
+    `unsupported`。receipt 持久化并显示依赖来源。
+  - 连续 supervisor 使用纯 scheduler：按 `dependsOn` 队列合同筛选 ready，
+    创建时间排序；每 Host/Workspace 每波最多一个 Worker；`outcome_unknown`
+    保守占配额并阻塞依赖。
+  - 验证：119 文件 766/766、typecheck、build（主包 384.88 kB）；CI 待本提交后更新。
 
 - 2026-12-04 WP9.1c SSH 可写 Worker Worktree + WP9.4c 显式清理：
   - POSIX SSH Git checkout 在远端受控目录创建 `aiaw/worker-*` Worktree，

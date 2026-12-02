@@ -1,4 +1,5 @@
 import type {
+  CodexWorkerCheckReceipt,
   CodexWorkerLog,
   CodexWorkerSnapshot,
   WorkerSupervisorStatus,
@@ -77,6 +78,19 @@ export const workersApi = {
         executionId,
       )}/worktree`,
       { method: 'DELETE' },
+    );
+  },
+
+  async runWorkerCheck(
+    delegationId: string,
+    executionId: string,
+    check: 'typecheck' | 'unit',
+  ): Promise<CodexWorkerCheckReceipt> {
+    return request(
+      `/delegations/${encodeURIComponent(delegationId)}/worker/${encodeURIComponent(
+        executionId,
+      )}/checks`,
+      jsonBody({ check }),
     );
   },
 

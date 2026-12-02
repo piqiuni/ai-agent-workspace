@@ -16,6 +16,10 @@ import {
   cleanupCodexWorkerWorktree,
   DelegationWorkerCleanupError,
 } from "../delegationWorkerCleanup.js";
+import {
+  DelegationWorkerCheckError,
+  runCodexWorkerCheck,
+} from "../delegationWorkerChecks.js";
 import { injectSessionText, SessionInjectionError } from "../sessionInjection.js";
 import { WorkspaceScopeError } from "../hostPathScope.js";
 
@@ -39,6 +43,10 @@ function sendError(res: Response, cause: unknown): boolean {
     return true;
   }
   if (cause instanceof DelegationWorkerCleanupError) {
+    res.status(cause.status).json({ error: cause.message, code: cause.code });
+    return true;
+  }
+  if (cause instanceof DelegationWorkerCheckError) {
     res.status(cause.status).json({ error: cause.message, code: cause.code });
     return true;
   }
@@ -219,6 +227,26 @@ delegationWorkerRouter.delete(
           userIdOf(req),
           String(req.params.id),
           String(req.params.executionId),
+        ),
+      );
+    } catch (cause) {
+      if (!sendError(res, cause)) throw cause;
+    }
+  },
+);
+
+delegationWorkerRouter.post(
+  "/delegations/:id/worker/:executionId/checks",
+  requireUser,
+  async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    try {
+      res.json(
+        await runCodexWorkerCheck(
+          userIdOf(req),
+          String(req.params.id),
+          String(req.params.executionId),
+          String(body.check ?? ""),
         ),
       );
     } catch (cause) {

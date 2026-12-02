@@ -10,6 +10,12 @@ import {
   canTransitionRuntime,
   DELEGATION_RUNTIME_STATES,
 } from "./delegationRuntime.js";
+import type {
+  CodexWorkerCheckReceipt,
+  CodexWorkerChecks,
+  WorkerCheckName,
+  WorkerCheckStatus,
+} from "./delegationWorkerChecks.js";
 
 export const CODEX_WORKER_ADAPTER_VERSION = "codex-exec-worker-v1";
 
@@ -33,6 +39,7 @@ export interface CodexWorkerRun {
   adapterVersion: string | null;
   result: DelegationRuntimeResult | null;
   worktreeCleanup: CodexWorkerWorktreeCleanup | null;
+  checks: CodexWorkerChecks | null;
   errorCode: string | null;
   error: string | null;
   startedAt: number | null;
@@ -80,6 +87,97 @@ function parseWorktreeCleanup(value: unknown): CodexWorkerWorktreeCleanup | null
   }
 }
 
+const WORKER_CHECK_NAMES = new Set<WorkerCheckName>(["typecheck", "unit"]);
+const WORKER_CHECK_STATUSES = new Set<WorkerCheckStatus>([
+  "passed",
+  "failed",
+  "timed_out",
+  "dependencies_missing",
+  "unsupported",
+  "error",
+]);
+
+function boundedStoredText(value: unknown, maximum = 16 * 1024): string {
+  const text = String(value ?? "");
+  if (Buffer.byteLength(text, "utf8") <= maximum) return text;
+  let bounded = Buffer.from(text, "utf8")
+    .subarray(0, maximum)
+    .toString("utf8");
+  while (Buffer.byteLength(bounded, "utf8") > maximum) {
+    bounded = bounded.slice(0, -1);
+  }
+  return bounded;
+}
+
+function parseCheckReceipt(
+  check: WorkerCheckName,
+  value: unknown,
+): CodexWorkerCheckReceipt | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const receipt = value as Record<string, unknown>;
+  if (
+    receipt.check !== check ||
+    typeof receipt.status !== "string" ||
+    !WORKER_CHECK_STATUSES.has(String(receipt.status) as WorkerCheckStatus) ||
+    typeof receipt.command !== "string" ||
+    (receipt.transport !== "local" && receipt.transport !== "ssh") ||
+    (receipt.dependencySource !== null &&
+      receipt.dependencySource !== "worktree" &&
+      receipt.dependencySource !== "source") ||
+    typeof receipt.timeoutMs !== "number" ||
+    !Number.isSafeInteger(receipt.timeoutMs) ||
+    Number(receipt.timeoutMs) < 0 ||
+    (receipt.exitCode !== null &&
+      (typeof receipt.exitCode !== "number" ||
+        !Number.isSafeInteger(receipt.exitCode) ||
+        receipt.exitCode < 0)) ||
+    typeof receipt.durationMs !== "number" ||
+    !Number.isSafeInteger(receipt.durationMs) ||
+    Number(receipt.durationMs) < 0 ||
+    typeof receipt.executedAt !== "number" ||
+    !Number.isSafeInteger(receipt.executedAt) ||
+    Number(receipt.executedAt) <= 0 ||
+    typeof receipt.stdout !== "string" ||
+    typeof receipt.stderr !== "string" ||
+    typeof receipt.truncated !== "boolean" ||
+    typeof receipt.summary !== "string"
+  ) {
+    return null;
+  }
+  return {
+    check,
+    status: String(receipt.status) as WorkerCheckStatus,
+    command: boundedStoredText(receipt.command, 500),
+    transport: receipt.transport as "local" | "ssh",
+    dependencySource: receipt.dependencySource as "worktree" | "source" | null,
+    timeoutMs: Number(receipt.timeoutMs),
+    exitCode: receipt.exitCode === null ? null : Number(receipt.exitCode),
+    durationMs: Number(receipt.durationMs),
+    executedAt: Number(receipt.executedAt),
+    stdout: boundedStoredText(receipt.stdout),
+    stderr: boundedStoredText(receipt.stderr),
+    truncated: receipt.truncated,
+    summary: boundedStoredText(receipt.summary, 500),
+  };
+}
+
+function parseWorkerChecks(value: unknown): CodexWorkerChecks | null {
+  if (value === null || value === undefined) return null;
+  try {
+    const parsed = JSON.parse(String(value)) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    const checks: CodexWorkerChecks = {};
+    for (const check of WORKER_CHECK_NAMES) {
+      const receipt = parseCheckReceipt(check, record[check]);
+      if (receipt) checks[check] = receipt;
+    }
+    return Object.keys(checks).length > 0 ? checks : null;
+  } catch {
+    return null;
+  }
+}
+
 function rowToWorker(row: Record<string, unknown>): CodexWorkerRun {
   return {
     executionId: String(row.execution_id),
@@ -95,6 +193,7 @@ function rowToWorker(row: Record<string, unknown>): CodexWorkerRun {
     adapterVersion: row.adapter_version == null ? null : String(row.adapter_version),
     result: parseResult(row.result_json),
     worktreeCleanup: parseWorktreeCleanup(row.worktree_cleanup_json),
+    checks: parseWorkerChecks(row.worker_checks_json),
     errorCode: row.error_code == null ? null : String(row.error_code),
     error: row.error == null ? null : String(row.error),
     startedAt: row.started_at == null ? null : Number(row.started_at),
@@ -283,6 +382,74 @@ export function markCodexWorkerWorktreeCleaned(
   );
   if (Number(result.changes) !== 1) return null;
   return getCodexWorkerRun(userId, executionId);
+}
+
+/**
+ * Persist the newest receipt for one check without touching state, revision,
+ * cleanup metadata, or run timestamps. Validation keeps a malformed caller from
+ * growing the nullable JSON column without a bound.
+ */
+export function markCodexWorkerCheck(
+  userId: string,
+  executionId: string,
+  receipt: CodexWorkerCheckReceipt,
+): CodexWorkerRun | null {
+  if (
+    !WORKER_CHECK_NAMES.has(receipt.check) ||
+    !WORKER_CHECK_STATUSES.has(receipt.status) ||
+    !Number.isSafeInteger(receipt.timeoutMs) ||
+    receipt.timeoutMs < 0 ||
+    !Number.isSafeInteger(receipt.durationMs) ||
+    receipt.durationMs < 0 ||
+    !Number.isSafeInteger(receipt.executedAt) ||
+    receipt.executedAt <= 0 ||
+    (receipt.exitCode !== null &&
+      (!Number.isSafeInteger(receipt.exitCode) || receipt.exitCode < 0)) ||
+    (receipt.transport !== "local" && receipt.transport !== "ssh") ||
+    (receipt.dependencySource !== null &&
+      receipt.dependencySource !== "worktree" &&
+      receipt.dependencySource !== "source")
+  ) {
+    throw new RangeError("invalid worker check receipt");
+  }
+  return inImmediateTransaction(() => {
+    const row = db.prepare(
+      `SELECT worker_checks_json FROM delegation_runtime_runs
+       WHERE user_id = ? AND execution_id = ? AND adapter_version = ?
+         AND state IN ('succeeded', 'failed', 'canceled', 'outcome_unknown')`,
+    ).get(userId, executionId, CODEX_WORKER_ADAPTER_VERSION) as
+      | { worker_checks_json: unknown }
+      | undefined;
+    if (!row) return null;
+    const current = parseWorkerChecks(row.worker_checks_json) ?? {};
+    const next: CodexWorkerChecks = {
+      ...current,
+      [receipt.check]: {
+        ...receipt,
+        command: boundedStoredText(receipt.command, 500),
+        stdout: boundedStoredText(receipt.stdout),
+        stderr: boundedStoredText(receipt.stderr),
+        summary: boundedStoredText(receipt.summary, 500),
+      },
+    };
+    const payload = JSON.stringify(next);
+    if (Buffer.byteLength(payload, "utf8") > 48 * 1024) {
+      throw new RangeError("worker check receipt exceeds the persistence bound");
+    }
+    const result = db.prepare(
+      `UPDATE delegation_runtime_runs
+       SET worker_checks_json = ?
+       WHERE user_id = ? AND execution_id = ? AND adapter_version = ?
+         AND state IN ('succeeded', 'failed', 'canceled', 'outcome_unknown')`,
+    ).run(
+      payload,
+      userId,
+      executionId,
+      CODEX_WORKER_ADAPTER_VERSION,
+    );
+    if (Number(result.changes) !== 1) return null;
+    return getCodexWorkerRun(userId, executionId);
+  });
 }
 
 export interface CodexWorkerTransition {

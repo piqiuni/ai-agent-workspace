@@ -962,7 +962,12 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
   审阅。非 Git/WS 明确回退 `read-only` 并在 Inspector 标记。
 - [ ] WP9.2 写权限以工作区/操作 API 执行限制落实，短期 token 仅作身份凭据，不当作沙盒。
 - [x] WP9.2a fixture 写权限与 token 分离：`readonly` 在创建 run 前拒绝；`workspace`/`full` 暂共享同一 Worktree 写边界；token 只作执行身份，不参与路径授权，也不返回给 GET receipt。
-- [ ] WP9.3 独立执行 lint/unit；主 Agent 统一整合 Diff 与冲突，再运行全局验证。执行边界见 [ADR 0010](adr/0010-acceptance-execution-boundary.md)；自由格式 `acceptanceCommands` 在 sandbox runner 前保持 preview-only。
+- [x] WP9.3 独立执行 lint/unit；主 Agent 统一整合 Diff 与冲突，再运行全局验证。执行边界见 [ADR 0010](adr/0010-acceptance-execution-boundary.md)；自由格式 `acceptanceCommands` 在 sandbox runner 前保持 preview-only。
+- [x] WP9.3b Worker Worktree 固定校验：`POST /api/delegations/:id/worker/:executionId/checks`
+  只接受 `typecheck | unit` 固定 registry；`typecheck` 在 worktree 内执行，
+  worktree 缺依赖时使用 source checkout 的 `node_modules`，两边缺失返回
+  `dependencies_missing`；`unit` 明确 `unsupported`，不把全量测试伪装为局部验收。
+  receipt 有界持久化并显示依赖来源。
 - [x] WP9.3a 委派 execution receipt 审查契约：`HubClient` 增加只读 delegation/execution 读取与纯投影函数；前端单测覆盖 receipt、失败现场、cleanup 与缺失 execution；独立 lint/unit 执行仍属于 WP9.3。
 - [ ] WP9.4 支持人工审查、合并/应用、放弃和清理；保留失败现场与操作日志。
 - [x] WP9.4a 显式 execution cleanup：只允许 terminal run，重新校验 worktree 路径，
@@ -973,7 +978,11 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
   只允许 terminal Worker、重新校验 Host/Workspace/verified root，路径由 execution id
   派生；本地与 SSH 均删除 Worktree+branch，持久化 `worktree_cleanup_json`，
   二次清理返回 `already_cleaned`。UI 提供显式「清理 Worktree」。
-- [ ] WP9.5 同一文件或目录有依赖的任务串行调度；独立任务可并行。
+- [x] WP9.5 同一文件或目录有依赖的任务串行调度；独立任务可并行。
+- [x] WP9.5b 依赖/冲突感知的连续调度：连续 supervisor 使用纯 scheduler 按
+  `dependsOn` 队列合同筛选 ready 任务，按创建时间排序，每个 Host/Workspace
+  每波最多启动一个 Worker，并保留 `maxWorkers/maxRuns/maxTokens/maxWallMs`。
+  `outcome_unknown` 保守占用配额且阻塞依赖。
 - [x] WP9.5a 依赖串行可见合同：队列投影按直接依赖是否 terminal 标记 blocked/ready，并把 queued/running 标为 active、canceled/expired/失败/完成标为 terminal；只作为可观察 contract，不自动排队、不合并、不复用 Worktree。
 
 **验收：**两个独立任务并行时互不改写同一工作目录；用户可先审 Diff 再合并；崩溃后任务状态可恢复。

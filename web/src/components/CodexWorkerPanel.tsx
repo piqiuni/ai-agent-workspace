@@ -1,8 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bot, Copy, RefreshCw, RotateCcw, Square, Terminal, Trash2, X } from 'lucide-react';
+import {
+  Bot,
+  Copy,
+  RefreshCw,
+  RotateCcw,
+  ShieldCheck,
+  Square,
+  Terminal,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   api,
   ApiError,
+  type CodexWorkerCheckReceipt,
   type CodexWorkerSnapshot,
   type DelegationPlan,
   type SessionUsage,
@@ -34,6 +45,21 @@ function stateTone(state: string): 'ok' | 'bad' | 'warn' | 'idle' {
   return 'idle';
 }
 
+function checkTone(
+  status: CodexWorkerCheckReceipt['status'],
+): 'ok' | 'bad' | 'warn' | 'idle' {
+  if (status === 'passed') return 'ok';
+  if (status === 'failed' || status === 'error') return 'bad';
+  if (
+    status === 'timed_out' ||
+    status === 'dependencies_missing' ||
+    status === 'unsupported'
+  ) {
+    return 'warn';
+  }
+  return 'idle';
+}
+
 export function CodexWorkerPanel({
   onClose,
   activeHostId = null,
@@ -55,6 +81,7 @@ export function CodexWorkerPanel({
   const [logTruncated, setLogTruncated] = useState(false);
   const [logStream, setLogStream] = useState<'stdout' | 'stderr' | 'result'>('stdout');
   const [logWorker, setLogWorker] = useState<CodexWorkerSnapshot | null>(null);
+  const [checkName, setCheckName] = useState<'typecheck' | 'unit'>('typecheck');
   const [maxWorkers, setMaxWorkers] = useState('2');
   const [maxRuns, setMaxRuns] = useState('8');
   const [maxTokens, setMaxTokens] = useState('200000');
@@ -209,6 +236,23 @@ export function CodexWorkerPanel({
       await refresh();
     } catch (cause) {
       setError(messageOf(cause, t('worker.error.cleanupWorktree')));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runCheck = async (snapshot: CodexWorkerSnapshot) => {
+    setBusy(true);
+    setError('');
+    try {
+      await api.runWorkerCheck(
+        snapshot.execution.delegationId,
+        snapshot.execution.executionId,
+        checkName,
+      );
+      await refresh();
+    } catch (cause) {
+      setError(messageOf(cause, t('worker.error.check')));
     } finally {
       setBusy(false);
     }
@@ -463,7 +507,14 @@ export function CodexWorkerPanel({
           {workers.length === 0 ? (
             <div className="worker-empty">{t('worker.empty')}</div>
           ) : (
-            workers.map((snapshot) => (
+            workers.map((snapshot) => {
+              const checkReceipts = (['typecheck', 'unit'] as const)
+                .map((check) => snapshot.execution.checks?.[check])
+                .filter(
+                  (receipt): receipt is CodexWorkerCheckReceipt =>
+                    receipt !== undefined,
+                );
+              return (
               <article className="worker-run" key={snapshot.execution.executionId}>
                 <div className="worker-run__head">
                   <span className={`status-dot status-dot--${stateTone(snapshot.execution.state)}`} />
@@ -516,6 +567,46 @@ export function CodexWorkerPanel({
                         {t('worker.worktreeCleanup')}
                       </button>
                     ) : null}
+                  </div>
+                ) : null}
+                {checkReceipts.length > 0 ? (
+                  <div className="worker-run__checks">
+                    {checkReceipts.map((receipt) => (
+                      <div className="worker-run__check" key={receipt.check}>
+                        <div className="worker-run__check-head">
+                          <span
+                            className={`status-dot status-dot--${checkTone(receipt.status)}`}
+                          />
+                          <span className="worker-run__check-state">
+                            {t(`worker.check.status.${receipt.status}`)}
+                          </span>
+                          <span>
+                            {t('worker.check.meta', {
+                              check: t(`worker.check.${receipt.check}`),
+                              exit: receipt.exitCode ?? '-',
+                              duration: receipt.durationMs,
+                            })}
+                          </span>
+                          {receipt.dependencySource ? (
+                            <span>
+                              {t('worker.check.dependencyMeta', {
+                                source: t(
+                                  `worker.check.dependency.${receipt.dependencySource}`,
+                                ),
+                              })}
+                            </span>
+                          ) : null}
+                          {receipt.truncated ? (
+                            <span>{t('worker.check.outputTruncated')}</span>
+                          ) : null}
+                        </div>
+                        {receipt.summary ? (
+                          <pre className="worker-run__check-summary">
+                            {receipt.summary}
+                          </pre>
+                        ) : null}
+                      </div>
+                    ))}
                   </div>
                 ) : null}
                 {snapshot.worker?.readonlyFallback ? (
@@ -582,9 +673,43 @@ export function CodexWorkerPanel({
                       {t('worker.cancel')}
                     </button>
                   ) : null}
+                  {['succeeded', 'failed', 'canceled', 'outcome_unknown'].includes(
+                    snapshot.execution.state,
+                  ) &&
+                  snapshot.worker?.worktree &&
+                  !snapshot.execution.worktreeCleanup ? (
+                    <span className="worker-run__check-control">
+                      <select
+                        value={checkName}
+                        aria-label={t('worker.check.label')}
+                        onChange={(event) =>
+                          setCheckName(
+                            event.target.value === 'unit' ? 'unit' : 'typecheck',
+                          )
+                        }
+                      >
+                        <option value="typecheck">{t('worker.check.typecheck')}</option>
+                        <option value="unit">{t('worker.check.unit')}</option>
+                      </select>
+                      <button
+                        type="button"
+                        className="button button--small"
+                        disabled={busy}
+                        onClick={() => void runCheck(snapshot)}
+                      >
+                        {busy ? (
+                          <Spinner />
+                        ) : (
+                          <ShieldCheck size={12} aria-hidden="true" />
+                        )}
+                        {t('worker.check.run')}
+                      </button>
+                    </span>
+                  ) : null}
                 </div>
               </article>
-            ))
+              );
+            })
           )}
         </section>
 

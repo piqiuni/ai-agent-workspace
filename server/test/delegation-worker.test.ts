@@ -48,10 +48,14 @@ async function createDelegation(
   taskPrompt = "Run the fixture worker",
   cwd = workspaceDir,
   branch = "main",
+  owner: { userId: string; agentId: string } = {
+    userId,
+    agentId: "worker-agent",
+  },
 ): Promise<string> {
   const hostId = `worker-host-${id}`;
   const workspaceId = `worker-workspace-${id}`;
-  db.insertHost(userId, hostId, {
+  db.insertHost(owner.userId, hostId, {
     name: "Worker fixture host",
     kind: "local",
     codexBin: process.execPath,
@@ -59,7 +63,7 @@ async function createDelegation(
   });
   db.insertWorkspace({
     id: workspaceId,
-    userId,
+    userId: owner.userId,
     projectId: null,
     hostId,
     cwd,
@@ -69,7 +73,7 @@ async function createDelegation(
   });
   const now = Date.now();
   db.savePathMapping({
-    userId,
+    userId: owner.userId,
     hostId,
     workspaceId,
     localRoot: cwd,
@@ -84,8 +88,8 @@ async function createDelegation(
   });
   db.insertDelegation({
     id,
-    userId,
-    sourceAgentId: "worker-agent",
+    userId: owner.userId,
+    sourceAgentId: owner.agentId,
     targetProviderId: "codex",
     targetHostId: hostId,
     targetWorkspaceId: workspaceId,
@@ -102,11 +106,11 @@ async function createDelegation(
   });
   db.insertDelegationDispatchIntent({
     delegationId: id,
-    userId,
+    userId: owner.userId,
     status: "queued_for_confirmation",
     blockers: [],
   });
-  assert.ok(db.confirmDelegationDispatchIntent(userId, id));
+  assert.ok(db.confirmDelegationDispatchIntent(owner.userId, id));
   return id;
 }
 
@@ -427,6 +431,83 @@ test("continuous mode exposes limits and token budget fuse", async () => {
   );
   const disabled = supervisor.configureContinuousMode(userId, { enabled: false });
   assert.equal(disabled.enabled, false);
+});
+
+test("continuous scheduler records a rejected candidate and continues", async () => {
+  const schedulerUserId = "worker-schedule-user";
+  const schedulerAgentId = "worker-schedule-agent";
+  db.createUser({
+    id: schedulerUserId,
+    username: schedulerUserId,
+    passwordHash: "fixture",
+    role: "admin",
+  });
+  db.insertAgent(
+    schedulerUserId,
+    schedulerAgentId,
+    "Worker Scheduler",
+    "fixture-token-hash-schedule",
+  );
+  const owner = { userId: schedulerUserId, agentId: schedulerAgentId };
+  const rejectedId = await createDelegation(
+    "worker-schedule-rejected",
+    "workspace",
+    "Run the fixture worker",
+    workspaceDir,
+    "main",
+    owner,
+  );
+  db.deletePathMappingsForHost(schedulerUserId, `worker-host-${rejectedId}`);
+  const acceptedId = await createDelegation(
+    "worker-schedule-accepted",
+    "workspace",
+    "Run the fixture worker",
+    workspaceDir,
+    "main",
+    owner,
+  );
+
+  const configured = supervisor.configureContinuousMode(schedulerUserId, {
+    enabled: true,
+    maxWorkers: 2,
+    maxRuns: 2,
+    maxTokens: 200_000,
+    maxWallMs: 60_000,
+  });
+  assert.equal(configured.enabled, true);
+
+  await supervisor.tickContinuous(schedulerUserId);
+  const status = supervisor.continuousStatusForUser(schedulerUserId);
+  assert.equal(status.runsStarted, 1);
+  assert.match(status.lastError ?? "", /not been verified|verified root|path_unverified/);
+  assert.ok((status.lastError?.length ?? 0) < 1_100);
+  assert.equal(supervisor.getWorkerSnapshot(schedulerUserId, rejectedId), null);
+  const accepted = supervisor.getWorkerSnapshot(schedulerUserId, acceptedId);
+  assert.ok(accepted);
+  if (
+    accepted.execution.state === "queued" ||
+    accepted.execution.state === "dispatching" ||
+    accepted.execution.state === "running" ||
+    accepted.execution.state === "cancel_requested"
+  ) {
+    supervisor.cancelCodexWorker(
+      schedulerUserId,
+      acceptedId,
+      accepted.execution.executionId,
+    );
+    await waitFor(
+      () => {
+        const state = supervisor.getWorkerSnapshot(
+          schedulerUserId,
+          acceptedId,
+        )?.execution.state;
+        return state !== "queued" && state !== "dispatching" && state !== "running";
+      },
+      "scheduled worker cleanup",
+    );
+  }
+
+  supervisor.configureContinuousMode(schedulerUserId, { enabled: false });
 });
 
 test("supervisor shutdown is bounded and leaves no active worker", async () => {
