@@ -5,6 +5,12 @@ import { getHost, getMediaRef, getWorkspace, type HostRow } from "../db.js";
 import { env } from "../env.js";
 import { connectionFor, newClientMessageId } from "../hub.js";
 import { agySessionId, hostSupportsAgy, openAgyConversation, snapshotAgyState } from "../agy.js";
+import {
+  AcpProviderError,
+  acpSessionSnapshot,
+  createAcpSession,
+  hostSupportsAcp,
+} from "../providers/acp.js";
 import { ClaudeTranscriptError, readClaudeTranscript } from "../claude.js";
 import { isHarnessContextItem } from "../chatProjection.js";
 import {
@@ -297,6 +303,44 @@ sessionsRouter.post("/:id/sessions", requireUser, async (req: Request, res: Resp
   }
 
   if (provider === "agy") {
+    if (hostSupportsAcp(context.host) && context.host.config.kind !== "agent") {
+      if (permission !== "default" || model) {
+        res.status(400).json({
+          error: "AGY ACP uses provider-managed model and permission settings",
+          code: "validation_failed",
+        });
+        return;
+      }
+      if (!workspaceCwd) {
+        res.status(409).json({
+          error: "Verify a Workspace before creating an AGY ACP session",
+          code: "path_unverified",
+        });
+        return;
+      }
+      try {
+        const state = await createAcpSession(
+          context.userId,
+          context.host,
+          workspaceCwd,
+        );
+        res.status(201).json({
+          provider,
+          sessionId: state.canonicalId,
+          session: acpSessionSnapshot(state).session,
+        });
+      } catch (error) {
+        if (error instanceof AcpProviderError) {
+          res.status(error.status).json({ error: error.message, code: error.code });
+          return;
+        }
+        res.status(502).json({
+          error: (error as Error).message,
+          code: "upstream_failed",
+        });
+      }
+      return;
+    }
     if (!hostSupportsAgy(context.host)) {
       res.status(409).json({
         error: "AGY is not available on this host",

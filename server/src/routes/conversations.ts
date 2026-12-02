@@ -24,6 +24,10 @@ import {
 } from "../contracts.js";
 import { discoverClaudeSessions } from "../claude.js";
 import { listAgyConversations, hostSupportsAgy } from "../agy.js";
+import {
+  acpSessionSummaryForHost,
+  hostSupportsAcp,
+} from "../providers/acp.js";
 import { cachedSummary, listSessions } from "../sessions.js";
 import { connectionFor } from "../hub.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
@@ -108,7 +112,7 @@ function workspaceFor(
 }
 
 function providerAvailable(host: HostRow, provider: ProviderId): boolean {
-  if (provider === "agy") return hostSupportsAgy(host);
+  if (provider === "agy") return hostSupportsAgy(host) || hostSupportsAcp(host);
   if (provider === "claude-code") {
     return (
       (host.config.kind === "local" || host.config.kind === "ssh") &&
@@ -233,28 +237,53 @@ async function discoverForHost(
             return;
           }
           if (provider === "agy") {
-            const result = await listAgyConversations(userId, host, {
-              search: query,
-              timeoutMs: SESSION_INDEX_PROVIDER_TIMEOUT_MS,
-            });
-            sessions.push(
-              ...result.conversations.map((session) =>
-                stateOf(
-                  userId,
-                  provider,
-                  host,
-                  session.conversationId,
-                  session as unknown as Record<string, unknown>,
-                  workspaces,
-                ),
-              ),
-            );
-            if (result.warning) {
-              warnings.push({
-                hostId: host.id,
-                provider,
-                message: "Showing cached AGY conversations; the latest list could not be refreshed.",
+            if (hostSupportsAgy(host)) {
+              const result = await listAgyConversations(userId, host, {
+                search: query,
+                timeoutMs: SESSION_INDEX_PROVIDER_TIMEOUT_MS,
               });
+              sessions.push(
+                ...result.conversations.map((session) =>
+                  stateOf(
+                    userId,
+                    provider,
+                    host,
+                    session.conversationId,
+                    session as unknown as Record<string, unknown>,
+                    workspaces,
+                  ),
+                ),
+              );
+              if (result.warning) {
+                warnings.push({
+                  hostId: host.id,
+                  provider,
+                  message:
+                    "Showing cached AGY conversations; the latest list could not be refreshed.",
+                });
+              }
+            }
+            if (hostSupportsAcp(host)) {
+              const needle = query.trim().toLowerCase();
+              const acpSessions = acpSessionSummaryForHost(userId, host.id).filter(
+                (session) =>
+                  !needle ||
+                  session.title.toLowerCase().includes(needle) ||
+                  String(session.cwd ?? "").toLowerCase().includes(needle) ||
+                  String(session.preview ?? "").toLowerCase().includes(needle),
+              );
+              sessions.push(
+                ...acpSessions.map((session) =>
+                  stateOf(
+                    userId,
+                    provider,
+                    host,
+                    session.conversationId,
+                    session as unknown as Record<string, unknown>,
+                    workspaces,
+                  ),
+                ),
+              );
             }
             return;
           }

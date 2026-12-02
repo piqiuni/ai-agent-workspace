@@ -182,6 +182,7 @@ export const dialogs = {
   'dialog.host.optional': '可选',
   'dialog.host.codexBinary': 'codex 二进制',
   'dialog.host.claudeBinary': 'Claude 二进制',
+  'dialog.host.agyBinary': 'AGY 二进制',
   'dialog.host.claudeHome': 'Claude 数据目录',
   'dialog.host.proxySocket': '代理 Socket',
   'dialog.host.hostDisabled': 'Host 已禁用',

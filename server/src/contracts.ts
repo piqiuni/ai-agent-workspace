@@ -69,6 +69,8 @@ export interface ProviderCapabilityDescriptor {
   availability: ProviderAvailability;
   runtimeStatus?: ProviderRuntimeStatus;
   version: string | null;
+  /** How the workbench reaches this Provider. Additive for older callers. */
+  adapterMode?: "native-structured" | "acp" | "pty-opaque";
   /** Capabilities exercised by the workbench's structured input/read paths.
    * Use `nativeInput` to describe the Provider's own terminal syntax. */
   capabilities: Record<ProviderCapability, CapabilitySupport>;

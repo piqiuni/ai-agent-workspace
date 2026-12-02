@@ -12,6 +12,17 @@ import {
   subscribeAgyState,
 } from "../agy.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
+import {
+  AcpProviderError,
+  acpSessionFor,
+  acpSessionSnapshot,
+  cancelAcpPrompt,
+  hostSupportsAcp,
+  listAcpSessionsForHost,
+  setAcpConfigOption,
+  startAcpPrompt,
+  subscribeAcpState,
+} from "../providers/acp.js";
 
 export const agyRouter = express.Router();
 
@@ -29,7 +40,7 @@ function contextOf(
     res.status(409).json(disabledHostPayload());
     return null;
   }
-  if (!hostSupportsAgy(host)) {
+  if (!hostSupportsAgy(host) && !hostSupportsAcp(host)) {
     res.status(404).json({ error: "AGY is not available on this host" });
     return null;
   }
@@ -40,13 +51,77 @@ agyRouter.get("/:id/agy/conversations", requireUser, async (req: Request, res: R
   const context = contextOf(req, res);
   if (!context?.host) return;
   try {
-    const result = await listAgyConversations(context.userId, context.host, {
-      force: String(req.query.refresh ?? "") === "1",
-      search: req.query.search ? String(req.query.search) : undefined,
-      includeInternal: String(req.query.internal ?? "") === "1",
-      includeEmpty: String(req.query.empty ?? "") === "1",
-    });
-    res.json(result);
+    if (hostSupportsAgy(context.host)) {
+      const result = await listAgyConversations(context.userId, context.host, {
+        force: String(req.query.refresh ?? "") === "1",
+        search: req.query.search ? String(req.query.search) : undefined,
+        includeInternal: String(req.query.internal ?? "") === "1",
+        includeEmpty: String(req.query.empty ?? "") === "1",
+      });
+      if (!hostSupportsAcp(context.host)) {
+        res.json(result);
+        return;
+      }
+      const search = String(req.query.search ?? "").trim().toLowerCase();
+      const acpConversations = listAcpSessionsForHost(
+        context.userId,
+        context.host.id,
+      )
+        .filter(
+          (state) =>
+            !search ||
+            state.title.toLowerCase().includes(search) ||
+            state.cwd.toLowerCase().includes(search),
+        )
+        .map((state) => ({
+          id: state.canonicalId,
+          conversationId: state.acpSessionId,
+          title: state.title,
+          preview: state.turns.at(-1)?.items.values().next().value?.text ?? "",
+          workspace: state.cwd,
+          workspaces: [state.cwd],
+          updatedAt: state.updatedAt,
+          numSteps: state.toolCallIds.size,
+          internal: false,
+          archived: false,
+          nativeProjectId: null,
+          projectId: null,
+          dbBytes: 0,
+          status: state.status === "running" ? "running" : "idle",
+          provider: "agy",
+        }));
+      res.json({
+        ...result,
+        conversations: [...result.conversations, ...acpConversations],
+      });
+      return;
+    }
+    const search = String(req.query.search ?? "").trim().toLowerCase();
+    const conversations = listAcpSessionsForHost(context.userId, context.host.id)
+      .filter(
+        (state) =>
+          !search ||
+          state.title.toLowerCase().includes(search) ||
+          state.cwd.toLowerCase().includes(search),
+      )
+      .map((state) => ({
+        id: state.canonicalId,
+        conversationId: state.acpSessionId,
+        title: state.title,
+        preview: state.turns.at(-1)?.items.values().next().value?.text ?? "",
+        workspace: state.cwd,
+        workspaces: [state.cwd],
+        updatedAt: state.updatedAt,
+        numSteps: state.toolCallIds.size,
+        internal: false,
+        archived: false,
+        nativeProjectId: null,
+        projectId: null,
+        dbBytes: 0,
+        status: state.status === "running" ? "running" : "idle",
+        provider: "agy",
+      }));
+    res.json({ conversations: conversations, warning: null });
   } catch (error) {
     res.status(502).json({ error: (error as Error).message });
   }
@@ -59,12 +134,18 @@ agyRouter.get(
     const context = contextOf(req, res);
     if (!context?.host) return;
     try {
-      bareAgyId(String(req.params.cid));
-      const state = await openAgyConversation(
-        context.userId,
-        context.host,
-        String(req.params.cid),
-      );
+      const cid = String(req.params.cid);
+      const acp = acpSessionFor(context.userId, context.host.id, cid);
+      if (acp) {
+        res.json({ ...acpSessionSnapshot(acp), provider: "agy" });
+        return;
+      }
+      if (!hostSupportsAgy(context.host)) {
+        res.status(404).json({ error: "AGY conversation not found", code: "not_found" });
+        return;
+      }
+      bareAgyId(cid);
+      const state = await openAgyConversation(context.userId, context.host, cid);
       res.json({ ...snapshotAgyState(state), provider: "agy" });
     } catch (error) {
       res.status(502).json({ error: (error as Error).message });
@@ -78,10 +159,31 @@ agyRouter.get(
   async (req: Request, res: Response) => {
     const context = contextOf(req, res);
     if (!context?.host) return;
+    const cid = String(req.params.cid);
+    const acp = acpSessionFor(context.userId, context.host.id, cid);
+    if (acp) {
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+      });
+      let nextId = 0;
+      const send = (event: string, data: unknown): void => {
+        nextId += 1;
+        res.write(`id: ${nextId}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      };
+      const unsubscribe = subscribeAcpState(acp, send);
+      req.on("close", unsubscribe);
+      return;
+    }
     let state;
     try {
-      bareAgyId(String(req.params.cid));
-      state = await openAgyConversation(context.userId, context.host, String(req.params.cid));
+      if (!hostSupportsAgy(context.host)) {
+        res.status(404).json({ error: "AGY conversation not found", code: "not_found" });
+        return;
+      }
+      bareAgyId(cid);
+      state = await openAgyConversation(context.userId, context.host, cid);
     } catch (error) {
       res.status(502).json({ error: (error as Error).message });
       return;
@@ -122,11 +224,20 @@ agyRouter.post(
     }
     const text = String((req.body ?? {}).text ?? "");
     try {
-      bareAgyId(String(req.params.cid));
+      const cid = String(req.params.cid);
+      if (acpSessionFor(context.userId, context.host.id, cid)) {
+        res.json(await startAcpPrompt(context.userId, context.host.id, cid, text));
+        return;
+      }
+      if (!hostSupportsAgy(context.host)) {
+        res.status(404).json({ error: "AGY conversation not found", code: "not_found" });
+        return;
+      }
+      bareAgyId(cid);
       const result = await sendAgyMessage(
         context.userId,
         context.host,
-        String(req.params.cid),
+        cid,
         text,
       );
       res.json(result);
@@ -144,14 +255,63 @@ agyRouter.post(
     const context = contextOf(req, res);
     if (!context?.host) return;
     try {
-      bareAgyId(String(req.params.cid));
+      const cid = String(req.params.cid);
+      if (acpSessionFor(context.userId, context.host.id, cid)) {
+        res.json(cancelAcpPrompt(context.userId, context.host.id, cid));
+        return;
+      }
+      if (!hostSupportsAgy(context.host)) {
+        res.status(404).json({ error: "AGY conversation not found", code: "not_found" });
+        return;
+      }
+      bareAgyId(cid);
       const result = await interruptAgyConversation(
         context.userId,
         context.host,
-        String(req.params.cid),
+        cid,
       );
       res.json(result);
     } catch (error) {
+      res.status(502).json({ error: (error as Error).message });
+    }
+  },
+);
+
+agyRouter.post(
+  "/:id/agy/conversations/:cid/config",
+  requireUser,
+  async (req: Request, res: Response) => {
+    const context = contextOf(req, res);
+    if (!context?.host) return;
+    const cid = String(req.params.cid);
+    if (!acpSessionFor(context.userId, context.host.id, cid)) {
+      res.status(404).json({ error: "AGY ACP conversation not found", code: "not_found" });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const configId = String(body.configId ?? "").trim();
+    if (!configId) {
+      res.status(400).json({ error: "configId is required", code: "validation_failed" });
+      return;
+    }
+    if (typeof body.value !== "string" && typeof body.value !== "boolean") {
+      res.status(400).json({ error: "value is invalid", code: "validation_failed" });
+      return;
+    }
+    try {
+      const configOptions = await setAcpConfigOption(
+        context.userId,
+        context.host.id,
+        cid,
+        configId,
+        body.value,
+      );
+      res.json({ configOptions });
+    } catch (error) {
+      if (error instanceof AcpProviderError) {
+        res.status(error.status).json({ error: error.message, code: error.code });
+        return;
+      }
       res.status(502).json({ error: (error as Error).message });
     }
   },

@@ -1,5 +1,6 @@
 import type {
   AgyConversation,
+  AcpConfigOption,
   ApprovalDecision,
   ConversationArchiveAncestor,
   ConversationForkRecord,
@@ -166,6 +167,19 @@ export const sessionsApi = {
     return request<{ ok: boolean }>(
       `/hosts/${encodeURIComponent(hostId)}/agy/conversations/${encodeURIComponent(sessionId)}/interrupt`,
       { method: 'POST' },
+    );
+  },
+
+  async agySetConfig(
+    hostId: string,
+    sessionId: string,
+    configId: string,
+    value: string | boolean,
+  ): Promise<{ configOptions: AcpConfigOption[] }> {
+    const cid = sessionId.replace(/^agy:/, '');
+    return request<{ configOptions: AcpConfigOption[] }>(
+      `/hosts/${encodeURIComponent(hostId)}/agy/conversations/${encodeURIComponent(cid)}/config`,
+      jsonBody({ configId, value }),
     );
   },
 

@@ -43,6 +43,11 @@ import type {
 } from '../../../../server/src/hostConfigInventory.js';
 import type { ToolCallInfo } from '../../../../server/src/sessions.js';
 export type { ToolCallInfo } from '../../../../server/src/sessions.js';
+export type {
+  AcpAvailableCommand,
+  AcpConfigOption,
+  AcpUsage,
+} from '../../../../server/src/providers/acp.js';
 import type {
   SshConfigCandidate,
   SshConfigImportResult,
@@ -146,6 +151,8 @@ export interface HostInput {
   codexBin?: string;
   /** Local Claude CLI used by the Claude terminal and metadata scan. `null` clears it. */
   claudeBin?: string | null;
+  /** AGY CLI used by the native `agy acp` adapter. `null` clears it. */
+  agyBin?: string | null;
   claudeHome?: string;
   proxySocket?: string;
   enabled?: boolean;

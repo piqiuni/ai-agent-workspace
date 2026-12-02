@@ -15,12 +15,37 @@
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
-- 下一步（2026-12-03 三阶段排期）：WP2.7 主题与交互收口已完成（Done）→ WP3.7 通用 ACP adapter 与原生 `agy acp`（Backlog，等待指令）→ WP8.8 Gateway 托管 Codex Worker、预算熔断与上下文水位（Backlog）。三阶段边界见 ADR 0017。
+- 下一步（2026-12-03 三阶段排期）：WP2.7 主题与交互收口 Done → WP3.7 通用 ACP adapter 与原生 `agy acp` Done → WP8.8 Gateway 托管 Codex Worker、预算熔断与上下文水位（Backlog，等待指令）。三阶段边界见 ADR 0017。
 - 详情与设计取舍：待办见 [development-plan.md](development-plan.md)，原因见 [docs/adr](adr/)。
 
 ## 最近进度
 
-（以下保留最新 19 条原始记录；更早记录见文末归档。）
+（以下保留最新 20 条原始记录；更早记录见文末归档。）
+
+- 2026-12-03 阶段 2 / WP3.7 通用 ACP Adapter 与原生 `agy acp` 完成：
+  - 新增 `server/src/providers/acp.ts`：ACP v1 stdio JSON-RPC，local 与 SSH
+    远端进程，帧大小/超时/取消/退出清理；`initialize`、
+    `session/new`、`session/prompt`、`session/cancel`、
+    `session/set_config_option` 与 `session/update` 严格投影。
+  - 事件映射：消息/思考 chunk、tool_call、usage_update（上下文/成本/步数）、
+    config_option_update、request_permission；待审批进入现有
+    `/api/hosts/:id/requests`、Approval Inbox 和会话 approval 路由。
+  - `agy acp` 复用现有 AGY rail、全局 session index、SSE、Composer 与横向
+    Tab：新会话 `agy:<sessionId>`，Composer 发送/停止走现有 AGY API；SSE
+    增加 `usage`/`config` 事件，前端显示上下文、Token 成本、步数与
+    `thought_level`/model 选择器。
+  - Codex 保持 `native-structured` `app-server` 链路；AGY descriptor 新增
+    `adapterMode: "acp"`，仅 local/SSH 开放。`ACP_PROVIDER_REGISTRY` 预留
+    Gemini CLI / OpenCode / Cursor CLI / Copilot CLI / `claude-agent-acp`，
+    未验证项默认禁用。
+  - HostDialog 增加 `agyBin`，`HostInput` 支持显式清空；未配置时使用
+    documented `agy` PATH 命令，缺失时返回可读启动错误。
+  - 验证：`npm test` 688/688、`typecheck`、`build`（主包 350.20 kB）全绿；
+    `scripts/smoke-acp.mjs` 覆盖真实 Gateway HTTP/SSE、Approval Inbox、
+    usage/config、取消与 1440/390 UI；`scripts/smoke-acp-ssh.mjs` 使用 WSL
+    sshd 验证真实 SSH stdio、审批、usage、config 和取消。
+  - 边界：本机未安装真实 `agy` 二进制，未对真实 AGY 账号/模型发请求；其他
+    ACP CLI 仍为注册表预留。ADR 0017 已标记 Accepted 并补充实现记录。
 
 - 2026-12-03 阶段 1 / WP2.7 主题与交互收口完成（提交 `3db0711`、`348cb55`）：
   - 浅色三层表面对齐：`--rail #f4f4f5`、`--bg/surface #ffffff`、

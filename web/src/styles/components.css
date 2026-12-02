@@ -6345,6 +6345,41 @@ body {
   max-height: 300px;
 }
 
+.acp-usage {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.acp-usage__metric {
+  color: var(--text-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.acp-usage__config {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+}
+
+.acp-usage__config select {
+  height: 24px;
+  max-width: 150px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--rail);
+  color: var(--text);
+  font-size: var(--fs-meta);
+}
+
 .composer-menu-title {
   padding: 3px 6px 6px;
   color: var(--muted);

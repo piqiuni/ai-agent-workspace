@@ -51,7 +51,7 @@ const EXPECTED_METHODS = [
   'services', 'createService', 'deleteService',
   'sessionFailures', 'sessionActivity', 'sessions', 'indexedSessions',
   'mentionIndex', 'resolveMention', 'updateSessionState', 'agyConversations',
-  'agySession', 'agySend', 'agyInterrupt', 'session', 'models', 'createSession',
+  'agySession', 'agySend', 'agyInterrupt', 'agySetConfig', 'session', 'models', 'createSession',
   'forkPreview', 'createConversationFork', 'conversationFork', 'sendMessage',
   'interrupt', 'decideApproval', 'requests',
   'projects', 'logicalProjects', 'workspaces', 'createProject', 'updateProject',

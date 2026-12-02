@@ -1,6 +1,6 @@
 # ADR 0017: ACP Adapter 与 Gateway 托管 Worker 调度边界
 
-- Status: Proposed（待用户确认）
+- Status: Accepted
 - Date: 2026-12-03
 - Work package: WP3.7 / WP8.8
 
@@ -143,3 +143,29 @@ legacy `delegation_runs` 与 structured runtime 仍有双状态机风险。用�
 - [ADR 0012: Delegation provider executor boundaries](0012-delegation-provider-executor-boundaries.md)
 - [ADR 0014: Codex SSH PTY topology](0014-codex-ssh-pty-topology.md)
 - [docs/development-plan.md](../development-plan.md): WP2.7 / WP3.7 / WP8.8
+
+## Implementation
+
+2026-12-03 阶段 2 / WP3.7 已落地首个 ACP 垂直切片：
+
+- `server/src/providers/acp.ts` 实现版本化 ACP v1 stdio JSON-RPC 客户端、local 与
+  SSH 远端进程、line/frame 上限、请求超时、取消、进程退出清理，以及
+  session/update、tool_call、usage_update、config_option_update 和
+  session/request_permission 的有界投影。
+- Codex 仍走 `app-server` / `native-structured`；ACP descriptor 为
+  `adapterMode: "acp"`，只在 local/SSH Host 的 `agy` 上启用，不改 Gateway
+  鉴权、SSH 管理、Workspace 路径校验或服务代理。
+- `agy acp` 会话使用现有 rail / 横向 Tab / Composer / SSE 路由：
+  `agy:<sessionId>` 同时支持原生 AGY 历史索引与 ACP 会话；审批进入现有
+  session approval 路由与 Approval Inbox；`usage`/`config` 事件驱动前端
+  上下文、Token 成本、步数与思考强度选择器。
+- `AcpProviderRegistry` 声明 `agy`、Gemini CLI、OpenCode、Cursor CLI、
+  Copilot CLI、`claude-agent-acp`；只有 `agy` 开放 session/new。其他入口默认
+  禁用，不会自动探测或静默启用。
+- 证据：`server/test/acp-adapter.test.ts`（本地 fixture，消息、思考、工具、
+  审批、usage、配置、取消、进程回收）；`scripts/smoke-acp.mjs`（真实
+  Gateway HTTP/SSE + Approval Inbox + 1440/390 UI）；`scripts/smoke-acp-ssh.mjs`
+  （WSL sshd 真实 SSH stdio + 审批/usage/配置/取消）。
+- 仍未验证：本机未安装真实 `agy` 二进制，因此没有对真实 AGY 账号/模型发起
+  请求；真实 `agy acp` 版本漂移、真实 Tier-2 开发机和长期进程回收仍需用户
+  真机反馈。其他 ACP CLI 仍是注册表预留，不作为本阶段可写 Provider。

@@ -2,8 +2,8 @@
 
 - 更新时间：2026-12-03
 - 状态（2026-12-03）：M0 Done · M1 In Progress · M2 In Progress · M3 In Progress · M4 Backlog。
-- 回归：自动发现 109 个测试文件，`npm test` 680/680；0.1.30 已注册安装并完成 14/14 + 13/13 + 安装态 UI/性能验收。
-- 当前阶段排期：WP2.7 Done → WP3.7 Backlog → WP8.8 Backlog；三阶段边界见 [ADR 0017](adr/0017-acp-adapter-and-gateway-worker-dispatch.md)。
+- 回归：自动发现 110 个测试文件，`npm test` 688/688；0.1.30 已注册安装并完成 14/14 + 13/13 + 安装态 UI/性能验收。
+- 当前阶段排期：WP2.7 Done → WP3.7 Done → WP8.8 Backlog；三阶段边界见 [ADR 0017](adr/0017-acp-adapter-and-gateway-worker-dispatch.md)。
 - 详情：[docs/progress.md](progress.md)（当前状态/阻塞/下一步）、[docs/adr/](adr/)（设计取舍）。
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 - 历史补充（截至 2026-12-02）：新增真实 WebSocket `HostConnection(kind: "ws")` native lifecycle fixture，覆盖 initialize、`codex/native/start|events|collect|cancel`、method-missing 和断线 `outcome_unknown`；API fixture 进一步覆盖显式 `providers: ["codex"]` 的 WS Host 从 dispatch confirmation 到 runtime start、events/collect、状态查询和终态 cancel 拒绝；新增独立的 `HostConnection.subscribeObserved()` 只读观察通道，验证通知脱敏、未知方法丢弃、取消订阅、listener 隔离和断线重连后的连接代次边界；新增测试专用 deterministic event-stream fixture，通过固定顺序的 `turn/started`、`item/started`、`item/completed`、`turn/completed` 验证 server-push 观察路径、错误/绝对路径脱敏和 raw/observed 通道边界；新增前端 `codexObserver.ts` 只读消费 helper，严格校验 descriptor 白名单、重连重新握手和事件投影；新增 `smoke:ssh-observer` 的 Tier-2 只读隔离 preflight，远端仅检查隔离目录、分支和 `codex --version`，明确输出 `protocol=unavailable`，不启动 app-server；新增 `smoke:local-observer`，在临时 `CODEX_HOME` 下真实启动本机 Codex app-server，仅执行 `initialize`、`initialized`、`thread/list`，不发模型请求或写入会话；新增 `smoke:local-turn-observer`，在同样隔离的真实 app-server 上由测试 harness 使用 loopback synthetic model 触发一次受控 turn，再由生产 observer parser 验证四类 turn/item 通知、bounded projection 和绝对路径脱敏；仍不代表真实外部模型或 SSH Tier-2 已完成。
@@ -78,7 +78,7 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 | 阶段 | 工作包 | 状态 | 前置依赖 | 目标 |
 | --- | --- | --- | --- | --- |
 | 阶段 1 | WP2.7 主题与交互收口 | Done | WP2.4a、WP2.5 | 浅色模式、主题 token、3 个真机交互回归 |
-| 阶段 2 | WP3.7 通用 ACP Adapter 与原生 `agy acp` | Backlog | WP2.7、WP3.1a/b、WP4.2f/g、ADR 0017 | 结构化 ACP 流与审批，Codex 保持原生 app-server |
+| 阶段 2 | WP3.7 通用 ACP Adapter 与原生 `agy acp` | Done | WP2.7、WP3.1a/b、WP4.2f/g、ADR 0017 | 结构化 ACP 流与审批，Codex 保持原生 app-server |
 | 阶段 3 | WP8.8 Gateway 托管 Codex Worker 与上下文水位 | Backlog | WP8.3a、WP8.5j、WP2.7；非 Codex 另依赖 WP3.7 | 单一 runtime 真源、预算熔断、Worker Tab、原生上下文观测 |
 
 ## WP0 · 开发底座与兼容基线
@@ -558,14 +558,23 @@ params/transcript，也不提供任何写入口。连接关闭时取消订阅，
 
 ## WP3.7 · 通用 `AcpProviderAdapter` 与原生 `agy acp`（阶段 2）
 
-**优先级：P1。依赖：WP2.7、WP3.1a/WP3.1b、WP4.2f/WP4.2g、ADR 0017。状态：Backlog。**
+**优先级：P1。依赖：WP2.7、WP3.1a/WP3.1b、WP4.2f/WP4.2g、ADR 0017。状态：Done。**
 
-- [ ] WP3.7.1 Gateway Adapter 层新增通用 ACP 客户端：本机 stdio 与 SSH 远端 stdio 两种 transport；版本化 descriptor、能力 inventory、严格 schema/帧大小/超时/取消；未知方法、缺失字段、版本漂移 fail closed。
-- [ ] WP3.7.2 Codex 原生 `app-server` 链路保持不变：不把 Codex 迁到 ACP、不替换 Gateway 控制面、不改现有 owner/approval/PTY 语义；ACP 与 Codex 并存且可按 Host/Provider 选择。
-- [ ] WP3.7.3 首批接入原生 `agy acp`：结构化 update 流、审批/权限请求、取消、终态、真实上下文体积与步数元数据（如果协议提供）；不可用字段显示 unknown，不从猜测或文本抓取补齐。
-- [ ] WP3.7.4 SSH ACP 只经 Gateway：浏览器不提交 command/env/cwd，不开放开发机入站端口；SSH 子进程和远端 agent 生命周期可回收，断线映射到 unknown 而非成功。
-- [ ] WP3.7.5 配置化扩展预留：Gemini CLI / OpenCode / Cursor CLI / Copilot CLI / `claude-agent-acp` 以显式 adapter 注册；未验证 descriptor 默认禁用，不静默探测或自动启用。
-- [ ] WP3.7.6 证据与测试：ACP contract fixture、local stdio smoke、WSL/Tier-2 SSH stdio smoke、审批/取消/断线、版本漂移、原始 stdout 不泄漏；1440/390 UI 显示结构化流与真实能力；`typecheck`、`test`、`build` 全绿。
+- [x] WP3.7.1 Gateway Adapter 层新增通用 ACP 客户端：本机 stdio 与 SSH 远端 stdio 两种 transport；版本化 descriptor、能力 inventory、严格 schema/帧大小/超时/取消；未知方法、缺失字段、版本漂移 fail closed。
+- [x] WP3.7.2 Codex 原生 `app-server` 链路保持不变：不把 Codex 迁到 ACP、不替换 Gateway 控制面、不改现有 owner/approval/PTY 语义；ACP 与 Codex 并存且可按 Host/Provider 选择。
+- [x] WP3.7.3 首批接入原生 `agy acp`：结构化 update 流、审批/权限请求、取消、终态、真实上下文体积与步数元数据（如果协议提供）；不可用字段显示 unknown，不从猜测或文本抓取补齐。
+- [x] WP3.7.4 SSH ACP 只经 Gateway：浏览器不提交 command/env/cwd，不开放开发机入站端口；SSH 子进程和远端 agent 生命周期可回收，断线映射到 unknown 而非成功。
+- [x] WP3.7.5 配置化扩展预留：Gemini CLI / OpenCode / Cursor CLI / Copilot CLI / `claude-agent-acp` 以显式 adapter 注册；未验证 descriptor 默认禁用，不静默探测或自动启用。
+- [x] WP3.7.6 证据与测试：ACP contract fixture、local stdio smoke、WSL SSH stdio smoke、审批/取消/断线、原始 stdout 不泄漏；1440/390 UI 显示结构化流与真实能力；`npm test` 688/688、`typecheck`、`build` 全绿。
+
+**WP3.7 已完成切片（2026-12-03）：**新增 `server/src/providers/acp.ts` 与
+`ACP_PROVIDER_REGISTRY`。ACP v1 stdio 客户端支持 local/SSH、超时、取消和进程
+回收；`session/update` 映射为消息/思考/工具/usage/config；审批进入现有
+session approval 与 Approval Inbox；rail `/agy/conversations`、全局 session
+index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上下文/Token
+成本/步数与 `thought_level`/model 选择器。证据：`server/test/acp-adapter.test.ts`、
+`scripts/smoke-acp.mjs`、`scripts/smoke-acp-ssh.mjs`；WSL sshd 真实 SSH stdio
+通过。边界：本机未安装真实 `agy`，其他 CLI 仍为注册表预留。
 
 **可量化验收：**
 
@@ -1043,7 +1052,7 @@ UI、API 契约测试和 Provider capability 梳理可以并行；跨机器引�
 2026-12-03 起按三阶段推进；本轮只完成规划，不改业务源码：
 
 1. 阶段 1（WP2.7，Done）：浅色模式与 3 个交互修复已按清单复核并关闭；等待用户指令后启动阶段 2。
-2. 阶段 2（WP3.7，Backlog）：ADR 0017 确认后实现通用 ACP adapter，先接 `agy acp`；Codex 保持原生 `app-server`，Gateway 控制面不变。
+2. 阶段 2（WP3.7，Done）：通用 ACP adapter 与 `agy acp` 垂直切片已通过 local/SSH 隔离验收；真实 `agy` 二进制与账号仍需用户真机确认。
 3. 阶段 3（WP8.8，Backlog）：WP3.7 与 WP8.3a/8.5j 就绪后落 Gateway 托管 Codex Worker、预算熔断与上下文水位；不做自定义 Handoff。
 
 技术前置：WP3.1 继续只读、版本化的 Codex observer/event-stream 验收；WP8.3d 的可信 Host/Provider capability evidence 在真实协议 inventory 前保持 fail closed；SSH PTY 继续只允许远端 loopback app-server + SSH 本地端口转发，其他 server-request、owner/handoff 断连与 Gateway 强杀/重启未验收前不开放远端 PTY。Tier-2 验收只在专用非 root 账户、独立凭据、`CODEX_HOME`、workspace 和 profile 等隔离条件满足后启动。

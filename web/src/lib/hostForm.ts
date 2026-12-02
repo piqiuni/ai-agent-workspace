@@ -13,6 +13,7 @@ export interface HostFormDraft {
   codexHome: string;
   codexBin: string;
   claudeBin: string;
+  agyBin: string;
   claudeHome: string;
   proxySocket: string;
 }
@@ -58,6 +59,7 @@ export function hostFormDraft(host: Host | null): HostFormDraft {
     codexHome: host?.codexHome ?? '',
     codexBin: host?.codexBin ?? '',
     claudeBin: host?.claudeBin ?? '',
+    agyBin: host?.agyBin ?? '',
     claudeHome: host?.claudeHome ?? '',
     proxySocket: host?.proxySocket ?? '',
   };
@@ -112,6 +114,11 @@ export function buildHostFormInput(draft: HostFormDraft): HostFormResult {
       return { input: null, error: 'Claude binary path is invalid' };
     }
     input.claudeBin = claudeBin || null;
+    const agyBin = draft.agyBin.trim();
+    if (agyBin.length > 1024 || /[\u0000-\u001f]/.test(agyBin)) {
+      return { input: null, error: 'AGY binary path is invalid' };
+    }
+    input.agyBin = agyBin || null;
   }
 
   return { input, error: null };

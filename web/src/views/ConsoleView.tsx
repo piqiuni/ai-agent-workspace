@@ -28,6 +28,8 @@ import {
 import {
   api,
   ApiError,
+  type AcpConfigOption,
+  type AcpUsage,
   type ApprovalDecision,
   type ApprovalEvent,
   type Host,
@@ -210,7 +212,11 @@ function readPendingRequest(data: unknown): ApprovalEvent | null {
   const record = asRecord(data);
   if (!record) return null;
   const method = readString(record, 'method');
-  if (method !== 'item/commandExecution/requestApproval' && method !== 'item/fileChange/requestApproval') {
+  if (
+    method !== 'item/commandExecution/requestApproval' &&
+    method !== 'item/fileChange/requestApproval' &&
+    method !== 'session/request_permission'
+  ) {
     return null;
   }
   const rawId = record.id;
@@ -220,6 +226,63 @@ function readPendingRequest(data: unknown): ApprovalEvent | null {
     kind: method,
     params: record.params,
   };
+}
+
+function readAcpUsage(data: unknown): AcpUsage | null {
+  const record = asRecord(data);
+  if (!record) return null;
+  const used = readNumber(record, 'used');
+  const size = readNumber(record, 'size');
+  const steps = readNumber(record, 'steps') ?? 0;
+  const cost = asRecord(record.cost);
+  const amount = cost ? readNumber(cost, 'amount') : null;
+  const currency = cost ? readString(cost, 'currency') : null;
+  return {
+    used,
+    size,
+    cost: amount !== null && currency ? { amount, currency } : null,
+    steps,
+    updatedAt: readNumber(record, 'updatedAt') ?? Date.now(),
+  };
+}
+
+function readAcpConfigOptions(data: unknown): AcpConfigOption[] | null {
+  const record = asRecord(data);
+  const values = record?.configOptions;
+  if (!Array.isArray(values)) return null;
+  return values.flatMap((entry) => {
+    const option = asRecord(entry);
+    if (!option) return [];
+    const id = readString(option, 'id');
+    const name = readString(option, 'name');
+    if (!id || !name) return [];
+    const type = readString(option, 'type') === 'boolean' ? 'boolean' : 'select';
+    const rawOptions = Array.isArray(option.options) ? option.options : [];
+    return [{
+      id,
+      name,
+      description: readString(option, 'description'),
+      category: readString(option, 'category'),
+      type,
+      currentValue:
+        type === 'boolean' ? option.currentValue === true : String(option.currentValue ?? ''),
+      options:
+        type === 'select'
+          ? rawOptions.flatMap((candidate) => {
+              const value = asRecord(candidate);
+              const optionValue = value ? readString(value, 'value') : null;
+              const optionName = value ? readString(value, 'name') : null;
+              return optionValue && optionName
+                ? [{
+                    value: optionValue,
+                    name: optionName,
+                    description: value ? readString(value, 'description') : null,
+                  }]
+                : [];
+            })
+          : null,
+    }];
+  });
 }
 
 function isRunningStatus(status: string): boolean {
@@ -272,6 +335,9 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [streamAttempt, setStreamAttempt] = useState(0);
   const [streamRetryKey, setStreamRetryKey] = useState(0);
   const [approvals, setApprovals] = useState<ApprovalEvent[]>([]);
+  const [acpUsage, setAcpUsage] = useState<AcpUsage | null>(null);
+  const [acpConfigOptions, setAcpConfigOptions] = useState<AcpConfigOption[]>([]);
+  const [acpConfigBusy, setAcpConfigBusy] = useState(false);
   const [showActivity, setShowActivity] = useState(false);
   const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -742,6 +808,8 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     let delivered = false;
     store.reset([]);
     setApprovals([]);
+    setAcpUsage(null);
+    setAcpConfigOptions([]);
     setError('');
     if (claude) {
       setSessionLoading(true);
@@ -896,6 +964,16 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               ),
             );
           }
+          return;
+        }
+        if (event === 'usage') {
+          const usage = readAcpUsage(data);
+          if (usage) setAcpUsage(usage);
+          return;
+        }
+        if (event === 'config') {
+          const options = readAcpConfigOptions(data);
+          if (options) setAcpConfigOptions(options);
           return;
         }
         if (event === 'approval') {
@@ -1145,6 +1223,25 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       setError(messageOf(cause, t('console.error.approval')));
     } finally {
       setApprovalBusyId(null);
+    }
+  };
+
+  const updateAcpConfig = async (configId: string, value: string | boolean) => {
+    if (!selectedHostId || !selectedSessionId || acpConfigBusy) return;
+    setAcpConfigBusy(true);
+    setError('');
+    try {
+      const result = await api.agySetConfig(
+        selectedHostId,
+        selectedSessionId,
+        configId,
+        value,
+      );
+      setAcpConfigOptions(result.configOptions);
+    } catch (cause) {
+      setError(messageOf(cause, t('console.error.stream')));
+    } finally {
+      setAcpConfigBusy(false);
     }
   };
 
@@ -2068,6 +2165,56 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             />
           </>
         )}
+
+        {provider === 'agy' && activeTabKind === 'agent' && acpUsage ? (
+          <div className="acp-usage" role="status" aria-label={t('console.acp.status')}>
+            <span className="acp-usage__metric">
+              {t('console.acp.context')}
+              {' '}
+              {acpUsage.used !== null
+                ? acpUsage.used.toLocaleString()
+                : t('console.acp.unknown')}
+              {acpUsage.size !== null ? ` / ${acpUsage.size.toLocaleString()}` : ''}
+            </span>
+            <span className="acp-usage__metric">
+              {t('console.acp.steps', { count: acpUsage.steps })}
+            </span>
+            {acpUsage.cost ? (
+              <span className="acp-usage__metric">
+                {t('console.acp.cost', {
+                  amount: acpUsage.cost.amount,
+                  currency: acpUsage.cost.currency,
+                })}
+              </span>
+            ) : null}
+            {acpConfigOptions
+              .filter(
+                (option) =>
+                  option.type === 'select' &&
+                  ['thought_level', 'model', 'speed', 'model_config'].includes(
+                    option.category ?? '',
+                  ),
+              )
+              .map((option) => (
+                <label className="acp-usage__config" key={option.id}>
+                  <span>{option.name}</span>
+                  <select
+                    value={String(option.currentValue)}
+                    disabled={acpConfigBusy}
+                    onChange={(event) =>
+                      void updateAcpConfig(option.id, event.target.value)
+                    }
+                  >
+                    {(option.options ?? []).map((entry) => (
+                      <option value={entry.value} key={entry.value}>
+                        {entry.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+          </div>
+        ) : null}
 
         {selectedClaude && activeTabKind === 'agent' ? (
           <div

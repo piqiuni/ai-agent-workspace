@@ -197,3 +197,29 @@ test('Claude binary is shared by local and SSH, omitted for other Host kinds', (
   assert.equal(ws.error, null);
   assert.equal(Object.hasOwn(ws.input ?? {}, 'claudeBin'), false);
 });
+
+test('AGY binary round-trips and blank clears', () => {
+  const draft = hostFormDraft(host({ kind: 'local', agyBin: '/fixture/agy' }));
+  assert.equal(draft.agyBin, '/fixture/agy');
+
+  const unchanged = buildHostFormInput(draft);
+  assert.equal(unchanged.error, null);
+  assert.equal(unchanged.input?.agyBin, '/fixture/agy');
+
+  const trimmed = buildHostFormInput({ ...draft, agyBin: '  /fixture/agy-next  ' });
+  assert.equal(trimmed.error, null);
+  assert.equal(trimmed.input?.agyBin, '/fixture/agy-next');
+
+  const cleared = buildHostFormInput({ ...draft, agyBin: '   ' });
+  assert.equal(cleared.error, null);
+  assert.equal(cleared.input?.agyBin, null);
+});
+
+test('invalid AGY binary never reaches serialization', () => {
+  const draft = hostFormDraft(host({ kind: 'local' }));
+  for (const value of ['/fixture/ba\u0000d', `/${'a'.repeat(1024)}`]) {
+    const result = buildHostFormInput({ ...draft, agyBin: value });
+    assert.equal(result.input, null);
+    assert.equal(result.error, 'AGY binary path is invalid');
+  }
+});

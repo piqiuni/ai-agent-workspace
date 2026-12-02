@@ -109,6 +109,7 @@ export function HostDialog({
   const [codexHome, setCodexHome] = useState(host?.codexHome ?? '');
   const [codexBin, setCodexBin] = useState(host?.codexBin ?? '');
   const [claudeBin, setClaudeBin] = useState(host?.claudeBin ?? '');
+  const [agyBin, setAgyBin] = useState(host?.agyBin ?? '');
   const [claudeHome, setClaudeHome] = useState(host?.claudeHome ?? '');
   const [proxySocket, setProxySocket] = useState(host?.proxySocket ?? '');
   const [busy, setBusy] = useState(false);
@@ -139,6 +140,7 @@ export function HostDialog({
       codexHome,
       codexBin,
       claudeBin,
+      agyBin,
       claudeHome,
       proxySocket,
     });
@@ -674,17 +676,30 @@ export function HostDialog({
           </div>
 
           {kind === 'local' || kind === 'ssh' ? (
-            <div className="form-row">
-              <label className="field-label" htmlFor="claude-bin">
-                {t('dialog.host.claudeBinary')}
-              </label>
-              <input
-                id="claude-bin"
-                value={claudeBin}
-                placeholder="claude"
-                onChange={(event) => setClaudeBin(event.target.value)}
-              />
-            </div>
+            <>
+              <div className="form-row">
+                <label className="field-label" htmlFor="claude-bin">
+                  {t('dialog.host.claudeBinary')}
+                </label>
+                <input
+                  id="claude-bin"
+                  value={claudeBin}
+                  placeholder="claude"
+                  onChange={(event) => setClaudeBin(event.target.value)}
+                />
+              </div>
+              <div className="form-row">
+                <label className="field-label" htmlFor="agy-bin">
+                  {t('dialog.host.agyBinary')}
+                </label>
+                <input
+                  id="agy-bin"
+                  value={agyBin}
+                  placeholder="agy"
+                  onChange={(event) => setAgyBin(event.target.value)}
+                />
+              </div>
+            </>
           ) : null}
 
           <div className="form-row">

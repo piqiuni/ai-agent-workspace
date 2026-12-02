@@ -8,6 +8,12 @@ import {
 } from "../hub.js";
 import { assertStructuredApprovalOwner, InputWriteError } from "../codexInput.js";
 import { buildRequestInventory } from "../requestInventory.js";
+import {
+  acpPermissionFor,
+  AcpProviderError,
+  pendingAcpPermissionsFor,
+  respondAcpPermission,
+} from "../providers/acp.js";
 
 export const requestsRouter = express.Router();
 
@@ -28,7 +34,27 @@ requestsRouter.get("/:id/requests", requireUser, (req: Request, res: Response) =
   // One read is the source of truth for both the request list and whether the
   // Host was connected while that list was captured.
   const snapshot = pendingRequestsSnapshotFor(user.id, host.id);
-  res.json({ ...snapshot, inventory: buildRequestInventory(snapshot.requests) });
+  const acpRequests = pendingAcpPermissionsFor(user.id, host.id).map((pending) => ({
+    id: pending.requestId,
+    hostId: host.id,
+    userId: user.id,
+    method: "session/request_permission",
+    params: {
+      threadId: pending.canonicalSessionId,
+      reason: pending.title,
+      toolCallId: pending.toolCallId,
+      options: pending.options,
+    },
+    at: pending.at,
+  }));
+  const requests = [...snapshot.requests, ...acpRequests];
+  res.json({
+    ...snapshot,
+    connected: snapshot.connected || acpRequests.length > 0,
+    hostStatus: acpRequests.length > 0 ? "online" : snapshot.hostStatus,
+    requests,
+    inventory: buildRequestInventory(requests),
+  });
 });
 
 requestsRouter.post("/:id/requests/:requestId", requireUser, (req: Request, res: Response) => {
@@ -39,6 +65,29 @@ requestsRouter.post("/:id/requests/:requestId", requireUser, (req: Request, res:
     return;
   }
   const result = (req.body ?? {}) as Record<string, unknown>;
+  const acpDecision = String(result.decision ?? "");
+  if (acpPermissionFor(user.id, host.id, String(req.params.requestId))) {
+    try {
+      const outcome = respondAcpPermission(
+        user.id,
+        host.id,
+        String(req.params.requestId),
+        acpDecision,
+      );
+      if (outcome === "stale") {
+        res.status(404).json({ error: "request is no longer pending" });
+        return;
+      }
+      res.json({ ok: true });
+    } catch (error) {
+      if (error instanceof AcpProviderError) {
+        res.status(error.status).json({ error: error.message, code: error.code });
+        return;
+      }
+      throw error;
+    }
+    return;
+  }
   const outcome = respondToRequest(user.id, host.id, String(req.params.requestId), result);
   if (outcome === "outcome_unknown") {
     res.status(409).json({
@@ -77,6 +126,31 @@ requestsRouter.post(
     }
     const requestId = String(req.params.requestId);
     const threadId = String(req.params.sid);
+    if (
+      acpPermissionFor(user.id, host.id, requestId, threadId)
+    ) {
+      try {
+        const outcome = respondAcpPermission(
+          user.id,
+          host.id,
+          requestId,
+          decision,
+          threadId,
+        );
+        if (outcome === "stale") {
+          res.status(404).json({ error: "request is no longer pending" });
+          return;
+        }
+        res.json({ ok: true });
+      } catch (error) {
+        if (error instanceof AcpProviderError) {
+          res.status(error.status).json({ error: error.message, code: error.code });
+          return;
+        }
+        throw error;
+      }
+      return;
+    }
     const request = pendingRequestsFor(user.id, host.id).find(
       (entry) => entry.id === requestId && entry.params.threadId === threadId,
     );

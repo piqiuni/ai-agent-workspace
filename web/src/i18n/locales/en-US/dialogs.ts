@@ -182,6 +182,7 @@ export const dialogs = {
   'dialog.host.optional': 'optional',
   'dialog.host.codexBinary': 'codex binary',
   'dialog.host.claudeBinary': 'Claude binary',
+  'dialog.host.agyBinary': 'AGY binary',
   'dialog.host.claudeHome': 'Claude data home',
   'dialog.host.proxySocket': 'Proxy socket',
   'dialog.host.hostDisabled': 'Host is disabled',

@@ -52,6 +52,7 @@ import {
   closeClaudeTerminals,
   handleClaudeTerminalUpgrade,
 } from "./claudeTerminal.js";
+import { closeAllAcpSessions } from "./providers/acp.js";
 import { env } from "./env.js";
 import { apiErrorContract, apiErrorHandler } from "./apiErrors.js";
 import { idempotencyContract } from "./idempotency.js";
@@ -346,6 +347,7 @@ const shutdown = (): void => {
     ...serviceSocketServer.clients,
   ];
   closeCodexTerminals();
+  closeAllAcpSessions();
   const claudeTerminalsClosed = closeClaudeTerminals();
   for (const client of clients) {
     if (client.readyState === WebSocket.OPEN) {

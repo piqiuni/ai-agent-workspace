@@ -30,6 +30,7 @@ function host(overrides: Partial<Host> = {}): Host {
 test("only command and file-change approvals are actionable", () => {
   assert.equal(approvalInboxKind("item/commandExecution/requestApproval"), "command");
   assert.equal(approvalInboxKind("item/fileChange/requestApproval"), "file-change");
+  assert.equal(approvalInboxKind("session/request_permission"), "command");
   assert.equal(approvalInboxKind("item/userInput/request"), null);
   assert.equal(approvalInboxKind("serverRequest/elicitation"), null);
 });

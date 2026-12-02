@@ -5831,11 +5831,12 @@ test("api", async (t) => {
     : [];
   assert.ok(Array.isArray(list));
 
-  // AGY is an agent-provider capability; a plain local Codex host must not
-  // silently expose it, and the route is never available anonymously.
+  // A local Host now exposes the ACP AGY adapter surface, but no session is
+  // invented until the user configures a CLI and creates one. The route is
+  // still never available anonymously.
   const agy = await call(`/api/hosts/${hostId}/agy/conversations`);
-  assert.equal(agy.status, 404);
-  assert.match(String((agy.body as { error?: string }).error), /AGY/);
+  assert.equal(agy.status, 200);
+  assert.deepEqual((agy.body as { conversations: unknown[] }).conversations, []);
   const savedCookie = cookie;
   cookie = "";
   const agyAnonymous = await call(`/api/hosts/${hostId}/agy/conversations`);

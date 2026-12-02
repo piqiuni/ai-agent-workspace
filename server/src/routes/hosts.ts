@@ -142,7 +142,12 @@ function normalizeInput(
     if (claudeBin === null) delete config.claudeBin;
     else config.claudeBin = claudeBin;
   }
-  if (body.agyBin) config.agyBin = String(body.agyBin).trim();
+  if (Object.prototype.hasOwnProperty.call(body, "agyBin")) {
+    const agyBin = optionalProviderBinary(body.agyBin);
+    if (agyBin === false) return "agyBin is invalid";
+    if (agyBin === null) delete config.agyBin;
+    else config.agyBin = agyBin;
+  }
   if (Object.prototype.hasOwnProperty.call(body, "claudeHome")) {
     const claudeHome = String(body.claudeHome).trim();
     if (claudeHome.length > 400 || /[\u0000-\u001f]/.test(claudeHome)) {

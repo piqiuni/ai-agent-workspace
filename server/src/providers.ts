@@ -14,6 +14,7 @@ import { observedConnectionFor } from "./hub.js";
 import { cachedProviderProbe } from "./provider-probe.js";
 import { env } from "./env.js";
 import { parseCodexVersion, resolveGatewayCodexBinary } from "./codexTerminalPrereq.js";
+import { hostConfigSupportsAcp } from "./providers/acp.js";
 
 function capabilities(
   values: Partial<Record<ProviderCapability, CapabilitySupport>>,
@@ -33,7 +34,9 @@ function nativeInput(values: Partial<NativeInputChannels>): NativeInputChannels 
 function available(host: HostConfig, provider: ProviderId): boolean {
   if (host.enabled === false) return false;
   if (Array.isArray(host.providers) && !host.providers.includes(provider)) return false;
-  if (provider === "agy") return host.kind === "agent";
+  if (provider === "agy") {
+    return host.kind === "agent" || hostConfigSupportsAcp(host);
+  }
   if (provider === "claude-code") return host.kind === "local" || host.kind === "ssh";
   return true;
 }
@@ -65,6 +68,7 @@ function adapterDescriptor(
       provider,
       availability: "available",
       version: null,
+      adapterMode: "native-structured",
       capabilities: capabilities({
         discover: "supported",
         read: "supported",
@@ -90,24 +94,30 @@ function adapterDescriptor(
   }
 
   if (provider === "agy") {
+    const acp = host.kind === "local" || host.kind === "ssh";
     return {
       provider,
       availability: "available",
       version: null,
+      adapterMode: acp ? "acp" : "native-structured",
       capabilities: capabilities({
         discover: "supported",
         read: "supported",
         stream: "supported",
         send: "supported",
         interrupt: "supported",
-        approval: "unknown",
+        approval: acp ? "supported" : "unknown",
         fork: "unsupported",
-        slash: "unknown",
-        mention: "unknown",
+        slash: acp ? "supported" : "unknown",
+        mention: acp ? "unsupported" : "unknown",
       }),
-      // AGY stream-json accepts a user message as opaque text; no code here
-      // proves whether the CLI parses `/` or `@` from it.
-      nativeInput: nativeInput({ slash: "unknown", mention: "unknown" }),
+      // ACP advertises slash commands and runs them as prompt text. Native AGY
+      // stream-json still has no proven slash or mention parser.
+      nativeInput: nativeInput(
+        acp
+          ? { slash: "native-transcript", mention: "unsupported" }
+          : { slash: "unknown", mention: "unknown" },
+      ),
       probe: null,
     };
   }
@@ -124,6 +134,7 @@ function adapterDescriptor(
     provider,
     availability: "available",
     version: null,
+    adapterMode: "pty-opaque",
     capabilities: capabilities({
       discover: "supported",
       read: "supported",

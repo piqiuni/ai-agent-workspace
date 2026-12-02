@@ -8,6 +8,7 @@ import type {
 const APPROVAL_METHODS: Record<string, ApprovalInboxKind> = {
   'item/commandExecution/requestApproval': 'command',
   'item/fileChange/requestApproval': 'file-change',
+  'session/request_permission': 'command',
 };
 
 export type ApprovalInboxKind = 'command' | 'file-change';
