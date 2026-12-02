@@ -1,6 +1,6 @@
 # Windows 安装隔离验收
 
-状态：0.1.14 MSI 已通过隔离验收（脚本当前 14 gate 全 true）；注册式安装、签名与真实桌面会话仍未验收。
+状态：0.1.29 MSI 已通过隔离验收（脚本当前 14 gate 全 true）；注册式安装、签名与真实桌面会话仍未验收。
 
 ## 目的
 
@@ -69,6 +69,39 @@ health ok、product 正确、health version 与包名版本一致、setup requir
   重定向到临时目录；因此报告中 `shell launch` 恒为 `unsupported`，脚本没有任何
   读取、创建或删除 `%LOCALAPPDATA%` 的代码路径，也不执行 `taskkill`。
 - 不读取真实用户数据，不触碰 `target-quick-compose-check/`。
+
+## 2026-12-02 0.1.29 最终验收
+
+- 候选来自 `main` HEAD `f554d01` 的干净 tracked 树，只改 6 处版本元数据到
+  `0.1.29`；`prepare:tauri-gateway` 版本一致断言通过（定向测试 5/5），
+  `npm test` 648/648、`npm run typecheck` 通过。独立 Cargo target 位于
+  `artifacts/windows-0.1.29-20261202/.cargo-target`，`npm run tauri:build`
+  成功，exe ProductVersion/FileVersion 均为 `0.1.29`。
+- MSI `AI Agent Workspace_0.1.29_x64_en-US.msi`：54,149,352 B，SHA-256
+  `1a6d91d2dce2e2256276d9cb8028606622a01e652762c892f979bc842a9331fd`。
+  NSIS `…_0.1.29_x64-setup.exe`：33,441,617 B，SHA-256
+  `57d891908fa79a37e47b45cb6eecb9332ae79fba7b18fbdfb8d96ab1dcdb1f00`；
+  两包 `NotSigned`，NSIS 本轮未运行。
+- MSI 行政解包 payload 完整；隔离 Gateway 在端口 `24441` 返回 health 200、
+  product 正确、version `0.1.29`；setup required；静态资源与 Edge 首启 UI 通过；
+  stdin 优雅退出、端口释放、临时目录删除。14/14 gate 全 true、issues=[]。
+- 解包 `gateway/web` 与干净重建的 `web/dist` 24/24 文件字节一致，
+  `version.json` 为 `0.1.29`；web 主 chunk 215.97 kB，无 >500 kB 警告。
+- T1 生命周期变体 13/13：托盘/热键窗口、单实例转发、强杀清理、端口 `25338`
+  释放、8060 用户 Gateway 前后不可达。生产 profile 条目 723 → 723；期间
+  已安装的 0.1.28 Daily Driver 正在 8060 运行并写自己的日志，因此 profile
+  摘要哈希变化，但测试变体从未写入该目录。
+- 会话流循环验收：0.1.28 同一验收的 `gateway.log` 曾对单个会话重复
+  `[session] source=rollout` 13,983 次；0.1.29 打开一个 idle 会话后 60 s 内
+  0 次 rollout、9 次 `source=timeline`（SSE 自身 8 s 快照节奏），被点击会话
+  只有 1 条 SSE 连接；Gateway 0.29 %（单核），内存峰值 83 MB。
+  运行中的长会话仍按 2.5 s 节奏重读 rollout（60 s 16 次、38 % 单核、
+  1.5 GB private 峰值），这是实时更新设计的残余成本，不是索引刷新重建 SSE。
+- UIA：Settings → Diagnostics → Quit app → 确认，两次性能验收均 app exit 0，
+  端口释放、无残留。
+- 未做：注册式安装/升级/卸载、NSIS 运行态、托盘菜单 Quit、签名包、
+  真实外部模型与 Tier-2 SSH。本任务未自行 commit/push；构建期间另一进程
+  提交了仅含版本元数据的 `21392b0`（未由本任务推送）。
 
 ## 2026-12-01 0.1.14 最终验收
 

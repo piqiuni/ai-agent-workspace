@@ -10,8 +10,8 @@
 | M3 · 跨 CLI 编排 | In Progress | 只读 `@` 引用、委派审查/队列投影、runtime 合同与受限入口已实现；ACP、真实 Provider event stream、自动调度与 acceptance runner 未接。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 回归：自动发现 97 个测试文件，`npm test` 626/626，主 chunk 209 kB 无警告、`npm run typecheck`、`npm run build`、Rust 13/13 通过。
-- 交付：0.1.25 已安装为 Daily Driver（Program Files），会话加载/Diagnostics/Quit/单实例/Quick Compose/Restart Gateway 真机通过；0.1.28 已升级安装到 Program Files（MSI 56.4 MB，payload 23/23 字节一致），首屏 100 sessions、PATCH 归档/恢复 200、Quit 无残留。
+- 回归：自动发现 109 个测试文件，`npm test` 680/680，主 chunk 215.97 kB 无警告、typecheck、build、Rust 13/13 通过。
+- 交付：0.1.29 已升级安装到 Program Files（14/14、T1 13/13）；0.1.30 正在构建，包含项目导入、双语、浅色主题、工具使用与 rollout 增量缓存。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
@@ -22,6 +22,47 @@
 
 （以下保留最新 17 条原始记录；更早记录见文末归档。）
 
+- 2026-12-02 用户真机反馈修复与功能补齐（提交 `e6e8abf`、`63e309c`、`4b99862`、
+  `b00684d`、`f554d01`、`2b41ef6`、`c7af351`、`6f5e64d`、`d50d491`、`f986a42`）：
+  - P0 会话闪屏：`ConsoleView` transcript effect 依赖 `sessionsByHost`，流内更新索引导致
+    循环 reset/重开 SSE；0.1.28 单会话重复 rollout 13,983 次。改为稳定 stream key
+    + known session registry + 过滤索引合并；隔离实测首次打开 1 条 SSE，索引刷新不重建。
+  - 服务器热路径：SSE `fresh:true` 每次重读整段 rollout；新增 rollout 增量缓存
+    （size+mtime+inode，append 从 offset-64B 增量读），24 tick 合成 23.7MB rollout：
+    settled 1 次解析、running 只读追加行，CPU 84ms/tick → 0.7–2.6ms/tick；0.1.29
+    idle 会话 60s 0 rollout、9 timeline、Gateway 0.29% 单核/83MB。
+  - Terminal：local session cwd 允许 Host home 或 verified Workspace 内已存在目录；
+    SSH 仍要求 verified mapping；错误区分 path_unverified/outside/offline。
+  - Host 导入：读取本地 SSH config 普通别名（跳过 Host *），只引用 key 路径不读私钥；
+    Settings/HostDialog 多选导入。
+  - 项目导入：`POST /api/projects/import` 事务创建 Logical Project/Workspace，复用未归组
+    Workspace、冲突 409；Rail 默认 Projects、Sessions 兼容视图、零会话项目保留、
+    未导入计数。
+  - i18n：1075 keys zh/en，默认中文，Appearance 语言切换与持久化；审计 0 裸文案。
+  - 浅色主题：System/Light/Dark，102 token，components.css 166 个颜色字面量清零；
+    xterm 跟随；Open terminal 空态禁用、Show Changes 假激活修复、Set up 自动 CLI 探测。
+  - 工具使用：真实 rollout `function_call`/output 按 call_id 配对，新增“运行了命令”
+    卡片、MCP/custom/web/tool search、每 turn 折叠；真实 fixture 23 张卡片 smoke。
+  - Web service 文案解释“映射已在 Host 运行的端口，不启动服务”。
+  - 验证：`npm test` 680/680、typecheck、build；定向 i18n/theme/tool-usage/
+    session-stream/session-cache 测试与 smoke；0.1.30 构建/性能验收中。
+- 2026-12-02 Windows 0.1.29 候选构建（起始 HEAD `f554d01`；构建期间另一进程
+- 2026-12-02 Windows 0.1.29 候选构建（起始 HEAD `f554d01`；构建期间另一进程
+  提交了仅版本元数据的 `21392b0`，本任务未 commit/push）：
+  - 版本 0.1.28 → 0.1.29 六处一致；prepare 断言 5/5；`npm test` 648/648；
+    typecheck；删除生成产物后 web/dist 24 文件、主 chunk 215.97 kB。
+  - MSI 54,149,352 B `1a6d91d2…9331fd`、NSIS 33,441,617 B
+    `57d89190…dcdb1f00`，均 unsigned；安装包 14/14（端口 24441，version
+    0.1.29）；T1 生命周期 13/13（端口 25338）；payload 与 web/dist 24/24
+    字节一致；生产 profile 723 项未增删。
+  - 会话流循环：0.1.28 单会话重复 rollout 13,983 次；0.1.29 打开 idle 会话后
+    60 s 内 0 次 rollout、9 次 timeline（8 s 快照节奏）、1 条 SSE 连接，
+    Gateway 0.29 % 单核、峰值 83 MB。运行中的长会话仍按 2.5 s 重读 rollout
+    （60 s 16 次、38 % 单核、1.5 GB private 峰值），属实时更新残余成本；
+    疑似索引刷新重建已消失，但“每会话只读一次”并未字面达成。
+  - UIA Settings → Diagnostics → Quit exit 0、端口释放无残留；未注册安装、
+    未跑 NSIS。打包后另一进程在 20:18-20:24 修改了 web 文件，未进入本候选。
+    证据 `artifacts/windows-0.1.29-20261202/`。
 - 2026-12-02 UI 收口（提交 `abea33c`、`dac1147`）：
   - Rail 顶部审批图标移除，统一到 WorkspaceHeader 徽标；桌面 Header Settings
     移除，统一到侧栏 Host 状态条；移动/折叠态保留唯一回退入口。
