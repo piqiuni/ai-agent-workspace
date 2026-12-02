@@ -15,6 +15,7 @@ import {
   type WorkspaceTabView,
   type WorkspaceTabsAction,
   type WorkspaceTabsState,
+  type WorkspaceTab,
 } from '../../lib/workspaceTabs';
 
 export interface UseWorkspaceTabsOptions {
@@ -26,6 +27,12 @@ export interface UseWorkspaceTabsOptions {
   modalOpen?: boolean;
   /** Ctrl+T / Alt+N need an upstream session-creation flow. */
   onNewTab?: () => void;
+  /**
+   * A terminal tab owns a provider process. Closing it must stop that process
+   * before the tab identity is removed, so callers can provide the owning
+   * surface's stop action here.
+   */
+  stopTab?: (tab: WorkspaceTab) => void | Promise<void>;
   shortcuts?: boolean;
 }
 
@@ -112,7 +119,17 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
   };
   const close = (id?: string) => {
     const target = id ?? activeId;
-    dispatch(target ? { type: 'close', id: target } : { type: 'close' });
+    if (!target) return;
+    const tab = state.tabs.find((entry) => entry.id === target) ?? null;
+    if (!tab) return;
+    const remove = () => dispatch({ type: 'close', id: target });
+    if (!options.stopTab) {
+      remove();
+      return;
+    }
+    void Promise.resolve(options.stopTab(tab))
+      .catch(() => undefined)
+      .finally(remove);
   };
   const cycle = (direction: 1 | -1) => dispatch({ type: 'cycle', direction });
   const reopen = (id?: string) => dispatch({ type: 'reopen', id });
@@ -150,14 +167,7 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
           reduceWorkspaceTabs(current, { type: 'cycle', direction: -1 }, validity),
         );
       } else if (action === 'close') {
-        setState((current) => {
-          const target = activeWorkspaceTabId(current, validity);
-          return reduceWorkspaceTabs(
-            current,
-            target ? { type: 'close', id: target } : { type: 'close' },
-            validity,
-          );
-        });
+        close();
       } else if (action === 'reopen') {
         setState((current) => reduceWorkspaceTabs(current, { type: 'reopen' }, validity));
       } else {
@@ -166,7 +176,7 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [options.modalOpen, options.onNewTab, options.shortcuts, validity]);
+  }, [options.modalOpen, options.onNewTab, options.shortcuts, options.stopTab, validity]);
 
   return {
     state,

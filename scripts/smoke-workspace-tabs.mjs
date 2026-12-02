@@ -1,0 +1,341 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { chromium } from "playwright-core";
+
+const snapshotDir = process.env.SMOKE_SNAPSHOT_DIR;
+const tempBase = await realpath(tmpdir());
+const temp = await mkdtemp(path.join(tempBase, "agent-workspace-tabs-smoke-"));
+const children = [];
+let browser;
+
+async function freePort() {
+  const server = createServer();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address();
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+function start(entry, env) {
+  const child = spawn(process.execPath, [entry], {
+    env: { ...process.env, ...env },
+    stdio: ["ignore", "inherit", "inherit"],
+    windowsHide: true,
+  });
+  children.push(child);
+  return child;
+}
+
+async function ready(url, child) {
+  for (let attempt = 0; attempt < 80 && child.exitCode === null; attempt++) {
+    const response = await fetch(url, { signal: AbortSignal.timeout(1_000) }).catch(() => null);
+    if (response?.ok) return;
+    await delay(100);
+  }
+  throw new Error(`Fixture did not start: ${url}`);
+}
+
+async function snapshot(page, name) {
+  if (!snapshotDir) return;
+  await mkdir(snapshotDir, { recursive: true });
+  await page.screenshot({ path: path.join(snapshotDir, `${name}.png`) });
+}
+
+function session(hostId, id, title, updatedAt) {
+  return {
+    id,
+    hostId,
+    title,
+    cwd: id === "session-a" ? "/work/alpha" : "/work/beta",
+    nativeProjectId: null,
+    projectId: null,
+    source: null,
+    updatedAt,
+    createdAt: updatedAt - 60_000,
+    status: "idle",
+    model: "fixture-model",
+    reasoningEffort: null,
+    preview: null,
+    liveOwner: null,
+    ownership: "hub-owned",
+    provider: "codex",
+    nativeId: id,
+  };
+}
+
+async function openMenuTab(page, title) {
+  const trigger = page.locator(".workspace-tabs__trigger");
+  await trigger.click();
+  await page
+    .locator(".workspace-tab-menu__main")
+    .filter({ hasText: title })
+    .click();
+  await page.locator(".workspace-tab-menu").waitFor({ state: "detached" });
+}
+
+try {
+  const hubPort = await freePort();
+  const url = `http://127.0.0.1:${hubPort}`;
+  const username = "workspace-tabs-smoke";
+  const password = randomBytes(24).toString("hex");
+  const hub = start("server/dist/index.js", {
+    HOST: "127.0.0.1",
+    PORT: String(hubPort),
+    CODEX_HUB_DATA: temp,
+    CODEX_HUB_ADMIN_USER: username,
+    CODEX_HUB_ADMIN_PASSWORD: password,
+    CODEX_HUB_SECRET: randomBytes(32).toString("hex"),
+  });
+  await ready(`${url}/api/health`, hub);
+
+  browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "msedge" });
+  const setup = await browser.newContext();
+  const login = await setup.request.post(`${url}/api/auth/login`, {
+    data: { username, password },
+  });
+  assert.ok(login.ok(), `login: ${login.status()}`);
+  const me = await setup.request.get(`${url}/api/me`);
+  assert.ok(me.ok(), `me: ${me.status()}`);
+  const userId = (await me.json()).user.id;
+  const hostResponse = await setup.request.post(`${url}/api/hosts`, {
+    data: { name: "Tabs fixture", kind: "ws", wsUrl: "ws://127.0.0.1:9" },
+  });
+  assert.ok(hostResponse.ok(), `host: ${hostResponse.status()}`);
+  const hostId = (await hostResponse.json()).host.id;
+  const storageState = await setup.storageState();
+
+  let archived = false;
+  const now = Date.now();
+  const sessions = [
+    session(hostId, "session-a", "Alpha session", now),
+    session(hostId, "session-b", "Beta session", now - 30_000),
+  ];
+  const service = {
+    id: "svc-tabs",
+    hostId,
+    port: 4173,
+    label: "Docs preview",
+    url: `/svc/svc-tabs/`,
+    publicUrl: null,
+    createdAt: now,
+    lastUsedAt: null,
+  };
+
+  const context = await browser.newContext({
+    storageState,
+    viewport: { width: 1440, height: 900 },
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(12_000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+
+  const openStreams = new Map();
+  page.on("request", (request) => {
+    const pathname = new URL(request.url()).pathname;
+    if (!/\/sessions\/[^/]+\/stream$/.test(pathname)) return;
+    openStreams.set(request, pathname.split("/")[5] ?? "unknown");
+  });
+  const closeStream = (request) => {
+    openStreams.delete(request);
+  };
+  page.on("requestfinished", closeStream);
+  page.on("requestfailed", closeStream);
+
+  let terminalStops = 0;
+  await page.route("**/api/sessions*", async (route) => {
+    const requestUrl = new URL(route.request().url());
+    if (route.request().method() !== "GET" || requestUrl.pathname !== "/api/sessions") {
+      await route.fallback();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        sessions: sessions.map((entry) =>
+          entry.id === "session-b" && archived ? { ...entry, archived: true } : entry,
+        ),
+        warnings: [],
+      }),
+    });
+  });
+  await page.route("**/api/hosts/*/services", async (route) => {
+    if (route.request().method() !== "GET") {
+      await route.fallback();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ services: [service] }),
+    });
+  });
+  await page.route("**/api/hosts/*/sessions/*/terminal", async (route) => {
+    if (route.request().method() === "DELETE") {
+      terminalStops += 1;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true }),
+      });
+      return;
+    }
+    if (route.request().method() === "POST") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ terminalId: "terminal-fixture", cwd: "/work/alpha", running: true }),
+      });
+      return;
+    }
+    await route.fallback();
+  });
+  await page.route("**/api/hosts/*/sessions/*/stream", async (route) => {
+    // Keep the SSE response pending so tab switching has a real connection to
+    // cancel. The request lifecycle is what this smoke asserts, not payloads.
+    await delay(15_000);
+    await route.fulfill({
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+      body: "",
+    });
+  });
+
+  await page.goto(url);
+  const rail = page.locator(".rail:not(.rail--drawer)");
+  await page.locator(".workbench-guide").waitFor();
+  assert.equal(await page.locator(".workspace-header").evaluate((el) => el.getBoundingClientRect().height), 40);
+  assert.equal(await page.locator(".workspace-tabs").evaluate((el) => el.getBoundingClientRect().height), 36);
+  await snapshot(page, "guide-1440");
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(
+    await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    true,
+    "390px setup guide does not overflow horizontally",
+  );
+  await snapshot(page, "guide-390");
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  await rail.locator('button.session-row[title="Alpha session"]').click();
+  await page.locator(".workspace-tab").filter({ hasText: "Alpha session" }).waitFor();
+  await delay(400);
+  assert.deepEqual([...openStreams.values()], ["session-a"], "one stream for the active agent tab");
+
+  await rail.locator('button.session-row[title="Beta session"]').click();
+  await page.locator(".workspace-tab").filter({ hasText: "Beta session" }).waitFor();
+  await delay(400);
+  assert.deepEqual([...openStreams.values()], ["session-b"], "switching aborts the previous stream");
+
+  await page.getByRole("button", { name: "Open terminal", exact: true }).click();
+  await page.locator('.workspace-tab[data-tab-kind="terminal"]').waitFor();
+  assert.equal(await page.locator(".workspace-tab").count(), 3, "two sessions plus one terminal tab");
+  assert.equal([...openStreams.values()].includes("session-b"), false, "terminal tab owns no transcript stream");
+
+  await page.getByRole("button", { name: "Show Preview", exact: true }).click();
+  const serviceRow = page.locator(".service-panel__main").filter({ hasText: "Docs preview" });
+  await serviceRow.click();
+  await page.locator(".service-tab-view").waitFor();
+  assert.equal(await page.locator(".workspace-tab").count(), 4);
+  await snapshot(page, "service-tab-1440");
+  await page.locator('.workspace-tab[data-tab-kind="service"].is-active .workspace-tab__close').click();
+  await page.locator(".service-tab-view").waitFor({ state: "detached" });
+  assert.equal(await page.locator(".workspace-tab").count(), 3, "service tab closes without a session");
+
+  await page.locator(".workspace-tab__main").filter({ hasText: "Alpha session" }).click();
+  await delay(400);
+  assert.deepEqual([...openStreams.values()], ["session-a"], "only the selected agent tab streams");
+  await snapshot(page, "tabs-1440");
+  assert.equal(
+    await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    true,
+    "1440px tabs do not overflow the page",
+  );
+
+  await delay(350);
+  await page.reload();
+  await page.locator(".workspace-tab").filter({ hasText: "Alpha session" }).waitFor();
+  assert.equal(await page.locator(".workspace-tab").count(), 3, "reload restores every open tab");
+  assert.equal(
+    await page.locator(".workspace-tab.is-active").filter({ hasText: "Alpha session" }).count(),
+    1,
+    "reload restores the active tab",
+  );
+
+  await page
+    .locator('.workspace-tab[data-tab-kind="agent"] .workspace-tab__main')
+    .filter({ hasText: "Beta session" })
+    .click();
+  await delay(350);
+  archived = true;
+  await page.reload();
+  await page.locator(".workspace-tab").filter({ hasText: "Alpha session" }).waitFor();
+  assert.equal(
+    await page
+      .locator('.workspace-tab[data-tab-kind="agent"].is-dormant')
+      .filter({ hasText: "Beta session" })
+      .count(),
+    1,
+    "archived tab stays visible as dormant",
+  );
+  assert.equal(
+    await page.locator(".workspace-tab.is-active").filter({ hasText: "Alpha session" }).count(),
+    1,
+    "active falls back to the most recent live tab",
+  );
+  await delay(400);
+  assert.deepEqual([...openStreams.values()], ["session-a"], "dormant tab opens no stream");
+
+  await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
+  assert.equal(await page.locator(".rail:not(.rail--drawer)").evaluate((el) => el.getClientRects().length), 0);
+  await page.getByRole("button", { name: "Expand sidebar", exact: true }).click();
+
+  await page.locator('.workspace-tab[data-tab-kind="terminal"] .workspace-tab__main').click();
+  await page.locator('.workspace-tab[data-tab-kind="terminal"] .workspace-tab__close').click();
+  await delay(250);
+  assert.equal(terminalStops, 1, "closing a terminal tab stops its process first");
+  assert.equal(await page.locator('.workspace-tab[data-tab-kind="terminal"]').count(), 0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const trigger = page.locator(".workspace-tabs__trigger");
+  await trigger.waitFor();
+  await trigger.click();
+  const menu = page.locator(".workspace-tab-menu");
+  await menu.waitFor();
+  const rowHeights = await page
+    .locator(".workspace-tab-menu__main")
+    .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height));
+  assert.ok(rowHeights.length >= 2 && rowHeights.every((height) => height >= 44));
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached" });
+  assert.equal(await trigger.evaluate((element) => document.activeElement === element), true);
+  assert.equal(
+    await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    true,
+    "390px workspace tabs do not overflow horizontally",
+  );
+  await snapshot(page, "tabs-390");
+
+  assert.deepEqual(errors, []);
+  console.log("Workspace tabs smoke passed: 3 tabs, one live stream, reload restore, dormant fallback, terminal stop.");
+} finally {
+  await browser?.close();
+  await Promise.all(children.map(async (child) => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    const exited = once(child, "exit");
+    child.kill();
+    await exited;
+  }));
+  const target = await realpath(temp);
+  assert.equal(path.dirname(target), tempBase);
+  assert.match(path.basename(target), /^agent-workspace-tabs-smoke-/);
+  await rm(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}

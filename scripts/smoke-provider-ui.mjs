@@ -69,17 +69,27 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     const workbench = page.locator(".workbench");
     const empty = workbench.locator(".workbench-empty");
     await empty.waitFor();
-    const start = empty.locator(".workbench-start");
-    await start.waitFor();
-    const startScope = await start.locator(".workbench-start__scope").innerText();
-    assert.match(startScope, /Projects/);
-    assert.match(startScope, /All hosts/);
-    assert.equal(await start.locator(".button--accent").count(), 1);
-    assert.equal(await start.getByRole("button", { name: "Add host", exact: true }).count(), 0);
+    const guide = empty.locator(".workbench-guide");
+    await guide.waitFor();
+    const guideHead = await guide.locator(".workbench-guide__head").innerText();
+    assert.match(guideHead, /Start a workspace/);
+    assert.match(guideHead, /All hosts/);
+    assert.equal(await guide.locator(".workbench-guide__step").count(), 3);
+    assert.equal(await guide.locator(".button--accent").count(), 1);
+    assert.equal(
+      await guide.getByRole("button", { name: "New session", exact: true }).count(),
+      1,
+    );
+    assert.equal(
+      await guide.getByRole("button", { name: "Add Host", exact: true }).count(),
+      1,
+      "the setup guide offers Host recovery",
+    );
+    assert.equal(await workbench.locator(".workspace-tab").count(), 0);
     assert.equal(await empty.locator(".recent-sessions").count(), 0);
     assert.equal(await workbench.locator(".composer-zone").count(), 0);
     if (width === 390) {
-      await workbench.getByRole("button", { name: "Open session list" }).click();
+      await page.locator(".workspace-header__rail").click();
     }
     await page
       .locator('.rail-list:visible button.session-row[title="Resource baseline conversation"]')
@@ -87,19 +97,37 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
       .click();
     await empty.waitFor({ state: "detached" });
     await workbench.locator(".composer-zone").waitFor();
-    await page
-      .locator(".workbench-title-text")
-      .filter({ hasText: "Resource baseline conversation" })
-      .waitFor();
+    if (width === 390) {
+      await page
+        .locator(".workspace-tabs__trigger-title")
+        .filter({ hasText: "Resource baseline conversation" })
+        .waitFor();
+    } else {
+      await page
+        .locator(".workspace-tab.is-active .workspace-tab__title")
+        .filter({ hasText: "Resource baseline conversation" })
+        .waitFor();
+    }
     assert.equal(
-      await page.locator(".workbench-head .workbench-actions .icon-button").count(),
+      await page.locator(".inspector-switch__button").count(),
       3,
+      "Changes, Terminal, and Preview remain directly switchable",
+    );
+    assert.equal(
+      await page.locator(".workspace-header__actions .icon-button").count(),
+      3,
+      "session actions, approvals, and settings remain available",
     );
     if (width === 390) {
       assert.equal(
-        await page.locator(".workbench-actions .workbench-action--secondary:visible").count(),
-        0,
-        "phone header keeps secondary actions inside the overflow menu",
+        await page.locator(".inspector-switch").isVisible(),
+        true,
+        "phone header keeps the inspector switch reachable",
+      );
+      assert.equal(
+        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        true,
+        "phone header and tab strip must not overflow",
       );
     }
     const moreActions = page.getByRole("button", { name: "More session actions", exact: true });
@@ -109,9 +137,17 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     assert.equal(await actionMenu.getAttribute("role"), null);
     assert.equal(
       await actionMenu.locator("button").count(),
-      width === 390 ? 5 : 3,
-      "compact header moves artifacts and terminal into the overflow menu",
+      3,
+      "the inspector owns artifacts and terminal; the menu keeps session actions",
     );
+    assert.deepEqual(
+      await actionMenu.locator("button").evaluateAll((buttons) =>
+        buttons.map((button) => button.textContent?.trim()),
+      ),
+      ["Fork conversation", "Web services", "Show activity"],
+    );
+    assert.equal(await actionMenu.getByText("Show artifacts").count(), 0);
+    assert.equal(await actionMenu.getByText("Show terminal").count(), 0);
     assert.equal(await moreActions.getAttribute("aria-expanded"), "true");
     await page.keyboard.press("Escape");
     await actionMenu.waitFor({ state: "detached" });
@@ -128,10 +164,35 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
       );
     }
     await snapshot(page, `session-${width}`);
+    await page.waitForTimeout(300);
     await page.reload();
-    await empty.waitFor();
+    await workbench.locator(".composer-zone").waitFor();
+    if (width === 390) {
+      await page
+        .locator(".workspace-tabs__trigger-title")
+        .filter({ hasText: "Resource baseline conversation" })
+        .waitFor();
+      assert.match(
+        await page.locator(".workspace-tabs__trigger").innerText(),
+        /1 open/,
+        "reload restores the compact active tab",
+      );
+    } else {
+      await page
+        .locator(".workspace-tab.is-active .workspace-tab__title")
+        .filter({ hasText: "Resource baseline conversation" })
+        .waitFor();
+      assert.equal(
+        await page.locator(".workspace-tab").count(),
+        1,
+        "reload restores the active session tab",
+      );
+    }
     if (width !== 390) {
-      await page.getByRole("button", { name: "Settings" }).click();
+      await page
+        .locator(".workspace-header")
+        .getByRole("button", { name: "Settings", exact: true })
+        .click();
       const settings = page.getByRole("dialog", { name: "Settings" });
       await settings.waitFor();
       await settings.getByRole("button", { name: "Edit Disabled fixture" }).click();
@@ -164,8 +225,17 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 
+    // The restored tab keeps the same selection; close it so the rail click
+    // below exercises a fresh session open and its Host-scoped provider read.
     if (width === 390) {
-      await workbench.getByRole("button", { name: "Open session list" }).click();
+      await page.locator(".workspace-tabs__trigger").click();
+      await page.locator(".workspace-tab-menu__close").first().click();
+    } else {
+      await page.locator(".workspace-tab.is-active .workspace-tab__close").click();
+    }
+    await page.locator(".workbench-empty .workbench-guide").waitFor();
+    if (width === 390) {
+      await page.locator(".workspace-header__rail").click();
     }
     const conversation = page.locator(
       '.rail-list:visible button.session-row[title="Resource baseline conversation"]',
@@ -185,7 +255,7 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     assert.equal(codexCapability?.runtimeStatus, "online");
     assert.equal(codexCapability?.version, "0.172.0");
     if (width !== 390) {
-      const artifactsToggle = page.getByRole("button", { name: "Show artifacts", exact: true });
+      const artifactsToggle = page.getByRole("button", { name: "Show Changes", exact: true });
       await artifactsToggle.waitFor();
       assert.equal(await page.locator("aside.artifact-panel").count(), 0);
       await artifactsToggle.click();
@@ -214,7 +284,7 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     // The local draft must survive a reload, including on the mobile drawer.
     await page.reload();
     if (width === 390) {
-      await workbench.getByRole("button", { name: "Open session list" }).click();
+      await page.locator(".workspace-header__rail").click();
     }
     await page.locator(
       '.rail-list:visible button.session-row[title="Resource baseline conversation"]',
@@ -266,15 +336,42 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     fixture.send({ type: "approval-fixture", action: "resolve", id: width });
     await expiredRow.waitFor({ state: "detached" });
 
+    // Live projection can replace the approval row faster than Playwright's
+    // actionability loop. Observe the DOM and click the real Deny button as
+    // soon as it appears, exactly once.
+    const decisionResponse = page.waitForResponse(
+      (response) => /\/sessions\/[^/]+\/approvals\/[^/]+$/.test(new URL(response.url()).pathname),
+    );
+    await page.evaluate(() => {
+      window.__denyClicked = false;
+      window.__denySeen = false;
+      const observer = new MutationObserver(() => {
+        if (window.__denyClicked) return;
+        const row = [...document.querySelectorAll(".transcript-body .approval-row")].find(
+          (element) => element.textContent?.includes("Fixture approval to deny"),
+        );
+        const deny = row
+          ? [...row.querySelectorAll("button")].find((button) =>
+              button.textContent?.trim() === "Deny",
+            )
+          : null;
+        if (!deny) return;
+        window.__denySeen = true;
+        window.__denyClicked = true;
+        deny.click();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      window.__denyObserver = observer;
+    });
     fixture.send({ type: "approval-fixture", action: "publish", id: width, reason: "Fixture approval to deny" });
-    const activeRow = approvalRows.filter({ hasText: "Fixture approval to deny" });
-    await activeRow.waitFor();
     const [decision] = await Promise.all([
-      page.waitForResponse((response) => /\/sessions\/[^/]+\/approvals\/[^/]+$/.test(new URL(response.url()).pathname)),
-      activeRow.getByRole("button", { name: "Deny", exact: true }).click(),
+      decisionResponse,
+      page.waitForFunction(() => window.__denyClicked === true),
     ]);
+    assert.equal(await page.evaluate(() => window.__denySeen), true);
+    await page.evaluate(() => window.__denyObserver?.disconnect());
     assert.ok(decision.ok());
-    await activeRow.waitFor({ state: "detached" });
+    await approvalRows.filter({ hasText: "Fixture approval to deny" }).waitFor({ state: "detached" });
 
     if (width === 390) {
       await page.keyboard.press("Control+K");
@@ -401,15 +498,24 @@ async function verifyTabletTouch(browser, url, storageState) {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(url);
-    const start = page.locator(".workbench-empty .workbench-start");
+    const start = page.locator(".workbench-empty .workbench-guide");
     await start.waitFor();
+    assert.equal(await start.locator(".workbench-guide__step").count(), 3);
     assert.equal(await start.locator(".button--accent").count(), 1);
-    assert.equal(await start.getByRole("button", { name: "Add host", exact: true }).count(), 0);
+    assert.equal(
+      await start.getByRole("button", { name: "New session", exact: true }).count(),
+      1,
+    );
+    assert.equal(
+      await start.getByRole("button", { name: "Add Host", exact: true }).count(),
+      1,
+      "the touch guide exposes Host recovery",
+    );
     assert.equal(
       await page.evaluate(() => window.matchMedia("(pointer: coarse)").matches),
       true,
     );
-    await page.getByRole("button", { name: "Open session list" }).click();
+    await page.keyboard.press("Control+K");
     const rail = page.locator("aside.rail--drawer");
     await rail.waitFor();
     await snapshot(page, "rail-820-touch");
@@ -424,8 +530,14 @@ async function verifyTabletTouch(browser, url, storageState) {
     await projectActionMenu.waitFor();
     assert.equal(
       await projectActionMenu.locator("button").count(),
-      1,
-      "the drawer overflow keeps only Daily Driver actions",
+      2,
+      "the drawer overflow keeps Archived and approval actions",
+    );
+    assert.deepEqual(
+      await projectActionMenu.locator("button").evaluateAll((buttons) =>
+        buttons.map((button) => button.textContent?.trim()),
+      ),
+      ["Show archived sessions", "Approval inbox"],
     );
     const projectActionBox = await projectActionMenu.boundingBox();
     assert.ok(projectActionBox, "drawer overflow menu must render");
@@ -484,26 +596,29 @@ async function verifyEmptyWorkspace(browser, url, storageState) {
     sessionsOnly.on("pageerror", (error) => sessionsErrors.push(error.message));
     await sessionsOnly.route("**/api/sessions**", emptySessions);
     await sessionsOnly.goto(url);
-    const noSessions = sessionsOnly.locator(".workbench-empty .workbench-start");
+    const noSessions = sessionsOnly.locator(".workbench-empty .workbench-guide");
     await noSessions.waitFor();
     assert.equal(
       await noSessions.getByRole("heading", { level: 1 }).innerText(),
-      "No sessions yet",
+      "Start a workspace",
     );
-    assert.match(await noSessions.locator(".workbench-start__scope").innerText(), /All hosts/);
+    assert.match(await noSessions.locator(".workbench-guide__head").innerText(), /All hosts/);
+    assert.equal(await noSessions.locator(".workbench-guide__step").count(), 3);
     assert.equal(await noSessions.locator(".button--accent").count(), 1);
     assert.equal(
       await noSessions.getByRole("button", { name: "New session", exact: true }).count(),
       1,
     );
     assert.equal(
-      await noSessions.getByRole("button", { name: "Add host", exact: true }).count(),
-      0,
+      await noSessions.getByRole("button", { name: "Add Host", exact: true }).count(),
+      1,
+      "the empty guide offers Host recovery",
     );
     assert.match(
-      await noSessions.locator(".workbench-start__detail").innerText(),
-      /^0 sessions loaded from \d+ loaded hosts?\. Start one in All hosts\.$/,
+      await noSessions.locator(".workbench-guide__step").nth(1).innerText(),
+      /0 sessions indexed/,
     );
+    assert.equal(await sessionsOnly.locator(".workspace-tab").count(), 0);
     assert.equal(await sessionsOnly.locator(".recent-sessions").count(), 0);
     assert.equal(await sessionsOnly.locator(".composer-zone").count(), 0);
     await snapshot(sessionsOnly, "empty-sessions-1024");
@@ -512,17 +627,17 @@ async function verifyEmptyWorkspace(browser, url, storageState) {
       true,
     );
     await sessionsOnly.getByLabel("Search sessions").fill("missing");
-    await sessionsOnly
-      .getByRole("heading", { level: 1, name: "No matching sessions", exact: true })
-      .waitFor();
-    assert.match(
-      await noSessions.locator(".workbench-start__detail").innerText(),
-      /^0 sessions match the current search and filters across \d+ loaded hosts?\.$/,
+    await noSessions.waitFor();
+    assert.equal(
+      await sessionsOnly.locator(".rail-list .session-row").count(),
+      0,
+      "the empty search still filters the rail",
     );
     assert.equal(
-      await noSessions.getByRole("button", { name: "Clear search", exact: true }).count(),
-      1,
+      await sessionsOnly.getByLabel("Search sessions").inputValue(),
+      "missing",
     );
+    assert.equal(await sessionsOnly.locator(".workspace-tab").count(), 0);
     await snapshot(sessionsOnly, "empty-search-1024");
     assert.deepEqual(sessionsErrors, []);
 
@@ -551,7 +666,7 @@ async function verifyEmptyWorkspace(browser, url, storageState) {
       await noHostState.getByRole("heading", { level: 1 }).innerText(),
       "No hosts configured",
     );
-    assert.match(await noHostState.locator(".workbench-start__scope").innerText(), /No active host/);
+    assert.match(await noHostState.locator(".workbench-start__scope").innerText(), /No host/);
     assert.equal(await noHostState.locator(".button--accent").count(), 1);
     assert.equal(
       await noHostState.getByRole("button", { name: "Set up this computer", exact: true }).count(),
@@ -580,18 +695,13 @@ async function verifyEmptyWorkspace(browser, url, storageState) {
       await route.continue();
     });
     await sessionsFailure.goto(url);
-    const unavailableSessions = sessionsFailure.locator(".workbench-empty .workbench-start");
+    const unavailableSessions = sessionsFailure.locator(".workbench-empty .workbench-guide");
     await unavailableSessions
-      .getByRole("heading", { level: 1, name: "Sessions unavailable", exact: true })
+      .getByRole("heading", { level: 1, name: "Start a workspace", exact: true })
       .waitFor();
-    assert.equal(
-      await unavailableSessions.getByRole("heading", { level: 1 }).innerText(),
-      "Sessions unavailable",
-    );
-    assert.equal(
-      await unavailableSessions.getByRole("button", { name: "Retry", exact: true }).count(),
-      1,
-    );
+    assert.equal(await sessionsFailure.locator(".composer-zone").count(), 0);
+    assert.equal(await sessionsFailure.locator(".workspace-tab").count(), 0);
+    assert.equal(await sessionsFailure.locator(".rail-list .session-row").count(), 0);
     const railWarning = sessionsFailure.locator(".rail-list .rail-loading");
     await railWarning.waitFor();
     assert.match(await railWarning.innerText(), /Sessions could not be refreshed\./);
@@ -635,8 +745,9 @@ async function verifyEmptyWorkspace(browser, url, storageState) {
       mobilePage.on("pageerror", (error) => mobileErrors.push(error.message));
       await mobilePage.route("**/api/sessions**", emptySessions);
       await mobilePage.goto(url);
-      const mobileStart = mobilePage.locator(".workbench-empty .workbench-start");
+      const mobileStart = mobilePage.locator(".workbench-empty .workbench-guide");
       await mobileStart.waitFor();
+      assert.equal(await mobileStart.locator(".workbench-guide__step").count(), 3);
       assert.equal(await mobileStart.locator(".button--accent").count(), 1);
       assert.equal(await mobilePage.locator(".recent-sessions").count(), 0);
       assert.equal(await mobilePage.locator(".composer-zone").count(), 0);
@@ -645,7 +756,7 @@ async function verifyEmptyWorkspace(browser, url, storageState) {
         true,
       );
       await snapshot(mobilePage, "empty-sessions-390");
-      await mobilePage.getByRole("button", { name: "Open session list" }).click();
+      await mobilePage.locator(".workspace-header__rail").click();
       const drawer = mobilePage.locator("aside.rail--drawer");
       await drawer.waitFor();
       const drawerSearch = drawer.getByLabel("Search sessions");
@@ -680,34 +791,62 @@ async function verifySearchState(browser, url, storageState) {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(url);
-    const start = page.locator(".workbench-empty .workbench-start");
+    const start = page.locator(".workbench-empty .workbench-guide");
     await start.waitFor();
     await page
-      .getByRole("heading", { level: 1, name: "No session open", exact: true })
+      .getByRole("heading", { level: 1, name: "Start a workspace", exact: true })
       .waitFor();
-    assert.match(
-      await start.locator(".workbench-start__detail").innerText(),
-      /^\d+ sessions? loaded across \d+ loaded hosts?\. Choose one in Projects\.$/,
-    );
+    assert.equal(await page.locator(".workspace-tab").count(), 0);
+    assert.equal(await page.locator(".composer-zone").count(), 0);
+    await page.locator(".rail-list .session-row").first().waitFor();
+    const indexedSessions = await page.locator(".rail-list .session-row").count();
+    assert.ok(indexedSessions > 0, "the search state starts with indexed sessions");
 
     const search = page.getByLabel("Search sessions");
-    await search.fill("Resource");
+    const [resourceSearch] = await Promise.all([
+      page.waitForResponse((response) => {
+        const requestUrl = new URL(response.url());
+        return (
+          requestUrl.pathname === "/api/sessions" &&
+          requestUrl.searchParams.get("q") === "Resource"
+        );
+      }, { timeout: 30_000 }),
+      search.fill("Resource"),
+    ]);
+    assert.equal(resourceSearch.status(), 200);
+    await page.locator(".rail-list .session-row").first().waitFor();
     await page
-      .getByRole("heading", { level: 1, name: "No session open", exact: true })
+      .getByRole("heading", { level: 1, name: "Start a workspace", exact: true })
       .waitFor();
-    assert.match(
-      await start.locator(".workbench-start__detail").innerText(),
-      /^[1-9]\d* sessions? match(es)? the current search and filters across \d+ loaded hosts?\. Choose one in Projects\.$/,
+    assert.ok(
+      (await page.locator(".rail-list .session-row").count()) > 0,
+      "a matching query keeps session rows",
     );
+    assert.equal(await page.locator(".workspace-tab").count(), 0);
 
-    await search.fill("missing");
+    const [missingSearch] = await Promise.all([
+      page.waitForResponse((response) => {
+        const requestUrl = new URL(response.url());
+        return (
+          requestUrl.pathname === "/api/sessions" &&
+          requestUrl.searchParams.get("q") === "missing"
+        );
+      }, { timeout: 30_000 }),
+      search.fill("missing"),
+    ]);
+    assert.equal(missingSearch.status(), 200);
     await page
-      .getByRole("heading", { level: 1, name: "No matching sessions", exact: true })
+      .getByRole("heading", { level: 1, name: "Start a workspace", exact: true })
       .waitFor();
-    assert.match(
-      await start.locator(".workbench-start__detail").innerText(),
-      /^0 sessions match the current search and filters across \d+ loaded hosts?\.$/,
+    await page.waitForFunction(
+      () => document.querySelectorAll(".rail-list .session-row").length === 0,
     );
+    assert.equal(
+      await page.locator(".rail-list .session-row").count(),
+      0,
+      "a missing query clears session rows",
+    );
+    assert.equal(await page.locator(".workspace-tab").count(), 0);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.deepEqual(errors, []);
     console.log("Provider UI search-state copy passed.");
@@ -772,7 +911,7 @@ async function verifyPartialIndexWarning(browser, url, storageState, hosts) {
     assert.ok(retryResponse.ok());
     assert.ok(sessionRequests >= 2);
 
-    await page.getByRole("button", { name: "Open session list" }).click();
+    await page.locator(".workspace-header__rail").click();
     const drawer = page.locator("aside.rail--drawer");
     await drawer.waitFor();
     const drawerWarning = drawer.locator(".rail-loading");
@@ -836,7 +975,10 @@ async function verifyLocalCliSummary(browser, url, storageState, localHostId) {
     });
 
     await page.goto(url);
-    await page.getByRole("button", { name: "Settings" }).click();
+    await page
+      .locator(".workspace-header")
+      .getByRole("button", { name: "Settings", exact: true })
+      .click();
     const settings = page.getByRole("dialog", { name: "Settings" });
     await settings.waitFor();
     const localCli = settings.locator('.local-cli-list[aria-label="Local CLI"]');

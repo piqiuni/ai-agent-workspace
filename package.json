@@ -40,6 +40,7 @@
     "smoke:codex-ssh-terminal-http": "npm run build:server && node scripts/smoke-codex-ssh-terminal-http.mjs",
     "smoke:observer-ui": "npm run build && node scripts/smoke-codex-observer-ui.mjs",
     "smoke:quick-compose": "npm run build && node scripts/smoke-quick-compose.mjs",
+    "smoke:workspace-tabs": "npm run build && node scripts/smoke-workspace-tabs.mjs",
     "acceptance:windows-install": "node scripts/windows-install-acceptance.mjs",
     "test:windows-install-acceptance": "node --test scripts/windows-install-acceptance.test.mjs",
     "acceptance:tauri-lifecycle": "node scripts/tauri-lifecycle-acceptance.mjs",

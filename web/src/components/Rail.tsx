@@ -1,8 +1,7 @@
-import { useRef, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
-  CircleUserRound,
   ChevronDown,
   ChevronRight,
   CornerDownRight,
@@ -27,7 +26,7 @@ import type {
   User,
 } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
-import { formatRelative } from '../lib/format';
+import { basename, formatRelative } from '../lib/format';
 import { groupProjectSessions } from '../lib/projectGroups';
 import {
   archiveAncestors,
@@ -238,6 +237,17 @@ export function Rail({
               <div className="session-actions__menu rail-actions__menu" id="rail-project-actions-menu">
                 <button
                   type="button"
+                  className={`session-actions__item${archivedView ? ' is-active' : ''}`}
+                  onClick={() => {
+                    setProjectActionsOpen(false);
+                    onArchivedView(!archivedView);
+                  }}
+                >
+                  <Archive size={14} aria-hidden="true" />
+                  <span>{archivedView ? 'Show active sessions' : 'Show archived sessions'}</span>
+                </button>
+                <button
+                  type="button"
                   className="session-actions__item"
                   onClick={() => {
                     setProjectActionsOpen(false);
@@ -266,28 +276,6 @@ export function Rail({
           variant={selectedHostId && selectedSessionId ? 'accent' : 'solid'}
           onClick={() => onNewSession()}
         />
-      </div>
-
-      <div className="rail-providers" role="tablist" aria-label="Session visibility">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={!archivedView}
-          className={`provider-tab${!archivedView ? ' provider-tab--active' : ''}`}
-          onClick={() => onArchivedView(false)}
-        >
-          Active
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={archivedView}
-          className={`provider-tab${archivedView ? ' provider-tab--active' : ''}`}
-          onClick={() => onArchivedView(true)}
-        >
-          <Archive size={12} aria-hidden="true" />
-          Archived
-        </button>
       </div>
 
       <div className="rail-search">
@@ -382,6 +370,19 @@ export function Rail({
             </option>
           ))}
         </select>
+        <button
+          type="button"
+          className={`rail-filters__archive${archivedView ? ' is-active' : ''}`}
+          aria-pressed={archivedView}
+          title={archivedView ? 'Showing archived sessions' : 'Show archived sessions'}
+          onClick={() => onArchivedView(!archivedView)}
+        >
+          <Archive size={12} aria-hidden="true" />
+          <span>{archivedView ? 'Archived sessions' : 'Archived'}</span>
+          <span className="rail-filters__archive-state">
+            {archivedView ? 'On' : 'Off'}
+          </span>
+        </button>
       </div> : null}
 
       <div className="rail-list">
@@ -436,30 +437,27 @@ export function Rail({
         ) : null}
       </div>
 
-      <footer className="rail-foot">
-        <div className="rail-account">
-          <CircleUserRound size={13} aria-hidden="true" />
-          <span className="rail-user">{user.username}</span>
-        </div>
+      <footer className="rail-foot rail-hostbar" aria-label="Host status">
+        <StatusDot status={focusedHost?.status ?? 'unknown'} />
         {hosts.length > 0 ? (
-          <label className="rail-host-scope" title="Host scope">
-            <StatusDot status={focusedHost?.status ?? 'unknown'} />
-            <select
-              value={hostFilter}
-              aria-label="Host"
-              onChange={(event) => onHostFilter(event.target.value)}
-            >
-              <option value="all">All hosts</option>
-              {hosts.map((host) => (
-                <option value={host.id} key={host.id}>
-                  {host.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <select
+            className="rail-hostbar__select"
+            value={hostFilter}
+            aria-label="Host"
+            title={focusedHost?.name ?? 'All hosts'}
+            onChange={(event) => onHostFilter(event.target.value)}
+          >
+            <option value="all">All hosts</option>
+            {hosts.map((host) => (
+              <option value={host.id} key={host.id}>
+                {host.name}
+              </option>
+            ))}
+          </select>
         ) : (
           <span className="muted rail-status">No host</span>
         )}
+        <IconButton icon={Plus} label="Add Host" onClick={onAddHost} />
         <IconButton icon={Settings} label="Settings" onClick={onOpenSettings} />
       </footer>
     </aside>
@@ -517,9 +515,22 @@ export function Rail({
               </div>
 
               {!projectCollapsed &&
-                sessions
-                  .slice(0, 5 + (extraVisible[group.key] ?? 0))
-                  .map(({ host, session }) => {
+                (() => {
+                  const visibleSessions = sessions.slice(
+                    0,
+                    5 + (extraVisible[group.key] ?? 0),
+                  );
+                  const workspaceCounts = new Map<string, number>();
+                  for (const { session } of visibleSessions) {
+                    const key = session.cwd ?? '';
+                    workspaceCounts.set(key, (workspaceCounts.get(key) ?? 0) + 1);
+                  }
+                  let previousWorkspace: string | null = null;
+                  return visibleSessions.map(({ host, session }) => {
+                    const workspaceKey = session.cwd ?? '';
+                    const workspaceLabel = session.cwd ? basename(session.cwd) : 'Chats';
+                    const showWorkspace = workspaceKey !== previousWorkspace;
+                    previousWorkspace = workspaceKey;
                     const key = sessionKey(host.id, session.id);
                     const selected =
                       host.id === selectedHostId && session.id === selectedSessionId;
@@ -536,7 +547,20 @@ export function Rail({
                     const inheritedArchive =
                       archiveAncestors(session).length > 0 || archiveOriginUnresolved(session);
                     return (
-                      <div className="session-row-wrap" key={key}>
+                      <Fragment key={key}>
+                        {showWorkspace ? (
+                          <div className="rail-workspace" title={session.cwd ?? 'No workspace'}>
+                            <Folder size={11} aria-hidden="true" />
+                            <span className="rail-workspace__name">{workspaceLabel}</span>
+                            {session.cwd ? (
+                              <span className="rail-workspace__path">{session.cwd}</span>
+                            ) : null}
+                            <span className="rail-workspace__count">
+                              {workspaceCounts.get(workspaceKey) ?? 0}
+                            </span>
+                          </div>
+                        ) : null}
+                        <div className="session-row-wrap">
                         <button
                           type="button"
                           className={`session-row${selected ? ' session-row--selected' : ''}`}
@@ -612,9 +636,11 @@ export function Rail({
                             <Archive size={13} aria-hidden="true" />
                           )}
                         </button>
-                      </div>
+                        </div>
+                      </Fragment>
                     );
-                  })}
+                  });
+                })()}
               {!projectCollapsed && sessions.length > 5 + (extraVisible[group.key] ?? 0) ? (
                 <button
                   type="button"

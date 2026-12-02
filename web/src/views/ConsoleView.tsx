@@ -34,6 +34,7 @@ import {
   type MediaRef,
   type NewSessionResult,
   type ProviderId,
+  type ServiceInfo,
   type SessionStatus,
   type SessionSummary,
   type Turn,
@@ -49,6 +50,7 @@ import {
 import { attachActivityOpen } from '../lib/activityOpen';
 import {
   asRecord,
+  basename,
   formatDuration,
   normalizeTimestamp,
   readNumber,
@@ -85,6 +87,10 @@ import { Rail } from '../components/Rail';
 import { Transcript } from '../components/Transcript';
 import { TerminalPanel } from '../components/TerminalPanel';
 import { CodexObserverPanel } from '../components/CodexObserverPanel';
+import { ServicePanel } from '../components/ServicePanel';
+import { ServiceTabView } from '../components/ServiceTabView';
+import { WorkspaceHeader, type InspectorMode } from '../components/WorkspaceHeader';
+import { WorkspaceTabBar, type WorkspaceTabItem } from '../components/WorkspaceTabBar';
 import { IconButton, Spinner, StatusDot } from '../components/ui';
 import { HostDialog } from './HostDialog';
 import { ApprovalInboxDialog } from './ApprovalInboxDialog';
@@ -96,6 +102,7 @@ import { NewSessionDialog } from './NewSessionDialog';
 import { ForkDetailsDialog, ForkSessionDialog } from './ForkDialogs';
 import { useHostsData } from './console/useHostsData';
 import { useSessionIndex } from './console/useSessionIndex';
+import { useWorkspaceTabs } from './console/useWorkspaceTabs';
 
 const READ_KEY = 'codex-hub.read.v1';
 
@@ -279,6 +286,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [delegationReview, setDelegationReview] = useState<{ initialId: string | null } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [railCollapsed, setRailCollapsed] = useState(false);
   const [compactHeader, setCompactHeader] = useState(() =>
     window.matchMedia('(max-width: 639px)').matches,
   );
@@ -294,8 +302,12 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [claudeSetup, setClaudeSetup] = useState<ClaudeSetupState | null>(null);
   const [claudeCapabilityReload, setClaudeCapabilityReload] = useState(0);
   const [preview, setPreview] = useState<MediaRef | null>(null);
-  const [panelMode, setPanelMode] = useState<'artifacts' | 'terminal'>('artifacts');
+  const [panelMode, setPanelMode] = useState<InspectorMode>('changes');
   const [servicesOpen, setServicesOpen] = useState(false);
+  const [services, setServices] = useState<ServiceInfo[]>([]);
+  const [cliProbe, setCliProbe] = useState<
+    { status: 'unknown' | 'ready' | 'missing' | 'checking'; detail: string }
+  >({ status: 'unknown', detail: 'Not checked yet' });
   const [readMap, setReadMap] = useState<Record<string, number>>(loadReadMap);
   const [runningStarts, setRunningStarts] = useState<Map<string, number | null>>(new Map());
   const [clock, setClock] = useState(() => Date.now());
@@ -361,6 +373,64 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       }
     : summarizeSessionIndexWarnings(indexWarnings, hosts);
   const attentionCount = attentionBadgeCount(attention);
+  const modalOpen = Boolean(
+    hostDialog ||
+      forkDialog ||
+      newSessionOpen ||
+      inboxOpen ||
+      delegationComposeOpen ||
+      delegationReview ||
+      settingsOpen ||
+      servicesOpen,
+  );
+  const workspaceTabs = useWorkspaceTabs({
+    userId: user.id,
+    hosts,
+    sessions: sessionsByHost,
+    services,
+    modalOpen,
+    shortcuts: true,
+    onNewTab: () => {
+      setSettingsOpen(false);
+      setNewSessionProjectId(null);
+      setNewSessionOpen(true);
+    },
+    stopTab: async (tab) => {
+      if (tab.kind !== 'terminal') return;
+      await (tab.sessionId.startsWith('claude:')
+        ? api.stopClaudeTerminal(tab.hostId, tab.sessionId)
+        : api.stopCodexTerminal(tab.hostId, tab.sessionId));
+    },
+  });
+
+  // Services are read-only preview descriptors. Keeping one shared list avoids
+  // cloning the ServicesDialog state into the tab bar or inspector.
+  useEffect(() => {
+    if (hosts.length === 0) {
+      setServices([]);
+      return;
+    }
+    let active = true;
+    void Promise.all(
+      hosts.map(async (host) => {
+        try {
+          const result = await api.services(host.id);
+          return result.services;
+        } catch {
+          return [];
+        }
+      }),
+    ).then((lists) => {
+      if (active) setServices(lists.flat());
+    });
+    return () => {
+      active = false;
+    };
+  }, [hosts]);
+
+  const activeTabView = workspaceTabs.activeTab;
+  const activeTab = activeTabView?.tab ?? null;
+  const activeTabKind = activeTab?.kind ?? null;
 
   const startResize = (side: 'rail' | 'artifact', event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;
@@ -395,8 +465,9 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   };
 
   const openClaudeTerminal = () => {
-    setPanelMode('terminal');
-    setArtifactOpen(true);
+    if (selectedHostId && selectedSessionId) {
+      workspaceTabs.openTerminal(selectedHostId, selectedSessionId);
+    }
   };
 
   useEffect(() => {
@@ -463,6 +534,47 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       setError(messageOf(cause, 'Could not set up this computer'));
     } finally {
       setLocalSetupBusy(false);
+    }
+  };
+
+  const checkCli = async () => {
+    const host =
+      visibleHosts.find((entry) => entry.kind === 'local' || entry.kind === 'agent') ??
+      visibleHosts[0] ??
+      null;
+    if (!host) {
+      setCliProbe({
+        status: 'missing',
+        detail: 'No Host is available. Set up this computer or add a Host first.',
+      });
+      return;
+    }
+    setCliProbe({ status: 'checking', detail: `Checking ${host.name}...` });
+    try {
+      const result = await api.providerCapabilities(host.id);
+      const available = result.providers.filter(
+        (provider) => provider.availability === 'available',
+      );
+      if (available.length > 0) {
+        setCliProbe({
+          status: 'ready',
+          detail: available
+            .map((provider) =>
+              provider.provider === 'claude-code' ? 'Claude' : provider.provider.toUpperCase(),
+            )
+            .join(' + ') + ` ready on ${host.name}`,
+        });
+      } else {
+        setCliProbe({
+          status: 'missing',
+          detail: `No agent CLI is available on ${host.name}. Install one or set its path.`,
+        });
+      }
+    } catch (cause) {
+      setCliProbe({
+        status: 'missing',
+        detail: messageOf(cause, `Could not check ${host.name}`),
+      });
     }
   };
 
@@ -549,14 +661,29 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   }, [hosts, sessionsByHost]);
 
   useEffect(() => {
-    if (!selectedHostId || !selectedSessionId) {
-      setSession(null);
+    if (
+      !selectedHostId ||
+      !selectedSessionId ||
+      activeTabKind !== 'agent' ||
+      activeTabView?.dormant
+    ) {
       setStructure([]);
       store.reset([]);
       setApprovals([]);
       setStreamPhase('stopped');
       setClaudeDetail(null);
       setClaudeSetup(null);
+      if (activeTabKind === 'terminal') {
+        const indexed =
+          selectedHostId && selectedSessionId
+            ? sessionsByHost.get(selectedHostId)?.find(
+                (entry) => entry.id === selectedSessionId,
+              ) ?? null
+            : null;
+        if (indexed) setSession(indexed);
+      } else if (activeTabKind === 'service' || !selectedHostId || !selectedSessionId) {
+        setSession(null);
+      }
       return;
     }
 
@@ -796,7 +923,15 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       handle?.close();
       markReadSession(key);
     };
-  }, [selectedHostId, selectedSessionId, selectedClaude, store]);
+  }, [
+    selectedHostId,
+    selectedSessionId,
+    selectedClaude,
+    activeTabKind,
+    activeTabView?.dormant,
+    sessionsByHost,
+    store,
+  ]);
 
   // Claude has no structured send path. Only a verified local terminal may be
   // offered; an SSH Host, an unknown descriptor or a failed read stays closed.
@@ -888,9 +1023,10 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     setSelectedSessionId(sessionId);
     setSession(indexed);
     setPreview(null);
-    setPanelMode('artifacts');
+    setPanelMode('changes');
     setDrawerOpen(false);
     setArtifactOpen(false);
+    workspaceTabs.openAgent(hostId, sessionId);
     if (indexed) markIndexedSessionRead(hostId, indexed);
     else markReadSession(sessionKey(hostId, sessionId));
   };
@@ -927,6 +1063,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       next.set(hostId, [indexed, ...existing.filter((entry) => entry.id !== indexed.id)]);
       return next;
     });
+    workspaceTabs.openAgent(hostId, indexed.id);
     markIndexedSessionRead(hostId, indexed);
   };
 
@@ -971,6 +1108,118 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     }
     return set;
   }, [sessionsByHost, readMap]);
+
+  const tabItems: WorkspaceTabItem[] = workspaceTabs.tabs.map((view) => {
+    const { tab } = view;
+    if (tab.kind === 'service') {
+      const service = services.find(
+        (entry) => entry.hostId === tab.hostId && entry.id === tab.serviceId,
+      );
+      return {
+        id: tab.id,
+        kind: tab.kind,
+        title: service?.label ?? `Service ${tab.serviceId.slice(0, 6)}`,
+        running: false,
+        approval: false,
+        dormant: view.dormant,
+      };
+    }
+    const indexed =
+      sessionsByHost.get(tab.hostId)?.find((entry) => entry.id === tab.sessionId) ?? null;
+    return {
+      id: tab.id,
+      kind: tab.kind,
+      title:
+        tab.kind === 'terminal'
+          ? `Terminal · ${indexed?.title || 'session'}`
+          : indexed?.title || 'Untitled session',
+      running: indexed?.status === 'running' || indexed?.status === 'waiting',
+      approval:
+        tab.kind === 'agent' &&
+        tab.sessionId === selectedSessionId &&
+        approvals.length > 0,
+      dormant: view.dormant,
+    };
+  });
+  const currentService =
+    activeTab?.kind === 'service'
+      ? services.find(
+          (entry) =>
+            entry.hostId === activeTab.hostId && entry.id === activeTab.serviceId,
+        ) ?? null
+      : null;
+
+  // A tab is the single source of truth for the open surface. Invalid tabs are
+  // intentionally ignored here; activeWorkspaceTabId already fell back to the
+  // newest live tab, so no SSE stream is opened for an archived or missing one.
+  useEffect(() => {
+    if (!activeTab) {
+      if (workspaceTabs.state.tabs.length === 0 && (selectedHostId || selectedSessionId)) {
+        setSelectedHostId(null);
+        setSelectedSessionId(null);
+        setSession(null);
+        setArtifactOpen(false);
+      }
+      return;
+    }
+    if (activeTab.kind === 'service') {
+      if (selectedHostId !== null || selectedSessionId !== null) {
+        setSelectedHostId(null);
+        setSelectedSessionId(null);
+        setSession(null);
+      }
+      setArtifactOpen(false);
+      return;
+    }
+    if (
+      activeTab.hostId === selectedHostId &&
+      activeTab.sessionId === selectedSessionId
+    ) {
+      return;
+    }
+    const indexed =
+      sessionsByHost.get(activeTab.hostId)?.find(
+        (entry) => entry.id === activeTab.sessionId,
+      ) ?? null;
+    setSelectedHostId(activeTab.hostId);
+    setSelectedSessionId(activeTab.sessionId);
+    if (indexed) setSession(indexed);
+  }, [
+    activeTab,
+    activeTabKind,
+    selectedHostId,
+    selectedSessionId,
+    sessionsByHost,
+    workspaceTabs.state.tabs.length,
+  ]);
+
+  const projectTitle = (() => {
+    if (activeTab?.kind === 'service') {
+      return currentService?.label ?? 'Service preview';
+    }
+    const cwd = session?.cwd ?? null;
+    if (cwd && selectedHostId) {
+      const normalize = (value: string) => value.replace(/\\/g, '/').replace(/\/+$/, '');
+      const target = normalize(cwd);
+      const logical = logicalProjects.find((project) =>
+        project.workspaces.some((workspace) => {
+          if (workspace.hostId !== selectedHostId) return false;
+          const root = normalize(workspace.cwd);
+          return target === root || target.startsWith(`${root}/`);
+        }),
+      );
+      if (logical) return logical.name;
+    }
+    if (session?.projectId) {
+      const named = logicalProjects.find((project) => project.id === session.projectId);
+      if (named) return named.name;
+    }
+    if (cwd) return basename(cwd) || 'Workspace';
+    if (projectFilter !== 'all') {
+      return logicalProjects.find((project) => project.id === projectFilter)?.name ?? 'Selected project';
+    }
+    return 'Workspace';
+  })();
 
   const running = session?.status === 'running';
   const activeTurn = lastRunningTurnView(structure);
@@ -1137,7 +1386,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       setError('This file is outside a registered workspace');
       return;
     }
-    setPanelMode('artifacts');
+    setPanelMode('changes');
     setArtifactOpen(true);
     // Transcript paths are explicit user input, not batch-minted references.
     void api
@@ -1151,7 +1400,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
 
   const openMedia = (media: MediaRef) => {
     setPreview(media);
-    setPanelMode('artifacts');
+    setPanelMode('changes');
     setArtifactOpen(true);
   };
 
@@ -1344,9 +1593,118 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     onOpenSettings: () => setSettingsOpen(true),
   };
 
+  const openServiceTab = (service: ServiceInfo) => {
+    workspaceTabs.openService(service.hostId, service.id);
+    setArtifactOpen(false);
+  };
+
+  const openTerminalTab = () => {
+    const target =
+      activeTab && activeTab.kind !== 'service'
+        ? activeTab
+        : workspaceTabs.tabs
+            .filter((view) => view.tab.kind !== 'service' && !view.dormant)
+            .sort((left, right) => right.tab.lastActiveAt - left.tab.lastActiveAt)[0]
+            ?.tab ?? null;
+    if (target && target.kind !== 'service') {
+      workspaceTabs.openTerminal(target.hostId, target.sessionId);
+    }
+  };
+
+  const showInspector = (mode: InspectorMode) => {
+    setPanelMode(mode);
+    setArtifactOpen(true);
+  };
+
+  const inspectorAvailable: Partial<Record<InspectorMode, boolean>> = {
+    changes: Boolean(session) && !selectedClaude,
+    terminal: Boolean(selectedSessionId),
+    preview: services.length > 0,
+  };
+
+  const sessionActionsNode = session ? (
+    <div className="session-actions">
+      <IconButton
+        id="session-actions-trigger"
+        icon={MoreHorizontal}
+        label="More session actions"
+        aria-expanded={sessionActionsOpen}
+        aria-controls="session-actions-menu"
+        onClick={() => setSessionActionsOpen((open) => !open)}
+      />
+      {sessionActionsOpen ? (
+        <div className="session-actions__menu" id="session-actions-menu">
+          {selectedForkOrigin?.id ? (
+            <button
+              type="button"
+              className="session-actions__item"
+              onClick={() => {
+                setSessionActionsOpen(false);
+                setForkDialog({ kind: 'details', forkId: selectedForkOrigin.id });
+              }}
+            >
+              <GitBranch size={14} aria-hidden="true" />
+              <span>Fork details</span>
+            </button>
+          ) : null}
+          {provider === 'codex' || provider === 'agy' ? (
+            <button
+              type="button"
+              className="session-actions__item"
+              onClick={() => {
+                setSessionActionsOpen(false);
+                if (!selectedHostId) return;
+                setForkDialog({
+                  kind: 'create',
+                  hostId: selectedHostId,
+                  source: {
+                    ...session,
+                    provider,
+                    hostId: selectedHostId,
+                    nativeId:
+                      selectedAgyId ?? session.nativeId ?? selectedSessionId ?? undefined,
+                  },
+                });
+              }}
+            >
+              <GitFork size={14} aria-hidden="true" />
+              <span>Fork conversation</span>
+            </button>
+          ) : null}
+          {!selectedClaude ? (
+            <>
+              <button
+                type="button"
+                className="session-actions__item"
+                onClick={() => {
+                  setSessionActionsOpen(false);
+                  setServicesOpen(true);
+                }}
+              >
+                <Globe size={14} aria-hidden="true" />
+                <span>Web services</span>
+              </button>
+              <button
+                type="button"
+                className="session-actions__item"
+                onClick={() => {
+                  setSessionActionsOpen(false);
+                  setShowActivity((current) => !current);
+                }}
+              >
+                <ListFilter size={14} aria-hidden="true" />
+                <span>{showActivity ? 'Hide activity' : 'Show activity'}</span>
+              </button>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  ) : null;
+
   return (
     <div
-      className="console"
+      className={`console${railCollapsed ? ' console--rail-collapsed' : ''}`}
       style={
         {
           '--rail-width': `${railWidth}px`,
@@ -1395,268 +1753,33 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       ) : null}
 
       <main className="workbench">
-        <header className="workbench-head">
-          <IconButton
-            icon={Menu}
-            label="Open session list"
-            className="mobile-menu"
-            onClick={() => setDrawerOpen(true)}
-          />
-          <div className="workbench-title">
-            {session ? (
-              <>
-                <div className="workbench-title-line">
-                  {provider !== 'codex' ? (
-                    <span className="provider-badge">
-                      {provider === 'agy' ? 'AGY' : 'Claude'}
-                    </span>
-                  ) : null}
-                  <span className="workbench-title-text">{session.title || 'Untitled session'}</span>
-                </div>
-                <div className="workbench-meta">
-                  {selectedHost ? <span>{selectedHost.name}</span> : null}
-                  {session.model ? (
-                    <>
-                      <span className="workbench-meta-sep" aria-hidden="true">·</span>
-                      <span>{session.model}</span>
-                    </>
-                  ) : null}
-                  {session.cwd ? (
-                    <>
-                      <span className="workbench-meta-sep" aria-hidden="true">·</span>
-                      <span title={session.cwd}>{session.cwd}</span>
-                    </>
-                  ) : null}
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="workbench-title-line">
-                  <Folder size={14} aria-hidden="true" />
-                  <span className="workbench-title-text">Projects</span>
-                </div>
-                <div className="workbench-meta">
-                  {hostsLoading
-                    ? 'Loading hosts'
-                    : hostsLoadError && hosts.length === 0
-                      ? 'Hosts unavailable'
-                      : scopeLabel}
-                </div>
-              </>
-            )}
-          </div>
-          <div className="workbench-actions">
-            {streamPhase === 'retrying' || streamPhase === 'connecting' ? (
-              <span className="stream-chip" title="Server event stream">
-                <RefreshCw size={11} aria-hidden="true" className="stream-chip-icon" />
-                {streamPhase === 'retrying'
-                  ? `Reconnecting${streamAttempt > 0 ? ` (${streamAttempt})` : ''}`
-                  : 'Connecting'}
-              </span>
-            ) : null}
-            {session ? (
-              <span
-                className={`session-status session-status--${
-                  running ? 'running' : session.status
-                }`}
-                title={running ? 'Turn running' : 'Session idle'}
-              >
-                <span className="session-status-dot" aria-hidden="true" />
-                <span>
-                  {running
-                    ? `Running ${formatDuration(
-                        Math.max(
-                          0,
-                          clock -
-                            (normalizeTimestamp(
-                              runningStarts.get(
-                                sessionKey(selectedHostId ?? '', selectedSessionId ?? ''),
-                              ),
-                            ) ??
-                              normalizeTimestamp(session.updatedAt) ??
-                              clock),
-                        ),
-                      )}`
-                    : session.status === 'waiting'
-                      ? 'Waiting'
-                      : session.status === 'error'
-                        ? 'Error'
-                        : session.status === 'unknown'
-                          ? 'Unknown'
-                          : 'Idle'}
-                </span>
-              </span>
-            ) : null}
-            {session ? (
-              <>
-                {selectedForkOrigin?.id ||
-                provider === 'codex' ||
-                provider === 'agy' ||
-                !selectedClaude ? (
-                  <div className="session-actions">
-                    <IconButton
-                      id="session-actions-trigger"
-                      icon={MoreHorizontal}
-                      label="More session actions"
-                      aria-expanded={sessionActionsOpen}
-                      aria-controls="session-actions-menu"
-                      onClick={() => setSessionActionsOpen((open) => !open)}
-                    />
-                    {sessionActionsOpen ? (
-                      <div className="session-actions__menu" id="session-actions-menu">
-                        {selectedForkOrigin?.id ? (
-                          <button
-                            type="button"
-                            className="session-actions__item"
-                            onClick={() => {
-                              setSessionActionsOpen(false);
-                              setForkDialog({ kind: 'details', forkId: selectedForkOrigin.id });
-                            }}
-                          >
-                            <GitBranch size={14} aria-hidden="true" />
-                            <span>Fork details</span>
-                          </button>
-                        ) : null}
-                        {provider === 'codex' || provider === 'agy' ? (
-                          <button
-                            type="button"
-                            className="session-actions__item"
-                            onClick={() => {
-                              setSessionActionsOpen(false);
-                              if (!selectedHostId) return;
-                              setForkDialog({
-                                kind: 'create',
-                                hostId: selectedHostId,
-                                source: {
-                                  ...session,
-                                  provider,
-                                  hostId: selectedHostId,
-                                  nativeId:
-                                    selectedAgyId ?? session.nativeId ?? selectedSessionId ?? undefined,
-                                },
-                              });
-                            }}
-                          >
-                            <GitFork size={14} aria-hidden="true" />
-                            <span>Fork conversation</span>
-                          </button>
-                        ) : null}
-                        {!selectedClaude ? (
-                          <>
-                            <button
-                              type="button"
-                              className="session-actions__item"
-                              onClick={() => {
-                                setSessionActionsOpen(false);
-                                setServicesOpen(true);
-                              }}
-                            >
-                              <Globe size={14} aria-hidden="true" />
-                              <span>Web services</span>
-                            </button>
-                            <button
-                              type="button"
-                              className="session-actions__item"
-                              onClick={() => {
-                                setSessionActionsOpen(false);
-                                setShowActivity((current) => !current);
-                              }}
-                            >
-                              <ListFilter size={14} aria-hidden="true" />
-                              <span>{showActivity ? 'Hide activity' : 'Show activity'}</span>
-                            </button>
-                            {compactHeader ? (
-                              <>
-                                <button
-                                  type="button"
-                                  className="session-actions__item"
-                                  onClick={() => {
-                                    setSessionActionsOpen(false);
-                                    if (artifactOpen && panelMode === 'artifacts') {
-                                      setArtifactOpen(false);
-                                      return;
-                                    }
-                                    setPanelMode('artifacts');
-                                    setArtifactOpen(true);
-                                  }}
-                                >
-                                  {artifactOpen && panelMode === 'artifacts' ? (
-                                    <PanelRightClose size={14} aria-hidden="true" />
-                                  ) : (
-                                    <PanelRight size={14} aria-hidden="true" />
-                                  )}
-                                  <span>
-                                    {artifactOpen && panelMode === 'artifacts'
-                                      ? 'Hide artifacts'
-                                      : 'Show artifacts'}
-                                  </span>
-                                </button>
-                                <button
-                                  type="button"
-                                  className="session-actions__item"
-                                  onClick={() => {
-                                    setSessionActionsOpen(false);
-                                    if (artifactOpen && panelMode === 'terminal') {
-                                      setArtifactOpen(false);
-                                      return;
-                                    }
-                                    setPanelMode('terminal');
-                                    setArtifactOpen(true);
-                                  }}
-                                >
-                                  <SquareTerminal size={14} aria-hidden="true" />
-                                  <span>
-                                    {artifactOpen && panelMode === 'terminal'
-                                      ? 'Hide terminal'
-                                      : 'Show terminal'}
-                                  </span>
-                                </button>
-                              </>
-                            ) : null}
-                          </>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
-                {!selectedClaude ? (
-                  <IconButton
-                    icon={artifactOpen && panelMode === 'artifacts' ? PanelRightClose : PanelRight}
-                    label={artifactOpen && panelMode === 'artifacts' ? 'Hide artifacts' : 'Show artifacts'}
-                    variant={artifactOpen && panelMode === 'artifacts' ? 'solid' : 'ghost'}
-                    className="workbench-action--secondary"
-                    onClick={() => {
-                      if (artifactOpen && panelMode === 'artifacts') {
-                        setArtifactOpen(false);
-                        return;
-                      }
-                      setPanelMode('artifacts');
-                      setArtifactOpen(true);
-                    }}
-                  />
-                ) : null}
-                {!selectedClaude || claudeReadiness?.mode === 'ready' ? (
-                  <IconButton
-                    icon={SquareTerminal}
-                    label={
-                      artifactOpen && panelMode === 'terminal' ? 'Hide terminal' : 'Show terminal'
-                    }
-                    variant={artifactOpen && panelMode === 'terminal' ? 'solid' : 'ghost'}
-                    className={!selectedClaude ? 'workbench-action--secondary' : undefined}
-                    onClick={() => {
-                      if (artifactOpen && panelMode === 'terminal') {
-                        setArtifactOpen(false);
-                        return;
-                      }
-                      setPanelMode('terminal');
-                      setArtifactOpen(true);
-                    }}
-                  />
-                ) : null}
-              </>
-            ) : null}
-          </div>
-        </header>
+        <WorkspaceHeader
+          title={projectTitle}
+          railCollapsed={railCollapsed}
+          onToggleRail={() => {
+            if (compactHeader) setDrawerOpen(true);
+            else setRailCollapsed((value) => !value);
+          }}
+          approvalCount={attentionCount}
+          onOpenInbox={() => {
+            setDrawerOpen(false);
+            setInboxOpen(true);
+          }}
+          inspector={panelMode}
+          onInspector={showInspector}
+          inspectorAvailable={inspectorAvailable}
+          onOpenSettings={() => setSettingsOpen(true)}
+          sessionActions={sessionActionsNode}
+        />
+        <WorkspaceTabBar
+          items={tabItems}
+          activeId={workspaceTabs.activeId}
+          compact={compactHeader}
+          onSelect={workspaceTabs.select}
+          onClose={workspaceTabs.close}
+          onNewSession={() => openNewSession()}
+          onOpenTerminal={openTerminalTab}
+        />
 
         {indexWarning && !sessionsLoading ? (
           <div className="workbench-index-warning" title={indexWarning.detail}>
@@ -1678,7 +1801,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           </div>
         ) : null}
 
-        {!selectedSessionId || !selectedHostId ? (
+        {!activeTab ? (
           <div className="workbench-empty">
             {hostsLoading ? (
               <span className="session-loading">
@@ -1706,20 +1829,20 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                   Retry
                 </button>
               </section>
-            ) : hosts.length === 0 || visibleHosts.length === 0 ? (
+            ) : visibleHosts.length === 0 ? (
               <section className="workbench-start" aria-label="Workspace overview">
                 <p className="workbench-start__scope">
                   <Folder size={13} aria-hidden="true" />
                   <span>Projects</span>
                   <span aria-hidden="true">·</span>
                   <Monitor size={13} aria-hidden="true" />
-                  <span>{visibleHosts.length === 0 ? 'No active host' : scopeHostName}</span>
+                  <span>{hosts.length === 0 ? 'No host' : scopeHostName}</span>
                 </p>
                 <h1>{hosts.length === 0 ? 'No hosts configured' : 'No active hosts'}</h1>
                 <p className="workbench-start__detail">
                   {hosts.length === 0
-                    ? 'Set up this computer to use the local Codex runtime, or add a host from Projects.'
-                    : 'Enable a host in Projects, or set up this computer to start a session.'}
+                    ? 'Set up this computer to use the local Codex runtime, or add a host.'
+                    : 'Enable a host, or set up this computer to start a session.'}
                 </p>
                 <button
                   type="button"
@@ -1732,80 +1855,103 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                 </button>
               </section>
             ) : (
-              <section className="workbench-start" aria-label="Workspace overview">
-                <p className="workbench-start__scope">
-                  <Folder size={13} aria-hidden="true" />
-                  <span>Projects</span>
-                  <span aria-hidden="true">·</span>
-                  <Monitor size={13} aria-hidden="true" />
+              <section className="workbench-guide" aria-label="Workspace setup guide">
+                <header className="workbench-guide__head">
+                  <Folder size={14} aria-hidden="true" />
+                  <h1>Start a workspace</h1>
                   <span>{scopeHostName}</span>
-                </p>
-                <h1>
-                  {sessionsLoadError
-                    ? 'Sessions unavailable'
-                    : matchEmpty
-                      ? 'No matching sessions'
-                      : visibleSessionCount > 0
-                        ? 'No session open'
-                        : archivedView
-                          ? 'No archived sessions'
-                          : 'No sessions yet'}
-                </h1>
-                <p className="workbench-start__detail">
-                  {sessionsLoadError
-                    ? 'The session index could not be loaded. Retry to refresh the list.'
-                    : matchEmpty
-                      ? `${loadedSessionLabel} ${matchVerb} the current search and filters across ${loadedHostLabel}.`
-                      : visibleSessionCount > 0
-                        ? hasQuery
-                          ? `${loadedSessionLabel} ${matchVerb} the current search and filters across ${loadedHostLabel}. Choose one in Projects.`
-                          : `${loadedSessionLabel} loaded across ${loadedHostLabel}. Choose one in Projects.`
-                        : archivedView
-                          ? `0 archived sessions across ${loadedHostLabel}.`
-                          : `0 sessions loaded from ${loadedHostLabel}. Start one in ${scopeHostName}.`}
-                </p>
-                {sessionsLoading ? (
-                  <p className="workbench-start__loading">
-                    <Spinner />
-                    Loading sessions
-                  </p>
-                ) : null}
-                {sessionsLoadError ? (
-                  <button
-                    type="button"
-                    className="button button--small button--accent"
-                    onClick={retrySessions}
+                </header>
+                <ol className="workbench-guide__steps">
+                  <li
+                    className={
+                      'workbench-guide__step workbench-guide__step--' + cliProbe.status
+                    }
                   >
-                    Retry
-                  </button>
-                ) : hasSearch ? (
-                  <button
-                    type="button"
-                    className="button button--small button--accent"
-                    onClick={() => setSearch('')}
-                  >
-                    Clear search
-                  </button>
-                ) : filtersActive ? (
-                  <button
-                    type="button"
-                    className="button button--small button--accent"
-                    onClick={clearSessionFilters}
-                  >
-                    Clear filters
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="button button--small button--accent"
-                    onClick={() => setNewSessionOpen(true)}
-                  >
-                    New session
-                  </button>
-                )}
+                    <span className="workbench-guide__index" aria-hidden="true">1</span>
+                    <div className="workbench-guide__copy">
+                      <span className="workbench-guide__title">Detect an agent CLI</span>
+                      <span className="workbench-guide__detail">{cliProbe.detail}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="button button--small"
+                      disabled={cliProbe.status === 'checking'}
+                      onClick={() => void checkCli()}
+                    >
+                      {cliProbe.status === 'checking' ? <Spinner /> : null}
+                      Check CLI
+                    </button>
+                  </li>
+                  <li className="workbench-guide__step">
+                    <span className="workbench-guide__index" aria-hidden="true">2</span>
+                    <div className="workbench-guide__copy">
+                      <span className="workbench-guide__title">Add a project or Host</span>
+                      <span className="workbench-guide__detail">
+                        {hosts.length} host{hosts.length === 1 ? '' : 's'} configured ·{' '}
+                        {visibleSessionCount} session{visibleSessionCount === 1 ? '' : 's'} indexed
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="button button--small"
+                      onClick={() => setHostDialog({ host: null })}
+                    >
+                      Add Host
+                    </button>
+                  </li>
+                  <li className="workbench-guide__step">
+                    <span className="workbench-guide__index" aria-hidden="true">3</span>
+                    <div className="workbench-guide__copy">
+                      <span className="workbench-guide__title">Open your first tab</span>
+                      <span className="workbench-guide__detail">
+                        Pick a session in the rail, or start a new one here.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="button button--small button--accent"
+                      onClick={() => openNewSession()}
+                    >
+                      New session
+                    </button>
+                  </li>
+                </ol>
               </section>
             )}
           </div>
+        ) : activeTabKind === 'service' ? (
+          currentService ? (
+            <ServiceTabView
+              service={currentService}
+              host={hosts.find((entry) => entry.id === currentService.hostId) ?? null}
+              onClose={() => workspaceTabs.close(activeTab.id)}
+            />
+          ) : (
+            <div className="workbench-empty">
+              <section className="workbench-start" aria-label="Service unavailable">
+                <h1>Service unavailable</h1>
+                <p className="workbench-start__detail">
+                  This service is no longer mapped on its Host. Close the tab or reload services.
+                </p>
+                <button
+                  type="button"
+                  className="button button--small"
+                  onClick={() => workspaceTabs.close(activeTab.id)}
+                >
+                  Close tab
+                </button>
+              </section>
+            </div>
+          )
+        ) : activeTabKind === 'terminal' && selectedHostId && selectedSessionId ? (
+          <TerminalPanel
+            hostId={selectedHostId}
+            sessionId={selectedSessionId}
+            cwd={session?.cwd ?? null}
+            hostKind={selectedHost?.kind ?? null}
+            provider={selectedClaude ? 'claude-code' : 'codex'}
+            onClose={() => workspaceTabs.close(activeTab.id)}
+          />
         ) : sessionLoading && structure.length === 0 ? (
           <div className="workbench-empty">
             <span className="session-loading">
@@ -1817,8 +1963,8 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           <>
             {showActivity && !selectedClaude ? (
               <CodexObserverPanel
-                hostId={selectedHostId}
-                threadId={selectedSessionId}
+                hostId={selectedHostId ?? ''}
+                threadId={selectedSessionId ?? ''}
                 enabled={provider === 'codex'}
               />
             ) : null}
@@ -1835,7 +1981,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           </>
         )}
 
-        {selectedClaude ? (
+        {selectedClaude && activeTabKind === 'agent' ? (
           <div
             className={`composer-readonly${
               claudeReadiness && claudeReadiness.mode !== 'ready'
@@ -1898,7 +2044,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               </span>
             )}
           </div>
-        ) : selectedHostId && selectedSessionId ? (
+        ) : activeTabKind === 'agent' && selectedHostId && selectedSessionId ? (
           <Composer
             hostId={selectedHostId}
             sessionId={selectedSessionId}
@@ -1913,7 +2059,10 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         ) : null}
       </main>
 
-      {artifactOpen && session && (!selectedClaude || panelMode === 'terminal') ? (
+      {artifactOpen &&
+      (panelMode === 'preview'
+        ? true
+        : session && (!selectedClaude || panelMode === 'terminal')) ? (
         <>
           <div
             className={`pane-splitter pane-splitter--artifact${
@@ -1923,16 +2072,24 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             aria-label="Resize artifacts panel"
             onPointerDown={(event) => startResize('artifact', event)}
           />
-          {panelMode === 'terminal' ? (
+          {panelMode === 'preview' ? (
+            <ServicePanel
+              services={services}
+              hosts={hosts}
+              activeServiceId={activeTab?.kind === 'service' ? activeTab.serviceId : null}
+              onOpenService={openServiceTab}
+              onClose={() => setArtifactOpen(false)}
+            />
+          ) : panelMode === 'terminal' ? (
             <TerminalPanel
               hostId={selectedHostId}
               sessionId={selectedSessionId}
-              cwd={session.cwd}
+              cwd={session?.cwd ?? null}
               hostKind={selectedHost?.kind ?? null}
               provider={selectedClaude ? 'claude-code' : 'codex'}
               onClose={() => setArtifactOpen(false)}
             />
-          ) : (
+          ) : session ? (
             <ArtifactPanel
               session={session}
               hostId={selectedHostId}
@@ -1946,7 +2103,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               onApprovalDecision={(approval, decision) => void decideApproval(approval, decision)}
               onClose={() => setArtifactOpen(false)}
             />
-          )}
+          ) : null}
         </>
       ) : null}
 
@@ -2016,6 +2173,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               ]);
               return next;
             });
+            workspaceTabs.openAgent(hostId, createdSession.id);
             markIndexedSessionRead(hostId, createdSession);
           }}
         />

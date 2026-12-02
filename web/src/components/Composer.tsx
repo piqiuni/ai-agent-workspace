@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from
 import {
   ArrowRight,
   AtSign,
+  Bot,
   ChevronUp,
   FileCode2,
   ImagePlus,
@@ -845,6 +846,12 @@ export function Composer({
           onKeyDown={onKeyDown}
         />
         <div className="composer-tools">
+          <span className="composer-chip composer-chip--provider" title="Provider for the next turn">
+            <Bot size={12} aria-hidden="true" />
+            <span className="composer-chip-label">
+              {provider === 'agy' ? 'AGY' : 'Codex'}
+            </span>
+          </span>
           {!isAgy ? (
             <>
               <IconButton
