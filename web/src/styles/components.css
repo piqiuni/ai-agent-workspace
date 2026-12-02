@@ -304,9 +304,9 @@
 }
 
 .icon-button:disabled {
-  color: var(--faint);
+  color: var(--disabled-text);
   cursor: default;
-  opacity: 0.55;
+  opacity: 1;
 }
 
 .icon-button__badge {
@@ -375,9 +375,9 @@
 }
 
 .button:disabled {
-  color: var(--faint);
+  color: var(--disabled-text);
   cursor: default;
-  opacity: 0.58;
+  opacity: 1;
 }
 
 .button--small {
@@ -7108,7 +7108,7 @@ body {
 .composer-actions .icon-button--accent:disabled {
   border-color: var(--line);
   background: transparent;
-  color: var(--faint);
+  color: var(--disabled-text);
   opacity: 1;
 }
 
@@ -7923,7 +7923,8 @@ body {
 }
 
 .inspector-switch__button:disabled {
-  opacity: 0.35;
+  color: var(--disabled-text);
+  opacity: 1;
 }
 
 .workspace-tabs {

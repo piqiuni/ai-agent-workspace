@@ -20,6 +20,7 @@ import {
   loadThemeMode,
   resolveThemeMode,
   setThemeMode,
+  terminalTheme,
 } from '../src/lib/prefs';
 import { configureDesktopBridge, createBrowserDesktopBridge } from '../src/lib/desktop';
 import { applyLocalHostSetup } from '../src/lib/localSetup';
@@ -38,9 +39,9 @@ const { NewSessionDialog } = await import('../src/views/NewSessionDialog');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const artifacts = path.resolve(here, '../../artifacts/light-theme-interactions-20261202');
-const styles = ['theme.css', 'components.css']
-  .map((name) => fs.readFileSync(path.join(here, '../src/styles', name), 'utf8'))
-  .join('\n');
+const themeCss = fs.readFileSync(path.join(here, '../src/styles/theme.css'), 'utf8');
+const componentCss = fs.readFileSync(path.join(here, '../src/styles/components.css'), 'utf8');
+const styles = [themeCss, componentCss].join('\n');
 
 const host: Host = {
   id: 'studio-host',
@@ -267,6 +268,84 @@ function runBootTheme(stored: string | null, prefersLight: boolean) {
   return { theme: root.dataset.theme, colorScheme: root.style.colorScheme, meta: meta.content };
 }
 
+function lightTokens(): string {
+  return themeCss.match(/:root\[data-theme="light"\]\s*\{([\s\S]*?)\}/)?.[1] ?? '';
+}
+
+function tokenValue(block: string, name: string): string {
+  return block.match(new RegExp(`${name}:\\s*([^;]+);`))?.[1].trim() ?? '';
+}
+
+function luminance(value: string): number {
+  const match = value.match(/^#([0-9a-f]{6})$/i);
+  assert.ok(match, `expected a six-digit hex color, got ${value}`);
+  const channels = [0, 2, 4].map((offset) => {
+    const channel = Number.parseInt(match[1].slice(offset, offset + 2), 16) / 255;
+    return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+}
+
+function contrastRatio(first: string, second: string): number {
+  const a = luminance(first);
+  const b = luminance(second);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+test('light theme uses the approved neutral palette and semantic CSS only', () => {
+  const light = lightTokens();
+  assert.equal(tokenValue(light, '--rail'), '#f4f4f5');
+  assert.equal(tokenValue(light, '--bg'), '#ffffff');
+  assert.equal(tokenValue(light, '--raised'), '#f8f8fa');
+  assert.equal(tokenValue(light, '--hover'), '#eceef1');
+  assert.equal(tokenValue(light, '--line'), 'rgba(0, 0, 0, 0.08)');
+  assert.equal(tokenValue(light, '--line-strong'), 'rgba(0, 0, 0, 0.15)');
+  assert.equal(tokenValue(light, '--text'), '#18181b');
+  assert.equal(tokenValue(light, '--muted'), '#63636e');
+  assert.doesNotMatch(componentCss, /#[0-9a-f]{3,8}\b|rgba?\(/i);
+});
+
+test('light theme disabled and status colors meet WCAG AA contrast', () => {
+  const light = lightTokens();
+  for (const [foreground, background] of [
+    ['--disabled-text', '--disabled-bg'],
+    ['--muted', '--bg'],
+    ['--danger-text', '--bg'],
+    ['--ok-text', '--bg'],
+    ['--warn-text', '--bg'],
+  ]) {
+    const ratio = contrastRatio(tokenValue(light, foreground), tokenValue(light, background));
+    assert.ok(ratio >= 4.5, `${foreground} on ${background} is ${ratio.toFixed(2)}:1`);
+  }
+});
+
+test('xterm theme follows light and dark preferences', () => {
+  const storage = new Map<string, string>();
+  configureDesktopBridge(
+    createBrowserDesktopBridge({
+      localStorage: {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value),
+        removeItem: (key: string) => storage.delete(key),
+      },
+    } as unknown as Window),
+  );
+  setThemeMode('light');
+  assert.deepEqual(terminalTheme(), {
+    background: '#fbfbfc',
+    foreground: '#1f1f24',
+    cursor: '#1f6fd0',
+    selectionBackground: '#d3e6fb',
+  });
+  setThemeMode('dark');
+  assert.deepEqual(terminalTheme(), {
+    background: '#111111',
+    foreground: '#d7d7d7',
+    cursor: '#d7d7d7',
+    selectionBackground: '#36516b',
+  });
+});
+
 test('theme preference persists and system mode follows prefers-color-scheme', () => {
   const storage = new Map<string, string>();
   configureDesktopBridge(
@@ -299,7 +378,7 @@ test('the boot script applies theme and theme-color before React mounts', () => 
   assert.deepEqual(runBootTheme(null, true), {
     theme: 'light',
     colorScheme: 'light',
-    meta: '#f6f6f7',
+    meta: '#ffffff',
   });
   assert.deepEqual(runBootTheme('dark', true), {
     theme: 'dark',
@@ -309,7 +388,7 @@ test('the boot script applies theme and theme-color before React mounts', () => 
   assert.deepEqual(runBootTheme('light', false), {
     theme: 'light',
     colorScheme: 'light',
-    meta: '#f6f6f7',
+    meta: '#ffffff',
   });
 });
 
