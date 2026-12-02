@@ -759,6 +759,12 @@ export interface CodexWorkerMeta {
   endedAt: number | null;
 }
 
+export interface CodexWorkerWorktreeCleanup {
+  cleanedAt: number;
+  branch: string;
+  removed: boolean;
+}
+
 export interface CodexWorkerRun {
   executionId: string;
   delegationId: string;
@@ -770,6 +776,7 @@ export interface CodexWorkerRun {
   endedAt: number | null;
   createdAt: number;
   updatedAt: number;
+  worktreeCleanup: CodexWorkerWorktreeCleanup | null;
   result: {
     summary: string | null;
     changedFiles: string[];

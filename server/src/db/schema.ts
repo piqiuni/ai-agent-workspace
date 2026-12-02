@@ -283,6 +283,7 @@ CREATE TABLE IF NOT EXISTS delegation_runtime_runs (
   adapter_version TEXT,
   capability_evidence_json TEXT,
   result_json TEXT,
+  worktree_cleanup_json TEXT,
   error_code TEXT,
   error TEXT,
   started_at INTEGER,
@@ -358,6 +359,9 @@ CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
   if (!delegationRuntimeColumns.has("capability_evidence_json")) {
     database.exec("ALTER TABLE delegation_runtime_runs ADD COLUMN capability_evidence_json TEXT");
   }
+  if (!delegationRuntimeColumns.has("worktree_cleanup_json")) {
+    database.exec("ALTER TABLE delegation_runtime_runs ADD COLUMN worktree_cleanup_json TEXT");
+  }
 
   // Older databases enforced one runtime row per delegation. Recovery needs a
   // new generation after a terminal/canceled/unknown run, so rebuild the table
@@ -386,6 +390,7 @@ CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
           adapter_version TEXT,
           capability_evidence_json TEXT,
           result_json TEXT,
+          worktree_cleanup_json TEXT,
           error_code TEXT,
           error TEXT,
           started_at INTEGER,
@@ -396,7 +401,7 @@ CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
         INSERT INTO delegation_runtime_runs_v2
           SELECT execution_id, user_id, delegation_id, provider_id, host_id, workspace_id,
                  state, revision, cancel_epoch, native_run_id, adapter_version,
-                 capability_evidence_json, result_json, error_code, error,
+                 capability_evidence_json, result_json, worktree_cleanup_json, error_code, error,
                  started_at, ended_at, created_at, updated_at
           FROM delegation_runtime_runs;
         DROP TABLE delegation_runtime_runs;

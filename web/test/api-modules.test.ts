@@ -63,7 +63,7 @@ const EXPECTED_METHODS = [
   'exec', 'reconcileCodexInput', 'startCodexTerminal', 'stopCodexTerminal',
   'startClaudeTerminal', 'stopClaudeTerminal',
   'workers', 'worker', 'startWorker', 'workerLog', 'cancelWorker', 'reinjectWorkerSummary',
-  'workerSupervisor', 'setWorkerSupervisor',
+  'cleanupWorkerWorktree', 'workerSupervisor', 'setWorkerSupervisor',
 ];
 
 const MODULES = {

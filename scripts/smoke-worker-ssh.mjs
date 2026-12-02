@@ -87,6 +87,7 @@ let fixtureState = null;
 let db = null;
 let supervisor = null;
 let workerResult = null;
+let cleanup = null;
 let skipped = false;
 let passed = false;
 let failure = null;
@@ -100,11 +101,13 @@ try {
   const remoteRoot = fixtureState.remoteRoot;
   const sshRunner = createWslRunner({ distro, user: fixtureState.sshUser });
   const serviceRunner = createWslRunner({ distro, user: fixtureState.serviceUser });
+  const repoRoot = path.posix.join(remoteRoot, "repo");
 
   {
     const remoteFixture = `${remoteRoot}/fake-codex-shell`;
     const remoteOk = `${remoteRoot}/fake-ok`;
     const remoteCancel = `${remoteRoot}/fake-cancel`;
+    const remoteWrite = `${remoteRoot}/fake-write`;
     const wrapper = (mode) =>
       `#!/bin/sh\nFAKE_CODEX_WORKER_MODE=${mode} exec sh ${shellQuote(remoteFixture)} "$@"\n`;
     const shellFixture = `#!/bin/sh
@@ -112,10 +115,12 @@ set -u
 mode="\${FAKE_CODEX_WORKER_MODE:-ok}"
 out=""
 cwd=""
+sandbox=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -o) out="$2"; shift 2 ;;
     -C) cwd="$2"; shift 2 ;;
+    -s) sandbox="$2"; shift 2 ;;
     *) shift ;;
   esac
 done
@@ -124,8 +129,18 @@ if [ "$mode" = "cancel" ]; then
   trap 'exit 0' TERM
   while :; do sleep 1; done
 fi
+if [ "$mode" = "write" ] && [ -n "$cwd" ]; then
+  if [ "$sandbox" != "workspace-write" ]; then
+    printf 'worker sandbox=%s\\n' "$sandbox" >&2
+    exit 2
+  fi
+  mkdir -p "$cwd/.ai-agent-workspace"
+  printf 'ssh worker write marker\\n' > "$cwd/.ai-agent-workspace/ssh-worker-write.txt"
+  sleep 1
+fi
 prompt_bytes=$(wc -c)
 printf 'worker cwd=%s\\n' "$cwd"
+printf 'worker sandbox=%s\\n' "$sandbox"
 printf 'worker prompt bytes=%s\\n' "$prompt_bytes"
 printf 'debug api_key=fixture-secret-value\\n'
 printf 'Authorization: Bearer fixture-secret-token\\n'
@@ -151,6 +166,21 @@ exit 0
       `chmod 0755 ${shellQuote(remoteOk)}`,
       `printf '%s' '${Buffer.from(wrapper("cancel")).toString("base64")}' | base64 -d > ${shellQuote(remoteCancel)}`,
       `chmod 0755 ${shellQuote(remoteCancel)}`,
+      `printf '%s' '${Buffer.from(wrapper("write")).toString("base64")}' | base64 -d > ${shellQuote(remoteWrite)}`,
+      `chmod 0755 ${shellQuote(remoteWrite)}`,
+      `repo=${shellQuote(repoRoot)}`,
+      `ssh_user=${shellQuote(fixtureState.sshUser)}`,
+      'case "$repo" in /tmp/aiaw-wsl-sshd-*/repo) ;; *) echo "refusing unsafe repo path" >&2; exit 64 ;; esac',
+      'test ! -e "$repo"',
+      'install -d -m 0700 "$repo"',
+      'git -C "$repo" init -q',
+      'git -C "$repo" config user.email worker-smoke@example.com',
+      'git -C "$repo" config user.name "Worker Smoke"',
+      'printf "fixture\\n" > "$repo/README.md"',
+      'git -C "$repo" add README.md',
+      'git -C "$repo" commit -q -m initial',
+      'git -C "$repo" branch -M main',
+      'chown -R "$ssh_user" "$repo"',
     ].join("\n");
     const installed = serviceRunner.run(["sh", "-c", installScript], { timeoutMs: 30_000 });
     assert.equal(installed.status, 0, String(installed.stderr ?? "fixture install failed"));
@@ -160,6 +190,7 @@ exit 0
     db = await import("../server/dist/db.js");
     supervisor = await import("../server/dist/delegationSupervisor.js");
     workerResult = await import("../server/dist/delegationWorkerResult.js");
+    cleanup = await import("../server/dist/delegationWorkerCleanup.js");
 
     const userId = "worker-ssh-smoke";
     const agentId = "worker-ssh-agent";
@@ -171,7 +202,7 @@ exit 0
     });
     db.insertAgent(userId, agentId, "Worker SSH planner", "fixture-token-hash");
 
-    function insertDelegation(suffix, codexBin) {
+    function insertDelegation(suffix, codexBin, workspaceRoot = remoteRoot) {
       const delegationId = `worker-ssh-${suffix}`;
       const hostId = `worker-ssh-host-${suffix}`;
       const workspaceId = `worker-ssh-workspace-${suffix}`;
@@ -190,7 +221,7 @@ exit 0
         userId,
         projectId: null,
         hostId,
-        cwd: remoteRoot,
+        cwd: workspaceRoot,
         branch: "main",
         kind: "checkout",
         parentWorkspaceId: null,
@@ -201,7 +232,7 @@ exit 0
         hostId,
         workspaceId,
         localRoot: null,
-        hostRoot: remoteRoot,
+        hostRoot: workspaceRoot,
         state: "verified",
         platform: "posix",
         caseSensitivity: "sensitive",
@@ -217,7 +248,7 @@ exit 0
         targetProviderId: "codex",
         targetHostId: hostId,
         targetWorkspaceId: workspaceId,
-        targetWorkspaceRoot: remoteRoot,
+        targetWorkspaceRoot: workspaceRoot,
         taskPrompt: "ssh worker smoke",
         permission: "workspace",
         acceptanceCommands: [],
@@ -290,6 +321,115 @@ exit 0
       async () => !(await remotePathExists(sshRunner, remoteWorkerDir)),
       "remote worker directory removal",
       15_000,
+    );
+    assert.equal(
+      snapshot.worker?.readonlyFallback,
+      true,
+      "a non-repository SSH workspace must fall back to read-only",
+    );
+    assert.equal(snapshot.worker?.worktree, null);
+
+    const writeDelegationId = insertDelegation("write", remoteWrite, repoRoot);
+    const writeStarted = await supervisor.startCodexWorker(userId, writeDelegationId, {
+      taskPrompt: "ssh worker write smoke",
+    });
+    assert.equal(writeStarted.execution.state, "running");
+    const writeExecutionId = writeStarted.execution.executionId;
+    const writeWorktreePath = path.posix.join(
+      "/tmp",
+      "aiaw-worker-worktrees",
+      `worker-${writeExecutionId}`,
+    );
+    const marker = ".ai-agent-workspace/ssh-worker-write.txt";
+    await waitFor(
+      () => remotePathExists(sshRunner, path.posix.join(writeWorktreePath, marker)),
+      "remote worker marker inside its worktree",
+    );
+    await waitFor(
+      () =>
+        supervisor.getWorkerSnapshot(userId, writeDelegationId)?.execution.state ===
+        "succeeded",
+      "SSH writable worker success",
+    );
+    const writeSnapshot = supervisor.getWorkerSnapshot(userId, writeDelegationId);
+    assert.ok(writeSnapshot);
+    assert.equal(writeSnapshot.worker?.readonlyFallback, false);
+    const worktree = writeSnapshot.worker?.worktree;
+    assert.ok(worktree, "a writable SSH worker must report a remote worktree");
+    assert.match(worktree.branch, /^aiaw\/worker-/);
+    assert.equal(worktree.baseBranch, "main");
+    const writeStdout = supervisor.readWorkerLog(
+      userId,
+      writeDelegationId,
+      writeExecutionId,
+      "stdout",
+    );
+    assert.match(writeStdout.text, /worker sandbox=workspace-write/);
+    assert.ok(
+      worktree.changedFiles.includes(marker),
+      "remote worktree evidence should include the write marker",
+    );
+    assert.ok(
+      writeSnapshot.execution.result?.changedFiles.includes(marker),
+      "the bounded runtime result should carry the remote changed file",
+    );
+    assert.equal(
+      await remotePathExists(sshRunner, path.posix.join(repoRoot, marker)),
+      false,
+      "the source checkout must not contain the worker marker",
+    );
+    assert.equal(
+      await remotePathExists(sshRunner, writeWorktreePath),
+      true,
+      "the remote worktree must persist after success so the user can review it",
+    );
+    const cleaned = await cleanup.cleanupCodexWorkerWorktree(
+      userId,
+      writeDelegationId,
+      writeExecutionId,
+    );
+    assert.equal(cleaned.ok, true);
+    assert.equal(cleaned.branch, worktree.branch);
+    assert.equal(cleaned.removed, true);
+    const cleanedSnapshot = supervisor.getWorkerSnapshot(userId, writeDelegationId);
+    assert.equal(cleanedSnapshot?.execution.worktreeCleanup?.branch, worktree.branch);
+    assert.equal(cleanedSnapshot?.execution.worktreeCleanup?.removed, true);
+    await assert.rejects(
+      () =>
+        cleanup.cleanupCodexWorkerWorktree(userId, writeDelegationId, writeExecutionId),
+      (error) =>
+        error instanceof cleanup.DelegationWorkerCleanupError &&
+        error.status === 409 &&
+        error.code === "already_cleaned",
+    );
+    await waitFor(
+      async () => !(await remotePathExists(sshRunner, writeWorktreePath)),
+      "explicit remote worktree cleanup",
+      15_000,
+    );
+    const branchExists = () => {
+      const probe = sshRunner.run(
+        ["git", "-C", repoRoot, "rev-parse", "--verify", `${worktree.branch}^{commit}`],
+        { timeoutMs: 15_000 },
+      );
+      if (probe.error) throw probe.error;
+      return probe.status === 0;
+    };
+    await waitFor(
+      () => !branchExists(),
+      "remote worker branch removal",
+      15_000,
+    );
+    assert.equal(branchExists(), false, "the remote worker branch should be deleted");
+    const worktreeList = sshRunner.run(
+      ["git", "-C", repoRoot, "worktree", "list", "--porcelain"],
+      { timeoutMs: 15_000 },
+    );
+    if (worktreeList.error) throw worktreeList.error;
+    assert.equal(
+      String(worktreeList.stdout ?? "").includes(writeWorktreePath),
+      false,
+      "the removed worktree should not remain registered",
     );
 
     const cancelDelegationId = insertDelegation("cancel", remoteCancel);

@@ -68,6 +68,18 @@ export const workersApi = {
     );
   },
 
+  async cleanupWorkerWorktree(
+    delegationId: string,
+    executionId: string,
+  ): Promise<{ ok: true; cleanedAt: number; branch: string; removed: boolean }> {
+    return request(
+      `/delegations/${encodeURIComponent(delegationId)}/worker/${encodeURIComponent(
+        executionId,
+      )}/worktree`,
+      { method: 'DELETE' },
+    );
+  },
+
   async workerSupervisor(): Promise<WorkerSupervisorStatus> {
     return request<WorkerSupervisorStatus>('/worker-supervisor');
   },

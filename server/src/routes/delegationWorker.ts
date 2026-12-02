@@ -12,6 +12,10 @@ import {
   startCodexWorker,
 } from "../delegationSupervisor.js";
 import { getDelegation } from "../db.js";
+import {
+  cleanupCodexWorkerWorktree,
+  DelegationWorkerCleanupError,
+} from "../delegationWorkerCleanup.js";
 import { injectSessionText, SessionInjectionError } from "../sessionInjection.js";
 import { WorkspaceScopeError } from "../hostPathScope.js";
 
@@ -31,6 +35,10 @@ function sendError(res: Response, cause: unknown): boolean {
     return true;
   }
   if (cause instanceof SessionInjectionError) {
+    res.status(cause.status).json({ error: cause.message, code: cause.code });
+    return true;
+  }
+  if (cause instanceof DelegationWorkerCleanupError) {
     res.status(cause.status).json({ error: cause.message, code: cause.code });
     return true;
   }
@@ -195,6 +203,24 @@ delegationWorkerRouter.post(
         summary,
       );
       res.json({ ok: true, ...result });
+    } catch (cause) {
+      if (!sendError(res, cause)) throw cause;
+    }
+  },
+);
+
+delegationWorkerRouter.delete(
+  "/delegations/:id/worker/:executionId/worktree",
+  requireUser,
+  async (req: Request, res: Response) => {
+    try {
+      res.json(
+        await cleanupCodexWorkerWorktree(
+          userIdOf(req),
+          String(req.params.id),
+          String(req.params.executionId),
+        ),
+      );
     } catch (cause) {
       if (!sendError(res, cause)) throw cause;
     }

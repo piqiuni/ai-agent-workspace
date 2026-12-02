@@ -44,8 +44,12 @@ import { renderWorkerResult, WORKER_RESULT_VERSION } from "./delegationWorkerRes
 import { injectSessionText } from "./sessionInjection.js";
 import {
   createWorkerWorktree,
+  createRemoteWorkerWorktree,
+  readRemoteWorkerWorktreeEvidence,
   readWorkerWorktreeEvidence,
+  removeRemoteWorkerWorktree,
   removeWorkerWorktree,
+  type WorkerWorktreeEvidence,
   type WorkerWorktreeInfo,
 } from "./delegationWorktree.js";
 
@@ -119,6 +123,7 @@ interface ActiveWorker {
   remoteDir: string | null;
   remotePidPath: string | null;
   host: HostRow;
+  repoRoot: string;
   worktree: WorkerWorktreeInfo | null;
   readonlyFallback: boolean;
   sourceHostId: string | null;
@@ -309,24 +314,16 @@ function workerResult(
   signal: string | null,
   resultText: string | null,
   state: DelegationRuntimeState,
+  worktreeEvidence: WorkerWorktreeEvidence | null,
 ): DelegationRuntimeResult {
   const summary = resultText ? boundedSummary(resultText) : null;
   const tokensUsed =
     parseTokensUsed(worker.stdoutPath) ?? parseTokensUsed(worker.stderrPath);
-  const worktree = worker.worktree
-    ? (() => {
-        try {
-          return readWorkerWorktreeEvidence(worker.worktree.worktreePath);
-        } catch {
-          return { changedFiles: [], diffStat: "", dirty: false };
-        }
-      })()
-    : null;
   const endedAt = Date.now();
   const bounded = boundRuntimeResult(
     {
       summary: summary?.summary ?? null,
-      changedFiles: worktree?.changedFiles ?? [],
+      changedFiles: worktreeEvidence?.changedFiles ?? [],
       artifactRefs: [`worker:${worker.executionId}`],
       errorCode:
         state === "succeeded"
@@ -369,8 +366,8 @@ function workerResult(
             branch: worker.worktree.branch,
             baseBranch: worker.worktree.baseBranch,
             baseCommit: worker.worktree.baseCommit,
-            changedFiles: worktree?.changedFiles ?? [],
-            diffStat: worktree?.diffStat ?? "",
+            changedFiles: worktreeEvidence?.changedFiles ?? [],
+            diffStat: worktreeEvidence?.diffStat ?? "",
           }
         : null,
       readonlyFallback: worker.readonlyFallback,
@@ -382,6 +379,46 @@ function workerResult(
 
 function remoteWorkerDir(executionId: string): string {
   return `/tmp/aiaw-codex-worker-${executionId}`;
+}
+
+async function collectWorkerWorktreeEvidence(
+  worker: ActiveWorker,
+): Promise<WorkerWorktreeEvidence | null> {
+  if (!worker.worktree) return null;
+  try {
+    return worker.host.config.kind === "ssh"
+      ? await readRemoteWorkerWorktreeEvidence(
+          worker.host.config,
+          worker.worktree.worktreePath,
+        )
+      : readWorkerWorktreeEvidence(worker.worktree.worktreePath);
+  } catch (error) {
+    process.stderr.write(
+      `[worker] worktree_evidence_failed execution=${worker.executionId} message=${boundedText(
+        (error as Error).message,
+        300,
+      )}\n`,
+    );
+    return null;
+  }
+}
+
+function cleanupWorkerWorktree(worker: ActiveWorker): void {
+  if (!worker.worktree) return;
+  if (worker.host.config.kind === "ssh") {
+    void removeRemoteWorkerWorktree({
+      config: worker.host.config,
+      repoRoot: worker.repoRoot,
+      worktreePath: worker.worktree.worktreePath,
+      branch: worker.worktree.branch,
+    });
+    return;
+  }
+  removeWorkerWorktree({
+    repoRoot: worker.repoRoot,
+    worktreePath: worker.worktree.worktreePath,
+    branch: worker.worktree.branch,
+  });
 }
 
 function sandboxFor(worktree: WorkerWorktreeInfo | null): string {
@@ -603,13 +640,13 @@ function writeWorkerResultDocument(
   fs.renameSync(temporary, worker.resultPath);
 }
 
-function finalizeWorker(
+async function finalizeWorker(
   worker: ActiveWorker,
   exitCode: number | null,
   signal: string | null,
   resultText: string | null,
   forcedState?: "canceled" | "outcome_unknown",
-): void {
+): Promise<void> {
   if (worker.settled) return;
   if (worker.timeout) {
     clearTimeout(worker.timeout);
@@ -634,15 +671,12 @@ function finalizeWorker(
               signal ? `signal ${signal}` : `code ${exitCode ?? "unknown"}`
             })`;
   const summary = resultText ? boundedSummary(resultText).summary : "";
-  const worktreeEvidence = worker.worktree
-    ? (() => {
-        try {
-          return readWorkerWorktreeEvidence(worker.worktree.worktreePath);
-        } catch {
-          return null;
-        }
-      })()
-    : null;
+  // Shutdown must not wait on a dead Host. The row is already outcome_unknown,
+  // so bounded metadata without changed files is the honest result.
+  const worktreeEvidence =
+    forcedState === "outcome_unknown"
+      ? null
+      : await collectWorkerWorktreeEvidence(worker);
   try {
     writeWorkerResultDocument(worker, {
       version: WORKER_RESULT_VERSION,
@@ -691,7 +725,14 @@ function finalizeWorker(
       nextState: target,
       patch: {
         endedAt,
-        result: workerResult(worker, exitCode, signal, resultText, target),
+        result: workerResult(
+          worker,
+          exitCode,
+          signal,
+          resultText,
+          target,
+          worktreeEvidence,
+        ),
         errorCode:
           target === "succeeded"
             ? null
@@ -709,7 +750,7 @@ function finalizeWorker(
     if (worker.settleRetries < 3) {
       worker.settleRetries += 1;
       const retry = setTimeout(
-        () => finalizeWorker(worker, exitCode, signal, resultText, forcedState),
+        () => void finalizeWorker(worker, exitCode, signal, resultText, forcedState),
         250 * worker.settleRetries,
       );
       retry.unref?.();
@@ -861,14 +902,26 @@ export async function startCodexWorker(
     fail(409, "runtime_state_changed", "worker reservation changed before dispatch");
   }
   let worktree: WorkerWorktreeInfo | null = null;
-  if (host.config.kind === "local" && workspace.kind === "checkout") {
+  if (workspace.kind === "checkout") {
     try {
-      worktree = createWorkerWorktree({
-        repoRoot: verifiedRoot,
-        delegationId,
-        executionId,
-        baseBranch: workspace.branch,
-      });
+      worktree =
+        host.config.kind === "local"
+          ? createWorkerWorktree({
+              repoRoot: verifiedRoot,
+              delegationId,
+              executionId,
+              baseBranch: workspace.branch,
+            })
+          : host.config.kind === "ssh"
+            ? await createRemoteWorkerWorktree({
+                config: host.config,
+                repoRoot: verifiedRoot,
+                delegationId,
+                executionId,
+                baseBranch: workspace.branch,
+                homePath: scope.semantics.homePath,
+              })
+            : null;
     } catch (error) {
       process.stderr.write(
         `[worker] worktree_fallback execution=${executionId} message=${boundedText(
@@ -889,6 +942,7 @@ export async function startCodexWorker(
     remoteDir,
     remotePidPath,
     host,
+    repoRoot: verifiedRoot,
     worktree,
     readonlyFallback: !worktree,
     sourceHostId: delegation.sourceHostId,
@@ -937,13 +991,7 @@ export async function startCodexWorker(
       },
     });
     if (remoteDir) void removeRemoteDir(host, remoteDir);
-    if (worktree) {
-      removeWorkerWorktree({
-        repoRoot: verifiedRoot,
-        worktreePath: worktree.worktreePath,
-        branch: worktree.branch,
-      });
-    }
+    cleanupWorkerWorktree(worker);
     fail(
       502,
       "worker_spawn_failed",
@@ -975,13 +1023,7 @@ export async function startCodexWorker(
       },
     });
     active.delete(executionId);
-    if (worktree) {
-      removeWorkerWorktree({
-        repoRoot: verifiedRoot,
-        worktreePath: worktree.worktreePath,
-        branch: worktree.branch,
-      });
-    }
+    cleanupWorkerWorktree(worker);
     fail(409, "runtime_state_changed", "worker could not enter running state");
   }
   if (Number.isFinite(delegation.timeoutSeconds) && delegation.timeoutSeconds > 0) {
@@ -1002,7 +1044,7 @@ export async function startCodexWorker(
   }
   child.on("error", (error) => {
     worker.prompting = false;
-    finalizeWorker(worker, null, null, null);
+    void finalizeWorker(worker, null, null, null);
   });
   child.on("exit", (exitCode, signal) => {
     void (async () => {
@@ -1011,7 +1053,7 @@ export async function startCodexWorker(
         host.config.kind === "ssh" && remoteDir
           ? await fetchRemoteResult(host, `${remoteDir}/${WORKER_RESULT}`)
           : readBoundedFile(resultPath, SUMMARY_MAX_BYTES * 4);
-      finalizeWorker(worker, exitCode, signal, resultText);
+      await finalizeWorker(worker, exitCode, signal, resultText);
     })();
   });
   return {
@@ -1392,7 +1434,7 @@ export async function stopDelegationSupervisor(
   }
   for (const worker of [...active.values()]) {
     terminateWorker(worker, true);
-    finalizeWorker(worker, null, null, null, "outcome_unknown");
+    await finalizeWorker(worker, null, null, null, "outcome_unknown");
   }
   active.clear();
 }

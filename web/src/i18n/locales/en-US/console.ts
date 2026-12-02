@@ -238,6 +238,8 @@ export const console = {
   'worker.tokensUnknown': 'unknown tokens',
   'worker.logBytes': '{bytes} bytes stdout',
   'worker.worktree': 'Worktree {branch} · {count} files',
+  'worker.worktreeCleanup': 'Clean up worktree',
+  'worker.worktreeCleaned': 'Cleaned up',
   'worker.readonlyFallback': 'This Host/Workspace cannot create a writable Worktree, so this Worker ran read-only.',
   'worker.logs': 'Logs',
   'worker.result': 'result.md',
@@ -267,5 +269,6 @@ export const console = {
   'worker.error.log': 'Could not read worker log',
   'worker.error.copy': 'Could not copy the summary',
   'worker.error.reinject': 'Could not return the summary to the main conversation',
+  'worker.error.cleanupWorktree': 'Could not clean up the worker worktree',
   'worker.error.supervisor': 'Could not change continuous dispatch',
 } as const;

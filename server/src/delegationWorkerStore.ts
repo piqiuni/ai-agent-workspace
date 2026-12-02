@@ -13,6 +13,12 @@ import {
 
 export const CODEX_WORKER_ADAPTER_VERSION = "codex-exec-worker-v1";
 
+export interface CodexWorkerWorktreeCleanup {
+  cleanedAt: number;
+  branch: string;
+  removed: boolean;
+}
+
 export interface CodexWorkerRun {
   executionId: string;
   userId: string;
@@ -26,6 +32,7 @@ export interface CodexWorkerRun {
   nativeRunId: string | null;
   adapterVersion: string | null;
   result: DelegationRuntimeResult | null;
+  worktreeCleanup: CodexWorkerWorktreeCleanup | null;
   errorCode: string | null;
   error: string | null;
   startedAt: number | null;
@@ -46,6 +53,33 @@ function parseResult(value: unknown): DelegationRuntimeResult | null {
   }
 }
 
+function parseWorktreeCleanup(value: unknown): CodexWorkerWorktreeCleanup | null {
+  if (value === null || value === undefined) return null;
+  try {
+    const parsed = JSON.parse(String(value)) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    if (
+      typeof record.cleanedAt !== "number" ||
+      !Number.isSafeInteger(record.cleanedAt) ||
+      record.cleanedAt <= 0 ||
+      typeof record.branch !== "string" ||
+      record.branch.length === 0 ||
+      record.branch.length > 256 ||
+      typeof record.removed !== "boolean"
+    ) {
+      return null;
+    }
+    return {
+      cleanedAt: record.cleanedAt,
+      branch: record.branch,
+      removed: record.removed,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function rowToWorker(row: Record<string, unknown>): CodexWorkerRun {
   return {
     executionId: String(row.execution_id),
@@ -60,6 +94,7 @@ function rowToWorker(row: Record<string, unknown>): CodexWorkerRun {
     nativeRunId: row.native_run_id == null ? null : String(row.native_run_id),
     adapterVersion: row.adapter_version == null ? null : String(row.adapter_version),
     result: parseResult(row.result_json),
+    worktreeCleanup: parseWorktreeCleanup(row.worktree_cleanup_json),
     errorCode: row.error_code == null ? null : String(row.error_code),
     error: row.error == null ? null : String(row.error),
     startedAt: row.started_at == null ? null : Number(row.started_at),
@@ -210,6 +245,44 @@ export function listCodexWorkerRuns(userId: string, limit = 50): CodexWorkerRun[
     unknown
   >[];
   return rows.map(rowToWorker);
+}
+
+/**
+ * Record an explicit cleanup for one terminal Worker run. Cleanup is metadata
+ * only: state and revision are intentionally untouched, and a row that is not
+ * terminal or was already cleaned is never overwritten.
+ */
+export function markCodexWorkerWorktreeCleaned(
+  userId: string,
+  executionId: string,
+  cleanup: CodexWorkerWorktreeCleanup,
+): CodexWorkerRun | null {
+  if (
+    !Number.isSafeInteger(cleanup.cleanedAt) ||
+    cleanup.cleanedAt <= 0 ||
+    !cleanup.branch ||
+    cleanup.branch.length > 256
+  ) {
+    throw new RangeError("invalid worktree cleanup metadata");
+  }
+  const result = db.prepare(
+    `UPDATE delegation_runtime_runs
+     SET worktree_cleanup_json = ?
+     WHERE user_id = ? AND execution_id = ? AND adapter_version = ?
+       AND state IN ('succeeded', 'failed', 'canceled', 'outcome_unknown')
+       AND worktree_cleanup_json IS NULL`,
+  ).run(
+    JSON.stringify({
+      cleanedAt: cleanup.cleanedAt,
+      branch: cleanup.branch,
+      removed: cleanup.removed,
+    }),
+    userId,
+    executionId,
+    CODEX_WORKER_ADAPTER_VERSION,
+  );
+  if (Number(result.changes) !== 1) return null;
+  return getCodexWorkerRun(userId, executionId);
 }
 
 export interface CodexWorkerTransition {

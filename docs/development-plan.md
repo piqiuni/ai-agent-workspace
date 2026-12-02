@@ -954,8 +954,12 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
   `CODEX_HUB_DATA/delegation-worktrees/worker-<execution>` 创建独立
   `aiaw/worker-*` branch，Worker cwd 固定为该 worktree 并使用
   `workspace-write`；结束记录 branch/base/changed files/diff stat，源 checkout
-  不变。非 Git Workspace 与 SSH/WS 可写暂回退 `read-only`，并在 Inspector
-  明确标记，不静默伪称可写；SSH 可写 Worktree 等待后续切片。
+  不变。
+- [x] WP9.1c SSH writable Codex Worker Worktree：POSIX SSH Git checkout 在
+  `<home>/.ai-agent-workspace/delegation-worktrees/worker-<execution>`（无 home
+  时用 `/tmp/aiaw-worker-worktrees`）创建远端 `aiaw/worker-*` Worktree，
+  Worker cwd 固定为该远端 Worktree 并使用 `workspace-write`；结束后保留供
+  审阅。非 Git/WS 明确回退 `read-only` 并在 Inspector 标记。
 - [ ] WP9.2 写权限以工作区/操作 API 执行限制落实，短期 token 仅作身份凭据，不当作沙盒。
 - [x] WP9.2a fixture 写权限与 token 分离：`readonly` 在创建 run 前拒绝；`workspace`/`full` 暂共享同一 Worktree 写边界；token 只作执行身份，不参与路径授权，也不返回给 GET receipt。
 - [ ] WP9.3 独立执行 lint/unit；主 Agent 统一整合 Diff 与冲突，再运行全局验证。执行边界见 [ADR 0010](adr/0010-acceptance-execution-boundary.md)；自由格式 `acceptanceCommands` 在 sandbox runner 前保持 preview-only。
@@ -965,6 +969,10 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
   删除已注册的独立 worktree 与 `aiaw/delegation-*` branch，记录幂等 cleanup
   状态；不包含人工审查、merge/apply、放弃或 Provider 调用。
 - [x] WP9.4b 人工 merge/apply preflight 合同：对 terminal receipt 做只读再校验，明确 `outcome_unknown` 优先于 `blocked`，重复 GET 只重算不持久化；真正的 merge/apply、source checkout 推进、push、放弃与操作日志仍待后续安全切片。
+- [x] WP9.4c Worker Worktree cleanup：`DELETE /api/delegations/:id/worker/:executionId/worktree`
+  只允许 terminal Worker、重新校验 Host/Workspace/verified root，路径由 execution id
+  派生；本地与 SSH 均删除 Worktree+branch，持久化 `worktree_cleanup_json`，
+  二次清理返回 `already_cleaned`。UI 提供显式「清理 Worktree」。
 - [ ] WP9.5 同一文件或目录有依赖的任务串行调度；独立任务可并行。
 - [x] WP9.5a 依赖串行可见合同：队列投影按直接依赖是否 terminal 标记 blocked/ready，并把 queued/running 标为 active、canceled/expired/失败/完成标为 terminal；只作为可观察 contract，不自动排队、不合并、不复用 Worktree。
 

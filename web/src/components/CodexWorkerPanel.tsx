@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bot, Copy, RefreshCw, RotateCcw, Square, Terminal, X } from 'lucide-react';
+import { Bot, Copy, RefreshCw, RotateCcw, Square, Terminal, Trash2, X } from 'lucide-react';
 import {
   api,
   ApiError,
@@ -193,6 +193,22 @@ export function CodexWorkerPanel({
       setError(t('worker.reinjectDone'));
     } catch (cause) {
       setError(messageOf(cause, t('worker.error.reinject')));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cleanupWorktree = async (snapshot: CodexWorkerSnapshot) => {
+    setBusy(true);
+    setError('');
+    try {
+      await api.cleanupWorkerWorktree(
+        snapshot.execution.delegationId,
+        snapshot.execution.executionId,
+      );
+      await refresh();
+    } catch (cause) {
+      setError(messageOf(cause, t('worker.error.cleanupWorktree')));
     } finally {
       setBusy(false);
     }
@@ -479,10 +495,26 @@ export function CodexWorkerPanel({
                         count: snapshot.worker.worktree.changedFiles.length,
                       })}
                     </span>
+                    {snapshot.execution.worktreeCleanup ? (
+                      <span className="field-hint">{t('worker.worktreeCleaned')}</span>
+                    ) : null}
                     {snapshot.worker.worktree.diffStat ? (
                       <pre className="worker-run__diffstat">
                         {snapshot.worker.worktree.diffStat}
                       </pre>
+                    ) : null}
+                    {['succeeded', 'failed', 'canceled', 'outcome_unknown'].includes(
+                      snapshot.execution.state,
+                    ) && !snapshot.execution.worktreeCleanup ? (
+                      <button
+                        type="button"
+                        className="button button--small button--danger"
+                        disabled={busy}
+                        onClick={() => void cleanupWorktree(snapshot)}
+                      >
+                        {busy ? <Spinner /> : <Trash2 size={12} aria-hidden="true" />}
+                        {t('worker.worktreeCleanup')}
+                      </button>
                     ) : null}
                   </div>
                 ) : null}

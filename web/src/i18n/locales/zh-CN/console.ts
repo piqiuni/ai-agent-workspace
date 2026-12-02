@@ -238,6 +238,8 @@ export const console = {
   'worker.tokensUnknown': '未知 tokens',
   'worker.logBytes': '{bytes} 字节 stdout',
   'worker.worktree': 'Worktree {branch} · {count} 个文件',
+  'worker.worktreeCleanup': '清理 Worktree',
+  'worker.worktreeCleaned': '已清理',
   'worker.readonlyFallback': '当前 Host/Workspace 不支持可写 Worktree，本次 Worker 以只读模式运行。',
   'worker.logs': '日志',
   'worker.result': 'result.md',
@@ -267,5 +269,6 @@ export const console = {
   'worker.error.log': '无法读取 Worker 日志',
   'worker.error.copy': '无法复制摘要',
   'worker.error.reinject': '无法把摘要回传主会话',
+  'worker.error.cleanupWorktree': '无法清理 Worker Worktree',
   'worker.error.supervisor': '无法切换连续调度',
 } as const;

@@ -77,11 +77,16 @@ legacy `delegation_runs` 与 structured runtime 仍有双状态机风险。用�
    归一化写入该 schema；解析失败即拒绝，不猜测缺失字段。
 4. Worker 只负责执行和收集证据，不自动 merge、不自动运行全局验收、不修改用户
    的真实 checkout。`readonly` 委派使用 `-s read-only`；`workspace/full`
-   委派必须先在 `CODEX_HUB_DATA/delegation-worktrees` 创建独立 Git Worktree/
-   branch，再在该 worktree 内使用 `workspace-write`。当前只对 local Git
-   checkout 开放；非 Git Workspace 与 SSH/WS 明确回退 `read-only` 并在
-   Inspector 标记，不静默伪称可写；SSH 可写 Worktree 等待后续 WP9.1 切片。
-5. 委派可绑定来源对话（`sourceHostId` / `sourceSessionId`）。Worker 摘要只能
+   委派必须先在受控目录创建独立 Git Worktree/branch，再在该 worktree 内使用
+   `workspace-write`。local checkout 落在 `CODEX_HUB_DATA/delegation-worktrees`；
+   POSIX SSH checkout 落在 `<home>/.ai-agent-workspace/delegation-worktrees`
+   （无 home 时 `/tmp/aiaw-worker-worktrees`）。非 Git Workspace 与 WS/Agent
+   明确回退 `read-only` 并在 Inspector 标记，不静默伪称可写。
+5. 可写 Worktree 在 Worker 终态后保留供人工审阅；只能通过显式
+   `DELETE /api/delegations/:id/worker/:executionId/worktree` 清理。清理必须
+   重新校验 Host/Workspace/verified root，路径由 execution id 派生，二次清理
+   返回 `already_cleaned`。
+6. 委派可绑定来源对话（`sourceHostId` / `sourceSessionId`）。Worker 摘要只能
    作为该对话的一条 user message 回注；不复制 Worker 上下文、不伪造 CLI
    resume，也不把原始 stdout 写入主对话。
 
@@ -205,6 +210,6 @@ legacy `delegation_runs` 与 structured runtime 仍有双状态机风险。用�
   会话展示 Worker 次数、累计 tokens、步数与峰值上下文；缺失保持 unknown。
 - 真实验收：`scripts/smoke-worker-reinject.mjs` 通过 Gateway 真实 `codex exec`
   跑通 Semi-auto 显式回注与 Continuous 自动回注，主会话均收到摘要消息。
-- 边界：真实 Tier-2 开发机长期回收与 SSH/WS 可写 Worker 仍属于后续 WP9.1
-  验收；本地 Git checkout 的 `workspace/full` 委派已通过 WP9.1b 在独立 Git
-  Worktree 内执行，其余目标以明确标记的 `read-only` 回退运行。
+- 边界：本地与 POSIX SSH Git checkout 的 `workspace/full` 委派已在独立 Git
+  Worktree 内执行并可由显式 cleanup 回收；WS/Agent 与非 Git Workspace 以明确
+  标记的 `read-only` 回退运行。真实 Tier-2 长期回收仍待外部验收。
