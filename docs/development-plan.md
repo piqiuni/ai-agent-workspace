@@ -932,7 +932,7 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
 - [x] WP8.8.3 Gateway 托管 `codex exec` Worker：每任务独立目录/进程/日志，stdout 落盘隔离，轮询/流式输出有界；右侧 Worker Inspector 实时查看；结束归一化 `worker-result-v1`（状态、变更文件、命令、测试、失败原因、`tokens used`），解析尾部 `tokens used` 作为成本证据。WP8.8 强制 `-s read-only`；变更文件/测试当前为空数组，不从原始文本猜测。
 - [x] WP8.8.4 双模式调度：默认“一键半自动门禁”，每次 dispatch 需人工确认；显式开启“托管连续调度”时才自动排队，预算为 `maxWorkers`（并行）/`maxRuns`（累计）/`maxTokens`/`maxWallMs`，熔断后停止新任务、保留审计状态。
 - [ ] WP8.8.5 硬约束：不做自定义 Handoff，完全保留各 CLI 原生上下文机制；只在 Tab/顶栏显示轻量步数与上下文水位，`>300k`/`>400k` 平台期变色提醒；**对话级成本归因面板尚未聚合到对话维度**，不从文本猜测 token。
-- [ ] WP8.8.6 验收：单条本地 Codex 路径完成 `reserve → dispatch → running → terminal event → cancel/recover`；WSL 隔离 fixture 覆盖断线与重启；Worker Inspector 1440×900/390×844 无溢出；原始 stdout 只在受控 Inspector 读取，不进入 API 全量响应或日志。**真实 Codex 账号调用与可写 Worker（WP9.1）仍未验收。**
+- [ ] WP8.8.6 验收：单条本地 Codex 路径完成 `reserve → dispatch → running → terminal event → cancel/recover`；WSL 隔离 fixture 覆盖断线与重启；Worker Inspector 1440×900/390×844 无溢出；原始 stdout 只在受控 Inspector 读取，不进入 API 全量响应或日志。**真实 `codex exec` 0.172.0 本机一次性验证通过；Gateway 内真实账号路径、Tier-2 长期回收与可写 Worker（WP9.1）仍未验收。**
 
 **可量化验收：**
 

@@ -193,5 +193,6 @@ legacy `delegation_runs` 与 structured runtime 仍有双状态机风险。用�
 - 上下文水位：rollout `token_count` 映射为 `SessionUsage`，SSE `usage` 事件驱动
   `SessionUsageMetrics`，300k/400k 变色提醒；缺失保持 unknown。
 - 已知残余：对话级成本归因面板只有 supervisor 汇总，尚无按对话聚合；
-  “回传摘要给主会话”仍只有复制/预览；真实 Codex 账号模型调用、真实 Tier-2
-  开发机长期回收、以及可写 Worker（WP9.1 Worktree）未验收。
+  “回传摘要给主会话”仍只有复制/预览；真实 `codex exec` 0.172.0 已做本机
+  一次性验证，但 Gateway 内真实账号路径、真实 Tier-2 开发机长期回收、以及
+  可写 Worker（WP9.1 Worktree）未验收。
