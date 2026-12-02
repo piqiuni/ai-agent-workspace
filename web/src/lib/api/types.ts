@@ -43,6 +43,7 @@ import type {
 } from '../../../../server/src/hostConfigInventory.js';
 import type { SessionUsage, ToolCallInfo } from '../../../../server/src/sessions.js';
 export type { ToolCallInfo } from '../../../../server/src/sessions.js';
+export type { SessionUsage } from '../../../../server/src/sessions.js';
 export type {
   AcpAvailableCommand,
   AcpConfigOption,
@@ -952,6 +953,9 @@ export interface DelegationResponse {
  */
 export interface CreateDelegationInput {
   sourceAgentId: string;
+  /** Optional main conversation binding for summary reinjection and cost attribution. */
+  sourceHostId?: string;
+  sourceSessionId?: string;
   target: {
     providerId: ProviderId;
     hostId: string;

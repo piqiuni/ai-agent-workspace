@@ -78,6 +78,9 @@ legacy `delegation_runs` 与 structured runtime 仍有双状态机风险。用�
 4. Worker 只负责执行和收集证据，不自动 merge、不自动运行全局验收、不修改用户
    的真实 checkout。WP8.8 期间 Worker 强制 `-s read-only`；写操作继续受 WP9.1
    的 Worktree 和人工审查边界约束，WP9.1 落地前不开放可写 Worker。
+5. 委派可绑定来源对话（`sourceHostId` / `sourceSessionId`）。Worker 摘要只能
+   作为该对话的一条 user message 回注；不复制 Worker 上下文、不伪造 CLI
+   resume，也不把原始 stdout 写入主对话。
 
 ### 4. 调度模式与 supervisor 生命周期
 
@@ -176,7 +179,7 @@ legacy `delegation_runs` 与 structured runtime 仍有双状态机风险。用�
   请求；真实 `agy acp` 版本漂移、真实 Tier-2 开发机和长期进程回收仍需用户
   真机反馈。其他 ACP CLI 仍是注册表预留，不作为本阶段可写 Provider。
 
-2026-12-03 阶段 3 / WP8.8 **Review** 已落地首个 Gateway Worker 垂直切片：
+2026-12-03 阶段 3 / WP8.8 **Done** 已落地 Gateway Worker 垂直切片：
 
 - 生命周期：启动显式 `recoverAbandonedDelegationRuntimeRuns()`；shutdown 有界
   `stopDelegationSupervisor(2000)`；`delegation_runtime_runs` 去掉
@@ -190,9 +193,14 @@ legacy `delegation_runs` 与 structured runtime 仍有双状态机风险。用�
 - 预算与恢复：`maxWorkers`（并行）、`maxRuns`（累计）、`maxTokens`、`maxWallMs`
   严格整数校验（400），预算耗尽暂停；重启后 abandoned run 标为
   `outcome_unknown` 且不再占配额，终态委派可重新 reserve。
+- 来源会话：委派创建时可绑定 `sourceHostId` / `sourceSessionId`；
+  `POST /api/delegations/:id/worker/:executionId/reinject` 将裁剪摘要作为真实
+  user message 回注主会话，Semi-auto 由用户显式点击，Continuous 在 Worker
+  成功后自动回注；回注本身不携带 Worker 原始 stdout。
 - 上下文水位：rollout `token_count` 映射为 `SessionUsage`，SSE `usage` 事件驱动
-  `SessionUsageMetrics`，300k/400k 变色提醒；缺失保持 unknown。
-- 已知残余：对话级成本归因面板只有 supervisor 汇总，尚无按对话聚合；
-  “回传摘要给主会话”仍只有复制/预览；真实 `codex exec` 0.172.0 已做本机
-  一次性验证，但 Gateway 内真实账号路径、真实 Tier-2 开发机长期回收、以及
-  可写 Worker（WP9.1 Worktree）未验收。
+  `SessionUsageMetrics`，300k/400k 变色提醒；Worker Inspector 成本归因按来源
+  会话展示 Worker 次数、累计 tokens、步数与峰值上下文；缺失保持 unknown。
+- 真实验收：`scripts/smoke-worker-reinject.mjs` 通过 Gateway 真实 `codex exec`
+  跑通 Semi-auto 显式回注与 Continuous 自动回注，主会话均收到摘要消息。
+- 边界：真实 Tier-2 开发机长期回收与可写 Worker 仍属于后续 WP9.1 验收，
+  不影响 WP8.8 的只读 Worker 合同。

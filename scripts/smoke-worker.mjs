@@ -131,6 +131,8 @@ try {
     method: "POST",
     body: {
       sourceAgentId,
+      sourceHostId: hostId,
+      sourceSessionId: "worker-smoke-thread",
       target: { providerId: "codex", hostId, workspaceId },
       permission: "workspace",
       taskPrompt: "Fixture worker task",
@@ -247,6 +249,18 @@ try {
     await page.locator(".worker-run").first().waitFor();
     assert.match(await page.locator(".worker-run__state").first().innerText(), /succeeded/);
     assert.match(await page.locator(".worker-run__summary").first().innerText(), /fixture result/);
+    assert.match(
+      await page.locator(".worker-cost__session").first().innerText(),
+      /worker-smoke-thread/,
+    );
+    assert.match(
+      await page.locator(".worker-cost__row").first().innerText(),
+      /1 次 Worker/,
+    );
+    assert.ok(
+      (await page.getByRole("button", { name: "回传摘要", exact: true }).count()) > 0,
+      "a bound semi-auto worker should offer summary reinjection",
+    );
     const shot = path.join(root, "artifacts/worker-stage3-20261203/worker-panel-1440.png");
     await mkdir(path.dirname(shot), { recursive: true });
     await page.screenshot({ path: shot });

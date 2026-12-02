@@ -41,6 +41,7 @@ import {
   type CodexWorkerRun,
 } from "./delegationWorkerStore.js";
 import { renderWorkerResult, WORKER_RESULT_VERSION } from "./delegationWorkerResult.js";
+import { injectSessionText } from "./sessionInjection.js";
 
 const WORKER_ROOT_NAME = "delegation-workers";
 const WORKER_STDOUT = "stdout.log";
@@ -104,6 +105,8 @@ interface ActiveWorker {
   remoteDir: string | null;
   remotePidPath: string | null;
   host: HostRow;
+  sourceHostId: string | null;
+  sourceSessionId: string | null;
   startedAt: number;
   startedTokens: number;
   mode: CodexWorkerMode;
@@ -112,6 +115,7 @@ interface ActiveWorker {
   cancelEpoch: number;
   settled: boolean;
   settleRetries: number;
+  reinjected: boolean;
   timeout: NodeJS.Timeout | null;
 }
 
@@ -657,6 +661,31 @@ function finalizeWorker(
   }
   worker.settled = true;
   active.delete(worker.executionId);
+  if (
+    settled &&
+    worker.mode === "continuous" &&
+    nextState === "succeeded" &&
+    !worker.reinjected &&
+    summary &&
+    worker.sourceHostId &&
+    worker.sourceSessionId
+  ) {
+    worker.reinjected = true;
+    void injectSessionText(
+      worker.userId,
+      worker.sourceHostId,
+      worker.sourceSessionId,
+      summary,
+    ).catch((error) => {
+      const controller = continuous.get(worker.userId);
+      if (controller) {
+        controller.paused = true;
+        controller.lastError = `automatic summary return failed: ${
+          error instanceof Error ? error.message : "unknown error"
+        }`;
+      }
+    });
+  }
   if (worker.remoteDir && worker.host.config.kind === "ssh") {
     void removeRemoteDir(worker.host, worker.remoteDir);
   }
@@ -782,6 +811,8 @@ export async function startCodexWorker(
     remoteDir,
     remotePidPath,
     host,
+    sourceHostId: delegation.sourceHostId,
+    sourceSessionId: delegation.sourceSessionId,
     startedAt: now,
     startedTokens: 0,
     mode: options.mode === "continuous" ? "continuous" : "semi-auto",
@@ -801,6 +832,7 @@ export async function startCodexWorker(
     cancelEpoch: 0,
     settled: false,
     settleRetries: 0,
+    reinjected: false,
     timeout: null,
   };
   let child: ChildProcessWithoutNullStreams;

@@ -56,6 +56,18 @@ export const workersApi = {
     );
   },
 
+  async reinjectWorkerSummary(
+    delegationId: string,
+    executionId: string,
+  ): Promise<{ ok: boolean; mode: 'start' | 'queue'; turnId: string | null }> {
+    return request(
+      `/delegations/${encodeURIComponent(delegationId)}/worker/${encodeURIComponent(
+        executionId,
+      )}/reinject`,
+      { method: 'POST' },
+    );
+  },
+
   async workerSupervisor(): Promise<WorkerSupervisorStatus> {
     return request<WorkerSupervisorStatus>('/worker-supervisor');
   },

@@ -756,6 +756,8 @@ export interface SessionReadResult {
 export interface SessionUsage {
   /** Latest turn context usage (`last_token_usage.input_tokens`). */
   used: number | null;
+  /** Highest latest-turn context usage observed in this rollout scan. */
+  peakUsed?: number | null;
   /** Model context window (`model_context_window`). */
   size: number | null;
   /** Cumulative session tokens (`total_token_usage.total_tokens`). */

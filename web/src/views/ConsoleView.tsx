@@ -2299,7 +2299,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             onPointerDown={(event) => startResize('artifact', event)}
           />
           {panelMode === 'worker' ? (
-            <CodexWorkerPanel onClose={() => setArtifactOpen(false)} />
+            <CodexWorkerPanel
+              onClose={() => setArtifactOpen(false)}
+              activeHostId={selectedHostId}
+              activeSessionId={selectedSessionId}
+            />
           ) : panelMode === 'preview' ? (
             <ServicePanel
               services={services}
@@ -2549,6 +2553,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               workspaces={workspaces}
               sessionHostId={selectedHostId}
               sessionProviderId={session?.provider ?? provider}
+              sessionId={selectedSessionId}
               onClose={() => setDelegationComposeOpen(false)}
               onCreated={(delegationId: string) => {
                 setDelegationComposeOpen(false);

@@ -212,6 +212,8 @@ CREATE TABLE IF NOT EXISTS delegations (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   source_agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  source_host_id TEXT,
+  source_session_id TEXT,
   target_provider TEXT NOT NULL,
   target_host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
   target_workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
@@ -500,5 +502,11 @@ CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
   // Task text is review metadata. Runtime start does not reuse it implicitly.
   if (!delegationColumns.has("task_prompt")) {
     database.exec("ALTER TABLE delegations ADD COLUMN task_prompt TEXT NOT NULL DEFAULT ''");
+  }
+  if (!delegationColumns.has("source_host_id")) {
+    database.exec("ALTER TABLE delegations ADD COLUMN source_host_id TEXT");
+  }
+  if (!delegationColumns.has("source_session_id")) {
+    database.exec("ALTER TABLE delegations ADD COLUMN source_session_id TEXT");
   }
 }

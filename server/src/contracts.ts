@@ -486,6 +486,9 @@ export interface DelegationPlan {
   id: string;
   sourceAgentId: string;
   sourceAgentName: string;
+  /** Optional main conversation binding captured when the plan was created. */
+  sourceHostId: string | null;
+  sourceSessionId: string | null;
   targetProviderId: ProviderId;
   targetHostId: string;
   targetWorkspaceId: WorkspaceId;

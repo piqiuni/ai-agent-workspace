@@ -6496,6 +6496,53 @@ body {
   font-weight: 600;
 }
 
+.worker-cost {
+  margin-bottom: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.worker-cost__head,
+.worker-cost__active,
+.worker-cost__meta,
+.worker-cost__row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.worker-cost__head {
+  justify-content: space-between;
+}
+
+.worker-cost__meta,
+.worker-cost__active {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.worker-cost__active {
+  padding: 6px 0;
+  color: var(--text-soft);
+}
+
+.worker-cost__row {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.worker-cost__session {
+  flex: 1 1 100%;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-soft);
+  font-family: var(--mono-font);
+  font-size: var(--fs-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .worker-supervisor label {
   display: inline-flex;
   align-items: center;

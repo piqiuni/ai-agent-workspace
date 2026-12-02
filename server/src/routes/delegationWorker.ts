@@ -11,6 +11,8 @@ import {
   readWorkerLog,
   startCodexWorker,
 } from "../delegationSupervisor.js";
+import { getDelegation } from "../db.js";
+import { injectSessionText, SessionInjectionError } from "../sessionInjection.js";
 import { WorkspaceScopeError } from "../hostPathScope.js";
 
 export const delegationWorkerRouter = express.Router();
@@ -25,6 +27,10 @@ function sendError(res: Response, cause: unknown): boolean {
     return true;
   }
   if (cause instanceof WorkspaceScopeError) {
+    res.status(cause.status).json({ error: cause.message, code: cause.code });
+    return true;
+  }
+  if (cause instanceof SessionInjectionError) {
     res.status(cause.status).json({ error: cause.message, code: cause.code });
     return true;
   }
@@ -140,6 +146,55 @@ delegationWorkerRouter.post(
           String(req.params.executionId),
         ),
       );
+    } catch (cause) {
+      if (!sendError(res, cause)) throw cause;
+    }
+  },
+);
+
+delegationWorkerRouter.post(
+  "/delegations/:id/worker/:executionId/reinject",
+  requireUser,
+  async (req: Request, res: Response) => {
+    const userId = userIdOf(req);
+    const delegationId = String(req.params.id);
+    const executionId = String(req.params.executionId);
+    const snapshot = getWorkerSnapshotById(userId, executionId);
+    if (!snapshot || snapshot.execution.delegationId !== delegationId) {
+      res.status(404).json({ error: "worker run not found", code: "not_found" });
+      return;
+    }
+    if (snapshot.execution.state !== "succeeded") {
+      res.status(409).json({
+        error: "only a succeeded worker can return its summary",
+        code: "worker_not_succeeded",
+      });
+      return;
+    }
+    const delegation = getDelegation(userId, delegationId);
+    if (!delegation?.sourceHostId || !delegation.sourceSessionId) {
+      res.status(409).json({
+        error: "this delegation has no bound source conversation",
+        code: "source_session_missing",
+      });
+      return;
+    }
+    const summary = snapshot.execution.result?.summary?.trim();
+    if (!summary) {
+      res.status(409).json({
+        error: "the worker produced no summary to return",
+        code: "summary_missing",
+      });
+      return;
+    }
+    try {
+      const result = await injectSessionText(
+        userId,
+        delegation.sourceHostId,
+        delegation.sourceSessionId,
+        summary,
+      );
+      res.json({ ok: true, ...result });
     } catch (cause) {
       if (!sendError(res, cause)) throw cause;
     }

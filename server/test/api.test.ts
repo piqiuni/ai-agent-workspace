@@ -3325,6 +3325,8 @@ test("api", async (t) => {
 
   const delegationBody = {
     sourceAgentId: delegationAgent.id,
+    sourceHostId: rpcHostId,
+    sourceSessionId: verifiedSessionId,
     target: {
       providerId: "codex",
       hostId: rpcHostId,
@@ -3349,6 +3351,8 @@ test("api", async (t) => {
       id: string;
       sourceAgentId: string;
       sourceAgentName: string;
+      sourceHostId: string | null;
+      sourceSessionId: string | null;
       targetProviderId: string;
       targetHostId: string;
       targetWorkspaceId: string;
@@ -3369,6 +3373,8 @@ test("api", async (t) => {
   }).delegation;
   assert.equal(plan.sourceAgentId, delegationAgent.id);
   assert.equal(plan.sourceAgentName, "delegation source");
+  assert.equal(plan.sourceHostId, rpcHostId);
+  assert.equal(plan.sourceSessionId, verifiedSessionId);
   assert.equal(plan.targetProviderId, "codex");
   assert.equal(plan.targetHostId, rpcHostId);
   assert.equal(plan.targetWorkspaceId, rpcWorkspaceId);

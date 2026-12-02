@@ -258,8 +258,13 @@ export function scanRolloutInto(
       if (info) {
         const lastUsage = recordOf(info.last_token_usage);
         const totalUsage = recordOf(info.total_token_usage);
+        const used = tokenAmount(lastUsage?.input_tokens);
         state.usage = {
-          used: tokenAmount(lastUsage?.input_tokens),
+          used,
+          peakUsed:
+            used === null
+              ? state.usage?.peakUsed ?? null
+              : Math.max(state.usage?.peakUsed ?? 0, used),
           size: contextWindow(info.model_context_window),
           totalTokens: tokenAmount(totalUsage?.total_tokens),
           steps: 0,

@@ -149,12 +149,14 @@ test("the newest rollout token_count projects a bounded usage snapshot", async (
 
   assert.deepEqual(result.usage, {
     used: 102_986,
+    peakUsed: 102_986,
     size: 1_048_576,
     totalTokens: 104_123,
     steps: 2,
     sampledAt: Date.parse("2026-11-25T00:00:04.000Z"),
   });
   assert.deepEqual(Object.keys(result.usage ?? {}).sort(), [
+    "peakUsed",
     "sampledAt",
     "size",
     "steps",
@@ -240,6 +242,7 @@ test("missing and malformed token_count fields stay null", async () => {
   );
   assert.deepEqual(missing.usage, {
     used: 7,
+    peakUsed: 7,
     size: null,
     totalTokens: 9,
     steps: 0,
@@ -263,6 +266,7 @@ test("missing and malformed token_count fields stay null", async () => {
 
   assert.deepEqual(result.usage, {
     used: null,
+    peakUsed: 7,
     size: null,
     totalTokens: null,
     steps: 0,

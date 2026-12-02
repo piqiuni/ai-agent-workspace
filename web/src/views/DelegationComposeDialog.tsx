@@ -50,6 +50,7 @@ export function DelegationComposeDialog({
   sessionHostId,
   sessionProviderId,
   sessionAgentId,
+  sessionId,
   onClose,
   onCreated,
 }: {
@@ -59,6 +60,7 @@ export function DelegationComposeDialog({
   sessionProviderId: ProviderId | null;
   /** Only pass a resolved Agent; an ambiguous session must fall back to manual selection. */
   sessionAgentId?: string | null;
+  sessionId?: string | null;
   onClose: () => void;
   onCreated: (delegationId: string) => void;
 }) {
@@ -165,7 +167,12 @@ export function DelegationComposeDialog({
     setBusy(true);
     setError('');
     try {
-      const result = await api.createDelegation(buildDelegationCreateInput(draft, t));
+      const result = await api.createDelegation(
+        buildDelegationCreateInput(draft, t, {
+          hostId: sessionHostId,
+          sessionId,
+        }),
+      );
       onCreated(result.delegation.id);
     } catch (cause) {
       setError(messageOf(cause, t('dialog.delegation.error.create')));

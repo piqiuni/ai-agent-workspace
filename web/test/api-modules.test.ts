@@ -62,7 +62,7 @@ const EXPECTED_METHODS = [
   'files', 'fileText', 'mountMedia', 'legacyFileText', 'uploadMedia',
   'exec', 'reconcileCodexInput', 'startCodexTerminal', 'stopCodexTerminal',
   'startClaudeTerminal', 'stopClaudeTerminal',
-  'workers', 'worker', 'startWorker', 'workerLog', 'cancelWorker',
+  'workers', 'worker', 'startWorker', 'workerLog', 'cancelWorker', 'reinjectWorkerSummary',
   'workerSupervisor', 'setWorkerSupervisor',
 ];
 

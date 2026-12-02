@@ -10,17 +10,33 @@
 | M3 · 跨 CLI 编排 | In Progress | 只读 `@` 引用、委派审查/队列投影、runtime 合同与受限入口已实现；ACP、真实 Provider event stream、自动调度与 acceptance runner 未接。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 回归：自动发现 115 个测试文件，`npm test` 725/725，主 chunk 374.15 kB 无 >500 kB 警告、typecheck、build 通过；Windows 0.1.32 候选包隔离验收 14/14。
+- 回归：自动发现 115 个测试文件，`npm test` 726/726，主 chunk 379.46 kB 无 >500 kB 警告、typecheck、build 通过；Windows 0.1.32 候选包隔离验收 14/14。
 - 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。0.1.32 候选包（MSI/NSIS）已在独立 worktree 构建，未做注册安装。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
-- 下一步（2026-12-03 三阶段排期）：WP2.7 主题与交互收口 Done → WP3.7 通用 ACP adapter 与原生 `agy acp` Done → WP8.8 Gateway 托管 Codex Worker、预算熔断与上下文水位 **Review**（剩余对话级成本归因、摘要回注与可写 Worker WP9.1）。三阶段边界见 ADR 0017。
+- 下一步：WP2.7 / WP3.7 / WP8.8 三阶段全部 Done；按初始计划进入 **WP9.1 可写 Worktree 隔离**，它同时解锁可写 Worker 与多 Agent 并行写隔离。
 - 详情与设计取舍：待办见 [development-plan.md](development-plan.md)，原因见 [docs/adr](adr/)。
 
 ## 最近进度
 
 （以下保留最新 20 条原始记录；更早记录见文末归档。）
+
+- 2026-12-03 阶段 3 / WP8.8 完成收口（Done）：
+  - 委派新增 `sourceHostId` / `sourceSessionId` 绑定；`DelegationComposeDialog`
+    从当前会话自动写入，旧库用幂等迁移补列。
+  - 新增 `POST /api/delegations/:id/worker/:executionId/reinject` 与
+    `server/src/sessionInjection.ts`：摘要作为真实 user message 进入来源会话；
+    Semi-auto 由「回传摘要」按钮触发，Continuous 在 Worker 成功后自动回注，
+    失败时暂停控制器并记录原因。
+  - Worker Inspector 新增成本归因：按来源会话聚合 Worker 次数、累计 tokens、
+    步数与峰值上下文；`SessionUsage.peakUsed` 来自 rollout `token_count`，
+    300k/400k 水位仍只做提示。
+  - 真实 Gateway 验证 `scripts/smoke-worker-reinject.mjs`：真实 `codex exec`
+    Semi-auto 显式回注与 Continuous 自动回注均让主会话收到 `userMessage`。
+  - 验证：`npm test` 115 文件 726/726、typecheck、build（主包 379.46 kB）；
+    `smoke-worker.mjs` 覆盖成本归因与回传按钮；`smoke-worker-ssh.mjs` 保持通过。
+  - Issue #20 / Project 关闭为 Done；#9 保持 In Progress（WP8 其他切片）。
 
 - 2026-12-03 阶段 3 / WP8.8 Gateway Worker 首切片进入 Review（未关闭）：
   - 生命周期与存储：启动显式 `recoverAbandonedDelegationRuntimeRuns()`，

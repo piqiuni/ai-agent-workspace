@@ -64,6 +64,8 @@ function publicDelegation(delegation: DelegationRow, run = getDelegationRun(dele
     id: delegation.id,
     sourceAgentId: delegation.sourceAgentId,
     sourceAgentName: delegation.sourceAgentName,
+    sourceHostId: delegation.sourceHostId,
+    sourceSessionId: delegation.sourceSessionId,
     targetProviderId: delegation.targetProviderId,
     targetHostId: delegation.targetHostId,
     targetWorkspaceId: delegation.targetWorkspaceId,
@@ -231,6 +233,19 @@ delegationsRouter.post("/", requireUser, (req: Request, res: Response) => {
   const sourceAgent = listAgents(userId).find((agent) => agent.id === sourceAgentId);
   if (!sourceAgent) {
     res.status(404).json({ error: "source agent not found", code: "not_found" });
+    return;
+  }
+  const sourceHostId = optionalId(body.sourceHostId, 100);
+  const sourceSessionId = optionalId(body.sourceSessionId, 512);
+  if (sourceSessionId && !sourceHostId) {
+    res.status(400).json({
+      error: "sourceHostId is required with sourceSessionId",
+      code: "validation_failed",
+    });
+    return;
+  }
+  if (sourceHostId && !getHost(userId, sourceHostId)) {
+    res.status(404).json({ error: "source Host not found", code: "not_found" });
     return;
   }
 
@@ -418,6 +433,8 @@ delegationsRouter.post("/", requireUser, (req: Request, res: Response) => {
     userId,
     sourceAgentId: sourceAgent.id,
     sourceAgentName: sourceAgent.name,
+    sourceHostId,
+    sourceSessionId,
     targetProviderId: targetProviderId as ProviderId,
     targetHostId: host.id,
     targetWorkspaceId,

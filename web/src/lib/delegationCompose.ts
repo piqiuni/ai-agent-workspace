@@ -186,11 +186,14 @@ export function delegationDraftError(
 export function buildDelegationCreateInput(
   draft: DelegationDraft,
   t?: Translator['t'],
+  source?: { hostId?: string | null; sessionId?: string | null },
 ): CreateDelegationInput {
   const error = delegationDraftError(draft, undefined, t);
   if (error) throw new Error(error);
   return {
     sourceAgentId: draft.sourceAgentId,
+    sourceHostId: source?.hostId || undefined,
+    sourceSessionId: source?.sessionId || undefined,
     target: {
       providerId: draft.targetProviderId as ProviderId,
       hostId: draft.targetHostId,

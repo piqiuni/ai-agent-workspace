@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
-import { Bot, Copy, RefreshCw, Square, Terminal, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Bot, Copy, RefreshCw, RotateCcw, Square, Terminal, X } from 'lucide-react';
 import {
   api,
   ApiError,
   type CodexWorkerSnapshot,
   type DelegationPlan,
+  type SessionUsage,
   type WorkerSupervisorStatus,
 } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
@@ -33,7 +34,15 @@ function stateTone(state: string): 'ok' | 'bad' | 'warn' | 'idle' {
   return 'idle';
 }
 
-export function CodexWorkerPanel({ onClose }: { onClose: () => void }) {
+export function CodexWorkerPanel({
+  onClose,
+  activeHostId = null,
+  activeSessionId = null,
+}: {
+  onClose: () => void;
+  activeHostId?: string | null;
+  activeSessionId?: string | null;
+}) {
   const { t } = useT();
   const [workers, setWorkers] = useState<CodexWorkerSnapshot[]>([]);
   const [delegations, setDelegations] = useState<DelegationPlan[]>([]);
@@ -49,6 +58,8 @@ export function CodexWorkerPanel({ onClose }: { onClose: () => void }) {
   const [maxWorkers, setMaxWorkers] = useState('2');
   const [maxRuns, setMaxRuns] = useState('8');
   const [maxTokens, setMaxTokens] = useState('200000');
+  const [activeUsage, setActiveUsage] = useState<SessionUsage | null>(null);
+  const [boundUsage, setBoundUsage] = useState<Record<string, SessionUsage | null>>({});
 
   const refresh = async () => {
     try {
@@ -59,6 +70,12 @@ export function CodexWorkerPanel({ onClose }: { onClose: () => void }) {
       setWorkers(workerResult.workers);
       setDelegations(delegationResult.delegations);
       setSupervisor(await api.workerSupervisor());
+      if (activeHostId && activeSessionId) {
+        const detail = await api.session(activeHostId, activeSessionId, { turns: 1 });
+        setActiveUsage(detail.usage ?? null);
+      } else {
+        setActiveUsage(null);
+      }
       setError('');
     } catch (cause) {
       setError(messageOf(cause, t('worker.error.load')));
@@ -70,6 +87,33 @@ export function CodexWorkerPanel({ onClose }: { onClose: () => void }) {
     const timer = window.setInterval(() => void refresh(), 4_000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    const missing = delegations
+      .filter((plan) => plan.sourceHostId && plan.sourceSessionId)
+      .map((plan) => `${plan.sourceHostId}:${plan.sourceSessionId}`)
+      .filter((key) => !(key in boundUsage));
+    if (missing.length === 0) return;
+    void Promise.all(
+      missing.slice(0, 8).map(async (key) => {
+        const split = key.indexOf(':');
+        const hostId = key.slice(0, split);
+        const sessionId = key.slice(split + 1);
+        try {
+          const detail = await api.session(hostId, sessionId, { turns: 1 });
+          return [key, detail.usage ?? null] as const;
+        } catch {
+          return [key, null] as const;
+        }
+      }),
+    ).then((entries) => {
+      setBoundUsage((current) => {
+        const next = { ...current };
+        for (const [key, usage] of entries) next[key] = usage;
+        return next;
+      });
+    });
+  }, [delegations, boundUsage]);
 
   const selectDelegation = (id: string) => {
     setSelected(id);
@@ -138,6 +182,22 @@ export function CodexWorkerPanel({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const reinjectSummary = async (snapshot: CodexWorkerSnapshot) => {
+    setBusy(true);
+    setError('');
+    try {
+      await api.reinjectWorkerSummary(
+        snapshot.execution.delegationId,
+        snapshot.execution.executionId,
+      );
+      setError(t('worker.reinjectDone'));
+    } catch (cause) {
+      setError(messageOf(cause, t('worker.error.reinject')));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const setContinuous = async (enabled: boolean) => {
     setBusy(true);
     try {
@@ -158,6 +218,41 @@ export function CodexWorkerPanel({ onClose }: { onClose: () => void }) {
   };
 
   const selectedPlan = delegations.find((entry) => entry.id === selected) ?? null;
+  const planFor = (snapshot: CodexWorkerSnapshot) =>
+    delegations.find((entry) => entry.id === snapshot.execution.delegationId) ?? null;
+
+  const costRows = useMemo(() => {
+    const rows: Array<{
+      plan: DelegationPlan;
+      runs: CodexWorkerSnapshot[];
+      tokens: number;
+      unknownTokens: boolean;
+      usage: SessionUsage | null;
+    }> = [];
+    for (const plan of delegations) {
+      const runs = workers.filter(
+        (worker) => worker.execution.delegationId === plan.id,
+      );
+      if (runs.length === 0) continue;
+      const tokens = runs.reduce(
+        (sum, worker) => sum + (worker.worker?.tokensUsed ?? 0),
+        0,
+      );
+      rows.push({
+        plan,
+        runs,
+        tokens,
+        unknownTokens: runs.some((worker) => worker.worker?.tokensUsed == null),
+        usage:
+          plan.sourceHostId && plan.sourceSessionId
+            ? boundUsage[`${plan.sourceHostId}:${plan.sourceSessionId}`] ?? null
+            : null,
+      });
+    }
+    return rows
+      .sort((left, right) => right.runs.length - left.runs.length)
+      .slice(0, 8);
+  }, [delegations, workers, boundUsage]);
 
   return (
     <section className="worker-panel" aria-label={t('worker.title')}>
@@ -259,6 +354,93 @@ export function CodexWorkerPanel({ onClose }: { onClose: () => void }) {
           ) : null}
         </section>
 
+        <section className="worker-cost" aria-label={t('worker.cost.title')}>
+          <div className="worker-cost__head">
+            <span className="worker-supervisor__title">{t('worker.cost.title')}</span>
+            <span className="worker-cost__meta">
+              {activeUsage ? t('worker.cost.active') : t('worker.cost.noActive')}
+            </span>
+          </div>
+          {activeUsage ? (
+            <div className="worker-cost__active">
+              <span>{t('worker.cost.steps', { count: activeUsage.steps })}</span>
+              <span>
+                {t('worker.cost.context', {
+                  used:
+                    activeUsage.used === null
+                      ? t('worker.unknown')
+                      : activeUsage.used.toLocaleString(),
+                  size:
+                    activeUsage.size === null
+                      ? t('worker.unknown')
+                      : activeUsage.size.toLocaleString(),
+                })}
+              </span>
+              <span>
+                {t('worker.cost.peak', {
+                  count:
+                    activeUsage.peakUsed == null
+                      ? t('worker.unknown')
+                      : activeUsage.peakUsed.toLocaleString(),
+                })}
+              </span>
+              <span>
+                {t('worker.cost.totalTokens', {
+                  count:
+                    activeUsage.totalTokens === null
+                      ? t('worker.unknown')
+                      : activeUsage.totalTokens.toLocaleString(),
+                })}
+              </span>
+            </div>
+          ) : null}
+          {costRows.length === 0 ? (
+            <div className="worker-empty">{t('worker.cost.empty')}</div>
+          ) : (
+            costRows.map((row) => (
+              <article className="worker-cost__row" key={row.plan.id}>
+                <div
+                  className="worker-cost__session"
+                  title={row.plan.sourceSessionId ?? undefined}
+                >
+                  {row.plan.sourceSessionId
+                    ? `${row.plan.sourceHostId?.slice(0, 8) ?? ''} · ${row.plan.sourceSessionId.slice(0, 28)}`
+                    : t('worker.cost.unbound')}
+                </div>
+                <div className="worker-cost__meta">
+                  <span>{t('worker.cost.runs', { count: row.runs.length })}</span>
+                  <span>
+                    {t('worker.tokens', {
+                      count: `${row.tokens.toLocaleString()}${row.unknownTokens ? '+' : ''}`,
+                    })}
+                  </span>
+                  {row.usage ? (
+                    <span>{t('worker.cost.steps', { count: row.usage.steps })}</span>
+                  ) : null}
+                  {row.usage?.peakUsed != null ? (
+                    <span>
+                      {t('worker.cost.peak', {
+                        count: row.usage.peakUsed.toLocaleString(),
+                      })}
+                    </span>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  className="button button--small"
+                  onClick={() => {
+                    const latest = row.runs[0];
+                    if (latest) void openLog(latest, 'stdout');
+                  }}
+                >
+                  <Terminal size={12} aria-hidden="true" />
+                  {t('worker.cost.openLog')}
+                </button>
+              </article>
+            ))
+          )}
+        </section>
+
         {error ? <div className="field-hint">{error}</div> : null}
 
         <section className="worker-runs" aria-label={t('worker.runs')}>
@@ -322,6 +504,19 @@ export function CodexWorkerPanel({ onClose }: { onClose: () => void }) {
                     >
                       <Copy size={12} aria-hidden="true" />
                       {t('worker.copySummary')}
+                    </button>
+                  ) : null}
+                  {snapshot.execution.state === 'succeeded' &&
+                  snapshot.worker?.mode === 'semi-auto' &&
+                  planFor(snapshot)?.sourceSessionId ? (
+                    <button
+                      type="button"
+                      className="button button--small"
+                      disabled={busy}
+                      onClick={() => void reinjectSummary(snapshot)}
+                    >
+                      {busy ? <Spinner /> : <RotateCcw size={12} aria-hidden="true" />}
+                      {t('worker.reinject')}
                     </button>
                   ) : null}
                   {['running', 'dispatching', 'queued'].includes(

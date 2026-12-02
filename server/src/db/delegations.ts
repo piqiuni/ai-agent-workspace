@@ -82,6 +82,8 @@ function rowToDelegation(row: Record<string, unknown>): DelegationRow {
     userId: String(row.user_id),
     sourceAgentId: String(row.source_agent_id),
     sourceAgentName: String(row.source_agent_name ?? ""),
+    sourceHostId: row.source_host_id == null ? null : String(row.source_host_id),
+    sourceSessionId: row.source_session_id == null ? null : String(row.source_session_id),
     targetProviderId: String(row.target_provider) as ProviderId,
     targetHostId: String(row.target_host_id),
     targetWorkspaceId: String(row.target_workspace_id),
@@ -115,15 +117,18 @@ export function insertDelegation(input: DelegationInsert): DelegationRow {
   const now = Date.now();
   db.prepare(
     `INSERT INTO delegations
-      (id, user_id, source_agent_id, target_provider, target_host_id,
+      (id, user_id, source_agent_id, source_host_id, source_session_id,
+       target_provider, target_host_id,
        target_workspace_id, target_workspace_root, task_prompt, permission,
        acceptance_commands, acceptance_profiles, depends_on, status,
        timeout_seconds, expires_at, canceled_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     input.id,
     input.userId,
     input.sourceAgentId,
+    input.sourceHostId ?? null,
+    input.sourceSessionId ?? null,
     input.targetProviderId,
     input.targetHostId,
     input.targetWorkspaceId,
@@ -142,6 +147,8 @@ export function insertDelegation(input: DelegationInsert): DelegationRow {
   );
   return {
     ...input,
+    sourceHostId: input.sourceHostId ?? null,
+    sourceSessionId: input.sourceSessionId ?? null,
     taskPrompt: input.taskPrompt ?? "",
     acceptanceProfileIds: [...(input.acceptanceProfileIds ?? [])],
     dependsOn: [...(input.dependsOn ?? [])],

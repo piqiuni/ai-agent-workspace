@@ -15,6 +15,7 @@ process.env.CODEX_HUB_DATA = dataDir;
 const db = await import("../src/db.js");
 const supervisor = await import("../src/delegationSupervisor.js");
 const workerResult = await import("../src/delegationWorkerResult.js");
+const sessionInjection = await import("../src/sessionInjection.js");
 
 after(async () => {
   await supervisor.stopDelegationSupervisor(500);
@@ -199,6 +200,53 @@ test("worker failure is explicit and never reported as success", async () => {
   const snapshot = supervisor.getWorkerSnapshot(userId, delegationId);
   assert.equal(snapshot?.execution.errorCode, "worker_process_failed");
   assert.match(String(snapshot?.execution.error), /exited/);
+});
+
+test("summary injection starts an idle conversation and queues into a running one", async () => {
+  const delegationId = await createDelegation("worker-reinject", "workspace");
+  const hostId = `worker-host-${delegationId}`;
+  const calls: string[] = [];
+  const fakeConnection = {
+    host: { id: hostId, config: { name: "fixture", kind: "local" } },
+    request: async (method: string) => {
+      calls.push(method);
+      if (method === "thread/turns/list") return { data: [] };
+      if (method === "thread/resume") return {};
+      if (method === "turn/start") return { turn: { id: "turn-main-1" } };
+      throw new Error(`unexpected method ${method}`);
+    },
+  };
+  const started = await sessionInjection.injectSessionText(
+    userId,
+    hostId,
+    "worker-main-session",
+    "Codex Worker summary",
+    { connection: fakeConnection as never },
+  );
+  assert.deepEqual(started, { mode: "start", turnId: "turn-main-1" });
+  assert.deepEqual(calls, ["thread/turns/list", "thread/resume", "turn/start"]);
+
+  const queueCalls: string[] = [];
+  const runningConnection = {
+    host: { id: hostId, config: { name: "fixture", kind: "local" } },
+    request: async (method: string) => {
+      queueCalls.push(method);
+      if (method === "thread/turns/list") {
+        return { data: [{ id: "turn-running", status: "inProgress" }] };
+      }
+      if (method === "thread/queue/add") return {};
+      throw new Error(`unexpected method ${method}`);
+    },
+  };
+  const queued = await sessionInjection.injectSessionText(
+    userId,
+    hostId,
+    "worker-main-session",
+    "Codex Worker summary",
+    { connection: runningConnection as never },
+  );
+  assert.deepEqual(queued, { mode: "queue", turnId: "turn-running" });
+  assert.deepEqual(queueCalls, ["thread/turns/list", "thread/queue/add"]);
 });
 
 test("canceling a running worker settles canceled and keeps logs", async () => {
