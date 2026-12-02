@@ -93,10 +93,16 @@ if (build.status !== 0) {
 }
 
 console.log(`[run-tests] running ${tests.length} test files with node --test`);
-const result = spawnSync(process.execPath, ["--import", "tsx", "--test", ...tests], {
+// Several suites spawn servers on fixed ports or own child processes. Running
+// them fully parallel makes them fight over ports and occasionally hang.
+const result = spawnSync(
+  process.execPath,
+  ["--test-concurrency=1", "--import", "tsx", "--test", ...tests],
+  {
   cwd: ROOT,
   stdio: "inherit",
-});
+  },
+);
 if (result.error) {
   console.error(`[run-tests] failed to start test runner: ${result.error.message}`);
   process.exit(1);

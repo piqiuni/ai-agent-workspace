@@ -13,7 +13,28 @@ import { prepareServerDist } from "./dist-fixture.ts";
 import { gatewayCodexBinary } from "./codex-cli.ts";
 
 const repo = path.resolve(import.meta.dirname, "..", "..");
-const PORT = 8899;
+async function pickFreePort(): Promise<number> {
+  // Windows can reserve blocks of ephemeral ports (Hyper-V/WSL exclusions).
+  // Bind a concrete high port before handing it to the child server.
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    const port = 23_000 + Math.floor(Math.random() * 4_000);
+    const probe = createServer();
+    probe.listen(port, "127.0.0.1");
+    const settled = await Promise.race([
+      once(probe, "listening").then(() => true),
+      once(probe, "error").then(() => false),
+    ]);
+    if (!settled) {
+      probe.close();
+      continue;
+    }
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
+    return port;
+  }
+  throw new Error("could not allocate an API fixture port");
+}
+
+const PORT = await pickFreePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 
 const distDir = prepareServerDist();
@@ -40,6 +61,14 @@ const child = spawn(
   },
 );
 
+let serverDiagnostics = "";
+child.stderr.on("data", (chunk: Buffer) => {
+  serverDiagnostics = (serverDiagnostics + chunk.toString("utf8")).slice(-4_000);
+});
+child.stdout.on("data", (chunk: Buffer) => {
+  serverDiagnostics = (serverDiagnostics + chunk.toString("utf8")).slice(-4_000);
+});
+
 let cookie = "";
 
 async function call(pathname, init = {}) {
@@ -65,7 +94,9 @@ async function call(pathname, init = {}) {
 }
 
 async function waitForHealth() {
-  for (let attempt = 0; attempt < 80; attempt += 1) {
+  // Windows may spend 10-20s loading the ESM tree and the native PTY module
+  // before the Gateway binds. CI is much faster, but the bound stays generous.
+  for (let attempt = 0; attempt < 300; attempt += 1) {
     try {
       const response = await fetch(`${BASE}/api/health`);
       if (response.ok) return;
@@ -74,7 +105,9 @@ async function waitForHealth() {
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  throw new Error("server did not start");
+  throw new Error(
+    `server did not start (port=${PORT}, exit=${child.exitCode ?? "running"}): ${serverDiagnostics}`,
+  );
 }
 
 test("api", async (t) => {
