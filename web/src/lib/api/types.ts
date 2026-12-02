@@ -38,6 +38,11 @@ import type {
   HostConfigPathReference,
   HostConfigUnknownField,
 } from '../../../../server/src/hostConfigInventory.js';
+import type {
+  SshConfigCandidate,
+  SshConfigImportResult,
+  SshConfigSkipped,
+} from '../../../../server/src/sshConfigImport.js';
 export type { Workspace, WorkspaceKind } from '../../../../server/src/contracts.js';
 export type { PathMapping } from '../../../../server/src/contracts.js';
 export type { ProviderId } from '../../../../server/src/contracts.js';
@@ -52,6 +57,11 @@ export type {
   HostConfigPathReference,
   HostConfigUnknownField,
 } from '../../../../server/src/hostConfigInventory.js';
+export type {
+  SshConfigCandidate,
+  SshConfigImportResult,
+  SshConfigSkipped,
+} from '../../../../server/src/sshConfigImport.js';
 export type {
   ConversationArchiveAncestor,
   CapabilitySupport,

@@ -75,6 +75,7 @@ export interface SettingsPanelActions {
   toggleHost: (base: Host, host: Host) => void;
   probeHost: (base: Host, host: Host) => void;
   onAddHost: () => void;
+  onImportSshConfig: () => void;
   onEditHost: (host: Host) => void;
   checkLocalClis: () => void;
   createAgent: () => void;

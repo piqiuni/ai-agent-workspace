@@ -8,10 +8,15 @@ import type {
   HostTelemetryResponse,
   HostsResponse,
   ProbeResult,
+  SshConfigImportResult,
 } from './types';
 import { request, jsonBody } from './core';
 
 export const hostsApi = {
+  async sshConfigHosts(): Promise<SshConfigImportResult> {
+    return request<SshConfigImportResult>('/ssh-config/hosts');
+  },
+
   async hosts(): Promise<HostsResponse> {
     return request<HostsResponse>('/hosts');
   },

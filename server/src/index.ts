@@ -21,6 +21,7 @@ import {
 import { bootstrapAdmin, authRouter, usersRouter } from "./routes/auth.js";
 import { agentsRouter } from "./routes/agents.js";
 import { hostsRouter } from "./routes/hosts.js";
+import { sshConfigRouter } from "./routes/sshConfig.js";
 import { mediaRouter } from "./routes/media.js";
 import { requestsRouter } from "./routes/requests.js";
 import { sessionsRouter } from "./routes/sessions.js";
@@ -172,6 +173,7 @@ app.use("/api/auth", authRouter);
 app.use("/api/users", usersRouter);
 app.use("/api/agents", agentsRouter);
 app.use("/api/hosts", hostsRouter);
+app.use("/api/ssh-config", sshConfigRouter);
 app.use("/api/hosts", sessionsRouter);
 app.use("/api/hosts", claudeTerminalRouter);
 app.use("/api/hosts", codexTerminalRouter);

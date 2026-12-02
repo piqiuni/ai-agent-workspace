@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { Gauge, HardDrive, MemoryStick, RefreshCw, Trash2, X } from 'lucide-react';
+import {
+  FileDown,
+  Gauge,
+  HardDrive,
+  MemoryStick,
+  RefreshCw,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   api,
   ApiError,
@@ -12,6 +20,8 @@ import {
   type HostKind,
   type HostTelemetry,
   type ProbeResult,
+  type SshConfigImportResult,
+  type SshConfigSkipped,
 } from '../lib/api';
 import { formatRelative, formatTelemetryExpiry } from '../lib/format';
 import {
@@ -19,6 +29,12 @@ import {
   CODEX_SSH_TRANSPORT_OPTIONS,
   normalizeCodexSshTransport,
 } from '../lib/hostForm';
+import {
+  defaultSshImportSelection,
+  importableSshCandidates,
+  selectedSshHostInputs,
+  toggleSshImportSelection,
+} from '../lib/sshConfigImport';
 import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
 
 const KINDS: { kind: HostKind; title: string; hint: string }[] = [
@@ -66,11 +82,13 @@ const PATH_STATE_LABELS: Record<HostConfigPathReference['state'], string> = {
 
 export function HostDialog({
   host,
+  initialImportOpen = false,
   onClose,
   onSaved,
   onDeleted,
 }: {
   host: Host | null;
+  initialImportOpen?: boolean;
   onClose: () => void;
   onSaved: (host: Host) => void;
   onDeleted: (id: string) => void;
@@ -99,6 +117,11 @@ export function HostDialog({
   const [savedHost, setSavedHost] = useState<Host | null>(host);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const telemetryRequestRef = useRef(0);
+  const [sshImportOpen, setSshImportOpen] = useState(initialImportOpen);
+  const [sshConfig, setSshConfig] = useState<SshConfigImportResult | null>(null);
+  const [sshConfigError, setSshConfigError] = useState('');
+  const [sshConfigBusy, setSshConfigBusy] = useState(false);
+  const [sshSelectedAliases, setSshSelectedAliases] = useState<string[]>([]);
 
   const buildInput = (): HostInput | null => {
     const result = buildHostFormInput({
@@ -204,6 +227,58 @@ export function HostDialog({
     }
   };
 
+  const loadSshConfig = async () => {
+    if (sshConfigBusy) return;
+    setSshConfigBusy(true);
+    setSshConfigError('');
+    try {
+      const result = await api.sshConfigHosts();
+      setSshConfig(result);
+      setSshSelectedAliases(defaultSshImportSelection(result.candidates));
+    } catch (cause) {
+      setSshConfig(null);
+      setSshSelectedAliases([]);
+      setSshConfigError(messageOf(cause, 'Could not read the SSH config'));
+    } finally {
+      setSshConfigBusy(false);
+    }
+  };
+
+  const openSshImport = () => {
+    setKind('ssh');
+    setSshImportOpen(true);
+    void loadSshConfig();
+  };
+
+  const importSelectedSshHosts = async () => {
+    if (!sshConfig || sshConfigBusy) return;
+    const inputs = selectedSshHostInputs(sshConfig.candidates, sshSelectedAliases);
+    if (inputs.length === 0) return;
+    setSshConfigBusy(true);
+    setSshConfigError('');
+    let created = 0;
+    try {
+      for (const input of inputs) {
+        const result = await api.createHost(input);
+        created += 1;
+        onSaved(result.host);
+      }
+    } catch (cause) {
+      setSshConfigError(
+        `${messageOf(cause, 'Could not import SSH hosts')} (${created} of ${inputs.length} imported)`,
+      );
+    } finally {
+      setSshConfigBusy(false);
+    }
+    if (created > 0) {
+      const importedNames = new Set(inputs.slice(0, created).map((input) => input.name));
+      setSshSelectedAliases((current) =>
+        current.filter((alias) => !importedNames.has(alias)),
+      );
+    }
+    if (created === inputs.length) onClose();
+  };
+
   const readTelemetry = async ({ interactive = true } = {}) => {
     if (!savedHost || (interactive && busy)) return;
     const requestId = ++telemetryRequestRef.current;
@@ -243,6 +318,17 @@ export function HostDialog({
     }
     void readInventory(savedHost.id);
   }, [savedHost?.id]);
+
+  useEffect(() => {
+    if (!initialImportOpen) return;
+    setKind('ssh');
+    void loadSshConfig();
+  }, [initialImportOpen]);
+
+  const sshImportable = sshConfig ? importableSshCandidates(sshConfig.candidates) : [];
+  const sshSelectedCount = sshImportable.filter((candidate) =>
+    sshSelectedAliases.includes(candidate.alias),
+  ).length;
 
   return (
     <div className="dialog-layer" role="presentation">
@@ -294,6 +380,125 @@ export function HostDialog({
             </div>
             <span className="field-hint">{KINDS.find((item) => item.kind === kind)?.hint}</span>
           </div>
+
+          <div className="ssh-import-entry">
+            <button
+              type="button"
+              className="button button--small button--ghost"
+              onClick={openSshImport}
+            >
+              <FileDown size={12} aria-hidden="true" />
+              Import from SSH config
+            </button>
+            <span className="field-hint">
+              Read-only aliases; key paths are referenced, never opened.
+            </span>
+          </div>
+
+          {sshImportOpen ? (
+            <div className="ssh-import-panel">
+              <div className="ssh-import-head">
+                <FileDown size={13} aria-hidden="true" />
+                <span className="ssh-import-title">SSH config hosts</span>
+                {sshConfig ? (
+                  <span className="meta-chip">{sshConfig.source}</span>
+                ) : null}
+                <IconButton
+                  icon={RefreshCw}
+                  label="Reload SSH config"
+                  disabled={sshConfigBusy}
+                  onClick={() => void loadSshConfig()}
+                />
+                <IconButton
+                  icon={X}
+                  label="Close SSH config import"
+                  onClick={() => setSshImportOpen(false)}
+                />
+              </div>
+
+              {sshConfigBusy && !sshConfig ? (
+                <div className="settings-loading">
+                  <Spinner size={12} /> Reading SSH config
+                </div>
+              ) : null}
+              <FieldError>{sshConfigError}</FieldError>
+
+              {sshConfig ? (
+                <>
+                  {sshImportable.length === 0 ? (
+                    <div className="settings-note">
+                      No importable Host aliases in this SSH config.
+                    </div>
+                  ) : (
+                    <div className="ssh-import-list">
+                      {sshImportable.map((candidate) => (
+                        <label className="ssh-import-row" key={candidate.alias}>
+                          <input
+                            type="checkbox"
+                            checked={sshSelectedAliases.includes(candidate.alias)}
+                            aria-label={`Import ${candidate.alias}`}
+                            onChange={() =>
+                              setSshSelectedAliases((current) =>
+                                toggleSshImportSelection(current, candidate.alias),
+                              )
+                            }
+                          />
+                          <span className="ssh-import-copy">
+                            <span className="ssh-import-alias">{candidate.alias}</span>
+                            <span className="ssh-import-target">{candidate.target}</span>
+                            <span className="host-meta">
+                              {candidate.user ? (
+                                <span className="chip">user {candidate.user}</span>
+                              ) : null}
+                              {candidate.port ? (
+                                <span className="chip">port {candidate.port}</span>
+                              ) : null}
+                              {candidate.identityFile ? (
+                                <span className="muted" title={candidate.identityFile}>
+                                  key {candidate.identityFile}
+                                </span>
+                              ) : null}
+                              {candidate.aliases.length > 1 ? (
+                                <span className="chip">{candidate.aliases.length} aliases</span>
+                              ) : null}
+                            </span>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+
+                  {sshConfig.skipped.length > 0 ? (
+                    <div className="ssh-import-skips">
+                      {sshConfig.skipped.map((skip, index) => (
+                        <div className="ssh-import-skip" key={`${skip.reason}:${index}`}>
+                          <span className="chip chip--warn">{sshSkipLabel(skip)}</span>
+                          <span className="muted" title={skip.detail}>
+                            {skip.aliases.join(', ')}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+
+                  <div className="ssh-import-actions">
+                    <span className="muted">
+                      {sshSelectedCount} of {sshImportable.length} selected
+                    </span>
+                    <button
+                      type="button"
+                      className="button button--small button--accent"
+                      disabled={sshConfigBusy || sshSelectedCount === 0}
+                      onClick={() => void importSelectedSshHosts()}
+                    >
+                      {sshConfigBusy ? <Spinner size={12} /> : null}
+                      Import {sshSelectedCount === 1 ? 'host' : `${sshSelectedCount} hosts`}
+                    </button>
+                  </div>
+                </>
+              ) : null}
+            </div>
+          ) : null}
 
           <div className="form-row">
             <span className="field-label">Enabled</span>
@@ -695,6 +900,12 @@ function formatBytes(value: number): string {
   if (value < 1024 ** 2) return `${Math.round(value / 1024)} KB`;
   if (value < 1024 ** 3) return `${(value / 1024 ** 2).toFixed(1)} MB`;
   return `${(value / 1024 ** 3).toFixed(1)} GB`;
+}
+
+function sshSkipLabel(skip: SshConfigSkipped): string {
+  if (skip.reason === 'wildcard') return 'wildcard skipped';
+  if (skip.reason === 'duplicate') return 'duplicate skipped';
+  return 'invalid skipped';
 }
 
 function messageOf(cause: unknown, fallback: string): string {

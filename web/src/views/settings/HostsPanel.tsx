@@ -1,6 +1,7 @@
 import {
   Bot,
   Copy,
+  FileDown,
   Globe,
   Pencil,
   Plus,
@@ -43,6 +44,14 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
           >
             <Plus size={12} aria-hidden="true" />
             Add host
+          </button>
+          <button
+            type="button"
+            className="button button--small button--ghost settings-head-action"
+            onClick={actions.onImportSshConfig}
+          >
+            <FileDown size={12} aria-hidden="true" />
+            Import from SSH config
           </button>
         </div>
         {snapshot.displayHosts.length === 0 ? (
