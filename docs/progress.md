@@ -15,12 +15,35 @@
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
-- 下一步（2026-12-03 三阶段排期，本轮仅规划）：WP2.7 主题与交互正式复核（Ready）→ WP3.7 通用 ACP adapter 与原生 `agy acp`（Backlog）→ WP8.8 Gateway 托管 Codex Worker、预算熔断与上下文水位（Backlog）。三阶段边界见 ADR 0017。
+- 下一步（2026-12-03 三阶段排期）：WP2.7 主题与交互收口已完成（Done）→ WP3.7 通用 ACP adapter 与原生 `agy acp`（Backlog，等待指令）→ WP8.8 Gateway 托管 Codex Worker、预算熔断与上下文水位（Backlog）。三阶段边界见 ADR 0017。
 - 详情与设计取舍：待办见 [development-plan.md](development-plan.md)，原因见 [docs/adr](adr/)。
 
 ## 最近进度
 
-（以下保留最新 18 条原始记录；更早记录见文末归档。）
+（以下保留最新 19 条原始记录；更早记录见文末归档。）
+
+- 2026-12-03 阶段 1 / WP2.7 主题与交互收口完成（提交 `3db0711`、`348cb55`）：
+  - 浅色三层表面对齐：`--rail #f4f4f5`、`--bg/surface #ffffff`、
+    `--raised/surface-raised #f8f8fa`、`--hover/surface-hover #eceef1`；
+    边框 `rgba(0,0,0,0.08)` / `rgba(0,0,0,0.15)`，正文 `#18181b`，次级
+    `#63636e`。深色 `--line-strong` 同步到 0.15。
+  - 禁用态统一 `--disabled-text #5f5f68` / `--disabled-bg #eceef1`（5.44:1），
+    icon/button/inspector/composer 不再用透明度压低可读性；危险/成功/警告
+    文本在浅色底均 ≥ 4.5:1。`components.css` 主题颜色字面量为 0。
+  - xterm 终端继续读取 `--xterm-*`，`terminalTheme()` 随 Light/Dark 返回
+    `#fbfbfc/#1f1f24` 与 `#111111/#d7d7d7`；主题切换只重绘终端，不重启 PTY。
+  - 首屏 `index.html` 与 `applyThemeMode()` 的 `theme-color`/inline background
+    对齐 `#ffffff`；主题偏好仍是 `codex.prefs.theme`，默认 `system`。
+  - 3 个交互回归确认：空态 `Open terminal` 禁用并给 tooltip；`Show Changes`
+    在无活动会话或辅栏关闭时 `aria-pressed=false` 且无 `.is-active`；
+    `Set up this computer` 后自动探测一次 CLI。
+  - 验证：`npm run typecheck`、`npm test` 683/683、`npm run build`（主包
+    347.30 kB，无 >500 kB 警告）；Playwright Light/Dark 1440×900 与 390×844
+    截图位于 `artifacts/light-theme-interactions-20261202/`，无白底白字、
+    无残留暗色块、无横向溢出。CI Linux + Windows 双绿：run `46934425103`。
+  - 顺带修复 `server/test/api.test.ts` 的 Claude fixture cwd 使用 Windows
+    绝对路径导致 Linux CI 400/409 断言漂移；改为按平台选择不存在绝对路径。
+  - Issue #18 / Project `Done`；阶段 2 #19 保持 Backlog，等待用户指令。
 
 - 2026-12-03 三阶段规划与 GitHub 跟踪（docs-only，未修改业务源码）：
   - 阶段 1 / WP2.7：浅色 `System / Light / Dark`、语义 token、终端主题、空态

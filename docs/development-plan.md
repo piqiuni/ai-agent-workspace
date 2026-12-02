@@ -3,7 +3,7 @@
 - 更新时间：2026-12-03
 - 状态（2026-12-03）：M0 Done · M1 In Progress · M2 In Progress · M3 In Progress · M4 Backlog。
 - 回归：自动发现 109 个测试文件，`npm test` 680/680；0.1.30 已注册安装并完成 14/14 + 13/13 + 安装态 UI/性能验收。
-- 当前阶段排期：WP2.7 Ready → WP3.7 Backlog → WP8.8 Backlog；三阶段边界见 [ADR 0017](adr/0017-acp-adapter-and-gateway-worker-dispatch.md)。
+- 当前阶段排期：WP2.7 Done → WP3.7 Backlog → WP8.8 Backlog；三阶段边界见 [ADR 0017](adr/0017-acp-adapter-and-gateway-worker-dispatch.md)。
 - 详情：[docs/progress.md](progress.md)（当前状态/阻塞/下一步）、[docs/adr/](adr/)（设计取舍）。
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 - 历史补充（截至 2026-12-02）：新增真实 WebSocket `HostConnection(kind: "ws")` native lifecycle fixture，覆盖 initialize、`codex/native/start|events|collect|cancel`、method-missing 和断线 `outcome_unknown`；API fixture 进一步覆盖显式 `providers: ["codex"]` 的 WS Host 从 dispatch confirmation 到 runtime start、events/collect、状态查询和终态 cancel 拒绝；新增独立的 `HostConnection.subscribeObserved()` 只读观察通道，验证通知脱敏、未知方法丢弃、取消订阅、listener 隔离和断线重连后的连接代次边界；新增测试专用 deterministic event-stream fixture，通过固定顺序的 `turn/started`、`item/started`、`item/completed`、`turn/completed` 验证 server-push 观察路径、错误/绝对路径脱敏和 raw/observed 通道边界；新增前端 `codexObserver.ts` 只读消费 helper，严格校验 descriptor 白名单、重连重新握手和事件投影；新增 `smoke:ssh-observer` 的 Tier-2 只读隔离 preflight，远端仅检查隔离目录、分支和 `codex --version`，明确输出 `protocol=unavailable`，不启动 app-server；新增 `smoke:local-observer`，在临时 `CODEX_HOME` 下真实启动本机 Codex app-server，仅执行 `initialize`、`initialized`、`thread/list`，不发模型请求或写入会话；新增 `smoke:local-turn-observer`，在同样隔离的真实 app-server 上由测试 harness 使用 loopback synthetic model 触发一次受控 turn，再由生产 observer parser 验证四类 turn/item 通知、bounded projection 和绝对路径脱敏；仍不代表真实外部模型或 SSH Tier-2 已完成。
@@ -77,7 +77,7 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 
 | 阶段 | 工作包 | 状态 | 前置依赖 | 目标 |
 | --- | --- | --- | --- | --- |
-| 阶段 1 | WP2.7 主题与交互收口 | Ready | WP2.4a、WP2.5 | 浅色模式、主题 token、3 个真机交互回归 |
+| 阶段 1 | WP2.7 主题与交互收口 | Done | WP2.4a、WP2.5 | 浅色模式、主题 token、3 个真机交互回归 |
 | 阶段 2 | WP3.7 通用 ACP Adapter 与原生 `agy acp` | Backlog | WP2.7、WP3.1a/b、WP4.2f/g、ADR 0017 | 结构化 ACP 流与审批，Codex 保持原生 app-server |
 | 阶段 3 | WP8.8 Gateway 托管 Codex Worker 与上下文水位 | Backlog | WP8.3a、WP8.5j、WP2.7；非 Codex 另依赖 WP3.7 | 单一 runtime 真源、预算熔断、Worker Tab、原生上下文观测 |
 
@@ -404,7 +404,7 @@ Create，`create()` 内二次守门。全局新建仍保留 Provider 默认位�
 
 ## WP2.7 · 主题与交互收口（阶段 1）
 
-**优先级：P0。依赖：WP2.4a、WP2.5；阻塞 WP3.7。状态：Ready。实现已随 0.1.30 落地，但本工作包需按下面清单正式复核后才关闭。**
+**优先级：P0。依赖：WP2.4a、WP2.5；阻塞 WP3.7。状态：Done。实现已随 0.1.30 落地，本轮完成验收复核。**
 
 - [x] WP2.7.1 完整浅色模式：`System / Light / Dark` 三态；`:root[data-theme="light"]` 与深色语义 token 对齐（rail/canvas/raised/hover/line/text/accent/danger/ok/warn）；主题相关硬编码颜色从 `web/src/styles/components.css` 清零；xterm 终端配色随主题切换。
 - [x] WP2.7.2 主题偏好：默认 `system`，支持 `system | light | dark`，持久化 `codex.prefs.theme`；入口首帧应用 `data-theme`，避免 FOUC；Settings → Appearance 提供分段切换。
@@ -412,7 +412,7 @@ Create，`create()` 内二次守门。全局新建仍保留 Provider 默认位�
 - [x] WP2.7.4 修复 `Show Changes` 假激活：禁用或面板未展开时 `aria-pressed="false"`，且不渲染 `.is-active` 高亮。
 - [x] WP2.7.5 `Set up this computer` 完成后自动执行一次轻量 CLI 探测；引导卡第 1 步立即反映真实状态，无需用户再次点击 `Check CLI`。
 - [x] WP2.7.6 实现证据：提交 `2b41ef6`；已安装 0.1.30 的 1440×900 / 390×844 浅色/深色截图、中文默认、Settings 主题/语言与 `pageErrors=[]` 见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。
-- [ ] WP2.7.7 正式复核：确认后按本清单对已安装 0.1.30 重新跑一次桌面验收与自动检查；不以历史截图替代复核记录。
+- [x] WP2.7.7 正式复核：`components.css` 主题颜色字面量为 0；Light/Dark 1440×900、390×844 Playwright 截图无白底白字、无残留暗色块、无横向溢出；`npm test` 683/683、`npm run typecheck`、`npm run build`（主包 347.30 kB）通过；CI Linux + Windows 双绿（run [46934425103](https://github.com/piqiuni/ai-agent-workspace/actions/runs/46934425103)）。代码提交 `3db0711`，平台路径测试修复 `348cb55`。
 
 **可量化验收：**
 
@@ -1042,7 +1042,7 @@ UI、API 契约测试和 Provider capability 梳理可以并行；跨机器引�
 
 2026-12-03 起按三阶段推进；本轮只完成规划，不改业务源码：
 
-1. 阶段 1（WP2.7，Ready）：先按清单复核 0.1.30 已落地的浅色模式与 3 个交互修复，补齐正式复核证据后关闭。不重复开发已交付代码。
+1. 阶段 1（WP2.7，Done）：浅色模式与 3 个交互修复已按清单复核并关闭；等待用户指令后启动阶段 2。
 2. 阶段 2（WP3.7，Backlog）：ADR 0017 确认后实现通用 ACP adapter，先接 `agy acp`；Codex 保持原生 `app-server`，Gateway 控制面不变。
 3. 阶段 3（WP8.8，Backlog）：WP3.7 与 WP8.3a/8.5j 就绪后落 Gateway 托管 Codex Worker、预算熔断与上下文水位；不做自定义 Handoff。
 
