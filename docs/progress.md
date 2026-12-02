@@ -33,7 +33,9 @@
     继续明确 `read-only` 回退。
   - 验证：`npm test` 117 文件 743/743、typecheck、build（主包 381.33 kB）；
     `smoke-worker.mjs`、`smoke-worker-ssh.mjs`（真实 WSL SSH 写 marker、保留、
-    显式清理、取消）全部通过。
+    显式清理、取消）全部通过；`smoke-worker-worktree-ui.mjs` 通过真实浏览器
+    点击「清理 Worktree」并核验 API/Git/文件系统，截图位于
+    `artifacts/worker-worktree-cleanup-20261204/`。
 
 - 2026-12-04 WP9.1b 本地可写 Codex Worker Worktree 隔离：
   - `workspace/full` 委派在 `CODEX_HUB_DATA/delegation-worktrees/worker-<execution>`
