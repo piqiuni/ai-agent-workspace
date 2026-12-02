@@ -106,6 +106,7 @@ export function ServicesDialog({
         </header>
 
         <div className="dialog-body">
+          <p className="dialog-hint">{t('dialog.services.description')}</p>
           <div className="form-row">
             <label className="field-label" htmlFor="service-host">
               {t('dialog.services.host')}
@@ -128,13 +129,13 @@ export function ServicesDialog({
               value={port}
               inputMode="numeric"
               placeholder={t('dialog.services.port')}
-              aria-label={t('dialog.services.port')}
+              aria-label={t('dialog.services.portField')}
               onChange={(event) => setPort(event.target.value)}
             />
             <input
               value={label}
               placeholder={t('dialog.services.label')}
-              aria-label={t('dialog.services.label')}
+              aria-label={t('dialog.services.labelField')}
               onChange={(event) => setLabel(event.target.value)}
             />
           </div>
@@ -147,7 +148,7 @@ export function ServicesDialog({
               onClick={() => void create()}
             >
               {busy ? <Spinner size={11} /> : <Plus size={12} aria-hidden="true" />}
-              Map
+              {t('dialog.services.map')}
             </button>
           </div>
 
@@ -172,7 +173,7 @@ export function ServicesDialog({
                     onClick={() => open(service)}
                   >
                     <ExternalLink size={12} aria-hidden="true" />
-                    Preview
+                    {t('dialog.services.preview')}
                   </button>
                   <IconButton
                     icon={Trash2}
