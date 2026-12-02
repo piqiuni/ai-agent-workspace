@@ -10,11 +10,10 @@
 | M3 · 跨 CLI 编排 | In Progress | 只读 `@` 引用、委派审查/队列投影、runtime 合同与受限入口已实现；ACP、真实 Provider event stream、自动调度与 acceptance runner 未接。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 回归：自动发现 90 个测试文件，`npm test` 593/593、`npm run typecheck`、`npm run build`、Rust 13/13 通过。
-- 交付：0.1.23 已升级安装到 `C:\Program Files\AI Agent Workspace`，首启/Diagnostics/
-  Settings Quit 真机通过；当前已安装但未运行，可双击使用。
+- 回归：自动发现 96 个测试文件，`npm test` 624/624，主 chunk 209 kB 无警告、`npm run typecheck`、`npm run build`、Rust 13/13 通过。
+- 交付：0.1.25 已安装为 Daily Driver（Program Files），会话加载/Diagnostics/Quit/单实例/Quick Compose/Restart Gateway 真机通过；UI 重塑 0.1.26 正在构建。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
-- 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 仍未自动化（Settings Quit 已验证）；
+- 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
 - 下一步（冻结 M3/M4 新功能）：Windows 真机可用闭环 → 用户体验反馈修复 → 再落 WP8 reserve/dispatch + supervisor。
 - 详情与设计取舍：待办见 [development-plan.md](development-plan.md)，原因见 [docs/adr](adr/)。
@@ -23,6 +22,20 @@
 
 （以下保留最新 17 条原始记录；更早记录见文末归档。）
 
+- 2026-12-02 Paseo 风格 UI 重塑三切片（提交 `3c07859`、`75f9097`、`c4718f5`、
+  `0dbe23a`、`aa35150`）：
+  - 切片 1：三层中性暗色表面、1px 低对比边框、禁用按钮 5.23:1、SetupView `/v`
+    正则转义、LoginView 标题统一、三个弹层 Escape 焦点、offline/CLI-missing Host
+    不计入 loaded/不标 Recommended。
+  - 切片 2：workspaceTabs reducer + useWorkspaceTabs（canonical ID、容量、closed 12、
+    user-bound 持久化、validity、快捷键）；40px Header + 36px 横向 Tab、≤640 下拉、
+    终端关闭先 stop、Service Preview Tab、Rail 树形化、Composer 卡片化与三步引导。
+    smoke 验证 3 tabs/单一 SSE/reload 恢复/dormant 回退/终端 DELETE。
+  - 切片 3：Settings 五分组；配对/Remote/Labs/Users 收进 Security；配对说明语义去重；
+    7 对话框懒加载 + LazyPanel；Vite manualChunks 后主 chunk 570.58 → 209 kB。
+  - flaky heartbeat 测试改 fake clock 手动 tick；全量 624/624。
+  - 边界：Paseo 命令面板未实现；Service path-prefix 仍只 handoff；Ctrl+W/T 浏览器
+    保留需 Tauri 验收；LazyPanel 构建产物缺失时 Retry 仍失败。
 - 2026-12-02 Daily Driver 交付波次（提交 `7600377`、`4d8218f`、`dbb926b`、`810ac1d`、
   `6f6f1e3`）：
   - 底座：HTTP gzip/multipart 与 Agent WS gz 帧统一 32 MiB 上限，超限 413/丢弃帧；
