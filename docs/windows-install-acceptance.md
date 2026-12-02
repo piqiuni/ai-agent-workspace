@@ -1,6 +1,6 @@
 # Windows 安装隔离验收
 
-状态：0.1.29 MSI 已通过隔离验收（脚本当前 14 gate 全 true）；注册式安装、签名与真实桌面会话仍未验收。
+状态：0.1.30 MSI 已在当前机完成注册式覆盖安装、真实桌面首启、性能、UI 与优雅退出验收；签名包、干净 VM、NSIS 运行态和卸载仍未验收。
 
 ## 目的
 
@@ -102,6 +102,41 @@ health ok、product 正确、health version 与包名版本一致、setup requir
 - 未做：注册式安装/升级/卸载、NSIS 运行态、托盘菜单 Quit、签名包、
   真实外部模型与 Tier-2 SSH。本任务未自行 commit/push；构建期间另一进程
   提交了仅含版本元数据的 `21392b0`（未由本任务推送）。
+
+## 2026-12-03 0.1.30 最终安装态验收
+
+- MSI `AI Agent Workspace_0.1.30_x64_en-US.msi`：54,223,128 B，SHA-256
+  `8aa04780f36f647e71ecea0b64fb7fd6468a96d67fc0f038d4f00d201abf13a2`；
+  静默覆盖升级 exit 0。ProductCode `{2C974FF5-9577-4745-9133-77E2F2564E73}`，
+  UpgradeCode `{2718213F-6992-5E66-8172-10B33FFA5E34}`，旧 0.1.29
+  ProductCode State -1；InstallLocation
+  `C:\Program Files\AI Agent Workspace`，exe ProductVersion/FileVersion 0.1.30。
+- 升级前后生产 profile 均为 633 文件 81,551,733 B，SHA-256
+  `f18d6b21e4a46fe84c8be186b165e019625296a93c705ee311c7b90ae443a129`。
+  首启、性能、UI 与 Quit 后为 640 文件 82,065,154 B，SHA-256
+  `53ef70b15c1b1abd13e0b7c005e8d451de1f0a495fd0ac4f3c35ca890d65332c`，
+  增长来自正常日志/缓存，不是卸载或重置。
+- `perf-acceptance.json` 三个 60 s 窗口全部完成：idle Gateway 0.130 % 单核 /
+  66 MB，managed app-server 7.526 % / 80 MB，WebView 2.708 % / 625 MB；
+  idle 会话 Gateway 0.052 % / 68 MB，app-server 0.130 % / 66 MB，WebView
+  1.771 % / 628 MB；running fixture Gateway 0.208 % / 69 MB、WebView
+  17.395 % / 625 MB。
+- idle 会话 60 s 内 rollout reads=0、SSE requests=1。running fixture 只做增量
+  追加：readCount=21、fullReparses=0、incrementalAppends=21、maxAppendMs=20，
+  `runningIncrementalPassed=true`。全部窗口 pageErrors=[]。
+- 安装版直接 60.1 s idle 会话交叉复核：App 0.16 % / 32 MB、Gateway 0.08 % /
+  81 MB、managed app-server 0.21 % / 62 MB、WebView 1.69 % / 606 MB；
+  gateway.log 为 0 次 rollout、25 次廉价 timeline（5–10 ms）。
+- 真实安装版 UI：默认 `zh-CN`；Appearance 有主题“跟随系统/浅色/深色”和语言
+  “中文/English”；Projects 默认、Sessions 切换；真实会话显示 35 个“运行了命令”
+  卡片；归档/恢复 PATCH 均 200（最终 archived=false）；Terminal 打开且 CWD
+  `C:\Projects\AI创作`；SSH 入口“从 SSH 配置导入”可见；pageErrors=[]。
+- 1440×900 / 390×844 的中文浅色与深色截图位于
+  `artifacts/windows-0.1.30-20261202/screenshots/installed-*.png`；结构化结果
+  `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。
+- UIA Settings → Diagnostics → Quit app → 确认：app exit 0，Gateway 停止，
+  8060 释放约 6.4 s，无 App/Gateway/WebView2 残留。验收结束保持 0.1.30 已安装、
+  未运行。
 
 ## 2026-12-01 0.1.14 最终验收
 
@@ -206,8 +241,9 @@ health ok、product 正确、health version 与包名版本一致、setup requir
 ## 限制与下一步
 
 - 打包链路已由 0.1.13 验证 health `version` 与包名版本一致；后续构建仍需保持该一致性。
-- 行政解包不创建注册表卸载项，不能代替注册式安装/卸载/升级验收。
+- 行政解包不创建注册表卸载项；当前机已完成 0.1.29 → 0.1.30 注册式覆盖升级和
+  Quit，但卸载与干净机器上的跨版本升级仍需单独验收。
 - 托盘、全局快捷键、单实例与真实桌面 WebView2 仍需未来增加可隔离的实例/数据目录
   设计后另行验收；当前切片不启动 App。
-- 建议下一步：签名安装包，在干净受控机器上执行注册式 MSI/NSIS 安装、首启、
-  卸载与覆盖升级；把该脚本作为构建后的固定 gate。
+- 建议下一步：签名安装包，在干净受控机器/新用户上执行注册式 MSI、NSIS 运行态、
+  首启、卸载与跨版本升级，并把安装态/性能/UI gate 固定为发布后验收。

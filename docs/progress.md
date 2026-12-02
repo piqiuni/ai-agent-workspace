@@ -1,17 +1,17 @@
 # 开发进度
 
-## 当前状态（2026-12-02）
+## 当前状态（2026-12-03）
 
 | 里程碑 | 状态 | 摘要 |
 | --- | --- | --- |
 | M0 · 开发底座 | Done | Hub API 回归基线、稳定实体身份、资源基线完成。 |
-| M1 · Windows 桌面核心 | In Progress | Tauri 壳、Gateway sidecar、项目/会话索引与生产 UI 可用；注册式安装、托盘 Quit、正式桌面首启未验收。 |
+| M1 · Windows 桌面核心 | In Progress | Tauri 壳、Gateway sidecar、真实桌面首启与 0.1.30 安装态验收通过；签名干净 VM、NSIS、卸载与跨版本升级未验收。 |
 | M2 · Gateway 与远程入口 | In Progress | SSH Host、服务代理、审批收件箱、遥测与 PWA 壳已落地；真实 Tier-2、远程入口安全与 UI capability gate 未完。 |
 | M3 · 跨 CLI 编排 | In Progress | 只读 `@` 引用、委派审查/队列投影、runtime 合同与受限入口已实现；ACP、真实 Provider event stream、自动调度与 acceptance runner 未接。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
 - 回归：自动发现 109 个测试文件，`npm test` 680/680，主 chunk 215.97 kB 无警告、typecheck、build、Rust 13/13 通过。
-- 交付：0.1.29 已升级安装到 Program Files（14/14、T1 13/13）；0.1.30 正在构建，包含项目导入、双语、浅色主题、工具使用与 rollout 增量缓存。
+- 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
@@ -20,7 +20,31 @@
 
 ## 最近进度
 
-（以下保留最新 17 条原始记录；更早记录见文末归档。）
+（以下保留最新 18 条原始记录；更早记录见文末归档。）
+
+- 2026-12-03 Windows 0.1.30 最终安装态验收（未修改产品代码；本轮仅更新 docs）：
+  - MSI 54,223,128 B，SHA-256 `8aa04780f36f647e71ecea0b64fb7fd6468a96d67fc0f038d4f00d201abf13a2`；
+    0.1.29 → 0.1.30 静默覆盖升级 exit 0，Program Files 路径不变，
+    ProductCode `{2C974FF5-…}` State 5，旧 ProductCode State -1。
+  - 升级前后生产 profile 633 文件 / 81,551,733 B / SHA
+    `f18d6b21…a129` 不变。首启与验收后 640 文件 / 82,065,154 B / SHA
+    `53ef70b1…332c`，增长来自正常日志与缓存。
+  - 0.1.30 60 s 性能窗口：idle 会话 Gateway 0.052 % 单核 / 68 MB、
+    managed app-server 0.130 % / 66 MB、WebView 1.771 % / 628 MB；
+    rollout reads=0、SSE=1。running fixture 只做增量追加：
+    readCount=21、fullReparses=0、incrementalAppends=21、maxAppendMs=20，
+    `runningIncrementalPassed=true`；全部窗口 pageErrors=[]。
+  - 安装版交叉复核 60.1 s：App 0.16 % / 32 MB、Gateway 0.08 % / 81 MB、
+    app-server 0.21 % / 62 MB、WebView 1.69 % / 606 MB；
+    gateway.log 为 0 rollout、25 次廉价 timeline（5–10 ms）。
+  - 默认中文 `zh-CN`；Appearance 提供主题“跟随系统/浅色/深色”和语言
+    “中文/English”；Projects 默认、Sessions 切换；真实会话显示 35 个
+    “运行了命令”卡片；归档/恢复 PATCH 均 200；Terminal CWD
+    `C:\Projects\AI创作`；SSH 入口“从 SSH 配置导入”可见。
+  - 1440×900 / 390×844 中文浅色/深色截图存入
+    `artifacts/windows-0.1.30-20261202/screenshots/installed-*.png`。
+    UIA Settings → Diagnostics → Quit app exit 0，8060 释放约 6.4 s，无残留；
+    结束时 0.1.30 已安装未运行。
 
 - 2026-12-02 用户真机反馈修复与功能补齐（提交 `e6e8abf`、`63e309c`、`4b99862`、
   `b00684d`、`f554d01`、`2b41ef6`、`c7af351`、`6f5e64d`、`d50d491`、`f986a42`）：
@@ -45,7 +69,7 @@
     卡片、MCP/custom/web/tool search、每 turn 折叠；真实 fixture 23 张卡片 smoke。
   - Web service 文案解释“映射已在 Host 运行的端口，不启动服务”。
   - 验证：`npm test` 680/680、typecheck、build；定向 i18n/theme/tool-usage/
-    session-stream/session-cache 测试与 smoke；0.1.30 构建/性能验收中。
+    session-stream/session-cache 测试与 smoke；0.1.30 构建、安装态性能/UI 验收完成。
 - 2026-12-02 Windows 0.1.29 候选构建（起始 HEAD `f554d01`；构建期间另一进程
 - 2026-12-02 Windows 0.1.29 候选构建（起始 HEAD `f554d01`；构建期间另一进程
   提交了仅版本元数据的 `21392b0`，本任务未 commit/push）：
