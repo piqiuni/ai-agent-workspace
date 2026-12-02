@@ -81,6 +81,7 @@ import {
 } from '../lib/claudeTerminalReadiness';
 import { summarizeSessionIndexWarnings } from '../lib/sessionIndexWarnings';
 import { loadedHostCount } from '../lib/loadedHosts';
+import { showHeaderSettings } from '../lib/settingsEntry';
 import { ArtifactPanel } from '../components/ArtifactPanel';
 import { Composer } from '../components/Composer';
 import { Rail } from '../components/Rail';
@@ -90,6 +91,7 @@ import { CodexObserverPanel } from '../components/CodexObserverPanel';
 import { ServicePanel } from '../components/ServicePanel';
 import { ServiceTabView } from '../components/ServiceTabView';
 import { WorkspaceHeader, type InspectorMode } from '../components/WorkspaceHeader';
+import { WorkspaceOnboardingCard } from '../components/WorkspaceOnboardingCard';
 import { WorkspaceTabBar, type WorkspaceTabItem } from '../components/WorkspaceTabBar';
 import { IconButton, Spinner, StatusDot } from '../components/ui';
 import { SettingsDrawer } from './SettingsDrawer';
@@ -1569,11 +1571,6 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         });
     },
     onNewSession: openNewSession,
-    onOpenInbox: () => {
-      setDrawerOpen(false);
-      setInboxOpen(true);
-    },
-    inboxBadge: attentionCount,
     onOpenWorkspace: () => {
       setSelectedHostId(null);
       setSelectedSessionId(null);
@@ -1763,6 +1760,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           onInspector={showInspector}
           inspectorAvailable={inspectorAvailable}
           onOpenSettings={() => setSettingsOpen(true)}
+          showSettings={showHeaderSettings({
+            compactHeader,
+            drawerOpen,
+            railCollapsed,
+          })}
           sessionActions={sessionActionsNode}
         />
         <WorkspaceTabBar
@@ -1849,68 +1851,15 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                 </button>
               </section>
             ) : (
-              <section className="workbench-guide" aria-label="Workspace setup guide">
-                <header className="workbench-guide__head">
-                  <Folder size={14} aria-hidden="true" />
-                  <h1>Start a workspace</h1>
-                  <span>{scopeHostName}</span>
-                </header>
-                <ol className="workbench-guide__steps">
-                  <li
-                    className={
-                      'workbench-guide__step workbench-guide__step--' + cliProbe.status
-                    }
-                  >
-                    <span className="workbench-guide__index" aria-hidden="true">1</span>
-                    <div className="workbench-guide__copy">
-                      <span className="workbench-guide__title">Detect an agent CLI</span>
-                      <span className="workbench-guide__detail">{cliProbe.detail}</span>
-                    </div>
-                    <button
-                      type="button"
-                      className="button button--small"
-                      disabled={cliProbe.status === 'checking'}
-                      onClick={() => void checkCli()}
-                    >
-                      {cliProbe.status === 'checking' ? <Spinner /> : null}
-                      Check CLI
-                    </button>
-                  </li>
-                  <li className="workbench-guide__step">
-                    <span className="workbench-guide__index" aria-hidden="true">2</span>
-                    <div className="workbench-guide__copy">
-                      <span className="workbench-guide__title">Add a project or Host</span>
-                      <span className="workbench-guide__detail">
-                        {hosts.length} host{hosts.length === 1 ? '' : 's'} configured ·{' '}
-                        {visibleSessionCount} session{visibleSessionCount === 1 ? '' : 's'} indexed
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="button button--small"
-                      onClick={() => setHostDialog({ host: null })}
-                    >
-                      Add Host
-                    </button>
-                  </li>
-                  <li className="workbench-guide__step">
-                    <span className="workbench-guide__index" aria-hidden="true">3</span>
-                    <div className="workbench-guide__copy">
-                      <span className="workbench-guide__title">Open your first tab</span>
-                      <span className="workbench-guide__detail">
-                        Pick a session in the rail, or start a new one here.
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="button button--small button--accent"
-                      onClick={() => openNewSession()}
-                    >
-                      New session
-                    </button>
-                  </li>
-                </ol>
-              </section>
+              <WorkspaceOnboardingCard
+                scopeHostName={scopeHostName}
+                hostCount={hosts.length}
+                visibleSessionCount={visibleSessionCount}
+                cliProbe={cliProbe}
+                onCheckCli={() => void checkCli()}
+                onAddHost={() => setHostDialog({ host: null })}
+                onNewSession={() => openNewSession()}
+              />
             )}
           </div>
         ) : activeTabKind === 'service' ? (

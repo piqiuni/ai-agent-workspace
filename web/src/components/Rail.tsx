@@ -7,7 +7,6 @@ import {
   CornerDownRight,
   Folder,
   GitFork,
-  Inbox,
   ListFilter,
   MoreHorizontal,
   Plus,
@@ -92,8 +91,6 @@ export interface RailProps {
   onSelectSession: (hostId: string, sessionId: string) => void;
   onToggleArchive: (hostId: string, session: SessionSummary, archived: boolean) => void;
   onNewSession: (projectId?: string | null) => void;
-  onOpenInbox: () => void;
-  inboxBadge?: number;
   onOpenWorkspace: () => void;
   onAddHost: () => void;
   onEditHost: (host: Host) => void;
@@ -168,8 +165,6 @@ export function Rail({
   onSelectSession,
   onToggleArchive,
   onNewSession,
-  onOpenInbox,
-  inboxBadge,
   onOpenWorkspace,
   onAddHost,
   onEditHost,
@@ -223,12 +218,7 @@ export function Rail({
           <div className="session-actions rail-actions">
             <IconButton
               icon={MoreHorizontal}
-              label={
-                inboxBadge
-                  ? `More project actions, ${inboxBadge} needing attention`
-                  : 'More project actions'
-              }
-              badge={inboxBadge}
+              label="More project actions"
               aria-expanded={projectActionsOpen}
               aria-controls="rail-project-actions-menu"
               onClick={() => setProjectActionsOpen((open) => !open)}
@@ -246,30 +236,10 @@ export function Rail({
                   <Archive size={14} aria-hidden="true" />
                   <span>{archivedView ? 'Show active sessions' : 'Show archived sessions'}</span>
                 </button>
-                <button
-                  type="button"
-                  className="session-actions__item"
-                  onClick={() => {
-                    setProjectActionsOpen(false);
-                    onOpenInbox();
-                  }}
-                >
-                  <Inbox size={14} aria-hidden="true" />
-                  <span>Approval inbox</span>
-                </button>
               </div>
             ) : null}
           </div>
-        ) : (
-          <>
-            <IconButton
-              icon={Inbox}
-              label={inboxBadge ? `Approval inbox, ${inboxBadge} needing attention` : 'Approval inbox'}
-              badge={inboxBadge}
-              onClick={onOpenInbox}
-            />
-          </>
-        )}
+        ) : null}
         <IconButton
           icon={Plus}
           label="New session"

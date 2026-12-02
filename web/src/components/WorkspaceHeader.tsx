@@ -29,6 +29,7 @@ export function WorkspaceHeader({
   onInspector,
   inspectorAvailable = { changes: true, terminal: true, preview: true },
   onOpenSettings,
+  showSettings = false,
   sessionActions,
 }: {
   title: string;
@@ -40,6 +41,7 @@ export function WorkspaceHeader({
   onInspector: (mode: InspectorMode) => void;
   inspectorAvailable?: Partial<Record<InspectorMode, boolean>>;
   onOpenSettings: () => void;
+  showSettings?: boolean;
   sessionActions?: ReactNode;
 }) {
   const choices: Array<[InspectorMode, LucideIcon, string]> = [
@@ -89,7 +91,9 @@ export function WorkspaceHeader({
             );
           })}
         </div>
-        <IconButton icon={Settings} label="Settings" onClick={onOpenSettings} />
+        {showSettings ? (
+          <IconButton icon={Settings} label="Settings" onClick={onOpenSettings} />
+        ) : null}
       </div>
     </header>
   );

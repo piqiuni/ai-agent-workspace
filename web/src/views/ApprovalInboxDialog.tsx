@@ -491,6 +491,10 @@ export function ApprovalInboxDialog({
                       <DelegationResultRow
                         key={item.key}
                         item={item}
+                        hostName={
+                          hosts.find((host) => host.id === item.targetHostId)?.name ??
+                          item.sourceAgentName
+                        }
                         onReview={() => onReviewDelegation(item.delegationId)}
                       />
                     ))}
@@ -513,15 +517,18 @@ function SessionFailureRow({
   onOpen: () => void;
 }) {
   return (
-    <div className="approval-inbox-row">
+    <div
+      className="approval-inbox-row"
+      title={`${item.hostName} (${item.hostId}) · ${item.threadTitle} · turn ${item.turnId}`}
+    >
       <span className="chip chip--bad">Failed</span>
       <div className="approval-inbox-copy">
         <span className="approval-inbox-host" title={`${item.hostName} (${item.hostId})`}>
-          {item.hostName} · {shortId(item.hostId)}
+          {item.hostName}
         </span>
         <span className="approval-inbox-summary">{item.detail}</span>
         <span className="approval-inbox-meta">
-          {item.threadTitle} · Turn {shortId(item.turnId, 8)}
+          {item.threadTitle}
           {item.errorCode ? ` · ${item.errorCode}` : ''}
           {' · '}
           {formatRelative(item.at)}
@@ -550,17 +557,20 @@ function SessionActivityRow({
   const running = item.status === 'running';
   const at = running ? item.startedAt ?? item.at : item.endedAt ?? item.at;
   return (
-    <div className="approval-inbox-row">
+    <div
+      className="approval-inbox-row"
+      title={`${item.hostName} (${item.hostId}) · ${item.threadTitle} · turn ${item.turnId}`}
+    >
       <span className={`chip ${running ? 'chip--accent' : 'chip--ok'}`}>
         {running ? 'Running' : 'Completed'}
       </span>
       <div className="approval-inbox-copy">
         <span className="approval-inbox-host" title={`${item.hostName} (${item.hostId})`}>
-          {item.hostName} · {shortId(item.hostId)}
+          {item.hostName}
         </span>
         <span className="approval-inbox-summary">{item.threadTitle}</span>
         <span className="approval-inbox-meta">
-          Turn {shortId(item.turnId, 8)} · {formatRelative(at)}
+          {formatRelative(at)}
         </span>
       </div>
       <button
@@ -589,11 +599,14 @@ function HostHistoryRow({
 }) {
   const failed = item.tone === 'failure';
   return (
-    <div className="approval-inbox-row">
+    <div
+      className="approval-inbox-row"
+      title={`${item.hostName} (${item.hostId}) · ${item.label} · ${item.detail}`}
+    >
       <span className={`chip ${failed ? 'chip--bad' : 'chip--ok'}`}>{item.label}</span>
       <div className="approval-inbox-copy">
         <span className="approval-inbox-host" title={`${item.hostName} (${item.hostId})`}>
-          {item.hostName} · {shortId(item.hostId)}
+          {item.hostName}
         </span>
         <span className="approval-inbox-summary">{item.detail}</span>
         <span className="approval-inbox-meta">{formatRelative(item.at)}</span>
@@ -616,9 +629,11 @@ function HostHistoryRow({
 
 function DelegationResultRow({
   item,
+  hostName,
   onReview,
 }: {
   item: DelegationInboxItem;
+  hostName: string;
   onReview: () => void;
 }) {
   const failed = item.status === 'failed';
@@ -629,17 +644,20 @@ function DelegationResultRow({
         item.baseBranch ? ` on ${item.baseBranch}` : ''
       }`;
   return (
-    <div className="approval-inbox-row">
+    <div
+      className="approval-inbox-row"
+      title={`${hostName} · ${item.sourceAgentName} · delegation ${item.delegationId} · target ${item.targetHostId}`}
+    >
       <span className={`chip ${failed ? 'chip--bad' : 'chip--ok'}`}>
         {failed ? 'Failed' : 'Diff'}
       </span>
       <div className="approval-inbox-copy">
-        <span className="approval-inbox-host" title={`${item.sourceAgentName} (${item.delegationId})`}>
-          {item.sourceAgentName} · {shortId(item.targetHostId)}
+        <span className="approval-inbox-host" title={`${hostName} (${item.targetHostId})`}>
+          {hostName}
         </span>
         <span className="approval-inbox-summary">{detail}</span>
         <span className="approval-inbox-meta">
-          {item.targetProviderId} / {item.permission} · {shortId(item.delegationId, 8)} ·{' '}
+          {item.targetProviderId} / {item.permission} ·{' '}
           {formatRelative(at)}
         </span>
       </div>
@@ -656,25 +674,34 @@ function DelegationResultRow({
   );
 }
 
-function ApprovalRow({ item, onOpen }: { item: ApprovalInboxItem; onOpen: () => void }) {
+export function ApprovalRow({
+  item,
+  onOpen,
+}: {
+  item: ApprovalInboxItem;
+  onOpen: () => void;
+}) {
   const kindLabel = item.kind === 'command' ? 'Command' : 'File change';
   const context = [item.turnId, item.itemId].filter(Boolean).join(' / ');
   return (
-    <div className="approval-inbox-row">
+    <div
+      className="approval-inbox-row"
+      title={`${item.hostName} (${item.hostId}) · thread ${item.threadId}${
+        context ? ` · ${context}` : ''
+      }`}
+    >
       <span className={`chip ${item.kind === 'command' ? 'chip--accent' : 'chip--warn'}`}>
         {kindLabel}
       </span>
       <div className="approval-inbox-copy">
         <span className="approval-inbox-host" title={`${item.hostName} (${item.hostId})`}>
-          {item.hostName} · {shortId(item.hostId)}
+          {item.hostName}
         </span>
         {item.summary ? (
           <span className="approval-inbox-summary">{item.summary}</span>
         ) : null}
         <span className="approval-inbox-meta">
-          Thread {shortId(item.threadId)}
-          {context ? ` · ${context}` : ''}
-          {item.requestedAt ? ` · ${formatRelative(item.requestedAt)}` : ''}
+          {item.requestedAt ? formatRelative(item.requestedAt) : 'Pending request'}
         </span>
       </div>
       <button
@@ -698,15 +725,18 @@ function OtherRequestRow({
   onOpen: (() => void) | null;
 }) {
   return (
-    <div className="approval-inbox-row">
+    <div
+      className="approval-inbox-row"
+      title={`${item.hostName} (${item.hostId})${
+        item.threadId ? ` · thread ${item.threadId}` : ''
+      } · ${item.method}`}
+    >
       <span className="chip">{requestCategoryLabel(item.category)}</span>
       <div className="approval-inbox-copy">
         <span className="approval-inbox-host" title={`${item.hostName} (${item.hostId})`}>
-          {item.hostName} · {shortId(item.hostId)}
+          {item.hostName}
         </span>
         <span className="approval-inbox-meta">
-          {item.threadId ? `Thread ${shortId(item.threadId)}` : 'No thread'}
-          {' · '}
           {item.method}
           {item.requestedAt ? ` · ${formatRelative(item.requestedAt)}` : ''}
         </span>

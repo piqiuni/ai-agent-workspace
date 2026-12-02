@@ -1,0 +1,285 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import * as React from 'react';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { chromium } from 'playwright-core';
+
+import type { ApprovalInboxItem } from '../src/lib/approvalInbox';
+import type { RailProps } from '../src/components/Rail';
+import { showHeaderSettings } from '../src/lib/settingsEntry';
+
+// The tsx test loader uses the classic JSX transform, while Vite uses react-jsx.
+Object.assign(globalThis, { React });
+const { Rail } = await import('../src/components/Rail');
+const { WorkspaceHeader } = await import('../src/components/WorkspaceHeader');
+const { SettingsDrawer } = await import('../src/views/SettingsDrawer');
+const { ApprovalRow } = await import('../src/views/ApprovalInboxDialog');
+const { WorkspaceOnboardingCard } = await import(
+  '../src/components/WorkspaceOnboardingCard'
+);
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const artifacts = path.resolve(here, '../../artifacts/ui-final-polish-20261202');
+const styles = ['theme.css', 'components.css']
+  .map((name) => fs.readFileSync(path.join(here, '../src/styles', name), 'utf8'))
+  .join('\n');
+
+const host = {
+  id: 'studio-host',
+  name: 'Studio host',
+  kind: 'local',
+  enabled: true,
+  status: 'online',
+  lastSeenAt: 1,
+  error: null,
+  serverVersion: null,
+};
+
+const callbacks = {
+  onSearch: () => {},
+  onRetrySessions: () => {},
+  onArchivedView: () => {},
+  onHostFilter: () => {},
+  onProviderFilter: () => {},
+  onStatusFilter: () => {},
+  onProjectFilter: () => {},
+  onSelectSession: () => {},
+  onToggleArchive: () => {},
+  onNewSession: () => {},
+  onOpenWorkspace: () => {},
+  onAddHost: () => {},
+  onEditHost: () => {},
+  onOpenSettings: () => {},
+};
+
+function railMarkup(drawer = false): string {
+  return renderToStaticMarkup(
+    createElement(Rail, {
+      user: { id: 'user-1', username: 'polish', role: 'admin' },
+      hosts: [host],
+      sessionsByHost: new Map([[host.id, []]]),
+      loadingSessions: false,
+      projectsByHost: new Map(),
+      logicalProjects: [],
+      archivedView: false,
+      hostFilter: 'all',
+      providerFilter: 'all',
+      statusFilter: 'all',
+      projectFilter: 'all',
+      search: '',
+      selectedSessionId: null,
+      selectedHostId: null,
+      unread: new Set(),
+      runningStarts: new Map(),
+      indexWarning: null,
+      drawer,
+      ...callbacks,
+    } as RailProps),
+  );
+}
+
+function headerMarkup(showSettings: boolean): string {
+  return renderToStaticMarkup(
+    createElement(WorkspaceHeader, {
+      title: 'Workspace alpha',
+      railCollapsed: false,
+      onToggleRail: () => {},
+      approvalCount: 3,
+      onOpenInbox: () => {},
+      inspector: 'changes',
+      onInspector: () => {},
+      onOpenSettings: () => {},
+      showSettings,
+    }),
+  );
+}
+
+function onboardingMarkup(): string {
+  return renderToStaticMarkup(
+    createElement(WorkspaceOnboardingCard, {
+      scopeHostName: host.name,
+      hostCount: 1,
+      visibleSessionCount: 0,
+      cliProbe: { status: 'ready', detail: 'Codex ready on Studio host' },
+      onCheckCli: () => {},
+      onAddHost: () => {},
+      onNewSession: () => {},
+    }),
+  );
+}
+
+function desktopMarkup(): string {
+  return `
+    <title>AI Agent Workspace</title>
+    <div class="console" style="--rail-width:272px">
+      ${railMarkup()}
+      <div class="pane-splitter pane-splitter--rail"></div>
+      <main class="workbench">
+        ${headerMarkup(false)}
+        <div class="workbench-empty">${onboardingMarkup()}</div>
+      </main>
+    </div>`;
+}
+
+function settingsMarkup(): string {
+  return renderToStaticMarkup(
+    createElement(SettingsDrawer, {
+      user: { id: 'user-1', username: 'polish', role: 'admin' },
+      hosts: [host],
+      logicalProjects: [],
+      onLogicalProjectsChange: () => {},
+      onSetHostEnabled: async () => host,
+      onAddHost: () => {},
+      onEditHost: () => {},
+      onClose: () => {},
+      onAttentionMutedChange: () => {},
+      onSignedOut: () => {},
+      onNewSession: () => {},
+      onDelegateTask: () => {},
+    }),
+  );
+}
+
+test('the shipped UI keeps one Settings entry and no duplicate approval icon', async (context) => {
+  let browser;
+  try {
+    browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge' });
+  } catch {
+    context.skip('Chromium/Edge is unavailable for the UI final-polish fixture');
+    return;
+  }
+
+  try {
+    assert.deepEqual(
+      [
+        showHeaderSettings({ compactHeader: false, drawerOpen: false, railCollapsed: false }),
+        showHeaderSettings({ compactHeader: false, drawerOpen: false, railCollapsed: true }),
+        showHeaderSettings({ compactHeader: true, drawerOpen: false, railCollapsed: false }),
+        showHeaderSettings({ compactHeader: true, drawerOpen: true, railCollapsed: false }),
+      ],
+      [false, true, true, false],
+      'the Header Settings fallback may appear only when the rail cannot own it',
+    );
+    fs.mkdirSync(artifacts, { recursive: true });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+
+    await page.setContent(`<style>${styles}</style>${desktopMarkup()}`);
+    assert.equal(await page.title(), 'AI Agent Workspace');
+    assert.equal(
+      await page.locator('.rail-top [title^="Approval inbox"]').count(),
+      0,
+      'the desktop rail must not duplicate the approval entry',
+    );
+    assert.equal(
+      await page.locator('.workspace-header [title="Settings"]').count(),
+      0,
+      'the desktop Header must not duplicate Settings',
+    );
+    assert.equal(
+      await page.locator('.rail-hostbar [title="Settings"]').count(),
+      1,
+      'Settings belongs to the rail Host status bar',
+    );
+    assert.equal(
+      await page.getByRole('button', { name: /^Approval inbox/ }).count(),
+      1,
+      'the Header owns the only visible approval entry',
+    );
+    await page.screenshot({ path: path.join(artifacts, 'desktop-1440x900.png') });
+
+    await page.setContent(`<style>${styles}</style>${settingsMarkup()}`);
+    const labels = await page.locator('.settings-group-label').evaluateAll((elements) =>
+      elements.map((element) => ({
+        text: element.textContent ?? '',
+        clientWidth: element.clientWidth,
+        scrollWidth: element.scrollWidth,
+        overflow: getComputedStyle(element).overflow,
+        textOverflow: getComputedStyle(element).textOverflow,
+      })),
+    );
+    assert.deepEqual(
+      labels.map((label) => label.text),
+      ['Hosts & CLIs', 'Projects', 'Appearance', 'Diagnostics', 'Security'],
+    );
+    for (const label of labels) {
+      assert.ok(
+        label.scrollWidth <= label.clientWidth,
+        `${label.text} must fit without clipping or an ellipsis`,
+      );
+      assert.notEqual(label.overflow, 'hidden');
+      assert.equal(label.textOverflow, 'clip');
+    }
+    await page.screenshot({ path: path.join(artifacts, 'settings-1440x900.png') });
+
+    const mobilePage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await mobilePage.setContent(`
+      <style>${styles}</style>
+      <title>AI Agent Workspace</title>
+      <div class="console">
+        ${railMarkup()}
+        <main class="workbench">
+          ${headerMarkup(true)}
+          <div class="workbench-empty">${onboardingMarkup()}</div>
+        </main>
+      </div>`);
+    assert.equal(await mobilePage.title(), 'AI Agent Workspace');
+    assert.equal(
+      await mobilePage.locator('.workspace-header [title="Settings"]').count(),
+      1,
+      'the phone Header must keep Settings reachable when the rail is hidden',
+    );
+    assert.equal(
+      await mobilePage.locator('[title="Settings"]:visible').count(),
+      1,
+      'only one Settings entry may be visible at a time',
+    );
+    assert.equal(
+      await mobilePage.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      true,
+      'the 390px shell must not overflow horizontally',
+    );
+    await mobilePage.screenshot({ path: path.join(artifacts, 'mobile-390x844.png') });
+    await mobilePage.close();
+
+    const item: ApprovalInboxItem = {
+      key: 'studio-host:15df1c75',
+      hostId: '15df1c75-aaaa-bbbb-cccc-ddddeeeeffff',
+      hostName: 'Studio host',
+      hostStatus: 'online',
+      requestId: 'request-1',
+      method: 'item/commandExecution/requestApproval',
+      kind: 'command',
+      threadId: '9a0b1c2d-1111-2222-3333-444455556666',
+      summary: 'Run the verification command',
+      turnId: 'turn-12345678',
+      itemId: 'item-12345678',
+      requestedAt: Date.now(),
+    };
+    await page.setViewportSize({ width: 900, height: 640 });
+    await page.setContent(`
+      <style>${styles}</style>
+      <div class="dialog approval-inbox">
+        <header class="dialog-head"><h2>Approval inbox</h2></header>
+        <div class="dialog-body">
+          <div class="approval-inbox-list approval-inbox-actionable">
+            ${renderToStaticMarkup(createElement(ApprovalRow, { item, onOpen: () => {} }))}
+          </div>
+        </div>
+      </div>`);
+    assert.equal(await page.locator('.approval-inbox-host').innerText(), 'Studio host');
+    assert.match(
+      (await page.locator('.approval-inbox-host').getAttribute('title')) ?? '',
+      /15df1c75-aaaa-bbbb-cccc-ddddeeeeffff/,
+    );
+    const visibleText = await page.locator('.approval-inbox-row').innerText();
+    assert.doesNotMatch(visibleText, /15df1c75/);
+    assert.doesNotMatch(visibleText, /9a0b1c2d/);
+    await page.screenshot({ path: path.join(artifacts, 'approval-row-900x640.png') });
+  } finally {
+    await browser.close();
+  }
+});

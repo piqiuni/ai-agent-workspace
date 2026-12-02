@@ -81,7 +81,7 @@ test('initialGroup selects Security and keeps section headings singular', () => 
     );
   }
   assert.match(markup, /Device pairing/);
-  assert.match(markup, /Security &amp; Advanced/);
+  assert.match(markup, /aria-label="Security"/);
   assert.doesNotMatch(markup, /data-settings-section="hosts"/);
 });
 
