@@ -19,6 +19,7 @@ import {
   type PathMappingRow,
   type WorkspaceRow,
 } from "../db.js";
+import { inImmediateTransaction } from "../db/core.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import { HostPathError, hostPathSemanticsFrom } from "../hostPath.js";
 import {
@@ -57,6 +58,34 @@ function normalizedHostPath(value: string): string {
   return /^[A-Za-z]:\//.test(normalized) || normalized.startsWith("//")
     ? normalized.toLowerCase()
     : normalized;
+}
+
+/**
+ * Filesystem roots and the Host home directory are not Projects. Importing
+ * either would grant an entire machine as a Workspace, so both the import
+ * route and the candidate preview reject them consistently.
+ */
+function isBroadRootPath(value: string, homePath?: string | null): boolean {
+  const normalized = value.replace(/\\/g, "/");
+  if (normalized === "/") return true;
+  if (/^[A-Za-z]:\/?$/.test(normalized)) return true;
+  if (/^\/\/[^/]+\/[^/]+\/?$/.test(normalized)) return true;
+  const comparable = normalizedHostPath(normalized);
+  if (homePath && comparable === normalizedHostPath(homePath)) return true;
+  return /^(?:\/home\/[^/]+|\/Users\/[^/]+|\/root|[A-Za-z]:\/Users\/[^/]+)\/?$/i.test(normalized);
+}
+
+function defaultProjectName(entries: Array<{ cwd: string }>): string {
+  for (const entry of entries) {
+    const name = entry.cwd
+      .replace(/\\/g, "/")
+      .replace(/\/+$/, "")
+      .split("/")
+      .filter(Boolean)
+      .at(-1);
+    if (name) return name.slice(0, 100);
+  }
+  return "Imported project";
 }
 
 function kindOf(value: unknown): "checkout" | "worktree" | null {
@@ -167,6 +196,197 @@ projectsRouter.post("/projects", requireUser, (req: Request, res: Response) => {
   }
   const project = insertProject(userIdOf(req), crypto.randomUUID(), name);
   res.status(201).json({ project: { id: project.id, name: project.name } });
+});
+
+/**
+ * Create a Logical Project and map existing native projects/directories onto
+ * Workspaces. This never discovers, verifies, renames or deletes a Provider
+ * session; it only changes the Hub's project grouping.
+ */
+projectsRouter.post("/projects/import", requireUser, (req: Request, res: Response) => {
+  const userId = userIdOf(req);
+  const requested = req.body?.workspaces;
+  if (!Array.isArray(requested) || requested.length === 0) {
+    validation(res, "workspaces must contain at least one Host path");
+    return;
+  }
+  if (requested.length > 100) {
+    validation(res, "at most 100 workspaces may be imported at once");
+    return;
+  }
+
+  let targetProjectId: string | null = null;
+  if (req.body?.targetProjectId !== undefined && req.body?.targetProjectId !== null) {
+    targetProjectId = optionalText(req.body.targetProjectId, 100) ?? null;
+    if (!targetProjectId) {
+      validation(res, "targetProjectId is invalid");
+      return;
+    }
+    if (!getProject(userId, targetProjectId)) {
+      res.status(404).json({ error: "project not found", code: "not_found" });
+      return;
+    }
+  }
+
+  let name: string | null = null;
+  if (req.body?.name !== undefined && req.body?.name !== null) {
+    name = nameOf(req.body.name);
+    if (!name) {
+      validation(res, "name must be 1-100 characters");
+      return;
+    }
+  }
+
+  const entries: Array<{
+    key: string;
+    hostId: string;
+    cwd: string;
+    nativeProjectId: string | null;
+  }> = [];
+  const seen = new Set<string>();
+  for (const raw of requested as unknown[]) {
+    if (!raw || typeof raw !== "object") {
+      validation(res, "workspace entries must be objects");
+      return;
+    }
+    const entry = raw as Record<string, unknown>;
+    const hostId = String(entry.hostId ?? "").trim();
+    const host = hostId ? getHost(userId, hostId) : null;
+    if (!host) {
+      res.status(404).json({ error: "host not found", code: "not_found" });
+      return;
+    }
+    if (isHostDisabled(host.config)) {
+      res.status(409).json(disabledHostPayload());
+      return;
+    }
+    const cwd = String(entry.cwd ?? "").trim();
+    if (!cwd || cwd.length > 2048 || cwd.includes("\0") || !isAbsoluteHostPath(cwd)) {
+      validation(res, "cwd must be an absolute path on the selected host");
+      return;
+    }
+    if (isBroadRootPath(cwd, host.config.homePath)) {
+      validation(res, "cwd must not be a filesystem root or the Host home directory");
+      return;
+    }
+    const key = `${hostId}:${normalizedHostPath(cwd)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const nativeProjectId =
+      entry.nativeProjectId === undefined
+        ? null
+        : optionalText(entry.nativeProjectId, 200);
+    if (nativeProjectId === undefined) {
+      validation(res, "nativeProjectId is invalid");
+      return;
+    }
+    entries.push({ key, hostId, cwd, nativeProjectId });
+  }
+
+  type ImportOutcome =
+    | { conflicts: Array<Record<string, unknown>> }
+    | { missingProject: true }
+    | {
+        project: { id: string; name: string };
+        workspaces: WorkspaceRow[];
+        reusedWorkspaceIds: string[];
+      };
+
+  let outcome: ImportOutcome;
+  try {
+    outcome = inImmediateTransaction(() => {
+      const current = listWorkspaces(userId);
+      const byKey = new Map(
+        current.map((workspace) => [
+          `${workspace.hostId}:${normalizedHostPath(workspace.cwd)}`,
+          workspace,
+        ]),
+      );
+      const conflicts: Array<Record<string, unknown>> = [];
+      for (const entry of entries) {
+        const existing = byKey.get(entry.key);
+        if (existing && existing.projectId !== null && existing.projectId !== targetProjectId) {
+          conflicts.push({
+            hostId: entry.hostId,
+            cwd: entry.cwd,
+            projectId: existing.projectId,
+            reason: "workspace belongs to another project",
+          });
+        }
+      }
+      if (conflicts.length > 0) return { conflicts };
+
+      let project = targetProjectId ? getProject(userId, targetProjectId) : null;
+      if (targetProjectId && !project) return { missingProject: true } as ImportOutcome;
+      project ??= insertProject(userId, crypto.randomUUID(), name ?? defaultProjectName(entries));
+
+      const workspaces: WorkspaceRow[] = [];
+      const reusedWorkspaceIds: string[] = [];
+      for (const entry of entries) {
+        const existing = byKey.get(entry.key);
+        if (existing) {
+          const updated =
+            existing.projectId === project.id
+              ? existing
+              : updateWorkspace(userId, existing.id, {
+                  projectId: project.id,
+                  branch: existing.branch,
+                  kind: existing.kind,
+                  parentWorkspaceId: existing.parentWorkspaceId,
+                });
+          if (!updated) throw new Error("workspace disappeared during project import");
+          workspaces.push(updated);
+          reusedWorkspaceIds.push(updated.id);
+          continue;
+        }
+        workspaces.push(
+          insertWorkspace({
+            id: crypto.randomUUID(),
+            userId,
+            projectId: project.id,
+            hostId: entry.hostId,
+            cwd: entry.cwd,
+            branch: null,
+            kind: "checkout",
+            parentWorkspaceId: null,
+          }),
+        );
+      }
+      return {
+        project: { id: project.id, name: project.name },
+        workspaces,
+        reusedWorkspaceIds,
+      };
+    });
+  } catch (error) {
+    if (/UNIQUE constraint failed: workspaces\.host_id, workspaces\.cwd/.test(String(error))) {
+      conflict(res, "workspace path is already registered on this host");
+      return;
+    }
+    throw error;
+  }
+
+  if ("conflicts" in outcome) {
+    res.status(409).json({
+      error: "one or more workspaces belong to another project",
+      code: "conflict",
+      project: null,
+      workspaces: [],
+      reusedWorkspaceIds: [],
+      conflicts: outcome.conflicts,
+    });
+    return;
+  }
+  if ("missingProject" in outcome) {
+    res.status(404).json({ error: "project not found", code: "not_found" });
+    return;
+  }
+  res.status(201).json({
+    project: outcome.project,
+    workspaces: outcome.workspaces.map(publicWorkspace),
+    reusedWorkspaceIds: outcome.reusedWorkspaceIds,
+    conflicts: [],
+  });
 });
 
 projectsRouter.patch("/projects/:id", requireUser, (req: Request, res: Response) => {

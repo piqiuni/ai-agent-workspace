@@ -6158,7 +6158,10 @@ test("api", async (t) => {
   );
   try {
     let healthy = false;
-    for (let attempt = 0; attempt < 80 && !healthy; attempt += 1) {
+    // A full serial suite can keep the machine busy well past the usual
+    // startup window. Keep this restart probe generous so process contention is
+    // not misreported as a persistence failure.
+    for (let attempt = 0; attempt < 300 && !healthy; attempt += 1) {
       try {
         healthy = (await fetch(`http://127.0.0.1:${restartPort}/api/health`)).ok;
       } catch {

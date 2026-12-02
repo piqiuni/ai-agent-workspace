@@ -8,6 +8,7 @@ import {
 } from 'react';
 import {
   Folder,
+  FolderInput,
   Globe,
   GitBranch,
   GitFork,
@@ -290,6 +291,8 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [railCollapsed, setRailCollapsed] = useState(false);
+  const [railMode, setRailMode] = useState<'projects' | 'sessions'>('projects');
+  const [projectImportOpen, setProjectImportOpen] = useState(false);
   const [compactHeader, setCompactHeader] = useState(() =>
     window.matchMedia('(max-width: 639px)').matches,
   );
@@ -399,6 +402,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       delegationComposeOpen ||
       delegationReview ||
       settingsOpen ||
+      projectImportOpen ||
       servicesOpen,
   );
   const workspaceTabs = useWorkspaceTabs({
@@ -1513,6 +1517,23 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     setNewSessionOpen(true);
   };
 
+  const openProjectImport = () => {
+    setSettingsOpen(false);
+    setProjectImportOpen(true);
+  };
+
+  const refreshAfterProjectImport = () => {
+    void Promise.all([api.logicalProjects(), api.workspaces()])
+      .then(([projectResult, workspaceResult]) => {
+        setLogicalProjects(projectResult.projects);
+        setWorkspaces(workspaceResult.workspaces);
+      })
+      .catch((cause: unknown) => {
+        setError(messageOf(cause, 'Could not refresh projects after import'));
+      })
+      .finally(() => retrySessions());
+  };
+
   const railProps = {
     user,
     hosts: visibleHosts,
@@ -1532,6 +1553,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     unread,
     runningStarts,
     indexWarning,
+    railMode,
     onSearch: setSearch,
     onRetrySessions: retrySessions,
     onArchivedView: setArchivedView,
@@ -1622,6 +1644,9 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     onAddHost: () => setHostDialog({ host: null }),
     onEditHost: (host: Host) => setHostDialog({ host }),
     onOpenSettings: () => setSettingsOpen(true),
+    onRailModeChange: setRailMode,
+    onImportProjects: openProjectImport,
+    onSearchAllSessions: () => setRailMode('sessions'),
   };
 
   const openServiceTab = (service: ServiceInfo) => {
@@ -1888,6 +1913,28 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                 >
                   {localSetupBusy ? <Spinner /> : null}
                   Set up this computer
+                </button>
+              </section>
+            ) : logicalProjects.length === 0 ? (
+              <section className="workbench-start" aria-label="Import projects">
+                <p className="workbench-start__scope">
+                  <Folder size={13} aria-hidden="true" />
+                  <span>Projects</span>
+                  <span aria-hidden="true">·</span>
+                  <Monitor size={13} aria-hidden="true" />
+                  <span>{scopeHostName}</span>
+                </p>
+                <h1>Import projects</h1>
+                <p className="workbench-start__detail">
+                  Map native projects and session folders into this workspace.
+                </p>
+                <button
+                  type="button"
+                  className="button button--small button--accent"
+                  onClick={openProjectImport}
+                >
+                  <FolderInput size={12} aria-hidden="true" />
+                  Import projects
                 </button>
               </section>
             ) : (
@@ -2195,6 +2242,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           hosts={hosts}
           logicalProjects={logicalProjects}
           onLogicalProjectsChange={(projects) => setLogicalProjects(projects)}
+          onProjectsImported={refreshAfterProjectImport}
           onSetHostEnabled={setHostEnabled}
           onAddHost={() => {
             setSettingsOpen(false);
@@ -2217,6 +2265,26 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           onDelegateTask={() => {
             setDelegationComposeOpen(true);
           }}
+        />
+      ) : null}
+
+      {projectImportOpen ? (
+        <LazyPanel
+          label="Import projects"
+          onClose={() => setProjectImportOpen(false)}
+          load={() =>
+            import('./ProjectImportDialog').then((module) => ({
+              default: module.ProjectImportDialog,
+            }))
+          }
+          render={(ProjectImportDialog) => (
+            <ProjectImportDialog
+              hosts={hosts}
+              logicalProjects={logicalProjects}
+              onClose={() => setProjectImportOpen(false)}
+              onImported={refreshAfterProjectImport}
+            />
+          )}
         />
       ) : null}
 

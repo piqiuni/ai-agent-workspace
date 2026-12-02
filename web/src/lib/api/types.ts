@@ -21,6 +21,9 @@ import type {
   ProviderId,
   ProviderLoginStatus,
   ProviderProbe,
+  ProjectImportConflict,
+  ProjectImportResult,
+  ProjectImportWorkspaceInput,
   SessionLiveOwner,
   SessionOwnership,
   Workspace,
@@ -44,6 +47,11 @@ import type {
   SshConfigSkipped,
 } from '../../../../server/src/sshConfigImport.js';
 export type { Workspace, WorkspaceKind } from '../../../../server/src/contracts.js';
+export type {
+  ProjectImportConflict,
+  ProjectImportResult,
+  ProjectImportWorkspaceInput,
+} from '../../../../server/src/contracts.js';
 export type { PathMapping } from '../../../../server/src/contracts.js';
 export type { ProviderId } from '../../../../server/src/contracts.js';
 export type { ProviderLoginStatus, ProviderProbe } from '../../../../server/src/contracts.js';

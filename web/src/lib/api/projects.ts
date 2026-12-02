@@ -3,6 +3,8 @@ import type {
   LogicalProject,
   PathMapping,
   ProjectInfo,
+  ProjectImportResult,
+  ProjectImportWorkspaceInput,
   Workspace,
   WorkspaceInput,
 } from './types';
@@ -25,6 +27,14 @@ export const projectsApi = {
 
   async createProject(name: string): Promise<{ project: Project }> {
     return request<{ project: Project }>('/projects', jsonBody({ name }));
+  },
+
+  async importProjects(input: {
+    targetProjectId: string | null;
+    name?: string;
+    workspaces: ProjectImportWorkspaceInput[];
+  }): Promise<ProjectImportResult> {
+    return request<ProjectImportResult>('/projects/import', jsonBody(input));
   },
 
   async updateProject(id: string, name: string): Promise<{ project: Project }> {

@@ -55,7 +55,7 @@ const EXPECTED_METHODS = [
   'forkPreview', 'createConversationFork', 'conversationFork', 'sendMessage',
   'interrupt', 'decideApproval', 'requests',
   'projects', 'logicalProjects', 'workspaces', 'createProject', 'updateProject',
-  'deleteProject', 'createWorkspace', 'updateWorkspace', 'verifyWorkspace',
+  'deleteProject', 'importProjects', 'createWorkspace', 'updateWorkspace', 'verifyWorkspace',
   'deleteWorkspace',
   'workspaceMemory', 'memoryIndex', 'workspaceMemoryDiffIntent', 'workspaceMemoryApply',
   'files', 'fileText', 'mountMedia', 'legacyFileText', 'uploadMedia',

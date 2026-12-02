@@ -103,6 +103,7 @@ export interface SettingsPanelActions {
   onAttentionMutedChange: (muted: boolean) => void;
   createPairingIntent: () => void;
   onLogicalProjectsChange: (projects: LogicalProject[]) => void;
+  onProjectsImported: () => void;
   onNewSession: (projectId: string) => void;
   onDelegateTask: () => void;
   setServicesOpen: (open: boolean) => void;

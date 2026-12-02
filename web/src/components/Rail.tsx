@@ -26,13 +26,18 @@ import type {
 } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
 import { basename, formatRelative } from '../lib/format';
-import { groupProjectSessions } from '../lib/projectGroups';
+import {
+  countUnimportedSessions,
+  groupImportedProjects,
+  groupProjectSessions,
+} from '../lib/projectGroups';
 import {
   archiveAncestors,
   archiveOriginUnresolved,
   forkOriginLabel,
 } from '../lib/sessionArchive';
 import type { SessionIndexWarningSummary } from '../lib/sessionIndexWarnings';
+import { RailModeTabs, type RailMode } from './RailModeTabs';
 import { EmptyState, IconButton, StatusDot } from './ui';
 
 const COLLAPSED_PROJECTS_KEY = 'codex.rail.collapsedProjects';
@@ -81,6 +86,7 @@ export interface RailProps {
   runningStarts: Map<string, number | null>;
   indexWarning: SessionIndexWarningSummary | null;
   drawer?: boolean;
+  railMode?: RailMode;
   onSearch: (value: string) => void;
   onRetrySessions: () => void;
   onArchivedView: (value: boolean) => void;
@@ -96,6 +102,9 @@ export interface RailProps {
   onEditHost: (host: Host) => void;
   onOpenSettings: () => void;
   onCloseDrawer?: () => void;
+  onRailModeChange?: (mode: RailMode) => void;
+  onImportProjects?: () => void;
+  onSearchAllSessions?: () => void;
 }
 
 function sessionKey(hostId: string, sessionId: string): string {
@@ -155,6 +164,7 @@ export function Rail({
   runningStarts,
   indexWarning,
   drawer = false,
+  railMode = 'sessions',
   onSearch,
   onRetrySessions,
   onArchivedView,
@@ -170,13 +180,32 @@ export function Rail({
   onEditHost,
   onOpenSettings,
   onCloseDrawer,
+  onRailModeChange,
+  onImportProjects,
+  onSearchAllSessions,
 }: RailProps) {
   const localSearchRef = useRef<HTMLInputElement>(null);
   const effectiveSearchRef = searchInputRef ?? localSearchRef;
   const visibleHosts =
     hostFilter === 'all' ? hosts : hosts.filter((host) => host.id === hostFilter);
   const focusedHost = hosts.find((host) => host.id === hostFilter) ?? hosts[0] ?? null;
-  const projectGroups = groupProjectSessions(
+  const groupedProjects =
+    railMode === 'projects'
+      ? groupImportedProjects(visibleHosts, sessionsByHost, logicalProjects)
+      : groupProjectSessions(
+          visibleHosts,
+          sessionsByHost,
+          projectsByHost,
+          logicalProjects,
+        );
+  // Searching Projects mode is a result list, not a project directory. A
+  // zero-session project still belongs in the directory, but it is not a search
+  // result and must not hide the "search all sessions" fallback.
+  const projectGroups =
+    railMode === 'projects' && search.trim()
+      ? groupedProjects.filter((group) => group.sessions.length > 0)
+      : groupedProjects;
+  const unimportedCount = countUnimportedSessions(
     visibleHosts,
     sessionsByHost,
     projectsByHost,
@@ -198,6 +227,8 @@ export function Rail({
   const filterCount = Number(providerFilter !== 'all') + Number(statusFilter !== 'all') +
     Number(projectFilter !== 'all');
   const searching = Boolean(search.trim());
+  const switchToSessions = onSearchAllSessions ?? (() => onRailModeChange?.('sessions'));
+  const openImport = onImportProjects ?? (() => {});
 
   return (
     <aside className={`rail${drawer ? ' rail--drawer' : ''}`} aria-label="Sessions">
@@ -247,6 +278,13 @@ export function Rail({
           onClick={() => onNewSession()}
         />
       </div>
+
+      <RailModeTabs
+        mode={railMode}
+        unimportedCount={unimportedCount}
+        onMode={(mode) => onRailModeChange?.(mode)}
+        onImportProjects={openImport}
+      />
 
       <div className="rail-search">
         <Search size={13} aria-hidden="true" />
@@ -370,28 +408,13 @@ export function Rail({
           <div className="rail-loading">Loading sessions</div>
         ) : projectGroups.length === 0 ? (
           drawer ? (
-            <EmptyState
-              action={
-                search ? (
-                  <button type="button" className="button button--small" onClick={() => onSearch('')}>
-                    Clear search
-                  </button>
-                ) : undefined
-              }
-            >
-              {search
-                ? 'No matching sessions'
-                : archivedView
-                  ? 'No archived sessions'
-                  : 'No sessions'}
+            <EmptyState action={emptyRailActions()}>
+              {emptyRailMessage()}
             </EmptyState>
           ) : (
-            <div className="rail-empty-note">
-              {search
-                ? 'No matching sessions'
-                : archivedView
-                  ? 'No archived sessions'
-                  : 'No sessions'}
+            <div className="rail-empty">
+              <div className="rail-empty-note">{emptyRailMessage()}</div>
+              <div className="rail-empty-actions">{emptyRailActions()}</div>
             </div>
           )
         ) : (
@@ -633,5 +656,48 @@ export function Rail({
         })}
       </>
     );
+  }
+
+  function emptyRailMessage(): string {
+    if (railMode === 'projects') {
+      if (search) return 'No matching imported sessions';
+      if (archivedView) return 'No imported archived sessions';
+      return logicalProjects.length === 0
+        ? 'No imported projects'
+        : 'No sessions in imported projects';
+    }
+    return search
+      ? 'No matching sessions'
+      : archivedView
+        ? 'No archived sessions'
+        : 'No sessions';
+  }
+
+  function emptyRailActions() {
+    if (railMode === 'projects') {
+      return (
+        <>
+          {search ? (
+            <button type="button" className="button button--small" onClick={switchToSessions}>
+              Search all sessions
+            </button>
+          ) : (
+            <button type="button" className="button button--small" onClick={openImport}>
+              Import projects
+            </button>
+          )}
+          {search ? (
+            <button type="button" className="button button--small button--ghost" onClick={() => onSearch('')}>
+              Clear search
+            </button>
+          ) : null}
+        </>
+      );
+    }
+    return search ? (
+      <button type="button" className="button button--small" onClick={() => onSearch('')}>
+        Clear search
+      </button>
+    ) : undefined;
   }
 }

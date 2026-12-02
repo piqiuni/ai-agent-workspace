@@ -64,6 +64,7 @@ export function SettingsDrawer({
   hosts,
   logicalProjects,
   onLogicalProjectsChange,
+  onProjectsImported,
   onSetHostEnabled,
   onAddHost,
   onImportSshConfig,
@@ -79,6 +80,7 @@ export function SettingsDrawer({
   hosts: Host[];
   logicalProjects: LogicalProject[];
   onLogicalProjectsChange: (projects: LogicalProject[]) => void;
+  onProjectsImported?: () => void;
   onSetHostEnabled: (host: Host, enabled: boolean) => Promise<Host>;
   onAddHost: () => void;
   onImportSshConfig: () => void;
@@ -597,6 +599,7 @@ export function SettingsDrawer({
     onAttentionMutedChange,
     createPairingIntent,
     onLogicalProjectsChange,
+    onProjectsImported: onProjectsImported ?? (() => {}),
     onNewSession,
     onDelegateTask,
     setServicesOpen,

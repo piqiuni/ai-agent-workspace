@@ -232,6 +232,26 @@ export interface Workspace {
   verification?: PathMapping | null;
 }
 
+export interface ProjectImportWorkspaceInput {
+  hostId: string;
+  cwd: string;
+  nativeProjectId?: string | null;
+}
+
+export interface ProjectImportConflict {
+  hostId: string;
+  cwd: string;
+  projectId: ProjectId | null;
+  reason: string;
+}
+
+export interface ProjectImportResult {
+  project: Project;
+  workspaces: Workspace[];
+  reusedWorkspaceIds: WorkspaceId[];
+  conflicts: ProjectImportConflict[];
+}
+
 export interface ConversationIdentity {
   providerId: ProviderId;
   providerInstanceId?: string | null;

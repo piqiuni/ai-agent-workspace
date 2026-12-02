@@ -158,3 +158,80 @@ export function groupProjectSessions(
     }))
     .sort((left, right) => right.at - left.at || left.name.localeCompare(right.name));
 }
+
+/**
+ * Projects mode is intentionally narrower than the global session index: it
+ * renders every imported Logical Project that has a Workspace on a visible
+ * Host, including projects whose sessions have not arrived yet.
+ */
+export function groupImportedProjects(
+  hosts: Host[],
+  sessionsByHost: Map<string, SessionSummary[]>,
+  logicalProjects: LogicalProject[],
+): ProjectSessionGroup[] {
+  const visibleHosts = new Map(hosts.map((host) => [host.id, host]));
+  const groups = new Map<string, ProjectSessionGroup>();
+
+  for (const project of logicalProjects) {
+    const projectHosts = project.workspaces
+      .map((workspace) => visibleHosts.get(workspace.hostId))
+      .filter((host): host is Host => host !== undefined)
+      .filter(
+        (host, index, entries) =>
+          entries.findIndex((entry) => entry.id === host.id) === index,
+      );
+    if (projectHosts.length === 0) continue;
+    groups.set(`logical:${project.id}`, {
+      key: `logical:${project.id}`,
+      name: project.name,
+      root: null,
+      logicalProjectId: project.id,
+      hosts: projectHosts,
+      sessions: [],
+      at: 0,
+    });
+  }
+
+  for (const host of hosts) {
+    for (const session of sessionsByHost.get(host.id) ?? []) {
+      const match = projectForSession(
+        host.id,
+        session,
+        [],
+        logicalProjects,
+      );
+      if (!match.logicalProjectId) continue;
+      const group = groups.get(`logical:${match.logicalProjectId}`);
+      if (!group) continue;
+      group.sessions.push({ host, session });
+      group.at = Math.max(group.at, session.updatedAt ?? 0);
+    }
+  }
+
+  return [...groups.values()]
+    .map((group) => ({
+      ...group,
+      hosts: group.hosts.slice().sort((left, right) => left.name.localeCompare(right.name)),
+      sessions: group.sessions
+        .slice()
+        .sort((left, right) => (right.session.updatedAt ?? 0) - (left.session.updatedAt ?? 0)),
+    }))
+    .sort((left, right) => right.at - left.at || left.name.localeCompare(right.name));
+}
+
+export function countUnimportedSessions(
+  hosts: Host[],
+  sessionsByHost: Map<string, SessionSummary[]>,
+  projectsByHost: Map<string, ProjectInfo[]>,
+  logicalProjects: LogicalProject[],
+): number {
+  let count = 0;
+  for (const host of hosts) {
+    const nativeProjects = projectsByHost.get(host.id) ?? [];
+    for (const session of sessionsByHost.get(host.id) ?? []) {
+      const match = projectForSession(host.id, session, nativeProjects, logicalProjects);
+      if (!match.logicalProjectId) count += 1;
+    }
+  }
+  return count;
+}

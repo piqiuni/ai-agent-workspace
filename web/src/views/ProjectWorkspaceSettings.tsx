@@ -3,6 +3,7 @@ import {
   Check,
   FileDiff,
   FolderKanban,
+  FolderInput,
   Pencil,
   Plus,
   Save,
@@ -66,11 +67,15 @@ export function ProjectWorkspaceSettings({
   projects,
   onProjectsChange,
   onNewSession,
+  onImportProjects,
+  revision = 0,
 }: {
   hosts: Host[];
   projects: LogicalProject[];
   onProjectsChange: (projects: LogicalProject[]) => void;
   onNewSession?: (projectId: string) => void;
+  onImportProjects?: () => void;
+  revision?: number;
 }) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [drafts, setDrafts] = useState<Record<string, WorkspaceDraft>>({});
@@ -135,6 +140,10 @@ export function ProjectWorkspaceSettings({
   useEffect(() => {
     void refresh();
   }, []);
+
+  useEffect(() => {
+    if (revision > 0) void refresh();
+  }, [revision]);
 
   useEffect(() => {
     const firstHost = hosts[0];
@@ -433,6 +442,16 @@ export function ProjectWorkspaceSettings({
         <FolderKanban size={13} aria-hidden="true" />
         <h3 className="settings-section-title">Logical projects</h3>
         <span className="settings-section-count">{projects.length}</span>
+        {onImportProjects ? (
+          <button
+            type="button"
+            className="button button--small settings-section-action"
+            onClick={onImportProjects}
+          >
+            <FolderInput size={12} aria-hidden="true" />
+            Import projects
+          </button>
+        ) : null}
       </div>
 
       {loading ? (
