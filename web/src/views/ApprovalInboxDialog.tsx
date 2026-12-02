@@ -106,28 +106,28 @@ export function ApprovalInboxDialog({
       .then((result) => ({ inbox: buildDelegationInbox(result.delegations), error: '' }))
       .catch((cause) => ({
         inbox: null,
-        error: messageOf(cause, 'Could not read delegation results'),
+        error: messageOf(cause, t('dialog.approval.error.delegations')),
       }));
     const hostHistoryRequest = api
       .hostEvents(50)
       .then((result) => ({ items: buildHostHistory(result.events), error: '' }))
       .catch((cause) => ({
         items: null,
-        error: messageOf(cause, 'Could not read Host history'),
+        error: messageOf(cause, t('dialog.approval.error.hostHistory')),
       }));
     const sessionFailureRequest = api
       .sessionFailures(50)
       .then((result) => ({ items: buildSessionFailures(result.failures), error: '' }))
       .catch((cause) => ({
         items: null,
-        error: messageOf(cause, 'Could not read session failures'),
+        error: messageOf(cause, t('dialog.approval.error.sessionFailures')),
       }));
     const sessionActivityRequest = api
       .sessionActivity(50)
       .then((result) => ({ activity: buildSessionActivity(result), error: '' }))
       .catch((cause) => ({
         activity: null,
-        error: messageOf(cause, 'Could not read turn activity'),
+        error: messageOf(cause, t('dialog.approval.error.turnActivity')),
       }));
     try {
       const currentHosts = (await api.hosts()).hosts.filter(
@@ -143,7 +143,7 @@ export function ApprovalInboxDialog({
             return {
               host,
               requests: [],
-              error: messageOf(cause, 'Could not read pending approvals'),
+              error: messageOf(cause, t('dialog.approval.error.pending')),
             };
           }
         }),
@@ -183,7 +183,7 @@ export function ApprovalInboxDialog({
         setSessionActivity(activity.activity);
         setSessionActivityError(activity.error);
         setCheckedAt(null);
-        setError(messageOf(cause, 'Could not check pending approvals'));
+        setError(messageOf(cause, t('dialog.approval.error.check')));
       }
     } finally {
       refreshing.current = false;
@@ -248,7 +248,9 @@ export function ApprovalInboxDialog({
       recovered = result.ok;
       setReconnectNotice({
         tone: result.ok ? 'ok' : 'bad',
-        text: result.ok ? 'Host reconnected' : reconnectFailureMessage({ kind: result.kind }),
+        text: result.ok
+          ? t('dialog.approval.reconnectedNotice')
+          : reconnectFailureMessage({ kind: result.kind }),
       });
     } catch (cause) {
       setReconnectNotice({
@@ -280,7 +282,9 @@ export function ApprovalInboxDialog({
           <h2 tabIndex={-1}>{t('dialog.approval.title')}</h2>
           <div className="dialog-head-meta">
             {inbox || delegationInbox
-              ? `${items.length + delegationItems.length + failureItems.length} listed`
+              ? t('dialog.approval.listed', {
+                  count: items.length + delegationItems.length + failureItems.length,
+                })
               : !loading && error
                 ? t('dialog.approval.unavailable')
                 : t('dialog.approval.checkingHosts')}
@@ -289,7 +293,7 @@ export function ApprovalInboxDialog({
             </span> : null}
             {sessionActivity ? (
               <span className="approval-inbox-checked">
-                {sessionActivity.runningCount} running
+                {t('dialog.approval.runningCount', { count: sessionActivity.runningCount })}
               </span>
             ) : null}
           </div>
@@ -362,7 +366,9 @@ export function ApprovalInboxDialog({
                   <span>{t('dialog.approval.turnActivity')}</span>
                   {sessionActivity ? (
                     <span className="approval-inbox-count">
-                      {sessionActivity.runningCount} running
+                      {t('dialog.approval.runningCount', {
+                        count: sessionActivity.runningCount,
+                      })}
                     </span>
                   ) : null}
                 </div>
@@ -388,7 +394,10 @@ export function ApprovalInboxDialog({
                     ))}
                     {sessionActivity && activityRunning.length < sessionActivity.runningCount ? (
                       <div className="settings-loading">
-                        Showing {activityRunning.length} of {sessionActivity.runningCount} running
+                        {t('dialog.approval.showingRunning', {
+                          shown: activityRunning.length,
+                          total: sessionActivity.runningCount,
+                        })}
                       </div>
                     ) : null}
                     {activityCompletions.map((item) => (

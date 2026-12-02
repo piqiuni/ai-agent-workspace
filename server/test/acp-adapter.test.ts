@@ -60,9 +60,9 @@ test("ACP adapter streams messages, approvals, usage and process cleanup", async
     });
     assert.equal(state.acpSessionId.startsWith("fixture-"), true);
     assert.equal(state.configOptions.find((entry) => entry.id === "thought_level")?.currentValue, "medium");
-    assert.equal(
-      state.availableCommands.some((entry) => entry.name === "test"),
-      true,
+    await waitFor(
+      () => state.availableCommands.some((entry) => entry.name === "test"),
+      "ACP available commands",
     );
 
     const started = await startAcpPrompt(

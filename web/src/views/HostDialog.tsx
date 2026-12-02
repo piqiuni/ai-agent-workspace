@@ -15,6 +15,7 @@ import {
   type Host,
   type HostConfigFieldClass,
   type HostConfigInventory,
+  type HostConfigInventoryProviderProbe,
   type HostConfigPathReference,
   type HostInput,
   type HostKind,
@@ -37,48 +38,59 @@ import {
 } from '../lib/sshConfigImport';
 import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
 import { useT } from '../i18n/store';
+import type { MessageKey } from '../i18n/types';
 
-const KINDS: { kind: HostKind; title: string; hint: string }[] = [
-  { kind: 'local', title: 'Local', hint: 'codex app-server proxy on this machine' },
-  { kind: 'ssh', title: 'SSH', hint: 'proxy through an SSH target' },
-  { kind: 'ws', title: 'WS', hint: 'connect to an existing app-server' },
+const KINDS: { kind: HostKind; title: MessageKey; hint: MessageKey }[] = [
+  { kind: 'local', title: 'dialog.host.local', hint: 'dialog.host.localHint' },
+  { kind: 'ssh', title: 'dialog.host.ssh', hint: 'dialog.host.sshHint' },
+  { kind: 'ws', title: 'dialog.host.ws', hint: 'dialog.host.wsHint' },
 ];
 
-const TELEMETRY_LABELS: Record<HostTelemetry['status'], string> = {
-  fresh: 'Fresh',
-  stale: 'Stale',
-  offline: 'Offline',
-  unsupported: 'Unsupported',
-  error: 'Error',
+const TELEMETRY_LABELS: Record<HostTelemetry['status'], MessageKey> = {
+  fresh: 'dialog.host.telemetryFresh',
+  stale: 'dialog.host.telemetryStale',
+  offline: 'dialog.host.telemetryOffline',
+  unsupported: 'dialog.host.telemetryUnsupported',
+  error: 'dialog.host.telemetryError',
 };
 
-const PROBE_KIND_LABELS: Record<NonNullable<ProbeResult['kind']>, string> = {
-  disabled: 'Disabled',
-  'auth-required': 'Login required',
-  unreachable: 'Unreachable',
-  timeout: 'Timed out',
-  'cli-missing': 'CLI missing',
-  'protocol-error': 'Protocol error',
-  internal: 'Probe failed',
+const PROBE_KIND_LABELS: Record<NonNullable<ProbeResult['kind']>, MessageKey> = {
+  disabled: 'dialog.host.probeKindDisabled',
+  'auth-required': 'dialog.host.probeKindLoginRequired',
+  unreachable: 'dialog.host.probeKindUnreachable',
+  timeout: 'dialog.host.probeKindTimeout',
+  'cli-missing': 'dialog.host.probeKindCliMissing',
+  'protocol-error': 'dialog.host.probeKindProtocolError',
+  internal: 'dialog.host.probeKindInternal',
 };
 
-const INVENTORY_GROUPS: { class: HostConfigFieldClass; label: string }[] = [
-  { class: 'syncable', label: 'Syncable profile' },
-  { class: 'reference', label: 'References' },
-  { class: 'local-only', label: 'Local only' },
-  { class: 'authorization', label: 'Authorization' },
+const INVENTORY_GROUPS: { class: HostConfigFieldClass; label: MessageKey }[] = [
+  { class: 'syncable', label: 'dialog.host.syncable' },
+  { class: 'reference', label: 'dialog.host.references' },
+  { class: 'local-only', label: 'dialog.host.localOnly' },
+  { class: 'authorization', label: 'dialog.host.authorization' },
 ];
 
-const PATH_STATE_LABELS: Record<HostConfigPathReference['state'], string> = {
-  unset: 'unset',
-  not_checked: 'not checked',
-  resolves: 'found',
-  missing: 'missing',
-  unsupported: 'unsupported',
-  disabled: 'disabled',
-  timeout: 'timed out',
-  error: 'error',
-  invalid: 'invalid',
+const PATH_STATE_LABELS: Record<HostConfigPathReference['state'], MessageKey> = {
+  unset: 'dialog.host.pathStateUnset',
+  not_checked: 'dialog.host.pathStateNotChecked',
+  resolves: 'dialog.host.pathStateResolves',
+  missing: 'dialog.host.pathStateMissing',
+  unsupported: 'dialog.host.pathStateUnsupported',
+  disabled: 'dialog.host.pathStateDisabled',
+  timeout: 'dialog.host.pathStateTimeout',
+  error: 'dialog.host.pathStateError',
+  invalid: 'dialog.host.pathStateInvalid',
+};
+
+const AVAILABILITY_LABELS: Record<
+  NonNullable<HostConfigInventoryProviderProbe['availability']>,
+  MessageKey
+> = {
+  available: 'dialog.host.availabilityAvailable',
+  missing: 'dialog.host.availabilityMissing',
+  unsupported: 'dialog.host.availabilityUnsupported',
+  unknown: 'dialog.host.availabilityUnknown',
 };
 
 export function HostDialog({
@@ -382,14 +394,16 @@ export function HostDialog({
                   type="button"
                   className={`segment${kind === option.kind ? ' segment--active' : ''}`}
                   key={option.kind}
-                  title={option.hint}
+                  title={t(option.hint)}
                   onClick={() => setKind(option.kind)}
                 >
-                  {option.title}
+                  {t(option.title)}
                 </button>
               ))}
             </div>
-            <span className="field-hint">{KINDS.find((item) => item.kind === kind)?.hint}</span>
+            <span className="field-hint">
+              {t(KINDS.find((item) => item.kind === kind)?.hint ?? 'dialog.host.localHint')}
+            </span>
           </div>
 
           <div className="ssh-import-entry">
@@ -493,7 +507,7 @@ export function HostDialog({
                     <div className="ssh-import-skips">
                       {sshConfig.skipped.map((skip, index) => (
                         <div className="ssh-import-skip" key={`${skip.reason}:${index}`}>
-                          <span className="chip chip--warn">{sshSkipLabel(skip)}</span>
+                          <span className="chip chip--warn">{t(sshSkipLabel(skip))}</span>
                           <span className="muted" title={skip.detail}>
                             {skip.aliases.join(', ')}
                           </span>
@@ -721,7 +735,7 @@ export function HostDialog({
             <input
               id="proxy-socket"
               value={proxySocket}
-              placeholder="optional"
+              placeholder={t('dialog.host.optional')}
               onChange={(event) => setProxySocket(event.target.value)}
             />
           </div>
@@ -737,7 +751,7 @@ export function HostDialog({
               </span>
               <span className="probe-detail">{probe.detail}</span>
               {probe.kind && !probe.disabled ? (
-                <span className="meta-chip">{PROBE_KIND_LABELS[probe.kind]}</span>
+                <span className="meta-chip">{t(PROBE_KIND_LABELS[probe.kind])}</span>
               ) : null}
               {probe.codexVersion && probe.codexVersion !== probe.detail ? (
                 <span className="meta-chip">{probe.codexVersion}</span>
@@ -763,13 +777,7 @@ export function HostDialog({
                   return (
                     <div className="config-inventory-row" key={group.class}>
                       <span className="config-inventory-label">
-                        {group.label.startsWith('Syncable')
-                          ? t('dialog.host.syncable')
-                          : group.label.startsWith('References')
-                            ? t('dialog.host.references')
-                            : group.label.startsWith('Local')
-                              ? t('dialog.host.localOnly')
-                              : t('dialog.host.authorization')}
+                        {t(group.label)}
                       </span>
                       <div className="config-inventory-fields">
                         {fields.map((field) => (
@@ -805,12 +813,13 @@ export function HostDialog({
                                 ? ' is-ok'
                                 : ''
                           }`}
-                          title={`${reference.scope} path: ${PATH_STATE_LABELS[reference.state]}${
-                            reference.kind ? ` (${reference.kind})` : ''
-                          }`}
+                          title={`${t('dialog.host.pathReferenceTitle', {
+                            scope: reference.scope,
+                            state: t(PATH_STATE_LABELS[reference.state]),
+                          })}${reference.kind ? ` (${reference.kind})` : ''}`}
                           key={reference.field}
                         >
-                          {reference.field}: {PATH_STATE_LABELS[reference.state]}
+                          {reference.field}: {t(PATH_STATE_LABELS[reference.state])}
                         </span>
                       ))}
                   </div>
@@ -827,10 +836,18 @@ export function HostDialog({
                           className={`config-inventory-field${
                             entry.availability === 'available' ? ' is-ok' : ''
                           }`}
-                          title={entry.error ?? `${entry.provider} probe cached`}
+                          title={
+                            entry.error ??
+                            t('dialog.host.probeCached', { provider: entry.provider })
+                          }
                           key={entry.provider}
                         >
-                          {entry.provider}: {entry.availability ?? 'unknown'}
+                          {entry.provider}:{' '}
+                          {t(
+                            entry.availability
+                              ? AVAILABILITY_LABELS[entry.availability]
+                              : 'dialog.host.availabilityUnknown',
+                          )}
                           {entry.version ? ` ${entry.version}` : ''}
                         </span>
                       ))
@@ -865,7 +882,7 @@ export function HostDialog({
               <div className="telemetry-head">
                 <span className="telemetry-title">{t('dialog.host.resources')}</span>
                 <span className={`telemetry-status telemetry-status--${telemetry.status}`}>
-                  {TELEMETRY_LABELS[telemetry.status]}
+                  {t(TELEMETRY_LABELS[telemetry.status])}
                 </span>
               </div>
               <div className="telemetry-meta">
@@ -999,10 +1016,10 @@ function formatBytes(value: number): string {
   return `${(value / 1024 ** 3).toFixed(1)} GB`;
 }
 
-function sshSkipLabel(skip: SshConfigSkipped): string {
-  if (skip.reason === 'wildcard') return 'wildcard skipped';
-  if (skip.reason === 'duplicate') return 'duplicate skipped';
-  return 'invalid skipped';
+function sshSkipLabel(skip: SshConfigSkipped): MessageKey {
+  if (skip.reason === 'wildcard') return 'dialog.host.skippedWildcard';
+  if (skip.reason === 'duplicate') return 'dialog.host.skippedDuplicate';
+  return 'dialog.host.skippedInvalid';
 }
 
 function messageOf(cause: unknown, fallback: string): string {

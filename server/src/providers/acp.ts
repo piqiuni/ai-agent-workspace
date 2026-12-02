@@ -26,6 +26,7 @@ const MAX_ITEM_TEXT = 16_000;
 const MAX_TOOL_OUTPUT = 16_000;
 const MAX_CONFIG_OPTIONS = 32;
 const MAX_COMMANDS = 64;
+const MAX_PERMISSION_OPTIONS = 32;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const PROMPT_TIMEOUT_MS = 30 * 60_000;
 
@@ -162,9 +163,19 @@ function bounded(textValue: string, limit: number): string {
   return value.length > limit ? `${value.slice(0, limit)}\n[truncated]` : value;
 }
 
+function jsonText(value: unknown): string {
+  try {
+    const serialized = JSON.stringify(value);
+    return serialized ?? String(value);
+  } catch {
+    return "[unserializable]";
+  }
+}
+
 function numberOrNull(value: unknown): number | null {
-  const number = Number(value);
-  return Number.isFinite(number) && number >= 0 ? number : null;
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : null;
 }
 
 function definition(providerId: string): AcpProviderDefinition | null {
@@ -358,6 +369,10 @@ export class AcpStdioClient {
     this.rejectPending(new Error("ACP connection closed"));
     try {
       this.child.stdin.end();
+    } catch {
+      /* stdin may already be gone */
+    }
+    try {
       this.child.kill();
     } catch {
       /* best-effort process cleanup */
@@ -374,8 +389,10 @@ export class AcpStdioClient {
   }
 
   private readStdout(chunk: string): void {
+    if (!this.alive) return;
     this.stdoutBuffer += chunk;
     if (this.stdoutBuffer.length > MAX_LINE_BYTES) {
+      this.stdoutBuffer = "";
       this.fail(new Error("ACP stdout frame exceeded the bounded line size"));
       return;
     }
@@ -384,18 +401,27 @@ export class AcpStdioClient {
       const line = this.stdoutBuffer.slice(0, newline).replace(/\r$/, "");
       this.stdoutBuffer = this.stdoutBuffer.slice(newline + 1);
       if (line.trim()) this.consume(line);
+      if (!this.alive) {
+        this.stdoutBuffer = "";
+        return;
+      }
       newline = this.stdoutBuffer.indexOf("\n");
     }
   }
 
   private consume(line: string): void {
-    let message: JsonRpcMessage;
+    let parsed: unknown;
     try {
-      message = JSON.parse(line) as JsonRpcMessage;
+      parsed = JSON.parse(line);
     } catch {
       this.fail(new Error("ACP stdout contained non-JSON data"));
       return;
     }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      this.fail(new Error("ACP stdout contained a non-object JSON-RPC message"));
+      return;
+    }
+    const message = parsed as JsonRpcMessage;
     if (
       typeof message.id === "number" &&
       this.pending.has(message.id) &&
@@ -421,9 +447,14 @@ export class AcpStdioClient {
   }
 
   private fail(error: Error): void {
-    if (this.closed && this.fatalError) return;
+    if (this.fatalError || this.closed) return;
     this.fatalError = error;
     this.rejectPending(error);
+    try {
+      this.child.kill();
+    } catch {
+      /* the child may already have exited */
+    }
   }
 
   private rejectPending(error: Error): void {
@@ -626,7 +657,7 @@ function toolInfo(update: Record<string, unknown>, previous?: ToolCallInfo): Too
       rawInput === undefined || rawInput === null
         ? previous?.argumentsText ?? null
         : bounded(
-            typeof rawInput === "string" ? rawInput : JSON.stringify(rawInput),
+            typeof rawInput === "string" ? rawInput : jsonText(rawInput),
             8_000,
           ),
     command: command ?? previous?.command ?? null,
@@ -781,9 +812,9 @@ function permissionOptions(params: Record<string, unknown>): Array<{
   name: string;
   kind: string;
 }> {
-  if (!Array.isArray(params.options)) return [];
+  const rawOptions = Array.isArray(params.options) ? params.options : [];
   const options: Array<{ optionId: string; name: string; kind: string }> = [];
-  for (const entry of params.options) {
+  for (const entry of rawOptions.slice(0, MAX_PERMISSION_OPTIONS)) {
     if (!entry || typeof entry !== "object") continue;
     const record = entry as Record<string, unknown>;
     const optionId = text(record.optionId);
@@ -919,7 +950,14 @@ function handleSessionUpdate(state: AcpSessionState, params: Record<string, unkn
 function attachSession(state: AcpSessionState): void {
   state.adapter.onMessage((message) => {
     if (message.method === "session/update") {
-      handleSessionUpdate(state, message.params ?? {});
+      const params = message.params ?? {};
+      if (
+        params.sessionId !== undefined &&
+        String(params.sessionId) !== state.acpSessionId
+      ) {
+        return;
+      }
+      handleSessionUpdate(state, params);
       return;
     }
     if (message.method && message.id !== undefined) {
@@ -943,6 +981,20 @@ function initializeParams(): Record<string, unknown> {
   };
 }
 
+function openClient(options: AcpTransportOptions): AcpStdioClient {
+  try {
+    return new AcpStdioClient(options);
+  } catch (error) {
+    return fail(
+      502,
+      "upstream_failed",
+      `AGY ACP failed to start: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+}
+
 export async function createAcpSession(
   userId: string,
   host: HostRow,
@@ -958,7 +1010,7 @@ export async function createAcpSession(
   if (!cwd || !path.isAbsolute(cwd)) {
     fail(409, "path_unverified", "verify a Workspace before creating an ACP session");
   }
-  const adapter = new AcpStdioClient({
+  const adapter = openClient({
     host: host.config,
     command: launch.command,
     args: launch.args,

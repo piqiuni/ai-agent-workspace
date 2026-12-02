@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import type { MessageKey } from '../src/i18n/types';
 
 class MemoryStorage {
   private values = new Map<string, string>();
@@ -23,6 +27,138 @@ const {
   setLocale,
   translate,
 } = await import('../src/i18n/store');
+
+const NEW_DIALOG_KEYS: MessageKey[] = [
+  'dialog.approval.listed',
+  'dialog.approval.runningCount',
+  'dialog.approval.showingRunning',
+  'dialog.approval.reconnectedNotice',
+  'dialog.approval.error.delegations',
+  'dialog.approval.error.hostHistory',
+  'dialog.approval.error.sessionFailures',
+  'dialog.approval.error.turnActivity',
+  'dialog.approval.error.pending',
+  'dialog.approval.error.check',
+  'dialog.projectImport.error.hostProjects',
+  'dialog.projectImport.error.hostSessions',
+  'dialog.projectImport.state.new',
+  'dialog.projectImport.state.registeredUnassigned',
+  'dialog.projectImport.state.partiallyImported',
+  'dialog.projectImport.state.imported',
+  'dialog.fork.creating',
+  'dialog.fork.failed',
+  'dialog.host.telemetryFresh',
+  'dialog.host.telemetryStale',
+  'dialog.host.telemetryOffline',
+  'dialog.host.telemetryUnsupported',
+  'dialog.host.telemetryError',
+  'dialog.host.probeKindDisabled',
+  'dialog.host.probeKindLoginRequired',
+  'dialog.host.probeKindUnreachable',
+  'dialog.host.probeKindTimeout',
+  'dialog.host.probeKindCliMissing',
+  'dialog.host.probeKindProtocolError',
+  'dialog.host.probeKindInternal',
+  'dialog.host.pathStateUnset',
+  'dialog.host.pathStateNotChecked',
+  'dialog.host.pathStateResolves',
+  'dialog.host.pathStateMissing',
+  'dialog.host.pathStateUnsupported',
+  'dialog.host.pathStateDisabled',
+  'dialog.host.pathStateTimeout',
+  'dialog.host.pathStateError',
+  'dialog.host.pathStateInvalid',
+  'dialog.host.pathReferenceTitle',
+  'dialog.host.probeCached',
+  'dialog.host.availabilityAvailable',
+  'dialog.host.availabilityMissing',
+  'dialog.host.availabilityUnsupported',
+  'dialog.host.availabilityUnknown',
+  'dialog.host.skippedWildcard',
+  'dialog.host.skippedDuplicate',
+  'dialog.host.skippedInvalid',
+];
+
+const RAW_FALLBACK_AUDITS: Array<{ file: string; literals: string[] }> = [
+  {
+    file: 'ApprovalInboxDialog.tsx',
+    literals: [
+      'Could not read delegation results',
+      'Could not read Host history',
+      'Could not read session failures',
+      'Could not read turn activity',
+      'Could not read pending approvals',
+      'Could not check pending approvals',
+      'Host reconnected',
+      ' listed',
+      '} running',
+      'Showing {',
+    ],
+  },
+  {
+    file: 'DelegationComposeDialog.tsx',
+    literals: ['Could not load Agents', 'Could not create the delegation plan'],
+  },
+  {
+    file: 'ForkDialogs.tsx',
+    literals: [
+      'Could not load workspaces',
+      'Could not prepare a fork preview',
+      'Could not create the fork',
+      ': fork.state}',
+    ],
+  },
+  {
+    file: 'ProjectImportDialog.tsx',
+    literals: [
+      'project metadata is unavailable',
+      'session metadata is unavailable',
+      'Could not load import candidates',
+      'Select at least one project or Workspace to import.',
+      'Choose an existing project.',
+      'Could not import projects',
+      'importCandidateStateLabel',
+    ],
+  },
+  {
+    file: 'HostDialog.tsx',
+    literals: [
+      'codex app-server proxy on this machine',
+      'proxy through an SSH target',
+      'connect to an existing app-server',
+      'Syncable profile',
+      'Local only',
+      'wildcard skipped',
+      'duplicate skipped',
+      'invalid skipped',
+      'placeholder="optional"',
+      'probe cached',
+    ],
+  },
+];
+
+test('newly localized dialog keys carry copy in both catalogs', () => {
+  for (const key of NEW_DIALOG_KEYS) {
+    for (const [locale, catalog] of [
+      ['zh-CN', zhCN],
+      ['en-US', enUS],
+    ] as const) {
+      const value = catalog[key];
+      assert.equal(typeof value, 'string', `${locale} ${key}`);
+      assert.ok(value.trim().length > 0, `${locale} ${key} is empty`);
+    }
+  }
+});
+
+test('touched dialog views no longer carry the replaced raw fallbacks', () => {
+  const viewsDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'views');
+  for (const { file, literals } of RAW_FALLBACK_AUDITS) {
+    const source = readFileSync(join(viewsDir, file), 'utf8');
+    for (const literal of literals) {
+      assert.ok(!source.includes(literal), `${file} still contains ${literal}`);
+    }
+  }
+});
 
 test('zh-CN and en-US catalogs have exactly the same keys', () => {
   const zhKeys = Object.keys(zhCN).sort();

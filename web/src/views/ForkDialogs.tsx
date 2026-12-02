@@ -50,7 +50,11 @@ function ForkRecordView({
   return (
     <div className="dialog-body fork-dialog-body">
       <div className={`fork-state fork-state--${fork.state}`}>
-        {fork.state === 'ready' ? t('dialog.fork.created') : fork.state}
+        {fork.state === 'ready'
+          ? t('dialog.fork.created')
+          : fork.state === 'failed'
+            ? t('dialog.fork.failed')
+            : t('dialog.fork.creating')}
       </div>
       <div className="fork-record-meta">
         <div>
@@ -143,7 +147,7 @@ export function ForkSessionDialog({
         if (active) setWorkspaces(response.workspaces);
       })
       .catch((cause: unknown) => {
-        if (active) setError(errorMessage(cause, 'Could not load workspaces'));
+        if (active) setError(errorMessage(cause, t('dialog.fork.error.workspaces')));
       });
     return () => {
       active = false;
@@ -175,7 +179,7 @@ export function ForkSessionDialog({
         if (active) setPreview(response.preview);
       })
       .catch((cause: unknown) => {
-        if (active) setError(errorMessage(cause, 'Could not prepare a fork preview'));
+        if (active) setError(errorMessage(cause, t('dialog.fork.error.preview')));
       })
       .finally(() => {
         if (active) setPreviewLoading(false);
@@ -199,7 +203,7 @@ export function ForkSessionDialog({
       setResult(response.fork);
       onCreated(targetHostId, response.session);
     } catch (cause) {
-      setError(errorMessage(cause, 'Could not create the fork'));
+      setError(errorMessage(cause, t('dialog.fork.error.create')));
     } finally {
       setBusy(false);
     }

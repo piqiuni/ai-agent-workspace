@@ -13,14 +13,22 @@ import {
 import {
   defaultImportSelection,
   deriveProjectImportCandidates,
-  importCandidateStateLabel,
   isSelectableImportCandidate,
   summarizeImportSelection,
   type ProjectImportCandidate,
+  type ProjectImportCandidateState,
   type ProjectImportHostGroup,
 } from '../lib/projectImport';
 import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
 import { useT } from '../i18n/store';
+import type { MessageKey } from '../i18n/types';
+
+const CANDIDATE_STATE_LABELS: Record<ProjectImportCandidateState, MessageKey> = {
+  new: 'dialog.projectImport.state.new',
+  'registered-unassigned': 'dialog.projectImport.state.registeredUnassigned',
+  'partially-imported': 'dialog.projectImport.state.partiallyImported',
+  imported: 'dialog.projectImport.state.imported',
+};
 
 function messageOf(cause: unknown, fallback: string): string {
   if (cause instanceof ApiError) return cause.message;
@@ -68,14 +76,24 @@ export function ProjectImportDialog({
             try {
               projects = (await api.projects(host.id)).projects;
             } catch (cause) {
-              errors.push(messageOf(cause, `${host.name} project metadata is unavailable`));
+              errors.push(
+                messageOf(
+                  cause,
+                  t('dialog.projectImport.error.hostProjects', { host: host.name }),
+                ),
+              );
             }
             try {
               sessions = (
                 await api.indexedSessions({ host: host.id, archived: 'all', limit: 500 })
               ).sessions;
             } catch (cause) {
-              errors.push(messageOf(cause, `${host.name} session metadata is unavailable`));
+              errors.push(
+                messageOf(
+                  cause,
+                  t('dialog.projectImport.error.hostSessions', { host: host.name }),
+                ),
+              );
             }
             return { hostId: host.id, projects, sessions, error: errors.join(' · ') };
           }),
@@ -103,7 +121,7 @@ export function ProjectImportDialog({
         setSelected(defaultImportSelection(derived.groups));
       })
       .catch((cause) => {
-        if (active) setError(messageOf(cause, 'Could not load import candidates'));
+        if (active) setError(messageOf(cause, t('dialog.projectImport.error.load')));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -129,11 +147,11 @@ export function ProjectImportDialog({
 
   const submit = async () => {
     if (summary.workspaces.length === 0) {
-      setError('Select at least one project or Workspace to import.');
+      setError(t('dialog.projectImport.error.select'));
       return;
     }
     if (targetMode === 'existing' && !targetProjectId) {
-      setError('Choose an existing project.');
+      setError(t('dialog.projectImport.error.existing'));
       return;
     }
     setBusy(true);
@@ -153,7 +171,7 @@ export function ProjectImportDialog({
         ? (payload.conflicts as Array<{ hostId: string; cwd: string; reason: string }>)
         : [];
       setConflicts(reported);
-      setError(messageOf(cause, 'Could not import projects'));
+      setError(messageOf(cause, t('dialog.projectImport.error.import')));
     } finally {
       setBusy(false);
     }
@@ -282,7 +300,7 @@ export function ProjectImportDialog({
                                 <span
                                   className={`project-import-state project-import-state--${candidate.state}`}
                                 >
-                                  {importCandidateStateLabel(candidate.state)}
+                                  {t(CANDIDATE_STATE_LABELS[candidate.state])}
                                 </span>
                                 {candidate.sessionCount > 0 ? (
                                   <span className="project-import-sessions">

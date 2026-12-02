@@ -115,7 +115,7 @@ export function DelegationComposeDialog({
         );
       })
       .catch((cause: unknown) => {
-        if (active) setAgentsError(messageOf(cause, 'Could not load Agents'));
+        if (active) setAgentsError(messageOf(cause, t('dialog.delegation.error.agents')));
       })
       .finally(() => {
         if (active) setAgentsLoading(false);
@@ -168,7 +168,7 @@ export function DelegationComposeDialog({
       const result = await api.createDelegation(buildDelegationCreateInput(draft));
       onCreated(result.delegation.id);
     } catch (cause) {
-      setError(messageOf(cause, 'Could not create the delegation plan'));
+      setError(messageOf(cause, t('dialog.delegation.error.create')));
     } finally {
       setBusy(false);
     }
