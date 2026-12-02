@@ -1,0 +1,533 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import * as React from 'react';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { chromium } from 'playwright-core';
+
+import type { ApprovalInboxItem } from '../src/lib/approvalInbox';
+import type { Host, LogicalProject } from '../src/lib/api';
+import type { RailProps } from '../src/components/Rail';
+import {
+  THEME_MODES,
+  loadThemeMode,
+  resolveThemeMode,
+  setThemeMode,
+} from '../src/lib/prefs';
+import { configureDesktopBridge, createBrowserDesktopBridge } from '../src/lib/desktop';
+import { applyLocalHostSetup } from '../src/lib/localSetup';
+
+// The tsx test loader uses the classic JSX transform, while Vite uses react-jsx.
+Object.assign(globalThis, { React });
+const { Rail } = await import('../src/components/Rail');
+const { WorkspaceHeader } = await import('../src/components/WorkspaceHeader');
+const { WorkspaceTabBar } = await import('../src/components/WorkspaceTabBar');
+const { WorkspaceOnboardingCard } = await import(
+  '../src/components/WorkspaceOnboardingCard'
+);
+const { SettingsDrawer } = await import('../src/views/SettingsDrawer');
+const { ApprovalRow } = await import('../src/views/ApprovalInboxDialog');
+const { NewSessionDialog } = await import('../src/views/NewSessionDialog');
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const artifacts = path.resolve(here, '../../artifacts/light-theme-interactions-20261202');
+const styles = ['theme.css', 'components.css']
+  .map((name) => fs.readFileSync(path.join(here, '../src/styles', name), 'utf8'))
+  .join('\n');
+
+const host: Host = {
+  id: 'studio-host',
+  name: 'Studio host',
+  kind: 'local',
+  enabled: true,
+  status: 'online',
+  lastSeenAt: 1,
+  error: null,
+  serverVersion: '0.172.0',
+};
+
+const project = {
+  id: 'project-alpha',
+  name: 'Workspace alpha',
+  workspaces: [],
+} as LogicalProject;
+
+const callbacks = {
+  onSearch: () => {},
+  onRetrySessions: () => {},
+  onArchivedView: () => {},
+  onHostFilter: () => {},
+  onProviderFilter: () => {},
+  onStatusFilter: () => {},
+  onProjectFilter: () => {},
+  onSelectSession: () => {},
+  onToggleArchive: () => {},
+  onNewSession: () => {},
+  onOpenWorkspace: () => {},
+  onAddHost: () => {},
+  onEditHost: () => {},
+  onOpenSettings: () => {},
+};
+
+function railMarkup(): string {
+  return renderToStaticMarkup(
+    createElement(Rail, {
+      user: { id: 'user-1', username: 'polish', role: 'admin' },
+      hosts: [host],
+      sessionsByHost: new Map([
+        [
+          host.id,
+          [
+            {
+              id: 'session-alpha',
+              hostId: host.id,
+              title: 'Review light theme',
+              status: 'idle',
+              updatedAt: 1,
+              cwd: '/srv/workspace-alpha',
+            },
+          ],
+        ],
+      ]),
+      loadingSessions: false,
+      projectsByHost: new Map(),
+      logicalProjects: [],
+      archivedView: false,
+      hostFilter: 'all',
+      providerFilter: 'all',
+      statusFilter: 'all',
+      projectFilter: 'all',
+      search: '',
+      selectedSessionId: 'session-alpha',
+      selectedHostId: host.id,
+      unread: new Set(),
+      runningStarts: new Map(),
+      indexWarning: null,
+      drawer: false,
+      ...callbacks,
+    } as RailProps),
+  );
+}
+
+function tabsMarkup(): string {
+  return renderToStaticMarkup(
+    createElement(WorkspaceTabBar, {
+      items: [
+        {
+          id: 'agent:studio-host:session-alpha',
+          kind: 'agent',
+          title: 'Review light theme',
+          running: true,
+          approval: false,
+          dormant: false,
+        },
+      ],
+      activeId: 'agent:studio-host:session-alpha',
+      compact: false,
+      onSelect: () => {},
+      onClose: () => {},
+      onNewSession: () => {},
+      onOpenTerminal: () => {},
+    }),
+  );
+}
+
+function headerMarkup(): string {
+  return renderToStaticMarkup(
+    createElement(WorkspaceHeader, {
+      title: 'Workspace alpha',
+      railCollapsed: false,
+      onToggleRail: () => {},
+      approvalCount: 1,
+      onOpenInbox: () => {},
+      inspector: 'changes',
+      inspectorOpen: true,
+      onInspector: () => {},
+      onOpenSettings: () => {},
+      showSettings: true,
+    }),
+  );
+}
+
+function onboardingMarkup(): string {
+  return renderToStaticMarkup(
+    createElement(WorkspaceOnboardingCard, {
+      scopeHostName: host.name,
+      hostCount: 1,
+      visibleSessionCount: 1,
+      cliProbe: { status: 'ready', detail: 'Codex ready on Studio host' },
+      onCheckCli: () => {},
+      onAddHost: () => {},
+      onNewSession: () => {},
+    }),
+  );
+}
+
+function consoleMarkup(): string {
+  return `
+    <div class="console" style="--rail-width:272px">
+      ${railMarkup()}
+      <div class="pane-splitter pane-splitter--rail"></div>
+      <main class="workbench">
+        ${headerMarkup()}
+        ${tabsMarkup()}
+        <div class="workbench-empty">${onboardingMarkup()}</div>
+      </main>
+    </div>`;
+}
+
+function settingsMarkup(): string {
+  return renderToStaticMarkup(
+    createElement(SettingsDrawer, {
+      user: { id: 'user-1', username: 'polish', role: 'admin' },
+      hosts: [host],
+      logicalProjects: [project],
+      onLogicalProjectsChange: () => {},
+      onSetHostEnabled: async () => host,
+      onAddHost: () => {},
+      onEditHost: () => {},
+      onClose: () => {},
+      onAttentionMutedChange: () => {},
+      onSignedOut: () => {},
+      onNewSession: () => {},
+      onDelegateTask: () => {},
+      initialGroup: 'general',
+    }),
+  );
+}
+
+function approvalMarkup(): string {
+  const item: ApprovalInboxItem = {
+    key: 'studio-host:15df1c75',
+    hostId: '15df1c75-aaaa-bbbb-cccc-ddddeeeeffff',
+    hostName: 'Studio host',
+    hostStatus: 'online',
+    requestId: 'request-1',
+    method: 'item/commandExecution/requestApproval',
+    kind: 'command',
+    threadId: '9a0b1c2d-1111-2222-3333-444455556666',
+    summary: 'Run the verification command',
+    turnId: 'turn-12345678',
+    itemId: 'item-12345678',
+    requestedAt: Date.now(),
+  };
+  return `
+    <div class="dialog-layer">
+      <div class="dialog approval-inbox">
+        <header class="dialog-head"><h2>Approval inbox</h2></header>
+        <div class="dialog-body">
+          <div class="approval-inbox-list approval-inbox-actionable">
+            ${renderToStaticMarkup(createElement(ApprovalRow, { item, onOpen: () => {} }))}
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
+
+function newSessionMarkup(): string {
+  return renderToStaticMarkup(
+    createElement(NewSessionDialog, {
+      hosts: [host],
+      projects: [],
+      initialHostId: host.id,
+      initialProvider: 'codex',
+      initialCwd: '/srv/workspace-alpha',
+      onClose: () => {},
+      onCreated: () => {},
+    }),
+  );
+}
+
+function bootScript(): string {
+  const html = fs.readFileSync(path.join(here, '../index.html'), 'utf8');
+  const match = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(match, 'index.html must keep the first-paint theme script');
+  return match[1];
+}
+
+function runBootTheme(stored: string | null, prefersLight: boolean) {
+  const meta = { content: '', setAttribute(_name: string, value: string) { this.content = value; } };
+  const root = { dataset: {} as Record<string, string>, style: { colorScheme: '' } };
+  const context = {
+    localStorage: { getItem: () => stored },
+    window: { matchMedia: () => ({ matches: prefersLight }) },
+    document: {
+      documentElement: root,
+      querySelector: () => meta,
+    },
+  };
+  vm.runInNewContext(bootScript(), context);
+  return { theme: root.dataset.theme, colorScheme: root.style.colorScheme, meta: meta.content };
+}
+
+test('theme preference persists and system mode follows prefers-color-scheme', () => {
+  const storage = new Map<string, string>();
+  configureDesktopBridge(
+    createBrowserDesktopBridge({
+      localStorage: {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value),
+        removeItem: (key: string) => storage.delete(key),
+      },
+    } as unknown as Window),
+  );
+
+  assert.equal(loadThemeMode(), 'system');
+  setThemeMode('light');
+  assert.equal(storage.get('codex.prefs.theme'), 'light');
+  assert.equal(loadThemeMode(), 'light');
+  setThemeMode('dark');
+  assert.equal(loadThemeMode(), 'dark');
+  setThemeMode('system');
+  assert.equal(loadThemeMode(), 'system');
+
+  assert.equal(resolveThemeMode('system', true), 'light');
+  assert.equal(resolveThemeMode('system', false), 'dark');
+  assert.equal(resolveThemeMode('light', false), 'light');
+  assert.equal(resolveThemeMode('dark', true), 'dark');
+  assert.deepEqual(THEME_MODES.map((mode) => mode.value), ['system', 'light', 'dark']);
+});
+
+test('the boot script applies theme and theme-color before React mounts', () => {
+  assert.deepEqual(runBootTheme(null, true), {
+    theme: 'light',
+    colorScheme: 'light',
+    meta: '#f6f6f7',
+  });
+  assert.deepEqual(runBootTheme('dark', true), {
+    theme: 'dark',
+    colorScheme: 'dark',
+    meta: '#141416',
+  });
+  assert.deepEqual(runBootTheme('light', false), {
+    theme: 'light',
+    colorScheme: 'light',
+    meta: '#f6f6f7',
+  });
+});
+
+test('terminal actions require a live session and closed inspectors are inactive', () => {
+  const noSession = renderToStaticMarkup(
+    createElement(WorkspaceTabBar, {
+      items: [
+        {
+          id: 'service:studio-host:web',
+          kind: 'service',
+          title: 'Web UI',
+          running: false,
+          approval: false,
+          dormant: false,
+        },
+      ],
+      activeId: 'service:studio-host:web',
+      compact: false,
+      onSelect: () => {},
+      onClose: () => {},
+      onNewSession: () => {},
+      onOpenTerminal: () => {},
+    }),
+  );
+  assert.match(noSession, /title="Open terminal \(no session\)"[^>]*disabled/);
+
+  const withSession = renderToStaticMarkup(
+    createElement(WorkspaceTabBar, {
+      items: [
+        {
+          id: 'agent:studio-host:session-alpha',
+          kind: 'agent',
+          title: 'Review light theme',
+          running: false,
+          approval: false,
+          dormant: false,
+        },
+      ],
+      activeId: 'agent:studio-host:session-alpha',
+      compact: false,
+      onSelect: () => {},
+      onClose: () => {},
+      onNewSession: () => {},
+      onOpenTerminal: () => {},
+    }),
+  );
+  assert.match(withSession, /title="Open terminal"/);
+  assert.doesNotMatch(withSession, /title="Open terminal"[^>]*disabled/);
+
+  const closed = renderToStaticMarkup(
+    createElement(WorkspaceHeader, {
+      title: 'Workspace alpha',
+      railCollapsed: false,
+      onToggleRail: () => {},
+      approvalCount: 0,
+      onOpenInbox: () => {},
+      inspector: 'changes',
+      inspectorOpen: false,
+      onInspector: () => {},
+      onOpenSettings: () => {},
+    }),
+  );
+  assert.doesNotMatch(closed, /inspector-switch__button is-active/);
+  assert.doesNotMatch(closed, /aria-pressed="true"/);
+
+  const unavailable = renderToStaticMarkup(
+    createElement(WorkspaceHeader, {
+      title: 'Workspace alpha',
+      railCollapsed: false,
+      onToggleRail: () => {},
+      approvalCount: 0,
+      onOpenInbox: () => {},
+      inspector: 'changes',
+      inspectorOpen: true,
+      inspectorAvailable: { changes: false },
+      onInspector: () => {},
+      onOpenSettings: () => {},
+    }),
+  );
+  assert.doesNotMatch(unavailable, /inspector-switch__button is-active/);
+  assert.doesNotMatch(unavailable, /aria-pressed="true"/);
+
+  const open = renderToStaticMarkup(
+    createElement(WorkspaceHeader, {
+      title: 'Workspace alpha',
+      railCollapsed: false,
+      onToggleRail: () => {},
+      approvalCount: 0,
+      onOpenInbox: () => {},
+      inspector: 'changes',
+      inspectorOpen: true,
+      onInspector: () => {},
+      onOpenSettings: () => {},
+    }),
+  );
+  assert.match(open, /inspector-switch__button is-active/);
+  assert.match(open, /aria-pressed="true"/);
+});
+
+test('setting up the local Host probes the returned Host immediately', async () => {
+  const order: string[] = [];
+  const returned = { ...host, id: 'created-host', name: 'Created host' };
+  const applied = await applyLocalHostSetup(
+    async () => {
+      order.push('ensure');
+      return { host: returned };
+    },
+    (next) => {
+      order.push(`apply:${next.id}`);
+    },
+    async (next) => {
+      order.push(`probe:${next.id}`);
+    },
+  );
+  assert.equal(applied.id, 'created-host');
+  assert.deepEqual(order, ['ensure', 'apply:created-host', 'probe:created-host']);
+});
+
+test('light and dark fixtures stay legible without overflow', async (context) => {
+  let browser;
+  try {
+    browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge' });
+  } catch {
+    context.skip('Chromium/Edge is unavailable for theme screenshots');
+    return;
+  }
+
+  const fixtures = {
+    console: consoleMarkup(),
+    settings: settingsMarkup(),
+    approval: approvalMarkup(),
+    'new-session': newSessionMarkup(),
+  };
+
+  try {
+    fs.mkdirSync(artifacts, { recursive: true });
+    for (const theme of ['light', 'dark'] as const) {
+      for (const width of [1440, 390]) {
+        const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 } });
+        for (const [name, markup] of Object.entries(fixtures)) {
+          await page.setContent(`<style>${styles}</style>${markup}`);
+          await page.evaluate((nextTheme) => {
+            document.documentElement.dataset.theme = nextTheme;
+            document.documentElement.style.colorScheme = nextTheme;
+          }, theme);
+          await page.waitForTimeout(50);
+
+          const audit = (await page.evaluate(`(() => {
+            const activeTheme = ${JSON.stringify(theme)};
+            const parse = (value) => {
+              const match = value.match(
+                /rgba?\\(([\\d.]+),\\s*([\\d.]+),\\s*([\\d.]+)(?:,\\s*([\\d.]+))?\\)/,
+              );
+              if (!match) return null;
+              const alpha = match[4] === undefined ? 1 : Number(match[4]);
+              if (alpha < 0.6) return null;
+              const channels = [match[1], match[2], match[3]].map((part) => {
+                const channel = Number(part) / 255;
+                return channel <= 0.03928
+                  ? channel / 12.92
+                  : ((channel + 0.055) / 1.055) ** 2.4;
+              });
+              return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+            };
+            const backgroundOf = (element) => {
+              let current = element;
+              while (current) {
+                const value = parse(getComputedStyle(current).backgroundColor);
+                if (value !== null) return value;
+                current = current.parentElement;
+              }
+              return null;
+            };
+            let whiteOnWhite = 0;
+            let darkBlocks = 0;
+            let lightBlocks = 0;
+            for (const element of Array.from(document.body.querySelectorAll('*'))) {
+              const text = element.textContent?.trim() ?? '';
+              if (text && element.children.length === 0) {
+                const color = parse(getComputedStyle(element).color);
+                const background = backgroundOf(element);
+                if (color !== null && background !== null && color > 0.8 && background > 0.8) {
+                  whiteOnWhite += 1;
+                }
+              }
+              const rect = element.getBoundingClientRect();
+              const background = parse(getComputedStyle(element).backgroundColor);
+              if (rect.width * rect.height > 4000 && background !== null) {
+                if (activeTheme === 'light' && background < 0.15) darkBlocks += 1;
+                if (activeTheme === 'dark' && background > 0.9) lightBlocks += 1;
+              }
+            }
+            return {
+              whiteOnWhite,
+              darkBlocks,
+              lightBlocks,
+              overflow: document.documentElement.scrollWidth > innerWidth,
+            };
+          })()`)) as {
+            whiteOnWhite: number;
+            darkBlocks: number;
+            lightBlocks: number;
+            overflow: boolean;
+          };
+
+          assert.equal(audit.overflow, false, `${name} ${theme} ${width} must not overflow horizontally`);
+          assert.equal(audit.whiteOnWhite, 0, `${name} ${theme} ${width} must not paint white text on white`);
+          if (theme === 'light') {
+            assert.equal(audit.darkBlocks, 0, `${name} light ${width} must not retain dark panels`);
+          } else {
+            assert.equal(audit.lightBlocks, 0, `${name} dark ${width} must not retain light panels`);
+          }
+          await page.screenshot({
+            path: path.join(artifacts, `${name}-${theme}-${width}.png`),
+          });
+        }
+        await page.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});
+

@@ -56,6 +56,10 @@ export function WorkspaceTabBar({
   onOpenTerminal: () => void;
 }) {
   const active = items.find((item) => item.id === activeId) ?? null;
+  const hasTerminalTarget = items.some(
+    (item) => item.kind !== 'service' && !item.dormant,
+  );
+  const terminalLabel = hasTerminalTarget ? 'Open terminal' : 'Open terminal (no session)';
   const [menuOpen, setMenuOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
@@ -218,7 +222,12 @@ export function WorkspaceTabBar({
       </div>
       <div className="workspace-tabs__actions">
         <IconButton icon={Plus} label="New session" onClick={onNewSession} />
-        <IconButton icon={TerminalSquare} label="Open terminal" onClick={onOpenTerminal} />
+        <IconButton
+          icon={TerminalSquare}
+          label={terminalLabel}
+          disabled={!hasTerminalTarget}
+          onClick={onOpenTerminal}
+        />
       </div>
     </nav>
   );

@@ -38,7 +38,12 @@ import {
   type HostOverlay,
 } from '../lib/hostOverlay';
 import { loadAttentionMuted, saveAttentionMuted } from '../lib/attention';
-import { loadFontPreset, setFontPreset } from '../lib/prefs';
+import {
+  loadFontPreset,
+  loadThemeMode,
+  setFontPreset,
+  setThemeMode,
+} from '../lib/prefs';
 import { LazyPanel } from '../components/LazyPanel';
 import { FieldError, IconButton } from '../components/ui';
 import { useDialogFocus } from '../lib/dialogFocus';
@@ -112,6 +117,7 @@ export function SettingsDrawer({
   const [revokeAgentFor, setRevokeAgentFor] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [fontPreset, setFontPresetState] = useState(() => loadFontPreset());
+  const [themeMode, setThemeModeState] = useState(() => loadThemeMode());
   const [attentionMuted, setAttentionMutedState] = useState(() => loadAttentionMuted());
   const [servicesOpen, setServicesOpen] = useState(false);
   const [delegationReviewOpen, setDelegationReviewOpen] = useState(false);
@@ -542,6 +548,7 @@ export function SettingsDrawer({
     newPassword,
     deleteFor,
     fontPreset,
+    themeMode,
     attentionMuted,
     diagnostics,
     pairingView,
@@ -591,6 +598,10 @@ export function SettingsDrawer({
     setFontPreset: (preset) => {
       setFontPreset(preset);
       setFontPresetState(preset);
+    },
+    setThemeMode: (mode) => {
+      setThemeMode(mode);
+      setThemeModeState(mode);
     },
     setAttentionMuted: (muted) => {
       saveAttentionMuted(muted);

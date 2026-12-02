@@ -98,6 +98,7 @@ import { ServiceTabView } from '../components/ServiceTabView';
 import { WorkspaceHeader, type InspectorMode } from '../components/WorkspaceHeader';
 import { WorkspaceOnboardingCard } from '../components/WorkspaceOnboardingCard';
 import { WorkspaceTabBar, type WorkspaceTabItem } from '../components/WorkspaceTabBar';
+import { applyLocalHostSetup } from '../lib/localSetup';
 import { IconButton, Spinner, StatusDot } from '../components/ui';
 import { SettingsDrawer } from './SettingsDrawer';
 import { LazyPanel } from '../components/LazyPanel';
@@ -556,11 +557,15 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     setLocalSetupBusy(true);
     setError('');
     try {
-      const result = await api.ensureLocalHost();
-      setHosts((current) =>
-        current.some((entry) => entry.id === result.host.id)
-          ? current.map((entry) => (entry.id === result.host.id ? result.host : entry))
-          : [...current, result.host],
+      await applyLocalHostSetup(
+        api.ensureLocalHost,
+        (host) =>
+          setHosts((current) =>
+            current.some((entry) => entry.id === host.id)
+              ? current.map((entry) => (entry.id === host.id ? host : entry))
+              : [...current, host],
+          ),
+        checkCliForHost,
       );
     } catch (cause) {
       setError(messageOf(cause, 'Could not set up this computer'));
@@ -569,18 +574,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     }
   };
 
-  const checkCli = async () => {
-    const host =
-      visibleHosts.find((entry) => entry.kind === 'local' || entry.kind === 'agent') ??
-      visibleHosts[0] ??
-      null;
-    if (!host) {
-      setCliProbe({
-        status: 'missing',
-        detail: 'No Host is available. Set up this computer or add a Host first.',
-      });
-      return;
-    }
+  const checkCliForHost = async (host: Host) => {
     setCliProbe({ status: 'checking', detail: `Checking ${host.name}...` });
     try {
       const result = await api.providerCapabilities(host.id);
@@ -608,6 +602,21 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         detail: messageOf(cause, `Could not check ${host.name}`),
       });
     }
+  };
+
+  const checkCli = async () => {
+    const host =
+      visibleHosts.find((entry) => entry.kind === 'local' || entry.kind === 'agent') ??
+      visibleHosts[0] ??
+      null;
+    if (!host) {
+      setCliProbe({
+        status: 'missing',
+        detail: 'No Host is available. Set up this computer or add a Host first.',
+      });
+      return;
+    }
+    await checkCliForHost(host);
   };
 
   // Native tray attention is detected by the Rust worker; this only mirrors the
@@ -1822,6 +1831,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             setInboxOpen(true);
           }}
           inspector={panelMode}
+          inspectorOpen={artifactOpen}
           onInspector={showInspector}
           inspectorAvailable={inspectorAvailable}
           onOpenSettings={() => setSettingsOpen(true)}

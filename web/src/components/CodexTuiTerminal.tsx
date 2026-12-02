@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { ApiError, api, codexTerminalSocketUrl } from '../lib/api';
+import { terminalTheme } from '../lib/prefs';
 import { IconButton, Spinner } from './ui';
 
 type TerminalFrame = {
@@ -55,12 +56,7 @@ export function CodexTuiTerminal({
       fontFamily: 'var(--mono-font), Consolas, monospace',
       fontSize: 12,
       scrollback: 4000,
-      theme: {
-        background: '#111111',
-        foreground: '#d7d7d7',
-        cursor: '#d7d7d7',
-        selectionBackground: '#36516b',
-      },
+      theme: terminalTheme(),
     });
     terminal.loadAddon(fit);
     terminal.open(container);
@@ -173,6 +169,17 @@ export function CodexTuiTerminal({
       if (terminalRef.current === terminal) terminalRef.current = null;
     };
   }, [hostId, sessionId, retry, isClaude, providerLabel]);
+
+  // Theme switches repaint the existing terminal; they never restart the PTY
+  // or WebSocket effect above.
+  useEffect(() => {
+    const onThemeChange = () => {
+      const terminal = terminalRef.current;
+      if (terminal) terminal.options.theme = terminalTheme();
+    };
+    window.addEventListener('codex:themechange', onThemeChange);
+    return () => window.removeEventListener('codex:themechange', onThemeChange);
+  }, []);
 
   const reconcileInput = async () => {
     if (!unknownOperationId || stopping) return;

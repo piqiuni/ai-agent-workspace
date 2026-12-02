@@ -1,6 +1,6 @@
 import { LogOut, Type, UserRound } from 'lucide-react';
 import { Spinner } from '../../components/ui';
-import { FONT_PRESETS } from '../../lib/prefs';
+import { FONT_PRESETS, THEME_MODES } from '../../lib/prefs';
 import { shortId } from '../../lib/format';
 import type { SettingsPanelProps } from './view';
 
@@ -26,6 +26,22 @@ export function GeneralPanel({ snapshot, actions }: SettingsPanelProps) {
                 onClick={() => actions.setFontPreset(preset.value)}
               >
                 {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="settings-pref-row">
+          <span className="settings-pref-label">Theme</span>
+          <div className="segmented">
+            {THEME_MODES.map((mode) => (
+              <button
+                type="button"
+                key={mode.value}
+                className={`segment${snapshot.themeMode === mode.value ? ' segment--active' : ''}`}
+                aria-pressed={snapshot.themeMode === mode.value}
+                onClick={() => actions.setThemeMode(mode.value)}
+              >
+                {mode.label}
               </button>
             ))}
           </div>

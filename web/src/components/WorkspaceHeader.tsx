@@ -26,6 +26,7 @@ export function WorkspaceHeader({
   approvalCount,
   onOpenInbox,
   inspector,
+  inspectorOpen = true,
   onInspector,
   inspectorAvailable = { changes: true, terminal: true, preview: true },
   onOpenSettings,
@@ -38,6 +39,7 @@ export function WorkspaceHeader({
   approvalCount: number;
   onOpenInbox: () => void;
   inspector: InspectorMode;
+  inspectorOpen?: boolean;
   onInspector: (mode: InspectorMode) => void;
   inspectorAvailable?: Partial<Record<InspectorMode, boolean>>;
   onOpenSettings: () => void;
@@ -73,15 +75,16 @@ export function WorkspaceHeader({
         <div className="inspector-switch" role="group" aria-label="Inspector view">
           {choices.map(([mode, Glyph, label]) => {
             const available = inspectorAvailable[mode] !== false;
+            const active = available && inspectorOpen && inspector === mode;
             return (
               <button
                 type="button"
                 key={mode}
                 className={`inspector-switch__button${
-                  inspector === mode ? ' is-active' : ''
+                  active ? ' is-active' : ''
                 }`}
                 aria-label={`Show ${label}`}
-                aria-pressed={inspector === mode}
+                aria-pressed={active}
                 title={`Show ${label}`}
                 disabled={!available}
                 onClick={() => onInspector(mode)}

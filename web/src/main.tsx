@@ -4,12 +4,15 @@ import App from './App';
 import './styles/theme.css';
 import './styles/components.css';
 import { configureDesktopRuntime } from './lib/desktop';
+import { initTheme } from './lib/prefs';
 
 const root = document.getElementById('root');
 
 if (!root) {
   throw new Error('Root element missing');
 }
+
+initTheme();
 
 async function mount(container: HTMLElement): Promise<void> {
   await configureDesktopRuntime();

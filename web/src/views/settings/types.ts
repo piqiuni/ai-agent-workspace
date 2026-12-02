@@ -14,7 +14,7 @@ import type { GatewayStatus } from '../../lib/desktop';
 import type { DiagnosticsView, LocalCliRow } from '../../lib/diagnostics';
 import type { DevicePairingView } from '../../lib/devicePairing';
 import type { EnvironmentCounts } from '../../lib/environmentsSummary';
-import type { FontPreset } from '../../lib/prefs';
+import type { FontPreset, ThemeMode } from '../../lib/prefs';
 
 export type AgentToken = { name: string; token: string } | null;
 
@@ -51,6 +51,7 @@ export interface SettingsPanelSnapshot {
   newPassword: string;
   deleteFor: string | null;
   fontPreset: FontPreset;
+  themeMode: ThemeMode;
   attentionMuted: boolean;
   diagnostics: DiagnosticsView;
   pairingView: DevicePairingView | null;
@@ -99,6 +100,7 @@ export interface SettingsPanelActions {
   setQuitConfirm: (confirm: boolean) => void;
   setQuitError: (value: string) => void;
   setFontPreset: (preset: FontPreset) => void;
+  setThemeMode: (mode: ThemeMode) => void;
   setAttentionMuted: (muted: boolean) => void;
   onAttentionMutedChange: (muted: boolean) => void;
   createPairingIntent: () => void;
