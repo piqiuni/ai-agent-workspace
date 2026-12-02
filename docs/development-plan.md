@@ -565,9 +565,9 @@ params/transcript，也不提供任何写入口。连接关闭时取消订阅，
 - [x] WP3.7.3 首批接入原生 `agy acp`：结构化 update 流、审批/权限请求、取消、终态、真实上下文体积与步数元数据（如果协议提供）；不可用字段显示 unknown，不从猜测或文本抓取补齐。
 - [x] WP3.7.4 SSH ACP 只经 Gateway：浏览器不提交 command/env/cwd，不开放开发机入站端口；SSH 子进程和远端 agent 生命周期可回收，断线映射到 unknown 而非成功。
 - [x] WP3.7.5 配置化扩展预留：Gemini CLI / OpenCode / Cursor CLI / Copilot CLI / `claude-agent-acp` 以显式 adapter 注册；未验证 descriptor 默认禁用，不静默探测或自动启用。
-- [x] WP3.7.6 证据与测试：ACP contract fixture、local stdio smoke、WSL SSH stdio smoke、审批/取消/断线、原始 stdout 不泄漏；1440/390 UI 显示结构化流与真实能力；`npm test` 688/688、`typecheck`、`build` 全绿。
+- [x] WP3.7.6 证据与测试：ACP contract fixture、local stdio smoke、WSL SSH stdio smoke、审批/取消/断线、原始 stdout 不泄漏；1440/390 UI 显示结构化流与真实能力；`npm test` 688/688、`typecheck`、`build` 全绿；CI 双绿 run [46945097482](https://github.com/piqiuni/ai-agent-workspace/actions/runs/46945097482)。
 
-**WP3.7 已完成切片（2026-12-03）：**新增 `server/src/providers/acp.ts` 与
+**WP3.7 已完成切片（2026-12-03，提交 `aa5dd1f`）：**新增 `server/src/providers/acp.ts` 与
 `ACP_PROVIDER_REGISTRY`。ACP v1 stdio 客户端支持 local/SSH、超时、取消和进程
 回收；`session/update` 映射为消息/思考/工具/usage/config；审批进入现有
 session approval 与 Approval Inbox；rail `/agy/conversations`、全局 session

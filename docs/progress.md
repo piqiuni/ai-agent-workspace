@@ -46,6 +46,8 @@
     sshd 验证真实 SSH stdio、审批、usage、config 和取消。
   - 边界：本机未安装真实 `agy` 二进制，未对真实 AGY 账号/模型发请求；其他
     ACP CLI 仍为注册表预留。ADR 0017 已标记 Accepted 并补充实现记录。
+  - 提交 `aa5dd1f`、`0f7fea8`；CI Linux + Windows 双绿 run
+    `46945097482`。
 
 - 2026-12-03 阶段 1 / WP2.7 主题与交互收口完成（提交 `3db0711`、`348cb55`）：
   - 浅色三层表面对齐：`--rail #f4f4f5`、`--bg/surface #ffffff`、
