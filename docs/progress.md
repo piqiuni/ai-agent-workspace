@@ -45,6 +45,7 @@
   - 残余：对话级成本归因面板仍只有 supervisor 汇总；“回传摘要给主会话”
     仅复制/预览；真实 Tier-2 长期回收与可写 Worker（WP9.1 Worktree）未验收；
     因此 Issue #20 / Project 保持 Review，不标 Done。
+  - 提交 `2152311`；CI Linux + Windows 双绿 run `46969379848`。
 
 - 2026-12-03 阶段 2 / WP3.7 通用 ACP Adapter 与原生 `agy acp` 完成：
   - 新增 `server/src/providers/acp.ts`：ACP v1 stdio JSON-RPC，local 与 SSH
