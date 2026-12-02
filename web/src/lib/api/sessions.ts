@@ -124,8 +124,8 @@ export const sessionsApi = {
     identityKey: string;
   }> {
     return request('/sessions/state', {
-      method: 'PATCH',
       ...jsonBody(input),
+      method: 'PATCH',
     });
   },
 

@@ -311,3 +311,31 @@ test('an explicit Check again probe keeps the forced default', async () => {
 
   assert.deepEqual(JSON.parse(String(calls[0]?.body)), { force: true });
 });
+
+test('session state mutations stay PATCH requests', async () => {
+  const { calls } = installFetcher(() =>
+    jsonResponse({
+      archived: true,
+      archivedBy: [],
+      archivedByUnresolved: false,
+      lastReadAt: 0,
+      identityKey: 'conversation:v1:test',
+    }),
+  );
+
+  await api.updateSessionState({
+    provider: 'codex',
+    hostId: 'host-1',
+    nativeId: 'thread-1',
+    archived: true,
+  });
+
+  assert.equal(calls[0]?.path, '/api/sessions/state');
+  assert.equal(calls[0]?.method, 'PATCH');
+  assert.deepEqual(JSON.parse(String(calls[0]?.body)), {
+    provider: 'codex',
+    hostId: 'host-1',
+    nativeId: 'thread-1',
+    archived: true,
+  });
+});
