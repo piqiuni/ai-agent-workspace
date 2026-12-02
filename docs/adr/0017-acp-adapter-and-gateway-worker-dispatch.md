@@ -56,8 +56,9 @@ legacy `delegation_runs` 与 structured runtime 仍有双状态机风险。用�
 1. Worker 只运行 Gateway 本机或受控 Host 上的 `codex exec` 子进程；每个 run 有
    独立任务目录、进程组和 stdout 文件，文件位于 `CODEX_HUB_DATA` 下的受控目录。
    stdout 不得整段塞进 HTTP 响应、SSE 或日志。
-2. 横向 Worker Tab 只读取有界增量输出和状态；用户可停止、取消和回收进程。原始
-   stdout 文件路径不暴露给浏览器，只提供脱敏、截断后的读取通道。
+2. Worker 使用右侧受控 Inspector 面板（不是主会话 Tab）读取有界增量输出和状态；
+   用户可停止、取消和回收进程。原始 stdout 文件路径不暴露给浏览器，只提供脱敏、
+   截断后的读取通道。
 3. 结束生成版本化 `worker-result-v1` 的 `result.md`，固定包含：
 
    ```text
@@ -67,19 +68,24 @@ legacy `delegation_runs` 与 structured runtime 仍有双状态机风险。用�
    tests: [...]
    failure_reason: string | null
    tokens_used: integer | null
+   summary:
+   <bounded summary>
    ```
 
    `tokens_used` 只从 CLI 尾部 `tokens used` 解析；缺失时为 `null`，不扫描对话
-   估算，也不填 0 冒充。
+   估算，也不填 0 冒充。原始 `codex exec -o` 文本只作为 summary 素材，由 Gateway
+   归一化写入该 schema；解析失败即拒绝，不猜测缺失字段。
 4. Worker 只负责执行和收集证据，不自动 merge、不自动运行全局验收、不修改用户
-   的真实 checkout。写操作继续受 WP9 的 Worktree 和人工审查边界约束。
+   的真实 checkout。WP8.8 期间 Worker 强制 `-s read-only`；写操作继续受 WP9.1
+   的 Worktree 和人工审查边界约束，WP9.1 落地前不开放可写 Worker。
 
 ### 4. 调度模式与 supervisor 生命周期
 
 1. 默认模式是“一键半自动门禁”：每个 dispatch 需要用户显式确认，确认只授权一次
    运行；未确认的任务永远不会启动进程。
-2. “托管连续调度”必须由用户显式开启，并配置预算：最大运行数、最大累计 Token、
-   最大墙钟时长。任一预算耗尽时停止新 dispatch、保留已有 run 的取消入口和审计
+2. “托管连续调度”必须由用户显式开启，并配置预算：最大并行 Worker 数
+   （`maxWorkers`）、最大累计运行数（`maxRuns`）、最大累计 Token、最大墙钟时长。
+   任一预算耗尽时停止新 dispatch、保留已有 run 的取消入口和审计
    状态，不静默续跑。
 3. supervisor 只驱动 `delegation_runtime_runs`，单一真源；新路径不再写 legacy
    `delegation_runs`，旧表只保留读取兼容。启动时必须显式调用
@@ -134,7 +140,7 @@ legacy `delegation_runs` 与 structured runtime 仍有双状态机风险。用�
 4. Worker run 的 stdout 有界、落盘隔离、进程可回收；`result.md` 通过 golden test，
    `tokens used` 只解析不估算。
 5. 默认模式未确认 dispatch 零进程；连续模式预算熔断可观察，重启后无重放。
-6. 1440×900 与 390×844 的 Worker Tab、水位提示和成本面板无溢出、无 pageerror。
+6. 1440×900 与 390×844 的 Worker Inspector、水位提示和成本面板无溢出、无 pageerror。
 
 ## References
 
@@ -169,3 +175,23 @@ legacy `delegation_runs` 与 structured runtime 仍有双状态机风险。用�
 - 仍未验证：本机未安装真实 `agy` 二进制，因此没有对真实 AGY 账号/模型发起
   请求；真实 `agy acp` 版本漂移、真实 Tier-2 开发机和长期进程回收仍需用户
   真机反馈。其他 ACP CLI 仍是注册表预留，不作为本阶段可写 Provider。
+
+2026-12-03 阶段 3 / WP8.8 **Review** 已落地首个 Gateway Worker 垂直切片：
+
+- 生命周期：启动显式 `recoverAbandonedDelegationRuntimeRuns()`；shutdown 有界
+  `stopDelegationSupervisor(2000)`；`delegation_runtime_runs` 去掉
+  `delegation_id UNIQUE` 并做原子迁移，允许终态后的新执行代次。
+- 单一路径：`server/src/delegationSupervisor.ts` 托管本地/SSH `codex exec`，
+  每次 run 独立目录、stdout/stderr 文件（0600）、进程终止与取消；`db.ts` 已
+  拆出 `server/src/db/delegations.ts` 并保持 barrel 兼容。
+- 输出防火墙：`worker-result-v1` 归一化（golden test）、summary 30 行/4 KiB、
+  `tokens used` 仅解析 stdout/stderr 尾部；日志读取有 2 MiB 总量上限并经过
+  绝对路径与凭据脱敏。
+- 预算与恢复：`maxWorkers`（并行）、`maxRuns`（累计）、`maxTokens`、`maxWallMs`
+  严格整数校验（400），预算耗尽暂停；重启后 abandoned run 标为
+  `outcome_unknown` 且不再占配额，终态委派可重新 reserve。
+- 上下文水位：rollout `token_count` 映射为 `SessionUsage`，SSE `usage` 事件驱动
+  `SessionUsageMetrics`，300k/400k 变色提醒；缺失保持 unknown。
+- 已知残余：对话级成本归因面板只有 supervisor 汇总，尚无按对话聚合；
+  “回传摘要给主会话”仍只有复制/预览；真实 Codex 账号模型调用、真实 Tier-2
+  开发机长期回收、以及可写 Worker（WP9.1 Worktree）未验收。

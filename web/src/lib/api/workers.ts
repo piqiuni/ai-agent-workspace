@@ -1,4 +1,5 @@
 import type {
+  CodexWorkerLog,
   CodexWorkerSnapshot,
   WorkerSupervisorStatus,
 } from './types';
@@ -29,12 +30,17 @@ export const workersApi = {
     delegationId: string,
     executionId: string,
     stream: 'stdout' | 'stderr' | 'result',
-    offset = 0,
-  ): Promise<{ stream: string; offset: number; bytes: number; text: string }> {
+    options: { offset?: number; limit?: number; tail?: boolean } = {},
+  ): Promise<CodexWorkerLog> {
+    const query = new URLSearchParams();
+    query.set('stream', stream);
+    query.set('offset', String(options.offset ?? 0));
+    if (options.limit !== undefined) query.set('limit', String(options.limit));
+    if (options.tail) query.set('tail', '1');
     return request(
       `/delegations/${encodeURIComponent(delegationId)}/worker/${encodeURIComponent(
         executionId,
-      )}/logs?stream=${stream}&offset=${offset}`,
+      )}/logs?${query.toString()}`,
     );
   },
 
@@ -57,6 +63,7 @@ export const workersApi = {
   async setWorkerSupervisor(input: {
     enabled: boolean;
     maxWorkers?: number;
+    maxRuns?: number;
     maxTokens?: number;
     maxWallMs?: number;
   }): Promise<WorkerSupervisorStatus> {

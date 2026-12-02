@@ -130,7 +130,7 @@ function truncateUtf16(value: string, limit: number): string {
   return value.slice(0, end);
 }
 
-function redactRuntimeSecrets(value: string): string {
+export function redactRuntimeSecrets(value: string): string {
   return value
     .replace(/\bBearer\s+\S+/gi, "Bearer <redacted>")
     .replace(

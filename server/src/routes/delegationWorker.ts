@@ -31,6 +31,25 @@ function sendError(res: Response, cause: unknown): boolean {
   return false;
 }
 
+function queryInteger(
+  value: unknown,
+  field: string,
+  minimum: number,
+  maximum: number,
+  fallback: number,
+): number {
+  if (value === undefined || value === "") return fallback;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < minimum || parsed > maximum) {
+    throw new DelegationWorkerError(
+      400,
+      "validation_failed",
+      `${field} must be an integer between ${minimum} and ${maximum}`,
+    );
+  }
+  return parsed;
+}
+
 delegationWorkerRouter.get("/workers", requireUser, (req: Request, res: Response) => {
   res.json({ workers: listWorkers(userIdOf(req)) });
 });
@@ -90,14 +109,17 @@ delegationWorkerRouter.get(
       return;
     }
     try {
+      const offset = queryInteger(req.query.offset, "offset", 0, 2 * 1024 * 1024, 0);
+      const limit = queryInteger(req.query.limit, "limit", 1, 64 * 1024, 16 * 1024);
       res.json(
         readWorkerLog(
           userIdOf(req),
           String(req.params.id),
           String(req.params.executionId),
           stream,
-          Number(req.query.offset ?? 0),
-          Number(req.query.limit ?? 16 * 1024),
+          offset,
+          limit,
+          req.query.tail === "1" || req.query.tail === "true",
         ),
       );
     } catch (cause) {
@@ -136,9 +158,10 @@ delegationWorkerRouter.post(
     res.json(
       configureContinuousMode(userIdOf(req), {
         enabled: body.enabled === true,
-        maxWorkers: body.maxWorkers === undefined ? undefined : Number(body.maxWorkers),
-        maxTokens: body.maxTokens === undefined ? undefined : Number(body.maxTokens),
-        maxWallMs: body.maxWallMs === undefined ? undefined : Number(body.maxWallMs),
+        maxWorkers: body.maxWorkers as number | undefined,
+        maxRuns: body.maxRuns as number | undefined,
+        maxTokens: body.maxTokens as number | undefined,
+        maxWallMs: body.maxWallMs as number | undefined,
       }),
     );
   },

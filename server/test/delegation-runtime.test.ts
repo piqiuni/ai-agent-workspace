@@ -1107,7 +1107,7 @@ test("SQLite runtime CAS rejects stale revisions and terminal transitions", () =
     /invalid runtime transition: outcome_unknown -> running/,
   );
 
-  assert.throws(() => seedRuntimeDbFixture(db, {
+  seedRuntimeDbFixture(db, {
     executionId: "db-exec-2",
     userId: "runtime-user",
     delegationId: "runtime-delegation",
@@ -1115,7 +1115,11 @@ test("SQLite runtime CAS rejects stale revisions and terminal transitions", () =
     hostId: "runtime-host",
     workspaceId: "runtime-workspace",
     adapterVersion: "0.0.1",
-  }));
+  });
+  assert.equal(
+    getDelegationRuntimeRun("runtime-user", "db-exec-2")?.state,
+    "queued",
+  );
 
   seedRuntimeDbFixture(db, {
     executionId: "db-exec-3",
@@ -1130,9 +1134,9 @@ test("SQLite runtime CAS rejects stale revisions and terminal transitions", () =
   assert.equal(queued?.state, "queued");
 
   const recovered = recoverAbandonedDelegationRuntimeRuns(50);
-  assert.equal(recovered, 1);
+  assert.equal(recovered, 2);
   assert.equal(getDelegationRuntimeRun("runtime-user", "db-exec-1")?.state, "outcome_unknown");
   assert.equal(getDelegationRuntimeRun("runtime-user", "db-exec-3")?.state, "outcome_unknown");
   assert.equal(getDelegationRuntimeRun("runtime-user", "db-exec-3")?.errorCode, "operation_outcome_unknown");
-  assert.equal(listDelegationRuntimeRuns("runtime-user").length, 2);
+  assert.equal(listDelegationRuntimeRuns("runtime-user").length, 3);
 });

@@ -268,7 +268,7 @@ CREATE INDEX IF NOT EXISTS idx_delegation_runs_status
 CREATE TABLE IF NOT EXISTS delegation_runtime_runs (
   execution_id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  delegation_id TEXT NOT NULL UNIQUE REFERENCES delegations(id) ON DELETE CASCADE,
+  delegation_id TEXT NOT NULL REFERENCES delegations(id) ON DELETE CASCADE,
   provider_id TEXT NOT NULL,
   host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
   workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
@@ -355,6 +355,60 @@ CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
   );
   if (!delegationRuntimeColumns.has("capability_evidence_json")) {
     database.exec("ALTER TABLE delegation_runtime_runs ADD COLUMN capability_evidence_json TEXT");
+  }
+
+  // Older databases enforced one runtime row per delegation. Recovery needs a
+  // new generation after a terminal/canceled/unknown run, so rebuild the table
+  // without that constraint while preserving every row and reference.
+  const runtimeTable = database.prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'delegation_runtime_runs'",
+  ).get() as { sql: string | null } | undefined;
+  if (runtimeTable?.sql?.includes("delegation_id TEXT NOT NULL UNIQUE")) {
+    database.exec("PRAGMA foreign_keys = OFF");
+    try {
+      database.exec(`
+        BEGIN;
+        CREATE TABLE delegation_runtime_runs_v2 (
+          execution_id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          delegation_id TEXT NOT NULL REFERENCES delegations(id) ON DELETE CASCADE,
+          provider_id TEXT NOT NULL,
+          host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+          workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+          state TEXT NOT NULL
+            CHECK (state IN ('queued', 'dispatching', 'running', 'cancel_requested',
+                             'succeeded', 'failed', 'canceled', 'outcome_unknown')),
+          revision INTEGER NOT NULL DEFAULT 0,
+          cancel_epoch INTEGER NOT NULL DEFAULT 0,
+          native_run_id TEXT,
+          adapter_version TEXT,
+          capability_evidence_json TEXT,
+          result_json TEXT,
+          error_code TEXT,
+          error TEXT,
+          started_at INTEGER,
+          ended_at INTEGER,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        INSERT INTO delegation_runtime_runs_v2
+          SELECT execution_id, user_id, delegation_id, provider_id, host_id, workspace_id,
+                 state, revision, cancel_epoch, native_run_id, adapter_version,
+                 capability_evidence_json, result_json, error_code, error,
+                 started_at, ended_at, created_at, updated_at
+          FROM delegation_runtime_runs;
+        DROP TABLE delegation_runtime_runs;
+        ALTER TABLE delegation_runtime_runs_v2 RENAME TO delegation_runtime_runs;
+        CREATE INDEX IF NOT EXISTS idx_delegation_runtime_runs_user_state
+          ON delegation_runtime_runs(user_id, state, created_at);
+        COMMIT;
+      `);
+    } catch (error) {
+      database.exec("ROLLBACK");
+      throw error;
+    } finally {
+      database.exec("PRAGMA foreign_keys = ON");
+    }
   }
 
   const codexInputColumns = new Set(

@@ -5,8 +5,12 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const mode = process.env.FAKE_CODEX_WORKER_MODE || "ok";
 const args = process.argv.slice(2);
+const fixtureModeArg = args.find((arg) => arg.startsWith("--fixture-mode="));
+const mode =
+  fixtureModeArg !== undefined
+    ? fixtureModeArg.slice("--fixture-mode=".length)
+    : process.env.FAKE_CODEX_WORKER_MODE || "ok";
 const resultIndex = args.indexOf("-o");
 const resultPath = resultIndex >= 0 ? args[resultIndex + 1] : "";
 const cwdIndex = args.indexOf("-C");
@@ -28,6 +32,8 @@ process.stdin.on("end", async () => {
     process.exit(2);
   }
   process.stdout.write(`worker cwd=${cwd}\n`);
+  process.stdout.write("debug api_key=fixture-secret-value\n");
+  process.stdout.write("Authorization: Bearer fixture-secret-token\n");
   process.stdout.write(`worker prompt bytes=${Buffer.byteLength(stdin)}\n`);
   process.stdout.write("working through fixture steps\n");
   process.stdout.write("tokens used\n1,234\n");

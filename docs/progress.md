@@ -10,17 +10,41 @@
 | M3 · 跨 CLI 编排 | In Progress | 只读 `@` 引用、委派审查/队列投影、runtime 合同与受限入口已实现；ACP、真实 Provider event stream、自动调度与 acceptance runner 未接。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 回归：自动发现 109 个测试文件，`npm test` 680/680，主 chunk 215.97 kB 无警告、typecheck、build、Rust 13/13 通过。
-- 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。
+- 回归：自动发现 115 个测试文件，`npm test` 725/725，主 chunk 374.15 kB 无 >500 kB 警告、typecheck、build 通过；Windows 0.1.32 候选包隔离验收 14/14。
+- 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。0.1.32 候选包（MSI/NSIS）已在独立 worktree 构建，未做注册安装。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
-- 下一步（2026-12-03 三阶段排期）：WP2.7 主题与交互收口 Done → WP3.7 通用 ACP adapter 与原生 `agy acp` Done → WP8.8 Gateway 托管 Codex Worker、预算熔断与上下文水位（Backlog，等待指令）。三阶段边界见 ADR 0017。
+- 下一步（2026-12-03 三阶段排期）：WP2.7 主题与交互收口 Done → WP3.7 通用 ACP adapter 与原生 `agy acp` Done → WP8.8 Gateway 托管 Codex Worker、预算熔断与上下文水位 **Review**（剩余对话级成本归因、摘要回注与可写 Worker WP9.1）。三阶段边界见 ADR 0017。
 - 详情与设计取舍：待办见 [development-plan.md](development-plan.md)，原因见 [docs/adr](adr/)。
 
 ## 最近进度
 
 （以下保留最新 20 条原始记录；更早记录见文末归档。）
+
+- 2026-12-03 阶段 3 / WP8.8 Gateway Worker 首切片进入 Review（未关闭）：
+  - 生命周期与存储：启动显式 `recoverAbandonedDelegationRuntimeRuns()`，
+    shutdown 有界 `stopDelegationSupervisor(2000)`；`db.ts` 已拆出
+    `server/src/db/delegations.ts` 并保持 barrel；`delegation_runtime_runs`
+    去掉 `delegation_id UNIQUE`，以原子表重建迁移允许终态后的新执行代次。
+  - Worker：`server/src/delegationSupervisor.ts` 托管本机/SSH `codex exec`，
+    独立 0600 stdout/stderr/result 目录、远端 PID 终止、取消与远端目录清理；
+    WP9.1 前强制 `-s read-only`，不写真实 checkout。
+  - 输出防火墙：`worker-result-v1` golden schema（30 行/4 KiB）、日志 2 MiB
+    总量上限、绝对路径/凭据脱敏；`tokens used` 只解析 stdout/stderr 尾部。
+  - 预算与恢复：`maxWorkers`/`maxRuns`/`maxTokens`/`maxWallMs` 严格整数校验；
+    重启后 abandoned run 为 `outcome_unknown` 且不占配额；终态委派可重新
+    reserve。
+  - 前端：右侧 Worker Inspector（未知 token、`maxRuns`、tail 刷新、390px
+    换行）；上下文水位来自 rollout `token_count`，300k/400k 变色。
+  - 验证：`npm test` 115 文件 725/725、typecheck、build（主包 374.15 kB）；
+    `smoke-worker.mjs` 通过 API/SSE/UI 1440/390 内部宽度检查；
+    `smoke-worker-ssh.mjs` 通过 WSL 真实 SSH 成功、脱敏、schema、清理与取消；
+    真实 `codex exec` 0.172.0 本机跑通 `-s read-only`、`-o` 与 stderr
+    `tokens used 16,477`（一次性验证，未写入仓库）。
+  - 残余：对话级成本归因面板仍只有 supervisor 汇总；“回传摘要给主会话”
+    仅复制/预览；真实 Tier-2 长期回收与可写 Worker（WP9.1 Worktree）未验收；
+    因此 Issue #20 / Project 保持 Review，不标 Done。
 
 - 2026-12-03 阶段 2 / WP3.7 通用 ACP Adapter 与原生 `agy acp` 完成：
   - 新增 `server/src/providers/acp.ts`：ACP v1 stdio JSON-RPC，local 与 SSH

@@ -3,7 +3,7 @@
 - 更新时间：2026-12-03
 - 状态（2026-12-03）：M0 Done · M1 In Progress · M2 In Progress · M3 In Progress · M4 Backlog。
 - 回归：自动发现 110 个测试文件，`npm test` 688/688；0.1.30 已注册安装并完成 14/14 + 13/13 + 安装态 UI/性能验收。
-- 当前阶段排期：WP2.7 Done → WP3.7 Done → WP8.8 Backlog；三阶段边界见 [ADR 0017](adr/0017-acp-adapter-and-gateway-worker-dispatch.md)。
+- 当前阶段排期：WP2.7 Done → WP3.7 Done → WP8.8 Review；三阶段边界见 [ADR 0017](adr/0017-acp-adapter-and-gateway-worker-dispatch.md)。
 - 详情：[docs/progress.md](progress.md)（当前状态/阻塞/下一步）、[docs/adr/](adr/)（设计取舍）。
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 - 历史补充（截至 2026-12-02）：新增真实 WebSocket `HostConnection(kind: "ws")` native lifecycle fixture，覆盖 initialize、`codex/native/start|events|collect|cancel`、method-missing 和断线 `outcome_unknown`；API fixture 进一步覆盖显式 `providers: ["codex"]` 的 WS Host 从 dispatch confirmation 到 runtime start、events/collect、状态查询和终态 cancel 拒绝；新增独立的 `HostConnection.subscribeObserved()` 只读观察通道，验证通知脱敏、未知方法丢弃、取消订阅、listener 隔离和断线重连后的连接代次边界；新增测试专用 deterministic event-stream fixture，通过固定顺序的 `turn/started`、`item/started`、`item/completed`、`turn/completed` 验证 server-push 观察路径、错误/绝对路径脱敏和 raw/observed 通道边界；新增前端 `codexObserver.ts` 只读消费 helper，严格校验 descriptor 白名单、重连重新握手和事件投影；新增 `smoke:ssh-observer` 的 Tier-2 只读隔离 preflight，远端仅检查隔离目录、分支和 `codex --version`，明确输出 `protocol=unavailable`，不启动 app-server；新增 `smoke:local-observer`，在临时 `CODEX_HOME` 下真实启动本机 Codex app-server，仅执行 `initialize`、`initialized`、`thread/list`，不发模型请求或写入会话；新增 `smoke:local-turn-observer`，在同样隔离的真实 app-server 上由测试 harness 使用 loopback synthetic model 触发一次受控 turn，再由生产 observer parser 验证四类 turn/item 通知、bounded projection 和绝对路径脱敏；仍不代表真实外部模型或 SSH Tier-2 已完成。
@@ -79,7 +79,7 @@ GitHub 用法：Issue 是一项可以验收的任务；Milestone 是一阶段目
 | --- | --- | --- | --- | --- |
 | 阶段 1 | WP2.7 主题与交互收口 | Done | WP2.4a、WP2.5 | 浅色模式、主题 token、3 个真机交互回归 |
 | 阶段 2 | WP3.7 通用 ACP Adapter 与原生 `agy acp` | Done | WP2.7、WP3.1a/b、WP4.2f/g、ADR 0017 | 结构化 ACP 流与审批，Codex 保持原生 app-server |
-| 阶段 3 | WP8.8 Gateway 托管 Codex Worker 与上下文水位 | Backlog | WP8.3a、WP8.5j、WP2.7；非 Codex 另依赖 WP3.7 | 单一 runtime 真源、预算熔断、Worker Tab、原生上下文观测 |
+| 阶段 3 | WP8.8 Gateway 托管 Codex Worker 与上下文水位 | Review | WP8.3a、WP8.5j、WP2.7；非 Codex 另依赖 WP3.7 | 单一 runtime 真源、预算熔断、Worker Inspector、原生上下文观测 |
 
 ## WP0 · 开发底座与兼容基线
 
@@ -925,14 +925,14 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
 
 ## WP8.8 · Gateway 托管 Codex Worker 调度与上下文水位（阶段 3）
 
-**优先级：P2。依赖：WP8.3a、WP8.5j、WP2.7；非 Codex 目标另依赖 WP3.7；ADR 0017。状态：Backlog。**
+**优先级：P2。依赖：WP8.3a、WP8.5j、WP2.7；非 Codex 目标另依赖 WP3.7；ADR 0017。状态：Review（实现已落地，残余项见下）。**
 
-- [ ] WP8.8.1 生命周期显式接入：`server/src/index.ts` 启动时调用 `recoverAbandonedDelegationRuntimeRuns()`，`shutdown()` 内有界调用 `stopDelegationSupervisor()`；Gateway 重启把 dispatching/running 标为 `outcome_unknown`，不重放。
-- [ ] WP8.8.2 单一真源：supervisor 只驱动 `delegation_runtime_runs`；新路径不再写 legacy `delegation_runs`，legacy 仅保留读取兼容；顺势拆出 `server/src/db/delegations.ts`，`db.ts` barrel 兼容。
-- [ ] WP8.8.3 Gateway 托管 `codex exec` Worker：每任务独立目录/进程/日志，stdout 落盘隔离，轮询/流式输出有界；横向 Worker Tab 实时查看；结束生成精简结构化 `result.md`（状态、变更文件、命令、测试、失败原因、`tokens used`），解析尾部 `tokens used` 作为成本证据。
-- [ ] WP8.8.4 双模式调度：默认“一键半自动门禁”，每次 dispatch 需人工确认；显式开启“托管连续调度”时才自动排队，必须带预算熔断（最大运行数/Token/时长）并在熔断后停止新任务、保留审计状态。
-- [ ] WP8.8.5 硬约束：不做自定义 Handoff，完全保留各 CLI 原生上下文机制；只在 Tab/顶栏显示轻量步数与上下文水位，`>300k`/`>400k` 平台期变色提醒；对话级成本归因面板，不从文本猜测 token。
-- [ ] WP8.8.6 验收：单条本地 Codex 路径完成 `reserve → dispatch → running → terminal event → cancel/recover`；WSL 隔离 fixture 覆盖断线与重启；Worker Tab 1440×900/390×844 无溢出；原始 stdout 只在受控 Tab 读取，不进入 API 全量响应或日志。
+- [x] WP8.8.1 生命周期显式接入：`server/src/index.ts` 启动时调用 `recoverAbandonedDelegationRuntimeRuns()`，`shutdown()` 内有界调用 `stopDelegationSupervisor()`；Gateway 重启把 dispatching/running 标为 `outcome_unknown`，不重放。
+- [x] WP8.8.2 单一真源：supervisor 只驱动 `delegation_runtime_runs`；新路径不再写 legacy `delegation_runs`，legacy 仅保留读取兼容；顺势拆出 `server/src/db/delegations.ts`，`db.ts` barrel 兼容。
+- [x] WP8.8.3 Gateway 托管 `codex exec` Worker：每任务独立目录/进程/日志，stdout 落盘隔离，轮询/流式输出有界；右侧 Worker Inspector 实时查看；结束归一化 `worker-result-v1`（状态、变更文件、命令、测试、失败原因、`tokens used`），解析尾部 `tokens used` 作为成本证据。WP8.8 强制 `-s read-only`；变更文件/测试当前为空数组，不从原始文本猜测。
+- [x] WP8.8.4 双模式调度：默认“一键半自动门禁”，每次 dispatch 需人工确认；显式开启“托管连续调度”时才自动排队，预算为 `maxWorkers`（并行）/`maxRuns`（累计）/`maxTokens`/`maxWallMs`，熔断后停止新任务、保留审计状态。
+- [ ] WP8.8.5 硬约束：不做自定义 Handoff，完全保留各 CLI 原生上下文机制；只在 Tab/顶栏显示轻量步数与上下文水位，`>300k`/`>400k` 平台期变色提醒；**对话级成本归因面板尚未聚合到对话维度**，不从文本猜测 token。
+- [ ] WP8.8.6 验收：单条本地 Codex 路径完成 `reserve → dispatch → running → terminal event → cancel/recover`；WSL 隔离 fixture 覆盖断线与重启；Worker Inspector 1440×900/390×844 无溢出；原始 stdout 只在受控 Inspector 读取，不进入 API 全量响应或日志。**真实 Codex 账号调用与可写 Worker（WP9.1）仍未验收。**
 
 **可量化验收：**
 

@@ -1,4 +1,8 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import {
+  spawn,
+  spawnSync,
+  type ChildProcessWithoutNullStreams,
+} from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -13,15 +17,20 @@ import {
 import { env, ensureDataDir } from "./env.js";
 import { isHostDisabled } from "./hostDisabled.js";
 import { verifiedWorkspaceScope } from "./hostPathScope.js";
+import { sameHostPath, verifyScopedHostRealPath } from "./hostPathRealPath.js";
 import { resolveGatewayCodexBinary } from "./codexTerminalPrereq.js";
 import { runRemoteAsync } from "./rpc/host-connection.js";
-import { quote, sshArgs } from "./rpc/ssh.js";
+import { quote, remoteCommand, sshArgs } from "./rpc/ssh.js";
 import type { DelegationPlan } from "./contracts.js";
 import {
+  boundRuntimeResult,
   canTransitionRuntime,
+  redactRuntimeSecrets,
+  isTerminalRuntimeState,
   type DelegationRuntimeResult,
   type DelegationRuntimeState,
 } from "./delegationRuntime.js";
+import { redactAbsolutePaths } from "./probe.js";
 import {
   CODEX_WORKER_ADAPTER_VERSION,
   getCodexWorkerRun,
@@ -31,6 +40,7 @@ import {
   transitionCodexWorkerRun,
   type CodexWorkerRun,
 } from "./delegationWorkerStore.js";
+import { renderWorkerResult, WORKER_RESULT_VERSION } from "./delegationWorkerResult.js";
 
 const WORKER_ROOT_NAME = "delegation-workers";
 const WORKER_STDOUT = "stdout.log";
@@ -40,9 +50,13 @@ const SUMMARY_MAX_LINES = 30;
 const SUMMARY_MAX_BYTES = 4 * 1024;
 const LOG_READ_MAX_BYTES = 64 * 1024;
 const LOG_READ_DEFAULT_BYTES = 16 * 1024;
+const LOG_TOTAL_MAX_BYTES = 2 * 1024 * 1024;
 const TOKENS_TAIL_BYTES = 64 * 1024;
 const SUPERVISOR_STOP_TIMEOUT_MS = 3_000;
 const CONTINUOUS_TICK_MS = 2_000;
+const CONTINUOUS_MAX_RUNS_DEFAULT = 8;
+const CONTINUOUS_MAX_RUNS_LIMIT = 50;
+const WORKER_EXECUTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type CodexWorkerMode = "semi-auto" | "continuous";
 
@@ -88,6 +102,7 @@ interface ActiveWorker {
   stderrPath: string;
   resultPath: string;
   remoteDir: string | null;
+  remotePidPath: string | null;
   host: HostRow;
   startedAt: number;
   startedTokens: number;
@@ -96,11 +111,15 @@ interface ActiveWorker {
   prompting: boolean;
   cancelEpoch: number;
   settled: boolean;
+  settleRetries: number;
+  timeout: NodeJS.Timeout | null;
 }
 
 interface ContinuousController {
   userId: string;
   maxWorkers: number;
+  maxRuns: number;
+  runsStarted: number;
   maxTokens: number;
   maxWallMs: number;
   startedAt: number;
@@ -113,6 +132,29 @@ const active = new Map<string, ActiveWorker>();
 const continuous = new Map<string, ContinuousController>();
 let stopping = false;
 
+function strictInteger(
+  value: unknown,
+  field: string,
+  minimum: number,
+  maximum: number,
+  fallback: number,
+): number {
+  if (value === undefined || value === null) return fallback;
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < minimum ||
+    value > maximum
+  ) {
+    fail(
+      400,
+      "validation_failed",
+      `${field} must be an integer between ${minimum} and ${maximum}`,
+    );
+  }
+  return value;
+}
+
 function workerRoot(): string {
   ensureDataDir();
   const root = path.join(env.dataDir, WORKER_ROOT_NAME);
@@ -122,10 +164,21 @@ function workerRoot(): string {
 
 function workerDir(executionId: string): string {
   const root = workerRoot();
-  const target = path.join(root, executionId);
-  fs.mkdirSync(target, { recursive: true, mode: 0o700 });
-  if (path.dirname(target) !== root) {
+  if (!WORKER_EXECUTION_ID.test(executionId)) {
+    throw new Error("invalid worker execution id");
+  }
+  const target = path.resolve(root, executionId);
+  if (path.dirname(target) !== path.resolve(root)) {
     throw new Error("worker directory escaped its root");
+  }
+  try {
+    const existing = fs.lstatSync(target);
+    if (existing.isSymbolicLink() || !existing.isDirectory()) {
+      throw new Error("worker directory is not a private directory");
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    fs.mkdirSync(target, { mode: 0o700 });
   }
   return target;
 }
@@ -216,21 +269,40 @@ function workerResult(
   exitCode: number | null,
   signal: string | null,
   resultText: string | null,
+  state: DelegationRuntimeState,
 ): DelegationRuntimeResult {
   const summary = resultText ? boundedSummary(resultText) : null;
-  const tokensUsed = parseTokensUsed(worker.stdoutPath);
+  const tokensUsed =
+    parseTokensUsed(worker.stdoutPath) ?? parseTokensUsed(worker.stderrPath);
   const endedAt = Date.now();
-  return {
-    summary: summary?.summary ?? null,
+  const bounded = boundRuntimeResult(
+    {
+      summary: summary?.summary ?? null,
     changedFiles: [],
-    artifactRefs: [`worker:${worker.executionId}`],
-    errorCode:
-      exitCode === 0 && !signal ? null : "worker_process_failed",
-    error:
-      exitCode === 0 && !signal
-        ? null
-        : `codex exec worker exited (${signal ? `signal ${signal}` : `code ${exitCode ?? "unknown"}`})`,
-    collectedAt: endedAt,
+      artifactRefs: [`worker:${worker.executionId}`],
+      errorCode:
+        state === "succeeded"
+          ? null
+          : state === "canceled"
+            ? "worker_canceled"
+            : state === "outcome_unknown"
+              ? "operation_outcome_unknown"
+              : "worker_process_failed",
+      error:
+        state === "succeeded"
+          ? null
+          : state === "canceled"
+            ? "Worker was canceled"
+            : state === "outcome_unknown"
+              ? "Worker did not settle before Gateway shutdown"
+              : `codex exec worker exited (${
+                  signal ? `signal ${signal}` : `code ${exitCode ?? "unknown"}`
+                })`,
+    },
+    endedAt,
+  );
+  return {
+    ...bounded,
     worker: {
       adapter: "codex-exec-worker-v1",
       mode: worker.mode,
@@ -254,8 +326,13 @@ function remoteWorkerDir(executionId: string): string {
   return `/tmp/aiaw-codex-worker-${executionId}`;
 }
 
-function sandboxFor(delegation: { permission: string }): string {
-  return delegation.permission === "readonly" ? "read-only" : "workspace-write";
+/**
+ * WP8.8 collects evidence only. Per ADR 0017 §3.4 and WP9.1, a worker must not
+ * write the user's real checkout; writable runs stay closed until per-run Git
+ * worktree isolation lands.
+ */
+function sandboxFor(_delegation: { permission: string }): string {
+  return "read-only";
 }
 
 function workerCommand(
@@ -310,12 +387,24 @@ function spawnWorker(
   const stderr = fs.openSync(worker.stderrPath, "a", 0o600);
   try {
     if (host.config.kind === "ssh") {
-      const remote = [launch.command, ...launch.args].map(quote).join(" ");
+      const pidPath = worker.remotePidPath;
+      if (!pidPath) throw new Error("remote worker pid path is missing");
+      const remote = remoteCommand(host.config, [
+        "sh",
+        "-c",
+        'echo $$ > "$1"; shift; exec "$@"',
+        "sh",
+        pidPath,
+        launch.command,
+        ...launch.args,
+      ]);
       return spawn(
         "ssh",
         [...sshArgs(host.config), remote],
         {
           stdio: ["pipe", stdout, stderr],
+          // The ssh client inherits the Gateway process environment; the remote
+          // command's environment is the SSH login shell, not this object.
           env: process.env,
           windowsHide: true,
         },
@@ -327,7 +416,8 @@ function spawnWorker(
       {
         cwd,
         stdio: ["pipe", stdout, stderr],
-        env: process.env,
+        env: workerEnv(host),
+        detached: process.platform !== "win32",
         windowsHide: true,
       },
     ) as ChildProcessWithoutNullStreams;
@@ -335,6 +425,85 @@ function spawnWorker(
     fs.closeSync(stdout);
     fs.closeSync(stderr);
   }
+}
+
+/**
+ * The Gateway process owns secrets and session state. A worker only receives
+ * the OS/CLI variables it needs to locate its own binary and credentials.
+ */
+function workerEnv(host: HostRow): NodeJS.ProcessEnv {
+  const keys = [
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "SystemRoot",
+    "TEMP",
+    "TMP",
+    "LANG",
+    "LC_ALL",
+    "OPENAI_API_KEY",
+  ];
+  const result: NodeJS.ProcessEnv = {};
+  for (const key of keys) {
+    const value = process.env[key];
+    if (value !== undefined) result[key] = value;
+  }
+  if (host.config.codexHome) result.CODEX_HOME = host.config.codexHome;
+  return result;
+}
+
+function killLocalWorkerTree(worker: ActiveWorker, force = false): void {
+  const pid = worker.child?.pid;
+  if (!pid) return;
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+      windowsHide: true,
+      stdio: "ignore",
+    });
+    return;
+  }
+  try {
+    process.kill(-pid, force ? "SIGKILL" : "SIGTERM");
+  } catch {
+    try {
+      worker.child?.kill(force ? "SIGKILL" : "SIGTERM");
+    } catch {
+      /* the exit handler settles the row */
+    }
+  }
+}
+
+async function killRemoteWorker(worker: ActiveWorker, force = false): Promise<void> {
+  if (!worker.remotePidPath) return;
+  const signal = force ? "KILL" : "TERM";
+  await runRemoteAsync(
+    worker.host.config,
+    [
+      "sh",
+      "-c",
+      `pid=$(cat ${quote(worker.remotePidPath)} 2>/dev/null || true); ` +
+        `if [ -n "$pid" ]; then ` +
+        `kill -${signal} -"$pid" 2>/dev/null || true; ` +
+        `pkill -${signal} -P "$pid" 2>/dev/null || true; ` +
+        `kill -${signal} "$pid" 2>/dev/null || true; fi`,
+    ],
+    5_000,
+  ).catch(() => undefined);
+}
+
+function terminateWorker(worker: ActiveWorker, force = false): void {
+  if (worker.host.config.kind === "ssh") {
+    void killRemoteWorker(worker, force);
+    try {
+      worker.child?.kill();
+    } catch {
+      /* the exit handler settles the row */
+    }
+    return;
+  }
+  killLocalWorkerTree(worker, force);
 }
 
 async function secureRemoteDir(host: HostRow, remoteDir: string): Promise<void> {
@@ -361,6 +530,24 @@ async function removeRemoteDir(host: HostRow, remoteDir: string): Promise<void> 
   ).catch(() => undefined);
 }
 
+function writeWorkerResultDocument(
+  worker: ActiveWorker,
+  document: Parameters<typeof renderWorkerResult>[0],
+): void {
+  const text = renderWorkerResult(document);
+  try {
+    const existing = fs.lstatSync(worker.resultPath);
+    if (existing.isSymbolicLink() || !existing.isFile()) {
+      throw new Error("worker result path is not a private file");
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  const temporary = `${worker.resultPath}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+  fs.writeFileSync(temporary, text, { mode: 0o600 });
+  fs.renameSync(temporary, worker.resultPath);
+}
+
 function finalizeWorker(
   worker: ActiveWorker,
   exitCode: number | null,
@@ -369,14 +556,9 @@ function finalizeWorker(
   forcedState?: "canceled" | "outcome_unknown",
 ): void {
   if (worker.settled) return;
-  worker.settled = true;
-  active.delete(worker.executionId);
-  const run = getCodexWorkerRun(worker.userId, worker.executionId);
-  if (!run) {
-    process.stderr.write(
-      `[worker] settle_missing execution=${worker.executionId}\n`,
-    );
-    return;
+  if (worker.timeout) {
+    clearTimeout(worker.timeout);
+    worker.timeout = null;
   }
   const endedAt = Date.now();
   const nextState =
@@ -386,58 +568,95 @@ function finalizeWorker(
       : exitCode === 0 && signal === null
         ? "succeeded"
         : "failed");
-  if (
-    resultText &&
-    fileSize(worker.resultPath) === 0
-  ) {
-    try {
-      fs.writeFileSync(worker.resultPath, boundedText(resultText, SUMMARY_MAX_BYTES * 4), {
-        mode: 0o600,
-      });
-    } catch {
-      /* the summary remains available in the worker result */
-    }
-  }
-  const candidateStates: DelegationRuntimeState[] = [
-    "running",
-    "dispatching",
-    "cancel_requested",
-  ];
-  const expectedStates = candidateStates.filter((state) =>
-    canTransitionRuntime(state, nextState),
-  );
-  const settled = transitionCodexWorkerRun({
-    userId: worker.userId,
-    executionId: worker.executionId,
-    expectedRevision: run.revision,
-    expectedStates,
-    nextState,
-    patch: {
-      endedAt,
-      result: workerResult(worker, exitCode, signal, resultText),
-      errorCode:
-        nextState === "succeeded"
-          ? null
-          : nextState === "canceled"
-            ? "worker_canceled"
-            : nextState === "outcome_unknown"
-              ? "operation_outcome_unknown"
-              : "worker_process_failed",
-      error:
-        nextState === "succeeded"
-          ? null
-          : nextState === "canceled"
-            ? "Worker was canceled"
-            : nextState === "outcome_unknown"
-              ? "Worker did not settle before Gateway shutdown"
-              : `codex exec worker exited (${signal ? `signal ${signal}` : `code ${exitCode ?? "unknown"}`})`,
-    },
-  });
-  if (!settled) {
+  const failureReason =
+    nextState === "succeeded"
+      ? null
+      : nextState === "canceled"
+        ? "Worker was canceled"
+        : nextState === "outcome_unknown"
+          ? "Worker did not settle before Gateway shutdown"
+          : `codex exec worker exited (${
+              signal ? `signal ${signal}` : `code ${exitCode ?? "unknown"}`
+            })`;
+  const summary = resultText ? boundedSummary(resultText).summary : "";
+  try {
+    writeWorkerResultDocument(worker, {
+      version: WORKER_RESULT_VERSION,
+      status: nextState,
+      changedFiles: [],
+      commands: ["codex exec"],
+      tests: [],
+      failureReason,
+      tokensUsed: parseTokensUsed(worker.stdoutPath),
+      summary: summary || null,
+    });
+  } catch (error) {
     process.stderr.write(
-      `[worker] settle_rejected execution=${worker.executionId} state=${run.state} revision=${run.revision} cancelEpoch=${worker.cancelEpoch} next=${nextState}\n`,
+      `[worker] result_write_failed execution=${worker.executionId} message=${boundedText(
+        (error as Error).message,
+        200,
+      )}\n`,
     );
   }
+
+  let settled = false;
+  for (let attempt = 0; attempt < 3 && !settled; attempt += 1) {
+    const run = getCodexWorkerRun(worker.userId, worker.executionId);
+    if (!run) {
+      process.stderr.write(
+        `[worker] settle_missing execution=${worker.executionId}\n`,
+      );
+      settled = true;
+      break;
+    }
+    if (isTerminalRuntimeState(run.state)) {
+      settled = true;
+      break;
+    }
+    const target = canTransitionRuntime(run.state, nextState)
+      ? nextState
+      : canTransitionRuntime(run.state, "failed")
+        ? "failed"
+        : null;
+    if (!target) break;
+    const transitioned = transitionCodexWorkerRun({
+      userId: worker.userId,
+      executionId: worker.executionId,
+      expectedRevision: run.revision,
+      expectedStates: [run.state],
+      nextState: target,
+      patch: {
+        endedAt,
+        result: workerResult(worker, exitCode, signal, resultText, target),
+        errorCode:
+          target === "succeeded"
+            ? null
+            : target === "canceled"
+              ? "worker_canceled"
+              : target === "outcome_unknown"
+                ? "operation_outcome_unknown"
+                : "worker_process_failed",
+        error: failureReason,
+      },
+    });
+    settled = Boolean(transitioned);
+  }
+  if (!settled) {
+    if (worker.settleRetries < 3) {
+      worker.settleRetries += 1;
+      const retry = setTimeout(
+        () => finalizeWorker(worker, exitCode, signal, resultText, forcedState),
+        250 * worker.settleRetries,
+      );
+      retry.unref?.();
+      return;
+    }
+    process.stderr.write(
+      `[worker] settle_rejected execution=${worker.executionId} cancelEpoch=${worker.cancelEpoch} next=${nextState}\n`,
+    );
+  }
+  worker.settled = true;
+  active.delete(worker.executionId);
   if (worker.remoteDir && worker.host.config.kind === "ssh") {
     void removeRemoteDir(worker.host, worker.remoteDir);
   }
@@ -486,6 +705,13 @@ export async function startCodexWorker(
   }
   const scope = verifiedWorkspaceScope(userId, host, workspace.id);
   if (!scope.root) fail(409, "path_unverified", "target Workspace has no verified root");
+  if (!sameHostPath(scope.root, delegation.targetWorkspaceRoot, scope.semantics)) {
+    fail(
+      409,
+      "workspace_root_changed",
+      "Workspace root no longer matches the delegation's verified root",
+    );
+  }
   if (!workspace.branch) {
     fail(409, "worktree_identity_missing", "target Workspace has no registered branch");
   }
@@ -493,6 +719,7 @@ export async function startCodexWorker(
   if (!taskPrompt || taskPrompt.length > 32_768) {
     fail(400, "validation_failed", "taskPrompt must be non-empty and at most 32768 characters");
   }
+  const verifiedRoot = await verifyScopedHostRealPath(host.config, scope, scope.root);
   const executionId = crypto.randomUUID();
   const reserved = reserveCodexWorkerRun({
     executionId,
@@ -502,12 +729,35 @@ export async function startCodexWorker(
   if (!reserved) {
     fail(409, "runtime_capacity_exceeded", "no runtime slot or delegation already has a run");
   }
-  const dir = workerDir(executionId);
-  const stdoutPath = path.join(dir, WORKER_STDOUT);
-  const stderrPath = path.join(dir, WORKER_STDERR);
-  const resultPath = path.join(dir, WORKER_RESULT);
-  const remoteDir = host.config.kind === "ssh" ? remoteWorkerDir(executionId) : null;
-  if (remoteDir) await secureRemoteDir(host, remoteDir);
+  let dir: string;
+  let stdoutPath: string;
+  let stderrPath: string;
+  let resultPath: string;
+  let remoteDir: string | null;
+  let remotePidPath: string | null;
+  try {
+    dir = workerDir(executionId);
+    stdoutPath = path.join(dir, WORKER_STDOUT);
+    stderrPath = path.join(dir, WORKER_STDERR);
+    resultPath = path.join(dir, WORKER_RESULT);
+    remoteDir = host.config.kind === "ssh" ? remoteWorkerDir(executionId) : null;
+    remotePidPath = remoteDir ? `${remoteDir}/worker.pid` : null;
+    if (remoteDir) await secureRemoteDir(host, remoteDir);
+  } catch (error) {
+    transitionCodexWorkerRun({
+      userId,
+      executionId,
+      expectedRevision: reserved.revision,
+      expectedStates: ["queued"],
+      nextState: "failed",
+      patch: {
+        endedAt: Date.now(),
+        errorCode: "worker_setup_failed",
+        error: boundedText((error as Error).message, 2_000),
+      },
+    });
+    fail(502, "worker_setup_failed", "could not prepare the worker directory");
+  }
   const now = Date.now();
   const dispatching = transitionCodexWorkerRun({
     userId,
@@ -530,6 +780,7 @@ export async function startCodexWorker(
     stderrPath,
     resultPath,
     remoteDir,
+    remotePidPath,
     host,
     startedAt: now,
     startedTokens: 0,
@@ -549,10 +800,12 @@ export async function startCodexWorker(
     prompting: true,
     cancelEpoch: 0,
     settled: false,
+    settleRetries: 0,
+    timeout: null,
   };
   let child: ChildProcessWithoutNullStreams;
   try {
-    child = spawnWorker(host, delegation, scope.root, worker);
+    child = spawnWorker(host, delegation, verifiedRoot, worker);
   } catch (error) {
     const failed = transitionCodexWorkerRun({
       userId,
@@ -584,9 +837,31 @@ export async function startCodexWorker(
     patch: { startedAt: now },
   });
   if (!running) {
-    child.kill();
+    terminateWorker(worker);
+    transitionCodexWorkerRun({
+      userId,
+      executionId,
+      expectedRevision: dispatching.revision,
+      expectedStates: ["dispatching"],
+      nextState: "failed",
+      patch: {
+        endedAt: Date.now(),
+        errorCode: "runtime_state_changed",
+        error: "worker could not enter running state",
+      },
+    });
     active.delete(executionId);
     fail(409, "runtime_state_changed", "worker could not enter running state");
+  }
+  if (Number.isFinite(delegation.timeoutSeconds) && delegation.timeoutSeconds > 0) {
+    worker.timeout = setTimeout(() => {
+      try {
+        cancelCodexWorker(userId, delegationId, executionId);
+      } catch {
+        /* exit handler settles the row */
+      }
+    }, Math.min(delegation.timeoutSeconds, 86_400) * 1_000);
+    worker.timeout.unref?.();
   }
   try {
     child.stdin.write(taskPrompt);
@@ -642,7 +917,15 @@ export function readWorkerLog(
   stream: "stdout" | "stderr" | "result",
   offset = 0,
   limit = LOG_READ_DEFAULT_BYTES,
-): { stream: string; offset: number; bytes: number; text: string } {
+  tail = false,
+): {
+  stream: string;
+  offset: number;
+  bytes: number;
+  size: number;
+  truncated: boolean;
+  text: string;
+} {
   const run = getCodexWorkerRun(userId, executionId);
   if (!run || run.delegationId !== delegationId) {
     fail(404, "not_found", "worker run not found");
@@ -651,15 +934,39 @@ export function readWorkerLog(
     stream === "stdout" ? WORKER_STDOUT : stream === "stderr" ? WORKER_STDERR : WORKER_RESULT;
   const filePath = path.join(workerDir(executionId), file);
   const size = fileSize(filePath);
-  const start = Math.min(Math.max(0, offset), size);
-  const count = Math.min(Math.max(1, limit), LOG_READ_MAX_BYTES, Math.max(1, size - start));
-  if (size === 0) return { stream, offset: start, bytes: 0, text: "" };
+  const boundedLimit = Math.min(
+    Math.max(1, Math.trunc(limit) || LOG_READ_DEFAULT_BYTES),
+    LOG_READ_MAX_BYTES,
+  );
+  const cappedSize = Math.min(size, LOG_TOTAL_MAX_BYTES);
+  const start = tail
+    ? Math.max(0, cappedSize - boundedLimit)
+    : Math.min(Math.max(0, Math.trunc(offset) || 0), cappedSize);
+  const count = Math.min(boundedLimit, Math.max(0, cappedSize - start));
+  if (size === 0 || count <= 0) {
+    return {
+      stream,
+      offset: start,
+      bytes: 0,
+      size,
+      truncated: size > LOG_TOTAL_MAX_BYTES,
+      text: "",
+    };
+  }
   try {
     const fd = fs.openSync(filePath, "r");
     try {
       const buffer = Buffer.alloc(count);
       const bytes = fs.readSync(fd, buffer, 0, count, start);
-      return { stream, offset: start + bytes, bytes, text: buffer.toString("utf8", 0, bytes) };
+      const raw = buffer.toString("utf8", 0, bytes);
+      return {
+        stream,
+        offset: start + bytes,
+        bytes,
+        size,
+        truncated: size > LOG_TOTAL_MAX_BYTES || start + bytes < size,
+        text: redactRuntimeSecrets(redactAbsolutePaths(raw) ?? ""),
+      };
     } finally {
       fs.closeSync(fd);
     }
@@ -679,7 +986,22 @@ export function cancelCodexWorker(
   }
   const worker = active.get(executionId);
   if (!worker) {
-    if (run.state === "queued" || run.state === "dispatching" || run.state === "running") {
+    if (run.state === "queued") {
+      const next = transitionCodexWorkerRun({
+        userId,
+        executionId,
+        expectedRevision: run.revision,
+        expectedStates: ["queued"],
+        nextState: "canceled",
+        patch: {
+          endedAt: Date.now(),
+          errorCode: "worker_canceled",
+          error: "Worker was canceled before dispatch",
+        },
+      });
+      return codexWorkerSnapshot(next ?? getCodexWorkerRun(userId, executionId))!;
+    }
+    if (run.state === "dispatching" || run.state === "running") {
       const next = transitionCodexWorkerRun({
         userId,
         executionId,
@@ -706,7 +1028,7 @@ export function cancelCodexWorker(
     patch: { endedAt: null },
   });
   try {
-    worker.child?.kill();
+    terminateWorker(worker);
   } catch {
     /* exit handler or shutdown settles the row */
   }
@@ -718,6 +1040,7 @@ export function cancelCodexWorker(
 export interface ContinuousOptions {
   enabled: boolean;
   maxWorkers?: number;
+  maxRuns?: number;
   maxTokens?: number;
   maxWallMs?: number;
 }
@@ -731,6 +1054,8 @@ export function configureContinuousMode(
   paused: boolean;
   startedAt: number | null;
   maxWorkers: number | null;
+  maxRuns: number | null;
+  runsStarted: number;
   maxTokens: number | null;
   maxWallMs: number | null;
   spentTokens: number;
@@ -747,6 +1072,8 @@ export function configureContinuousMode(
       paused: false,
       startedAt: null,
       maxWorkers: null,
+      maxRuns: null,
+      runsStarted: 0,
       maxTokens: null,
       maxWallMs: null,
       spentTokens: spentTokens(userId),
@@ -754,12 +1081,33 @@ export function configureContinuousMode(
       lastError: null,
     };
   }
-  const maxWorkers = Math.min(Math.max(Number(options.maxWorkers ?? 2), 1), 4);
-  const maxTokens = Math.min(Math.max(Number(options.maxTokens ?? 200_000), 1_000), 10_000_000);
-  const maxWallMs = Math.min(Math.max(Number(options.maxWallMs ?? 30 * 60_000), 60_000), 24 * 3600_000);
+  const maxWorkers = strictInteger(options.maxWorkers, "maxWorkers", 1, 4, 2);
+  const maxRuns = strictInteger(
+    options.maxRuns,
+    "maxRuns",
+    1,
+    CONTINUOUS_MAX_RUNS_LIMIT,
+    CONTINUOUS_MAX_RUNS_DEFAULT,
+  );
+  const maxTokens = strictInteger(
+    options.maxTokens,
+    "maxTokens",
+    1_000,
+    10_000_000,
+    200_000,
+  );
+  const maxWallMs = strictInteger(
+    options.maxWallMs,
+    "maxWallMs",
+    60_000,
+    24 * 3600_000,
+    30 * 60_000,
+  );
   const controller: ContinuousController = current ?? {
     userId,
     maxWorkers,
+    maxRuns,
+    runsStarted: 0,
     maxTokens,
     maxWallMs,
     startedAt: Date.now(),
@@ -768,6 +1116,7 @@ export function configureContinuousMode(
     timer: null,
   };
   controller.maxWorkers = maxWorkers;
+  controller.maxRuns = maxRuns;
   controller.maxTokens = maxTokens;
   controller.maxWallMs = maxWallMs;
   controller.paused = false;
@@ -786,7 +1135,7 @@ function activeForUser(userId: string): ActiveWorker[] {
 }
 
 function spentTokens(userId: string): number {
-  return listCodexWorkerRuns(userId)
+  return listCodexWorkerRuns(userId, 200)
     .map((run) => {
       const meta = parseWorkerMeta(run);
       return meta?.tokensUsed ?? 0;
@@ -805,6 +1154,11 @@ export async function tickContinuous(userId: string): Promise<void> {
   if (spentTokens(userId) >= controller.maxTokens) {
     controller.paused = true;
     controller.lastError = "worker token budget exhausted";
+    return;
+  }
+  if (controller.runsStarted >= controller.maxRuns) {
+    controller.paused = true;
+    controller.lastError = "worker run budget exhausted";
     return;
   }
   const running = activeForUser(userId);
@@ -826,6 +1180,7 @@ export async function tickContinuous(userId: string): Promise<void> {
         taskPrompt: plan.taskPrompt,
         mode: "continuous",
       });
+      controller.runsStarted += 1;
       return;
     } catch (error) {
       controller.lastError =
@@ -839,6 +1194,8 @@ export function continuousStatusForUser(userId: string): {
   paused: boolean;
   startedAt: number | null;
   maxWorkers: number | null;
+  maxRuns: number | null;
+  runsStarted: number;
   maxTokens: number | null;
   maxWallMs: number | null;
   spentTokens: number;
@@ -851,6 +1208,8 @@ export function continuousStatusForUser(userId: string): {
     paused: controller?.paused ?? false,
     startedAt: controller?.startedAt ?? null,
     maxWorkers: controller?.maxWorkers ?? null,
+    maxRuns: controller?.maxRuns ?? null,
+    runsStarted: controller?.runsStarted ?? 0,
     maxTokens: controller?.maxTokens ?? null,
     maxWallMs: controller?.maxWallMs ?? null,
     spentTokens: spentTokens(userId),
@@ -891,7 +1250,7 @@ export async function stopDelegationSupervisor(
   const workers = [...active.values()];
   for (const worker of workers) {
     try {
-      worker.child?.kill();
+      terminateWorker(worker);
     } catch {
       /* the row is settled below */
     }
@@ -901,6 +1260,7 @@ export async function stopDelegationSupervisor(
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   for (const worker of [...active.values()]) {
+    terminateWorker(worker, true);
     finalizeWorker(worker, null, null, null, "outcome_unknown");
   }
   active.clear();

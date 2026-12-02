@@ -203,6 +203,50 @@ test("schema initialization is idempotent and converges legacy columns", async (
   assert.ok(columnNames(legacy, "media_refs").has("workspace_id"));
 });
 
+test("runtime schema migration drops the one-run-per-delegation constraint", async () => {
+  const { db } = await import("../src/db.js");
+  const { initializeSchema } = await import("../src/db/schema.js");
+  initializeSchema(db);
+
+  db.exec("PRAGMA foreign_keys = OFF");
+  db.exec(`
+    ALTER TABLE delegation_runtime_runs RENAME TO delegation_runtime_runs_legacy;
+    CREATE TABLE delegation_runtime_runs (
+      execution_id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      delegation_id TEXT NOT NULL UNIQUE REFERENCES delegations(id) ON DELETE CASCADE,
+      provider_id TEXT NOT NULL,
+      host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      state TEXT NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 0,
+      cancel_epoch INTEGER NOT NULL DEFAULT 0,
+      native_run_id TEXT,
+      adapter_version TEXT,
+      capability_evidence_json TEXT,
+      result_json TEXT,
+      error_code TEXT,
+      error TEXT,
+      started_at INTEGER,
+      ended_at INTEGER,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    DROP TABLE delegation_runtime_runs_legacy;
+  `);
+  db.exec("PRAGMA foreign_keys = ON");
+
+  initializeSchema(db);
+  const table = db
+    .prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'delegation_runtime_runs'",
+    )
+    .get() as { sql: string } | undefined;
+  assert.ok(table);
+  assert.ok(table.sql.includes("delegation_id TEXT NOT NULL REFERENCES delegations(id)"));
+  assert.ok(!table.sql.includes("delegation_id TEXT NOT NULL UNIQUE"));
+});
+
 test("Hosts, Workspaces and PathMappings round-trip through the new modules", async () => {
   const {
     createUser,

@@ -181,6 +181,16 @@ try {
   );
   assert.equal(logs.status, 200);
   assert.match(logs.body.text, /tokens used/);
+  assert.doesNotMatch(logs.body.text, /fixture-secret/);
+  assert.ok(!logs.body.text.includes(workspace));
+  assert.ok(logs.body.size > 0);
+
+  const resultLog = await call(
+    `${url}/api/delegations/${delegationId}/worker/${executionId}/logs?stream=result&tail=1`,
+  );
+  assert.equal(resultLog.status, 200);
+  assert.match(resultLog.body.text, /^worker-result-v1\n/);
+  assert.match(resultLog.body.text, /tokens_used: 1234/);
 
   const workers = await call(`${url}/api/workers`);
   assert.equal(workers.status, 200);
@@ -188,10 +198,12 @@ try {
 
   const supervisor = await call(`${url}/api/worker-supervisor`, {
     method: "POST",
-    body: { enabled: true, maxWorkers: 2, maxTokens: 200000, maxWallMs: 60000 },
+    body: { enabled: true, maxWorkers: 2, maxRuns: 2, maxTokens: 200000, maxWallMs: 60000 },
   });
   assert.equal(supervisor.status, 200, JSON.stringify(supervisor.body));
   assert.equal(supervisor.body.enabled, true);
+  assert.equal(supervisor.body.maxRuns, 2);
+  assert.equal(supervisor.body.runsStarted, 0);
   assert.equal(
     (await call(`${url}/api/worker-supervisor`, {
       method: "POST",
@@ -239,9 +251,42 @@ try {
     await mkdir(path.dirname(shot), { recursive: true });
     await page.screenshot({ path: shot });
     await page.setViewportSize({ width: 390, height: 844 });
+    if ((await page.locator(".worker-panel").count()) === 0) {
+      const trigger = page.getByRole("button", { name: "Codex Worker", exact: true });
+      if ((await trigger.count()) > 0) await trigger.first().click();
+      await page.locator(".worker-panel").waitFor({ timeout: 5_000 });
+    }
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       true,
+    );
+    const innerWidths = await page.evaluate(() => {
+      const panel = document.querySelector(".worker-panel");
+      const launcher = document.querySelector(".worker-launcher__row");
+      if (!panel || !launcher) {
+        return {
+          panel: panel ? { scroll: panel.scrollWidth, client: panel.clientWidth } : null,
+          launcher: launcher
+            ? { scroll: launcher.scrollWidth, client: launcher.clientWidth }
+            : null,
+          bodyText: document.body.innerText.slice(0, 400),
+        };
+      }
+      return {
+        panel: { scroll: panel.scrollWidth, client: panel.clientWidth },
+        launcher: { scroll: launcher.scrollWidth, client: launcher.clientWidth },
+        children: [...launcher.children].map((child) => ({
+          tag: child.tagName,
+          scroll: child.scrollWidth,
+          client: child.clientWidth,
+        })),
+      };
+    });
+    assert.ok(innerWidths, "worker panel or launcher is missing");
+    assert.ok(
+      innerWidths.panel.scroll <= innerWidths.panel.client &&
+        innerWidths.launcher.scroll <= innerWidths.launcher.client,
+      `worker content overflows at 390px: ${JSON.stringify(innerWidths)}`,
     );
     assert.deepEqual(errors, []);
     await context.close();

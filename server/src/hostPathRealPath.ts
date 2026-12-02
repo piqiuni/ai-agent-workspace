@@ -46,7 +46,7 @@ printf 'root=%s\n' "$real_root"
 printf 'target=%s\n' "$real_target"
 `;
 
-function sameHostPath(left: string, right: string, semantics: HostPathSemantics): boolean {
+export function sameHostPath(left: string, right: string, semantics: HostPathSemantics): boolean {
   const normalizedLeft = normalizeHostAbsolutePath(left, semantics);
   const normalizedRight = normalizeHostAbsolutePath(right, semantics);
   if (semantics.caseSensitivity === "insensitive") {

@@ -43,9 +43,11 @@ export function CodexWorkerPanel({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [logText, setLogText] = useState('');
+  const [logTruncated, setLogTruncated] = useState(false);
   const [logStream, setLogStream] = useState<'stdout' | 'stderr' | 'result'>('stdout');
   const [logWorker, setLogWorker] = useState<CodexWorkerSnapshot | null>(null);
   const [maxWorkers, setMaxWorkers] = useState('2');
+  const [maxRuns, setMaxRuns] = useState('8');
   const [maxTokens, setMaxTokens] = useState('200000');
 
   const refresh = async () => {
@@ -115,10 +117,13 @@ export function CodexWorkerPanel({ onClose }: { onClose: () => void }) {
         snapshot.execution.delegationId,
         snapshot.execution.executionId,
         stream,
+        { tail: true },
       );
       setLogText(result.text || t('worker.emptyLog'));
+      setLogTruncated(result.truncated);
     } catch (cause) {
       setLogText(messageOf(cause, t('worker.error.log')));
+      setLogTruncated(false);
     }
   };
 
@@ -140,6 +145,7 @@ export function CodexWorkerPanel({ onClose }: { onClose: () => void }) {
         await api.setWorkerSupervisor({
           enabled,
           maxWorkers: Number(maxWorkers) || 2,
+          maxRuns: Number(maxRuns) || 8,
           maxTokens: Number(maxTokens) || 200_000,
           maxWallMs: 30 * 60_000,
         }),
@@ -162,10 +168,13 @@ export function CodexWorkerPanel({ onClose }: { onClose: () => void }) {
         </div>
         <div className="worker-panel__head-meta">
           {supervisor?.enabled
-            ? t('worker.supervisorActive', {
+            ? `${t('worker.supervisorActive', {
                 count: supervisor.activeWorkers,
                 tokens: supervisor.spentTokens,
-              })
+              })} · ${t('worker.runsStarted', {
+                count: supervisor.runsStarted,
+                max: supervisor.maxRuns ?? '?',
+              })}`
             : t('worker.supervisorOff')}
         </div>
         <IconButton icon={X} label={t('common.action.close')} onClick={onClose} />
@@ -222,6 +231,14 @@ export function CodexWorkerPanel({ onClose }: { onClose: () => void }) {
             />
           </label>
           <label>
+            {t('worker.maxRuns')}
+            <input
+              value={maxRuns}
+              onChange={(event) => setMaxRuns(event.target.value)}
+              inputMode="numeric"
+            />
+          </label>
+          <label>
             {t('worker.maxTokens')}
             <input
               value={maxTokens}
@@ -261,7 +278,11 @@ export function CodexWorkerPanel({ onClose }: { onClose: () => void }) {
                   </span>
                 </div>
                 <div className="worker-run__meta">
-                  <span>{t('worker.tokens', { count: snapshot.worker?.tokensUsed ?? 0 })}</span>
+                  <span>
+                    {snapshot.worker?.tokensUsed == null
+                      ? t('worker.tokensUnknown')
+                      : t('worker.tokens', { count: snapshot.worker.tokensUsed })}
+                  </span>
                   <span>
                     {t('worker.logBytes', {
                       bytes: snapshot.worker?.logBytes.stdout ?? 0,
@@ -344,6 +365,9 @@ export function CodexWorkerPanel({ onClose }: { onClose: () => void }) {
                 {t('common.action.close')}
               </button>
             </header>
+            {logTruncated ? (
+              <div className="field-hint">{t('worker.logTruncated')}</div>
+            ) : null}
             <pre className="worker-log__text">{logText}</pre>
           </section>
         ) : null}

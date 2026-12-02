@@ -776,11 +776,22 @@ export interface CodexWorkerSnapshot {
   worker: CodexWorkerMeta | null;
 }
 
+export interface CodexWorkerLog {
+  stream: 'stdout' | 'stderr' | 'result';
+  offset: number;
+  bytes: number;
+  size: number;
+  truncated: boolean;
+  text: string;
+}
+
 export interface WorkerSupervisorStatus {
   enabled: boolean;
   paused: boolean;
   startedAt: number | null;
   maxWorkers: number | null;
+  maxRuns: number | null;
+  runsStarted: number;
   maxTokens: number | null;
   maxWallMs: number | null;
   spentTokens: number;

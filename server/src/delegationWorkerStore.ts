@@ -118,7 +118,9 @@ export function reserveCodexWorkerRun(
     const existing = db.prepare(
       `SELECT 1 FROM delegation_runs WHERE delegation_id = ?
        UNION ALL
-       SELECT 1 FROM delegation_runtime_runs WHERE delegation_id = ?
+       SELECT 1 FROM delegation_runtime_runs
+         WHERE delegation_id = ?
+           AND state IN ('queued', 'dispatching', 'running', 'cancel_requested', 'succeeded')
        LIMIT 1`,
     ).get(input.delegationId, input.delegationId);
     if (existing) return null;
@@ -130,7 +132,7 @@ export function reserveCodexWorkerRun(
          SUM(CASE WHEN workspace_id = ? THEN 1 ELSE 0 END) AS workspace_count
        FROM delegation_runtime_runs
        WHERE user_id = ?
-         AND state IN ('queued', 'dispatching', 'running', 'cancel_requested', 'outcome_unknown')`,
+         AND state IN ('queued', 'dispatching', 'running', 'cancel_requested')`,
     ).get(
       String(delegation.target_host_id),
       String(delegation.target_workspace_id),
@@ -197,12 +199,16 @@ export function getLatestCodexWorkerRun(
   return row ? rowToWorker(row) : null;
 }
 
-export function listCodexWorkerRuns(userId: string): CodexWorkerRun[] {
+export function listCodexWorkerRuns(userId: string, limit = 50): CodexWorkerRun[] {
   const rows = db.prepare(
     `SELECT * FROM delegation_runtime_runs
      WHERE user_id = ? AND adapter_version = ?
-     ORDER BY created_at DESC`,
-  ).all(userId, CODEX_WORKER_ADAPTER_VERSION) as Record<string, unknown>[];
+     ORDER BY created_at DESC
+     LIMIT ?`,
+  ).all(userId, CODEX_WORKER_ADAPTER_VERSION, Math.min(Math.max(1, limit), 200)) as Record<
+    string,
+    unknown
+  >[];
   return rows.map(rowToWorker);
 }
 

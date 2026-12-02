@@ -14,6 +14,7 @@ process.env.CODEX_HUB_DATA = dataDir;
 
 const db = await import("../src/db.js");
 const supervisor = await import("../src/delegationSupervisor.js");
+const workerResult = await import("../src/delegationWorkerResult.js");
 
 after(async () => {
   await supervisor.stopDelegationSupervisor(500);
@@ -117,17 +118,13 @@ async function waitFor(
   throw new Error(`Timed out waiting for ${label}`);
 }
 
-function launch(env: Record<string, string> = {}): {
+function launch(mode = "ok"): {
   workerExecutable: { command: string; argsPrefix: string[] };
-  restore: () => void;
 } {
-  const previous = process.env.FAKE_CODEX_WORKER_MODE;
-  process.env.FAKE_CODEX_WORKER_MODE = env.FAKE_CODEX_WORKER_MODE ?? "ok";
   return {
-    workerExecutable: { command: process.execPath, argsPrefix: [fixture] },
-    restore: () => {
-      if (previous === undefined) delete process.env.FAKE_CODEX_WORKER_MODE;
-      else process.env.FAKE_CODEX_WORKER_MODE = previous;
+    workerExecutable: {
+      command: process.execPath,
+      argsPrefix: [fixture, `--fixture-mode=${mode}`],
     },
   };
 }
@@ -136,131 +133,138 @@ describe("delegation worker", { concurrency: 1 }, () => {
 test("worker runs out-of-band, bounds result.md and parses tokens used", async () => {
   const delegationId = await createDelegation("worker-success", "workspace");
   const mode = launch();
-  try {
-    const started = await supervisor.startCodexWorker(userId, delegationId, {
-      taskPrompt: "fixture prompt",
-      workerExecutable: mode.workerExecutable,
-    });
-    assert.equal(started.execution.state, "running");
-    await waitFor(
-      () => supervisor.getWorkerSnapshot(userId, delegationId)?.execution.state === "succeeded",
-      "worker success",
-    );
-    const snapshot = supervisor.getWorkerSnapshot(userId, delegationId);
-    assert.ok(snapshot);
-    assert.equal(snapshot.worker?.tokensUsed, 1234);
-    assert.equal(snapshot.worker?.summaryTruncated, true);
-    assert.ok(snapshot.execution.result?.summary?.includes("fixture result"));
-    assert.ok((snapshot.execution.result?.summary?.split("\n").length ?? 0) <= 31);
-    assert.ok(snapshot.worker?.logBytes.stdout > 0);
-    assert.ok(snapshot.worker?.logBytes.result > 0);
-    const stdout = supervisor.readWorkerLog(
-      userId,
-      delegationId,
-      snapshot.execution.executionId,
-      "stdout",
-    );
-    assert.match(stdout.text, /tokens used/);
-    assert.doesNotMatch(stdout.text, /fixture prompt/);
-  } finally {
-    mode.restore();
-  }
+  const started = await supervisor.startCodexWorker(userId, delegationId, {
+    taskPrompt: "fixture prompt",
+    workerExecutable: mode.workerExecutable,
+  });
+  assert.equal(started.execution.state, "running");
+  await waitFor(
+    () => supervisor.getWorkerSnapshot(userId, delegationId)?.execution.state === "succeeded",
+    "worker success",
+  );
+  const snapshot = supervisor.getWorkerSnapshot(userId, delegationId);
+  assert.ok(snapshot);
+  assert.equal(snapshot.worker?.tokensUsed, 1234);
+  assert.equal(snapshot.worker?.summaryTruncated, true);
+  assert.ok(snapshot.execution.result?.summary?.includes("fixture result"));
+  assert.ok((snapshot.execution.result?.summary?.split("\n").length ?? 0) <= 31);
+  assert.ok(snapshot.worker?.logBytes.stdout > 0);
+  assert.ok(snapshot.worker?.logBytes.result > 0);
+  const stdout = supervisor.readWorkerLog(
+    userId,
+    delegationId,
+    snapshot.execution.executionId,
+    "stdout",
+  );
+  assert.match(stdout.text, /tokens used/);
+  assert.doesNotMatch(stdout.text, /fixture prompt/);
+  assert.doesNotMatch(stdout.text, /fixture-secret/);
+  assert.ok(!stdout.text.includes(workspaceDir));
+  const tail = supervisor.readWorkerLog(
+    userId,
+    delegationId,
+    snapshot.execution.executionId,
+    "stdout",
+    0,
+    128,
+    true,
+  );
+  assert.ok(tail.size > tail.bytes);
+  assert.equal(tail.truncated, false);
+  assert.match(tail.text, /tokens used/);
+  const result = supervisor.readWorkerLog(
+    userId,
+    delegationId,
+    snapshot.execution.executionId,
+    "result",
+  );
+  const parsed = workerResult.parseWorkerResult(result.text);
+  assert.ok(parsed);
+  assert.equal(parsed.status, "succeeded");
+  assert.equal(parsed.tokensUsed, 1234);
+  assert.ok(parsed.summary?.includes("fixture result"));
 });
 
 test("worker failure is explicit and never reported as success", async () => {
   const delegationId = await createDelegation("worker-failure", "workspace");
-  const mode = launch({ FAKE_CODEX_WORKER_MODE: "fail" });
-  try {
-    await supervisor.startCodexWorker(userId, delegationId, {
-      taskPrompt: "fail",
-      workerExecutable: mode.workerExecutable,
-    });
-    await waitFor(
-      () => supervisor.getWorkerSnapshot(userId, delegationId)?.execution.state === "failed",
-      "worker failure",
-    );
-    const snapshot = supervisor.getWorkerSnapshot(userId, delegationId);
-    assert.equal(snapshot?.execution.errorCode, "worker_process_failed");
-    assert.match(String(snapshot?.execution.error), /exited/);
-  } finally {
-    mode.restore();
-  }
+  const mode = launch("fail");
+  await supervisor.startCodexWorker(userId, delegationId, {
+    taskPrompt: "fail",
+    workerExecutable: mode.workerExecutable,
+  });
+  await waitFor(
+    () => supervisor.getWorkerSnapshot(userId, delegationId)?.execution.state === "failed",
+    "worker failure",
+  );
+  const snapshot = supervisor.getWorkerSnapshot(userId, delegationId);
+  assert.equal(snapshot?.execution.errorCode, "worker_process_failed");
+  assert.match(String(snapshot?.execution.error), /exited/);
 });
 
 test("canceling a running worker settles canceled and keeps logs", async () => {
   const delegationId = await createDelegation("worker-cancel", "workspace");
-  const mode = launch({ FAKE_CODEX_WORKER_MODE: "cancel" });
-  try {
-    const started = await supervisor.startCodexWorker(userId, delegationId, {
-      taskPrompt: "cancel",
-      workerExecutable: mode.workerExecutable,
-    });
-    await waitFor(
-      () =>
-        supervisor
-          .readWorkerLog(
-            userId,
-            delegationId,
-            started.execution.executionId,
-            "stdout",
-          )
-          .text.includes("waiting for cancellation"),
-      "worker waiting output",
-    );
-    const canceled = supervisor.cancelCodexWorker(
-      userId,
-      delegationId,
-      started.execution.executionId,
-    );
-    assert.equal(canceled.execution.state, "cancel_requested");
-    await waitFor(
-      () => supervisor.getWorkerSnapshot(userId, delegationId)?.execution.state === "canceled",
-      "worker canceled",
-    );
-    const snapshot = supervisor.getWorkerSnapshot(userId, delegationId);
-    assert.equal(snapshot?.execution.errorCode, "worker_canceled");
-    assert.ok(snapshot?.worker?.logBytes.stdout > 0);
-  } finally {
-    mode.restore();
-  }
+  const mode = launch("cancel");
+  const started = await supervisor.startCodexWorker(userId, delegationId, {
+    taskPrompt: "cancel",
+    workerExecutable: mode.workerExecutable,
+  });
+  await waitFor(
+    () =>
+      supervisor
+        .readWorkerLog(userId, delegationId, started.execution.executionId, "stdout")
+        .text.includes("waiting for cancellation"),
+    "worker waiting output",
+  );
+  const canceled = supervisor.cancelCodexWorker(
+    userId,
+    delegationId,
+    started.execution.executionId,
+  );
+  assert.equal(canceled.execution.state, "cancel_requested");
+  await waitFor(
+    () => supervisor.getWorkerSnapshot(userId, delegationId)?.execution.state === "canceled",
+    "worker canceled",
+  );
+  const snapshot = supervisor.getWorkerSnapshot(userId, delegationId);
+  assert.equal(snapshot?.execution.errorCode, "worker_canceled");
+  assert.ok(snapshot?.worker?.logBytes.stdout > 0);
 });
 
 test("restart recovery marks an abandoned worker unknown and shutdown stays bounded", async () => {
   const delegationId = await createDelegation("worker-recover", "workspace");
-  const mode = launch({ FAKE_CODEX_WORKER_MODE: "cancel" });
-  try {
-    await supervisor.startCodexWorker(userId, delegationId, {
-      taskPrompt: "leave running",
-      workerExecutable: mode.workerExecutable,
-    });
-    const recovered = db.recoverAbandonedDelegationRuntimeRuns();
-    assert.ok(recovered >= 1);
-    assert.equal(
-      supervisor.getWorkerSnapshot(userId, delegationId)?.execution.state,
-      "outcome_unknown",
-    );
-  } finally {
-    mode.restore();
-  }
+  const mode = launch("cancel");
+  await supervisor.startCodexWorker(userId, delegationId, {
+    taskPrompt: "leave running",
+    workerExecutable: mode.workerExecutable,
+  });
+  const recovered = db.recoverAbandonedDelegationRuntimeRuns();
+  assert.ok(recovered >= 1);
+  assert.equal(
+    supervisor.getWorkerSnapshot(userId, delegationId)?.execution.state,
+    "outcome_unknown",
+  );
+  const revived = await supervisor.startCodexWorker(userId, delegationId, {
+    taskPrompt: "recovered generation",
+    workerExecutable: launch().workerExecutable,
+  });
+  assert.ok(revived.execution.executionId);
+  await waitFor(
+    () => supervisor.getWorkerSnapshot(userId, delegationId)?.execution.state === "succeeded",
+    "recovered worker success",
+  );
 });
 
 test("continuous mode exposes limits and token budget fuse", async () => {
   const delegationId = await createDelegation("worker-budget", "workspace");
   const mode = launch();
-  try {
-    await supervisor.startCodexWorker(userId, delegationId, {
-      taskPrompt: "budget fixture",
-      workerExecutable: mode.workerExecutable,
-    });
-    await waitFor(
-      () =>
-        supervisor.getWorkerSnapshot(userId, delegationId)?.execution.state ===
-        "succeeded",
-      "budget worker success",
-    );
-  } finally {
-    mode.restore();
-  }
+  await supervisor.startCodexWorker(userId, delegationId, {
+    taskPrompt: "budget fixture",
+    workerExecutable: mode.workerExecutable,
+  });
+  await waitFor(
+    () => supervisor.getWorkerSnapshot(userId, delegationId)?.execution.state === "succeeded",
+    "budget worker success",
+  );
   const configured = supervisor.configureContinuousMode(userId, {
     enabled: true,
     maxWorkers: 2,
@@ -273,6 +277,20 @@ test("continuous mode exposes limits and token budget fuse", async () => {
   assert.equal(status.enabled, true);
   assert.equal(status.paused, true);
   assert.equal(status.lastError, "worker token budget exhausted");
+  assert.equal(status.maxRuns, 8);
+  assert.equal(status.runsStarted, 0);
+  assert.throws(
+    () => supervisor.configureContinuousMode(userId, { enabled: true, maxWorkers: Number.NaN }),
+    (error: unknown) =>
+      error instanceof supervisor.DelegationWorkerError &&
+      error.status === 400 &&
+      error.code === "validation_failed",
+  );
+  assert.throws(
+    () => supervisor.configureContinuousMode(userId, { enabled: true, maxRuns: 0 }),
+    (error: unknown) =>
+      error instanceof supervisor.DelegationWorkerError && error.status === 400,
+  );
   const disabled = supervisor.configureContinuousMode(userId, { enabled: false });
   assert.equal(disabled.enabled, false);
 });
