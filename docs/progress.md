@@ -15,12 +15,28 @@
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
-- 下一步（冻结 M3/M4 新功能）：Windows 真机可用闭环 → 用户体验反馈修复 → 再落 WP8 reserve/dispatch + supervisor。
+- 下一步（2026-12-03 三阶段排期，本轮仅规划）：WP2.7 主题与交互正式复核（Ready）→ WP3.7 通用 ACP adapter 与原生 `agy acp`（Backlog）→ WP8.8 Gateway 托管 Codex Worker、预算熔断与上下文水位（Backlog）。三阶段边界见 ADR 0017。
 - 详情与设计取舍：待办见 [development-plan.md](development-plan.md)，原因见 [docs/adr](adr/)。
 
 ## 最近进度
 
 （以下保留最新 18 条原始记录；更早记录见文末归档。）
+
+- 2026-12-03 三阶段规划与 GitHub 跟踪（docs-only，未修改业务源码）：
+  - 阶段 1 / WP2.7：浅色 `System / Light / Dark`、语义 token、终端主题、空态
+    `Open terminal`、`Show Changes` 假激活、配置本机 Host 后自动 CLI 探测。
+    实现已随 0.1.30 落地，工作包保留 Ready，等待按清单正式复核后关闭。
+  - 阶段 2 / WP3.7：Gateway Adapter 层通用 `AcpProviderAdapter`，local stdio +
+    SSH 远端 stdio；首批 `agy acp`，再预留 Gemini CLI / OpenCode / Cursor CLI /
+    Copilot CLI / `claude-agent-acp`。Codex 原生 `app-server` 链路不变。
+  - 阶段 3 / WP8.8：显式 `recoverAbandonedDelegationRuntimeRuns()` /
+    `stopDelegationSupervisor()`，单一 `delegation_runtime_runs` 真源，拆出
+    `db/delegations.ts`；Gateway 托管 `codex exec`、Worker Tab、`result.md`、
+    预算熔断、上下文水位与成本归因；不做自定义 Handoff。
+  - 新增 [ADR 0017](adr/0017-acp-adapter-and-gateway-worker-dispatch.md)；
+    `docs/development-plan.md` 增加 WP2.7 / WP3.7 / WP8.8 及可量化验收。
+  - GitHub：#18（WP2.7 Ready）、#19（WP3.7 Backlog）、#20（WP8.8 Backlog）；
+    父 Issue #3 / #4 / #9 同步链接。Project 看板按 Ready / Backlog / Backlog 排期。
 
 - 2026-12-03 Windows 0.1.30 最终安装态验收（未修改产品代码；本轮仅更新 docs）：
   - MSI 54,223,128 B，SHA-256 `8aa04780f36f647e71ecea0b64fb7fd6468a96d67fc0f038d4f00d201abf13a2`；

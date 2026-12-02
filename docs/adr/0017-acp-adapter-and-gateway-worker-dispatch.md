@@ -1,0 +1,145 @@
+# ADR 0017: ACP Adapter 与 Gateway 托管 Worker 调度边界
+
+- Status: Proposed（待用户确认）
+- Date: 2026-12-03
+- Work package: WP3.7 / WP8.8
+
+## Context
+
+Codex 的原生 `app-server` 链路已经覆盖结构化 turn、审批、owner、SSH PTY 和
+observer；这些语义不应为了统一协议而被重写。AGY 目前使用原生 conversation ID
+和 stream-json；其他 CLI 正在暴露 ACP（Agent Client Protocol）结构化流、权限
+请求和上下文元数据。若把 ACP 直接塞进现有 Codex adapter，会让两个协议的生命
+周期、审批归属和错误语义互相污染。
+
+WP8 已有 `delegation_runtime_runs`、HostExecutor 和 ProviderAdapter 合同，但生产
+Host 尚未发布可信 capability evidence，supervisor 没有显式启动/停止生命周期，
+legacy `delegation_runs` 与 structured runtime 仍有双状态机风险。用户需要 Gateway
+托管 `codex exec` Worker、横向 Worker Tab、结构化 `result.md`、预算熔断和上下文
+水位；同时明确不做自定义 Handoff，完全保留各 CLI 原生上下文机制。
+
+本 ADR 固定三个边界：Codex 保持原生 `app-server`；`agy` 与其他 CLI 走通用
+`AcpProviderAdapter`；Gateway 托管 Codex Worker 时只观察和调度原生运行，不接管
+或改写 CLI 上下文。
+
+## Decision
+
+### 1. Codex 原生链路冻结
+
+1. Codex 会话继续使用现有 `app-server`、rollout、owner/CAS、审批和 PTY 路径。
+   ACP 不得替换、包一层假 ACP，或把 `thread/start` / `turn/start` 重新映射为
+   delegation runtime。
+2. Codex 的原生 `/`、`@`、审批和输入所有权仍由 Codex 解释。工作台只做显式能力
+   门禁和透传，不伪造命令目录、不重写上下文。
+3. 新增 ACP 代码只能以独立 adapter 存在；Codex 回归测试、SSH PTY、审批重放和
+   owner 测试不得因 ACP 下降。
+
+### 2. `AcpProviderAdapter` 只属于 Gateway Adapter 层
+
+1. ACP 客户端在 Gateway 内实现两种 transport：本机 stdio 与 SSH 远端 stdio。
+   SSH 只复用 Host 配置中的连接方式，不要求开发机开放入站端口，也不把 ACP
+   当作跨主机传输协议。跨主机仍走 Gateway/Hub 自有协议。
+2. 浏览器不提交 command、cwd、env、SSH 参数或原始 stdin。所有 ACP 启动参数由
+   Host、verified Workspace、Provider 配置和服务端策略派生；输入帧有大小、深度、
+   超时和取消上限。
+3. 每种 ACP Provider 必须有版本化 descriptor 和能力 inventory。未知方法、缺失
+   字段、协议版本漂移、未通过 schema 校验或 transport 断线时 fail closed；断线
+   显示 `outcome_unknown`，不得当作成功或自动重放。
+4. 首批只接原生 `agy acp`。Gemini CLI、OpenCode、Cursor CLI、Copilot CLI 和
+   `claude-agent-acp` 只预留显式注册位；没有验证 descriptor 的 adapter 默认禁用，
+   不静默探测、不自动出现在可写 Provider 列表。
+5. ACP 结构化 update、审批/权限请求、取消和终态必须映射为产品自己的有界事件
+   投影。原始 JSON-RPC/stdout、绝对路径、进程参数和凭据不返回浏览器。
+
+### 3. Gateway 托管 Codex Worker
+
+1. Worker 只运行 Gateway 本机或受控 Host 上的 `codex exec` 子进程；每个 run 有
+   独立任务目录、进程组和 stdout 文件，文件位于 `CODEX_HUB_DATA` 下的受控目录。
+   stdout 不得整段塞进 HTTP 响应、SSE 或日志。
+2. 横向 Worker Tab 只读取有界增量输出和状态；用户可停止、取消和回收进程。原始
+   stdout 文件路径不暴露给浏览器，只提供脱敏、截断后的读取通道。
+3. 结束生成版本化 `worker-result-v1` 的 `result.md`，固定包含：
+
+   ```text
+   status: succeeded | failed | canceled | outcome_unknown
+   changed_files: [...]
+   commands: [...]
+   tests: [...]
+   failure_reason: string | null
+   tokens_used: integer | null
+   ```
+
+   `tokens_used` 只从 CLI 尾部 `tokens used` 解析；缺失时为 `null`，不扫描对话
+   估算，也不填 0 冒充。
+4. Worker 只负责执行和收集证据，不自动 merge、不自动运行全局验收、不修改用户
+   的真实 checkout。写操作继续受 WP9 的 Worktree 和人工审查边界约束。
+
+### 4. 调度模式与 supervisor 生命周期
+
+1. 默认模式是“一键半自动门禁”：每个 dispatch 需要用户显式确认，确认只授权一次
+   运行；未确认的任务永远不会启动进程。
+2. “托管连续调度”必须由用户显式开启，并配置预算：最大运行数、最大累计 Token、
+   最大墙钟时长。任一预算耗尽时停止新 dispatch、保留已有 run 的取消入口和审计
+   状态，不静默续跑。
+3. supervisor 只驱动 `delegation_runtime_runs`，单一真源；新路径不再写 legacy
+   `delegation_runs`，旧表只保留读取兼容。启动时必须显式调用
+   `recoverAbandonedDelegationRuntimeRuns()`，shutdown 必须有界调用
+   `stopDelegationSupervisor()`。
+4. Gateway 重启或强杀后，dispatching/running 运行标为 `outcome_unknown`；不重放、
+   不重复占用配额。委派存储拆分到 `server/src/db/delegations.ts` 时保持 `db.ts`
+   barrel 兼容。
+
+### 5. 上下文水位与成本归因，不做自定义 Handoff
+
+1. 不实现自定义 Handoff、上下文复制、隐式摘要或跨 CLI 上下文改写。每个 CLI 的
+   原生 resume/context 机制保持原样。
+2. 上下文体积、步数和 Token 只来自 Provider 协议元数据或 CLI 原生输出。不可得
+   时显示 `unknown`，不通过扫描 transcript 估算。
+3. Tab/顶栏只显示轻量水位提示：`>300k` 和 `>400k` 进入平台期变色提醒；对话级
+   成本归因面板显示来源、模型、Token 与预算状态，不把成本写回 Provider 上下文。
+
+### 6. 输出防火墙
+
+1. Worker stdout、ACP 事件和错误信息统一经过大小上限、深度上限、绝对路径脱敏和
+   凭据模式过滤；原始文件权限仅当前 Gateway 用户可读。
+2. 日志不记录完整 prompt、原始 stdout、SSH 私钥、Cookie、token 或环境变量。
+3. 需要人工排查时只显示 run ID、阶段、退出码、有界摘要和可下载的脱敏证据。
+
+## Non-goals
+
+- 不把 Codex 改写成 ACP Provider。
+- 不实现自由群聊、网状 Agent 通信或通用工作流编排。
+- 不把 ACP 当作跨主机传输层，也不新增 Relay。
+- 不自动 merge、自动 push、自动清理用户分支或自动执行全局 E2E。
+- 不做自定义 Handoff，不接管 CLI 的原生上下文。
+- 不在本阶段开放所有 Provider 写权限或自动发现未验证 CLI。
+
+## Consequences
+
+- ACP 与 Codex 是两条独立、可分别关闭的 adapter 路径；任何一条协议漂移都不会
+  污染另一条。
+- Gateway 需要新增 worker 文件生命周期、进程回收、预算账本和输出防火墙测试；
+  这些成本换来可审计的托管执行，而不是把 shell 暴露给浏览器。
+- 半自动门禁默认开启会增加一次人工确认，但避免无人值守的连续执行失控。
+- 上下文水位依赖 Provider 元数据；协议不提供时用户会看到未知，而不是看似精确
+  的估算。
+
+## Acceptance Gates
+
+1. ACP local/SSH fixture 完成 `initialize → session/new → prompt → update →
+   cancel/terminal`，浏览器无 raw stdio、进程参数、绝对路径或凭据。
+2. `agy acp` 至少一条隔离会话完成 prompt、审批、取消，并返回协议暴露的
+   steps/context；缺失字段为 `unknown`。
+3. Codex 既有 app-server/审批/owner/PTY 回归全绿，ACP 未参与 Codex 路径。
+4. Worker run 的 stdout 有界、落盘隔离、进程可回收；`result.md` 通过 golden test，
+   `tokens used` 只解析不估算。
+5. 默认模式未确认 dispatch 零进程；连续模式预算熔断可观察，重启后无重放。
+6. 1440×900 与 390×844 的 Worker Tab、水位提示和成本面板无溢出、无 pageerror。
+
+## References
+
+- [ADR 0003a: Provider capability and native slash boundary](0003a-provider-capability-and-native-slash-boundary.md)
+- [ADR 0006: Remote Codex PTY shared transport](0006-remote-codex-pty-shared-transport.md)
+- [ADR 0012: Delegation provider executor boundaries](0012-delegation-provider-executor-boundaries.md)
+- [ADR 0014: Codex SSH PTY topology](0014-codex-ssh-pty-topology.md)
+- [docs/development-plan.md](../development-plan.md): WP2.7 / WP3.7 / WP8.8
