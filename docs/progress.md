@@ -98,6 +98,10 @@
     `Codex available · v0.172.0 · signed in`（Host `codexBin` 指向 npm 0.172；
     默认解析器仍会优先 WindowsApps 0.171 包）。Settings Quit 优雅退出 exit 0、
     Gateway stopped、8060 释放、无残留。
+  - Daily Driver 辅助验收 5/5：启动 health 0.1.25；第二次启动 exit 0 单实例；
+    Ctrl+Shift+Space 打开 Quick Compose、Esc 隐藏；Restart Gateway 后 PID 更替、
+    health 200、UI 重载仍 100 sessions 无 warning；Settings Quit 无残留。
+    证据 `artifacts/daily-driver-aux-20261202/`。
 - 2026-12-02 0.1.22 候选与 CI 稳定化（提交 `9603d72`、`a9f1ddc`）：
   - Windows 0.1.22：MSI 124,871,582 B SHA-256
     `0c5a38f82958a1da5335c52aab996b94bda65875116e7fa1e22fcb12828e943c`；
