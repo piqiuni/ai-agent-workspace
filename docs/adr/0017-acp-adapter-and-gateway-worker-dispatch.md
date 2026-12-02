@@ -89,6 +89,10 @@ legacy `delegation_runs` 与 structured runtime 仍有双状态机风险。用�
 6. 委派可绑定来源对话（`sourceHostId` / `sourceSessionId`）。Worker 摘要只能
    作为该对话的一条 user message 回注；不复制 Worker 上下文、不伪造 CLI
    resume，也不把原始 stdout 写入主对话。
+7. Worker 写权限由服务端策略固定：`readonly` 拒绝 dispatch；`workspace/full`
+   只有在独立 Worktree 存在时才使用 `workspace-write`，任何权限都不会映射为
+   `danger-full-access`；缺少 Worktree 时明确标记 read-only fallback。同一
+   Workspace 可并行多个隔离 Worker，Host=2 / global=4 继续约束。
 
 ### 4. 调度模式与 supervisor 生命周期
 
@@ -211,5 +215,6 @@ legacy `delegation_runs` 与 structured runtime 仍有双状态机风险。用�
 - 真实验收：`scripts/smoke-worker-reinject.mjs` 通过 Gateway 真实 `codex exec`
   跑通 Semi-auto 显式回注与 Continuous 自动回注，主会话均收到摘要消息。
 - 边界：本地与 POSIX SSH Git checkout 的 `workspace/full` 委派已在独立 Git
-  Worktree 内执行并可由显式 cleanup 回收；WS/Agent 与非 Git Workspace 以明确
-  标记的 `read-only` 回退运行。真实 Tier-2 长期回收仍待外部验收。
+  Worktree 内执行并可由显式 cleanup 回收；两个 Worker 同 Workspace 的并行
+  隔离 smoke 已通过，源 checkout 保持不变。WS/Agent 与非 Git Workspace 以
+  明确标记的 `read-only` 回退运行；真实 merge/apply 仍只有 preflight 合同。

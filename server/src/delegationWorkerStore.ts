@@ -262,24 +262,23 @@ export function reserveCodexWorkerRun(
     const capacity = db.prepare(
       `SELECT
          COUNT(*) AS global_count,
-         SUM(CASE WHEN host_id = ? THEN 1 ELSE 0 END) AS host_count,
-         SUM(CASE WHEN workspace_id = ? THEN 1 ELSE 0 END) AS workspace_count
+         SUM(CASE WHEN host_id = ? THEN 1 ELSE 0 END) AS host_count
        FROM delegation_runtime_runs
        WHERE user_id = ?
          AND state IN ('queued', 'dispatching', 'running', 'cancel_requested')`,
     ).get(
       String(delegation.target_host_id),
-      String(delegation.target_workspace_id),
       input.userId,
     ) as {
       global_count: number | bigint;
       host_count: number | bigint;
-      workspace_count: number | bigint;
     };
+    // Writable Codex workers are isolated per execution. Host and global slots
+    // bound concurrency; a Workspace-wide slot would reject the second isolated
+    // worktree even though it cannot contend for the source checkout.
     if (
       Number(capacity.global_count) >= 4 ||
-      Number(capacity.host_count) >= 2 ||
-      Number(capacity.workspace_count) >= 1
+      Number(capacity.host_count) >= 2
     ) {
       return null;
     }

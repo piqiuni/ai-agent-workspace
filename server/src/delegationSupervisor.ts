@@ -45,6 +45,13 @@ import { renderWorkerResult, WORKER_RESULT_VERSION } from "./delegationWorkerRes
 import { scheduleDelegationWorkers } from "./delegationWorkerSchedule.js";
 import { injectSessionText } from "./sessionInjection.js";
 import {
+  describeDelegationWritePolicy,
+  resolveDelegationWritePolicy,
+  type DelegationWritePolicy,
+  type DelegationWritePolicyDescriptor,
+  type DelegationWriteSandbox,
+} from "./delegationWritePolicy.js";
+import {
   createWorkerWorktree,
   createRemoteWorkerWorktree,
   readRemoteWorkerWorktreeEvidence,
@@ -90,6 +97,7 @@ export interface CodexWorkerMeta {
     changedFiles: string[];
     diffStat: string;
   } | null;
+  writePolicy?: DelegationWritePolicyDescriptor | null;
   readonlyFallback?: boolean;
   startedAt: number;
   endedAt: number | null;
@@ -129,6 +137,7 @@ interface ActiveWorker {
   host: HostRow;
   repoRoot: string;
   worktree: WorkerWorktreeInfo | null;
+  writePolicy: DelegationWritePolicy;
   readonlyFallback: boolean;
   sourceHostId: string | null;
   sourceSessionId: string | null;
@@ -260,6 +269,7 @@ function parseWorkerMeta(run: CodexWorkerRun): CodexWorkerMeta | null {
   const record = worker as Record<string, unknown>;
   const logBytes = record.logBytes as Record<string, unknown> | undefined;
   const worktreeRecord = record.worktree as Record<string, unknown> | undefined;
+  const writePolicyRecord = record.writePolicy as Record<string, unknown> | undefined;
   return {
     adapter: "codex-exec-worker-v1",
     mode: record.mode === "continuous" ? "continuous" : "semi-auto",
@@ -291,6 +301,22 @@ function parseWorkerMeta(run: CodexWorkerRun): CodexWorkerMeta | null {
                 )
               : [],
             diffStat: String(worktreeRecord.diffStat ?? ""),
+          }
+        : null,
+    writePolicy:
+      writePolicyRecord &&
+      (writePolicyRecord.permission === "readonly" ||
+        writePolicyRecord.permission === "workspace" ||
+        writePolicyRecord.permission === "full") &&
+      (writePolicyRecord.sandbox === "workspace-write" ||
+        writePolicyRecord.sandbox === "read-only") &&
+      typeof writePolicyRecord.worktreeRequired === "boolean" &&
+      typeof writePolicyRecord.writable === "boolean"
+        ? {
+            permission: writePolicyRecord.permission,
+            sandbox: writePolicyRecord.sandbox,
+            worktreeRequired: writePolicyRecord.worktreeRequired,
+            writable: writePolicyRecord.writable,
           }
         : null,
     readonlyFallback: record.readonlyFallback === true,
@@ -374,6 +400,7 @@ function workerResult(
             diffStat: worktreeEvidence?.diffStat ?? "",
           }
         : null,
+      writePolicy: describeDelegationWritePolicy(worker.writePolicy),
       readonlyFallback: worker.readonlyFallback,
       startedAt: worker.startedAt,
       endedAt,
@@ -425,17 +452,12 @@ function cleanupWorkerWorktree(worker: ActiveWorker): void {
   });
 }
 
-function sandboxFor(worktree: WorkerWorktreeInfo | null): string {
-  return worktree ? "workspace-write" : "read-only";
-}
-
 function workerCommand(
   host: HostRow,
-  delegation: { permission: string },
   cwd: string,
   resultPath: string,
+  sandbox: DelegationWriteSandbox,
   executable?: { command: string; argsPrefix: string[] },
-  sandbox = "read-only",
 ): { command: string; args: string[] } {
   const binary =
     host.config.kind === "local"
@@ -463,7 +485,6 @@ function workerCommand(
 
 function spawnWorker(
   host: HostRow,
-  delegation: { permission: string },
   cwd: string,
   worker: ActiveWorker,
 ): ChildProcessWithoutNullStreams {
@@ -473,11 +494,10 @@ function spawnWorker(
       : worker.resultPath;
   const launch = workerCommand(
     host,
-    delegation,
     cwd,
     resultPath,
+    worker.writePolicy.sandbox,
     worker.executable ?? undefined,
-    sandboxFor(worker.worktree),
   );
   const stdout = fs.openSync(worker.stdoutPath, "a", 0o600);
   const stderr = fs.openSync(worker.stderrPath, "a", 0o600);
@@ -935,6 +955,12 @@ export async function startCodexWorker(
       );
     }
   }
+  const writePolicy = resolveDelegationWritePolicy({
+    permission: delegation.permission,
+    hostKind: host.config.kind,
+    workspaceKind: workspace.kind,
+    hasWorktree: worktree !== null,
+  });
   const worker: ActiveWorker = {
     child: null,
     userId,
@@ -949,7 +975,8 @@ export async function startCodexWorker(
     host,
     repoRoot: verifiedRoot,
     worktree,
-    readonlyFallback: !worktree,
+    writePolicy,
+    readonlyFallback: writePolicy.fallback,
     sourceHostId: delegation.sourceHostId,
     sourceSessionId: delegation.sourceSessionId,
     startedAt: now,
@@ -978,7 +1005,6 @@ export async function startCodexWorker(
   try {
     child = spawnWorker(
       host,
-      delegation,
       worktree?.worktreePath ?? verifiedRoot,
       worker,
     );

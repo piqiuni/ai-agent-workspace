@@ -237,6 +237,8 @@ export const console = {
   'worker.tokens': '{count} tokens',
   'worker.tokensUnknown': '未知 tokens',
   'worker.logBytes': '{bytes} 字节 stdout',
+  'worker.writePolicy': '写权限 {sandbox}',
+  'worker.writePolicyFallback': '写权限 {sandbox} fallback',
   'worker.worktree': 'Worktree {branch} · {count} 个文件',
   'worker.worktreeCleanup': '清理 Worktree',
   'worker.worktreeCleaned': '已清理',

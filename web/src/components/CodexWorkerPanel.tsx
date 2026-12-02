@@ -537,6 +537,17 @@ export function CodexWorkerPanel({
                       bytes: snapshot.worker?.logBytes.stdout ?? 0,
                     })}
                   </span>
+                  {snapshot.worker?.writePolicy ? (
+                    <span>
+                      {snapshot.worker.writePolicy.writable
+                        ? t('worker.writePolicy', {
+                            sandbox: snapshot.worker.writePolicy.sandbox,
+                          })
+                        : t('worker.writePolicyFallback', {
+                            sandbox: snapshot.worker.writePolicy.sandbox,
+                          })}
+                    </span>
+                  ) : null}
                 </div>
                 {snapshot.worker?.worktree ? (
                   <div className="worker-run__worktree">

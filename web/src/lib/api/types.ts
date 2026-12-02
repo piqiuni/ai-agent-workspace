@@ -754,6 +754,12 @@ export interface CodexWorkerMeta {
     changedFiles: string[];
     diffStat: string;
   } | null;
+  writePolicy?: {
+    permission: 'readonly' | 'workspace' | 'full';
+    sandbox: 'workspace-write' | 'read-only';
+    worktreeRequired: boolean;
+    writable: boolean;
+  } | null;
   readonlyFallback?: boolean;
   startedAt: number;
   endedAt: number | null;

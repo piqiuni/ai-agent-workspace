@@ -32,7 +32,9 @@ process.stdin.on("end", async () => {
     process.exit(2);
   }
   if (mode === "write") {
-    const marker = path.join(cwd, ".ai-agent-workspace", "worker-write.txt");
+    const requested = stdin.match(/worker-[a-z0-9-]+\.txt/i)?.[0];
+    const markerName = requested ?? "worker-write.txt";
+    const marker = path.join(cwd, ".ai-agent-workspace", markerName);
     fs.mkdirSync(path.dirname(marker), { recursive: true });
     fs.writeFileSync(marker, "fixture worker wrote this file\n", { mode: 0o600 });
   }

@@ -237,6 +237,8 @@ export const console = {
   'worker.tokens': '{count} tokens',
   'worker.tokensUnknown': 'unknown tokens',
   'worker.logBytes': '{bytes} bytes stdout',
+  'worker.writePolicy': 'Write policy {sandbox}',
+  'worker.writePolicyFallback': 'Write policy {sandbox} fallback',
   'worker.worktree': 'Worktree {branch} · {count} files',
   'worker.worktreeCleanup': 'Clean up worktree',
   'worker.worktreeCleaned': 'Cleaned up',

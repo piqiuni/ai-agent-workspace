@@ -946,7 +946,7 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
 
 ## WP9 · Worktree 和写权限隔离
 
-**优先级：P2。依赖：WP6、WP8。**
+**优先级：P2。依赖：WP6、WP8。状态：Review（并行隔离已验收，真实 merge/apply 仍未开放）。**
 
 - [ ] WP9.1 每个可写子任务建立独立 Git Worktree/branch；运行前确认仓库与目标路径。
 - [x] WP9.1a local fixture Worktree/branch：执行前确认 verified Git root；worktree 固定落在 Hub 数据目录，branch/commit/路径写入 receipt；不支持 SSH/WS/Agent Host。
@@ -960,8 +960,12 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
   时用 `/tmp/aiaw-worker-worktrees`）创建远端 `aiaw/worker-*` Worktree，
   Worker cwd 固定为该远端 Worktree 并使用 `workspace-write`；结束后保留供
   审阅。非 Git/WS 明确回退 `read-only` 并在 Inspector 标记。
-- [ ] WP9.2 写权限以工作区/操作 API 执行限制落实，短期 token 仅作身份凭据，不当作沙盒。
+- [x] WP9.2 写权限以工作区/操作 API 执行限制落实，短期 token 仅作身份凭据，不当作沙盒。
 - [x] WP9.2a fixture 写权限与 token 分离：`readonly` 在创建 run 前拒绝；`workspace`/`full` 暂共享同一 Worktree 写边界；token 只作执行身份，不参与路径授权，也不返回给 GET receipt。
+- [x] WP9.2b Worker 写权限策略：`readonly` blocked；`workspace/full` 只有存在
+  独立 Worktree 时才 `workspace-write`，永不 `danger-full-access`；无 Worktree
+  明确 read-only fallback 并写入 Worker meta。同一 Host/Workspace 可并行两个
+  隔离 Worker，Host=2 / global=4 继续约束。
 - [x] WP9.3 独立执行 lint/unit；主 Agent 统一整合 Diff 与冲突，再运行全局验证。执行边界见 [ADR 0010](adr/0010-acceptance-execution-boundary.md)；自由格式 `acceptanceCommands` 在 sandbox runner 前保持 preview-only。
 - [x] WP9.3b Worker Worktree 固定校验：`POST /api/delegations/:id/worker/:executionId/checks`
   只接受 `typecheck | unit` 固定 registry；`typecheck` 在 worktree 内执行，

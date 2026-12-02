@@ -155,6 +155,12 @@ test("worker runs out-of-band, bounds result.md and parses tokens used", async (
   assert.ok(snapshot);
   assert.equal(snapshot.worker?.tokensUsed, 1234);
   assert.equal(snapshot.worker?.readonlyFallback, true);
+  assert.deepEqual(snapshot.worker?.writePolicy, {
+    permission: "workspace",
+    sandbox: "read-only",
+    worktreeRequired: true,
+    writable: false,
+  });
   assert.equal(snapshot.worker?.worktree, null);
   assert.equal(snapshot.worker?.summaryTruncated, true);
   assert.ok(snapshot.execution.result?.summary?.includes("fixture result"));
@@ -249,6 +255,12 @@ test("a writable worker runs in an isolated Git worktree", async () => {
     const worktree = snapshot.worker?.worktree;
     assert.ok(worktree);
     assert.equal(snapshot.worker?.readonlyFallback, false);
+    assert.deepEqual(snapshot.worker?.writePolicy, {
+      permission: "workspace",
+      sandbox: "workspace-write",
+      worktreeRequired: true,
+      writable: true,
+    });
     assert.match(worktree.branch, /^aiaw\/worker-/);
     assert.equal(worktree.baseBranch, "main");
     assert.ok(git(["rev-parse", "--verify", worktree.branch]));
