@@ -41,6 +41,8 @@ import type {
   HostConfigPathReference,
   HostConfigUnknownField,
 } from '../../../../server/src/hostConfigInventory.js';
+import type { ToolCallInfo } from '../../../../server/src/sessions.js';
+export type { ToolCallInfo } from '../../../../server/src/sessions.js';
 import type {
   SshConfigCandidate,
   SshConfigImportResult,
@@ -711,6 +713,7 @@ export interface Item {
   images?: MediaRef[];
   videos?: MediaRef[];
   media?: MediaRef[];
+  tool?: ToolCallInfo;
   raw?: unknown;
 }
 

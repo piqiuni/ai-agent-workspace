@@ -1377,6 +1377,7 @@
 }
 
 .command-output,
+.tool-output,
 .reasoning-text,
 .detail-pre {
   max-height: 320px;
@@ -1415,6 +1416,86 @@
   font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
+}
+
+.turn-activity {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.turn-tools-fold {
+  color: var(--muted);
+}
+
+.tool-command {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-family: var(--mono-font);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.tool-status-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.tool-status-dot--ok {
+  background: var(--ok);
+}
+
+.tool-status-dot--bad {
+  background: var(--bad);
+}
+
+.tool-status-dot--warn {
+  background: var(--warn);
+}
+
+.tool-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-bottom: 6px;
+  white-space: normal;
+}
+
+.tool-meta .chip {
+  margin: 0;
+}
+
+.tool-usage-body .tool-output {
+  margin-top: 4px;
+}
+
+.tool-usage-body .detail-pre {
+  max-height: 220px;
+}
+
+.tool-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tool-list__item {
+  padding: 2px 5px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text-soft);
+  font-family: var(--mono-font);
+  font-size: 11px;
 }
 
 .file-list {

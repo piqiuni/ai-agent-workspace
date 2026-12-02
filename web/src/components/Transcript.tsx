@@ -26,8 +26,17 @@ export function Transcript({
 }) {
   const { t } = useT();
   const [expandedTurns, setExpandedTurns] = useState<Set<string>>(() => new Set());
+  const [collapsedTools, setCollapsedTools] = useState<Set<string>>(() => new Set());
   const toggleTurn = (turnId: string) => {
     setExpandedTurns((current) => {
+      const next = new Set(current);
+      if (next.has(turnId)) next.delete(turnId);
+      else next.add(turnId);
+      return next;
+    });
+  };
+  const toggleTools = (turnId: string) => {
+    setCollapsedTools((current) => {
       const next = new Set(current);
       if (next.has(turnId)) next.delete(turnId);
       else next.add(turnId);
@@ -92,29 +101,53 @@ export function Transcript({
               const expanded = showActivity || expandedTurns.has(turn.id);
               const hidden = turn.itemIds.filter((itemId) => {
                 const item = store.getItem(itemId);
-                return item && isActivityItem(item.type);
+                return item && isActivityItem(item.type) && !isToolUsageItem(item.type);
               });
-              if (showActivity || hidden.length === 0) return null;
+              const toolCount = turn.itemIds.filter((itemId) => {
+                const item = store.getItem(itemId);
+                return item && isToolUsageItem(item.type);
+              }).length;
+              if (hidden.length === 0 && toolCount === 0) return null;
               return (
-                <button
-                  type="button"
-                  className="activity-fold"
-                  onClick={() => toggleTurn(turn.id)}
-                >
-                  {t('console.transcript.activityCount', { count: hidden.length })}
-                  <span aria-hidden="true">·</span>
-                  {expanded
-                    ? t('console.transcript.hideActivity')
-                    : t('console.transcript.showActivity')}
-                </button>
+                <div className="turn-activity">
+                  {hidden.length > 0 && !showActivity ? (
+                    <button
+                      type="button"
+                      className="activity-fold"
+                      onClick={() => toggleTurn(turn.id)}
+                    >
+                      {t('console.transcript.activityCount', { count: hidden.length })}
+                      <span aria-hidden="true">·</span>
+                      {expanded
+                        ? t('console.transcript.hideActivity')
+                        : t('console.transcript.showActivity')}
+                    </button>
+                  ) : null}
+                  {toolCount > 0 ? (
+                    <button
+                      type="button"
+                      className="activity-fold turn-tools-fold"
+                      aria-pressed={!collapsedTools.has(turn.id)}
+                      onClick={() => toggleTools(turn.id)}
+                    >
+                      {t('console.transcript.toolCount', { count: toolCount })}
+                      <span aria-hidden="true">·</span>
+                      {collapsedTools.has(turn.id)
+                        ? t('console.transcript.showTools')
+                        : t('console.transcript.hideTools')}
+                    </button>
+                  ) : null}
+                </div>
               );
             })()}
             <div className="turn-items">
               {turn.itemIds
                 .filter((itemId) => {
-                  if (showActivity || expandedTurns.has(turn.id)) return true;
                   const item = store.getItem(itemId);
-                  return !item || !isActivityItem(item.type);
+                  if (!item) return true;
+                  if (isToolUsageItem(item.type)) return !collapsedTools.has(turn.id);
+                  if (showActivity || expandedTurns.has(turn.id)) return true;
+                  return !isActivityItem(item.type);
                 })
                 .map((itemId) => (
                   <TranscriptItem
@@ -147,4 +180,20 @@ function isActivityItem(type: string): boolean {
   // Everything that is not an actual user/agent reply is activity: reasoning,
   // commands, tool calls, diffs, images produced by tools, plan updates, ...
   return type !== 'userMessage' && type !== 'agentMessage';
+}
+
+function isToolUsageItem(type: string): boolean {
+  const normalized = type.toLowerCase().replace(/[_\s-]/g, '');
+  return (
+    normalized === 'functioncall' ||
+    normalized === 'customtoolcall' ||
+    normalized === 'websearchcall' ||
+    normalized === 'websearch' ||
+    normalized === 'toolsearchcall' ||
+    normalized === 'functioncalloutput' ||
+    normalized === 'customtoolcalloutput' ||
+    normalized === 'toolsearchoutput' ||
+    normalized === 'commandexecution' ||
+    normalized === 'mcptoolcall'
+  );
 }

@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { mapItem, type TranscriptItem } from "./sessions.js";
+import { isToolItemType, mapItem, upsertToolItem, type TranscriptItem } from "./sessions.js";
 import { runRemote } from "./rpc/host-connection.js";
 import type { HostConfig } from "./db.js";
 import { agentTailForConfig, agentWindowForConfig } from "./agents.js";
@@ -202,8 +202,14 @@ export function scanRolloutInto(
     if (!payload) continue;
     if (record.type !== "event_msg" && record.type !== "response_item") continue;
     const payloadType = String(payload.type ?? "");
+    const metadata = payload.internal_chat_message_metadata_passthrough as
+      | Record<string, unknown>
+      | undefined;
     const turnId = String(
-      payload.turn_id ?? (payload.turn_attribution as Record<string, unknown> | undefined)?.turn_id ?? "",
+      payload.turn_id ??
+        metadata?.turn_id ??
+        (payload.turn_attribution as Record<string, unknown> | undefined)?.turn_id ??
+        "",
     );
 
     if (payloadType === "task_started" && turnId) {
@@ -230,6 +236,12 @@ export function scanRolloutInto(
     }
     if (payloadType === "turn_aborted" && turnId) {
       const turn = ensureTurn(turnId);
+      for (const item of turn.items) {
+        if (!item.tool || item.tool.output) continue;
+        if (!item.tool.status || /in[\s_-]?progress|running|pending|wait/i.test(item.tool.status)) {
+          item.tool.status = "interrupted";
+        }
+      }
       turn.running = false;
       turn.status = "interrupted";
       turn.lastEventAt = timestamp;
@@ -278,6 +290,33 @@ export function scanRolloutInto(
       }
       continue;
     }
+    // Tool calls and their outputs are response items in the rollout. They are
+    // activity, not assistant messages, and must be paired by call_id before
+    // the UI sees them.
+    if (
+      payloadType === "function_call" ||
+      payloadType === "function_call_output" ||
+      payloadType === "custom_tool_call" ||
+      payloadType === "custom_tool_call_output" ||
+      payloadType === "web_search_call" ||
+      payloadType === "tool_search_call" ||
+      payloadType === "tool_search_output"
+    ) {
+      const itemTurnId = turnId || state.activeTurnId || state.lastTurnId;
+      if (!itemTurnId) continue;
+      const turn = ensureTurn(itemTurnId);
+      const mapped = mapItem(payload, hostId, cwd);
+      if (!mapped.id || !isToolItemType(mapped.type)) continue;
+      upsertToolItem(turn.items, mapped);
+      turn.lastEventAt = timestamp;
+      if (Number.isFinite(ordinal)) {
+        state.lastContentOrdinal = Math.max(state.lastContentOrdinal, ordinal);
+      }
+      if (turn.items.length > state.maxItems) {
+        turn.items.splice(0, turn.items.length - state.maxItems);
+      }
+      continue;
+    }
     if (payloadType === "item_completed" && payload.item) {
       const item = payload.item as Record<string, unknown>;
       if (isHarnessContextItem(item)) continue;
@@ -285,7 +324,17 @@ export function scanRolloutInto(
       if (!itemTurnId) continue;
       const turn = ensureTurn(itemTurnId);
       const mapped = mapItem(item, hostId, cwd);
-      if (turn.items.some((entry) => entry.id === mapped.id)) continue;
+      if (isToolItemType(mapped.type)) {
+        upsertToolItem(turn.items, mapped);
+        turn.lastEventAt = timestamp;
+        if (Number.isFinite(ordinal)) {
+          state.lastContentOrdinal = Math.max(state.lastContentOrdinal, ordinal);
+        }
+        if (turn.items.length > state.maxItems) {
+          turn.items.splice(0, turn.items.length - state.maxItems);
+        }
+        continue;
+      }
       if (
         /userMessage/i.test(mapped.type) &&
         turn.items.some(
