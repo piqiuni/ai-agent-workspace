@@ -6,6 +6,7 @@ import { env } from "../env.js";
 import {
   getHost,
   markHostTurnActivityUnknown,
+  markQueuedMessagesDelivered,
   recordHostEvent,
   recordTurnActivity,
   recordTurnFailure,
@@ -557,8 +558,8 @@ export class HostConnection {
     const observed = observeCodexNotification(notification);
     if (observed) {
       if (observed.kind === "turn") {
-        try {
-          if (getHost(this.host.userId, this.host.id)) {
+        if (getHost(this.host.userId, this.host.id)) {
+          try {
             recordTurnActivity({
               userId: this.host.userId,
               hostId: this.host.id,
@@ -570,10 +571,27 @@ export class HostConnection {
                   : (observed.status as "completed" | "failed" | "interrupted" | "canceled"),
               at: observed.at,
             });
+          } catch (error) {
+            // Activity history is best-effort; live notifications must still flow.
+            logManagedDiagnostic(`turn_activity_write_failed code=${managedDiagnosticCode(error)}`);
           }
-        } catch (error) {
-          // Activity history is best-effort; live notifications must still flow.
-          logManagedDiagnostic(`turn_activity_write_failed code=${managedDiagnosticCode(error)}`);
+          if (observed.status === "started") {
+            try {
+              // Queued input is drained into the next started turn. This records
+              // delivery only; the turn row remains the sole outcome authority.
+              markQueuedMessagesDelivered({
+                userId: this.host.userId,
+                hostId: this.host.id,
+                threadId: observed.threadId,
+                turnId: observed.turnId,
+                at: observed.at,
+              });
+            } catch (error) {
+              logManagedDiagnostic(
+                `queued_message_delivery_write_failed code=${managedDiagnosticCode(error)}`,
+              );
+            }
+          }
         }
       }
       this.emitObserved(observed);

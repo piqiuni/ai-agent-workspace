@@ -199,6 +199,7 @@ export const dialogs = {
   'dialog.tasks.source.turnActivity': '回合活动',
   'dialog.tasks.source.turnFailure': '回合失败',
   'dialog.tasks.source.approvalRequest': '审批请求',
+  'dialog.tasks.source.queueIntent': '排队写入',
   'dialog.tasks.source.delegationRuntime': '委派运行',
   'dialog.tasks.source.hostEvent': '主机事件',
   'dialog.tasks.providerNone': '未声明 Provider',

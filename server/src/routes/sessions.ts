@@ -1,7 +1,13 @@
 import crypto from "node:crypto";
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
-import { getHost, getMediaRef, getWorkspace, type HostRow } from "../db.js";
+import {
+  getHost,
+  getMediaRef,
+  getWorkspace,
+  recordQueuedMessageIntent,
+  type HostRow,
+} from "../db.js";
 import { env } from "../env.js";
 import { connectionFor, newClientMessageId } from "../hub.js";
 import { agySessionId, hostSupportsAgy, openAgyConversation, snapshotAgyState } from "../agy.js";
@@ -1114,6 +1120,19 @@ sessionsRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: Requ
   const hasAttachments = items.some(
     (item) => String((item as Record<string, unknown>).type ?? "") !== "text",
   );
+  const noteQueueAccepted = () => {
+    try {
+      recordQueuedMessageIntent({
+        userId: context.userId,
+        hostId: host.id,
+        threadId,
+        clientMessageId: clientId,
+      });
+    } catch {
+      // The queue write already succeeded; a missing audit row must not turn
+      // that acknowledgement into a transport failure.
+    }
+  };
 
   try {
     const result = await withCodexInput(host, threadId, "structured", async (dispatch, managed) => {
@@ -1136,6 +1155,7 @@ sessionsRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: Requ
         ) {
           throw new Error("could not queue the message");
         }
+        noteQueueAccepted();
       };
       if (runningTurnId && (mode === "steer" || hasAttachments)) {
         await dispatch(() => connection.request("turn/steer", {

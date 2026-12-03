@@ -36,6 +36,7 @@ export {
 export * from "./db/delegations.js";
 export * from "./db/delegationWorkerReviews.js";
 export * from "./db/taskOperations.js";
+export * from "./db/queuedMessages.js";
 
 export type Role = "admin" | "member";
 

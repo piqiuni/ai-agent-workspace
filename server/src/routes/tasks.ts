@@ -4,6 +4,7 @@ import {
   listDelegationRuntimeRuns,
   listHostEvents,
   listHosts,
+  listQueuedMessageIntents,
   listTaskOperations,
   listTurnActivity,
   listTurnFailures,
@@ -113,6 +114,7 @@ function allTaskItems(userId: string, now: number): TaskItem[] {
     turnFailures: hosts.flatMap((host) =>
       listTurnFailures(userId, { hostId: host.id, limit: 200 }),
     ),
+    queuedMessages: listQueuedMessageIntents(userId, { limit: 1_000 }),
     pendingApprovals,
     delegationRuns: listDelegationRuntimeRuns(userId),
     titleForThread: (hostId, threadId) =>

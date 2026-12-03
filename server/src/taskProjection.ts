@@ -1,5 +1,6 @@
 import type {
   HostRow,
+  QueuedMessageIntentRow,
   TurnActivityRow,
   TurnFailureRow,
 } from "./db.js";
@@ -50,6 +51,7 @@ export type TaskSource =
   | "turn_activity"
   | "turn_failure"
   | "approval_request"
+  | "queue_intent"
   | "delegation_runtime"
   | "host_event";
 
@@ -110,6 +112,8 @@ export interface TaskProjectionInput {
   availability: Map<string, HostAvailabilityEvidence>;
   turnActivity: TurnActivityRow[];
   turnFailures: TurnFailureRow[];
+  /** Provider-acknowledged queue writes. Delivered rows are settled by turns. */
+  queuedMessages?: QueuedMessageIntentRow[];
   /** Live pending approvals with a stable Host/thread/turn identity. */
   pendingApprovals?: TaskPendingApproval[];
   delegationRuns: DelegationRuntimeRun[];
@@ -560,10 +564,58 @@ export function projectTasks(input: TaskProjectionInput): TaskItem[] {
     items.push(item);
   }
 
-  // `queued_message` is intentionally not synthesized: no durable row records a
-  // Provider-accepted queue write yet (the Agent queue is a transient RPC). It
-  // will remain a gap until that write path has an authoritative audit record.
-  // `host_operation` likewise has no audit table in this slice.
+  // Only a Provider-acknowledged queue write is projected. Delivered intents
+  // are intentionally omitted: their draining turn row is the outcome source,
+  // and re-listing them here would duplicate that task with a weaker state.
+  const seenQueued = new Set<string>();
+  for (const intent of input.queuedMessages ?? []) {
+    if (intent.userId !== input.userId || !hosts.has(intent.hostId)) continue;
+    if (intent.state !== "queued" && intent.state !== "outcome_unknown") continue;
+    if (
+      !isSafeIdentityPart(intent.userId)
+      || !isSafeIdentityPart(intent.hostId)
+      || !isSafeIdentityPart(intent.threadId)
+      || !isSafeIdentityPart(intent.clientMessageId)
+      || !Number.isSafeInteger(intent.updatedAt)
+      || intent.updatedAt < 0
+    ) {
+      continue;
+    }
+    const key = `${intent.hostId}\u0000${intent.threadId}\u0000${intent.clientMessageId}`;
+    if (seenQueued.has(key)) continue;
+    seenQueued.add(key);
+    const availability = availabilityOf(input, intent.hostId);
+    const item: TaskItem = {
+      id: taskIdFor("queued_message", [
+        intent.userId,
+        intent.hostId,
+        intent.threadId,
+        intent.clientMessageId,
+      ]),
+      kind: "queued_message",
+      state: intent.state === "queued" ? "queued" : "outcome_unknown",
+      availability: availability.availability,
+      provider: "codex",
+      hostId: intent.hostId,
+      hostName: hostNameOf(hosts, intent.hostId),
+      conversationId: conversationIdentityKey({
+        providerId: "codex",
+        hostId: intent.hostId,
+        nativeId: intent.threadId,
+      }),
+      updatedAt: intent.updatedAt,
+      source: "queue_intent",
+      sourceFreshness: availability.freshness,
+      allowedActions: [],
+    };
+    if (intent.state === "outcome_unknown") item.endedAt = intent.updatedAt;
+    const title = input.titleForThread?.(intent.hostId, intent.threadId);
+    const boundedTitle = boundedText(title, TASK_TITLE_LIMIT);
+    if (boundedTitle) item.title = boundedTitle;
+    items.push(item);
+  }
+
+  // `host_operation` has no audit table in this slice.
   return items;
 }
 

@@ -203,6 +203,7 @@ export const dialogs = {
   'dialog.tasks.source.turnActivity': 'Turn activity',
   'dialog.tasks.source.turnFailure': 'Turn failure',
   'dialog.tasks.source.approvalRequest': 'Approval request',
+  'dialog.tasks.source.queueIntent': 'Queue write',
   'dialog.tasks.source.delegationRuntime': 'Delegation runtime',
   'dialog.tasks.source.hostEvent': 'Host event',
   'dialog.tasks.providerNone': 'No provider declared',

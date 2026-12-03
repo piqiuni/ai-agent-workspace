@@ -87,6 +87,21 @@ CREATE TABLE IF NOT EXISTS turn_activity (
 );
 CREATE INDEX IF NOT EXISTS idx_turn_activity_user_host
   ON turn_activity(user_id, host_id, updated_at);
+CREATE TABLE IF NOT EXISTS queued_message_intents (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+  thread_id TEXT NOT NULL,
+  client_message_id TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('queued', 'delivered', 'outcome_unknown')),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  delivered_turn_id TEXT,
+  expires_at INTEGER NOT NULL,
+  UNIQUE (user_id, host_id, thread_id, client_message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_queued_message_intents_user_time
+  ON queued_message_intents(user_id, created_at, id);
 CREATE TABLE IF NOT EXISTS login_attempts (
   username TEXT NOT NULL,
   at INTEGER NOT NULL

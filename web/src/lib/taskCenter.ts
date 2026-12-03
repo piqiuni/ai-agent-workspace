@@ -74,6 +74,7 @@ const SOURCE_KEYS: Record<TaskItem['source'], MessageKey> = {
   turn_activity: 'dialog.tasks.source.turnActivity',
   turn_failure: 'dialog.tasks.source.turnFailure',
   approval_request: 'dialog.tasks.source.approvalRequest',
+  queue_intent: 'dialog.tasks.source.queueIntent',
   delegation_runtime: 'dialog.tasks.source.delegationRuntime',
   host_event: 'dialog.tasks.source.hostEvent',
 };
