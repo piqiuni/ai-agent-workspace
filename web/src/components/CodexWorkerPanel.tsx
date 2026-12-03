@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Bot,
   Copy,
+  FileDiff,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
@@ -14,6 +15,7 @@ import {
   api,
   ApiError,
   type CodexWorkerCheckReceipt,
+  type CodexWorkerDiff,
   type CodexWorkerSnapshot,
   type DelegationPlan,
   type SessionUsage,
@@ -81,6 +83,10 @@ export function CodexWorkerPanel({
   const [logTruncated, setLogTruncated] = useState(false);
   const [logStream, setLogStream] = useState<'stdout' | 'stderr' | 'result'>('stdout');
   const [logWorker, setLogWorker] = useState<CodexWorkerSnapshot | null>(null);
+  const [diffWorker, setDiffWorker] = useState<CodexWorkerSnapshot | null>(null);
+  const [diff, setDiff] = useState<CodexWorkerDiff | null>(null);
+  const [diffError, setDiffError] = useState('');
+  const [diffLoading, setDiffLoading] = useState(false);
   const [checkName, setCheckName] = useState<'typecheck' | 'unit'>('typecheck');
   const [maxWorkers, setMaxWorkers] = useState('2');
   const [maxRuns, setMaxRuns] = useState('8');
@@ -238,6 +244,25 @@ export function CodexWorkerPanel({
       setError(messageOf(cause, t('worker.error.cleanupWorktree')));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const openDiff = async (snapshot: CodexWorkerSnapshot) => {
+    setDiffWorker(snapshot);
+    setDiff(null);
+    setDiffError('');
+    setDiffLoading(true);
+    try {
+      setDiff(
+        await api.workerDiff(
+          snapshot.execution.delegationId,
+          snapshot.execution.executionId,
+        ),
+      );
+    } catch (cause) {
+      setDiffError(messageOf(cause, t('worker.error.diff')));
+    } finally {
+      setDiffLoading(false);
     }
   };
 
@@ -568,15 +593,25 @@ export function CodexWorkerPanel({
                     {['succeeded', 'failed', 'canceled', 'outcome_unknown'].includes(
                       snapshot.execution.state,
                     ) && !snapshot.execution.worktreeCleanup ? (
-                      <button
-                        type="button"
-                        className="button button--small button--danger"
-                        disabled={busy}
-                        onClick={() => void cleanupWorktree(snapshot)}
-                      >
-                        {busy ? <Spinner /> : <Trash2 size={12} aria-hidden="true" />}
-                        {t('worker.worktreeCleanup')}
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          className="button button--small"
+                          onClick={() => void openDiff(snapshot)}
+                        >
+                          <FileDiff size={12} aria-hidden="true" />
+                          {t('worker.worktreeDiff')}
+                        </button>
+                        <button
+                          type="button"
+                          className="button button--small button--danger"
+                          disabled={busy}
+                          onClick={() => void cleanupWorktree(snapshot)}
+                        >
+                          {busy ? <Spinner /> : <Trash2 size={12} aria-hidden="true" />}
+                          {t('worker.worktreeCleanup')}
+                        </button>
+                      </>
                     ) : null}
                   </div>
                 ) : null}
@@ -750,6 +785,48 @@ export function CodexWorkerPanel({
               <div className="field-hint">{t('worker.logTruncated')}</div>
             ) : null}
             <pre className="worker-log__text">{logText}</pre>
+          </section>
+        ) : null}
+
+        {diffWorker ? (
+          <section className="worker-diff" aria-label={t('worker.diffTitle')}>
+            <header className="worker-diff__head">
+              <span>
+                {t('worker.diffTitle')} · {diffWorker.execution.executionId.slice(0, 8)}
+              </span>
+              <button
+                type="button"
+                className="button button--small"
+                onClick={() => setDiffWorker(null)}
+              >
+                {t('common.action.close')}
+              </button>
+            </header>
+            {diffError ? <div className="field-error">{diffError}</div> : null}
+            {diffLoading ? (
+              <div className="worker-diff__loading">
+                <Spinner />
+                {t('worker.diffLoading')}
+              </div>
+            ) : null}
+            {diff ? (
+              <>
+                <div className="worker-diff__meta">
+                  <span>{t('worker.diffBranch', { branch: diff.branch })}</span>
+                  <span>{t('worker.diffFiles', { count: diff.changedFiles.length })}</span>
+                  <span>{t('worker.diffBytes', { bytes: diff.bytes })}</span>
+                </div>
+                {diff.truncated ? (
+                  <div className="field-hint">{t('worker.diffTruncated')}</div>
+                ) : null}
+                <pre className="worker-diff__stat">
+                  {diff.stat || t('worker.diffNoStat')}
+                </pre>
+                <pre className="worker-diff__text">
+                  {diff.patch || t('worker.diffEmpty')}
+                </pre>
+              </>
+            ) : null}
           </section>
         ) : null}
       </div>

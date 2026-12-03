@@ -1160,6 +1160,19 @@ export interface CodexWorkerLog {
   text: string;
 }
 
+export interface CodexWorkerDiff {
+  version: 'worker-diff-v1';
+  transport: 'local' | 'ssh';
+  branch: string;
+  baseBranch: string;
+  baseCommit: string;
+  patch: string;
+  stat: string;
+  changedFiles: string[];
+  bytes: number;
+  truncated: boolean;
+}
+
 export interface WorkerSupervisorStatus {
   enabled: boolean;
   paused: boolean;

@@ -6588,7 +6588,8 @@ body {
 .worker-launcher,
 .worker-supervisor,
 .worker-runs,
-.worker-log {
+.worker-log,
+.worker-diff {
   margin-bottom: 12px;
 }
 
@@ -6823,7 +6824,9 @@ body {
 }
 
 .worker-run__summary,
-.worker-log__text {
+.worker-log__text,
+.worker-diff__stat,
+.worker-diff__text {
   max-height: 220px;
   margin: 8px 0 0;
   padding: 6px 8px;
@@ -6853,8 +6856,43 @@ body {
   font-size: var(--fs-meta);
 }
 
+.worker-diff__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--text-soft);
+  font-size: var(--fs-meta);
+}
+
+.worker-diff__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.worker-diff__loading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
 .worker-log__text {
   max-height: 320px;
+}
+
+.worker-diff__stat {
+  max-height: 120px;
+}
+
+.worker-diff__text {
+  max-height: 420px;
 }
 
 @media (max-width: 900px) {
@@ -6905,7 +6943,8 @@ body {
     max-width: 100%;
   }
 
-  .worker-log__head {
+  .worker-log__head,
+  .worker-diff__head {
     flex-wrap: wrap;
   }
 }

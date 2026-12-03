@@ -10,17 +10,24 @@
 | M3 · 跨 CLI 编排 | In Progress | 只读 `@` 引用、委派审查/队列投影、runtime 合同与受限入口已实现；ACP、真实 Provider event stream、自动调度与 acceptance runner 未接。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 回归：自动发现 123 个测试文件，`npm test` 793/793，主 chunk 390.55 kB 无 >500 kB 警告、typecheck、build 通过；Windows 0.1.40 候选包隔离验收 14/14。
-- 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。0.1.40 候选包（MSI `53edf068…` / NSIS `ee304b97…`）已在独立 worktree 构建并 14/14，未做注册安装；该包对应 `b608523`，包含 WP10.3 过期标记。
+- 回归：自动发现 124 个测试文件，`npm test` 807/807，主 chunk 393.09 kB 无 >500 kB 警告、typecheck、build 通过；Windows 0.1.41 候选包隔离验收 14/14。
+- 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。0.1.41 候选包（MSI `5eee044e…` / NSIS `07fa73b3…`）已在独立 worktree 构建并 14/14，未做注册安装；该包对应 `36c7ad6`，包含 WP10 历史/回滚。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
-- 下一步：WP10 全部显式合同 Done（含 per-user 索引、过期标记、历史/回滚）；继续 **WP5 远程入口安全（CSRF/CSP/绑定）**，这是移动/远程使用前的高优先级。
+- 下一步：WP9.4d Diff 审阅 Done；继续 **WP5 远程入口安全（CSRF/CSP/绑定）** 与 WP9.4 真实 merge/apply 合同，移动/远程使用前优先 WP5。
 - 详情与设计取舍：待办见 [development-plan.md](development-plan.md)，原因见 [docs/adr](adr/)。
 
 ## 最近进度
 
 （以下保留最新 20 条原始记录；更早记录见文末归档。）
+
+- 2026-12-04 WP9.4d Worker Diff 审阅：
+  - `worker-diff-v1`：只读 patch/stat/changedFiles，tracked diff + 新文件合成
+    unified diff；128 KiB 上限、二进制标记、绝对路径/凭据脱敏，不写 index/不合并。
+  - Inspector「查看 Diff」面板展示新文件内容与 stat，与「清理 Worktree」独立。
+  - 浏览器 smoke 通过，截图 `artifacts/worker-worktree-cleanup-20261204/worktree-diff-1440.png`。
+  - 验证：124 文件 807/807、typecheck、build（主包 393.09 kB）。
 
 - 2026-12-04 WP10 历史/回滚 + Windows bounded shutdown：
   - `MEMORY.md` apply 归档旧版本到 `memory/users/<hash>/history/`（10 份上限，

@@ -21,6 +21,10 @@ const screenshot = path.join(
   root,
   "artifacts/worker-worktree-cleanup-20261204/worktree-cleanup-1440.png",
 );
+const diffScreenshot = path.join(
+  root,
+  "artifacts/worker-worktree-cleanup-20261204/worktree-diff-1440.png",
+);
 
 async function freePort() {
   const server = createServer();
@@ -282,6 +286,27 @@ try {
   const worktreeText = await worktreePanel.innerText();
   assert.match(worktreeText, /aiaw\/worker-/);
   assert.match(worktreeText, /1 个文件/);
+
+  const diffButton = page.getByRole("button", {
+    name: "查看 Diff",
+    exact: true,
+  });
+  assert.equal(await diffButton.count(), 1, "the worktree diff action should be available");
+  await diffButton.click();
+  const diffPanel = page.locator(".worker-diff");
+  await diffPanel.waitFor({ timeout: 15_000 });
+  const diffText = await diffPanel.locator(".worker-diff__text").innerText();
+  const diffStat = await diffPanel.locator(".worker-diff__stat").innerText();
+  assert.match(
+    diffText,
+    /diff --git a\/\.ai-agent-workspace\/worker-write\.txt b\/\.ai-agent-workspace\/worker-write\.txt/,
+  );
+  assert.match(diffText, /\+fixture worker wrote this file/);
+  assert.match(diffStat, /\.ai-agent-workspace\/worker-write\.txt/);
+  assert.match(diffStat, /1 \+/);
+  await mkdir(path.dirname(diffScreenshot), { recursive: true });
+  await page.screenshot({ path: diffScreenshot });
+  await diffPanel.getByRole("button", { name: "关闭", exact: true }).click();
 
   const cleanupButton = page.getByRole("button", {
     name: "清理 Worktree",

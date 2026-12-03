@@ -978,6 +978,10 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
   删除已注册的独立 worktree 与 `aiaw/delegation-*` branch，记录幂等 cleanup
   状态；不包含人工审查、merge/apply、放弃或 Provider 调用。
 - [x] WP9.4b 人工 merge/apply preflight 合同：对 terminal receipt 做只读再校验，明确 `outcome_unknown` 优先于 `blocked`，重复 GET 只重算不持久化；真正的 merge/apply、source checkout 推进、push、放弃与操作日志仍待后续安全切片。
+- [x] WP9.4d Worker Diff 审阅：`GET /api/delegations/:id/worker/:executionId/diff`
+  只读返回 `worker-diff-v1` patch/stat/changedFiles；新文件内容用合成 unified
+  diff 纳入，128 KiB 上限、二进制标记、绝对路径/凭据脱敏，不写 index/不合并。
+  Inspector 提供「查看 Diff」面板，清理入口独立。
 - [x] WP9.4c Worker Worktree cleanup：`DELETE /api/delegations/:id/worker/:executionId/worktree`
   只允许 terminal Worker、重新校验 Host/Workspace/verified root，路径由 execution id
   派生；本地与 SSH 均删除 Worktree+branch，持久化 `worktree_cleanup_json`，

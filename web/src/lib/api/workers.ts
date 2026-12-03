@@ -1,5 +1,6 @@
 import type {
   CodexWorkerCheckReceipt,
+  CodexWorkerDiff,
   CodexWorkerLog,
   CodexWorkerSnapshot,
   WorkerSupervisorStatus,
@@ -78,6 +79,17 @@ export const workersApi = {
         executionId,
       )}/worktree`,
       { method: 'DELETE' },
+    );
+  },
+
+  async workerDiff(
+    delegationId: string,
+    executionId: string,
+  ): Promise<CodexWorkerDiff> {
+    return request<CodexWorkerDiff>(
+      `/delegations/${encodeURIComponent(delegationId)}/worker/${encodeURIComponent(
+        executionId,
+      )}/diff`,
     );
   },
 

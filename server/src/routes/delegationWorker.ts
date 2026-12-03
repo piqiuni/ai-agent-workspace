@@ -17,6 +17,10 @@ import {
   DelegationWorkerCleanupError,
 } from "../delegationWorkerCleanup.js";
 import {
+  DelegationWorkerDiffError,
+  readCodexWorkerWorktreeDiff,
+} from "../delegationWorkerDiff.js";
+import {
   DelegationWorkerCheckError,
   runCodexWorkerCheck,
 } from "../delegationWorkerChecks.js";
@@ -43,6 +47,10 @@ function sendError(res: Response, cause: unknown): boolean {
     return true;
   }
   if (cause instanceof DelegationWorkerCleanupError) {
+    res.status(cause.status).json({ error: cause.message, code: cause.code });
+    return true;
+  }
+  if (cause instanceof DelegationWorkerDiffError) {
     res.status(cause.status).json({ error: cause.message, code: cause.code });
     return true;
   }
@@ -142,6 +150,24 @@ delegationWorkerRouter.get(
           offset,
           limit,
           req.query.tail === "1" || req.query.tail === "true",
+        ),
+      );
+    } catch (cause) {
+      if (!sendError(res, cause)) throw cause;
+    }
+  },
+);
+
+delegationWorkerRouter.get(
+  "/delegations/:id/worker/:executionId/diff",
+  requireUser,
+  async (req: Request, res: Response) => {
+    try {
+      res.json(
+        await readCodexWorkerWorktreeDiff(
+          userIdOf(req),
+          String(req.params.id),
+          String(req.params.executionId),
         ),
       );
     } catch (cause) {
