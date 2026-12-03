@@ -490,10 +490,18 @@ mod tests {
 
     #[test]
     fn issued_file_must_stay_in_the_capability_directory_and_live_for_ttl() {
-        let data_dir = std::path::PathBuf::from("C:\\data");
+        let data_dir = std::env::temp_dir().join(format!(
+            "ai-agent-workspace-delegation-capability-{}-{}",
+            std::process::id(),
+            unix_ms()
+        ));
         let nonce = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         let issued = IssuedDelegationCapability {
-            file_path: format!("C:\\data\\agent-capabilities\\{nonce}.token"),
+            file_path: data_dir
+                .join(CAPABILITY_DIRECTORY)
+                .join(format!("{nonce}.token"))
+                .to_string_lossy()
+                .into_owned(),
             nonce: nonce.to_string(),
             expires_at: 30_000,
             acl_unverified: cfg!(target_os = "windows"),
@@ -502,7 +510,7 @@ mod tests {
         assert!(!issued_capability_valid(&issued, &data_dir, 30_000));
         assert!(!issued_capability_valid(
             &IssuedDelegationCapability {
-                file_path: "C:\\data\\outside.token".to_string(),
+                file_path: data_dir.join("outside.token").to_string_lossy().into_owned(),
                 nonce: nonce.to_string(),
                 expires_at: 30_000,
                 acl_unverified: cfg!(target_os = "windows"),
