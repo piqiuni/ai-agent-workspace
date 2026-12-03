@@ -575,7 +575,7 @@ mod tests {
         #[cfg(target_os = "windows")]
         let linked = std::os::windows::fs::symlink_file(&outside, &marker).is_ok();
         #[cfg(unix)]
-        let linked = std::fs::symlink(&outside, &marker).is_ok();
+        let linked = std::os::unix::fs::symlink(&outside, &marker).is_ok();
         #[cfg(not(any(target_os = "windows", unix)))]
         let linked = false;
 
