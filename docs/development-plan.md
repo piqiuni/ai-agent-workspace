@@ -4,7 +4,7 @@
 - 状态（2026-12-03）：M0 Done · M1 In Progress · M2 In Progress · M3 In Progress · M4 Backlog。
 - 回归：自动发现 143 个测试文件，`npm test` 898/898，主 chunk 435.40 kB；
   typecheck、build、`cargo test --lib` 21/21 与 i18n audit 通过；0.1.30 已注册安装
-  并完成 14/14 + 13/13 + 安装态 UI/性能验收，0.1.50 候选包隔离验收 14/14。
+  并完成 14/14 + 13/13 + 安装态 UI/性能验收，0.1.51 候选包隔离验收 14/14。
 - CI/test 确定性：approval-inbox smoke 改为自包含项目 import/seed、固定 locale、
   当前选择器与状态转换等待；API tests 使用 OS-assigned ephemeral ports；
   i18n audit 使用精确 `PATH_LITERALS` allowlist。Linux + Windows CI 通过。
