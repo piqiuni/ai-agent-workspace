@@ -327,6 +327,7 @@ try {
   assert.ok(cleanupRecord, "cleanup should be persisted in the worker snapshot");
   assert.equal(cleanupRecord.branch, worktree.branch);
   assert.equal(cleanupRecord.removed, true);
+  assert.equal(cleanupRecord.state, "completed");
 
   await mkdir(path.dirname(screenshot), { recursive: true });
   await page.screenshot({ path: screenshot });

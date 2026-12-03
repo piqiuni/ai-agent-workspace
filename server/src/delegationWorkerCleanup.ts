@@ -1,11 +1,19 @@
 import fs from "node:fs";
 import path from "node:path";
-import { getDelegation, getHost, getWorkspace, type HostRow } from "./db.js";
+import { randomUUID } from "node:crypto";
+import {
+  getDelegation,
+  getHost,
+  getWorkspace,
+  hasActiveDelegationWorkerReview,
+  type HostRow,
+} from "./db.js";
 import { env } from "./env.js";
 import { isTerminalRuntimeState } from "./delegationRuntime.js";
 import {
+  claimCodexWorkerWorktreeCleanup,
+  finishCodexWorkerWorktreeCleanup,
   getCodexWorkerRun,
-  markCodexWorkerWorktreeCleaned,
 } from "./delegationWorkerStore.js";
 import {
   remoteWorktreeOverlapsRepo,
@@ -167,6 +175,7 @@ export interface WorkerWorktreeCleanupResult {
   cleanedAt: number;
   branch: string;
   removed: boolean;
+  state: "completed";
 }
 
 /**
@@ -241,18 +250,54 @@ export async function cleanupCodexWorkerWorktree(
   }
 
   const repoRoot = await verifyScopedHostRealPath(host.config, scope, scope.root, runtime);
-  const removed =
-    host.config.kind === "ssh"
-      ? await cleanupRemoteWorktree(host, repoRoot, scope, executionId, branch, runtime)
-      : cleanupLocalWorktree(repoRoot, executionId, branch);
-  const cleanedAt = Date.now();
-  const updated = markCodexWorkerWorktreeCleaned(userId, executionId, {
-    cleanedAt,
+  const claimId = randomUUID();
+  const claimedAt = Date.now();
+  const claimed = claimCodexWorkerWorktreeCleanup(userId, executionId, {
+    claimId,
+    cleanedAt: claimedAt,
     branch,
+  });
+  if (!claimed) {
+    if (hasActiveDelegationWorkerReview(userId, delegationId, executionId)) {
+      fail(
+        409,
+        "review_active",
+        "finish or abandon the active Worker review before cleaning its worktree",
+      );
+    }
+    fail(409, "already_cleaned", "another cleanup already claimed this worker worktree");
+  }
+
+  let removed: boolean;
+  try {
+    removed =
+      host.config.kind === "ssh"
+        ? await cleanupRemoteWorktree(host, repoRoot, scope, executionId, branch, runtime)
+        : cleanupLocalWorktree(repoRoot, executionId, branch);
+  } catch (cause) {
+    const errorCode =
+      cause instanceof DelegationWorkerCleanupError
+        ? cause.code
+        : "cleanup_failed";
+    try {
+      finishCodexWorkerWorktreeCleanup(userId, executionId, claimId, {
+        state: "failed",
+        removed: false,
+        errorCode,
+      });
+    } catch {
+      /* the original cleanup failure remains the caller-visible result */
+    }
+    throw cause;
+  }
+
+  const updated = finishCodexWorkerWorktreeCleanup(userId, executionId, claimId, {
+    state: "completed",
     removed,
+    errorCode: null,
   });
   if (!updated) {
-    fail(409, "already_cleaned", "worker worktree cleanup was already recorded");
+    fail(409, "already_cleaned", "worker cleanup claim changed before completion");
   }
-  return { ok: true, cleanedAt, branch, removed };
+  return { ok: true, cleanedAt: claimedAt, branch, removed, state: "completed" };
 }

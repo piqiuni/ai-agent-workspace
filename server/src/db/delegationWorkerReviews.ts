@@ -81,30 +81,39 @@ export interface DelegationWorkerReviewInsert {
 export function insertDelegationWorkerReview(
   input: DelegationWorkerReviewInsert,
   now = Date.now(),
-): DelegationWorkerReviewRow {
-  db.prepare(
-    `INSERT INTO delegation_worker_reviews
-       (id, user_id, delegation_id, execution_id, state, snapshot_hash, tree_hash,
-        source_branch, source_head, worker_branch, worker_base_commit, worker_head,
-        created_at)
-     VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
-    input.id,
-    input.userId,
-    input.delegationId,
-    input.executionId,
-    input.snapshotHash,
-    input.treeHash,
-    input.sourceBranch,
-    input.sourceHead,
-    input.workerBranch,
-    input.workerBaseCommit,
-    input.workerHead,
-    now,
-  );
-  const review = getDelegationWorkerReview(input.userId, input.id);
-  if (!review) throw new Error("delegation Worker review insert was not persisted");
-  return review;
+): DelegationWorkerReviewRow | null {
+  return inImmediateTransaction(() => {
+    const cleanup = db.prepare(
+      `SELECT worktree_cleanup_json FROM delegation_runtime_runs
+       WHERE user_id = ? AND execution_id = ?`,
+    ).get(input.userId, input.executionId) as
+      | { worktree_cleanup_json: unknown }
+      | undefined;
+    if (!cleanup || cleanup.worktree_cleanup_json !== null) return null;
+    db.prepare(
+      `INSERT INTO delegation_worker_reviews
+         (id, user_id, delegation_id, execution_id, state, snapshot_hash, tree_hash,
+          source_branch, source_head, worker_branch, worker_base_commit, worker_head,
+          created_at)
+       VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      input.id,
+      input.userId,
+      input.delegationId,
+      input.executionId,
+      input.snapshotHash,
+      input.treeHash,
+      input.sourceBranch,
+      input.sourceHead,
+      input.workerBranch,
+      input.workerBaseCommit,
+      input.workerHead,
+      now,
+    );
+    const review = getDelegationWorkerReview(input.userId, input.id);
+    if (!review) throw new Error("delegation Worker review insert was not persisted");
+    return review;
+  });
 }
 
 export function getDelegationWorkerReview(
@@ -138,6 +147,23 @@ export function getLatestDelegationWorkerReview(
   return row ? rowToDelegationWorkerReview(row) : null;
 }
 
+export function hasActiveDelegationWorkerReview(
+  userId: string,
+  delegationId: string,
+  executionId: string,
+): boolean {
+  return Boolean(
+    db
+      .prepare(
+        `SELECT 1 FROM delegation_worker_reviews
+         WHERE user_id = ? AND delegation_id = ? AND execution_id = ?
+           AND state IN ('draft', 'confirmed')
+         LIMIT 1`,
+      )
+      .get(userId, delegationId, executionId),
+  );
+}
+
 /**
  * One-shot draft -> confirmed transition. The expected Git identities are part
  * of the CAS predicate so a stale confirmation cannot overwrite a newer review
@@ -146,6 +172,7 @@ export function getLatestDelegationWorkerReview(
 export function confirmDelegationWorkerReview(
   userId: string,
   id: string,
+  executionId: string,
   expected: {
     treeHash: string;
     sourceHead: string;
@@ -158,7 +185,12 @@ export function confirmDelegationWorkerReview(
       `UPDATE delegation_worker_reviews
        SET state = 'confirmed', confirmed_at = ?, error = NULL
        WHERE user_id = ? AND id = ? AND state = 'draft'
-         AND tree_hash = ? AND source_head = ? AND worker_head = ?`,
+         AND tree_hash = ? AND source_head = ? AND worker_head = ?
+         AND NOT EXISTS (
+           SELECT 1 FROM delegation_runtime_runs
+           WHERE user_id = ? AND execution_id = ?
+             AND worktree_cleanup_json IS NOT NULL
+         )`,
     ).run(
       now,
       userId,
@@ -166,6 +198,8 @@ export function confirmDelegationWorkerReview(
       expected.treeHash,
       expected.sourceHead,
       expected.workerHead,
+      userId,
+      executionId,
     );
     return Number(result.changes) === 1
       ? getDelegationWorkerReview(userId, id)

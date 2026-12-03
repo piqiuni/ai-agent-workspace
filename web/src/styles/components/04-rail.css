@@ -459,6 +459,18 @@
   color: var(--muted);
 }
 
+.session-delegations {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-family: var(--mono-font);
+  font-size: 10px;
+}
+
 .session-time {
   white-space: nowrap;
 }

@@ -53,5 +53,6 @@ export const rail = {
   'rail.session.unknown': 'Unknown',
   'rail.session.internal': 'internal',
   'rail.session.inheritedArchive': 'Archived with an ancestor session',
+  'rail.session.delegations': '{count} delegations',
   'rail.host.allHosts': 'All hosts',
 } as const;

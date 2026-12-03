@@ -17,6 +17,7 @@ import {
 } from './TranscriptItem';
 import { EmptyState, IconButton } from './ui';
 import { useT } from '../i18n/store';
+import { SessionRelationSection } from './worker/SessionRelationSection';
 
 const TEXTUAL =
   /\.(txt|md|markdown|json|jsonl|log|py|ts|tsx|js|jsx|css|html|sh|ps1|yml|yaml|toml|ini|cfg|csv|tsv|xml|sql|go|rs|c|cc|cpp|h|hpp|java|rb|php|env)$/i;
@@ -33,6 +34,7 @@ export function ArtifactPanel({
   preview,
   onClearPreview,
   onOpenMedia,
+  onOpenSession,
 }: {
   session: SessionSummary | null;
   structure: TurnView[];
@@ -45,6 +47,7 @@ export function ArtifactPanel({
   preview: MediaRef | null;
   onClearPreview: () => void;
   onOpenMedia: (media: MediaRef) => void;
+  onOpenSession?: (hostId: string, sessionId: string) => void;
 }) {
   const { t } = useT();
   const [text, setText] = useState('');
@@ -187,6 +190,14 @@ export function ArtifactPanel({
               {session.cwd ? <span title={session.cwd}>{basename(session.cwd)}</span> : null}
             </div>
           </div>
+        ) : null}
+
+        {session?.identityKey ? (
+          <SessionRelationSection
+            identityKey={session.identityKey}
+            delegationCount={session.delegationCount ?? 0}
+            onOpenSession={onOpenSession}
+          />
         ) : null}
 
         {count === 0 ? (

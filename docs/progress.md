@@ -5,15 +5,15 @@
 | 里程碑 | 状态 | 摘要 |
 | --- | --- | --- |
 | M0 · 开发底座 | Done | Hub API 回归基线、稳定实体身份与资源基线完成。 |
-| M1 · Windows 桌面核心 | In Progress | WP2.7 Done；Tauri 壳、Gateway sidecar、真实桌面首启与 0.1.30 安装态验收通过。关闭门禁只剩注册式安装/升级/卸载、全新用户/VM 与签名包的现场验收；这些验收不阻塞工程继续推进。 |
+| M1 · Windows 桌面核心 | In Progress | WP2.6 Done、WP2.7 Done；Tauri 壳、Gateway sidecar、真实桌面首启与 0.1.30 安装态验收通过。关闭门禁只剩注册式安装/升级/卸载、全新用户/VM 与签名包的现场验收；这些验收不阻塞工程继续推进。 |
 | M2 · Gateway 与远程入口 | In Progress | WP3.7 Done，WP5.2d D0 Done，WP6 Done；SSH Host、服务代理、审批收件箱、遥测、PWA 壳与持久配对 intent 已落地。关闭门禁只剩真实 Tier-2、真实外部模型和远程入口现场验收；WP6 已明确无通用 retry、无 merge/apply 权限。 |
-| M3 · 跨 CLI 编排 | In Progress | WP8.8 Done，WP10 Done；只读 `@`、委派审查/队列投影、runtime 合同和受限入口已实现。关闭门禁只剩真实主机的多机隔离验收；WP9 仍在 Review。 |
+| M3 · 跨 CLI 编排 | In Progress | WP8.8 Done，WP9 Done，WP10 Done；只读 `@`、委派审查/队列投影、runtime 合同和受限入口已实现。关闭门禁只剩真实主机的多机隔离验收与 WP8 计划评审/调度后续切片。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 当前实现事实：WP2.7、WP3.7、WP8.8、WP10、WP6 Done；WP5.2d D0 Done。ADR 0022 Option A 已接受（无通用 retry），ADR 0019 边界保持（审查与预检只读，无 merge/apply 权限）。
-- 回归基线：自动发现 146 个测试文件，`npm test` 919/919；typecheck、build（主 chunk 276.57 kB，TasksDialog 14.61 kB，DelegationReviewDialog 24.30 kB）与 `npm run smoke:delegation-review`（1440px/390px/820px）通过。
+- 当前实现事实：WP2、WP2.7、WP3.7、WP8.8、WP9、WP10、WP6 Done；WP5.2d D0 Done。ADR 0022 Option A 已接受（无通用 retry）。ADR 0019 边界：人工审查 → 快照确认 → 候选分支 → 显式放弃/清理；真实 merge/push 仍由人工 Git 执行。
+- 回归基线：自动发现 148 个测试文件，`npm test` 937/937；typecheck、build（主 chunk 277.22 kB，`SessionRelationSection` 懒加载 12.68 kB）通过；未构建安装包/MSI/NSIS。
 - 交付事实：当前最新候选为 `0.1.52`（HEAD `7f23c19`），MSI 隔离验收 14/14；未签名、未注册安装，不是正式 Release。已注册安装基线仍是 `0.1.30`。证据见 `artifacts/windows-0.1.52-20261203/msi-acceptance.json`。
-- 工程主线：WP5.2d D1 owner approve/deny/revoke 与 Rust device identity/IPC 尚未实现；WP6 已关闭，任务中心不提供通用 retry，DelegationReviewDialog 只展示应用预检。
+- 工程主线：WP5.2d D1 owner approve/deny/revoke 与 Rust device identity/IPC 尚未实现；WP2/WP6/WP9 已关闭，Issue #9（WP8）继续开放。
 - 安全边界：候选分支不直接 merge；真实 Tier-2 只能使用专用隔离 profile；任务重试不重放旧 RPC/turn/命令/审批，失败或未知任务必须新建执行身份；任务读取不写 queue/runtime 行、不发 Provider RPC。
 
 ## 待用户低频真机验收
@@ -27,6 +27,25 @@
 - 签名安装包及签名后的安装态验收。
 
 ## 最近进度
+
+- 2026-12-04 WP2 关闭（Issue #3）与 WP9 收口（Issue #10）：
+  - WP2.6 新增只读 `GET /api/sessions/relations?identityKey=...`：只读 SQLite
+    当前用户关系邻域，复用 Hub availability evidence，不打开 Host、不做 Provider
+    RPC；离线 Host 不阻塞关系读取。归档仍是 Hub 元数据，不向 CLI 发送或伪造
+    archive 命令；父子/委派来源解析区分 `bound | unbound | invalid`，畸形或已失去
+    归属的链接不冒充活动会话。
+  - 会话索引新增有界 `delegationCount`（单次分组读取上限 1000）；任务投影为
+    每条委派附带来源会话与归档状态，不复制归档链接。UI 将 CodexWorkerPanel
+    拆入 `web/src/components/worker/*`，新增懒加载 `SessionRelationSection`
+    （12.68 kB），Rail 显示委派徽标；来源已归档/离线/不可达时禁用导航并给出原因。
+  - WP9 cleanup 改为原子 claim（`pending → completed | failed`，带 `claimId`），
+    只允许 terminal Worker；draft/confirmed 审查阻止清理，`candidate_created`
+    可清理；审查确认在清理 claim 后拒绝；候选分支 ref 与审查 receipt 在清理后
+    保留。SSH 候选分支明确 `platform_unsupported`，不创建本地假 ref。
+  - ADR 0019 边界保持：人工审查 → 快照确认 → `aiaw/candidate-*` 分支 →
+    显式放弃/清理；不自动 merge/apply/push，不推进 source checkout。
+  - 回归 148 文件 937/937；typecheck、build（主 chunk 277.22 kB）通过；未构建
+    MSI/NSIS。Linux + Windows CI 由本次提交的 GitHub Actions 复核。
 
 - 2026-12-04 WP6 关闭（Issue #7）：
   - WP6.3 负向回归：`offline`、`stopped`、`outcome_unknown` 行不产生 retry/cancel

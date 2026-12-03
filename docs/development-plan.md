@@ -2,22 +2,25 @@
 
 - 更新时间：2026-12-04
 - 状态（2026-12-04）：M0 Done · M1 In Progress · M2 In Progress · M3 In Progress · M4 Backlog。
-- 回归：自动发现 146 个测试文件，`npm test` 919/919，主 chunk 276.57 kB；
-  typecheck、build 与 `npm run smoke:delegation-review`（1440/390/820）通过；
+- 回归：自动发现 148 个测试文件，`npm test` 937/937，主 chunk 277.22 kB，
+  `SessionRelationSection` 懒加载 12.68 kB；typecheck、build 与
+  `npm run smoke:delegation-review`（1440/390/820）通过；未构建安装包；
   0.1.30 已注册安装并完成 14/14 + 13/13 + 安装态 UI/性能验收，0.1.52 候选包
   隔离验收 14/14。
 - CI/test 确定性：approval-inbox smoke 改为自包含项目 import/seed、固定 locale、
   当前选择器与状态转换等待；API tests 使用 OS-assigned ephemeral ports；
   i18n audit 使用精确 `PATH_LITERALS` allowlist。Linux + Windows CI 通过。
-- 已完成收口：WP2.7 Done、WP3.7 Done、WP8.8 Done、WP10 Done、WP5.2d D0 Done、
-  WP6 Done。ADR 0022 Option A 已接受（无通用任务 retry），ADR 0019 边界保持
-  （审查与候选分支只读，无 merge/apply 权限）。
+- 已完成收口：WP2 Done、WP2.7 Done、WP3.7 Done、WP8.8 Done、WP9 Done、
+  WP10 Done、WP5.2d D0 Done、WP6 Done。ADR 0022 Option A 已接受（无通用
+  任务 retry），ADR 0019 边界保持（人工审查 → 快照确认 → 候选分支 →
+  显式放弃/清理；真实 merge/push 由人工 Git 执行）。
   三阶段边界见 [ADR 0017](adr/0017-acp-adapter-and-gateway-worker-dispatch.md)。
 - 详情：[docs/progress.md](progress.md)（当前状态/阻塞/下一步）、[docs/adr/](adr/)（设计取舍）。
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 - 历史补充（截至 2026-12-02）：新增真实 WebSocket `HostConnection(kind: "ws")` native lifecycle fixture，覆盖 initialize、`codex/native/start|events|collect|cancel`、method-missing 和断线 `outcome_unknown`；API fixture 进一步覆盖显式 `providers: ["codex"]` 的 WS Host 从 dispatch confirmation 到 runtime start、events/collect、状态查询和终态 cancel 拒绝；新增独立的 `HostConnection.subscribeObserved()` 只读观察通道，验证通知脱敏、未知方法丢弃、取消订阅、listener 隔离和断线重连后的连接代次边界；新增测试专用 deterministic event-stream fixture，通过固定顺序的 `turn/started`、`item/started`、`item/completed`、`turn/completed` 验证 server-push 观察路径、错误/绝对路径脱敏和 raw/observed 通道边界；新增前端 `codexObserver.ts` 只读消费 helper，严格校验 descriptor 白名单、重连重新握手和事件投影；新增 `smoke:ssh-observer` 的 Tier-2 只读隔离 preflight，远端仅检查隔离目录、分支和 `codex --version`，明确输出 `protocol=unavailable`，不启动 app-server；新增 `smoke:local-observer`，在临时 `CODEX_HOME` 下真实启动本机 Codex app-server，仅执行 `initialize`、`initialized`、`thread/list`，不发模型请求或写入会话；新增 `smoke:local-turn-observer`，在同样隔离的真实 app-server 上由测试 harness 使用 loopback synthetic model 触发一次受控 turn，再由生产 observer parser 验证四类 turn/item 通知、bounded projection 和绝对路径脱敏；仍不代表真实外部模型或 SSH Tier-2 已完成。
-- 最新回归：`npm test` 146 文件 919/919（工作树）、`npm run typecheck`、
-  `npm run build`（主 chunk 276.57 kB）与 `npm run smoke:delegation-review`
+- 最新回归：`npm test` 148 文件 937/937（工作树）、`npm run typecheck`、
+  `npm run build`（主 chunk 277.22 kB，`SessionRelationSection` 懒加载
+  12.68 kB）与 `npm run smoke:delegation-review`
   （1440px/390px/820px）通过。
 
 ## GitHub 跟踪
@@ -288,7 +291,7 @@ shell launch 报告 `unsupported`，因为产品数据目录固定，脚本无 `
 
 ## WP2 · 项目优先的会话工作台
 
-**优先级：P0。依赖：WP0.3–WP0.4。**
+**优先级：P0。依赖：WP0.3–WP0.4。状态：Done（2026-12-04，WP2.1–WP2.7）。**
 
 - [x] WP2.1 左侧全局导航改为项目优先；项目内展示会话，Host/Provider 以徽标、筛选和详情呈现。
 - [x] WP2.2 支持一个逻辑项目关联多个 Host Workspace、路径、分支与 Worktree。
@@ -331,9 +334,27 @@ harness 确认 hover 前后会话时间元素位置不变；全量测试随后�
 `git diff --check`；截图保存在忽略目录 `artifacts/ui-snapshots-20261201-next/`。
 未验证物理触控或已安装 Windows App。此视觉切片属于 WP2.4a，不改变 WP2 总项状态。
 - [x] WP2.5 Codex 同 Host 原生 fork 使用原生能力；跨 Host/Provider 的 Codex 与 AGY 分支使用带来源关系、可审查快照的上下文分支。
-- [ ] WP2.6 父子会话、委派任务和归档状态一致联动；归档级联与离线状态需明确，未完成的远端委派操作不得假报成功。
+- [x] WP2.6 父子会话、委派任务和归档状态一致联动；归档级联与离线状态需明确，未完成的远端委派操作不得假报成功。
 
 WP2.6 边界：归档是 Hub 元数据，Host 离线时也可确定地更新；不向 CLI 发送未确认支持的 archive 命令。父子 fork 的级联归档由 Hub 关系图追踪，取消归档不覆盖子会话自己的归档选择。离线委派队列与 pending-settle 属于 WP8 的真实委派运行时，不在没有委派执行器时伪造任务。
+
+**WP2.6 验收结果（2026-12-04）：**
+
+- 新增只读 `GET /api/sessions/relations?identityKey=...`：当前用户、严格
+  identity 解析、只读 SQLite 关系邻域；availability 复用既有 Hub evidence，
+  不打开 Host、不做 Provider RPC，离线 Host 不阻塞关系读取。归档仍只写 Hub
+  元数据，不向 CLI 发送或伪造 archive。
+- 来源解析区分 `bound | unbound | invalid`；畸形/失去归属的绑定永不显示为活动
+  来源。会话索引新增有界 `delegationCount`（单次分组读取上限 1000）；任务
+  投影为委派附加 `sourceConversationId/sourceResolution/sourceArchived`，不复制
+  归档链接。回归覆盖 A→B→C 归档链、多根组合、子会话自身归档不被覆盖、
+  委派来源投影、invalid/unbound 与离线零 RPC。
+- UI 将 CodexWorkerPanel 拆入 `web/src/components/worker/*`，新增懒加载
+  `SessionRelationSection`；来源已归档/离线/不可达时禁用导航并解释原因；
+  Rail 显示委派数量徽标。无伪委派队列、无自动 archive RPC。
+- 验证：148 文件 937/937；typecheck、build（主 chunk 277.22 kB，
+  `SessionRelationSection` 12.68 kB）通过；未构建安装包。Issue #3 与 Project
+  卡转为 Done。
 
 **验收：**一个项目下可辨认不同 CLI 和机器的会话；跨 CLI 分支能回到源会话；归档和失败状态不会在侧栏漂浮；搜索可按项目、Provider、Host、状态筛选。
 
@@ -1031,9 +1052,10 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
 
 ## WP9 · Worktree 和写权限隔离
 
-**优先级：P2。依赖：WP6、WP8。状态：Review（并行隔离已验收，真实 merge/apply 仍未开放）。**
+**优先级：P2。依赖：WP6、WP8。状态：Done（2026-12-04；ADR 0019 人工审查
+边界，真实 merge/push 仍由人工 Git 执行）。**
 
-- [ ] WP9.1 每个可写子任务建立独立 Git Worktree/branch；运行前确认仓库与目标路径。
+- [x] WP9.1 每个可写子任务建立独立 Git Worktree/branch；运行前确认仓库与目标路径。
 - [x] WP9.1a local fixture Worktree/branch：执行前确认 verified Git root；worktree 固定落在 Hub 数据目录，branch/commit/路径写入 receipt；不支持 SSH/WS/Agent Host。
 - [x] WP9.1b local writable Codex Worker Worktree：`workspace/full` 委派在
   `CODEX_HUB_DATA/delegation-worktrees/worker-<execution>` 创建独立
@@ -1058,7 +1080,8 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
   `dependencies_missing`；`unit` 明确 `unsupported`，不把全量测试伪装为局部验收。
   receipt 有界持久化并显示依赖来源。
 - [x] WP9.3a 委派 execution receipt 审查契约：`HubClient` 增加只读 delegation/execution 读取与纯投影函数；前端单测覆盖 receipt、失败现场、cleanup 与缺失 execution；独立 lint/unit 执行仍属于 WP9.3。
-- [ ] WP9.4 支持人工审查、合并/应用、放弃和清理；保留失败现场与操作日志。
+- [x] WP9.4 支持人工审查、候选分支、放弃和清理；保留失败现场与操作日志。真实
+  merge/apply/push 按 ADR 0019 保持人工 Git 边界。
 - [x] WP9.4a 显式 execution cleanup：只允许 terminal run，重新校验 worktree 路径，
   删除已注册的独立 worktree 与 `aiaw/delegation-*` branch，记录幂等 cleanup
   状态；不包含人工审查、merge/apply、放弃或 Provider 调用。
@@ -1076,6 +1099,11 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
   只允许 terminal Worker、重新校验 Host/Workspace/verified root，路径由 execution id
   派生；本地与 SSH 均删除 Worktree+branch，持久化 `worktree_cleanup_json`，
   二次清理返回 `already_cleaned`。UI 提供显式「清理 Worktree」。
+- [x] WP9.4f cleanup/review 竞争收敛：清理在触碰 Git 前以 SQLite CAS 写入
+  `pending` claim（`claimId` + 时间戳），并发清理只有一个赢家；draft/confirmed
+  审查阻止 claim，`candidate_created` 允许清理；审查确认在已有 cleanup claim 后
+  拒绝。完成/失败只更新同一 claim，候选 `aiaw/candidate-*` ref 与审查 receipt
+  在清理后仍可读；SSH 候选明确 `platform_unsupported`，不创建假 ref。
 - [x] WP9.5 同一文件或目录有依赖的任务串行调度；独立任务可并行。
 - [x] WP9.5b 依赖/冲突感知的连续调度：连续 supervisor 使用纯 scheduler 按
   `dependsOn` 队列合同筛选 ready 任务，按创建时间排序，每个 Host/Workspace
@@ -1084,6 +1112,12 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
 - [x] WP9.5a 依赖串行可见合同：队列投影按直接依赖是否 terminal 标记 blocked/ready，并把 queued/running 标为 active、canceled/expired/失败/完成标为 terminal；只作为可观察 contract，不自动排队、不合并、不复用 Worktree。
 
 **验收：**两个独立任务并行时互不改写同一工作目录；用户可先审 Diff 再合并；崩溃后任务状态可恢复。
+
+**WP9 收口（2026-12-04，Issue #10）：** 独立 Worktree/branch、写权限隔离、
+Diff/检查、不可变审查快照、候选分支、原子清理与依赖调度均已验收。ADR 0019
+明确本期只到「人工审查 → 快照确认 → 候选分支 → 显式放弃/清理」；实际
+merge/push 与 source checkout 推进仍是人工 Git 操作，真实 Tier-2 仍是发布门禁。
+回归 148 文件 937/937；typecheck、build（主 chunk 277.22 kB）通过；未构建安装包。
 
 ## WP10 · Markdown 项目记忆
 
@@ -1190,10 +1224,10 @@ UI、API 契约测试和 Provider capability 梳理可以并行；跨机器引�
 
 截至 2026-12-04 的真实状态：
 
-1. 已完成：WP2.7、WP3.7、WP8.8、WP10、WP6 Done；WP5.2d D0 持久配对 intent/request Done。M1/M2/M3 继续 In Progress，关闭门禁以真机验收为主，不阻塞后续工程切片。
+1. 已完成：WP2、WP2.7、WP3.7、WP8.8、WP9、WP10、WP6 Done；WP5.2d D0 持久配对 intent/request Done。M1/M2/M3 继续 In Progress，关闭门禁以真机验收为主，不阻塞后续工程切片。
 2. WP6.3 Done：ADR 0022 Option A 被接受，不提供通用任务重试。`offline`/`outcome_unknown` 负向回归、任务读取零写/零 RPC 和 API/UI `allowedActions` 已验收。
 3. WP6.4 Done：保留只读 Diff 与人工确认 preflight；`executionAuthority: none`，无 merge/apply 按钮或写路由。真实 human-confirmed merge/apply 仍属 ADR 0019 未开放的后续边界。
-4. WP9：保持 Review；Worktree 双 Worker、Diff、清理和依赖调度已有隔离验收，真实 merge/apply 仍不开放。WP5.2d D1 owner approve/deny/revoke 与 Rust device identity/IPC 是后续切片。
+4. WP9 Done（Issue #10）：Worktree 双 Worker、Diff、原子清理、不可变审查快照、候选分支与依赖调度已验收；ADR 0019 边界保持，真实 merge/push 仍由人工 Git 执行。WP8（Issue #9）继续开放。WP5.2d D1 owner approve/deny/revoke 与 Rust device identity/IPC 是后续切片。
 5. 真机验收低频执行：注册式 MSI/NSIS 安装/升级/卸载与全新 VM、真实外部模型、Tier-2 `zgca_pro6000`、真实 TUI bracketed-paste、签名包。Tier-2 必须使用专用非 root 账户、独立凭据/`CODEX_HOME`/workspace/branch/SSH key/profile 和临时 app-server；WSL 继续作为确定性 Tier-1 fixture。
 
 技术前置保持不变：WP3.1 只接受只读、版本化的 Codex observer/event-stream 证据；WP8.3d 在真实协议 inventory 前保持 fail closed；SSH PTY 只允许远端 loopback app-server + SSH 本地端口转发，server-request、owner/handoff 断连与 Gateway 强杀/重启未验收前不开放远端 PTY。

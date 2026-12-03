@@ -2064,6 +2064,8 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                   onClose={() => setArtifactOpen(false)}
                   activeHostId={selectedHostId}
                   activeSessionId={selectedSessionId}
+                  activeIdentityKey={session?.identityKey ?? null}
+                  onOpenSession={selectSession}
                 />
               )}
             />
@@ -2136,6 +2138,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                   onApprovalDecision={(approval: ApprovalEvent, decision: ApprovalDecision) =>
                     void decideApproval(approval, decision)
                   }
+                  onOpenSession={selectSession}
                   onClose={() => setArtifactOpen(false)}
                 />
               )}

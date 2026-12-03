@@ -439,6 +439,43 @@ try {
   await page.screenshot({ path: screenshot390 });
   assert.deepEqual(errors, []);
 
+  const beforeCleanup = await call(
+    `${url}/api/delegations/${delegationId}/worker/${executionId}/review`,
+  );
+  assert.equal(beforeCleanup.status, 200);
+  if (["draft", "confirmed"].includes(beforeCleanup.body.review.state)) {
+    const abandoned = await call(
+      `${url}/api/delegations/${delegationId}/worker/${executionId}/review/abandon`,
+      { method: "POST", body: { reviewId: beforeCleanup.body.review.id } },
+    );
+    assert.equal(abandoned.status, 200, JSON.stringify(abandoned.body));
+    assert.equal(abandoned.body.review.state, "abandoned");
+  }
+
+  const cleanupResponse = await call(
+    `${url}/api/delegations/${delegationId}/worker/${executionId}/worktree`,
+    { method: "DELETE" },
+  );
+  assert.equal(cleanupResponse.status, 200, JSON.stringify(cleanupResponse.body));
+  assert.equal(cleanupResponse.body.state, "completed");
+  assert.equal(cleanupResponse.body.removed, true);
+  assert.equal(
+    existsSync(path.join(dataDir, "delegation-worktrees", `worker-${executionId}`)),
+    false,
+  );
+  assert.equal(branchExists(latest.body.review.candidateBranch), true);
+  assert.equal(
+    git(workspace, ["cat-file", "-e", `${latest.body.review.candidateCommit}^{commit}`], true)
+      .status,
+    0,
+  );
+  const postCleanupReview = await call(
+    `${url}/api/delegations/${delegationId}/worker/${executionId}/review`,
+  );
+  assert.equal(postCleanupReview.status, 200);
+  assert.equal(postCleanupReview.body.review.id, beforeCleanup.body.review.id);
+  assert.equal(postCleanupReview.body.review.state, beforeCleanup.body.review.state === "draft" ? "abandoned" : beforeCleanup.body.review.state);
+
   await context.close();
   await browser.close();
   browser = null;
@@ -448,7 +485,7 @@ try {
   hub = null;
   assert.equal(exit[0], 0, "Gateway should exit cleanly");
   console.log(
-    `Worker review UI smoke passed: ${latest.body.review.candidateBranch}; screenshots ${screenshot1440}, ${screenshot390}`,
+    `Worker review UI smoke passed: ${latest.body.review.candidateBranch} survived cleanup; screenshots ${screenshot1440}, ${screenshot390}`,
   );
 } finally {
   if (browser) await browser.close().catch(() => {});

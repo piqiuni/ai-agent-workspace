@@ -2,6 +2,7 @@ import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import {
   listDelegationRuntimeRuns,
+  listDelegations,
   listHostEvents,
   listHosts,
   listQueuedMessageIntents,
@@ -14,6 +15,7 @@ import { agentHostState } from "../agents.js";
 import { observedConnectionFor, pendingRequestsSnapshotFor } from "../hub.js";
 import { classifyServerRequest } from "../requestInventory.js";
 import { cachedSummary } from "../sessions.js";
+import { projectDelegationSources } from "../sessionRelations.js";
 import {
   TASK_KINDS,
   TASK_STATES,
@@ -80,6 +82,7 @@ export function availabilityForHost(
 
 function allTaskItems(userId: string, now: number): TaskItem[] {
   const hosts = listHosts(userId);
+  const hostMap = new Map(hosts.map((host) => [host.id, host]));
   const availability = new Map(
     hosts.map((host) => [host.id, availabilityForHost(userId, host, now)]),
   );
@@ -120,6 +123,11 @@ function allTaskItems(userId: string, now: number): TaskItem[] {
     }),
     pendingApprovals,
     delegationRuns: listDelegationRuntimeRuns(userId),
+    delegationSources: projectDelegationSources(
+      userId,
+      listDelegations(userId),
+      hostMap,
+    ),
     titleForThread: (hostId, threadId) =>
       cachedSummary(hostId, threadId)?.title ?? null,
   });

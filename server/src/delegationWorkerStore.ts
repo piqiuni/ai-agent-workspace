@@ -19,10 +19,21 @@ import type {
 
 export const CODEX_WORKER_ADAPTER_VERSION = "codex-exec-worker-v1";
 
+export const CODEX_WORKER_WORKTREE_CLEANUP_STATES = [
+  "pending",
+  "completed",
+  "failed",
+] as const;
+export type CodexWorkerWorktreeCleanupState =
+  (typeof CODEX_WORKER_WORKTREE_CLEANUP_STATES)[number];
+
 export interface CodexWorkerWorktreeCleanup {
   cleanedAt: number;
   branch: string;
   removed: boolean;
+  state?: CodexWorkerWorktreeCleanupState;
+  claimId?: string;
+  errorCode?: string | null;
 }
 
 export interface CodexWorkerRun {
@@ -66,6 +77,14 @@ function parseWorktreeCleanup(value: unknown): CodexWorkerWorktreeCleanup | null
     const parsed = JSON.parse(String(value)) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
     const record = parsed as Record<string, unknown>;
+    const state =
+      record.state === undefined ? "completed" : String(record.state);
+    const claimId =
+      record.claimId === undefined ? undefined : String(record.claimId);
+    const errorCode =
+      record.errorCode === undefined || record.errorCode === null
+        ? null
+        : String(record.errorCode);
     if (
       typeof record.cleanedAt !== "number" ||
       !Number.isSafeInteger(record.cleanedAt) ||
@@ -73,7 +92,16 @@ function parseWorktreeCleanup(value: unknown): CodexWorkerWorktreeCleanup | null
       typeof record.branch !== "string" ||
       record.branch.length === 0 ||
       record.branch.length > 256 ||
-      typeof record.removed !== "boolean"
+      typeof record.removed !== "boolean" ||
+      !CODEX_WORKER_WORKTREE_CLEANUP_STATES.includes(
+        state as CodexWorkerWorktreeCleanupState,
+      ) ||
+      (claimId !== undefined &&
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          claimId,
+        )) ||
+      (errorCode !== null &&
+        (errorCode.length > 80 || !/^[a-z0-9_]+$/.test(errorCode)))
     ) {
       return null;
     }
@@ -81,9 +109,49 @@ function parseWorktreeCleanup(value: unknown): CodexWorkerWorktreeCleanup | null
       cleanedAt: record.cleanedAt,
       branch: record.branch,
       removed: record.removed,
+      state: state as CodexWorkerWorktreeCleanupState,
+      ...(claimId === undefined ? {} : { claimId }),
+      errorCode,
     };
   } catch {
     return null;
+  }
+}
+
+function worktreeCleanupJson(cleanup: CodexWorkerWorktreeCleanup): string {
+  return JSON.stringify({
+    cleanedAt: cleanup.cleanedAt,
+    branch: cleanup.branch,
+    removed: cleanup.removed,
+    ...(cleanup.state === undefined
+      ? { state: "completed" }
+      : { state: cleanup.state }),
+    ...(cleanup.claimId === undefined ? {} : { claimId: cleanup.claimId }),
+    ...(cleanup.errorCode === undefined ? {} : { errorCode: cleanup.errorCode }),
+  });
+}
+
+function assertWorktreeCleanupMetadata(
+  cleanup: CodexWorkerWorktreeCleanup,
+): void {
+  if (
+    !Number.isSafeInteger(cleanup.cleanedAt) ||
+    cleanup.cleanedAt <= 0 ||
+    !cleanup.branch ||
+    cleanup.branch.length > 256 ||
+    typeof cleanup.removed !== "boolean" ||
+    (cleanup.state !== undefined &&
+      !CODEX_WORKER_WORKTREE_CLEANUP_STATES.includes(cleanup.state)) ||
+    (cleanup.claimId !== undefined &&
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        cleanup.claimId,
+      )) ||
+    (cleanup.errorCode !== undefined &&
+      cleanup.errorCode !== null &&
+      (cleanup.errorCode.length > 80 ||
+        !/^[a-z0-9_]+$/.test(cleanup.errorCode)))
+  ) {
+    throw new RangeError("invalid worktree cleanup metadata");
   }
 }
 
@@ -355,14 +423,7 @@ export function markCodexWorkerWorktreeCleaned(
   executionId: string,
   cleanup: CodexWorkerWorktreeCleanup,
 ): CodexWorkerRun | null {
-  if (
-    !Number.isSafeInteger(cleanup.cleanedAt) ||
-    cleanup.cleanedAt <= 0 ||
-    !cleanup.branch ||
-    cleanup.branch.length > 256
-  ) {
-    throw new RangeError("invalid worktree cleanup metadata");
-  }
+  assertWorktreeCleanupMetadata(cleanup);
   const result = db.prepare(
     `UPDATE delegation_runtime_runs
      SET worktree_cleanup_json = ?
@@ -370,17 +431,119 @@ export function markCodexWorkerWorktreeCleaned(
        AND state IN ('succeeded', 'failed', 'canceled', 'outcome_unknown')
        AND worktree_cleanup_json IS NULL`,
   ).run(
-    JSON.stringify({
-      cleanedAt: cleanup.cleanedAt,
-      branch: cleanup.branch,
-      removed: cleanup.removed,
-    }),
+    worktreeCleanupJson(cleanup),
     userId,
     executionId,
     CODEX_WORKER_ADAPTER_VERSION,
   );
   if (Number(result.changes) !== 1) return null;
   return getCodexWorkerRun(userId, executionId);
+}
+
+/**
+ * Claim one cleanup before touching Git. The SQL predicate is the single winner
+ * for concurrent cleanup calls and refuses a draft/confirmed review that could
+ * still be confirmed or exported as a candidate.
+ */
+export function claimCodexWorkerWorktreeCleanup(
+  userId: string,
+  executionId: string,
+  claim: {
+    claimId: string;
+    cleanedAt: number;
+    branch: string;
+  },
+): CodexWorkerRun | null {
+  assertWorktreeCleanupMetadata({
+    ...claim,
+    removed: false,
+    state: "pending",
+  });
+  return inImmediateTransaction(() => {
+    const result = db.prepare(
+      `UPDATE delegation_runtime_runs
+       SET worktree_cleanup_json = ?
+       WHERE user_id = ? AND execution_id = ? AND adapter_version = ?
+         AND state IN ('succeeded', 'failed', 'canceled', 'outcome_unknown')
+         AND worktree_cleanup_json IS NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM delegation_worker_reviews
+           WHERE user_id = ? AND execution_id = ?
+             AND state IN ('draft', 'confirmed')
+         )`,
+    ).run(
+      worktreeCleanupJson({
+        ...claim,
+        removed: false,
+        state: "pending",
+      }),
+      userId,
+      executionId,
+      CODEX_WORKER_ADAPTER_VERSION,
+      userId,
+      executionId,
+    );
+    return Number(result.changes) === 1
+      ? getCodexWorkerRun(userId, executionId)
+      : null;
+  });
+}
+
+/** Finish a cleanup claim with a bounded, path-free receipt. */
+export function finishCodexWorkerWorktreeCleanup(
+  userId: string,
+  executionId: string,
+  claimId: string,
+  outcome: {
+    state: "completed" | "failed";
+    removed: boolean;
+    errorCode?: string | null;
+  },
+): CodexWorkerRun | null {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(claimId)) {
+    throw new RangeError("invalid worktree cleanup claim");
+  }
+  return inImmediateTransaction(() => {
+    const row = db.prepare(
+      `SELECT worktree_cleanup_json FROM delegation_runtime_runs
+       WHERE user_id = ? AND execution_id = ? AND adapter_version = ?`,
+    ).get(userId, executionId, CODEX_WORKER_ADAPTER_VERSION) as
+      | { worktree_cleanup_json: unknown }
+      | undefined;
+    if (!row) return null;
+    const pending = parseWorktreeCleanup(row.worktree_cleanup_json);
+    if (
+      !pending ||
+      pending.state !== "pending" ||
+      pending.claimId !== claimId
+    ) {
+      return null;
+    }
+    const cleanup: CodexWorkerWorktreeCleanup = {
+      cleanedAt: pending.cleanedAt,
+      branch: pending.branch,
+      removed: outcome.removed,
+      state: outcome.state,
+      claimId,
+      errorCode: outcome.errorCode ?? null,
+    };
+    assertWorktreeCleanupMetadata(cleanup);
+    const result = db.prepare(
+      `UPDATE delegation_runtime_runs
+       SET worktree_cleanup_json = ?
+       WHERE user_id = ? AND execution_id = ? AND adapter_version = ?
+         AND worktree_cleanup_json = ?`,
+    ).run(
+      worktreeCleanupJson(cleanup),
+      userId,
+      executionId,
+      CODEX_WORKER_ADAPTER_VERSION,
+      String(row.worktree_cleanup_json),
+    );
+    return Number(result.changes) === 1
+      ? getCodexWorkerRun(userId, executionId)
+      : null;
+  });
 }
 
 /**

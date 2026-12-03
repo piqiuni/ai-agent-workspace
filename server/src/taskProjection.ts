@@ -7,6 +7,10 @@ import type {
 import type { DelegationRuntimeRun } from "./delegationRuntime.js";
 import { conversationIdentityKey, type ProviderId } from "./contracts.js";
 import { redactAbsolutePaths } from "./probe.js";
+import type {
+  SessionRelationEndpoint,
+  SessionRelationResolution,
+} from "./sessionRelationsContract.js";
 
 /**
  * Read-only projection of the workbench's persisted task evidence.
@@ -71,6 +75,15 @@ export interface TaskItem {
   hostName: string;
   conversationId?: string;
   nativeId?: string;
+  /**
+   * Delegation rows carry a bounded source binding. The source conversation is
+   * intentionally a separate axis: its archive state never changes this task's
+   * persisted runtime state or target Host availability.
+   */
+  sourceConversationId?: string;
+  sourceResolution?: SessionRelationResolution;
+  sourceArchived?: boolean;
+  sourceArchivedByUnresolved?: boolean;
   startedAt?: number;
   updatedAt: number;
   endedAt?: number;
@@ -117,6 +130,8 @@ export interface TaskProjectionInput {
   /** Live pending approvals with a stable Host/thread/turn identity. */
   pendingApprovals?: TaskPendingApproval[];
   delegationRuns: DelegationRuntimeRun[];
+  /** Keyed by delegation ID. Missing entries project no source binding. */
+  delegationSources?: Map<string, SessionRelationEndpoint>;
   /** Conversation title lookup. Implementations must not expose prompts. */
   titleForThread?: (hostId: string, threadId: string) => string | null;
 }
@@ -557,6 +572,15 @@ export function projectTasks(input: TaskProjectionInput): TaskItem[] {
       allowedActions: delegationActions(run),
     };
     if (run.nativeRunId) item.nativeId = run.nativeRunId;
+    const delegationSource = input.delegationSources?.get(run.delegationId);
+    if (delegationSource) {
+      item.sourceResolution = delegationSource.resolution;
+      if (delegationSource.identityKey) {
+        item.sourceConversationId = delegationSource.identityKey;
+      }
+      item.sourceArchived = delegationSource.archived;
+      item.sourceArchivedByUnresolved = delegationSource.archivedByUnresolved;
+    }
     if (run.startedAt !== null) item.startedAt = run.startedAt;
     if (run.endedAt !== null) item.endedAt = run.endedAt;
     const errorCode = boundedErrorCode(run.errorCode);

@@ -320,6 +320,8 @@ try {
   const cleanedSnapshotB = await snapshot(delegationB.delegationId, executionB);
   assert.equal(cleanedSnapshotA.execution.worktreeCleanup?.removed, true);
   assert.equal(cleanedSnapshotB.execution.worktreeCleanup?.removed, true);
+  assert.equal(cleanedSnapshotA.execution.worktreeCleanup?.state, "completed");
+  assert.equal(cleanedSnapshotB.execution.worktreeCleanup?.state, "completed");
   assert.equal(existsSync(worktreePathA), false);
   assert.equal(existsSync(worktreePathB), false);
   assert.equal(branchExists(worktreeA.branch), false);

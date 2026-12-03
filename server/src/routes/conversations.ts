@@ -30,6 +30,7 @@ import {
 } from "../providers/acp.js";
 import { cachedSummary, listSessions } from "../sessions.js";
 import { connectionFor } from "../hub.js";
+import { delegationCountsByBinding } from "../sessionRelations.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import {
   boundedMentionItemIds,
@@ -72,6 +73,8 @@ interface IndexedSession extends Record<string, unknown> {
    * pretend there is no ancestor just because the provenance is corrupt.
    */
   archivedByUnresolved: boolean;
+  /** Bounded number of delegation plans bound to this Codex session. */
+  delegationCount?: number;
   unread: boolean;
   forkOrigin?: {
     id: string;
@@ -337,8 +340,16 @@ async function discoverIndexedSessions(
     ),
   );
   const normalizedQuery = filters.query.toLowerCase();
+  const delegationCounts = delegationCountsByBinding(userId);
   const sessions = groups
     .flat()
+    .map((session): IndexedSession => ({
+      ...session,
+      delegationCount:
+        session.provider === "codex"
+          ? delegationCounts.get(`${session.hostId}\u0000${session.nativeId}`) ?? 0
+          : 0,
+    }))
     .filter((session) => {
       if (filters.archiveFilter === "0" && session.archived) return false;
       if (filters.archiveFilter === "1" && !session.archived) return false;

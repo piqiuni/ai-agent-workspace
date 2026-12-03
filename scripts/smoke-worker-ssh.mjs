@@ -191,6 +191,7 @@ exit 0
     supervisor = await import("../server/dist/delegationSupervisor.js");
     workerResult = await import("../server/dist/delegationWorkerResult.js");
     cleanup = await import("../server/dist/delegationWorkerCleanup.js");
+    const review = await import("../server/dist/delegationWorkerReview.js");
 
     const userId = "worker-ssh-smoke";
     const agentId = "worker-ssh-agent";
@@ -383,6 +384,30 @@ exit 0
       true,
       "the remote worktree must persist after success so the user can review it",
     );
+    await assert.rejects(
+      () => review.createWorkerReviewSnapshot(userId, writeDelegationId, writeExecutionId),
+      (error) =>
+        error instanceof review.DelegationWorkerReviewError &&
+        error.status === 409 &&
+        error.code === "platform_unsupported",
+    );
+    const candidateRefs = sshRunner.run(
+      [
+        "git",
+        "-C",
+        repoRoot,
+        "for-each-ref",
+        "--format=%(refname)",
+        "refs/heads/aiaw/candidate-*",
+      ],
+      { timeoutMs: 15_000 },
+    );
+    if (candidateRefs.error) throw candidateRefs.error;
+    assert.equal(
+      String(candidateRefs.stdout ?? "").trim(),
+      "",
+      "SSH review refusal must not create a fake candidate ref",
+    );
     const cleaned = await cleanup.cleanupCodexWorkerWorktree(
       userId,
       writeDelegationId,
@@ -394,6 +419,7 @@ exit 0
     const cleanedSnapshot = supervisor.getWorkerSnapshot(userId, writeDelegationId);
     assert.equal(cleanedSnapshot?.execution.worktreeCleanup?.branch, worktree.branch);
     assert.equal(cleanedSnapshot?.execution.worktreeCleanup?.removed, true);
+    assert.equal(cleanedSnapshot?.execution.worktreeCleanup?.state, "completed");
     await assert.rejects(
       () =>
         cleanup.cleanupCodexWorkerWorktree(userId, writeDelegationId, writeExecutionId),

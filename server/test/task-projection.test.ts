@@ -6,6 +6,7 @@ import type {
   TurnFailureRow,
 } from "../src/db.js";
 import type { DelegationRuntimeRun } from "../src/delegationRuntime.js";
+import type { SessionRelationEndpoint } from "../src/sessionRelationsContract.js";
 import {
   decodeTaskCursor,
   delegationTaskState,
@@ -329,6 +330,68 @@ test("delegation runtime is its own sole source of truth", () => {
   }
   assert.ok(!items.some((item) => item.kind === "queued_message"));
   assert.ok(!items.some((item) => item.state === "waiting_approval"));
+});
+
+test("delegation rows expose source archive state without changing task authority", () => {
+  const source: SessionRelationEndpoint = {
+    identityKey: "conversation:v1:[\"codex\",\"default\",\"host-a\",\"thread-source\"]",
+    hostId: "host-a",
+    sessionId: "thread-source",
+    resolution: "bound",
+    archived: true,
+    archivedBy: [
+      {
+        identityKey: "conversation:v1:[\"codex\",\"default\",\"host-a\",\"thread-parent\"]",
+        providerId: "codex",
+        hostId: "host-a",
+        nativeId: "thread-parent",
+      },
+    ],
+    archivedByUnresolved: false,
+  };
+  const items = projectTasks({
+    userId: host.userId,
+    hosts: [host],
+    availability: availability({ availability: "offline", freshness: "stale" }),
+    turnActivity: [],
+    turnFailures: [],
+    delegationRuns: [run("execution-source", "failed", 350)],
+    delegationSources: new Map([["delegation-execution-source", source]]),
+  });
+  assert.equal(items.length, 1);
+  const item = items[0]!;
+  assert.equal(item.state, "failed");
+  assert.equal(item.availability, "offline");
+  assert.equal(item.sourceResolution, "bound");
+  assert.equal(item.sourceConversationId, source.identityKey);
+  assert.equal(item.sourceArchived, true);
+  assert.equal(item.sourceArchivedByUnresolved, false);
+  assert.deepEqual(item.allowedActions, []);
+
+  const invalid = projectTasks({
+    userId: host.userId,
+    hosts: [host],
+    availability: availability(),
+    turnActivity: [],
+    turnFailures: [],
+    delegationRuns: [run("execution-invalid-source", "running", 360)],
+    delegationSources: new Map([
+      [
+        "delegation-execution-invalid-source",
+        {
+          identityKey: null,
+          hostId: null,
+          sessionId: null,
+          resolution: "unbound",
+          archived: false,
+          archivedBy: [],
+          archivedByUnresolved: false,
+        },
+      ],
+    ]),
+  });
+  assert.equal(invalid[0]!.sourceResolution, "unbound");
+  assert.equal("sourceConversationId" in invalid[0]!, false);
 });
 
 test("offline, stopped, and unknown rows expose no retry authority", () => {

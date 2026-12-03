@@ -541,6 +541,9 @@ export async function createWorkerReviewSnapshot(
     workerBaseCommit: inspected.identity.baseCommit,
     workerHead: inspected.workerHead,
   });
+  if (!row) {
+    fail(409, "already_cleaned", "worker worktree cleanup won before the review snapshot was recorded");
+  }
   return publicWorkerReview(row);
 }
 
@@ -628,11 +631,16 @@ export async function confirmWorkerReviewSnapshot(
     fail(409, "review_mismatch", "confirmation does not match the current Worker snapshot");
   }
 
-  const confirmed = confirmDelegationWorkerReview(userId, review.id, {
-    treeHash: inspected.treeHash,
-    sourceHead: inspected.sourceHead,
-    workerHead: inspected.workerHead,
-  });
+  const confirmed = confirmDelegationWorkerReview(
+    userId,
+    review.id,
+    executionId,
+    {
+      treeHash: inspected.treeHash,
+      sourceHead: inspected.sourceHead,
+      workerHead: inspected.workerHead,
+    },
+  );
   if (!confirmed) {
     fail(409, "review_not_draft", "worker review changed before confirmation");
   }

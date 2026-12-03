@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Bot,
-  Check,
   Copy,
   FileDiff,
   GitBranch,
@@ -28,6 +27,13 @@ import { desktopBridge } from '../lib/desktop';
 import { formatRelative } from '../lib/format';
 import { IconButton, Spinner } from './ui';
 import { useT } from '../i18n/store';
+import { SessionRelationSection } from './worker/SessionRelationSection';
+import { WorkerCost } from './worker/WorkerCost';
+import { WorkerLauncher } from './worker/WorkerLauncher';
+import { WorkerDiff } from './worker/WorkerDiff';
+import { WorkerLog } from './worker/WorkerLog';
+import { WorkerReview } from './worker/WorkerReview';
+import { WorkerSupervisor } from './worker/WorkerSupervisor';
 
 function messageOf(cause: unknown, fallback: string): string {
   if (cause instanceof ApiError || cause instanceof Error) {
@@ -69,10 +75,14 @@ export function CodexWorkerPanel({
   onClose,
   activeHostId = null,
   activeSessionId = null,
+  activeIdentityKey = null,
+  onOpenSession,
 }: {
   onClose: () => void;
   activeHostId?: string | null;
   activeSessionId?: string | null;
+  activeIdentityKey?: string | null;
+  onOpenSession?: (hostId: string, sessionId: string) => void;
 }) {
   const { t } = useT();
   const [workers, setWorkers] = useState<CodexWorkerSnapshot[]>([]);
@@ -398,6 +408,14 @@ export function CodexWorkerPanel({
   const selectedPlan = delegations.find((entry) => entry.id === selected) ?? null;
   const planFor = (snapshot: CodexWorkerSnapshot) =>
     delegations.find((entry) => entry.id === snapshot.execution.delegationId) ?? null;
+  const activeDelegationCount =
+    activeHostId && activeSessionId
+      ? delegations.filter(
+          (plan) =>
+            plan.sourceHostId === activeHostId &&
+            plan.sourceSessionId === activeSessionId,
+        ).length
+      : 0;
 
   const costRows = useMemo(() => {
     const rows: Array<{
@@ -454,170 +472,39 @@ export function CodexWorkerPanel({
       </header>
 
       <div className="worker-panel__body">
-        <section className="worker-launcher">
-          <div className="worker-launcher__row">
-            <label>
-              <span>{t('worker.delegation')}</span>
-              <select
-                value={selected}
-                onChange={(event) => selectDelegation(event.target.value)}
-              >
-                <option value="">{t('worker.selectDelegation')}</option>
-                {delegations
-                  .filter((plan) => plan.status === 'planned')
-                  .map((plan) => (
-                    <option value={plan.id} key={plan.id}>
-                      {plan.id.slice(0, 8)} · {plan.taskPrompt.slice(0, 60)}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <button
-              type="button"
-              className="button button--small button--accent"
-              disabled={!selected || !taskPrompt.trim() || busy}
-              onClick={() => void start()}
-            >
-              {busy ? <Spinner /> : <Bot size={12} aria-hidden="true" />}
-              {t('worker.start')}
-            </button>
-          </div>
-          {selectedPlan ? (
-            <textarea
-              className="worker-launcher__prompt"
-              value={taskPrompt}
-              onChange={(event) => setTaskPrompt(event.target.value)}
-              rows={3}
-              aria-label={t('worker.taskPrompt')}
-            />
-          ) : null}
-        </section>
+        <SessionRelationSection
+          identityKey={activeIdentityKey}
+          delegationCount={activeDelegationCount}
+          onOpenSession={onOpenSession}
+        />
 
-        <section className="worker-supervisor">
-          <span className="worker-supervisor__title">{t('worker.continuous')}</span>
-          <label>
-            {t('worker.maxWorkers')}
-            <input
-              value={maxWorkers}
-              onChange={(event) => setMaxWorkers(event.target.value)}
-              inputMode="numeric"
-            />
-          </label>
-          <label>
-            {t('worker.maxRuns')}
-            <input
-              value={maxRuns}
-              onChange={(event) => setMaxRuns(event.target.value)}
-              inputMode="numeric"
-            />
-          </label>
-          <label>
-            {t('worker.maxTokens')}
-            <input
-              value={maxTokens}
-              onChange={(event) => setMaxTokens(event.target.value)}
-              inputMode="numeric"
-            />
-          </label>
-          <button
-            type="button"
-            className="button button--small"
-            disabled={busy}
-            onClick={() => void setContinuous(!supervisor?.enabled)}
-          >
-            {supervisor?.enabled ? t('worker.disable') : t('worker.enable')}
-          </button>
-          {supervisor?.lastError ? (
-            <span className="field-hint">{supervisor.lastError}</span>
-          ) : null}
-        </section>
+        <WorkerLauncher
+          delegations={delegations}
+          selected={selected}
+          taskPrompt={taskPrompt}
+          busy={busy}
+          onSelect={selectDelegation}
+          onPrompt={setTaskPrompt}
+          onStart={() => void start()}
+        />
 
-        <section className="worker-cost" aria-label={t('worker.cost.title')}>
-          <div className="worker-cost__head">
-            <span className="worker-supervisor__title">{t('worker.cost.title')}</span>
-            <span className="worker-cost__meta">
-              {activeUsage ? t('worker.cost.active') : t('worker.cost.noActive')}
-            </span>
-          </div>
-          {activeUsage ? (
-            <div className="worker-cost__active">
-              <span>{t('worker.cost.steps', { count: activeUsage.steps })}</span>
-              <span>
-                {t('worker.cost.context', {
-                  used:
-                    activeUsage.used === null
-                      ? t('worker.unknown')
-                      : activeUsage.used.toLocaleString(),
-                  size:
-                    activeUsage.size === null
-                      ? t('worker.unknown')
-                      : activeUsage.size.toLocaleString(),
-                })}
-              </span>
-              <span>
-                {t('worker.cost.peak', {
-                  count:
-                    activeUsage.peakUsed == null
-                      ? t('worker.unknown')
-                      : activeUsage.peakUsed.toLocaleString(),
-                })}
-              </span>
-              <span>
-                {t('worker.cost.totalTokens', {
-                  count:
-                    activeUsage.totalTokens === null
-                      ? t('worker.unknown')
-                      : activeUsage.totalTokens.toLocaleString(),
-                })}
-              </span>
-            </div>
-          ) : null}
-          {costRows.length === 0 ? (
-            <div className="worker-empty">{t('worker.cost.empty')}</div>
-          ) : (
-            costRows.map((row) => (
-              <article className="worker-cost__row" key={row.plan.id}>
-                <div
-                  className="worker-cost__session"
-                  title={row.plan.sourceSessionId ?? undefined}
-                >
-                  {row.plan.sourceSessionId
-                    ? `${row.plan.sourceHostId?.slice(0, 8) ?? ''} · ${row.plan.sourceSessionId.slice(0, 28)}`
-                    : t('worker.cost.unbound')}
-                </div>
-                <div className="worker-cost__meta">
-                  <span>{t('worker.cost.runs', { count: row.runs.length })}</span>
-                  <span>
-                    {t('worker.tokens', {
-                      count: `${row.tokens.toLocaleString()}${row.unknownTokens ? '+' : ''}`,
-                    })}
-                  </span>
-                  {row.usage ? (
-                    <span>{t('worker.cost.steps', { count: row.usage.steps })}</span>
-                  ) : null}
-                  {row.usage?.peakUsed != null ? (
-                    <span>
-                      {t('worker.cost.peak', {
-                        count: row.usage.peakUsed.toLocaleString(),
-                      })}
-                    </span>
-                  ) : null}
-                </div>
-                <button
-                  type="button"
-                  className="button button--small"
-                  onClick={() => {
-                    const latest = row.runs[0];
-                    if (latest) void openLog(latest, 'stdout');
-                  }}
-                >
-                  <Terminal size={12} aria-hidden="true" />
-                  {t('worker.cost.openLog')}
-                </button>
-              </article>
-            ))
-          )}
-        </section>
+        <WorkerSupervisor
+          supervisor={supervisor}
+          maxWorkers={maxWorkers}
+          maxRuns={maxRuns}
+          maxTokens={maxTokens}
+          busy={busy}
+          onMaxWorkers={setMaxWorkers}
+          onMaxRuns={setMaxRuns}
+          onMaxTokens={setMaxTokens}
+          onToggle={() => void setContinuous(!supervisor?.enabled)}
+        />
+
+        <WorkerCost
+          activeUsage={activeUsage}
+          rows={costRows}
+          onOpenLog={(snapshot) => void openLog(snapshot, 'stdout')}
+        />
 
         {error ? <div className="field-hint">{error}</div> : null}
 
@@ -861,189 +748,40 @@ export function CodexWorkerPanel({
         </section>
 
         {logWorker ? (
-          <section className="worker-log" aria-label={t('worker.logTitle')}>
-            <header className="worker-log__head">
-              <span>
-                {t('worker.logTitle')} · {logStream} · {logWorker.execution.executionId.slice(0, 8)}
-              </span>
-              <button
-                type="button"
-                className="button button--small"
-                onClick={() => void openLog(logWorker, logStream)}
-              >
-                <RefreshCw size={12} aria-hidden="true" />
-                {t('common.action.refresh')}
-              </button>
-              <button
-                type="button"
-                className="button button--small"
-                onClick={() => setLogWorker(null)}
-              >
-                {t('common.action.close')}
-              </button>
-            </header>
-            {logTruncated ? (
-              <div className="field-hint">{t('worker.logTruncated')}</div>
-            ) : null}
-            <pre className="worker-log__text">{logText}</pre>
-          </section>
+          <WorkerLog
+            worker={logWorker}
+            stream={logStream}
+            text={logText}
+            truncated={logTruncated}
+            onRefresh={() => void openLog(logWorker, logStream)}
+            onClose={() => setLogWorker(null)}
+          />
         ) : null}
 
         {diffWorker ? (
-          <section className="worker-diff" aria-label={t('worker.diffTitle')}>
-            <header className="worker-diff__head">
-              <span>
-                {t('worker.diffTitle')} · {diffWorker.execution.executionId.slice(0, 8)}
-              </span>
-              <button
-                type="button"
-                className="button button--small"
-                onClick={() => setDiffWorker(null)}
-              >
-                {t('common.action.close')}
-              </button>
-            </header>
-            {diffError ? <div className="field-error">{diffError}</div> : null}
-            {diffLoading ? (
-              <div className="worker-diff__loading">
-                <Spinner />
-                {t('worker.diffLoading')}
-              </div>
-            ) : null}
-            {diff ? (
-              <>
-                <div className="worker-diff__meta">
-                  <span>{t('worker.diffBranch', { branch: diff.branch })}</span>
-                  <span>{t('worker.diffFiles', { count: diff.changedFiles.length })}</span>
-                  <span>{t('worker.diffBytes', { bytes: diff.bytes })}</span>
-                </div>
-                {diff.truncated ? (
-                  <div className="field-hint">{t('worker.diffTruncated')}</div>
-                ) : null}
-                <pre className="worker-diff__stat">
-                  {diff.stat || t('worker.diffNoStat')}
-                </pre>
-                <pre className="worker-diff__text">
-                  {diff.patch || t('worker.diffEmpty')}
-                </pre>
-              </>
-            ) : null}
-          </section>
+          <WorkerDiff
+            worker={diffWorker}
+            diff={diff}
+            error={diffError}
+            loading={diffLoading}
+            onClose={() => setDiffWorker(null)}
+          />
         ) : null}
 
         {reviewWorker ? (
-          <section className="worker-review" aria-label={t('worker.reviewTitle')}>
-            <header className="worker-review__head">
-              <span>
-                {t('worker.reviewTitle')} · {reviewWorker.execution.executionId.slice(0, 8)}
-              </span>
-              <button
-                type="button"
-                className="button button--small"
-                onClick={() => setReviewWorker(null)}
-              >
-                {t('common.action.close')}
-              </button>
-            </header>
-            {reviewError ? <div className="field-error">{reviewError}</div> : null}
-            {reviewLoading ? (
-              <div className="worker-review__loading">
-                <Spinner />
-                {t('worker.reviewLoading')}
-              </div>
-            ) : null}
-            {workerReview ? (
-              <>
-                <div className="worker-review__meta">
-                  <span className={`worker-review__state worker-review__state--${workerReview.state}`}>
-                    {t(`worker.review.state.${workerReview.state}`)}
-                  </span>
-                  <span>
-                    {t('worker.review.files', { count: reviewWorker.worker?.worktree?.changedFiles.length ?? 0 })}
-                  </span>
-                </div>
-                <div className="worker-review__grid">
-                  <div className="worker-review__field">
-                    <span>{t('worker.review.treeHash')}</span>
-                    <code>{workerReview.treeHash}</code>
-                  </div>
-                  <div className="worker-review__field">
-                    <span>{t('worker.review.source')}</span>
-                    <code>
-                      {workerReview.sourceBranch} · {workerReview.sourceHead}
-                    </code>
-                  </div>
-                  <div className="worker-review__field">
-                    <span>{t('worker.review.worker')}</span>
-                    <code>
-                      {workerReview.workerBranch} · {workerReview.workerHead}
-                    </code>
-                  </div>
-                  <div className="worker-review__field">
-                    <span>{t('worker.review.workerBase')}</span>
-                    <code>{workerReview.workerBaseCommit}</code>
-                  </div>
-                  {workerReview.candidateBranch ? (
-                    <div className="worker-review__field is-wide">
-                      <span>{t('worker.review.candidate')}</span>
-                      <code>
-                        {workerReview.candidateBranch}
-                        {workerReview.candidateCommit ? ` · ${workerReview.candidateCommit}` : ''}
-                      </code>
-                    </div>
-                  ) : null}
-                </div>
-                {workerReview.error ? (
-                  <div className="field-error">{workerReview.error}</div>
-                ) : null}
-                {workerReview.state === 'draft' ? (
-                  <label className="worker-review__check">
-                    <input
-                      type="checkbox"
-                      checked={reviewChecked}
-                      onChange={(event) => setReviewChecked(event.target.checked)}
-                    />
-                    {t('worker.review.checked')}
-                  </label>
-                ) : null}
-                <div className="worker-review__actions">
-                  {workerReview.state === 'draft' ? (
-                    <button
-                      type="button"
-                      className="button button--small button--accent"
-                      disabled={!reviewChecked || reviewBusy}
-                      onClick={() => void confirmReview()}
-                    >
-                      {reviewBusy ? <Spinner /> : <Check size={12} aria-hidden="true" />}
-                      {t('worker.review.confirm')}
-                    </button>
-                  ) : null}
-                  {workerReview.state === 'confirmed' ? (
-                    <button
-                      type="button"
-                      className="button button--small button--accent"
-                      disabled={reviewBusy}
-                      onClick={() => void createReviewCandidate()}
-                    >
-                      {reviewBusy ? <Spinner /> : <GitBranch size={12} aria-hidden="true" />}
-                      {t('worker.review.createCandidate')}
-                    </button>
-                  ) : null}
-                  {workerReview.state === 'draft' || workerReview.state === 'confirmed' ? (
-                    <button
-                      type="button"
-                      className="button button--small button--danger"
-                      disabled={reviewBusy}
-                      onClick={() => void abandonReview()}
-                    >
-                      <X size={12} aria-hidden="true" />
-                      {t('worker.review.abandon')}
-                    </button>
-                  ) : null}
-                </div>
-              </>
-            ) : null}
-          </section>
+          <WorkerReview
+            worker={reviewWorker}
+            review={workerReview}
+            error={reviewError}
+            loading={reviewLoading}
+            busy={reviewBusy}
+            checked={reviewChecked}
+            onChecked={setReviewChecked}
+            onConfirm={() => void confirmReview()}
+            onCreateCandidate={() => void createReviewCandidate()}
+            onAbandon={() => void abandonReview()}
+            onClose={() => setReviewWorker(null)}
+          />
         ) : null}
       </div>
     </section>

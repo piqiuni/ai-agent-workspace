@@ -405,6 +405,8 @@ export interface SessionSummary {
   archivedBy?: ConversationArchiveAncestor[];
   /** A stored archive link exists but could not be parsed into an identity. */
   archivedByUnresolved?: boolean;
+  /** Bounded count of delegation plans bound to this session, when indexed. */
+  delegationCount?: number;
   internal?: boolean;
   conversationId?: string;
   forkOrigin?: ConversationForkOrigin | null;

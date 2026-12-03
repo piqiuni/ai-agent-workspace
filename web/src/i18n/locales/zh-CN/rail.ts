@@ -53,5 +53,6 @@ export const rail = {
   'rail.session.unknown': '未知',
   'rail.session.internal': '内部',
   'rail.session.inheritedArchive': '随祖先会话一起归档',
+  'rail.session.delegations': '{count} 个委派',
   'rail.host.allHosts': '全部 Host',
 } as const;

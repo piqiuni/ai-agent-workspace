@@ -36,6 +36,7 @@ import {
   archiveOriginUnresolved,
   forkOriginLabel,
 } from '../lib/sessionArchive';
+import { SessionDelegationBadge } from './SessionDelegationBadge';
 import type { SessionIndexWarningSummary } from '../lib/sessionIndexWarnings';
 import { RailModeTabs, type RailMode } from './RailModeTabs';
 import { EmptyState, IconButton, StatusDot } from './ui';
@@ -605,6 +606,9 @@ export function Rail({
                                 >
                                   <GitFork size={11} aria-hidden="true" />
                                 </span>
+                              ) : null}
+                              {session.delegationCount ? (
+                                <SessionDelegationBadge count={session.delegationCount} />
                               ) : null}
                               {providerId === 'agy' && session.internal ? (
                                 <span className="agy-badge">{t('rail.session.internal')}</span>
