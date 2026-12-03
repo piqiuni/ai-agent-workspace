@@ -26,6 +26,10 @@ const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 const AGENT_RUNTIME_PENDING_LIMIT = 256;
 const AGENT_SERVER_REQUEST_LIMIT = 512;
 
+function localRuntimePlatform() {
+  return process.platform === "win32" ? "win32" : "posix";
+}
+
 function sshArgs(options) {
   return [...(SSH_CONFIG ? ["-F", SSH_CONFIG] : []), ...options];
 }
@@ -557,6 +561,7 @@ class HostRuntime {
     this.state = "starting";
     this.version = null;
     this.codexHome = null;
+    this.platform = local ? localRuntimePlatform() : null;
     this.error = null;
     this.lifecycle = new LifecycleController();
   }
@@ -1646,6 +1651,7 @@ class Agent {
         label: runtime.label,
         codexHome: runtime.codexHome,
         version: runtime.version,
+        platform: runtime.platform,
         state: runtime.state,
         error: runtime.error,
         providers: runtime.agy?.enabled ? ["codex", "agy"] : ["codex"],
@@ -1741,6 +1747,7 @@ class Agent {
           label: runtime.label,
           codexHome: runtime.codexHome,
           version: runtime.version,
+          platform: runtime.platform,
           state: runtime.state,
           error: runtime.error,
           providers: runtime.agy?.enabled ? ["codex", "agy"] : ["codex"],

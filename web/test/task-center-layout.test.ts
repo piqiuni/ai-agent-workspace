@@ -119,6 +119,7 @@ function markup(): string {
                   message: null,
                 }
               : null,
+            onOpenApprovalInbox: index === 1 ? () => {} : undefined,
           }),
         ),
     )
@@ -217,6 +218,10 @@ test('Tasks center stays within desktop and mobile viewports in both themes', as
           filterOverflow,
           [],
           `${theme} ${viewport.width}px filter labels must fit`,
+        );
+        assert.equal(
+          await page.getByRole('button', { name: 'Open approval inbox' }).count(),
+          1,
         );
       }
     }

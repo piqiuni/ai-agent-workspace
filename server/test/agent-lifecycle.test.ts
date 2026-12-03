@@ -230,6 +230,49 @@ test("non-local Agent telemetry is unsupported, not offline", async () => {
   clearHostTelemetry(host.userId, host.id);
 });
 
+test("Windows Agent runtime telemetry is unsupported, not offline", async () => {
+  const {
+    AGENT_TELEMETRY_WINDOWS_UNSUPPORTED,
+    clearHostTelemetry,
+    sampleHostTelemetry,
+  } = await import(distModule("telemetry.js"));
+  const { rankHostRecommendations } = await import(distModule("hostRecommendation.js"));
+
+  const host = {
+    id: `agent-windows-telemetry-${crypto.randomUUID()}`,
+    userId: "agent-lifecycle-user",
+    config: {
+      name: "Windows Agent",
+      kind: "agent",
+      agentId: "missing",
+      agentAlias: "local",
+      platform: "win32",
+    },
+    createdAt: 0,
+    updatedAt: 0,
+  };
+  clearHostTelemetry(host.userId, host.id);
+  const telemetry = await sampleHostTelemetry(host.userId, host as never, 1_000_000);
+  assert.equal(telemetry.status, "unsupported");
+  assert.equal(telemetry.error, AGENT_TELEMETRY_WINDOWS_UNSUPPORTED);
+  assert.equal(telemetry.sampledAt, null);
+  assert.equal(telemetry.expiresAt, null);
+  assert.equal(telemetry.cpuPercent, null);
+  assert.equal(telemetry.memory, null);
+  assert.equal(telemetry.disk, null);
+
+  const ranked = rankHostRecommendations(
+    [{ id: host.id, name: host.config.name, kind: "agent", enabled: true, status: "online" }],
+    new Map([[host.id, telemetry]]),
+    1_000_000,
+  );
+  assert.equal(ranked.recommendations.length, 0);
+  assert.equal(ranked.excluded[0]?.code, "unsupported");
+  assert.equal(ranked.excluded[0]?.detail, AGENT_TELEMETRY_WINDOWS_UNSUPPORTED);
+
+  clearHostTelemetry(host.userId, host.id);
+});
+
 test("Agent RPCs are never auto-replayed on the same identity", async () => {
   const {
     agentTokenHash,

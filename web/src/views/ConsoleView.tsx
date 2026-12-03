@@ -2591,6 +2591,10 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             <TasksDialog
               hosts={hosts}
               onClose={() => setTasksOpen(false)}
+              onOpenApprovalInbox={() => {
+                setTasksOpen(false);
+                setInboxOpen(true);
+              }}
             />
           )}
         />

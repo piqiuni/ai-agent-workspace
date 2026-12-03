@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { ChevronRight, ListTodo, RefreshCw, Square, X } from 'lucide-react';
+import { ArrowRight, ChevronRight, ListTodo, RefreshCw, Square, X } from 'lucide-react';
 import {
   api,
   ApiError,
@@ -207,6 +207,7 @@ export function TaskRow({
   onToggleOperations,
   operations,
   feedback,
+  onOpenApprovalInbox,
 }: {
   task: TaskItem;
   t: Translator['t'];
@@ -217,6 +218,7 @@ export function TaskRow({
   onToggleOperations?: (task: TaskItem) => void;
   operations?: TaskOperationsView;
   feedback?: TaskCancelFeedback | null;
+  onOpenApprovalInbox?: () => void;
 }) {
   const availability = taskAvailabilityLabel(task.availability, t);
   const conversation = taskConversationLabel(task, t);
@@ -253,6 +255,16 @@ export function TaskRow({
         <span className="tasks-row-source">{taskSourceLine(task, t)}</span>
       </div>
       <div className="tasks-row-actions">
+        {task.state === "waiting_approval" && onOpenApprovalInbox ? (
+          <button
+            type="button"
+            className="tasks-disclosure"
+            onClick={onOpenApprovalInbox}
+          >
+            <ArrowRight size={12} aria-hidden="true" />
+            {t("dialog.tasks.openApproval")}
+          </button>
+        ) : null}
         {canStop && onRequestStop ? (
           <button
             type="button"
@@ -299,9 +311,11 @@ export function TaskRow({
 export function TasksDialog({
   hosts,
   onClose,
+  onOpenApprovalInbox,
 }: {
   hosts: Host[];
   onClose: () => void;
+  onOpenApprovalInbox?: () => void;
 }) {
   const { t } = useT();
   const [tasks, setTasks] = useState<TaskItem[] | null>(null);
@@ -579,6 +593,7 @@ export function TasksDialog({
                   onToggleOperations={toggleOperations}
                   operations={operationViews[task.id]}
                   feedback={cancelFeedback[task.id] ?? null}
+                  onOpenApprovalInbox={onOpenApprovalInbox}
                 />
               ))}
             </div>

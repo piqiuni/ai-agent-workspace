@@ -10,7 +10,8 @@ import {
   type HostRow,
 } from "../db.js";
 import { agentHostState } from "../agents.js";
-import { observedConnectionFor } from "../hub.js";
+import { observedConnectionFor, pendingRequestsSnapshotFor } from "../hub.js";
+import { classifyServerRequest } from "../requestInventory.js";
 import { cachedSummary } from "../sessions.js";
 import {
   TASK_KINDS,
@@ -24,6 +25,7 @@ import {
   type TaskAvailability,
   type TaskItem,
   type TaskKind,
+  type TaskPendingApproval,
   type TaskState,
 } from "../taskProjection.js";
 
@@ -80,6 +82,27 @@ function allTaskItems(userId: string, now: number): TaskItem[] {
   const availability = new Map(
     hosts.map((host) => [host.id, availabilityForHost(userId, host, now)]),
   );
+  const pendingApprovals = hosts.flatMap((host) =>
+    pendingRequestsSnapshotFor(userId, host.id).requests.flatMap((request) => {
+      if (classifyServerRequest(request.method) !== "approval") return [];
+      const threadId =
+        typeof request.params.threadId === "string" ? request.params.threadId : "";
+      const turnId =
+        typeof request.params.turnId === "string" ? request.params.turnId : "";
+      // ACP permissions have a session and tool-call identity, but no turn ID.
+      // They stay read-only rows in the approval inbox rather than becoming a
+      // task with an invented turn key.
+      if (!threadId || !turnId) return [];
+      return [{
+        userId,
+        hostId: host.id,
+        requestId: String(request.id),
+        threadId,
+        turnId,
+        at: request.at,
+      } satisfies TaskPendingApproval];
+    }),
+  );
   return projectTasks({
     userId,
     hosts,
@@ -90,6 +113,7 @@ function allTaskItems(userId: string, now: number): TaskItem[] {
     turnFailures: hosts.flatMap((host) =>
       listTurnFailures(userId, { hostId: host.id, limit: 200 }),
     ),
+    pendingApprovals,
     delegationRuns: listDelegationRuntimeRuns(userId),
     titleForThread: (hostId, threadId) =>
       cachedSummary(hostId, threadId)?.title ?? null,

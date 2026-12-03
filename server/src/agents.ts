@@ -12,12 +12,14 @@ import {
 import type { HostEvent } from "./rpc/host-connection.js";
 import type { Transport } from "./rpc/transport.js";
 import { ensureHostEnabled } from "./hostDisabled.js";
+import type { HostPlatform } from "./contracts.js";
 
 export interface AgentHostInfo {
   alias: string;
   label?: string;
   codexHome?: string;
   version?: string;
+  platform?: HostPlatform;
   state?: "online" | "offline" | "starting";
   error?: string;
   providers?: string[];
@@ -157,6 +159,11 @@ export function syncAgentHosts(session: AgentSession, hosts: AgentHostInfo[]): v
     if (!alias) continue;
     session.hosts.set(alias, { ...session.hosts.get(alias), ...info });
     const id = hostIdForAlias(session.agentId, alias);
+    const row = existing.find((host) => host.id === id);
+    const platform =
+      info.platform === "win32" || info.platform === "posix" || info.platform === "unknown"
+        ? info.platform
+        : row?.config.platform;
     const config: HostConfig = {
       name: info.label?.trim() || alias,
       kind: "agent",
@@ -165,7 +172,7 @@ export function syncAgentHosts(session: AgentSession, hosts: AgentHostInfo[]): v
       codexHome: info.codexHome,
       providers: Array.isArray(info.providers) ? info.providers.map(String) : ["codex"],
     };
-    const row = existing.find((host) => host.id === id);
+    if (platform) config.platform = platform;
     if (row) updateHost(session.userId, id, { ...config, enabled: row.config.enabled !== false });
     else insertHost(session.userId, id, { ...config, enabled: true });
   }
@@ -767,12 +774,13 @@ export async function agentExecForConfig(
   config: HostConfig,
   command: string,
   cwd: string,
+  timeoutMs = 125_000,
 ): Promise<unknown> {
   ensureHostEnabled(config);
   const session = sessions.get(String(config.agentId ?? ""));
   if (!session) throw new Error("agent is not connected");
   const hostId = hostIdForAlias(session.agentId, String(config.agentAlias ?? ""));
-  return agentExec(session, hostId, command, cwd);
+  return agentExec(session, hostId, command, cwd, timeoutMs);
 }
 
 export async function agentServiceForConfig(

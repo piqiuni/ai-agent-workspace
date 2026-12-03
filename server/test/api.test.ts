@@ -584,13 +584,21 @@ test("api", async (t) => {
       status: string;
       sampledAt: number | null;
       expiresAt: number | null;
+      cpuPercent: number | null;
+      load1: number | null;
       memory: { totalBytes: number } | null;
+      disk: { totalBytes: number } | null;
     };
   };
   assert.equal(telemetryBody.telemetry.status, "fresh");
   assert.ok(Number.isFinite(telemetryBody.telemetry.sampledAt));
   assert.ok((telemetryBody.telemetry.expiresAt ?? 0) > (telemetryBody.telemetry.sampledAt ?? 0));
   assert.ok((telemetryBody.telemetry.memory?.totalBytes ?? 0) > 0);
+  assert.ok((telemetryBody.telemetry.disk?.totalBytes ?? 0) > 0);
+  if (process.platform === "win32") {
+    assert.equal(telemetryBody.telemetry.cpuPercent, null, "Windows must not fabricate idle CPU");
+    assert.equal(telemetryBody.telemetry.load1, null, "Windows has no load average");
+  }
   const localTelemetryAgain = await call(`/api/hosts/${hostId}/telemetry`);
   assert.equal(localTelemetryAgain.status, 200);
   const cachedBody = localTelemetryAgain.body as typeof telemetryBody;
@@ -5437,6 +5445,7 @@ test("api", async (t) => {
           alias: "local",
           label: "AGY fork fixture",
           providers: ["agy"],
+          platform: "posix",
           state: "online",
         }],
       }],
@@ -5445,9 +5454,10 @@ test("api", async (t) => {
   assert.equal(agentHello.status, 200);
   const agyHostList = await call("/api/hosts");
   const agyHost = (agyHostList.body as {
-    hosts: Array<{ id: string; kind: string; providers?: string[] }>;
+    hosts: Array<{ id: string; kind: string; platform?: string; providers?: string[] }>;
   }).hosts.find((entry) => entry.kind === "agent" && entry.providers?.includes("agy"));
   assert.ok(agyHost);
+  assert.equal(agyHost.platform, "posix", "Agent hello must report its runtime platform");
   const unsupportedAgyCitation = await call(
     `/api/hosts/${agyHost.id}/agy/conversations/agy-source/messages`,
     {

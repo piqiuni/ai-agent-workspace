@@ -16,6 +16,7 @@ import {
   turnTaskState,
   type HostAvailabilityEvidence,
   type TaskItem,
+  type TaskPendingApproval,
 } from "../src/taskProjection.js";
 
 const host: HostRow = {
@@ -90,6 +91,22 @@ function availability(
   value: HostAvailabilityEvidence = { availability: "reachable", freshness: "live" },
 ): Map<string, HostAvailabilityEvidence> {
   return new Map([[host.id, value]]);
+}
+
+function approval(
+  turnId: string,
+  at: number,
+  requestId = `approval-${turnId}-${at}`,
+  userId = host.userId,
+): TaskPendingApproval {
+  return {
+    userId,
+    hostId: host.id,
+    requestId,
+    threadId: "thread-1",
+    turnId,
+    at,
+  };
 }
 
 function pick(items: TaskItem[], nativeId: string): TaskItem {
@@ -177,6 +194,91 @@ test("failure-only and duplicate turn sources stay one explicit task", () => {
   assert.equal(completed[0]!.state, "succeeded");
   assert.equal(completed[0]!.source, "turn_activity");
   assert.equal("errorCode" in completed[0]!, false);
+});
+
+test("pending approval overlays the matching turn once", () => {
+  const items = projectTasks({
+    userId: host.userId,
+    hosts: [host],
+    availability: availability(),
+    turnActivity: [turn("turn-approval", "running", 100)],
+    turnFailures: [],
+    pendingApprovals: [
+      approval("turn-approval", 200, "approval-older"),
+      approval("turn-approval", 300, "approval-newer"),
+    ],
+    delegationRuns: [],
+    titleForThread: () => "Review pending command",
+  });
+
+  assert.equal(items.length, 1);
+  assert.equal(items[0]!.id, taskIdFor("turn", [host.id, "thread-1", "turn-approval"]));
+  assert.equal(items[0]!.state, "waiting_approval");
+  assert.equal(items[0]!.source, "approval_request");
+  assert.equal(items[0]!.sourceFreshness, "live");
+  assert.equal(items[0]!.updatedAt, 300);
+  assert.equal(items[0]!.startedAt, 10);
+  assert.equal("endedAt" in items[0]!, false);
+  assert.equal(items[0]!.title, "Review pending command");
+  assert.deepEqual(items[0]!.allowedActions, []);
+});
+
+test("approval-only task uses its stable turn identity and disappears when consumed", () => {
+  const input = {
+    userId: host.userId,
+    hosts: [host],
+    availability: availability({ availability: "offline", freshness: "stale" }),
+    turnActivity: [],
+    turnFailures: [],
+    pendingApprovals: [approval("turn-before-activity", 400)],
+    delegationRuns: [],
+    titleForThread: () => "Awaiting approval",
+  };
+  const pending = projectTasks(input);
+  assert.equal(pending.length, 1);
+  assert.equal(
+    pending[0]!.id,
+    taskIdFor("turn", [host.id, "thread-1", "turn-before-activity"]),
+  );
+  assert.equal(pending[0]!.state, "waiting_approval");
+  assert.equal(pending[0]!.source, "approval_request");
+  assert.equal(pending[0]!.availability, "offline");
+  assert.equal(pending[0]!.sourceFreshness, "stale");
+  assert.equal(pending[0]!.nativeId, "turn-before-activity");
+  assert.equal(pending[0]!.provider, "codex");
+  assert.equal(pending[0]!.hostName, "Alpha");
+  assert.ok(pending[0]!.conversationId);
+  assert.equal("startedAt" in pending[0]!, false);
+  assert.equal("endedAt" in pending[0]!, false);
+
+  assert.deepEqual(projectTasks({ ...input, pendingApprovals: [] }), []);
+});
+
+test("pending approvals are owner-scoped and stay one task per turn", () => {
+  const items = projectTasks({
+    userId: host.userId,
+    hosts: [host],
+    availability: availability(),
+    turnActivity: [],
+    turnFailures: [],
+    pendingApprovals: [
+      approval("turn-a", 500, "approval-a"),
+      approval("turn-a", 450, "approval-duplicate"),
+      approval("turn-b", 400, "approval-b"),
+      approval("turn-foreign", 600, "approval-foreign", "user-b"),
+      {
+        ...approval("turn-foreign-host", 600, "approval-foreign-host"),
+        hostId: "host-b",
+      },
+    ],
+    delegationRuns: [],
+  });
+
+  assert.equal(items.length, 2);
+  assert.deepEqual(items.map((item) => item.nativeId).sort(), ["turn-a", "turn-b"]);
+  assert.equal(new Set(items.map((item) => item.id)).size, items.length);
+  assert.ok(items.every((item) => item.state === "waiting_approval"));
+  assert.ok(items.every((item) => item.hostId === host.id));
 });
 
 test("delegation runtime is its own sole source of truth", () => {

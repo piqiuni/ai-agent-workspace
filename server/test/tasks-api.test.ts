@@ -133,6 +133,7 @@ test("tasks API is scoped, bounded, and paginated", async (t) => {
 
   const all = await call("/api/tasks");
   assert.equal(all.status, 200);
+  assert.deepEqual(Object.keys(all.body).sort(), ["generatedAt", "nextCursor", "tasks"]);
   const allTasks = all.body.tasks as Array<Record<string, unknown>>;
   assert.equal(allTasks.length, 5);
   assert.ok(allTasks.every((task) => task.kind === "turn"));

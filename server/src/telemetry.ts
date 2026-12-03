@@ -14,6 +14,12 @@ export type TelemetryStatus = "fresh" | "stale" | "unsupported" | "offline" | "e
 export const AGENT_TELEMETRY_LOCAL_ONLY =
   "resource telemetry is only available for the Agent's local runtime alias";
 
+export const AGENT_TELEMETRY_WINDOWS_UNSUPPORTED =
+  "resource telemetry is not implemented for the Agent's Windows runtime";
+
+export const AGENT_TELEMETRY_PLATFORM_UNKNOWN =
+  "Agent runtime platform could not be determined";
+
 export function isLocalAgentRuntime(config: HostConfig): boolean {
   return String(config.agentAlias ?? "").trim().toLowerCase() === "local";
 }
@@ -195,6 +201,39 @@ const REMOTE_TELEMETRY_SCRIPT = [
   "df -Pk \"$HOME\" | awk 'NR==2 {print \"disk_mount=\" $6; print \"disk_total_kb=\" $2; print \"disk_available_kb=\" $4}'",
 ].join("\n");
 
+const AGENT_PLATFORM_PROBE = 'node -e "process.stdout.write(process.platform)"';
+const AGENT_PLATFORM_PROBE_TIMEOUT_MS = 5_000;
+const AGENT_RUNTIME_PLATFORMS = new Set([
+  "aix",
+  "android",
+  "darwin",
+  "freebsd",
+  "linux",
+  "netbsd",
+  "openbsd",
+  "sunos",
+  "win32",
+]);
+
+async function probeAgentPlatform(config: HostConfig): Promise<string | null> {
+  try {
+    const result = (await agentExecForConfig(
+      config,
+      AGENT_PLATFORM_PROBE,
+      "",
+      AGENT_PLATFORM_PROBE_TIMEOUT_MS,
+    )) as {
+      exitCode?: number;
+      stdout?: string;
+    };
+    if ((result.exitCode ?? 0) !== 0) return null;
+    const platform = String(result.stdout ?? "").trim().toLowerCase();
+    return AGENT_RUNTIME_PLATFORMS.has(platform) ? platform : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Map ssh/remote failures onto stable, non-sensitive strings. Raw stderr can
  * contain server-side key paths or usernames, which must not reach clients.
@@ -241,6 +280,18 @@ async function remoteTelemetry(config: HostConfig, now: number): Promise<HostTel
 async function agentTelemetry(config: HostConfig, now: number): Promise<HostTelemetry> {
   if (!isLocalAgentRuntime(config)) {
     return empty("unsupported", AGENT_TELEMETRY_LOCAL_ONLY);
+  }
+  let platform: string | null =
+    config.platform === "win32"
+      ? "win32"
+      : config.platform === "posix"
+        ? "posix"
+        : null;
+  if (!platform) platform = await probeAgentPlatform(config);
+  if (!platform) return empty("unsupported", AGENT_TELEMETRY_PLATFORM_UNKNOWN);
+  if (platform === "win32") return empty("unsupported", AGENT_TELEMETRY_WINDOWS_UNSUPPORTED);
+  if (platform !== "posix" && platform !== "linux") {
+    return empty("unsupported", `resource telemetry is not implemented for ${platform}`);
   }
   const result = (await agentExecForConfig(config, REMOTE_TELEMETRY_SCRIPT, "")) as {
     exitCode?: number;

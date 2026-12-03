@@ -49,6 +49,7 @@ export type TaskSourceFreshness = (typeof TASK_SOURCE_FRESHNESS)[number];
 export type TaskSource =
   | "turn_activity"
   | "turn_failure"
+  | "approval_request"
   | "delegation_runtime"
   | "host_event";
 
@@ -89,6 +90,19 @@ export interface HostAvailabilityEvidence {
   freshness: TaskSourceFreshness;
 }
 
+/**
+ * Only the safe routing identity of a pending approval is accepted here.
+ * Request parameters, prompts, and command details stay in the approval inbox.
+ */
+export interface TaskPendingApproval {
+  userId: string;
+  hostId: string;
+  requestId: string;
+  threadId: string;
+  turnId: string;
+  at: number;
+}
+
 export interface TaskProjectionInput {
   userId: string;
   hosts: HostRow[];
@@ -96,6 +110,8 @@ export interface TaskProjectionInput {
   availability: Map<string, HostAvailabilityEvidence>;
   turnActivity: TurnActivityRow[];
   turnFailures: TurnFailureRow[];
+  /** Live pending approvals with a stable Host/thread/turn identity. */
+  pendingApprovals?: TaskPendingApproval[];
   delegationRuns: DelegationRuntimeRun[];
   /** Conversation title lookup. Implementations must not expose prompts. */
   titleForThread?: (hostId: string, threadId: string) => string | null;
@@ -357,23 +373,58 @@ export function projectTasks(input: TaskProjectionInput): TaskItem[] {
     if (!existing || failure.at > existing.at) failures.set(key, failure);
   }
 
+  const approvals = new Map<string, TaskPendingApproval>();
+  for (const approval of input.pendingApprovals ?? []) {
+    if (approval.userId !== input.userId || !hosts.has(approval.hostId)) continue;
+    if (
+      !isSafeIdentityPart(approval.hostId)
+      || !isSafeIdentityPart(approval.threadId)
+      || !isSafeIdentityPart(approval.turnId)
+      || !Number.isSafeInteger(approval.at)
+      || approval.at < 0
+    ) {
+      continue;
+    }
+    const key = turnKey(approval.hostId, approval.threadId, approval.turnId);
+    const existing = approvals.get(key);
+    if (
+      !existing
+      || approval.at > existing.at
+      || (approval.at === existing.at && approval.requestId > existing.requestId)
+    ) {
+      approvals.set(key, approval);
+    }
+  }
+
   const seenTurns = new Set<string>();
   for (const activity of input.turnActivity) {
     const key = turnKey(activity.hostId, activity.threadId, activity.turnId);
     if (seenTurns.has(key)) continue;
     seenTurns.add(key);
     const failure = failures.get(key);
+    const approval = approvals.get(key);
     const availability = availabilityOf(input, activity.hostId);
     const isNonTerminal =
       activity.status === "running" || activity.status === "outcome_unknown";
     const failureIsLatest =
       failure !== undefined
       && (isNonTerminal ? failure.at >= activity.updatedAt : failure.at > activity.updatedAt);
-    const state = failureIsLatest ? "failed" : turnTaskState(activity.status);
-    const updatedAt = failureIsLatest ? failure!.at : activity.updatedAt;
-    const endedAt = failureIsLatest ? failure!.at : activity.endedAt;
+    const observedUpdatedAt = failureIsLatest ? failure!.at : activity.updatedAt;
+    const updatedAt = approval
+      ? Math.max(observedUpdatedAt, approval.at)
+      : observedUpdatedAt;
+    const state: TaskState = approval
+      ? "waiting_approval"
+      : failureIsLatest
+        ? "failed"
+        : turnTaskState(activity.status);
+    const endedAt = approval
+      ? null
+      : failureIsLatest
+        ? failure!.at
+        : activity.endedAt;
     const errorCode =
-      failureIsLatest || activity.status === "failed"
+      !approval && (failureIsLatest || activity.status === "failed")
         ? boundedErrorCode(failure?.errorCode)
         : undefined;
     const item: TaskItem = {
@@ -391,7 +442,11 @@ export function projectTasks(input: TaskProjectionInput): TaskItem[] {
       }),
       nativeId: activity.turnId,
       updatedAt,
-      source: failureIsLatest ? "turn_failure" : "turn_activity",
+      source: approval
+        ? "approval_request"
+        : failureIsLatest
+          ? "turn_failure"
+          : "turn_activity",
       sourceFreshness: availability.freshness,
       allowedActions: [],
     };
@@ -411,11 +466,14 @@ export function projectTasks(input: TaskProjectionInput): TaskItem[] {
   // explicit failed terminal observation, but its start time stays absent.
   for (const [key, failure] of failures) {
     if (seenTurns.has(key)) continue;
+    seenTurns.add(key);
+    const approval = approvals.get(key);
     const availability = availabilityOf(input, failure.hostId);
+    const updatedAt = approval ? Math.max(failure.at, approval.at) : failure.at;
     const item: TaskItem = {
       id: taskIdFor("turn", [failure.hostId, failure.threadId, failure.turnId]),
       kind: "turn",
-      state: "failed",
+      state: approval ? "waiting_approval" : "failed",
       availability: availability.availability,
       provider: "codex",
       hostId: failure.hostId,
@@ -426,15 +484,51 @@ export function projectTasks(input: TaskProjectionInput): TaskItem[] {
         nativeId: failure.threadId,
       }),
       nativeId: failure.turnId,
-      updatedAt: failure.at,
-      endedAt: failure.at,
-      source: "turn_failure",
+      updatedAt,
+      source: approval ? "approval_request" : "turn_failure",
       sourceFreshness: availability.freshness,
       allowedActions: [],
     };
-    const errorCode = boundedErrorCode(failure.errorCode);
+    if (!approval) item.endedAt = failure.at;
+    const errorCode = approval ? undefined : boundedErrorCode(failure.errorCode);
     if (errorCode) item.errorCode = errorCode;
     const title = input.titleForThread?.(failure.hostId, failure.threadId);
+    const boundedTitle = boundedText(title, TASK_TITLE_LIMIT);
+    if (boundedTitle) item.title = boundedTitle;
+    items.push(item);
+  }
+
+  // A live approval can exist before any turn-activity row reaches the Hub.
+  // Its Host/thread/turn tuple is still a stable task identity, so show that
+  // bounded identity instead of dropping the only evidence of the task.
+  for (const [key, approval] of approvals) {
+    if (seenTurns.has(key)) continue;
+    seenTurns.add(key);
+    const availability = availabilityOf(input, approval.hostId);
+    const item: TaskItem = {
+      id: taskIdFor("turn", [
+        approval.hostId,
+        approval.threadId,
+        approval.turnId,
+      ]),
+      kind: "turn",
+      state: "waiting_approval",
+      availability: availability.availability,
+      provider: "codex",
+      hostId: approval.hostId,
+      hostName: hostNameOf(hosts, approval.hostId),
+      conversationId: conversationIdentityKey({
+        providerId: "codex",
+        hostId: approval.hostId,
+        nativeId: approval.threadId,
+      }),
+      nativeId: approval.turnId,
+      updatedAt: approval.at,
+      source: "approval_request",
+      sourceFreshness: availability.freshness,
+      allowedActions: [],
+    };
+    const title = input.titleForThread?.(approval.hostId, approval.threadId);
     const boundedTitle = boundedText(title, TASK_TITLE_LIMIT);
     if (boundedTitle) item.title = boundedTitle;
     items.push(item);
@@ -466,9 +560,10 @@ export function projectTasks(input: TaskProjectionInput): TaskItem[] {
     items.push(item);
   }
 
-  // `queued_message` has no persisted acceptance row yet: the Agent queue is a
-  // transient RPC. `host_operation` has no audit table in this slice. Neither
-  // kind is synthesized from a running turn, a Host event, or an inbox count.
+  // `queued_message` is intentionally not synthesized: no durable row records a
+  // Provider-accepted queue write yet (the Agent queue is a transient RPC). It
+  // will remain a gap until that write path has an authoritative audit record.
+  // `host_operation` likewise has no audit table in this slice.
   return items;
 }
 
