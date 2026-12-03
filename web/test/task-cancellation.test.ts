@@ -78,6 +78,8 @@ test('Stop is gated to a reachable running delegation with a server-listed actio
   for (const denied of [
     task({ kind: 'turn', source: 'turn_activity' }),
     task({ state: 'queued' }),
+    task({ state: 'failed' }),
+    task({ state: 'stopped' }),
     task({ state: 'outcome_unknown' }),
     task({ availability: 'offline' }),
     task({ availability: 'unknown' }),
@@ -90,6 +92,19 @@ test('Stop is gated to a reachable running delegation with a server-listed actio
   ]) {
     assert.equal(taskRuntimeCancelTarget(denied), null);
   }
+});
+
+test('failed, stopped, unknown, and offline rows expose no retry or cancel action', () => {
+  for (const state of ['failed', 'stopped', 'outcome_unknown'] as const) {
+    const row = task({ state, availability: 'offline', allowedActions: [] });
+    assert.equal(taskRuntimeCancelTarget(row), null);
+    assert.equal(row.allowedActions.some((action) => String(action.id) === 'retry'), false);
+  }
+  const running = task();
+  assert.deepEqual(taskRuntimeCancelTarget(running), {
+    delegationId: 'delegation 1',
+    executionId: 'execution/2',
+  });
 });
 
 test('a non-allowed row performs no write and no refresh', async () => {

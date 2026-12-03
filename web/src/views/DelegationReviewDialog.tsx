@@ -5,6 +5,7 @@ import {
   api,
   ApiError,
   type DelegationDispatchIntent,
+  type DelegationApplyPreflight,
   type DelegationExecution,
   type DelegationPlanRecord,
   type DelegationQueueProjection,
@@ -24,6 +25,7 @@ import {
 } from '../lib/delegationReview';
 import { describeDelegationRuntimeReadiness } from '../lib/delegationRuntimeReadiness';
 import { formatRelative, shortId } from '../lib/format';
+import { DelegationApplyPreflightPanel } from '../components/DelegationApplyPreflightPanel';
 import { EmptyState, IconButton, Spinner } from '../components/ui';
 import { useT } from '../i18n/store';
 
@@ -53,6 +55,9 @@ export function DelegationReviewDialog({
   const [schedulePolicy, setSchedulePolicy] = useState<string[]>([]);
   const [intent, setIntent] = useState<DelegationDispatchIntent | null>(null);
   const [runtime, setRuntime] = useState<DelegationRuntimeExecution | null>(null);
+  const [applyPreflight, setApplyPreflight] = useState<DelegationApplyPreflight | null>(null);
+  const [applyPreflightError, setApplyPreflightError] = useState('');
+  const [applyPreflightLoading, setApplyPreflightLoading] = useState(false);
   const [intentError, setIntentError] = useState('');
   const [intentBusy, setIntentBusy] = useState(false);
   const [confirmIntentOpen, setConfirmIntentOpen] = useState(false);
@@ -119,6 +124,16 @@ export function DelegationReviewDialog({
       setExecution(run);
       setIntent(dispatchIntent);
       setRuntime((await api.delegationRuntime(id)).execution);
+      setApplyPreflightLoading(true);
+      setApplyPreflight(null);
+      setApplyPreflightError('');
+      try {
+        setApplyPreflight((await api.delegationApplyPreflight(id)).preflight);
+      } catch (cause) {
+        setApplyPreflightError(messageOf(cause, t('dialog.review.error.preflight')));
+      } finally {
+        setApplyPreflightLoading(false);
+      }
       try {
         const projection = await api.delegationSchedule();
         setScheduleTasks(projection.tasks);
@@ -140,6 +155,8 @@ export function DelegationReviewDialog({
       setExecution(null);
       setIntent(null);
       setRuntime(null);
+      setApplyPreflight(null);
+      setApplyPreflightLoading(false);
       setSchedule(null);
       setSchedulePolicy([]);
       setConfirmIntentOpen(false);
@@ -174,6 +191,8 @@ export function DelegationReviewDialog({
       setExecution(null);
       setIntent(null);
       setRuntime(null);
+      setApplyPreflight(null);
+      setApplyPreflightLoading(false);
       setConfirmIntentOpen(false);
       return;
     }
@@ -804,6 +823,13 @@ export function DelegationReviewDialog({
                     <div className="settings-loading">{t('dialog.review.noCleanup')}</div>
                   )}
                 </section>
+
+                <DelegationApplyPreflightPanel
+                  preflight={applyPreflight}
+                  loading={applyPreflightLoading}
+                  error={applyPreflightError}
+                  t={t}
+                />
               </>
             ) : (
               <div className="settings-loading">{t('dialog.review.noSelected')}</div>

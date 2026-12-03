@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import * as React from "react";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import "../src/i18n/dialogCatalogs";
 import {
   canConfirmDelegationIntents,
   canPrepareDelegationIntents,
@@ -12,6 +16,7 @@ import {
   configureHubClient,
   createHubClient,
   type DelegationDispatchIntent,
+  type DelegationApplyPreflight,
   type DelegationExecution,
   type DelegationPlanRecord,
   type DelegationQueueEntry,
@@ -26,6 +31,12 @@ import {
   receiptCommitLabel,
 } from "../src/lib/delegationReview";
 import { describeDelegationRuntimeReadiness } from "../src/lib/delegationRuntimeReadiness";
+import { translate } from "../src/i18n/store";
+
+Object.assign(globalThis, { React });
+const { DelegationApplyPreflightPanel } = await import(
+  "../src/components/DelegationApplyPreflightPanel"
+);
 
 const host: Host = {
   id: "host-1",
@@ -333,6 +344,42 @@ test("HubClient reads the latest runtime summary through the read-only route", a
   configureHubClient(createHubClient());
 });
 
+test("HubClient reads apply preflight through a single read-only GET", async () => {
+  const calls: string[] = [];
+  configureHubClient(
+    createHubClient({
+      fetcher: async (url, init) => {
+        calls.push(`${(init?.method ?? "GET").toUpperCase()} ${String(url)}`);
+        return new Response(
+          JSON.stringify({
+            preflight: {
+              delegationId: "delegation-1",
+              revision: "delegation-apply-preflight-v1",
+              applyMode: "manual_confirmation_only",
+              executionAuthority: "none",
+              requiresHumanConfirmation: true,
+              state: "blocked",
+              blockers: ["source_clean"],
+              checks: [{ id: "source_clean", state: "fail", detail: "dirty" }],
+              source: null,
+              execution: null,
+              evaluatedAt: 1_600_000_000_000,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    }),
+  );
+  const result = await api.delegationApplyPreflight("delegation-1");
+  assert.deepEqual(calls, [
+    "GET /api/delegations/delegation-1/apply-preflight",
+  ]);
+  assert.equal(result.preflight.executionAuthority, "none");
+  assert.equal(result.preflight.requiresHumanConfirmation, true);
+  configureHubClient(createHubClient());
+});
+
 test("HubClient reads the read-only queue projection", async () => {
   const calls: string[] = [];
   configureHubClient(
@@ -549,4 +596,81 @@ test("batch intent confirmation requires every selected task to be currently con
   assert.equal(canConfirmDelegationIntents(tasks, new Set(["d1"]), {
     d1: { status: "queued_for_confirmation", currentState: "blocked" },
   }), false);
+});
+
+test("apply preflight renders read-only state and checks with no apply action", () => {
+  const preflight: DelegationApplyPreflight = {
+    delegationId: "delegation-1",
+    revision: "delegation-apply-preflight-v1",
+    applyMode: "manual_confirmation_only",
+    executionAuthority: "none",
+    requiresHumanConfirmation: true,
+    state: "ready_for_human_confirmation",
+    blockers: [],
+    checks: [
+      { id: "source_clean", state: "pass", detail: null },
+      { id: "worktree_registered", state: "pass", detail: null },
+    ],
+    source: {
+      repositoryRoot: "/srv/repo",
+      branch: "main",
+      commit: "0123456789abcdef0123456789abcdef01234567",
+      clean: true,
+    },
+    execution: {
+      status: "completed_with_diff",
+      permission: "workspace",
+      branch: "aiaw/delegation-delegati-01234567",
+      baseBranch: "main",
+      baseCommit: "0123456789abcdef0123456789abcdef01234567",
+      worktreePath: "/data/delegation-worktrees/delegation-1",
+      cleanupStatus: "not_requested",
+    },
+    evaluatedAt: 1_600_000_100_000,
+  };
+  const tEn = (key: Parameters<typeof translate>[1], vars?: Record<string, string | number>) =>
+    translate("en-US", key, vars);
+  const tZh = (key: Parameters<typeof translate>[1], vars?: Record<string, string | number>) =>
+    translate("zh-CN", key, vars);
+  const render = (
+    state: DelegationApplyPreflight["state"],
+    t: typeof tEn,
+  ) => renderToStaticMarkup(
+    createElement(DelegationApplyPreflightPanel, {
+      preflight: {
+        ...preflight,
+        state,
+        blockers:
+          state === "ready_for_human_confirmation"
+            ? []
+            : ["source_clean"],
+      },
+      loading: false,
+      error: "",
+      t,
+    }),
+  );
+
+  const ready = render("ready_for_human_confirmation", tEn);
+  assert.match(ready, /Apply preflight/);
+  assert.match(ready, /ready_for_human_confirmation/);
+  assert.match(ready, /manual_confirmation_only/);
+  assert.match(ready, /Human confirmation/);
+  assert.match(ready, />true</);
+  assert.match(ready, /Execution authority/);
+  assert.match(ready, />none</);
+  assert.match(ready, /source_clean/);
+  assert.match(ready, /worktree_registered/);
+  assert.doesNotMatch(ready, /<button/i);
+  assert.doesNotMatch(ready, /<form/i);
+  assert.doesNotMatch(ready, /type="checkbox"/i);
+
+  const blocked = render("blocked", tEn);
+  assert.match(blocked, /blocked/);
+  assert.match(blocked, /Blockers/);
+  const unknown = render("outcome_unknown", tZh);
+  assert.match(unknown, /应用预检/);
+  assert.match(unknown, /outcome_unknown/);
+  assert.match(unknown, /只读预检/);
+  assert.doesNotMatch(unknown, /<button/i);
 });

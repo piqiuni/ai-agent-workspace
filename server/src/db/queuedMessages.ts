@@ -132,13 +132,14 @@ export function markQueuedMessagesDelivered(input: {
     `UPDATE queued_message_intents
      SET state = 'delivered', delivered_turn_id = ?, updated_at = ?
      WHERE user_id = ? AND host_id = ? AND thread_id = ?
-       AND state = 'queued' AND created_at <= ?`,
+       AND state = 'queued' AND created_at <= ? AND expires_at > ?`,
   ).run(
     input.turnId,
     input.at,
     input.userId,
     input.hostId,
     input.threadId,
+    input.at,
     input.at,
   );
   return Number(result.changes);
@@ -165,10 +166,16 @@ export function listQueuedMessageIntents(
     hostId?: string;
     limit?: number;
     now?: number;
+    /**
+     * Read-only projections must not expire or prune rows. An elapsed
+     * `expires_at` still projects as `outcome_unknown` without persisting a
+     * transition.
+     */
+    readOnly?: boolean;
   } = {},
 ): QueuedMessageIntentRow[] {
   const now = options.now ?? Date.now();
-  expireQueuedMessageIntents(userId, now);
+  if (!options.readOnly) expireQueuedMessageIntents(userId, now);
   const limit = Math.min(
     Math.max(Math.trunc(options.limit ?? 200), 1),
     QUEUED_MESSAGE_LIST_LIMIT,
@@ -188,5 +195,15 @@ export function listQueuedMessageIntents(
            ORDER BY updated_at DESC, id DESC LIMIT ?`,
         )
         .all(userId, limit);
-  return (rows as Record<string, unknown>[]).map(rowToQueuedMessageIntent);
+  return (rows as Record<string, unknown>[]).map((row) => {
+    const intent = rowToQueuedMessageIntent(row);
+    if (
+      options.readOnly
+      && intent.state === "queued"
+      && intent.expiresAt <= now
+    ) {
+      return { ...intent, state: "outcome_unknown" };
+    }
+    return intent;
+  });
 }

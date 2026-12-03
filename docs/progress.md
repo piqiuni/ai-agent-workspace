@@ -1,20 +1,20 @@
 # 开发进度
 
-## 当前状态（2026-12-03）
+## 当前状态（2026-12-04）
 
 | 里程碑 | 状态 | 摘要 |
 | --- | --- | --- |
 | M0 · 开发底座 | Done | Hub API 回归基线、稳定实体身份与资源基线完成。 |
 | M1 · Windows 桌面核心 | In Progress | WP2.7 Done；Tauri 壳、Gateway sidecar、真实桌面首启与 0.1.30 安装态验收通过。关闭门禁只剩注册式安装/升级/卸载、全新用户/VM 与签名包的现场验收；这些验收不阻塞工程继续推进。 |
-| M2 · Gateway 与远程入口 | In Progress | WP3.7 Done，WP5.2d D0 Done；SSH Host、服务代理、审批收件箱、遥测、PWA 壳与持久配对 intent 已落地。关闭门禁只剩真实 Tier-2、真实外部模型和远程入口现场验收；WP6.3/WP6.4 的剩余工程证据仍按开发计划补齐。 |
+| M2 · Gateway 与远程入口 | In Progress | WP3.7 Done，WP5.2d D0 Done，WP6 Done；SSH Host、服务代理、审批收件箱、遥测、PWA 壳与持久配对 intent 已落地。关闭门禁只剩真实 Tier-2、真实外部模型和远程入口现场验收；WP6 已明确无通用 retry、无 merge/apply 权限。 |
 | M3 · 跨 CLI 编排 | In Progress | WP8.8 Done，WP10 Done；只读 `@`、委派审查/队列投影、runtime 合同和受限入口已实现。关闭门禁只剩真实主机的多机隔离验收；WP9 仍在 Review。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 当前实现事实：WP2.7、WP3.7、WP8.8、WP10 Done；WP5.2d D0 Done。ADR 0022 Option A 已接受，WP6.3f 已关闭；这不等于 WP6.3/WP6.4 父项已完成。
-- 回归基线：自动发现 145 个测试文件，`npm test` 908/908；typecheck、build（主 chunk 441.49 kB，TasksDialog 14.54 kB）与 `npm run smoke:device-pairing`（1440px/390px）通过；Linux + Windows CI 通过。
+- 当前实现事实：WP2.7、WP3.7、WP8.8、WP10、WP6 Done；WP5.2d D0 Done。ADR 0022 Option A 已接受（无通用 retry），ADR 0019 边界保持（审查与预检只读，无 merge/apply 权限）。
+- 回归基线：自动发现 146 个测试文件，`npm test` 919/919；typecheck、build（主 chunk 276.57 kB，TasksDialog 14.61 kB，DelegationReviewDialog 24.30 kB）与 `npm run smoke:delegation-review`（1440px/390px/820px）通过。
 - 交付事实：当前最新候选为 `0.1.52`（HEAD `7f23c19`），MSI 隔离验收 14/14；未签名、未注册安装，不是正式 Release。已注册安装基线仍是 `0.1.30`。证据见 `artifacts/windows-0.1.52-20261203/msi-acceptance.json`。
-- 工程主线：WP5.2d D1 owner approve/deny/revoke 与 Rust device identity/IPC 尚未实现；WP6.3 仍需无重试负向回归和 `allowedActions` API/UI 证据；WP6.4 仍只有只读审查与人工确认 preflight，真实 merge/apply 未开放。
-- 安全边界：候选分支不直接 merge；真实 Tier-2 只能使用专用隔离 profile；任务重试不重放旧 RPC/turn/命令/审批，失败或未知任务必须新建执行身份。
+- 工程主线：WP5.2d D1 owner approve/deny/revoke 与 Rust device identity/IPC 尚未实现；WP6 已关闭，任务中心不提供通用 retry，DelegationReviewDialog 只展示应用预检。
+- 安全边界：候选分支不直接 merge；真实 Tier-2 只能使用专用隔离 profile；任务重试不重放旧 RPC/turn/命令/审批，失败或未知任务必须新建执行身份；任务读取不写 queue/runtime 行、不发 Provider RPC。
 
 ## 待用户低频真机验收
 
@@ -27,6 +27,19 @@
 - 签名安装包及签名后的安装态验收。
 
 ## 最近进度
+
+- 2026-12-04 WP6 关闭（Issue #7）：
+  - WP6.3 负向回归：`offline`、`stopped`、`outcome_unknown` 行不产生 retry/cancel
+    动作，也不触发 Provider RPC；`GET /api/tasks` 的只读投影不再持久化 queue
+    过期/裁剪，不改 `delegation_runtime_runs`，读取前后原始行快照一致；Task Center
+    只在后端 `allowedActions` 且任务为 reachable running delegation 时显示 Stop。
+  - WP6.4：DelegationReviewDialog 新增只读“应用预检”面板，读取既有
+    `GET /api/delegations/:id/apply-preflight`，展示 state、逐项 checks、
+    `requiresHumanConfirmation` 与 `executionAuthority: none`。没有 apply/merge
+    按钮、写路由或暗示执行的控件；ADR 0019 边界保持不变。
+  - ADR 0022 Option A 保持：无通用 retry，失败/停止/未知任务保持不可变历史。
+  - 回归 146 文件 919/919；typecheck、build 与 delegation review smoke 通过；
+    Linux + Windows CI 由本次提交的 GitHub Actions 复核。
 
 - 2026-12-03 WP5.2d D0 持久配对 intent/request（ADR 0016）：
   - 服务端新增持久化 `pairing_intents`/`pairing_requests`；10 分钟单次 intent 仅存

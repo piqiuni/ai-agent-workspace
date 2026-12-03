@@ -43,6 +43,7 @@ const EXPECTED_METHODS = [
   'setup', 'login', 'logout', 'users', 'agents', 'createAgent', 'deleteAgent',
   'createUser', 'deleteUser', 'setUserPassword',
   'delegations', 'createDelegation', 'delegation', 'delegationExecution',
+  'delegationApplyPreflight',
   'delegationRuntime', 'cancelDelegationRuntime', 'delegationQueue', 'delegationSchedule',
   'prepareDelegationScheduleIntents', 'confirmDelegationScheduleIntents',
   'delegationDispatchIntent', 'createDelegationDispatchIntent',

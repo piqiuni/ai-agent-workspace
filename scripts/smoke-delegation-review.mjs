@@ -66,17 +66,17 @@ async function checkViewport(
   });
   const page = await context.newPage();
   page.setDefaultTimeout(12_000);
+  await page.addInitScript(() => {
+    localStorage.setItem("codex.prefs.locale", "en-US");
+  });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(url);
-  await page
-    .locator(".workspace-header")
-    .getByRole("button", { name: "Settings" })
-    .click();
+  await page.getByRole("button", { name: "Settings" }).first().click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.waitFor();
   await settings
-    .getByRole("tab", { name: "Security & Advanced", exact: true })
+    .getByRole("tab", { name: "Security", exact: true })
     .click();
   assert.equal(
     await page
@@ -244,6 +244,16 @@ async function checkViewport(
   await dialog.getByText("Base branch").waitFor();
   assert.match(await dialog.locator(".delegation-patch").innerText(), /Deterministic fixture executor/);
   assert.match(await dialog.locator(".delegation-stat").innerText(), /1 file changed/);
+  const preflight = dialog.locator(".delegation-apply-preflight");
+  await preflight.waitFor();
+  await preflight.getByText("Apply preflight", { exact: true }).waitFor();
+  await preflight.getByText("ready_for_human_confirmation", { exact: true }).waitFor();
+  assert.match(await preflight.innerText(), /ready_for_human_confirmation/);
+  assert.match(await preflight.innerText(), /manual_confirmation_only/);
+  assert.match(await preflight.innerText(), /Human confirmation/);
+  assert.match(await preflight.innerText(), /Execution authority/);
+  assert.match(await preflight.innerText(), /none/);
+  assert.equal(await preflight.getByRole("button").count(), 0);
   assert.equal(await dialog.getByRole("button", { name: /apply|merge|execute|cleanup/i }).count(), 0);
 
   const metrics = await page.evaluate(() => ({

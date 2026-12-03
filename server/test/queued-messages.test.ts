@@ -339,4 +339,57 @@ test("queued message intents require an acknowledged write and settle truthfully
   await call("/api/tasks");
   assert.equal(rpcCalls.length, finalRpcCount);
   assert.equal(rpcCalls.filter((entry) => entry.method === "thread/queue/add").length, 2);
+
+  // A read projects elapsed evidence without expiring or pruning rows.
+  assert.equal(db.recordQueuedMessageIntent({
+    userId: "user-a",
+    hostId: "host-a",
+    threadId: "managed-thread-1",
+    clientMessageId: "read-only-expired",
+    at: Date.now() - 2 * 24 * HOUR_MS,
+  }), true);
+  const queueRowsBefore = db.db
+    .prepare("SELECT * FROM queued_message_intents ORDER BY id")
+    .all();
+  const runtimeRowsBefore = db.db
+    .prepare("SELECT * FROM delegation_runtime_runs ORDER BY execution_id")
+    .all();
+  const readRpcCount = rpcCalls.length;
+  const readOnly = await call("/api/tasks?kind=queued_message");
+  const readOnlyTask = (readOnly.body.tasks as Array<Record<string, unknown>>)
+    .find((entry) => {
+      const parsed = parseTaskId(String(entry.id));
+      return parsed?.kind === "queued_message"
+        && parsed.parts[3] === "read-only-expired";
+    });
+  assert.equal(readOnlyTask?.state, "outcome_unknown");
+  assert.deepEqual(readOnlyTask?.allowedActions, []);
+  assert.equal(rpcCalls.length, readRpcCount);
+  assert.deepEqual(
+    db.db.prepare("SELECT * FROM queued_message_intents ORDER BY id").all(),
+    queueRowsBefore,
+  );
+  assert.deepEqual(
+    db.db.prepare("SELECT * FROM delegation_runtime_runs ORDER BY execution_id").all(),
+    runtimeRowsBefore,
+  );
+  assert.equal(
+    (db.db
+      .prepare("SELECT state FROM queued_message_intents WHERE client_message_id = ?")
+      .get("read-only-expired") as { state: string }).state,
+    "queued",
+  );
+  assert.equal(db.markQueuedMessagesDelivered({
+    userId: "user-a",
+    hostId: "host-a",
+    threadId: "managed-thread-1",
+    turnId: "turn-after-expiry",
+    at: Date.now(),
+  }), 0);
+  assert.equal(
+    (db.db
+      .prepare("SELECT state FROM queued_message_intents WHERE client_message_id = ?")
+      .get("read-only-expired") as { state: string }).state,
+    "queued",
+  );
 });

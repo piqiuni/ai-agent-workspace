@@ -34,6 +34,8 @@ import type { RemoteEntryDescriptor } from '../../../../server/src/remoteEntry.j
 import type { DevicePairingDescriptor } from '../../../../server/src/devicePairing.js';
 import type { PairingScopeEntry } from '../../../../server/src/deviceTranscript.js';
 import type { DelegationRuntimeState } from '../../../../server/src/delegationRuntime.js';
+import type { DelegationApplyPreflight } from '../../../../server/src/delegationApply.js';
+export type { DelegationApplyPreflight } from '../../../../server/src/delegationApply.js';
 import type {
   HostConfigFieldClass,
   HostConfigInventory,
@@ -1404,6 +1406,10 @@ export interface CreateDelegationInput {
 
 export interface DelegationExecutionResponse {
   execution: DelegationExecution;
+}
+
+export interface DelegationApplyPreflightResponse {
+  preflight: DelegationApplyPreflight;
 }
 
 export interface DelegationRuntimeExecution {

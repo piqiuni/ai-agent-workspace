@@ -114,7 +114,10 @@ function allTaskItems(userId: string, now: number): TaskItem[] {
     turnFailures: hosts.flatMap((host) =>
       listTurnFailures(userId, { hostId: host.id, limit: 200 }),
     ),
-    queuedMessages: listQueuedMessageIntents(userId, { limit: 1_000 }),
+    queuedMessages: listQueuedMessageIntents(userId, {
+      limit: 1_000,
+      readOnly: true,
+    }),
     pendingApprovals,
     delegationRuns: listDelegationRuntimeRuns(userId),
     titleForThread: (hostId, threadId) =>

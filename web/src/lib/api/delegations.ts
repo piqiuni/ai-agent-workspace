@@ -1,5 +1,6 @@
 import type {
   CreateDelegationInput,
+  DelegationApplyPreflightResponse,
   DelegationDispatchIntentResponse,
   DelegationExecutionResponse,
   DelegationQueueResponse,
@@ -28,6 +29,15 @@ export const delegationsApi = {
   async delegationExecution(id: string): Promise<DelegationExecutionResponse> {
     return request<DelegationExecutionResponse>(
       `/delegations/${encodeURIComponent(id)}/execution`,
+    );
+  },
+
+  /** Read-only human-confirmation preflight; it never merges or applies. */
+  async delegationApplyPreflight(
+    id: string,
+  ): Promise<DelegationApplyPreflightResponse> {
+    return request<DelegationApplyPreflightResponse>(
+      `/delegations/${encodeURIComponent(id)}/apply-preflight`,
     );
   },
 

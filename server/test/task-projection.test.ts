@@ -331,6 +331,44 @@ test("delegation runtime is its own sole source of truth", () => {
   assert.ok(!items.some((item) => item.state === "waiting_approval"));
 });
 
+test("offline, stopped, and unknown rows expose no retry authority", () => {
+  const items = projectTasks({
+    userId: host.userId,
+    hosts: [host],
+    availability: availability({ availability: "offline", freshness: "stale" }),
+    turnActivity: [
+      turn("turn-failed", "failed", 210),
+      turn("turn-stopped", "canceled", 220),
+      turn("turn-unknown", "outcome_unknown", 230),
+    ],
+    turnFailures: [],
+    delegationRuns: [
+      run("execution-failed", "failed", 240),
+      run("execution-stopped", "canceled", 250),
+      run("execution-unknown", "outcome_unknown", 260),
+    ],
+  });
+
+  assert.ok(
+    items.every(
+      (item) =>
+        item.availability === "offline"
+        && item.allowedActions.every(
+          (action) => action.id === "cancel_delegation_runtime",
+        ),
+    ),
+  );
+  assert.ok(
+    items
+      .filter((item) => item.kind === "delegation_run")
+      .every((item) => item.allowedActions.length === 0),
+  );
+  assert.deepEqual(
+    items.map((item) => item.state).sort(),
+    ["failed", "failed", "outcome_unknown", "outcome_unknown", "stopped", "stopped"],
+  );
+});
+
 test("availability never rewrites the task state", () => {
   const items = projectTasks({
     userId: host.userId,

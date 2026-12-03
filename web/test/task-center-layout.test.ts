@@ -162,6 +162,39 @@ function markup(): string {
   `;
 }
 
+test('failed, stopped, unknown, and offline task rows expose no action', () => {
+  const rows = [
+    task({ nativeId: 'failed', state: 'failed' }),
+    task({ nativeId: 'stopped', state: 'stopped' }),
+    task({ nativeId: 'unknown', state: 'outcome_unknown', availability: 'offline' }),
+    task({
+      nativeId: 'offline-running',
+      kind: 'delegation_run',
+      state: 'running',
+      availability: 'offline',
+      source: 'delegation_runtime',
+      allowedActions: [
+        {
+          id: 'cancel_delegation_runtime',
+          method: 'POST',
+          path: '/api/delegations/d1/runtime/r1/cancel',
+        },
+      ],
+    }),
+  ];
+  for (const row of rows) {
+    const html = renderToStaticMarkup(
+      createElement(TasksRow as typeof TaskRow, {
+        task: row,
+        t: tEn,
+      }),
+    );
+    assert.doesNotMatch(html, /<button/i);
+    assert.doesNotMatch(html, /Retry/);
+    assert.doesNotMatch(html, />Stop</);
+  }
+});
+
 test('Tasks center stays within desktop and mobile viewports in both themes', async (context) => {
   let browser;
   try {
