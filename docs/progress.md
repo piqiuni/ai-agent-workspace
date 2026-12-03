@@ -10,17 +10,43 @@
 | M3 · 跨 CLI 编排 | In Progress | 只读 `@` 引用、委派审查/队列投影、runtime 合同与受限入口已实现；ACP、真实 Provider event stream、自动调度与 acceptance runner 未接。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 回归：自动发现 131 个测试文件，`npm test` 840/840，主 chunk 408.94 kB 无 >500 kB 警告、typecheck、build 通过；Windows 0.1.44 候选包隔离验收 14/14。
+- 回归：自动发现 135 个测试文件，`npm test` 856/856，主 chunk 418.75 kB 无 >500 kB 警告、typecheck、build、`cargo test --lib` 21/21 通过；Windows 0.1.44 候选包隔离验收 14/14。
 - 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。0.1.44 候选包（MSI `ec1602be…` / NSIS `2e007883…`）已在独立 worktree 构建并 14/14，未做注册安装；该包对应 `23d49ec`，包含 WP9.4e 审阅快照与候选分支。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
-- 下一步：收敛 WP4 Host 生命周期与真实 Tier-2 验收；继续 WP6 长会话/媒体/资源边界；推进 WP13 跨平台发布与 WP11 显式导入/授权合同；保持“候选分支不直接 merge”的安全边界。
+- 下一步：WP4 真实 Tier-2 仍缺隔离 profile，`zgca_pro6000` 未运行；推进 WP6.3 统一任务状态机，以及 WP3 真实 TUI bracketed-paste 接收验收；保持“候选分支不直接 merge”的安全边界。
 - 详情与设计取舍：待办见 [development-plan.md](development-plan.md)，原因见 [docs/adr](adr/)。
 
 ## 最近进度
 
 （以下保留最新 20 条原始记录；更早记录见文末归档。）
+
+- 2026-12-03 WP4.3c Agent 生命周期与遥测真值：
+  - Agent 增加单点 `LifecycleController` 与 `stop()`；pending RPC 按每 Host
+    256、全局 1024、单类 256 封顶，审批身份历史 2000 条封顶；`bye` 立即结算
+    pending，移除 8 秒 RPC 自动重放。
+  - 非 local Agent alias 的遥测明确返回 `unsupported`，不再误报 `offline`；
+    ADR 0007 同步记录该边界。
+  - `smoke:agent-lifecycle` 覆盖 local/WSL 与 `--profile` fail-closed；
+    `server/test/agent-lifecycle.test.ts` 纳入回归。真实 `zgca_pro6000` 未运行，
+    因缺少专用隔离 profile 继续拒绝真实 Tier-2。
+
+- 2026-12-03 WP6.2b 完成信号真值与显式确认：
+  - 托盘完成只在 Provider 有可信终态事件源时计数；本轮 Codex 为
+    `codex-turn-event`，AGY/Claude 保持 `unknown`，不把未知完成伪装成历史。
+  - 完成提醒只保留未确认项并设 15 分钟 TTL；活动窗口 64 条、去重历史 512 条
+    有界；新增 `acknowledge_attention_completions`，UI 显式确认并展示来源矩阵。
+  - 轮询线程可停止，确认与轮询竞态不会复活已清除计数；Rust 21/21，
+    `web/test/attention.test.ts` 纳入回归。WP6.2 主项仍保持未完成。
+
+- 2026-12-03 WP3.6a 原生输入证据与终端交接：
+  - Provider descriptor 分离 structured 与 native PTY 输入能力；未验证通道保持
+    `unknown`，不推断 slash/mention 或写入语义。
+  - 新增 `ComposerInputHandoff` 与 `terminalHandoff`：bracketed paste 只写入精确
+    draft、不附加 Enter；结构化发送按原文提交。Codex app-server 链路不变。
+  - `provider-input-capability` 与 `composer-native-handoff` 定向测试纳入回归；
+    真实 TUI paste 接收仍待验收，WP3 主项未完成。
 
 - 2026-12-03 WP6.5 长会话与资源边界切片：
   - transcript 改为 2×80 行页窗口，保留滚动锚点并提供加载更早/更新；媒体异步

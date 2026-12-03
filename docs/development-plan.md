@@ -2,7 +2,7 @@
 
 - 更新时间：2026-12-03
 - 状态（2026-12-03）：M0 Done · M1 In Progress · M2 In Progress · M3 In Progress · M4 Backlog。
-- 回归：自动发现 131 个测试文件，`npm test` 840/840，主 chunk 408.94 kB；0.1.30 已注册安装并完成 14/14 + 13/13 + 安装态 UI/性能验收。
+- 回归：自动发现 135 个测试文件，`npm test` 856/856，主 chunk 418.75 kB；0.1.30 已注册安装并完成 14/14 + 13/13 + 安装态 UI/性能验收。
 - 当前阶段排期：WP2.7 Done → WP3.7 Done → WP8.8 Done；三阶段边界见 [ADR 0017](adr/0017-acp-adapter-and-gateway-worker-dispatch.md)。
 - 详情：[docs/progress.md](progress.md)（当前状态/阻塞/下一步）、[docs/adr/](adr/)（设计取舍）。
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
@@ -482,6 +482,11 @@ Create，`create()` 内二次守门。全局新建仍保留 Provider 默认位�
 - [ ] WP3.4b 剩余能力仍需逐个 Provider 用真实协议验证，尤其 fork/approval/mention。
 - [ ] WP3.5 原生 `/` 命令从 Provider 提供；输入默认原样透传，工作台不重写命令语义。
 - [ ] WP3.6 原生 `@` 与工作台 `@session` 选择器分离；工作台引用以显式 chip 插入，不吞掉 CLI 原有输入。
+- [x] WP3.6a 原生输入能力矩阵与显式终端交接：Provider descriptor 分开描述
+  structured 与 native PTY，未验证通道保持 `unknown`；新增
+  `ComposerInputHandoff` 与 `terminalHandoff`，bracketed paste 只写入精确 draft
+  且不附加 Enter，结构化发送按原文提交。Codex app-server 链路不变；真实 TUI
+  paste 接收仍待验收，WP3.6 / WP3 主项保持未完成。
 
 **验收：**Codex/AGY 原有控制不回归；Claude transcript 与 PTY 控制状态分别标注。
 Claude 的 PTY 写入只表示原始字节已写入终端，不等价于结构化 turn 完成或 Provider 独占；
@@ -621,6 +626,13 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
   验证：`web/test/environments-summary.test.ts` 8/8、`npx tsc -p web/tsconfig.json --noEmit`、
   `npm run build:web`、`npm run smoke:host-dialog`（含“打开 Settings 零 telemetry 请求、
   显式 Refresh 产生 telemetry 响应”断言）。无 schema 变更；WP4.3 主项仍未完成。
+- [x] WP4.3c Agent connector 生命周期、pending 边界与遥测真值：新增
+  `LifecycleController` / `stop()`；pending RPC 每 Host 256、全局 1024、单类
+  256 封顶，审批去重历史 2000 条封顶；`bye` 结算 pending，不再 8 秒自动重放
+  RPC。非 local Agent alias 遥测返回 `unsupported`，不误报 `offline`。
+  `smoke:agent-lifecycle` 覆盖 local/WSL 与 `--profile` fail-closed；真实
+  `zgca_pro6000` 未运行，专用隔离 profile 缺失时继续拒绝 Tier-2。WP4.3 主项
+  保持未完成。
 - [x] WP4.4 加入低频主机遥测：在线、CPU、内存、磁盘和数据更新时间；GPU 按厂商/驱动能力可选上报。
 - [x] WP4.4a 收敛可信遥测契约：Windows 不伪造 CPU 0%，SSH 采样异步且同 Host 并发去重，错误信息脱敏，非 Linux 明确为 unsupported，客户端显示 fresh/stale/offline/unsupported 与 expiresAt。
 - [x] WP4.4b HostDialog 资源自动刷新：首次读取后按 15 秒周期刷新；请求代次保证
@@ -817,6 +829,12 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
   target manifest / `build.rs` 的 `rustc-link-arg-tests`，本轮未实施。
   未做真实托盘菜单点击/闪烁运行态验收；AGY/Claude 与未进入 HostConnection 的外部
   会话不在该事件源内，WP6.2 主项仍进行中。
+- [x] WP6.2b 完成真值、确认/过期与 Provider 范围收敛：完成提醒只接受声明可信
+  终态事件源的 Provider（本轮 Codex 为 `codex-turn-event`，AGY/Claude 为
+  `unknown`）；未确认完成设 15 分钟 TTL，活动窗口 64 条、去重历史 512 条有界。
+  新增 `acknowledge_attention_completions`，UI 显式确认并展示来源矩阵；轮询线程
+  可停止，确认竞态不会复活已清除计数。Rust 21/21，`web/test/attention.test.ts`
+  纳入回归。WP6.2 主项仍保持未完成。
 - [ ] WP6.3 对运行中、排队、停止、重试、结果未知和离线任务提供明确状态机与操作历史。
 - [x] WP6.3a Host 生命周期事件历史：真实连接结算时写入 `host_events`，按 Host 保留最新 200 条；`GET /api/hosts/events` 只读返回，不探测、不重试、不把陈旧状态提升为恢复。
 - [x] WP6.3b 手动 Host 重连：只对最新未恢复失败且 enabled 的 Host 显示 Reconnect；复用 `POST /api/hosts/:id/probe`，请求期间禁用动作，成功后刷新 Host 事件与会话索引；不自动重试、不重放审批/委派、不新增后端路由。
