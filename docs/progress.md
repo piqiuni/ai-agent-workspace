@@ -10,17 +10,29 @@
 | M3 · 跨 CLI 编排 | In Progress | 只读 `@` 引用、委派审查/队列投影、runtime 合同与受限入口已实现；ACP、真实 Provider event stream、自动调度与 acceptance runner 未接。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 回归：自动发现 139 个测试文件，`npm test` 876/876，主 chunk 432.39 kB 无 >500 kB 警告、typecheck、build、`cargo test --lib` 21/21、i18n audit 0 findings 通过；Windows 0.1.47 候选包隔离验收 14/14。
+- 回归：自动发现 141 个测试文件，`npm test` 886/886，主 chunk 434.82 kB 无 >500 kB 警告、typecheck、build（TasksDialog 14.17 kB 懒加载）、`cargo test --lib` 21/21、i18n audit 0 findings 通过；Windows 0.1.47 候选包隔离验收 14/14。
 - 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。0.1.44 候选包（MSI `ec1602be…` / NSIS `2e007883…`）已在独立 worktree 构建并 14/14，未做注册安装；该包对应 `23d49ec`，包含 WP9.4e 审阅快照与候选分支。0.1.46 候选包（HEAD `6cc0b06`；MSI 54,198,363 B / SHA-256 `216b737bf56df5fca0c1cabff68a92ba6487718761090d793186aacc93cc9503`；NSIS 33,626,477 B / SHA-256 `e4a9b2b323b2191e646a868171b5606935ae1e7d759571ad6c46f418658b2ed5`）已在独立 worktree 构建，MSI 隔离验收 14/14，未签名、未注册安装。0.1.47 候选包（HEAD `81fb5c2`；MSI 54,203,155 B / SHA-256 `90e4203e7349b9b454a60d7f2857b8acb64f12da805ca820f901776c2d9cbdce`；NSIS 33,650,945 B / SHA-256 `12fd95c5ca92d00cbb5f6ecf2ecde95d115c07356f99655bf1c2c9ec06f67093`）已在独立 worktree 构建，MSI 隔离验收 14/14，未签名、未注册安装。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
-- 下一步：WP6.3 先做 operations/cancel audit；`waiting_approval` 与 `queued_message` 仍缺可信持久事件源，保持 unknown，不由当前状态推断。Windows Agent telemetry 与真实 Tier-2（专用隔离 profile）仍待执行；WP3 真实 TUI bracketed-paste 接收继续验收；保持“候选分支不直接 merge”的安全边界。
+- 下一步：WP6.3 需可信 `waiting_approval` 与 `queued_message` 事件源；Windows Agent telemetry 与真实 Tier-2（专用隔离 profile）仍待执行；WP3 真实 TUI bracketed-paste 接收继续验收；保持“候选分支不直接 merge”的安全边界。
 - 详情与设计取舍：待办见 [development-plan.md](development-plan.md)，原因见 [docs/adr](adr/)。
 
 ## 最近进度
 
 （以下保留最新 20 条原始记录；更早记录见文末归档。）
+
+- 2026-12-03 WP6.3c 操作审计与受控委派取消：
+  - 新增 append-only `task_operations`，记录 `cancel_delegation_runtime` 的
+    accepted/rejected/outcome_unknown、稳定 provider code 与时间；按用户保留
+    90 天/1000 条，不写 prompt、路径或凭据。
+  - runtime cancel 在 `cancel_requested` 时只观察状态、不二次写 Provider；
+    `GET /api/tasks/:taskId/operations` 当前用户、最新优先、默认 50 上限 200，
+    无效或越权任务 404。
+  - Task Center 仅对 reachable 的运行中委派显示 Stop；双语确认框默认焦点为
+    Keep running，pending 禁用，取消后刷新并展示结果与可展开历史。
+  - 回归 141 文件 886/886；typecheck、build（主 chunk 434.82 kB）与 i18n
+    audit 通过。WP6.3 主项仍待等待审批与排队消息的可信来源。
 
 - 2026-12-03 WP6.3a 只读任务中心：
   - `GET /api/tasks` 只投影当前用户的持久任务证据，支持 1..200 的

@@ -854,6 +854,7 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
   1440/390 smoke 通过。WP6.3 主项仍因操作历史、等待审批与排队消息真源未完成而开放。
 - [x] WP6.3a-1 Host 生命周期事件历史：真实连接结算时写入 `host_events`，按 Host 保留最新 200 条；`GET /api/hosts/events` 只读返回，不探测、不重试、不把陈旧状态提升为恢复。
 - [x] WP6.3b 手动 Host 重连：只对最新未恢复失败且 enabled 的 Host 显示 Reconnect；复用 `POST /api/hosts/:id/probe`，请求期间禁用动作，成功后刷新 Host 事件与会话索引；不自动重试、不重放审批/委派、不新增后端路由。
+- [x] WP6.3c append-only 操作审计与受控委派取消：`task_operations` 只记录取消动作的 accepted/rejected/outcome_unknown 与稳定 provider code，按用户保留 90 天/1000 条；`GET /api/tasks/:taskId/operations` 当前用户、最新优先且默认 50/上限 200；Task Center 只对 reachable 的运行中委派显示 Stop，确认框默认 Keep running，`cancel_requested` 不二次写 Provider。WP6 与 WP6.3 仍因等待审批/排队消息真源、通用重试未完成而开放。
 - [ ] WP6.4 提供 Git Diff、文件变更和执行结果的审查视图；远程写入/合并前可人工确认。
 - [x] WP6.4a 只读 delegation Diff 审查视图：复用 `GET /api/delegations/:id` 与 `GET /api/delegations/:id/execution`，展示 execution 状态/权限/Host/Workspace/receipt/patch/cleanup；不提供 execute、cancel、cleanup、merge 或 apply 操作。
 - [x] WP6.4b 人工 merge/apply 只读 preflight：`GET /api/delegations/:id/apply-preflight` 固定 `executionAuthority: "none"`、`applyMode: "manual_confirmation_only"` 与 `requiresHumanConfirmation: true`，重读 Host/Workspace/canonical repo/source branch-commit-clean/receipt branch/worktree registry/ancestry/cleanup，并以 `ready_for_human_confirmation | blocked | outcome_unknown` 与逐项 `checks` 表达；不执行 merge/apply、checkout、reset、push 或 acceptance runner。
