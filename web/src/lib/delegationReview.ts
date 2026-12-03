@@ -13,8 +13,255 @@ import type {
   DelegationState,
   ProviderId,
 } from '../../../server/src/contracts.js';
-import type { DelegationPlanRecord, DelegationScheduleEntry, Host, Workspace } from './api';
-import { shortId } from './format';
+import type {
+  DelegationPlanRecord,
+  DelegationReview,
+  DelegationReviewRoundItem,
+  DelegationReviewSummaryStatus,
+  DelegationScheduleEntry,
+  DelegationRoundStatus,
+  Host,
+  Workspace,
+} from './api';
+import { clampText, shortId } from './format';
+
+const SUMMARY_TEXT_LIMIT = 600;
+const SUMMARY_DETAIL_LIMIT = 240;
+const ROUND_BLOCKED_REASON_LIMIT = 180;
+const SUMMARY_CHANGED_FILE_LIMIT = 8;
+
+export interface DelegationReviewRoundItemView {
+  index: number;
+  status: DelegationRoundStatus;
+  planIds: string[];
+  blockedBy: string[];
+}
+
+export interface DelegationReviewRoundsView {
+  available: boolean;
+  current: number | null;
+  completed: number;
+  limit: number;
+  execution: string | null;
+  state: string | null;
+  items: DelegationReviewRoundItemView[];
+}
+
+export interface DelegationReviewSummaryView {
+  available: boolean;
+  status: DelegationReviewSummaryStatus | 'missing';
+  /** Kept as a literal field name so callers cannot imply success. */
+  summaryStatus: DelegationReviewSummaryStatus | 'missing';
+  isSuccess: boolean;
+  text: string | null;
+  changedFiles: string[];
+  tests: string | null;
+  failureReason: string | null;
+}
+
+function roundItems(
+  items: DelegationReviewRoundItem[] | undefined,
+): DelegationReviewRoundItemView[] {
+  if (!Array.isArray(items)) return [];
+  return items
+    .filter(
+      (item) =>
+        item
+        && Number.isFinite(item.index)
+        && (item.status === 'ready'
+          || item.status === 'observing'
+          || item.status === 'complete'
+          || item.status === 'blocked'),
+    )
+    .map((item) => ({
+      index: Math.trunc(item.index),
+      status: item.status,
+      planIds: Array.isArray(item.planIds)
+        ? item.planIds.filter((id): id is string => typeof id === 'string')
+        : [],
+      blockedBy: Array.isArray(item.blockedBy)
+        ? item.blockedBy
+            .map((reason) => blockedReasonLabel(reason))
+            .filter((reason): reason is string => reason !== null)
+        : [],
+    }))
+    .sort((left, right) => left.index - right.index);
+}
+
+function blockedReasonLabel(
+  value: string | { planId: string; reason: string } | null,
+): string | null {
+  if (typeof value === 'string' && value.trim()) {
+    return clampText(value, ROUND_BLOCKED_REASON_LIMIT);
+  }
+  if (
+    value
+    && typeof value === 'object'
+    && typeof value.planId === 'string'
+    && typeof value.reason === 'string'
+  ) {
+    return clampText(
+      `${shortId(value.planId, 8)}: ${value.reason}`,
+      ROUND_BLOCKED_REASON_LIMIT,
+    );
+  }
+  return null;
+}
+
+/**
+ * Projects the review's bounded round frontier. A missing or older review
+ * payload is explicit rather than treated as an empty success.
+ */
+export function describeDelegationReviewRounds(
+  review: DelegationReview | null,
+  planId: string | null = null,
+): DelegationReviewRoundsView {
+  const projection = review?.roundProjection;
+  if (projection) {
+    const selected = planId
+      ? projection.plans.find((entry) => entry.planId === planId) ?? null
+      : null;
+    const roundIndexes = projection.plans
+      .map((entry) => entry.roundIndex)
+      .filter((index): index is number => typeof index === 'number');
+    return {
+      available: true,
+      current: selected?.roundIndex
+        ?? (roundIndexes.length > 0 ? Math.max(...roundIndexes) : null),
+      completed: projection.rounds.filter((round) => round.status === 'complete').length,
+      limit: review?.rounds?.limit ?? projection.rounds.length,
+      execution: null,
+      state: projection.state,
+      items: projection.rounds
+        .map((round) => ({
+          index: round.index,
+          status: round.status,
+          planIds: round.planIds,
+          blockedBy: round.blockedBy
+            .map((reason) => blockedReasonLabel(reason))
+            .filter((reason): reason is string => reason !== null),
+        }))
+        .sort((left, right) => left.index - right.index),
+    };
+  }
+
+  const rounds = review?.rounds;
+  if (!rounds) {
+    return {
+      available: false,
+      current: null,
+      completed: 0,
+      limit: 0,
+      execution: null,
+      state: null,
+      items: [],
+    };
+  }
+  return {
+    available: true,
+    current:
+      rounds.current !== null
+      && rounds.current !== undefined
+      && Number.isFinite(rounds.current)
+        ? Math.trunc(rounds.current)
+        : null,
+    completed: Number.isFinite(rounds.completed)
+      ? Math.max(0, Math.trunc(rounds.completed))
+      : 0,
+    limit: Number.isFinite(rounds.limit) ? Math.max(0, Math.trunc(rounds.limit)) : 0,
+    execution: typeof rounds.execution === 'string' && rounds.execution.trim()
+      ? clampText(rounds.execution, 80)
+      : null,
+    state: null,
+    items: roundItems(rounds.items),
+  };
+}
+
+function summaryStatusOf(review: DelegationReview | null): DelegationReviewSummaryStatus | 'missing' {
+  if (!review) return 'missing';
+  const declared = review.summary?.status ?? review.aggregation?.summaryStatus;
+  return declared === 'available'
+    || declared === 'unavailable'
+    || declared === 'blocked'
+    || declared === 'not_generated'
+    ? declared
+    : 'missing';
+}
+
+function boundedChangedFiles(value: unknown): string[] {
+  const entries = Array.isArray(value)
+    ? value
+    : typeof value === 'string' && value.trim()
+      ? [value]
+      : [];
+  return entries
+    .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+    .slice(0, SUMMARY_CHANGED_FILE_LIMIT)
+    .map((entry) => clampText(entry, SUMMARY_DETAIL_LIMIT));
+}
+
+function boundedTests(value: unknown): string | null {
+  if (Array.isArray(value)) {
+    const tests = value
+      .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+      .map((entry) => clampText(entry, SUMMARY_DETAIL_LIMIT));
+    return tests.length > 0 ? clampText(tests.join(' · '), SUMMARY_TEXT_LIMIT) : null;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return clampText(String(value), SUMMARY_DETAIL_LIMIT);
+  }
+  return typeof value === 'string' && value.trim()
+    ? clampText(value, SUMMARY_TEXT_LIMIT)
+    : null;
+}
+
+/**
+ * Bounded aggregation summary. Only `available` derives `isSuccess`, so
+ * unavailable, blocked and not_generated states cannot be styled as success.
+ */
+export function describeDelegationReviewSummary(
+  review: DelegationReview | null,
+  planId: string | null = null,
+): DelegationReviewSummaryView {
+  const summary = review?.summary ?? null;
+  const planRound = planId
+    ? review?.roundProjection?.plans.find((entry) => entry.planId === planId) ?? null
+    : null;
+  const status =
+    planRound?.summaryStatus
+    ?? summary?.status
+    ?? summaryStatusOf(review);
+  const rawText = planRound ? planRound.summary : summary?.text;
+  const text =
+    typeof rawText === 'string' && rawText.trim()
+      ? clampText(rawText, SUMMARY_TEXT_LIMIT)
+      : null;
+  const rawFailureReason = planRound
+    ? planRound.failureReason
+    : summary?.failureReason;
+  const failureReason =
+    typeof rawFailureReason === 'string' && rawFailureReason.trim()
+      ? clampText(rawFailureReason, SUMMARY_DETAIL_LIMIT)
+      : null;
+  return {
+    available: summary !== null || planRound !== null,
+    status,
+    summaryStatus: status,
+    isSuccess: status === 'available',
+    text,
+    changedFiles: boundedChangedFiles(
+      planRound ? planRound.changedFiles : summary?.changedFiles,
+    ),
+    tests: boundedTests(planRound ? planRound.tests : summary?.tests),
+    failureReason,
+  };
+}
+
+export function delegationRoundTone(status: DelegationRoundStatus): string {
+  if (status === 'blocked') return 'bad';
+  if (status === 'observing') return 'accent';
+  return 'ok';
+}
 
 export interface DelegationReviewPlan {
   delegationId: string;

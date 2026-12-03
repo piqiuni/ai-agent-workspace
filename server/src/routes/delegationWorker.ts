@@ -32,7 +32,8 @@ import {
   DelegationWorkerCheckError,
   runCodexWorkerCheck,
 } from "../delegationWorkerChecks.js";
-import { injectSessionText, SessionInjectionError } from "../sessionInjection.js";
+import { SessionInjectionError } from "../sessionInjection.js";
+import { attemptWorkerSummaryReturn } from "../delegationWorkerSummaryReturn.js";
 import { WorkspaceScopeError } from "../hostPathScope.js";
 
 export const delegationWorkerRouter = express.Router();
@@ -381,13 +382,27 @@ delegationWorkerRouter.post(
       return;
     }
     try {
-      const result = await injectSessionText(
+      const result = await attemptWorkerSummaryReturn(
         userId,
-        delegation.sourceHostId,
-        delegation.sourceSessionId,
-        summary,
+        delegationId,
+        executionId,
       );
-      res.json({ ok: true, ...result });
+      const { receipt } = result;
+      if (receipt.state === "accepted") {
+        res.json({
+          ok: true,
+          duplicate: result.duplicate,
+          mode: result.mode,
+          turnId: result.turnId,
+          receipt,
+        });
+        return;
+      }
+      res.status(receipt.state === "outcome_unknown" ? 502 : 409).json({
+        error: receipt.error ?? "the summary was not accepted by the Provider",
+        code: receipt.errorCode ?? "summary_return_blocked",
+        receipt,
+      });
     } catch (cause) {
       if (!sendError(res, cause)) throw cause;
     }

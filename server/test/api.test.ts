@@ -11,6 +11,7 @@ import { createServer } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 import { prepareServerDist } from "./dist-fixture.ts";
 import { gatewayCodexBinary } from "./codex-cli.ts";
+import { fixtureRuntimeCapabilityEvidence } from "./provider-runtime-capability-fixture.ts";
 
 const repo = path.resolve(import.meta.dirname, "..", "..");
 async function pickFreePort(): Promise<number> {
@@ -4251,6 +4252,16 @@ test("api", async (t) => {
         unresolvedPlanIds: string[];
         counts: Record<string, number>;
       };
+      roundProjection: {
+        state: string;
+        rounds: Array<{
+          index: number;
+          status: string;
+          planIds: string[];
+          blockedBy: Array<{ planId: string; reason: string }>;
+        }>;
+        plans: Array<{ planId: string; status: string; summaryStatus: string }>;
+      };
     };
   }).review;
   assert.equal(createdReview.status, "pending_confirmation");
@@ -4270,6 +4281,21 @@ test("api", async (t) => {
   assert.deepEqual(createdReview.graph.edges, []);
   assert.deepEqual(createdReview.graph.unresolvedPlanIds, []);
   assert.equal(createdReview.graph.counts.ready, 2);
+  assert.equal(createdReview.roundProjection.state, "pending_confirmation");
+  assert.equal(createdReview.roundProjection.rounds.length, 1);
+  assert.deepEqual(
+    createdReview.roundProjection.rounds.map((round) => ({
+      index: round.index,
+      status: round.status,
+      planIds: round.planIds,
+    })),
+    [{ index: 1, status: "ready", planIds: [reviewPlanAId, reviewPlanBId] }],
+  );
+  assert.ok(
+    createdReview.roundProjection.plans.every(
+      (plan) => plan.status === "ready" && plan.summaryStatus === "not_generated",
+    ),
+  );
   assert.equal(rpcCalls.length, reviewRpcStart);
 
   const reviewList = await call("/api/delegation-reviews");
@@ -4285,6 +4311,28 @@ test("api", async (t) => {
     (reviewDetail.body as { review: { status: string } }).review.status,
     "pending_confirmation",
   );
+  const projectionBefore = (
+    reviewDetail.body as { review: { roundProjection: unknown; updatedAt: number } }
+  ).review;
+  const reviewDetailReread = await call(`/api/delegation-reviews/${createdReview.id}`);
+  const projectionAfter = (
+    reviewDetailReread.body as {
+      review: { roundProjection: unknown; updatedAt: number };
+    }
+  ).review;
+  assert.deepEqual(
+    {
+      state: (projectionAfter.roundProjection as { state: string }).state,
+      rounds: (projectionAfter.roundProjection as { rounds: unknown[] }).rounds,
+      plans: (projectionAfter.roundProjection as { plans: unknown[] }).plans,
+    },
+    {
+      state: (projectionBefore.roundProjection as { state: string }).state,
+      rounds: (projectionBefore.roundProjection as { rounds: unknown[] }).rounds,
+      plans: (projectionBefore.roundProjection as { plans: unknown[] }).plans,
+    },
+  );
+  assert.equal(projectionAfter.updatedAt, projectionBefore.updatedAt);
 
   const duplicateReviewPlan = await call("/api/delegation-reviews", {
     method: "POST",
@@ -4351,11 +4399,17 @@ test("api", async (t) => {
   });
   assert.equal(confirmedReview.status, 200);
   const confirmedReviewBody = confirmedReview.body as {
-    review: { status: string; confirmation: { state: string; confirmedAt: number | null } };
+    review: {
+      status: string;
+      confirmation: { state: string; confirmedAt: number | null };
+      roundProjection: { state: string; rounds: Array<{ status: string }> };
+    };
   };
   assert.equal(confirmedReviewBody.review.status, "confirmed");
   assert.equal(confirmedReviewBody.review.confirmation.state, "confirmed");
   assert.ok(confirmedReviewBody.review.confirmation.confirmedAt);
+  assert.equal(confirmedReviewBody.review.roundProjection.state, "round_ready");
+  assert.equal(confirmedReviewBody.review.roundProjection.rounds[0].status, "ready");
   const repeatedConfirmation = await call(
     `/api/delegation-reviews/${createdReview.id}/confirm`,
     { method: "POST" },
@@ -6936,25 +6990,15 @@ test("api", async (t) => {
   );
   // This local fake app-server fixture explicitly reports the versioned
   // runtime contract; the user-facing Host API cannot write this evidence.
-  const explicitProviderCapabilityEvidence = {
-    revision: "provider-runtime-capabilities-v1",
-    providerId: "codex",
+  const explicitProviderCapabilityEvidence = fixtureRuntimeCapabilityEvidence({
     hostId: explicitProviderHostId,
     hostUpdatedAt: Number(
       explicitProviderScopeDb.prepare("SELECT updated_at FROM hosts WHERE id = ?")
         .get(explicitProviderHostId)?.updated_at,
     ),
-    adapterId: "codex-native-structured",
     adapterVersion: "fixture-1",
-    capabilities: {
-      start: "supported",
-      events: "supported",
-      cancel: "supported",
-      collect: "supported",
-    },
-    source: "host-report",
     observedAt: explicitProviderScopeNow,
-  };
+  });
   explicitProviderScopeDb.prepare(
     `INSERT INTO provider_runtime_capabilities
        (user_id, host_id, provider_id, evidence_json, updated_at)

@@ -164,6 +164,22 @@ async function checkViewport(
   await dialog.getByText("Read-only scheduling projection").waitFor();
   await dialog.getByText("Blocked by", { exact: true }).waitFor();
 
+  const rounds = dialog.locator(".delegation-rounds");
+  await rounds.waitFor();
+  await rounds.getByText("Rounds", { exact: true }).waitFor();
+  const roundItems = await rounds.locator(".delegation-round-item").count();
+  const roundEmpty = await rounds.locator(".delegation-rounds-empty").count();
+  assert.ok(roundItems > 0 || roundEmpty > 0, "rounds need a frontier or empty state");
+  assert.equal(await rounds.getByRole("button").count(), 0);
+  assert.equal(await rounds.locator("input, textarea, select, form").count(), 0);
+  const summaryStatus = rounds.locator(".delegation-rounds-summary-status");
+  await summaryStatus.waitFor();
+  const summaryText = (await summaryStatus.innerText()).trim();
+  const summaryClass = await summaryStatus.getAttribute("class");
+  if (summaryText !== "available") {
+    assert.doesNotMatch(summaryClass ?? "", /chip--ok/, "non-success summary must not look successful");
+  }
+
   await dialog
     .getByRole("button", { name: new RegExp(blockedDelegationId.slice(0, 8)) })
     .click();
@@ -269,6 +285,14 @@ async function checkViewport(
   }));
   assert.ok(dialogMetrics.scrollWidth <= dialogMetrics.clientWidth + 1, JSON.stringify(dialogMetrics));
   assert.deepEqual(errors, []);
+  assert.ok(await dialog.evaluate((element) => element.contains(document.activeElement)));
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.textContent?.trim()),
+    "Review",
+    "Escape should restore focus to the Review entry",
+  );
   await context.close();
 }
 
@@ -347,6 +371,10 @@ try {
   assert.equal(queueStateOf(baseDelegation.id), "terminal");
   assert.equal(queueStateOf(readyDelegation.id), "ready");
   assert.equal(queueStateOf(blockedDelegation.id), "blocked_by_dependencies");
+  await post("/api/delegation-reviews", {
+    planIds: [baseDelegation.id, readyDelegation.id, blockedDelegation.id],
+    maxRounds: 2,
+  });
 
   const storageState = await setup.storageState();
   await checkViewport(

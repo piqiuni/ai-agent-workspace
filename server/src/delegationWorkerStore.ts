@@ -16,6 +16,10 @@ import type {
   WorkerCheckName,
   WorkerCheckStatus,
 } from "./delegationWorkerChecks.js";
+import {
+  parseSummaryReturn,
+  type CodexWorkerSummaryReturn,
+} from "./delegationWorkerSummaryReturnContract.js";
 
 export const CODEX_WORKER_ADAPTER_VERSION = "codex-exec-worker-v1";
 
@@ -49,6 +53,7 @@ export interface CodexWorkerRun {
   nativeRunId: string | null;
   adapterVersion: string | null;
   result: DelegationRuntimeResult | null;
+  summaryReturn: CodexWorkerSummaryReturn | null;
   worktreeCleanup: CodexWorkerWorktreeCleanup | null;
   checks: CodexWorkerChecks | null;
   errorCode: string | null;
@@ -260,6 +265,7 @@ function rowToWorker(row: Record<string, unknown>): CodexWorkerRun {
     nativeRunId: row.native_run_id == null ? null : String(row.native_run_id),
     adapterVersion: row.adapter_version == null ? null : String(row.adapter_version),
     result: parseResult(row.result_json),
+    summaryReturn: parseSummaryReturn(row.summary_return_json),
     worktreeCleanup: parseWorktreeCleanup(row.worktree_cleanup_json),
     checks: parseWorkerChecks(row.worker_checks_json),
     errorCode: row.error_code == null ? null : String(row.error_code),

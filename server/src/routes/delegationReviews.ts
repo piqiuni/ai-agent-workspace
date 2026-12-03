@@ -16,6 +16,14 @@ import {
   listDelegations,
   type DelegationReviewRow,
 } from "../db.js";
+import { listCodexWorkerRuns } from "../delegationWorkerStore.js";
+import type { DelegationReviewWorkerEvidence } from "../delegationReviewRoundsContract.js";
+import { projectDelegationReviewRounds } from "../delegationReviewRounds.js";
+import { readWorkerLog } from "../delegationSupervisor.js";
+import {
+  parseWorkerResult,
+  type WorkerResultDocument,
+} from "../delegationWorkerResult.js";
 import {
   collectDelegationReviewGraph,
   MAX_DELEGATION_REVIEW_PLANS,
@@ -38,12 +46,43 @@ function optionalId(value: unknown, maximum: number): string | null {
 interface ReviewContext {
   plans: DelegationReviewSourcePlan[];
   executionStatuses: Map<string, DelegationQueueExecutionStatus>;
+  workers: Map<string, DelegationReviewWorkerEvidence>;
+}
+
+function workerEvidence(userId: string): Map<string, DelegationReviewWorkerEvidence> {
+  const workers = new Map<string, DelegationReviewWorkerEvidence>();
+  for (const run of listCodexWorkerRuns(userId, 200)) {
+    if (workers.has(run.delegationId)) continue;
+    let workerResult: WorkerResultDocument | null = null;
+    try {
+      workerResult = parseWorkerResult(
+        readWorkerLog(
+          userId,
+          run.delegationId,
+          run.executionId,
+          "result",
+        ).text,
+      );
+    } catch {
+      // Remote or cleaned runs keep their bounded persisted result instead.
+    }
+    workers.set(run.delegationId, {
+      delegationId: run.delegationId,
+      executionId: run.executionId,
+      state: run.state,
+      result: run.result,
+      summaryReturn: run.summaryReturn,
+      workerResult,
+    });
+  }
+  return workers;
 }
 
 function reviewContext(userId: string): ReviewContext {
   return {
     plans: listDelegations(userId),
     executionStatuses: listDelegationQueueExecutionStatuses(userId),
+    workers: workerEvidence(userId),
   };
 }
 
@@ -82,6 +121,16 @@ function publicDelegationReview(
       context.plans,
       context.executionStatuses,
     ),
+    roundProjection: projectDelegationReviewRounds({
+      review: {
+        status: review.status,
+        planIds: review.planIds,
+        maxRounds: review.maxRounds,
+      },
+      plans: context.plans,
+      executionStatuses: context.executionStatuses,
+      workers: context.workers,
+    }),
     createdAt: review.createdAt,
     updatedAt: review.updatedAt,
   };

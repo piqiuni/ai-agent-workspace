@@ -948,13 +948,23 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
 
 **优先级：P2。依赖：WP3、WP4、WP7。**
 
-- [ ] WP8.1 用户可选主 CLI；主 Agent 通过受控 `delegate_task` 工具/CLI 命令请求子任务。
+- [ ] WP8.1 用户可选主 CLI；主 Agent 通过受控 `delegate_task` 工具/CLI 命令请求子任务（plan-entry 切片 Done；受信任 issuer 调用者仍为 WP8.9 残项）。
 - [x] WP8.1a 评审委派入口：rail `Delegate task` → `DelegationComposeDialog`，
   选择 source Agent / 目标 Host / verified Workspace / Provider / permission /
   acceptanceProfiles，`taskPrompt` 作为 32k 评审元数据持久化；提交后进入
   `DelegationReviewDialog`。仍为 review-only，不启动 Provider、不创建 Worktree、
   不执行 acceptance；主 Agent 工具调用与自动调度仍未接。
-- [ ] WP8.2 Hub/Orchestrator 负责任务记录、依赖、Provider/Host 选择、事件流和结果回收，不代替主 Agent 做对话推理。
+- [x] WP8.1b CLI plan entry：`delegationPlanCreation.ts` 统一浏览器与内部入口的
+  计划校验；`/internal/v1/delegation-plans` 仅接受直接 loopback + bearer，
+  capability 文件为一次性 `0600`、文件名绑定 boot nonce、60 秒 TTL；请求体
+  禁止 source/command/cwd/env/executor/dispatch/acceptance/worktree 字段；成功
+  只返回 201 `preview_only` 计划投影。`cli/delegate-task.ts` 仅支持
+  `--plan-only`，不复制浏览器 cookie，不产生执行或审批权限。issuer helper
+  刻意未挂 HTTP 路由，也未接入受信任主会话调用者。
+- [ ] WP8.1c trusted main-session issuer caller：由受信任主会话在进程内选择
+  绑定用户/Agent/Host/Session 并调用 `issueDelegationCapability`；不得增加浏览器
+  可写令牌路由或跨用户绑定。归入 WP8.9。
+- [x] WP8.2 Hub/Orchestrator 负责任务记录、依赖、Provider/Host 选择、事件流和结果回收，不代替主 Agent 做对话推理。结果回收切片使用 `delegation_runtime_runs.summary_return_json` 持久 CAS `prepared → sending → accepted | outcome_unknown | blocked`，固定 `clientMessageId` 且不重发；只把遵守 ADR 0017 的 Worker 摘要作为来源会话的一条 user message 回注，不复制 Worker 上下文。
 - [ ] WP8.3 子任务适配顺序：Provider 原生接口优先，ACP 可用时作为结构化 Adapter，PTY 作为明确标注的兼容路径。
 - [ ] WP8.4 ACP 不负责跨主机传输；跨主机 RPC 仍走 Gateway/Hub 自有协议。
 - [ ] WP8.5 子任务包含父子关系、执行权限、工作区、验收命令、取消与超时；失败不能显示为完成。
@@ -971,6 +981,7 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
 - [ ] WP8.6 支持受限的多 Agent 计划评审：任务依赖图、有限轮次、主 Agent 汇总、用户确认；不做自由群聊。
 - [x] WP8.6a 受限计划评审合同：`POST /api/delegation-reviews` 绑定 1–20 个当前用户且仍可评审的计划，声明 `maxRounds`（1–3）与可选主 Agent；投影当前依赖图、`rounds.execution: "blocked"` 和 `summaryStatus: "not_generated"`。`confirm`/`cancel` 只接受显式用户操作，确认前重读计划并拒绝已取消/过期计划；不启动 Provider、不生成汇总、不执行验收命令、不接受自由聊天轮次。
 - [x] WP8.6b dispatch intent 前端垂直切片：在现有委派审查中展示 intent 持久状态、重算 `currentState`、checks 与 unknown/blockers；显式操作限定为创建待确认意图、取消意图和带二次确认的 `Confirm decision`，均只记录人工决定，不启动 Provider；不自动调度、不 execute、不 merge/apply、不运行 acceptance。
+- [x] WP8.6c read-only rounds projection：`delegationReviewRounds.ts` 在 `GET` 审查响应中返回 `roundProjection`，按 1–3 轮展示 frontier、依赖/阻塞原因、Worker 终态与摘要证据；`DelegationRoundsSection` 只读展示，不提供控制器、自动轮次、Provider 启动或主 Agent 汇总。
 - [x] WP8.7a delegation fixture executor：`POST /api/delegations/:id/execute` 在创建 run 前重新验证 source Agent、target Host/禁用状态/Workspace verified mapping 与 canonical root；只允许 local Host 和 `executor: "fixture"`，不请求模型。写入 `permission=readonly` 返回 403；`workspace`/`full` 当前共用同一 Worktree 边界。run 为单次不可变记录，Gateway 重启把 queued/running 终止为 `failed/operation_outcome_unknown`，不恢复或重放。
 - [x] WP8.3b runtime summary 只读审查切片：新增 `GET /api/delegations/:id/runtime`，按当前用户返回该 delegation 最新 `delegation_runtime_runs` 记录；存在计划但尚无 runtime 时返回 `{ execution: null }`。`DelegationReviewDialog` 仅展示 state、revision、时间、adapter、summary/error，不启动、取消、连接 Provider 或改变 dispatch intent。
 - [x] WP8.3c runtime readiness 只读投影：委派审查显示
@@ -978,13 +989,13 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
   `unverified`、synthetic fixture `not_production` 与
   `executionAuthority: none`。Codex 以外 Provider、缺失/禁用 Host 和未知
   adapter version 显示 blocked；不新增执行按钮、后端权限或自动调度。
-- [ ] WP8.3d trusted Host capability evidence publisher：由受信任的 Host/Provider
-  adapter 根据实际协议版本和方法探测发布版本化证据，并绑定当前 Host 配置版本；
-  不提供浏览器可写入口。未知或缺失方法继续 fail closed，不能把 transport 连通
-  或测试夹具响应当成生产能力。当前已实现内部 probe/evidence 解析、构造和持久化
-  publisher 合同；但 Codex app-server 尚无已验证的 capability inventory 方法，生产
-  HostConnection 未接入该 publisher，也不能发布 `supported` 生产证据，因此本工作包
-  仍未完成且 runtime 保持 fail closed。
+- [x] WP8.3d trust hardening：adapter 只发布实际观察到的 method inventory，移除
+  虚构的 `codex/native/capabilities` 原生方法；evidence 绑定单调递增的 Host 配置
+  版本，执行前拒绝 stale/changed/fixture evidence，Host 更新与旧 evidence 清理
+  原子完成，断线 fence 拒绝断线前的旧报告。未知或缺失 inventory 继续 fail
+  closed，不能把 transport 连通或测试夹具响应当成生产能力。生产 HostConnection
+  仍未接入 publisher，也不发布 `supported` 生产证据；生产 capability publisher
+  接线归入 WP8.9，runtime 保持 fail closed。
 
 - [x] WP8.3a 内部运行时合同：新增 `server/src/delegationRuntime.ts` 的
   ProviderAdapter `descriptor/start/events/cancel/collect` 合同、HostExecutor
@@ -1049,6 +1060,38 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
 - Codex 原生 `/`、`@`、审批、owner、PTY 回归全绿；不新增 Handoff 协议。
 
 **边界：** 阶段 3 先只跑 Codex Worker，不铺开所有 Provider；ACP 结构化流在阶段 2 完成后再接入；不做自由群聊、自动 merge 或自动验收。
+
+## WP8.9 · delegate_task issuer wiring, production capability inventory, finite-round execution controller
+
+**优先级：P2。依赖：WP8.1b、WP8.2、WP8.3d、WP8.6c；ADR 0017/0019。状态：Backlog。**
+
+Issue #9 已收口；本工作包只承接未能安全落地的残项，不重做已完成的计划入口、
+持久摘要回注、trust hardening 或只读轮次投影。
+
+- [ ] WP8.9.1 trusted main-session issuer caller：由受信任的主会话在 Gateway
+  进程内选择当前用户/Agent/Host/Session 并调用 `issueDelegationCapability`；
+  capability 仍是一次性 `0600` 文件、文件名绑定 boot nonce、60 秒 TTL、仅直接
+  loopback + bearer。不得增加浏览器可写令牌路由、跨用户绑定或执行/审批权限；
+  CLI 只能取得 `preview_only` 计划投影。
+- [ ] WP8.9.2 production capability publisher：生产 HostConnection/Provider
+  adapter 只发布实际协议版本与 method inventory 观察，绑定单调递增 Host 配置
+  版本，带 TTL 与 disconnect fence；fixture、旧版本、断线前报告与未知方法继续
+  fail closed。不得恢复虚构 `codex/native/capabilities` 方法，不得把 transport
+  连通、HTTP 202 或测试夹具当生产能力。只有 supported 生产证据存在时 runtime
+  才可启动。
+- [ ] WP8.9.3 finite-round execution controller / main-agent aggregation：在现有
+  1–3 轮只读 `roundProjection` 之上增加显式控制器，按依赖 frontier 推进轮次；
+  仅在用户确认且预算/取消/断线边界内启动已有 dispatch intent，不自动创建
+  Worktree、不自动 merge/push、不自动执行 acceptance。主 Agent 汇总只来自
+  已授权的 Worker 摘要，失败、取消、断线或 `outcome_unknown` 不得显示为完成；
+  不做自由群聊或自定义 Handoff。
+
+**验收：**CLI 与主会话 issuer 无法跨用户/跨会话伪造绑定；生产 evidence 在配置
+漂移、断线与 TTL 过期后拒绝启动；有限轮次控制器对 1–3 轮、依赖阻塞、取消与
+断线均可确定终止，主 Agent 汇总不越权读取 Worker 原始 stdout。ADR 0017 的原生
+上下文、单条摘要回注、预算熔断与不做自定义 Handoff 边界保持不变；ADR 0019 的
+人工审查 → 快照确认 → 候选分支 → 显式放弃/清理边界保持不变，Gateway 不写
+source checkout、不自动 merge/push。
 
 ## WP9 · Worktree 和写权限隔离
 

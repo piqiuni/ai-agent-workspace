@@ -28,6 +28,7 @@ export {
   insertWorkspace,
   listHosts,
   listWorkspaces,
+  revokeHostRuntimeCapabilityEvidence,
   saveHostRuntimeCapabilityEvidence,
   savePathMapping,
   updateHost,

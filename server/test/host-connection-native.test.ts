@@ -20,6 +20,8 @@ import type {
   HostExecutorRequestV1,
 } from "../src/delegationRuntime.js";
 import type { HostRow } from "../src/db.js";
+import { fixtureRuntimeCapabilityEvidence } from "./provider-runtime-capability-fixture.js";
+import { createCodexNativeStructuredAdapter } from "../src/codexNativeAdapter.js";
 
 const fixturePath = fileURLToPath(
   new URL("../../scripts/fixtures/ssh-service/fake_codex_app_server.py", import.meta.url),
@@ -243,21 +245,12 @@ const resolution = (request: HostExecutorRequestV1): HostExecutorResolution => (
   worktreeDirectoryId: request.worktree.directoryId,
 });
 
-const runtimeCapabilities = (hostId: string) => ({
-  revision: "provider-runtime-capabilities-v1" as const,
-  providerId: "codex" as const,
+const runtimeCapabilities = (hostId: string) => fixtureRuntimeCapabilityEvidence({
   hostId,
   hostUpdatedAt: 1,
-  adapterId: "codex-native-structured",
   adapterVersion: "1",
-  capabilities: {
-    start: "supported" as const,
-    events: "supported" as const,
-    cancel: "supported" as const,
-    collect: "supported" as const,
-  },
-  source: "test-fixture" as const,
   observedAt: Date.now(),
+  source: "test-fixture",
 });
 
 test("HostConnection carries native lifecycle over a real WebSocket", async () => {
@@ -277,6 +270,41 @@ test("HostConnection carries native lifecycle over a real WebSocket", async () =
     const settled = await pollHostExecutorEvents(request.executionId, undefined, dependencies);
     assert.equal(settled.run.state, "succeeded");
     assert.equal(settled.run.result?.summary, request.policy.taskPrompt);
+  });
+});
+
+test("adapter capability evidence names only methods validated by fixture responses", async () => {
+  await withRuntimeFixture("succeed", async (connection) => {
+    const adapter = createCodexNativeStructuredAdapter({
+      request: (method, params) => connection.request(method, params),
+    });
+    const before = adapter.capabilityObservation();
+    assert.deepEqual(
+      Object.values(before.methods).map((method) => method.presence),
+      ["unknown", "unknown", "unknown", "unknown"],
+    );
+
+    const started = await adapter.start({
+      executionId: "evidence-start",
+      delegationId: "evidence-delegation",
+      providerId: "codex",
+      permission: "workspace",
+      taskPrompt: "observe native methods",
+    });
+    assert.equal(started.accepted, true);
+    assert.equal(adapter.capabilityObservation().methods.start.presence, "present");
+    assert.equal(adapter.capabilityObservation().methods.start.schema, "v1");
+
+    const batch = await adapter.events(started.nativeRunId);
+    assert.ok(batch.events.length > 0);
+    await adapter.collect(started.nativeRunId);
+    const observed = adapter.capabilityObservation();
+    assert.deepEqual(
+      Object.fromEntries(
+        Object.entries(observed.methods).map(([name, method]) => [name, method.outcome]),
+      ),
+      { start: "supported", events: "supported", cancel: "unknown", collect: "supported" },
+    );
   });
 });
 

@@ -20,6 +20,7 @@ import {
   type DelegationExecution,
   type DelegationPlanRecord,
   type DelegationQueueEntry,
+  type DelegationReview,
   type Host,
   type Workspace,
 } from "../src/lib/api";
@@ -27,6 +28,8 @@ import {
   dependencyLabel,
   describeDelegationDispatchIntent,
   describeDelegationReview,
+  describeDelegationReviewRounds,
+  describeDelegationReviewSummary,
   dispatchCheckTone,
   receiptCommitLabel,
 } from "../src/lib/delegationReview";
@@ -36,6 +39,9 @@ import { translate } from "../src/i18n/store";
 Object.assign(globalThis, { React });
 const { DelegationApplyPreflightPanel } = await import(
   "../src/components/DelegationApplyPreflightPanel"
+);
+const { DelegationRoundsSection } = await import(
+  "../src/components/DelegationRoundsSection"
 );
 
 const host: Host = {
@@ -173,6 +179,93 @@ const intent: DelegationDispatchIntent = {
   evaluatedAt: 1_600_000_100_000,
   createdAt: 1_600_000_090_000,
   updatedAt: 1_600_000_090_000,
+};
+
+const review: DelegationReview = {
+  id: "review-1",
+  status: "confirmed",
+  planIds: ["delegation-1", "plan-base-0123456789"],
+  rounds: {
+    limit: 3,
+    completed: 1,
+    current: 2,
+    items: [
+      {
+        index: 1,
+        status: "complete",
+        planIds: ["delegation-1"],
+        blockedBy: [],
+      },
+      {
+        index: 2,
+        status: "blocked",
+        planIds: ["plan-base-0123456789"],
+        blockedBy: ["dependency plan-base-0123456789 is observing"],
+      },
+      {
+        index: 3,
+        status: "observing",
+        planIds: ["plan-ready-abcdef"],
+        blockedBy: [],
+      },
+    ],
+  },
+  aggregation: {
+    mode: "main-agent",
+    agentId: "agent-1",
+    agentName: "Planner agent",
+    summaryStatus: "available",
+  },
+  summary: {
+    status: "available",
+    text: "The review observed two plans and left one frontier waiting.",
+    changedFiles: ["web/src/views/DelegationReviewDialog.tsx"],
+    tests: ["unit: 12 passed", "web: 3 passed"],
+    failureReason: null,
+  },
+  confirmation: {
+    required: true,
+    state: "confirmed",
+    confirmedAt: 1_600_000_100_000,
+    canceledAt: null,
+  },
+  createdAt: 1_600_000_000_000,
+  updatedAt: 1_600_000_100_000,
+};
+
+const projectedReview: DelegationReview = {
+  ...review,
+  roundProjection: {
+    computedAt: 1_600_000_100_000,
+    state: "round_ready",
+    rounds: [
+      {
+        index: 2,
+        status: "blocked",
+        planIds: ["plan-base-0123456789"],
+        blockedBy: [
+          { planId: "plan-base-0123456789", reason: "dependency_failed" },
+        ],
+      },
+    ],
+    plans: [
+      {
+        planId: "plan-base-0123456789",
+        roundIndex: 2,
+        status: "blocked",
+        executionStatus: null,
+        summaryStatus: "blocked",
+        summary: null,
+        changedFiles: [],
+        tests: [],
+        failureReason: "dependency execution failed",
+        blockedBy: {
+          planId: "plan-base-0123456789",
+          reason: "dependency_failed",
+        },
+      },
+    ],
+  },
 };
 
 test("review projects plan, receipt and cleanup labels without write authority", () => {
@@ -673,4 +766,171 @@ test("apply preflight renders read-only state and checks with no apply action", 
   assert.match(unknown, /outcome_unknown/);
   assert.match(unknown, /只读预检/);
   assert.doesNotMatch(unknown, /<button/i);
+});
+
+test("rounds projection keeps current frontier statuses and blocked reasons", () => {
+  const rounds = describeDelegationReviewRounds(review);
+  assert.equal(rounds.available, true);
+  assert.equal(rounds.current, 2);
+  assert.equal(rounds.completed, 1);
+  assert.equal(rounds.limit, 3);
+  assert.deepEqual(rounds.items.map((item) => item.status), [
+    "complete",
+    "blocked",
+    "observing",
+  ]);
+  assert.deepEqual(rounds.items[1]?.planIds, ["plan-base-0123456789"]);
+  assert.deepEqual(rounds.items[1]?.blockedBy, [
+    "dependency plan-base-0123456789 is observing",
+  ]);
+
+  const empty = describeDelegationReviewRounds({
+    ...review,
+    rounds: { limit: 2, completed: 0, current: null, items: [] },
+  });
+  assert.equal(empty.available, true);
+  assert.equal(empty.current, null);
+  assert.deepEqual(empty.items, []);
+
+  const absent = describeDelegationReviewRounds(null);
+  assert.equal(absent.available, false);
+  assert.equal(absent.current, null);
+  assert.deepEqual(absent.items, []);
+});
+
+test("summary states never derive success outside available", () => {
+  const available = describeDelegationReviewSummary(review);
+  assert.equal(available.summaryStatus, "available");
+  assert.equal(available.isSuccess, true);
+  assert.equal(available.text, review.summary?.text);
+  assert.deepEqual(available.changedFiles, [
+    "web/src/views/DelegationReviewDialog.tsx",
+  ]);
+  assert.equal(available.tests, "unit: 12 passed · web: 3 passed");
+
+  for (const status of ["unavailable", "blocked", "not_generated"] as const) {
+    const projected = describeDelegationReviewSummary({
+      ...review,
+      aggregation: { ...review.aggregation, summaryStatus: status },
+      summary: {
+        status,
+        text: null,
+        changedFiles: [],
+        tests: null,
+        failureReason: status === "blocked" ? "waiting for a Host" : null,
+      },
+    });
+    assert.equal(projected.summaryStatus, status);
+    assert.equal(projected.isSuccess, false);
+  }
+
+  const bounded = describeDelegationReviewSummary({
+    ...review,
+    summary: {
+      status: "available",
+      text: "x".repeat(1_000),
+      changedFiles: Array.from({ length: 12 }, (_, index) => `src/f${index}.ts`),
+      tests: "y".repeat(1_000),
+      failureReason: null,
+    },
+  });
+  assert.ok((bounded.text?.length ?? 0) <= 600);
+  assert.ok(bounded.text?.endsWith("..."));
+});
+
+test("live roundProjection projects the selected plan's frontier and summary", () => {
+  const rounds = describeDelegationReviewRounds(projectedReview, "plan-base-0123456789");
+  assert.equal(rounds.available, true);
+  assert.equal(rounds.state, "round_ready");
+  assert.equal(rounds.current, 2);
+  assert.equal(rounds.completed, 0);
+  assert.equal(rounds.limit, 3);
+  assert.deepEqual(rounds.items.map((item) => item.status), ["blocked"]);
+  assert.match(rounds.items[0]?.blockedBy[0] ?? "", /dependency_failed/);
+
+  const blocked = describeDelegationReviewSummary(
+    projectedReview,
+    "plan-base-0123456789",
+  );
+  assert.equal(blocked.summaryStatus, "blocked");
+  assert.equal(blocked.isSuccess, false);
+  assert.equal(blocked.failureReason, "dependency execution failed");
+});
+
+test("rounds section renders status, blocked reasons and summary without controls", () => {
+  const tEn = (key: Parameters<typeof translate>[1], vars?: Record<string, string | number>) =>
+    translate("en-US", key, vars);
+  const tZh = (key: Parameters<typeof translate>[1], vars?: Record<string, string | number>) =>
+    translate("zh-CN", key, vars);
+  const render = (entry: DelegationReview | null, t: typeof tEn) =>
+    renderToStaticMarkup(
+      createElement(DelegationRoundsSection, { review: entry, error: "", t }),
+    );
+
+  const english = render(review, tEn);
+  assert.match(english, /Rounds/);
+  assert.match(english, /Current round/);
+  assert.match(english, /dependency plan-base-0123456789 is observing/);
+  assert.match(english, /unit: 12 passed/);
+  assert.match(english, /Read-only round projection/);
+  assert.doesNotMatch(english, /<button/i);
+  assert.doesNotMatch(english, /<form/i);
+  assert.doesNotMatch(english, /<(input|select|textarea)/i);
+
+  const chinese = render(review, tZh);
+  assert.match(chinese, /轮次/);
+  assert.match(chinese, /当前轮次/);
+  assert.match(chinese, /阻塞原因/);
+
+  const noRounds = render(
+    { ...review, rounds: { limit: 3, completed: 0, current: null, items: [] } },
+    tEn,
+  );
+  assert.match(noRounds, /No rounds recorded/);
+  assert.doesNotMatch(noRounds, /delegation-round-item/);
+
+  const noReview = render(null, tZh);
+  assert.match(noReview, /尚未关联受限评审/);
+  assert.match(noReview, /汇总状态缺失/);
+  assert.match(noReview, /chip--warn/);
+  assert.doesNotMatch(noReview, /chip--ok/);
+
+  const unavailable = render(
+    {
+      ...review,
+      summary: {
+        status: "unavailable",
+        text: null,
+        changedFiles: [],
+        tests: null,
+        failureReason: "summary collector did not run",
+      },
+    },
+    tEn,
+  );
+  assert.match(unavailable, /No summary is available/);
+  assert.match(unavailable, /summary collector did not run/);
+  assert.match(unavailable, /chip--warn delegation-rounds-summary-status/);
+  assert.doesNotMatch(unavailable, /chip--ok delegation-rounds-summary-status/);
+});
+
+test("HubClient reads bounded review rounds and summary through GET", async () => {
+  const calls: string[] = [];
+  configureHubClient(
+    createHubClient({
+      fetcher: async (url) => {
+        calls.push(String(url));
+        return new Response(JSON.stringify({ reviews: [review] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      },
+    }),
+  );
+  const result = await api.delegationReviews();
+  assert.deepEqual(calls, ["/api/delegation-reviews"]);
+  assert.equal(result.reviews[0]?.rounds.current, 2);
+  assert.equal(result.reviews[0]?.rounds.items?.[1]?.status, "blocked");
+  assert.equal(result.reviews[0]?.summary?.status, "available");
+  configureHubClient(createHubClient());
 });

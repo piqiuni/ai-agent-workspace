@@ -13,6 +13,7 @@ import type {
   DelegationRuntimeStore,
   HostExecutorRequestV1,
 } from "../src/delegationRuntime.js";
+import { fixtureRuntimeCapabilityEvidence } from "./provider-runtime-capability-fixture.js";
 
 const request: HostExecutorRequestV1 = {
   version: "host-executor-v1",
@@ -60,22 +61,13 @@ const resolution: HostExecutorResolution = {
 };
 
 function fixtureRuntimeCapabilities(hostId: string, observedAt = Date.now()) {
-  return {
-    revision: "provider-runtime-capabilities-v1" as const,
-    providerId: "codex" as const,
+  return fixtureRuntimeCapabilityEvidence({
     hostId,
     hostUpdatedAt: 1,
-    adapterId: "codex-native-structured",
     adapterVersion: "1",
-    capabilities: {
-      start: "supported" as const,
-      events: "supported" as const,
-      cancel: "supported" as const,
-      collect: "supported" as const,
-    },
-    source: "test-fixture" as const,
     observedAt,
-  };
+    source: "test-fixture",
+  });
 }
 
 function deps(connection: { calls: unknown[]; request: (method: string, params: unknown) => Promise<unknown> }) {

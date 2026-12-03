@@ -37,6 +37,22 @@ import type { DelegationRuntimeState } from '../../../../server/src/delegationRu
 import type { DelegationApplyPreflight } from '../../../../server/src/delegationApply.js';
 export type { DelegationApplyPreflight } from '../../../../server/src/delegationApply.js';
 import type {
+  DelegationReview as ServerDelegationReview,
+} from '../../../../server/src/contracts.js';
+import type {
+  DelegationReviewPlanRound,
+  DelegationReviewRoundBlockedBy,
+  DelegationReviewRoundState,
+  DelegationReviewRoundsProjection,
+  DelegationReviewSummaryStatus,
+} from '../../../../server/src/delegationReviewRoundsContract.js';
+export type {
+  DelegationReviewPlanRound,
+  DelegationReviewRoundBlockedBy,
+  DelegationReviewRoundsProjection,
+  DelegationReviewSummaryStatus,
+};
+import type {
   HostConfigFieldClass,
   HostConfigInventory,
   HostConfigInventoryField,
@@ -1382,6 +1398,47 @@ export interface DelegationsResponse {
 
 export interface DelegationResponse {
   delegation: DelegationPlanRecord;
+}
+
+export type DelegationRoundStatus = DelegationReviewRoundState;
+
+export interface DelegationReviewRoundItem {
+  index: number;
+  status: DelegationRoundStatus;
+  planIds: string[];
+  blockedBy: Array<string | DelegationReviewRoundBlockedBy>;
+}
+
+/**
+ * Read-only round frontier for a bounded plan review. The older contract only
+ * exposes `limit`, `completed` and `execution`; newer servers may add `current`
+ * and the per-frontier `items` list.
+ */
+export interface DelegationReviewRounds {
+  limit: number;
+  completed: number;
+  current?: number | null;
+  items?: DelegationReviewRoundItem[];
+  execution?: string;
+}
+
+/** Main-Agent aggregation summary returned with the review projection. */
+export interface DelegationReviewSummary {
+  status: DelegationReviewSummaryStatus;
+  text?: string | null;
+  changedFiles?: string[] | string | null;
+  tests?: string | string[] | null;
+  failureReason?: string | null;
+}
+
+export type DelegationReview = Omit<ServerDelegationReview, 'rounds' | 'roundProjection'> & {
+  rounds: DelegationReviewRounds;
+  summary?: DelegationReviewSummary;
+  roundProjection?: DelegationReviewRoundsProjection;
+};
+
+export interface DelegationReviewsResponse {
+  reviews: DelegationReview[];
 }
 
 /**

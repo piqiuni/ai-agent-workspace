@@ -202,6 +202,93 @@
   overflow-wrap: anywhere;
 }
 
+.delegation-rounds-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.delegation-round-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 5px 0 5px 5px;
+  border-left: 2px solid var(--line);
+}
+
+.delegation-round-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.delegation-round-index,
+.delegation-round-plans {
+  color: var(--muted);
+  font-family: var(--mono-font);
+  font-size: var(--fs-meta);
+  overflow-wrap: anywhere;
+}
+
+.delegation-round-blocked,
+.delegation-rounds-summary-detail,
+.delegation-rounds-summary-failure {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  overflow-wrap: anywhere;
+}
+
+.delegation-rounds-empty {
+  padding: 4px 0;
+  color: var(--faint);
+  font-size: var(--fs-meta);
+  overflow-wrap: anywhere;
+}
+
+.delegation-rounds-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.delegation-rounds-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.delegation-rounds-summary-text,
+.delegation-rounds-summary-state {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-meta);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.delegation-rounds-summary-state {
+  color: var(--warn);
+}
+
+.delegation-rounds-summary-failure {
+  color: var(--danger);
+}
+
 .delegation-stat,
 .delegation-patch {
   margin: 0;
@@ -240,4 +327,5 @@
   .delegation-review-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+
 }

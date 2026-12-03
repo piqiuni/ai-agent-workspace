@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,6 +19,8 @@ const db = await import("../src/db.js");
 const supervisor = await import("../src/delegationSupervisor.js");
 const workerResult = await import("../src/delegationWorkerResult.js");
 const sessionInjection = await import("../src/sessionInjection.js");
+const summaryReturn = await import("../src/delegationWorkerSummaryReturn.js");
+const workerSummaryStore = await import("../src/delegationWorkerSummaryReturnStore.js");
 
 after(async () => {
   await supervisor.stopDelegationSupervisor(500);
@@ -52,6 +55,7 @@ async function createDelegation(
     userId,
     agentId: "worker-agent",
   },
+  source: { hostId: string; sessionId: string } | null = null,
 ): Promise<string> {
   const hostId = `worker-host-${id}`;
   const workspaceId = `worker-workspace-${id}`;
@@ -95,6 +99,8 @@ async function createDelegation(
     targetWorkspaceId: workspaceId,
     targetWorkspaceRoot: cwd,
     taskPrompt,
+    sourceHostId: source?.hostId ?? null,
+    sourceSessionId: source?.sessionId ?? null,
     permission,
     acceptanceCommands: [],
     acceptanceProfileIds: [],
@@ -349,6 +355,406 @@ test("summary injection starts an idle conversation and queues into a running on
   );
   assert.deepEqual(queued, { mode: "queue", turnId: "turn-running" });
   assert.deepEqual(queueCalls, ["thread/turns/list", "thread/queue/add"]);
+});
+
+test("one summary receipt sends the bounded result exactly once", async () => {
+  const delegationId = "worker-return-once";
+  const hostId = `worker-host-${delegationId}`;
+  const sessionId = "worker-return-session";
+  await createDelegation(
+    delegationId,
+    "workspace",
+    "fixture prompt",
+    workspaceDir,
+    "main",
+    { userId, agentId: "worker-agent" },
+    { hostId, sessionId },
+  );
+  const started = await supervisor.startCodexWorker(userId, delegationId, {
+    taskPrompt: "fixture prompt",
+    workerExecutable: launch().workerExecutable,
+  });
+  await waitFor(
+    () => supervisor.getWorkerSnapshot(userId, delegationId)?.execution.state === "succeeded",
+    "summary return worker success",
+  );
+  const snapshot = supervisor.getWorkerSnapshot(userId, delegationId)!;
+  const summary = snapshot.execution.result!.summary!;
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const fakeConnection = {
+    host: { id: hostId, config: { name: "fixture", kind: "local" } },
+    request: async (method: string, params: Record<string, unknown>) => {
+      calls.push({ method, params });
+      if (method === "thread/turns/list") return { data: [] };
+      if (method === "thread/resume") return {};
+      if (method === "turn/start") return { turn: { id: "turn-return-1" } };
+      throw new Error(`unexpected method ${method}`);
+    },
+  };
+  const first = await summaryReturn.attemptWorkerSummaryReturn(
+    userId,
+    delegationId,
+    started.execution.executionId,
+    { connection: fakeConnection as never },
+  );
+  assert.equal(first.duplicate, false);
+  assert.equal(first.receipt.state, "accepted");
+  assert.equal(first.receipt.ackMode, "start");
+  assert.equal(first.receipt.turnId, "turn-return-1");
+  const startedCall = calls.find((call) => call.method === "turn/start");
+  assert.ok(startedCall);
+  assert.equal(
+    startedCall.params.clientUserMessageId,
+    first.receipt.clientMessageId,
+  );
+  const input = startedCall.params.input as Array<{ type: string; text: string }>;
+  assert.deepEqual(input, [{ type: "text", text: summary }]);
+  assert.doesNotMatch(input[0].text, /fixture prompt/);
+
+  const second = await summaryReturn.attemptWorkerSummaryReturn(
+    userId,
+    delegationId,
+    started.execution.executionId,
+    { connection: fakeConnection as never },
+  );
+  assert.equal(second.duplicate, true);
+  assert.equal(second.receipt.state, "accepted");
+  assert.equal(calls.length, 3, "a repeated click must not add a Provider message");
+  assert.equal(
+    supervisor.getWorkerSnapshot(userId, delegationId)?.execution.state,
+    "succeeded",
+  );
+  assert.equal(
+    supervisor.readWorkerLog(
+      userId,
+      delegationId,
+      started.execution.executionId,
+      "result",
+    ).bytes > 0,
+    true,
+  );
+});
+
+test("a queue ACK is accepted as queued input, not as delivered output", async () => {
+  const delegationId = "worker-return-queue";
+  const hostId = `worker-host-${delegationId}`;
+  const sessionId = "worker-return-queue-session";
+  await createDelegation(
+    delegationId,
+    "workspace",
+    "fixture prompt",
+    workspaceDir,
+    "main",
+    { userId, agentId: "worker-agent" },
+    { hostId, sessionId },
+  );
+  const started = await supervisor.startCodexWorker(userId, delegationId, {
+    taskPrompt: "fixture prompt",
+    workerExecutable: launch().workerExecutable,
+  });
+  await waitFor(
+    () => supervisor.getWorkerSnapshot(userId, delegationId)?.execution.state === "succeeded",
+    "queued summary worker success",
+  );
+  const fakeConnection = {
+    host: { id: hostId, config: { name: "fixture", kind: "local" } },
+    request: async (method: string) => {
+      if (method === "thread/turns/list") {
+        return { data: [{ id: "turn-running", status: "inProgress" }] };
+      }
+      if (method === "thread/queue/add") return {};
+      throw new Error(`unexpected method ${method}`);
+    },
+  };
+  const attempt = await summaryReturn.attemptWorkerSummaryReturn(
+    userId,
+    delegationId,
+    started.execution.executionId,
+    { connection: fakeConnection as never },
+  );
+  assert.equal(attempt.receipt.state, "accepted");
+  assert.equal(attempt.receipt.ackMode, "queue");
+  assert.equal(attempt.mode, "queue");
+  assert.ok(attempt.receipt.acceptedAt);
+});
+
+test("a lost summary ACK is outcome_unknown and is never resent", async () => {
+  const delegationId = "worker-return-lost";
+  const hostId = `worker-host-${delegationId}`;
+  const sessionId = "worker-return-lost-session";
+  await createDelegation(
+    delegationId,
+    "workspace",
+    "fixture prompt",
+    workspaceDir,
+    "main",
+    { userId, agentId: "worker-agent" },
+    { hostId, sessionId },
+  );
+  const started = await supervisor.startCodexWorker(userId, delegationId, {
+    taskPrompt: "fixture prompt",
+    workerExecutable: launch().workerExecutable,
+  });
+  await waitFor(
+    () => supervisor.getWorkerSnapshot(userId, delegationId)?.execution.state === "succeeded",
+    "lost summary worker success",
+  );
+  let providerWrites = 0;
+  const lostAck = {
+    host: { id: hostId, config: { name: "fixture", kind: "local" } },
+    request: async (method: string) => {
+      if (method === "thread/turns/list") return { data: [] };
+      if (method === "thread/resume") return {};
+      if (method === "turn/start") {
+        providerWrites += 1;
+        throw new Error("connection closed before the Provider acknowledged the turn");
+      }
+      throw new Error(`unexpected method ${method}`);
+    },
+  };
+  const first = await summaryReturn.attemptWorkerSummaryReturn(
+    userId,
+    delegationId,
+    started.execution.executionId,
+    { connection: lostAck as never },
+  );
+  assert.equal(first.receipt.state, "outcome_unknown");
+  assert.equal(first.receipt.errorCode, "summary_return_outcome_unknown");
+  const second = await summaryReturn.attemptWorkerSummaryReturn(
+    userId,
+    delegationId,
+    started.execution.executionId,
+    { connection: lostAck as never },
+  );
+  assert.equal(second.duplicate, true);
+  assert.equal(second.receipt.state, "outcome_unknown");
+  assert.equal(providerWrites, 1, "automatic replay is forbidden after a lost ACK");
+});
+
+test("source blockers end the receipt while the Worker result stays readable", async () => {
+  const offlineId = "worker-return-offline";
+  const offlineHost = `worker-host-${offlineId}`;
+  await createDelegation(
+    offlineId,
+    "workspace",
+    "fixture prompt",
+    workspaceDir,
+    "main",
+    { userId, agentId: "worker-agent" },
+    { hostId: offlineHost, sessionId: "worker-offline-session" },
+  );
+  const offlineWorker = await supervisor.startCodexWorker(userId, offlineId, {
+    taskPrompt: "fixture prompt",
+    workerExecutable: launch().workerExecutable,
+  });
+  await waitFor(
+    () => supervisor.getWorkerSnapshot(userId, offlineId)?.execution.state === "succeeded",
+    "offline summary worker success",
+  );
+  db.recordHostEvent({
+    userId,
+    hostId: offlineHost,
+    status: "offline",
+    previousStatus: "online",
+    errorKind: "offline",
+    error: "fixture offline",
+  });
+  const offline = await summaryReturn.attemptWorkerSummaryReturn(
+    userId,
+    offlineId,
+    offlineWorker.execution.executionId,
+  );
+  assert.equal(offline.receipt.state, "blocked");
+  assert.equal(offline.receipt.errorCode, "source_host_offline");
+
+  const archivedId = "worker-return-archived";
+  const archivedHost = `worker-host-${archivedId}`;
+  const archivedSession = "worker-archived-session";
+  await createDelegation(
+    archivedId,
+    "workspace",
+    "fixture prompt",
+    workspaceDir,
+    "main",
+    { userId, agentId: "worker-agent" },
+    { hostId: archivedHost, sessionId: archivedSession },
+  );
+  const archivedWorker = await supervisor.startCodexWorker(userId, archivedId, {
+    taskPrompt: "fixture prompt",
+    workerExecutable: launch().workerExecutable,
+  });
+  await waitFor(
+    () => supervisor.getWorkerSnapshot(userId, archivedId)?.execution.state === "succeeded",
+    "archived summary worker success",
+  );
+  db.saveConversationState({
+    userId,
+    conversationId: archivedSession,
+    provider: "codex",
+    hostId: archivedHost,
+    nativeId: archivedSession,
+    archived: true,
+  });
+  const archived = await summaryReturn.attemptWorkerSummaryReturn(
+    userId,
+    archivedId,
+    archivedWorker.execution.executionId,
+  );
+  assert.equal(archived.receipt.state, "blocked");
+  assert.equal(archived.receipt.errorCode, "source_conversation_archived");
+
+  const disabledId = "worker-return-disabled";
+  const disabledHost = `worker-host-${disabledId}`;
+  await createDelegation(
+    disabledId,
+    "workspace",
+    "fixture prompt",
+    workspaceDir,
+    "main",
+    { userId, agentId: "worker-agent" },
+    { hostId: disabledHost, sessionId: "worker-disabled-session" },
+  );
+  const disabledWorker = await supervisor.startCodexWorker(userId, disabledId, {
+    taskPrompt: "fixture prompt",
+    workerExecutable: launch().workerExecutable,
+  });
+  await waitFor(
+    () => supervisor.getWorkerSnapshot(userId, disabledId)?.execution.state === "succeeded",
+    "disabled summary worker success",
+  );
+  const disabledHostRow = db.getHost(userId, disabledHost)!;
+  db.updateHost(userId, disabledHost, {
+    ...disabledHostRow.config,
+    enabled: false,
+  });
+  const disabled = await summaryReturn.attemptWorkerSummaryReturn(
+    userId,
+    disabledId,
+    disabledWorker.execution.executionId,
+  );
+  assert.equal(disabled.receipt.state, "blocked");
+  assert.equal(disabled.receipt.errorCode, "host_disabled");
+
+  const conflictId = "worker-return-conflict";
+  const conflictHost = `worker-host-${conflictId}`;
+  await createDelegation(
+    conflictId,
+    "workspace",
+    "fixture prompt",
+    workspaceDir,
+    "main",
+    { userId, agentId: "worker-agent" },
+    { hostId: conflictHost, sessionId: "worker-conflict-session" },
+  );
+  const conflictWorker = await supervisor.startCodexWorker(userId, conflictId, {
+    taskPrompt: "fixture prompt",
+    workerExecutable: launch().workerExecutable,
+  });
+  await waitFor(
+    () => supervisor.getWorkerSnapshot(userId, conflictId)?.execution.state === "succeeded",
+    "conflict summary worker success",
+  );
+  const conflictConnection = {
+    host: { id: conflictHost, config: { name: "fixture", kind: "local" } },
+    request: async (method: string) => {
+      if (method === "thread/turns/list") return { data: [] };
+      if (method === "thread/resume") {
+        throw new Error("Another channel has input control of this session");
+      }
+      throw new Error(`unexpected method ${method}`);
+    },
+  };
+  const conflict = await summaryReturn.attemptWorkerSummaryReturn(
+    userId,
+    conflictId,
+    conflictWorker.execution.executionId,
+    { connection: conflictConnection as never },
+  );
+  assert.equal(conflict.receipt.state, "blocked");
+  assert.equal(conflict.receipt.errorCode, "source_input_owner_conflict");
+
+  for (const [delegationId, executionId] of [
+    [offlineId, offlineWorker.execution.executionId],
+    [archivedId, archivedWorker.execution.executionId],
+    [disabledId, disabledWorker.execution.executionId],
+    [conflictId, conflictWorker.execution.executionId],
+  ]) {
+    assert.equal(
+      supervisor.getWorkerSnapshot(userId, delegationId)?.execution.state,
+      "succeeded",
+    );
+    assert.ok(
+      supervisor.readWorkerLog(userId, delegationId, executionId, "result").bytes > 0,
+    );
+  }
+});
+
+test("Gateway restart turns a sending receipt unknown without resending", async () => {
+  const delegationId = "worker-return-restart";
+  const hostId = `worker-host-${delegationId}`;
+  const sessionId = "worker-return-restart-session";
+  await createDelegation(
+    delegationId,
+    "workspace",
+    "fixture prompt",
+    workspaceDir,
+    "main",
+    { userId, agentId: "worker-agent" },
+    { hostId, sessionId },
+  );
+  const started = await supervisor.startCodexWorker(userId, delegationId, {
+    taskPrompt: "fixture prompt",
+    workerExecutable: launch().workerExecutable,
+  });
+  await waitFor(
+    () => supervisor.getWorkerSnapshot(userId, delegationId)?.execution.state === "succeeded",
+    "restart summary worker success",
+  );
+  const snapshot = supervisor.getWorkerSnapshot(userId, delegationId)!;
+  const summary = snapshot.execution.result!.summary!;
+  const prepared = workerSummaryStore.prepareCodexWorkerSummaryReturn(
+    userId,
+    started.execution.executionId,
+    {
+      delegationId,
+      sourceHostId: hostId,
+      sourceSessionId: sessionId,
+      summaryDigest: `sha256:${crypto.createHash("sha256").update(summary).digest("hex")}`,
+      clientMessageId: crypto.randomUUID(),
+    },
+  );
+  assert.equal(prepared?.summaryReturn?.state, "prepared");
+  const claimed = workerSummaryStore.claimCodexWorkerSummaryReturn(
+    userId,
+    started.execution.executionId,
+  );
+  assert.equal(claimed?.summaryReturn?.state, "sending");
+  assert.equal(workerSummaryStore.recoverCodexWorkerSummaryReturns(), 1);
+  const recovered = supervisor.getWorkerSnapshot(userId, delegationId)!;
+  assert.equal(recovered.execution.summaryReturn?.state, "outcome_unknown");
+
+  let providerWrites = 0;
+  const fakeConnection = {
+    host: { id: hostId, config: { name: "fixture", kind: "local" } },
+    request: async (method: string) => {
+      if (method === "thread/turns/list") return { data: [] };
+      if (method === "thread/resume") return {};
+      if (method === "turn/start") {
+        providerWrites += 1;
+        return { turn: { id: "turn-restart" } };
+      }
+      throw new Error(`unexpected method ${method}`);
+    },
+  };
+  const retry = await summaryReturn.attemptWorkerSummaryReturn(
+    userId,
+    delegationId,
+    started.execution.executionId,
+    { connection: fakeConnection as never },
+  );
+  assert.equal(retry.duplicate, true);
+  assert.equal(retry.receipt.state, "outcome_unknown");
+  assert.equal(providerWrites, 0);
 });
 
 test("canceling a running worker settles canceled and keeps logs", async () => {

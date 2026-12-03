@@ -45,6 +45,12 @@ CREATE TABLE IF NOT EXISTS provider_runtime_capabilities (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (user_id, host_id, provider_id)
 );
+CREATE TABLE IF NOT EXISTS host_runtime_capability_revocations (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+  revoked_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, host_id)
+);
 CREATE TABLE IF NOT EXISTS host_events (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -349,6 +355,7 @@ CREATE TABLE IF NOT EXISTS delegation_runtime_runs (
   adapter_version TEXT,
   capability_evidence_json TEXT,
   result_json TEXT,
+  summary_return_json TEXT,
   worktree_cleanup_json TEXT,
   worker_checks_json TEXT,
   error_code TEXT,
@@ -456,6 +463,9 @@ CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
   if (!delegationRuntimeColumns.has("worker_checks_json")) {
     database.exec("ALTER TABLE delegation_runtime_runs ADD COLUMN worker_checks_json TEXT");
   }
+  if (!delegationRuntimeColumns.has("summary_return_json")) {
+    database.exec("ALTER TABLE delegation_runtime_runs ADD COLUMN summary_return_json TEXT");
+  }
 
   // Older databases enforced one runtime row per delegation. Recovery needs a
   // new generation after a terminal/canceled/unknown run, so rebuild the table
@@ -484,6 +494,7 @@ CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
           adapter_version TEXT,
           capability_evidence_json TEXT,
           result_json TEXT,
+          summary_return_json TEXT,
           worktree_cleanup_json TEXT,
           worker_checks_json TEXT,
           error_code TEXT,
@@ -496,7 +507,8 @@ CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
         INSERT INTO delegation_runtime_runs_v2
           SELECT execution_id, user_id, delegation_id, provider_id, host_id, workspace_id,
                  state, revision, cancel_epoch, native_run_id, adapter_version,
-                 capability_evidence_json, result_json, worktree_cleanup_json, worker_checks_json,
+                 capability_evidence_json, result_json, summary_return_json,
+                 worktree_cleanup_json, worker_checks_json,
                  error_code, error,
                  started_at, ended_at, created_at, updated_at
           FROM delegation_runtime_runs;

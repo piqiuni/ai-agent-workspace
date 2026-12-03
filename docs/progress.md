@@ -7,13 +7,13 @@
 | M0 · 开发底座 | Done | Hub API 回归基线、稳定实体身份与资源基线完成。 |
 | M1 · Windows 桌面核心 | In Progress | WP2.6 Done、WP2.7 Done；Tauri 壳、Gateway sidecar、真实桌面首启与 0.1.30 安装态验收通过。关闭门禁只剩注册式安装/升级/卸载、全新用户/VM 与签名包的现场验收；这些验收不阻塞工程继续推进。 |
 | M2 · Gateway 与远程入口 | In Progress | WP3.7 Done，WP5.2d D0 Done，WP6 Done；SSH Host、服务代理、审批收件箱、遥测、PWA 壳与持久配对 intent 已落地。关闭门禁只剩真实 Tier-2、真实外部模型和远程入口现场验收；WP6 已明确无通用 retry、无 merge/apply 权限。 |
-| M3 · 跨 CLI 编排 | In Progress | WP8.8 Done，WP9 Done，WP10 Done；只读 `@`、委派审查/队列投影、runtime 合同和受限入口已实现。关闭门禁只剩真实主机的多机隔离验收与 WP8 计划评审/调度后续切片。 |
+| M3 · 跨 CLI 编排 | In Progress | WP8.8 Done，WP9 Done，WP10 Done；只读 `@`、委派审查/队列投影、runtime 合同、CLI plan entry、持久摘要回注与只读轮次投影已落地。关闭门禁只剩真实主机的多机隔离验收与 WP8.9 残项（生产 capability publisher、受信任 issuer 调用者、有限轮次执行/主 Agent 汇总）。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 当前实现事实：WP2、WP2.7、WP3.7、WP8.8、WP9、WP10、WP6 Done；WP5.2d D0 Done。ADR 0022 Option A 已接受（无通用 retry）。ADR 0019 边界：人工审查 → 快照确认 → 候选分支 → 显式放弃/清理；真实 merge/push 仍由人工 Git 执行。
-- 回归基线：自动发现 148 个测试文件，`npm test` 937/937；typecheck、build（主 chunk 277.22 kB，`SessionRelationSection` 懒加载 12.68 kB）通过；未构建安装包/MSI/NSIS。
+- 当前实现事实：WP2、WP2.7、WP3.7、WP8.8、WP9、WP10、WP6 Done；WP5.2d D0 Done。WP8.1b CLI plan entry、WP8.2 durable summary return、WP8.3d trust hardening、WP8.6c 只读轮次投影 Done（Issue #9 收口，残项转入 WP8.9）。ADR 0022 Option A 已接受（无通用 retry）。ADR 0019 边界：人工审查 → 快照确认 → 候选分支 → 显式放弃/清理；真实 merge/push 仍由人工 Git 执行。
+- 回归基线：自动发现 150 个测试文件，`npm test` 957/957；typecheck、build（主 chunk 277.29 kB，`SessionRelationSection` 懒加载 12.68 kB）通过；未构建安装包/MSI/NSIS。
 - 交付事实：当前最新候选为 `0.1.52`（HEAD `7f23c19`），MSI 隔离验收 14/14；未签名、未注册安装，不是正式 Release。已注册安装基线仍是 `0.1.30`。证据见 `artifacts/windows-0.1.52-20261203/msi-acceptance.json`。
-- 工程主线：WP5.2d D1 owner approve/deny/revoke 与 Rust device identity/IPC 尚未实现；WP2/WP6/WP9 已关闭，Issue #9（WP8）继续开放。
+- 工程主线：WP5.2d D1 owner approve/deny/revoke 与 Rust device identity/IPC 尚未实现；WP2/WP6/WP9 与 Issue #9（WP8）已关闭，WP8.9 承接剩余执行/发布器残项。
 - 安全边界：候选分支不直接 merge；真实 Tier-2 只能使用专用隔离 profile；任务重试不重放旧 RPC/turn/命令/审批，失败或未知任务必须新建执行身份；任务读取不写 queue/runtime 行、不发 Provider RPC。
 
 ## 待用户低频真机验收
@@ -27,6 +27,30 @@
 - 签名安装包及签名后的安装态验收。
 
 ## 最近进度
+
+- 2026-12-04 WP8 收口（Issue #9）与 WP8.9 残项：
+  - WP8.1b CLI plan entry：新增 `delegationCapability.ts`、
+    `delegationPlanCreation.ts`、`/internal/v1/delegation-plans` 与
+    `cli/delegate-task.ts`。一次性 capability 文件 `0600`、文件名绑定 boot
+    nonce、TTL 60 秒、仅直接 loopback + bearer，禁止请求体携带
+    source/command/cwd/env/executor/dispatch/acceptance/worktree 权限；成功仅
+    201 `preview_only` 计划投影。issuer helper 尚未接入受信任主会话调用者。
+  - WP8.2 durable summary return：`delegation_runtime_runs.summary_return_json`
+    以 CAS `prepared → sending → accepted | outcome_unknown | blocked` 记录
+    Worker 摘要回注，固定 `clientMessageId`，不重发；supervisor 收缩为
+    runtime 驱动（1512 → 589 行）。
+  - WP8.3d trust hardening：移除虚构的 `codex/native/capabilities` 原生方法；
+    adapter 只发布实际观察到的 inventory，evidence 绑定 Host 配置版本、
+    TTL 与 disconnect fence，fixture evidence 拒绝进入生产启动；生产
+    capability publisher 仍未接线，runtime 保持 fail closed。
+  - WP8.6c 只读轮次投影：`delegationReviewRounds.ts` + `GET` 审查响应
+    `roundProjection`，UI `DelegationRoundsSection` 展示 1–3 轮 frontier、
+    依赖/阻塞原因、Worker 摘要证据；无控制器、无自动轮次执行、无主 Agent
+    汇总。
+  - 残项转入 WP8.9：生产 capability publisher、受信任主会话 issuer 调用者、
+    有限轮次执行控制器与主 Agent 汇总。ADR 0017/0019 边界保持不变。
+  - 回归 150 文件 957/957；typecheck、build（主 chunk 277.29 kB）通过；
+    未构建 MSI/NSIS。
 
 - 2026-12-04 WP2 关闭（Issue #3）与 WP9 收口（Issue #10）：
   - WP2.6 新增只读 `GET /api/sessions/relations?identityKey=...`：只读 SQLite

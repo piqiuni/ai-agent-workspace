@@ -39,6 +39,7 @@ import { sessionRelationsRouter } from "./routes/sessionRelations.js";
 import { tasksRouter } from "./routes/tasks.js";
 import { forksRouter } from "./routes/forks.js";
 import { delegationsRouter } from "./routes/delegations.js";
+import { internalDelegationsRouter } from "./routes/internalDelegations.js";
 import { delegationDispatchRouter } from "./routes/delegationDispatch.js";
 import { delegationRuntimeRouter } from "./routes/delegationRuntime.js";
 import { delegationWorkerRouter } from "./routes/delegationWorker.js";
@@ -68,6 +69,8 @@ import {
   recoverAbandonedDelegationRuntimeRuns,
   recoverAbandonedTurnActivity,
 } from "./db.js";
+import { recoverCodexWorkerSummaryReturns } from "./delegationWorkerSummaryReturnStore.js";
+import { initializeDelegationCapabilities } from "./delegationCapability.js";
 
 const app = express();
 app.disable("x-powered-by");
@@ -77,6 +80,8 @@ const PRODUCT_VERSION = productVersion();
 // event. It is unknown, never a successful completion.
 recoverAbandonedTurnActivity();
 recoverAbandonedDelegationRuntimeRuns();
+recoverCodexWorkerSummaryReturns();
+initializeDelegationCapabilities();
 
 // Multipart uploads are kept as a raw buffer so the media route can parse the
 // single `file` field without pulling in a full multipart middleware. The same
@@ -193,6 +198,7 @@ app.use("/api/delegations", delegationDispatchRouter);
 app.use("/api/delegations", delegationRuntimeRouter);
 app.use("/api", delegationWorkerRouter);
 app.use("/api/delegation-reviews", delegationReviewsRouter);
+app.use("/internal/v1", internalDelegationsRouter);
 app.use("/api/sessions", sessionRelationsRouter);
 app.use("/api/sessions", conversationsRouter);
 app.use("/api/tasks", tasksRouter);

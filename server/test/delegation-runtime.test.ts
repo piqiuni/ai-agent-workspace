@@ -23,6 +23,7 @@ const {
   cancelDelegation,
   recoverAbandonedDelegationRuntimeRuns,
   reserveDelegationRuntimeRun,
+  revokeHostRuntimeCapabilityEvidence,
   saveHostRuntimeCapabilityEvidence,
   transitionDelegationRuntimeRun,
   updateHost,
@@ -30,6 +31,7 @@ const {
 const {
   applyRuntimeEvent,
   assertUsableProviderAdapter,
+  assertUsableProviderRuntimeCapabilities,
   boundRuntimeResult,
   canTransitionRuntime,
   DelegationRuntimeError,
@@ -40,9 +42,12 @@ const {
 } = await import("../src/delegationRuntime.js");
 const { DelegationAdmissionError } = await import("../src/delegationAdmission.js");
 const {
-  failClosedProbeReport,
   publishCodexRuntimeCapabilityEvidence,
 } = await import("../src/providerRuntimeCapabilityEvidence.js");
+import {
+  fixtureCapabilityMethods,
+  fixtureRuntimeCapabilityEvidence,
+} from "./provider-runtime-capability-fixture.js";
 
 import type { DelegationRuntimeRun, DelegationRuntimeStore } from "../src/delegationRuntime.js";
 import { seedRuntimeDbFixture } from "./runtime-db-fixture.js";
@@ -60,28 +65,147 @@ test("internal capability publisher binds observed methods to the persisted Host
   createUser({ id: userId, username: userId, passwordHash: "fixture", role: "member" });
   const host = insertHost(userId, "publisher-host", { name: "publisher fixture", kind: "local" });
   const now = Date.now();
-  const report = failClosedProbeReport(host, now);
-  report.methods.start.presence = "present";
-  report.methods.start.schema = "v1";
-  report.methods.events.presence = "missing";
+  const observation = {
+    revision: "provider-runtime-observation-v1",
+    protocolVersion: "codex-app-server.v2",
+    adapterId: "codex-native-structured",
+    adapterVersion: "fixture-v1",
+    inventoryRevision: "codex-native-structured.v1",
+    methods: fixtureCapabilityMethods({
+      events: { presence: "missing", schema: "unknown", outcome: "unsupported" },
+    }),
+    observedAt: now,
+  };
   const published = await publishCodexRuntimeCapabilityEvidence(userId, host, {
-    async request<T>(method: string) {
-      assert.equal(method, "codex/native/capabilities");
-      return report as T;
-    },
+    ...observation,
   }, { now });
   assert.deepEqual(published.capabilities, {
-    start: "supported", events: "unsupported", cancel: "unknown", collect: "unknown",
+    start: "supported", events: "unsupported", cancel: "supported", collect: "supported",
   });
   assert.deepEqual(getHostRuntimeCapabilityEvidence(userId, host.id, "codex"), published);
   assert.equal(getHostRuntimeCapabilityEvidence("other-user", host.id, "codex"), null);
+  assert.throws(
+    () => assertUsableProviderRuntimeCapabilities(
+      published,
+      { providerId: "codex", hostId: host.id, now },
+    ),
+    (error: unknown) =>
+      error instanceof DelegationRuntimeError && error.code === "provider_adapter_unsupported",
+  );
+  updateHost(userId, host.id, { ...host.config, name: "updated fixture" });
   await assert.rejects(publishCodexRuntimeCapabilityEvidence(userId, host, {
-    async request<T>() {
-      updateHost(userId, host.id, { ...host.config, name: "updated fixture" });
-      return report as T;
-    },
+    ...observation,
+    observedAt: Date.now(),
   }, { now }), /outdated Host configuration/);
   assert.equal(getHostRuntimeCapabilityEvidence(userId, host.id, "codex"), null);
+});
+
+test("only complete adapter observations authorize; drift, unknown and disconnects fail closed", async () => {
+  const userId = "capability-trust-user";
+  createUser({ id: userId, username: userId, passwordHash: "fixture", role: "member" });
+  const host = insertHost(userId, "capability-trust-host", { name: "trust host", kind: "local" });
+  const now = Date.now();
+  const observation = (methods = fixtureCapabilityMethods()) => ({
+    revision: "provider-runtime-observation-v1",
+    protocolVersion: "codex-app-server.v2",
+    adapterId: "codex-native-structured",
+    adapterVersion: "fixture-v1",
+    inventoryRevision: "codex-native-structured.v1",
+    methods,
+    observedAt: now,
+  });
+  const reject = (evidence: unknown, code: string) =>
+    assert.throws(
+      () => assertUsableProviderRuntimeCapabilities(evidence, { providerId: "codex", hostId: host.id, now }),
+      (error: unknown) =>
+        error instanceof DelegationRuntimeError && error.code === code,
+    );
+
+  const drifted = await publishCodexRuntimeCapabilityEvidence(
+    userId,
+    host,
+    observation(fixtureCapabilityMethods({
+      events: { schema: "invalid", outcome: "unknown" },
+    })),
+    { now },
+  );
+  assert.equal(drifted.capabilities.events, "unknown");
+  reject(drifted, "provider_adapter_unverified");
+  reject({
+    ...drifted,
+    capabilities: {
+      start: "supported", events: "supported", cancel: "supported", collect: "supported",
+    },
+  }, "provider_adapter_unverified");
+
+  const protocolDrift = await publishCodexRuntimeCapabilityEvidence(userId, host, {
+    ...observation(),
+    protocolVersion: "codex-cli 0.120.0",
+    observedAt: now + 1,
+  }, { now: now + 1 });
+  assert.equal(protocolDrift.capabilities.start, "unknown");
+  reject(protocolDrift, "provider_adapter_unverified");
+
+  const unknownTransport = await publishCodexRuntimeCapabilityEvidence(userId, {
+    ...host,
+    config: { ...host.config, kind: "agent" },
+  }, { ...observation(), observedAt: now + 2 }, { now: now + 2 });
+  assert.deepEqual(unknownTransport.capabilities, {
+    start: "unknown", events: "unknown", cancel: "unknown", collect: "unknown",
+  });
+  reject(unknownTransport, "provider_adapter_unverified");
+
+  const fixtureSource = fixtureRuntimeCapabilityEvidence({
+    hostId: host.id,
+    hostUpdatedAt: host.updatedAt,
+    adapterVersion: "fixture-v1",
+    observedAt: now + 3,
+    source: "test-fixture",
+  });
+  assert.throws(
+    () => saveHostRuntimeCapabilityEvidence(userId, fixtureSource, now + 3),
+    /fresh host-reported runtime capability evidence is required/,
+  );
+  reject(fixtureSource, "provider_adapter_unverified");
+
+  await publishCodexRuntimeCapabilityEvidence(userId, host, {
+    ...observation(),
+    observedAt: now + 4,
+  }, { now: now + 4 });
+  assert.equal(
+    getHostRuntimeCapabilityEvidence(
+      userId,
+      host.id,
+      "codex",
+      now + 4 + 5 * 60_000 + 1,
+    ),
+    null,
+  );
+  assert.throws(
+    () => assertUsableProviderRuntimeCapabilities(
+      fixtureRuntimeCapabilityEvidence({
+        hostId: host.id,
+        hostUpdatedAt: host.updatedAt,
+        adapterVersion: "fixture-v1",
+        observedAt: now + 4,
+      }),
+      { providerId: "codex", hostId: host.id, now: now + 4 + 5 * 60_000 + 1 },
+    ),
+    (error: unknown) =>
+      error instanceof DelegationRuntimeError && error.code === "provider_adapter_unverified",
+  );
+
+  revokeHostRuntimeCapabilityEvidence(userId, host.id, now + 5);
+  assert.equal(getHostRuntimeCapabilityEvidence(userId, host.id, "codex", now + 5), null);
+  assert.throws(
+    () => saveHostRuntimeCapabilityEvidence(userId, fixtureRuntimeCapabilityEvidence({
+      hostId: host.id,
+      hostUpdatedAt: host.updatedAt,
+      adapterVersion: "fixture-v1",
+      observedAt: now + 4,
+    }), now + 5),
+    /predates the last Host disconnect/,
+  );
 });
 
 test("runtime reservation rejects Host capability evidence invalidated after it was read", () => {
@@ -96,22 +220,12 @@ test("runtime reservation rejects Host capability evidence invalidated after it 
     kind: "local",
   });
   const observedAt = Date.now();
-  const evidence = {
-    revision: "provider-runtime-capabilities-v1" as const,
-    providerId: "codex" as const,
+  const evidence = fixtureRuntimeCapabilityEvidence({
     hostId: host.id,
     hostUpdatedAt: host.updatedAt,
-    adapterId: "codex-native-structured",
     adapterVersion: "fixture-v1",
-    capabilities: {
-      start: "supported" as const,
-      events: "supported" as const,
-      cancel: "supported" as const,
-      collect: "supported" as const,
-    },
-    source: "host-report" as const,
     observedAt,
-  };
+  });
   saveHostRuntimeCapabilityEvidence("runtime-evidence-user", evidence, observedAt);
   assert.deepEqual(
     getHostRuntimeCapabilityEvidence("runtime-evidence-user", host.id, "codex", observedAt),
@@ -197,22 +311,13 @@ test("concurrent runtime reservations enforce workspace, Host, and global limits
     workspace("runtime-capacity-w2c", host2.id),
   ];
   const observedAt = Date.now();
-  const evidenceFor = (host: ReturnType<typeof insertHost>) => ({
-    revision: "provider-runtime-capabilities-v1" as const,
-    providerId: "codex" as const,
-    hostId: host.id,
-    hostUpdatedAt: host.updatedAt,
-    adapterId: "codex-native-structured",
-    adapterVersion: "fixture-v1",
-    capabilities: {
-      start: "supported" as const,
-      events: "supported" as const,
-      cancel: "supported" as const,
-      collect: "supported" as const,
-    },
-    source: "host-report" as const,
-    observedAt,
-  });
+  const evidenceFor = (host: ReturnType<typeof insertHost>) =>
+    fixtureRuntimeCapabilityEvidence({
+      hostId: host.id,
+      hostUpdatedAt: host.updatedAt,
+      adapterVersion: "fixture-v1",
+      observedAt,
+    });
   const evidence1 = evidenceFor(host1);
   const evidence2 = evidenceFor(host2);
   saveHostRuntimeCapabilityEvidence(userId, evidence1, observedAt);
@@ -336,22 +441,12 @@ test("plan cancellation and runtime reservation cannot both win", async () => {
     parentWorkspaceId: null,
   });
   const observedAt = Date.now();
-  const evidence = {
-    revision: "provider-runtime-capabilities-v1" as const,
-    providerId: "codex" as const,
+  const evidence = fixtureRuntimeCapabilityEvidence({
     hostId: host.id,
     hostUpdatedAt: host.updatedAt,
-    adapterId: "codex-native-structured",
     adapterVersion: "fixture-v1",
-    capabilities: {
-      start: "supported" as const,
-      events: "supported" as const,
-      cancel: "supported" as const,
-      collect: "supported" as const,
-    },
-    source: "host-report" as const,
     observedAt,
-  };
+  });
   saveHostRuntimeCapabilityEvidence(userId, evidence, observedAt);
   const delegationId = "runtime-cancel-race-plan";
   insertDelegation({

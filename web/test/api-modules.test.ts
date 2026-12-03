@@ -42,7 +42,7 @@ const EXPECTED_METHODS = [
   'me', 'remoteEntry', 'devicePairing', 'createDevicePairingIntent', 'setupStatus',
   'setup', 'login', 'logout', 'users', 'agents', 'createAgent', 'deleteAgent',
   'createUser', 'deleteUser', 'setUserPassword',
-  'delegations', 'createDelegation', 'delegation', 'delegationExecution',
+  'delegations', 'delegationReviews', 'createDelegation', 'delegation', 'delegationExecution',
   'delegationApplyPreflight',
   'delegationRuntime', 'cancelDelegationRuntime', 'delegationQueue', 'delegationSchedule',
   'prepareDelegationScheduleIntents', 'confirmDelegationScheduleIntents',

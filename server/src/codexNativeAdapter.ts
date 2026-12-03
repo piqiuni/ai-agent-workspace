@@ -9,6 +9,15 @@ import type {
   ProviderStartOutcome,
   ProviderStartRequest,
 } from "./delegationRuntime.js";
+import {
+  PROVIDER_RUNTIME_ADAPTER_ID,
+  PROVIDER_RUNTIME_INVENTORY_REVISION,
+  PROVIDER_RUNTIME_METHODS,
+  PROVIDER_RUNTIME_PROTOCOL_VERSION,
+  type ProviderRuntimeCapabilityName,
+  type ProviderRuntimeMethodEvidence,
+} from "./delegationRuntime.js";
+import type { ProviderRuntimeCapabilityObservationV1 } from "./providerRuntimeCapabilityEvidence.js";
 
 const METHODS = {
   start: "codex/native/start",
@@ -24,7 +33,7 @@ export interface StructuredRequestConnection {
 
 const descriptor: ProviderAdapterDescriptor = Object.freeze({
   providerId: "codex",
-  adapterId: "codex-native-structured",
+  adapterId: PROVIDER_RUNTIME_ADAPTER_ID,
   version: "1",
   mode: "native-structured",
   capabilities: Object.freeze({
@@ -42,6 +51,25 @@ function object(value: unknown): Record<string, unknown> {
     throw new Error("structured provider response must be an object");
   }
   return value as Record<string, unknown>;
+}
+
+function methodNotFound(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const code = (error as { code?: unknown }).code;
+  if (code === -32601) return true;
+  const message = (error as { message?: unknown }).message;
+  return typeof message === "string" && /method not found|unknown method/i.test(message);
+}
+
+function unknownMethodEvidence(
+  name: ProviderRuntimeCapabilityName,
+): ProviderRuntimeMethodEvidence {
+  return {
+    method: PROVIDER_RUNTIME_METHODS[name],
+    presence: "unknown",
+    schema: "unknown",
+    outcome: "unknown",
+  };
 }
 
 function runId(value: unknown): string {
@@ -100,6 +128,12 @@ function validateResult(value: unknown): ProviderAdapterResult {
 
 export class CodexNativeStructuredAdapter implements ProviderAdapter {
   readonly descriptor: ProviderAdapterDescriptor;
+  private readonly methodEvidence = {
+    start: unknownMethodEvidence("start"),
+    events: unknownMethodEvidence("events"),
+    cancel: unknownMethodEvidence("cancel"),
+    collect: unknownMethodEvidence("collect"),
+  };
 
   constructor(
     private readonly connection: StructuredRequestConnection,
@@ -116,13 +150,61 @@ export class CodexNativeStructuredAdapter implements ProviderAdapter {
       : descriptor;
   }
 
+  /**
+   * Snapshot only methods this adapter actually validated. There is no
+   * capability-inventory RPC: a missing method is observed from a real
+   * method-not-found response, and everything else stays unknown.
+   */
+  capabilityObservation(now = Date.now()): ProviderRuntimeCapabilityObservationV1 {
+    return {
+      revision: "provider-runtime-observation-v1",
+      protocolVersion: PROVIDER_RUNTIME_PROTOCOL_VERSION,
+      adapterId: PROVIDER_RUNTIME_ADAPTER_ID,
+      adapterVersion: this.descriptor.version,
+      inventoryRevision: PROVIDER_RUNTIME_INVENTORY_REVISION,
+      methods: {
+        start: { ...this.methodEvidence.start },
+        events: { ...this.methodEvidence.events },
+        cancel: { ...this.methodEvidence.cancel },
+        collect: { ...this.methodEvidence.collect },
+      },
+      observedAt: now,
+    };
+  }
+
+  private observe(
+    name: ProviderRuntimeCapabilityName,
+    presence: ProviderRuntimeMethodEvidence["presence"],
+    schema: ProviderRuntimeMethodEvidence["schema"],
+    outcome: ProviderRuntimeMethodEvidence["outcome"],
+  ): void {
+    this.methodEvidence[name] = {
+      method: PROVIDER_RUNTIME_METHODS[name],
+      presence,
+      schema,
+      outcome,
+    };
+  }
+
+  private async requestObserved(
+    name: ProviderRuntimeCapabilityName,
+    params: unknown,
+  ): Promise<unknown> {
+    try {
+      return await this.connection.request(METHODS[name], params);
+    } catch (error) {
+      if (methodNotFound(error)) this.observe(name, "missing", "unknown", "unsupported");
+      throw error;
+    }
+  }
+
   async start(request: ProviderStartRequest): Promise<ProviderStartOutcome> {
     boundedId(request.executionId, "executionId");
     boundedId(request.delegationId, "delegationId");
     if (request.providerId !== "codex") {
       return { accepted: false, code: "provider_unsupported", message: "native adapter only supports codex" };
     }
-    const response = object(await this.connection.request(METHODS.start, {
+    const response = object(await this.requestObserved("start", {
       executionId: request.executionId,
       delegationId: request.delegationId,
       providerId: request.providerId,
@@ -137,30 +219,42 @@ export class CodexNativeStructuredAdapter implements ProviderAdapter {
       };
     }
     if (response.accepted !== true) throw new Error("structured provider response has invalid accepted flag");
-    return { accepted: true, nativeRunId: runId(response) };
+    const nativeRunId = runId(response);
+    this.observe("start", "present", "v1", "supported");
+    return { accepted: true, nativeRunId };
   }
 
   async events(nativeRunId: string, cursor?: string): Promise<ProviderAdapterEventBatch> {
     boundedId(nativeRunId, "nativeRunId");
     if (cursor !== undefined) boundedId(cursor, "cursor");
-    return validateEvents(await this.connection.request(METHODS.events, {
+    const batch = validateEvents(await this.requestObserved("events", {
       nativeRunId,
       ...(cursor === undefined ? {} : { cursor }),
     }));
+    this.observe("events", "present", "v1", "supported");
+    return batch;
   }
 
   async cancel(nativeRunId: string): Promise<ProviderCancelOutcome> {
     boundedId(nativeRunId, "nativeRunId");
-    const response = object(await this.connection.request(METHODS.cancel, { nativeRunId }));
+    const response = object(await this.requestObserved("cancel", { nativeRunId }));
     if (response.outcome !== "acknowledged" && response.outcome !== "unsupported" && response.outcome !== "unknown") {
       throw new Error("structured provider response has an invalid cancel outcome");
     }
+    this.observe(
+      "cancel",
+      "present",
+      "v1",
+      response.outcome === "acknowledged" ? "supported" : response.outcome,
+    );
     return response.outcome;
   }
 
   async collect(nativeRunId: string): Promise<ProviderAdapterResult> {
     boundedId(nativeRunId, "nativeRunId");
-    return validateResult(await this.connection.request(METHODS.collect, { nativeRunId }));
+    const result = validateResult(await this.requestObserved("collect", { nativeRunId }));
+    this.observe("collect", "present", "v1", "supported");
+    return result;
   }
 }
 

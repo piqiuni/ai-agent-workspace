@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
+import { fixtureRuntimeCapabilityEvidence } from "./provider-runtime-capability-fixture.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "codex-hub-db-split-"));
 process.env.CODEX_HUB_DATA = dataDir;
@@ -28,6 +29,7 @@ test("db barrel keeps its public surface after the slice", async () => {
     "ensureDefaultLocalHost",
     "getHostRuntimeCapabilityEvidence",
     "saveHostRuntimeCapabilityEvidence",
+    "revokeHostRuntimeCapabilityEvidence",
     "insertWorkspace",
     "getWorkspace",
     "listWorkspaces",
@@ -469,22 +471,12 @@ test("Delegation storage round-trips through the barrel and preserves runtime CA
   assert.equal(recoveredLegacy?.status, "failed");
   assert.equal(recoveredLegacy?.errorCode, "operation_outcome_unknown");
 
-  const evidence = {
-    revision: "provider-runtime-capabilities-v1" as const,
-    providerId: "codex" as const,
+  const evidence = fixtureRuntimeCapabilityEvidence({
     hostId: host.id,
     hostUpdatedAt: host.updatedAt,
-    adapterId: "codex-native-structured",
     adapterVersion: "fixture-v1",
-    capabilities: {
-      start: "supported" as const,
-      events: "supported" as const,
-      cancel: "supported" as const,
-      collect: "supported" as const,
-    },
-    source: "host-report" as const,
     observedAt: now,
-  };
+  });
   saveHostRuntimeCapabilityEvidence(userId, evidence, now);
   const intent = insertDelegationDispatchIntent({
     delegationId: runtimePlan.id,

@@ -8,6 +8,7 @@ import test from "node:test";
 import express, { type Request } from "express";
 import type { HostConnection } from "../src/rpc/host-connection.js";
 import { seedRuntimeDbFixture } from "./runtime-db-fixture.js";
+import { fixtureRuntimeCapabilityEvidence } from "./provider-runtime-capability-fixture.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "codex-hub-task-operations-"));
 process.env.CODEX_HUB_DATA = dataDir;
@@ -99,22 +100,12 @@ function seedRun(input: {
     adapterVersion: "fixture-v1",
     now,
   });
-  const evidence = {
-    revision: "provider-runtime-capabilities-v1",
-    providerId: "codex",
+  const evidence = fixtureRuntimeCapabilityEvidence({
     hostId: host.id,
     hostUpdatedAt: host.updatedAt,
-    adapterId: "codex-native-structured",
     adapterVersion: "fixture-v1",
-    capabilities: {
-      start: "supported",
-      events: "supported",
-      cancel: "supported",
-      collect: "supported",
-    },
-    source: "host-report",
     observedAt: now,
-  };
+  });
   db.db.prepare(
     `UPDATE delegation_runtime_runs
      SET state = ?, native_run_id = ?, capability_evidence_json = ?,

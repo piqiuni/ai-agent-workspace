@@ -10,6 +10,7 @@ import {
   recordHostEvent,
   recordTurnActivity,
   recordTurnFailure,
+  revokeHostRuntimeCapabilityEvidence,
   type HostConfig,
   type HostRow,
 } from "../db.js";
@@ -506,6 +507,20 @@ export class HostConnection {
     });
   }
 
+  /**
+   * A closed transport invalidates every capability claim observed through it.
+   * The revocation fence also rejects a probe that settles after this callback.
+   */
+  private revokeCapabilityEvidence(): void {
+    try {
+      if (getHost(this.host.userId, this.host.id)) {
+        revokeHostRuntimeCapabilityEvidence(this.host.userId, this.host.id);
+      }
+    } catch (error) {
+      logManagedDiagnostic(`capability_revocation_failed code=${managedDiagnosticCode(error)}`);
+    }
+  }
+
   private detachTransport(transport: Transport): void {
     if (this.transport === transport) this.transport = null;
     for (const entry of this.pendingRequests.values()) {
@@ -682,6 +697,7 @@ export class HostConnection {
       onServerRequest: (request) => this.receiveRequest(transport, request),
       onClose: (error?: Error) => {
         if (this.transport === transport) {
+          this.revokeCapabilityEvidence();
           const prior = this.state.status;
           const message = error?.message ?? "connection closed";
           const kind = classifyHostError(message, "offline");
@@ -1114,6 +1130,7 @@ export class HostConnection {
 
   closeAsync(): Promise<void> {
     this.disposed = true;
+    this.revokeCapabilityEvidence();
     const transport = this.transport;
     try {
       if (getHost(this.host.userId, this.host.id)) {

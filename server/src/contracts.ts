@@ -1,6 +1,7 @@
 import type { HostStatus } from "./rpc/host-connection.js";
 import type { TelemetryStatus } from "./telemetry.js";
 import type { DelegationRuntimeState } from "./delegationRuntime.js";
+import type { DelegationReviewRoundsProjection } from "./delegationReviewRoundsContract.js";
 
 export const PROVIDER_IDS = ["codex", "agy", "claude-code"] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
@@ -626,6 +627,8 @@ export interface DelegationReview {
     canceledAt: number | null;
   };
   graph: DelegationReviewGraph;
+  /** Read-only bounded frontier projection; it never advances review state. */
+  roundProjection: DelegationReviewRoundsProjection;
   createdAt: number;
   updatedAt: number;
 }

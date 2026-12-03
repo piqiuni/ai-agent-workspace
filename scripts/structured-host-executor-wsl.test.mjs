@@ -16,6 +16,7 @@ import {
   executeHostExecutorRequest,
   pollHostExecutorEvents,
 } from "../server/src/hostExecutor.ts";
+import { fixtureRuntimeCapabilityEvidence } from "../server/test/provider-runtime-capability-fixture.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixtureSource = path.join(
@@ -196,22 +197,13 @@ function dependencies(connection, executionId) {
     },
     runtimeStore,
     connection,
-	    runtimeCapabilities: {
-	      revision: "provider-runtime-capabilities-v1",
-	      providerId: "codex",
+	    runtimeCapabilities: fixtureRuntimeCapabilityEvidence({
 	      hostId: "host-1",
 	      hostUpdatedAt: 10,
-	      adapterId: "codex-native-structured",
 	      adapterVersion: "fixture-v1",
-	      capabilities: {
-	        start: "supported",
-	        events: "supported",
-	        cancel: "supported",
-	        collect: "supported",
-	      },
-	      source: "test-fixture",
 	      observedAt: 10,
-	    },
+	      source: "test-fixture",
+	    }),
 	    allowTestFixtureCapabilities: true,
     now: 10,
   };

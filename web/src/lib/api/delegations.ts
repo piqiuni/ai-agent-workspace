@@ -4,6 +4,7 @@ import type {
   DelegationDispatchIntentResponse,
   DelegationExecutionResponse,
   DelegationQueueResponse,
+  DelegationReviewsResponse,
   DelegationResponse,
   DelegationRuntimeResponse,
   DelegationScheduleIntentConfirmationResponse,
@@ -14,6 +15,11 @@ import type {
 import { request, jsonBody } from './core';
 
 export const delegationsApi = {
+  /** Bounded plan reviews; each entry carries the read-only rounds projection. */
+  async delegationReviews(): Promise<DelegationReviewsResponse> {
+    return request<DelegationReviewsResponse>('/delegation-reviews');
+  },
+
   async delegations(): Promise<DelegationsResponse> {
     return request<DelegationsResponse>('/delegations');
   },

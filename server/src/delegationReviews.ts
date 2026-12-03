@@ -14,7 +14,14 @@ export const MAX_DELEGATION_REVIEW_ROUNDS = 3;
 /** Persisted fields used by review validation and graph projection. */
 export type DelegationReviewSourcePlan = Pick<
   DelegationPlan,
-  "id" | "sourceAgentId" | "sourceAgentName" | "status" | "dependsOn" | "expiresAt"
+  | "id"
+  | "sourceAgentId"
+  | "sourceAgentName"
+  | "sourceHostId"
+  | "sourceSessionId"
+  | "status"
+  | "dependsOn"
+  | "expiresAt"
 >;
 
 /**

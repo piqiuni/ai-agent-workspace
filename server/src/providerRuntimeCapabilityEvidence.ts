@@ -2,106 +2,61 @@ import {
   saveHostRuntimeCapabilityEvidence,
   type HostRow,
 } from "./db.js";
-import type {
-  CapabilitySupport,
-} from "./contracts.js";
 import {
+  PROVIDER_RUNTIME_ADAPTER_ID,
   PROVIDER_RUNTIME_CAPABILITY_EVIDENCE_MAX_AGE_MS,
-  type ProviderAdapterCapabilities,
+  PROVIDER_RUNTIME_CAPABILITY_REVISION,
+  PROVIDER_RUNTIME_INVENTORY_REVISION,
+  PROVIDER_RUNTIME_METHODS,
+  PROVIDER_RUNTIME_OUTCOME,
+  PROVIDER_RUNTIME_PRESENCE,
+  PROVIDER_RUNTIME_PROTOCOL_VERSION,
+  PROVIDER_RUNTIME_SCHEMA,
+  providerRuntimeCapabilitiesFromMethods,
   type ProviderRuntimeCapabilityEvidenceV1,
+  type ProviderRuntimeCapabilityName,
+  type ProviderRuntimeMethodEvidence,
+  type ProviderRuntimeTransport,
 } from "./delegationRuntime.js";
 
 /**
- * This is an internal Host/adapter contract. There is intentionally no HTTP
- * route for publishing this report: browser input is never capability evidence.
- *
- * The current Codex native runtime adapter has no production capability
- * inventory method yet. A real HostConnection may therefore return a
- * method-not-found error; that outcome is converted to an all-unknown,
- * fail-closed report rather than being treated as support.
+ * Internal Host/adapter observation. This is deliberately not a transport
+ * request: the adapter reports what it actually validated, and there is no
+ * browser/API route that can publish it.
  */
-export const CODEX_RUNTIME_CAPABILITY_PROBE_METHOD = "codex/native/capabilities" as const;
-export const PROVIDER_RUNTIME_CAPABILITY_PROBE_REVISION =
-  "provider-runtime-capability-probe-v1" as const;
-export const CODEX_NATIVE_STRUCTURED_ADAPTER_ID = "codex-native-structured" as const;
+export const PROVIDER_RUNTIME_OBSERVATION_REVISION =
+  "provider-runtime-observation-v1" as const;
 
-export const RUNTIME_CAPABILITY_NAMES = [
-  "start",
-  "events",
-  "cancel",
-  "collect",
-] as const;
-export type RuntimeCapabilityName = (typeof RUNTIME_CAPABILITY_NAMES)[number];
-
-export const CAPABILITY_PROBE_PRESENCE = [
-  "present",
-  "missing",
-  "unknown",
-] as const;
-export type CapabilityProbePresence = (typeof CAPABILITY_PROBE_PRESENCE)[number];
-
-export const CAPABILITY_PROBE_SCHEMA = [
-  "v1",
-  "invalid",
-  "unknown",
-] as const;
-export type CapabilityProbeSchema = (typeof CAPABILITY_PROBE_SCHEMA)[number];
-
-export interface CapabilityMethodObservation {
-  /** Exact native method name returned by the trusted Host adapter. */
-  method: string;
-  presence: CapabilityProbePresence;
-  /** `v1` means the adapter validated the structured method contract. */
-  schema: CapabilityProbeSchema;
-}
-
-export interface ProviderRuntimeCapabilityProbeV1 {
-  revision: typeof PROVIDER_RUNTIME_CAPABILITY_PROBE_REVISION;
-  providerId: "codex";
-  hostId: string;
-  hostUpdatedAt: number;
-  adapterId: typeof CODEX_NATIVE_STRUCTURED_ADAPTER_ID;
+export interface ProviderRuntimeCapabilityObservationV1 {
+  revision: typeof PROVIDER_RUNTIME_OBSERVATION_REVISION;
+  protocolVersion: string;
+  adapterId: string;
   adapterVersion: string;
+  inventoryRevision: string;
+  methods: Record<ProviderRuntimeCapabilityName, ProviderRuntimeMethodEvidence>;
   observedAt: number;
-  methods: Record<RuntimeCapabilityName, CapabilityMethodObservation>;
 }
-
-export interface CapabilityProbeConnection {
-  request<T = unknown>(
-    method: typeof CODEX_RUNTIME_CAPABILITY_PROBE_METHOD,
-    params?: unknown,
-  ): Promise<T>;
-}
-
-export type CapabilityEvidenceSaver = (
-  userId: string,
-  evidence: ProviderRuntimeCapabilityEvidenceV1,
-  now: number,
-) => void;
 
 export interface PublishCapabilityEvidenceOptions {
   now?: number;
-  save?: CapabilityEvidenceSaver;
+  source?: "host-report" | "test-fixture";
+  save?: (
+    userId: string,
+    evidence: ProviderRuntimeCapabilityEvidenceV1,
+    now: number,
+  ) => void;
 }
 
-const EXPECTED_METHODS: Readonly<Record<RuntimeCapabilityName, string>> = Object.freeze({
-  start: "codex/native/start",
-  events: "codex/native/events",
-  cancel: "codex/native/cancel",
-  collect: "codex/native/collect",
-});
-
-const PROBE_KEYS = new Set([
+const OBSERVATION_KEYS = new Set([
   "revision",
-  "providerId",
-  "hostId",
-  "hostUpdatedAt",
+  "protocolVersion",
   "adapterId",
   "adapterVersion",
-  "observedAt",
+  "inventoryRevision",
   "methods",
+  "observedAt",
 ]);
-const METHOD_KEYS = new Set(["method", "presence", "schema"]);
+const METHOD_KEYS = new Set(["method", "presence", "schema", "outcome"]);
 
 function recordOf(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -109,21 +64,10 @@ function recordOf(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function hasOnlyKeys(value: Record<string, unknown>, allowed: Set<string>): boolean {
-  return Object.keys(value).every((key) => allowed.has(key));
-}
-
-function boundedId(value: unknown): value is string {
+function boundedString(value: unknown, limit = 200): value is string {
   return typeof value === "string"
     && value.length > 0
-    && value.length <= 200
-    && !/[\u0000-\u001f\u007f]/.test(value);
-}
-
-function boundedVersion(value: unknown): value is string {
-  return typeof value === "string"
-    && value.length > 0
-    && value.length <= 128
+    && value.length <= limit
     && !/[\u0000-\u001f\u007f]/.test(value);
 }
 
@@ -131,251 +75,182 @@ function validTimestamp(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
-function validEnum<T extends readonly string[]>(
-  values: T,
-  value: unknown,
-): value is T[number] {
+function validEnum<T extends readonly string[]>(values: T, value: unknown): value is T[number] {
   return typeof value === "string" && values.includes(value);
 }
 
-function allCapabilityMethods(
-  presence: CapabilityProbePresence,
-  schema: CapabilityProbeSchema,
-): Record<RuntimeCapabilityName, CapabilityMethodObservation> {
-  return Object.fromEntries(
-    RUNTIME_CAPABILITY_NAMES.map((name) => [
-      name,
-      {
-        method: EXPECTED_METHODS[name],
-        presence,
-        schema,
-      },
-    ]),
-  ) as Record<RuntimeCapabilityName, CapabilityMethodObservation>;
+function unknownMethods(): Record<ProviderRuntimeCapabilityName, ProviderRuntimeMethodEvidence> {
+  return {
+    start: { method: PROVIDER_RUNTIME_METHODS.start, presence: "unknown", schema: "unknown", outcome: "unknown" },
+    events: { method: PROVIDER_RUNTIME_METHODS.events, presence: "unknown", schema: "unknown", outcome: "unknown" },
+    cancel: { method: PROVIDER_RUNTIME_METHODS.cancel, presence: "unknown", schema: "unknown", outcome: "unknown" },
+    collect: { method: PROVIDER_RUNTIME_METHODS.collect, presence: "unknown", schema: "unknown", outcome: "unknown" },
+  };
 }
 
 /**
- * Parse a report returned by the trusted Host/adapter boundary.
- *
- * This parser is deliberately stricter than the persisted evidence parser:
- * unknown keys, methods, revisions and enum values are rejected rather than
- * guessed. A malformed report can never turn into a supported capability.
+ * Parse an adapter observation strictly. Unknown keys, method drift and
+ * enum/schema drift cannot be interpreted as support.
  */
-export function parseProviderRuntimeCapabilityProbe(
+export function parseProviderRuntimeCapabilityObservation(
   value: unknown,
-): ProviderRuntimeCapabilityProbeV1 | null {
-  const report = recordOf(value);
-  if (!report || !hasOnlyKeys(report, PROBE_KEYS)) return null;
+): ProviderRuntimeCapabilityObservationV1 | null {
+  const observation = recordOf(value);
   if (
-    report.revision !== PROVIDER_RUNTIME_CAPABILITY_PROBE_REVISION
-    || report.providerId !== "codex"
-    || !boundedId(report.hostId)
-    || !validTimestamp(report.hostUpdatedAt)
-    || report.adapterId !== CODEX_NATIVE_STRUCTURED_ADAPTER_ID
-    || !boundedVersion(report.adapterVersion)
-    || !validTimestamp(report.observedAt)
+    !observation
+    || !Object.keys(observation).every((key) => OBSERVATION_KEYS.has(key))
+    || observation.revision !== PROVIDER_RUNTIME_OBSERVATION_REVISION
+    || !boundedString(observation.protocolVersion)
+    || observation.adapterId !== PROVIDER_RUNTIME_ADAPTER_ID
+    || !boundedString(observation.adapterVersion, 128)
+    || !boundedString(observation.inventoryRevision)
+    || !validTimestamp(observation.observedAt)
   ) {
     return null;
   }
-
-  const methods = recordOf(report.methods);
+  const methods = recordOf(observation.methods);
   if (!methods) return null;
-  const expectedNames = new Set<string>(RUNTIME_CAPABILITY_NAMES);
+  const names = Object.keys(methods);
   if (
-    Object.keys(methods).length !== RUNTIME_CAPABILITY_NAMES.length
-    || Object.keys(methods).some((name) => !expectedNames.has(name))
+    names.length !== 4
+    || names.some((name) => !(name in PROVIDER_RUNTIME_METHODS))
   ) {
     return null;
   }
-
-  const parsedMethods = {} as Record<RuntimeCapabilityName, CapabilityMethodObservation>;
-  for (const name of RUNTIME_CAPABILITY_NAMES) {
-    const observation = recordOf(methods[name]);
+  const parsed = {} as Record<ProviderRuntimeCapabilityName, ProviderRuntimeMethodEvidence>;
+  for (const name of names as ProviderRuntimeCapabilityName[]) {
+    const method = recordOf(methods[name]);
     if (
-      !observation
-      || !hasOnlyKeys(observation, METHOD_KEYS)
-      || observation.method !== EXPECTED_METHODS[name]
-      || !validEnum(CAPABILITY_PROBE_PRESENCE, observation.presence)
-      || !validEnum(CAPABILITY_PROBE_SCHEMA, observation.schema)
+      !method
+      || Object.keys(method).length !== METHOD_KEYS.size
+      || !Object.keys(method).every((key) => METHOD_KEYS.has(key))
+      || method.method !== PROVIDER_RUNTIME_METHODS[name]
+      || !validEnum(PROVIDER_RUNTIME_PRESENCE, method.presence)
+      || !validEnum(PROVIDER_RUNTIME_SCHEMA, method.schema)
+      || !validEnum(PROVIDER_RUNTIME_OUTCOME, method.outcome)
     ) {
       return null;
     }
-    parsedMethods[name] = {
-      method: observation.method,
-      presence: observation.presence,
-      schema: observation.schema,
+    parsed[name] = {
+      method: method.method as string,
+      presence: method.presence as ProviderRuntimeMethodEvidence["presence"],
+      schema: method.schema as ProviderRuntimeMethodEvidence["schema"],
+      outcome: method.outcome as ProviderRuntimeMethodEvidence["outcome"],
     };
   }
-
   return {
-    revision: PROVIDER_RUNTIME_CAPABILITY_PROBE_REVISION,
-    providerId: "codex",
-    hostId: report.hostId,
-    hostUpdatedAt: report.hostUpdatedAt,
-    adapterId: CODEX_NATIVE_STRUCTURED_ADAPTER_ID,
-    adapterVersion: report.adapterVersion,
-    observedAt: report.observedAt,
-    methods: parsedMethods,
+    revision: PROVIDER_RUNTIME_OBSERVATION_REVISION,
+    protocolVersion: observation.protocolVersion,
+    adapterId: PROVIDER_RUNTIME_ADAPTER_ID,
+    adapterVersion: observation.adapterVersion,
+    inventoryRevision: observation.inventoryRevision,
+    methods: parsed,
+    observedAt: observation.observedAt,
   };
 }
 
-function supportFor(
-  observation: CapabilityMethodObservation,
-): CapabilitySupport {
-  if (observation.presence === "present" && observation.schema === "v1") {
-    return "supported";
+/**
+ * Host transport is configuration, not a capability claim. `agent` is an
+ * opaque outbound channel and can never be app-server capability evidence.
+ */
+export function providerRuntimeTransportForHost(
+  host: Pick<HostRow, "config">,
+): ProviderRuntimeTransport {
+  const config = host.config;
+  if (config.kind === "local") return "app-server-websocket";
+  if (config.kind === "ws") return "app-server-websocket";
+  if (config.kind === "ssh") {
+    return config.codexSshTransport === "managed-websocket"
+      ? "app-server-websocket"
+      : "app-server-stdio";
   }
-  if (observation.presence === "missing") return "unsupported";
   return "unknown";
 }
 
-function capabilitiesFromProbe(
-  probe: ProviderRuntimeCapabilityProbeV1,
-): ProviderAdapterCapabilities {
-  return {
-    start: supportFor(probe.methods.start),
-    events: supportFor(probe.methods.events),
-    cancel: supportFor(probe.methods.cancel),
-    collect: supportFor(probe.methods.collect),
-  };
-}
-
 /**
- * Turn a validated Host report into the persisted v1 evidence shape.
- *
- * Host identity and configuration version are checked before constructing the
- * evidence. The database saver repeats the version check inside its own
- * transaction, closing the race where a Host is edited during probing.
+ * Convert one adapter observation into persisted evidence. Every capability
+ * claim is derived from the method inventory; there is no caller-supplied
+ * capabilities field to inflate. Untrusted protocol/inventory/transport
+ * downgrades the inventory to all-unknown rather than rejecting the row, so
+ * stale supported evidence is actively revoked.
  */
 export function buildProviderRuntimeCapabilityEvidence(
-  host: Pick<HostRow, "id" | "updatedAt">,
+  host: Pick<HostRow, "id" | "config" | "updatedAt">,
   value: unknown,
   now = Date.now(),
+  source: "host-report" | "test-fixture" = "host-report",
 ): ProviderRuntimeCapabilityEvidenceV1 | null {
-  const probe = parseProviderRuntimeCapabilityProbe(value);
+  const observation = parseProviderRuntimeCapabilityObservation(value);
   if (
-    !probe
-    || probe.hostId !== host.id
-    || probe.hostUpdatedAt !== host.updatedAt
-    || probe.observedAt > now + 60_000
-    || now - probe.observedAt > PROVIDER_RUNTIME_CAPABILITY_EVIDENCE_MAX_AGE_MS
+    !observation
+    || observation.observedAt > now + 60_000
+    || now - observation.observedAt > PROVIDER_RUNTIME_CAPABILITY_EVIDENCE_MAX_AGE_MS
   ) {
     return null;
   }
-
+  const transport = providerRuntimeTransportForHost(host);
+  const trusted =
+    observation.protocolVersion === PROVIDER_RUNTIME_PROTOCOL_VERSION
+    && observation.inventoryRevision === PROVIDER_RUNTIME_INVENTORY_REVISION
+    && (transport === "app-server-stdio" || transport === "app-server-websocket");
+  const methods = trusted ? observation.methods : unknownMethods();
   return {
-    revision: "provider-runtime-capabilities-v1",
-    providerId: "codex",
-    hostId: probe.hostId,
-    hostUpdatedAt: probe.hostUpdatedAt,
-    adapterId: probe.adapterId,
-    adapterVersion: probe.adapterVersion,
-    capabilities: capabilitiesFromProbe(probe),
-    source: "host-report",
-    observedAt: probe.observedAt,
-  };
-}
-
-/**
- * Build a report that explicitly revokes all runtime capability claims.
- *
- * This is used when the capability inventory method itself is missing,
- * malformed, or unreachable. It prevents a previously cached supported report
- * from remaining executable until its normal freshness TTL expires.
- */
-export function buildFailClosedProviderRuntimeCapabilityEvidence(
-  host: Pick<HostRow, "id" | "updatedAt">,
-  now = Date.now(),
-): ProviderRuntimeCapabilityEvidenceV1 {
-  return {
-    revision: "provider-runtime-capabilities-v1",
+    revision: PROVIDER_RUNTIME_CAPABILITY_REVISION,
     providerId: "codex",
     hostId: host.id,
     hostUpdatedAt: host.updatedAt,
-    adapterId: CODEX_NATIVE_STRUCTURED_ADAPTER_ID,
+    protocolVersion: observation.protocolVersion,
+    adapterId: observation.adapterId,
+    adapterVersion: observation.adapterVersion,
+    inventoryRevision: observation.inventoryRevision,
+    transport,
+    methods,
+    capabilities: providerRuntimeCapabilitiesFromMethods(methods),
+    source,
+    observedAt: observation.observedAt,
+  };
+}
+
+/** Revoke every claim while retaining the Host configuration version binding. */
+export function buildFailClosedProviderRuntimeCapabilityEvidence(
+  host: Pick<HostRow, "id" | "config" | "updatedAt">,
+  now = Date.now(),
+  source: "host-report" | "test-fixture" = "host-report",
+): ProviderRuntimeCapabilityEvidenceV1 {
+  return {
+    revision: PROVIDER_RUNTIME_CAPABILITY_REVISION,
+    providerId: "codex",
+    hostId: host.id,
+    hostUpdatedAt: host.updatedAt,
+    protocolVersion: "unknown",
+    adapterId: PROVIDER_RUNTIME_ADAPTER_ID,
     adapterVersion: "unknown",
-    capabilities: {
-      start: "unknown",
-      events: "unknown",
-      cancel: "unknown",
-      collect: "unknown",
-    },
-    source: "host-report",
+    inventoryRevision: "unknown",
+    transport: providerRuntimeTransportForHost(host),
+    methods: unknownMethods(),
+    capabilities: providerRuntimeCapabilitiesFromMethods(unknownMethods()),
+    source,
     observedAt: now,
   };
 }
 
 /**
- * Ask a trusted HostConnection for its read-only capability inventory.
- *
- * The request method and params are fixed here. Callers cannot select an
- * arbitrary method or inject process authority. Any transport/RPC failure or
- * malformed response becomes fail-closed evidence.
- */
-export async function probeCodexRuntimeCapabilityEvidence(
-  host: Pick<HostRow, "id" | "updatedAt">,
-  connection: CapabilityProbeConnection,
-  now = Date.now(),
-): Promise<ProviderRuntimeCapabilityEvidenceV1> {
-  try {
-    const report = await connection.request(
-      CODEX_RUNTIME_CAPABILITY_PROBE_METHOD,
-      {
-        revision: PROVIDER_RUNTIME_CAPABILITY_PROBE_REVISION,
-        providerId: "codex",
-      },
-    );
-    return buildProviderRuntimeCapabilityEvidence(host, report, now)
-      ?? buildFailClosedProviderRuntimeCapabilityEvidence(host, now);
-  } catch {
-    return buildFailClosedProviderRuntimeCapabilityEvidence(host, now);
-  }
-}
-
-/**
- * Internal publisher only. No browser/API route calls this function.
- *
- * Persistence is injected for focused tests, while the production default is
- * the existing transactional DB saver. That saver binds evidence to the
- * current Host configuration version and rejects stale/out-of-order reports.
+ * Internal publisher only. The adapter snapshot is the sole source of method
+ * observations; malformed observations become explicit fail-closed evidence
+ * instead of preserving an older supported row.
  */
 export async function publishCodexRuntimeCapabilityEvidence(
   userId: string,
-  host: Pick<HostRow, "id" | "updatedAt">,
-  connection: CapabilityProbeConnection,
+  host: Pick<HostRow, "id" | "config" | "updatedAt">,
+  observation: unknown,
   options: PublishCapabilityEvidenceOptions = {},
 ): Promise<ProviderRuntimeCapabilityEvidenceV1> {
   const now = options.now ?? Date.now();
-  const evidence = await probeCodexRuntimeCapabilityEvidence(host, connection, now);
+  const source = options.source ?? "host-report";
+  const evidence =
+    buildProviderRuntimeCapabilityEvidence(host, observation, now, source)
+    ?? buildFailClosedProviderRuntimeCapabilityEvidence(host, now, source);
   const save = options.save ?? saveHostRuntimeCapabilityEvidence;
   save(userId, evidence, now);
   return evidence;
-}
-
-export function capabilityMethodObservation(
-  name: RuntimeCapabilityName,
-  presence: CapabilityProbePresence,
-  schema: CapabilityProbeSchema,
-): CapabilityMethodObservation {
-  return {
-    method: EXPECTED_METHODS[name],
-    presence,
-    schema,
-  };
-}
-
-export function failClosedProbeReport(
-  host: Pick<HostRow, "id" | "updatedAt">,
-  now = Date.now(),
-): ProviderRuntimeCapabilityProbeV1 {
-  return {
-    revision: PROVIDER_RUNTIME_CAPABILITY_PROBE_REVISION,
-    providerId: "codex",
-    hostId: host.id,
-    hostUpdatedAt: host.updatedAt,
-    adapterId: CODEX_NATIVE_STRUCTURED_ADAPTER_ID,
-    adapterVersion: "unknown",
-    observedAt: now,
-    methods: allCapabilityMethods("unknown", "unknown"),
-  };
 }

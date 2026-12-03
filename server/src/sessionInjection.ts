@@ -18,6 +18,8 @@ export class SessionInjectionError extends Error {
 export interface SessionInjectionRuntime {
   /** Test seam for deterministic transport fixtures. */
   connection?: ReturnType<typeof connectionFor>;
+  /** Durable summary receipts reuse one Provider message identity. */
+  clientMessageId?: string;
 }
 
 function fail(status: number, code: string, message: string): never {
@@ -80,7 +82,14 @@ export async function injectSessionText(
   if (isHostDisabled(host.config)) fail(409, "host_disabled", "source Host is disabled");
 
   const connection = runtime.connection ?? connectionFor(userId, host);
-  const clientId = newClientMessageId();
+  const clientId = runtime.clientMessageId ?? newClientMessageId();
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      clientId,
+    )
+  ) {
+    fail(400, "validation_failed", "clientMessageId must be a UUID");
+  }
   const input = [{ type: "text", text: content }];
   try {
     return await withCodexInput(host, sessionId, "structured", async (dispatch, managed) => {

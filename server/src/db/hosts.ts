@@ -319,12 +319,17 @@ export function getHostRuntimeCapabilityEvidence(
   ).get(userId, hostId, providerId) as { evidence_json: string } | undefined;
   if (!row) return null;
   const evidence = parseProviderRuntimeCapabilityEvidence(parseJsonSafe(row.evidence_json));
+  const revokedAt = db.prepare(
+    `SELECT revoked_at FROM host_runtime_capability_revocations
+     WHERE user_id = ? AND host_id = ?`,
+  ).get(userId, hostId) as { revoked_at: number } | undefined;
   if (
     !evidence ||
     evidence.source !== "host-report" ||
     evidence.providerId !== providerId ||
     evidence.hostId !== hostId ||
     evidence.hostUpdatedAt !== getHost(userId, hostId)?.updatedAt ||
+    (revokedAt && evidence.observedAt <= Number(revokedAt.revoked_at)) ||
     evidence.observedAt > now + 60_000 ||
     now - evidence.observedAt > PROVIDER_RUNTIME_CAPABILITY_EVIDENCE_MAX_AGE_MS
   ) {
@@ -337,12 +342,22 @@ export function sameProviderRuntimeCapabilityEvidence(
   left: ProviderRuntimeCapabilityEvidenceV1,
   right: ProviderRuntimeCapabilityEvidenceV1,
 ): boolean {
+  const names = ["start", "events", "cancel", "collect"] as const;
   return left.revision === right.revision &&
     left.providerId === right.providerId &&
     left.hostId === right.hostId &&
     left.hostUpdatedAt === right.hostUpdatedAt &&
+    left.protocolVersion === right.protocolVersion &&
     left.adapterId === right.adapterId &&
     left.adapterVersion === right.adapterVersion &&
+    left.inventoryRevision === right.inventoryRevision &&
+    left.transport === right.transport &&
+    names.every((name) =>
+      left.methods[name].method === right.methods[name].method
+      && left.methods[name].presence === right.methods[name].presence
+      && left.methods[name].schema === right.methods[name].schema
+      && left.methods[name].outcome === right.methods[name].outcome
+    ) &&
     left.source === right.source &&
     left.observedAt === right.observedAt &&
     left.capabilities.start === right.capabilities.start &&
@@ -371,6 +386,13 @@ export function saveHostRuntimeCapabilityEvidence(
     if (!host) throw new Error("runtime capability Host is not owned by this user");
     if (parsed.hostUpdatedAt !== host.updatedAt) {
       throw new Error("runtime capability evidence was observed against an outdated Host configuration");
+    }
+    const revoked = db.prepare(
+      `SELECT revoked_at FROM host_runtime_capability_revocations
+       WHERE user_id = ? AND host_id = ?`,
+    ).get(userId, host.id) as { revoked_at: number } | undefined;
+    if (revoked && parsed.observedAt <= Number(revoked.revoked_at)) {
+      throw new Error("runtime capability evidence predates the last Host disconnect");
     }
     const previousRow = db.prepare(
       `SELECT evidence_json FROM provider_runtime_capabilities
@@ -407,6 +429,29 @@ export function saveHostRuntimeCapabilityEvidence(
       JSON.stringify(evidence),
       now,
     );
+  });
+}
+
+/** Disconnect revokes cached capability claims and records a monotonic fence. */
+export function revokeHostRuntimeCapabilityEvidence(
+  userId: string,
+  hostId: string,
+  now = Date.now(),
+): void {
+  inImmediateTransaction(() => {
+    const host = db.prepare(
+      "SELECT updated_at FROM hosts WHERE user_id = ? AND id = ?",
+    ).get(userId, hostId) as { updated_at: number } | undefined;
+    if (!host) return;
+    db.prepare(
+      "DELETE FROM provider_runtime_capabilities WHERE user_id = ? AND host_id = ?",
+    ).run(userId, hostId);
+    db.prepare(
+      `INSERT INTO host_runtime_capability_revocations (user_id, host_id, revoked_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(user_id, host_id)
+       DO UPDATE SET revoked_at = MAX(revoked_at, excluded.revoked_at)`,
+    ).run(userId, hostId, Math.max(now, Number(host.updated_at)));
   });
 }
 
@@ -482,4 +527,7 @@ export function updateHost(userId: string, id: string, config: HostConfig): Host
 
 export function deleteHost(userId: string, id: string): void {
   db.prepare("DELETE FROM hosts WHERE user_id = ? AND id = ?").run(userId, id);
+  db.prepare(
+    "DELETE FROM host_runtime_capability_revocations WHERE user_id = ? AND host_id = ?",
+  ).run(userId, id);
 }

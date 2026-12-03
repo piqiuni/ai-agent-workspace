@@ -46,6 +46,16 @@ function requestHash(req: Request): string {
   return crypto.createHmac("sha256", requestHashKey).update(payload).digest("hex");
 }
 
+/** Lower-case UUID form used as the operation key, or null for invalid input. */
+export function normalizeIdempotencyKey(value: unknown): string | null {
+  const candidate = String(value ?? "").trim();
+  return OPERATION_ID.test(candidate) ? candidate.toLowerCase() : null;
+}
+
+export function idempotencyRequestHash(req: Request): string {
+  return requestHash(req);
+}
+
 function respondConflict(
   res: Response,
   operationId: string,
@@ -60,31 +70,17 @@ function respondConflict(
   });
 }
 
-export function idempotencyContract(req: Request, res: Response, next: NextFunction): void {
-  const contentType = req.get("content-type") ?? "";
-  if (
-    !supportsIdempotency(req.method, req.path) ||
-    (contentType !== "" && !/^application\/(?:[\w.-]+\+)?json(?:;|$)/i.test(contentType)) ||
-    !(req as AuthenticatedRequest).user
-  ) {
-    next();
-    return;
-  }
-
-  const operationId = String(req.get(IDEMPOTENCY_KEY_HEADER) ?? "").trim();
-  if (!operationId) {
-    next();
-    return;
-  }
-  if (!OPERATION_ID.test(operationId)) {
-    res.status(400).json({
-      error: `${IDEMPOTENCY_KEY_HEADER} must be a UUID`,
-      code: "invalid_operation_id",
-    });
-    return;
-  }
-
-  const userId = (req as AuthenticatedRequest).user!.id;
+/**
+ * Register or replay one operation. Returns true when the caller may proceed
+ * and false when a response has already been sent. Exported for bearer-only
+ * internal routes that authenticate without a browser session cookie.
+ */
+export function beginIdempotencyOperation(
+  userId: string,
+  operationId: string,
+  req: Request,
+  res: Response,
+): boolean {
   const canonicalId = operationId.toLowerCase();
   const key = activeKey(userId, canonicalId);
   const hash = requestHash(req);
@@ -124,8 +120,7 @@ export function idempotencyContract(req: Request, res: Response, next: NextFunct
         markIdempotencyOperationUnknown(userId, canonicalId);
         activeOperations.delete(key);
       });
-      next();
-      return;
+      return true;
     }
   }
 
@@ -136,14 +131,14 @@ export function idempotencyContract(req: Request, res: Response, next: NextFunct
       "idempotency_key_reused",
       `${IDEMPOTENCY_KEY_HEADER} was already used for a different request`,
     );
-    return;
+    return false;
   }
 
   if (existing.state === "completed" && existing.responseStatus !== null && existing.responseJson) {
     res.setHeader(IDEMPOTENCY_KEY_HEADER, canonicalId);
     res.setHeader("Idempotency-Replayed", "true");
     res.status(existing.responseStatus).json(JSON.parse(existing.responseJson) as unknown);
-    return;
+    return false;
   }
 
   if (existing.state === "pending" && activeOperations.has(key)) {
@@ -154,7 +149,7 @@ export function idempotencyContract(req: Request, res: Response, next: NextFunct
       state: "in_progress",
       code: "operation_in_progress",
     });
-    return;
+    return false;
   }
 
   if (existing.state === "pending") {
@@ -166,4 +161,34 @@ export function idempotencyContract(req: Request, res: Response, next: NextFunct
     "operation_outcome_unknown",
     "The earlier operation may have reached its target; it was not replayed",
   );
+  return false;
+}
+
+export function idempotencyContract(req: Request, res: Response, next: NextFunction): void {
+  const contentType = req.get("content-type") ?? "";
+  if (
+    !supportsIdempotency(req.method, req.path) ||
+    (contentType !== "" && !/^application\/(?:[\w.-]+\+)?json(?:;|$)/i.test(contentType)) ||
+    !(req as AuthenticatedRequest).user
+  ) {
+    next();
+    return;
+  }
+
+  const rawOperationId = String(req.get(IDEMPOTENCY_KEY_HEADER) ?? "").trim();
+  if (!rawOperationId) {
+    next();
+    return;
+  }
+  const operationId = normalizeIdempotencyKey(rawOperationId);
+  if (!operationId) {
+    res.status(400).json({
+      error: `${IDEMPOTENCY_KEY_HEADER} must be a UUID`,
+      code: "invalid_operation_id",
+    });
+    return;
+  }
+
+  const userId = (req as AuthenticatedRequest).user!.id;
+  if (beginIdempotencyOperation(userId, operationId, req, res)) next();
 }

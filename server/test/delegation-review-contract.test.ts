@@ -28,6 +28,12 @@ const {
   collectDelegationReviewGraph,
   terminalReviewPlanIds,
 } = await import("../src/delegationReviews.js");
+const { projectDelegationReviewRounds } = await import(
+  "../src/delegationReviewRounds.js"
+);
+const { RUNTIME_RESULT_SUMMARY_LIMIT } = await import(
+  "../src/delegationRuntime.js"
+);
 
 const now = () => Date.now();
 
@@ -48,12 +54,19 @@ function createOwner(id: string) {
   return { agent, host, workspace };
 }
 
-function plan(userId: string, owner: ReturnType<typeof createOwner>, dependsOn: string[] = []) {
+function plan(
+  userId: string,
+  owner: ReturnType<typeof createOwner>,
+  dependsOn: string[] = [],
+  source: { hostId?: string; sessionId?: string } = {},
+) {
   return insertDelegation({
     id: crypto.randomUUID(),
     userId,
     sourceAgentId: owner.agent.id,
     sourceAgentName: owner.agent.name,
+    sourceHostId: source.hostId ?? null,
+    sourceSessionId: source.sessionId ?? null,
     targetProviderId: "codex",
     targetHostId: owner.host.id,
     targetWorkspaceId: owner.workspace.id,
@@ -70,13 +83,18 @@ function plan(userId: string, owner: ReturnType<typeof createOwner>, dependsOn: 
   });
 }
 
-function review(userId: string, owner: ReturnType<typeof createOwner>, planIds: string[]) {
+function review(
+  userId: string,
+  owner: ReturnType<typeof createOwner>,
+  planIds: string[],
+  maxRounds = 2,
+) {
   return insertDelegationReview({
     id: crypto.randomUUID(),
     userId,
     aggregationAgentId: owner.agent.id,
     aggregationAgentName: owner.agent.name,
-    maxRounds: 2,
+    maxRounds,
     planIds,
   });
 }
@@ -165,4 +183,305 @@ test("graph projection joins current plans and queue posture without writes", ()
   assert.deepEqual(terminalReviewPlanIds([base.id, expired.id], listDelegations("review-graph")), [
     expired.id,
   ]);
+});
+
+test("confirmed review projects deterministic rounds 1-3 without advancing plans", () => {
+  const owner = createOwner("review-rounds");
+  const first = plan("review-rounds", owner);
+  const second = plan("review-rounds", owner, [first.id]);
+  const third = plan("review-rounds", owner, [second.id]);
+  const fourth = plan("review-rounds", owner, [third.id]);
+  const created = review(
+    "review-rounds",
+    owner,
+    [first.id, second.id, third.id, fourth.id],
+    3,
+  );
+  const confirmed = confirmDelegationReview("review-rounds", created.id);
+  const plans = listDelegations("review-rounds");
+  const beforeRows = plans.map((entry) => [entry.id, entry.status, entry.updatedAt]);
+
+  for (const maxRounds of [1, 2, 3]) {
+    const projection = projectDelegationReviewRounds({
+      review: { status: "confirmed", planIds: created.planIds, maxRounds },
+      plans,
+      executionStatuses: new Map([[first.id, "succeeded"]]),
+      workers: new Map(),
+      computedAt: now(),
+    });
+    assert.equal(projection.state, "round_ready");
+    assert.equal(projection.rounds.length, maxRounds);
+  }
+
+  const projection = projectDelegationReviewRounds({
+    review: { status: "confirmed", planIds: created.planIds, maxRounds: 3 },
+    plans,
+    executionStatuses: new Map([[first.id, "succeeded"]]),
+    workers: new Map(),
+    computedAt: now(),
+  });
+  assert.deepEqual(
+    projection.rounds.map((round) => ({
+      index: round.index,
+      status: round.status,
+      planIds: round.planIds,
+    })),
+    [
+      { index: 1, status: "complete", planIds: [first.id] },
+      { index: 2, status: "ready", planIds: [second.id] },
+      { index: 3, status: "observing", planIds: [third.id, fourth.id] },
+    ],
+  );
+  assert.deepEqual(
+    projection.plans.map((entry) => [entry.planId, entry.status, entry.roundIndex]),
+    [
+      [first.id, "complete", 1],
+      [second.id, "ready", 2],
+      [third.id, "observing", 3],
+      [fourth.id, "observing", 3],
+    ],
+  );
+
+  const reread = getDelegationReview("review-rounds", created.id);
+  assert.equal(reread?.updatedAt, confirmed?.updatedAt);
+  assert.equal(getDelegation("review-rounds", first.id)?.status, "planned");
+  assert.deepEqual(
+    listDelegations("review-rounds").map((entry) => [
+      entry.id,
+      entry.status,
+      entry.updatedAt,
+    ]),
+    beforeRows,
+  );
+});
+
+test("failed, unknown, canceled, expired, and missing dependencies block descendants", () => {
+  const owner = createOwner("review-blocked");
+  const failed = plan("review-blocked", owner);
+  const failedDependent = plan("review-blocked", owner, [failed.id]);
+  const unknown = plan("review-blocked", owner);
+  const unknownDependent = plan("review-blocked", owner, [unknown.id]);
+  const canceled = plan("review-blocked", owner);
+  const canceledDependent = plan("review-blocked", owner, [canceled.id]);
+  const expired = plan("review-blocked", owner);
+  const expiredDependent = plan("review-blocked", owner, [expired.id]);
+  const missingDependent = plan("review-blocked", owner, [
+    expiredDependent.id,
+    "not-a-plan",
+  ]);
+  db.prepare("UPDATE delegations SET status = 'canceled' WHERE id = ?").run(canceled.id);
+  db.prepare("UPDATE delegations SET expires_at = ? WHERE id = ?").run(
+    now() - 1,
+    expired.id,
+  );
+
+  const projection = projectDelegationReviewRounds({
+    review: {
+      status: "confirmed",
+      planIds: [
+        failed.id,
+        failedDependent.id,
+        unknown.id,
+        unknownDependent.id,
+        canceled.id,
+        canceledDependent.id,
+        expired.id,
+        expiredDependent.id,
+        missingDependent.id,
+      ],
+      maxRounds: 3,
+    },
+    plans: listDelegations("review-blocked"),
+    executionStatuses: new Map([
+      [failed.id, "failed"],
+      [unknown.id, "outcome_unknown"],
+    ]),
+    workers: new Map(),
+    computedAt: now(),
+  });
+
+  assert.equal(projection.state, "blocked");
+  assert.deepEqual(
+    projection.rounds[0].blockedBy.map((entry) => entry.reason),
+    [
+      "runtime_failed",
+      "runtime_outcome_unknown",
+      "plan_canceled",
+      "plan_expired",
+    ],
+  );
+  assert.deepEqual(
+    projection.rounds[1].blockedBy.map((entry) => entry.reason),
+    [
+      "dependency_failed",
+      "dependency_outcome_unknown",
+      "dependency_canceled",
+      "dependency_expired",
+    ],
+  );
+  assert.equal(projection.rounds[2].blockedBy[0].reason, "dependency_missing");
+});
+
+test("summary projection uses only bounded worker evidence and the bound source", () => {
+  const owner = createOwner("review-summary");
+  const available = plan("review-summary", owner, [], {
+    hostId: owner.host.id,
+    sessionId: "source-session-available",
+  });
+  const unbound = plan("review-summary", owner);
+  const empty = plan("review-summary", owner, [], {
+    hostId: owner.host.id,
+    sessionId: "source-session-empty",
+  });
+  const observing = plan("review-summary", owner, [], {
+    hostId: owner.host.id,
+    sessionId: "source-session-observing",
+  });
+  const failed = plan("review-summary", owner, [], {
+    hostId: owner.host.id,
+    sessionId: "source-session-failed",
+  });
+  const executionId = crypto.randomUUID();
+  const workerResult = {
+    version: "worker-result-v1",
+    status: "succeeded",
+    changedFiles: Array.from({ length: 520 }, (_, index) => `server/file-${index}.ts`),
+    commands: ["npm test"],
+    tests: [
+      ...Array.from({ length: 205 }, (_, index) => `test ${index}`),
+      "x".repeat(513),
+    ],
+    failureReason: null,
+    tokensUsed: 42,
+    summary: "s".repeat(RUNTIME_RESULT_SUMMARY_LIMIT + 500),
+  };
+  const summaryReturn = {
+    version: 1,
+    executionId,
+    delegationId: available.id,
+    sourceHostId: owner.host.id,
+    sourceSessionId: "source-session-available",
+    summaryDigest: `sha256:${"a".repeat(64)}`,
+    clientMessageId: crypto.randomUUID(),
+    state: "accepted",
+    preparedAt: 1,
+    sendingAt: 2,
+    acceptedAt: 3,
+    outcomeUnknownAt: null,
+    blockedAt: null,
+    ackMode: "queue",
+    turnId: "turn-summary",
+    errorCode: null,
+    error: null,
+    updatedAt: 3,
+  };
+
+  const projection = projectDelegationReviewRounds({
+    review: {
+      status: "confirmed",
+      planIds: [available.id, unbound.id, empty.id, observing.id, failed.id],
+      maxRounds: 1,
+    },
+    plans: listDelegations("review-summary"),
+    executionStatuses: new Map([
+      [available.id, "succeeded"],
+      [unbound.id, "succeeded"],
+      [empty.id, "succeeded"],
+      [observing.id, "running"],
+      [failed.id, "failed"],
+    ]),
+    workers: new Map([
+      [
+        available.id,
+        {
+          delegationId: available.id,
+          executionId,
+          state: "succeeded",
+          result: {
+            summary: workerResult.summary,
+            changedFiles: workerResult.changedFiles,
+            artifactRefs: [],
+            errorCode: null,
+            error: null,
+            collectedAt: 1,
+          },
+          summaryReturn,
+          workerResult,
+        },
+      ],
+      [
+        unbound.id,
+        {
+          delegationId: unbound.id,
+          executionId: crypto.randomUUID(),
+          state: "succeeded",
+          result: {
+            summary: "unbound worker summary",
+            changedFiles: [],
+            artifactRefs: [],
+            errorCode: null,
+            error: null,
+            collectedAt: 1,
+          },
+          summaryReturn: null,
+          workerResult: null,
+        },
+      ],
+      [
+        empty.id,
+        {
+          delegationId: empty.id,
+          executionId: crypto.randomUUID(),
+          state: "succeeded",
+          result: null,
+          summaryReturn: null,
+          workerResult: null,
+        },
+      ],
+      [
+        observing.id,
+        {
+          delegationId: observing.id,
+          executionId: crypto.randomUUID(),
+          state: "running",
+          result: null,
+          summaryReturn: null,
+          workerResult: null,
+        },
+      ],
+      [
+        failed.id,
+        {
+          delegationId: failed.id,
+          executionId: crypto.randomUUID(),
+          state: "failed",
+          result: {
+            summary: null,
+            changedFiles: ["server/failed.ts"],
+            artifactRefs: [],
+            errorCode: "worker_process_failed",
+            error: "bounded failure",
+            collectedAt: 1,
+          },
+          summaryReturn: null,
+          workerResult: null,
+        },
+      ],
+    ]),
+    computedAt: now(),
+  });
+
+  const byId = new Map(projection.plans.map((entry) => [entry.planId, entry]));
+  const evidence = byId.get(available.id)!;
+  assert.equal(evidence.summaryStatus, "available");
+  assert.equal(evidence.summary?.length, RUNTIME_RESULT_SUMMARY_LIMIT);
+  assert.equal(evidence.changedFiles.length, 512);
+  assert.equal(evidence.tests.length, 200);
+  assert.ok(evidence.tests.every((entry) => entry.length <= 512));
+  assert.equal(byId.get(unbound.id)?.summaryStatus, "blocked");
+  assert.equal(byId.get(empty.id)?.summaryStatus, "unavailable");
+  assert.equal(byId.get(observing.id)?.summaryStatus, "not_generated");
+  assert.equal(byId.get(failed.id)?.summaryStatus, "unavailable");
+  assert.equal(byId.get(failed.id)?.failureReason, "bounded failure");
+  assert.deepEqual(byId.get(failed.id)?.changedFiles, ["server/failed.ts"]);
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import '../i18n/dialogCatalogs';
 import { FileDiff, RefreshCw, X } from 'lucide-react';
 import {
@@ -9,6 +9,7 @@ import {
   type DelegationExecution,
   type DelegationPlanRecord,
   type DelegationQueueProjection,
+  type DelegationReview,
   type DelegationScheduleEntry,
   type DelegationRuntimeExecution,
   type Host,
@@ -23,8 +24,13 @@ import {
   canPrepareDelegationIntents,
   canConfirmDelegationIntents,
 } from '../lib/delegationReview';
+import {
+  DELEGATION_DIALOG_TAB_STOP_SELECTOR,
+  nextTabStopIndex,
+} from '../lib/delegationCompose';
 import { describeDelegationRuntimeReadiness } from '../lib/delegationRuntimeReadiness';
 import { formatRelative, shortId } from '../lib/format';
+import { DelegationRoundsSection } from '../components/DelegationRoundsSection';
 import { DelegationApplyPreflightPanel } from '../components/DelegationApplyPreflightPanel';
 import { EmptyState, IconButton, Spinner } from '../components/ui';
 import { useT } from '../i18n/store';
@@ -39,7 +45,11 @@ export function DelegationReviewDialog({
   onClose: () => void;
 }) {
   const { t } = useT();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
   const [delegations, setDelegations] = useState<DelegationPlanRecord[]>([]);
+  const [reviews, setReviews] = useState<DelegationReview[]>([]);
+  const [reviewError, setReviewError] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(initialDelegationId);
   const [delegation, setDelegation] = useState<DelegationPlanRecord | null>(null);
   const [execution, setExecution] = useState<DelegationExecution | null>(null);
@@ -65,6 +75,17 @@ export function DelegationReviewDialog({
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState('');
 
+  const loadReviews = async () => {
+    try {
+      const result = await api.delegationReviews();
+      setReviews(result.reviews);
+      setReviewError('');
+    } catch (cause) {
+      setReviews([]);
+      setReviewError(messageOf(cause, t('dialog.review.rounds.unavailable')));
+    }
+  };
+
   const loadQueue = async () => {
     try {
       const result = await api.delegationQueue();
@@ -80,6 +101,7 @@ export function DelegationReviewDialog({
     setLoading(true);
     setError('');
     void loadQueue();
+    void loadReviews();
     try {
       const result = await api.delegations();
       setDelegations(result.delegations);
@@ -165,6 +187,18 @@ export function DelegationReviewDialog({
       setDetailLoading(false);
     }
   };
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const previous = document.activeElement;
+    restoreFocusRef.current =
+      previous instanceof HTMLElement && !dialog.contains(previous) ? previous : null;
+    const firstControl = dialog.querySelector<HTMLElement>(
+      '.delegation-review-item, button:not([disabled])',
+    );
+    firstControl?.focus();
+  }, []);
 
   useEffect(() => {
     void loadList();
@@ -345,14 +379,43 @@ export function DelegationReviewDialog({
         hosts.find((entry) => entry.id === delegation.targetHostId) ?? null,
       )
     : null;
+  const linkedReview = selectedId
+    ? reviews.find((entry) => entry.planIds.includes(selectedId)) ?? null
+    : null;
+
+  const closeDialog = () => {
+    onClose();
+    const target = restoreFocusRef.current;
+    if (target?.isConnected) target.focus();
+  };
+
+  const onDialogKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeDialog();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const stops = Array.from(
+      dialog.querySelectorAll<HTMLElement>(DELEGATION_DIALOG_TAB_STOP_SELECTOR),
+    );
+    const activeIndex = stops.findIndex((stop) => stop === document.activeElement);
+    const next = nextTabStopIndex(activeIndex, stops.length, event.shiftKey);
+    event.preventDefault();
+    const target = next >= 0 ? stops[next] : null;
+    target?.focus();
+  };
 
   return (
-    <div className="dialog-layer" role="presentation">
+    <div className="dialog-layer" role="presentation" onKeyDown={onDialogKeyDown}>
       <div
         className="dialog delegation-review-dialog"
         role="dialog"
         aria-modal="true"
         aria-label={t('dialog.review.title')}
+        ref={dialogRef}
       >
         <header className="dialog-head">
           <FileDiff size={14} aria-hidden="true" />
@@ -367,7 +430,7 @@ export function DelegationReviewDialog({
             label={t('dialog.review.refresh')}
             onClick={() => void refresh()}
           />
-          <IconButton icon={X} label={t('dialog.review.close')} onClick={onClose} />
+          <IconButton icon={X} label={t('dialog.review.close')} onClick={closeDialog} />
         </header>
 
         <div className="dialog-body delegation-review-body">
@@ -571,6 +634,13 @@ export function DelegationReviewDialog({
                     </div>
                   ) : null}
                 </section>
+
+                <DelegationRoundsSection
+                  review={linkedReview}
+                  planId={selectedId}
+                  error={reviewError}
+                  t={t}
+                />
 
                 {intentView ? (
                   <section className="delegation-review-section">
