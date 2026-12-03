@@ -2,7 +2,7 @@
 
 - 更新时间：2026-12-03
 - 状态（2026-12-03）：M0 Done · M1 In Progress · M2 In Progress · M3 In Progress · M4 Backlog。
-- 回归：自动发现 110 个测试文件，`npm test` 688/688；0.1.30 已注册安装并完成 14/14 + 13/13 + 安装态 UI/性能验收。
+- 回归：自动发现 131 个测试文件，`npm test` 840/840，主 chunk 408.94 kB；0.1.30 已注册安装并完成 14/14 + 13/13 + 安装态 UI/性能验收。
 - 当前阶段排期：WP2.7 Done → WP3.7 Done → WP8.8 Done；三阶段边界见 [ADR 0017](adr/0017-acp-adapter-and-gateway-worker-dispatch.md)。
 - 详情：[docs/progress.md](progress.md)（当前状态/阻塞/下一步）、[docs/adr/](adr/)（设计取舍）。
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
@@ -636,7 +636,7 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
 - [x] WP4.6a approval dispatch outcome：pending request 回执改为 `accepted | stale | outcome_unknown`。transport 在写入时抛错或关闭返回 409 `operation_outcome_unknown`，同时消费 Hub handle，绝不自动重放。Provider 是否会在 endpoint 重连后重放同一原生 approval request，无法从现有 fixture 判定，需 Astra High 协议分析；本切片不猜测该语义。
 - [x] WP4.6b SSH/WS 传输失败分类：`probe.ts` 识别真实 `ChildProcess` 关闭文本 `app-server exited (code=255, signal=none)`、WebSocket `websocket error at <url>` 与 `transport closed`，统一归为 `unreachable`；同时覆盖 OpenSSH 的 `Connection refused`/`Could not resolve hostname`/`No route to host` 等大写措辞和 `exited (code=127, signal=none)` 的 `cli-missing`。Gateway 自身缺失 `ssh` 可执行文件不再误报为 Host 缺少 Codex CLI，归为 `internal`。HostConnection fixture 断言已建立连接关闭后的 `offline` + `unreachable` + `lastErrorAt`，以及 managed SSH 隧道失败的状态快照。SSH 代理仍丢弃 stderr，认证失败继续保守归为 `unreachable`；未改 UI capability gate、未接真实远端，未做真实 SSH 验收。验证：`npm run build:server`、`unit`/`codex-input` 定向测试 26/26、`npm test`（231/231）、`npm run typecheck`。WP4.6 主项与 Issue #5 保持进行中。
 
-- [x] WP4.6c SSH/WS 认证失败分类：SSH proxy `StdioTransport` 仅在内存保留最多 16 KiB stderr 用于匹配稳定 OpenSSH 认证文本（`Permission denied (...)`、`Authentication failed`、`Too many authentication failures` 等），公开固定 `ssh authentication failed`，不保存或返回原始 stderr。WS HTTP 401 upgrade 公开固定 `websocket authentication failed`，不返回 URL/升级文本；403 与普通网络失败保持 `unreachable`。API fixture 覆盖 WS 401 的 `auth-required` 状态与脱敏错误；managed-websocket SSH 启动失败未捕获 stderr，仍保守归为 `unreachable`。
+- [x] WP4.6c SSH/WS 认证失败与 host-key 分类：新增稳定 `host-key` errorKind；OpenSSH 认证失败归 `auth-required`，host-key → `host-key`，网络失败继续 `unreachable`/`timeout`。stdio proxy 与 managed-websocket 仅在内存保留最多 8 KiB ANSI-stripped stderr 尾部用于匹配，公开固定脱敏消息，不保存或返回原始 stderr。WS HTTP 401 归 `auth-required`；403 与普通网络失败保持 `unreachable`。决策见 [ADR 0021](adr/0021-ssh-host-key-error-kind.md)，API、Host 生命周期与双语 UI 同步覆盖。
 
 **验收：**Gateway 稳定管理至少三台开发机；SSH 凭据不出 Gateway；离线任务有明确状态；资源读数带 Host、采样时间和过期状态。
 
@@ -715,6 +715,11 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
   `X-Forwarded-Proto: https` 时 Secure，纯 HTTP LAN 保持可用；真实 WLAN
   地址完成首屏、登录、`/auth/csrf`、cookie+header 写请求，0 CSP violation /
   0 pageerror。
+- [x] WP5.6d 部署边界 descriptor：`remote-entry-v2` 新增只读 `boundary`，报告
+  deploymentMode、bindMode、scheme、forwardedProto、trustedProxies、
+  csrfEnforced、cspSet、secureCookie；Settings 显示当前模式与唯一 TLS
+  代理/隧道动作，不提供 Relay、自动 TLS 或自动公网暴露。决策见
+  [ADR 0020](adr/0020-remote-deployment-entry-and-tls-boundary.md)。
 
 **WP5.2a 已完成切片：**现有 pairing contract/API 已覆盖匿名 401、创建 201、pending 与重复创建 409；本轮只接入 Settings，不修改服务端路由。新增类型化 `api.devicePairing()` / `api.createDevicePairingIntent()` 与纯投影 `web/src/lib/devicePairing.ts`，显示原始 `blocked`/`pending_confirmation`、授权未授予、会话边界、入口点、单次短码和相对过期时间；创建按钮复用既有 POST，409 与 401 均映射为可见错误。明确文案保持不变：配对元数据不是登录，不创建会话/Cookie，也不授予 Host 权限；没有消费短码、远程登录、权限授予或离线恢复路径。验证：`npm run typecheck`、`npm test`（239/239）、`npm run build`、`npm run smoke:device-pairing`（1440px/390px）、`git diff --check`。WP5.2 总项仍进行中。
 
@@ -818,7 +823,12 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
 - [ ] WP6.4 提供 Git Diff、文件变更和执行结果的审查视图；远程写入/合并前可人工确认。
 - [x] WP6.4a 只读 delegation Diff 审查视图：复用 `GET /api/delegations/:id` 与 `GET /api/delegations/:id/execution`，展示 execution 状态/权限/Host/Workspace/receipt/patch/cleanup；不提供 execute、cancel、cleanup、merge 或 apply 操作。
 - [x] WP6.4b 人工 merge/apply 只读 preflight：`GET /api/delegations/:id/apply-preflight` 固定 `executionAuthority: "none"`、`applyMode: "manual_confirmation_only"` 与 `requiresHumanConfirmation: true`，重读 Host/Workspace/canonical repo/source branch-commit-clean/receipt branch/worktree registry/ancestry/cleanup，并以 `ready_for_human_confirmation | blocked | outcome_unknown` 与逐项 `checks` 表达；不执行 merge/apply、checkout、reset、push 或 acceptance runner。
-- [ ] WP6.5 长会话虚拟列表、媒体按需加载、缓存上限、PTY/子进程资源释放。
+- [x] WP6.5 长会话页窗口、媒体按需加载、缓存上限、PTY/子进程资源释放（切片完成）：
+  transcript 以 2×80 行页窗口加载更早/更新并恢复滚动锚点，媒体异步按需加载且
+  最近/实时行保持 eager；summary/SSE/session/project/AGY 统一使用 `BoundedCache`
+  LRU；PTY 关闭隔离。`smoke-long-transcript` 覆盖 1500 blocks、1440/390 无溢出，
+  回归 131 文件 840/840。这是 DOM 页窗口，不是像素级虚拟滚动，长单行/复杂节点
+  仍需后续边界验证。
 
 **WP6.2a 已完成切片（代码完成，未运行验证）：**`src-tauri/src/attention.rs` 在独立工作线程每 30 秒读取 WebView2 cookie（Tauri 2.12.5 明确要求 Windows 上不能从 UI 线程同步调用 `cookies()`），仅提取 `ch_session`，校验字符集与长度并在内存中使用，不持久化、不写日志、不进入事件 payload。随后复用既有 `TcpStream` 健康探针模式向 `127.0.0.1:<Gateway 端口>` 发起有界 HTTP/1.1 GET（400ms 连接、1500ms 读取、1MiB 上限、仅接受 200），读取 `/api/hosts`、`/api/hosts/:id/requests`、`/api/sessions/failures?limit=50`；判定规则与 `approvalInbox` 投影一致（enabled、`status=online`、`connected`、`hostStatus=online`、command/file-change 且 `params.threadId` 非空）。去重以身份键为准：审批 `hostId:requestId`，失败 `hostId:threadId:turnId`；首次成功扫描为两类分别建立基线，之后只有新进入键触发 `request_user_attention(Informational)`，计数不变但身份替换仍会提示。审批身份键维护累计 seen 集合（上限 512、最旧优先淘汰，Host 重连不重复提示），当前审批徽标更新为本轮可读 Host 的并集，失败 Host 的历史键继续保留去重；失败新键按插入顺序保留、上限 512 且最旧优先淘汰；登出或 API 返回 401/403 时清空本会话基线并发布零计数，cookie 读取失败及普通网络/服务错误保留上次可观测状态。托盘工具提示与 `Approval inbox (n)` 菜单项、ConsoleView 收件箱徽标使用聚合计数；`attention` 事件只发 `{approvals, failures, muted}`。Settings 的 `Tray alerts` 写设备级 `codex.prefs.attentionMuted` 并调用 `set_attention_muted`；静音会停止已开始的托盘闪烁，不隐藏徽标。托盘 `Approval inbox` 菜单项只显示/聚焦主窗口；没有任何通知动作会审批、发送、重试或写库。自定义 `allow-desktop-bridge` 权限同时允许 `attention_snapshot` 与 `set_attention_muted`（主窗口 `core:default` 已含事件监听）；远程 loopback origin 能力只额外授予 `core:event:allow-listen` 与 `core:event:allow-unlisten`，而不是完整 `core:event:default`，因为 Tauri 2.12 的 `listen` 没有可配置 scope，ACL 无法按事件名收窄。ConsoleView 挂载时调用 `attention_snapshot` 补读 WebView 隐藏/重载期间漏掉的事件。边界：没有任务完成通知、运行中计数、Windows Toast、埋点或跨 Gateway 重启的基线；工作线程调用 `cookies()` 仍会短暂经过 WebView2 UI 线程；定向验证：`cargo test --lib` 8/8、`rustfmt --check` 通过；尚未安装/启动隔离 Tauri 实例，托盘闪烁、菜单与焦点运行态仍未验证。
 

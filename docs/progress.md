@@ -10,17 +10,40 @@
 | M3 · 跨 CLI 编排 | In Progress | 只读 `@` 引用、委派审查/队列投影、runtime 合同与受限入口已实现；ACP、真实 Provider event stream、自动调度与 acceptance runner 未接。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 回归：自动发现 129 个测试文件，`npm test` 829/829，主 chunk 393.09 kB 无 >500 kB 警告、typecheck、build 通过；Windows 0.1.44 候选包隔离验收 14/14。
+- 回归：自动发现 131 个测试文件，`npm test` 840/840，主 chunk 408.94 kB 无 >500 kB 警告、typecheck、build 通过；Windows 0.1.44 候选包隔离验收 14/14。
 - 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。0.1.44 候选包（MSI `ec1602be…` / NSIS `2e007883…`）已在独立 worktree 构建并 14/14，未做注册安装；该包对应 `23d49ec`，包含 WP9.4e 审阅快照与候选分支。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
-- 下一步：WP11.4b 跨 Host Provider 认证矩阵 Done；继续评估 SecretBundle 的威胁模型与显式导入/授权合同，并保持“候选分支不直接 merge”的安全边界。
+- 下一步：收敛 WP4 Host 生命周期与真实 Tier-2 验收；继续 WP6 长会话/媒体/资源边界；推进 WP13 跨平台发布与 WP11 显式导入/授权合同；保持“候选分支不直接 merge”的安全边界。
 - 详情与设计取舍：待办见 [development-plan.md](development-plan.md)，原因见 [docs/adr](adr/)。
 
 ## 最近进度
 
 （以下保留最新 20 条原始记录；更早记录见文末归档。）
+
+- 2026-12-03 WP6.5 长会话与资源边界切片：
+  - transcript 改为 2×80 行页窗口，保留滚动锚点并提供加载更早/更新；媒体异步
+    按需加载，最近/实时行保持 eager。
+  - summary、SSE、session、project、AGY 缓存统一接入 `BoundedCache` LRU；PTY
+    关闭隔离，避免连接拆除影响其他终端。
+  - `smoke-long-transcript`：1500 blocks → 初始 160 行 / 1161 DOM nodes，
+    1440/390 无横向溢出或 pageerror；回归 131 文件 840/840。
+
+- 2026-12-03 WP4.6c SSH host-key 与认证失败分类：
+  - 新增稳定 `host-key` errorKind；OpenSSH 认证失败归 `auth-required`，
+    host-key → `host-key`，网络失败继续 `unreachable`/`timeout`。
+  - stdio proxy 与 managed-websocket 仅在内存保留 8 KiB ANSI-stripped stderr
+    尾部用于分类；公开固定脱敏消息，不保存或返回原始 stderr。
+  - 决策见 ADR 0021；API、Host 生命周期、双语文案与定向测试同步覆盖。
+
+- 2026-12-03 WP5.6 部署入口与 TLS 边界：
+  - ADR 0020 冻结 loopback、LAN HTTP、HTTPS reverse proxy/tunnel 与明确不支持
+    Relay/自动 TLS/自动公网暴露的边界。
+  - `remote-entry-v2` 新增只读 `boundary`：deploymentMode、bindMode、scheme、
+    forwardedProto、trustedProxies、csrfEnforced、cspSet、secureCookie。
+  - Settings 显示当前模式与单一 TLS 代理/隧道动作；真实 WLAN smoke 通过，
+    0 CSP violation / 0 pageerror。
 
 - 2026-12-04 WP11.4b 跨 Host Provider 认证矩阵：
   - `GET /api/hosts/provider-auth` 只读进程内 probe 缓存，零探测；返回 CLI
