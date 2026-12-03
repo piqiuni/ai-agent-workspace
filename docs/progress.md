@@ -10,17 +10,29 @@
 | M3 · 跨 CLI 编排 | In Progress | 只读 `@` 引用、委派审查/队列投影、runtime 合同与受限入口已实现；ACP、真实 Provider event stream、自动调度与 acceptance runner 未接。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 回归：自动发现 143 个测试文件，`npm test` 898/898，主 chunk 435.40 kB 无 >500 kB 警告、typecheck、build（TasksDialog 14.54 kB 懒加载）、`cargo test --lib` 21/21、i18n audit 0 findings 通过；Windows 0.1.50 候选包隔离验收 14/14。
-- 交付（最新候选）：0.1.51 候选包（HEAD `2c5db92`；MSI 54,211,925 B / SHA-256 `19bb25aecdcaf40294ce7fa5a8e111d912adbfe75cadaa182f9c8d6d466ee77f`；NSIS 33,661,161 B / SHA-256 `ce351b5f03fb5169cb37fb6d92d0f9aec455e66b0f41e5a79859dfc089bececb`）已在独立 worktree 构建，MSI 隔离验收 14/14（端口 21958，health `0.1.51`，优雅退出、端口释放与临时目录清理通过），未签名、未注册安装；证据 `artifacts/windows-0.1.51-20261203/msi-acceptance.json`。
+- 回归：自动发现 145 个测试文件，`npm test` 908/908，typecheck、build（主 chunk 441.49 kB，TasksDialog 14.54 kB）与 `npm run smoke:device-pairing`（1440px/390px）通过；Linux + Windows CI 通过；Windows 0.1.52 候选包隔离验收 14/14。
+- 交付（最新候选）：0.1.52 候选包（HEAD `7f23c19`；MSI 54,244,986 B / SHA-256 `8c08b4503e4dd3aad407b720dda32845850e46cd80a0ee8860df26942aba80fc`；NSIS 33,668,499 B / SHA-256 `98b7eda7f9161e191625aeda721f155fa6cb6cd1ef853191696574af0c150fda`）已在独立 worktree 构建，MSI 隔离验收 14/14（端口 21959，health `0.1.52`，优雅退出、端口释放与临时目录清理通过），未签名、未注册安装；证据 `artifacts/windows-0.1.52-20261203/msi-acceptance.json`。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
-- 下一步：用户对 WP6.3 重试边界（ADR 0022 Option A/B）作出决定、执行 `zgca_pro6000` 专用隔离 profile 的 Tier-2 验收、WP3 真实 TUI bracketed-paste 接收仍待验收；保持“候选分支不直接 merge”的安全边界。
+- 下一步：完成 WP5.2d D1 owner approve/deny/revoke 与 Rust device identity/IPC 后再验收远程配对；用户对 WP6.3 重试边界（ADR 0022 Option A/B）作出决定、执行 `zgca_pro6000` 专用隔离 profile 的 Tier-2 验收、WP3 真实 TUI bracketed-paste 接收仍待验收；保持“候选分支不直接 merge”的安全边界。
 - 详情与设计取舍：待办见 [development-plan.md](development-plan.md)，原因见 [docs/adr](adr/)。
 
 ## 最近进度
 
 （以下保留最新 20 条原始记录；更早记录见文末归档。）
+
+- 2026-12-03 WP5.2d D0 持久配对 intent/request（ADR 0016）：
+  - 服务端新增持久化 `pairing_intents`/`pairing_requests`；10 分钟单次 intent 仅存
+    code hash 并常数时间比较，redeem 校验 Ed25519/canonical transcript 后只产生
+    `pending_owner_confirmation`，不建立 session/Cookie、设备、密钥、grant 或
+    SecretBundle。POST 要求显式 `requestedScope`，GET 不返回明文 code；D1
+    approve/deny/revoke 与 Rust device identity/IPC 仍未实现。
+  - Settings 提供 Host/Provider 显式 checkbox，空 scope 阻止提交且无全局/all；
+    code 仅在创建响应出现一次，重新加载只显示 pending；覆盖稳定错误码、
+    390px 布局、Escape 关闭与焦点保持。既有 Settings 按钮现可正常使用。
+  - 回归 145 文件 908/908；typecheck、build（主 chunk 441.49 kB，
+    TasksDialog 14.54 kB）与 `npm run smoke:device-pairing` 通过。
 
 - 2026-12-03 Windows 0.1.51 候选构建（HEAD `2c5db92`，detached worktree）：
   - 六处版本一致 0.1.51；`npm ci`、typecheck、build（主 chunk 435.40 kB，

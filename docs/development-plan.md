@@ -2,9 +2,10 @@
 
 - 更新时间：2026-12-03
 - 状态（2026-12-03）：M0 Done · M1 In Progress · M2 In Progress · M3 In Progress · M4 Backlog。
-- 回归：自动发现 143 个测试文件，`npm test` 898/898，主 chunk 435.40 kB；
-  typecheck、build、`cargo test --lib` 21/21 与 i18n audit 通过；0.1.30 已注册安装
-  并完成 14/14 + 13/13 + 安装态 UI/性能验收，0.1.51 候选包隔离验收 14/14。
+- 回归：自动发现 145 个测试文件，`npm test` 908/908，主 chunk 441.49 kB；
+  typecheck、build 与 `npm run smoke:device-pairing` 通过；Linux + Windows CI 通过；
+  0.1.30 已注册安装并完成 14/14 + 13/13 + 安装态 UI/性能验收，0.1.52 候选包
+  隔离验收 14/14。
 - CI/test 确定性：approval-inbox smoke 改为自包含项目 import/seed、固定 locale、
   当前选择器与状态转换等待；API tests 使用 OS-assigned ephemeral ports；
   i18n audit 使用精确 `PATH_LITERALS` allowlist。Linux + Windows CI 通过。
@@ -12,9 +13,9 @@
 - 详情：[docs/progress.md](progress.md)（当前状态/阻塞/下一步）、[docs/adr/](adr/)（设计取舍）。
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 - 历史补充（截至 2026-12-02）：新增真实 WebSocket `HostConnection(kind: "ws")` native lifecycle fixture，覆盖 initialize、`codex/native/start|events|collect|cancel`、method-missing 和断线 `outcome_unknown`；API fixture 进一步覆盖显式 `providers: ["codex"]` 的 WS Host 从 dispatch confirmation 到 runtime start、events/collect、状态查询和终态 cancel 拒绝；新增独立的 `HostConnection.subscribeObserved()` 只读观察通道，验证通知脱敏、未知方法丢弃、取消订阅、listener 隔离和断线重连后的连接代次边界；新增测试专用 deterministic event-stream fixture，通过固定顺序的 `turn/started`、`item/started`、`item/completed`、`turn/completed` 验证 server-push 观察路径、错误/绝对路径脱敏和 raw/observed 通道边界；新增前端 `codexObserver.ts` 只读消费 helper，严格校验 descriptor 白名单、重连重新握手和事件投影；新增 `smoke:ssh-observer` 的 Tier-2 只读隔离 preflight，远端仅检查隔离目录、分支和 `codex --version`，明确输出 `protocol=unavailable`，不启动 app-server；新增 `smoke:local-observer`，在临时 `CODEX_HOME` 下真实启动本机 Codex app-server，仅执行 `initialize`、`initialized`、`thread/list`，不发模型请求或写入会话；新增 `smoke:local-turn-observer`，在同样隔离的真实 app-server 上由测试 harness 使用 loopback synthetic model 触发一次受控 turn，再由生产 observer parser 验证四类 turn/item 通知、bounded projection 和绝对路径脱敏；仍不代表真实外部模型或 SSH Tier-2 已完成。
-- 最新回归：`npm test` 680/680（工作树）、`npm run typecheck`、`npm run build`、
-  `npm run smoke:observer-ui`、`npm run smoke:delegation-review`、`npm run smoke:providers`、
-  `npm run smoke:approval-inbox`（1440px/390px）和 `git diff --check` 通过。
+- 最新回归：`npm test` 145 文件 908/908（工作树）、`npm run typecheck`、
+  `npm run build`（主 chunk 441.49 kB）、`npm run smoke:device-pairing`
+  （1440px/390px）和 `git diff --check` 通过。
 
 ## GitHub 跟踪
 
@@ -716,6 +717,7 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
   与媒体上传；GET、匿名登录/setup 和其他 403 不自动重放，切换 HubClient 清除缓存。
   提交 `ac3b534`，测试见 `web/test/api-client.test.ts`。
 - [x] WP5.2a 设备配对只读前置：复用现有 `GET/POST /api/auth/device-pairing`，在 Settings 显示 `blocked`/`pending_confirmation`、短码与过期时间、明确“不是登录且不授予会话/Host 权限”的边界，并提供创建 intent 按钮；409 冲突和未登录错误可见，不消费短码、不建立远程登录或授予权限。
+- [x] WP5.2d D0 持久配对 intent/request 与显式 scope UI：新增持久化 `pairing_intents`/`pairing_requests`、仅存 hash 的 10 分钟单次 intent、常数时间比较、canonical transcript + Ed25519 校验和只产生 `pending_owner_confirmation` 的 redeem/probe；GET 不返回明文 code，POST 要求显式 `requestedScope`，Settings 提供 Host/Provider checkbox 且无全局/all。未实现 D1 owner approve/deny/revoke、设备/密钥/grant、session/Cookie、SecretBundle 或 Rust device identity/IPC，因此 WP5.2 与 WP5 仍未完成。
 - [ ] WP5.3 增加“待我处理”收件箱：审批、失败、离线恢复、委派完成和待审 Diff。
 - [x] WP5.3a 只读展示 Codex command/file-change 待处理审批，提供 Host + 会话跳转；审批决定仍在原会话中完成，收件箱不直接批准或拒绝。
 - [x] WP5.3b 汇总持久化委派失败与 `completed_with_diff` 结果，提供只读 Review 跳转；不在收件箱中重试、清理、合并或应用。
