@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { HostConfig, HostRow } from "../src/db.js";
+import { resolveGatewayCodexBinary } from "../src/codexTerminalPrereq.js";
+import { env } from "../src/env.js";
 import { providerCapabilityDescriptors } from "../src/providers.js";
 
 function host(config: HostConfig): HostRow {
@@ -58,10 +60,13 @@ test("Codex exposes app-server send separately from native PTY slash/mention", (
     },
     "codex",
   );
-  assert.deepEqual(managed?.nativeInput, {
-    slash: "native-pty",
-    mention: "native-pty",
-  });
+  const gatewayCodex = resolveGatewayCodexBinary(env.codexBin);
+  assert.deepEqual(
+    managed?.nativeInput,
+    gatewayCodex
+      ? { slash: "native-pty", mention: "native-pty" }
+      : { slash: "unsupported", mention: "unsupported" },
+  );
 });
 
 test("Claude PTY owns slash and mention while its structured send stays closed", () => {

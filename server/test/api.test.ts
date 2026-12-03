@@ -6720,6 +6720,15 @@ test("api", async (t) => {
   fixtureAgent.kill();
   await agentExited;
 
+  // A graceful bye removes the live session. A fresh poll proves the token
+  // still authenticates while the same delayed approval frames remain deduped.
+  const reconnectedPoll = await fetch(`${BASE}/api/agent/poll`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${(registeredAgent.body as { token: string }).token}`,
+    },
+  });
+  assert.equal(reconnectedPoll.status, 200);
   const postAgentFrames = async (frames: unknown[]) => fetch(`${BASE}/api/agent/events`, {
     method: "POST",
     headers: {
