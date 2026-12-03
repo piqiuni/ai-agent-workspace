@@ -11,7 +11,7 @@
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
 - 回归：自动发现 125 个测试文件，`npm test` 813/813，主 chunk 393.09 kB 无 >500 kB 警告、typecheck、build 通过；Windows 0.1.42 候选包隔离验收 14/14。
-- 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。0.1.42 候选包（MSI `4b57a7e8…` / NSIS `ac3eb58f…`）已在独立 worktree 构建并 14/14，未做注册安装；该包对应 `baf9575`，包含 WP9.4d Diff 审阅。
+- 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。0.1.43 候选包（MSI `90366532…` / NSIS `91cb5cd9…`）已在独立 worktree 构建并 14/14，未做注册安装；该包对应 `30609f8`，包含 WP5 远程入口加固。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
@@ -32,6 +32,11 @@
   - 真实 WLAN `http://10.100.65.196:8602`：首屏/登录/CSRF/写请求通过，
     0 CSP violation / 0 pageerror。
   - 验证：125 文件 813/813、typecheck、build（主包 393.09 kB）。
+  - 0.1.43 候选包：MSI 54,135,729 B / SHA-256
+    `903665324a71f9057d11e58c9eba865eabef761fba787c03ecb773c4deebfffa`；
+    NSIS 33,600,712 B / SHA-256
+    `91cb5cd9508d36bf39bb6c0a3b6eb79f3a51725367d6739d0d190d3c913f3168`；
+    隔离验收 14/14，未签名，未注册安装。
 
 - 2026-12-04 WP9.4d Worker Diff 审阅：
   - `worker-diff-v1`：只读 patch/stat/changedFiles，tracked diff + 新文件合成
