@@ -813,6 +813,16 @@ test("api", async (t) => {
     body: { codexHome: path.join(dataDir, "identity-codex-home") },
   });
   assert.equal(identityPatch.status, 200);
+  const identityMappingDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  assert.equal(
+    Number(
+      identityMappingDb
+        .prepare("SELECT COUNT(*) AS count FROM path_mappings WHERE host_id = ?")
+        .get(identityHostId)?.count,
+    ),
+    0,
+  );
+  identityMappingDb.close();
   const staleRef = await call(`/api/hosts/${identityHostId}/media?media=${mintedToken}`);
   assert.equal(staleRef.status, 404);
   assert.equal((staleRef.body as { code?: string }).code, "media_not_found");
@@ -1782,6 +1792,8 @@ test("api", async (t) => {
 
   const verifiedWorkspace = await call(`/api/workspaces/${verifiableWorkspaceId}/verify`, {
     method: "POST",
+    // Browser fields are ignored; the adapter report owns both roots.
+    body: { localRoot: "/browser/override", hostRoot: "/browser/override" },
   });
   assert.equal(verifiedWorkspace.status, 200);
   const verified = (
@@ -1790,13 +1802,15 @@ test("api", async (t) => {
         state: string;
         platform: string;
         caseSensitivity: string;
-        hostRoot: string;
+        localRoot: string | null;
+        hostRoot: string | null;
         verifiedAt: number | null;
       };
     }
   ).verification;
   assert.equal(verified.state, "verified");
   assert.equal(verified.platform, process.platform === "win32" ? "win32" : "posix");
+  assert.equal(verified.localRoot, fs.realpathSync(verifyRoot));
   assert.equal(verified.hostRoot, fs.realpathSync(verifyRoot));
   assert.ok(verified.verifiedAt);
 
@@ -1810,12 +1824,17 @@ test("api", async (t) => {
 
   const verifiedAgain = await call(`/api/workspaces/${verifiableWorkspaceId}/verify`, {
     method: "POST",
+    body: { localRoot: "/browser/override-again" },
   });
   assert.equal(verifiedAgain.status, 200);
-  assert.equal(
-    (verifiedAgain.body as { verification: { state: string } }).verification.state,
-    "verified",
-  );
+  const again = (
+    verifiedAgain.body as {
+      verification: { state: string; localRoot: string | null; hostRoot: string | null };
+    }
+  ).verification;
+  assert.equal(again.state, "verified");
+  assert.equal(again.localRoot, fs.realpathSync(verifyRoot));
+  assert.equal(again.hostRoot, fs.realpathSync(verifyRoot));
 
   // Markdown memory is bound to a current verified Workspace. Descriptors keep
   // rules, project facts/decisions and the user-level index distinct; reads
@@ -2283,6 +2302,14 @@ test("api", async (t) => {
     (unsupportedWorkspace.body as { code?: string }).code,
     "platform_unsupported",
   );
+  const unsupportedMappingDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  assert.equal(
+    unsupportedMappingDb
+      .prepare("SELECT local_root FROM path_mappings WHERE workspace_id = ?")
+      .get(unsupportedWorkspaceId)?.local_root,
+    null,
+  );
+  unsupportedMappingDb.close();
 
   const disabledVerifyHost = await call("/api/hosts", {
     method: "POST",
@@ -2318,6 +2345,16 @@ test("api", async (t) => {
   mappingDb.close();
 
   assert.equal((await call(`/api/workspaces/${verifiableWorkspaceId}`, { method: "DELETE" })).status, 200);
+  const deletedMappingDb = new DatabaseSync(path.join(dataDir, "hub.db"));
+  assert.equal(
+    Number(
+      deletedMappingDb
+        .prepare("SELECT COUNT(*) AS count FROM path_mappings WHERE workspace_id = ?")
+        .get(verifiableWorkspaceId)?.count,
+    ),
+    0,
+  );
+  deletedMappingDb.close();
   assert.equal((await call(`/api/workspaces/${missingWorkspaceId}`, { method: "DELETE" })).status, 200);
   assert.equal((await call(`/api/workspaces/${unsupportedWorkspaceId}`, { method: "DELETE" })).status, 200);
   assert.equal((await call(`/api/workspaces/${disabledWorkspaceId}`, { method: "DELETE" })).status, 200);

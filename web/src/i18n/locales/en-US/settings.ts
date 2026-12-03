@@ -119,6 +119,8 @@ export const settings = {
   'settings.projects.proposedMemory': 'Proposed PROJECT_MEMORY.md',
   'settings.projects.pathVerification': 'Path verification',
   'settings.projects.localRoot': 'Local root',
+  'settings.projects.localRootRemote': 'Remote Host: not applicable',
+  'settings.projects.localRootUnmapped': 'Not mapped',
   'settings.projects.hostRoot': 'Host root',
   'settings.projects.verifiedAt': 'Verified at',
   'settings.projects.errorLabel': 'Error',

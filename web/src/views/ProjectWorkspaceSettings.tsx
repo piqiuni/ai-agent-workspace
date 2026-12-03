@@ -35,7 +35,10 @@ import {
   type UserMemoryIndexResponse,
 } from '../lib/api';
 import { formatBytes, formatRelative } from '../lib/format';
-import { describeWorkspaceVerification } from '../lib/workspaceVerification';
+import {
+  describeWorkspaceLocalRoot,
+  describeWorkspaceVerification,
+} from '../lib/workspaceVerification';
 import { FieldError, IconButton, Spinner } from '../components/ui';
 import { useT } from '../i18n/store';
 
@@ -832,9 +835,14 @@ export function ProjectWorkspaceSettings({
                 const draft = drafts[workspace.id] ?? draftOf(workspace);
                 const host = hosts.find((entry) => entry.id === workspace.hostId);
                 const verificationState = describeWorkspaceVerification(host, workspace);
+                const localRootView = describeWorkspaceLocalRoot(host, workspace);
                 const mapping = workspace.verification;
                 const verifiedAt = mapping?.verifiedAt ?? null;
                 const relativeVerifiedAt = verifiedAt === null ? '' : formatRelative(verifiedAt);
+                const localRootText =
+                  localRootView.state === 'remote'
+                    ? t('settings.projects.localRootRemote')
+                    : localRootView.value ?? t('settings.projects.localRootUnmapped');
                 const verifiedLabel =
                   verifiedAt === null
                     ? 'Never'
@@ -1334,10 +1342,10 @@ export function ProjectWorkspaceSettings({
                             {t('settings.projects.localRoot')}
                           </span>
                           <code
-                            className={mapping?.localRoot ? undefined : 'muted'}
-                            title={mapping?.localRoot ?? 'No Gateway-local root is mapped'}
+                            className={localRootView.state === 'value' ? undefined : 'muted'}
+                            title={localRootText}
                           >
-                            {mapping?.localRoot ?? 'Not mapped'}
+                            {localRootText}
                           </code>
                         </div>
                         <div>

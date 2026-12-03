@@ -119,6 +119,8 @@ export const settings = {
   'settings.projects.proposedMemory': '建议的 PROJECT_MEMORY.md',
   'settings.projects.pathVerification': '路径验证',
   'settings.projects.localRoot': '本地根目录',
+  'settings.projects.localRootRemote': '远程 Host：不适用',
+  'settings.projects.localRootUnmapped': '未映射',
   'settings.projects.hostRoot': 'Host 根目录',
   'settings.projects.verifiedAt': '验证时间',
   'settings.projects.errorLabel': '错误',

@@ -40,6 +40,15 @@ and cross-machine `@` references.
   `path_unverified`, `path_outside_scope`, `platform_unknown`,
   `host_offline`, and `platform_unsupported`.
 
+### WP4.2e-12 amendment
+
+`PathMapping.localRoot` records the adapter-canonical root for a verified
+mapping on a `local` Host. It is read-only metadata about the Gateway's own
+Host: session, fork, exec, PTY, and media authorization continue to derive from
+`hostRoot` plus realpath containment, never from `localRoot`. SSH, Agent, and WS
+mappings keep `localRoot: null`. Mapping a remote root to a Gateway-local path
+still requires a separate contract.
+
 ## Consequences
 
 Path interpretation becomes explicit and testable across Windows, Linux, and

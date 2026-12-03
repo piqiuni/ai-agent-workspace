@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  describeWorkspaceLocalRoot,
   describeWorkspaceVerification,
   workspaceLaunchGate,
 } from "../src/lib/workspaceVerification";
@@ -104,6 +105,38 @@ test("verified mapping reports the Host root", () => {
   assert.equal(view.tone, "ok");
   assert.equal(view.canVerify, true);
   assert.equal(workspace(mapping()).verification?.hostRoot, "/srv/repo");
+});
+
+test("localRoot is shown only for a verified local mapping", () => {
+  const localHost = host({ kind: "local" });
+  const localMapping = mapping({ localRoot: "/home/dev/repo" });
+  assert.deepEqual(
+    describeWorkspaceLocalRoot(localHost, workspace(localMapping)),
+    { state: "value", value: "/home/dev/repo" },
+  );
+  assert.deepEqual(
+    describeWorkspaceLocalRoot(localHost, workspace(mapping({
+      state: "failed",
+      localRoot: "/home/dev/repo",
+      hostRoot: null,
+    }))),
+    { state: "unmapped", value: null },
+  );
+  assert.deepEqual(describeWorkspaceLocalRoot(localHost, workspace()), {
+    state: "unmapped",
+    value: null,
+  });
+});
+
+test("remote Hosts never present localRoot as applicable", () => {
+  for (const kind of ["ssh", "ws", "agent"] as const) {
+    assert.deepEqual(
+      describeWorkspaceLocalRoot(host({ kind }), workspace(mapping({
+        localRoot: "/home/dev/repo",
+      }))),
+      { state: "remote", value: null },
+    );
+  }
 });
 
 test("a persisted verified mapping keeps its state when the Host is offline", () => {

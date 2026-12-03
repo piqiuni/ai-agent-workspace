@@ -215,9 +215,11 @@ export type PathMappingState = (typeof PATH_MAPPING_STATES)[number];
 /**
  * Persisted binding between a Workspace and a Host-verified root.
  *
- * `localRoot` is reserved for a Gateway-visible path in a later slice; it is
- * never used to read a remote Host. `hostRoot` is the canonical path reported
- * by the Host adapter at verification time.
+ * `localRoot` is read-only Gateway-local metadata for a verified mapping on a
+ * `local` Host. It is never used for path resolution or authorization. For
+ * every remote Host it stays null: binding a remote root to a Gateway-local
+ * path requires a separate contract. `hostRoot` is the canonical path reported
+ * by the Host adapter at verification time and remains the authorized root.
  */
 export interface PathMapping {
   id: string;

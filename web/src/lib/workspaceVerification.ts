@@ -16,6 +16,28 @@ export interface WorkspaceVerificationView {
   canVerify: boolean;
 }
 
+export interface WorkspaceLocalRootView {
+  state: 'value' | 'remote' | 'unmapped';
+  value: string | null;
+}
+
+/**
+ * `localRoot` is Gateway-local metadata, so only a verified mapping on a local
+ * Host may present a value. Remote Hosts state that the field does not apply;
+ * an unverified local mapping has no confirmed root to show.
+ */
+export function describeWorkspaceLocalRoot(
+  host: Host | undefined,
+  workspace: Workspace,
+): WorkspaceLocalRootView {
+  if (host && host.kind !== 'local') {
+    return { state: 'remote', value: null };
+  }
+  const mapping = workspace.verification;
+  const value = mapping?.state === 'verified' ? mapping.localRoot : null;
+  return value ? { state: 'value', value } : { state: 'unmapped', value: null };
+}
+
 /**
  * Describe the persisted adapter result without deriving any new path
  * authority. Only the Host kind and the mapping returned by `/api/workspaces`

@@ -83,7 +83,9 @@ export function commitVerifiedPathReport(
     userId,
     hostId: host.id,
     workspaceId: workspace.id,
-    localRoot: null,
+    // Only the Gateway's own Host adapter can supply a Gateway-local root.
+    // Remote Hosts keep this metadata null; `hostRoot` remains their authority.
+    localRoot: host.config.kind === "local" ? report.hostRoot : null,
     hostRoot: report.hostRoot,
     state: "verified",
     platform: report.platform,
