@@ -1,4 +1,6 @@
 export const console = {
+  'console.action.tasks': '任务',
+  'console.label.dialog': '对话框',
   'console.transcript.empty': '还没有 Transcript',
   'console.transcript.jump': '跳到第 {index} 回合',
   'console.transcript.turn': '第 {index} 回合',

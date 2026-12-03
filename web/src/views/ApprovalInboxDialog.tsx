@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import '../i18n/dialogCatalogs';
 import { ArrowRight, Check, FileDiff, Inbox, RefreshCw, RotateCw, X } from 'lucide-react';
 import { api, ApiError, type Host } from '../lib/api';
 import { projectAttention } from '../lib/attention';

@@ -4,6 +4,7 @@ import type {
   RequestsResponse,
   RequestInventory,
 } from './api';
+import '../i18n/dialogCatalogs';
 import type { Translator } from '../i18n/store';
 
 const APPROVAL_METHODS: Record<string, ApprovalInboxKind> = {

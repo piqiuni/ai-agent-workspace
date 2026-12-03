@@ -8,6 +8,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { chromium } from 'playwright-core';
 import { setLocale } from '../src/i18n/store';
+import { loadCss } from './cssStyles';
 
 setLocale('en-US');
 
@@ -25,9 +26,7 @@ const { WorkspaceHeader } = await import('../src/components/WorkspaceHeader');
 const { WorkspaceTabBar } = await import('../src/components/WorkspaceTabBar');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const styles = ['theme.css', 'components.css']
-  .map((name) => fs.readFileSync(path.join(here, '../src/styles', name), 'utf8'))
-  .join('\n');
+const styles = loadCss('theme.css', 'components.css');
 
 const items = Array.from({ length: 6 }, (_, index) => ({
   id: `agent:host:${index}`,

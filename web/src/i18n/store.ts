@@ -1,14 +1,14 @@
 import { useSyncExternalStore } from 'react';
 import type { Catalog, Locale, MessageKey } from './types';
-import { zhCN } from './locales/zh-CN';
-import { enUS } from './locales/en-US';
+import { zhCNBase } from './locales/zh-CN/base';
+import { enUSBase } from './locales/en-US/base';
 
 const STORAGE_KEY = 'codex.prefs.locale';
 const DEFAULT_LOCALE: Locale = 'zh-CN';
 
-const CATALOGS: Record<Locale, Catalog> = {
-  'zh-CN': zhCN,
-  'en-US': enUS,
+const CATALOGS: Record<Locale, Partial<Catalog>> = {
+  'zh-CN': zhCNBase,
+  'en-US': enUSBase,
 };
 
 function isLocale(value: string | null): value is Locale {
@@ -65,8 +65,16 @@ export function isDefaultLocale(): boolean {
   return current === DEFAULT_LOCALE;
 }
 
-export function catalogFor(locale: Locale): Catalog {
+export function catalogFor(locale: Locale): Partial<Catalog> {
   return CATALOGS[locale];
+}
+
+/** Add lazy feature copy without replacing the synchronously loaded base copy. */
+export function registerCatalogMessages(
+  locale: Locale,
+  messages: Record<string, string>,
+): void {
+  CATALOGS[locale] = { ...CATALOGS[locale], ...messages };
 }
 
 function interpolate(template: string, vars?: Record<string, string | number>): string {

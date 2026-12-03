@@ -7,6 +7,7 @@ import * as React from 'react';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { chromium } from 'playwright-core';
+import { loadCss } from './cssStyles';
 
 import type { TaskItem } from '../src/lib/api';
 import { taskFilterLabel, TASK_CENTER_FILTERS } from '../src/lib/taskCenter';
@@ -22,9 +23,7 @@ const { TaskRow: TasksRow, TaskStopConfirm: StopConfirm } = await import(
 );
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const styles = ['theme.css', 'components.css']
-  .map((name) => fs.readFileSync(path.join(here, '../src/styles', name), 'utf8'))
-  .join('\n');
+const styles = loadCss('theme.css', 'components.css');
 
 const tFor = (locale: Locale) =>
   (key: Parameters<typeof translate>[1], vars?: Record<string, string | number>) =>

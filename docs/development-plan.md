@@ -9,7 +9,9 @@
 - CI/test 确定性：approval-inbox smoke 改为自包含项目 import/seed、固定 locale、
   当前选择器与状态转换等待；API tests 使用 OS-assigned ephemeral ports；
   i18n audit 使用精确 `PATH_LITERALS` allowlist。Linux + Windows CI 通过。
-- 当前阶段排期：WP2.7 Done → WP3.7 Done → WP8.8 Done；三阶段边界见 [ADR 0017](adr/0017-acp-adapter-and-gateway-worker-dispatch.md)。
+- 已完成收口：WP2.7 Done、WP3.7 Done、WP8.8 Done、WP10 Done、WP5.2d D0 Done；
+  ADR 0022 Option A 已接受，WP6.3f Done。WP6.3/WP6.4 父项仍按下方验收证据保持开放。
+  三阶段边界见 [ADR 0017](adr/0017-acp-adapter-and-gateway-worker-dispatch.md)。
 - 详情：[docs/progress.md](progress.md)（当前状态/阻塞/下一步）、[docs/adr/](adr/)（设计取舍）。
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 - 历史补充（截至 2026-12-02）：新增真实 WebSocket `HostConnection(kind: "ws")` native lifecycle fixture，覆盖 initialize、`codex/native/start|events|collect|cancel`、method-missing 和断线 `outcome_unknown`；API fixture 进一步覆盖显式 `providers: ["codex"]` 的 WS Host 从 dispatch confirmation 到 runtime start、events/collect、状态查询和终态 cancel 拒绝；新增独立的 `HostConnection.subscribeObserved()` 只读观察通道，验证通知脱敏、未知方法丢弃、取消订阅、listener 隔离和断线重连后的连接代次边界；新增测试专用 deterministic event-stream fixture，通过固定顺序的 `turn/started`、`item/started`、`item/completed`、`turn/completed` 验证 server-push 观察路径、错误/绝对路径脱敏和 raw/observed 通道边界；新增前端 `codexObserver.ts` 只读消费 helper，严格校验 descriptor 白名单、重连重新握手和事件投影；新增 `smoke:ssh-observer` 的 Tier-2 只读隔离 preflight，远端仅检查隔离目录、分支和 `codex --version`，明确输出 `protocol=unavailable`，不启动 app-server；新增 `smoke:local-observer`，在临时 `CODEX_HOME` 下真实启动本机 Codex app-server，仅执行 `initialize`、`initialized`、`thread/list`，不发模型请求或写入会话；新增 `smoke:local-turn-observer`，在同样隔离的真实 app-server 上由测试 harness 使用 loopback synthetic model 触发一次受控 turn，再由生产 observer parser 验证四类 turn/item 通知、bounded projection 和绝对路径脱敏；仍不代表真实外部模型或 SSH Tier-2 已完成。
@@ -855,19 +857,27 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
   可停止，确认竞态不会复活已清除计数。Rust 21/21，`web/test/attention.test.ts`
   纳入回归。WP6.2 主项仍保持未完成。
 - [ ] WP6.3 对运行中、排队、停止、重试、结果未知和离线任务提供明确状态机与操作历史。
+  ADR 0022 Option A 已接受，WP6.3f Done：不提供通用 retry，失败/停止/未知行保持不可变历史；
+  用户发送新消息或显式新建委派。父项剩余证据为 `offline`/`outcome_unknown` 不触发 retry
+  或 Provider 调用的负向回归，以及 API/UI 只列已实现 `allowedActions` 的 1440/390 验收。
 - [x] WP6.3a 只读任务聚合/UI：新增 `GET /api/tasks` 当前用户任务投影，支持
   limit 1..200、keyset cursor、稳定 opaque ID 与 state/kind/host 过滤；Host
   availability 独立于任务状态，AGY/Claude 缺终态证据保持 unknown，不伪造
   queued/waiting_approval，委派取消只在 queued/dispatching/running 时列出。
   Workspace header 懒加载 Task Center，支持七类过滤、15 秒刷新与只读动作提示；
-  1440/390 smoke 通过。WP6.3 主项仍因操作历史、等待审批与排队消息真源未完成而开放。
+  1440/390 smoke 通过。操作历史、等待审批与排队消息真源已补齐；WP6.3 父项按 WP6.3f 后的负向回归和 UI 证据继续开放。
 - [x] WP6.3a-1 Host 生命周期事件历史：真实连接结算时写入 `host_events`，按 Host 保留最新 200 条；`GET /api/hosts/events` 只读返回，不探测、不重试、不把陈旧状态提升为恢复。
 - [x] WP6.3b 手动 Host 重连：只对最新未恢复失败且 enabled 的 Host 显示 Reconnect；复用 `POST /api/hosts/:id/probe`，请求期间禁用动作，成功后刷新 Host 事件与会话索引；不自动重试、不重放审批/委派、不新增后端路由。
-- [x] WP6.3c append-only 操作审计与受控委派取消：`task_operations` 只记录取消动作的 accepted/rejected/outcome_unknown 与稳定 provider code，按用户保留 90 天/1000 条；`GET /api/tasks/:taskId/operations` 当前用户、最新优先且默认 50/上限 200；Task Center 只对 reachable 的运行中委派显示 Stop，确认框默认 Keep running，`cancel_requested` 不二次写 Provider。WP6 与 WP6.3 仍因等待审批/排队消息真源、通用重试未完成而开放。
-- [x] WP6.3d 待审批任务只读投影：`GET /api/tasks` 把当前用户的 live pending approval 按 Host/thread/turn 叠加为 `waiting_approval`/`approval_request`，同 turn 取最新请求；没有 turn activity 时保留稳定的有界合成任务，consume/过期/断开/越权后消失。ACP 权限请求没有 turn ID，继续只存在于收件箱；不伪造 `queued_message`，`allowedActions` 为空。Task Center 仅提供打开既有审批收件箱的只读导航。WP6 与 WP6.3 仍因 `queued_message` 持久真源和通用重试未完成而开放。
-- [x] WP6.3e 排队消息意图真源：Provider 明确确认 queue 写入后才记录 `queued_message_intents`（唯一用户/Host/thread/客户端消息，状态 queued/delivered/outcome_unknown，保留 7 天/1000 条，无 prompt 文本/附件/路径/凭据）；steer 和全部失败不记录。`turn/started` 把同 Host/thread 且不晚于开始的意图标为 delivered，这是已记录的启发式而非成功证据；delivered 由 turn 承担 outcome，不再投影。`GET /api/tasks` 只列 queued/outcome_unknown，来源 `queue_intent`，`allowedActions` 为空。WP6 与 WP6.3 仍因通用重试/无安全恢复边界未完成而开放。
-- [ ] WP6.3f 任务重试边界决策：[ADR 0022](adr/0022-task-retry-boundary.md)（Proposed）记录通用重试风险：任务行只是异构证据投影，没有可安全恢复真实执行的 Provider 契约。建议 Option A（不提供通用重试，失败/停止/未知行保留历史并由用户新建执行）；Option B 仅在 Provider 专用幂等或新执行契约有证据时允许，且必须新 execution id、保留旧 runtime、owner fence 与 append-only 审计；Option C 重放同一 RPC/turn/命令/审批已拒绝。等待用户确认 A 或选择 B 及 Provider 范围后再实现，WP6/WP6.3 保持开放。
+- [x] WP6.3c append-only 操作审计与受控委派取消：`task_operations` 只记录取消动作的 accepted/rejected/outcome_unknown 与稳定 provider code，按用户保留 90 天/1000 条；`GET /api/tasks/:taskId/operations` 当前用户、最新优先且默认 50/上限 200；Task Center 只对 reachable 的运行中委派显示 Stop，确认框默认 Keep running，`cancel_requested` 不二次写 Provider。审批与排队真源已补齐；WP6 与 WP6.3 仍按 WP6.3f 后的负向回归和 UI 证据开放。
+- [x] WP6.3d 待审批任务只读投影：`GET /api/tasks` 把当前用户的 live pending approval 按 Host/thread/turn 叠加为 `waiting_approval`/`approval_request`，同 turn 取最新请求；没有 turn activity 时保留稳定的有界合成任务，consume/过期/断开/越权后消失。ACP 权限请求没有 turn ID，继续只存在于收件箱；不伪造 `queued_message`，`allowedActions` 为空。Task Center 仅提供打开既有审批收件箱的只读导航。`queued_message` 真源已由 WP6.3e 补齐；WP6 与 WP6.3 仍按动作边界和 UI 证据开放。
+- [x] WP6.3e 排队消息意图真源：Provider 明确确认 queue 写入后才记录 `queued_message_intents`（唯一用户/Host/thread/客户端消息，状态 queued/delivered/outcome_unknown，保留 7 天/1000 条，无 prompt 文本/附件/路径/凭据）；steer 和全部失败不记录。`turn/started` 把同 Host/thread 且不晚于开始的意图标为 delivered，这是已记录的启发式而非成功证据；delivered 由 turn 承担 outcome，不再投影。`GET /api/tasks` 只列 queued/outcome_unknown，来源 `queue_intent`，`allowedActions` 为空。通用重试边界已由 ADR 0022 Option A 关闭；WP6 与 WP6.3 仍按负向回归和 UI 证据开放。
+- [x] WP6.3f 任务重试边界决策（Done，2026-12-03）：[ADR 0022](adr/0022-task-retry-boundary.md)
+  Status Accepted，Option A 被接受。任务中心不提供通用 retry；失败/停止/未知行保留历史，
+  由用户新建执行。Option B 未获授权；未来实施必须新 execution id/runtime、保留旧 runtime、
+  owner fence 与 append-only 审计。Option C 重放同一 RPC/turn/命令/审批继续拒绝。
 - [ ] WP6.4 提供 Git Diff、文件变更和执行结果的审查视图；远程写入/合并前可人工确认。
+  WP6.4a 只读 Diff 与 WP6.4b 人工确认 preflight 已完成；`executionAuthority` 仍为 `none`，
+  真实 human-confirmed merge/apply 端到端路径未开放，因此父项保持开放。
 - [x] WP6.4a 只读 delegation Diff 审查视图：复用 `GET /api/delegations/:id` 与 `GET /api/delegations/:id/execution`，展示 execution 状态/权限/Host/Workspace/receipt/patch/cleanup；不提供 execute、cancel、cleanup、merge 或 apply 操作。
 - [x] WP6.4b 人工 merge/apply 只读 preflight：`GET /api/delegations/:id/apply-preflight` 固定 `executionAuthority: "none"`、`applyMode: "manual_confirmation_only"` 与 `requiresHumanConfirmation: true`，重读 Host/Workspace/canonical repo/source branch-commit-clean/receipt branch/worktree registry/ancestry/cleanup，并以 `ready_for_human_confirmation | blocked | outcome_unknown` 与逐项 `checks` 表达；不执行 merge/apply、checkout、reset、push 或 acceptance runner。
 - [x] WP6.5 长会话页窗口、媒体按需加载、缓存上限、PTY/子进程资源释放（切片完成）：
@@ -1168,10 +1178,12 @@ UI、API 契约测试和 Provider capability 梳理可以并行；跨机器引�
 
 ## 下一步
 
-2026-12-03 起按三阶段推进；本轮只完成规划，不改业务源码：
+截至 2026-12-03 的真实状态：
 
-1. 阶段 1（WP2.7，Done）：浅色模式与 3 个交互修复已按清单复核并关闭；等待用户指令后启动阶段 2。
-2. 阶段 2（WP3.7，Done）：通用 ACP adapter 与 `agy acp` 垂直切片已通过 local/SSH 隔离验收；真实 `agy` 二进制与账号仍需用户真机确认。
-3. 阶段 3（WP8.8，Backlog）：WP3.7 与 WP8.3a/8.5j 就绪后落 Gateway 托管 Codex Worker、预算熔断与上下文水位；不做自定义 Handoff。
+1. 已完成：WP2.7、WP3.7、WP8.8、WP10 Done；WP5.2d D0 持久配对 intent/request Done。M1/M2/M3 继续 In Progress，关闭门禁以真机验收为主，不阻塞后续工程切片。
+2. WP6.3f 已关闭：ADR 0022 Option A 被接受，不提供通用任务重试。WP6.3 父项剩余负向回归（`offline`/`outcome_unknown` 不触发 retry、不调用 Provider）和 API/UI `allowedActions` 验收。
+3. WP6.4：保留只读 Diff 与人工确认 preflight，继续关闭真实 human-confirmed merge/apply 端到端路径；在此之前不开放远程写、merge 或 apply。
+4. WP9：保持 Review；Worktree 双 Worker、Diff、清理和依赖调度已有隔离验收，真实 merge/apply 仍不开放。WP5.2d D1 owner approve/deny/revoke 与 Rust device identity/IPC 是后续切片。
+5. 真机验收低频执行：注册式 MSI/NSIS 安装/升级/卸载与全新 VM、真实外部模型、Tier-2 `zgca_pro6000`、真实 TUI bracketed-paste、签名包。Tier-2 必须使用专用非 root 账户、独立凭据/`CODEX_HOME`/workspace/branch/SSH key/profile 和临时 app-server；WSL 继续作为确定性 Tier-1 fixture。
 
-技术前置：WP3.1 继续只读、版本化的 Codex observer/event-stream 验收；WP8.3d 的可信 Host/Provider capability evidence 在真实协议 inventory 前保持 fail closed；SSH PTY 继续只允许远端 loopback app-server + SSH 本地端口转发，其他 server-request、owner/handoff 断连与 Gateway 强杀/重启未验收前不开放远端 PTY。Tier-2 验收只在专用非 root 账户、独立凭据、`CODEX_HOME`、workspace 和 profile 等隔离条件满足后启动。
+技术前置保持不变：WP3.1 只接受只读、版本化的 Codex observer/event-stream 证据；WP8.3d 在真实协议 inventory 前保持 fail closed；SSH PTY 只允许远端 loopback app-server + SSH 本地端口转发，server-request、owner/handoff 断连与 Gateway 强杀/重启未验收前不开放远端 PTY。

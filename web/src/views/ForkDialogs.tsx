@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import '../i18n/dialogCatalogs';
 import { X } from 'lucide-react';
 import {
   api,

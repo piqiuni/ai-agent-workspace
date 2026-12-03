@@ -8,6 +8,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { chromium } from "playwright-core";
 import { setLocale } from '../src/i18n/store';
+import { loadCss } from './cssStyles';
 
 setLocale('en-US');
 import type { RailProps } from "../src/components/Rail";
@@ -18,9 +19,7 @@ const { Rail } = await import("../src/components/Rail");
 const { SettingsDrawer } = await import("../src/views/SettingsDrawer");
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const styles = ["theme.css", "components.css"]
-  .map((name) => fs.readFileSync(path.join(here, "../src/styles", name), "utf8"))
-  .join("\n");
+const styles = loadCss("theme.css", "components.css");
 
 function host(id: string, name: string) {
   return {

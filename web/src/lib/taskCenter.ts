@@ -5,6 +5,7 @@ import type {
   TaskSourceFreshness,
   TaskState,
 } from './api';
+import '../i18n/dialogCatalogs';
 import type { MessageKey } from '../i18n/types';
 import type { Translator } from '../i18n/store';
 

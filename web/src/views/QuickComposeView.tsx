@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import '../i18n/dialogCatalogs';
 import { LoaderCircle, Search, Send, X } from 'lucide-react';
 import { api, ApiError, type Host, type HostProviderCapability, type ProviderId, type SessionSummary, type User } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';

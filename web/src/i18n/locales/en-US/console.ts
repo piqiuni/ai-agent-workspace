@@ -1,4 +1,6 @@
 export const console = {
+  'console.action.tasks': 'Tasks',
+  'console.label.dialog': 'Dialog',
   'console.transcript.empty': 'No transcript yet',
   'console.transcript.jump': 'Jump to turn {index}',
   'console.transcript.turn': 'Turn {index}',

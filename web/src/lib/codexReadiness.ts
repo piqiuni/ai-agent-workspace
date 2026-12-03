@@ -1,4 +1,5 @@
 import type { ProviderProbe } from './api';
+import '../i18n/dialogCatalogs';
 import type { Translator } from '../i18n/store';
 
 export type CodexReadinessTone = 'ok' | 'warn' | 'error' | 'muted';

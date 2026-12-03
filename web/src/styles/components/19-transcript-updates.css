@@ -1,0 +1,176 @@
+.transcript-jump {
+  position: absolute;
+  left: 6px;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  gap: 2px;
+  padding: 24px 0;
+  z-index: 5;
+}
+.transcript-jump button {
+  width: 15px;
+  height: 4px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--control-strong);
+  cursor: pointer;
+}
+.transcript-jump button:hover {
+  background: var(--accent-strong);
+}
+
+.transcript-window-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+
+.transcript-window-bar--newer {
+  justify-content: flex-end;
+  margin: 18px 0 0;
+}
+
+.transcript-item {
+  min-width: 0;
+}
+
+.session-title {
+  font-size: 13px;
+}
+.session-preview {
+  font-size: 11px;
+}
+.show-more {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 4px 24px;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.show-more:hover {
+  color: var(--text-soft);
+}
+.show-more-count {
+  color: var(--faint);
+}
+
+.transcript-jump {
+  left: 22px;
+  padding: 32px 0;
+}
+.transcript-body {
+  padding: 26px 34px 30px;
+}
+.item-row {
+  margin-bottom: 16px;
+}
+.item-row--agent {
+  margin-bottom: 18px;
+}
+
+/* Make user turns read as a distinct, right-aligned bubble. */
+.item-row--user {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 20px;
+}
+.user-message {
+  width: auto;
+  max-width: 78%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-raised);
+}
+.item-author {
+  margin-bottom: 5px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+.user-content {
+  padding: 0;
+}
+.activity-fold {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 8px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.activity-fold:hover {
+  background: var(--surface-raised);
+  color: var(--text-soft);
+}
+
+/* Transcript frame: the quick-jump rail floats inside the reading column
+   instead of anchoring to the page and hiding under the session rail. */
+.transcript-frame {
+  position: relative;
+  display: flex;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+}
+
+.transcript-jump {
+  left: 22px;
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+  gap: 5px;
+  max-height: 62%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 5px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--overlay-bg);
+}
+
+.transcript-jump button {
+  width: 4px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--control-track);
+}
+
+.transcript-jump button:hover {
+  background: var(--accent);
+}
+
+.rail-list {
+  padding: 8px 8px 14px;
+}
+
+.composer-zone {
+  padding: 10px 18px 12px;
+}
+
+.transcript-body {
+  padding: 34px 44px 38px;
+}
+
+.item-row--user {
+  margin-bottom: 24px;
+}
+
+.item-row--agent {
+  margin-bottom: 22px;
+}
+

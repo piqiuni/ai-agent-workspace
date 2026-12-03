@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import '../i18n/dialogCatalogs';
 import { ExternalLink, Globe, Plus, Trash2, X } from 'lucide-react';
 import { api, ApiError, type Host, type ServiceInfo } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';

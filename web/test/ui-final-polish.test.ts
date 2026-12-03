@@ -14,6 +14,7 @@ setLocale('en-US');
 import type { ApprovalInboxItem } from '../src/lib/approvalInbox';
 import type { RailProps } from '../src/components/Rail';
 import { showHeaderSettings } from '../src/lib/settingsEntry';
+import { loadCss } from './cssStyles';
 
 // The tsx test loader uses the classic JSX transform, while Vite uses react-jsx.
 Object.assign(globalThis, { React });
@@ -27,9 +28,7 @@ const { WorkspaceOnboardingCard } = await import(
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const artifacts = path.resolve(here, '../../artifacts/ui-final-polish-20261202');
-const styles = ['theme.css', 'components.css']
-  .map((name) => fs.readFileSync(path.join(here, '../src/styles', name), 'utf8'))
-  .join('\n');
+const styles = loadCss('theme.css', 'components.css');
 
 const host = {
   id: 'studio-host',

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import '../i18n/dialogCatalogs';
 import { ArrowRight, ChevronRight, ListTodo, RefreshCw, Square, X } from 'lucide-react';
 import {
   api,

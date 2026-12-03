@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import '../i18n/dialogCatalogs';
 import { FileDiff, X } from 'lucide-react';
 import {
   api,

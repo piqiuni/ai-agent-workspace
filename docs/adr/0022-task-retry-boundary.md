@@ -1,6 +1,6 @@
 # ADR 0022: Task retry boundary
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-03
 - Work package: WP6
 
@@ -70,13 +70,18 @@ runtime to queued/running, or resending unacknowledged input to the old process 
 rejected. It can duplicate writes, bypass approvals or owner fences, and claim an
 outcome without Provider evidence.
 
-## Decision checkpoint
+## Decision
 
-This ADR is Proposed and does not itself authorize code. The user must either
-confirm A as the formal parent acceptance for WP6.3, or choose B and name the
-provider scope(s). Until that decision is recorded, WP6.3 stays open and no retry
-route, control, or state transition should ship. Option C is rejected under
-every choice.
+Accepted 2026-12-03: Option A is the formal parent acceptance for WP6.3, and
+WP6.3f is closed. The product boundary is: no generic task retry. Failed, stopped,
+and `outcome_unknown` rows remain immutable history; the user sends a new message
+in the original session or creates a new delegation explicitly.
+
+Option B is not authorized by this decision. A future provider-specific retry
+still requires a separate proven idempotency or new-execution contract, a new
+execution identity and runtime row, an owner fence, and append-only audit. Option
+C is rejected under every choice. This decision closes WP6.3f, not the WP6.3
+parent; the remaining evidence below still applies.
 
 ## Consequences
 
@@ -94,18 +99,17 @@ every choice.
   implementation, and does not change ADR 0017 or ADR 0019 boundaries. No merge,
   apply, automatic scheduling, or silent resume is introduced.
 
-## What evidence would close WP6.3
+## Remaining evidence to close WP6.3
 
-- A recorded user/ADR decision: A accepted as the formal parent acceptance, or B
-  accepted with named provider scope(s).
-- Negative tests proving `outcome_unknown` and `offline` rows have no retry
+- [x] A recorded user/ADR decision: A is accepted as the formal parent
+  acceptance for WP6.3; WP6.3f is closed.
+- [ ] Negative tests proving `outcome_unknown` and `offline` rows have no retry
   action and cause no Provider call or replay on render, refresh, reconnect, or
   Gateway restart.
 - For B only: a provider fixture proving a retry creates a NEW execution id and
   runtime row, leaves the old row and expected revision unchanged, enforces
   owner/CAS, and writes `retryOf` plus a terminal audit outcome.
-- Task Center API and UI list only implemented `allowedActions`, with no
+- [ ] Task Center API and UI list only implemented `allowedActions`, with no
   placeholder retry, verified at 1440px and 390px without horizontal overflow.
-- `docs/progress.md` and `docs/development-plan.md` record the chosen boundary
-  and remove the generic retry ambiguity after the decision; this ADR does not
-  edit them.
+- [x] `docs/progress.md` and `docs/development-plan.md` record the chosen
+  boundary and remove the generic retry ambiguity.

@@ -1,0 +1,243 @@
+.delegation-review-dialog {
+  width: 940px;
+  max-width: min(96vw, 940px);
+}
+
+.delegation-compose-dialog {
+  width: 620px;
+  max-width: min(94vw, 620px);
+}
+
+.delegation-compose-task {
+  width: 100%;
+  min-height: 86px;
+  resize: vertical;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.delegation-compose-task:focus {
+  border-color: var(--accent);
+}
+
+.delegation-compose-profiles {
+  align-items: flex-start;
+}
+
+.delegation-compose-profile {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  font-size: 12px;
+}
+
+.delegation-review-body {
+  display: grid;
+  grid-template-columns: minmax(0, 232px) minmax(0, 1fr);
+  align-items: stretch;
+  gap: 10px;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.delegation-review-list,
+.delegation-review-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.delegation-review-item {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  width: 100%;
+  padding: 6px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+  text-align: left;
+}
+
+.delegation-review-item:hover {
+  background: var(--hover);
+}
+
+.delegation-review-item.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.delegation-review-item-name {
+  font-size: var(--fs-title);
+  overflow-wrap: anywhere;
+}
+
+.delegation-review-item-meta {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  overflow-wrap: anywhere;
+}
+
+.delegation-review-item-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.delegation-review-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 0 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.delegation-review-section:last-child {
+  border-bottom: 0;
+}
+
+.delegation-review-title {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+}
+
+.delegation-review-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 10px;
+}
+
+.delegation-review-field {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.delegation-review-field.is-wide {
+  grid-column: 1 / -1;
+}
+
+.delegation-review-label {
+  color: var(--faint);
+  font-size: var(--fs-meta);
+}
+
+.delegation-review-value {
+  font-size: var(--fs-code);
+  overflow-wrap: anywhere;
+}
+
+.delegation-review-files {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.delegation-review-caption {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.delegation-review-readiness {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.delegation-review-file-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text);
+  font-family: var(--mono-font);
+  font-size: var(--fs-code);
+}
+
+.delegation-review-file-list li {
+  overflow-wrap: anywhere;
+}
+
+.delegation-review-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.delegation-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.delegation-review-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--danger);
+  font-size: var(--fs-meta);
+  overflow-wrap: anywhere;
+}
+
+.delegation-stat,
+.delegation-patch {
+  margin: 0;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--mono-font);
+  font-size: var(--fs-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.delegation-patch {
+  max-height: 46dvh;
+  overflow-y: auto;
+}
+
+@media (max-width: 760px) {
+  .delegation-review-dialog {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .delegation-review-body {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-y: auto;
+  }
+
+  .delegation-review-list {
+    max-height: 28dvh;
+  }
+
+  .delegation-review-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

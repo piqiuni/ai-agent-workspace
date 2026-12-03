@@ -6,6 +6,7 @@ import type {
   SessionSummary,
   Workspace,
 } from './api';
+import '../i18n/dialogCatalogs';
 import type { Translator } from '../i18n/store';
 
 export type ProjectImportCandidateState =

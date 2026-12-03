@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import '../i18n/dialogCatalogs';
 import { FileDiff, RefreshCw, X } from 'lucide-react';
 import {
   api,

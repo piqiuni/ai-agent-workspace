@@ -4,39 +4,26 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
   Folder,
   FolderInput,
-  Globe,
-  GitBranch,
-  GitFork,
   Inbox,
-  ListFilter,
-  ListTodo,
   Menu,
   Monitor,
   MoreHorizontal,
-  PanelRight,
-  PanelRightClose,
   Plus,
-  RefreshCw,
   Settings,
   SquareTerminal,
   X,
 } from 'lucide-react';
 import {
   api,
-  ApiError,
   type AcpConfigOption,
   type AcpUsage,
   type ApprovalDecision,
   type ApprovalEvent,
   type Host,
-  type Item,
-  type MediaRef,
-  type NewSessionResult,
   type ProviderId,
   type ServiceInfo,
   type SessionStatus,
@@ -55,11 +42,10 @@ import { attachActivityOpen } from '../lib/activityOpen';
 import {
   asRecord,
   basename,
-  formatDuration,
   normalizeTimestamp,
-  readNumber,
   readString,
 } from '../lib/format';
+import { readUsage } from '../lib/sessionUsage';
 import {
   connectAgyStream,
   connectSessionStream,
@@ -72,16 +58,11 @@ import {
   resolveSessionStream,
   sessionProviderFor,
 } from '../lib/sessionStream';
-import { readUsage } from '../lib/sessionUsage';
-import {
-  sessionFitsArchiveView,
-  unarchiveBlockedReason,
-} from '../lib/sessionArchive';
+import { sessionFitsArchiveView, unarchiveBlockedReason } from '../lib/sessionArchive';
 import {
   capabilityBoundToHost,
   type BoundCapabilityDescriptor,
 } from '../lib/providerCapability';
-import type { TerminalDraftHandoff } from '../lib/terminalHandoff';
 import {
   claudeDetailFor,
   claudeSetupFor,
@@ -92,216 +73,40 @@ import {
 import { summarizeSessionIndexWarnings } from '../lib/sessionIndexWarnings';
 import { loadedHostCount } from '../lib/loadedHosts';
 import { showHeaderSettings } from '../lib/settingsEntry';
-import { ArtifactPanel } from '../components/ArtifactPanel';
 import { Composer } from '../components/Composer';
 import { Rail } from '../components/Rail';
 import { Transcript } from '../components/Transcript';
-import { TerminalPanel } from '../components/TerminalPanel';
-import { CodexObserverPanel } from '../components/CodexObserverPanel';
-import { CodexWorkerPanel } from '../components/CodexWorkerPanel';
-import { ServicePanel } from '../components/ServicePanel';
-import { ServiceTabView } from '../components/ServiceTabView';
-import { SessionUsageMetrics } from '../components/SessionUsageMetrics';
 import { WorkspaceHeader, type InspectorMode } from '../components/WorkspaceHeader';
-import { WorkspaceOnboardingCard } from '../components/WorkspaceOnboardingCard';
 import { WorkspaceTabBar, type WorkspaceTabItem } from '../components/WorkspaceTabBar';
 import { applyLocalHostSetup } from '../lib/localSetup';
 import { IconButton, Spinner, StatusDot } from '../components/ui';
-import { SettingsDrawer } from './SettingsDrawer';
 import { LazyPanel } from '../components/LazyPanel';
 import { useHostsData } from './console/useHostsData';
 import { mergeKnownSessionIndex, useSessionIndex } from './console/useSessionIndex';
 import { useWorkspaceTabs } from './console/useWorkspaceTabs';
+import { useSessionActions } from './console/useSessionActions';
+import { useWorkbenchPanels } from './console/useWorkbenchPanels';
+import {
+  archiveToggleBlockedReason,
+  isRunningStatus,
+  isTurnRecord,
+  lastRunningTurnView,
+  latestRunningTurn,
+  loadReadMap,
+  readAcpConfigOptions,
+  readApprovalEvent,
+  readItemEvent,
+  readPendingRequest,
+  readSnapshot,
+  readStatusEvent,
+  readTurn,
+  saveReadMap,
+  sessionKey,
+  messageOf,
+} from './console/sessionEvents';
 import { useT } from '../i18n/store';
 
-const READ_KEY = 'codex-hub.read.v1';
-
-function loadWidth(key: string, fallback: number, min: number, max: number): number {
-  try {
-    const raw = desktopBridge.storage.getItem(key);
-    if (raw !== null) {
-      const value = Number(raw);
-      if (Number.isFinite(value)) return Math.min(max, Math.max(min, value));
-    }
-  } catch {
-    /* private mode */
-  }
-  return fallback;
-}
-
-function sessionKey(hostId: string, sessionId: string): string {
-  return `${hostId}:${sessionId}`;
-}
-
-function loadReadMap(): Record<string, number> {
-  try {
-    const raw = desktopBridge.storage.getItem(READ_KEY);
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    const record = asRecord(parsed);
-    if (!record) return {};
-    const next: Record<string, number> = {};
-    for (const [key, value] of Object.entries(record)) {
-      if (typeof value === 'number') next[key] = value;
-    }
-    return next;
-  } catch {
-    return {};
-  }
-}
-
-function saveReadMap(map: Record<string, number>): void {
-  try {
-    desktopBridge.storage.setItem(READ_KEY, JSON.stringify(map));
-  } catch {
-    // Private-mode storage failures should not break the console.
-  }
-}
-
-function readSnapshot(
-  data: unknown,
-): { session: SessionSummary; turns: Turn[]; usage: AcpUsage | null } | null {
-  const record = asRecord(data);
-  if (!record) return null;
-  const session = asRecord(record.session);
-  if (!session || !Array.isArray(record.turns)) return null;
-  return {
-    session: session as unknown as SessionSummary,
-    turns: record.turns.filter(isTurnRecord) as Turn[],
-    usage: readUsage(record.usage),
-  };
-}
-
-function isTurnRecord(value: unknown): boolean {
-  const record = asRecord(value);
-  return Boolean(record && typeof record.id === 'string' && Array.isArray(record.items));
-}
-
-function readTurn(data: unknown): Turn | null {
-  const record = asRecord(data);
-  const turn = record ? asRecord(record.turn) : null;
-  return turn && typeof turn.id === 'string' && Array.isArray(turn.items)
-    ? (turn as unknown as Turn)
-    : null;
-}
-
-function readItemEvent(data: unknown): { turnId: string; item: Item } | null {
-  const record = asRecord(data);
-  if (!record) return null;
-  const item = asRecord(record.item);
-  const turnId = readString(record, 'turnId');
-  if (!turnId || !item || typeof item.id !== 'string' || typeof item.type !== 'string') {
-    return null;
-  }
-  return { turnId, item: item as unknown as Item };
-}
-
-function readStatusEvent(data: unknown): { status: SessionStatus; threadId: string } | null {
-  const record = asRecord(data);
-  if (!record) return null;
-  const status = readString(record, 'status');
-  const threadId = readString(record, 'threadId');
-  if (!status || !threadId) return null;
-  const allowed: SessionStatus[] = ['running', 'waiting', 'idle', 'error', 'unknown'];
-  if (!allowed.includes(status as SessionStatus)) return null;
-  return { status: status as SessionStatus, threadId };
-}
-
-function readApprovalEvent(data: unknown): ApprovalEvent | null {
-  const record = asRecord(data);
-  if (!record) return null;
-  const approvalId = readString(record, 'approvalId');
-  const kind = readString(record, 'kind');
-  if (!approvalId) return null;
-  return { approvalId, kind: kind ?? 'approval', params: record.params };
-}
-
-function readPendingRequest(data: unknown): ApprovalEvent | null {
-  const record = asRecord(data);
-  if (!record) return null;
-  const method = readString(record, 'method');
-  if (
-    method !== 'item/commandExecution/requestApproval' &&
-    method !== 'item/fileChange/requestApproval' &&
-    method !== 'session/request_permission'
-  ) {
-    return null;
-  }
-  const rawId = record.id;
-  if (typeof rawId !== 'string' && typeof rawId !== 'number') return null;
-  return {
-    approvalId: String(rawId),
-    kind: method,
-    params: record.params,
-  };
-}
-
-function readAcpConfigOptions(data: unknown): AcpConfigOption[] | null {
-  const record = asRecord(data);
-  const values = record?.configOptions;
-  if (!Array.isArray(values)) return null;
-  return values.flatMap((entry) => {
-    const option = asRecord(entry);
-    if (!option) return [];
-    const id = readString(option, 'id');
-    const name = readString(option, 'name');
-    if (!id || !name) return [];
-    const type = readString(option, 'type') === 'boolean' ? 'boolean' : 'select';
-    const rawOptions = Array.isArray(option.options) ? option.options : [];
-    return [{
-      id,
-      name,
-      description: readString(option, 'description'),
-      category: readString(option, 'category'),
-      type,
-      currentValue:
-        type === 'boolean' ? option.currentValue === true : String(option.currentValue ?? ''),
-      options:
-        type === 'select'
-          ? rawOptions.flatMap((candidate) => {
-              const value = asRecord(candidate);
-              const optionValue = value ? readString(value, 'value') : null;
-              const optionName = value ? readString(value, 'name') : null;
-              return optionValue && optionName
-                ? [{
-                    value: optionValue,
-                    name: optionName,
-                    description: value ? readString(value, 'description') : null,
-                  }]
-                : [];
-            })
-          : null,
-    }];
-  });
-}
-
-function isRunningStatus(status: string): boolean {
-  return /run|inprogress|active/i.test(status);
-}
-
-export function archiveToggleBlockedReason(
-  session: SessionSummary,
-  archived: boolean,
-): string | null {
-  return archived ? null : unarchiveBlockedReason(session);
-}
-
-function latestRunningTurn(turns: Turn[]): Turn | null {
-  for (let index = turns.length - 1; index >= 0; index -= 1) {
-    const turn = turns[index];
-    if (!turn) continue;
-    if (isRunningStatus(turn.status) && turn.startedAt) return turn;
-  }
-  return null;
-}
-
-function lastRunningTurnView(turns: TurnView[]): TurnView | null {
-  for (let index = turns.length - 1; index >= 0; index -= 1) {
-    const turn = turns[index];
-    if (turn && isRunningStatus(turn.status)) return turn;
-  }
-  return null;
-}
+export { archiveToggleBlockedReason };
 
 export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
   const { t } = useT();
@@ -327,9 +132,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [approvals, setApprovals] = useState<ApprovalEvent[]>([]);
   const [acpUsage, setAcpUsage] = useState<AcpUsage | null>(null);
   const [acpConfigOptions, setAcpConfigOptions] = useState<AcpConfigOption[]>([]);
-  const [acpConfigBusy, setAcpConfigBusy] = useState(false);
   const [showActivity, setShowActivity] = useState(false);
-  const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [localSetupBusy, setLocalSetupBusy] = useState(false);
   const [sessionActionsOpen, setSessionActionsOpen] = useState(false);
@@ -357,10 +160,6 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     window.matchMedia('(max-width: 639px)').matches,
   );
   const [focusDrawerSearch, setFocusDrawerSearch] = useState(false);
-  const [artifactOpen, setArtifactOpen] = useState(false);
-  const [terminalHandoff, setTerminalHandoff] = useState<
-    (TerminalDraftHandoff & { hostId: string; sessionId: string }) | null
-  >(null);
   // `undefined` while the descriptor is loading, `null` when it could not be
   // read. Both non-terminal states leave Claude input closed. The hostId keeps
   // a descriptor from the previous Host out of the new selection's render.
@@ -370,8 +169,6 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [claudeDetail, setClaudeDetail] = useState<ClaudeTranscriptDetail | null>(null);
   const [claudeSetup, setClaudeSetup] = useState<ClaudeSetupState | null>(null);
   const [claudeCapabilityReload, setClaudeCapabilityReload] = useState(0);
-  const [preview, setPreview] = useState<MediaRef | null>(null);
-  const [panelMode, setPanelMode] = useState<InspectorMode>('changes');
   const [servicesOpen, setServicesOpen] = useState(false);
   const [services, setServices] = useState<ServiceInfo[]>([]);
   const [cliProbe, setCliProbe] = useState<
@@ -380,13 +177,30 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [readMap, setReadMap] = useState<Record<string, number>>(loadReadMap);
   const [runningStarts, setRunningStarts] = useState<Map<string, number | null>>(new Map());
   const [clock, setClock] = useState(() => Date.now());
-  const [railWidth, setRailWidth] = useState(() =>
-    loadWidth('codex.prefs.railWidth', 272, 220, 440),
-  );
-  const [artifactWidth, setArtifactWidth] = useState(() =>
-    loadWidth('codex.prefs.artifactWidth', 312, 260, 620),
-  );
-  const [resizing, setResizing] = useState<'rail' | 'artifact' | null>(null);
+  const {
+    artifactOpen,
+    setArtifactOpen,
+    panelMode,
+    setPanelMode,
+    preview,
+    setPreview,
+    terminalHandoff,
+    setTerminalHandoff,
+    railWidth,
+    artifactWidth,
+    resizing,
+    startResize,
+    showInspector,
+    openMedia,
+  } = useWorkbenchPanels();
+  const { approvalBusyId, acpConfigBusy, decideApproval, updateAcpConfig } = useSessionActions({
+    hostId: selectedHostId,
+    sessionId: selectedSessionId,
+    onApprovalResolved: (approvalId) =>
+      setApprovals((current) => current.filter((entry) => entry.approvalId !== approvalId)),
+    onConfigOptions: setAcpConfigOptions,
+    onError: setError,
+  });
   const {
     sessionsByHost,
     knownSessionsByHost,
@@ -462,6 +276,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       forkDialog ||
       newSessionOpen ||
       inboxOpen ||
+      tasksOpen ||
       delegationComposeOpen ||
       delegationReview ||
       settingsOpen ||
@@ -532,38 +347,6 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       }),
     [selectedHostId, selectedSessionId, activeTabKind],
   );
-
-  const startResize = (side: 'rail' | 'artifact', event: ReactPointerEvent<HTMLElement>) => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    const startX = event.clientX;
-    const start = side === 'rail' ? railWidth : artifactWidth;
-    setResizing(side);
-    const move = (moveEvent: PointerEvent) => {
-      const delta = moveEvent.clientX - startX;
-      const next =
-        side === 'rail'
-          ? Math.min(440, Math.max(220, start + delta))
-          : Math.min(620, Math.max(260, start - delta));
-      if (side === 'rail') setRailWidth(next);
-      else setArtifactWidth(next);
-      try {
-        desktopBridge.storage.setItem(
-          side === 'rail' ? 'codex.prefs.railWidth' : 'codex.prefs.artifactWidth',
-          String(Math.round(next)),
-        );
-      } catch {
-        /* private mode */
-      }
-    };
-    const stop = () => {
-      setResizing(null);
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', stop);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', stop);
-  };
 
   const openClaudeTerminal = () => {
     if (selectedHostId && selectedSessionId) {
@@ -1204,49 +987,6 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     markIndexedSessionRead(hostId, indexed);
   };
 
-  const decideApproval = async (approval: ApprovalEvent, decision: ApprovalDecision) => {
-    if (!selectedHostId || !selectedSessionId || approvalBusyId) return;
-    setApprovalBusyId(approval.approvalId);
-    setError('');
-    try {
-      await api.decideApproval(
-        selectedHostId,
-        selectedSessionId,
-        approval.approvalId,
-        decision,
-      );
-      setApprovals((current) =>
-        current.filter((entry) => entry.approvalId !== approval.approvalId),
-      );
-    } catch (cause) {
-      if (cause instanceof ApiError && cause.status === 404) {
-        setApprovals((current) => current.filter((entry) => entry.approvalId !== approval.approvalId));
-      }
-      setError(messageOf(cause, t('console.error.approval')));
-    } finally {
-      setApprovalBusyId(null);
-    }
-  };
-
-  const updateAcpConfig = async (configId: string, value: string | boolean) => {
-    if (!selectedHostId || !selectedSessionId || acpConfigBusy) return;
-    setAcpConfigBusy(true);
-    setError('');
-    try {
-      const result = await api.agySetConfig(
-        selectedHostId,
-        selectedSessionId,
-        configId,
-        value,
-      );
-      setAcpConfigOptions(result.configOptions);
-    } catch (cause) {
-      setError(messageOf(cause, t('console.error.stream')));
-    } finally {
-      setAcpConfigBusy(false);
-    }
-  };
-
   const unread = useMemo(() => {
     const set = new Set<string>();
     for (const [hostId, sessions] of sessionsByHost) {
@@ -1563,12 +1303,6 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       });
   };
 
-  const openMedia = (media: MediaRef) => {
-    setPreview(media);
-    setPanelMode('changes');
-    setArtifactOpen(true);
-  };
-
   useEffect(() => {
     if (!running) return;
     const timer = window.setInterval(() => setClock(Date.now()), 1000);
@@ -1805,11 +1539,6 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     setArtifactOpen(false);
   };
 
-  const showInspector = (mode: InspectorMode) => {
-    setPanelMode(mode);
-    setArtifactOpen(true);
-  };
-
   const inspectorAvailable: Partial<Record<InspectorMode, boolean>> = {
     changes: Boolean(session) && !selectedClaude,
     terminal: Boolean(selectedSessionId),
@@ -1827,25 +1556,24 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         onClick={() => setSessionActionsOpen((open) => !open)}
       />
       {sessionActionsOpen ? (
-        <div className="session-actions__menu" id="session-actions-menu">
-          {selectedForkOrigin?.id ? (
-            <button
-              type="button"
-              className="session-actions__item"
-              onClick={() => {
+        <LazyPanel
+          label={t('console.action.moreSessionActions')}
+          load={() =>
+            import('./console/SessionActionsMenu').then((module) => ({
+              default: module.SessionActionsMenu,
+            }))
+          }
+          render={(SessionActionsMenu) => (
+            <SessionActionsMenu
+              provider={provider}
+              selectedClaude={selectedClaude}
+              forkId={selectedForkOrigin?.id ?? null}
+              showActivity={showActivity}
+              onForkDetails={(forkId: string) => {
                 setSessionActionsOpen(false);
-                setForkDialog({ kind: 'details', forkId: selectedForkOrigin.id });
+                setForkDialog({ kind: 'details', forkId });
               }}
-            >
-              <GitBranch size={14} aria-hidden="true" />
-              <span>{t('console.action.forkDetails')}</span>
-            </button>
-          ) : null}
-          {provider === 'codex' || provider === 'agy' ? (
-            <button
-              type="button"
-              className="session-actions__item"
-              onClick={() => {
+              onForkConversation={() => {
                 setSessionActionsOpen(false);
                 if (!selectedHostId) return;
                 setForkDialog({
@@ -1860,42 +1588,17 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                   },
                 });
               }}
-            >
-              <GitFork size={14} aria-hidden="true" />
-              <span>{t('console.action.forkConversation')}</span>
-            </button>
-          ) : null}
-          {!selectedClaude ? (
-            <>
-              <button
-                type="button"
-                className="session-actions__item"
-                onClick={() => {
-                  setSessionActionsOpen(false);
-                  setServicesOpen(true);
-                }}
-              >
-                <Globe size={14} aria-hidden="true" />
-                <span>{t('console.action.webServices')}</span>
-              </button>
-              <button
-                type="button"
-                className="session-actions__item"
-                onClick={() => {
-                  setSessionActionsOpen(false);
-                  setShowActivity((current) => !current);
-                }}
-              >
-                <ListFilter size={14} aria-hidden="true" />
-                <span>
-                  {showActivity
-                    ? t('console.action.hideActivity')
-                    : t('console.action.showActivity')}
-                </span>
-              </button>
-            </>
-          ) : null}
-        </div>
+              onOpenServices={() => {
+                setSessionActionsOpen(false);
+                setServicesOpen(true);
+              }}
+              onToggleActivity={() => {
+                setSessionActionsOpen(false);
+                setShowActivity((current) => !current);
+              }}
+            />
+          )}
+        />
       ) : null}
     </div>
   ) : null;
@@ -2117,23 +1820,43 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                 </button>
               </section>
             ) : (
-              <WorkspaceOnboardingCard
-                scopeHostName={scopeHostName}
-                hostCount={hosts.length}
-                visibleSessionCount={visibleSessionCount}
-                cliProbe={cliProbe}
-                onCheckCli={() => void checkCli()}
-                onAddHost={() => setHostDialog({ host: null })}
-                onNewSession={() => openNewSession()}
+              <LazyPanel
+                label={t('console.start.workspaceOverview')}
+                load={() =>
+                  import('../components/WorkspaceOnboardingCard').then((module) => ({
+                    default: module.WorkspaceOnboardingCard,
+                  }))
+                }
+                render={(WorkspaceOnboardingCard) => (
+                  <WorkspaceOnboardingCard
+                    scopeHostName={scopeHostName}
+                    hostCount={hosts.length}
+                    visibleSessionCount={visibleSessionCount}
+                    cliProbe={cliProbe}
+                    onCheckCli={() => void checkCli()}
+                    onAddHost={() => setHostDialog({ host: null })}
+                    onNewSession={() => openNewSession()}
+                  />
+                )}
               />
             )}
           </div>
         ) : activeTabKind === 'service' ? (
           currentService ? (
-            <ServiceTabView
-              service={currentService}
-              host={hosts.find((entry) => entry.id === currentService.hostId) ?? null}
-              onClose={() => workspaceTabs.close(activeTab.id)}
+            <LazyPanel
+              label={t('console.title.servicePreview')}
+              load={() =>
+                import('../components/ServiceTabView').then((module) => ({
+                  default: module.ServiceTabView,
+                }))
+              }
+              render={(ServiceTabView) => (
+                <ServiceTabView
+                  service={currentService}
+                  host={hosts.find((entry) => entry.id === currentService.hostId) ?? null}
+                  onClose={() => workspaceTabs.close(activeTab.id)}
+                />
+              )}
             />
           ) : (
             <div className="workbench-empty">
@@ -2156,20 +1879,30 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             </div>
           )
         ) : activeTabKind === 'terminal' && selectedHostId && selectedSessionId ? (
-          <TerminalPanel
-            hostId={selectedHostId}
-            sessionId={selectedSessionId}
-            cwd={session?.cwd ?? null}
-            hostKind={selectedHost?.kind ?? null}
-            provider={selectedClaude ? 'claude-code' : 'codex'}
-            handoff={
-              terminalHandoff?.hostId === selectedHostId &&
-              terminalHandoff.sessionId === selectedSessionId
-                ? terminalHandoff
-                : null
+          <LazyPanel
+            label={t('console.terminal.title')}
+            load={() =>
+              import('../components/TerminalPanel').then((module) => ({
+                default: module.TerminalPanel,
+              }))
             }
-            onHandoffPasted={() => setTerminalHandoff(null)}
-            onClose={() => workspaceTabs.close(activeTab.id)}
+            render={(TerminalPanel) => (
+              <TerminalPanel
+                hostId={selectedHostId}
+                sessionId={selectedSessionId}
+                cwd={session?.cwd ?? null}
+                hostKind={selectedHost?.kind ?? null}
+                provider={selectedClaude ? 'claude-code' : 'codex'}
+                handoff={
+                  terminalHandoff?.hostId === selectedHostId &&
+                  terminalHandoff.sessionId === selectedSessionId
+                    ? terminalHandoff
+                    : null
+                }
+                onHandoffPasted={() => setTerminalHandoff(null)}
+                onClose={() => workspaceTabs.close(activeTab.id)}
+              />
+            )}
           />
         ) : sessionLoading && structure.length === 0 ? (
           <div className="workbench-empty">
@@ -2181,10 +1914,20 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         ) : (
           <>
             {showActivity && !selectedClaude ? (
-              <CodexObserverPanel
-                hostId={selectedHostId ?? ''}
-                threadId={selectedSessionId ?? ''}
-                enabled={provider === 'codex'}
+              <LazyPanel
+                label={t('console.action.showActivity')}
+                load={() =>
+                  import('../components/CodexObserverPanel').then((module) => ({
+                    default: module.CodexObserverPanel,
+                  }))
+                }
+                render={(CodexObserverPanel) => (
+                  <CodexObserverPanel
+                    hostId={selectedHostId ?? ''}
+                    threadId={selectedSessionId ?? ''}
+                    enabled={provider === 'codex'}
+                  />
+                )}
               />
             ) : null}
             <Transcript
@@ -2208,7 +1951,15 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               provider === 'agy' ? t('console.acp.status') : t('console.acp.codexStatus')
             }
           >
-            <SessionUsageMetrics usage={acpUsage} />
+            <LazyPanel
+              label={provider === 'agy' ? t('console.acp.status') : t('console.acp.codexStatus')}
+              load={() =>
+                import('../components/SessionUsageMetrics').then((module) => ({
+                  default: module.SessionUsageMetrics,
+                }))
+              }
+              render={(SessionUsageMetrics) => <SessionUsageMetrics usage={acpUsage} />}
+            />
             {acpUsage.cost ? (
               <span className="acp-usage__metric">
                 {t('console.acp.cost', {
@@ -2249,68 +2000,27 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         ) : null}
 
         {selectedClaude && activeTabKind === 'agent' ? (
-          <div
-            className={`composer-readonly${
-              claudeReadiness && claudeReadiness.mode !== 'ready'
-                ? ' composer-readonly--blocked'
-                : ''
-            }`}
-          >
-            {claudeReadiness ? (
-              <>
-                <span className="composer-readonly-headline">{claudeReadiness.headline}</span>
-                <span className="composer-readonly-detail">{claudeReadiness.detail}</span>
-                {claudeReadiness.mode === 'ready' ? (
-                  <button
-                    type="button"
-                    className="button button--small composer-readonly-action"
-                    onClick={openClaudeTerminal}
-                  >
-                    <SquareTerminal size={12} aria-hidden="true" />
-                    {t('console.claude.openTerminal')}
-                  </button>
-                ) : null}
-                {claudeReadiness.mode === 'needs_binary' ? (
-                  <button
-                    type="button"
-                    className="button button--small composer-readonly-action"
-                    onClick={() => {
-                      if (selectedHost) setHostDialog({ host: selectedHost });
-                    }}
-                  >
-                    <Settings size={12} aria-hidden="true" />
-                    {t('console.claude.setPath')}
-                  </button>
-                ) : null}
-                {claudeReadiness.mode === 'needs_workspace' ? (
-                  <button
-                    type="button"
-                    className="button button--small composer-readonly-action"
-                    disabled={claudeWorkspaceBusy}
-                    onClick={() => void prepareClaudeWorkspace()}
-                  >
-                    {claudeWorkspaceBusy ? (
-                      <Spinner />
-                    ) : (
-                      <Folder size={12} aria-hidden="true" />
-                    )}
-                    {claudeReadiness.action === 'verify'
-                      ? t('console.claude.verifyWorkspace')
-                      : t('console.claude.registerVerify')}
-                  </button>
-                ) : null}
-                {claudeWorkspaceError ? (
-                  <span className="field-error">{claudeWorkspaceError}</span>
-                ) : null}
-              </>
-            ) : (
-              <span className="composer-readonly-detail">
-                {selectedClaude && !sessionLoading
-                  ? t('console.claude.detailUnavailable')
-                  : t('console.claude.checkingCapability')}
-              </span>
+          <LazyPanel
+            label={t('console.claude.checkingCapability')}
+            load={() =>
+              import('./console/ClaudeComposerNotice').then((module) => ({
+                default: module.ClaudeComposerNotice,
+              }))
+            }
+            render={(ClaudeComposerNotice) => (
+              <ClaudeComposerNotice
+                readiness={claudeReadiness}
+                workspaceBusy={claudeWorkspaceBusy}
+                workspaceError={claudeWorkspaceError}
+                sessionLoading={sessionLoading}
+                onOpenTerminal={openClaudeTerminal}
+                onOpenHostSettings={() => {
+                  if (selectedHost) setHostDialog({ host: selectedHost });
+                }}
+                onPrepareWorkspace={() => void prepareClaudeWorkspace()}
+              />
             )}
-          </div>
+          />
         ) : activeTabKind === 'agent' && selectedHostId && selectedSessionId ? (
           <Composer
             hostId={selectedHostId}
@@ -2341,396 +2051,169 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             onPointerDown={(event) => startResize('artifact', event)}
           />
           {panelMode === 'worker' ? (
-            <CodexWorkerPanel
+            <LazyPanel
+              label={t('worker.title')}
               onClose={() => setArtifactOpen(false)}
-              activeHostId={selectedHostId}
-              activeSessionId={selectedSessionId}
+              load={() =>
+                import('../components/CodexWorkerPanel').then((module) => ({
+                  default: module.CodexWorkerPanel,
+                }))
+              }
+              render={(CodexWorkerPanel) => (
+                <CodexWorkerPanel
+                  onClose={() => setArtifactOpen(false)}
+                  activeHostId={selectedHostId}
+                  activeSessionId={selectedSessionId}
+                />
+              )}
             />
           ) : panelMode === 'preview' ? (
-            <ServicePanel
-              services={services}
-              hosts={hosts}
-              activeServiceId={activeTab?.kind === 'service' ? activeTab.serviceId : null}
-              onOpenService={openServiceTab}
+            <LazyPanel
+              label={t('console.title.servicePreview')}
               onClose={() => setArtifactOpen(false)}
+              load={() =>
+                import('../components/ServicePanel').then((module) => ({
+                  default: module.ServicePanel,
+                }))
+              }
+              render={(ServicePanel) => (
+                <ServicePanel
+                  services={services}
+                  hosts={hosts}
+                  activeServiceId={activeTab?.kind === 'service' ? activeTab.serviceId : null}
+                  onOpenService={openServiceTab}
+                  onClose={() => setArtifactOpen(false)}
+                />
+              )}
             />
           ) : panelMode === 'terminal' ? (
-            <TerminalPanel
-              hostId={selectedHostId}
-              sessionId={selectedSessionId}
-              cwd={session?.cwd ?? null}
-              hostKind={selectedHost?.kind ?? null}
-              provider={selectedClaude ? 'claude-code' : 'codex'}
-              handoff={
-                terminalHandoff?.hostId === selectedHostId &&
-                terminalHandoff.sessionId === selectedSessionId
-                  ? terminalHandoff
-                  : null
-              }
-              onHandoffPasted={() => setTerminalHandoff(null)}
+            <LazyPanel
+              label={t('console.terminal.title')}
               onClose={() => setArtifactOpen(false)}
+              load={() =>
+                import('../components/TerminalPanel').then((module) => ({
+                  default: module.TerminalPanel,
+                }))
+              }
+              render={(TerminalPanel) => (
+                <TerminalPanel
+                  hostId={selectedHostId}
+                  sessionId={selectedSessionId}
+                  cwd={session?.cwd ?? null}
+                  hostKind={selectedHost?.kind ?? null}
+                  provider={selectedClaude ? 'claude-code' : 'codex'}
+                  handoff={
+                    terminalHandoff?.hostId === selectedHostId &&
+                    terminalHandoff.sessionId === selectedSessionId
+                      ? terminalHandoff
+                      : null
+                  }
+                  onHandoffPasted={() => setTerminalHandoff(null)}
+                  onClose={() => setArtifactOpen(false)}
+                />
+              )}
             />
           ) : session ? (
-            <ArtifactPanel
-              session={session}
-              hostId={selectedHostId}
-              preview={preview}
-              onClearPreview={() => setPreview(null)}
-              onOpenMedia={openMedia}
-              structure={structure}
-              store={store}
-              approvals={approvals}
-              approvalBusyId={approvalBusyId}
-              onApprovalDecision={(approval, decision) => void decideApproval(approval, decision)}
+            <LazyPanel
+              label={t('console.action.openArtifact')}
               onClose={() => setArtifactOpen(false)}
+              load={() =>
+                import('../components/ArtifactPanel').then((module) => ({
+                  default: module.ArtifactPanel,
+                }))
+              }
+              render={(ArtifactPanel) => (
+                <ArtifactPanel
+                  session={session}
+                  hostId={selectedHostId}
+                  preview={preview}
+                  onClearPreview={() => setPreview(null)}
+                  onOpenMedia={openMedia}
+                  structure={structure}
+                  store={store}
+                  approvals={approvals}
+                  approvalBusyId={approvalBusyId}
+                  onApprovalDecision={(approval: ApprovalEvent, decision: ApprovalDecision) =>
+                    void decideApproval(approval, decision)
+                  }
+                  onClose={() => setArtifactOpen(false)}
+                />
+              )}
             />
           ) : null}
         </>
       ) : null}
 
-      {hostDialog ? (
+      {modalOpen ? (
         <LazyPanel
-          label={t('common.action.hostSettings')}
-          onClose={() => setHostDialog(null)}
+          label={t('console.label.dialog')}
           load={() =>
-            import('./HostDialog').then((module) => ({
-              default: module.HostDialog,
+            import('./console/ConsoleDialogs').then((module) => ({
+              default: module.ConsoleDialogs,
             }))
           }
-          render={(HostDialog) => (
-            <HostDialog
-              host={hostDialog.host}
-              initialImportOpen={hostDialog.importOpen === true}
-              onClose={() => setHostDialog(null)}
-              onSaved={(saved: Host) => {
-                setHosts((current) => {
-                  const exists = current.some((entry) => entry.id === saved.id);
-                  return exists
-                    ? current.map((entry) => (entry.id === saved.id ? saved : entry))
-                    : [...current, saved];
-                });
-                // A Claude CLI path change must re-read the descriptor; otherwise
-                // the blocked notice keeps the old capability claim.
-                if (saved.id === selectedHostId && selectedClaude) {
-                  setClaudeCapabilityReload((key) => key + 1);
-                }
-              }}
-              onDeleted={(id: string) => {
-                setHosts((current) => current.filter((entry) => entry.id !== id));
-                if (selectedHostId === id) {
-                  setSelectedHostId(null);
-                  setSelectedSessionId(null);
-                }
-              }}
-            />
-          )}
-        />
-      ) : null}
-
-      {newSessionOpen ? (
-        <LazyPanel
-          label={t('common.action.newSession')}
-          onClose={() => {
-            setNewSessionOpen(false);
-            setNewSessionProjectId(null);
-          }}
-          load={() =>
-            import('./NewSessionDialog').then((module) => ({
-              default: module.NewSessionDialog,
-            }))
-          }
-          render={(NewSessionDialog) => (
-            <NewSessionDialog
-              hosts={hosts}
-              projects={logicalProjects}
-              initialHostId={selectedHostId}
-              initialProjectId={newSessionProjectId}
-              initialProvider={provider === 'agy' ? 'agy' : 'codex'}
-              initialCwd={session?.cwd ?? null}
-              onClose={() => {
-                setNewSessionOpen(false);
-                setNewSessionProjectId(null);
-              }}
-              onCreated={(hostId: string, result: NewSessionResult) => {
-                setProvider(result.provider);
-                setHostFilter(hostId);
-                setSelectedHostId(hostId);
-                setSelectedSessionId(result.sessionId);
-                const createdSession: SessionSummary = {
-                  ...result.session,
-                  provider: result.provider,
-                  nativeId:
-                    result.provider === 'agy'
-                      ? result.session.conversationId ??
-                        result.session.id.replace(/^agy:/, '')
-                      : result.session.id,
-                };
-                setSession(createdSession);
-                setNewSessionOpen(false);
-                setNewSessionProjectId(null);
-                setDrawerOpen(false);
-                setError('');
-                setSessionsByHost((current) => {
-                  const next = new Map(current);
-                  const existing = next.get(hostId) ?? [];
-                  next.set(hostId, [
-                    createdSession,
-                    ...existing.filter((entry) => entry.id !== createdSession.id),
-                  ]);
-                  return next;
-                });
-                workspaceTabs.openAgent(hostId, createdSession.id);
-                markIndexedSessionRead(hostId, createdSession);
-              }}
-            />
-          )}
-        />
-      ) : null}
-
-      {settingsOpen ? (
-        <SettingsDrawer
-          user={user}
-          hosts={hosts}
-          logicalProjects={logicalProjects}
-          onLogicalProjectsChange={(projects) => setLogicalProjects(projects)}
-          onProjectsImported={refreshAfterProjectImport}
-          onSetHostEnabled={setHostEnabled}
-          onAddHost={() => {
-            setSettingsOpen(false);
-            setHostDialog({ host: null });
-          }}
-          onImportSshConfig={() => {
-            setSettingsOpen(false);
-            setHostDialog({ host: null, importOpen: true });
-          }}
-          onEditHost={(host) => {
-            setSettingsOpen(false);
-            setHostDialog({ host });
-          }}
-          onClose={() => setSettingsOpen(false)}
-          onAttentionMutedChange={(muted) => {
-            void desktopBridge.setAttentionMuted(muted);
-          }}
-          onNewSession={(projectId) => openNewSession(projectId)}
-          onSignedOut={onSignedOut}
-          onDelegateTask={() => {
-            setDelegationComposeOpen(true);
-          }}
-        />
-      ) : null}
-
-      {projectImportOpen ? (
-        <LazyPanel
-          label={t('common.action.importProjects')}
-          onClose={() => setProjectImportOpen(false)}
-          load={() =>
-            import('./ProjectImportDialog').then((module) => ({
-              default: module.ProjectImportDialog,
-            }))
-          }
-          render={(ProjectImportDialog) => (
-            <ProjectImportDialog
-              hosts={hosts}
-              logicalProjects={logicalProjects}
-              onClose={() => setProjectImportOpen(false)}
-              onImported={refreshAfterProjectImport}
-            />
-          )}
-        />
-      ) : null}
-
-      {inboxOpen ? (
-        <LazyPanel
-          label={t('common.label.approvalInbox')}
-          onClose={() => setInboxOpen(false)}
-          load={() =>
-            import('./ApprovalInboxDialog').then((module) => ({
-              default: module.ApprovalInboxDialog,
-            }))
-          }
-          render={(ApprovalInboxDialog) => (
-            <ApprovalInboxDialog
-              hosts={hosts}
-              attention={attention}
-              onClose={() => setInboxOpen(false)}
-              onOpenSession={(hostId: string, threadId: string) => {
-                setInboxOpen(false);
-                // Activity rows are read-only; Open reuses normal session selection,
-                // including the existing read watermark for indexed sessions.
-                selectSession(hostId, threadId);
-              }}
-              onReviewDelegation={(delegationId: string) => {
-                setInboxOpen(false);
-                setDelegationReview({ initialId: delegationId });
-              }}
-              onHostRecovered={retrySessions}
-              onAcknowledgeCompletions={
-                desktopBridge.hasNativeShell
-                  ? async () => {
-                      const snapshot =
-                        await desktopBridge.acknowledgeAttentionCompletions();
-                      if (snapshot) setAttention(snapshot);
-                    }
-                  : undefined
-              }
-            />
-          )}
-        />
-      ) : null}
-
-      {tasksOpen ? (
-        <LazyPanel
-          label={t('dialog.tasks.title')}
-          onClose={() => setTasksOpen(false)}
-          load={() =>
-            import('./TasksDialog').then((module) => ({
-              default: module.TasksDialog,
-            }))
-          }
-          render={(TasksDialog) => (
-            <TasksDialog
-              hosts={hosts}
-              onClose={() => setTasksOpen(false)}
-              onOpenApprovalInbox={() => {
-                setTasksOpen(false);
-                setInboxOpen(true);
-              }}
-            />
-          )}
-        />
-      ) : null}
-
-      {delegationReview ? (
-        <LazyPanel
-          label={t('common.action.review')}
-          onClose={() => setDelegationReview(null)}
-          load={() =>
-            import('./DelegationReviewDialog').then((module) => ({
-              default: module.DelegationReviewDialog,
-            }))
-          }
-          render={(DelegationReviewDialog) => (
-            <DelegationReviewDialog
-              hosts={hosts}
-              initialDelegationId={delegationReview.initialId}
-              onClose={() => setDelegationReview(null)}
-            />
-          )}
-        />
-      ) : null}
-
-      {delegationComposeOpen ? (
-        <LazyPanel
-          label={t('settings.security.delegateTask')}
-          onClose={() => setDelegationComposeOpen(false)}
-          load={() =>
-            import('./DelegationComposeDialog').then((module) => ({
-              default: module.DelegationComposeDialog,
-            }))
-          }
-          render={(DelegationComposeDialog) => (
-            <DelegationComposeDialog
-              hosts={hosts}
-              workspaces={workspaces}
-              sessionHostId={selectedHostId}
-              sessionProviderId={session?.provider ?? provider}
-              sessionId={selectedSessionId}
-              onClose={() => setDelegationComposeOpen(false)}
-              onCreated={(delegationId: string) => {
-                setDelegationComposeOpen(false);
-                setDelegationReview({ initialId: delegationId });
-              }}
-            />
-          )}
-        />
-      ) : null}
-
-      {servicesOpen ? (
-        <LazyPanel
-          label={t('settings.section.webServices')}
-          onClose={() => setServicesOpen(false)}
-          load={() =>
-            import('./ServicesDialog').then((module) => ({
-              default: module.ServicesDialog,
-            }))
-          }
-          render={(ServicesDialog) => (
-            <ServicesDialog
-              hosts={hosts}
-              initialHostId={selectedHostId}
-              onClose={() => setServicesOpen(false)}
-            />
-          )}
-        />
-      ) : null}
-
-      {forkDialog?.kind === 'create' ? (
-        <LazyPanel
-          label={t('console.action.forkConversation')}
-          onClose={() => setForkDialog(null)}
-          load={() =>
-            import('./ForkDialogs').then((module) => ({
-              default: module.ForkSessionDialog,
-            }))
-          }
-          render={(ForkSessionDialog) => (
-            <ForkSessionDialog
-              source={forkDialog.source}
-              sourceHostId={forkDialog.hostId}
-              hosts={hosts}
-              onClose={() => setForkDialog(null)}
-              onCreated={handleForkCreated}
-              onOpenSource={() => {
-                const source = sourceIdentityForDialog(
-                  forkDialog.source,
-                  forkDialog.hostId,
-                );
-                if (source) selectForkSource(source);
-              }}
-            />
-          )}
-        />
-      ) : forkDialog?.kind === 'details' ? (
-        <LazyPanel
-          label={t('console.action.forkDetails')}
-          onClose={() => setForkDialog(null)}
-          load={() =>
-            import('./ForkDialogs').then((module) => ({
-              default: module.ForkDetailsDialog,
-            }))
-          }
-          render={(ForkDetailsDialog) => (
-            <ForkDetailsDialog
-              forkId={forkDialog.forkId}
-              onClose={() => setForkDialog(null)}
-              onOpenSource={() => {
-                if (selectedForkOrigin) selectForkSource(selectedForkOrigin);
-              }}
+          render={(ConsoleDialogs) => (
+            <ConsoleDialogs
+        user={user}
+        hosts={hosts}
+        logicalProjects={logicalProjects}
+        workspaces={workspaces}
+        provider={provider}
+        session={session}
+        selectedHostId={selectedHostId}
+        selectedSessionId={selectedSessionId}
+        selectedForkOrigin={selectedForkOrigin}
+        attention={attention}
+        hostDialog={hostDialog}
+        newSessionOpen={newSessionOpen}
+        newSessionProjectId={newSessionProjectId}
+        settingsOpen={settingsOpen}
+        projectImportOpen={projectImportOpen}
+        inboxOpen={inboxOpen}
+        tasksOpen={tasksOpen}
+        delegationReview={delegationReview}
+        delegationComposeOpen={delegationComposeOpen}
+        servicesOpen={servicesOpen}
+        forkDialog={forkDialog}
+        setHostDialog={setHostDialog}
+        setNewSessionOpen={setNewSessionOpen}
+        setNewSessionProjectId={setNewSessionProjectId}
+        setSettingsOpen={setSettingsOpen}
+        setProjectImportOpen={setProjectImportOpen}
+        setInboxOpen={setInboxOpen}
+        setTasksOpen={setTasksOpen}
+        setDelegationReview={setDelegationReview}
+        setDelegationComposeOpen={setDelegationComposeOpen}
+        setServicesOpen={setServicesOpen}
+        setForkDialog={setForkDialog}
+        setHosts={setHosts}
+        setLogicalProjects={setLogicalProjects}
+        setClaudeCapabilityReload={setClaudeCapabilityReload}
+        setSelectedHostId={setSelectedHostId}
+        setSelectedSessionId={setSelectedSessionId}
+        setProvider={setProvider}
+        setHostFilter={setHostFilter}
+        setSession={setSession}
+        setDrawerOpen={setDrawerOpen}
+        setError={setError}
+        setSessionsByHost={setSessionsByHost}
+        setAttention={setAttention}
+        openNewSession={openNewSession}
+        refreshAfterProjectImport={refreshAfterProjectImport}
+        setHostEnabled={setHostEnabled}
+        retrySessions={retrySessions}
+        selectSession={selectSession}
+        selectForkSource={selectForkSource}
+        handleForkCreated={handleForkCreated}
+        markIndexedSessionRead={markIndexedSessionRead}
+        openAgent={(hostId: string, sessionId: string) =>
+          workspaceTabs.openAgent(hostId, sessionId)
+        }
+        onSignedOut={onSignedOut}
             />
           )}
         />
       ) : null}
     </div>
   );
-}
-
-function sourceIdentityForDialog(
-  source: SessionSummary,
-  hostId: string,
-): { sourceProviderId: 'codex' | 'agy'; sourceHostId: string; sourceNativeId: string } | null {
-  const providerId = source.provider;
-  if (providerId !== 'codex' && providerId !== 'agy') return null;
-  const nativeId =
-    source.nativeId ??
-    source.conversationId ??
-    (providerId === 'agy' ? source.id.replace(/^agy:/, '') : source.id);
-  return nativeId
-    ? { sourceProviderId: providerId, sourceHostId: hostId, sourceNativeId: nativeId }
-    : null;
-}
-
-function messageOf(cause: unknown, fallback: string): string {
-  if (cause instanceof ApiError) return cause.message;
-  if (cause instanceof Error && cause.message) return cause.message;
-  return fallback;
 }

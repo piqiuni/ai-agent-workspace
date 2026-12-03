@@ -1,0 +1,181 @@
+/* Project → host rail header */
+.host-group-host {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* Native composer controls */
+.composer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.composer-chip:hover {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+.composer-chip--danger {
+  border-color: var(--danger-border);
+  color: var(--danger-text-strong);
+}
+.composer-chip--model {
+  max-width: 220px;
+  margin-left: 6px;
+}
+.composer-chip-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.composer-chip-effort {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--accent-surface);
+  color: var(--accent-text);
+  font-size: 10px;
+}
+.composer-chip--small {
+  height: 22px;
+  padding: 0 6px;
+  font-size: 10px;
+}
+.composer-chip.is-active {
+  border-color: var(--accent-border);
+  background: var(--accent-surface-strong);
+  color: var(--text);
+}
+
+.composer-menu {
+  position: absolute;
+  right: 16px;
+  bottom: 54px;
+  z-index: 30;
+  width: 300px;
+  max-height: 320px;
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--rail);
+}
+.composer-menu--permission {
+  right: 118px;
+  width: 280px;
+}
+.composer-menu-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.composer-menu-item:hover {
+  background: var(--surface-raised);
+}
+.composer-menu-item.is-active {
+  background: var(--accent-surface-strong);
+}
+.composer-menu-hint {
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+.composer-effort-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 8px 4px 2px;
+  border-top: 1px solid var(--line);
+}
+.composer-effort-label {
+  margin-right: 4px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+/* Project-first navigation; host remains a visible source attribute. */
+.project-scope-group {
+  margin-bottom: 6px;
+}
+.project-head-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.project-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: auto;
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.project-head:hover {
+  background: var(--surface-raised);
+}
+.project-new-task {
+  width: 24px;
+  height: 24px;
+  color: var(--muted);
+}
+.project-new-task:hover {
+  color: var(--text);
+}
+.project-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-host {
+  max-width: 76px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-count {
+  color: var(--faint);
+  font-size: 10px;
+}
+.project-scope-group .session-row {
+  min-height: 42px;
+  padding-left: 24px;
+}
+
+/* Transcript quick jump + activity folding */

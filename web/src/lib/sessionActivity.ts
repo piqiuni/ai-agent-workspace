@@ -1,4 +1,5 @@
 import type { SessionActivity, SessionActivityResponse } from './api';
+import '../i18n/dialogCatalogs';
 import type { Translator } from '../i18n/store';
 
 export interface SessionActivityItem {

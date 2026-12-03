@@ -1,0 +1,135 @@
+.artifact-preview {
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.artifact-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.artifact-preview-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.artifact-preview-body {
+  max-height: 420px;
+  overflow: auto;
+  padding: 8px;
+  background: var(--surface);
+}
+
+.artifact-preview-image {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  object-fit: contain;
+}
+
+.artifact-preview-video {
+  width: 100%;
+  max-height: 420px;
+}
+
+.artifact-preview-audio {
+  width: 100%;
+}
+
+.artifact-preview-text {
+  max-height: 420px;
+  margin: 0;
+  overflow: auto;
+  color: var(--text-soft);
+  font-family: var(--mono-font);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.artifact-preview-error,
+.artifact-preview-binary {
+  padding: 10px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.artifact-preview-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-top: 1px solid var(--line);
+  color: var(--faint);
+  font-size: 10.5px;
+}
+
+.artifact-preview-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono-font);
+}
+
+.media-open {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.media-image-link {
+  border: 0;
+  padding: 0;
+}
+
+.media-file-link {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* Per-conversation state: spinner while working, green done, red failed */
+.session-mark {
+  display: inline-flex;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.session-mark--done {
+  background: var(--ok-solid);
+}
+
+.session-mark--error {
+  background: var(--danger);
+}
+
+.session-mark--unknown {
+  border: 1px solid var(--line-strong);
+  background: transparent;
+}
+
+.session-mark--running {
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--line-strong);
+  border-top-color: var(--text);
+  background: transparent;
+  animation: spin 0.8s linear infinite;
+}
+
+/* Settings */

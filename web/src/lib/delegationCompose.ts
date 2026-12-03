@@ -1,4 +1,5 @@
 import type { AgentInfo, CreateDelegationInput, Host, Workspace } from './api';
+import '../i18n/dialogCatalogs';
 import type { Translator } from '../i18n/store';
 import {
   DELEGATION_ACCEPTANCE_PROFILE_REGISTRY,

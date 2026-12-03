@@ -1,0 +1,82 @@
+/* UI review 2026-12-02: keep phone capabilities reachable, give coarse
+   pointers real header targets, and split rail metadata by priority. */
+.rail-empty-note {
+  display: block;
+  padding: 10px 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rail-actions {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.rail-actions__menu {
+  right: 0;
+  min-width: 200px;
+}
+
+.session-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 6px;
+}
+
+.session-meta-primary,
+.session-meta-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.session-meta-primary {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+}
+
+.session-meta-secondary {
+  flex: none;
+  margin-left: auto;
+  max-width: 100%;
+}
+
+.session-host-label {
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 639px) {
+  .workbench-actions .workbench-action--secondary {
+    display: none;
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .workbench-head .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  /* theme.css pins the menu to 26px with !important for the phone header. */
+  .workbench-head .mobile-menu {
+    width: 44px !important;
+    height: 44px !important;
+  }
+
+  .composer-tools .composer-chip--permission {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+  }
+}
+

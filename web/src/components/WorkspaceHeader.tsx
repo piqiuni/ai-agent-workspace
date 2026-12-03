@@ -89,7 +89,7 @@ export function WorkspaceHeader({
         {onOpenTasks ? (
           <IconButton
             icon={ListTodo}
-            label={t('dialog.tasks.title')}
+            label={t('console.action.tasks')}
             onClick={onOpenTasks}
           />
         ) : null}

@@ -24,6 +24,7 @@ import {
 } from '../src/lib/prefs';
 import { configureDesktopBridge, createBrowserDesktopBridge } from '../src/lib/desktop';
 import { applyLocalHostSetup } from '../src/lib/localSetup';
+import { loadCss } from './cssStyles';
 
 // The tsx test loader uses the classic JSX transform, while Vite uses react-jsx.
 Object.assign(globalThis, { React });
@@ -39,8 +40,8 @@ const { NewSessionDialog } = await import('../src/views/NewSessionDialog');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const artifacts = path.resolve(here, '../../artifacts/light-theme-interactions-20261202');
-const themeCss = fs.readFileSync(path.join(here, '../src/styles/theme.css'), 'utf8');
-const componentCss = fs.readFileSync(path.join(here, '../src/styles/components.css'), 'utf8');
+const themeCss = loadCss('theme.css');
+const componentCss = loadCss('components.css');
 const styles = [themeCss, componentCss].join('\n');
 
 const host: Host = {

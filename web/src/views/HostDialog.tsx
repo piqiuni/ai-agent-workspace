@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import '../i18n/dialogCatalogs';
 import {
   FileDown,
   Gauge,

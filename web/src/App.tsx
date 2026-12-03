@@ -1,17 +1,23 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { api, ApiError, type User } from './lib/api';
-import { LoginView } from './views/LoginView';
 import { ConsoleView } from './views/ConsoleView';
-import { SetupView } from './views/SetupView';
 import { IconButton, Spinner } from './components/ui';
 import { applyFontPreset, loadFontPreset } from './lib/prefs';
 import { desktopBridge, type GatewayStatus } from './lib/desktop';
-import { QuickComposeView } from './views/QuickComposeView';
 import { unreachableGatewayMessage } from './lib/offlineShell';
 import { useT } from './i18n/store';
 
 const quickComposeRoute = new URLSearchParams(window.location.search).get('quick') === '1';
+const LoginView = lazy(() =>
+  import('./views/LoginView').then((module) => ({ default: module.LoginView })),
+);
+const SetupView = lazy(() =>
+  import('./views/SetupView').then((module) => ({ default: module.SetupView })),
+);
+const QuickComposeView = lazy(() =>
+  import('./views/QuickComposeView').then((module) => ({ default: module.QuickComposeView })),
+);
 
 export default function App() {
   const { t } = useT();
@@ -144,21 +150,41 @@ export default function App() {
   if (!user) {
     if (setupRequired) {
       return (
-        <SetupView
-          onAuthenticated={(authenticatedUser) => {
-            setSetupRequired(false);
-            setUser(authenticatedUser);
-          }}
-          onAlreadyConfigured={() => setSetupRequired(false)}
-        />
+        <Suspense fallback={<RouteFallback />}>
+          <SetupView
+            onAuthenticated={(authenticatedUser) => {
+              setSetupRequired(false);
+              setUser(authenticatedUser);
+            }}
+            onAlreadyConfigured={() => setSetupRequired(false)}
+          />
+        </Suspense>
       );
     }
-    return <LoginView onAuthenticated={setUser} />;
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <LoginView onAuthenticated={setUser} />
+      </Suspense>
+    );
   }
 
-  if (quickComposeRoute) return <QuickComposeView user={user} />;
+  if (quickComposeRoute) {
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <QuickComposeView user={user} />
+      </Suspense>
+    );
+  }
 
   return <ConsoleView user={user} onSignedOut={() => setUser(null)} />;
+}
+
+function RouteFallback() {
+  return (
+    <div className="boot-view">
+      <Spinner size={18} />
+    </div>
+  );
 }
 
 function delay(milliseconds: number): Promise<void> {

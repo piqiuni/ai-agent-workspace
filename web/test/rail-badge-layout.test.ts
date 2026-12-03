@@ -8,15 +8,14 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Inbox, Plus, SquareTerminal } from "lucide-react";
 import { chromium } from "playwright-core";
+import { loadCss } from "./cssStyles";
 
 // The tsx test loader uses the classic JSX transform, while Vite uses react-jsx.
 Object.assign(globalThis, { React });
 const { IconButton } = await import("../src/components/ui");
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const styles = ["theme.css", "components.css"]
-  .map((name) => fs.readFileSync(path.join(here, "../src/styles", name), "utf8"))
-  .join("\n");
+const styles = loadCss("theme.css", "components.css");
 
 test("inbox badges reserve a stable slot without covering the icon", async (context) => {
   let browser;
