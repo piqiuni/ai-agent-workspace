@@ -7,11 +7,11 @@
 | M0 · 开发底座 | Done | Hub API 回归基线、稳定实体身份与资源基线完成。 |
 | M1 · Windows 桌面核心 | In Progress | WP2.6 Done、WP2.7 Done、WP3 Done（工程/合同级）；Tauri 壳、Gateway sidecar、真实桌面首启与 0.1.30 安装态验收通过。关闭门禁只剩注册式安装/升级/卸载、全新用户/VM、真实 TUI paste 与签名包的现场验收；这些验收不阻塞工程继续推进。 |
 | M2 · Gateway 与远程入口 | In Progress | WP3.7 Done、WP4 Done（工程/合同级）、WP5 Done（工程级）、WP6 Done；SSH Host、服务代理、审批收件箱、遥测、设备配对 D0/D1、Rust device identity、owner UI 与 PWA 壳已落地。关闭门禁只剩真实手机/PWA 远程会话、HTTPS 隧道/TLS、真实 Tier-2 与真实外部模型验收；WP6 已明确无通用 retry、无 merge/apply 权限。 |
-| M3 · 跨 CLI 编排 | In Progress | WP8.8 Done，WP9 Done，WP10 Done；只读 `@`、委派审查/队列投影、runtime 合同、CLI plan entry、持久摘要回注与只读轮次投影已落地。关闭门禁只剩真实主机的多机隔离验收与 WP8.9 残项（生产 capability publisher、受信任 issuer 调用者、有限轮次执行/主 Agent 汇总）。 |
+| M3 · 跨 CLI 编排 | In Progress | WP8.8 Done，WP9 Done，WP10 Done；只读 `@`、委派审查/队列投影、runtime 合同、CLI plan entry、持久摘要回注、只读轮次投影与 WP8.9.1 受信任 issuer 接线已落地。关闭门禁只剩真实主机的多机隔离验收与 WP8.9 残项（生产 capability publisher、有限轮次执行/主 Agent 汇总；Issue #21 保持开放）。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
 - 当前实现事实：WP2、WP2.7、WP3（工程/合同级）、WP3.7、WP4（工程/合同级）、WP5（工程级）、WP8.8、WP9、WP10、WP6 Done；WP5.2d D0/D1 Done。WP8.1b CLI plan entry、WP8.2 durable summary return、WP8.3d trust hardening、WP8.6c 只读轮次投影 Done（Issue #9 收口，残项转入 WP8.9）。ADR 0022 Option A 已接受（无通用 retry）。ADR 0019 边界：人工审查 → 快照确认 → 候选分支 → 显式放弃/清理；真实 merge/push 仍由人工 Git 执行。
-- 回归基线：自动发现 151 个测试文件，`npm test` 975/975；typecheck、build（主 chunk 240.35 kB，`SettingsDrawer` 懒加载 59.25 kB，`settingsCatalogs` 懒加载 41.34 kB）、`cargo test --lib`（41 passed/1 ignored）通过；未构建安装包/MSI/NSIS。
+- 回归基线：自动发现 153 个测试文件，`npm test` 987/987；typecheck、build（主 chunk 240.76 kB，`SettingsDrawer` 懒加载 59.25 kB，`settingsCatalogs` 懒加载 41.34 kB）、`cargo test --lib`（50 passed/1 ignored）通过；未构建安装包/MSI/NSIS。
 - 交付事实：当前最新候选为 `0.1.52`（HEAD `7f23c19`），MSI 隔离验收 14/14；未签名、未注册安装，不是正式 Release。已注册安装基线仍是 `0.1.30`。证据见 `artifacts/windows-0.1.52-20261203/msi-acceptance.json`。
 - 工程主线：WP5 已在工程级收口（D1 owner approve/deny/revoke、设备/密钥/grant/审计、Rust DPAPI/HKDF identity、redeem/probe IPC、owner UI、懒加载拆分）；WP2/WP3/WP4/WP5/WP6/WP9 与 Issue #9（WP8）已关闭，WP8.9 承接剩余执行/发布器残项。
 - 安全边界：候选分支不直接 merge；真实 Tier-2 只能使用专用隔离 profile；设备配对 grant 不是 session/Cookie/SecretBundle，设备客户端不携带 owner 会话；任务重试不重放旧 RPC/turn/命令/审批，失败或未知任务必须新建执行身份；任务读取不写 queue/runtime 行、不发 Provider RPC。
@@ -29,6 +29,25 @@
 - 签名安装包及签名后的安装态验收。
 
 ## 最近进度
+
+- 2026-12-04 WP8.9.1 受信任 issuer 接线（Issue #21 保持开放）：
+  - Gateway 启动生成 boot-scoped `.control` 秘密并以 `0600` 原子落盘；内部 issuer
+    路由只接受直接 loopback，严格校验绑定并由 operation 派生会话所有权；限制
+    为 2 秒/每窗口 8 次，覆盖 symlink、TOCTOU 与 marker 原子替换边界。Windows
+    明确返回 `aclUnverified`，不把未验证 ACL 描述为私有。
+  - Tauri `issue_delegation_capability` 仅允许原生主窗口的本地根 surface
+    （开发态根 `/` 或 `/index.html`），拒绝 `/svc/*`、query 与远程 origin；原生
+    确认展示 Host/Agent/Session/user，Cancel 为默认且取消不发 HTTP；`.control`
+    以 no-follow 读取，仅返回文件路径/nonce/TTL，不在错误或日志泄露秘密。
+  - UI 新增 native-only `DelegationCapabilityIssuer`，展示 TTL 与 copy；浏览器和
+    服务预览隐藏；不产生 dispatch、执行、审批或确认权限。CLI
+    `server/src/cli/delegate-task.ts --token-file` 消费一次性 capability，仍只取得
+    `preview_only` 计划投影。
+  - 测试覆盖 origin 矩阵、cancel-no-HTTP、速率限制、绑定/所有权、symlink/TOCTOU、
+    秘密/路径脱敏与 UI 隐藏。回归 153 文件 987/987；typecheck、build（主 chunk
+    240.76 kB）与 `cargo test --lib`（50 passed/1 ignored）通过；未构建 MSI/NSIS。
+  - #21 仍开放，只承接生产 capability publisher 与有限轮次执行控制器/主 Agent
+    汇总；不重做已落地的 issuer 接线。
 
 - 2026-12-04 WP5 工程级收口（Issue #6）：
   - D1 owner surfaces：新增 `devices`/`device_keys`/`device_grants`/`device_audit` 与

@@ -1,4 +1,5 @@
 mod attention;
+mod delegation_capability;
 mod device_challenge;
 mod device_identity;
 mod device_pairing;
@@ -40,10 +41,7 @@ fn open_logs_dir(app: tauri::AppHandle) -> gateway::LogsDirOutcome {
 }
 
 #[tauri::command]
-fn hide_quick_compose(
-    app: tauri::AppHandle,
-    state: State<'_, GatewayState>,
-) -> Result<(), String> {
+fn hide_quick_compose(app: tauri::AppHandle, state: State<'_, GatewayState>) -> Result<(), String> {
     state.hide_quick_compose(&app)
 }
 
@@ -118,6 +116,7 @@ pub fn run() {
             attention::set_attention_muted,
             attention::acknowledge_attention_completions,
             attention::consume_activity_open,
+            delegation_capability::issue_delegation_capability,
             device_pairing::device_identity_status,
             device_pairing::device_pairing_redeem,
             device_pairing::device_pairing_probe,
@@ -132,20 +131,19 @@ pub fn run() {
                 )?;
             }
             install_tray(app)?;
-            let shortcut_result = app.global_shortcut().on_shortcut(
-                "CTRL+SHIFT+SPACE",
-                |app, _shortcut, event| {
-                    if event.state == ShortcutState::Pressed {
-                        let app = app.clone();
-                        thread::spawn(move || {
-                            let state = app.state::<GatewayState>();
-                            if let Err(error) = state.toggle_quick_compose(&app) {
-                                log::warn!("Could not toggle Quick Compose: {error}");
-                            }
-                        });
-                    }
-                },
-            );
+            let shortcut_result =
+                app.global_shortcut()
+                    .on_shortcut("CTRL+SHIFT+SPACE", |app, _shortcut, event| {
+                        if event.state == ShortcutState::Pressed {
+                            let app = app.clone();
+                            thread::spawn(move || {
+                                let state = app.state::<GatewayState>();
+                                if let Err(error) = state.toggle_quick_compose(&app) {
+                                    log::warn!("Could not toggle Quick Compose: {error}");
+                                }
+                            });
+                        }
+                    });
             if let Err(error) = shortcut_result {
                 log::warn!("Could not register Ctrl+Shift+Space: {error}");
             }

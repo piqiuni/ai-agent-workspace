@@ -7,20 +7,42 @@ import { env } from "./env.js";
  * One-time, process-local capability files for the CLI delegation entry.
  *
  * The file name is the bearer secret. Gateway boot replaces `.boot`, so files
- * minted by an earlier process can never be replayed. Issuance is deliberately
- * not mounted on an HTTP route; a trusted local caller must select the bound
- * main session and invoke `issueDelegationCapability` in-process.
+ * minted by an earlier process can never be replayed. Issuance is reachable
+ * only through the direct-loopback control-bearer endpoint used by the native
+ * Tauri shell; the browser never receives that control secret.
  */
 
 export const DELEGATION_CAPABILITY_TTL_MS = 60_000;
 const CAPABILITY_DIRECTORY = "agent-capabilities";
 const BOOT_MARKER = ".boot";
+const CONTROL_MARKER = ".control";
+const CONTROL_SECRET_PATTERN = /^[0-9a-f]{64}$/;
 const MAX_CONSUMED_NONCES = 4_096;
 const MAX_CLEANUP_ENTRIES = 1_024;
 const NONCE_PATTERN = /^[0-9a-f]{64}$/;
+const CONTROL_MAX_BYTES = 256;
+const CAPABILITY_MAX_BYTES = 8 * 1024;
+const ISSUANCE_MIN_INTERVAL_MS = 2_000;
+const ISSUANCE_WINDOW_MS = 60_000;
+const ISSUANCE_MAX_PER_WINDOW = 8;
 
 const BOOT_NONCE = crypto.randomBytes(24).toString("hex");
+// Read only by the local Tauri process. It never crosses the browser boundary
+// and is regenerated on boot, so a stale caller cannot keep minting.
+const CONTROL_SECRET = crypto.randomBytes(32).toString("hex");
 const consumedNonces = new Set<string>();
+let issuanceWindow: number[] = [];
+let lastIssuanceReservationAt: number | null = null;
+
+/**
+ * Windows ACLs are not inspected. Managed Gateways use a per-user app-local
+ * data directory, but CODEX_HUB_DATA can point elsewhere and Node cannot verify
+ * the effective ACL. Callers must not present this as private to other Windows
+ * identities. Even on POSIX, the 0700/0600 mode does not stop another process
+ * running as the same user; the one-use nonce, not filesystem privacy, is the
+ * capability boundary.
+ */
+export const DELEGATION_CAPABILITY_ACL_UNVERIFIED = process.platform === "win32";
 
 export interface DelegationCapabilityBinding {
   userId: string;
@@ -42,6 +64,7 @@ export interface IssuedDelegationCapability {
   filePath: string;
   issuedAt: number;
   expiresAt: number;
+  aclUnverified: boolean;
 }
 
 export interface IssueDelegationCapabilityOptions {
@@ -62,15 +85,152 @@ function bootMarkerPath(): string {
   return path.join(capabilityDirectory(), BOOT_MARKER);
 }
 
+function controlMarkerPath(): string {
+  return path.join(capabilityDirectory(), CONTROL_MARKER);
+}
+
+function samePath(left: string, right: string): boolean {
+  return process.platform === "win32"
+    ? left.toLowerCase() === right.toLowerCase()
+    : left === right;
+}
+
+function assertMarkerDestinationSafe(marker: string): void {
+  const existing = fs.lstatSync(marker, { throwIfNoEntry: false });
+  if (existing && (existing.isSymbolicLink() || !existing.isFile())) {
+    throw new Error("delegation capability marker must be a regular file");
+  }
+}
+
 function ensureCapabilityDirectory(): string {
   const directory = capabilityDirectory();
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const existing = fs.lstatSync(directory, { throwIfNoEntry: false });
+  if (existing) {
+    if (existing.isSymbolicLink() || !existing.isDirectory()) {
+      throw new Error("delegation capability directory must be a real directory");
+    }
+  } else {
+    // The Gateway data directory already exists. Creating only this leaf keeps
+    // recursive traversal from accepting a symlinked ancestor.
+    fs.mkdirSync(directory, { mode: 0o700 });
+  }
   if (process.platform !== "win32") {
     // mkdir mode only applies on first creation; a legacy directory must not
     // let other OS users list nonce filenames.
     fs.chmodSync(directory, 0o700);
   }
+  const parentReal = fs.realpathSync(path.dirname(directory));
+  const directoryReal = fs.realpathSync(directory);
+  if (!samePath(directoryReal, path.join(parentReal, path.basename(directory)))) {
+    throw new Error("delegation capability directory resolves through a link");
+  }
   return directory;
+}
+
+function atomicWriteMarker(marker: string, content: string): void {
+  const directory = capabilityDirectory();
+  const directoryReal = fs.realpathSync(directory);
+  const temporary = path.join(
+    directory,
+    `.${path.basename(marker)}.${crypto.randomUUID()}.tmp`,
+  );
+  try {
+    const handle = fs.openSync(temporary, "wx", 0o600);
+    try {
+      fs.writeFileSync(handle, content);
+      fs.fsyncSync(handle);
+    } finally {
+      fs.closeSync(handle);
+    }
+    const temporaryReal = fs.realpathSync(temporary);
+    if (!samePath(path.dirname(temporaryReal), directoryReal)) {
+      throw new Error("delegation capability marker temporary escaped its directory");
+    }
+    // Rename replaces the destination entry itself and never writes through a
+    // link. Recheck immediately before the atomic replace.
+    assertMarkerDestinationSafe(marker);
+    fs.renameSync(temporary, marker);
+    const written = fs.lstatSync(marker);
+    if (!written.isFile() || written.isSymbolicLink()) {
+      throw new Error("delegation capability marker is not a regular file");
+    }
+    if (process.platform !== "win32") fs.chmodSync(marker, 0o600);
+  } catch (error) {
+    try {
+      fs.rmSync(temporary, { force: true });
+    } catch {
+      /* best effort */
+    }
+    throw error;
+  }
+  try {
+    const directoryHandle = fs.openSync(directory, "r");
+    try {
+      fs.fsyncSync(directoryHandle);
+    } finally {
+      fs.closeSync(directoryHandle);
+    }
+  } catch {
+    /* directory fsync is unsupported on some Windows volumes */
+  }
+}
+
+/**
+ * Read one regular file through a single handle. POSIX opens with O_NOFOLLOW;
+ * Windows still skips reparse entries observed by lstat and rechecks the opened
+ * handle. A same-user replacement during the lstat/open window remains a
+ * documented residual risk.
+ */
+function readRegularFileNoFollow(filePath: string, maximum: number): string | null {
+  try {
+    const before = fs.lstatSync(filePath);
+    if (!before.isFile() || before.isSymbolicLink() || before.size > maximum) return null;
+    const parentReal = fs.realpathSync(path.dirname(filePath));
+    const fileReal = fs.realpathSync(filePath);
+    if (!samePath(path.dirname(fileReal), parentReal)) return null;
+
+    const noFollow = process.platform === "win32" ? 0 : (fs.constants.O_NOFOLLOW ?? 0);
+    const handle = fs.openSync(filePath, fs.constants.O_RDONLY | noFollow);
+    try {
+      const opened = fs.fstatSync(handle);
+      if (!opened.isFile() || opened.size > maximum) return null;
+      if (
+        process.platform !== "win32" &&
+        (opened.mode & 0o077) !== 0
+      ) {
+        return null;
+      }
+      return fs.readFileSync(handle, "utf8");
+    } finally {
+      fs.closeSync(handle);
+    }
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Per-boot issuance gate. The control bearer is random but not a human-facing
+ * rate limit; replaying it must not mint an unbounded set of capability files.
+ * Malformed, forbidden and unknown-session requests are rejected before this
+ * reservation and therefore cost no issuance slot.
+ */
+export function reserveDelegationCapabilityIssuance(now = Date.now()): boolean {
+  if (!Number.isSafeInteger(now) || now < 0) return false;
+  if (lastIssuanceReservationAt !== null) {
+    const elapsed = now - lastIssuanceReservationAt;
+    if (elapsed < ISSUANCE_MIN_INTERVAL_MS) return false;
+  }
+  while (
+    issuanceWindow.length > 0 &&
+    issuanceWindow[0]! <= now - ISSUANCE_WINDOW_MS
+  ) {
+    issuanceWindow.shift();
+  }
+  if (issuanceWindow.length >= ISSUANCE_MAX_PER_WINDOW) return false;
+  lastIssuanceReservationAt = now;
+  issuanceWindow.push(now);
+  return true;
 }
 
 function validBindingPart(value: string, maximum: number): boolean {
@@ -132,12 +292,19 @@ function parseStoredCapability(
  */
 export function initializeDelegationCapabilities(): void {
   const directory = ensureCapabilityDirectory();
-  fs.writeFileSync(
-    bootMarkerPath(),
+  const bootMarker = bootMarkerPath();
+  const controlMarker = controlMarkerPath();
+  // Reject both links before replacing either marker so startup cannot leave a
+  // half-rotated boot after following one path.
+  assertMarkerDestinationSafe(bootMarker);
+  assertMarkerDestinationSafe(controlMarker);
+  atomicWriteMarker(
+    bootMarker,
     `${JSON.stringify({ bootNonce: BOOT_NONCE, startedAt: Date.now() })}\n`,
-    { mode: 0o600 },
   );
-  if (process.platform !== "win32") fs.chmodSync(bootMarkerPath(), 0o600);
+  atomicWriteMarker(controlMarker, `${CONTROL_SECRET}\n`);
+  issuanceWindow = [];
+  lastIssuanceReservationAt = null;
 
   const now = Date.now();
   let inspected = 0;
@@ -147,17 +314,18 @@ export function initializeDelegationCapabilities(): void {
     inspected += 1;
     const filePath = path.join(directory, entry.name);
     const token = entry.name.slice(0, -".token".length);
-    let raw = "";
     try {
-      const stat = fs.statSync(filePath);
+      const stat = fs.lstatSync(filePath);
+      if (!stat.isFile() || stat.isSymbolicLink()) continue;
       if (now - stat.mtimeMs > DELEGATION_CAPABILITY_TTL_MS) {
         fs.unlinkSync(filePath);
         continue;
       }
-      raw = fs.readFileSync(filePath, "utf8");
     } catch {
       continue;
     }
+    const raw = readRegularFileNoFollow(filePath, CAPABILITY_MAX_BYTES);
+    if (raw === null) continue;
     if (!parseStoredCapability(token, raw, now)) {
       try {
         fs.unlinkSync(filePath);
@@ -169,9 +337,23 @@ export function initializeDelegationCapabilities(): void {
 }
 
 /**
- * Local-only issuer helper. It is intentionally not imported by any route.
- * The caller must already have selected a user, source Agent, Host and main
- * session; this function only freezes that binding into a one-use capability.
+ * The control bearer belongs to this boot only. Matching the in-memory value
+ * rejects a secret from an earlier process; re-reading the file rejects a
+ * removed or externally rotated marker during this process.
+ */
+export function verifyDelegationControlSecret(presented: string): boolean {
+  if (!CONTROL_SECRET_PATTERN.test(presented)) return false;
+  if (!crypto.timingSafeEqual(Buffer.from(presented, "utf8"), Buffer.from(CONTROL_SECRET, "utf8"))) {
+    return false;
+  }
+  const marker = readRegularFileNoFollow(controlMarkerPath(), CONTROL_MAX_BYTES);
+  return marker?.trim() === CONTROL_SECRET;
+}
+
+/**
+ * Mints a one-use capability after the trusted local caller has proven the
+ * user, source Agent, Host and main session binding. This function only freezes
+ * that binding; it never dispatches, executes or contacts a Provider.
  */
 export function issueDelegationCapability(
   binding: DelegationCapabilityBinding,
@@ -209,7 +391,13 @@ export function issueDelegationCapability(
   // `wx` is O_WRONLY|O_CREAT|O_EXCL|O_TRUNC: a caller-chosen nonce can never
   // overwrite an outstanding capability.
   fs.writeFileSync(filePath, `${JSON.stringify(file)}\n`, { flag: "wx", mode: 0o600 });
-  return { nonce, filePath, issuedAt, expiresAt };
+  return {
+    nonce,
+    filePath,
+    issuedAt,
+    expiresAt,
+    aclUnverified: DELEGATION_CAPABILITY_ACL_UNVERIFIED,
+  };
 }
 
 function markConsumed(nonce: string): void {
@@ -225,12 +413,6 @@ function safeTokenFile(token: string): boolean {
   return NONCE_PATTERN.test(token) && capabilityPath(token).startsWith(capabilityDirectory() + path.sep);
 }
 
-function modeIsPrivate(filePath: string): boolean {
-  if (process.platform === "win32") return true;
-  const stat = fs.statSync(filePath);
-  return (stat.mode & 0o077) === 0;
-}
-
 /**
  * Validate and consume one capability. The token is marked used before the
  * caller performs any other work, and its file is unlinked even if later plan
@@ -243,9 +425,9 @@ export function takeDelegationCapability(
   if (!safeTokenFile(token) || consumedNonces.has(token)) return null;
   const filePath = capabilityPath(token);
   try {
-    const stat = fs.lstatSync(filePath);
-    if (!stat.isFile() || stat.isSymbolicLink() || !modeIsPrivate(filePath)) return null;
-    const binding = parseStoredCapability(token, fs.readFileSync(filePath, "utf8"), now);
+    const raw = readRegularFileNoFollow(filePath, CAPABILITY_MAX_BYTES);
+    if (raw === null) return null;
+    const binding = parseStoredCapability(token, raw, now);
     if (!binding) return null;
     markConsumed(token);
     try {

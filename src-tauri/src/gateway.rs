@@ -1,5 +1,7 @@
 use crate::job::ManagedProcessJob;
 use serde::Serialize;
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
 use std::{
     fs::{self, OpenOptions},
     io::{Read, Write},
@@ -10,8 +12,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-#[cfg(target_os = "windows")]
-use std::os::windows::process::CommandExt;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use url::Url;
 
@@ -94,7 +94,10 @@ impl GatewayManager {
     pub fn start(&mut self, app: &AppHandle) -> GatewayStatus {
         let result = self.start_inner(app);
         if let Err(message) = result {
-            append_log(&self.status.log_path, &format!("Gateway start failed: {message}"));
+            append_log(
+                &self.status.log_path,
+                &format!("Gateway start failed: {message}"),
+            );
             self.status = GatewayStatus::failed(
                 format!("{message}. Log: {}", self.status.log_path),
                 &self.status.log_path,
@@ -193,7 +196,7 @@ impl GatewayManager {
                     &format!("Gateway process job attached for pid {pid}"),
                 );
                 Some(job)
-            },
+            }
             Err(error) => {
                 append_log(
                     &self.status.log_path,
@@ -202,7 +205,10 @@ impl GatewayManager {
                 None
             }
         };
-        append_log(&self.status.log_path, &format!("Started Gateway on {base_url}"));
+        append_log(
+            &self.status.log_path,
+            &format!("Started Gateway on {base_url}"),
+        );
 
         let deadline = Instant::now() + STARTUP_TIMEOUT;
         loop {
@@ -458,11 +464,9 @@ impl GatewayState {
     fn start_managed(&self, app: &AppHandle) -> GatewayStatus {
         let status = match self.inner.manager.lock() {
             Ok(mut manager) => manager.start(app),
-            Err(_) => GatewayStatus::failed(
-                "Gateway process lock is unavailable".to_string(),
-                "",
-                None,
-            ),
+            Err(_) => {
+                GatewayStatus::failed("Gateway process lock is unavailable".to_string(), "", None)
+            }
         };
         self.publish(status.clone());
         status
@@ -525,9 +529,16 @@ impl RuntimePaths {
                 .parent()
                 .ok_or_else(|| "Cannot resolve the repository root".to_string())?
                 .to_path_buf();
-            let entry = repo_root.join("node_modules").join("tsx").join("dist").join("cli.mjs");
+            let entry = repo_root
+                .join("node_modules")
+                .join("tsx")
+                .join("dist")
+                .join("cli.mjs");
             if !entry.is_file() {
-                return Err(format!("Development runner not found at {}", entry.display()));
+                return Err(format!(
+                    "Development runner not found at {}",
+                    entry.display()
+                ));
             }
             return Ok(Self {
                 node: std::env::var_os("AI_AGENT_WORKSPACE_NODE")
@@ -542,11 +553,10 @@ impl RuntimePaths {
         }
 
         let resource_root = normal_process_path(
-            app
-            .path()
-            .resource_dir()
-            .map_err(|error| format!("Cannot resolve app resources: {error}"))?
-            .join("gateway"),
+            app.path()
+                .resource_dir()
+                .map_err(|error| format!("Cannot resolve app resources: {error}"))?
+                .join("gateway"),
         );
         let runtime_name = if cfg!(target_os = "windows") {
             "node.exe"
@@ -570,6 +580,18 @@ impl RuntimePaths {
             web_dir,
             data_dir: normal_process_path(app_data_dir).join("hub"),
         })
+    }
+}
+
+pub(crate) fn gateway_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let app_data_dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|error| format!("Cannot resolve app data directory: {error}"))?;
+    if cfg!(debug_assertions) {
+        Ok(app_data_dir.join("dev-hub"))
+    } else {
+        Ok(normal_process_path(app_data_dir).join("hub"))
     }
 }
 
@@ -608,11 +630,12 @@ fn probe_gateway(port: u16) -> ProbeResult {
     };
 
     let _ = stream.set_read_timeout(Some(Duration::from_millis(700)));
-    let request = format!(
-        "GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
-    );
+    let request =
+        format!("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
     if let Err(error) = stream.write_all(request.as_bytes()) {
-        return ProbeResult::Conflict(format!("Port {port} is occupied by another service: {error}"));
+        return ProbeResult::Conflict(format!(
+            "Port {port} is occupied by another service: {error}"
+        ));
     }
 
     let mut response = Vec::new();
@@ -770,11 +793,13 @@ fn append_log(path: &str, line: &str) {
 }
 
 fn monitor(state: GatewayState) {
-    thread::spawn(move || loop {
-        thread::sleep(Duration::from_millis(500));
-        let is_running = state.observe_exit();
-        if !is_running {
-            break;
+    thread::spawn(move || {
+        loop {
+            thread::sleep(Duration::from_millis(500));
+            let is_running = state.observe_exit();
+            if !is_running {
+                break;
+            }
         }
     });
 }

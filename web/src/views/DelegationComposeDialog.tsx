@@ -26,6 +26,7 @@ import {
   type ProviderId,
 } from '../../../server/src/contracts.js';
 import { FieldError, IconButton, Spinner } from '../components/ui';
+import { DelegationCapabilityIssuer } from '../components/DelegationCapabilityIssuer';
 import { useT } from '../i18n/store';
 import type { MessageKey } from '../i18n/types';
 
@@ -52,6 +53,7 @@ export function DelegationComposeDialog({
   sessionProviderId,
   sessionAgentId,
   sessionId,
+  userId,
   onClose,
   onCreated,
 }: {
@@ -62,6 +64,7 @@ export function DelegationComposeDialog({
   /** Only pass a resolved Agent; an ambiguous session must fall back to manual selection. */
   sessionAgentId?: string | null;
   sessionId?: string | null;
+  userId?: string | null;
   onClose: () => void;
   onCreated: (delegationId: string) => void;
 }) {
@@ -290,6 +293,17 @@ export function DelegationComposeDialog({
               {t('dialog.delegation.sourceManual')}
             </div>
           )}
+
+          {userId && sessionHostId && sessionId && draft.sourceAgentId ? (
+            <DelegationCapabilityIssuer
+              binding={{
+                userId,
+                sourceAgentId: draft.sourceAgentId,
+                sourceHostId: sessionHostId,
+                sourceSessionId: sessionId,
+              }}
+            />
+          ) : null}
 
           <div className="form-row">
             <label className="field-label" htmlFor="delegation-target-host">

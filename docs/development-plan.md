@@ -964,9 +964,9 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
   只返回 201 `preview_only` 计划投影。`cli/delegate-task.ts` 仅支持
   `--plan-only`，不复制浏览器 cookie，不产生执行或审批权限。issuer helper
   刻意未挂 HTTP 路由，也未接入受信任主会话调用者。
-- [ ] WP8.1c trusted main-session issuer caller：由受信任主会话在进程内选择
+- [x] WP8.1c trusted main-session issuer caller：由受信任主会话在进程内选择
   绑定用户/Agent/Host/Session 并调用 `issueDelegationCapability`；不得增加浏览器
-  可写令牌路由或跨用户绑定。归入 WP8.9。
+  可写令牌路由或跨用户绑定。已由 WP8.9.1 的主窗口 native issuer 接线落地。
 - [x] WP8.2 Hub/Orchestrator 负责任务记录、依赖、Provider/Host 选择、事件流和结果回收，不代替主 Agent 做对话推理。结果回收切片使用 `delegation_runtime_runs.summary_return_json` 持久 CAS `prepared → sending → accepted | outcome_unknown | blocked`，固定 `clientMessageId` 且不重发；只把遵守 ADR 0017 的 Worker 摘要作为来源会话的一条 user message 回注，不复制 Worker 上下文。
 - [ ] WP8.3 子任务适配顺序：Provider 原生接口优先，ACP 可用时作为结构化 Adapter，PTY 作为明确标注的兼容路径。
 - [ ] WP8.4 ACP 不负责跨主机传输；跨主机 RPC 仍走 Gateway/Hub 自有协议。
@@ -1066,16 +1066,19 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
 
 ## WP8.9 · delegate_task issuer wiring, production capability inventory, finite-round execution controller
 
-**优先级：P2。依赖：WP8.1b、WP8.2、WP8.3d、WP8.6c；ADR 0017/0019。状态：Backlog。**
+**优先级：P2。依赖：WP8.1b、WP8.2、WP8.3d、WP8.6c；ADR 0017/0019。状态：In Progress（Issue #21）。**
 
 Issue #9 已收口；本工作包只承接未能安全落地的残项，不重做已完成的计划入口、
 持久摘要回注、trust hardening 或只读轮次投影。
 
-- [ ] WP8.9.1 trusted main-session issuer caller：由受信任的主会话在 Gateway
-  进程内选择当前用户/Agent/Host/Session 并调用 `issueDelegationCapability`；
-  capability 仍是一次性 `0600` 文件、文件名绑定 boot nonce、60 秒 TTL、仅直接
-  loopback + bearer。不得增加浏览器可写令牌路由、跨用户绑定或执行/审批权限；
-  CLI 只能取得 `preview_only` 计划投影。
+- [x] WP8.9.1 trusted main-session issuer caller：主窗口 native
+  `issue_delegation_capability` 以本地根 origin、原生确认与 no-follow `.control`
+  读取选择当前用户/Agent/Host/Session；Gateway 仅接受直接 loopback control bearer，
+  capability 仍为一次性 `0600` 文件、文件名绑定 boot nonce、60 秒 TTL。发行限制
+  为 2 秒/每窗口 8 次，绑定由 operation 派生会话所有权；symlink/TOCTOU 与 marker
+  原子替换边界已加固。Windows `aclUnverified` 不宣称 ACL 私有。UI issuer 只在
+  原生壳显示，不产生 dispatch/审批/确认权限；CLI `--token-file` 仍只取得
+  `preview_only` 计划投影。
 - [ ] WP8.9.2 production capability publisher：生产 HostConnection/Provider
   adapter 只发布实际协议版本与 method inventory 观察，绑定单调递增 Host 配置
   版本，带 TTL 与 disconnect fence；fixture、旧版本、断线前报告与未知方法继续

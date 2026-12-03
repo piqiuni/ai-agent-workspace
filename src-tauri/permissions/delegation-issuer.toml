@@ -1,0 +1,6 @@
+[[permission]]
+identifier = "allow-delegation-issuer"
+description = "Allows the main native window to mint a one-use CLI delegation capability through the local Gateway."
+commands.allow = [
+  "issue_delegation_capability",
+]

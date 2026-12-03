@@ -32,16 +32,20 @@ import { describeDelegationRuntimeReadiness } from '../lib/delegationRuntimeRead
 import { formatRelative, shortId } from '../lib/format';
 import { DelegationRoundsSection } from '../components/DelegationRoundsSection';
 import { DelegationApplyPreflightPanel } from '../components/DelegationApplyPreflightPanel';
+import { DelegationCapabilityIssuer } from '../components/DelegationCapabilityIssuer';
 import { EmptyState, IconButton, Spinner } from '../components/ui';
+import { desktopBridge } from '../lib/desktop';
 import { useT } from '../i18n/store';
 
 export function DelegationReviewDialog({
   hosts,
   initialDelegationId = null,
+  userId,
   onClose,
 }: {
   hosts: Host[];
   initialDelegationId?: string | null;
+  userId?: string | null;
   onClose: () => void;
 }) {
   const { t } = useT();
@@ -634,6 +638,26 @@ export function DelegationReviewDialog({
                     </div>
                   ) : null}
                 </section>
+
+                {desktopBridge.hasNativeShell &&
+                delegation &&
+                userId &&
+                delegation.sourceHostId &&
+                delegation.sourceSessionId ? (
+                  <section className="delegation-review-section">
+                    <h3 className="delegation-review-title">
+                      {t('dialog.delegation.capability.title')}
+                    </h3>
+                    <DelegationCapabilityIssuer
+                      binding={{
+                        userId,
+                        sourceAgentId: delegation.sourceAgentId,
+                        sourceHostId: delegation.sourceHostId,
+                        sourceSessionId: delegation.sourceSessionId,
+                      }}
+                    />
+                  </section>
+                ) : null}
 
                 <DelegationRoundsSection
                   review={linkedReview}

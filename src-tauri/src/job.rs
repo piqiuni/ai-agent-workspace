@@ -23,8 +23,8 @@ impl ManagedProcessJob {
 
         use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
         use windows_sys::Win32::System::JobObjects::{
-            AssignProcessToJobObject, CreateJobObjectW, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JobObjectExtendedLimitInformation,
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
             SetInformationJobObject,
         };
         use windows_sys::Win32::System::Threading::{
@@ -51,8 +51,7 @@ impl ManagedProcessJob {
             return Err("SetInformationJobObject failed".to_string());
         }
 
-        let process: HANDLE =
-            unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid) };
+        let process: HANDLE = unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid) };
         if process.is_null() {
             unsafe { CloseHandle(job) };
             return Err(format!("OpenProcess failed for Gateway pid {pid}"));
@@ -62,10 +61,14 @@ impl ManagedProcessJob {
         unsafe { CloseHandle(process) };
         if assigned == 0 {
             unsafe { CloseHandle(job) };
-            return Err(format!("AssignProcessToJobObject failed for Gateway pid {pid}"));
+            return Err(format!(
+                "AssignProcessToJobObject failed for Gateway pid {pid}"
+            ));
         }
 
-        Ok(Self { handle: job as usize })
+        Ok(Self {
+            handle: job as usize,
+        })
     }
 }
 
@@ -74,9 +77,7 @@ impl Drop for ManagedProcessJob {
     fn drop(&mut self) {
         if self.handle != 0 {
             unsafe {
-                windows_sys::Win32::Foundation::CloseHandle(
-                    self.handle as *mut core::ffi::c_void,
-                )
+                windows_sys::Win32::Foundation::CloseHandle(self.handle as *mut core::ffi::c_void)
             };
             self.handle = 0;
         }

@@ -43,6 +43,21 @@ export interface CompletionSource {
   reliable: boolean;
 }
 
+export interface DelegationCapabilityIssueInput {
+  userId: string;
+  sourceAgentId: string;
+  sourceHostId: string;
+  sourceSessionId: string;
+}
+
+export interface IssuedDelegationCapability {
+  filePath: string;
+  nonce: string;
+  expiresAt: number;
+  /** False only when the Gateway verified POSIX 0600/0700 permissions. */
+  aclUnverified: boolean;
+}
+
 export interface DesktopBridge {
   storage: KeyValueStore;
   /** True only when the native Tauri shell owns this WebView. */
@@ -67,6 +82,10 @@ export interface DesktopBridge {
   serveActivityOpen?: (handler: () => void) => Promise<() => void>;
   /** Consume a native Activity request that may predate the WebView listener. */
   consumeActivityOpen?: () => Promise<boolean>;
+  /** Mint a one-use local CLI capability. Absent outside the native shell. */
+  issueDelegationCapability?: (
+    binding: DelegationCapabilityIssueInput,
+  ) => Promise<IssuedDelegationCapability | null>;
 }
 
 export function createBrowserDesktopBridge(target?: Window): DesktopBridge {
@@ -219,6 +238,22 @@ export function createTauriDesktopBridge(invoke: InvokeCommand): DesktopBridge {
         return false;
       }
     },
+    async issueDelegationCapability(binding) {
+      try {
+        return await invoke<IssuedDelegationCapability>(
+          'issue_delegation_capability',
+          { binding },
+        );
+      } catch (cause) {
+        // Rust returns code-only errors. Never preserve an error payload that
+        // might contain the Gateway control secret or a capability path.
+        const code =
+          cause && typeof cause === 'object' && typeof (cause as { code?: unknown }).code === 'string'
+            ? (cause as { code: string }).code
+            : 'delegation_capability_unavailable';
+        throw new Error(/^[a-z0-9_]{1,64}$/.test(code) ? code : 'delegation_capability_unavailable');
+      }
+    },
   };
 }
 
@@ -240,6 +275,9 @@ type DesktopBridgeReady = DesktopBridge & {
   serveAttention: (handler: (snapshot: AttentionSnapshot) => void) => Promise<() => void>;
   serveActivityOpen: (handler: () => void) => Promise<() => void>;
   consumeActivityOpen: () => Promise<boolean>;
+  issueDelegationCapability: (
+    binding: DelegationCapabilityIssueInput,
+  ) => Promise<IssuedDelegationCapability | null>;
 };
 
 export const desktopBridge: DesktopBridgeReady = {
@@ -270,4 +308,6 @@ export const desktopBridge: DesktopBridgeReady = {
     activeDesktopBridge.serveActivityOpen?.(handler) ?? Promise.resolve(() => {}),
   consumeActivityOpen: () =>
     activeDesktopBridge.consumeActivityOpen?.() ?? Promise.resolve(false),
+  issueDelegationCapability: (binding) =>
+    activeDesktopBridge.issueDelegationCapability?.(binding) ?? Promise.resolve(null),
 };

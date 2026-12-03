@@ -380,6 +380,7 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
             <DelegationReviewDialog
               hosts={hosts}
               initialDelegationId={delegationReview.initialId}
+              userId={user.id}
               onClose={() => setDelegationReview(null)}
             />
           )}
@@ -402,6 +403,7 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
               sessionHostId={selectedHostId}
               sessionProviderId={session?.provider ?? provider}
               sessionId={selectedSessionId}
+              userId={user.id}
               onClose={() => setDelegationComposeOpen(false)}
               onCreated={(delegationId: string) => {
                 setDelegationComposeOpen(false);

@@ -862,6 +862,7 @@ export function SettingsDrawer({
           render={(DelegationReviewDialog) => (
             <DelegationReviewDialog
               hosts={hosts}
+              userId={user.id}
               onClose={() => setDelegationReviewOpen(false)}
             />
           )}
