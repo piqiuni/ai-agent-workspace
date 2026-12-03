@@ -40,6 +40,7 @@ import {
 } from '../lib/sshConfigImport';
 import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
 import { useT } from '../i18n/store';
+import '../i18n/settingsCatalogs';
 import type { MessageKey } from '../i18n/types';
 
 const KINDS: { kind: HostKind; title: MessageKey; hint: MessageKey }[] = [

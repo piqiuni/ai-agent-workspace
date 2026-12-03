@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "device-identity",
+  "description": "Device identity IPC is limited to the exact local Gateway origin.",
+  "local": false,
+  "windows": [
+    "main"
+  ],
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:8060/*"
+    ]
+  },
+  "permissions": [
+    "allow-device-identity"
+  ]
+}

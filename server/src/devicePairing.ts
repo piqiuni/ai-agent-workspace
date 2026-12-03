@@ -222,7 +222,7 @@ function pendingFromIntent(intent: PairingIntentRow, code: string): DevicePairin
  * crossed its TTL can never return to `pending`, even if its code is presented
  * again.
  */
-function expireElapsed(userId: string, now: number): void {
+export function expireElapsed(userId: string, now: number): void {
   db.prepare(
     `UPDATE pairing_requests
      SET status = 'expired', decided_at = ?

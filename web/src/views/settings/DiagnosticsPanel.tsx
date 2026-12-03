@@ -2,6 +2,7 @@ import { FolderOpen, Power, RefreshCw, Wrench } from 'lucide-react';
 import { FieldError, Spinner } from '../../components/ui';
 import type { SettingsPanelProps } from './view';
 import { useT } from '../../i18n/store';
+import '../../i18n/settingsCatalogs';
 
 export function DiagnosticsPanel({ snapshot, actions }: SettingsPanelProps) {
   const { t } = useT();

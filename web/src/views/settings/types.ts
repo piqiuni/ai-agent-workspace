@@ -1,5 +1,7 @@
 import type {
   AgentInfo,
+  DevicePairingRequest,
+  DeviceRegistryResponse,
   DevicePairingDescriptor,
   Host,
   HostProviderAuthMatrix,
@@ -65,6 +67,14 @@ export interface SettingsPanelSnapshot {
   pairingProfiles: readonly string[];
   pairingCode: string;
   pairingCopied: boolean;
+  devicePairingRequests: DevicePairingRequest[];
+  deviceRegistry: DeviceRegistryResponse | null;
+  deviceRegistryBusy: boolean;
+  deviceRegistryError: string;
+  deviceApprovalScopes: Record<string, PairingScopeEntry[]>;
+  deviceApproveFor: string | null;
+  deviceDenyFor: string | null;
+  deviceRevokeFor: string | null;
   remoteEntry: RemoteEntryDescriptor | null;
   remoteEntryError: string;
   gatewayStatus: GatewayStatus | null;
@@ -113,6 +123,16 @@ export interface SettingsPanelActions {
   togglePairingScope: (entry: PairingScopeEntry) => void;
   createPairingIntent: (requestedScope: readonly PairingScopeEntry[]) => void;
   copyPairingCode: () => void;
+  toggleDeviceApprovalScope: (
+    requestId: string,
+    entry: PairingScopeEntry,
+  ) => void;
+  setDeviceApproveFor: (requestId: string | null) => void;
+  setDeviceDenyFor: (requestId: string | null) => void;
+  setDeviceRevokeFor: (deviceId: string | null) => void;
+  approveDeviceRequest: (requestId: string) => void;
+  denyDeviceRequest: (requestId: string) => void;
+  revokeDevice: (deviceId: string) => void;
   onLogicalProjectsChange: (projects: LogicalProject[]) => void;
   onProjectsImported: () => void;
   onNewSession: (projectId: string) => void;

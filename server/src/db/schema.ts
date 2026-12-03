@@ -149,6 +149,61 @@ CREATE INDEX IF NOT EXISTS idx_pairing_requests_nonce
   ON pairing_requests(nonce, submitted_at);
 CREATE INDEX IF NOT EXISTS idx_pairing_requests_transcript
   ON pairing_requests(transcript_hash, submitted_at);
+CREATE TABLE IF NOT EXISTS devices (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  key_fingerprint TEXT NOT NULL,
+  display_label TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('active', 'revoked')),
+  created_at INTEGER NOT NULL,
+  revoked_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_devices_user
+  ON devices(user_id, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_devices_active_fingerprint
+  ON devices(user_id, key_fingerprint)
+  WHERE status = 'active';
+CREATE TABLE IF NOT EXISTS device_keys (
+  id TEXT PRIMARY KEY,
+  device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  alg TEXT NOT NULL,
+  public_key TEXT NOT NULL,
+  key_fingerprint TEXT NOT NULL,
+  key_epoch INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  revoked_at INTEGER,
+  UNIQUE (device_id, key_fingerprint)
+);
+CREATE INDEX IF NOT EXISTS idx_device_keys_device
+  ON device_keys(device_id, key_epoch);
+CREATE TABLE IF NOT EXISTS device_grants (
+  id TEXT PRIMARY KEY,
+  device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  scope_type TEXT NOT NULL CHECK (scope_type IN ('profile', 'provider', 'host')),
+  scope_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  revoked_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_device_grants_device
+  ON device_grants(device_id, scope_type, scope_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_device_grants_active_scope
+  ON device_grants(device_id, scope_type, scope_id)
+  WHERE revoked_at IS NULL;
+CREATE TABLE IF NOT EXISTS device_audit (
+  id TEXT PRIMARY KEY,
+  actor_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  device_id TEXT NOT NULL,
+  request_id TEXT,
+  action TEXT NOT NULL CHECK (action IN ('approve', 'deny', 'revoke')),
+  scope_json TEXT NOT NULL,
+  result TEXT NOT NULL CHECK (result IN ('approved', 'denied', 'revoked')),
+  at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_device_audit_device
+  ON device_audit(device_id, at);
+CREATE INDEX IF NOT EXISTS idx_device_audit_actor
+  ON device_audit(actor_user_id, at);
 CREATE TABLE IF NOT EXISTS agents (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

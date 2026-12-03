@@ -1,7 +1,10 @@
 import {
+  Ban,
+  Check,
   Copy,
   FileDiff,
   FlaskConical,
+  Fingerprint,
   KeyRound,
   Plus,
   ShieldCheck,
@@ -10,16 +13,51 @@ import {
 } from 'lucide-react';
 import { FieldError, IconButton, Spinner } from '../../components/ui';
 import { formatRelative } from '../../lib/format';
-import { describePairingScope, pairingScopeHasEntry } from '../../lib/devicePairing';
+import {
+  auditScopeLabel,
+  boundedDeviceAudit,
+  describePairingScope,
+  deviceGrants,
+  grantScopeEntry,
+  normalizePairingScope,
+  pairingScopeHasEntry,
+  requestScopeLabel,
+} from '../../lib/devicePairing';
 import { PROVIDER_AUTH_LABELS } from '../../lib/providerAuth';
 import { describeRemoteEntryView } from '../../lib/remoteEntry';
 import { PROVIDER_IDS } from '../../../../server/src/contracts.js';
 import type { SettingsPanelProps } from './view';
 import { useT } from '../../i18n/store';
+import '../../i18n/settingsCatalogs';
+
+function DeviceConfirm({ title, fingerprint, scope, busy, cancel, confirm, confirmLabel }: {
+  title: string; fingerprint: string; scope: string; busy: boolean; cancel: () => void; confirm: () => void; confirmLabel: string;
+}) {
+  const { t } = useT(); return (
+    <div className="device-pairing-confirm" role="alertdialog" aria-label={title}>
+      <strong>{title}</strong>
+      <span>{t('settings.security.deviceConfirmationFingerprint')}</span>
+      <code>{fingerprint}</code>
+      <span>{t('settings.security.deviceConfirmationScope')}</span>
+      <code>{scope}</code>
+      <div className="device-pairing-confirm-actions">
+        <button type="button" className="button button--small" autoFocus
+          data-default-action="cancel" onClick={cancel}>
+          {t('common.action.cancel')}
+        </button>
+        <button type="button" className="button button--small button--danger"
+          disabled={busy} onClick={confirm}>
+          {confirmLabel}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
   const { t } = useT();
-  const admin = snapshot.user.role === 'admin';
+  const admin = snapshot.user.role === 'admin'; const deviceRequests = snapshot.devicePairingRequests;
+  const devices = snapshot.deviceRegistry?.devices ?? []; const audit = boundedDeviceAudit(snapshot.deviceRegistry?.audit);
   const remoteEntryView = snapshot.remoteEntry
     ? describeRemoteEntryView(snapshot.remoteEntry, t)
     : null;
@@ -225,6 +263,216 @@ export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
                 </code>
               ) : null}
             </FieldError>
+            {admin ? (
+              <div className="device-pairing-owner">
+                <div className="device-pairing-owner-head">
+                  <Fingerprint size={12} aria-hidden="true" /><h4>{t('settings.security.deviceOwnerApproval')}</h4>
+                  <span>{t('settings.security.devicePendingCount', { count: deviceRequests.length })}</span></div>
+
+                {deviceRequests.length === 0 ? (
+                  <p className="device-pairing-registry-empty">
+                    {snapshot.deviceRegistryBusy
+                      ? t('settings.security.deviceRegistryLoading')
+                      : t('settings.security.deviceRequestsEmpty')}
+                  </p>
+                ) : (
+                  <div className="device-pairing-requests">
+                    {deviceRequests.map((request) => {
+                      const requestedScope = normalizePairingScope(request.requestedScope);
+                      const selectedScope = normalizePairingScope(
+                        snapshot.deviceApprovalScopes[request.id] ?? [],
+                      ).filter((entry) => pairingScopeHasEntry(requestedScope, entry));
+                      const selectedLabel = describePairingScope(selectedScope, snapshot.hosts);
+                      return (
+                        <article className="device-pairing-request" key={request.id}>
+                          <div className="device-pairing-request-head">
+                            <code className="device-pairing-fingerprint">
+                              {request.keyFingerprint}
+                            </code>
+                            <span className="device-pairing-status">{request.status}</span>
+                            <time className="device-pairing-request-time">
+                              {formatRelative(request.submittedAt)}
+                            </time>
+                          </div>
+                          <div className="device-pairing-request-scope">
+                            <span>{t('settings.security.deviceRequestedScope')}</span>
+                            <code>{requestScopeLabel(request, snapshot.hosts)}</code>
+                          </div>
+                          <fieldset className="device-pairing-approval">
+                            <legend>{t('settings.security.deviceApprovalObjects')}</legend>
+                            {requestedScope.length === 0 ? (
+                              <p className="device-pairing-option-empty">
+                                {t('settings.security.deviceNoRequestedObjects')}
+                              </p>
+                            ) : (
+                              requestedScope.map((entry) => (
+                                <label className="device-pairing-option" key={`${entry.type}:${entry.id}`}>
+                                  <input
+                                    type="checkbox"
+                                    data-device-approval="true"
+                                    checked={pairingScopeHasEntry(selectedScope, entry)}
+                                    onChange={() =>
+                                      actions.toggleDeviceApprovalScope(request.id, entry)
+                                    }
+                                  />
+                                  <span className="device-pairing-option-text">
+                                    <span>{t('settings.security.deviceApprovalSelected', {
+                                      scope: describePairingScope([entry], snapshot.hosts),
+                                    })}</span>
+                                  </span>
+                                </label>
+                              ))
+                            )}
+                          </fieldset>
+                          {snapshot.deviceApproveFor === request.id ? (
+                            <DeviceConfirm
+                              title={t('settings.security.deviceApproveConfirmTitle')}
+                              fingerprint={request.keyFingerprint}
+                              scope={selectedLabel || t('settings.security.deviceApprovalRequired')}
+                              busy={snapshot.deviceRegistryBusy || selectedScope.length === 0}
+                              cancel={() => actions.setDeviceApproveFor(null)}
+                              confirm={() => actions.approveDeviceRequest(request.id)}
+                              confirmLabel={t('settings.security.deviceApprove')}
+                            />
+                          ) : snapshot.deviceDenyFor === request.id ? (
+                            <DeviceConfirm
+                              title={t('settings.security.deviceDenyConfirmTitle')}
+                              fingerprint={request.keyFingerprint}
+                              scope={requestScopeLabel(request, snapshot.hosts)}
+                              busy={snapshot.deviceRegistryBusy}
+                              cancel={() => actions.setDeviceDenyFor(null)}
+                              confirm={() => actions.denyDeviceRequest(request.id)}
+                              confirmLabel={t('settings.security.deviceDeny')}
+                            />
+                          ) : (
+                            <div className="device-pairing-request-actions">
+                              <span className="device-pairing-approval-count">
+                                {t('settings.security.deviceApprovalCount', {
+                                  count: selectedScope.length,
+                                })}
+                              </span>
+                              <button
+                                type="button"
+                                className="button button--small"
+                                disabled={
+                                  snapshot.deviceRegistryBusy ||
+                                  selectedScope.length === 0
+                                }
+                                onClick={() => actions.setDeviceApproveFor(request.id)}
+                              >
+                                <Check size={12} aria-hidden="true" />
+                                {t('settings.security.deviceApproveSelected')}
+                              </button>
+                              <button
+                                type="button"
+                                className="button button--small button--ghost"
+                                disabled={snapshot.deviceRegistryBusy}
+                                onClick={() => actions.setDeviceDenyFor(request.id)}
+                              >
+                                <Ban size={12} aria-hidden="true" />
+                                {t('settings.security.deviceDeny')}
+                              </button>
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="device-pairing-owner-head">
+                  <ShieldCheck size={12} aria-hidden="true" /><h4>{t('settings.security.deviceDevices')}</h4>
+                  <span>{devices.length}</span></div>
+                {devices.length === 0 ? (
+                  <p className="device-pairing-registry-empty">
+                    {t('settings.security.deviceDevicesEmpty')}
+                  </p>
+                ) : (
+                  <div className="device-pairing-devices">
+                    {devices.map((device) => {
+                      const grants = deviceGrants(device.grants);
+                      const activeGrants = grants.filter((grant) => !grant.revokedAt);
+                      const activeScope = normalizePairingScope(
+                        activeGrants
+                          .map(grantScopeEntry)
+                          .filter((entry): entry is NonNullable<typeof entry> => entry !== null),
+                      );
+                      const scopeLabel = describePairingScope(activeScope, snapshot.hosts);
+                      return (
+                        <article className="device-pairing-device" key={device.id}>
+                          <div className="device-pairing-device-head">
+                            <span>{device.displayLabel || device.id}</span>
+                            <span className="device-pairing-status">{device.status}</span>
+                          </div>
+                          <code className="device-pairing-fingerprint">
+                            {device.keyFingerprint}
+                          </code>
+                          <div className="device-pairing-request-scope">
+                            <span>{t('settings.security.deviceGrants')}</span>
+                            <code>
+                              {scopeLabel || t('settings.security.deviceGrantsEmpty')}
+                            </code>
+                          </div>
+                          {snapshot.deviceRevokeFor === device.id ? (
+                            <DeviceConfirm
+                              title={t('settings.security.deviceRevokeConfirmTitle')}
+                              fingerprint={device.keyFingerprint}
+                              scope={scopeLabel || t('settings.security.deviceGrantsEmpty')}
+                              busy={snapshot.deviceRegistryBusy}
+                              cancel={() => actions.setDeviceRevokeFor(null)}
+                              confirm={() => actions.revokeDevice(device.id)}
+                              confirmLabel={t('settings.security.deviceRevoke')}
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              className="button button--small button--ghost device-pairing-revoke"
+                              disabled={
+                                snapshot.deviceRegistryBusy || device.status === 'revoked'
+                              }
+                              onClick={() => actions.setDeviceRevokeFor(device.id)}
+                            >
+                              <Ban size={12} aria-hidden="true" />
+                              {t('settings.security.deviceRevoke')}
+                            </button>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="device-pairing-owner-head">
+                  <KeyRound size={12} aria-hidden="true" /><h4>{t('settings.security.deviceAudit')}</h4>
+                  <span>{audit.length}</span></div>
+                {audit.length === 0 ? (
+                  <p className="device-pairing-registry-empty">
+                    {t('settings.security.deviceAuditEmpty')}
+                  </p>
+                ) : (
+                  <ol className="device-pairing-audit">
+                    {audit.map((entry) => {
+                      const scope = auditScopeLabel(entry, snapshot.hosts);
+                      return (
+                        <li key={entry.id}>
+                          <span className="device-pairing-audit-action">
+                            {entry.action}
+                          </span>
+                          <span className="device-pairing-audit-result">{entry.result}</span>
+                          <time>{formatRelative(entry.at)}</time>
+                          {scope ? <code>{scope}</code> : null}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                )}
+                <FieldError>{snapshot.deviceRegistryError}</FieldError>
+              </div>
+            ) : (
+              <p className="device-pairing-note">
+                {t('settings.security.deviceOwnerOnly')}
+              </p>
+            )}
           </>
         ) : snapshot.devicePairingError ? (
           <div className="settings-loading">{snapshot.devicePairingError}</div>

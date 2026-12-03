@@ -32,12 +32,14 @@ import {
   redeemPairingRequest,
 } from "../devicePairing.js";
 import { remoteEntryRouter } from "./remoteEntry.js";
+import { devicesRouter } from "./devices.js";
 import { createCsrfToken, requestUsesHttps, setCsrfCookie } from "../csrf.js";
 import { effectiveRemoteSecurityMode } from "../remoteSecurity.js";
 
 export const authRouter = express.Router();
 
 authRouter.use("/remote-entry", remoteEntryRouter);
+authRouter.use(devicesRouter);
 
 authRouter.get("/device-pairing", requireUser, (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;

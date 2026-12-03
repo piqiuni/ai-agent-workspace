@@ -23,6 +23,7 @@ import { PROVIDER_AUTH_LABELS, providerAuthBadge } from '../../lib/providerAuth'
 import type { Host } from '../../lib/api';
 import { TELEMETRY_LABELS, type SettingsPanelProps, shortVersion } from './view';
 import { useT } from '../../i18n/store';
+import '../../i18n/settingsCatalogs';
 import type { MessageKey } from '../../i18n/types';
 
 const TELEMETRY_KEYS: Record<string, MessageKey> = {

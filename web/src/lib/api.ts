@@ -37,8 +37,33 @@ import { tasksApi } from './api/tasks';
 import { terminalApi } from './api/terminal';
 import { workersApi } from './api/workers';
 
+type DevicesApi = typeof import('./api/devices').devicesApi;
+
+// Device pairing is settings-only. Keep the public barrel stable while loading
+// its endpoints and implementation only when the lazy settings UI calls them.
+const loadDevicesApi = async (): Promise<DevicesApi> =>
+  (await import('./api/devices')).devicesApi;
+
+const lazyDevicesApi: DevicesApi = {
+  devicePairing: (...args) =>
+    loadDevicesApi().then((devices) => devices.devicePairing(...args)),
+  createDevicePairingIntent: (...args) =>
+    loadDevicesApi().then((devices) => devices.createDevicePairingIntent(...args)),
+  devicePairingRequests: (...args) =>
+    loadDevicesApi().then((devices) => devices.devicePairingRequests(...args)),
+  approveDevicePairingRequest: (...args) =>
+    loadDevicesApi().then((devices) => devices.approveDevicePairingRequest(...args)),
+  denyDevicePairingRequest: (...args) =>
+    loadDevicesApi().then((devices) => devices.denyDevicePairingRequest(...args)),
+  devices: (...args) =>
+    loadDevicesApi().then((devices) => devices.devices(...args)),
+  revokeDevice: (...args) =>
+    loadDevicesApi().then((devices) => devices.revokeDevice(...args)),
+};
+
 export const api = {
   ...authApi,
+  ...lazyDevicesApi,
   ...delegationsApi,
   ...hostsApi,
   ...providersApi,

@@ -1,4 +1,12 @@
-import { ApiError, type DevicePairingDescriptor, type Host, type PairingScopeEntry } from './api';
+import {
+  ApiError,
+  type DeviceAuditEntry,
+  type DeviceGrant,
+  type DevicePairingDescriptor,
+  type DevicePairingRequest,
+  type Host,
+  type PairingScopeEntry,
+} from './api';
 import { formatTelemetryExpiry } from './format';
 import type { Translator } from '../i18n/store';
 
@@ -136,21 +144,77 @@ export function pairingScopeHasEntry(
   return scope.some((current) => current.type === entry.type && current.id === entry.id);
 }
 
+export function isExplicitPairingScopeEntry(entry: PairingScopeEntry): boolean {
+  return ['profile', 'provider', 'host'].includes(entry.type) &&
+    typeof entry.id === 'string' && entry.id.trim().length > 0;
+}
+
+/** Keep only concrete, supported object grants; never synthesize a wildcard. */
+export function normalizePairingScope(scope: readonly PairingScopeEntry[] | null | undefined): PairingScopeEntry[] {
+  const seen = new Set<string>();
+  const normalized: PairingScopeEntry[] = [];
+  for (const entry of scope ?? []) {
+    if (!isExplicitPairingScopeEntry(entry)) continue;
+    const key = `${entry.type}:${entry.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    normalized.push({ type: entry.type, id: entry.id });
+  }
+  return normalized.sort((left, right) => left.type === right.type
+    ? left.id.localeCompare(right.id) : left.type.localeCompare(right.type));
+}
+
+export function isPairingScopeSubset(candidate: readonly PairingScopeEntry[], requested: readonly PairingScopeEntry[]): boolean {
+  return normalizePairingScope(candidate).every((entry) => pairingScopeHasEntry(requested, entry));
+}
+
 /** Toggle one explicit object without introducing a global/all sentinel. */
 export function togglePairingScopeEntry(
   scope: readonly PairingScopeEntry[],
   entry: PairingScopeEntry,
 ): PairingScopeEntry[] {
   if (pairingScopeHasEntry(scope, entry)) {
-    return scope.filter(
-      (current) => current.type !== entry.type || current.id !== entry.id,
-    );
+    return normalizePairingScope(scope.filter((current) =>
+      current.type !== entry.type || current.id !== entry.id));
   }
-  return [...scope, entry].sort((left, right) =>
-    left.type === right.type
-      ? left.id.localeCompare(right.id)
-      : left.type.localeCompare(right.type),
-  );
+  return normalizePairingScope([...scope, entry]);
+}
+
+/** Owner selection cannot add anything outside the device's requested scope. */
+export function togglePairingApprovalScope(
+  requested: readonly PairingScopeEntry[],
+  selected: readonly PairingScopeEntry[],
+  entry: PairingScopeEntry,
+): PairingScopeEntry[] {
+  if (!isExplicitPairingScopeEntry(entry) || !pairingScopeHasEntry(requested, entry)) {
+    return normalizePairingScope(selected);
+  }
+  return normalizePairingScope(togglePairingScopeEntry(selected, entry));
+}
+
+export function grantScopeEntry(grant: DeviceGrant): PairingScopeEntry | null {
+  if (grant.scope && isExplicitPairingScopeEntry(grant.scope)) return grant.scope;
+  if (grant.scopeType && grant.scopeId) return { type: grant.scopeType, id: grant.scopeId };
+  return null;
+}
+
+export function deviceGrants(grants: readonly DeviceGrant[] | undefined): DeviceGrant[] {
+  return [...(grants ?? [])];
+}
+
+export function boundedDeviceAudit(audit: readonly DeviceAuditEntry[] | undefined, limit = 12): DeviceAuditEntry[] {
+  return [...(audit ?? [])]
+    .filter((entry) => Number.isFinite(entry.at) && entry.at > 0)
+    .sort((left, right) => right.at - left.at)
+    .slice(0, Math.max(0, limit));
+}
+
+export function auditScopeLabel(entry: DeviceAuditEntry, hosts: readonly Host[]): string {
+  return describePairingScope(normalizePairingScope(entry.scope), hosts);
+}
+
+export function requestScopeLabel(request: DevicePairingRequest, hosts: readonly Host[]): string {
+  return describePairingScope(normalizePairingScope(request.requestedScope), hosts);
 }
 
 /** Readable, bounded summary of object IDs; never substitutes "all". */

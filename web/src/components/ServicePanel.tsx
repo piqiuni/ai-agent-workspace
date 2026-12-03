@@ -4,6 +4,7 @@ import { desktopBridge } from '../lib/desktop';
 import { describeServicePreview } from '../lib/servicePreview';
 import { IconButton } from './ui';
 import { useT } from '../i18n/store';
+import '../i18n/settingsCatalogs';
 
 export function ServicePanel({
   services,

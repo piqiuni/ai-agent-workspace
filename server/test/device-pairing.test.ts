@@ -324,13 +324,12 @@ test("device pairing D0", async (t) => {
     assert.equal(intentRows[0]?.status, "redeemed");
     assert.ok(Number(intentRows[0]?.redeemed_at) > 0);
 
-    const deviceTables = db.db
-      .prepare(
-        `SELECT name FROM sqlite_master
-         WHERE type = 'table' AND name IN ('devices', 'device_keys', 'device_grants')`,
-      )
-      .all();
-    assert.equal(deviceTables.length, 0);
+    for (const table of ["devices", "device_keys", "device_grants", "device_audit"]) {
+      const count = db.db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as {
+        count: number;
+      };
+      assert.equal(Number(count.count), 0);
+    }
 
     const replay = await call("/api/auth/device-pairing/redeem", {
       method: "POST",

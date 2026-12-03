@@ -5,6 +5,8 @@ import {
   ApiError,
   type AgentInfo,
   type DevicePairingDescriptor,
+  type DevicePairingRequest,
+  type DeviceRegistryResponse,
   type Host,
   type HostProviderAuthMatrix,
   type HostTelemetry,
@@ -19,8 +21,11 @@ import { describeDiagnostics } from '../lib/diagnostics';
 import {
   dedupePairingWarnings,
   describeDevicePairingView,
+  isPairingScopeSubset,
+  normalizePairingScope,
   pairingIntentError,
   pairingErrorCodeOf,
+  togglePairingApprovalScope,
   togglePairingScopeEntry,
 } from '../lib/devicePairing';
 import {
@@ -62,6 +67,7 @@ import type {
   SettingsPanelSnapshot,
 } from './settings/types';
 import { getLocale, setLocale, useT } from '../i18n/store';
+import '../i18n/settingsCatalogs';
 
 export function SettingsDrawer({
   user,
@@ -130,6 +136,14 @@ export function SettingsDrawer({
   const [pairingCode, setPairingCode] = useState('');
   const [pairingCopied, setPairingCopied] = useState(false);
   const [pairingBusy, setPairingBusy] = useState(false);
+  const [devicePairingRequests, setDevicePairingRequests] = useState<DevicePairingRequest[]>([]);
+  const [deviceRegistry, setDeviceRegistry] = useState<DeviceRegistryResponse | null>(null);
+  const [deviceRegistryBusy, setDeviceRegistryBusy] = useState(false);
+  const [deviceRegistryError, setDeviceRegistryError] = useState('');
+  const [deviceApprovalScopes, setDeviceApprovalScopes] = useState<Record<string, PairingScopeEntry[]>>({});
+  const [deviceApproveFor, setDeviceApproveFor] = useState<string | null>(null);
+  const [deviceDenyFor, setDeviceDenyFor] = useState<string | null>(null);
+  const [deviceRevokeFor, setDeviceRevokeFor] = useState<string | null>(null);
   const [gatewayStatus, setGatewayStatus] = useState<GatewayStatus | null>(null);
   const [gatewayBusy, setGatewayBusy] = useState(false);
   const [gatewayError, setGatewayError] = useState('');
@@ -339,6 +353,26 @@ export function SettingsDrawer({
     };
   }, []);
 
+  const loadDeviceRegistry = async () => {
+    setDeviceRegistryBusy(true);
+    setDeviceRegistryError('');
+    try {
+      const requests = await api.devicePairingRequests();
+      const registry = await api.devices();
+      setDevicePairingRequests(requests.requests);
+      setDeviceRegistry(registry);
+    } catch (cause) {
+      setDeviceRegistryError(messageOf(cause, t('settings.error.loadDeviceRegistry')));
+    } finally {
+      setDeviceRegistryBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!admin) return;
+    void loadDeviceRegistry();
+  }, [admin]);
+
   const togglePairingScope = (entry: PairingScopeEntry) => {
     setPairingScope((current) => togglePairingScopeEntry(current, entry));
     setDevicePairingError('');
@@ -377,6 +411,72 @@ export function SettingsDrawer({
       setPairingBusy(false);
     }
   };
+
+  const toggleDeviceApprovalScope = (requestId: string, entry: PairingScopeEntry) => {
+    const request = devicePairingRequests.find((current) => current.id === requestId);
+    if (!request) return;
+    setDeviceApprovalScopes((current) => ({
+      ...current,
+      [requestId]: togglePairingApprovalScope(
+        request.requestedScope,
+        current[requestId] ?? [],
+        entry,
+      ),
+    }));
+    setDeviceRegistryError('');
+  };
+
+  const approveDeviceRequest = async (requestId: string) => {
+    const request = devicePairingRequests.find((current) => current.id === requestId);
+    const approvedScope = normalizePairingScope(deviceApprovalScopes[requestId] ?? []);
+    if (
+      !request ||
+      approvedScope.length === 0 ||
+      !isPairingScopeSubset(approvedScope, request.requestedScope)
+    ) {
+      setDeviceRegistryError(t('settings.security.deviceApprovalRequired'));
+      setDeviceApproveFor(null);
+      return;
+    }
+    await changeDevices(
+      () => api.approveDevicePairingRequest(requestId, approvedScope),
+      t('settings.error.approveDeviceRequest'),
+      () => {
+        setDeviceApproveFor(null);
+        setDeviceApprovalScopes((current) => {
+          const next = { ...current };
+          delete next[requestId];
+          return next;
+        });
+      },
+    );
+  };
+
+  const changeDevices = async (write: () => Promise<unknown>, error: string, done: () => void) => {
+    setDeviceRegistryBusy(true);
+    setDeviceRegistryError('');
+    try {
+      await write();
+      done();
+      await loadDeviceRegistry();
+    } catch (cause) {
+      setDeviceRegistryError(messageOf(cause, error));
+    } finally {
+      setDeviceRegistryBusy(false);
+    }
+  };
+
+  const denyDeviceRequest = async (requestId: string) => changeDevices(
+    () => api.denyDevicePairingRequest(requestId),
+    t('settings.error.denyDeviceRequest'),
+    () => setDeviceDenyFor(null),
+  );
+
+  const revokeDevice = async (deviceId: string) => changeDevices(
+    () => api.revokeDevice(deviceId),
+    t('settings.error.revokeDevice'),
+    () => setDeviceRevokeFor(null),
+  );
 
   const copyPairingCode = async () => {
     if (!pairingCode) return;
@@ -609,6 +709,14 @@ export function SettingsDrawer({
     pairingProfiles: [], // No object-level Profile listing exists in the current API.
     pairingCode,
     pairingCopied,
+    devicePairingRequests,
+    deviceRegistry,
+    deviceRegistryBusy,
+    deviceRegistryError,
+    deviceApprovalScopes,
+    deviceApproveFor,
+    deviceDenyFor,
+    deviceRevokeFor,
     remoteEntry,
     remoteEntryError,
     gatewayStatus,
@@ -665,6 +773,13 @@ export function SettingsDrawer({
     togglePairingScope,
     createPairingIntent,
     copyPairingCode,
+    toggleDeviceApprovalScope,
+    setDeviceApproveFor,
+    setDeviceDenyFor,
+    setDeviceRevokeFor,
+    approveDeviceRequest,
+    denyDeviceRequest,
+    revokeDevice,
     onLogicalProjectsChange,
     onProjectsImported: onProjectsImported ?? (() => {}),
     onNewSession,

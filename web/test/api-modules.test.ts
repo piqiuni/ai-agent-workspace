@@ -26,6 +26,7 @@ import type {
   Workspace,
 } from '../src/lib/api';
 import { authApi } from '../src/lib/api/auth';
+import { devicesApi } from '../src/lib/api/devices';
 import { delegationsApi } from '../src/lib/api/delegations';
 import { hostsApi } from '../src/lib/api/hosts';
 import { mediaApi } from '../src/lib/api/media';
@@ -40,6 +41,7 @@ import { workersApi } from '../src/lib/api/workers';
 
 const EXPECTED_METHODS = [
   'me', 'remoteEntry', 'devicePairing', 'createDevicePairingIntent', 'setupStatus',
+  'devicePairingRequests', 'approveDevicePairingRequest', 'denyDevicePairingRequest', 'devices', 'revokeDevice',
   'setup', 'login', 'logout', 'users', 'agents', 'createAgent', 'deleteAgent',
   'createUser', 'deleteUser', 'setUserPassword',
   'delegations', 'delegationReviews', 'createDelegation', 'delegation', 'delegationExecution',
@@ -77,6 +79,7 @@ const EXPECTED_METHODS = [
 
 const MODULES = {
   auth: authApi,
+  devices: devicesApi,
   delegations: delegationsApi,
   hosts: hostsApi,
   media: mediaApi,

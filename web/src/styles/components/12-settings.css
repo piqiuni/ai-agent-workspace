@@ -569,7 +569,8 @@
   background: var(--surface);
 }
 
-.device-pairing-empty {
+.device-pairing-empty,
+.device-pairing-registry-empty {
   margin-top: 6px;
   padding: 8px;
   border: 1px dashed var(--line);
@@ -683,6 +684,41 @@
   margin-top: 8px;
 }
 
+.device-pairing-owner { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin-top: 12px; }
+.device-pairing-owner-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; min-width: 0; padding-top: 5px; border-top: 1px solid var(--line); }
+.device-pairing-owner-head svg { flex: none; color: var(--muted); }
+.device-pairing-owner-head h4 { flex: 1 1 auto; min-width: 0; margin: 0; color: var(--muted); font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0; }
+.device-pairing-owner-head span { flex: none; color: var(--faint); font-family: var(--mono-font); font-size: 9px; }
+.device-pairing-requests,
+.device-pairing-devices { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.device-pairing-request,
+.device-pairing-device { min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }
+.device-pairing-request-head,
+.device-pairing-device-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; min-width: 0; }
+.device-pairing-device-head span:first-child { flex: 1; min-width: 0; color: var(--text); font-size: 11px; overflow-wrap: anywhere; }
+.device-pairing-fingerprint { flex: 1 1 100%; min-width: 0; color: var(--text); font-family: var(--mono-font); font-size: 9px; line-height: 1.45; overflow-wrap: anywhere; }
+.device-pairing-status,
+.device-pairing-request-time { flex: none; color: var(--faint); font-family: var(--mono-font); font-size: 9px; line-height: 1.45; }
+.device-pairing-request-time { color: var(--muted); }
+.device-pairing-request-scope { display: flex; align-items: flex-start; gap: 8px; min-width: 0; margin-top: 4px; color: var(--muted); font-size: 9px; }
+.device-pairing-request-scope span { flex: none; width: 62px; }
+.device-pairing-request-scope code { flex: 1; min-width: 0; color: var(--text); font-family: var(--mono-font); font-size: 9px; line-height: 1.45; overflow-wrap: anywhere; }
+.device-pairing-approval { min-width: 0; margin: 6px 0 0; padding: 0; border: 0; }
+.device-pairing-approval legend { margin: 0 0 3px; padding: 0; color: var(--muted); font-size: 9px; font-weight: 600; text-transform: uppercase; letter-spacing: 0; }
+.device-pairing-request-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; margin-top: 7px; }
+.device-pairing-approval-count { flex: 1 1 auto; min-width: 0; color: var(--muted); font-size: 9px; overflow-wrap: anywhere; }
+.device-pairing-confirm { display: flex; flex-direction: column; gap: 4px; min-width: 0; margin-top: 8px; padding: 8px; border: 1px solid var(--danger-text-soft); border-radius: var(--radius-sm); background: var(--raised); }
+.device-pairing-confirm strong { color: var(--danger-text-soft); font-size: 11px; }
+.device-pairing-confirm span { color: var(--muted); font-size: 9px; }
+.device-pairing-confirm code { min-width: 0; color: var(--text); font-family: var(--mono-font); font-size: 9px; line-height: 1.45; overflow-wrap: anywhere; }
+.device-pairing-confirm-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; min-width: 0; }
+.device-pairing-revoke { margin-top: 7px; }
+.device-pairing-audit { display: flex; flex-direction: column; gap: 5px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.device-pairing-audit li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; min-width: 0; padding: 5px 7px; border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--muted); font-size: 9px; overflow-wrap: anywhere; }
+.device-pairing-audit-action { flex: none; color: var(--text); font-weight: 600; }
+.device-pairing-audit-result { flex: none; color: var(--faint); }
+.device-pairing-audit time,
+.device-pairing-audit code { min-width: 0; font-family: var(--mono-font); overflow-wrap: anywhere; }
 .host-list {
   overflow: hidden;
   border: 1px solid var(--line);

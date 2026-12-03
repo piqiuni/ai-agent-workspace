@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { SETTINGS_GROUPS, type SettingsGroupId } from './groups';
 import { useT } from '../../i18n/store';
+import '../../i18n/settingsCatalogs';
 
 const GROUP_ICONS: Record<SettingsGroupId, LucideIcon> = {
   hosts: Server,

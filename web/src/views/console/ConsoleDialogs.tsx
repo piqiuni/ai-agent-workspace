@@ -9,6 +9,7 @@ import {
 } from '../../lib/api';
 import { desktopBridge, type AttentionSnapshot } from '../../lib/desktop';
 import { useT } from '../../i18n/store';
+import '../../i18n/settingsCatalogs';
 import { LazyPanel } from '../../components/LazyPanel';
 
 type Setter<T> = Dispatch<SetStateAction<T>>;

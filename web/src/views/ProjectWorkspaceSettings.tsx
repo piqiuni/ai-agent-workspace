@@ -42,6 +42,7 @@ import {
 } from '../lib/workspaceVerification';
 import { FieldError, IconButton, Spinner } from '../components/ui';
 import { useT } from '../i18n/store';
+import '../i18n/settingsCatalogs';
 
 interface WorkspaceDraft {
   projectId: string;

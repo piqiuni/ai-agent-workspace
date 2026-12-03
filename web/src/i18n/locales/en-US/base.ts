@@ -4,7 +4,6 @@ import { common } from './common';
 import { composer } from './composer';
 import { console } from './console';
 import { rail } from './rail';
-import { settings } from './settings';
 import { workspace } from './workspace';
 
 export const enUSBase: Partial<Catalog> = {
@@ -14,5 +13,4 @@ export const enUSBase: Partial<Catalog> = {
   ...auth,
   ...rail,
   ...workspace,
-  ...settings,
 };

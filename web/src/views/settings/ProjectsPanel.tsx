@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { LazyPanel } from '../../components/LazyPanel';
 import type { SettingsPanelProps } from './view';
 import { useT } from '../../i18n/store';
+import '../../i18n/settingsCatalogs';
 
 export function ProjectsPanel({ snapshot, actions }: SettingsPanelProps) {
   const { t } = useT();

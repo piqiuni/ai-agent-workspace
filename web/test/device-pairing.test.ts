@@ -9,6 +9,9 @@ import {
   type DevicePairingDescriptor,
 } from '../src/lib/api';
 import {
+  isPairingScopeSubset,
+  normalizePairingScope,
+  togglePairingApprovalScope,
   describeDevicePairingView,
   describePairingScope,
   pairingErrorCodeOf,
@@ -148,6 +151,42 @@ test('scope selection stays explicit and never becomes an all sentinel', () => {
   ]), 'host:Studio, provider:codex');
 });
 
+test('owner approval can only select requested objects', () => {
+  const requested = [
+    { type: 'host', id: 'host-a' },
+    { type: 'provider', id: 'codex' },
+  ];
+  const selected = togglePairingApprovalScope(requested, [], requested[0]!);
+  assert.deepEqual(selected, [requested[0]]);
+  assert.deepEqual(
+    togglePairingApprovalScope(requested, selected, { type: 'host', id: 'host-b' }),
+    selected,
+    'a host outside the request cannot be added',
+  );
+  assert.deepEqual(
+    togglePairingApprovalScope(
+      requested,
+      selected,
+      { type: 'global' as never, id: '*' },
+    ),
+    selected,
+    'a global sentinel cannot be added',
+  );
+  assert.equal(isPairingScopeSubset(selected, requested), true);
+  assert.equal(
+    isPairingScopeSubset([...selected, { type: 'provider', id: 'other' }], requested),
+    false,
+  );
+  assert.deepEqual(
+    normalizePairingScope([
+      ...requested,
+      { type: 'secret_bundle' as never, id: 'all' },
+      { type: 'host', id: 'host-a' },
+    ]),
+    requested,
+  );
+});
+
 test('HubClient reads and creates pairing intents on the existing auth route', async () => {
   const calls: string[] = [];
   let postBody: unknown = null;
@@ -195,5 +234,74 @@ test('HubClient reads and creates pairing intents on the existing auth route', a
   assert.equal(blocked.state, 'blocked');
   assert.equal(pending.state, 'pending_confirmation');
   assert.equal(pending.pending?.code, 'created-pairing-code');
+  configureHubClient(createHubClient());
+});
+
+test('owner registry reads and writes use explicit scopes with CSRF retry', async () => {
+  const calls: string[] = [];
+  const approveBodies: unknown[] = [];
+  const writeHeaders: Array<string | null> = [];
+  const json = (value: unknown, status = 200) =>
+    new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
+  const request = {
+    id: 'request-a',
+    deviceId: 'dev:v1:test',
+    displayLabel: 'Device test',
+    keyFingerprint: 'fingerprint-a',
+    requestedScope: [{ type: 'host', id: 'host-a' }, { type: 'provider', id: 'codex' }],
+    submittedAt: 2_000,
+    expiresAt: 602_000,
+    status: 'pending_owner_confirmation',
+  };
+  const device = {
+    id: 'dev:v1:test',
+    keyFingerprint: 'fingerprint-a',
+    displayLabel: 'Device test',
+    status: 'active',
+    createdAt: 3_000,
+    revokedAt: null,
+    grants: [{ id: 'grant-a', scopeType: 'host', scopeId: 'host-a', createdAt: 3_000, revokedAt: null }],
+  };
+  configureHubClient(createHubClient({
+    fetcher: async (url, init) => {
+      const path = new URL(String(url), 'http://hub.test').pathname;
+      const method = init?.method ?? 'GET';
+      calls.push(`${method} ${path}`);
+      if (path === '/api/auth/csrf') return json({ token: 'csrf-owner' });
+      if (path === '/api/auth/device-pairing/requests/request-a/approve') {
+        const header = new Headers(init?.headers).get('X-CSRF-Token');
+        writeHeaders.push(header);
+        approveBodies.push(JSON.parse(String(init?.body)));
+        return header
+          ? json({ requestId: 'request-a', status: 'approved' })
+          : json({ error: 'csrf required', code: 'csrf_token_invalid' }, 403);
+      }
+      if (method === 'POST') {
+        writeHeaders.push(new Headers(init?.headers).get('X-CSRF-Token'));
+        return json({ ok: true });
+      }
+      return path === '/api/auth/device-pairing/requests'
+        ? json({ requests: [request] })
+        : json({ devices: [device], audit: [], auditLimit: 100 });
+    },
+  }));
+
+  const requests = await api.devicePairingRequests();
+  const registry = await api.devices();
+  assert.equal(requests.requests[0]?.keyFingerprint, 'fingerprint-a');
+  assert.equal(registry.devices[0]?.grants?.[0]?.scopeId, 'host-a');
+  const approvedScope = [{ type: 'host', id: 'host-a' }];
+  await api.approveDevicePairingRequest('request-a', approvedScope);
+  await api.denyDevicePairingRequest('request-a');
+  await api.revokeDevice('dev:v1:test');
+  assert.deepEqual(calls, [
+    'GET /api/auth/device-pairing/requests', 'GET /api/auth/devices',
+    'POST /api/auth/device-pairing/requests/request-a/approve', 'GET /api/auth/csrf',
+    'POST /api/auth/device-pairing/requests/request-a/approve',
+    'POST /api/auth/device-pairing/requests/request-a/deny',
+    'POST /api/auth/devices/dev%3Av1%3Atest/revoke',
+  ]);
+  assert.deepEqual(approveBodies, [{ approvedScope }, { approvedScope }]);
+  assert.deepEqual(writeHeaders, [null, 'csrf-owner', 'csrf-owner', 'csrf-owner']);
   configureHubClient(createHubClient());
 });

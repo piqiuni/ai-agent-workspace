@@ -1,4 +1,8 @@
 mod attention;
+mod device_challenge;
+mod device_identity;
+mod device_pairing;
+mod device_types;
 mod gateway;
 mod job;
 
@@ -113,7 +117,11 @@ pub fn run() {
             attention::attention_snapshot,
             attention::set_attention_muted,
             attention::acknowledge_attention_completions,
-            attention::consume_activity_open
+            attention::consume_activity_open,
+            device_pairing::device_identity_status,
+            device_pairing::device_pairing_redeem,
+            device_pairing::device_pairing_probe,
+            device_challenge::device_sign_challenge
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {

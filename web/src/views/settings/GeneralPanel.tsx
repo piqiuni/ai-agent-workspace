@@ -4,6 +4,7 @@ import { FONT_PRESETS, THEME_MODES } from '../../lib/prefs';
 import { shortId } from '../../lib/format';
 import type { SettingsPanelProps } from './view';
 import { useT } from '../../i18n/store';
+import '../../i18n/settingsCatalogs';
 import type { MessageKey } from '../../i18n/types';
 
 const FONT_LABELS: Record<string, MessageKey> = {

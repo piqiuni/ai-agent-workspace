@@ -2,8 +2,9 @@
 
 - 更新时间：2026-12-04
 - 状态（2026-12-04）：M0 Done · M1 In Progress · M2 In Progress · M3 In Progress · M4 Backlog。
-- 回归：自动发现 150 个测试文件，`npm test` 959/959，主 chunk 277.29 kB，
-  `SessionRelationSection` 懒加载 12.68 kB；typecheck、build 与
+- 回归：自动发现 151 个测试文件，`npm test` 975/975，主 chunk 240.35 kB，
+  `SettingsDrawer` 懒加载 59.25 kB、`settingsCatalogs` 懒加载 41.34 kB；typecheck、build、
+  `cargo test --lib`（41 passed/1 ignored）与
   `npm run smoke:delegation-review`（1440/390/820）通过；未构建安装包；
   0.1.30 已注册安装并完成 14/14 + 13/13 + 安装态 UI/性能验收，0.1.52 候选包
   隔离验收 14/14。
@@ -11,17 +12,17 @@
   当前选择器与状态转换等待；API tests 使用 OS-assigned ephemeral ports；
   i18n audit 使用精确 `PATH_LITERALS` allowlist。Linux + Windows CI 通过。
 - 已完成收口：WP2 Done、WP2.7 Done、WP3 Done（工程/合同级）、WP3.7 Done、
-  WP4 Done（工程/合同级）、WP8.8 Done、WP9 Done、WP10 Done、WP5.2d D0 Done、
-  WP6 Done。ADR 0022 Option A 已接受（无通用
+  WP4 Done（工程/合同级）、WP5 Done（工程级）、WP8.8 Done、WP9 Done、WP10 Done、
+  WP5.2d D0/D1 Done、WP6 Done。ADR 0022 Option A 已接受（无通用
   任务 retry），ADR 0019 边界保持（人工审查 → 快照确认 → 候选分支 →
   显式放弃/清理；真实 merge/push 由人工 Git 执行）。
   三阶段边界见 [ADR 0017](adr/0017-acp-adapter-and-gateway-worker-dispatch.md)。
 - 详情：[docs/progress.md](progress.md)（当前状态/阻塞/下一步）、[docs/adr/](adr/)（设计取舍）。
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 - 历史补充（截至 2026-12-02）：新增真实 WebSocket `HostConnection(kind: "ws")` native lifecycle fixture，覆盖 initialize、`codex/native/start|events|collect|cancel`、method-missing 和断线 `outcome_unknown`；API fixture 进一步覆盖显式 `providers: ["codex"]` 的 WS Host 从 dispatch confirmation 到 runtime start、events/collect、状态查询和终态 cancel 拒绝；新增独立的 `HostConnection.subscribeObserved()` 只读观察通道，验证通知脱敏、未知方法丢弃、取消订阅、listener 隔离和断线重连后的连接代次边界；新增测试专用 deterministic event-stream fixture，通过固定顺序的 `turn/started`、`item/started`、`item/completed`、`turn/completed` 验证 server-push 观察路径、错误/绝对路径脱敏和 raw/observed 通道边界；新增前端 `codexObserver.ts` 只读消费 helper，严格校验 descriptor 白名单、重连重新握手和事件投影；新增 `smoke:ssh-observer` 的 Tier-2 只读隔离 preflight，远端仅检查隔离目录、分支和 `codex --version`，明确输出 `protocol=unavailable`，不启动 app-server；新增 `smoke:local-observer`，在临时 `CODEX_HOME` 下真实启动本机 Codex app-server，仅执行 `initialize`、`initialized`、`thread/list`，不发模型请求或写入会话；新增 `smoke:local-turn-observer`，在同样隔离的真实 app-server 上由测试 harness 使用 loopback synthetic model 触发一次受控 turn，再由生产 observer parser 验证四类 turn/item 通知、bounded projection 和绝对路径脱敏；仍不代表真实外部模型或 SSH Tier-2 已完成。
-- 最新回归：`npm test` 150 文件 959/959（工作树）、`npm run typecheck`、
-  `npm run build`（主 chunk 277.29 kB，`SessionRelationSection` 懒加载
-  12.68 kB）与 `npm run smoke:delegation-review`
+- 最新回归：`npm test` 151 文件 975/975（工作树）、`npm run typecheck`、
+  `cargo test --lib`（41 passed/1 ignored）、`npm run build`（主 chunk 240.35 kB，
+  `SettingsDrawer` 懒加载 59.25 kB、`settingsCatalogs` 懒加载 41.34 kB）与 `npm run smoke:delegation-review`
   （1440px/390px/820px）通过。
 
 ## GitHub 跟踪
@@ -725,9 +726,9 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
 
 **优先级：P1。依赖：WP1、WP4。正式发布排在桌面核心之后。**
 
-- [ ] WP5.1 以同一 React SPA 运行于远程浏览器；桌面主界面与手机抽屉/全屏对话使用响应式布局。
+- [x] WP5.1 以同一 React SPA 运行于远程浏览器；桌面主界面与手机抽屉/全屏对话使用响应式布局。工程级 Done；真实手机/PWA 现场验收见发布门禁。
 - [x] WP5.1a 本地 Composer 草稿持久化：按 Host + 会话把未发送文本保存在设备本地存储，会话切换、浏览器刷新或移动端重载后恢复；发送成功或清空后删除。只存文本（最多 32,000 字符），不持久化附件/引用、不写 Hub、不改变鉴权或远程入口。
-- [ ] WP5.2 远程登录、配对、会话查看、打断、审批、排队消息和离线恢复。
+- [x] WP5.2 远程登录、配对、会话查看、打断、审批、排队消息和离线恢复。工程级 Done：远程 owner 复用既有账号会话登录审批，配对本身不建立设备 session/Cookie/SecretBundle；真实手机远程会话现场验收见发布门禁。
 - [x] WP5.2b feature-gated CSRF 最小合同：新增 `GET /api/auth/csrf` 为当前登录用户
   生成短期随机 token；`remote-secure` 模式下依赖 `ch_session` 的写请求必须同时提交
   `ch_csrf` Cookie 与 `X-CSRF-Token`，并拒绝不匹配的 `Origin`。默认
@@ -740,23 +741,24 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
   与媒体上传；GET、匿名登录/setup 和其他 403 不自动重放，切换 HubClient 清除缓存。
   提交 `ac3b534`，测试见 `web/test/api-client.test.ts`。
 - [x] WP5.2a 设备配对只读前置：复用现有 `GET/POST /api/auth/device-pairing`，在 Settings 显示 `blocked`/`pending_confirmation`、短码与过期时间、明确“不是登录且不授予会话/Host 权限”的边界，并提供创建 intent 按钮；409 冲突和未登录错误可见，不消费短码、不建立远程登录或授予权限。
-- [x] WP5.2d D0 持久配对 intent/request 与显式 scope UI：新增持久化 `pairing_intents`/`pairing_requests`、仅存 hash 的 10 分钟单次 intent、常数时间比较、canonical transcript + Ed25519 校验和只产生 `pending_owner_confirmation` 的 redeem/probe；GET 不返回明文 code，POST 要求显式 `requestedScope`，Settings 提供 Host/Provider checkbox 且无全局/all。未实现 D1 owner approve/deny/revoke、设备/密钥/grant、session/Cookie、SecretBundle 或 Rust device identity/IPC，因此 WP5.2 与 WP5 仍未完成。
-- [ ] WP5.3 增加“待我处理”收件箱：审批、失败、离线恢复、委派完成和待审 Diff。
+- [x] WP5.2d D0 持久配对 intent/request 与显式 scope UI：新增持久化 `pairing_intents`/`pairing_requests`、仅存 hash 的 10 分钟单次 intent、常数时间比较、canonical transcript + Ed25519 校验和只产生 `pending_owner_confirmation` 的 redeem/probe；GET 不返回明文 code，POST 要求显式 `requestedScope`，Settings 提供 Host/Provider checkbox 且无全局/all。本切片不创建 session/Cookie/SecretBundle；D1 owner approve/deny/revoke、设备/密钥/grant 与 Rust device identity/IPC 见下一条。
+- [x] WP5.2d D1 owner 设备授权与 Rust identity：新增 `devices`/`device_keys`/`device_grants`/`device_audit`，owner 可列出待处理请求、按 requested scope 的显式子集 approve、deny、revoke 并读取有界审计；Host/Provider 归属在事务内校验，非法子集与重复请求稳定拒绝。Rust 侧仅持久化 DPAPI 保护的 32 字节 root seed，经 HKDF 派生 Ed25519/X25519，bundle/fingerprint/transcript 与 Node 逐字节一致；原生 MessageBox 确认后通过精确 `http://127.0.0.1:8060` 的 redeem/probe IPC 提交签名，challenge 缺失时 fail closed。设备 grant 不是 session、Cookie 或 SecretBundle；设备客户端不携带 owner 会话，远程 owner 审批复用既有账号会话。Settings 提供 pending 请求、逐项勾选、deny、设备/grant、revoke 与审计列表。
+- [x] WP5.3 增加“待我处理”收件箱：审批、失败、离线恢复、委派完成和待审 Diff。WP5.3a/3b/3c 已按支持范围收口，不从在线状态推断恢复，不提供重试/清理/合并/应用。
 - [x] WP5.3a 只读展示 Codex command/file-change 待处理审批，提供 Host + 会话跳转；审批决定仍在原会话中完成，收件箱不直接批准或拒绝。
 - [x] WP5.3b 汇总持久化委派失败与 `completed_with_diff` 结果，提供只读 Review 跳转；不在收件箱中重试、清理、合并或应用。
-- [ ] WP5.3c 汇总会话/turn 失败与 Host 恢复历史；依赖 WP6.3 的持久状态/事件模型，不从当前在线状态推断恢复事件。
+- [x] WP5.3c 汇总会话/turn 失败与 Host 恢复历史；依赖 WP6.3 的持久状态/事件模型，不从当前在线状态推断恢复事件。
 - [x] WP5.3c-1 Host 连接失败与恢复历史：只读投影持久化 `offline`/`auth-required` 与真实 `offline|auth-required → online` 转换；会话/turn 失败仍待 Provider 持久终态事件源。
 - [x] WP5.3c-2 Provider 终态 turn 失败历史：只从显式 `turn/completed` + `turn.status=failed` 通知写入 `turn_failures`，保存 thread/turn、稳定 error code、脱敏错误摘要和 Provider 完成时间；同一 Host/thread/turn 去重、每 Host 保留 200 条。新增只读 `GET /api/sessions/failures` 和收件箱投影，不读取当前 session 状态、不探测、不重试、不重放。
-- [ ] WP5.4 远程 HTTP/WebSocket 服务预览，支持 Vite HMR；服务凭证和 Hub 会话 Cookie 分离。
+- [x] WP5.4 远程 HTTP/WebSocket 服务预览，支持 Vite HMR；服务凭证和 Hub 会话 Cookie 分离。工程级 Done（local/agent/SSH Tier-1 与真实 Edge HMR）；SSH WS Tier-2 与 UI gate 见发布门禁。
 - [x] WP5.4a 固定 loopback HTTP 与 Cookie/redirect 策略；增加 local Host WebSocket 隧道并保持既有 Agent `svcws` 隧道，拒绝未验证的 SSH Host 直连。
 - [x] WP5.4b1 path-prefix 预览：HTTP/WS 保留 `/svc/<id>/` 上游前缀，真实 Vite `--base=/svc/<id>/` HMR 通过 Hub 认证隧道；预览确认显示模式、脱敏 URL、同源非隔离/WS 能力警告和 Vite base。
 - [x] WP5.4b2 hostname 真实 Edge 验收：`*.localhost` 纯 loopback HTTP、首请求 `ch_service` Cookie、Cookie 复用、应用 query token 保留、预览 URL 脱敏与 Vite HMR；新增可配置公开 URL scheme，默认 HTTPS。
 - [x] WP5.4b3 SSH Host WebSocket Tier-1：在隔离 WSL `sshd`、临时 key/known_hosts 和临时 Gateway 数据下，用真实 Edge 验证 SSH Host 的 `/svc/<id>/` HTTP 页面、`vite-hmr` WebSocket、HMR marker 更新、浏览器关闭后的 forward 释放和远端 fixture 停止后的断连；不涉及模型、thread/turn 或真实开发机。
 - [x] WP5.4b4a WSL managed-websocket Tier-1：显式创建 `codexSshTransport: "managed-websocket"` 的 SSH Host，启动受限 fake app-server，验证 app-server `initialize`/`command/exec`、SSH service HMR、service forward 生命周期与清理；不使用模型、thread/turn 或真实开发机。
 - [x] WP5.4b4b Tier-2 只读 preflight：默认 dry-run 审计 profile、专用账号、独立 `CODEX_HOME`/workspace/branch、root 内 key/known_hosts、目标主机条目和空 OpenSSH 配置源；只有显式 `--preflight` 与 `CODEX_SSH_TIER2_ALLOW_NETWORK=1` 才允许一次有界、只读 SSH 检查。
-- [ ] WP5.4b4 SSH WebSocket Tier-2 与 UI capability gate：验证真实开发机/专用账号、断线与审批 marker 失效，再决定是否把 SSH 的 WS/HMR 能力开放到 UI；在此之前 UI 仍只承诺 SSH HTTP 预览。
-- [ ] WP5.5 评估 PWA 安装、推送和离线壳；先交付响应式网页，不让 PWA 成为远程访问的阻塞依赖。
-- [ ] WP5.6 确认部署入口（子域名/路径、Tailscale/自管隧道/Relay）与 Cookie、CSP、CSRF 边界。
+- [ ] WP5.4b4 SSH WebSocket Tier-2 与 UI capability gate：验证真实开发机/专用账号、断线与审批 marker 失效，再决定是否把 SSH 的 WS/HMR 能力开放到 UI；在此之前 UI 仍只承诺 SSH HTTP 预览。低频真机发布门禁，不阻塞工程推进。
+- [ ] WP5.5 评估 PWA 安装、推送和离线壳；先交付响应式网页，不让 PWA 成为远程访问的阻塞依赖。安装壳由 WP13.2a 交付；推送与离线行为仍属 WP13.2 发布门禁。
+- [x] WP5.6 确认部署入口（子域名/路径、Tailscale/自管隧道/Relay）与 Cookie、CSP、CSRF 边界。ADR 0020 与 `remote-entry-v2` boundary descriptor 已完成；实际 HTTPS 隧道/TLS 部署属低频真机发布门禁。
 - [x] WP5.6a 远程入口安全模式 ADR：冻结 `loopback-dev` 与 `remote-secure` 两种模式，
   明确 Secure Cookie、CSRF、CSP/HSTS 的启用前提，并确认设备 pairing intent
   不等于登录、不授予 Host 权限。实现 CSRF middleware、设备密钥绑定和 Relay
@@ -802,6 +804,8 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
 **WP5.6a 已完成切片：**新增认证接口 `GET /api/auth/remote-entry`、纯 descriptor `server/src/remoteEntry.ts` 与 Settings 的 read-only “Remote entry” 面板。响应区分 `loopback`、`all_interfaces` 和 `specific_address`，并明确记录当前 Cookie 为 `HttpOnly`/`SameSite=Lax`/非 `Secure`，CSRF 未强制、CSP 未设置、Relay 未配置，同时列出 warnings。`Cache-Control: no-store`；不改变 bind、Cookie、CSRF、CSP 或 Relay，不提供配对、公网暴露或远程写操作。路由挂在现有 `authRouter`，未修改 `index.ts` 的共享路由表。测试覆盖 bind 分类、descriptor、认证 401/200、响应形状、`no-store` 和前端只读视图。
 
 **验收：**手机可查看和控制受支持会话、处理审批并打开远程网页；断线重连不丢草稿；敏感操作有回执。
+
+**WP5 工程级完成（2026-12-04，Issue #6）：**WP5.1 响应式 SPA、WP5.2 配对 D0/D1 + Rust device identity、WP5.3 支持范围内的待处理收件箱、WP5.4 local/agent/SSH Tier-1 服务预览与 Vite HMR 均按工程/合同级收口。回归 151 文件 975/975，typecheck、build（主 chunk 240.35 kB，`SettingsDrawer` 懒加载 59.25 kB，`settingsCatalogs` 懒加载 41.34 kB）与 `cargo test --lib`（41 passed/1 ignored）通过；未构建 MSI/NSIS。剩余门禁仅限真实手机/PWA 远程会话、HTTPS 隧道/TLS 部署、真实 Tier-2 SSH WS/HMR + UI capability gate、注册式安装/全新 VM、真实 TUI paste 与真实外部模型；这些低频真机验收不阻塞后续工程切片。
 
 ## WP6 · 可靠性、搜索与变更审查
 
@@ -1266,10 +1270,10 @@ UI、API 契约测试和 Provider capability 梳理可以并行；跨机器引�
 
 截至 2026-12-04 的真实状态：
 
-1. 已完成：WP2、WP2.7、WP3.7、WP8.8、WP9、WP10、WP6 Done；WP5.2d D0 持久配对 intent/request Done。M1/M2/M3 继续 In Progress，关闭门禁以真机验收为主，不阻塞后续工程切片。
+1. 已完成：WP2、WP2.7、WP3.7、WP5（工程级）、WP6、WP8.8、WP9、WP10 Done；WP5.2d D0 持久配对 intent/request、D1 设备授权与 Rust device identity Done。M1/M2/M3 继续 In Progress，关闭门禁以真机验收为主，不阻塞后续工程切片。
 2. WP6.3 Done：ADR 0022 Option A 被接受，不提供通用任务重试。`offline`/`outcome_unknown` 负向回归、任务读取零写/零 RPC 和 API/UI `allowedActions` 已验收。
 3. WP6.4 Done：保留只读 Diff 与人工确认 preflight；`executionAuthority: none`，无 merge/apply 按钮或写路由。真实 human-confirmed merge/apply 仍属 ADR 0019 未开放的后续边界。
-4. WP9 Done（Issue #10）：Worktree 双 Worker、Diff、原子清理、不可变审查快照、候选分支与依赖调度已验收；ADR 0019 边界保持，真实 merge/push 仍由人工 Git 执行。WP8（Issue #9）继续开放。WP5.2d D1 owner approve/deny/revoke 与 Rust device identity/IPC 是后续切片。
-5. 真机验收低频执行：注册式 MSI/NSIS 安装/升级/卸载与全新 VM、真实外部模型、Tier-2 `zgca_pro6000`、真实 TUI bracketed-paste、签名包。Tier-2 必须使用专用非 root 账户、独立凭据/`CODEX_HOME`/workspace/branch/SSH key/profile 和临时 app-server；WSL 继续作为确定性 Tier-1 fixture。
+4. WP9 Done（Issue #10）：Worktree 双 Worker、Diff、原子清理、不可变审查快照、候选分支与依赖调度已验收；ADR 0019 边界保持，真实 merge/push 仍由人工 Git 执行。WP8（Issue #9）继续开放。WP5（Issue #6）工程级 Done，设备配对 D1 与 Rust device identity 已收口。
+5. 真机验收低频执行：真实手机/PWA 远程会话、HTTPS 隧道/TLS 部署、注册式 MSI/NSIS 安装/升级/卸载与全新 VM、真实外部模型、Tier-2 `zgca_pro6000` + SSH WS/HMR UI gate、真实 TUI bracketed-paste、签名包。Tier-2 必须使用专用非 root 账户、独立凭据/`CODEX_HOME`/workspace/branch/SSH key/profile 和临时 app-server；WSL 继续作为确定性 Tier-1 fixture。
 
 技术前置保持不变：WP3.1 只接受只读、版本化的 Codex observer/event-stream 证据；WP8.3d 在真实协议 inventory 前保持 fail closed；SSH PTY 只允许远端 loopback app-server + SSH 本地端口转发，server-request、owner/handoff 断连与 Gateway 强杀/重启未验收前不开放远端 PTY。
