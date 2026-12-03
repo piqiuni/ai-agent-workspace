@@ -10,17 +10,23 @@
 | M3 · 跨 CLI 编排 | In Progress | 只读 `@` 引用、委派审查/队列投影、runtime 合同与受限入口已实现；ACP、真实 Provider event stream、自动调度与 acceptance runner 未接。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 回归：自动发现 121 个测试文件，`npm test` 779/779，主 chunk 387.06 kB 无 >500 kB 警告、typecheck、build 通过；Windows 0.1.38 候选包隔离验收 14/14。
-- 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。0.1.38 候选包（MSI `7b0f6f3b…` / NSIS `f7f39255…`）已在独立 worktree 构建并 14/14，未做注册安装；该包对应 `6d1dc36`，包含 WP9.2 写权限与并行 Worktree。
+- 回归：自动发现 122 个测试文件，`npm test` 787/787，主 chunk 389.22 kB 无 >500 kB 警告、typecheck、build 通过；Windows 0.1.39 候选包隔离验收 14/14。
+- 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。0.1.39 候选包（MSI `ae24c33a…` / NSIS `069380cb…`）已在独立 worktree 构建并 14/14，未做注册安装；该包对应 `df4501e`，包含 WP10.2 per-user MEMORY.md。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
-- 下一步：WP10.2 用户级 `MEMORY.md` 索引 Done；继续 **WP10.3 记忆修订/过期治理** 与 **WP5 远程入口安全（CSRF/CSP/绑定）**，均为移动/远程使用前的高优先级。
+- 下一步：WP10.1/10.2/10.3/10.4/10.5 显式合同 Done；WP10 整体仍 In Progress（缺少记忆回滚历史）。继续 **WP5 远程入口安全（CSRF/CSP/绑定）** 与 WP10 回滚切片。
 - 详情与设计取舍：待办见 [development-plan.md](development-plan.md)，原因见 [docs/adr](adr/)。
 
 ## 最近进度
 
 （以下保留最新 20 条原始记录；更早记录见文末归档。）
+
+- 2026-12-04 WP10.3 条目级过期标记：
+  - 新增 `stale-intent` / `stale-apply`：只改指定条目的 `status: stale` 与可选
+    `stale-reason`，正文/邻居条目按原字节保留（含 CRLF）；confirm+baselineHash、
+    幂等、越界/符号链接/跨用户拒绝；UI Workspace memory 面板显式确认。
+  - 验证：122 文件 787/787、typecheck、build（主包 389.22 kB）。
 
 - 2026-12-04 WP10.2 per-user `MEMORY.md` 索引：
   - `CODEX_HUB_DATA/memory/users/<hash>/MEMORY.md`，只引用项目/Host/Workspace/

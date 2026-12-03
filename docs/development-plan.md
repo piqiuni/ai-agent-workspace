@@ -995,7 +995,7 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
 
 **优先级：P2。依赖：WP2、WP8。**
 
-- [ ] WP10.1 区分项目规则 `AGENTS.md` 与事实/决策记忆 `PROJECT_MEMORY.md`。
+- [x] WP10.1 区分项目规则 `AGENTS.md` 与事实/决策记忆 `PROJECT_MEMORY.md`。
 - [x] WP10.1a 只读记忆 descriptor：三类 authority 分开，路径只绑定当前 `verified` Workspace root；`AGENTS.md`/`PROJECT_MEMORY.md` 本地与 SSH 有界读取，WS/Agent 明确 `platform_unsupported`。
 - [x] WP10.2 建立用户级 `MEMORY.md` 索引，链接到项目级记忆；只在任务相关时按需检索。
 - [x] WP10.2c 跨项目只读记忆索引：`GET /api/memory/index` 只扫当前用户、enabled
@@ -1006,8 +1006,12 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
 - [x] WP10.2b Workspace Settings 只读 memory 面板：已验证 Workspace 可查看
   `AGENTS.md`/`PROJECT_MEMORY.md` 的文档状态、provenance、stale 标记和 diagnostics；
   未验证 Workspace 保持不可读，未新增写权限。提交 `5f3abf1`。
-- [ ] WP10.3 记忆条目带来源、日期和适用范围；过期内容可标记并由用户修订。
+- [x] WP10.3 记忆条目带来源、日期和适用范围；过期内容可标记并由用户修订。
 - [x] WP10.3a 条目 provenance 合同：`source`/`date`/`applies-to` 必需，支持 `status: stale` 与 `stale-reason`；缺字段或非法日期进入 diagnostics，不伪装为可用记忆。
+- [x] WP10.3b 条目级过期标记：`stale-intent` 只产生 diff/blocked intent，
+  `stale-apply` 要求 confirm+baselineHash，仅改该条目的 `status: stale` 与
+  可选 `stale-reason`，正文/邻居条目按原字节保留（含 CRLF）；幂等/越界/
+  符号链接/跨用户拒绝。UI 在 Workspace memory 面板显式确认。
 - [x] WP10.2d per-user `MEMORY.md` 索引：`CODEX_HUB_DATA/memory/users/<hash>/MEMORY.md`
   只引用项目记忆（项目/Host/Workspace/entry id/date/reference），不复制正文；
   只扫描当前用户 enabled Host + verified Workspace。显式 diff-intent/confirm

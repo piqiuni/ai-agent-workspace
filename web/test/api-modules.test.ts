@@ -59,6 +59,7 @@ const EXPECTED_METHODS = [
   'deleteProject', 'importProjects', 'createWorkspace', 'updateWorkspace', 'verifyWorkspace',
   'deleteWorkspace',
   'workspaceMemory', 'memoryIndex', 'workspaceMemoryDiffIntent', 'workspaceMemoryApply',
+  'workspaceMemoryEntryStaleIntent', 'workspaceMemoryEntryStaleApply',
   'userMemoryIndex', 'userMemoryIndexDiffIntent', 'userMemoryIndexApply',
   'files', 'fileText', 'mountMedia', 'legacyFileText', 'uploadMedia',
   'exec', 'reconcileCodexInput', 'startCodexTerminal', 'stopCodexTerminal',

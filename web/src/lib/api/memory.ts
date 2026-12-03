@@ -2,6 +2,9 @@ import type {
   MemoryApplyInput,
   MemoryApplyReceipt,
   MemoryDiffIntent,
+  MemoryEntryStaleApplyInput,
+  MemoryEntryStaleApplyReceipt,
+  MemoryEntryStaleIntent,
   MemoryIndexResponse,
   MemoryScopeResponse,
   UserMemoryIndexApplyInput,
@@ -54,6 +57,44 @@ export const memoryApi = {
   async workspaceMemoryApply(id: string, input: MemoryApplyInput): Promise<MemoryApplyReceipt> {
     return request<MemoryApplyReceipt>(
       `/workspaces/${encodeURIComponent(id)}/memory/apply`,
+      jsonBody(input),
+    );
+  },
+
+  async workspaceMemoryEntryStaleIntent(
+    id: string,
+    entryId: string,
+    input: { reason?: string; line?: number },
+  ): Promise<MemoryEntryStaleIntent> {
+    try {
+      return await request<MemoryEntryStaleIntent>(
+        `/workspaces/${encodeURIComponent(id)}/memory/entries/${encodeURIComponent(
+          entryId,
+        )}/stale-intent`,
+        jsonBody(input),
+      );
+    } catch (cause) {
+      if (
+        cause instanceof ApiError &&
+        cause.status === 409 &&
+        String(cause.code) === 'memory_write_blocked'
+      ) {
+        const intent = cause.payload?.intent as MemoryEntryStaleIntent | undefined;
+        if (intent) return intent;
+      }
+      throw cause;
+    }
+  },
+
+  async workspaceMemoryEntryStaleApply(
+    id: string,
+    entryId: string,
+    input: MemoryEntryStaleApplyInput,
+  ): Promise<MemoryEntryStaleApplyReceipt> {
+    return request<MemoryEntryStaleApplyReceipt>(
+      `/workspaces/${encodeURIComponent(id)}/memory/entries/${encodeURIComponent(
+        entryId,
+      )}/stale-apply`,
       jsonBody(input),
     );
   },

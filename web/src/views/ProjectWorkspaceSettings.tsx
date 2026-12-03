@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Archive,
   Check,
   FileDiff,
   FolderKanban,
@@ -21,6 +22,8 @@ import {
   type WorkspaceKind,
   type MemoryApplyReceipt,
   type MemoryDiffIntent,
+  type MemoryEntryStaleApplyReceipt,
+  type MemoryEntryStaleIntent,
   type MemoryIndexResponse,
   type MemoryScopeResponse,
   type UserMemoryIndexApplyReceipt,
@@ -52,6 +55,17 @@ interface MemoryEditState {
   content: string;
   preview: MemoryDiffIntent | null;
   receipt: MemoryApplyReceipt | null;
+  confirming: boolean;
+  busy: boolean;
+  error: string;
+}
+
+interface MemoryEntryStaleEditState {
+  entryId: string;
+  line: number;
+  reason: string;
+  preview: MemoryEntryStaleIntent | null;
+  receipt: MemoryEntryStaleApplyReceipt | null;
   confirming: boolean;
   busy: boolean;
   error: string;
@@ -97,6 +111,9 @@ export function ProjectWorkspaceSettings({
   const [memoryByWorkspace, setMemoryByWorkspace] = useState<Record<string, MemoryScopeResponse | null>>({});
   const [memoryBusyId, setMemoryBusyId] = useState<string | null>(null);
   const [memoryEdits, setMemoryEdits] = useState<Record<string, MemoryEditState>>({});
+  const [memoryEntryEdits, setMemoryEntryEdits] = useState<
+    Record<string, MemoryEntryStaleEditState>
+  >({});
   const [memoryIndexQuery, setMemoryIndexQuery] = useState({
     projectId: '',
     hostId: '',
@@ -445,6 +462,126 @@ export function ProjectWorkspaceSettings({
     }
   };
 
+  const openEntryStaleEditor = (
+    workspaceId: string,
+    entryId: string,
+    line: number,
+  ) => {
+    setMemoryEntryEdits((current) => ({
+      ...current,
+      [workspaceId]: {
+        entryId,
+        line,
+        reason: '',
+        preview: null,
+        receipt: null,
+        confirming: false,
+        busy: false,
+        error: '',
+      },
+    }));
+  };
+
+  const closeEntryStaleEditor = (workspaceId: string) => {
+    setMemoryEntryEdits((current) => {
+      const next = { ...current };
+      delete next[workspaceId];
+      return next;
+    });
+  };
+
+  const updateEntryStaleReason = (workspaceId: string, reason: string) => {
+    setMemoryEntryEdits((current) => {
+      const edit = current[workspaceId];
+      if (!edit) return current;
+      return {
+        ...current,
+        [workspaceId]: {
+          ...edit,
+          reason,
+          preview: null,
+          receipt: null,
+          confirming: false,
+          error: '',
+        },
+      };
+    });
+  };
+
+  const previewEntryStale = async (workspaceId: string) => {
+    const edit = memoryEntryEdits[workspaceId];
+    if (!edit) return;
+    setMemoryEntryEdits((current) => ({
+      ...current,
+      [workspaceId]: { ...edit, busy: true, error: '', confirming: false, receipt: null },
+    }));
+    try {
+      const intent = await api.workspaceMemoryEntryStaleIntent(workspaceId, edit.entryId, {
+        reason: edit.reason.trim() || undefined,
+        line: edit.line,
+      });
+      setMemoryEntryEdits((current) => ({
+        ...current,
+        [workspaceId]: { ...edit, preview: intent, busy: false, error: '', confirming: false },
+      }));
+    } catch (cause) {
+      setMemoryEntryEdits((current) => ({
+        ...current,
+        [workspaceId]: {
+          ...edit,
+          busy: false,
+          preview: null,
+          confirming: false,
+          error: messageOf(cause, t('settings.projects.error.memoryStaleIntent')),
+        },
+      }));
+    }
+  };
+
+  const confirmEntryStaleApply = async (
+    workspaceId: string,
+    workspace: Workspace,
+  ) => {
+    const edit = memoryEntryEdits[workspaceId];
+    const intent = edit?.preview;
+    if (!edit || !intent || !edit.confirming) return;
+    setMemoryEntryEdits((current) => ({
+      ...current,
+      [workspaceId]: { ...edit, busy: true, error: '' },
+    }));
+    try {
+      const receipt = await api.workspaceMemoryEntryStaleApply(workspaceId, edit.entryId, {
+        confirm: true,
+        baselineHash: intent.baselineHash,
+        intentHash: intent.intentHash,
+        reason: edit.reason.trim() || undefined,
+        line: edit.line,
+      });
+      setMemoryEntryEdits((current) => ({
+        ...current,
+        [workspaceId]: {
+          ...edit,
+          busy: false,
+          preview: null,
+          confirming: false,
+          receipt,
+          error: '',
+        },
+      }));
+      await loadMemory(workspace);
+    } catch (cause) {
+      setMemoryEntryEdits((current) => ({
+        ...current,
+        [workspaceId]: {
+          ...edit,
+          busy: false,
+          confirming: false,
+          error: messageOf(cause, t('settings.projects.error.memoryStaleApply')),
+        },
+      }));
+    }
+  };
+
   const createWorkspace = async () => {
     if (!newWorkspace.hostId || !newWorkspace.cwd.trim()) return;
     setBusy(true);
@@ -668,7 +805,9 @@ export function ProjectWorkspaceSettings({
                         <span className="workspace-verification-title">
                           {t('settings.projects.memory')}
                         </span>
-                        <span className="chip">{t('settings.projects.readOnly')}</span>
+                        <span className="chip chip--warn">
+                          {t('settings.projects.confirmedWrites')}
+                        </span>
                         <button
                           type="button"
                           className="button button--small"
@@ -694,17 +833,221 @@ export function ProjectWorkspaceSettings({
                           </div>
                           {memoryByWorkspace[workspace.id]!.index.entries.length > 0 ? (
                             <div className="workspace-memory-entries">
-                              {memoryByWorkspace[workspace.id]!.index.entries.map((entry) => (
-                                <div key={entry.id} className="workspace-memory-entry">
-                                  <strong>{entry.title}</strong>
-                                  <span>{entry.source} · {entry.date} · {entry.appliesTo}</span>
-                                  {entry.status === 'stale' ? (
-                                    <span className="chip chip--warn">
-                                      {t('settings.projects.stale')}
+                              {memoryByWorkspace[workspace.id]!.index.entries.map((entry) => {
+                                const staleEdit = memoryEntryEdits[workspace.id];
+                                return (
+                                  <div key={entry.id} className="workspace-memory-entry">
+                                    <div className="workspace-memory-entry-head">
+                                      <strong>{entry.title}</strong>
+                                      <button
+                                        type="button"
+                                        className="button button--small"
+                                        disabled={
+                                          mapping?.state !== 'verified' || staleEdit?.busy
+                                        }
+                                        title={t('settings.projects.markStaleHint')}
+                                        onClick={() =>
+                                          openEntryStaleEditor(
+                                            workspace.id,
+                                            entry.id,
+                                            entry.line,
+                                          )
+                                        }
+                                      >
+                                        <Archive size={12} aria-hidden="true" />
+                                        {t('settings.projects.markStale')}
+                                      </button>
+                                    </div>
+                                    <span>
+                                      {entry.source} · {entry.date} · {entry.appliesTo}
                                     </span>
-                                  ) : null}
-                                </div>
-                              ))}
+                                    {entry.status === 'stale' ? (
+                                      <>
+                                        <span className="chip chip--warn">
+                                          {t('settings.projects.stale')}
+                                        </span>
+                                        {entry.staleReason ? (
+                                          <span className="workspace-memory-entry-reason">
+                                            {entry.staleReason}
+                                          </span>
+                                        ) : null}
+                                      </>
+                                    ) : null}
+                                    {staleEdit?.entryId === entry.id ? (
+                                      <div className="workspace-memory-entry-stale">
+                                        <label className="field">
+                                          <span className="field-label">
+                                            {t('settings.projects.staleReason')}
+                                          </span>
+                                          <input
+                                            type="text"
+                                            maxLength={500}
+                                            value={staleEdit.reason}
+                                            aria-label={t('settings.projects.staleReason')}
+                                            placeholder={t(
+                                              'settings.projects.staleReasonPlaceholder',
+                                            )}
+                                            onChange={(event) =>
+                                              updateEntryStaleReason(
+                                                workspace.id,
+                                                event.target.value,
+                                              )
+                                            }
+                                          />
+                                        </label>
+                                        <div className="workspace-memory-actions">
+                                          <button
+                                            type="button"
+                                            className="button button--small"
+                                            disabled={staleEdit.busy}
+                                            onClick={() => void previewEntryStale(workspace.id)}
+                                          >
+                                            {staleEdit.busy ? (
+                                              <Spinner size={12} />
+                                            ) : (
+                                              <FileDiff size={12} aria-hidden="true" />
+                                            )}
+                                            {t('settings.projects.reviewStaleDiff')}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="button button--small"
+                                            onClick={() => closeEntryStaleEditor(workspace.id)}
+                                          >
+                                            <X size={12} aria-hidden="true" />
+                                            Close
+                                          </button>
+                                        </div>
+                                        {staleEdit.error ? (
+                                          <FieldError>{staleEdit.error}</FieldError>
+                                        ) : null}
+                                        {staleEdit.preview ? (
+                                          <div className="workspace-memory-diff">
+                                            <div className="workspace-memory-diff-head">
+                                              <span className="chip chip--warn">
+                                                write blocked until confirmation
+                                              </span>
+                                              <span className="muted">
+                                                {staleEdit.preview.patch.changed
+                                                  ? `${staleEdit.preview.patch.changes.length} metadata line(s)`
+                                                  : t('settings.projects.staleUnchanged')}
+                                              </span>
+                                            </div>
+                                            {staleEdit.preview.diff.lines.map((line, index) => (
+                                              <div
+                                                key={`${index}-${line.kind}`}
+                                                className={`workspace-memory-diff-line workspace-memory-diff-line--${line.kind}`}
+                                              >
+                                                {line.text || '\u00a0'}
+                                              </div>
+                                            ))}
+                                            {staleEdit.preview.patch.changed ? (
+                                              staleEdit.confirming ? (
+                                                <div className="workspace-memory-confirm">
+                                                  <span>{t('settings.projects.staleConfirm')}</span>
+                                                  <button
+                                                    type="button"
+                                                    className="button button--small button--danger"
+                                                    disabled={staleEdit.busy}
+                                                    onClick={() =>
+                                                      void confirmEntryStaleApply(
+                                                        workspace.id,
+                                                        workspace,
+                                                      )
+                                                    }
+                                                  >
+                                                    {staleEdit.busy ? (
+                                                      <Spinner size={12} />
+                                                    ) : (
+                                                      <Check size={12} aria-hidden="true" />
+                                                    )}
+                                                    {t('settings.projects.confirmStale')}
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    className="button button--small"
+                                                    onClick={() =>
+                                                      setMemoryEntryEdits((current) => {
+                                                        const edit = current[workspace.id];
+                                                        if (!edit) return current;
+                                                        return {
+                                                          ...current,
+                                                          [workspace.id]: {
+                                                            ...edit,
+                                                            confirming: false,
+                                                          },
+                                                        };
+                                                      })
+                                                    }
+                                                  >
+                                                    Cancel
+                                                  </button>
+                                                </div>
+                                              ) : (
+                                                <div className="workspace-memory-confirm">
+                                                  <span className="muted">
+                                                    Baseline {staleEdit.preview.baseline.state} ·
+                                                    only this entry metadata will change
+                                                  </span>
+                                                  <button
+                                                    type="button"
+                                                    className="button button--small"
+                                                    onClick={() =>
+                                                      setMemoryEntryEdits((current) => {
+                                                        const edit = current[workspace.id];
+                                                        if (!edit) return current;
+                                                        return {
+                                                          ...current,
+                                                          [workspace.id]: {
+                                                            ...edit,
+                                                            confirming: true,
+                                                          },
+                                                        };
+                                                      })
+                                                    }
+                                                  >
+                                                    <Check size={12} aria-hidden="true" />
+                                                    Apply
+                                                  </button>
+                                                </div>
+                                              )
+                                            ) : (
+                                              <span className="muted">
+                                                {t('settings.projects.staleUnchanged')}
+                                              </span>
+                                            )}
+                                          </div>
+                                        ) : null}
+                                        {staleEdit.receipt ? (
+                                          <div className="workspace-memory-audit">
+                                            <span
+                                              className={`chip ${
+                                                staleEdit.receipt.applied
+                                                  ? 'chip--ok'
+                                                  : 'chip--warn'
+                                              }`}
+                                            >
+                                              {staleEdit.receipt.applied
+                                                ? t('settings.projects.staleApplied')
+                                                : t('settings.projects.staleUnchanged')}
+                                            </span>
+                                            <code>
+                                              old {staleEdit.receipt.audit.oldHash}
+                                            </code>
+                                            <code>
+                                              new {staleEdit.receipt.audit.newHash}
+                                            </code>
+                                            <span className="muted">
+                                              {staleEdit.receipt.audit.changedLines} line(s) ·{' '}
+                                              {staleEdit.receipt.audit.newBytes} bytes
+                                            </span>
+                                          </div>
+                                        ) : null}
+                                      </div>
+                                    ) : null}
+                                  </div>
+                                );
+                              })}
                             </div>
                           ) : (
                             <span className="muted">

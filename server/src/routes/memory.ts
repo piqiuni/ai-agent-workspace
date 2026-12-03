@@ -38,6 +38,11 @@ import {
   MemoryApplyError,
 } from "../memoryWrite.js";
 import {
+  applyEntryStale,
+  buildEntryStaleIntent,
+  MemoryEntryEditError,
+} from "../memoryEntryEdit.js";
+import {
   buildMemoryDiffIntent,
   buildWorkspaceMemoryIndex,
   isWorkspaceMemoryDocumentName,
@@ -73,6 +78,14 @@ function respondScopeError(res: Response, error: unknown): boolean {
     return true;
   }
   if (error instanceof MemoryApplyError) {
+    res.status(error.status).json({
+      error: error.message,
+      code: error.code,
+      currentHash: error.currentHash ?? null,
+    });
+    return true;
+  }
+  if (error instanceof MemoryEntryEditError) {
     res.status(error.status).json({
       error: error.message,
       code: error.code,
@@ -539,6 +552,173 @@ memoryRouter.post(
               throw new MemoryApplyError(
                 "workspace_changed",
                 "workspace root changed after the diff was reviewed",
+              );
+            }
+          },
+        },
+      );
+      res.setHeader("Cache-Control", "no-store");
+      res.json(receipt);
+    } catch (error) {
+      if (respondScopeError(res, error)) return;
+      throw error;
+    }
+  },
+);
+
+memoryRouter.post(
+  "/workspaces/:id/memory/entries/:entryId/stale-intent",
+  requireUser,
+  async (req: Request, res: Response) => {
+    const userId = userIdOf(req);
+    let target: MemoryTarget;
+    try {
+      target = memoryTarget(userId, String(req.params.id));
+    } catch (error) {
+      if (respondScopeError(res, error)) return;
+      throw error;
+    }
+    if (isHostDisabled(target.host.config)) {
+      res.status(409).json(disabledHostPayload());
+      return;
+    }
+
+    const reason = req.body?.reason;
+    if (reason !== undefined && reason !== null && typeof reason !== "string") {
+      res.status(400).json({
+        error: "reason must be a string",
+        code: "validation_failed",
+      });
+      return;
+    }
+    const line = req.body?.line;
+    if (line !== undefined && (typeof line !== "number" || !Number.isSafeInteger(line))) {
+      res.status(400).json({
+        error: "line must be the entry line from the prior read",
+        code: "validation_failed",
+      });
+      return;
+    }
+
+    try {
+      const intent = await buildEntryStaleIntent(
+        target.host.config,
+        {
+          workspaceId: target.scope.workspaceId,
+          projectId: target.workspace.projectId,
+          hostId: target.workspace.hostId,
+          root: target.scope.root,
+          semantics: target.scope.semantics,
+        },
+        {
+          entryId: String(req.params.entryId),
+          reason: reason ?? undefined,
+          line,
+        },
+      );
+      res.setHeader("Cache-Control", "no-store");
+      res.status(409).json({
+        error:
+          "marking a memory entry stale requires explicit human confirmation; this route only returns a diff intent",
+        code: "memory_write_blocked",
+        intent,
+      });
+    } catch (error) {
+      if (respondScopeError(res, error)) return;
+      throw error;
+    }
+  },
+);
+
+memoryRouter.post(
+  "/workspaces/:id/memory/entries/:entryId/stale-apply",
+  requireUser,
+  async (req: Request, res: Response) => {
+    const userId = userIdOf(req);
+    const workspaceId = String(req.params.id);
+    let target: MemoryTarget;
+    try {
+      target = memoryTarget(userId, workspaceId);
+    } catch (error) {
+      if (respondScopeError(res, error)) return;
+      throw error;
+    }
+    if (isHostDisabled(target.host.config)) {
+      res.status(409).json(disabledHostPayload());
+      return;
+    }
+
+    if (req.body?.confirm !== true) {
+      res.status(400).json({
+        error: "confirm must be true; entry metadata is never written automatically",
+        code: "confirmation_required",
+      });
+      return;
+    }
+    const baselineHash =
+      typeof req.body?.baselineHash === "string" ? req.body.baselineHash.trim() : "";
+    if (!baselineHash) {
+      res.status(400).json({
+        error: "baselineHash from the reviewed intent is required",
+        code: "validation_failed",
+      });
+      return;
+    }
+    const reason = req.body?.reason;
+    if (reason !== undefined && reason !== null && typeof reason !== "string") {
+      res.status(400).json({
+        error: "reason must be a string",
+        code: "validation_failed",
+      });
+      return;
+    }
+    const intentHash = req.body?.intentHash;
+    if (
+      intentHash !== undefined &&
+      intentHash !== null &&
+      typeof intentHash !== "string"
+    ) {
+      res.status(400).json({
+        error: "intentHash must be the hash from the reviewed intent",
+        code: "validation_failed",
+      });
+      return;
+    }
+    const line = req.body?.line;
+    if (line !== undefined && (typeof line !== "number" || !Number.isSafeInteger(line))) {
+      res.status(400).json({
+        error: "line must be the entry line from the prior read",
+        code: "validation_failed",
+      });
+      return;
+    }
+
+    try {
+      const receipt = await applyEntryStale(
+        target.host.config,
+        {
+          workspaceId: target.scope.workspaceId,
+          projectId: target.workspace.projectId,
+          hostId: target.workspace.hostId,
+          root: target.scope.root,
+          semantics: target.scope.semantics,
+        },
+        {
+          entryId: String(req.params.entryId),
+          reason: reason ?? undefined,
+          line,
+          confirm: true,
+          baselineHash,
+          intentHash: intentHash ?? undefined,
+        },
+        {},
+        {
+          revalidate: () => {
+            const current = memoryTarget(userId, workspaceId);
+            if (current.scope.root !== target.scope.root) {
+              throw new MemoryApplyError(
+                "workspace_changed",
+                "workspace root changed after the entry intent was reviewed",
               );
             }
           },
