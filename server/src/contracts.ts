@@ -53,12 +53,27 @@ export type ProviderProbeAvailability = "available" | "missing" | "unsupported" 
  * or network reachability claim. */
 export type ProviderLoginStatus = "authenticated" | "unauthenticated" | "unknown";
 
+/**
+ * Stable reason a bounded CLI probe could not report availability. Raw stderr,
+ * executable paths, and credential fragments stay inside the probe module.
+ */
+export type ProviderProbeErrorKind =
+  | "cli-missing"
+  | "not-configured"
+  | "unsupported-host"
+  | "timeout"
+  | "transport"
+  | "unreachable"
+  | "failed";
+
 export interface ProviderProbe {
   provider: ProviderId;
   availability: ProviderProbeAvailability;
   version: string | null;
   /** Additive Codex CLI login state; `null` for other Providers and skipped probes. */
   loginStatus?: ProviderLoginStatus | null;
+  /** Additive failure vocabulary; `null` when the CLI answered. */
+  errorKind?: ProviderProbeErrorKind | null;
   probedAt: number;
   expiresAt: number;
   error: string | null;

@@ -49,6 +49,8 @@ export const common = {
   'common.action.disableHostNamed': 'Disable {name}',
   'common.action.enableHostNamed': 'Enable {name}',
   'common.action.refreshResources': 'Refresh resources',
+  'common.action.refreshProviderAuth': 'Refresh CLI status',
+  'common.action.refreshProviderAuthNamed': 'Refresh CLI status for {name}',
   'common.action.addUser': 'Add user',
   'common.action.createToken': 'Create token',
   'common.action.checkLocalClis': 'Check again',

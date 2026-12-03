@@ -49,6 +49,8 @@ export const common = {
   'common.action.disableHostNamed': '禁用 {name}',
   'common.action.enableHostNamed': '启用 {name}',
   'common.action.refreshResources': '刷新资源',
+  'common.action.refreshProviderAuth': '刷新 CLI 状态',
+  'common.action.refreshProviderAuthNamed': '刷新 {name} 的 CLI 状态',
   'common.action.addUser': '添加用户',
   'common.action.createToken': '创建令牌',
   'common.action.checkLocalClis': '重新检查',

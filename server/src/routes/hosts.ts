@@ -27,6 +27,12 @@ import {
 import { hostPathSemanticsFrom } from "../hostPath.js";
 import { rankHostRecommendations } from "../hostRecommendation.js";
 import { inventoryHostConfig } from "../hostConfigInventory.js";
+import {
+  PROVIDER_AUTH_MAX_REFRESH_TARGETS,
+  providerAuthMatrix,
+  refreshProviderAuth,
+  type ProviderAuthRefreshTarget,
+} from "../providerAuthMatrix.js";
 import { CODEX_PROTOCOL_DESCRIPTOR, type ObservedCodexEvent } from "../codexProtocolObserver.js";
 import { MAX_OBSERVED_REPLAY_EVENTS } from "../rpc/host-connection.js";
 
@@ -226,6 +232,69 @@ hostsRouter.get("/", requireUser, (req: Request, res: Response) => {
       describe(user.id, host.id, host.config, host.updatedAt),
     ),
   });
+});
+
+/**
+ * Passive cross-Host Provider auth matrix. This route must never probe: it
+ * returns only the last known CLI result already present in the Gateway's
+ * provider-probe cache. Explicit Refresh goes through the narrow POST below.
+ */
+hostsRouter.get("/provider-auth", requireUser, (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  res.json(providerAuthMatrix(user.id, listHosts(user.id), { now: Date.now() }));
+});
+
+/**
+ * Explicit bounded CLI refresh for selected Host/Provider pairs. Foreign and
+ * disabled Hosts are reported as skipped; per-target failures stay isolated.
+ * The request body is validated here so the module only sees typed targets.
+ */
+hostsRouter.post("/provider-auth/refresh", requireUser, async (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  if (!Array.isArray(body.targets) || body.targets.length === 0) {
+    res.status(400).json({ error: "targets are required", code: "validation_failed" });
+    return;
+  }
+  if (body.targets.length > PROVIDER_AUTH_MAX_REFRESH_TARGETS) {
+    res.status(400).json({
+      error: `at most ${PROVIDER_AUTH_MAX_REFRESH_TARGETS} targets are allowed`,
+      code: "validation_failed",
+    });
+    return;
+  }
+
+  const targets: ProviderAuthRefreshTarget[] = [];
+  for (const entry of body.targets) {
+    if (!entry || typeof entry !== "object") {
+      res.status(400).json({ error: "target is invalid", code: "validation_failed" });
+      return;
+    }
+    const hostId = typeof (entry as Record<string, unknown>).hostId === "string"
+      ? String((entry as Record<string, unknown>).hostId).trim()
+      : "";
+    if (!hostId || hostId.length > 128 || /[\u0000-\u001f\u007f]/.test(hostId)) {
+      res.status(400).json({ error: "target hostId is invalid", code: "validation_failed" });
+      return;
+    }
+    const provider = (entry as Record<string, unknown>).provider;
+    if (typeof provider !== "string" || !PROVIDER_IDS.includes(provider as ProviderId)) {
+      res.status(400).json({ error: "target provider is invalid", code: "validation_failed" });
+      return;
+    }
+    targets.push({ hostId, provider: provider as ProviderId });
+  }
+
+  try {
+    res.json(
+      await refreshProviderAuth(user.id, listHosts(user.id), targets, { now: Date.now() }),
+    );
+  } catch (error) {
+    res.status(502).json({
+      error: redactAbsolutePaths((error as Error).message) || "provider auth refresh failed",
+      code: "upstream_failed",
+    });
+  }
 });
 
 /**

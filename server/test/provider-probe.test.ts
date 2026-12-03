@@ -98,6 +98,7 @@ test("provider probe fixture distinguishes found, missing and timeout", async ()
   assert.equal(found.version, "0.172.0");
   assert.equal(found.loginStatus, "authenticated");
   assert.equal(found.error, null);
+  assert.equal(found.errorKind, null);
   assert.equal(found.expiresAt, 1_000 + probe.PROVIDER_PROBE_TTL_MS);
 
   const missing = await probe.probeProvider("probe-user", host, "claude-code", {
@@ -107,6 +108,7 @@ test("provider probe fixture distinguishes found, missing and timeout", async ()
   assert.equal(missing.availability, "missing");
   assert.equal(missing.version, null);
   assert.equal(missing.error, "provider CLI was not found on the host");
+  assert.equal(missing.errorKind, "cli-missing");
 
   const timedOut = await probe.probeProvider("probe-user", host, "agy", {
     now: 1_000,
@@ -115,6 +117,7 @@ test("provider probe fixture distinguishes found, missing and timeout", async ()
   assert.equal(timedOut.availability, "unknown");
   assert.equal(timedOut.version, null);
   assert.equal(timedOut.error, "provider probe timed out");
+  assert.equal(timedOut.errorKind, "timeout");
 
   probe.clearProviderProbes("probe-user", host.id);
 });
@@ -135,6 +138,7 @@ test("SSH transport startup failures never masquerade as a missing remote CLI", 
   });
   assert.equal(transport.availability, "unknown");
   assert.equal(transport.error, "SSH transport could not start on the Gateway");
+  assert.equal(transport.errorKind, "transport");
   assert.equal(transport.version, null);
   assert.equal(transport.loginStatus, null);
   assert.match(transport.error ?? "", /Gateway/);
@@ -190,6 +194,7 @@ test("codex login status is classified without leaking raw CLI output", async ()
     assert.deepEqual(Object.keys(value).sort(), [
       "availability",
       "error",
+      "errorKind",
       "expiresAt",
       "loginStatus",
       "probedAt",
@@ -382,6 +387,11 @@ test("provider probe cache is reused until it expires and descriptors surface it
   const reused = await probe.probeHostProviders("probe-user", host, { now: now + 1_000, runner });
   assert.equal(reused[0]?.probedAt, now);
   assert.equal(calls, 4, "a read inside the cache window must not launch another probe");
+
+  // The passive matrix needs the last known result even after it goes stale.
+  const latest = probe.latestProviderProbe("probe-user", host.id, "codex");
+  assert.equal(latest?.probedAt, now);
+  assert.equal(probe.cachedProviderProbe("probe-user", host.id, "codex", now + probe.PROVIDER_PROBE_TTL_MS + 1), null);
 
   const descriptor = providers.providerCapabilityDescriptor(host, "codex");
   assert.equal(descriptor.probe?.availability, "available");

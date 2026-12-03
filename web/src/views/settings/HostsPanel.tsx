@@ -3,6 +3,7 @@ import {
   Copy,
   FileDown,
   Globe,
+  KeyRound,
   Pencil,
   Plus,
   RefreshCw,
@@ -18,6 +19,7 @@ import {
   resourceMetrics,
 } from '../../lib/environmentsSummary';
 import { formatRelative } from '../../lib/format';
+import { PROVIDER_AUTH_LABELS, providerAuthBadge } from '../../lib/providerAuth';
 import type { Host } from '../../lib/api';
 import { TELEMETRY_LABELS, type SettingsPanelProps, shortVersion } from './view';
 import { useT } from '../../i18n/store';
@@ -301,69 +303,86 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
         ) : null}
       </section>
 
-      <section className="settings-section" data-settings-section="local-cli">
+      <section className="settings-section" data-settings-section="provider-auth">
         <div className="settings-section-head">
-          <Bot size={13} aria-hidden="true" />
-          <h3 className="settings-section-title">{t('settings.section.localCli')}</h3>
-        </div>
-        <div className="settings-pref-row settings-cli-head">
-          <span className="settings-pref-label">{t('settings.section.localCli')}</span>
-          <span className="settings-pref-state">
-            {snapshot.localCliHost
-              ? snapshot.localCliHost.name
-              : t('settings.hosts.localCliNone')}
+          <KeyRound size={13} aria-hidden="true" />
+          <h3 className="settings-section-title">{t('settings.section.providerAuth')}</h3>
+          <span className="settings-section-count">
+            {snapshot.providerAuth?.groups.length ?? 0}
           </span>
-          {snapshot.localCliHost ? (
-            <>
-              <button
-                type="button"
-                className="button button--small button--ghost"
-                disabled={snapshot.localCliBusy}
-                onClick={actions.checkLocalClis}
-              >
-                {snapshot.localCliBusy ? (
-                  <Spinner size={12} />
-                ) : (
-                  <RefreshCw size={12} aria-hidden="true" />
-                )}
-                {t('common.action.checkAgain')}
-              </button>
-              <button
-                type="button"
-                className="button button--small button--ghost"
-                onClick={() => actions.onEditHost(snapshot.localCliHost!)}
-              >
-                <Pencil size={12} aria-hidden="true" />
-                {t('common.action.hostSettings')}
-              </button>
-            </>
-          ) : null}
+          <IconButton
+            icon={RefreshCw}
+            label={t('common.action.refreshProviderAuth')}
+            disabled={snapshot.providerAuthBusy || snapshot.providerAuth === null}
+            onClick={() => actions.refreshProviderAuth()}
+          />
         </div>
-        {snapshot.localCliRows.length > 0 ? (
-            <div
-              className="remote-entry-list local-cli-list"
-              aria-label={t('common.label.localCli')}
-            >
-            {snapshot.localCliRows.map((row) => (
-              <div
-                className="remote-entry-row local-cli-row"
-                key={row.provider}
-                data-cli-provider={row.provider}
-              >
-                <span className="remote-entry-label">{row.label}</span>
-                <span
-                  className={`remote-entry-value local-cli-value local-cli-value--${row.tone}`}
-                >
-                  <span className="local-cli-headline">{row.headline}</span>
-                  <span className="local-cli-detail">{row.detail}</span>
-                </span>
+        {snapshot.providerAuthError ? (
+          <p className="settings-note">{snapshot.providerAuthError}</p>
+        ) : null}
+        {snapshot.providerAuth === null ? (
+          <div className="settings-loading">
+            {t('settings.providerAuth.loading')}
+          </div>
+        ) : snapshot.providerAuth.groups.length === 0 ? (
+          <p className="settings-note">{t('settings.providerAuth.empty')}</p>
+        ) : (
+          <div className="provider-auth-list">
+            {snapshot.providerAuth.groups.map((group) => (
+              <div className="provider-auth-group" key={group.hostId}>
+                <div className="provider-auth-group-head">
+                  <span className="provider-auth-host">{group.name}</span>
+                  <span className="chip">{group.kind}</span>
+                  <IconButton
+                    icon={RefreshCw}
+                    label={t('common.action.refreshProviderAuthNamed', {
+                      name: group.name,
+                    })}
+                    disabled={snapshot.providerAuthBusy}
+                    onClick={() => actions.refreshProviderAuth([group.hostId])}
+                  />
+                </div>
+                <div className="provider-auth-grid">
+                  {group.providers.map((row) => {
+                    const badge = providerAuthBadge(row);
+                    return (
+                      <div
+                        className="provider-auth-row"
+                        key={row.provider}
+                        data-provider-auth={row.provider}
+                        data-provider-auth-host={group.hostId}
+                      >
+                        <span className="provider-auth-provider">
+                          {PROVIDER_AUTH_LABELS[row.provider]}
+                        </span>
+                        <span
+                          className={`chip provider-auth-badge provider-auth-badge--${badge.tone}`}
+                          title={t(badge.detailKey)}
+                        >
+                          {t(badge.labelKey)}
+                        </span>
+                        {row.version ? (
+                          <span className="muted">v{row.version}</span>
+                        ) : null}
+                        {row.cachedAt ? (
+                          <span className="provider-auth-age">
+                            {t('settings.providerAuth.checkedAt', {
+                              value: formatRelative(row.cachedAt),
+                            })}
+                          </span>
+                        ) : null}
+                        {row.stale ? (
+                          <span className="chip chip--warn">
+                            {t('settings.providerAuth.stale')}
+                          </span>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             ))}
           </div>
-        ) : (
-          <p className="settings-note">
-            {t('settings.hosts.localCliHint')}
-          </p>
         )}
       </section>
 

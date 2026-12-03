@@ -3,11 +3,14 @@ import type {
   HostConfigInventory,
   HostEventsResponse,
   HostInput,
+  HostProviderAuthMatrix,
   HostRecommendationsResponse,
   HostResponse,
   HostTelemetryResponse,
   HostsResponse,
   ProbeResult,
+  ProviderAuthRefreshSummary,
+  ProviderAuthRefreshTarget,
   SshConfigImportResult,
 } from './types';
 import { request, jsonBody } from './core';
@@ -72,5 +75,21 @@ export const hostsApi = {
 
   async hostRecommendations(): Promise<HostRecommendationsResponse> {
     return request<HostRecommendationsResponse>('/hosts/recommendation');
+  },
+
+  /** Passive matrix: returns only cached CLI results and never probes. */
+  async hostProviderAuth(): Promise<HostProviderAuthMatrix> {
+    return request<HostProviderAuthMatrix>('/hosts/provider-auth');
+  },
+
+  /** Explicit bounded refresh of selected Host/Provider pairs. */
+  async refreshHostProviderAuth(
+    targets: ProviderAuthRefreshTarget[],
+  ): Promise<ProviderAuthRefreshSummary> {
+    return request<ProviderAuthRefreshSummary>('/hosts/provider-auth/refresh', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targets }),
+    });
   },
 };

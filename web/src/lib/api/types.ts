@@ -41,6 +41,14 @@ import type {
   HostConfigPathReference,
   HostConfigUnknownField,
 } from '../../../../server/src/hostConfigInventory.js';
+import type {
+  HostProviderAuthGroup,
+  HostProviderAuthMatrix,
+  HostProviderAuthProvider,
+  ProviderAuthRefreshResult,
+  ProviderAuthRefreshSummary,
+  ProviderAuthRefreshTarget,
+} from '../../../../server/src/providerAuthMatrix.js';
 import type { SessionUsage, ToolCallInfo } from '../../../../server/src/sessions.js';
 export type { ToolCallInfo } from '../../../../server/src/sessions.js';
 export type { SessionUsage } from '../../../../server/src/sessions.js';
@@ -73,6 +81,14 @@ export type {
   HostConfigPathReference,
   HostConfigUnknownField,
 } from '../../../../server/src/hostConfigInventory.js';
+export type {
+  HostProviderAuthGroup,
+  HostProviderAuthMatrix,
+  HostProviderAuthProvider,
+  ProviderAuthRefreshResult,
+  ProviderAuthRefreshSummary,
+  ProviderAuthRefreshTarget,
+} from '../../../../server/src/providerAuthMatrix.js';
 export type {
   SshConfigCandidate,
   SshConfigImportResult,

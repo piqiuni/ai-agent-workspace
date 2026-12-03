@@ -6,21 +6,15 @@ import {
   type AgentInfo,
   type DevicePairingDescriptor,
   type Host,
+  type HostProviderAuthMatrix,
   type HostTelemetry,
   type LogicalProject,
   type ProbeResult,
-  type ProviderId,
-  type ProviderProbe,
   type RemoteEntryDescriptor,
   type User,
 } from '../lib/api';
 import { desktopBridge, type GatewayStatus } from '../lib/desktop';
-import {
-  describeDiagnostics,
-  describeLocalCliRows,
-  enabledLocalHost,
-  probeLocalClis,
-} from '../lib/diagnostics';
+import { describeDiagnostics } from '../lib/diagnostics';
 import {
   dedupePairingWarnings,
   describeDevicePairingView,
@@ -37,6 +31,7 @@ import {
   recordHostOverlay,
   type HostOverlay,
 } from '../lib/hostOverlay';
+import { providerAuthTargets } from '../lib/providerAuth';
 import { loadAttentionMuted, saveAttentionMuted } from '../lib/attention';
 import {
   loadFontPreset,
@@ -139,11 +134,9 @@ export function SettingsDrawer({
   const [probes, setProbes] = useState<Record<string, ProbeResult>>({});
   const [samplingResources, setSamplingResources] = useState(false);
   const [probeBusyId, setProbeBusyId] = useState<string | null>(null);
-  const [localCliProbes, setLocalCliProbes] = useState<
-    Partial<Record<ProviderId, ProviderProbe>>
-  >({});
-  const [localCliFailed, setLocalCliFailed] = useState<ProviderId[]>([]);
-  const [localCliBusy, setLocalCliBusy] = useState(false);
+  const [providerAuth, setProviderAuth] = useState<HostProviderAuthMatrix | null>(null);
+  const [providerAuthBusy, setProviderAuthBusy] = useState(false);
+  const [providerAuthError, setProviderAuthError] = useState('');
   const { dialogRef, close, onKeyDown } = useDialogFocus(onClose, '.settings-head h2');
   // Probe and toggle results replace the prop snapshot they were based on.
   const [hostOverlay, setHostOverlay] = useState<HostOverlay>({});
@@ -151,7 +144,6 @@ export function SettingsDrawer({
   const resourceRun = useRef(0);
   const displayHosts = overlayHosts(hosts, hostOverlay);
   const hostCounts = environmentCounts(displayHosts);
-  const localCliHost = enabledLocalHost(displayHosts);
 
   // A parent revision wins over a probe result recorded against older props.
   useEffect(() => {
@@ -173,39 +165,42 @@ export function SettingsDrawer({
     };
   }, []);
 
+  // Passive read: this loads the Gateway's cached CLI results and never asks a
+  // Host to run anything. Refresh is a separate, explicit action.
   useEffect(() => {
-    if (!localCliHost) {
-      setLocalCliProbes({});
-      setLocalCliFailed([]);
-      return;
-    }
     let active = true;
-    setLocalCliBusy(true);
-    void probeLocalClis(localCliHost.id, api.probeProvider, { force: false })
-      .then((outcome) => {
-        if (!active) return;
-        setLocalCliProbes(outcome.probes);
-        setLocalCliFailed(outcome.failed);
+    setProviderAuthBusy(true);
+    setProviderAuthError('');
+    void api
+      .hostProviderAuth()
+      .then((matrix) => {
+        if (active) setProviderAuth(matrix);
+      })
+      .catch((cause: unknown) => {
+        if (active) {
+          setProviderAuthError(messageOf(cause, t('settings.error.loadProviderAuth')));
+        }
       })
       .finally(() => {
-        if (active) setLocalCliBusy(false);
+        if (active) setProviderAuthBusy(false);
       });
     return () => {
       active = false;
     };
-  }, [localCliHost?.id, localCliHost?.configRevision]);
+  }, [hosts.map((host) => `${host.id}:${host.configRevision ?? ''}`).join(',')]);
 
-  const checkLocalClis = async () => {
-    if (!localCliHost || localCliBusy) return;
-    setLocalCliBusy(true);
+  const refreshProviderAuth = async (hostIds?: string[]) => {
+    const targets = providerAuthTargets(providerAuth, hostIds);
+    if (targets.length === 0 || providerAuthBusy) return;
+    setProviderAuthBusy(true);
+    setProviderAuthError('');
     try {
-      const outcome = await probeLocalClis(localCliHost.id, api.probeProvider, {
-        force: true,
-      });
-      setLocalCliProbes(outcome.probes);
-      setLocalCliFailed(outcome.failed);
+      await api.refreshHostProviderAuth(targets);
+      setProviderAuth(await api.hostProviderAuth());
+    } catch (cause) {
+      setProviderAuthError(messageOf(cause, t('settings.error.refreshProviderAuth')));
     } finally {
-      setLocalCliBusy(false);
+      setProviderAuthBusy(false);
     }
   };
 
@@ -222,6 +217,12 @@ export function SettingsDrawer({
         } catch {
           setTelemetry((current) => ({ ...current, [updated.id]: null }));
         }
+      }
+      try {
+        setProviderAuth(await api.hostProviderAuth());
+      } catch {
+        // The next drawer open retries the passive matrix; the toggle itself
+        // already succeeded.
       }
     } catch (cause) {
       setError(
@@ -524,10 +525,6 @@ export function SettingsDrawer({
 
   const pairingView = devicePairing ? describeDevicePairingView(devicePairing, Date.now(), t) : null;
   const diagnostics = describeDiagnostics(gatewayStatus, desktopBridge.hasNativeShell, t);
-  const localCliRows = describeLocalCliRows(localCliHost, localCliProbes, {
-    loading: localCliBusy,
-    failed: localCliFailed,
-  }, t);
 
   const snapshot: SettingsPanelSnapshot = {
     user,
@@ -540,10 +537,9 @@ export function SettingsDrawer({
     samplingResources,
     probeBusyId,
     busy,
-    localCliHost,
-    localCliRows,
-    localCliBusy,
-    localCliProbes,
+    providerAuth,
+    providerAuthBusy,
+    providerAuthError,
     agents,
     agentName,
     agentToken,
@@ -585,7 +581,7 @@ export function SettingsDrawer({
     onAddHost,
     onImportSshConfig,
     onEditHost,
-    checkLocalClis,
+    refreshProviderAuth,
     createAgent,
     revokeAgent,
     copyToken,

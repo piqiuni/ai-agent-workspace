@@ -15,7 +15,7 @@ export const SETTINGS_GROUPS: readonly SettingsGroupDefinition[] = [
     id: 'hosts',
     labelKey: 'settings.group.hosts',
     meta: '4',
-    sections: ['hosts', 'agents', 'local-cli', 'web-services'],
+    sections: ['hosts', 'agents', 'provider-auth', 'web-services'],
   },
   {
     id: 'projects',

@@ -1062,6 +1062,12 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
   `GET /api/hosts/:id/config/inventory` 返回字段分级、路径引用状态、缓存 probe
   与未知字段；默认零 stat/零 SSH/不读 auth.json，`validate=1` 才做有界只读检查。
   ADR 0015 已确认 ProfileV1/SecretBundle 边界；设备身份完成前不开放 SecretBundle。
+- [x] WP11.4b 跨 Host Provider 认证矩阵：`GET /api/hosts/provider-auth` 只读
+  缓存（零探测）返回 enabled local/SSH Host 的 CLI 可用性/版本/登录状态/
+  stale/errorKind；`POST /api/hosts/provider-auth/refresh` 只对显式 target
+  探测，最多 2 并发，disabled/foreign/unsupported 不上探测。不读取 auth.json、
+  不复制 token、不返回原始 stderr/路径。Settings → Environments 显示矩阵和
+  显式 Refresh。
 
 **验收：**撤销设备后不能解封新密文；同步内容和目标 Host 对用户可见；有审计记录。
 

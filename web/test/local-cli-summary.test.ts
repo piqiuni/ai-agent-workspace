@@ -1,23 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import * as React from 'react';
-import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { setLocale } from '../src/i18n/store';
 
 setLocale('en-US');
 
 import type { Host, ProviderId, ProviderProbe } from '../src/lib/api';
-import { configureDesktopBridge, createBrowserDesktopBridge } from '../src/lib/desktop';
 import {
   describeLocalCliRows,
   enabledLocalHost,
   probeLocalClis,
 } from '../src/lib/diagnostics';
-
-// The tsx test loader uses the classic JSX transform, while Vite uses react-jsx.
-Object.assign(globalThis, { React });
-const { SettingsDrawer } = await import('../src/views/SettingsDrawer');
 
 const localHost: Host = {
   id: 'host-local',
@@ -211,42 +203,3 @@ test('one failed CLI keeps the other rows available', async () => {
   assert.match(agy.detail, /Check again/);
 });
 
-function settingsMarkup(hosts: Host[]): string {
-  configureDesktopBridge(createBrowserDesktopBridge());
-  return renderToStaticMarkup(
-    createElement(SettingsDrawer, {
-      user: { id: 'user-1', username: 'tester', role: 'admin' },
-      hosts,
-      logicalProjects: [],
-      onLogicalProjectsChange: () => {},
-      onSetHostEnabled: async () => {
-        throw new Error('not used by static render');
-      },
-      onAddHost: () => {},
-      onEditHost: () => {},
-      onClose: () => {},
-      onAttentionMutedChange: () => {},
-      onSignedOut: () => {},
-      onNewSession: () => {},
-      onDelegateTask: () => {},
-    }),
-  );
-}
-
-test('Diagnostics never presents an SSH Host as this computer', () => {
-  const markup = settingsMarkup([sshHost]);
-  assert.match(markup, /Local CLI/);
-  assert.match(markup, /No enabled local Host/);
-  assert.doesNotMatch(markup, /data-cli-provider/);
-});
-
-test('Diagnostics renders the local CLI rows in the browser preview', () => {
-  const markup = settingsMarkup([localHost]);
-  assert.match(markup, /This computer/);
-  assert.match(markup, /Check again/);
-  assert.match(markup, /Host settings/);
-  assert.equal((markup.match(/data-cli-provider=/g) ?? []).length, 3);
-  assert.match(markup, /data-cli-provider="codex"/);
-  assert.match(markup, /data-cli-provider="claude-code"/);
-  assert.match(markup, /data-cli-provider="agy"/);
-});

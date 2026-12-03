@@ -64,15 +64,15 @@ test('settings groups render one active tab and one panel', () => {
   assert.doesNotMatch(markup, /data-settings-section="preferences"/);
 });
 
-test('default Hosts group keeps Hosts, Agents, Local CLI and Web services', () => {
+test('default Hosts group keeps Hosts, Agents, CLI access and Web services', () => {
   const markup = settingsMarkup();
   assert.match(markup, /data-settings-section="hosts"/);
   assert.match(markup, /data-settings-section="agents"/);
-  assert.match(markup, /data-settings-section="local-cli"/);
+  assert.match(markup, /data-settings-section="provider-auth"/);
   assert.match(markup, /data-settings-section="web-services"/);
   assert.doesNotMatch(markup, /data-settings-section="preferences"/);
   assert.doesNotMatch(markup, /data-settings-section="device-pairing"/);
-  assert.match(markup, /Enable a Local Host to check Codex, Claude, and AGY/);
+  assert.match(markup, /Reading cached CLI results/);
 });
 
 test('initialGroup selects Security and keeps section headings singular', () => {
@@ -106,10 +106,9 @@ test('device pairing note is rendered once even when a warning repeats it', () =
     samplingResources: false,
     probeBusyId: null,
     busy: false,
-    localCliHost: null,
-    localCliRows: [],
-    localCliBusy: false,
-    localCliProbes: {},
+    providerAuth: null,
+    providerAuthBusy: false,
+    providerAuthError: '',
     agents: [],
     agentName: '',
     agentToken: null,

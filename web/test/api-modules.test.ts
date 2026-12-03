@@ -48,6 +48,7 @@ const EXPECTED_METHODS = [
   'confirmDelegationDispatchIntent', 'cancelDelegationDispatchIntent',
   'hosts', 'ensureLocalHost', 'hostEvents', 'createHost', 'updateHost',
   'deleteHost', 'probeHost', 'hostTelemetry', 'hostConfigInventory',
+  'hostProviderAuth', 'refreshHostProviderAuth',
   'hostRecommendations', 'providerCapabilities', 'probeProvider', 'sshConfigHosts',
   'services', 'createService', 'deleteService',
   'sessionFailures', 'sessionActivity', 'sessions', 'indexedSessions',

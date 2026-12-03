@@ -4,6 +4,7 @@ import {
   type ProviderLoginStatus,
   type ProviderProbe,
   type ProviderProbeAvailability,
+  type ProviderProbeErrorKind,
 } from "./contracts.js";
 import type { HostConfig, HostRow } from "./db.js";
 import { env } from "./env.js";
@@ -106,8 +107,15 @@ function classifyProbe(
 ): {
   availability: ProviderProbeAvailability;
   error: string | null;
+  errorKind: ProviderProbeErrorKind | null;
 } {
-  if (result.timedOut) return { availability: "unknown", error: "provider probe timed out" };
+  if (result.timedOut) {
+    return {
+      availability: "unknown",
+      error: "provider probe timed out",
+      errorKind: "timeout",
+    };
+  }
 
   const output = `${result.stdout}\n${result.stderr}`.toLowerCase();
   // On an SSH Host the Gateway spawns `ssh`; ENOENT/EACCES here describes the
@@ -118,12 +126,20 @@ function classifyProbe(
     result.code === null &&
     /spawn\s+ssh\b.*\b(?:enoent|eacces)\b/i.test(output)
   ) {
-    return { availability: "unknown", error: "SSH transport could not start on the Gateway" };
+    return {
+      availability: "unknown",
+      error: "SSH transport could not start on the Gateway",
+      errorKind: "transport",
+    };
   }
   if (
     /command not found|not recognized as an internal|enoent|no such file|cannot find/.test(output)
   ) {
-    return { availability: "missing", error: "provider CLI was not found on the host" };
+    return {
+      availability: "missing",
+      error: "provider CLI was not found on the host",
+      errorKind: "cli-missing",
+    };
   }
   if (
     result.code === 255
@@ -131,11 +147,25 @@ function classifyProbe(
       output,
     )
   ) {
-    return { availability: "unknown", error: "host could not be reached" };
+    return {
+      availability: "unknown",
+      error: "host could not be reached",
+      errorKind: "unreachable",
+    };
   }
-  if (result.code === null) return { availability: "unknown", error: "provider probe could not start" };
-  if (result.ok) return { availability: "available", error: null };
-  return { availability: "unknown", error: "provider CLI probe failed" };
+  if (result.code === null) {
+    return {
+      availability: "unknown",
+      error: "provider probe could not start",
+      errorKind: "failed",
+    };
+  }
+  if (result.ok) return { availability: "available", error: null, errorKind: null };
+  return {
+    availability: "unknown",
+    error: "provider CLI probe failed",
+    errorKind: "failed",
+  };
 }
 
 /**
@@ -180,6 +210,7 @@ async function probeUncached(
       probedAt: now,
       expiresAt,
       error: "provider probing is available only for local and SSH hosts",
+      errorKind: "unsupported-host",
     };
   }
 
@@ -193,11 +224,12 @@ async function probeUncached(
       probedAt: now,
       expiresAt,
       error: "provider CLI is not configured for this Host",
+      errorKind: "not-configured",
     };
   }
 
   const result = await runner(config, [binary, "--version"], PROBE_TIMEOUT_MS);
-  const { availability, error } = classifyProbe(result, config);
+  const { availability, error, errorKind } = classifyProbe(result, config);
   let loginStatus: ProviderLoginStatus | null = null;
   if (provider === "codex" && availability === "available") {
     const loginResult = await runner(config, [binary, "login", "status"], PROBE_TIMEOUT_MS);
@@ -211,6 +243,7 @@ async function probeUncached(
     probedAt: now,
     expiresAt,
     error,
+    errorKind,
   };
 }
 
@@ -223,6 +256,22 @@ export function cachedProviderProbe(
   const cached = cache.get(providerProbeCacheKey(userId, hostId, provider));
   const epoch = currentEpoch(userId, hostId);
   if (!cached || cached.epoch !== epoch || cached.expiresAt <= now) return null;
+  return cached.value;
+}
+
+/**
+ * Last known probe for a Host/Provider, including an entry whose cache window
+ * has expired. Configuration epochs still apply, so an edited Host can never
+ * surface a result measured against its previous binary or SSH target. Callers
+ * that need "fresh only" semantics keep using `cachedProviderProbe`.
+ */
+export function latestProviderProbe(
+  userId: string,
+  hostId: string,
+  provider: ProviderId,
+): ProviderProbe | null {
+  const cached = cache.get(providerProbeCacheKey(userId, hostId, provider));
+  if (!cached || cached.epoch !== currentEpoch(userId, hostId)) return null;
   return cached.value;
 }
 
