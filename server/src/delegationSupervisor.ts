@@ -1,8 +1,4 @@
-import {
-  spawn,
-  spawnSync,
-  type ChildProcessWithoutNullStreams,
-} from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -574,10 +570,21 @@ function killLocalWorkerTree(worker: ActiveWorker, force = false): void {
   const pid = worker.child?.pid;
   if (!pid) return;
   if (process.platform === "win32") {
-    spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
-      windowsHide: true,
-      stdio: "ignore",
-    });
+    try {
+      worker.child?.kill();
+    } catch {
+      /* taskkill below still targets the tree */
+    }
+    try {
+      spawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
+        windowsHide: true,
+        stdio: "ignore",
+      }).on("error", () => {
+        /* the exit handler or shutdown finalize settles the row */
+      });
+    } catch {
+      /* the exit handler or shutdown finalize settles the row */
+    }
     return;
   }
   try {
@@ -1491,8 +1498,10 @@ export async function stopDelegationSupervisor(
     }
   }
   const deadline = Date.now() + Math.max(500, timeoutMs);
-  while (active.size > 0 && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
+  while (active.size > 0) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(50, remaining)));
   }
   for (const worker of [...active.values()]) {
     terminateWorker(worker, true);
