@@ -1,14 +1,17 @@
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     io::{Read, Write},
     net::{SocketAddr, TcpStream},
-    sync::Mutex,
-    thread,
-    time::Duration,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 
 use serde_json::Value;
-use tauri::{menu::MenuItem, AppHandle, Emitter, Manager, State, UserAttentionType, Wry};
+use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType, Wry, menu::MenuItem};
 use url::Url;
 
 use crate::gateway::GatewayState;
@@ -28,7 +31,13 @@ const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 // we still cap them; failure identities are capped with oldest-first eviction.
 const MAX_APPROVAL_KEYS: usize = 512;
 const MAX_FAILURE_KEYS: usize = 512;
-const MAX_COMPLETION_KEYS: usize = 512;
+// Completion alerts are a short-lived attention signal, not a history store.
+// The API remains the source of the full activity history.
+const MAX_COMPLETION_KEYS: usize = 64;
+const MAX_COMPLETION_HISTORY_KEYS: usize = 512;
+const COMPLETION_TTL: Duration = Duration::from_secs(15 * 60);
+const MONITOR_SLEEP_SLICE: Duration = Duration::from_millis(250);
+const MONITOR_STOP_TIMEOUT: Duration = Duration::from_secs(2);
 // The Hub session cookie name (server/src/auth.ts). Only the value is read, in
 // memory, from the WebView2 cookie store; it is never persisted or logged.
 const SESSION_COOKIE: &str = "ch_session";
@@ -38,9 +47,41 @@ const APPROVAL_METHODS: [&str; 2] = [
     "item/fileChange/requestApproval",
 ];
 
+/// Provider-scoped completion evidence. `completed` only counts rows backed by
+/// a reliable source; the other Providers remain explicitly unknown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompletionSource {
+    pub provider: &'static str,
+    pub source: &'static str,
+    pub reliable: bool,
+}
+
+const COMPLETION_SOURCES: [CompletionSource; 3] = [
+    CompletionSource {
+        provider: "codex",
+        source: "codex-turn-event",
+        reliable: true,
+    },
+    CompletionSource {
+        provider: "agy",
+        source: "unknown",
+        reliable: false,
+    },
+    CompletionSource {
+        provider: "claude-code",
+        source: "unknown",
+        reliable: false,
+    },
+];
+
+fn completion_sources() -> Vec<CompletionSource> {
+    COMPLETION_SOURCES.to_vec()
+}
+
 /// Counts the shell renders on the tray. They are projections of Hub snapshots
 /// and never of Provider state local to the shell.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttentionSnapshot {
     pub approvals: u32,
@@ -48,6 +89,20 @@ pub struct AttentionSnapshot {
     pub completed: u32,
     pub running: u64,
     pub muted: bool,
+    pub completion_sources: Vec<CompletionSource>,
+}
+
+impl Default for AttentionSnapshot {
+    fn default() -> Self {
+        Self {
+            approvals: 0,
+            failures: 0,
+            completed: 0,
+            running: 0,
+            muted: false,
+            completion_sources: completion_sources(),
+        }
+    }
 }
 
 impl AttentionSnapshot {
@@ -58,11 +113,20 @@ impl AttentionSnapshot {
             completed: self.completed.min(MAX_COUNT),
             running: self.running,
             muted: self.muted,
+            completion_sources: self.completion_sources,
         }
     }
 
     fn alert_total(&self) -> u32 {
-        self.approvals + self.failures
+        self.approvals + self.failures + self.completed
+    }
+
+    fn unknown_completion_providers(&self) -> Vec<&str> {
+        self.completion_sources
+            .iter()
+            .filter(|source| !source.reliable)
+            .map(|source| source.provider)
+            .collect()
     }
 }
 
@@ -72,6 +136,8 @@ struct AttentionInner {
     last: AttentionSnapshot,
     muted: bool,
     activity_open_pending: bool,
+    completion_ack_version: u64,
+    monitor: Option<MonitorHandle>,
 }
 
 pub struct AttentionState {
@@ -87,6 +153,8 @@ impl Default for AttentionState {
                 last: AttentionSnapshot::default(),
                 muted: false,
                 activity_open_pending: false,
+                completion_ack_version: 0,
+                monitor: None,
             }),
         }
     }
@@ -125,12 +193,47 @@ impl AttentionState {
     fn last(&self) -> AttentionSnapshot {
         self.inner
             .lock()
-            .map(|inner| inner.last)
+            .map(|inner| inner.last.clone())
             .unwrap_or_default()
+    }
+
+    fn completion_ack_version(&self) -> u64 {
+        self.inner
+            .lock()
+            .map(|inner| inner.completion_ack_version)
+            .unwrap_or(0)
+    }
+
+    fn attach_monitor(&self, monitor: MonitorHandle) {
+        let previous = self
+            .inner
+            .lock()
+            .map(|mut inner| {
+                let previous = inner.monitor.take();
+                inner.monitor = Some(monitor);
+                previous
+            })
+            .ok()
+            .flatten();
+        if let Some(mut previous) = previous {
+            previous.stop_and_join();
+        }
+    }
+
+    fn stop_monitor(&self) {
+        let monitor = self
+            .inner
+            .lock()
+            .map(|mut inner| inner.monitor.take())
+            .ok()
+            .flatten();
+        if let Some(mut monitor) = monitor {
+            monitor.stop_and_join();
+        }
     }
 }
 
-fn tooltip_text(snapshot: AttentionSnapshot) -> String {
+fn tooltip_text(snapshot: &AttentionSnapshot) -> String {
     if snapshot.muted {
         return "AI Agent Workspace - tray alerts muted".to_string();
     }
@@ -142,7 +245,26 @@ fn tooltip_text(snapshot: AttentionSnapshot) -> String {
         parts.push(format!("{} new turn failure", snapshot.failures));
     }
     if snapshot.completed > 0 {
-        parts.push(format!("{} task completed", snapshot.completed));
+        let reliable = snapshot
+            .completion_sources
+            .iter()
+            .filter(|source| source.reliable)
+            .map(|source| format!("{}: {}", source.provider, source.source))
+            .collect::<Vec<_>>()
+            .join(", ");
+        parts.push(format!(
+            "{} task completed ({})",
+            snapshot.completed,
+            if reliable.is_empty() {
+                "unknown source"
+            } else {
+                reliable.as_str()
+            }
+        ));
+        let unknown = snapshot.unknown_completion_providers();
+        if !unknown.is_empty() {
+            parts.push(format!("completion unknown: {}", unknown.join(", ")));
+        }
     }
     if snapshot.running > 0 {
         parts.push(format!("{} turn running", snapshot.running));
@@ -181,19 +303,13 @@ pub fn set_attention_muted(app: AppHandle, state: State<'_, AttentionState>, mut
     let last = match state.inner.lock() {
         Ok(mut inner) => {
             inner.muted = muted;
-            inner.last = AttentionSnapshot {
-                approvals: inner.last.approvals,
-                failures: inner.last.failures,
-                completed: inner.last.completed,
-                running: inner.last.running,
-                muted,
-            };
-            inner.last
+            inner.last.muted = muted;
+            inner.last.clone()
         }
         Err(_) => return,
     };
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        if let Err(error) = tray.set_tooltip(Some(tooltip_text(last))) {
+        if let Err(error) = tray.set_tooltip(Some(tooltip_text(&last))) {
             log::warn!("Could not set tray tooltip: {error}");
         }
     }
@@ -216,17 +332,64 @@ pub fn consume_activity_open(state: State<'_, AttentionState>) -> bool {
     state.take_activity_open()
 }
 
+/// Acknowledge all currently-new completed turns. The activity API keeps the
+/// underlying history; this only clears the attention projection.
+#[tauri::command]
+pub fn acknowledge_attention_completions(
+    app: AppHandle,
+    state: State<'_, AttentionState>,
+) -> AttentionSnapshot {
+    let (previous, snapshot, inbox_item, activity_item) = match state.inner.lock() {
+        Ok(mut inner) => {
+            if inner.last.completed == 0 {
+                return inner.last.clone();
+            }
+            let previous = inner.last.clone();
+            inner.completion_ack_version = inner.completion_ack_version.wrapping_add(1);
+            inner.last.completed = 0;
+            (
+                previous,
+                inner.last.clone(),
+                inner.inbox_item.clone(),
+                inner.activity_item.clone(),
+            )
+        }
+        Err(_) => return AttentionSnapshot::default(),
+    };
+    publish(
+        &app,
+        snapshot.clone(),
+        previous,
+        inbox_item,
+        activity_item,
+        0,
+        true,
+    );
+    snapshot
+}
+
 /// Publish a bounded snapshot to the tray, main window and web UI.
-fn apply(app: &AppHandle, snapshot: AttentionSnapshot, new_alerts: u32) {
+fn apply(
+    app: &AppHandle,
+    snapshot: AttentionSnapshot,
+    mut new_alerts: u32,
+    new_completions: u32,
+    observed_ack_version: u64,
+) {
     let mut snapshot = snapshot.bounded();
     let state = app.state::<AttentionState>();
+    let mut acknowledged = false;
     let (previous, inbox_item, activity_item) = match state.inner.lock() {
         Ok(mut inner) => {
             // A poll samples mute before doing network work; a concurrent
             // toggle is newer and the stored flag is authoritative.
             snapshot.muted = inner.muted;
-            let previous = inner.last;
-            inner.last = snapshot;
+            if inner.completion_ack_version != observed_ack_version {
+                snapshot.completed = 0;
+                acknowledged = true;
+            }
+            let previous = inner.last.clone();
+            inner.last = snapshot.clone();
             (
                 previous,
                 inner.inbox_item.clone(),
@@ -236,6 +399,39 @@ fn apply(app: &AppHandle, snapshot: AttentionSnapshot, new_alerts: u32) {
         Err(_) => return,
     };
 
+    // An acknowledge can land between the state write above and this publish.
+    // Re-check so a finished poll cannot resurrect a just-acknowledged count.
+    if state.completion_ack_version() != observed_ack_version {
+        snapshot.completed = 0;
+        acknowledged = true;
+        if let Ok(mut inner) = state.inner.lock() {
+            inner.last.completed = 0;
+        }
+    }
+    if acknowledged {
+        new_alerts = new_alerts.saturating_sub(new_completions);
+    }
+
+    publish(
+        app,
+        snapshot,
+        previous,
+        inbox_item,
+        activity_item,
+        new_alerts,
+        false,
+    );
+}
+
+fn publish(
+    app: &AppHandle,
+    snapshot: AttentionSnapshot,
+    previous: AttentionSnapshot,
+    inbox_item: Option<MenuItem<Wry>>,
+    activity_item: Option<MenuItem<Wry>>,
+    new_alerts: u32,
+    force_emit: bool,
+) {
     // MenuItem::set_text dispatches to the main thread. Clone the item out of
     // the lock first so UI work never runs while the state mutex is held.
     if let Some(item) = inbox_item {
@@ -250,14 +446,14 @@ fn apply(app: &AppHandle, snapshot: AttentionSnapshot, new_alerts: u32) {
     }
 
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        if let Err(error) = tray.set_tooltip(Some(tooltip_text(snapshot))) {
+        if let Err(error) = tray.set_tooltip(Some(tooltip_text(&snapshot))) {
             log::warn!("Could not set tray tooltip: {error}");
         }
     }
 
-    if snapshot != previous {
+    if force_emit || snapshot != previous {
         // Counts only: no session titles, paths, cookies or model names.
-        let _ = app.emit(EVENT_NAME, snapshot);
+        let _ = app.emit(EVENT_NAME, snapshot.clone());
     }
 
     if snapshot.muted {
@@ -284,21 +480,83 @@ fn apply(app: &AppHandle, snapshot: AttentionSnapshot, new_alerts: u32) {
 /// The session cookie is read through the WebView2 cookie store from this
 /// worker thread: Tauri documents that `WebviewWindow::cookies()` deadlocks on
 /// Windows when called synchronously from the UI thread.
-pub fn start_monitor(app: AppHandle) {
-    thread::spawn(move || {
+struct MonitorHandle {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl MonitorHandle {
+    fn stop_and_join(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(thread) = self.thread.as_ref() {
+            thread.thread().unpark();
+        }
+        if let Some(thread) = self.thread.take() {
+            let deadline = Instant::now() + MONITOR_STOP_TIMEOUT;
+            while !thread.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(10));
+            }
+            if !thread.is_finished() {
+                log::warn!("Attention monitor did not stop within its deadline");
+            } else if thread.join().is_err() {
+                log::warn!("Attention monitor stopped with an error");
+            }
+        }
+    }
+}
+
+fn wait_for_monitor(stop: &AtomicBool, duration: Duration) -> bool {
+    let deadline = Instant::now() + duration;
+    loop {
+        if stop.load(Ordering::Acquire) {
+            return true;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        thread::park_timeout(std::cmp::min(deadline - now, MONITOR_SLEEP_SLICE));
+    }
+}
+
+pub fn start_monitor(app: &AppHandle) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let thread_stop = Arc::clone(&stop);
+    let worker = app.clone();
+    let thread = thread::spawn(move || {
         // Give the event loop and the login page time to start before the first
         // cookie read; a premature read is treated as unavailable, not logout.
-        thread::sleep(Duration::from_secs(5));
-        let mut memory = MonitorMemory::new();
-        loop {
-            poll_once(&app, &mut memory);
-            thread::sleep(POLL_INTERVAL);
+        if wait_for_monitor(&thread_stop, Duration::from_secs(5)) {
+            return;
         }
+        let mut memory = MonitorMemory::new();
+        while !thread_stop.load(Ordering::Acquire) {
+            poll_once(&worker, &mut memory, &thread_stop);
+            if wait_for_monitor(&thread_stop, POLL_INTERVAL) {
+                break;
+            }
+        }
+    });
+    app.state::<AttentionState>().attach_monitor(MonitorHandle {
+        stop,
+        thread: Some(thread),
     });
 }
 
-fn poll_once(app: &AppHandle, memory: &mut MonitorMemory) {
-    let muted = app.state::<AttentionState>().muted();
+pub fn stop_monitor(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AttentionState>() {
+        state.stop_monitor();
+    }
+}
+
+fn poll_once(app: &AppHandle, memory: &mut MonitorMemory, stop: &AtomicBool) {
+    let state = app.state::<AttentionState>();
+    let ack_version = state.completion_ack_version();
+    memory.apply_completion_ack(ack_version);
+    let muted = state.muted();
+    if stop.load(Ordering::Acquire) {
+        return;
+    }
     let cookie = match read_session_cookie(app) {
         CookieRead::Found(cookie) => cookie,
         CookieRead::Missing => {
@@ -325,6 +583,9 @@ fn poll_once(app: &AppHandle, memory: &mut MonitorMemory) {
 
     let mut approval_keys = Vec::new();
     for host_id in online_host_ids(&hosts) {
+        if stop.load(Ordering::Acquire) {
+            return;
+        }
         match get_json(address, &requests_path(&host_id), &cookie) {
             JsonRead::Ok(requests) => {
                 approval_keys.extend(actionable_request_keys(&requests, &host_id));
@@ -362,6 +623,9 @@ fn poll_once(app: &AppHandle, memory: &mut MonitorMemory) {
         JsonRead::Error => 0,
     };
 
+    if stop.load(Ordering::Acquire) {
+        return;
+    }
     apply(
         app,
         AttentionSnapshot {
@@ -370,8 +634,11 @@ fn poll_once(app: &AppHandle, memory: &mut MonitorMemory) {
             completed: memory.completions(),
             running: memory.running(),
             muted,
+            completion_sources: completion_sources(),
         },
         new_approvals + new_failures + new_completions,
+        new_completions,
+        ack_version,
     );
 }
 
@@ -385,8 +652,11 @@ fn clear_attention(app: &AppHandle, memory: &mut MonitorMemory, muted: bool) {
             completed: 0,
             running: 0,
             muted,
+            completion_sources: completion_sources(),
         },
         0,
+        0,
+        app.state::<AttentionState>().completion_ack_version(),
     );
 }
 
@@ -411,8 +681,13 @@ struct MonitorMemory {
     /// Successful completions from the first successful activity read are the
     /// baseline; only later explicit completions alert.
     completion_baseline: Option<HashSet<String>>,
-    completion_new: HashSet<String>,
-    completion_order: VecDeque<String>,
+    /// Identities retained so acknowledge/expiry never re-alerts on a later
+    /// poll while the row remains in the API's bounded completion list.
+    completion_history_order: VecDeque<String>,
+    /// Unacknowledged completions with their expiry deadline.
+    completion_new: HashMap<String, Instant>,
+    completion_new_order: VecDeque<String>,
+    completion_ack_version: u64,
     /// Explicitly observed started turns without a terminal event or disconnect.
     running: u64,
 }
@@ -427,8 +702,10 @@ impl MonitorMemory {
             failure_new: HashSet::new(),
             failure_order: VecDeque::new(),
             completion_baseline: None,
-            completion_new: HashSet::new(),
-            completion_order: VecDeque::new(),
+            completion_history_order: VecDeque::new(),
+            completion_new: HashMap::new(),
+            completion_new_order: VecDeque::new(),
+            completion_ack_version: 0,
             running: 0,
         }
     }
@@ -509,28 +786,91 @@ impl MonitorMemory {
     }
 
     fn observe_completions(&mut self, keys: Vec<String>) -> u32 {
+        self.observe_completions_at(keys, Instant::now())
+    }
+
+    fn observe_completions_at(&mut self, keys: Vec<String>, now: Instant) -> u32 {
+        self.prune_expired_completions(now);
         if self.completion_baseline.is_none() {
-            self.completion_baseline = Some(keys.into_iter().take(MAX_COMPLETION_KEYS).collect());
+            self.completion_baseline = Some(HashSet::new());
+            for key in keys.into_iter().take(MAX_COMPLETION_HISTORY_KEYS) {
+                self.remember_completion(key);
+            }
             return 0;
         }
-        let Some(baseline) = self.completion_baseline.as_ref() else {
-            return 0;
-        };
         let mut fresh = 0;
         for key in keys {
-            if baseline.contains(&key) || self.completion_new.contains(&key) {
+            if self.completion_known(&key) || self.completion_new.contains_key(&key) {
                 continue;
             }
             if self.completion_new.len() >= MAX_COMPLETION_KEYS {
-                if let Some(oldest) = self.completion_order.pop_front() {
+                if let Some(oldest) = self.completion_new_order.pop_front() {
                     self.completion_new.remove(&oldest);
+                    self.remember_completion(oldest);
                 }
             }
-            self.completion_new.insert(key.clone());
-            self.completion_order.push_back(key);
+            self.completion_new
+                .insert(key.clone(), now + COMPLETION_TTL);
+            self.completion_new_order.push_back(key);
             fresh += 1;
         }
         fresh
+    }
+
+    fn completion_known(&self, key: &str) -> bool {
+        self.completion_baseline
+            .as_ref()
+            .is_some_and(|baseline| baseline.contains(key))
+    }
+
+    fn remember_completion(&mut self, key: String) {
+        let Some(baseline) = self.completion_baseline.as_mut() else {
+            return;
+        };
+        if !baseline.insert(key.clone()) {
+            return;
+        }
+        self.completion_history_order.push_back(key);
+        while baseline.len() > MAX_COMPLETION_HISTORY_KEYS {
+            let Some(oldest) = self.completion_history_order.pop_front() else {
+                break;
+            };
+            baseline.remove(&oldest);
+        }
+    }
+
+    fn prune_expired_completions(&mut self, now: Instant) {
+        while let Some(key) = self.completion_new_order.front() {
+            let Some(expires_at) = self.completion_new.get(key) else {
+                self.completion_new_order.pop_front();
+                continue;
+            };
+            if *expires_at > now {
+                break;
+            }
+            let key = self
+                .completion_new_order
+                .pop_front()
+                .expect("completion order key disappeared");
+            self.completion_new.remove(&key);
+            self.remember_completion(key);
+        }
+    }
+
+    fn acknowledge_completions(&mut self) {
+        while let Some(key) = self.completion_new_order.pop_front() {
+            self.completion_new.remove(&key);
+            self.remember_completion(key);
+        }
+        self.completion_new.clear();
+    }
+
+    fn apply_completion_ack(&mut self, version: u64) {
+        if version == self.completion_ack_version {
+            return;
+        }
+        self.completion_ack_version = version;
+        self.acknowledge_completions();
     }
 }
 
@@ -717,10 +1057,25 @@ fn completion_keys(value: &Value) -> Vec<String> {
                 .filter(|completion| {
                     completion.get("status").and_then(Value::as_str) == Some("completed")
                 })
+                .filter(|completion| completion_has_reliable_source(completion))
                 .filter_map(activity_key)
                 .collect::<Vec<String>>()
         })
         .unwrap_or_default()
+}
+
+/// The activity route is populated by the Codex turn observer. A future
+/// provider annotation is honored only when that provider has a declared
+/// terminal-event source; otherwise the completion stays unknown.
+fn completion_has_reliable_source(activity: &Value) -> bool {
+    let provider = activity
+        .get("provider")
+        .or_else(|| activity.get("providerId"))
+        .and_then(Value::as_str);
+    let provider = provider.unwrap_or("codex");
+    COMPLETION_SOURCES
+        .iter()
+        .any(|source| source.provider == provider && source.reliable)
 }
 
 fn running_count(value: &Value) -> u64 {
@@ -839,6 +1194,15 @@ mod tests {
     }
 
     #[test]
+    fn repeated_snapshot_reads_are_idempotent() {
+        let state = AttentionState::default();
+        let first = state.last();
+        let second = state.last();
+        assert_eq!(first, second);
+        assert_eq!(state.completion_ack_version(), 0);
+    }
+
+    #[test]
     fn approval_badge_uses_readable_hosts_without_forgetting_dead_hosts() {
         let mut memory = MonitorMemory::new();
         let first = actionable_request_keys(
@@ -929,6 +1293,16 @@ mod tests {
         })
     }
 
+    fn provider_activity(provider: &str, turn_id: &str) -> Value {
+        serde_json::json!({
+            "provider": provider,
+            "hostId": "host-a",
+            "threadId": "thread-1",
+            "turnId": turn_id,
+            "status": "completed",
+        })
+    }
+
     #[test]
     fn completion_baseline_alerts_only_for_new_successful_turns() {
         let mut memory = MonitorMemory::new();
@@ -951,6 +1325,132 @@ mod tests {
         assert_eq!(memory.observe_completions(completion_keys(&later)), 2);
         assert_eq!(memory.completions(), 2);
         assert_eq!(memory.observe_completions(completion_keys(&later)), 0);
+    }
+
+    #[test]
+    fn acknowledged_completions_do_not_reappear_as_new() {
+        let mut memory = MonitorMemory::new();
+        assert_eq!(memory.observe_completions(Vec::new()), 0);
+        let value = serde_json::json!({
+            "completions": [
+                activity("host-a", "turn-2", "completed"),
+                activity("host-b", "turn-3", "completed"),
+            ],
+        });
+        assert_eq!(memory.observe_completions(completion_keys(&value)), 2);
+        assert_eq!(memory.completions(), 2);
+
+        memory.acknowledge_completions();
+        assert_eq!(memory.completions(), 0);
+        assert_eq!(memory.observe_completions(completion_keys(&value)), 0);
+
+        let newer = serde_json::json!({
+            "completions": [
+                activity("host-a", "turn-2", "completed"),
+                activity("host-b", "turn-3", "completed"),
+                activity("host-c", "turn-4", "completed"),
+            ],
+        });
+        assert_eq!(memory.observe_completions(completion_keys(&newer)), 1);
+        assert_eq!(memory.completions(), 1);
+    }
+
+    #[test]
+    fn completion_alerts_expire_after_ttl_without_reappearing() {
+        let mut memory = MonitorMemory::new();
+        let started = Instant::now();
+        assert_eq!(memory.observe_completions_at(Vec::new(), started), 0);
+
+        let value = serde_json::json!({
+            "completions": [activity("host-a", "turn-2", "completed")],
+        });
+        assert_eq!(
+            memory
+                .observe_completions_at(completion_keys(&value), started + Duration::from_secs(1)),
+            1
+        );
+        assert_eq!(memory.completions(), 1);
+
+        let expired = started + Duration::from_secs(1) + COMPLETION_TTL + Duration::from_secs(1);
+        memory.prune_expired_completions(expired);
+        assert_eq!(memory.completions(), 0);
+        assert_eq!(
+            memory.observe_completions_at(completion_keys(&value), expired),
+            0
+        );
+
+        let newer = serde_json::json!({
+            "completions": [activity("host-b", "turn-3", "completed")],
+        });
+        assert_eq!(
+            memory.observe_completions_at(completion_keys(&newer), expired),
+            1
+        );
+    }
+
+    #[test]
+    fn completion_attention_memory_is_capped() {
+        let mut memory = MonitorMemory::new();
+        assert_eq!(memory.observe_completions(Vec::new()), 0);
+        let keys = (0..MAX_COMPLETION_KEYS + 20)
+            .map(|index| format!("host-a:thread-1:turn-{index}"))
+            .collect();
+        assert_eq!(
+            memory.observe_completions(keys),
+            (MAX_COMPLETION_KEYS + 20) as u32
+        );
+        assert_eq!(memory.completions(), MAX_COMPLETION_KEYS as u32);
+    }
+
+    #[test]
+    fn completion_sources_gate_provider_evidence() {
+        let value = serde_json::json!({
+            "completions": [
+                activity("host-a", "turn-codex", "completed"),
+                provider_activity("codex", "turn-codex-explicit"),
+                provider_activity("agy", "turn-agy"),
+                provider_activity("claude-code", "turn-claude"),
+            ],
+        });
+        let keys = completion_keys(&value);
+        assert_eq!(keys.len(), 2);
+        assert!(keys.contains(&"host-a:thread-1:turn-codex".to_string()));
+        assert!(keys.contains(&"host-a:thread-1:turn-codex-explicit".to_string()));
+
+        let sources = completion_sources();
+        assert_eq!(
+            sources
+                .iter()
+                .filter(|source| source.reliable)
+                .map(|source| source.provider)
+                .collect::<Vec<_>>(),
+            vec!["codex"]
+        );
+        assert_eq!(
+            sources
+                .iter()
+                .filter(|source| !source.reliable)
+                .map(|source| source.provider)
+                .collect::<Vec<_>>(),
+            vec!["agy", "claude-code"]
+        );
+    }
+
+    #[test]
+    fn snapshot_serializes_provider_completion_evidence() {
+        let value = serde_json::to_value(AttentionSnapshot::default()).unwrap();
+        let sources = value["completionSources"].as_array().unwrap();
+        assert_eq!(sources.len(), 3);
+        assert!(sources.iter().any(|source| {
+            source["provider"] == "codex"
+                && source["source"] == "codex-turn-event"
+                && source["reliable"] == true
+        }));
+        assert!(
+            sources
+                .iter()
+                .any(|source| { source["provider"] == "agy" && source["source"] == "unknown" })
+        );
     }
 
     #[test]
@@ -986,6 +1486,7 @@ mod tests {
             completed: MAX_COUNT + 1,
             running: 1234,
             muted: false,
+            completion_sources: completion_sources(),
         }
         .bounded();
         assert_eq!(snapshot.approvals, MAX_COUNT);
@@ -993,7 +1494,23 @@ mod tests {
         assert_eq!(snapshot.completed, MAX_COUNT);
         assert_eq!(snapshot.running, 1234);
         assert_eq!(activity_label(snapshot.running), "Running (1234)");
-        assert!(tooltip_text(snapshot).contains("1234 turn running"));
+        let tooltip = tooltip_text(&snapshot);
+        assert!(tooltip.contains("1234 turn running"));
+        assert!(tooltip.contains("codex: codex-turn-event"));
+        assert!(tooltip.contains("completion unknown: agy, claude-code"));
+    }
+
+    #[test]
+    fn monitor_wait_wakes_for_stop() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let started = Instant::now();
+        let thread_stop = Arc::clone(&stop);
+        let handle = thread::spawn(move || wait_for_monitor(&thread_stop, POLL_INTERVAL));
+        thread::sleep(Duration::from_millis(20));
+        stop.store(true, Ordering::Release);
+        handle.thread().unpark();
+        handle.join().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

@@ -87,8 +87,8 @@ test("composer chips surface every non-supported capability", () => {
   assert.deepEqual(
     composerCapabilityRows(codex).map((row) => [row.capability, row.name, row.label]),
     [
-      ["slash", "Native /", "Not supported"],
-      ["mention", "Native @", "Not supported"],
+      ["slash", "Composer /", "Not supported"],
+      ["mention", "Composer @", "Not supported"],
     ],
   );
 

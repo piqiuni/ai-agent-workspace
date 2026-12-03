@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, FileDiff, Inbox, RefreshCw, RotateCw, X } from 'lucide-react';
+import { ArrowRight, Check, FileDiff, Inbox, RefreshCw, RotateCw, X } from 'lucide-react';
 import { api, ApiError, type Host } from '../lib/api';
+import { projectAttention } from '../lib/attention';
+import type { AttentionSnapshot } from '../lib/desktop';
 import {
   approvalInboxEmptyMessage,
   buildApprovalInbox,
@@ -50,16 +52,20 @@ const REFRESH_INTERVAL_MS = 15_000;
  */
 export function ApprovalInboxDialog({
   hosts,
+  attention,
   onClose,
   onOpenSession,
   onReviewDelegation,
   onHostRecovered,
+  onAcknowledgeCompletions,
 }: {
   hosts: Host[];
+  attention: AttentionSnapshot | null;
   onClose: () => void;
   onOpenSession: (hostId: string, threadId: string) => void;
   onReviewDelegation: (delegationId: string) => void;
   onHostRecovered: () => void;
+  onAcknowledgeCompletions?: () => Promise<void>;
 }) {
   const { t } = useT();
   const refreshing = useRef(false);
@@ -75,6 +81,7 @@ export function ApprovalInboxDialog({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
+  const [acknowledging, setAcknowledging] = useState(false);
   const [reconnectingHostId, setReconnectingHostId] = useState<string | null>(null);
   const [reconnectNotice, setReconnectNotice] = useState<{
     tone: 'ok' | 'bad';
@@ -237,6 +244,23 @@ export function ApprovalInboxDialog({
   const activityRunning = sessionActivity?.running ?? [];
   const activityCompletions = sessionActivity?.completions ?? [];
   const reconnectableKeys = new Set(unresolvedFailureKeys(historyItems, enabledHostIds));
+  const completionProjection = projectAttention(attention);
+
+  const acknowledgeCompletions = async () => {
+    if (
+      acknowledging ||
+      completionProjection.completed === 0 ||
+      !onAcknowledgeCompletions
+    ) {
+      return;
+    }
+    setAcknowledging(true);
+    try {
+      await onAcknowledgeCompletions();
+    } finally {
+      setAcknowledging(false);
+    }
+  };
 
   const reconnect = async (hostId: string) => {
     if (reconnectingHostId) return;
@@ -367,14 +391,42 @@ export function ApprovalInboxDialog({
               <section className="approval-inbox-section">
                 <div className="approval-inbox-section-head">
                   <span>{t('dialog.approval.turnActivity')}</span>
-                  {sessionActivity ? (
-                    <span className="approval-inbox-count">
-                      {t('dialog.approval.runningCount', {
-                        count: sessionActivity.runningCount,
-                      })}
-                    </span>
-                  ) : null}
+                  <div className="approval-inbox-section-actions">
+                    {sessionActivity ? (
+                      <span className="approval-inbox-count">
+                        {t('dialog.approval.runningCount', {
+                          count: sessionActivity.runningCount,
+                        })}
+                      </span>
+                    ) : null}
+                    {completionProjection.completed > 0 ? (
+                      <span className="chip chip--ok">
+                        {t('dialog.approval.newCompletions', {
+                          count: completionProjection.completed,
+                        })}
+                      </span>
+                    ) : null}
+                    {onAcknowledgeCompletions && completionProjection.completed > 0 ? (
+                      <button
+                        type="button"
+                        className="button button--small button--ghost"
+                        aria-label={t('dialog.approval.acknowledgeCompletions')}
+                        disabled={acknowledging}
+                        onClick={() => void acknowledgeCompletions()}
+                      >
+                        <Check size={12} aria-hidden="true" />
+                        {t('dialog.approval.acknowledgeAction')}
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
+                {attention?.completionSources?.length ? (
+                  <div className="approval-inbox-coverage">
+                    {t('dialog.approval.completionCoverage', {
+                      sources: completionProjection.completionSourceSummary,
+                    })}
+                  </div>
+                ) : null}
                 {sessionActivityError ? (
                   <div className="field-error">{sessionActivityError}</div>
                 ) : null}

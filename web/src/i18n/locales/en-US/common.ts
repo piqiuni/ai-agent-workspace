@@ -103,6 +103,8 @@ export const common = {
   'common.label.projectFilter': 'Project filter',
   'common.label.approvalInbox': 'Approval inbox',
   'common.label.approvalInboxCount': 'Approval inbox, {count} needing attention',
+  'common.label.completionCoverage': 'Completion signals',
+  'common.label.completionCount': '{count} completed',
   'common.label.unread': 'Unread',
   'common.label.forkedSession': 'Forked session',
   'common.label.chats': 'Chats',

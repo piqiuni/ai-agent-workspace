@@ -28,6 +28,7 @@
     "smoke:service-ssh-hmr": "npm run build && node scripts/smoke-service-ssh-hmr.mjs",
     "smoke:service-ssh-hmr-managed": "npm run build && node scripts/smoke-service-ssh-hmr-managed.mjs",
     "smoke:host-telemetry": "npm run build && node scripts/smoke-host-telemetry.mjs",
+    "smoke:agent-lifecycle": "npm run build && node scripts/smoke-agent-lifecycle.mjs",
     "smoke:host-dialog": "npm run build && node scripts/smoke-host-dialog.mjs",
     "smoke:device-pairing": "npm run build && node scripts/smoke-device-pairing.mjs",
     "smoke:settings-groups": "npm run build && node scripts/smoke-settings-groups.mjs",

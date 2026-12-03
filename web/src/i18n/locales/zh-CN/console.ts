@@ -221,6 +221,8 @@ export const console = {
   'console.tui.inputUnknown': '输入结果未知',
   'console.tui.operationHint': '操作 {id}。它可能已到达 Codex；不要再次发送。',
   'console.tui.confirmReviewed': '确认已复核并检查 Codex',
+  'console.tui.handoffQueued': '正在将草稿粘贴到终端...',
+  'console.tui.handoffPasted': '草稿已粘贴到终端。请检查后自行提交；尚未发送。',
   'worker.title': 'Codex Worker',
   'worker.supervisorOff': '半自动派发',
   'worker.supervisorActive': '连续调度 · {count} 个运行 · {tokens} tokens',

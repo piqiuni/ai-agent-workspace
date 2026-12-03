@@ -33,6 +33,14 @@ export interface AttentionSnapshot {
   completed: number;
   running: number;
   muted: boolean;
+  /** Provider-scoped terminal evidence; older shells may omit this field. */
+  completionSources?: CompletionSource[];
+}
+
+export interface CompletionSource {
+  provider: string;
+  source: string;
+  reliable: boolean;
 }
 
 export interface DesktopBridge {
@@ -51,6 +59,8 @@ export interface DesktopBridge {
   /** Latest native attention snapshot, used to seed the badge after a reload. */
   attentionSnapshot?: () => Promise<AttentionSnapshot | null>;
   setAttentionMuted?: (muted: boolean) => Promise<void>;
+  /** Clear the unacknowledged completion projection; activity history remains. */
+  acknowledgeAttentionCompletions?: () => Promise<AttentionSnapshot | null>;
   /** Native tray snapshot subscription; resolves to a no-op unsubscriber elsewhere. */
   serveAttention?: (handler: (snapshot: AttentionSnapshot) => void) => Promise<() => void>;
   /** Native Activity menu request; resolves to a no-op unsubscriber elsewhere. */
@@ -169,6 +179,13 @@ export function createTauriDesktopBridge(invoke: InvokeCommand): DesktopBridge {
         // A browser preview has no native tray to mute.
       }
     },
+    async acknowledgeAttentionCompletions() {
+      try {
+        return await invoke<AttentionSnapshot>('acknowledge_attention_completions');
+      } catch {
+        return null;
+      }
+    },
     async attentionSnapshot() {
       try {
         return await invoke<AttentionSnapshot>('attention_snapshot');
@@ -219,6 +236,7 @@ type DesktopBridgeReady = DesktopBridge & {
   openLogsDir: () => Promise<OpenLogsResult | null>;
   attentionSnapshot: () => Promise<AttentionSnapshot | null>;
   setAttentionMuted: (muted: boolean) => Promise<void>;
+  acknowledgeAttentionCompletions: () => Promise<AttentionSnapshot | null>;
   serveAttention: (handler: (snapshot: AttentionSnapshot) => void) => Promise<() => void>;
   serveActivityOpen: (handler: () => void) => Promise<() => void>;
   consumeActivityOpen: () => Promise<boolean>;
@@ -244,6 +262,8 @@ export const desktopBridge: DesktopBridgeReady = {
     activeDesktopBridge.attentionSnapshot?.() ?? Promise.resolve(null),
   setAttentionMuted: (muted) =>
     activeDesktopBridge.setAttentionMuted?.(muted) ?? Promise.resolve(),
+  acknowledgeAttentionCompletions: () =>
+    activeDesktopBridge.acknowledgeAttentionCompletions?.() ?? Promise.resolve(null),
   serveAttention: (handler) =>
     activeDesktopBridge.serveAttention?.(handler) ?? Promise.resolve(() => {}),
   serveActivityOpen: (handler) =>

@@ -5207,6 +5207,76 @@ body {
   font-size: 11px;
 }
 
+.composer-handoff {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin: 0 0 7px;
+  padding: 8px 9px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--warn);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.composer-handoff__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+}
+
+.composer-handoff__detail,
+.composer-handoff__reason,
+.composer-handoff__keep {
+  margin: 0;
+}
+
+.composer-handoff__evidence {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.composer-handoff__surface {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 7px;
+}
+
+.composer-handoff__surface > span:first-child {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.composer-handoff__surface code {
+  color: var(--text);
+  font-family: var(--mono-font), Consolas, monospace;
+  margin-inline-end: 3px;
+}
+
+.composer-handoff__reason {
+  color: var(--warn);
+}
+
+.composer-handoff__action {
+  align-self: flex-start;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+
+.composer-handoff__keep {
+  color: var(--text-muted);
+}
+
 .icon-button--accent {
   border-color: var(--accent);
   background: var(--accent);
@@ -5729,15 +5799,35 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
   margin-bottom: 5px;
   color: var(--muted);
   font-size: 11.5px;
+}
+
+.approval-inbox-section-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.approval-inbox-coverage {
+  margin-top: 4px;
+  color: var(--faint);
+  font-family: var(--mono-font);
+  font-size: 10.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .approval-inbox-count {
   color: var(--faint);
   font-family: var(--mono-font);
   font-size: 10.5px;
+  white-space: nowrap;
 }
 
 .approval-inbox-problem {

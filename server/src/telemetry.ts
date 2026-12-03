@@ -6,6 +6,18 @@ import { agentExecForConfig } from "./agents.js";
 
 export type TelemetryStatus = "fresh" | "stale" | "unsupported" | "offline" | "error";
 
+/**
+ * Agent telemetry uses the connector's local command path. A non-local SSH
+ * alias cannot run that path, so it is a capability boundary rather than a
+ * transient outage and must never be reported as offline.
+ */
+export const AGENT_TELEMETRY_LOCAL_ONLY =
+  "resource telemetry is only available for the Agent's local runtime alias";
+
+export function isLocalAgentRuntime(config: HostConfig): boolean {
+  return String(config.agentAlias ?? "").trim().toLowerCase() === "local";
+}
+
 export interface HostTelemetry {
   status: TelemetryStatus;
   sampledAt: number | null;
@@ -227,6 +239,9 @@ async function remoteTelemetry(config: HostConfig, now: number): Promise<HostTel
 }
 
 async function agentTelemetry(config: HostConfig, now: number): Promise<HostTelemetry> {
+  if (!isLocalAgentRuntime(config)) {
+    return empty("unsupported", AGENT_TELEMETRY_LOCAL_ONLY);
+  }
   const result = (await agentExecForConfig(config, REMOTE_TELEMETRY_SCRIPT, "")) as {
     exitCode?: number;
     stdout?: string;

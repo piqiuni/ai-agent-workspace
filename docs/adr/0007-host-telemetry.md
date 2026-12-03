@@ -20,8 +20,10 @@ daemon on every development machine.
    asynchronous, read-only shell command over the existing SSH connection
    configuration. Concurrent reads for one user/Host share one in-flight
    sample. Linux is the first SSH implementation; other remote platforms
-   return `unsupported` until an adapter exists. WS and Agent Hosts also return
-   `unsupported` until they expose an equivalent capability.
+   return `unsupported` until an adapter exists. WS Hosts return `unsupported`.
+   Agent Hosts may sample only through the connector's `local` runtime alias,
+   which owns the same machine the connector runs on. A non-local SSH alias has
+   no accepted exec contract and returns `unsupported`, never `offline`.
 3. Samples are cached per user and Host for 15 seconds. Every response carries
    `sampledAt` and `expiresAt`; clients must render expiry rather than treating
    old values as live.
@@ -39,5 +41,6 @@ daemon on every development machine.
 
 This keeps the first implementation small and compatible with the single-host
 Gateway design. It does not yet provide high-frequency monitoring, historical
-charts, GPU metrics, or telemetry for Agent/WS Hosts. Those capabilities require
-separate provider/agent contracts and must not be inferred from a stale sample.
+charts, GPU metrics, or telemetry for WS Hosts or non-local Agent aliases. Those
+capabilities require separate provider/agent contracts and must not be inferred
+from a stale sample.

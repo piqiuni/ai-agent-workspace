@@ -6,6 +6,7 @@ import { isNativeSlashCommandCandidate } from '../lib/inputSemantics';
 import { nativeSlashBlockReason } from '../lib/providerCapability';
 import { quickComposeCanSend } from '../lib/quickCompose';
 import { useT } from '../i18n/store';
+import { ComposerInputHandoff } from '../components/ComposerInputHandoff';
 
 const PROVIDER_LABELS: Record<ProviderId, string> = {
   codex: 'Codex',
@@ -264,6 +265,13 @@ export function QuickComposeView({ user }: { user: User }) {
         {warning ? <div className="quick-compose__notice">{warning}</div> : null}
         {selected && !capabilityLoading && !canSend ? (
           <div className="quick-compose__notice">{t('dialog.quick.sendUnavailable')}</div>
+        ) : null}
+        {selected?.provider ? (
+          <ComposerInputHandoff
+            descriptor={capability}
+            draft={message}
+            providerLabel={PROVIDER_LABELS[selected.provider]}
+          />
         ) : null}
         {error ? <div className="quick-compose__error" role="alert">{error}</div> : null}
         <div className="quick-compose__actions">

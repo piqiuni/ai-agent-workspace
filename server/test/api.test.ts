@@ -5429,7 +5429,7 @@ test("api", async (t) => {
       frames: [{
         t: "hello",
         hosts: [{
-          alias: "agy-fork-fixture",
+          alias: "local",
           label: "AGY fork fixture",
           providers: ["agy"],
           state: "online",

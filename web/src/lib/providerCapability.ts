@@ -6,6 +6,7 @@ import type {
   ProviderCapabilityDescriptor,
 } from './api';
 import type { Translator } from '../i18n/store';
+import { nativeDraftSyntax } from './inputSemantics';
 
 export type CapabilityTone = 'ok' | 'warn' | 'muted';
 export type NativeInputMode = 'passthrough' | 'blocked';
@@ -14,8 +15,8 @@ export type MentionInputMode = 'passthrough' | 'picker';
 const CAPABILITY_NAMES: Partial<Record<ProviderCapability, string>> = {
   send: 'Send',
   interrupt: 'Interrupt',
-  slash: 'Native /',
-  mention: 'Native @',
+  slash: 'Composer /',
+  mention: 'Composer @',
 };
 
 const COMPOSER_CAPABILITIES: ProviderCapability[] = [
@@ -25,7 +26,15 @@ const COMPOSER_CAPABILITIES: ProviderCapability[] = [
   'mention',
 ];
 
-export function capabilityLabel(support: CapabilitySupport): string {
+export function capabilityLabel(
+  support: CapabilitySupport,
+  t?: Translator['t'],
+): string {
+  if (t) {
+    if (support === 'supported') return t('composer.capability.supported');
+    if (support === 'unsupported') return t('composer.capability.unsupported');
+    return t('composer.capability.unknown');
+  }
   if (support === 'supported') return 'Supported';
   if (support === 'unsupported') return 'Not supported';
   return 'Unknown';
@@ -111,8 +120,96 @@ export function nativeInputChannel(
   return descriptor?.nativeInput?.[capability] ?? 'unknown';
 }
 
-export function nativeInputLabel(channel: NativeInputChannel): string {
+export function nativeInputLabel(
+  channel: NativeInputChannel,
+  t?: Translator['t'],
+): string {
+  if (t) {
+    if (channel === 'native-pty') return t('composer.native.pty');
+    if (channel === 'native-transcript') return t('composer.native.transcript');
+    if (channel === 'unsupported') return t('composer.native.unsupported');
+    return t('composer.native.unknown');
+  }
   return NATIVE_INPUT_LABELS[channel];
+}
+
+export interface ProviderInputEvidence {
+  /** Whether the structured Composer can interpret each Provider command. */
+  composer: {
+    slash: CapabilitySupport;
+    mention: CapabilitySupport;
+  };
+  /** Where the Provider's own CLI syntax can actually run. */
+  native: {
+    slash: NativeInputChannel;
+    mention: NativeInputChannel;
+  };
+}
+
+export function providerInputEvidence(
+  descriptor: ProviderCapabilityDescriptor | null | undefined,
+): ProviderInputEvidence {
+  return {
+    composer: {
+      slash: capabilitySupport(descriptor, 'slash'),
+      mention: capabilitySupport(descriptor, 'mention'),
+    },
+    native: {
+      slash: nativeInputChannel(descriptor, 'slash'),
+      mention: nativeInputChannel(descriptor, 'mention'),
+    },
+  };
+}
+
+export type NativeHandoffBlocker =
+  | 'native-transcript'
+  | 'unsupported'
+  | 'unknown';
+
+export interface NativeTerminalHandoff {
+  visible: boolean;
+  actionAvailable: boolean;
+  syntax: { slash: boolean; mention: boolean };
+  /** Missing required native-terminal evidence, or null when ready. */
+  blocker: NativeHandoffBlocker | null;
+}
+
+/**
+ * A structured Composer sends text verbatim, so a CLI-shaped draft is not a
+ * command there. Offer a terminal only when the descriptor proves that the
+ * Provider owns that syntax in a native PTY. Unknown evidence never opens a
+ * button and never turns into a "supported" claim.
+ */
+export function nativeTerminalHandoff(
+  descriptor: ProviderCapabilityDescriptor | null | undefined,
+  draft: string,
+): NativeTerminalHandoff {
+  const syntax = nativeDraftSyntax(draft);
+  const evidence = providerInputEvidence(descriptor);
+  const slashNeedsNative = syntax.slash && evidence.composer.slash !== 'supported';
+  const mentionNeedsNative =
+    syntax.mention && evidence.composer.mention !== 'supported';
+  const visible = slashNeedsNative || mentionNeedsNative;
+  if (!visible) {
+    return { visible: false, actionAvailable: false, syntax, blocker: null };
+  }
+
+  const required: NativeInputChannel[] = [];
+  if (slashNeedsNative) required.push(evidence.native.slash);
+  if (mentionNeedsNative) required.push(evidence.native.mention);
+  const blocker =
+    required.find((channel) => channel !== 'native-pty') ?? null;
+  return {
+    visible: true,
+    actionAvailable: blocker === null,
+    syntax,
+    blocker:
+      blocker === 'native-transcript' ||
+      blocker === 'unsupported' ||
+      blocker === 'unknown'
+        ? blocker
+        : null,
+  };
 }
 
 export const SSH_CODEX_TERMINAL_NOTICE =

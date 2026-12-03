@@ -103,6 +103,8 @@ export const common = {
   'common.label.projectFilter': '项目筛选',
   'common.label.approvalInbox': '审批收件箱',
   'common.label.approvalInboxCount': '审批收件箱，{count} 项需要处理',
+  'common.label.completionCoverage': '完成信号',
+  'common.label.completionCount': '{count} 个新完成',
   'common.label.unread': '未读',
   'common.label.forkedSession': '分支会话',
   'common.label.chats': '对话',

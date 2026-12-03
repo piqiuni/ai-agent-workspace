@@ -34,9 +34,11 @@ import {
   composerMentionMode,
   composerSendBlockReason,
   composerSendAllowed,
+  nativeTerminalHandoff,
   nativeSlashBlockReason,
 } from '../lib/providerCapability';
 import { IconButton, Spinner } from './ui';
+import { ComposerInputHandoff } from './ComposerInputHandoff';
 import { tNow, useT } from '../i18n/store';
 import type { MessageKey } from '../i18n/types';
 
@@ -73,6 +75,7 @@ export function Composer({
   cwd,
   provider,
   agyConversationId,
+  onNativeTerminalHandoff,
 }: {
   hostId: string | null;
   sessionId: string | null;
@@ -83,6 +86,7 @@ export function Composer({
   cwd?: string | null;
   provider?: 'codex' | 'agy';
   agyConversationId?: string | null;
+  onNativeTerminalHandoff?: (draft: string) => void;
 }) {
   const { t } = useT();
   const [text, setText] = useState('');
@@ -124,8 +128,12 @@ export function Composer({
   const canInterrupt = hasSession && composerInterruptAllowed(capability);
   const sendBlockReason = composerSendBlockReason(capability, t);
   const slashBlockReason = nativeSlashBlockReason(capability, t);
+  const nativeHandoff = nativeTerminalHandoff(capability, text);
   const slashWarning =
-    slashBlockReason && error !== slashBlockReason && isNativeSlashCommandCandidate(text)
+    !nativeHandoff.visible &&
+    slashBlockReason &&
+    error !== slashBlockReason &&
+    isNativeSlashCommandCandidate(text)
       ? slashBlockReason
       : '';
   const pendingKey = hostId && sessionId ? `codex.pending.${hostId}:${sessionId}` : '';
@@ -414,7 +422,7 @@ export function Composer({
       ...pending,
       {
         id: `pending-${Date.now()}-${pending.length}`,
-        text: text.trim(),
+        text,
         attachments,
         citationSnapshotIds: citations.map((entry) => entry.citation.snapshotId),
       },
@@ -438,7 +446,7 @@ export function Composer({
       if (attachments.length > 0) {
         const message = {
           id: `steer-${Date.now()}-${pending.length}`,
-          text: text.trim(),
+          text,
           attachments,
           citationSnapshotIds: citations.map((entry) => entry.citation.snapshotId),
         };
@@ -456,7 +464,7 @@ export function Composer({
     try {
       const message = {
         id: 'draft',
-        text: text.trim(),
+        text,
         attachments,
         citationSnapshotIds: citations.map((entry) => entry.citation.snapshotId),
       };
@@ -728,6 +736,15 @@ export function Composer({
       ) : null}
 
       {slashWarning ? <div className="composer-capability-warning">{slashWarning}</div> : null}
+
+      {hasSession ? (
+        <ComposerInputHandoff
+          descriptor={capability}
+          draft={text}
+          providerLabel={provider === 'agy' ? 'AGY' : 'Codex'}
+          onOpenTerminal={onNativeTerminalHandoff}
+        />
+      ) : null}
 
       {picker ? (
         <div className="composer-picker">

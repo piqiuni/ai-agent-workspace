@@ -181,6 +181,12 @@ class AppServer:
         self.stop_reason = "signal"
         self.native_runs: dict[str, dict[str, Any]] = {}
         self.native_run_counter = 0
+        self.connections: set[socket.socket] = set()
+        self.connection_lock = threading.Lock()
+        self.approval_counter = 9000
+        self.approval_ids: set[int] = set()
+        self.approval_responses: dict[int, Any] = {}
+        self.hold_thread_list = False
         self.state_path = run_root / "app-server.json"
         self.log_path = run_root / "app-server.log"
         self._log_lock = threading.Lock()
@@ -238,6 +244,40 @@ class AppServer:
         }
         return native_id
 
+    def emit_approval(self, method: str = "item/commandExecution/requestApproval") -> int:
+        self.approval_counter += 1
+        request_id = self.approval_counter
+        self.approval_ids.add(request_id)
+        with self.connection_lock:
+            connections = list(self.connections)
+        payload = json.dumps(
+            {
+                "id": request_id,
+                "method": method,
+                "params": {
+                    "threadId": "fixture-thread",
+                    "turnId": "fixture-turn",
+                    "itemId": "fixture-item",
+                    "reason": "synthetic agent lifecycle approval",
+                },
+            }
+        ).encode("utf-8")
+        for connection in connections:
+            try:
+                send_frame(connection, OP_TEXT, payload)
+            except OSError:
+                continue
+        self.log(f"fixture emitted approval id={request_id} targets={len(connections)}")
+        return request_id
+
+    def fixture_state(self) -> dict[str, Any]:
+        return {
+            "approvalIds": sorted(self.approval_ids),
+            "approvalResponses": {str(key): value for key, value in self.approval_responses.items()},
+            "holdThreadList": self.hold_thread_list,
+            "connections": len(self.connections),
+        }
+
     def child_env(self) -> dict[str, str]:
         home = str(self.run_root / "home")
         Path(home).mkdir(mode=0o700, exist_ok=True)
@@ -279,6 +319,16 @@ class AppServerHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
 
+        if path == "/fixture/state":
+            body = json.dumps(self.server.app.fixture_state()).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
         if (self.headers.get("Upgrade") or "").lower() == "websocket":
             if path not in ("", "/"):
                 self.send_error(404, "WebSocket endpoint is /")
@@ -287,6 +337,33 @@ class AppServerHandler(BaseHTTPRequestHandler):
             return
 
         self.send_error(404, "fake app-server serves only /readyz and the WebSocket")
+
+    def do_POST(self) -> None:
+        path = urlsplit(self.path).path
+        length = int(self.headers.get("Content-Length") or "0")
+        raw = self.rfile.read(length) if length > 0 else b""
+        if path == "/fixture/approval":
+            request = json.loads(raw or b"{}")
+            method = str(request.get("method") or "item/commandExecution/requestApproval")
+            request_id = self.server.app.emit_approval(method)
+            body = json.dumps({"id": request_id}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path == "/fixture/hold-thread-list":
+            request = json.loads(raw or b"{}")
+            self.server.app.hold_thread_list = bool(request.get("hold"))
+            body = json.dumps({"holdThreadList": self.server.app.hold_thread_list}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self.send_error(404, "unknown fixture control endpoint")
 
     def _serve_websocket(self) -> None:
         app = self.server.app
@@ -325,6 +402,8 @@ class AppServerHandler(BaseHTTPRequestHandler):
 
         connection = self.connection
         initialized = False
+        with app.connection_lock:
+            app.connections.add(connection)
         try:
             connection.settimeout(0.5)
             while not app.stop_event.is_set():
@@ -346,6 +425,8 @@ class AppServerHandler(BaseHTTPRequestHandler):
         except (ConnectionError, OSError) as error:
             app.log(f"ws end {self.path}: {error}")
         finally:
+            with app.connection_lock:
+                app.connections.discard(connection)
             app.log(f"ws close {self.path}")
             self.close_connection = True
 
@@ -382,6 +463,32 @@ class AppServerHandler(BaseHTTPRequestHandler):
         if method == "initialized" and request_id is None:
             app.log("rpc initialized notification")
             return initialized
+        if method == "thread/list":
+            if not initialized:
+                self._respond_error(connection, request_id, -32002, "initialize first")
+                return initialized
+            if app.hold_thread_list:
+                app.log("rpc thread/list held by fixture")
+                return initialized
+            send_json(
+                connection,
+                {
+                    "id": request_id,
+                    "result": {
+                        "data": [
+                            {
+                                "id": "fixture-thread",
+                                "name": "Agent lifecycle fixture",
+                                "cwd": "/tmp/agent-lifecycle-fixture",
+                                "status": "idle",
+                                "updatedAt": int(time.time()),
+                                "preview": "synthetic agent lifecycle fixture",
+                            }
+                        ]
+                    },
+                },
+            )
+            return initialized
         if method == "command/exec":
             if not initialized:
                 self._respond_error(connection, request_id, -32002, "initialize first")
@@ -415,6 +522,11 @@ class AppServerHandler(BaseHTTPRequestHandler):
             for notification in notifications:
                 send_json(connection, notification)
             send_json(connection, {"id": request_id, "result": {"emitted": len(notifications)}})
+            return initialized
+        if request_id is not None and method is None:
+            app.approval_responses[int(request_id)] = message.get("result")
+            if int(request_id) in app.approval_ids:
+                app.log(f"fixture approval response id={request_id}")
             return initialized
         if method.startswith("codex/native/"):
             if not initialized:
@@ -594,6 +706,11 @@ class AppServerHttp(ThreadingHTTPServer):
     def __init__(self, app: AppServer) -> None:
         super().__init__(("127.0.0.1", app.port), AppServerHandler)
         self.app = app
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        if isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:

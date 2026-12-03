@@ -80,6 +80,7 @@ import {
   capabilityBoundToHost,
   type BoundCapabilityDescriptor,
 } from '../lib/providerCapability';
+import type { TerminalDraftHandoff } from '../lib/terminalHandoff';
 import {
   claudeDetailFor,
   claudeSetupFor,
@@ -355,6 +356,9 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   );
   const [focusDrawerSearch, setFocusDrawerSearch] = useState(false);
   const [artifactOpen, setArtifactOpen] = useState(false);
+  const [terminalHandoff, setTerminalHandoff] = useState<
+    (TerminalDraftHandoff & { hostId: string; sessionId: string }) | null
+  >(null);
   // `undefined` while the descriptor is loading, `null` when it could not be
   // read. Both non-terminal states leave Claude input closed. The hostId keeps
   // a descriptor from the previous Host out of the new selection's render.
@@ -476,6 +480,12 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     },
     stopTab: async (tab) => {
       if (tab.kind !== 'terminal') return;
+      if (
+        terminalHandoff?.hostId === tab.hostId &&
+        terminalHandoff.sessionId === tab.sessionId
+      ) {
+        setTerminalHandoff(null);
+      }
       await (tab.sessionId.startsWith('claude:')
         ? api.stopClaudeTerminal(tab.hostId, tab.sessionId)
         : api.stopCodexTerminal(tab.hostId, tab.sessionId));
@@ -1145,6 +1155,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     setPanelMode('changes');
     setDrawerOpen(false);
     setArtifactOpen(false);
+    setTerminalHandoff(null);
     // Re-selecting the open session is the user's retry gesture after a stream
     // error; an ordinary metadata refresh must stay a no-op.
     if (hostId === selectedHostId && sessionId === selectedSessionId && error) {
@@ -1468,6 +1479,10 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   }, [selectedHostId, selectedSessionId]);
 
   useEffect(() => {
+    setTerminalHandoff(null);
+  }, [selectedHostId, selectedSessionId]);
+
+  useEffect(() => {
     if (!sessionActionsOpen) return;
     const close = () => setSessionActionsOpen(false);
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1775,6 +1790,19 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     }
   };
 
+  const handoffDraftToTerminal = (draft: string) => {
+    if (!selectedHostId || !selectedSessionId) return;
+    setTerminalHandoff({
+      id: globalThis.crypto.randomUUID(),
+      hostId: selectedHostId,
+      sessionId: selectedSessionId,
+      text: draft,
+    });
+    workspaceTabs.openTerminal(selectedHostId, selectedSessionId);
+    setDrawerOpen(false);
+    setArtifactOpen(false);
+  };
+
   const showInspector = (mode: InspectorMode) => {
     setPanelMode(mode);
     setArtifactOpen(true);
@@ -1913,7 +1941,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         />
         <IconButton
           icon={Inbox}
-          label={attentionBadgeLabel(attentionCount)}
+          label={attentionBadgeLabel(attention, t)}
           badge={attentionCount}
           onClick={() => setInboxOpen(true)}
         />
@@ -2128,6 +2156,13 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             cwd={session?.cwd ?? null}
             hostKind={selectedHost?.kind ?? null}
             provider={selectedClaude ? 'claude-code' : 'codex'}
+            handoff={
+              terminalHandoff?.hostId === selectedHostId &&
+              terminalHandoff.sessionId === selectedSessionId
+                ? terminalHandoff
+                : null
+            }
+            onHandoffPasted={() => setTerminalHandoff(null)}
             onClose={() => workspaceTabs.close(activeTab.id)}
           />
         ) : sessionLoading && structure.length === 0 ? (
@@ -2281,6 +2316,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             sessionModel={session?.model ?? null}
             sessionEffort={session?.reasoningEffort ?? null}
             cwd={session?.cwd ?? null}
+            onNativeTerminalHandoff={handoffDraftToTerminal}
           />
         ) : null}
       </main>
@@ -2319,6 +2355,13 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               cwd={session?.cwd ?? null}
               hostKind={selectedHost?.kind ?? null}
               provider={selectedClaude ? 'claude-code' : 'codex'}
+              handoff={
+                terminalHandoff?.hostId === selectedHostId &&
+                terminalHandoff.sessionId === selectedSessionId
+                  ? terminalHandoff
+                  : null
+              }
+              onHandoffPasted={() => setTerminalHandoff(null)}
               onClose={() => setArtifactOpen(false)}
             />
           ) : session ? (
@@ -2502,6 +2545,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           render={(ApprovalInboxDialog) => (
             <ApprovalInboxDialog
               hosts={hosts}
+              attention={attention}
               onClose={() => setInboxOpen(false)}
               onOpenSession={(hostId: string, threadId: string) => {
                 setInboxOpen(false);
@@ -2514,6 +2558,15 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                 setDelegationReview({ initialId: delegationId });
               }}
               onHostRecovered={retrySessions}
+              onAcknowledgeCompletions={
+                desktopBridge.hasNativeShell
+                  ? async () => {
+                      const snapshot =
+                        await desktopBridge.acknowledgeAttentionCompletions();
+                      if (snapshot) setAttention(snapshot);
+                    }
+                  : undefined
+              }
             />
           )}
         />

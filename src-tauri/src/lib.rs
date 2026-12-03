@@ -112,6 +112,7 @@ pub fn run() {
             hide_quick_compose,
             attention::attention_snapshot,
             attention::set_attention_muted,
+            attention::acknowledge_attention_completions,
             attention::consume_activity_open
         ])
         .setup(|app| {
@@ -142,7 +143,7 @@ pub fn run() {
             }
             app.state::<GatewayState>()
                 .start_background(app.handle().clone());
-            attention::start_monitor(app.handle().clone());
+            attention::start_monitor(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -159,6 +160,7 @@ pub fn run() {
             if let Some(state) = app_handle.try_state::<GatewayState>() {
                 state.stop();
             }
+            attention::stop_monitor(app_handle);
         }
     });
 }

@@ -9,6 +9,7 @@ import {
   revokeAgent,
 } from "../db.js";
 import {
+  clearAgentRequestHistory,
   agentHostsForUser,
   agentTokenHash,
   dropAgentSocket,
@@ -49,6 +50,7 @@ agentsRouter.delete("/:id", requireUser, (req: Request, res: Response) => {
     return;
   }
   dropAgentSocket(id);
+  clearAgentRequestHistory(id);
   for (const host of listHosts(user.id)) {
     if (host.config.kind === "agent" && host.config.agentId === id) deleteHost(user.id, host.id);
   }

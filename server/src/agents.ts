@@ -47,9 +47,50 @@ export interface AgentSession {
 const sessions = new Map<string, AgentSession>();
 const AGENT_LINK_TIMEOUT_MS = 45_000;
 const AGENT_REQUEST_HISTORY_LIMIT = 2_000;
+const AGENT_PENDING_PER_HOST_LIMIT = 256;
+const AGENT_PENDING_TOTAL_LIMIT = 1_024;
+const AGENT_PENDING_SINGLE_LIMIT = 256;
+const agentRequestHistory = new Map<string, Set<string>>();
 let nextAgentRequestId = 1;
 let serviceSocketHandler: ((frame: Record<string, unknown>) => void) | null = null;
 let agentClosedHandler: ((agentId: string) => void) | null = null;
+
+/**
+ * Approval identities survive a reconnect. A delayed frame from the previous
+ * link must not revive an approval the Hub already invalidated, and the memory
+ * used for that guarantee stays bounded per Agent.
+ */
+function requestHistoryFor(agentId: string): Set<string> {
+  let history = agentRequestHistory.get(agentId);
+  if (!history) {
+    history = new Set();
+    agentRequestHistory.set(agentId, history);
+  }
+  return history;
+}
+
+export function clearAgentRequestHistory(agentId: string): void {
+  agentRequestHistory.delete(agentId);
+}
+
+function pendingTotal(session: AgentSession): number {
+  let total = 0;
+  for (const map of session.pending.values()) total += map.size;
+  return total;
+}
+
+function assertPendingCapacity(map: { size: number }, label: string): void {
+  if (map.size >= AGENT_PENDING_SINGLE_LIMIT) {
+    throw new Error(`too many pending agent ${label} requests`);
+  }
+}
+
+function trackRequestHistory(session: AgentSession, key: string): void {
+  session.seenServerRequests.add(key);
+  if (session.seenServerRequests.size <= AGENT_REQUEST_HISTORY_LIMIT) return;
+  const oldest = session.seenServerRequests.values().next().value;
+  if (oldest !== undefined) session.seenServerRequests.delete(oldest);
+}
 
 export function onAgentServiceSocket(
   handler: (frame: Record<string, unknown>) => void,
@@ -91,7 +132,9 @@ export function agentHasRecentHeartbeat(session: AgentSession): boolean {
 }
 
 export function liveAgentsFor(userId: string): AgentSession[] {
-  return [...sessions.values()].filter((session) => session.userId === userId);
+  return [...sessions.values()].filter(
+    (session) => session.userId === userId && agentHasRecentHeartbeat(session),
+  );
 }
 
 function send(session: AgentSession, frame: Record<string, unknown>): void {
@@ -131,6 +174,9 @@ export function syncAgentHosts(session: AgentSession, hosts: AgentHostInfo[]): v
 export function agentHostState(userId: string, hostId: string): { state: string; error: string | null } {
   const session = agentSessionFor(userId, hostId);
   if (!session) return { state: "offline", error: "agent is not connected" };
+  if (!agentHasRecentHeartbeat(session)) {
+    return { state: "offline", error: "agent link is stale (no heartbeat)" };
+  }
   for (const [alias, info] of session.hosts) {
     if (hostIdForAlias(session.agentId, alias) !== hostId) continue;
     return {
@@ -168,7 +214,7 @@ export function registerAgentSocket(socket: WebSocket, token: string): AgentSess
     agyListeners: new Map(),
     listeners: new Map(),
     closeListeners: new Set(),
-    seenServerRequests: new Set(),
+    seenServerRequests: requestHistoryFor(agent.id),
     connectedAt: Date.now(),
     lastFrameAt: Date.now(),
   };
@@ -207,6 +253,7 @@ export function pollAgentFrames(token: string): { session: AgentSession; frames:
   const existing = sessions.get(agent.id);
   if (existing) {
     touchAgent(agent.id);
+    existing.lastFrameAt = Date.now();
     const frames = existing.outbox.splice(0, existing.outbox.length);
     return { session: existing, frames };
   }
@@ -225,7 +272,7 @@ export function pollAgentFrames(token: string): { session: AgentSession; frames:
     agyListeners: new Map(),
     listeners: new Map(),
     closeListeners: new Set(),
-    seenServerRequests: new Set(),
+    seenServerRequests: requestHistoryFor(agent.id),
     connectedAt: Date.now(),
     lastFrameAt: Date.now(),
   };
@@ -244,6 +291,15 @@ export function handleAgentFrame(session: AgentSession, frame: Record<string, un
   if (sessions.get(session.agentId) !== session) return;
   session.lastFrameAt = Date.now();
   const type = String(frame.t ?? "");
+  if (type === "bye") {
+    dropAgentSocket(session.agentId, session);
+    try {
+      session.socket?.close();
+    } catch {
+      /* already closed */
+    }
+    return;
+  }
   if (type === "svcws") {
     serviceSocketHandler?.(frame);
     return;
@@ -361,11 +417,7 @@ export function handleAgentFrame(session: AgentSession, frame: Record<string, un
       // Poll batches can retry or arrive out of order. An invalidation also
       // reserves the ID, so a delayed request cannot revive an old approval.
       if (type === "srvReq" && session.seenServerRequests.has(key)) return;
-      session.seenServerRequests.add(key);
-      if (session.seenServerRequests.size > AGENT_REQUEST_HISTORY_LIMIT) {
-        const oldest = session.seenServerRequests.values().next().value;
-        if (oldest !== undefined) session.seenServerRequests.delete(oldest);
-      }
+      trackRequestHistory(session, key);
     }
     const listeners = session.listeners.get(hostId);
     if (!listeners) return;
@@ -419,6 +471,7 @@ export async function agentTail(
   timeoutMs = 15_000,
 ): Promise<string> {
   const id = nextAgentRequestId++;
+  assertPendingCapacity(session.tailPending, "tail");
   return new Promise<string>((resolve, reject) => {
     const timer = setTimeout(() => {
       if (session.tailPending.delete(id)) reject(new Error("agent tail timed out"));
@@ -445,6 +498,7 @@ export async function agentWindow(
   timeoutMs = 30_000,
 ): Promise<string> {
   const id = nextAgentRequestId++;
+  assertPendingCapacity(session.tailPending, "window");
   return new Promise<string>((resolve, reject) => {
     const timer = setTimeout(() => {
       if (session.tailPending.delete(id)) reject(new Error("agent window timed out"));
@@ -471,6 +525,7 @@ export async function agentExec(
   timeoutMs = 125_000,
 ): Promise<unknown> {
   const id = nextAgentRequestId++;
+  assertPendingCapacity(session.execPending, "exec");
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       if (session.execPending.delete(id)) reject(new Error("agent exec timed out"));
@@ -497,6 +552,7 @@ export async function agentAgy(
   timeoutMs = 60_000,
 ): Promise<unknown> {
   const id = nextAgentRequestId++;
+  assertPendingCapacity(session.agyPending, "agy");
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       if (session.agyPending.delete(id)) reject(new Error(`agent agy ${op} timed out`));
@@ -572,33 +628,26 @@ export class AgentTransport implements Transport {
     }
     const startedAt = Date.now();
     const id = nextAgentRequestId++;
-    const retryable =
-      /^(thread\/list|thread\/read|thread\/turns\/list|thread\/timeline\/list|thread\/loaded\/list|thread\/items\/list|thread\/queue\/list|fs\/readFile)$/.test(
-        method,
-      );
     const hostPending =
       this.session.pending.get(this.hostId) ??
       new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+    if (hostPending.size >= AGENT_PENDING_PER_HOST_LIMIT) {
+      return Promise.reject(new Error("too many pending agent rpc requests"));
+    }
+    if (pendingTotal(this.session) >= AGENT_PENDING_TOTAL_LIMIT) {
+      return Promise.reject(new Error("agent rpc request budget exhausted"));
+    }
     this.session.pending.set(this.hostId, hostPending);
     return new Promise<T>((resolve, reject) => {
-      let retried = false;
-      let watchdog: NodeJS.Timeout | null = null;
       const timer = setTimeout(() => {
         if (!hostPending.delete(id)) return;
         reject(new Error(`${method} timed out on agent host`));
       }, timeoutMs);
-      if (retryable) {
-        // A Cloudflare-tunnelled frame occasionally stalls. Replaying a
-        // read-only request is safe and much faster than waiting for a timeout.
-        watchdog = setTimeout(() => {
-          if (!hostPending.has(id) || retried) return;
-          retried = true;
-          send(this.session, { t: "rpc", hostId: this.hostId, id, method, params: params ?? {} });
-        }, 8_000);
-      }
+      // The app-server protocol has no idempotency key. An automatic replay
+      // could execute the same method twice, so a timed-out request settles
+      // here instead of being re-sent on the same id.
       const cleanup = (): void => {
         clearTimeout(timer);
-        if (watchdog) clearTimeout(watchdog);
       };
       hostPending.set(id, {
         resolve: (value: unknown) => {
@@ -641,13 +690,13 @@ export class AgentTransport implements Transport {
 
 export function agentTransportFor(userId: string, hostId: string): AgentTransport | null {
   const session = agentSessionFor(userId, hostId);
-  if (!session) return null;
+  if (!session || !agentHasRecentHeartbeat(session)) return null;
   return new AgentTransport(session, hostId);
 }
 
 export function agentVersionFor(userId: string, hostId: string): string | null {
   const session = agentSessionFor(userId, hostId);
-  if (!session) return null;
+  if (!session || !agentHasRecentHeartbeat(session)) return null;
   for (const [alias, info] of session.hosts) {
     if (hostIdForAlias(session.agentId, alias) === hostId) return info.version ?? null;
   }
@@ -695,6 +744,7 @@ export async function agentService(
   timeoutMs = 60_000,
 ): Promise<unknown> {
   const id = nextAgentRequestId++;
+  assertPendingCapacity(session.servicePending, "service");
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       if (session.servicePending.delete(id)) reject(new Error("agent service timed out"));
@@ -760,6 +810,7 @@ export async function agentQueueForConfig(
   if (!session) throw new Error("agent is not connected");
   const hostId = hostIdForAlias(session.agentId, String(config.agentAlias ?? ""));
   const id = nextAgentRequestId++;
+  assertPendingCapacity(session.queuePending, "queue");
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       if (session.queuePending.delete(id)) reject(new Error("agent queue timed out"));

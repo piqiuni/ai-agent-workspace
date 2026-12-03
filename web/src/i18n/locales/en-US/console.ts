@@ -221,6 +221,8 @@ export const console = {
   'console.tui.inputUnknown': 'Input result unknown',
   'console.tui.operationHint': 'Operation {id}. It may have reached Codex; do not send it again.',
   'console.tui.confirmReviewed': 'Confirm reviewed and check Codex',
+  'console.tui.handoffQueued': 'Pasting the draft into the terminal...',
+  'console.tui.handoffPasted': 'Draft pasted into the terminal. Review it and submit there; it is not sent yet.',
   'worker.title': 'Codex Worker',
   'worker.supervisorOff': 'Semi-auto dispatch',
   'worker.supervisorActive': 'Continuous · {count} active · {tokens} tokens',

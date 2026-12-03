@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import zlib from "node:zlib";
+import { pathToFileURL } from "node:url";
 
 const HOME = os.homedir();
 const STATE_DIR = process.env.CODEX_HUB_AGENT_DIR || path.join(HOME, ".codex-hub-agent");
@@ -19,8 +20,15 @@ const CONFIG_PATH = path.join(STATE_DIR, "config.json");
 const LOG_PATH = path.join(STATE_DIR, "agent.log");
 const REMOTE_BIN = process.env.CODEX_HUB_AGENT_CODEX || "codex";
 const AGY_BIN = process.env.CODEX_HUB_AGENT_AGY || "/usr/local/bin/agy";
+const SSH_CONFIG = process.env.CODEX_HUB_AGENT_SSH_CONFIG?.trim() || "";
 const DEFAULT_HUB = "https://codex.hmilab.site";
 const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const AGENT_RUNTIME_PENDING_LIMIT = 256;
+const AGENT_SERVER_REQUEST_LIMIT = 512;
+
+function sshArgs(options) {
+  return [...(SSH_CONFIG ? ["-F", SSH_CONFIG] : []), ...options];
+}
 
 function log(...args) {
   const line = `[${new Date().toISOString()}] ${args.join(" ")}`;
@@ -77,7 +85,7 @@ function discoverHosts() {
 function sshRun(alias, command, timeoutMs = 30_000, input = null) {
   const result = spawnSync(
     "ssh",
-    ["-T", "-C", "-o", "BatchMode=yes", "-o", "ConnectTimeout=12", "--", alias, command],
+    sshArgs(["-T", "-C", "-o", "BatchMode=yes", "-o", "ConnectTimeout=12", "--", alias, command]),
     { timeout: timeoutMs, encoding: "utf8", input, windowsHide: true, maxBuffer: 16 * 1024 * 1024 },
   );
   return {
@@ -93,7 +101,7 @@ function sshRunAsync(alias, command, timeoutMs = 20_000) {
   return new Promise((resolve) => {
     const child = spawn(
       "ssh",
-      ["-T", "-C", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", alias, command],
+      sshArgs(["-T", "-C", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", alias, command]),
       { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
     );
     let stdout = "";
@@ -128,8 +136,8 @@ function sshScriptAsync(alias, script, args = [], timeoutMs = 30_000) {
     const safeArgs = args.map((value) => String(value).replace(/[^A-Za-z0-9_.:\/-]/g, ""));
     const child = spawn(
       "ssh",
-      ["-T", "-C", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", alias,
-        `python3 - ${safeArgs.join(" ")}`],
+      sshArgs(["-T", "-C", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", alias,
+        `python3 - ${safeArgs.join(" ")}`]),
       { stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
     );
     let stdout = "";
@@ -379,6 +387,87 @@ async function runLocalCommand(command, cwd) {
   };
 }
 
+/**
+ * Owns every timer and retry sleep in one place. Stopping is synchronous for
+ * timers and resolves pending sleeps, so a shutdown cannot restart work behind
+ * the caller's back.
+ */
+class LifecycleController {
+  constructor() {
+    this.stopped = false;
+    this.reason = null;
+    this.intervals = new Set();
+    this.timeouts = new Set();
+    this.sleepers = new Set();
+  }
+
+  start() {
+    this.stopped = false;
+    this.reason = null;
+  }
+
+  interval(fn, ms) {
+    if (this.stopped) return null;
+    const timer = setInterval(() => {
+      if (!this.stopped) fn();
+    }, ms);
+    this.intervals.add(timer);
+    return timer;
+  }
+
+  timeout(fn, ms) {
+    if (this.stopped) return null;
+    const timer = setTimeout(() => {
+      this.timeouts.delete(timer);
+      if (!this.stopped) fn();
+    }, ms);
+    this.timeouts.add(timer);
+    return timer;
+  }
+
+  sleep(ms) {
+    if (this.stopped) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const entry = { resolve };
+      entry.timer = setTimeout(() => {
+        this.timeouts.delete(entry.timer);
+        this.sleepers.delete(entry);
+        resolve(true);
+      }, ms);
+      this.timeouts.add(entry.timer);
+      this.sleepers.add(entry);
+    });
+  }
+
+  stop(reason) {
+    if (this.stopped) return false;
+    this.stopped = true;
+    this.reason = reason;
+    for (const timer of this.intervals) clearInterval(timer);
+    for (const timer of this.timeouts) clearTimeout(timer);
+    this.intervals.clear();
+    this.timeouts.clear();
+    for (const entry of this.sleepers) entry.resolve(false);
+    this.sleepers.clear();
+    return true;
+  }
+
+  get activeTimerCount() {
+    return this.intervals.size + this.timeouts.size;
+  }
+}
+
+function stopLocalServers() {
+  for (const child of localServers.values()) {
+    try {
+      child.kill();
+    } catch {
+      /* ignore */
+    }
+  }
+  localServers.clear();
+}
+
 const SERVICE_PROXY_SCRIPT = `
 import sys, json, base64, http.client, ssl
 spec = json.loads(base64.b64decode(sys.argv[1]).decode("utf-8"))
@@ -469,10 +558,13 @@ class HostRuntime {
     this.version = null;
     this.codexHome = null;
     this.error = null;
+    this.lifecycle = new LifecycleController();
   }
 
   async start() {
-    this.stopTransport();
+    if (this.lifecycle.stopped) throw new Error(`host ${this.alias} is stopping`);
+    this.lifecycle.start();
+    this.stopTransport("host restarting");
     if (this.local) {
       if (!(await ensureLocalServer(this.remotePort))) {
         throw new Error(`cannot start local app-server on ${this.remotePort}`);
@@ -483,7 +575,7 @@ class HostRuntime {
       }
       this.forward = spawn(
         "ssh",
-        [
+        sshArgs([
           "-N",
           "-C",
           "-o",
@@ -497,19 +589,22 @@ class HostRuntime {
           "-L",
           `${this.localPort}:127.0.0.1:${this.remotePort}`,
           this.alias,
-        ],
+        ]),
         { stdio: "ignore", windowsHide: true },
       );
       this.forward.on("exit", () => {
         if (this.state === "online") this.setState("offline", "ssh forward exited");
       });
-      await new Promise((resolve) => setTimeout(resolve, 1200));
+      if (!(await this.lifecycle.sleep(1200))) {
+        throw new Error(`host ${this.alias} is stopping`);
+      }
     }
     await this.connectSocket();
   }
 
   async connectSocket() {
     for (let attempt = 0; attempt < 6; attempt += 1) {
+      if (this.lifecycle.stopped) throw new Error(`host ${this.alias} is stopping`);
       try {
         const socket = new WebSocket(`ws://127.0.0.1:${this.endpointPort}`);
         await new Promise((resolve, reject) => {
@@ -523,6 +618,7 @@ class HostRuntime {
         socket.addEventListener("close", () => {
           if (this.socket !== socket) return;
           this.socket = null;
+          this.settlePendingRequests("app-server connection closed");
           this.invalidateServerRequests();
           if (this.state === "online") this.setState("offline", "app-server connection closed");
         });
@@ -539,9 +635,12 @@ class HostRuntime {
         this.error = error.message;
         const socket = this.socket;
         this.socket = null;
+        this.settlePendingRequests("app-server connection failed");
         this.invalidateServerRequests();
         socket?.close();
-        await new Promise((resolve) => setTimeout(resolve, 700));
+        if (!(await this.lifecycle.sleep(700))) {
+          throw new Error(`host ${this.alias} is stopping`);
+        }
       }
     }
     throw new Error(`cannot connect to ${this.alias} through the forward`);
@@ -556,7 +655,11 @@ class HostRuntime {
   }
 
   request(method, params = {}, timeoutMs = 60_000) {
+    if (this.lifecycle.stopped) return Promise.reject(new Error(`host ${this.alias} is stopping`));
     if (!this.socket) return Promise.reject(new Error("host is not connected"));
+    if (this.pending.size >= AGENT_RUNTIME_PENDING_LIMIT) {
+      return Promise.reject(new Error(`too many pending requests on ${this.alias}`));
+    }
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -592,6 +695,13 @@ class HostRuntime {
           if (request.nativeId === message.id) this.invalidateServerRequest(id, request);
         }
         const id = randomUUID();
+        if (this.serverRequests.size >= AGENT_SERVER_REQUEST_LIMIT) {
+          const oldestId = this.serverRequests.keys().next().value;
+          const oldest = oldestId === undefined ? null : this.serverRequests.get(oldestId);
+          if (oldestId !== undefined && oldest) {
+            this.invalidateServerRequest(oldestId, oldest);
+          }
+        }
         this.serverRequests.set(id, { nativeId: message.id, threadId: params.threadId });
         this.handlers.onServerRequest(this.alias, id, method, params);
       } else if (message.method === "serverRequest/resolved") {
@@ -615,7 +725,7 @@ class HostRuntime {
 
   respond(id, result) {
     const request = this.serverRequests.get(id);
-    if (!request || this.socket?.readyState !== WebSocket.OPEN) return;
+    if (!request || this.lifecycle.stopped || this.socket?.readyState !== WebSocket.OPEN) return;
     this.serverRequests.delete(id);
     const error = result && typeof result === "object" && "error" in result ? result.error : null;
     const nativeId = request.nativeId;
@@ -631,6 +741,12 @@ class HostRuntime {
 
   invalidateServerRequests() {
     for (const [id, request] of this.serverRequests) this.invalidateServerRequest(id, request);
+  }
+
+  settlePendingRequests(reason) {
+    const error = new Error(reason);
+    for (const entry of this.pending.values()) entry.reject(error);
+    this.pending.clear();
   }
 
   async tail(filePath, bytes) {
@@ -688,8 +804,11 @@ class HostRuntime {
     return result.ok ? result.stdout : "";
   }
 
-  stop() {
-    this.stopTransport();
+  stop(reason = "host stopping") {
+    this.lifecycle.stop(reason);
+    this.settlePendingRequests(reason);
+    this.stopTransport(reason);
+    this.tailCache.clear();
   }
 
   async service(spec) {
@@ -785,7 +904,7 @@ class HostRuntime {
           if (nextWsForwardPort > 16000) nextWsForwardPort = 12000;
           const forward = spawn(
             "ssh",
-            [
+            sshArgs([
               "-N",
               "-C",
               "-o",
@@ -797,7 +916,7 @@ class HostRuntime {
               "-L",
               `${localPort}:127.0.0.1:${port}`,
               this.alias,
-            ],
+            ]),
             { stdio: "ignore", windowsHide: true },
           );
           this.wsForwards.set(port, { port: localPort, process: forward });
@@ -878,7 +997,8 @@ class HostRuntime {
     }
   }
 
-  stopTransport() {
+  stopTransport(reason = "host stopping") {
+    this.settlePendingRequests(reason);
     for (const id of [...this.wsTunnels.keys()]) this.closeWsTunnel(id, 1000, "host stopping");
     for (const entry of this.wsForwards.values()) {
       try {
@@ -1373,24 +1493,31 @@ class Agent {
     this.lastHelloAt = 0;
     this.lastPollError = 0;
     this.hostIds = new Map();
-    this.pendingSrv = new Map();
+    this.lifecycle = new LifecycleController();
+    this.fetchControllers = new Set();
+    this.stopping = false;
+    this.relayStarting = false;
   }
 
   async start() {
+    this.lifecycle.start();
+    this.stopping = false;
     log(`agent starting for ${this.config.hosts.join(", ")} -> ${this.config.hubUrl}`);
     await this.startHubRelay();
     await this.connectHosts();
     this.lastHelloAt = 0;
     this.startLoops();
-    this.monitor();
+    this.monitorOnce();
+    this.lifecycle.interval(() => this.monitorOnce(), 60_000);
     if (this.config.hubSshAlias) {
-      setInterval(() => {
-        if (!this.relay) void this.startHubRelay();
+      this.lifecycle.interval(() => {
+        if (!this.relay && !this.relayStarting) void this.startHubRelay();
       }, 20_000);
     }
   }
 
   async connectHosts() {
+    if (this.stopping) return;
     const handlers = {
       onHostState: (alias, state, error) => this.send({ t: "host", alias, state, error }),
       onServiceSocket: (frame) => this.send(frame),
@@ -1435,7 +1562,8 @@ class Agent {
     await Promise.all(starts);
   }
 
-  monitor() {
+  monitorOnce() {
+    if (this.stopping) return;
     if (this.config.hubSshAlias && !this.relay) void this.startHubRelay();
     for (const runtime of this.hosts.values()) {
       if (runtime.state === "online") continue;
@@ -1443,22 +1571,23 @@ class Agent {
         .start()
         .catch((error) => runtime.setState("offline", error.message));
     }
-    setTimeout(() => this.monitor(), 60_000);
   }
 
   async startHubRelay() {
+    if (this.stopping || this.relayStarting) return;
     const alias = this.config.hubSshAlias;
     if (!alias) {
       this.hubBase = this.config.hubUrl;
       return;
     }
+    this.relayStarting = true;
     const port = this.config.hubRelayPort;
     const remotePort = this.config.hubPort;
     this.stopHubRelay();
     this.hubBase = `http://127.0.0.1:${port}`;
     const relay = spawn(
       "ssh",
-      [
+      sshArgs([
         "-N",
         "-o",
         "BatchMode=yes",
@@ -1471,7 +1600,7 @@ class Agent {
         "-L",
         `127.0.0.1:${port}:127.0.0.1:${remotePort}`,
         alias,
-      ],
+      ]),
       { stdio: "ignore", windowsHide: true },
     );
     this.relay = relay;
@@ -1479,17 +1608,17 @@ class Agent {
       log(`hub relay exited (${code ?? "signal"})`);
       if (this.relay === relay) this.relay = null;
     });
-    await new Promise((resolve) => setTimeout(resolve, 1200));
     try {
-      const response = await fetch(`${this.hubBase}/api/health`, {
-        signal: AbortSignal.timeout(6_000),
-      });
+      if (!(await this.lifecycle.sleep(1200))) return;
+      const response = await this.fetchWithTimeout(`${this.hubBase}/api/health`, {}, 6_000);
       log(
         `hub relay ${response.ok ? "ready" : `status ${response.status}`} via ${alias} ` +
           `(${this.hubBase} -> 127.0.0.1:${remotePort})`,
       );
     } catch (error) {
       log(`hub relay not ready: ${error.message}`);
+    } finally {
+      this.relayStarting = false;
     }
   }
 
@@ -1503,6 +1632,7 @@ class Agent {
   }
 
   send(frame) {
+    if (this.stopping) return;
     if (this.events.length > 500) this.events.shift();
     this.events.push(frame);
   }
@@ -1525,13 +1655,13 @@ class Agent {
   }
 
   async flush() {
-    if (this.flushing >= 2 || !this.events.length) return;
+    if (this.stopping || this.flushing >= 2 || !this.events.length) return;
     this.flushing += 1;
     const frames = this.events.splice(0, 100);
     try {
       const raw = Buffer.from(JSON.stringify({ frames }), "utf8");
       const gzipped = raw.length > 16_000;
-      const response = await fetch(`${this.hubBase}/api/agent/events`, {
+      const response = await this.fetchWithTimeout(`${this.hubBase}/api/agent/events`, {
         method: "POST",
         headers: {
           authorization: `Bearer ${this.config.token}`,
@@ -1539,16 +1669,15 @@ class Agent {
           ...(gzipped ? { "content-encoding": "gzip" } : {}),
         },
         body: gzipped ? zlib.gzipSync(raw) : raw,
-        signal: AbortSignal.timeout(30_000),
-      });
+      }, 30_000);
       if (!response.ok) {
         const text = await response.text();
         log(`events rejected ${response.status}: ${text.slice(0, 200)}`);
-        this.events.unshift(...frames);
+        if (!this.stopping) this.events.unshift(...frames);
       }
     } catch (error) {
       log(`events failed: ${error.message}`);
-      this.events.unshift(...frames);
+      if (!this.stopping) this.events.unshift(...frames);
     } finally {
       this.flushing -= 1;
     }
@@ -1558,19 +1687,20 @@ class Agent {
     // A stalled Cloudflare POST must not hold every queued command until it
     // times out. The hub drains its queue atomically, so a second poll returns
     // other frames rather than duplicating work.
-    if (this.polling >= 2) return;
+    if (this.stopping || this.polling >= 2) return;
     this.polling += 1;
     const startedAt = Date.now();
     try {
-      const response = await fetch(`${this.hubBase}/api/agent/poll`, {
+      const response = await this.fetchWithTimeout(`${this.hubBase}/api/agent/poll`, {
         method: "POST",
         headers: { authorization: `Bearer ${this.config.token}` },
-        signal: AbortSignal.timeout(15_000),
-      });
+      }, 15_000);
       if (response.ok) {
         const body = await response.json();
-        for (const frame of body.frames ?? []) this.onHubFrame(frame);
-        if (body.needHello === true || Date.now() - this.lastHelloAt > 30_000) this.hello();
+        if (!this.stopping) {
+          for (const frame of body.frames ?? []) this.onHubFrame(frame);
+          if (body.needHello === true || Date.now() - this.lastHelloAt > 30_000) this.hello();
+        }
         if (!this.lastPollOk || Date.now() - this.lastPollOk > 60_000) {
           this.lastPollOk = Date.now();
           log(`hub poll ok, ${body.frames?.length ?? 0} frames`);
@@ -1596,11 +1726,12 @@ class Agent {
     // slow poll must not stack outbound events.
     this.poll();
     this.flush();
-    setInterval(() => void this.poll(), 250);
-    setInterval(() => void this.flush(), 250);
+    this.lifecycle.interval(() => void this.poll(), 250);
+    this.lifecycle.interval(() => void this.flush(), 250);
   }
 
   onHubFrame(frame) {
+    if (this.stopping) return;
     const type = String(frame.t ?? "");
     if (type === "welcome") {
       this.send({
@@ -1836,19 +1967,90 @@ class Agent {
     }
     return null;
   }
-}
 
-const config = loadConfig();
-const agent = new Agent(config);
-await agent.start();
+  async fetchWithTimeout(url, options, timeoutMs) {
+    if (this.stopping) throw new Error("agent is stopping");
+    const controller = new AbortController();
+    this.fetchControllers.add(controller);
+    try {
+      return await fetch(url, {
+        ...options,
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]),
+      });
+    } finally {
+      this.fetchControllers.delete(controller);
+    }
+  }
 
-for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.once(signal, () => {
-    for (const runtime of agent.hosts.values()) {
-      runtime.stop();
+  async stop(reason = "shutdown", timeoutMs = 5_000) {
+    if (this.stopping) return;
+    this.stopping = true;
+    this.lifecycle.stop(reason);
+    for (const controller of this.fetchControllers) {
+      try {
+        controller.abort();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.fetchControllers.clear();
+    await this.notifyDisconnect(reason);
+    this.stopHubRelay();
+    for (const runtime of this.hosts.values()) {
+      runtime.stop(reason);
       runtime.agy?.stopAll();
     }
-    agent.stopHubRelay();
-    process.exit(0);
-  });
+    stopLocalServers();
+    this.events.length = 0;
+    const deadline = Date.now() + timeoutMs;
+    while ((this.polling > 0 || this.flushing > 0) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    log(`agent stopped (${reason}) timers=${this.lifecycle.activeTimerCount}`);
+  }
+
+  async notifyDisconnect(reason) {
+    // An HTTP-poll Agent has no socket close event. This explicit frame is the
+    // bounded disconnect signal that lets the Hub settle pending RPCs now
+    // instead of waiting for the heartbeat timeout.
+    try {
+      await fetch(`${this.hubBase}/api/agent/events`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${this.config.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ frames: [{ t: "bye", reason, at: Date.now() }] }),
+        signal: AbortSignal.timeout(2_500),
+      });
+    } catch (error) {
+      log(`disconnect frame failed: ${error.message}`);
+    }
+  }
+}
+
+async function main() {
+  const config = loadConfig();
+  const agent = new Agent(config);
+  await agent.start();
+
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    process.once(signal, () => {
+      void agent.stop(signal).finally(() => process.exit(0));
+    });
+  }
+  if (process.env.CODEX_HUB_AGENT_STDIN_CONTROL === "shutdown") {
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (chunk) => {
+      if (String(chunk).split(/\r?\n/).some((line) => line.trim() === "shutdown")) {
+        void agent.stop("stdin").finally(() => process.exit(0));
+      }
+    });
+  }
+}
+
+export { Agent, HostRuntime, LifecycleController };
+
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  await main();
 }

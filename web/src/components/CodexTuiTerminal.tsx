@@ -5,6 +5,7 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { ApiError, api, codexTerminalSocketUrl } from '../lib/api';
 import { terminalTheme } from '../lib/prefs';
+import { terminalPasteFrame, type TerminalDraftHandoff } from '../lib/terminalHandoff';
 import { IconButton, Spinner } from './ui';
 import { useT } from '../i18n/store';
 
@@ -21,10 +22,14 @@ export function CodexTuiTerminal({
   hostId,
   sessionId,
   provider = 'codex',
+  handoff,
+  onHandoffPasted,
 }: {
   hostId: string;
   sessionId: string;
   provider?: 'codex' | 'claude-code';
+  handoff?: TerminalDraftHandoff | null;
+  onHandoffPasted?: () => void;
 }) {
   const { t } = useT();
   const isClaude = provider === 'claude-code';
@@ -33,6 +38,8 @@ export function CodexTuiTerminal({
   const terminalRef = useRef<Terminal | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const pendingInputs = useRef(new Set<string>());
+  const queuedHandoffs = useRef(new Set<string>());
+  const handoffInputId = useRef<string | null>(null);
   const [starting, setStarting] = useState(true);
   const [connected, setConnected] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -97,9 +104,17 @@ export function CodexTuiTerminal({
           if (frame.type === 'output' && typeof frame.data === 'string') {
             terminal?.write(frame.data);
           } else if (frame.type === 'input-ack') {
-            pendingInputs.current.delete(String(frame.id ?? ''));
+            const id = String(frame.id ?? '');
+            pendingInputs.current.delete(id);
+            if (handoffInputId.current === id) {
+              handoffInputId.current = null;
+              setNotice(t('console.tui.handoffPasted'));
+              onHandoffPasted?.();
+            }
           } else if (frame.type === 'input-error') {
-            pendingInputs.current.delete(String(frame.id ?? ''));
+            const id = String(frame.id ?? '');
+            pendingInputs.current.delete(id);
+            if (handoffInputId.current === id) handoffInputId.current = null;
             if (frame.code === 'operation_outcome_unknown' && frame.operationId) {
               setUnknownOperationId(frame.operationId);
             }
@@ -171,6 +186,32 @@ export function CodexTuiTerminal({
       if (terminalRef.current === terminal) terminalRef.current = null;
     };
   }, [hostId, sessionId, retry, isClaude, providerLabel]);
+
+  // A handoff is queued only after the existing terminal socket is connected.
+  // Bracketed paste keeps embedded newlines in the editor and never presses
+  // Enter; the user reviews and submits the draft in the Provider TUI.
+  useEffect(() => {
+    const socket = socketRef.current;
+    if (
+      !connected ||
+      !handoff ||
+      !socket ||
+      socket.readyState !== WebSocket.OPEN ||
+      queuedHandoffs.current.has(handoff.id)
+    ) {
+      return;
+    }
+    queuedHandoffs.current.add(handoff.id);
+    const id = globalThis.crypto.randomUUID();
+    pendingInputs.current.add(id);
+    handoffInputId.current = id;
+    setNotice(t('console.tui.handoffQueued'));
+    socket.send(JSON.stringify({
+      type: 'input',
+      id,
+      data: terminalPasteFrame(handoff.text),
+    }));
+  }, [connected, handoff?.id]);
 
   // Theme switches repaint the existing terminal; they never restart the PTY
   // or WebSocket effect above.

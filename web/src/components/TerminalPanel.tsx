@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent } from 
 import { Play, SquareTerminal, Trash2, X } from 'lucide-react';
 import { api, ApiError, type ExecResult } from '../lib/api';
 import { sshCodexTerminalNotice } from '../lib/providerCapability';
+import type { TerminalDraftHandoff } from '../lib/terminalHandoff';
 import { IconButton, Spinner } from './ui';
 import { useT } from '../i18n/store';
 
@@ -22,6 +23,8 @@ export function TerminalPanel({
   cwd,
   hostKind,
   provider = 'codex',
+  handoff,
+  onHandoffPasted,
   onClose,
 }: {
   hostId: string | null;
@@ -29,6 +32,8 @@ export function TerminalPanel({
   cwd: string | null;
   hostKind: string | null;
   provider?: 'codex' | 'claude-code';
+  handoff?: TerminalDraftHandoff | null;
+  onHandoffPasted?: () => void;
   onClose: () => void;
 }) {
   const { t } = useT();
@@ -148,7 +153,13 @@ export function TerminalPanel({
             </div>
           }
         >
-          <CodexTuiTerminal hostId={hostId} sessionId={sessionId} provider={provider} />
+          <CodexTuiTerminal
+            hostId={hostId}
+            sessionId={sessionId}
+            provider={provider}
+            handoff={handoff}
+            onHandoffPasted={onHandoffPasted}
+          />
         </Suspense>
       ) : (
         <>
