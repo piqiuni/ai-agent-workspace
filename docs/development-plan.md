@@ -990,6 +990,11 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
   只读返回 `worker-diff-v1` patch/stat/changedFiles；新文件内容用合成 unified
   diff 纳入，128 KiB 上限、二进制标记、绝对路径/凭据脱敏，不写 index/不合并。
   Inspector 提供「查看 Diff」面板，清理入口独立。
+- [x] WP9.4e 不可变 review snapshot + 候选分支：完整 Git tree hash（tracked/
+  untracked/binary），显式一次性 confirm（tree/source/worker hash），只写
+  `aiaw/candidate-*` ref，不 checkout/merge/push/改 source index；source HEAD
+  精确等于 Worker base 才允许，SSH/WS 明确拒绝。详见
+  [ADR 0019](adr/0019-worker-apply-safety.md)。
 - [x] WP9.4c Worker Worktree cleanup：`DELETE /api/delegations/:id/worker/:executionId/worktree`
   只允许 terminal Worker、重新校验 Host/Workspace/verified root，路径由 execution id
   派生；本地与 SSH 均删除 Worktree+branch，持久化 `worktree_cleanup_json`，

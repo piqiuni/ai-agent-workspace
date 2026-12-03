@@ -294,6 +294,30 @@ CREATE TABLE IF NOT EXISTS delegation_runtime_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_delegation_runtime_runs_user_state
   ON delegation_runtime_runs(user_id, state, created_at);
+CREATE TABLE IF NOT EXISTS delegation_worker_reviews (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  delegation_id TEXT NOT NULL REFERENCES delegations(id) ON DELETE CASCADE,
+  execution_id TEXT NOT NULL,
+  state TEXT NOT NULL
+    CHECK (state IN ('draft', 'confirmed', 'abandoned', 'candidate_created')),
+  snapshot_hash TEXT NOT NULL,
+  tree_hash TEXT NOT NULL,
+  source_branch TEXT NOT NULL,
+  source_head TEXT NOT NULL,
+  worker_branch TEXT NOT NULL,
+  worker_base_commit TEXT NOT NULL,
+  worker_head TEXT NOT NULL,
+  candidate_branch TEXT,
+  candidate_commit TEXT,
+  created_at INTEGER NOT NULL,
+  confirmed_at INTEGER,
+  abandoned_at INTEGER,
+  candidate_at INTEGER,
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_delegation_worker_reviews_user_run
+  ON delegation_worker_reviews(user_id, delegation_id, execution_id, created_at);
 CREATE TABLE IF NOT EXISTS delegation_reviews (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

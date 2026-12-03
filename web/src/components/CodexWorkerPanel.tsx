@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Bot,
+  Check,
   Copy,
   FileDiff,
+  GitBranch,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
@@ -16,6 +18,7 @@ import {
   ApiError,
   type CodexWorkerCheckReceipt,
   type CodexWorkerDiff,
+  type CodexWorkerReview,
   type CodexWorkerSnapshot,
   type DelegationPlan,
   type SessionUsage,
@@ -87,6 +90,12 @@ export function CodexWorkerPanel({
   const [diff, setDiff] = useState<CodexWorkerDiff | null>(null);
   const [diffError, setDiffError] = useState('');
   const [diffLoading, setDiffLoading] = useState(false);
+  const [reviewWorker, setReviewWorker] = useState<CodexWorkerSnapshot | null>(null);
+  const [workerReview, setWorkerReview] = useState<CodexWorkerReview | null>(null);
+  const [reviewError, setReviewError] = useState('');
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewChecked, setReviewChecked] = useState(false);
   const [checkName, setCheckName] = useState<'typecheck' | 'unit'>('typecheck');
   const [maxWorkers, setMaxWorkers] = useState('2');
   const [maxRuns, setMaxRuns] = useState('8');
@@ -263,6 +272,90 @@ export function CodexWorkerPanel({
       setDiffError(messageOf(cause, t('worker.error.diff')));
     } finally {
       setDiffLoading(false);
+    }
+  };
+
+  const openReview = async (snapshot: CodexWorkerSnapshot) => {
+    setReviewWorker(snapshot);
+    setWorkerReview(null);
+    setReviewError('');
+    setReviewChecked(false);
+    setReviewLoading(true);
+    try {
+      const result = await api.createWorkerReview(
+        snapshot.execution.delegationId,
+        snapshot.execution.executionId,
+      );
+      setWorkerReview(result.review);
+    } catch (cause) {
+      setReviewError(messageOf(cause, t('worker.error.review')));
+    } finally {
+      setReviewLoading(false);
+    }
+  };
+
+  const confirmReview = async () => {
+    if (!workerReview || workerReview.state !== 'draft' || !reviewChecked || reviewBusy) return;
+    setReviewBusy(true);
+    setReviewError('');
+    try {
+      const result = await api.confirmWorkerReview(
+        workerReview.delegationId,
+        workerReview.executionId,
+        {
+          reviewId: workerReview.id,
+          expectedTreeHash: workerReview.treeHash,
+          expectedSourceHead: workerReview.sourceHead,
+          expectedWorkerHead: workerReview.workerHead,
+        },
+      );
+      setWorkerReview(result.review);
+    } catch (cause) {
+      setReviewError(messageOf(cause, t('worker.error.reviewConfirm')));
+    } finally {
+      setReviewBusy(false);
+    }
+  };
+
+  const createReviewCandidate = async () => {
+    if (!workerReview || workerReview.state !== 'confirmed' || reviewBusy) return;
+    setReviewBusy(true);
+    setReviewError('');
+    try {
+      const result = await api.createWorkerReviewCandidate(
+        workerReview.delegationId,
+        workerReview.executionId,
+        workerReview.id,
+      );
+      setWorkerReview(result.review);
+    } catch (cause) {
+      setReviewError(messageOf(cause, t('worker.error.reviewCandidate')));
+    } finally {
+      setReviewBusy(false);
+    }
+  };
+
+  const abandonReview = async () => {
+    if (
+      !workerReview
+      || (workerReview.state !== 'draft' && workerReview.state !== 'confirmed')
+      || reviewBusy
+    ) {
+      return;
+    }
+    setReviewBusy(true);
+    setReviewError('');
+    try {
+      const result = await api.abandonWorkerReview(
+        workerReview.delegationId,
+        workerReview.executionId,
+        workerReview.id,
+      );
+      setWorkerReview(result.review);
+    } catch (cause) {
+      setReviewError(messageOf(cause, t('worker.error.reviewAbandon')));
+    } finally {
+      setReviewBusy(false);
     }
   };
 
@@ -604,6 +697,14 @@ export function CodexWorkerPanel({
                         </button>
                         <button
                           type="button"
+                          className="button button--small"
+                          onClick={() => void openReview(snapshot)}
+                        >
+                          <GitBranch size={12} aria-hidden="true" />
+                          {t('worker.worktreeReview')}
+                        </button>
+                        <button
+                          type="button"
                           className="button button--small button--danger"
                           disabled={busy}
                           onClick={() => void cleanupWorktree(snapshot)}
@@ -825,6 +926,121 @@ export function CodexWorkerPanel({
                 <pre className="worker-diff__text">
                   {diff.patch || t('worker.diffEmpty')}
                 </pre>
+              </>
+            ) : null}
+          </section>
+        ) : null}
+
+        {reviewWorker ? (
+          <section className="worker-review" aria-label={t('worker.reviewTitle')}>
+            <header className="worker-review__head">
+              <span>
+                {t('worker.reviewTitle')} · {reviewWorker.execution.executionId.slice(0, 8)}
+              </span>
+              <button
+                type="button"
+                className="button button--small"
+                onClick={() => setReviewWorker(null)}
+              >
+                {t('common.action.close')}
+              </button>
+            </header>
+            {reviewError ? <div className="field-error">{reviewError}</div> : null}
+            {reviewLoading ? (
+              <div className="worker-review__loading">
+                <Spinner />
+                {t('worker.reviewLoading')}
+              </div>
+            ) : null}
+            {workerReview ? (
+              <>
+                <div className="worker-review__meta">
+                  <span className={`worker-review__state worker-review__state--${workerReview.state}`}>
+                    {t(`worker.review.state.${workerReview.state}`)}
+                  </span>
+                  <span>
+                    {t('worker.review.files', { count: reviewWorker.worker?.worktree?.changedFiles.length ?? 0 })}
+                  </span>
+                </div>
+                <div className="worker-review__grid">
+                  <div className="worker-review__field">
+                    <span>{t('worker.review.treeHash')}</span>
+                    <code>{workerReview.treeHash}</code>
+                  </div>
+                  <div className="worker-review__field">
+                    <span>{t('worker.review.source')}</span>
+                    <code>
+                      {workerReview.sourceBranch} · {workerReview.sourceHead}
+                    </code>
+                  </div>
+                  <div className="worker-review__field">
+                    <span>{t('worker.review.worker')}</span>
+                    <code>
+                      {workerReview.workerBranch} · {workerReview.workerHead}
+                    </code>
+                  </div>
+                  <div className="worker-review__field">
+                    <span>{t('worker.review.workerBase')}</span>
+                    <code>{workerReview.workerBaseCommit}</code>
+                  </div>
+                  {workerReview.candidateBranch ? (
+                    <div className="worker-review__field is-wide">
+                      <span>{t('worker.review.candidate')}</span>
+                      <code>
+                        {workerReview.candidateBranch}
+                        {workerReview.candidateCommit ? ` · ${workerReview.candidateCommit}` : ''}
+                      </code>
+                    </div>
+                  ) : null}
+                </div>
+                {workerReview.error ? (
+                  <div className="field-error">{workerReview.error}</div>
+                ) : null}
+                {workerReview.state === 'draft' ? (
+                  <label className="worker-review__check">
+                    <input
+                      type="checkbox"
+                      checked={reviewChecked}
+                      onChange={(event) => setReviewChecked(event.target.checked)}
+                    />
+                    {t('worker.review.checked')}
+                  </label>
+                ) : null}
+                <div className="worker-review__actions">
+                  {workerReview.state === 'draft' ? (
+                    <button
+                      type="button"
+                      className="button button--small button--accent"
+                      disabled={!reviewChecked || reviewBusy}
+                      onClick={() => void confirmReview()}
+                    >
+                      {reviewBusy ? <Spinner /> : <Check size={12} aria-hidden="true" />}
+                      {t('worker.review.confirm')}
+                    </button>
+                  ) : null}
+                  {workerReview.state === 'confirmed' ? (
+                    <button
+                      type="button"
+                      className="button button--small button--accent"
+                      disabled={reviewBusy}
+                      onClick={() => void createReviewCandidate()}
+                    >
+                      {reviewBusy ? <Spinner /> : <GitBranch size={12} aria-hidden="true" />}
+                      {t('worker.review.createCandidate')}
+                    </button>
+                  ) : null}
+                  {workerReview.state === 'draft' || workerReview.state === 'confirmed' ? (
+                    <button
+                      type="button"
+                      className="button button--small button--danger"
+                      disabled={reviewBusy}
+                      onClick={() => void abandonReview()}
+                    >
+                      <X size={12} aria-hidden="true" />
+                      {t('worker.review.abandon')}
+                    </button>
+                  ) : null}
+                </div>
               </>
             ) : null}
           </section>

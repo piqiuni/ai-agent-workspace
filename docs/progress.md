@@ -10,17 +10,28 @@
 | M3 · 跨 CLI 编排 | In Progress | 只读 `@` 引用、委派审查/队列投影、runtime 合同与受限入口已实现；ACP、真实 Provider event stream、自动调度与 acceptance runner 未接。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 回归：自动发现 125 个测试文件，`npm test` 813/813，主 chunk 393.09 kB 无 >500 kB 警告、typecheck、build 通过；Windows 0.1.42 候选包隔离验收 14/14。
+- 回归：自动发现 126 个测试文件，`npm test` 822/822，主 chunk 393.09 kB 无 >500 kB 警告、typecheck、build 通过；Windows 0.1.43 候选包隔离验收 14/14。
 - 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。0.1.43 候选包（MSI `90366532…` / NSIS `91cb5cd9…`）已在独立 worktree 构建并 14/14，未做注册安装；该包对应 `30609f8`，包含 WP5 远程入口加固。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
-- 下一步：WP5.6b/5.6c 远程入口加固 Done（非 loopback 强制 remote-secure/CSP、LAN HTTP CSRF 可用）；继续 WP9.4 真实 merge/apply 与 WP11 SecretBundle/配置同步合同。
+- 下一步：WP9.4e 审阅快照 + 候选分支 Done；继续评估“候选分支提升到当前 branch”的独立 ADR/锁/恢复合同（本轮明确不开放），并推进 WP11 SecretBundle/配置同步。
 - 详情与设计取舍：待办见 [development-plan.md](development-plan.md)，原因见 [docs/adr](adr/)。
 
 ## 最近进度
 
 （以下保留最新 20 条原始记录；更早记录见文末归档。）
+
+- 2026-12-04 WP9.4e Worker 审阅快照与候选分支：
+  - 新增不可变 `worker-review-snapshot-v1`：完整 Git tree hash（tracked/
+    untracked/binary），source branch/HEAD、Worker base/HEAD，显式一次性 confirm。
+  - source HEAD 必须精确等于 Worker base；源前进 `source_moved_since_worker`
+    拒绝并要求 rebase/重跑。SSH/WS 明确 `platform_unsupported`。
+  - 候选创建只写 commit object + `aiaw/candidate-*` ref；不 checkout/merge/
+    push/改 source index。UI 无“合并到当前分支”入口。
+  - 浏览器 smoke：快照→确认→候选分支完整通过；source branch/HEAD/index/
+    worktree byte-for-byte 不变；1440/390 截图与横向溢出检查通过。
+  - 验证：126 文件 822/822、typecheck、build（主包 393.09 kB）。
 
 - 2026-12-04 WP5 远程入口加固：
   - 非 loopback（`0.0.0.0`/`::`/外部地址）强制 `remote-secure`，不能通过

@@ -34,6 +34,7 @@ export {
   updateWorkspace,
 } from "./db/hosts.js";
 export * from "./db/delegations.js";
+export * from "./db/delegationWorkerReviews.js";
 
 export type Role = "admin" | "member";
 

@@ -2,6 +2,7 @@ import type {
   CodexWorkerCheckReceipt,
   CodexWorkerDiff,
   CodexWorkerLog,
+  CodexWorkerReview,
   CodexWorkerSnapshot,
   WorkerSupervisorStatus,
 } from './types';
@@ -39,7 +40,7 @@ export const workersApi = {
     query.set('offset', String(options.offset ?? 0));
     if (options.limit !== undefined) query.set('limit', String(options.limit));
     if (options.tail) query.set('tail', '1');
-    return request(
+    return request<CodexWorkerLog>(
       `/delegations/${encodeURIComponent(delegationId)}/worker/${encodeURIComponent(
         executionId,
       )}/logs?${query.toString()}`,
@@ -62,7 +63,7 @@ export const workersApi = {
     delegationId: string,
     executionId: string,
   ): Promise<{ ok: boolean; mode: 'start' | 'queue'; turnId: string | null }> {
-    return request(
+    return request<{ ok: boolean; mode: 'start' | 'queue'; turnId: string | null }>(
       `/delegations/${encodeURIComponent(delegationId)}/worker/${encodeURIComponent(
         executionId,
       )}/reinject`,
@@ -74,7 +75,7 @@ export const workersApi = {
     delegationId: string,
     executionId: string,
   ): Promise<{ ok: true; cleanedAt: number; branch: string; removed: boolean }> {
-    return request(
+    return request<{ ok: true; cleanedAt: number; branch: string; removed: boolean }>(
       `/delegations/${encodeURIComponent(delegationId)}/worker/${encodeURIComponent(
         executionId,
       )}/worktree`,
@@ -90,6 +91,73 @@ export const workersApi = {
       `/delegations/${encodeURIComponent(delegationId)}/worker/${encodeURIComponent(
         executionId,
       )}/diff`,
+    );
+  },
+
+  async createWorkerReview(
+    delegationId: string,
+    executionId: string,
+  ): Promise<{ review: CodexWorkerReview }> {
+    return request<{ review: CodexWorkerReview }>(
+      `/delegations/${encodeURIComponent(delegationId)}/worker/${encodeURIComponent(
+        executionId,
+      )}/review`,
+      { method: 'POST' },
+    );
+  },
+
+  async workerReview(
+    delegationId: string,
+    executionId: string,
+  ): Promise<{ review: CodexWorkerReview }> {
+    return request<{ review: CodexWorkerReview }>(
+      `/delegations/${encodeURIComponent(delegationId)}/worker/${encodeURIComponent(
+        executionId,
+      )}/review`,
+    );
+  },
+
+  async confirmWorkerReview(
+    delegationId: string,
+    executionId: string,
+    input: {
+      reviewId: string;
+      expectedTreeHash: string;
+      expectedSourceHead: string;
+      expectedWorkerHead: string;
+    },
+  ): Promise<{ review: CodexWorkerReview }> {
+    return request<{ review: CodexWorkerReview }>(
+      `/delegations/${encodeURIComponent(delegationId)}/worker/${encodeURIComponent(
+        executionId,
+      )}/review/confirm`,
+      jsonBody({ confirm: true, ...input }),
+    );
+  },
+
+  async abandonWorkerReview(
+    delegationId: string,
+    executionId: string,
+    reviewId: string,
+  ): Promise<{ review: CodexWorkerReview }> {
+    return request<{ review: CodexWorkerReview }>(
+      `/delegations/${encodeURIComponent(delegationId)}/worker/${encodeURIComponent(
+        executionId,
+      )}/review/abandon`,
+      jsonBody({ reviewId }),
+    );
+  },
+
+  async createWorkerReviewCandidate(
+    delegationId: string,
+    executionId: string,
+    reviewId: string,
+  ): Promise<{ review: CodexWorkerReview }> {
+    return request<{ review: CodexWorkerReview }>(
+      `/delegations/${encodeURIComponent(delegationId)}/worker/${encodeURIComponent(
+        executionId,
+      )}/review/candidate`,
+      jsonBody({ reviewId }),
     );
   },
 

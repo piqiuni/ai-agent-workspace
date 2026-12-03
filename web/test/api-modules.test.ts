@@ -66,7 +66,9 @@ const EXPECTED_METHODS = [
   'exec', 'reconcileCodexInput', 'startCodexTerminal', 'stopCodexTerminal',
   'startClaudeTerminal', 'stopClaudeTerminal',
   'workers', 'worker', 'startWorker', 'workerLog', 'cancelWorker', 'reinjectWorkerSummary',
-  'cleanupWorkerWorktree', 'workerDiff', 'runWorkerCheck', 'workerSupervisor',
+  'cleanupWorkerWorktree', 'workerDiff', 'createWorkerReview', 'workerReview',
+  'confirmWorkerReview', 'abandonWorkerReview', 'createWorkerReviewCandidate',
+  'runWorkerCheck', 'workerSupervisor',
   'setWorkerSupervisor',
 ];
 

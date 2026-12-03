@@ -41,6 +41,7 @@
     "smoke:codex-ssh-terminal": "npm run build:server && node scripts/smoke-codex-ssh-terminal.mjs",
     "smoke:codex-ssh-terminal-http": "npm run build:server && node scripts/smoke-codex-ssh-terminal-http.mjs",
     "smoke:observer-ui": "npm run build && node scripts/smoke-codex-observer-ui.mjs",
+    "smoke:worker-review-ui": "npm run build && node scripts/smoke-worker-review-ui.mjs",
     "smoke:quick-compose": "npm run build && node scripts/smoke-quick-compose.mjs",
     "smoke:acp": "npm run build && node scripts/smoke-acp.mjs",
     "smoke:acp-ssh": "npm run build:server && node scripts/smoke-acp-ssh.mjs",

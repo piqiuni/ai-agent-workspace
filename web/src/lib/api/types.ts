@@ -1173,6 +1173,28 @@ export interface CodexWorkerDiff {
   truncated: boolean;
 }
 
+export interface CodexWorkerReview {
+  revision: 'worker-review-snapshot-v1';
+  id: string;
+  delegationId: string;
+  executionId: string;
+  state: 'draft' | 'confirmed' | 'abandoned' | 'candidate_created';
+  snapshotHash: string;
+  treeHash: string;
+  sourceBranch: string;
+  sourceHead: string;
+  workerBranch: string;
+  workerBaseCommit: string;
+  workerHead: string;
+  candidateBranch: string | null;
+  candidateCommit: string | null;
+  createdAt: number;
+  confirmedAt: number | null;
+  abandonedAt: number | null;
+  candidateAt: number | null;
+  error: string | null;
+}
+
 export interface WorkerSupervisorStatus {
   enabled: boolean;
   paused: boolean;

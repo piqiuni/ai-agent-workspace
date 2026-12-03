@@ -21,6 +21,14 @@ import {
   readCodexWorkerWorktreeDiff,
 } from "../delegationWorkerDiff.js";
 import {
+  abandonWorkerReviewSnapshot,
+  confirmWorkerReviewSnapshot,
+  createWorkerReviewCandidate,
+  createWorkerReviewSnapshot,
+  DelegationWorkerReviewError,
+  readLatestWorkerReviewSnapshot,
+} from "../delegationWorkerReview.js";
+import {
   DelegationWorkerCheckError,
   runCodexWorkerCheck,
 } from "../delegationWorkerChecks.js";
@@ -55,6 +63,10 @@ function sendError(res: Response, cause: unknown): boolean {
     return true;
   }
   if (cause instanceof DelegationWorkerCheckError) {
+    res.status(cause.status).json({ error: cause.message, code: cause.code });
+    return true;
+  }
+  if (cause instanceof DelegationWorkerReviewError) {
     res.status(cause.status).json({ error: cause.message, code: cause.code });
     return true;
   }
@@ -170,6 +182,145 @@ delegationWorkerRouter.get(
           String(req.params.executionId),
         ),
       );
+    } catch (cause) {
+      if (!sendError(res, cause)) throw cause;
+    }
+  },
+);
+
+delegationWorkerRouter.post(
+  "/delegations/:id/worker/:executionId/review",
+  requireUser,
+  async (req: Request, res: Response) => {
+    try {
+      const review = await createWorkerReviewSnapshot(
+        userIdOf(req),
+        String(req.params.id),
+        String(req.params.executionId),
+      );
+      res.status(201).json({ review });
+    } catch (cause) {
+      if (!sendError(res, cause)) throw cause;
+    }
+  },
+);
+
+delegationWorkerRouter.get(
+  "/delegations/:id/worker/:executionId/review",
+  requireUser,
+  (req: Request, res: Response) => {
+    try {
+      res.json({
+        review: readLatestWorkerReviewSnapshot(
+          userIdOf(req),
+          String(req.params.id),
+          String(req.params.executionId),
+        ),
+      });
+    } catch (cause) {
+      if (!sendError(res, cause)) throw cause;
+    }
+  },
+);
+
+delegationWorkerRouter.post(
+  "/delegations/:id/worker/:executionId/review/confirm",
+  requireUser,
+  async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (body.confirm !== true) {
+      res.status(400).json({
+        error: "confirm must be true for an explicit Worker review confirmation",
+        code: "validation_failed",
+      });
+      return;
+    }
+    const reviewId = String(body.reviewId ?? "").trim();
+    const expectedTreeHash = String(body.expectedTreeHash ?? "").trim();
+    const expectedSourceHead = String(body.expectedSourceHead ?? "").trim();
+    const expectedWorkerHead = String(body.expectedWorkerHead ?? "").trim();
+    if (
+      !reviewId
+      || !expectedTreeHash
+      || !expectedSourceHead
+      || !expectedWorkerHead
+    ) {
+      res.status(400).json({
+        error:
+          "reviewId, expectedTreeHash, expectedSourceHead and expectedWorkerHead are required",
+        code: "validation_failed",
+      });
+      return;
+    }
+    try {
+      const review = await confirmWorkerReviewSnapshot(
+        userIdOf(req),
+        String(req.params.id),
+        String(req.params.executionId),
+        {
+          reviewId,
+          expectedTreeHash,
+          expectedSourceHead,
+          expectedWorkerHead,
+        },
+      );
+      res.json({ review });
+    } catch (cause) {
+      if (!sendError(res, cause)) throw cause;
+    }
+  },
+);
+
+delegationWorkerRouter.post(
+  "/delegations/:id/worker/:executionId/review/abandon",
+  requireUser,
+  (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const reviewId = String(body.reviewId ?? "").trim();
+    try {
+      const latest = reviewId
+        ? null
+        : readLatestWorkerReviewSnapshot(
+            userIdOf(req),
+            String(req.params.id),
+            String(req.params.executionId),
+          );
+      res.json({
+        review: abandonWorkerReviewSnapshot(
+          userIdOf(req),
+          String(req.params.id),
+          String(req.params.executionId),
+          reviewId || latest!.id,
+        ),
+      });
+    } catch (cause) {
+      if (!sendError(res, cause)) throw cause;
+    }
+  },
+);
+
+delegationWorkerRouter.post(
+  "/delegations/:id/worker/:executionId/review/candidate",
+  requireUser,
+  async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const reviewId = String(body.reviewId ?? "").trim();
+    try {
+      const latest = reviewId
+        ? null
+        : readLatestWorkerReviewSnapshot(
+            userIdOf(req),
+            String(req.params.id),
+            String(req.params.executionId),
+          );
+      res.json({
+        review: await createWorkerReviewCandidate(
+          userIdOf(req),
+          String(req.params.id),
+          String(req.params.executionId),
+          reviewId || latest!.id,
+        ),
+      });
     } catch (cause) {
       if (!sendError(res, cause)) throw cause;
     }
