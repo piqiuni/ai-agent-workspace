@@ -4886,6 +4886,17 @@ test("api", async (t) => {
   });
   assert.match(String(startMessageCall?.params.clientUserMessageId), /^[0-9a-f-]{36}$/i);
 
+  // Structured sends are not a command parser: the exact draft reaches the
+  // Provider, including native `/` and `@` shaped text.
+  const verbatimDraft = "  /review\n@src/file.ts\nkeep this line\n";
+  const verbatimMessage = await call(
+    `/api/hosts/${rpcHostId}/sessions/indexed-codex-thread-1/messages`,
+    { method: "POST", body: { text: verbatimDraft } },
+  );
+  assert.equal(verbatimMessage.status, 200);
+  const verbatimCall = rpcCalls.filter((entry) => entry.method === "turn/start").at(-1);
+  assert.deepEqual(verbatimCall?.params.input, [{ type: "text", text: verbatimDraft }]);
+
   const citedMessageResponse = await call(
     `/api/hosts/${rpcHostId}/sessions/indexed-codex-thread-1/messages`,
     {

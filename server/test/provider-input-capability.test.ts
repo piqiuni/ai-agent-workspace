@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { HostConfig, HostRow } from "../src/db.js";
+import { PROVIDER_CAPABILITIES } from "../src/contracts.js";
 import { resolveGatewayCodexBinary } from "../src/codexTerminalPrereq.js";
 import { env } from "../src/env.js";
 import { providerCapabilityDescriptors } from "../src/providers.js";
@@ -121,6 +122,90 @@ test("AGY ACP and stream-json keep unknown native input unknown", () => {
   assert.equal(streamJson?.capabilities.slash, "unknown");
   assert.equal(streamJson?.capabilities.mention, "unknown");
   assert.deepEqual(streamJson?.nativeInput, {
+    slash: "unknown",
+    mention: "unknown",
+  });
+});
+
+test("Codex, AGY and Claude publish the complete capability vocabulary", () => {
+  const vocabulary = [...PROVIDER_CAPABILITIES].sort();
+  for (const provider of ["codex", "agy", "claude-code"]) {
+    const entry = descriptor({ name: `${provider} matrix`, kind: "local" }, provider);
+    assert.ok(entry);
+    assert.deepEqual(Object.keys(entry.capabilities).sort(), vocabulary);
+    assert.ok(
+      Object.values(entry.capabilities).every((support) =>
+        ["supported", "unsupported", "unknown"].includes(support),
+      ),
+    );
+  }
+
+  const codex = descriptor({ name: "codex matrix", kind: "local" }, "codex");
+  assert.deepEqual(codex?.capabilities, {
+    discover: "supported",
+    read: "supported",
+    stream: "supported",
+    send: "supported",
+    interrupt: "supported",
+    approval: "supported",
+    fork: "supported",
+    slash: "unsupported",
+    mention: "unsupported",
+    terminal: "unsupported",
+  });
+  assert.deepEqual(codex?.nativeInput, {
+    slash: "native-pty",
+    mention: "native-pty",
+  });
+
+  const agy = descriptor({ name: "agy matrix", kind: "local" }, "agy");
+  assert.deepEqual(agy?.capabilities, {
+    discover: "supported",
+    read: "supported",
+    stream: "supported",
+    send: "supported",
+    interrupt: "supported",
+    approval: "supported",
+    fork: "unsupported",
+    slash: "supported",
+    mention: "unsupported",
+    terminal: "unsupported",
+  });
+  assert.deepEqual(agy?.nativeInput, {
+    slash: "native-transcript",
+    mention: "unsupported",
+  });
+
+  const claude = descriptor(
+    { name: "claude matrix", kind: "local", claudeBin: "claude" },
+    "claude-code",
+  );
+  assert.deepEqual(claude?.capabilities, {
+    discover: "supported",
+    read: "supported",
+    stream: "unsupported",
+    send: "unsupported",
+    interrupt: "unsupported",
+    approval: "unsupported",
+    fork: "unsupported",
+    slash: "unsupported",
+    mention: "unsupported",
+    terminal: "supported",
+  });
+  assert.deepEqual(claude?.nativeInput, {
+    slash: "native-pty",
+    mention: "native-pty",
+  });
+
+  // AGY stream-json has no verified approval or native input parser yet.
+  const agyStreamJson = descriptor(
+    { name: "agy stream-json matrix", kind: "agent", agentId: "agent-a" },
+    "agy",
+  );
+  assert.equal(agyStreamJson?.capabilities.approval, "unknown");
+  assert.equal(agyStreamJson?.capabilities.slash, "unknown");
+  assert.equal(agyStreamJson?.capabilities.mention, "unknown");
+  assert.deepEqual(agyStreamJson?.nativeInput, {
     slash: "unknown",
     mention: "unknown",
   });

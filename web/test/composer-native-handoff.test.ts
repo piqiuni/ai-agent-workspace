@@ -10,6 +10,8 @@ import type {
   ProviderId,
 } from "../src/lib/api";
 import { ComposerInputHandoff } from "../src/components/ComposerInputHandoff";
+import { isNativeMentionCandidate, nativeDraftSyntax } from "../src/lib/inputSemantics";
+import { mentionChipView, mentionSendError } from "../src/lib/mentions";
 import {
   nativeTerminalHandoff,
   providerInputEvidence,
@@ -153,6 +155,56 @@ test("bracketed terminal paste preserves the exact draft", () => {
   assert.equal(frame, `\x1b[200~${draft}\x1b[201~`);
   assert.equal(frame.slice(6, -6), draft);
   assert.equal(frame.includes("\r"), false);
+});
+
+test("the workbench @session chip is separate from typed CLI @file syntax", () => {
+  const draft = "please review @src/file.ts";
+  assert.deepEqual(nativeDraftSyntax(draft), { slash: false, mention: true });
+
+  const citation = {
+    snapshotId: "snapshot-1",
+    readOnly: true,
+    snapshotState: "frozen",
+    capturedAt: 10,
+    frozenAt: 10,
+    identity: {
+      providerId: "codex" as const,
+      providerInstanceId: null,
+      hostId: "host-a",
+      nativeId: "thread-a",
+    },
+    identityKey: "conversation:v1:fixture",
+    source: {
+      providerId: "codex" as const,
+      hostId: "host-a",
+      nativeId: "thread-a",
+      href: "/hosts/host-a/sessions/thread-a",
+    },
+    summary: {
+      title: "Planning notes",
+      preview: "A bounded preview",
+      workspaceId: null,
+      updatedAt: 10,
+      status: "idle",
+    },
+    turns: [],
+    items: [
+      { turnId: "turn-1", itemId: "item-1", type: "userMessage", text: "hello" },
+    ],
+    text: "hello",
+    truncated: false,
+    omittedItemIds: [],
+  };
+  const chip = mentionChipView(citation, "Dev box");
+  assert.equal(chip.title, "Planning notes");
+  assert.equal(chip.source, "Codex · Dev box");
+  assert.equal(chip.itemCount, 1);
+  assert.equal(chip.snapshot, "Frozen snapshot");
+
+  // A citation is structured chip state; it is never parsed from typed text.
+  assert.equal(isNativeMentionCandidate(chip.title), false);
+  assert.equal(mentionSendError(1, true), null);
+  assert.match(mentionSendError(1, false) ?? "", /not supported/);
 });
 
 test("handoff UI exposes an action or an explicit unavailable reason", () => {

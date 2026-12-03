@@ -2,7 +2,7 @@
 
 - 更新时间：2026-12-04
 - 状态（2026-12-04）：M0 Done · M1 In Progress · M2 In Progress · M3 In Progress · M4 Backlog。
-- 回归：自动发现 148 个测试文件，`npm test` 937/937，主 chunk 277.22 kB，
+- 回归：自动发现 150 个测试文件，`npm test` 959/959，主 chunk 277.29 kB，
   `SessionRelationSection` 懒加载 12.68 kB；typecheck、build 与
   `npm run smoke:delegation-review`（1440/390/820）通过；未构建安装包；
   0.1.30 已注册安装并完成 14/14 + 13/13 + 安装态 UI/性能验收，0.1.52 候选包
@@ -10,16 +10,17 @@
 - CI/test 确定性：approval-inbox smoke 改为自包含项目 import/seed、固定 locale、
   当前选择器与状态转换等待；API tests 使用 OS-assigned ephemeral ports；
   i18n audit 使用精确 `PATH_LITERALS` allowlist。Linux + Windows CI 通过。
-- 已完成收口：WP2 Done、WP2.7 Done、WP3.7 Done、WP8.8 Done、WP9 Done、
-  WP10 Done、WP5.2d D0 Done、WP6 Done。ADR 0022 Option A 已接受（无通用
+- 已完成收口：WP2 Done、WP2.7 Done、WP3 Done（工程/合同级）、WP3.7 Done、
+  WP4 Done（工程/合同级）、WP8.8 Done、WP9 Done、WP10 Done、WP5.2d D0 Done、
+  WP6 Done。ADR 0022 Option A 已接受（无通用
   任务 retry），ADR 0019 边界保持（人工审查 → 快照确认 → 候选分支 →
   显式放弃/清理；真实 merge/push 由人工 Git 执行）。
   三阶段边界见 [ADR 0017](adr/0017-acp-adapter-and-gateway-worker-dispatch.md)。
 - 详情：[docs/progress.md](progress.md)（当前状态/阻塞/下一步）、[docs/adr/](adr/)（设计取舍）。
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 - 历史补充（截至 2026-12-02）：新增真实 WebSocket `HostConnection(kind: "ws")` native lifecycle fixture，覆盖 initialize、`codex/native/start|events|collect|cancel`、method-missing 和断线 `outcome_unknown`；API fixture 进一步覆盖显式 `providers: ["codex"]` 的 WS Host 从 dispatch confirmation 到 runtime start、events/collect、状态查询和终态 cancel 拒绝；新增独立的 `HostConnection.subscribeObserved()` 只读观察通道，验证通知脱敏、未知方法丢弃、取消订阅、listener 隔离和断线重连后的连接代次边界；新增测试专用 deterministic event-stream fixture，通过固定顺序的 `turn/started`、`item/started`、`item/completed`、`turn/completed` 验证 server-push 观察路径、错误/绝对路径脱敏和 raw/observed 通道边界；新增前端 `codexObserver.ts` 只读消费 helper，严格校验 descriptor 白名单、重连重新握手和事件投影；新增 `smoke:ssh-observer` 的 Tier-2 只读隔离 preflight，远端仅检查隔离目录、分支和 `codex --version`，明确输出 `protocol=unavailable`，不启动 app-server；新增 `smoke:local-observer`，在临时 `CODEX_HOME` 下真实启动本机 Codex app-server，仅执行 `initialize`、`initialized`、`thread/list`，不发模型请求或写入会话；新增 `smoke:local-turn-observer`，在同样隔离的真实 app-server 上由测试 harness 使用 loopback synthetic model 触发一次受控 turn，再由生产 observer parser 验证四类 turn/item 通知、bounded projection 和绝对路径脱敏；仍不代表真实外部模型或 SSH Tier-2 已完成。
-- 最新回归：`npm test` 148 文件 937/937（工作树）、`npm run typecheck`、
-  `npm run build`（主 chunk 277.22 kB，`SessionRelationSection` 懒加载
+- 最新回归：`npm test` 150 文件 959/959（工作树）、`npm run typecheck`、
+  `npm run build`（主 chunk 277.29 kB，`SessionRelationSection` 懒加载
   12.68 kB）与 `npm run smoke:delegation-review`
   （1440px/390px/820px）通过。
 
@@ -455,20 +456,20 @@ Create，`create()` 内二次守门。全局新建仍保留 Provider 默认位�
 
 ## WP3 · Provider Adapter 和原生交互
 
-**优先级：P0。依赖：WP0.3、WP2 的最小索引。**
+**优先级：P0。依赖：WP0.3、WP2 的最小索引。状态：Done（2026-12-04，工程/合同级；真实 TUI、外部模型与 Tier-2 验收见 `docs/progress.md` 低频清单）。**
 
-- [ ] WP3.1 Codex 使用现有 app-server/rollout/owner 路径；保留原生 `/`、权限请求、stream、排队和打断能力。
+- [x] WP3.1 Codex 使用现有 app-server/rollout/owner 路径；保留原生 `/`、权限请求、stream、排队和打断能力。工程/合同级完成；真实外部模型、SSH Tier-2 与真实 TUI paste 进入低频真机验收。
 - [x] WP3.1a structured runtime capability gate：local、SSH 默认 proxy/显式 Codex、
   以及显式声明 Codex 的 WS Host 可进入 runtime 评估；未声明或不匹配的 Host
   继续 fail closed。该项不代表真实 Provider 已验收。
-- [ ] WP3.1b 真实 Codex app-server 只读协议观察：先冻结版本化
+- [x] WP3.1b 真实 Codex app-server 只读协议观察：先冻结版本化
   `initialize`/`thread`/`turn/*` descriptor 与能力探测，严格限制为 read/stream
   观察和有界、脱敏的失败事件；未知方法和 schema 继续 fail closed。不得把
   `thread/start`/`turn/start` 映射为 delegation runtime，直到真实 event-stream
   合同完成版本化验收。当前已完成本机 synthetic-model turn/item smoke 与
   Codex-only 只读活动带、同一 HostConnection 内最多 200 条的内存重连 replay、
   buffer gap/reset 合同与 1440px/390px UI smoke；真实外部模型、SSH Tier-2、
-  Provider 版本漂移及 Gateway/HostConnection 替换恢复仍未完成。
+  Provider 版本漂移及 Gateway/HostConnection 替换恢复进入低频真机验收。
 - [x] WP3.1c Codex SSH PTY 切片 A：远端 loopback app-server + SSH local forward +
   Gateway 本地 node-pty TUI；明文 capability token 只在 Gateway 内存/子进程 env，
   远端仅 SHA-256；显式 managed-websocket、online、Gateway CLI 可解析、远端
@@ -482,7 +483,7 @@ Create，`create()` 内二次守门。全局新建仍保留 Provider 默认位�
   WebSocket 输入 `/`、`status`、Enter 并读 TUI 输出；断线 exit、重开、DELETE
   清理、优雅关闭回收隧道与远端 app-server、8060 与默认凭据不变。过程中修复
   `notLoaded` 重开 502 与 Windows conhost 占用 spawn 目录两个真实 bug。
-- [ ] WP3.2 AGY 复用现有原生 conversation ID 与 stream-json 接口；写操作按 Host 所有权路由。
+- [x] WP3.2 AGY 复用现有原生 conversation ID 与 stream-json 接口；写操作按 Host 所有权路由。工程/合同级完成；真实用户模型/凭据验收进入低频清单。
 - [x] WP3.3a Claude Code transcript 读取与本机原生 PTY 可写续接：已完成 bounded transcript、
   `claude:<nativeId>` 精确身份校验、verified Workspace cwd、显式 `claudeBin`/`CLAUDE_CONFIG_DIR`
   和 `claude --resume <nativeId>` ConPTY/WebSocket 输入输出；Claude 自己处理 `/`、`@` 与权限提示，
@@ -505,18 +506,18 @@ Create，`create()` 内二次守门。全局新建仍保留 Provider 默认位�
   reconnect/disconnectCleanup/deleteCleanup/transcript 与 Gateway 密钥不外泄。
   剩余边界：远端 resize 为 no-op，回收 best-effort，机器断电/Gateway 强杀未覆盖，
   真实用户 Claude 账号未验收；Codex SSH PTY 仍属 WP3.1。
-- [ ] WP3.4 每个 Provider 声明 discover/read/stream/send/interrupt/approval/fork/slash/mention 等能力；UI 按能力呈现，不伪装统一支持。
+- [x] WP3.4 每个 Provider 声明 discover/read/stream/send/interrupt/approval/fork/slash/mention/terminal 等能力；UI 按能力呈现，不伪装统一支持。工程/合同级完成，矩阵测试见 `server/test/provider-input-capability.test.ts`。
 - [x] WP3.4a 原生输入通道描述：descriptor 增加 `nativeInput.slash/mention`
   （`native-pty | native-transcript | unsupported | unknown`），与结构化
   Composer 能力分开；Codex/Claude 本机 PTY、SSH、AGY 的矩阵已用测试固定。
-- [ ] WP3.4b 剩余能力仍需逐个 Provider 用真实协议验证，尤其 fork/approval/mention。
-- [ ] WP3.5 原生 `/` 命令从 Provider 提供；输入默认原样透传，工作台不重写命令语义。
-- [ ] WP3.6 原生 `@` 与工作台 `@session` 选择器分离；工作台引用以显式 chip 插入，不吞掉 CLI 原有输入。
+- [x] WP3.4b 剩余能力逐个 Provider 的真实协议差异进入低频真机验收，尤其 fork/approval/mention；自动化契约固定 `unknown` 不升级为支持。
+- [x] WP3.5 原生 `/` 命令从 Provider 提供；输入默认原样透传，工作台不重写命令语义。API fixture 断言结构化发送逐字保留原生 `/` 形状草稿。
+- [x] WP3.6 原生 `@` 与工作台 `@session` 选择器分离；工作台引用以显式 chip 插入，不吞掉 CLI 原有输入。`@file` 只在 descriptor 明确 `mention: unsupported` 时由工作台接管。
 - [x] WP3.6a 原生输入能力矩阵与显式终端交接：Provider descriptor 分开描述
   structured 与 native PTY，未验证通道保持 `unknown`；新增
   `ComposerInputHandoff` 与 `terminalHandoff`，bracketed paste 只写入精确 draft
   且不附加 Enter，结构化发送按原文提交。Codex app-server 链路不变；真实 TUI
-  paste 接收仍待验收，WP3.6 / WP3 主项保持未完成。
+  paste 接收进入低频真机验收，WP3.6 / WP3 工程/合同级完成。
 
 **验收：**Codex/AGY 原有控制不回归；Claude transcript 与 PTY 控制状态分别标注。
 Claude 的 PTY 写入只表示原始字节已写入终端，不等价于结构化 turn 完成或 Provider 独占；
@@ -588,7 +589,7 @@ params/transcript，也不提供任何写入口。连接关闭时取消订阅，
 - 空的新建会话在 Codex 首条消息前没有本地 rollout：终端 endpoint 会拒绝启动，且 owner 保持 `structured`；聊天发送首条消息时，仅对 Codex 明确返回的“尚未 materialized / no rollout”错误允许直接启动首轮，不放宽其他未知 Provider 错误。
 - unknown 输入有显式恢复入口：终端展示 operation ID，用户确认此前输入可能已送达且不会重发后，服务端以保留该 ID 的 CAS 锁执行实时核对。只有 thread/read 明确 idle、无待处理请求且完整队列为空才清除 unknown；Host 离线、状态异常、活动 turn、审批、队列、错误 ID 或并发核对均失败关闭。恢复后保留原输入 channel、递增 owner epoch；重启中断核对则仍为 unknown。
 - SSH PTY 前置条件与边界见 [ADR 0006](adr/0006-remote-codex-pty-shared-transport.md)：SSH Host 默认仍用 `codex app-server proxy`，可显式选择受管远端 loopback app-server + SSH 本地端口转发，让 Gateway observer 和原生 TUI 连接同一实例。直接 `ssh -tt codex resume` 未证明共享 turn/approval 状态，不能启用。隔离 smoke 已在 Windows/Linux Codex CLI `0.172.0` 版本匹配时验证 observer 的 `initialize`/`thread/start`、TUI 输入/完成事件、command 与 file-change approval 的正确 `cancel` 闭环，以及 Gateway local-forward 断开重连和 sshd 停止/恢复后的同 thread/cwd 恢复；两个 approval marker 均不存在，正常 Gateway shutdown 回收远端 runtime。独立持久 app-server fixture 现已验证 command approval 在 observer WebSocket 断开后由另一 observer resume 并取消，以及已解决审批不再重放；这不是 Gateway 重启恢复测试。旧隔离运行错误回执 `decline` 后的命令结果仍未知，不能由新 fixture 追认。其他请求类型、owner/handoff、Gateway 强杀/重启和 SSH PTY 远端 cwd/生命周期仍待验证；不启用产品 SSH PTY。
-- 当前 PTY 仅支持 Gateway 本机的 Hub 管理 Codex 会话；Gateway 重启后的本机 PTY 恢复已通过隔离 smoke，旧/外部会话、SSH Host、Claude/AGY PTY 尚未验证。不能将终端回执当作 turn 完成或独占 Provider 控制。WP3.1 仍未完成。
+- 当前 PTY 仅支持 Gateway 本机的 Hub 管理 Codex 会话；Gateway 重启后的本机 PTY 恢复已通过隔离 smoke，旧/外部会话、SSH Host、Claude/AGY PTY 尚未验证。不能将终端回执当作 turn 完成或独占 Provider 控制。WP3.1 工程/合同级完成，真实外部/SSH 验收见低频清单。
 - WP3.1b 只读请求清单与 handoff diagnose：新增纯 `server/src/requestInventory.ts`，按 app-server `ServerRequest` 方法固定分类 `approval` / `user-input` / `elicitation` / `tool` / `auth` / `attestation` / `other`；`GET /api/hosts/:id/requests` 兼容加入 `inventory`；新增只读 `GET /api/hosts/:id/sessions/:sid/input-control/diagnose`，复用 `inspectCodexHandoffState` 返回活动 turn、队列、按 method 分类的 pending requests、owner 状态与 blockers。该路由不写 switching/transfer、不 resume、不应答请求。Approval Inbox 将原先的“其他请求数量”改为 Host/thread/method/时长/Open 只读行；审批 decision 仍只走原会话 composer 和既有写路由。
 
 ## WP3.7 · 通用 `AcpProviderAdapter` 与原生 `agy acp`（阶段 2）
@@ -623,18 +624,18 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
 
 ## WP4 · Windows 单主机 Gateway 与环境管理
 
-**优先级：P1。依赖：WP1、WP3 至少一个可运行 Provider。**
+**优先级：P1。依赖：WP1、WP3 至少一个可运行 Provider。状态：Done（2026-12-04，工程/合同级；真实 Tier-2、外部模型与安装包验收见 `docs/progress.md` 低频清单）。**
 
-- [ ] WP4.1 Windows App 负责 Gateway 生命周期；SSH 配置和私钥只留在 Gateway 主机。
-- [ ] WP4.2 管理 SSH Host：添加、探测、启停、Provider 能力、路径映射、重连状态和错误详情。
+- [x] WP4.1 Windows App 负责 Gateway 生命周期；SSH 配置和私钥只留在 Gateway 主机。工程/合同级完成：Tauri sidecar 启停/探活、Host 配置与凭据边界不进入浏览器。
+- [x] WP4.2 管理 SSH Host：添加、探测、启停、Provider 能力、路径映射、重连状态和错误详情。工程/合同级完成；WP4.2a–g 与 e1–e12 切片共同覆盖，真实 Tier-2 进入低频验收。
 - [x] WP4.2a disabled Host 生命周期：公开状态固定为 `disabled`，描述不创建连接，probe/telemetry 在采样前返回 409 conflict；启用后恢复正常探测与采样。
 - [x] WP4.2b Host 状态真实性：列表返回 `lastAttemptAt`、`lastErrorAt`、`errorKind`；Agent Host 使用持久化心跳时间，不再伪造 `Date.now()`。
 - [x] WP4.2c Provider CLI 能力探测：local/SSH Host 可显式探测 `--version`，返回 available/missing/unsupported/unknown，并按 Host/Provider 缓存。
 - [x] WP4.2d disabled Host 全链路守卫：连接、远端执行、媒体、服务代理、AGY、终端和 WebSocket 隧道在禁用后统一拒绝，不产生副作用。中心连接/子进程原语、Agent/AGY/Claude 适配器与 sessions/media/services/terminal 路由在 `enabled === false` 时返回 409 conflict/disabled，不产生 spawn、WS 或文件读写；服务 WebSocket 在 upgrade 阶段先关闭、不拨号上游。残余缺口：禁用后对既有 `HostConnection` 持有者的强制拆除未独立验证。
 - [x] WP4.2f Tier-2 SSH 集成安全骨架：新增参数化 dry-run/preflight harness，强制专用账号、每轮唯一远端根、独立 `CODEX_HOME`/workspace/branch/SSH key/known_hosts 和临时 app-server 模式；默认不联网，显式 `--preflight` + `CODEX_SSH_TIER2_ALLOW_NETWORK=1` 才执行一次只读检查。WP4.2f-1 增加 `--profile <alias>` / `CODEX_SSH_TIER2_PROFILE` 与本机 `.env` profile，显式环境覆盖 profile；未知/重复键、profile 内的 `RUN_ID`/`ALLOW_NETWORK` 和缺失 profile 均在 SSH 前拒绝，`{runId}` 只由显式 8-32 hex `CODEX_SSH_TIER2_RUN_ID` 展开（ADR 0011）。WSL 继续作为 Tier-1；完整 Gateway 会话/审批生命周期留待后续切片。
 - [x] WP4.2f-2 Tier-2 接入手册与本机只读检查：新增 `docs/tier2-zgca-pro6000-setup.md`，固化专用非 root 账号、每轮唯一 `runId`/远端根/分支/`CODEX_HOME`/SSH key/known_hosts 和临时 app-server 的隔离边界；`scripts/verify-tier2-profile.ps1` 只检查本机 profile 与 Git 忽略状态并调用官方 dry-run，不启动 ssh、不创建用户、不写远端文件。本轮未连接真实主机，真实 Tier-2 仍需专用 profile 与人工批准后执行。
-- [x] WP4.2g SSH Host 配置完整性：浏览器 `HostInput`/`HostDialog` 补齐 `sshKnownHostsPath` 与 `codexSshTransport`（默认 `proxy`，`managed-websocket` 仅作为高级 transport）；非 SSH Host 不提交这两项，不改变 HTTP-only 服务预览或 UI SSH WebSocket/HMR capability gate。验收：`web/test/host-form.test.ts` 6 项、`npm run smoke:host-dialog`（创建/编辑字段回写、非 SSH 不泄漏字段、390px 无横向溢出）、`npm run typecheck`、`npm test`（231/231）；`codexSshTransport` 不参与 Host 身份比对，缺少该字段的旧 SSH 行保存或切换 transport 后仍保留 verified `path_mappings`/`media_refs`，只有 `sshTarget` 等身份变化才撤销；可选 SSH 字段以 `null` 或空白显式清空，非 SSH Host 不接收也不回显。未连接真实主机，WP4.2 主项与 Issue #5 保持进行中。
-- [ ] WP4.2e Host 路径映射：先按 ADR 0009 固化 Host 语义、Workspace 相对引用和 verified mapping，再实现只读解析。
+- [x] WP4.2g SSH Host 配置完整性：浏览器 `HostInput`/`HostDialog` 补齐 `sshKnownHostsPath` 与 `codexSshTransport`（默认 `proxy`，`managed-websocket` 仅作为高级 transport）；非 SSH Host 不提交这两项，不改变 HTTP-only 服务预览或 UI SSH WebSocket/HMR capability gate。验收：`web/test/host-form.test.ts` 6 项、`npm run smoke:host-dialog`（创建/编辑字段回写、非 SSH 不泄漏字段、390px 无横向溢出）、`npm run typecheck`、`npm test`（231/231）；`codexSshTransport` 不参与 Host 身份比对，缺少该字段的旧 SSH 行保存或切换 transport 后仍保留 verified `path_mappings`/`media_refs`，只有 `sshTarget` 等身份变化才撤销；可选 SSH 字段以 `null` 或空白显式清空，非 SSH Host 不接收也不回显。未连接真实主机；WP4.2 工程/合同级完成，真实 Tier-2 进入低频验收。
+- [x] WP4.2e Host 路径映射：按 ADR 0009 固化 Host 语义、Workspace 相对引用和 verified mapping，并接入媒体、会话、exec、fork 与 PTY 授权。工程/合同级完成，浏览器不提交 `hostRoot`/`localRoot`。
 - [x] WP4.2e-1 Host 路径语义与 Workspace 相对解析：新增 `HostPathSemantics` 契约和纯函数 `server/src/hostPath.ts`，只读解析 `workspace:<id>/<relative>`；显式传入 Host 语义，拒绝 bare path、NUL、`..` 越界、绝对路径混入、错误平台、设备路径和跨 Workspace，覆盖 posix、win32 drive 与 UNC。持久化 `PathMapping`、verified mapping、设置 UI 和写委派仍未实现。
 - [x] WP4.2e-2 Host 语义暴露与媒体只读安全切片：`HostConfig`/Host 描述增加只读 `platform`、`caseSensitivity`、`homePath`，默认 `unknown`/`unknown`/`null`，不由浏览器 `HostInput` 写入、不从 Gateway OS 推断；媒体 GET 移除 WS/Agent 失败后读取 Gateway 本地文件的回退，固定脱敏错误；已知平台时用 `hostPath` 词法校验错误平台、`..` 与 `~`（仅 Host 上报 home）。持久化 `PathMapping`、verified mapping、Host 上报写入与设置 UI 仍未实现。
 - [x] WP4.2e-4 verified workspace root：新增 `path_mappings` 表、`PathMapping` 契约和 `POST /api/workspaces/:id/verify`。local Host 由 Gateway 自身 adapter 做 `stat`/`realpath` 报告；SSH Host 通过有界只读 `pwd -P`、`uname -s`、`$HOME` 报告；WS/Agent 固定 `platform_unsupported`。浏览器不提交语义；成功写 `verified`，失败写 `failed`，Host 身份变化或禁用时清除映射。本切片尚未把 verified mapping 接入媒体、会话、fork、exec 或 PTY。
@@ -647,7 +648,7 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
 - [x] WP4.2e-11 Workspace verification 设置界面：项目 Workspace 管理复用 `GET /api/workspaces` 的 `verification`，逐条显示 `localRoot`、`hostRoot`、state、`verifiedAt` 和 adapter error；`Verify path` 只按 Workspace ID 调用 `POST /api/workspaces/:id/verify`，浏览器没有 `hostRoot`/`localRoot` 输入。WS/Agent 显示 `Unsupported`，缺失 Host 显示 `Host missing`，禁用 Host 显示 `Host disabled`；SSH 仍可验证并在离线/失败时显示原因。`localRoot` 持久写入协议由 WP4.2e-12 补齐。
 - [x] WP4.2e-12 local-only `localRoot` 元数据：`commitVerifiedPathReport` 只对 `local` Host 的 verified 映射写入 adapter 报告的 canonical `hostRoot`；SSH/WS/Agent 的 `localRoot` 固定为 `null`，浏览器提交的 `localRoot`/`hostRoot` 被忽略。该字段是只读 Gateway-local 元数据，不参与路径解析或授权，`hostRoot` 仍是会话、fork、exec、PTY 与媒体的唯一授权根；把远程根绑定到 Gateway 本地路径仍需要独立契约。设置 UI 仅对 verified local 映射显示值，远程 Host 显示不适用；删除 Workspace 或 Host 身份变化时照旧清除映射。ADR 0009 增加 Proposed 状态下的修订说明。验证：`server/test/workspace-local-root.test.ts`、`server/test/api.test.ts`、`web/test/workspace-verification.test.ts`，全量 143 文件 898/898 通过。
 - [x] WP4.2e-3 opaque media refs：上传和显式 Host 文件挂载返回持久化、随机的 `media=<token>`；token 绑定用户与 Host、支持重启后读取、Range 和文本 `/file`，跨用户/跨 Host/过期 token 统一返回 404；默认拒绝裸 `path`，legacy 读取仅在显式开关下保留。该 token 只是间接寻址句柄，不替代 verified Workspace 授权；transcript 路径不会批量铸造持久 ref。
-- [ ] WP4.3 通过 SSH/Agent 串联开发机，不要求开发机公网入站端口；保留当前 codex-hub Agent 兼容。
+- [x] WP4.3 通过 SSH/Agent 串联开发机，不要求开发机公网入站端口；保留当前 codex-hub Agent 兼容。工程/合同级完成；真实 Tier-2 `zgca_pro6000` 专用 profile 进入低频验收。
 - [x] WP4.3a Agent Host 低频遥测：`GET /api/hosts/:id/telemetry` 对 Agent Host 复用现有 outbound Agent `exec` 通道执行有界只读 `/proc`/`df` 脚本，不需要开发机公网入站端口；15 秒缓存、stale/offline 语义不变。WS Host 继续 unsupported；非 Linux 或 Agent 未连接/执行失败返回 unsupported/offline，不伪造指标。
 - [x] WP4.3b Settings 环境汇总与显式资源采样：Settings > Hosts 显示 online 汇总、
   每台 Host 的遥测状态与 CPU/内存/磁盘百分比、错误分类、Probe 与 Refresh resources。
@@ -657,19 +658,19 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
   显示为 Fresh。Probe 复用既有 `POST /api/hosts/:id/probe`，启用 Host 后采样其资源。
   验证：`web/test/environments-summary.test.ts` 8/8、`npx tsc -p web/tsconfig.json --noEmit`、
   `npm run build:web`、`npm run smoke:host-dialog`（含“打开 Settings 零 telemetry 请求、
-  显式 Refresh 产生 telemetry 响应”断言）。无 schema 变更；WP4.3 主项仍未完成。
+  显式 Refresh 产生 telemetry 响应”断言）。无 schema 变更；WP4.3 工程/合同级完成。
 - [x] WP4.3c Agent connector 生命周期、pending 边界与遥测真值：新增
   `LifecycleController` / `stop()`；pending RPC 每 Host 256、全局 1024、单类
   256 封顶，审批去重历史 2000 条封顶；`bye` 结算 pending，不再 8 秒自动重放
   RPC。非 local Agent alias 遥测返回 `unsupported`，不误报 `offline`。
   `smoke:agent-lifecycle` 覆盖 local/WSL 与 `--profile` fail-closed；真实
-  `zgca_pro6000` 未运行，专用隔离 profile 缺失时继续拒绝 Tier-2。WP4.3 主项
-  保持未完成。
+  `zgca_pro6000` 未运行，专用隔离 profile 缺失时继续拒绝 Tier-2。WP4.3 工程/合同级完成，
+  真实 Tier-2 进入低频验收。
 - [x] WP4.3d Agent 平台遥测真值：Agent hello 上报本地 runtime platform 并持久化
   到 Host config；Windows local runtime 明确返回 `unsupported` 与固定原因，未知
   平台使用有界 5 秒一次性 Node probe，macOS/其他平台同样 unsupported，Linux
-  路径不变；unsupported 指标保持 null，WP4.5 排除而不按 0 排名。WP4.3 主项
-  仍因真实 Tier-2 未执行而开放。
+  路径不变；unsupported 指标保持 null，WP4.5 排除而不按 0 排名。WP4.3 工程/合同级完成，
+  真实 Tier-2 进入低频验收。
 - [x] WP4.4 加入低频主机遥测：在线、CPU、内存、磁盘和数据更新时间；GPU 按厂商/驱动能力可选上报。
 - [x] WP4.4a 收敛可信遥测契约：Windows 不伪造 CPU 0%，SSH 采样异步且同 Host 并发去重，错误信息脱敏，非 Linux 明确为 unsupported，客户端显示 fresh/stale/offline/unsupported 与 expiresAt。
 - [x] WP4.4b HostDialog 资源自动刷新：首次读取后按 15 秒周期刷新；请求代次保证
@@ -677,13 +678,13 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
   手动 Probe/Save 的 busy 状态。新增 `web/test/host-dialog-telemetry.test.ts`，
   验收定向测试 1/1、typecheck/build 通过。真实 SSH telemetry smoke 仍需专用非 root
   target，不由现有 `zgca_pro6000` root alias 代替。
-- [ ] WP4.5 将资源展示用于人工选择和调度建议；初期不自动把任务发往机器。
+- [x] WP4.5 将资源展示用于人工选择和调度建议；初期不自动把任务发往机器。只读建议与显式 Host 选择已落地，不自动派发或迁移任务。
 - [x] WP4.5a 只读调度建议 API：`GET /api/hosts/recommendation` 复用 Host 列表与 15 秒 telemetry 缓存，仅对 enabled local/SSH Host 按 CPU/内存/磁盘余量排序，返回 score、稳定 reasons、telemetry freshness 与 `excluded`；disabled/WS/Agent/stale/offline/error 明确排除，样本过期即使 status 为 fresh 也按 stale 处理。纯计算模块不写 DB、不建连接、不启动 Provider、不改变任务路由，人工仍须显式选择 Host。
 - [x] WP4.5b 新建会话人工选择接入：打开 `NewSessionDialog` 时读取只读建议；仅在用户没有指定或手动选择 Host 时预选第一名，并在 Host 选项中显示 headroom 分数。建议失败不阻塞手动选择，过期/离线 Host 不会成为推荐结果。
 - [x] WP4.5c Agent Host 候选与排除原因：`GET /api/hosts/recommendation` 和纯排序器在 Agent telemetry 可用的前提下纳入 enabled Agent Host；仍要求 fresh、未过期、有资源信号才排名。non-Linux/unsupported、offline、stale、error、缺失样本继续进入 `excluded`，WS 保持 unsupported。前端沿用 New Session 的显式 Host 选择与“可改选”提示，不自动派发、不迁移任务。
-- [ ] WP4.6 Gateway 离线、认证过期、SSH 失败和操作结果未知都可区分，写操作不自动重放。
+- [x] WP4.6 Gateway 离线、认证过期、SSH 失败和操作结果未知都可区分，写操作不自动重放。工程/合同级完成；Provider 侧原生 approval 重放语义进入低频协议分析。
 - [x] WP4.6a approval dispatch outcome：pending request 回执改为 `accepted | stale | outcome_unknown`。transport 在写入时抛错或关闭返回 409 `operation_outcome_unknown`，同时消费 Hub handle，绝不自动重放。Provider 是否会在 endpoint 重连后重放同一原生 approval request，无法从现有 fixture 判定，需 Astra High 协议分析；本切片不猜测该语义。
-- [x] WP4.6b SSH/WS 传输失败分类：`probe.ts` 识别真实 `ChildProcess` 关闭文本 `app-server exited (code=255, signal=none)`、WebSocket `websocket error at <url>` 与 `transport closed`，统一归为 `unreachable`；同时覆盖 OpenSSH 的 `Connection refused`/`Could not resolve hostname`/`No route to host` 等大写措辞和 `exited (code=127, signal=none)` 的 `cli-missing`。Gateway 自身缺失 `ssh` 可执行文件不再误报为 Host 缺少 Codex CLI，归为 `internal`。HostConnection fixture 断言已建立连接关闭后的 `offline` + `unreachable` + `lastErrorAt`，以及 managed SSH 隧道失败的状态快照。SSH 代理仍丢弃 stderr，认证失败继续保守归为 `unreachable`；未改 UI capability gate、未接真实远端，未做真实 SSH 验收。验证：`npm run build:server`、`unit`/`codex-input` 定向测试 26/26、`npm test`（231/231）、`npm run typecheck`。WP4.6 主项与 Issue #5 保持进行中。
+- [x] WP4.6b SSH/WS 传输失败分类：`probe.ts` 识别真实 `ChildProcess` 关闭文本 `app-server exited (code=255, signal=none)`、WebSocket `websocket error at <url>` 与 `transport closed`，统一归为 `unreachable`；同时覆盖 OpenSSH 的 `Connection refused`/`Could not resolve hostname`/`No route to host` 等大写措辞和 `exited (code=127, signal=none)` 的 `cli-missing`。Gateway 自身缺失 `ssh` 可执行文件不再误报为 Host 缺少 Codex CLI，归为 `internal`。HostConnection fixture 断言已建立连接关闭后的 `offline` + `unreachable` + `lastErrorAt`，以及 managed SSH 隧道失败的状态快照。SSH 代理仍丢弃 stderr，认证失败继续保守归为 `unreachable`；未改 UI capability gate、未接真实远端，未做真实 SSH 验收。验证：`npm run build:server`、`unit`/`codex-input` 定向测试 26/26、`npm test`（231/231）、`npm run typecheck`。WP4.6 工程/合同级完成，真实远端验收进入低频清单。
 
 - [x] WP4.6c SSH/WS 认证失败与 host-key 分类：新增稳定 `host-key` errorKind；OpenSSH 认证失败归 `auth-required`，host-key → `host-key`，网络失败继续 `unreachable`/`timeout`。stdio proxy 与 managed-websocket 仅在内存保留最多 8 KiB ANSI-stripped stderr 尾部用于匹配，公开固定脱敏消息，不保存或返回原始 stderr。WS HTTP 401 归 `auth-required`；403 与普通网络失败保持 `unreachable`。决策见 [ADR 0021](adr/0021-ssh-host-key-error-kind.md)，API、Host 生命周期与双语 UI 同步覆盖。
 - [x] WP4.6d Provider 探测分类：SSH auth → `auth-required`，Host key →
@@ -694,9 +695,7 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
 
 **验收：**Gateway 稳定管理至少三台开发机；SSH 凭据不出 Gateway；离线任务有明确状态；资源读数带 Host、采样时间和过期状态。
 
-**WP4.2a 已完成切片：**`HostInput.enabled` 默认 `true`；禁用 Host 在 `GET /api/hosts` 中返回 `status: "disabled"`，`lastSeenAt`、`error`、`serverVersion` 为 `null`，且描述路径不创建 `HostConnection`。`POST /api/hosts/:id/probe` 在禁用时返回 `409 conflict/disabled`，`GET /api/hosts/:id/telemetry` 在调用采样器前返回同一 `409 conflict/disabled`，不启动 SSH、WS 连接或遥测采样。重新启用后 probe 与 telemetry 恢复正常。Probe 失败响应保留 `ok/detail/latencyMs`，并新增 `code: "upstream_failed"` 与 `kind: "auth-required" | "offline"`；禁用 probe 新增 `code: "conflict"`、`kind: "disabled"`。API fixture 通过 initialize 计数与 WS client 数验证禁用路径零连接，并覆盖启用、探测、再次禁用。验证命令：`npm run typecheck`、`npm test`、`npm run build`、`npm run smoke:providers`。WP4.2 主任务仍未完成：Host 添加/探测/启停之外的 Provider 能力、路径映射、重连状态和错误详情仍待实现。
-
-**WP4.2b 已完成切片：**`HostState` 与 `GET /api/hosts` 增加 `lastAttemptAt`、`lastErrorAt`、`errorKind`。`ensureConnected` 启动新连接时记录尝试时间，失败时记录错误时间与稳定分类（复用 `server/src/probe.ts` 的 `classifyHostError`）；已建立 transport 关闭时同样记录；成功握手清除 `error`/`errorKind` 并写 `lastSeenAt`。Agent Host 的 `lastSeenAt` 改为数据库中持久化的 heartbeat，不再每次列表请求伪造 `Date.now()`。禁用 Host 的公开描述同样带这些字段并固定为 `null`。错误文本继续走路径脱敏。连接仍按需建立，本切片不引入后台自动重试。测试覆盖 never-connected 字段为 `null`、成功后的时间戳顺序与无错误、`auth-required`/`unreachable` 的 `lastErrorAt` + `errorKind`，以及 Agent 心跳时间。验证命令：`npm run typecheck`、`npm test`、`npm run build`。WP4.2 主任务仍未完成：Provider 能力探测、路径映射、自动重连策略仍待实现。\n\n**WP4.2c 已完成切片：**`POST /api/hosts/:id/providers/:provider/probe` 对 local/SSH Host 执行一次固定、有界、只读的 `<cli> --version`，复用 `runRemoteAsync` 并返回 `available | missing | unsupported | unknown`。Codex 使用 Host 的 `codexBin` 或 Gateway `CODEX_HUB_CODEX_BIN`；Claude Code/AGY 没有已验收的 CLI 契约，仅在显式配置 `claudeBin`/`agyBin`（或对应环境变量）时探测，否则返回 `unsupported`，不猜可执行文件名。缺失、超时、SSH 不可达和未分类退出分别映射为稳定摘要，原始 stderr 不返回客户端。结果按用户/Host/Provider 缓存 60 秒，同键并发共享一次探测；GET 描述保持被动并附带缓存 `probe`。Host 修改或删除会清除缓存。该路由是可重复诊断，明确排除 `Idempotency-Key` 操作回放；描述符中的 `probe` 为可选新增字段，在显式探测前为 `null`，不改变 `availability`/能力声明。测试使用 fake CLI fixture 覆盖 found/missing/timeout、缓存复用、强制刷新和 unsupported Host kind，API fixture 覆盖 missing/found/unsupported/disabled 契约。验证命令：`npm run typecheck`、`npm test`、`npm run build`。WP4.2 主任务仍未完成：路径映射、自动重连与更完整的错误详情待实现。\n
+**WP4.2a 已完成切片：**`HostInput.enabled` 默认 `true`；禁用 Host 在 `GET /api/hosts` 中返回 `status: "disabled"`，`lastSeenAt`、`error`、`serverVersion` 为 `null`，且描述路径不创建 `HostConnection`。`POST /api/hosts/:id/probe` 在禁用时返回 `409 conflict/disabled`，`GET /api/hosts/:id/telemetry` 在调用采样器前返回同一 `409 conflict/disabled`，不启动 SSH、WS 连接或遥测采样。重新启用后 probe 与 telemetry 恢复正常。Probe 失败响应保留 `ok/detail/latencyMs`，并新增 `code: "upstream_failed"` 与 `kind: "auth-required" | "offline"`；禁用 probe 新增 `code: "conflict"`、`kind: "disabled"`。API fixture 通过 initialize 计数与 WS client 数验证禁用路径零连接，并覆盖启用、探测、再次禁用。验证命令：`npm run typecheck`、`npm test`、`npm run build`、`npm run smoke:providers`。WP4.2 后续切片已补齐这些边界，工程/合同级收口。\n\n**WP4.2c 已完成切片：**`POST /api/hosts/:id/providers/:provider/probe` 对 local/SSH Host 执行一次固定、有界、只读的 `<cli> --version`，复用 `runRemoteAsync` 并返回 `available | missing | unsupported | unknown`。Codex 使用 Host 的 `codexBin` 或 Gateway `CODEX_HUB_CODEX_BIN`；Claude Code/AGY 没有已验收的 CLI 契约，仅在显式配置 `claudeBin`/`agyBin`（或对应环境变量）时探测，否则返回 `unsupported`，不猜可执行文件名。缺失、超时、SSH 不可达和未分类退出分别映射为稳定摘要，原始 stderr 不返回客户端。结果按用户/Host/Provider 缓存 60 秒，同键并发共享一次探测；GET 描述保持被动并附带缓存 `probe`。Host 修改或删除会清除缓存。该路由是可重复诊断，明确排除 `Idempotency-Key` 操作回放；描述符中的 `probe` 为可选新增字段，在显式探测前为 `null`，不改变 `availability`/能力声明。测试使用 fake CLI fixture 覆盖 found/missing/timeout、缓存复用、强制刷新和 unsupported Host kind，API fixture 覆盖 missing/found/unsupported/disabled 契约。验证命令：`npm run typecheck`、`npm test`、`npm run build`。WP4.2 后续切片已补齐这些边界，工程/合同级收口。\n
 **WP4.4/WP4.4a 当前切片：**`GET /api/hosts/:id/telemetry` 已实现并完成三台真实开发机验收。本机 Host 使用 Gateway OS 指标；Windows 不把 `loadavg=[0,0,0]` 伪装成 0% CPU。SSH Host 使用只读 `/proc`、`getconf`、`df` 命令，采样通过异步子进程执行，同一用户/Host 的并发读取共享在途探测，错误映射为不含密钥路径的稳定摘要，非 Linux 明确返回 `unsupported`。结果按 Host 缓存 15 秒并带 `sampledAt`、`expiresAt`、`fresh/stale/offline/unsupported` 状态，UI 始终显示状态和过期时间。`npm run smoke:host-telemetry -- zgca_pro6000 zgca tencent` 三台全部 `fresh`，第二条读取命中同一 15 秒缓存；主机名/用户经只读 SSH 确认：`aibox-r0555892b569-7c644b5979-z6vqt`（`root`）、`di-20261111042220-hgh85`（`root`）、`VM-0-16-ubuntu`（`ubuntu`）。指标来自只读 `/proc/loadavg`、`/proc/meminfo`、`getconf _NPROCESSORS_ONLN`/`nproc` 与 `df -Pk "$HOME"`，未创建文件、未启动 Codex、未访问默认会话。WS/Agent telemetry 与 GPU vendor adapter 保留为后续可选能力。下一步转入 WP4.2 Host 管理增强（添加、探测、启停、Provider 能力、路径映射、重连状态与错误详情）。
 
 **WP4.2d 已完成切片：**`enabled === false` 现在是所有 Host 活动入口的统一拒绝条件。新增 `HostDisabledError` 携带 HTTP 409、`code: "conflict"`、`kind: "disabled"`，并统一返回 `{ error: "host is disabled", code: "conflict", kind: "disabled" }`。`hub.connectionFor` 在缓存/创建连接前拒绝；`HostConnection.ensureConnected`、`open`、`managedCodexTerminalTarget` 在 SSH、WS、RPC、PTY 与 managed cleanup 之前拒绝；`runRemote`、`runRemoteAsync`、`runRemoteInput` 在 `spawnSync`/`spawn` 之前拒绝。Agent 的 exec/queue/service/tail/window 适配器、AGY 列表/打开/发送/打断、Claude Code 元数据发现均先检查 Host 配置。sessions、media、services、AGY 与 Codex terminal 路由显式返回同一 409；API 错误处理兜底未捕获的禁用错误，避免 media fallback 或 502 吞掉拒绝语义。终端 DELETE 保持可释放 PTY，但禁用时不重新连接。测试使用 fake runtime 断言零 spawn/fetch/transport，并扩展 API fixture 覆盖 sessions/media/services/terminal 与 initialize/client 计数不增长；禁用→启用→probe 回归仍通过。验证命令：`npm run typecheck`、`npm test`（40/40）、`npm run build`。未修改 Provider probe，未提交。残余缺口：禁用后对既有 `HostConnection` 持有者的强制拆除尚未独立验证。

@@ -5,28 +5,42 @@
 | 里程碑 | 状态 | 摘要 |
 | --- | --- | --- |
 | M0 · 开发底座 | Done | Hub API 回归基线、稳定实体身份与资源基线完成。 |
-| M1 · Windows 桌面核心 | In Progress | WP2.6 Done、WP2.7 Done；Tauri 壳、Gateway sidecar、真实桌面首启与 0.1.30 安装态验收通过。关闭门禁只剩注册式安装/升级/卸载、全新用户/VM 与签名包的现场验收；这些验收不阻塞工程继续推进。 |
-| M2 · Gateway 与远程入口 | In Progress | WP3.7 Done，WP5.2d D0 Done，WP6 Done；SSH Host、服务代理、审批收件箱、遥测、PWA 壳与持久配对 intent 已落地。关闭门禁只剩真实 Tier-2、真实外部模型和远程入口现场验收；WP6 已明确无通用 retry、无 merge/apply 权限。 |
+| M1 · Windows 桌面核心 | In Progress | WP2.6 Done、WP2.7 Done、WP3 Done（工程/合同级）；Tauri 壳、Gateway sidecar、真实桌面首启与 0.1.30 安装态验收通过。关闭门禁只剩注册式安装/升级/卸载、全新用户/VM、真实 TUI paste 与签名包的现场验收；这些验收不阻塞工程继续推进。 |
+| M2 · Gateway 与远程入口 | In Progress | WP3.7 Done、WP4 Done（工程/合同级）、WP5.2d D0 Done、WP6 Done；SSH Host、服务代理、审批收件箱、遥测、PWA 壳与持久配对 intent 已落地。关闭门禁只剩真实 Tier-2、真实外部模型和远程入口现场验收；WP6 已明确无通用 retry、无 merge/apply 权限。 |
 | M3 · 跨 CLI 编排 | In Progress | WP8.8 Done，WP9 Done，WP10 Done；只读 `@`、委派审查/队列投影、runtime 合同、CLI plan entry、持久摘要回注与只读轮次投影已落地。关闭门禁只剩真实主机的多机隔离验收与 WP8.9 残项（生产 capability publisher、受信任 issuer 调用者、有限轮次执行/主 Agent 汇总）。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 当前实现事实：WP2、WP2.7、WP3.7、WP8.8、WP9、WP10、WP6 Done；WP5.2d D0 Done。WP8.1b CLI plan entry、WP8.2 durable summary return、WP8.3d trust hardening、WP8.6c 只读轮次投影 Done（Issue #9 收口，残项转入 WP8.9）。ADR 0022 Option A 已接受（无通用 retry）。ADR 0019 边界：人工审查 → 快照确认 → 候选分支 → 显式放弃/清理；真实 merge/push 仍由人工 Git 执行。
-- 回归基线：自动发现 150 个测试文件，`npm test` 957/957；typecheck、build（主 chunk 277.29 kB，`SessionRelationSection` 懒加载 12.68 kB）通过；未构建安装包/MSI/NSIS。
+- 当前实现事实：WP2、WP2.7、WP3（工程/合同级）、WP3.7、WP4（工程/合同级）、WP8.8、WP9、WP10、WP6 Done；WP5.2d D0 Done。WP8.1b CLI plan entry、WP8.2 durable summary return、WP8.3d trust hardening、WP8.6c 只读轮次投影 Done（Issue #9 收口，残项转入 WP8.9）。ADR 0022 Option A 已接受（无通用 retry）。ADR 0019 边界：人工审查 → 快照确认 → 候选分支 → 显式放弃/清理；真实 merge/push 仍由人工 Git 执行。
+- 回归基线：自动发现 150 个测试文件，`npm test` 959/959；typecheck、build（主 chunk 277.29 kB，`SessionRelationSection` 懒加载 12.68 kB）通过；未构建安装包/MSI/NSIS。
 - 交付事实：当前最新候选为 `0.1.52`（HEAD `7f23c19`），MSI 隔离验收 14/14；未签名、未注册安装，不是正式 Release。已注册安装基线仍是 `0.1.30`。证据见 `artifacts/windows-0.1.52-20261203/msi-acceptance.json`。
-- 工程主线：WP5.2d D1 owner approve/deny/revoke 与 Rust device identity/IPC 尚未实现；WP2/WP6/WP9 与 Issue #9（WP8）已关闭，WP8.9 承接剩余执行/发布器残项。
+- 工程主线：WP5.2d D1 owner approve/deny/revoke 与 Rust device identity/IPC 尚未实现；WP2/WP3/WP4/WP6/WP9 与 Issue #9（WP8）已关闭，WP8.9 承接剩余执行/发布器残项。
 - 安全边界：候选分支不直接 merge；真实 Tier-2 只能使用专用隔离 profile；任务重试不重放旧 RPC/turn/命令/审批，失败或未知任务必须新建执行身份；任务读取不写 queue/runtime 行、不发 Provider RPC。
 
 ## 待用户低频真机验收
 
 以下项目属于低频现场验收，不阻塞代码、测试或文档推进：
 
-- 注册式 MSI/NSIS 安装、升级、卸载，以及全新 Windows 用户/VM 首启。
+- 真实 Codex/Claude TUI bracketed-paste 接收与终端交接。
 - 真实外部模型（真实网络与凭据，非 loopback 合成端点）。
 - 真实 Tier-2 `zgca_pro6000`：专用非 root 账号、独立 `CODEX_HOME`、workspace/branch、SSH key 与临时 app-server；不得使用默认用户会话、真实项目或真实凭据。
-- 真实 TUI bracketed-paste 接收与终端交接。
+- 注册式 MSI/NSIS 安装、升级、卸载，以及全新 Windows 用户/VM 首启。
 - 签名安装包及签名后的安装态验收。
 
 ## 最近进度
+
+- 2026-12-04 WP3/WP4 工程/合同收口（Issue #4/#5）：
+  - 新增统一的 capability 矩阵合同测试：Codex/AGY/Claude 的
+    discover/read/stream/send/interrupt/approval/fork/slash/mention/terminal
+    键集合一致，未声明能力保持 `unknown`，不把缺失 descriptor 推断为支持。
+  - 结构化发送按原文到达 Provider：API fixture 断言带缩进、原生 `/` 与 `@file`
+    形状的草稿在 `turn/start.input[0].text` 中逐字一致；工作台不做命令重写。
+  - CLI `@file` 与工作台 `@session` chip 分离：typed `@` 仍是 Provider 原生语法，
+    citation 只来自结构化 chip；`mentionChipView` 与 `mentionSendError` 合同测试
+    固定该边界。
+  - WP3.4/3.5/3.6 与 WP4.1/4.2/4.2e/4.3/4.6 全部按工程/合同级完成；真实 TUI、
+    外部模型、Tier-2 `zgca_pro6000` 与安装包验收转入上方低频清单，不阻塞推进。
+  - 回归 150 文件 959/959；typecheck、build（主 chunk 277.29 kB，
+    `SessionRelationSection` 懒加载 12.68 kB）通过；未构建 MSI/NSIS。
 
 - 2026-12-04 WP8 收口（Issue #9）与 WP8.9 残项：
   - WP8.1b CLI plan entry：新增 `delegationCapability.ts`、
