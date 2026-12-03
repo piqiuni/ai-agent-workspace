@@ -1,7 +1,7 @@
 # ADR 0018: 远程入口安全姿态（非 loopback 强制 remote-secure）
 
 - Status: Accepted
-- Date: 2026-12-04
+- Date: 2026-12-03
 - Work package: WP5
 
 ## Context

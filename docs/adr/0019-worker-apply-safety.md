@@ -1,7 +1,7 @@
 # ADR 0019: Worker Diff、审阅快照与候选分支边界
 
 - Status: Accepted
-- Date: 2026-12-04
+- Date: 2026-12-03
 - Work package: WP9.4
 
 ## Context

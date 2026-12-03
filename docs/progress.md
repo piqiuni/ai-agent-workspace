@@ -22,6 +22,17 @@
 
 （以下保留最新 20 条原始记录；更早记录见文末归档。）
 
+- 2026-12-03 Windows 0.1.50 T1 桌面运行态验收（HEAD `c8876d7`；非安装包验收）：
+  - 证据：`artifacts/windows-0.1.50-t1-20261203/TEST-INFO.txt` 与
+    `artifacts/windows-0.1.50-t1-20261203/ui-run2.png`。T1 二进制元数据仍为
+    0.1.30；本记录是运行态证据，不是 0.1.50 安装包验收。
+  - PASS：临时隔离 Gateway health HTTP 200（端口 26450）；真实 Tauri Window
+    与使用临时 user-data-dir 的 msedgewebview2；托盘图标与快捷键注册；托盘
+    Quit；App 退出 +2492 ms、端口释放 +2417 ms；零残留 App/Node/WebView2
+    进程；生产 profile 737 项哈希不变；8060 未触碰；已安装 0.1.30 exe 哈希不变。
+  - TEST-FIXTURE LIMITATION：临时配置 `visible:false` 未生效，窗口可见约
+    2.5 秒。这不是产品行为失败，未改动产品代码；不得声称隐藏窗口验收通过。
+
 - 2026-12-03 Windows 0.1.50 候选构建（HEAD `090f4eb`，detached worktree）：
   - 六处版本一致 0.1.50；`npm ci`、typecheck、build（主 chunk 435.17 kB，
     TasksDialog 14.54 kB）与 Gateway prepare 通过。
