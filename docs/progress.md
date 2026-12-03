@@ -10,17 +10,42 @@
 | M3 · 跨 CLI 编排 | In Progress | 只读 `@` 引用、委派审查/队列投影、runtime 合同与受限入口已实现；ACP、真实 Provider event stream、自动调度与 acceptance runner 未接。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 回归：自动发现 142 个测试文件，`npm test` 891/891，主 chunk 435.17 kB 无 >500 kB 警告、typecheck、build（TasksDialog 14.54 kB 懒加载）、`cargo test --lib` 21/21、i18n audit 0 findings 通过；Windows 0.1.50 候选包隔离验收 14/14。
+- 回归：自动发现 143 个测试文件，`npm test` 898/898，主 chunk 435.40 kB 无 >500 kB 警告、typecheck、build（TasksDialog 14.54 kB 懒加载）、`cargo test --lib` 21/21、i18n audit 0 findings 通过；Windows 0.1.50 候选包隔离验收 14/14。
 - 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。0.1.44 候选包（MSI `ec1602be…` / NSIS `2e007883…`）已在独立 worktree 构建并 14/14，未做注册安装；该包对应 `23d49ec`，包含 WP9.4e 审阅快照与候选分支。0.1.46 候选包（HEAD `6cc0b06`；MSI 54,198,363 B / SHA-256 `216b737bf56df5fca0c1cabff68a92ba6487718761090d793186aacc93cc9503`；NSIS 33,626,477 B / SHA-256 `e4a9b2b323b2191e646a868171b5606935ae1e7d759571ad6c46f418658b2ed5`）已在独立 worktree 构建，MSI 隔离验收 14/14，未签名、未注册安装。0.1.47 候选包（HEAD `81fb5c2`；MSI 54,203,155 B / SHA-256 `90e4203e7349b9b454a60d7f2857b8acb64f12da805ca820f901776c2d9cbdce`；NSIS 33,650,945 B / SHA-256 `12fd95c5ca92d00cbb5f6ecf2ecde95d115c07356f99655bf1c2c9ec06f67093`）已在独立 worktree 构建，MSI 隔离验收 14/14，未签名、未注册安装。0.1.48 候选包（HEAD `038b1b7`；MSI 54,203,444 B / SHA-256 `afd3d083e7d70808b47a29cd8a8da3383a300636ec0f50dede7fa6f01a83543c`；NSIS 33,647,305 B / SHA-256 `b99d3f64858afd829baee4d987c3d1e9d330daf30e9cb729723f3e1fb4b2b7fb`）已在独立 worktree 构建，MSI 隔离验收 14/14，未签名、未注册安装。0.1.49 候选包（HEAD `0d82297`；MSI 54,232,116 B / SHA-256 `00d0b821c3485299ba8ad6bf075b3c64dae1b0ae17a1102aaa3936dd98c7ae19`；NSIS 33,655,273 B / SHA-256 `e405e40de24fd661371c0bd2d218f5c2f96fe505e261cd216921130cff8b057b`）已在独立 worktree 构建，MSI 隔离验收 14/14，未签名、未注册安装。 0.1.50 候选包（HEAD `090f4eb`；MSI 54,203,733 B / SHA-256 `9fce18e4e0af1a4a51e4929688ae1f97240b01335499acdb22e2c2ddcda98765`；NSIS 33,660,509 B / SHA-256 `19fc0f2144dfd97e994ea2057f6565af421589dfe2bc90a71cbe5594046843b3`）已在独立 worktree 构建，MSI 隔离验收 14/14，未签名、未注册安装。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
-- 下一步：WP6.3 父项的重试/无安全恢复边界、真实 Tier-2（专用隔离 profile）与 WP3 真实 TUI bracketed-paste 接收仍待验收；保持“候选分支不直接 merge”的安全边界。
+- 下一步：用户对 WP6.3 重试边界（ADR 0022 Option A/B）作出决定、执行 `zgca_pro6000` 专用隔离 profile 的 Tier-2 验收、WP3 真实 TUI bracketed-paste 接收仍待验收；保持“候选分支不直接 merge”的安全边界。
 - 详情与设计取舍：待办见 [development-plan.md](development-plan.md)，原因见 [docs/adr](adr/)。
 
 ## 最近进度
 
 （以下保留最新 20 条原始记录；更早记录见文末归档。）
+
+- 2026-12-03 WP4.2e-12 local-only `localRoot` 元数据（随本轮提交；仅单元测试）：
+  - `PathMapping.localRoot` 只对 `local` Host 的 verified 映射持久化 adapter 报告的
+    canonical `hostRoot`；SSH/WS/Agent 固定为 `null`，浏览器提交的
+    `localRoot`/`hostRoot` 不参与写入。`hostRoot` 仍是会话、fork、exec、PTY 与媒体的
+    唯一授权根，本切片不改变授权、不回退到 Gateway 本地路径；删除 Workspace 或
+    Host 身份变化时照旧清除映射。
+  - 设置页只对 verified local 映射显示 `localRoot`，远程 Host 显示不适用，
+    未验证映射显示未映射；ADR 0009 增加 Proposed 状态下的修订说明。
+  - 回归 143 文件 898/898；typecheck、build（主 chunk 435.40 kB，
+    TasksDialog 14.54 kB）通过。
+
+- 2026-12-03 ADR 0022 任务重试边界（Proposed，随本轮提交；未改产品行为）：
+  - 新增 `docs/adr/0022-task-retry-boundary.md`：不建议通用任务重试；
+    Option B 仅允许有已证明幂等/新执行契约的 Provider 专用路径；
+    Option C（重放同一 RPC/turn/命令/审批）明确拒绝。
+  - WP6.3 的重试/无安全恢复边界等待用户确认 Option A 或选择 B 及 Provider 范围；
+    在此之前不新增 retry 路由、控件或状态转换。
+
+- 2026-12-03 Tier-2 `zgca_pro6000` 接入手册（随本轮提交；真实主机未执行）：
+  - 新增 `docs/tier2-zgca-pro6000-setup.md`：专用非 root 账号、每轮唯一
+    `runId`/远端根/分支/`CODEX_HOME`/SSH key/known_hosts 与临时 app-server 的
+    隔离检查表；WSL 继续作为 Tier-1 确定性回归环境。
+  - 新增 `scripts/verify-tier2-profile.ps1`，只做本机只读 profile 边界/Git 忽略检查
+    并调用官方 dry-run，不启动 ssh、不创建用户、不写远端文件；本轮未连接真实主机。
 
 - 2026-12-03 Windows 0.1.50 T1 桌面运行态验收（HEAD `c8876d7`；非安装包验收）：
   - 证据：`artifacts/windows-0.1.50-t1-20261203/TEST-INFO.txt` 与
