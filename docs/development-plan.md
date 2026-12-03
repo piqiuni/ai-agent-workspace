@@ -2,7 +2,12 @@
 
 - 更新时间：2026-12-03
 - 状态（2026-12-03）：M0 Done · M1 In Progress · M2 In Progress · M3 In Progress · M4 Backlog。
-- 回归：自动发现 135 个测试文件，`npm test` 856/856，主 chunk 418.75 kB；0.1.30 已注册安装并完成 14/14 + 13/13 + 安装态 UI/性能验收。
+- 回归：自动发现 139 个测试文件，`npm test` 876/876，主 chunk 432.39 kB；
+  typecheck、build、`cargo test --lib` 21/21 与 i18n audit 通过；0.1.30 已注册安装
+  并完成 14/14 + 13/13 + 安装态 UI/性能验收，0.1.47 候选包隔离验收 14/14。
+- CI/test 确定性：approval-inbox smoke 改为自包含项目 import/seed、固定 locale、
+  当前选择器与状态转换等待；API tests 使用 OS-assigned ephemeral ports；
+  i18n audit 使用精确 `PATH_LITERALS` allowlist。Linux + Windows CI 通过。
 - 当前阶段排期：WP2.7 Done → WP3.7 Done → WP8.8 Done；三阶段边界见 [ADR 0017](adr/0017-acp-adapter-and-gateway-worker-dispatch.md)。
 - 详情：[docs/progress.md](progress.md)（当前状态/阻塞/下一步）、[docs/adr/](adr/)（设计取舍）。
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
@@ -649,6 +654,11 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
 - [x] WP4.6b SSH/WS 传输失败分类：`probe.ts` 识别真实 `ChildProcess` 关闭文本 `app-server exited (code=255, signal=none)`、WebSocket `websocket error at <url>` 与 `transport closed`，统一归为 `unreachable`；同时覆盖 OpenSSH 的 `Connection refused`/`Could not resolve hostname`/`No route to host` 等大写措辞和 `exited (code=127, signal=none)` 的 `cli-missing`。Gateway 自身缺失 `ssh` 可执行文件不再误报为 Host 缺少 Codex CLI，归为 `internal`。HostConnection fixture 断言已建立连接关闭后的 `offline` + `unreachable` + `lastErrorAt`，以及 managed SSH 隧道失败的状态快照。SSH 代理仍丢弃 stderr，认证失败继续保守归为 `unreachable`；未改 UI capability gate、未接真实远端，未做真实 SSH 验收。验证：`npm run build:server`、`unit`/`codex-input` 定向测试 26/26、`npm test`（231/231）、`npm run typecheck`。WP4.6 主项与 Issue #5 保持进行中。
 
 - [x] WP4.6c SSH/WS 认证失败与 host-key 分类：新增稳定 `host-key` errorKind；OpenSSH 认证失败归 `auth-required`，host-key → `host-key`，网络失败继续 `unreachable`/`timeout`。stdio proxy 与 managed-websocket 仅在内存保留最多 8 KiB ANSI-stripped stderr 尾部用于匹配，公开固定脱敏消息，不保存或返回原始 stderr。WS HTTP 401 归 `auth-required`；403 与普通网络失败保持 `unreachable`。决策见 [ADR 0021](adr/0021-ssh-host-key-error-kind.md)，API、Host 生命周期与双语 UI 同步覆盖。
+- [x] WP4.6d Provider 探测分类：SSH auth → `auth-required`，Host key →
+  `host-key`，网络 → `unreachable`，超时 → `timeout`，CLI 缺失 →
+  `cli-missing`，Gateway 缺失 SSH → `internal`。auth/host-key 拒绝跳过
+  login-status 探测，Provider 保持 unknown，只公开固定脱敏句子与稳定
+  `errorKind`；ADR 0021、inventory、Host/New Session 与双语 UI 同步覆盖。
 
 **验收：**Gateway 稳定管理至少三台开发机；SSH 凭据不出 Gateway；离线任务有明确状态；资源读数带 Host、采样时间和过期状态。
 
@@ -836,7 +846,13 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
   可停止，确认竞态不会复活已清除计数。Rust 21/21，`web/test/attention.test.ts`
   纳入回归。WP6.2 主项仍保持未完成。
 - [ ] WP6.3 对运行中、排队、停止、重试、结果未知和离线任务提供明确状态机与操作历史。
-- [x] WP6.3a Host 生命周期事件历史：真实连接结算时写入 `host_events`，按 Host 保留最新 200 条；`GET /api/hosts/events` 只读返回，不探测、不重试、不把陈旧状态提升为恢复。
+- [x] WP6.3a 只读任务聚合/UI：新增 `GET /api/tasks` 当前用户任务投影，支持
+  limit 1..200、keyset cursor、稳定 opaque ID 与 state/kind/host 过滤；Host
+  availability 独立于任务状态，AGY/Claude 缺终态证据保持 unknown，不伪造
+  queued/waiting_approval，委派取消只在 queued/dispatching/running 时列出。
+  Workspace header 懒加载 Task Center，支持七类过滤、15 秒刷新与只读动作提示；
+  1440/390 smoke 通过。WP6.3 主项仍因操作历史、等待审批与排队消息真源未完成而开放。
+- [x] WP6.3a-1 Host 生命周期事件历史：真实连接结算时写入 `host_events`，按 Host 保留最新 200 条；`GET /api/hosts/events` 只读返回，不探测、不重试、不把陈旧状态提升为恢复。
 - [x] WP6.3b 手动 Host 重连：只对最新未恢复失败且 enabled 的 Host 显示 Reconnect；复用 `POST /api/hosts/:id/probe`，请求期间禁用动作，成功后刷新 Host 事件与会话索引；不自动重试、不重放审批/委派、不新增后端路由。
 - [ ] WP6.4 提供 Git Diff、文件变更和执行结果的审查视图；远程写入/合并前可人工确认。
 - [x] WP6.4a 只读 delegation Diff 审查视图：复用 `GET /api/delegations/:id` 与 `GET /api/delegations/:id/execution`，展示 execution 状态/权限/Host/Workspace/receipt/patch/cleanup；不提供 execute、cancel、cleanup、merge 或 apply 操作。
@@ -852,7 +868,7 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
 
 **WP6.4a/WP9.3a 已完成切片：**Settings 的 `Delegations` 入口打开只读审查对话框。计划从 `GET /api/delegations/:id` 读取，receipt 从 `GET /api/delegations/:id/execution` 读取；列表显示 plan/execution 状态，详情显示 permission、Host 名称与状态、Workspace cwd/branch、target root、receipt 的 base branch/commit、branch、worktree、stat、changed files 与 bounded patch，以及 cleanup 状态和删除标记。Host/Workspace 缺失时回退到稳定 ID。视图只有刷新、选择和关闭；没有 execute、cancel、cleanup、merge 或 apply 按钮，也没有调用写路由。前端新增 `web/src/lib/delegationReview.ts` 纯投影和 `web/test/delegation-review.test.ts`（5 项），覆盖成功 receipt、失败现场、缺失 execution、HubClient GET execution 路径与 404；`package.json` 测试清单已纳入。响应式布局在 `<=760px` 切换为单列、patch 使用 `pre-wrap` + `overflow-wrap`，不产生页面横向滚动；`npm run smoke:delegation-review` 使用隔离 Hub、临时 Git repo 和 fixture execution 在 1440px/390px 验证真实 receipt、cleanup 文本、无写按钮和页面宽度。真实模型 executor、acceptance command、merge/apply、SSH executor 与 ACP 仍未实现；WP6.4 的人工确认合并和 WP9.3 的独立 lint/unit 编排仍待后续切片。
 
-**WP6.3a/WP5.3c-1 已完成切片：**新增 `host_events` SQLite 表与 `recordHostEvent`/`listHostEvents`，在 `HostConnection` 的真实结算点记录 `unknown|offline → online`、`online → offline`、`offline → auth-required` 等转换，并携带稳定 `errorKind` 与路径脱敏、最长 500 字符的错误摘要。重复读取同一状态不写事件，每个 Host 只保留最新 200 条；写历史是 best-effort，数据库异常不会把已成功握手降级为失败，也不会改变连接状态。新增只读 `GET /api/hosts/events`（可选 `hostId`、`limit`），不探测、不重试、不修改 Host。收件箱新增 Host failures and recovery 区域，纯投影只展示失败与“先前确有失败”的恢复，首次 `unknown → online` 不算恢复。测试覆盖真实 WS fixture 的 `online → offline → online` 转换、auth/unreachable 事件类型、无重复 online 事件、200 条上限、未知 Host 404，以及前端投影排序/空态。验证：`npm run typecheck`、`npm test`（235/235）、`npm run build`、`npm run smoke:approval-inbox`（1440px/390px）、`git diff --check`。剩余边界：会话/turn 失败仍没有 Provider 持久终态事件源，因此 WP5.3c 与 WP6.3 主项保持未完成；没有自动重试、事件推送或跨进程事件总线。
+**WP6.3a-1/WP5.3c-1 已完成切片：**新增 `host_events` SQLite 表与 `recordHostEvent`/`listHostEvents`，在 `HostConnection` 的真实结算点记录 `unknown|offline → online`、`online → offline`、`offline → auth-required` 等转换，并携带稳定 `errorKind` 与路径脱敏、最长 500 字符的错误摘要。重复读取同一状态不写事件，每个 Host 只保留最新 200 条；写历史是 best-effort，数据库异常不会把已成功握手降级为失败，也不会改变连接状态。新增只读 `GET /api/hosts/events`（可选 `hostId`、`limit`），不探测、不重试、不修改 Host。收件箱新增 Host failures and recovery 区域，纯投影只展示失败与“先前确有失败”的恢复，首次 `unknown → online` 不算恢复。测试覆盖真实 WS fixture 的 `online → offline → online` 转换、auth/unreachable 事件类型、无重复 online 事件、200 条上限、未知 Host 404，以及前端投影排序/空态。验证：`npm run typecheck`、`npm test`（235/235）、`npm run build`、`npm run smoke:approval-inbox`（1440px/390px）、`git diff --check`。剩余边界：会话/turn 失败仍没有 Provider 持久终态事件源，因此 WP5.3c 与 WP6.3 主项保持未完成；没有自动重试、事件推送或跨进程事件总线。
 
 **WP6.3b 已完成切片：**收件箱的 Host failures and recovery 区域只对每个 Host 最新一条未恢复失败显示 Reconnect，且要求该 Host 在本次刷新读取的 enabled Host 列表中。动作复用既有 `POST /api/hosts/:id/probe`，请求期间禁用所有 Reconnect；成功显示 `Host reconnected`，失败按稳定 kind 显示固定文案，不暴露原始错误。probe 完成后重新读取 Host 历史；仅成功时通过 `sessionsReloadKey` 刷新会话索引。没有自动重试、背景轮询、Host 配置写入、审批/委派重放或新后端路由。刷新请求忙时合并为一次有界补跑，probe 等待补跑完成；卸载会清空队列并阻止 state 写回。单测覆盖最新失败、较晚恢复、older failure、disabled Host，以及 unknown/internal 的通用错误文案与 409 conflict 的 disabled 文案；smoke 用独立可控 WS fixture 断开连接制造失败，先捕获旧 Host history 并延迟，再触发 probe，断言补跑后读取到恢复事件、一次 probe、按钮消失和 `/api/sessions` 重载；不可达 Host 的失败点击仍保持按钮并显示固定文案且不刷新索引。验证：`npm test`（364/364）、`npm run typecheck`、`npm run build`、`npm run smoke:approval-inbox`（1440px/390px）、`git diff --check`。WP6.3 主项仍因会话/排队/未知任务状态机未完成而保持进行中。
 

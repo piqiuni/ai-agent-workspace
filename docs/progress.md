@@ -10,17 +10,43 @@
 | M3 · 跨 CLI 编排 | In Progress | 只读 `@` 引用、委派审查/队列投影、runtime 合同与受限入口已实现；ACP、真实 Provider event stream、自动调度与 acceptance runner 未接。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 回归：自动发现 135 个测试文件，`npm test` 856/856，主 chunk 418.75 kB 无 >500 kB 警告、typecheck、build、`cargo test --lib` 21/21 通过；Windows 0.1.44 候选包隔离验收 14/14。
-- 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。0.1.44 候选包（MSI `ec1602be…` / NSIS `2e007883…`）已在独立 worktree 构建并 14/14，未做注册安装；该包对应 `23d49ec`，包含 WP9.4e 审阅快照与候选分支。0.1.46 候选包（HEAD `6cc0b06`；MSI 54,198,363 B / SHA-256 `216b737bf56df5fca0c1cabff68a92ba6487718761090d793186aacc93cc9503`；NSIS 33,626,477 B / SHA-256 `e4a9b2b323b2191e646a868171b5606935ae1e7d759571ad6c46f418658b2ed5`）已在独立 worktree 构建，MSI 隔离验收 14/14，未签名、未注册安装。
+- 回归：自动发现 139 个测试文件，`npm test` 876/876，主 chunk 432.39 kB 无 >500 kB 警告、typecheck、build、`cargo test --lib` 21/21、i18n audit 0 findings 通过；Windows 0.1.47 候选包隔离验收 14/14。
+- 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。0.1.44 候选包（MSI `ec1602be…` / NSIS `2e007883…`）已在独立 worktree 构建并 14/14，未做注册安装；该包对应 `23d49ec`，包含 WP9.4e 审阅快照与候选分支。0.1.46 候选包（HEAD `6cc0b06`；MSI 54,198,363 B / SHA-256 `216b737bf56df5fca0c1cabff68a92ba6487718761090d793186aacc93cc9503`；NSIS 33,626,477 B / SHA-256 `e4a9b2b323b2191e646a868171b5606935ae1e7d759571ad6c46f418658b2ed5`）已在独立 worktree 构建，MSI 隔离验收 14/14，未签名、未注册安装。0.1.47 候选包（HEAD `81fb5c2`；MSI 54,203,155 B / SHA-256 `90e4203e7349b9b454a60d7f2857b8acb64f12da805ca820f901776c2d9cbdce`；NSIS 33,650,945 B / SHA-256 `12fd95c5ca92d00cbb5f6ecf2ecde95d115c07356f99655bf1c2c9ec06f67093`）已在独立 worktree 构建，MSI 隔离验收 14/14，未签名、未注册安装。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
-- 下一步：WP4 真实 Tier-2 仍缺隔离 profile，`zgca_pro6000` 未运行；推进 WP6.3 统一任务状态机，以及 WP3 真实 TUI bracketed-paste 接收验收；保持“候选分支不直接 merge”的安全边界。
+- 下一步：WP6.3 先做 operations/cancel audit；`waiting_approval` 与 `queued_message` 仍缺可信持久事件源，保持 unknown，不由当前状态推断。Windows Agent telemetry 与真实 Tier-2（专用隔离 profile）仍待执行；WP3 真实 TUI bracketed-paste 接收继续验收；保持“候选分支不直接 merge”的安全边界。
 - 详情与设计取舍：待办见 [development-plan.md](development-plan.md)，原因见 [docs/adr](adr/)。
 
 ## 最近进度
 
 （以下保留最新 20 条原始记录；更早记录见文末归档。）
+
+- 2026-12-03 WP6.3a 只读任务中心：
+  - `GET /api/tasks` 只投影当前用户的持久任务证据，支持 1..200 的
+    limit、keyset cursor 和稳定 opaque ID；Host availability 是独立轴，
+    不重写任务状态。AGY/Claude 无终态证据时保持 unknown，不伪造
+    queued/waiting_approval，只对 queued/dispatching/running 的委派列出取消动作。
+  - Workspace header 的 ListTodo 按钮懒加载任务中心；All/Running/Queued/Needs
+    approval/Finished/Unknown/Host offline 过滤、15 秒刷新和只读动作提示已接入，
+    1440 暗色与 390 浅色 smoke 通过，截图仅保留临时目录。
+  - `task-projection`、`tasks-api`、Task Center UI 与 lazy-chunk 测试纳入回归；
+    WP6.3 的操作历史、等待审批与排队消息真源仍未完成。
+
+- 2026-12-03 WP4.6d Provider 探测分类：
+  - SSH 认证失败归 `auth-required`，Host key 拒绝归 `host-key`，网络失败继续
+    `unreachable`/`timeout`，CLI 缺失保持 `cli-missing`，Gateway 自身缺失 SSH
+    归 `internal`。
+  - auth/host-key 拒绝跳过 login-status 探测，Provider 永不标为 available；只公开
+    固定脱敏句子和稳定 errorKind，原始 stderr、用户与 Host 诊断不离开探测模块。
+  - ADR 0021 记录扩展边界；inventory、Host、New Session 与双语 UI 同步覆盖。
+
+- 2026-12-03 CI/test 确定性：
+  - approval-inbox smoke 自建项目导入与 fixture workspace，固定 en-US，使用当前
+    header 选择器，并在断线与重连阶段等待真实状态转换。
+  - API 测试改用 OS 分配的 ephemeral port，避免 Windows excluded port range 与
+    其他 checkout 冲突；i18n audit 以精确 `PATH_LITERALS` allowlist 区分路径文本。
+  - `npm test` 139 文件 876/876；CI `47063449165` 的 Linux 与 Windows job 均通过。
 
 - 2026-12-03 WP4.3c Agent 生命周期与遥测真值：
   - Agent 增加单点 `LifecycleController` 与 `stop()`；pending RPC 按每 Host
