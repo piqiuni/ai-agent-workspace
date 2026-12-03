@@ -339,3 +339,39 @@ test('session state mutations stay PATCH requests', async () => {
     archived: true,
   });
 });
+
+test('runtime cancellation uses the task-provided delegation and execution IDs', async () => {
+  const { calls } = installFetcher(() =>
+    jsonResponse({
+      execution: {
+        executionId: 'execution/2',
+        delegationId: 'delegation 1',
+        state: 'cancel_requested',
+        errorCode: null,
+      },
+    }),
+  );
+
+  await api.cancelDelegationRuntime('delegation 1', 'execution/2');
+
+  assert.equal(
+    calls[0]?.path,
+    '/api/delegations/delegation%201/runtime/execution%2F2/cancel',
+  );
+  assert.equal(calls[0]?.method, 'POST');
+  assert.equal(String(calls[0]?.body), '{}');
+});
+
+test('operation history is a bounded GET for the exact opaque task ID', async () => {
+  const { calls } = installFetcher(() =>
+    jsonResponse({ taskId: 'task:v1:delegation_run:fixture', operations: [] }),
+  );
+
+  await api.taskOperations('task:v1:delegation_run:fixture');
+
+  assert.equal(
+    calls[0]?.path,
+    '/api/tasks/task%3Av1%3Adelegation_run%3Afixture/operations?limit=20',
+  );
+  assert.equal(calls[0]?.method, 'GET');
+});

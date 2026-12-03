@@ -37,6 +37,16 @@ export const delegationsApi = {
     );
   },
 
+  async cancelDelegationRuntime(
+    delegationId: string,
+    executionId: string,
+  ): Promise<DelegationRuntimeResponse> {
+    return request<DelegationRuntimeResponse>(
+      `/delegations/${encodeURIComponent(delegationId)}/runtime/${encodeURIComponent(executionId)}/cancel`,
+      jsonBody({}),
+    );
+  },
+
   async delegationQueue(): Promise<DelegationQueueResponse> {
     return request<DelegationQueueResponse>('/delegations/queue');
   },

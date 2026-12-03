@@ -17,7 +17,9 @@ setLocale('en-US');
 import type { TaskRow } from '../src/views/TasksDialog';
 
 Object.assign(globalThis, { React });
-const { TaskRow: TasksRow } = await import('../src/views/TasksDialog');
+const { TaskRow: TasksRow, TaskStopConfirm: StopConfirm } = await import(
+  '../src/views/TasksDialog'
+);
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const styles = ['theme.css', 'components.css']
@@ -88,12 +90,48 @@ function markup(): string {
     .join('');
   const body = rows
     .map(
-      (entry) =>
+      (entry, index) =>
         renderToStaticMarkup(
-          createElement(TasksRow as typeof TaskRow, { task: entry, t: tEn }),
+          createElement(TasksRow as typeof TaskRow, {
+            task: entry,
+            t: tEn,
+            canStop: index === 2,
+            onRequestStop: () => {},
+            operationsExpanded: index === 2,
+            onToggleOperations: () => {},
+            operations: {
+              loading: false,
+              error: '',
+              items: [{
+                operationId: 'operation-1',
+                action: 'cancel_delegation_runtime',
+                outcome: 'outcome_unknown',
+                providerCode: 'cancel_outcome_unknown',
+                createdAt: Date.now(),
+                settledAt: Date.now(),
+              }],
+            },
+            feedback: index === 2
+              ? {
+                  taskId: entry.id,
+                  outcome: 'outcome_unknown',
+                  providerCode: 'cancel_outcome_unknown',
+                  message: null,
+                }
+              : null,
+          }),
         ),
     )
     .join('');
+  const stopConfirm = renderToStaticMarkup(
+    createElement(StopConfirm, {
+      task: rows[2]!,
+      t: tEn,
+      busy: false,
+      onClose: () => {},
+      onConfirm: () => {},
+    }),
+  );
   return `
     <style>${styles}</style>
     <div class="dialog-layer" role="presentation">
@@ -118,6 +156,7 @@ function markup(): string {
           <div class="tasks-summary"><span>Showing 3</span><span class="tasks-summary-more">More tasks may exist on the server</span></div>
           <div class="tasks-list">${body}</div>
         </div>
+        ${stopConfirm}
       </div>
     </div>
   `;
@@ -155,7 +194,7 @@ test('Tasks center stays within desktop and mobile viewports in both themes', as
 
         const overflow = await page.evaluate(() => {
           const targets = document.querySelectorAll(
-            '.tasks-center, .tasks-center-body, .tasks-filters, .tasks-selects, .tasks-list, .tasks-row',
+            '.tasks-center, .tasks-center-body, .tasks-filters, .tasks-selects, .tasks-list, .tasks-row, .tasks-operation-history, .tasks-stop-confirm',
           );
           return Array.from(targets).flatMap((element) => {
             const rect = element.getBoundingClientRect();

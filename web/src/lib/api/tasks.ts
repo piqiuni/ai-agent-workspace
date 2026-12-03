@@ -31,6 +31,22 @@ export interface TasksResponse {
   total?: number;
 }
 
+export type TaskOperationOutcome = 'accepted' | 'rejected' | 'outcome_unknown';
+
+export interface TaskOperation {
+  operationId: string;
+  action: 'cancel_delegation_runtime';
+  outcome: TaskOperationOutcome;
+  providerCode: string | null;
+  createdAt: number;
+  settledAt: number;
+}
+
+export interface TaskOperationsResponse {
+  taskId: string;
+  operations: TaskOperation[];
+}
+
 export const tasksApi = {
   async listTasks(query: TaskListQuery = {}): Promise<TasksResponse> {
     const params = new URLSearchParams();
@@ -39,5 +55,12 @@ export const tasksApi = {
     }
     const suffix = params.toString() ? `?${params.toString()}` : '';
     return request<TasksResponse>(`/tasks${suffix}`);
+  },
+
+  async taskOperations(taskId: string, limit = 20): Promise<TaskOperationsResponse> {
+    const params = new URLSearchParams({ limit: String(limit) });
+    return request<TaskOperationsResponse>(
+      `/tasks/${encodeURIComponent(taskId)}/operations?${params.toString()}`,
+    );
   },
 };

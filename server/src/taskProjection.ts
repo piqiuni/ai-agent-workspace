@@ -294,6 +294,16 @@ export function delegationTaskState(state: DelegationRuntimeRun["state"]): TaskS
   return "outcome_unknown";
 }
 
+export function delegationRuntimeTaskKey(
+  run: Pick<DelegationRuntimeRun, "hostId" | "delegationId" | "executionId">,
+): string {
+  return taskIdFor("delegation_run", [
+    run.hostId,
+    run.delegationId,
+    run.executionId,
+  ]);
+}
+
 function turnKey(hostId: string, threadId: string, turnId: string): string {
   return `${hostId}\u0000${threadId}\u0000${turnId}`;
 }
@@ -436,7 +446,7 @@ export function projectTasks(input: TaskProjectionInput): TaskItem[] {
     seenRuns.add(run.executionId);
     const availability = availabilityOf(input, run.hostId);
     const item: TaskItem = {
-      id: taskIdFor("delegation_run", [run.hostId, run.delegationId, run.executionId]),
+      id: delegationRuntimeTaskKey(run),
       kind: "delegation_run",
       state: delegationTaskState(run.state),
       availability: availability.availability,

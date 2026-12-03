@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import {
+  getDelegationRuntimeTaskIdentity,
   getDelegation,
   getDelegationDispatchIntent,
   getDelegationRuntimeRun,
@@ -9,6 +10,7 @@ import {
   getHost,
   getHostRuntimeCapabilityEvidence,
   getWorkspace,
+  recordTaskOperation,
 } from "../db.js";
 import {
   cancelHostExecutorExecution,
@@ -20,11 +22,17 @@ import { dbHostExecutorResolver, workspaceRootDigest } from "../hostExecutorReso
 import { HostDisabledError, isHostDisabled } from "../hostDisabled.js";
 import { connectionFor } from "../hub.js";
 import { verifiedWorkspaceScope, WorkspaceScopeError } from "../hostPathScope.js";
-import { DelegationRuntimeError, RUNTIME_TASK_PROMPT_LIMIT, type HostExecutorRequestV1 } from "../delegationRuntime.js";
+import {
+  DelegationRuntimeError,
+  isTerminalRuntimeState,
+  RUNTIME_TASK_PROMPT_LIMIT,
+  type HostExecutorRequestV1,
+} from "../delegationRuntime.js";
 import { DelegationAdmissionError } from "../delegationAdmission.js";
 import { delegationRuntimeStore } from "../delegationRuntimeStore.js";
 import type { StructuredRequestConnection } from "../codexNativeAdapter.js";
 import { evaluateDelegationDispatch, DelegationDispatchError } from "../delegationDispatch.js";
+import { delegationRuntimeTaskKey } from "../taskProjection.js";
 
 export const delegationRuntimeRouter = express.Router();
 
@@ -86,6 +94,19 @@ function executionForUser(userId: string, delegationId: string, executionId: str
   const run = getDelegationRuntimeRun(userId, executionId);
   if (!run || run.delegationId !== delegationId) return null;
   return run;
+}
+
+function runtimeErrorCode(cause: unknown): string {
+  if (
+    cause instanceof DelegationRuntimeError
+    || cause instanceof HostExecutorRequestError
+    || cause instanceof DelegationDispatchError
+  ) {
+    return cause.code;
+  }
+  if (cause instanceof HostDisabledError) return "host_disabled";
+  if (cause instanceof WorkspaceScopeError) return cause.code;
+  return "runtime_cancel_failed";
 }
 
 function connectionForRun(userId: string, run: NonNullable<ReturnType<typeof getDelegationRuntimeRun>>) {
@@ -287,9 +308,48 @@ delegationRuntimeRouter.post(
   requireUser,
   async (req: Request, res: Response) => {
     const userId = userIdOf(req);
+    const requestedAt = Date.now();
     const run = executionForUser(userId, String(req.params.id), String(req.params.executionId));
     if (!run) {
+      const identity = getDelegationRuntimeTaskIdentity(String(req.params.executionId));
+      if (identity) {
+        recordTaskOperation({
+          userId,
+          taskKey: delegationRuntimeTaskKey(identity),
+          action: "cancel_delegation_runtime",
+          outcome: "rejected",
+          providerCode: "runtime_identity_mismatch",
+          createdAt: requestedAt,
+          settledAt: Date.now(),
+        });
+      }
       res.status(404).json({ error: "runtime execution not found", code: "not_found" });
+      return;
+    }
+    const taskKey = delegationRuntimeTaskKey(run);
+    const record = (
+      outcome: "accepted" | "rejected" | "outcome_unknown",
+      providerCode: string | null,
+    ) => recordTaskOperation({
+      userId,
+      taskKey,
+      action: "cancel_delegation_runtime",
+      outcome,
+      providerCode,
+      createdAt: requestedAt,
+      settledAt: Date.now(),
+    });
+    if (isTerminalRuntimeState(run.state)) {
+      record("rejected", "runtime_already_terminal");
+      res.status(409).json({
+        error: `runtime execution is already ${run.state}`,
+        code: "runtime_already_terminal",
+      });
+      return;
+    }
+    if (run.state === "cancel_requested") {
+      record("accepted", "cancel_requested");
+      res.json({ execution: publicRuntime(run) });
       return;
     }
     try {
@@ -302,8 +362,14 @@ delegationRuntimeRouter.post(
         runtimeStore: delegationRuntimeStore,
         connection: structuredConnection,
       });
+      if (canceled.state === "outcome_unknown") {
+        record("outcome_unknown", canceled.errorCode ?? "cancel_outcome_unknown");
+      } else {
+        record("accepted", canceled.state);
+      }
       res.json({ execution: publicRuntime(canceled) });
     } catch (cause) {
+      record("rejected", runtimeErrorCode(cause));
       if (!sendRuntimeError(res, cause)) throw cause;
     }
   },

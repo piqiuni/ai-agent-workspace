@@ -911,6 +911,9 @@ export async function requestRuntimeCancellation(
   if (isTerminalRuntimeState(run.state)) {
     fail(409, "runtime_already_terminal", `runtime execution is already ${run.state}`);
   }
+  // Cancellation is a one-shot transition. Once it is pending, retries only
+  // observe that state and must not issue another Provider write.
+  if (run.state === "cancel_requested") return run;
 
   if (run.state === "queued") {
     const canceled = store.transition({

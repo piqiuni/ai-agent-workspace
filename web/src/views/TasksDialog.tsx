@@ -1,16 +1,23 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ListTodo, RefreshCw, X } from 'lucide-react';
-import { api, ApiError, type Host, type TaskItem, type TaskKind } from '../lib/api';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { ChevronRight, ListTodo, RefreshCw, Square, X } from 'lucide-react';
+import {
+  api,
+  ApiError,
+  type Host,
+  type TaskItem,
+  type TaskKind,
+  type TaskOperation,
+} from '../lib/api';
 import { formatRelative, shortId } from '../lib/format';
 import {
   TASK_CENTER_FILTERS,
   filterTaskCenter,
-  taskAllowedActionHint,
   taskAvailabilityLabel,
   taskConversationLabel,
   taskFilterCounts,
   taskFilterLabel,
   taskKindLabel,
+  taskOperationOutcomeLabel,
   taskProviderLabel,
   taskSourceLine,
   taskStateLabel,
@@ -23,6 +30,11 @@ import { IconButton, Spinner } from '../components/ui';
 import { useDialogFocus } from '../lib/dialogFocus';
 import { useT } from '../i18n/store';
 import type { Translator } from '../i18n/store';
+import {
+  cancelTaskRuntime,
+  taskRuntimeCancelTarget,
+  type TaskCancelFeedback,
+} from '../lib/taskCancellation';
 
 const REFRESH_INTERVAL_MS = 15_000;
 
@@ -32,15 +44,181 @@ function messageOf(cause: unknown, fallback: string): string {
   return fallback;
 }
 
-export function TaskRow({
+interface TaskOperationsView {
+  items: TaskOperation[] | null;
+  loading: boolean;
+  error: string;
+}
+
+export function TaskOperationHistory({
+  t,
+  view,
+}: {
+  t: Translator['t'];
+  view: TaskOperationsView;
+}) {
+  return (
+    <section
+      className="tasks-operation-history"
+      aria-label={t('dialog.tasks.operations.title')}
+    >
+      <div className="tasks-operation-history-head">
+        {t('dialog.tasks.operations.title')}
+        {view.items ? <span>{view.items.length}</span> : null}
+      </div>
+      {view.loading ? (
+        <div className="tasks-operation-empty" role="status">
+          <Spinner size={11} /> {t('dialog.tasks.operations.loading')}
+        </div>
+      ) : view.error ? (
+        <div className="field-error" role="alert">{view.error}</div>
+      ) : view.items && view.items.length > 0 ? (
+        <div className="tasks-operation-list">
+          {view.items.map((operation) => (
+            <div className="tasks-operation-row" key={operation.operationId}>
+              <span
+                className={`tasks-operation-outcome tasks-operation-outcome--${operation.outcome}`}
+              >
+                {taskOperationOutcomeLabel(operation.outcome, t)}
+              </span>
+              <span className="tasks-operation-action">
+                {t('dialog.tasks.operations.cancelRuntime')}
+              </span>
+              <time dateTime={new Date(operation.createdAt).toISOString()}>
+                {formatRelative(operation.createdAt)}
+              </time>
+              {operation.providerCode ? (
+                <code title={operation.providerCode}>
+                  {shortId(operation.providerCode, 28)}
+                </code>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="tasks-operation-empty">
+          {t('dialog.tasks.operations.empty')}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function TaskStopConfirm({
   task,
   t,
+  busy,
+  onClose,
+  onConfirm,
 }: {
   task: TaskItem;
   t: Translator['t'];
+  busy: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  const titleId = `task-stop-title-${task.id}`;
+  const descriptionId = `task-stop-description-${task.id}`;
+  const { dialogRef, close, onKeyDown } = useDialogFocus<HTMLDivElement>(
+    onClose,
+    '[data-confirm-default]',
+  );
+
+  return (
+    <div className="tasks-stop-confirm-layer">
+      <div
+        className="tasks-stop-confirm"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={descriptionId}
+        ref={dialogRef}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') event.stopPropagation();
+          onKeyDown(event);
+        }}
+      >
+        <strong id={titleId}>{t('dialog.tasks.stop.title')}</strong>
+        <p id={descriptionId}>
+          {t('dialog.tasks.stop.description', {
+            title: taskTitle(task, t),
+            host: task.hostName,
+          })}
+        </p>
+        <div className="tasks-stop-confirm-actions">
+          <button
+            type="button"
+            className="button button--small"
+            data-confirm-default
+            onClick={close}
+          >
+            {t('dialog.tasks.stop.keepRunning')}
+          </button>
+          <button
+            type="button"
+            className="button button--small button--danger"
+            disabled={busy}
+            onClick={onConfirm}
+          >
+            {busy ? <Spinner size={11} /> : <Square size={11} aria-hidden="true" />}
+            {busy ? t('dialog.tasks.stop.pending') : t('dialog.tasks.stop.confirm')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function TaskCancelFeedbackLine({
+  feedback,
+  t,
+}: {
+  feedback: TaskCancelFeedback;
+  t: Translator['t'];
+}) {
+  const label =
+    feedback.outcome === 'accepted'
+      ? t('dialog.tasks.cancelFeedback.accepted')
+      : feedback.outcome === 'outcome_unknown'
+        ? t('dialog.tasks.cancelFeedback.unknown')
+        : t('dialog.tasks.cancelFeedback.rejected');
+  return (
+    <div
+      className={`tasks-cancel-feedback tasks-cancel-feedback--${feedback.outcome}`}
+      role="status"
+      aria-live="polite"
+    >
+      <span>{label}</span>
+      {feedback.providerCode ? <code>{feedback.providerCode}</code> : null}
+      {feedback.message && feedback.message !== label ? (
+        <span className="tasks-cancel-feedback-message">{feedback.message}</span>
+      ) : null}
+    </div>
+  );
+}
+
+export function TaskRow({
+  task,
+  t,
+  canStop,
+  stopBusy,
+  onRequestStop,
+  operationsExpanded,
+  onToggleOperations,
+  operations,
+  feedback,
+}: {
+  task: TaskItem;
+  t: Translator['t'];
+  canStop?: boolean;
+  stopBusy?: boolean;
+  onRequestStop?: (task: TaskItem, trigger: HTMLElement) => void;
+  operationsExpanded?: boolean;
+  onToggleOperations?: (task: TaskItem) => void;
+  operations?: TaskOperationsView;
+  feedback?: TaskCancelFeedback | null;
 }) {
   const availability = taskAvailabilityLabel(task.availability, t);
-  const actionHint = taskAllowedActionHint(task, t);
   const conversation = taskConversationLabel(task, t);
   const updated = formatRelative(task.updatedAt);
 
@@ -74,7 +252,41 @@ export function TaskRow({
         {updated ? <span>{updated}</span> : null}
         <span className="tasks-row-source">{taskSourceLine(task, t)}</span>
       </div>
-      {actionHint ? <div className="tasks-row-hint">{actionHint}</div> : null}
+      <div className="tasks-row-actions">
+        {canStop && onRequestStop ? (
+          <button
+            type="button"
+            className="button button--small button--danger"
+            onClick={(event: MouseEvent<HTMLButtonElement>) =>
+              onRequestStop(task, event.currentTarget)
+            }
+          >
+            {stopBusy ? <Spinner size={11} /> : <Square size={11} aria-hidden="true" />}
+            {stopBusy ? t('dialog.tasks.stop.pending') : t('dialog.tasks.stop.action')}
+          </button>
+        ) : null}
+        {onToggleOperations ? (
+          <button
+            type="button"
+            className="tasks-disclosure"
+            aria-expanded={operationsExpanded ?? false}
+            onClick={() => onToggleOperations(task)}
+          >
+            <ChevronRight
+              size={12}
+              aria-hidden="true"
+              className={operationsExpanded ? 'is-expanded' : undefined}
+            />
+            {operationsExpanded
+              ? t('dialog.tasks.operations.hide')
+              : t('dialog.tasks.operations.show')}
+          </button>
+        ) : null}
+      </div>
+      {feedback ? <TaskCancelFeedbackLine feedback={feedback} t={t} /> : null}
+      {operationsExpanded && operations
+        ? <TaskOperationHistory t={t} view={operations} />
+        : null}
     </article>
   );
 }
@@ -101,6 +313,13 @@ export function TasksDialog({
   const [filter, setFilter] = useState<TaskCenterFilter>('all');
   const [kind, setKind] = useState<TaskKindFilter>('all');
   const [hostId, setHostId] = useState('');
+  const [confirmTask, setConfirmTask] = useState<TaskItem | null>(null);
+  const [cancelBusy, setCancelBusy] = useState(false);
+  const [cancelFeedback, setCancelFeedback] = useState<Record<string, TaskCancelFeedback>>({});
+  const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
+  const [operationViews, setOperationViews] = useState<Record<string, TaskOperationsView>>({});
+  const confirmTriggerRef = useRef<HTMLElement | null>(null);
+  const operationRequestRef = useRef<Record<string, number>>({});
   const { dialogRef, close, onKeyDown } = useDialogFocus<HTMLDivElement>(
     onClose,
     '.dialog-head h2',
@@ -130,6 +349,87 @@ export function TasksDialog({
     const timer = window.setInterval(() => void load(), REFRESH_INTERVAL_MS);
     return () => window.clearInterval(timer);
   }, []);
+
+  const loadOperationHistory = async (taskId: string) => {
+    const requestId = (operationRequestRef.current[taskId] ?? 0) + 1;
+    operationRequestRef.current[taskId] = requestId;
+    setOperationViews((current) => ({
+      ...current,
+      [taskId]: {
+        items: current[taskId]?.items ?? null,
+        loading: true,
+        error: '',
+      },
+    }));
+    try {
+      const result = await api.taskOperations(taskId);
+      if (operationRequestRef.current[taskId] !== requestId) return;
+      setOperationViews((current) => ({
+        ...current,
+        [taskId]: { items: result.operations, loading: false, error: '' },
+      }));
+    } catch (cause) {
+      if (operationRequestRef.current[taskId] !== requestId) return;
+      setOperationViews((current) => ({
+        ...current,
+        [taskId]: {
+          items: current[taskId]?.items ?? null,
+          loading: false,
+          error: messageOf(cause, t('dialog.tasks.operations.error')),
+        },
+      }));
+    }
+  };
+
+  const closeStopConfirm = () => {
+    const trigger = confirmTriggerRef.current;
+    confirmTriggerRef.current = null;
+    setCancelBusy(false);
+    setConfirmTask(null);
+    window.requestAnimationFrame(() => {
+      if (trigger?.isConnected) {
+        trigger.focus();
+      } else {
+        dialogRef.current
+          ?.querySelector<HTMLElement>('.dialog-head h2')
+          ?.focus();
+      }
+    });
+  };
+
+  const requestStop = (task: TaskItem, trigger: HTMLElement) => {
+    if (!taskRuntimeCancelTarget(task) || cancelBusy) return;
+    confirmTriggerRef.current = trigger;
+    setConfirmTask(task);
+  };
+
+  const confirmStop = async () => {
+    if (!confirmTask || cancelBusy) return;
+    const task = confirmTask;
+    setCancelBusy(true);
+    const feedback = await cancelTaskRuntime(task, {
+      cancelDelegationRuntime: api.cancelDelegationRuntime,
+      refreshTasks: async () => {
+        await load();
+        if (expandedTaskId === task.id) {
+          await loadOperationHistory(task.id);
+        }
+      },
+    });
+    if (feedback) {
+      setCancelFeedback((current) => ({ ...current, [task.id]: feedback }));
+    }
+    closeStopConfirm();
+  };
+
+  const toggleOperations = (task: TaskItem) => {
+    if (expandedTaskId === task.id) {
+      setExpandedTaskId(null);
+      return;
+    }
+    setExpandedTaskId(task.id);
+    void loadOperationHistory(task.id);
+  };
 
   const loaded = tasks ?? [];
   const visible = useMemo(
@@ -268,11 +568,31 @@ export function TasksDialog({
           ) : (
             <div className="tasks-list">
               {visible.map((task) => (
-                <TaskRow task={task} t={t} key={task.id} />
+                <TaskRow
+                  task={task}
+                  t={t}
+                  key={task.id}
+                  canStop={taskRuntimeCancelTarget(task) !== null}
+                  stopBusy={cancelBusy && confirmTask?.id === task.id}
+                  onRequestStop={requestStop}
+                  operationsExpanded={expandedTaskId === task.id}
+                  onToggleOperations={toggleOperations}
+                  operations={operationViews[task.id]}
+                  feedback={cancelFeedback[task.id] ?? null}
+                />
               ))}
             </div>
           )}
         </div>
+        {confirmTask ? (
+          <TaskStopConfirm
+            task={confirmTask}
+            t={t}
+            busy={cancelBusy}
+            onClose={closeStopConfirm}
+            onConfirm={() => void confirmStop()}
+          />
+        ) : null}
       </div>
     </div>
   );

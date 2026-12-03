@@ -4,6 +4,7 @@ import {
   listDelegationRuntimeRuns,
   listHostEvents,
   listHosts,
+  listTaskOperations,
   listTurnActivity,
   listTurnFailures,
   type HostRow,
@@ -156,10 +157,6 @@ tasksRouter.get("/", requireUser, (req: Request, res: Response) => {
   res.json({ tasks: page.items, nextCursor: page.nextCursor, generatedAt: now });
 });
 
-/**
- * Operation history is intentionally empty until a scoped audit table exists.
- * Unknown and malformed task identities are indistinguishable to the caller.
- */
 tasksRouter.get("/:taskId/operations", requireUser, (req: Request, res: Response) => {
   const userId = userIdOf(req);
   const taskId = String(req.params.taskId ?? "");
@@ -172,5 +169,15 @@ tasksRouter.get("/:taskId/operations", requireUser, (req: Request, res: Response
     res.status(404).json({ error: "task not found", code: "not_found" });
     return;
   }
-  res.json({ taskId, operations: [] });
+  const limit = parseLimit(req, res);
+  if (limit === null) return;
+  const operations = listTaskOperations(userId, taskId, limit).map((operation) => ({
+    operationId: operation.operationId,
+    action: operation.action,
+    outcome: operation.outcome,
+    providerCode: operation.providerCode,
+    createdAt: operation.createdAt,
+    settledAt: operation.settledAt,
+  }));
+  res.json({ taskId, operations });
 });

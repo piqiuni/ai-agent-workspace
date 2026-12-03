@@ -114,6 +114,7 @@ test("schema initialization is idempotent and converges legacy columns", async (
     "delegation_reviews",
     "delegation_dispatch_intents",
     "media_refs",
+    "task_operations",
   ]) {
     assert.ok(tables.has(table), `expected schema table ${table}`);
   }

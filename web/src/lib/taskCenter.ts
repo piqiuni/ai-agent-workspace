@@ -191,17 +191,18 @@ export function taskSourceLine(task: TaskItem, t: Translator['t']): string {
   });
 }
 
-/**
- * Backend-computed hints only. This slice never executes retry, cancel, merge,
- * or apply; an unknown action ID does not produce a suggestion.
- */
-export function taskAllowedActionHint(
-  task: TaskItem,
+export function taskOperationOutcomeLabel(
+  outcome: 'accepted' | 'rejected' | 'outcome_unknown',
   t: Translator['t'],
-): string | null {
-  return task.allowedActions.some((action) => action.id === 'cancel_delegation_runtime')
-    ? t('dialog.tasks.actionCancellationAvailable')
-    : null;
+): string {
+  switch (outcome) {
+    case 'accepted':
+      return t('dialog.tasks.operation.outcome.accepted');
+    case 'rejected':
+      return t('dialog.tasks.operation.outcome.rejected');
+    case 'outcome_unknown':
+      return t('dialog.tasks.operation.outcome.unknown');
+  }
 }
 
 export function taskStateTone(state: TaskState): string {

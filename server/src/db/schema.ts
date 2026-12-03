@@ -16,6 +16,20 @@ CREATE TABLE IF NOT EXISTS users (
   role TEXT NOT NULL DEFAULT 'member',
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS task_operations (
+  operation_id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  task_key TEXT NOT NULL,
+  action TEXT NOT NULL CHECK (action IN ('cancel_delegation_runtime')),
+  outcome TEXT NOT NULL CHECK (outcome IN ('accepted', 'rejected', 'outcome_unknown')),
+  provider_code TEXT,
+  created_at INTEGER NOT NULL,
+  settled_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_task_operations_user_time
+  ON task_operations(user_id, created_at, operation_id);
+CREATE INDEX IF NOT EXISTS idx_task_operations_user_task_time
+  ON task_operations(user_id, task_key, created_at, operation_id);
 CREATE TABLE IF NOT EXISTS hosts (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

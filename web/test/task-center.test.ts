@@ -5,13 +5,13 @@ import type { TaskItem } from '../src/lib/api';
 import {
   TASK_CENTER_FILTERS,
   filterTaskCenter,
-  taskAllowedActionHint,
   taskAvailabilityLabel,
   taskConversationLabel,
   taskFilterCounts,
   taskFilterLabel,
   taskFreshnessLabel,
   taskKindLabel,
+  taskOperationOutcomeLabel,
   taskProviderLabel,
   taskSourceLine,
   taskStateLabel,
@@ -128,32 +128,10 @@ test('task state, kind, availability, and freshness labels are bilingual', () =>
   );
 });
 
-test('task action hints only project backend-listed cancellation', () => {
-  const cancelable = task({
-    allowedActions: [
-      {
-        id: 'cancel_delegation_runtime',
-        method: 'POST',
-        path: '/api/delegations/d1/runtime/r1/cancel',
-      },
-    ],
-  });
-  assert.equal(
-    taskAllowedActionHint(cancelable, tZh),
-    '可由委派审查停止',
-  );
-  assert.equal(
-    taskAllowedActionHint(
-      task({
-        allowedActions: [
-          { id: 'retry', method: 'POST', path: '/api/tasks/retry' } as never,
-        ],
-      }),
-      tEn,
-    ),
-    null,
-  );
-  assert.equal(taskAllowedActionHint(task(), tEn), null);
+test('operation outcomes stay explicit in both locales', () => {
+  assert.equal(taskOperationOutcomeLabel('accepted', tEn), 'Accepted');
+  assert.equal(taskOperationOutcomeLabel('rejected', tZh), '已拒绝');
+  assert.equal(taskOperationOutcomeLabel('outcome_unknown', tZh), '结果未知');
 });
 
 test('task rows use a bounded title and conversation fallback', () => {
