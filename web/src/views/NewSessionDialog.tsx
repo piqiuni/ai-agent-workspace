@@ -229,6 +229,7 @@ export function NewSessionDialog({
     codexBin: selectedHost?.codexBin ?? '',
     requestedHostId: requestedProbeHostId,
     settledHostId: codexProbeHostId,
+    translate: t,
   });
   const readinessBlocked = provider === 'codex' && readiness.blocked;
   const selectedRecommendable =

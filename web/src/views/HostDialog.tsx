@@ -21,6 +21,7 @@ import {
   type HostKind,
   type HostTelemetry,
   type ProbeResult,
+  type ProviderProbeErrorKind,
   type SshConfigImportResult,
   type SshConfigSkipped,
 } from '../lib/api';
@@ -63,6 +64,32 @@ const PROBE_KIND_LABELS: Record<NonNullable<ProbeResult['kind']>, MessageKey> = 
   'cli-missing': 'dialog.host.probeKindCliMissing',
   'protocol-error': 'dialog.host.probeKindProtocolError',
   internal: 'dialog.host.probeKindInternal',
+};
+
+const PROVIDER_PROBE_KIND_LABELS: Record<ProviderProbeErrorKind, MessageKey> = {
+  'cli-missing': 'dialog.host.probeKindCliMissing',
+  'not-configured': 'dialog.host.probeKindNotConfigured',
+  'unsupported-host': 'dialog.host.probeKindUnsupportedHost',
+  timeout: 'dialog.host.probeKindTimeout',
+  transport: 'dialog.host.probeKindTransport',
+  unreachable: 'dialog.host.probeKindUnreachable',
+  'auth-required': 'dialog.host.probeKindLoginRequired',
+  'host-key': 'dialog.host.probeKindHostKey',
+  internal: 'dialog.host.probeKindInternal',
+  failed: 'dialog.host.probeKindFailed',
+};
+
+const PROVIDER_PROBE_DETAILS: Record<ProviderProbeErrorKind, MessageKey> = {
+  'cli-missing': 'dialog.host.providerProbeDetailCliMissing',
+  'not-configured': 'dialog.host.providerProbeDetailNotConfigured',
+  'unsupported-host': 'dialog.host.providerProbeDetailUnsupportedHost',
+  timeout: 'dialog.host.providerProbeDetailTimeout',
+  transport: 'dialog.host.providerProbeDetailTransport',
+  unreachable: 'dialog.host.providerProbeDetailUnreachable',
+  'auth-required': 'dialog.host.providerProbeDetailAuthRequired',
+  'host-key': 'dialog.host.providerProbeDetailHostKey',
+  internal: 'dialog.host.providerProbeDetailInternal',
+  failed: 'dialog.host.providerProbeDetailFailed',
 };
 
 const INVENTORY_GROUPS: { class: HostConfigFieldClass; label: MessageKey }[] = [
@@ -842,8 +869,10 @@ export function HostDialog({
                             entry.availability === 'available' ? ' is-ok' : ''
                           }`}
                           title={
-                            entry.error ??
-                            t('dialog.host.probeCached', { provider: entry.provider })
+                            entry.errorKind
+                              ? t(PROVIDER_PROBE_DETAILS[entry.errorKind])
+                              : entry.error ??
+                                t('dialog.host.probeCached', { provider: entry.provider })
                           }
                           key={entry.provider}
                         >
@@ -854,6 +883,9 @@ export function HostDialog({
                               : 'dialog.host.availabilityUnknown',
                           )}
                           {entry.version ? ` ${entry.version}` : ''}
+                          {entry.errorKind
+                            ? ` · ${t(PROVIDER_PROBE_KIND_LABELS[entry.errorKind])}`
+                            : ''}
                         </span>
                       ))
                   ) : (

@@ -266,6 +266,24 @@ export const settings = {
   'settings.providerAuth.notConfiguredDetail': 'No CLI path is configured for this Provider on this Host.',
   'settings.providerAuth.unknownDetail': 'The last CLI check did not complete. Refresh to try again.',
   'settings.providerAuth.notCheckedDetail': 'No CLI check has been recorded for this Host yet.',
+  'settings.providerAuth.sshAuthRequired': 'SSH login required',
+  'settings.providerAuth.sshAuthRequiredDetail':
+    'SSH authentication failed. Check the SSH key, username, and Host settings, then refresh.',
+  'settings.providerAuth.hostKey': 'Host key verification failed',
+  'settings.providerAuth.hostKeyDetail':
+    'The SSH host key is unknown or changed. Verify it and update known_hosts, then refresh.',
+  'settings.providerAuth.unreachable': 'Host unreachable',
+  'settings.providerAuth.unreachableDetail':
+    'The Host could not be reached over the network. Check the address, port, and network, then refresh.',
+  'settings.providerAuth.probeTimeout': 'Probe timed out',
+  'settings.providerAuth.probeTimeoutDetail':
+    'The CLI probe timed out. Check Host load and network, then refresh.',
+  'settings.providerAuth.probeFailed': 'Probe failed',
+  'settings.providerAuth.probeFailedDetail':
+    'The Gateway could not start or complete the SSH probe. Check the Gateway SSH client, then refresh.',
+  'settings.providerAuth.cliCheckFailed': 'CLI check failed',
+  'settings.providerAuth.cliCheckFailedDetail':
+    'The CLI check failed. Check the Host and refresh.',
   'settings.error.updateHost': 'Could not update {name}',
   'settings.error.probeHost': 'Could not probe {name}',
   'settings.error.loadRemoteEntry': 'Could not load remote entry status',

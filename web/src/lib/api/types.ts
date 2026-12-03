@@ -70,7 +70,11 @@ export type {
 } from '../../../../server/src/contracts.js';
 export type { PathMapping } from '../../../../server/src/contracts.js';
 export type { ProviderId } from '../../../../server/src/contracts.js';
-export type { ProviderLoginStatus, ProviderProbe } from '../../../../server/src/contracts.js';
+export type {
+  ProviderLoginStatus,
+  ProviderProbe,
+  ProviderProbeErrorKind,
+} from '../../../../server/src/contracts.js';
 export type { RemoteEntryDescriptor } from '../../../../server/src/remoteEntry.js';
 export type { DevicePairingDescriptor } from '../../../../server/src/devicePairing.js';
 export type {

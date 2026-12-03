@@ -3,6 +3,7 @@ import test from "node:test";
 
 import type { ProviderLoginStatus, ProviderProbe } from "../src/lib/api";
 import { codexCliPathLabel, codexReadinessView } from "../src/lib/codexReadiness";
+import { translate } from "../src/i18n/store";
 
 const defaults = {
   loading: false,
@@ -16,6 +17,7 @@ function probe(
   availability: ProviderProbe["availability"],
   loginStatus: ProviderLoginStatus | null = null,
   version: string | null = null,
+  errorKind: ProviderProbe["errorKind"] = null,
 ): ProviderProbe {
   return {
     provider: "codex",
@@ -25,6 +27,7 @@ function probe(
     probedAt: 1,
     expiresAt: 2,
     error: null,
+    errorKind,
   };
 }
 
@@ -149,6 +152,38 @@ test("unknown and null login states warn and ask for codex login status", () => 
     assert.equal(view.label, "Login state unknown");
     assert.match(view.detail, /codex login status/);
   }
+});
+
+test("SSH auth and host-key failures explain the repair path without hard-blocking", () => {
+  const authRequired = codexReadinessView(
+    probe("unknown", null, null, "auth-required"),
+    defaults,
+  );
+  assert.equal(authRequired.tone, "warn");
+  assert.equal(authRequired.blocked, false);
+  assert.equal(authRequired.label, "SSH login required");
+  assert.match(authRequired.detail, /SSH key, username, and Host settings/);
+
+  const hostKey = codexReadinessView(probe("unknown", null, null, "host-key"), defaults);
+  assert.equal(hostKey.tone, "warn");
+  assert.equal(hostKey.blocked, false);
+  assert.equal(hostKey.label, "SSH host key not verified");
+  assert.match(hostKey.detail, /known_hosts/);
+  assert.doesNotMatch(`${hostKey.label} ${hostKey.detail}`, /available/i);
+
+  const gateway = codexReadinessView(probe("unknown", null, null, "internal"), defaults);
+  assert.equal(gateway.label, "Codex CLI check failed");
+  assert.match(gateway.detail, /Gateway SSH client/);
+});
+
+test("actionable SSH failures are localized in zh-CN", () => {
+  const view = codexReadinessView(probe("unknown", null, null, "host-key"), {
+    ...defaults,
+    translate: (key, vars) => translate("zh-CN", key, vars),
+  });
+  assert.equal(view.label, "SSH Host 密钥未验证");
+  assert.match(view.detail, /known_hosts/);
+  assert.match(view.detail, /Dev box/);
 });
 
 test("only a missing CLI hard-blocks first use", () => {

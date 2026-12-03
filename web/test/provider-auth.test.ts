@@ -35,7 +35,7 @@ function row(
   };
 }
 
-test('badges collapse cached CLI rows into the four supported states', () => {
+test('badges collapse cached CLI rows into stable states with actionable failures', () => {
   assert.equal(providerAuthBadge(row('codex')).labelKey, 'settings.providerAuth.notChecked');
 
   const missing = providerAuthBadge(
@@ -54,7 +54,42 @@ test('badges collapse cached CLI rows into the four supported states', () => {
     row('codex', { availability: 'unknown', errorKind: 'timeout' }),
   );
   assert.equal(unavailable.tone, 'warn');
-  assert.equal(unavailable.labelKey, 'settings.providerAuth.unknown');
+  assert.equal(unavailable.labelKey, 'settings.providerAuth.probeTimeout');
+
+  const authRequired = providerAuthBadge(
+    row('codex', { availability: 'unknown', errorKind: 'auth-required' }),
+  );
+  assert.equal(authRequired.tone, 'warn');
+  assert.equal(authRequired.labelKey, 'settings.providerAuth.sshAuthRequired');
+  assert.equal(
+    authRequired.detailKey,
+    'settings.providerAuth.sshAuthRequiredDetail',
+  );
+
+  const hostKey = providerAuthBadge(
+    row('codex', { availability: 'unknown', errorKind: 'host-key' }),
+  );
+  assert.equal(hostKey.tone, 'error');
+  assert.equal(hostKey.labelKey, 'settings.providerAuth.hostKey');
+
+  const unreachable = providerAuthBadge(
+    row('codex', { availability: 'unknown', errorKind: 'unreachable' }),
+  );
+  assert.equal(unreachable.labelKey, 'settings.providerAuth.unreachable');
+
+  const gatewayFailure = providerAuthBadge(
+    row('codex', { availability: 'unknown', errorKind: 'internal' }),
+  );
+  assert.equal(gatewayFailure.labelKey, 'settings.providerAuth.probeFailed');
+
+  const failed = providerAuthBadge(
+    row('codex', { availability: 'unknown', errorKind: 'failed' }),
+  );
+  assert.equal(failed.labelKey, 'settings.providerAuth.cliCheckFailed');
+
+  // A missing stable kind stays unknown instead of guessing a cause.
+  const unknown = providerAuthBadge(row('codex', { availability: 'unknown' }));
+  assert.equal(unknown.labelKey, 'settings.providerAuth.unknown');
 
   const signedIn = providerAuthBadge(
     row('codex', {

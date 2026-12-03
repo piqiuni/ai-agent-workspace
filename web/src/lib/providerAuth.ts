@@ -49,6 +49,48 @@ export function providerAuthBadge(row: HostProviderAuthProvider): ProviderAuthBa
     };
   }
   if (row.availability !== 'available') {
+    if (row.errorKind === 'host-key') {
+      return {
+        tone: 'error',
+        labelKey: 'settings.providerAuth.hostKey',
+        detailKey: 'settings.providerAuth.hostKeyDetail',
+      };
+    }
+    if (row.errorKind === 'auth-required') {
+      return {
+        tone: 'warn',
+        labelKey: 'settings.providerAuth.sshAuthRequired',
+        detailKey: 'settings.providerAuth.sshAuthRequiredDetail',
+      };
+    }
+    if (row.errorKind === 'unreachable') {
+      return {
+        tone: 'warn',
+        labelKey: 'settings.providerAuth.unreachable',
+        detailKey: 'settings.providerAuth.unreachableDetail',
+      };
+    }
+    if (row.errorKind === 'timeout') {
+      return {
+        tone: 'warn',
+        labelKey: 'settings.providerAuth.probeTimeout',
+        detailKey: 'settings.providerAuth.probeTimeoutDetail',
+      };
+    }
+    if (row.errorKind === 'internal' || row.errorKind === 'transport') {
+      return {
+        tone: 'warn',
+        labelKey: 'settings.providerAuth.probeFailed',
+        detailKey: 'settings.providerAuth.probeFailedDetail',
+      };
+    }
+    if (row.errorKind === 'failed') {
+      return {
+        tone: 'warn',
+        labelKey: 'settings.providerAuth.cliCheckFailed',
+        detailKey: 'settings.providerAuth.cliCheckFailedDetail',
+      };
+    }
     return {
       tone: 'warn',
       labelKey: 'settings.providerAuth.unknown',

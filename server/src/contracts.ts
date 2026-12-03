@@ -64,6 +64,9 @@ export type ProviderProbeErrorKind =
   | "timeout"
   | "transport"
   | "unreachable"
+  | "auth-required"
+  | "host-key"
+  | "internal"
   | "failed";
 
 export interface ProviderProbe {

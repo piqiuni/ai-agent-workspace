@@ -266,6 +266,22 @@ export const settings = {
   'settings.providerAuth.notConfiguredDetail': '此 Host 未为此 Provider 配置 CLI 路径。',
   'settings.providerAuth.unknownDetail': '上一次 CLI 检查未完成，刷新以重试。',
   'settings.providerAuth.notCheckedDetail': '尚未为此 Host 记录 CLI 检查结果。',
+  'settings.providerAuth.sshAuthRequired': '需要 SSH 登录',
+  'settings.providerAuth.sshAuthRequiredDetail':
+    'SSH 认证失败。请检查 SSH 密钥、用户名和 Host 设置后刷新。',
+  'settings.providerAuth.hostKey': 'Host 密钥验证失败',
+  'settings.providerAuth.hostKeyDetail':
+    'SSH Host 密钥未知或已变更。请核对并更新 known_hosts 后刷新。',
+  'settings.providerAuth.unreachable': '无法访问 Host',
+  'settings.providerAuth.unreachableDetail':
+    '无法通过网络访问此 Host。请检查地址、端口和网络后刷新。',
+  'settings.providerAuth.probeTimeout': '探测超时',
+  'settings.providerAuth.probeTimeoutDetail': 'CLI 探测超时。请检查 Host 负载和网络后刷新。',
+  'settings.providerAuth.probeFailed': '探测失败',
+  'settings.providerAuth.probeFailedDetail':
+    'Gateway 无法启动或完成 SSH 探测。请检查 Gateway 的 SSH 客户端后刷新。',
+  'settings.providerAuth.cliCheckFailed': 'CLI 检查失败',
+  'settings.providerAuth.cliCheckFailedDetail': 'CLI 检查失败。请检查 Host 后刷新。',
   'settings.error.updateHost': '无法更新 {name}',
   'settings.error.probeHost': '无法探测 {name}',
   'settings.error.loadRemoteEntry': '无法加载远程入口状态',

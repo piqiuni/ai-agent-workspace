@@ -5,6 +5,7 @@ import {
   type ProviderLoginStatus,
   type ProviderProbe,
   type ProviderProbeAvailability,
+  type ProviderProbeErrorKind,
 } from "./contracts.js";
 import type { HostConfig, HostRow } from "./db.js";
 import { cachedProviderProbe } from "./provider-probe.js";
@@ -60,6 +61,8 @@ export interface HostConfigInventoryProviderProbe {
   probedAt: number | null;
   expiresAt: number | null;
   error: string | null;
+  /** Stable provider probe failure vocabulary; null when the CLI answered. */
+  errorKind: ProviderProbeErrorKind | null;
 }
 
 export interface HostConfigInventory {
@@ -318,6 +321,7 @@ function summarizeProbe(provider: ProviderId, probe: ProviderProbe | null): Host
       probedAt: null,
       expiresAt: null,
       error: null,
+      errorKind: null,
     };
   }
   return {
@@ -329,6 +333,7 @@ function summarizeProbe(provider: ProviderId, probe: ProviderProbe | null): Host
     probedAt: probe.probedAt,
     expiresAt: probe.expiresAt,
     error: probe.error,
+    errorKind: probe.errorKind ?? null,
   };
 }
 

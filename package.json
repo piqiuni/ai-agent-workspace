@@ -21,6 +21,7 @@
     "baseline:resources": "npm run build && node scripts/measure-resource-baseline.mjs",
     "smoke:providers": "npm run build && node scripts/smoke-provider-ui.mjs",
     "smoke:approval-inbox": "npm run build && node scripts/smoke-approval-inbox.mjs",
+    "smoke:tasks-center": "npm run build && node scripts/smoke-tasks-center.mjs",
     "smoke:delegation-inbox": "npm run build && node scripts/smoke-delegation-inbox.mjs",
     "smoke:delegation-review": "npm run build && node scripts/smoke-delegation-review.mjs",
     "smoke:service-hmr": "npm run build && node scripts/smoke-service-hmr.mjs",

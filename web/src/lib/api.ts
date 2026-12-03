@@ -1,6 +1,15 @@
 // Barrel for the domain modules under ./api. Kept so existing `./api`
 // consumers do not need to change their imports.
 export * from './api/types';
+export type {
+  TaskAvailability,
+  TaskItem,
+  TaskKind,
+  TaskListQuery,
+  TaskSourceFreshness,
+  TaskState,
+  TasksResponse,
+} from './api/tasks';
 export type { HubClient, HubClientOptions } from './api/core';
 export {
   ApiError,
@@ -21,6 +30,7 @@ import { projectsApi } from './api/projects';
 import { providersApi } from './api/providers';
 import { servicesApi } from './api/services';
 import { sessionsApi } from './api/sessions';
+import { tasksApi } from './api/tasks';
 import { terminalApi } from './api/terminal';
 import { workersApi } from './api/workers';
 
@@ -31,6 +41,7 @@ export const api = {
   ...providersApi,
   ...servicesApi,
   ...sessionsApi,
+  ...tasksApi,
   ...projectsApi,
   ...memoryApi,
   ...terminalApi,

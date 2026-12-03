@@ -217,6 +217,7 @@ test("config inventory reports only cached Provider probes", async () => {
                 probedAt: now - 100,
                 expiresAt: now + 60_000,
                 error: null,
+                errorKind: null,
               }
             : null,
       },
@@ -227,7 +228,42 @@ test("config inventory reports only cached Provider probes", async () => {
   assert.equal(codex?.availability, "available");
   assert.equal(codex?.version, "0.1.20");
   assert.equal(codex?.loginStatus, "authenticated");
+  assert.equal(codex?.errorKind, null);
   assert.equal(inventory.providerProbes.filter((entry) => entry.cached).length, 1);
+});
+
+test("config inventory carries only the stable probe error kind", async () => {
+  const inventory = await inventoryHostConfig(
+    USER_ID,
+    hostFixture({
+      name: "probe failure fixture",
+      kind: "ssh",
+      sshTarget: "fixture.invalid",
+      enabled: true,
+    }),
+    {
+      runtime: {
+        now: 10_000,
+        cachedProbe: (_userId, _hostId, provider, now) =>
+          provider === "codex"
+            ? {
+                provider,
+                availability: "unknown",
+                version: null,
+                loginStatus: null,
+                probedAt: now - 100,
+                expiresAt: now + 60_000,
+                error: "ssh authentication failed",
+                errorKind: "auth-required",
+              }
+            : null,
+      },
+    },
+  );
+  const codex = inventory.providerProbes.find((entry) => entry.provider === "codex");
+  assert.equal(codex?.availability, "unknown");
+  assert.equal(codex?.errorKind, "auth-required");
+  assert.doesNotMatch(JSON.stringify(inventory), /fixture\\.invalid|fixture-user/i);
 });
 
 test("config revision tracks the stored Host version", async () => {

@@ -1,4 +1,5 @@
 import type { ProviderProbe } from './api';
+import type { Translator } from '../i18n/store';
 
 export type CodexReadinessTone = 'ok' | 'warn' | 'error' | 'muted';
 
@@ -19,6 +20,8 @@ export interface CodexReadinessOptions {
   requestedHostId?: string | null;
   /** Host whose probe result or error has settled. */
   settledHostId?: string | null;
+  /** Optional localization for actionable Provider failure copy. */
+  translate?: Translator['t'];
 }
 
 /**
@@ -105,6 +108,90 @@ export function codexReadinessView(
     };
   }
   if (probe.availability !== 'available') {
+    if (probe.errorKind === 'auth-required') {
+      return {
+        tone: 'warn',
+        blocked: false,
+        label: options.translate
+          ? options.translate('dialog.newSession.codexReadinessAuthRequired')
+          : 'SSH login required',
+        detail: options.translate
+          ? options.translate('dialog.newSession.codexReadinessAuthRequiredDetail', {
+              host: options.hostName,
+            })
+          : `SSH authentication failed for ${options.hostName}. Check the SSH key, username, and Host settings, then check again.`,
+      };
+    }
+    if (probe.errorKind === 'host-key') {
+      return {
+        tone: 'warn',
+        blocked: false,
+        label: options.translate
+          ? options.translate('dialog.newSession.codexReadinessHostKey')
+          : 'SSH host key not verified',
+        detail: options.translate
+          ? options.translate('dialog.newSession.codexReadinessHostKeyDetail', {
+              host: options.hostName,
+            })
+          : `The SSH host key for ${options.hostName} is unknown or changed. Verify it and update known_hosts, then check again.`,
+      };
+    }
+    if (probe.errorKind === 'unreachable') {
+      return {
+        tone: 'warn',
+        blocked: false,
+        label: options.translate
+          ? options.translate('dialog.newSession.codexReadinessUnreachable')
+          : 'Host unreachable',
+        detail: options.translate
+          ? options.translate('dialog.newSession.codexReadinessUnreachableDetail', {
+              host: options.hostName,
+            })
+          : `The Gateway could not reach ${options.hostName}. Check the address, port, and network, then check again.`,
+      };
+    }
+    if (probe.errorKind === 'timeout') {
+      return {
+        tone: 'warn',
+        blocked: false,
+        label: options.translate
+          ? options.translate('dialog.newSession.codexReadinessTimeout')
+          : 'CLI check timed out',
+        detail: options.translate
+          ? options.translate('dialog.newSession.codexReadinessTimeoutDetail', {
+              host: options.hostName,
+            })
+          : `The Codex CLI check on ${options.hostName} timed out. Check Host load and the network, then check again.`,
+      };
+    }
+    if (probe.errorKind === 'internal' || probe.errorKind === 'transport') {
+      return {
+        tone: 'warn',
+        blocked: false,
+        label: options.translate
+          ? options.translate('dialog.newSession.codexReadinessInternal')
+          : 'Codex CLI check failed',
+        detail: options.translate
+          ? options.translate('dialog.newSession.codexReadinessInternalDetail', {
+              host: options.hostName,
+            })
+          : `The Gateway could not start the SSH probe for ${options.hostName}. Check the Gateway SSH client, then check again.`,
+      };
+    }
+    if (probe.errorKind === 'failed') {
+      return {
+        tone: 'warn',
+        blocked: false,
+        label: options.translate
+          ? options.translate('dialog.newSession.codexReadinessFailed')
+          : 'Codex CLI check failed',
+        detail: options.translate
+          ? options.translate('dialog.newSession.codexReadinessFailedDetail', {
+              host: options.hostName,
+            })
+          : `The CLI check on ${options.hostName} failed. Check the Host and try again.`,
+      };
+    }
     return {
       tone: 'warn',
       blocked: false,

@@ -8,9 +8,10 @@ import { once } from "node:events";
 import test from "node:test";
 
 import { prepareServerDist } from "./dist-fixture.ts";
+import { ephemeralPort } from "./ephemeral-port.ts";
 
 const repo = path.resolve(import.meta.dirname, "..", "..");
-const PORT = 8907;
+const PORT = await ephemeralPort();
 const BASE = `http://127.0.0.1:${PORT}`;
 const distDir = prepareServerDist();
 const dataDir = path.join(os.tmpdir(), `codex-hub-provider-auth-api-${crypto.randomUUID()}`);

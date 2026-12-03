@@ -34,6 +34,7 @@ import { projectsApi } from '../src/lib/api/projects';
 import { providersApi } from '../src/lib/api/providers';
 import { servicesApi } from '../src/lib/api/services';
 import { sessionsApi } from '../src/lib/api/sessions';
+import { tasksApi } from '../src/lib/api/tasks';
 import { terminalApi } from '../src/lib/api/terminal';
 import { workersApi } from '../src/lib/api/workers';
 
@@ -51,7 +52,7 @@ const EXPECTED_METHODS = [
   'hostProviderAuth', 'refreshHostProviderAuth',
   'hostRecommendations', 'providerCapabilities', 'probeProvider', 'sshConfigHosts',
   'services', 'createService', 'deleteService',
-  'sessionFailures', 'sessionActivity', 'sessions', 'indexedSessions',
+  'listTasks', 'sessionFailures', 'sessionActivity', 'sessions', 'indexedSessions',
   'mentionIndex', 'resolveMention', 'updateSessionState', 'agyConversations',
   'agySession', 'agySend', 'agyInterrupt', 'agySetConfig', 'session', 'models', 'createSession',
   'forkPreview', 'createConversationFork', 'conversationFork', 'sendMessage',
@@ -83,6 +84,7 @@ const MODULES = {
   providers: providersApi,
   services: servicesApi,
   sessions: sessionsApi,
+  tasks: tasksApi,
   terminal: terminalApi,
   workers: workersApi,
 };

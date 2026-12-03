@@ -94,6 +94,12 @@ const TECHNICAL_PLACEHOLDERS = new Set([
   "## Decision&#10;- source: docs/progress.md&#10;- date: 2026-12-02&#10;- applies-to: topic",
 ]);
 
+// Filesystem paths rendered in the UI are not copy. Keep each literal exact so
+// an edited path still fails the audit until someone reviews it.
+const PATH_LITERALS = new Set([
+  "CODEX_HUB_DATA/memory/users/&lt;user&gt;/MEMORY.md",
+]);
+
 const findings = [];
 for (const file of walk(SRC)) {
   const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
@@ -115,7 +121,7 @@ for (const file of walk(SRC)) {
     const jsxText = [...line.matchAll(/>\s*([^<>{}]+?)\s*</g)];
     for (const match of jsxText) {
       const text = match[1].trim();
-      if (text && hasHumanText(text)) {
+      if (text && !PATH_LITERALS.has(text) && hasHumanText(text)) {
         findings.push({
           file: path.relative(ROOT, file).replace(/\\/g, "/"),
           line: index + 1,

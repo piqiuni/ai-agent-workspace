@@ -5,6 +5,7 @@ import {
   Folder,
   Globe,
   Inbox,
+  ListTodo,
   PanelLeft,
   PanelLeftClose,
   PanelRight,
@@ -27,6 +28,7 @@ export function WorkspaceHeader({
   onToggleRail,
   approvalCount,
   onOpenInbox,
+  onOpenTasks,
   inspector,
   inspectorOpen = true,
   onInspector,
@@ -41,6 +43,7 @@ export function WorkspaceHeader({
   onToggleRail: () => void;
   approvalCount: number;
   onOpenInbox: () => void;
+  onOpenTasks?: () => void;
   inspector: InspectorMode;
   inspectorOpen?: boolean;
   onInspector: (mode: InspectorMode) => void;
@@ -83,6 +86,13 @@ export function WorkspaceHeader({
           badge={approvalCount}
           onClick={onOpenInbox}
         />
+        {onOpenTasks ? (
+          <IconButton
+            icon={ListTodo}
+            label={t('dialog.tasks.title')}
+            onClick={onOpenTasks}
+          />
+        ) : null}
         {onOpenWorker ? (
           <IconButton
             icon={Bot}

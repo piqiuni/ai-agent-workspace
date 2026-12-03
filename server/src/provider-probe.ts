@@ -10,6 +10,7 @@ import type { HostConfig, HostRow } from "./db.js";
 import { env } from "./env.js";
 import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-connection.js";
 import { resolveGatewayCodexBinary } from "./codexTerminalPrereq.js";
+import { classifySshFailure, sshFailureMessage } from "./sshFailure.js";
 
 export const PROVIDER_PROBE_TTL_MS = 60_000;
 const PROBE_TIMEOUT_MS = 8_000;
@@ -129,8 +130,21 @@ function classifyProbe(
     return {
       availability: "unknown",
       error: "SSH transport could not start on the Gateway",
-      errorKind: "transport",
+      errorKind: "internal",
     };
+  }
+  // OpenSSH authenticates before the remote command runs, so an auth or host-key
+  // rejection is not a network failure. Classify it from a bounded stderr tail
+  // and return only a fixed sentence; raw diagnostics never leave this module.
+  if (config.kind === "ssh") {
+    const sshFailure = classifySshFailure(result.stderr);
+    if (sshFailure) {
+      return {
+        availability: "unknown",
+        error: sshFailureMessage(sshFailure),
+        errorKind: sshFailure,
+      };
+    }
   }
   if (
     /command not found|not recognized as an internal|enoent|no such file|cannot find/.test(output)

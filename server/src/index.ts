@@ -35,6 +35,7 @@ import { agyRouter } from "./routes/agy.js";
 import { projectsRouter } from "./routes/projects.js";
 import { memoryRouter } from "./routes/memory.js";
 import { conversationsRouter } from "./routes/conversations.js";
+import { tasksRouter } from "./routes/tasks.js";
 import { forksRouter } from "./routes/forks.js";
 import { delegationsRouter } from "./routes/delegations.js";
 import { delegationDispatchRouter } from "./routes/delegationDispatch.js";
@@ -192,6 +193,7 @@ app.use("/api/delegations", delegationRuntimeRouter);
 app.use("/api", delegationWorkerRouter);
 app.use("/api/delegation-reviews", delegationReviewsRouter);
 app.use("/api/sessions", conversationsRouter);
+app.use("/api/tasks", tasksRouter);
 app.use("/api/providers", providersRouter);
 app.use("/svc", serviceProxyRouter);
 

@@ -14,6 +14,7 @@ import {
   GitFork,
   Inbox,
   ListFilter,
+  ListTodo,
   Menu,
   Monitor,
   MoreHorizontal,
@@ -343,6 +344,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [newSessionOpen, setNewSessionOpen] = useState(false);
   const [newSessionProjectId, setNewSessionProjectId] = useState<string | null>(null);
   const [inboxOpen, setInboxOpen] = useState(false);
+  const [tasksOpen, setTasksOpen] = useState(false);
   const [delegationComposeOpen, setDelegationComposeOpen] = useState(false);
   const [attention, setAttention] = useState<AttentionSnapshot | null>(null);
   const [delegationReview, setDelegationReview] = useState<{ initialId: string | null } | null>(null);
@@ -1975,6 +1977,10 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
             setDrawerOpen(false);
             setInboxOpen(true);
           }}
+          onOpenTasks={() => {
+            setDrawerOpen(false);
+            setTasksOpen(true);
+          }}
           inspector={panelMode}
           inspectorOpen={artifactOpen}
           onInspector={showInspector}
@@ -2567,6 +2573,24 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                     }
                   : undefined
               }
+            />
+          )}
+        />
+      ) : null}
+
+      {tasksOpen ? (
+        <LazyPanel
+          label={t('dialog.tasks.title')}
+          onClose={() => setTasksOpen(false)}
+          load={() =>
+            import('./TasksDialog').then((module) => ({
+              default: module.TasksDialog,
+            }))
+          }
+          render={(TasksDialog) => (
+            <TasksDialog
+              hosts={hosts}
+              onClose={() => setTasksOpen(false)}
             />
           )}
         />

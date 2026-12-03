@@ -138,7 +138,7 @@ test("SSH transport startup failures never masquerade as a missing remote CLI", 
   });
   assert.equal(transport.availability, "unknown");
   assert.equal(transport.error, "SSH transport could not start on the Gateway");
-  assert.equal(transport.errorKind, "transport");
+  assert.equal(transport.errorKind, "internal");
   assert.equal(transport.version, null);
   assert.equal(transport.loginStatus, null);
   assert.match(transport.error ?? "", /Gateway/);
@@ -173,6 +173,132 @@ test("SSH transport startup failures never masquerade as a missing remote CLI", 
 
   probe.clearProviderProbes("probe-user", transportHost.id);
   probe.clearProviderProbes("probe-user", remoteHost.id);
+});
+
+test("SSH authentication and host-key failures keep sanitized probe kinds", async () => {
+  const probe = await import(distModule("provider-probe.js"));
+  const cases: Array<{
+    name: string;
+    stderr: string;
+    kind: string;
+    error: string;
+  }> = [
+    {
+      name: "publickey",
+      stderr: "fixture-user@fixture-host: Permission denied (publickey,password).\n",
+      kind: "auth-required",
+      error: "ssh authentication failed",
+    },
+    {
+      name: "too-many",
+      stderr: "Received disconnect: Too many authentication failures\n",
+      kind: "auth-required",
+      error: "ssh authentication failed",
+    },
+    {
+      name: "host-key",
+      stderr: "Host key verification failed.\n",
+      kind: "host-key",
+      error: "ssh host key verification failed",
+    },
+    {
+      name: "changed",
+      stderr: "\u001b[31mWARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\u001b[0m\n",
+      kind: "host-key",
+      error: "ssh host key verification failed",
+    },
+  ];
+
+  for (const entry of cases) {
+    const host = sshHost(`probe-ssh-${entry.name}`, "probe-user");
+    let calls = 0;
+    const value = await probe.probeProvider("probe-user", host, "codex", {
+      now: 1_000,
+      runner: async () => {
+        calls += 1;
+        return {
+          ok: false,
+          stdout: "",
+          stderr: entry.stderr,
+          code: 255,
+          timedOut: false,
+        };
+      },
+    });
+
+    assert.equal(value.availability, "unknown");
+    assert.equal(value.errorKind, entry.kind);
+    assert.equal(value.error, entry.error);
+    assert.equal(value.version, null);
+    assert.equal(value.loginStatus, null);
+    assert.equal(calls, 1, "a rejected SSH session must not trigger a login-status retry");
+    // Only the fixed sentence leaves the probe; raw user/host/diagnostic text does not.
+    assert.doesNotMatch(
+      JSON.stringify(value),
+      /fixture-user|fixture-host|publickey|password|REMOTE HOST/i,
+      entry.name,
+    );
+    probe.clearProviderProbes("probe-user", host.id);
+  }
+
+  // The failure is cached like any other probe result: no background retry.
+  const cachedHost = sshHost("probe-ssh-cached-auth", "probe-user");
+  let attempts = 0;
+  const first = await probe.probeProvider("probe-user", cachedHost, "codex", {
+    now: 1_000,
+    runner: async () => {
+      attempts += 1;
+      return {
+        ok: false,
+        stdout: "",
+        stderr: "Permission denied (publickey).\n",
+        code: 255,
+        timedOut: false,
+      };
+    },
+  });
+  const cached = await probe.probeProvider("probe-user", cachedHost, "codex", {
+    now: 2_000,
+    runner: async () => {
+      attempts += 1;
+      return {
+        ok: false,
+        stdout: "",
+        stderr: "Permission denied (publickey).\n",
+        code: 255,
+        timedOut: false,
+      };
+    },
+  });
+  assert.equal(first.errorKind, "auth-required");
+  assert.equal(cached.errorKind, "auth-required");
+  assert.equal(attempts, 1, "a cached auth failure must not be retried automatically");
+  probe.clearProviderProbes("probe-user", cachedHost.id);
+});
+
+test("SSH network failures stay unreachable and do not become auth failures", async () => {
+  const probe = await import(distModule("provider-probe.js"));
+  for (const [name, stderr] of [
+    ["refused", "ssh: connect to host fixture port 22: Connection refused\n"],
+    ["dns", "ssh: Could not resolve hostname fixture: Name or service not known\n"],
+    ["route", "ssh: connect to host fixture port 22: No route to host\n"],
+  ] as const) {
+    const host = sshHost(`probe-ssh-network-${name}`, "probe-user");
+    const value = await probe.probeProvider("probe-user", host, "codex", {
+      now: 1_000,
+      runner: async () => ({
+        ok: false,
+        stdout: "",
+        stderr,
+        code: 255,
+        timedOut: false,
+      }),
+    });
+    assert.equal(value.availability, "unknown");
+    assert.equal(value.errorKind, "unreachable", name);
+    assert.equal(value.error, "host could not be reached", name);
+    probe.clearProviderProbes("probe-user", host.id);
+  }
 });
 
 test("codex login status is classified without leaking raw CLI output", async () => {

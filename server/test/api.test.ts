@@ -185,6 +185,7 @@ test("api", async (t) => {
   const anonymous = await call("/api/me");
   assert.equal(anonymous.status, 401);
   assert.equal((anonymous.body as { code?: string }).code, "unauthenticated");
+  assert.equal((await call("/api/tasks")).status, 401);
   const anonymousRuntime = await call("/api/delegations/unknown/runtime", {
     method: "POST",
     body: { taskPrompt: "run" },
@@ -239,6 +240,10 @@ test("api", async (t) => {
     (localDefaultHosts.body as { hosts: Array<{ id: string; kind: string }> }).hosts.length,
     1,
   );
+  const emptyTasks = await call("/api/tasks");
+  assert.equal(emptyTasks.status, 200);
+  assert.deepEqual((emptyTasks.body as { tasks: unknown[] }).tasks, []);
+  assert.equal((emptyTasks.body as { nextCursor: unknown }).nextCursor, null);
 
   // WP11.4: read-only config inventory. The default read is passive; only an
   // explicit validate=1 asks for path metadata, and nothing may be written.
@@ -6197,7 +6202,8 @@ test("api", async (t) => {
 
   // Tokens live in SQLite: a fresh Gateway process on the same data directory
   // must serve the same URL with the same cookie.
-  const restartPort = PORT + 11;
+  // PORT + 11 may fall inside a Windows excluded range even when PORT is valid.
+  const restartPort = await pickFreePort();
   const restartChild = spawn(
     process.execPath,
     [path.join(distDir, "index.js")],

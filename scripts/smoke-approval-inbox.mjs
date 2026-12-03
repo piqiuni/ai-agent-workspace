@@ -107,6 +107,10 @@ async function verifyInbox(
     storageState,
     viewport: { width, height: width === 390 ? 844 : 900 },
   });
+  // The product defaults to zh-CN; these assertions target the en-US catalog.
+  await context.addInitScript(() => {
+    localStorage.setItem("codex.prefs.locale", "en-US");
+  });
   try {
     const page = await context.newPage();
     page.setDefaultTimeout(12_000);
@@ -146,9 +150,9 @@ async function verifyInbox(
     });
     await page.goto(url);
 
-    const workbench = page.locator(".workbench");
     if (width === 390) {
-      await workbench.getByRole("button", { name: "Open session list" }).click();
+      // The compact header owns the drawer trigger on mobile.
+      await page.locator(".workspace-header button.workspace-header__rail").click();
     }
     const railRegion = page.locator(
       width === 390 ? "aside.rail--drawer" : "aside.rail:not(.rail--drawer)",
@@ -165,15 +169,11 @@ async function verifyInbox(
     await delay(150);
 
     const openInbox = async () => {
-      if (width === 390) {
-        if (await page.locator(".rail--drawer").count() === 0) {
-          await workbench.getByRole("button", { name: "Open session list" }).click();
-          await page.locator(".rail--drawer").waitFor();
-        }
-        await page.locator('.rail--drawer button[aria-label="Approval inbox"]').click();
-        return;
-      }
-      await page.locator('.rail-top button[aria-label="Approval inbox"]').click();
+      // The inbox lives in the workspace header on both desktop and mobile; its
+      // label gains a count suffix while attention items exist.
+      await page
+        .locator('.workspace-header button[aria-label^="Approval inbox"]')
+        .click();
     };
 
     await openInbox();
@@ -270,6 +270,7 @@ async function verifyInbox(
       .first()
       .waitFor();
     await page.unroute("**/api/hosts/events*");
+    await reconnectButton.waitFor({ state: "detached" });
     assert.equal(
       await dialog
         .getByRole("button", { name: "Reconnect Recoverable fixture" })
@@ -324,7 +325,8 @@ async function verifyInbox(
     assert.match(await approvalRow.textContent(), /Command/);
     assert.match(await approvalRow.textContent(), /Codex fixture/);
     assert.match(await otherRow.textContent(), /Input/);
-    assert.match(await otherRow.textContent(), /Thread/);
+    assert.match(await otherRow.textContent(), /item\/tool\/requestUserInput/);
+    assert.match(await otherRow.getAttribute("title") ?? "", /thread /);
     assert.match(await otherRow.textContent(), /Codex fixture/);
     assert.ok(await otherRow.getByRole("button", { name: /^Open Codex fixture session/ }).count());
 
@@ -374,10 +376,14 @@ try {
   const hubPort = await freePort();
   const url = `http://127.0.0.1:${hubPort}`;
   const fixturePort = await freePort();
+  // Projects mode only renders sessions mapped to an imported Logical Project,
+  // so seed the fixture workspace instead of relying on another checkout's rows.
+  const fixtureWorkspace = path.join(temp, "fixture-workspace");
   reconnectFixture = await startReconnectFixture();
   const fixture = start("scripts/fixtures/resource-baseline-app-server.mjs", {
     RESOURCE_BASELINE_FIXTURE_PORT: String(fixturePort),
     RESOURCE_BASELINE_CODEX_HOME: temp,
+    RESOURCE_BASELINE_FIXTURE_WORKSPACE: fixtureWorkspace,
   }, true);
   const username = "approval-inbox-smoke";
   const password = randomBytes(24).toString("hex");
@@ -406,6 +412,10 @@ try {
     name: "Codex fixture",
     kind: "ws",
     wsUrl: `ws://127.0.0.1:${fixturePort}`,
+  });
+  await post("/api/projects/import", {
+    name: "Approval inbox fixture",
+    workspaces: [{ hostId: host.id, cwd: fixtureWorkspace }],
   });
   const { host: unavailableHost } = await post("/api/hosts", {
     name: "Unavailable fixture with a deliberately long host label",

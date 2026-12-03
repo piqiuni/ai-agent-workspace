@@ -28,3 +28,12 @@ stdio proxy 与 managed-websocket SSH 都只在内存中保留有界 stderr 尾�
 - Host probe、Host 列表/详情、审批收件箱和双语 UI 能显示 host-key 专用提示。
 - 不新增 Host 状态值，不改数据库 schema，也不引入自动重试或写操作重放。
 - 未知 `errorKind` 的旧消费者仍可按字符串透传；本 ADR 只增加一个可加值。
+
+## Provider probe extension
+
+`ProviderProbeErrorKind` 复用同一组 `auth-required` / `host-key` 值。SSH 认证或
+Host key 被拒绝时，Provider 探测保持 `availability: "unknown"`，只返回固定的
+`ssh authentication failed` / `ssh host key verification failed`，不执行
+`login status` 后续探测，也不会把 Provider 标为 available。Gateway 自身缺少
+`ssh` 可执行文件归为 `internal`，网络、DNS、拒绝连接继续归为 `unreachable`。
+Config inventory 只透传稳定 `errorKind`，原始 stderr 仍不离开探测模块。
