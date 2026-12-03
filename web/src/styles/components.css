@@ -4176,6 +4176,49 @@
   flex: none;
 }
 
+.user-memory-index-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.user-memory-index-toolbar code {
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--muted);
+  font-family: var(--mono-font);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+.user-memory-index-preview {
+  max-height: 300px;
+  overflow: auto;
+  margin-top: 6px;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--mono-font);
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.user-memory-index-confirm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
 .memory-index-summary {
   display: flex;
   flex-wrap: wrap;

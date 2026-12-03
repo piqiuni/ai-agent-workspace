@@ -4,6 +4,10 @@ import type {
   MemoryDiffIntent,
   MemoryIndexResponse,
   MemoryScopeResponse,
+  UserMemoryIndexApplyInput,
+  UserMemoryIndexApplyReceipt,
+  UserMemoryIndexDiffIntent,
+  UserMemoryIndexResponse,
 } from './types';
 import { request, jsonBody, ApiError } from './core';
 
@@ -52,5 +56,25 @@ export const memoryApi = {
       `/workspaces/${encodeURIComponent(id)}/memory/apply`,
       jsonBody(input),
     );
+  },
+
+  async userMemoryIndex(
+    query: { projectId?: string; hostId?: string; provider?: string; q?: string; limit?: number } = {},
+  ): Promise<UserMemoryIndexResponse> {
+    const params: string[] = [];
+    for (const [key, value] of Object.entries(query)) {
+      if (value === undefined || value === null || value === '') continue;
+      params.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`);
+    }
+    const suffix = params.length > 0 ? `?${params.join('&')}` : '';
+    return request<UserMemoryIndexResponse>(`/memory/user-index${suffix}`);
+  },
+
+  async userMemoryIndexDiffIntent(): Promise<UserMemoryIndexDiffIntent> {
+    return request<UserMemoryIndexDiffIntent>('/memory/user-index/diff-intent', jsonBody({}));
+  },
+
+  async userMemoryIndexApply(input: UserMemoryIndexApplyInput): Promise<UserMemoryIndexApplyReceipt> {
+    return request<UserMemoryIndexApplyReceipt>('/memory/user-index/apply', jsonBody(input));
   },
 };

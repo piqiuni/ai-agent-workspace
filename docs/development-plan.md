@@ -997,7 +997,7 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
 
 - [ ] WP10.1 区分项目规则 `AGENTS.md` 与事实/决策记忆 `PROJECT_MEMORY.md`。
 - [x] WP10.1a 只读记忆 descriptor：三类 authority 分开，路径只绑定当前 `verified` Workspace root；`AGENTS.md`/`PROJECT_MEMORY.md` 本地与 SSH 有界读取，WS/Agent 明确 `platform_unsupported`。
-- [ ] WP10.2 建立用户级 `MEMORY.md` 索引，链接到项目级记忆；只在任务相关时按需检索。
+- [x] WP10.2 建立用户级 `MEMORY.md` 索引，链接到项目级记忆；只在任务相关时按需检索。
 - [x] WP10.2c 跨项目只读记忆索引：`GET /api/memory/index` 只扫当前用户、enabled
   Host、verified Workspace 的 `PROJECT_MEMORY.md`，有界（32 Workspace/40 条/120
   全局/64 KiB/200 字符摘要），支持项目/Host/Provider/关键词过滤；不读默认 HOME、
@@ -1008,13 +1008,18 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
   未验证 Workspace 保持不可读，未新增写权限。提交 `5f3abf1`。
 - [ ] WP10.3 记忆条目带来源、日期和适用范围；过期内容可标记并由用户修订。
 - [x] WP10.3a 条目 provenance 合同：`source`/`date`/`applies-to` 必需，支持 `status: stale` 与 `stale-reason`；缺字段或非法日期进入 diagnostics，不伪装为可用记忆。
+- [x] WP10.2d per-user `MEMORY.md` 索引：`CODEX_HUB_DATA/memory/users/<hash>/MEMORY.md`
+  只引用项目记忆（项目/Host/Workspace/entry id/date/reference），不复制正文；
+  只扫描当前用户 enabled Host + verified Workspace。显式 diff-intent/confirm
+  写入，0600 + fsync + atomic rename + baseline CAS；符号链接/越界/跨用户拒绝，
+  不读 HOME，不写项目 checkout。
 - [x] WP10.4 用户确认后的记忆写入：diff-intent 只返回预览与 baseline hash；
   `POST /api/workspaces/:id/memory/apply` 要求显式确认、verified root、
   非符号链接、baseline CAS；本地 fsync+rename，SSH 远端 hash 校验+临时文件+mv；
   `AGENTS.md` 不可写，并发/重复确认只有一个成功。UI 已接入草稿、Diff、二次确认。
   剩余：用户级 `MEMORY.md` 跨项目索引与自动记忆提议未做。
 - [x] WP10.4a blocked diff intent：`POST /api/workspaces/:id/memory/diff-intent` 只返回行 diff 与 `apply: "blocked"`，不创建/覆盖任何文件，真实确认写入仍待后续切片。
-- [ ] WP10.5 不自动跨项目泄漏代码、凭据、客户信息或私有对话。
+- [x] WP10.5 不自动跨项目泄漏代码、凭据、客户信息或私有对话。
 
 **验收：**Codex/AGY/Claude 任务可读取同一项目规则；记忆写入可审计和回滚；无确认时不悄悄修改长期记忆。
 

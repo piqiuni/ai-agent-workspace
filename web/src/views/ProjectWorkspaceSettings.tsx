@@ -23,8 +23,11 @@ import {
   type MemoryDiffIntent,
   type MemoryIndexResponse,
   type MemoryScopeResponse,
+  type UserMemoryIndexApplyReceipt,
+  type UserMemoryIndexDiffIntent,
+  type UserMemoryIndexResponse,
 } from '../lib/api';
-import { formatRelative } from '../lib/format';
+import { formatBytes, formatRelative } from '../lib/format';
 import { describeWorkspaceVerification } from '../lib/workspaceVerification';
 import { FieldError, IconButton, Spinner } from '../components/ui';
 import { useT } from '../i18n/store';
@@ -103,6 +106,12 @@ export function ProjectWorkspaceSettings({
   const [memoryIndex, setMemoryIndex] = useState<MemoryIndexResponse | null>(null);
   const [memoryIndexBusy, setMemoryIndexBusy] = useState(false);
   const [memoryIndexError, setMemoryIndexError] = useState('');
+  const [userMemoryIndex, setUserMemoryIndex] = useState<UserMemoryIndexResponse | null>(null);
+  const [userMemoryIntent, setUserMemoryIntent] = useState<UserMemoryIndexDiffIntent | null>(null);
+  const [userMemoryReceipt, setUserMemoryReceipt] = useState<UserMemoryIndexApplyReceipt | null>(null);
+  const [userMemoryConfirmed, setUserMemoryConfirmed] = useState(false);
+  const [userMemoryBusy, setUserMemoryBusy] = useState(false);
+  const [userMemoryError, setUserMemoryError] = useState('');
   const [newWorkspace, setNewWorkspace] = useState<NewWorkspaceDraft>({
     projectId: '',
     hostId: '',
@@ -280,6 +289,52 @@ export function ProjectWorkspaceSettings({
       setMemoryIndexError(messageOf(cause, t('settings.projects.error.memoryIndex')));
     } finally {
       setMemoryIndexBusy(false);
+    }
+  };
+
+  const previewUserMemoryIndex = async () => {
+    setUserMemoryBusy(true);
+    setUserMemoryError('');
+    setUserMemoryConfirmed(false);
+    setUserMemoryReceipt(null);
+    try {
+      const [index, intent] = await Promise.all([
+        api.userMemoryIndex(),
+        api.userMemoryIndexDiffIntent(),
+      ]);
+      setUserMemoryIndex(index);
+      setUserMemoryIntent(intent);
+    } catch (cause) {
+      setUserMemoryIntent(null);
+      setUserMemoryError(
+        messageOf(cause, t('settings.projects.error.userMemoryIndexDiff')),
+      );
+    } finally {
+      setUserMemoryBusy(false);
+    }
+  };
+
+  const applyUserMemoryIndex = async () => {
+    const intent = userMemoryIntent;
+    if (!intent || !userMemoryConfirmed) return;
+    setUserMemoryBusy(true);
+    setUserMemoryError('');
+    try {
+      const receipt = await api.userMemoryIndexApply({
+        confirm: true,
+        baselineHash: intent.baselineHash,
+        indexHash: intent.hash,
+      });
+      setUserMemoryReceipt(receipt);
+      setUserMemoryConfirmed(false);
+      setUserMemoryIntent(await api.userMemoryIndexDiffIntent());
+      setUserMemoryIndex(await api.userMemoryIndex());
+    } catch (cause) {
+      setUserMemoryError(
+        messageOf(cause, t('settings.projects.error.userMemoryIndexApply')),
+      );
+    } finally {
+      setUserMemoryBusy(false);
     }
   };
 
@@ -1154,6 +1209,105 @@ export function ProjectWorkspaceSettings({
                 </div>
               ) : null}
             </>
+          ) : null}
+
+          <div className="project-settings-subhead">
+            {t('settings.projects.userMemoryIndex')}
+          </div>
+          <div className="user-memory-index-toolbar">
+            <code>CODEX_HUB_DATA/memory/users/&lt;user&gt;/MEMORY.md</code>
+            <span className="chip">{t('settings.projects.userMemoryIndexPerUser')}</span>
+            <button
+              type="button"
+              className="button button--small"
+              disabled={userMemoryBusy}
+              onClick={() => void previewUserMemoryIndex()}
+            >
+              {userMemoryBusy ? (
+                <Spinner size={12} />
+              ) : (
+                <FileDiff size={12} aria-hidden="true" />
+              )}
+              {t('settings.projects.userMemoryIndexPreview')}
+            </button>
+          </div>
+          {userMemoryError ? <FieldError>{userMemoryError}</FieldError> : null}
+          {userMemoryIntent ? (
+            <>
+              <div className="memory-index-summary">
+                <span>
+                  {userMemoryIntent.stats.entries} entries ·{' '}
+                  {userMemoryIntent.stats.lines} lines ·{' '}
+                  {formatBytes(userMemoryIntent.stats.bytes)}
+                </span>
+                {userMemoryIntent.stats.truncated ? (
+                  <span className="chip chip--warn">{t('settings.projects.truncated')}</span>
+                ) : userMemoryIntent.baseline.state === 'missing' ? (
+                  <span className="chip">
+                    {t('settings.projects.userMemoryIndexMissing')}
+                  </span>
+                ) : (
+                  <span className="chip chip--ok">
+                    {t('settings.projects.userMemoryIndexApplied')}
+                  </span>
+                )}
+              </div>
+              <pre
+                className="user-memory-index-preview"
+                aria-label={t('settings.projects.userMemoryIndex')}
+              >
+                {userMemoryIntent.markdown}
+              </pre>
+              <div className="workspace-memory-confirm">
+                <label className="user-memory-index-confirm">
+                  <input
+                    type="checkbox"
+                    checked={userMemoryConfirmed}
+                    onChange={(event) => setUserMemoryConfirmed(event.target.checked)}
+                  />
+                  {t('settings.projects.userMemoryIndexConfirm')}
+                </label>
+                <button
+                  type="button"
+                  className="button button--small"
+                  disabled={
+                    !userMemoryConfirmed ||
+                    userMemoryBusy ||
+                    userMemoryIntent.baseline.state === 'symlink' ||
+                    userMemoryIntent.baseline.state === 'not_file' ||
+                    userMemoryIntent.baseline.state === 'too_large' ||
+                    userMemoryIntent.baseline.state === 'unreadable' ||
+                    userMemoryIntent.baseline.state === 'unsafe'
+                  }
+                  onClick={() => void applyUserMemoryIndex()}
+                >
+                  {userMemoryBusy ? (
+                    <Spinner size={12} />
+                  ) : (
+                    <Save size={12} aria-hidden="true" />
+                  )}
+                  {t('settings.projects.userMemoryIndexApply')}
+                </button>
+                {userMemoryReceipt ? (
+                  <span className="chip chip--ok">
+                    {t('settings.projects.userMemoryIndexApplied')}
+                  </span>
+                ) : null}
+              </div>
+            </>
+          ) : userMemoryIndex ? (
+            <div className="memory-index-summary">
+              <span>
+                {userMemoryIndex.current.present
+                  ? `${formatBytes(userMemoryIndex.current.bytes)} on disk`
+                  : t('settings.projects.userMemoryIndexMissing')}
+              </span>
+              {userMemoryIndex.current.present ? (
+                <span className="chip chip--ok">
+                  {t('settings.projects.userMemoryIndexApplied')}
+                </span>
+              ) : null}
+            </div>
           ) : null}
 
           <div className="project-settings-subhead">{t('settings.projects.addWorkspace')}</div>

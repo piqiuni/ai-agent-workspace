@@ -7,9 +7,11 @@ import {
   getProject,
   getWorkspace,
   listHosts,
+  listProjects,
   listWorkspaces,
   type HostConfig,
 } from "../db.js";
+import { env } from "../env.js";
 import {
   disabledHostPayload,
   HostDisabledError,
@@ -28,6 +30,7 @@ import {
   parseMemoryIndexQuery,
   planMemoryIndexWorkspaces,
   scanMemoryIndexWorkspaces,
+  type MemoryIndexQuery,
 } from "../memoryIndex.js";
 import {
   applyWorkspaceMemory,
@@ -41,6 +44,14 @@ import {
   memoryDocumentDescriptors,
   type WorkspaceMemoryDocumentName,
 } from "../memoryScope.js";
+import {
+  applyUserMemoryIndex,
+  buildUserMemoryIndex,
+  inspectUserMemoryIndex,
+  UserMemoryIndexError,
+  userMemoryIndexRelativePath,
+  type UserMemoryIndexPreview,
+} from "../userMemoryIndex.js";
 
 export const memoryRouter = express.Router();
 
@@ -69,7 +80,39 @@ function respondScopeError(res: Response, error: unknown): boolean {
     });
     return true;
   }
+  if (error instanceof UserMemoryIndexError) {
+    res.status(error.status).json({
+      error: error.message,
+      code: error.code,
+      currentHash: error.currentHash ?? null,
+    });
+    return true;
+  }
   return false;
+}
+
+async function computeUserMemoryIndex(
+  userId: string,
+  query: MemoryIndexQuery,
+): Promise<UserMemoryIndexPreview> {
+  const workspaces = listWorkspaces(userId);
+  const capped = workspaces.slice(0, MEMORY_INDEX_LIMITS.maxWorkspaces);
+  const plans = planMemoryIndexWorkspaces(
+    userId,
+    capped,
+    listHosts(userId),
+    (workspaceId) => getPathMappingForWorkspace(userId, workspaceId),
+  );
+  const scans = await scanMemoryIndexWorkspaces(plans);
+  const index = buildMemoryIndexResponse({
+    query,
+    scans,
+    workspaceTruncated: workspaces.length > capped.length,
+  });
+  const projectNames = new Map(
+    listProjects(userId).map((project) => [project.id, project.name]),
+  );
+  return buildUserMemoryIndex({ index, projectNames });
 }
 
 /**
@@ -117,6 +160,136 @@ memoryRouter.get("/memory/index", requireUser, async (req: Request, res: Respons
     }),
   );
 });
+
+/**
+ * User-level MEMORY.md index. The GET is a filtered preview; the document that
+ * can actually be written is always built from the full, unfiltered index so a
+ * filtered view cannot silently become the stored index.
+ */
+memoryRouter.get("/memory/user-index", requireUser, async (req: Request, res: Response) => {
+  const userId = userIdOf(req);
+  let query: MemoryIndexQuery;
+  try {
+    query = parseMemoryIndexQuery(req.query as Record<string, unknown>);
+  } catch (error) {
+    if (error instanceof MemoryIndexQueryError) {
+      res.status(error.status).json({ error: error.message, code: error.code });
+      return;
+    }
+    throw error;
+  }
+  if (query.projectId && !getProject(userId, query.projectId)) {
+    res.status(404).json({ error: "project not found", code: "not_found" });
+    return;
+  }
+  if (query.hostId && !getHost(userId, query.hostId)) {
+    res.status(404).json({ error: "host not found", code: "not_found" });
+    return;
+  }
+
+  try {
+    const preview = await computeUserMemoryIndex(userId, query);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+      ...preview,
+      readOnly: true,
+      writeAuthority: "none",
+      automaticWrite: false,
+      current: inspectUserMemoryIndex(env.dataDir, userId),
+    });
+  } catch (error) {
+    if (respondScopeError(res, error)) return;
+    throw error;
+  }
+});
+
+memoryRouter.post(
+  "/memory/user-index/diff-intent",
+  requireUser,
+  async (req: Request, res: Response) => {
+    const userId = userIdOf(req);
+    try {
+      const preview = await computeUserMemoryIndex(userId, parseMemoryIndexQuery({}));
+      const current = inspectUserMemoryIndex(env.dataDir, userId);
+      res.setHeader("Cache-Control", "no-store");
+      res.json({
+        ...preview,
+        document: {
+          kind: "user_memory_index",
+          relativePath: userMemoryIndexRelativePath(userId),
+          scope: "user",
+          authority: "index",
+        },
+        baseline: {
+          state: current.state,
+          hash: current.hash,
+          bytes: current.bytes,
+        },
+        baselineHash: current.hash,
+        apply: "blocked",
+        writeAuthority: "none",
+        automaticWrite: false,
+        requiresHumanConfirmation: true,
+        reason: "memory_writes_require_human_confirmation",
+        applyEndpoint: {
+          method: "POST",
+          path: "/api/memory/user-index/apply",
+          requiresConfirm: true,
+          requiresBaselineHash: true,
+        },
+      });
+    } catch (error) {
+      if (respondScopeError(res, error)) return;
+      throw error;
+    }
+  },
+);
+
+memoryRouter.post(
+  "/memory/user-index/apply",
+  requireUser,
+  async (req: Request, res: Response) => {
+    const userId = userIdOf(req);
+    if (req.body?.confirm !== true) {
+      res.status(400).json({
+        error: "confirm must be true; the user memory index is never written automatically",
+        code: "confirmation_required",
+      });
+      return;
+    }
+    const baselineHash =
+      typeof req.body?.baselineHash === "string" ? req.body.baselineHash.trim() : "";
+    if (!baselineHash) {
+      res.status(400).json({
+        error: "baselineHash from the reviewed diff intent is required",
+        code: "validation_failed",
+      });
+      return;
+    }
+    const expectedIndexHash =
+      typeof req.body?.indexHash === "string" && req.body.indexHash.trim()
+        ? req.body.indexHash.trim()
+        : null;
+
+    try {
+      const preview = await computeUserMemoryIndex(userId, parseMemoryIndexQuery({}));
+      const receipt = await applyUserMemoryIndex({
+        dataDir: env.dataDir,
+        userId,
+        confirm: true,
+        baselineHash,
+        markdown: preview.markdown,
+        expectedIndexHash,
+        entryCount: preview.stats.entries,
+      });
+      res.setHeader("Cache-Control", "no-store");
+      res.json(receipt);
+    } catch (error) {
+      if (respondScopeError(res, error)) return;
+      throw error;
+    }
+  },
+);
 
 interface MemoryTarget {
   workspace: {
