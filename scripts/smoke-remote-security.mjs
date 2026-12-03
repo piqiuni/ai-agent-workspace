@@ -149,6 +149,14 @@ try {
     assert.equal(descriptor.csrf.status, "enforced");
     assert.equal(descriptor.csp.status, "set");
     assert.equal(descriptor.csp.policy, csp);
+    assert.equal(descriptor.boundary.deploymentMode, "lan-http");
+    assert.equal(descriptor.boundary.bindMode, "non-loopback");
+    assert.equal(descriptor.boundary.scheme, "http");
+    assert.equal(descriptor.boundary.forwardedProto, null);
+    assert.equal(descriptor.boundary.trustedProxies, false);
+    assert.equal(descriptor.boundary.csrfEnforced, true);
+    assert.equal(descriptor.boundary.cspSet, true);
+    assert.equal(descriptor.boundary.secureCookie, false);
 
     const csrfRoundTrip = await page.evaluate(async () => {
       const withoutToken = await fetch("/api/auth/device-pairing", { method: "POST" });
@@ -190,6 +198,32 @@ try {
       { script: `/assets/${xtermScript}`, style: `/assets/${xtermStyles}` },
     );
     assert.deepEqual(await page.evaluate(() => window.__cspViolations), [], "xterm CSP violations");
+
+    await page
+      .locator('button[aria-label="Settings"], button[aria-label="设置"]')
+      .first()
+      .click();
+    const settings = page.locator(".settings-drawer");
+    await settings.waitFor();
+    await settings.locator("#settings-group-security").click();
+    const remoteSection = settings.locator('[data-settings-section="remote-entry"]');
+    await remoteSection.locator(".remote-entry-value").first().waitFor();
+    const remoteValues = await remoteSection.locator(".remote-entry-value").allInnerTexts();
+    assert.ok(
+      remoteValues.some((value) => /LAN HTTP|局域网 HTTP/.test(value)),
+      `entry mode was ${remoteValues.join(" | ")}`,
+    );
+    assert.ok(
+      remoteValues.some((value) => /^http \((direct|直接)\)$/.test(value)),
+      `scheme was ${remoteValues.join(" | ")}`,
+    );
+    assert.match(
+      await remoteSection.locator(".settings-note").innerText(),
+      /trusted network|可信网络/,
+      "LAN HTTP action must point at a TLS proxy or tunnel",
+    );
+    await page.keyboard.press("Escape");
+    await settings.waitFor({ state: "hidden" });
     storageState = await firstRun.storageState();
     await firstRun.close();
     console.log("remote-security HTTP LAN first-run/login/CSRF smoke passed");

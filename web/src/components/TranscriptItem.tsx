@@ -40,11 +40,13 @@ export function TranscriptItem({
   store,
   onOpenFile,
   onOpenMedia,
+  eagerMedia = false,
 }: {
   id: string;
   store: TranscriptStore;
   onOpenFile?: (path: string) => void;
   onOpenMedia?: (media: MediaRef) => void;
+  eagerMedia?: boolean;
 }) {
   const [item, setItem] = useState<Item | null>(store.getItem(id) ?? null);
 
@@ -55,24 +57,49 @@ export function TranscriptItem({
   }, [id, store]);
 
   if (!item) return null;
-  return <ItemBody item={item} onOpenFile={onOpenFile} onOpenMedia={onOpenMedia} />;
+  return (
+    <div className="transcript-item" data-transcript-item={id}>
+      <ItemBody
+        item={item}
+        onOpenFile={onOpenFile}
+        onOpenMedia={onOpenMedia}
+        eagerMedia={eagerMedia}
+      />
+    </div>
+  );
 }
 
 function ItemBody({
   item,
   onOpenFile,
   onOpenMedia,
+  eagerMedia,
 }: {
   item: Item;
   onOpenFile?: (path: string) => void;
   onOpenMedia?: (media: MediaRef) => void;
+  eagerMedia?: boolean;
 }) {
   const type = normalizeType(item.type);
   switch (type) {
     case 'usermessage':
-      return <UserMessage item={item} onOpenFile={onOpenFile} onOpenMedia={onOpenMedia} />;
+      return (
+        <UserMessage
+          item={item}
+          onOpenFile={onOpenFile}
+          onOpenMedia={onOpenMedia}
+          eagerMedia={eagerMedia}
+        />
+      );
     case 'agentmessage':
-      return <AgentMessage item={item} onOpenFile={onOpenFile} onOpenMedia={onOpenMedia} />;
+      return (
+        <AgentMessage
+          item={item}
+          onOpenFile={onOpenFile}
+          onOpenMedia={onOpenMedia}
+          eagerMedia={eagerMedia}
+        />
+      );
     case 'reasoning':
       return <ReasoningItem item={item} />;
     case 'commandexecution':
@@ -98,7 +125,7 @@ function ItemBody({
     case 'video':
     case 'audio':
     case 'media':
-      return <MediaItem item={item} onOpenMedia={onOpenMedia} />;
+      return <MediaItem item={item} onOpenMedia={onOpenMedia} eagerMedia={eagerMedia} />;
     case 'error':
       return <ErrorItem item={item} />;
     default:
@@ -110,10 +137,12 @@ function UserMessage({
   item,
   onOpenFile,
   onOpenMedia,
+  eagerMedia,
 }: {
   item: Item;
   onOpenFile?: (path: string) => void;
   onOpenMedia?: (media: MediaRef) => void;
+  eagerMedia?: boolean;
 }) {
   const { t } = useT();
   return (
@@ -126,7 +155,11 @@ function UserMessage({
           ) : (
             <span className="muted">{t('console.item.emptyMessage')}</span>
           )}
-          <MediaGallery media={collectMedia(item)} onOpen={onOpenMedia} />
+          <MediaGallery
+            media={collectMedia(item)}
+            onOpen={onOpenMedia}
+            eager={eagerMedia}
+          />
         </div>
       </div>
     </div>
@@ -137,10 +170,12 @@ function AgentMessage({
   item,
   onOpenFile,
   onOpenMedia,
+  eagerMedia,
 }: {
   item: Item;
   onOpenFile?: (path: string) => void;
   onOpenMedia?: (media: MediaRef) => void;
+  eagerMedia?: boolean;
 }) {
   const { t } = useT();
   const text = item.text ?? '';
@@ -152,7 +187,7 @@ function AgentMessage({
       ) : (
         <span className="muted">{t('console.item.working')}</span>
       )}
-      <MediaGallery media={media} onOpen={onOpenMedia} />
+      <MediaGallery media={media} onOpen={onOpenMedia} eager={eagerMedia} />
     </div>
   );
 }
@@ -664,9 +699,11 @@ export function collectMedia(item: Item): MediaRef[] {
 export function MediaGallery({
   media,
   onOpen,
+  eager = false,
 }: {
   media: MediaRef[];
   onOpen?: (media: MediaRef) => void;
+  eager?: boolean;
 }) {
   const { t } = useT();
   if (media.length === 0) return null;
@@ -693,6 +730,8 @@ export function MediaGallery({
                     className="media-image"
                     src={entry.url}
                     alt={label || t('console.item.attachedImage')}
+                    loading={eager ? 'eager' : 'lazy'}
+                    decoding="async"
                     onError={() =>
                       setFailed((current) => new Set(current).add(entry.url))
                     }
@@ -710,6 +749,8 @@ export function MediaGallery({
                     className="media-image"
                     src={entry.url}
                     alt={label || t('console.item.attachedImage')}
+                    loading={eager ? 'eager' : 'lazy'}
+                    decoding="async"
                     onError={() =>
                       setFailed((current) => new Set(current).add(entry.url))
                     }
@@ -752,7 +793,11 @@ export function MediaGallery({
           return (
             <figure className="media-card" key={`${entry.url}-${index}`}>
               <div className="media-frame media-frame--video">
-                <video controls preload="metadata" src={entry.url} />
+                <video
+                  controls
+                  preload={eager ? 'metadata' : 'none'}
+                  src={entry.url}
+                />
               </div>
               <figcaption>
                 <Video size={12} aria-hidden="true" />
@@ -799,7 +844,11 @@ export function MediaGallery({
           return (
             <figure className="media-card" key={`${entry.url}-${index}`}>
               <div className="media-frame media-frame--audio">
-                <audio controls preload="metadata" src={entry.url} />
+                <audio
+                  controls
+                  preload={eager ? 'metadata' : 'none'}
+                  src={entry.url}
+                />
               </div>
               <figcaption>
                 <Music size={12} aria-hidden="true" />
@@ -861,9 +910,11 @@ export function MediaGallery({
 function MediaItem({
   item,
   onOpenMedia,
+  eagerMedia,
 }: {
   item: Item;
   onOpenMedia?: (media: MediaRef) => void;
+  eagerMedia?: boolean;
 }) {
   const { t } = useT();
   const media = collectMedia(item);
@@ -871,7 +922,7 @@ function MediaItem({
     <div className="item-row item-row--media">
       {item.text ? <div className="detail-meta">{item.text}</div> : null}
       {media.length > 0 ? (
-        <MediaGallery media={media} onOpen={onOpenMedia} />
+        <MediaGallery media={media} onOpen={onOpenMedia} eager={eagerMedia} />
       ) : (
         <div className="detail-empty">{t('console.item.mediaUnavailable')}</div>
       )}

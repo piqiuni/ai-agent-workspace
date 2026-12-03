@@ -895,10 +895,24 @@ export function handleCodexTerminalUpgrade(
 
 export function closeCodexTerminals(): void {
   for (const session of sessions.values()) {
-    session.socket?.close(1001, "Gateway shutting down");
     stopDisconnectWatch(session);
-    session.process?.kill();
-    if (session.target.kind === "ssh") removeSshTerminalSpawnDir(session.cwd);
+    try {
+      session.socket?.close(1001, "Gateway shutting down");
+    } catch (error) {
+      logTerminalDiagnostic("terminal socket close failed", error);
+    }
+    try {
+      session.process?.kill();
+    } catch (error) {
+      logTerminalDiagnostic("terminal PTY kill failed", error);
+    }
+    if (session.target.kind === "ssh") {
+      try {
+        removeSshTerminalSpawnDir(session.cwd);
+      } catch (error) {
+        logTerminalDiagnostic("terminal spawn directory cleanup failed", error);
+      }
+    }
   }
   sessions.clear();
 }

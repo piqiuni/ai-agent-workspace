@@ -60,6 +60,7 @@ export const settings = {
   'settings.hosts.probeReachable': 'Reachable',
   'settings.hosts.probeDisabled': 'Disabled',
   'settings.hosts.probeLoginRequired': 'Login required',
+  'settings.hosts.probeHostKey': 'Host key verification failed',
   'settings.hosts.probeUnreachable': 'Unreachable',
   'settings.hosts.probeTimeout': 'Timed out',
   'settings.hosts.probeCliMissing': 'CLI missing',
@@ -187,6 +188,23 @@ export const settings = {
   'settings.security.bindLoopback': 'loopback only',
   'settings.security.bindAll': 'all interfaces',
   'settings.security.bindSpecific': 'specific address',
+  'settings.security.entryMode': 'Entry',
+  'settings.security.scheme': 'Scheme',
+  'settings.security.schemeDirect': 'direct',
+  'settings.security.schemeForwarded': 'proxy header',
+  'settings.security.modeLoopback': 'Loopback dev',
+  'settings.security.modeLanHttp': 'LAN HTTP',
+  'settings.security.modeHttpsProxy': 'HTTPS proxy',
+  'settings.security.modeTunnel': 'TLS tunnel',
+  'settings.security.modeUnknown': 'Unknown',
+  'settings.security.actionLoopback':
+    'Loopback only. For phone or public access, terminate TLS in a reverse proxy or tunnel; the Gateway does not open a public port.',
+  'settings.security.actionLanHttp':
+    'LAN HTTP only. Before access outside a trusted network, terminate TLS in a reverse proxy or tunnel.',
+  'settings.security.actionTls':
+    'TLS terminates in front of the Gateway. Keep certificates, HSTS, and WebSocket forwarding there, and run remote-secure explicitly when the Gateway binds loopback.',
+  'settings.security.actionUnknown':
+    'Confirm the bind address and request scheme. Public access requires an HTTPS reverse proxy or tunnel.',
   'settings.security.sessionSecure': 'Secure',
   'settings.security.sessionNotSecure': 'not Secure',
   'settings.security.loadingUsers': 'Loading users',

@@ -2,6 +2,7 @@ import type { HostConnection } from "./rpc/host-connection.js";
 import { loadRollout } from "./rolloutCache.js";
 import { withoutHarnessContext } from "./chatProjection.js";
 import type { SessionLiveOwner, SessionOwnership } from "./contracts.js";
+import { BoundedCache } from "./boundedCache.js";
 
 export type SessionStatus = "running" | "waiting" | "idle" | "error" | "unknown";
 
@@ -688,7 +689,14 @@ export interface ListOptions {
   ownershipTimeoutMs?: number;
 }
 
-const summaryCache = new Map<string, SessionSummary>();
+const SUMMARY_CACHE_ENTRIES = 512;
+const summaryCache = new BoundedCache<string, SessionSummary>({
+  maxEntries: SUMMARY_CACHE_ENTRIES,
+});
+
+function rememberSummary(hostId: string, threadId: string, summary: SessionSummary): void {
+  summaryCache.set(`${hostId}:${threadId}`, summary);
+}
 
 export function cachedSummary(hostId: string, threadId: string): SessionSummary | null {
   return summaryCache.get(`${hostId}:${threadId}`) ?? null;
@@ -716,7 +724,7 @@ export async function listSessions(
   for (const session of sessions) {
     const known = cachedSession(connection.host.id, session.id);
     session.lastTurnStatus = known?.turns.at(-1)?.status ?? null;
-    summaryCache.set(`${connection.host.id}:${session.id}`, session);
+    rememberSummary(connection.host.id, session.id, session);
   }
   if (connection.host.config.kind !== "agent") {
     try {
@@ -868,7 +876,7 @@ export async function readSession(
       const read = await connection.request<{ thread?: unknown }>("thread/read", { threadId }, 20_000);
       session = mapThread(read?.thread);
       rolloutPath = session.rolloutPath ?? "";
-      summaryCache.set(`${hostId}:${threadId}`, session);
+      rememberSummary(hostId, threadId, session);
     } catch (error) {
       warning = (error as Error).message;
       if (!session) {

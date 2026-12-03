@@ -522,6 +522,91 @@ test("SSH HostConnection tears down partial runtime when the tunnel never become
   await connection.closeAsync();
 });
 
+test("managed SSH auth and host-key failures settle auth-required with sanitized diagnostics", async () => {
+  const fixtures = [
+    {
+      stderr:
+        "\u001b[31mfixture-user@fixture-host: Permission denied (publickey). \u001b[0m" +
+        " token=fixture-secret path=/home/fixture/.ssh/id_ed25519",
+      kind: "auth-required",
+      message: "ssh authentication failed",
+    },
+    {
+      stderr:
+        "\u001b[31mfixture-user@fixture-host: Host key verification failed. \u001b[0m" +
+        " token=fixture-secret path=/home/fixture/.ssh/known_hosts",
+      kind: "host-key",
+      message: "ssh host key verification failed",
+    },
+  ] as const;
+
+  for (const [index, fixture] of fixtures.entries()) {
+    const host = insertHost("a", `host-ssh-failure-${index}`, {
+      name: `isolated ssh failure ${index}`,
+      kind: "ssh",
+      sshTarget: "fixture@127.0.0.1",
+      codexSshTransport: "managed-websocket",
+    });
+    const children: Array<{ args: string[]; killed: boolean }> = [];
+    let now = 0;
+    const runtime = {
+      spawn(_command: string, args: string[]) {
+        const child = new EventEmitter() as EventEmitter & {
+          exitCode: number | null;
+          stderr: PassThrough;
+          kill: () => boolean;
+        };
+        child.exitCode = null;
+        child.stderr = new PassThrough();
+        const record = { args, killed: false };
+        children.push(record);
+        child.kill = () => {
+          record.killed = true;
+          child.exitCode = 0;
+          child.emit("close", 0, null);
+          return true;
+        };
+        if (args.some((arg) => arg.includes("pid_file="))) {
+          child.exitCode = 0;
+          queueMicrotask(() => child.emit("close", 0, null));
+        } else {
+          child.exitCode = 255;
+          queueMicrotask(() => {
+            child.stderr.emit("data", fixture.stderr);
+            child.emit("close", 255, null);
+          });
+        }
+        return child as unknown as ReturnType<typeof import("node:child_process").spawn>;
+      },
+      async fetch() {
+        throw new Error("not ready");
+      },
+      async sleep(ms: number) {
+        now += ms;
+      },
+      now: () => now,
+      async availablePort() {
+        return 45680 + index;
+      },
+      createWebSocketTransport() {
+        assert.fail("the WebSocket must not open before readiness");
+      },
+    };
+
+    const connection = new HostConnection(host, runtime);
+    await assert.rejects(connection.ensureConnected(), new RegExp(fixture.message));
+    assert.equal(connection.state.status, "auth-required");
+    assert.equal(connection.state.errorKind, fixture.kind);
+    assert.equal(connection.state.error, fixture.message);
+    assert.equal(typeof connection.state.lastErrorAt, "number");
+    assert.equal(connection.state.error?.includes("fixture-user"), false);
+    assert.equal(connection.state.error?.includes("fixture-secret"), false);
+    assert.equal(connection.state.error?.includes(".ssh"), false);
+    assert.equal(children.length, 3, "one failed attempt must not auto-retry");
+    await connection.closeAsync();
+  }
+});
+
 test("startup recovery preserves dispatched unknown outcomes and releases pre-dispatch states", async () => {
   const host = db.prepare("SELECT * FROM hosts WHERE id = 'host-a'").get() as {
     id: string;

@@ -299,6 +299,32 @@ test("probe failures map to stable kinds without exposing paths", async () => {
   assert.equal(probe.classifyProbeFailure(new Error("login required"), "offline").kind, "auth-required");
   assert.equal(probe.classifyProbeFailure(new Error("boom"), "auth-required").kind, "auth-required");
   assert.equal(
+    probe.classifyProbeFailure(new Error("ssh authentication failed"), "offline").kind,
+    "auth-required",
+  );
+  assert.equal(
+    probe.classifyProbeFailure(
+      new Error("ssh: Permission denied (publickey,password)."),
+      "offline",
+    ).kind,
+    "auth-required",
+  );
+  assert.equal(
+    probe.classifyProbeFailure(new Error("Permission denied"), "offline").kind,
+    "internal",
+  );
+  assert.equal(
+    probe.classifyProbeFailure(new Error("ssh host key verification failed"), "auth-required").kind,
+    "host-key",
+  );
+  assert.equal(
+    probe.classifyProbeFailure(
+      new Error("WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!"),
+      "offline",
+    ).kind,
+    "host-key",
+  );
+  assert.equal(
     probe.classifyProbeFailure(new Error("initialize timed out after 25000ms"), "offline").kind,
     "timeout",
   );

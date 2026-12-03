@@ -18,7 +18,13 @@ import { ensureHostEnabled } from "../hostDisabled.js";
 import { quote, remoteCommand, sshArgs, sshOptions } from "./ssh.js";
 import { SshForwardManager } from "./sshForwardManager.js";
 import { terminalTurnFailureFromNotification } from "../turnEvents.js";
-import { classifySshStderr } from "../sshFailure.js";
+import {
+  SSH_DIAGNOSTIC_MAX_CHARS,
+  classifySshFailure,
+  classifySshStderr,
+  sshFailureMessage,
+  type SshFailureKind,
+} from "../sshFailure.js";
 import {
   observeCodexNotification,
   type ObservedCodexEvent,
@@ -330,6 +336,8 @@ export class HostConnection {
   private transport: Transport | null = null;
   private managedChildren = new Set<ReturnType<typeof spawn>>();
   private managedChildErrors = new Map<ReturnType<typeof spawn>, Error>();
+  private managedChildStderr = new Map<ReturnType<typeof spawn>, string>();
+  private managedChildFailureKinds = new Map<ReturnType<typeof spawn>, SshFailureKind>();
   private listeners = new Set<(event: HostEvent) => void>();
   private observedListeners = new Set<ObservedCodexListener>();
   private readonly observedEpoch = crypto.randomUUID();
@@ -637,7 +645,9 @@ export class HostConnection {
     } catch (error) {
       await this.stopManagedChildren();
       const message = (error as Error).message || "connection failed";
-      this.state.status = /auth|login/i.test(message) ? "auth-required" : "offline";
+      const kind = classifyHostError(message, "offline");
+      this.state.status =
+        kind === "auth-required" || kind === "host-key" ? "auth-required" : "offline";
       this.state.error = message;
       this.recordLifecycle(previousStatus, this.state.status, message);
       throw error;
@@ -655,11 +665,14 @@ export class HostConnection {
       onClose: (error?: Error) => {
         if (this.transport === transport) {
           const prior = this.state.status;
-          this.state.status = "offline";
-          this.state.error = error?.message ?? "connection closed";
+          const message = error?.message ?? "connection closed";
+          const kind = classifyHostError(message, "offline");
+          this.state.status =
+            kind === "auth-required" || kind === "host-key" ? "auth-required" : "offline";
+          this.state.error = message;
           this.state.lastErrorAt = Date.now();
-          this.state.errorKind = classifyHostError(error ?? this.state.error, this.state.status);
-          this.recordLifecycle(prior, "offline", this.state.error);
+          this.state.errorKind = kind;
+          this.recordLifecycle(prior, this.state.status, this.state.error);
           try {
             if (getHost(this.host.userId, this.host.id)) {
               markHostTurnActivityUnknown(this.host.userId, this.host.id);
@@ -717,7 +730,9 @@ export class HostConnection {
       this.recordLifecycle(previousStatus, "online", null);
     } catch (error) {
       const message = (error as Error).message || "initialize failed";
-      this.state.status = /auth|login/i.test(message) ? "auth-required" : "offline";
+      const kind = classifyHostError(message, "offline");
+      this.state.status =
+        kind === "auth-required" || kind === "host-key" ? "auth-required" : "offline";
       this.state.error = message;
       this.recordLifecycle(previousStatus, this.state.status, message);
       this.detachTransport(transport);
@@ -852,12 +867,19 @@ export class HostConnection {
   private trackManagedChild(child: ReturnType<typeof spawn>): void {
     this.managedChildren.add(child);
     child.once("error", (error) => this.managedChildErrors.set(child, error));
+    child.stderr?.on("data", (chunk: Buffer | string) => {
+      const current = this.managedChildStderr.get(child) ?? "";
+      this.managedChildStderr.set(
+        child,
+        (current + String(chunk)).slice(-SSH_DIAGNOSTIC_MAX_CHARS),
+      );
+    });
     child.once("close", () => {
+      const kind = classifySshFailure(this.managedChildStderr.get(child));
+      this.managedChildStderr.delete(child);
+      if (kind) this.managedChildFailureKinds.set(child, kind);
       if (!this.managedChildren.delete(child)) return;
       this.transport?.close();
-    });
-    child.stderr?.on("data", () => {
-      /* SSH and Codex diagnostics stay out of the API response and logs. */
     });
   }
 
@@ -866,6 +888,10 @@ export class HostConnection {
     const error = this.managedChildErrors.get(child);
     if (error) throw new Error(`${label} failed: ${error.message}`);
     if (child.exitCode !== null || child.signalCode || child.killed) {
+      const kind =
+        this.managedChildFailureKinds.get(child) ??
+        classifySshFailure(this.managedChildStderr.get(child));
+      if (kind) throw new Error(sshFailureMessage(kind));
       throw new Error(`${label} exited with code ${child.exitCode}`);
     }
   }
@@ -896,6 +922,8 @@ export class HostConnection {
       })));
       this.managedChildren.clear();
       this.managedChildErrors.clear();
+      this.managedChildStderr.clear();
+      this.managedChildFailureKinds.clear();
       if (this.host.config.kind === "ssh") {
         await Promise.all(remoteCleanups.map((entry) => this.cleanupRemote(entry)));
       }

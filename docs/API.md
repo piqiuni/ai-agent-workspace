@@ -182,12 +182,22 @@ CSP, or Relay state.
 
 ```ts
 type RemoteEntryDescriptor = {
-  revision: 'remote-entry-v1';
+  revision: 'remote-entry-v2';
   readOnly: true;
   gateway: {
     host: string;
     port: number;
     exposure: 'loopback' | 'all_interfaces' | 'specific_address';
+  };
+  boundary: {
+    deploymentMode: 'loopback' | 'lan-http' | 'https-proxy' | 'tunnel' | 'unknown';
+    bindMode: 'loopback' | 'non-loopback';
+    scheme: 'http' | 'https' | 'unknown';
+    forwardedProto: 'http' | 'https' | null;
+    trustedProxies: boolean;
+    csrfEnforced: boolean;
+    cspSet: boolean;
+    secureCookie: boolean;
   };
   entrypoints: {
     browser: 'same_spa';
@@ -214,8 +224,15 @@ type RemoteEntryDescriptor = {
 
 The descriptor records the current implementation rather than a release
 promise. `exposure` classifies `HOST` as loopback, all interfaces, or a
-specific address. Non-loopback binds, non-Secure cookies, missing CSRF, and
-missing CSP produce explicit warnings. No Relay is created or joined.
+specific address. `boundary.deploymentMode` is derived per request from the
+bind, the socket protocol, and normalized `X-Forwarded-Proto` /
+`X-Forwarded-Host` headers; it is observational and never accepted from query
+or body input. `forwardedProto` is reported without raw headers, and
+`trustedProxies` reflects whether Express trusts proxy headers. The session
+cookie remains non-Secure, so `secureCookie` is false even behind TLS.
+Non-loopback binds, LAN HTTP transport, non-Secure cookies, missing CSRF, and
+missing CSP produce explicit warnings. No Relay is created or joined, and the
+descriptor does not open a public port or enable a deployment mode.
 
 ### Device pairing intent
 
@@ -381,13 +398,14 @@ read-only probe.
 `errorKind: "auth-required"` also covers an explicit WebSocket HTTP 401 upgrade
 and stable OpenSSH authentication failures (`Permission denied (...)`,
 `Authentication failed`, `Too many authentication failures`). SSH stderr for the
-stdio proxy transport is read only for that classification, bounded in memory,
-and never stored or returned; the public error is the fixed
-`ssh authentication failed`. WS auth errors use the fixed
+stdio proxy and managed-websocket transports is read only for that
+classification, bounded in memory, stripped of ANSI escapes, and never stored
+or returned; the public errors are the fixed `ssh authentication failed` and
+`ssh host key verification failed`. WS auth errors use the fixed
 `websocket authentication failed`, without the URL or upgrade text. 403 and
-generic network failures remain `unreachable`. Managed-websocket SSH startup
-failure still does not capture SSH stderr and remains conservatively
-`unreachable`.
+generic network failures remain `unreachable`. Unknown or changed SSH host keys
+surface `errorKind: "host-key"` with an actionable fixed detail while the Host
+lifecycle status remains `auth-required`.
 
 ### Host lifecycle history
 
@@ -560,7 +578,8 @@ server-side paths. A disabled Host still returns `409` (see above).
 
 | `kind` | Meaning |
 | --- | --- |
-| `auth-required` | Provider or SSH layer requires login |
+| `auth-required` | Provider or SSH layer requires authentication |
+| `host-key` | SSH host key is unknown, changed, or failed verification |
 | `unreachable` | Endpoint refused, closed, or could not be reached |
 | `timeout` | Connection or initialization exceeded its deadline |
 | `cli-missing` | Codex CLI or binary was not found on the Host |
@@ -569,7 +588,13 @@ server-side paths. A disabled Host still returns `409` (see above).
 
 ```json
 // success
-{ "ok": true, "detail": "0.172.0", "codexVersion": "0.172.0", "latencyMs": 42 }
+{
+  "ok": true,
+  "detail": "0.172.0",
+  "codexVersion": "0.172.0",
+  "latencyMs": 42,
+  "lastErrorAt": null
+}
 
 // diagnostic failure (HTTP 200)
 {
@@ -577,13 +602,17 @@ server-side paths. A disabled Host still returns `409` (see above).
   "detail": "host could not be reached",
   "latencyMs": 42,
   "code": "upstream_failed",
-  "kind": "unreachable"
+  "kind": "unreachable",
+  "lastErrorAt": 1770000000000
 }
 ```
 
 Probe is a read-only diagnostic and is excluded from idempotent write
 handling; it never replays a cached probe result. `Host.error` in listings is
 path-redacted for the same reason.
+
+`lastErrorAt` is the time of the failed attempt that produced this result. It
+stays `null` on a first successful probe and is never advanced by a replay.
 
 ### Host state timestamps
 
@@ -598,15 +627,15 @@ Host listings expose connection truthfulness alongside `status`:
   established transport closes, and cleared on a successful handshake.
 
 `errorKind` uses the same stable vocabulary as the Host probe (`auth-required`,
-`unreachable`, `timeout`, `cli-missing`, `protocol-error`, `internal`). It is
-`null` while healthy. These fields describe observed state only; the Gateway
-does not run a background retry loop, so an idle Host shows its last result
-rather than a live re-check.
+`host-key`, `unreachable`, `timeout`, `cli-missing`, `protocol-error`,
+`internal`). It is `null` while healthy. These fields describe observed state
+only; the Gateway does not run a background retry loop, so an idle Host shows
+its last result rather than a live re-check.
 
-SSH proxy classification reads bounded stderr only to recognize stable OpenSSH
-authentication text and returns the fixed `ssh authentication failed`; raw
-stderr is never exposed. Managed-websocket SSH startup still does not capture
-stderr and remains conservatively `unreachable`.
+SSH transport classification reads a bounded stderr tail only to recognize
+stable OpenSSH authentication or host-key text and returns a fixed message; raw
+stderr is never exposed or persisted. Managed-websocket SSH startup captures the
+same bounded tail from its server and tunnel processes.
 
 Telemetry is read-only and cached by the Gateway for 15 seconds. Local Hosts
 use the Gateway process's OS metrics; SSH Hosts run a bounded read-only

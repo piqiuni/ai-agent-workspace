@@ -16,6 +16,9 @@ import { useT } from '../../i18n/store';
 export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
   const { t } = useT();
   const admin = snapshot.user.role === 'admin';
+  const remoteEntryView = snapshot.remoteEntry
+    ? describeRemoteEntryView(snapshot.remoteEntry, t)
+    : null;
   return (
     <>
       <section className="settings-section" data-settings-section="device-pairing">
@@ -90,10 +93,10 @@ export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
           <h3 className="settings-section-title">{t('settings.section.remoteEntry')}</h3>
           <span className="settings-section-count">{t('settings.security.readOnly')}</span>
         </div>
-        {snapshot.remoteEntry ? (
+        {remoteEntryView ? (
           <>
             <div className="remote-entry-list">
-              {describeRemoteEntryView(snapshot.remoteEntry, t).rows.map((row) => (
+              {remoteEntryView.rows.map((row) => (
                 <div className="remote-entry-row" key={row.label}>
                   <span className="remote-entry-label">{row.label}</span>
                   <span
@@ -106,9 +109,10 @@ export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
                 </div>
               ))}
             </div>
-            {snapshot.remoteEntry.warnings.length > 0 ? (
+            <p className="settings-note">{remoteEntryView.action}</p>
+            {remoteEntryView.warnings.length > 0 ? (
               <ul className="remote-entry-warnings">
-                {snapshot.remoteEntry.warnings.map((warning) => (
+                {remoteEntryView.warnings.map((warning) => (
                   <li key={warning}>{warning}</li>
                 ))}
               </ul>

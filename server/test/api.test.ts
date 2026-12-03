@@ -405,6 +405,16 @@ test("api", async (t) => {
   const remoteEntryBody = remoteEntry.body as {
     readOnly: boolean;
     gateway: { host: string; port: number; exposure: string };
+    boundary: {
+      deploymentMode: string;
+      bindMode: string;
+      scheme: string;
+      forwardedProto: string | null;
+      trustedProxies: boolean;
+      csrfEnforced: boolean;
+      cspSet: boolean;
+      secureCookie: boolean;
+    };
     session: { secure: boolean; cookieName: string };
     csrf: { status: string };
     csp: { status: string };
@@ -417,6 +427,16 @@ test("api", async (t) => {
     host: "127.0.0.1",
     port: PORT,
     exposure: "loopback",
+  });
+  assert.deepEqual(remoteEntryBody.boundary, {
+    deploymentMode: "loopback",
+    bindMode: "loopback",
+    scheme: "http",
+    forwardedProto: null,
+    trustedProxies: false,
+    csrfEnforced: false,
+    cspSet: false,
+    secureCookie: false,
   });
   assert.equal(remoteEntryBody.session.cookieName, "ch_session");
   assert.equal(remoteEntryBody.session.secure, false);
@@ -2736,7 +2756,11 @@ test("api", async (t) => {
   assert.equal((authProbe.body as { kind: string }).kind, "auth-required");
   assert.equal(
     (authProbe.body as { detail: string }).detail,
-    "provider requires login",
+    "provider or SSH authentication required",
+  );
+  assert.equal(
+    typeof (authProbe.body as { lastErrorAt?: number | null }).lastErrorAt,
+    "number",
   );
   const authHostList = await call("/api/hosts");
   const authDescription = (authHostList.body as {
@@ -2796,8 +2820,12 @@ test("api", async (t) => {
   assert.equal(unauthorizedProbe.status, 200);
   assert.equal((unauthorizedProbe.body as { kind: string }).kind, "auth-required");
   assert.equal(
+    typeof (unauthorizedProbe.body as { lastErrorAt?: number | null }).lastErrorAt,
+    "number",
+  );
+  assert.equal(
     (unauthorizedProbe.body as { detail: string }).detail,
-    "provider requires login",
+    "provider or SSH authentication required",
   );
   const unauthorizedDescription = (await call("/api/hosts").then(
     (result) => result.body as {
@@ -2835,6 +2863,10 @@ test("api", async (t) => {
   assert.equal((unreachableProbe.body as { code: string }).code, "upstream_failed");
   assert.equal((unreachableProbe.body as { kind: string }).kind, "unreachable");
   assert.equal((unreachableProbe.body as { detail: string }).detail, "host could not be reached");
+  assert.equal(
+    typeof (unreachableProbe.body as { lastErrorAt?: number | null }).lastErrorAt,
+    "number",
+  );
   const unreachableList = await call("/api/hosts");
   const unreachableDescription = (unreachableList.body as {
     hosts: Array<{

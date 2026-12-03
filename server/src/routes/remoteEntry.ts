@@ -5,7 +5,13 @@ import { describeRemoteEntry } from "../remoteEntry.js";
 
 export const remoteEntryRouter = express.Router();
 
-remoteEntryRouter.get("/", requireUser, (_req: Request, res: Response) => {
+function firstHeader(req: Request, name: string): string | null {
+  const value = req.headers[name];
+  if (value === undefined) return null;
+  return String(value).split(",")[0]?.trim() || null;
+}
+
+remoteEntryRouter.get("/", requireUser, (req: Request, res: Response) => {
   res.setHeader("Cache-Control", "no-store");
   res.json(
     describeRemoteEntry({
@@ -13,6 +19,12 @@ remoteEntryRouter.get("/", requireUser, (_req: Request, res: Response) => {
       port: env.port,
       sessionTtlMs: env.sessionTtlMs,
       configuredSecurityMode: env.remoteSecurityMode,
+      request: {
+        protocol: req.protocol,
+        forwardedProto: firstHeader(req, "x-forwarded-proto"),
+        forwardedHost: firstHeader(req, "x-forwarded-host"),
+        trustedProxies: req.app.get("trust proxy") !== false,
+      },
     }),
   );
 });

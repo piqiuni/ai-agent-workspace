@@ -57,6 +57,7 @@ const TELEMETRY_LABELS: Record<HostTelemetry['status'], MessageKey> = {
 const PROBE_KIND_LABELS: Record<NonNullable<ProbeResult['kind']>, MessageKey> = {
   disabled: 'dialog.host.probeKindDisabled',
   'auth-required': 'dialog.host.probeKindLoginRequired',
+  'host-key': 'dialog.host.probeKindHostKey',
   unreachable: 'dialog.host.probeKindUnreachable',
   timeout: 'dialog.host.probeKindTimeout',
   'cli-missing': 'dialog.host.probeKindCliMissing',
@@ -211,12 +212,16 @@ export function HostDialog({
           ...savedHost,
           status: result.ok
             ? 'online'
-            : result.kind === 'auth-required'
+            : result.kind === 'auth-required' || result.kind === 'host-key'
               ? 'auth-required'
               : 'offline',
           serverVersion: result.codexVersion ?? savedHost.serverVersion,
           lastSeenAt: result.ok ? Date.now() : savedHost.lastSeenAt,
           error: result.ok ? null : result.detail,
+          errorKind: result.ok ? null : result.kind,
+          lastErrorAt: result.ok
+            ? savedHost.lastErrorAt
+            : result.lastErrorAt ?? Date.now(),
         };
         setSavedHost(updated);
         onSaved(updated);

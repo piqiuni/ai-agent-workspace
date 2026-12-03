@@ -101,6 +101,8 @@ export const dialogs = {
   'dialog.approval.hostProblemOffline': 'Host is offline; approval status is unknown.',
   'dialog.approval.hostProblemAuthRequired':
     'Host requires authentication; approval status is unknown.',
+  'dialog.approval.hostProblemHostKey':
+    'SSH host key verification failed; update known_hosts, then reconnect. Approval status is unknown.',
   'dialog.approval.hostProblemDisabled': 'Host is disabled; approval status is unknown.',
   'dialog.approval.hostProblemUnobserved':
     'Host has not been observed online; approval status is unknown.',
@@ -109,9 +111,12 @@ export const dialogs = {
   'dialog.approval.history.checking': 'Checking Host history',
   'dialog.approval.history.empty': 'No Host failures or recoveries recorded',
   'dialog.approval.history.loginRequired': 'Login required',
+  'dialog.approval.history.hostKey': 'Host key verification failed',
   'dialog.approval.history.offline': 'Offline',
   'dialog.approval.history.recovered': 'Recovered',
   'dialog.approval.history.providerLogin': 'Provider requires login',
+  'dialog.approval.history.hostKeyDetail':
+    'SSH host key verification failed; update known_hosts, then reconnect.',
   'dialog.approval.history.unreachable': 'Host could not be reached',
   'dialog.approval.history.timeout': 'Host did not respond before the deadline',
   'dialog.approval.history.cliMissing': 'Codex CLI was not found on the Host',
@@ -120,6 +125,7 @@ export const dialogs = {
   'dialog.approval.history.restored': 'Host connection restored',
   'dialog.approval.history.reconnectDisabled': 'Host is disabled',
   'dialog.approval.history.reconnectAuthRequired': 'Login is still required',
+  'dialog.approval.history.reconnectHostKey': 'SSH host key verification still fails',
   'dialog.approval.history.reconnectTimeout': 'Host did not respond',
   'dialog.approval.history.reconnectCliMissing': 'Codex CLI is missing on the Host',
   'dialog.approval.history.reconnectProtocolError': 'Provider rejected the connection',
@@ -285,6 +291,7 @@ export const dialogs = {
   'dialog.host.telemetryError': 'Error',
   'dialog.host.probeKindDisabled': 'Disabled',
   'dialog.host.probeKindLoginRequired': 'Login required',
+  'dialog.host.probeKindHostKey': 'Host key verification failed',
   'dialog.host.probeKindUnreachable': 'Unreachable',
   'dialog.host.probeKindTimeout': 'Timed out',
   'dialog.host.probeKindCliMissing': 'CLI missing',

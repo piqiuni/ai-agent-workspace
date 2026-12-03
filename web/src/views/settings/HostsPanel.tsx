@@ -80,7 +80,7 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
               const metrics = resourceMetrics(sample ?? null, t);
               const telemetryStatus = effectiveTelemetryStatus(sample);
               const probe = probeSummary(snapshot.probes[host.id] ?? null, t);
-              const trouble = hostTrouble(current);
+              const trouble = hostTrouble(current, t);
               return (
                 <div
                   className={`host-item${enabled ? '' : ' host-item--off'}`}

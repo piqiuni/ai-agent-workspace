@@ -15,14 +15,48 @@ import {
 
 export type RemoteEntryExposure = BindExposure;
 
+export type RemoteDeploymentMode =
+  | "loopback"
+  | "lan-http"
+  | "https-proxy"
+  | "tunnel"
+  | "unknown";
+export type RemoteBindMode = "loopback" | "non-loopback";
+export type RemoteScheme = "http" | "https" | "unknown";
+export type RemoteForwardedProto = "http" | "https" | null;
+
+/**
+ * Request context is supplied by the route from Express's socket-observed
+ * protocol and normalized proxy headers. It is never accepted from a query
+ * parameter or request body.
+ */
+export interface RemoteEntryRequestContext {
+  protocol?: string;
+  forwardedProto?: string | null;
+  forwardedHost?: string | null;
+  trustedProxies?: boolean;
+}
+
+export interface RemoteEntryBoundary {
+  deploymentMode: RemoteDeploymentMode;
+  bindMode: RemoteBindMode;
+  scheme: RemoteScheme;
+  forwardedProto: RemoteForwardedProto;
+  trustedProxies: boolean;
+  csrfEnforced: boolean;
+  cspSet: boolean;
+  secureCookie: boolean;
+}
+
 export interface RemoteEntryDescriptor {
-  revision: "remote-entry-v1";
+  revision: "remote-entry-v2";
   readOnly: true;
   gateway: {
     host: string;
     port: number;
     exposure: RemoteEntryExposure;
   };
+  boundary: RemoteEntryBoundary;
   entrypoints: {
     browser: "same_spa";
     mobile: "responsive_same_spa";
@@ -61,14 +95,53 @@ export interface RemoteEntryInput {
   sessionTtlMs: number;
   /** Value from CODEX_HUB_REMOTE_SECURITY_MODE; non-loopback binds override it. */
   configuredSecurityMode?: RemoteSecurityMode;
+  request?: RemoteEntryRequestContext;
 }
 
 export { classifyBindExposure };
+
+function normalizeProtocol(value: string | null | undefined): RemoteScheme {
+  const first = (String(value ?? "").split(",")[0] ?? "").trim().toLowerCase();
+  return first === "http" || first === "https" ? first : "unknown";
+}
+
+function normalizeForwardedProto(value: string | null | undefined): RemoteForwardedProto {
+  const first = (String(value ?? "").split(",")[0] ?? "").trim().toLowerCase();
+  return first === "http" || first === "https" ? first : null;
+}
+
+export function deriveDeploymentMode(input: {
+  exposure: BindExposure;
+  scheme: RemoteScheme;
+  forwardedProto: RemoteForwardedProto;
+  forwardedHost?: string | null;
+}): RemoteDeploymentMode {
+  if (input.scheme === "unknown") return "unknown";
+  if (input.scheme === "http") {
+    return input.exposure === "loopback" ? "loopback" : "lan-http";
+  }
+  // The Gateway does not terminate TLS itself. An edge proxy that also presents
+  // a forwarded hostname is reported as a tunnel; otherwise the safer generic
+  // label is an HTTPS reverse proxy.
+  if (input.forwardedProto === "https" && String(input.forwardedHost ?? "").trim()) {
+    return "tunnel";
+  }
+  return "https-proxy";
+}
 
 export function describeRemoteEntry(input: RemoteEntryInput): RemoteEntryDescriptor {
   const exposure = classifyBindExposure(input.host);
   const securityMode =
     exposure === "loopback" ? input.configuredSecurityMode ?? "loopback-dev" : "remote-secure";
+  const forwardedProto = normalizeForwardedProto(input.request?.forwardedProto);
+  const scheme =
+    forwardedProto ?? normalizeProtocol(input.request?.protocol);
+  const deploymentMode = deriveDeploymentMode({
+    exposure,
+    scheme,
+    forwardedProto,
+    forwardedHost: input.request?.forwardedHost,
+  });
   const warnings: string[] = [];
 
   if (exposure !== "loopback") {
@@ -89,14 +162,35 @@ export function describeRemoteEntry(input: RemoteEntryInput): RemoteEntryDescrip
       "Remote-secure requires HTTPS or a trusted tunnel for transport protection; the CSRF cookie's Secure attribute follows the actual request scheme.",
     );
   }
+  if (deploymentMode === "lan-http") {
+    warnings.push(
+      "This request used plain HTTP LAN transport. Session and CSRF cookies are not encrypted and a network observer can replay the session.",
+    );
+  }
+  if (deploymentMode === "https-proxy" || deploymentMode === "tunnel") {
+    warnings.push(
+      "TLS is terminated by a reverse proxy or tunnel. HSTS, certificates, and edge access logs are owned by that layer, not by the Gateway.",
+    );
+  }
 
   return {
-    revision: "remote-entry-v1",
+    revision: "remote-entry-v2",
     readOnly: true,
     gateway: {
       host: input.host,
       port: input.port,
       exposure,
+    },
+    boundary: {
+      deploymentMode,
+      bindMode: exposure === "loopback" ? "loopback" : "non-loopback",
+      scheme,
+      forwardedProto,
+      trustedProxies: input.request?.trustedProxies === true,
+      csrfEnforced: securityMode === "remote-secure",
+      cspSet: securityMode === "remote-secure",
+      // ch_session deliberately remains non-Secure so LAN HTTP stays usable.
+      secureCookie: false,
     },
     entrypoints: {
       browser: "same_spa",

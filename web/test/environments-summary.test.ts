@@ -112,6 +112,14 @@ test('probe summaries distinguish reachable, disabled and failure kinds', () => 
   });
   assert.equal(auth?.tone, 'bad');
   assert.equal(auth?.label, 'Login required');
+
+  const hostKey = probeSummary({
+    ok: false,
+    detail: 'SSH host key verification failed',
+    kind: 'host-key',
+  });
+  assert.equal(hostKey?.tone, 'bad');
+  assert.equal(hostKey?.label, 'Host key verification failed');
 });
 
 test('host trouble ignores disabled hosts and truncates long errors', () => {
@@ -119,6 +127,10 @@ test('host trouble ignores disabled hosts and truncates long errors', () => {
   assert.equal(hostTrouble(host('b', 'online')), null);
   assert.deepEqual(hostTrouble(host('c', 'offline', { errorKind: 'unreachable' })), {
     label: 'unreachable',
+    detail: '',
+  });
+  assert.deepEqual(hostTrouble(host('e', 'auth-required', { errorKind: 'host-key' })), {
+    label: 'Host key verification failed',
     detail: '',
   });
   const long = hostTrouble(host('d', 'offline', { error: 'x'.repeat(400) }));

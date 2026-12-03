@@ -1,9 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ApprovalDecision, ApprovalEvent, MediaRef } from '../lib/api';
 import type { TranscriptStore, TurnView } from '../lib/transcriptStore';
 import { ApprovalRow, TranscriptItem } from './TranscriptItem';
 import { EmptyState } from './ui';
 import { useT } from '../i18n/store';
+import { useTranscriptWindow } from '../views/console/useTranscriptWindow';
+
+const TRANSCRIPT_PAGE_ROWS = 80;
+const EAGER_MEDIA_ROWS = 12;
+
+function isLiveTurn(status: string): boolean {
+  return /in[\s_-]?progress|running|wait|pending|active/i.test(status);
+}
 
 export function Transcript({
   structure,
@@ -45,6 +53,48 @@ export function Transcript({
   };
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const followBottom = useRef(true);
+  const window = useTranscriptWindow(structure, TRANSCRIPT_PAGE_ROWS);
+  const eagerMediaIds = new Set(
+    window.rows
+      .filter((_, index) => window.start + index >= window.total - EAGER_MEDIA_ROWS)
+      .map((row) => row.itemId),
+  );
+  const pendingAnchor = useRef<{ itemId: string; top: number } | null>(null);
+
+  const findRow = (itemId: string): HTMLElement | null => {
+    const node = scrollRef.current;
+    if (!node) return null;
+    for (const candidate of node.querySelectorAll<HTMLElement>('[data-transcript-item]')) {
+      if (candidate.dataset.transcriptItem === itemId) return candidate;
+    }
+    return null;
+  };
+
+  const loadOlder = () => {
+    const node = scrollRef.current;
+    const first = window.rows[0]?.itemId;
+    if (node && first) {
+      const row = findRow(first);
+      if (row) {
+        pendingAnchor.current = {
+          itemId: first,
+          top: row.getBoundingClientRect().top,
+        };
+      }
+    }
+    followBottom.current = false;
+    window.loadOlder();
+  };
+
+  // Prepending older rows must not move the row the reader was looking at.
+  useLayoutEffect(() => {
+    const pending = pendingAnchor.current;
+    if (!pending || !scrollRef.current) return;
+    pendingAnchor.current = null;
+    const row = findRow(pending.itemId);
+    if (!row) return;
+    scrollRef.current.scrollTop += row.getBoundingClientRect().top - pending.top;
+  }, [window.start, window.end]);
 
   // Opening a session should land on the newest message, and replies that
   // stream in while the reader is already at the bottom keep following it.
@@ -55,8 +105,9 @@ export function Transcript({
       followBottom.current = true;
       return;
     }
+    if (window.hiddenNewer > 0 && followBottom.current) window.latest();
     if (followBottom.current) node.scrollTop = node.scrollHeight;
-  }, [structure]);
+  }, [structure, window.hiddenNewer]);
 
   if (structure.length === 0 && approvals.length === 0) {
     return (
@@ -68,14 +119,14 @@ export function Transcript({
 
   return (
     <div className="transcript-frame">
-      {structure.length > 3 ? (
+      {window.turns.length > 3 ? (
         <div className="transcript-jump">
-          {structure.map((turn, index) => (
+          {window.turns.map((turn) => (
             <button
               type="button"
               key={turn.id}
-              aria-label={t('console.transcript.jump', { index: index + 1 })}
-              title={t('console.transcript.turn', { index: index + 1 })}
+              aria-label={t('console.transcript.jump', { index: turn.turnIndex + 1 })}
+              title={t('console.transcript.turn', { index: turn.turnIndex + 1 })}
               onClick={() => {
                 const target = document.getElementById(`turn-${turn.id}`);
                 target?.scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -95,15 +146,33 @@ export function Transcript({
         }}
       >
         <div className="transcript-body">
-        {structure.map((turn) => (
+        {window.hiddenOlder > 0 ? (
+          <div className="transcript-window-bar">
+            <button
+              type="button"
+              className="show-more"
+              onClick={loadOlder}
+              title={t('console.transcript.loadOlder', {
+                count: Math.min(TRANSCRIPT_PAGE_ROWS, window.hiddenOlder),
+                hidden: window.hiddenOlder,
+              })}
+            >
+              <span>{t('console.transcript.loadOlder', {
+                count: Math.min(TRANSCRIPT_PAGE_ROWS, window.hiddenOlder),
+                hidden: window.hiddenOlder,
+              })}</span>
+            </button>
+          </div>
+        ) : null}
+        {window.turns.map((turn) => (
           <section className="turn" id={`turn-${turn.id}`} key={turn.id}>
             {(() => {
-              const expanded = showActivity || expandedTurns.has(turn.id);
-              const hidden = turn.itemIds.filter((itemId) => {
+              const expanded = showActivity || expandedTurns.has(turn.view.id);
+              const hidden = turn.view.itemIds.filter((itemId) => {
                 const item = store.getItem(itemId);
                 return item && isActivityItem(item.type) && !isToolUsageItem(item.type);
               });
-              const toolCount = turn.itemIds.filter((itemId) => {
+              const toolCount = turn.view.itemIds.filter((itemId) => {
                 const item = store.getItem(itemId);
                 return item && isToolUsageItem(item.type);
               }).length;
@@ -114,7 +183,7 @@ export function Transcript({
                     <button
                       type="button"
                       className="activity-fold"
-                      onClick={() => toggleTurn(turn.id)}
+                      onClick={() => toggleTurn(turn.view.id)}
                     >
                       {t('console.transcript.activityCount', { count: hidden.length })}
                       <span aria-hidden="true">·</span>
@@ -127,12 +196,12 @@ export function Transcript({
                     <button
                       type="button"
                       className="activity-fold turn-tools-fold"
-                      aria-pressed={!collapsedTools.has(turn.id)}
-                      onClick={() => toggleTools(turn.id)}
+                      aria-pressed={!collapsedTools.has(turn.view.id)}
+                      onClick={() => toggleTools(turn.view.id)}
                     >
                       {t('console.transcript.toolCount', { count: toolCount })}
                       <span aria-hidden="true">·</span>
-                      {collapsedTools.has(turn.id)
+                      {collapsedTools.has(turn.view.id)
                         ? t('console.transcript.showTools')
                         : t('console.transcript.hideTools')}
                     </button>
@@ -145,8 +214,8 @@ export function Transcript({
                 .filter((itemId) => {
                   const item = store.getItem(itemId);
                   if (!item) return true;
-                  if (isToolUsageItem(item.type)) return !collapsedTools.has(turn.id);
-                  if (showActivity || expandedTurns.has(turn.id)) return true;
+                  if (isToolUsageItem(item.type)) return !collapsedTools.has(turn.view.id);
+                  if (showActivity || expandedTurns.has(turn.view.id)) return true;
                   return !isActivityItem(item.type);
                 })
                 .map((itemId) => (
@@ -156,6 +225,10 @@ export function Transcript({
                     store={store}
                     onOpenFile={onOpenFile}
                     onOpenMedia={onOpenMedia}
+                    eagerMedia={
+                      isLiveTurn(turn.view.status) ||
+                      eagerMediaIds.has(itemId)
+                    }
                   />
                 ))}
             </div>
@@ -170,6 +243,24 @@ export function Transcript({
             onDecision={(decision) => onApprovalDecision(approval, decision)}
           />
         ))}
+        {window.hiddenNewer > 0 ? (
+          <div className="transcript-window-bar transcript-window-bar--newer">
+            <button
+              type="button"
+              className="show-more"
+              onClick={() => {
+                followBottom.current = false;
+                window.loadNewer();
+              }}
+              title={t('console.transcript.loadNewer', { count: window.hiddenNewer })}
+            >
+              <span>{t('console.transcript.loadNewer', { count: window.hiddenNewer })}</span>
+            </button>
+            <button type="button" className="show-more" onClick={window.latest}>
+              <span>{t('console.transcript.latest')}</span>
+            </button>
+          </div>
+        ) : null}
         </div>
       </div>
     </div>

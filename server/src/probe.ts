@@ -3,6 +3,7 @@ import { RpcError } from "./rpc/transport.js";
 export type ProbeKind =
   | "disabled"
   | "auth-required"
+  | "host-key"
   | "unreachable"
   | "timeout"
   | "cli-missing"
@@ -33,18 +34,26 @@ function messageOf(error: unknown): string {
  * those must not reach browser clients. The raw message is only inspected and
  * never returned.
  *
- * SSH failures are deliberately conservative: BatchMode suppresses stderr and
- * ssh exits 255 for both unreachable hosts and authentication failures, so
- * those map to `unreachable` unless the connection state already says
- * `auth-required`.
+ * SSH failures are classified from a bounded stderr tail before a transport
+ * reports its exit code. Host-key failures get their own kind; network, DNS,
+ * refused and timeout failures stay `unreachable`/`timeout`.
  */
 export function classifyProbeFailure(error: unknown, status: string): ProbeFailure {
   const message = messageOf(error);
   if (
-    status === "auth-required" ||
-    /login required|unauthori[sz]ed|authentication failed|permission denied/i.test(message)
+    /host key verification failed|remote host identification has changed|host key for [^\r\n]+ has changed|no [a-z0-9-]+ host key is known for/i.test(
+      message,
+    )
   ) {
-    return { kind: "auth-required", detail: "provider requires login" };
+    return { kind: "host-key", detail: "SSH host key verification failed; verify the host key before reconnecting" };
+  }
+  if (
+    status === "auth-required" ||
+    /login required|unauthori[sz]ed|authentication failed|permission denied \((?:publickey|password|keyboard-interactive|gssapi|hostbased)|permission denied, please try again/i.test(
+      message,
+    )
+  ) {
+    return { kind: "auth-required", detail: "provider or SSH authentication required" };
   }
   if (/timed? ?out|did not become ready/i.test(message)) {
     return { kind: "timeout", detail: "host did not respond before the deadline" };
@@ -65,7 +74,7 @@ export function classifyProbeFailure(error: unknown, status: string): ProbeFailu
     return { kind: "protocol-error", detail: "provider rejected the connection" };
   }
   if (
-    /cannot open|closed before open|not reachable|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|getaddrinfo|is offline|is not connected|connection closed|transport closed|websocket error|connection refused|connection reset|no route to host|network is unreachable|could not resolve hostname|name or service not known|host key verification failed|exited (?:with )?\(?code[= ]255/i.test(
+    /cannot open|closed before open|not reachable|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|getaddrinfo|is offline|is not connected|connection closed|transport closed|websocket error|connection refused|connection reset|no route to host|network is unreachable|could not resolve hostname|name or service not known|exited (?:with )?\(?code[= ]255/i.test(
       message,
     )
   ) {

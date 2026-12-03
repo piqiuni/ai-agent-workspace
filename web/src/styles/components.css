@@ -6258,6 +6258,23 @@ body {
   background: var(--accent-strong);
 }
 
+.transcript-window-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+
+.transcript-window-bar--newer {
+  justify-content: flex-end;
+  margin: 18px 0 0;
+}
+
+.transcript-item {
+  min-width: 0;
+}
+
 .session-title {
   font-size: 13px;
 }
@@ -6354,6 +6371,8 @@ body {
   transform: translateY(-50%);
   gap: 5px;
   max-height: 62%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 8px 5px;
   border: 1px solid var(--line);
   border-radius: 8px;

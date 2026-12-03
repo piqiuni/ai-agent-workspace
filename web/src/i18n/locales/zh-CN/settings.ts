@@ -60,6 +60,7 @@ export const settings = {
   'settings.hosts.probeReachable': '可访问',
   'settings.hosts.probeDisabled': '已禁用',
   'settings.hosts.probeLoginRequired': '需要登录',
+  'settings.hosts.probeHostKey': 'Host 密钥验证失败',
   'settings.hosts.probeUnreachable': '无法访问',
   'settings.hosts.probeTimeout': '超时',
   'settings.hosts.probeCliMissing': '缺少 CLI',
@@ -187,6 +188,23 @@ export const settings = {
   'settings.security.bindLoopback': '仅回环',
   'settings.security.bindAll': '所有接口',
   'settings.security.bindSpecific': '指定地址',
+  'settings.security.entryMode': '入口',
+  'settings.security.scheme': '协议',
+  'settings.security.schemeDirect': '直接',
+  'settings.security.schemeForwarded': '代理头',
+  'settings.security.modeLoopback': '回环开发',
+  'settings.security.modeLanHttp': '局域网 HTTP',
+  'settings.security.modeHttpsProxy': 'HTTPS 反向代理',
+  'settings.security.modeTunnel': 'TLS 隧道',
+  'settings.security.modeUnknown': '未知',
+  'settings.security.actionLoopback':
+    '仅回环可用。手机或公网访问需在前置反向代理或隧道终止 TLS；Gateway 不会自动开放公网端口。',
+  'settings.security.actionLanHttp':
+    '当前为局域网 HTTP。离开可信网络前，请在前置反向代理或隧道终止 TLS。',
+  'settings.security.actionTls':
+    'TLS 由 Gateway 前方的代理或隧道终止；证书、HSTS 和 WebSocket 转发均由该层负责。Gateway 绑定回环时还需显式启用 remote-secure。',
+  'settings.security.actionUnknown':
+    '请确认绑定地址和请求协议；公网访问需要 HTTPS 反向代理或隧道。',
   'settings.security.sessionSecure': 'Secure',
   'settings.security.sessionNotSecure': '非 Secure',
   'settings.security.loadingUsers': '正在加载用户',

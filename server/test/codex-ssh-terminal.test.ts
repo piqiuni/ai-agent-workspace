@@ -19,6 +19,7 @@ const {
   savePathMapping,
 } = await import("../src/db.js");
 const {
+  closeCodexTerminals,
   codexTerminalErrorResponse,
   codexTerminalResponse,
   openCodexTerminal,
@@ -468,6 +469,46 @@ test("a rejected SSH reopen drops the stale session and every temporary director
   assert.equal(fixture.targetCalls(), 3);
   (fresh.process as unknown as FakePty).exit(0);
   removeSshTerminalSpawnDir(fresh.cwd);
+});
+
+test("Gateway shutdown releases every terminal even when one PTY kill throws", async () => {
+  const firstThread = "fixture-shutdown-first";
+  const secondThread = "fixture-shutdown-second";
+  registerManagedCodexInput(managedSshHost, firstThread);
+  registerManagedCodexInput(managedSshHost, secondThread);
+  const firstFixture = stubConnection([sshTarget(41011, "e".repeat(64))], firstThread);
+  const secondFixture = stubConnection([sshTarget(41012, "f".repeat(64))], secondThread);
+
+  const first = await openCodexTerminal(
+    managedSshHost,
+    managedSshHost.userId,
+    firstThread,
+    { ...reopenOptions, connection: firstFixture.connection },
+  );
+  const second = await openCodexTerminal(
+    managedSshHost,
+    managedSshHost.userId,
+    secondThread,
+    { ...reopenOptions, connection: secondFixture.connection },
+  );
+  (first.process as unknown as FakePty).kill = () => {
+    throw new Error("fixture kill failure");
+  };
+
+  closeCodexTerminals();
+  assert.equal(fs.existsSync(first.cwd), false);
+  assert.equal(fs.existsSync(second.cwd), false);
+
+  const reopened = await openCodexTerminal(
+    managedSshHost,
+    managedSshHost.userId,
+    firstThread,
+    { ...reopenOptions, connection: firstFixture.connection },
+  );
+  assert.notEqual(reopened, first, "a shutdown session must not be reused");
+  assert.equal(firstFixture.targetCalls(), 2);
+  (reopened.process as unknown as FakePty).exit(0);
+  removeSshTerminalSpawnDir(reopened.cwd);
 });
 
 test("SSH cleanup budget covers connect plus TERM/KILL and retains unconfirmed identity", async () => {

@@ -285,9 +285,11 @@ export interface ProbeResult {
   latencyMs?: number;
   disabled?: boolean;
   code?: string;
+  lastErrorAt?: number | null;
   kind?:
     | 'disabled'
     | 'auth-required'
+    | 'host-key'
     | 'unreachable'
     | 'timeout'
     | 'cli-missing'

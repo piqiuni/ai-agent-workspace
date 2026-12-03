@@ -613,6 +613,7 @@ hostsRouter.post("/:id/probe", requireUser, async (req: Request, res: Response) 
       latencyMs: 0,
       code: "conflict",
       kind: "disabled",
+      lastErrorAt: null,
     });
     return;
   }
@@ -625,6 +626,7 @@ hostsRouter.post("/:id/probe", requireUser, async (req: Request, res: Response) 
       detail: connection.state.serverVersion || "connected",
       codexVersion: connection.state.serverVersion,
       latencyMs: Date.now() - started,
+      lastErrorAt: connection.state.lastErrorAt,
     });
   } catch (error) {
     // A failed probe is a successful diagnostic answer, not an API error: the
@@ -636,6 +638,7 @@ hostsRouter.post("/:id/probe", requireUser, async (req: Request, res: Response) 
       latencyMs: Date.now() - started,
       code: "upstream_failed",
       kind: failure.kind,
+      lastErrorAt: connection.state.lastErrorAt,
     });
   }
 });

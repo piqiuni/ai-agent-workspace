@@ -130,6 +130,15 @@ test("unknown and offline Hosts are not reported as successfully empty", () => {
     { host: host({ id: "host-unknown", name: "Unknown", status: "unknown" }), requests: [] },
     { host: host({ id: "host-offline", name: "Offline", status: "offline" }), requests: [] },
     { host: host({ id: "host-auth", name: "Auth required", status: "auth-required" }), requests: [] },
+    {
+      host: host({
+        id: "host-key",
+        name: "Changed key",
+        status: "auth-required",
+        errorKind: "host-key",
+      }),
+      requests: [],
+    },
   ]);
 
   assert.equal(inbox.scannedHosts, 0);
@@ -137,6 +146,7 @@ test("unknown and offline Hosts are not reported as successfully empty", () => {
     inbox.problems.map((problem) => problem.message),
     [
       "Host requires authentication; approval status is unknown.",
+      "SSH host key verification failed; verify the host key. Approval status is unknown.",
       "Host is offline; approval status is unknown.",
       "Host has not been observed online; approval status is unknown.",
     ],

@@ -16,6 +16,9 @@ export interface HostHistoryItem {
 const FAILURE_STATUSES = new Set<HostHistoryEvent['status']>(['offline', 'auth-required']);
 
 function failureLabel(event: HostHistoryEvent, t?: Translator['t']): string {
+  if (event.errorKind === 'host-key') {
+    return t ? t('dialog.approval.history.hostKey') : 'Host key verification failed';
+  }
   if (event.status === 'auth-required') {
     return t ? t('dialog.approval.history.loginRequired') : 'Login required';
   }
@@ -23,6 +26,14 @@ function failureLabel(event: HostHistoryEvent, t?: Translator['t']): string {
 }
 
 function failureDetail(event: HostHistoryEvent, t?: Translator['t']): string {
+  if (event.errorKind === 'host-key') {
+    return (
+      event.error ??
+      (t
+        ? t('dialog.approval.history.hostKeyDetail')
+        : 'SSH host key verification failed; verify the host key before reconnecting')
+    );
+  }
   if (event.status === 'auth-required' || event.errorKind === 'auth-required') {
     return (
       event.error ??
@@ -153,6 +164,10 @@ export function reconnectFailureMessage(
       return t
         ? t('dialog.approval.history.reconnectAuthRequired')
         : 'Login is still required';
+    case 'host-key':
+      return t
+        ? t('dialog.approval.history.reconnectHostKey')
+        : 'SSH host key verification still fails';
     case 'timeout':
       return t ? t('dialog.approval.history.reconnectTimeout') : 'Host did not respond';
     case 'cli-missing':

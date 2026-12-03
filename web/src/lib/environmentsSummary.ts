@@ -117,6 +117,7 @@ export function resourceMetrics(
 export const PROBE_KIND_LABELS: Record<string, string> = {
   disabled: 'Disabled',
   'auth-required': 'Login required',
+  'host-key': 'Host key verification failed',
   unreachable: 'Unreachable',
   timeout: 'Timed out',
   'cli-missing': 'CLI missing',
@@ -160,6 +161,8 @@ function probeLabel(
       return t('settings.hosts.probeDisabled');
     case 'auth-required':
       return t('settings.hosts.probeLoginRequired');
+    case 'host-key':
+      return t('settings.hosts.probeHostKey');
     case 'timeout':
       return t('settings.hosts.probeTimeout');
     case 'cli-missing':
@@ -197,12 +200,17 @@ export interface HostTrouble {
   detail: string;
 }
 
-export function hostTrouble(host: Host): HostTrouble | null {
+export function hostTrouble(host: Host, t?: Translator['t']): HostTrouble | null {
   if (host.enabled === false) return null;
   const detail = (host.error ?? '').trim();
   if (!detail && !host.errorKind) return null;
   return {
-    label: host.errorKind || 'error',
+    label:
+      host.errorKind === 'host-key'
+        ? t
+          ? t('settings.hosts.probeHostKey')
+          : 'Host key verification failed'
+        : host.errorKind || 'error',
     detail: detail.length > 160 ? `${detail.slice(0, 157)}...` : detail,
   };
 }

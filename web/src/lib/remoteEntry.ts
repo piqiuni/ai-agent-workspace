@@ -11,6 +11,8 @@ export interface RemoteEntryRow {
 
 export interface RemoteEntryView {
   exposure: string;
+  deploymentMode: RemoteEntryDescriptor['boundary']['deploymentMode'];
+  action: string;
   rows: RemoteEntryRow[];
   warnings: string[];
 }
@@ -28,15 +30,63 @@ export function exposureLabel(
   return t ? t('settings.security.bindSpecific') : 'specific address';
 }
 
+export function deploymentModeLabel(
+  mode: RemoteEntryDescriptor['boundary']['deploymentMode'],
+  t?: Translator['t'],
+): string {
+  if (mode === 'loopback') return t ? t('settings.security.modeLoopback') : 'Loopback dev';
+  if (mode === 'lan-http') return t ? t('settings.security.modeLanHttp') : 'LAN HTTP';
+  if (mode === 'https-proxy') return t ? t('settings.security.modeHttpsProxy') : 'HTTPS proxy';
+  if (mode === 'tunnel') return t ? t('settings.security.modeTunnel') : 'TLS tunnel';
+  return t ? t('settings.security.modeUnknown') : 'Unknown';
+}
+
+function deploymentAction(
+  mode: RemoteEntryDescriptor['boundary']['deploymentMode'],
+  t?: Translator['t'],
+): string {
+  if (mode === 'loopback') {
+    return t
+      ? t('settings.security.actionLoopback')
+      : 'Loopback only. For phone or public access, terminate TLS in a reverse proxy or tunnel; the Gateway does not open a public port.';
+  }
+  if (mode === 'lan-http') {
+    return t
+      ? t('settings.security.actionLanHttp')
+      : 'LAN HTTP only. Before access outside a trusted network, terminate TLS in a reverse proxy or tunnel.';
+  }
+  if (mode === 'https-proxy' || mode === 'tunnel') {
+    return t
+      ? t('settings.security.actionTls')
+      : 'TLS terminates in front of the Gateway. Keep certificates, HSTS, and WebSocket forwarding there, and run remote-secure explicitly when the Gateway binds loopback.';
+  }
+  return t
+    ? t('settings.security.actionUnknown')
+    : 'Confirm the bind address and request scheme. Public access requires an HTTPS reverse proxy or tunnel.';
+}
+
 export function describeRemoteEntryView(
   entry: RemoteEntryDescriptor,
   t?: Translator['t'],
 ): RemoteEntryView {
   const exposure = exposureLabel(entry.gateway.exposure, t);
   const bindTone: RemoteEntryTone = entry.gateway.exposure === 'loopback' ? 'ok' : 'warn';
+  const mode = entry.boundary.deploymentMode;
+  const modeTone: RemoteEntryTone =
+    mode === 'lan-http' || mode === 'unknown' ? 'warn' : mode === 'loopback' ? 'ok' : 'muted';
+  const scheme = entry.boundary.scheme;
+  const schemeKind = entry.boundary.forwardedProto
+    ? t ? t('settings.security.schemeForwarded') : 'proxy header'
+    : t ? t('settings.security.schemeDirect') : 'direct';
+  const schemeText =
+    scheme === 'unknown'
+      ? t ? t('settings.security.modeUnknown') : 'Unknown'
+      : `${scheme} (${schemeKind})`;
 
   return {
     exposure,
+    deploymentMode: mode,
+    action: deploymentAction(mode, t),
     rows: [
       {
         label: t ? t('common.label.bind') : 'Bind',
@@ -47,6 +97,16 @@ export function describeRemoteEntryView(
         label: t ? t('common.label.exposure') : 'Exposure',
         value: exposure,
         tone: bindTone,
+      },
+      {
+        label: t ? t('settings.security.entryMode') : 'Entry',
+        value: deploymentModeLabel(mode, t),
+        tone: modeTone,
+      },
+      {
+        label: t ? t('settings.security.scheme') : 'Scheme',
+        value: schemeText,
+        tone: mode === 'lan-http' || scheme === 'unknown' ? 'warn' : 'ok',
       },
       {
         label: t ? t('common.label.session') : 'Session',

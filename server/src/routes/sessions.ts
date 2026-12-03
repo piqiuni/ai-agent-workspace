@@ -47,18 +47,35 @@ import {
 } from "../hostPathScope.js";
 import { verifyScopedHostRealPath } from "../hostPathRealPath.js";
 import { buildCitationContext, MentionRequestError } from "../mentions.js";
+import { BoundedCache } from "../boundedCache.js";
 
 export const sessionsRouter = express.Router();
 
-const listCache = new Map<string, { at: number; data: unknown }>();
-const projectCache = new Map<string, { at: number; data: unknown }>();
+const SESSION_INDEX_CACHE_ENTRIES = 128;
+const listCache = new BoundedCache<string, { at: number; data: unknown }>({
+  maxEntries: SESSION_INDEX_CACHE_ENTRIES,
+});
+const projectCache = new BoundedCache<string, { at: number; data: unknown }>({
+  maxEntries: SESSION_INDEX_CACHE_ENTRIES,
+});
 
 interface StreamBuffer {
   nextId: number;
   events: Array<{ id: number; raw: string }>;
+  bytes: number;
 }
 
-const streamBuffers = new Map<string, StreamBuffer>();
+const STREAM_BUFFER_LIMITS = {
+  entries: 64,
+  bytes: 4 * 1024 * 1024,
+  events: 200,
+};
+
+const streamBuffers = new BoundedCache<string, StreamBuffer>({
+  maxEntries: STREAM_BUFFER_LIMITS.entries,
+  maxBytes: STREAM_BUFFER_LIMITS.bytes,
+  sizeOf: (buffer) => buffer.bytes + 256,
+});
 
 export function invalidateSessionListCache(userId: string, hostId: string): void {
   listCache.delete(`${userId}:${hostId}`);
@@ -86,7 +103,7 @@ sessionsRouter.use("/:id/sessions/:sid", requireUser, (req: Request, res: Respon
 function streamBuffer(key: string): StreamBuffer {
   const existing = streamBuffers.get(key);
   if (existing) return existing;
-  const created: StreamBuffer = { nextId: 0, events: [] };
+  const created: StreamBuffer = { nextId: 0, events: [], bytes: 0 };
   streamBuffers.set(key, created);
   return created;
 }
@@ -714,7 +731,8 @@ sessionsRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Request
     Connection: "keep-alive",
   });
 
-  const buffer = streamBuffer(`${user.id}:${hostId}:${threadId}`);
+  const bufferKey = `${user.id}:${hostId}:${threadId}`;
+  const buffer = streamBuffer(bufferKey);
   const lastEventId = Number(req.headers["last-event-id"] ?? 0);
   if (Number.isFinite(lastEventId) && lastEventId > 0) {
     for (const entry of buffer.events) {
@@ -728,7 +746,12 @@ sessionsRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Request
     buffer.nextId += 1;
     const raw = `id: ${buffer.nextId}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
     buffer.events.push({ id: buffer.nextId, raw });
-    if (buffer.events.length > 200) buffer.events.shift();
+    buffer.bytes += raw.length;
+    while (buffer.events.length > STREAM_BUFFER_LIMITS.events) {
+      const removed = buffer.events.shift();
+      if (removed) buffer.bytes = Math.max(0, buffer.bytes - removed.raw.length);
+    }
+    streamBuffers.touch(bufferKey);
     res.write(raw);
   };
 

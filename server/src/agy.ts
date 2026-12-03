@@ -8,6 +8,7 @@ import {
 } from "./agents.js";
 import type { SessionSummary, TranscriptItem, TranscriptTurn } from "./sessions.js";
 import { ensureHostEnabled } from "./hostDisabled.js";
+import { BoundedCache } from "./boundedCache.js";
 
 export interface AgyConversation {
   id: string;
@@ -61,7 +62,9 @@ interface AgyState {
 }
 
 const states = new Map<string, AgyState>();
-const listCache = new Map<string, { at: number; conversations: AgyConversation[] }>();
+const listCache = new BoundedCache<string, { at: number; conversations: AgyConversation[] }>({
+  maxEntries: 128,
+});
 const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const AGY_ID_PREFIX = "agy:";

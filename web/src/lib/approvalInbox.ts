@@ -209,6 +209,11 @@ function otherRequestItem(
 }
 
 function hostUnavailableMessage(host: Host, t?: Translator['t']): string {
+  if (host.errorKind === 'host-key') {
+    return t
+      ? t('dialog.approval.hostProblemHostKey')
+      : 'SSH host key verification failed; verify the host key. Approval status is unknown.';
+  }
   switch (host.status) {
     case 'offline':
       return t

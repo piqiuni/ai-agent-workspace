@@ -58,6 +58,15 @@ test('host history classifies stable error kinds without inventing recovery', ()
   assert.equal(items[2]?.detail, 'Provider rejected the connection');
   assert.equal(items[3]?.detail, 'Codex CLI was not found on the Host');
   assert.equal(items[4]?.detail, 'Host did not respond before the deadline');
+
+  const hostKey = buildHostHistory([
+    event({ status: 'auth-required', error: null, errorKind: 'host-key', at: 1 }),
+  ]);
+  assert.equal(hostKey[0]?.label, 'Host key verification failed');
+  assert.equal(
+    hostKey[0]?.detail,
+    'SSH host key verification failed; verify the host key before reconnecting',
+  );
 });
 
 test('host history bounds rows and exposes empty-state text', () => {
@@ -100,6 +109,10 @@ test('only the newest unresolved failure on an enabled Host is reconnectable', (
 test('reconnect feedback distinguishes known failures from generic errors', () => {
   assert.equal(reconnectFailureMessage({ status: 409, code: 'conflict' }), 'Host is disabled');
   assert.equal(reconnectFailureMessage({ kind: 'auth-required' }), 'Login is still required');
+  assert.equal(
+    reconnectFailureMessage({ kind: 'host-key' }),
+    'SSH host key verification still fails',
+  );
   assert.equal(reconnectFailureMessage({ kind: 'unreachable' }), 'Host is still unreachable');
   assert.equal(
     reconnectFailureMessage({ kind: 'unknown' }),
@@ -138,5 +151,9 @@ test('localized Host history covers labels, details and reconnect feedback', () 
   assert.equal(
     reconnectFailureMessage({ status: 409, code: 'conflict' }, tZh),
     'Host 已禁用',
+  );
+  assert.equal(
+    reconnectFailureMessage({ kind: 'host-key' }, tZh),
+    'SSH Host 密钥仍验证失败',
   );
 });

@@ -945,8 +945,16 @@ export function handleClaudeTerminalUpgrade(
 export async function closeClaudeTerminals(): Promise<void> {
   const cleanup: Promise<RemoteCleanupResult>[] = [];
   for (const session of sessions.values()) {
-    session.socket?.close(1001, "Gateway shutting down");
-    session.process?.kill();
+    try {
+      session.socket?.close(1001, "Gateway shutting down");
+    } catch {
+      /* one socket must not prevent the other terminals from being reclaimed */
+    }
+    try {
+      session.process?.kill();
+    } catch {
+      /* remote cleanup below is the authoritative process release */
+    }
     cleanup.push(cleanupRemote(session));
   }
   sessions.clear();
