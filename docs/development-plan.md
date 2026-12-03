@@ -638,6 +638,11 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
   `smoke:agent-lifecycle` 覆盖 local/WSL 与 `--profile` fail-closed；真实
   `zgca_pro6000` 未运行，专用隔离 profile 缺失时继续拒绝 Tier-2。WP4.3 主项
   保持未完成。
+- [x] WP4.3d Agent 平台遥测真值：Agent hello 上报本地 runtime platform 并持久化
+  到 Host config；Windows local runtime 明确返回 `unsupported` 与固定原因，未知
+  平台使用有界 5 秒一次性 Node probe，macOS/其他平台同样 unsupported，Linux
+  路径不变；unsupported 指标保持 null，WP4.5 排除而不按 0 排名。WP4.3 主项
+  仍因真实 Tier-2 未执行而开放。
 - [x] WP4.4 加入低频主机遥测：在线、CPU、内存、磁盘和数据更新时间；GPU 按厂商/驱动能力可选上报。
 - [x] WP4.4a 收敛可信遥测契约：Windows 不伪造 CPU 0%，SSH 采样异步且同 Host 并发去重，错误信息脱敏，非 Linux 明确为 unsupported，客户端显示 fresh/stale/offline/unsupported 与 expiresAt。
 - [x] WP4.4b HostDialog 资源自动刷新：首次读取后按 15 秒周期刷新；请求代次保证
@@ -855,6 +860,7 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
 - [x] WP6.3a-1 Host 生命周期事件历史：真实连接结算时写入 `host_events`，按 Host 保留最新 200 条；`GET /api/hosts/events` 只读返回，不探测、不重试、不把陈旧状态提升为恢复。
 - [x] WP6.3b 手动 Host 重连：只对最新未恢复失败且 enabled 的 Host 显示 Reconnect；复用 `POST /api/hosts/:id/probe`，请求期间禁用动作，成功后刷新 Host 事件与会话索引；不自动重试、不重放审批/委派、不新增后端路由。
 - [x] WP6.3c append-only 操作审计与受控委派取消：`task_operations` 只记录取消动作的 accepted/rejected/outcome_unknown 与稳定 provider code，按用户保留 90 天/1000 条；`GET /api/tasks/:taskId/operations` 当前用户、最新优先且默认 50/上限 200；Task Center 只对 reachable 的运行中委派显示 Stop，确认框默认 Keep running，`cancel_requested` 不二次写 Provider。WP6 与 WP6.3 仍因等待审批/排队消息真源、通用重试未完成而开放。
+- [x] WP6.3d 待审批任务只读投影：`GET /api/tasks` 把当前用户的 live pending approval 按 Host/thread/turn 叠加为 `waiting_approval`/`approval_request`，同 turn 取最新请求；没有 turn activity 时保留稳定的有界合成任务，consume/过期/断开/越权后消失。ACP 权限请求没有 turn ID，继续只存在于收件箱；不伪造 `queued_message`，`allowedActions` 为空。Task Center 仅提供打开既有审批收件箱的只读导航。WP6 与 WP6.3 仍因 `queued_message` 持久真源和通用重试未完成而开放。
 - [ ] WP6.4 提供 Git Diff、文件变更和执行结果的审查视图；远程写入/合并前可人工确认。
 - [x] WP6.4a 只读 delegation Diff 审查视图：复用 `GET /api/delegations/:id` 与 `GET /api/delegations/:id/execution`，展示 execution 状态/权限/Host/Workspace/receipt/patch/cleanup；不提供 execute、cancel、cleanup、merge 或 apply 操作。
 - [x] WP6.4b 人工 merge/apply 只读 preflight：`GET /api/delegations/:id/apply-preflight` 固定 `executionAuthority: "none"`、`applyMode: "manual_confirmation_only"` 与 `requiresHumanConfirmation: true`，重读 Host/Workspace/canonical repo/source branch-commit-clean/receipt branch/worktree registry/ancestry/cleanup，并以 `ready_for_human_confirmation | blocked | outcome_unknown` 与逐项 `checks` 表达；不执行 merge/apply、checkout、reset、push 或 acceptance runner。

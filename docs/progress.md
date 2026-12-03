@@ -10,17 +10,36 @@
 | M3 · 跨 CLI 编排 | In Progress | 只读 `@` 引用、委派审查/队列投影、runtime 合同与受限入口已实现；ACP、真实 Provider event stream、自动调度与 acceptance runner 未接。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 回归：自动发现 141 个测试文件，`npm test` 886/886，主 chunk 434.82 kB 无 >500 kB 警告、typecheck、build（TasksDialog 14.17 kB 懒加载）、`cargo test --lib` 21/21、i18n audit 0 findings 通过；Windows 0.1.48 候选包隔离验收 14/14。
+- 回归：自动发现 141 个测试文件，`npm test` 890/890，主 chunk 435.07 kB 无 >500 kB 警告、typecheck、build（TasksDialog 14.49 kB 懒加载）、`cargo test --lib` 21/21、i18n audit 0 findings 通过；Windows 0.1.48 候选包隔离验收 14/14。
 - 交付：0.1.30 已完成 Program Files 覆盖升级与真机验收；原生安装版中文 UI、双语/主题、项目导入、工具使用、归档恢复、Terminal、SSH 导入、性能与 Quit 均通过；证据见 `artifacts/windows-0.1.30-20261202/installed-acceptance.json`。0.1.44 候选包（MSI `ec1602be…` / NSIS `2e007883…`）已在独立 worktree 构建并 14/14，未做注册安装；该包对应 `23d49ec`，包含 WP9.4e 审阅快照与候选分支。0.1.46 候选包（HEAD `6cc0b06`；MSI 54,198,363 B / SHA-256 `216b737bf56df5fca0c1cabff68a92ba6487718761090d793186aacc93cc9503`；NSIS 33,626,477 B / SHA-256 `e4a9b2b323b2191e646a868171b5606935ae1e7d759571ad6c46f418658b2ed5`）已在独立 worktree 构建，MSI 隔离验收 14/14，未签名、未注册安装。0.1.47 候选包（HEAD `81fb5c2`；MSI 54,203,155 B / SHA-256 `90e4203e7349b9b454a60d7f2857b8acb64f12da805ca820f901776c2d9cbdce`；NSIS 33,650,945 B / SHA-256 `12fd95c5ca92d00cbb5f6ecf2ecde95d115c07356f99655bf1c2c9ec06f67093`）已在独立 worktree 构建，MSI 隔离验收 14/14，未签名、未注册安装。0.1.48 候选包（HEAD `038b1b7`；MSI 54,203,444 B / SHA-256 `afd3d083e7d70808b47a29cd8a8da3383a300636ec0f50dede7fa6f01a83543c`；NSIS 33,647,305 B / SHA-256 `b99d3f64858afd829baee4d987c3d1e9d330daf30e9cb729723f3e1fb4b2b7fb`）已在独立 worktree 构建，MSI 隔离验收 14/14，未签名、未注册安装。
 - 已验收切片：Codex SSH PTY、Claude SSH PTY（WSL 隔离 sshd + 远端 app-server/`ssh -tt`）、跨项目只读 memory index、用户确认的 `PROJECT_MEMORY.md` 写入、PWA 壳、Host config inventory、observer bounded replay。
 - 阻塞：等待用户首轮真机体验反馈；托盘菜单 Quit 已真机验证；
   自定义 `AI_AGENT_WORKSPACE_PORT` 会破坏桌面 IPC；真实外部模型/Tier-2 SSH 仍未验收。
-- 下一步：WP6.3 需可信 `waiting_approval` 与 `queued_message` 事件源；Windows Agent telemetry 与真实 Tier-2（专用隔离 profile）仍待执行；WP3 真实 TUI bracketed-paste 接收继续验收；保持“候选分支不直接 merge”的安全边界。
+- 下一步：WP6.3 的 `queued_message` 仍缺持久事件源；真实 Tier-2（专用隔离 profile）与 WP3 真实 TUI bracketed-paste 接收仍待验收；保持“候选分支不直接 merge”的安全边界。
 - 详情与设计取舍：待办见 [development-plan.md](development-plan.md)，原因见 [docs/adr](adr/)。
 
 ## 最近进度
 
 （以下保留最新 20 条原始记录；更早记录见文末归档。）
+
+- 2026-12-03 WP6.3d 待审批任务只读投影：
+  - `GET /api/tasks` 将当前用户的 live pending approval 按 Host/thread/turn
+    叠加到既有 turn 任务，状态为 `waiting_approval`、来源
+    `approval_request`；同 turn 取最新请求，无 turn activity 时保留有界合成
+    任务，consume/过期/断开/越权后消失。
+  - ACP 权限请求没有 turn ID，继续只存在于审批收件箱；不伪造
+    `queued_message`，任务动作保持空数组。Task Center 仅提供进入审批收件箱的
+    只读导航，不新增审批或写入路由。
+  - 回归 141 文件 890/890；typecheck、build（主 chunk 435.07 kB，
+    TasksDialog 14.49 kB）与 i18n audit 通过。
+
+- 2026-12-03 WP4.3d Agent 运行平台遥测真值：
+  - Agent hello 上报本地 runtime platform 并随 Host config 持久化；Windows
+    Agent 的 local runtime 明确返回 unsupported 与固定原因，不再误报 offline。
+  - 未知平台使用 5 秒一次性 Node probe；macOS/其他平台返回 unsupported；
+    Linux 行为不变。unsupported 指标保持 null，由 WP4.5 排除而非按 0 排名。
+  - 回归 141 文件 890/890；typecheck、build（主 chunk 435.07 kB，
+    TasksDialog 14.49 kB）与 i18n audit 通过。
 
 - 2026-12-03 Windows 0.1.48 候选构建（HEAD `038b1b7`，detached worktree）：
   - 六处版本一致 0.1.48；`npm ci`、typecheck、build（主 chunk 434.82 kB，
