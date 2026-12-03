@@ -32,6 +32,7 @@ import type {
 import { supportsIdempotency } from '../../../../server/src/contracts.js';
 import type { RemoteEntryDescriptor } from '../../../../server/src/remoteEntry.js';
 import type { DevicePairingDescriptor } from '../../../../server/src/devicePairing.js';
+import type { PairingScopeEntry } from '../../../../server/src/deviceTranscript.js';
 import type { DelegationRuntimeState } from '../../../../server/src/delegationRuntime.js';
 import type {
   HostConfigFieldClass,
@@ -77,6 +78,7 @@ export type {
 } from '../../../../server/src/contracts.js';
 export type { RemoteEntryDescriptor } from '../../../../server/src/remoteEntry.js';
 export type { DevicePairingDescriptor } from '../../../../server/src/devicePairing.js';
+export type { PairingScopeEntry } from '../../../../server/src/deviceTranscript.js';
 export type {
   HostConfigFieldClass,
   HostConfigInventory,

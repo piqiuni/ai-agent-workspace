@@ -2,6 +2,7 @@ import type {
   AgentInfo,
   DevicePairingDescriptor,
   MeResponse,
+  PairingScopeEntry,
   RemoteEntryDescriptor,
   SetupStatus,
   User,
@@ -22,8 +23,13 @@ export const authApi = {
     return request<DevicePairingDescriptor>('/auth/device-pairing');
   },
 
-  async createDevicePairingIntent(): Promise<DevicePairingDescriptor> {
-    return request<DevicePairingDescriptor>('/auth/device-pairing', { method: 'POST' });
+  async createDevicePairingIntent(
+    requestedScope: readonly PairingScopeEntry[],
+  ): Promise<DevicePairingDescriptor> {
+    return request<DevicePairingDescriptor>(
+      '/auth/device-pairing',
+      jsonBody({ requestedScope }),
+    );
   },
 
   async setupStatus(): Promise<SetupStatus> {

@@ -9,6 +9,7 @@ import {
   type HostProviderAuthMatrix,
   type HostTelemetry,
   type LogicalProject,
+  type PairingScopeEntry,
   type ProbeResult,
   type RemoteEntryDescriptor,
   type User,
@@ -19,6 +20,8 @@ import {
   dedupePairingWarnings,
   describeDevicePairingView,
   pairingIntentError,
+  pairingErrorCodeOf,
+  togglePairingScopeEntry,
 } from '../lib/devicePairing';
 import {
   batchItems,
@@ -122,6 +125,10 @@ export function SettingsDrawer({
   const [remoteEntryError, setRemoteEntryError] = useState('');
   const [devicePairing, setDevicePairing] = useState<DevicePairingDescriptor | null>(null);
   const [devicePairingError, setDevicePairingError] = useState('');
+  const [devicePairingErrorCode, setDevicePairingErrorCode] = useState('');
+  const [pairingScope, setPairingScope] = useState<PairingScopeEntry[]>([]);
+  const [pairingCode, setPairingCode] = useState('');
+  const [pairingCopied, setPairingCopied] = useState(false);
   const [pairingBusy, setPairingBusy] = useState(false);
   const [gatewayStatus, setGatewayStatus] = useState<GatewayStatus | null>(null);
   const [gatewayBusy, setGatewayBusy] = useState(false);
@@ -324,6 +331,7 @@ export function SettingsDrawer({
       .catch((cause: unknown) => {
         if (active) {
           setDevicePairingError(messageOf(cause, t('settings.error.loadDevicePairing')));
+          setDevicePairingErrorCode(pairingErrorCodeOf(cause));
         }
       });
     return () => {
@@ -331,20 +339,53 @@ export function SettingsDrawer({
     };
   }, []);
 
-  const createPairingIntent = async () => {
+  const togglePairingScope = (entry: PairingScopeEntry) => {
+    setPairingScope((current) => togglePairingScopeEntry(current, entry));
+    setDevicePairingError('');
+    setDevicePairingErrorCode('');
+  };
+
+  const createPairingIntent = async (requestedScope: readonly PairingScopeEntry[]) => {
+    if (requestedScope.length === 0) {
+      setDevicePairingError(t('settings.security.pairingScopeRequired'));
+      setDevicePairingErrorCode('');
+      return;
+    }
     setPairingBusy(true);
     setDevicePairingError('');
+    setDevicePairingErrorCode('');
     try {
-      const descriptor = await api.createDevicePairingIntent();
-      setDevicePairing(descriptor);
+      const descriptor = await api.createDevicePairingIntent(requestedScope);
+      setDevicePairing(
+        descriptor.pending
+          ? {
+              ...descriptor,
+              pending: { ...descriptor.pending, code: '' },
+            }
+          : descriptor,
+      );
+      setPairingCode(descriptor.pending?.code ?? '');
+      setPairingCopied(false);
     } catch (cause) {
       setDevicePairingError(
         cause instanceof ApiError
           ? pairingIntentError(cause.status, cause.message, t)
           : messageOf(cause, t('settings.error.createPairingIntent')),
       );
+      setDevicePairingErrorCode(pairingErrorCodeOf(cause));
     } finally {
       setPairingBusy(false);
+    }
+  };
+
+  const copyPairingCode = async () => {
+    if (!pairingCode) return;
+    try {
+      await desktopBridge.copyText(pairingCode);
+      setPairingCopied(true);
+      window.setTimeout(() => setPairingCopied(false), 1500);
+    } catch {
+      setPairingCopied(false);
     }
   };
 
@@ -562,7 +603,12 @@ export function SettingsDrawer({
     pairingWarnings: pairingView ? dedupePairingWarnings(pairingView.warnings) : [],
     pairingBusy,
     devicePairingError,
+    devicePairingErrorCode,
     devicePairing,
+    pairingScope,
+    pairingProfiles: [], // No object-level Profile listing exists in the current API.
+    pairingCode,
+    pairingCopied,
     remoteEntry,
     remoteEntryError,
     gatewayStatus,
@@ -616,7 +662,9 @@ export function SettingsDrawer({
       setAttentionMutedState(muted);
     },
     onAttentionMutedChange,
+    togglePairingScope,
     createPairingIntent,
+    copyPairingCode,
     onLogicalProjectsChange,
     onProjectsImported: onProjectsImported ?? (() => {}),
     onNewSession,

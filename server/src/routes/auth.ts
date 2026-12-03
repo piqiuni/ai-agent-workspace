@@ -24,7 +24,13 @@ import {
 } from "../db.js";
 import { env } from "../env.js";
 import { dropUserConnections } from "../hub.js";
-import { createPairingIntent, describeDevicePairing } from "../devicePairing.js";
+import {
+  createPairingIntent,
+  describeCreatedPairingIntent,
+  describeDevicePairing,
+  probePairingRequest,
+  redeemPairingRequest,
+} from "../devicePairing.js";
 import { remoteEntryRouter } from "./remoteEntry.js";
 import { createCsrfToken, requestUsesHttps, setCsrfCookie } from "../csrf.js";
 import { effectiveRemoteSecurityMode } from "../remoteSecurity.js";
@@ -49,15 +55,80 @@ authRouter.get("/csrf", requireUser, (req: Request, res: Response) => {
 authRouter.post("/device-pairing", requireUser, (req: Request, res: Response) => {
   const user = (req as AuthenticatedRequest).user!;
   res.setHeader("Cache-Control", "no-store");
-  const intent = createPairingIntent(user.id);
-  if (!intent) {
+  const result = createPairingIntent(user.id, req.body?.requestedScope);
+  if (!result.ok) {
+    if (result.reason === "invalid_scope") {
+      res.status(400).json({
+        error: "requested scope must contain explicit profile/provider/host objects",
+        code: "pairing_scope_invalid",
+      });
+      return;
+    }
     res.status(409).json({
       error: "a pairing intent is already pending",
       code: "pairing_intent_active",
     });
     return;
   }
-  res.status(201).json(describeDevicePairing(user.id));
+  res.status(201).json(describeCreatedPairingIntent(result.intent));
+});
+
+authRouter.post("/device-pairing/redeem", (req: Request, res: Response) => {
+  res.setHeader("Cache-Control", "no-store");
+  const result = redeemPairingRequest({
+    code: String(req.body?.code ?? ""),
+    publicBundle: req.body?.publicBundle,
+    requestedScope: req.body?.requestedScope,
+    signature: String(req.body?.signature ?? ""),
+    nonce: String(req.body?.nonce ?? ""),
+    issuedAt: Number(req.body?.issuedAt),
+  });
+  if (!result.ok) {
+    res.status(result.httpStatus).json({ error: result.error, code: result.code });
+    return;
+  }
+  res.status(201).json({
+    requestId: result.requestId,
+    keyFingerprint: result.keyFingerprint,
+    status: result.status,
+    pending: true,
+  });
+});
+
+authRouter.get("/device-pairing/request/:id", (req: Request, res: Response) => {
+  res.setHeader("Cache-Control", "no-store");
+  // GET cannot carry a JSON body from browser fetch. Accept the canonical
+  // bundle in headers as well; device clients send these fields directly.
+  let headerBundle: unknown;
+  const rawBundle = req.headers["x-device-public-bundle"];
+  if (typeof rawBundle === "string" && rawBundle) {
+    try {
+      headerBundle = JSON.parse(rawBundle);
+    } catch {
+      headerBundle = null;
+    }
+  }
+  const result = probePairingRequest({
+    requestId: String(req.params.id),
+    publicBundle: req.body?.publicBundle ?? headerBundle,
+    signature: String(req.body?.signature ?? req.headers["x-device-signature"] ?? ""),
+    nonce: String(req.body?.nonce ?? req.headers["x-device-nonce"] ?? ""),
+    issuedAt: Number(req.body?.issuedAt ?? req.headers["x-device-issued-at"]),
+  });
+  if (!result.ok) {
+    res.status(result.httpStatus).json({ error: result.error, code: result.code });
+    return;
+  }
+  if (result.status === "approved") {
+    res.json({
+      requestId: result.requestId,
+      status: result.status,
+      keyFingerprint: result.keyFingerprint,
+      deviceId: result.deviceId,
+    });
+    return;
+  }
+  res.json({ requestId: result.requestId, status: result.status });
 });
 
 authRouter.get("/setup-status", (_req: Request, res: Response) => {

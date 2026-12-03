@@ -487,7 +487,11 @@ test("api", async (t) => {
   assert.equal(blockedBody.pending, null);
   assert.equal(blockedBody.blocked?.reason, "no_pending_pairing_intent");
 
-  const pairingCreate = await call("/api/auth/device-pairing", { method: "POST" });
+  const pairingScope = [{ type: "host", id: "pairing-api-fixture" }];
+  const pairingCreate = await call("/api/auth/device-pairing", {
+    method: "POST",
+    body: { requestedScope: pairingScope },
+  });
   const pairingBody = pairingCreate.body as {
     state: string;
     autoAuthorize: boolean;
@@ -514,9 +518,12 @@ test("api", async (t) => {
   };
   assert.equal(pairingPending.status, 200);
   assert.equal(pendingBody.state, "pending_confirmation");
-  assert.equal(pendingBody.pending?.code, pairingBody.pending?.code);
+  assert.equal(pendingBody.pending?.code, "");
 
-  const pairingConflict = await call("/api/auth/device-pairing", { method: "POST" });
+  const pairingConflict = await call("/api/auth/device-pairing", {
+    method: "POST",
+    body: { requestedScope: pairingScope },
+  });
   assert.equal(pairingConflict.status, 409);
   assert.equal((pairingConflict.body as { code?: string }).code, "pairing_intent_active");
 

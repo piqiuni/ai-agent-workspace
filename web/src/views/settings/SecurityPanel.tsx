@@ -1,4 +1,5 @@
 import {
+  Copy,
   FileDiff,
   FlaskConical,
   KeyRound,
@@ -9,7 +10,10 @@ import {
 } from 'lucide-react';
 import { FieldError, IconButton, Spinner } from '../../components/ui';
 import { formatRelative } from '../../lib/format';
+import { describePairingScope, pairingScopeHasEntry } from '../../lib/devicePairing';
+import { PROVIDER_AUTH_LABELS } from '../../lib/providerAuth';
 import { describeRemoteEntryView } from '../../lib/remoteEntry';
+import { PROVIDER_IDS } from '../../../../server/src/contracts.js';
 import type { SettingsPanelProps } from './view';
 import { useT } from '../../i18n/store';
 
@@ -43,17 +47,149 @@ export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
                 </div>
               ))}
             </div>
+
+            <div className="device-pairing-scope">
+              <div className="device-pairing-scope-head">
+                <span className="device-pairing-label">
+                  {t('settings.security.pairingScope')}
+                </span>
+                <span
+                  className={`device-pairing-scope-state${
+                    snapshot.pairingScope.length === 0
+                      ? ' device-pairing-scope-state--required'
+                      : ''
+                  }`}
+                >
+                  {snapshot.pairingScope.length === 0
+                    ? t('settings.security.pairingScopeRequired')
+                    : t('settings.security.pairingScopeSelected', {
+                        count: snapshot.pairingScope.length,
+                      })}
+                </span>
+              </div>
+
+              <fieldset className="device-pairing-scope-group">
+                <legend>{t('settings.security.pairingHosts')}</legend>
+                {snapshot.hosts.length === 0 ? (
+                  <p className="device-pairing-option-empty">
+                    {t('settings.security.pairingNoHosts')}
+                  </p>
+                ) : (
+                  snapshot.hosts.map((host) => (
+                    <label className="device-pairing-option" key={host.id}>
+                      <input
+                        type="checkbox"
+                        checked={pairingScopeHasEntry(snapshot.pairingScope, {
+                          type: 'host',
+                          id: host.id,
+                        })}
+                        onChange={() =>
+                          actions.togglePairingScope({ type: 'host', id: host.id })
+                        }
+                      />
+                      <span className="device-pairing-option-text">
+                        <span>{host.name}</span>
+                        <code>{host.id}</code>
+                      </span>
+                    </label>
+                  ))
+                )}
+              </fieldset>
+
+              <fieldset className="device-pairing-scope-group">
+                <legend>{t('settings.security.pairingProviders')}</legend>
+                {PROVIDER_IDS.map((provider) => (
+                  <label className="device-pairing-option" key={provider}>
+                    <input
+                      type="checkbox"
+                      checked={pairingScopeHasEntry(snapshot.pairingScope, {
+                        type: 'provider',
+                        id: provider,
+                      })}
+                      onChange={() =>
+                        actions.togglePairingScope({ type: 'provider', id: provider })
+                      }
+                    />
+                    <span className="device-pairing-option-text">
+                      <span>{PROVIDER_AUTH_LABELS[provider]}</span>
+                      <code>{provider}</code>
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+
+              {snapshot.pairingProfiles.length > 0 ? (
+                <fieldset className="device-pairing-scope-group">
+                  <legend>{t('settings.security.pairingProfiles')}</legend>
+                  {snapshot.pairingProfiles.map((profileId) => (
+                    <label className="device-pairing-option" key={profileId}>
+                      <input
+                        type="checkbox"
+                        checked={pairingScopeHasEntry(snapshot.pairingScope, {
+                          type: 'profile',
+                          id: profileId,
+                        })}
+                        onChange={() =>
+                          actions.togglePairingScope({ type: 'profile', id: profileId })
+                        }
+                      />
+                      <span className="device-pairing-option-text">
+                        <code>{profileId}</code>
+                      </span>
+                    </label>
+                  ))}
+                </fieldset>
+              ) : null}
+            </div>
+
             {snapshot.pairingView.pending ? (
               <div className="device-pairing-pending">
-                <div className="device-pairing-code">
-                  <span className="device-pairing-label">{t('common.label.code')}</span>
-                  <code>{snapshot.pairingView.pending.code}</code>
-                </div>
+                {snapshot.pairingCode ? (
+                  <div className="device-pairing-code">
+                    <span className="device-pairing-label">{t('common.label.code')}</span>
+                    <code>{snapshot.pairingCode}</code>
+                    <button
+                      type="button"
+                      className="button button--small device-pairing-copy"
+                      title={t('common.action.copy')}
+                      onClick={actions.copyPairingCode}
+                    >
+                      <Copy size={12} aria-hidden="true" />
+                      {snapshot.pairingCopied
+                        ? t('common.action.copied')
+                        : t('common.action.copy')}
+                    </button>
+                  </div>
+                ) : (
+                  <p className="device-pairing-code-unavailable">
+                    {t('settings.security.pairingCodeUnavailable')}
+                  </p>
+                )}
+                {snapshot.pairingCode ? (
+                  <p className="device-pairing-code-note">
+                    {t('settings.security.pairingCodeOnce')}
+                  </p>
+                ) : null}
                 <span className="device-pairing-expiry">
                   {snapshot.pairingView.pending.expiryLabel}
                 </span>
+                {snapshot.pairingView.pending.requestedScope.length > 0 ? (
+                  <div className="device-pairing-scope-readout">
+                    <span>{t('settings.security.pairingRequestedScope')}</span>
+                    <code>
+                      {describePairingScope(
+                        snapshot.pairingView.pending.requestedScope,
+                        snapshot.hosts,
+                      )}
+                    </code>
+                  </div>
+                ) : null}
               </div>
-            ) : null}
+            ) : (
+              <div className="device-pairing-empty">
+                {t('settings.security.pairingEmpty')}
+              </div>
+            )}
             <p className="device-pairing-note">{t('settings.security.pairingNote')}</p>
             {snapshot.pairingWarnings.length > 0 ? (
               <ul className="device-pairing-warnings">
@@ -67,8 +203,8 @@ export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
               <button
                 type="button"
                 className="button button--small"
-                disabled={snapshot.pairingBusy}
-                onClick={actions.createPairingIntent}
+                disabled={snapshot.pairingBusy || snapshot.pairingScope.length === 0}
+                onClick={() => actions.createPairingIntent(snapshot.pairingScope)}
               >
                 {snapshot.pairingBusy ? (
                   <Spinner size={12} />
@@ -78,7 +214,17 @@ export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
                 {t('common.action.createPairingIntent')}
               </button>
             </div>
-            <FieldError>{snapshot.devicePairingError}</FieldError>
+            <FieldError>
+              {snapshot.devicePairingError}
+              {snapshot.devicePairingErrorCode ? (
+                <code
+                  className="device-pairing-error-code"
+                  aria-label={t('settings.security.pairingErrorCode')}
+                >
+                  {snapshot.devicePairingErrorCode}
+                </code>
+              ) : null}
+            </FieldError>
           </>
         ) : snapshot.devicePairingError ? (
           <div className="settings-loading">{snapshot.devicePairingError}</div>

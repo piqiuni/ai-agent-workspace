@@ -184,6 +184,21 @@ export const settings = {
   'settings.security.pairingHttpError': 'Device pairing request failed (HTTP {status}).',
   'settings.security.pairingPending': 'Pending confirmation',
   'settings.security.pairingBlocked': 'Blocked',
+  'settings.security.pairingScope': 'Pairing scope',
+  'settings.security.pairingScopeRequired': 'Select at least one Host or Provider.',
+  'settings.security.pairingScopeSelected': '{count} object(s) selected',
+  'settings.security.pairingHosts': 'Hosts',
+  'settings.security.pairingProviders': 'Providers',
+  'settings.security.pairingProfiles': 'Profiles',
+  'settings.security.pairingNoHosts': 'No Hosts are available. Providers remain selectable.',
+  'settings.security.pairingCodeUnavailable':
+    'The code was shown once when this intent was created and cannot be retrieved again.',
+  'settings.security.pairingCodeOnce':
+    'Copy this code now. It is shown only once and cannot be retrieved after leaving this view.',
+  'settings.security.pairingRequestedScope': 'Requested scope',
+  'settings.security.pairingEmpty':
+    'No pending pairing intent. Select explicit objects to create one.',
+  'settings.security.pairingErrorCode': 'Error code',
   'settings.security.notGranted': 'not granted; human confirmation required',
   'settings.security.sessionChanged': 'session boundary changed',
   'settings.security.sessionRequired': 'current user required; does not create a session',

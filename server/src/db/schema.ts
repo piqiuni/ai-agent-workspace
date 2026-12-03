@@ -106,6 +106,43 @@ CREATE TABLE IF NOT EXISTS login_attempts (
   username TEXT NOT NULL,
   at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS pairing_intents (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  code_hash TEXT NOT NULL,
+  requested_scope_json TEXT NOT NULL,
+  issued_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  status TEXT NOT NULL
+    CHECK (status IN ('pending', 'redeemed', 'denied', 'expired', 'burned')),
+  redeemed_at INTEGER,
+  burned_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_pairing_intents_user_status
+  ON pairing_intents(user_id, status, expires_at);
+CREATE INDEX IF NOT EXISTS idx_pairing_intents_code_hash
+  ON pairing_intents(code_hash);
+CREATE TABLE IF NOT EXISTS pairing_requests (
+  id TEXT PRIMARY KEY,
+  intent_id TEXT NOT NULL REFERENCES pairing_intents(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  public_bundle_json TEXT NOT NULL,
+  key_fingerprint TEXT NOT NULL,
+  requested_scope_json TEXT NOT NULL,
+  signature TEXT NOT NULL,
+  transcript_hash TEXT NOT NULL,
+  nonce TEXT NOT NULL,
+  status TEXT NOT NULL
+    CHECK (status IN ('pending_owner_confirmation', 'approved', 'denied', 'expired', 'burned')),
+  submitted_at INTEGER NOT NULL,
+  decided_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_pairing_requests_user_status
+  ON pairing_requests(user_id, status, submitted_at);
+CREATE INDEX IF NOT EXISTS idx_pairing_requests_nonce
+  ON pairing_requests(nonce, submitted_at);
+CREATE INDEX IF NOT EXISTS idx_pairing_requests_transcript
+  ON pairing_requests(transcript_hash, submitted_at);
 CREATE TABLE IF NOT EXISTS agents (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

@@ -1,4 +1,4 @@
-import type { DevicePairingDescriptor } from './api';
+import { ApiError, type DevicePairingDescriptor, type Host, type PairingScopeEntry } from './api';
 import { formatTelemetryExpiry } from './format';
 import type { Translator } from '../i18n/store';
 
@@ -15,6 +15,7 @@ export interface DevicePairingPendingView {
   expiresAt: number;
   ttlSeconds: number;
   expiryLabel: string;
+  requestedScope: PairingScopeEntry[];
 }
 
 export interface DevicePairingView {
@@ -91,6 +92,7 @@ export function describeDevicePairingView(
           expiresAt: pending.expiresAt,
           ttlSeconds: pending.ttlSeconds,
           expiryLabel: formatTelemetryExpiry(pending.expiresAt, now),
+          requestedScope: pending.requestedScope ?? [],
         }
       : null,
     warnings: descriptor.warnings,
@@ -118,6 +120,53 @@ export function pairingIntentError(
     : t
       ? t('settings.security.pairingHttpError', { status })
       : `Device pairing request failed (HTTP ${status}).`;
+}
+
+/** Stable server code for an API failure, or an empty string for opaque errors. */
+export function pairingErrorCodeOf(cause: unknown): string {
+  if (!(cause instanceof ApiError)) return '';
+  const payloadCode = cause.payload?.code;
+  return typeof payloadCode === 'string' ? payloadCode : cause.code ?? '';
+}
+
+export function pairingScopeHasEntry(
+  scope: readonly PairingScopeEntry[],
+  entry: PairingScopeEntry,
+): boolean {
+  return scope.some((current) => current.type === entry.type && current.id === entry.id);
+}
+
+/** Toggle one explicit object without introducing a global/all sentinel. */
+export function togglePairingScopeEntry(
+  scope: readonly PairingScopeEntry[],
+  entry: PairingScopeEntry,
+): PairingScopeEntry[] {
+  if (pairingScopeHasEntry(scope, entry)) {
+    return scope.filter(
+      (current) => current.type !== entry.type || current.id !== entry.id,
+    );
+  }
+  return [...scope, entry].sort((left, right) =>
+    left.type === right.type
+      ? left.id.localeCompare(right.id)
+      : left.type.localeCompare(right.type),
+  );
+}
+
+/** Readable, bounded summary of object IDs; never substitutes "all". */
+export function describePairingScope(
+  scope: readonly PairingScopeEntry[],
+  hosts: readonly Host[],
+): string {
+  return scope
+    .map((entry) => {
+      if (entry.type === 'host') {
+        const host = hosts.find((candidate) => candidate.id === entry.id);
+        return `host:${host?.name ?? entry.id}`;
+      }
+      return `${entry.type}:${entry.id}`;
+    })
+    .join(', ');
 }
 
 export const DEVICE_PAIRING_NOTE =

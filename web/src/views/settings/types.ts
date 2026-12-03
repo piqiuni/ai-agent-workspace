@@ -5,6 +5,7 @@ import type {
   HostProviderAuthMatrix,
   HostTelemetry,
   LogicalProject,
+  PairingScopeEntry,
   ProbeResult,
   RemoteEntryDescriptor,
   User,
@@ -58,7 +59,12 @@ export interface SettingsPanelSnapshot {
   pairingWarnings: readonly string[];
   pairingBusy: boolean;
   devicePairingError: string;
+  devicePairingErrorCode: string;
   devicePairing: DevicePairingDescriptor | null;
+  pairingScope: readonly PairingScopeEntry[];
+  pairingProfiles: readonly string[];
+  pairingCode: string;
+  pairingCopied: boolean;
   remoteEntry: RemoteEntryDescriptor | null;
   remoteEntryError: string;
   gatewayStatus: GatewayStatus | null;
@@ -104,7 +110,9 @@ export interface SettingsPanelActions {
   setLocale: (locale: Locale) => void;
   setAttentionMuted: (muted: boolean) => void;
   onAttentionMutedChange: (muted: boolean) => void;
-  createPairingIntent: () => void;
+  togglePairingScope: (entry: PairingScopeEntry) => void;
+  createPairingIntent: (requestedScope: readonly PairingScopeEntry[]) => void;
+  copyPairingCode: () => void;
   onLogicalProjectsChange: (projects: LogicalProject[]) => void;
   onProjectsImported: () => void;
   onNewSession: (projectId: string) => void;

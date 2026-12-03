@@ -3,13 +3,18 @@ import test from 'node:test';
 
 import {
   api,
+  ApiError,
   configureHubClient,
   createHubClient,
   type DevicePairingDescriptor,
 } from '../src/lib/api';
 import {
   describeDevicePairingView,
+  describePairingScope,
+  pairingErrorCodeOf,
   pairingIntentError,
+  pairingScopeHasEntry,
+  togglePairingScopeEntry,
 } from '../src/lib/devicePairing';
 
 function descriptor(
@@ -108,15 +113,52 @@ test('pairing write failures keep conflict and sign-in states visible', () => {
   );
   assert.equal(pairingIntentError(500, 'upstream failed'), 'upstream failed');
   assert.equal(pairingIntentError(503), 'Device pairing request failed (HTTP 503).');
+  assert.equal(
+    pairingErrorCodeOf(
+      new ApiError(400, 'bad scope', null, null, { code: 'pairing_scope_invalid' }),
+    ),
+    'pairing_scope_invalid',
+  );
+  assert.equal(pairingErrorCodeOf(new Error('offline')), '');
+});
+
+test('scope selection stays explicit and never becomes an all sentinel', () => {
+  const host = { type: 'host', id: 'host-a' };
+  const provider = { type: 'provider', id: 'codex' };
+  let scope = togglePairingScopeEntry([], host);
+  scope = togglePairingScopeEntry(scope, provider);
+  assert.deepEqual(scope, [host, provider]);
+  assert.equal(pairingScopeHasEntry(scope, host), true);
+  assert.equal(pairingScopeHasEntry(scope, { type: 'host', id: 'host-b' }), false);
+  assert.deepEqual(
+    togglePairingScopeEntry(scope, host),
+    [provider],
+  );
+  assert.equal(describePairingScope(scope, [
+    {
+      id: 'host-a',
+      name: 'Studio',
+      kind: 'local',
+      enabled: true,
+      status: 'online',
+      lastSeenAt: null,
+      serverVersion: null,
+      error: null,
+    },
+  ]), 'host:Studio, provider:codex');
 });
 
 test('HubClient reads and creates pairing intents on the existing auth route', async () => {
   const calls: string[] = [];
+  let postBody: unknown = null;
   configureHubClient(
     createHubClient({
       fetcher: async (url, init) => {
         const method = init?.method ?? 'GET';
         calls.push(`${method} ${String(url)}`);
+        if (method === 'POST') {
+          postBody = JSON.parse(String(init?.body));
+        }
         const body =
           method === 'POST'
             ? descriptor({
@@ -140,11 +182,16 @@ test('HubClient reads and creates pairing intents on the existing auth route', a
   );
 
   const blocked = await api.devicePairing();
-  const pending = await api.createDevicePairingIntent();
+  const requestedScope = [
+    { type: 'host', id: 'host-a' },
+    { type: 'provider', id: 'codex' },
+  ];
+  const pending = await api.createDevicePairingIntent(requestedScope);
   assert.deepEqual(calls, [
     'GET /api/auth/device-pairing',
     'POST /api/auth/device-pairing',
   ]);
+  assert.deepEqual(postBody, { requestedScope });
   assert.equal(blocked.state, 'blocked');
   assert.equal(pending.state, 'pending_confirmation');
   assert.equal(pending.pending?.code, 'created-pairing-code');
