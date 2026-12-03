@@ -4259,6 +4259,74 @@
   font-size: 11px;
 }
 
+.user-memory-history {
+  margin-top: 8px;
+}
+
+.user-memory-history-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.user-memory-history-head .chip {
+  flex: none;
+}
+
+.user-memory-history-list {
+  overflow: hidden;
+  margin-top: 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+}
+
+.user-memory-history-entry {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 8px;
+  align-items: start;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.user-memory-history-entry:last-child {
+  border-bottom: 0;
+}
+
+.user-memory-history-entry--selected {
+  background: var(--surface-raised);
+}
+
+.user-memory-history-entry input {
+  margin: 1px 0 0;
+}
+
+.user-memory-history-meta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.user-memory-history-meta strong {
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.user-memory-history-id {
+  overflow-wrap: anywhere;
+  color: var(--faint);
+  font-family: var(--mono-font);
+  font-size: 9px;
+  line-height: 1.4;
+}
+
 .memory-index-summary {
   display: flex;
   flex-wrap: wrap;

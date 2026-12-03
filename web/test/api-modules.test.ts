@@ -61,6 +61,7 @@ const EXPECTED_METHODS = [
   'workspaceMemory', 'memoryIndex', 'workspaceMemoryDiffIntent', 'workspaceMemoryApply',
   'workspaceMemoryEntryStaleIntent', 'workspaceMemoryEntryStaleApply',
   'userMemoryIndex', 'userMemoryIndexDiffIntent', 'userMemoryIndexApply',
+  'userMemoryIndexHistory', 'userMemoryIndexRollback',
   'files', 'fileText', 'mountMedia', 'legacyFileText', 'uploadMedia',
   'exec', 'reconcileCodexInput', 'startCodexTerminal', 'stopCodexTerminal',
   'startClaudeTerminal', 'stopClaudeTerminal',

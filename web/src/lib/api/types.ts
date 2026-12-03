@@ -758,6 +758,67 @@ export interface UserMemoryIndexApplyReceipt {
     entryCount: number;
     lineCount: number;
     replacedAt: number;
+    archivedSnapshotId: string | null;
+    historyCount: number;
+  };
+}
+
+export interface UserMemoryIndexHistorySnapshot {
+  id: string;
+  hash: string;
+  bytes: number;
+  replacedAt: number;
+  current: boolean;
+}
+
+export interface UserMemoryIndexHistoryResponse {
+  version: 'user-memory-index-history-v1';
+  readOnly: true;
+  writeAuthority: 'none';
+  automaticWrite: false;
+  current: {
+    present: boolean;
+    state: UserMemoryIndexFileState['state'];
+    hash: string;
+    bytes: number | null;
+  };
+  snapshots: UserMemoryIndexHistorySnapshot[];
+  limit: number;
+  boundaries: {
+    userOnly: true;
+    bodiesExposed: false;
+    absolutePathsExposed: false;
+    arbitraryDirectoryTraversal: false;
+  };
+}
+
+export interface UserMemoryIndexRollbackInput {
+  confirm: true;
+  snapshotId: string;
+  baselineHash: string;
+}
+
+export interface UserMemoryIndexRollbackReceipt {
+  version: 'user-memory-index-rollback-v1';
+  document: {
+    kind: 'user_memory_index';
+    relativePath: string;
+    scope: 'user';
+    authority: 'index';
+  };
+  applied: true;
+  confirmation: 'explicit_user_confirmation';
+  writeAuthority: 'confirmed_user';
+  automaticWrite: false;
+  audit: {
+    beforeHash: string;
+    restoredHash: string;
+    snapshotId: string;
+    beforeBytes: number | null;
+    restoredBytes: number;
+    replacedAt: number;
+    archivedSnapshotId: string | null;
+    historyCount: number;
   };
 }
 

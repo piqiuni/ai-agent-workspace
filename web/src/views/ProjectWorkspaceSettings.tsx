@@ -5,8 +5,10 @@ import {
   FileDiff,
   FolderKanban,
   FolderInput,
+  History,
   Pencil,
   Plus,
+  RotateCcw,
   Save,
   Search,
   ShieldCheck,
@@ -28,6 +30,8 @@ import {
   type MemoryScopeResponse,
   type UserMemoryIndexApplyReceipt,
   type UserMemoryIndexDiffIntent,
+  type UserMemoryIndexHistoryResponse,
+  type UserMemoryIndexRollbackReceipt,
   type UserMemoryIndexResponse,
 } from '../lib/api';
 import { formatBytes, formatRelative } from '../lib/format';
@@ -127,8 +131,15 @@ export function ProjectWorkspaceSettings({
   const [userMemoryIntent, setUserMemoryIntent] = useState<UserMemoryIndexDiffIntent | null>(null);
   const [userMemoryReceipt, setUserMemoryReceipt] = useState<UserMemoryIndexApplyReceipt | null>(null);
   const [userMemoryConfirmed, setUserMemoryConfirmed] = useState(false);
+  const [userMemoryHistory, setUserMemoryHistory] =
+    useState<UserMemoryIndexHistoryResponse | null>(null);
+  const [userMemorySnapshotId, setUserMemorySnapshotId] = useState('');
+  const [userMemoryRollbackConfirmed, setUserMemoryRollbackConfirmed] = useState(false);
+  const [userMemoryRollbackReceipt, setUserMemoryRollbackReceipt] =
+    useState<UserMemoryIndexRollbackReceipt | null>(null);
   const [userMemoryBusy, setUserMemoryBusy] = useState(false);
   const [userMemoryError, setUserMemoryError] = useState('');
+  const [userMemoryHistoryError, setUserMemoryHistoryError] = useState('');
   const [newWorkspace, setNewWorkspace] = useState<NewWorkspaceDraft>({
     projectId: '',
     hostId: '',
@@ -165,8 +176,27 @@ export function ProjectWorkspaceSettings({
     }
   };
 
+  const loadUserMemoryHistory = async () => {
+    setUserMemoryHistoryError('');
+    try {
+      const history = await api.userMemoryIndexHistory();
+      setUserMemoryHistory(history);
+      setUserMemorySnapshotId((current) =>
+        history.snapshots.some((snapshot) => snapshot.id === current) ? current : '',
+      );
+    } catch (cause) {
+      setUserMemoryHistoryError(
+        messageOf(cause, t('settings.projects.error.userMemoryIndexHistory')),
+      );
+    }
+  };
+
   useEffect(() => {
     void refresh();
+  }, []);
+
+  useEffect(() => {
+    void loadUserMemoryHistory();
   }, []);
 
   useEffect(() => {
@@ -314,6 +344,8 @@ export function ProjectWorkspaceSettings({
     setUserMemoryError('');
     setUserMemoryConfirmed(false);
     setUserMemoryReceipt(null);
+    setUserMemoryRollbackConfirmed(false);
+    setUserMemoryRollbackReceipt(null);
     try {
       const [index, intent] = await Promise.all([
         api.userMemoryIndex(),
@@ -321,6 +353,7 @@ export function ProjectWorkspaceSettings({
       ]);
       setUserMemoryIndex(index);
       setUserMemoryIntent(intent);
+      await loadUserMemoryHistory();
     } catch (cause) {
       setUserMemoryIntent(null);
       setUserMemoryError(
@@ -346,9 +379,38 @@ export function ProjectWorkspaceSettings({
       setUserMemoryConfirmed(false);
       setUserMemoryIntent(await api.userMemoryIndexDiffIntent());
       setUserMemoryIndex(await api.userMemoryIndex());
+      await loadUserMemoryHistory();
+      setUserMemoryRollbackConfirmed(false);
     } catch (cause) {
       setUserMemoryError(
         messageOf(cause, t('settings.projects.error.userMemoryIndexApply')),
+      );
+    } finally {
+      setUserMemoryBusy(false);
+    }
+  };
+
+  const rollbackUserMemoryIndex = async () => {
+    const intent = userMemoryIntent;
+    const snapshotId = userMemorySnapshotId;
+    if (!intent || !snapshotId || !userMemoryRollbackConfirmed) return;
+    setUserMemoryBusy(true);
+    setUserMemoryError('');
+    try {
+      const receipt = await api.userMemoryIndexRollback({
+        confirm: true,
+        snapshotId,
+        baselineHash: intent.baselineHash,
+      });
+      setUserMemoryRollbackReceipt(receipt);
+      setUserMemoryRollbackConfirmed(false);
+      setUserMemorySnapshotId('');
+      setUserMemoryIntent(await api.userMemoryIndexDiffIntent());
+      setUserMemoryIndex(await api.userMemoryIndex());
+      await loadUserMemoryHistory();
+    } catch (cause) {
+      setUserMemoryError(
+        messageOf(cause, t('settings.projects.error.userMemoryIndexRollback')),
       );
     } finally {
       setUserMemoryBusy(false);
@@ -1649,6 +1711,105 @@ export function ProjectWorkspaceSettings({
                 <span className="chip chip--ok">
                   {t('settings.projects.userMemoryIndexApplied')}
                 </span>
+              ) : null}
+            </div>
+          ) : null}
+
+          {userMemoryHistoryError ? (
+            <FieldError>{userMemoryHistoryError}</FieldError>
+          ) : null}
+          {userMemoryHistory ? (
+            <div className="user-memory-history">
+              <div className="user-memory-history-head">
+                <History size={12} aria-hidden="true" />
+                <span>{t('settings.projects.userMemoryIndexHistory')}</span>
+                <span className="chip">
+                  {userMemoryHistory.snapshots.length}/{userMemoryHistory.limit}
+                </span>
+              </div>
+              {userMemoryHistory.snapshots.length === 0 ? (
+                <div className="settings-loading">
+                  {t('settings.projects.userMemoryIndexHistoryEmpty')}
+                </div>
+              ) : (
+                <div className="user-memory-history-list">
+                  {userMemoryHistory.snapshots.map((snapshot) => (
+                    <label
+                      key={snapshot.id}
+                      className={`user-memory-history-entry${
+                        snapshot.id === userMemorySnapshotId
+                          ? ' user-memory-history-entry--selected'
+                          : ''
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="user-memory-snapshot"
+                        value={snapshot.id}
+                        checked={snapshot.id === userMemorySnapshotId}
+                        onChange={() => {
+                          setUserMemorySnapshotId(snapshot.id);
+                          setUserMemoryRollbackConfirmed(false);
+                          setUserMemoryRollbackReceipt(null);
+                        }}
+                      />
+                      <span className="user-memory-history-meta">
+                        <strong>
+                          {formatRelative(snapshot.replacedAt) || snapshot.id}
+                          {snapshot.current
+                            ? ` · ${t('settings.projects.userMemoryIndexHistoryCurrent')}`
+                            : ''}
+                        </strong>
+                        <span className="user-memory-history-id">
+                          {formatBytes(snapshot.bytes)} · {snapshot.id}
+                        </span>
+                        <span className="user-memory-history-id">
+                          sha256 {snapshot.hash.slice(0, 16)}…
+                        </span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+              {userMemorySnapshotId && userMemoryIntent ? (
+                <div className="workspace-memory-confirm">
+                  <label className="user-memory-index-confirm">
+                    <input
+                      type="checkbox"
+                      checked={userMemoryRollbackConfirmed}
+                      onChange={(event) =>
+                        setUserMemoryRollbackConfirmed(event.target.checked)
+                      }
+                    />
+                    {t('settings.projects.userMemoryIndexRollbackConfirm')}
+                  </label>
+                  <button
+                    type="button"
+                    className="button button--small"
+                    disabled={
+                      !userMemoryRollbackConfirmed ||
+                      userMemoryBusy ||
+                      userMemoryIntent.baseline.state === 'symlink' ||
+                      userMemoryIntent.baseline.state === 'not_file' ||
+                      userMemoryIntent.baseline.state === 'too_large' ||
+                      userMemoryIntent.baseline.state === 'unreadable' ||
+                      userMemoryIntent.baseline.state === 'unsafe'
+                    }
+                    onClick={() => void rollbackUserMemoryIndex()}
+                  >
+                    {userMemoryBusy ? (
+                      <Spinner size={12} />
+                    ) : (
+                      <RotateCcw size={12} aria-hidden="true" />
+                    )}
+                    {t('settings.projects.userMemoryIndexRollback')}
+                  </button>
+                  {userMemoryRollbackReceipt ? (
+                    <span className="chip chip--ok">
+                      {t('settings.projects.userMemoryIndexRollbackRestored')}
+                    </span>
+                  ) : null}
+                </div>
               ) : null}
             </div>
           ) : null}

@@ -10,6 +10,9 @@ import type {
   UserMemoryIndexApplyInput,
   UserMemoryIndexApplyReceipt,
   UserMemoryIndexDiffIntent,
+  UserMemoryIndexHistoryResponse,
+  UserMemoryIndexRollbackInput,
+  UserMemoryIndexRollbackReceipt,
   UserMemoryIndexResponse,
 } from './types';
 import { request, jsonBody, ApiError } from './core';
@@ -117,5 +120,15 @@ export const memoryApi = {
 
   async userMemoryIndexApply(input: UserMemoryIndexApplyInput): Promise<UserMemoryIndexApplyReceipt> {
     return request<UserMemoryIndexApplyReceipt>('/memory/user-index/apply', jsonBody(input));
+  },
+
+  async userMemoryIndexHistory(): Promise<UserMemoryIndexHistoryResponse> {
+    return request<UserMemoryIndexHistoryResponse>('/memory/user-index/history');
+  },
+
+  async userMemoryIndexRollback(
+    input: UserMemoryIndexRollbackInput,
+  ): Promise<UserMemoryIndexRollbackReceipt> {
+    return request<UserMemoryIndexRollbackReceipt>('/memory/user-index/rollback', jsonBody(input));
   },
 };

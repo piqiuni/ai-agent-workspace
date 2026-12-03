@@ -53,6 +53,8 @@ import {
   applyUserMemoryIndex,
   buildUserMemoryIndex,
   inspectUserMemoryIndex,
+  listUserMemoryIndexHistory,
+  rollbackUserMemoryIndex,
   UserMemoryIndexError,
   userMemoryIndexRelativePath,
   type UserMemoryIndexPreview,
@@ -294,6 +296,70 @@ memoryRouter.post(
         markdown: preview.markdown,
         expectedIndexHash,
         entryCount: preview.stats.entries,
+      });
+      res.setHeader("Cache-Control", "no-store");
+      res.json(receipt);
+    } catch (error) {
+      if (respondScopeError(res, error)) return;
+      throw error;
+    }
+  },
+);
+
+memoryRouter.get(
+  "/memory/user-index/history",
+  requireUser,
+  async (req: Request, res: Response) => {
+    const userId = userIdOf(req);
+    try {
+      const history = listUserMemoryIndexHistory(env.dataDir, userId);
+      res.setHeader("Cache-Control", "no-store");
+      res.json(history);
+    } catch (error) {
+      if (respondScopeError(res, error)) return;
+      throw error;
+    }
+  },
+);
+
+memoryRouter.post(
+  "/memory/user-index/rollback",
+  requireUser,
+  async (req: Request, res: Response) => {
+    const userId = userIdOf(req);
+    if (req.body?.confirm !== true) {
+      res.status(400).json({
+        error: "confirm must be true; MEMORY.md is never rolled back automatically",
+        code: "confirmation_required",
+      });
+      return;
+    }
+    const snapshotId =
+      typeof req.body?.snapshotId === "string" ? req.body.snapshotId.trim() : "";
+    if (!snapshotId) {
+      res.status(400).json({
+        error: "snapshotId from the history list is required",
+        code: "validation_failed",
+      });
+      return;
+    }
+    const baselineHash =
+      typeof req.body?.baselineHash === "string" ? req.body.baselineHash.trim() : "";
+    if (!baselineHash) {
+      res.status(400).json({
+        error: "baselineHash of the current MEMORY.md is required",
+        code: "validation_failed",
+      });
+      return;
+    }
+
+    try {
+      const receipt = await rollbackUserMemoryIndex({
+        dataDir: env.dataDir,
+        userId,
+        confirm: true,
+        snapshotId,
+        baselineHash,
       });
       res.setHeader("Cache-Control", "no-store");
       res.json(receipt);

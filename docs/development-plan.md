@@ -993,7 +993,7 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
 
 ## WP10 · Markdown 项目记忆
 
-**优先级：P2。依赖：WP2、WP8。**
+**优先级：P2。依赖：WP2、WP8。状态：Done。**
 
 - [x] WP10.1 区分项目规则 `AGENTS.md` 与事实/决策记忆 `PROJECT_MEMORY.md`。
 - [x] WP10.1a 只读记忆 descriptor：三类 authority 分开，路径只绑定当前 `verified` Workspace root；`AGENTS.md`/`PROJECT_MEMORY.md` 本地与 SSH 有界读取，WS/Agent 明确 `platform_unsupported`。
@@ -1022,6 +1022,9 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
   非符号链接、baseline CAS；本地 fsync+rename，SSH 远端 hash 校验+临时文件+mv；
   `AGENTS.md` 不可写，并发/重复确认只有一个成功。UI 已接入草稿、Diff、二次确认。
   剩余：用户级 `MEMORY.md` 跨项目索引与自动记忆提议未做。
+- [x] WP10.4b 用户级 `MEMORY.md` 历史与回滚：每次 apply 归档旧版本到
+  `memory/users/<hash>/history/`（最多 10 份，0700/0600）；rollback 要求
+  显式 confirm + baseline CAS + 精确字节恢复，并把当前版本再归档；不跨用户。
 - [x] WP10.4a blocked diff intent：`POST /api/workspaces/:id/memory/diff-intent` 只返回行 diff 与 `apply: "blocked"`，不创建/覆盖任何文件，真实确认写入仍待后续切片。
 - [x] WP10.5 不自动跨项目泄漏代码、凭据、客户信息或私有对话。
 
