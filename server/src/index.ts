@@ -60,6 +60,7 @@ import { apiErrorContract, apiErrorHandler } from "./apiErrors.js";
 import { idempotencyContract } from "./idempotency.js";
 import { closeHostConnections } from "./hub.js";
 import { csrfProtection } from "./csrf.js";
+import { securityHeaders } from "./securityHeaders.js";
 import { productVersion } from "./productVersion.js";
 import {
   recoverAbandonedDelegationRuntimeRuns,
@@ -68,6 +69,7 @@ import {
 
 const app = express();
 app.disable("x-powered-by");
+app.use(securityHeaders);
 const PRODUCT_VERSION = productVersion();
 // A started turn from a previous Gateway process has no observable terminal
 // event. It is unknown, never a successful completion.
@@ -106,13 +108,6 @@ function cookies(req: Request): Record<string, string> {
 
 app.use((req: Request, _res: Response, next) => {
   (req as Request & { cookies: Record<string, string> }).cookies = cookies(req);
-  next();
-});
-
-app.use((_req, res, next) => {
-  res.setHeader("Referrer-Policy", "no-referrer");
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("X-Frame-Options", "SAMEORIGIN");
   next();
 });
 

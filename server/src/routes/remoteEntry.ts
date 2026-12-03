@@ -12,6 +12,7 @@ remoteEntryRouter.get("/", requireUser, (_req: Request, res: Response) => {
       host: env.host,
       port: env.port,
       sessionTtlMs: env.sessionTtlMs,
+      configuredSecurityMode: env.remoteSecurityMode,
     }),
   );
 });

@@ -26,7 +26,8 @@ import { env } from "../env.js";
 import { dropUserConnections } from "../hub.js";
 import { createPairingIntent, describeDevicePairing } from "../devicePairing.js";
 import { remoteEntryRouter } from "./remoteEntry.js";
-import { createCsrfToken, setCsrfCookie } from "../csrf.js";
+import { createCsrfToken, requestUsesHttps, setCsrfCookie } from "../csrf.js";
+import { effectiveRemoteSecurityMode } from "../remoteSecurity.js";
 
 export const authRouter = express.Router();
 
@@ -38,11 +39,11 @@ authRouter.get("/device-pairing", requireUser, (req: Request, res: Response) => 
   res.json(describeDevicePairing(user.id));
 });
 
-authRouter.get("/csrf", requireUser, (_req: Request, res: Response) => {
+authRouter.get("/csrf", requireUser, (req: Request, res: Response) => {
   const token = createCsrfToken();
-  setCsrfCookie(res, token);
+  setCsrfCookie(res, token, requestUsesHttps(req));
   res.setHeader("Cache-Control", "no-store");
-  res.json({ token, mode: env.remoteSecurityMode });
+  res.json({ token, mode: effectiveRemoteSecurityMode(env.host, env.remoteSecurityMode) });
 });
 
 authRouter.post("/device-pairing", requireUser, (req: Request, res: Response) => {

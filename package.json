@@ -31,6 +31,7 @@
     "smoke:host-dialog": "npm run build && node scripts/smoke-host-dialog.mjs",
     "smoke:device-pairing": "npm run build && node scripts/smoke-device-pairing.mjs",
     "smoke:settings-groups": "npm run build && node scripts/smoke-settings-groups.mjs",
+    "smoke:remote-security": "npm run build && node scripts/smoke-remote-security.mjs",
     "smoke:ssh-tier2": "node scripts/smoke-codex-ssh-tier2.mjs",
     "smoke:ssh-observer": "node scripts/smoke-codex-cli-observer.mjs",
     "smoke:local-observer": "node scripts/smoke-codex-local-observer.mjs",

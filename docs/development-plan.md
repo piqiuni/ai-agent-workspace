@@ -707,6 +707,14 @@ index、SSE、Composer 与横向 Tab 复用现有 AGY 路径。前端加入上�
   明确 Secure Cookie、CSRF、CSP/HSTS 的启用前提，并确认设备 pairing intent
   不等于登录、不授予 Host 权限。实现 CSRF middleware、设备密钥绑定和 Relay
   仍待后续验收，详见 [ADR 0013](adr/0013-remote-entry-security-modes.md)。
+- [x] WP5.6b 非 loopback 强制 remote-secure + CSP：`0.0.0.0`/`::`/外部地址
+  不能退回 loopback-dev；所有 HTTP 响应带同源 CSP，首绘主题脚本外置为
+  `/theme-boot.js`，远程入口 descriptor 报告真实 `csrf.enforced` / `csp.set`，
+  详见 [ADR 0018](adr/0018-remote-entry-security-posture.md)。
+- [x] WP5.6c CSRF Cookie 跟随协议：`ch_csrf` 仅在 HTTPS 或
+  `X-Forwarded-Proto: https` 时 Secure，纯 HTTP LAN 保持可用；真实 WLAN
+  地址完成首屏、登录、`/auth/csrf`、cookie+header 写请求，0 CSP violation /
+  0 pageerror。
 
 **WP5.2a 已完成切片：**现有 pairing contract/API 已覆盖匿名 401、创建 201、pending 与重复创建 409；本轮只接入 Settings，不修改服务端路由。新增类型化 `api.devicePairing()` / `api.createDevicePairingIntent()` 与纯投影 `web/src/lib/devicePairing.ts`，显示原始 `blocked`/`pending_confirmation`、授权未授予、会话边界、入口点、单次短码和相对过期时间；创建按钮复用既有 POST，409 与 401 均映射为可见错误。明确文案保持不变：配对元数据不是登录，不创建会话/Cookie，也不授予 Host 权限；没有消费短码、远程登录、权限授予或离线恢复路径。验证：`npm run typecheck`、`npm test`（239/239）、`npm run build`、`npm run smoke:device-pairing`（1440px/390px）、`git diff --check`。WP5.2 总项仍进行中。
 

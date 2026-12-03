@@ -1,3 +1,10 @@
+import {
+  classifyBindExposure,
+  REMOTE_CSP_POLICY,
+  type BindExposure,
+  type RemoteSecurityMode,
+} from "./remoteSecurity.js";
+
 /**
  * Read-only description of the browser and mobile entry boundary.
  *
@@ -6,7 +13,7 @@
  * control, a Relay, or a pairing mechanism.
  */
 
-export type RemoteEntryExposure = "loopback" | "all_interfaces" | "specific_address";
+export type RemoteEntryExposure = BindExposure;
 
 export interface RemoteEntryDescriptor {
   revision: "remote-entry-v1";
@@ -33,12 +40,13 @@ export interface RemoteEntryDescriptor {
     contentTypeOptions: "nosniff";
   };
   csrf: {
-    status: "not_enforced";
+    status: "enforced" | "not_enforced";
     detail: string;
   };
   csp: {
-    status: "not_set";
+    status: "set" | "not_set";
     detail: string;
+    policy?: string;
   };
   relay: {
     status: "not_configured";
@@ -51,21 +59,16 @@ export interface RemoteEntryInput {
   host: string;
   port: number;
   sessionTtlMs: number;
+  /** Value from CODEX_HUB_REMOTE_SECURITY_MODE; non-loopback binds override it. */
+  configuredSecurityMode?: RemoteSecurityMode;
 }
 
-export function classifyBindExposure(host: string): RemoteEntryExposure {
-  const normalized = host.trim().toLowerCase();
-  if (normalized === "0.0.0.0" || normalized === "::" || normalized === "[::]" || normalized === "") {
-    return "all_interfaces";
-  }
-  if (normalized === "127.0.0.1" || normalized === "::1" || normalized === "[::1]" || normalized === "localhost") {
-    return "loopback";
-  }
-  return "specific_address";
-}
+export { classifyBindExposure };
 
 export function describeRemoteEntry(input: RemoteEntryInput): RemoteEntryDescriptor {
   const exposure = classifyBindExposure(input.host);
+  const securityMode =
+    exposure === "loopback" ? input.configuredSecurityMode ?? "loopback-dev" : "remote-secure";
   const warnings: string[] = [];
 
   if (exposure !== "loopback") {
@@ -76,10 +79,16 @@ export function describeRemoteEntry(input: RemoteEntryInput): RemoteEntryDescrip
   warnings.push(
     "The session cookie is not marked Secure; HTTPS termination in front of the Gateway does not change this attribute.",
   );
-  warnings.push(
-    "CSRF protection is not enforced. State-changing requests rely on the session cookie and same-origin browser behavior.",
-  );
-  warnings.push("Content-Security-Policy is not set by the Gateway.");
+  if (securityMode !== "remote-secure") {
+    warnings.push(
+      "CSRF protection is not enforced. State-changing requests rely on the session cookie and same-origin browser behavior.",
+    );
+    warnings.push("Content-Security-Policy is not set by the Gateway.");
+  } else {
+    warnings.push(
+      "Remote-secure requires HTTPS or a trusted tunnel for transport protection; the CSRF cookie's Secure attribute follows the actual request scheme.",
+    );
+  }
 
   return {
     revision: "remote-entry-v1",
@@ -106,13 +115,19 @@ export function describeRemoteEntry(input: RemoteEntryInput): RemoteEntryDescrip
       contentTypeOptions: "nosniff",
     },
     csrf: {
-      status: "not_enforced",
+      status: securityMode === "remote-secure" ? "enforced" : "not_enforced",
       detail:
-        "No CSRF token is issued or verified. Mutating routes require the signed session cookie.",
+        securityMode === "remote-secure"
+          ? "Mutating cookie-session requests require the ch_csrf cookie and matching X-CSRF-Token header. Bearer agent requests are exempt."
+          : "No CSRF token is issued or verified. Mutating routes require the signed session cookie.",
     },
     csp: {
-      status: "not_set",
-      detail: "The Gateway does not emit a Content-Security-Policy response header.",
+      status: securityMode === "remote-secure" ? "set" : "not_set",
+      detail:
+        securityMode === "remote-secure"
+          ? "Every Gateway HTTP response carries the remote Content-Security-Policy."
+          : "The Gateway does not emit a Content-Security-Policy response header.",
+      ...(securityMode === "remote-secure" ? { policy: REMOTE_CSP_POLICY } : {}),
     },
     relay: {
       status: "not_configured",

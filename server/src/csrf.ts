@@ -1,11 +1,16 @@
 import crypto from "node:crypto";
 import type { Request, Response, NextFunction } from "express";
 import { env } from "./env.js";
+import {
+  effectiveRemoteSecurityMode,
+  REMOTE_SECURITY_MODES,
+  type RemoteSecurityMode,
+} from "./remoteSecurity.js";
 
 export const CSRF_COOKIE = "ch_csrf";
 export const CSRF_HEADER = "x-csrf-token";
-export const CSRF_MODES = ["loopback-dev", "remote-secure"] as const;
-export type CsrfMode = (typeof CSRF_MODES)[number];
+export const CSRF_MODES = REMOTE_SECURITY_MODES;
+export type CsrfMode = RemoteSecurityMode;
 
 function safeEqual(left: string, right: string): boolean {
   const a = Buffer.from(left);
@@ -13,19 +18,33 @@ function safeEqual(left: string, right: string): boolean {
   return a.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+function forwardedProtocol(req: Request): string {
+  return (String(req.headers["x-forwarded-proto"] ?? "").split(",")[0] ?? "")
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Secure cookies are only useful on HTTPS. Over plain HTTP the browser drops
+ * them, which would make the CSRF double-submit token unusable on a LAN phone.
+ */
+export function requestUsesHttps(req: Request): boolean {
+  return req.protocol === "https" || forwardedProtocol(req) === "https";
+}
+
 export function csrfMode(): CsrfMode {
-  return env.remoteSecurityMode;
+  return effectiveRemoteSecurityMode(env.host, env.remoteSecurityMode);
 }
 
 export function createCsrfToken(): string {
   return crypto.randomBytes(32).toString("base64url");
 }
 
-export function setCsrfCookie(res: Response, token: string): void {
+export function setCsrfCookie(res: Response, token: string, secure: boolean): void {
   res.cookie(CSRF_COOKIE, token, {
     httpOnly: false,
     sameSite: "lax",
-    secure: csrfMode() === "remote-secure",
+    secure,
     maxAge: env.sessionTtlMs,
     path: "/",
   });
@@ -41,7 +60,12 @@ function originMatches(req: Request): boolean {
   const host = String(req.headers.host ?? "").trim();
   if (!host) return false;
   try {
-    const expected = `${req.protocol}://${host}`;
+    // A tunnel or reverse proxy terminates TLS in front of the Gateway. Express
+    // only reports `req.protocol === "https"` when trust proxy is configured,
+    // so honour the proxy header explicitly before comparing origins.
+    const forwarded = forwardedProtocol(req);
+    const protocol = forwarded === "https" || forwarded === "http" ? forwarded : req.protocol;
+    const expected = `${protocol}://${host}`;
     return new URL(origin).origin === expected;
   } catch {
     return false;

@@ -248,9 +248,21 @@ function newSessionMarkup(): string {
 
 function bootScript(): string {
   const html = fs.readFileSync(path.join(here, '../index.html'), 'utf8');
-  const match = html.match(/<script>([\s\S]*?)<\/script>/);
-  assert.ok(match, 'index.html must keep the first-paint theme script');
-  return match[1];
+  const boot = html.match(/<script\s+src="\/theme-boot\.js"[^>]*>\s*<\/script>/i);
+  assert.ok(boot, 'index.html must reference the CSP-safe /theme-boot.js first-paint script');
+  const react = html.match(
+    /<script\s+type="module"[^>]*src="\/src\/main\.tsx"[^>]*>\s*<\/script>/i,
+  );
+  assert.ok(react, 'index.html must keep the React module entrypoint');
+  assert.ok(
+    html.indexOf(boot[0]) < html.indexOf(react[0]),
+    'the theme boot script must run before React mounts',
+  );
+  const inline = Array.from(html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/gi)).filter(
+    ([, attributes]) => !/\bsrc=/i.test(attributes),
+  );
+  assert.equal(inline.length, 0, 'CSP forbids an inline theme boot script');
+  return fs.readFileSync(path.join(here, '../public/theme-boot.js'), 'utf8');
 }
 
 function runBootTheme(stored: string | null, prefersLight: boolean) {

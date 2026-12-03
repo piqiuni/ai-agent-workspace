@@ -424,6 +424,24 @@ test("api", async (t) => {
   assert.equal(remoteEntryBody.csp.status, "not_set");
   assert.equal(remoteEntryBody.relay.status, "not_configured");
 
+  const csrfHttp = await call("/api/auth/csrf", {
+    headers: { "x-forwarded-proto": "http" },
+  });
+  const httpCsrfCookie = csrfHttp.headers
+    .getSetCookie()
+    .find((entry) => entry.startsWith("ch_csrf="));
+  assert.ok(httpCsrfCookie, "HTTP /auth/csrf must set ch_csrf");
+  assert.doesNotMatch(httpCsrfCookie, /;\s*secure/i);
+
+  const csrfHttps = await call("/api/auth/csrf", {
+    headers: { "x-forwarded-proto": "https" },
+  });
+  const httpsCsrfCookie = csrfHttps.headers
+    .getSetCookie()
+    .find((entry) => entry.startsWith("ch_csrf="));
+  assert.ok(httpsCsrfCookie, "HTTPS /auth/csrf must set ch_csrf");
+  assert.match(httpsCsrfCookie, /;\s*secure/i);
+
   const pairingBlocked = await call("/api/auth/device-pairing");
   const blockedBody = pairingBlocked.body as {
     revision: string;
