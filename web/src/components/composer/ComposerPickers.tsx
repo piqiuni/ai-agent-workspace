@@ -1,0 +1,552 @@
+import * as React from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { AtSign, FileCode2, ImagePlus, Link2, Search, Trash2, X } from 'lucide-react';
+import {
+  api,
+  ApiError,
+  type FileHit,
+  type HostProviderCapability,
+  type MediaRef,
+  type MentionCitation,
+  type MentionHit,
+} from '../../lib/api';
+import { basename, formatBytes } from '../../lib/format';
+import { mentionChipView, mentionProviderLabel } from '../../lib/mentions';
+import { composerMentionMode } from '../../lib/providerCapability';
+import { tNow, useT } from '../../i18n/store';
+import type { MessageKey } from '../../i18n/types';
+import { IconButton, Spinner } from '../ui';
+
+export interface CitationDraft {
+  identityKey: string;
+  hostName: string | null;
+  citation: MentionCitation;
+}
+
+export interface FilePickerState {
+  kind: 'files';
+  start: number;
+  end: number;
+  query: string;
+}
+
+export interface UseComposerPickersOptions {
+  hostId: string | null;
+  sessionId: string | null;
+  isAgy: boolean;
+  capability: HostProviderCapability | null;
+  text: string;
+  persistText: (next: string) => void;
+  onCloseMenus: () => void;
+  t: (key: MessageKey, vars?: Record<string, string | number>) => string;
+}
+
+export interface ComposerPickersState {
+  picker: FilePickerState | null;
+  pickerIndex: number;
+  fileHits: FileHit[];
+  filesLoading: boolean;
+  citations: CitationDraft[];
+  mentionOpen: boolean;
+  mentionQuery: string;
+  mentionHits: MentionHit[];
+  mentionLoading: boolean;
+  mentionError: string;
+  mentionBusyKey: string;
+  mentionInputRef: RefObject<HTMLInputElement | null>;
+  hasOpenPicker: boolean;
+  setMentionQuery: (query: string) => void;
+  syncPicker: (value: string, caret: number) => void;
+  chooseFile: (hit: FileHit) => void;
+  toggleMentionPicker: () => void;
+  addCitation: (hit: MentionHit) => Promise<void>;
+  removeCitation: (identityKey: string) => void;
+  handleTextareaKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
+  closePickers: () => void;
+  resetPickers: () => void;
+  clearFilePicker: () => void;
+}
+
+function pickerMessageOf(cause: unknown, fallback: string): string {
+  if (cause instanceof ApiError) return cause.message;
+  if (cause instanceof Error && cause.message) return cause.message;
+  return fallback;
+}
+
+export function useComposerPickers({
+  hostId,
+  sessionId,
+  isAgy,
+  capability,
+  text,
+  persistText,
+  onCloseMenus,
+  t,
+}: UseComposerPickersOptions): ComposerPickersState {
+  const [picker, setPicker] = useState<FilePickerState | null>(null);
+  const [pickerIndex, setPickerIndex] = useState(0);
+  const [fileHits, setFileHits] = useState<FileHit[]>([]);
+  const [filesLoading, setFilesLoading] = useState(false);
+  const [citations, setCitations] = useState<CitationDraft[]>([]);
+  const [mentionOpen, setMentionOpen] = useState(false);
+  const [mentionQuery, setMentionQuery] = useState('');
+  const [mentionHits, setMentionHits] = useState<MentionHit[]>([]);
+  const [mentionLoading, setMentionLoading] = useState(false);
+  const [mentionError, setMentionError] = useState('');
+  const [mentionBusyKey, setMentionBusyKey] = useState('');
+  const mentionInputRef = useRef<HTMLInputElement>(null);
+
+  const pickerItems = picker?.kind === 'files' ? fileHits : [];
+
+  useEffect(() => {
+    if (picker?.kind !== 'files' || !hostId || !sessionId) return;
+    setFilesLoading(true);
+    let active = true;
+    void api
+      .files(hostId, sessionId, picker.query)
+      .then((result) => {
+        if (active) setFileHits(result.files);
+      })
+      .catch(() => {
+        if (active) setFileHits([]);
+      })
+      .finally(() => {
+        if (active) setFilesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [picker?.kind === 'files' ? picker.query ?? '' : '', hostId, sessionId]);
+
+  useEffect(() => {
+    if (!mentionOpen) return;
+    let active = true;
+    setMentionLoading(true);
+    setMentionError('');
+    const timer = window.setTimeout(() => {
+      void api
+        .mentionIndex({ search: mentionQuery, archived: 'all', limit: 40 })
+        .then((result) => {
+          if (active) setMentionHits(result.mentions);
+        })
+        .catch((cause) => {
+          if (!active) return;
+          setMentionHits([]);
+          setMentionError(pickerMessageOf(cause, t('composer.error.searchConversations')));
+        })
+        .finally(() => {
+          if (active) setMentionLoading(false);
+        });
+    }, mentionQuery.trim() ? 180 : 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [mentionOpen, mentionQuery]);
+
+  const syncPicker = (value: string, caret: number) => {
+    // The typed `@` file picker is a workbench convenience only. When the
+    // Provider owns native mention syntax the draft is left untouched; the
+    // separate conversation citation picker opens from its explicit chip.
+    if (isAgy || composerMentionMode(capability) !== 'picker') {
+      setPicker(null);
+      return;
+    }
+    const before = value.slice(0, caret);
+    const match = /(?:^|\s)@([^\s@/]*)$/.exec(before);
+    if (!match) {
+      setPicker(null);
+      return;
+    }
+    const kind = 'files';
+    const query = match[1] ?? '';
+    const start = caret - query.length - 1;
+    if (picker?.kind !== kind || (picker?.query ?? '') !== query || picker?.start !== start) {
+      setPickerIndex(0);
+      setFileHits([]);
+    }
+    setMentionOpen(false);
+    setPicker({ kind, start, end: caret, query });
+  };
+
+  const chooseFile = (hit: FileHit) => {
+    if (!picker) return;
+    const mention = `@${hit.path} `;
+    persistText(text.slice(0, picker.start) + mention + text.slice(picker.end));
+    setPicker(null);
+  };
+
+  const toggleMentionPicker = () => {
+    onCloseMenus();
+    setMentionError('');
+    if (mentionOpen) {
+      setMentionOpen(false);
+      return;
+    }
+    setMentionQuery('');
+    setMentionOpen(true);
+  };
+
+  const addCitation = async (hit: MentionHit) => {
+    if (mentionBusyKey) return;
+    setMentionBusyKey(hit.identityKey);
+    setMentionError('');
+    try {
+      const result = await api.resolveMention({
+        provider: hit.provider,
+        hostId: hit.hostId,
+        nativeId: hit.nativeId,
+        identityKey: hit.identityKey,
+        turns: 3,
+      });
+      setCitations((current) =>
+        current.some((entry) => entry.identityKey === result.citation.identityKey)
+          ? current
+          : [
+              ...current,
+              {
+                identityKey: result.citation.identityKey,
+                hostName: hit.hostName,
+                citation: result.citation,
+              },
+            ],
+      );
+      setMentionOpen(false);
+      setMentionQuery('');
+    } catch (cause) {
+      setMentionError(pickerMessageOf(cause, t('composer.error.resolveConversation')));
+    } finally {
+      setMentionBusyKey('');
+    }
+  };
+
+  const removeCitation = (identityKey: string) => {
+    setCitations((current) => current.filter((entry) => entry.identityKey !== identityKey));
+  };
+
+  const handleTextareaKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    if (picker) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setPicker(null);
+        return true;
+      }
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setPickerIndex((current) =>
+          pickerItems.length ? (current + 1) % pickerItems.length : 0,
+        );
+        return true;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setPickerIndex((current) =>
+          pickerItems.length ? (current - 1 + pickerItems.length) % pickerItems.length : 0,
+        );
+        return true;
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault();
+        const choice = pickerItems[Math.min(pickerIndex, pickerItems.length - 1)];
+        if (choice) chooseFile(choice);
+        return true;
+      }
+    }
+    if (mentionOpen && event.key === 'Escape') {
+      event.preventDefault();
+      setMentionOpen(false);
+      return true;
+    }
+    return false;
+  };
+
+  const closePickers = () => {
+    setMentionOpen(false);
+    setPicker(null);
+  };
+
+  const resetPickers = () => {
+    setPicker(null);
+    setCitations([]);
+    setMentionOpen(false);
+  };
+
+  return {
+    picker,
+    pickerIndex,
+    fileHits,
+    filesLoading,
+    citations,
+    mentionOpen,
+    mentionQuery,
+    mentionHits,
+    mentionLoading,
+    mentionError,
+    mentionBusyKey,
+    mentionInputRef,
+    hasOpenPicker: Boolean(picker || mentionOpen),
+    setMentionQuery,
+    syncPicker,
+    chooseFile,
+    toggleMentionPicker,
+    addCitation,
+    removeCitation,
+    handleTextareaKeyDown,
+    closePickers,
+    resetPickers,
+    clearFilePicker: () => setPicker(null),
+  };
+}
+
+export function ComposerCitationsList({
+  citations,
+  onRemove,
+}: {
+  citations: CitationDraft[];
+  onRemove: (identityKey: string) => void;
+}) {
+  const { t } = useT();
+  if (citations.length === 0) return null;
+  return (
+    <div className="citation-list">
+      {citations.map((entry) => {
+        const view = mentionChipView(entry.citation, entry.hostName, t);
+        return (
+          <div className="citation-row" key={entry.identityKey}>
+            <Link2 size={13} aria-hidden="true" />
+            <div className="citation-main">
+              <span className="citation-title" title={entry.citation.summary.title}>
+                {view.title}
+              </span>
+              <span className="citation-meta">
+                {view.source} · {view.snapshot}
+                {view.truncated ? ` · ${t('composer.citation.truncated')}` : ''}
+              </span>
+              {view.preview ? <span className="citation-preview">{view.preview}</span> : null}
+            </div>
+            <IconButton
+              icon={X}
+              label={t('composer.aria.removeCitation')}
+              onClick={() => onRemove(entry.identityKey)}
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function ComposerAttachmentsList({
+  attachments,
+  onRemove,
+}: {
+  attachments: MediaRef[];
+  onRemove: (index: number) => void;
+}) {
+  const { t } = useT();
+  if (attachments.length === 0) return null;
+  return (
+    <div className="attachment-list">
+      {attachments.map((attachment, index) => (
+        <div className="attachment-row" key={`${attachment.url}-${index}`}>
+          <ImagePlus size={12} aria-hidden="true" />
+          <span>
+            {attachment.name ??
+              basename(attachment.path ?? '') ??
+              t('composer.attachment.image')}
+          </span>
+          {attachment.bytes ? (
+            <span className="muted">{formatBytes(attachment.bytes)}</span>
+          ) : null}
+          <IconButton
+            icon={Trash2}
+            label={t('composer.aria.removeAttachment')}
+            onClick={() => onRemove(index)}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export async function uploadComposerAttachments(
+  hostId: string,
+  files: FileList,
+  t: (key: MessageKey, vars?: Record<string, string | number>) => string,
+): Promise<MediaRef[]> {
+  const next: MediaRef[] = [];
+  for (const file of Array.from(files)) {
+    try {
+      const media = await api.uploadMedia(hostId, file);
+      next.push(media);
+    } catch (cause) {
+      if (cause instanceof ApiError && (cause.status === 404 || cause.status === 405)) {
+        if (file.size > 5 * 1024 * 1024) {
+          throw new Error(t('composer.error.fileTooLarge', { name: file.name }));
+        }
+        next.push({
+          kind: 'image',
+          url: await fileToDataUrl(file),
+          name: file.name,
+          bytes: file.size,
+          mime: file.type,
+        });
+      } else {
+        throw cause;
+      }
+    }
+  }
+  return next;
+}
+
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () =>
+      reject(new Error(tNow('composer.error.readFile', { name: file.name })));
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error(tNow('composer.error.readFile', { name: file.name })));
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export function ComposerPickers({
+  pickers,
+  cwd,
+}: {
+  pickers: ComposerPickersState;
+  cwd?: string | null;
+}) {
+  const { t } = useT();
+  const {
+    picker,
+    pickerIndex,
+    fileHits,
+    filesLoading,
+    mentionOpen,
+    mentionQuery,
+    mentionHits,
+    mentionLoading,
+    mentionError,
+    mentionBusyKey,
+    mentionInputRef,
+    chooseFile,
+    setMentionQuery,
+    closePickers,
+    addCitation,
+  } = pickers;
+  const pickerItems = picker?.kind === 'files' ? fileHits : [];
+
+  return (
+    <>
+      {picker ? (
+        <div className="composer-picker">
+          <div className="composer-picker-head">
+            {picker.kind === 'files' ? (
+              <>
+                <AtSign size={12} aria-hidden="true" />
+                <span>{t('composer.picker.files')}</span>
+                {filesLoading ? <Spinner size={10} /> : null}
+              </>
+            ) : null}
+          </div>
+          {pickerItems.length === 0 ? (
+            <div className="composer-picker-empty">
+              {picker.kind === 'files'
+                ? filesLoading
+                  ? t('composer.picker.searchingWorkspace')
+                  : cwd
+                    ? t('composer.picker.noMatchingFiles')
+                    : t('composer.picker.noWorkspace')
+                : t('composer.picker.noMatchingFiles')}
+            </div>
+          ) : (
+            pickerItems.map((entry, index) => (
+              <button
+                type="button"
+                key={`${entry.root}-${entry.path}`}
+                className={`composer-picker-item${index === pickerIndex ? ' is-active' : ''}`}
+                onClick={() => chooseFile(entry)}
+              >
+                <FileCode2 size={12} aria-hidden="true" />
+                <span className="composer-picker-label">{entry.name}</span>
+                <span className="composer-picker-path">{entry.path}</span>
+              </button>
+            ))
+          )}
+        </div>
+      ) : null}
+
+      {mentionOpen ? (
+        <div className="composer-picker composer-picker--mention" id="composer-mention-picker">
+          <div className="composer-picker-head">
+            <Link2 size={12} aria-hidden="true" />
+            <span>{t('composer.picker.conversations')}</span>
+            {mentionLoading ? <Spinner size={10} /> : null}
+            <span className="composer-picker-head-actions">
+              <IconButton
+                icon={X}
+                label={t('composer.aria.closePicker')}
+                onClick={closePickers}
+              />
+            </span>
+          </div>
+          <div className="composer-picker-search">
+            <Search size={12} aria-hidden="true" />
+            <input
+              ref={mentionInputRef}
+              value={mentionQuery}
+              placeholder={t('composer.picker.conversations')}
+              aria-label={t('composer.aria.searchCitation')}
+              onChange={(event) => setMentionQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  closePickers();
+                  return;
+                }
+                if (event.key === 'Enter' && mentionHits[0]) {
+                  event.preventDefault();
+                  void addCitation(mentionHits[0]);
+                }
+              }}
+            />
+          </div>
+          {mentionError ? (
+            <div className="composer-picker-empty composer-picker-error">{mentionError}</div>
+          ) : null}
+          {mentionHits.length === 0 ? (
+            <div className="composer-picker-empty">
+              {mentionLoading
+                ? t('composer.picker.searchingConversations')
+                : mentionQuery.trim()
+                  ? t('composer.picker.noMatchingConversations')
+                  : t('composer.picker.noConversations')}
+            </div>
+          ) : (
+            mentionHits.map((hit) => (
+              <button
+                type="button"
+                key={hit.identityKey}
+                className="composer-picker-item composer-picker-item--mention"
+                disabled={Boolean(mentionBusyKey)}
+                onClick={() => void addCitation(hit)}
+              >
+                <Link2 size={12} aria-hidden="true" />
+                <span className="composer-picker-label composer-picker-label--mention">
+                  {hit.title || t('composer.picker.untitled')}
+                </span>
+                <span className="composer-picker-path">
+                  {mentionProviderLabel(hit.provider)} · {hit.hostName ?? hit.hostId}
+                </span>
+                {mentionBusyKey === hit.identityKey ? <Spinner size={10} /> : null}
+              </button>
+            ))
+          )}
+        </div>
+      ) : null}
+    </>
+  );
+}
