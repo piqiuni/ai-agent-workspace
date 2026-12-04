@@ -14,6 +14,17 @@ export type BuiltInActivityId =
   | 'nodes'
   | 'extensions';
 
+export const BUILT_IN_ACTIVITY_IDS: readonly BuiltInActivityId[] = Object.freeze([
+  'sessions',
+  'orchestrate',
+  'nodes',
+  'extensions',
+]);
+
+export function isBuiltInActivityId(id: string): id is BuiltInActivityId {
+  return (BUILT_IN_ACTIVITY_IDS as readonly string[]).includes(id);
+}
+
 export type ActivityId = BuiltInActivityId | (string & {});
 
 export interface ActivityRegistration {

@@ -1,0 +1,447 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowDownUp,
+  ArrowUpRight,
+  ExternalLink,
+  MessagesSquare,
+  RefreshCw,
+  ShieldCheck,
+} from 'lucide-react';
+import {
+  api,
+  ApiError,
+  type CollabTimelineEntry,
+  type CollabTimelineOrder,
+  type CollabTimelineResponse,
+  type CollabTimelineSource,
+  type CollabTimelineSourceFilter,
+  type Host,
+  type PluginManifestSummary,
+  type PluginQuickAction,
+} from '../../lib/api';
+import { formatRelative } from '../../lib/format';
+import { isSafePluginExternalUrl } from '../../lib/pluginPrefs';
+import { Spinner } from '../../components/ui';
+import { useT } from '../../i18n/store';
+import type { MessageKey } from '../../i18n/types';
+
+if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
+  void import('../../styles/components/35-plugins-collab.css');
+}
+
+export interface CollabRoomPanelProps {
+  hosts?: Host[];
+  onOpenSession?: (hostId: string, sessionId: string) => void;
+  collabPlugins?: readonly PluginManifestSummary[];
+  onRunQuickAction?: (action: PluginQuickAction) => void;
+  /** Optional preloaded timeline for deterministic SSR/unit tests. */
+  initialTimeline?: CollabTimelineResponse | null;
+  autoLoad?: boolean;
+}
+
+const SOURCE_BADGE_KEYS: Record<CollabTimelineSource, MessageKey> = {
+  'agy-swarm': 'shell.collab.badgeAgySwarm',
+  'codex-worker': 'shell.collab.badgeCodexWorker',
+  delegation: 'shell.collab.badgeDelegation',
+};
+
+const QUICK_ACTION_KEYS: Record<PluginQuickAction, MessageKey> = {
+  'open-sessions': 'shell.plugins.quickAction.open-sessions',
+  'open-orchestrate': 'shell.plugins.quickAction.open-orchestrate',
+  'open-nodes': 'shell.plugins.quickAction.open-nodes',
+  'open-collab': 'shell.plugins.quickAction.open-collab',
+  'open-workers': 'shell.plugins.quickAction.open-workers',
+  'open-inbox': 'shell.plugins.quickAction.open-inbox',
+  'open-settings': 'shell.plugins.quickAction.open-settings',
+};
+
+function messageOf(cause: unknown, fallback: string): string {
+  if (cause instanceof ApiError && cause.message) return cause.message;
+  if (cause instanceof Error && cause.message) return cause.message;
+  return fallback;
+}
+
+function sourceChipClass(source: CollabTimelineSource): string {
+  if (source === 'agy-swarm') return 'canvas-chip canvas-chip--accent';
+  if (source === 'codex-worker') return 'canvas-chip canvas-chip--ok';
+  return 'canvas-chip canvas-chip--warn';
+}
+
+function statusChipClass(status: string): string {
+  const normalized = status.toLowerCase();
+  if (normalized === 'succeeded' || normalized === 'confirmed') {
+    return 'canvas-chip canvas-chip--ok';
+  }
+  if (
+    normalized === 'failed' ||
+    normalized === 'canceled' ||
+    normalized === 'blocked' ||
+    normalized === 'outcome_unknown'
+  ) {
+    return 'canvas-chip canvas-chip--danger';
+  }
+  return 'canvas-chip';
+}
+
+/**
+ * ADR 0025 §2 & ADR 0017: Strictly read-only, human-led multi-source
+ * collaboration timeline ("CollabRoom"). Aggregates AGY Swarm #seq messages,
+ * normalized Codex Worker summaries, and delegation lifecycle events with
+ * one-click jump back to the native session. Intentionally has NO compose
+ * box, NO broadcast input, and NO agent-to-agent forwarding controls.
+ */
+export function CollabRoomPanel({
+  hosts = [],
+  onOpenSession,
+  collabPlugins = [],
+  onRunQuickAction,
+  initialTimeline = null,
+  autoLoad = true,
+}: CollabRoomPanelProps) {
+  const { t } = useT();
+  const [sourceFilter, setSourceFilter] = useState<CollabTimelineSourceFilter>('all');
+  const [hostFilter, setHostFilter] = useState<string>('');
+  const [order, setOrder] = useState<CollabTimelineOrder>('desc');
+  const [timeline, setTimeline] = useState<CollabTimelineResponse | null>(initialTimeline);
+  const [loading, setLoading] = useState<boolean>(autoLoad && !initialTimeline);
+  const [error, setError] = useState<string>('');
+
+  const loadTimeline = useCallback(
+    async (
+      nextSource = sourceFilter,
+      nextHost = hostFilter,
+      nextOrder = order,
+    ) => {
+      setLoading(true);
+      try {
+        const result = await api.collabTimeline({
+          source: nextSource,
+          hostId: nextHost || undefined,
+          order: nextOrder,
+          limit: 100,
+        });
+        setTimeline(result);
+        setError('');
+      } catch (cause) {
+        setError(messageOf(cause, t('shell.collab.loadError')));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [hostFilter, order, sourceFilter, t],
+  );
+
+  useEffect(() => {
+    if (!autoLoad || initialTimeline) return;
+    void loadTimeline(sourceFilter, hostFilter, order);
+  }, [autoLoad, initialTimeline, loadTimeline, sourceFilter, hostFilter, order]);
+
+  const counts = timeline?.counts ?? {
+    all: 0,
+    'agy-swarm': 0,
+    'codex-worker': 0,
+    delegation: 0,
+  };
+
+  const visibleItems: CollabTimelineEntry[] = useMemo(() => {
+    const raw = timeline?.items ?? [];
+    if (!initialTimeline) return raw;
+    const filtered = raw.filter((entry) => {
+      if (sourceFilter !== 'all' && entry.source !== sourceFilter) return false;
+      if (hostFilter && entry.hostId !== hostFilter) return false;
+      return true;
+    });
+    return [...filtered].sort((a, b) =>
+      order === 'desc' ? b.timestamp - a.timestamp : a.timestamp - b.timestamp,
+    );
+  }, [hostFilter, initialTimeline, order, sourceFilter, timeline]);
+
+  const handleSourceChange = (next: CollabTimelineSourceFilter) => {
+    setSourceFilter(next);
+    if (!initialTimeline && autoLoad) {
+      void loadTimeline(next, hostFilter, order);
+    }
+  };
+
+  const handleHostChange = (next: string) => {
+    setHostFilter(next);
+    if (!initialTimeline && autoLoad) {
+      void loadTimeline(sourceFilter, next, order);
+    }
+  };
+
+  const handleToggleOrder = () => {
+    const next: CollabTimelineOrder = order === 'desc' ? 'asc' : 'desc';
+    setOrder(next);
+    if (!initialTimeline && autoLoad) {
+      void loadTimeline(sourceFilter, hostFilter, next);
+    }
+  };
+
+  return (
+    <section
+      className="collab-room"
+      data-collab-readonly="true"
+      aria-label={t('shell.collab.title')}
+    >
+      <div className="collab-boundary-banner" role="note">
+        <ShieldCheck size={15} aria-hidden="true" />
+        <span>{t('shell.collab.boundaryBanner')}</span>
+      </div>
+
+      {collabPlugins.length > 0 ? (
+        <section
+          className="canvas-card collab-plugins-strip"
+          aria-label={t('shell.collab.pluginsStripTitle')}
+        >
+          <header className="canvas-card__head">
+            <div className="canvas-card__title-group">
+              <MessagesSquare size={14} aria-hidden="true" />
+              <h2 className="canvas-card__title">
+                {t('shell.collab.pluginsStripTitle')}
+              </h2>
+            </div>
+            <span className="canvas-chip">
+              {t('shell.extensions.registeredCount', { count: collabPlugins.length })}
+            </span>
+          </header>
+          <div className="plugin-manifest-grid">
+            {collabPlugins.map((plugin) => {
+              const safeUrl =
+                plugin.capabilities.includes('external-link') &&
+                isSafePluginExternalUrl(plugin.externalUrl)
+                  ? plugin.externalUrl
+                  : null;
+              const quickAction =
+                plugin.capabilities.includes('quick-action') && plugin.quickAction
+                  ? plugin.quickAction
+                  : null;
+              return (
+                <article className="plugin-manifest-card" key={plugin.id}>
+                  <div className="plugin-manifest-card__title-row">
+                    <span className="plugin-manifest-card__name">
+                      {plugin.displayName}
+                    </span>
+                    <code className="canvas-code">{plugin.id}</code>
+                  </div>
+                  {plugin.capabilities.includes('readonly-panel') ? (
+                    <p className="plugin-manifest-card__panel">
+                      {plugin.panelSummary ?? plugin.description}
+                    </p>
+                  ) : (
+                    <p className="plugin-manifest-card__desc">{plugin.description}</p>
+                  )}
+                  <div className="canvas-row__actions">
+                    {safeUrl ? (
+                      <a
+                        className="button button--small button--ghost"
+                        href={safeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <ExternalLink size={12} aria-hidden="true" />
+                        <span>
+                          {plugin.externalLabel ?? t('shell.plugins.openExternal')}
+                        </span>
+                      </a>
+                    ) : null}
+                    {quickAction && onRunQuickAction ? (
+                      <button
+                        type="button"
+                        className="button button--small"
+                        onClick={() => onRunQuickAction(quickAction)}
+                      >
+                        <ArrowUpRight size={12} aria-hidden="true" />
+                        <span>
+                          {plugin.quickActionLabel ?? t(QUICK_ACTION_KEYS[quickAction])}
+                        </span>
+                      </button>
+                    ) : null}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+
+      <section className="canvas-card" aria-label={t('shell.collab.title')}>
+        <header className="canvas-card__head">
+          <div className="canvas-card__title-group">
+            <MessagesSquare size={14} aria-hidden="true" />
+            <h2 className="canvas-card__title">{t('shell.collab.title')}</h2>
+          </div>
+          <div className="canvas-card__actions">
+            <span className="canvas-chip canvas-chip--accent">
+              {t('shell.collab.readOnlyBadge')}
+            </span>
+            <button
+              type="button"
+              className="button button--small button--ghost"
+              disabled={loading}
+              onClick={() => void loadTimeline(sourceFilter, hostFilter, order)}
+            >
+              {loading ? (
+                <Spinner size={12} />
+              ) : (
+                <RefreshCw size={12} aria-hidden="true" />
+              )}
+              <span>{t('shell.collab.refresh')}</span>
+            </button>
+          </div>
+        </header>
+
+        <div className="collab-toolbar">
+          <div
+            className="collab-filter-pills"
+            role="group"
+            aria-label={t('shell.collab.filterSourceLabel')}
+          >
+            {(
+              [
+                ['all', t('shell.collab.sourceAll', { count: counts.all })],
+                [
+                  'agy-swarm',
+                  t('shell.collab.sourceAgySwarm', { count: counts['agy-swarm'] }),
+                ],
+                [
+                  'codex-worker',
+                  t('shell.collab.sourceCodexWorker', {
+                    count: counts['codex-worker'],
+                  }),
+                ],
+                [
+                  'delegation',
+                  t('shell.collab.sourceDelegation', { count: counts.delegation }),
+                ],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                className={`collab-filter-pill${
+                  sourceFilter === value ? ' is-active' : ''
+                }`}
+                aria-pressed={sourceFilter === value}
+                onClick={() => handleSourceChange(value)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="collab-controls">
+            <select
+              className="collab-host-select"
+              aria-label={t('shell.collab.filterHostLabel')}
+              value={hostFilter}
+              onChange={(event) => handleHostChange(event.target.value)}
+            >
+              <option value="">{t('shell.collab.filterAllHosts')}</option>
+              {hosts.map((host) => (
+                <option key={host.id} value={host.id}>
+                  {host.name}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              className="button button--small button--ghost"
+              aria-label={t('shell.collab.orderToggle')}
+              onClick={handleToggleOrder}
+            >
+              <ArrowDownUp size={12} aria-hidden="true" />
+              <span>
+                {order === 'desc'
+                  ? t('shell.collab.orderNewest')
+                  : t('shell.collab.orderOldest')}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {error ? <div className="field-error">{error}</div> : null}
+
+        {timeline?.truncated ? (
+          <p className="canvas-note">{t('shell.collab.truncatedNotice')}</p>
+        ) : null}
+
+        {loading && visibleItems.length === 0 ? (
+          <p className="canvas-note">{t('shell.collab.loading')}</p>
+        ) : visibleItems.length === 0 ? (
+          <p className="canvas-note">{t('shell.collab.empty')}</p>
+        ) : (
+          <div className="collab-timeline" data-testid="collab-timeline-list">
+            {visibleItems.map((entry) => {
+              const canJump = Boolean(entry.hostId && entry.sessionId && onOpenSession);
+              return (
+                <article
+                  className="collab-entry"
+                  key={entry.id}
+                  data-collab-source={entry.source}
+                >
+                  <div className="collab-entry__body">
+                    <div className="collab-entry__head">
+                      <span className={sourceChipClass(entry.source)}>
+                        {t(SOURCE_BADGE_KEYS[entry.source])}
+                      </span>
+                      {entry.seq !== null ? (
+                        <span className="collab-entry__seq">#{entry.seq}</span>
+                      ) : null}
+                      <span className="collab-entry__actor">{entry.actor}</span>
+                      <span className={statusChipClass(entry.status)}>
+                        {entry.status}
+                      </span>
+                      <span className="collab-entry__title">{entry.title}</span>
+                    </div>
+
+                    <p className="collab-entry__summary">{entry.summary}</p>
+
+                    <div className="collab-entry__meta">
+                      {entry.hostName ? <span>{entry.hostName}</span> : null}
+                      {entry.changedFilesCount !== null ? (
+                        <span className="canvas-chip">
+                          {t('shell.collab.changedFiles', {
+                            count: entry.changedFilesCount,
+                          })}
+                        </span>
+                      ) : null}
+                      {entry.tokensUsed !== null ? (
+                        <span className="canvas-chip">
+                          {t('shell.collab.tokensUsed', {
+                            count: entry.tokensUsed,
+                          })}
+                        </span>
+                      ) : null}
+                      <span>{formatRelative(entry.timestamp)}</span>
+                    </div>
+                  </div>
+
+                  <div className="collab-entry__actions">
+                    {canJump ? (
+                      <button
+                        type="button"
+                        className="button button--small"
+                        onClick={() =>
+                          onOpenSession!(entry.hostId!, entry.sessionId!)
+                        }
+                      >
+                        <ArrowUpRight size={12} aria-hidden="true" />
+                        <span>{t('shell.collab.jumpSession')}</span>
+                      </button>
+                    ) : (
+                      <span className="canvas-chip">
+                        {t('shell.collab.noSessionBound')}
+                      </span>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </section>
+  );
+}

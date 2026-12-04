@@ -105,6 +105,12 @@ export function ActivityCanvasHost({
       <ExtensionsSlotView
         activities={activities}
         onSelectActivity={onSelectActivity}
+        user={user}
+        hosts={hosts}
+        onOpenSession={onOpenSession}
+        onOpenWorkerInspector={onOpenWorkerInspector}
+        onOpenInbox={onOpenInbox}
+        onOpenSettings={onOpenSettings}
       />
     );
   }

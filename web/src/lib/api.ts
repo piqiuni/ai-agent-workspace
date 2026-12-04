@@ -29,6 +29,7 @@ import { delegationsApi } from './api/delegations';
 import { hostsApi } from './api/hosts';
 import { mediaApi } from './api/media';
 import { memoryApi } from './api/memory';
+import { pluginsApi } from './api/plugins';
 import { projectsApi } from './api/projects';
 import { providersApi } from './api/providers';
 import { servicesApi } from './api/services';
@@ -98,6 +99,7 @@ export const api = {
   ...tasksApi,
   ...projectsApi,
   ...memoryApi,
+  ...pluginsApi,
   ...terminalApi,
   ...workersApi,
   ...mediaApi,

@@ -170,16 +170,20 @@ test('ActivityBar and MobileTabBar preserve Inbox and Settings aria-labels with 
   assert.match(mobileMarkup, /data-mobile-tab="settings"[^>]*aria-label="Settings"/);
 });
 
-test('ExtensionsSlotView renders registered domains and ADR boundaries', () => {
+test('ExtensionsSlotView renders registered domains, dual tabs, and ADR boundaries', () => {
   setLocale('en-US');
   const markup = renderToStaticMarkup(
     createElement(ExtensionsSlotView, {
       activities: BUILT_IN_ACTIVITIES,
       onSelectActivity: () => {},
+      autoLoad: false,
     }),
   );
   assert.match(markup, /Registered activities/);
+  assert.match(markup, /Local Plugins/);
+  assert.match(markup, /Collab Channel/);
   assert.match(markup, /ADR 0017/);
+  assert.match(markup, /ADR 0025/);
   assert.match(markup, /Keep-alive/);
 });
 
