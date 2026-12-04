@@ -1,0 +1,228 @@
+/* Sovrel UI v2: Lightweight Primary / Secondary 2-pane focus split stage (ADR 0023 §5).
+   Uses theme.css semantic variables exclusively — zero hex/rgb/hsl color literals. */
+
+.split-stage {
+  display: grid;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.split-stage--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.split-stage--split {
+  grid-template-columns:
+    minmax(0, var(--split-primary-fr, 0.5fr))
+    6px
+    minmax(0, var(--split-secondary-fr, 0.5fr));
+}
+
+.split-stage.is-dragging {
+  cursor: col-resize;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.split-stage.is-dragging .split-stage__pane {
+  pointer-events: none;
+}
+
+.split-stage__pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface);
+  transition: box-shadow var(--motion-fast);
+}
+
+.split-stage--split > .split-stage__pane.is-focused {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.split-stage__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.split-stage__splitter {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  width: 6px;
+  min-height: 0;
+  cursor: col-resize;
+  touch-action: none;
+  background: var(--bg);
+  outline: none;
+}
+
+.split-stage__splitter::after {
+  content: "";
+  width: 1px;
+  height: 100%;
+  background: var(--line);
+  transition:
+    width var(--motion-fast),
+    background-color var(--motion-fast);
+}
+
+.split-stage__splitter:hover::after,
+.split-stage__splitter:focus-visible::after,
+.split-stage__splitter--active::after {
+  width: 2px;
+  background: var(--accent);
+}
+
+.split-stage__splitter:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--focus);
+}
+
+.split-stage__secondary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  height: 28px;
+  min-height: 28px;
+  max-height: 28px;
+  padding: 0 6px 0 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+}
+
+.split-stage__pane--secondary.is-focused .split-stage__secondary-head {
+  border-bottom-color: var(--accent-border);
+  background: var(--surface-selected);
+  color: var(--text);
+}
+
+.split-stage__secondary-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.split-stage__focus-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--faint);
+}
+
+.split-stage__focus-dot.is-focused {
+  background: var(--accent);
+}
+
+.split-stage__secondary-leading {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: var(--muted);
+}
+
+.split-stage__secondary-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.split-stage__focus-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 16px;
+  padding: 0 5px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.split-stage__secondary-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.split-stage__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  transition:
+    background-color var(--motion-fast),
+    border-color var(--motion-fast),
+    color var(--motion-fast);
+}
+
+.split-stage__action:hover {
+  border-color: var(--line);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.split-stage__action:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
+}
+
+/* Auto-collapse below 1100px as CSS defense-in-depth alongside JS matchMedia. */
+@media (max-width: 1099px) {
+  .split-stage--split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .split-stage--split > .split-stage__splitter {
+    display: none;
+  }
+
+  .split-stage--split > .split-stage__pane[data-focused="false"] {
+    display: none;
+  }
+
+  .split-stage--split > .split-stage__pane.is-focused {
+    box-shadow: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .split-stage__pane,
+  .split-stage__splitter::after,
+  .split-stage__action {
+    transition: none;
+  }
+}

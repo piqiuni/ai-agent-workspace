@@ -36,7 +36,12 @@ import { ConsoleArtifacts } from './console/ConsoleArtifacts';
 import { ConsoleDialogsHost } from './console/ConsoleDialogsHost';
 import { ConsoleHeader } from './console/ConsoleHeader';
 import { ConsoleMain } from './console/ConsoleMain';
+import {
+  SecondarySplitPane,
+  useConsoleSplitStage,
+} from './console/SecondarySplitPane';
 import { SessionActions } from './console/SessionActions';
+import { SplitStage } from './console/SplitStage';
 import {
   activeServiceFor,
   buildWorkspaceTabItems,
@@ -302,6 +307,15 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     approvals,
     t,
   });
+  const {
+    splitPane, secondaryTab, secondaryTitle, secondarySplit,
+    inspectorFollowsSecondary, selectWorkspaceTab, closeWorkspaceTab, swapPanes,
+  } = useConsoleSplitStage({
+    userId: user.id, workspaceTabs, tabItems, hosts, services, tabSessionsByHost,
+    streamRetryKey, modalOpen, shortcutsEnabled: activeActivity === 'sessions',
+    markReadSession, markIndexedSessionRead, patchSessionSummary, patchSessionStatus,
+    setRunningStarts, setError,
+  });
   const currentService = activeServiceFor({ activeTab, services });
 
   // A tab is the single source of truth for the open surface. Invalid tabs are
@@ -421,6 +435,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     onManageWorkspace: paseo.manageWorkspace, onToggleArchive: toggleSessionArchive,
     onNewSession: openNewSession, onNewSessionForWorkspace: paseo.openNewSessionForWorkspace,
     onOpenWorkspace: () => {
+      splitPane.closeSecondary();
       workspaceTabs.deactivate();
       setSelectedHostId(null);
       setSelectedSessionId(null);
@@ -435,7 +450,13 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     onImportProjects: openProjectImport,
   };
 
-  const inspectorAvailable = inspectorAvailability(session, selectedSessionId, selectedClaude, services.length);
+  const inspectorTab = inspectorFollowsSecondary ? secondaryTab : activeTab;
+  const inspectorHostId = inspectorFollowsSecondary ? secondarySplit.hostId : selectedHostId;
+  const inspectorSessionId = inspectorFollowsSecondary ? secondarySplit.sessionId : selectedSessionId;
+  const inspectorSession = inspectorFollowsSecondary ? secondarySplit.session : session;
+  const inspectorHost = inspectorFollowsSecondary ? secondarySplit.host : selectedHost;
+  const inspectorClaude = inspectorFollowsSecondary ? secondarySplit.selectedClaude : selectedClaude;
+  const inspectorAvailable = inspectorAvailability(inspectorSession, inspectorSessionId, inspectorClaude, services.length);
   const inboxLabel = attentionCount
     ? t('common.label.approvalInboxCount', { count: attentionCount })
     : t('common.label.approvalInbox');
@@ -543,10 +564,12 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         tabItems={tabItems}
         activeTabId={workspaceTabs.activeId}
         compactHeader={compactHeader}
-        onSelectTab={workspaceTabs.select}
-        onCloseTab={workspaceTabs.close}
+        onSelectTab={selectWorkspaceTab}
+        onCloseTab={closeWorkspaceTab}
         onNewSession={paseo.openNewSessionForActiveWorkspace}
         onOpenTerminal={openTerminalTab}
+        secondaryTabId={splitPane.secondaryTabId}
+        onSplitTab={splitPane.canSplit ? splitPane.toggleSplit : undefined}
         historyMenu={
           <WorkspaceHistoryMenu
             {...paseo.historyMenuProps}
@@ -579,57 +602,85 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
           </div>
         ) : null}
 
-        <ConsoleMain
-          activeTab={activeTab}
-          activeTabKind={activeTabKind}
-          currentService={currentService}
-          hosts={hosts}
-          visibleHosts={visibleHosts}
-          hostsLoading={hostsLoading}
-          hostsLoadError={hostsLoadError}
-          loadHosts={loadHosts}
-          localSetupBusy={localSetupBusy}
-          setUpLocalHost={setUpLocalHost}
-          logicalProjects={logicalProjects}
-          scopeHostName={scopeHostName}
-          visibleSessionCount={visibleSessionCount}
-          cliProbe={cliProbe}
-          checkCli={checkCli}
-          openNewSession={openNewSession}
-          openProjectImport={openProjectImport}
-          setHostDialog={setHostDialog}
-          closeTab={workspaceTabs.close}
-          selectedHostId={selectedHostId}
-          selectedSessionId={selectedSessionId}
-          session={session}
-          selectedHost={selectedHost}
-          selectedClaude={selectedClaude}
-          provider={provider}
-          sessionLoading={sessionLoading}
-          structure={structure}
-          store={store}
-          approvals={approvals}
-          approvalBusyId={approvalBusyId}
-          decideApproval={decideApproval}
-          showActivity={showActivity}
-          openLocalFile={openLocalFile}
-          openMedia={openMedia}
-          acpUsage={acpUsage}
-          acpConfigOptions={acpConfigOptions}
-          acpConfigBusy={acpConfigBusy}
-          updateAcpConfig={updateAcpConfig}
-          claudeReadiness={claudeReadiness}
-          claudeWorkspaceBusy={claudeWorkspaceBusy}
-          claudeWorkspaceError={claudeWorkspaceError}
-          openClaudeTerminal={openClaudeTerminal}
-          onOpenHostSettings={() => {
-            if (selectedHost) setHostDialog({ host: selectedHost });
-          }}
-          prepareClaudeWorkspace={prepareClaudeWorkspace}
-          activeTurnId={activeTurn?.id ?? null}
-          onNativeTerminalHandoff={handoffDraftToTerminal}
-          terminalHandoff={terminalHandoff}
-          onHandoffPasted={() => setTerminalHandoff(null)}
+        <SplitStage
+          isSplit={splitPane.isSplit && secondaryTab !== null}
+          focusedPane={splitPane.focusedPane}
+          ratio={splitPane.ratio}
+          primaryTabId={splitPane.primaryTabId}
+          secondaryTabId={secondaryTab?.id ?? null}
+          secondaryTitle={secondaryTitle}
+          degraded={splitPane.degraded && secondaryTab !== null}
+          onFocusPane={splitPane.focusPane}
+          onRatioChange={splitPane.setRatio}
+          onResetRatio={splitPane.resetRatio}
+          onSwapPanes={swapPanes}
+          onCloseSecondary={splitPane.closeSecondary}
+          primaryContent={
+            <ConsoleMain
+              activeTab={activeTab}
+              activeTabKind={activeTabKind}
+              currentService={currentService}
+              hosts={hosts}
+              visibleHosts={visibleHosts}
+              hostsLoading={hostsLoading}
+              hostsLoadError={hostsLoadError}
+              loadHosts={loadHosts}
+              localSetupBusy={localSetupBusy}
+              setUpLocalHost={setUpLocalHost}
+              logicalProjects={logicalProjects}
+              scopeHostName={scopeHostName}
+              visibleSessionCount={visibleSessionCount}
+              cliProbe={cliProbe}
+              checkCli={checkCli}
+              openNewSession={openNewSession}
+              openProjectImport={openProjectImport}
+              setHostDialog={setHostDialog}
+              closeTab={closeWorkspaceTab}
+              selectedHostId={selectedHostId}
+              selectedSessionId={selectedSessionId}
+              session={session}
+              selectedHost={selectedHost}
+              selectedClaude={selectedClaude}
+              provider={provider}
+              sessionLoading={sessionLoading}
+              structure={structure}
+              store={store}
+              approvals={approvals}
+              approvalBusyId={approvalBusyId}
+              decideApproval={decideApproval}
+              showActivity={showActivity}
+              openLocalFile={openLocalFile}
+              openMedia={openMedia}
+              acpUsage={acpUsage}
+              acpConfigOptions={acpConfigOptions}
+              acpConfigBusy={acpConfigBusy}
+              updateAcpConfig={updateAcpConfig}
+              claudeReadiness={claudeReadiness}
+              claudeWorkspaceBusy={claudeWorkspaceBusy}
+              claudeWorkspaceError={claudeWorkspaceError}
+              openClaudeTerminal={openClaudeTerminal}
+              onOpenHostSettings={() => {
+                if (selectedHost) setHostDialog({ host: selectedHost });
+              }}
+              prepareClaudeWorkspace={prepareClaudeWorkspace}
+              activeTurnId={activeTurn?.id ?? null}
+              onNativeTerminalHandoff={handoffDraftToTerminal}
+              terminalHandoff={terminalHandoff}
+              onHandoffPasted={() => setTerminalHandoff(null)}
+            />
+          }
+          secondaryContent={
+            secondaryTab ? (
+              <SecondarySplitPane
+                secondary={secondarySplit}
+                hosts={hosts}
+                showActivity={showActivity}
+                openLocalFile={openLocalFile}
+                openMedia={openMedia}
+                onCloseTab={closeWorkspaceTab}
+              />
+            ) : null
+          }
         />
       </ConsoleHeader>
 
@@ -640,22 +691,22 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         startResize={startResize}
         services={services}
         hosts={hosts}
-        activeTab={activeTab}
+        activeTab={inspectorTab}
         openServiceTab={openServiceTab}
         setArtifactOpen={setArtifactOpen}
-        selectedHostId={selectedHostId}
-        selectedSessionId={selectedSessionId}
-        session={session}
-        selectedHost={selectedHost}
-        selectedClaude={selectedClaude}
+        selectedHostId={inspectorHostId}
+        selectedSessionId={inspectorSessionId}
+        session={inspectorSession}
+        selectedHost={inspectorHost}
+        selectedClaude={inspectorClaude}
         preview={preview}
         setPreview={setPreview}
         openMedia={openMedia}
-        structure={structure}
-        store={store}
-        approvals={approvals}
-        approvalBusyId={approvalBusyId}
-        decideApproval={decideApproval}
+        structure={inspectorFollowsSecondary ? secondarySplit.structure : structure}
+        store={inspectorFollowsSecondary ? secondarySplit.store : store}
+        approvals={inspectorFollowsSecondary ? secondarySplit.approvals : approvals}
+        approvalBusyId={inspectorFollowsSecondary ? secondarySplit.approvalBusyId : approvalBusyId}
+        decideApproval={inspectorFollowsSecondary ? secondarySplit.decideApproval : decideApproval}
         selectSession={selectSession}
         terminalHandoff={terminalHandoff}
         onHandoffPasted={() => setTerminalHandoff(null)}
