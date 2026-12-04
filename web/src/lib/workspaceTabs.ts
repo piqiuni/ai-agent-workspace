@@ -1,9 +1,11 @@
-import type { Host, ServiceInfo, SessionSummary } from './api';
-import { desktopBridge } from './desktop';
+import type { Host, ServiceInfo, SessionSummary, Workspace } from './api';
 
-export const WORKSPACE_TABS_VERSION = 1;
-export const WORKSPACE_TABS_STORAGE_PREFIX = 'codex.prefs.workspaceTabs.v1';
+export const WORKSPACE_TABS_V1_VERSION = 1;
+export const WORKSPACE_TABS_VERSION = 2;
+export const WORKSPACE_TABS_V1_STORAGE_PREFIX = 'codex.prefs.workspaceTabs.v1';
+export const WORKSPACE_TABS_STORAGE_PREFIX = 'codex.prefs.workspaceTabs.v2';
 export const WORKSPACE_TABS_SAVE_DEBOUNCE_MS = 150;
+export const WORKSPACE_TABS_MAX_BUCKETS = 64;
 export const WORKSPACE_TABS_MAX_TOTAL = 24;
 export const WORKSPACE_TABS_MAX_AGENT = 12;
 export const WORKSPACE_TABS_MAX_TERMINAL = 6;
@@ -11,6 +13,8 @@ export const WORKSPACE_TABS_MAX_SERVICE = 6;
 export const WORKSPACE_TABS_MAX_CLOSED = 12;
 export const WORKSPACE_TABS_MAX_ID_CHARS = 512;
 export const WORKSPACE_TABS_MAX_PART_CHARS = 160;
+export const UNGROUPED_WORKSPACE_CWD = '__ungrouped__';
+export const DEFAULT_WORKSPACE_KEY = '__default__';
 
 export type WorkspaceTabKind = 'agent' | 'terminal' | 'service';
 
@@ -47,6 +51,13 @@ export interface WorkspaceTabsState {
   closed: WorkspaceTab[];
 }
 
+export interface WorkspaceTabsStoreState {
+  /** Currently selected Paseo workspace key (`${hostId}::${normalizedCwd}`). */
+  activeWorkspaceKey: string | null;
+  /** Per-workspace isolated tab buckets. */
+  buckets: Record<string, WorkspaceTabsState>;
+}
+
 export type WorkspaceTabsAction =
   | {
       type: 'openAgent';
@@ -73,6 +84,39 @@ export type WorkspaceTabsAction =
   | { type: 'touch'; id: string; at?: number }
   | { type: 'deactivate' };
 
+export type WorkspaceTabsStoreAction =
+  | {
+      type: 'selectWorkspace';
+      workspaceKey: string | null;
+      autoOpenAgent?: { hostId: string; sessionId: string; at?: number } | null;
+    }
+  | {
+      type: 'openAgent';
+      workspaceKey: string;
+      hostId: string;
+      sessionId: string;
+      at?: number;
+    }
+  | {
+      type: 'openTerminal';
+      workspaceKey: string;
+      hostId: string;
+      sessionId: string;
+      at?: number;
+    }
+  | {
+      type: 'openService';
+      workspaceKey: string;
+      hostId: string;
+      serviceId: string;
+      at?: number;
+    }
+  | {
+      type: 'bucket';
+      workspaceKey?: string | null;
+      action: WorkspaceTabsAction;
+    };
+
 export type WorkspaceTabValidity =
   | 'live'
   | 'archived'
@@ -96,12 +140,103 @@ export interface WorkspaceTabValiditySources {
   services?: readonly ServiceInfo[];
 }
 
+export interface ParsedWorkspaceKey {
+  hostId: string;
+  normalizedCwd: string | null;
+}
+
+/**
+ * Normalizes local and remote filesystem paths for stable workspace bucketing:
+ * backslashes become forward slashes, trailing slashes are stripped (except
+ * POSIX root `/`), and Windows drive / UNC paths are lowercased.
+ */
+export function normalizeWorkspacePath(value: string | null | undefined): string {
+  const trimmed = (value ?? '').trim();
+  if (!trimmed) return '';
+  const slashed = trimmed.replace(/\\/g, '/');
+  if (/^\/+$/.test(slashed)) return '/';
+  const withoutTrailing = slashed.replace(/\/+$/, '');
+  return /^[A-Za-z]:/.test(withoutTrailing) || withoutTrailing.startsWith('//')
+    ? withoutTrailing.toLowerCase()
+    : withoutTrailing;
+}
+
+export function workspaceKeyFor(
+  hostId: string | null | undefined,
+  cwd?: string | null,
+): string {
+  const cleanHost = (hostId ?? '').trim();
+  if (!cleanHost) return DEFAULT_WORKSPACE_KEY;
+  const normalized = normalizeWorkspacePath(cwd);
+  return `${cleanHost}::${normalized || UNGROUPED_WORKSPACE_CWD}`;
+}
+
+export function parseWorkspaceKey(key: string | null | undefined): ParsedWorkspaceKey | null {
+  if (!key || key === DEFAULT_WORKSPACE_KEY) return null;
+  const separator = key.indexOf('::');
+  if (separator <= 0 || separator >= key.length - 2) return null;
+  const hostId = key.slice(0, separator);
+  const rawCwd = key.slice(separator + 2);
+  if (!validTabPart(hostId) || !rawCwd) return null;
+  return {
+    hostId,
+    normalizedCwd: rawCwd === UNGROUPED_WORKSPACE_CWD ? null : rawCwd,
+  };
+}
+
+/**
+ * Resolves the canonical workspaceKey for a session on a Host. When the session
+ * lives inside (or matches) a managed Workspace on that Host, it maps to that
+ * Workspace's root key (longest matching root wins, distinguishing Git
+ * worktrees cleanly). Otherwise it falls back to the session's own normalized
+ * cwd or `${hostId}::__ungrouped__`.
+ */
+export function resolveWorkspaceKeyForSession(
+  hostId: string,
+  cwd: string | null | undefined,
+  managedWorkspaces: readonly Pick<Workspace, 'id' | 'hostId' | 'cwd'>[] = [],
+  sessionWorkspaceId?: string | null,
+): string {
+  if (sessionWorkspaceId) {
+    const byId = managedWorkspaces.find(
+      (workspace) => workspace.hostId === hostId && workspace.id === sessionWorkspaceId,
+    );
+    if (byId) return workspaceKeyFor(hostId, byId.cwd);
+  }
+  const normalizedCwd = normalizeWorkspacePath(cwd);
+  if (!normalizedCwd) return workspaceKeyFor(hostId, null);
+
+  let bestRoot: string | null = null;
+  for (const workspace of managedWorkspaces) {
+    if (workspace.hostId !== hostId) continue;
+    const normalizedRoot = normalizeWorkspacePath(workspace.cwd);
+    if (!normalizedRoot) continue;
+    const matches =
+      normalizedCwd === normalizedRoot ||
+      (normalizedRoot === '/'
+        ? normalizedCwd.startsWith('/')
+        : normalizedCwd.startsWith(`${normalizedRoot}/`));
+    if (matches && (!bestRoot || normalizedRoot.length > bestRoot.length)) {
+      bestRoot = normalizedRoot;
+    }
+  }
+  return workspaceKeyFor(hostId, bestRoot ?? normalizedCwd);
+}
+
 export function emptyWorkspaceTabsState(): WorkspaceTabsState {
   return { tabs: [], activeId: null, closed: [] };
 }
 
+export function emptyWorkspaceTabsStore(): WorkspaceTabsStoreState {
+  return { activeWorkspaceKey: null, buckets: {} };
+}
+
 export function workspaceTabsStorageKey(userId: string): string {
   return `${WORKSPACE_TABS_STORAGE_PREFIX}.${userId}`;
+}
+
+export function workspaceTabsV1StorageKey(userId: string): string {
+  return `${WORKSPACE_TABS_V1_STORAGE_PREFIX}.${userId}`;
 }
 
 export function canonicalAgentTabId(hostId: string, sessionId: string): string {
@@ -155,18 +290,30 @@ function validTabPart(value: unknown): value is string {
   );
 }
 
+export function validWorkspaceKey(value: unknown): value is string {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.length > WORKSPACE_TABS_MAX_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(value)
+  ) {
+    return false;
+  }
+  return value === DEFAULT_WORKSPACE_KEY || parseWorkspaceKey(value) !== null;
+}
+
 function actionTime(at: number | undefined): number {
   return typeof at === 'number' && Number.isFinite(at) && at >= 0 ? at : Date.now();
 }
 
-function makeAgentTab(hostId: string, sessionId: string, lastActiveAt: number): AgentWorkspaceTab | null {
+export function makeAgentTab(hostId: string, sessionId: string, lastActiveAt: number): AgentWorkspaceTab | null {
   if (!validTabPart(hostId) || !validTabPart(sessionId)) return null;
   const id = canonicalAgentTabId(hostId, sessionId);
   if (id.length > WORKSPACE_TABS_MAX_ID_CHARS) return null;
   return { id, kind: 'agent', hostId, sessionId, lastActiveAt };
 }
 
-function makeTerminalTab(
+export function makeTerminalTab(
   hostId: string,
   sessionId: string,
   lastActiveAt: number,
@@ -177,7 +324,7 @@ function makeTerminalTab(
   return { id, kind: 'terminal', hostId, sessionId, lastActiveAt };
 }
 
-function makeServiceTab(
+export function makeServiceTab(
   hostId: string,
   serviceId: string,
   lastActiveAt: number,
@@ -188,13 +335,13 @@ function makeServiceTab(
   return { id, kind: 'service', hostId, serviceId, lastActiveAt };
 }
 
-function kindCapacity(kind: WorkspaceTabKind): number {
+export function kindCapacity(kind: WorkspaceTabKind): number {
   if (kind === 'agent') return WORKSPACE_TABS_MAX_AGENT;
   if (kind === 'terminal') return WORKSPACE_TABS_MAX_TERMINAL;
   return WORKSPACE_TABS_MAX_SERVICE;
 }
 
-function canAppendTab(tabs: readonly WorkspaceTab[], tab: WorkspaceTab): boolean {
+export function canAppendTab(tabs: readonly WorkspaceTab[], tab: WorkspaceTab): boolean {
   if (tabs.length >= WORKSPACE_TABS_MAX_TOTAL) return false;
   const count = tabs.filter((entry) => entry.kind === tab.kind).length;
   return count < kindCapacity(tab.kind);
@@ -204,7 +351,7 @@ function withoutId(tabs: readonly WorkspaceTab[], id: string): WorkspaceTab[] {
   return tabs.filter((tab) => tab.id !== id);
 }
 
-function pushClosed(closed: readonly WorkspaceTab[], tab: WorkspaceTab): WorkspaceTab[] {
+export function pushClosed(closed: readonly WorkspaceTab[], tab: WorkspaceTab): WorkspaceTab[] {
   return [...withoutId(closed, tab.id), tab].slice(-WORKSPACE_TABS_MAX_CLOSED);
 }
 
@@ -212,7 +359,7 @@ function isLive(tab: WorkspaceTab, validity: WorkspaceTabValidityMap): boolean {
   return (validity[tab.id] ?? 'live') === 'live';
 }
 
-function recentLiveTab(
+export function recentLiveTab(
   tabs: readonly WorkspaceTab[],
   validity: WorkspaceTabValidityMap,
 ): WorkspaceTab | null {
@@ -341,206 +488,141 @@ export function reduceWorkspaceTabs(
   }
 }
 
-function normalizeTab(tab: WorkspaceTab): WorkspaceTab | null {
-  const lastActiveAt =
-    Number.isFinite(tab.lastActiveAt) && tab.lastActiveAt >= 0 ? tab.lastActiveAt : 0;
-  if (tab.kind === 'agent') return makeAgentTab(tab.hostId, tab.sessionId, lastActiveAt);
-  if (tab.kind === 'terminal') return makeTerminalTab(tab.hostId, tab.sessionId, lastActiveAt);
-  return makeServiceTab(tab.hostId, tab.serviceId, lastActiveAt);
+export function bucketOfWorkspace(
+  store: WorkspaceTabsStoreState,
+  workspaceKey: string | null,
+): WorkspaceTabsState {
+  if (!workspaceKey) return emptyWorkspaceTabsState();
+  return store.buckets[workspaceKey] ?? emptyWorkspaceTabsState();
 }
 
-function trimOpenTabs(tabs: readonly WorkspaceTab[]): WorkspaceTab[] {
-  const counts: Record<WorkspaceTabKind, number> = { agent: 0, terminal: 0, service: 0 };
-  const keep = new Set<string>();
-  let total = 0;
-  for (let index = tabs.length - 1; index >= 0; index -= 1) {
-    const tab = tabs[index];
-    if (!tab) continue;
-    if (total >= WORKSPACE_TABS_MAX_TOTAL) break;
-    if (counts[tab.kind] >= kindCapacity(tab.kind)) continue;
-    counts[tab.kind] += 1;
-    total += 1;
-    keep.add(tab.id);
-  }
-  return tabs.filter((tab) => keep.has(tab.id));
-}
-
-function normalizeTabs(
-  values: readonly WorkspaceTab[],
-  excludedIds: ReadonlySet<string> = new Set(),
-): WorkspaceTab[] {
-  const seen = new Set<string>();
-  const normalized: WorkspaceTab[] = [];
-  for (const value of values) {
-    const tab = normalizeTab(value);
-    if (!tab || excludedIds.has(tab.id) || seen.has(tab.id)) continue;
-    seen.add(tab.id);
-    normalized.push(tab);
-  }
-  return normalized;
-}
-
-function persistedTab(tab: WorkspaceTab): Record<string, unknown> {
-  if (tab.kind === 'agent') {
-    return {
-      id: tab.id,
-      kind: tab.kind,
-      hostId: tab.hostId,
-      sessionId: tab.sessionId,
-      lastActiveAt: tab.lastActiveAt,
-    };
-  }
-  if (tab.kind === 'terminal') {
-    return {
-      id: tab.id,
-      kind: tab.kind,
-      hostId: tab.hostId,
-      sessionId: tab.sessionId,
-      lastActiveAt: tab.lastActiveAt,
-    };
-  }
-  return {
-    id: tab.id,
-    kind: tab.kind,
-    hostId: tab.hostId,
-    serviceId: tab.serviceId,
-    lastActiveAt: tab.lastActiveAt,
-  };
-}
-
-/**
- * Persist only tab identity and touch recency. Terminal runtime IDs, preview
- * URLs, tokens, cwd/model values, drafts, and scroll positions are never part
- * of this schema.
- */
-export function serializeWorkspaceTabs(state: WorkspaceTabsState, userId: string): string {
-  const tabs = trimOpenTabs(normalizeTabs(state.tabs));
-  const openIds = new Set(tabs.map((tab) => tab.id));
-  const closed = normalizeTabs(state.closed, openIds).slice(-WORKSPACE_TABS_MAX_CLOSED);
-  const requestedActive =
-    state.activeId && tabs.some((tab) => tab.id === state.activeId) ? state.activeId : null;
-  const activeId = requestedActive ?? recentLiveTab(tabs, {})?.id ?? null;
-  return JSON.stringify({
-    version: WORKSPACE_TABS_VERSION,
-    userId,
-    activeId,
-    tabs: tabs.map(persistedTab),
-    closed: closed.map(persistedTab),
-  });
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
-function readPersistedTab(value: unknown): WorkspaceTab | null {
-  const record = asRecord(value);
-  if (!record) return null;
-  const kind = record.kind;
-  if (kind !== 'agent' && kind !== 'terminal' && kind !== 'service') return null;
-  const hostId = record.hostId;
-  const touch = record.lastActiveAt;
-  const lastActiveAt =
-    typeof touch === 'number' && Number.isFinite(touch) && touch >= 0 ? touch : 0;
-  if (kind === 'service') {
-    const tab = makeServiceTab(
-      typeof hostId === 'string' ? hostId : '',
-      typeof record.serviceId === 'string' ? record.serviceId : '',
-      lastActiveAt,
-    );
-    return tab && record.id === tab.id ? tab : null;
-  }
-  const tab = kind === 'agent'
-    ? makeAgentTab(
-        typeof hostId === 'string' ? hostId : '',
-        typeof record.sessionId === 'string' ? record.sessionId : '',
-        lastActiveAt,
-      )
-    : makeTerminalTab(
-        typeof hostId === 'string' ? hostId : '',
-        typeof record.sessionId === 'string' ? record.sessionId : '',
-        lastActiveAt,
+export function reduceWorkspaceTabsStore(
+  store: WorkspaceTabsStoreState,
+  action: WorkspaceTabsStoreAction,
+  validity: WorkspaceTabValidityMap = {},
+): WorkspaceTabsStoreState {
+  switch (action.type) {
+    case 'selectWorkspace': {
+      const key = action.workspaceKey;
+      if (!key) {
+        return { ...store, activeWorkspaceKey: null };
+      }
+      if (!validWorkspaceKey(key)) return store;
+      const existing = store.buckets[key] ?? emptyWorkspaceTabsState();
+      if (
+        existing.tabs.length === 0 &&
+        existing.closed.length === 0 &&
+        action.autoOpenAgent
+      ) {
+        const nextBucket = reduceWorkspaceTabs(
+          existing,
+          {
+            type: 'openAgent',
+            hostId: action.autoOpenAgent.hostId,
+            sessionId: action.autoOpenAgent.sessionId,
+            at: action.autoOpenAgent.at,
+          },
+          validity,
+        );
+        return {
+          activeWorkspaceKey: key,
+          buckets: { ...store.buckets, [key]: nextBucket },
+        };
+      }
+      return {
+        ...store,
+        activeWorkspaceKey: key,
+      };
+    }
+    case 'openAgent': {
+      const key = validWorkspaceKey(action.workspaceKey)
+        ? action.workspaceKey
+        : workspaceKeyFor(action.hostId, null);
+      const bucket = store.buckets[key] ?? emptyWorkspaceTabsState();
+      const nextBucket = reduceWorkspaceTabs(
+        bucket,
+        {
+          type: 'openAgent',
+          hostId: action.hostId,
+          sessionId: action.sessionId,
+          at: action.at,
+        },
+        validity,
       );
-  return tab && record.id === tab.id ? tab : null;
-}
-
-/**
- * Parse a v1 payload. Unknown fields are ignored, the userId must match, and
- * malformed, duplicate, oversized, or over-capacity entries are discarded.
- */
-export function parseWorkspaceTabs(raw: string | null, userId: string): WorkspaceTabsState {
-  if (!raw) return emptyWorkspaceTabsState();
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return emptyWorkspaceTabsState();
-  }
-  const record = asRecord(parsed);
-  if (
-    !record ||
-    record.version !== WORKSPACE_TABS_VERSION ||
-    record.userId !== userId ||
-    !Array.isArray(record.tabs)
-  ) {
-    return emptyWorkspaceTabsState();
-  }
-
-  const seen = new Set<string>();
-  const parsedTabs: WorkspaceTab[] = [];
-  for (const value of record.tabs) {
-    const tab = readPersistedTab(value);
-    if (!tab || seen.has(tab.id)) continue;
-    seen.add(tab.id);
-    parsedTabs.push(tab);
-  }
-  const tabs = trimOpenTabs(parsedTabs);
-  const openIds = new Set(tabs.map((tab) => tab.id));
-
-  const seenClosed = new Set<string>();
-  const parsedClosed: WorkspaceTab[] = [];
-  if (Array.isArray(record.closed)) {
-    for (const value of Array.isArray(record.closed) ? record.closed : []) {
-      const tab = readPersistedTab(value);
-      if (!tab || openIds.has(tab.id) || seenClosed.has(tab.id)) continue;
-      seenClosed.add(tab.id);
-      parsedClosed.push(tab);
+      return {
+        activeWorkspaceKey: key,
+        buckets: { ...store.buckets, [key]: nextBucket },
+      };
+    }
+    case 'openTerminal': {
+      const key = validWorkspaceKey(action.workspaceKey)
+        ? action.workspaceKey
+        : workspaceKeyFor(action.hostId, null);
+      const bucket = store.buckets[key] ?? emptyWorkspaceTabsState();
+      const nextBucket = reduceWorkspaceTabs(
+        bucket,
+        {
+          type: 'openTerminal',
+          hostId: action.hostId,
+          sessionId: action.sessionId,
+          at: action.at,
+        },
+        validity,
+      );
+      return {
+        activeWorkspaceKey: key,
+        buckets: { ...store.buckets, [key]: nextBucket },
+      };
+    }
+    case 'openService': {
+      const key = validWorkspaceKey(action.workspaceKey)
+        ? action.workspaceKey
+        : store.activeWorkspaceKey && validWorkspaceKey(store.activeWorkspaceKey)
+          ? store.activeWorkspaceKey
+          : workspaceKeyFor(action.hostId, null);
+      const bucket = store.buckets[key] ?? emptyWorkspaceTabsState();
+      const nextBucket = reduceWorkspaceTabs(
+        bucket,
+        {
+          type: 'openService',
+          hostId: action.hostId,
+          serviceId: action.serviceId,
+          at: action.at,
+        },
+        validity,
+      );
+      return {
+        activeWorkspaceKey: key,
+        buckets: { ...store.buckets, [key]: nextBucket },
+      };
+    }
+    case 'bucket': {
+      const key = action.workspaceKey ?? store.activeWorkspaceKey;
+      if (!key || !validWorkspaceKey(key)) return store;
+      const bucket = store.buckets[key] ?? emptyWorkspaceTabsState();
+      const nextBucket = reduceWorkspaceTabs(bucket, action.action, validity);
+      if (nextBucket === bucket) return store;
+      return {
+        ...store,
+        buckets: { ...store.buckets, [key]: nextBucket },
+      };
     }
   }
-  const closed = parsedClosed.slice(-WORKSPACE_TABS_MAX_CLOSED);
-  const requestedActive =
-    typeof record.activeId === 'string' && tabs.some((tab) => tab.id === record.activeId)
-      ? record.activeId
-      : null;
-  const activeId = requestedActive ?? recentLiveTab(tabs, {})?.id ?? null;
-  return { tabs, activeId, closed };
 }
 
-export function loadWorkspaceTabs(userId: string): WorkspaceTabsState {
-  if (!userId) return emptyWorkspaceTabsState();
-  try {
-    return parseWorkspaceTabs(
-      desktopBridge.storage.getItem(workspaceTabsStorageKey(userId)),
-      userId,
-    );
-  } catch {
-    return emptyWorkspaceTabsState();
-  }
-}
-
-export function saveWorkspaceTabs(userId: string, state: WorkspaceTabsState): void {
-  if (!userId) return;
-  try {
-    desktopBridge.storage.setItem(
-      workspaceTabsStorageKey(userId),
-      serializeWorkspaceTabs(state, userId),
-    );
-  } catch {
-    /* Private mode must not break the console. */
-  }
-}
+export {
+  loadWorkspaceTabs,
+  loadWorkspaceTabsStore,
+  migrateV1WorkspaceTabs,
+  parseWorkspaceTabs,
+  parseWorkspaceTabsStore,
+  parseWorkspaceTabsV1,
+  saveWorkspaceTabs,
+  saveWorkspaceTabsStore,
+  serializeWorkspaceTabs,
+  serializeWorkspaceTabsStore,
+  type LoadedWorkspaceTabsStore,
+} from './workspaceTabsPersistence';
 
 function hostIsDisabled(host: Host): boolean {
   return host.enabled === false || host.status === 'disabled';

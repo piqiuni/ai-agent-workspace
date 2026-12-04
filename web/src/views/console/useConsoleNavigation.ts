@@ -10,8 +10,6 @@ export interface ConsoleNavigationController {
   setDrawerOpen: Dispatch<SetStateAction<boolean>>;
   railCollapsed: boolean;
   setRailCollapsed: Dispatch<SetStateAction<boolean>>;
-  railMode: 'projects' | 'sessions';
-  setRailMode: Dispatch<SetStateAction<'projects' | 'sessions'>>;
   compactHeader: boolean;
 }
 
@@ -22,7 +20,6 @@ export function useConsoleNavigation({
 }): ConsoleNavigationController {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [railCollapsed, setRailCollapsed] = useState(false);
-  const [railMode, setRailMode] = useState<'projects' | 'sessions'>('projects');
   const [compactHeader, setCompactHeader] = useState(() =>
     window.matchMedia('(max-width: 639px)').matches,
   );
@@ -45,8 +42,8 @@ export function useConsoleNavigation({
     return () => media.removeEventListener('change', sync);
   }, []);
 
-  // One global owner for Ctrl/Cmd+K: focus the visible rail, or open the
-  // drawer first when the rail is hidden at narrow and tablet widths.
+  // One global owner for Ctrl/Cmd+K: focus the visible rail search box, or
+  // open the mobile drawer first when the desktop rail is hidden.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (
@@ -65,7 +62,7 @@ export function useConsoleNavigation({
       const visibleRail = rail && rail.getClientRects().length ? rail : null;
       const drawer = document.querySelector<HTMLElement>('aside.rail--drawer');
       const input = (visibleRail ?? drawer)?.querySelector<HTMLInputElement>(
-        'input[aria-label="Search sessions"]',
+        'input[data-rail-search="true"], input[type="search"]',
       );
       if (input) {
         input.focus();
@@ -84,7 +81,7 @@ export function useConsoleNavigation({
   useEffect(() => {
     if (!focusDrawerSearch || !drawerOpen) return;
     const input = document.querySelector<HTMLInputElement>(
-      'aside.rail--drawer input[aria-label="Search sessions"]',
+      'aside.rail--drawer input[data-rail-search="true"], aside.rail--drawer input[type="search"]',
     );
     input?.focus();
     input?.select();
@@ -96,8 +93,6 @@ export function useConsoleNavigation({
     setDrawerOpen,
     railCollapsed,
     setRailCollapsed,
-    railMode,
-    setRailMode,
     compactHeader,
   };
 }

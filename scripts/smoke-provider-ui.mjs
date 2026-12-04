@@ -117,14 +117,13 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     if (width === 390) {
       await page.locator(".workspace-header__rail").click();
     }
+    const visibleRailSearch = page.locator('aside.rail:visible input[data-rail-search="true"]');
+    await visibleRailSearch.fill("Resource baseline conversation");
     await page
-      .locator("aside.rail:visible")
-      .getByRole("tab", { name: "Sessions" })
-      .click();
-    await page
-      .locator('.rail-list:visible button.session-row[title="Resource baseline conversation"]')
+      .locator('.rail-list:visible button.paseo-search-row[title="Resource baseline conversation"]')
       .first()
       .click();
+    await visibleRailSearch.fill("");
     await empty.waitFor({ state: "detached" });
     await workbench.locator(".composer-zone").waitFor();
     if (width === 390) {
@@ -195,12 +194,8 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
       true,
     );
     if (width !== 390) {
-      const selectedTitle = page.locator(".rail .session-row--selected .session-title");
-      await selectedTitle.waitFor();
-      assert.equal(
-        await selectedTitle.evaluate((element) => getComputedStyle(element).fontWeight),
-        "500",
-      );
+      const selectedWorkspace = page.locator(".rail .paseo-workspace.is-selected");
+      await selectedWorkspace.waitFor();
     }
     await snapshot(page, `session-${width}`);
     await page.waitForTimeout(300);
@@ -273,12 +268,10 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     if (width === 390) {
       await page.locator(".workspace-header__rail").click();
     }
-    await page
-      .locator("aside.rail:visible")
-      .getByRole("tab", { name: "Sessions" })
-      .click();
+    const visibleSearchAgain = page.locator('aside.rail:visible input[data-rail-search="true"]');
+    await visibleSearchAgain.fill("Resource baseline conversation");
     const conversation = page.locator(
-      '.rail-list:visible button.session-row[title="Resource baseline conversation"]',
+      '.rail-list:visible button.paseo-search-row[title="Resource baseline conversation"]',
     ).first();
     const [scoped] = await Promise.all([
       page.waitForResponse((response) => {
@@ -326,13 +319,12 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     if (width === 390) {
       await page.locator(".workspace-header__rail").click();
     }
-    await page
-      .locator("aside.rail:visible")
-      .getByRole("tab", { name: "Sessions" })
-      .click();
+    const reloadSearch = page.locator('aside.rail:visible input[data-rail-search="true"]');
+    await reloadSearch.fill("Resource baseline conversation");
     await page.locator(
-      '.rail-list:visible button.session-row[title="Resource baseline conversation"]',
+      '.rail-list:visible button.paseo-search-row[title="Resource baseline conversation"]',
     ).click();
+    await reloadSearch.fill("");
     await page.waitForFunction(
       () => document.querySelector('[aria-label="Message"]')?.value === "Review @src/example.ts ",
     );
@@ -494,26 +486,7 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
       page.waitForTimeout(300),
     ]);
     assert.equal(searchResponse.status(), 200);
-    // A search-expanded project may toggle locally, but never rewrites the
-    // persistent collapsed set.
-    const projectHead = rail.locator("button.project-head").first();
-    await projectHead.waitFor();
-    assert.equal(await projectHead.getAttribute("aria-expanded"), "true");
-    const collapsedKey = "codex.rail.collapsedProjects";
-    const persistedCollapsed = await page.evaluate(
-      (key) => window.localStorage.getItem(key),
-      collapsedKey,
-    );
-    await projectHead.click();
-    assert.equal(await projectHead.getAttribute("aria-expanded"), "false");
-    assert.equal(
-      await page.evaluate((key) => window.localStorage.getItem(key), collapsedKey),
-      persistedCollapsed,
-    );
-    await projectHead.click();
-    assert.equal(await projectHead.getAttribute("aria-expanded"), "true");
-
-    const firstResult = rail.locator(".rail-list button.session-row").first();
+    const firstResult = rail.locator(".rail-list button.paseo-search-row").first();
     await firstResult.waitFor();
     await search.press("ArrowDown");
     assert.equal(await firstResult.evaluate((element) => document.activeElement === element), true);
@@ -569,40 +542,11 @@ async function verifyTabletTouch(browser, url, storageState) {
     assert.ok(closeBox && closeBox.width >= 44 && closeBox.height >= 44);
     const drawerTitle = await rail.locator(".rail-title").boundingBox();
     assert.ok(drawerTitle && drawerTitle.width >= 96, "tablet drawer title keeps 96px");
-    const projectActions = rail.getByRole("button", { name: /More project actions/ });
-    await projectActions.click();
-    const projectActionMenu = page.locator("#rail-project-actions-menu");
-    await projectActionMenu.waitFor();
-    assert.equal(
-      await projectActionMenu.locator("button").count(),
-      1,
-      "the drawer overflow keeps the Archived action",
-    );
-    assert.deepEqual(
-      await projectActionMenu.locator("button").evaluateAll((buttons) =>
-        buttons.map((button) => button.textContent?.trim()),
-      ),
-      ["Show archived sessions"],
-    );
-    assert.equal(
-      await page
-        .locator(".workspace-header")
-        .getByRole("button", { name: "Approval inbox", exact: true })
-        .count(),
-      1,
-      "the Workspace header owns the Approval inbox entry",
-    );
-    const projectActionBox = await projectActionMenu.boundingBox();
-    assert.ok(projectActionBox, "drawer overflow menu must render");
-    assert.ok(
-      projectActionBox.x >= 0 && projectActionBox.x + projectActionBox.width <= 820,
-      "drawer overflow menu must fit the viewport",
-    );
-    await projectActions.click();
-    await projectActionMenu.waitFor({ state: "detached" });
-    await rail.getByRole("tab", { name: "Sessions" }).click();
-    const row = rail
-      .locator(".session-row-wrap")
+    await closeDrawer.click();
+    await rail.waitFor({ state: "detached" });
+    await page.locator('[data-workspace-history-trigger="true"]').click();
+    const row = page
+      .locator(".workspace-history__row")
       .filter({ has: page.getByRole("button", { name: /Resource baseline conversation/ }) })
       .first();
     const archive = row.getByRole("button", { name: /^Archive / });
@@ -684,7 +628,7 @@ async function verifyEmptyWorkspace(browser, url, storageState) {
     await sessionsOnly.getByLabel("Search sessions").fill("missing");
     await noSessions.waitFor();
     assert.equal(
-      await sessionsOnly.locator(".rail-list .session-row").count(),
+      await sessionsOnly.locator(".rail-list .paseo-search-row").count(),
       0,
       "the empty search still filters the rail",
     );
@@ -756,7 +700,7 @@ async function verifyEmptyWorkspace(browser, url, storageState) {
       .waitFor();
     assert.equal(await sessionsFailure.locator(".composer-zone").count(), 0);
     assert.equal(await sessionsFailure.locator(".workspace-tab").count(), 0);
-    assert.equal(await sessionsFailure.locator(".rail-list .session-row").count(), 0);
+    assert.equal(await sessionsFailure.locator(".rail-list .paseo-search-row").count(), 0);
     const railWarning = sessionsFailure.locator(".rail-list .rail-loading");
     await railWarning.waitFor();
     assert.match(await railWarning.innerText(), /Sessions could not be refreshed\./);
@@ -815,7 +759,6 @@ async function verifyEmptyWorkspace(browser, url, storageState) {
       await mobilePage.locator(".workspace-header__rail").click();
       const drawer = mobilePage.locator("aside.rail--drawer");
       await drawer.waitFor();
-      await drawer.getByRole("tab", { name: "Sessions" }).click();
       const drawerSearch = drawer.getByLabel("Search sessions");
       await drawerSearch.fill("missing");
       await drawer.getByText("No matching sessions").waitFor();
@@ -826,7 +769,7 @@ async function verifyEmptyWorkspace(browser, url, storageState) {
       await snapshot(mobilePage, "empty-search-390-drawer");
       await drawerClear.click();
       assert.equal(await drawerSearch.inputValue(), "");
-      await drawer.getByText("No sessions").waitFor();
+      await drawer.locator(".paseo-host").first().waitFor();
       assert.deepEqual(mobileErrors, []);
     } finally {
       await mobile.close();
@@ -856,13 +799,7 @@ async function verifySearchState(browser, url, storageState) {
       .waitFor();
     assert.equal(await page.locator(".workspace-tab").count(), 0);
     assert.equal(await page.locator(".composer-zone").count(), 0);
-    await page
-      .locator("aside.rail:visible")
-      .getByRole("tab", { name: "Sessions" })
-      .click();
-    await page.locator(".rail-list .session-row").first().waitFor();
-    const indexedSessions = await page.locator(".rail-list .session-row").count();
-    assert.ok(indexedSessions > 0, "the search state starts with indexed sessions");
+    await page.locator(".rail-list .paseo-host").first().waitFor();
 
     const search = page.getByLabel("Search sessions");
     const [resourceSearch] = await Promise.all([
@@ -876,12 +813,12 @@ async function verifySearchState(browser, url, storageState) {
       search.fill("Resource"),
     ]);
     assert.equal(resourceSearch.status(), 200);
-    await page.locator(".rail-list .session-row").first().waitFor();
+    await page.locator(".rail-list .paseo-search-row").first().waitFor();
     await page
       .getByRole("heading", { level: 1, name: "Start a workspace", exact: true })
       .waitFor();
     assert.ok(
-      (await page.locator(".rail-list .session-row").count()) > 0,
+      (await page.locator(".rail-list .paseo-search-row").count()) > 0,
       "a matching query keeps session rows",
     );
     assert.equal(await page.locator(".workspace-tab").count(), 0);
@@ -901,10 +838,10 @@ async function verifySearchState(browser, url, storageState) {
       .getByRole("heading", { level: 1, name: "Start a workspace", exact: true })
       .waitFor();
     await page.waitForFunction(
-      () => document.querySelectorAll(".rail-list .session-row").length === 0,
+      () => document.querySelectorAll(".rail-list .paseo-search-row").length === 0,
     );
     assert.equal(
-      await page.locator(".rail-list .session-row").count(),
+      await page.locator(".rail-list .paseo-search-row").count(),
       0,
       "a missing query clears session rows",
     );

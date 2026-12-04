@@ -51,7 +51,10 @@ function git(cwd, args) {
 
 async function openInbox(page) {
   await page
-    .locator('.workspace-header button[aria-label^="Approval inbox"]')
+    .locator(
+      '.activity-bar button[aria-label^="Approval inbox"]:visible, .mobile-tab-bar button[aria-label^="Approval inbox"]:visible',
+    )
+    .first()
     .click();
 }
 

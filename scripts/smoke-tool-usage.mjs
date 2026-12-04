@@ -292,8 +292,10 @@ try {
     console.log(await page.locator("body").innerText());
   }
   const rail = page.locator(".rail:not(.rail--drawer)");
-  await rail.locator("button").filter({ hasText: "会话" }).first().click();
-  await rail.locator('button.session-row[title="工具使用情况"]').click();
+  const searchInput = rail.locator('input[data-rail-search="true"]');
+  await searchInput.fill("工具使用情况");
+  await rail.locator('button.paseo-search-row[title="工具使用情况"]').click();
+  await searchInput.fill("");
   await page.locator(".transcript-frame").waitFor();
   await page.locator(".tool-usage").first().waitFor();
 

@@ -339,9 +339,9 @@ try {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(url);
-    const modeTabs = page.locator(".rail-mode-tab");
-    await modeTabs.nth(1).click();
-    const sessionRow = page.locator(".session-row").filter({ hasText: "AGY" }).first();
+    const searchInput = page.locator('input[data-rail-search="true"]');
+    await searchInput.fill("AGY");
+    const sessionRow = page.locator(".paseo-search-row").filter({ hasText: "AGY" }).first();
     await sessionRow.waitFor({ timeout: 15_000 });
     await sessionRow.click();
     await delay(750);

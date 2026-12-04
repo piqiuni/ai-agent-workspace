@@ -84,6 +84,7 @@ export function deriveProjectTitle({
   selectedHostId,
   logicalProjects,
   projectFilter,
+  activeWorkspaceName = null,
   t,
 }: {
   activeTab: WorkspaceTab | null;
@@ -92,10 +93,14 @@ export function deriveProjectTitle({
   selectedHostId: string | null;
   logicalProjects: LogicalProject[];
   projectFilter: string;
+  activeWorkspaceName?: string | null;
   t: Translator['t'];
 }): string {
   if (activeTab?.kind === 'service') {
     return currentService?.label ?? t('console.title.servicePreview');
+  }
+  if (activeWorkspaceName) {
+    return activeWorkspaceName;
   }
   const cwd = session?.cwd ?? null;
   if (cwd && selectedHostId) {

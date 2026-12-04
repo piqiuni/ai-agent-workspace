@@ -31,7 +31,12 @@ const { WorkspaceOnboardingCard } = await import(
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const artifacts = path.resolve(here, '../../artifacts/ui-final-polish-20261202');
-const styles = loadCss('theme.css', 'components.css', 'components/31-activity-shell.css');
+const styles = loadCss(
+  'theme.css',
+  'components.css',
+  'components/31-activity-shell.css',
+  'components/32-paseo-nav.css',
+);
 
 const host = {
   id: 'studio-host',

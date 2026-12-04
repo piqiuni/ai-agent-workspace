@@ -155,8 +155,8 @@ try {
   const cta = page.locator('.workbench-start[aria-label="Import projects"]');
   await cta.waitFor();
   assert.equal(await cta.getByRole("button").count(), 1, "the first-run CTA is unique");
-  assert.equal(await page.locator(".rail-mode-tab--active").innerText(), "Projects");
-  assert.match(await page.locator(".rail-empty-note").innerText(), /No imported projects/);
+  assert.equal(await page.locator(".rail-mode-tabs").count(), 0, "RailModeTabs removed");
+  assert.match(await page.locator(".paseo-unmanaged__toggle").innerText(), /Unmanaged directories \(3\)/);
   await snapshot(page, "project-import-cta-1440");
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -194,12 +194,13 @@ try {
   assert.ok(emptyWorkspace.ok(), `empty workspace: ${emptyWorkspace.status()}`);
   await page.reload();
   const rail = page.locator(".rail:not(.rail--drawer)");
-  await page.locator(".rail-mode-tab--active").waitFor();
-  const emptyGroup = rail.locator(".project-scope-group").filter({ hasText: "Empty project" });
-  await emptyGroup.waitFor();
-  assert.match(await emptyGroup.innerText(), /Empty project[\s\S]*0/);
+  const emptyWorkspaceRow = rail
+    .locator('.paseo-workspace[data-managed="true"]')
+    .filter({ hasText: "Empty project" });
+  await emptyWorkspaceRow.waitFor();
+  assert.match(await emptyWorkspaceRow.innerText(), /Empty project/);
 
-  await rail.getByRole("button", { name: "Import projects" }).click();
+  await rail.locator(".paseo-host__add").first().click();
   const importDialog = page.getByRole("dialog", { name: "Import projects" });
   await importDialog.waitFor();
   await importDialog.getByLabel("Import Beta native").click();
@@ -208,43 +209,35 @@ try {
   await importDialog.getByRole("button", { name: "Import", exact: true }).click();
   await importDialog.waitFor({ state: "detached" });
 
-  await rail.locator('button.session-row[title="Alpha session"]').waitFor();
+  const importedAlpha = rail
+    .locator('.paseo-workspace[data-managed="true"] .paseo-workspace__main')
+    .filter({ hasText: "Imported alpha" });
+  await importedAlpha.waitFor();
   assert.equal(
-    await rail.locator('button.session-row[title="Beta session"]').count(),
+    await rail.locator('.paseo-workspace[data-managed="true"]').filter({ hasText: "Beta native" }).count(),
     0,
-    "Projects mode hides sessions outside imported projects",
+    "unimported directories stay outside managed workspaces",
   );
   assert.match(await rail.innerText(), /Imported alpha/);
   assert.match(await rail.innerText(), /Empty project/);
-  const unimported = rail.locator(".rail-mode-count");
-  await unimported.waitFor();
-  assert.match(await unimported.innerText(), /2/);
-  assert.match(await unimported.innerText(), /unimported/);
+  const unmanagedToggle = rail.locator(".paseo-unmanaged__toggle").first();
+  await unmanagedToggle.waitFor();
+  assert.match(await unmanagedToggle.innerText(), /Unmanaged directories \(2\)/);
   await snapshot(page, "project-import-rail-1440");
 
-  await rail.locator('button.session-row[title="Alpha session"]').click();
+  await importedAlpha.click();
   await page.locator(".workspace-tab").filter({ hasText: "Alpha session" }).waitFor();
-  await rail.getByRole("tab", { name: "Sessions" }).click();
-  await rail.locator('button.session-row[title="Beta session"]').waitFor();
-  assert.equal(
-    await page.locator(".workspace-tab.is-active").filter({ hasText: "Alpha session" }).count(),
-    1,
-    "changing rail mode preserves the selected Transcript",
-  );
-  await rail.getByRole("tab", { name: "Projects" }).click();
-  assert.equal(
-    await page.locator(".workspace-tab.is-active").filter({ hasText: "Alpha session" }).count(),
-    1,
-    "returning to Projects preserves the selected Transcript",
-  );
 
-  const searchInput = rail.locator('input[aria-label="Search sessions"]');
+  // Expanding unmanaged directories exposes Beta native for direct click or one-click adoption.
+  await unmanagedToggle.click();
+  await rail
+    .locator('.paseo-workspace--unmanaged .paseo-workspace__main')
+    .filter({ hasText: "Beta native" })
+    .waitFor();
+
+  const searchInput = rail.locator('input[data-rail-search="true"]');
   await searchInput.fill("Beta session");
-  await rail.locator(".rail-empty-note").waitFor();
-  assert.match(await rail.locator(".rail-empty-note").innerText(), /No matching imported sessions/);
-  await rail.getByRole("button", { name: "Search all sessions" }).click();
-  await rail.locator('button.session-row[title="Beta session"]').waitFor();
-  assert.equal(await page.locator(".rail-mode-tab--active").innerText(), "Sessions");
+  await rail.locator('.paseo-search-row[title="Beta session"]').waitFor();
   await searchInput.fill("");
 
   await rail.getByRole("button", { name: "Settings", exact: true }).click();
@@ -266,14 +259,14 @@ try {
     .click();
   const tabletDrawer = page.locator(".rail--drawer");
   await tabletDrawer.waitFor();
-  const tabletModeHeights = await tabletDrawer
-    .locator(".rail-mode-tab")
+  const tabletRowHeights = await tabletDrawer
+    .locator(".paseo-workspace__main")
     .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height));
   assert.ok(
-    tabletModeHeights.every((height) => height >= 44),
-    `820px touch rail modes keep a 44px target: ${JSON.stringify(tabletModeHeights)}`,
+    tabletRowHeights.length > 0 && tabletRowHeights.every((height) => height >= 44),
+    `820px touch workspace rows keep a 44px target: ${JSON.stringify(tabletRowHeights)}`,
   );
-  await tabletDrawer.getByRole("button", { name: "Import projects" }).click();
+  await tabletDrawer.locator(".paseo-host__add").first().click();
   const tabletImport = page.getByRole("dialog", { name: "Import projects" });
   await tabletImport.waitFor();
   await tabletImport.locator(".project-import-row").first().waitFor();
@@ -295,11 +288,11 @@ try {
     .click();
   const drawer = page.locator(".rail--drawer");
   await drawer.waitFor();
-  const modeHeights = await drawer
-    .locator(".rail-mode-tab")
+  const rowHeights = await drawer
+    .locator(".paseo-workspace__main")
     .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height));
-  assert.ok(modeHeights.every((height) => height >= 44), "touch rail modes keep a 44px target");
-  await drawer.getByRole("button", { name: "Import projects" }).click();
+  assert.ok(rowHeights.length > 0 && rowHeights.every((height) => height >= 44), "touch workspace rows keep a 44px target");
+  await drawer.locator(".paseo-host__add").first().click();
   const touchImport = page.getByRole("dialog", { name: "Import projects" });
   await touchImport.waitFor();
   assert.equal(

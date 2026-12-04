@@ -54,7 +54,7 @@ export function ConsoleDialogsHost({
   setHostEnabled: (host: Host, enabled: boolean) => Promise<Host>;
   retrySessions: () => void;
   markIndexedSessionRead: (hostId: string, indexed: SessionSummary) => void;
-  openAgent: (hostId: string, sessionId: string) => void;
+  openAgent: (hostId: string, sessionId: string, workspaceKey?: string | null) => void;
   onSignedOut: () => void;
 }) {
   const { t } = useT();
@@ -83,6 +83,8 @@ export function ConsoleDialogsHost({
           hostDialog={dialogs.hostDialog}
           newSessionOpen={dialogs.newSessionOpen}
           newSessionProjectId={dialogs.newSessionProjectId}
+          newSessionHostId={dialogs.newSessionHostId}
+          newSessionCwd={dialogs.newSessionCwd}
           settingsOpen={dialogs.settingsOpen}
           projectImportOpen={dialogs.projectImportOpen}
           inboxOpen={dialogs.inboxOpen}
@@ -94,6 +96,8 @@ export function ConsoleDialogsHost({
           setHostDialog={dialogs.setHostDialog}
           setNewSessionOpen={dialogs.setNewSessionOpen}
           setNewSessionProjectId={dialogs.setNewSessionProjectId}
+          setNewSessionHostId={dialogs.setNewSessionHostId}
+          setNewSessionCwd={dialogs.setNewSessionCwd}
           setSettingsOpen={dialogs.setSettingsOpen}
           setProjectImportOpen={dialogs.setProjectImportOpen}
           setInboxOpen={dialogs.setInboxOpen}

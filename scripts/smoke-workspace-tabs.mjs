@@ -49,12 +49,12 @@ async function snapshot(page, name) {
   await page.screenshot({ path: path.join(snapshotDir, `${name}.png`) });
 }
 
-function session(hostId, id, title, updatedAt) {
+function session(hostId, id, title, updatedAt, cwd = "/work/alpha") {
   return {
     id,
     hostId,
     title,
-    cwd: id === "session-a" ? "/work/alpha" : "/work/beta",
+    cwd,
     nativeProjectId: null,
     projectId: null,
     source: null,
@@ -110,6 +110,14 @@ try {
   });
   assert.ok(hostResponse.ok(), `host: ${hostResponse.status()}`);
   const hostId = (await hostResponse.json()).host.id;
+  const alphaImport = await setup.request.post(`${url}/api/projects/import`, {
+    data: { name: "Alpha workspace", workspaces: [{ hostId, cwd: "/work/alpha" }] },
+  });
+  assert.ok(alphaImport.ok(), `import alpha: ${alphaImport.status()}`);
+  const gammaImport = await setup.request.post(`${url}/api/projects/import`, {
+    data: { name: "Gamma workspace", workspaces: [{ hostId, cwd: "/work/gamma" }] },
+  });
+  assert.ok(gammaImport.ok(), `import gamma: ${gammaImport.status()}`);
   const storageState = await setup.storageState();
   storageState.origins = [
     ...storageState.origins.filter((entry) => entry.origin !== url),
@@ -122,8 +130,9 @@ try {
   let archived = false;
   const now = Date.now();
   const sessions = [
-    session(hostId, "session-a", "Alpha session", now),
-    session(hostId, "session-b", "Beta session", now - 30_000),
+    session(hostId, "session-a", "Alpha session", now, "/work/alpha"),
+    session(hostId, "session-b", "Beta session", now - 30_000, "/work/alpha"),
+    session(hostId, "session-c", "Gamma session", now - 60_000, "/work/gamma"),
   ];
   const service = {
     id: "svc-tabs",
@@ -220,7 +229,7 @@ try {
   await page.goto(url);
   const rail = page.locator(".rail:not(.rail--drawer)");
   await page.locator(".workbench-empty").waitFor();
-  await rail.getByRole("tab", { name: "Sessions" }).click();
+  assert.equal(await rail.locator(".rail-mode-tabs").count(), 0, "RailModeTabs removed");
   assert.equal(await page.locator(".workspace-header").evaluate((el) => el.getBoundingClientRect().height), 40);
   assert.equal(await page.locator(".workspace-tabs").evaluate((el) => el.getBoundingClientRect().height), 36);
   await snapshot(page, "guide-1440");
@@ -233,12 +242,26 @@ try {
   await snapshot(page, "guide-390");
   await page.setViewportSize({ width: 1440, height: 900 });
 
-  await rail.locator('button.session-row[title="Alpha session"]').click();
+  const alphaWorkspace = rail
+    .locator('.paseo-workspace[data-managed="true"] .paseo-workspace__main')
+    .filter({ hasText: "Alpha workspace" });
+  const gammaWorkspace = rail
+    .locator('.paseo-workspace[data-managed="true"] .paseo-workspace__main')
+    .filter({ hasText: "Gamma workspace" });
+
+  // First entry into Alpha workspace automatically opens its newest session.
+  await alphaWorkspace.click();
   await page.locator(".workspace-tab").filter({ hasText: "Alpha session" }).waitFor();
   await delay(400);
   assert.deepEqual([...openStreams.values()], ["session-a"], "one stream for the active agent tab");
 
-  await rail.locator('button.session-row[title="Beta session"]').click();
+  // Open Beta session from the right-hand Workspace History dropdown.
+  await page.locator('[data-workspace-history-trigger="true"]').click();
+  const historyPopover = page.locator("#workspace-history-popover");
+  await historyPopover.waitFor();
+  await historyPopover
+    .locator('.workspace-history__row[data-history-session-id="session-b"] .workspace-history__main')
+    .click();
   await page.locator(".workspace-tab").filter({ hasText: "Beta session" }).waitFor();
   await delay(400);
   assert.deepEqual([...openStreams.values()], ["session-b"], "switching aborts the previous stream");
@@ -257,6 +280,15 @@ try {
   await page.locator('.workspace-tab[data-tab-kind="service"].is-active .workspace-tab__close').click();
   await page.locator(".service-tab-view").waitFor({ state: "detached" });
   assert.equal(await page.locator(".workspace-tab").count(), 3, "service tab closes without a session");
+
+  // Verify v2 workspace tab isolation: switching to Gamma shows only Gamma's tabs,
+  // and returning to Alpha restores all 3 Alpha tabs.
+  await gammaWorkspace.click();
+  await page.locator(".workspace-tab").filter({ hasText: "Gamma session" }).waitFor();
+  assert.equal(await page.locator(".workspace-tab").count(), 1, "Gamma workspace shows only Gamma tabs");
+  await alphaWorkspace.click();
+  await page.locator(".workspace-tab").filter({ hasText: "Alpha session" }).waitFor();
+  assert.equal(await page.locator(".workspace-tab").count(), 3, "returning to Alpha restores its 3 tabs");
 
   await page.locator(".workspace-tab__main").filter({ hasText: "Alpha session" }).click();
   await delay(400);

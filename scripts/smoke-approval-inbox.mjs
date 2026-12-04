@@ -157,12 +157,12 @@ async function verifyInbox(
     const railRegion = page.locator(
       width === 390 ? "aside.rail--drawer" : "aside.rail:not(.rail--drawer)",
     );
-    const railSession = railRegion
-      .locator("button.session-row")
-      .filter({ hasText: "Resource baseline conversation" });
-    await railSession.waitFor();
-    assert.equal(await railSession.count(), 1, "expected one session row in the rail");
-    await railSession.click();
+    const railWorkspace = railRegion
+      .locator('.paseo-workspace[data-managed="true"] .paseo-workspace__main')
+      .filter({ hasText: "Approval inbox fixture" });
+    await railWorkspace.waitFor();
+    assert.equal(await railWorkspace.count(), 1, "expected one managed workspace in the Paseo rail");
+    await railWorkspace.click();
     await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
     fixture.send({ type: "observer-push" });
     fixture.send({ type: "observer-running" });

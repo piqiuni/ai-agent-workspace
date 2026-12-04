@@ -12,6 +12,7 @@ import { loadCss } from './cssStyles';
 
 setLocale('en-US');
 
+import type { SessionSummary } from '../src/lib/api';
 import {
   emptyWorkspaceTabsState,
   parseWorkspaceTabs,
@@ -19,18 +20,22 @@ import {
   serializeWorkspaceTabs,
   workspaceTabShortcut,
 } from '../src/lib/workspaceTabs';
+import { filterHistorySessions, type HistorySessionItem } from '../src/components/WorkspaceHistoryMenu';
 
 // The tsx test loader uses the classic JSX transform, while Vite uses react-jsx.
 Object.assign(globalThis, { React });
 const { WorkspaceHeader } = await import('../src/components/WorkspaceHeader');
 const { WorkspaceTabBar } = await import('../src/components/WorkspaceTabBar');
+const { WorkspaceHistoryMenu } = await import('../src/components/WorkspaceHistoryMenu');
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const styles = loadCss('theme.css', 'components.css');
+const styles = loadCss('theme.css', 'components.css', 'components/32-paseo-nav.css');
 
 const items = Array.from({ length: 6 }, (_, index) => ({
   id: `agent:host:${index}`,
-  kind: index === 1 ? 'terminal' : index === 2 ? 'service' : 'agent',
+  kind: (index === 1 ? 'terminal' : index === 2 ? 'service' : 'agent') as
+    | 'agent'
+    | 'terminal'
+    | 'service',
   title:
     index === 0
       ? 'A deliberately long active session title that must ellipsize'
@@ -40,7 +45,59 @@ const items = Array.from({ length: 6 }, (_, index) => ({
   dormant: index === 5,
 }));
 
-function renderTabs(compact = false) {
+function makeHistoryItem(index: number, archived = false): HistorySessionItem {
+  const session: SessionSummary = {
+    id: `session-${index}`,
+    hostId: 'host-a',
+    title: archived ? `Archived session ${index}` : `Workspace session ${index}`,
+    cwd: '/work/alpha',
+    nativeProjectId: null,
+    projectId: null,
+    source: null,
+    updatedAt: Date.now() - index * 60_000,
+    createdAt: Date.now() - index * 120_000,
+    status: index === 0 ? 'running' : 'idle',
+    model: null,
+    reasoningEffort: null,
+    preview: null,
+    liveOwner: null,
+    ownership: 'hub-owned',
+    provider: index % 3 === 0 ? 'agy' : 'codex',
+    archived,
+  };
+  return { hostId: 'host-a', hostName: 'Studio host', session };
+}
+
+function renderTabs(
+  compact = false,
+  options: { withSplit?: boolean; openHistory?: boolean; historyTab?: 'active' | 'archived' } = {},
+) {
+  const activeHistory = Array.from({ length: 24 }, (_, idx) => makeHistoryItem(idx, false));
+  const inheritedArchived = makeHistoryItem(99, true);
+  inheritedArchived.session.archivedBy = [
+    {
+      identityKey: 'conversation:v1:["codex","default","host-a","parent"]',
+      providerId: 'codex',
+      hostId: 'host-a',
+      nativeId: 'parent',
+    },
+  ];
+  const archivedHistory = [makeHistoryItem(50, true), inheritedArchived];
+
+  const historyMenu = createElement(WorkspaceHistoryMenu, {
+    workspaceName: 'Project alpha',
+    workspaceKey: 'host-a::/work/alpha',
+    activeSessions: activeHistory,
+    archivedSessions: archivedHistory,
+    openSessionKeys: new Set(['host-a:session-0']),
+    activeSessionKey: 'host-a:session-0',
+    unread: new Set(['host-a:session-1']),
+    defaultOpen: options.openHistory === true,
+    defaultTab: options.historyTab ?? 'active',
+    onSelectSession: () => {},
+    onToggleArchive: () => {},
+  });
+
   return renderToStaticMarkup(
     createElement(
       'div',
@@ -49,11 +106,8 @@ function renderTabs(compact = false) {
         title: 'Project alpha',
         railCollapsed: false,
         onToggleRail: () => {},
-        approvalCount: 2,
-        onOpenInbox: () => {},
         inspector: 'changes',
         onInspector: () => {},
-        onOpenSettings: () => {},
       }),
       createElement(WorkspaceTabBar, {
         items,
@@ -63,12 +117,16 @@ function renderTabs(compact = false) {
         onClose: () => {},
         onNewSession: () => {},
         onOpenTerminal: () => {},
+        historyMenu,
+        ...(options.withSplit
+          ? { secondaryTabId: items[1].id, onSplitTab: () => {} }
+          : {}),
       }),
     ),
   );
 }
 
-test('workspace header and tab strip keep their heights and single-line titles', async (context) => {
+test('workspace header, tab strip, optional split slot, and history menu hold their layout', async (context) => {
   let browser;
   try {
     browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge' });
@@ -89,6 +147,17 @@ test('workspace header and tab strip keep their heights and single-line titles',
       36,
     );
     assert.equal(await page.locator('.workspace-tab').count(), items.length);
+    assert.equal(
+      await page.locator('.workspace-tab__split').count(),
+      0,
+      'split controls stay absent when onSplitTab is not provided',
+    );
+    assert.equal(
+      await page.locator('[data-workspace-history-trigger="true"]').count(),
+      1,
+      'history dropdown trigger lives on the right side of the tab bar',
+    );
+
     const strip = await page.locator('.workspace-tabs__scroll').evaluate((el) => {
       const style = getComputedStyle(el);
       return {
@@ -106,31 +175,69 @@ test('workspace header and tab strip keep their heights and single-line titles',
       '1440px tabs do not widen the document',
     );
     assert.equal(
-      await page.locator('.workspace-tab__title').first().evaluate((el) => {
-        const style = getComputedStyle(el);
-        return {
-          lines: el.getClientRects().length,
-          overflow: style.overflow,
-          whiteSpace: style.whiteSpace,
-        };
-      }).then((value) => value.lines === 1 && value.overflow === 'hidden' && value.whiteSpace === 'nowrap'),
+      await page
+        .locator('.workspace-tab__title')
+        .first()
+        .evaluate((el) => {
+          const style = getComputedStyle(el);
+          return {
+            lines: el.getClientRects().length,
+            overflow: style.overflow,
+            whiteSpace: style.whiteSpace,
+          };
+        })
+        .then((value) => value.lines === 1 && value.overflow === 'hidden' && value.whiteSpace === 'nowrap'),
       true,
       'tab titles stay on one ellipsized line',
     );
     assert.equal(
-      await page.locator('.workspace-tab.is-active .workspace-tab__close').evaluate(
-        (el) => getComputedStyle(el).opacity,
-      ),
+      await page
+        .locator('.workspace-tab.is-active .workspace-tab__close')
+        .evaluate((el) => getComputedStyle(el).opacity),
       '1',
       'the active tab exposes its close control',
     );
     assert.equal(
-      await page.locator('.workspace-tab:not(.is-active) .workspace-tab__close').first().evaluate(
-        (el) => getComputedStyle(el).opacity,
-      ),
+      await page
+        .locator('.workspace-tab:not(.is-active) .workspace-tab__close')
+        .first()
+        .evaluate((el) => getComputedStyle(el).opacity),
       '0',
       'inactive close controls stay out of the way until hover',
     );
+
+    // Optional #42 split trigger props render only on non-dormant agent/terminal tabs.
+    await page.setContent(`<style>${styles}</style>${renderTabs(false, { withSplit: true })}`);
+    assert.equal(
+      await page.locator('.workspace-tab__split').count(),
+      4,
+      'only live agent and terminal tabs render the optional split button',
+    );
+    assert.equal(
+      await page.locator('.workspace-tab.is-secondary[data-split-secondary="true"]').count(),
+      1,
+      'secondaryTabId marks the split target tab',
+    );
+
+    // History popover renders 24 active sessions cleanly with archive actions.
+    await page.setContent(`<style>${styles}</style>${renderTabs(false, { openHistory: true })}`);
+    assert.equal(await page.locator('.workspace-history__row').count(), 24);
+    assert.equal(await page.locator('.workspace-history__open-tag').count(), 1);
+    assert.equal(await page.locator('.workspace-history__archive').count(), 24);
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      true,
+      'open history popover does not overflow horizontally at 1440px',
+    );
+
+    // Archived tab inside History popover preserves inherited archive lock.
+    await page.setContent(
+      `<style>${styles}</style>${renderTabs(false, { openHistory: true, historyTab: 'archived' })}`,
+    );
+    assert.equal(await page.locator('.workspace-history__row[data-archived="true"]').count(), 2);
+    const inheritedArchiveButton = page.locator('.workspace-history__archive--inherited');
+    assert.equal(await inheritedArchiveButton.count(), 1);
+    assert.equal(await inheritedArchiveButton.isDisabled(), true);
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.setContent(`<style>${styles}</style>${renderTabs(true)}`);
@@ -141,6 +248,13 @@ test('workspace header and tab strip keep their heights and single-line titles',
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       true,
       '390px compact tabs do not overflow horizontally',
+    );
+
+    await page.setContent(`<style>${styles}</style>${renderTabs(true, { openHistory: true })}`);
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      true,
+      '390px open history popover stays inside viewport',
     );
 
     const menu = renderToStaticMarkup(
@@ -179,6 +293,14 @@ test('workspace header and tab strip keep their heights and single-line titles',
   }
 });
 
+test('history search filter matches title, id, and provider across 25+ sessions', () => {
+  const list = Array.from({ length: 26 }, (_, idx) => makeHistoryItem(idx, false));
+  assert.equal(filterHistorySessions(list, '').length, 26);
+  assert.equal(filterHistorySessions(list, 'session 21').length, 1);
+  assert.equal(filterHistorySessions(list, 'agy').length, 9);
+  assert.equal(filterHistorySessions(list, 'no-such-session').length, 0);
+});
+
 test('tab shortcuts suppress modals and reopen survives a reload round-trip', () => {
   assert.equal(workspaceTabShortcut({ key: 'w', ctrlKey: true, modalOpen: true }), null);
   assert.equal(workspaceTabShortcut({ key: 'Tab', ctrlKey: true }), 'cycle-next');
@@ -190,7 +312,7 @@ test('tab shortcuts suppress modals and reopen survives a reload round-trip', ()
     { type: 'openAgent', hostId: 'host-a', sessionId: 'session-a', at: 1 },
   );
   const reopened = reduceWorkspaceTabs(
-    reduceWorkspaceTabs(opened, { type: 'close', id: opened.activeId }, {}),
+    reduceWorkspaceTabs(opened, { type: 'close', id: opened.activeId! }, {}),
     { type: 'reopen', at: 2 },
   );
   const raw = serializeWorkspaceTabs(reopened, 'user-1');
@@ -198,4 +320,23 @@ test('tab shortcuts suppress modals and reopen survives a reload round-trip', ()
   assert.equal(restored.tabs.length, 1);
   assert.equal(restored.activeId, restored.tabs[0].id);
   assert.equal(restored.closed.length, 0);
+});
+
+test('32-paseo-nav.css uses only theme.css semantic variables (zero raw color literals)', () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const css = fs.readFileSync(
+    path.resolve(here, '../src/styles/components/32-paseo-nav.css'),
+    'utf8',
+  );
+  const theme = fs.readFileSync(
+    path.resolve(here, '../src/styles/theme.css'),
+    'utf8',
+  );
+  assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b/, 'no hex color literals');
+  assert.doesNotMatch(css, /\brgba?\s*\(/i, 'no rgb/rgba color literals');
+  assert.doesNotMatch(css, /\bhsla?\s*\(/i, 'no hsl/hsla color literals');
+  const definedVars = new Set([...theme.matchAll(/(--[a-z0-9-]+)\s*:/gi)].map((m) => m[1]));
+  const usedVars = new Set([...css.matchAll(/var\(\s*(--[a-z0-9-]+)/gi)].map((m) => m[1]));
+  const undefinedVars = [...usedVars].filter((name) => !definedVars.has(name));
+  assert.deepEqual(undefinedVars, [], 'every CSS variable in 32-paseo-nav.css must exist in theme.css');
 });
