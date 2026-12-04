@@ -7,6 +7,7 @@ commands.allow = [
   "quit_app",
   "open_logs_dir",
   "hide_quick_compose",
+  "window_chrome_state",
   "attention_snapshot",
   "set_attention_muted",
   "consume_activity_open",
