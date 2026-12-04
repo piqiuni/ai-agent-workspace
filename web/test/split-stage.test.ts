@@ -32,7 +32,9 @@ const {
   saveSplitPaneRecord,
   splitPaneShortcut,
 } = await import('../src/views/console/useConsoleSplitPane');
-const { SplitStage } = await import('../src/views/console/SplitStage');
+const { SplitStage, shouldFocusSecondaryPane } = await import(
+  '../src/views/console/SplitStage'
+);
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const themeCssPath = path.resolve(here, '../src/styles/theme.css');
@@ -487,6 +489,22 @@ test('SplitStage renders single-pane, 2-pane splitter/header, and bilingual zh-C
   assert.match(splitZhMarkup, /aria-label="关闭副屏"/);
   assert.match(splitZhMarkup, /class="split-stage__focus-badge">当前焦点</);
   setLocale('en-US');
+
+  // Secondary action clicks (Swap / Close) skip pane focus capture to avoid Inspector flicker.
+  assert.equal(
+    shouldFocusSecondaryPane({
+      closest: (selector: string) =>
+        selector === '.split-stage__secondary-actions' ? {} : null,
+    } as unknown as EventTarget),
+    false,
+  );
+  assert.equal(
+    shouldFocusSecondaryPane({
+      closest: () => null,
+    } as unknown as EventTarget),
+    true,
+  );
+  assert.equal(shouldFocusSecondaryPane(null), true);
 });
 
 test('33-split-stage.css uses zero color literals and zero undefined theme.css variables', () => {

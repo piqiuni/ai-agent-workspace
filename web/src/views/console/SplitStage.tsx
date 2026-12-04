@@ -60,6 +60,19 @@ export function splitStageLabels(locale: Locale): SplitStageLabels {
   return SPLIT_STAGE_COPY[locale] ?? SPLIT_STAGE_COPY['zh-CN'];
 }
 
+/**
+ * Skip focusing the secondary pane when the user interacts with its mini-header
+ * action buttons (Swap / Close), avoiding momentary Inspector focus flicker.
+ */
+export function shouldFocusSecondaryPane(target: EventTarget | null): boolean {
+  if (!target || typeof target !== 'object') return true;
+  const element = target as { closest?: (selector: string) => unknown };
+  if (typeof element.closest === 'function') {
+    return !element.closest('.split-stage__secondary-actions');
+  }
+  return true;
+}
+
 export interface SplitStageProps {
   /** Whether 2-pane split layout is actively rendered (>=1100px with secondary open). */
   isSplit: boolean;
@@ -205,8 +218,16 @@ export function SplitStage({
           aria-label={
             activeRole === 'secondary' ? labels.secondaryPane : labels.primaryPane
           }
-          onPointerDownCapture={() => onFocusPane(activeRole)}
-          onFocusCapture={() => onFocusPane(activeRole)}
+          onPointerDownCapture={(event) => {
+            if (activeRole === 'primary' || shouldFocusSecondaryPane(event.target)) {
+              onFocusPane(activeRole);
+            }
+          }}
+          onFocusCapture={(event) => {
+            if (activeRole === 'primary' || shouldFocusSecondaryPane(event.target)) {
+              onFocusPane(activeRole);
+            }
+          }}
         >
           {showDegradedSecondary ? (
             <header className="split-stage__secondary-head">
@@ -311,8 +332,12 @@ export function SplitStage({
         data-focused={secondaryFocused ? 'true' : 'false'}
         data-tab-id={secondaryTabId ?? undefined}
         aria-label={labels.secondaryPane}
-        onPointerDownCapture={() => onFocusPane('secondary')}
-        onFocusCapture={() => onFocusPane('secondary')}
+        onPointerDownCapture={(event) => {
+          if (shouldFocusSecondaryPane(event.target)) onFocusPane('secondary');
+        }}
+        onFocusCapture={(event) => {
+          if (shouldFocusSecondaryPane(event.target)) onFocusPane('secondary');
+        }}
       >
         <header className="split-stage__secondary-head">
           <div className="split-stage__secondary-meta">

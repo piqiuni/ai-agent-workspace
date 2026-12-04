@@ -524,6 +524,15 @@ export function useConsoleSplitPane(
     setState((current) => reduceSplitPane(current, { type: 'setPrimary', tabId: primaryTabId }));
   }, [primaryTabId, workspaceKey]);
 
+  useEffect(() => {
+    if (!availableTabIds || workspaceRef.current !== normalizeNonEmpty(workspaceKey)) return;
+    setState((current) => {
+      if (current.secondaryTabId === null) return current;
+      if (availableTabIds.includes(current.secondaryTabId)) return current;
+      return reduceSplitPane(current, { type: 'pruneTabs', validTabIds: availableTabIds });
+    });
+  }, [availableTabIds, workspaceKey]);
+
   const handleWorkspaceChange = useCallback(
     (
       nextWorkspaceKey: string | null,
