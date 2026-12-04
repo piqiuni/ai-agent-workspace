@@ -1,0 +1,165 @@
+/* WP13.4 Push-to-Talk voice-to-draft controls and status banner */
+.composer-voice-trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  touch-action: none;
+  user-select: none;
+  transition:
+    background var(--motion-fast),
+    border-color var(--motion-fast),
+    color var(--motion-fast),
+    box-shadow var(--motion-fast);
+}
+
+.composer-voice-trigger:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.composer-voice-trigger:disabled {
+  background: transparent;
+  color: var(--disabled-text);
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.composer-voice-trigger--listening {
+  border-color: var(--danger-border-strong);
+  background: var(--danger-soft);
+  color: var(--danger-text-strong);
+  box-shadow: 0 0 0 2px var(--danger-ring);
+}
+
+.composer-voice-trigger--listening:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger-text-strong);
+}
+
+.composer-voice-trigger--processing {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.composer-voice-trigger--unsupported {
+  color: var(--faint);
+}
+
+.composer-voice-trigger--error {
+  border-color: var(--warn-border);
+  color: var(--warn-text);
+}
+
+.composer-voice-pulse {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--danger);
+  animation: composer-voice-blink 1.1s ease-in-out infinite;
+}
+
+@keyframes composer-voice-blink {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+}
+
+.composer-voice-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-size: var(--fs-meta);
+}
+
+.composer-voice-banner--listening {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger-text-strong);
+}
+
+.composer-voice-banner--processing {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.composer-voice-banner--degraded {
+  border-color: var(--warn-border);
+  background: var(--warn-surface);
+  color: var(--warn-text);
+}
+
+.composer-voice-banner__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+  animation: composer-voice-blink 1.1s ease-in-out infinite;
+}
+
+.composer-voice-banner__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.composer-voice-banner__headline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.composer-voice-banner__hint {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.composer-voice-banner__preview {
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-voice-banner__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-voice-pulse,
+  .composer-voice-banner__dot {
+    animation: none;
+  }
+}
