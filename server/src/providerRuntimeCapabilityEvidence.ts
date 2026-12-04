@@ -89,6 +89,25 @@ function unknownMethods(): Record<ProviderRuntimeCapabilityName, ProviderRuntime
 }
 
 /**
+ * Construct an explicit all-unknown observation for a freshly initialized
+ * transport before any native structured RPC method has been verified.
+ */
+export function buildUnknownProviderRuntimeCapabilityObservation(
+  observedAt = Date.now(),
+  adapterVersion = "1",
+): ProviderRuntimeCapabilityObservationV1 {
+  return {
+    revision: PROVIDER_RUNTIME_OBSERVATION_REVISION,
+    protocolVersion: PROVIDER_RUNTIME_PROTOCOL_VERSION,
+    adapterId: PROVIDER_RUNTIME_ADAPTER_ID,
+    adapterVersion,
+    inventoryRevision: PROVIDER_RUNTIME_INVENTORY_REVISION,
+    methods: unknownMethods(),
+    observedAt,
+  };
+}
+
+/**
  * Parse an adapter observation strictly. Unknown keys, method drift and
  * enum/schema drift cannot be interpreted as support.
  */

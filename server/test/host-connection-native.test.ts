@@ -392,3 +392,27 @@ test("transport disconnect settles an accepted native run as outcome_unknown", a
   });
 });
 
+test("HostConnection bound to CodexNativeStructuredAdapter observes method-missing as unsupported", async () => {
+  await withRuntimeFixture("method-missing", async (connection) => {
+    const adapter = createCodexNativeStructuredAdapter(connection);
+    assert.ok(connection.connectionEpoch);
+    await assert.rejects(
+      adapter.start({
+        executionId: "native-missing-start",
+        delegationId: "native-missing-delegation",
+        providerId: "codex",
+        permission: "workspace",
+        taskPrompt: "observe missing method",
+      }),
+      /not found|unknown method|-32601/i,
+    );
+    const observed = adapter.capabilityObservation();
+    assert.equal(observed.methods.start.presence, "missing");
+    assert.equal(observed.methods.start.outcome, "unsupported");
+    assert.equal(observed.methods.events.outcome, "unknown");
+    assert.equal(observed.methods.cancel.outcome, "unknown");
+    assert.equal(observed.methods.collect.outcome, "unknown");
+  });
+});
+
+

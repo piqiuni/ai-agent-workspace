@@ -148,6 +148,8 @@ test("HostConnection observation is scoped to the live transport generation", as
   });
   try {
     await connection.ensureConnected();
+    const firstEpoch = connection.connectionEpoch;
+    assert.ok(firstEpoch);
     server.send({
       method: "turn/completed",
       params: {
@@ -159,10 +161,13 @@ test("HostConnection observation is scoped to the live transport generation", as
 
     server.dropConnections();
     await waitFor(() => !connection.connected);
+    assert.equal(connection.connectionEpoch, null);
     assert.deepEqual(observed, ["turn/completed:turn-before-reconnect"]);
     assert.deepEqual(raw, ["turn/completed"]);
 
     await connection.ensureConnected();
+    assert.ok(connection.connectionEpoch);
+    assert.notEqual(connection.connectionEpoch, firstEpoch);
     server.send({
       method: "turn/completed",
       params: {
