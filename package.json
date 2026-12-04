@@ -19,6 +19,7 @@
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
     "baseline:resources": "npm run build && node scripts/measure-resource-baseline.mjs",
+    "bench:wp12": "node scripts/bench-wp12-gateway.mjs",
     "smoke:providers": "npm run build && node scripts/smoke-provider-ui.mjs",
     "smoke:approval-inbox": "npm run build && node scripts/smoke-approval-inbox.mjs",
     "smoke:tasks-center": "npm run build && node scripts/smoke-tasks-center.mjs",
