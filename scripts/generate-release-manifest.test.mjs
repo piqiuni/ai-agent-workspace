@@ -241,6 +241,7 @@ test("rejects invalid semver, empty directories, insecure URLs, duplicates, and 
 
     assert.equal(classifyArtifact("release-manifest.json"), null);
     assert.equal(classifyArtifact("SHA256SUMS.txt"), null);
+    assert.equal(classifyArtifact("Sovrel_0.2.0_amd64.deb.asc"), null);
     assert.equal(classifyArtifact(".DS_Store"), null);
     assert.equal(classifyArtifact("Sovrel_0.2.0_amd64.AppImage")?.platform, "linux-x86_64");
   } finally {
@@ -286,6 +287,9 @@ test(".github/workflows/release.yml satisfies YAML structure, matrix, and securi
     /gh release create[\s\S]*--draft/,
     /dry_run\s*!=\s*'true'/,
     /NotSigned/,
+    /gpg\s+--batch[\s\S]*--detach-sign/,
+    /gpg\s+--batch\s+--verify/,
+    /trap\s+'rm -rf "\$GNUPGHOME"'\s+EXIT/,
   ]) {
     assert.match(raw, pattern);
   }

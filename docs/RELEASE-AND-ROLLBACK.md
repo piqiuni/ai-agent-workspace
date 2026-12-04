@@ -23,7 +23,7 @@
 | --- | --- | --- | --- |
 | Windows | `WINDOWS_CERTIFICATE_BASE64`、`WINDOWS_CERTIFICATE_PASSWORD`、`WINDOWS_TIMESTAMP_URL`（可选） | 解码临时 PFX（用后在 `finally` 强制删除），使用 `signtool.exe` SHA-256 + 时间戳签名 MSI/NSIS 并校验 Authenticode | 显式输出降级日志，标记 `signed: false`（Authenticode `NotSigned`） |
 | macOS | `APPLE_CERTIFICATE`、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_SIGNING_IDENTITY`；可选公证 `APPLE_ID`、`APPLE_PASSWORD`、`APPLE_TEAM_ID` | Tauri 原生代码签名与 Apple Notarization | 显式清空签名变量并降级为未签名构建，标记 `signed: false` |
-| Linux | `LINUX_GPG_PRIVATE_KEY`（可选） | 校验 GPG 签名密钥就绪状态 | 显式降级为未签名构建，标记 `signed: false` |
+| Linux | `LINUX_GPG_PRIVATE_KEY`、`LINUX_GPG_PASSPHRASE`（可选） | 在隔离临时 `GNUPGHOME`（退出 `trap` 清理）内导入密钥，对 `.AppImage`/`.deb` 执行 `gpg --armor --detach-sign` 生成 `.asc` 并即时 `gpg --verify` 验签后随包上传 | 显式降级为未签名构建，标记 `signed: false` |
 
 > **当前验收边界**：在尚未配置正式商用代码签名证书或完成 macOS / Linux 真机验收前，CI 产物默认处于 `signed: false` / `signatureStatus: "unsigned"`（Windows `NotSigned`）降级态；部分平台签名时，清单顶层保持 Fail-Closed（`signed: false`、`signatureStatus: "unverified"`），直至全平台均签名通过。
 
@@ -53,6 +53,7 @@ Select-String "Sovrel_0.1.30_x64_en-US.msi" ".\SHA256SUMS.txt"
 # macOS / Linux
 shasum -a 256 Sovrel_*.dmg        # macOS
 sha256sum -c SHA256SUMS.txt       # Linux
+gpg --verify Sovrel_*.deb.asc Sovrel_*.deb  # Linux 已签名构建验签
 ```
 
 ## 4. Windows MSI / NSIS 平滑覆盖升级说明

@@ -253,22 +253,48 @@ jobs:
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build and conditionally check Linux AppImage and DEB bundles
+      - name: Build and conditionally sign Linux AppImage and DEB bundles
         if: matrix.os_key == 'linux'
         id: sign-linux
         shell: bash
         env:
           LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
         run: |
           set -euo pipefail
           npx tauri build --bundles appimage,deb
-          if [[ -n "${LINUX_GPG_PRIVATE_KEY:-}" ]]; then
-            echo "Linux GPG signing secret detected; verified key presence (detached signing ready)."
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-          else
+          if [[ -z "${LINUX_GPG_PRIVATE_KEY:-}" ]]; then
             echo "Linux signing secrets not configured; degrading explicitly to unsigned build (signed=false)."
             echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+
+          GNUPGHOME="$(mktemp -d "${RUNNER_TEMP}/gnupg.XXXXXX")"
+          export GNUPGHOME
+          chmod 700 "$GNUPGHOME"
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+
+          printf '%s' "$LINUX_GPG_PRIVATE_KEY" | gpg --batch --import
+          mapfile -t TARGETS < <(
+            find src-tauri/target/release/bundle/appimage src-tauri/target/release/bundle/deb \
+              -maxdepth 1 -type f \( -name "*.AppImage" -o -name "*.deb" \) 2>/dev/null | sort
+          )
+          if [[ "${#TARGETS[@]}" -eq 0 ]]; then
+            echo "No Linux AppImage/DEB bundles found to sign" >&2
+            exit 1
+          fi
+
+          for file in "${TARGETS[@]}"; do
+            if [[ -n "${LINUX_GPG_PASSPHRASE:-}" ]]; then
+              printf '%s' "$LINUX_GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback \
+                --passphrase-fd 0 --armor --detach-sign --output "${file}.asc" "$file"
+            else
+              gpg --batch --yes --armor --detach-sign --output "${file}.asc" "$file"
+            fi
+            gpg --batch --verify "${file}.asc" "$file"
+          done
+          echo "Linux GPG detached signing and verification succeeded for ${#TARGETS[@]} installer(s)."
+          echo "signed=true" >> "$GITHUB_OUTPUT"
 
       - name: Stage platform artifacts and signing metadata
         shell: bash
@@ -298,8 +324,8 @@ jobs:
             fi
             SIGNED="${SIGNED_MAC:-false}"
           else
-            find src-tauri/target/release/bundle/appimage -maxdepth 1 -type f -name "*.AppImage" -exec cp -f {} "$STAGE_DIR/" \; || true
-            find src-tauri/target/release/bundle/deb -maxdepth 1 -type f -name "*.deb" -exec cp -f {} "$STAGE_DIR/" \; || true
+            find src-tauri/target/release/bundle/appimage -maxdepth 1 -type f \( -name "*.AppImage" -o -name "*.AppImage.asc" \) -exec cp -f {} "$STAGE_DIR/" \; || true
+            find src-tauri/target/release/bundle/deb -maxdepth 1 -type f \( -name "*.deb" -o -name "*.deb.asc" \) -exec cp -f {} "$STAGE_DIR/" \; || true
             SIGNED="${SIGNED_LINUX:-false}"
           fi
 
