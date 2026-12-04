@@ -1,9 +1,15 @@
 import type {
+  AdvanceDelegationReviewControllerInput,
+  AggregateDelegationReviewControllerInput,
   CreateDelegationInput,
   DelegationApplyPreflightResponse,
   DelegationDispatchIntentResponse,
   DelegationExecutionResponse,
   DelegationQueueResponse,
+  DelegationReviewControllerAdvanceResponse,
+  DelegationReviewControllerAggregateResponse,
+  DelegationReviewControllerCancelResponse,
+  DelegationReviewControllerResponse,
   DelegationReviewsResponse,
   DelegationResponse,
   DelegationRuntimeResponse,
@@ -18,6 +24,47 @@ export const delegationsApi = {
   /** Bounded plan reviews; each entry carries the read-only rounds projection. */
   async delegationReviews(): Promise<DelegationReviewsResponse> {
     return request<DelegationReviewsResponse>('/delegation-reviews');
+  },
+
+  /** Read-only inspection of a review's finite-round controller and aggregation. */
+  async delegationReviewController(
+    reviewId: string,
+  ): Promise<DelegationReviewControllerResponse> {
+    return request<DelegationReviewControllerResponse>(
+      `/delegation-reviews/${encodeURIComponent(reviewId)}/controller`,
+    );
+  },
+
+  /** Explicitly advance at most one bounded frontier step with `confirm: true`. */
+  async advanceDelegationReviewController(
+    reviewId: string,
+    input: AdvanceDelegationReviewControllerInput = { confirm: true },
+  ): Promise<DelegationReviewControllerAdvanceResponse> {
+    return request<DelegationReviewControllerAdvanceResponse>(
+      `/delegation-reviews/${encodeURIComponent(reviewId)}/controller/advance`,
+      jsonBody(input),
+    );
+  },
+
+  /** Explicitly cancel the round controller and any active executions. */
+  async cancelDelegationReviewController(
+    reviewId: string,
+  ): Promise<DelegationReviewControllerCancelResponse> {
+    return request<DelegationReviewControllerCancelResponse>(
+      `/delegation-reviews/${encodeURIComponent(reviewId)}/controller/cancel`,
+      jsonBody({}),
+    );
+  },
+
+  /** Generate sanitized main-Agent summary, with optional explicit reinjection. */
+  async aggregateDelegationReviewController(
+    reviewId: string,
+    input: AggregateDelegationReviewControllerInput = { reinject: false },
+  ): Promise<DelegationReviewControllerAggregateResponse> {
+    return request<DelegationReviewControllerAggregateResponse>(
+      `/delegation-reviews/${encodeURIComponent(reviewId)}/controller/aggregate`,
+      jsonBody(input),
+    );
   },
 
   async delegations(): Promise<DelegationsResponse> {

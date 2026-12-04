@@ -31,6 +31,7 @@ import {
 import { describeDelegationRuntimeReadiness } from '../lib/delegationRuntimeReadiness';
 import { formatRelative, shortId } from '../lib/format';
 import { DelegationRoundsSection } from '../components/DelegationRoundsSection';
+import { RoundControllerSection } from './delegation/RoundControllerSection';
 import { DelegationApplyPreflightPanel } from '../components/DelegationApplyPreflightPanel';
 import { DelegationCapabilityIssuer } from '../components/DelegationCapabilityIssuer';
 import { EmptyState, IconButton, Spinner } from '../components/ui';
@@ -386,6 +387,11 @@ export function DelegationReviewDialog({
   const linkedReview = selectedId
     ? reviews.find((entry) => entry.planIds.includes(selectedId)) ?? null
     : null;
+  const handleReviewUpdated = (updated: DelegationReview) => {
+    setReviews((current) =>
+      current.map((entry) => (entry.id === updated.id ? updated : entry)),
+    );
+  };
 
   const closeDialog = () => {
     onClose();
@@ -663,6 +669,12 @@ export function DelegationReviewDialog({
                   review={linkedReview}
                   planId={selectedId}
                   error={reviewError}
+                  t={t}
+                />
+
+                <RoundControllerSection
+                  review={linkedReview}
+                  onReviewUpdated={handleReviewUpdated}
                   t={t}
                 />
 

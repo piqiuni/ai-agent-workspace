@@ -7,13 +7,13 @@
 | M0 · 开发底座 | Done | Hub API 回归基线、稳定实体身份与资源基线完成。 |
 | M1 · Windows 桌面核心 | In Progress | WP2.6 Done、WP2.7 Done、WP3 Done（工程/合同级）；Tauri 壳、Gateway sidecar、真实桌面首启与 0.1.30 安装态验收通过。关闭门禁只剩注册式安装/升级/卸载、全新用户/VM、真实 TUI paste 与签名包的现场验收；这些验收不阻塞工程继续推进。 |
 | M2 · Gateway 与远程入口 | In Progress | WP3.7 Done、WP4 Done（工程/合同级）、WP5 Done（工程级）、WP6 Done；SSH Host、服务代理、审批收件箱、遥测、设备配对 D0/D1、Rust device identity、owner UI 与 PWA 壳已落地。关闭门禁只剩真实手机/PWA 远程会话、HTTPS 隧道/TLS、真实 Tier-2 与真实外部模型验收；WP6 已明确无通用 retry、无 merge/apply 权限。 |
-| M3 · 跨 CLI 编排 | In Progress | WP8.8 Done，WP9 Done，WP10 Done；只读 `@`、委派审查/队列投影、runtime 合同、CLI plan entry、持久摘要回注、只读轮次投影与 WP8.9.1 受信任 issuer 接线已落地。关闭门禁只剩真实主机的多机隔离验收与 WP8.9 残项（生产 capability publisher、有限轮次执行/主 Agent 汇总；Issue #21 保持开放）。 |
+| M3 · 跨 CLI 编排 | Done（工程级） | WP8.8 Done，WP8.9 Done（Issue #21 / #23 / #24 / #27），WP9 Done，WP10 Done；只读 `@`、委派审查/队列投影、runtime 合同、CLI plan entry、持久摘要回注、只读轮次投影、WP8.9.1 受信任 issuer、WP8.9.2 生产 capability publisher、WP8.9.3 有限轮次控制器/主 Agent 汇总与前端轮次控制收口已全部落地。关闭门禁仅剩真实主机的低频多机隔离现场验收。 |
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
-- 当前实现事实：WP2、WP2.7、WP3（工程/合同级）、WP3.7、WP4（工程/合同级）、WP5（工程级）、WP8.8、WP9、WP10、WP6 Done；WP5.2d D0/D1 Done。WP8.1b CLI plan entry、WP8.2 durable summary return、WP8.3d trust hardening、WP8.6c 只读轮次投影 Done（Issue #9 收口，残项转入 WP8.9）。ADR 0022 Option A 已接受（无通用 retry）。ADR 0019 边界：人工审查 → 快照确认 → 候选分支 → 显式放弃/清理；真实 merge/push 仍由人工 Git 执行。
+- 当前实现事实：WP2、WP2.7、WP3（工程/合同级）、WP3.7、WP4（工程/合同级）、WP5（工程级）、WP8.8、WP8.9（Issue #21/#23/#24/#27）、WP9、WP10、WP6 Done；WP5.2d D0/D1 Done。WP8.1b CLI plan entry、WP8.2 durable summary return、WP8.3d trust hardening、WP8.6c 只读轮次投影、WP8.9.1/2/3 全部完成（M3 工程主线收口）。ADR 0022 Option A 已接受（无通用 retry）。ADR 0019 边界：人工审查 → 快照确认 → 候选分支 → 显式放弃/清理；真实 merge/push 仍由人工 Git 执行。
 - 回归基线：自动发现 153 个测试文件，`npm test` 990/990；typecheck、build（主 chunk 250.52 kB）、`cargo test --lib`（50 passed/1 ignored）通过；未构建安装包/MSI/NSIS。
 - 交付事实：最新里程碑包为 `0.1.53`（基线 `e0a5dd7`，本次重构未重建安装包），MSI 隔离验收 14/14，本机已通过 MSI 安装于 `C:\Program Files\AI Agent Workspace\`；仍为未签名包，不是正式 Release。
-- 工程主线：WP5 已在工程级收口（D1 owner approve/deny/revoke、设备/密钥/grant/审计、Rust DPAPI/HKDF identity、redeem/probe IPC、owner UI、懒加载拆分）；WP2/WP3/WP4/WP5/WP6/WP9 与 Issue #9（WP8）已关闭，WP8.9（Issue #21）承接剩余执行/发布器残项。项目已进入 GitHub Issue 牵引开发模式（`.github/` 模板、`docs/github-workflow.md` 与 GitHub Project #1）。
+- 工程主线：WP5 已在工程级收口（D1 owner approve/deny/revoke、设备/密钥/grant/审计、Rust DPAPI/HKDF identity、redeem/probe IPC、owner UI、懒加载拆分）；WP2/WP3/WP4/WP5/WP6/WP8.9/WP9 与 M3 工程主线已收口（Issue #21/#23/#24/#25/#26/#27 完成）。项目已进入 GitHub Issue 牵引开发模式（`.github/` 模板、`docs/github-workflow.md` 与 GitHub Project #1）。
 - 安全边界：候选分支不直接 merge；真实 Tier-2 只能使用专用隔离 profile；设备配对 grant 不是 session/Cookie/SecretBundle，设备客户端不携带 owner 会话；任务重试不重放旧 RPC/turn/命令/审批，失败或未知任务必须新建执行身份；任务读取不写 queue/runtime 行、不发 Provider RPC。
 
 ## 待用户低频真机验收
@@ -29,6 +29,17 @@
 - 签名安装包及签名后的安装态验收。
 
 ## 最近进度
+
+- 2026-12-04 WP8.9 全量收口与 Wave 1/2 交付（Issue #23 / #24 / #25 / #26 / #27；M3 工程主线收口）：
+  - **#23（WP8.9.2，PR #32）**：生产 `HostConnection`/Provider capability publisher 落地，绑定单调递增 Host 配置版本、TTL 与 disconnect fence，继续 fail closed；同步拆分 `server/src/rpc/host-connection.ts`。
+  - **#24（WP8.9.3 后端，PR #33）**：有限轮次执行控制器与主 Agent 汇总接口落地（`GET/POST /api/delegation-reviews/:id/controller*`），按依赖 frontier 推进轮次并强制显式 `confirm: true`、预算熔断、取消/断线/未知结果收敛与 `(reviewId, digest)` 幂等回注。
+  - **#25（PR #31）**：加固 `ssh-config` 测试端口与 `i18n-audit --strict` 门禁，统一 Windows 安装路径。
+  - **#26（PR #30）**：桌面工作台视觉层次、对齐与明暗双主题精细打磨。
+  - **#27（WP8.9.3 前端与文档收口）**：
+    - 在 `web/src/lib/api/types/delegations.ts` 与 `web/src/lib/api/delegations.ts` 补齐 4 个 controller 端点的强类型调用及 `DelegationReview.controller` 契约对齐。
+    - 新建独立模块化子组件 `web/src/views/delegation/RoundControllerSection.tsx` 与纯视图模型 `web/src/views/delegation/roundControllerModel.ts`，最小侵入挂入 `DelegationReviewDialog.tsx`（保持 `DelegationRoundsSection` 只读与 `apply-preflight` 边界不变）。
+    - 严守 ADR 0017/0019/0022：非完成终态（`blocked`/`budget_exhausted`/`canceled`/`disconnected`/`outcome_unknown`）绝不渲染为完成态，不提供自动 merge/push/通用 retry；显式提供推进下一轮（`{ confirm: true }`）、取消控制器、生成主 Agent 汇总（`{ reinject: false }`）与独立回注到来源会话（`{ reinject: true }`，含幂等回执）；完整 `en-US`/`zh-CN` 双语与纯主题 CSS 变量。
+    - 新增 `web/test/delegation-round-controller-ui.test.ts` 并同步更新 `docs/API.md`、`docs/development-plan.md`、`docs/progress.md`。
 
 - 2026-12-04 工程健康重构（第三波，Issue #22）与 GitHub Issue 牵引工作流：
   - `server/src/providers/acp.ts` 1396→41 行，只保留 barrel；拆入
