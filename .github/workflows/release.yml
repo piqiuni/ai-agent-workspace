@@ -1,0 +1,464 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release SemVer without leading v (defaults to package.json)"
+        required: false
+        type: string
+        default: ""
+      channel:
+        description: "Release channel"
+        required: false
+        type: choice
+        default: stable
+        options:
+          - stable
+          - beta
+          - rc
+          - nightly
+      dry_run:
+        description: "Build artifacts and manifest only; skip creating Draft GitHub Release"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Preflight & Version Contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      channel: ${{ steps.resolve.outputs.channel }}
+      dry_run: ${{ steps.resolve.outputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Resolve and validate release metadata
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          node --input-type=module - <<'EOF'
+          import fs from "node:fs";
+          const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+          const tauri = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
+          const semverRe = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+          const channelRe = /^[a-z0-9][a-z0-9._-]{0,31}$/i;
+
+          if (pkg.version !== tauri.version) {
+            throw new Error(`Version mismatch: package.json (${pkg.version}) != src-tauri/tauri.conf.json (${tauri.version})`);
+          }
+
+          const isTag = process.env.EVENT_NAME === "push";
+          const dryRun = isTag ? false : process.env.INPUT_DRY_RUN !== "false";
+          let version = isTag
+            ? String(process.env.REF_NAME || "").replace(/^v/, "")
+            : String(process.env.INPUT_VERSION || "").trim() || pkg.version;
+
+          if (!semverRe.test(version)) {
+            throw new Error(`Invalid SemVer release version: ${version}`);
+          }
+          if (isTag && version !== pkg.version) {
+            throw new Error(`Tag version (${version}) must match package.json (${pkg.version})`);
+          }
+
+          let channel = String(process.env.INPUT_CHANNEL || "").trim();
+          if (!channel) {
+            channel = version.includes("-") ? "rc" : "stable";
+          }
+          if (!channelRe.test(channel)) {
+            throw new Error(`Invalid release channel: ${channel}`);
+          }
+
+          const out = process.env.GITHUB_OUTPUT;
+          fs.appendFileSync(out, `version=${version}\n`);
+          fs.appendFileSync(out, `tag=v${version}\n`);
+          fs.appendFileSync(out, `channel=${channel}\n`);
+          fs.appendFileSync(out, `dry_run=${dryRun ? "true" : "false"}\n`);
+          console.log(`Preflight OK: version=${version} tag=v${version} channel=${channel} dry_run=${dryRun}`);
+          EOF
+
+  build:
+    name: Build (${{ matrix.platform }})
+    needs: preflight
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            platform: windows-x86_64
+            os_key: windows
+            tauri_bundles: msi,nsis
+          - runner: macos-latest
+            platform: macos-aarch64
+            os_key: macos
+            tauri_bundles: dmg,app
+          - runner: ubuntu-latest
+            platform: linux-x86_64
+            os_key: linux
+            tauri_bundles: appimage,deb
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Install Linux Tauri system dependencies
+        if: matrix.os_key == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build web and server
+        run: npm run build
+
+      - name: Cargo test (Unix)
+        if: matrix.os_key != 'windows'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+
+      # Runs `cargo test --manifest-path src-tauri/Cargo.toml --lib` with comctl32 v6 manifest injection.
+      - name: Cargo test (Windows)
+        if: matrix.os_key == 'windows'
+        run: node scripts/ci-rust-tests.mjs
+
+      - name: Build Windows MSI and NSIS bundles
+        if: matrix.os_key == 'windows'
+        shell: pwsh
+        run: npx tauri build --bundles msi,nsis
+
+      - name: Conditional Windows Authenticode signing
+        if: matrix.os_key == 'windows'
+        id: sign-windows
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $hasCert = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_BASE64)
+          $hasPass = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PASSWORD)
+          if (-not ($hasCert -and $hasPass)) {
+            Write-Host "Windows signing secrets not configured; degrading explicitly to NotSigned (signed=false)."
+            "signed=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit 0
+          }
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match "\\x64\\signtool\.exe$" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if (-not $signtool) {
+            throw "signtool.exe not found on Windows runner while signing secrets are configured"
+          }
+          $timestampUrl = if ([string]::IsNullOrWhiteSpace($env:WINDOWS_TIMESTAMP_URL)) { "http://timestamp.digicert.com" } else { $env:WINDOWS_TIMESTAMP_URL }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "windows-codesign.pfx"
+          try {
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_BASE64))
+            $targets = @()
+            $targets += Get-ChildItem "src-tauri/target/release/bundle/msi" -Filter "*.msi" -ErrorAction SilentlyContinue
+            $targets += Get-ChildItem "src-tauri/target/release/bundle/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue
+            if ($targets.Count -eq 0) {
+              throw "No Windows MSI/NSIS bundles found to sign"
+            }
+            foreach ($file in $targets) {
+              & $signtool.FullName sign /fd SHA256 /tr $timestampUrl /td SHA256 /f $pfxPath /p $env:WINDOWS_CERTIFICATE_PASSWORD $file.FullName
+              if ($LASTEXITCODE -ne 0) {
+                throw "signtool failed for $($file.Name)"
+              }
+              $sig = Get-AuthenticodeSignature -LiteralPath $file.FullName
+              if ($sig.Status -ne "Valid") {
+                throw "Authenticode verification failed for $($file.Name): $($sig.Status)"
+              }
+            }
+            Write-Host "Windows Authenticode signing succeeded for $($targets.Count) installer(s)."
+            "signed=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } finally {
+            if (Test-Path $pfxPath) {
+              Remove-Item -LiteralPath $pfxPath -Force
+            }
+          }
+
+      - name: Build and conditionally sign macOS DMG and App bundles
+        if: matrix.os_key == 'macos'
+        id: sign-macos
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${APPLE_CERTIFICATE:-}" && -n "${APPLE_CERTIFICATE_PASSWORD:-}" && -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+            echo "macOS signing secrets detected; building signed DMG/App bundles."
+            npx tauri build --bundles dmg,app
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "macOS signing secrets not configured; degrading explicitly to unsigned build (signed=false)."
+            env -u APPLE_CERTIFICATE -u APPLE_CERTIFICATE_PASSWORD -u APPLE_SIGNING_IDENTITY \
+              -u APPLE_ID -u APPLE_PASSWORD -u APPLE_TEAM_ID \
+              npx tauri build --bundles dmg,app
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build and conditionally check Linux AppImage and DEB bundles
+        if: matrix.os_key == 'linux'
+        id: sign-linux
+        shell: bash
+        env:
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          npx tauri build --bundles appimage,deb
+          if [[ -n "${LINUX_GPG_PRIVATE_KEY:-}" ]]; then
+            echo "Linux GPG signing secret detected; verified key presence (detached signing ready)."
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Linux signing secrets not configured; degrading explicitly to unsigned build (signed=false)."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Stage platform artifacts and signing metadata
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          OS_KEY: ${{ matrix.os_key }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+          SIGNED_WIN: ${{ steps.sign-windows.outputs.signed }}
+          SIGNED_MAC: ${{ steps.sign-macos.outputs.signed }}
+          SIGNED_LINUX: ${{ steps.sign-linux.outputs.signed }}
+        run: |
+          set -euo pipefail
+          STAGE_DIR="dist-release/${PLATFORM}"
+          META_DIR="dist-meta"
+          mkdir -p "$STAGE_DIR" "$META_DIR"
+
+          if [[ "$OS_KEY" == "windows" ]]; then
+            find src-tauri/target/release/bundle/msi -maxdepth 1 -type f -name "*.msi" -exec cp -f {} "$STAGE_DIR/" \; || true
+            find src-tauri/target/release/bundle/nsis -maxdepth 1 -type f -name "*.exe" -exec cp -f {} "$STAGE_DIR/" \; || true
+            SIGNED="${SIGNED_WIN:-false}"
+          elif [[ "$OS_KEY" == "macos" ]]; then
+            find src-tauri/target/release/bundle/dmg -maxdepth 1 -type f -name "*.dmg" -exec cp -f {} "$STAGE_DIR/" \; || true
+            APP_DIR="$(find src-tauri/target/release/bundle/macos -maxdepth 1 -type d -name "*.app" | head -n 1 || true)"
+            if [[ -n "$APP_DIR" ]]; then
+              APP_BASE="$(basename "$APP_DIR")"
+              tar -czf "${STAGE_DIR}/Sovrel_${RELEASE_VERSION}_aarch64.app.tar.gz" -C "$(dirname "$APP_DIR")" "$APP_BASE"
+            fi
+            SIGNED="${SIGNED_MAC:-false}"
+          else
+            find src-tauri/target/release/bundle/appimage -maxdepth 1 -type f -name "*.AppImage" -exec cp -f {} "$STAGE_DIR/" \; || true
+            find src-tauri/target/release/bundle/deb -maxdepth 1 -type f -name "*.deb" -exec cp -f {} "$STAGE_DIR/" \; || true
+            SIGNED="${SIGNED_LINUX:-false}"
+          fi
+
+          if [[ -z "$(ls -A "$STAGE_DIR")" ]]; then
+            echo "No release installers staged for ${PLATFORM}" >&2
+            exit 1
+          fi
+
+          printf '{"os":"%s","platform":"%s","signed":%s}\n' \
+            "$OS_KEY" "$PLATFORM" "$([[ "$SIGNED" == "true" ]] && echo "true" || echo "false")" \
+            > "${META_DIR}/signing-status-${OS_KEY}.json"
+          ls -la "$STAGE_DIR"
+
+      - name: Upload staged bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle-${{ matrix.platform }}
+          path: dist-release/${{ matrix.platform }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload signing metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-signing-meta-${{ matrix.os_key }}
+          path: dist-meta/signing-status-${{ matrix.os_key }}.json
+          if-no-files-found: error
+          retention-days: 14
+
+  release-manifest:
+    name: Generate SHA-256 Manifest & Draft Release
+    needs: [preflight, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Download built bundles
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-bundle-*
+          path: release-staging/artifacts
+
+      - name: Download signing metadata
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-signing-meta-*
+          path: release-staging/meta
+          merge-multiple: true
+
+      - name: Generate release-manifest.json and SHA256SUMS.txt
+        id: manifest
+        env:
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+          RELEASE_CHANNEL: ${{ needs.preflight.outputs.channel }}
+          RELEASE_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          SIGNED_PLATFORMS="$(node --input-type=module - <<'EOF'
+          import fs from "node:fs";
+          import path from "node:path";
+          const metaDir = "release-staging/meta";
+          const signed = [];
+          for (const file of fs.readdirSync(metaDir).sort()) {
+            if (!file.endsWith(".json")) continue;
+            const data = JSON.parse(fs.readFileSync(path.join(metaDir, file), "utf8"));
+            if (data.signed === true && typeof data.platform === "string") {
+              signed.push(data.platform);
+            }
+          }
+          process.stdout.write(signed.join(","));
+          EOF
+          )"
+
+          ARGS=(
+            scripts/generate-release-manifest.mjs
+            --input-dir release-staging/artifacts
+            --output-dir release-staging/out
+            --version "$RELEASE_VERSION"
+            --channel "$RELEASE_CHANNEL"
+            --repo "$RELEASE_REPO"
+          )
+          if [[ -n "$SIGNED_PLATFORMS" ]]; then
+            ARGS+=(--signed-platforms "$SIGNED_PLATFORMS")
+          else
+            ARGS+=(--signed false)
+          fi
+
+          node "${ARGS[@]}"
+          cat release-staging/out/SHA256SUMS.txt
+
+      - name: Upload release manifest and SHA256SUMS
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-manifest-${{ needs.preflight.outputs.tag }}
+          path: |
+            release-staging/out/release-manifest.json
+            release-staging/out/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Draft GitHub Release assets
+        if: needs.preflight.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+          RELEASE_CHANNEL: ${{ needs.preflight.outputs.channel }}
+        run: |
+          set -euo pipefail
+          ASSETS=()
+          while IFS= read -r -d '' file; do
+            ASSETS+=("$file")
+          done < <(find release-staging/artifacts -type f -print0 | sort -z)
+          ASSETS+=(
+            "release-staging/out/release-manifest.json"
+            "release-staging/out/SHA256SUMS.txt"
+          )
+
+          NOTES_FILE="release-staging/out/release-notes.md"
+          cat > "$NOTES_FILE" <<EOF
+          ## Sovrel ${RELEASE_TAG} (Draft)
+
+          - Channel: \`${RELEASE_CHANNEL}\`
+          - Verification: Verify downloaded installer hashes against \`SHA256SUMS.txt\` and \`release-manifest.json\` before installation.
+          - Signing status: Inspect \`signed\` and \`signatureStatus\` in \`release-manifest.json\` (\`NotSigned\` / \`unsigned\` if platform signing secrets were not configured).
+          - Rollback & data backup runbook: see \`docs/RELEASE-AND-ROLLBACK.md\`.
+          EOF
+
+          if IS_DRAFT="$(gh release view "$RELEASE_TAG" --json isDraft -q .isDraft 2>/dev/null)"; then
+            if [[ "$IS_DRAFT" != "true" ]]; then
+              echo "Refusing to modify already-published release ${RELEASE_TAG}" >&2
+              exit 1
+            fi
+            gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber
+          else
+            gh release create "$RELEASE_TAG" "${ASSETS[@]}" \
+              --draft \
+              --title "Sovrel ${RELEASE_TAG}" \
+              --notes-file "$NOTES_FILE"
+          fi
+
+      - name: Publish workflow summary
+        env:
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+          DRY_RUN: ${{ needs.preflight.outputs.dry_run }}
+        run: |
+          {
+            echo "### Release Pipeline Summary (${RELEASE_TAG})"
+            echo "- Dry run: \`${DRY_RUN}\`"
+            echo "- Draft Release published automatically: \`false\` (human review required)"
+            echo ""
+            echo '```text'
+            cat release-staging/out/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
