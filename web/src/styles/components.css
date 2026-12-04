@@ -10,7 +10,10 @@
 @import './components/09-settings-shell.css';
 @import './components/10-markdown.css';
 @import './components/11-artifact-preview.css';
-@import './components/12-settings.css';
+@import './components/12a-settings-core.css';
+@import './components/12b-settings-pairing.css';
+@import './components/12c-settings-workspace.css';
+@import './components/12d-settings-memory-hosts.css';
 @import './components/13-layout.css';
 @import './components/14-delegation.css';
 @import './components/15-services.css';
@@ -20,7 +23,8 @@
 @import './components/19-transcript-updates.css';
 @import './components/20-composer-picker.css';
 @import './components/21-worker.css';
-@import './components/22-responsive.css';
+@import './components/22a-responsive-breakpoints.css';
+@import './components/22b-responsive-workbench.css';
 @import './components/23-polish.css';
 @import './components/24-ui-review.css';
 @import './components/25-tabs.css';
