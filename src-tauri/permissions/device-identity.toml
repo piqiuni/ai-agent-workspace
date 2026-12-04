@@ -1,9 +1,11 @@
 [[permission]]
 identifier = "allow-device-identity"
-description = "Allows the exact loopback Gateway origin to inspect device identity, redeem or probe a pairing request, and validate a server challenge."
+description = "Allows the exact loopback Gateway origin to inspect device identity, redeem or probe a pairing request, validate a server challenge, and seal or unseal SecretBundles."
 commands.allow = [
   "device_identity_status",
   "device_pairing_redeem",
   "device_pairing_probe",
   "device_sign_challenge",
+  "secret_bundle_seal_upload",
+  "secret_bundle_fetch_unseal",
 ]

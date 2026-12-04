@@ -60,6 +60,9 @@ impl fmt::Display for KeystoreError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeyAgreementError { Keystore(KeystoreError), NonContributoryPeerKey }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeystoreBackend {
     WindowsDpapi,
     Unsupported,
@@ -177,6 +180,24 @@ impl DeviceIdentity {
         Ok(base64url_encode(&signing_key.sign(message).to_bytes()))
     }
 
+    /// Computes an X25519 shared secret without exposing `StaticSecret` and rejects non-contributory keys.
+    pub(crate) fn x25519_shared_secret(
+        &self,
+        peer_public_key: &[u8; 32],
+    ) -> Result<Zeroizing<[u8; 32]>, KeyAgreementError> {
+        let secret = derive_x25519_secret(&self.seed).map_err(KeyAgreementError::Keystore)?;
+        let shared = secret.diffie_hellman(&X25519PublicKey::from(*peer_public_key));
+        if !shared.was_contributory() {
+            return Err(KeyAgreementError::NonContributoryPeerKey);
+        }
+        Ok(Zeroizing::new(*shared.as_bytes()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_seed_for_test(seed: [u8; 32], id: String, epoch: u64, ts: u64) -> Result<Self, KeystoreError> {
+        Self::from_seed(seed, id, epoch, ts)
+    }
+
     fn key_record(&self) -> DeviceKeyRecord {
         DeviceKeyRecord {
             seed: Zeroizing::new(*self.seed),
@@ -233,13 +254,16 @@ fn derive_signing_key(seed: &[u8; 32]) -> Result<SigningKey, KeystoreError> {
     Ok(SigningKey::from_bytes(&derived))
 }
 
-fn derive_x25519_public(seed: &[u8; 32]) -> Result<[u8; 32], KeystoreError> {
+fn derive_x25519_secret(seed: &[u8; 32]) -> Result<StaticSecret, KeystoreError> {
     let hkdf = Hkdf::<Sha256>::new(None, seed);
     let mut derived = Zeroizing::new([0u8; 32]);
     hkdf.expand(DEVICE_X25519_STATIC_SECRET_INFO, &mut *derived)
         .map_err(|_| KeystoreError::Unavailable)?;
-    let secret = StaticSecret::from(*derived);
-    Ok(X25519PublicKey::from(&secret).to_bytes())
+    Ok(StaticSecret::from(*derived))
+}
+
+fn derive_x25519_public(seed: &[u8; 32]) -> Result<[u8; 32], KeystoreError> {
+    Ok(X25519PublicKey::from(&derive_x25519_secret(seed)?).to_bytes())
 }
 
 fn format_uuid_v4(mut bytes: [u8; 16]) -> String {
