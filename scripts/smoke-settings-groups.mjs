@@ -11,10 +11,10 @@ import { chromium } from "playwright-core";
 
 const GROUPS = [
   { id: "hosts", label: "Hosts & CLIs", heading: "Hosts" },
-  { id: "projects", label: "Projects & Workspaces", heading: "Logical projects" },
-  { id: "general", label: "General & Appearance", heading: "Preferences" },
-  { id: "diagnostics", label: "Diagnostics & Logs", heading: "Diagnostics" },
-  { id: "security", label: "Security & Advanced", heading: "Device pairing" },
+  { id: "projects", label: "Projects", heading: "Logical projects" },
+  { id: "general", label: "Appearance", heading: "Preferences" },
+  { id: "diagnostics", label: "Diagnostics", heading: "Diagnostics" },
+  { id: "security", label: "Security", heading: "Device pairing" },
 ];
 
 const tempBase = await realpath(tmpdir());
@@ -41,10 +41,7 @@ async function ready(url, child) {
 }
 
 async function openSettings(page) {
-  await page
-    .locator(".workspace-header")
-    .getByRole("button", { name: "Settings" })
-    .click();
+  await page.locator('button[title="Settings"]:visible').first().click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.waitFor();
   return settings;
@@ -62,6 +59,9 @@ async function verifyWidth(browser, url, storageState, width, dir) {
   });
   try {
     const page = await context.newPage();
+    await context.addInitScript(() => {
+      localStorage.setItem("codex.prefs.locale", "en-US");
+    });
     page.setDefaultTimeout(15_000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));

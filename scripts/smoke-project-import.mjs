@@ -94,6 +94,13 @@ try {
   assert.ok(hostResponse.ok(), `host: ${hostResponse.status()}`);
   const hostId = (await hostResponse.json()).host.id;
   const storageState = await setup.storageState();
+  storageState.origins = [
+    ...storageState.origins.filter((entry) => entry.origin !== url),
+    {
+      origin: url,
+      localStorage: [{ name: "codex.prefs.locale", value: "en-US" }],
+    },
+  ];
 
   const now = Date.now();
   const sessions = [
@@ -172,7 +179,7 @@ try {
     "390px import dialog does not overflow",
   );
   await snapshot(page, "project-import-dialog-390");
-  await dialog.getByRole("button", { name: "Close import projects" }).click();
+  await dialog.getByRole("button", { name: "Close project import" }).click();
   await dialog.waitFor({ state: "detached" });
 
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -248,7 +255,7 @@ try {
   await settings.getByRole("button", { name: "Import projects", exact: true }).click();
   const settingsImport = page.getByRole("dialog", { name: "Import projects" });
   await settingsImport.waitFor();
-  await settingsImport.getByRole("button", { name: "Close import projects" }).click();
+  await settingsImport.getByRole("button", { name: "Close project import" }).click();
   await settingsImport.waitFor({ state: "detached" });
   await settings.getByRole("button", { name: "Close settings" }).click();
 
@@ -276,7 +283,7 @@ try {
     "820px import dialog does not overflow",
   );
   await snapshot(page, "project-import-dialog-820");
-  await tabletImport.getByRole("button", { name: "Close import projects" }).click();
+  await tabletImport.getByRole("button", { name: "Close project import" }).click();
   await tabletImport.waitFor({ state: "detached" });
   await tabletDrawer.getByRole("button", { name: "Close sessions" }).click();
   await tabletDrawer.waitFor({ state: "detached" });

@@ -63,8 +63,17 @@ try {
   };
   await post("/api/auth/login", { username: user, password });
   const { host } = await post("/api/hosts", { name: "Codex observer fixture", kind: "ws", wsUrl: `ws://127.0.0.1:${fixturePort}` });
+  const storageState = await setup.storageState();
+  const origin = `http://127.0.0.1:${hubPort}`;
+  storageState.origins = [
+    ...storageState.origins.filter((entry) => entry.origin !== origin),
+    {
+      origin,
+      localStorage: [{ name: "codex.prefs.locale", value: "en-US" }],
+    },
+  ];
   const context = await browser.newContext({
-    storageState: await setup.storageState(),
+    storageState,
     viewport: { width: 1440, height: 900 },
   });
   const page = await context.newPage();
@@ -74,7 +83,12 @@ try {
     await route.continue();
   });
   await page.goto(`http://127.0.0.1:${hubPort}`);
-  await page.getByRole("button", { name: /^Resource baseline conversation/ }).click();
+  await page.locator(".workbench-empty").waitFor();
+  const rail = page.locator(".rail:not(.rail--drawer)");
+  await rail.getByRole("tab", { name: "Sessions" }).click();
+  await rail
+    .locator('button.session-row[title="Resource baseline conversation"]')
+    .click();
   await page.waitForTimeout(500);
   writes = 0;
   await clickSessionAction(page, "Show activity");

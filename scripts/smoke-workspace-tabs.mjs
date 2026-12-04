@@ -111,6 +111,13 @@ try {
   assert.ok(hostResponse.ok(), `host: ${hostResponse.status()}`);
   const hostId = (await hostResponse.json()).host.id;
   const storageState = await setup.storageState();
+  storageState.origins = [
+    ...storageState.origins.filter((entry) => entry.origin !== url),
+    {
+      origin: url,
+      localStorage: [{ name: "codex.prefs.locale", value: "en-US" }],
+    },
+  ];
 
   let archived = false;
   const now = Date.now();
@@ -212,7 +219,8 @@ try {
 
   await page.goto(url);
   const rail = page.locator(".rail:not(.rail--drawer)");
-  await page.locator(".workbench-guide").waitFor();
+  await page.locator(".workbench-empty").waitFor();
+  await rail.getByRole("tab", { name: "Sessions" }).click();
   assert.equal(await page.locator(".workspace-header").evaluate((el) => el.getBoundingClientRect().height), 40);
   assert.equal(await page.locator(".workspace-tabs").evaluate((el) => el.getBoundingClientRect().height), 36);
   await snapshot(page, "guide-1440");

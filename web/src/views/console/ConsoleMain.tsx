@@ -1,0 +1,474 @@
+import type { Dispatch, SetStateAction } from 'react';
+import { Folder, FolderInput, Monitor } from 'lucide-react';
+import {
+  type AcpConfigOption,
+  type AcpUsage,
+  type ApprovalDecision,
+  type ApprovalEvent,
+  type Host,
+  type LogicalProject,
+  type MediaRef,
+  type ServiceInfo,
+  type SessionSummary,
+} from '../../lib/api';
+import type {
+  ClaudeTerminalReadiness,
+} from '../../lib/claudeTerminalReadiness';
+import type { TerminalDraftHandoff } from '../../lib/terminalHandoff';
+import { TranscriptStore, type TurnView } from '../../lib/transcriptStore';
+import type { WorkspaceTab, WorkspaceTabKind } from '../../lib/workspaceTabs';
+import { Composer } from '../../components/Composer';
+import { LazyPanel } from '../../components/LazyPanel';
+import { Transcript } from '../../components/Transcript';
+import { Spinner } from '../../components/ui';
+import { useT } from '../../i18n/store';
+
+export interface ConsoleMainProps {
+  activeTab: WorkspaceTab | null;
+  activeTabKind: WorkspaceTabKind | null;
+  currentService: ServiceInfo | null;
+  hosts: Host[];
+  visibleHosts: Host[];
+  hostsLoading: boolean;
+  hostsLoadError: string;
+  loadHosts: () => Promise<void>;
+  localSetupBusy: boolean;
+  setUpLocalHost: () => Promise<void>;
+  logicalProjects: LogicalProject[];
+  scopeHostName: string;
+  visibleSessionCount: number;
+  cliProbe: { status: 'unknown' | 'ready' | 'missing' | 'checking'; detail: string };
+  checkCli: () => Promise<void>;
+  openNewSession: (projectId?: string | null) => void;
+  openProjectImport: () => void;
+  setHostDialog: Dispatch<
+    SetStateAction<{ host: Host | null; importOpen?: boolean } | null>
+  >;
+  closeTab: (id: string) => void;
+  selectedHostId: string | null;
+  selectedSessionId: string | null;
+  session: SessionSummary | null;
+  selectedHost: Host | null;
+  selectedClaude: boolean;
+  provider: 'codex' | 'agy' | 'claude-code';
+  sessionLoading: boolean;
+  structure: TurnView[];
+  store: TranscriptStore;
+  approvals: ApprovalEvent[];
+  approvalBusyId: string | null;
+  decideApproval: (
+    approval: ApprovalEvent,
+    decision: ApprovalDecision,
+  ) => Promise<void>;
+  showActivity: boolean;
+  openLocalFile: (path: string) => void;
+  openMedia: (media: MediaRef) => void;
+  acpUsage: AcpUsage | null;
+  acpConfigOptions: AcpConfigOption[];
+  acpConfigBusy: boolean;
+  updateAcpConfig: (configId: string, value: string | boolean) => Promise<void>;
+  claudeReadiness: ClaudeTerminalReadiness | null;
+  claudeWorkspaceBusy: boolean;
+  claudeWorkspaceError: string;
+  openClaudeTerminal: () => void;
+  onOpenHostSettings: () => void;
+  prepareClaudeWorkspace: () => Promise<void>;
+  activeTurnId: string | null;
+  onNativeTerminalHandoff: (draft: string) => void;
+  terminalHandoff:
+    | (TerminalDraftHandoff & { hostId: string; sessionId: string })
+    | null;
+  onHandoffPasted: () => void;
+}
+
+export function ConsoleMain(props: ConsoleMainProps) {
+  const { t } = useT();
+  const {
+    activeTab,
+    activeTabKind,
+    currentService,
+    hosts,
+    visibleHosts,
+    hostsLoading,
+    hostsLoadError,
+    loadHosts,
+    localSetupBusy,
+    setUpLocalHost,
+    logicalProjects,
+    scopeHostName,
+    visibleSessionCount,
+    cliProbe,
+    checkCli,
+    openNewSession,
+    openProjectImport,
+    setHostDialog,
+    closeTab,
+    selectedHostId,
+    selectedSessionId,
+    session,
+    selectedHost,
+    selectedClaude,
+    provider,
+    sessionLoading,
+    structure,
+    store,
+    approvals,
+    approvalBusyId,
+    decideApproval,
+    showActivity,
+    openLocalFile,
+    openMedia,
+    acpUsage,
+    acpConfigOptions,
+    acpConfigBusy,
+    updateAcpConfig,
+    claudeReadiness,
+    claudeWorkspaceBusy,
+    claudeWorkspaceError,
+    openClaudeTerminal,
+    onOpenHostSettings,
+    prepareClaudeWorkspace,
+    activeTurnId,
+    onNativeTerminalHandoff,
+    terminalHandoff,
+    onHandoffPasted,
+  } = props;
+
+  const running = session?.status === 'running';
+
+  return (
+    <>
+      {!activeTab ? (
+        <div className="workbench-empty">
+          {hostsLoading ? (
+            <span className="session-loading">
+              <Spinner />
+              {t('console.start.loadingHosts')}
+            </span>
+          ) : hostsLoadError && hosts.length === 0 ? (
+            <section
+              className="workbench-start"
+              aria-label={t('console.start.hostsUnavailable')}
+            >
+              <p className="workbench-start__scope">
+                <Folder size={13} aria-hidden="true" />
+                <span>{t('common.label.projects')}</span>
+                <span aria-hidden="true">·</span>
+                <Monitor size={13} aria-hidden="true" />
+                <span>{t('console.start.hostsUnavailable')}</span>
+              </p>
+              <h1>{t('console.start.hostsUnavailable')}</h1>
+              <p className="workbench-start__detail">
+                {t('console.start.hostsUnavailableDetail')}
+              </p>
+              <button
+                type="button"
+                className="button button--small button--accent"
+                onClick={() => void loadHosts()}
+              >
+                {t('common.action.retry')}
+              </button>
+            </section>
+          ) : visibleHosts.length === 0 ? (
+            <section
+              className="workbench-start"
+              aria-label={t('console.start.workspaceOverview')}
+            >
+              <p className="workbench-start__scope">
+                <Folder size={13} aria-hidden="true" />
+                <span>{t('common.label.projects')}</span>
+                <span aria-hidden="true">·</span>
+                <Monitor size={13} aria-hidden="true" />
+                <span>
+                  {hosts.length === 0 ? t('console.start.noHost') : scopeHostName}
+                </span>
+              </p>
+              <h1>
+                {hosts.length === 0
+                  ? t('console.start.noHostsConfigured')
+                  : t('console.start.noActiveHosts')}
+              </h1>
+              <p className="workbench-start__detail">
+                {hosts.length === 0
+                  ? t('console.start.detailLocal')
+                  : t('console.start.detailEnable')}
+              </p>
+              <button
+                type="button"
+                className="button button--small button--accent"
+                disabled={localSetupBusy}
+                onClick={() => void setUpLocalHost()}
+              >
+                {localSetupBusy ? <Spinner /> : null}
+                {t('console.start.setupLocal')}
+              </button>
+            </section>
+          ) : logicalProjects.length === 0 ? (
+            <section
+              className="workbench-start"
+              aria-label={t('console.start.importTitle')}
+            >
+              <p className="workbench-start__scope">
+                <Folder size={13} aria-hidden="true" />
+                <span>{t('common.label.projects')}</span>
+                <span aria-hidden="true">·</span>
+                <Monitor size={13} aria-hidden="true" />
+                <span>{scopeHostName}</span>
+              </p>
+              <h1>{t('console.start.importTitle')}</h1>
+              <p className="workbench-start__detail">
+                {t('console.start.importDetail')}
+              </p>
+              <button
+                type="button"
+                className="button button--small button--accent"
+                onClick={openProjectImport}
+              >
+                <FolderInput size={12} aria-hidden="true" />
+                {t('common.action.importProjects')}
+              </button>
+            </section>
+          ) : (
+            <LazyPanel
+              label={t('console.start.workspaceOverview')}
+              load={() =>
+                import('../../components/WorkspaceOnboardingCard').then(
+                  (module) => ({
+                    default: module.WorkspaceOnboardingCard,
+                  }),
+                )
+              }
+              render={(WorkspaceOnboardingCard) => (
+                <WorkspaceOnboardingCard
+                  scopeHostName={scopeHostName}
+                  hostCount={hosts.length}
+                  visibleSessionCount={visibleSessionCount}
+                  cliProbe={cliProbe}
+                  onCheckCli={() => void checkCli()}
+                  onAddHost={() => setHostDialog({ host: null })}
+                  onNewSession={() => openNewSession()}
+                />
+              )}
+            />
+          )}
+        </div>
+      ) : activeTabKind === 'service' ? (
+        currentService ? (
+          // Keep the memoized lazy chunk tied to the surface it was loaded for.
+          <LazyPanel
+            key={`service:${activeTab.id}`}
+            label={t('console.title.servicePreview')}
+            load={() =>
+              import('../../components/ServiceTabView').then((module) => ({
+                default: module.ServiceTabView,
+              }))
+            }
+            render={(ServiceTabView) => (
+              <ServiceTabView
+                service={currentService}
+                host={
+                  hosts.find((entry) => entry.id === currentService.hostId) ?? null
+                }
+                onClose={() => closeTab(activeTab.id)}
+              />
+            )}
+          />
+        ) : (
+          <div className="workbench-empty">
+            <section
+              className="workbench-start"
+              aria-label={t('console.start.serviceUnavailable')}
+            >
+              <h1>{t('console.start.serviceUnavailable')}</h1>
+              <p className="workbench-start__detail">
+                {t('console.start.serviceDetail')}
+              </p>
+              <button
+                type="button"
+                className="button button--small"
+                onClick={() => closeTab(activeTab.id)}
+              >
+                {t('console.start.closeTab')}
+              </button>
+            </section>
+          </div>
+        )
+      ) : activeTabKind === 'terminal' &&
+        selectedHostId &&
+        selectedSessionId ? (
+        <LazyPanel
+          key={`terminal:${activeTab.id}`}
+          label={t('console.terminal.title')}
+          load={() =>
+            import('../../components/TerminalPanel').then((module) => ({
+              default: module.TerminalPanel,
+            }))
+          }
+          render={(TerminalPanel) => (
+            <TerminalPanel
+              hostId={selectedHostId}
+              sessionId={selectedSessionId}
+              cwd={session?.cwd ?? null}
+              hostKind={selectedHost?.kind ?? null}
+              provider={selectedClaude ? 'claude-code' : 'codex'}
+              handoff={
+                terminalHandoff?.hostId === selectedHostId &&
+                terminalHandoff.sessionId === selectedSessionId
+                  ? terminalHandoff
+                  : null
+              }
+              onHandoffPasted={onHandoffPasted}
+              onClose={() => closeTab(activeTab.id)}
+            />
+          )}
+        />
+      ) : sessionLoading && structure.length === 0 ? (
+        <div className="workbench-empty">
+          <span className="session-loading">
+            <Spinner />
+            {t('console.start.openingSession')}
+          </span>
+        </div>
+      ) : (
+        <>
+          {showActivity && !selectedClaude ? (
+            <LazyPanel
+              label={t('console.action.showActivity')}
+              load={() =>
+                import('../../components/CodexObserverPanel').then((module) => ({
+                  default: module.CodexObserverPanel,
+                }))
+              }
+              render={(CodexObserverPanel) => (
+                <CodexObserverPanel
+                  hostId={selectedHostId ?? ''}
+                  threadId={selectedSessionId ?? ''}
+                  enabled={provider === 'codex'}
+                />
+              )}
+            />
+          ) : null}
+          <Transcript
+            structure={structure}
+            store={store}
+            approvals={approvals}
+            approvalBusyId={approvalBusyId}
+            onApprovalDecision={(approval, decision) =>
+              void decideApproval(approval, decision)
+            }
+            showActivity={showActivity && !selectedClaude}
+            onOpenFile={openLocalFile}
+            onOpenMedia={openMedia}
+          />
+        </>
+      )}
+
+      {(provider === 'agy' || provider === 'codex') &&
+        activeTabKind === 'agent' &&
+        acpUsage ? (
+        <div
+          className="acp-usage"
+          role="status"
+          aria-label={
+            provider === 'agy'
+              ? t('console.acp.status')
+              : t('console.acp.codexStatus')
+          }
+        >
+          <LazyPanel
+            label={
+              provider === 'agy'
+                ? t('console.acp.status')
+                : t('console.acp.codexStatus')
+            }
+            load={() =>
+              import('../../components/SessionUsageMetrics').then((module) => ({
+                default: module.SessionUsageMetrics,
+              }))
+            }
+            render={(SessionUsageMetrics) => (
+              <SessionUsageMetrics usage={acpUsage} />
+            )}
+          />
+          {acpUsage.cost ? (
+            <span className="acp-usage__metric">
+              {t('console.acp.cost', {
+                amount: acpUsage.cost.amount,
+                currency: acpUsage.cost.currency,
+              })}
+            </span>
+          ) : null}
+          {provider === 'agy'
+            ? acpConfigOptions
+                .filter(
+                  (option) =>
+                    option.type === 'select' &&
+                    ['thought_level', 'model', 'speed', 'model_config'].includes(
+                      option.category ?? '',
+                    ),
+                )
+                .map((option) => (
+                  <label className="acp-usage__config" key={option.id}>
+                    <span>{option.name}</span>
+                    <select
+                      value={String(option.currentValue)}
+                      disabled={acpConfigBusy}
+                      onChange={(event) =>
+                        void updateAcpConfig(option.id, event.target.value)
+                      }
+                    >
+                      {(option.options ?? []).map((entry) => (
+                        <option value={entry.value} key={entry.value}>
+                          {entry.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ))
+            : null}
+        </div>
+      ) : null}
+
+      {selectedClaude && activeTabKind === 'agent' ? (
+        <LazyPanel
+          label={t('console.claude.checkingCapability')}
+          load={() =>
+            import('./ClaudeComposerNotice').then((module) => ({
+              default: module.ClaudeComposerNotice,
+            }))
+          }
+          render={(ClaudeComposerNotice) => (
+            <ClaudeComposerNotice
+              readiness={claudeReadiness}
+              workspaceBusy={claudeWorkspaceBusy}
+              workspaceError={claudeWorkspaceError}
+              sessionLoading={sessionLoading}
+              onOpenTerminal={openClaudeTerminal}
+              onOpenHostSettings={onOpenHostSettings}
+              onPrepareWorkspace={() => void prepareClaudeWorkspace()}
+            />
+          )}
+        />
+      ) : activeTabKind === 'agent' &&
+        selectedHostId &&
+        selectedSessionId ? (
+        <Composer
+          hostId={selectedHostId}
+          sessionId={selectedSessionId}
+          provider={provider === 'agy' ? 'agy' : 'codex'}
+          agyConversationId={
+            selectedSessionId.startsWith('agy:')
+              ? selectedSessionId.slice(4)
+              : null
+          }
+          running={running}
+          activeTurnId={activeTurnId}
+          sessionModel={session?.model ?? null}
+          sessionEffort={session?.reasoningEffort ?? null}
+          cwd={session?.cwd ?? null}
+          onNativeTerminalHandoff={onNativeTerminalHandoff}
+        />
+      ) : null}
+    </>
+  );
+}

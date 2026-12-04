@@ -105,6 +105,9 @@ try {
   browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "msedge" });
 
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await context.addInitScript(() => {
+    localStorage.setItem("codex.prefs.locale", "en-US");
+  });
   const page = await context.newPage();
   page.setDefaultTimeout(12_000);
   const errors = [];

@@ -2,12 +2,24 @@
 
 - 更新时间：2026-12-04
 - 状态（2026-12-04）：M0 Done · M1 In Progress · M2 In Progress · M3 In Progress · M4 Backlog。
-- 回归：自动发现 151 个测试文件，`npm test` 975/975，主 chunk 240.35 kB，
-  `SettingsDrawer` 懒加载 59.25 kB、`settingsCatalogs` 懒加载 41.34 kB；typecheck、build、
-  `cargo test --lib`（41 passed/1 ignored）与
-  `npm run smoke:delegation-review`（1440/390/820）通过；未构建安装包；
+- 回归：自动发现 153 个测试文件，`npm test` 990/990，主 chunk 250.52 kB；
+  typecheck、build、`cargo test --lib`（50 passed/1 ignored）通过；未构建安装包；
   0.1.30 已注册安装并完成 14/14 + 13/13 + 安装态 UI/性能验收，0.1.52 候选包
   隔离验收 14/14。
+- 工程健康（2026-12-04）：三个超大模块拆分至红线内：`server/src/db.ts`
+  1403→44 行（barrel + 按域模块）、`web/src/views/ConsoleView.tsx` 2222→759 行
+  （composition root + console hooks/components）、
+  `web/src/views/ProjectWorkspaceSettings.tsx` 1959→346 行
+  （settings/projects sections+hooks）。服务页签回归通过每页签不同
+  `LazyPanel` key（`service:<tabId>`/`terminal:<tabId>`）修复；11 个现有 smoke
+  脚本适配当前 rail/header/DOM/locale 状态，未新增脚本。回归 153 文件 990/990，
+  typecheck、build（主 chunk 250.52 kB）与 `cargo test --lib`（50 passed/1 ignored）
+  通过；无安装器/版本变更。
+- 红线跟踪（下一波 >800 行）：`web/src/lib/api/types.ts`（1646）、
+  `server/src/userMemoryIndex.ts`（1425）、`server/src/providers/acp.ts`（1396）、
+  `server/src/routes/sessions.ts`（1289）、`server/src/delegationRuntime.ts`（1242）、
+  `server/src/db/delegations.ts`（1190）；`server/test/api.test.ts`（7361）为测试
+  夹具，另行评估。
 - CI/test 确定性：approval-inbox smoke 改为自包含项目 import/seed、固定 locale、
   当前选择器与状态转换等待；API tests 使用 OS-assigned ephemeral ports；
   i18n audit 使用精确 `PATH_LITERALS` allowlist。Linux + Windows CI 通过。
@@ -20,10 +32,11 @@
 - 详情：[docs/progress.md](progress.md)（当前状态/阻塞/下一步）、[docs/adr/](adr/)（设计取舍）。
 - 规则：这里是唯一待办与验收清单。GitHub Issue 镜像可执行任务，Milestone 对应阶段，Project Board 显示流转状态。
 - 历史补充（截至 2026-12-02）：新增真实 WebSocket `HostConnection(kind: "ws")` native lifecycle fixture，覆盖 initialize、`codex/native/start|events|collect|cancel`、method-missing 和断线 `outcome_unknown`；API fixture 进一步覆盖显式 `providers: ["codex"]` 的 WS Host 从 dispatch confirmation 到 runtime start、events/collect、状态查询和终态 cancel 拒绝；新增独立的 `HostConnection.subscribeObserved()` 只读观察通道，验证通知脱敏、未知方法丢弃、取消订阅、listener 隔离和断线重连后的连接代次边界；新增测试专用 deterministic event-stream fixture，通过固定顺序的 `turn/started`、`item/started`、`item/completed`、`turn/completed` 验证 server-push 观察路径、错误/绝对路径脱敏和 raw/observed 通道边界；新增前端 `codexObserver.ts` 只读消费 helper，严格校验 descriptor 白名单、重连重新握手和事件投影；新增 `smoke:ssh-observer` 的 Tier-2 只读隔离 preflight，远端仅检查隔离目录、分支和 `codex --version`，明确输出 `protocol=unavailable`，不启动 app-server；新增 `smoke:local-observer`，在临时 `CODEX_HOME` 下真实启动本机 Codex app-server，仅执行 `initialize`、`initialized`、`thread/list`，不发模型请求或写入会话；新增 `smoke:local-turn-observer`，在同样隔离的真实 app-server 上由测试 harness 使用 loopback synthetic model 触发一次受控 turn，再由生产 observer parser 验证四类 turn/item 通知、bounded projection 和绝对路径脱敏；仍不代表真实外部模型或 SSH Tier-2 已完成。
-- 最新回归：`npm test` 151 文件 975/975（工作树）、`npm run typecheck`、
-  `cargo test --lib`（41 passed/1 ignored）、`npm run build`（主 chunk 240.35 kB，
-  `SettingsDrawer` 懒加载 59.25 kB、`settingsCatalogs` 懒加载 41.34 kB）与 `npm run smoke:delegation-review`
-  （1440px/390px/820px）通过。
+- 最新回归：`npm test` 153 文件 990/990（工作树）、`npm run typecheck`、
+  `cargo test --lib`（50 passed/1 ignored）与 `npm run build`（主 chunk 250.52 kB）
+  通过；smoke 回归覆盖 `smoke:workspace-tabs`、`smoke:settings-groups`、
+  `smoke:host-dialog`、`smoke:delegation-inbox`、`smoke:approval-inbox`、
+  `smoke:tasks-center`、`smoke:device-pairing` 与 `smoke:worker-review-ui`。
 
 ## GitHub 跟踪
 

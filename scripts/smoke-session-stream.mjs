@@ -174,6 +174,13 @@ try {
   assert.ok(hostResponse.ok(), `host: ${hostResponse.status()}`);
   const hostId = (await hostResponse.json()).host.id;
   const storageState = await setup.storageState();
+  storageState.origins = [
+    ...storageState.origins.filter((entry) => entry.origin !== url),
+    {
+      origin: url,
+      localStorage: [{ name: "codex.prefs.locale", value: "en-US" }],
+    },
+  ];
 
   const context = await browser.newContext({
     storageState,
@@ -226,8 +233,9 @@ try {
   });
 
   await page.goto(url);
-  await page.locator(".workbench-guide").waitFor();
+  await page.locator(".workbench-empty").waitFor();
   const rail = page.locator(".rail:not(.rail--drawer)");
+  await rail.getByRole("tab", { name: "Sessions" }).click();
 
   await rail.locator('button.session-row[title="Alpha session"]').click();
   await page.locator(".transcript-frame").waitFor();

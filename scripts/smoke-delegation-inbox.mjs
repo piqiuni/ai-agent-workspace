@@ -50,15 +50,9 @@ function git(cwd, args) {
 }
 
 async function openInbox(page) {
-  const width = page.viewportSize()?.width ?? 0;
-  const workbench = page.locator(".workbench");
-  if (width === 390) {
-    await workbench.getByRole("button", { name: "Open session list" }).click();
-    await page.locator(".rail--drawer").waitFor();
-    await page.locator('.rail--drawer button[aria-label="Approval inbox"]').click();
-    return;
-  }
-  await page.locator('.rail-top button[aria-label="Approval inbox"]').click();
+  await page
+    .locator('.workspace-header button[aria-label^="Approval inbox"]')
+    .click();
 }
 
 async function verifyViewport(browser, url, storageState, width, seed) {
@@ -67,6 +61,9 @@ async function verifyViewport(browser, url, storageState, width, seed) {
     viewport: { width, height: width === 390 ? 844 : 1000 },
   });
   try {
+    await context.addInitScript(() => {
+      localStorage.setItem("codex.prefs.locale", "en-US");
+    });
     const page = await context.newPage();
     page.setDefaultTimeout(15_000);
     const errors = [];
@@ -83,10 +80,15 @@ async function verifyViewport(browser, url, storageState, width, seed) {
     await openInbox(page);
     const inbox = page.getByRole("dialog", { name: "Approval inbox" });
     await inbox.waitFor();
-    await inbox.locator(".approval-inbox-section-head").waitFor();
+    const delegationSection = inbox
+      .locator(".approval-inbox-section")
+      .filter({ hasText: "Delegation results" });
+    await delegationSection.waitFor();
 
     if (seed) {
-      await inbox.getByText("No failed or reviewable delegation results", { exact: true }).waitFor();
+      await delegationSection
+        .getByText("No failed or reviewable delegation results", { exact: true })
+        .waitFor();
       await inbox.getByRole("button", { name: "Close approval inbox" }).click();
       await inbox.waitFor({ state: "detached" });
       await seed();
@@ -95,7 +97,7 @@ async function verifyViewport(browser, url, storageState, width, seed) {
       await inbox.waitFor();
     }
 
-    const rows = inbox.locator(".approval-inbox-section .approval-inbox-row");
+    const rows = delegationSection.locator(".approval-inbox-row");
     await rows.first().waitFor();
     assert.equal(await rows.count(), 2);
     assert.match(await rows.nth(0).innerText(), /Failed/);
@@ -112,8 +114,8 @@ async function verifyViewport(browser, url, storageState, width, seed) {
 
     await openInbox(page);
     await inbox.waitFor();
-    const diffRow = inbox
-      .locator(".approval-inbox-section .approval-inbox-row")
+    const diffRow = delegationSection
+      .locator(".approval-inbox-row")
       .filter({ hasText: "Diff" });
     await diffRow.getByRole("button", { name: /^Review delegation/ }).click();
     await review.waitFor();

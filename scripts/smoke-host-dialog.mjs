@@ -43,10 +43,7 @@ async function ready(url, child) {
 }
 
 async function openSettings(page, mobile = false) {
-  await page
-    .locator(".workspace-header")
-    .getByRole("button", { name: "Settings" })
-    .click();
+  await page.locator('button[title="Settings"]:visible').first().click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.waitFor();
   return settings;
@@ -64,6 +61,9 @@ async function verifyDesktop(browser, url, storageState) {
     viewport: { width: 1440, height: 900 },
   });
   try {
+    await context.addInitScript(() => {
+      localStorage.setItem("codex.prefs.locale", "en-US");
+    });
     const page = await context.newPage();
     page.setDefaultTimeout(12_000);
     const errors = [];
@@ -250,6 +250,9 @@ async function verifyNarrow(browser, url, storageState) {
     viewport: { width: 390, height: 844 },
   });
   try {
+    await context.addInitScript(() => {
+      localStorage.setItem("codex.prefs.locale", "en-US");
+    });
     const page = await context.newPage();
     page.setDefaultTimeout(12_000);
     await page.goto(url);
@@ -306,6 +309,9 @@ async function verifyCompact(browser, url, storageState) {
     viewport: { width: 360, height: 740 },
   });
   try {
+    await context.addInitScript(() => {
+      localStorage.setItem("codex.prefs.locale", "en-US");
+    });
     const page = await context.newPage();
     page.setDefaultTimeout(12_000);
     await page.goto(url);

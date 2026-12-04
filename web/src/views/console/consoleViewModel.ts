@@ -1,0 +1,162 @@
+import type {
+  ApprovalEvent,
+  LogicalProject,
+  ServiceInfo,
+  SessionSummary,
+} from '../../lib/api';
+import type { InspectorMode } from '../../components/WorkspaceHeader';
+import type { WorkspaceTabItem } from '../../components/WorkspaceTabBar';
+import { basename, normalizeTimestamp } from '../../lib/format';
+import type { WorkspaceTab, WorkspaceTabView } from '../../lib/workspaceTabs';
+import type { Translator } from '../../i18n/store';
+import { sessionKey } from './sessionEvents';
+
+export function buildWorkspaceTabItems({
+  views,
+  tabSessionsByHost,
+  services,
+  selectedSessionId,
+  approvals,
+  t,
+}: {
+  views: WorkspaceTabView[];
+  tabSessionsByHost: Map<string, SessionSummary[]>;
+  services: ServiceInfo[];
+  selectedSessionId: string | null;
+  approvals: ApprovalEvent[];
+  t: Translator['t'];
+}): WorkspaceTabItem[] {
+  return views.map((view) => {
+    const { tab } = view;
+    if (tab.kind === 'service') {
+      const service = services.find(
+        (entry) => entry.hostId === tab.hostId && entry.id === tab.serviceId,
+      );
+      return {
+        id: tab.id,
+        kind: tab.kind,
+        title: service?.label ?? `Service ${tab.serviceId.slice(0, 6)}`,
+        running: false,
+        approval: false,
+        dormant: view.dormant,
+      };
+    }
+    const indexed =
+      tabSessionsByHost.get(tab.hostId)?.find(
+        (entry) => entry.id === tab.sessionId,
+      ) ?? null;
+    return {
+      id: tab.id,
+      kind: tab.kind,
+      title:
+        tab.kind === 'terminal'
+          ? `Terminal · ${indexed?.title || 'session'}`
+          : indexed?.title || t('console.title.untitledSession'),
+      running: indexed?.status === 'running' || indexed?.status === 'waiting',
+      approval:
+        tab.kind === 'agent' &&
+        tab.sessionId === selectedSessionId &&
+        approvals.length > 0,
+      dormant: view.dormant,
+    };
+  });
+}
+
+export function activeServiceFor({
+  activeTab,
+  services,
+}: {
+  activeTab: WorkspaceTab | null;
+  services: ServiceInfo[];
+}): ServiceInfo | null {
+  return activeTab?.kind === 'service'
+    ? services.find(
+        (entry) =>
+          entry.hostId === activeTab.hostId && entry.id === activeTab.serviceId,
+      ) ?? null
+    : null;
+}
+
+export function deriveProjectTitle({
+  activeTab,
+  currentService,
+  session,
+  selectedHostId,
+  logicalProjects,
+  projectFilter,
+  t,
+}: {
+  activeTab: WorkspaceTab | null;
+  currentService: ServiceInfo | null;
+  session: SessionSummary | null;
+  selectedHostId: string | null;
+  logicalProjects: LogicalProject[];
+  projectFilter: string;
+  t: Translator['t'];
+}): string {
+  if (activeTab?.kind === 'service') {
+    return currentService?.label ?? t('console.title.servicePreview');
+  }
+  const cwd = session?.cwd ?? null;
+  if (cwd && selectedHostId) {
+    const normalize = (value: string) =>
+      value.replace(/\\/g, '/').replace(/\/+$/, '');
+    const target = normalize(cwd);
+    const logical = logicalProjects.find((project) =>
+      project.workspaces.some((workspace) => {
+        if (workspace.hostId !== selectedHostId) return false;
+        const root = normalize(workspace.cwd);
+        return target === root || target.startsWith(`${root}/`);
+      }),
+    );
+    if (logical) return logical.name;
+  }
+  if (session?.projectId) {
+    const named = logicalProjects.find(
+      (project) => project.id === session.projectId,
+    );
+    if (named) return named.name;
+  }
+  if (cwd) return basename(cwd) || t('console.title.workspace');
+  if (projectFilter !== 'all') {
+    return (
+      logicalProjects.find((project) => project.id === projectFilter)?.name ??
+      t('console.title.selectedProject')
+    );
+  }
+  return t('console.title.workspace');
+}
+
+export function unreadSessionKeys(
+  sessionsByHost: Map<string, SessionSummary[]>,
+  readMap: Record<string, number>,
+): Set<string> {
+  const unread = new Set<string>();
+  for (const [hostId, sessions] of sessionsByHost) {
+    for (const entry of sessions) {
+      const key = sessionKey(hostId, entry.id);
+      const updatedAt = normalizeTimestamp(entry.updatedAt);
+      const locallyRead =
+        updatedAt !== null && (readMap[key] ?? 0) >= updatedAt;
+      const isUnread = locallyRead
+        ? false
+        : entry.unread ??
+          (updatedAt !== null && (readMap[key] ?? 0) < updatedAt);
+      if (isUnread) unread.add(key);
+    }
+  }
+  return unread;
+}
+
+export function inspectorAvailability(
+  session: SessionSummary | null,
+  selectedSessionId: string | null,
+  selectedClaude: boolean,
+  serviceCount: number,
+): Partial<Record<InspectorMode, boolean>> {
+  return {
+    changes: Boolean(session) && !selectedClaude,
+    terminal: Boolean(selectedSessionId),
+    preview: serviceCount > 0,
+  };
+}

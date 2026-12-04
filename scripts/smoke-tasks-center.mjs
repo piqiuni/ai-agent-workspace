@@ -193,7 +193,7 @@ try {
 
   await page.goto(url);
   const tasksButton = page.locator(
-    '.workspace-header button[aria-label="Task center"]',
+    '.workspace-header button[aria-label="Tasks"]',
   );
   await tasksButton.waitFor();
   await tasksButton.click();
@@ -202,14 +202,20 @@ try {
   await dialog.waitFor();
   await dialog.getByText("4 total · 4 loaded", { exact: true }).waitFor();
   assert.equal(await dialog.locator(".tasks-row").count(), 4);
-  assert.equal(
-    await dialog.locator(".tasks-list button").count(),
-    0,
-    "read-only task rows must not expose dead action buttons",
+  const rowActions = dialog.locator(".tasks-list .tasks-row-actions button");
+  assert.deepEqual(
+    (await rowActions.allInnerTexts()).map((label) => label.trim()).sort(),
+    [
+      "Open approval inbox",
+      "Show operations",
+      "Show operations",
+      "Show operations",
+      "Show operations",
+      "Stop",
+    ],
+    "rows must expose only the server-backed stop action and local disclosures",
   );
-  await dialog
-    .getByText("Can be stopped from delegation review", { exact: true })
-    .waitFor();
+  await dialog.getByText(/Source: Delegation runtime/).waitFor();
 
   await dialog.getByRole("button", { name: /Needs approval/ }).click();
   assert.equal(await dialog.locator(".tasks-row").count(), 1);

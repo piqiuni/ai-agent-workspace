@@ -11,8 +11,8 @@
 | M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
 
 - 当前实现事实：WP2、WP2.7、WP3（工程/合同级）、WP3.7、WP4（工程/合同级）、WP5（工程级）、WP8.8、WP9、WP10、WP6 Done；WP5.2d D0/D1 Done。WP8.1b CLI plan entry、WP8.2 durable summary return、WP8.3d trust hardening、WP8.6c 只读轮次投影 Done（Issue #9 收口，残项转入 WP8.9）。ADR 0022 Option A 已接受（无通用 retry）。ADR 0019 边界：人工审查 → 快照确认 → 候选分支 → 显式放弃/清理；真实 merge/push 仍由人工 Git 执行。
-- 回归基线：自动发现 153 个测试文件，`npm test` 987/987；typecheck、build（主 chunk 240.76 kB，`SettingsDrawer` 懒加载 59.25 kB，`settingsCatalogs` 懒加载 41.34 kB）、`cargo test --lib`（50 passed/1 ignored）通过；未构建安装包/MSI/NSIS。
-- 交付事实：当前最新候选为 `0.1.52`（HEAD `7f23c19`），MSI 隔离验收 14/14；未签名、未注册安装，不是正式 Release。已注册安装基线仍是 `0.1.30`。证据见 `artifacts/windows-0.1.52-20261203/msi-acceptance.json`。
+- 回归基线：自动发现 153 个测试文件，`npm test` 990/990；typecheck、build（主 chunk 250.52 kB）、`cargo test --lib`（50 passed/1 ignored）通过；未构建安装包/MSI/NSIS。
+- 交付事实：当前最新候选为 `0.1.52`（候选基线 `7f23c19`，本次重构未重建安装包），MSI 隔离验收 14/14；未签名、未注册安装，不是正式 Release。已注册安装基线仍是 `0.1.30`。证据见 `artifacts/windows-0.1.52-20261203/msi-acceptance.json`。
 - 工程主线：WP5 已在工程级收口（D1 owner approve/deny/revoke、设备/密钥/grant/审计、Rust DPAPI/HKDF identity、redeem/probe IPC、owner UI、懒加载拆分）；WP2/WP3/WP4/WP5/WP6/WP9 与 Issue #9（WP8）已关闭，WP8.9 承接剩余执行/发布器残项。
 - 安全边界：候选分支不直接 merge；真实 Tier-2 只能使用专用隔离 profile；设备配对 grant 不是 session/Cookie/SecretBundle，设备客户端不携带 owner 会话；任务重试不重放旧 RPC/turn/命令/审批，失败或未知任务必须新建执行身份；任务读取不写 queue/runtime 行、不发 Provider RPC。
 
@@ -29,6 +29,29 @@
 - 签名安装包及签名后的安装态验收。
 
 ## 最近进度
+
+- 2026-12-04 工程健康重构：拆分三个超大模块并修复服务页签与 smoke：
+  - `server/src/db.ts` 1403→44 行，只保留 barrel；按域拆入
+    `server/src/db/` 的 projects/conversations/mediaRefs/users/idempotency/
+    hostEvents/turnFailures/turnActivity/loginAttempts/agents/services 模块。
+  - `web/src/views/ConsoleView.tsx` 2222→759 行，收敛为 composition root；
+    拆出 `views/console/` 的 header/main/artifacts/dialogs host/session actions、
+    view model 与 hooks。服务页签回归通过按页签传入不同 `LazyPanel` key
+    （`service:${tab.id}`，终端为 `terminal:${tab.id}`）修复，避免 memoized
+    lazy chunk 跨页签复用而显示旧内容。
+  - `web/src/views/ProjectWorkspaceSettings.tsx` 1959→346 行；拆出
+    `views/settings/projects/` sections、forms 与 hooks。
+  - 现有 11 个 smoke 脚本适配当前 rail/header/DOM/locale 状态，未新增 smoke；
+    `smoke-workspace-tabs`、`smoke-settings-groups`、`smoke-host-dialog`、
+    `smoke-delegation-inbox`、`smoke-approval-inbox`、`smoke-tasks-center`、
+    `smoke-device-pairing`、`smoke-worker-review-ui` 通过。
+  - 回归基线：153 个测试文件 990/990；typecheck、build（主 chunk 250.52 kB）
+    与 `cargo test --lib`（50 passed/1 ignored）通过；未构建安装包、未改版本。
+  - 红线跟踪：下一波优先 `web/src/lib/api/types.ts`（1646）、
+    `server/src/userMemoryIndex.ts`（1425）、`server/src/providers/acp.ts`（1396）、
+    `server/src/routes/sessions.ts`（1289）、`server/src/delegationRuntime.ts`（1242）
+    与 `server/src/db/delegations.ts`（1190）；`server/test/api.test.ts`（7361）
+    为测试夹具，另行评估。
 
 - 2026-12-04 WP8.9.1 受信任 issuer 接线（Issue #21 保持开放）：
   - Gateway 启动生成 boot-scoped `.control` 秘密并以 `0600` 原子落盘；内部 issuer

@@ -1,0 +1,488 @@
+import {
+  useEffect,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from 'react';
+import {
+  api,
+  type AcpConfigOption,
+  type AcpUsage,
+  type ApprovalEvent,
+  type SessionStatus,
+  type SessionSummary,
+  type Turn,
+} from '../../lib/api';
+import { asRecord, normalizeTimestamp, readString } from '../../lib/format';
+import { readUsage } from '../../lib/sessionUsage';
+import {
+  connectAgyStream,
+  connectSessionStream,
+  type StreamCallbacks,
+  type StreamHandle,
+  type StreamPhase,
+} from '../../lib/sse';
+import { TranscriptStore, type TurnView } from '../../lib/transcriptStore';
+import type { SessionStreamRef } from '../../lib/sessionStream';
+import type { BoundCapabilityDescriptor } from '../../lib/providerCapability';
+import type {
+  ClaudeSetupState,
+  ClaudeTranscriptDetail,
+} from '../../lib/claudeTerminalReadiness';
+import { useT } from '../../i18n/store';
+import {
+  isRunningStatus,
+  isTurnRecord,
+  lastRunningTurnView,
+  latestRunningTurn,
+  messageOf,
+  readAcpConfigOptions,
+  readApprovalEvent,
+  readItemEvent,
+  readPendingRequest,
+  readSnapshot,
+  readStatusEvent,
+  readTurn,
+  sessionKey,
+} from './sessionEvents';
+
+export interface UseSessionStreamOptions {
+  store: TranscriptStore;
+  streamRef: SessionStreamRef | null;
+  tabSessionsByHost: Map<string, SessionSummary[]>;
+  selectedHostId: string | null;
+  selectedClaude: boolean;
+  streamRetryKey: number;
+  markReadSession: (key: string) => void;
+  markIndexedSessionRead: (hostId: string, indexed: SessionSummary) => void;
+  patchSessionSummary: (
+    hostId: string,
+    sessionId: string,
+    next: SessionSummary,
+  ) => void;
+  patchSessionStatus: (
+    hostId: string,
+    sessionId: string,
+    status: SessionStatus,
+  ) => void;
+  setSession: Dispatch<SetStateAction<SessionSummary | null>>;
+  setRunningStarts: Dispatch<SetStateAction<Map<string, number | null>>>;
+  setError: Dispatch<SetStateAction<string>>;
+}
+
+export interface SessionStreamController {
+  structure: TurnView[];
+  streamPhase: StreamPhase;
+  streamAttempt: number;
+  approvals: ApprovalEvent[];
+  acpUsage: AcpUsage | null;
+  acpConfigOptions: AcpConfigOption[];
+  sessionLoading: boolean;
+  claudeCapability: BoundCapabilityDescriptor | undefined;
+  claudeDetail: ClaudeTranscriptDetail | null;
+  claudeSetup: ClaudeSetupState | null;
+  removeApproval: (approvalId: string) => void;
+  reloadClaudeCapability: () => void;
+  setAcpConfigOptions: Dispatch<SetStateAction<AcpConfigOption[]>>;
+  setClaudeSetup: Dispatch<SetStateAction<ClaudeSetupState | null>>;
+}
+
+function addApproval(
+  current: ApprovalEvent[],
+  approval: ApprovalEvent,
+): ApprovalEvent[] {
+  return current.some((entry) => entry.approvalId === approval.approvalId)
+    ? current
+    : [...current, approval];
+}
+
+export function useSessionStream({
+  store,
+  streamRef,
+  tabSessionsByHost,
+  selectedHostId,
+  selectedClaude,
+  streamRetryKey,
+  markReadSession,
+  markIndexedSessionRead,
+  patchSessionSummary,
+  patchSessionStatus,
+  setSession,
+  setRunningStarts,
+  setError,
+}: UseSessionStreamOptions): SessionStreamController {
+  const { t } = useT();
+  const [structure, setStructure] = useState<TurnView[]>([]);
+  const [sessionLoading, setSessionLoading] = useState(false);
+  const [streamPhase, setStreamPhase] = useState<StreamPhase>('connecting');
+  const [streamAttempt, setStreamAttempt] = useState(0);
+  const [approvals, setApprovals] = useState<ApprovalEvent[]>([]);
+  const [acpUsage, setAcpUsage] = useState<AcpUsage | null>(null);
+  const [acpConfigOptions, setAcpConfigOptions] = useState<AcpConfigOption[]>([]);
+  const [claudeCapability, setClaudeCapability] = useState<
+    BoundCapabilityDescriptor | undefined
+  >(undefined);
+  const [claudeDetail, setClaudeDetail] =
+    useState<ClaudeTranscriptDetail | null>(null);
+  const [claudeSetup, setClaudeSetup] = useState<ClaudeSetupState | null>(null);
+  const [claudeCapabilityReload, setClaudeCapabilityReload] = useState(0);
+
+  useEffect(() => {
+    store.setStructureListener((next) => setStructure(next));
+    return () => store.setStructureListener(null);
+  }, [store]);
+
+  // One stream per stable identity. Index metadata is deliberately absent from
+  // these dependencies: a summary patch or a 220ms search refresh must never
+  // reset the transcript or open a second SSE connection.
+  useEffect(() => {
+    const ref = streamRef;
+    if (!ref || ref.surface !== 'agent') {
+      setStructure([]);
+      store.reset([]);
+      setApprovals([]);
+      setStreamPhase('stopped');
+      setClaudeDetail(null);
+      setClaudeSetup(null);
+      if (ref?.surface === 'terminal') {
+        const indexed =
+          tabSessionsByHost.get(ref.hostId)?.find(
+            (entry) => entry.id === ref.sessionId,
+          ) ?? null;
+        if (indexed) setSession(indexed);
+      } else if (ref?.surface === 'service') {
+        setSession(null);
+      }
+      return;
+    }
+
+    const hostId = ref.hostId;
+    const sessionId = ref.sessionId;
+    const agyId = ref.provider === 'agy' ? sessionId.slice('agy:'.length) : null;
+    const claude = ref.provider === 'claude-code';
+    const key = sessionKey(hostId, sessionId);
+    let active = true;
+    let handle: StreamHandle | null = null;
+    let delivered = false;
+    store.reset([]);
+    setApprovals([]);
+    setAcpUsage(null);
+    setAcpConfigOptions([]);
+    setError('');
+    if (claude) {
+      setSessionLoading(true);
+      setStreamPhase('stopped');
+      setClaudeDetail(null);
+      void api
+        .session(hostId, sessionId, { turns: 20 })
+        .then((detail) => {
+          if (!active) return;
+          setSession(detail.session);
+          setClaudeDetail({
+            hostId,
+            sessionId,
+            cwd: detail.session.cwd ?? null,
+          });
+          store.reset(detail.turns);
+          delivered = true;
+          markIndexedSessionRead(hostId, {
+            ...detail.session,
+            provider: 'claude-code',
+            nativeId: sessionId.slice('claude:'.length),
+          });
+        })
+        .catch((cause: unknown) => {
+          if (active) setError(messageOf(cause, t('console.error.openClaude')));
+        })
+        .finally(() => {
+          if (active) setSessionLoading(false);
+        });
+      return () => {
+        active = false;
+        markReadSession(key);
+      };
+    }
+    setSessionLoading(true);
+    setStreamPhase('connecting');
+
+    const streamCallbacks: StreamCallbacks = {
+      onPhase: (phase, attempt) => {
+        if (!active) return;
+        setStreamPhase(phase);
+        setStreamAttempt(attempt);
+        if (phase === 'retrying' && !agyId) setApprovals([]);
+      },
+      onEvent: (event, data) => {
+        if (!active) return;
+        if (event === 'meta') {
+          const record = asRecord(data);
+          const sessionRecord = record ? asRecord(record.session) : null;
+          if (!sessionRecord) return;
+          delivered = true;
+          const metaSession = {
+            ...(sessionRecord as unknown as SessionSummary),
+            provider: agyId ? 'agy' : 'codex',
+            nativeId: agyId ?? sessionId,
+          } satisfies SessionSummary;
+          setSession(metaSession);
+          setSessionLoading(false);
+          patchSessionSummary(hostId, sessionId, metaSession);
+          return;
+        }
+        if (event === 'snapshot') {
+          const snapshot = readSnapshot(data);
+          if (!snapshot) return;
+          delivered = true;
+          setSessionLoading(false);
+          const indexedSession = {
+            ...snapshot.session,
+            provider: agyId ? 'agy' : 'codex',
+            nativeId: agyId ?? sessionId,
+          } satisfies SessionSummary;
+          setSession(indexedSession);
+          store.reset(snapshot.turns);
+          if (snapshot.usage) setAcpUsage(snapshot.usage);
+          markIndexedSessionRead(hostId, indexedSession);
+          patchSessionSummary(hostId, sessionId, {
+            ...indexedSession,
+            lastTurnStatus: snapshot.turns.at(-1)?.status ?? null,
+          });
+          const runningTurn = latestRunningTurn(snapshot.turns);
+          setRunningStarts(
+            (current) =>
+              new Map(current).set(
+                key,
+                normalizeTimestamp(runningTurn?.startedAt) ??
+                  normalizeTimestamp(snapshot.session.updatedAt),
+              ),
+          );
+          return;
+        }
+        if (event === 'patch') {
+          const record = asRecord(data);
+          const sessionRecord = record ? asRecord(record.session) : null;
+          if (sessionRecord) {
+            delivered = true;
+            const patchedSession = {
+              ...(sessionRecord as unknown as SessionSummary),
+              provider: agyId ? 'agy' : 'codex',
+              nativeId: agyId ?? sessionId,
+            } satisfies SessionSummary;
+            setSession(patchedSession);
+            const patchedTurns =
+              record && Array.isArray(record.turns)
+                ? (record.turns as unknown[]).filter(isTurnRecord) as Turn[]
+                : [];
+            patchSessionSummary(hostId, sessionId, {
+              ...patchedSession,
+              lastTurnStatus:
+                patchedTurns.at(-1)?.status ?? patchedSession.lastTurnStatus,
+            });
+          }
+          if (record && Array.isArray(record.turns)) {
+            for (const candidate of record.turns) {
+              if (isTurnRecord(candidate)) store.applyTurn(candidate as Turn);
+            }
+          }
+          setSessionLoading(false);
+          return;
+        }
+        if (event === 'turn') {
+          const record = asRecord(data);
+          const turn = readTurn(data);
+          if (turn) {
+            store.applyTurn(turn);
+          }
+          const turnId = record ? readString(record, 'turnId') : null;
+          const turnStatus = record ? readString(record, 'status') : null;
+          if (turnId && turnStatus) store.setTurnStatus(turnId, turnStatus);
+          if (turn && isRunningStatus(turn.status) && turn.startedAt) {
+            setRunningStarts(
+              (current) =>
+                new Map(current).set(
+                  key,
+                  normalizeTimestamp(turn.startedAt),
+                ),
+            );
+          }
+          return;
+        }
+        if (event === 'item') {
+          const itemEvent = readItemEvent(data);
+          if (!itemEvent) return;
+          store.upsertItem(itemEvent.turnId, itemEvent.item);
+          return;
+        }
+        if (event === 'status') {
+          const status = readStatusEvent(data);
+          if (!status) return;
+          setSession((current) =>
+            current ? { ...current, status: status.status } : current,
+          );
+          patchSessionStatus(hostId, sessionId, status.status);
+          if (status.status === 'running') {
+            const runningTurn = lastRunningTurnView(store.getStructure());
+            setRunningStarts(
+              (current) =>
+                new Map(current).set(
+                  key,
+                  normalizeTimestamp(runningTurn?.startedAt) ??
+                    current.get(key) ??
+                    null,
+                ),
+            );
+          }
+          return;
+        }
+        if (event === 'usage') {
+          const usage = readUsage(data);
+          if (usage) setAcpUsage(usage);
+          return;
+        }
+        if (event === 'config') {
+          const options = readAcpConfigOptions(data);
+          if (options) setAcpConfigOptions(options);
+          return;
+        }
+        if (event === 'approval') {
+          const approval = readApprovalEvent(data);
+          if (!approval) return;
+          setApprovals((current) => addApproval(current, approval));
+          return;
+        }
+        if (event === 'request') {
+          const approval = readPendingRequest(data);
+          if (approval) setApprovals((current) => addApproval(current, approval));
+          return;
+        }
+        if (event === 'request-state') {
+          const requests = asRecord(data)?.requests;
+          if (Array.isArray(requests)) {
+            setApprovals(
+              requests.flatMap((request) => {
+                const approval = readPendingRequest(request);
+                return approval ? [approval] : [];
+              }),
+            );
+          }
+          return;
+        }
+        if (event === 'request-invalidated') {
+          const id = asRecord(data)?.id;
+          setApprovals((current) =>
+            current.filter((entry) => entry.approvalId !== id),
+          );
+          return;
+        }
+        if (event === 'error') {
+          const record = asRecord(data);
+          const message = record ? readString(record, 'message') : null;
+          setError(message ?? t('console.error.stream'));
+          return;
+        }
+        if (event === 'warning') {
+          const record = asRecord(data);
+          const message = record ? readString(record, 'message') : null;
+          if (message) setError(message);
+        }
+      },
+    };
+    handle = agyId
+      ? connectAgyStream(hostId, agyId, streamCallbacks)
+      : connectSessionStream(hostId, sessionId, streamCallbacks);
+
+    // The SSE stream sends header + snapshot itself. Reading the same thread a
+    // second time here doubled the first-open latency, so only fall back when
+    // the stream produced nothing at all.
+    const fallback = agyId
+      ? null
+      : window.setTimeout(() => {
+          if (!active || delivered) return;
+          void api
+            .session(hostId, sessionId, { turns: 8 })
+            .then((detail) => {
+              if (!active) return;
+              setSession(detail.session);
+              store.reset(detail.turns);
+              markIndexedSessionRead(hostId, {
+                ...detail.session,
+                provider: 'codex',
+                nativeId: sessionId,
+              });
+            })
+            .catch((cause: unknown) => {
+              if (active) setError(messageOf(cause, t('console.error.openSession')));
+            })
+            .finally(() => {
+              if (active) setSessionLoading(false);
+            });
+        }, 8_000);
+
+    return () => {
+      active = false;
+      if (fallback !== null) window.clearTimeout(fallback);
+      handle?.close();
+      markReadSession(key);
+    };
+  }, [streamRef?.key ?? null, streamRetryKey]);
+
+  // Terminal tabs own no SSE stream; keep their indexed summary fresh without
+  // touching the transcript store.
+  useEffect(() => {
+    if (streamRef?.surface !== 'terminal') return;
+    const indexed =
+      tabSessionsByHost.get(streamRef.hostId)?.find(
+        (entry) => entry.id === streamRef.sessionId,
+      ) ?? null;
+    if (indexed) setSession(indexed);
+  }, [streamRef?.key ?? null, tabSessionsByHost]);
+
+  // Claude has no structured send path. Only a verified local terminal may be
+  // offered; an SSH Host, an unknown descriptor or a failed read stays closed.
+  useEffect(() => {
+    if (!selectedClaude || !selectedHostId) {
+      setClaudeCapability(undefined);
+      return;
+    }
+    const hostId = selectedHostId;
+    let active = true;
+    setClaudeCapability(undefined);
+    void api
+      .providerCapabilities(hostId)
+      .then((result) => {
+        if (!active) return;
+        setClaudeCapability({
+          hostId,
+          descriptor:
+            result.providers.find((entry) => entry.provider === 'claude-code') ??
+            null,
+        });
+      })
+      .catch(() => {
+        if (active) setClaudeCapability({ hostId, descriptor: null });
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedClaude, selectedHostId, claudeCapabilityReload]);
+
+  return {
+    structure,
+    streamPhase,
+    streamAttempt,
+    approvals,
+    acpUsage,
+    acpConfigOptions,
+    sessionLoading,
+    claudeCapability,
+    claudeDetail,
+    claudeSetup,
+    removeApproval: (approvalId) =>
+      setApprovals((current) =>
+        current.filter((entry) => entry.approvalId !== approvalId),
+      ),
+    reloadClaudeCapability: () => setClaudeCapabilityReload((key) => key + 1),
+    setAcpConfigOptions,
+    setClaudeSetup,
+  };
+}

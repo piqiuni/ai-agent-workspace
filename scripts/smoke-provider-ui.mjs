@@ -50,12 +50,38 @@ async function ready(url, child) {
   throw new Error(`Fixture did not start: ${url}`);
 }
 
+async function mockOnboardingProject(context) {
+  await context.route("**/api/projects", async (route) => {
+    if (
+      route.request().method() !== "GET" ||
+      new URL(route.request().url()).pathname !== "/api/projects"
+    ) {
+      await route.fallback();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        projects: [
+          {
+            id: "provider-onboarding-project",
+            name: "Provider onboarding",
+            workspaces: [],
+          },
+        ],
+      }),
+    });
+  });
+}
+
 async function verifyPage(browser, url, storageState, hosts, width, fixture) {
   const context = await browser.newContext({
     storageState,
     viewport: { width, height: width === 390 ? 844 : 900 },
   });
   try {
+    await mockOnboardingProject(context);
     const page = await context.newPage();
     page.setDefaultTimeout(12_000);
     const errors = [];
@@ -92,6 +118,10 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
       await page.locator(".workspace-header__rail").click();
     }
     await page
+      .locator("aside.rail:visible")
+      .getByRole("tab", { name: "Sessions" })
+      .click();
+    await page
       .locator('.rail-list:visible button.session-row[title="Resource baseline conversation"]')
       .first()
       .click();
@@ -115,9 +145,18 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     );
     assert.equal(
       await page.locator(".workspace-header__actions .icon-button").count(),
-      3,
-      "session actions, approvals, and settings remain available",
+      width === 390 ? 5 : 4,
+      width === 390
+        ? "phone header keeps Settings with the other Workspace actions"
+        : "session actions, approvals, Tasks, and Worker remain available",
     );
+    if (width !== 390) {
+      assert.equal(
+        await page.locator('.rail-hostbar button[aria-label="Settings"]').count(),
+        1,
+        "the visible rail keeps Settings available",
+      );
+    }
     if (width === 390) {
       assert.equal(
         await page.locator(".inspector-switch").isVisible(),
@@ -189,10 +228,7 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
       );
     }
     if (width !== 390) {
-      await page
-        .locator(".workspace-header")
-        .getByRole("button", { name: "Settings", exact: true })
-        .click();
+      await page.locator('.rail-hostbar button[aria-label="Settings"]').click();
       const settings = page.getByRole("dialog", { name: "Settings" });
       await settings.waitFor();
       await settings.getByRole("button", { name: "Edit Disabled fixture" }).click();
@@ -237,6 +273,10 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     if (width === 390) {
       await page.locator(".workspace-header__rail").click();
     }
+    await page
+      .locator("aside.rail:visible")
+      .getByRole("tab", { name: "Sessions" })
+      .click();
     const conversation = page.locator(
       '.rail-list:visible button.session-row[title="Resource baseline conversation"]',
     ).first();
@@ -286,6 +326,10 @@ async function verifyPage(browser, url, storageState, hosts, width, fixture) {
     if (width === 390) {
       await page.locator(".workspace-header__rail").click();
     }
+    await page
+      .locator("aside.rail:visible")
+      .getByRole("tab", { name: "Sessions" })
+      .click();
     await page.locator(
       '.rail-list:visible button.session-row[title="Resource baseline conversation"]',
     ).click();
@@ -493,6 +537,7 @@ async function verifyTabletTouch(browser, url, storageState) {
     hasTouch: true,
   });
   try {
+    await mockOnboardingProject(context);
     const page = await context.newPage();
     page.setDefaultTimeout(12_000);
     const errors = [];
@@ -530,14 +575,22 @@ async function verifyTabletTouch(browser, url, storageState) {
     await projectActionMenu.waitFor();
     assert.equal(
       await projectActionMenu.locator("button").count(),
-      2,
-      "the drawer overflow keeps Archived and approval actions",
+      1,
+      "the drawer overflow keeps the Archived action",
     );
     assert.deepEqual(
       await projectActionMenu.locator("button").evaluateAll((buttons) =>
         buttons.map((button) => button.textContent?.trim()),
       ),
-      ["Show archived sessions", "Approval inbox"],
+      ["Show archived sessions"],
+    );
+    assert.equal(
+      await page
+        .locator(".workspace-header")
+        .getByRole("button", { name: "Approval inbox", exact: true })
+        .count(),
+      1,
+      "the Workspace header owns the Approval inbox entry",
     );
     const projectActionBox = await projectActionMenu.boundingBox();
     assert.ok(projectActionBox, "drawer overflow menu must render");
@@ -547,6 +600,7 @@ async function verifyTabletTouch(browser, url, storageState) {
     );
     await projectActions.click();
     await projectActionMenu.waitFor({ state: "detached" });
+    await rail.getByRole("tab", { name: "Sessions" }).click();
     const row = rail
       .locator(".session-row-wrap")
       .filter({ has: page.getByRole("button", { name: /Resource baseline conversation/ }) })
@@ -576,6 +630,7 @@ async function verifyEmptyWorkspace(browser, url, storageState) {
     viewport: { width: 1024, height: 900 },
   });
   try {
+    await mockOnboardingProject(context);
     const emptySessions = async (route) => {
       const request = route.request();
       const pathname = new URL(request.url()).pathname;
@@ -739,6 +794,7 @@ async function verifyEmptyWorkspace(browser, url, storageState) {
       viewport: { width: 390, height: 844 },
     });
     try {
+      await mockOnboardingProject(mobile);
       const mobilePage = await mobile.newPage();
       mobilePage.setDefaultTimeout(12_000);
       const mobileErrors = [];
@@ -759,6 +815,7 @@ async function verifyEmptyWorkspace(browser, url, storageState) {
       await mobilePage.locator(".workspace-header__rail").click();
       const drawer = mobilePage.locator("aside.rail--drawer");
       await drawer.waitFor();
+      await drawer.getByRole("tab", { name: "Sessions" }).click();
       const drawerSearch = drawer.getByLabel("Search sessions");
       await drawerSearch.fill("missing");
       await drawer.getByText("No matching sessions").waitFor();
@@ -786,6 +843,7 @@ async function verifySearchState(browser, url, storageState) {
     viewport: { width: 1024, height: 900 },
   });
   try {
+    await mockOnboardingProject(context);
     const page = await context.newPage();
     page.setDefaultTimeout(12_000);
     const errors = [];
@@ -798,6 +856,10 @@ async function verifySearchState(browser, url, storageState) {
       .waitFor();
     assert.equal(await page.locator(".workspace-tab").count(), 0);
     assert.equal(await page.locator(".composer-zone").count(), 0);
+    await page
+      .locator("aside.rail:visible")
+      .getByRole("tab", { name: "Sessions" })
+      .click();
     await page.locator(".rail-list .session-row").first().waitFor();
     const indexedSessions = await page.locator(".rail-list .session-row").count();
     assert.ok(indexedSessions > 0, "the search state starts with indexed sessions");
@@ -861,6 +923,7 @@ async function verifyPartialIndexWarning(browser, url, storageState, hosts) {
     viewport: { width: 1024, height: 900 },
   });
   try {
+    await mockOnboardingProject(context);
     const page = await context.newPage();
     page.setDefaultTimeout(12_000);
     const errors = [];
@@ -930,103 +993,64 @@ async function verifyLocalCliSummary(browser, url, storageState, localHostId) {
     viewport: { width: 1440, height: 900 },
   });
   try {
+    await mockOnboardingProject(context);
     const page = await context.newPage();
     page.setDefaultTimeout(12_000);
     const errors = [];
-    const probeBodies = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    await page.route("**/api/hosts/*/providers/*/probe", async (route) => {
-      const pathname = new URL(route.request().url()).pathname;
-      const parts = pathname.split("/");
-      const provider = parts[5];
-      const body = JSON.parse(route.request().postData() || "{}");
-      probeBodies.push({ provider, force: body.force });
-      const result = provider === "codex"
-        ? {
-            availability: "available",
-            version: "0.171.2",
-            loginStatus: "unauthenticated",
-            error: null,
-          }
-        : provider === "claude-code"
-          ? {
-              availability: "available",
-              version: "2.0.1",
-              loginStatus: null,
-              error: null,
-            }
-          : {
-              availability: "unsupported",
-              version: null,
-              loginStatus: null,
-              error: "provider CLI is not configured for this Host",
-            };
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          hostId: localHostId,
-          provider,
-          ...result,
-          probedAt: Date.now(),
-          expiresAt: Date.now() + 60_000,
-        }),
-      });
-    });
 
     await page.goto(url);
-    await page
-      .locator(".workspace-header")
-      .getByRole("button", { name: "Settings", exact: true })
-      .click();
+    await page.locator('.rail-hostbar button[aria-label="Settings"]').click();
     const settings = page.getByRole("dialog", { name: "Settings" });
     await settings.waitFor();
-    const localCli = settings.locator('.local-cli-list[aria-label="Local CLI"]');
-    await localCli.waitFor();
-    assert.equal(await localCli.locator(".local-cli-row").count(), 3);
-    assert.equal(
-      await settings.getByRole("button", { name: "Check again", exact: true }).count(),
-      1,
-    );
-    assert.equal(
-      await settings.getByRole("button", { name: "Host settings", exact: true }).count(),
-      1,
-    );
+    const providerAuth = settings.locator('[data-settings-section="provider-auth"]');
+    await providerAuth.waitFor();
+    const localGroup = providerAuth
+      .locator(".provider-auth-group")
+      .filter({ hasText: "Local fixture" });
+    await localGroup.waitFor();
+    const rows = localGroup.locator(".provider-auth-row");
 
-    const codex = localCli.locator('.local-cli-row[data-cli-provider="codex"]');
-    assert.match(await codex.locator(".local-cli-headline").innerText(), /available/);
-    assert.match(await codex.locator(".local-cli-headline").innerText(), /not signed in/);
-    assert.match(await codex.locator(".local-cli-detail").innerText(), /codex login/);
-    const claude = localCli.locator('.local-cli-row[data-cli-provider="claude-code"]');
-    assert.match(await claude.locator(".local-cli-headline").innerText(), /login unknown/);
-    assert.match(await claude.locator(".local-cli-detail").innerText(), /Check again/);
-    const agy = localCli.locator('.local-cli-row[data-cli-provider="agy"]');
-    assert.match(await agy.locator(".local-cli-headline").innerText(), /not configured/);
-    assert.match(await agy.locator(".local-cli-detail").innerText(), /CODEX_HUB_AGY_BIN/);
-    assert.doesNotMatch(
-      await localCli.innerText(),
-      /sk-live|stderr|API key/i,
+    const [refreshResponse] = await Promise.all([
+      page.waitForResponse((response) =>
+        new URL(response.url()).pathname === "/api/hosts/provider-auth/refresh",
+      ),
+      localGroup
+        .getByRole("button", {
+          name: "Refresh CLI status for Local fixture",
+          exact: true,
+        })
+        .click(),
+    ]);
+    const refreshBody = await refreshResponse.json();
+    assert.equal(refreshBody.results.length, 3, JSON.stringify(refreshBody));
+    assert.equal(refreshBody.requested, 3);
+    assert.equal(
+      refreshBody.results.every((entry) => entry.status === "refreshed"),
+      true,
+      JSON.stringify(refreshBody),
     );
-    assert.equal(probeBodies.length, 3);
-    assert.equal(probeBodies.every((body) => body.force === false), true);
-    await snapshot(page, "local-cli-1440");
+    await rows.first().waitFor();
+    assert.equal(await rows.count(), 3);
 
-    await settings.getByRole("button", { name: "Check again", exact: true }).click();
-    for (let attempt = 0; attempt < 80; attempt++) {
-      if (probeBodies.filter((body) => body.force === true).length === 3) break;
-      await delay(100);
-    }
-    assert.equal(probeBodies.filter((body) => body.force === true).length, 3);
+    const codex = localGroup.locator('[data-provider-auth="codex"]');
+    const claude = localGroup.locator('[data-provider-auth="claude-code"]');
+    const agy = localGroup.locator('[data-provider-auth="agy"]');
+    assert.match(await codex.locator(".provider-auth-badge").innerText(), /CLI missing/);
+    assert.match(await claude.locator(".provider-auth-badge").innerText(), /CLI missing/);
+    assert.match(await agy.locator(".provider-auth-badge").innerText(), /not configured/);
+    assert.doesNotMatch(await localGroup.innerText(), /sk-live|stderr|API key/i);
+    await snapshot(page, "provider-auth-1440");
 
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       true,
-      "390px Diagnostics local CLI block must not overflow horizontally",
+      "390px provider CLI block must not overflow horizontally",
     );
-    await snapshot(page, "local-cli-390");
+    await snapshot(page, "provider-auth-390");
     assert.deepEqual(errors, []);
-    console.log("Provider UI local CLI summary passed.");
+    console.log("Provider UI CLI auth summary passed.");
   } finally {
     await context.close();
   }
@@ -1082,6 +1106,13 @@ try {
   const agy = hostFixtures.find((host) => host.kind === "agent");
   assert.ok(agy);
   const storageState = await setup.storageState();
+  storageState.origins = [
+    ...storageState.origins.filter((entry) => entry.origin !== url),
+    {
+      origin: url,
+      localStorage: [{ name: "codex.prefs.locale", value: "en-US" }],
+    },
+  ];
   const stop = new AbortController();
   const poll = (async () => {
     while (!stop.signal.aborted) {

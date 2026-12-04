@@ -1,0 +1,131 @@
+import type { Dispatch, SetStateAction } from 'react';
+import type {
+  Host,
+  LogicalProject,
+  SessionSummary,
+  User,
+  Workspace,
+} from '../../lib/api';
+import type { AttentionSnapshot } from '../../lib/desktop';
+import { LazyPanel } from '../../components/LazyPanel';
+import { useT } from '../../i18n/store';
+import type { ConsoleDialogsController } from './useConsoleDialogs';
+import type { ConsoleSelection } from './useConsoleSelection';
+
+export function ConsoleDialogsHost({
+  dialogs,
+  selection,
+  user,
+  hosts,
+  logicalProjects,
+  workspaces,
+  attention,
+  setHosts,
+  setLogicalProjects,
+  setHostFilter,
+  setDrawerOpen,
+  setError,
+  setSessionsByHost,
+  setAttention,
+  reloadClaudeCapability,
+  refreshAfterProjectImport,
+  setHostEnabled,
+  retrySessions,
+  markIndexedSessionRead,
+  openAgent,
+  onSignedOut,
+}: {
+  dialogs: ConsoleDialogsController;
+  selection: ConsoleSelection;
+  user: User;
+  hosts: Host[];
+  logicalProjects: LogicalProject[];
+  workspaces: Workspace[];
+  attention: AttentionSnapshot | null;
+  setHosts: Dispatch<SetStateAction<Host[]>>;
+  setLogicalProjects: Dispatch<SetStateAction<LogicalProject[]>>;
+  setHostFilter: Dispatch<SetStateAction<string>>;
+  setDrawerOpen: Dispatch<SetStateAction<boolean>>;
+  setError: Dispatch<SetStateAction<string>>;
+  setSessionsByHost: Dispatch<SetStateAction<Map<string, SessionSummary[]>>>;
+  setAttention: Dispatch<SetStateAction<AttentionSnapshot | null>>;
+  reloadClaudeCapability: () => void;
+  refreshAfterProjectImport: () => void;
+  setHostEnabled: (host: Host, enabled: boolean) => Promise<Host>;
+  retrySessions: () => void;
+  markIndexedSessionRead: (hostId: string, indexed: SessionSummary) => void;
+  openAgent: (hostId: string, sessionId: string) => void;
+  onSignedOut: () => void;
+}) {
+  const { t } = useT();
+  if (!dialogs.modalOpen) return null;
+
+  return (
+    <LazyPanel
+      label={t('console.label.dialog')}
+      load={() =>
+        import('./ConsoleDialogs').then((module) => ({
+          default: module.ConsoleDialogs,
+        }))
+      }
+      render={(ConsoleDialogs) => (
+        <ConsoleDialogs
+          user={user}
+          hosts={hosts}
+          logicalProjects={logicalProjects}
+          workspaces={workspaces}
+          provider={selection.provider}
+          session={selection.session}
+          selectedHostId={selection.selectedHostId}
+          selectedSessionId={selection.selectedSessionId}
+          selectedForkOrigin={selection.selectedForkOrigin}
+          attention={attention}
+          hostDialog={dialogs.hostDialog}
+          newSessionOpen={dialogs.newSessionOpen}
+          newSessionProjectId={dialogs.newSessionProjectId}
+          settingsOpen={dialogs.settingsOpen}
+          projectImportOpen={dialogs.projectImportOpen}
+          inboxOpen={dialogs.inboxOpen}
+          tasksOpen={dialogs.tasksOpen}
+          delegationReview={dialogs.delegationReview}
+          delegationComposeOpen={dialogs.delegationComposeOpen}
+          servicesOpen={dialogs.servicesOpen}
+          forkDialog={dialogs.forkDialog}
+          setHostDialog={dialogs.setHostDialog}
+          setNewSessionOpen={dialogs.setNewSessionOpen}
+          setNewSessionProjectId={dialogs.setNewSessionProjectId}
+          setSettingsOpen={dialogs.setSettingsOpen}
+          setProjectImportOpen={dialogs.setProjectImportOpen}
+          setInboxOpen={dialogs.setInboxOpen}
+          setTasksOpen={dialogs.setTasksOpen}
+          setDelegationReview={dialogs.setDelegationReview}
+          setDelegationComposeOpen={dialogs.setDelegationComposeOpen}
+          setServicesOpen={dialogs.setServicesOpen}
+          setForkDialog={dialogs.setForkDialog}
+          setHosts={setHosts}
+          setLogicalProjects={setLogicalProjects}
+          setClaudeCapabilityReload={reloadClaudeCapability}
+          setSelectedHostId={selection.setSelectedHostId}
+          setSelectedSessionId={selection.setSelectedSessionId}
+          setProvider={selection.setProvider}
+          setHostFilter={setHostFilter}
+          setSession={selection.setSession}
+          setDrawerOpen={setDrawerOpen}
+          setError={setError}
+          setSessionsByHost={setSessionsByHost}
+          setAttention={setAttention}
+          openNewSession={dialogs.openNewSession}
+          refreshAfterProjectImport={refreshAfterProjectImport}
+          setHostEnabled={setHostEnabled}
+          retrySessions={retrySessions}
+          selectSession={selection.selectSession}
+          selectForkSource={selection.selectForkSource}
+          handleForkCreated={selection.handleForkCreated}
+          markIndexedSessionRead={markIndexedSessionRead}
+          openAgent={openAgent}
+          onSignedOut={onSignedOut}
+        />
+      )}
+    />
+  );
+}

@@ -15,7 +15,12 @@ const {
 const { useSessionActions } = await import('../src/views/console/useSessionActions');
 const { useWorkbenchPanels } = await import('../src/views/console/useWorkbenchPanels');
 const { SessionActionsMenu } = await import('../src/views/console/SessionActionsMenu');
+const { SessionActions } = await import('../src/views/console/SessionActions');
 const { ClaudeComposerNotice } = await import('../src/views/console/ClaudeComposerNotice');
+const {
+  buildWorkspaceTabItems,
+  deriveProjectTitle,
+} = await import('../src/views/console/consoleViewModel');
 const { setLocale, translate } = await import('../src/i18n/store');
 
 setLocale('en-US');
@@ -149,4 +154,98 @@ test('dialog copy is registered when its lazy feature module loads', async () =>
   await import('../src/i18n/dialogCatalogs');
   assert.equal(translate('en-US', 'dialog.tasks.title'), 'Task center');
   assert.equal(translate('zh-CN', 'dialog.tasks.title'), '任务中心');
+});
+
+test('workspace tab view model keeps approval and service labels', () => {
+  const t = (key: Parameters<typeof translate>[1]) => translate('en-US', key);
+  const items = buildWorkspaceTabItems({
+    views: [
+      {
+        tab: {
+          id: 'agent-tab',
+          kind: 'agent',
+          hostId: 'host-1',
+          sessionId: 'session-1',
+          lastActiveAt: 1,
+        },
+        validity: 'live',
+        dormant: false,
+      },
+      {
+        tab: {
+          id: 'service-tab',
+          kind: 'service',
+          hostId: 'host-1',
+          serviceId: 'abcdef',
+          lastActiveAt: 2,
+        },
+        validity: 'live',
+        dormant: false,
+      },
+    ],
+    tabSessionsByHost: new Map([
+      [
+        'host-1',
+        [
+          {
+            id: 'session-1',
+            hostId: 'host-1',
+            title: 'Build console',
+            status: 'waiting',
+          } as never,
+        ],
+      ],
+    ]),
+    services: [],
+    selectedSessionId: 'session-1',
+    approvals: [{ approvalId: 'approval-1', kind: 'command' }],
+    t,
+  });
+  assert.equal(items[0]?.title, 'Build console');
+  assert.equal(items[0]?.running, true);
+  assert.equal(items[0]?.approval, true);
+  assert.equal(items[1]?.title, 'Service abcdef');
+});
+
+test('project title prefers the logical workspace root', () => {
+  const t = (key: Parameters<typeof translate>[1]) => translate('en-US', key);
+  const title = deriveProjectTitle({
+    activeTab: null,
+    currentService: null,
+    session: { id: 'session-1', cwd: '/work/repo/packages/app' } as never,
+    selectedHostId: 'host-1',
+    logicalProjects: [
+      {
+        id: 'project-1',
+        name: 'Console',
+        workspaces: [
+          { id: 'workspace-1', hostId: 'host-1', cwd: '/work/repo' },
+        ],
+      } as never,
+    ],
+    projectFilter: 'all',
+    t,
+  });
+  assert.equal(title, 'Console');
+});
+
+test('session actions trigger keeps its menu contract', () => {
+  const markup = renderToStaticMarkup(
+    createElement(SessionActions, {
+      visible: true,
+      provider: 'codex',
+      selectedClaude: false,
+      selectedHostId: 'host-1',
+      selectedSessionId: 'session-1',
+      forkId: null,
+      showActivity: false,
+      onForkDetails: () => {},
+      onForkConversation: () => {},
+      onOpenServices: () => {},
+      onToggleActivity: () => {},
+    }),
+  );
+  assert.match(markup, /id="session-actions-trigger"/);
+  assert.match(markup, /aria-controls="session-actions-menu"/);
+  assert.match(markup, /aria-expanded="false"/);
 });
