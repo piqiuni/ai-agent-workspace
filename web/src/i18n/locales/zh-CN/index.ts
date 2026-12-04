@@ -7,6 +7,7 @@ import { rail } from './rail';
 import { sessionRelations } from './sessionRelations';
 import { settings } from './settings';
 import { shell } from './shell';
+import { swarm } from './swarm';
 import { workspace } from './workspace';
 
 export const zhCN = {
@@ -18,6 +19,7 @@ export const zhCN = {
   ...rail,
   ...sessionRelations,
   ...shell,
+  ...swarm,
   ...workspace,
   ...settings,
 } as const;

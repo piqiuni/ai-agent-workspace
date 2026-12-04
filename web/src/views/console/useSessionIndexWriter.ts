@@ -3,7 +3,12 @@ import {
   type Dispatch,
   type SetStateAction,
 } from 'react';
-import { api, type SessionStatus, type SessionSummary } from '../../lib/api';
+import {
+  api,
+  type AgySwarmSummary,
+  type SessionStatus,
+  type SessionSummary,
+} from '../../lib/api';
 import { loadReadMap, saveReadMap, sessionKey } from './sessionEvents';
 
 export interface SessionIndexWriter {
@@ -19,6 +24,11 @@ export interface SessionIndexWriter {
     hostId: string,
     sessionId: string,
     next: SessionSummary,
+  ) => void;
+  patchSessionSwarmSummary: (
+    hostId: string,
+    sessionId: string,
+    swarmSummary: AgySwarmSummary | null,
   ) => void;
 }
 
@@ -117,8 +127,31 @@ export function useSessionIndexWriter({
                 updatedAt: next.updatedAt,
                 lastTurnStatus:
                   next.lastTurnStatus ?? entry.lastTurnStatus ?? null,
+                swarmSummary:
+                  next.swarmSummary !== undefined
+                    ? next.swarmSummary
+                    : entry.swarmSummary,
               }
             : entry,
+        ),
+      );
+      return updated;
+    });
+  };
+
+  const patchSessionSwarmSummary = (
+    hostId: string,
+    sessionId: string,
+    swarmSummary: AgySwarmSummary | null,
+  ) => {
+    setSessionsByHost((current) => {
+      const list = current.get(hostId);
+      if (!list || !list.some((entry) => entry.id === sessionId)) return current;
+      const updated = new Map(current);
+      updated.set(
+        hostId,
+        list.map((entry) =>
+          entry.id === sessionId ? { ...entry, swarmSummary } : entry,
         ),
       );
       return updated;
@@ -131,5 +164,6 @@ export function useSessionIndexWriter({
     markIndexedSessionRead,
     patchSessionStatus,
     patchSessionSummary,
+    patchSessionSwarmSummary,
   };
 }

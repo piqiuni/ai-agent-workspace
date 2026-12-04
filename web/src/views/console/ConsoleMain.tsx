@@ -3,6 +3,7 @@ import { Folder, FolderInput, Monitor } from 'lucide-react';
 import {
   type AcpConfigOption,
   type AcpUsage,
+  type AgySwarmSnapshot,
   type ApprovalDecision,
   type ApprovalEvent,
   type Host,
@@ -19,6 +20,7 @@ import { TranscriptStore, type TurnView } from '../../lib/transcriptStore';
 import type { WorkspaceTab, WorkspaceTabKind } from '../../lib/workspaceTabs';
 import { Composer } from '../../components/Composer';
 import { LazyPanel } from '../../components/LazyPanel';
+import { SwarmStatusBanner } from '../../components/swarm/SwarmStatusBanner';
 import { Transcript } from '../../components/Transcript';
 import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
@@ -63,6 +65,8 @@ export interface ConsoleMainProps {
   showActivity: boolean;
   openLocalFile: (path: string) => void;
   openMedia: (media: MediaRef) => void;
+  swarmSnapshot?: AgySwarmSnapshot | null;
+  onOpenSwarm?: () => void;
   acpUsage: AcpUsage | null;
   acpConfigOptions: AcpConfigOption[];
   acpConfigBusy: boolean;
@@ -118,6 +122,8 @@ export function ConsoleMain(props: ConsoleMainProps) {
     showActivity,
     openLocalFile,
     openMedia,
+    swarmSnapshot = null,
+    onOpenSwarm,
     acpUsage,
     acpConfigOptions,
     acpConfigBusy,
@@ -359,9 +365,22 @@ export function ConsoleMain(props: ConsoleMainProps) {
             showActivity={showActivity && !selectedClaude}
             onOpenFile={openLocalFile}
             onOpenMedia={openMedia}
+            onOpenSwarm={onOpenSwarm}
           />
         </>
       )}
+
+      {provider === 'agy' &&
+        activeTabKind === 'agent' &&
+        onOpenSwarm &&
+        (swarmSnapshot || session?.swarmSummary) ? (
+        <SwarmStatusBanner
+          snapshot={swarmSnapshot}
+          summary={session?.swarmSummary ?? null}
+          sessionStatus={session?.status}
+          onOpenInspector={onOpenSwarm}
+        />
+      ) : null}
 
       {(provider === 'agy' || provider === 'codex') &&
         activeTabKind === 'agent' &&

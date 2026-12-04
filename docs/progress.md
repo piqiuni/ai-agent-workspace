@@ -30,6 +30,12 @@
 
 ## 最近进度
 
+- 2026-12-04 Wave C AGY Swarm 可视化与 `TranscriptItem.tsx` 拆分（Issue #43，Refs #35）：
+  - **API 客户端与纯视图模型**：在 `web/src/lib/api/` 补齐 `AgySwarm*` DTO、`SessionSummary.swarmSummary` 与 `api.getAgySwarm(hostId, conversationId, opts?)`；新增纯视图模型 `web/src/lib/agySwarmModel.ts`（<=450 行）处理 `swarm_update` SSE 增量合并、`swarm_wait` 静默期判定、消息板 `@mention`/`[done]`/`[stall]`/`#seq` 词法高亮与筛选、以及 5 类 Swarm/Subagent 工具调用摘要提取。
+  - **懒加载 Swarm Inspector 与状态条**：新增 `web/src/components/swarm/{AgySwarmPanel,SwarmStatusBanner,SwarmToolSummary}.tsx` 与纯主题变量样式 `web/src/styles/components/15-agy-swarm.css`（零 `#hex`/`rgb()`/`hsl()` 字面量）；四合一右侧 `编排` Inspector（`ConsoleArtifacts.tsx`）对 AGY / Swarm 会话默认懒加载 `AgySwarmPanel` 并支持顶部与 `CodexWorkerPanel` 互切；主对话消费 SSE `swarm_update` 并在 Composer 上方展示 `SwarmStatusBanner`，工作空间 Tab 栏与 Paseo 左栏展示紧凑活跃 Swarm 计数徽章。
+  - **超长文件治理**：`web/src/components/TranscriptItem.tsx` 1010→408 行，拆出 `web/src/components/transcript/{FileChangeItem,MediaGallery,ToolUsageItem}.tsx` 并接入 `SwarmToolSummary`，保留全部既有导出无回归。
+  - **测试与文档**：新增 `web/test/agy-swarm-ui.test.ts`，同步更新 `web/test/api-modules.test.ts`、`zh-CN`/`en-US` 双语目录与 `docs/{API,UI,progress}.md`。
+
 - 2026-12-04 WP8.9 全量收口与 Wave 1/2 交付（Issue #23 / #24 / #25 / #26 / #27；M3 工程主线收口）：
   - **#23（WP8.9.2，PR #32）**：生产 `HostConnection`/Provider capability publisher 落地，绑定单调递增 Host 配置版本、TTL 与 disconnect fence，继续 fail closed；同步拆分 `server/src/rpc/host-connection.ts`。
   - **#24（WP8.9.3 后端，PR #33）**：有限轮次执行控制器与主 Agent 汇总接口落地（`GET/POST /api/delegation-reviews/:id/controller*`），按依赖 frontier 推进轮次并强制显式 `confirm: true`、预算熔断、取消/断线/未知结果收敛与 `(reviewId, digest)` 幂等回注。

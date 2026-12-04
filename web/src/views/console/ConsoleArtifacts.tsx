@@ -1,5 +1,7 @@
-import type { PointerEvent as ReactPointerEvent } from 'react';
+import { useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
+  type AgySwarmSnapshot,
+  type AgySwarmUpdateEvent,
   type ApprovalDecision,
   type ApprovalEvent,
   type Host,
@@ -7,12 +9,20 @@ import {
   type ServiceInfo,
   type SessionSummary,
 } from '../../lib/api';
+import {
+  extractAgyConversationId,
+  isAgySession,
+} from '../../lib/agySwarmModel';
 import type { TerminalDraftHandoff } from '../../lib/terminalHandoff';
 import { TranscriptStore, type TurnView } from '../../lib/transcriptStore';
 import type { InspectorMode } from '../../components/WorkspaceHeader';
 import type { WorkspaceTab } from '../../lib/workspaceTabs';
 import { LazyPanel } from '../../components/LazyPanel';
 import { useT } from '../../i18n/store';
+
+if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
+  void import('../../styles/components/15-agy-swarm.css');
+}
 
 export interface ConsoleArtifactsProps {
   artifactOpen: boolean;
@@ -44,6 +54,9 @@ export interface ConsoleArtifactsProps {
     decision: ApprovalDecision,
   ) => Promise<void>;
   selectSession: (hostId: string, sessionId: string) => void;
+  swarmSnapshot?: AgySwarmSnapshot | null;
+  swarmEvent?: AgySwarmUpdateEvent | null;
+  hostSessions?: readonly SessionSummary[];
   terminalHandoff:
     | (TerminalDraftHandoff & { hostId: string; sessionId: string })
     | null;
@@ -76,9 +89,35 @@ export function ConsoleArtifacts(props: ConsoleArtifactsProps) {
     approvalBusyId,
     decideApproval,
     selectSession,
+    swarmSnapshot = null,
+    swarmEvent = null,
+    hostSessions = [],
     terminalHandoff,
     onHandoffPasted,
   } = props;
+
+  const agyConversationId = extractAgyConversationId(selectedSessionId, session);
+  const hasSwarm = Boolean(
+    session?.swarmSummary?.hasSwarm ||
+      swarmEvent?.summary?.hasSwarm ||
+      swarmSnapshot?.summary?.hasSwarm,
+  );
+  const defaultOrchestrationTab: 'swarm' | 'worker' =
+    hasSwarm || isAgySession(selectedSessionId, session) ? 'swarm' : 'worker';
+  const sessionScopeKey = `${selectedHostId ?? ''}:${selectedSessionId ?? ''}`;
+  const [orchestrationChoice, setOrchestrationChoice] = useState<{
+    scope: string;
+    tab: 'swarm' | 'worker';
+  } | null>(null);
+  const activeOrchestrationTab: 'swarm' | 'worker' =
+    orchestrationChoice && orchestrationChoice.scope === sessionScopeKey
+      ? orchestrationChoice.tab
+      : defaultOrchestrationTab;
+  const swarmActiveCount =
+    swarmEvent?.summary?.activeCount ??
+    swarmSnapshot?.summary?.activeCount ??
+    session?.swarmSummary?.activeCount ??
+    0;
 
   if (
     !artifactOpen ||
@@ -102,24 +141,87 @@ export function ConsoleArtifacts(props: ConsoleArtifactsProps) {
         onPointerDown={(event) => startResize('artifact', event)}
       />
       {panelMode === 'worker' ? (
-        <LazyPanel
-          label={t('worker.title')}
-          onClose={() => setArtifactOpen(false)}
-          load={() =>
-            import('../../components/CodexWorkerPanel').then((module) => ({
-              default: module.CodexWorkerPanel,
-            }))
-          }
-          render={(CodexWorkerPanel) => (
-            <CodexWorkerPanel
+        <div className="orchestration-inspector">
+          <div
+            className="orchestration-switch"
+            role="tablist"
+            aria-label={t('swarm.panel.switcherLabel')}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeOrchestrationTab === 'swarm'}
+              className={`orchestration-switch__tab${
+                activeOrchestrationTab === 'swarm' ? ' is-active' : ''
+              }`}
+              onClick={() =>
+                setOrchestrationChoice({ scope: sessionScopeKey, tab: 'swarm' })
+              }
+            >
+              <span>{t('swarm.panel.tabSwarm')}</span>
+              {swarmActiveCount > 0 ? (
+                <span className="orchestration-switch__badge">{swarmActiveCount}</span>
+              ) : null}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeOrchestrationTab === 'worker'}
+              className={`orchestration-switch__tab${
+                activeOrchestrationTab === 'worker' ? ' is-active' : ''
+              }`}
+              onClick={() =>
+                setOrchestrationChoice({ scope: sessionScopeKey, tab: 'worker' })
+              }
+            >
+              <span>{t('swarm.panel.tabWorker')}</span>
+            </button>
+          </div>
+          {activeOrchestrationTab === 'swarm' ? (
+            <LazyPanel
+              key="orchestration-swarm"
+              label={t('swarm.panel.title')}
               onClose={() => setArtifactOpen(false)}
-              activeHostId={selectedHostId}
-              activeSessionId={selectedSessionId}
-              activeIdentityKey={session?.identityKey ?? null}
-              onOpenSession={selectSession}
+              load={() =>
+                import('../../components/swarm/AgySwarmPanel').then((module) => ({
+                  default: module.AgySwarmPanel,
+                }))
+              }
+              render={(AgySwarmPanel) => (
+                <AgySwarmPanel
+                  hostId={selectedHostId}
+                  conversationId={agyConversationId}
+                  initialSnapshot={swarmSnapshot}
+                  liveUpdate={swarmEvent}
+                  hostSessions={hostSessions}
+                  currentSessionId={selectedSessionId}
+                  onOpenSession={selectSession}
+                  onClose={() => setArtifactOpen(false)}
+                />
+              )}
+            />
+          ) : (
+            <LazyPanel
+              key="orchestration-worker"
+              label={t('worker.title')}
+              onClose={() => setArtifactOpen(false)}
+              load={() =>
+                import('../../components/CodexWorkerPanel').then((module) => ({
+                  default: module.CodexWorkerPanel,
+                }))
+              }
+              render={(CodexWorkerPanel) => (
+                <CodexWorkerPanel
+                  onClose={() => setArtifactOpen(false)}
+                  activeHostId={selectedHostId}
+                  activeSessionId={selectedSessionId}
+                  activeIdentityKey={session?.identityKey ?? null}
+                  onOpenSession={selectSession}
+                />
+              )}
             />
           )}
-        />
+        </div>
       ) : panelMode === 'preview' ? (
         <LazyPanel
           label={t('console.title.servicePreview')}

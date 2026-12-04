@@ -8,11 +8,18 @@ import {
   api,
   type AcpConfigOption,
   type AcpUsage,
+  type AgySwarmSnapshot,
+  type AgySwarmSummary,
+  type AgySwarmUpdateEvent,
   type ApprovalEvent,
   type SessionStatus,
   type SessionSummary,
   type Turn,
 } from '../../lib/api';
+import {
+  applyAgySwarmUpdate,
+  readAgySwarmUpdateEvent,
+} from '../../lib/agySwarmModel';
 import { asRecord, normalizeTimestamp, readString } from '../../lib/format';
 import { readUsage } from '../../lib/sessionUsage';
 import {
@@ -65,6 +72,11 @@ export interface UseSessionStreamOptions {
     sessionId: string,
     status: SessionStatus,
   ) => void;
+  patchSessionSwarmSummary?: (
+    hostId: string,
+    sessionId: string,
+    swarmSummary: AgySwarmSummary | null,
+  ) => void;
   setSession: Dispatch<SetStateAction<SessionSummary | null>>;
   setRunningStarts: Dispatch<SetStateAction<Map<string, number | null>>>;
   setError: Dispatch<SetStateAction<string>>;
@@ -77,6 +89,8 @@ export interface SessionStreamController {
   approvals: ApprovalEvent[];
   acpUsage: AcpUsage | null;
   acpConfigOptions: AcpConfigOption[];
+  swarmEvent: AgySwarmUpdateEvent | null;
+  swarmSnapshot: AgySwarmSnapshot | null;
   sessionLoading: boolean;
   claudeCapability: BoundCapabilityDescriptor | undefined;
   claudeDetail: ClaudeTranscriptDetail | null;
@@ -107,6 +121,7 @@ export function useSessionStream({
   markIndexedSessionRead,
   patchSessionSummary,
   patchSessionStatus,
+  patchSessionSwarmSummary,
   setSession,
   setRunningStarts,
   setError,
@@ -119,6 +134,8 @@ export function useSessionStream({
   const [approvals, setApprovals] = useState<ApprovalEvent[]>([]);
   const [acpUsage, setAcpUsage] = useState<AcpUsage | null>(null);
   const [acpConfigOptions, setAcpConfigOptions] = useState<AcpConfigOption[]>([]);
+  const [swarmEvent, setSwarmEvent] = useState<AgySwarmUpdateEvent | null>(null);
+  const [swarmSnapshot, setSwarmSnapshot] = useState<AgySwarmSnapshot | null>(null);
   const [claudeCapability, setClaudeCapability] = useState<
     BoundCapabilityDescriptor | undefined
   >(undefined);
@@ -141,6 +158,8 @@ export function useSessionStream({
       setStructure([]);
       store.reset([]);
       setApprovals([]);
+      setSwarmEvent(null);
+      setSwarmSnapshot(null);
       setStreamPhase('stopped');
       setClaudeDetail(null);
       setClaudeSetup(null);
@@ -168,6 +187,8 @@ export function useSessionStream({
     setApprovals([]);
     setAcpUsage(null);
     setAcpConfigOptions([]);
+    setSwarmEvent(null);
+    setSwarmSnapshot(null);
     setError('');
     if (claude) {
       setSessionLoading(true);
@@ -344,6 +365,17 @@ export function useSessionStream({
           if (options) setAcpConfigOptions(options);
           return;
         }
+        if (event === 'swarm_update') {
+          const update = readAgySwarmUpdateEvent(data);
+          if (!update) return;
+          setSwarmEvent(update);
+          setSwarmSnapshot((current) => applyAgySwarmUpdate(current, update));
+          setSession((current) =>
+            current ? { ...current, swarmSummary: update.summary } : current,
+          );
+          patchSessionSwarmSummary?.(hostId, sessionId, update.summary);
+          return;
+        }
         if (event === 'approval') {
           const approval = readApprovalEvent(data);
           if (!approval) return;
@@ -473,6 +505,8 @@ export function useSessionStream({
     approvals,
     acpUsage,
     acpConfigOptions,
+    swarmEvent,
+    swarmSnapshot,
     sessionLoading,
     claudeCapability,
     claudeDetail,

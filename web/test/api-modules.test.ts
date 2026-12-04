@@ -16,6 +16,8 @@ import {
   streamPath,
 } from '../src/lib/api';
 import type {
+  AgySwarmSnapshot,
+  AgySwarmSummary,
   DelegationPlanRecord,
   Host,
   HostConfigInventory,
@@ -59,7 +61,7 @@ const EXPECTED_METHODS = [
   'services', 'createService', 'deleteService',
   'listTasks', 'taskOperations', 'sessionFailures', 'sessionActivity', 'sessions', 'indexedSessions',
   'mentionIndex', 'resolveMention', 'updateSessionState', 'agyConversations',
-  'agySession', 'agySend', 'agyInterrupt', 'agySetConfig', 'session', 'models', 'createSession',
+  'agySession', 'agySend', 'agyInterrupt', 'agySetConfig', 'getAgySwarm', 'session', 'models', 'createSession',
   'forkPreview', 'createConversationFork', 'conversationFork', 'sendMessage',
   'interrupt', 'decideApproval', 'requests',
   'projects', 'logicalProjects', 'workspaces', 'createProject', 'updateProject',
@@ -136,6 +138,8 @@ test('barrel still exports the domain types', () => {
   type Surface = [
     Host,
     SessionSummary,
+    AgySwarmSummary,
+    AgySwarmSnapshot,
     DelegationPlanRecord,
     MemoryIndexResponse,
     HostConfigInventory,

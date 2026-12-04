@@ -1,5 +1,7 @@
 import type {
   AgyConversation,
+  AgySwarmQueryOptions,
+  AgySwarmResponse,
   AcpConfigOption,
   ApprovalDecision,
   ConversationArchiveAncestor,
@@ -180,6 +182,25 @@ export const sessionsApi = {
     return request<{ configOptions: AcpConfigOption[] }>(
       `/hosts/${encodeURIComponent(hostId)}/agy/conversations/${encodeURIComponent(cid)}/config`,
       jsonBody({ configId, value }),
+    );
+  },
+
+  async getAgySwarm(
+    hostId: string,
+    conversationId: string,
+    options: AgySwarmQueryOptions = {},
+  ): Promise<AgySwarmResponse> {
+    const cid = conversationId.replace(/^agy:/, '');
+    const query = new URLSearchParams();
+    if (options.sinceSeq !== undefined) query.set('sinceSeq', String(options.sinceSeq));
+    if (options.limit !== undefined) query.set('limit', String(options.limit));
+    if (options.includePlan !== undefined) {
+      query.set('includePlan', options.includePlan ? '1' : '0');
+    }
+    if (options.refresh) query.set('refresh', '1');
+    const suffix = query.size > 0 ? `?${query.toString()}` : '';
+    return request<AgySwarmResponse>(
+      `/hosts/${encodeURIComponent(hostId)}/agy/conversations/${encodeURIComponent(cid)}/swarm${suffix}`,
     );
   },
 

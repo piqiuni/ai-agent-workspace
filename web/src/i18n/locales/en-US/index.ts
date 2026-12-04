@@ -8,6 +8,7 @@ import { rail } from './rail';
 import { sessionRelations } from './sessionRelations';
 import { settings } from './settings';
 import { shell } from './shell';
+import { swarm } from './swarm';
 import { workspace } from './workspace';
 
 export const enUS: Catalog = {
@@ -19,6 +20,7 @@ export const enUS: Catalog = {
   ...rail,
   ...sessionRelations,
   ...shell,
+  ...swarm,
   ...workspace,
   ...settings,
 };
