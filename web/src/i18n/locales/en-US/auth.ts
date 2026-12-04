@@ -1,10 +1,10 @@
 export const auth = {
-  'auth.login.brand': 'AI Agent Workspace',
+  'auth.login.brand': 'Sovrel',
   'auth.login.username': 'Username',
   'auth.login.password': 'Password',
   'auth.login.submit': 'Sign in',
   'auth.login.failed': 'Sign in failed',
-  'auth.setup.brand': 'Set up AI Agent Workspace',
+  'auth.setup.brand': 'Set up Sovrel',
   'auth.setup.adminUsername': 'Administrator username',
   'auth.setup.password': 'Password',
   'auth.setup.confirmPassword': 'Confirm password',

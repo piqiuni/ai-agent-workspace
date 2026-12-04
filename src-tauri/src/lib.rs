@@ -56,7 +56,7 @@ fn show_main(app: &tauri::AppHandle) {
 fn install_tray(app: &mut tauri::App) -> tauri::Result<()> {
     let inbox = MenuItem::with_id(app, INBOX_MENU_ID, "Approval inbox", true, None::<&str>)?;
     let activity = MenuItem::with_id(app, ACTIVITY_MENU_ID, "Activity", true, None::<&str>)?;
-    let open = MenuItem::with_id(app, "open", "Open AI Agent Workspace", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Open Sovrel", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&inbox, &activity, &open, &quit])?;
 

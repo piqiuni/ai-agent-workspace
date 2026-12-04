@@ -116,7 +116,7 @@ try {
 
   const setup = page.locator(".login-card");
   await setup.waitFor();
-  assert.match(await setup.locator(".login-mark").innerText(), /Set up AI Agent Workspace/);
+  assert.match(await setup.locator(".login-mark").innerText(), /Set up Sovrel/);
   assert.equal(await setup.locator(".button--accent").count(), 1);
   const setupContrast = await disabledPrimary(page, "Create administrator");
   await snapshot(page, "setup-1440");
@@ -134,7 +134,7 @@ try {
   await page.reload();
   const login = page.locator(".login-card");
   await login.waitFor();
-  assert.equal(await login.locator(".login-mark").innerText(), "AI Agent Workspace");
+  assert.equal(await login.locator(".login-mark").innerText(), "Sovrel");
   assert.equal(await login.locator(".button--accent").count(), 1);
   const loginContrast = await disabledPrimary(page, "Sign in");
   await snapshot(page, "login-1440");

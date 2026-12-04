@@ -116,7 +116,7 @@ function onboardingMarkup(): string {
 
 function desktopMarkup(): string {
   return `
-    <title>AI Agent Workspace</title>
+    <title>Sovrel</title>
     <div class="console" style="--rail-width:272px">
       ${railMarkup()}
       <div class="pane-splitter pane-splitter--rail"></div>
@@ -170,7 +170,7 @@ test('the shipped UI keeps one Settings entry and no duplicate approval icon', a
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 
     await page.setContent(`<style>${styles}</style>${desktopMarkup()}`);
-    assert.equal(await page.title(), 'AI Agent Workspace');
+    assert.equal(await page.title(), 'Sovrel');
     assert.equal(
       await page.locator('.rail-top [title^="Approval inbox"]').count(),
       0,
@@ -220,7 +220,7 @@ test('the shipped UI keeps one Settings entry and no duplicate approval icon', a
     const mobilePage = await browser.newPage({ viewport: { width: 390, height: 844 } });
     await mobilePage.setContent(`
       <style>${styles}</style>
-      <title>AI Agent Workspace</title>
+      <title>Sovrel</title>
       <div class="console">
         ${railMarkup()}
         <main class="workbench">
@@ -228,7 +228,7 @@ test('the shipped UI keeps one Settings entry and no duplicate approval icon', a
           <div class="workbench-empty">${onboardingMarkup()}</div>
         </main>
       </div>`);
-    assert.equal(await mobilePage.title(), 'AI Agent Workspace');
+    assert.equal(await mobilePage.title(), 'Sovrel');
     assert.equal(
       await mobilePage.locator('.workspace-header [title="Settings"]').count(),
       1,

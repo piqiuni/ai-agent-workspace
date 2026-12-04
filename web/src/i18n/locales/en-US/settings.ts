@@ -170,7 +170,7 @@ export const settings = {
   'settings.projects.workspaceParent': 'New workspace parent',
   'settings.diagnostics.phase': '{value}',
   'settings.diagnostics.nativeUnavailable': 'Native app commands are unavailable in the browser preview.',
-  'settings.diagnostics.quitConfirm': 'Quit AI Agent Workspace? The local Gateway will stop and this window will close.',
+  'settings.diagnostics.quitConfirm': 'Quit Sovrel? The local Gateway will stop and this window will close.',
   'settings.security.noGrant': 'no grant',
   'settings.security.readOnly': 'read-only',
   'settings.security.reviewOnly': 'review-only',

@@ -18,7 +18,7 @@ const MIN_HEALTH_TIMEOUT_MS = 5_000;
 const MAX_HEALTH_TIMEOUT_MS = 120_000;
 const EXTRACT_TIMEOUT_MS = 240_000;
 const USER_GATEWAY_PORT = 8060;
-const APP_DIR_NAME = "AI Agent Workspace";
+const APP_DIR_NAME = "Sovrel";
 const SHA256_PATTERN = /^[a-f0-9]{64}$/i;
 const STABLE_VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
@@ -207,7 +207,7 @@ export function authenticodeSignature(packagePath) {
 export function listAppProcesses() {
   const script = [
     `$items = @(Get-Process -ErrorAction SilentlyContinue |`,
-    `  Where-Object { $_.ProcessName -like '*ai-agent*' -or $_.ProcessName -like '*AI Agent*' } |`,
+    `  Where-Object { $_.ProcessName -like '*ai-agent*' -or $_.ProcessName -like '*AI Agent*' -or $_.ProcessName -like '*Sovrel*' } |`,
     `  ForEach-Object { [pscustomobject]@{ id = $_.Id; name = $_.ProcessName; path = $_.Path } })`,
     `ConvertTo-Json -InputObject $items -Compress -Depth 3`,
   ].join("\n");

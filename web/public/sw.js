@@ -1,5 +1,5 @@
 /*
- * AI Agent Workspace installable shell.
+ * Sovrel installable shell.
  *
  * Only the application shell and static build assets belong in this cache.
  * API, service preview, auth, SSE, WebSocket and media requests are never
@@ -22,11 +22,11 @@ const OFFLINE_HTML = `<!doctype html>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#0f1114" />
-    <title>AI Agent Workspace is offline</title>
+    <title>Sovrel is offline</title>
   </head>
   <body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#0f1114;color:#eef1f4;font:14px/1.5 'Segoe UI',sans-serif">
     <main style="max-width:420px;padding:24px;text-align:center">
-      <h1 style="margin:0 0 8px;font-size:16px">AI Agent Workspace is offline</h1>
+      <h1 style="margin:0 0 8px;font-size:16px">Sovrel is offline</h1>
       <p style="margin:0;color:#c8ced4">The Gateway is unreachable. Reconnect to the Gateway, then reload this page. No cached session or approval data is being shown.</p>
     </main>
   </body>

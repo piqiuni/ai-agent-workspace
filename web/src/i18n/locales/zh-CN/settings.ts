@@ -170,7 +170,7 @@ export const settings = {
   'settings.projects.workspaceParent': '新工作区父级',
   'settings.diagnostics.phase': '{value}',
   'settings.diagnostics.nativeUnavailable': '浏览器预览中无法使用原生应用命令。',
-  'settings.diagnostics.quitConfirm': '退出 AI Agent Workspace？本地 Gateway 将停止，此窗口将关闭。',
+  'settings.diagnostics.quitConfirm': '退出 Sovrel？本地 Gateway 将停止，此窗口将关闭。',
   'settings.security.noGrant': '无授权',
   'settings.security.readOnly': '只读',
   'settings.security.reviewOnly': '仅审阅',
