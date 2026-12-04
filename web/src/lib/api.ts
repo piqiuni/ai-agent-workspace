@@ -38,11 +38,15 @@ import { terminalApi } from './api/terminal';
 import { workersApi } from './api/workers';
 
 type DevicesApi = typeof import('./api/devices').devicesApi;
+type ProfilesApi = typeof import('./api/profiles').profilesApi;
 
 // Device pairing is settings-only. Keep the public barrel stable while loading
 // its endpoints and implementation only when the lazy settings UI calls them.
 const loadDevicesApi = async (): Promise<DevicesApi> =>
   (await import('./api/devices')).devicesApi;
+
+const loadProfilesApi = async (): Promise<ProfilesApi> =>
+  (await import('./api/profiles')).profilesApi;
 
 const lazyDevicesApi: DevicesApi = {
   devicePairing: (...args) =>
@@ -61,9 +65,31 @@ const lazyDevicesApi: DevicesApi = {
     loadDevicesApi().then((devices) => devices.revokeDevice(...args)),
 };
 
+const lazyProfilesApi: ProfilesApi = {
+  profiles: (...args) =>
+    loadProfilesApi().then((profiles) => profiles.profiles(...args)),
+  profile: (...args) =>
+    loadProfilesApi().then((profiles) => profiles.profile(...args)),
+  createProfile: (...args) =>
+    loadProfilesApi().then((profiles) => profiles.createProfile(...args)),
+  updateProfile: (...args) =>
+    loadProfilesApi().then((profiles) => profiles.updateProfile(...args)),
+  deleteProfile: (...args) =>
+    loadProfilesApi().then((profiles) => profiles.deleteProfile(...args)),
+  bindProfileHost: (...args) =>
+    loadProfilesApi().then((profiles) => profiles.bindProfileHost(...args)),
+  unbindProfileHost: (...args) =>
+    loadProfilesApi().then((profiles) => profiles.unbindProfileHost(...args)),
+  secretBundles: (...args) =>
+    loadProfilesApi().then((profiles) => profiles.secretBundles(...args)),
+  secretBundle: (...args) =>
+    loadProfilesApi().then((profiles) => profiles.secretBundle(...args)),
+};
+
 export const api = {
   ...authApi,
   ...lazyDevicesApi,
+  ...lazyProfilesApi,
   ...delegationsApi,
   ...hostsApi,
   ...providersApi,

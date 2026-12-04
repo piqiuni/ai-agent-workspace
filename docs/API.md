@@ -1658,3 +1658,82 @@ problem instead of treating the scan as successfully empty. Only
 `connected: true` together with `hostStatus: "online"` is a successful scan;
 when `connected` is false the request array must not be shown, and an
 `online` label without a live connection is reported as `unknown`.
+
+## ProfileV1 and SecretBundle v1 (WP11, ADR 0024)
+
+All `/api/profiles*` and `/api/secret-bundles*` responses set
+`Cache-Control: no-store`.
+
+### Independent ProfileV1 CRUD and Host bindings
+
+ProfileV1 entities carry independent opaque IDs (`profile:v1:<uuid-v4>`),
+monotonic integer `revision` values starting at `1`, and domain-separated
+canonical SHA-256 `digest` values (`ai-agent-workspace/profile-v1-digest/v1\0`).
+Deleting a Host cascades only its `profile_host_bindings` rows and never deletes
+the Profile. All routes require an authenticated owner session (`requireUser`),
+and mutating routes enforce `csrfProtection`.
+
+- `GET /api/profiles`: lists the current owner's `ProfileV1` records, including
+  `syncable`, `reference`, redacted `unknownFields`, `pathDeclarations` (every
+  `workspacePaths` entry remains `status: "unresolved"` per ADR 0009), and
+  `hostBindings`.
+- `POST /api/profiles`: creates a new `ProfileV1` (`revision: 1`). Enforces the
+  ADR 0024 four-tier fail-closed field whitelist: only `syncable` and
+  `reference` fields are accepted; any `local-only` or `authorization` key (or
+  plaintext credential value pattern) is rejected with `400
+  profile_forbidden_field`. Unrecognized non-sensitive keys are retained only as
+  redacted `{ field, valueType, classification: "unknown" }` descriptors and are
+  never promoted to `syncable`.
+- `GET /api/profiles/:id`: returns one owner `ProfileV1` with its bindings
+  (`404 profile_not_found` if absent or owned by another user).
+- `PUT /api/profiles/:id`: updates a `ProfileV1` inside a SQLite immediate
+  transaction. Requires a positive integer `expectedRevision` (missing/invalid
+  returns `400 profile_expected_revision_required`) and optionally accepts
+  `expectedDigest`. Identical content returns `200 { profile, unchanged: true }`
+  (with `converged: true` when content already converged on a newer revision).
+  Stale `expectedRevision` with diverging content (or mismatched
+  `expectedDigest`) is rejected with `409 profile_revision_conflict` and
+  `conflict: { profileId, expectedRevision, currentRevision, currentDigest,
+  incomingDigest, resolution: "explicit_user_choice_required" }` — last-writer-wins
+  is prohibited.
+- `DELETE /api/profiles/:id`: deletes the `ProfileV1` and its bindings without
+  modifying any Host.
+- `POST /api/profiles/:id/bindings`: explicitly binds `{ hostId }` owned by the
+  same user, recording `boundRevision` and `boundAt`.
+- `DELETE /api/profiles/:id/bindings/:hostId`: unbinds the Host without deleting
+  the Profile or Host.
+
+### Zero-knowledge SecretBundle v1 endpoints
+
+SecretBundle v1 (`sb:v1:<uuid-v4>`) encrypts payloads client-side with
+`AES-256-GCM` (detached 16-byte tag, per-bundle random CEK) and wraps the CEK
+per approved, non-revoked recipient device using
+`X25519 + HKDF-SHA256 + AES-256-GCM`. Hub never receives or stores plaintext
+secrets, CEKs, KEKs, or device private keys.
+
+- `GET /api/secret-bundles` (`requireUser`, optional `?scopeType=...&scopeId=...`)
+  and `GET /api/secret-bundles/:bundleId` (`requireUser`): owner read-only
+  metadata views (`bundleId`, `scopeType`, `scopeId`, `currentRevision`,
+  `currentKeyEpoch`, `senderDeviceId`, `senderKeyFingerprint`, `recipientCount`,
+  digests, timestamps, recipient device IDs/epochs). Never returns `ciphertext`,
+  `wrappedKey`, `payloadNonce`, or raw signatures.
+- `POST /api/secret-bundles`: device-signed (`secret-bundle-manifest/v1` Ed25519
+  transcript; no `ch_session` cookie). Rejects any plaintext-like key with `400
+  secret_bundle_plaintext_rejected`, verifies sender and every recipient device
+  is `active` with matching active `key_epoch` and active `device_grants` for
+  `(scopeType, scopeId)`, enforces +-10m clock skew and 24h persistent replay
+  protection (`409 secret_bundle_replay`), and appends a redacted
+  `secret_bundle_create` (or `secret_bundle_rejected`) row to `device_audit`.
+- `POST /api/secret-bundles/:bundleId/rekey`: device-signed CEK rotation.
+  Requires `expectedRevision` (`409 secret_bundle_revision_conflict` on
+  mismatch), increments `revision` and `keyEpoch`, excludes revoked devices, and
+  appends `secret_bundle_rekey` to `device_audit`.
+- `GET /api/secret-bundles/:bundleId/envelope` (`?revision=<n>` optional):
+  device-signed fetch using `x-device-id`, `x-device-signature`
+  (`secret-bundle-fetch/v1`), `x-device-nonce`, and `x-device-issued-at`
+  headers. Verifies active device, active scope grant, 24h replay window, and
+  recipient membership; returns only the requesting device's own `wrappedKey`
+  (never another device's wrap) and appends `secret_bundle_fetch` to
+  `device_audit`. Revoking a device (`POST /api/auth/devices/:id/revoke`)
+  immediately blocks future envelope reads and rekey inclusion, but cannot erase
+  copies already downloaded locally.

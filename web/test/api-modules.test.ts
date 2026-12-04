@@ -22,6 +22,8 @@ import type {
   Host,
   HostConfigInventory,
   MemoryIndexResponse,
+  OwnerSecretBundleSummary,
+  ProfileV1,
   ProviderCapabilityDescriptor,
   RemoteEntryDescriptor,
   SessionSummary,
@@ -33,6 +35,7 @@ import { delegationsApi } from '../src/lib/api/delegations';
 import { hostsApi } from '../src/lib/api/hosts';
 import { mediaApi } from '../src/lib/api/media';
 import { memoryApi } from '../src/lib/api/memory';
+import { profilesApi } from '../src/lib/api/profiles';
 import { projectsApi } from '../src/lib/api/projects';
 import { providersApi } from '../src/lib/api/providers';
 import { servicesApi } from '../src/lib/api/services';
@@ -44,6 +47,8 @@ import { workersApi } from '../src/lib/api/workers';
 const EXPECTED_METHODS = [
   'me', 'remoteEntry', 'devicePairing', 'createDevicePairingIntent', 'setupStatus',
   'devicePairingRequests', 'approveDevicePairingRequest', 'denyDevicePairingRequest', 'devices', 'revokeDevice',
+  'profiles', 'profile', 'createProfile', 'updateProfile', 'deleteProfile',
+  'bindProfileHost', 'unbindProfileHost', 'secretBundles', 'secretBundle',
   'setup', 'login', 'logout', 'users', 'agents', 'createAgent', 'deleteAgent',
   'createUser', 'deleteUser', 'setUserPassword',
   'delegations', 'delegationReviews', 'delegationReviewController',
@@ -88,6 +93,7 @@ const MODULES = {
   hosts: hostsApi,
   media: mediaApi,
   memory: memoryApi,
+  profiles: profilesApi,
   projects: projectsApi,
   providers: providersApi,
   services: servicesApi,
@@ -142,6 +148,8 @@ test('barrel still exports the domain types', () => {
     AgySwarmSnapshot,
     DelegationPlanRecord,
     MemoryIndexResponse,
+    ProfileV1,
+    OwnerSecretBundleSummary,
     HostConfigInventory,
     ProviderCapabilityDescriptor,
     Workspace,

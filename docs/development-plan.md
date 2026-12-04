@@ -1238,13 +1238,13 @@ merge/push 与 source checkout 推进仍是人工 Git 操作，真实 Tier-2 仍
 
 **优先级：P3。依赖：WP4、设备身份与威胁模型确认。**
 
-- [ ] WP11.1 Profile、SecretRef 和 SecretBundle 分离；不复制整个 `~/.codex` 或 `~/.claude`。
-- [ ] WP11.2 设备配对、密钥轮换、端到端加密、按 Provider/Host 授权和撤销。
+- [x] WP11.1 Profile、SecretRef 和 SecretBundle 分离；不复制整个 `~/.codex` 或 `~/.claude`（ADR 0024 + Issue #54：独立 `profile:v1:<uuid>` 实体、`profiles` / `profile_host_bindings` 解耦存储、四级 fail-closed 字段白名单、`unknown` 脱敏保留、ADR 0009 路径 `unresolved` 声明与 `409 profile_revision_conflict` 显式冲突裁决）。
+- [x] WP11.2 设备配对、密钥轮换、端到端加密、按 Provider/Host/Profile 授权和撤销（ADR 0024 + Issue #55/#56：Node `node:crypto` 与 Rust `x25519-dalek` / `hkdf` / `aes-gcm` / `ed25519-dalek` 逐字节互通、`POST /api/secret-bundles` / `rekey` / `GET /envelope` 单设备 `wrappedKey` 隔离、24h 持久防重放、±10m 时钟门禁与撤销后即时拦截）。
 - [x] WP11.2a ADR 0016 设备身份合同：Ed25519/X25519 私钥只存 OS 密钥库，Hub 只存
   公钥/fingerprint；单次 code 只创建 pending request，owner 按 fingerprint+scope
-  显式批准；Tauri IPC 仅 loopback；D0/D1 切片，不含 SecretBundle。代码未实现。
-- [ ] WP11.3 Hub 只存密文；明文不落日志、不进入 Project Board、不写进 Markdown。
-- [ ] WP11.4 先实现显式导入/授权，默认同步策略由 ADR 确认。
+  显式批准；Tauri IPC 仅 loopback；D0/D1 已实现。
+- [x] WP11.3 Hub 只存密文；明文不落日志、不进入 Project Board、不写进 Markdown（Issue #55/#56：服务端零知识密文存储与明文键名 `400 secret_bundle_plaintext_rejected` 拦截；`device_audit` 全脱敏只追加；Rust 本地解封立即 `zeroize` 密钥材料且私钥永不离开 Rust 进程）。
+- [x] WP11.4 先实现显式导入/授权，默认同步策略由 ADR 确认（ADR 0024 + Issue #56/#57：默认关闭自动同步；Tauri 专用 `device-identity` loopback `http://127.0.0.1:8060` capability + 双层 origin 校验 + OS 原生默认取消确认框；Nodes & Remote 懒加载界面提供 `NodesProfilesSection` 与 `NodesSecretBundlesSection`，含 `409` 显式冲突对比、非原生降级置灰、撤销本地副本边界声明、`keysOnly=true` 默认解封校验与脱敏审计展示）。
 - [x] WP11.4a 只读配置 inventory：Host 暴露 `configRevision`（`updated_at`）；
   `GET /api/hosts/:id/config/inventory` 返回字段分级、路径引用状态、缓存 probe
   与未知字段；默认零 stat/零 SSH/不读 auth.json，`validate=1` 才做有界只读检查。
@@ -1256,7 +1256,7 @@ merge/push 与 source checkout 推进仍是人工 Git 操作，真实 Tier-2 仍
   不复制 token、不返回原始 stderr/路径。Settings → Environments 显示矩阵和
   显式 Refresh。
 
-**验收：**撤销设备后不能解封新密文；同步内容和目标 Host 对用户可见；有审计记录。
+**WP11 收口验收结果（2026-12-04，ADR 0024，Issue #12 / #54 / #55 / #56 / #57）：**撤销设备后立即阻断后续拉取与新封装并在 UI 显式声明无法擦除本地已下载副本（提示轮换上游凭据并 Rekey）；ProfileV1 同步字段与绑定 Host 对用户完全可见且禁止 LWW；所有创建/拉取/Rekey/拒绝事件均记录脱敏 `device_audit`。
 
 ## WP12 · Rust 核心渐进迁移
 
@@ -1300,7 +1300,7 @@ UI、API 契约测试和 Provider capability 梳理可以并行；跨机器引�
 
 截至 2026-12-04 的真实状态：
 
-1. 已完成：WP2、WP2.7、WP3.7、WP5（工程级）、WP6、WP8.8、WP9、WP10 Done；WP5.2d D0 持久配对 intent/request、D1 设备授权与 Rust device identity Done。M1/M2/M3 继续 In Progress，关闭门禁以真机验收为主，不阻塞后续工程切片。
+1. 已完成：WP2、WP2.7、WP3.7、WP5（工程级）、WP6、WP8.8、WP8.9、WP9、WP10、WP11（工程级，Issue #12 / #54 / #55 / #56 / #57）Done；WP5.2d D0 持久配对 intent/request、D1 设备授权与 Rust device identity Done。M1/M2 继续 In Progress（真机验收门禁），M3 工程级 Done，M4 WP11 工程级 Done（剩余 WP12/WP13）。
 2. WP6.3 Done：ADR 0022 Option A 被接受，不提供通用任务重试。`offline`/`outcome_unknown` 负向回归、任务读取零写/零 RPC 和 API/UI `allowedActions` 已验收。
 3. WP6.4 Done：保留只读 Diff 与人工确认 preflight；`executionAuthority: none`，无 merge/apply 按钮或写路由。真实 human-confirmed merge/apply 仍属 ADR 0019 未开放的后续边界。
 4. WP9 Done（Issue #10）：Worktree 双 Worker、Diff、原子清理、不可变审查快照、候选分支与依赖调度已验收；ADR 0019 边界保持，真实 merge/push 仍由人工 Git 执行。WP8（Issue #9）已收口，残项转入 WP8.9（Issue #21 / 子 Issue #23/#24/#27）。WP5（Issue #6）工程级 Done，设备配对 D1 与 Rust device identity 已收口。

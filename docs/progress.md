@@ -8,7 +8,7 @@
 | M1 · Windows 桌面核心 | In Progress | WP2.6 Done、WP2.7 Done、WP3 Done（工程/合同级）；Tauri 壳、Gateway sidecar、真实桌面首启与 0.1.30 安装态验收通过。关闭门禁只剩注册式安装/升级/卸载、全新用户/VM、真实 TUI paste 与签名包的现场验收；这些验收不阻塞工程继续推进。 |
 | M2 · Gateway 与远程入口 | In Progress | WP3.7 Done、WP4 Done（工程/合同级）、WP5 Done（工程级）、WP6 Done；SSH Host、服务代理、审批收件箱、遥测、设备配对 D0/D1、Rust device identity、owner UI 与 PWA 壳已落地。关闭门禁只剩真实手机/PWA 远程会话、HTTPS 隧道/TLS、真实 Tier-2 与真实外部模型验收；WP6 已明确无通用 retry、无 merge/apply 权限。 |
 | M3 · 跨 CLI 编排 | Done（工程级） | WP8.8 Done，WP8.9 Done（Issue #21 / #23 / #24 / #27），WP9 Done，WP10 Done；只读 `@`、委派审查/队列投影、runtime 合同、CLI plan entry、持久摘要回注、只读轮次投影、WP8.9.1 受信任 issuer、WP8.9.2 生产 capability publisher、WP8.9.3 有限轮次控制器/主 Agent 汇总与前端轮次控制收口已全部落地。关闭门禁仅剩真实主机的低频多机隔离现场验收。 |
-| M4 · 跨平台与加固 | Backlog | 跨平台发布、密钥同步与可靠升级尚未开始。 |
+| M4 · 跨平台与加固 | In Progress | WP11（ProfileV1 实体、SecretBundle v1 端到端加密与前端显式管理/审计，Issue #12 / #54–#57）工程级完成；WP12 Rust 渐进迁移与 WP13 多平台发布加固待推进。 |
 
 - 当前实现事实：WP2、WP2.7、WP3（工程/合同级）、WP3.7、WP4（工程/合同级）、WP5（工程级）、WP8.8、WP8.9（Issue #21/#23/#24/#27）、WP9、WP10、WP6 Done；WP5.2d D0/D1 Done。WP8.1b CLI plan entry、WP8.2 durable summary return、WP8.3d trust hardening、WP8.6c 只读轮次投影、WP8.9.1/2/3 全部完成（M3 工程主线收口）。ADR 0022 Option A 已接受（无通用 retry）。ADR 0019 边界：人工审查 → 快照确认 → 候选分支 → 显式放弃/清理；真实 merge/push 仍由人工 Git 执行。
 - 回归基线：自动发现 153 个测试文件，`npm test` 990/990；typecheck、build（主 chunk 250.52 kB）、`cargo test --lib`（50 passed/1 ignored）通过；未构建安装包/MSI/NSIS。
@@ -29,6 +29,13 @@
 - 签名安装包及签名后的安装态验收。
 
 ## 最近进度
+
+- 2026-12-04 WP11 SecretBundle 与配置同步全量收口（Issue #57，Refs #12；含前置 #54/#55/#56）：
+  - **Wave 1 后端与桌面加密基座（#54 / #55 / #56）**：冻结 ADR 0024 契约并落地 `ProfileV1` 独立实体与四级白名单（`profiles` / `profile_host_bindings`、`409 profile_revision_conflict`）、零知识 `SecretBundle v1` 服务端密文库与 grant/防重放/脱敏审计门禁（`/api/secret-bundles*`），以及 Rust Tauri loopback-only 加密与 OS 原生确认 IPC（`secret_bundle_seal_upload` / `secret_bundle_fetch_unseal`，与 Node 跨语言 Golden Test Vector 逐字节一致）。
+  - **Wave 2 前端 API、受控 IPC 与 Sovrel UI v2（#57）**：
+    - 新增 `web/src/lib/api/types/profiles.ts` 与懒加载 `web/src/lib/api/profiles.ts`（覆盖 `/api/profiles*` CRUD/绑定与 `/api/secret-bundles*` Owner 只读元信息，强类型解析 `409 profile_revision_conflict`）；扩展 `web/src/lib/desktop.ts` 的 `desktopBridge.secretBundle.{isSupported,sealUpload,fetchUnseal}`（非原生壳或非 `http://127.0.0.1:8060` loopback 稳定返回结构化 `unsupported`，绝不抛未捕获异常）。
+    - 在懒加载 ③ `NodesRemoteView.tsx` 挂入 `NodesProfilesSection.tsx` 与 `NodesSecretBundlesSection.tsx`（辅以纯模型 `web/src/lib/wp11ProfilesModel.ts` 与纯主题变量样式 `web/src/styles/components/34-wp11-sync.css`）：提供独立 `profile:v1:<uuid>` 管理、四级字段边界提示、显式 Host 绑定/解绑与 ADR 0009 `unresolved` 路径提示、未知字段 `unknown` 诊断、`409` 版本冲突逐字段对比与显式选择（严禁静默 LWW）；提供 Owner 只读加密包元信息列表、安全与撤销边界显式声明、受控 loopback 封包/Rekey/仅键名校验解封入口（默认 `keysOnly=true`，提交/取消/卸载即清空敏感输入）与脱敏 `device_audit` 事件视图。
+    - 补齐 `zh-CN`/`en-US` 双语懒加载词库（`wp11Sync`），新增 `web/test/wp11-profiles-ui.test.ts` 并同步更新 `web/test/api-modules.test.ts`、`docs/API.md`、`docs/development-plan.md` 与 `docs/progress.md`。
 
 - 2026-12-04 Wave C AGY Swarm 可视化与 `TranscriptItem.tsx` 拆分（Issue #43，Refs #35）：
   - **API 客户端与纯视图模型**：在 `web/src/lib/api/` 补齐 `AgySwarm*` DTO、`SessionSummary.swarmSummary` 与 `api.getAgySwarm(hostId, conversationId, opts?)`；新增纯视图模型 `web/src/lib/agySwarmModel.ts`（<=450 行）处理 `swarm_update` SSE 增量合并、`swarm_wait` 静默期判定、消息板 `@mention`/`[done]`/`[stall]`/`#seq` 词法高亮与筛选、以及 5 类 Swarm/Subagent 工具调用摘要提取。
