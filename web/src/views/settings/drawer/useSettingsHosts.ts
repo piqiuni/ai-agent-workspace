@@ -1,0 +1,192 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  api,
+  type Host,
+  type HostProviderAuthMatrix,
+  type HostTelemetry,
+  type ProbeResult,
+} from '../../../lib/api';
+import {
+  batchItems,
+  environmentCounts,
+  telemetryTargets,
+} from '../../../lib/environmentsSummary';
+import {
+  overlayHosts,
+  reconcileHostOverlay,
+  recordHostOverlay,
+  type HostOverlay,
+} from '../../../lib/hostOverlay';
+import { providerAuthTargets } from '../../../lib/providerAuth';
+import type { Translator } from '../../../i18n/store';
+import { messageOf } from './helpers';
+
+export function useSettingsHosts({
+  hosts,
+  onSetHostEnabled,
+  setBusy,
+  setError,
+  t,
+}: {
+  hosts: Host[];
+  onSetHostEnabled: (host: Host, enabled: boolean) => Promise<Host>;
+  setBusy: (busy: boolean) => void;
+  setError: (error: string) => void;
+  t: Translator['t'];
+}) {
+  const [telemetry, setTelemetry] = useState<Record<string, HostTelemetry | null>>({});
+  const [probes, setProbes] = useState<Record<string, ProbeResult>>({});
+  const [samplingResources, setSamplingResources] = useState(false);
+  const [probeBusyId, setProbeBusyId] = useState<string | null>(null);
+  const [providerAuth, setProviderAuth] = useState<HostProviderAuthMatrix | null>(null);
+  const [providerAuthBusy, setProviderAuthBusy] = useState(false);
+  const [providerAuthError, setProviderAuthError] = useState('');
+  // Probe and toggle results replace the prop snapshot they were based on.
+  const [hostOverlay, setHostOverlay] = useState<HostOverlay>({});
+  // A later sample supersedes an older one; stale batches never overwrite rows.
+  const resourceRun = useRef(0);
+  const displayHosts = overlayHosts(hosts, hostOverlay);
+  const hostCounts = environmentCounts(displayHosts);
+
+  // A parent revision wins over a probe result recorded against older props.
+  useEffect(() => {
+    setHostOverlay((current) => reconcileHostOverlay(hosts, current));
+  }, [hosts]);
+
+  // Passive read: this loads the Gateway's cached CLI results and never asks a
+  // Host to run anything. Refresh is a separate, explicit action.
+  useEffect(() => {
+    let active = true;
+    setProviderAuthBusy(true);
+    setProviderAuthError('');
+    void api
+      .hostProviderAuth()
+      .then((matrix) => {
+        if (active) setProviderAuth(matrix);
+      })
+      .catch((cause: unknown) => {
+        if (active) {
+          setProviderAuthError(messageOf(cause, t('settings.error.loadProviderAuth')));
+        }
+      })
+      .finally(() => {
+        if (active) setProviderAuthBusy(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [hosts.map((host) => `${host.id}:${host.configRevision ?? ''}`).join(',')]);
+
+  const refreshProviderAuth = async (hostIds?: string[]) => {
+    const targets = providerAuthTargets(providerAuth, hostIds);
+    if (targets.length === 0 || providerAuthBusy) return;
+    setProviderAuthBusy(true);
+    setProviderAuthError('');
+    try {
+      await api.refreshHostProviderAuth(targets);
+      setProviderAuth(await api.hostProviderAuth());
+    } catch (cause) {
+      setProviderAuthError(messageOf(cause, t('settings.error.refreshProviderAuth')));
+    } finally {
+      setProviderAuthBusy(false);
+    }
+  };
+
+  const toggleHost = async (base: Host, host: Host) => {
+    setBusy(true);
+    setError('');
+    try {
+      const updated = await onSetHostEnabled(host, host.enabled === false);
+      setHostOverlay((current) => recordHostOverlay(current, base, updated));
+      if (updated.enabled !== false) {
+        try {
+          const sample = await api.hostTelemetry(updated.id);
+          setTelemetry((current) => ({ ...current, [updated.id]: sample.telemetry }));
+        } catch {
+          setTelemetry((current) => ({ ...current, [updated.id]: null }));
+        }
+      }
+      try {
+        setProviderAuth(await api.hostProviderAuth());
+      } catch {
+        // The next drawer open retries the passive matrix; the toggle itself
+        // already succeeded.
+      }
+    } catch (cause) {
+      setError(messageOf(cause, t('settings.error.updateHost', { name: host.name })));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sampleResources = async () => {
+    const run = ++resourceRun.current;
+    setSamplingResources(true);
+    try {
+      for (const group of batchItems(telemetryTargets(displayHosts), 2)) {
+        const results = await Promise.all(
+          group.map(async (id): Promise<[string, HostTelemetry | null]> => {
+            try {
+              return [id, (await api.hostTelemetry(id)).telemetry];
+            } catch {
+              return [id, null];
+            }
+          }),
+        );
+        if (run !== resourceRun.current) return;
+        setTelemetry((known) => {
+          const next = { ...known };
+          for (const [id, sample] of results) next[id] = sample;
+          return next;
+        });
+      }
+    } finally {
+      if (run === resourceRun.current) setSamplingResources(false);
+    }
+  };
+
+  const probeHost = async (base: Host, host: Host) => {
+    if (probeBusyId || host.enabled === false) return;
+    setProbeBusyId(host.id);
+    setError('');
+    try {
+      const result = await api.probeHost(host.id);
+      setProbes((current) => ({ ...current, [host.id]: result }));
+      try {
+        const refreshed = await api.hosts();
+        const resolved = refreshed.hosts.find((entry) => entry.id === base.id);
+        if (resolved) {
+          setHostOverlay((current) => recordHostOverlay(current, base, resolved));
+        }
+      } catch {
+        // The probe result stays visible even if the host list refresh fails.
+      }
+      try {
+        const sample = await api.hostTelemetry(host.id);
+        setTelemetry((current) => ({ ...current, [host.id]: sample.telemetry }));
+      } catch {
+        setTelemetry((current) => ({ ...current, [host.id]: null }));
+      }
+    } catch (cause) {
+      setError(messageOf(cause, t('settings.error.probeHost', { name: host.name })));
+    } finally {
+      setProbeBusyId(null);
+    }
+  };
+
+  return {
+    displayHosts,
+    hostCounts,
+    telemetry,
+    probes,
+    samplingResources,
+    probeBusyId,
+    providerAuth,
+    providerAuthBusy,
+    providerAuthError,
+    sampleResources,
+    toggleHost,
+    probeHost,
+    refreshProviderAuth,
+  };
+}
