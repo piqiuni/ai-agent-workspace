@@ -6,6 +6,7 @@ mod device_pairing;
 mod device_types;
 mod gateway;
 mod job;
+mod window_chrome;
 
 use attention::{ACTIVITY_EVENT_NAME, ACTIVITY_MENU_ID, AttentionState, INBOX_MENU_ID, TRAY_ID};
 use gateway::{GatewayState, GatewayStatus};
@@ -103,15 +104,21 @@ pub fn run() {
             show_main(app);
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(window_chrome::window_state_flags())
+                .build(),
+        )
         .manage(GatewayState::default())
         .manage(AttentionState::default())
+        .manage(window_chrome::WindowChromeTracker::default())
         .invoke_handler(tauri::generate_handler![
             gateway_status,
             restart_gateway,
             quit_app,
             open_logs_dir,
             hide_quick_compose,
+            window_chrome::window_chrome_state,
             attention::attention_snapshot,
             attention::set_attention_muted,
             attention::acknowledge_attention_completions,
@@ -130,6 +137,7 @@ pub fn run() {
                         .build(),
                 )?;
             }
+            window_chrome::configure_main_window(app);
             install_tray(app)?;
             let shortcut_result =
                 app.global_shortcut()
@@ -152,11 +160,15 @@ pub fn run() {
             attention::start_monitor(app.handle());
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 let _ = window.hide();
             }
+            WindowEvent::Resized(_) => {
+                window_chrome::handle_window_resized(window);
+            }
+            _ => {}
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

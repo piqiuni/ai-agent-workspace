@@ -58,10 +58,36 @@ export interface IssuedDelegationCapability {
   aclUnverified: boolean;
 }
 
+export interface DesktopWindowController {
+  minimize(): Promise<void>;
+  toggleMaximize(): Promise<void>;
+  close(): Promise<void>;
+  isMaximized(): Promise<boolean>;
+  subscribeMaximized(handler: (maximized: boolean) => void): Promise<() => void>;
+  startDragging(): Promise<void>;
+}
+
+export interface NativeWindowHandle {
+  minimize(): Promise<void>;
+  toggleMaximize(): Promise<void>;
+  close(): Promise<void>;
+  isMaximized(): Promise<boolean>;
+  startDragging(): Promise<void>;
+  onResized(handler: () => void): Promise<() => void>;
+}
+
+export type WindowEventListen = <T>(
+  event: string,
+  handler: (event: { payload: T }) => void,
+) => Promise<() => void>;
+
+export const WINDOW_MAXIMIZED_EVENT = 'window-maximized-changed';
+
 export interface DesktopBridge {
   storage: KeyValueStore;
   /** True only when the native Tauri shell owns this WebView. */
   hasNativeShell: boolean;
+  window?: DesktopWindowController;
   copyText(text: string): Promise<void>;
   openExternal(url: string): void;
   gatewayStatus?: () => Promise<GatewayStatus | null>;
@@ -88,11 +114,29 @@ export interface DesktopBridge {
   ) => Promise<IssuedDelegationCapability | null>;
 }
 
+export function createNoopWindowController(): DesktopWindowController {
+  return {
+    async minimize() {},
+    async toggleMaximize() {},
+    async close() {},
+    async isMaximized() {
+      return false;
+    },
+    async subscribeMaximized() {
+      return () => {};
+    },
+    async startDragging() {},
+  };
+}
+
+const noopWindowController = createNoopWindowController();
+
 export function createBrowserDesktopBridge(target?: Window): DesktopBridge {
   const browserWindow = target ?? (typeof window === 'undefined' ? undefined : window);
 
   return {
     hasNativeShell: false,
+    window: createNoopWindowController(),
     storage: {
       getItem(key) {
         return browserWindow?.localStorage.getItem(key) ?? null;
@@ -132,14 +176,145 @@ export type InvokeCommand = <T>(
   args?: Record<string, unknown>,
 ) => Promise<T>;
 
+export interface TauriWindowControllerOptions {
+  resolveWindow?: () => Promise<NativeWindowHandle>;
+  resolveListen?: () => Promise<WindowEventListen>;
+}
+
+async function defaultResolveWindow(): Promise<NativeWindowHandle> {
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  const current = getCurrentWindow();
+  return {
+    minimize: () => current.minimize(),
+    toggleMaximize: () => current.toggleMaximize(),
+    close: () => current.close(),
+    isMaximized: () => current.isMaximized(),
+    startDragging: () => current.startDragging(),
+    onResized: (handler) => current.onResized(() => handler()),
+  };
+}
+
+async function defaultResolveListen(): Promise<WindowEventListen> {
+  const { listen } = await import('@tauri-apps/api/event');
+  return (event, handler) =>
+    listen(event, (incoming) => handler({ payload: incoming.payload as never }));
+}
+
+export function createTauriWindowController(
+  options?: TauriWindowControllerOptions,
+): DesktopWindowController {
+  const resolveWindow = options?.resolveWindow ?? defaultResolveWindow;
+  const resolveListen = options?.resolveListen ?? defaultResolveListen;
+
+  return {
+    async minimize() {
+      try {
+        await (await resolveWindow()).minimize();
+      } catch {
+        // Safe no-op outside a live Tauri window.
+      }
+    },
+    async toggleMaximize() {
+      try {
+        await (await resolveWindow()).toggleMaximize();
+      } catch {
+        // Safe no-op outside a live Tauri window.
+      }
+    },
+    async close() {
+      try {
+        await (await resolveWindow()).close();
+      } catch {
+        // Safe no-op outside a live Tauri window.
+      }
+    },
+    async isMaximized() {
+      try {
+        return await (await resolveWindow()).isMaximized();
+      } catch {
+        return false;
+      }
+    },
+    async subscribeMaximized(handler) {
+      let disposed = false;
+      let lastValue: boolean | null = null;
+      const cleanups: Array<() => void> = [];
+
+      const emit = (next: boolean) => {
+        if (disposed || lastValue === next) return;
+        lastValue = next;
+        handler(next);
+      };
+
+      const registerCleanup = (fn: () => void) => {
+        if (disposed) {
+          fn();
+        } else {
+          cleanups.push(fn);
+        }
+      };
+
+      try {
+        const listen = await resolveListen();
+        const unlistenEvent = await listen<boolean>(WINDOW_MAXIMIZED_EVENT, (event) => {
+          emit(Boolean(event.payload));
+        });
+        registerCleanup(unlistenEvent);
+      } catch {
+        // Ignore if native event bus is unavailable.
+      }
+
+      try {
+        const current = await resolveWindow();
+        const unlistenResize = await current.onResized(() => {
+          void current
+            .isMaximized()
+            .then((next) => emit(Boolean(next)))
+            .catch(() => {});
+        });
+        registerCleanup(unlistenResize);
+      } catch {
+        // Ignore if native resize listener is unavailable.
+      }
+
+      return () => {
+        if (disposed) return;
+        disposed = true;
+        for (const cleanup of cleanups.splice(0)) {
+          try {
+            cleanup();
+          } catch {
+            // Best-effort listener teardown.
+          }
+        }
+      };
+    },
+    async startDragging() {
+      try {
+        await (await resolveWindow()).startDragging();
+      } catch {
+        // Safe no-op outside a live Tauri window.
+      }
+    },
+  };
+}
+
+export interface TauriDesktopBridgeOptions {
+  window?: DesktopWindowController;
+}
+
 /**
  * Build the native bridge from an injected `invoke` so command mapping stays
  * unit-testable without a running Tauri WebView.
  */
-export function createTauriDesktopBridge(invoke: InvokeCommand): DesktopBridge {
+export function createTauriDesktopBridge(
+  invoke: InvokeCommand,
+  options?: TauriDesktopBridgeOptions,
+): DesktopBridge {
   return {
     ...createBrowserDesktopBridge(),
     hasNativeShell: true,
+    window: options?.window ?? createTauriWindowController(),
     async gatewayStatus() {
       try {
         return await invoke<GatewayStatus>('gateway_status');
@@ -265,6 +440,7 @@ export async function configureDesktopRuntime(): Promise<void> {
 }
 
 type DesktopBridgeReady = DesktopBridge & {
+  window: DesktopWindowController;
   gatewayStatus: () => Promise<GatewayStatus | null>;
   restartGateway: () => Promise<GatewayStatus | null>;
   quitApp: () => Promise<boolean>;
@@ -283,6 +459,17 @@ type DesktopBridgeReady = DesktopBridge & {
 export const desktopBridge: DesktopBridgeReady = {
   get hasNativeShell() {
     return activeDesktopBridge.hasNativeShell;
+  },
+  window: {
+    minimize: () => (activeDesktopBridge.window ?? noopWindowController).minimize(),
+    toggleMaximize: () =>
+      (activeDesktopBridge.window ?? noopWindowController).toggleMaximize(),
+    close: () => (activeDesktopBridge.window ?? noopWindowController).close(),
+    isMaximized: () => (activeDesktopBridge.window ?? noopWindowController).isMaximized(),
+    subscribeMaximized: (handler) =>
+      (activeDesktopBridge.window ?? noopWindowController).subscribeMaximized(handler),
+    startDragging: () =>
+      (activeDesktopBridge.window ?? noopWindowController).startDragging(),
   },
   storage: {
     getItem: (key) => activeDesktopBridge.storage.getItem(key),
