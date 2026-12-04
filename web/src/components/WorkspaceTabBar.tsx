@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ChevronDown,
   ChevronUp,
+  Columns2,
   Globe,
   MessageSquare,
   Plus,
@@ -12,6 +13,10 @@ import type { WorkspaceTabKind } from '../lib/workspaceTabs';
 import { IconButton } from './ui';
 import { useT, type Translator } from '../i18n/store';
 
+if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
+  void import('../styles/components/32-paseo-nav.css');
+}
+
 export interface WorkspaceTabItem {
   id: string;
   kind: WorkspaceTabKind;
@@ -19,6 +24,22 @@ export interface WorkspaceTabItem {
   running: boolean;
   approval: boolean;
   dormant: boolean;
+}
+
+export interface WorkspaceTabBarProps {
+  items: WorkspaceTabItem[];
+  activeId: string | null;
+  compact: boolean;
+  onSelect: (id: string) => void;
+  onClose: (id: string) => void;
+  onNewSession: () => void;
+  onOpenTerminal: () => void;
+  /** Optional right-aligned history / archived sessions dropdown slot. */
+  historyMenu?: ReactNode;
+  /** Reserved for #42 lightweight 2-pane split stage. */
+  secondaryTabId?: string | null;
+  /** Reserved for #42 lightweight 2-pane split stage. Rendered only when provided. */
+  onSplitTab?: (tabId: string) => void;
 }
 
 const KIND_ICON = {
@@ -47,15 +68,10 @@ export function WorkspaceTabBar({
   onClose,
   onNewSession,
   onOpenTerminal,
-}: {
-  items: WorkspaceTabItem[];
-  activeId: string | null;
-  compact: boolean;
-  onSelect: (id: string) => void;
-  onClose: (id: string) => void;
-  onNewSession: () => void;
-  onOpenTerminal: () => void;
-}) {
+  historyMenu,
+  secondaryTabId = null,
+  onSplitTab,
+}: WorkspaceTabBarProps) {
   const { t } = useT();
   const active = items.find((item) => item.id === activeId) ?? null;
   const hasTerminalTarget = items.some(
@@ -114,6 +130,7 @@ export function WorkspaceTabBar({
             <ChevronDown size={13} aria-hidden="true" />
           )}
         </button>
+        {historyMenu}
         <IconButton icon={Plus} label={t('common.action.newSession')} onClick={onNewSession} />
         {menuOpen ? (
           <div className="workspace-tab-menu" id="workspace-tab-menu" role="menu">
@@ -179,13 +196,19 @@ export function WorkspaceTabBar({
         ) : (
           items.map((item) => {
             const selected = item.id === activeId;
+            const isSecondary = Boolean(secondaryTabId && item.id === secondaryTabId);
+            const canSplit =
+              Boolean(onSplitTab) &&
+              (item.kind === 'agent' || item.kind === 'terminal') &&
+              !item.dormant;
             return (
               <div
                 key={item.id}
                 className={`workspace-tab${selected ? ' is-active' : ''}${
-                  item.dormant ? ' is-dormant' : ''
-                }`}
+                  isSecondary ? ' is-secondary' : ''
+                }${item.dormant ? ' is-dormant' : ''}`}
                 data-tab-kind={item.kind}
+                data-split-secondary={isSecondary ? 'true' : undefined}
               >
                 <button
                   type="button"
@@ -212,6 +235,18 @@ export function WorkspaceTabBar({
                     role="img"
                   />
                 </button>
+                {canSplit ? (
+                  <button
+                    type="button"
+                    className="workspace-tab__split"
+                    aria-label={t('workspace.tabs.split', { name: item.title })}
+                    aria-pressed={isSecondary}
+                    title={t('workspace.tabs.split', { name: item.title })}
+                    onClick={() => onSplitTab?.(item.id)}
+                  >
+                    <Columns2 size={12} aria-hidden="true" />
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="workspace-tab__close"
@@ -227,6 +262,7 @@ export function WorkspaceTabBar({
         )}
       </div>
       <div className="workspace-tabs__actions">
+        {historyMenu}
         <IconButton icon={Plus} label={t('common.action.newSession')} onClick={onNewSession} />
         <IconButton
           icon={TerminalSquare}

@@ -64,6 +64,7 @@ export function useSessionIndex({
   const [projectsByHost, setProjectsByHost] = useState<Map<string, ProjectInfo[]>>(new Map());
   const [logicalProjects, setLogicalProjects] = useState<LogicalProject[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionsLoaded, setSessionsLoaded] = useState(false);
   const [sessionsLoadError, setSessionsLoadError] = useState('');
   const [sessionsReloadKey, setSessionsReloadKey] = useState(0);
   const [indexFilterKey, setIndexFilterKey] = useState('');
@@ -184,12 +185,14 @@ export function useSessionIndex({
             ),
           );
           setSessionsLoading(false);
+          setSessionsLoaded(true);
           onSessionsMerged?.(mergedSessions);
           if (!search) void refreshLiveStatus(activeHosts.map((host) => host.id));
         })
         .catch((cause: unknown) => {
           if (!active) return;
           setSessionsLoading(false);
+          setSessionsLoaded(true);
           setIndexWarnings([]);
           setSessionsLoadError(sessionIndexLoadErrorMessage(cause, 'Could not load sessions'));
         });
@@ -239,10 +242,12 @@ export function useSessionIndex({
     sessionsByHost,
     knownSessionsByHost,
     setSessionsByHost,
+    setKnownSessionsByHost,
     projectsByHost,
     logicalProjects,
     setLogicalProjects,
     sessionsLoading,
+    sessionsLoaded,
     sessionsLoadError,
     indexWarnings,
     retrySessions,

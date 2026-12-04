@@ -1,28 +1,37 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Host, ServiceInfo, SessionSummary } from '../../lib/api';
+import type { Host, ServiceInfo, SessionSummary, Workspace } from '../../lib/api';
 import {
   WORKSPACE_TABS_SAVE_DEBOUNCE_MS,
   activeWorkspaceTabId,
-  emptyWorkspaceTabsState,
-  loadWorkspaceTabs,
-  reduceWorkspaceTabs,
-  saveWorkspaceTabs,
+  bucketOfWorkspace,
+  emptyWorkspaceTabsStore,
+  loadWorkspaceTabsStore,
+  migrateV1WorkspaceTabs,
+  reduceWorkspaceTabsStore,
+  resolveWorkspaceKeyForSession,
+  saveWorkspaceTabsStore,
+  workspaceKeyFor,
   workspaceTabShortcut,
   workspaceTabValidityMap,
   workspaceTabViews,
+  type WorkspaceTab,
   type WorkspaceTabShortcutAction,
   type WorkspaceTabValidityMap,
   type WorkspaceTabView,
   type WorkspaceTabsAction,
   type WorkspaceTabsState,
-  type WorkspaceTab,
+  type WorkspaceTabsStoreAction,
+  type WorkspaceTabsStoreState,
 } from '../../lib/workspaceTabs';
 
 export interface UseWorkspaceTabsOptions {
   userId: string | null;
   hosts?: readonly Host[];
   sessions?: readonly SessionSummary[] | ReadonlyMap<string, readonly SessionSummary[]>;
+  workspaces?: readonly Workspace[];
   services?: readonly ServiceInfo[];
+  /** True once the initial session index response has settled. */
+  sessionsLoaded?: boolean;
   /** Dialogs and command palettes suppress global tab shortcuts. */
   modalOpen?: boolean;
   /** Ctrl+T / Alt+N need an upstream session-creation flow. */
@@ -37,15 +46,21 @@ export interface UseWorkspaceTabsOptions {
 }
 
 export interface WorkspaceTabsController {
+  store: WorkspaceTabsStoreState;
+  activeWorkspaceKey: string | null;
   state: WorkspaceTabsState;
   tabs: WorkspaceTabView[];
   closedTabs: WorkspaceTabView[];
   validity: WorkspaceTabValidityMap;
   activeId: string | null;
   activeTab: WorkspaceTabView | null;
-  openAgent: (hostId: string, sessionId: string) => void;
-  openTerminal: (hostId: string, sessionId: string) => void;
-  openService: (hostId: string, serviceId: string) => void;
+  selectWorkspace: (
+    workspaceKey: string | null,
+    firstSession?: { hostId: string; sessionId: string } | null,
+  ) => void;
+  openAgent: (hostId: string, sessionId: string, workspaceKey?: string | null) => void;
+  openTerminal: (hostId: string, sessionId: string, workspaceKey?: string | null) => void;
+  openService: (hostId: string, serviceId: string, workspaceKey?: string | null) => void;
   select: (id: string) => void;
   close: (id?: string) => void;
   cycle: (direction: 1 | -1) => void;
@@ -55,45 +70,120 @@ export interface WorkspaceTabsController {
   shortcut: (action: WorkspaceTabShortcutAction) => void;
 }
 
+function findSessionInSource(
+  sessions: UseWorkspaceTabsOptions['sessions'],
+  hostId: string,
+  sessionId: string,
+): SessionSummary | null {
+  if (!sessions) return null;
+  if (!Array.isArray(sessions)) {
+    const map = sessions as ReadonlyMap<string, readonly SessionSummary[]>;
+    return map.get(hostId)?.find((entry) => entry.id === sessionId) ?? null;
+  }
+  return (
+    (sessions as readonly SessionSummary[]).find(
+      (entry) => entry.hostId === hostId && entry.id === sessionId,
+    ) ?? null
+  );
+}
+
+function resolveTabWorkspaceKey(
+  tab: WorkspaceTab,
+  sessions: UseWorkspaceTabsOptions['sessions'],
+  workspaces: readonly Workspace[],
+): string {
+  if (tab.kind === 'service') {
+    return workspaceKeyFor(tab.hostId, null);
+  }
+  const matched = findSessionInSource(sessions, tab.hostId, tab.sessionId);
+  return resolveWorkspaceKeyForSession(
+    tab.hostId,
+    matched?.cwd ?? null,
+    workspaces,
+    matched?.workspaceId,
+  );
+}
+
 /**
- * Owns horizontal workspace-tab state for ConsoleView slice 2B. This hook does
- * not render or reorder the console; it persists canonical identities, injects
- * inventory validity, and translates the global shortcut contract.
+ * Owns v2 workspace-scoped horizontal tab state for Paseo navigation.
+ * Each workspaceKey (`${hostId}::${normalizedCwd}`) keeps its own isolated
+ * `{ tabs, activeId, closed }` bucket and migrates legacy v1 flat payloads
+ * losslessly once session metadata is available.
  */
 export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTabsController {
   const userId = options.userId;
-  const [state, setState] = useState<WorkspaceTabsState>(() =>
-    userId ? loadWorkspaceTabs(userId) : emptyWorkspaceTabsState(),
+  const workspaces = options.workspaces ?? [];
+
+  const initialLoaded = useRef<ReturnType<typeof loadWorkspaceTabsStore> | null>(null);
+  if (initialLoaded.current === null) {
+    initialLoaded.current = userId
+      ? loadWorkspaceTabsStore(userId, (tab) =>
+          resolveTabWorkspaceKey(tab, options.sessions, workspaces),
+        )
+      : { store: emptyWorkspaceTabsStore(), source: 'empty', rawV1: null };
+  }
+
+  const [store, setStore] = useState<WorkspaceTabsStoreState>(
+    () => initialLoaded.current?.store ?? emptyWorkspaceTabsStore(),
+  );
+  const pendingV1Ref = useRef<WorkspaceTabsState | null>(
+    initialLoaded.current?.source === 'v1' ? initialLoaded.current.rawV1 : null,
   );
   const loadedUserId = useRef(userId);
+  const userInteractedRef = useRef(false);
 
   useEffect(() => {
     if (loadedUserId.current === userId) return;
     loadedUserId.current = userId;
-    setState(userId ? loadWorkspaceTabs(userId) : emptyWorkspaceTabsState());
+    userInteractedRef.current = false;
+    const loaded = userId
+      ? loadWorkspaceTabsStore(userId, (tab) =>
+          resolveTabWorkspaceKey(tab, options.sessions, workspaces),
+        )
+      : { store: emptyWorkspaceTabsStore(), source: 'empty' as const, rawV1: null };
+    pendingV1Ref.current = loaded.source === 'v1' ? loaded.rawV1 : null;
+    setStore(loaded.store);
   }, [userId]);
 
-  // Every state change schedules one save. A rapid tab switch therefore
-  // produces a single write 150ms after the last interaction.
+  // Complete deferred v1 -> v2 migration once session metadata arrives so each
+  // legacy tab lands in its real `(hostId, normalizedCwd)` workspace bucket.
+  useEffect(() => {
+    const rawV1 = pendingV1Ref.current;
+    if (!rawV1 || userInteractedRef.current) return;
+    if (!options.sessionsLoaded) return;
+    pendingV1Ref.current = null;
+    setStore(
+      migrateV1WorkspaceTabs(rawV1, (tab) =>
+        resolveTabWorkspaceKey(tab, options.sessions, workspaces),
+      ),
+    );
+  }, [options.sessionsLoaded, options.sessions, workspaces]);
+
+  // Debounce persistence to v2 storage. Hold off writing while waiting for a
+  // deferred v1 migration so we never prematurely freeze tabs into __ungrouped__.
   useEffect(() => {
     if (!userId) return;
+    if (pendingV1Ref.current && !userInteractedRef.current) return;
     const timer = window.setTimeout(
-      () => saveWorkspaceTabs(userId, state),
+      () => saveWorkspaceTabsStore(userId, store),
       WORKSPACE_TABS_SAVE_DEBOUNCE_MS,
     );
     return () => window.clearTimeout(timer);
-  }, [userId, state]);
+  }, [userId, store]);
+
+  const activeWorkspaceKey = store.activeWorkspaceKey;
+  const state = useMemo(
+    () => bucketOfWorkspace(store, activeWorkspaceKey),
+    [store, activeWorkspaceKey],
+  );
 
   const validity = useMemo(
     () =>
-      workspaceTabValidityMap(
-        [...state.tabs, ...state.closed],
-        {
-          hosts: options.hosts,
-          sessions: options.sessions,
-          services: options.services,
-        },
-      ),
+      workspaceTabValidityMap([...state.tabs, ...state.closed], {
+        hosts: options.hosts,
+        sessions: options.sessions,
+        services: options.services,
+      }),
     [state, options.hosts, options.sessions, options.services],
   );
 
@@ -102,27 +192,92 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
   const closedTabs = workspaceTabViews(state.closed, validity);
   const activeTab = tabs.find((tab) => tab.tab.id === activeId) ?? null;
 
-  const dispatch = (action: WorkspaceTabsAction) => {
-    setState((current) => reduceWorkspaceTabs(current, action, validity));
+  const dispatchStore = (action: WorkspaceTabsStoreAction) => {
+    userInteractedRef.current = true;
+    pendingV1Ref.current = null;
+    setStore((current) => reduceWorkspaceTabsStore(current, action, validity));
   };
-  const openAgent = (hostId: string, sessionId: string) =>
-    dispatch({ type: 'openAgent', hostId, sessionId });
-  const openTerminal = (hostId: string, sessionId: string) =>
-    dispatch({ type: 'openTerminal', hostId, sessionId });
-  const openService = (hostId: string, serviceId: string) =>
-    dispatch({ type: 'openService', hostId, serviceId });
-  const select = (id: string) => {
-    setState((current) => {
-      const selected = reduceWorkspaceTabs(current, { type: 'select', id }, validity);
-      return reduceWorkspaceTabs(selected, { type: 'touch', id }, validity);
+
+  const dispatchBucket = (action: WorkspaceTabsAction) => {
+    dispatchStore({ type: 'bucket', action });
+  };
+
+  const resolveSessionWorkspaceKey = (hostId: string, sessionId: string): string => {
+    const matched = findSessionInSource(options.sessions, hostId, sessionId);
+    return resolveWorkspaceKeyForSession(
+      hostId,
+      matched?.cwd ?? null,
+      workspaces,
+      matched?.workspaceId,
+    );
+  };
+
+  const selectWorkspace = (
+    workspaceKey: string | null,
+    firstSession?: { hostId: string; sessionId: string } | null,
+  ) => {
+    dispatchStore({
+      type: 'selectWorkspace',
+      workspaceKey,
+      autoOpenAgent: firstSession ?? null,
     });
   };
+
+  const openAgent = (
+    hostId: string,
+    sessionId: string,
+    explicitWorkspaceKey?: string | null,
+  ) => {
+    const workspaceKey =
+      explicitWorkspaceKey || resolveSessionWorkspaceKey(hostId, sessionId);
+    dispatchStore({ type: 'openAgent', workspaceKey, hostId, sessionId });
+  };
+
+  const openTerminal = (
+    hostId: string,
+    sessionId: string,
+    explicitWorkspaceKey?: string | null,
+  ) => {
+    const workspaceKey =
+      explicitWorkspaceKey ||
+      activeWorkspaceKey ||
+      resolveSessionWorkspaceKey(hostId, sessionId);
+    dispatchStore({ type: 'openTerminal', workspaceKey, hostId, sessionId });
+  };
+
+  const openService = (
+    hostId: string,
+    serviceId: string,
+    explicitWorkspaceKey?: string | null,
+  ) => {
+    const workspaceKey =
+      explicitWorkspaceKey || activeWorkspaceKey || workspaceKeyFor(hostId, null);
+    dispatchStore({ type: 'openService', workspaceKey, hostId, serviceId });
+  };
+
+  const select = (id: string) => {
+    userInteractedRef.current = true;
+    pendingV1Ref.current = null;
+    setStore((current) => {
+      const selected = reduceWorkspaceTabsStore(
+        current,
+        { type: 'bucket', action: { type: 'select', id } },
+        validity,
+      );
+      return reduceWorkspaceTabsStore(
+        selected,
+        { type: 'bucket', action: { type: 'touch', id } },
+        validity,
+      );
+    });
+  };
+
   const close = (id?: string) => {
     const target = id ?? activeId;
     if (!target) return;
     const tab = state.tabs.find((entry) => entry.id === target) ?? null;
     if (!tab) return;
-    const remove = () => dispatch({ type: 'close', id: target });
+    const remove = () => dispatchBucket({ type: 'close', id: target });
     if (!options.stopTab) {
       remove();
       return;
@@ -131,10 +286,11 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
       .catch(() => undefined)
       .finally(remove);
   };
-  const cycle = (direction: 1 | -1) => dispatch({ type: 'cycle', direction });
-  const reopen = (id?: string) => dispatch({ type: 'reopen', id });
-  const touch = (id: string) => dispatch({ type: 'touch', id });
-  const deactivate = () => dispatch({ type: 'deactivate' });
+
+  const cycle = (direction: 1 | -1) => dispatchBucket({ type: 'cycle', direction });
+  const reopen = (id?: string) => dispatchBucket({ type: 'reopen', id });
+  const touch = (id: string) => dispatchBucket({ type: 'touch', id });
+  const deactivate = () => dispatchBucket({ type: 'deactivate' });
 
   const shortcut = (action: WorkspaceTabShortcutAction) => {
     if (action === 'cycle-next') cycle(1);
@@ -159,32 +315,63 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
       if (!action) return;
       event.preventDefault();
       if (action === 'cycle-next') {
-        setState((current) =>
-          reduceWorkspaceTabs(current, { type: 'cycle', direction: 1 }, validity),
+        userInteractedRef.current = true;
+        pendingV1Ref.current = null;
+        setStore((current) =>
+          reduceWorkspaceTabsStore(
+            current,
+            { type: 'bucket', action: { type: 'cycle', direction: 1 } },
+            validity,
+          ),
         );
       } else if (action === 'cycle-prev') {
-        setState((current) =>
-          reduceWorkspaceTabs(current, { type: 'cycle', direction: -1 }, validity),
+        userInteractedRef.current = true;
+        pendingV1Ref.current = null;
+        setStore((current) =>
+          reduceWorkspaceTabsStore(
+            current,
+            { type: 'bucket', action: { type: 'cycle', direction: -1 } },
+            validity,
+          ),
         );
       } else if (action === 'close') {
         close();
       } else if (action === 'reopen') {
-        setState((current) => reduceWorkspaceTabs(current, { type: 'reopen' }, validity));
+        userInteractedRef.current = true;
+        pendingV1Ref.current = null;
+        setStore((current) =>
+          reduceWorkspaceTabsStore(
+            current,
+            { type: 'bucket', action: { type: 'reopen' } },
+            validity,
+          ),
+        );
       } else {
         options.onNewTab?.();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [options.modalOpen, options.onNewTab, options.shortcuts, options.stopTab, validity]);
+  }, [
+    options.modalOpen,
+    options.onNewTab,
+    options.shortcuts,
+    options.stopTab,
+    validity,
+    activeId,
+    state.tabs,
+  ]);
 
   return {
+    store,
+    activeWorkspaceKey,
     state,
     tabs,
     closedTabs,
     validity,
     activeId,
     activeTab,
+    selectWorkspace,
     openAgent,
     openTerminal,
     openService,

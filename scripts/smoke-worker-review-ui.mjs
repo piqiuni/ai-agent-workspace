@@ -309,7 +309,7 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(url);
   await page.locator(".rail").waitFor();
-  await page.getByRole("button", { name: "Codex Worker", exact: true }).click();
+  await page.locator('.inspector-switch__button[data-inspector-mode="worker"]').click();
   await page.locator(".worker-panel").waitFor();
   await page.locator(".worker-run").first().waitFor();
 
@@ -397,7 +397,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(300);
   if ((await page.locator(".worker-panel").count()) === 0) {
-    const trigger = page.getByRole("button", { name: "Codex Worker", exact: true });
+    const trigger = page.locator('.inspector-switch__button[data-inspector-mode="worker"]');
     if ((await trigger.count()) > 0) await trigger.first().click();
     await page.locator(".worker-panel").waitFor({ timeout: 5_000 });
   }

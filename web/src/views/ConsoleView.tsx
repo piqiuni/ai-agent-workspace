@@ -23,6 +23,7 @@ import {
 } from '../lib/sessionStream';
 import { summarizeSessionIndexWarnings } from '../lib/sessionIndexWarnings';
 import { Rail } from '../components/Rail';
+import { WorkspaceHistoryMenu } from '../components/WorkspaceHistoryMenu';
 import { IconButton } from '../components/ui';
 import { ActivityCanvasHost } from './shell/ActivityCanvasHost';
 import { ActivityShell } from './shell/ActivityShell';
@@ -55,6 +56,7 @@ import { useConsoleWorkspaceActions } from './console/useConsoleWorkspaceActions
 import { useHostsData } from './console/useHostsData';
 import { mergeKnownSessionIndex, useSessionIndex } from './console/useSessionIndex';
 import { useWorkspaceTabs } from './console/useWorkspaceTabs';
+import { usePaseoWorkspace } from './console/usePaseoWorkspace';
 import { useSessionActions } from './console/useSessionActions';
 import { useSessionIndexWriter } from './console/useSessionIndexWriter';
 import { useSessionArchiveToggle } from './console/useSessionArchiveToggle';
@@ -94,69 +96,26 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const { attention, setAttention, attentionCount } = useAttentionBridge();
   const dialogs = useConsoleDialogs();
   const {
-    setHostDialog,
-    setForkDialog,
-    setNewSessionOpen,
-    setNewSessionProjectId,
-    setInboxOpen,
-    setSettingsOpen,
-    setServicesOpen,
-    modalOpen,
-    openNewSession,
-    openProjectImport,
+    setHostDialog, setForkDialog, setNewSessionOpen, setNewSessionProjectId,
+    setInboxOpen, setSettingsOpen, setServicesOpen, modalOpen, openNewSession, openProjectImport,
   } = dialogs;
   const [runningStarts, setRunningStarts] = useState<Map<string, number | null>>(new Map());
   const {
-    artifactOpen,
-    setArtifactOpen,
-    panelMode,
-    setPanelMode,
-    preview,
-    setPreview,
-    terminalHandoff,
-    setTerminalHandoff,
-    railWidth,
-    artifactWidth,
-    resizing,
-    startResize,
-    showInspector,
-    openMedia,
+    artifactOpen, setArtifactOpen, panelMode, setPanelMode, preview, setPreview,
+    terminalHandoff, setTerminalHandoff, railWidth, artifactWidth, resizing,
+    startResize, showInspector, openMedia,
   } = useWorkbenchPanels();
+  const { drawerOpen, setDrawerOpen, railCollapsed, setRailCollapsed, compactHeader } =
+    useConsoleNavigation({ onNarrowArtifact: () => setArtifactOpen(false) });
   const {
-    drawerOpen,
-    setDrawerOpen,
-    railCollapsed,
-    setRailCollapsed,
-    railMode,
-    setRailMode,
-    compactHeader,
-  } = useConsoleNavigation({
-    onNarrowArtifact: () => setArtifactOpen(false),
-  });
-  const {
-    sessionsByHost,
-    knownSessionsByHost,
-    setSessionsByHost,
-    projectsByHost,
-    logicalProjects,
-    setLogicalProjects,
-    sessionsLoading,
-    sessionsLoadError,
-    indexWarnings,
-    retrySessions,
+    sessionsByHost, knownSessionsByHost, setSessionsByHost, setKnownSessionsByHost,
+    projectsByHost, logicalProjects, setLogicalProjects, sessionsLoading, sessionsLoaded,
+    sessionsLoadError, indexWarnings, retrySessions,
   } = useSessionIndex({
-    hosts,
-    hostFilter,
-    search,
-    archivedView,
-    providerFilter,
-    statusFilter,
-    projectFilter,
+    hosts, hostFilter, search, archivedView, providerFilter, statusFilter, projectFilter,
     onWorkspacesLoaded: setWorkspaces,
     onSessionsMerged: (mergedSessions) =>
-      setRunningStarts((current) =>
-        mergeIndexedRunningStarts(current, mergedSessions),
-      ),
+      setRunningStarts((current) => mergeIndexedRunningStarts(current, mergedSessions)),
   });
 
   // Validity follows the union of the filtered index and every row this Host
@@ -180,11 +139,21 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     patchSessionSummary,
   } = useSessionIndexWriter({ setSessionsByHost });
 
+  const allManagedWorkspaces = useMemo(
+    () => [
+      ...logicalProjects.flatMap((project) => project.workspaces),
+      ...workspaces,
+    ],
+    [logicalProjects, workspaces],
+  );
+
   const workspaceTabs = useWorkspaceTabs({
     userId: user.id,
     hosts,
     sessions: tabSessionsByHost,
+    workspaces: allManagedWorkspaces,
     services,
+    sessionsLoaded,
     modalOpen,
     shortcuts: true,
     onNewTab: () => {
@@ -223,41 +192,15 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     setForkDialog,
   });
   const {
-    provider,
-    selectedHostId,
-    setSelectedHostId,
-    selectedSessionId,
-    setSelectedSessionId,
-    session,
-    setSession,
-    selectedAgyId,
-    selectedClaude,
-    selectedForkOrigin,
-    selectSession,
+    provider, selectedHostId, setSelectedHostId, selectedSessionId, setSelectedSessionId,
+    session, setSession, selectedAgyId, selectedClaude, selectedForkOrigin, selectSession,
   } = selection;
-  const {
-    localSetupBusy,
-    cliProbe,
-    setUpLocalHost,
-    checkCli,
-    setHostEnabled,
-  } = useConsoleHostActions({
-    hosts,
-    setHosts,
-    selectedHostId,
-    setSelectedHostId,
-    setSelectedSessionId,
-    setSession,
-    setError,
-  });
+  const { localSetupBusy, cliProbe, setUpLocalHost, checkCli, setHostEnabled } =
+    useConsoleHostActions({
+      hosts, setHosts, selectedHostId, setSelectedHostId, setSelectedSessionId, setSession, setError,
+    });
   const openLocalFile = useConsoleFileOpener({
-    selectedHostId,
-    session,
-    workspaces,
-    setPreview,
-    setPanelMode,
-    setArtifactOpen,
-    setError,
+    selectedHostId, session, workspaces, setPreview, setPanelMode, setArtifactOpen, setError,
   });
   useRunningStartBackfill(hosts, sessionsByHost, setRunningStarts);
   const streamRef = useMemo(
@@ -287,18 +230,9 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     setError,
   });
   const {
-    structure,
-    approvals,
-    acpUsage,
-    acpConfigOptions,
-    sessionLoading,
-    claudeCapability,
-    claudeDetail,
-    claudeSetup,
-    removeApproval,
-    reloadClaudeCapability,
-    setAcpConfigOptions,
-    setClaudeSetup,
+    structure, approvals, acpUsage, acpConfigOptions, sessionLoading,
+    claudeCapability, claudeDetail, claudeSetup, removeApproval,
+    reloadClaudeCapability, setAcpConfigOptions, setClaudeSetup,
   } = sessionStream;
   const { approvalBusyId, acpConfigBusy, decideApproval, updateAcpConfig } = useSessionActions({
     hostId: selectedHostId,
@@ -414,16 +348,6 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     workspaceTabs.state.tabs.length,
   ]);
 
-  const projectTitle = deriveProjectTitle({
-    activeTab,
-    currentService,
-    session,
-    selectedHostId,
-    logicalProjects,
-    projectFilter,
-    t,
-  });
-
   const activeTurn = lastRunningTurnView(structure);
   const selectedHost = hosts.find((host) => host.id === selectedHostId) ?? null;
   const {
@@ -470,44 +394,34 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       .finally(() => retrySessions());
   };
 
-  const toggleSessionArchive = useSessionArchiveToggle({
-    archivedView,
-    setSessionsByHost,
-    setSession,
-    setError,
+  const paseo = usePaseoWorkspace({
+    hosts: visibleHosts, sessionsByHost, tabSessionsByHost, projectsByHost,
+    logicalProjects, workspaces, unread, selectedHostId, selectedSessionId,
+    approvals, workspaceTabs, setSelectedHostId, setSelectedSessionId, setSession,
+    setDrawerOpen, setArtifactOpen, setError, openNewSession, refreshAfterProjectImport,
   });
-
+  const projectTitle = deriveProjectTitle({
+    activeTab, currentService, session, selectedHostId, logicalProjects,
+    projectFilter, activeWorkspaceName: paseo.activeWorkspaceNode?.name ?? null, t,
+  });
+  const toggleSessionArchive = useSessionArchiveToggle({
+    archivedView, setSessionsByHost, setKnownSessionsByHost, setSession,
+    setError, onArchiveUpdated: paseo.syncArchivedCache,
+  });
   const railProps = {
-    user,
-    hosts: visibleHosts,
-    sessionsByHost,
-    projectsByHost,
-    logicalProjects,
-    archivedView,
-    loadingSessions: sessionsLoading,
-    hostFilter,
-    providerFilter,
-    statusFilter,
-    projectFilter,
-    search,
-    searchInputRef,
-    selectedSessionId,
-    selectedHostId,
-    unread,
-    runningStarts,
-    indexWarning,
-    railMode,
-    onSearch: setSearch,
-    onRetrySessions: retrySessions,
-    onArchivedView: setArchivedView,
-    onHostFilter: setHostFilter,
-    onProviderFilter: setProviderFilter,
-    onStatusFilter: setStatusFilter,
-    onProjectFilter: setProjectFilter,
-    onSelectSession: selectSession,
-    onToggleArchive: toggleSessionArchive,
-    onNewSession: openNewSession,
+    user, hosts: visibleHosts, sessionsByHost, projectsByHost, logicalProjects,
+    workspaces, archivedView, loadingSessions: sessionsLoading, hostFilter,
+    providerFilter, statusFilter, projectFilter, search, searchInputRef,
+    selectedSessionId, selectedHostId, selectedWorkspaceKey: workspaceTabs.activeWorkspaceKey,
+    unread, runningStarts, approvalCounts: paseo.approvalCounts, indexWarning,
+    onSearch: setSearch, onRetrySessions: retrySessions, onArchivedView: setArchivedView,
+    onHostFilter: setHostFilter, onProviderFilter: setProviderFilter,
+    onStatusFilter: setStatusFilter, onProjectFilter: setProjectFilter,
+    onSelectSession: selectSession, onSelectWorkspace: paseo.selectWorkspace,
+    onManageWorkspace: paseo.manageWorkspace, onToggleArchive: toggleSessionArchive,
+    onNewSession: openNewSession, onNewSessionForWorkspace: paseo.openNewSessionForWorkspace,
     onOpenWorkspace: () => {
+      workspaceTabs.deactivate();
       setSelectedHostId(null);
       setSelectedSessionId(null);
       setSession(null);
@@ -518,9 +432,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     onAddHost: () => setHostDialog({ host: null }),
     onEditHost: (host: Host) => setHostDialog({ host }),
     onOpenSettings: () => setSettingsOpen(true),
-    onRailModeChange: setRailMode,
     onImportProjects: openProjectImport,
-    onSearchAllSessions: () => setRailMode('sessions'),
   };
 
   const inspectorAvailable = inspectorAvailability(session, selectedSessionId, selectedClaude, services.length);
@@ -633,8 +545,15 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         compactHeader={compactHeader}
         onSelectTab={workspaceTabs.select}
         onCloseTab={workspaceTabs.close}
-        onNewSession={() => openNewSession()}
+        onNewSession={paseo.openNewSessionForActiveWorkspace}
         onOpenTerminal={openTerminalTab}
+        historyMenu={
+          <WorkspaceHistoryMenu
+            {...paseo.historyMenuProps}
+            onSelectSession={selectSession}
+            onToggleArchive={toggleSessionArchive}
+          />
+        }
       >
         {indexWarning && !sessionsLoading ? (
           <div className="workbench-index-warning" title={indexWarning.detail}>

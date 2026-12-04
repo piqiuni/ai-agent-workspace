@@ -56,7 +56,7 @@ function session(hostId, id, title, updatedAt, refresh) {
     id,
     hostId,
     title,
-    cwd: id === "session-a" ? "/work/alpha" : "/work/beta",
+    cwd: "/work/alpha",
     nativeProjectId: null,
     projectId: null,
     source: null,
@@ -235,9 +235,8 @@ try {
   await page.goto(url);
   await page.locator(".workbench-empty").waitFor();
   const rail = page.locator(".rail:not(.rail--drawer)");
-  await rail.getByRole("tab", { name: "Sessions" }).click();
-
-  await rail.locator('button.session-row[title="Alpha session"]').click();
+  await rail.locator(".paseo-unmanaged__toggle").first().click();
+  await rail.locator('.paseo-workspace--unmanaged .paseo-workspace__main').first().click();
   await page.locator(".transcript-frame").waitFor();
   assert.equal(await page.locator(".transcript-empty").count(), 0, "transcript is present");
   assert.equal(await page.locator(".turn").count(), 2, "snapshot turns are rendered");
@@ -257,7 +256,10 @@ try {
   }
   assert.equal(emptyFrames, 0, "the transcript never flashes back to the empty state");
   assert.equal(streamOpens.length, 1, "metadata refresh did not reconnect");
-  await rail.locator('button.session-row[title="Fixture session-a"]').click();
+  await page.locator('[data-workspace-history-trigger="true"]').click();
+  await page
+    .locator('.workspace-history__row[data-history-session-id="session-a"] .workspace-history__main')
+    .click();
   await delay(400);
   assert.equal(streamOpens.length, 1, "re-selecting the same session is a no-op");
   assert.equal(await page.locator(".transcript-frame").count(), 1);
@@ -265,7 +267,7 @@ try {
 
   // A 220ms search debounce reloads the index twice; the open stream must live
   // through both responses.
-  const search = rail.locator('input[aria-label="Search sessions"]');
+  const search = rail.locator('input[data-rail-search="true"]');
   await search.fill("no-such-session");
   await delay(700);
   assert.equal(await page.locator(".transcript-frame").count(), 1, "search kept the transcript");
@@ -277,7 +279,10 @@ try {
   assert.equal(streamOpens.length, 1, "second index refresh did not reconnect");
   await snapshot(page, "alpha-after-refresh-1440");
 
-  await rail.locator('button.session-row[title="Beta session"]').click();
+  await page.locator('[data-workspace-history-trigger="true"]').click();
+  await page
+    .locator('.workspace-history__row[data-history-session-id="session-b"] .workspace-history__main')
+    .click();
   await page.locator("#turn-session-b-turn-1").waitFor();
   await page.locator(".transcript-frame").waitFor();
   await delay(500);

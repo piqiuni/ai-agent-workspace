@@ -225,8 +225,10 @@ try {
 
   await page.goto(url);
   await page.locator(".rail").waitFor();
-  await page.locator(".rail-mode-tab").nth(1).click();
-  await page.locator(`button.session-row[title="${session.title}"]`).click();
+  const searchInput = page.locator('input[data-rail-search="true"]');
+  await searchInput.fill(session.title);
+  await page.locator(`button.paseo-search-row[title="${session.title}"]`).click();
+  await searchInput.fill("");
   await page.locator(".transcript-scroll").waitFor();
   await page.waitForFunction(
     (expected) =>

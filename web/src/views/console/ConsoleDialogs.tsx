@@ -10,6 +10,7 @@ import {
 import { desktopBridge, type AttentionSnapshot } from '../../lib/desktop';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
+import { resolveWorkspaceKeyForSession } from '../../lib/workspaceTabs';
 import { LazyPanel } from '../../components/LazyPanel';
 
 type Setter<T> = Dispatch<SetStateAction<T>>;
@@ -33,6 +34,8 @@ export interface ConsoleDialogsProps {
   hostDialog: { host: Host | null; importOpen?: boolean } | null;
   newSessionOpen: boolean;
   newSessionProjectId: string | null;
+  newSessionHostId?: string | null;
+  newSessionCwd?: string | null;
   settingsOpen: boolean;
   projectImportOpen: boolean;
   inboxOpen: boolean;
@@ -47,6 +50,8 @@ export interface ConsoleDialogsProps {
   setHostDialog: Setter<{ host: Host | null; importOpen?: boolean } | null>;
   setNewSessionOpen: Setter<boolean>;
   setNewSessionProjectId: Setter<string | null>;
+  setNewSessionHostId?: Setter<string | null>;
+  setNewSessionCwd?: Setter<string | null>;
   setSettingsOpen: Setter<boolean>;
   setProjectImportOpen: Setter<boolean>;
   setInboxOpen: Setter<boolean>;
@@ -83,7 +88,7 @@ export interface ConsoleDialogsProps {
   }) => void;
   handleForkCreated: (hostId: string, created: SessionSummary) => void;
   markIndexedSessionRead: (hostId: string, indexed: SessionSummary) => void;
-  openAgent: (hostId: string, sessionId: string) => void;
+  openAgent: (hostId: string, sessionId: string, workspaceKey?: string | null) => void;
   onSignedOut: () => void;
 }
 
@@ -103,6 +108,8 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
     hostDialog,
     newSessionOpen,
     newSessionProjectId,
+    newSessionHostId = null,
+    newSessionCwd = null,
     settingsOpen,
     projectImportOpen,
     inboxOpen,
@@ -114,6 +121,8 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
     setHostDialog,
     setNewSessionOpen,
     setNewSessionProjectId,
+    setNewSessionHostId,
+    setNewSessionCwd,
     setSettingsOpen,
     setProjectImportOpen,
     setInboxOpen,
@@ -191,6 +200,8 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
           onClose={() => {
             setNewSessionOpen(false);
             setNewSessionProjectId(null);
+            setNewSessionHostId?.(null);
+            setNewSessionCwd?.(null);
           }}
           load={() =>
             import('../NewSessionDialog').then((module) => ({
@@ -201,13 +212,15 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
             <NewSessionDialog
               hosts={hosts}
               projects={logicalProjects}
-              initialHostId={selectedHostId}
+              initialHostId={newSessionHostId ?? selectedHostId}
               initialProjectId={newSessionProjectId}
               initialProvider={provider === 'agy' ? 'agy' : 'codex'}
-              initialCwd={session?.cwd ?? null}
+              initialCwd={newSessionCwd ?? session?.cwd ?? null}
               onClose={() => {
                 setNewSessionOpen(false);
                 setNewSessionProjectId(null);
+                setNewSessionHostId?.(null);
+                setNewSessionCwd?.(null);
               }}
               onCreated={(hostId: string, result: NewSessionResult) => {
                 setProvider(result.provider);
@@ -226,6 +239,8 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
                 setSession(createdSession);
                 setNewSessionOpen(false);
                 setNewSessionProjectId(null);
+                setNewSessionHostId?.(null);
+                setNewSessionCwd?.(null);
                 setDrawerOpen(false);
                 setError('');
                 setSessionsByHost((current) => {
@@ -237,7 +252,17 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
                   ]);
                   return next;
                 });
-                openAgent(hostId, createdSession.id);
+                const managed = [
+                  ...logicalProjects.flatMap((project) => project.workspaces),
+                  ...workspaces,
+                ];
+                const workspaceKey = resolveWorkspaceKeyForSession(
+                  hostId,
+                  createdSession.cwd,
+                  managed,
+                  createdSession.workspaceId,
+                );
+                openAgent(hostId, createdSession.id, workspaceKey);
                 markIndexedSessionRead(hostId, createdSession);
               }}
             />

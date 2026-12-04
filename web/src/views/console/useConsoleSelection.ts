@@ -44,6 +44,7 @@ export function useConsoleSelection({
   error,
   onRetryStream,
   openAgent,
+  resolveWorkspaceKey,
   markReadSession,
   markIndexedSessionRead,
   setSessionsByHost,
@@ -58,7 +59,11 @@ export function useConsoleSelection({
   tabSessionsByHost: Map<string, SessionSummary[]>;
   error: string;
   onRetryStream: () => void;
-  openAgent: (hostId: string, sessionId: string) => void;
+  openAgent: (hostId: string, sessionId: string, workspaceKey?: string | null) => void;
+  resolveWorkspaceKey?: (
+    hostId: string,
+    sessionSummary: Pick<SessionSummary, 'cwd' | 'workspaceId'> | null,
+  ) => string;
   markReadSession: (key: string) => void;
   markIndexedSessionRead: (hostId: string, indexed: SessionSummary) => void;
   setSessionsByHost: (
@@ -120,7 +125,11 @@ export function useConsoleSelection({
     if (hostId === selectedHostId && sessionId === selectedSessionId && error) {
       onRetryStream();
     }
-    openAgent(hostId, sessionId);
+    openAgent(
+      hostId,
+      sessionId,
+      resolveWorkspaceKey ? resolveWorkspaceKey(hostId, indexed) : undefined,
+    );
     if (indexed) markIndexedSessionRead(hostId, indexed);
     else markReadSession(sessionKey(hostId, sessionId));
   };
@@ -161,7 +170,11 @@ export function useConsoleSelection({
       );
       return next;
     });
-    openAgent(hostId, indexed.id);
+    openAgent(
+      hostId,
+      indexed.id,
+      resolveWorkspaceKey ? resolveWorkspaceKey(hostId, indexed) : undefined,
+    );
     markIndexedSessionRead(hostId, indexed);
   };
 

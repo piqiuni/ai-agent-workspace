@@ -11,6 +11,12 @@ type ForkDialog =
   | { kind: 'details'; forkId: string }
   | null;
 
+export interface NewSessionSeed {
+  hostId?: string | null;
+  projectId?: string | null;
+  cwd?: string | null;
+}
+
 export interface ConsoleDialogsController {
   hostDialog: HostDialog;
   setHostDialog: Dispatch<SetStateAction<HostDialog>>;
@@ -20,6 +26,10 @@ export interface ConsoleDialogsController {
   setNewSessionOpen: Dispatch<SetStateAction<boolean>>;
   newSessionProjectId: string | null;
   setNewSessionProjectId: Dispatch<SetStateAction<string | null>>;
+  newSessionHostId: string | null;
+  setNewSessionHostId: Dispatch<SetStateAction<string | null>>;
+  newSessionCwd: string | null;
+  setNewSessionCwd: Dispatch<SetStateAction<string | null>>;
   inboxOpen: boolean;
   setInboxOpen: Dispatch<SetStateAction<boolean>>;
   tasksOpen: boolean;
@@ -37,7 +47,7 @@ export interface ConsoleDialogsController {
   servicesOpen: boolean;
   setServicesOpen: Dispatch<SetStateAction<boolean>>;
   modalOpen: boolean;
-  openNewSession: (projectId?: string | null) => void;
+  openNewSession: (projectId?: string | null, seed?: NewSessionSeed) => void;
   openProjectImport: () => void;
 }
 
@@ -47,6 +57,8 @@ export function useConsoleDialogs(): ConsoleDialogsController {
   const [newSessionOpen, setNewSessionOpen] = useState(false);
   const [newSessionProjectId, setNewSessionProjectId] =
     useState<string | null>(null);
+  const [newSessionHostId, setNewSessionHostId] = useState<string | null>(null);
+  const [newSessionCwd, setNewSessionCwd] = useState<string | null>(null);
   const [inboxOpen, setInboxOpen] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [delegationComposeOpen, setDelegationComposeOpen] = useState(false);
@@ -70,9 +82,11 @@ export function useConsoleDialogs(): ConsoleDialogsController {
       servicesOpen,
   );
 
-  const openNewSession = (projectId?: string | null) => {
+  const openNewSession = (projectId?: string | null, seed?: NewSessionSeed) => {
     setSettingsOpen(false);
-    setNewSessionProjectId(projectId ?? null);
+    setNewSessionProjectId(seed?.projectId ?? projectId ?? null);
+    setNewSessionHostId(seed?.hostId ?? null);
+    setNewSessionCwd(seed?.cwd ?? null);
     setNewSessionOpen(true);
   };
 
@@ -90,6 +104,10 @@ export function useConsoleDialogs(): ConsoleDialogsController {
     setNewSessionOpen,
     newSessionProjectId,
     setNewSessionProjectId,
+    newSessionHostId,
+    setNewSessionHostId,
+    newSessionCwd,
+    setNewSessionCwd,
     inboxOpen,
     setInboxOpen,
     tasksOpen,

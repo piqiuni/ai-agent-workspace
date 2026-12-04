@@ -9,11 +9,18 @@ import {
 export function useSessionArchiveToggle({
   archivedView,
   setSessionsByHost,
+  setKnownSessionsByHost,
   setSession,
   setError,
+  onArchiveUpdated,
 }: {
   archivedView: boolean;
   setSessionsByHost: (
+    update: (
+      current: Map<string, SessionSummary[]>,
+    ) => Map<string, SessionSummary[]>,
+  ) => void;
+  setKnownSessionsByHost?: (
     update: (
       current: Map<string, SessionSummary[]>,
     ) => Map<string, SessionSummary[]>,
@@ -24,6 +31,7 @@ export function useSessionArchiveToggle({
     ) => SessionSummary | null,
   ) => void;
   setError: (message: string) => void;
+  onArchiveUpdated?: (hostId: string, updated: SessionSummary) => void;
 }) {
   const { t } = useT();
 
@@ -52,27 +60,40 @@ export function useSessionArchiveToggle({
       })
       .then((result) => {
         const effectiveArchived = result.archived;
+        const updatedEntry: SessionSummary = {
+          ...indexed,
+          archived: effectiveArchived,
+          archivedBy: result.archivedBy,
+          archivedByUnresolved: result.archivedByUnresolved,
+        };
         setSessionsByHost((current) => {
-          const list = current.get(hostId);
-          if (!list) return current;
+          const list = current.get(hostId) ?? [];
           const next = new Map(current);
+          const hasEntry = list.some((entry) => entry.id === indexed.id);
+          const mergedList = hasEntry
+            ? list.map((entry) => (entry.id === indexed.id ? updatedEntry : entry))
+            : sessionFitsArchiveView(updatedEntry, archivedView)
+              ? [updatedEntry, ...list]
+              : list;
           next.set(
             hostId,
-            list
-              .map((entry) =>
-                entry.id === indexed.id
-                  ? {
-                      ...entry,
-                      archived: effectiveArchived,
-                      archivedBy: result.archivedBy,
-                      archivedByUnresolved: result.archivedByUnresolved,
-                    }
-                  : entry,
-              )
-              .filter((entry) => sessionFitsArchiveView(entry, archivedView)),
+            mergedList.filter((entry) => sessionFitsArchiveView(entry, archivedView)),
           );
           return next;
         });
+        setKnownSessionsByHost?.((current) => {
+          const list = current.get(hostId) ?? [];
+          const next = new Map(current);
+          const hasEntry = list.some((entry) => entry.id === indexed.id);
+          next.set(
+            hostId,
+            hasEntry
+              ? list.map((entry) => (entry.id === indexed.id ? updatedEntry : entry))
+              : [updatedEntry, ...list],
+          );
+          return next;
+        });
+        onArchiveUpdated?.(hostId, updatedEntry);
         setSession((current) =>
           current?.id === indexed.id
             ? {

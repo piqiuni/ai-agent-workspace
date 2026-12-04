@@ -19,7 +19,7 @@ const { Rail } = await import("../src/components/Rail");
 const { SettingsDrawer } = await import("../src/views/SettingsDrawer");
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const styles = loadCss("theme.css", "components.css");
+const styles = loadCss("theme.css", "components.css", "components/32-paseo-nav.css");
 
 function host(id: string, name: string) {
   return {
@@ -78,6 +78,8 @@ function renderRail(
   selectedHostId: string | null = null,
   selectedSessionId: string | null = null,
   drawer = false,
+  selectedWorkspaceKey: string | null = null,
+  unread: Set<string> = new Set(),
 ) {
   return renderToStaticMarkup(
     createElement(Rail, {
@@ -95,8 +97,9 @@ function renderRail(
       search,
       selectedSessionId,
       selectedHostId,
+      selectedWorkspaceKey,
       drawer,
-      unread: new Set(),
+      unread,
       runningStarts: new Map(),
       indexWarning: null,
       ...callbacks,
@@ -142,20 +145,48 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
 
     const now = Date.now();
     const singleHost = host("host-a", "Studio host");
+    const alphaProject = {
+      id: "project-alpha",
+      name: "Alpha repo",
+      workspaces: [
+        {
+          id: "ws-alpha",
+          projectId: "project-alpha",
+          hostId: singleHost.id,
+          cwd: "/work/alpha",
+          branch: "main",
+          kind: "checkout",
+          parentWorkspaceId: null,
+        },
+        {
+          id: "ws-alpha-wt",
+          projectId: "project-alpha",
+          hostId: singleHost.id,
+          cwd: "/work/alpha-wt",
+          branch: "feat/nav",
+          kind: "worktree",
+          parentWorkspaceId: "ws-alpha",
+        },
+      ],
+    };
+    const runningSession = { ...session("one", "First task", "/work/alpha", now), status: "running" };
+    const waitingSession = { ...session("two", "Second task", "/work/alpha", now - 60_000), status: "waiting" };
+    const unmanagedSession = session("three", "Unmanaged task", "/work/scratch", now - 120_000);
     const singleRail = renderRail(
       [singleHost],
-      new Map([
-        [
-          singleHost.id,
-          [
-            session("one", "First task", "/work/alpha", now),
-            session("two", "Second task", "/work/alpha", now - 60_000),
-          ],
-        ],
-      ]),
+      new Map([[singleHost.id, [runningSession, waitingSession, unmanagedSession]]]),
+      [alphaProject],
+      "",
+      null,
+      null,
+      false,
+      null,
+      new Set([`${singleHost.id}:one`]),
     );
     await render(`<div style="width:272px">${singleRail}</div>`, 1440);
 
+    assert.equal(await page.locator(".rail-mode-tabs").count(), 0, "RailModeTabs must be removed");
+    assert.equal(await page.locator(".session-row").count(), 0, "Paseo rail does not list flat session rows");
     assert.equal(await page.locator(".rail-title-count").innerText(), "2");
     assert.equal(
       await page.locator(".rail-top .icon-button").first().evaluate(
@@ -169,21 +200,19 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
       ),
       "12px",
     );
-    assert.equal(await page.locator(".project-host").count(), 0);
-    assert.equal(await page.locator(".session-host-label").count(), 0);
-    for (const meta of await page.locator(".session-row-meta").all()) {
-      const fits = await meta.evaluate(
-        (element) => element.scrollWidth <= element.clientWidth,
-      );
-      assert.equal(fits, true, "session metadata must not be clipped");
-    }
-    const baseRow = await page.locator(".session-row").first().boundingBox();
-    assert.ok(baseRow && baseRow.height >= 42, "rail rows keep the compact two-line height");
+    assert.equal(await page.locator(".paseo-host").count(), 1);
+    assert.equal(await page.locator('.paseo-workspace[data-managed="true"]').count(), 2);
+    assert.equal(await page.locator(".paseo-badge--running").innerText(), "1");
+    assert.equal(await page.locator(".paseo-badge--approval").innerText(), "1");
+    assert.equal(await page.locator(".paseo-badge--unread").count(), 1);
     assert.equal(
-      await page.locator(".session-title").first().evaluate(
-        (element) => getComputedStyle(element).fontWeight,
-      ),
-      "400",
+      await page.locator(".paseo-unmanaged__toggle").innerText(),
+      "Unmanaged directories (1)",
+    );
+    assert.equal(
+      await page.locator(".paseo-unmanaged__list").count(),
+      0,
+      "unmanaged directories stay collapsed by default",
     );
     assert.equal(
       await page.locator(".rail").getByRole("button", { name: "Delegate task", exact: true }).count(),
@@ -193,28 +222,17 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
 
     const selectedRail = renderRail(
       [singleHost],
-      new Map([
-        [
-          singleHost.id,
-          [
-            session("one", "First task", "/work/alpha", now),
-            session("two", "Second task", "/work/alpha", now - 60_000),
-          ],
-        ],
-      ]),
-      [],
+      new Map([[singleHost.id, [runningSession, waitingSession]]]),
+      [alphaProject],
       "",
       singleHost.id,
       "one",
+      false,
+      `${singleHost.id}::/work/alpha`,
     );
     await render(`<div style="width:272px">${selectedRail}</div>`, 1440);
     assert.equal(await page.locator(".rail-top .icon-button--accent").count(), 1);
-    assert.deepEqual(
-      await page.locator(".session-title").evaluateAll((elements) =>
-        elements.map((element) => getComputedStyle(element).fontWeight),
-      ),
-      ["500", "400"],
-    );
+    assert.equal(await page.locator(".paseo-workspace.is-selected").count(), 1);
 
     const hostA = host("host-a", "Studio workstation alpha");
     const hostB = host("host-b", "Remote build lab beta");
@@ -236,22 +254,27 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
     );
     await render(`<div style="width:272px">${multiRail}</div>`, 1440);
 
-    assert.equal(await page.locator(".project-host").innerText(), "2 hosts");
-    assert.equal(await page.locator(".session-host-label").count(), 2);
-    for (const meta of await page.locator(".session-row-meta").all()) {
-      const fits = await meta.evaluate(
-        (element) => element.scrollWidth <= element.clientWidth,
-      );
-      assert.equal(fits, true, "multi-host metadata must wrap instead of clipping");
-      const box = await meta.boundingBox();
-      assert.ok(box && box.height <= 40, "multi-host metadata stays a compact block");
-    }
+    assert.equal(await page.locator(".paseo-host").count(), 2);
+    assert.equal(await page.locator('.paseo-workspace[data-managed="true"]').count(), 2);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
+    // Global search renders matching sessions across hosts inside the rail.
+    const foundSearchRail = renderRail(
+      [hostA, hostB],
+      new Map([
+        [hostA.id, [session("a-one", "Alpha task", "/work/shared/a", now)]],
+        [hostB.id, [session("b-one", "Beta task", "/work/shared/b", now)]],
+      ]),
+      [sharedProject],
+      "Beta",
+    );
+    await render(`<div style="width:272px">${foundSearchRail}</div>`, 1440);
+    assert.equal(await page.locator(".paseo-search-row").count(), 1);
+    assert.equal(await page.locator(".paseo-search-row__title").innerText(), "Beta task");
 
     const emptyRail = renderRail([singleHost], new Map([[singleHost.id, []]]));
     await render(`<div style="width:272px">${emptyRail}</div>`, 1440);
-    assert.equal(await page.locator(".rail-empty-note").innerText(), "No sessions");
-    assert.equal(await page.locator(".rail-list .empty-state").count(), 0);
+    assert.equal(await page.locator(".paseo-host__empty").innerText(), "No managed workspaces");
     assert.equal(await page.locator(".rail-top .icon-button--accent").count(), 0);
     assert.equal(await page.locator(".rail-top .icon-button--solid").count(), 1);
 
@@ -279,25 +302,6 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
       0,
       "the phone drawer has no Delegate task primary action",
     );
-
-    const inheritedArchive = session("child", "Inherited archive", "/work/alpha", now);
-    inheritedArchive.archived = true;
-    inheritedArchive.archivedBy = [
-      {
-        identityKey: 'conversation:v1:["codex","default","host-a","parent"]',
-        providerId: "codex",
-        hostId: singleHost.id,
-        nativeId: "parent",
-      },
-    ];
-    const inheritedRail = renderRail(
-      [singleHost],
-      new Map([[singleHost.id, [inheritedArchive]]]),
-    );
-    await render(`<div style="width:272px">${inheritedRail}</div>`, 1440);
-    const inheritedButton = page.locator(".session-archive--inherited");
-    assert.equal(await inheritedButton.count(), 1);
-    assert.equal(await inheritedButton.isDisabled(), true);
 
     const renderHeader = (actionCount: number) => renderToStaticMarkup(
       createElement(
@@ -428,13 +432,7 @@ test("rail hierarchy and compact workbench controls hold their layout", async (c
         true,
         "drawer title must not be clipped",
       );
-      assert.equal(await drawerTitle.innerText(), "Projects");
-      const projectActions = touchPage.getByRole("button", { name: /More project actions/ });
-      const projectActionsBox = await projectActions.boundingBox();
-      assert.ok(
-        projectActionsBox && projectActionsBox.width >= 44 && projectActionsBox.height >= 44,
-        "drawer overflow trigger keeps a 44px target",
-      );
+      assert.equal(await drawerTitle.innerText(), "Workspaces");
       assert.equal(
         await touchPage.locator(".rail--drawer").evaluate(
           (element) => element.getBoundingClientRect().width,

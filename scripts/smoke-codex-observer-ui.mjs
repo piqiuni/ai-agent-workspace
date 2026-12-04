@@ -85,10 +85,12 @@ try {
   await page.goto(`http://127.0.0.1:${hubPort}`);
   await page.locator(".workbench-empty").waitFor();
   const rail = page.locator(".rail:not(.rail--drawer)");
-  await rail.getByRole("tab", { name: "Sessions" }).click();
+  const searchInput = rail.locator('input[data-rail-search="true"]');
+  await searchInput.fill("Resource baseline conversation");
   await rail
-    .locator('button.session-row[title="Resource baseline conversation"]')
+    .locator('button.paseo-search-row[title="Resource baseline conversation"]')
     .click();
+  await searchInput.fill("");
   await page.waitForTimeout(500);
   writes = 0;
   await clickSessionAction(page, "Show activity");

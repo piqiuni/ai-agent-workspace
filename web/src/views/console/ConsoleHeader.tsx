@@ -35,6 +35,9 @@ export interface ConsoleHeaderProps {
   onCloseTab: (id: string) => void;
   onNewSession: () => void;
   onOpenTerminal: () => void;
+  historyMenu?: ReactNode;
+  secondaryTabId?: string | null;
+  onSplitTab?: (tabId: string) => void;
   children: ReactNode;
 }
 
@@ -61,6 +64,9 @@ export function ConsoleHeader({
   onCloseTab,
   onNewSession,
   onOpenTerminal,
+  historyMenu,
+  secondaryTabId,
+  onSplitTab,
   children,
 }: ConsoleHeaderProps) {
   const { t } = useT();
@@ -122,6 +128,9 @@ export function ConsoleHeader({
           onClose={onCloseTab}
           onNewSession={onNewSession}
           onOpenTerminal={onOpenTerminal}
+          historyMenu={historyMenu}
+          secondaryTabId={secondaryTabId}
+          onSplitTab={onSplitTab}
         />
         {children}
       </main>
