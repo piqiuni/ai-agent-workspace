@@ -1,0 +1,412 @@
+/* Visual polish pass (Issue #26):
+   Pure semantic-token styling for desktop visual hierarchy, cross-pane pixel
+   alignment, transcript bubble clarity, centered composer with focus halo,
+   elevated overlays, light/dark selected state contrast, and slim scrollbars.
+   All color values live in theme.css tokens; no literal color values here. */
+
+/* 1. Thin WebView2 / Chromium scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+}
+
+*::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-color: var(--scrollbar-thumb);
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.workspace-tabs__scroll::-webkit-scrollbar {
+  height: 4px;
+}
+
+/* 2. Unified 120ms micro-transitions across interactive controls.
+   Keep background-color transitions scoped to pointer/focus states on large
+   surfaces so Dark <-> Light theme switches snap cleanly without dark flashes. */
+.button,
+.icon-button,
+.rail-mode-tab,
+.rail-mode-count,
+.provider-tab,
+.composer-chip,
+.inspector-switch__button,
+.workspace-tabs__trigger,
+.activity-fold {
+  transition:
+    background-color var(--motion-fast),
+    border-color var(--motion-fast),
+    color var(--motion-fast),
+    box-shadow var(--motion-fast);
+}
+
+.session-row,
+.project-head,
+.composer-picker-item,
+.composer-menu-item,
+.session-actions__item,
+.recent-session,
+.workbench-guide__step,
+.workspace-tab,
+.item-row--detail > summary,
+.file-entry > summary {
+  transition:
+    border-color var(--motion-fast),
+    color var(--motion-fast),
+    box-shadow var(--motion-fast);
+}
+
+.session-row:hover,
+.session-row:focus-visible,
+.project-head:hover,
+.composer-picker-item:hover,
+.composer-menu-item:hover,
+.session-actions__item:hover,
+.recent-session:hover,
+.workbench-guide__step:hover,
+.workspace-tab:hover,
+.item-row--detail > summary:hover,
+.file-entry > summary:hover {
+  transition:
+    background-color var(--motion-fast),
+    border-color var(--motion-fast),
+    color var(--motion-fast),
+    box-shadow var(--motion-fast);
+}
+
+.workspace-tab__close {
+  transition:
+    opacity var(--motion-fast),
+    background-color var(--motion-fast),
+    color var(--motion-fast);
+}
+
+/* 3. Desktop cross-pane header + tab strip pixel alignment (40px + 36px) */
+@media (min-width: 1024px) {
+  .rail:not(.rail--drawer) .rail-top {
+    height: 40px;
+    min-height: 40px;
+    padding: 4px 8px;
+  }
+
+  .rail:not(.rail--drawer) .rail-mode-tabs {
+    height: 36px;
+    min-height: 36px;
+    padding: 4px 8px;
+  }
+}
+
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+  .artifact-head {
+    height: 40px;
+    min-height: 40px;
+  }
+}
+
+/* 4. User message bubble: remove nested box-in-box artifact and elevate surface */
+.user-message {
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--accent);
+  border-radius: 10px;
+  background: var(--surface-user-bubble);
+  box-shadow:
+    var(--shadow-bubble),
+    inset 0 1px 0 var(--highlight-top);
+}
+
+.user-content {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+/* 5. Transcript detail folds, code outputs, and activity folds */
+.item-row--detail > summary {
+  padding: 5px 8px;
+  border-radius: 6px;
+}
+
+.item-row--detail > summary:hover {
+  background: var(--hover);
+  color: var(--text-soft);
+}
+
+.item-row--detail[open] > summary {
+  border-radius: 6px 6px 0 0;
+  background: var(--surface-code-head);
+  color: var(--text-soft);
+}
+
+.file-entry > summary {
+  padding: 4px 6px;
+  border-radius: 5px;
+}
+
+.file-entry > summary:hover {
+  background: var(--hover);
+  color: var(--text-soft);
+}
+
+.activity-fold {
+  padding: 4px 10px;
+  border-radius: 7px;
+}
+
+.activity-fold:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.command-output,
+.tool-output,
+.reasoning-text,
+.detail-pre,
+.approval-detail {
+  border-radius: 6px;
+  background: var(--surface-code);
+}
+
+/* 6. Composer alignment with transcript reading column (880px) & focus halo */
+.composer,
+.composer-picker,
+.pending-list,
+.attachment-list,
+.citation-list,
+.interrupt-confirm,
+.composer-error,
+.composer-capability-warning,
+.composer-handoff {
+  width: min(100%, 880px);
+  margin-inline: auto;
+}
+
+.composer {
+  border-color: var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-elevated);
+  box-shadow:
+    var(--shadow-composer),
+    inset 0 1px 0 var(--highlight-top);
+  transition:
+    border-color var(--motion-fast),
+    box-shadow var(--motion-fast);
+}
+
+.composer:focus-within {
+  border-color: var(--line-accent);
+  background: var(--surface-elevated);
+  box-shadow:
+    0 0 0 3px var(--ring-focus),
+    var(--shadow-composer),
+    inset 0 1px 0 var(--highlight-top);
+}
+
+.composer-actions .icon-button--accent:not(:disabled) {
+  box-shadow: 0 2px 8px var(--accent-glow);
+}
+
+.composer-actions .icon-button--accent:hover:not(:disabled) {
+  box-shadow: 0 3px 12px var(--accent-glow);
+}
+
+.composer-readonly {
+  width: min(calc(100% - 32px), 880px);
+  margin: 8px auto 10px;
+  border-radius: 10px;
+  background: var(--surface-elevated);
+  box-shadow:
+    var(--shadow-composer),
+    inset 0 1px 0 var(--highlight-top);
+}
+
+@media (max-width: 639px) {
+  .composer-readonly {
+    width: min(calc(100% - 20px), 880px);
+  }
+}
+
+/* 7. Rail selected state & mode tabs: crisp contrast in both light and dark */
+.session-row--selected {
+  border-color: var(--line-strong);
+  background: var(--surface-selected);
+  box-shadow:
+    inset 2.5px 0 0 var(--accent),
+    var(--shadow-selected);
+}
+
+.session-row--selected:hover {
+  background: var(--surface-selected-hover);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .session-row--selected {
+    box-shadow:
+      inset 3px 0 0 var(--accent),
+      var(--shadow-selected);
+  }
+}
+
+.rail-mode-tab--active {
+  background: var(--surface-selected);
+  box-shadow: var(--shadow-selected);
+}
+
+.provider-tab--active {
+  background: var(--surface-selected);
+  box-shadow:
+    inset 0 -1.5px 0 var(--accent-line),
+    var(--shadow-selected);
+}
+
+/* 8. Workspace tabs & inspector switch refinement */
+.workspace-tab {
+  border-radius: 6px;
+}
+
+.workspace-tab.is-active {
+  border-color: var(--line-strong);
+  background: var(--surface-selected);
+  box-shadow:
+    var(--shadow-selected),
+    inset 0 1px 0 var(--highlight-top);
+}
+
+.workspace-tab.is-active::after {
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 1px 6px var(--accent-glow);
+}
+
+.inspector-switch__button.is-active {
+  background: var(--surface-selected);
+  box-shadow:
+    inset 0 -2px 0 var(--accent),
+    var(--shadow-selected);
+}
+
+/* 9. Elevated depth shadows, top specular bevel, and backdrop blur for overlays */
+.dialog-layer,
+.settings-layer {
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.dialog {
+  border-color: var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-elevated);
+  box-shadow:
+    var(--shadow-dialog),
+    inset 0 1px 0 var(--highlight-top);
+}
+
+.settings-drawer {
+  border-left-color: var(--line-strong);
+  background: var(--surface-elevated);
+  box-shadow:
+    var(--shadow-drawer-panel),
+    inset 0 1px 0 var(--highlight-top);
+}
+
+.composer-menu,
+.composer-picker,
+.session-actions__menu {
+  border-color: var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-elevated);
+  box-shadow:
+    var(--shadow-menu-float),
+    inset 0 1px 0 var(--highlight-top);
+}
+
+.workbench-guide {
+  border-color: var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-elevated);
+  box-shadow:
+    var(--shadow-dialog),
+    inset 0 1px 0 var(--highlight-top);
+}
+
+.workbench-guide__step:hover {
+  background: var(--hover);
+}
+
+.workbench-guide__step:last-child {
+  border-radius: 0 0 9px 9px;
+}
+
+.login-card {
+  border-color: var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-elevated);
+  box-shadow:
+    var(--shadow-dialog),
+    inset 0 1px 0 var(--highlight-top);
+}
+
+.transcript-jump {
+  border-radius: 10px;
+  box-shadow: var(--shadow-composer);
+}
+
+/* 10. Reduced-motion fallback */
+@media (prefers-reduced-motion: reduce) {
+  .button,
+  .icon-button,
+  .session-row,
+  .session-row:hover,
+  .session-row:focus-visible,
+  .project-head,
+  .project-head:hover,
+  .rail-mode-tab,
+  .rail-mode-count,
+  .provider-tab,
+  .composer,
+  .composer-chip,
+  .composer-picker-item,
+  .composer-picker-item:hover,
+  .composer-menu-item,
+  .composer-menu-item:hover,
+  .session-actions__item,
+  .session-actions__item:hover,
+  .inspector-switch__button,
+  .recent-session,
+  .recent-session:hover,
+  .workbench-guide__step,
+  .workbench-guide__step:hover,
+  .workspace-tab,
+  .workspace-tab:hover,
+  .workspace-tab__close,
+  .workspace-tabs__trigger,
+  .activity-fold,
+  .item-row--detail > summary,
+  .item-row--detail > summary:hover,
+  .file-entry > summary,
+  .file-entry > summary:hover {
+    transition: none;
+  }
+}

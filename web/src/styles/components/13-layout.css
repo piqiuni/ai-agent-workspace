@@ -544,7 +544,7 @@ body {
   border-left: 3px solid var(--warn);
   border-radius: 6px;
   background: var(--raised);
-  color: var(--text-muted);
+  color: var(--muted);
   font-size: 11px;
   line-height: 1.35;
   overflow-wrap: anywhere;
@@ -600,7 +600,7 @@ body {
 }
 
 .composer-handoff__keep {
-  color: var(--text-muted);
+  color: var(--muted);
 }
 
 .icon-button--accent {

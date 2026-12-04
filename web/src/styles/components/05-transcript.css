@@ -244,7 +244,7 @@
 }
 
 .tool-status-dot--bad {
-  background: var(--bad);
+  background: var(--danger);
 }
 
 .tool-status-dot--warn {
