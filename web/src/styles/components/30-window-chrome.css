@@ -16,9 +16,17 @@
   height: 40px;
   min-height: 40px;
   flex: none;
-  margin-left: 4px;
+  margin-left: 6px;
   border-left: 1px solid var(--line);
   -webkit-app-region: no-drag;
+}
+
+.workspace-header .window-controls {
+  margin-right: -10px;
+}
+
+.activity-canvas-header .window-controls {
+  margin-right: -12px;
 }
 
 .window-controls__button {
@@ -32,7 +40,7 @@
   border: 0;
   border-radius: 0;
   background: transparent;
-  color: var(--text-soft);
+  color: var(--muted);
   transition:
     background-color var(--motion-fast),
     color var(--motion-fast);
@@ -46,7 +54,7 @@
 
 .window-controls__button:active {
   background: var(--surface-selected);
-  color: var(--text);
+  color: var(--accent-strong);
 }
 
 .window-controls__button--close:hover {
@@ -70,10 +78,17 @@
   height: 10px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.1;
+  stroke-width: 1.15;
   stroke-linecap: round;
   stroke-linejoin: round;
   pointer-events: none;
+}
+
+@media (max-width: 639px) {
+  .workspace-header .window-controls,
+  .activity-canvas-header .window-controls {
+    margin-right: -8px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -5,7 +5,7 @@
 .paseo-tree {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -32,17 +32,16 @@
   flex: 1 1 auto;
   min-width: 0;
   height: 26px;
-  padding: 0 5px;
+  padding: 0 6px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   font-size: 11px;
   font-weight: 600;
+  letter-spacing: 0.01em;
   text-align: left;
-  transition:
-    background-color var(--motion-fast),
-    color var(--motion-fast);
+  transition: background-color var(--motion-fast), color var(--motion-fast);
 }
 
 .paseo-host__toggle:hover {
@@ -50,17 +49,40 @@
   color: var(--text);
 }
 
+.paseo-host__toggle .status-dot__dot {
+  width: 6px;
+  height: 6px;
+}
+
+.paseo-host__toggle .status-dot--ok .status-dot__dot {
+  box-shadow: 0 0 0 2px var(--ok-glow);
+}
+
+.paseo-host__toggle .status-dot--warn .status-dot__dot {
+  box-shadow: 0 0 0 2px var(--warn-glow);
+}
+
+.paseo-host__toggle .status-dot--bad .status-dot__dot {
+  box-shadow: 0 0 0 2px var(--danger-glow);
+}
+
 .paseo-host__toggle svg {
   flex: none;
   color: var(--faint);
 }
 
-.paseo-host__name {
-  flex: 1 1 auto;
-  min-width: 0;
+.paseo-host__name,
+.paseo-workspace__name,
+.paseo-search-row__title,
+.paseo-search-row__scope {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.paseo-host__name {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .paseo-host__add {
@@ -81,7 +103,9 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  margin-left: 10px;
   padding-left: 8px;
+  border-left: 1px solid var(--line-subtle);
 }
 
 .paseo-host__empty {
@@ -91,15 +115,14 @@
 }
 
 .paseo-workspace {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
   min-width: 0;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  transition:
-    background-color var(--motion-fast),
-    border-color var(--motion-fast);
+  border-radius: var(--radius);
+  transition: background-color var(--motion-fast), border-color var(--motion-fast), box-shadow var(--motion-fast);
 }
 
 .paseo-workspace:hover {
@@ -109,7 +132,18 @@
 .paseo-workspace.is-selected {
   border-color: var(--accent-border);
   background: var(--surface-selected);
-  box-shadow: var(--shadow-selected);
+  box-shadow: var(--shadow-selected), inset 0 1px 0 var(--highlight-top);
+}
+
+.paseo-workspace.is-selected::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 5px;
+  bottom: 5px;
+  width: 2px;
+  border-radius: 0 2px 2px 0;
+  background: var(--accent-gradient-v);
 }
 
 .paseo-workspace.is-selected:hover {
@@ -157,9 +191,6 @@
 
 .paseo-workspace__name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .paseo-workspace__branch {
@@ -176,6 +207,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.paseo-workspace.is-selected .paseo-workspace__branch {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 
 .paseo-workspace__badges {
@@ -198,41 +235,41 @@
   line-height: 1;
 }
 
-.paseo-badge--running {
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border: 1px solid var(--accent-border);
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent-strong);
-  font-weight: 600;
-}
-
-.paseo-badge--running::before {
-  content: "";
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-
+.paseo-badge--running,
 .paseo-badge--approval {
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
-  border: 1px solid var(--warn-border);
   border-radius: 999px;
-  background: var(--surface);
-  color: var(--warn-text);
   font-weight: 600;
 }
 
+.paseo-badge--running::before,
 .paseo-badge--approval::before {
   content: "";
   width: 5px;
   height: 5px;
   border-radius: 50%;
+}
+
+.paseo-badge--running {
+  border: 1px solid var(--accent-cyan-border);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.paseo-badge--running::before {
+  background: var(--accent-cyan);
+  box-shadow: 0 0 4px var(--accent-glow-soft);
+}
+
+.paseo-badge--approval {
+  border: 1px solid var(--warn-border-strong);
+  background: var(--warn-surface);
+  color: var(--warn-text);
+}
+
+.paseo-badge--approval::before {
   background: var(--warn);
 }
 
@@ -240,7 +277,8 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--accent-strong);
+  background: var(--accent-cyan);
+  box-shadow: 0 0 5px var(--accent-glow-soft);
 }
 
 .paseo-workspace__count {
@@ -287,9 +325,7 @@
   color: var(--faint);
   font-size: 10.5px;
   text-align: left;
-  transition:
-    background-color var(--motion-fast),
-    color var(--motion-fast);
+  transition: background-color var(--motion-fast), color var(--motion-fast);
 }
 
 .paseo-unmanaged__toggle:hover {
@@ -321,10 +357,7 @@
   font-size: 10px;
   line-height: 1;
   white-space: nowrap;
-  transition:
-    border-color var(--motion-fast),
-    color var(--motion-fast),
-    background-color var(--motion-fast);
+  transition: border-color var(--motion-fast), color var(--motion-fast), background-color var(--motion-fast);
 }
 
 .paseo-workspace__adopt:hover {
@@ -360,9 +393,7 @@
   background: transparent;
   color: var(--text);
   text-align: left;
-  transition:
-    background-color var(--motion-fast),
-    border-color var(--motion-fast);
+  transition: background-color var(--motion-fast), border-color var(--motion-fast);
 }
 
 .paseo-search-row:hover {
@@ -380,9 +411,6 @@
   color: var(--text);
   font-size: 12.5px;
   font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .paseo-search-row__meta {
@@ -398,9 +426,6 @@
 .paseo-search-row__scope {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .paseo-search-row__badges {
@@ -412,8 +437,20 @@
 
 /* Optional #42 split trigger on WorkspaceTabBar (rendered only when onSplitTab is passed) */
 .workspace-tab.is-secondary {
-  border-color: var(--accent-line);
+  border-color: var(--accent-cyan-border);
   background: var(--accent-surface-strong);
+  box-shadow: inset 0 1px 0 var(--highlight-top);
+}
+
+.workspace-tab.is-secondary:not(.is-active)::after {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--accent-cyan);
 }
 
 .workspace-tab__split {
@@ -429,10 +466,7 @@
   color: var(--faint);
   opacity: 0;
   pointer-events: none;
-  transition:
-    opacity var(--motion-fast),
-    background-color var(--motion-fast),
-    color var(--motion-fast);
+  transition: opacity var(--motion-fast), background-color var(--motion-fast), color var(--motion-fast);
 }
 
 .workspace-tab:hover .workspace-tab__split,
@@ -471,9 +505,9 @@
   width: min(360px, calc(100vw - 16px));
   max-height: min(70vh, 480px);
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-  background: var(--surface-raised);
-  box-shadow: var(--shadow-menu-float);
+  border-radius: 10px;
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-menu-float), inset 0 1px 0 var(--highlight-top);
   overflow: hidden;
 }
 
@@ -495,21 +529,23 @@
   flex: 1 1 auto;
 }
 
-.workspace-history__title {
-  color: var(--text);
-  font-size: 12px;
-  font-weight: 600;
+.workspace-history__title,
+.workspace-history__scope,
+.workspace-history__row-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.workspace-history__title {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .workspace-history__scope {
   color: var(--faint);
   font-size: 10.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .workspace-history__tabs {
@@ -545,6 +581,7 @@
 .workspace-history__tab.is-active {
   background: var(--surface-selected);
   color: var(--accent-strong);
+  box-shadow: var(--shadow-selected);
 }
 
 .workspace-history__tab-count {
@@ -616,6 +653,7 @@
 .workspace-history__row.is-active {
   border-color: var(--accent-border);
   background: var(--surface-selected);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .workspace-history__main {
@@ -645,9 +683,6 @@
   color: var(--text);
   font-size: 12px;
   font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .workspace-history__open-tag {
@@ -727,21 +762,16 @@
 
   .paseo-workspace__new {
     opacity: 1;
-    width: 36px;
-    height: 36px;
   }
 
+  .paseo-workspace__new,
   .paseo-host__add,
   .workspace-history__archive {
     width: 36px;
     height: 36px;
   }
 
-  .paseo-workspace__adopt {
-    min-height: 32px;
-    padding: 0 10px;
-  }
-
+  .paseo-workspace__adopt,
   .workspace-history__tab {
     min-height: 32px;
     padding: 0 10px;
