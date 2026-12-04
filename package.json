@@ -57,6 +57,8 @@
     "test:quick-compose": "node --import tsx --test web/test/quick-compose.test.ts",
     "test:list": "node scripts/run-tests.mjs --list",
     "preflight:ssh-tier2": "node scripts/tier2-preflight.mjs",
+    "check:lines": "node scripts/check-source-lines.mjs",
+    "check:i18n": "node scripts/i18n-audit.mjs --strict",
     "typecheck": "tsc -p server/tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit",
     "test": "node scripts/run-tests.mjs"
   },

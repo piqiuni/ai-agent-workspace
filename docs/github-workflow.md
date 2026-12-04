@@ -95,10 +95,25 @@ Backlog -> Ready -> In Progress -> Review -> Done
    - **只读调研 / 审查 / 验收 Worker** 使用 `workspace: "inherit"`，不改写业务文件。
 3. **契约先行，实现并行**：若两个 Issue 存在共享类型/接口依赖，先由单一 Worker 或前置小 Issue 锁定 TypeScript/Rust 契约，再扇出并行实现。
 4. **独立 Verifier 闭环**：写 Worker 自测通过后，由独立 `verifier` / `reviewer` 角色执行跨分支集成验证：
-   - 跑 `npm run typecheck`、`npm test`、`npm run build`、必要 `cargo test --lib` 与相关既有 smoke；
+   - 跑 `npm run typecheck`、`npm run check:lines`、`npm run check:i18n`、`npm test`、`npm run build`、必要 `cargo test --lib` 与相关既有 smoke；
    - 审计 **800 行红线**、**ADR 0017/0018/0019/0022 安全边界**、无密钥/私有路径泄露；
    - 产出结构化验收报告，作为 PR 描述或 Issue 结单评论的依据。
 5. **有序合入**：按“基础设施/纯重构 → 协议/后端 → 前端/桌面壳 → 文档与看板同步”顺序逐个合入 `main`，每次合入后确保 `main` 与 CI 保持绿色。
+
+### 本地自检与 CI 质量门禁
+
+`.github/workflows/ci.yml` 的 `test` job 在 `Typecheck` 之后、`Test` 之前强制执行以下两项静态质量门禁，提交 PR 前请先本地运行确认全绿：
+
+```bash
+# 1. 全仓源码 800 行红线检查（默认扫描 server/src、web/src、src-tauri/src）
+npm run check:lines
+
+# 2. Web i18n 严格审计（禁止未迁移的硬编码面向用户文案）
+npm run check:i18n
+
+# 3. 类型检查与全量测试（自动涵盖 scripts/*.test.mjs）
+npm run typecheck && npm test
+```
 
 ---
 
