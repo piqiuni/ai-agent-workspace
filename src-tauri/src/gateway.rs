@@ -1,3 +1,5 @@
+use crate::desktop_diagnostics::QuickComposeShortcutStatus;
+pub use crate::desktop_diagnostics::{LogsDirError, LogsDirOutcome, open_logs_dir};
 use crate::job::ManagedProcessJob;
 use serde::Serialize;
 #[cfg(target_os = "windows")]
@@ -32,6 +34,8 @@ pub struct GatewayStatus {
     pub version: Option<String>,
     /// Desktop shell product version, independent of the Gateway process.
     pub product_version: String,
+    /// Quick Compose global shortcut registration status.
+    pub quick_compose_shortcut: Option<QuickComposeShortcutStatus>,
 }
 
 impl GatewayStatus {
@@ -44,6 +48,7 @@ impl GatewayStatus {
             managed: false,
             version: None,
             product_version: product_version(),
+            quick_compose_shortcut: None,
         }
     }
 
@@ -56,6 +61,7 @@ impl GatewayStatus {
             managed: false,
             version: None,
             product_version: product_version(),
+            quick_compose_shortcut: None,
         }
     }
 }
@@ -77,15 +83,7 @@ impl Default for GatewayManager {
             child: None,
             job: None,
             port: DEFAULT_PORT,
-            status: GatewayStatus {
-                phase: "starting".to_string(),
-                message: None,
-                log_path: String::new(),
-                base_url: Some(format!("http://127.0.0.1:{DEFAULT_PORT}")),
-                managed: false,
-                version: None,
-                product_version: product_version(),
-            },
+            status: GatewayStatus::starting("", &format!("http://127.0.0.1:{DEFAULT_PORT}")),
         }
     }
 }
@@ -129,6 +127,7 @@ impl GatewayManager {
                     managed: false,
                     version,
                     product_version: product_version(),
+                    quick_compose_shortcut: None,
                 };
                 return Ok(());
             }
@@ -239,6 +238,7 @@ impl GatewayManager {
                         managed: true,
                         version,
                         product_version: product_version(),
+                        quick_compose_shortcut: None,
                     };
                     append_log(&self.status.log_path, "Gateway health check passed");
                     return Ok(());
@@ -349,6 +349,7 @@ struct GatewayControl {
     manager: Mutex<GatewayManager>,
     quick_compose: Mutex<()>,
     status: RwLock<GatewayStatus>,
+    quick_compose_shortcut: RwLock<Option<QuickComposeShortcutStatus>>,
 }
 
 impl Default for GatewayState {
@@ -359,6 +360,7 @@ impl Default for GatewayState {
                 status: RwLock::new(manager.status()),
                 manager: Mutex::new(manager),
                 quick_compose: Mutex::new(()),
+                quick_compose_shortcut: RwLock::new(None),
             }),
         }
     }
@@ -472,7 +474,21 @@ impl GatewayState {
         status
     }
 
-    fn publish(&self, status: GatewayStatus) {
+    pub fn set_quick_compose_shortcut(&self, shortcut: QuickComposeShortcutStatus) {
+        if let Ok(mut slot) = self.inner.quick_compose_shortcut.write() {
+            *slot = Some(shortcut.clone());
+        }
+        if let Ok(mut current) = self.inner.status.write() {
+            current.quick_compose_shortcut = Some(shortcut);
+        }
+    }
+
+    pub fn quick_compose_shortcut(&self) -> Option<QuickComposeShortcutStatus> {
+        self.inner.quick_compose_shortcut.read().ok().and_then(|s| s.clone())
+    }
+
+    fn publish(&self, mut status: GatewayStatus) {
+        status.quick_compose_shortcut = self.quick_compose_shortcut();
         if let Ok(mut current) = self.inner.status.write() {
             *current = status;
         }
@@ -677,82 +693,13 @@ fn probe_gateway(port: u16) -> ProbeResult {
     }
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LogsDirOutcome {
-    pub ok: bool,
-    pub path: Option<String>,
-    pub error: Option<LogsDirError>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LogsDirError {
-    pub code: String,
-    pub message: String,
-}
-
-/// Open the Gateway log directory with the platform's file browser. The path is
-/// always derived from the application data directory, never from the caller.
-pub fn open_logs_dir(app: &AppHandle) -> LogsDirOutcome {
-    let dir = match app.path().app_local_data_dir() {
-        Ok(dir) => dir.join("logs"),
-        Err(error) => {
-            return logs_dir_error(
-                "app_data_unavailable",
-                format!("Cannot resolve app data directory: {error}"),
-            );
-        }
-    };
-    if let Err(error) = fs::create_dir_all(&dir) {
-        return logs_dir_error(
-            "create_failed",
-            format!("Cannot create Gateway log directory: {error}"),
-        );
-    }
-
-    let path = normal_process_path(dir);
-    if let Err(error) = open_with_system_shell(&path) {
-        return logs_dir_error(
-            "open_failed",
-            format!("Could not open {}: {error}", path.display()),
-        );
-    }
-    LogsDirOutcome {
-        ok: true,
-        path: Some(path.to_string_lossy().into_owned()),
-        error: None,
-    }
-}
-
-fn logs_dir_error(code: &str, message: String) -> LogsDirOutcome {
-    LogsDirOutcome {
-        ok: false,
-        path: None,
-        error: Some(LogsDirError {
-            code: code.to_string(),
-            message,
-        }),
-    }
-}
-
-fn open_with_system_shell(path: &PathBuf) -> std::io::Result<()> {
-    let mut command = if cfg!(target_os = "windows") {
-        Command::new("explorer.exe")
-    } else if cfg!(target_os = "macos") {
-        Command::new("open")
-    } else {
-        Command::new("xdg-open")
-    };
-    command.arg(path).spawn().map(|_| ())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn gateway_status_exposes_diagnostics_fields() {
+        let shortcut = QuickComposeShortcutStatus::from_registration_result::<&str>(Ok(()));
         let status = GatewayStatus {
             phase: "ready".to_string(),
             message: None,
@@ -761,10 +708,14 @@ mod tests {
             managed: true,
             version: Some("0.1.22".to_string()),
             product_version: product_version(),
+            quick_compose_shortcut: Some(shortcut),
         };
         let value = serde_json::to_value(&status).expect("GatewayStatus must serialize");
         assert_eq!(value["version"], "0.1.22");
         assert_eq!(value["productVersion"], product_version());
+        assert_eq!(value["quickComposeShortcut"]["shortcut"], "Ctrl+Shift+Space");
+        assert_eq!(value["quickComposeShortcut"]["registered"], true);
+        assert!(value["quickComposeShortcut"]["error"].is_null());
     }
 }
 

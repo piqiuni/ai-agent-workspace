@@ -1,5 +1,6 @@
 mod attention;
 mod delegation_capability;
+mod desktop_diagnostics;
 mod device_challenge;
 mod device_identity;
 mod device_pairing;
@@ -143,22 +144,28 @@ pub fn run() {
             }
             window_chrome::configure_main_window(app);
             install_tray(app)?;
-            let shortcut_result =
-                app.global_shortcut()
-                    .on_shortcut("CTRL+SHIFT+SPACE", |app, _shortcut, event| {
-                        if event.state == ShortcutState::Pressed {
-                            let app = app.clone();
-                            thread::spawn(move || {
-                                let state = app.state::<GatewayState>();
-                                if let Err(error) = state.toggle_quick_compose(&app) {
-                                    log::warn!("Could not toggle Quick Compose: {error}");
-                                }
-                            });
-                        }
-                    });
-            if let Err(error) = shortcut_result {
+            let shortcut_result = app.global_shortcut().on_shortcut(
+                desktop_diagnostics::QUICK_COMPOSE_SHORTCUT_SPEC,
+                |app, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        let app = app.clone();
+                        thread::spawn(move || {
+                            let state = app.state::<GatewayState>();
+                            if let Err(error) = state.toggle_quick_compose(&app) {
+                                log::warn!("Could not toggle Quick Compose: {error}");
+                            }
+                        });
+                    }
+                },
+            );
+            if let Err(ref error) = shortcut_result {
                 log::warn!("Could not register Ctrl+Shift+Space: {error}");
             }
+            app.state::<GatewayState>().set_quick_compose_shortcut(
+                desktop_diagnostics::QuickComposeShortcutStatus::from_registration_result(
+                    shortcut_result,
+                ),
+            );
             app.state::<GatewayState>()
                 .start_background(app.handle().clone());
             attention::start_monitor(app.handle());

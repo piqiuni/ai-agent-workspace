@@ -1,0 +1,143 @@
+/* WP13.2 restrained PWA offline & explicit SW update banner (theme tokens only). */
+
+.pwa-banner {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: min(440px, calc(100vw - 24px));
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface-elevated);
+  color: var(--text);
+  box-shadow: var(--shadow-card-hover);
+  font-size: var(--fs-code);
+  line-height: 1.4;
+}
+
+.pwa-banner--offline {
+  border-color: var(--warn-border);
+  background: var(--surface-elevated);
+}
+
+.pwa-banner--update {
+  border-color: var(--accent-border);
+  background: var(--surface-elevated);
+}
+
+.pwa-banner__lead {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+
+.pwa-banner__icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent);
+}
+
+.pwa-banner--offline .pwa-banner__icon {
+  color: var(--warn);
+}
+
+.pwa-banner__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pwa-banner__title {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.pwa-banner__detail {
+  color: var(--text-soft);
+  font-size: var(--fs-meta);
+}
+
+.pwa-banner__badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  margin-top: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-sm);
+  background: var(--warn-surface);
+  color: var(--warn-text);
+  font-size: var(--fs-meta);
+  font-weight: 500;
+}
+
+.pwa-banner__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.pwa-banner__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background var(--motion-fast), border-color var(--motion-fast);
+}
+
+.pwa-banner__btn:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.pwa-banner__btn:disabled {
+  background: var(--disabled-bg);
+  border-color: var(--disabled-border);
+  color: var(--disabled-text);
+  cursor: default;
+}
+
+.pwa-banner__dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  transition: background var(--motion-fast), color var(--motion-fast);
+}
+
+.pwa-banner__dismiss:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+@media (max-width: 639px) {
+  .pwa-banner {
+    left: 12px;
+    right: 12px;
+    bottom: 64px;
+    max-width: none;
+  }
+}

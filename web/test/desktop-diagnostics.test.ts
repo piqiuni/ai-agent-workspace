@@ -103,6 +103,42 @@ test('diagnostics rows expose app, Gateway, base URL, and log directory', () => 
   assert.match(QUIT_APP_CONFIRMATION, /Gateway will stop/);
 });
 
+test('diagnostics rows surface Quick Compose shortcut registration and conflicts', () => {
+  const registered = describeDiagnostics(
+    {
+      ...readyStatus,
+      quickComposeShortcut: {
+        shortcut: 'Ctrl+Shift+Space',
+        registered: true,
+        error: null,
+      },
+    },
+    true,
+  );
+  assert.deepEqual(registered.rows[registered.rows.length - 1], {
+    label: 'Quick Compose shortcut',
+    value: 'Ctrl+Shift+Space \u00b7 registered',
+  });
+
+  const conflict = describeDiagnostics(
+    {
+      ...readyStatus,
+      quickComposeShortcut: {
+        shortcut: 'Ctrl+Shift+Space',
+        registered: false,
+        error: 'HotKey already registered by IME',
+      },
+    },
+    true,
+  );
+  assert.deepEqual(conflict.rows[conflict.rows.length - 1], {
+    label: 'Quick Compose shortcut',
+    value:
+      'Ctrl+Shift+Space \u00b7 unavailable (may conflict with IME or another app) (HotKey already registered by IME)',
+    tone: 'warn',
+  });
+});
+
 test('settings render native diagnostics actions before confirmation', () => {
   configureDesktopBridge({
     ...createBrowserDesktopBridge(),
