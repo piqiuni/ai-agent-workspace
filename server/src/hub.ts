@@ -74,6 +74,7 @@ export function connectionFor(userId: string, host: HostRow): HostConnection {
   const existing = connections.get(cacheKey);
   if (existing && existing.host.config.name === host.config.name) {
     const sameConfig =
+      existing.host.updatedAt === host.updatedAt &&
       JSON.stringify(existing.host.config) === JSON.stringify(host.config);
     if (sameConfig) return existing;
     disposeConnection(cacheKey, existing);

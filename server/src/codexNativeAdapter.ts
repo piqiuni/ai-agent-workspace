@@ -29,6 +29,11 @@ type NativeMethod = (typeof METHODS)[keyof typeof METHODS];
 
 export interface StructuredRequestConnection {
   request<T = unknown>(method: NativeMethod, params?: unknown): Promise<T>;
+  publishObservedCapabilities?: (
+    observation: ProviderRuntimeCapabilityObservationV1,
+    now?: number,
+  ) => Promise<ProviderRuntimeCapabilityEvidenceV1 | null>;
+  nextCapabilityObservationTimestamp?: () => number;
 }
 
 const descriptor: ProviderAdapterDescriptor = Object.freeze({
@@ -155,7 +160,9 @@ export class CodexNativeStructuredAdapter implements ProviderAdapter {
    * capability-inventory RPC: a missing method is observed from a real
    * method-not-found response, and everything else stays unknown.
    */
-  capabilityObservation(now = Date.now()): ProviderRuntimeCapabilityObservationV1 {
+  capabilityObservation(now?: number): ProviderRuntimeCapabilityObservationV1 {
+    const observedAt =
+      now ?? this.connection.nextCapabilityObservationTimestamp?.() ?? Date.now();
     return {
       revision: "provider-runtime-observation-v1",
       protocolVersion: PROVIDER_RUNTIME_PROTOCOL_VERSION,
@@ -168,8 +175,26 @@ export class CodexNativeStructuredAdapter implements ProviderAdapter {
         cancel: { ...this.methodEvidence.cancel },
         collect: { ...this.methodEvidence.collect },
       },
-      observedAt: now,
+      observedAt,
     };
+  }
+
+  /** Publish the adapter's current observed method inventory through the bound connection. */
+  async publishCapabilityObservation(
+    now?: number,
+  ): Promise<ProviderRuntimeCapabilityEvidenceV1 | null> {
+    if (!this.connection.publishObservedCapabilities) return null;
+    const observation = this.capabilityObservation(now);
+    return this.connection.publishObservedCapabilities(observation, now);
+  }
+
+  private async publishObservedBestEffort(): Promise<void> {
+    if (!this.connection.publishObservedCapabilities) return;
+    try {
+      await this.publishCapabilityObservation();
+    } catch {
+      /* capability publishing must never alter live RPC call outcomes */
+    }
   }
 
   private observe(
@@ -193,7 +218,10 @@ export class CodexNativeStructuredAdapter implements ProviderAdapter {
     try {
       return await this.connection.request(METHODS[name], params);
     } catch (error) {
-      if (methodNotFound(error)) this.observe(name, "missing", "unknown", "unsupported");
+      if (methodNotFound(error)) {
+        this.observe(name, "missing", "unknown", "unsupported");
+        await this.publishObservedBestEffort();
+      }
       throw error;
     }
   }
@@ -204,56 +232,94 @@ export class CodexNativeStructuredAdapter implements ProviderAdapter {
     if (request.providerId !== "codex") {
       return { accepted: false, code: "provider_unsupported", message: "native adapter only supports codex" };
     }
-    const response = object(await this.requestObserved("start", {
+    const rawResponse = await this.requestObserved("start", {
       executionId: request.executionId,
       delegationId: request.delegationId,
       providerId: request.providerId,
       permission: request.permission,
       taskPrompt: request.taskPrompt,
-    }));
-    if (response.accepted === false) {
-      return {
-        accepted: false,
-        code: typeof response.code === "string" ? response.code : "provider_rejected",
-        message: typeof response.message === "string" ? response.message : "provider rejected start",
-      };
+    });
+    let response: Record<string, unknown>;
+    let nativeRunId: string;
+    try {
+      response = object(rawResponse);
+      if (response.accepted === false) {
+        return {
+          accepted: false,
+          code: typeof response.code === "string" ? response.code : "provider_rejected",
+          message: typeof response.message === "string" ? response.message : "provider rejected start",
+        };
+      }
+      if (response.accepted !== true) throw new Error("structured provider response has invalid accepted flag");
+      nativeRunId = runId(response);
+    } catch (error) {
+      this.observe("start", "present", "invalid", "unknown");
+      await this.publishObservedBestEffort();
+      throw error;
     }
-    if (response.accepted !== true) throw new Error("structured provider response has invalid accepted flag");
-    const nativeRunId = runId(response);
     this.observe("start", "present", "v1", "supported");
+    await this.publishObservedBestEffort();
     return { accepted: true, nativeRunId };
   }
 
   async events(nativeRunId: string, cursor?: string): Promise<ProviderAdapterEventBatch> {
     boundedId(nativeRunId, "nativeRunId");
     if (cursor !== undefined) boundedId(cursor, "cursor");
-    const batch = validateEvents(await this.requestObserved("events", {
+    const rawBatch = await this.requestObserved("events", {
       nativeRunId,
       ...(cursor === undefined ? {} : { cursor }),
-    }));
+    });
+    let batch: ProviderAdapterEventBatch;
+    try {
+      batch = validateEvents(rawBatch);
+    } catch (error) {
+      this.observe("events", "present", "invalid", "unknown");
+      await this.publishObservedBestEffort();
+      throw error;
+    }
     this.observe("events", "present", "v1", "supported");
+    await this.publishObservedBestEffort();
     return batch;
   }
 
   async cancel(nativeRunId: string): Promise<ProviderCancelOutcome> {
     boundedId(nativeRunId, "nativeRunId");
-    const response = object(await this.requestObserved("cancel", { nativeRunId }));
-    if (response.outcome !== "acknowledged" && response.outcome !== "unsupported" && response.outcome !== "unknown") {
-      throw new Error("structured provider response has an invalid cancel outcome");
+    const rawResponse = await this.requestObserved("cancel", { nativeRunId });
+    let outcome: ProviderCancelOutcome;
+    try {
+      const response = object(rawResponse);
+      if (response.outcome !== "acknowledged" && response.outcome !== "unsupported" && response.outcome !== "unknown") {
+        throw new Error("structured provider response has an invalid cancel outcome");
+      }
+      outcome = response.outcome;
+    } catch (error) {
+      this.observe("cancel", "present", "invalid", "unknown");
+      await this.publishObservedBestEffort();
+      throw error;
     }
     this.observe(
       "cancel",
       "present",
       "v1",
-      response.outcome === "acknowledged" ? "supported" : response.outcome,
+      outcome === "acknowledged" ? "supported" : outcome,
     );
-    return response.outcome;
+    await this.publishObservedBestEffort();
+    return outcome;
   }
 
   async collect(nativeRunId: string): Promise<ProviderAdapterResult> {
     boundedId(nativeRunId, "nativeRunId");
-    const result = validateResult(await this.requestObserved("collect", { nativeRunId }));
+    const rawResult = await this.requestObserved("collect", { nativeRunId });
+    let result: ProviderAdapterResult;
+    try {
+      result = validateResult(rawResult);
+    } catch (error) {
+      this.observe("collect", "present", "invalid", "unknown");
+      await this.publishObservedBestEffort();
+      throw error;
+    }
     this.observe("collect", "present", "v1", "supported");
+    await this.publishObservedBestEffort();
     return result;
   }
 }
