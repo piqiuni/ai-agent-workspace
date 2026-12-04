@@ -235,7 +235,7 @@ impl AttentionState {
 
 fn tooltip_text(snapshot: &AttentionSnapshot) -> String {
     if snapshot.muted {
-        return "AI Agent Workspace - tray alerts muted".to_string();
+        return "Sovrel - tray alerts muted".to_string();
     }
     let mut parts = Vec::new();
     if snapshot.approvals > 0 {
@@ -270,9 +270,9 @@ fn tooltip_text(snapshot: &AttentionSnapshot) -> String {
         parts.push(format!("{} turn running", snapshot.running));
     }
     if parts.is_empty() {
-        "AI Agent Workspace".to_string()
+        "Sovrel".to_string()
     } else {
-        format!("AI Agent Workspace - {}", parts.join(", "))
+        format!("Sovrel - {}", parts.join(", "))
     }
 }
 
@@ -1495,9 +1495,18 @@ mod tests {
         assert_eq!(snapshot.running, 1234);
         assert_eq!(activity_label(snapshot.running), "Running (1234)");
         let tooltip = tooltip_text(&snapshot);
+        assert!(tooltip.starts_with("Sovrel - "));
         assert!(tooltip.contains("1234 turn running"));
         assert!(tooltip.contains("codex: codex-turn-event"));
         assert!(tooltip.contains("completion unknown: agy, claude-code"));
+        assert_eq!(tooltip_text(&AttentionSnapshot::default()), "Sovrel");
+        assert_eq!(
+            tooltip_text(&AttentionSnapshot {
+                muted: true,
+                ..AttentionSnapshot::default()
+            }),
+            "Sovrel - tray alerts muted"
+        );
     }
 
     #[test]

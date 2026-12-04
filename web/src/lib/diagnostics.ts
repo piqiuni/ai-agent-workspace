@@ -312,7 +312,7 @@ export function describeLocalCliRows(
 
 /** The quit confirmation must name the Gateway stop, not just the window. */
 export const QUIT_APP_CONFIRMATION =
-  'Quit AI Agent Workspace? The local Gateway will stop and this window will close.';
+  'Quit Sovrel? The local Gateway will stop and this window will close.';
 
 /**
  * Derive the log directory from the Gateway log path for display. Only the

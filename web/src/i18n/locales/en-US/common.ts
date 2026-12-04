@@ -132,5 +132,5 @@ export const common = {
   'common.label.url': 'URL',
   'common.label.logs': 'Logs',
   'common.label.projectsCount': '{count} projects',
-  'common.label.footerHint': 'AI Agent Workspace',
+  'common.label.footerHint': 'Sovrel',
 } as const;

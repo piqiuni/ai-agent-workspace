@@ -41,7 +41,7 @@ test("acceptance arguments never target the user Gateway port", () => {
 
   const options = parseAcceptanceArgs([
     "--package",
-    "AI Agent Workspace_0.1.10_x64_en-US.msi",
+    "Sovrel_0.1.10_x64_en-US.msi",
     "--expected-sha256",
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     "--port",
@@ -98,12 +98,12 @@ test("expected hashes are normalized and mismatches close the gate", () => {
 
 test("package versions come from the delivery filename, not a guessed path", () => {
   assert.equal(
-    packageVersionFromName("AI Agent Workspace_0.1.10_x64_en-US.msi"),
+    packageVersionFromName("Sovrel_0.1.10_x64_en-US.msi"),
     "0.1.10",
   );
   assert.equal(packageVersionFromName("setup.exe"), null);
   assert.equal(
-    packageVersionFromName("AI Agent Workspace_0.1.12-beta.1_x64_en-US.msi"),
+    packageVersionFromName("Sovrel_0.1.12-beta.1_x64_en-US.msi"),
     null,
   );
   assert.equal(isStableProductVersion("0.1.12"), true);
@@ -263,7 +263,7 @@ test("package metadata fails closed when the filename has no version", async (t)
 test("package metadata explicitly rejects prerelease versions", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "windows-install-prerelease-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const prerelease = path.join(root, "AI Agent Workspace_1.2.3-beta.1_x64_en-US.msi");
+  const prerelease = path.join(root, "Sovrel_1.2.3-beta.1_x64_en-US.msi");
   await writeFile(prerelease, "not a real msi");
   await assert.rejects(() => inspectPackage(prerelease), /stable x\.y\.z release/);
 });
@@ -274,7 +274,7 @@ test("tauri.conf.json unifies Windows MSI and NSIS perMachine install path and l
   const config = JSON.parse(await readFile(configPath, "utf8"));
 
   assert.equal(config.identifier, "com.piqiuni.aiagentworkspace");
-  assert.equal(config.productName, "AI Agent Workspace");
+  assert.equal(config.productName, "Sovrel");
 
   const upgradeCode = config.bundle?.windows?.wix?.upgradeCode;
   assert.equal(upgradeCode, "2718213F-6992-5E66-8172-10B33FFA5E34");

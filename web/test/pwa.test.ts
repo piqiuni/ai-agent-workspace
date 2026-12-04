@@ -17,8 +17,8 @@ function pngSize(file: string): { width: number; height: number } {
 }
 
 test("manifest declares an installable standalone shell", () => {
-  assert.equal(manifest.name, "AI Agent Workspace");
-  assert.equal(manifest.short_name, "AI Workspace");
+  assert.equal(manifest.name, "Sovrel");
+  assert.equal(manifest.short_name, "Sovrel");
   assert.equal(manifest.start_url, "/");
   assert.equal(manifest.scope, "/");
   assert.equal(manifest.display, "standalone");
@@ -213,7 +213,7 @@ test("offline navigation returns an explicit unavailable page, not cached data",
   const response = await event.response!;
   assert.equal(response.status, 503);
   const body = await response.text();
-  assert.match(body, /AI Agent Workspace is offline/);
+  assert.match(body, /Sovrel is offline/);
   assert.match(body, /No cached session or approval data is being shown/);
 });
 
