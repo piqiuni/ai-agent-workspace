@@ -46,6 +46,7 @@ import { delegationWorkerRouter } from "./routes/delegationWorker.js";
 import { delegationReviewsRouter } from "./routes/delegationReviews.js";
 import { providersRouter } from "./routes/providers.js";
 import { profilesRouter } from "./routes/profiles.js";
+import { secretBundlesRouter } from "./routes/secretBundles.js";
 import { handleServiceUpgrade, serviceSocketServer } from "./serviceSockets.js";
 import {
   closeCodexTerminals,
@@ -74,6 +75,7 @@ import {
 import { recoverCodexWorkerSummaryReturns } from "./delegationWorkerSummaryReturnStore.js";
 import { initializeDelegationCapabilities } from "./delegationCapability.js";
 import { ensureProfilesSchema } from "./db/profiles.js";
+import { ensureSecretBundleSchema } from "./db/secretBundles.js";
 
 const app = express();
 app.disable("x-powered-by");
@@ -87,6 +89,7 @@ recoverAbandonedDelegationReviewControllers();
 recoverCodexWorkerSummaryReturns();
 initializeDelegationCapabilities();
 ensureProfilesSchema();
+ensureSecretBundleSchema();
 
 // Multipart uploads are kept as a raw buffer so the media route can parse the
 // single `file` field without pulling in a full multipart middleware. The same
@@ -209,6 +212,7 @@ app.use("/api/sessions", conversationsRouter);
 app.use("/api/tasks", tasksRouter);
 app.use("/api/providers", providersRouter);
 app.use("/api/profiles", profilesRouter);
+app.use("/api/secret-bundles", secretBundlesRouter);
 app.use("/svc", serviceProxyRouter);
 
 app.use("/api", (_req: Request, res: Response) => {
