@@ -9,6 +9,7 @@ export * from './types/devices';
 export * from './types/hosts';
 export * from './types/memory';
 export * from './types/memoryIndex';
+export * from './types/plugins';
 export * from './types/profiles';
 export * from './types/projects';
 export * from './types/providers';

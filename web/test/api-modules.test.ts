@@ -23,6 +23,10 @@ import type {
   HostConfigInventory,
   MemoryIndexResponse,
   OwnerSecretBundleSummary,
+  PluginManifestSummary,
+  PluginsDiscoveryResponse,
+  CollabTimelineEntry,
+  CollabTimelineResponse,
   ProfileV1,
   ProviderCapabilityDescriptor,
   RemoteEntryDescriptor,
@@ -35,6 +39,7 @@ import { delegationsApi } from '../src/lib/api/delegations';
 import { hostsApi } from '../src/lib/api/hosts';
 import { mediaApi } from '../src/lib/api/media';
 import { memoryApi } from '../src/lib/api/memory';
+import { pluginsApi } from '../src/lib/api/plugins';
 import { profilesApi } from '../src/lib/api/profiles';
 import { projectsApi } from '../src/lib/api/projects';
 import { providersApi } from '../src/lib/api/providers';
@@ -76,6 +81,7 @@ const EXPECTED_METHODS = [
   'workspaceMemoryEntryStaleIntent', 'workspaceMemoryEntryStaleApply',
   'userMemoryIndex', 'userMemoryIndexDiffIntent', 'userMemoryIndexApply',
   'userMemoryIndexHistory', 'userMemoryIndexRollback',
+  'plugins', 'collabTimeline',
   'files', 'fileText', 'mountMedia', 'legacyFileText', 'uploadMedia',
   'exec', 'reconcileCodexInput', 'startCodexTerminal', 'stopCodexTerminal',
   'startClaudeTerminal', 'stopClaudeTerminal',
@@ -93,6 +99,7 @@ const MODULES = {
   hosts: hostsApi,
   media: mediaApi,
   memory: memoryApi,
+  plugins: pluginsApi,
   profiles: profilesApi,
   projects: projectsApi,
   providers: providersApi,
@@ -148,6 +155,10 @@ test('barrel still exports the domain types', () => {
     AgySwarmSnapshot,
     DelegationPlanRecord,
     MemoryIndexResponse,
+    PluginManifestSummary,
+    PluginsDiscoveryResponse,
+    CollabTimelineEntry,
+    CollabTimelineResponse,
     ProfileV1,
     OwnerSecretBundleSummary,
     HostConfigInventory,
