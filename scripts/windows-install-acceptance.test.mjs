@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   acceptanceStatus,
@@ -265,4 +266,21 @@ test("package metadata explicitly rejects prerelease versions", async (t) => {
   const prerelease = path.join(root, "AI Agent Workspace_1.2.3-beta.1_x64_en-US.msi");
   await writeFile(prerelease, "not a real msi");
   await assert.rejects(() => inspectPackage(prerelease), /stable x\.y\.z release/);
+});
+
+test("tauri.conf.json unifies Windows MSI and NSIS perMachine install path and locks WiX upgradeCode", async () => {
+  const repoRoot = path.resolve(fileURLToPath(import.meta.url), "..", "..");
+  const configPath = path.join(repoRoot, "src-tauri", "tauri.conf.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+
+  assert.equal(config.identifier, "com.piqiuni.aiagentworkspace");
+  assert.equal(config.productName, "AI Agent Workspace");
+
+  const upgradeCode = config.bundle?.windows?.wix?.upgradeCode;
+  assert.equal(upgradeCode, "2718213F-6992-5E66-8172-10B33FFA5E34");
+  assert.match(
+    upgradeCode,
+    /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/,
+  );
+  assert.equal(config.bundle?.windows?.nsis?.installMode, "perMachine");
 });

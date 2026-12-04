@@ -81,7 +81,7 @@ function looksLikeCode(line) {
     return true;
   }
   return (
-    /^\s*(import|export|const|let|function|class|return|if|for|while)\b/.test(line) &&
+    /^\s*(import|export|type|interface|const|let|function|class|return|if|for|while)\b/.test(line) &&
     !/aria-label|title=|placeholder=|label=/.test(line)
   );
 }
@@ -118,7 +118,8 @@ for (const file of walk(SRC)) {
         });
       }
     }
-    const jsxText = [...line.matchAll(/>\s*([^<>{}]+?)\s*</g)];
+    if (!file.endsWith(".tsx")) return;
+    const jsxText = [...line.matchAll(/(?<!=)>\s*([^<>{}]+?)\s*</g)];
     for (const match of jsxText) {
       const text = match[1].trim();
       if (text && !PATH_LITERALS.has(text) && hasHumanText(text)) {

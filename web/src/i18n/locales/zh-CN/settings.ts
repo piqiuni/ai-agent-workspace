@@ -104,6 +104,7 @@ export const settings = {
   'settings.projects.memory': '项目记忆',
   'settings.projects.readOnly': '只读',
   'settings.projects.confirmedWrites': '写入需确认',
+  'settings.projects.writeBlockedUntilConfirmation': '确认前禁止写入',
   'settings.projects.stale': '已过期',
   'settings.projects.markStale': '标记过期',
   'settings.projects.markStaleHint': '将该条目标记为过期，或修改过期原因',

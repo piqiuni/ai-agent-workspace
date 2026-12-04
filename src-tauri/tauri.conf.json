@@ -38,6 +38,14 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "windows": {
+      "wix": {
+        "upgradeCode": "2718213F-6992-5E66-8172-10B33FFA5E34"
+      },
+      "nsis": {
+        "installMode": "perMachine"
+      }
+    },
     "android": {
       "debugApplicationIdSuffix": ".debug"
     }
