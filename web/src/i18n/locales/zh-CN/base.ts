@@ -4,6 +4,7 @@ import { common } from './common';
 import { composer } from './composer';
 import { console } from './console';
 import { rail } from './rail';
+import { shell } from './shell';
 import { workspace } from './workspace';
 
 export const zhCNBase: Partial<Catalog> = {
@@ -12,5 +13,6 @@ export const zhCNBase: Partial<Catalog> = {
   ...console,
   ...auth,
   ...rail,
+  ...shell,
   ...workspace,
 };

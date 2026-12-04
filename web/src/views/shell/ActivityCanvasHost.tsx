@@ -1,0 +1,113 @@
+import type { Host, ServiceInfo, User } from '../../lib/api';
+import { LazyPanel } from '../../components/LazyPanel';
+import { useT } from '../../i18n/store';
+import type { ConsoleDialogsController } from '../console/useConsoleDialogs';
+import { ExtensionsSlotView } from './ExtensionsSlotView';
+import type { ActivityId, ActivityRegistration } from './activityRegistry';
+
+export interface ActivityCanvasHostProps {
+  activeActivity: ActivityId;
+  activities: readonly ActivityRegistration[];
+  activeRegistration: ActivityRegistration | null;
+  dialogs: ConsoleDialogsController;
+  user: User;
+  hosts: Host[];
+  services: ServiceInfo[];
+  onSelectActivity: (id: ActivityId) => void;
+  onOpenSession: (hostId: string, sessionId: string) => void;
+  onOpenInbox: () => void;
+  onOpenWorkerInspector: () => void;
+  onOpenSettings: () => void;
+  onSetHostEnabled: (host: Host, enabled: boolean) => Promise<Host>;
+  onOpenServiceTab: (service: ServiceInfo) => void;
+}
+
+/**
+ * Resolves the active non-session full-canvas domain lazily so Orchestrate and
+ * Nodes dashboards stay in independent code-split chunks.
+ */
+export function ActivityCanvasHost({
+  activeActivity,
+  activities,
+  activeRegistration,
+  dialogs,
+  user,
+  hosts,
+  services,
+  onSelectActivity,
+  onOpenSession,
+  onOpenInbox,
+  onOpenWorkerInspector,
+  onOpenSettings,
+  onSetHostEnabled,
+  onOpenServiceTab,
+}: ActivityCanvasHostProps) {
+  const { t } = useT();
+
+  if (activeActivity === 'orchestrate') {
+    return (
+      <LazyPanel
+        label={t('shell.orchestrate.title')}
+        load={() =>
+          import('../orchestrate/OrchestrateView').then((module) => ({
+            default: module.OrchestrateView,
+          }))
+        }
+        render={(OrchestrateView) => (
+          <OrchestrateView
+            hosts={hosts}
+            onOpenSession={onOpenSession}
+            onOpenTasks={() => dialogs.setTasksOpen(true)}
+            onOpenInbox={onOpenInbox}
+            onOpenDelegationCompose={() => dialogs.setDelegationComposeOpen(true)}
+            onOpenDelegationReview={(delegationId: string | null) =>
+              dialogs.setDelegationReview({ initialId: delegationId })
+            }
+            onOpenWorkerInspector={onOpenWorkerInspector}
+            onOpenSettings={onOpenSettings}
+          />
+        )}
+      />
+    );
+  }
+
+  if (activeActivity === 'nodes') {
+    return (
+      <LazyPanel
+        label={t('shell.nodes.title')}
+        load={() =>
+          import('../nodes/NodesRemoteView').then((module) => ({
+            default: module.NodesRemoteView,
+          }))
+        }
+        render={(NodesRemoteView) => (
+          <NodesRemoteView
+            user={user}
+            hosts={hosts}
+            services={services}
+            onAddHost={() => dialogs.setHostDialog({ host: null })}
+            onImportSshConfig={() =>
+              dialogs.setHostDialog({ host: null, importOpen: true })
+            }
+            onEditHost={(host: Host) => dialogs.setHostDialog({ host })}
+            onSetHostEnabled={onSetHostEnabled}
+            onOpenServiceTab={onOpenServiceTab}
+            onOpenServices={() => dialogs.setServicesOpen(true)}
+            onOpenSettings={onOpenSettings}
+          />
+        )}
+      />
+    );
+  }
+
+  if (activeActivity === 'extensions') {
+    return (
+      <ExtensionsSlotView
+        activities={activities}
+        onSelectActivity={onSelectActivity}
+      />
+    );
+  }
+
+  return activeRegistration?.render ? activeRegistration.render() : null;
+}

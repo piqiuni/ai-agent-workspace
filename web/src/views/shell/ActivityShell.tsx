@@ -1,0 +1,133 @@
+import type { ReactNode } from 'react';
+import { ArrowLeft } from 'lucide-react';
+import { useT } from '../../i18n/store';
+import { ActivityBar } from './ActivityBar';
+import { MobileTabBar } from './MobileTabBar';
+import type { ActivityId, ActivityRegistration } from './activityRegistry';
+
+if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
+  void import('../../styles/components/31-activity-shell.css');
+}
+
+export interface ActivityShellProps {
+  activities: readonly ActivityRegistration[];
+  activeActivity: ActivityId;
+  onSelectActivity: (id: ActivityId) => void;
+  attentionCount: number;
+  inboxLabel: string;
+  inboxOpen?: boolean;
+  settingsOpen?: boolean;
+  onOpenInbox: () => void;
+  onOpenSettings: () => void;
+  /** Keep-alive sessions workbench subtree: never unmounted when switching domains. */
+  sessionsSurface: ReactNode;
+  /** Active full-canvas view when activeActivity !== 'sessions'. */
+  activeCanvas?: ReactNode;
+  canvasTitle?: string;
+  canvasSubtitle?: string;
+  canvasActions?: ReactNode;
+  windowControls?: ReactNode;
+  /** Modals and drawers mounted at the shell root so they overlay any domain. */
+  overlays?: ReactNode;
+}
+
+/**
+ * Top-level Sovrel UI v2 shell. Keeps the Sessions workbench mounted and hidden
+ * via CSS/hidden attribute while full-canvas views (Orchestrate, Nodes,
+ * Extensions) are active so active terminals, SSE streams, and scroll offsets
+ * survive domain switches with zero reload.
+ */
+export function ActivityShell({
+  activities,
+  activeActivity,
+  onSelectActivity,
+  attentionCount,
+  inboxLabel,
+  inboxOpen = false,
+  settingsOpen = false,
+  onOpenInbox,
+  onOpenSettings,
+  sessionsSurface,
+  activeCanvas = null,
+  canvasTitle = '',
+  canvasSubtitle = '',
+  canvasActions,
+  windowControls,
+  overlays,
+}: ActivityShellProps) {
+  const { t } = useT();
+  const isSessions = activeActivity === 'sessions';
+
+  return (
+    <div className="activity-shell" data-active-activity={activeActivity}>
+      <ActivityBar
+        activities={activities}
+        activeActivity={activeActivity}
+        onSelectActivity={onSelectActivity}
+        attentionCount={attentionCount}
+        inboxLabel={inboxLabel}
+        inboxOpen={inboxOpen}
+        settingsOpen={settingsOpen}
+        onOpenInbox={onOpenInbox}
+        onOpenSettings={onOpenSettings}
+      />
+
+      <div className="activity-shell__stage">
+        <div
+          className={`activity-shell__sessions${isSessions ? '' : ' is-hidden'}`}
+          hidden={!isSessions}
+          aria-hidden={!isSessions || undefined}
+          data-sessions-keepalive="true"
+        >
+          {sessionsSurface}
+        </div>
+
+        {!isSessions ? (
+          <section
+            className="activity-shell__canvas"
+            aria-label={canvasTitle || String(activeActivity)}
+            data-activity-canvas={activeActivity}
+          >
+            <header className="activity-canvas-header" data-tauri-drag-region="">
+              <button
+                type="button"
+                className="button button--small button--ghost activity-canvas-header__back"
+                data-tauri-drag-region="false"
+                onClick={() => onSelectActivity('sessions')}
+              >
+                <ArrowLeft size={13} aria-hidden="true" />
+                <span>{t('shell.canvas.backToSessions')}</span>
+              </button>
+              <div className="activity-canvas-header__heading" data-tauri-drag-region="">
+                <h1 className="activity-canvas-header__title">{canvasTitle}</h1>
+                {canvasSubtitle ? (
+                  <span className="activity-canvas-header__subtitle">
+                    {canvasSubtitle}
+                  </span>
+                ) : null}
+              </div>
+              <div className="activity-canvas-header__actions" data-tauri-drag-region="false">
+                {canvasActions}
+                {windowControls}
+              </div>
+            </header>
+            <div className="activity-canvas-body">{activeCanvas}</div>
+          </section>
+        ) : null}
+      </div>
+
+      <MobileTabBar
+        activeActivity={activeActivity}
+        onSelectActivity={onSelectActivity}
+        attentionCount={attentionCount}
+        inboxLabel={inboxLabel}
+        inboxOpen={inboxOpen}
+        settingsOpen={settingsOpen}
+        onOpenInbox={onOpenInbox}
+        onOpenSettings={onOpenSettings}
+      />
+
+      {overlays}
+    </div>
+  );
+}

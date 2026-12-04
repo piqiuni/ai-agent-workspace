@@ -169,11 +169,13 @@ async function verifyInbox(
     await delay(150);
 
     const openInbox = async () => {
-      // The inbox lives in the workspace header on both desktop and mobile; its
-      // label gains a count suffix while attention items exist.
-      await page
-        .locator('.workspace-header button[aria-label^="Approval inbox"]')
-        .click();
+      // The inbox lives in the 48px Activity Bar on desktop and the Mobile Tab
+      // Bar below 768px; its label gains a count suffix while attention items exist.
+      const selector =
+        width === 390
+          ? '.mobile-tab-bar button[aria-label^="Approval inbox"]'
+          : '.activity-bar button[aria-label^="Approval inbox"]';
+      await page.locator(selector).click();
     };
 
     await openInbox();

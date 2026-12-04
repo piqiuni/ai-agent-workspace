@@ -19,5 +19,6 @@ export const workspace = {
   'workspace.inspector.changes': '更改',
   'workspace.inspector.terminal': '终端',
   'workspace.inspector.preview': '预览',
+  'workspace.inspector.orchestration': '编排 / Agents',
   'workspace.inspector.show': '显示 {name}',
 } as const;
