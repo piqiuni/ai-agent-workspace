@@ -354,7 +354,11 @@ test("hub.connectionFor replaces HostConnection when host.updatedAt advances and
     wsUrl: stub.url,
   });
   try {
+    // A synthetic updatedAt: 0 connection created first must be replaced once
+    // a real persisted HostRow (updatedAt > 0) arrives.
+    const syntheticFirst = connectionFor(userId, { ...host, createdAt: 0, updatedAt: 0 });
     const conn1 = connectionFor(userId, host);
+    assert.notEqual(conn1, syntheticFirst);
     await conn1.ensureConnected();
     const epoch1 = conn1.connectionEpoch!;
     const ts1 = conn1.nextCapabilityObservationTimestamp();
@@ -363,6 +367,24 @@ test("hub.connectionFor replaces HostConnection when host.updatedAt advances and
       checkHostCapabilityEvidence(userId, host.id, "codex", {
         now: ts1,
         expectedConfigVersion: host.updatedAt,
+      }).ok,
+      true,
+    );
+
+    // Synthetic read-only projection lookup (updatedAt: 0) with matching config
+    // must reuse the live connection instead of disposing it.
+    const projected = connectionFor(userId, {
+      ...host,
+      createdAt: 0,
+      updatedAt: 0,
+    });
+    assert.equal(projected, conn1);
+    assert.equal(conn1.connected, true);
+    assert.equal(
+      checkHostCapabilityEvidence(userId, host.id, "codex", {
+        now: ts1,
+        expectedConfigVersion: host.updatedAt,
+        expectedConnectionEpoch: epoch1,
       }).ok,
       true,
     );

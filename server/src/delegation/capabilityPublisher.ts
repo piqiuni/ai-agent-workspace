@@ -119,6 +119,12 @@ export function nextHostCapabilityTimestamp(
   return base;
 }
 
+/** Returns true if this Host has already observed an epoch revocation in this process. */
+export function hasHostCapabilityRevocation(userId: string, hostId: string): boolean {
+  const state = epochStates.get(stateKey(userId, hostId));
+  return Boolean(state && (state.lastRevokedAt > 0 || state.revokedEpochs.size > 0));
+}
+
 /** Register/refresh the active connection epoch when HostConnection.open() binds a transport. */
 export function registerHostCapabilityEpoch(
   userId: string,

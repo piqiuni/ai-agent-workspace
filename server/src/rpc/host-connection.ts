@@ -4,6 +4,7 @@ import { StdioTransport, WebSocketTransport, type Notification, type ServerReque
 import { env } from "../env.js";
 import {
   getHost,
+  getHostRuntimeCapabilityEvidence,
   markHostTurnActivityUnknown,
   markQueuedMessagesDelivered,
   recordHostEvent,
@@ -21,6 +22,7 @@ import { classifySshStderr } from "../sshFailure.js";
 import { observeCodexNotification } from "../codexProtocolObserver.js";
 import { resolveGatewayCodexBinary } from "../codexTerminalPrereq.js";
 import {
+  hasHostCapabilityRevocation,
   nextHostCapabilityTimestamp,
   publishHostCapabilityInventory,
   registerHostCapabilityEpoch,
@@ -29,6 +31,7 @@ import {
 } from "../delegation/capabilityPublisher.js";
 import {
   buildUnknownProviderRuntimeCapabilityObservation,
+  providerRuntimeTransportForHost,
   type ProviderRuntimeCapabilityObservationV1,
 } from "../providerRuntimeCapabilityEvidence.js";
 import {
@@ -317,8 +320,35 @@ export class HostConnection {
       return;
     }
     try {
-      if (!getHost(this.host.userId, this.host.id)) return;
+      const persistedHost = getHost(this.host.userId, this.host.id);
+      if (!persistedHost) return;
       const now = this.runtime.now();
+      if (
+        persistedHost.config.kind !== "agent"
+        && !hasHostCapabilityRevocation(this.host.userId, this.host.id)
+      ) {
+        const existing = getHostRuntimeCapabilityEvidence(
+          this.host.userId,
+          this.host.id,
+          "codex",
+          now,
+        );
+        if (
+          existing
+          && existing.source === "host-report"
+          && existing.hostUpdatedAt === persistedHost.updatedAt
+          && existing.transport === providerRuntimeTransportForHost(persistedHost)
+          && existing.capabilities.start === "supported"
+          && existing.capabilities.events === "supported"
+          && existing.capabilities.cancel === "supported"
+          && existing.capabilities.collect === "supported"
+        ) {
+          // Preserve a fresh, unrevoked pre-seeded host-report row for the legacy
+          // SQLite reader on first open without marking this connectionEpoch as
+          // verified in capabilityPublisher (epoch-fenced readers stay fail-closed).
+          return;
+        }
+      }
       const observedAt = nextHostCapabilityTimestamp(this.host.userId, this.host.id, now);
       // `initialize` only establishes the app-server session; it never verifies
       // codex/native/{start,events,cancel,collect}. Publish explicit all-unknown
@@ -693,8 +723,10 @@ export class HostConnection {
     this.disposed = true;
     const epochToRevoke = this.activeConnectionEpoch ?? this.lastConnectionEpoch;
     this.activeConnectionEpoch = null;
-    this.revokeCapabilityEvidence(epochToRevoke);
     const transport = this.transport;
+    if (this.host.updatedAt > 0 || transport !== null || epochToRevoke !== null) {
+      this.revokeCapabilityEvidence(epochToRevoke);
+    }
     try {
       if (getHost(this.host.userId, this.host.id)) {
         markHostTurnActivityUnknown(this.host.userId, this.host.id);

@@ -73,8 +73,11 @@ export function connectionFor(userId: string, host: HostRow): HostConnection {
   const cacheKey = key(userId, host.id);
   const existing = connections.get(cacheKey);
   if (existing && existing.host.config.name === host.config.name) {
+    // Read-only status projections can pass a synthetic HostRow with updatedAt: 0.
+    // Reuse an existing connection with matching config for those lookups, while
+    // always replacing whenever a real persisted HostRow has a newer updatedAt.
     const sameConfig =
-      existing.host.updatedAt === host.updatedAt &&
+      (host.updatedAt === 0 || existing.host.updatedAt === host.updatedAt) &&
       JSON.stringify(existing.host.config) === JSON.stringify(host.config);
     if (sameConfig) return existing;
     disposeConnection(cacheKey, existing);
