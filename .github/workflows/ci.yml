@@ -25,6 +25,12 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Source line limit check
+        run: npm run check:lines
+
+      - name: Strict i18n audit
+        run: npm run check:i18n
+
       - name: Test
         run: npm test
 
