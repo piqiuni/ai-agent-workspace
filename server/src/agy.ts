@@ -9,6 +9,14 @@ import {
 import type { SessionSummary, TranscriptItem, TranscriptTurn } from "./sessions.js";
 import { ensureHostEnabled } from "./hostDisabled.js";
 import { BoundedCache } from "./boundedCache.js";
+import {
+  getAgySwarmSnapshot,
+  sanitizeAgySwarmSummary,
+  type AgySwarmQueryOptions,
+  type AgySwarmResponse,
+  type AgySwarmSummary,
+  type CollectAgySwarmDeps,
+} from "./agySwarm/index.js";
 
 export interface AgyConversation {
   id: string;
@@ -27,6 +35,7 @@ export interface AgyConversation {
   dbBytes: number;
   status: "running" | "idle";
   provider: "agy";
+  swarmSummary?: AgySwarmSummary | null;
 }
 
 export interface AgySessionSummary extends SessionSummary {
@@ -35,6 +44,7 @@ export interface AgySessionSummary extends SessionSummary {
   archived: boolean;
   internal: boolean;
   numSteps: number;
+  swarmSummary?: AgySwarmSummary | null;
 }
 
 interface AgyListener {
@@ -123,6 +133,7 @@ function conversationFromRow(row: Record<string, unknown>): AgyConversation {
     dbBytes: Number(row.dbBytes ?? 0),
     status: row.running === true ? "running" : "idle",
     provider: "agy",
+    swarmSummary: sanitizeAgySwarmSummary(row.swarmSummary),
   };
 }
 
@@ -156,6 +167,7 @@ function agySummary(row: Record<string, unknown>, hostId: string): AgySessionSum
     archived: conversation.archived,
     internal: conversation.internal,
     numSteps: conversation.numSteps,
+    swarmSummary: conversation.swarmSummary ?? null,
   };
 }
 
@@ -181,7 +193,18 @@ function summaryFromConversation(conversation: AgyConversation): AgySessionSumma
     archived: conversation.archived,
     internal: conversation.internal,
     numSteps: conversation.numSteps,
+    swarmSummary: conversation.swarmSummary ?? null,
   };
+}
+
+export async function readAgySwarm(
+  userId: string,
+  host: HostRow,
+  rawConversationId: string,
+  options: AgySwarmQueryOptions = {},
+  deps?: CollectAgySwarmDeps,
+): Promise<AgySwarmResponse> {
+  return getAgySwarmSnapshot(userId, host, rawConversationId, options, deps);
 }
 
 export async function listAgyConversations(
