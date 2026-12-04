@@ -1,0 +1,336 @@
+import crypto from "node:crypto";
+import express, { type Request, type Response } from "express";
+import { requireUser } from "../../auth.js";
+import { getWorkspace } from "../../db.js";
+import { connectionFor } from "../../hub.js";
+import {
+  agySessionId,
+  hostSupportsAgy,
+  openAgyConversation,
+  snapshotAgyState,
+} from "../../agy.js";
+import {
+  AcpProviderError,
+  acpSessionSnapshot,
+  createAcpSession,
+  hostSupportsAcp,
+} from "../../providers/acp.js";
+import { listSessions, mapThread } from "../../sessions.js";
+import { registerManagedCodexInput } from "../../codexInput.js";
+import {
+  type VerifiedWorkspaceScope,
+  WorkspaceScopeError,
+  verifiedWorkspaceScope,
+} from "../../hostPathScope.js";
+import { BoundedCache } from "../../boundedCache.js";
+import { hostOr404 } from "./shared.js";
+
+export const sessionListRouter = express.Router();
+
+const SESSION_INDEX_CACHE_ENTRIES = 128;
+const listCache = new BoundedCache<string, { at: number; data: unknown }>({
+  maxEntries: SESSION_INDEX_CACHE_ENTRIES,
+});
+const projectCache = new BoundedCache<string, { at: number; data: unknown }>({
+  maxEntries: SESSION_INDEX_CACHE_ENTRIES,
+});
+
+export function invalidateSessionListCache(userId: string, hostId: string): void {
+  listCache.delete(`${userId}:${hostId}`);
+}
+
+sessionListRouter.get("/:id/sessions", requireUser, async (req: Request, res: Response) => {
+  const context = hostOr404(req, res);
+  if (!context?.host) return;
+  const connection = connectionFor(context.userId, context.host);
+  const cacheKey = `${context.userId}:${context.host.id}`;
+  const cached = listCache.get(cacheKey);
+  const wantsLive = String(req.query.live ?? "") === "1";
+  if (
+    !wantsLive &&
+    !req.query.search &&
+    !req.query.cursor &&
+    cached &&
+    Date.now() - cached.at < 30_000
+  ) {
+    res.json(cached.data);
+    return;
+  }
+  try {
+    const result = await listSessions(connection, {
+      limit: Number(req.query.limit ?? 60),
+      cursor: req.query.cursor ? String(req.query.cursor) : null,
+      search: req.query.search ? String(req.query.search) : null,
+    });
+    if (wantsLive) {
+      await Promise.allSettled(
+        result.sessions.slice(0, 5).map(async (session) => {
+          const turns = await connection.request<{ data?: unknown[] }>(
+            "thread/turns/list",
+            { threadId: session.id, limit: 1, sortDirection: "desc", itemsView: "summary" },
+            6_000,
+          );
+          const newest = (turns.data ?? [])[0] as Record<string, unknown> | undefined;
+          if (!newest) return;
+          const status = String(newest.status ?? "");
+          if (/inprogress|running|active/i.test(status)) session.status = "running";
+          else if (/error|fail/i.test(status)) session.status = "error";
+          else if (/wait|pending/i.test(status)) session.status = "waiting";
+          session.lastTurnStatus = status || null;
+          const completedAt = Number(newest.completedAt ?? 0);
+          if (!session.updatedAt && completedAt) session.updatedAt = completedAt;
+        }),
+      );
+    }
+    if (!req.query.search && !req.query.cursor) {
+      listCache.set(cacheKey, { at: Date.now(), data: result });
+    }
+    res.json(result);
+  } catch (error) {
+    if (cached) {
+      res.json({ ...(cached.data as Record<string, unknown>), warning: "stale cache" });
+      return;
+    }
+    res.status(502).json({ error: (error as Error).message });
+  }
+});
+
+sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: Response) => {
+  const context = hostOr404(req, res);
+  if (!context?.host) return;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const provider = String(body.provider ?? "");
+  const workspaceId = String(body.workspaceId ?? "").trim();
+  const model = String(body.model ?? "").trim();
+  const permission = String(body.permission ?? "default");
+
+  if (provider !== "codex" && provider !== "agy" && provider !== "claude-code") {
+    res.status(400).json({ error: "provider is invalid", code: "validation_failed" });
+    return;
+  }
+  if (model.length > 200) {
+    res.status(400).json({ error: "model is too long", code: "validation_failed" });
+    return;
+  }
+
+  let workspaceScope: VerifiedWorkspaceScope | null = null;
+  if (workspaceId) {
+    const workspace = getWorkspace(context.userId, workspaceId);
+    if (!workspace || workspace.hostId !== context.host.id) {
+      res.status(404).json({ error: "workspace not found on this host", code: "not_found" });
+      return;
+    }
+    try {
+      workspaceScope = verifiedWorkspaceScope(context.userId, context.host, workspaceId);
+    } catch (error) {
+      if (error instanceof WorkspaceScopeError) {
+        res.status(error.status).json({ error: error.message, code: error.code });
+        return;
+      }
+      throw error;
+    }
+  }
+  // Only the verified adapter report may name a session working directory.
+  // The stored Workspace row is a request, never path authority.
+  const workspaceCwd = workspaceScope?.root ?? null;
+
+  if (provider === "claude-code") {
+    res.status(409).json({
+      error: "Claude Code session creation is not available yet",
+      code: "conflict",
+    });
+    return;
+  }
+
+  if (provider === "agy") {
+    if (hostSupportsAcp(context.host) && context.host.config.kind !== "agent") {
+      if (permission !== "default" || model) {
+        res.status(400).json({
+          error: "AGY ACP uses provider-managed model and permission settings",
+          code: "validation_failed",
+        });
+        return;
+      }
+      if (!workspaceCwd) {
+        res.status(409).json({
+          error: "Verify a Workspace before creating an AGY ACP session",
+          code: "path_unverified",
+        });
+        return;
+      }
+      try {
+        const state = await createAcpSession(
+          context.userId,
+          context.host,
+          workspaceCwd,
+        );
+        res.status(201).json({
+          provider,
+          sessionId: state.canonicalId,
+          session: acpSessionSnapshot(state).session,
+        });
+      } catch (error) {
+        if (error instanceof AcpProviderError) {
+          res.status(error.status).json({ error: error.message, code: error.code });
+          return;
+        }
+        res.status(502).json({
+          error: (error as Error).message,
+          code: "upstream_failed",
+        });
+      }
+      return;
+    }
+    if (!hostSupportsAgy(context.host)) {
+      res.status(409).json({
+        error: "AGY is not available on this host",
+        code: "conflict",
+      });
+      return;
+    }
+    if (permission !== "default" || model) {
+      res.status(400).json({
+        error: "AGY currently uses its provider-managed model and permission settings",
+        code: "validation_failed",
+      });
+      return;
+    }
+    try {
+      const conversationId = crypto.randomUUID();
+      const state = await openAgyConversation(context.userId, context.host, conversationId, {
+        cwd: workspaceCwd,
+        create: true,
+      });
+      res.status(201).json({
+        provider,
+        sessionId: agySessionId(conversationId),
+        session: snapshotAgyState(state).session,
+      });
+    } catch (error) {
+      res.status(502).json({ error: (error as Error).message, code: "upstream_failed" });
+    }
+    return;
+  }
+
+  const advertisedProviders = context.host.config.providers;
+  if (
+    context.host.config.kind === "agent" &&
+    Array.isArray(advertisedProviders) &&
+    !advertisedProviders.includes("codex")
+  ) {
+    res.status(409).json({
+      error: "Codex is not available on this host",
+      code: "conflict",
+    });
+    return;
+  }
+
+  const permissionModes = new Set(["default", "readonly", "workspace", "full"]);
+  if (!permissionModes.has(permission)) {
+    res.status(400).json({ error: "permission mode is invalid", code: "validation_failed" });
+    return;
+  }
+
+  const params: Record<string, unknown> = {};
+  if (workspaceCwd) params.cwd = workspaceCwd;
+  if (model) params.model = model;
+  if (permission === "readonly") {
+    params.approvalPolicy = "on-request";
+    params.sandbox = "read-only";
+  } else if (permission === "workspace") {
+    params.approvalPolicy = "on-request";
+    params.sandbox = "workspace-write";
+  } else if (permission === "full") {
+    params.approvalPolicy = "never";
+    params.sandbox = "danger-full-access";
+  }
+
+  try {
+    const connection = connectionFor(context.userId, context.host);
+    const result = await connection.request<{ thread?: unknown }>("thread/start", params, 90_000);
+    const thread = result?.thread;
+    const sessionId = String((thread as Record<string, unknown> | undefined)?.id ?? "");
+    if (!sessionId) throw new Error("Codex did not return a new thread ID");
+    registerManagedCodexInput(context.host, sessionId);
+    const mapped = mapThread(thread);
+    const session = {
+      ...mapped,
+      cwd: workspaceCwd ?? mapped.cwd,
+      model: model || mapped.model,
+      provider: "codex" as const,
+    };
+    listCache.delete(`${context.userId}:${context.host.id}`);
+    res.status(201).json({ provider, sessionId, session });
+  } catch (error) {
+    res.status(502).json({ error: (error as Error).message, code: "upstream_failed" });
+  }
+});
+
+sessionListRouter.get("/:id/projects", requireUser, async (req: Request, res: Response) => {
+  const context = hostOr404(req, res);
+  if (!context?.host) return;
+  const connection = connectionFor(context.userId, context.host);
+  const projectKey = `${context.userId}:${context.host.id}`;
+  const cachedProjects = projectCache.get(projectKey);
+  if (cachedProjects && Date.now() - cachedProjects.at < 300_000) {
+    res.json(cachedProjects.data);
+    return;
+  }
+  try {
+    const result = await connection.request<{ data?: unknown[] }>(
+      "project/list",
+      { limit: 100, sortDirection: "asc", sortKey: "position" },
+      20_000,
+    );
+    const projects = (result.data ?? []).map((entry) => {
+      const record = (entry ?? {}) as Record<string, unknown>;
+      return {
+        id: String(record.id ?? ""),
+        name: String(record.name ?? ""),
+        roots: Array.isArray(record.roots) ? record.roots.map(String) : [],
+      };
+    });
+    const payload = { projects };
+    projectCache.set(projectKey, { at: Date.now(), data: payload });
+    res.json(payload);
+  } catch (error) {
+    res.json({ projects: [], warning: (error as Error).message });
+  }
+});
+
+sessionListRouter.get("/:id/models", requireUser, async (req: Request, res: Response) => {
+  const context = hostOr404(req, res);
+  if (!context?.host) return;
+  const connection = connectionFor(context.userId, context.host);
+  try {
+    const result = await connection.request<{ data?: unknown[] }>(
+      "model/list",
+      { limit: 100, includeHidden: false },
+      20_000,
+    );
+    const models = (result.data ?? []).map((entry) => {
+      const record = (entry ?? {}) as Record<string, unknown>;
+      return {
+        id: String(record.id ?? record.model ?? ""),
+        displayName: String(record.displayName ?? record.id ?? ""),
+        description: record.description ? String(record.description) : null,
+        isDefault: record.isDefault === true,
+        defaultReasoningEffort: record.defaultReasoningEffort
+          ? String(record.defaultReasoningEffort)
+          : null,
+        supportedReasoningEfforts: Array.isArray(record.supportedReasoningEfforts)
+          ? record.supportedReasoningEfforts
+              .map((entry) => {
+                if (typeof entry === "string") return entry;
+                const value = (entry ?? {}) as Record<string, unknown>;
+                return String(value.reasoningEffort ?? value.effort ?? value.id ?? "");
+              })
+              .filter(Boolean)
+          : [],
+      };
+    });
+    res.json({ models });
+  } catch (error) {
+    res.json({ models: [], warning: (error as Error).message });
+  }
+});

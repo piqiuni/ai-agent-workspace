@@ -1,0 +1,254 @@
+import express, { type Request, type Response } from "express";
+import { requireUser } from "../../auth.js";
+import { ClaudeTranscriptError, readClaudeTranscript } from "../../claude.js";
+import {
+  cachedSession,
+  cachedSummary,
+  mapTurn,
+  readSession,
+  searchFiles,
+} from "../../sessions.js";
+import { connectionFor } from "../../hub.js";
+import { agentExecForConfig } from "../../agents.js";
+import { type HostRow } from "../../db.js";
+import {
+  pathWithinVerifiedScope,
+  resolveScopedHostPath,
+  type VerifiedWorkspaceScope,
+  WorkspaceScopeError,
+  verifiedWorkspaceScope,
+  verifiedWorkspaceScopeForRoot,
+} from "../../hostPathScope.js";
+import { verifyScopedHostRealPath } from "../../hostPathRealPath.js";
+import { hostOr404 } from "./shared.js";
+
+export const sessionStateRouter = express.Router();
+
+sessionStateRouter.get("/:id/sessions/:sid", requireUser, async (req: Request, res: Response) => {
+  const context = hostOr404(req, res);
+  if (!context?.host) return;
+  const sessionId = String(req.params.sid);
+  if (sessionId.startsWith("claude:")) {
+    try {
+      const result = await readClaudeTranscript(
+        context.host.config,
+        sessionId.slice("claude:".length),
+        { turns: Number(req.query.turns ?? 20) },
+      );
+      res.json(result);
+    } catch (error) {
+      if (error instanceof ClaudeTranscriptError) {
+        res.status(error.status).json({ error: error.message, code: error.code });
+        return;
+      }
+      res.status(502).json({
+        error: "could not read Claude Code session transcript",
+        code: "upstream_failed",
+      });
+    }
+    return;
+  }
+  const connection = connectionFor(context.userId, context.host);
+  try {
+    const result = await readSession(connection, context.host.id, String(req.params.sid), {
+      turns: Number(req.query.turns ?? 20),
+      fresh: String(req.query.fresh ?? "") === "1",
+    });
+    res.json(result);
+  } catch (error) {
+    const fallback = cachedSession(connection.host.id, String(req.params.sid));
+    if (fallback) {
+      res.json({ ...fallback, warning: "stale cache" });
+      return;
+    }
+    res.status(502).json({ error: (error as Error).message });
+  }
+});
+
+sessionStateRouter.get("/:id/sessions/:sid/files", requireUser, async (req: Request, res: Response) => {
+  const context = hostOr404(req, res);
+  if (!context?.host) return;
+  const connection = connectionFor(context.userId, context.host);
+  const threadId = String(req.params.sid);
+  const query = String(req.query.q ?? "").trim();
+  const cached = cachedSession(context.host.id, threadId);
+  const roots = cached?.session.cwd ? [cached.session.cwd] : [];
+  if (roots.length === 0) {
+    res.json({ files: [] });
+    return;
+  }
+  try {
+    const files = await searchFiles(connection, roots, query);
+    res.json({ files });
+  } catch (error) {
+    res.json({ files: [], warning: (error as Error).message });
+  }
+});
+
+const MAX_EXEC_OUTPUT = 200_000;
+
+function clipOutput(value: string | undefined): string {
+  const text = (value ?? "").replace(/\u001b\[[0-9;]*m/g, "");
+  return text.length > MAX_EXEC_OUTPUT ? `${text.slice(0, MAX_EXEC_OUTPUT)}\n… truncated` : text;
+}
+
+async function authorizedExecCwd(
+  userId: string,
+  host: HostRow,
+  body: Record<string, unknown>,
+  knownCwd: string,
+): Promise<string> {
+  const workspaceId = String(body.workspaceId ?? "").trim();
+  const requestedCwd = typeof body.cwd === "string" ? body.cwd.trim() : "";
+  let scope: VerifiedWorkspaceScope | null = null;
+  let target = "";
+
+  if (workspaceId) {
+    scope = verifiedWorkspaceScope(userId, host, workspaceId);
+    if (requestedCwd) target = resolveScopedHostPath(requestedCwd, scope);
+    else if (knownCwd) target = pathWithinVerifiedScope(knownCwd, scope);
+    else target = scope.root;
+  } else if (requestedCwd) {
+    // The existing Terminal UI sends a bare cwd. It is accepted only when it
+    // exactly names a currently verified Workspace root on this Host.
+    scope = verifiedWorkspaceScopeForRoot(userId, host, requestedCwd);
+    target = scope.root;
+  } else if (knownCwd) {
+    // A cached session cwd is a lookup key, never an authorization grant.
+    scope = verifiedWorkspaceScopeForRoot(userId, host, knownCwd);
+    target = scope.root;
+  } else {
+    return "";
+  }
+
+  return await verifyScopedHostRealPath(host.config, scope, target);
+}
+
+sessionStateRouter.post("/:id/sessions/:sid/exec", requireUser, async (req: Request, res: Response) => {
+  const context = hostOr404(req, res);
+  if (!context?.host) return;
+  const threadId = String(req.params.sid);
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const command = String(body.command ?? "").trim();
+  if (!command) {
+    res.status(400).json({ error: "command is required" });
+    return;
+  }
+  if (command.length > 20_000) {
+    res.status(400).json({ error: "command is too long" });
+    return;
+  }
+  const known = cachedSummary(context.host.id, threadId);
+  let cwd: string;
+  try {
+    cwd = await authorizedExecCwd(
+      context.userId,
+      context.host,
+      body,
+      String(known?.cwd ?? "").trim(),
+    );
+  } catch (error) {
+    if (error instanceof WorkspaceScopeError) {
+      res.status(error.status).json({ error: error.message, code: error.code });
+      return;
+    }
+    throw error;
+  }
+  const connection = connectionFor(context.userId, context.host);
+  const started = Date.now();
+  // The Windows app-server rejects command/exec (sandbox setup), so go straight
+  // to the agent's PowerShell runner for hosts whose Codex home is a drive path.
+  const preferAgentExec =
+    context.host.config.kind === "agent" &&
+    /^[A-Za-z]:[\\/]/.test(String(context.host.config.codexHome ?? ""));
+  if (preferAgentExec) {
+    try {
+      const result = (await agentExecForConfig(context.host.config, command, cwd)) as {
+        exitCode?: number;
+        stdout?: string;
+        stderr?: string;
+        durationMs?: number;
+      };
+      res.json({
+        ok: (result.exitCode ?? 0) === 0,
+        exitCode: result.exitCode ?? 0,
+        stdout: clipOutput(result.stdout),
+        stderr: clipOutput(result.stderr),
+        cwd,
+        durationMs: result.durationMs ?? Date.now() - started,
+      });
+    } catch (error) {
+      res.status(502).json({ error: (error as Error).message });
+    }
+    return;
+  }
+  try {
+    const result = await connection.request<{
+      exitCode?: number;
+      stdout?: string;
+      stderr?: string;
+    }>(
+      "command/exec",
+      { command: ["/bin/sh", "-c", command], cwd: cwd || undefined },
+      120_000,
+    );
+    res.json({
+      ok: (result.exitCode ?? 0) === 0,
+      exitCode: result.exitCode ?? 0,
+      stdout: clipOutput(result.stdout),
+      stderr: clipOutput(result.stderr),
+      cwd,
+      durationMs: Date.now() - started,
+    });
+  } catch (error) {
+    if (context.host.config.kind === "agent") {
+      try {
+        const result = (await agentExecForConfig(
+          context.host.config,
+          command,
+          cwd,
+        )) as { exitCode?: number; stdout?: string; stderr?: string; durationMs?: number };
+        res.json({
+          ok: (result.exitCode ?? 0) === 0,
+          exitCode: result.exitCode ?? 0,
+          stdout: clipOutput(result.stdout),
+          stderr: clipOutput(result.stderr),
+          cwd,
+          durationMs: result.durationMs ?? Date.now() - started,
+        });
+        return;
+      } catch {
+        /* fall through to the original transport error */
+      }
+    }
+    res.status(502).json({ error: (error as Error).message });
+  }
+});
+
+sessionStateRouter.get("/:id/sessions/:sid/items/:turnId", requireUser, async (req: Request, res: Response) => {
+  const context = hostOr404(req, res);
+  if (!context?.host) return;
+  const connection = connectionFor(context.userId, context.host);
+  try {
+    const result = await connection.request<{ data?: unknown[] }>(
+      "thread/turns/list",
+      {
+        threadId: String(req.params.sid),
+        limit: 100,
+        sortDirection: "desc",
+        itemsView: "full",
+      },
+      60_000,
+    );
+    const row = (result.data ?? []).find(
+      (turn) => String((turn as Record<string, unknown>).id) === String(req.params.turnId),
+    );
+    if (!row) {
+      res.status(404).json({ error: "turn not found" });
+      return;
+    }
+    res.json(mapTurn(row, context.host.id, null));
+  } catch (error) {
+    res.status(502).json({ error: (error as Error).message });
+  }
+});

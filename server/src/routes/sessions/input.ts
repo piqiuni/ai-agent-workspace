@@ -1,0 +1,453 @@
+import express, { type Request, type Response } from "express";
+import { requireUser } from "../../auth.js";
+import {
+  getMediaRef,
+  recordQueuedMessageIntent,
+  type HostRow,
+} from "../../db.js";
+import { env } from "../../env.js";
+import { connectionFor, newClientMessageId } from "../../hub.js";
+import { runRemote } from "../../rpc/host-connection.js";
+import { agentQueueForConfig } from "../../agents.js";
+import {
+  codexInputStatus,
+  inspectCodexHandoffState,
+  InputWriteError,
+  reconcileUnknownCodexInput,
+  withCodexInput,
+} from "../../codexInput.js";
+import { buildHandoffDiagnosis } from "../../requestInventory.js";
+import { RpcError } from "../../rpc/transport.js";
+import {
+  authorizeMediaRefPath,
+  resolveScopedHostPath,
+  verifiedWorkspaceScope,
+  WorkspaceScopeError,
+} from "../../hostPathScope.js";
+import { verifyScopedHostRealPath } from "../../hostPathRealPath.js";
+import { buildCitationContext, MentionRequestError } from "../../mentions.js";
+import { cachedSession } from "../../sessions.js";
+import { hostOr404 } from "./shared.js";
+
+export const sessionInputRouter = express.Router();
+
+interface InputError {
+  status: number;
+  error: string;
+  code: string;
+}
+
+async function inputItems(
+  body: Record<string, unknown>,
+  userId: string,
+  host: HostRow,
+): Promise<{ items: unknown[]; error: InputError | null }> {
+  const items: unknown[] = [];
+  const text = String(body.text ?? "");
+  if (text.trim()) items.push({ type: "text", text });
+  for (const attachment of (body.attachments as unknown[]) ?? []) {
+    if (typeof attachment !== "object" || attachment === null) continue;
+    const record = attachment as Record<string, unknown>;
+    if (record.type === "localImage" && record.media && record.path) {
+      return {
+        items,
+        error: {
+          status: 400,
+          error: "media and path are mutually exclusive",
+          code: "media_path_ambiguous",
+        },
+      };
+    }
+    if (record.type === "localImage" && record.media) {
+      // The browser only ever sees the opaque token. Resolve it back to the
+      // Host path here, after checking ownership and the token's scope.
+      const ref = getMediaRef(String(record.media));
+      if (!ref || ref.userId !== userId || ref.hostId !== host.id) {
+        return {
+          items,
+          error: { status: 404, error: "media not found", code: "media_not_found" },
+        };
+      }
+      try {
+        const lexicalPath = authorizeMediaRefPath(userId, host, ref);
+        const absolutePath =
+          ref.scope === "workspace" && ref.workspaceId
+            ? await verifyScopedHostRealPath(
+                host.config,
+                verifiedWorkspaceScope(userId, host, ref.workspaceId),
+                lexicalPath,
+              )
+            : lexicalPath;
+        items.push({ type: "localImage", path: absolutePath });
+      } catch (error) {
+        if (error instanceof WorkspaceScopeError) {
+          return {
+            items,
+            error: { status: error.status, error: error.message, code: error.code },
+          };
+        }
+        throw error;
+      }
+      continue;
+    }
+    if (record.type === "localImage" && record.path) {
+      // app-server still speaks localImage.path, but a bare Host path is no
+      // longer accepted. The caller must name the verified Workspace scope.
+      const workspaceId = String(record.workspaceId ?? "").trim();
+      if (!workspaceId) {
+        return {
+          items,
+          error: {
+            status: 400,
+            error: "localImage.path requires workspaceId",
+            code: "path_mapping_missing",
+          },
+        };
+      }
+      try {
+        const scope = verifiedWorkspaceScope(userId, host, workspaceId);
+        const lexicalPath = resolveScopedHostPath(String(record.path), scope);
+        const absolutePath = await verifyScopedHostRealPath(host.config, scope, lexicalPath);
+        items.push({ type: "localImage", path: absolutePath });
+      } catch (error) {
+        if (error instanceof WorkspaceScopeError) {
+          return {
+            items,
+            error: { status: error.status, error: error.message, code: error.code },
+          };
+        }
+        throw error;
+      }
+    } else if (record.type === "image" && record.url) {
+      items.push({ type: "image", url: String(record.url) });
+    }
+  }
+  return { items, error: null };
+}
+
+async function activeTurnId(
+  connection: ReturnType<typeof connectionFor>, threadId: string, requireLive = false,
+): Promise<string | null> {
+  try {
+    const result = await connection.request<{ data?: unknown[] }>(
+      "thread/turns/list",
+      { threadId, limit: 2, sortDirection: "desc", itemsView: "summary" },
+      12_000,
+    );
+    if (requireLive && !Array.isArray(result?.data)) throw new Error("Codex did not return turn state");
+    const newest = (result.data ?? [])[0] as Record<string, unknown> | undefined;
+    if (!newest) return null;
+    const status = String(newest.status ?? "").toLowerCase().replaceAll("_", "");
+    if (["inprogress", "running", "active"].includes(status)) {
+      if (requireLive && !newest.id) throw new Error("Codex did not identify the active turn");
+      return String(newest.id ?? "");
+    }
+    if (requireLive && !["completed", "interrupted", "failed", "cancelled", "canceled"].includes(status)) {
+      throw new Error("Codex returned an unrecognized turn state");
+    }
+    return null;
+  } catch (error) {
+    if (
+      requireLive &&
+      error instanceof RpcError &&
+      error.method === "thread/turns/list" &&
+      error.code === -32600 &&
+      /not materialized yet; thread\/turns\/list is unavailable before first user message/i.test(error.message)
+    ) {
+      return null;
+    }
+    if (requireLive) throw error;
+    // The stream already cached the transcript; use it if the live query is
+    // slow rather than failing the send with a transport timeout.
+    const cached = cachedSession(connection.host.id, threadId);
+    const newest = cached?.turns.at(-1);
+    if (newest && /inprogress|running|active/i.test(newest.status)) return newest.id;
+    return null;
+  }
+}
+
+sessionInputRouter.get("/:id/sessions/:sid/input-control", requireUser, (req: Request, res: Response) => {
+  const context = hostOr404(req, res);
+  if (!context?.host) return;
+  res.set("Cache-Control", "no-store").json(codexInputStatus(context.host, String(req.params.sid)));
+});
+
+sessionInputRouter.get(
+  "/:id/sessions/:sid/input-control/diagnose",
+  requireUser,
+  async (req: Request, res: Response) => {
+    const context = hostOr404(req, res);
+    if (!context?.host) return;
+    const threadId = String(req.params.sid);
+    const connection = connectionFor(context.userId, context.host);
+    try {
+      // Observation only: thread/read, thread/queue/list and the Hub's local
+      // pending list. This route never fences, switches, transfers or answers.
+      const state = await inspectCodexHandoffState(connection, threadId);
+      const requests = connection
+        .listPendingRequests()
+        .filter((request) => request.params.threadId === threadId);
+      res.set("Cache-Control", "no-store").json(buildHandoffDiagnosis({
+        threadId,
+        state,
+        requests,
+        inputControl: codexInputStatus(context.host, threadId),
+        connected: connection.connected,
+        hostStatus: connection.state.status,
+      }));
+    } catch (error) {
+      res.status(502).json({ error: (error as Error).message });
+    }
+  },
+);
+
+sessionInputRouter.post("/:id/sessions/:sid/input-control/reconcile", requireUser, async (req: Request, res: Response) => {
+  const context = hostOr404(req, res);
+  if (!context?.host) return;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const operationId = typeof body.operationId === "string" ? body.operationId : "";
+  if (body.confirmPossibleDelivery !== true) {
+    res.status(400).json({ error: "Explicit confirmation is required", code: "invalid_request" });
+    return;
+  }
+  try {
+    await reconcileUnknownCodexInput(
+      context.host,
+      String(req.params.sid),
+      operationId,
+      true,
+      connectionFor(context.userId, context.host),
+    );
+    res.json({ ok: true, state: "ready" });
+  } catch (error) {
+    inputErrorResponse(error, res);
+  }
+});
+
+function inputErrorResponse(error: unknown, res: Response): void {
+  if (error instanceof InputWriteError) {
+    res.status(409).json({ error: error.message, code: error.code, operationId: error.operationId });
+  } else {
+    res.status(502).json({ error: (error as Error).message });
+  }
+}
+
+sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: Request, res: Response) => {
+  const context = hostOr404(req, res);
+  if (!context?.host) return;
+  const host = context.host;
+  const connection = connectionFor(context.userId, host);
+  const threadId = String(req.params.sid);
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const input = await inputItems(body, context.userId, host);
+  if (input.error) {
+    res.status(input.error.status).json({ error: input.error.error, code: input.error.code });
+    return;
+  }
+  const items = input.items;
+  if (!items.length) {
+    res.status(400).json({ error: "message is empty" });
+    return;
+  }
+  let citationContext: ReturnType<typeof buildCitationContext> | null = null;
+  if (body.context !== undefined) {
+    const contextBody = (body.context ?? {}) as Record<string, unknown>;
+    const snapshotIds = contextBody.citationSnapshotIds;
+    if (!Array.isArray(snapshotIds)) {
+      res.status(400).json({
+        error: "context.citationSnapshotIds must be an array",
+        code: "validation_failed",
+        capability: "citation_context",
+      });
+      return;
+    }
+    try {
+      citationContext = buildCitationContext(
+        context.userId,
+        snapshotIds.map((entry) => String(entry)),
+      );
+    } catch (error) {
+      if (error instanceof MentionRequestError) {
+        res.status(error.status).json({
+          error: error.message,
+          code: error.code,
+          capability: "citation_context",
+        });
+        return;
+      }
+      throw error;
+    }
+    items.unshift({ type: "text", text: citationContext.text });
+  }
+  const mode = String(body.mode ?? "auto");
+  const clientId = newClientMessageId();
+  const hasAttachments = items.some(
+    (item) => String((item as Record<string, unknown>).type ?? "") !== "text",
+  );
+  const noteQueueAccepted = () => {
+    try {
+      recordQueuedMessageIntent({
+        userId: context.userId,
+        hostId: host.id,
+        threadId,
+        clientMessageId: clientId,
+      });
+    } catch {
+      // The queue write already succeeded; a missing audit row must not turn
+      // that acknowledgement into a transport failure.
+    }
+  };
+
+  try {
+    const result = await withCodexInput(host, threadId, "structured", async (dispatch, managed) => {
+      const runningTurnId = await activeTurnId(connection, threadId, managed);
+      const queue = async () => {
+        if (managed) {
+          await dispatch(() => connection.request("thread/queue/add", {
+            threadId, clientUserMessageId: clientId, input: items,
+          }));
+        } else if (
+          !await queueMessage(
+            connection,
+            host,
+            threadId,
+            clientId,
+            items,
+            String(body.text ?? ""),
+            citationContext === null,
+          )
+        ) {
+          throw new Error("could not queue the message");
+        }
+        noteQueueAccepted();
+      };
+      if (runningTurnId && (mode === "steer" || hasAttachments)) {
+        await dispatch(() => connection.request("turn/steer", {
+          threadId, expectedTurnId: runningTurnId, clientUserMessageId: clientId, input: items,
+        }));
+        return { mode: "steer", turnId: runningTurnId };
+      }
+      if (runningTurnId) {
+        await queue();
+        return { mode: "queue", queued: true, turnId: runningTurnId };
+      }
+
+      try {
+        await connection.request("thread/resume", { threadId }, 30_000);
+      } catch (error) {
+        if (
+          managed &&
+          error instanceof RpcError &&
+          error.method === "thread/resume" &&
+          error.code === -32600 &&
+          error.message === `no rollout found for thread id ${threadId}`
+        ) {
+          // A newly-created thread has no local rollout until its first turn.
+          // It is already loaded by this managed app-server, so start directly.
+        } else if (/active writer/i.test((error as Error).message)) {
+          if (managed) throw new InputWriteError("conflict", "Codex reported another active writer");
+          await queue();
+          return { mode: "queue", queued: true, detail: "session is open in another client" };
+        } else {
+          throw error;
+        }
+      }
+
+      const turnParams: Record<string, unknown> = { threadId, clientUserMessageId: clientId, input: items };
+      if (body.model) turnParams.model = String(body.model);
+      if (body.effort) turnParams.effort = String(body.effort);
+      const permission = String(body.permission ?? "");
+      if (permission === "full") {
+        turnParams.approvalPolicy = "never";
+        turnParams.sandboxPolicy = { type: "dangerFullAccess" };
+      } else if (permission === "workspace") {
+        turnParams.approvalPolicy = "on-request";
+        turnParams.sandboxPolicy = { type: "workspaceWrite", networkAccess: false };
+      } else if (permission === "readonly") {
+        turnParams.approvalPolicy = "on-request";
+        turnParams.sandboxPolicy = { type: "readOnly" };
+      }
+      const turn = await dispatch(() => connection.request<{ turn?: { id?: string } }>(
+        "turn/start", turnParams, 180_000,
+      ));
+      return { mode: "start", turnId: turn?.turn?.id ?? null };
+    });
+    res.json({ ok: true, ...result });
+  } catch (error) {
+    inputErrorResponse(error, res);
+  }
+});
+
+async function queueMessage(
+  connection: ReturnType<typeof connectionFor>,
+  host: HostRow,
+  threadId: string,
+  clientId: string,
+  items: unknown[],
+  text: string,
+  allowLegacyText = true,
+): Promise<boolean> {
+  const textOnly =
+    allowLegacyText &&
+    !items.some((item) => String((item as Record<string, unknown>).type ?? "") !== "text");
+  // Agent hosts have their own CODEX_HOME and daemon queue. Run the CLI on
+  // that machine first; the hub's private app-server queue is not shared with
+  // the desktop/VSCode process that owns the running turn.
+  if (host.config.kind === "agent" && textOnly && text.trim()) {
+    try {
+      const result = await agentQueueForConfig(host.config, threadId, text);
+      if (result?.ok) return true;
+    } catch {
+      /* try the in-process queue below */
+    }
+  }
+  try {
+    await connection.request("thread/queue/add", {
+      threadId,
+      clientUserMessageId: clientId,
+      input: items,
+    });
+    return true;
+  } catch {
+    /* fall through to the CLI queue, which the desktop app drains too */
+  }
+  if (!textOnly || !text.trim()) {
+    return false;
+  }
+  if (host.config.kind === "agent") return false;
+  const bin = host.config.codexBin || env.codexBin;
+  const result = runRemote(
+    host.config,
+    [bin, "queue", "--thread", threadId, "--message", text, "--resume"],
+    90_000,
+  );
+  return result.ok;
+}
+
+sessionInputRouter.post("/:id/sessions/:sid/interrupt", requireUser, async (req: Request, res: Response) => {
+  const context = hostOr404(req, res);
+  if (!context?.host) return;
+  const host = context.host;
+  const connection = connectionFor(context.userId, host);
+  const threadId = String(req.params.sid);
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  try {
+    const turnId = await withCodexInput(host, threadId, "structured", async (dispatch, managed) => {
+      const target = String(body.turnId ?? "") || await activeTurnId(connection, threadId, managed);
+      if (!target) throw new InputWriteError("conflict", "no running turn");
+      const interrupt = () => dispatch(() => connection.request("turn/interrupt", { threadId, turnId: target }, 60_000));
+      try {
+        await interrupt();
+      } catch (error) {
+        if (managed && (!(error instanceof RpcError) || /active writer/i.test(error.message))) throw error;
+        if (!/active writer|thread not found|not loaded/i.test((error as Error).message)) throw error;
+        await connection.request("thread/resume", { threadId }, 30_000);
+        await interrupt();
+      }
+      return target;
+    });
+    res.json({ ok: true, turnId });
+  } catch (error) {
+    inputErrorResponse(error, res);
+  }
+});

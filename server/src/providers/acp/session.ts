@@ -1,0 +1,329 @@
+import crypto from "node:crypto";
+import path from "node:path";
+import type { HostRow } from "../../db.js";
+import { ensureHostEnabled } from "../../hostDisabled.js";
+import {
+  ACP_PROTOCOL_VERSION,
+  MAX_ITEM_TEXT,
+  MAX_TRANSCRIPT_TURNS,
+  PROMPT_TIMEOUT_MS,
+  AcpProviderError,
+  type AcpConfigOption,
+  type AcpTransportOptions,
+  bounded,
+  fail,
+  text,
+} from "./types.js";
+import { acpLaunchForHost, hostSupportsAcp } from "./registry.js";
+import { AcpStdioClient } from "./stdio.js";
+import {
+  acpSessionFor,
+  basenameOf,
+  canonicalSessionId,
+  sessions,
+  sessionKey,
+  type AcpSessionState,
+  type AcpTurnState,
+} from "./sessionStore.js";
+import {
+  acpSessionSnapshot,
+  ensureTurn,
+  notify,
+  pushTurnPatch,
+  updateStatus,
+} from "./projection.js";
+import { applyConfigOptions } from "./commands.js";
+import { attachSession, handleSessionUpdate } from "./updates.js";
+
+function initializeParams(): Record<string, unknown> {
+  return {
+    protocolVersion: ACP_PROTOCOL_VERSION,
+    clientCapabilities: {
+      fs: { readTextFile: false, writeTextFile: false },
+      terminal: false,
+    },
+    clientInfo: {
+      name: "ai-agent-workspace",
+      title: "AI Agent Workspace",
+      version: process.env.CODEX_HUB_VERSION || "0.1.31",
+    },
+  };
+}
+
+function openClient(options: {
+  host: AcpTransportOptions["host"];
+  command: string;
+  args: string[];
+  cwd: string | null;
+}): AcpStdioClient {
+  try {
+    return new AcpStdioClient(options);
+  } catch (error) {
+    return fail(
+      502,
+      "upstream_failed",
+      `AGY ACP failed to start: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+}
+
+export async function createAcpSession(
+  userId: string,
+  host: HostRow,
+  cwd: string,
+  launchOverride?: { command: string; args: string[] },
+): Promise<AcpSessionState> {
+  ensureHostEnabled(host.config);
+  if (!hostSupportsAcp(host)) {
+    fail(409, "conflict", "ACP is available only on local and SSH Hosts");
+  }
+  const launch = launchOverride ?? acpLaunchForHost(host);
+  if (!launch) fail(409, "conflict", "AGY ACP is not configured for this Host");
+  if (!cwd || !path.isAbsolute(cwd)) {
+    fail(409, "path_unverified", "verify a Workspace before creating an ACP session");
+  }
+  const adapter = openClient({
+    host: host.config,
+    command: launch.command,
+    args: launch.args,
+    cwd: host.config.kind === "local" ? cwd : null,
+  });
+  const earlyUpdates: Record<string, unknown>[] = [];
+  let detachEarly = adapter.onMessage((message) => {
+    if (message.method === "session/update" && message.params) {
+      earlyUpdates.push(message.params);
+    }
+  });
+  try {
+    const init = (await adapter.request("initialize", initializeParams(), 20_000)) as Record<
+      string,
+      unknown
+    >;
+    const version = Number(init?.protocolVersion);
+    if (version !== ACP_PROTOCOL_VERSION) {
+      fail(
+        502,
+        "upstream_failed",
+        `ACP protocol version ${String(init?.protocolVersion ?? "unknown")} is not supported`,
+      );
+    }
+    const result = (await adapter.request(
+      "session/new",
+      { cwd, mcpServers: [] },
+      30_000,
+    )) as Record<string, unknown>;
+    const acpSessionId = text(result?.sessionId);
+    if (!acpSessionId) fail(502, "upstream_failed", "ACP agent did not return a session ID");
+    const now = Date.now();
+    const canonicalId = canonicalSessionId(acpSessionId);
+    const state: AcpSessionState = {
+      userId,
+      hostId: host.id,
+      hostName: host.config.name,
+      acpSessionId,
+      canonicalId,
+      cwd,
+      title: `AGY · ${basenameOf(cwd)}`,
+      status: "idle",
+      createdAt: now,
+      updatedAt: now,
+      turns: [],
+      currentTurnId: null,
+      usage: null,
+      configOptions: [],
+      availableCommands: [],
+      pendingPermissions: new Map(),
+      listeners: new Set(),
+      adapter,
+      turnCounter: 0,
+      toolCallIds: new Set(),
+      error: null,
+    };
+    applyConfigOptions(state, result?.configOptions);
+    detachEarly();
+    detachEarly = () => {};
+    attachSession(state);
+    for (const update of earlyUpdates) {
+      if (String(update.sessionId ?? "") === acpSessionId) {
+        handleSessionUpdate(state, update);
+      }
+    }
+    sessions.set(sessionKey(userId, host.id, canonicalId), state);
+    return state;
+  } catch (error) {
+    detachEarly();
+    adapter.close();
+    if (error instanceof AcpProviderError) throw error;
+    const stderr = adapter.stderrSummary;
+    fail(
+      502,
+      "upstream_failed",
+      stderr
+        ? `AGY ACP failed to start: ${bounded(stderr, 500)}`
+        : `AGY ACP failed to start: ${(error as Error).message}`,
+    );
+  }
+}
+
+export async function startAcpPrompt(
+  userId: string,
+  hostId: string,
+  canonicalId: string,
+  prompt: string,
+): Promise<{ ok: true; mode: string; turnId: string }> {
+  const state = acpSessionFor(userId, hostId, canonicalId);
+  if (!state) fail(404, "not_found", "ACP session not found");
+  if (!prompt.trim()) fail(400, "validation_failed", "message is empty");
+  if (state.status === "running" || state.status === "waiting") {
+    fail(409, "conflict", "ACP session is still answering");
+  }
+  if (!state.adapter.alive) {
+    fail(502, "upstream_failed", state.error ?? "ACP agent is not running");
+  }
+  state.turnCounter += 1;
+  const now = Date.now();
+  const turnId = `${state.canonicalId}:turn:${state.turnCounter}`;
+  const userItemId = `${turnId}:user:${crypto.randomUUID()}`;
+  const turn: AcpTurnState = {
+    id: turnId,
+    status: "running",
+    startedAt: now,
+    completedAt: null,
+    items: new Map([
+      [
+        userItemId,
+        {
+          id: userItemId,
+          type: "userMessage",
+          text: bounded(prompt, MAX_ITEM_TEXT),
+          media: [],
+          raw: null,
+        },
+      ],
+    ]),
+    messageItems: new Map(),
+    error: null,
+  };
+  state.turns.push(turn);
+  if (state.turns.length > MAX_TRANSCRIPT_TURNS) state.turns.shift();
+  state.currentTurnId = turnId;
+  state.updatedAt = now;
+  updateStatus(state, "running");
+  notify(state, "snapshot", acpSessionSnapshot(state));
+
+  void state.adapter
+    .request(
+      "session/prompt",
+      {
+        sessionId: state.acpSessionId,
+        prompt: [{ type: "text", text: prompt }],
+      },
+      PROMPT_TIMEOUT_MS,
+    )
+    .then((result) => {
+      const response =
+        result && typeof result === "object"
+          ? (result as Record<string, unknown>)
+          : {};
+      const stopReason = text(response.stopReason) || "end_turn";
+      turn.status =
+        stopReason === "cancelled"
+          ? "cancelled"
+          : stopReason === "max_tokens" ||
+              stopReason === "max_turn_requests" ||
+              stopReason === "refusal"
+            ? "failed"
+            : "completed";
+      turn.completedAt = Date.now();
+      turn.error =
+        turn.status === "failed" ? `ACP stopped: ${stopReason}` : null;
+      state.updatedAt = Date.now();
+      state.currentTurnId = null;
+      updateStatus(state, turn.status === "failed" ? "error" : "idle");
+      pushTurnPatch(state, turn);
+    })
+    .catch((error: Error) => {
+      turn.status = "failed";
+      turn.completedAt = Date.now();
+      turn.error = bounded(error.message, 2_000);
+      state.error = turn.error;
+      state.updatedAt = Date.now();
+      state.currentTurnId = null;
+      updateStatus(state, "error");
+      pushTurnPatch(state, turn);
+      notify(state, "warning", { message: turn.error });
+    });
+  return { ok: true, mode: "start", turnId };
+}
+
+export function cancelAcpPrompt(
+  userId: string,
+  hostId: string,
+  canonicalId: string,
+): { ok: boolean } {
+  const state = acpSessionFor(userId, hostId, canonicalId);
+  if (!state) fail(404, "not_found", "ACP session not found");
+  state.adapter.notify("session/cancel", { sessionId: state.acpSessionId });
+  for (const pending of state.pendingPermissions.values()) {
+    state.adapter.respond(pending.agentRequestId, {
+      outcome: { outcome: "cancelled" },
+    });
+    notify(state, "request-invalidated", { id: pending.requestId });
+  }
+  state.pendingPermissions.clear();
+  const turn = ensureTurn(state);
+  if (turn && turn.completedAt === null) {
+    turn.status = "cancelled";
+    turn.completedAt = Date.now();
+    turn.error = null;
+    pushTurnPatch(state, turn);
+  }
+  state.currentTurnId = null;
+  state.updatedAt = Date.now();
+  updateStatus(state, "idle");
+  return { ok: true };
+}
+
+export async function setAcpConfigOption(
+  userId: string,
+  hostId: string,
+  canonicalId: string,
+  configId: string,
+  value: string | boolean,
+): Promise<AcpConfigOption[]> {
+  const state = acpSessionFor(userId, hostId, canonicalId);
+  if (!state) fail(404, "not_found", "ACP session not found");
+  const option = state.configOptions.find((entry) => entry.id === configId);
+  if (!option) fail(404, "not_found", "ACP config option not found");
+  if (option.type === "select" && typeof value !== "string") {
+    fail(400, "validation_failed", "ACP select option requires a string value");
+  }
+  if (option.type === "boolean" && typeof value !== "boolean") {
+    fail(400, "validation_failed", "ACP boolean option requires a boolean value");
+  }
+  if (option.type === "select" && !option.options?.some((entry) => entry.value === value)) {
+    fail(400, "validation_failed", "ACP config value is not available");
+  }
+  const result = (await state.adapter.request(
+    "session/set_config_option",
+    {
+      sessionId: state.acpSessionId,
+      configId,
+      value,
+      ...(option.type === "boolean" ? { type: "boolean" } : {}),
+    },
+    20_000,
+  )) as Record<string, unknown>;
+  applyConfigOptions(state, result?.configOptions);
+  return state.configOptions;
+}
+
+export function closeAllAcpSessions(): void {
+  for (const state of sessions.values()) {
+    state.adapter.close();
+    state.listeners.clear();
+  }
+  sessions.clear();
+}
