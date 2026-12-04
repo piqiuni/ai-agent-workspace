@@ -1,0 +1,140 @@
+import type { ConversationForkKind, ProviderId } from '../../../../../server/src/contracts.js';
+import type { SessionStatus, SessionSummary } from './sessions';
+
+export interface ConversationForkRecord {
+  id: string;
+  sourceConversationId: string;
+  sourceProviderId: ProviderId;
+  sourceProviderInstanceId: string | null;
+  sourceHostId: string;
+  sourceNativeId: string;
+  sourceTitle: string;
+  targetProviderId: ProviderId;
+  targetProviderInstanceId: string | null;
+  targetHostId: string;
+  targetWorkspaceId: string | null;
+  kind: ConversationForkKind;
+  state: 'creating' | 'ready' | 'failed';
+  targetConversationId: string | null;
+  targetNativeId: string | null;
+  transferredContent: string | null;
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ForkPreview {
+  kind: ConversationForkKind;
+  sourceConversationId: string;
+  sourceProviderId: ProviderId;
+  sourceHostId: string;
+  sourceNativeId: string;
+  sourceTitle: string;
+  targetProviderId: ProviderId;
+  targetHostId: string;
+  targetWorkspaceId: string | null;
+  targetWorkspaceRoot: string | null;
+  content: string | null;
+  contextHash: string | null;
+  includedMessages: number;
+  omittedItems: number;
+  omittedMessages: number;
+}
+
+export interface ForkRequestInput {
+  source: {
+    providerId: ProviderId;
+    hostId: string;
+    nativeId: string;
+  };
+  target: {
+    providerId: ProviderId;
+    hostId: string;
+    workspaceId?: string | null;
+  };
+  turns?: number;
+}
+
+export interface AgyConversation extends SessionSummary {
+  provider: 'agy';
+  conversationId: string;
+  workspace: string | null;
+  numSteps: number;
+  internal: boolean;
+  archived: boolean;
+  dbBytes: number;
+}
+
+export interface MentionHit {
+  id: string;
+  title: string;
+  provider: ProviderId;
+  hostId: string;
+  hostName: string | null;
+  nativeId: string;
+  identityKey: string;
+  workspaceId: string | null;
+  logicalProjectId: string | null;
+  cwd: string | null;
+  status: SessionStatus;
+  updatedAt: number | null;
+  archived: boolean;
+}
+
+export interface MentionIndexResponse {
+  mentions: MentionHit[];
+  warnings: Array<{ hostId: string; provider: ProviderId; message: string }>;
+}
+
+export interface MentionTextItem {
+  turnId: string;
+  itemId: string;
+  type: 'userMessage' | 'agentMessage';
+  text: string;
+}
+
+export interface MentionCitation {
+  snapshotId: string;
+  readOnly: true;
+  snapshotState: 'live' | 'frozen';
+  capturedAt: number;
+  frozenAt: number | null;
+  identity: {
+    providerId: ProviderId;
+    hostId: string;
+    nativeId: string;
+  };
+  identityKey: string;
+  source: {
+    providerId: ProviderId;
+    hostId: string;
+    nativeId: string;
+    href: string;
+  };
+  summary: {
+    title: string;
+    preview: string | null;
+    workspaceId: string | null;
+    updatedAt: number | null;
+    status: string;
+  };
+  turns: Array<{
+    id: string;
+    status: string;
+    startedAt: number | null;
+    completedAt: number | null;
+  }>;
+  items: MentionTextItem[];
+  text: string;
+  truncated: boolean;
+  omittedItemIds: string[];
+}
+
+export interface MentionResolveInput {
+  provider: ProviderId;
+  hostId: string;
+  nativeId: string;
+  identityKey?: string;
+  turns?: number;
+  itemIds?: string[];
+}

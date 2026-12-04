@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import fs from "node:fs";
-import type { AddressInfo } from "node:net";
+import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import express, { type Request } from "express";
 import type { HostConnection } from "../src/rpc/host-connection.js";
+import { listenOnEphemeralPort } from "./ephemeral-port.js";
 import { seedRuntimeDbFixture } from "./runtime-db-fixture.js";
 import { fixtureRuntimeCapabilityEvidence } from "./provider-runtime-capability-fixture.js";
 
@@ -163,9 +164,7 @@ app.use((req: Request, _res, next) => {
 app.use("/api/delegations", delegationRuntimeRouter);
 app.use("/api/tasks", tasksRouter);
 
-const server = app.listen(0, "127.0.0.1");
-await once(server, "listening");
-const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+const { server, url: baseUrl } = await listenOnEphemeralPort(() => createServer(app));
 const cookieA = `ch_session=${auth.createSessionToken("ops-user-a")}`;
 const cookieB = `ch_session=${auth.createSessionToken("ops-user-b")}`;
 

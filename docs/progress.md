@@ -30,6 +30,33 @@
 
 ## 最近进度
 
+- 2026-12-04 工程健康重构（第二波）：继续拆分剩余超大模块并加固测试端口：
+  - `web/src/lib/api/types.ts` 1646→16 行，只保留 barrel；按 API 域拆入
+    `web/src/lib/api/types/` 的 14 个类型模块（最大 `memoryIndex.ts` 305 行）。
+  - `server/src/userMemoryIndex.ts` 1425→49 行，只保留 barrel；拆入
+    `server/src/memory/` 的 6 个模块（apply/history/paths/projection/storage/types）。
+  - `server/src/db/delegations.ts` 1190→50 行，只保留 barrel；拆入
+    `server/src/db/delegations/` 的 7 个模块
+    （plans/runs/runtime/reviews/dispatchIntents/queueStatus/capacity）。
+  - `server/test/ephemeral-port.ts` 新增 1..65535 端口校验与最多 5 次重试；
+    14 个 HTTP fixture suite 改为使用已验证端口，`session-relations`
+    连续 5 次 30/30。测试夹具加固不涉及产品行为。
+  - 无行为/API 变更；回归基线 153 个测试文件 990/990、typecheck、build
+    （主 chunk 250.52 kB）通过；未构建安装包、未改版本。
+  - 红线跟踪（下一波 >800，18 个）：`server/src/providers/acp.ts`（1396）、
+    `server/src/routes/sessions.ts`（1289）、`server/src/delegationRuntime.ts`
+    （1242）、`server/src/rpc/host-connection.ts`（1155）、
+    `web/src/components/Composer.tsx`（1138）、`server/src/delegationWorkerDiff.ts`
+    （1102）、`web/src/views/HostDialog.tsx`（1068）、`server/src/sessions.ts`
+    （1059）、`server/src/delegationWorkerChecks.ts`（1048）、
+    `web/src/components/TranscriptItem.tsx`（1010）、
+    `web/src/views/DelegationReviewDialog.tsx`（966）、`server/src/claudeTerminal.ts`
+    （962）、`server/src/codexTerminal.ts`（918）、
+    `web/src/views/ApprovalInboxDialog.tsx`（882）、`web/src/views/SettingsDrawer.tsx`
+    （879）、`server/src/memoryEntryEdit.ts`（872）、`server/src/agents.ts`（838）
+    与 `server/src/claude.ts`（817）；`server/test/api.test.ts`（7361）
+    为测试夹具，另行评估。
+
 - 2026-12-04 工程健康重构：拆分三个超大模块并修复服务页签与 smoke：
   - `server/src/db.ts` 1403→44 行，只保留 barrel；按域拆入
     `server/src/db/` 的 projects/conversations/mediaRefs/users/idempotency/

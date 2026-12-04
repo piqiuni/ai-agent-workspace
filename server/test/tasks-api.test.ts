@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { once } from "node:events";
-import type { AddressInfo } from "node:net";
 import express, { type Request } from "express";
+import { listenOnEphemeralPort } from "./ephemeral-port.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "codex-hub-tasks-"));
 process.env.CODEX_HUB_DATA = dataDir;
@@ -95,10 +96,7 @@ app.use((req: Request, _res, next) => {
 });
 app.use("/api/tasks", tasksRouter);
 
-const server = app.listen(0, "127.0.0.1");
-await once(server, "listening");
-const port = (server.address() as AddressInfo).port;
-const baseUrl = `http://127.0.0.1:${port}`;
+const { server, url: baseUrl } = await listenOnEphemeralPort(() => createServer(app));
 const cookieA = `ch_session=${auth.createSessionToken("user-a")}`;
 const cookieB = `ch_session=${auth.createSessionToken("user-b")}`;
 

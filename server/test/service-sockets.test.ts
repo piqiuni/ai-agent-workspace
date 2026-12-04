@@ -11,6 +11,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import type { HostRow } from "../src/db.js";
 import type { HostConnectionRuntime } from "../src/rpc/host-connection.js";
 import type { ServiceUpgradeOptions } from "../src/serviceSockets.js";
+import { listenOnEphemeralPort } from "./ephemeral-port.js";
 
 const dataDir = path.join(os.tmpdir(), `codex-hub-service-sockets-${crypto.randomUUID()}`);
 fs.mkdirSync(dataDir, { recursive: true });
@@ -118,10 +119,8 @@ async function startHub(options?: ServiceUpgradeOptions) {
   const server = http.createServer();
   server.on("upgrade", (request, socket, head) =>
     handleServiceUpgrade(request, socket, head, options));
-  server.listen(0, "127.0.0.1");
-  await new Promise<void>((resolve) => server.once("listening", () => resolve()));
-  const address = server.address() as { port: number };
-  return { server, port: address.port };
+  const { port } = await listenOnEphemeralPort(() => server);
+  return { server, port };
 }
 
 async function startAgentLink(token: string) {

@@ -3,11 +3,13 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { after, describe } from "node:test";
 import express from "express";
 import type { HostConfig } from "../src/db.js";
+import { listenOnEphemeralPort } from "./ephemeral-port.js";
 
 const tempBase = await realpath(tmpdir());
 const dataDir = await mkdtemp(path.join(tempBase, "aiaw-worker-review-data-"));
@@ -247,15 +249,9 @@ async function withWorkerRoute<T>(run: (base: string) => Promise<T>): Promise<T>
     next();
   });
   app.use("/api", delegationWorkerRouter);
-  const server = app.listen(0, "127.0.0.1");
-  await new Promise<void>((resolve, reject) => {
-    server.once("listening", resolve);
-    server.once("error", reject);
-  });
-  const address = server.address();
-  const port = typeof address === "object" && address ? address.port : 0;
+  const { server, url: base } = await listenOnEphemeralPort(() => createServer(app));
   try {
-    return await run(`http://127.0.0.1:${port}`);
+    return await run(base);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

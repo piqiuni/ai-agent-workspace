@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { once } from "node:events";
 import fs from "node:fs";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import express from "express";
+import { listenOnEphemeralPort } from "./ephemeral-port.js";
 
 const USER = "history-user-a";
 const OTHER_USER = "history-user-b";
@@ -437,11 +437,7 @@ test("API lists descriptors and requires confirm plus baseline for rollback", as
   });
   app.use("/api", memoryRouter);
   const server = createServer(app);
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  assert.ok(address && typeof address !== "string");
-  const base = `http://127.0.0.1:${address.port}`;
+  const { url: base } = await listenOnEphemeralPort(() => server);
   t.after(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });

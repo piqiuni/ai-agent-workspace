@@ -6,19 +6,31 @@
   typecheck、build、`cargo test --lib`（50 passed/1 ignored）通过；未构建安装包；
   0.1.30 已注册安装并完成 14/14 + 13/13 + 安装态 UI/性能验收，0.1.52 候选包
   隔离验收 14/14。
-- 工程健康（2026-12-04）：三个超大模块拆分至红线内：`server/src/db.ts`
-  1403→44 行（barrel + 按域模块）、`web/src/views/ConsoleView.tsx` 2222→759 行
-  （composition root + console hooks/components）、
-  `web/src/views/ProjectWorkspaceSettings.tsx` 1959→346 行
-  （settings/projects sections+hooks）。服务页签回归通过每页签不同
-  `LazyPanel` key（`service:<tabId>`/`terminal:<tabId>`）修复；11 个现有 smoke
-  脚本适配当前 rail/header/DOM/locale 状态，未新增脚本。回归 153 文件 990/990，
-  typecheck、build（主 chunk 250.52 kB）与 `cargo test --lib`（50 passed/1 ignored）
-  通过；无安装器/版本变更。
-- 红线跟踪（下一波 >800 行）：`web/src/lib/api/types.ts`（1646）、
-  `server/src/userMemoryIndex.ts`（1425）、`server/src/providers/acp.ts`（1396）、
+- 工程健康（2026-12-04，两波）：第一波将 `server/src/db.ts` 1403→44 行（barrel
+  + 按域模块）、`web/src/views/ConsoleView.tsx` 2222→759 行（composition root
+  + console hooks/components）、`web/src/views/ProjectWorkspaceSettings.tsx`
+  1959→346 行（settings/projects sections+hooks）；第二波将
+  `web/src/lib/api/types.ts` 1646→16 行（barrel + 14 个 API 域类型模块，最大
+  305 行）、`server/src/userMemoryIndex.ts` 1425→49 行（barrel + 6 个 memory
+  模块）、`server/src/db/delegations.ts` 1190→50 行（barrel + 7 个 delegation
+  模块）。服务页签回归通过每页签不同 `LazyPanel` key
+  （`service:<tabId>`/`terminal:<tabId>`）修复；11 个现有 smoke 脚本适配当前
+  rail/header/DOM/locale 状态，未新增脚本。测试端口新增 1..65535 校验与重试，
+  14 个 HTTP fixture suite 使用已验证端口。回归 153 文件 990/990，typecheck、
+  build（主 chunk 250.52 kB）与 `cargo test --lib`（50 passed/1 ignored）通过；
+  无安装器/版本变更。
+- 红线跟踪（下一波 >800 行，18 个）：`server/src/providers/acp.ts`（1396）、
   `server/src/routes/sessions.ts`（1289）、`server/src/delegationRuntime.ts`（1242）、
-  `server/src/db/delegations.ts`（1190）；`server/test/api.test.ts`（7361）为测试
+  `server/src/rpc/host-connection.ts`（1155）、`web/src/components/Composer.tsx`
+  （1138）、`server/src/delegationWorkerDiff.ts`（1102）、
+  `web/src/views/HostDialog.tsx`（1068）、`server/src/sessions.ts`（1059）、
+  `server/src/delegationWorkerChecks.ts`（1048）、
+  `web/src/components/TranscriptItem.tsx`（1010）、
+  `web/src/views/DelegationReviewDialog.tsx`（966）、`server/src/claudeTerminal.ts`
+  （962）、`server/src/codexTerminal.ts`（918）、
+  `web/src/views/ApprovalInboxDialog.tsx`（882）、`web/src/views/SettingsDrawer.tsx`
+  （879）、`server/src/memoryEntryEdit.ts`（872）、`server/src/agents.ts`（838）
+  与 `server/src/claude.ts`（817）；`server/test/api.test.ts`（7361）为测试
   夹具，另行评估。
 - CI/test 确定性：approval-inbox smoke 改为自包含项目 import/seed、固定 locale、
   当前选择器与状态转换等待；API tests 使用 OS-assigned ephemeral ports；

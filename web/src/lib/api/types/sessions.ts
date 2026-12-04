@@ -1,0 +1,190 @@
+import type {
+  ConversationArchiveAncestor,
+  ConversationForkOrigin,
+  ProviderId,
+  SessionLiveOwner,
+  SessionOwnership,
+} from '../../../../../server/src/contracts.js';
+import type { SessionUsage } from '../../../../../server/src/sessions.js';
+import type { ToolCallInfo } from '../../../../../server/src/sessions.js';
+import type { HostKind } from './hosts';
+
+export interface SessionFailure {
+  id: string;
+  hostId: string;
+  hostName: string;
+  hostKind: HostKind | 'unknown';
+  threadId: string;
+  threadTitle: string | null;
+  turnId: string;
+  status: 'failed';
+  errorCode: string | null;
+  error: string | null;
+  at: number;
+}
+
+export interface SessionFailuresResponse {
+  failures: SessionFailure[];
+  generatedAt: number;
+}
+
+export interface SessionActivity {
+  id: string;
+  hostId: string;
+  hostName: string;
+  hostKind: HostKind | 'unknown';
+  threadId: string;
+  threadTitle: string | null;
+  turnId: string;
+  status: 'running' | 'completed' | 'failed' | 'interrupted' | 'canceled' | 'outcome_unknown';
+  startedAt: number | null;
+  endedAt: number | null;
+  at: number;
+}
+
+export interface SessionActivityResponse {
+  running: SessionActivity[];
+  runningCount: number;
+  completions: SessionActivity[];
+  generatedAt: number;
+}
+
+export type SessionStatus = 'running' | 'waiting' | 'idle' | 'error' | 'unknown';
+
+export interface SessionSummary {
+  id: string;
+  title: string;
+  cwd: string | null;
+  nativeProjectId: string | null;
+  /** @deprecated Provider-native project ID; use nativeProjectId. */
+  projectId: string | null;
+  source: string | null;
+  updatedAt: number | null;
+  createdAt: number | null;
+  status: SessionStatus;
+  model: string | null;
+  reasoningEffort: string | null;
+  preview: string | null;
+  liveOwner: SessionLiveOwner;
+  ownership: SessionOwnership;
+  rolloutPath?: string | null;
+  lastTurnStatus?: string | null;
+  provider?: ProviderId;
+  nativeId?: string;
+  hostId?: string;
+  hostName?: string;
+  identityKey?: string;
+  workspaceId?: string | null;
+  logicalProjectId?: string | null;
+  unread?: boolean;
+  archived?: boolean;
+  /**
+   * Ancestor conversations whose archive cascades to this session. A non-empty
+   * list means this session cannot be restored on its own.
+   */
+  archivedBy?: ConversationArchiveAncestor[];
+  /** A stored archive link exists but could not be parsed into an identity. */
+  archivedByUnresolved?: boolean;
+  /** Bounded count of delegation plans bound to this session, when indexed. */
+  delegationCount?: number;
+  internal?: boolean;
+  conversationId?: string;
+  forkOrigin?: ConversationForkOrigin | null;
+}
+
+export interface MediaRef {
+  kind: 'image' | 'video' | 'file' | 'audio';
+  url: string;
+  media?: string;
+  /** Verified Workspace that authorized a scoped Host path reference. */
+  workspaceId?: string | null;
+  path?: string;
+  mime?: string;
+  name?: string;
+  bytes?: number;
+}
+
+export interface Item {
+  id: string;
+  type: string;
+  text?: string;
+  images?: MediaRef[];
+  videos?: MediaRef[];
+  media?: MediaRef[];
+  tool?: ToolCallInfo;
+  raw?: unknown;
+}
+
+export interface Turn {
+  id: string;
+  status: string;
+  startedAt: number | null;
+  completedAt: number | null;
+  items: Item[];
+}
+
+export interface SessionsResponse {
+  sessions: SessionSummary[];
+  nextCursor: string | null;
+}
+
+export interface SessionIndexResponse extends SessionsResponse {
+  warnings: Array<{ hostId: string; provider: ProviderId; message: string }>;
+}
+
+export interface SessionStateInput {
+  provider: ProviderId;
+  hostId: string;
+  nativeId: string;
+  identityKey?: string;
+  archived?: boolean;
+  readThroughAt?: number;
+}
+
+export interface SessionResponse {
+  session: SessionSummary;
+  turns: Turn[];
+  nextCursor: string | null;
+  warning?: string | null;
+  usage?: SessionUsage | null;
+}
+
+export interface SendMessageInput {
+  text: string;
+  images?: MediaRef[];
+  mode?: 'auto' | 'queue' | 'steer';
+  model?: string;
+  effort?: string;
+  permission?: 'default' | 'readonly' | 'workspace' | 'full';
+  context?: {
+    citationSnapshotIds: string[];
+  };
+}
+
+export interface SendMessageResult {
+  ok: boolean;
+  mode: string;
+  turnId?: string;
+  queued?: boolean;
+}
+
+export type NewSessionPermission = 'default' | 'readonly' | 'workspace' | 'full';
+
+export interface NewSessionInput {
+  provider: ProviderId;
+  workspaceId?: string | null;
+  model?: string | null;
+  permission?: NewSessionPermission;
+}
+
+export interface NewSessionResult {
+  provider: 'codex' | 'agy';
+  sessionId: string;
+  session: SessionSummary;
+}
+
+export interface FileHit {
+  path: string;
+  root: string;
+  name: string;
+}

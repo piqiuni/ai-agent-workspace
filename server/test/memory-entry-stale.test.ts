@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { once } from "node:events";
 import fs from "node:fs";
 import { createServer } from "node:http";
 import os from "node:os";
@@ -9,6 +8,7 @@ import test, { after } from "node:test";
 import express from "express";
 import type { HostPathSemantics } from "../src/contracts.js";
 import { memoryContentHash, parseProjectMemory } from "../src/memoryScope.js";
+import { listenOnEphemeralPort } from "./ephemeral-port.js";
 
 // Load the adapter only after the data directory is isolated: the SSH transport
 // imported by the writer resolves CODEX_HUB_DATA at module load time.
@@ -521,11 +521,7 @@ test("API refuses a foreign user and never writes before confirmation", async (t
   });
   app.use("/api", memoryRouter);
   const server = createServer(app);
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  assert.ok(address && typeof address !== "string");
-  const base = `http://127.0.0.1:${address.port}`;
+  const { url: base } = await listenOnEphemeralPort(() => server);
   t.after(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });

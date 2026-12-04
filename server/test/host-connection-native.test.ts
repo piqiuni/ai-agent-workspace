@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -20,6 +19,7 @@ import type {
   HostExecutorRequestV1,
 } from "../src/delegationRuntime.js";
 import type { HostRow } from "../src/db.js";
+import { ephemeralPort } from "./ephemeral-port.js";
 import { fixtureRuntimeCapabilityEvidence } from "./provider-runtime-capability-fixture.js";
 import { createCodexNativeStructuredAdapter } from "../src/codexNativeAdapter.js";
 
@@ -83,22 +83,6 @@ class MemoryRuntimeStore implements DelegationRuntimeStore {
   }
 }
 
-async function availablePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => resolve());
-  });
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    server.close();
-    throw new Error("fixture port was not allocated");
-  }
-  const port = address.port;
-  await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-  return port;
-}
-
 async function startFixture(
   scenario: "succeed" | "cancel" | "method-missing",
 ): Promise<{
@@ -107,7 +91,7 @@ async function startFixture(
   runRoot: string;
   stop: () => Promise<void>;
 }> {
-  const port = await availablePort();
+  const port = await ephemeralPort();
   const runRoot = await fs.mkdtemp(path.join(os.tmpdir(), "aiaw-native-ws-"));
   const child = spawn(
     python,

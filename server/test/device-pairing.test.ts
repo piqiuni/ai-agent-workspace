@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import express, { type Request } from "express";
+import { listenOnEphemeralPort } from "./ephemeral-port.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "codex-hub-device-pairing-"));
 process.env.CODEX_HUB_DATA = dataDir;
@@ -128,9 +128,7 @@ app.use((req: Request, _res, next) => {
 app.use("/api/auth", authRouter);
 
 const server = createServer(app);
-await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-const address = server.address() as AddressInfo;
-const base = `http://127.0.0.1:${address.port}`;
+const { url: base } = await listenOnEphemeralPort(() => server);
 
 interface CallInit {
   method?: string;

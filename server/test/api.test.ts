@@ -11,6 +11,7 @@ import { createServer } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 import { prepareServerDist } from "./dist-fixture.ts";
 import { gatewayCodexBinary } from "./codex-cli.ts";
+import { listenOnEphemeralPort } from "./ephemeral-port.js";
 import { fixtureRuntimeCapabilityEvidence } from "./provider-runtime-capability-fixture.ts";
 
 const repo = path.resolve(import.meta.dirname, "..", "..");
@@ -2638,8 +2639,7 @@ test("api", async (t) => {
       }
     });
   });
-  appServerHttp.listen(0, "127.0.0.1");
-  await once(appServerHttp, "listening");
+  await listenOnEphemeralPort(() => appServerHttp);
   t.after(async () => {
     for (const socket of fakeAppServer.clients) socket.terminate();
     await new Promise<void>((resolve) => fakeAppServer.close(() => resolve()));
@@ -2739,9 +2739,7 @@ test("api", async (t) => {
       );
     });
   });
-  recoveryHttp.listen(0, "127.0.0.1");
-  await once(recoveryHttp, "listening");
-  const recoveryPort = (recoveryHttp.address() as { port: number }).port;
+  const { port: recoveryPort } = await listenOnEphemeralPort(() => recoveryHttp);
   const recoveryHostResult = await call("/api/hosts", {
     method: "POST",
     body: {
@@ -2858,9 +2856,7 @@ test("api", async (t) => {
   const unauthorizedHttp = createServer((_request, response) => {
     response.writeHead(401, { "content-type": "text/plain" }).end("unauthorized");
   });
-  unauthorizedHttp.listen(0, "127.0.0.1");
-  await once(unauthorizedHttp, "listening");
-  const unauthorizedPort = (unauthorizedHttp.address() as { port: number }).port;
+  const { port: unauthorizedPort } = await listenOnEphemeralPort(() => unauthorizedHttp);
   const unauthorizedHost = await call("/api/hosts", {
     method: "POST",
     body: {
@@ -2901,9 +2897,7 @@ test("api", async (t) => {
   // Probe is a diagnostic: an unreachable host is a successful answer, so the
   // Gateway returns 200 { ok: false } with a stable kind instead of a 502.
   const closedPortServer = createServer();
-  closedPortServer.listen(0, "127.0.0.1");
-  await once(closedPortServer, "listening");
-  const closedPort = (closedPortServer.address() as { port: number }).port;
+  const { port: closedPort } = await listenOnEphemeralPort(() => closedPortServer);
   await new Promise<void>((resolve) => closedPortServer.close(() => resolve()));
   const unreachableHost = await call("/api/hosts", {
     method: "POST",

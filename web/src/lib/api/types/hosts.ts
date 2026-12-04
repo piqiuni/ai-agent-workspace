@@ -1,0 +1,154 @@
+import type { ProviderId } from '../../../../../server/src/contracts.js';
+
+export type HostKind = 'local' | 'ssh' | 'ws' | 'agent';
+
+/**
+ * How Gateway reaches a Codex app-server on an SSH Host. This is a Host
+ * startup setting only; it does not grant browser WebSocket/HMR access.
+ */
+export type CodexSshTransport = 'proxy' | 'managed-websocket';
+
+export interface HostInput {
+  name: string;
+  kind: HostKind;
+  sshTarget?: string;
+  /** `null` clears a stored value on update instead of leaving it untouched. */
+  sshPort?: number | null;
+  sshKeyPath?: string | null;
+  sshKnownHostsPath?: string | null;
+  codexSshTransport?: CodexSshTransport | null;
+  wsUrl?: string;
+  codexHome?: string;
+  codexBin?: string;
+  /** Local Claude CLI used by the Claude terminal and metadata scan. `null` clears it. */
+  claudeBin?: string | null;
+  /** AGY CLI used by the native `agy acp` adapter. `null` clears it. */
+  agyBin?: string | null;
+  claudeHome?: string;
+  proxySocket?: string;
+  enabled?: boolean;
+}
+
+export type HostStatus = 'unknown' | 'online' | 'offline' | 'auth-required' | 'disabled';
+
+export interface Host extends HostInput {
+  id: string;
+  /** Monotonic Hosts.updated_at: changes whenever the stored config changes. */
+  configRevision?: number;
+  status: HostStatus;
+  lastSeenAt: number | null;
+  lastAttemptAt?: number | null;
+  lastErrorAt?: number | null;
+  errorKind?: string | null;
+  error: string | null;
+  serverVersion: string | null;
+  providers?: ProviderId[];
+}
+
+export interface HostsResponse {
+  hosts: Host[];
+}
+
+export interface HostHistoryEvent {
+  id: string;
+  hostId: string;
+  hostName: string;
+  hostKind: HostKind | 'unknown';
+  status: 'online' | 'offline' | 'auth-required';
+  previousStatus: HostStatus | 'unknown' | null;
+  errorKind: string | null;
+  error: string | null;
+  at: number;
+}
+
+export interface HostEventsResponse {
+  events: HostHistoryEvent[];
+  generatedAt: number;
+}
+
+export interface HostResponse {
+  host: Host;
+}
+
+export interface ProbeResult {
+  ok: boolean;
+  detail: string;
+  codexVersion?: string;
+  latencyMs?: number;
+  disabled?: boolean;
+  code?: string;
+  lastErrorAt?: number | null;
+  kind?:
+    | 'disabled'
+    | 'auth-required'
+    | 'host-key'
+    | 'unreachable'
+    | 'timeout'
+    | 'cli-missing'
+    | 'protocol-error'
+    | 'internal';
+}
+
+export interface HostTelemetry {
+  status: 'fresh' | 'stale' | 'unsupported' | 'offline' | 'error';
+  sampledAt: number | null;
+  expiresAt: number | null;
+  cpuPercent: number | null;
+  load1: number | null;
+  cpuCount: number | null;
+  memory: {
+    usedBytes: number;
+    totalBytes: number;
+    percent: number;
+  } | null;
+  disk: {
+    mount: string;
+    usedBytes: number;
+    totalBytes: number;
+    percent: number;
+  } | null;
+  gpu: null;
+  error: string | null;
+}
+
+export interface HostTelemetryResponse {
+  telemetry: HostTelemetry;
+}
+
+export interface HostRecommendation {
+  hostId: string;
+  name: string;
+  kind: 'local' | 'ssh' | 'agent';
+  status: HostStatus;
+  rank: number;
+  score: number | null;
+  reasons: string[];
+  signals: {
+    cpuPercent: number | null;
+    memoryPercent: number | null;
+    diskPercent: number | null;
+  };
+  telemetry: {
+    status: HostTelemetry['status'];
+    fresh: boolean;
+    sampledAt: number | null;
+    expiresAt: number | null;
+    ageMs: number | null;
+  };
+}
+
+export interface HostRecommendationExclusion {
+  hostId: string;
+  name: string;
+  kind: HostKind;
+  status: HostStatus;
+  code: 'disabled' | 'unsupported' | 'stale' | 'offline' | 'error';
+  detail: string;
+  telemetry: HostRecommendation['telemetry'] | null;
+}
+
+export interface HostRecommendationsResponse {
+  generatedAt: number;
+  recommendations: HostRecommendation[];
+  excluded: HostRecommendationExclusion[];
+}

@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { createServer } from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { once } from "node:events";
-import type { AddressInfo } from "node:net";
 import express, { type Request } from "express";
+import { listenOnEphemeralPort } from "./ephemeral-port.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "codex-hub-relations-"));
 process.env.CODEX_HUB_DATA = dataDir;
@@ -32,13 +33,12 @@ db.createUser({ id: userA, username: "relations-a", passwordHash: "hash", role: 
 db.createUser({ id: userB, username: "relations-b", passwordHash: "hash", role: "member" });
 
 let hostConnectionAttempts = 0;
-const hostProbe = net.createServer((socket) => {
-  hostConnectionAttempts += 1;
-  socket.destroy();
-});
-hostProbe.listen(0, "127.0.0.1");
-await once(hostProbe, "listening");
-const hostProbePort = (hostProbe.address() as AddressInfo).port;
+const { server: hostProbe, port: hostProbePort } = await listenOnEphemeralPort(() =>
+  net.createServer((socket) => {
+    hostConnectionAttempts += 1;
+    socket.destroy();
+  }),
+);
 
 const hostA = db.insertHost(userA, "relations-host-a", {
   name: "Relations Alpha",
@@ -207,10 +207,7 @@ app.use("/api/sessions", sessionRelationsRouter);
 app.use("/api/sessions", conversationsRouter);
 app.use("/api/tasks", tasksRouter);
 
-const server = app.listen(0, "127.0.0.1");
-await once(server, "listening");
-const port = (server.address() as AddressInfo).port;
-const baseUrl = `http://127.0.0.1:${port}`;
+const { server, url: baseUrl } = await listenOnEphemeralPort(() => createServer(app));
 const cookieA = `ch_session=${auth.createSessionToken(userA)}`;
 const cookieB = `ch_session=${auth.createSessionToken(userB)}`;
 
