@@ -13,6 +13,7 @@ import {
   type Host,
   type HostTelemetry,
   type ProbeResult,
+  type ProfileV1,
   type ServiceInfo,
   type User,
 } from '../../lib/api';
@@ -29,7 +30,10 @@ import { formatBytes, formatRelative } from '../../lib/format';
 import { Spinner, StatusDot } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
+import '../../i18n/wp11SyncCatalogs';
 import { NodesPairingSection } from './NodesPairingSection';
+import { NodesProfilesSection } from './NodesProfilesSection';
+import { NodesSecretBundlesSection } from './NodesSecretBundlesSection';
 
 export interface NodesRemoteViewProps {
   user: User;
@@ -85,6 +89,7 @@ export function NodesRemoteView({
   const [probeBusyId, setProbeBusyId] = useState<string | null>(null);
   const [toggleBusyId, setToggleBusyId] = useState<string | null>(null);
   const [hostError, setHostError] = useState('');
+  const [profiles, setProfiles] = useState<ProfileV1[]>([]);
 
   const counts = useMemo(() => environmentCounts(hosts), [hosts]);
   const hostNameById = useMemo(() => {
@@ -515,6 +520,16 @@ export function NodesRemoteView({
           )}
         </section>
       </div>
+      <NodesProfilesSection
+        hosts={hosts}
+        onProfilesChange={setProfiles}
+      />
+
+      <NodesSecretBundlesSection
+        user={user}
+        hosts={hosts}
+        profiles={profiles}
+      />
     </div>
   );
 }

@@ -9,6 +9,7 @@ import { settings } from './settings';
 import { shell } from './shell';
 import { swarm } from './swarm';
 import { workspace } from './workspace';
+import { wp11Sync } from './wp11Sync';
 
 export const zhCN = {
   ...common,
@@ -21,6 +22,7 @@ export const zhCN = {
   ...shell,
   ...swarm,
   ...workspace,
+  ...wp11Sync,
   ...settings,
 } as const;
 

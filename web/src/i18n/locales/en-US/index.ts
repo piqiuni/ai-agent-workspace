@@ -10,6 +10,7 @@ import { settings } from './settings';
 import { shell } from './shell';
 import { swarm } from './swarm';
 import { workspace } from './workspace';
+import { wp11Sync } from './wp11Sync';
 
 export const enUS: Catalog = {
   ...common,
@@ -22,6 +23,7 @@ export const enUS: Catalog = {
   ...shell,
   ...swarm,
   ...workspace,
+  ...wp11Sync,
   ...settings,
 };
 

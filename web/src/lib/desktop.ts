@@ -58,6 +58,140 @@ export interface IssuedDelegationCapability {
   aclUnverified: boolean;
 }
 
+export const SECRET_BUNDLE_LOOPBACK_ORIGIN = 'http://127.0.0.1:8060';
+
+export type SecretBundleIpcScopeType = 'profile' | 'provider' | 'host';
+
+export interface SecretBundleEntryInput {
+  name: string;
+  kind: string;
+  value: string;
+}
+
+export interface SecretBundleSealRecipientInput {
+  recipientDeviceId: string;
+  recipientKeyEpoch: number;
+  recipientX25519PublicKey: string;
+  keyFingerprint?: string;
+}
+
+export interface SecretBundleSealUploadInput {
+  mode: 'create' | 'rekey';
+  bundleId?: string;
+  expectedRevision?: number;
+  currentKeyEpoch?: number;
+  scopeType: SecretBundleIpcScopeType;
+  scopeId: string;
+  entries: SecretBundleEntryInput[];
+  recipients: SecretBundleSealRecipientInput[];
+}
+
+export interface SecretBundleSealUploadResult {
+  bundleId: string;
+  scopeType: SecretBundleIpcScopeType;
+  scopeId: string;
+  revision: number;
+  keyEpoch: number;
+  recipientCount: number;
+  aadSha256: string;
+  ciphertextSha256: string;
+  recipientsDigest: string;
+  manifestTranscriptHash: string;
+  createdAt: number;
+}
+
+export interface SecretBundleFetchUnsealInput {
+  bundleId: string;
+  revision?: number;
+  scopeType?: SecretBundleIpcScopeType;
+  scopeId?: string;
+  senderKeyFingerprint?: string;
+  keysOnly?: boolean;
+}
+
+export interface SecretBundleEntrySummary {
+  name: string;
+  kind: string;
+  valueLength: number;
+}
+
+export interface SecretBundleFetchUnsealResult {
+  bundleId: string;
+  scopeType: SecretBundleIpcScopeType;
+  scopeId: string;
+  revision: number;
+  keyEpoch: number;
+  senderDeviceId: string;
+  senderKeyFingerprint: string;
+  manifestTranscriptHash: string;
+  keysOnly: boolean;
+  entrySummaries: SecretBundleEntrySummary[];
+  entries?: SecretBundleEntryInput[];
+}
+
+export type SecretBundleIpcOutcome<T> =
+  | { status: 'ok'; data: T }
+  | { status: 'unsupported'; code: 'native_loopback_required'; reason: string }
+  | { status: 'error'; code: string };
+
+export interface DesktopSecretBundleBridge {
+  isSupported(): boolean;
+  sealUpload(
+    input: SecretBundleSealUploadInput,
+  ): Promise<SecretBundleIpcOutcome<SecretBundleSealUploadResult>>;
+  fetchUnseal(
+    input: SecretBundleFetchUnsealInput,
+  ): Promise<SecretBundleIpcOutcome<SecretBundleFetchUnsealResult>>;
+}
+
+export function isSecretBundleLoopbackOrigin(origin?: string | null): boolean {
+  return origin === SECRET_BUNDLE_LOOPBACK_ORIGIN;
+}
+
+const SECRET_BUNDLE_UNSUPPORTED_REASON =
+  'SecretBundle seal/unseal is restricted to the local native desktop shell on http://127.0.0.1:8060.';
+
+function unsupportedSecretBundleOutcome<T>(): SecretBundleIpcOutcome<T> {
+  return {
+    status: 'unsupported',
+    code: 'native_loopback_required',
+    reason: SECRET_BUNDLE_UNSUPPORTED_REASON,
+  };
+}
+
+function safeSecretBundleErrorCode(cause: unknown, fallback: string): string {
+  const raw =
+    cause &&
+    typeof cause === 'object' &&
+    typeof (cause as { code?: unknown }).code === 'string'
+      ? (cause as { code: string }).code
+      : typeof cause === 'string'
+        ? cause
+        : '';
+  return /^[a-z0-9_]{1,64}$/.test(raw) ? raw : fallback;
+}
+
+function resolveWindowOrigin(target?: Window): string | null {
+  const browserWindow = target ?? (typeof window === 'undefined' ? undefined : window);
+  try {
+    return browserWindow?.location?.origin ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function createUnsupportedSecretBundleBridge(): DesktopSecretBundleBridge {
+  return {
+    isSupported: () => false,
+    async sealUpload() {
+      return unsupportedSecretBundleOutcome();
+    },
+    async fetchUnseal() {
+      return unsupportedSecretBundleOutcome();
+    },
+  };
+}
+
 export interface DesktopWindowController {
   minimize(): Promise<void>;
   toggleMaximize(): Promise<void>;
@@ -112,6 +246,8 @@ export interface DesktopBridge {
   issueDelegationCapability?: (
     binding: DelegationCapabilityIssueInput,
   ) => Promise<IssuedDelegationCapability | null>;
+  /** Controlled loopback-only SecretBundle seal/unseal bridge (ADR 0024). */
+  secretBundle?: DesktopSecretBundleBridge;
 }
 
 export function createNoopWindowController(): DesktopWindowController {
@@ -162,6 +298,7 @@ export function createBrowserDesktopBridge(target?: Window): DesktopBridge {
     async consumeActivityOpen() {
       return false;
     },
+    secretBundle: createUnsupportedSecretBundleBridge(),
   };
 }
 
@@ -301,6 +438,8 @@ export function createTauriWindowController(
 
 export interface TauriDesktopBridgeOptions {
   window?: DesktopWindowController;
+  /** Optional origin override for unit tests; defaults to `window.location.origin`. */
+  origin?: string | null;
 }
 
 /**
@@ -311,10 +450,50 @@ export function createTauriDesktopBridge(
   invoke: InvokeCommand,
   options?: TauriDesktopBridgeOptions,
 ): DesktopBridge {
+  const currentOrigin = () =>
+    options && 'origin' in options ? (options.origin ?? null) : resolveWindowOrigin();
+
+  const secretBundle: DesktopSecretBundleBridge = {
+    isSupported: () => isSecretBundleLoopbackOrigin(currentOrigin()),
+    async sealUpload(input) {
+      if (!isSecretBundleLoopbackOrigin(currentOrigin())) {
+        return unsupportedSecretBundleOutcome();
+      }
+      try {
+        const data = await invoke<SecretBundleSealUploadResult>(
+          'secret_bundle_seal_upload',
+          { input },
+        );
+        return { status: 'ok', data };
+      } catch (cause) {
+        const code = safeSecretBundleErrorCode(cause, 'secret_bundle_ipc_failed');
+        if (code === 'ipc_origin_rejected') return unsupportedSecretBundleOutcome();
+        return { status: 'error', code };
+      }
+    },
+    async fetchUnseal(input) {
+      if (!isSecretBundleLoopbackOrigin(currentOrigin())) {
+        return unsupportedSecretBundleOutcome();
+      }
+      try {
+        const data = await invoke<SecretBundleFetchUnsealResult>(
+          'secret_bundle_fetch_unseal',
+          { input: { ...input, keysOnly: input.keysOnly ?? true } },
+        );
+        return { status: 'ok', data };
+      } catch (cause) {
+        const code = safeSecretBundleErrorCode(cause, 'secret_bundle_ipc_failed');
+        if (code === 'ipc_origin_rejected') return unsupportedSecretBundleOutcome();
+        return { status: 'error', code };
+      }
+    },
+  };
+
   return {
     ...createBrowserDesktopBridge(),
     hasNativeShell: true,
     window: options?.window ?? createTauriWindowController(),
+    secretBundle,
     async gatewayStatus() {
       try {
         return await invoke<GatewayStatus>('gateway_status');
@@ -454,7 +633,10 @@ type DesktopBridgeReady = DesktopBridge & {
   issueDelegationCapability: (
     binding: DelegationCapabilityIssueInput,
   ) => Promise<IssuedDelegationCapability | null>;
+  secretBundle: DesktopSecretBundleBridge;
 };
+
+const fallbackSecretBundleBridge = createUnsupportedSecretBundleBridge();
 
 export const desktopBridge: DesktopBridgeReady = {
   get hasNativeShell() {
@@ -497,4 +679,12 @@ export const desktopBridge: DesktopBridgeReady = {
     activeDesktopBridge.consumeActivityOpen?.() ?? Promise.resolve(false),
   issueDelegationCapability: (binding) =>
     activeDesktopBridge.issueDelegationCapability?.(binding) ?? Promise.resolve(null),
+  secretBundle: {
+    isSupported: () =>
+      (activeDesktopBridge.secretBundle ?? fallbackSecretBundleBridge).isSupported(),
+    sealUpload: (input) =>
+      (activeDesktopBridge.secretBundle ?? fallbackSecretBundleBridge).sealUpload(input),
+    fetchUnseal: (input) =>
+      (activeDesktopBridge.secretBundle ?? fallbackSecretBundleBridge).fetchUnseal(input),
+  },
 };
