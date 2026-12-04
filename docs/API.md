@@ -933,6 +933,10 @@ Hub-owned read/archive state without modifying native histories.
 | POST | `/api/delegation-reviews` | `{ planIds, maxRounds?, aggregationAgentId? }` | 201 `{ review }` |
 | POST | `/api/delegation-reviews/:id/confirm` | - | `{ review }`; 409 `conflict` / `review_plan_terminal` |
 | POST | `/api/delegation-reviews/:id/cancel` | - | `{ review }` |
+| GET | `/api/delegation-reviews/:id/controller` | - | `{ review, controller, aggregation }` |
+| POST | `/api/delegation-reviews/:id/controller/advance` | `{ confirm: true, budget? }` | `{ review, controller, dispatched, skipped }`; 400 `confirmation_required`; 409 `review_confirmation_required` / `controller_terminal` / `budget_locked` |
+| POST | `/api/delegation-reviews/:id/controller/cancel` | `{}` | `{ review, controller }`; 409 `controller_already_terminal` |
+| POST | `/api/delegation-reviews/:id/controller/aggregate` | `{ reinject?: boolean }` | `{ review, controller, aggregation }` |
 
 ### Request inventory and handoff diagnosis
 
@@ -1069,6 +1073,27 @@ expired, so confirmation cannot silently accept a stale request. Repeating
 confirmation, or canceling a confirmed review, returns 409 `conflict`.
 `POST /api/delegation-reviews/:id/cancel` is also pending-only. Neither route
 starts work, and GET routes never mutate plan or review rows.
+
+`GET /api/delegation-reviews/:id/controller` is a strictly read-only inspection
+of a review's finite-round controller snapshot (`controller`) and bounded
+main-Agent aggregation (`aggregation`), without mutating rows or dispatching
+plans. `POST /api/delegation-reviews/:id/controller/advance` advances at most
+one dependency frontier step; it requires a `confirmed` review and an explicit
+`confirm: true` on every call (optional `budget` overrides `maxRounds`,
+`maxDispatches`, `maxParallel`, `maxTokens`, `maxWallMs` before first start and
+locks thereafter). Dispatch strictly requires supported production capability
+evidence and confirmed dispatch intents; budget exhaustion, Host disconnect,
+blocking dependencies, or `outcome_unknown` settle deterministically into a
+terminal non-completed state (`blocked`, `budget_exhausted`, `disconnected`,
+`outcome_unknown`) that cannot be replayed. `POST /api/delegation-reviews/:id/controller/cancel`
+cancels the controller and any in-flight runtime executions; unconfirmed
+cancellation settles to `outcome_unknown`. `POST /api/delegation-reviews/:id/controller/aggregate`
+builds a sanitized <=8 KiB summary strictly from authorized Worker evidence
+(never reading raw `worker-stdout.log`/`worker-stderr.log`) and only reinjects
+into the single shared authorized source session when `{ reinject: true }` is
+explicitly passed, with `(reviewId, digest)` idempotency and no replay on
+`outcome_unknown`. Neither controller nor aggregation auto-merges, pushes, or
+runs acceptance commands.
 
 `POST /api/delegations/:id/execute` currently accepts only a body containing
 `executor: "fixture"` and no acceptance execution parameters. Any other

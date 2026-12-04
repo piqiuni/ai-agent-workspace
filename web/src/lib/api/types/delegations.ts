@@ -15,6 +15,33 @@ import type {
   DelegationReviewRoundsProjection,
   DelegationReviewSummaryStatus,
 } from '../../../../../server/src/delegationReviewRoundsContract.js';
+import type {
+  DelegationRoundAggregation,
+  DelegationRoundAggregationPlanItem,
+  DelegationRoundAggregationReinjection,
+  DelegationRoundAggregationStatus,
+  DelegationRoundBudget,
+  DelegationRoundControllerSnapshot,
+  DelegationRoundControllerState,
+  DelegationRoundControllerTerminalState,
+  DelegationRoundReinjectionStatus,
+  RoundPlanDispatchSkipped,
+  RoundPlanDispatchSuccess,
+} from '../../../../../server/src/delegation/roundControllerContract.js';
+
+export type {
+  DelegationRoundAggregation,
+  DelegationRoundAggregationPlanItem,
+  DelegationRoundAggregationReinjection,
+  DelegationRoundAggregationStatus,
+  DelegationRoundBudget,
+  DelegationRoundControllerSnapshot,
+  DelegationRoundControllerState,
+  DelegationRoundControllerTerminalState,
+  DelegationRoundReinjectionStatus,
+  RoundPlanDispatchSkipped,
+  RoundPlanDispatchSuccess,
+};
 
 export interface DelegationPlanRecord extends DelegationPlan {
   execution: DelegationExecution | null;
@@ -47,7 +74,7 @@ export interface DelegationReviewRounds {
   completed: number;
   current?: number | null;
   items?: DelegationReviewRoundItem[];
-  execution?: string;
+  execution?: 'blocked' | DelegationRoundControllerState;
 }
 
 /** Main-Agent aggregation summary returned with the review projection. */
@@ -59,14 +86,48 @@ export interface DelegationReviewSummary {
   failureReason?: string | null;
 }
 
-export type DelegationReview = Omit<ServerDelegationReview, 'rounds' | 'roundProjection'> & {
+export type DelegationReview = Omit<ServerDelegationReview, 'rounds' | 'roundProjection' | 'controller'> & {
   rounds: DelegationReviewRounds;
   summary?: DelegationReviewSummary;
   roundProjection?: DelegationReviewRoundsProjection;
+  controller?: DelegationRoundControllerSnapshot;
 };
 
 export interface DelegationReviewsResponse {
   reviews: DelegationReview[];
+}
+
+export interface DelegationReviewControllerResponse {
+  review: DelegationReview;
+  controller: DelegationRoundControllerSnapshot;
+  aggregation: DelegationRoundAggregation;
+}
+
+export interface AdvanceDelegationReviewControllerInput {
+  confirm: true;
+  budget?: Partial<DelegationRoundBudget>;
+}
+
+export interface DelegationReviewControllerAdvanceResponse {
+  review: DelegationReview;
+  controller: DelegationRoundControllerSnapshot;
+  dispatched: RoundPlanDispatchSuccess[];
+  skipped: RoundPlanDispatchSkipped[];
+}
+
+export interface DelegationReviewControllerCancelResponse {
+  review: DelegationReview;
+  controller: DelegationRoundControllerSnapshot;
+}
+
+export interface AggregateDelegationReviewControllerInput {
+  reinject?: boolean;
+}
+
+export interface DelegationReviewControllerAggregateResponse {
+  review: DelegationReview;
+  controller: DelegationRoundControllerSnapshot;
+  aggregation: DelegationRoundAggregation;
 }
 
 /**

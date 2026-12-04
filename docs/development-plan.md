@@ -1091,9 +1091,9 @@ inventory 及 schema 验收，再接入生产 publisher，并评估真实开发�
 
 ## WP8.9 · delegate_task issuer wiring, production capability inventory, finite-round execution controller
 
-**优先级：P2。依赖：WP8.1b、WP8.2、WP8.3d、WP8.6c；ADR 0017/0019。状态：In Progress（Issue #21）。**
+**优先级：P2。依赖：WP8.1b、WP8.2、WP8.3d、WP8.6c；ADR 0017/0019/0022。状态：Done（2026-12-04；Issue #21 工程主线收口，子 Issue #23/#24/#27 完成）。**
 
-Issue #9 已收口；本工作包只承接未能安全落地的残项，不重做已完成的计划入口、
+Issue #9 已收口；本工作包承接并收口剩余工程项，不重做已完成的计划入口、
 持久摘要回注、trust hardening 或只读轮次投影。
 
 - [x] WP8.9.1 trusted main-session issuer caller：主窗口 native
@@ -1104,18 +1104,20 @@ Issue #9 已收口；本工作包只承接未能安全落地的残项，不重�
   原子替换边界已加固。Windows `aclUnverified` 不宣称 ACL 私有。UI issuer 只在
   原生壳显示，不产生 dispatch/审批/确认权限；CLI `--token-file` 仍只取得
   `preview_only` 计划投影。
-- [ ] WP8.9.2 production capability publisher：生产 HostConnection/Provider
-  adapter 只发布实际协议版本与 method inventory 观察，绑定单调递增 Host 配置
-  版本，带 TTL 与 disconnect fence；fixture、旧版本、断线前报告与未知方法继续
-  fail closed。不得恢复虚构 `codex/native/capabilities` 方法，不得把 transport
-  连通、HTTP 202 或测试夹具当生产能力。只有 supported 生产证据存在时 runtime
-  才可启动。
-- [ ] WP8.9.3 finite-round execution controller / main-agent aggregation：在现有
-  1–3 轮只读 `roundProjection` 之上增加显式控制器，按依赖 frontier 推进轮次；
-  仅在用户确认且预算/取消/断线边界内启动已有 dispatch intent，不自动创建
-  Worktree、不自动 merge/push、不自动执行 acceptance。主 Agent 汇总只来自
-  已授权的 Worker 摘要，失败、取消、断线或 `outcome_unknown` 不得显示为完成；
-  不做自由群聊或自定义 Handoff。
+- [x] WP8.9.2 production capability publisher（Issue #23）：生产
+  `HostConnection`/Provider adapter 只发布实际协议版本与 method inventory 观察，
+  绑定单调递增 Host 配置版本，带 TTL 与 disconnect fence；fixture、旧版本、断线前
+  报告与未知方法继续 fail closed。同步拆分 `server/src/rpc/host-connection.ts`。
+  未恢复虚构 `codex/native/capabilities` 方法，未把 transport 连通、HTTP 202 或
+  测试夹具当生产能力；只有 supported 生产证据存在时 runtime 才可启动。
+- [x] WP8.9.3 finite-round execution controller / main-agent aggregation（Issue #24 / #27）：
+  在现有 1–3 轮只读 `roundProjection` 之上增加显式有限轮次控制器与前端控制面板
+  （`GET/POST /api/delegation-reviews/:id/controller*` 与 `RoundControllerSection`），
+  按依赖 frontier 推进轮次；每次推进需显式 `confirm: true`，仅在用户确认且预算/
+  取消/断线边界内启动已有 dispatch intent，不自动创建 Worktree、不自动 merge/push、
+  不自动执行 acceptance。主 Agent 汇总只来自已授权的 Worker 脱敏摘要（<=8 KiB），
+  失败、取消、断线、预算耗尽或 `outcome_unknown` 不得显示为完成且不可重放；
+  来源会话回注保持独立显式操作与 `(reviewId, digest)` 幂等；不做自由群聊或自定义 Handoff。
 
 **验收：**CLI 与主会话 issuer 无法跨用户/跨会话伪造绑定；生产 evidence 在配置
 漂移、断线与 TTL 过期后拒绝启动；有限轮次控制器对 1–3 轮、依赖阻塞、取消与
