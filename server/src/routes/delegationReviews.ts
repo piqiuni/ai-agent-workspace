@@ -11,11 +11,27 @@ import {
   getDelegationReview,
   insertDelegationReview,
   listAgents,
+  listDelegationReviewControllers,
   listDelegationReviews,
   listDelegationQueueExecutionStatuses,
+  listDelegationRuntimeRuns,
   listDelegations,
+  toControllerSnapshot,
+  type DelegationReviewControllerRow,
   type DelegationReviewRow,
+  type DelegationRow,
 } from "../db.js";
+import {
+  advanceDelegationReviewController,
+  aggregateDelegationReviewController,
+  cancelDelegationReviewController,
+  inspectDelegationReviewController,
+} from "../delegation/roundController.js";
+import {
+  DelegationRoundControllerError,
+  type DelegationRoundAggregationStatus,
+  type DelegationRoundControllerSnapshot,
+} from "../delegation/roundControllerContract.js";
 import { listCodexWorkerRuns } from "../delegationWorkerStore.js";
 import type { DelegationReviewWorkerEvidence } from "../delegationReviewRoundsContract.js";
 import { projectDelegationReviewRounds } from "../delegationReviewRounds.js";
@@ -28,7 +44,6 @@ import {
   collectDelegationReviewGraph,
   MAX_DELEGATION_REVIEW_PLANS,
   MAX_DELEGATION_REVIEW_ROUNDS,
-  type DelegationReviewSourcePlan,
   terminalReviewPlanIds,
 } from "../delegationReviews.js";
 
@@ -44,34 +59,41 @@ function optionalId(value: unknown, maximum: number): string | null {
 }
 
 interface ReviewContext {
-  plans: DelegationReviewSourcePlan[];
+  plans: DelegationRow[];
   executionStatuses: Map<string, DelegationQueueExecutionStatus>;
   workers: Map<string, DelegationReviewWorkerEvidence>;
+  controllers: Map<string, DelegationReviewControllerRow>;
 }
 
 function workerEvidence(userId: string): Map<string, DelegationReviewWorkerEvidence> {
   const workers = new Map<string, DelegationReviewWorkerEvidence>();
-  for (const run of listCodexWorkerRuns(userId, 200)) {
+  const codexWorkersByExec = new Map(
+    listCodexWorkerRuns(userId, 200).map((run) => [run.executionId, run]),
+  );
+  for (const run of listDelegationRuntimeRuns(userId)) {
     if (workers.has(run.delegationId)) continue;
+    const codexWorker = codexWorkersByExec.get(run.executionId) ?? null;
     let workerResult: WorkerResultDocument | null = null;
-    try {
-      workerResult = parseWorkerResult(
-        readWorkerLog(
-          userId,
-          run.delegationId,
-          run.executionId,
-          "result",
-        ).text,
-      );
-    } catch {
-      // Remote or cleaned runs keep their bounded persisted result instead.
+    if (codexWorker) {
+      try {
+        workerResult = parseWorkerResult(
+          readWorkerLog(
+            userId,
+            run.delegationId,
+            run.executionId,
+            "result",
+          ).text,
+        );
+      } catch {
+        // Remote or cleaned runs keep their bounded persisted result instead.
+      }
     }
     workers.set(run.delegationId, {
       delegationId: run.delegationId,
       executionId: run.executionId,
       state: run.state,
       result: run.result,
-      summaryReturn: run.summaryReturn,
+      summaryReturn: codexWorker?.summaryReturn ?? null,
       workerResult,
     });
   }
@@ -83,27 +105,46 @@ function reviewContext(userId: string): ReviewContext {
     plans: listDelegations(userId),
     executionStatuses: listDelegationQueueExecutionStatuses(userId),
     workers: workerEvidence(userId),
+    controllers: new Map(
+      listDelegationReviewControllers(userId).map((row) => [row.reviewId, row]),
+    ),
   };
+}
+
+function reviewAggregationStatus(
+  status: DelegationRoundAggregationStatus | null,
+): DelegationReview["aggregation"]["summaryStatus"] {
+  if (status === "complete") return "available";
+  if (status === "blocked" || status === "partial_blocked") return "blocked";
+  if (status === "incomplete") return "unavailable";
+  return "not_generated";
 }
 
 function publicDelegationReview(
   review: DelegationReviewRow,
   context: ReviewContext,
+  controllerOverride?: DelegationRoundControllerSnapshot | null,
 ): DelegationReview {
+  const persistedController = context.controllers.get(review.id) ?? null;
+  const controller =
+    controllerOverride ??
+    (persistedController ? toControllerSnapshot(persistedController) : null);
   return {
     id: review.id,
     status: review.status,
     planIds: review.planIds,
     rounds: {
       limit: review.maxRounds,
-      completed: 0,
-      execution: "blocked",
+      completed: controller ? controller.completedRounds : 0,
+      execution: controller ? controller.state : "blocked",
     },
     aggregation: {
       mode: "main-agent",
       agentId: review.aggregationAgentId,
       agentName: review.aggregationAgentName,
-      summaryStatus: "not_generated",
+      summaryStatus: controller
+        ? reviewAggregationStatus(controller.lastAggregationStatus)
+        : "not_generated",
     },
     confirmation: {
       required: true,
@@ -131,6 +172,7 @@ function publicDelegationReview(
       executionStatuses: context.executionStatuses,
       workers: context.workers,
     }),
+    ...(controller ? { controller } : {}),
     createdAt: review.createdAt,
     updatedAt: review.updatedAt,
   };
@@ -322,3 +364,169 @@ delegationReviewsRouter.post("/:id/cancel", requireUser, (req: Request, res: Res
   }
   res.json({ review: publicDelegationReview(canceled, reviewContext(userId)) });
 });
+
+function sendControllerError(res: Response, cause: unknown): boolean {
+  if (cause instanceof DelegationRoundControllerError) {
+    res.status(cause.status).json({
+      error: cause.message,
+      code: cause.code,
+      ...(cause.details ?? {}),
+    });
+    return true;
+  }
+  return false;
+}
+
+function assertPlainBody(
+  raw: unknown,
+  allowedKeys: ReadonlySet<string>,
+): Record<string, unknown> {
+  if (raw === undefined || raw === null) return {};
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new DelegationRoundControllerError(
+      400,
+      "validation_failed",
+      "request body must be a JSON object",
+    );
+  }
+  const body = raw as Record<string, unknown>;
+  const unknown = Object.keys(body).filter((key) => !allowedKeys.has(key));
+  if (unknown.length > 0) {
+    throw new DelegationRoundControllerError(
+      400,
+      "validation_failed",
+      `unsupported fields: ${unknown.join(", ")}`,
+    );
+  }
+  return body;
+}
+
+const ADVANCE_BODY_KEYS = new Set<string>(["confirm", "budget"]);
+const AGGREGATE_BODY_KEYS = new Set<string>(["reinject"]);
+
+delegationReviewsRouter.get("/:id/controller", requireUser, (req: Request, res: Response) => {
+  const userId = userIdOf(req);
+  const review = getDelegationReview(userId, String(req.params.id));
+  if (!review) {
+    res.status(404).json({ error: "delegation review not found", code: "not_found" });
+    return;
+  }
+  const context = reviewContext(userId);
+  const inspected = inspectDelegationReviewController({
+    userId,
+    review,
+    plans: context.plans,
+    executionStatuses: context.executionStatuses,
+    workers: context.workers,
+  });
+  res.json({
+    review: publicDelegationReview(review, context),
+    controller: inspected.controller,
+    aggregation: inspected.aggregation,
+  });
+});
+
+delegationReviewsRouter.post(
+  "/:id/controller/advance",
+  requireUser,
+  async (req: Request, res: Response) => {
+    const userId = userIdOf(req);
+    const review = getDelegationReview(userId, String(req.params.id));
+    if (!review) {
+      res.status(404).json({ error: "delegation review not found", code: "not_found" });
+      return;
+    }
+    try {
+      const body = assertPlainBody(req.body, ADVANCE_BODY_KEYS);
+      const context = reviewContext(userId);
+      const result = await advanceDelegationReviewController({
+        userId,
+        review,
+        confirm: body.confirm,
+        budget: body.budget,
+        plans: context.plans,
+        executionStatuses: context.executionStatuses,
+        workers: context.workers,
+      });
+      const refreshed = reviewContext(userId);
+      res.json({
+        review: publicDelegationReview(review, refreshed, result.controller),
+        controller: result.controller,
+        dispatched: result.dispatched,
+        skipped: result.skipped,
+      });
+    } catch (cause) {
+      if (!sendControllerError(res, cause)) throw cause;
+    }
+  },
+);
+
+delegationReviewsRouter.post(
+  "/:id/controller/cancel",
+  requireUser,
+  async (req: Request, res: Response) => {
+    const userId = userIdOf(req);
+    const review = getDelegationReview(userId, String(req.params.id));
+    if (!review) {
+      res.status(404).json({ error: "delegation review not found", code: "not_found" });
+      return;
+    }
+    try {
+      const context = reviewContext(userId);
+      const result = await cancelDelegationReviewController({
+        userId,
+        review,
+        plans: context.plans,
+        executionStatuses: context.executionStatuses,
+        workers: context.workers,
+      });
+      const refreshed = reviewContext(userId);
+      res.json({
+        review: publicDelegationReview(review, refreshed, result.controller),
+        controller: result.controller,
+      });
+    } catch (cause) {
+      if (!sendControllerError(res, cause)) throw cause;
+    }
+  },
+);
+
+delegationReviewsRouter.post(
+  "/:id/controller/aggregate",
+  requireUser,
+  async (req: Request, res: Response) => {
+    const userId = userIdOf(req);
+    const review = getDelegationReview(userId, String(req.params.id));
+    if (!review) {
+      res.status(404).json({ error: "delegation review not found", code: "not_found" });
+      return;
+    }
+    try {
+      const body = assertPlainBody(req.body, AGGREGATE_BODY_KEYS);
+      if (body.reinject !== undefined && typeof body.reinject !== "boolean") {
+        throw new DelegationRoundControllerError(
+          400,
+          "validation_failed",
+          "reinject must be a boolean",
+        );
+      }
+      const context = reviewContext(userId);
+      const result = await aggregateDelegationReviewController({
+        userId,
+        review,
+        reinject: body.reinject === true,
+        plans: context.plans,
+        executionStatuses: context.executionStatuses,
+        workers: context.workers,
+      });
+      const refreshed = reviewContext(userId);
+      res.json({
+        review: publicDelegationReview(review, refreshed, result.controller),
+        controller: result.controller,
+        aggregation: result.aggregation,
+      });
+    } catch (cause) {
+      if (!sendControllerError(res, cause)) throw cause;
+    }
+  },
+);

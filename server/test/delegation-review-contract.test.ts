@@ -485,3 +485,45 @@ test("summary projection uses only bounded worker evidence and the bound source"
   assert.equal(byId.get(failed.id)?.failureReason, "bounded failure");
   assert.deepEqual(byId.get(failed.id)?.changedFiles, ["server/failed.ts"]);
 });
+
+test("round controller store stays isolated per user and preserves pending-only review cancel", async () => {
+  const {
+    ensureDelegationReviewController,
+    getDelegationReviewController,
+    recoverAbandonedDelegationReviewControllers,
+    transitionDelegationReviewController,
+  } = await import("../src/db.js");
+  const { defaultRoundBudget } = await import(
+    "../src/delegation/roundControllerContract.js"
+  );
+
+  const owner = createOwner("review-ctrl-a");
+  createOwner("review-ctrl-b");
+  const p1 = plan("review-ctrl-a", owner);
+  const created = review("review-ctrl-a", owner, [p1.id], 2);
+  const confirmed = confirmDelegationReview("review-ctrl-a", created.id)!;
+
+  const ctrl = ensureDelegationReviewController({
+    userId: "review-ctrl-a",
+    reviewId: confirmed.id,
+    budget: defaultRoundBudget(confirmed.maxRounds, confirmed.planIds.length),
+  });
+  assert.equal(ctrl.state, "idle");
+  assert.equal(getDelegationReviewController("review-ctrl-b", confirmed.id), null);
+
+  const advancing = transitionDelegationReviewController({
+    userId: "review-ctrl-a",
+    reviewId: confirmed.id,
+    expectedRevision: ctrl.revision,
+    expectedStates: ["idle"],
+    nextState: "advancing",
+  });
+  assert.equal(advancing?.state, "advancing");
+  assert.equal(recoverAbandonedDelegationReviewControllers(), 1);
+  assert.equal(
+    getDelegationReviewController("review-ctrl-a", confirmed.id)?.state,
+    "outcome_unknown",
+  );
+  // Existing review cancel remains pending_confirmation-only.
+  assert.equal(cancelDelegationReview("review-ctrl-a", confirmed.id)?.status, "confirmed");
+});

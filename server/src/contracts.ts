@@ -2,6 +2,10 @@ import type { HostStatus } from "./rpc/host-connection.js";
 import type { TelemetryStatus } from "./telemetry.js";
 import type { DelegationRuntimeState } from "./delegationRuntime.js";
 import type { DelegationReviewRoundsProjection } from "./delegationReviewRoundsContract.js";
+import type {
+  DelegationRoundControllerSnapshot,
+  DelegationRoundControllerState,
+} from "./delegation/roundControllerContract.js";
 
 export const PROVIDER_IDS = ["codex", "agy", "claude-code"] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
@@ -607,18 +611,18 @@ export interface DelegationReview {
   id: string;
   status: DelegationReviewState;
   planIds: string[];
-  /** Requested round bound. Zero rounds have been executed in this slice. */
+  /** Requested round bound. Defaults to blocked until a controller runs. */
   rounds: {
     limit: number;
     completed: number;
-    execution: "blocked";
+    execution: "blocked" | DelegationRoundControllerState;
   };
-  /** The main Agent owns aggregation; no summary is generated here. */
+  /** The main Agent owns aggregation; defaults to not_generated until aggregated. */
   aggregation: {
     mode: "main-agent";
     agentId: string | null;
     agentName: string | null;
-    summaryStatus: "not_generated";
+    summaryStatus: "not_generated" | "available" | "unavailable" | "blocked";
   };
   confirmation: {
     required: true;
@@ -629,6 +633,8 @@ export interface DelegationReview {
   graph: DelegationReviewGraph;
   /** Read-only bounded frontier projection; it never advances review state. */
   roundProjection: DelegationReviewRoundsProjection;
+  /** Optional persisted finite-round controller snapshot when initialized. */
+  controller?: DelegationRoundControllerSnapshot;
   createdAt: number;
   updatedAt: number;
 }

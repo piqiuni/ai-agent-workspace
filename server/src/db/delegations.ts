@@ -47,4 +47,20 @@ export {
   insertDelegationReview,
   listDelegationReviews,
 } from "./delegations/reviews.js";
+export {
+  type DelegationReviewControllerPatch,
+  type DelegationReviewControllerRow,
+  type DelegationReviewControllerTransition,
+  type PersistedReinjectionStatus,
+  claimDelegationReviewReinjection,
+  ensureDelegationReviewController,
+  finishDelegationReviewReinjection,
+  getDelegationReviewController,
+  listDelegationReviewControllers,
+  recordDelegationReviewAggregation,
+  recoverAbandonedDelegationReviewControllers,
+  releaseBlockedDelegationReviewReinjection,
+  toControllerSnapshot,
+  transitionDelegationReviewController,
+} from "./delegations/roundControllers.js";
 export { listDelegationQueueExecutionStatuses } from "./delegations/queueStatus.js";
