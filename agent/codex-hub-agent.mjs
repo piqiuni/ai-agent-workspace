@@ -1056,6 +1056,85 @@ def clean(value):
         return ""
     return "".join(ch for ch in value if ch >= " " or ch in "\\n\\t").strip()
 
+def swarm_summary(cid):
+    swarm_dir = os.path.join(root, "brain", cid, ".system_generated", "swarm")
+    if not os.path.isdir(swarm_dir):
+        return None
+    title = None
+    active = waiting = stopped = killed = total = head_seq = plan_done = plan_total = 0
+    updated_at = 0
+    try:
+        mp = os.path.join(swarm_dir, "members.json")
+        if os.path.isfile(mp):
+            updated_at = max(updated_at, int(os.path.getmtime(mp) * 1000))
+            with open(mp, "rb") as fh:
+                mobj = json.loads(fh.read(262144).decode("utf8", "replace"))
+            if isinstance(mobj, dict):
+                if isinstance(mobj.get("title"), str):
+                    title = clean(mobj.get("title"))[:160] or None
+                raw_members = mobj.get("members") or {}
+                entries = raw_members.values() if isinstance(raw_members, dict) else (raw_members if isinstance(raw_members, list) else [])
+                for m in entries:
+                    if not isinstance(m, dict):
+                        continue
+                    total += 1
+                    phase = str(m.get("phase") or m.get("desired_state") or "").upper()
+                    wake = str(m.get("wake_mode") or "").lower()
+                    if m.get("killed") is True or phase == "KILLED":
+                        killed += 1
+                    elif phase == "STOPPED":
+                        stopped += 1
+                    elif phase in ("WAITING", "IDLE") or wake in ("mentions", "all", "any", "waiting"):
+                        waiting += 1
+                    elif phase == "RUNNING":
+                        active += 1
+        bp = os.path.join(swarm_dir, "board.jsonl")
+        if os.path.isfile(bp):
+            updated_at = max(updated_at, int(os.path.getmtime(bp) * 1000))
+            size = os.path.getsize(bp)
+            with open(bp, "rb") as fh:
+                if size > 16384:
+                    fh.seek(size - 16384)
+                for line in reversed(fh.read(16384).decode("utf8", "replace").splitlines()):
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        rec = json.loads(line)
+                        if isinstance(rec, dict) and isinstance(rec.get("seq"), int):
+                            head_seq = rec["seq"]
+                            break
+                    except Exception:
+                        continue
+        pp = os.path.join(swarm_dir, "plan.json")
+        if os.path.isfile(pp):
+            updated_at = max(updated_at, int(os.path.getmtime(pp) * 1000))
+            with open(pp, "rb") as fh:
+                pobj = json.loads(fh.read(131072).decode("utf8", "replace"))
+            if isinstance(pobj, dict):
+                if isinstance(pobj.get("steps"), list):
+                    plan_total = len(pobj["steps"])
+                    plan_done = sum(1 for s in pobj["steps"] if isinstance(s, dict) and s.get("status") == "done")
+                elif isinstance(pobj.get("tasks"), dict):
+                    plan_total = len(pobj["tasks"])
+    except Exception:
+        return None
+    if total == 0 and head_seq == 0 and plan_total == 0 and not os.path.isfile(os.path.join(swarm_dir, "swarm.json")):
+        return None
+    return {
+        "hasSwarm": True,
+        "title": title,
+        "activeCount": active,
+        "waitingCount": waiting,
+        "stoppedCount": stopped,
+        "killedCount": killed,
+        "totalMembers": total,
+        "boardHeadSeq": head_seq,
+        "planDone": plan_done,
+        "planTotal": plan_total,
+        "updatedAt": updated_at or None,
+    }
+
 rows = []
 for conversation_id, entry in (metadata.get("conversations") or {}).items():
     summary = entry.get("summary") or {}
@@ -1085,6 +1164,7 @@ for conversation_id, entry in (metadata.get("conversations") or {}).items():
         "archived": bool(summary.get("Archived") or entry.get("archived")),
         "projectId": summary.get("ProjectID") or None,
         "dbBytes": os.path.getsize(db_path) if os.path.exists(db_path) else 0,
+        "swarmSummary": swarm_summary(conversation_id),
     })
 
 rows.sort(key=lambda row: row.get("updatedAt") or 0, reverse=True)
@@ -1328,6 +1408,124 @@ for turn in turns:
 print(json.dumps({"turns": turns[-200:], "warning": None}))
 `;
 
+const AGY_SWARM_SCRIPT = `
+import json, os, re, sys
+
+cid = sys.argv[1] if len(sys.argv) > 1 else ""
+if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", cid, re.I):
+    print(json.dumps({"error": "invalid conversation id"}))
+    sys.exit(0)
+since_seq = max(int(sys.argv[2]) if len(sys.argv) > 2 else 0, 0)
+limit = min(max(int(sys.argv[3]) if len(sys.argv) > 3 else 50, 1), 100)
+include_plan = (sys.argv[4] if len(sys.argv) > 4 else "1") != "0"
+
+root = os.environ.get("CODEX_HUB_AGY_APP_DATA_DIR") or "/root/.gemini/antigravity-cli"
+brain_root = os.path.realpath(os.path.join(root, "brain"))
+swarm_dir = os.path.realpath(os.path.join(brain_root, cid.lower(), ".system_generated", "swarm"))
+if not (swarm_dir.startswith(brain_root + os.sep) and os.path.isdir(swarm_dir)):
+    print(json.dumps({"exists": False}))
+    sys.exit(0)
+
+def read_bounded(name, max_bytes):
+    target = os.path.realpath(os.path.join(swarm_dir, name))
+    if not (target.startswith(brain_root + os.sep) and os.path.isfile(target)):
+        return None, None, False
+    size = os.path.getsize(target)
+    mtime = int(os.path.getmtime(target) * 1000)
+    with open(target, "rb") as fh:
+        data = fh.read(max_bytes)
+    return data.decode("utf8", "replace"), mtime, size > max_bytes
+
+swarm_text, swarm_mtime, swarm_trunc = read_bounded("swarm.json", 65536)
+members_text, members_mtime, members_trunc = read_bounded("members.json", 524288)
+plan_text, plan_mtime, plan_trunc = read_bounded("plan.json", 262144) if include_plan else (None, None, False)
+
+board_path = os.path.realpath(os.path.join(swarm_dir, "board.jsonl"))
+board_exists = board_path.startswith(brain_root + os.sep) and os.path.isfile(board_path)
+if not (swarm_text is not None or members_text is not None or plan_text is not None or board_exists):
+    print(json.dumps({"exists": False}))
+    sys.exit(0)
+
+board_mtime = None
+board_trunc = False
+records = []
+if board_exists:
+    size = os.path.getsize(board_path)
+    board_mtime = int(os.path.getmtime(board_path) * 1000)
+    max_tail = 524288
+    board_trunc = size > max_tail
+    with open(board_path, "rb") as fh:
+        if board_trunc:
+            fh.seek(size - max_tail)
+        text = fh.read(max_tail).decode("utf8", "replace")
+    if board_trunc:
+        nl = text.find("\\n")
+        text = text[nl + 1:] if nl >= 0 else ""
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+            if isinstance(rec, dict) and isinstance(rec.get("seq"), int):
+                records.append(rec)
+        except Exception:
+            continue
+
+records.sort(key=lambda r: r.get("seq", 0))
+head_seq = records[-1]["seq"] if records else 0
+member_activity = {}
+briefs = {}
+mention_re = re.compile(r"(?:^|\\s)@([a-zA-Z0-9][a-zA-Z0-9_-]{0,31})")
+for rec in records:
+    agent = str(rec.get("agent") or "unknown")
+    member_activity[agent] = {"lastSeq": rec["seq"], "lastActiveAt": rec.get("time") or rec.get("timestamp")}
+    if rec.get("kind") == "brief" and isinstance(rec.get("text"), str):
+        m = mention_re.search(rec["text"])
+        if m and m.group(1) not in briefs:
+            briefs[m.group(1)] = rec["text"][:280]
+
+matching = [r for r in records if r["seq"] > since_seq] if since_seq > 0 else records
+has_more = (since_seq == 0 and board_trunc) or len(matching) > limit
+window = matching[-limit:] if since_seq == 0 else matching[:limit]
+out_lines = []
+for rec in window:
+    text_val = rec.get("text") if isinstance(rec.get("text"), str) else ""
+    clipped = len(text_val) > 2200
+    out_lines.append({
+        "seq": rec.get("seq"),
+        "agent": rec.get("agent"),
+        "kind": rec.get("kind"),
+        "text": text_val[:2200] if clipped else text_val,
+        "truncated": clipped,
+        "time": rec.get("time"),
+        "timestamp": rec.get("timestamp"),
+    })
+
+warnings = []
+if swarm_trunc:
+    warnings.append("swarm.json exceeded size cap")
+if members_trunc:
+    warnings.append("members.json exceeded size cap")
+if plan_trunc:
+    warnings.append("plan.json exceeded size cap")
+
+print(json.dumps({
+    "exists": True,
+    "swarmJson": swarm_text,
+    "membersJson": members_text,
+    "planJson": plan_text,
+    "boardLines": out_lines,
+    "memberActivity": member_activity,
+    "briefs": briefs,
+    "headSeq": head_seq,
+    "hasMore": has_more,
+    "truncatedBoardRead": board_trunc,
+    "mtimes": {"swarm": swarm_mtime, "members": members_mtime, "plan": plan_mtime, "board": board_mtime},
+    "warnings": warnings,
+}))
+`;
+
 class AgyRuntime {
   constructor(alias, enabled, handlers) {
     this.alias = alias;
@@ -1375,6 +1573,28 @@ class AgyRuntime {
     }
     if (parsed.error) throw new Error(parsed.error);
     return { turns: Array.isArray(parsed.turns) ? parsed.turns : [], warning: parsed.warning ?? null };
+  }
+
+  async swarm(conversationId, options = {}) {
+    if (!CONVERSATION_ID.test(conversationId)) throw new Error("invalid conversation id");
+    const sinceSeq = Math.max(0, Math.floor(Number(options.sinceSeq ?? 0) || 0));
+    const limit = Math.min(Math.max(1, Math.floor(Number(options.limit ?? 50) || 50)), 100);
+    const includePlan = options.includePlan !== false ? "1" : "0";
+    const result = await sshScriptAsync(
+      this.alias,
+      AGY_SWARM_SCRIPT,
+      [conversationId, String(sinceSeq), String(limit), includePlan],
+      15_000,
+    );
+    if (!result.ok) throw new Error(result.stderr.trim() || "cannot read AGY swarm state");
+    let parsed;
+    try {
+      parsed = JSON.parse(result.stdout.trim());
+    } catch {
+      throw new Error("AGY swarm state is not readable");
+    }
+    if (parsed.error) throw new Error(parsed.error);
+    return parsed;
   }
 
   async start(conversationId, cwd) {
@@ -1857,6 +2077,13 @@ class Agent {
         if (op === "list") return await agy.list();
         if (op === "history") {
           return await agy.history(conversationId, Number(frame.limit || 300));
+        }
+        if (op === "swarm") {
+          return await agy.swarm(conversationId, {
+            sinceSeq: frame.sinceSeq,
+            limit: frame.limit,
+            includePlan: frame.includePlan,
+          });
         }
         if (op === "start") {
           return await agy.start(conversationId, String(frame.cwd ?? ""));

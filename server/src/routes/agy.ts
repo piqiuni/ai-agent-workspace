@@ -7,10 +7,17 @@ import {
   interruptAgyConversation,
   listAgyConversations,
   openAgyConversation,
+  readAgySwarm,
   sendAgyMessage,
   snapshotAgyState,
   subscribeAgyState,
 } from "../agy.js";
+import {
+  AgySwarmError,
+  getLocalAgySwarmSummary,
+  parseAgySwarmQuery,
+  startAgySwarmStream,
+} from "../agySwarm/index.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import {
   AcpProviderError,
@@ -63,17 +70,52 @@ agyRouter.get("/:id/agy/conversations", requireUser, async (req: Request, res: R
         return;
       }
       const search = String(req.query.search ?? "").trim().toLowerCase();
-      const acpConversations = listAcpSessionsForHost(
-        context.userId,
-        context.host.id,
-      )
+      const acpConversations = await Promise.all(
+        listAcpSessionsForHost(context.userId, context.host.id)
+          .filter(
+            (state) =>
+              !search ||
+              state.title.toLowerCase().includes(search) ||
+              state.cwd.toLowerCase().includes(search),
+          )
+          .map(async (state) => ({
+            id: state.canonicalId,
+            conversationId: state.acpSessionId,
+            title: state.title,
+            preview: state.turns.at(-1)?.items.values().next().value?.text ?? "",
+            workspace: state.cwd,
+            workspaces: [state.cwd],
+            updatedAt: state.updatedAt,
+            numSteps: state.toolCallIds.size,
+            internal: false,
+            archived: false,
+            nativeProjectId: null,
+            projectId: null,
+            dbBytes: 0,
+            status: state.status === "running" ? "running" : "idle",
+            provider: "agy",
+            swarmSummary:
+              context.host!.config.kind === "local"
+                ? await getLocalAgySwarmSummary(state.acpSessionId)
+                : null,
+          })),
+      );
+      res.json({
+        ...result,
+        conversations: [...result.conversations, ...acpConversations],
+      });
+      return;
+    }
+    const search = String(req.query.search ?? "").trim().toLowerCase();
+    const conversations = await Promise.all(
+      listAcpSessionsForHost(context.userId, context.host.id)
         .filter(
           (state) =>
             !search ||
             state.title.toLowerCase().includes(search) ||
             state.cwd.toLowerCase().includes(search),
         )
-        .map((state) => ({
+        .map(async (state) => ({
           id: state.canonicalId,
           conversationId: state.acpSessionId,
           title: state.title,
@@ -89,38 +131,12 @@ agyRouter.get("/:id/agy/conversations", requireUser, async (req: Request, res: R
           dbBytes: 0,
           status: state.status === "running" ? "running" : "idle",
           provider: "agy",
-        }));
-      res.json({
-        ...result,
-        conversations: [...result.conversations, ...acpConversations],
-      });
-      return;
-    }
-    const search = String(req.query.search ?? "").trim().toLowerCase();
-    const conversations = listAcpSessionsForHost(context.userId, context.host.id)
-      .filter(
-        (state) =>
-          !search ||
-          state.title.toLowerCase().includes(search) ||
-          state.cwd.toLowerCase().includes(search),
-      )
-      .map((state) => ({
-        id: state.canonicalId,
-        conversationId: state.acpSessionId,
-        title: state.title,
-        preview: state.turns.at(-1)?.items.values().next().value?.text ?? "",
-        workspace: state.cwd,
-        workspaces: [state.cwd],
-        updatedAt: state.updatedAt,
-        numSteps: state.toolCallIds.size,
-        internal: false,
-        archived: false,
-        nativeProjectId: null,
-        projectId: null,
-        dbBytes: 0,
-        status: state.status === "running" ? "running" : "idle",
-        provider: "agy",
-      }));
+          swarmSummary:
+            context.host!.config.kind === "local"
+              ? await getLocalAgySwarmSummary(state.acpSessionId)
+              : null,
+        })),
+    );
     res.json({ conversations: conversations, warning: null });
   } catch (error) {
     res.status(502).json({ error: (error as Error).message });
@@ -154,6 +170,32 @@ agyRouter.get(
 );
 
 agyRouter.get(
+  "/:id/agy/conversations/:cid/swarm",
+  requireUser,
+  async (req: Request, res: Response) => {
+    const context = contextOf(req, res);
+    if (!context?.host) return;
+    try {
+      const cid = bareAgyId(String(req.params.cid));
+      const query = parseAgySwarmQuery(req.query as Record<string, unknown>);
+      const result = await readAgySwarm(context.userId, context.host, cid, query);
+      res.json(result);
+    } catch (error) {
+      if (error instanceof AgySwarmError) {
+        res.status(error.status).json({ error: error.message, code: error.code });
+        return;
+      }
+      const message = (error as Error).message;
+      if (/invalid agy conversation id/i.test(message)) {
+        res.status(400).json({ error: message, code: "validation_failed" });
+        return;
+      }
+      res.status(502).json({ error: message, code: "upstream_failed" });
+    }
+  },
+);
+
+agyRouter.get(
   "/:id/agy/conversations/:cid/stream",
   requireUser,
   async (req: Request, res: Response) => {
@@ -169,11 +211,27 @@ agyRouter.get(
       });
       let nextId = 0;
       const send = (event: string, data: unknown): void => {
+        if (res.writableEnded || res.destroyed) return;
         nextId += 1;
         res.write(`id: ${nextId}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
       };
       const unsubscribe = subscribeAcpState(acp, send);
-      req.on("close", unsubscribe);
+      let stopSwarm: (() => void) | null = null;
+      try {
+        const swarmCid = bareAgyId(acp.acpSessionId);
+        stopSwarm = startAgySwarmStream({
+          userId: context.userId,
+          host: context.host,
+          conversationId: swarmCid,
+          send: (event, data) => send(event, data),
+        });
+      } catch {
+        /* non-UUID ACP session id has no local swarm directory */
+      }
+      req.on("close", () => {
+        stopSwarm?.();
+        unsubscribe();
+      });
       return;
     }
     let state;
@@ -196,6 +254,7 @@ agyRouter.get(
     });
     let nextId = 0;
     const send = (event: string, data: unknown): void => {
+      if (res.writableEnded || res.destroyed) return;
       nextId += 1;
       res.write(`id: ${nextId}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
@@ -203,7 +262,16 @@ agyRouter.get(
     send("meta", { session: state.session });
     send("snapshot", snapshotAgyState(state));
     if (state.warning) send("warning", { message: state.warning });
-    req.on("close", unsubscribe);
+    const stopSwarm = startAgySwarmStream({
+      userId: context.userId,
+      host: context.host,
+      conversationId: state.conversationId,
+      send: (event, data) => send(event, data),
+    });
+    req.on("close", () => {
+      stopSwarm();
+      unsubscribe();
+    });
   },
 );
 

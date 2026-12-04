@@ -783,3 +783,15 @@ export function apiErrorCodeForStatus(status: number): ApiErrorCode {
       return status >= 500 ? "internal_error" : "validation_failed";
   }
 }
+
+export type {
+  AgySwarmBoardMessage,
+  AgySwarmMember,
+  AgySwarmMemberState,
+  AgySwarmPlan,
+  AgySwarmPlanStep,
+  AgySwarmPlanStepStatus,
+  AgySwarmSnapshot,
+  AgySwarmSummary,
+  AgySwarmUpdateEvent,
+} from "./agySwarm/contracts.js";
