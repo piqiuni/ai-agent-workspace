@@ -10,6 +10,8 @@ import {
   type DelegationReviewRow,
 } from "../db.js";
 import { projectDelegationReviewRounds } from "../delegationReviewRounds.js";
+import { redactRuntimeSecrets } from "../delegationRuntime.js";
+import { redactAbsolutePaths } from "../probe.js";
 import type {
   DelegationReviewRoundsProjection,
   DelegationReviewWorkerEvidence,
@@ -522,12 +524,33 @@ export async function advanceDelegationReviewController(
       });
       continue;
     }
-    const outcome = await dispatcher.dispatchPlan({
-      userId: input.userId,
-      reviewId: input.review.id,
-      plan,
-      now,
-    });
+    let outcome;
+    try {
+      outcome = await dispatcher.dispatchPlan({
+        userId: input.userId,
+        reviewId: input.review.id,
+        plan,
+        now,
+      });
+    } catch (cause) {
+      const raw = cause instanceof Error ? cause.message : "round plan dispatch failed";
+      const reason =
+        redactRuntimeSecrets(redactAbsolutePaths(raw) ?? "").trim() ||
+        "round plan dispatch threw unexpectedly";
+      skipped.push({
+        ok: false,
+        planId: candidate.planId,
+        code: "dispatch_outcome_unknown",
+        reason,
+        terminalState: "outcome_unknown",
+      });
+      hardTerminal = {
+        state: "outcome_unknown",
+        code: "dispatch_outcome_unknown",
+        reason,
+      };
+      break;
+    }
     if (outcome.ok) {
       dispatched.push(outcome);
       dispatchesUsed += 1;
@@ -628,14 +651,28 @@ export async function cancelDelegationReviewController(
 
   const canceledExecutions: RoundPlanCancelOutcome[] = [];
   for (const exec of activeExecutions) {
-    canceledExecutions.push(
-      await dispatcher.cancelExecution({
-        userId: input.userId,
+    try {
+      canceledExecutions.push(
+        await dispatcher.cancelExecution({
+          userId: input.userId,
+          planId: exec.planId,
+          executionId: exec.executionId,
+          now,
+        }),
+      );
+    } catch (cause) {
+      const raw = cause instanceof Error ? cause.message : "cancellation threw unexpectedly";
+      canceledExecutions.push({
         planId: exec.planId,
         executionId: exec.executionId,
-        now,
-      }),
-    );
+        state: "outcome_unknown",
+        confirmed: false,
+        errorCode: "cancel_outcome_unknown",
+        error:
+          redactRuntimeSecrets(redactAbsolutePaths(raw) ?? "").trim() ||
+          "cancellation threw unexpectedly",
+      });
+    }
   }
 
   const anyUnconfirmed = canceledExecutions.some(

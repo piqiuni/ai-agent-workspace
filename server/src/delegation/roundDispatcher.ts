@@ -155,7 +155,17 @@ export function createDefaultRoundPlanDispatcher(
             terminalState: "blocked",
           };
         }
-        throw cause;
+        return {
+          ok: false,
+          planId: plan.id,
+          code: "dispatch_outcome_unknown",
+          reason: safeReason(
+            cause instanceof Error
+              ? cause.message
+              : "dispatch precondition evaluation failed unexpectedly",
+          ),
+          terminalState: "outcome_unknown",
+        };
       }
 
       if (delegation.permission === "readonly") {
@@ -241,7 +251,17 @@ export function createDefaultRoundPlanDispatcher(
             terminalState: "blocked",
           };
         }
-        throw cause;
+        return {
+          ok: false,
+          planId: plan.id,
+          code: "provider_adapter_unverified",
+          reason: safeReason(
+            cause instanceof Error
+              ? cause.message
+              : "capability evidence validation failed unexpectedly",
+          ),
+          terminalState: "blocked",
+        };
       }
 
       const workspace = getWorkspace(userId, delegation.targetWorkspaceId);
@@ -419,13 +439,18 @@ export function createDefaultRoundPlanDispatcher(
         };
       }
       if (run.state === "cancel_requested") {
+        const confirmed = Boolean(run.nativeRunId);
         return {
           planId,
           executionId,
           state: "cancel_requested",
-          confirmed: true,
-          errorCode: run.errorCode,
-          error: run.error,
+          confirmed,
+          errorCode: confirmed
+            ? run.errorCode
+            : (run.errorCode ?? "cancel_outcome_unknown"),
+          error: confirmed
+            ? run.error
+            : (run.error ?? "cancellation is pending without a confirmed Provider run ID"),
         };
       }
 
@@ -468,14 +493,20 @@ export function createDefaultRoundPlanDispatcher(
           now,
         });
         const confirmed =
-          canceled.state === "canceled" || canceled.state === "cancel_requested";
+          canceled.state === "canceled" ||
+          (canceled.state === "cancel_requested" && Boolean(canceled.nativeRunId));
         return {
           planId,
           executionId,
           state: canceled.state,
           confirmed,
-          errorCode: canceled.errorCode,
-          error: canceled.error,
+          errorCode: confirmed
+            ? canceled.errorCode
+            : (canceled.errorCode ?? "cancel_outcome_unknown"),
+          error: confirmed
+            ? canceled.error
+            : (canceled.error ??
+              "cancellation could not be confirmed without a Provider run ID"),
         };
       } catch (cause) {
         const latest = getDelegationRuntimeRun(userId, run.executionId);

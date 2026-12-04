@@ -43,10 +43,12 @@ const {
   listDelegations,
   recordHostEvent,
   recoverAbandonedDelegationReviewControllers,
+  reserveDelegationRuntimeRun,
   revokeHostRuntimeCapabilityEvidence,
   saveHostRuntimeCapabilityEvidence,
   savePathMapping,
   transitionDelegationReviewController,
+  transitionDelegationRuntimeRun,
 } = await import("../src/db.js");
 const {
   advanceDelegationReviewController,
@@ -548,6 +550,59 @@ test("cancel, unconfirmed cancel -> outcome_unknown, CAS locking, and startup re
   );
   assert.equal(recoverAbandonedDelegationReviewControllers(), 1);
   assert.equal(getDelegationReviewController(owner.userId, r3.id)?.state, "outcome_unknown");
+
+  // Unconfirmed cancel_requested without nativeRunId must settle controller to outcome_unknown.
+  const now = Date.now();
+  const evidence = fixtureRuntimeCapabilityEvidence({
+    hostId: owner.host.id, hostUpdatedAt: owner.host.updatedAt, adapterVersion: "prod-v1", observedAt: now,
+  });
+  saveHostRuntimeCapabilityEvidence(owner.userId, evidence, now);
+  const pNoId = makePlan(owner, { confirmIntent: true });
+  const rNoId = makeReview(owner, [pNoId.id], 1);
+  const reserved = reserveDelegationRuntimeRun({
+    executionId: crypto.randomUUID(), userId: owner.userId, delegationId: pNoId.id,
+    providerId: "codex", hostId: owner.host.id, workspaceId: owner.workspace.id,
+    adapterVersion: evidence.adapterVersion, capabilityEvidence: evidence, now,
+  })!;
+  const disp = transitionDelegationRuntimeRun({
+    userId: owner.userId, executionId: reserved.executionId, expectedRevision: reserved.revision,
+    expectedStates: ["queued"], nextState: "dispatching", now,
+  })!;
+  transitionDelegationRuntimeRun({
+    userId: owner.userId, executionId: disp.executionId, expectedRevision: disp.revision,
+    expectedStates: ["dispatching"], nextState: "cancel_requested", now,
+  });
+  const noIdCancel = await cancelDelegationReviewController({
+    userId: owner.userId, review: rNoId, plans: listDelegations(owner.userId),
+    executionStatuses: new Map([[pNoId.id, "cancel_requested"]]), workers: new Map(),
+  });
+  assert.equal(noIdCancel.canceledExecutions[0]?.confirmed, false);
+  assert.equal(noIdCancel.controller.state, "outcome_unknown");
+  assert.equal(noIdCancel.controller.terminalReasonCode, "cancel_outcome_unknown");
+
+  // Mid-batch dispatchPlan throw must settle outcome_unknown (never stick in advancing) and keep prior dispatches.
+  const t1 = makePlan(owner);
+  const t2 = makePlan(owner);
+  const rThrow = makeReview(owner, [t1.id, t2.id], 1);
+  const throwRes = await adv(owner, rThrow, {
+    ports: {
+      dispatcher: {
+        async dispatchPlan({ plan }) {
+          if (plan.id === t1.id) return { ok: true, planId: t1.id, executionId: `exec-${t1.id}`, state: "running" };
+          throw new Error("boom Bearer supersecret999 at /home/alice/private.key");
+        },
+        async cancelExecution({ planId, executionId }) {
+          return { planId, executionId, state: "canceled", confirmed: true, errorCode: null, error: null };
+        },
+      },
+    },
+  });
+  assert.equal(throwRes.controller.state, "outcome_unknown");
+  assert.equal(throwRes.controller.terminalReasonCode, "dispatch_outcome_unknown");
+  assert.equal(throwRes.controller.dispatchesUsed, 1);
+  assert.deepEqual(throwRes.controller.activeExecutionIds, [`exec-${t1.id}`]);
+  assert.equal(throwRes.controller.terminalReason?.includes("supersecret999"), false);
+  assert.equal(throwRes.controller.terminalReason?.includes("/home/alice"), false);
 });
 
 test("aggregation enforces session isolation, redaction, <=8KiB bound, never reads stdout/stderr, and idempotent reinjection", async () => {
@@ -567,46 +622,30 @@ test("aggregation enforces session isolation, redaction, <=8KiB bound, never rea
 
   const mixedReview = makeReview(owner, [pAuth.id, pCross.id, pUnbound.id, pFailed.id], 1);
   let reinjectCalls = 0;
+  const countInject = (mode: "start" | "queue", turnId: string) => async () => {
+    reinjectCalls += 1;
+    return { mode, turnId };
+  };
   const mixedAgg = await aggregateDelegationReviewController({
-    userId: owner.userId,
-    review: mixedReview,
-    reinject: true,
-    plans: listDelegations(owner.userId),
+    userId: owner.userId, review: mixedReview, reinject: true, plans: listDelegations(owner.userId),
     executionStatuses: new Map([
-      [pAuth.id, "succeeded"],
-      [pCross.id, "succeeded"],
-      [pUnbound.id, "succeeded"],
-      [pFailed.id, "failed"],
+      [pAuth.id, "succeeded"], [pCross.id, "succeeded"], [pUnbound.id, "succeeded"], [pFailed.id, "failed"],
     ]),
     workers: new Map([
-      [
+      [pAuth.id, succeededWorker(
         pAuth.id,
-        succeededWorker(
-          pAuth.id,
-          "Patched Bearer supersecret123 sk-proj-abcdefghijklmnop1234 at C:\\Users\\alice\\repo\\secret.ts and /home/alice/private.key",
-          { executionId: execId },
-        ),
-      ],
+        "Patched Bearer supersecret123 sk-proj-abcdefghijklmnop1234 at C:\\Users\\alice\\repo\\secret.ts and /home/alice/private.key",
+        { executionId: execId },
+      )],
       [pCross.id, succeededWorker(pCross.id, "CROSS_SESSION_SECRET_SUMMARY")],
       [pUnbound.id, succeededWorker(pUnbound.id, "UNBOUND_SECRET_SUMMARY")],
-      [
-        pFailed.id,
-        {
-          delegationId: pFailed.id,
-          executionId: `exec-${pFailed.id}`,
-          state: "failed",
-          result: { summary: null, changedFiles: [], artifactRefs: [], errorCode: "boom", error: "failed", collectedAt: Date.now() },
-          summaryReturn: null,
-          workerResult: null,
-        },
-      ],
+      [pFailed.id, {
+        delegationId: pFailed.id, executionId: `exec-${pFailed.id}`, state: "failed",
+        result: { summary: null, changedFiles: [], artifactRefs: [], errorCode: "boom", error: "failed", collectedAt: Date.now() },
+        summaryReturn: null, workerResult: null,
+      }],
     ]),
-    ports: {
-      injectSummary: async () => {
-        reinjectCalls += 1;
-        return { mode: "start", turnId: "turn-1" };
-      },
-    },
+    ports: { injectSummary: countInject("start", "turn-1") },
   });
   assert.equal(mixedAgg.aggregation.status, "partial_blocked");
   assert.deepEqual(mixedAgg.aggregation.includedPlanIds, [pAuth.id]);
@@ -630,46 +669,22 @@ test("aggregation enforces session isolation, redaction, <=8KiB bound, never rea
     [ok1.id, succeededWorker(ok1.id, "A".repeat(6_000))],
     [ok2.id, succeededWorker(ok2.id, "B".repeat(6_000))],
   ]);
-  const cleanStatuses = new Map<string, DelegationQueueExecutionStatus>([
-    [ok1.id, "succeeded"],
-    [ok2.id, "succeeded"],
-  ]);
+  const cleanStatuses = new Map<string, DelegationQueueExecutionStatus>([[ok1.id, "succeeded"], [ok2.id, "succeeded"]]);
+  const runCleanAgg = (turnId: string) =>
+    aggregateDelegationReviewController({
+      userId: owner.userId, review: cleanReview, reinject: true, plans: listDelegations(owner.userId),
+      executionStatuses: cleanStatuses, workers: hugeWorkers,
+      ports: { injectSummary: countInject("queue", turnId) },
+    });
 
-  const firstAgg = await aggregateDelegationReviewController({
-    userId: owner.userId,
-    review: cleanReview,
-    reinject: true,
-    plans: listDelegations(owner.userId),
-    executionStatuses: cleanStatuses,
-    workers: hugeWorkers,
-    ports: {
-      injectSummary: async () => {
-        reinjectCalls += 1;
-        return { mode: "queue", turnId: "turn-42" };
-      },
-    },
-  });
+  const firstAgg = await runCleanAgg("turn-42");
   assert.equal(firstAgg.aggregation.status, "complete");
   assert.equal(firstAgg.aggregation.truncated, true);
   assert.ok(firstAgg.aggregation.boundedBytes <= ROUND_AGGREGATION_MAX_BYTES);
   assert.equal(firstAgg.aggregation.reinjection.status, "injected");
   assert.equal(reinjectCalls, 1);
 
-  const secondAgg = await aggregateDelegationReviewController({
-    userId: owner.userId,
-    review: cleanReview,
-    reinject: true,
-    plans: listDelegations(owner.userId),
-    executionStatuses: cleanStatuses,
-    workers: hugeWorkers,
-    ports: {
-      injectSummary: async () => {
-        reinjectCalls += 1;
-        return { mode: "queue", turnId: "turn-99" };
-      },
-    },
-  });
-  assert.equal(secondAgg.aggregation.reinjection.status, "duplicate");
+  assert.equal((await runCleanAgg("turn-99")).aggregation.reinjection.status, "duplicate");
   assert.equal(reinjectCalls, 1);
 
   // Transport failure during reinjection settles outcome_unknown and never replays.
@@ -678,18 +693,10 @@ test("aggregation enforces session isolation, redaction, <=8KiB bound, never rea
   let dropAttempts = 0;
   const runDrop = () =>
     aggregateDelegationReviewController({
-      userId: owner.userId,
-      review: dropReview,
-      reinject: true,
-      plans: listDelegations(owner.userId),
+      userId: owner.userId, review: dropReview, reinject: true, plans: listDelegations(owner.userId),
       executionStatuses: new Map([[dropPlan.id, "succeeded"]]),
       workers: new Map([[dropPlan.id, succeededWorker(dropPlan.id, "ok summary")]]),
-      ports: {
-        injectSummary: async () => {
-          dropAttempts += 1;
-          throw new Error("transport closed mid-flight");
-        },
-      },
+      ports: { injectSummary: async () => { dropAttempts += 1; throw new Error("transport closed mid-flight"); } },
     });
   assert.equal((await runDrop()).aggregation.reinjection.status, "outcome_unknown");
   assert.equal((await runDrop()).aggregation.reinjection.status, "outcome_unknown");
