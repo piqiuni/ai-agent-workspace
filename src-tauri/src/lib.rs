@@ -6,6 +6,8 @@ mod device_pairing;
 mod device_types;
 mod gateway;
 mod job;
+mod secret_bundle_crypto;
+mod secret_bundle_ipc;
 mod window_chrome;
 
 use attention::{ACTIVITY_EVENT_NAME, ACTIVITY_MENU_ID, AttentionState, INBOX_MENU_ID, TRAY_ID};
@@ -127,7 +129,9 @@ pub fn run() {
             device_pairing::device_identity_status,
             device_pairing::device_pairing_redeem,
             device_pairing::device_pairing_probe,
-            device_challenge::device_sign_challenge
+            device_challenge::device_sign_challenge,
+            secret_bundle_ipc::secret_bundle_seal_upload,
+            secret_bundle_ipc::secret_bundle_fetch_unseal
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {
