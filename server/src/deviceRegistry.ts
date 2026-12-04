@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { PROVIDER_IDS } from "./contracts.js";
 import { db, getHost } from "./db.js";
 import { rollbackAndRethrow } from "./db/core.js";
+import { profileExistsForUser } from "./db/profiles.js";
 import { expireElapsed } from "./devicePairing.js";
 import {
   canonicalPairingScopeJson,
@@ -21,8 +22,22 @@ export const PENDING_PAIRING_REQUEST_LIMIT = 50;
 export const DEVICE_AUDIT_LIMIT = 100;
 
 export type DeviceStatus = "active" | "revoked";
-export type DeviceAuditAction = "approve" | "deny" | "revoke";
-export type DeviceAuditResult = "approved" | "denied" | "revoked";
+export type DeviceAuditAction =
+  | "approve"
+  | "deny"
+  | "revoke"
+  | "secret_bundle_create"
+  | "secret_bundle_fetch"
+  | "secret_bundle_rekey"
+  | "secret_bundle_rejected";
+export type DeviceAuditResult =
+  | "approved"
+  | "denied"
+  | "revoked"
+  | "created"
+  | "fetched"
+  | "rekeyed"
+  | "rejected";
 
 export interface PendingPairingRequest {
   id: string;
@@ -184,12 +199,13 @@ function subsetOf(
 }
 
 /**
- * ProfileV1 objects are not persisted in this slice. Provider grants name a
- * known adapter, while Host grants must resolve inside the acting owner's rows.
+ * Provider grants name a known adapter, while Host and ProfileV1 grants must
+ * resolve inside the acting owner's persisted rows.
  */
 function scopeObjectExists(userId: string, entry: PairingScopeEntry): boolean {
   if (entry.type === "host") return getHost(userId, entry.id) !== null;
   if (entry.type === "provider") return (PROVIDER_IDS as readonly string[]).includes(entry.id);
+  if (entry.type === "profile") return profileExistsForUser(userId, entry.id);
   return false;
 }
 
