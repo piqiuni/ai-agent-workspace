@@ -462,6 +462,43 @@ CREATE TABLE IF NOT EXISTS delegation_reviews (
 );
 CREATE INDEX IF NOT EXISTS idx_delegation_reviews_user_status
   ON delegation_reviews(user_id, status, created_at);
+CREATE TABLE IF NOT EXISTS delegation_review_controllers (
+  review_id TEXT PRIMARY KEY REFERENCES delegation_reviews(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  state TEXT NOT NULL CHECK (
+    state IN (
+      'idle', 'advancing', 'observing', 'completed', 'blocked',
+      'budget_exhausted', 'canceled', 'disconnected', 'outcome_unknown'
+    )
+  ),
+  revision INTEGER NOT NULL DEFAULT 0,
+  current_round INTEGER NOT NULL DEFAULT 0,
+  completed_rounds INTEGER NOT NULL DEFAULT 0,
+  dispatches_used INTEGER NOT NULL DEFAULT 0,
+  tokens_used INTEGER NOT NULL DEFAULT 0,
+  budget_json TEXT NOT NULL,
+  active_execution_ids_json TEXT NOT NULL DEFAULT '[]',
+  terminal_reason_code TEXT,
+  terminal_reason TEXT,
+  last_aggregation_digest TEXT,
+  last_aggregation_status TEXT,
+  reinjected_digest TEXT,
+  reinjected_status TEXT CHECK (
+    reinjected_status IS NULL OR reinjected_status IN ('pending', 'injected', 'outcome_unknown')
+  ),
+  reinjected_client_message_id TEXT,
+  reinjected_ack_mode TEXT CHECK (
+    reinjected_ack_mode IS NULL OR reinjected_ack_mode IN ('start', 'queue')
+  ),
+  reinjected_turn_id TEXT,
+  reinjected_at INTEGER,
+  started_at INTEGER,
+  ended_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_delegation_review_controllers_user_state
+  ON delegation_review_controllers(user_id, state, updated_at);
 CREATE TABLE IF NOT EXISTS delegation_dispatch_intents (
   delegation_id TEXT PRIMARY KEY REFERENCES delegations(id) ON DELETE CASCADE,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

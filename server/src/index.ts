@@ -66,6 +66,7 @@ import { csrfProtection } from "./csrf.js";
 import { securityHeaders } from "./securityHeaders.js";
 import { productVersion } from "./productVersion.js";
 import {
+  recoverAbandonedDelegationReviewControllers,
   recoverAbandonedDelegationRuntimeRuns,
   recoverAbandonedTurnActivity,
 } from "./db.js";
@@ -80,6 +81,7 @@ const PRODUCT_VERSION = productVersion();
 // event. It is unknown, never a successful completion.
 recoverAbandonedTurnActivity();
 recoverAbandonedDelegationRuntimeRuns();
+recoverAbandonedDelegationReviewControllers();
 recoverCodexWorkerSummaryReturns();
 initializeDelegationCapabilities();
 
