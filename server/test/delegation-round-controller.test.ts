@@ -62,6 +62,11 @@ const {
   normalizeRoundBudget,
 } = await import("../src/delegation/roundControllerContract.js");
 const { createDefaultRoundPlanDispatcher } = await import("../src/delegation/roundDispatcher.js");
+const {
+  publishHostCapabilityInventory,
+  registerHostCapabilityEpoch,
+  revokeHostCapabilityEpoch,
+} = await import("../src/delegation/capabilityPublisher.js");
 const { delegationReviewsRouter } = await import("../src/routes/delegationReviews.js");
 const { WORKER_ROOT_NAME } = await import("../src/delegationWorkerFiles.js");
 
@@ -450,20 +455,35 @@ test("default dispatcher blocks unconfirmed intents, invalid/revoked/test-fixtur
   assert.equal(unsupportedCap.ok, false);
   assert.equal(unsupportedCap.code, "provider_adapter_unsupported");
 
-  saveHostRuntimeCapabilityEvidence(
-    owner.userId,
-    fixtureRuntimeCapabilityEvidence({
-      hostId: owner.host.id,
-      hostUpdatedAt: owner.host.updatedAt,
+  // Active epoch with fresh production inventory reaches workspace branch check (never creates worktree).
+  const epoch1 = "epoch-round-1";
+  registerHostCapabilityEpoch(owner.userId, owner.host.id, epoch1);
+  await publishHostCapabilityInventory({
+    userId: owner.userId,
+    host: owner.host,
+    connectionEpoch: epoch1,
+    now: now + 1,
+    observation: {
+      revision: "provider-runtime-observation-v1",
+      protocolVersion: "codex-app-server.v2",
+      adapterId: "codex-native-structured",
       adapterVersion: "prod-v1",
+      inventoryRevision: "codex-native-structured.v1",
+      methods: fixtureCapabilityMethods(),
       observedAt: now + 1,
-    }),
-    now + 1,
-  );
+    },
+  });
   const noBranch = await dispatcher.dispatchPlan({ userId: owner.userId, reviewId: "r-guard", plan: confirmedPlan, now: now + 1 });
   assert.equal(noBranch.ok, false);
   assert.equal(noBranch.code, "worktree_identity_missing");
 
+  // Superseded or revoked connectionEpoch fails closed via getValidHostCapabilityEvidence.
+  registerHostCapabilityEpoch(owner.userId, owner.host.id, "epoch-round-2");
+  const staleEpoch = await dispatcher.dispatchPlan({ userId: owner.userId, reviewId: "r-guard", plan: confirmedPlan, now: now + 2 });
+  assert.equal(staleEpoch.ok, false);
+  assert.equal(staleEpoch.code, "provider_adapter_unverified");
+
+  revokeHostCapabilityEpoch(owner.userId, owner.host.id, "epoch-round-2", now + 2);
   revokeHostRuntimeCapabilityEvidence(owner.userId, owner.host.id, now + 2);
   const revokedCap = await dispatcher.dispatchPlan({ userId: owner.userId, reviewId: "r-guard", plan: confirmedPlan, now: now + 3 });
   assert.equal(revokedCap.ok, false);

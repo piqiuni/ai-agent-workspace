@@ -5,11 +5,11 @@ import {
   getDelegationDispatchIntent,
   getDelegationRuntimeRun,
   getHost,
-  getHostRuntimeCapabilityEvidence,
   getWorkspace,
   listHostEvents,
   transitionDelegationRuntimeRun,
 } from "../db.js";
+import { getValidHostCapabilityEvidence } from "./capabilityPublisher.js";
 import { DelegationAdmissionError } from "../delegationAdmission.js";
 import {
   DelegationDispatchError,
@@ -43,16 +43,12 @@ import type {
 } from "./roundControllerContract.js";
 
 /**
- * Wave 1 default capability reader backed by the frozen DB store.
- * Post-Wave-1 integration switches this default to `getValidHostCapabilityEvidence`
- * from `#23` (identical return contract `ProviderRuntimeCapabilityEvidenceV1 | null`).
+ * Production default capability reader backed by `capabilityPublisher` (`#23`),
+ * enforcing active `connectionEpoch`, `host.updatedAt`, disconnect revocation
+ * fence, TTL, and non-fixture production checks.
  */
-export const defaultReadCapabilityEvidence: RoundCapabilityEvidenceReader = (
-  userId,
-  hostId,
-  providerId,
-  options,
-) => getHostRuntimeCapabilityEvidence(userId, hostId, providerId, options?.now);
+export const defaultReadCapabilityEvidence: RoundCapabilityEvidenceReader =
+  getValidHostCapabilityEvidence;
 
 export function defaultIsHostDisconnected(userId: string, hostId: string): boolean {
   const live = observedConnectionFor(userId, hostId);
