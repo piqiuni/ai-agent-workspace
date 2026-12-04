@@ -1,5 +1,5 @@
 use crate::desktop_diagnostics::QuickComposeShortcutStatus;
-pub use crate::desktop_diagnostics::{LogsDirError, LogsDirOutcome, open_logs_dir};
+pub use crate::desktop_diagnostics::{LogsDirOutcome, open_logs_dir};
 use crate::job::ManagedProcessJob;
 use serde::Serialize;
 #[cfg(target_os = "windows")]
@@ -210,6 +210,8 @@ impl GatewayManager {
         );
 
         let deadline = Instant::now() + STARTUP_TIMEOUT;
+        let mut poll_backoff =
+            BoundedBackoff::new(Duration::from_millis(50), Duration::from_millis(150), None);
         loop {
             if let Some(child) = self.child.as_mut() {
                 match child.try_wait() {
@@ -250,14 +252,14 @@ impl GatewayManager {
                 ProbeResult::Unavailable => {}
             }
 
-            if Instant::now() >= deadline {
+            let Some(delay) = poll_backoff.next_sleep_until(deadline, Instant::now()) else {
                 self.stop();
                 return Err(format!(
                     "Gateway did not become healthy within {} seconds",
                     STARTUP_TIMEOUT.as_secs()
                 ));
-            }
-            thread::sleep(Duration::from_millis(150));
+            };
+            thread::sleep(delay);
         }
     }
 
@@ -277,6 +279,10 @@ impl GatewayManager {
     }
 
     pub fn stop(&mut self) {
+        self.stop_with_timeout(STOP_TIMEOUT);
+    }
+
+    fn stop_with_timeout(&mut self, timeout: Duration) {
         if let Some(mut child) = self.child.take() {
             self.status.phase = "stopped".to_string();
             if let Some(mut stdin) = child.stdin.take() {
@@ -284,7 +290,9 @@ impl GatewayManager {
                 let _ = stdin.flush();
             }
 
-            let deadline = Instant::now() + STOP_TIMEOUT;
+            let deadline = Instant::now() + timeout;
+            let mut poll_backoff =
+                BoundedBackoff::new(Duration::from_millis(25), Duration::from_millis(50), None);
             loop {
                 match child.try_wait() {
                     Ok(Some(status)) => {
@@ -297,13 +305,16 @@ impl GatewayManager {
                         break;
                     }
                     Err(_) => break,
-                    Ok(None) if Instant::now() >= deadline => {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        append_log(&self.status.log_path, "Gateway required forced shutdown");
-                        break;
+                    Ok(None) => {
+                        let Some(delay) = poll_backoff.next_sleep_until(deadline, Instant::now())
+                        else {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            append_log(&self.status.log_path, "Gateway required forced shutdown");
+                            break;
+                        };
+                        thread::sleep(delay);
                     }
-                    Ok(None) => thread::sleep(Duration::from_millis(50)),
                 }
             }
             append_log(&self.status.log_path, "Gateway stopped");
@@ -484,7 +495,11 @@ impl GatewayState {
     }
 
     pub fn quick_compose_shortcut(&self) -> Option<QuickComposeShortcutStatus> {
-        self.inner.quick_compose_shortcut.read().ok().and_then(|s| s.clone())
+        self.inner
+            .quick_compose_shortcut
+            .read()
+            .ok()
+            .and_then(|s| s.clone())
     }
 
     fn publish(&self, mut status: GatewayStatus) {
@@ -508,7 +523,12 @@ fn navigate_when_ready(state: &GatewayState, app: &AppHandle) {
     if cfg!(debug_assertions) {
         return;
     }
-    for attempt in 0..20 {
+    let mut backoff = BoundedBackoff::new(
+        Duration::from_millis(150),
+        Duration::from_millis(150),
+        Some(19),
+    );
+    loop {
         let result = state
             .inner
             .manager
@@ -518,14 +538,53 @@ fn navigate_when_ready(state: &GatewayState, app: &AppHandle) {
         if result.is_ok() {
             return;
         }
-        if attempt < 19 {
-            thread::sleep(Duration::from_millis(150));
-        } else if let Err(error) = result {
-            append_log(
-                &state.status().log_path,
-                &format!("Could not open Gateway window: {error}"),
-            );
+        if let Some(delay) = backoff.next_delay() {
+            thread::sleep(delay);
+        } else {
+            if let Err(error) = result {
+                append_log(
+                    &state.status().log_path,
+                    &format!("Could not open Gateway window: {error}"),
+                );
+            }
+            return;
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BoundedBackoff {
+    current: Duration,
+    max: Duration,
+    attempts: u32,
+    max_attempts: Option<u32>,
+}
+
+impl BoundedBackoff {
+    fn new(initial: Duration, max: Duration, max_attempts: Option<u32>) -> Self {
+        Self {
+            current: initial,
+            max: max.max(initial),
+            attempts: 0,
+            max_attempts,
+        }
+    }
+
+    fn next_delay(&mut self) -> Option<Duration> {
+        if matches!(self.max_attempts, Some(limit) if self.attempts >= limit) {
+            return None;
+        }
+        let delay = self.current;
+        self.attempts = self.attempts.saturating_add(1);
+        self.current = self.current.saturating_mul(2).min(self.max);
+        Some(delay)
+    }
+
+    fn next_sleep_until(&mut self, deadline: Instant, now: Instant) -> Option<Duration> {
+        let remaining = deadline
+            .checked_duration_since(now)
+            .filter(|d| !d.is_zero())?;
+        Some(self.next_delay()?.min(remaining))
     }
 }
 
@@ -694,41 +753,23 @@ fn probe_gateway(port: u16) -> ProbeResult {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+#[path = "gateway_tests.rs"]
+mod tests;
 
-    #[test]
-    fn gateway_status_exposes_diagnostics_fields() {
-        let shortcut = QuickComposeShortcutStatus::from_registration_result::<&str>(Ok(()));
-        let status = GatewayStatus {
-            phase: "ready".to_string(),
-            message: None,
-            log_path: "logs/gateway.log".to_string(),
-            base_url: Some("http://127.0.0.1:8060".to_string()),
-            managed: true,
-            version: Some("0.1.22".to_string()),
-            product_version: product_version(),
-            quick_compose_shortcut: Some(shortcut),
-        };
-        let value = serde_json::to_value(&status).expect("GatewayStatus must serialize");
-        assert_eq!(value["version"], "0.1.22");
-        assert_eq!(value["productVersion"], product_version());
-        assert_eq!(value["quickComposeShortcut"]["shortcut"], "Ctrl+Shift+Space");
-        assert_eq!(value["quickComposeShortcut"]["registered"], true);
-        assert!(value["quickComposeShortcut"]["error"].is_null());
-    }
-}
-
-fn configured_port() -> Result<u16, String> {
-    let Some(value) = std::env::var_os("AI_AGENT_WORKSPACE_PORT") else {
+fn parse_port(value: Option<&str>) -> Result<u16, String> {
+    let Some(value) = value else {
         return Ok(DEFAULT_PORT);
     };
     value
-        .to_string_lossy()
         .parse::<u16>()
         .ok()
         .filter(|port| *port > 0)
         .ok_or_else(|| "AI_AGENT_WORKSPACE_PORT must be between 1 and 65535".to_string())
+}
+
+fn configured_port() -> Result<u16, String> {
+    let raw = std::env::var_os("AI_AGENT_WORKSPACE_PORT");
+    parse_port(raw.as_ref().map(|v| v.to_string_lossy()).as_deref())
 }
 
 fn append_log(path: &str, line: &str) {
