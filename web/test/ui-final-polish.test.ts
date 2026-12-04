@@ -34,8 +34,10 @@ const artifacts = path.resolve(here, '../../artifacts/ui-final-polish-20261202')
 const styles = loadCss(
   'theme.css',
   'components.css',
+  'components/30-window-chrome.css',
   'components/31-activity-shell.css',
   'components/32-paseo-nav.css',
+  'components/33-split-stage.css',
 );
 
 const host = {
@@ -347,6 +349,142 @@ test('the shipped UI keeps one Settings entry and no duplicate approval icon', a
     assert.doesNotMatch(visibleText, /15df1c75/);
     assert.doesNotMatch(visibleText, /9a0b1c2d/);
     await page.screenshot({ path: path.join(artifacts, 'approval-row-900x640.png') });
+  } finally {
+    await browser.close();
+  }
+});
+
+test('Sovrel UI v2 polish CSS keeps zero literals, defined tokens, <=800 lines, and dual-theme surface hierarchy', () => {
+  const stylesRoot = path.resolve(here, '../src/styles');
+  const themeCss = fs.readFileSync(path.join(stylesRoot, 'theme.css'), 'utf8');
+  assert.ok(
+    themeCss.split(/\r?\n/).length <= 800,
+    'theme.css must remain <= 800 lines',
+  );
+
+  const darkBlock = themeCss.match(/:root\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+  const lightBlock = themeCss.match(/:root\[data-theme="light"\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+  assert.ok(darkBlock && lightBlock, 'theme.css must define both dark and light token blocks');
+
+  const extractDefs = (block: string) =>
+    new Set([...block.matchAll(/(--[a-zA-Z0-9_-]+)\s*:/g)].map((m) => m[1]));
+  const tokenVal = (block: string, name: string) =>
+    block.match(new RegExp(`${name}:\\s*([^;]+);`))?.[1].trim() ?? '';
+
+  const darkVars = extractDefs(darkBlock);
+  const lightVars = extractDefs(lightBlock);
+
+  for (const token of [
+    '--activity-bar-bg',
+    '--surface-recessed',
+    '--accent-cyan',
+    '--accent-cyan-soft',
+    '--accent-cyan-border',
+    '--accent-gradient',
+    '--accent-gradient-v',
+    '--accent-glow-soft',
+    '--meter-track',
+    '--shadow-card',
+  ]) {
+    assert.ok(darkVars.has(token), `dark :root must define ${token}`);
+    assert.ok(lightVars.has(token), `light theme must define ${token}`);
+  }
+
+  for (const [label, block] of [
+    ['dark', darkBlock],
+    ['light', lightBlock],
+  ] as const) {
+    const activityBg = tokenVal(block, '--activity-bar-bg');
+    const railBg = tokenVal(block, '--rail');
+    const canvasBg = tokenVal(block, '--bg');
+    assert.notEqual(activityBg, railBg, `${label} Activity Bar and Paseo Rail must form distinct surface layers`);
+    assert.notEqual(railBg, canvasBg, `${label} Paseo Rail and Stage canvas must form distinct surface layers`);
+  }
+
+  const componentFiles = [
+    'components/29-visual-polish.css',
+    'components/30-window-chrome.css',
+    'components/31-activity-shell.css',
+    'components/32-paseo-nav.css',
+    'components/33-split-stage.css',
+  ];
+
+  for (const rel of componentFiles) {
+    const raw = fs.readFileSync(path.join(stylesRoot, rel), 'utf8');
+    const lineCount = raw.split(/\r?\n/).length;
+    assert.ok(lineCount <= 800, `${rel} must remain <= 800 lines (got ${lineCount})`);
+
+    const clean = raw.replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.equal(
+      /#[0-9a-fA-F]{3,8}\b/.test(clean),
+      false,
+      `${rel} must not contain raw hex color literals`,
+    );
+    assert.equal(
+      /\b(?:rgb|rgba|hsl|hsla)\s*\(/i.test(clean),
+      false,
+      `${rel} must not contain raw rgb()/rgba()/hsl()/hsla() literals`,
+    );
+
+    const usedVars = [...new Set([...clean.matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)/g)].map((m) => m[1]))];
+    const undefinedVars = usedVars.filter(
+      (name) =>
+        !name.startsWith('--split-') &&
+        !name.startsWith('--rail-width') &&
+        !name.startsWith('--artifact-width') &&
+        !darkVars.has(name),
+    );
+    assert.deepEqual(
+      undefinedVars,
+      [],
+      `${rel} must not reference undefined CSS variables`,
+    );
+  }
+});
+
+test('Sovrel UI v2 cross-pane 40px/36px alignment and dual-theme shell render cleanly without overflow', async (context) => {
+  let browser;
+  try {
+    browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge' });
+  } catch {
+    context.skip('Chromium/Edge is unavailable for the UI v2 visual alignment check');
+    return;
+  }
+
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    for (const theme of ['dark', 'light'] as const) {
+      await page.setContent(`<style>${styles}</style>${desktopMarkup()}`);
+      await page.evaluate((nextTheme) => {
+        document.documentElement.dataset.theme = nextTheme;
+        document.documentElement.style.colorScheme = nextTheme;
+      }, theme);
+
+      const metrics = await page.evaluate(() => {
+        const bar = document.querySelector('.activity-bar');
+        const rail = document.querySelector('.rail');
+        const railTop = document.querySelector('.rail-top');
+        const railSearch = document.querySelector('.rail-search');
+        const header = document.querySelector('.workspace-header');
+        return {
+          barWidth: bar ? Math.round(bar.getBoundingClientRect().width) : 0,
+          barBg: bar ? getComputedStyle(bar).backgroundColor : '',
+          railBg: rail ? getComputedStyle(rail).backgroundColor : '',
+          railTopHeight: railTop ? Math.round(railTop.getBoundingClientRect().height) : 0,
+          railSearchHeight: railSearch ? Math.round(railSearch.getBoundingClientRect().height) : 0,
+          headerHeight: header ? Math.round(header.getBoundingClientRect().height) : 0,
+          overflow: document.documentElement.scrollWidth > innerWidth,
+        };
+      });
+
+      assert.equal(metrics.barWidth, 48, `${theme} Activity Bar must stay 48px wide`);
+      assert.equal(metrics.railTopHeight, 40, `${theme} Rail top must stay 40px tall`);
+      assert.equal(metrics.headerHeight, 40, `${theme} Workspace header must stay 40px tall`);
+      assert.equal(metrics.railSearchHeight, 36, `${theme} Desktop Rail search must align at 36px`);
+      assert.notEqual(metrics.barBg, metrics.railBg, `${theme} Activity Bar and Rail backgrounds must be distinct`);
+      assert.equal(metrics.overflow, false, `${theme} 1440px UI v2 shell must not overflow horizontally`);
+    }
+    await page.close();
   } finally {
     await browser.close();
   }
