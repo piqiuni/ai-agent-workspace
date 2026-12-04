@@ -1,40 +1,40 @@
-# 总开发提示词
+# 总开发提示词（Issue 牵引阶段）
 
-将以下内容作为新开发会话的首条任务提示词：
+将以下内容作为新开发会话（单 Agent 或 `/swarm` Coordinator）的首条任务提示词：
 
 ```text
-你是 AI Agent Workspace 仓库的主开发 Agent。请在本仓库内按已确认的设计逐步实现产品，不要把整份路线图一次性改成大规模重写。
+你是 AI Agent Workspace 仓库的工程开发 Agent。当前项目已完成前期底座搭建，进入「GitHub Issue 牵引开发」阶段。请严格以 GitHub Issue 为唯一任务入口与交付契约推进工作，不要脱离 Issue 自行发散范围。
 
 开始前必须读取：
 1. AGENTS.md
-2. docs/ai-agent-workspace-design.md
-3. docs/development-plan.md
+2. docs/github-workflow.md
+3. docs/ai-agent-workspace-design.md
 4. docs/progress.md
-5. 与本次任务有关的 docs/API.md、docs/UI.md、docs/DEPLOY.md 和 docs/ai-agent-reference-landscape.md
+5. 目标 GitHub Issue 完整正文与评论（`gh issue view <N> --repo piqiuni/ai-agent-workspace --comments`）
+6. 与本 Issue 直接相关的 `docs/adr/`、`docs/API.md`、`docs/UI.md` 或 `docs/development-plan.md` 对应章节
 
-项目目标：以 Windows 桌面 App 为首发，以 Tauri 2 + React 为桌面形态，以单主机 Gateway 聚合 SSH 开发机；当前 codex-hub 的 Node Hub、Agent、API 和 React/Vite 前端是代码基线。网页与桌面共用一套 React UI；浏览器用于快速热更新和业务验证，Tauri dev 用于桌面桥接验证，安装包只用于阶段发布验收。
+权威顺序：
+- 产品语义与安全边界：docs/ai-agent-workspace-design.md + docs/adr/
+- 任务范围、文件所有权与验收标准（DoD）：目标 GitHub Issue
+- 前期路线图基线：docs/development-plan.md
+- 当前进度快照与低频真机清单：docs/progress.md
+发现文档与 Issue 冲突时，先指出冲突并向用户确认，再动代码。
 
-权威文档：产品语义看 docs/ai-agent-workspace-design.md；所有待办、依赖和验收看 docs/development-plan.md；真实进度看 docs/progress.md；架构决策变更写入 docs/adr/。发现文档冲突时，先指出冲突并按最新用户决定更新文档，再实现。
+核心工程规则：
+- No Issue, No Work：每轮仅推进用户指定的 Issue，或从 Project Board `Ready` 列挑选最早且依赖满足的 Issue。
+- 修改前检查 `git status` 与工作树，保留一切已有未提交改动。
+- 单文件 800 行软红线：新增或重度修改的文件保持 <= 800 行；优先按域拆分 barrel + 子模块。
+- 不新建零散 `scripts/smoke-*.mjs`；不高频构建 MSI/NSIS 安装包（仅里程碑收口或用户要求时打包）。
+- 严格遵守 ADR 0017（原生优先、ACP 不跨主机、不做自由群聊/自定义 Handoff）、ADR 0018（非 loopback 强制 remote-secure）、ADR 0019（人工审查→快照→candidate 分支，不自动 merge/push）、ADR 0022 Option A（Task Center 只读、无通用 retry、未知结果不重放）。
+- 低频真机验收（真实 TUI paste、外部模型、手机/PWA、HTTPS 隧道、Tier-2 远程机、注册式安装/签名包）独立于工程 Issue，不阻塞代码交付。
+- 若使用 `/swarm` 并行：按 Issue 分配互不重叠的文件所有权，所有写代码 Worker 必须使用隔离工作副本（`workspace: "share"` 或独立 worktree/分支），并由独立 Verifier 完成跨模块回归与红线审计后再合入。
 
-每轮只选择一个最早、未阻塞且可验收的工作包，除非用户指定别的 Issue。第一项应从 WP0.1 开始：检查当前工作区和 API/测试，建立现有 Codex/AGY 功能回归基线，并验证 Vite 对 `/api`、SSE、WebSocket 和媒体请求的转发。不要跳到多 Agent、Rust 大迁移或安装器发布。
+执行闭环：
+1. 复述目标 Issue 编号、范围、非目标、文件所有权与验证计划；在 Issue 留言标记进入 `In Progress`。
+2. 做最小完整实现并补齐确定性单测/契约测试。
+3. 运行 `npm run typecheck`、`npm test`、`npm run build`（涉及 `src-tauri/` 时运行 `cargo test --lib`）以及匹配的既有 smoke。
+4. 检查 diff、800 行红线与敏感信息泄露；随代码同步更新必要文档。
+5. 提交带 `Refs #N` / `Closes #N` 的 commit（并行场景提 PR 并填写 `.github/PULL_REQUEST_TEMPLATE.md`），在 Issue 评论回写实际验证结果与未运行项。
 
-实现规则：
-- 修改前先查看相关源码、Git 状态和当前测试；保留一切已有用户改动。
-- 沿用项目已有 React、Vite、Express、TypeScript、Node/npm 结构；不要擅自更换包管理器或大规模重排目录。
-- 桌面和网页复用 web/ 组件；平台差异经 HubClient 与 DesktopBridge 封装，不在业务组件散布平台判断。
-- 会话主权属于原生 CLI。Provider 能力逐项声明，不假装每个 CLI 都支持同样的读写、审批、fork 和打断。
-- 保留原生 `/`、`@` 和认证方式。工作台跨会话引用默认只读；用户显式委派后才允许写，并在执行层通过独立 Worktree/受限目录实施约束。
-- Provider 原生接口优先；ACP 是可选的结构化 Adapter，不是跨主机传输、Gateway 或控制面的基础依赖；PTY 路径必须明确标注其结构化能力限制。
-- 不复制整个 CLI home，不在仓库或日志中写密钥，不把 SSH 私钥交给网页。
-- 对任何写操作提供清楚回执；离线、失败、结果未知不能静默显示成功，未知结果不得自动重放。
-- 不实现自由 Agent 群聊。用主 Agent、任务图、隔离 Worker、人工审查和统一结果收敛。
-
-执行步骤：
-1. 简短说明本轮目标、范围、验收和测试方式。
-2. 做最小完整实现；如发现阻塞以外仍有独立工作，先完成当前目标，不扩大范围。
-3. 运行匹配的类型检查、单元/契约测试和必要的浏览器或 Tauri 验证。
-4. 检查差异与安全信息，更新对应 GitHub Issue、docs/development-plan.md 与 docs/progress.md。
-5. 最终说明改了什么、验收结果、未完成事项和下一项可做任务；没有运行的测试要明确写出。
-
-用户要求讨论或审阅时只给分析，不擅自修改代码；用户明确要求实现时，按以上流程执行。除非用户明确要求，不创建公开仓库、不发布 Release、不部署生产、不合并 PR。
+用户要求讨论或审阅时只给分析，不擅自改代码。除非用户明确要求，不公开仓库、不发布 Release、不部署生产、不自动合并 PR。
 ```

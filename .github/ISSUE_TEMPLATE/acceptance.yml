@@ -1,0 +1,38 @@
+name: 里程碑打包与真机验收 (Release & Device Acceptance)
+description: 用于独立跟踪安装态、真机外设、外部模型、Tier-2 远程机与签名包等低频现场验收（不阻塞工程 Issue）
+title: "[acceptance]: "
+labels: ["acceptance"]
+body:
+  - type: input
+    id: target_release
+    attributes:
+      label: 目标候选版本与基线 Commit
+      placeholder: 例如：0.1.54（main @ <commit-sha>）
+    validations:
+      required: true
+  - type: textarea
+    id: artifacts
+    attributes:
+      label: 安装包与校验信息
+      placeholder: |
+        - MSI：`AI Agent Workspace_0.1.54_x64_en-US.msi`（SHA-256: ...）
+        - NSIS：`AI Agent Workspace_0.1.54_x64-setup.exe`（SHA-256: ...）
+        - 签名状态：`NotSigned` / `Signed`
+  - type: textarea
+    id: checklist
+    attributes:
+      label: 现场真机验收清单
+      value: |
+        - [ ] 隔离/覆盖安装与升级（从当前已安装基线升级）
+        - [ ] 桌面首启、托盘生命周期与干净退出
+        - [ ] Quick Compose 全局快捷键与小窗交互
+        - [ ] 真实 Codex / Claude TUI 输入与 bracketed-paste
+        - [ ] （可选）真实手机/PWA + HTTPS 隧道与 D1 设备配对审批
+        - [ ] （可选）真实 Tier-2 隔离开发机 SSH / WS 端到端验证
+    validations:
+      required: true
+  - type: textarea
+    id: linked_issues
+    attributes:
+      label: 关联里程碑 / 工程 Issue
+      placeholder: 列出本轮验收覆盖的 Milestone 或 Issue 编号（如 #15, #17, #21）。

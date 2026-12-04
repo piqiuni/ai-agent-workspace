@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 项目看板 · AI Agent Workspace Project
+    url: https://github.com/users/piqiuni/projects/1/views/2
+    about: 查看当前 Backlog / Ready / In Progress / Review / Done 状态
+  - name: 架构设计与 ADR 规范
+    url: https://github.com/piqiuni/ai-agent-workspace/blob/main/docs/ai-agent-workspace-design.md
+    about: 提需求前先确认核心架构与权限边界（docs/ai-agent-workspace-design.md 与 docs/adr/）

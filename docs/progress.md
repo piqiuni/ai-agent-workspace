@@ -12,8 +12,8 @@
 
 - 当前实现事实：WP2、WP2.7、WP3（工程/合同级）、WP3.7、WP4（工程/合同级）、WP5（工程级）、WP8.8、WP9、WP10、WP6 Done；WP5.2d D0/D1 Done。WP8.1b CLI plan entry、WP8.2 durable summary return、WP8.3d trust hardening、WP8.6c 只读轮次投影 Done（Issue #9 收口，残项转入 WP8.9）。ADR 0022 Option A 已接受（无通用 retry）。ADR 0019 边界：人工审查 → 快照确认 → 候选分支 → 显式放弃/清理；真实 merge/push 仍由人工 Git 执行。
 - 回归基线：自动发现 153 个测试文件，`npm test` 990/990；typecheck、build（主 chunk 250.52 kB）、`cargo test --lib`（50 passed/1 ignored）通过；未构建安装包/MSI/NSIS。
-- 交付事实：当前最新候选为 `0.1.52`（候选基线 `7f23c19`，本次重构未重建安装包），MSI 隔离验收 14/14；未签名、未注册安装，不是正式 Release。已注册安装基线仍是 `0.1.30`。证据见 `artifacts/windows-0.1.52-20261203/msi-acceptance.json`。
-- 工程主线：WP5 已在工程级收口（D1 owner approve/deny/revoke、设备/密钥/grant/审计、Rust DPAPI/HKDF identity、redeem/probe IPC、owner UI、懒加载拆分）；WP2/WP3/WP4/WP5/WP6/WP9 与 Issue #9（WP8）已关闭，WP8.9 承接剩余执行/发布器残项。
+- 交付事实：最新里程碑包为 `0.1.53`（基线 `e0a5dd7`，本次重构未重建安装包），MSI 隔离验收 14/14，本机已通过 MSI 安装于 `C:\Program Files\AI Agent Workspace\`；仍为未签名包，不是正式 Release。
+- 工程主线：WP5 已在工程级收口（D1 owner approve/deny/revoke、设备/密钥/grant/审计、Rust DPAPI/HKDF identity、redeem/probe IPC、owner UI、懒加载拆分）；WP2/WP3/WP4/WP5/WP6/WP9 与 Issue #9（WP8）已关闭，WP8.9（Issue #21）承接剩余执行/发布器残项。项目已进入 GitHub Issue 牵引开发模式（`.github/` 模板、`docs/github-workflow.md` 与 GitHub Project #1）。
 - 安全边界：候选分支不直接 merge；真实 Tier-2 只能使用专用隔离 profile；设备配对 grant 不是 session/Cookie/SecretBundle，设备客户端不携带 owner 会话；任务重试不重放旧 RPC/turn/命令/审批，失败或未知任务必须新建执行身份；任务读取不写 queue/runtime 行、不发 Provider RPC。
 
 ## 待用户低频真机验收
@@ -29,6 +29,36 @@
 - 签名安装包及签名后的安装态验收。
 
 ## 最近进度
+
+- 2026-12-04 工程健康重构（第三波，Issue #22）与 GitHub Issue 牵引工作流：
+  - `server/src/providers/acp.ts` 1396→41 行，只保留 barrel；拆入
+    `server/src/providers/acp/` 的 9 个模块
+    （commands/permissions/projection/registry/session/sessionStore/stdio/types/updates，
+    最大 `session.ts` 329 行）。
+  - `server/src/routes/sessions.ts` 1289→34 行，只保留 barrel；拆入
+    `server/src/routes/sessions/` 的 5 个模块
+    （input/list/shared/state/stream，最大 `input.ts` 453 行）。
+  - `server/src/delegationRuntime.ts` 1242→96 行，只保留 façade/barrel；拆入
+    `server/src/delegation/runtime/` 的 10 个模块
+    （adapter/admission/cancellation/capabilities/events/hostExecutor/lifecycle/
+    reconcile/results/store，最大 `capabilities.ts` 230 行）。
+  - 同步落地 GitHub Issue 牵引开发工作流（`.github/ISSUE_TEMPLATE/*`、
+    `.github/PULL_REQUEST_TEMPLATE.md`、`AGENTS.md`、`docs/github-workflow.md`、
+    `docs/development-master-prompt.md`）。
+  - 无行为/API 变更；回归基线 153 个测试文件 990/990、typecheck、build
+    （主 chunk 250.52 kB）通过；未构建安装包、未改版本。
+  - 红线跟踪（下一波 >800，15 个，已移除上述 3 个）：
+    `server/src/rpc/host-connection.ts`（1155）、
+    `web/src/components/Composer.tsx`（1138）、`server/src/delegationWorkerDiff.ts`
+    （1102）、`web/src/views/HostDialog.tsx`（1068）、`server/src/sessions.ts`
+    （1059）、`server/src/delegationWorkerChecks.ts`（1048）、
+    `web/src/components/TranscriptItem.tsx`（1010）、
+    `web/src/views/DelegationReviewDialog.tsx`（966）、`server/src/claudeTerminal.ts`
+    （962）、`server/src/codexTerminal.ts`（918）、
+    `web/src/views/ApprovalInboxDialog.tsx`（882）、`web/src/views/SettingsDrawer.tsx`
+    （879）、`server/src/memoryEntryEdit.ts`（872）、`server/src/agents.ts`（838）
+    与 `server/src/claude.ts`（817）；`server/test/api.test.ts`（7361）
+    为测试夹具，另行评估。
 
 - 2026-12-04 工程健康重构（第二波）：继续拆分剩余超大模块并加固测试端口：
   - `web/src/lib/api/types.ts` 1646→16 行，只保留 barrel；按 API 域拆入

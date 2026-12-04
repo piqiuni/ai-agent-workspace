@@ -1,0 +1,44 @@
+name: 缺陷修复 (Bug)
+description: 报告功能异常、回归问题、测试偶发失败或跨平台兼容问题
+title: "[fix]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: 问题描述
+      description: 清晰描述实际现象与预期行为的差异。
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 发现版本 / Commit / 运行环境
+      placeholder: 例如：main @ 6489694 / Windows 11 MSI 0.1.53 / Node 22
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 
+        2. 
+        3. 
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 日志 / 错误输出（请脱敏）
+      description: 严禁粘贴密钥、token、Cookie、私钥或未脱敏私有路径/会话原文。
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 修复验收标准
+      value: |
+        - [ ] 定位根因并完成最小侵入修复
+        - [ ] 补充可稳定复现该缺陷的回归测试（修前必败、修后必过）
+        - [ ] `npm run typecheck && npm test && npm run build`（及必要 Rust 测试）通过
+    validations:
+      required: true

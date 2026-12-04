@@ -1,0 +1,43 @@
+name: 工程健康 / 重构 / CI (Refactor & Chore)
+description: 用于 >800 行模块拆分、测试稳定性加固、CI 优化、性能治理或文档对齐
+title: "[refactor]: "
+labels: ["refactor"]
+body:
+  - type: textarea
+    id: motivation
+    attributes:
+      label: 治理目标与背景
+      description: 例如拆分超出 800 行红线的模块、消除测试端口竞态、升级 CI 门禁等。
+    validations:
+      required: true
+  - type: textarea
+    id: targets
+    attributes:
+      label: 目标文件清单（文件所有权）
+      description: 明确本 Issue 独占的文件与拆分后目录，避免与其他并行 Issue 冲突。
+      placeholder: |
+        - `server/src/rpc/host-connection.ts` (1155 行) -> barrel + `server/src/rpc/host-connection/*`
+    validations:
+      required: true
+  - type: checkboxes
+    id: invariants
+    attributes:
+      label: 重构不变量
+      options:
+        - label: 纯重构无对外行为 / HTTP API / RPC 协议变更（若含行为变更请改用 Feature/Bug 模板）
+          required: true
+        - label: 保留兼容 barrel 导出，拆分后所有源码子模块 <= 800 行
+          required: true
+        - label: 不新建零散 `scripts/smoke-*.mjs`
+          required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      value: |
+        - [ ] 目标文件均 <= 800 行且职责边界清晰
+        - [ ] `npm run typecheck && npm test && npm run build` 通过（零回归）
+        - [ ] 如涉及 Rust/UI，补充对应 `cargo test --lib` 或现有 smoke 验证
+        - [ ] 同步更新 `docs/progress.md` 红线跟踪记录（如有）
+    validations:
+      required: true

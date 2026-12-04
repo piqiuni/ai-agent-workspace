@@ -1,0 +1,62 @@
+name: 功能 / 增量开发 (Feature)
+description: 用于新功能、能力补齐或大型工作包的独立可执行子任务
+title: "[feat]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        所有后续开发均以 GitHub Issue 为牵引入口（参见 `docs/github-workflow.md`）。
+        请尽量将单个 Issue 控制在可独立实现、可独立验证、边界清晰、文件所有权明确的粒度。
+  - type: textarea
+    id: background
+    attributes:
+      label: 背景与目标
+      description: 为什么要做这件事？要达成什么明确结果？
+      placeholder: 简述用户价值或工程目标，并关联上游父 Issue / Milestone / 设计文档章节。
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: 范围与非目标 (Scope & Non-Goals)
+      description: 明确“本次做什么”和“本次明确不做哪些事”，防止范围发散。
+      value: |
+        **包含：**
+        - 
+
+        **不包含（非目标）：**
+        - 
+    validations:
+      required: true
+  - type: textarea
+    id: ownership
+    attributes:
+      label: 影响模块与文件所有权
+      description: 列出预计改动的主要目录/模块，便于 `/swarm` 并行排期避免冲突。
+      placeholder: |
+        - 后端：`server/src/...`
+        - 前端：`web/src/...`
+        - 桌面壳：`src-tauri/src/...`
+        - 依赖关系：`Blocked by #...` / `Related to #...`
+  - type: textarea
+    id: adr_boundaries
+    attributes:
+      label: 架构与安全边界检查
+      description: 若涉及协议、权限、数据模型或跨进程边界，请注明对应 ADR 或是否需要新增 ADR。
+      value: |
+        - 相关 ADR：`ADR 0017 / 0019 / 0022`（按需填写）
+        - 安全边界：不泄露密钥/Cookie/私钥；失败可见且不自动重放写操作；不突破 800 行单文件红线
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准 (Definition of Done)
+      description: 可客观判定完成的勾选清单（拆离低频真机验收项，另建 Acceptance Issue）。
+      value: |
+        - [ ] 核心实现符合范围与 ADR 边界
+        - [ ] `npm run typecheck` 通过
+        - [ ] `npm test`（及受影响 Rust `cargo test --lib`）全量通过，新增/更新对应单测或契约测试
+        - [ ] `npm run build` 通过且主 chunk 无异常膨胀
+        - [ ] 相关文档（`docs/API.md` / `docs/UI.md` / `docs/progress.md` 如适用）已同步更新
+    validations:
+      required: true
