@@ -6,6 +6,7 @@ import './styles/components.css';
 import { configureDesktopRuntime } from './lib/desktop';
 import { initTheme } from './lib/prefs';
 import { initLocale } from './i18n/store';
+import { attachBrowserPwaListeners, pwaUpdateController } from './lib/pwaUpdate';
 
 const root = document.getElementById('root');
 
@@ -15,6 +16,7 @@ if (!root) {
 
 initTheme();
 initLocale();
+attachBrowserPwaListeners(pwaUpdateController);
 
 async function mount(container: HTMLElement): Promise<void> {
   await configureDesktopRuntime();
@@ -28,7 +30,7 @@ async function mount(container: HTMLElement): Promise<void> {
 async function registerOfflineShell(): Promise<void> {
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
   try {
-    await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    await pwaUpdateController.registerServiceWorker('/sw.js');
   } catch (cause) {
     console.warn('Offline app shell could not be registered', cause);
   }

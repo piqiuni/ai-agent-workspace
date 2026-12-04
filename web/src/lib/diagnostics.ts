@@ -338,24 +338,47 @@ export function describeDiagnostics(
     value: gateway,
   };
   if (status?.phase === 'failed') gatewayRow.tone = 'warn';
+  const rows: DiagnosticsRow[] = [
+    {
+      label: t ? t('common.label.app') : 'App',
+      value: status?.productVersion || (t ? t('common.state.unknown') : 'unknown'),
+    },
+    gatewayRow,
+    {
+      label: t ? t('common.label.url') : 'URL',
+      value: status?.baseUrl || (t ? t('common.state.unavailable') : 'unavailable'),
+    },
+    {
+      label: t ? t('common.label.logs') : 'Logs',
+      value:
+        logsDirectory(status?.logPath ?? '') ||
+        (t ? t('common.state.unavailable') : 'unavailable'),
+    },
+  ];
+  const shortcut = status?.quickComposeShortcut;
+  if (shortcut) {
+    const label = t ? t('common.label.quickComposeShortcut') : 'Quick Compose shortcut';
+    if (shortcut.registered) {
+      rows.push({
+        label,
+        value: `${shortcut.shortcut} \u00b7 ${t ? t('common.state.registered') : 'registered'}`,
+      });
+    } else {
+      const reason = shortcut.error?.trim();
+      const unavailableText = t
+        ? t('common.state.shortcutConflict')
+        : 'unavailable (may conflict with IME or another app)';
+      rows.push({
+        label,
+        value: reason
+          ? `${shortcut.shortcut} \u00b7 ${unavailableText} (${reason})`
+          : `${shortcut.shortcut} \u00b7 ${unavailableText}`,
+        tone: 'warn',
+      });
+    }
+  }
   return {
-    rows: [
-      {
-        label: t ? t('common.label.app') : 'App',
-        value: status?.productVersion || (t ? t('common.state.unknown') : 'unknown'),
-      },
-      gatewayRow,
-      {
-        label: t ? t('common.label.url') : 'URL',
-        value: status?.baseUrl || (t ? t('common.state.unavailable') : 'unavailable'),
-      },
-      {
-        label: t ? t('common.label.logs') : 'Logs',
-        value:
-          logsDirectory(status?.logPath ?? '') ||
-          (t ? t('common.state.unavailable') : 'unavailable'),
-      },
-    ],
+    rows,
     phase: status?.phase ?? (t ? t('common.state.unknown') : 'unknown'),
     canRestartGateway: nativeShell,
     canOpenLogs: nativeShell,

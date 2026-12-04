@@ -4,8 +4,13 @@
  * Only the application shell and static build assets belong in this cache.
  * API, service preview, auth, SSE, WebSocket and media requests are never
  * intercepted, so the page keeps the Gateway's real failure behavior.
+ *
+ * Updates stay in the waiting state until the UI sends an explicit
+ * `{ type: "SKIP_WAITING" }` message after user confirmation.
  */
-const CACHE_NAME = "codex-hub-shell-v1";
+const CACHE_PREFIX = "codex-hub-shell-";
+const SHELL_VERSION = "v2";
+const CACHE_NAME = `${CACHE_PREFIX}${SHELL_VERSION}`;
 const SHELL_URLS = [
   "/manifest.webmanifest",
   "/icons/icon-192.png",
@@ -34,6 +39,13 @@ const OFFLINE_HTML = `<!doctype html>
 
 function isProtected(pathname) {
   return PROTECTED_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+}
+
+function isProtectedRequest(request) {
+  if (request.headers.has("authorization") || request.headers.has("range")) return true;
+  if (request.headers.has("upgrade")) return true;
+  const accept = (request.headers.get("accept") || "").toLowerCase();
+  return accept.includes("text/event-stream");
 }
 
 function isCacheableAsset(url) {
@@ -120,9 +132,28 @@ self.addEventListener("install", (event) => {
         await Promise.all([...assets].map((url) => cacheStatic(cache, url)));
       }
       await Promise.all(SHELL_URLS.map((url) => cacheStatic(cache, url)));
-      await self.skipWaiting?.();
     })(),
   );
+});
+
+self.addEventListener("message", (event) => {
+  const data = event && event.data;
+  if (!data || typeof data !== "object") return;
+  if (data.type === "SKIP_WAITING") {
+    const activation = Promise.resolve(self.skipWaiting?.());
+    if (typeof event.waitUntil === "function") {
+      event.waitUntil(activation);
+    }
+    return;
+  }
+  if (data.type === "GET_SHELL_VERSION") {
+    const replyPort = (event.ports && event.ports[0]) || event.source;
+    replyPort?.postMessage?.({
+      type: "SHELL_VERSION",
+      version: SHELL_VERSION,
+      cacheName: CACHE_NAME,
+    });
+  }
 });
 
 self.addEventListener("activate", (event) => {
@@ -131,7 +162,7 @@ self.addEventListener("activate", (event) => {
       const names = await caches.keys();
       await Promise.all(
         names
-          .filter((name) => name.startsWith("codex-hub-shell-") && name !== CACHE_NAME)
+          .filter((name) => name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME)
           .map((name) => caches.delete(name)),
       );
       await self.clients?.claim?.();
@@ -145,7 +176,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== new URL(self.location.href).origin) return;
   if (isProtected(url.pathname)) return;
-  if (request.headers.has("authorization") || request.headers.has("range")) return;
+  if (isProtectedRequest(request)) return;
   if (request.mode === "navigate") {
     event.respondWith(serveNavigation(request));
     return;

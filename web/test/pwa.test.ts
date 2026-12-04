@@ -60,8 +60,10 @@ interface FetchEventLike {
 }
 
 function loadServiceWorker(fetchImpl: (input: string | { url: string }) => Promise<Response>) {
-  const listeners: Record<string, (event: FetchEventLike) => void> = {};
+  const listeners: Record<string, (event: unknown) => void> = {};
   const stores = new Map<string, Map<string, Response>>();
+  let skipWaitingCalls = 0;
+  let claimCalls = 0;
   const store = (name: string) => {
     let entries = stores.get(name);
     if (!entries) {
@@ -85,11 +87,17 @@ function loadServiceWorker(fetchImpl: (input: string | { url: string }) => Promi
   };
   const self = {
     location: { href: "https://hub.test/sw.js" },
-    addEventListener: (type: string, listener: (event: FetchEventLike) => void) => {
+    addEventListener: (type: string, listener: (event: unknown) => void) => {
       listeners[type] = listener;
     },
-    skipWaiting: async () => undefined,
-    clients: { claim: async () => undefined },
+    skipWaiting: async () => {
+      skipWaitingCalls += 1;
+    },
+    clients: {
+      claim: async () => {
+        claimCalls += 1;
+      },
+    },
   };
   vm.runInNewContext(fs.readFileSync(path.join(publicDir, "sw.js"), "utf8"), {
     self,
@@ -99,7 +107,12 @@ function loadServiceWorker(fetchImpl: (input: string | { url: string }) => Promi
     URL,
     Promise,
   });
-  return { listeners, stores };
+  return {
+    listeners,
+    stores,
+    getSkipWaitingCalls: () => skipWaitingCalls,
+    getClaimCalls: () => claimCalls,
+  };
 }
 
 function request(url: string, mode = "same-origin") {
@@ -163,15 +176,15 @@ test("service worker caches static build assets but not responses outside the sh
   assert.equal(event.responded, true);
   assert.equal(await (await event.response!).text(), "body {}");
   assert.deepEqual(calls, ["https://hub.test/assets/app.js"]);
-  const entries = stores.get("codex-hub-shell-v1");
+  const entries = stores.get("codex-hub-shell-v2");
   assert.ok(entries?.has("https://hub.test/assets/app.js"));
 });
 
-test("service worker install precaches the shell and its referenced build assets", async () => {
+test("service worker install precaches the shell without auto-skipping waiting", async () => {
   const html =
     '<!doctype html><script type="module" src="/assets/index-a.js"></script>' +
     '<link rel="stylesheet" href="/assets/index-a.css">';
-  const { listeners, stores } = loadServiceWorker(async (input) => {
+  const { listeners, stores, getSkipWaitingCalls } = loadServiceWorker(async (input) => {
     const url = typeof input === "string" ? input : input.url;
     if (url === "/index.html") {
       return new Response(html, { status: 200, headers: { "content-type": "text/html" } });
@@ -194,14 +207,75 @@ test("service worker install precaches the shell and its referenced build assets
     waitUntil(promise: Promise<void>) {
       install = promise;
     },
-  } as FetchEventLike & { waitUntil(promise: Promise<void>): void });
+  });
   await install;
-  const entries = stores.get("codex-hub-shell-v1");
+  const entries = stores.get("codex-hub-shell-v2");
   assert.ok(entries?.has("/index.html"));
   assert.ok(entries?.has("/"));
   assert.ok(entries?.has("/assets/index-a.js"));
   assert.ok(entries?.has("/assets/index-a.css"));
   assert.ok(entries?.has("/manifest.webmanifest"));
+  assert.equal(
+    getSkipWaitingCalls(),
+    0,
+    "install must wait for explicit SKIP_WAITING confirmation from the UI",
+  );
+
+  let activation: Promise<void> = Promise.resolve();
+  listeners.message({
+    data: { type: "SKIP_WAITING" },
+    waitUntil(promise: Promise<void>) {
+      activation = promise;
+    },
+  });
+  await activation;
+  assert.equal(getSkipWaitingCalls(), 1);
+});
+
+test("service worker activate evicts stale shell cache versions and claims clients", async () => {
+  const { listeners, stores, getClaimCalls } = loadServiceWorker(async () => new Response("ok"));
+  stores.set("codex-hub-shell-v1", new Map([["/index.html", new Response("old")]]));
+  stores.set("codex-hub-shell-v2", new Map([["/index.html", new Response("new")]]));
+  stores.set("unrelated-cache", new Map([["/x", new Response("keep")]]));
+
+  let activate: Promise<void> = Promise.resolve();
+  listeners.activate({
+    waitUntil(promise: Promise<void>) {
+      activate = promise;
+    },
+  });
+  await activate;
+
+  assert.equal(stores.has("codex-hub-shell-v1"), false);
+  assert.equal(stores.has("codex-hub-shell-v2"), true);
+  assert.equal(stores.has("unrelated-cache"), true);
+  assert.equal(getClaimCalls(), 1);
+});
+
+test("service worker never intercepts SSE, WebSocket upgrades, or write methods", () => {
+  const calls: string[] = [];
+  const { listeners } = loadServiceWorker(async (input) => {
+    calls.push(typeof input === "string" ? input : input.url);
+    return new Response("ok");
+  });
+
+  const sseEvent = fetchEvent("https://hub.test/assets/stream.js");
+  sseEvent.request.headers.set("accept", "text/event-stream");
+  listeners.fetch(sseEvent);
+  assert.equal(sseEvent.responded, false);
+
+  const wsEvent = fetchEvent("https://hub.test/assets/socket.js");
+  wsEvent.request.headers.set("upgrade", "websocket");
+  listeners.fetch(wsEvent);
+  assert.equal(wsEvent.responded, false);
+
+  for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+    const writeEvent = fetchEvent("https://hub.test/assets/app.js");
+    writeEvent.request.method = method;
+    listeners.fetch(writeEvent);
+    assert.equal(writeEvent.responded, false);
+  }
+  assert.deepEqual(calls, []);
 });
 
 test("offline navigation returns an explicit unavailable page, not cached data", async () => {
@@ -228,5 +302,5 @@ test("a non-HTML navigation response never replaces the cached app shell", async
   await dispatchHandler(listeners.fetch, event);
   const response = await event.response!;
   assert.equal(response.status, 200);
-  assert.equal(stores.get("codex-hub-shell-v1")?.has("/index.html"), false);
+  assert.equal(stores.get("codex-hub-shell-v2")?.has("/index.html"), false);
 });

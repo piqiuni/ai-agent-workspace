@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { api, ApiError, type User } from './lib/api';
 import { ConsoleView } from './views/ConsoleView';
+import { PwaUpdateBanner } from './components/PwaUpdateBanner';
 import { IconButton, Spinner } from './components/ui';
 import { applyFontPreset, loadFontPreset } from './lib/prefs';
 import { desktopBridge, type GatewayStatus } from './lib/desktop';
@@ -107,76 +108,85 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [gatewayStatus?.phase]);
 
-  if (checking) {
-    return (
-      <div className="boot-view">
-        <Spinner size={18} />
-      </div>
-    );
-  }
-
-  if (bootError) {
-    const retry = async () => {
-      if (gatewayStatus && gatewayStatus.phase !== 'ready') {
-        const restarted = await desktopBridge.restartGateway?.();
-        if (restarted?.phase === 'failed') {
-          setGatewayStatus(restarted);
-          setBootError(restarted.message || t('auth.boot.gatewayStartFailed'));
-          return;
-        }
-        if (restarted) setGatewayStatus(restarted);
-      }
-      await checkSession();
-    };
-
-    return (
-      <div className="boot-view">
-        <div className="boot-error">
-          <span>{bootError}</span>
-          <IconButton
-            icon={RefreshCw}
-            label={
-              gatewayStatus && gatewayStatus.phase !== 'ready'
-                ? t('auth.boot.restartGateway')
-                : t('auth.boot.retryConnection')
-            }
-            onClick={() => void retry()}
-          />
+  const renderView = () => {
+    if (checking) {
+      return (
+        <div className="boot-view">
+          <Spinner size={18} />
         </div>
-      </div>
-    );
-  }
+      );
+    }
 
-  if (!user) {
-    if (setupRequired) {
+    if (bootError) {
+      const retry = async () => {
+        if (gatewayStatus && gatewayStatus.phase !== 'ready') {
+          const restarted = await desktopBridge.restartGateway?.();
+          if (restarted?.phase === 'failed') {
+            setGatewayStatus(restarted);
+            setBootError(restarted.message || t('auth.boot.gatewayStartFailed'));
+            return;
+          }
+          if (restarted) setGatewayStatus(restarted);
+        }
+        await checkSession();
+      };
+
+      return (
+        <div className="boot-view">
+          <div className="boot-error">
+            <span>{bootError}</span>
+            <IconButton
+              icon={RefreshCw}
+              label={
+                gatewayStatus && gatewayStatus.phase !== 'ready'
+                  ? t('auth.boot.restartGateway')
+                  : t('auth.boot.retryConnection')
+              }
+              onClick={() => void retry()}
+            />
+          </div>
+        </div>
+      );
+    }
+
+    if (!user) {
+      if (setupRequired) {
+        return (
+          <Suspense fallback={<RouteFallback />}>
+            <SetupView
+              onAuthenticated={(authenticatedUser) => {
+                setSetupRequired(false);
+                setUser(authenticatedUser);
+              }}
+              onAlreadyConfigured={() => setSetupRequired(false)}
+            />
+          </Suspense>
+        );
+      }
       return (
         <Suspense fallback={<RouteFallback />}>
-          <SetupView
-            onAuthenticated={(authenticatedUser) => {
-              setSetupRequired(false);
-              setUser(authenticatedUser);
-            }}
-            onAlreadyConfigured={() => setSetupRequired(false)}
-          />
+          <LoginView onAuthenticated={setUser} />
         </Suspense>
       );
     }
-    return (
-      <Suspense fallback={<RouteFallback />}>
-        <LoginView onAuthenticated={setUser} />
-      </Suspense>
-    );
-  }
 
-  if (quickComposeRoute) {
-    return (
-      <Suspense fallback={<RouteFallback />}>
-        <QuickComposeView user={user} />
-      </Suspense>
-    );
-  }
+    if (quickComposeRoute) {
+      return (
+        <Suspense fallback={<RouteFallback />}>
+          <QuickComposeView user={user} />
+        </Suspense>
+      );
+    }
 
-  return <ConsoleView user={user} onSignedOut={() => setUser(null)} />;
+    return <ConsoleView user={user} onSignedOut={() => setUser(null)} />;
+  };
+
+  return (
+    <>
+      {renderView()}
+      <PwaUpdateBanner />
+    </>
+  );
 }
 
 function RouteFallback() {

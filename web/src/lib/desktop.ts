@@ -4,6 +4,12 @@ export interface KeyValueStore {
   removeItem(key: string): void;
 }
 
+export interface QuickComposeShortcutStatus {
+  shortcut: string;
+  registered: boolean;
+  error: string | null;
+}
+
 export interface GatewayStatus {
   phase: 'starting' | 'ready' | 'failed' | 'stopped';
   message: string | null;
@@ -14,6 +20,8 @@ export interface GatewayStatus {
   version: string | null;
   /** Desktop shell product version. */
   productVersion: string | null;
+  /** Quick Compose global shortcut registration status reported by the desktop shell. */
+  quickComposeShortcut?: QuickComposeShortcutStatus | null;
 }
 
 export interface OpenLogsResult {
