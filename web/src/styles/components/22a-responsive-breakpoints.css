@@ -1,0 +1,405 @@
+@media (max-width: 900px) {
+  .worker-panel {
+    width: 100%;
+    min-width: 0;
+    border-left: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .worker-launcher__row {
+    flex-wrap: wrap;
+  }
+
+  .worker-launcher__row label {
+    flex: 1 1 100%;
+    max-width: 100%;
+  }
+
+  .worker-launcher__row select {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .worker-review__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .worker-run__check-control {
+    width: 100%;
+  }
+
+  .worker-run__check-control select {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .worker-launcher__row button,
+  .worker-supervisor button {
+    max-width: 100%;
+  }
+
+  .worker-supervisor input {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .worker-supervisor label {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  .worker-log__head,
+  .worker-diff__head {
+    flex-wrap: wrap;
+  }
+}
+
+.composer-menu-title {
+  padding: 3px 6px 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.composer-menu-empty {
+  padding: 8px 6px;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.show-more {
+  margin-left: 36px;
+}
+
+@media (max-width: 1023px) and (min-width: 640px) {
+  .transcript-body {
+    padding: 26px 26px 30px;
+  }
+}
+
+@media (max-width: 639px) {
+  .transcript-body {
+    padding: 18px 14px 24px;
+  }
+
+  .transcript-jump {
+    left: 1px;
+    padding: 6px 4px;
+  }
+
+  .composer-zone {
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+  }
+
+  .composer-chip--model {
+    max-width: 96px;
+  }
+
+  /* Permissions stay reachable on phones; the menu carries the full labels. */
+  .composer-tools .composer-chip--permission {
+    width: 34px;
+    min-width: 34px;
+    height: 26px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .composer-chip--permission .composer-chip-label {
+    display: none;
+  }
+
+  .composer-tools {
+    gap: 4px;
+  }
+
+  .composer-chip-effort-key {
+    display: none;
+  }
+}
+
+/* Font presets must win over the density tuning above. */
+body {
+  font-size: var(--fs-body);
+}
+
+.item-row,
+.item-row--agent,
+.md,
+.account-name,
+.user-name {
+  font-size: var(--fs-body);
+}
+
+.session-title,
+.project-head,
+.machine-head,
+.recent-head,
+.artifact-session-title {
+  font-size: var(--fs-title);
+}
+
+.workbench-title-text {
+  font-size: var(--fs-head);
+}
+
+.workbench-meta,
+.item-author,
+.session-preview,
+.session-row-meta,
+.session-time,
+.rail-user,
+.rail-status,
+.chip,
+.detail-label,
+.detail-summary,
+.detail-meta,
+.show-more,
+.settings-section-title,
+.terminal-cwd {
+  font-size: var(--fs-meta);
+}
+
+.md-code,
+.md-fence pre,
+.command-line,
+.command-full,
+.command-output,
+.reasoning-text,
+.diff-block,
+.detail-pre,
+.approval-detail,
+.artifact-preview-text,
+.agent-token-value,
+.terminal-output,
+.terminal-input {
+  font-size: var(--fs-code);
+}
+
+.composer-input {
+  font-size: var(--fs-input);
+}
+
+/* Coarse pointers cannot hover, so the row action and composer controls keep
+   a dependable hit area instead of a 26px glyph target. */
+@media (hover: none), (pointer: coarse) {
+  .composer-tools .icon-button,
+  .session-archive {
+    width: 44px;
+    height: 44px;
+  }
+
+  .composer-tools .composer-chip {
+    min-width: 44px;
+    height: 44px;
+  }
+
+  .project-scope-group .session-row {
+    padding-right: 46px;
+  }
+
+  .session-archive {
+    right: 1px;
+  }
+
+  .mobile-menu {
+    width: 34px;
+    height: 34px;
+  }
+}
+
+/* Must follow the font presets: the mobile input needs 16px so iOS does not
+   zoom the transcript when the composer takes focus. */
+@media (max-width: 639px) {
+  .composer-input {
+    font-size: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stream-chip-icon {
+    animation: none;
+  }
+
+  .composer,
+  .icon-button,
+  .summary-chevron {
+    transition: none;
+  }
+}
+
+/* Quiet workbench pass: one extra rail divider, quieter composer controls and a
+   compact inspector hierarchy. Layout dimensions and breakpoints stay intact. */
+.rail-providers,
+.rail-filters {
+  border-bottom: 0;
+}
+
+.composer {
+  border-color: var(--line-strong);
+  background: var(--surface);
+}
+
+.composer:focus-within {
+  border-color: var(--line-accent);
+  background: var(--surface-raised);
+}
+
+.composer-chip {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-soft);
+}
+
+.composer-chip:hover {
+  border-color: var(--line);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.composer-chip--danger {
+  border-color: transparent;
+  color: var(--danger);
+}
+
+.composer-chip-effort {
+  background: transparent;
+  color: var(--muted);
+}
+
+.composer-chip.is-active {
+  border-color: var(--line);
+  background: var(--raised);
+  color: var(--text);
+}
+
+.composer-capability-chip {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.composer-capability-chip--warn {
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+
+.artifact-title,
+.artifact-section-title,
+.detail-section-label {
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.artifact-title,
+.artifact-section-title {
+  color: var(--muted);
+}
+
+.artifact-section-title {
+  margin-bottom: 6px;
+}
+
+.artifact-session {
+  padding: 10px 12px;
+  border-bottom-color: var(--line);
+}
+
+.artifact-session-title {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.artifact-session-meta,
+.artifact-count {
+  color: var(--muted);
+}
+
+.detail-label {
+  color: var(--text-soft);
+  font-weight: 500;
+}
+
+.detail-section-label {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.session-title {
+  color: var(--text-soft);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.session-row:hover {
+  background: var(--surface-hover);
+}
+
+.session-row--selected {
+  border-color: var(--line-strong);
+  background: var(--surface-raised);
+  box-shadow: none;
+}
+
+.session-row--selected .session-title {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.composer-picker {
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+.composer-picker-head,
+.composer-picker-search {
+  border-bottom-color: var(--line);
+}
+
+.composer-picker-head,
+.composer-picker-item {
+  color: var(--text-soft);
+}
+
+.composer-picker-item:hover,
+.composer-picker-item.is-active {
+  background: var(--surface-hover);
+}
+
+.composer-picker-item svg,
+.composer-picker-path,
+.composer-picker-empty,
+.composer-picker-search,
+.composer-picker-search input::placeholder {
+  color: var(--placeholder);
+}
+
+.composer-picker-error {
+  color: var(--danger-text);
+}
+
+.composer-menu {
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+.composer-menu-item {
+  color: var(--text-soft);
+}
+
+.composer-menu-item:hover {
+  background: var(--surface-hover);
+}
+
+.composer-menu-hint,
+.composer-effort-label,
+.composer-chip-effort-key {
+  color: var(--muted);
+}
+
+.composer-effort-row {
+  border-top-color: var(--line);
+}
