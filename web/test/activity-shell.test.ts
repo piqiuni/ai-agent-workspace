@@ -1,0 +1,338 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import * as React from 'react';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { chromium } from 'playwright-core';
+import { Compass } from 'lucide-react';
+import { setLocale } from '../src/i18n/store';
+import { loadCss } from './cssStyles';
+
+setLocale('en-US');
+
+// The tsx test loader uses the classic JSX transform, while Vite uses react-jsx.
+Object.assign(globalThis, { React });
+
+const {
+  BUILT_IN_ACTIVITIES,
+  createActivityRegistry,
+} = await import('../src/views/shell/activityRegistry');
+const { ActivityBar } = await import('../src/views/shell/ActivityBar');
+const { MobileTabBar } = await import('../src/views/shell/MobileTabBar');
+const { ActivityShell } = await import('../src/views/shell/ActivityShell');
+const { ExtensionsSlotView } = await import('../src/views/shell/ExtensionsSlotView');
+const { WorkspaceHeader } = await import('../src/components/WorkspaceHeader');
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const activityShellCssPath = path.resolve(
+  here,
+  '../src/styles/components/31-activity-shell.css',
+);
+const activityShellCss = fs.readFileSync(activityShellCssPath, 'utf8');
+const fullStyles = `${loadCss('theme.css', 'components.css')}\n${activityShellCss}`;
+
+test('ActivityRegistry ships 4 built-in domains and supports dynamic extensions', () => {
+  const registry = createActivityRegistry();
+  assert.deepEqual(
+    registry.list().map((entry) => entry.id),
+    ['sessions', 'orchestrate', 'nodes', 'extensions'],
+  );
+  assert.equal(registry.get('sessions')?.keepAlive, true);
+
+  let notifications = 0;
+  const unsub = registry.subscribe(() => {
+    notifications += 1;
+  });
+
+  const before = registry.getSnapshot();
+  const remove = registry.register({
+    id: 'custom-radar',
+    label: 'Radar',
+    icon: Compass,
+    order: 25,
+  });
+  const after = registry.getSnapshot();
+  assert.notEqual(before, after);
+  assert.equal(notifications, 1);
+  assert.deepEqual(
+    registry.list().map((entry) => entry.id),
+    ['sessions', 'orchestrate', 'custom-radar', 'nodes', 'extensions'],
+  );
+  assert.equal(registry.get('custom-radar')?.builtIn, false);
+
+  assert.throws(
+    () =>
+      registry.register({
+        id: 'sessions',
+        label: 'Hijack',
+        icon: Compass,
+        order: 1,
+      }),
+    /Cannot overwrite built-in activity/,
+  );
+  assert.equal(registry.unregister('sessions'), false);
+
+  remove();
+  assert.equal(notifications, 2);
+  assert.deepEqual(
+    registry.list().map((entry) => entry.id),
+    ['sessions', 'orchestrate', 'nodes', 'extensions'],
+  );
+  unsub();
+});
+
+test('WorkspaceHeader removes duplicate global buttons, exposes 4-in-1 inspector, drag regions, and windowControls slot', () => {
+  setLocale('en-US');
+  const enMarkup = renderToStaticMarkup(
+    createElement(WorkspaceHeader, {
+      title: 'Workspace alpha',
+      railCollapsed: false,
+      onToggleRail: () => {},
+      inspector: 'worker',
+      inspectorOpen: true,
+      onInspector: () => {},
+      windowControls: createElement(
+        'div',
+        { className: 'window-controls-stub', 'data-testid': 'wc-slot' },
+        'WC',
+      ),
+    }),
+  );
+
+  assert.doesNotMatch(enMarkup, /aria-label="Approval inbox/);
+  assert.doesNotMatch(enMarkup, /aria-label="Tasks"/);
+  assert.doesNotMatch(enMarkup, /aria-label="Settings"/);
+  assert.doesNotMatch(enMarkup, /aria-label="Codex Worker"/);
+  assert.match(enMarkup, /data-inspector-mode="changes"/);
+  assert.match(enMarkup, /data-inspector-mode="terminal"/);
+  assert.match(enMarkup, /data-inspector-mode="preview"/);
+  assert.match(enMarkup, /data-inspector-mode="worker"/);
+  assert.match(enMarkup, /Show Orchestration \/ Agents/);
+  assert.match(enMarkup, /data-testid="wc-slot"/);
+  assert.match(enMarkup, /<header[^>]*data-tauri-drag-region=""/);
+  assert.match(enMarkup, /workspace-header__title"[^>]*data-tauri-drag-region=""/);
+  assert.match(enMarkup, /workspace-header__actions"[^>]*data-tauri-drag-region="false"/);
+  assert.match(enMarkup, /workspace-header__rail"[^>]*data-tauri-drag-region="false"/);
+
+  setLocale('zh-CN');
+  const zhMarkup = renderToStaticMarkup(
+    createElement(WorkspaceHeader, {
+      title: '工作空间',
+      railCollapsed: false,
+      onToggleRail: () => {},
+      inspector: 'worker',
+      inspectorOpen: true,
+      onInspector: () => {},
+    }),
+  );
+  assert.match(zhMarkup, /显示 编排 \/ Agents/);
+  setLocale('en-US');
+});
+
+test('ActivityBar and MobileTabBar preserve Inbox and Settings aria-labels with global badge', () => {
+  setLocale('en-US');
+  const barMarkup = renderToStaticMarkup(
+    createElement(ActivityBar, {
+      activities: BUILT_IN_ACTIVITIES,
+      activeActivity: 'sessions',
+      onSelectActivity: () => {},
+      attentionCount: 4,
+      inboxLabel: 'Approval inbox (4)',
+      onOpenInbox: () => {},
+      onOpenSettings: () => {},
+    }),
+  );
+  assert.match(barMarkup, /data-activity-id="sessions"[^>]*aria-current="page"/);
+  assert.match(barMarkup, /data-activity-id="orchestrate"/);
+  assert.match(barMarkup, /data-activity-id="nodes"/);
+  assert.match(barMarkup, /data-activity-id="extensions"/);
+  assert.match(barMarkup, /aria-label="Approval inbox \(4\)"/);
+  assert.match(barMarkup, /class="activity-bar__badge"[^>]*>4</);
+  assert.match(barMarkup, /aria-label="Settings"/);
+
+  const mobileMarkup = renderToStaticMarkup(
+    createElement(MobileTabBar, {
+      activeActivity: 'nodes',
+      onSelectActivity: () => {},
+      attentionCount: 2,
+      inboxLabel: 'Approval inbox (2)',
+      onOpenInbox: () => {},
+      onOpenSettings: () => {},
+    }),
+  );
+  assert.match(mobileMarkup, /data-mobile-tab="sessions"/);
+  assert.match(mobileMarkup, /data-mobile-tab="orchestrate"/);
+  assert.match(mobileMarkup, /data-mobile-tab="nodes"[^>]*aria-current="page"/);
+  assert.match(mobileMarkup, /data-mobile-tab="inbox"[^>]*aria-label="Approval inbox \(2\)"/);
+  assert.match(mobileMarkup, /data-mobile-tab="settings"[^>]*aria-label="Settings"/);
+});
+
+test('ExtensionsSlotView renders registered domains and ADR boundaries', () => {
+  setLocale('en-US');
+  const markup = renderToStaticMarkup(
+    createElement(ExtensionsSlotView, {
+      activities: BUILT_IN_ACTIVITIES,
+      onSelectActivity: () => {},
+    }),
+  );
+  assert.match(markup, /Registered activities/);
+  assert.match(markup, /ADR 0017/);
+  assert.match(markup, /Keep-alive/);
+});
+
+test('31-activity-shell.css uses zero hex or rgb/hsl color literals', () => {
+  const withoutComments = activityShellCss.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.equal(
+    /#[0-9a-fA-F]{3,8}\b/.test(withoutComments),
+    false,
+    '31-activity-shell.css must not contain hex color literals',
+  );
+  assert.equal(
+    /\b(?:rgb|rgba|hsl|hsla)\s*\(/i.test(withoutComments),
+    false,
+    '31-activity-shell.css must not contain rgb()/rgba()/hsl() literals',
+  );
+});
+
+test('ActivityShell keeps sessions mounted while hidden and adapts between 48px desktop bar and mobile tab bar', async (context) => {
+  let browser;
+  try {
+    browser = await chromium.launch({
+      channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge',
+    });
+  } catch {
+    context.skip('Chromium/Edge is unavailable for the activity shell layout fixture');
+    return;
+  }
+
+  try {
+    setLocale('en-US');
+    const renderShellHtml = (activeActivity: 'sessions' | 'orchestrate') =>
+      renderToStaticMarkup(
+        createElement(ActivityShell, {
+          activities: BUILT_IN_ACTIVITIES,
+          activeActivity,
+          onSelectActivity: () => {},
+          attentionCount: 3,
+          inboxLabel: 'Approval inbox (3)',
+          onOpenInbox: () => {},
+          onOpenSettings: () => {},
+          canvasTitle: activeActivity === 'orchestrate' ? 'Plan & Orchestrate' : '',
+          canvasSubtitle:
+            activeActivity === 'orchestrate' ? 'Control center' : '',
+          sessionsSurface: createElement(
+            'div',
+            { className: 'console', style: { '--rail-width': '272px' } as React.CSSProperties },
+            createElement(
+              'aside',
+              { className: 'rail' },
+              createElement(
+                'div',
+                { className: 'rail-top' },
+                createElement('span', { className: 'rail-title' }, 'Sessions'),
+              ),
+            ),
+            createElement(
+              'main',
+              { className: 'workbench' },
+              createElement(WorkspaceHeader, {
+                title: 'Workspace alpha',
+                railCollapsed: false,
+                onToggleRail: () => {},
+                inspector: 'changes',
+                inspectorOpen: false,
+                onInspector: () => {},
+              }),
+              createElement(
+                'div',
+                { className: 'workbench-empty', 'data-testid': 'live-session-node' },
+                'Mounted session',
+              ),
+            ),
+          ),
+          activeCanvas:
+            activeActivity === 'orchestrate'
+              ? createElement('div', { className: 'canvas-card' }, 'Control center')
+              : null,
+        }),
+      );
+
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.setContent(`<style>${fullStyles}</style>${renderShellHtml('sessions')}`);
+    assert.equal(
+      await page.locator('.activity-bar').evaluate((el) => el.getBoundingClientRect().width),
+      48,
+      'desktop ActivityBar must be 48px wide',
+    );
+    assert.equal(
+      await page.locator('.workspace-header').evaluate((el) => el.getBoundingClientRect().height),
+      40,
+      'WorkspaceHeader must keep 40px height',
+    );
+    assert.equal(
+      await page.locator('.mobile-tab-bar').isVisible(),
+      false,
+      'MobileTabBar must be hidden on desktop',
+    );
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      true,
+      'desktop ActivityShell must not overflow horizontally',
+    );
+
+    await page.setContent(`<style>${fullStyles}</style>${renderShellHtml('orchestrate')}`);
+    assert.equal(
+      await page.locator('[data-testid="live-session-node"]').count(),
+      1,
+      'sessions subtree stays mounted in the DOM when Orchestrate canvas is active',
+    );
+    assert.equal(
+      await page.locator('[data-sessions-keepalive="true"]').isVisible(),
+      false,
+      'sessions subtree is visually hidden while Orchestrate canvas is active',
+    );
+    assert.equal(
+      await page.locator('[data-activity-canvas="orchestrate"]').isVisible(),
+      true,
+      'Orchestrate full-canvas view is visible',
+    );
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.setContent(`<style>${fullStyles}</style>${renderShellHtml('sessions')}`);
+    assert.equal(
+      await page.locator('.activity-bar').isVisible(),
+      false,
+      'desktop ActivityBar must be hidden below 768px',
+    );
+    assert.equal(
+      await page.locator('.mobile-tab-bar').isVisible(),
+      true,
+      'MobileTabBar must be visible below 768px',
+    );
+    const mobileButtons = await page
+      .locator('.mobile-tab-bar__item')
+      .evaluateAll((elements) =>
+        elements.map((element) => {
+          const rect = element.getBoundingClientRect();
+          return { width: rect.width, height: rect.height };
+        }),
+      );
+    assert.equal(mobileButtons.length, 5);
+    for (const button of mobileButtons) {
+      assert.ok(
+        button.width >= 44 && button.height >= 44,
+        `mobile tab target must be >= 44x44, got ${JSON.stringify(button)}`,
+      );
+    }
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      true,
+      '390px ActivityShell must not overflow horizontally',
+    );
+  } finally {
+    await browser.close();
+  }
+});

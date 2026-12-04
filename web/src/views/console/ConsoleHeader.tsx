@@ -1,11 +1,10 @@
 import type { ReactNode } from 'react';
-import { Inbox, Menu, Plus, Settings } from 'lucide-react';
+import { Menu, Plus } from 'lucide-react';
 import type { Host } from '../../lib/api';
-import type { AttentionSnapshot } from '../../lib/desktop';
-import { attentionBadgeLabel } from '../../lib/attention';
 import type { RailProps } from '../../components/Rail';
 import { Rail } from '../../components/Rail';
 import { WorkspaceHeader, type InspectorMode } from '../../components/WorkspaceHeader';
+import { WindowControls } from '../../components/WindowControls';
 import {
   WorkspaceTabBar,
   type WorkspaceTabItem,
@@ -22,19 +21,13 @@ export interface ConsoleHeaderProps {
   onAddHost: () => void;
   railCollapsed: boolean;
   onToggleRail: () => void;
-  attention: AttentionSnapshot | null;
-  attentionCount: number;
   projectTitle: string;
   panelMode: InspectorMode;
   artifactOpen: boolean;
   showInspector: (mode: InspectorMode) => void;
   inspectorAvailable: Partial<Record<InspectorMode, boolean>>;
-  onOpenInbox: () => void;
-  onOpenTasks: () => void;
-  onOpenWorker: () => void;
-  onOpenSettings: () => void;
-  showSettings: boolean;
   sessionActions: ReactNode;
+  windowControls?: ReactNode;
   tabItems: WorkspaceTabItem[];
   activeTabId: string | null;
   compactHeader: boolean;
@@ -54,19 +47,13 @@ export function ConsoleHeader({
   onAddHost,
   railCollapsed,
   onToggleRail,
-  attention,
-  attentionCount,
   projectTitle,
   panelMode,
   artifactOpen,
   showInspector,
   inspectorAvailable,
-  onOpenInbox,
-  onOpenTasks,
-  onOpenWorker,
-  onOpenSettings,
-  showSettings,
   sessionActions,
+  windowControls,
   tabItems,
   activeTabId,
   compactHeader,
@@ -103,17 +90,6 @@ export function ConsoleHeader({
           label={t('common.action.addHostShort')}
           onClick={onAddHost}
         />
-        <IconButton
-          icon={Inbox}
-          label={attentionBadgeLabel(attention, t)}
-          badge={attentionCount}
-          onClick={onOpenInbox}
-        />
-        <IconButton
-          icon={Settings}
-          label={t('common.label.settings')}
-          onClick={onOpenSettings}
-        />
       </div>
 
       {drawerOpen ? (
@@ -131,17 +107,12 @@ export function ConsoleHeader({
           title={projectTitle}
           railCollapsed={railCollapsed}
           onToggleRail={onToggleRail}
-          approvalCount={attentionCount}
-          onOpenInbox={onOpenInbox}
-          onOpenTasks={onOpenTasks}
           inspector={panelMode}
           inspectorOpen={artifactOpen}
           onInspector={showInspector}
           inspectorAvailable={inspectorAvailable}
-          onOpenWorker={onOpenWorker}
-          onOpenSettings={onOpenSettings}
-          showSettings={showSettings}
           sessionActions={sessionActions}
+          windowControls={windowControls ?? <WindowControls />}
         />
         <WorkspaceTabBar
           items={tabItems}

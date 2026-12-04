@@ -19,5 +19,6 @@ export const workspace = {
   'workspace.inspector.changes': 'Changes',
   'workspace.inspector.terminal': 'Terminal',
   'workspace.inspector.preview': 'Preview',
+  'workspace.inspector.orchestration': 'Orchestration / Agents',
   'workspace.inspector.show': 'Show {name}',
 } as const;

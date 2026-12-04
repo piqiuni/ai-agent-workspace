@@ -192,8 +192,9 @@ try {
   });
 
   await page.goto(url);
+  await page.locator('.activity-bar button[data-activity-id="orchestrate"]').click();
   const tasksButton = page.locator(
-    '.workspace-header button[aria-label="Tasks"]',
+    '[data-activity-canvas="orchestrate"] button[aria-label="Tasks"]',
   );
   await tasksButton.waitFor();
   await tasksButton.click();

@@ -22,9 +22,15 @@ import {
   sessionProviderFor,
 } from '../lib/sessionStream';
 import { summarizeSessionIndexWarnings } from '../lib/sessionIndexWarnings';
-import { showHeaderSettings } from '../lib/settingsEntry';
 import { Rail } from '../components/Rail';
 import { IconButton } from '../components/ui';
+import { ActivityCanvasHost } from './shell/ActivityCanvasHost';
+import { ActivityShell } from './shell/ActivityShell';
+import {
+  DEFAULT_ACTIVITY_ID,
+  useActivityRegistry,
+  type ActivityId,
+} from './shell/activityRegistry';
 import { ConsoleArtifacts } from './console/ConsoleArtifacts';
 import { ConsoleDialogsHost } from './console/ConsoleDialogsHost';
 import { ConsoleHeader } from './console/ConsoleHeader';
@@ -70,6 +76,8 @@ export { archiveToggleBlockedReason };
 export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
   const { t } = useT();
   const store = useRef(new TranscriptStore()).current;
+  const activities = useActivityRegistry();
+  const [activeActivity, setActiveActivity] = useState<ActivityId>(DEFAULT_ACTIVITY_ID);
   const { hosts, setHosts, hostsLoading, hostsLoadError, loadHosts } = useHostsData();
   const { services } = useServicesCatalog(hosts);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -91,7 +99,6 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     setNewSessionOpen,
     setNewSessionProjectId,
     setInboxOpen,
-    setTasksOpen,
     setSettingsOpen,
     setServicesOpen,
     modalOpen,
@@ -516,14 +523,36 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     onSearchAllSessions: () => setRailMode('sessions'),
   };
 
-  const inspectorAvailable = inspectorAvailability(
-    session,
-    selectedSessionId,
-    selectedClaude,
-    services.length,
+  const inspectorAvailable = inspectorAvailability(session, selectedSessionId, selectedClaude, services.length);
+  const inboxLabel = attentionCount
+    ? t('common.label.approvalInboxCount', { count: attentionCount })
+    : t('common.label.approvalInbox');
+  const openInbox = () => { setDrawerOpen(false); setInboxOpen(true); };
+  const openSettings = () => { setDrawerOpen(false); setSettingsOpen(true); };
+  const activeRegistration = activities.find((entry) => entry.id === activeActivity) ?? null;
+  const canvasTitle = activeRegistration?.labelKey ? t(activeRegistration.labelKey) : activeRegistration?.label ?? String(activeActivity);
+  const canvasSubtitle = activeRegistration?.descriptionKey ? t(activeRegistration.descriptionKey) : activeRegistration?.description ?? '';
+
+  const activeCanvas = activeActivity === 'sessions' ? null : (
+    <ActivityCanvasHost
+      activeActivity={activeActivity}
+      activities={activities}
+      activeRegistration={activeRegistration}
+      dialogs={dialogs}
+      user={user}
+      hosts={hosts}
+      services={services}
+      onSelectActivity={setActiveActivity}
+      onOpenSession={(hostId, sessionId) => { setActiveActivity('sessions'); selectSession(hostId, sessionId); }}
+      onOpenInbox={openInbox}
+      onOpenWorkerInspector={() => { setActiveActivity('sessions'); setPanelMode('worker'); setArtifactOpen(true); }}
+      onOpenSettings={openSettings}
+      onSetHostEnabled={setHostEnabled}
+      onOpenServiceTab={(service) => { setActiveActivity('sessions'); openServiceTab(service); }}
+    />
   );
 
-  return (
+  const sessionsSurface = (
     <div
       className={`console${railCollapsed ? ' console--rail-collapsed' : ''}`}
       style={
@@ -553,34 +582,17 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         onAddHost={() => setHostDialog({ host: null })}
         railCollapsed={railCollapsed}
         onToggleRail={() => {
-          if (compactHeader) setDrawerOpen(true);
-          else setRailCollapsed((value) => !value);
+          if (compactHeader || window.matchMedia('(max-width: 1023px)').matches) {
+            setDrawerOpen(true);
+          } else {
+            setRailCollapsed((value) => !value);
+          }
         }}
-        attention={attention}
-        attentionCount={attentionCount}
         projectTitle={projectTitle}
         panelMode={panelMode}
         artifactOpen={artifactOpen}
         showInspector={showInspector}
         inspectorAvailable={inspectorAvailable}
-        onOpenInbox={() => {
-          setDrawerOpen(false);
-          setInboxOpen(true);
-        }}
-        onOpenTasks={() => {
-          setDrawerOpen(false);
-          setTasksOpen(true);
-        }}
-        onOpenWorker={() => {
-          setPanelMode('worker');
-          setArtifactOpen(true);
-        }}
-        onOpenSettings={() => setSettingsOpen(true)}
-        showSettings={showHeaderSettings({
-          compactHeader,
-          drawerOpen,
-          railCollapsed,
-        })}
         sessionActions={
           <SessionActions
             visible={Boolean(session)}
@@ -729,30 +741,49 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         terminalHandoff={terminalHandoff}
         onHandoffPasted={() => setTerminalHandoff(null)}
       />
-
-      <ConsoleDialogsHost
-        dialogs={dialogs}
-        selection={selection}
-        user={user}
-        hosts={hosts}
-        logicalProjects={logicalProjects}
-        workspaces={workspaces}
-        attention={attention}
-        setHosts={setHosts}
-        setLogicalProjects={setLogicalProjects}
-        setHostFilter={setHostFilter}
-        setDrawerOpen={setDrawerOpen}
-        setError={setError}
-        setSessionsByHost={setSessionsByHost}
-        setAttention={setAttention}
-        reloadClaudeCapability={reloadClaudeCapability}
-        refreshAfterProjectImport={refreshAfterProjectImport}
-        setHostEnabled={setHostEnabled}
-        retrySessions={retrySessions}
-        markIndexedSessionRead={markIndexedSessionRead}
-        openAgent={workspaceTabs.openAgent}
-        onSignedOut={onSignedOut}
-      />
     </div>
+  );
+
+  return (
+    <ActivityShell
+      activities={activities}
+      activeActivity={activeActivity}
+      onSelectActivity={setActiveActivity}
+      attentionCount={attentionCount}
+      inboxLabel={inboxLabel}
+      inboxOpen={dialogs.inboxOpen}
+      settingsOpen={dialogs.settingsOpen}
+      onOpenInbox={openInbox}
+      onOpenSettings={openSettings}
+      sessionsSurface={sessionsSurface}
+      activeCanvas={activeCanvas}
+      canvasTitle={canvasTitle}
+      canvasSubtitle={canvasSubtitle}
+      overlays={
+        <ConsoleDialogsHost
+          dialogs={dialogs}
+          selection={selection}
+          user={user}
+          hosts={hosts}
+          logicalProjects={logicalProjects}
+          workspaces={workspaces}
+          attention={attention}
+          setHosts={setHosts}
+          setLogicalProjects={setLogicalProjects}
+          setHostFilter={setHostFilter}
+          setDrawerOpen={setDrawerOpen}
+          setError={setError}
+          setSessionsByHost={setSessionsByHost}
+          setAttention={setAttention}
+          reloadClaudeCapability={reloadClaudeCapability}
+          refreshAfterProjectImport={refreshAfterProjectImport}
+          setHostEnabled={setHostEnabled}
+          retrySessions={retrySessions}
+          markIndexedSessionRead={markIndexedSessionRead}
+          openAgent={workspaceTabs.openAgent}
+          onSignedOut={onSignedOut}
+        />
+      }
+    />
   );
 }

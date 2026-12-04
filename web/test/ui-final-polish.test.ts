@@ -20,6 +20,9 @@ import { loadCss } from './cssStyles';
 Object.assign(globalThis, { React });
 const { Rail } = await import('../src/components/Rail');
 const { WorkspaceHeader } = await import('../src/components/WorkspaceHeader');
+const { ActivityBar } = await import('../src/views/shell/ActivityBar');
+const { MobileTabBar } = await import('../src/views/shell/MobileTabBar');
+const { BUILT_IN_ACTIVITIES } = await import('../src/views/shell/activityRegistry');
 const { SettingsDrawer } = await import('../src/views/SettingsDrawer');
 const { ApprovalRow } = await import('../src/views/ApprovalInboxDialog');
 const { WorkspaceOnboardingCard } = await import(
@@ -28,7 +31,7 @@ const { WorkspaceOnboardingCard } = await import(
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const artifacts = path.resolve(here, '../../artifacts/ui-final-polish-20261202');
-const styles = loadCss('theme.css', 'components.css');
+const styles = loadCss('theme.css', 'components.css', 'components/31-activity-shell.css');
 
 const host = {
   id: 'studio-host',
@@ -114,16 +117,51 @@ function onboardingMarkup(): string {
   );
 }
 
+function activityBarMarkup(): string {
+  return renderToStaticMarkup(
+    createElement(ActivityBar, {
+      activities: BUILT_IN_ACTIVITIES,
+      activeActivity: 'sessions',
+      onSelectActivity: () => {},
+      attentionCount: 3,
+      inboxLabel: 'Approval inbox (3)',
+      onOpenInbox: () => {},
+      onOpenSettings: () => {},
+    }),
+  );
+}
+
+function mobileTabBarMarkup(): string {
+  return renderToStaticMarkup(
+    createElement(MobileTabBar, {
+      activeActivity: 'sessions',
+      onSelectActivity: () => {},
+      attentionCount: 3,
+      inboxLabel: 'Approval inbox (3)',
+      onOpenInbox: () => {},
+      onOpenSettings: () => {},
+    }),
+  );
+}
+
 function desktopMarkup(): string {
   return `
     <title>Sovrel</title>
-    <div class="console" style="--rail-width:272px">
-      ${railMarkup()}
-      <div class="pane-splitter pane-splitter--rail"></div>
-      <main class="workbench">
-        ${headerMarkup(false)}
-        <div class="workbench-empty">${onboardingMarkup()}</div>
-      </main>
+    <div class="activity-shell" data-active-activity="sessions">
+      ${activityBarMarkup()}
+      <div class="activity-shell__stage">
+        <div class="activity-shell__sessions">
+          <div class="console" style="--rail-width:272px">
+            ${railMarkup()}
+            <div class="pane-splitter pane-splitter--rail"></div>
+            <main class="workbench">
+              ${headerMarkup(false)}
+              <div class="workbench-empty">${onboardingMarkup()}</div>
+            </main>
+          </div>
+        </div>
+      </div>
+      ${mobileTabBarMarkup()}
     </div>`;
 }
 
@@ -182,14 +220,24 @@ test('the shipped UI keeps one Settings entry and no duplicate approval icon', a
       'the desktop Header must not duplicate Settings',
     );
     assert.equal(
-      await page.locator('.rail-hostbar [title="Settings"]').count(),
-      1,
-      'Settings belongs to the rail Host status bar',
+      await page.locator('.workspace-header [title^="Approval inbox"]').count(),
+      0,
+      'the desktop Header must not duplicate Approval inbox',
     );
     assert.equal(
-      await page.getByRole('button', { name: /^Approval inbox/ }).count(),
+      await page.locator('.activity-bar [title="Settings"]').count(),
       1,
-      'the Header owns the only visible approval entry',
+      'Settings belongs to the desktop Activity Bar footer',
+    );
+    assert.equal(
+      await page.locator('.activity-bar [aria-label^="Approval inbox"]:visible').count(),
+      1,
+      'the Activity Bar owns the visible desktop approval entry',
+    );
+    assert.equal(
+      await page.locator('[aria-label^="Approval inbox"]:visible').count(),
+      1,
+      'only one Approval inbox entry may be visible on desktop',
     );
     await page.screenshot({ path: path.join(artifacts, 'desktop-1440x900.png') });
 
@@ -221,18 +269,31 @@ test('the shipped UI keeps one Settings entry and no duplicate approval icon', a
     await mobilePage.setContent(`
       <style>${styles}</style>
       <title>Sovrel</title>
-      <div class="console">
-        ${railMarkup()}
-        <main class="workbench">
-          ${headerMarkup(true)}
-          <div class="workbench-empty">${onboardingMarkup()}</div>
-        </main>
+      <div class="activity-shell" data-active-activity="sessions">
+        ${activityBarMarkup()}
+        <div class="activity-shell__stage">
+          <div class="activity-shell__sessions">
+            <div class="console">
+              ${railMarkup()}
+              <main class="workbench">
+                ${headerMarkup(true)}
+                <div class="workbench-empty">${onboardingMarkup()}</div>
+              </main>
+            </div>
+          </div>
+        </div>
+        ${mobileTabBarMarkup()}
       </div>`);
     assert.equal(await mobilePage.title(), 'Sovrel');
     assert.equal(
       await mobilePage.locator('.workspace-header [title="Settings"]').count(),
+      0,
+      'the deduplicated Header omits Settings on mobile in favor of MobileTabBar',
+    );
+    assert.equal(
+      await mobilePage.locator('.mobile-tab-bar [title="Settings"]:visible').count(),
       1,
-      'the phone Header must keep Settings reachable when the rail is hidden',
+      'the phone bottom tab bar keeps Settings reachable',
     );
     assert.equal(
       await mobilePage.locator('[title="Settings"]:visible').count(),

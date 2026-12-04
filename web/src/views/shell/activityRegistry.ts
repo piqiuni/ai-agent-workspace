@@ -1,0 +1,170 @@
+import { useSyncExternalStore, type ReactNode } from 'react';
+import {
+  MessageSquare,
+  Puzzle,
+  Server,
+  Workflow,
+  type LucideIcon,
+} from 'lucide-react';
+import type { MessageKey } from '../../i18n/types';
+
+export type BuiltInActivityId =
+  | 'sessions'
+  | 'orchestrate'
+  | 'nodes'
+  | 'extensions';
+
+export type ActivityId = BuiltInActivityId | (string & {});
+
+export interface ActivityRegistration {
+  id: ActivityId;
+  icon: LucideIcon;
+  order: number;
+  labelKey?: MessageKey;
+  label?: string;
+  shortLabelKey?: MessageKey;
+  shortLabel?: string;
+  descriptionKey?: MessageKey;
+  description?: string;
+  builtIn?: boolean;
+  keepAlive?: boolean;
+  /** Optional renderer for dynamically registered third-party activities. */
+  render?: () => ReactNode;
+}
+
+export const DEFAULT_ACTIVITY_ID: BuiltInActivityId = 'sessions';
+
+export const BUILT_IN_ACTIVITIES: readonly ActivityRegistration[] = Object.freeze([
+  {
+    id: 'sessions',
+    icon: MessageSquare,
+    order: 10,
+    labelKey: 'shell.activity.sessions',
+    shortLabelKey: 'shell.activity.sessionsShort',
+    descriptionKey: 'shell.activity.sessionsDesc',
+    builtIn: true,
+    keepAlive: true,
+  },
+  {
+    id: 'orchestrate',
+    icon: Workflow,
+    order: 20,
+    labelKey: 'shell.activity.orchestrate',
+    shortLabelKey: 'shell.activity.orchestrateShort',
+    descriptionKey: 'shell.activity.orchestrateDesc',
+    builtIn: true,
+  },
+  {
+    id: 'nodes',
+    icon: Server,
+    order: 30,
+    labelKey: 'shell.activity.nodes',
+    shortLabelKey: 'shell.activity.nodesShort',
+    descriptionKey: 'shell.activity.nodesDesc',
+    builtIn: true,
+  },
+  {
+    id: 'extensions',
+    icon: Puzzle,
+    order: 40,
+    labelKey: 'shell.activity.extensions',
+    shortLabelKey: 'shell.activity.extensionsShort',
+    descriptionKey: 'shell.activity.extensionsDesc',
+    builtIn: true,
+  },
+]);
+
+function sortActivities(
+  items: Iterable<ActivityRegistration>,
+): readonly ActivityRegistration[] {
+  return Object.freeze(
+    [...items].sort((left, right) => {
+      if (left.order !== right.order) return left.order - right.order;
+      return String(left.id).localeCompare(String(right.id));
+    }),
+  );
+}
+
+/**
+ * Declarative registry for top-level Activity Bar domains. Built-in domains
+ * stay immutable; future plugins can register and unregister extension slots
+ * without editing ConsoleView branches.
+ */
+export class ActivityRegistry {
+  private readonly items = new Map<ActivityId, ActivityRegistration>();
+  private readonly listeners = new Set<() => void>();
+  private snapshot: readonly ActivityRegistration[];
+
+  constructor(initial: readonly ActivityRegistration[] = BUILT_IN_ACTIVITIES) {
+    for (const item of initial) {
+      this.items.set(item.id, item);
+    }
+    this.snapshot = sortActivities(this.items.values());
+  }
+
+  list(): readonly ActivityRegistration[] {
+    return this.snapshot;
+  }
+
+  get(id: ActivityId): ActivityRegistration | undefined {
+    return this.items.get(id);
+  }
+
+  register(item: ActivityRegistration): () => void {
+    const id = String(item.id).trim();
+    if (!id) {
+      throw new Error('Activity registration requires a non-empty id');
+    }
+    const existing = this.items.get(id);
+    if (existing?.builtIn) {
+      throw new Error(`Cannot overwrite built-in activity "${id}"`);
+    }
+    this.items.set(id, { ...item, id, builtIn: false });
+    this.commit();
+    return () => {
+      this.unregister(id);
+    };
+  }
+
+  unregister(id: ActivityId): boolean {
+    const existing = this.items.get(id);
+    if (!existing || existing.builtIn) return false;
+    this.items.delete(id);
+    this.commit();
+    return true;
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  getSnapshot = (): readonly ActivityRegistration[] => this.snapshot;
+
+  private commit(): void {
+    this.snapshot = sortActivities(this.items.values());
+    for (const listener of [...this.listeners]) {
+      listener();
+    }
+  }
+}
+
+export function createActivityRegistry(
+  initial: readonly ActivityRegistration[] = BUILT_IN_ACTIVITIES,
+): ActivityRegistry {
+  return new ActivityRegistry(initial);
+}
+
+export const activityRegistry = createActivityRegistry();
+
+export function useActivityRegistry(
+  registry: ActivityRegistry = activityRegistry,
+): readonly ActivityRegistration[] {
+  return useSyncExternalStore(
+    registry.subscribe,
+    registry.getSnapshot,
+    registry.getSnapshot,
+  );
+}

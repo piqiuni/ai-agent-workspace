@@ -6,6 +6,7 @@ import { dialogs } from './dialogs';
 import { rail } from './rail';
 import { sessionRelations } from './sessionRelations';
 import { settings } from './settings';
+import { shell } from './shell';
 import { workspace } from './workspace';
 
 export const zhCN = {
@@ -16,6 +17,7 @@ export const zhCN = {
   ...auth,
   ...rail,
   ...sessionRelations,
+  ...shell,
   ...workspace,
   ...settings,
 } as const;
