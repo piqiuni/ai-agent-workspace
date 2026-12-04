@@ -138,7 +138,7 @@ export function WorkspaceMemoryPanel({
                           <div className="workspace-memory-diff">
                             <div className="workspace-memory-diff-head">
                               <span className="chip chip--warn">
-                                write blocked until confirmation
+                                {t('settings.projects.writeBlockedUntilConfirmation')}
                               </span>
                               <span className="muted">
                                 {staleEdit.preview.patch.changed
@@ -306,7 +306,9 @@ export function WorkspaceMemoryPanel({
           {memoryEdits[workspace.id]!.preview ? (
             <div className="workspace-memory-diff">
               <div className="workspace-memory-diff-head">
-                <span className="chip chip--warn">write blocked until confirmation</span>
+                <span className="chip chip--warn">
+                  {t('settings.projects.writeBlockedUntilConfirmation')}
+                </span>
                 <span className="muted">
                   {memoryEdits[workspace.id]!.preview!.diff.changed
                     ? `${memoryEdits[workspace.id]!.preview!.diff.lines.length} diff line(s)`

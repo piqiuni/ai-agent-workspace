@@ -104,6 +104,7 @@ export const settings = {
   'settings.projects.memory': 'Project memory',
   'settings.projects.readOnly': 'read only',
   'settings.projects.confirmedWrites': 'confirmation required',
+  'settings.projects.writeBlockedUntilConfirmation': 'write blocked until confirmation',
   'settings.projects.stale': 'stale',
   'settings.projects.markStale': 'Mark stale',
   'settings.projects.markStaleHint': 'Mark this entry stale or revise its stale reason',
