@@ -58,6 +58,8 @@ export function buildWorkspaceTabItems({
         tab.sessionId === selectedSessionId &&
         approvals.length > 0,
       dormant: view.dormant,
+      swarmActiveCount:
+        tab.kind === 'agent' ? (indexed?.swarmSummary?.activeCount ?? 0) : 0,
     };
   });
 }

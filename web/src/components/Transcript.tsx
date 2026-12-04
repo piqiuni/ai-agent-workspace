@@ -22,6 +22,7 @@ export function Transcript({
   showActivity,
   onOpenFile,
   onOpenMedia,
+  onOpenSwarm,
 }: {
   structure: TurnView[];
   store: TranscriptStore;
@@ -31,6 +32,7 @@ export function Transcript({
   showActivity: boolean;
   onOpenFile?: (path: string) => void;
   onOpenMedia?: (media: MediaRef) => void;
+  onOpenSwarm?: () => void;
 }) {
   const { t } = useT();
   const [expandedTurns, setExpandedTurns] = useState<Set<string>>(() => new Set());
@@ -225,6 +227,7 @@ export function Transcript({
                     store={store}
                     onOpenFile={onOpenFile}
                     onOpenMedia={onOpenMedia}
+                    onOpenSwarm={onOpenSwarm}
                     eagerMedia={
                       isLiveTurn(turn.view.status) ||
                       eagerMediaIds.has(itemId)

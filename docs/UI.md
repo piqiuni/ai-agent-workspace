@@ -7,7 +7,7 @@
 > 1. **壳层与 48px Activity Bar**：`>= 768px` 最左侧固定 48px 功能图标栏（由 `ActivityRegistry` 驱动）——①原生会话（常驻保活）、②规划编排全画布（委派/WP8.9/Worker/Swarm 总览/任务/记忆）、③远程与监控全画布（多机 CPU/GPU/内存/硬盘遥测、Host 管理、手机/PWA 配对、服务映射）、④扩展槽位（插件与协作聊天室留待后续专属 ADR，严守 ADR 0017）；底部固定 `审批 Inbox`（红点）与 `⚙ 设置`（纯设置）；`< 768px` 自动转为底部原生 Tab Bar。
 > 2. **Windows 无边框一体化顶栏**：Tauri 桌面端启用 `decorations: false`，40px `WorkspaceHeader` 融合拖拽区与右侧 `[─][□][×]` 窗口控制（兼顾 Win11 Snap、阴影与 ADR 0004 关闭隐藏至托盘），Web/PWA 自动隐藏窗口控制按钮。
 > 3. **Paseo 纯净工作空间导航**：左二栏一级 Host（在线灯）→ 二级工作空间/Worktree（聚合徽标），废除 `RailModeTabs`，各 Host 保留 `+ 添加工作空间` 与折叠「未纳管目录」；`workspaceTabs` 升级 v2 按 `workspaceKey (hostId + normalizedCwd)` 分桶持久化并兼容 v1 迁移；顶栏右侧提供「历史/归档会话下拉」。
-> 4. **顶栏减噪与四合一右侧 Inspector**：40px 顶栏移除 Inbox / 任务 / 独立 Worker / 设置重复入口，右侧收敛为会话动作 + 四合一 Inspector 开关（`变更 | 终端 | 预览 | 编排`，其中 `编排` 智能适配 AGY Swarm / Codex Worker）+ 桌面窗口控制。
+> 4. **顶栏减噪与四合一右侧 Inspector**：40px 顶栏移除 Inbox / 任务 / 独立 Worker / 设置重复入口，右侧收敛为会话动作 + 四合一 Inspector 开关（`变更 | 终端 | 预览 | 编排`，其中 `编排` 智能适配 AGY Swarm / Codex Worker，并提供顶部「AGY Swarm / Codex Worker」轻量互切；主对话在 `swarm_wait` 静默期展示紧凑 `SwarmStatusBanner` 状态条，Transcript 中的 `swarm` / `post_message` / `read_board` / `swarm_wait` / `invoke_subagent` 工具调用折叠为可一键唤起看板的结构化摘要行，左栏 Paseo 工作空间与 Tab 栏展示活跃 Swarm 成员数徽章）+ 桌面窗口控制。
 > 5. **主舞台轻量左右双分屏**：支持 Primary / Secondary 最多 2 栏焦点分屏，共享工作空间 Tab 栏，`Ctrl+\` / 分屏按钮触发，中线拖拽调宽，右侧 Inspector 跟随焦点栏，`< 1100px` 自动退化单栏。
 > 6. **Sovrel 蓝青冷静工业风**：对标 Linear / Zed / Paseo，呼应 Sovrel 蓝青双轨图标，深浅双主题共享 `theme.css` 语义 Token。
 >

@@ -34,10 +34,24 @@ function WorkspaceBadges({
 }) {
   const { t } = useT();
   const { runningCount, approvalCount, unreadCount, sessionCount } = node.status;
-  const showCount = runningCount === 0 && approvalCount === 0 && sessionCount > 0;
+  const swarmActiveCount = node.sessions.reduce(
+    (sum, session) => sum + (session.swarmSummary?.activeCount ?? 0),
+    0,
+  );
+  const showCount =
+    runningCount === 0 && approvalCount === 0 && swarmActiveCount === 0 && sessionCount > 0;
 
   return (
     <span className="paseo-workspace__badges">
+      {swarmActiveCount > 0 ? (
+        <span
+          className="paseo-badge paseo-badge--swarm"
+          title={t('swarm.badge.workspaceActive', { count: swarmActiveCount })}
+          aria-label={t('swarm.badge.workspaceActive', { count: swarmActiveCount })}
+        >
+          {swarmActiveCount}
+        </span>
+      ) : null}
       {runningCount > 0 ? (
         <span
           className="paseo-badge paseo-badge--running"

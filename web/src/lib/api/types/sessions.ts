@@ -7,6 +7,7 @@ import type {
 } from '../../../../../server/src/contracts.js';
 import type { SessionUsage } from '../../../../../server/src/sessions.js';
 import type { ToolCallInfo } from '../../../../../server/src/sessions.js';
+import type { AgySwarmSummary } from './contracts';
 import type { HostKind } from './hosts';
 
 export interface SessionFailure {
@@ -90,6 +91,7 @@ export interface SessionSummary {
   internal?: boolean;
   conversationId?: string;
   forkOrigin?: ConversationForkOrigin | null;
+  swarmSummary?: AgySwarmSummary | null;
 }
 
 export interface MediaRef {

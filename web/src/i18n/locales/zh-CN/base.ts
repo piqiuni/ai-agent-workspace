@@ -5,6 +5,7 @@ import { composer } from './composer';
 import { console } from './console';
 import { rail } from './rail';
 import { shell } from './shell';
+import { swarm } from './swarm';
 import { workspace } from './workspace';
 
 export const zhCNBase: Partial<Catalog> = {
@@ -14,5 +15,6 @@ export const zhCNBase: Partial<Catalog> = {
   ...auth,
   ...rail,
   ...shell,
+  ...swarm,
   ...workspace,
 };

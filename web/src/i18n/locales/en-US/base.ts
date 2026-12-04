@@ -5,6 +5,7 @@ import { composer } from './composer';
 import { console } from './console';
 import { rail } from './rail';
 import { shell } from './shell';
+import { swarm } from './swarm';
 import { workspace } from './workspace';
 
 export const enUSBase: Partial<Catalog> = {
@@ -14,5 +15,6 @@ export const enUSBase: Partial<Catalog> = {
   ...auth,
   ...rail,
   ...shell,
+  ...swarm,
   ...workspace,
 };

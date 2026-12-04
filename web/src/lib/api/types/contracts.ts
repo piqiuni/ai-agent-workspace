@@ -70,4 +70,17 @@ export type {
   DelegationQueueProjection,
   DelegationQueueState,
   DelegationState,
+  AgySwarmBoardMessage,
+  AgySwarmMember,
+  AgySwarmMemberState,
+  AgySwarmPlan,
+  AgySwarmPlanStep,
+  AgySwarmPlanStepStatus,
+  AgySwarmSnapshot,
+  AgySwarmSummary,
+  AgySwarmUpdateEvent,
 } from '../../../../../server/src/contracts.js';
+export type {
+  AgySwarmQueryOptions,
+  AgySwarmResponse,
+} from '../../../../../server/src/agySwarm/contracts.js';

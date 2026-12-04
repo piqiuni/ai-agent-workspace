@@ -1444,11 +1444,29 @@ form. Every route is authenticated and scoped to the host owner.
 
 | Method | Path | Query / body | Response |
 | --- | --- | --- | --- |
-| GET | `/api/hosts/:id/agy/conversations` | `search`, `refresh=1`, `internal=1`, `empty=1` | `{ conversations: [AgyConversation], warning }` |
+| GET | `/api/hosts/:id/agy/conversations` | `search`, `refresh=1`, `internal=1`, `empty=1` | `{ conversations: [AgyConversation], warning }` (each row may include `swarmSummary?: AgySwarmSummary \| null`) |
 | GET | `/api/hosts/:id/agy/conversations/:cid` | - | `{ session, turns }` |
-| GET | `/api/hosts/:id/agy/conversations/:cid/stream` | SSE | `meta / snapshot / item / turn / status / warning` |
+| GET | `/api/hosts/:id/agy/conversations/:cid/swarm` | `sinceSeq` (`>=0`, default `0`), `limit` (`1..100`, default `50`), `includePlan` (`0\|1`, default `1`), `refresh` (`0\|1`, default `0`) | `{ swarm: AgySwarmSnapshot \| null, warning: string \| null }` |
+| GET | `/api/hosts/:id/agy/conversations/:cid/stream` | SSE | `meta / snapshot / item / turn / status / warning / swarm_update` |
 | POST | `/api/hosts/:id/agy/conversations/:cid/messages` | `{ text }` | `{ ok, mode: "start" }` |
 | POST | `/api/hosts/:id/agy/conversations/:cid/interrupt` | - | `{ ok }` |
+
+### AGY Swarm read-only visibility (`#35`)
+
+`GET /api/hosts/:id/agy/conversations/:cid/swarm` exposes a strictly read-only,
+firewall-bounded snapshot (`AgySwarmSnapshot`) of an AGY conversation's Swarm
+roster, plan steps, and shared message board. Non-Swarm conversations return
+`200 OK` with `{ swarm: null, warning: null }` instead of 404 noise. Invalid
+conversation IDs or query parameters return `400 validation_failed`; disabled
+hosts return `409 conflict`; offline/unreachable agents return `502`.
+
+When an AGY conversation SSE stream (`GET /api/hosts/:id/agy/conversations/:cid/stream`)
+is open and a Swarm exists, the server emits an initial `swarm_update` event
+(`AgySwarmUpdateEvent`) and pushes incremental updates whenever the Swarm
+revision changes (rate-limited to `>= 1000ms` with at most 20 `boardDelta`
+messages per event). All Swarm payloads pass through the output firewall
+(bounded member/message/plan sizes, 128 KiB snapshot cap, local path and secret
+redaction) and never expose write operations.
 
 The Windows agent keeps one `agy --conversation <id> --input-format stream-json
 --output-format stream-json` process per open conversation. `step_update`

@@ -7,6 +7,9 @@ import {
   type SetStateAction,
 } from 'react';
 import {
+  type AgySwarmSnapshot,
+  type AgySwarmSummary,
+  type AgySwarmUpdateEvent,
   type ApprovalDecision,
   type ApprovalEvent,
   type Host,
@@ -52,6 +55,11 @@ export interface UseSecondarySplitSessionOptions {
     sessionId: string,
     status: SessionStatus,
   ) => void;
+  patchSessionSwarmSummary?: (
+    hostId: string,
+    sessionId: string,
+    swarmSummary: AgySwarmSummary | null,
+  ) => void;
   setRunningStarts: Dispatch<SetStateAction<Map<string, number | null>>>;
   setError: Dispatch<SetStateAction<string>>;
 }
@@ -67,6 +75,8 @@ export interface SecondarySplitSessionState {
   store: TranscriptStore;
   structure: TurnView[];
   approvals: ApprovalEvent[];
+  swarmEvent: AgySwarmUpdateEvent | null;
+  swarmSnapshot: AgySwarmSnapshot | null;
   sessionLoading: boolean;
   approvalBusyId: string | null;
   decideApproval: (
@@ -89,6 +99,7 @@ export function useSecondarySplitSession({
   markIndexedSessionRead,
   patchSessionSummary,
   patchSessionStatus,
+  patchSessionSwarmSummary,
   setRunningStarts,
   setError,
 }: UseSecondarySplitSessionOptions): SecondarySplitSessionState {
@@ -149,6 +160,7 @@ export function useSecondarySplitSession({
     markIndexedSessionRead,
     patchSessionSummary,
     patchSessionStatus,
+    patchSessionSwarmSummary,
     setSession,
     setRunningStarts,
     setError,
@@ -173,6 +185,8 @@ export function useSecondarySplitSession({
     store,
     structure: stream.structure,
     approvals: stream.approvals,
+    swarmEvent: stream.swarmEvent,
+    swarmSnapshot: stream.swarmSnapshot,
     sessionLoading: stream.sessionLoading,
     approvalBusyId,
     decideApproval,
@@ -185,6 +199,7 @@ export interface SecondarySplitPaneProps {
   showActivity: boolean;
   openLocalFile: (path: string) => void;
   openMedia: (media: MediaRef) => void;
+  onOpenSwarm?: () => void;
   onCloseTab: (tabId: string) => void;
 }
 
@@ -197,6 +212,7 @@ export function SecondarySplitPane({
   showActivity,
   openLocalFile,
   openMedia,
+  onOpenSwarm,
   onCloseTab,
 }: SecondarySplitPaneProps) {
   const { t } = useT();
@@ -293,6 +309,7 @@ export function SecondarySplitPane({
       showActivity={showActivity && !secondary.selectedClaude}
       onOpenFile={openLocalFile}
       onOpenMedia={openMedia}
+      onOpenSwarm={onOpenSwarm}
     />
   );
 }
@@ -318,6 +335,11 @@ export interface UseConsoleSplitStageOptions {
     hostId: string,
     sessionId: string,
     status: SessionStatus,
+  ) => void;
+  patchSessionSwarmSummary?: (
+    hostId: string,
+    sessionId: string,
+    swarmSummary: AgySwarmSummary | null,
   ) => void;
   setRunningStarts: Dispatch<SetStateAction<Map<string, number | null>>>;
   setError: Dispatch<SetStateAction<string>>;
@@ -352,6 +374,7 @@ export function useConsoleSplitStage({
   markIndexedSessionRead,
   patchSessionSummary,
   patchSessionStatus,
+  patchSessionSwarmSummary,
   setRunningStarts,
   setError,
 }: UseConsoleSplitStageOptions): ConsoleSplitStageController {
@@ -393,6 +416,7 @@ export function useConsoleSplitStage({
     markIndexedSessionRead,
     patchSessionSummary,
     patchSessionStatus,
+    patchSessionSwarmSummary,
     setRunningStarts,
     setError,
   });

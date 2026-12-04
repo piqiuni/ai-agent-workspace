@@ -142,6 +142,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     markIndexedSessionRead,
     patchSessionStatus,
     patchSessionSummary,
+    patchSessionSwarmSummary,
   } = useSessionIndexWriter({ setSessionsByHost });
 
   const allManagedWorkspaces = useMemo(
@@ -230,13 +231,14 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     markIndexedSessionRead,
     patchSessionSummary,
     patchSessionStatus,
+    patchSessionSwarmSummary,
     setSession,
     setRunningStarts,
     setError,
   });
   const {
-    structure, approvals, acpUsage, acpConfigOptions, sessionLoading,
-    claudeCapability, claudeDetail, claudeSetup, removeApproval,
+    structure, approvals, acpUsage, acpConfigOptions, swarmEvent, swarmSnapshot,
+    sessionLoading, claudeCapability, claudeDetail, claudeSetup, removeApproval,
     reloadClaudeCapability, setAcpConfigOptions, setClaudeSetup,
   } = sessionStream;
   const { approvalBusyId, acpConfigBusy, decideApproval, updateAcpConfig } = useSessionActions({
@@ -314,7 +316,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     userId: user.id, workspaceTabs, tabItems, hosts, services, tabSessionsByHost,
     streamRetryKey, modalOpen, shortcutsEnabled: activeActivity === 'sessions',
     markReadSession, markIndexedSessionRead, patchSessionSummary, patchSessionStatus,
-    setRunningStarts, setError,
+    patchSessionSwarmSummary, setRunningStarts, setError,
   });
   const currentService = activeServiceFor({ activeTab, services });
 
@@ -460,6 +462,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const inboxLabel = attentionCount
     ? t('common.label.approvalInboxCount', { count: attentionCount })
     : t('common.label.approvalInbox');
+  const openSwarmInspector = () => { setPanelMode('worker'); setArtifactOpen(true); };
   const openInbox = () => { setDrawerOpen(false); setInboxOpen(true); };
   const openSettings = () => { setDrawerOpen(false); setSettingsOpen(true); };
   const activeRegistration = activities.find((entry) => entry.id === activeActivity) ?? null;
@@ -651,6 +654,8 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
               showActivity={showActivity}
               openLocalFile={openLocalFile}
               openMedia={openMedia}
+              swarmSnapshot={swarmSnapshot}
+              onOpenSwarm={openSwarmInspector}
               acpUsage={acpUsage}
               acpConfigOptions={acpConfigOptions}
               acpConfigBusy={acpConfigBusy}
@@ -677,6 +682,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
                 showActivity={showActivity}
                 openLocalFile={openLocalFile}
                 openMedia={openMedia}
+                onOpenSwarm={openSwarmInspector}
                 onCloseTab={closeWorkspaceTab}
               />
             ) : null
@@ -708,6 +714,9 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         approvalBusyId={inspectorFollowsSecondary ? secondarySplit.approvalBusyId : approvalBusyId}
         decideApproval={inspectorFollowsSecondary ? secondarySplit.decideApproval : decideApproval}
         selectSession={selectSession}
+        swarmSnapshot={inspectorFollowsSecondary ? secondarySplit.swarmSnapshot : swarmSnapshot}
+        swarmEvent={inspectorFollowsSecondary ? secondarySplit.swarmEvent : swarmEvent}
+        hostSessions={inspectorHostId ? (tabSessionsByHost.get(inspectorHostId) ?? []) : []}
         terminalHandoff={terminalHandoff}
         onHandoffPasted={() => setTerminalHandoff(null)}
       />

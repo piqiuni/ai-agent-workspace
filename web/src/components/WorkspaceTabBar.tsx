@@ -24,6 +24,7 @@ export interface WorkspaceTabItem {
   running: boolean;
   approval: boolean;
   dormant: boolean;
+  swarmActiveCount?: number;
 }
 
 export interface WorkspaceTabBarProps {
@@ -156,6 +157,15 @@ export function WorkspaceTabBar({
                   >
                     <KindGlyph kind={item.kind} size={14} />
                     <span className="workspace-tab-menu__title">{item.title}</span>
+                    {(item.swarmActiveCount ?? 0) > 0 ? (
+                      <span
+                        className="workspace-tab__swarm"
+                        title={t('swarm.badge.tabActive', { count: item.swarmActiveCount ?? 0 })}
+                        aria-label={t('swarm.badge.tabActive', { count: item.swarmActiveCount ?? 0 })}
+                      >
+                        {item.swarmActiveCount}
+                      </span>
+                    ) : null}
                     <span
                       className={`workspace-tab__dot${
                         item.approval
@@ -220,6 +230,15 @@ export function WorkspaceTabBar({
                 >
                   <KindGlyph kind={item.kind} />
                   <span className="workspace-tab__title">{item.title}</span>
+                  {(item.swarmActiveCount ?? 0) > 0 ? (
+                    <span
+                      className="workspace-tab__swarm"
+                      title={t('swarm.badge.tabActive', { count: item.swarmActiveCount ?? 0 })}
+                      aria-label={t('swarm.badge.tabActive', { count: item.swarmActiveCount ?? 0 })}
+                    >
+                      {item.swarmActiveCount}
+                    </span>
+                  ) : null}
                   <span
                     className={`workspace-tab__dot${
                       item.approval
