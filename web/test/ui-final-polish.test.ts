@@ -260,7 +260,7 @@ test('the shipped UI keeps one Settings entry and no duplicate approval icon', a
     );
     assert.deepEqual(
       labels.map((label) => label.text),
-      ['Hosts & CLIs', 'Projects', 'Appearance', 'Diagnostics', 'Security'],
+      ['Hosts & CLIs', 'Projects', 'MCP & Skills', 'Appearance', 'Diagnostics', 'Security'],
     );
     for (const label of labels) {
       assert.ok(

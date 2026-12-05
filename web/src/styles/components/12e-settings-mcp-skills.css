@@ -1,0 +1,569 @@
+/* Settings center: MCP servers & SKILL.md manager (strictly theme.css tokens, zero literal colors). */
+
+.mcp-skills-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.mcp-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.mcp-subtab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+.mcp-subtab:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.mcp-subtab--active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.mcp-tab-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.mcp-security-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+
+.mcp-security-banner svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent);
+}
+
+.mcp-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mcp-filter-pills {
+  flex: none;
+}
+
+.mcp-search-input {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.mcp-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.mcp-loading-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.mcp-server-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mcp-server-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  min-width: 0;
+}
+
+.mcp-server-card--disabled {
+  opacity: 0.72;
+  background: var(--surface-recessed);
+}
+
+.mcp-server-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mcp-server-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mcp-server-name {
+  color: var(--text);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.mcp-source-badge,
+.mcp-transport-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.mcp-source-badge--codex {
+  border-color: var(--provider-codex-border);
+  color: var(--provider-codex-text);
+}
+
+.mcp-source-badge--claude {
+  border-color: var(--provider-claude-border);
+  color: var(--provider-claude-text);
+}
+
+.mcp-server-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.mcp-danger-btn {
+  color: var(--danger-text);
+}
+
+.mcp-server-endpoint {
+  min-width: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-code);
+  overflow-x: auto;
+}
+
+.mcp-server-endpoint code {
+  color: var(--text-soft);
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+  word-break: break-all;
+}
+
+.mcp-secret-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.mcp-secret-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mcp-secret-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--text-soft);
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+  max-width: 100%;
+}
+
+.mcp-secret-chip--header {
+  border-color: var(--accent-border);
+}
+
+.mcp-secret-mask {
+  color: var(--faint);
+}
+
+.mcp-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.mcp-chip-remove:hover {
+  color: var(--danger-text);
+}
+
+.mcp-muted-note {
+  color: var(--faint);
+  font-size: var(--fs-xs);
+}
+
+.mcp-form-card,
+.skill-editor-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  min-width: 0;
+}
+
+.mcp-form-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mcp-form-head h4 {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.mcp-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.mcp-checkbox-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  align-self: end;
+  min-height: 30px;
+  color: var(--text-soft);
+  font-size: var(--fs-sm);
+}
+
+.mcp-textarea {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  color: var(--text);
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.mcp-textarea:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.mcp-secret-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mcp-secret-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mcp-kv-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 6px;
+}
+
+.mcp-kv-row input {
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  color: var(--text);
+  font-size: var(--fs-xs);
+}
+
+.mcp-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.skill-workspace-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.skill-workspace-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.skills-split {
+  display: grid;
+  grid-template-columns: minmax(220px, 290px) minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+
+.skills-list-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.skills-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.skill-list-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  min-width: 0;
+}
+
+.skill-list-card:hover {
+  border-color: var(--line-strong);
+  background: var(--hover);
+}
+
+.skill-list-card--active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.skill-list-card--disabled {
+  opacity: 0.7;
+}
+
+.skill-list-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.skill-list-name {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skill-state-pill {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+}
+
+.skill-state-pill--on {
+  border-color: var(--ok-border);
+  color: var(--ok);
+}
+
+.skill-state-pill--off {
+  border-color: var(--disabled-border);
+  color: var(--disabled-text);
+}
+
+.skill-list-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.skill-list-id {
+  font-family: var(--mono-font);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skill-list-desc {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.skill-editor-empty {
+  align-items: center;
+  justify-content: center;
+  min-height: 220px;
+}
+
+.skill-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.skill-detail-title-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.skill-detail-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.skill-detail-title-row h4 {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.skill-detail-desc {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.skill-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.skill-editor-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.skill-size-meter {
+  color: var(--faint);
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+}
+
+.skill-size-meter--over {
+  color: var(--danger-text);
+  font-weight: 600;
+}
+
+.skill-edit-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.skill-markdown-preview {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-code);
+  color: var(--text-soft);
+  font-family: var(--mono-font);
+  font-size: var(--fs-code);
+  line-height: var(--code-line-height, 1.55);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 440px;
+  overflow-y: auto;
+}
+
+@media (max-width: 767px) {
+  .mcp-form-grid,
+  .skills-split,
+  .mcp-kv-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -4,6 +4,7 @@ import { common } from './common';
 import { composer } from './composer';
 import { console } from './console';
 import { dialogs } from './dialogs';
+import { mcpSkills } from './mcpSkills';
 import { onboarding } from './onboarding';
 import { rail } from './rail';
 import { sessionRelations } from './sessionRelations';
@@ -29,6 +30,7 @@ export const enUS: Catalog = {
   ...workspace,
   ...wp11Sync,
   ...settings,
+  ...mcpSkills,
 };
 
 export default enUS;

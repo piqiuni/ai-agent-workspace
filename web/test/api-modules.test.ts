@@ -21,8 +21,13 @@ import type {
   DelegationPlanRecord,
   Host,
   HostConfigInventory,
+  McpListResponse,
+  McpServerView,
   MemoryIndexResponse,
   OwnerSecretBundleSummary,
+  SkillDetail,
+  SkillsListResponse,
+  SkillSummary,
   PluginCatalogEntry,
   PluginDeleteResponse,
   PluginInstallRequest,
@@ -49,6 +54,7 @@ import { authApi } from '../src/lib/api/auth';
 import { devicesApi } from '../src/lib/api/devices';
 import { delegationsApi } from '../src/lib/api/delegations';
 import { hostsApi } from '../src/lib/api/hosts';
+import { mcpSkillsApi } from '../src/lib/api/mcpSkills';
 import { mediaApi } from '../src/lib/api/media';
 import { memoryApi } from '../src/lib/api/memory';
 import { pluginsApi } from '../src/lib/api/plugins';
@@ -81,6 +87,8 @@ const EXPECTED_METHODS = [
   'deleteHost', 'probeHost', 'hostTelemetry', 'hostConfigInventory',
   'hostProviderAuth', 'refreshHostProviderAuth',
   'hostRecommendations', 'providerCapabilities', 'probeProvider', 'sshConfigHosts',
+  'mcpServers', 'upsertMcpServer', 'deleteMcpServer',
+  'skills', 'skill', 'upsertSkill', 'deleteSkill',
   'services', 'createService', 'deleteService',
   'listTasks', 'taskOperations', 'sessionFailures', 'sessionActivity', 'sessions', 'indexedSessions',
   'mentionIndex', 'resolveMention', 'updateSessionState', 'agyConversations',
@@ -112,6 +120,7 @@ const MODULES = {
   devices: devicesApi,
   delegations: delegationsApi,
   hosts: hostsApi,
+  mcpSkills: mcpSkillsApi,
   media: mediaApi,
   memory: memoryApi,
   plugins: pluginsApi,
@@ -166,6 +175,11 @@ test('barrel keeps the hub client, errors, and stream URL helpers', () => {
 test('barrel still exports the domain types', () => {
   type Surface = [
     Host,
+    McpListResponse,
+    McpServerView,
+    SkillSummary,
+    SkillDetail,
+    SkillsListResponse,
     SessionSummary,
     AgySwarmSummary,
     AgySwarmSnapshot,

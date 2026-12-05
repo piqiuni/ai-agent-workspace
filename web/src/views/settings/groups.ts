@@ -1,6 +1,12 @@
 import type { MessageKey } from '../../i18n/types';
 
-export type SettingsGroupId = 'hosts' | 'projects' | 'general' | 'diagnostics' | 'security';
+export type SettingsGroupId =
+  | 'hosts'
+  | 'projects'
+  | 'mcp-skills'
+  | 'general'
+  | 'diagnostics'
+  | 'security';
 
 export interface SettingsGroupDefinition {
   id: SettingsGroupId;
@@ -22,6 +28,12 @@ export const SETTINGS_GROUPS: readonly SettingsGroupDefinition[] = [
     labelKey: 'settings.group.projects',
     meta: '1',
     sections: ['projects-workspaces'],
+  },
+  {
+    id: 'mcp-skills',
+    labelKey: 'settings.group.mcpSkills',
+    meta: '2',
+    sections: ['mcp-servers', 'skills-manager'],
   },
   {
     id: 'general',

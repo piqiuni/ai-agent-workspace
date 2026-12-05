@@ -40,12 +40,16 @@ import { usageApi } from './api/usage';
 import { workersApi } from './api/workers';
 
 type DevicesApi = typeof import('./api/devices').devicesApi;
+type McpSkillsApi = typeof import('./api/mcpSkills').mcpSkillsApi;
 type ProfilesApi = typeof import('./api/profiles').profilesApi;
 
 // Device pairing is settings-only. Keep the public barrel stable while loading
 // its endpoints and implementation only when the lazy settings UI calls them.
 const loadDevicesApi = async (): Promise<DevicesApi> =>
   (await import('./api/devices')).devicesApi;
+
+const loadMcpSkillsApi = async (): Promise<McpSkillsApi> =>
+  (await import('./api/mcpSkills')).mcpSkillsApi;
 
 const loadProfilesApi = async (): Promise<ProfilesApi> =>
   (await import('./api/profiles')).profilesApi;
@@ -88,9 +92,27 @@ const lazyProfilesApi: ProfilesApi = {
     loadProfilesApi().then((profiles) => profiles.secretBundle(...args)),
 };
 
+const lazyMcpSkillsApi: McpSkillsApi = {
+  mcpServers: (...args) =>
+    loadMcpSkillsApi().then((mcpSkills) => mcpSkills.mcpServers(...args)),
+  upsertMcpServer: (...args) =>
+    loadMcpSkillsApi().then((mcpSkills) => mcpSkills.upsertMcpServer(...args)),
+  deleteMcpServer: (...args) =>
+    loadMcpSkillsApi().then((mcpSkills) => mcpSkills.deleteMcpServer(...args)),
+  skills: (...args) =>
+    loadMcpSkillsApi().then((mcpSkills) => mcpSkills.skills(...args)),
+  skill: (...args) =>
+    loadMcpSkillsApi().then((mcpSkills) => mcpSkills.skill(...args)),
+  upsertSkill: (...args) =>
+    loadMcpSkillsApi().then((mcpSkills) => mcpSkills.upsertSkill(...args)),
+  deleteSkill: (...args) =>
+    loadMcpSkillsApi().then((mcpSkills) => mcpSkills.deleteSkill(...args)),
+};
+
 export const api = {
   ...authApi,
   ...lazyDevicesApi,
+  ...lazyMcpSkillsApi,
   ...lazyProfilesApi,
   ...delegationsApi,
   ...hostsApi,

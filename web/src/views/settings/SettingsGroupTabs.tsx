@@ -1,4 +1,5 @@
 import {
+  Blocks,
   FolderKanban,
   Server,
   ShieldCheck,
@@ -14,6 +15,7 @@ import '../../i18n/settingsCatalogs';
 const GROUP_ICONS: Record<SettingsGroupId, LucideIcon> = {
   hosts: Server,
   projects: FolderKanban,
+  'mcp-skills': Blocks,
   general: SlidersHorizontal,
   diagnostics: Wrench,
   security: ShieldCheck,
