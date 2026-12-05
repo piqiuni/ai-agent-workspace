@@ -40,7 +40,7 @@ export const USAGE_SESSION_SORTS: readonly UsageSessionSort[] = [
 
 export const USAGE_SORT_DIRS: readonly UsageSortDir[] = ["asc", "desc"];
 
-export const USAGE_PARSER_VERSION = 2;
+export const USAGE_PARSER_VERSION = 3;
 
 export interface UsageTimeZone {
   offsetMinutes: number;

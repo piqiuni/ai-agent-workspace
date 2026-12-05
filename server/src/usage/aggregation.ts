@@ -604,9 +604,11 @@ export function buildUsageSessionDetail(
       if (upserts.length > 0) upsertUsageLedgerAndQuotas(userId, upserts, [], now);
       contextWindow = { used: acp.usage.used, peakUsed: acp.usage.used, size: acp.usage.size };
     } else if (host.config.kind === "local") {
-      const providerHint: "claude-code" | "codex" = sessionId.startsWith("claude:")
+      const providerHint: "claude-code" | "agy" | "codex" = sessionId.startsWith("claude:")
         ? "claude-code"
-        : "codex";
+        : sessionId.startsWith("agy:")
+          ? "agy"
+          : "codex";
       const live = findLocalSessionLiveDetail(host, providerHint, sessionId);
       if (live) {
         upsertUsageLedgerAndQuotas(userId, [live.upsert], live.quota ? [live.quota] : [], now);

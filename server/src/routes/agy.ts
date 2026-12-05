@@ -30,6 +30,7 @@ import {
   startAcpPrompt,
   subscribeAcpState,
 } from "../providers/acp.js";
+import { recordSpeedEvent } from "../usage/speedTracker.js";
 
 export const agyRouter = express.Router();
 
@@ -257,6 +258,16 @@ agyRouter.get(
       if (res.writableEnded || res.destroyed) return;
       nextId += 1;
       res.write(`id: ${nextId}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      if (event === "status" || event === "delta" || event === "item") {
+        const rec = data && typeof data === "object" ? (data as Record<string, unknown>) : null;
+        const textChunk = typeof rec?.delta === "string" ? rec.delta : typeof rec?.text === "string" ? rec.text : "";
+        recordSpeedEvent({
+          userId: context.userId, hostId: context.host!.id, hostName: context.host!.config.name,
+          provider: "agy", sessionId: `agy:${state.conversationId}`,
+          deltaOutputTokens: textChunk ? Math.max(1, Math.ceil(textChunk.length / 4)) : 0,
+          active: event === "status" ? rec?.status === "running" : state.running,
+        });
+      }
     };
     const unsubscribe = subscribeAgyState(state, send);
     send("meta", { session: state.session });
@@ -301,13 +312,14 @@ agyRouter.post(
         res.status(404).json({ error: "AGY conversation not found", code: "not_found" });
         return;
       }
-      bareAgyId(cid);
+      const bareId = bareAgyId(cid);
       const result = await sendAgyMessage(
         context.userId,
         context.host,
         cid,
         text,
       );
+      recordSpeedEvent({ userId: context.userId, hostId: context.host.id, hostName: context.host.config.name, provider: "agy", sessionId: `agy:${bareId}`, active: true });
       res.json(result);
     } catch (error) {
       const message = (error as Error).message;
@@ -332,12 +344,13 @@ agyRouter.post(
         res.status(404).json({ error: "AGY conversation not found", code: "not_found" });
         return;
       }
-      bareAgyId(cid);
+      const bareId = bareAgyId(cid);
       const result = await interruptAgyConversation(
         context.userId,
         context.host,
         cid,
       );
+      recordSpeedEvent({ userId: context.userId, hostId: context.host.id, hostName: context.host.config.name, provider: "agy", sessionId: `agy:${bareId}`, active: false });
       res.json(result);
     } catch (error) {
       res.status(502).json({ error: (error as Error).message });

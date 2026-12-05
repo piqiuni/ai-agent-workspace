@@ -38,6 +38,9 @@ const { QuotaRemainingBar } = await import(
 const { UsageAnalyticsView } = await import(
   '../src/views/usage/UsageAnalyticsView'
 );
+const { AgentSpeedPanel } = await import(
+  '../src/views/usage/AgentSpeedPanel'
+);
 const { SessionUsageInspectorCard } = await import(
   '../src/components/SessionUsageInspectorCard'
 );
@@ -699,6 +702,8 @@ test('UsageAnalyticsView renders KPIs, honest pricing, charts, host/session dril
   assert.match(html, /data-testid="usage-stacked-chart"/);
   assert.match(html, /data-chart-mode-btn="bar"/);
   assert.match(html, /data-chart-mode-btn="area"/);
+  assert.match(html, /viewBox="0 0 1120 300"/);
+  assert.match(html, /data-bar-ratio="0\.72"/);
   assert.match(html, /Asia\/Shanghai/);
   assert.match(html, /data-testid="usage-chart-legend"/);
   assert.match(html, /data-usage-models-count="2"/);
@@ -706,6 +711,75 @@ test('UsageAnalyticsView renders KPIs, honest pricing, charts, host/session dril
   assert.match(html, /data-unpriced-card-model="custom-unlisted-model"/);
   assert.match(html, /usage-provider-badge--codex/);
   assert.match(html, /usage-provider-badge--agy/);
+  assert.match(html, /data-testid="agent-speed-panel"/);
+});
+
+test('AgentSpeedPanel renders standby mode clearly and live concurrency/TPS/waveform across hosts including AGY', () => {
+  setLocale('zh-CN');
+  const standbyHtml = renderToStaticMarkup(
+    createElement(AgentSpeedPanel, {
+      autoLoad: false,
+      initialSpeed: null,
+    }),
+  );
+  assert.match(standbyHtml, /data-testid="agent-speed-panel"[^>]*data-speed-active="false"/);
+  assert.match(standbyHtml, /0 并发 · 待命/);
+  assert.match(standbyHtml, /data-testid="agent-speed-panel-sparkline"/);
+  assert.match(standbyHtml, /data-testid="agent-speed-panel-standby"/);
+
+  setLocale('en-US');
+  const activeHtml = renderToStaticMarkup(
+    createElement(AgentSpeedPanel, {
+      autoLoad: false,
+      initialSpeed: {
+        generatedAt: NOW,
+        activeConcurrency: 3,
+        currentTps: 68.4,
+        peakTps60s: 112.0,
+        avgTps60s: 44.2,
+        outputTokens60s: 3_600,
+        totalTokens60s: 9_200,
+        slowdownDetected: false,
+        slowdownReason: null,
+        sparkline: Array.from({ length: 12 }, (_, i) => ({
+          ts: NOW - (12 - i) * 5_000,
+          tps: (i + 1) * 8,
+          tokens: (i + 1) * 40,
+          concurrency: i >= 9 ? 3 : 1,
+        })),
+        byHost: [
+          {
+            hostId: 'host-local',
+            hostName: 'Local Workstation',
+            activeConcurrency: 3,
+            currentTps: 68.4,
+            outputTokens60s: 3_600,
+            totalTokens60s: 9_200,
+            providers: ['codex', 'agy'],
+          },
+        ],
+        activeSessions: [
+          {
+            hostId: 'host-local',
+            hostName: 'Local Workstation',
+            provider: 'agy',
+            sessionId: 'agy:757e22f4-e4f3-4f0c-a014-5240b9faec48',
+            model: 'gemini-4-neon-high',
+            active: true,
+            currentTps: 41.2,
+            outputTokens60s: 2_100,
+            totalTokens60s: 5_000,
+            lastEventAt: NOW - 500,
+          },
+        ],
+      },
+    }),
+  );
+  assert.match(activeHtml, /data-testid="agent-speed-panel"[^>]*data-speed-active="true"/);
+  assert.match(activeHtml, /3 active · 68\.4 tok\/s/);
+  assert.match(activeHtml, /112 tok\/s/);
+  assert.match(activeHtml, /gemini-4-neon-high/);
+  assert.match(activeHtml, /usage-provider-badge--agy/);
 });
 
 test('AgentSpeedPill renders idle/active TPS, slowdown badge, sparkline, host breakdown, and mounts in WorkspaceHeader', async () => {
@@ -947,6 +1021,7 @@ test('ActivityCanvasHost lazy-loads UsageAnalyticsView and usage CSS/files satis
   const usageViewFiles = [
     'views/usage/usageFormat.ts',
     'views/usage/usageAutoSync.ts',
+    'views/usage/AgentSpeedPanel.tsx',
     'views/usage/QuotaRemainingBar.tsx',
     'views/usage/UsageStackedChart.tsx',
     'views/usage/UsageChartsSection.tsx',
@@ -957,7 +1032,8 @@ test('ActivityCanvasHost lazy-loads UsageAnalyticsView and usage CSS/files satis
   ];
   for (const rel of usageViewFiles) {
     const lines = fs.readFileSync(path.join(webSrc, rel), 'utf8').split(/\r?\n/).length;
-    assert.ok(lines <= 500, `${rel} must stay <= 500 lines (got ${lines})`);
+    const maxLines = rel === 'views/usage/AgentSpeedPanel.tsx' ? 300 : 500;
+    assert.ok(lines <= maxLines, `${rel} must stay <= ${maxLines} lines (got ${lines})`);
   }
 
   const ownedFiles = [

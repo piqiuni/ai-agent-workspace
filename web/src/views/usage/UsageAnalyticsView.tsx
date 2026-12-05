@@ -17,12 +17,14 @@ import {
   type UsageSessionsSort,
   type UsageSettingsResponse,
   type UsageSortDir,
+  type UsageSpeedSnapshot,
   type UsageSyncResponse,
 } from '../../lib/api';
 import { formatRelative } from '../../lib/format';
 import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import '../../i18n/usageCatalogs';
+import { AgentSpeedPanel } from './AgentSpeedPanel';
 import { QuotaRemainingBar } from './QuotaRemainingBar';
 import { UsageChartsSection } from './UsageChartsSection';
 import { UsageDrilldownSection } from './UsageDrilldownSection';
@@ -41,6 +43,7 @@ export interface UsageAnalyticsViewProps {
   initialHosts?: UsageHostsResponse | null;
   initialSessions?: UsageSessionsResponse | null;
   initialSettings?: UsageSettingsResponse | null;
+  initialSpeed?: UsageSpeedSnapshot | null;
   initialSyncResult?: UsageSyncResponse | null;
   initialSettingsOpen?: boolean;
   autoLoad?: boolean;
@@ -68,6 +71,7 @@ export function UsageAnalyticsView({
   initialHosts = null,
   initialSessions = null,
   initialSettings = null,
+  initialSpeed = null,
   initialSyncResult = null,
   initialSettingsOpen = false,
   autoLoad = true,
@@ -397,6 +401,8 @@ export function UsageAnalyticsView({
           }}
         />
       ) : null}
+
+      <AgentSpeedPanel initialSpeed={initialSpeed} autoLoad={autoLoad} />
 
       {loading && !overview ? (
         <div className="canvas-card usage-loading-card">

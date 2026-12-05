@@ -3,7 +3,6 @@ import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { isHarnessContextItem } from "../chatProjection.js";
-import { MAX_CANDIDATES, MAX_SCAN_ENTRIES } from "../claude/shared.js";
 import type { HostRow } from "../db/hosts.js";
 import { parseCodexRateLimits } from "../rollout.js";
 import type { CodexRateLimitsSnapshot } from "../sessions.js";
@@ -19,6 +18,8 @@ import {
 export const PARSER_VERSION = USAGE_PARSER_VERSION;
 
 const MAX_CODEX_WALK_DEPTH = 4;
+const MAX_LOCAL_CODEX_FILES = 2000;
+const MAX_LOCAL_CODEX_SCAN_ENTRIES = 12_000;
 const CODEX_CHUNK_BYTES = 64 * 1024;
 const MAX_CODEX_SCAN_BYTES = 64 * 1024 * 1024;
 const CODEX_OVERFLOW_HEAD_BYTES = 64 * 1024;
@@ -488,7 +489,11 @@ function walkCodexRolloutFiles(rootDir: string): DiscoveredFile[] {
   let scanned = 0;
 
   const walk = (dir: string, depth: number): void => {
-    if (depth > MAX_CODEX_WALK_DEPTH || scanned >= MAX_SCAN_ENTRIES || files.length >= MAX_CANDIDATES) {
+    if (
+      depth > MAX_CODEX_WALK_DEPTH ||
+      scanned >= MAX_LOCAL_CODEX_SCAN_ENTRIES ||
+      files.length >= MAX_LOCAL_CODEX_FILES
+    ) {
       return;
     }
     let handle: fs.Dir;
@@ -498,7 +503,7 @@ function walkCodexRolloutFiles(rootDir: string): DiscoveredFile[] {
       return;
     }
     try {
-      while (scanned < MAX_SCAN_ENTRIES && files.length < MAX_CANDIDATES) {
+      while (scanned < MAX_LOCAL_CODEX_SCAN_ENTRIES && files.length < MAX_LOCAL_CODEX_FILES) {
         const entry = handle.readSync();
         if (!entry) break;
         scanned += 1;
@@ -528,6 +533,7 @@ function walkCodexRolloutFiles(rootDir: string): DiscoveredFile[] {
   };
 
   walk(rootDir, 0);
+  files.sort((a, b) => b.mtimeMs - a.mtimeMs);
   return files;
 }
 
