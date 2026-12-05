@@ -154,6 +154,10 @@ export function AgentSpeedPill({
         title={t('usage.speed.title')}
         onClick={() => setOpen((cur) => !cur)}
       >
+        <span
+          className={`agent-speed-pill__dot${isActive ? ' is-active' : ''}${slowdown ? ' is-slowdown' : ''}`}
+          aria-hidden="true"
+        />
         <Zap size={12} aria-hidden="true" className="agent-speed-pill__icon" />
         <span className="agent-speed-pill__text">{pillLabel}</span>
       </button>

@@ -268,6 +268,46 @@ export function recalculateUsageLedgerForUser(
   });
 }
 
+/** Re-evaluate `unpriced` rows with a model so newly added pricing rules apply on sync. */
+export function repriceUnpricedLedgerForUser(userId: string, now = Date.now()): number {
+  return inImmediateTransaction(() => {
+    const rows = db
+      .prepare(
+        `SELECT host_id, provider, session_id, model, input_tokens, cached_input_tokens, cache_write_tokens, output_tokens
+         FROM session_usage_ledger
+         WHERE user_id = ? AND cost_source = 'unpriced' AND model IS NOT NULL AND TRIM(model) != ''`,
+      )
+      .all(userId) as Array<Record<string, unknown>>;
+    if (rows.length === 0) return 0;
+    const { settings } = getUsageSettings(userId);
+    const { prices: remotePrices } = getRemotePricingCache(userId, settings.remotePricingUrl);
+    const updateStmt = db.prepare(
+      `UPDATE session_usage_ledger SET estimated_cost_usd = ?, cost_source = ?
+       WHERE user_id = ? AND host_id = ? AND provider = ? AND session_id = ?`,
+    );
+    let updated = 0;
+    for (const row of rows) {
+      const cost = computeSessionCost({
+        provider: String(row.provider) as UsageProviderId,
+        model: String(row.model),
+        inputTokens: toNonNegInt(row.input_tokens),
+        cachedInputTokens: toNonNegInt(row.cached_input_tokens),
+        cacheWriteTokens: toNonNegInt(row.cache_write_tokens),
+        outputTokens: toNonNegInt(row.output_tokens),
+        nativeCostUsd: null,
+        pricingOverrides: settings.pricingOverrides,
+        modelAliases: settings.modelAliases,
+        remotePrices,
+      });
+      if (cost.costSource === "unpriced") continue;
+      updateStmt.run(cost.estimatedCostUsd, cost.costSource, userId, String(row.host_id), String(row.provider), String(row.session_id));
+      updated += 1;
+    }
+    if (updated > 0) rebuildDailyBucketsInTx(userId, now);
+    return updated;
+  });
+}
+
 export function listUnpricedModelsForUser(userId: string): string[] {
   const rows = db
     .prepare(

@@ -29,6 +29,7 @@ const {
 } = await import("../src/usage/remotePricing.js");
 const {
   listLedgerRowsForUser,
+  repriceUnpricedLedgerForUser,
   saveUsageSettingsAndRecalculate,
   upsertUsageLedgerAndQuotas,
 } = await import("../src/usage/store.js");
@@ -48,7 +49,7 @@ const host = dbMod.insertHost(user.id, "host-pricing", {
 });
 
 test("Pricing matching priority: override exact -> override longest prefix -> builtin exact -> builtin prefix -> unpriced", () => {
-  assert.equal(DEFAULT_PRICING_CATALOG.length, 21);
+  assert.equal(DEFAULT_PRICING_CATALOG.length, 40);
 
   const overrides = {
     "claude-sonnet-4": { inputPer1M: 9, cachedInputPer1M: 0.9, cacheWritePer1M: 10, outputPer1M: 30 },
@@ -533,6 +534,77 @@ test("Fuzzy model normalization matches self-deploy, spacing, and provider-prefi
   const safe = resolveModelPrice("o300-custom", {}, {});
   assert.equal(safe.source, "none");
   assert.equal(safe.price, null);
+});
+
+test("Built-in DeepSeek, GPT-6, Claude 5, and Gemini 4 baselines eliminate unpriced frontier/self-deploy models while respecting overrides & remote priority", () => {
+  const expectedBuiltins: Array<[string, string]> = [
+    ["deepseek-v4.1-flash", "deepseek-v4.1-flash"],
+    ["deepseek v4.1flash self-deploy", "deepseek-v4.1-flash"],
+    ["deepseek-v4", "deepseek-v4"],
+    ["deepseek-v3", "deepseek-v3"],
+    ["deepseek-r1", "deepseek-r1"],
+    ["deepseek-chat", "deepseek-chat"],
+    ["deepseek-reasoner", "deepseek-reasoner"],
+    ["gpt-6.2-sol", "gpt-6.2-sol"],
+    ["gpt-6.1-sol", "gpt-6.1-sol"],
+    ["gpt-6.2-astra", "gpt-6.2-astra"],
+    ["gpt-6-preview", "gpt-6"],
+    ["claude-opus-5-5", "claude-opus-5-5"],
+    ["claude-opus-5.5", "claude-opus-5-5"],
+    ["claude-sonnet-5-5", "claude-sonnet-5-5"],
+    ["claude-haiku-5-5", "claude-haiku-5-5"],
+    ["gemini-4-neon", "gemini-4-neon"],
+    ["gemini-4-neon-high", "gemini-4-neon-high"],
+    ["gemini-4-argon", "gemini-4-argon"],
+    ["gemini-4-hydrogen", "gemini-4-hydrogen"],
+    ["gemini-4-hydrogen-tiered-high", "gemini-4-hydrogen"],
+    ["gemini-4-carbon-high", "gemini-4-carbon"],
+    ["gemini-3.8-flash", "gemini-3.8-flash"],
+  ];
+
+  for (const [modelName, expectedRule] of expectedBuiltins) {
+    const resolved = resolveModelPrice(modelName, {}, {});
+    assert.equal(resolved.source, "builtin", `expected builtin match for ${modelName}`);
+    assert.equal(resolved.matchedRule, expectedRule, `unexpected matchedRule for ${modelName}`);
+    assert.ok((resolved.price?.inputPer1M ?? 0) > 0);
+  }
+
+  // AGY disjoint uncached input token math (input_tokens is uncached, cache_read_tokens is cached)
+  assert.equal(computeUncachedInputTokens("agy", 10_000, 40_000), 10_000);
+  assert.equal(computeCacheHitRate("agy", 10_000, 40_000, 0), 0.8);
+  const agyCost = computeSessionCost({
+    provider: "agy",
+    model: "gemini-4-neon-high",
+    inputTokens: 1_000_000,
+    cachedInputTokens: 2_000_000,
+    cacheWriteTokens: 0,
+    outputTokens: 100_000,
+    nativeCostUsd: null,
+    pricingOverrides: {},
+  });
+  // 1M * 2.5 + 2M * 0.625 + 0.1M * 15 = 2.5 + 1.25 + 1.5 = 5.25
+  assert.equal(agyCost.costSource, "estimated");
+  assert.equal(agyCost.estimatedCostUsd, 5.25);
+
+  // repriceUnpricedLedgerForUser repairs legacy unpriced DeepSeek rows while keeping unknown models unpriced
+  const now = Date.parse("2026-12-05T14:00:00.000Z");
+  dbMod.db
+    .prepare(
+      `INSERT INTO session_usage_ledger (
+        user_id, host_id, provider, session_id, host_name, workspace_path, title, model, models_json,
+        parser_version, turn_count, input_tokens, cached_input_tokens, cache_write_tokens,
+        output_tokens, reasoning_tokens, total_tokens, native_cost_usd, estimated_cost_usd,
+        cost_source, started_at, last_activity_at, source_mtime_ms, source_size, synced_at
+      ) VALUES (?, ?, 'codex', 'legacy-ds-1', 'Pricing Host', 'app', 'Legacy DS', 'deepseek v4.1flash self-deploy',
+        '["deepseek v4.1flash self-deploy"]', 2, 2, 1000000, 0, 0, 500000, 0, 1500000, NULL, NULL,
+        'unpriced', ?, ?, ?, 100, ?)`,
+    )
+    .run(user.id, host.id, now - 60_000, now, now, now);
+  const repriced = repriceUnpricedLedgerForUser(user.id, now + 500);
+  assert.equal(repriced, 1);
+  const dsRow = listLedgerRowsForUser(user.id).find((r) => r.sessionId === "legacy-ds-1");
+  assert.equal(dsRow?.costSource, "estimated");
+  assert.equal(dsRow?.estimatedCostUsd, 0.28); // 1M*0.14 + 0.5M*0.28
 });
 
 test.after(() => {

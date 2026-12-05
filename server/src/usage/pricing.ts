@@ -2,6 +2,11 @@ import path from "node:path";
 import { clipSwarmText, redactSwarmText } from "../agySwarm/firewall.js";
 import { validateRemotePricingUrl } from "./remotePricing.js";
 import {
+  BUILTIN_FAMILY_FALLBACKS,
+  BUILTIN_PRICE_MAP,
+  DEFAULT_PRICING_CATALOG,
+} from "./pricingBuiltin.js";
+import {
   USAGE_PROVIDERS,
   type UsageBillingMode,
   type UsageBudgetLimit,
@@ -12,6 +17,8 @@ import {
   type UsageUserSettings,
 } from "./types.js";
 
+export { DEFAULT_PRICING_CATALOG };
+
 const MAX_PRICING_OVERRIDES = 128;
 const MAX_MODEL_ALIASES = 128;
 const MAX_MODEL_KEY_LEN = 128;
@@ -19,55 +26,6 @@ const MAX_PRICE_PER_1M = 10_000;
 const MAX_ALIAS_HOPS = 3;
 const SUBSCRIPTION_PLAN_RE = /^(?:plus|pro|team|enterprise|business|edu|chatgpt|max)/i;
 const PROVIDER_SET = new Set<string>(USAGE_PROVIDERS);
-
-const catalogEntry = (
-  model: string,
-  provider: UsageProviderId,
-  inputPer1M: number,
-  cachedInputPer1M: number,
-  cacheWritePer1M: number,
-  outputPer1M: number,
-): UsagePricingCatalogEntry => ({
-  model,
-  provider,
-  price: { inputPer1M, cachedInputPer1M, cacheWritePer1M, outputPer1M },
-});
-
-/**
- * ADR 0028 §2.5: Built-in baseline pricing catalog (USD per 1M tokens).
- * Read-only reference exposed via `GET /api/usage/settings`; users can override
- * any model key losslessly via `pricingOverrides`.
- */
-export const DEFAULT_PRICING_CATALOG: readonly UsagePricingCatalogEntry[] = [
-  // OpenAI / Codex
-  catalogEntry("gpt-5.2", "codex", 1.75, 0.175, 0, 14),
-  catalogEntry("gpt-5.1", "codex", 1.25, 0.125, 0, 10),
-  catalogEntry("gpt-5", "codex", 1.25, 0.125, 0, 10),
-  catalogEntry("gpt-5-codex", "codex", 1.25, 0.125, 0, 10),
-  catalogEntry("gpt-5-mini", "codex", 0.25, 0.025, 0, 2),
-  catalogEntry("gpt-5-nano", "codex", 0.05, 0.005, 0, 0.4),
-  catalogEntry("o3", "codex", 2, 0.5, 0, 8),
-  catalogEntry("o4-mini", "codex", 1.1, 0.275, 0, 4.4),
-  catalogEntry("gpt-4.1", "codex", 2, 0.5, 0, 8),
-  catalogEntry("gpt-4.1-mini", "codex", 0.4, 0.1, 0, 1.6),
-  catalogEntry("gpt-4o", "codex", 2.5, 1.25, 0, 10),
-  // Anthropic / Claude
-  catalogEntry("claude-opus-4-1", "claude-code", 15, 1.5, 18.75, 75),
-  catalogEntry("claude-opus-4", "claude-code", 15, 1.5, 18.75, 75),
-  catalogEntry("claude-sonnet-4-5", "claude-code", 3, 0.3, 3.75, 15),
-  catalogEntry("claude-sonnet-4", "claude-code", 3, 0.3, 3.75, 15),
-  catalogEntry("claude-3-7-sonnet", "claude-code", 3, 0.3, 3.75, 15),
-  catalogEntry("claude-3-5-sonnet", "claude-code", 3, 0.3, 3.75, 15),
-  catalogEntry("claude-haiku-4-5", "claude-code", 1, 0.1, 1.25, 5),
-  catalogEntry("claude-3-5-haiku", "claude-code", 0.8, 0.08, 1, 4),
-  // Google / Gemini
-  catalogEntry("gemini-2.5-pro", "agy", 1.25, 0.3125, 0, 10),
-  catalogEntry("gemini-2.5-flash", "agy", 0.3, 0.075, 0, 2.5),
-];
-
-const BUILTIN_PRICE_MAP = new Map<string, UsageModelPrice>(
-  DEFAULT_PRICING_CATALOG.map((entry) => [entry.model.toLowerCase(), entry.price]),
-);
 
 export function defaultUsageBudgetLimit(): UsageBudgetLimit {
   return { monthlyUsdLimit: null, monthlyTokenLimit: null, warnThresholdPercent: 80 };
@@ -344,7 +302,7 @@ function normalizePriceEntries(
 }
 
 const DEPLOY_SUFFIX_RE =
-  /(?:[-_\s]+(?:self[-_\s]*deploy(?:ed)?|local|proxy|relay|vllm|ollama|sglang|latest))+$/i;
+  /(?:[-_\s]+(?:self[-_\s]*deploy(?:ed)?|self[-_\s]*host(?:ed)?|local|proxy|relay|vllm|ollama|sglang|latest|preview|exp|beta))+$/i;
 const DATE_SUFFIX_RE = /[-_@](?:20\d{6}|20\d{2}-\d{2}-\d{2})$/;
 const MODEL_PROVIDER_PREFIX_RE =
   /^(?:openai|anthropic|google|gemini|deepseek|xai|openrouter|azure|bedrock|vertex_ai|mistral|groq)\//i;
@@ -369,6 +327,8 @@ export function normalizeModelCandidates(rawModel: string): string[] {
     add(hyphenated.replace(DEPLOY_SUFFIX_RE, ""));
     add(noDeploy.replace(DATE_SUFFIX_RE, ""));
     add(hyphenated.replace(DATE_SUFFIX_RE, ""));
+    add(noDeploy.replace(/(\d)\.(\d)/g, "$1-$2"));
+    add(noDeploy.replace(/(\d)-(\d)/g, "$1.$2"));
   }
   return [...seen];
 }
@@ -474,7 +434,9 @@ export function resolveModelPrice(
           price: aliasRemote.price,
         };
       }
-      const aliasBuiltin = matchPriceMap(current, BUILTIN_PRICE_MAP);
+      const aliasBuiltin =
+        matchPriceMap(current, BUILTIN_PRICE_MAP) ??
+        matchPriceMap(current, BUILTIN_FAMILY_FALLBACKS);
       if (aliasBuiltin) {
         return {
           matchedRule: `${firstAliasKey} -> ${aliasBuiltin.key}`,
@@ -490,7 +452,9 @@ export function resolveModelPrice(
     return { matchedRule: remoteMatch.key, source: "remote", price: remoteMatch.price };
   }
 
-  const builtinMatch = matchPriceMap(normalized, BUILTIN_PRICE_MAP);
+  const builtinMatch =
+    matchPriceMap(normalized, BUILTIN_PRICE_MAP) ??
+    matchPriceMap(normalized, BUILTIN_FAMILY_FALLBACKS);
   if (builtinMatch) {
     return { matchedRule: builtinMatch.key, source: "builtin", price: builtinMatch.price };
   }
@@ -500,7 +464,7 @@ export function resolveModelPrice(
 
 /**
  * ADR 0028 §2.5 cross-provider input token normalization:
- * - Claude Code (Anthropic): `input_tokens` is uncached only (disjoint from cached/cacheWrite)
+ * - Claude Code (Anthropic) & AGY (Antigravity transcript): `input_tokens` is uncached only (disjoint from cached/cacheWrite)
  * - Codex (OpenAI) & others: `input_tokens` includes `cached_input_tokens`
  */
 export function computeUncachedInputTokens(
@@ -510,7 +474,7 @@ export function computeUncachedInputTokens(
 ): number {
   const safeInput = Math.max(0, Math.round(inputTokens));
   const safeCached = Math.max(0, Math.round(cachedInputTokens));
-  if (provider === "claude-code") return safeInput;
+  if (provider === "claude-code" || provider === "agy") return safeInput;
   return Math.max(0, safeInput - safeCached);
 }
 

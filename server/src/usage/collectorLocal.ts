@@ -20,6 +20,13 @@ import {
   resolveLocalCodexHome,
   type ParsedCodexRolloutUsage,
 } from "./collectorCodex.js";
+import {
+  collectLocalAgyUsage,
+  findLocalAgyLiveDetail,
+  parseAgyTranscriptText,
+  resolveLocalAgyBrainDir,
+  type ParsedAgyTranscriptUsage,
+} from "./collectorAgy.js";
 import type {
   HostCollectionResult,
   UsageCursorMap,
@@ -28,10 +35,15 @@ import type {
 } from "./types.js";
 
 export {
+  collectLocalAgyUsage,
   collectLocalCodexUsage,
+  findLocalAgyLiveDetail,
+  parseAgyTranscriptText,
   parseCodexRolloutUsageText,
   PARSER_VERSION,
+  resolveLocalAgyBrainDir,
   resolveLocalCodexHome,
+  type ParsedAgyTranscriptUsage,
   type ParsedCodexRolloutUsage,
 };
 
@@ -420,7 +432,7 @@ export function collectDelegationUsage(
 
 export function findLocalSessionLiveDetail(
   host: HostRow,
-  provider: "codex" | "claude-code",
+  provider: "codex" | "claude-code" | "agy",
   sessionId: string,
 ): {
   upsert: UsageLedgerUpsert;
@@ -429,6 +441,9 @@ export function findLocalSessionLiveDetail(
 } | null {
   if (provider === "codex") {
     return findLocalCodexLiveDetail(host, sessionId);
+  }
+  if (provider === "agy") {
+    return findLocalAgyLiveDetail(host, sessionId);
   }
 
   const nativeId = sessionId.startsWith("claude:") ? sessionId.slice("claude:".length) : sessionId;

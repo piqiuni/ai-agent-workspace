@@ -11,12 +11,15 @@ const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "sovrel-usage-api-"));
 const dataDir = path.join(tempRoot, "hub-data");
 const codexHomeA = path.join(tempRoot, "codex-a");
 const claudeHomeA = path.join(tempRoot, "claude-a");
+const agyBrainA = path.join(tempRoot, "agy-brain-a");
 fs.mkdirSync(dataDir, { recursive: true });
 fs.mkdirSync(path.join(codexHomeA, "sessions", "2026", "12", "05"), { recursive: true });
 fs.mkdirSync(path.join(claudeHomeA, "projects", "proj-a"), { recursive: true });
+fs.mkdirSync(agyBrainA, { recursive: true });
 
 process.env.CODEX_HUB_DATA = dataDir;
 process.env.CODEX_HUB_SECRET = "usage-api-test-secret";
+process.env.ANTIGRAVITY_BRAIN_DIR = agyBrainA;
 
 const dbMod = await import("../src/db.js");
 const authMod = await import("../src/auth.js");
@@ -378,7 +381,7 @@ test("End-to-end /api/usage/* lifecycle, validation, tenant isolation, zero path
       defaultPricing: unknown[];
       updatedAt: number | null;
     };
-    assert.equal(settingsPayload.defaultPricing.length, 21);
+    assert.equal(settingsPayload.defaultPricing.length, 40);
 
     const badSettings = await fetch(`${base}/api/usage/settings`, {
       method: "PUT",

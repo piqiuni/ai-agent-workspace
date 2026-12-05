@@ -27,17 +27,33 @@ interface SeriesEntry {
 }
 
 const MAX_NAMED_SERIES = 11;
-const SVG_W = 680;
-const SVG_H = 210;
-const PAD_L = 52;
-const PAD_R = 14;
-const PAD_T = 14;
-const PAD_B = 26;
+const SVG_W = 1120;
+const SVG_H = 300;
+const PAD_L = 60;
+const PAD_R = 18;
+const PAD_T = 18;
+const PAD_B = 30;
 const PLOT_W = SVG_W - PAD_L - PAD_R;
 const PLOT_H = SVG_H - PAD_T - PAD_B;
 
 function shortDayLabel(day: string): string {
   return day.length >= 10 ? day.slice(5) : day;
+}
+
+function topRoundedBarPath(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): string {
+  const rad = Math.max(0, Math.min(r, w / 2, h));
+  const x2 = x + w;
+  const y2 = y + h;
+  if (rad < 0.5) {
+    return `M ${x} ${y} H ${x2} V ${y2} H ${x} Z`;
+  }
+  return `M ${x} ${y2} V ${y + rad} Q ${x} ${y} ${x + rad} ${y} H ${x2 - rad} Q ${x2} ${y} ${x2} ${y + rad} V ${y2} Z`;
 }
 
 export function UsageStackedChart({
@@ -144,7 +160,9 @@ export function UsageStackedChart({
   const yTicks = [0, 0.25, 0.5, 0.75, 1];
   const count = daily.length;
   const stepX = count > 0 ? PLOT_W / count : PLOT_W;
-  const barW = Math.max(6, Math.min(34, stepX * 0.64));
+  const barFillRatio = count <= 7 ? 0.72 : count <= 14 ? 0.7 : 0.68;
+  const barW =
+    count > 0 ? Math.max(12, Math.min(180, stepX * barFillRatio)) : 32;
   const areaX = (idx: number): number =>
     count <= 1
       ? PAD_L + PLOT_W / 2
@@ -278,6 +296,8 @@ export function UsageStackedChart({
             viewBox={`0 0 ${SVG_W} ${SVG_H}`}
             role="img"
             aria-label={t('usage.chart.distributionTitle', { total: headlineTotal })}
+            data-bar-ratio={barFillRatio.toFixed(2)}
+            data-bar-width={barW.toFixed(1)}
           >
             {yTicks.map((ratio) => {
               const y = PAD_T + PLOT_H * (1 - ratio);
@@ -285,7 +305,7 @@ export function UsageStackedChart({
               return (
                 <g key={ratio}>
                   <line
-                    className="usage-grid-line"
+                    className={ratio === 0 ? 'usage-axis-base' : 'usage-grid-line'}
                     x1={PAD_L}
                     x2={SVG_W - PAD_R}
                     y1={y}
@@ -293,8 +313,8 @@ export function UsageStackedChart({
                   />
                   <text
                     className="usage-axis-text"
-                    x={PAD_L - 6}
-                    y={y + 3}
+                    x={PAD_L - 8}
+                    y={y + 4}
                     textAnchor="end"
                   >
                     {ratio === 0 ? '0' : formatVal(tickVal)}
@@ -333,6 +353,23 @@ export function UsageStackedChart({
                         const yTop = yCoord(acc);
                         const h = Math.max(1.5, yBot - yTop);
                         const isTop = sIdx === activeSlices.length - 1;
+                        const titleText = `${day} · ${slice.model}: ${
+                          metric === 'cost'
+                            ? formatUsd(slice.val)
+                            : `${formatTokensFull(slice.val)} tokens`
+                        }`;
+                        if (isTop) {
+                          const radius = Math.min(5, barW * 0.18, h * 0.45);
+                          return (
+                            <path
+                              key={slice.model}
+                              className={`usage-series-fill--${slice.colorIdx}`}
+                              d={topRoundedBarPath(cx, yTop, barW, h, radius)}
+                            >
+                              <title>{titleText}</title>
+                            </path>
+                          );
+                        }
                         return (
                           <rect
                             key={slice.model}
@@ -341,13 +378,8 @@ export function UsageStackedChart({
                             y={yTop}
                             width={barW}
                             height={h}
-                            rx={isTop ? 2.5 : 0}
                           >
-                            <title>{`${day} · ${slice.model}: ${
-                              metric === 'cost'
-                                ? formatUsd(slice.val)
-                                : `${formatTokensFull(slice.val)} tokens`
-                            }`}</title>
+                            <title>{titleText}</title>
                           </rect>
                         );
                       })}

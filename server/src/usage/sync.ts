@@ -3,6 +3,7 @@ import type { AcpSessionState } from "../providers/acp/sessionStore.js";
 import {
   collectAcpUsageForHost,
   collectDelegationUsage,
+  collectLocalAgyUsage,
   collectLocalClaudeUsage,
   collectLocalCodexUsage,
 } from "./collectorLocal.js";
@@ -16,6 +17,7 @@ import { sanitizeUsageText } from "./pricing.js";
 import {
   getHostSessionCursors,
   listUserSessionIdsForDedup,
+  repriceUnpricedLedgerForUser,
   upsertUsageLedgerAndQuotas,
 } from "./store.js";
 import {
@@ -94,12 +96,25 @@ async function runUserUsageSync(
     if (host.config.kind === "local") {
       const codexCursors = getHostSessionCursors(userId, host.id, "codex");
       const claudeCursors = getHostSessionCursors(userId, host.id, "claude-code");
+      const agyCursors = getHostSessionCursors(userId, host.id, "agy");
       const codexRes = collectLocalCodexUsage(host, codexCursors);
       const claudeRes = collectLocalClaudeUsage(host, claudeCursors);
-      allSessions.push(...codexRes.sessions, ...claudeRes.sessions);
-      allQuotas.push(...codexRes.quotas, ...claudeRes.quotas);
-      skippedUnchanged += codexRes.skippedUnchanged + claudeRes.skippedUnchanged;
-      warnings.push(...codexRes.warnings, ...claudeRes.warnings);
+      const agyRes = collectLocalAgyUsage(host, agyCursors);
+      // Preserve nativeCostUsd if an ACP session overlaps a local AGY transcript
+      const acpNativeById = new Map(
+        acpUpserts
+          .filter((u) => u.nativeCostUsd !== null)
+          .map((u) => [u.sessionId, u.nativeCostUsd]),
+      );
+      const mergedAgy = agyRes.sessions.map((item) => {
+        const nativeCost = acpNativeById.get(item.sessionId);
+        return nativeCost !== undefined ? { ...item, nativeCostUsd: nativeCost } : item;
+      });
+      allSessions.push(...codexRes.sessions, ...claudeRes.sessions, ...mergedAgy);
+      allQuotas.push(...codexRes.quotas, ...claudeRes.quotas, ...agyRes.quotas);
+      skippedUnchanged +=
+        codexRes.skippedUnchanged + claudeRes.skippedUnchanged + agyRes.skippedUnchanged;
+      warnings.push(...codexRes.warnings, ...claudeRes.warnings, ...agyRes.warnings);
       syncedHosts += 1;
       continue;
     }
@@ -149,10 +164,11 @@ async function runUserUsageSync(
   }
 
   const { updatedSessions } = upsertUsageLedgerAndQuotas(userId, allSessions, allQuotas, now);
+  const repriced = repriceUnpricedLedgerForUser(userId, now);
 
   return {
     syncedHosts,
-    updatedSessions,
+    updatedSessions: updatedSessions + repriced,
     skippedUnchanged,
     syncedAt: now,
     warnings,

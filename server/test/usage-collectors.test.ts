@@ -22,8 +22,12 @@ const { extractClaudeUsageFromText } = await import("../src/claude/usage.js");
 const {
   collectAcpUsageForHost,
   collectDelegationUsage,
+  collectLocalAgyUsage,
   collectLocalClaudeUsage,
   collectLocalCodexUsage,
+  findLocalAgyLiveDetail,
+  PARSER_VERSION,
+  resolveLocalAgyBrainDir,
 } = await import("../src/usage/collectorLocal.js");
 const {
   collectRemoteSshUsage,
@@ -872,20 +876,211 @@ test("PARSER_VERSION=2 forces rescan of legacy parser_version=1 or NULL-model ro
   assert.equal(rescan.sessions.length, 1);
   assert.equal(rescan.sessions[0]?.model, "gpt-5.2");
   assert.deepEqual(rescan.sessions[0]?.models, ["gpt-5.2"]);
-  assert.equal(rescan.sessions[0]?.parserVersion, 2);
+  assert.equal(rescan.sessions[0]?.parserVersion, PARSER_VERSION);
 
   upsertUsageLedgerAndQuotas(user.id, rescan.sessions, rescan.quotas, mtimeMs + 1000);
   const rowsAfter = listLedgerRowsForUser(user.id, { hostId: host.id });
   assert.equal(rowsAfter[0]?.model, "gpt-5.2");
-  assert.equal(rowsAfter[0]?.parserVersion, 2);
+  assert.equal(rowsAfter[0]?.parserVersion, PARSER_VERSION);
   assert.deepEqual(rowsAfter[0]?.models, ["gpt-5.2"]);
 
-  // Subsequent pass now skips unchanged v2 file
+  // Subsequent pass now skips unchanged v3 file
   const cursorsAfter = getHostSessionCursors(user.id, host.id, "codex");
   assert.deepEqual(cursorsAfter[sid], [mtimeMs, stat.size]);
   const pass3 = collectLocalCodexUsage(host, cursorsAfter);
   assert.equal(pass3.sessions.length, 0);
   assert.equal(pass3.skippedUnchanged, 1);
+});
+
+test("Local AGY collector parses transcript.jsonl, enforces lstat/realpath symlink fence, redacts titles, and uses mtime/size cursors", () => {
+  const brainDir = path.join(tempRoot, "agy-brain");
+  const convId = "757e22f4-e4f3-4f0c-a014-5240b9faec48";
+  const swarmConvId = "00bc6257-f455-4dd4-8ddc-c762ff789ac3";
+  const logsDir = path.join(brainDir, convId, ".system_generated", "logs");
+  const swarmLogsDir = path.join(brainDir, swarmConvId, ".system_generated", "logs");
+  fs.mkdirSync(logsDir, { recursive: true });
+  fs.mkdirSync(swarmLogsDir, { recursive: true });
+
+  const transcriptPath = path.join(logsDir, "transcript.jsonl");
+  fs.writeFileSync(
+    transcriptPath,
+    [
+      JSON.stringify({
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        status: "DONE",
+        created_at: "2026-12-05T10:00:00Z",
+        content:
+          "<USER_REQUEST>Optimize usage charts in C:\\Users\\secret\\private\\repo with sk-proj-secret1234567890\nSecond line must never leak into title</USER_REQUEST>",
+      }),
+      JSON.stringify({
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: "2026-12-05T10:00:12Z",
+        model: "gemini-4-neon-high",
+        input_tokens: 18_000,
+        cache_read_tokens: 0,
+        output_tokens: 600,
+      }),
+      JSON.stringify({
+        step_index: 2,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: "2026-12-05T10:02:30Z",
+        model: "gemini-4-hydrogen-tiered-high",
+        input_tokens: 9_000,
+        cache_read_tokens: 18_000,
+        output_tokens: 1_200,
+      }),
+    ].join("\n") + "\n",
+  );
+
+  const swarmTranscriptPath = path.join(swarmLogsDir, "transcript.jsonl");
+  fs.writeFileSync(
+    swarmTranscriptPath,
+    [
+      JSON.stringify({
+        step_index: 0,
+        source: "SYSTEM",
+        type: "SYSTEM_MESSAGE",
+        status: "DONE",
+        created_at: "2026-12-05T11:00:00Z",
+        content:
+          "You have just started. Your assignment (recorded on the board as #445 for @w11-usage-agy-speed):\nSecret brief body",
+      }),
+      JSON.stringify({
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: "2026-12-05T11:01:00Z",
+        model: "gemini-4-carbon-high",
+        input_tokens: 10_000,
+        cache_read_tokens: 5_000,
+        output_tokens: 500,
+      }),
+    ].join("\n") + "\n",
+  );
+
+  // Symlink escape attempt outside brainDir must be rejected
+  const outsideFile = path.join(tempRoot, "outside-secret.jsonl");
+  fs.writeFileSync(
+    outsideFile,
+    JSON.stringify({
+      step_index: 0,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      created_at: "2026-12-05T12:00:00Z",
+      model: "gemini-4-neon",
+      input_tokens: 99_999,
+      cache_read_tokens: 0,
+      output_tokens: 1_000,
+    }) + "\n",
+  );
+  const escapeLogsDir = path.join(brainDir, "escaped-conv", ".system_generated", "logs");
+  fs.mkdirSync(escapeLogsDir, { recursive: true });
+  try {
+    fs.symlinkSync(outsideFile, path.join(escapeLogsDir, "transcript.jsonl"));
+  } catch {
+    /* Windows without developer mode may disallow file symlinks; skip symlink creation only if OS blocks it */
+  }
+
+  // Env resolution check
+  const prevBrain = process.env.ANTIGRAVITY_BRAIN_DIR;
+  const prevAgyHome = process.env.AGY_HOME;
+  try {
+    process.env.ANTIGRAVITY_BRAIN_DIR = brainDir;
+    assert.equal(resolveLocalAgyBrainDir(), brainDir);
+    delete process.env.ANTIGRAVITY_BRAIN_DIR;
+    process.env.AGY_HOME = tempRoot;
+    assert.equal(resolveLocalAgyBrainDir(), tempRoot);
+  } finally {
+    if (prevBrain === undefined) delete process.env.ANTIGRAVITY_BRAIN_DIR;
+    else process.env.ANTIGRAVITY_BRAIN_DIR = prevBrain;
+    if (prevAgyHome === undefined) delete process.env.AGY_HOME;
+    else process.env.AGY_HOME = prevAgyHome;
+  }
+
+  const agyHost = dbMod.insertHost(user.id, "host-local-agy", {
+    name: "Local AGY Box",
+    kind: "local",
+    enabled: true,
+  });
+
+  // Pass 1: ingests the two legitimate conversations, never the symlink escape
+  const pass1 = collectLocalAgyUsage(agyHost, {}, brainDir);
+  assert.equal(pass1.sessions.length, 2);
+  assert.equal(
+    pass1.sessions.some((s) => s.sessionId === "agy:escaped-conv"),
+    false,
+  );
+
+  const mainSess = pass1.sessions.find((s) => s.sessionId === `agy:${convId}`);
+  assert.ok(mainSess);
+  assert.equal(mainSess.provider, "agy");
+  assert.equal(mainSess.inputTokens, 27_000);
+  assert.equal(mainSess.cachedInputTokens, 18_000);
+  assert.equal(mainSess.outputTokens, 1_800);
+  assert.equal(mainSess.totalTokens, 46_800);
+  assert.equal(mainSess.turnCount, 2);
+  assert.equal(mainSess.model, "gemini-4-hydrogen-tiered-high");
+  assert.deepEqual(mainSess.models, ["gemini-4-neon-high", "gemini-4-hydrogen-tiered-high"]);
+  assert.equal(mainSess.startedAt, Date.parse("2026-12-05T10:00:00Z"));
+  assert.equal(mainSess.lastActivityAt, Date.parse("2026-12-05T10:02:30Z"));
+  assert.equal(mainSess.title.includes("C:\\Users\\secret"), false);
+  assert.equal(mainSess.title.includes("sk-proj-secret1234567890"), false);
+  assert.equal(mainSess.title.includes("Second line"), false);
+
+  const swarmSess = pass1.sessions.find((s) => s.sessionId === `agy:${swarmConvId}`);
+  assert.ok(swarmSess);
+  assert.equal(swarmSess.title, "AGY swarm · @w11-usage-agy-speed");
+  assert.equal(swarmSess.title.includes("Secret brief"), false);
+  assert.equal(swarmSess.totalTokens, 15_500);
+
+  // Persist into SQLite and verify cursor skip + pricing applied
+  upsertUsageLedgerAndQuotas(user.id, pass1.sessions, [], Date.parse("2026-12-05T12:00:00Z"));
+  const storedAgy = listLedgerRowsForUser(user.id, { hostId: agyHost.id, provider: "agy" });
+  assert.equal(storedAgy.length, 2);
+  for (const row of storedAgy) {
+    assert.equal(row.costSource, "estimated");
+    assert.ok((row.estimatedCostUsd ?? 0) > 0);
+  }
+
+  // Pass 2: unchanged files skipped via cursor
+  const agyCursors = getHostSessionCursors(user.id, agyHost.id, "agy");
+  const pass2 = collectLocalAgyUsage(agyHost, agyCursors, brainDir);
+  assert.equal(pass2.sessions.length, 0);
+  assert.equal(pass2.skippedUnchanged, 2);
+
+  // Pass 3: append new response -> file re-scanned incrementally
+  fs.appendFileSync(
+    transcriptPath,
+    JSON.stringify({
+      step_index: 3,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-05T10:04:00Z",
+      model: "gemini-4-neon-high",
+      input_tokens: 3_000,
+      cache_read_tokens: 27_000,
+      output_tokens: 400,
+    }) + "\n",
+  );
+  const pass3 = collectLocalAgyUsage(agyHost, agyCursors, brainDir);
+  assert.equal(pass3.sessions.length, 1);
+  assert.equal(pass3.skippedUnchanged, 1);
+  assert.equal(pass3.sessions[0]?.totalTokens, 77_200);
+  assert.equal(pass3.sessions[0]?.turnCount, 3);
+
+  // Live detail lookup
+  const live = findLocalAgyLiveDetail(agyHost, `agy:${convId}`, brainDir);
+  assert.ok(live);
+  assert.equal(live.upsert.totalTokens, 77_200);
 });
 
 test.after(() => {
