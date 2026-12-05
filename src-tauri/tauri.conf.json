@@ -42,10 +42,17 @@
     ],
     "windows": {
       "wix": {
-        "upgradeCode": "2718213F-6992-5E66-8172-10B33FFA5E34"
+        "upgradeCode": "2718213F-6992-5E66-8172-10B33FFA5E34",
+        "bannerPath": "icons/wix-banner.bmp",
+        "dialogImagePath": "icons/wix-dialog.bmp"
       },
       "nsis": {
-        "installMode": "perMachine"
+        "installMode": "perMachine",
+        "headerImage": "icons/nsis-header.bmp",
+        "sidebarImage": "icons/nsis-sidebar.bmp",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "installerHooks": "installer/sovrel-nsis-hooks.nsh"
       }
     },
     "android": {

@@ -3,6 +3,7 @@ import { common } from './common';
 import { composer } from './composer';
 import { console } from './console';
 import { dialogs } from './dialogs';
+import { onboarding } from './onboarding';
 import { rail } from './rail';
 import { sessionRelations } from './sessionRelations';
 import { settings } from './settings';
@@ -17,6 +18,7 @@ export const zhCN = {
   ...composer,
   ...console,
   ...dialogs,
+  ...onboarding,
   ...auth,
   ...rail,
   ...sessionRelations,

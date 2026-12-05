@@ -394,9 +394,9 @@ test("text fields redact embedded secrets and absolute local paths via output fi
   assert.equal(res.plugin.promptTemplates[0]?.prompt.includes("C:\\Users\\alice"), false);
 });
 
-test("all 4 built-in curated starter catalog manifests pass strict schema validation and <= 16 KiB", () => {
+test("all 8 built-in curated starter catalog manifests pass strict schema validation and <= 16 KiB", () => {
   const manifests = listStarterCatalogManifests();
-  assert.equal(manifests.length, 4);
+  assert.equal(manifests.length, 8);
   assert.deepEqual(
     manifests.map((m) => m.id),
     [...STARTER_CATALOG_IDS],
@@ -410,13 +410,24 @@ test("all 4 built-in curated starter catalog manifests pass strict schema valida
     assert.equal(validated.plugin?.schemaVersion, PLUGIN_SCHEMA_V2);
   }
 
-  const catalog = buildPluginCatalog(new Set(["incident-runbook", "swarm-ops-hud"]));
+  const catalog = buildPluginCatalog(new Set(["incident-runbook", "swarm-ops-hud", "security-audit-pack"]));
   const byId = new Map(catalog.map((entry) => [entry.id, entry]));
   assert.equal(byId.get("incident-runbook")?.installed, true);
   assert.equal(byId.get("pr-review-prompts")?.installed, false);
   assert.equal(byId.get("release-checklist")?.installed, false);
   assert.equal(byId.get("swarm-ops-hud")?.installed, true);
   assert.equal(byId.get("swarm-ops-hud")?.entrySlot, "collab");
+  assert.equal(byId.get("superpowers-tdd")?.installed, false);
+  assert.equal(byId.get("pair-coding-presets")?.installed, false);
+  assert.equal(byId.get("three-file-planning")?.installed, false);
+  assert.equal(byId.get("security-audit-pack")?.installed, true);
+
+  const securityPack = validatePluginManifest(byId.get("security-audit-pack")!.manifest);
+  assert.equal(securityPack.valid, true);
+  assert.ok(
+    securityPack.plugin?.statusWidgets.some((widget) => widget.source === "usage-summary"),
+    "security-audit-pack must include a usage-summary status widget",
+  );
 
   // Returned catalog manifests must be deep clones
   byId.get("incident-runbook")!.manifest.id = "mutated";

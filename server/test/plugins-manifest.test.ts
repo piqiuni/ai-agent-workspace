@@ -66,7 +66,7 @@ test("missing plugins directory returns empty list, v2 catalog, and does not aut
   assert.deepEqual(res.supportedSchemas, SUPPORTED_PLUGIN_SCHEMAS);
   assert.deepEqual(res.plugins, []);
   assert.deepEqual(res.diagnostics, []);
-  assert.equal(res.catalog.length, 4);
+  assert.equal(res.catalog.length, 8);
   assert.ok(res.catalog.every((entry) => entry.installed === false));
   assert.equal(fs.existsSync(path.join(emptyDataDir, "plugins")), false);
 });
@@ -294,7 +294,7 @@ test("GET /api/plugins requires auth, sends Cache-Control: no-store, and returns
       body.plugins.map((p) => p.id),
       ["route-plugin"],
     );
-    assert.equal(body.catalog.length, 4);
+    assert.equal(body.catalog.length, 8);
 
     const postAttempt = await fetch(`${base}/api/plugins`, {
       method: "POST",
@@ -313,6 +313,7 @@ test("static security audit: all plugin modules, routes, and CLI contain zero co
     { file: path.resolve(here, "../src/plugins/types.ts"), maxLines: 650 },
     { file: path.resolve(here, "../src/plugins/schema.ts"), maxLines: 650 },
     { file: path.resolve(here, "../src/plugins/starterCatalog.ts"), maxLines: 650 },
+    { file: path.resolve(here, "../src/plugins/starterCatalogData.ts"), maxLines: 650 },
     { file: path.resolve(here, "../src/plugins/manifestDiscovery.ts"), maxLines: 650 },
     { file: path.resolve(here, "../src/plugins/store.ts"), maxLines: 650 },
     { file: path.resolve(here, "../src/routes/plugins.ts"), maxLines: 650 },
