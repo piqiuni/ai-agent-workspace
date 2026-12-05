@@ -547,6 +547,10 @@ export function NodesRemoteView({
             </div>
           </header>
 
+          <p className="canvas-note" data-testid="nodes-web-services-intro">
+            {t('shell.nodes.services.intro')}
+          </p>
+
           {services.length === 0 ? (
             <p className="canvas-note">{t('shell.nodes.services.empty')}</p>
           ) : (

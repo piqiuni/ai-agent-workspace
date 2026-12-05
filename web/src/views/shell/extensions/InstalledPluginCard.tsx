@@ -16,7 +16,14 @@ import { Spinner } from '../../../components/ui';
 import { useT } from '../../../i18n/store';
 import {
   CAPABILITY_LABEL_KEYS,
-  QUICK_ACTION_KEYS,
+  localizePluginDescription,
+  localizePluginName,
+  localizePluginPanelSummary,
+  localizePluginQuickActionLabel,
+  localizePresetRole,
+  localizeStarterWidget,
+  localizeTargetProvider,
+  localizeTemplateCategory,
   WIDGET_SOURCE_LABEL_KEYS,
 } from './pluginLabels';
 
@@ -61,6 +68,13 @@ export function InstalledPluginCard({
     ? (plugin.links ?? []).filter((item) => isSafePluginExternalUrl(item.url))
     : [];
   const counts = countPluginContributions(plugin);
+  const localizedName = localizePluginName(plugin.id, plugin.displayName, t);
+  const localizedDesc = localizePluginDescription(plugin.id, plugin.description, t);
+  const localizedPanel = localizePluginPanelSummary(
+    plugin.id,
+    plugin.panelSummary ?? localizedDesc,
+    t,
+  );
 
   return (
     <article
@@ -74,7 +88,7 @@ export function InstalledPluginCard({
         <div className="plugin-manifest-card__identity">
           <div className="plugin-manifest-card__title-row">
             <span className="plugin-manifest-card__name">
-              {plugin.displayName}
+              {localizedName}
             </span>
             <code className="canvas-code">{plugin.id}</code>
             <span className="canvas-chip">v{plugin.version}</span>
@@ -90,7 +104,7 @@ export function InstalledPluginCard({
                 : t('shell.plugins.schemaV1')}
             </span>
           </div>
-          <p className="plugin-manifest-card__desc">{plugin.description}</p>
+          <p className="plugin-manifest-card__desc">{localizedDesc}</p>
         </div>
 
         <button
@@ -98,7 +112,7 @@ export function InstalledPluginCard({
           role="switch"
           aria-checked={enabled}
           aria-label={t('shell.plugins.enableToggle', {
-            name: plugin.displayName,
+            name: localizedName,
           })}
           className="plugin-switch"
           onClick={() => onToggleEnabled(plugin.id, !enabled)}
@@ -127,7 +141,7 @@ export function InstalledPluginCard({
 
       {enabled && plugin.capabilities.includes('readonly-panel') ? (
         <p className="plugin-manifest-card__panel">
-          {plugin.panelSummary ?? plugin.description}
+          {localizedPanel}
         </p>
       ) : null}
 
@@ -163,11 +177,13 @@ export function InstalledPluginCard({
                   <strong>{tpl.title}</strong>
                   <span className="canvas-chip">
                     {t('shell.plugins.targetProvider', {
-                      provider: tpl.targetProvider ?? 'any',
+                      provider: localizeTargetProvider(tpl.targetProvider, t),
                     })}
                   </span>
                   {tpl.category ? (
-                    <span className="canvas-chip">{tpl.category}</span>
+                    <span className="canvas-chip">
+                      {localizeTemplateCategory(tpl.category, t)}
+                    </span>
                   ) : null}
                 </div>
               ))}
@@ -185,7 +201,9 @@ export function InstalledPluginCard({
                 <div className="plugin-details-row" key={preset.id}>
                   <strong>{preset.title}</strong>
                   <span className="canvas-chip">
-                    {t('shell.plugins.presetRole', { role: preset.role })}
+                    {t('shell.plugins.presetRole', {
+                      role: localizePresetRole(preset.role, t),
+                    })}
                   </span>
                   <span className="canvas-chip">
                     {t('shell.plugins.presetChecks', {
@@ -204,14 +222,22 @@ export function InstalledPluginCard({
                   count: counts.widgets,
                 })}
               </div>
-              {(plugin.statusWidgets ?? []).map((widget) => (
-                <div className="plugin-details-row" key={widget.id}>
-                  <strong>{widget.title}</strong>
-                  <span className="canvas-chip canvas-chip--accent">
-                    {t(WIDGET_SOURCE_LABEL_KEYS[widget.source])}
-                  </span>
-                </div>
-              ))}
+              {(plugin.statusWidgets ?? []).map((widget) => {
+                const localizedWidget = localizeStarterWidget(
+                  widget.id,
+                  widget.title,
+                  widget.subtitle,
+                  t,
+                );
+                return (
+                  <div className="plugin-details-row" key={widget.id}>
+                    <strong>{localizedWidget.title}</strong>
+                    <span className="canvas-chip canvas-chip--accent">
+                      {t(WIDGET_SOURCE_LABEL_KEYS[widget.source])}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           ) : null}
 
@@ -256,7 +282,12 @@ export function InstalledPluginCard({
             >
               <ArrowUpRight size={12} aria-hidden="true" />
               <span>
-                {plugin.quickActionLabel ?? t(QUICK_ACTION_KEYS[quickAction])}
+                {localizePluginQuickActionLabel(
+                  plugin.id,
+                  quickAction,
+                  plugin.quickActionLabel,
+                  t,
+                )}
               </span>
             </button>
           ) : null}

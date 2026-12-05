@@ -24,7 +24,12 @@ import {
 } from '../../../lib/pluginContributions';
 import { Spinner } from '../../../components/ui';
 import { useT } from '../../../i18n/store';
-import { CAPABILITY_LABEL_KEYS, pluginErrorMessage } from './pluginLabels';
+import {
+  CAPABILITY_LABEL_KEYS,
+  localizePluginDescription,
+  localizePluginName,
+  pluginErrorMessage,
+} from './pluginLabels';
 
 export const PLUGIN_BUNDLE_SCHEMA = 'sovrel-plugin-bundle-v1' as const;
 const MAX_BUNDLE_IMPORT_ITEMS = 64;
@@ -147,7 +152,13 @@ export function CatalogStudioTab({
     try {
       const result = await api.installPlugin({ catalogId: entry.id, overwrite: entry.installed });
       await onInstalled();
-      setCatalogNotice(formatInstallNotice(result.plugin.displayName, result.plugin.id, result.overwritten));
+      setCatalogNotice(
+        formatInstallNotice(
+          localizePluginName(result.plugin.id, result.plugin.displayName, t),
+          result.plugin.id,
+          result.overwritten,
+        ),
+      );
     } catch (cause) {
       setCatalogError(pluginErrorMessage(cause, t('shell.plugins.catalogInstallError')));
     } finally {
@@ -209,7 +220,13 @@ export function CatalogStudioTab({
     try {
       const result = await api.installPlugin({ manifest: parsed.value, overwrite });
       await onInstalled();
-      setStudioNotice(formatInstallNotice(result.plugin.displayName, result.plugin.id, result.overwritten));
+      setStudioNotice(
+        formatInstallNotice(
+          localizePluginName(result.plugin.id, result.plugin.displayName, t),
+          result.plugin.id,
+          result.overwritten,
+        ),
+      );
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 409) {
         const conflictId =
@@ -331,11 +348,15 @@ export function CatalogStudioTab({
                   <div className="plugin-manifest-card__head">
                     <div className="plugin-manifest-card__identity">
                       <div className="plugin-manifest-card__title-row">
-                        <span className="plugin-manifest-card__name">{entry.displayName}</span>
+                        <span className="plugin-manifest-card__name">
+                          {localizePluginName(entry.id, entry.displayName, t)}
+                        </span>
                         <code className="canvas-code">{entry.id}</code>
                         <span className="canvas-chip">v{entry.version}</span>
                       </div>
-                      <p className="plugin-manifest-card__desc">{entry.description}</p>
+                      <p className="plugin-manifest-card__desc">
+                        {localizePluginDescription(entry.id, entry.description, t)}
+                      </p>
                     </div>
                     {entry.installed ? (
                       <span className="canvas-chip canvas-chip--ok">{t('shell.plugins.catalogInstalled')}</span>
@@ -366,6 +387,7 @@ export function CatalogStudioTab({
                       <button
                         type="button"
                         className="button button--small button--ghost"
+                        data-catalog-edit={entry.id}
                         onClick={() => resetStudioWith(JSON.stringify(entry.manifest, null, 2))}
                       >
                         <Code2 size={12} aria-hidden="true" />

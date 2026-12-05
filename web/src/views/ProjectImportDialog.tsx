@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import '../i18n/dialogCatalogs';
-import { FolderInput, X } from 'lucide-react';
+import { FolderInput, Search, X } from 'lucide-react';
 import {
   api,
   ApiError,
@@ -29,21 +29,72 @@ function messageOf(cause: unknown, fallback: string): string {
   return fallback;
 }
 
+export type ImportBulkSelectionMode = 'all' | 'none' | 'invert';
+
+export function filterImportHostGroups(
+  groups: readonly ProjectImportHostGroup[],
+  query: string,
+): ProjectImportHostGroup[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...groups];
+  return groups
+    .map((group) => {
+      const hostMatched = group.hostName.toLowerCase().includes(needle);
+      const candidates = hostMatched
+        ? group.candidates
+        : group.candidates.filter(
+            (candidate) =>
+              candidate.name.toLowerCase().includes(needle) ||
+              candidate.cwd.toLowerCase().includes(needle),
+          );
+      return { ...group, candidates };
+    })
+    .filter((group) => group.candidates.length > 0);
+}
+
+export function applyImportBulkSelection(
+  current: ReadonlySet<string>,
+  visibleCandidates: readonly ProjectImportCandidate[],
+  mode: ImportBulkSelectionMode,
+): Set<string> {
+  const next = new Set(current);
+  const selectable = visibleCandidates.filter(isSelectableImportCandidate);
+  for (const candidate of selectable) {
+    if (mode === 'all') {
+      next.add(candidate.key);
+    } else if (mode === 'none') {
+      next.delete(candidate.key);
+    } else if (next.has(candidate.key)) {
+      next.delete(candidate.key);
+    } else {
+      next.add(candidate.key);
+    }
+  }
+  return next;
+}
+
 export function ProjectImportDialog({
   hosts,
   logicalProjects,
   onClose,
   onImported,
+  initialGroups,
+  initialQuery = '',
 }: {
   hosts: Host[];
   logicalProjects: LogicalProject[];
   onClose: () => void;
   onImported: (result: ProjectImportResult) => void;
+  initialGroups?: ProjectImportHostGroup[];
+  initialQuery?: string;
 }) {
   const { t } = useT();
-  const [groups, setGroups] = useState<ProjectImportHostGroup[]>([]);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [loading, setLoading] = useState(true);
+  const [groups, setGroups] = useState<ProjectImportHostGroup[]>(() => initialGroups ?? []);
+  const [selected, setSelected] = useState<Set<string>>(() =>
+    initialGroups ? defaultImportSelection(initialGroups) : new Set(),
+  );
+  const [searchQuery, setSearchQuery] = useState(initialQuery);
+  const [loading, setLoading] = useState(!initialGroups);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [conflicts, setConflicts] = useState<Array<{ hostId: string; cwd: string; reason: string }>>(
@@ -54,6 +105,7 @@ export function ProjectImportDialog({
   const [name, setName] = useState('');
 
   useEffect(() => {
+    if (initialGroups) return;
     let active = true;
     setLoading(true);
     setError('');
@@ -125,11 +177,37 @@ export function ProjectImportDialog({
     return () => {
       active = false;
     };
-  }, [hosts, logicalProjects]);
+  }, [hosts, initialGroups, logicalProjects]);
 
   const summary = summarizeImportSelection(groups, selected);
-  const candidates = groups.flatMap((group) => group.candidates);
-  const hasSelectable = candidates.some(isSelectableImportCandidate);
+  const candidates = useMemo(() => groups.flatMap((group) => group.candidates), [groups]);
+  const allSelectableCount = useMemo(
+    () => candidates.filter(isSelectableImportCandidate).length,
+    [candidates],
+  );
+  const hasSelectable = allSelectableCount > 0;
+  const visibleGroups = useMemo(
+    () => filterImportHostGroups(groups, searchQuery),
+    [groups, searchQuery],
+  );
+  const visibleCandidates = useMemo(
+    () => visibleGroups.flatMap((group) => group.candidates),
+    [visibleGroups],
+  );
+  const visibleSelectable = useMemo(
+    () => visibleCandidates.filter(isSelectableImportCandidate),
+    [visibleCandidates],
+  );
+  const visibleSelectedCount = useMemo(
+    () => visibleSelectable.filter((candidate) => selected.has(candidate.key)).length,
+    [visibleSelectable, selected],
+  );
+  const allVisibleSelected =
+    visibleSelectable.length > 0 && visibleSelectedCount === visibleSelectable.length;
+
+  const applyBulk = (mode: ImportBulkSelectionMode) => {
+    setSelected((current) => applyImportBulkSelection(current, visibleCandidates, mode));
+  };
 
   const toggle = (candidate: ProjectImportCandidate) => {
     if (!isSelectableImportCandidate(candidate)) return;
@@ -247,10 +325,122 @@ export function ProjectImportDialog({
                 )}
               </div>
 
+              {groups.length > 0 ? (
+                <div
+                  className="project-import-toolbar"
+                  data-testid="project-import-toolbar"
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '8px',
+                    padding: '6px 8px',
+                    border: '1px solid var(--line)',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'var(--surface-recessed)',
+                  }}
+                >
+                  <label
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      flex: '1 1 180px',
+                      minWidth: 0,
+                      height: '26px',
+                      padding: '0 8px',
+                      border: '1px solid var(--line)',
+                      borderRadius: 'var(--radius-sm)',
+                      background: 'var(--bg)',
+                      color: 'var(--muted)',
+                    }}
+                  >
+                    <Search size={12} aria-hidden="true" />
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      placeholder={t('dialog.projectImport.searchPlaceholder')}
+                      aria-label={t('dialog.projectImport.searchLabel')}
+                      data-testid="project-import-search"
+                      onChange={(event) => setSearchQuery(event.target.value)}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        border: 0,
+                        outline: 0,
+                        background: 'transparent',
+                        color: 'var(--text)',
+                        fontSize: 'var(--fs-xs)',
+                      }}
+                    />
+                  </label>
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      gap: '5px',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="button button--small button--ghost"
+                      data-testid="project-import-select-all"
+                      disabled={busy || visibleSelectable.length === 0 || allVisibleSelected}
+                      onClick={() => applyBulk('all')}
+                    >
+                      {t('dialog.projectImport.selectAll')}
+                    </button>
+                    <button
+                      type="button"
+                      className="button button--small button--ghost"
+                      data-testid="project-import-select-none"
+                      disabled={busy || visibleSelectedCount === 0}
+                      onClick={() => applyBulk('none')}
+                    >
+                      {t('dialog.projectImport.selectNone')}
+                    </button>
+                    <button
+                      type="button"
+                      className="button button--small button--ghost"
+                      data-testid="project-import-invert"
+                      disabled={busy || visibleSelectable.length === 0}
+                      onClick={() => applyBulk('invert')}
+                    >
+                      {t('dialog.projectImport.invertSelection')}
+                    </button>
+                    <span
+                      data-testid="project-import-selection-count"
+                      style={{
+                        color: 'var(--muted)',
+                        fontSize: 'var(--fs-xs)',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {t('dialog.projectImport.selectionRatio', {
+                        selected: summary.total,
+                        selectable: allSelectableCount,
+                      })}
+                      {searchQuery.trim()
+                        ? ` · ${t('dialog.projectImport.visibleRatio', {
+                            selected: visibleSelectedCount,
+                            selectable: visibleSelectable.length,
+                          })}`
+                        : ''}
+                    </span>
+                  </div>
+                </div>
+              ) : null}
+
               {groups.length === 0 ? (
                 <div className="settings-loading">{t('dialog.projectImport.noHosts')}</div>
+              ) : visibleGroups.length === 0 ? (
+                <div className="project-import-empty" data-testid="project-import-no-matches">
+                  {t('dialog.projectImport.noMatches')}
+                </div>
               ) : (
-                groups.map((group) => (
+                visibleGroups.map((group) => (
                   <section className="project-import-host" key={group.hostId}>
                     <header className="project-import-host__head">
                       <StatusDot status={group.status} />

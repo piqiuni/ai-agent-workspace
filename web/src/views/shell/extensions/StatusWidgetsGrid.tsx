@@ -22,7 +22,11 @@ import {
   formatUsd,
   summarizeUsageAlertTone,
 } from '../../usage/usageFormat';
-import { WIDGET_SOURCE_LABEL_KEYS } from './pluginLabels';
+import {
+  localizePluginName,
+  localizeStarterWidget,
+  WIDGET_SOURCE_LABEL_KEYS,
+} from './pluginLabels';
 
 export interface StatusWidgetProjectionData {
   pendingApprovalsCount?: number;
@@ -361,6 +365,18 @@ export function StatusWidgetsGrid({
             toneClass = 'canvas-chip canvas-chip--accent';
           }
 
+          const localizedWidget = localizeStarterWidget(
+            widget.id,
+            widget.title,
+            widget.subtitle,
+            t,
+          );
+          const localizedPluginName = localizePluginName(
+            widget.pluginId,
+            widget.pluginName,
+            t,
+          );
+
           return (
             <article
               className="plugin-widget-card"
@@ -371,7 +387,7 @@ export function StatusWidgetsGrid({
                 <div className="plugin-widget-card__title-group">
                   <Icon size={13} aria-hidden="true" />
                   <span className="plugin-widget-card__title">
-                    {widget.title}
+                    {localizedWidget.title}
                   </span>
                 </div>
                 <span className={toneClass}>
@@ -380,11 +396,11 @@ export function StatusWidgetsGrid({
               </div>
               <div className="plugin-widget-card__value">{metricValue}</div>
               <p className="plugin-widget-card__meta">
-                {widget.subtitle ? `${widget.subtitle} · ` : ''}
+                {localizedWidget.subtitle ? `${localizedWidget.subtitle} · ` : ''}
                 {metricMeta}
               </p>
               <div className="plugin-widget-card__foot">
-                <span className="canvas-chip">{widget.pluginName}</span>
+                <span className="canvas-chip">{localizedPluginName}</span>
                 <code className="canvas-code">{widget.pluginId}</code>
               </div>
             </article>

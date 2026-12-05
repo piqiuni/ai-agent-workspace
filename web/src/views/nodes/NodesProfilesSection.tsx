@@ -329,12 +329,19 @@ export function NodesProfilesSection({
         </div>
       </header>
 
-      <div className="wp11-banner">
+      <p className="canvas-note" data-testid="wp11-profiles-intro">
+        {t('wp11.profiles.simpleIntro')}
+      </p>
+
+      <details className="wp11-banner" data-testid="wp11-profiles-tech-details">
+        <summary style={{ cursor: 'pointer', fontWeight: 500 }}>
+          {t('wp11.profiles.techDetailsSummary')}
+        </summary>
         <div className="wp11-banner__row">
           <ShieldAlert size={14} aria-hidden="true" />
           <span>{t('wp11.profiles.boundaryNote')}</span>
         </div>
-      </div>
+      </details>
 
       {error ? <div className="field-error">{error}</div> : null}
       {notice ? <div className="wp11-banner wp11-banner--ok">{notice}</div> : null}
