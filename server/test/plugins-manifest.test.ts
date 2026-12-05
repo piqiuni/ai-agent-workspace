@@ -20,7 +20,9 @@ const auth = await import("../src/auth.js");
 const {
   MAX_MANIFEST_BYTES,
   MAX_PLUGIN_DIRS,
-  PLUGIN_SCHEMA_VERSION,
+  PLUGIN_SCHEMA_V1,
+  PLUGIN_SCHEMA_V2,
+  SUPPORTED_PLUGIN_SCHEMAS,
   discoverLocalPlugins,
 } = await import("../src/plugins/manifestDiscovery.js");
 const { createPluginsRouter } = await import("../src/routes/plugins.js");
@@ -38,9 +40,9 @@ function writePlugin(
   return file;
 }
 
-function validManifest(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function validV1Manifest(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    schemaVersion: PLUGIN_SCHEMA_VERSION,
+    schemaVersion: PLUGIN_SCHEMA_V1,
     id: "team-runbook",
     version: "1.2.3",
     displayName: "Team Runbook",
@@ -56,28 +58,31 @@ function validManifest(overrides: Record<string, unknown> = {}): Record<string, 
   };
 }
 
-test("missing plugins directory returns empty list without auto-creating it", () => {
+test("missing plugins directory returns empty list, v2 catalog, and does not auto-create it", () => {
   const emptyDataDir = path.join(tempRoot, "empty-data");
   fs.mkdirSync(emptyDataDir, { recursive: true });
   const res = discoverLocalPlugins({ dataDir: emptyDataDir, now: 1_700_000_000_000 });
-  assert.equal(res.schemaVersion, PLUGIN_SCHEMA_VERSION);
+  assert.equal(res.schemaVersion, PLUGIN_SCHEMA_V2);
+  assert.deepEqual(res.supportedSchemas, SUPPORTED_PLUGIN_SCHEMAS);
   assert.deepEqual(res.plugins, []);
   assert.deepEqual(res.diagnostics, []);
+  assert.equal(res.catalog.length, 4);
+  assert.ok(res.catalog.every((entry) => entry.installed === false));
   assert.equal(fs.existsSync(path.join(emptyDataDir, "plugins")), false);
 });
 
-test("valid manifest loads cleanly while invalid/malicious manifests fail closed with sanitized diagnostics", () => {
+test("valid v1 manifests load cleanly with empty v2 arrays while malicious manifests fail closed", () => {
   const scanDataDir = path.join(tempRoot, "scan-data");
   fs.mkdirSync(path.join(scanDataDir, "plugins"), { recursive: true });
 
-  // 1. Valid plugin
-  writePlugin(scanDataDir, "alpha-runbook", validManifest());
+  // 1. Valid v1 plugin
+  writePlugin(scanDataDir, "alpha-runbook", validV1Manifest());
 
-  // 2. Valid collab-slot plugin
+  // 2. Valid collab-slot v1 plugin
   writePlugin(
     scanDataDir,
     "beta-collab-note",
-    validManifest({
+    validV1Manifest({
       id: "collab-guide",
       displayName: "Collab Guide",
       entrySlot: "collab",
@@ -90,55 +95,55 @@ test("valid manifest loads cleanly while invalid/malicious manifests fail closed
   );
 
   // 3. Path traversal in directory name
-  writePlugin(scanDataDir, "bad..dir", validManifest({ id: "bad-dir-id" }));
+  writePlugin(scanDataDir, "bad..dir", validV1Manifest({ id: "bad-dir-id" }));
 
   // 4. Unknown top-level field (e.g. script injection attempt)
   writePlugin(
     scanDataDir,
     "unknown-field-dir",
-    validManifest({ id: "unknown-field-id", entryScript: "./evil.js" }),
+    validV1Manifest({ id: "unknown-field-id", entryScript: "./evil.js" }),
   );
 
   // 5. Unknown capability
   writePlugin(
     scanDataDir,
     "unknown-cap-dir",
-    validManifest({ id: "unknown-cap-id", capabilities: ["shell-exec"] }),
+    validV1Manifest({ id: "unknown-cap-id", capabilities: ["shell-exec"] }),
   );
 
   // 6. Built-in reserved ID conflict
   writePlugin(
     scanDataDir,
     "reserved-sessions-dir",
-    validManifest({ id: "sessions" }),
+    validV1Manifest({ id: "sessions" }),
   );
 
   // 7. Duplicate IDs across two directories (both must be rejected!)
-  writePlugin(scanDataDir, "dup-one", validManifest({ id: "dup-plugin" }));
-  writePlugin(scanDataDir, "dup-two", validManifest({ id: "dup-plugin" }));
+  writePlugin(scanDataDir, "dup-one", validV1Manifest({ id: "dup-plugin" }));
+  writePlugin(scanDataDir, "dup-two", validV1Manifest({ id: "dup-plugin" }));
 
   // 8. Unsafe externalUrl protocols
   writePlugin(
     scanDataDir,
     "js-url-dir",
-    validManifest({ id: "js-url-id", externalUrl: "javascript:alert(1)" }),
+    validV1Manifest({ id: "js-url-id", externalUrl: "javascript:alert(1)" }),
   );
   writePlugin(
     scanDataDir,
     "file-url-dir",
-    validManifest({ id: "file-url-id", externalUrl: "file:///etc/passwd" }),
+    validV1Manifest({ id: "file-url-id", externalUrl: "file:///etc/passwd" }),
   );
   writePlugin(
     scanDataDir,
     "http-url-dir",
-    validManifest({ id: "http-url-id", externalUrl: "http://example.com" }),
+    validV1Manifest({ id: "http-url-id", externalUrl: "http://example.com" }),
   );
 
   // 9. Disallowed quickAction
   writePlugin(
     scanDataDir,
     "bad-action-dir",
-    validManifest({ id: "bad-action-id", quickAction: "exec-shell" }),
+    validV1Manifest({ id: "bad-action-id", quickAction: "exec-shell" }),
   );
 
   // 10. Oversized manifest (> 16 KiB)
@@ -146,7 +151,7 @@ test("valid manifest loads cleanly while invalid/malicious manifests fail closed
   writePlugin(
     scanDataDir,
     "too-large-dir",
-    JSON.stringify({ ...validManifest({ id: "too-large-id" }), description: hugePadding }),
+    JSON.stringify({ ...validV1Manifest({ id: "too-large-id" }), description: hugePadding }),
   );
 
   // 11. Non-regular plugin.json (directory instead of file)
@@ -159,7 +164,7 @@ test("valid manifest loads cleanly while invalid/malicious manifests fail closed
   fs.mkdirSync(outsideDir, { recursive: true });
   fs.writeFileSync(
     path.join(outsideDir, "plugin.json"),
-    JSON.stringify(validManifest({ id: "escaped-id" })),
+    JSON.stringify(validV1Manifest({ id: "escaped-id" })),
     "utf8",
   );
   let createdSymlink = false;
@@ -179,13 +184,19 @@ test("valid manifest loads cleanly while invalid/malicious manifests fail closed
     result.plugins.map((p) => p.id),
     ["collab-guide", "team-runbook"],
   );
+  for (const plugin of result.plugins) {
+    assert.equal(plugin.schemaVersion, PLUGIN_SCHEMA_V1);
+    assert.deepEqual(plugin.promptTemplates, []);
+    assert.deepEqual(plugin.workflowPresets, []);
+    assert.deepEqual(plugin.statusWidgets, []);
+    assert.deepEqual(plugin.links, []);
+  }
 
   const codesByDir = new Map<string, string[]>();
   for (const diag of result.diagnostics) {
     const list = codesByDir.get(diag.dirName) ?? [];
     list.push(diag.code);
     codesByDir.set(diag.dirName, list);
-    // Diagnostics must never leak local absolute paths
     assert.equal(diag.detail.includes(tempRoot), false);
     assert.equal(diag.detail.includes(scanDataDir), false);
     assert.equal(diag.dirName.includes(path.sep), false);
@@ -216,7 +227,7 @@ test("directory scan cap enforces maximum of 64 directories", () => {
     writePlugin(
       capDataDir,
       slug,
-      validManifest({
+      validV1Manifest({
         id: slug,
         displayName: `Plugin ${i}`,
         capabilities: ["readonly-panel"],
@@ -236,7 +247,7 @@ test("directory scan cap enforces maximum of 64 directories", () => {
   );
 });
 
-test("GET /api/plugins requires auth, sends Cache-Control: no-store, and exposes no write routes", async () => {
+test("GET /api/plugins requires auth, sends Cache-Control: no-store, and returns v2 discovery payload", async () => {
   const user = db.createUser({
     id: "user-plugin-tester",
     username: "plugin-tester",
@@ -246,7 +257,7 @@ test("GET /api/plugins requires auth, sends Cache-Control: no-store, and exposes
   const token = auth.createSessionToken(user.id);
 
   const routeDataDir = path.join(tempRoot, "route-data");
-  writePlugin(routeDataDir, "one", validManifest({ id: "route-plugin" }));
+  writePlugin(routeDataDir, "one", validV1Manifest({ id: "route-plugin" }));
 
   const app = express();
   app.use((req: Request, _res, next) => {
@@ -273,13 +284,17 @@ test("GET /api/plugins requires auth, sends Cache-Control: no-store, and exposes
     assert.equal(authed.headers.get("cache-control"), "no-store");
     const body = (await authed.json()) as {
       schemaVersion: string;
+      supportedSchemas: string[];
       plugins: Array<{ id: string }>;
+      catalog: Array<{ id: string; installed: boolean }>;
     };
-    assert.equal(body.schemaVersion, PLUGIN_SCHEMA_VERSION);
+    assert.equal(body.schemaVersion, PLUGIN_SCHEMA_V2);
+    assert.deepEqual(body.supportedSchemas, SUPPORTED_PLUGIN_SCHEMAS);
     assert.deepEqual(
       body.plugins.map((p) => p.id),
       ["route-plugin"],
     );
+    assert.equal(body.catalog.length, 4);
 
     const postAttempt = await fetch(`${base}/api/plugins`, {
       method: "POST",
@@ -292,11 +307,16 @@ test("GET /api/plugins requires auth, sends Cache-Control: no-store, and exposes
   }
 });
 
-test("static security audit: plugin discovery and router contain zero code-execution or secret-store paths", () => {
+test("static security audit: all plugin modules, routes, and CLI contain zero code-execution, remote fetch, or secret-store paths", () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const files = [
-    path.resolve(here, "../src/plugins/manifestDiscovery.ts"),
-    path.resolve(here, "../src/routes/plugins.ts"),
+    { file: path.resolve(here, "../src/plugins/types.ts"), maxLines: 650 },
+    { file: path.resolve(here, "../src/plugins/schema.ts"), maxLines: 650 },
+    { file: path.resolve(here, "../src/plugins/starterCatalog.ts"), maxLines: 650 },
+    { file: path.resolve(here, "../src/plugins/manifestDiscovery.ts"), maxLines: 650 },
+    { file: path.resolve(here, "../src/plugins/store.ts"), maxLines: 650 },
+    { file: path.resolve(here, "../src/routes/plugins.ts"), maxLines: 650 },
+    { file: path.resolve(here, "../../scripts/validate-plugin.mjs"), maxLines: 400 },
   ];
   const forbiddenPatterns = [
     /\beval\s*\(/,
@@ -304,13 +324,18 @@ test("static security audit: plugin discovery and router contain zero code-execu
     /\bimport\s*\(/,
     /\brequire\s*\(/,
     /child_process/,
+    /\bfetch\s*\(/,
     /secret\.key/,
     /secretBundle/i,
+    /WebAssembly/,
   ];
-  for (const file of files) {
+  for (const { file, maxLines } of files) {
     const source = fs.readFileSync(file, "utf8");
-    const lineCount = source.split(/\r?\n/).length;
-    assert.ok(lineCount <= 800, `${path.basename(file)} must be <= 800 lines`);
+    const lineCount = source.replace(/\r\n/g, "\n").trimEnd().split("\n").length;
+    assert.ok(
+      lineCount <= maxLines,
+      `${path.basename(file)} has ${lineCount} lines, must be <= ${maxLines}`,
+    );
     const codeOnly = source
       .replace(/\/\*[\s\S]*?\*\//g, "")
       .replace(/\/\/.*$/gm, "");
