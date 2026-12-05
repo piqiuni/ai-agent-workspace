@@ -48,6 +48,11 @@ import type {
   UsageSessionsResponse,
   UsageSettingsResponse,
   UsageSyncResponse,
+  VaultBundleV1,
+  VaultExportResponse,
+  VaultPreviewResponse,
+  VaultRestoreReport,
+  VaultRestoreRequest,
   Workspace,
 } from '../src/lib/api';
 import { authApi } from '../src/lib/api/auth';
@@ -66,6 +71,7 @@ import { sessionsApi } from '../src/lib/api/sessions';
 import { tasksApi } from '../src/lib/api/tasks';
 import { terminalApi } from '../src/lib/api/terminal';
 import { usageApi } from '../src/lib/api/usage';
+import { vaultApi } from '../src/lib/api/vault';
 import { workersApi } from '../src/lib/api/workers';
 
 const EXPECTED_METHODS = [
@@ -108,6 +114,7 @@ const EXPECTED_METHODS = [
   'startClaudeTerminal', 'stopClaudeTerminal',
   'usageOverview', 'usageHosts', 'usageSessions', 'usageSessionDetail',
   'usageSync', 'usageSettings', 'updateUsageSettings', 'refreshUsagePricing',
+  'exportVault', 'previewVaultRestore', 'restoreVault',
   'workers', 'worker', 'startWorker', 'workerLog', 'cancelWorker', 'reinjectWorkerSummary',
   'cleanupWorkerWorktree', 'workerDiff', 'createWorkerReview', 'workerReview',
   'confirmWorkerReview', 'abandonWorkerReview', 'createWorkerReviewCandidate',
@@ -132,6 +139,7 @@ const MODULES = {
   tasks: tasksApi,
   terminal: terminalApi,
   usage: usageApi,
+  vault: vaultApi,
   workers: workersApi,
 };
 
@@ -207,6 +215,11 @@ test('barrel still exports the domain types', () => {
     UsageSessionDetailResponse,
     UsageSyncResponse,
     UsageSettingsResponse,
+    VaultBundleV1,
+    VaultExportResponse,
+    VaultPreviewResponse,
+    VaultRestoreRequest,
+    VaultRestoreReport,
   ];
   const surface: Surface | null = null;
   assert.equal(surface, null);

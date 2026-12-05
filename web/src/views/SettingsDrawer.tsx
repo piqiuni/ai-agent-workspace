@@ -48,6 +48,7 @@ import { useSettingsGateway } from './settings/drawer/useSettingsGateway';
 import { getLocale, setLocale, useT } from '../i18n/store';
 import type { MessageKey } from '../i18n/types';
 import '../i18n/settingsCatalogs';
+import '../i18n/vaultCatalogs';
 
 const SEARCH_ENTRIES: readonly {
   group: SettingsGroupId;
@@ -71,6 +72,7 @@ const SEARCH_ENTRIES: readonly {
   { group: 'security', labelKey: 'settings.section.devicePairing', keywords: 'device pairing scope approve revoke' },
   { group: 'security', labelKey: 'settings.section.remoteEntry', keywords: 'remote https tunnel security' },
   { group: 'security', labelKey: 'settings.section.users', keywords: 'users password admin role' },
+  { group: 'security', labelKey: 'vault.title', keywords: 'vault backup restore export import sha256' },
 ];
 
 export function SettingsDrawer({

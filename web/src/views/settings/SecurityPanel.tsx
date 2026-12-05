@@ -27,6 +27,7 @@ import { PROVIDER_AUTH_LABELS } from '../../lib/providerAuth';
 import { describeRemoteEntryView } from '../../lib/remoteEntry';
 import { PROVIDER_IDS } from '../../../../server/src/contracts.js';
 import type { SettingsPanelProps } from './view';
+import { VaultBackupPanel } from './VaultBackupPanel';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 
@@ -683,6 +684,8 @@ export function SecurityPanel({ snapshot, actions }: SettingsPanelProps) {
           </div>
         </section>
       ) : null}
+
+      <VaultBackupPanel onRestored={actions.onProjectsImported} />
     </>
   );
 }
