@@ -36,6 +36,7 @@ import { HostsPanel } from './settings/HostsPanel';
 import { ProjectsPanel } from './settings/ProjectsPanel';
 import { McpSkillsPanel } from './settings/mcpSkills/McpSkillsPanel';
 import { GeneralPanel } from './settings/GeneralPanel';
+import { AccountPanel } from './settings/AccountPanel';
 import { DiagnosticsPanel } from './settings/DiagnosticsPanel';
 import { SecurityPanel } from './settings/SecurityPanel';
 import type {
@@ -49,6 +50,7 @@ import { useSettingsGateway } from './settings/drawer/useSettingsGateway';
 import { getLocale, setLocale, useT } from '../i18n/store';
 import type { MessageKey } from '../i18n/types';
 import '../i18n/settingsCatalogs';
+import '../i18n/accountCatalogs';
 import '../i18n/vaultCatalogs';
 
 const SEARCH_ENTRIES: readonly {
@@ -67,7 +69,9 @@ const SEARCH_ENTRIES: readonly {
   { group: 'general', labelKey: 'settings.general.typographyHeading', keywords: 'font size scale zoom ui typography' },
   { group: 'general', labelKey: 'settings.general.codeHeading', keywords: 'code mono font wrap tab line height' },
   { group: 'general', labelKey: 'settings.general.language', keywords: 'language locale zh en chinese english' },
-  { group: 'general', labelKey: 'settings.section.account', keywords: 'account sign out user' },
+  { group: 'account', labelKey: 'account.profile.heading', keywords: 'account profile password sign out user' },
+  { group: 'account', labelKey: 'account.github.heading', keywords: 'github oauth device flow login link account' },
+  { group: 'account', labelKey: 'account.sessions.heading', keywords: 'session devices active sign in' },
   { group: 'diagnostics', labelKey: 'settings.section.diagnostics', keywords: 'gateway logs restart status diagnostics' },
   { group: 'diagnostics', labelKey: 'settings.diagnostics.shortcutsTitle', keywords: 'shortcut keybinding hotkey keyboard' },
   { group: 'security', labelKey: 'settings.section.devicePairing', keywords: 'device pairing scope approve revoke' },
@@ -327,6 +331,12 @@ export function SettingsDrawer({
       <McpSkillsPanel />
     ) : group === 'general' ? (
       <GeneralPanel snapshot={snapshot} actions={actions} />
+    ) : group === 'account' ? (
+      <AccountPanel
+        snapshot={snapshot}
+        actions={actions}
+        onOpenSecurity={() => setGroup('security')}
+      />
     ) : group === 'diagnostics' ? (
       <DiagnosticsPanel snapshot={snapshot} actions={actions} />
     ) : (

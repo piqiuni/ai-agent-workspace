@@ -1,4 +1,5 @@
 import type { Catalog } from '../../types';
+import { account } from './account';
 import { auth } from './auth';
 import { common } from './common';
 import { composer } from './composer';
@@ -22,6 +23,7 @@ export const enUS: Catalog = {
   ...console,
   ...dialogs,
   ...onboarding,
+  ...account,
   ...auth,
   ...rail,
   ...sessionRelations,

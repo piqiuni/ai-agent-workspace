@@ -2,6 +2,7 @@
 // `./api/types` consumers do not need to change their imports.
 export * from './types/approvals';
 export * from './types/auth';
+export * from './types/githubAuth';
 export * from './types/conversations';
 export * from './types/contracts';
 export * from './types/delegations';

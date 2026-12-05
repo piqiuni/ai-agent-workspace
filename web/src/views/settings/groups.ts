@@ -5,6 +5,7 @@ export type SettingsGroupId =
   | 'projects'
   | 'mcp-skills'
   | 'general'
+  | 'account'
   | 'diagnostics'
   | 'security';
 
@@ -40,6 +41,12 @@ export const SETTINGS_GROUPS: readonly SettingsGroupDefinition[] = [
     labelKey: 'settings.group.general',
     meta: '2',
     sections: ['preferences', 'account'],
+  },
+  {
+    id: 'account',
+    labelKey: 'settings.group.account',
+    meta: '3',
+    sections: ['account-profile', 'github-auth', 'account-sessions'],
   },
   {
     id: 'diagnostics',

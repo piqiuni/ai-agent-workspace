@@ -5,18 +5,21 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  UserRound,
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
 import { SETTINGS_GROUPS, type SettingsGroupId } from './groups';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
+import '../../i18n/accountCatalogs';
 
 const GROUP_ICONS: Record<SettingsGroupId, LucideIcon> = {
   hosts: Server,
   projects: FolderKanban,
   'mcp-skills': Blocks,
   general: SlidersHorizontal,
+  account: UserRound,
   diagnostics: Wrench,
   security: ShieldCheck,
 };

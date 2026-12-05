@@ -25,6 +25,7 @@ export { codexTerminalSocketUrl } from './api/terminal';
 export { mediaUrlOf } from './api/media';
 
 import { authApi } from './api/auth';
+import { githubAuthApi } from './api/githubAuth';
 import { delegationsApi } from './api/delegations';
 import { hostsApi } from './api/hosts';
 import { mediaApi } from './api/media';
@@ -112,6 +113,7 @@ const lazyMcpSkillsApi: McpSkillsApi = {
 
 export const api = {
   ...authApi,
+  ...githubAuthApi,
   ...lazyDevicesApi,
   ...lazyMcpSkillsApi,
   ...lazyProfilesApi,
