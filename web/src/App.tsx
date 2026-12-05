@@ -9,6 +9,7 @@ import { desktopBridge, type GatewayStatus } from './lib/desktop';
 import { unreachableGatewayMessage } from './lib/offlineShell';
 import { pluginEcosystemStore } from './lib/pluginContributions';
 import { pluginPrefsStorageKey } from './lib/pluginPrefs';
+import { useTabTitleStatus } from './lib/tabTitleStatus';
 import { useT } from './i18n/store';
 
 const quickComposeRoute = new URLSearchParams(window.location.search).get('quick') === '1';
@@ -21,6 +22,11 @@ const SetupView = lazy(() =>
 const QuickComposeView = lazy(() =>
   import('./views/QuickComposeView').then((module) => ({ default: module.QuickComposeView })),
 );
+const OnboardingWizard = lazy(() =>
+  import('./views/onboarding/OnboardingWizard').then((module) => ({
+    default: module.OnboardingWizard,
+  })),
+);
 
 export default function App() {
   const { t } = useT();
@@ -29,6 +35,8 @@ export default function App() {
   const [checking, setChecking] = useState(true);
   const [bootError, setBootError] = useState('');
   const [gatewayStatus, setGatewayStatus] = useState<GatewayStatus | null>(null);
+
+  useTabTitleStatus({ enabled: Boolean(user) && !quickComposeRoute });
 
   const checkSession = async () => {
     setChecking(true);
@@ -205,6 +213,11 @@ export default function App() {
   return (
     <>
       {renderView()}
+      {user && !quickComposeRoute ? (
+        <Suspense fallback={null}>
+          <OnboardingWizard />
+        </Suspense>
+      ) : null}
       <PwaUpdateBanner />
     </>
   );
