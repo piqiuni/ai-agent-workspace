@@ -1,7 +1,9 @@
-import type { ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { useT } from '../../i18n/store';
+import { attachMobileViewportSync } from '../../lib/mobileViewport';
 import { ActivityBar } from './ActivityBar';
+import { MobileMoreSheet } from './MobileMoreSheet';
 import { MobileTabBar } from './MobileTabBar';
 import type { ActivityId, ActivityRegistration } from './activityRegistry';
 
@@ -34,8 +36,8 @@ export interface ActivityShellProps {
 /**
  * Top-level Sovrel UI v2 shell. Keeps the Sessions workbench mounted and hidden
  * via CSS/hidden attribute while full-canvas views (Orchestrate, Nodes,
- * Extensions) are active so active terminals, SSE streams, and scroll offsets
- * survive domain switches with zero reload.
+ * Extensions, Usage) are active so active terminals, SSE streams, and scroll
+ * offsets survive domain switches with zero reload.
  */
 export function ActivityShell({
   activities,
@@ -57,19 +59,71 @@ export function ActivityShell({
 }: ActivityShellProps) {
   const { t } = useT();
   const isSessions = activeActivity === 'sessions';
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => attachMobileViewportSync(), []);
+
+  useEffect(() => {
+    if (inboxOpen || settingsOpen) {
+      setMoreOpen(false);
+    }
+  }, [inboxOpen, settingsOpen]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const desktopQuery = window.matchMedia('(min-width: 768px)');
+    const handleMediaChange = (event: MediaQueryListEvent) => {
+      if (event.matches) {
+        setMoreOpen(false);
+      }
+    };
+    desktopQuery.addEventListener?.('change', handleMediaChange);
+    return () => {
+      desktopQuery.removeEventListener?.('change', handleMediaChange);
+    };
+  }, []);
+
+  const handleSelectActivity = useCallback(
+    (id: ActivityId) => {
+      setMoreOpen(false);
+      onSelectActivity(id);
+    },
+    [onSelectActivity],
+  );
+
+  const handleOpenInbox = useCallback(() => {
+    setMoreOpen(false);
+    onOpenInbox();
+  }, [onOpenInbox]);
+
+  const handleOpenSettings = useCallback(() => {
+    setMoreOpen(false);
+    onOpenSettings();
+  }, [onOpenSettings]);
+
+  const handleToggleMore = useCallback(() => {
+    setMoreOpen((current) => !current);
+  }, []);
+
+  const handleCloseMore = useCallback(() => {
+    setMoreOpen(false);
+  }, []);
 
   return (
     <div className="activity-shell" data-active-activity={activeActivity}>
       <ActivityBar
         activities={activities}
         activeActivity={activeActivity}
-        onSelectActivity={onSelectActivity}
+        onSelectActivity={handleSelectActivity}
         attentionCount={attentionCount}
         inboxLabel={inboxLabel}
         inboxOpen={inboxOpen}
         settingsOpen={settingsOpen}
-        onOpenInbox={onOpenInbox}
-        onOpenSettings={onOpenSettings}
+        onOpenInbox={handleOpenInbox}
+        onOpenSettings={handleOpenSettings}
       />
 
       <div className="activity-shell__stage">
@@ -84,6 +138,7 @@ export function ActivityShell({
 
         {!isSessions ? (
           <section
+            key={activeActivity}
             className="activity-shell__canvas"
             aria-label={canvasTitle || String(activeActivity)}
             data-activity-canvas={activeActivity}
@@ -93,7 +148,7 @@ export function ActivityShell({
                 type="button"
                 className="button button--small button--ghost activity-canvas-header__back"
                 data-tauri-drag-region="false"
-                onClick={() => onSelectActivity('sessions')}
+                onClick={() => handleSelectActivity('sessions')}
               >
                 <ArrowLeft size={13} aria-hidden="true" />
                 <span>{t('shell.canvas.backToSessions')}</span>
@@ -118,13 +173,27 @@ export function ActivityShell({
 
       <MobileTabBar
         activeActivity={activeActivity}
-        onSelectActivity={onSelectActivity}
+        onSelectActivity={handleSelectActivity}
         attentionCount={attentionCount}
         inboxLabel={inboxLabel}
         inboxOpen={inboxOpen}
         settingsOpen={settingsOpen}
-        onOpenInbox={onOpenInbox}
-        onOpenSettings={onOpenSettings}
+        moreOpen={moreOpen}
+        onOpenInbox={handleOpenInbox}
+        onOpenMore={handleToggleMore}
+        onOpenSettings={handleOpenSettings}
+        moreButtonRef={moreButtonRef}
+      />
+
+      <MobileMoreSheet
+        open={moreOpen}
+        activities={activities}
+        activeActivity={activeActivity}
+        settingsOpen={settingsOpen}
+        onSelectActivity={handleSelectActivity}
+        onOpenSettings={handleOpenSettings}
+        onClose={handleCloseMore}
+        returnFocusRef={moreButtonRef}
       />
 
       {overlays}

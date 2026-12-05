@@ -1,6 +1,35 @@
-import { Inbox, MessageSquare, Server, Settings, Workflow } from 'lucide-react';
+import type { Ref } from 'react';
+import {
+  Inbox,
+  MessageSquare,
+  MoreHorizontal,
+  Server,
+  Workflow,
+} from 'lucide-react';
 import { useT } from '../../i18n/store';
 import type { ActivityId } from './activityRegistry';
+
+export const MOBILE_PRIMARY_DOMAINS: readonly ActivityId[] = Object.freeze([
+  'sessions',
+  'orchestrate',
+  'nodes',
+]);
+
+export function isMobileMoreActive({
+  activeActivity,
+  inboxOpen = false,
+  settingsOpen = false,
+  moreOpen = false,
+}: {
+  activeActivity: ActivityId;
+  inboxOpen?: boolean;
+  settingsOpen?: boolean;
+  moreOpen?: boolean;
+}): boolean {
+  if (moreOpen || settingsOpen) return true;
+  if (inboxOpen) return false;
+  return !MOBILE_PRIMARY_DOMAINS.includes(activeActivity);
+}
 
 export interface MobileTabBarProps {
   activeActivity: ActivityId;
@@ -9,13 +38,18 @@ export interface MobileTabBarProps {
   inboxLabel: string;
   inboxOpen?: boolean;
   settingsOpen?: boolean;
+  moreOpen?: boolean;
   onOpenInbox: () => void;
-  onOpenSettings: () => void;
+  onOpenMore?: () => void;
+  /** @deprecated Replaced by MobileMoreSheet; kept optional for compatibility. */
+  onOpenSettings?: () => void;
+  moreButtonRef?: Ref<HTMLButtonElement>;
 }
 
 /**
- * Mobile bottom navigation bar (< 768px). Keeps Sessions, Orchestrate, Nodes,
- * Approval inbox, and Settings reachable with >= 44px touch targets and
+ * Mobile bottom navigation bar (< 768px). Keeps 5 equal-width keys: Sessions,
+ * Orchestrate, Nodes, Approval inbox, and More (opening MobileMoreSheet for
+ * Usage, Plugins & Collab, and Settings) with >= 44px touch targets and
  * safe-area bottom inset support.
  */
 export function MobileTabBar({
@@ -25,8 +59,11 @@ export function MobileTabBar({
   inboxLabel,
   inboxOpen = false,
   settingsOpen = false,
+  moreOpen = false,
   onOpenInbox,
+  onOpenMore,
   onOpenSettings,
+  moreButtonRef,
 }: MobileTabBarProps) {
   const { t } = useT();
 
@@ -56,11 +93,27 @@ export function MobileTabBar({
     },
   ];
 
+  const moreActive = isMobileMoreActive({
+    activeActivity,
+    inboxOpen,
+    settingsOpen,
+    moreOpen,
+  });
+
+  const handleMoreClick = () => {
+    if (onOpenMore) {
+      onOpenMore();
+      return;
+    }
+    onOpenSettings?.();
+  };
+
   return (
     <nav className="mobile-tab-bar" aria-label={t('shell.mobileBar.label')}>
       {domains.map((item) => {
         const Glyph = item.icon;
-        const active = !inboxOpen && !settingsOpen && activeActivity === item.id;
+        const active =
+          !inboxOpen && !settingsOpen && !moreOpen && activeActivity === item.id;
         return (
           <button
             type="button"
@@ -80,10 +133,10 @@ export function MobileTabBar({
 
       <button
         type="button"
-        className={`mobile-tab-bar__item${inboxOpen ? ' is-active' : ''}`}
+        className={`mobile-tab-bar__item${inboxOpen && !moreOpen ? ' is-active' : ''}`}
         data-mobile-tab="inbox"
         aria-label={inboxLabel}
-        aria-pressed={inboxOpen || undefined}
+        aria-pressed={(inboxOpen && !moreOpen) || undefined}
         title={inboxLabel}
         onClick={onOpenInbox}
       >
@@ -99,16 +152,19 @@ export function MobileTabBar({
       </button>
 
       <button
+        ref={moreButtonRef}
         type="button"
-        className={`mobile-tab-bar__item${settingsOpen ? ' is-active' : ''}`}
-        data-mobile-tab="settings"
-        aria-label={t('common.label.settings')}
-        aria-pressed={settingsOpen || undefined}
-        title={t('common.label.settings')}
-        onClick={onOpenSettings}
+        className={`mobile-tab-bar__item${moreActive ? ' is-active' : ''}`}
+        data-mobile-tab="more"
+        aria-label={t('shell.mobileMore.open')}
+        aria-haspopup="dialog"
+        aria-expanded={moreOpen}
+        aria-controls={moreOpen ? 'mobile-more-sheet' : undefined}
+        title={t('shell.mobileMore.title')}
+        onClick={handleMoreClick}
       >
-        <Settings size={18} aria-hidden="true" />
-        <span className="mobile-tab-bar__label">{t('shell.mobileBar.settingsShort')}</span>
+        <MoreHorizontal size={18} aria-hidden="true" />
+        <span className="mobile-tab-bar__label">{t('shell.mobileBar.moreShort')}</span>
       </button>
     </nav>
   );

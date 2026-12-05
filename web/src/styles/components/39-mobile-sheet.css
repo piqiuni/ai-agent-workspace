@@ -1,0 +1,425 @@
+/* ADR 0028 §5: MobileMoreSheet bottom drawer, dynamic visualViewport height,
+   soft-keyboard adaptation, safe-area insets, >=16px anti-zoom inputs,
+   >=44px touch targets, and narrow-screen overflow containment.
+   Uses theme.css semantic variables exclusively (zero color literals). */
+
+.mobile-more-sheet__scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: var(--scrim-strong);
+}
+
+.mobile-more-sheet {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 560px;
+  max-height: min(82dvh, calc(var(--mobile-vh, 100dvh) - 24px));
+  overflow-y: auto;
+  padding: 8px 12px calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line-strong);
+  border-radius: 14px 14px 0 0;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-dialog);
+  color: var(--text);
+}
+
+.mobile-more-sheet__grabber {
+  width: 36px;
+  height: 4px;
+  margin: 0 auto 6px;
+  border-radius: 999px;
+  background: var(--line-strong);
+  flex: none;
+}
+
+.mobile-more-sheet__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 2px 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.mobile-more-sheet__title {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.mobile-more-sheet__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  transition: background-color var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast);
+}
+
+.mobile-more-sheet__close:hover {
+  border-color: var(--line);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.mobile-more-sheet__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+}
+
+.mobile-more-sheet__item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 54px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  transition: background-color var(--motion-fast), border-color var(--motion-fast);
+}
+
+.mobile-more-sheet__item:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+}
+
+.mobile-more-sheet__item.is-active {
+  border-color: var(--accent-border);
+  background: var(--surface-selected);
+}
+
+.mobile-more-sheet__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius);
+  background: var(--surface-recessed);
+  color: var(--muted);
+  flex: none;
+}
+
+.mobile-more-sheet__item.is-active .mobile-more-sheet__icon {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.mobile-more-sheet__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mobile-more-sheet__label {
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.mobile-more-sheet__desc {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.mobile-more-sheet__badge {
+  flex: none;
+  padding: 2px 7px;
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.mobile-more-sheet__chevron {
+  flex: none;
+  color: var(--faint);
+}
+
+@media (min-width: 768px) {
+  .mobile-more-sheet__scrim {
+    display: none;
+  }
+}
+
+/* Mobile viewport (< 768px): dynamic height, soft keyboard, safe areas,
+   >= 16px anti-zoom inputs, >= 44px touch targets, and zero horizontal overflow. */
+@media (max-width: 767px) {
+  html,
+  body,
+  #root {
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+
+  html .activity-shell {
+    height: var(--mobile-vh, 100dvh);
+    min-height: 0;
+    max-width: 100%;
+  }
+
+  html .activity-shell__sessions > .console,
+  html .activity-shell__sessions .workbench,
+  html .activity-shell__sessions .rail {
+    height: 100%;
+    min-height: 0;
+  }
+
+  html .boot-view,
+  html .login-view,
+  html .settings-drawer {
+    height: var(--mobile-vh, 100dvh);
+    min-height: 0;
+  }
+
+  html .mobile-tab-bar {
+    padding: 4px 6px calc(4px + env(safe-area-inset-bottom));
+  }
+
+  html[data-mobile-keyboard="open"] .mobile-tab-bar {
+    display: none;
+  }
+
+  html .composer-zone {
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+  }
+
+  html[data-mobile-keyboard="open"] .composer-zone {
+    padding-bottom: 6px;
+  }
+
+  html .dialog-layer {
+    padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+  }
+
+  html .dialog {
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(var(--mobile-vh, 100dvh) - 16px - env(safe-area-inset-bottom));
+  }
+
+  html .dialog-foot {
+    padding-bottom: calc(8px + env(safe-area-inset-bottom));
+  }
+
+  html .settings-drawer {
+    width: 100vw;
+    max-width: 100vw;
+  }
+
+  html .settings-scroll {
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+  }
+
+  html .artifact-panel {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  /* Prevent iOS Safari auto-zoom on focus across all text/select controls. */
+  html body input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="hidden"]),
+  html body textarea,
+  html body select {
+    font-size: 16px !important;
+  }
+
+  html .rail-hostbar__select,
+  html .canvas-search input,
+  html .plugins-search-box,
+  html .collab-host-select,
+  html .form-row input,
+  html .form-row select,
+  html .form-grid input,
+  html .field input,
+  html .field select,
+  html .create-user input,
+  html .create-user select,
+  html .user-inline-form input {
+    min-height: 44px;
+    height: auto;
+  }
+
+  html .rail-search {
+    min-height: 44px;
+  }
+
+  html .rail-search input {
+    height: auto;
+    min-height: 34px;
+  }
+
+  /* Primary interactive touch targets >= 44x44px */
+  html .mobile-menu,
+  html .workspace-header__rail,
+  html .workspace-header__actions .icon-button,
+  html .inspector-switch__button,
+  html .workspace-tabs__actions .icon-button,
+  html .workbench-actions .icon-button,
+  html .composer-tools .icon-button,
+  html .composer-voice-trigger,
+  html .composer-actions .icon-button,
+  html .composer-actions .icon-button--accent,
+  html .dialog-head .icon-button,
+  html .settings-head .icon-button,
+  html .artifact-head .icon-button,
+  html .artifact-preview-head .icon-button {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  html .workspace-header {
+    height: auto;
+    min-height: 48px;
+    padding: 2px 6px;
+    gap: 4px;
+  }
+
+  html .inspector-switch {
+    height: auto;
+    padding: 0;
+    gap: 0;
+  }
+
+  html .workspace-tabs--compact {
+    height: auto;
+    min-height: 48px;
+  }
+
+  html .workspace-tabs__trigger {
+    min-height: 44px;
+  }
+
+  html .activity-canvas-header {
+    height: auto;
+    min-height: 48px;
+    padding: 2px 8px;
+    gap: 6px;
+  }
+
+  html .activity-canvas-header__back,
+  html .activity-canvas-header__actions .button,
+  html .activity-canvas-header__actions .icon-button,
+  html .usage-toolbar__actions .button,
+  html .usage-segmented__btn,
+  html .dialog-foot .button,
+  html .confirm-bar .button,
+  html .login-submit,
+  html .composer-tools .composer-chip {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  html .composer-tools {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  html .composer-actions {
+    margin-left: auto;
+  }
+
+  /* Narrow-screen horizontal overflow containment */
+  html .activity-shell__stage,
+  html .activity-shell__canvas,
+  html .activity-canvas-body,
+  html .activity-canvas-stack,
+  html .activity-canvas-grid,
+  html .usage-shell,
+  html .usage-toolbar,
+  html .canvas-card,
+  html .canvas-row,
+  html .nodes-host-card,
+  html .plugins-shell,
+  html .plugin-manifest-card,
+  html .collab-room,
+  html .collab-entry,
+  html .workbench,
+  html .transcript-body,
+  html .composer-zone,
+  html .composer {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  html .plugins-tabs__group {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  html .md-fence,
+  html .md-fence pre,
+  html .md-table-wrap,
+  html .detail-pre,
+  html .diff-block,
+  html .command-output,
+  html .command-full,
+  html .terminal-output {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  html .md-table th,
+  html .md-table td {
+    white-space: nowrap;
+    overflow-wrap: normal;
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  html .mobile-menu,
+  html .workspace-header__rail,
+  html .workspace-header__actions .icon-button,
+  html .composer-voice-trigger,
+  html .composer-tools .icon-button,
+  html .composer-actions .icon-button,
+  html .composer-actions .icon-button--accent,
+  html .dialog-head .icon-button,
+  html .settings-head .icon-button {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  html .activity-canvas-header__back,
+  html .dialog-foot .button,
+  html .composer-tools .composer-chip {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-more-sheet__close,
+  .mobile-more-sheet__item {
+    transition: none;
+  }
+}

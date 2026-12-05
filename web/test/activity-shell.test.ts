@@ -167,7 +167,10 @@ test('ActivityBar and MobileTabBar preserve Inbox and Settings aria-labels with 
   assert.match(mobileMarkup, /data-mobile-tab="orchestrate"/);
   assert.match(mobileMarkup, /data-mobile-tab="nodes"[^>]*aria-current="page"/);
   assert.match(mobileMarkup, /data-mobile-tab="inbox"[^>]*aria-label="Approval inbox \(2\)"/);
-  assert.match(mobileMarkup, /data-mobile-tab="settings"[^>]*aria-label="Settings"/);
+  assert.match(
+    mobileMarkup,
+    /data-mobile-tab="more"[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"/,
+  );
 });
 
 test('ExtensionsSlotView renders registered domains, dual tabs, and ADR boundaries', () => {

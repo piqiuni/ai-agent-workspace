@@ -158,7 +158,8 @@
   }
 
   .composer-chip {
-    height: 26px;
+    min-height: 44px;
+    height: 44px;
   }
 }
 
@@ -222,8 +223,10 @@
   }
 
   .workbench-actions .icon-button {
-    width: 24px;
-    height: 24px;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .session-status {
@@ -524,8 +527,10 @@
 
   .artifact-head .icon-button,
   .artifact-preview-head .icon-button {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
   }
 }
 
