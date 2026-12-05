@@ -54,7 +54,6 @@
   display: inline-flex; align-items: center; gap: 7px; width: 100%; max-width: 300px;
   height: 26px; padding: 0 9px; border: 1px solid var(--line); border-radius: var(--radius-pill);
   background: var(--surface-recessed); color: var(--muted); font-size: var(--fs-xs); line-height: 1;
-  transition: border-color var(--motion-fast), color var(--motion-fast);
 }
 
 .global-top-bar__command:hover:not(:disabled) {
@@ -111,7 +110,6 @@
   position: relative; display: inline-flex; align-items: center; justify-content: center;
   width: 36px; height: 36px; padding: 0; border: 1px solid transparent; border-radius: var(--radius);
   background: transparent; color: var(--muted);
-  transition: border-color var(--motion-fast), color var(--motion-fast), box-shadow var(--motion-fast);
 }
 
 .activity-bar__item:hover {
@@ -221,7 +219,7 @@
 .canvas-row {
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px;
   border: 1px solid var(--line-subtle); border-radius: var(--radius); background: var(--surface);
-  min-width: 0; transition: border-color var(--motion-fast);
+  min-width: 0;
 }
 .canvas-row:hover {
   border-color: var(--line-strong); background: var(--surface-hover);
@@ -320,7 +318,6 @@
   position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 2px; min-width: 44px; min-height: 44px; padding: 4px 2px; border: 0; border-radius: var(--radius);
   background: transparent; color: var(--muted); font-size: var(--fs-xs); line-height: 1.1;
-  transition: color var(--motion-fast);
 }
 .mobile-tab-bar__item:hover { color: var(--text); transition: background-color var(--motion-fast), color var(--motion-fast); }
 .mobile-tab-bar__item.is-active { background: var(--accent-soft); color: var(--accent-strong); }

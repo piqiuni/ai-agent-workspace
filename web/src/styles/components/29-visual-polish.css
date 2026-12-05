@@ -38,24 +38,8 @@
   height: 4px;
 }
 
-/* 2. Unified 120ms micro-transitions across interactive controls.
-   Keep background-color transitions scoped to pointer/focus states so
-   Dark <-> Light theme switches snap cleanly without dark flashes. */
-.button,
-.icon-button,
-.rail-mode-tab,
-.rail-mode-count,
-.provider-tab,
-.composer-chip,
-.inspector-switch__button,
-.workspace-tabs__trigger,
-.activity-fold {
-  transition:
-    border-color var(--motion-fast),
-    color var(--motion-fast),
-    box-shadow var(--motion-fast);
-}
-
+/* 2. Unified 120ms micro-transitions scoped exclusively to pointer/focus states
+   so Dark <-> Light theme switches snap background, border, and text together. */
 .button:hover:not(:disabled),
 .button:focus-visible,
 .button:active:not(:disabled),
@@ -66,30 +50,7 @@
 .composer-chip:hover,
 .inspector-switch__button:hover:not(:disabled),
 .workspace-tabs__trigger:hover,
-.activity-fold:hover {
-  transition:
-    background-color var(--motion-fast),
-    border-color var(--motion-fast),
-    color var(--motion-fast),
-    box-shadow var(--motion-fast);
-}
-
-.session-row,
-.project-head,
-.composer-picker-item,
-.composer-menu-item,
-.session-actions__item,
-.recent-session,
-.workbench-guide__step,
-.workspace-tab,
-.item-row--detail > summary,
-.file-entry > summary {
-  transition:
-    border-color var(--motion-fast),
-    color var(--motion-fast),
-    box-shadow var(--motion-fast);
-}
-
+.activity-fold:hover,
 .session-row:hover,
 .session-row:focus-visible,
 .project-head:hover,
@@ -109,6 +70,11 @@
 }
 
 .workspace-tab__close {
+  transition: opacity var(--motion-fast);
+}
+
+.workspace-tab__close:hover,
+.workspace-tab__close:focus-visible {
   transition:
     opacity var(--motion-fast),
     background-color var(--motion-fast),
@@ -473,14 +439,6 @@
 }
 
 /* 10. Activity Bar & Mobile Tab Bar keyboard focus ring, active indicator & press feedback */
-.activity-bar .activity-bar__item {
-  transition:
-    border-color var(--motion-fast),
-    color var(--motion-fast),
-    box-shadow var(--motion-fast),
-    transform var(--motion-fast);
-}
-
 .activity-bar .activity-bar__item:hover,
 .activity-bar .activity-bar__item:focus-visible {
   transition:
@@ -522,9 +480,6 @@
   box-shadow:
     var(--shadow-card),
     inset 0 1px 0 var(--highlight-top);
-  transition:
-    border-color var(--motion-fast),
-    box-shadow var(--motion-fast);
 }
 
 .empty-state {
@@ -611,60 +566,24 @@
 
 /* 13. Reduced-motion fallback */
 @media (prefers-reduced-motion: reduce) {
-  .button,
-  .icon-button,
-  .session-row,
-  .session-row:hover,
-  .session-row:focus-visible,
-  .project-head,
-  .project-head:hover,
-  .rail-mode-tab,
-  .rail-mode-count,
-  .provider-tab,
-  .composer,
-  .composer-chip,
-  .composer-picker-item,
-  .composer-picker-item:hover,
-  .composer-menu-item,
-  .composer-menu-item:hover,
-  .session-actions__item,
-  .session-actions__item:hover,
-  .inspector-switch__button,
-  .recent-session,
-  .recent-session:hover,
-  .workbench-guide__step,
-  .workbench-guide__step:hover,
-  .workspace-tab,
-  .workspace-tab:hover,
-  .workspace-tab__close,
-  .workspace-tabs__trigger,
-  .pane-splitter::after,
-  .activity-fold,
-  .activity-bar .activity-bar__item,
-  .pwa-banner,
-  .error-banner,
-  .swarm-banner,
-  .wp11-banner,
-  .composer-voice-banner,
-  .service-tab-notice,
-  .item-row--detail > summary,
-  .item-row--detail > summary:hover,
-  .file-entry > summary,
-  .file-entry > summary:hover {
+  .button:hover:not(:disabled), .button:focus-visible, .button:active:not(:disabled),
+  .icon-button:hover:not(:disabled), .icon-button:focus-visible,
+  .session-row:hover, .session-row:focus-visible, .project-head:hover,
+  .rail-mode-tab:hover, .provider-tab:hover, .composer, .composer-chip:hover,
+  .composer-picker-item:hover, .composer-menu-item:hover, .session-actions__item:hover,
+  .inspector-switch__button:hover:not(:disabled), .recent-session:hover,
+  .workbench-guide__step:hover, .workspace-tab:hover, .workspace-tab__close,
+  .workspace-tab__close:hover, .workspace-tab__close:focus-visible,
+  .workspace-tabs__trigger:hover, .pane-splitter::after, .activity-fold:hover,
+  .activity-bar .activity-bar__item:hover, .activity-bar .activity-bar__item:focus-visible,
+  .item-row--detail > summary:hover, .file-entry > summary:hover {
     transition: none;
   }
 
-  .activity-bar .activity-bar__item:active {
-    transform: none;
-  }
+  .activity-bar .activity-bar__item:active { transform: none; }
 
-  .rail-loading,
-  .settings-loading,
-  .workbench-start__loading,
-  .codex-tui-loading,
-  .worker-diff__loading,
-  .worker-review__loading,
-  .ui-skeleton {
+  .rail-loading, .settings-loading, .workbench-start__loading, .codex-tui-loading,
+  .worker-diff__loading, .worker-review__loading, .ui-skeleton {
     animation: none;
     opacity: 0.85;
   }
