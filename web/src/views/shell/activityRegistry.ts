@@ -1,5 +1,6 @@
 import { useSyncExternalStore, type ReactNode } from 'react';
 import {
+  BarChart3,
   MessageSquare,
   Puzzle,
   Server,
@@ -12,13 +13,15 @@ export type BuiltInActivityId =
   | 'sessions'
   | 'orchestrate'
   | 'nodes'
-  | 'extensions';
+  | 'extensions'
+  | 'usage';
 
 export const BUILT_IN_ACTIVITY_IDS: readonly BuiltInActivityId[] = Object.freeze([
   'sessions',
   'orchestrate',
   'nodes',
   'extensions',
+  'usage',
 ]);
 
 export function isBuiltInActivityId(id: string): id is BuiltInActivityId {
@@ -81,6 +84,15 @@ export const BUILT_IN_ACTIVITIES: readonly ActivityRegistration[] = Object.freez
     labelKey: 'shell.activity.extensions',
     shortLabelKey: 'shell.activity.extensionsShort',
     descriptionKey: 'shell.activity.extensionsDesc',
+    builtIn: true,
+  },
+  {
+    id: 'usage',
+    icon: BarChart3,
+    order: 50,
+    labelKey: 'shell.activity.usage',
+    shortLabelKey: 'shell.activity.usageShort',
+    descriptionKey: 'shell.activity.usageDesc',
     builtIn: true,
   },
 ]);

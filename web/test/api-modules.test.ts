@@ -37,6 +37,12 @@ import type {
   ProviderCapabilityDescriptor,
   RemoteEntryDescriptor,
   SessionSummary,
+  UsageHostsResponse,
+  UsageOverviewResponse,
+  UsageSessionDetailResponse,
+  UsageSessionsResponse,
+  UsageSettingsResponse,
+  UsageSyncResponse,
   Workspace,
 } from '../src/lib/api';
 import { authApi } from '../src/lib/api/auth';
@@ -53,6 +59,7 @@ import { servicesApi } from '../src/lib/api/services';
 import { sessionsApi } from '../src/lib/api/sessions';
 import { tasksApi } from '../src/lib/api/tasks';
 import { terminalApi } from '../src/lib/api/terminal';
+import { usageApi } from '../src/lib/api/usage';
 import { workersApi } from '../src/lib/api/workers';
 
 const EXPECTED_METHODS = [
@@ -91,6 +98,8 @@ const EXPECTED_METHODS = [
   'files', 'fileText', 'mountMedia', 'legacyFileText', 'uploadMedia',
   'exec', 'reconcileCodexInput', 'startCodexTerminal', 'stopCodexTerminal',
   'startClaudeTerminal', 'stopClaudeTerminal',
+  'usageOverview', 'usageHosts', 'usageSessions', 'usageSessionDetail',
+  'usageSync', 'usageSettings', 'updateUsageSettings',
   'workers', 'worker', 'startWorker', 'workerLog', 'cancelWorker', 'reinjectWorkerSummary',
   'cleanupWorkerWorktree', 'workerDiff', 'createWorkerReview', 'workerReview',
   'confirmWorkerReview', 'abandonWorkerReview', 'createWorkerReviewCandidate',
@@ -113,6 +122,7 @@ const MODULES = {
   sessions: sessionsApi,
   tasks: tasksApi,
   terminal: terminalApi,
+  usage: usageApi,
   workers: workersApi,
 };
 
@@ -177,6 +187,12 @@ test('barrel still exports the domain types', () => {
     ProviderCapabilityDescriptor,
     Workspace,
     RemoteEntryDescriptor,
+    UsageOverviewResponse,
+    UsageHostsResponse,
+    UsageSessionsResponse,
+    UsageSessionDetailResponse,
+    UsageSyncResponse,
+    UsageSettingsResponse,
   ];
   const surface: Surface | null = null;
   assert.equal(surface, null);

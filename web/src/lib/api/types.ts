@@ -15,4 +15,5 @@ export * from './types/projects';
 export * from './types/providers';
 export * from './types/services';
 export * from './types/sessions';
+export * from './types/usage';
 export * from './types/workers';

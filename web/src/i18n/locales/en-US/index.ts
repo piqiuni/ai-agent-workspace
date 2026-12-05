@@ -9,6 +9,7 @@ import { sessionRelations } from './sessionRelations';
 import { settings } from './settings';
 import { shell } from './shell';
 import { swarm } from './swarm';
+import { usage } from './usage';
 import { workspace } from './workspace';
 import { wp11Sync } from './wp11Sync';
 
@@ -22,6 +23,7 @@ export const enUS: Catalog = {
   ...sessionRelations,
   ...shell,
   ...swarm,
+  ...usage,
   ...workspace,
   ...wp11Sync,
   ...settings,
