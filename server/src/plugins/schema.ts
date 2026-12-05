@@ -52,10 +52,12 @@ export const PLUGIN_QUICK_ACTIONS = [
 ] as const;
 export const PLUGIN_TARGET_PROVIDERS = ["any", "codex", "claude", "agy"] as const;
 export const PLUGIN_STATUS_WIDGET_SOURCES = [
-  "host-health", "swarm-summary", "pending-approvals", "recent-delegations",
+  "host-health", "swarm-summary", "pending-approvals", "recent-delegations", "usage-summary",
 ] as const;
 
-export const RESERVED_PLUGIN_IDS = new Set<string>(["sessions", "orchestrate", "nodes", "extensions"]);
+export const RESERVED_PLUGIN_IDS = new Set<string>([
+  "sessions", "orchestrate", "nodes", "extensions", "usage",
+]);
 
 export const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9-_]{1,47}$/;
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -399,7 +401,7 @@ function validateStatusWidgets(
         ? (entry.source as PluginStatusWidgetSource)
         : null;
     if (!source) {
-      addIssue(issues, `${p}.source`, code, 'Status widget source must be "host-health", "swarm-summary", "pending-approvals", or "recent-delegations"');
+      addIssue(issues, `${p}.source`, code, 'Status widget source must be "host-health", "swarm-summary", "pending-approvals", "recent-delegations", or "usage-summary"');
     }
     const subtitle = parseOptionalText(entry.subtitle, 160, sanitizer);
     if (!subtitle.ok) addIssue(issues, `${p}.subtitle`, code, "Status widget subtitle must be a string (<= 160 chars)");

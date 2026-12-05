@@ -14,3 +14,8 @@ export {
   parseClaudeTranscript,
   readClaudeTranscript,
 } from "./claude/transcript.js";
+
+export {
+  extractClaudeUsageFromText,
+  type ClaudeSessionUsageSummary,
+} from "./claude/usage.js";

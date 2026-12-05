@@ -10,6 +10,7 @@ import { runRemote } from "../rpc/host-connection.js";
 import { ensureHostEnabled } from "../hostDisabled.js";
 import { parseClaudeSessionTail } from "./discovery.js";
 import { REMOTE_FIND } from "./remoteScripts.js";
+import { extractClaudeUsageFromText } from "./usage.js";
 import {
   claudeDiagnosticCode,
   ClaudeTranscriptError,
@@ -317,11 +318,16 @@ export function parseClaudeTranscript(
     logClaudeDiagnostic("session_transcript_parse", "invalid_json", { skipped: malformedLines });
   }
   const summary = parseClaudeSessionTail(text, nativeId, updatedAt);
+  const extracted = extractClaudeUsageFromText(text);
+  if (extracted.model && !summary.model) {
+    summary.model = extracted.model;
+  }
   return {
     session: summary,
     turns: turns.slice(-Math.min(Math.max(Math.trunc(limit || 20), 1), MAX_TRANSCRIPT_TURNS)),
     nextCursor: null,
     warning: null,
+    ...(extracted.usage ? { usage: extracted.usage } : {}),
   };
 }
 

@@ -5,6 +5,8 @@
  */
 
 export type {
+  CodexRateLimitsSnapshot,
+  CodexRateLimitWindow,
   FileHit,
   ListOptions,
   MediaRef,

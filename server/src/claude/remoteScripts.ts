@@ -64,7 +64,7 @@ for mtime, filename, native_id in rows[:250]:
         lines = raw.splitlines()
         if size > 131072 and lines:
             lines = lines[1:]
-        cwd = title = first_user = preview = None
+        cwd = title = first_user = preview = model = None
         created = updated = None
         for line in lines:
             try:
@@ -82,6 +82,8 @@ for mtime, filename, native_id in rows[:250]:
                 created = stamp if created is None else min(created, stamp)
                 updated = stamp if updated is None else max(updated, stamp)
             message = entry.get("message") if isinstance(entry.get("message"), dict) else {}
+            if isinstance(message.get("model"), str) and message["model"].strip():
+                model = message["model"].strip()
             if str(message.get("role", entry.get("type", ""))).lower() != "user":
                 continue
             body = " ".join(text(message.get("content", entry.get("content"))).split())[:240]
@@ -93,7 +95,7 @@ for mtime, filename, native_id in rows[:250]:
             "title": title or first_user or "Claude Code session", "cwd": cwd,
             "nativeProjectId": None, "projectId": None, "source": "claude-code",
             "updatedAt": updated or int(mtime * 1000), "createdAt": created,
-            "status": "unknown", "model": None, "reasoningEffort": None,
+            "status": "unknown", "model": model, "reasoningEffort": None,
             "preview": preview, "liveOwner": None, "ownership": "linked-readonly",
             "rolloutPath": None, "lastTurnStatus": None, "provider": "claude-code"
         })

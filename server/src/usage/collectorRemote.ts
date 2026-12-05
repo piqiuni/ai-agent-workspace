@@ -1,0 +1,253 @@
+import { spawn } from "node:child_process";
+import type { HostConfig, HostRow } from "../db/hosts.js";
+import { ensureHostEnabled } from "../hostDisabled.js";
+import { parseCodexRateLimits } from "../rollout.js";
+import { remoteCommand, sshArgs } from "../rpc/ssh.js";
+import { sanitizeUsageText, workspaceLabelFromPath } from "./pricing.js";
+import { REMOTE_USAGE_SYNC_SCRIPT } from "./remoteScript.js";
+import type {
+  HostCollectionResult,
+  UsageCursorMap,
+  UsageLedgerUpsert,
+  UsageQuotaUpsert,
+  UsageSyncWarning,
+} from "./types.js";
+
+export { REMOTE_USAGE_SYNC_SCRIPT };
+
+export const REMOTE_USAGE_TIMEOUT_MS = 30_000;
+const MAX_REMOTE_USAGE_STDOUT = 4 * 1024 * 1024;
+const MAX_REMOTE_USAGE_STDERR = 64 * 1024;
+
+export interface RemoteExecInputResult {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+  code: number | null;
+  timedOut: boolean;
+}
+
+export type RemoteUsageRunner = (
+  config: HostConfig,
+  command: string[],
+  stdinPayload: string,
+  timeoutMs: number,
+) => Promise<RemoteExecInputResult>;
+
+export async function runRemoteInputAsync(
+  config: HostConfig,
+  command: string[],
+  stdinPayload: string,
+  timeoutMs = REMOTE_USAGE_TIMEOUT_MS,
+): Promise<RemoteExecInputResult> {
+  ensureHostEnabled(config);
+  const boundedTimeout = Math.min(Math.max(timeoutMs, 1_000), REMOTE_USAGE_TIMEOUT_MS);
+  const spec =
+    config.kind === "ssh"
+      ? {
+          command: "ssh",
+          args: [...sshArgs(config, 10), remoteCommand(config, command)],
+        }
+      : { command: command[0]!, args: command.slice(1) };
+
+  return new Promise<RemoteExecInputResult>((resolve) => {
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let child: ReturnType<typeof spawn> | null = null;
+
+    const finish = (code: number | null, error?: Error): void => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve({
+        ok: !error && !timedOut && code === 0,
+        stdout,
+        stderr: error ? error.message : stderr,
+        code,
+        timedOut,
+      });
+    };
+
+    try {
+      child = spawn(spec.command, spec.args, {
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+      });
+    } catch (error) {
+      finish(null, error as Error);
+      return;
+    }
+
+    timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        child?.kill("SIGTERM");
+      } catch {
+        /* bounded termination */
+      }
+      finish(null);
+      setTimeout(() => {
+        try {
+          child?.kill("SIGKILL");
+        } catch {
+          /* already exited */
+        }
+      }, 1_000);
+    }, boundedTimeout);
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (stdout.length < MAX_REMOTE_USAGE_STDOUT) {
+        stdout += chunk.toString("utf8");
+      }
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      if (stderr.length < MAX_REMOTE_USAGE_STDERR) {
+        stderr += chunk.toString("utf8");
+      }
+    });
+    child.once("error", (error) => finish(null, error));
+    child.once("close", (code) => finish(code));
+
+    try {
+      child.stdin?.end(stdinPayload, "utf8");
+    } catch {
+      /* remote may close early */
+    }
+  });
+}
+
+function toInt(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n) : 0;
+}
+
+function toOptInt(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+}
+
+export async function collectRemoteSshUsage(
+  host: HostRow,
+  codexCursors: UsageCursorMap,
+  claudeCursors: UsageCursorMap,
+  runner: RemoteUsageRunner = runRemoteInputAsync,
+  timeoutMs = REMOTE_USAGE_TIMEOUT_MS,
+): Promise<HostCollectionResult> {
+  const hostName = sanitizeUsageText(host.config.name, 80) || host.id;
+  const codexHome = host.config.codexHome || "~/.codex";
+  const claudeHome = host.config.claudeHome || "~/.claude";
+  const stdinJson = JSON.stringify({ codex: codexCursors, claude: claudeCursors });
+  const result = await runner(
+    host.config,
+    ["python3", "-c", REMOTE_USAGE_SYNC_SCRIPT, codexHome, claudeHome],
+    stdinJson,
+    Math.min(timeoutMs, REMOTE_USAGE_TIMEOUT_MS),
+  );
+
+  if (!result.ok) {
+    const warning: UsageSyncWarning = {
+      hostId: host.id,
+      hostName,
+      code: result.timedOut ? "timeout" : "host_unreachable",
+      message: result.timedOut
+        ? "Remote usage summary timed out before completing"
+        : "Unable to reach remote host for usage summary",
+    };
+    return { sessions: [], quotas: [], skippedUnchanged: 0, warnings: [warning] };
+  }
+
+  let parsed: Record<string, unknown>;
+  try {
+    const raw = JSON.parse(result.stdout) as unknown;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new Error("invalid remote usage payload");
+    }
+    parsed = raw as Record<string, unknown>;
+  } catch {
+    return {
+      sessions: [],
+      quotas: [],
+      skippedUnchanged: 0,
+      warnings: [
+        {
+          hostId: host.id,
+          hostName,
+          code: "partial_scan",
+          message: "Remote usage summary returned malformed output",
+        },
+      ],
+    };
+  }
+
+  const sessions: UsageLedgerUpsert[] = [];
+  const rawSessions = Array.isArray(parsed.sessions) ? parsed.sessions : [];
+  for (const entry of rawSessions) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const rec = entry as Record<string, unknown>;
+    const provider =
+      rec.provider === "codex" || rec.provider === "claude-code" ? rec.provider : null;
+    const sessionId = typeof rec.sessionId === "string" ? rec.sessionId.trim() : "";
+    if (!provider || !sessionId) continue;
+    sessions.push({
+      hostId: host.id,
+      provider,
+      sessionId,
+      hostName,
+      workspacePath: workspaceLabelFromPath(
+        typeof rec.workspaceLabel === "string" ? rec.workspaceLabel : null,
+      ),
+      title: sanitizeUsageText(typeof rec.title === "string" ? rec.title : "", 160),
+      model:
+        typeof rec.model === "string" && rec.model.trim() ? rec.model.trim().slice(0, 128) : null,
+      turnCount: toInt(rec.turnCount),
+      inputTokens: toInt(rec.inputTokens),
+      cachedInputTokens: toInt(rec.cachedInputTokens),
+      cacheWriteTokens: toInt(rec.cacheWriteTokens),
+      outputTokens: toInt(rec.outputTokens),
+      reasoningTokens: toInt(rec.reasoningTokens),
+      totalTokens: toInt(rec.totalTokens),
+      nativeCostUsd: null,
+      startedAt: toOptInt(rec.startedAt),
+      lastActivityAt: toOptInt(rec.lastActivityAt) ?? Date.now(),
+      sourceMtimeMs: toInt(rec.sourceMtimeMs),
+      sourceSize: toInt(rec.sourceSize),
+    });
+  }
+
+  const quotas: UsageQuotaUpsert[] = [];
+  const rawQuotas = Array.isArray(parsed.quotas) ? parsed.quotas : [];
+  for (const entry of rawQuotas) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const rec = entry as Record<string, unknown>;
+    const sampledAt = toOptInt(rec.sampledAt) ?? Date.now();
+    const snapshot = parseCodexRateLimits(rec.raw ?? rec, sampledAt);
+    if (!snapshot) continue;
+    quotas.push({
+      hostId: host.id,
+      provider: "codex",
+      snapshot,
+      sampledAt: snapshot.sampledAt ?? sampledAt,
+    });
+  }
+
+  const warnings: UsageSyncWarning[] = [];
+  if (parsed.partial === true) {
+    warnings.push({
+      hostId: host.id,
+      hostName,
+      code: "partial_scan",
+      message: "Remote usage scan reached bounded entry limit",
+    });
+  }
+
+  return {
+    sessions,
+    quotas,
+    skippedUnchanged: toInt(parsed.skippedUnchanged),
+    warnings,
+  };
+}

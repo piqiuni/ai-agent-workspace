@@ -33,7 +33,8 @@ export type PluginStatusWidgetSource =
   | "host-health"
   | "swarm-summary"
   | "pending-approvals"
-  | "recent-delegations";
+  | "recent-delegations"
+  | "usage-summary";
 
 export type PluginDiagnosticCode =
   | "plugins_root_invalid"
