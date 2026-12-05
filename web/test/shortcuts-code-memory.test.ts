@@ -27,8 +27,11 @@ import {
 import {
   DEFAULT_TRANSCRIPT_TURN_WINDOW,
   captureMemoryDiagnostics,
+  effectiveTailStart,
   flattenTranscript,
   resolveTurnRevealAnchor,
+  stepNewerAnchor,
+  stepOlderAnchor,
   transcriptWindowSlice,
 } from '../src/lib/transcriptWindow';
 import type { TurnView } from '../src/lib/transcriptStore';
@@ -328,8 +331,64 @@ test('long 200-turn transcript is bounded to 40 turns while 5-turn heavy transcr
     assert.equal(bounded.rows.length, 80); // 40 turns * 2 items
     assert.equal(bounded.rows[0]?.turnId, 'turn-160');
 
-    const anchor = resolveTurnRevealAnchor(manyRows, 'turn-10', 160);
+    const anchor = resolveTurnRevealAnchor(manyRows, 'turn-10', 160, DEFAULT_TRANSCRIPT_TURN_WINDOW);
     assert.ok(anchor !== null && anchor <= 20);
+    const slice10 = transcriptWindowSlice(manyRows, 160, anchor, DEFAULT_TRANSCRIPT_TURN_WINDOW);
+    assert.equal(slice10.rows.some((r) => r.turnId === 'turn-10'), true);
+
+    // Regression: 200x2 searching turn-140 must land inside the rendered window (not tail t-160..t-199)
+    assert.equal(effectiveTailStart(manyRows, 160, DEFAULT_TRANSCRIPT_TURN_WINDOW), 320);
+    const anchor140 = resolveTurnRevealAnchor(
+      manyRows,
+      'turn-140',
+      160,
+      DEFAULT_TRANSCRIPT_TURN_WINDOW,
+    );
+    assert.ok(anchor140 !== null && anchor140 <= 280);
+    const slice140 = transcriptWindowSlice(manyRows, 160, anchor140, DEFAULT_TRANSCRIPT_TURN_WINDOW);
+    assert.equal(slice140.rows.some((r) => r.turnId === 'turn-140'), true);
+
+    // Regression: 200x2 loadNewer from anchor=160 (t-80..t-119) must NOT skip t-120..t-159
+    const at160 = transcriptWindowSlice(manyRows, 160, 160, DEFAULT_TRANSCRIPT_TURN_WINDOW);
+    const newerFrom160 = stepNewerAnchor(
+      manyRows,
+      at160,
+      80,
+      160,
+      DEFAULT_TRANSCRIPT_TURN_WINDOW,
+    );
+    assert.notEqual(newerFrom160, null);
+    const sliceNewer = transcriptWindowSlice(
+      manyRows,
+      160,
+      newerFrom160,
+      DEFAULT_TRANSCRIPT_TURN_WINDOW,
+    );
+    assert.equal(sliceNewer.rows.some((r) => r.turnId === 'turn-120'), true);
+
+    // Regression: 100x1 (total=100 < pageSize=160, maxTurns=40) must reach ALL turns t-0..t-99 incl. t-40..t-59
+    const turns100: TurnView[] = Array.from({ length: 100 }, (_, i) => ({
+      id: `t-${i}`,
+      status: 'completed',
+      startedAt: i,
+      completedAt: i,
+      itemIds: [`m-${i}`],
+    }));
+    const rows100 = flattenTranscript(turns100);
+    assert.equal(effectiveTailStart(rows100, 160, DEFAULT_TRANSCRIPT_TURN_WINDOW), 60);
+    const visited = new Set<string>();
+    let curAnchor: number | null = null;
+    for (let guard = 0; guard < 10; guard += 1) {
+      const s = transcriptWindowSlice(rows100, 160, curAnchor, DEFAULT_TRANSCRIPT_TURN_WINDOW);
+      for (const row of s.rows) visited.add(row.turnId);
+      if (s.start === 0) break;
+      curAnchor = stepOlderAnchor(s, 80);
+    }
+    assert.equal(visited.size, 100, 'all 100 turns including t-40..t-59 must be reachable');
+    const anchor50 = resolveTurnRevealAnchor(rows100, 't-50', 160, DEFAULT_TRANSCRIPT_TURN_WINDOW);
+    assert.notEqual(anchor50, null);
+    const slice50 = transcriptWindowSlice(rows100, 160, anchor50, DEFAULT_TRANSCRIPT_TURN_WINDOW);
+    assert.equal(slice50.rows.some((r) => r.turnId === 't-50'), true);
 
     // 5 turns * 300 items = 1500 rows (smoke:long-transcript shape) stays at 160 rows
     const heavyTurns: TurnView[] = Array.from({ length: 5 }, (_, t) => ({

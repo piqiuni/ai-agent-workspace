@@ -4,6 +4,8 @@ import {
   DEFAULT_TRANSCRIPT_TURN_WINDOW,
   flattenTranscript,
   resolveTurnRevealAnchor,
+  stepNewerAnchor,
+  stepOlderAnchor,
   transcriptWindowSlice,
   type TranscriptRow,
 } from '../../lib/transcriptWindow';
@@ -80,22 +82,20 @@ export function useTranscriptWindow(
   const turns = groupTurns(slice.rows, structure);
 
   const loadOlder = useCallback(() => {
-    setAnchor(Math.max(0, slice.start - step));
-  }, [step, slice.start]);
+    setAnchor(stepOlderAnchor(slice, step));
+  }, [slice.end, slice.start, step]);
 
   const loadNewer = useCallback(() => {
-    const tailStart = Math.max(0, slice.total - windowSize);
-    const next = Math.min(tailStart, slice.start + step);
-    setAnchor(next >= tailStart ? null : next);
-  }, [step, slice.start, slice.total, windowSize]);
+    setAnchor(stepNewerAnchor(rows, slice, step, windowSize, maxTurns));
+  }, [maxTurns, rows, slice.end, slice.start, step, windowSize]);
 
   const latest = useCallback(() => setAnchor(null), []);
 
   const revealTurn = useCallback(
     (turnId: string) => {
-      setAnchor(resolveTurnRevealAnchor(rows, turnId, windowSize));
+      setAnchor(resolveTurnRevealAnchor(rows, turnId, windowSize, maxTurns));
     },
-    [rows, windowSize],
+    [maxTurns, rows, windowSize],
   );
 
   return {

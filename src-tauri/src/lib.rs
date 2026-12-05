@@ -302,4 +302,13 @@ mod tests {
         assert!(!args.contains("--js-flags=--max-old-space-size=256"));
         assert!(args.contains("--disable-background-networking"));
     }
+
+    #[test]
+    fn desktop_bridge_permission_allows_trim_webview_memory() {
+        let toml = include_str!("../permissions/desktop-bridge.toml");
+        assert!(
+            toml.contains("\"trim_webview_memory\""),
+            "desktop-bridge.toml must allow trim_webview_memory in commands.allow"
+        );
+    }
 }

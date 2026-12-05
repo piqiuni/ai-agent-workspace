@@ -40,6 +40,12 @@ export function flattenTranscript(structure: readonly TurnView[]): TranscriptRow
   return rows;
 }
 
+function normalizeTurnCap(maxTurns?: number): number | null {
+  return typeof maxTurns === 'number' && Number.isFinite(maxTurns) && maxTurns > 0
+    ? Math.trunc(maxTurns)
+    : null;
+}
+
 function countDistinctTurns(rows: readonly TranscriptRow[], from: number, to: number): number {
   let count = 0;
   let lastTurnId: string | null = null;
@@ -51,6 +57,36 @@ function countDistinctTurns(rows: readonly TranscriptRow[], from: number, to: nu
     }
   }
   return count;
+}
+
+/**
+ * Compute the exact start row of the newest (tail) window when bounded by both
+ * `pageSize` (rows) and optional `maxTurns` (distinct turns).
+ */
+export function effectiveTailStart(
+  rows: readonly TranscriptRow[],
+  pageSize: number,
+  maxTurns?: number,
+): number {
+  const size = Math.max(1, Math.trunc(pageSize));
+  const total = rows.length;
+  const rowTailStart = Math.max(0, total - size);
+  const turnCap = normalizeTurnCap(maxTurns);
+  if (turnCap === null || total === 0) return rowTailStart;
+
+  let seenTurns = 0;
+  let lastTurnId: string | null = null;
+  let boundedStart = total;
+  for (let i = total - 1; i >= rowTailStart; i -= 1) {
+    const turnId = rows[i]!.turnId;
+    if (turnId !== lastTurnId) {
+      if (seenTurns >= turnCap) break;
+      seenTurns += 1;
+      lastTurnId = turnId;
+    }
+    boundedStart = i;
+  }
+  return boundedStart;
 }
 
 /**
@@ -67,48 +103,28 @@ export function transcriptWindowSlice(
 ): TranscriptWindowSlice {
   const size = Math.max(1, Math.trunc(pageSize));
   const total = rows.length;
-  const tailStart = Math.max(0, total - size);
-  let start =
+  const tailStart = effectiveTailStart(rows, size, maxTurns);
+  const start =
     anchor === null
       ? tailStart
       : Math.min(Math.max(0, Math.trunc(anchor)), tailStart);
   let end = Math.min(total, start + size);
 
-  const turnCap =
-    typeof maxTurns === 'number' && Number.isFinite(maxTurns) && maxTurns > 0
-      ? Math.trunc(maxTurns)
-      : null;
-
-  if (turnCap !== null && end > start) {
-    if (anchor === null) {
-      let seenTurns = 0;
-      let lastTurnId: string | null = null;
-      let boundedStart = end;
-      for (let i = end - 1; i >= start; i -= 1) {
-        const turnId = rows[i]!.turnId;
-        if (turnId !== lastTurnId) {
-          if (seenTurns >= turnCap) break;
-          seenTurns += 1;
-          lastTurnId = turnId;
-        }
-        boundedStart = i;
+  const turnCap = normalizeTurnCap(maxTurns);
+  if (turnCap !== null && anchor !== null && end > start) {
+    let seenTurns = 0;
+    let lastTurnId: string | null = null;
+    let boundedEnd = start;
+    for (let i = start; i < end; i += 1) {
+      const turnId = rows[i]!.turnId;
+      if (turnId !== lastTurnId) {
+        if (seenTurns >= turnCap) break;
+        seenTurns += 1;
+        lastTurnId = turnId;
       }
-      start = boundedStart;
-    } else {
-      let seenTurns = 0;
-      let lastTurnId: string | null = null;
-      let boundedEnd = start;
-      for (let i = start; i < end; i += 1) {
-        const turnId = rows[i]!.turnId;
-        if (turnId !== lastTurnId) {
-          if (seenTurns >= turnCap) break;
-          seenTurns += 1;
-          lastTurnId = turnId;
-        }
-        boundedEnd = i + 1;
-      }
-      end = boundedEnd;
+      boundedEnd = i + 1;
     }
+    end = boundedEnd;
   }
 
   const totalTurns = countDistinctTurns(rows, 0, total);
@@ -132,18 +148,63 @@ export function transcriptWindowSlice(
   };
 }
 
+/** Step one page older while keeping overlap so the scroll anchor stays mounted. */
+export function stepOlderAnchor(
+  slice: Pick<TranscriptWindowSlice, 'start' | 'end'>,
+  stepRows: number,
+): number {
+  const rendered = Math.max(1, slice.end - slice.start);
+  const delta = Math.max(1, Math.min(Math.trunc(stepRows), Math.max(1, Math.floor(rendered / 2))));
+  return Math.max(0, slice.start - delta);
+}
+
+/** Step one page newer without skipping turns, snapping to tail (`null`) at the end. */
+export function stepNewerAnchor(
+  rows: readonly TranscriptRow[],
+  slice: Pick<TranscriptWindowSlice, 'start' | 'end'>,
+  stepRows: number,
+  windowSize: number,
+  maxTurns?: number,
+): number | null {
+  const tailStart = effectiveTailStart(rows, windowSize, maxTurns);
+  const rendered = Math.max(1, slice.end - slice.start);
+  const delta = Math.max(1, Math.min(Math.trunc(stepRows), Math.max(1, Math.floor(rendered / 2))));
+  const next = Math.min(tailStart, slice.start + delta);
+  return next >= tailStart ? null : next;
+}
+
 /** Resolve a row anchor that brings a target turn (e.g. from search) into view. */
 export function resolveTurnRevealAnchor(
   rows: readonly TranscriptRow[],
   targetTurnId: string,
   windowSize: number,
+  maxTurns?: number,
 ): number | null {
   const index = rows.findIndex((row) => row.turnId === targetTurnId);
   if (index < 0) return null;
   const size = Math.max(1, Math.trunc(windowSize));
-  const tailStart = Math.max(0, rows.length - size);
+  const tailStart = effectiveTailStart(rows, size, maxTurns);
   if (index >= tailStart) return null;
-  return Math.max(0, index - Math.floor(size / 4));
+
+  const rowLead = Math.floor(size / 4);
+  const minRow = Math.max(0, index - rowLead);
+  const turnCap = normalizeTurnCap(maxTurns);
+  if (turnCap === null) return Math.min(minRow, tailStart);
+
+  const turnLead = Math.max(1, Math.floor(turnCap / 4));
+  let seenTurns = 0;
+  let lastTurnId: string | null = rows[index]!.turnId;
+  let candidate = index;
+  for (let i = index - 1; i >= minRow; i -= 1) {
+    const turnId = rows[i]!.turnId;
+    if (turnId !== lastTurnId) {
+      if (seenTurns >= turnLead) break;
+      seenTurns += 1;
+      lastTurnId = turnId;
+    }
+    candidate = i;
+  }
+  return Math.min(candidate, tailStart);
 }
 
 export function captureMemoryDiagnostics(): MemoryDiagnosticsSnapshot {
