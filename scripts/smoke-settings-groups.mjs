@@ -14,6 +14,7 @@ const GROUPS = [
   { id: "projects", label: "Projects", heading: "Logical projects" },
   { id: "mcp-skills", label: "MCP & Skills", heading: "MCP & Skills" },
   { id: "general", label: "Appearance", heading: "Preferences" },
+  { id: "account", label: "Account & Sign-in", heading: "Account profile" },
   { id: "diagnostics", label: "Diagnostics", heading: "Diagnostics" },
   { id: "security", label: "Security", heading: "Device pairing" },
 ];

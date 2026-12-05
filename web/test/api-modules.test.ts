@@ -19,6 +19,13 @@ import type {
   AgySwarmSnapshot,
   AgySwarmSummary,
   DelegationPlanRecord,
+  GitHubAuthConfigUpdateRequest,
+  GitHubAuthConfigUpdateResponse,
+  GitHubAuthStatusResponse,
+  GitHubDevicePollResponse,
+  GitHubDeviceStartResponse,
+  GitHubLinkedAccount,
+  GitHubOAuthStartResponse,
   Host,
   HostConfigInventory,
   McpListResponse,
@@ -57,6 +64,7 @@ import type {
   Workspace,
 } from '../src/lib/api';
 import { authApi } from '../src/lib/api/auth';
+import { githubAuthApi } from '../src/lib/api/githubAuth';
 import { devicesApi } from '../src/lib/api/devices';
 import { delegationsApi } from '../src/lib/api/delegations';
 import { hostsApi } from '../src/lib/api/hosts';
@@ -82,6 +90,8 @@ const EXPECTED_METHODS = [
   'bindProfileHost', 'unbindProfileHost', 'secretBundles', 'secretBundle',
   'setup', 'login', 'logout', 'users', 'agents', 'createAgent', 'deleteAgent',
   'createUser', 'deleteUser', 'setUserPassword',
+  'githubAuthStatus', 'updateGitHubAuthConfig', 'startGitHubDeviceFlow',
+  'pollGitHubDeviceFlow', 'unlinkGitHubAccount', 'startGitHubOAuth', 'changeOwnPassword',
   'delegations', 'delegationReviews', 'delegationReviewController',
   'advanceDelegationReviewController', 'cancelDelegationReviewController',
   'aggregateDelegationReviewController', 'createDelegation', 'delegation', 'delegationExecution',
@@ -125,6 +135,7 @@ const EXPECTED_METHODS = [
 
 const MODULES = {
   auth: authApi,
+  githubAuth: githubAuthApi,
   devices: devicesApi,
   delegations: delegationsApi,
   hosts: hostsApi,
@@ -222,6 +233,13 @@ test('barrel still exports the domain types', () => {
     VaultPreviewResponse,
     VaultRestoreRequest,
     VaultRestoreReport,
+    GitHubLinkedAccount,
+    GitHubAuthStatusResponse,
+    GitHubAuthConfigUpdateRequest,
+    GitHubAuthConfigUpdateResponse,
+    GitHubDeviceStartResponse,
+    GitHubDevicePollResponse,
+    GitHubOAuthStartResponse,
   ];
   const surface: Surface | null = null;
   assert.equal(surface, null);

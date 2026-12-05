@@ -33,12 +33,14 @@ import {
 } from "../devicePairing.js";
 import { remoteEntryRouter } from "./remoteEntry.js";
 import { devicesRouter } from "./devices.js";
+import { githubAuthRouter } from "./githubAuth.js";
 import { createCsrfToken, requestUsesHttps, setCsrfCookie } from "../csrf.js";
 import { effectiveRemoteSecurityMode } from "../remoteSecurity.js";
 
 export const authRouter = express.Router();
 
 authRouter.use("/remote-entry", remoteEntryRouter);
+authRouter.use("/github", githubAuthRouter);
 authRouter.use(devicesRouter);
 
 authRouter.get("/device-pairing", requireUser, (req: Request, res: Response) => {
@@ -216,6 +218,26 @@ authRouter.get("/me", (req: Request, res: Response) => {
     return;
   }
   res.json({ user: { id: user.id, username: user.username, role: user.role } });
+});
+
+authRouter.post("/password", requireUser, (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  const currentPassword = String(req.body?.currentPassword ?? "");
+  const newPassword = String(req.body?.newPassword ?? "");
+  if (!currentPassword) {
+    res.status(400).json({ error: "current password is required", code: "validation_failed" });
+    return;
+  }
+  if (newPassword.length < 8) {
+    res.status(400).json({ error: "password must be at least 8 characters", code: "validation_failed" });
+    return;
+  }
+  if (!authenticate(user.username, currentPassword)) {
+    res.status(401).json({ error: "current password is incorrect", code: "invalid_credentials" });
+    return;
+  }
+  setPassword(user.username, hashPassword(newPassword));
+  res.json({ ok: true });
 });
 
 export const usersRouter = express.Router();
