@@ -1,3 +1,5 @@
+@import './skins.css';
+
 :root {
   color-scheme: dark;
   /* Layered neutral surfaces: activity spine, rail, canvas, and raised/recessed planes. */
@@ -132,14 +134,23 @@
     Roboto, Helvetica, Arial, sans-serif;
   --mono-font: "Cascadia Code", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Consolas,
     monospace;
-  --fs-body: 14px;
-  --fs-meta: 11px;
-  --fs-title: 14px;
-  --fs-code: 12px;
-  --fs-head: 15px;
-  --fs-input: 14px;
-  --rail-row-title: 12.5px;
-  --rail-row-meta: 11px;
+  --ui-scale: 1;
+  --fs-xs: calc(11px * var(--ui-scale));
+  --fs-sm: calc(12px * var(--ui-scale));
+  --fs-body: calc(14px * var(--ui-scale));
+  --fs-md: calc(14px * var(--ui-scale));
+  --fs-lg: calc(16px * var(--ui-scale));
+  --fs-xl: calc(20px * var(--ui-scale));
+  --fs-meta: var(--fs-xs);
+  --fs-title: var(--fs-md);
+  --fs-code: 13px;
+  --fs-head: calc(15px * var(--ui-scale));
+  --fs-input: var(--fs-md);
+  --code-line-height: 1.55;
+  --code-tab-size: 2;
+  --code-white-space: pre;
+  --rail-row-title: calc(12.5px * var(--ui-scale));
+  --rail-row-meta: var(--fs-xs);
   --rail-row-min: 42px;
   --rail-row-indent: 22px;
   --rail-row-gutter: 32px;
@@ -387,7 +398,7 @@ a:hover {
 }
 
 .workbench-title-text {
-  font-size: 14px;
+  font-size: var(--fs-md);
   font-weight: 600;
   line-height: 1.3;
   white-space: nowrap;
@@ -401,7 +412,7 @@ a:hover {
   gap: 5px;
   min-width: 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 1.25;
   white-space: nowrap;
 }
@@ -437,7 +448,7 @@ a:hover {
   border-radius: var(--radius);
   background: transparent;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 1;
   white-space: nowrap;
 }
@@ -457,7 +468,7 @@ a:hover {
   border-radius: var(--radius);
   background: var(--raised);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 1;
   white-space: nowrap;
 }
@@ -488,7 +499,7 @@ a:hover {
   border-bottom: 1px solid var(--danger-border);
   background: var(--danger-soft);
   color: var(--danger-text);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 
 .workbench-empty {
@@ -541,7 +552,7 @@ a:hover {
   border-radius: var(--radius);
   background: var(--rail);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 
 .login-card {
@@ -559,7 +570,7 @@ a:hover {
   gap: 7px;
   margin-bottom: 16px;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-md);
   font-weight: 600;
 }
 
@@ -576,25 +587,25 @@ a:hover {
 
 .field-label {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 500;
 }
 
 .field-hint {
   color: var(--faint);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 
 .field input,
 .field select {
   width: 100%;
-  height: 30px;
+  min-height: 30px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--raised);
-  padding: 0 9px;
+  padding: 4px 9px;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .field input:focus,
@@ -614,7 +625,27 @@ a:hover {
   align-items: center;
   gap: 8px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
+}
+
+/* Global code display preferences (font, size, line height, tab width, wrap) */
+pre,
+code {
+  font-family: var(--mono-font);
+  tab-size: var(--code-tab-size, 2);
+}
+
+.md-fence pre,
+.md-fence code {
+  font-size: var(--fs-code);
+  line-height: var(--code-line-height, 1.55);
+  tab-size: var(--code-tab-size, 2);
+}
+
+:root[data-code-wrap="on"] .md-fence pre,
+:root[data-code-wrap="on"] .md-fence code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 @keyframes spin {

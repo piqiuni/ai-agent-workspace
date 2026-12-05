@@ -1,12 +1,25 @@
-import { useState } from 'react';
-import { X } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { ArrowLeft, Search, X } from 'lucide-react';
 import type { Host, LogicalProject, User } from '../lib/api';
 import { loadAttentionMuted, saveAttentionMuted } from '../lib/attention';
 import {
+  DEFAULT_CODE_DISPLAY,
+  UI_FONT_SIZE_DEFAULT,
+  closestFontPreset,
+  loadCodeDisplay,
+  loadCustomUiFont,
   loadFontPreset,
   loadThemeMode,
+  loadThemeSkin,
+  loadUiFont,
+  loadUiFontSize,
+  setCodeDisplay,
   setFontPreset,
   setThemeMode,
+  setThemeSkin,
+  setUiFont,
+  setUiFontSize,
+  uiScalePercent,
 } from '../lib/prefs';
 import { LazyPanel } from '../components/LazyPanel';
 import { FieldError, IconButton } from '../components/ui';
@@ -32,7 +45,30 @@ import { useSettingsDevices } from './settings/drawer/useSettingsDevices';
 import { useSettingsAccounts } from './settings/drawer/useSettingsAccounts';
 import { useSettingsGateway } from './settings/drawer/useSettingsGateway';
 import { getLocale, setLocale, useT } from '../i18n/store';
+import type { MessageKey } from '../i18n/types';
 import '../i18n/settingsCatalogs';
+
+const SEARCH_ENTRIES: readonly {
+  group: SettingsGroupId;
+  labelKey: MessageKey;
+  keywords: string;
+}[] = [
+  { group: 'hosts', labelKey: 'settings.section.hosts', keywords: 'host ssh ws local cli probe' },
+  { group: 'hosts', labelKey: 'settings.section.agents', keywords: 'agent token remote' },
+  { group: 'hosts', labelKey: 'settings.section.providerAuth', keywords: 'codex claude agy auth login' },
+  { group: 'hosts', labelKey: 'settings.section.webServices', keywords: 'port preview web service' },
+  { group: 'projects', labelKey: 'settings.projects.logical', keywords: 'project workspace memory repo path' },
+  { group: 'general', labelKey: 'settings.general.skinHeading', keywords: 'skin theme dark light color palette' },
+  { group: 'general', labelKey: 'settings.general.typographyHeading', keywords: 'font size scale zoom ui typography' },
+  { group: 'general', labelKey: 'settings.general.codeHeading', keywords: 'code mono font wrap tab line height' },
+  { group: 'general', labelKey: 'settings.general.language', keywords: 'language locale zh en chinese english' },
+  { group: 'general', labelKey: 'settings.section.account', keywords: 'account sign out user' },
+  { group: 'diagnostics', labelKey: 'settings.section.diagnostics', keywords: 'gateway logs restart status diagnostics' },
+  { group: 'diagnostics', labelKey: 'settings.diagnostics.shortcutsTitle', keywords: 'shortcut keybinding hotkey keyboard' },
+  { group: 'security', labelKey: 'settings.section.devicePairing', keywords: 'device pairing scope approve revoke' },
+  { group: 'security', labelKey: 'settings.section.remoteEntry', keywords: 'remote https tunnel security' },
+  { group: 'security', labelKey: 'settings.section.users', keywords: 'users password admin role' },
+];
 
 export function SettingsDrawer({
   user,
@@ -72,10 +108,16 @@ export function SettingsDrawer({
   const [group, setGroup] = useState<SettingsGroupId>(() =>
     isSettingsGroupId(initialGroup) ? initialGroup : DEFAULT_SETTINGS_GROUP,
   );
+  const [searchQuery, setSearchQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [fontPreset, setFontPresetState] = useState(() => loadFontPreset());
+  const [uiFontSize, setUiFontSizeState] = useState(() => loadUiFontSize());
+  const [uiFont, setUiFontState] = useState(() => loadUiFont());
+  const [customUiFont, setCustomUiFontState] = useState(() => loadCustomUiFont());
+  const [codeDisplay, setCodeDisplayState] = useState(() => loadCodeDisplay());
   const [themeMode, setThemeModeState] = useState(() => loadThemeMode());
+  const [themeSkin, setThemeSkinState] = useState(() => loadThemeSkin());
   const [attentionMuted, setAttentionMutedState] = useState(() => loadAttentionMuted());
   const [servicesOpen, setServicesOpen] = useState(false);
   const [delegationReviewOpen, setDelegationReviewOpen] = useState(false);
@@ -97,6 +139,20 @@ export function SettingsDrawer({
     t,
   });
   const gatewayState = useSettingsGateway({ t });
+
+  const searchResults = useMemo(() => {
+    const trimmed = searchQuery.trim().toLowerCase();
+    if (!trimmed) return [];
+    return SEARCH_ENTRIES.filter((entry) => {
+      const label = t(entry.labelKey).toLowerCase();
+      const groupLabel = t(settingsGroupDefinition(entry.group).labelKey).toLowerCase();
+      return (
+        label.includes(trimmed) ||
+        groupLabel.includes(trimmed) ||
+        entry.keywords.includes(trimmed)
+      );
+    }).slice(0, 6);
+  }, [searchQuery, t]);
 
   const snapshot: SettingsPanelSnapshot = {
     user,
@@ -126,7 +182,12 @@ export function SettingsDrawer({
     newPassword: accountsState.newPassword,
     deleteFor: accountsState.deleteFor,
     fontPreset,
+    uiFontSize,
+    uiFont,
+    customUiFont,
+    codeDisplay,
     themeMode,
+    themeSkin,
     locale: getLocale(),
     attentionMuted,
     diagnostics: gatewayState.diagnostics,
@@ -190,10 +251,41 @@ export function SettingsDrawer({
     setFontPreset: (preset) => {
       setFontPreset(preset);
       setFontPresetState(preset);
+      setUiFontSizeState(loadUiFontSize());
+    },
+    setUiFontSize: (sizePx) => {
+      const applied = setUiFontSize(sizePx);
+      setUiFontSizeState(applied);
+      setFontPresetState(closestFontPreset(applied));
+    },
+    setUiFont: (preset, nextCustom) => {
+      setUiFont(preset, nextCustom);
+      setUiFontState(preset);
+      if (nextCustom !== undefined) setCustomUiFontState(nextCustom);
+    },
+    setCodeDisplay: (patch) => {
+      const next = setCodeDisplay(patch);
+      setCodeDisplayState(next);
     },
     setThemeMode: (mode) => {
       setThemeMode(mode);
       setThemeModeState(mode);
+    },
+    setThemeSkin: (skin) => {
+      setThemeSkin(skin);
+      setThemeSkinState(skin);
+    },
+    resetAppearance: () => {
+      setThemeSkin('sovrel-cyan');
+      setThemeSkinState('sovrel-cyan');
+      const applied = setUiFontSize(UI_FONT_SIZE_DEFAULT);
+      setUiFontSizeState(applied);
+      setFontPresetState('medium');
+      setUiFont('system', '');
+      setUiFontState('system');
+      setCustomUiFontState('');
+      const nextCode = setCodeDisplay(DEFAULT_CODE_DISPLAY);
+      setCodeDisplayState(nextCode);
     },
     setLocale,
     setAttentionMuted: (muted) => {
@@ -234,32 +326,89 @@ export function SettingsDrawer({
     );
 
   return (
-    <div className="settings-layer" role="presentation">
+    <div className="settings-layer settings-page-layer" role="presentation">
       <aside
-        className="settings-drawer"
+        className="settings-drawer settings-page"
         role="dialog"
         aria-modal="true"
         aria-label={t('settings.title')}
+        data-settings-layout="fullpage"
         ref={dialogRef}
         onKeyDown={onKeyDown}
       >
-        <header className="settings-head">
-          <h2 tabIndex={-1}>{t('settings.title')}</h2>
-          <IconButton icon={X} label={t('common.action.closeSettings')} onClick={close} />
+        <header className="settings-head settings-page-head">
+          <div className="settings-page-head-left">
+            <button
+              type="button"
+              className="button button--small button--ghost settings-page-back"
+              onClick={close}
+            >
+              <ArrowLeft size={14} aria-hidden="true" />
+              <span>{t('settings.page.back')}</span>
+            </button>
+            <h2 tabIndex={-1}>{t('settings.title')}</h2>
+            <span className="settings-page-crumb">{t(groupDefinition.labelKey)}</span>
+          </div>
+
+          <div className="settings-page-head-right">
+            <div className="settings-page-search">
+              <Search size={13} className="settings-page-search-icon" aria-hidden="true" />
+              <input
+                type="search"
+                value={searchQuery}
+                placeholder={t('settings.page.searchPlaceholder')}
+                aria-label={t('settings.page.searchPlaceholder')}
+                onChange={(event) => setSearchQuery(event.target.value)}
+              />
+              {searchQuery.trim() ? (
+                <div className="settings-page-search-results" role="listbox">
+                  {searchResults.length === 0 ? (
+                    <div className="settings-page-search-empty">
+                      {t('settings.page.searchEmpty')}
+                    </div>
+                  ) : (
+                    searchResults.map((item) => (
+                      <button
+                        type="button"
+                        key={`${item.group}:${item.labelKey}`}
+                        className="settings-page-search-item"
+                        onClick={() => {
+                          setGroup(item.group);
+                          setSearchQuery('');
+                        }}
+                      >
+                        <span>{t(item.labelKey)}</span>
+                        <span className="settings-page-search-group">
+                          {t(settingsGroupDefinition(item.group).labelKey)}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              ) : null}
+            </div>
+            <IconButton icon={X} label={t('common.action.closeSettings')} onClick={close} />
+          </div>
         </header>
 
-        <div className="settings-body">
-          <SettingsGroupTabs active={group} onSelect={setGroup} />
-          <div className="settings-scroll">
-            <div
-              className="settings-panel"
-              id="settings-panel"
-              role="tabpanel"
-              aria-label={t(groupDefinition.labelKey)}
-            >
-              {panel}
+        <div className="settings-body settings-page-body">
+          <SettingsGroupTabs
+            active={group}
+            onSelect={setGroup}
+            scalePercent={uiScalePercent(uiFontSize)}
+          />
+          <div className="settings-scroll settings-page-scroll">
+            <div className="settings-page-content">
+              <div
+                className="settings-panel"
+                id="settings-panel"
+                role="tabpanel"
+                aria-label={t(groupDefinition.labelKey)}
+              >
+                {panel}
+              </div>
+              <FieldError>{error}</FieldError>
             </div>
-            <FieldError>{error}</FieldError>
           </div>
         </div>
       </aside>

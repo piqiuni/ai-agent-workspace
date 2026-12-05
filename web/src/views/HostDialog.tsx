@@ -15,6 +15,12 @@ import {
 import { formatRelative } from '../lib/format';
 import { buildHostFormInput, normalizeCodexSshTransport } from '../lib/hostForm';
 import {
+  loadHostSshExtras,
+  removeHostSshExtras,
+  saveHostSshExtras,
+  type HostSshExtras,
+} from '../lib/prefs';
+import {
   defaultSshImportSelection,
   importableSshCandidates,
   selectedSshHostInputs,
@@ -24,9 +30,18 @@ import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
 import { useT } from '../i18n/store';
 import '../i18n/settingsCatalogs';
 import { KINDS, messageOf, shouldApplyTelemetryResponse } from './hostDialog/constants';
+import {
+  ConnectionModeCards,
+  type ConnectionGuideMode,
+} from './hostDialog/ConnectionModeCards';
 import { HostConnectionFields } from './hostDialog/HostConnectionFields';
 import { HostStatusPanels } from './hostDialog/HostStatusPanels';
 import { SshImportPanel } from './hostDialog/SshImportPanel';
+import {
+  deselectAllVisibleSshAliases,
+  invertVisibleSshAliases,
+  selectAllVisibleSshAliases,
+} from './hostDialog/sshImportHelpers';
 
 export { shouldApplyTelemetryResponse };
 
@@ -46,6 +61,9 @@ export function HostDialog({
   const { t } = useT();
   const [name, setName] = useState(host?.name ?? '');
   const [kind, setKind] = useState<HostKind>(host?.kind ?? 'local');
+  const [proxyModeSelected, setProxyModeSelected] = useState(
+    () => (host?.kind ?? 'local') === 'local' && Boolean(host?.proxySocket?.trim()),
+  );
   const [enabled, setEnabled] = useState(host?.enabled !== false);
   const [sshTarget, setSshTarget] = useState(host?.sshTarget ?? '');
   const [sshPort, setSshPort] = useState(host?.sshPort ? String(host.sshPort) : '');
@@ -61,6 +79,7 @@ export function HostDialog({
   const [agyBin, setAgyBin] = useState(host?.agyBin ?? '');
   const [claudeHome, setClaudeHome] = useState(host?.claudeHome ?? '');
   const [proxySocket, setProxySocket] = useState(host?.proxySocket ?? '');
+  const [sshExtras, setSshExtras] = useState<HostSshExtras>(() => loadHostSshExtras(host?.id));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [probe, setProbe] = useState<ProbeResult | null>(null);
@@ -69,11 +88,23 @@ export function HostDialog({
   const [savedHost, setSavedHost] = useState<Host | null>(host);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const telemetryRequestRef = useRef(0);
+  const proxySocketRef = useRef<HTMLInputElement | null>(null);
   const [sshImportOpen, setSshImportOpen] = useState(initialImportOpen);
   const [sshConfig, setSshConfig] = useState<SshConfigImportResult | null>(null);
   const [sshConfigError, setSshConfigError] = useState('');
   const [sshConfigBusy, setSshConfigBusy] = useState(false);
   const [sshSelectedAliases, setSshSelectedAliases] = useState<string[]>([]);
+
+  const handleSelectGuideMode = (mode: ConnectionGuideMode) => {
+    if (mode === 'local-proxy') {
+      setKind('local');
+      setProxyModeSelected(true);
+      window.setTimeout(() => proxySocketRef.current?.focus(), 0);
+      return;
+    }
+    setProxyModeSelected(false);
+    setKind(mode);
+  };
 
   const buildInput = (): HostInput | null => {
     const result = buildHostFormInput({
@@ -115,6 +146,7 @@ export function HostDialog({
       const result = savedHost
         ? await api.updateHost(savedHost.id, input)
         : await api.createHost(input);
+      saveHostSshExtras(result.host.id, sshExtras);
       setSavedHost(result.host);
       // A new Host id triggers the effect below; an edit keeps the same id.
       if (savedHost) void readInventory(result.host.id);
@@ -175,6 +207,7 @@ export function HostDialog({
     setError('');
     try {
       await api.deleteHost(savedHost.id);
+      removeHostSshExtras(savedHost.id);
       onDeleted(savedHost.id);
       onClose();
     } catch (cause) {
@@ -203,6 +236,7 @@ export function HostDialog({
 
   const openSshImport = () => {
     setKind('ssh');
+    setProxyModeSelected(false);
     setSshImportOpen(true);
     void loadSshConfig();
   };
@@ -282,6 +316,7 @@ export function HostDialog({
   useEffect(() => {
     if (!initialImportOpen) return;
     setKind('ssh');
+    setProxyModeSelected(false);
     void loadSshConfig();
   }, [initialImportOpen]);
 
@@ -292,7 +327,12 @@ export function HostDialog({
 
   return (
     <div className="dialog-layer" role="presentation">
-      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="host-dialog-title">
+      <div
+        className="dialog dialog--host"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="host-dialog-title"
+      >
         <header className="dialog-head">
           <h2 id="host-dialog-title">
             {savedHost ? t('dialog.host.edit') : t('dialog.host.add')}
@@ -336,7 +376,10 @@ export function HostDialog({
                   className={`segment${kind === option.kind ? ' segment--active' : ''}`}
                   key={option.kind}
                   title={t(option.hint)}
-                  onClick={() => setKind(option.kind)}
+                  onClick={() => {
+                    setProxyModeSelected(false);
+                    setKind(option.kind);
+                  }}
                 >
                   {t(option.title)}
                 </button>
@@ -346,6 +389,14 @@ export function HostDialog({
               {t(KINDS.find((item) => item.kind === kind)?.hint ?? 'dialog.host.localHint')}
             </span>
           </div>
+
+          <ConnectionModeCards
+            kind={kind}
+            proxySocket={proxySocket}
+            proxySelected={proxyModeSelected}
+            onSelectMode={handleSelectGuideMode}
+            t={t}
+          />
 
           <div className="ssh-import-entry">
             <button
@@ -371,6 +422,15 @@ export function HostDialog({
               onClose={() => setSshImportOpen(false)}
               onToggleAlias={(alias) =>
                 setSshSelectedAliases((current) => toggleSshImportSelection(current, alias))
+              }
+              onSelectAllVisible={(visible) =>
+                setSshSelectedAliases((current) => selectAllVisibleSshAliases(current, visible))
+              }
+              onDeselectAllVisible={(visible) =>
+                setSshSelectedAliases((current) => deselectAllVisibleSshAliases(current, visible))
+              }
+              onInvertVisible={(visible) =>
+                setSshSelectedAliases((current) => invertVisibleSshAliases(current, visible))
               }
               onImportSelected={() => void importSelectedSshHosts()}
               t={t}
@@ -407,6 +467,7 @@ export function HostDialog({
           </div>
 
           <HostConnectionFields
+            hostNameLabel={name}
             kind={kind}
             sshTarget={sshTarget}
             setSshTarget={setSshTarget}
@@ -432,6 +493,9 @@ export function HostDialog({
             setClaudeHome={setClaudeHome}
             proxySocket={proxySocket}
             setProxySocket={setProxySocket}
+            proxySocketRef={proxySocketRef}
+            sshExtras={sshExtras}
+            setSshExtras={setSshExtras}
             t={t}
           />
 
