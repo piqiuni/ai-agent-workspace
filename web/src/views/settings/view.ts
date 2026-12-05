@@ -1,9 +1,22 @@
+import { isSettingsGroupId, type SettingsGroupId } from './groups';
 import type { SettingsPanelActions, SettingsPanelSnapshot } from './types';
 
 export type SettingsPanelProps = {
   snapshot: SettingsPanelSnapshot;
   actions: SettingsPanelActions;
 };
+
+let pendingSettingsGroup: SettingsGroupId | null = null;
+
+export function setPendingSettingsGroup(group: SettingsGroupId | null): void {
+  pendingSettingsGroup = group && isSettingsGroupId(group) ? group : null;
+}
+
+export function consumePendingSettingsGroup(): SettingsGroupId | null {
+  const next = pendingSettingsGroup;
+  pendingSettingsGroup = null;
+  return next;
+}
 
 export const TELEMETRY_LABELS: Record<string, string> = {
   fresh: 'Fresh',

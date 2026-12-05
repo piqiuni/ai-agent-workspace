@@ -33,6 +33,7 @@ import { PROVIDER_AUTH_LABELS } from '../../lib/providerAuth';
 import { PROVIDER_IDS } from '../../../../server/src/contracts.js';
 import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
+import { setPendingSettingsGroup } from '../settings/view';
 
 function messageOf(cause: unknown, fallback: string): string {
   if (cause instanceof ApiError && cause.message) return cause.message;
@@ -187,13 +188,21 @@ export function NodesPairingSection({
           <button
             type="button"
             className="button button--small button--ghost"
-            onClick={onOpenSettings}
+            data-testid="nodes-open-security-settings"
+            onClick={() => {
+              setPendingSettingsGroup('security');
+              onOpenSettings();
+            }}
           >
             <ShieldCheck size={12} aria-hidden="true" />
             <span>{t('shell.nodes.pairing.manageInSettings')}</span>
           </button>
         </div>
       </header>
+
+      <p className="canvas-note" data-testid="nodes-pairing-intro">
+        {t('shell.nodes.pairing.intro')}
+      </p>
 
       {pairingError ? <div className="field-error">{pairingError}</div> : null}
 

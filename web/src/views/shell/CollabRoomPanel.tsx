@@ -26,6 +26,13 @@ import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import type { MessageKey } from '../../i18n/types';
 import {
+  localizeCollabStatus,
+  localizePluginDescription,
+  localizePluginName,
+  localizePluginPanelSummary,
+  localizePluginQuickActionLabel,
+} from './extensions/pluginLabels';
+import {
   StatusWidgetsGrid,
   type StatusWidgetProjectionData,
 } from './extensions/StatusWidgetsGrid';
@@ -55,16 +62,6 @@ const SOURCE_BADGE_KEYS: Record<CollabTimelineSource, MessageKey> = {
   'agy-swarm': 'shell.collab.badgeAgySwarm',
   'codex-worker': 'shell.collab.badgeCodexWorker',
   delegation: 'shell.collab.badgeDelegation',
-};
-
-const QUICK_ACTION_KEYS: Record<PluginQuickAction, MessageKey> = {
-  'open-sessions': 'shell.plugins.quickAction.open-sessions',
-  'open-orchestrate': 'shell.plugins.quickAction.open-orchestrate',
-  'open-nodes': 'shell.plugins.quickAction.open-nodes',
-  'open-collab': 'shell.plugins.quickAction.open-collab',
-  'open-workers': 'shell.plugins.quickAction.open-workers',
-  'open-inbox': 'shell.plugins.quickAction.open-inbox',
-  'open-settings': 'shell.plugins.quickAction.open-settings',
 };
 
 function messageOf(cause: unknown, fallback: string): string {
@@ -242,20 +239,35 @@ export function CollabRoomPanel({
                     isSafePluginExternalUrl(item.url),
                   )
                 : [];
+              const localizedName = localizePluginName(
+                plugin.id,
+                plugin.displayName,
+                t,
+              );
+              const localizedDesc = localizePluginDescription(
+                plugin.id,
+                plugin.description,
+                t,
+              );
+              const localizedPanel = localizePluginPanelSummary(
+                plugin.id,
+                plugin.panelSummary ?? localizedDesc,
+                t,
+              );
               return (
                 <article className="plugin-manifest-card" key={plugin.id}>
                   <div className="plugin-manifest-card__title-row">
                     <span className="plugin-manifest-card__name">
-                      {plugin.displayName}
+                      {localizedName}
                     </span>
                     <code className="canvas-code">{plugin.id}</code>
                   </div>
                   {plugin.capabilities.includes('readonly-panel') ? (
                     <p className="plugin-manifest-card__panel">
-                      {plugin.panelSummary ?? plugin.description}
+                      {localizedPanel}
                     </p>
                   ) : (
-                    <p className="plugin-manifest-card__desc">{plugin.description}</p>
+                    <p className="plugin-manifest-card__desc">{localizedDesc}</p>
                   )}
                   <div className="canvas-row__actions">
                     {safeUrl ? (
@@ -292,7 +304,12 @@ export function CollabRoomPanel({
                       >
                         <ArrowUpRight size={12} aria-hidden="true" />
                         <span>
-                          {plugin.quickActionLabel ?? t(QUICK_ACTION_KEYS[quickAction])}
+                          {localizePluginQuickActionLabel(
+                            plugin.id,
+                            quickAction,
+                            plugin.quickActionLabel,
+                            t,
+                          )}
                         </span>
                       </button>
                     ) : null}
@@ -430,7 +447,7 @@ export function CollabRoomPanel({
                       ) : null}
                       <span className="collab-entry__actor">{entry.actor}</span>
                       <span className={statusChipClass(entry.status)}>
-                        {entry.status}
+                        {localizeCollabStatus(entry.status, t)}
                       </span>
                       <span className="collab-entry__title">{entry.title}</span>
                     </div>

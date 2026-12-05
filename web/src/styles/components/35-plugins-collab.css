@@ -41,6 +41,7 @@
   color: var(--muted);
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
   transition:
     background-color var(--motion-fast),
     border-color var(--motion-fast),
@@ -159,6 +160,12 @@
   gap: 6px;
   padding-top: 6px;
   border-top: 1px solid var(--line-subtle);
+}
+
+.plugin-manifest-card__foot .button {
+  white-space: nowrap;
+  flex: none;
+  overflow: visible;
 }
 
 .plugin-switch {

@@ -31,6 +31,7 @@ import {
   settingsGroupDefinition,
   type SettingsGroupId,
 } from './settings/groups';
+import { consumePendingSettingsGroup } from './settings/view';
 import { SettingsGroupTabs } from './settings/SettingsGroupTabs';
 import { HostsPanel } from './settings/HostsPanel';
 import { ProjectsPanel } from './settings/ProjectsPanel';
@@ -115,9 +116,10 @@ export function SettingsDrawer({
 }) {
   const { t } = useT();
   const admin = user.role === 'admin';
-  const [group, setGroup] = useState<SettingsGroupId>(() =>
-    isSettingsGroupId(initialGroup) ? initialGroup : DEFAULT_SETTINGS_GROUP,
-  );
+  const [group, setGroup] = useState<SettingsGroupId>(() => {
+    const pending = consumePendingSettingsGroup();
+    return pending ?? (isSettingsGroupId(initialGroup) ? initialGroup : DEFAULT_SETTINGS_GROUP);
+  });
   const [searchQuery, setSearchQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

@@ -309,7 +309,14 @@ export function NodesSecretBundlesSection({
         </div>
       </header>
 
-      <div className="wp11-banner wp11-banner--warn" data-testid="wp11-secret-policy">
+      <p className="canvas-note" data-testid="wp11-secrets-intro">
+        {t('wp11.secrets.simpleIntro')}
+      </p>
+
+      <details className="wp11-banner wp11-banner--warn" data-testid="wp11-secret-policy">
+        <summary style={{ cursor: 'pointer', fontWeight: 500 }}>
+          {t('wp11.secrets.techDetailsSummary')}
+        </summary>
         <div className="wp11-banner__row">
           <ShieldAlert size={14} aria-hidden="true" />
           <span>{t('wp11.secrets.policyNoAutoSync')}</span>
@@ -322,7 +329,7 @@ export function NodesSecretBundlesSection({
           <ShieldAlert size={14} aria-hidden="true" />
           <span>{t('wp11.secrets.policyRevocation')}</span>
         </div>
-      </div>
+      </details>
 
       <div
         className={`wp11-banner ${

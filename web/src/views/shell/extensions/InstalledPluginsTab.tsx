@@ -20,6 +20,11 @@ import {
 import { useT } from '../../../i18n/store';
 import type { ActivityId, ActivityRegistration } from '../activityRegistry';
 import { InstalledPluginCard } from './InstalledPluginCard';
+import {
+  CAPABILITY_LABEL_KEYS,
+  localizePluginDescription,
+  localizePluginName,
+} from './pluginLabels';
 import { StatusWidgetsGrid } from './StatusWidgetsGrid';
 
 export interface InstalledPluginsTabProps {
@@ -86,16 +91,19 @@ export function InstalledPluginsTab({
       if (!q) return true;
       const haystack = [
         plugin.displayName,
+        localizePluginName(plugin.id, plugin.displayName, t),
         plugin.id,
         plugin.description,
+        localizePluginDescription(plugin.id, plugin.description, t),
         plugin.schemaVersion,
         ...plugin.capabilities,
+        ...plugin.capabilities.map((cap) => t(CAPABILITY_LABEL_KEYS[cap])),
       ]
         .join(' ')
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [enabledPrefs, plugins, search, slotFilter, stateFilter]);
+  }, [enabledPrefs, plugins, search, slotFilter, stateFilter, t]);
 
   const customActivities = activities.filter((item) => !item.builtIn);
 
