@@ -42,6 +42,8 @@ const { SessionUsageInspectorCard } = await import(
   '../src/components/SessionUsageInspectorCard'
 );
 const { ArtifactPanel } = await import('../src/components/ArtifactPanel');
+const { AgentSpeedPill } = await import('../src/components/AgentSpeedPill');
+const { WorkspaceHeader } = await import('../src/components/WorkspaceHeader');
 const { StatusWidgetsGrid } = await import(
   '../src/views/shell/extensions/StatusWidgetsGrid'
 );
@@ -610,13 +612,34 @@ test('QuotaRemainingBar distinguishes native-rate-limit vs user-budget with warn
 
 test('UsageAnalyticsView renders KPIs, honest pricing, charts, host/session drilldown, sync warnings, and settings', () => {
   setLocale('en-US');
+  const overviewWithWave10: UsageOverviewResponse = {
+    ...sampleOverview,
+    timezone: { offsetMinutes: 480, tzName: 'Asia/Shanghai' },
+    totals: { ...sampleOverview.totals, avgRpm: 1.45, avgTpm: 14_800 },
+    daily: sampleOverview.daily.map((d) => ({
+      ...d,
+      day: d.dayUtc,
+      byModel: [
+        { model: 'gpt-5-codex', provider: 'codex', tokens: Math.round(d.totalTokens * 0.6), costUsd: d.estimatedCostUsd },
+        { model: 'claude-sonnet-4-5', provider: 'claude-code', tokens: Math.round(d.totalTokens * 0.4), costUsd: d.nativeCostUsd },
+      ],
+    })),
+  };
+  const sessionsWithMultiModel: UsageSessionsResponse = {
+    ...sampleSessions,
+    sessions: [
+      { ...sampleSessions.sessions[0]!, models: ['gpt-5-codex', 'gpt-5-mini'] },
+      sampleSessions.sessions[1]!,
+    ],
+  };
+
   const html = renderToStaticMarkup(
     createElement(UsageAnalyticsView, {
       hosts: [sampleHost],
       onOpenSession: () => {},
-      initialOverview: sampleOverview,
+      initialOverview: overviewWithWave10,
       initialHosts: sampleHosts,
-      initialSessions: sampleSessions,
+      initialSessions: sessionsWithMultiModel,
       initialSettings: sampleSettings,
       initialSyncResult: sampleSync,
       initialSettingsOpen: true,
@@ -668,6 +691,108 @@ test('UsageAnalyticsView renders KPIs, honest pricing, charts, host/session dril
   assert.match(html, /data-testid="usage-model-aliases-section"/);
   assert.match(html, /gpt-6\.2-astra/);
   assert.match(html, /custom-model/);
+
+  // Wave 10A: 7 KPI cards, stacked chart + Bar/Area toggle + local timezone, multi-model badge, quick unpriced actions
+  for (const kpi of ['sessions', 'cost', 'tokens', 'cache-read', 'cache-write', 'avg-rpm', 'avg-tpm']) {
+    assert.match(html, new RegExp(`data-kpi="${kpi}"`));
+  }
+  assert.match(html, /data-testid="usage-stacked-chart"/);
+  assert.match(html, /data-chart-mode-btn="bar"/);
+  assert.match(html, /data-chart-mode-btn="area"/);
+  assert.match(html, /Asia\/Shanghai/);
+  assert.match(html, /data-testid="usage-chart-legend"/);
+  assert.match(html, /data-usage-models-count="2"/);
+  assert.match(html, /\+1/);
+  assert.match(html, /data-unpriced-card-model="custom-unlisted-model"/);
+  assert.match(html, /usage-provider-badge--codex/);
+  assert.match(html, /usage-provider-badge--agy/);
+});
+
+test('AgentSpeedPill renders idle/active TPS, slowdown badge, sparkline, host breakdown, and mounts in WorkspaceHeader', async () => {
+  setLocale('en-US');
+  const calls: string[] = [];
+  configureHubClient(
+    createHubClient({
+      baseUrl: '/api',
+      fetcher: (async (input: RequestInfo | URL) => {
+        calls.push(String(input));
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }) as typeof fetch,
+    }),
+  );
+  await api.usageSpeed();
+  await api.usageOverview({ range: '7d', tzOffsetMinutes: 480, tzName: 'Asia/Shanghai' });
+  assert.equal(calls[0], '/api/usage/speed');
+  assert.equal(calls[1], '/api/usage/overview?range=7d&tzOffsetMinutes=480&tzName=Asia%2FShanghai');
+
+  const activeHtml = renderToStaticMarkup(
+    createElement(AgentSpeedPill, {
+      autoLoad: false,
+      initialOpen: true,
+      initialSpeed: {
+        generatedAt: NOW,
+        activeConcurrency: 2,
+        currentTps: 42.5,
+        peakTps60s: 120,
+        avgTps60s: 35,
+        outputTokens60s: 2_100,
+        totalTokens60s: 4_800,
+        slowdownDetected: true,
+        slowdownReason: 'throughput_drop',
+        sparkline: Array.from({ length: 12 }, (_, i) => ({
+          ts: NOW - (12 - i) * 5_000,
+          tps: i === 11 ? 42.5 : i * 10,
+          tokens: i * 50,
+          concurrency: i >= 10 ? 2 : 1,
+        })),
+        byHost: [
+          {
+            hostId: 'host-local',
+            hostName: 'Local Workstation',
+            activeConcurrency: 2,
+            currentTps: 42.5,
+            outputTokens60s: 2_100,
+            totalTokens60s: 4_800,
+            providers: ['codex', 'agy'],
+          },
+        ],
+        activeSessions: [
+          {
+            hostId: 'host-local',
+            hostName: 'Local Workstation',
+            provider: 'codex',
+            sessionId: 'sess-live-1',
+            model: 'gpt-5.2',
+            active: true,
+            currentTps: 30.2,
+            outputTokens60s: 1_500,
+            totalTokens60s: 3_200,
+            lastEventAt: NOW - 1_000,
+          },
+        ],
+      },
+    }),
+  );
+  assert.match(activeHtml, /data-testid="agent-speed-pill"[^>]*data-speed-active="true"/);
+  assert.match(activeHtml, /2 active · 42\.5 tok\/s/);
+  assert.match(activeHtml, /data-testid="agent-speed-popover"/);
+  assert.match(activeHtml, /data-testid="agent-speed-slowdown"/);
+  assert.match(activeHtml, /Local Workstation/);
+  assert.match(activeHtml, /gpt-5\.2/);
+
+  const headerHtml = renderToStaticMarkup(
+    createElement(WorkspaceHeader, {
+      title: 'ai-agent-workspace',
+      railCollapsed: false,
+      onToggleRail: () => {},
+      inspector: 'changes',
+      onInspector: () => {},
+    }),
+  );
+  assert.match(headerHtml, /data-testid="agent-speed-pill"/);
 });
 
 test('SessionUsageInspectorCard renders 6-field breakdown, honest cost badge, and integrates into ArtifactPanel', () => {
@@ -821,7 +946,9 @@ test('ActivityCanvasHost lazy-loads UsageAnalyticsView and usage CSS/files satis
 
   const usageViewFiles = [
     'views/usage/usageFormat.ts',
+    'views/usage/usageAutoSync.ts',
     'views/usage/QuotaRemainingBar.tsx',
+    'views/usage/UsageStackedChart.tsx',
     'views/usage/UsageChartsSection.tsx',
     'views/usage/UsageDrilldownSection.tsx',
     'views/usage/UsageRemotePricingCard.tsx',
@@ -841,6 +968,7 @@ test('ActivityCanvasHost lazy-loads UsageAnalyticsView and usage CSS/files satis
     'views/shell/ActivityCanvasHost.tsx',
     'views/shell/extensions/StatusWidgetsGrid.tsx',
     'views/shell/extensions/pluginLabels.ts',
+    'components/AgentSpeedPill.tsx',
     'components/SessionUsageInspectorCard.tsx',
     'components/ArtifactPanel.tsx',
     'styles/components/38-usage-analytics.css',

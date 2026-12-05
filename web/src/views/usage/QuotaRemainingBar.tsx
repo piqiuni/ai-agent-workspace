@@ -3,6 +3,7 @@ import type {
   UsageBudgetStatus,
   UsageQuotaItem,
   UsageQuotaWindowView,
+  UsageTimeZone,
 } from '../../lib/api';
 import { formatRelative } from '../../lib/format';
 import { useT } from '../../i18n/store';
@@ -14,6 +15,7 @@ import {
   formatUsd,
   formatWholePercent,
   formatWindowLabel,
+  providerBadgeClass,
   providerDisplayName,
   resolveBudgetTone,
   resolveQuotaRemainingPercent,
@@ -23,6 +25,7 @@ import {
 export interface QuotaRemainingBarProps {
   quotas: readonly UsageQuotaItem[];
   budgets: readonly UsageBudgetStatus[];
+  timezone?: UsageTimeZone;
   onOpenSettings: () => void;
   now?: number;
 }
@@ -132,7 +135,9 @@ function NativeQuotaCard({
       <div className="usage-quota-card__head">
         <div className="usage-quota-card__title-wrap">
           <span className="usage-quota-card__title">
-            {providerDisplayName(quota.provider)}
+            <span className={providerBadgeClass(quota.provider)}>
+              {providerDisplayName(quota.provider)}
+            </span>
             {quota.limitName ? ` · ${quota.limitName}` : ''}
           </span>
           <span className="usage-quota-card__host">{quota.hostName}</span>
@@ -186,9 +191,11 @@ function NativeQuotaCard({
 
 function BudgetStatusCard({
   budget,
+  timezone,
   onOpenSettings,
 }: {
   budget: UsageBudgetStatus;
+  timezone?: UsageTimeZone;
   onOpenSettings: () => void;
 }) {
   const { t } = useT();
@@ -199,6 +206,10 @@ function BudgetStatusCard({
       : t('usage.quota.budgetProvider', {
           provider: providerDisplayName(budget.scope),
         });
+  const monthVal = budget.month || budget.monthUtc;
+  const monthLabel = timezone?.tzName
+    ? t('usage.quota.budgetMonthTz', { month: monthVal, tz: timezone.tzName })
+    : t('usage.quota.budgetMonth', { month: monthVal });
   const statusLabel =
     budget.status === 'exceeded'
       ? t('usage.quota.statusExceeded')
@@ -226,10 +237,15 @@ function BudgetStatusCard({
     >
       <div className="usage-quota-card__head">
         <div className="usage-quota-card__title-wrap">
-          <span className="usage-quota-card__title">{title}</span>
-          <span className="usage-quota-card__host">
-            {t('usage.quota.budgetMonth', { month: budget.monthUtc })}
+          <span className="usage-quota-card__title">
+            {budget.scope !== 'global' ? (
+              <span className={providerBadgeClass(budget.scope)}>
+                {providerDisplayName(budget.scope)}
+              </span>
+            ) : null}
+            <span>{title}</span>
           </span>
+          <span className="usage-quota-card__host">{monthLabel}</span>
         </div>
         <div className="usage-quota-card__badges">
           <span className="canvas-chip">{t('usage.quota.sourceBudget')}</span>
@@ -239,7 +255,15 @@ function BudgetStatusCard({
 
       {budget.status === 'unconfigured' ? (
         <div className="usage-quota-card__unconfigured">
-          <span>{t('usage.quota.budgetUnconfigured')}</span>
+          <div className="usage-quota-card__unconfigured-stats">
+            <span className="usage-quota-window__value">
+              {t('usage.quota.monthlyConsumed', {
+                usd: formatUsd(budget.usedUsd),
+                tokens: formatTokensCompact(budget.usedTokens),
+              })}
+            </span>
+            <span>{t('usage.quota.budgetUnconfigured')}</span>
+          </div>
           <button
             type="button"
             className="button button--small button--ghost"
@@ -353,6 +377,7 @@ function BudgetStatusCard({
 export function QuotaRemainingBar({
   quotas,
   budgets,
+  timezone,
   onOpenSettings,
   now = Date.now(),
 }: QuotaRemainingBarProps) {
@@ -399,8 +424,9 @@ export function QuotaRemainingBar({
           ))}
           {budgets.map((budget) => (
             <BudgetStatusCard
-              key={`${budget.scope}:${budget.monthUtc}`}
+              key={`${budget.scope}:${budget.month || budget.monthUtc}`}
               budget={budget}
+              timezone={timezone}
               onOpenSettings={onOpenSettings}
             />
           ))}

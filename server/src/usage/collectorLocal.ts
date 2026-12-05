@@ -16,6 +16,7 @@ import {
   collectLocalCodexUsage,
   findLocalCodexLiveDetail,
   parseCodexRolloutUsageText,
+  PARSER_VERSION,
   resolveLocalCodexHome,
   type ParsedCodexRolloutUsage,
 } from "./collectorCodex.js";
@@ -29,6 +30,7 @@ import type {
 export {
   collectLocalCodexUsage,
   parseCodexRolloutUsageText,
+  PARSER_VERSION,
   resolveLocalCodexHome,
   type ParsedCodexRolloutUsage,
 };
@@ -76,6 +78,28 @@ function readBoundedFileText(filePath: string, size: number, maxBytes: number): 
   } finally {
     fs.closeSync(fd);
   }
+}
+
+function extractClaudeObservedModels(text: string, primaryModel: string | null): string[] {
+  const seen = new Set<string>();
+  const add = (val: unknown): void => {
+    if (typeof val !== "string") return;
+    const s = val.trim();
+    if (!s || ["unknown", "null", "none"].includes(s.toLowerCase())) return;
+    seen.add(s);
+  };
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.includes('"model"')) continue;
+    try {
+      const entry = JSON.parse(line) as Record<string, unknown>;
+      const msg = recordOf(entry.message);
+      add(msg?.model ?? entry.model);
+    } catch {
+      continue;
+    }
+  }
+  if (primaryModel) add(primaryModel);
+  return [...seen];
 }
 
 export function collectLocalClaudeUsage(
@@ -148,6 +172,7 @@ export function collectLocalClaudeUsage(
             const text = readBoundedFileText(absolute, stat.size, MAX_CLAUDE_USAGE_BYTES);
             const extracted = extractClaudeUsageFromText(text);
             if (extracted.totalTokens <= 0 && !extracted.usage) continue;
+            const models = extractClaudeObservedModels(text, extracted.model);
             sessions.push({
               hostId: host.id,
               provider: "claude-code",
@@ -155,7 +180,9 @@ export function collectLocalClaudeUsage(
               hostName: host.config.name,
               workspacePath: workspaceLabelFromPath(extracted.cwd),
               title: extracted.title || "Claude Code session",
-              model: extracted.model,
+              model: extracted.model ?? models[models.length - 1] ?? null,
+              models,
+              parserVersion: PARSER_VERSION,
               turnCount: extracted.turnCount,
               inputTokens: extracted.inputTokens,
               cachedInputTokens: extracted.cachedInputTokens,
@@ -219,6 +246,7 @@ export function collectAcpUsageForHost(
     const usedTokens = nonNegInt(state.usage.used) ?? 0;
     if (nativeCostUsd === null && usedTokens <= 0) continue;
 
+    const acpModel = modelFromAcpState(state);
     upserts.push({
       hostId: host.id,
       provider: "agy",
@@ -226,7 +254,9 @@ export function collectAcpUsageForHost(
       hostName: host.config.name,
       workspacePath: workspaceLabelFromPath(state.cwd),
       title: state.title || "AGY session",
-      model: modelFromAcpState(state),
+      model: acpModel,
+      models: acpModel ? [acpModel] : [],
+      parserVersion: PARSER_VERSION,
       turnCount: Math.max(state.turns.length, 1),
       inputTokens: usedTokens,
       cachedInputTokens: 0,
@@ -425,6 +455,7 @@ export function findLocalSessionLiveDetail(
         const text = readBoundedFileText(candidate, stat.size, MAX_CLAUDE_USAGE_BYTES);
         const extracted = extractClaudeUsageFromText(text);
         if (extracted.totalTokens <= 0 && !extracted.usage) return null;
+        const models = extractClaudeObservedModels(text, extracted.model);
         return {
           upsert: {
             hostId: host.id,
@@ -433,7 +464,9 @@ export function findLocalSessionLiveDetail(
             hostName: host.config.name,
             workspacePath: workspaceLabelFromPath(extracted.cwd),
             title: extracted.title || "Claude Code session",
-            model: extracted.model,
+            model: extracted.model ?? models[models.length - 1] ?? null,
+            models,
+            parserVersion: PARSER_VERSION,
             turnCount: extracted.turnCount,
             inputTokens: extracted.inputTokens,
             cachedInputTokens: extracted.cachedInputTokens,

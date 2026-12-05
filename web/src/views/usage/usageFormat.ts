@@ -14,6 +14,64 @@ export const USAGE_PROVIDERS: readonly UsageProviderId[] = [
   'delegation',
 ];
 
+export const USAGE_SERIES_COUNT = 12;
+
+export function modelSeriesIndex(model: string): number {
+  const key = model.trim().toLowerCase() || 'unknown';
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i += 1) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return Math.abs(hash) % USAGE_SERIES_COUNT;
+}
+
+export function providerBadgeClass(provider: UsageProviderId): string {
+  return `canvas-chip usage-provider-badge usage-provider-badge--${provider}`;
+}
+
+export function formatRpm(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value) || value <= 0) {
+    return '0';
+  }
+  if (value >= 100) return String(Math.round(value));
+  if (value >= 10) return value.toFixed(1);
+  return value.toFixed(2);
+}
+
+const GENERIC_SESSION_TITLES = new Set([
+  'codex session',
+  'claude code session',
+  'agy session',
+  'untitled session',
+]);
+
+export function formatFriendlySessionTitle(
+  row: {
+    title: string;
+    sessionId: string;
+    workspaceLabel: string | null;
+    lastActivityAt: number;
+  },
+  untitledLabel: string,
+): { display: string; full: string } {
+  const raw = row.title?.trim() ?? '';
+  const isGeneric =
+    !raw ||
+    raw === row.sessionId ||
+    GENERIC_SESSION_TITLES.has(raw.toLowerCase());
+  if (!isGeneric) {
+    return { display: raw, full: raw };
+  }
+  const d = new Date(row.lastActivityAt);
+  const stamp = Number.isFinite(d.getTime())
+    ? `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+    : '';
+  const prefix = row.workspaceLabel?.trim() || raw || untitledLabel;
+  const display = stamp ? `${prefix} · ${stamp}` : prefix;
+  return { display, full: raw && raw !== row.sessionId ? `${raw} (${display})` : display };
+}
+
 export function clampPercent(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.max(0, Math.min(100, value));

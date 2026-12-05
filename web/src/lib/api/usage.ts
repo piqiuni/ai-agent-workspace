@@ -11,10 +11,23 @@ import type {
   UsageSessionsResponse,
   UsageSettingsResponse,
   UsageSettingsUpdateResponse,
+  UsageSpeedSnapshot,
   UsageSyncRequest,
   UsageSyncResponse,
   UsageUserSettings,
 } from './types/usage';
+
+function appendTimeZoneParams(
+  params: URLSearchParams,
+  query: { tzOffsetMinutes?: number; tzName?: string },
+): void {
+  if (typeof query.tzOffsetMinutes === 'number' && Number.isFinite(query.tzOffsetMinutes)) {
+    params.set('tzOffsetMinutes', String(Math.round(query.tzOffsetMinutes)));
+  }
+  if (query.tzName && query.tzName.trim()) {
+    params.set('tzName', query.tzName.trim());
+  }
+}
 
 function buildOverviewPath(query: UsageOverviewQuery = {}): string {
   const params = new URLSearchParams();
@@ -22,6 +35,7 @@ function buildOverviewPath(query: UsageOverviewQuery = {}): string {
   if (query.hostId) params.set('hostId', query.hostId);
   if (query.provider) params.set('provider', query.provider);
   if (query.model) params.set('model', query.model);
+  appendTimeZoneParams(params, query);
   const qs = params.toString();
   return qs ? `/usage/overview?${qs}` : '/usage/overview';
 }
@@ -29,6 +43,7 @@ function buildOverviewPath(query: UsageOverviewQuery = {}): string {
 function buildHostsPath(query: UsageHostsQuery = {}): string {
   const params = new URLSearchParams();
   if (query.range) params.set('range', query.range);
+  appendTimeZoneParams(params, query);
   const qs = params.toString();
   return qs ? `/usage/hosts?${qs}` : '/usage/hosts';
 }
@@ -48,6 +63,7 @@ function buildSessionsPath(query: UsageSessionsQuery = {}): string {
   if (typeof query.offset === 'number' && Number.isFinite(query.offset)) {
     params.set('offset', String(Math.max(0, Math.floor(query.offset))));
   }
+  appendTimeZoneParams(params, query);
   const qs = params.toString();
   return qs ? `/usage/sessions?${qs}` : '/usage/sessions';
 }
@@ -57,6 +73,11 @@ function buildSessionsPath(query: UsageSessionsQuery = {}): string {
  * and pricing/budget settings API client.
  */
 export const usageApi = {
+  usageSpeed: (options?: { signal?: AbortSignal }) =>
+    request<UsageSpeedSnapshot>(
+      '/usage/speed',
+      options?.signal ? { signal: options.signal } : undefined,
+    ),
   usageOverview: (query: UsageOverviewQuery = {}, options?: { signal?: AbortSignal }) =>
     request<UsageOverviewResponse>(
       buildOverviewPath(query),

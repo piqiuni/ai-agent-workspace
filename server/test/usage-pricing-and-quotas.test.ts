@@ -512,6 +512,29 @@ test("Sub2API/LiteLLM remote pricing URL security, parser, size/redirect guards,
   assert.equal(sizeBlocked.ok, false);
 });
 
+test("Fuzzy model normalization matches self-deploy, spacing, and provider-prefixed variants while preserving boundary safety", () => {
+  const remotePrices = new Map([
+    [
+      "deepseek-v4.1-flash",
+      { inputPer1M: 0.14, cachedInputPer1M: 0.035, cacheWritePer1M: 0, outputPer1M: 0.28 },
+    ],
+  ]);
+
+  const fuzzy1 = resolveModelPrice("deepseek v4.1flash self-deploy", {}, { remotePrices });
+  assert.equal(fuzzy1.source, "remote");
+  assert.equal(fuzzy1.matchedRule, "deepseek-v4.1-flash");
+  assert.equal(fuzzy1.price?.inputPer1M, 0.14);
+
+  const fuzzy2 = resolveModelPrice("openai/gpt-5.2-20260115", {}, {});
+  assert.equal(fuzzy2.source, "builtin");
+  assert.equal(fuzzy2.matchedRule, "gpt-5.2");
+
+  // Boundary safety remains strict: o300-custom must NOT match o3
+  const safe = resolveModelPrice("o300-custom", {}, {});
+  assert.equal(safe.source, "none");
+  assert.equal(safe.price, null);
+});
+
 test.after(() => {
   dbMod.db.close();
   fs.rmSync(tempRoot, { recursive: true, force: true });

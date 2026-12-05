@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CloudDownload, Link2, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type {
   UsageModelPrice,
@@ -23,6 +23,7 @@ export interface UsageRemotePricingCardProps {
   onRemoveOverride: (model: string) => void;
   defaultPricing: readonly UsagePricingCatalogEntry[];
   unpricedModels: readonly string[];
+  quickAction?: { mode: 'override' | 'alias'; model: string; nonce: number } | null;
   onError: (message: string) => void;
 }
 
@@ -47,17 +48,30 @@ export function UsageRemotePricingCard({
   onRemoveOverride,
   defaultPricing,
   unpricedModels,
+  quickAction = null,
   onError,
 }: UsageRemotePricingCardProps) {
   const { t } = useT();
-  const [aliasDraft, setAliasDraft] = useState({ from: '', to: '' });
+  const [aliasDraft, setAliasDraft] = useState({
+    from: quickAction?.mode === 'alias' ? quickAction.model : '',
+    to: '',
+  });
   const [overrideDraft, setOverrideDraft] = useState({
-    model: '',
+    model: quickAction?.mode === 'override' ? quickAction.model : '',
     input: '0',
     cached: '0',
     cacheWrite: '0',
     output: '0',
   });
+
+  useEffect(() => {
+    if (!quickAction) return;
+    if (quickAction.mode === 'alias') {
+      setAliasDraft((cur) => ({ ...cur, from: quickAction.model }));
+    } else {
+      setOverrideDraft((cur) => ({ ...cur, model: quickAction.model }));
+    }
+  }, [quickAction]);
 
   const defaultUrl = remotePricing?.defaultUrl || DEFAULT_SUB2API_URL;
   const displayedUrl = remotePricingUrl ?? '';

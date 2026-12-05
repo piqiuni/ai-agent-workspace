@@ -6,17 +6,18 @@ import {
   validateUsageUserSettings,
 } from "./pricing.js";
 import { getRemotePricingCache } from "./remotePricing.js";
-import type {
-  UsageCostSource,
-  UsageCursorMap,
-  UsageLedgerRecord,
-  UsageLedgerUpsert,
-  UsageModelPrice,
-  UsageProviderId,
-  UsageQuotaProviderId,
-  UsageQuotaRecord,
-  UsageQuotaUpsert,
-  UsageUserSettings,
+import {
+  USAGE_PARSER_VERSION,
+  type UsageCostSource,
+  type UsageCursorMap,
+  type UsageLedgerRecord,
+  type UsageLedgerUpsert,
+  type UsageModelPrice,
+  type UsageProviderId,
+  type UsageQuotaProviderId,
+  type UsageQuotaRecord,
+  type UsageQuotaUpsert,
+  type UsageUserSettings,
 } from "./types.js";
 
 function toNonNegInt(value: unknown): number {
@@ -49,7 +50,30 @@ function fromOptionalBoolInt(value: unknown): boolean | null {
   return null;
 }
 
+function normalizeModelsList(raw: unknown, primaryModel: string | null): string[] {
+  const seen = new Set<string>();
+  const add = (val: unknown): void => {
+    if (typeof val !== "string") return;
+    const trimmed = val.trim().slice(0, 128);
+    if (!trimmed) return;
+    const lower = trimmed.toLowerCase();
+    if (lower === "unknown" || lower === "null" || lower === "none") return;
+    seen.add(trimmed);
+  };
+  if (Array.isArray(raw)) {
+    for (const item of raw) add(item);
+  } else if (typeof raw === "string" && raw.trim()) {
+    const parsed = parseJsonSafe<unknown>(raw);
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) add(item);
+    }
+  }
+  if (primaryModel) add(primaryModel);
+  return [...seen].slice(0, 32);
+}
+
 function rowToLedgerRecord(row: Record<string, unknown>): UsageLedgerRecord {
+  const model = row.model == null ? null : String(row.model);
   return {
     userId: String(row.user_id),
     hostId: String(row.host_id),
@@ -58,7 +82,9 @@ function rowToLedgerRecord(row: Record<string, unknown>): UsageLedgerRecord {
     hostName: String(row.host_name ?? ""),
     workspacePath: row.workspace_path == null ? null : String(row.workspace_path),
     title: String(row.title ?? ""),
-    model: row.model == null ? null : String(row.model),
+    model,
+    models: normalizeModelsList(row.models_json, model),
+    parserVersion: Math.max(1, toNonNegInt(row.parser_version ?? 1)),
     turnCount: toNonNegInt(row.turn_count),
     inputTokens: toNonNegInt(row.input_tokens),
     cachedInputTokens: toNonNegInt(row.cached_input_tokens),
@@ -260,22 +286,28 @@ export function getHostSessionCursors(
   hostId: string,
   provider?: UsageProviderId,
 ): UsageCursorMap {
+  // Wave 10A (#19): Exclude rows with parser_version < USAGE_PARSER_VERSION or NULL/unknown
+  // model so legacy sessions are forced to re-scan once even when file mtime/size is unchanged.
   const rows = (
     provider
       ? db
           .prepare(
             `SELECT session_id, source_mtime_ms, source_size
              FROM session_usage_ledger
-             WHERE user_id = ? AND host_id = ? AND provider = ?`,
+             WHERE user_id = ? AND host_id = ? AND provider = ?
+               AND parser_version >= ?
+               AND model IS NOT NULL AND TRIM(model) != '' AND LOWER(TRIM(model)) != 'unknown'`,
           )
-          .all(userId, hostId, provider)
+          .all(userId, hostId, provider, USAGE_PARSER_VERSION)
       : db
           .prepare(
             `SELECT session_id, source_mtime_ms, source_size
              FROM session_usage_ledger
-             WHERE user_id = ? AND host_id = ?`,
+             WHERE user_id = ? AND host_id = ?
+               AND parser_version >= ?
+               AND model IS NOT NULL AND TRIM(model) != '' AND LOWER(TRIM(model)) != 'unknown'`,
           )
-          .all(userId, hostId)
+          .all(userId, hostId, USAGE_PARSER_VERSION)
   ) as Array<Record<string, unknown>>;
   const cursors: UsageCursorMap = {};
   for (const row of rows) {
@@ -307,8 +339,9 @@ export function upsertUsageLedgerAndQuotas(
         input_tokens, cached_input_tokens, cache_write_tokens,
         output_tokens, reasoning_tokens, total_tokens,
         native_cost_usd, estimated_cost_usd, cost_source,
-        started_at, last_activity_at, source_mtime_ms, source_size, synced_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        started_at, last_activity_at, source_mtime_ms, source_size, synced_at,
+        parser_version, models_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_id, host_id, provider, session_id) DO UPDATE SET
         host_name = excluded.host_name,
         workspace_path = COALESCE(excluded.workspace_path, session_usage_ledger.workspace_path),
@@ -328,7 +361,9 @@ export function upsertUsageLedgerAndQuotas(
         last_activity_at = excluded.last_activity_at,
         source_mtime_ms = excluded.source_mtime_ms,
         source_size = excluded.source_size,
-        synced_at = excluded.synced_at`,
+        synced_at = excluded.synced_at,
+        parser_version = MAX(session_usage_ledger.parser_version, excluded.parser_version),
+        models_json = CASE WHEN excluded.models_json != '[]' THEN excluded.models_json ELSE session_usage_ledger.models_json END`,
     );
 
     let updatedSessions = 0;
@@ -343,6 +378,8 @@ export function upsertUsageLedgerAndQuotas(
         inputTokens + outputTokens,
       );
       const model = item.model?.trim() ? item.model.trim().slice(0, 128) : null;
+      const models = normalizeModelsList(item.models, model);
+      const parserVersion = Math.max(1, toNonNegInt(item.parserVersion ?? USAGE_PARSER_VERSION));
       const cost = computeSessionCost({
         provider: item.provider,
         model,
@@ -382,6 +419,8 @@ export function upsertUsageLedgerAndQuotas(
         toNonNegInt(item.sourceMtimeMs),
         toNonNegInt(item.sourceSize),
         now,
+        parserVersion,
+        JSON.stringify(models),
       );
       updatedSessions += 1;
     }

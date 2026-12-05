@@ -19,6 +19,56 @@ export type UsageSessionsSort =
   | 'recent';
 export type UsageSortDir = 'asc' | 'desc';
 
+export interface UsageTimeZone {
+  offsetMinutes: number;
+  tzName: string | null;
+}
+
+export interface UsageSpeedBucket {
+  ts: number;
+  tps: number;
+  tokens: number;
+  concurrency: number;
+}
+
+export interface UsageSpeedSessionItem {
+  hostId: string;
+  hostName: string;
+  provider: UsageProviderId;
+  sessionId: string;
+  model: string | null;
+  active: boolean;
+  currentTps: number;
+  outputTokens60s: number;
+  totalTokens60s: number;
+  lastEventAt: number;
+}
+
+export interface UsageSpeedHostItem {
+  hostId: string;
+  hostName: string;
+  activeConcurrency: number;
+  currentTps: number;
+  outputTokens60s: number;
+  totalTokens60s: number;
+  providers: UsageProviderId[];
+}
+
+export interface UsageSpeedSnapshot {
+  generatedAt: number;
+  activeConcurrency: number;
+  currentTps: number;
+  peakTps60s: number;
+  avgTps60s: number;
+  outputTokens60s: number;
+  totalTokens60s: number;
+  slowdownDetected: boolean;
+  slowdownReason: string | null;
+  sparkline: UsageSpeedBucket[];
+  byHost: UsageSpeedHostItem[];
+  activeSessions: UsageSpeedSessionItem[];
+}
+
 export interface UsageModelPrice {
   inputPer1M: number;
   cachedInputPer1M: number;
@@ -68,9 +118,19 @@ export interface UsageTokenTotals {
   totalKnownCostUsd: number;
   unpricedTokens: number;
   unpricedSessions: number;
+  avgRpm?: number;
+  avgTpm?: number;
+}
+
+export interface UsageDailyModelSlice {
+  model: string;
+  provider: UsageProviderId;
+  tokens: number;
+  costUsd: number;
 }
 
 export interface UsageDailyPoint {
+  day?: string;
   dayUtc: string;
   sessionsCount: number;
   turnCount: number;
@@ -83,6 +143,7 @@ export interface UsageDailyPoint {
   nativeCostUsd: number;
   estimatedCostUsd: number;
   totalKnownCostUsd: number;
+  byModel?: UsageDailyModelSlice[];
 }
 
 export interface UsageModelBreakdown {
@@ -153,6 +214,7 @@ export interface UsageQuotaItem {
 export interface UsageBudgetStatus {
   source: 'user-budget';
   scope: 'global' | UsageProviderId;
+  month?: string;
   monthUtc: string;
   billingMode: UsageBillingMode | 'mixed';
   monthlyUsdLimit: number | null;
@@ -172,11 +234,14 @@ export interface UsageSyncMeta {
   hostsSynced: number;
   hostsTotal: number;
   stale: boolean;
+  pricingFetchedAt?: number | null;
+  pricingStale?: boolean;
 }
 
 export interface UsageOverviewResponse {
   range: UsageRange;
   generatedAt: number;
+  timezone?: UsageTimeZone;
   totals: UsageTokenTotals;
   daily: UsageDailyPoint[];
   byModel: UsageModelBreakdown[];
@@ -223,6 +288,7 @@ export interface UsageSessionRow {
   title: string;
   workspaceLabel: string | null;
   model: string | null;
+  models?: string[];
   turnCount: number;
   inputTokens: number;
   cachedInputTokens: number;
@@ -323,10 +389,14 @@ export interface UsageOverviewQuery {
   hostId?: string;
   provider?: UsageProviderId | '';
   model?: string;
+  tzOffsetMinutes?: number;
+  tzName?: string;
 }
 
 export interface UsageHostsQuery {
   range?: UsageRange;
+  tzOffsetMinutes?: number;
+  tzName?: string;
 }
 
 export interface UsageSessionsQuery {
@@ -339,4 +409,6 @@ export interface UsageSessionsQuery {
   sortDir?: UsageSortDir;
   limit?: number;
   offset?: number;
+  tzOffsetMinutes?: number;
+  tzName?: string;
 }

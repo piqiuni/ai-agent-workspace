@@ -5,12 +5,13 @@ import { parseCodexRateLimits } from "../rollout.js";
 import { remoteCommand, sshArgs } from "../rpc/ssh.js";
 import { sanitizeUsageText, workspaceLabelFromPath } from "./pricing.js";
 import { REMOTE_USAGE_SYNC_SCRIPT } from "./remoteScript.js";
-import type {
-  HostCollectionResult,
-  UsageCursorMap,
-  UsageLedgerUpsert,
-  UsageQuotaUpsert,
-  UsageSyncWarning,
+import {
+  USAGE_PARSER_VERSION,
+  type HostCollectionResult,
+  type UsageCursorMap,
+  type UsageLedgerUpsert,
+  type UsageQuotaUpsert,
+  type UsageSyncWarning,
 } from "./types.js";
 
 export { REMOTE_USAGE_SYNC_SCRIPT };
@@ -192,6 +193,15 @@ export async function collectRemoteSshUsage(
       rec.provider === "codex" || rec.provider === "claude-code" ? rec.provider : null;
     const sessionId = typeof rec.sessionId === "string" ? rec.sessionId.trim() : "";
     if (!provider || !sessionId) continue;
+    const model =
+      typeof rec.model === "string" && rec.model.trim() ? rec.model.trim().slice(0, 128) : null;
+    const models = Array.isArray(rec.models)
+      ? rec.models
+          .filter((m): m is string => typeof m === "string" && m.trim().length > 0)
+          .map((m) => m.trim().slice(0, 128))
+      : model
+        ? [model]
+        : [];
     sessions.push({
       hostId: host.id,
       provider,
@@ -201,8 +211,9 @@ export async function collectRemoteSshUsage(
         typeof rec.workspaceLabel === "string" ? rec.workspaceLabel : null,
       ),
       title: sanitizeUsageText(typeof rec.title === "string" ? rec.title : "", 160),
-      model:
-        typeof rec.model === "string" && rec.model.trim() ? rec.model.trim().slice(0, 128) : null,
+      model,
+      models,
+      parserVersion: USAGE_PARSER_VERSION,
       turnCount: toInt(rec.turnCount),
       inputTokens: toInt(rec.inputTokens),
       cachedInputTokens: toInt(rec.cachedInputTokens),

@@ -173,6 +173,7 @@ test("All 7 /api/usage/* endpoints enforce requireUser (401) and Cache-Control: 
   try {
     const endpoints: Array<[string, string]> = [
       ["GET", "/api/usage/overview"],
+      ["GET", "/api/usage/speed"],
       ["GET", "/api/usage/hosts"],
       ["GET", "/api/usage/sessions"],
       ["GET", `/api/usage/session/${hostA.id}/${codexSessionId}`],
@@ -673,6 +674,149 @@ test("POST /api/usage/pricing/refresh syncs Sub2API prices, recalculates ledger,
     }).sessions;
     assert.equal(modelAscRows[0]?.model, "claude-sonnet-4-5");
   } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
+test("Wave 10A: GET /api/usage/speed tracks cross-host concurrency, TPS, 12-bucket sparkline, slowdown, and local timezone slicing", async () => {
+  const { recordSpeedEvent, resetSpeedTracker } = await import("../src/usage/speedTracker.js");
+  const { upsertUsageLedgerAndQuotas } = await import("../src/usage/store.js");
+  resetSpeedTracker();
+
+  const t0 = Date.parse("2026-12-05T16:30:00.000Z"); // 2026-12-06 00:30 in UTC+8!
+  // Seed a cross-midnight session at 2026-12-05T16:30Z -> UTC day 12-05, UTC+8 local day 12-06
+  upsertUsageLedgerAndQuotas(
+    userA.id,
+    [
+      {
+        hostId: hostA.id,
+        provider: "codex",
+        sessionId: "sess-tz-midnight",
+        hostName: "Alice Mac",
+        workspacePath: "tz-lab",
+        title: "Midnight local session",
+        model: "gpt-5.2",
+        models: ["gpt-5.2", "gpt-5-mini"],
+        turnCount: 6,
+        inputTokens: 50_000,
+        cachedInputTokens: 10_000,
+        cacheWriteTokens: 0,
+        outputTokens: 5_000,
+        reasoningTokens: 0,
+        totalTokens: 55_000,
+        nativeCostUsd: null,
+        startedAt: t0 - 120_000,
+        lastActivityAt: t0,
+        sourceMtimeMs: t0,
+        sourceSize: 128,
+      },
+    ],
+    [],
+    t0,
+  );
+
+  // Record speed events across two hosts for userA, and one for userB (tenant isolation check)
+  recordSpeedEvent({
+    userId: userA.id,
+    hostId: hostA.id,
+    hostName: "Alice Mac",
+    provider: "codex",
+    sessionId: "live-1",
+    model: "gpt-5.2",
+    cumulativeOutputTokens: 50_000, // initial attach -> must NOT spike!
+    active: true,
+    timestamp: t0 - 20_000,
+  });
+  recordSpeedEvent({
+    userId: userA.id,
+    hostId: hostA.id,
+    hostName: "Alice Mac",
+    provider: "codex",
+    sessionId: "live-1",
+    model: "gpt-5.2",
+    cumulativeOutputTokens: 50_250, // +250 tokens in peak bucket
+    active: true,
+    timestamp: t0 - 15_000,
+  });
+  recordSpeedEvent({
+    userId: userA.id,
+    hostId: "host-a-ssh",
+    hostName: "Remote Worker",
+    provider: "agy",
+    sessionId: "live-2",
+    model: "gemini-2.5-pro",
+    deltaOutputTokens: 30,
+    active: true,
+    timestamp: t0 - 2_000,
+  });
+  recordSpeedEvent({
+    userId: userB.id,
+    hostId: hostB.id,
+    hostName: "Bob Linux",
+    provider: "claude-code",
+    sessionId: "bob-live",
+    deltaOutputTokens: 500,
+    active: true,
+    timestamp: t0 - 1_000,
+  });
+
+  const { server, base } = await openTestServer({ now: () => t0 });
+  try {
+    const speedRes = await fetch(`${base}/api/usage/speed`, { headers: headersFor(tokenA, base) });
+    assert.equal(speedRes.status, 200);
+    assert.equal(speedRes.headers.get("cache-control"), "no-store");
+    const speed = (await speedRes.json()) as {
+      activeConcurrency: number;
+      currentTps: number;
+      peakTps60s: number;
+      outputTokens60s: number;
+      slowdownDetected: boolean;
+      sparkline: Array<{ ts: number; tps: number; tokens: number }>;
+      byHost: Array<{ hostId: string; activeConcurrency: number }>;
+      activeSessions: Array<{ sessionId: string }>;
+    };
+    // live-1 timed out at 15s? No, lastEventAt = t0 - 15_000 (exact boundary <= 15s -> active!)
+    assert.equal(speed.activeConcurrency, 2);
+    assert.equal(speed.outputTokens60s, 280); // 250 + 30 (initial 50_000 ignored!)
+    assert.equal(speed.peakTps60s, 50); // 250 / 5s = 50 tok/s
+    assert.equal(speed.currentTps, 3); // 30 / 10s = 3 tok/s
+    assert.equal(speed.slowdownDetected, true); // 3 < 50 * 0.35
+    assert.equal(speed.sparkline.length, 12);
+    assert.equal(speed.byHost.length, 2);
+    assert.equal(speed.activeSessions.some((s) => s.sessionId === "bob-live"), false);
+
+    // Local timezone UTC+8 (+480): 2026-12-05T16:30Z falls in local day 2026-12-06!
+    const tzOverviewRes = await fetch(
+      `${base}/api/usage/overview?range=today&tzOffsetMinutes=480&tzName=Asia%2FShanghai`,
+      { headers: headersFor(tokenA, base) },
+    );
+    assert.equal(tzOverviewRes.status, 200);
+    const tzOverview = (await tzOverviewRes.json()) as {
+      timezone: { offsetMinutes: number; tzName: string | null };
+      totals: { sessionsCount: number; avgRpm: number; avgTpm: number };
+      daily: Array<{ day: string; byModel: Array<{ model: string; tokens: number }> }>;
+      budgets: Array<{ scope: string; month: string }>;
+    };
+    assert.equal(tzOverview.timezone.offsetMinutes, 480);
+    assert.equal(tzOverview.timezone.tzName, "Asia/Shanghai");
+    assert.equal(tzOverview.totals.sessionsCount, 1);
+    assert.ok(tzOverview.totals.avgRpm > 0);
+    assert.ok(tzOverview.totals.avgTpm > 0);
+    assert.equal(tzOverview.daily[0]?.day, "2026-12-06");
+    assert.equal(tzOverview.daily[0]?.byModel[0]?.model, "gpt-5.2");
+    // Always includes global + codex + claude-code + agy
+    for (const scope of ["global", "codex", "claude-code", "agy"]) {
+      assert.ok(tzOverview.budgets.some((b) => b.scope === scope), `missing budget scope ${scope}`);
+    }
+
+    // Invalid timezone rejected with 400
+    const badTz = await fetch(`${base}/api/usage/overview?tzOffsetMinutes=9999`, {
+      headers: headersFor(tokenA, base),
+    });
+    assert.equal(badTz.status, 400);
+    assert.equal(((await badTz.json()) as { code: string }).code, "invalid_timezone");
+  } finally {
+    resetSpeedTracker();
     await new Promise<void>((r) => server.close(() => r()));
   }
 });

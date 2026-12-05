@@ -19,6 +19,7 @@ import { providerDisplayName, USAGE_PROVIDERS } from './usageFormat';
 export interface UsageSettingsPanelProps {
   initialData?: UsageSettingsResponse | null;
   unpricedModels?: readonly string[];
+  quickAction?: { mode: 'override' | 'alias'; model: string; nonce: number } | null;
   autoLoad?: boolean;
   onClose: () => void;
   onSaved?: (recalculatedSessions: number) => void;
@@ -72,6 +73,7 @@ function errorMessage(cause: unknown, fallback: string): string {
 export function UsageSettingsPanel({
   initialData = null,
   unpricedModels: propUnpricedModels = [],
+  quickAction = null,
   autoLoad = true,
   onClose,
   onSaved,
@@ -311,6 +313,7 @@ export function UsageSettingsPanel({
             }
             defaultPricing={defaultPricing}
             unpricedModels={unpricedModels}
+            quickAction={quickAction}
             onError={setError}
           />
 

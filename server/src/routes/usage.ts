@@ -10,7 +10,9 @@ import {
   parseUsageRange,
   parseUsageSort,
   parseUsageSortDir,
+  parseUsageTimeZone,
 } from "../usage/aggregation.js";
+import { getSpeedSnapshot } from "../usage/speedTracker.js";
 import {
   cloneDefaultPricingCatalog,
   validateUsageUserSettings,
@@ -128,6 +130,13 @@ function sendError(res: Response, error: unknown, fallbackMessage: string): void
 export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
   const router = express.Router();
   const clock = deps.now ?? Date.now;
+  const inFlightPricingByUser = new Map<string, Promise<Record<string, unknown>>>();
+
+  router.get("/speed", requireUser, (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    const user = (req as AuthenticatedRequest).user!;
+    res.json(getSpeedSnapshot(user.id, clock()));
+  });
 
   router.get("/overview", requireUser, (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
@@ -137,9 +146,10 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
       const hostId = parseOptionalFilterText(req.query.hostId);
       const provider = parseOptionalProvider(req.query.provider);
       const model = parseOptionalFilterText(req.query.model);
+      const timezone = parseUsageTimeZone(req.query.tzOffsetMinutes, req.query.tzName);
       const overview = buildUsageOverview(
         user.id,
-        { range, hostId, provider, model },
+        { range, hostId, provider, model, timezone },
         clock(),
       );
       res.json(overview);
@@ -153,7 +163,8 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
     const user = (req as AuthenticatedRequest).user!;
     try {
       const range = parseUsageRange(req.query.range);
-      res.json(buildUsageHosts(user.id, range, clock()));
+      const timezone = parseUsageTimeZone(req.query.tzOffsetMinutes, req.query.tzName);
+      res.json(buildUsageHosts(user.id, range, clock(), timezone));
     } catch (error) {
       sendError(res, error, "Unable to load host usage breakdown");
     }
@@ -172,9 +183,10 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
       const q = parseOptionalFilterText(req.query.q);
       const limit = parseBoundedIntQuery(req.query.limit, 50, 1, 200, "limit");
       const offset = parseBoundedIntQuery(req.query.offset, 0, 0, 100_000, "offset");
+      const timezone = parseUsageTimeZone(req.query.tzOffsetMinutes, req.query.tzName);
       const result = buildUsageSessions(
         user.id,
-        { range, hostId, provider, model, q, sort, sortDir, limit, offset },
+        { range, hostId, provider, model, q, sort, sortDir, limit, offset, timezone },
         clock(),
       );
       res.json(result);
@@ -292,42 +304,56 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
         activeUpdatedAt = saved.updatedAt;
       }
 
-      const fetchDeps: RemotePricingFetchDeps = {
-        ...deps.remotePricingDeps,
-        ...(deps.now && !deps.remotePricingDeps?.now ? { now: deps.now } : {}),
-      };
-      const fetched = await fetchRemotePricingCatalog(targetUrl, fetchDeps);
+      const runRefresh = async (): Promise<Record<string, unknown>> => {
+        const fetchDeps: RemotePricingFetchDeps = {
+          ...deps.remotePricingDeps,
+          ...(deps.now && !deps.remotePricingDeps?.now ? { now: deps.now } : {}),
+        };
+        const fetched = await fetchRemotePricingCatalog(targetUrl, fetchDeps);
 
-      if (!fetched.ok) {
-        recordRemotePricingError(user.id, fetched.error);
-        const { meta } = getRemotePricingCache(user.id, activeSettings.remotePricingUrl);
-        res.json({
-          refreshed: false,
-          fallbackUsed: true,
-          error: fetched.error,
-          recalculatedSessions: 0,
+        if (!fetched.ok) {
+          recordRemotePricingError(user.id, fetched.error);
+          const { meta } = getRemotePricingCache(user.id, activeSettings.remotePricingUrl);
+          return {
+            refreshed: false,
+            fallbackUsed: true,
+            error: fetched.error,
+            recalculatedSessions: 0,
+            settings: activeSettings,
+            defaultPricing: cloneDefaultPricingCatalog(),
+            remotePricing: { ...meta, sourceUrl: targetUrl, lastError: fetched.error },
+            unpricedModels: listUnpricedModelsForUser(user.id),
+            updatedAt: activeUpdatedAt,
+          };
+        }
+
+        const remotePricing = saveRemotePricingCache(user.id, fetched.sourceUrl, fetched.prices, now);
+        const recalculatedSessions = recalculateUsageLedgerForUser(user.id, now);
+        return {
+          refreshed: true,
+          fallbackUsed: false,
+          error: null,
+          recalculatedSessions,
           settings: activeSettings,
           defaultPricing: cloneDefaultPricingCatalog(),
-          remotePricing: { ...meta, sourceUrl: targetUrl, lastError: fetched.error },
+          remotePricing,
           unpricedModels: listUnpricedModelsForUser(user.id),
           updatedAt: activeUpdatedAt,
-        });
+        };
+      };
+
+      const existing = !body.hasUrl ? inFlightPricingByUser.get(user.id) : undefined;
+      if (existing) {
+        res.json(await existing);
         return;
       }
-
-      const remotePricing = saveRemotePricingCache(user.id, fetched.sourceUrl, fetched.prices, now);
-      const recalculatedSessions = recalculateUsageLedgerForUser(user.id, now);
-      res.json({
-        refreshed: true,
-        fallbackUsed: false,
-        error: null,
-        recalculatedSessions,
-        settings: activeSettings,
-        defaultPricing: cloneDefaultPricingCatalog(),
-        remotePricing,
-        unpricedModels: listUnpricedModelsForUser(user.id),
-        updatedAt: activeUpdatedAt,
+      const task = runRefresh().finally(() => {
+        if (inFlightPricingByUser.get(user.id) === task) {
+          inFlightPricingByUser.delete(user.id);
+        }
       });
+      inFlightPricingByUser.set(user.id, task);
+      res.json(await task);
     } catch (error) {
       sendError(res, error, "Unable to refresh remote model pricing");
     }
