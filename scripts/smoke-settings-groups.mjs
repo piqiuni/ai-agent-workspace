@@ -12,6 +12,7 @@ import { chromium } from "playwright-core";
 const GROUPS = [
   { id: "hosts", label: "Hosts & CLIs", heading: "Hosts" },
   { id: "projects", label: "Projects", heading: "Logical projects" },
+  { id: "mcp-skills", label: "MCP & Skills", heading: "MCP & Skills" },
   { id: "general", label: "Appearance", heading: "Preferences" },
   { id: "diagnostics", label: "Diagnostics", heading: "Diagnostics" },
   { id: "security", label: "Security", heading: "Device pairing" },

@@ -33,6 +33,7 @@ import {
 import { SettingsGroupTabs } from './settings/SettingsGroupTabs';
 import { HostsPanel } from './settings/HostsPanel';
 import { ProjectsPanel } from './settings/ProjectsPanel';
+import { McpSkillsPanel } from './settings/mcpSkills/McpSkillsPanel';
 import { GeneralPanel } from './settings/GeneralPanel';
 import { DiagnosticsPanel } from './settings/DiagnosticsPanel';
 import { SecurityPanel } from './settings/SecurityPanel';
@@ -58,6 +59,8 @@ const SEARCH_ENTRIES: readonly {
   { group: 'hosts', labelKey: 'settings.section.providerAuth', keywords: 'codex claude agy auth login' },
   { group: 'hosts', labelKey: 'settings.section.webServices', keywords: 'port preview web service' },
   { group: 'projects', labelKey: 'settings.projects.logical', keywords: 'project workspace memory repo path' },
+  { group: 'mcp-skills', labelKey: 'mcpSkills.tab.mcp', keywords: 'mcp server codex claude toml json stdio sse http env' },
+  { group: 'mcp-skills', labelKey: 'mcpSkills.tab.skills', keywords: 'skill skills skill.md frontmatter agents codex claude global project' },
   { group: 'general', labelKey: 'settings.general.skinHeading', keywords: 'skin theme dark light color palette' },
   { group: 'general', labelKey: 'settings.general.typographyHeading', keywords: 'font size scale zoom ui typography' },
   { group: 'general', labelKey: 'settings.general.codeHeading', keywords: 'code mono font wrap tab line height' },
@@ -317,6 +320,8 @@ export function SettingsDrawer({
       <HostsPanel snapshot={snapshot} actions={actions} />
     ) : group === 'projects' ? (
       <ProjectsPanel snapshot={snapshot} actions={actions} />
+    ) : group === 'mcp-skills' ? (
+      <McpSkillsPanel />
     ) : group === 'general' ? (
       <GeneralPanel snapshot={snapshot} actions={actions} />
     ) : group === 'diagnostics' ? (
