@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import test from "node:test";
@@ -6,11 +7,29 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { prepareServerDist } from "./dist-fixture.ts";
 
+const dataDir = path.join(os.tmpdir(), `codex-hub-provider-probe-test-${crypto.randomUUID()}`);
+fs.mkdirSync(dataDir, { recursive: true });
+process.env.CODEX_HUB_DATA = dataDir;
+
 const distDir = prepareServerDist();
 const distModule = (name: string) => pathToFileURL(path.join(distDir, name)).href;
 // Loaded by provider-probe.js on first import. Keep the environment path
 // whitespace-only so the descriptor and probe exercise the same unsupported case.
 process.env.CODEX_HUB_CLAUDE_BIN = " \t ";
+
+test.after(async () => {
+  try {
+    const { db } = await import(distModule("db.js"));
+    db.close();
+  } catch {
+    /* db may not have been opened */
+  }
+  try {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  } catch {
+    /* best-effort cleanup */
+  }
+});
 
 type FakeCliOutcome = "found" | "missing" | "timeout";
 type FakeLoginOutcome = "authenticated" | "unauthenticated" | "unknown";
@@ -25,8 +44,20 @@ function fakeCli(outcome: FakeCliOutcome, login: FakeLoginOutcome = "authenticat
     command: string[],
     _timeoutMs: number,
   ) => {
-    if (command[1] === "login" && command[2] === "status") {
+    if (
+      (command[1] === "login" && command[2] === "status")
+      || (command[1] === "auth" && command[2] === "status")
+    ) {
       if (login === "authenticated") {
+        if (command[1] === "auth" && command[3] === "--json") {
+          return {
+            ok: true,
+            stdout: JSON.stringify({ loggedIn: true, email: "fixture@example.test" }) + "\n",
+            stderr: "",
+            code: 0,
+            timedOut: false,
+          };
+        }
         return {
           ok: true,
           stdout: "Logged in as fixture@example.test\n",
@@ -36,6 +67,15 @@ function fakeCli(outcome: FakeCliOutcome, login: FakeLoginOutcome = "authenticat
         };
       }
       if (login === "unauthenticated") {
+        if (command[1] === "auth" && command[3] === "--json") {
+          return {
+            ok: true,
+            stdout: JSON.stringify({ loggedIn: false }) + "\n",
+            stderr: "",
+            code: 0,
+            timedOut: false,
+          };
+        }
         return {
           ok: false,
           stdout: "",
@@ -45,6 +85,9 @@ function fakeCli(outcome: FakeCliOutcome, login: FakeLoginOutcome = "authenticat
         };
       }
       return { ok: false, stdout: "", stderr: "unexpected CLI output\n", code: 2, timedOut: false };
+    }
+    if (command[1] === "whoami") {
+      return { ok: false, stdout: "", stderr: 'Error: unexpected argument "whoami"\n', code: 2, timedOut: false };
     }
     return {
       ok: outcome === "found",
@@ -334,9 +377,17 @@ test("codex login status is classified without leaking raw CLI output", async ()
   const claudeHost = localHost("probe-login-claude", "probe-user");
   const claude = await probe.probeProvider("probe-user", claudeHost, "claude-code", {
     now: 1_000,
-    runner: fakeCli("found"),
+    runner: fakeCli("found", "authenticated"),
   });
-  assert.equal(claude.loginStatus, null);
+  assert.equal(claude.loginStatus, "authenticated");
+  assert.doesNotMatch(JSON.stringify(claude), /fixture@example\.test/);
+
+  const claudeLoggedOut = await probe.probeProvider("probe-user", claudeHost, "claude-code", {
+    now: 1_000,
+    force: true,
+    runner: fakeCli("found", "unauthenticated"),
+  });
+  assert.equal(claudeLoggedOut.loginStatus, "unauthenticated");
   probe.clearProviderProbes("probe-user", claudeHost.id);
 });
 
@@ -503,7 +554,7 @@ test("provider probe cache is reused until it expires and descriptors surface it
 
   const first = await probe.probeHostProviders("probe-user", host, { now, runner });
   assert.equal(first.length, 3);
-  assert.equal(calls, 4, "Codex adds one bounded login-status command");
+  assert.equal(calls, 6, "each available CLI runs bounded version + auth status commands");
 
   const cached = probe.cachedProviderProbe("probe-user", host.id, "codex", now + 1_000);
   assert.equal(cached?.availability, "available");
@@ -512,7 +563,7 @@ test("provider probe cache is reused until it expires and descriptors surface it
 
   const reused = await probe.probeHostProviders("probe-user", host, { now: now + 1_000, runner });
   assert.equal(reused[0]?.probedAt, now);
-  assert.equal(calls, 4, "a read inside the cache window must not launch another probe");
+  assert.equal(calls, 6, "a read inside the cache window must not launch another probe");
 
   // The passive matrix needs the last known result even after it goes stale.
   const latest = probe.latestProviderProbe("probe-user", host.id, "codex");
@@ -529,7 +580,7 @@ test("provider probe cache is reused until it expires and descriptors surface it
     runner,
     force: true,
   });
-  assert.equal(calls, 8, "an explicit probe refreshes all three entries");
+  assert.equal(calls, 12, "an explicit probe refreshes all three entries");
 
   probe.clearProviderProbes("probe-user", host.id);
   assert.equal(probe.cachedProviderProbe("probe-user", host.id, "codex", now + 1_000), null);
@@ -653,7 +704,10 @@ test("provider probe treats whitespace-only Claude binaries as unsupported witho
     runner,
   });
   assert.equal(configuredProbe.availability, "available");
-  assert.deepEqual(commands, [["/fixture/claude", "--version"]]);
+  assert.deepEqual(commands, [
+    ["/fixture/claude", "--version"],
+    ["/fixture/claude", "auth", "status", "--json"],
+  ]);
 
   for (const host of [explicit, inherited, configured]) {
     probe.clearProviderProbes("probe-user", host.id);
@@ -804,10 +858,8 @@ test("local Host auto-sniffs claude and agy from standard user install paths whe
     assert.equal(agy.availability, "available");
     assert.equal(agy.version, "1.5.25");
 
-    assert.deepEqual(commands, [
-      [expectedClaude, "--version"],
-      [expectedAgy, "--version"],
-    ]);
+    assert.ok(commands.some((cmd) => cmd[0] === expectedClaude && cmd[1] === "--version"));
+    assert.ok(commands.some((cmd) => cmd[0] === expectedAgy && cmd[1] === "--version"));
 
     // SSH host must never auto-sniff Gateway-local disk binaries.
     const sshUnconfigured = {
@@ -829,4 +881,153 @@ test("local Host auto-sniffs claude and agy from standard user install paths whe
   } finally {
     restore();
   }
+});
+
+test("Claude and AGY local fallback auth markers detect authenticated vs unauthenticated without leaking secrets", async () => {
+  const probe = await import(distModule("provider-probe.js"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "probe-local-auth-markers-"));
+  const home = path.join(root, "home");
+  const localAppData = path.join(root, "local");
+  fs.mkdirSync(home, { recursive: true });
+  fs.mkdirSync(localAppData, { recursive: true });
+
+  const unsupportedAuthRunner = async (_config: unknown, command: string[]) => {
+    if (command[1] === "--version") {
+      return { ok: true, stdout: "2.1.138\n", stderr: "", code: 0, timedOut: false };
+    }
+    return {
+      ok: false,
+      stdout: "",
+      stderr: `Error: unexpected argument "${command[1]}"\n`,
+      code: 2,
+      timedOut: false,
+    };
+  };
+
+  try {
+    const host = localHost("probe-markers", "probe-user");
+    const emptyEnv = { HOME: home, USERPROFILE: home, LOCALAPPDATA: localAppData };
+
+    const claudeUnauth = await probe.probeProvider("probe-user", host, "claude-code", {
+      now: 1_000,
+      force: true,
+      runner: unsupportedAuthRunner,
+      envMap: emptyEnv,
+    });
+    assert.equal(claudeUnauth.loginStatus, "unauthenticated");
+
+    const agyUnauth = await probe.probeProvider("probe-user", host, "agy", {
+      now: 1_000,
+      force: true,
+      runner: unsupportedAuthRunner,
+      envMap: emptyEnv,
+    });
+    assert.equal(agyUnauth.loginStatus, "unauthenticated");
+
+    // Create Claude credentials marker (value must never leak).
+    fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
+    fs.writeFileSync(
+      path.join(home, ".claude", ".credentials.json"),
+      JSON.stringify({ claudeAiOauth: { accessToken: "sk-ant-secret-token" } }),
+    );
+    const claudeAuth = await probe.probeProvider("probe-user", host, "claude-code", {
+      now: 2_000,
+      force: true,
+      runner: unsupportedAuthRunner,
+      envMap: emptyEnv,
+    });
+    assert.equal(claudeAuth.loginStatus, "authenticated");
+    assert.doesNotMatch(JSON.stringify(claudeAuth), /sk-ant-secret-token/);
+
+    // Create AGY state marker under ~/.gemini (file content never read or leaked).
+    fs.mkdirSync(path.join(home, ".gemini"), { recursive: true });
+    fs.writeFileSync(
+      path.join(home, ".gemini", "oauth_creds.json"),
+      JSON.stringify({ refresh_token: "ya29.secret-agy-token" }),
+    );
+    const agyAuth = await probe.probeProvider("probe-user", host, "agy", {
+      now: 2_000,
+      force: true,
+      runner: unsupportedAuthRunner,
+      envMap: emptyEnv,
+    });
+    assert.equal(agyAuth.loginStatus, "authenticated");
+    assert.doesNotMatch(JSON.stringify(agyAuth), /ya29\.secret-agy-token/);
+
+    // Env API key fallback also works for Claude.
+    fs.rmSync(path.join(home, ".claude"), { recursive: true, force: true });
+    const claudeEnvKey = await probe.probeProvider("probe-user", host, "claude-code", {
+      now: 3_000,
+      force: true,
+      runner: unsupportedAuthRunner,
+      envMap: { ...emptyEnv, ANTHROPIC_API_KEY: "sk-ant-env-secret" },
+    });
+    assert.equal(claudeEnvKey.loginStatus, "authenticated");
+    assert.doesNotMatch(JSON.stringify(claudeEnvKey), /sk-ant-env-secret/);
+
+    probe.clearProviderProbes("probe-user", host.id);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("provider probe results persist in SQLite across memory resets and refresh stale rows in background", async () => {
+  const probe = await import(distModule("provider-probe.js"));
+  const host = localHost("probe-sqlite-persist", "probe-user");
+
+  const initial = await probe.probeProvider("probe-user", host, "claude-code", {
+    now: 10_000,
+    force: true,
+    runner: fakeCli("found", "authenticated"),
+  });
+  assert.equal(initial.availability, "available");
+  assert.equal(initial.loginStatus, "authenticated");
+
+  // Simulate a Gateway restart by wiping all in-memory probe caches.
+  probe.resetInMemoryProviderProbeCacheForTests();
+
+  const hydratedLatest = probe.latestProviderProbe("probe-user", host.id, "claude-code");
+  assert.equal(hydratedLatest?.availability, "available");
+  assert.equal(hydratedLatest?.loginStatus, "authenticated");
+  assert.equal(hydratedLatest?.probedAt, 10_000);
+
+  // Stale persisted entry returns immediately on non-force probe while refreshing asynchronously.
+  let backgroundCalls = 0;
+  let releaseRefresh!: () => void;
+  const refreshGate = new Promise<void>((resolve) => {
+    releaseRefresh = resolve;
+  });
+  const staleNow = 10_000 + probe.PROVIDER_PROBE_TTL_MS + 5_000;
+  const immediate = await probe.probeProvider("probe-user", host, "claude-code", {
+    now: staleNow,
+    force: false,
+    runner: async (_config, command) => {
+      backgroundCalls += 1;
+      await refreshGate;
+      if (command[1] === "auth") {
+        return {
+          ok: true,
+          stdout: JSON.stringify({ loggedIn: false }) + "\n",
+          stderr: "",
+          code: 0,
+          timedOut: false,
+        };
+      }
+      return { ok: true, stdout: "2.2.0\n", stderr: "", code: 0, timedOut: false };
+    },
+  });
+  assert.equal(immediate.probedAt, 10_000, "stale persisted probe should return immediately");
+  assert.equal(immediate.loginStatus, "authenticated");
+  assert.equal(backgroundCalls, 1, "stale persisted probe should trigger background refresh");
+
+  releaseRefresh();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+
+  const refreshed = probe.latestProviderProbe("probe-user", host.id, "claude-code");
+  assert.equal(refreshed?.version, "2.2.0");
+  assert.equal(refreshed?.loginStatus, "unauthenticated");
+
+  probe.clearProviderProbes("probe-user", host.id);
+  probe.resetInMemoryProviderProbeCacheForTests();
+  assert.equal(probe.latestProviderProbe("probe-user", host.id, "claude-code"), null);
 });

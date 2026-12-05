@@ -231,8 +231,10 @@ test("parseRemoteTelemetry parses optional gpu_nvidia metric while keeping non-G
   });
 });
 
-test("local sampleHostTelemetry reports finite CPU% and structured GPU or null", async () => {
+test("local sampleHostTelemetry reports finite CPU% and structured GPU or null in milliseconds", async () => {
   const telemetry = await import(distModule("telemetry.js"));
+  const gpu = await import(distModule("telemetryGpu.js"));
+  gpu.resetLocalGpuCacheForTests();
   const host = {
     id: "local-cpu-gpu-check",
     userId: "telemetry-user",
@@ -242,14 +244,139 @@ test("local sampleHostTelemetry reports finite CPU% and structured GPU or null",
   };
   telemetry.clearHostTelemetry(host.userId, host.id);
 
+  const started = Date.now();
   const sample = await telemetry.sampleHostTelemetry(host.userId, host, 10_000);
+  const elapsedMs = Date.now() - started;
+
   assert.equal(sample.status, "fresh");
   assert.equal(typeof sample.cpuPercent, "number");
   assert.ok(sample.cpuPercent >= 0 && sample.cpuPercent <= 100);
+  assert.ok(
+    elapsedMs < 200,
+    `local telemetry must not block on GPU subprocesses (took ${elapsedMs}ms)`,
+  );
   if (sample.gpu !== null) {
     assert.equal(typeof sample.gpu.name, "string");
     assert.ok(sample.gpu.name.length > 0);
     assert.ok(["nvidia-smi", "windows-wmi", "unavailable"].includes(sample.gpu.source));
   }
   telemetry.clearHostTelemetry(host.userId, host.id);
+});
+
+test("Windows GPU static hardware info is cached for 10 minutes while utilization refreshes", async () => {
+  const gpu = await import(distModule("telemetryGpu.js"));
+  gpu.resetLocalGpuCacheForTests();
+
+  let nvidiaCalls = 0;
+  let powershellCalls = 0;
+  let typeperfCalls = 0;
+  let utilValue = "14.2";
+
+  const runner = async (command: string) => {
+    if (command === "nvidia-smi") {
+      nvidiaCalls += 1;
+      return { ok: false, stdout: "", timedOut: false };
+    }
+    if (command === "powershell.exe") {
+      powershellCalls += 1;
+      return {
+        ok: true,
+        stdout: JSON.stringify([{ Name: "Intel(R) Arc(TM) 140T GPU", AdapterRAM: 4293918720 }]),
+        timedOut: false,
+      };
+    }
+    if (command === "typeperf") {
+      typeperfCalls += 1;
+      return {
+        ok: true,
+        stdout: `"(PDH-CSV 4.0)","col1"\n"12/06/2026 01:00:00.000","${utilValue}"\n`,
+        timedOut: false,
+      };
+    }
+    return { ok: false, stdout: "", timedOut: false };
+  };
+
+  const t0 = 100_000;
+  const first = await gpu.sampleLocalGpu({ platform: "win32", runner, now: t0, useCache: true });
+  assert.equal(first?.name, "Intel(R) Arc(TM) 140T GPU");
+  assert.equal(first?.percent, 14.2);
+  assert.equal(nvidiaCalls, 1);
+  assert.equal(powershellCalls, 1);
+  assert.equal(typeperfCalls, 1);
+
+  // Within 10 minutes: neither nvidia-smi nor powershell.exe is re-run; only typeperf refreshes util%.
+  utilValue = "37.8";
+  const second = await gpu.sampleLocalGpu({
+    platform: "win32",
+    runner,
+    now: t0 + 30_000,
+    useCache: true,
+  });
+  assert.equal(second?.name, "Intel(R) Arc(TM) 140T GPU");
+  assert.equal(second?.percent, 37.8);
+  assert.equal(nvidiaCalls, 1, "negative nvidia-smi probe should stay cached for 10m");
+  assert.equal(powershellCalls, 1, "Win32_VideoController should stay cached for 10m");
+  assert.equal(typeperfCalls, 2);
+
+  // Past 10 minutes: hardware cache expires and re-probes once.
+  const third = await gpu.sampleLocalGpu({
+    platform: "win32",
+    runner,
+    now: t0 + gpu.WINDOWS_GPU_HARDWARE_TTL_MS + 1,
+    useCache: true,
+  });
+  assert.equal(third?.name, "Intel(R) Arc(TM) 140T GPU");
+  assert.equal(powershellCalls, 2);
+  gpu.resetLocalGpuCacheForTests();
+});
+
+test("readLocalGpuSnapshotWithRefresh is non-blocking, stale-while-revalidate, and single-flight", async () => {
+  const gpu = await import(distModule("telemetryGpu.js"));
+  gpu.resetLocalGpuCacheForTests();
+
+  let runnerCalls = 0;
+  let releaseFirst!: () => void;
+  const firstBarrier = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+
+  const slowRunner = async (command: string) => {
+    if (command !== "nvidia-smi") return { ok: false, stdout: "", timedOut: false };
+    runnerCalls += 1;
+    await firstBarrier;
+    return {
+      ok: true,
+      stdout: "NVIDIA RTX 4090, 42, 8192, 24564\n",
+      timedOut: false,
+    };
+  };
+
+  // Two concurrent reads before cache is warm return null immediately and share one in-flight probe.
+  const snapA = gpu.readLocalGpuSnapshotWithRefresh({
+    platform: "win32",
+    runner: slowRunner,
+    now: 500_000,
+  });
+  const snapB = gpu.readLocalGpuSnapshotWithRefresh({
+    platform: "win32",
+    runner: slowRunner,
+    now: 500_000,
+  });
+  assert.equal(snapA, null);
+  assert.equal(snapB, null);
+  assert.equal(runnerCalls, 1, "concurrent stale reads must share one background refresh");
+
+  const inFlight = gpu.localGpuRefreshPromiseForTests();
+  assert.ok(inFlight);
+  releaseFirst();
+  await inFlight;
+
+  const warm = gpu.readLocalGpuSnapshotWithRefresh({
+    platform: "win32",
+    runner: slowRunner,
+    now: 500_500,
+  });
+  assert.equal(warm?.name, "NVIDIA RTX 4090");
+  assert.equal(warm?.percent, 42);
+  gpu.resetLocalGpuCacheForTests();
 });

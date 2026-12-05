@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   PROVIDER_IDS,
   type ProviderId,
@@ -6,17 +9,23 @@ import {
   type ProviderProbeAvailability,
   type ProviderProbeErrorKind,
 } from "./contracts.js";
-import type { HostConfig, HostRow } from "./db.js";
+import { db, type HostConfig, type HostRow } from "./db.js";
+import {
+  deletePersistedProviderProbes,
+  getPersistedProviderProbe,
+  upsertPersistedProviderProbe,
+} from "./db/providerProbeSchema.js";
 import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-connection.js";
 import { resolveProviderBinary } from "./providerBinaries.js";
 import { classifySshFailure, sshFailureMessage } from "./sshFailure.js";
 
 export const PROVIDER_PROBE_TTL_MS = 60_000;
 const PROBE_TIMEOUT_MS = 8_000;
+const AUTH_PROBE_TIMEOUT_MS = 5_000;
 const PROBE_CONNECT_TIMEOUT_SECONDS = 5;
 
 /**
- * Test hook: replaces the bounded `--version` runner. The product path uses
+ * Test hook: replaces the bounded CLI runner. The product path uses
  * `runRemoteAsync` so local and SSH Hosts share one non-blocking probe.
  */
 export type ProviderProbeRunner = (
@@ -38,6 +47,8 @@ export interface ProviderProbeOptions {
   now?: number;
   runner?: ProviderProbeRunner;
   force?: boolean;
+  /** Test seam: override environment used for local boolean auth marker checks. */
+  envMap?: NodeJS.ProcessEnv;
 }
 
 const cache = new Map<string, CachedProbe>();
@@ -61,6 +72,11 @@ export function providerProbeCacheKey(userId: string, hostId: string, provider: 
   return `${userId}:${hostId}:${provider}:${currentEpoch(userId, hostId)}`;
 }
 
+export function resetInMemoryProviderProbeCacheForTests(): void {
+  cache.clear();
+  inFlight.clear();
+}
+
 export function clearProviderProbes(userId: string, hostId: string): void {
   hostEpochs.set(hostKey(userId, hostId), currentEpoch(userId, hostId) + 1);
   const prefix = `${userId}:${hostId}:`;
@@ -71,6 +87,45 @@ export function clearProviderProbes(userId: string, hostId: string): void {
   for (const key of inFlight.keys()) {
     if (key.startsWith(prefix)) inFlight.delete(key);
   }
+  try {
+    deletePersistedProviderProbes(db, userId, hostId);
+  } catch {
+    /* best-effort persistence cleanup when DB is closed during test teardown */
+  }
+}
+
+function persistProbeSafely(userId: string, hostId: string, value: ProviderProbe): void {
+  try {
+    upsertPersistedProviderProbe(db, userId, hostId, value);
+  } catch {
+    /* persistence is best-effort; never fail a live probe on DB teardown */
+  }
+}
+
+function hydrateProbeFromDb(
+  userId: string,
+  hostId: string,
+  provider: ProviderId,
+): CachedProbe | null {
+  const key = providerProbeCacheKey(userId, hostId, provider);
+  const existing = cache.get(key);
+  const epoch = currentEpoch(userId, hostId);
+  if (existing && existing.epoch === epoch) return existing;
+
+  let persisted: ProviderProbe | null = null;
+  try {
+    persisted = getPersistedProviderProbe(db, userId, hostId, provider);
+  } catch {
+    return null;
+  }
+  if (!persisted) return null;
+  const entry: CachedProbe = {
+    value: persisted,
+    expiresAt: persisted.expiresAt,
+    epoch,
+  };
+  cache.set(key, entry);
+  return entry;
 }
 
 function providerBinary(config: HostConfig, provider: ProviderId): string | null {
@@ -103,9 +158,6 @@ function classifyProbe(
   }
 
   const output = `${result.stdout}\n${result.stderr}`.toLowerCase();
-  // On an SSH Host the Gateway spawns `ssh`; ENOENT/EACCES here describes the
-  // Gateway transport, not the remote Codex CLI, so do not send the user to
-  // install Codex on the wrong machine.
   if (
     config.kind === "ssh" &&
     result.code === null &&
@@ -117,9 +169,6 @@ function classifyProbe(
       errorKind: "internal",
     };
   }
-  // OpenSSH authenticates before the remote command runs, so an auth or host-key
-  // rejection is not a network failure. Classify it from a bounded stderr tail
-  // and return only a fixed sentence; raw diagnostics never leave this module.
   if (config.kind === "ssh") {
     const sshFailure = classifySshFailure(result.stderr);
     if (sshFailure) {
@@ -167,20 +216,19 @@ function classifyProbe(
 }
 
 /**
- * Map a bounded `<cli> login status` onto a stable login state. Raw output can
- * contain account identifiers, so it never leaves this module.
+ * Map a bounded `<cli> login status` / `<cli> auth status` onto a stable login
+ * state. Raw output can contain account identifiers or keys, so it never leaves
+ * this module.
  */
 function classifyLoginStatus(result: RemoteAsyncResult): ProviderLoginStatus {
   if (result.timedOut || result.code === null) return "unknown";
   const output = `${result.stdout}\n${result.stderr}`.toLowerCase();
   // Some CLI versions exit 0 even while printing a not-logged-in message, so
-  // the output is checked before the exit code is trusted.
+  // negative text is checked before the exit code is trusted.
   if (/not logged in|not authenticated|no credentials|not signed in|login required/i.test(output)) {
     return "unauthenticated";
   }
   if (result.code !== 0) return "unknown";
-  // Current CLIs report API-key auth as "API key configured" and exit 0; older
-  // token wording and interactive logins stay supported beside it.
   if (
     /logged in|authenticated|signed in|using (chatgpt|api key)|api[ _-]?key\s+(?:is\s+)?configured/i.test(
       output,
@@ -192,11 +240,192 @@ function classifyLoginStatus(result: RemoteAsyncResult): ProviderLoginStatus {
   return "unknown";
 }
 
+function classifyJsonAuthStatus(stdout: string): ProviderLoginStatus | null {
+  const trimmed = stdout.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return null;
+    if (typeof parsed.loggedIn === "boolean") {
+      return parsed.loggedIn ? "authenticated" : "unauthenticated";
+    }
+    if (typeof parsed.authenticated === "boolean") {
+      return parsed.authenticated ? "authenticated" : "unauthenticated";
+    }
+    if (typeof parsed.signedIn === "boolean") {
+      return parsed.signedIn ? "authenticated" : "unauthenticated";
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function classifyWhoamiStatus(result: RemoteAsyncResult): ProviderLoginStatus {
+  if (result.timedOut || result.code === null) return "unknown";
+  const fromJson = classifyJsonAuthStatus(result.stdout);
+  if (fromJson) return fromJson;
+  const fromText = classifyLoginStatus(result);
+  if (fromText !== "unknown") return fromText;
+  if (!result.ok || result.code !== 0) return "unknown";
+  const trimmed = result.stdout.trim();
+  if (!trimmed || /^usage:|unknown command|unexpected argument|error:/i.test(trimmed)) {
+    return "unknown";
+  }
+  return "authenticated";
+}
+
+function resolveLocalHome(envMap: NodeJS.ProcessEnv): string {
+  const explicit = envMap.USERPROFILE || envMap.HOME || "";
+  if (explicit.trim()) return explicit.trim();
+  return os.homedir();
+}
+
+function nonEmptyFileExists(filePath: string): boolean {
+  try {
+    const stat = fs.statSync(filePath);
+    return stat.isFile() && stat.size > 2;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Boolean-only check of whether a JSON file contains at least one truthy
+ * identity/credential marker key. Never logs, caches, or returns any value.
+ */
+function jsonFileHasTruthyKey(filePath: string, keys: readonly string[]): boolean {
+  if (!nonEmptyFileExists(filePath)) return false;
+  try {
+    const raw = fs.readFileSync(filePath, "utf8");
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+    return keys.some((key) => {
+      const value = parsed[key];
+      if (typeof value === "string") return value.trim().length > 0;
+      if (typeof value === "boolean") return value;
+      if (value && typeof value === "object") return Object.keys(value).length > 0;
+      return false;
+    });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Local-only fallback for Claude Code auth status when CLI subcommands do not
+ * report a definitive status. Strictly boolean existence — never reads or
+ * exposes raw tokens or API keys.
+ */
+function checkLocalClaudeAuthMarkers(envMap: NodeJS.ProcessEnv): ProviderLoginStatus {
+  if (typeof envMap.ANTHROPIC_API_KEY === "string" && envMap.ANTHROPIC_API_KEY.trim().length > 0) {
+    return "authenticated";
+  }
+  const home = resolveLocalHome(envMap);
+  if (home) {
+    const credentialsFile = path.join(home, ".claude", ".credentials.json");
+    if (
+      jsonFileHasTruthyKey(credentialsFile, [
+        "claudeAiOauth",
+        "oauthAccount",
+        "apiKey",
+        "accessToken",
+      ])
+    ) {
+      return "authenticated";
+    }
+    const claudeStateFile = path.join(home, ".claude.json");
+    if (jsonFileHasTruthyKey(claudeStateFile, ["oauthAccount", "primaryApiKey"])) {
+      return "authenticated";
+    }
+  }
+  return "unauthenticated";
+}
+
+/**
+ * Local-only fallback for AGY auth status when the CLI binary does not support
+ * `auth status` or `whoami`. Checks file presence/size and env presence only,
+ * never reading secret file contents.
+ */
+function checkLocalAgyAuthMarkers(envMap: NodeJS.ProcessEnv): ProviderLoginStatus {
+  const apiKeys = [envMap.GEMINI_API_KEY, envMap.GOOGLE_API_KEY, envMap.AGY_API_KEY];
+  if (apiKeys.some((value) => typeof value === "string" && value.trim().length > 0)) {
+    return "authenticated";
+  }
+  const home = resolveLocalHome(envMap);
+  const localAppData = (envMap.LOCALAPPDATA || "").trim();
+  const candidates: string[] = [];
+  if (home) {
+    candidates.push(
+      path.join(home, ".gemini", "oauth_creds.json"),
+      path.join(home, ".gemini", "google_accounts.json"),
+      path.join(home, ".gemini", "antigravity-cli", "jetski_state.pbtxt"),
+      path.join(home, ".gemini", "antigravity", "antigravity_state.pbtxt"),
+      path.join(home, ".agy", "auth.json"),
+      path.join(home, ".agy", "credentials.json"),
+    );
+  }
+  if (localAppData) {
+    candidates.push(
+      path.join(localAppData, "agy", "auth.json"),
+      path.join(localAppData, "agy", "credentials.json"),
+      path.join(localAppData, "agy", "state.json"),
+    );
+  }
+  return candidates.some((candidate) => nonEmptyFileExists(candidate))
+    ? "authenticated"
+    : "unauthenticated";
+}
+
+async function probeClaudeLoginStatus(
+  config: HostConfig,
+  binary: string,
+  runner: ProviderProbeRunner,
+  envMap: NodeJS.ProcessEnv,
+): Promise<ProviderLoginStatus> {
+  const result = await runner(config, [binary, "auth", "status", "--json"], AUTH_PROBE_TIMEOUT_MS);
+  if (!result.timedOut && result.code !== null) {
+    const fromJson = classifyJsonAuthStatus(result.stdout);
+    if (fromJson) return fromJson;
+    const fromText = classifyLoginStatus(result);
+    if (fromText !== "unknown") return fromText;
+  }
+  if (config.kind === "local") {
+    return checkLocalClaudeAuthMarkers(envMap);
+  }
+  return "unknown";
+}
+
+async function probeAgyLoginStatus(
+  config: HostConfig,
+  binary: string,
+  runner: ProviderProbeRunner,
+  envMap: NodeJS.ProcessEnv,
+): Promise<ProviderLoginStatus> {
+  const authResult = await runner(config, [binary, "auth", "status"], AUTH_PROBE_TIMEOUT_MS);
+  if (!authResult.timedOut && authResult.code !== null) {
+    const fromJson = classifyJsonAuthStatus(authResult.stdout);
+    if (fromJson) return fromJson;
+    const fromText = classifyLoginStatus(authResult);
+    if (fromText !== "unknown") return fromText;
+  }
+
+  const whoamiResult = await runner(config, [binary, "whoami"], AUTH_PROBE_TIMEOUT_MS);
+  const fromWhoami = classifyWhoamiStatus(whoamiResult);
+  if (fromWhoami !== "unknown") return fromWhoami;
+
+  if (config.kind === "local") {
+    return checkLocalAgyAuthMarkers(envMap);
+  }
+  return "unknown";
+}
+
 async function probeUncached(
   config: HostConfig,
   provider: ProviderId,
   now: number,
   runner: ProviderProbeRunner,
+  envMap: NodeJS.ProcessEnv,
 ): Promise<ProviderProbe> {
   const expiresAt = now + PROVIDER_PROBE_TTL_MS;
   if (config.kind !== "local" && config.kind !== "ssh") {
@@ -229,9 +458,15 @@ async function probeUncached(
   const result = await runner(config, [binary, "--version"], PROBE_TIMEOUT_MS);
   const { availability, error, errorKind } = classifyProbe(result, config);
   let loginStatus: ProviderLoginStatus | null = null;
-  if (provider === "codex" && availability === "available") {
-    const loginResult = await runner(config, [binary, "login", "status"], PROBE_TIMEOUT_MS);
-    loginStatus = classifyLoginStatus(loginResult);
+  if (availability === "available") {
+    if (provider === "codex") {
+      const loginResult = await runner(config, [binary, "login", "status"], PROBE_TIMEOUT_MS);
+      loginStatus = classifyLoginStatus(loginResult);
+    } else if (provider === "claude-code") {
+      loginStatus = await probeClaudeLoginStatus(config, binary, runner, envMap);
+    } else if (provider === "agy") {
+      loginStatus = await probeAgyLoginStatus(config, binary, runner, envMap);
+    }
   }
   return {
     provider,
@@ -251,58 +486,47 @@ export function cachedProviderProbe(
   provider: ProviderId,
   now = Date.now(),
 ): ProviderProbe | null {
-  const cached = cache.get(providerProbeCacheKey(userId, hostId, provider));
-  const epoch = currentEpoch(userId, hostId);
-  if (!cached || cached.epoch !== epoch || cached.expiresAt <= now) return null;
+  const cached = hydrateProbeFromDb(userId, hostId, provider);
+  if (!cached || cached.expiresAt <= now) return null;
   return cached.value;
 }
 
 /**
  * Last known probe for a Host/Provider, including an entry whose cache window
- * has expired. Configuration epochs still apply, so an edited Host can never
- * surface a result measured against its previous binary or SSH target. Callers
- * that need "fresh only" semantics keep using `cachedProviderProbe`.
+ * has expired or was persisted in SQLite before a Gateway restart.
+ * Configuration epochs still apply, so an edited Host never surfaces a result
+ * measured against its previous binary or SSH target.
  */
 export function latestProviderProbe(
   userId: string,
   hostId: string,
   provider: ProviderId,
 ): ProviderProbe | null {
-  const cached = cache.get(providerProbeCacheKey(userId, hostId, provider));
-  if (!cached || cached.epoch !== currentEpoch(userId, hostId)) return null;
+  const cached = hydrateProbeFromDb(userId, hostId, provider);
+  if (!cached) return null;
   return cached.value;
 }
 
-/**
- * Probe one Provider on a local or SSH Host. Repeated reads share the cache for
- * one minute; an explicit probe can force a refresh. Concurrent probes of the
- * same Host/Provider share one subprocess instead of launching a second SSH
- * session.
- */
-export async function probeProvider(
+function startProbeTask(
   userId: string,
   host: HostRow,
   provider: ProviderId,
-  options: ProviderProbeOptions = {},
+  now: number,
+  runner: ProviderProbeRunner,
+  envMap: NodeJS.ProcessEnv,
 ): Promise<ProviderProbe> {
-  const now = options.now ?? Date.now();
   const key = providerProbeCacheKey(userId, host.id, provider);
-  if (!options.force) {
-    const cached = cache.get(key);
-    if (cached && cached.expiresAt > now) return cached.value;
-  }
-
   const pending = inFlight.get(key);
   if (pending) return pending;
 
   const epoch = currentEpoch(userId, host.id);
-  const runner = options.runner ?? defaultRunner;
-  const task = probeUncached(host.config, provider, now, runner)
+  const task = probeUncached(host.config, provider, now, runner, envMap)
     .then((value) => {
       // A configuration change during the probe makes this result stale; do not
       // overwrite the fresh cache entry a later request may already have filled.
       if (currentEpoch(userId, host.id) === epoch) {
         cache.set(key, { value, expiresAt: value.expiresAt, epoch });
+        persistProbeSafely(userId, host.id, value);
       }
       return value;
     })
@@ -311,6 +535,36 @@ export async function probeProvider(
     });
   inFlight.set(key, task);
   return task;
+}
+
+/**
+ * Probe one Provider on a local or SSH Host. Repeated reads share the cache for
+ * one minute; persisted results from SQLite return immediately on cold start
+ * and refresh non-blockingly in the background when expired. An explicit probe
+ * (`force: true`) always awaits a fresh probe.
+ */
+export async function probeProvider(
+  userId: string,
+  host: HostRow,
+  provider: ProviderId,
+  options: ProviderProbeOptions = {},
+): Promise<ProviderProbe> {
+  const now = options.now ?? Date.now();
+  const runner = options.runner ?? defaultRunner;
+  const envMap = options.envMap ?? process.env;
+
+  if (!options.force) {
+    const cached = hydrateProbeFromDb(userId, host.id, provider);
+    if (cached) {
+      if (cached.expiresAt > now) return cached.value;
+      // Stale-while-revalidate: surface last persisted probe immediately and
+      // refresh in the background without blocking the caller.
+      void startProbeTask(userId, host, provider, now, runner, envMap).catch(() => undefined);
+      return cached.value;
+    }
+  }
+
+  return startProbeTask(userId, host, provider, now, runner, envMap);
 }
 
 export async function probeHostProviders(

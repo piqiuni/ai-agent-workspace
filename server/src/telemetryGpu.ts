@@ -33,6 +33,8 @@ const GPU_PROBE_TIMEOUT_MS = 2_500;
 const WIN_GPU_UTIL_TIMEOUT_MS = 2_400;
 const WIN_CPU_BASELINE_DELAY_MS = 120;
 const MIB_BYTES = 1024 * 1024;
+export const WINDOWS_GPU_HARDWARE_TTL_MS = 10 * 60_000;
+export const LOCAL_GPU_SNAPSHOT_TTL_MS = 15_000;
 
 const VIRTUAL_DISPLAY_PATTERN =
   /virtual display|idd|oray|parsec|spacedesk|gameviewer|mumuplayer|microsoft basic display|remote display|citrix|vmware|rdpdd/i;
@@ -47,7 +49,33 @@ const WINDOWS_WMI_GPU_COMMAND =
 
 const WINDOWS_TYPEPERF_GPU_COUNTER = "\\GPU Engine(*engtype_3D)\\Utilization Percentage";
 
-let lastLocalCpuTicks: CpuTickSnapshot | null = null;
+interface WindowsGpuHardwareInfo {
+  name: string;
+  memoryTotalBytes: number | null;
+}
+
+interface WindowsHardwareCacheEntry {
+  controller: WindowsGpuHardwareInfo | null;
+  expiresAt: number;
+}
+
+interface NvidiaAvailabilityCacheEntry {
+  available: boolean;
+  expiresAt: number;
+}
+
+interface LocalGpuSnapshotCacheEntry {
+  value: HostGpuTelemetry | null;
+  sampledAt: number;
+  expiresAt: number;
+}
+
+let lastLocalCpuTicks: CpuTickSnapshot | null = readCpuTicks();
+let lastLocalCpuPercent: number | null = null;
+let windowsHardwareCache: WindowsHardwareCacheEntry | null = null;
+let nvidiaAvailabilityCache: NvidiaAvailabilityCacheEntry | null = null;
+let localGpuSnapshotCache: LocalGpuSnapshotCacheEntry | null = null;
+let localGpuRefreshInFlight: Promise<HostGpuTelemetry | null> | null = null;
 
 function clampPercent(value: number): number {
   const clamped = Math.max(0, Math.min(100, value));
@@ -91,6 +119,49 @@ export function computeCpuPercentFromTicks(
 
 export function resetLocalCpuTicksForTests(): void {
   lastLocalCpuTicks = null;
+  lastLocalCpuPercent = null;
+}
+
+export function resetLocalGpuCacheForTests(): void {
+  windowsHardwareCache = null;
+  nvidiaAvailabilityCache = null;
+  localGpuSnapshotCache = null;
+  localGpuRefreshInFlight = null;
+}
+
+export function peekLocalGpuSnapshot(): HostGpuTelemetry | null {
+  return localGpuSnapshotCache?.value ?? null;
+}
+
+export function localGpuRefreshPromiseForTests(): Promise<HostGpuTelemetry | null> | null {
+  return localGpuRefreshInFlight;
+}
+
+/**
+ * Synchronous, zero-sleep CPU% reader using `os.cpus()` tick deltas against
+ * the last observed baseline. Always completes in sub-millisecond time.
+ */
+export function sampleLocalCpuPercentInstant(
+  options: {
+    readTicks?: () => CpuTickSnapshot | null;
+  } = {},
+): number | null {
+  const readTicks = options.readTicks ?? (() => readCpuTicks());
+  const current = readTicks();
+  if (!current) return lastLocalCpuPercent;
+
+  if (lastLocalCpuTicks) {
+    const deltaPercent = computeCpuPercentFromTicks(lastLocalCpuTicks, current);
+    if (deltaPercent !== null) {
+      lastLocalCpuTicks = current;
+      lastLocalCpuPercent = deltaPercent;
+      return deltaPercent;
+    }
+    return lastLocalCpuPercent ?? 0;
+  }
+
+  lastLocalCpuTicks = current;
+  return lastLocalCpuPercent ?? 0;
 }
 
 function delayMs(ms: number): Promise<void> {
@@ -162,6 +233,8 @@ export function runBoundedCommand(
         stdio: ["ignore", "pipe", "ignore"],
         windowsHide: true,
       });
+      child.unref?.();
+      (child.stdout as unknown as { unref?: () => void } | null)?.unref?.();
     } catch {
       finish(false);
       return;
@@ -297,18 +370,67 @@ export async function sampleLocalGpu(
   options: {
     platform?: NodeJS.Platform;
     runner?: BoundedCommandRunner;
+    now?: number;
+    useCache?: boolean;
   } = {},
 ): Promise<HostGpuTelemetry | null> {
   const platform = options.platform ?? process.platform;
   const runner = options.runner ?? runBoundedCommand;
+  const now = options.now ?? Date.now();
+  const useCache = options.useCache ?? !options.runner;
 
-  const nvidia = await runner("nvidia-smi", NVIDIA_SMI_ARGS, GPU_PROBE_TIMEOUT_MS);
-  if (nvidia.ok) {
-    const parsed = parseNvidiaSmiOutput(nvidia.stdout);
-    if (parsed) return parsed;
+  const skipNvidia =
+    useCache
+    && nvidiaAvailabilityCache !== null
+    && nvidiaAvailabilityCache.expiresAt > now
+    && !nvidiaAvailabilityCache.available;
+
+  if (!skipNvidia) {
+    const nvidia = await runner("nvidia-smi", NVIDIA_SMI_ARGS, GPU_PROBE_TIMEOUT_MS);
+    if (nvidia.ok) {
+      const parsed = parseNvidiaSmiOutput(nvidia.stdout);
+      if (parsed) {
+        if (useCache) {
+          nvidiaAvailabilityCache = {
+            available: true,
+            expiresAt: now + WINDOWS_GPU_HARDWARE_TTL_MS,
+          };
+        }
+        return parsed;
+      }
+    }
+    if (useCache) {
+      nvidiaAvailabilityCache = {
+        available: false,
+        expiresAt: now + WINDOWS_GPU_HARDWARE_TTL_MS,
+      };
+    }
   }
 
   if (platform !== "win32") return null;
+
+  const hasFreshHardware =
+    useCache
+    && windowsHardwareCache !== null
+    && windowsHardwareCache.expiresAt > now;
+
+  if (hasFreshHardware) {
+    const controller = windowsHardwareCache!.controller;
+    if (!controller) return null;
+    const utilResult = await runner(
+      "typeperf",
+      [WINDOWS_TYPEPERF_GPU_COUNTER, "-sc", "1"],
+      WIN_GPU_UTIL_TIMEOUT_MS,
+    );
+    const percent = utilResult.ok ? parseWindowsGpuUtilization(utilResult.stdout) : null;
+    return {
+      name: controller.name,
+      percent,
+      memoryUsedBytes: null,
+      memoryTotalBytes: controller.memoryTotalBytes,
+      source: "windows-wmi",
+    };
+  }
 
   const [wmiResult, utilResult] = await Promise.all([
     runner(
@@ -324,6 +446,12 @@ export async function sampleLocalGpu(
   ]);
 
   const controller = wmiResult.ok ? parseWindowsVideoControllers(wmiResult.stdout) : null;
+  if (useCache) {
+    windowsHardwareCache = {
+      controller,
+      expiresAt: now + WINDOWS_GPU_HARDWARE_TTL_MS,
+    };
+  }
   if (!controller) return null;
   const percent = utilResult.ok ? parseWindowsGpuUtilization(utilResult.stdout) : null;
   return {
@@ -333,4 +461,51 @@ export async function sampleLocalGpu(
     memoryTotalBytes: controller.memoryTotalBytes,
     source: "windows-wmi",
   };
+}
+
+/**
+ * Stale-while-revalidate local GPU snapshot reader. Returns the last cached
+ * snapshot synchronously (<1ms) and triggers at most one background refresh
+ * whenever the snapshot is missing, expired, or explicitly forced.
+ */
+export function readLocalGpuSnapshotWithRefresh(
+  options: {
+    now?: number;
+    platform?: NodeJS.Platform;
+    runner?: BoundedCommandRunner;
+    forceRefresh?: boolean;
+    onRefreshed?: (gpu: HostGpuTelemetry | null) => void;
+  } = {},
+): HostGpuTelemetry | null {
+  const now = options.now ?? Date.now();
+  const cached = localGpuSnapshotCache;
+  const isStale = !cached || cached.expiresAt <= now;
+
+  if ((options.forceRefresh || isStale) && !localGpuRefreshInFlight) {
+    const task = sampleLocalGpu({
+      platform: options.platform,
+      runner: options.runner,
+      now,
+      useCache: true,
+    })
+      .then((value) => {
+        const finishedAt = Math.max(now, Date.now());
+        localGpuSnapshotCache = {
+          value,
+          sampledAt: finishedAt,
+          expiresAt: finishedAt + LOCAL_GPU_SNAPSHOT_TTL_MS,
+        };
+        options.onRefreshed?.(value);
+        return value;
+      })
+      .catch(() => cached?.value ?? null)
+      .finally(() => {
+        if (localGpuRefreshInFlight === task) {
+          localGpuRefreshInFlight = null;
+        }
+      });
+    localGpuRefreshInFlight = task;
+  }
+
+  return cached?.value ?? null;
 }
