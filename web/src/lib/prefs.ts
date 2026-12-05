@@ -15,14 +15,31 @@ export type CodeFontPreset =
   | 'jetbrains'
   | 'fira'
   | 'consolas'
-  | 'system-mono';
+  | 'maple'
+  | 'system-mono'
+  | 'custom';
+export type CodeTabSize = 2 | 4 | 8;
+export type CodeWhitespaceMode = 'none' | 'selection' | 'all';
+export type DiffViewMode = 'inline' | 'split';
+export type CodeThemeId =
+  | 'dark-plus'
+  | 'github-dark'
+  | 'one-dark'
+  | 'monokai'
+  | 'github-light';
 
 export interface CodeDisplayPrefs {
   font: CodeFontPreset;
+  customFont: string;
   size: number;
   lineHeight: number;
   wrap: boolean;
-  tabSize: 2 | 4;
+  tabSize: CodeTabSize;
+  ligatures: boolean;
+  lineNumbers: boolean;
+  whitespace: CodeWhitespaceMode;
+  diffViewMode: DiffViewMode;
+  codeTheme: CodeThemeId;
 }
 
 export interface HostSshExtras {
@@ -38,9 +55,19 @@ export const UI_FONT_SIZE_MIN = 12;
 export const UI_FONT_SIZE_MAX = 22;
 export const UI_FONT_SIZE_DEFAULT = 14;
 export const CODE_FONT_SIZE_MIN = 11;
-export const CODE_FONT_SIZE_MAX = 20;
-export const CODE_LINE_HEIGHT_MIN = 1.35;
-export const CODE_LINE_HEIGHT_MAX = 1.8;
+export const CODE_FONT_SIZE_MAX = 22;
+export const CODE_LINE_HEIGHT_MIN = 1.3;
+export const CODE_LINE_HEIGHT_MAX = 1.9;
+export const CODE_TAB_SIZES: readonly CodeTabSize[] = [2, 4, 8];
+export const CODE_WHITESPACE_MODES: readonly CodeWhitespaceMode[] = ['none', 'selection', 'all'];
+export const DIFF_VIEW_MODES: readonly DiffViewMode[] = ['inline', 'split'];
+export const CODE_THEMES: readonly CodeThemeId[] = [
+  'dark-plus',
+  'github-dark',
+  'one-dark',
+  'monokai',
+  'github-light',
+];
 
 export const FONT_PRESET_SIZES: Record<FontPreset, number> = {
   small: 12,
@@ -51,10 +78,16 @@ export const FONT_PRESET_SIZES: Record<FontPreset, number> = {
 
 export const DEFAULT_CODE_DISPLAY: CodeDisplayPrefs = {
   font: 'cascadia',
+  customFont: '',
   size: 13,
   lineHeight: 1.55,
   wrap: false,
   tabSize: 2,
+  ligatures: true,
+  lineNumbers: true,
+  whitespace: 'none',
+  diffViewMode: 'inline',
+  codeTheme: 'dark-plus',
 };
 
 export const DEFAULT_HOST_SSH_EXTRAS: HostSshExtras = {
@@ -75,6 +108,7 @@ const THEME_KEY = 'codex.prefs.theme';
 const SKIN_KEY = 'codex.prefs.skin';
 const HOST_SSH_EXTRAS_KEY = 'codex.prefs.hostSshExtras.v1';
 const THEME_EVENT = 'codex:themechange';
+export const CODE_DISPLAY_EVENT = 'codex:codedisplaychange';
 
 export const FONT_PRESETS: { value: FontPreset; label: string; px: number }[] = [
   { value: 'small', label: 'Small', px: 12 },
@@ -119,7 +153,7 @@ export const UI_FONT_PRESETS: readonly UiFontPreset[] = [
   'custom',
 ];
 
-export const CODE_FONT_STACKS: Record<CodeFontPreset, string> = {
+export const CODE_FONT_STACKS: Record<Exclude<CodeFontPreset, 'custom'>, string> = {
   cascadia:
     '"Cascadia Code", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
   jetbrains:
@@ -127,6 +161,8 @@ export const CODE_FONT_STACKS: Record<CodeFontPreset, string> = {
   fira:
     '"Fira Code", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
   consolas: '"Consolas", "Courier New", ui-monospace, SFMono-Regular, Menlo, monospace',
+  maple:
+    '"Maple Mono", "Maple Mono NF", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
   'system-mono':
     'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
 };
@@ -136,7 +172,9 @@ export const CODE_FONT_PRESETS: readonly CodeFontPreset[] = [
   'jetbrains',
   'fira',
   'consolas',
+  'maple',
   'system-mono',
+  'custom',
 ];
 
 function clamp(value: number, min: number, max: number): number {
@@ -148,14 +186,33 @@ function roundTenth(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
-function sanitizeCustomFontStack(raw: string): string {
+function sanitizeCustomFontStack(raw: string, fallback = UI_FONT_STACKS.system): string {
   const cleaned = raw
     .replace(/[;{}<>\\]/g, '')
     .replace(/[\u0000-\u001f\u007f]/g, '')
     .trim()
     .slice(0, 180);
-  if (!cleaned) return UI_FONT_STACKS.system;
-  return `${cleaned}, ${UI_FONT_STACKS.system}`;
+  if (!cleaned) return fallback;
+  return `${cleaned}, ${fallback}`;
+}
+
+export function isCodeThemeId(value: string | null | undefined): value is CodeThemeId {
+  return CODE_THEMES.includes(value as CodeThemeId);
+}
+
+export function isCodeWhitespaceMode(
+  value: string | null | undefined,
+): value is CodeWhitespaceMode {
+  return CODE_WHITESPACE_MODES.includes(value as CodeWhitespaceMode);
+}
+
+export function isDiffViewMode(value: string | null | undefined): value is DiffViewMode {
+  return DIFF_VIEW_MODES.includes(value as DiffViewMode);
+}
+
+function normalizeCodeTabSize(value: unknown): CodeTabSize {
+  if (value === 4 || value === 8) return value;
+  return 2;
 }
 
 export function isThemeSkin(value: string | null | undefined): value is ThemeSkin {
@@ -393,51 +450,87 @@ export function setUiFont(preset: UiFontPreset, customStack?: string): void {
   applyUiFont(safePreset, nextCustom);
 }
 
+function normalizeCodeDisplay(parsed: Partial<CodeDisplayPrefs>): CodeDisplayPrefs {
+  const font = isCodeFontPreset(parsed.font) ? parsed.font : DEFAULT_CODE_DISPLAY.font;
+  const customFont =
+    typeof parsed.customFont === 'string' ? parsed.customFont.slice(0, 180) : '';
+  return {
+    font,
+    customFont,
+    size: clamp(
+      Math.round(Number(parsed.size ?? DEFAULT_CODE_DISPLAY.size)),
+      CODE_FONT_SIZE_MIN,
+      CODE_FONT_SIZE_MAX,
+    ),
+    lineHeight: Number(
+      clamp(
+        Number(parsed.lineHeight ?? DEFAULT_CODE_DISPLAY.lineHeight),
+        CODE_LINE_HEIGHT_MIN,
+        CODE_LINE_HEIGHT_MAX,
+      ).toFixed(2),
+    ),
+    wrap: Boolean(parsed.wrap),
+    tabSize: normalizeCodeTabSize(parsed.tabSize),
+    ligatures:
+      parsed.ligatures === undefined ? DEFAULT_CODE_DISPLAY.ligatures : Boolean(parsed.ligatures),
+    lineNumbers:
+      parsed.lineNumbers === undefined
+        ? DEFAULT_CODE_DISPLAY.lineNumbers
+        : Boolean(parsed.lineNumbers),
+    whitespace: isCodeWhitespaceMode(parsed.whitespace)
+      ? parsed.whitespace
+      : DEFAULT_CODE_DISPLAY.whitespace,
+    diffViewMode: isDiffViewMode(parsed.diffViewMode)
+      ? parsed.diffViewMode
+      : DEFAULT_CODE_DISPLAY.diffViewMode,
+    codeTheme: isCodeThemeId(parsed.codeTheme)
+      ? parsed.codeTheme
+      : DEFAULT_CODE_DISPLAY.codeTheme,
+  };
+}
+
 export function loadCodeDisplay(): CodeDisplayPrefs {
   try {
     const raw = desktopBridge.storage.getItem(CODE_DISPLAY_KEY);
     if (!raw) return { ...DEFAULT_CODE_DISPLAY };
-    const parsed = JSON.parse(raw) as Partial<CodeDisplayPrefs>;
-    return {
-      font: isCodeFontPreset(parsed.font) ? parsed.font : DEFAULT_CODE_DISPLAY.font,
-      size: clamp(
-        Math.round(Number(parsed.size ?? DEFAULT_CODE_DISPLAY.size)),
-        CODE_FONT_SIZE_MIN,
-        CODE_FONT_SIZE_MAX,
-      ),
-      lineHeight: Number(
-        clamp(
-          Number(parsed.lineHeight ?? DEFAULT_CODE_DISPLAY.lineHeight),
-          CODE_LINE_HEIGHT_MIN,
-          CODE_LINE_HEIGHT_MAX,
-        ).toFixed(2),
-      ),
-      wrap: Boolean(parsed.wrap),
-      tabSize: parsed.tabSize === 4 ? 4 : 2,
-    };
+    return normalizeCodeDisplay(JSON.parse(raw) as Partial<CodeDisplayPrefs>);
   } catch {
     return { ...DEFAULT_CODE_DISPLAY };
   }
 }
 
-export function applyCodeDisplay(prefs: CodeDisplayPrefs): CodeDisplayPrefs {
-  const normalized: CodeDisplayPrefs = {
-    font: isCodeFontPreset(prefs.font) ? prefs.font : DEFAULT_CODE_DISPLAY.font,
-    size: clamp(Math.round(prefs.size), CODE_FONT_SIZE_MIN, CODE_FONT_SIZE_MAX),
-    lineHeight: Number(
-      clamp(prefs.lineHeight, CODE_LINE_HEIGHT_MIN, CODE_LINE_HEIGHT_MAX).toFixed(2),
-    ),
-    wrap: Boolean(prefs.wrap),
-    tabSize: prefs.tabSize === 4 ? 4 : 2,
-  };
+export function applyCodeDisplay(prefs: Partial<CodeDisplayPrefs>): CodeDisplayPrefs {
+  const normalized = normalizeCodeDisplay(prefs);
   if (typeof document !== 'undefined') {
     const root = document.documentElement;
-    root.style.setProperty('--mono-font', CODE_FONT_STACKS[normalized.font]);
+    const monoStack =
+      normalized.font === 'custom'
+        ? sanitizeCustomFontStack(normalized.customFont, CODE_FONT_STACKS['system-mono'])
+        : CODE_FONT_STACKS[normalized.font];
+    root.style.setProperty('--mono-font', monoStack);
     root.style.setProperty('--fs-code', `${normalized.size}px`);
     root.style.setProperty('--code-line-height', String(normalized.lineHeight));
     root.style.setProperty('--code-tab-size', String(normalized.tabSize));
     root.style.setProperty('--code-white-space', normalized.wrap ? 'pre-wrap' : 'pre');
+    root.style.setProperty(
+      '--code-ligatures',
+      normalized.ligatures ? 'contextual common-ligatures' : 'none',
+    );
+    root.style.setProperty(
+      '--code-font-features',
+      normalized.ligatures ? '"calt" 1, "liga" 1' : '"calt" 0, "liga" 0',
+    );
     root.dataset.codeWrap = normalized.wrap ? 'on' : 'off';
+    root.dataset.codeLigatures = normalized.ligatures ? 'on' : 'off';
+    root.dataset.codeLineNumbers = normalized.lineNumbers ? 'on' : 'off';
+    root.dataset.codeWhitespace = normalized.whitespace;
+    root.dataset.diffViewMode = normalized.diffViewMode;
+    root.dataset.codeTheme = normalized.codeTheme;
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent<CodeDisplayPrefs>(CODE_DISPLAY_EVENT, { detail: normalized }),
+    );
   }
   return normalized;
 }

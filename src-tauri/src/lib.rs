@@ -21,6 +21,73 @@ use tauri::{
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
+const MEMORY_TRIM_EVENT_NAME: &str = "sovrel:trim-memory";
+
+/// Safe Chromium/WebView2 low-memory flags that preserve sandbox, CSP, and GPU acceleration.
+const WEBVIEW2_LOW_MEMORY_FLAGS: &[(&str, &str)] = &[
+    ("--disable-background-networking", "--disable-background-networking"),
+    ("--disable-component-update", "--disable-component-update"),
+    (
+        "--disable-features=",
+        "--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider",
+    ),
+    ("--renderer-process-limit=", "--renderer-process-limit=2"),
+    ("--js-flags=", "--js-flags=--max-old-space-size=256"),
+];
+
+pub(crate) fn build_webview2_browser_args(existing: Option<&str>) -> String {
+    let base = existing.unwrap_or("").trim();
+    let mut parts: Vec<String> = if base.is_empty() {
+        Vec::new()
+    } else {
+        base.split_whitespace().map(str::to_owned).collect()
+    };
+    for (prefix, flag) in WEBVIEW2_LOW_MEMORY_FLAGS {
+        let already_present = parts
+            .iter()
+            .any(|token| token == prefix || token.starts_with(prefix));
+        if !already_present {
+            parts.push((*flag).to_owned());
+        }
+    }
+    parts.join(" ")
+}
+
+#[cfg(target_os = "windows")]
+fn configure_webview2_memory_env() {
+    let existing = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").ok();
+    let merged = build_webview2_browser_args(existing.as_deref());
+    // SAFETY: invoked once at single-threaded process startup before Builder::default() spawns threads.
+    unsafe {
+        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", merged);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn trim_process_working_set() -> bool {
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    unsafe extern "system" {
+        fn SetProcessWorkingSetSize(
+            h_process: *mut core::ffi::c_void,
+            dw_minimum_working_set_size: usize,
+            dw_maximum_working_set_size: usize,
+        ) -> i32;
+    }
+    // SAFETY: Passing (usize::MAX, usize::MAX) to SetProcessWorkingSetSize on the
+    // current process is the documented Win32 hint to trim unused resident pages.
+    unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) != 0 }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn trim_process_working_set() -> bool {
+    true
+}
+
+fn trigger_memory_trim(app: &tauri::AppHandle) -> bool {
+    let _ = app.emit(MEMORY_TRIM_EVENT_NAME, ());
+    trim_process_working_set()
+}
+
 #[tauri::command]
 fn gateway_status(state: State<'_, GatewayState>) -> GatewayStatus {
     state.status()
@@ -47,6 +114,11 @@ fn open_logs_dir(app: tauri::AppHandle) -> gateway::LogsDirOutcome {
 #[tauri::command]
 fn hide_quick_compose(app: tauri::AppHandle, state: State<'_, GatewayState>) -> Result<(), String> {
     state.hide_quick_compose(&app)
+}
+
+#[tauri::command]
+fn trim_webview_memory(app: tauri::AppHandle) -> bool {
+    trigger_memory_trim(&app)
 }
 
 fn show_main(app: &tauri::AppHandle) {
@@ -102,6 +174,9 @@ fn install_tray(app: &mut tauri::App) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    configure_webview2_memory_env();
+
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             show_main(app);
@@ -121,6 +196,7 @@ pub fn run() {
             quit_app,
             open_logs_dir,
             hide_quick_compose,
+            trim_webview_memory,
             window_chrome::window_chrome_state,
             attention::attention_snapshot,
             attention::set_attention_muted,
@@ -175,9 +251,13 @@ pub fn run() {
             WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 let _ = window.hide();
+                let _ = trigger_memory_trim(window.app_handle());
             }
             WindowEvent::Resized(_) => {
                 window_chrome::handle_window_resized(window);
+                if window.is_minimized().unwrap_or(false) {
+                    let _ = trigger_memory_trim(window.app_handle());
+                }
             }
             _ => {}
         })
@@ -192,4 +272,34 @@ pub fn run() {
             attention::stop_monitor(app_handle);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn webview2_browser_args_apply_safe_low_memory_defaults() {
+        let args = build_webview2_browser_args(None);
+        assert!(args.contains("--disable-background-networking"));
+        assert!(args.contains("--disable-component-update"));
+        assert!(args.contains("--renderer-process-limit=2"));
+        assert!(args.contains("--js-flags=--max-old-space-size=256"));
+        assert!(!args.contains("--no-sandbox"));
+        assert!(!args.contains("--disable-web-security"));
+        assert!(!args.contains("--disable-gpu"));
+    }
+
+    #[test]
+    fn webview2_browser_args_preserve_existing_overrides_without_duplicates() {
+        let args = build_webview2_browser_args(Some(
+            "--custom-flag --renderer-process-limit=4 --js-flags=--max-old-space-size=512",
+        ));
+        assert!(args.contains("--custom-flag"));
+        assert!(args.contains("--renderer-process-limit=4"));
+        assert!(!args.contains("--renderer-process-limit=2"));
+        assert!(args.contains("--js-flags=--max-old-space-size=512"));
+        assert!(!args.contains("--js-flags=--max-old-space-size=256"));
+        assert!(args.contains("--disable-background-networking"));
+    }
 }

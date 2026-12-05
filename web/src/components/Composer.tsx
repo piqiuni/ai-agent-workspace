@@ -1,12 +1,8 @@
 import * as React from 'react';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { ArrowRight, Bot, CircleStop, ImagePlus, Link2, Send, X } from 'lucide-react';
-import {
-  api,
-  ApiError,
-  type HostProviderCapability,
-  type MediaRef,
-} from '../lib/api';
+import { api, ApiError, type HostProviderCapability, type MediaRef } from '../lib/api';
+import { loadShortcutPrefs, shouldSendComposerMessage, subscribeShortcutPrefs } from '../lib/shortcuts';
 import { desktopBridge } from '../lib/desktop';
 import { readComposerDraft, writeComposerDraft } from '../lib/composerDraft';
 import { shortId } from '../lib/format';
@@ -80,6 +76,8 @@ export function Composer({
   const [error, setError] = useState('');
   const [confirmInterrupt, setConfirmInterrupt] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [sendKeyMode, setSendKeyMode] = useState(() => loadShortcutPrefs().sendKeyMode);
+  useEffect(() => subscribeShortcutPrefs((next) => setSendKeyMode(next.sendKeyMode)), []);
   const ecosystem = usePluginEcosystem();
   const activeTemplates = promptTemplates ?? ecosystem.contributions.promptTemplates;
   const [providerCapability, setProviderCapability] =
@@ -380,11 +378,7 @@ export function Composer({
       return;
     }
     if (pickers.handleTextareaKeyDown(event)) return;
-    if (
-      event.key === 'Enter' &&
-      (event.ctrlKey || event.metaKey) &&
-      !event.nativeEvent.isComposing
-    ) {
+    if (shouldSendComposerMessage(event, sendKeyMode)) {
       event.preventDefault();
       void send();
     }

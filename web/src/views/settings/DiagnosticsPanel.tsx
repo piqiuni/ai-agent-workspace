@@ -1,22 +1,44 @@
-import { FolderOpen, Keyboard, Power, RefreshCw, Wrench } from 'lucide-react';
+import { useState } from 'react';
+import { Cpu, FolderOpen, Power, RefreshCw, Sparkles, Wrench } from 'lucide-react';
 import { FieldError, Spinner } from '../../components/ui';
 import { uiScalePercent } from '../../lib/prefs';
+import {
+  DEFAULT_TRANSCRIPT_TURN_WINDOW,
+  captureMemoryDiagnostics,
+  releaseHiddenCaches,
+  type MemoryDiagnosticsSnapshot,
+} from '../../lib/transcriptWindow';
 import type { SettingsPanelProps } from './view';
+import { ShortcutsSettingsCard } from './ShortcutsSettingsCard';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
-import type { MessageKey } from '../../i18n/types';
-
-const SHORTCUT_ITEMS: readonly { keys: string; labelKey: MessageKey }[] = [
-  { keys: 'Ctrl / ⌘ + K', labelKey: 'settings.diagnostics.shortcutQuickCompose' },
-  { keys: 'Ctrl / ⌘ + ,', labelKey: 'settings.diagnostics.shortcutSettings' },
-  { keys: 'Ctrl / ⌘ + Shift + N', labelKey: 'settings.diagnostics.shortcutNewSession' },
-  { keys: 'Enter / Shift + Enter', labelKey: 'settings.diagnostics.shortcutSendMessage' },
-  { keys: 'Esc', labelKey: 'settings.diagnostics.shortcutCloseOverlay' },
-];
 
 export function DiagnosticsPanel({ snapshot, actions }: SettingsPanelProps) {
   const { t } = useT();
   const scalePercent = uiScalePercent(snapshot.uiFontSize);
+  const [memoryStats, setMemoryStats] = useState<MemoryDiagnosticsSnapshot>(() =>
+    captureMemoryDiagnostics(),
+  );
+  const [trimBusy, setTrimBusy] = useState(false);
+  const [trimNotice, setTrimNotice] = useState('');
+
+  const handleReleaseCaches = async () => {
+    setTrimBusy(true);
+    try {
+      const next = await releaseHiddenCaches();
+      setMemoryStats(next);
+      setTrimNotice(t('settings.diagnostics.memoryReleased', { nodes: next.domNodes }));
+    } finally {
+      setTrimBusy(false);
+    }
+  };
+
+  const heapText =
+    memoryStats.jsHeapUsedMb !== null
+      ? memoryStats.jsHeapLimitMb !== null
+        ? `${memoryStats.jsHeapUsedMb} MB / ${memoryStats.jsHeapLimitMb} MB`
+        : `${memoryStats.jsHeapUsedMb} MB`
+      : t('settings.diagnostics.memoryUnavailable');
 
   return (
     <section className="settings-section" data-settings-section="diagnostics">
@@ -113,22 +135,59 @@ export function DiagnosticsPanel({ snapshot, actions }: SettingsPanelProps) {
       ) : null}
       <FieldError>{snapshot.quitError}</FieldError>
 
-      <div className="settings-shortcuts-card">
+      <div className="diagnostics-memory-card" data-testid="diagnostics-memory-card">
         <div className="appearance-card-head">
-          <Keyboard size={14} aria-hidden="true" />
+          <Cpu size={14} aria-hidden="true" />
           <span className="appearance-card-title">
-            {t('settings.diagnostics.shortcutsTitle')}
+            {t('settings.diagnostics.memoryHeading')}
           </span>
         </div>
-        <div className="settings-shortcuts-list">
-          {SHORTCUT_ITEMS.map((item) => (
-            <div className="settings-shortcut-row" key={item.labelKey}>
-              <span className="settings-shortcut-label">{t(item.labelKey)}</span>
-              <kbd className="settings-shortcut-kbd">{item.keys}</kbd>
-            </div>
-          ))}
+        <div className="remote-entry-list">
+          <div className="remote-entry-row">
+            <span className="remote-entry-label">{t('settings.diagnostics.memoryJsHeap')}</span>
+            <span className="remote-entry-value">{heapText}</span>
+          </div>
+          <div className="remote-entry-row">
+            <span className="remote-entry-label">{t('settings.diagnostics.memoryDomNodes')}</span>
+            <span className="remote-entry-value">{String(memoryStats.domNodes)}</span>
+          </div>
+          <div className="remote-entry-row">
+            <span className="remote-entry-label">
+              {t('settings.diagnostics.memoryWindowCap')}
+            </span>
+            <span className="remote-entry-value">
+              {t('settings.diagnostics.memoryWindowCapValue', {
+                turns: DEFAULT_TRANSCRIPT_TURN_WINDOW,
+              })}
+            </span>
+          </div>
+        </div>
+        <div className="diagnostics-memory-actions">
+          <button
+            type="button"
+            className="button button--small button--ghost"
+            disabled={trimBusy}
+            onClick={() => void handleReleaseCaches()}
+          >
+            {trimBusy ? <Spinner size={12} /> : <Sparkles size={12} aria-hidden="true" />}
+            {t('settings.diagnostics.memoryReleaseBtn')}
+          </button>
+          <button
+            type="button"
+            className="button button--small button--ghost"
+            onClick={() => {
+              setMemoryStats(captureMemoryDiagnostics());
+              setTrimNotice('');
+            }}
+          >
+            <RefreshCw size={12} aria-hidden="true" />
+            {t('settings.diagnostics.memoryRefreshBtn')}
+          </button>
+          {trimNotice ? <span className="diagnostics-memory-note">{trimNotice}</span> : null}
         </div>
       </div>
+
+      <ShortcutsSettingsCard />
     </section>
   );
 }

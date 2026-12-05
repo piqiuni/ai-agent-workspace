@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { TurnView } from '../../lib/transcriptStore';
 import {
+  DEFAULT_TRANSCRIPT_TURN_WINDOW,
   flattenTranscript,
+  resolveTurnRevealAnchor,
   transcriptWindowSlice,
   type TranscriptRow,
 } from '../../lib/transcriptWindow';
@@ -21,9 +23,13 @@ export interface TranscriptWindowView {
   total: number;
   hiddenOlder: number;
   hiddenNewer: number;
+  totalTurns: number;
+  hiddenOlderTurns: number;
+  hiddenNewerTurns: number;
   loadOlder: () => void;
   loadNewer: () => void;
   latest: () => void;
+  revealTurn: (turnId: string) => void;
 }
 
 function groupTurns(
@@ -50,13 +56,15 @@ function groupTurns(
 }
 
 /**
- * Keeps only a fixed number of transcript rows mounted. The newest page is the
- * default; paging older history pins the window instead of growing it, so a
- * long session cannot accumulate DOM nodes while it streams.
+ * Keeps only a fixed number of transcript rows and turns mounted. The newest
+ * window is the default; paging older history pins the window instead of
+ * growing it, so a 200+ turn session cannot accumulate tens of thousands of
+ * DOM nodes in WebView2.
  */
 export function useTranscriptWindow(
   structure: readonly TurnView[],
   pageSize = 120,
+  maxTurns = DEFAULT_TRANSCRIPT_TURN_WINDOW,
 ): TranscriptWindowView {
   const rows = useMemo(() => flattenTranscript(structure), [structure]);
   const [anchor, setAnchor] = useState<number | null>(null);
@@ -67,11 +75,8 @@ export function useTranscriptWindow(
     if (rows.length === 0) setAnchor(null);
   }, [rows.length]);
 
-  // Two pages stay mounted. Paging older history only moves the window by one
-  // page, so the row under the cursor keeps content below it and the scroll
-  // anchor can be held in place.
   const windowSize = step * 2;
-  const slice = transcriptWindowSlice(rows, windowSize, anchor);
+  const slice = transcriptWindowSlice(rows, windowSize, anchor, maxTurns);
   const turns = groupTurns(slice.rows, structure);
 
   const loadOlder = useCallback(() => {
@@ -86,6 +91,13 @@ export function useTranscriptWindow(
 
   const latest = useCallback(() => setAnchor(null), []);
 
+  const revealTurn = useCallback(
+    (turnId: string) => {
+      setAnchor(resolveTurnRevealAnchor(rows, turnId, windowSize));
+    },
+    [rows, windowSize],
+  );
+
   return {
     turns,
     rows: slice.rows,
@@ -94,8 +106,12 @@ export function useTranscriptWindow(
     total: slice.total,
     hiddenOlder: slice.hiddenOlder,
     hiddenNewer: slice.hiddenNewer,
+    totalTurns: slice.totalTurns,
+    hiddenOlderTurns: slice.hiddenOlderTurns,
+    hiddenNewerTurns: slice.hiddenNewerTurns,
     loadOlder,
     loadNewer,
     latest,
+    revealTurn,
   };
 }

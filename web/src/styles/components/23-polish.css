@@ -30,11 +30,15 @@ body {
 
 .workbench {
   background: var(--bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .workbench-head {
   border-bottom-color: var(--line);
   background: var(--bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .workbench-title-text {
@@ -68,6 +72,9 @@ body {
 .rail {
   border-right-color: var(--line);
   background: var(--rail);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  contain: layout style;
 }
 
 .rail-title {
@@ -184,6 +191,7 @@ body {
 
 .turn {
   margin-bottom: 18px;
+  contain: layout style;
 }
 
 .item-row--user {
@@ -308,7 +316,7 @@ body {
 
 .rail--drawer {
   border-right-color: var(--line-strong);
-  box-shadow: 14px 0 42px var(--shadow-drawer-strong);
+  box-shadow: var(--shadow-drawer-panel);
 }
 
 @media (min-width: 1024px) {
@@ -523,5 +531,169 @@ body {
     width: 44px;
     height: 44px;
   }
+}
+
+/* Command Palette (Ctrl/Cmd+K) & WebView2 memory diagnostics card (zero backdrop-filter blur) */
+.cmd-palette-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 12vh 16px 24px;
+  background: var(--scrim-strong);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.cmd-palette {
+  display: flex;
+  flex-direction: column;
+  width: min(580px, 100%);
+  max-height: min(520px, 76dvh);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-dialog);
+  overflow: hidden;
+}
+
+.cmd-palette__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-raised);
+}
+
+.cmd-palette__search-icon {
+  color: var(--muted);
+  flex: none;
+}
+
+.cmd-palette__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-md);
+  outline: none;
+}
+
+.cmd-palette__input::placeholder {
+  color: var(--placeholder);
+}
+
+.cmd-palette__list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cmd-palette__empty {
+  padding: 20px 12px;
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.cmd-palette__item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.cmd-palette__item:hover,
+.cmd-palette__item.is-active {
+  border-color: var(--accent-border);
+  background: var(--surface-selected);
+}
+
+.cmd-palette__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  flex: none;
+}
+
+.cmd-palette__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.cmd-palette__title {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmd-palette__subtitle {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmd-palette__badge {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--faint);
+  font-size: var(--fs-xs);
+}
+
+.cmd-palette__foot {
+  padding: 7px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-raised);
+  color: var(--faint);
+  font-size: var(--fs-xs);
+}
+
+.diagnostics-memory-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.diagnostics-memory-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.diagnostics-memory-note {
+  color: var(--muted);
+  font-size: var(--fs-xs);
 }
 

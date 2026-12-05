@@ -15,8 +15,10 @@ export interface ConsoleNavigationController {
 
 export function useConsoleNavigation({
   onNarrowArtifact,
+  enableCtrlKSearch = true,
 }: {
   onNarrowArtifact: () => void;
+  enableCtrlKSearch?: boolean;
 }): ConsoleNavigationController {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [railCollapsed, setRailCollapsed] = useState(false);
@@ -42,9 +44,9 @@ export function useConsoleNavigation({
     return () => media.removeEventListener('change', sync);
   }, []);
 
-  // One global owner for Ctrl/Cmd+K: focus the visible rail search box, or
-  // open the mobile drawer first when the desktop rail is hidden.
+  // Legacy Ctrl/Cmd+K rail-search fallback when Command Palette is not owning Ctrl/Cmd+K.
   useEffect(() => {
+    if (!enableCtrlKSearch) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
@@ -76,7 +78,7 @@ export function useConsoleNavigation({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [enableCtrlKSearch]);
 
   useEffect(() => {
     if (!focusDrawerSearch || !drawerOpen) return;
