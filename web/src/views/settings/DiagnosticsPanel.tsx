@@ -1,15 +1,27 @@
-import { FolderOpen, Power, RefreshCw, Wrench } from 'lucide-react';
+import { FolderOpen, Keyboard, Power, RefreshCw, Wrench } from 'lucide-react';
 import { FieldError, Spinner } from '../../components/ui';
+import { uiScalePercent } from '../../lib/prefs';
 import type { SettingsPanelProps } from './view';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
+import type { MessageKey } from '../../i18n/types';
+
+const SHORTCUT_ITEMS: readonly { keys: string; labelKey: MessageKey }[] = [
+  { keys: 'Ctrl / ⌘ + K', labelKey: 'settings.diagnostics.shortcutQuickCompose' },
+  { keys: 'Ctrl / ⌘ + ,', labelKey: 'settings.diagnostics.shortcutSettings' },
+  { keys: 'Ctrl / ⌘ + Shift + N', labelKey: 'settings.diagnostics.shortcutNewSession' },
+  { keys: 'Enter / Shift + Enter', labelKey: 'settings.diagnostics.shortcutSendMessage' },
+  { keys: 'Esc', labelKey: 'settings.diagnostics.shortcutCloseOverlay' },
+];
 
 export function DiagnosticsPanel({ snapshot, actions }: SettingsPanelProps) {
   const { t } = useT();
+  const scalePercent = uiScalePercent(snapshot.uiFontSize);
+
   return (
     <section className="settings-section" data-settings-section="diagnostics">
       <div className="settings-section-head">
-        <Wrench size={13} aria-hidden="true" />
+        <Wrench size={14} aria-hidden="true" />
         <h3 className="settings-section-title">{t('settings.section.diagnostics')}</h3>
         <span className="settings-section-count">{snapshot.diagnostics.phase}</span>
       </div>
@@ -26,6 +38,12 @@ export function DiagnosticsPanel({ snapshot, actions }: SettingsPanelProps) {
             </span>
           </div>
         ))}
+        <div className="remote-entry-row">
+          <span className="remote-entry-label">{t('settings.diagnostics.appearanceLabel')}</span>
+          <span className="remote-entry-value">
+            {`${snapshot.themeMode} · ${snapshot.themeSkin} · ${snapshot.uiFontSize}px (${scalePercent}%)`}
+          </span>
+        </div>
       </div>
       {snapshot.diagnostics.canRestartGateway ? (
         <div className="settings-pref-row diagnostics-actions">
@@ -94,6 +112,23 @@ export function DiagnosticsPanel({ snapshot, actions }: SettingsPanelProps) {
         </div>
       ) : null}
       <FieldError>{snapshot.quitError}</FieldError>
+
+      <div className="settings-shortcuts-card">
+        <div className="appearance-card-head">
+          <Keyboard size={14} aria-hidden="true" />
+          <span className="appearance-card-title">
+            {t('settings.diagnostics.shortcutsTitle')}
+          </span>
+        </div>
+        <div className="settings-shortcuts-list">
+          {SHORTCUT_ITEMS.map((item) => (
+            <div className="settings-shortcut-row" key={item.labelKey}>
+              <span className="settings-shortcut-label">{t(item.labelKey)}</span>
+              <kbd className="settings-shortcut-kbd">{item.keys}</kbd>
+            </div>
+          ))}
+        </div>
+      </div>
     </section>
   );
 }

@@ -9,7 +9,7 @@
 .workspace-settings-list {
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--surface);
 }
 
@@ -17,9 +17,9 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
-  padding: 7px;
+  padding: 9px 10px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -38,20 +38,20 @@
 .project-settings-name {
   overflow-wrap: anywhere;
   color: var(--text);
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--fs-sm);
+  font-weight: 600;
 }
 
 .project-settings-meta,
 .project-settings-subhead {
   color: var(--faint);
-  font-size: 10px;
+  font-size: var(--fs-xs);
 }
 
 .project-settings-subhead {
-  margin: 12px 0 6px;
+  margin: 14px 0 6px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
 }
 
@@ -67,26 +67,26 @@
 .project-settings-create input {
   flex: 1;
   min-width: 0;
-  height: 27px;
-  padding: 0 7px;
+  min-height: 30px;
+  padding: 2px 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--raised);
   color: var(--text);
-  font-size: 11px;
+  font-size: var(--fs-sm);
 }
 
 .project-settings-create {
   display: flex;
   gap: 6px;
-  margin-top: 7px;
+  margin-top: 8px;
 }
 
 .project-settings-confirm {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   width: 100%;
   padding-top: 5px;
 }
@@ -95,13 +95,13 @@
   flex: 1;
   min-width: 140px;
   color: var(--danger-text-soft);
-  font-size: 10px;
+  font-size: var(--fs-xs);
 }
 
 .workspace-settings-item {
   display: grid;
   gap: 8px;
-  padding: 8px;
+  padding: 10px 12px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -118,7 +118,7 @@
 
 .workspace-settings-path strong {
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   font-weight: 500;
 }
 
@@ -133,14 +133,14 @@
 .workspace-settings-host-meta {
   color: var(--faint);
   font-family: var(--mono-font);
-  font-size: 10px;
+  font-size: var(--fs-xs);
 }
 
 .workspace-settings-path code {
   overflow-wrap: anywhere;
   color: var(--text);
   font-family: var(--mono-font);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   line-height: 1.4;
 }
 
@@ -148,7 +148,7 @@
 .workspace-settings-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -162,8 +162,8 @@
 .workspace-settings-fields .field select,
 .workspace-settings-form .field input,
 .workspace-settings-form .field select {
-  height: 28px;
-  font-size: 11px;
+  min-height: 30px;
+  font-size: var(--fs-sm);
 }
 
 .workspace-settings-full {
@@ -174,7 +174,7 @@
   display: grid;
   gap: 7px;
   min-width: 0;
-  padding: 7px;
+  padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--surface);
@@ -190,7 +190,7 @@
 
 .workspace-verification-title {
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   letter-spacing: 0;
   text-transform: uppercase;
@@ -219,7 +219,7 @@
 
 .workspace-verification-label {
   color: var(--faint);
-  font-size: 10px;
+  font-size: var(--fs-xs);
 }
 
 .workspace-verification-grid code,
@@ -227,7 +227,7 @@
   overflow-wrap: anywhere;
   color: var(--text);
   font-family: var(--mono-font);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   line-height: 1.4;
 }
 
@@ -237,7 +237,7 @@
 
 .workspace-verification-detail {
   overflow-wrap: anywhere;
-  font-size: 10px;
+  font-size: var(--fs-xs);
   line-height: 1.4;
 }
 
@@ -251,4 +251,156 @@
 
 .workspace-verification-detail--idle {
   color: var(--faint);
+}
+
+/* HostDialog: 4-mode comparison guide & SSH batch import toolbar */
+.dialog.dialog--host {
+  width: 660px;
+  max-width: min(94vw, 660px);
+  max-height: min(90dvh, 780px);
+}
+
+.host-mode-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+}
+
+.host-mode-guide-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
+
+.host-mode-guide-title {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.host-mode-guide-sub {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.host-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.host-mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  min-width: 0;
+  transition: border-color var(--motion-fast), background-color var(--motion-fast);
+}
+
+.host-mode-card:hover {
+  border-color: var(--line-strong);
+  background: var(--hover);
+}
+
+.host-mode-card--active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.host-mode-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.host-mode-card-head svg {
+  color: var(--accent);
+  flex: none;
+}
+
+.host-mode-card-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.host-mode-card-summary {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+}
+
+.host-mode-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+}
+
+.ssh-import-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.ssh-import-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.ssh-import-search-icon {
+  position: absolute;
+  left: 8px;
+  color: var(--faint);
+  pointer-events: none;
+}
+
+.ssh-import-search input {
+  width: 100%;
+  min-height: 28px;
+  padding: 2px 8px 2px 26px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-xs);
+}
+
+.ssh-import-batch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+@media (max-width: 639px) {
+  .host-mode-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dialog.dialog--host .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

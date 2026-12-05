@@ -16,7 +16,13 @@ import type { GatewayStatus } from '../../lib/desktop';
 import type { DiagnosticsView } from '../../lib/diagnostics';
 import type { DevicePairingView } from '../../lib/devicePairing';
 import type { EnvironmentCounts } from '../../lib/environmentsSummary';
-import type { FontPreset, ThemeMode } from '../../lib/prefs';
+import type {
+  CodeDisplayPrefs,
+  FontPreset,
+  ThemeMode,
+  ThemeSkin,
+  UiFontPreset,
+} from '../../lib/prefs';
 import type { Locale } from '../../i18n/types';
 
 export type AgentToken = { name: string; token: string } | null;
@@ -53,7 +59,12 @@ export interface SettingsPanelSnapshot {
   newPassword: string;
   deleteFor: string | null;
   fontPreset: FontPreset;
+  uiFontSize: number;
+  uiFont: UiFontPreset;
+  customUiFont: string;
+  codeDisplay: CodeDisplayPrefs;
   themeMode: ThemeMode;
+  themeSkin: ThemeSkin;
   locale: Locale;
   attentionMuted: boolean;
   diagnostics: DiagnosticsView;
@@ -116,7 +127,12 @@ export interface SettingsPanelActions {
   setQuitConfirm: (confirm: boolean) => void;
   setQuitError: (value: string) => void;
   setFontPreset: (preset: FontPreset) => void;
+  setUiFontSize: (sizePx: number) => void;
+  setUiFont: (preset: UiFontPreset, customStack?: string) => void;
+  setCodeDisplay: (patch: Partial<CodeDisplayPrefs>) => void;
   setThemeMode: (mode: ThemeMode) => void;
+  setThemeSkin: (skin: ThemeSkin) => void;
+  resetAppearance: () => void;
   setLocale: (locale: Locale) => void;
   setAttentionMuted: (muted: boolean) => void;
   onAttentionMutedChange: (muted: boolean) => void;

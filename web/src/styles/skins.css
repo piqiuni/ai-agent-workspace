@@ -1,0 +1,383 @@
+/* Theme skin token overrides (imported by theme.css).
+ * Each skin defines both dark (default) and light (:root[data-theme="light"]) scopes.
+ * Default skin "sovrel-cyan" uses the base :root tokens in theme.css directly.
+ */
+
+:root {
+  --skin-swatch-sovrel-cyan-1: #18181b;
+  --skin-swatch-sovrel-cyan-2: #4b9bf0;
+  --skin-swatch-sovrel-cyan-3: #4cd4f0;
+  --skin-swatch-obsidian-slate-1: #0d1117;
+  --skin-swatch-obsidian-slate-2: #7c8cf8;
+  --skin-swatch-obsidian-slate-3: #a78bfa;
+  --skin-swatch-graphite-mono-1: #141414;
+  --skin-swatch-graphite-mono-2: #a1a1aa;
+  --skin-swatch-graphite-mono-3: #e4e4e7;
+  --skin-swatch-warm-paper-1: #efe7d8;
+  --skin-swatch-warm-paper-2: #b45309;
+  --skin-swatch-warm-paper-3: #d99b43;
+  --skin-swatch-nordic-frost-1: #1b212c;
+  --skin-swatch-nordic-frost-2: #78b8c9;
+  --skin-swatch-nordic-frost-3: #88c0d0;
+}
+
+/* 1. Obsidian Slate (dark) */
+:root[data-skin="obsidian-slate"] {
+  --activity-bar-bg: #080b10;
+  --bg: #0d1117;
+  --rail: #0b0f14;
+  --raised: #141b25;
+  --hover: #1b2432;
+  --surface: #0d1117;
+  --surface-recessed: #090d12;
+  --surface-raised: #141b25;
+  --surface-hover: #1b2432;
+  --surface-selected: #1a2138;
+  --surface-selected-hover: #212a46;
+  --surface-elevated: #171f2b;
+  --surface-code: #0a0e14;
+  --surface-code-head: #131923;
+  --surface-user-bubble: #192136;
+  --line-accent: #6c7ef2;
+  --accent-line: rgba(167, 139, 250, 0.44);
+  --text: #eef1f7;
+  --text-soft: #c5cde0;
+  --muted: #8b95ad;
+  --faint: #78829a;
+  --accent: #7c8cf8;
+  --accent-hover: #6a7bf0;
+  --accent-cyan: #a78bfa;
+  --accent-cyan-soft: rgba(167, 139, 250, 0.14);
+  --accent-cyan-border: rgba(167, 139, 250, 0.34);
+  --accent-gradient: linear-gradient(135deg, #7c8cf8 0%, #a78bfa 100%);
+  --accent-gradient-v: linear-gradient(180deg, #7c8cf8 0%, #a78bfa 100%);
+  --accent-soft: rgba(124, 140, 248, 0.14);
+  --accent-border: rgba(124, 140, 248, 0.36);
+  --accent-strong: #9ca8ff;
+  --accent-text: #a9b5f9;
+  --accent-surface: #181f38;
+  --accent-surface-strong: #13192e;
+  --accent-ring: rgba(124, 140, 248, 0.28);
+  --focus: rgba(124, 140, 248, 0.9);
+  --focus-soft: rgba(124, 140, 248, 0.28);
+  --terminal-bg: #0a0e14;
+  --terminal-fg: #dde3f0;
+  --terminal-cursor: #a78bfa;
+  --terminal-selection: #2a3559;
+}
+
+/* 1. Obsidian Slate (light) */
+:root[data-theme="light"][data-skin="obsidian-slate"] {
+  --activity-bar-bg: #e7ecf4;
+  --bg: #ffffff;
+  --rail: #f3f6fa;
+  --raised: #f7f9fc;
+  --hover: #e9eef6;
+  --surface: #ffffff;
+  --surface-recessed: #edf1f7;
+  --surface-raised: #f7f9fc;
+  --surface-hover: #e9eef6;
+  --surface-selected: #eef0ff;
+  --surface-selected-hover: #e4e7ff;
+  --surface-elevated: #ffffff;
+  --surface-code: #f5f7fb;
+  --surface-code-head: #ebeff6;
+  --surface-user-bubble: #f1f3ff;
+  --line-accent: #4f46e5;
+  --accent-line: rgba(109, 40, 217, 0.34);
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-cyan: #7c3aed;
+  --accent-cyan-soft: rgba(124, 58, 237, 0.1);
+  --accent-cyan-border: rgba(124, 58, 237, 0.28);
+  --accent-gradient: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+  --accent-gradient-v: linear-gradient(180deg, #4f46e5 0%, #7c3aed 100%);
+  --accent-soft: rgba(79, 70, 229, 0.1);
+  --accent-border: rgba(79, 70, 229, 0.26);
+  --accent-strong: #3730a3;
+  --accent-text: #4338ca;
+  --accent-surface: #eef0ff;
+  --accent-surface-strong: #e3e7ff;
+  --accent-ring: rgba(79, 70, 229, 0.2);
+  --focus: rgba(79, 70, 229, 0.85);
+  --focus-soft: rgba(79, 70, 229, 0.22);
+  --terminal-bg: #f8fafd;
+  --terminal-fg: #181b26;
+  --terminal-cursor: #4f46e5;
+  --terminal-selection: rgba(79, 70, 229, 0.2);
+}
+
+/* 2. Graphite Mono (dark) */
+:root[data-skin="graphite-mono"] {
+  --activity-bar-bg: #0c0c0c;
+  --bg: #141414;
+  --rail: #101010;
+  --raised: #1c1c1c;
+  --hover: #252525;
+  --surface: #141414;
+  --surface-recessed: #0e0e0e;
+  --surface-raised: #1c1c1c;
+  --surface-hover: #252525;
+  --surface-selected: #262626;
+  --surface-selected-hover: #2e2e2e;
+  --surface-elevated: #202020;
+  --surface-code: #111111;
+  --surface-code-head: #1a1a1a;
+  --surface-user-bubble: #222222;
+  --on-accent: #111111;
+  --line-accent: #a1a1aa;
+  --accent-line: rgba(212, 212, 216, 0.36);
+  --text: #f4f4f5;
+  --text-soft: #d4d4d8;
+  --muted: #9a9aa2;
+  --faint: #7c7c84;
+  --accent: #d4d4d8;
+  --accent-hover: #e4e4e7;
+  --accent-cyan: #a1a1aa;
+  --accent-cyan-soft: rgba(212, 212, 216, 0.12);
+  --accent-cyan-border: rgba(212, 212, 216, 0.3);
+  --accent-gradient: linear-gradient(135deg, #d4d4d8 0%, #a1a1aa 100%);
+  --accent-gradient-v: linear-gradient(180deg, #d4d4d8 0%, #a1a1aa 100%);
+  --accent-soft: rgba(212, 212, 216, 0.12);
+  --accent-border: rgba(212, 212, 216, 0.32);
+  --accent-strong: #f4f4f5;
+  --accent-text: #d4d4d8;
+  --accent-surface: #242426;
+  --accent-surface-strong: #1e1e20;
+  --accent-ring: rgba(212, 212, 216, 0.24);
+  --focus: rgba(228, 228, 231, 0.85);
+  --focus-soft: rgba(228, 228, 231, 0.22);
+  --terminal-bg: #101010;
+  --terminal-fg: #e4e4e7;
+  --terminal-cursor: #e4e4e7;
+  --terminal-selection: #3f3f46;
+}
+
+/* 2. Graphite Mono (light) */
+:root[data-theme="light"][data-skin="graphite-mono"] {
+  --activity-bar-bg: #ebebec;
+  --bg: #ffffff;
+  --rail: #f5f5f5;
+  --raised: #fafafa;
+  --hover: #efefef;
+  --surface: #ffffff;
+  --surface-recessed: #f2f2f3;
+  --surface-raised: #fafafa;
+  --surface-hover: #efefef;
+  --surface-selected: #ececee;
+  --surface-selected-hover: #e4e4e7;
+  --surface-elevated: #ffffff;
+  --surface-code: #f6f6f7;
+  --surface-code-head: #ededee;
+  --surface-user-bubble: #f4f4f5;
+  --on-accent: #ffffff;
+  --line-accent: #27272a;
+  --accent-line: rgba(39, 39, 42, 0.34);
+  --accent: #27272a;
+  --accent-hover: #18181b;
+  --accent-cyan: #52525b;
+  --accent-cyan-soft: rgba(39, 39, 42, 0.08);
+  --accent-cyan-border: rgba(39, 39, 42, 0.24);
+  --accent-gradient: linear-gradient(135deg, #27272a 0%, #52525b 100%);
+  --accent-gradient-v: linear-gradient(180deg, #27272a 0%, #52525b 100%);
+  --accent-soft: rgba(39, 39, 42, 0.08);
+  --accent-border: rgba(39, 39, 42, 0.24);
+  --accent-strong: #18181b;
+  --accent-text: #27272a;
+  --accent-surface: #f0f0f2;
+  --accent-surface-strong: #e4e4e7;
+  --accent-ring: rgba(39, 39, 42, 0.18);
+  --focus: rgba(39, 39, 42, 0.85);
+  --focus-soft: rgba(39, 39, 42, 0.18);
+  --terminal-bg: #fafafa;
+  --terminal-fg: #18181b;
+  --terminal-cursor: #18181b;
+  --terminal-selection: rgba(39, 39, 42, 0.18);
+}
+
+/* 3. Warm Paper (dark - warm espresso) */
+:root[data-skin="warm-paper"] {
+  --activity-bar-bg: #13100d;
+  --bg: #1a1714;
+  --rail: #161310;
+  --raised: #221e1a;
+  --hover: #2b2621;
+  --surface: #1a1714;
+  --surface-recessed: #14110e;
+  --surface-raised: #221e1a;
+  --surface-hover: #2b2621;
+  --surface-selected: #2d251b;
+  --surface-selected-hover: #362c20;
+  --surface-elevated: #26211c;
+  --surface-code: #15120f;
+  --surface-code-head: #1f1b16;
+  --surface-user-bubble: #2a241c;
+  --on-accent: #18130d;
+  --line-accent: #d99b43;
+  --accent-line: rgba(232, 184, 109, 0.42);
+  --text: #f3ede2;
+  --text-soft: #d5cbb9;
+  --muted: #a19582;
+  --faint: #8c806d;
+  --accent: #d99b43;
+  --accent-hover: #c98a32;
+  --accent-cyan: #e8b86d;
+  --accent-cyan-soft: rgba(232, 184, 109, 0.14);
+  --accent-cyan-border: rgba(232, 184, 109, 0.34);
+  --accent-gradient: linear-gradient(135deg, #d99b43 0%, #e8b86d 100%);
+  --accent-gradient-v: linear-gradient(180deg, #d99b43 0%, #e8b86d 100%);
+  --accent-soft: rgba(217, 155, 67, 0.14);
+  --accent-border: rgba(217, 155, 67, 0.36);
+  --accent-strong: #f0c37a;
+  --accent-text: #e3b978;
+  --accent-surface: #2d2417;
+  --accent-surface-strong: #251d12;
+  --accent-ring: rgba(217, 155, 67, 0.28);
+  --focus: rgba(217, 155, 67, 0.9);
+  --focus-soft: rgba(217, 155, 67, 0.25);
+  --terminal-bg: #14110e;
+  --terminal-fg: #ede5d8;
+  --terminal-cursor: #d99b43;
+  --terminal-selection: #4a3b26;
+}
+
+/* 3. Warm Paper (light - eye-care cream paper) */
+:root[data-theme="light"][data-skin="warm-paper"] {
+  --activity-bar-bg: #e9e1d2;
+  --bg: #faf6ef;
+  --rail: #f2ece0;
+  --raised: #f6f1e7;
+  --hover: #ebe4d5;
+  --surface: #faf6ef;
+  --surface-recessed: #efe8da;
+  --surface-raised: #f6f1e7;
+  --surface-hover: #ebe4d5;
+  --surface-selected: #f2e4ce;
+  --surface-selected-hover: #ebd9be;
+  --surface-elevated: #fdfaf4;
+  --surface-code: #f3ede2;
+  --surface-code-head: #eae2d3;
+  --surface-user-bubble: #f4eadb;
+  --on-accent: #ffffff;
+  --line-subtle: rgba(62, 46, 26, 0.06);
+  --line: rgba(62, 46, 26, 0.1);
+  --line-strong: rgba(62, 46, 26, 0.18);
+  --line-accent: #b45309;
+  --accent-line: rgba(180, 83, 9, 0.36);
+  --text: #2c2419;
+  --text-soft: #4c3f2e;
+  --muted: #6e5e49;
+  --faint: #7d6d58;
+  --accent: #b45309;
+  --accent-hover: #9a4507;
+  --accent-cyan: #c26d1f;
+  --accent-cyan-soft: rgba(180, 83, 9, 0.1);
+  --accent-cyan-border: rgba(180, 83, 9, 0.28);
+  --accent-gradient: linear-gradient(135deg, #b45309 0%, #d97706 100%);
+  --accent-gradient-v: linear-gradient(180deg, #b45309 0%, #d97706 100%);
+  --accent-soft: rgba(180, 83, 9, 0.1);
+  --accent-border: rgba(180, 83, 9, 0.28);
+  --accent-strong: #92400e;
+  --accent-text: #92400e;
+  --accent-surface: #f7ebda;
+  --accent-surface-strong: #f0dec4;
+  --accent-ring: rgba(180, 83, 9, 0.2);
+  --focus: rgba(180, 83, 9, 0.85);
+  --focus-soft: rgba(180, 83, 9, 0.2);
+  --terminal-bg: #f6f1e7;
+  --terminal-fg: #2c2419;
+  --terminal-cursor: #b45309;
+  --terminal-selection: rgba(180, 83, 9, 0.2);
+}
+
+/* 4. Nordic Frost (dark) */
+:root[data-skin="nordic-frost"] {
+  --activity-bar-bg: #141922;
+  --bg: #1b212c;
+  --rail: #171d27;
+  --raised: #232a36;
+  --hover: #2c3544;
+  --surface: #1b212c;
+  --surface-recessed: #151a24;
+  --surface-raised: #232a36;
+  --surface-hover: #2c3544;
+  --surface-selected: #243342;
+  --surface-selected-hover: #2b3d4f;
+  --surface-elevated: #262e3c;
+  --surface-code: #171c26;
+  --surface-code-head: #202734;
+  --surface-user-bubble: #233040;
+  --on-accent: #101820;
+  --line-accent: #78b8c9;
+  --accent-line: rgba(136, 192, 208, 0.42);
+  --text: #eceff4;
+  --text-soft: #cfd7e3;
+  --muted: #92a0b5;
+  --faint: #7d8ba0;
+  --accent: #78b8c9;
+  --accent-hover: #67aac0;
+  --accent-cyan: #88c0d0;
+  --accent-cyan-soft: rgba(136, 192, 208, 0.14);
+  --accent-cyan-border: rgba(136, 192, 208, 0.34);
+  --accent-gradient: linear-gradient(135deg, #5e81ac 0%, #88c0d0 100%);
+  --accent-gradient-v: linear-gradient(180deg, #5e81ac 0%, #88c0d0 100%);
+  --accent-soft: rgba(120, 184, 201, 0.14);
+  --accent-border: rgba(120, 184, 201, 0.36);
+  --accent-strong: #9ad1e0;
+  --accent-text: #a1cad6;
+  --accent-surface: #20313d;
+  --accent-surface-strong: #1a2832;
+  --accent-ring: rgba(120, 184, 201, 0.28);
+  --focus: rgba(136, 192, 208, 0.9);
+  --focus-soft: rgba(136, 192, 208, 0.26);
+  --terminal-bg: #161b24;
+  --terminal-fg: #e5e9f0;
+  --terminal-cursor: #88c0d0;
+  --terminal-selection: #35475c;
+}
+
+/* 4. Nordic Frost (light) */
+:root[data-theme="light"][data-skin="nordic-frost"] {
+  --activity-bar-bg: #e2eaf2;
+  --bg: #f8fbfd;
+  --rail: #eef3f8;
+  --raised: #f3f7fb;
+  --hover: #e5edf5;
+  --surface: #f8fbfd;
+  --surface-recessed: #eaf0f6;
+  --surface-raised: #f3f7fb;
+  --surface-hover: #e5edf5;
+  --surface-selected: #e1eef5;
+  --surface-selected-hover: #d7e7f0;
+  --surface-elevated: #ffffff;
+  --surface-code: #eff4f9;
+  --surface-code-head: #e4ecf4;
+  --surface-user-bubble: #e8f1f8;
+  --on-accent: #ffffff;
+  --line-accent: #2e6f8c;
+  --accent-line: rgba(46, 111, 140, 0.34);
+  --text: #1c2430;
+  --text-soft: #3a4658;
+  --muted: #5a677a;
+  --faint: #6c7a8d;
+  --accent: #2e6f8c;
+  --accent-hover: #255d76;
+  --accent-cyan: #3a86a8;
+  --accent-cyan-soft: rgba(46, 111, 140, 0.1);
+  --accent-cyan-border: rgba(46, 111, 140, 0.28);
+  --accent-gradient: linear-gradient(135deg, #2e6f8c 0%, #4b94b0 100%);
+  --accent-gradient-v: linear-gradient(180deg, #2e6f8c 0%, #4b94b0 100%);
+  --accent-soft: rgba(46, 111, 140, 0.1);
+  --accent-border: rgba(46, 111, 140, 0.26);
+  --accent-strong: #23576f;
+  --accent-text: #23576f;
+  --accent-surface: #e4f0f6;
+  --accent-surface-strong: #d8e8f1;
+  --accent-ring: rgba(46, 111, 140, 0.2);
+  --focus: rgba(46, 111, 140, 0.85);
+  --focus-soft: rgba(46, 111, 140, 0.22);
+  --terminal-bg: #f3f7fb;
+  --terminal-fg: #1c2430;
+  --terminal-cursor: #2e6f8c;
+  --terminal-selection: rgba(46, 111, 140, 0.2);
+}
