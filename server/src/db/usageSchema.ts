@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS session_usage_ledger (
   source_mtime_ms INTEGER NOT NULL DEFAULT 0,
   source_size INTEGER NOT NULL DEFAULT 0,
   synced_at INTEGER NOT NULL,
+  parser_version INTEGER NOT NULL DEFAULT 1,
+  models_json TEXT NOT NULL DEFAULT '[]',
   PRIMARY KEY (user_id, host_id, provider, session_id)
 );
 
@@ -96,4 +98,23 @@ CREATE TABLE IF NOT EXISTS usage_user_settings (
   updated_at INTEGER NOT NULL
 );
 `);
+
+  // Wave 10A idempotent column migrations for existing session_usage_ledger tables.
+  const ledgerCols = new Set(
+    (
+      database.prepare("PRAGMA table_info(session_usage_ledger)").all() as Array<{
+        name: string;
+      }>
+    ).map((col) => String(col.name)),
+  );
+  if (!ledgerCols.has("parser_version")) {
+    database.exec(
+      "ALTER TABLE session_usage_ledger ADD COLUMN parser_version INTEGER NOT NULL DEFAULT 1;",
+    );
+  }
+  if (!ledgerCols.has("models_json")) {
+    database.exec(
+      "ALTER TABLE session_usage_ledger ADD COLUMN models_json TEXT NOT NULL DEFAULT '[]';",
+    );
+  }
 }

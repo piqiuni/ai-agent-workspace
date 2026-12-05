@@ -8,12 +8,15 @@ import type { HostRow } from "../db/hosts.js";
 import { parseCodexRateLimits } from "../rollout.js";
 import type { CodexRateLimitsSnapshot } from "../sessions.js";
 import { sanitizeUsageText, workspaceLabelFromPath } from "./pricing.js";
-import type {
-  HostCollectionResult,
-  UsageCursorMap,
-  UsageLedgerUpsert,
-  UsageQuotaUpsert,
+import {
+  USAGE_PARSER_VERSION,
+  type HostCollectionResult,
+  type UsageCursorMap,
+  type UsageLedgerUpsert,
+  type UsageQuotaUpsert,
 } from "./types.js";
+
+export const PARSER_VERSION = USAGE_PARSER_VERSION;
 
 const MAX_CODEX_WALK_DEPTH = 4;
 const CODEX_CHUNK_BYTES = 64 * 1024;
@@ -35,6 +38,7 @@ export interface ParsedCodexRolloutUsage {
   title: string;
   cwd: string | null;
   model: string | null;
+  models: string[];
   turnCount: number;
   inputTokens: number;
   cachedInputTokens: number;
@@ -155,14 +159,17 @@ function extractModelCandidate(
   const collabSettings = recordOf(collab?.settings);
   const usage = recordOf(payload.usage);
   const metadata = recordOf(payload.metadata);
-
+  const config = recordOf(payload.config);
+  const response = recordOf(payload.response);
+  const message = recordOf(payload.message);
+  const turnCtx = recordOf(payload.turn_context);
   return (
-    validModelStr(payload.model ?? payload.model_name) ??
-    validModelStr(info?.model ?? info?.model_name) ??
-    validModelStr(settings?.model ?? settings?.model_name) ??
-    validModelStr(threadSettings?.model ?? threadSettings?.model_name) ??
-    validModelStr(collabSettings?.model ?? usage?.model ?? metadata?.model) ??
-    validModelStr(record.model ?? record.model_name)
+    validModelStr(payload.model ?? payload.model_name ?? payload.model_slug ?? payload.default_model) ??
+    validModelStr(info?.model ?? info?.model_name ?? info?.model_slug) ??
+    validModelStr(settings?.model ?? settings?.model_name ?? threadSettings?.model ?? threadSettings?.model_name) ??
+    validModelStr(collabSettings?.model ?? usage?.model ?? metadata?.model ?? config?.model) ??
+    validModelStr(response?.model ?? message?.model ?? turnCtx?.model) ??
+    validModelStr(record.model ?? record.model_name ?? record.model_slug)
   );
 }
 
@@ -180,6 +187,12 @@ function createCodexAccumulator(
   let userTitle = "";
   let cwd: string | null = null;
   let model: string | null = null;
+  const observedModels = new Set<string>();
+  const recordModel = (candidate: string | null): void => {
+    if (!candidate) return;
+    model = candidate;
+    observedModels.add(candidate);
+  };
   let taskStartedCount = 0;
   let taskCompleteCount = 0;
   let userMessageCount = 0;
@@ -238,8 +251,7 @@ function createCodexAccumulator(
     const payloadType = payload ? String(payload.type ?? "") : "";
 
     if (!payload) {
-      const topModel = validModelStr(record.model ?? record.model_name);
-      if (topModel) model = topModel;
+      recordModel(validModelStr(record.model ?? record.model_name ?? record.model_slug));
       if (topType === "task_started") taskStartedCount += 1;
       else if (topType === "task_complete") taskCompleteCount += 1;
       return;
@@ -248,8 +260,7 @@ function createCodexAccumulator(
     const payloadTs = parseTimestampMs(payload.timestamp);
     recordTimestamp(payloadTs);
 
-    const detectedModel = extractModelCandidate(record, payload);
-    if (detectedModel) model = detectedModel;
+    recordModel(extractModelCandidate(record, payload));
 
     if (topType === "session_meta" || payloadType === "session_meta") {
       const metaId = nonEmptyStr(payload.id);
@@ -361,6 +372,7 @@ function createCodexAccumulator(
       title: explicitTitle || userTitle || "Codex session",
       cwd,
       model,
+      models: [...observedModels],
       turnCount: resolvedTurns,
       inputTokens,
       cachedInputTokens,
@@ -533,6 +545,8 @@ function toCodexUpsert(
     workspacePath: workspaceLabelFromPath(parsed.cwd),
     title: parsed.title,
     model: parsed.model,
+    models: parsed.models,
+    parserVersion: PARSER_VERSION,
     turnCount: parsed.turnCount,
     inputTokens: parsed.inputTokens,
     cachedInputTokens: parsed.cachedInputTokens,
@@ -566,12 +580,7 @@ export function collectLocalCodexUsage(
       continue;
     }
     try {
-      const parsed = streamParseCodexRolloutFile(
-        file.filePath,
-        file.size,
-        candidateId,
-        file.mtimeMs,
-      );
+      const parsed = streamParseCodexRolloutFile(file.filePath, file.size, candidateId, file.mtimeMs);
       if (!parsed) continue;
       const metaCursor = cursors[parsed.sessionId];
       if (metaCursor && metaCursor[0] === file.mtimeMs && metaCursor[1] === file.size) {
@@ -582,12 +591,7 @@ export function collectLocalCodexUsage(
         sessions.push(toCodexUpsert(host, parsed, file.mtimeMs, file.size));
       }
       if (parsed.rateLimits) {
-        quotas.push({
-          hostId: host.id,
-          provider: "codex",
-          snapshot: parsed.rateLimits,
-          sampledAt: parsed.rateLimits.sampledAt ?? parsed.lastActivityAt,
-        });
+        quotas.push({ hostId: host.id, provider: "codex", snapshot: parsed.rateLimits, sampledAt: parsed.rateLimits.sampledAt ?? parsed.lastActivityAt });
       }
     } catch {
       continue;
@@ -611,25 +615,11 @@ export function findLocalCodexLiveDetail(
     const candidateId = extractCodexFilenameSessionId(file.fileName);
     if (candidateId !== sessionId && !file.fileName.includes(sessionId)) continue;
     try {
-      const parsed = streamParseCodexRolloutFile(
-        file.filePath,
-        file.size,
-        candidateId,
-        file.mtimeMs,
-      );
+      const parsed = streamParseCodexRolloutFile(file.filePath, file.size, candidateId, file.mtimeMs);
       if (!parsed || parsed.sessionId !== sessionId) continue;
       return {
         upsert: toCodexUpsert(host, parsed, file.mtimeMs, file.size),
-        ...(parsed.rateLimits
-          ? {
-              quota: {
-                hostId: host.id,
-                provider: "codex",
-                snapshot: parsed.rateLimits,
-                sampledAt: parsed.rateLimits.sampledAt ?? parsed.lastActivityAt,
-              },
-            }
-          : {}),
+        ...(parsed.rateLimits ? { quota: { hostId: host.id, provider: "codex", snapshot: parsed.rateLimits, sampledAt: parsed.rateLimits.sampledAt ?? parsed.lastActivityAt } } : {}),
         contextWindow: parsed.contextWindow,
       };
     } catch {

@@ -2,11 +2,13 @@ import { getHost, listHosts, type HostRow } from "../db/hosts.js";
 import { acpSessionFor } from "../providers/acp/sessionStore.js";
 import {
   buildMonthlyBudgets,
+  localDayString,
   parseOptionalFilterText,
   parseOptionalProvider,
   parseUsageRange,
   parseUsageSort,
   parseUsageSortDir,
+  parseUsageTimeZone,
   projectQuotas,
   rangeStartMs,
   resolveAllProviderModes,
@@ -33,6 +35,7 @@ import type {
   UsageBillingMode,
   UsageCostBreakdown,
   UsageCostSource,
+  UsageDailyModelSlice,
   UsageDailyPoint,
   UsageHostRow,
   UsageHostsResponse,
@@ -47,6 +50,7 @@ import type {
   UsageSessionSort,
   UsageSessionsResponse,
   UsageSortDir,
+  UsageTimeZone,
   UsageTokenTotals,
 } from "./types.js";
 
@@ -56,13 +60,38 @@ export {
   parseUsageRange,
   parseUsageSort,
   parseUsageSortDir,
+  parseUsageTimeZone,
   rangeStartMs,
 };
 
 const STALE_SYNC_MS = 5 * 60_000;
+const STALE_PRICING_MS = 24 * 60 * 60_000;
+const MAX_SESSION_ACTIVE_SPAN_MS = 8 * 60 * 60_000;
+const DEFAULT_TZ: UsageTimeZone = { offsetMinutes: 0, tzName: null };
 
-function utcDayString(epochMs: number): string {
-  return new Date(epochMs).toISOString().slice(0, 10);
+function computeActiveMinutes(rows: UsageLedgerRecord[]): number {
+  if (rows.length === 0) return 0;
+  const intervals: Array<[number, number]> = [];
+  let fallbackMinutes = 0;
+  for (const row of rows) {
+    if (row.startedAt !== null && row.lastActivityAt > row.startedAt) {
+      const end = Math.min(row.lastActivityAt, row.startedAt + MAX_SESSION_ACTIVE_SPAN_MS);
+      intervals.push([row.startedAt, Math.max(row.startedAt + 60_000, end)]);
+    } else {
+      fallbackMinutes += Math.max(1, row.turnCount * 0.5);
+    }
+  }
+  intervals.sort((a, b) => a[0] - b[0]);
+  let mergedMs = 0;
+  let curStart = -1;
+  let curEnd = -1;
+  for (const [s, e] of intervals) {
+    if (curStart < 0) { curStart = s; curEnd = e; }
+    else if (s <= curEnd) { if (e > curEnd) curEnd = e; }
+    else { mergedMs += curEnd - curStart; curStart = s; curEnd = e; }
+  }
+  if (curStart >= 0) mergedMs += curEnd - curStart;
+  return Math.max(1, mergedMs / 60_000 + fallbackMinutes);
 }
 
 function aggregateCacheHitRate(rows: UsageLedgerRecord[]): number | null {
@@ -110,6 +139,7 @@ function computeTotals(rows: UsageLedgerRecord[]): UsageTokenTotals {
 
   const nativeRounded = roundUsd(nativeCostUsd);
   const estimatedRounded = roundUsd(estimatedCostUsd);
+  const activeMinutes = computeActiveMinutes(rows);
   return {
     sessionsCount: rows.length,
     turnCount,
@@ -125,31 +155,29 @@ function computeTotals(rows: UsageLedgerRecord[]): UsageTokenTotals {
     totalKnownCostUsd: roundUsd(nativeRounded + estimatedRounded),
     unpricedTokens,
     unpricedSessions,
+    avgRpm: activeMinutes > 0 ? Math.round((turnCount / activeMinutes) * 100) / 100 : 0,
+    avgTpm: activeMinutes > 0 ? Math.round(totalTokens / activeMinutes) : 0,
   };
 }
 
-function buildDailySeries(rows: UsageLedgerRecord[]): UsageDailyPoint[] {
-  const byDay = new Map<string, UsageDailyPoint>();
+function buildDailySeries(rows: UsageLedgerRecord[], offsetMinutes = 0): UsageDailyPoint[] {
+  const byDay = new Map<string, { point: UsageDailyPoint; models: Map<string, UsageDailyModelSlice> }>();
   for (const row of rows) {
-    const dayUtc = utcDayString(row.lastActivityAt);
-    let point = byDay.get(dayUtc);
-    if (!point) {
-      point = {
-        dayUtc,
-        sessionsCount: 0,
-        turnCount: 0,
-        inputTokens: 0,
-        cachedInputTokens: 0,
-        cacheWriteTokens: 0,
-        outputTokens: 0,
-        reasoningTokens: 0,
-        totalTokens: 0,
-        nativeCostUsd: 0,
-        estimatedCostUsd: 0,
-        totalKnownCostUsd: 0,
+    const day = localDayString(row.lastActivityAt, offsetMinutes);
+    let entry = byDay.get(day);
+    if (!entry) {
+      entry = {
+        point: {
+          day, dayUtc: day, sessionsCount: 0, turnCount: 0,
+          inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0,
+          outputTokens: 0, reasoningTokens: 0, totalTokens: 0,
+          nativeCostUsd: 0, estimatedCostUsd: 0, totalKnownCostUsd: 0, byModel: [],
+        },
+        models: new Map(),
       };
-      byDay.set(dayUtc, point);
+      byDay.set(day, entry);
     }
+    const { point, models } = entry;
     point.sessionsCount += 1;
     point.turnCount += row.turnCount;
     point.inputTokens += row.inputTokens;
@@ -158,20 +186,37 @@ function buildDailySeries(rows: UsageLedgerRecord[]): UsageDailyPoint[] {
     point.outputTokens += row.outputTokens;
     point.reasoningTokens += row.reasoningTokens;
     point.totalTokens += row.totalTokens;
+    const rowCost =
+      row.costSource === "native"
+        ? (row.nativeCostUsd ?? 0)
+        : row.costSource === "estimated"
+          ? (row.estimatedCostUsd ?? 0)
+          : 0;
     if (row.costSource === "native") point.nativeCostUsd += row.nativeCostUsd ?? 0;
     if (row.costSource === "estimated") point.estimatedCostUsd += row.estimatedCostUsd ?? 0;
+
+    const modelName = row.model?.trim() || "unknown";
+    const mKey = `${row.provider}\0${modelName}`;
+    const slice = models.get(mKey) ?? { model: modelName, provider: row.provider, tokens: 0, costUsd: 0 };
+    slice.tokens += row.totalTokens;
+    slice.costUsd += rowCost;
+    models.set(mKey, slice);
   }
 
   return [...byDay.values()]
-    .sort((a, b) => a.dayUtc.localeCompare(b.dayUtc))
-    .map((point) => {
+    .sort((a, b) => a.point.day.localeCompare(b.point.day))
+    .map(({ point, models }) => {
       const nativeCostUsd = roundUsd(point.nativeCostUsd);
       const estimatedCostUsd = roundUsd(point.estimatedCostUsd);
+      const byModel = [...models.values()]
+        .map((m) => ({ ...m, costUsd: roundUsd(m.costUsd) }))
+        .sort((a, b) => (b.costUsd !== a.costUsd ? b.costUsd - a.costUsd : b.tokens - a.tokens));
       return {
         ...point,
         nativeCostUsd,
         estimatedCostUsd,
         totalKnownCostUsd: roundUsd(nativeCostUsd + estimatedCostUsd),
+        byModel,
       };
     });
 }
@@ -239,6 +284,7 @@ function projectSessionRow(
     title: sanitizeUsageText(row.title, 160) || row.sessionId,
     workspaceLabel: workspaceLabelFromPath(row.workspacePath),
     model: row.model,
+    models: row.models.length > 0 ? row.models : row.model ? [row.model] : [],
     turnCount: row.turnCount,
     inputTokens: row.inputTokens,
     cachedInputTokens: row.cachedInputTokens,
@@ -272,10 +318,12 @@ export function buildUsageOverview(
     hostId?: string | null;
     provider?: UsageProviderId | null;
     model?: string | null;
+    timezone?: UsageTimeZone;
   },
   now = Date.now(),
 ): UsageOverviewResponse {
-  const sinceMs = rangeStartMs(query.range, now);
+  const timezone = query.timezone ?? DEFAULT_TZ;
+  const sinceMs = rangeStartMs(query.range, now, timezone.offsetMinutes);
   const rows = listLedgerRowsForUser(userId, {
     sinceMs,
     hostId: query.hostId,
@@ -288,12 +336,13 @@ export function buildUsageOverview(
     provider: query.provider,
   });
   const { settings } = getUsageSettings(userId);
+  const { meta: remotePricingMeta } = getRemotePricingCache(userId, settings.remotePricingUrl);
   const billingModes = resolveAllProviderModes(settings, allQuotas);
   const hosts = listHosts(userId);
   const hostsById = new Map(hosts.map((h) => [h.id, h]));
 
   const totals = computeTotals(rows);
-  const daily = buildDailySeries(rows);
+  const daily = buildDailySeries(rows, timezone.offsetMinutes);
   const byModel = buildModelBreakdown(rows);
 
   const byProviderMap = new Map<UsageProviderId, UsageLedgerRecord[]>();
@@ -341,21 +390,25 @@ export function buildUsageOverview(
   };
 
   const syncStats = getUserSyncStats(userId);
+  const pricingFetchedAt = remotePricingMeta.fetchedAt ?? null;
   return {
     range: query.range,
     generatedAt: now,
+    timezone,
     totals,
     daily,
     byModel,
     byProvider,
     byCost,
     quotas: projectQuotas(filteredQuotas, hostsById),
-    budgets: buildMonthlyBudgets(userId, settings, billingModes, now),
+    budgets: buildMonthlyBudgets(userId, settings, billingModes, now, timezone.offsetMinutes),
     syncMeta: {
       lastSyncedAt: syncStats.lastSyncedAt,
       hostsSynced: syncStats.syncedHostIds.size,
       hostsTotal: hosts.length,
       stale: syncStats.lastSyncedAt === null || now - syncStats.lastSyncedAt > STALE_SYNC_MS,
+      pricingFetchedAt,
+      pricingStale: pricingFetchedAt === null || now - pricingFetchedAt > STALE_PRICING_MS,
     },
   };
 }
@@ -364,8 +417,9 @@ export function buildUsageHosts(
   userId: string,
   range: UsageRange,
   now = Date.now(),
+  timezone: UsageTimeZone = DEFAULT_TZ,
 ): UsageHostsResponse {
-  const sinceMs = rangeStartMs(range, now);
+  const sinceMs = rangeStartMs(range, now, timezone.offsetMinutes);
   const rows = listLedgerRowsForUser(userId, { sinceMs });
   const configuredHosts = listHosts(userId);
   const hostsById = new Map(configuredHosts.map((h) => [h.id, h]));
@@ -431,22 +485,14 @@ export function buildUsageHosts(
   return { range, hosts: hostRows };
 }
 
-function compareNullableNumber(
-  a: number | null,
-  b: number | null,
-  dir: 1 | -1,
-): number {
+function compareNullableNumber(a: number | null, b: number | null, dir: 1 | -1): number {
   if (a === null && b === null) return 0;
   if (a === null) return 1;
   if (b === null) return -1;
   return (a - b) * dir;
 }
 
-function compareNullableText(
-  a: string | null,
-  b: string | null,
-  dir: 1 | -1,
-): number {
+function compareNullableText(a: string | null, b: string | null, dir: 1 | -1): number {
   const aVal = a?.trim() || null;
   const bVal = b?.trim() || null;
   if (aVal === null && bVal === null) return 0;
@@ -467,10 +513,11 @@ export function buildUsageSessions(
     sortDir?: UsageSortDir;
     limit: number;
     offset: number;
+    timezone?: UsageTimeZone;
   },
   now = Date.now(),
 ): UsageSessionsResponse {
-  const sinceMs = rangeStartMs(query.range, now);
+  const sinceMs = rangeStartMs(query.range, now, query.timezone?.offsetMinutes ?? 0);
   const rows = listLedgerRowsForUser(userId, {
     sinceMs,
     hostId: query.hostId,

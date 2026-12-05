@@ -790,11 +790,102 @@ test("Codex streaming collector handles >1 MiB rollouts: captures mid-file model
   assert.equal(collected.sessions.length, 1);
   const s = collected.sessions[0]!;
   assert.equal(s.model, "gpt-5.3-codex");
+  assert.deepEqual(s.models, ["gpt-5.2-codex", "gpt-5.3-codex"]);
   assert.equal(s.turnCount, 5);
   assert.equal(s.title, "Build Sub2API remote pricing sync");
   assert.equal(s.startedAt, Date.parse("2026-12-05T09:00:00.000Z"));
   assert.equal(s.lastActivityAt, Date.parse("2026-12-05T09:25:30.000Z"));
   assert.equal(s.lastActivityAt - (s.startedAt ?? 0), (25 * 60 + 30) * 1000);
+});
+
+test("PARSER_VERSION=2 forces rescan of legacy parser_version=1 or NULL-model rows even when mtime/size is unchanged", () => {
+  const rescanHome = path.join(tempRoot, "codex-rescan-v2");
+  const dayDir = path.join(rescanHome, "sessions", "2026", "12", "05");
+  fs.mkdirSync(dayDir, { recursive: true });
+  const sid = "019d2222-3333-7444-8555-666677778888";
+  const filePath = path.join(dayDir, `rollout-2026-12-05-${sid}.jsonl`);
+  fs.writeFileSync(
+    filePath,
+    [
+      JSON.stringify({
+        timestamp: "2026-12-05T10:00:00.000Z",
+        type: "session_meta",
+        payload: { id: sid, cwd: "/repo/legacy-fix", model_slug: "gpt-5.2" },
+      }),
+      JSON.stringify({
+        timestamp: "2026-12-05T10:02:00.000Z",
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: { total_token_usage: { input_tokens: 4_000, cached_input_tokens: 1_000, output_tokens: 500, total_tokens: 4_500 } },
+        },
+      }),
+    ].join("\n") + "\n",
+  );
+  const stat = fs.lstatSync(filePath);
+  const mtimeMs = Math.round(stat.mtimeMs);
+
+  const host = dbMod.insertHost(user.id, "host-rescan-v2", {
+    name: "Rescan Host",
+    kind: "local",
+    codexHome: rescanHome,
+    enabled: true,
+  });
+
+  // Insert legacy parser_version=1 row with model=NULL and matching mtime/size
+  upsertUsageLedgerAndQuotas(
+    user.id,
+    [
+      {
+        hostId: host.id,
+        provider: "codex",
+        sessionId: sid,
+        hostName: host.config.name,
+        workspacePath: "legacy-fix",
+        title: "Legacy unknown session",
+        model: null,
+        models: [],
+        parserVersion: 1,
+        turnCount: 1,
+        inputTokens: 4_000,
+        cachedInputTokens: 1_000,
+        cacheWriteTokens: 0,
+        outputTokens: 500,
+        reasoningTokens: 0,
+        totalTokens: 4_500,
+        nativeCostUsd: null,
+        startedAt: mtimeMs - 60_000,
+        lastActivityAt: mtimeMs,
+        sourceMtimeMs: mtimeMs,
+        sourceSize: stat.size,
+      },
+    ],
+    [],
+    mtimeMs,
+  );
+
+  // Cursor MUST exclude legacy row -> collector rescans despite identical mtime/size
+  const cursorsBefore = getHostSessionCursors(user.id, host.id, "codex");
+  assert.equal(cursorsBefore[sid], undefined);
+
+  const rescan = collectLocalCodexUsage(host, cursorsBefore);
+  assert.equal(rescan.sessions.length, 1);
+  assert.equal(rescan.sessions[0]?.model, "gpt-5.2");
+  assert.deepEqual(rescan.sessions[0]?.models, ["gpt-5.2"]);
+  assert.equal(rescan.sessions[0]?.parserVersion, 2);
+
+  upsertUsageLedgerAndQuotas(user.id, rescan.sessions, rescan.quotas, mtimeMs + 1000);
+  const rowsAfter = listLedgerRowsForUser(user.id, { hostId: host.id });
+  assert.equal(rowsAfter[0]?.model, "gpt-5.2");
+  assert.equal(rowsAfter[0]?.parserVersion, 2);
+  assert.deepEqual(rowsAfter[0]?.models, ["gpt-5.2"]);
+
+  // Subsequent pass now skips unchanged v2 file
+  const cursorsAfter = getHostSessionCursors(user.id, host.id, "codex");
+  assert.deepEqual(cursorsAfter[sid], [mtimeMs, stat.size]);
+  const pass3 = collectLocalCodexUsage(host, cursorsAfter);
+  assert.equal(pass3.sessions.length, 0);
+  assert.equal(pass3.skippedUnchanged, 1);
 });
 
 test.after(() => {

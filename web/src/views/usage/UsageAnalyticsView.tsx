@@ -27,6 +27,7 @@ import { QuotaRemainingBar } from './QuotaRemainingBar';
 import { UsageChartsSection } from './UsageChartsSection';
 import { UsageDrilldownSection } from './UsageDrilldownSection';
 import { UsageSettingsPanel } from './UsageSettingsPanel';
+import { getLocalTimeZoneQuery, maybeAutoSyncUsage } from './usageAutoSync';
 import { providerDisplayName, USAGE_PROVIDERS } from './usageFormat';
 
 const RANGES: readonly UsageRange[] = ['today', '7d', '30d', 'all'];
@@ -93,6 +94,12 @@ export function UsageAnalyticsView({
   const [error, setError] = useState('');
   const [softWarning, setSoftWarning] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(initialSettingsOpen);
+  const [quickAction, setQuickAction] = useState<{
+    mode: 'override' | 'alias';
+    model: string;
+    nonce: number;
+  } | null>(null);
+  const [autoSyncing, setAutoSyncing] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
@@ -108,31 +115,11 @@ export function UsageAnalyticsView({
     setLoading(true);
     try {
       const opts = { signal: controller.signal };
+      const tz = getLocalTimeZoneQuery();
       const [nextOverview, nextHosts, nextSessions] = await Promise.all([
-        api.usageOverview(
-          {
-            range,
-            hostId: hostId || undefined,
-            provider: provider || undefined,
-            model: model || undefined,
-          },
-          opts,
-        ),
-        api.usageHosts({ range }, opts),
-        api.usageSessions(
-          {
-            range,
-            hostId: hostId || undefined,
-            provider: provider || undefined,
-            model: model || undefined,
-            q: search || undefined,
-            sort,
-            sortDir,
-            limit: PAGE_LIMIT,
-            offset,
-          },
-          opts,
-        ),
+        api.usageOverview({ range, hostId: hostId || undefined, provider: provider || undefined, model: model || undefined, ...tz }, opts),
+        api.usageHosts({ range, ...tz }, opts),
+        api.usageSessions({ range, hostId: hostId || undefined, provider: provider || undefined, model: model || undefined, q: search || undefined, sort, sortDir, limit: PAGE_LIMIT, offset, ...tz }, opts),
       ]);
       if (controller.signal.aborted || seq !== requestSeqRef.current) return;
       setOverview(nextOverview);
@@ -164,6 +151,21 @@ export function UsageAnalyticsView({
       abortRef.current?.abort();
     };
   }, [autoLoad, loadData]);
+
+  useEffect(() => {
+    if (!autoLoad || !overview?.syncMeta) return;
+    if (!overview.syncMeta.stale && !overview.syncMeta.pricingStale) return;
+    let active = true;
+    setAutoSyncing(true);
+    void maybeAutoSyncUsage(overview.syncMeta, () => {
+      if (active) void loadData();
+    }).finally(() => {
+      if (active) setAutoSyncing(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [autoLoad, loadData, overview?.syncMeta]);
 
   const handleSync = useCallback(async () => {
     setSyncing(true);
@@ -223,30 +225,14 @@ export function UsageAnalyticsView({
     setOffset(0);
   };
 
-  const rangeLabel = (r: UsageRange): string => {
-    switch (r) {
-      case 'today':
-        return t('usage.range.today');
-      case '7d':
-        return t('usage.range.7d');
-      case '30d':
-        return t('usage.range.30d');
-      case 'all':
-        return t('usage.range.all');
-    }
-  };
+  const rangeLabel = (r: UsageRange): string =>
+    t(r === 'today' ? 'usage.range.today' : r === '7d' ? 'usage.range.7d' : r === '30d' ? 'usage.range.30d' : 'usage.range.all');
 
   const hostRows = hostsData?.hosts ?? [];
   const activeHostsCount = hostRows.filter((row) => row.sessionsCount > 0).length;
-  const totalHostsCount = Math.max(
-    overview?.syncMeta.hostsTotal ?? 0,
-    hostRows.length,
-    configuredHosts.length,
-  );
+  const totalHostsCount = Math.max(overview?.syncMeta.hostsTotal ?? 0, hostRows.length, configuredHosts.length);
   const lastSyncedText = overview?.syncMeta.lastSyncedAt
-    ? t('usage.sync.lastAt', {
-        time: formatRelative(overview.syncMeta.lastSyncedAt) || '—',
-      })
+    ? t('usage.sync.lastAt', { time: formatRelative(overview.syncMeta.lastSyncedAt) || '—' })
     : t('usage.sync.never');
 
   return (
@@ -276,49 +262,17 @@ export function UsageAnalyticsView({
           </div>
 
           <div className="usage-toolbar__filters">
-            <select
-              className="usage-select"
-              aria-label={t('usage.filter.host')}
-              value={hostId}
-              onChange={(event) => {
-                setHostId(event.target.value);
-                setOffset(0);
-              }}
-            >
+            <select className="usage-select" aria-label={t('usage.filter.host')} value={hostId} onChange={(e) => { setHostId(e.target.value); setOffset(0); }}>
               <option value="">{t('usage.filter.hostAll')}</option>
-              {hostOptions.map(([id, name]) => (
-                <option key={id} value={id}>{name}</option>
-              ))}
+              {hostOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
             </select>
-
-            <select
-              className="usage-select"
-              aria-label={t('usage.filter.provider')}
-              value={provider}
-              onChange={(event) => {
-                setProvider(event.target.value as UsageProviderId | '');
-                setOffset(0);
-              }}
-            >
+            <select className="usage-select" aria-label={t('usage.filter.provider')} value={provider} onChange={(e) => { setProvider(e.target.value as UsageProviderId | ''); setOffset(0); }}>
               <option value="">{t('usage.filter.providerAll')}</option>
-              {USAGE_PROVIDERS.map((item) => (
-                <option key={item} value={item}>{providerDisplayName(item)}</option>
-              ))}
+              {USAGE_PROVIDERS.map((item) => <option key={item} value={item}>{providerDisplayName(item)}</option>)}
             </select>
-
-            <select
-              className="usage-select"
-              aria-label={t('usage.filter.model')}
-              value={model}
-              onChange={(event) => {
-                setModel(event.target.value);
-                setOffset(0);
-              }}
-            >
+            <select className="usage-select" aria-label={t('usage.filter.model')} value={model} onChange={(e) => { setModel(e.target.value); setOffset(0); }}>
               <option value="">{t('usage.filter.modelAll')}</option>
-              {modelOptions.map((item) => (
-                <option key={item} value={item}>{item}</option>
-              ))}
+              {modelOptions.map((item) => <option key={item} value={item}>{item}</option>)}
             </select>
 
             {hasFilters ? (
@@ -373,7 +327,12 @@ export function UsageAnalyticsView({
           {overview?.syncMeta.stale ? (
             <span className="canvas-chip canvas-chip--warn">{t('usage.sync.stale')}</span>
           ) : null}
-          {loading && overview ? (
+          {autoSyncing ? (
+            <span className="usage-inline-refresh">
+              <Spinner size={10} />
+              <span>{t('usage.sync.autoSyncing')}</span>
+            </span>
+          ) : loading && overview ? (
             <span className="usage-inline-refresh">
               <Spinner size={10} />
               <span>{t('usage.refreshing')}</span>
@@ -430,6 +389,7 @@ export function UsageAnalyticsView({
         <UsageSettingsPanel
           initialData={initialSettings}
           unpricedModels={unpricedModels}
+          quickAction={quickAction}
           autoLoad={autoLoad}
           onClose={() => setSettingsOpen(false)}
           onSaved={() => {
@@ -448,6 +408,7 @@ export function UsageAnalyticsView({
           <QuotaRemainingBar
             quotas={overview.quotas}
             budgets={overview.budgets}
+            timezone={overview.timezone}
             onOpenSettings={() => setSettingsOpen(true)}
           />
 
@@ -455,6 +416,10 @@ export function UsageAnalyticsView({
             overview={overview}
             activeHostsCount={activeHostsCount}
             totalHostsCount={totalHostsCount}
+            onQuickPriceModel={(targetModel, mode) => {
+              setQuickAction({ mode, model: targetModel, nonce: Date.now() });
+              setSettingsOpen(true);
+            }}
           />
 
           <UsageDrilldownSection

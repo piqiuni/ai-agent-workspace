@@ -7,8 +7,9 @@ import type {
 import { formatRelative } from '../../lib/format';
 import { useT } from '../../i18n/store';
 import {
-  defaultSortDirForColumn, formatDurationMs, formatRatePercent,
-  formatTokensCompact, formatTokensFull, formatUsd, providerDisplayName,
+  defaultSortDirForColumn, formatDurationMs, formatFriendlySessionTitle,
+  formatRatePercent, formatTokensCompact, formatTokensFull, formatUsd,
+  modelSeriesIndex, providerBadgeClass, providerDisplayName,
 } from './usageFormat';
 
 export interface UsageDrilldownSectionProps {
@@ -209,7 +210,7 @@ export function UsageDrilldownSection({
                       <td>
                         <div className="usage-cell-tags">
                           {host.providers.map((provider) => (
-                            <span className="canvas-chip" key={provider}>
+                            <span className={providerBadgeClass(provider)} key={provider}>
                               {providerDisplayName(provider)}
                             </span>
                           ))}
@@ -346,7 +347,14 @@ export function UsageDrilldownSection({
                   const badge = sessionCostBadge(row, t);
                   const canOpen = row.provider !== 'delegation';
                   const durationMs = resolveRowDurationMs(row);
-                  const displayTitle = row.title || t('usage.sessions.untitled');
+                  const titleInfo = formatFriendlySessionTitle(row, t('usage.sessions.untitled'));
+                  const allModels =
+                    row.models && row.models.length > 0
+                      ? row.models
+                      : [row.model || 'unknown'];
+                  const primaryModel = allModels[0]!;
+                  const extraModelsCount = Math.max(0, allModels.length - 1);
+                  const primaryColorIdx = modelSeriesIndex(primaryModel);
                   return (
                     <tr
                       key={`${row.hostId}:${row.provider}:${row.sessionId}`}
@@ -355,8 +363,8 @@ export function UsageDrilldownSection({
                     >
                       <td>
                         <div className="usage-cell-primary">
-                          <span className="usage-session-title" title={displayTitle}>
-                            {displayTitle}
+                          <span className="usage-session-title" title={titleInfo.full}>
+                            {titleInfo.display}
                           </span>
                           {row.workspaceLabel ? (
                             <span className="usage-cell-sub">{row.workspaceLabel}</span>
@@ -366,15 +374,27 @@ export function UsageDrilldownSection({
                       <td>
                         <div className="usage-cell-primary">
                           <span className="usage-host-name">{row.hostName}</span>
-                          <span className="canvas-chip">
+                          <span className={providerBadgeClass(row.provider)}>
                             {providerDisplayName(row.provider)}
                           </span>
                         </div>
                       </td>
                       <td>
-                        <code className="canvas-code usage-model-code" title={row.model || 'unknown'}>
-                          {row.model || 'unknown'}
-                        </code>
+                        <div
+                          className="usage-model-badges"
+                          title={allModels.join(', ')}
+                          data-usage-models-count={allModels.length}
+                        >
+                          <span className="usage-model-pill">
+                            <i className={`usage-legend-dot usage-series-bg--${primaryColorIdx}`} />
+                            <code className="usage-model-code">{primaryModel}</code>
+                          </span>
+                          {extraModelsCount > 0 ? (
+                            <span className="canvas-chip usage-model-more">
+                              {`+${extraModelsCount}`}
+                            </span>
+                          ) : null}
+                        </div>
                       </td>
                       <td className="usage-table__num">
                         {formatTokensFull(row.turnCount)}

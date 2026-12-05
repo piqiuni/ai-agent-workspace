@@ -4,6 +4,7 @@ import { cachedSummary, mapItem, mapThread, readSession } from "../../sessions.j
 import { connectionFor } from "../../hub.js";
 import { isHarnessContextItem } from "../../chatProjection.js";
 import { BoundedCache } from "../../boundedCache.js";
+import { recordSpeedEvent } from "../../usage/speedTracker.js";
 import { hostOr404 } from "./shared.js";
 
 export const sessionStreamRouter = express.Router();
@@ -113,6 +114,7 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
       }
     }
     if (method.startsWith("turn/")) {
+      recordSpeedEvent({ userId: user.id, hostId, hostName: context.host?.config.name ?? hostId, provider: threadId.startsWith("claude:") ? "claude-code" : "codex", sessionId: threadId, model: metaSession?.model, active: method === "turn/started" });
       send("turn", { turnId: String(params.turnId ?? ""), status: method.slice(5) });
       return;
     }
@@ -163,6 +165,7 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
 
     // usage is a side channel: it must not make an unchanged transcript look
     // changed, but a new token_count sample should still reach the UI.
+    recordSpeedEvent({ userId: user.id, hostId, hostName: context.host?.config.name ?? hostId, provider: threadId.startsWith("claude:") ? "claude-code" : "codex", sessionId: threadId, model: result.usage?.model ?? result.session.model, cumulativeOutputTokens: result.usage?.outputTokens ?? null, cumulativeTotalTokens: result.usage?.totalTokens ?? null, active: result.session.status === "running" });
     if (result.usage) {
       const usageSignature = JSON.stringify(result.usage);
       if (usageSignature !== lastUsageSignature) {

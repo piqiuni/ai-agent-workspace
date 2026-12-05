@@ -1,21 +1,27 @@
-import { useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
-  BarChart3,
   Coins,
   Cpu,
+  Database,
+  Gauge,
+  HardDriveUpload,
   Layers,
+  Link2,
   MessageSquare,
-  Server,
 } from 'lucide-react';
 import type { UsageOverviewResponse } from '../../lib/api';
 import { useT } from '../../i18n/store';
+import { UsageStackedChart } from './UsageStackedChart';
 import {
   clampPercent,
   formatRatePercent,
+  formatRpm,
   formatTokensCompact,
   formatTokensFull,
   formatUsd,
+  modelSeriesIndex,
+  providerBadgeClass,
   providerDisplayName,
 } from './usageFormat';
 
@@ -23,23 +29,18 @@ export interface UsageChartsSectionProps {
   overview: UsageOverviewResponse;
   activeHostsCount: number;
   totalHostsCount: number;
+  onQuickPriceModel?: (model: string, mode: 'override' | 'alias') => void;
 }
-
-type TrendMetric = 'tokens' | 'cost';
 
 export function UsageChartsSection({
   overview,
   activeHostsCount,
   totalHostsCount,
+  onQuickPriceModel,
 }: UsageChartsSectionProps) {
   const { t } = useT();
-  const [trendMetric, setTrendMetric] = useState<TrendMetric>('tokens');
   const { totals, byCost, daily, byModel, byProvider } = overview;
 
-  const dailyValues = daily.map((point) =>
-    trendMetric === 'tokens' ? point.totalTokens : point.totalKnownCostUsd,
-  );
-  const dailyMax = Math.max(...dailyValues, 0.0001);
   const totalModelTokens = Math.max(
     1,
     byModel.reduce((acc, row) => acc + row.totalTokens, 0),
@@ -61,7 +62,7 @@ export function UsageChartsSection({
       >
         <article className="usage-kpi-card" data-kpi="sessions">
           <div className="usage-kpi-card__head">
-            <span className="usage-kpi-card__label">{t('usage.kpi.sessions')}</span>
+            <span className="usage-kpi-card__label">{t('usage.kpi.totalCount')}</span>
             <MessageSquare size={14} aria-hidden="true" />
           </div>
           <div className="usage-kpi-card__value">
@@ -70,31 +71,10 @@ export function UsageChartsSection({
           <div className="usage-kpi-card__sub">
             {t('usage.kpi.sessionsSub', { turns: formatTokensFull(totals.turnCount) })}
           </div>
-        </article>
-
-        <article className="usage-kpi-card" data-kpi="tokens">
-          <div className="usage-kpi-card__head">
-            <span className="usage-kpi-card__label">{t('usage.kpi.tokens')}</span>
-            <Cpu size={14} aria-hidden="true" />
-          </div>
-          <div
-            className="usage-kpi-card__value"
-            title={formatTokensFull(totals.totalTokens)}
-          >
-            {formatTokensCompact(totals.totalTokens)}
-          </div>
-          <div className="usage-kpi-card__sub">
-            {totals.cacheHitRate !== null
-              ? t('usage.kpi.cacheHit', {
-                  rate: formatRatePercent(totals.cacheHitRate),
-                })
-              : t('usage.kpi.cacheHitNone')}
-          </div>
           <div className="usage-kpi-card__detail">
-            {t('usage.kpi.tokenDetail', {
-              input: formatTokensCompact(totals.inputTokens),
-              cached: formatTokensCompact(totals.cachedInputTokens),
-              output: formatTokensCompact(totals.outputTokens),
+            {t('usage.kpi.hostsCompact', {
+              active: activeHostsCount,
+              total: totalHostsCount,
             })}
           </div>
         </article>
@@ -141,15 +121,87 @@ export function UsageChartsSection({
           ) : null}
         </article>
 
-        <article className="usage-kpi-card" data-kpi="hosts">
+        <article className="usage-kpi-card" data-kpi="tokens">
           <div className="usage-kpi-card__head">
-            <span className="usage-kpi-card__label">{t('usage.kpi.hosts')}</span>
-            <Server size={14} aria-hidden="true" />
+            <span className="usage-kpi-card__label">{t('usage.kpi.totalTokens')}</span>
+            <Cpu size={14} aria-hidden="true" />
           </div>
-          <div className="usage-kpi-card__value">{activeHostsCount}</div>
+          <div
+            className="usage-kpi-card__value"
+            title={formatTokensFull(totals.totalTokens)}
+          >
+            {formatTokensCompact(totals.totalTokens)}
+          </div>
+          <div className="usage-kpi-card__detail">
+            {t('usage.kpi.tokenDetail', {
+              input: formatTokensCompact(totals.inputTokens),
+              cached: formatTokensCompact(totals.cachedInputTokens),
+              output: formatTokensCompact(totals.outputTokens),
+            })}
+          </div>
+        </article>
+
+        <article className="usage-kpi-card" data-kpi="cache-read">
+          <div className="usage-kpi-card__head">
+            <span className="usage-kpi-card__label">{t('usage.kpi.cacheRead')}</span>
+            <Database size={14} aria-hidden="true" />
+          </div>
+          <div
+            className="usage-kpi-card__value"
+            title={formatTokensFull(totals.cachedInputTokens)}
+          >
+            {formatTokensCompact(totals.cachedInputTokens)}
+          </div>
           <div className="usage-kpi-card__sub">
-            {t('usage.kpi.hostsSub', { total: totalHostsCount })}
+            {totals.cacheHitRate !== null
+              ? t('usage.kpi.cacheHit', {
+                  rate: formatRatePercent(totals.cacheHitRate),
+                })
+              : t('usage.kpi.cacheHitNone')}
           </div>
+        </article>
+
+        <article className="usage-kpi-card" data-kpi="cache-write">
+          <div className="usage-kpi-card__head">
+            <span className="usage-kpi-card__label">{t('usage.kpi.cacheWrite')}</span>
+            <HardDriveUpload size={14} aria-hidden="true" />
+          </div>
+          <div
+            className="usage-kpi-card__value"
+            title={formatTokensFull(totals.cacheWriteTokens)}
+          >
+            {formatTokensCompact(totals.cacheWriteTokens)}
+          </div>
+          <div className="usage-kpi-card__sub">
+            {t('usage.kpi.reasoningSub', {
+              tokens: formatTokensCompact(totals.reasoningTokens),
+            })}
+          </div>
+        </article>
+
+        <article className="usage-kpi-card" data-kpi="avg-rpm">
+          <div className="usage-kpi-card__head">
+            <span className="usage-kpi-card__label">{t('usage.kpi.avgRpm')}</span>
+            <Activity size={14} aria-hidden="true" />
+          </div>
+          <div className="usage-kpi-card__value">
+            {formatRpm(totals.avgRpm)}
+          </div>
+          <div className="usage-kpi-card__sub">{t('usage.kpi.avgRpmUnit')}</div>
+        </article>
+
+        <article className="usage-kpi-card" data-kpi="avg-tpm">
+          <div className="usage-kpi-card__head">
+            <span className="usage-kpi-card__label">{t('usage.kpi.avgTpm')}</span>
+            <Gauge size={14} aria-hidden="true" />
+          </div>
+          <div
+            className="usage-kpi-card__value"
+            title={formatTokensFull(totals.avgTpm ?? 0)}
+          >
+            {formatTokensCompact(totals.avgTpm ?? 0)}
+          </div>
+          <div className="usage-kpi-card__sub">{t('usage.kpi.avgTpmUnit')}</div>
         </article>
       </section>
 
@@ -157,86 +209,12 @@ export function UsageChartsSection({
         className="usage-charts-grid"
         data-testid="usage-charts-section"
       >
-        <article className="canvas-card usage-chart-card usage-chart-card--wide">
-          <header className="canvas-card__head">
-            <div className="canvas-card__title-group">
-              <BarChart3 size={14} aria-hidden="true" />
-              <h2 className="canvas-card__title">{t('usage.chart.dailyTitle')}</h2>
-            </div>
-            <div className="usage-segmented" role="group">
-              <button
-                type="button"
-                className={`usage-segmented__btn${trendMetric === 'tokens' ? ' is-active' : ''}`}
-                aria-pressed={trendMetric === 'tokens'}
-                onClick={() => setTrendMetric('tokens')}
-              >
-                {t('usage.chart.metricTokens')}
-              </button>
-              <button
-                type="button"
-                className={`usage-segmented__btn${trendMetric === 'cost' ? ' is-active' : ''}`}
-                aria-pressed={trendMetric === 'cost'}
-                onClick={() => setTrendMetric('cost')}
-              >
-                {t('usage.chart.metricCost')}
-              </button>
-            </div>
-          </header>
-
-          {daily.length === 0 ? (
-            <p className="canvas-note">{t('usage.chart.dailyEmpty')}</p>
-          ) : (
-            <div className="usage-trend-wrap">
-              <svg
-                className="usage-trend-svg"
-                viewBox={`0 0 ${Math.max(daily.length * 36, 240)} 132`}
-                role="img"
-                aria-label={t('usage.chart.dailyTitle')}
-                preserveAspectRatio="none"
-              >
-                {daily.map((point, index) => {
-                  const raw =
-                    trendMetric === 'tokens'
-                      ? point.totalTokens
-                      : point.totalKnownCostUsd;
-                  const height = Math.max(
-                    raw > 0 ? 4 : 1,
-                    Math.round((raw / dailyMax) * 98),
-                  );
-                  const step = Math.max(daily.length * 36, 240) / daily.length;
-                  const barWidth = Math.max(8, Math.min(24, step - 8));
-                  const x = index * step + (step - barWidth) / 2;
-                  const y = 108 - height;
-                  const formatted =
-                    trendMetric === 'tokens'
-                      ? `${formatTokensFull(point.totalTokens)} tokens`
-                      : formatUsd(point.totalKnownCostUsd);
-                  return (
-                    <g key={point.dayUtc}>
-                      <rect
-                        className="usage-trend-bar"
-                        x={x}
-                        y={y}
-                        width={barWidth}
-                        height={height}
-                        rx={3}
-                      >
-                        <title>{`${point.dayUtc}: ${formatted}`}</title>
-                      </rect>
-                    </g>
-                  );
-                })}
-              </svg>
-              <div className="usage-trend-axis">
-                <span>{daily[0]?.dayUtc ?? ''}</span>
-                {daily.length > 2 ? (
-                  <span>{daily[Math.floor(daily.length / 2)]?.dayUtc ?? ''}</span>
-                ) : null}
-                <span>{daily[daily.length - 1]?.dayUtc ?? ''}</span>
-              </div>
-            </div>
-          )}
-        </article>
+        <UsageStackedChart
+          daily={daily}
+          totalKnownUsd={byCost.totalKnownUsd}
+          totalTokens={totals.totalTokens}
+          timezone={overview.timezone}
+        />
 
         <article className="canvas-card usage-chart-card">
           <header className="canvas-card__head">
@@ -251,12 +229,13 @@ export function UsageChartsSection({
             <p className="canvas-note">{t('usage.chart.modelsEmpty')}</p>
           ) : (
             <div className="usage-dist-list">
-              {byModel.slice(0, 8).map((row) => {
+              {byModel.slice(0, 10).map((row) => {
                 const share = clampPercent((row.totalTokens / totalModelTokens) * 100);
-                const costLabel =
-                  row.costSource === 'unpriced'
-                    ? t('usage.costSource.unpriced')
-                    : formatUsd(row.totalKnownCostUsd);
+                const colorIdx = modelSeriesIndex(row.model);
+                const isUnpriced = row.costSource === 'unpriced';
+                const costLabel = isUnpriced
+                  ? t('usage.costSource.unpriced')
+                  : formatUsd(row.totalKnownCostUsd);
                 return (
                   <div
                     className="usage-dist-row"
@@ -264,7 +243,8 @@ export function UsageChartsSection({
                   >
                     <div className="usage-dist-row__head">
                       <span className="usage-dist-row__name" title={row.model}>
-                        {row.model}
+                        <i className={`usage-legend-dot usage-series-bg--${colorIdx}`} />
+                        <span>{row.model}</span>
                       </span>
                       <span className="usage-dist-row__meta">
                         {formatTokensCompact(row.totalTokens)} · {costLabel}
@@ -272,24 +252,51 @@ export function UsageChartsSection({
                     </div>
                     <div className="usage-meter">
                       <div
-                        className="usage-meter__fill"
+                        className={`usage-meter__fill usage-series-bg--${colorIdx}`}
                         style={{ width: `${share}%` }}
                       />
                     </div>
                     <div className="usage-dist-row__foot">
-                      <span>
-                        {providerDisplayName(row.provider)} ·{' '}
-                        {t('usage.chart.modelsSessions', {
-                          count: row.sessionsCount,
-                        })}
+                      <span className="usage-dist-row__badges">
+                        <span className={providerBadgeClass(row.provider)}>
+                          {providerDisplayName(row.provider)}
+                        </span>
+                        <span>
+                          {t('usage.chart.modelsSessions', {
+                            count: row.sessionsCount,
+                          })}
+                        </span>
                       </span>
-                      <span>
-                        {row.cacheHitRate !== null
-                          ? t('usage.kpi.cacheHit', {
-                              rate: formatRatePercent(row.cacheHitRate),
-                            })
-                          : ''}
-                      </span>
+                      {isUnpriced && row.model !== 'unknown' && onQuickPriceModel ? (
+                        <span
+                          className="usage-dist-row__quick"
+                          data-unpriced-card-model={row.model}
+                        >
+                          <button
+                            type="button"
+                            className="button button--small button--ghost"
+                            onClick={() => onQuickPriceModel(row.model, 'override')}
+                          >
+                            {t('usage.settings.quickOverride')}
+                          </button>
+                          <button
+                            type="button"
+                            className="button button--small button--ghost"
+                            onClick={() => onQuickPriceModel(row.model, 'alias')}
+                          >
+                            <Link2 size={10} aria-hidden="true" />
+                            <span>{t('usage.settings.quickAlias')}</span>
+                          </button>
+                        </span>
+                      ) : (
+                        <span>
+                          {row.cacheHitRate !== null
+                            ? t('usage.kpi.cacheHit', {
+                                rate: formatRatePercent(row.cacheHitRate),
+                              })
+                            : ''}
+                        </span>
+                      )}
                     </div>
                   </div>
                 );
@@ -319,7 +326,7 @@ export function UsageChartsSection({
                 return (
                   <div className="usage-dist-row" key={row.provider}>
                     <div className="usage-dist-row__head">
-                      <span className="usage-dist-row__name">
+                      <span className={providerBadgeClass(row.provider)}>
                         {providerDisplayName(row.provider)}
                       </span>
                       <span className="usage-dist-row__meta">
@@ -329,7 +336,7 @@ export function UsageChartsSection({
                     </div>
                     <div className="usage-meter">
                       <div
-                        className="usage-meter__fill"
+                        className={`usage-meter__fill usage-provider-fill--${row.provider}`}
                         style={{ width: `${share}%` }}
                       />
                     </div>

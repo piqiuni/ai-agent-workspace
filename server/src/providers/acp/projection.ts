@@ -22,6 +22,7 @@ import {
   type AcpSessionState,
   type AcpTurnState,
 } from "./sessionStore.js";
+import { recordSpeedEvent } from "../../usage/speedTracker.js";
 
 export function sessionSummary(state: AcpSessionState): SessionSummary {
   return {
@@ -82,6 +83,7 @@ export function updateStatus(state: AcpSessionState, status: SessionStatus): voi
   if (state.status === status) return;
   state.status = status;
   state.updatedAt = Date.now();
+  recordSpeedEvent({ userId: state.userId, hostId: state.hostId, hostName: state.hostName, provider: "agy", sessionId: state.canonicalId, active: status === "running" });
   notify(state, "status", { threadId: state.canonicalId, status });
 }
 
@@ -234,6 +236,7 @@ export function applyUsage(
     updatedAt: Date.now(),
   };
   state.updatedAt = Date.now();
+  recordSpeedEvent({ userId: state.userId, hostId: state.hostId, hostName: state.hostName, provider: "agy", sessionId: state.canonicalId, cumulativeTotalTokens: state.usage.used, active: state.status === "running" });
   notify(state, "usage", state.usage);
 }
 

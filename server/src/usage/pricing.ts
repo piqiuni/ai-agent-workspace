@@ -70,32 +70,21 @@ const BUILTIN_PRICE_MAP = new Map<string, UsageModelPrice>(
 );
 
 export function defaultUsageBudgetLimit(): UsageBudgetLimit {
-  return {
-    monthlyUsdLimit: null,
-    monthlyTokenLimit: null,
-    warnThresholdPercent: 80,
-  };
+  return { monthlyUsdLimit: null, monthlyTokenLimit: null, warnThresholdPercent: 80 };
 }
 
 export function defaultUsageUserSettings(): UsageUserSettings {
   return {
     pricingOverrides: {},
     providerModes: {},
-    budgets: {
-      global: defaultUsageBudgetLimit(),
-      byProvider: {},
-    },
+    budgets: { global: defaultUsageBudgetLimit(), byProvider: {} },
     remotePricingUrl: null,
     modelAliases: {},
   };
 }
 
 export function cloneDefaultPricingCatalog(): UsagePricingCatalogEntry[] {
-  return DEFAULT_PRICING_CATALOG.map((entry) => ({
-    model: entry.model,
-    provider: entry.provider,
-    price: { ...entry.price },
-  }));
+  return DEFAULT_PRICING_CATALOG.map((e) => ({ model: e.model, provider: e.provider, price: { ...e.price } }));
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -354,15 +343,50 @@ function normalizePriceEntries(
   return map;
 }
 
+const DEPLOY_SUFFIX_RE =
+  /(?:[-_\s]+(?:self[-_\s]*deploy(?:ed)?|local|proxy|relay|vllm|ollama|sglang|latest))+$/i;
+const DATE_SUFFIX_RE = /[-_@](?:20\d{6}|20\d{2}-\d{2}-\d{2})$/;
+const MODEL_PROVIDER_PREFIX_RE =
+  /^(?:openai|anthropic|google|gemini|deepseek|xai|openrouter|azure|bedrock|vertex_ai|mistral|groq)\//i;
+
+export function normalizeModelCandidates(rawModel: string): string[] {
+  const base = rawModel.trim().toLowerCase();
+  if (!base) return [];
+  const seen = new Set<string>([base]);
+  const add = (v: string): void => {
+    const cleaned = v.trim().replace(/^[-_]+|[-_]+$/g, "");
+    if (cleaned) seen.add(cleaned);
+  };
+  const strippedPrefix = base.replace(MODEL_PROVIDER_PREFIX_RE, "");
+  add(strippedPrefix);
+  for (const seed of [...seen]) {
+    const hyphenated = seed.replace(/[\s_]+/g, "-").replace(/-+/g, "-");
+    add(hyphenated);
+    const splitDigitWord = hyphenated.replace(/(\d)([a-z]{3,})/g, "$1-$2");
+    add(splitDigitWord);
+    const noDeploy = splitDigitWord.replace(DEPLOY_SUFFIX_RE, "");
+    add(noDeploy);
+    add(hyphenated.replace(DEPLOY_SUFFIX_RE, ""));
+    add(noDeploy.replace(DATE_SUFFIX_RE, ""));
+    add(hyphenated.replace(DATE_SUFFIX_RE, ""));
+  }
+  return [...seen];
+}
+
 function matchPriceMap(
   normalizedModel: string,
   map: Map<string, UsageModelPrice>,
 ): { key: string; price: UsageModelPrice } | null {
   if (map.size === 0) return null;
-  const exact = map.get(normalizedModel);
-  if (exact) return { key: normalizedModel, price: { ...exact } };
-  const prefix = longestPrefixMatch(normalizedModel, map.entries());
-  return prefix ? { key: prefix.key, price: { ...prefix.price } } : null;
+  for (const candidate of normalizeModelCandidates(normalizedModel)) {
+    const exact = map.get(candidate);
+    if (exact) return { key: candidate, price: { ...exact } };
+  }
+  for (const candidate of normalizeModelCandidates(normalizedModel)) {
+    const prefix = longestPrefixMatch(candidate, map.entries());
+    if (prefix) return { key: prefix.key, price: { ...prefix.price } };
+  }
+  return null;
 }
 
 function matchAliasTarget(
@@ -370,15 +394,20 @@ function matchAliasTarget(
   aliases: Map<string, string>,
 ): { aliasKey: string; target: string } | null {
   if (aliases.size === 0) return null;
-  const exact = aliases.get(normalizedModel);
-  if (exact) return { aliasKey: normalizedModel, target: exact };
+  const candidates = normalizeModelCandidates(normalizedModel);
+  for (const candidate of candidates) {
+    const exact = aliases.get(candidate);
+    if (exact) return { aliasKey: candidate, target: exact };
+  }
   let bestKey: string | null = null;
   let bestTarget: string | null = null;
-  for (const [key, target] of aliases.entries()) {
-    if (!prefixMatchesModel(normalizedModel, key)) continue;
-    if (bestKey === null || key.length > bestKey.length) {
-      bestKey = key;
-      bestTarget = target;
+  for (const candidate of candidates) {
+    for (const [key, target] of aliases.entries()) {
+      if (!prefixMatchesModel(candidate, key)) continue;
+      if (bestKey === null || key.length > bestKey.length) {
+        bestKey = key;
+        bestTarget = target;
+      }
     }
   }
   return bestKey && bestTarget ? { aliasKey: bestKey, target: bestTarget } : null;

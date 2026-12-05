@@ -22,10 +22,16 @@ import {
   type UsageRange,
   type UsageSessionSort,
   type UsageSortDir,
+  type UsageTimeZone,
   type UsageUserSettings,
 } from "./types.js";
 
 const DAY_MS = 86_400_000;
+const ALWAYS_BUDGET_PROVIDERS: readonly UsageProviderId[] = [
+  "codex",
+  "claude-code",
+  "agy",
+];
 const RANGE_SET = new Set<string>(USAGE_RANGES);
 const SORT_SET = new Set<string>(USAGE_SESSION_SORTS);
 const SORT_DIR_SET = new Set<string>(USAGE_SORT_DIRS);
@@ -78,22 +84,67 @@ export function parseOptionalFilterText(raw: unknown): string | null {
   return trimmed.length > 0 ? trimmed.slice(0, 128) : null;
 }
 
-export function rangeStartMs(range: UsageRange, now: number): number | null {
-  if (range === "all") return null;
-  const d = new Date(now);
-  const todayUtc = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
-  if (range === "today") return todayUtc;
-  if (range === "7d") return todayUtc - 6 * DAY_MS;
-  return todayUtc - 29 * DAY_MS;
+export function parseUsageTimeZone(
+  rawOffset: unknown,
+  rawName: unknown,
+): UsageTimeZone {
+  let offsetMinutes = 0;
+  if (rawOffset !== undefined && rawOffset !== null && rawOffset !== "") {
+    const str = String(rawOffset).trim();
+    if (!/^-?\d+$/.test(str)) {
+      throw new UsageApiError(
+        400,
+        "invalid_timezone",
+        "tzOffsetMinutes must be an integer between -720 and 840",
+      );
+    }
+    const parsed = Number.parseInt(str, 10);
+    if (!Number.isSafeInteger(parsed) || parsed < -720 || parsed > 840) {
+      throw new UsageApiError(
+        400,
+        "invalid_timezone",
+        "tzOffsetMinutes must be an integer between -720 and 840",
+      );
+    }
+    offsetMinutes = parsed;
+  }
+  const tzName =
+    typeof rawName === "string" && rawName.trim()
+      ? sanitizeUsageText(rawName.trim(), 64) || null
+      : null;
+  return { offsetMinutes, tzName };
 }
 
-function utcMonthBounds(now: number): { monthUtc: string; startMs: number } {
-  const d = new Date(now);
+export function localDayString(epochMs: number, offsetMinutes = 0): string {
+  return new Date(epochMs + offsetMinutes * 60_000).toISOString().slice(0, 10);
+}
+
+export function rangeStartMs(
+  range: UsageRange,
+  now: number,
+  offsetMinutes = 0,
+): number | null {
+  if (range === "all") return null;
+  const offsetMs = offsetMinutes * 60_000;
+  const d = new Date(now + offsetMs);
+  const todayStart =
+    Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - offsetMs;
+  if (range === "today") return todayStart;
+  if (range === "7d") return todayStart - 6 * DAY_MS;
+  return todayStart - 29 * DAY_MS;
+}
+
+export function localMonthBounds(
+  now: number,
+  offsetMinutes = 0,
+): { month: string; startMs: number } {
+  const offsetMs = offsetMinutes * 60_000;
+  const d = new Date(now + offsetMs);
   const year = d.getUTCFullYear();
-  const month = d.getUTCMonth();
-  const startMs = Date.UTC(year, month, 1);
-  const monthUtc = `${year}-${String(month + 1).padStart(2, "0")}`;
-  return { monthUtc, startMs };
+  const monthIdx = d.getUTCMonth();
+  const startMs = Date.UTC(year, monthIdx, 1) - offsetMs;
+  const month = `${year}-${String(monthIdx + 1).padStart(2, "0")}`;
+  return { month, startMs };
 }
 
 function roundPercent(value: number): number {
@@ -172,7 +223,7 @@ export function resolveAllProviderModes(
 
 function buildBudgetStatus(
   scope: "global" | UsageProviderId,
-  monthUtc: string,
+  month: string,
   billingMode: UsageBillingMode | "mixed",
   limit: UsageBudgetLimit,
   usedUsd: number,
@@ -208,7 +259,8 @@ function buildBudgetStatus(
   return {
     source: "user-budget",
     scope,
-    monthUtc,
+    month,
+    monthUtc: month,
     billingMode,
     monthlyUsdLimit: limit.monthlyUsdLimit,
     monthlyTokenLimit: limit.monthlyTokenLimit,
@@ -228,8 +280,9 @@ export function buildMonthlyBudgets(
   settings: UsageUserSettings,
   billingModes: Map<UsageProviderId, UsageBillingMode>,
   now: number,
+  offsetMinutes = 0,
 ): UsageBudgetStatus[] {
-  const { monthUtc, startMs } = utcMonthBounds(now);
+  const { month, startMs } = localMonthBounds(now, offsetMinutes);
   const monthlyRows = listLedgerRowsForUser(userId, { sinceMs: startMs });
 
   let globalUsd = 0;
@@ -256,18 +309,19 @@ export function buildMonthlyBudgets(
     activeModes.size > 1 ? "mixed" : ([...activeModes][0] ?? "api");
 
   const budgets: UsageBudgetStatus[] = [
-    buildBudgetStatus("global", monthUtc, globalMode, settings.budgets.global, globalUsd, globalTokens),
+    buildBudgetStatus("global", month, globalMode, settings.budgets.global, globalUsd, globalTokens),
   ];
 
+  const alwaysIncluded = new Set<UsageProviderId>(ALWAYS_BUDGET_PROVIDERS);
   for (const provider of USAGE_PROVIDERS) {
     const configured = settings.budgets.byProvider[provider];
     const usedUsd = usdByProvider.get(provider) ?? 0;
     const usedTokens = tokensByProvider.get(provider) ?? 0;
-    if (!configured && usedTokens <= 0 && usedUsd <= 0) continue;
+    if (!alwaysIncluded.has(provider) && !configured && usedTokens <= 0 && usedUsd <= 0) continue;
     budgets.push(
       buildBudgetStatus(
         provider,
-        monthUtc,
+        month,
         billingModes.get(provider) ?? "api",
         configured ?? defaultUsageBudgetLimit(),
         usedUsd,

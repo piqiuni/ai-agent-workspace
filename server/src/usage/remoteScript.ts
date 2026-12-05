@@ -76,10 +76,14 @@ def extract_codex_model(rec, pl):
     collab = pl.get("collaboration_mode") if isinstance(pl.get("collaboration_mode"), dict) else {}
     csettings = collab.get("settings") if isinstance(collab.get("settings"), dict) else {}
     usage = pl.get("usage") if isinstance(pl.get("usage"), dict) else {}
+    cfg = pl.get("config") if isinstance(pl.get("config"), dict) else {}
+    resp = pl.get("response") if isinstance(pl.get("response"), dict) else {}
     for cand in (
-        pl.get("model"), pl.get("model_name"), info.get("model"), info.get("model_name"),
+        pl.get("model"), pl.get("model_name"), pl.get("model_slug"), pl.get("default_model"),
+        info.get("model"), info.get("model_name"), info.get("model_slug"),
         settings.get("model"), tsettings.get("model"), csettings.get("model"),
-        usage.get("model"), rec.get("model"), rec.get("model_name"),
+        usage.get("model"), cfg.get("model"), resp.get("model"),
+        rec.get("model"), rec.get("model_name"), rec.get("model_slug"),
     ):
         m = valid_model(cand)
         if m:
@@ -107,6 +111,7 @@ def parse_codex_file(fpath, fname, mtime_ms, size):
     explicit_title = ""
     user_title = ""
     cwd = model = rate_limits = None
+    observed_models = []
     started = last_act = None
     task_started = task_complete = user_msgs = 0
     in_t = cached_t = write_t = out_t = reason_t = tot_t = 0
@@ -131,9 +136,11 @@ def parse_codex_file(fpath, fname, mtime_ms, size):
         pl = rec.get("payload")
         rt = str(rec.get("type") or "")
         if not isinstance(pl, dict):
-            dm = valid_model(rec.get("model") or rec.get("model_name"))
+            dm = valid_model(rec.get("model") or rec.get("model_name") or rec.get("model_slug"))
             if dm:
                 model = dm
+                if dm not in observed_models:
+                    observed_models.append(dm)
             if rt == "task_started":
                 task_started += 1
             elif rt == "task_complete":
@@ -146,6 +153,8 @@ def parse_codex_file(fpath, fname, mtime_ms, size):
         dm = extract_codex_model(rec, pl)
         if dm:
             model = dm
+            if dm not in observed_models:
+                observed_models.append(dm)
         pt = str(pl.get("type") or "")
         if rt == "session_meta" or pt == "session_meta":
             if isinstance(pl.get("id"), str) and pl["id"].strip():
@@ -221,7 +230,7 @@ def parse_codex_file(fpath, fname, mtime_ms, size):
     if tot_t > 0 or in_t > 0 or out_t > 0:
         session = {
             "provider": "codex", "sessionId": sid, "title": explicit_title or user_title or "Codex session",
-            "workspaceLabel": ws_label(cwd), "model": model,
+            "workspaceLabel": ws_label(cwd), "model": model, "models": observed_models,
             "turnCount": turns,
             "inputTokens": in_t, "cachedInputTokens": cached_t, "cacheWriteTokens": write_t,
             "outputTokens": out_t, "reasoningTokens": reason_t, "totalTokens": max(tot_t, in_t + out_t),
@@ -233,6 +242,7 @@ def parse_codex_file(fpath, fname, mtime_ms, size):
 def parse_claude_file(fpath, native_id, mtime_ms, size):
     by_msg = {}
     model = cwd = None
+    observed_models = []
     title = ""
     started = last_act = None
     user_turns = 0
@@ -269,6 +279,8 @@ def parse_claude_file(fpath, native_id, mtime_ms, size):
                 continue
             if isinstance(msg.get("model"), str) and msg["model"].strip():
                 model = msg["model"].strip()
+                if model not in observed_models:
+                    observed_models.append(model)
             usage = msg.get("usage") if isinstance(msg.get("usage"), dict) else None
             if not usage:
                 continue
@@ -292,7 +304,7 @@ def parse_claude_file(fpath, native_id, mtime_ms, size):
         return None
     return {
         "provider": "claude-code", "sessionId": "claude:" + native_id,
-        "title": title or "Claude Code session", "workspaceLabel": ws_label(cwd), "model": model,
+        "title": title or "Claude Code session", "workspaceLabel": ws_label(cwd), "model": model, "models": observed_models,
         "turnCount": max(user_turns, len(by_msg)),
         "inputTokens": in_t, "cachedInputTokens": cached_t, "cacheWriteTokens": write_t,
         "outputTokens": out_t, "reasoningTokens": 0, "totalTokens": tot_t,

@@ -10,6 +10,7 @@ import {
   SquareTerminal,
 } from 'lucide-react';
 import { IconButton } from './ui';
+import { AgentSpeedPill } from './AgentSpeedPill';
 import { useT } from '../i18n/store';
 
 export type InspectorMode = 'changes' | 'terminal' | 'preview' | 'worker';
@@ -95,6 +96,7 @@ export function WorkspaceHeader({
         <span className="workspace-header__name">{title}</span>
       </div>
       <div className="workspace-header__actions" data-tauri-drag-region="false">
+        <AgentSpeedPill />
         {sessionActions}
         <div
           className="inspector-switch"
