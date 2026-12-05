@@ -4,6 +4,8 @@ import type {
   UsageHostsResponse,
   UsageOverviewQuery,
   UsageOverviewResponse,
+  UsagePricingRefreshRequest,
+  UsagePricingRefreshResponse,
   UsageSessionDetailResponse,
   UsageSessionsQuery,
   UsageSessionsResponse,
@@ -39,6 +41,7 @@ function buildSessionsPath(query: UsageSessionsQuery = {}): string {
   if (query.model) params.set('model', query.model);
   if (query.q && query.q.trim()) params.set('q', query.q.trim());
   if (query.sort) params.set('sort', query.sort);
+  if (query.sortDir) params.set('sortDir', query.sortDir);
   if (typeof query.limit === 'number' && Number.isFinite(query.limit)) {
     params.set('limit', String(Math.max(1, Math.min(200, Math.floor(query.limit)))));
   }
@@ -54,12 +57,21 @@ function buildSessionsPath(query: UsageSessionsQuery = {}): string {
  * and pricing/budget settings API client.
  */
 export const usageApi = {
-  usageOverview: (query: UsageOverviewQuery = {}) =>
-    request<UsageOverviewResponse>(buildOverviewPath(query)),
-  usageHosts: (query: UsageHostsQuery = {}) =>
-    request<UsageHostsResponse>(buildHostsPath(query)),
-  usageSessions: (query: UsageSessionsQuery = {}) =>
-    request<UsageSessionsResponse>(buildSessionsPath(query)),
+  usageOverview: (query: UsageOverviewQuery = {}, options?: { signal?: AbortSignal }) =>
+    request<UsageOverviewResponse>(
+      buildOverviewPath(query),
+      options?.signal ? { signal: options.signal } : undefined,
+    ),
+  usageHosts: (query: UsageHostsQuery = {}, options?: { signal?: AbortSignal }) =>
+    request<UsageHostsResponse>(
+      buildHostsPath(query),
+      options?.signal ? { signal: options.signal } : undefined,
+    ),
+  usageSessions: (query: UsageSessionsQuery = {}, options?: { signal?: AbortSignal }) =>
+    request<UsageSessionsResponse>(
+      buildSessionsPath(query),
+      options?.signal ? { signal: options.signal } : undefined,
+    ),
   usageSessionDetail: (hostId: string, sessionId: string) =>
     request<UsageSessionDetailResponse>(
       `/usage/session/${encodeURIComponent(hostId)}/${encodeURIComponent(sessionId)}`,
@@ -73,4 +85,6 @@ export const usageApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(settings),
     }),
+  refreshUsagePricing: (payload: UsagePricingRefreshRequest = {}) =>
+    request<UsagePricingRefreshResponse>('/usage/pricing/refresh', jsonBody(payload)),
 };

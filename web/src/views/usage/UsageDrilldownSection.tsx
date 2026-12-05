@@ -1,17 +1,14 @@
-import { ArrowUpRight, Search, Server, Table2, X } from 'lucide-react';
+import {
+  ArrowDown, ArrowUp, ArrowUpDown, ArrowUpRight, Search, Server, Table2, X,
+} from 'lucide-react';
 import type {
-  UsageHostRow,
-  UsageSessionRow,
-  UsageSessionsSort,
+  UsageHostRow, UsageSessionRow, UsageSessionsSort, UsageSortDir,
 } from '../../lib/api';
 import { formatRelative } from '../../lib/format';
 import { useT } from '../../i18n/store';
 import {
-  formatRatePercent,
-  formatTokensCompact,
-  formatTokensFull,
-  formatUsd,
-  providerDisplayName,
+  defaultSortDirForColumn, formatDurationMs, formatRatePercent,
+  formatTokensCompact, formatTokensFull, formatUsd, providerDisplayName,
 } from './usageFormat';
 
 export interface UsageDrilldownSectionProps {
@@ -23,7 +20,8 @@ export interface UsageDrilldownSectionProps {
   search: string;
   onSearchChange: (value: string) => void;
   sort: UsageSessionsSort;
-  onSortChange: (sort: UsageSessionsSort) => void;
+  sortDir: UsageSortDir;
+  onSortChange: (sort: UsageSessionsSort, sortDir: UsageSortDir) => void;
   offset: number;
   limit: number;
   onOffsetChange: (offset: number) => void;
@@ -58,6 +56,43 @@ function sessionCostBadge(
   };
 }
 
+interface SortHeaderSpec {
+  key: UsageSessionsSort;
+  labelKey:
+    | 'usage.sessions.colSession'
+    | 'usage.sessions.colHostProvider'
+    | 'usage.sessions.colModel'
+    | 'usage.sessions.colTurns'
+    | 'usage.sessions.colDuration'
+    | 'usage.sessions.colTokens'
+    | 'usage.sessions.colCacheHit'
+    | 'usage.sessions.colCost'
+    | 'usage.sessions.colUpdated';
+  numeric?: boolean;
+}
+
+const SESSION_SORT_COLUMNS: readonly SortHeaderSpec[] = [
+  { key: 'title', labelKey: 'usage.sessions.colSession' },
+  { key: 'host', labelKey: 'usage.sessions.colHostProvider' },
+  { key: 'model', labelKey: 'usage.sessions.colModel' },
+  { key: 'turns', labelKey: 'usage.sessions.colTurns', numeric: true },
+  { key: 'duration', labelKey: 'usage.sessions.colDuration', numeric: true },
+  { key: 'tokens', labelKey: 'usage.sessions.colTokens', numeric: true },
+  { key: 'cacheHit', labelKey: 'usage.sessions.colCacheHit', numeric: true },
+  { key: 'cost', labelKey: 'usage.sessions.colCost', numeric: true },
+  { key: 'recent', labelKey: 'usage.sessions.colUpdated' },
+];
+
+function resolveRowDurationMs(row: UsageSessionRow): number | null {
+  if (typeof row.durationMs === 'number' && Number.isFinite(row.durationMs)) {
+    return Math.max(0, row.durationMs);
+  }
+  if (row.startedAt !== null && Number.isFinite(row.startedAt)) {
+    return Math.max(0, row.lastActivityAt - row.startedAt);
+  }
+  return null;
+}
+
 export function UsageDrilldownSection({
   hosts,
   selectedHostId,
@@ -67,6 +102,7 @@ export function UsageDrilldownSection({
   search,
   onSearchChange,
   sort,
+  sortDir,
   onSortChange,
   offset,
   limit,
@@ -79,6 +115,14 @@ export function UsageDrilldownSection({
   const pageEnd = Math.min(sessionsTotal, offset + sessions.length);
   const hasPrev = offset > 0;
   const hasNext = offset + limit < sessionsTotal;
+
+  const handleColumnSort = (column: UsageSessionsSort) => {
+    if (sort === column) {
+      onSortChange(column, sortDir === 'asc' ? 'desc' : 'asc');
+      return;
+    }
+    onSortChange(column, defaultSortDirForColumn(column));
+  };
 
   return (
     <div className="usage-drilldown-stack">
@@ -232,30 +276,68 @@ export function UsageDrilldownSection({
             className="usage-select"
             aria-label={t('usage.sessions.sortLabel')}
             value={sort}
-            onChange={(event) =>
-              onSortChange(event.target.value as UsageSessionsSort)
-            }
+            onChange={(event) => {
+              const nextSort = event.target.value as UsageSessionsSort;
+              onSortChange(nextSort, defaultSortDirForColumn(nextSort));
+            }}
           >
             <option value="recent">{t('usage.sessions.sortRecent')}</option>
             <option value="cost">{t('usage.sessions.sortCost')}</option>
             <option value="tokens">{t('usage.sessions.sortTokens')}</option>
             <option value="cacheHit">{t('usage.sessions.sortCacheHit')}</option>
+            <option value="turns">{t('usage.sessions.sortTurns')}</option>
+            <option value="duration">{t('usage.sessions.sortDuration')}</option>
+            <option value="model">{t('usage.sessions.sortModel')}</option>
+            <option value="host">{t('usage.sessions.sortHost')}</option>
+            <option value="title">{t('usage.sessions.sortTitle')}</option>
           </select>
+
+            <button
+              type="button"
+              className="button button--small button--ghost"
+              data-testid="usage-sort-dir-toggle"
+              aria-label={sortDir === 'asc' ? t('usage.sessions.sortDirAsc') : t('usage.sessions.sortDirDesc')}
+              onClick={() => onSortChange(sort, sortDir === 'asc' ? 'desc' : 'asc')}
+            >
+              {sortDir === 'asc' ? <ArrowUp size={12} aria-hidden="true" /> : <ArrowDown size={12} aria-hidden="true" />}
+              <span>{sortDir === 'asc' ? t('usage.sessions.sortDirAsc') : t('usage.sessions.sortDirDesc')}</span>
+            </button>
         </div>
 
         {sessions.length === 0 ? (
           <p className="canvas-note">{t('usage.sessions.empty')}</p>
         ) : (
           <div className="usage-table-scroll">
-            <table className="usage-table">
+            <table className="usage-table usage-table--sessions">
               <thead>
                 <tr>
-                  <th>{t('usage.sessions.colSession')}</th>
-                  <th>{t('usage.sessions.colProviderModel')}</th>
-                  <th className="usage-table__num">{t('usage.sessions.colTurns')}</th>
-                  <th className="usage-table__num">{t('usage.sessions.colTokens')}</th>
-                  <th className="usage-table__num">{t('usage.sessions.colCost')}</th>
-                  <th>{t('usage.sessions.colUpdated')}</th>
+                  {SESSION_SORT_COLUMNS.map((col) => {
+                  const active = sort === col.key;
+                  const label = t(col.labelKey);
+                  const ariaSort = active ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none';
+                  return (
+                    <th
+                      key={col.key}
+                      className={col.numeric ? 'usage-table__num' : undefined}
+                      aria-sort={ariaSort}
+                    >
+                      <button
+                        type="button"
+                        className={`usage-sort-btn${col.numeric ? ' usage-sort-btn--num' : ''}${active ? ' is-active' : ''}`}
+                        data-usage-sort-col={col.key}
+                        title={t('usage.sessions.sortColumnHint', { column: label })}
+                        onClick={() => handleColumnSort(col.key)}
+                      >
+                        <span>{label}</span>
+                        {active
+                          ? sortDir === 'asc'
+                            ? <ArrowUp size={11} aria-hidden="true" />
+                            : <ArrowDown size={11} aria-hidden="true" />
+                          : <ArrowUpDown size={11} aria-hidden="true" className="usage-sort-btn__idle" />}
+                      </button>
+                    </th>
+                  );
+                  })}
                   <th>{t('usage.sessions.colAction')}</th>
                 </tr>
               </thead>
@@ -263,6 +345,8 @@ export function UsageDrilldownSection({
                 {sessions.map((row) => {
                   const badge = sessionCostBadge(row, t);
                   const canOpen = row.provider !== 'delegation';
+                  const durationMs = resolveRowDurationMs(row);
+                  const displayTitle = row.title || t('usage.sessions.untitled');
                   return (
                     <tr
                       key={`${row.hostId}:${row.provider}:${row.sessionId}`}
@@ -271,27 +355,32 @@ export function UsageDrilldownSection({
                     >
                       <td>
                         <div className="usage-cell-primary">
-                          <span className="usage-session-title">
-                            {row.title || t('usage.sessions.untitled')}
+                          <span className="usage-session-title" title={displayTitle}>
+                            {displayTitle}
                           </span>
-                          <span className="usage-cell-sub">
-                            {row.hostName}
-                            {row.workspaceLabel ? ` · ${row.workspaceLabel}` : ''}
-                          </span>
+                          {row.workspaceLabel ? (
+                            <span className="usage-cell-sub">{row.workspaceLabel}</span>
+                          ) : null}
                         </div>
                       </td>
                       <td>
                         <div className="usage-cell-primary">
+                          <span className="usage-host-name">{row.hostName}</span>
                           <span className="canvas-chip">
                             {providerDisplayName(row.provider)}
                           </span>
-                          <span className="usage-cell-sub">
-                            {row.model || 'unknown'}
-                          </span>
                         </div>
+                      </td>
+                      <td>
+                        <code className="canvas-code usage-model-code" title={row.model || 'unknown'}>
+                          {row.model || 'unknown'}
+                        </code>
                       </td>
                       <td className="usage-table__num">
                         {formatTokensFull(row.turnCount)}
+                      </td>
+                      <td className="usage-table__num" data-usage-duration={row.sessionId}>
+                        {formatDurationMs(durationMs)}
                       </td>
                       <td className="usage-table__num">
                         <div className="usage-cell-primary usage-cell-primary--right">
@@ -299,9 +388,16 @@ export function UsageDrilldownSection({
                             {formatTokensCompact(row.totalTokens)}
                           </span>
                           <span className="usage-cell-sub">
-                            {formatRatePercent(row.cacheHitRate)}
+                            {t('usage.sessions.tokenBreakdown', {
+                              input: formatTokensCompact(row.inputTokens),
+                              cached: formatTokensCompact(row.cachedInputTokens),
+                              output: formatTokensCompact(row.outputTokens),
+                            })}
                           </span>
                         </div>
+                      </td>
+                      <td className="usage-table__num">
+                        {formatRatePercent(row.cacheHitRate)}
                       </td>
                       <td className="usage-table__num">
                         <div className="usage-cell-primary usage-cell-primary--right">

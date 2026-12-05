@@ -10,6 +10,7 @@ import {
   USAGE_PROVIDERS,
   USAGE_RANGES,
   USAGE_SESSION_SORTS,
+  USAGE_SORT_DIRS,
   UsageApiError,
   type UsageBillingMode,
   type UsageBudgetLimit,
@@ -20,12 +21,14 @@ import {
   type UsageQuotaWindowView,
   type UsageRange,
   type UsageSessionSort,
+  type UsageSortDir,
   type UsageUserSettings,
 } from "./types.js";
 
 const DAY_MS = 86_400_000;
 const RANGE_SET = new Set<string>(USAGE_RANGES);
 const SORT_SET = new Set<string>(USAGE_SESSION_SORTS);
+const SORT_DIR_SET = new Set<string>(USAGE_SORT_DIRS);
 const PROVIDER_SET = new Set<string>(USAGE_PROVIDERS);
 
 export function parseUsageRange(raw: unknown): UsageRange {
@@ -44,7 +47,17 @@ export function parseUsageSort(raw: unknown): UsageSessionSort {
   throw new UsageApiError(
     400,
     "invalid_sort",
-    'sort must be one of "cost", "tokens", "recent", or "cacheHit"',
+    `sort must be one of ${USAGE_SESSION_SORTS.map((s) => `"${s}"`).join(", ")}`,
+  );
+}
+
+export function parseUsageSortDir(raw: unknown): UsageSortDir {
+  if (raw === undefined || raw === null || raw === "") return "desc";
+  if (typeof raw === "string" && SORT_DIR_SET.has(raw)) return raw as UsageSortDir;
+  throw new UsageApiError(
+    400,
+    "invalid_sort_dir",
+    'sortDir must be one of "asc" or "desc"',
   );
 }
 

@@ -646,6 +646,157 @@ test("Remote SSH collector sends stdin cursors, handles timeouts/warnings, and P
   assert.equal(snaps[0]?.primaryUsedPercent, 60);
 });
 
+test("Codex streaming collector handles >1 MiB rollouts: captures mid-file model, real turnCount, duration, and XML-filtered title", () => {
+  const bigCodexHome = path.join(tempRoot, "codex-big-stream");
+  const dayDir = path.join(bigCodexHome, "sessions", "2026", "12", "05");
+  fs.mkdirSync(dayDir, { recursive: true });
+
+  const sessionUuid = "019c1111-aaaa-7bbb-8ccc-999988887777";
+  const bigFile = path.join(dayDir, `rollout-2026-12-05T09-00-00-${sessionUuid}.jsonl`);
+  const fillerText = "x".repeat(4096);
+  const lines: string[] = [
+    JSON.stringify({
+      timestamp: "2026-12-05T09:00:00.000Z",
+      type: "session_meta",
+      payload: { id: sessionUuid, cwd: "/Users/alice/projects/big-codex-app" },
+    }),
+    // Harness / system XML messages that MUST NOT become the title
+    JSON.stringify({
+      timestamp: "2026-12-05T09:00:01.000Z",
+      type: "response_item",
+      payload: {
+        type: "message",
+        role: "user",
+        content: "<CONTEXT_SUMMARY>internal summary</CONTEXT_SUMMARY>",
+      },
+    }),
+    JSON.stringify({
+      timestamp: "2026-12-05T09:00:02.000Z",
+      type: "response_item",
+      payload: {
+        type: "message",
+        role: "user",
+        content: [{ type: "input_text", text: "<environment_context>\n<cwd>/tmp</cwd>\n</environment_context>" }],
+      },
+    }),
+    // First real user message (with leading system XML stripped!)
+    JSON.stringify({
+      timestamp: "2026-12-05T09:00:05.000Z",
+      type: "response_item",
+      payload: {
+        type: "message",
+        role: "user",
+        content: [
+          {
+            type: "input_text",
+            text: "<environment_context>ignore me</environment_context>\nBuild Sub2API remote pricing sync",
+          },
+        ],
+      },
+    }),
+    JSON.stringify({
+      timestamp: "2026-12-05T09:00:06.000Z",
+      type: "event_msg",
+      payload: { type: "task_started" },
+    }),
+  ];
+
+  // Push > 40 KiB of filler so mid-file metadata is past old 16 KiB head
+  for (let i = 0; i < 16; i += 1) {
+    lines.push(
+      JSON.stringify({
+        timestamp: "2026-12-05T09:02:00.000Z",
+        type: "response_item",
+        payload: { type: "function_call_output", output: fillerText },
+      }),
+    );
+  }
+
+  // Mid-file turn_context + thread_settings_applied + 3 more task_started turns
+  lines.push(
+    JSON.stringify({
+      timestamp: "2026-12-05T09:05:00.000Z",
+      type: "turn_context",
+      payload: { model: "gpt-5.2-codex" },
+    }),
+    JSON.stringify({
+      timestamp: "2026-12-05T09:06:00.000Z",
+      type: "event_msg",
+      payload: { type: "task_started" },
+    }),
+    JSON.stringify({
+      timestamp: "2026-12-05T09:08:00.000Z",
+      type: "event_msg",
+      payload: { type: "thread_settings_applied", settings: { model: "gpt-5.3-codex" } },
+    }),
+    JSON.stringify({
+      timestamp: "2026-12-05T09:09:00.000Z",
+      type: "event_msg",
+      payload: { type: "task_started" },
+    }),
+    JSON.stringify({
+      timestamp: "2026-12-05T09:11:00.000Z",
+      type: "event_msg",
+      payload: { type: "task_started" },
+    }),
+  );
+
+  // Push > 700 KiB of filler AFTER mid-file model/turns so old 512 KiB tail would miss them!
+  for (let i = 0; i < 190; i += 1) {
+    lines.push(
+      JSON.stringify({
+        timestamp: "2026-12-05T09:15:00.000Z",
+        type: "response_item",
+        payload: { type: "function_call_output", output: fillerText },
+      }),
+    );
+  }
+
+  // Final turn + token_count near EOF (without model field)
+  lines.push(
+    JSON.stringify({
+      timestamp: "2026-12-05T09:20:00.000Z",
+      type: "event_msg",
+      payload: { type: "task_started" },
+    }),
+    JSON.stringify({
+      timestamp: "2026-12-05T09:25:30.000Z",
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: {
+          total_token_usage: {
+            input_tokens: 180_000,
+            cached_input_tokens: 120_000,
+            output_tokens: 12_000,
+            total_tokens: 192_000,
+          },
+        },
+      },
+    }),
+  );
+
+  fs.writeFileSync(bigFile, lines.join("\n") + "\n");
+  assert.ok(fs.statSync(bigFile).size > 800_000, "test fixture should exceed old 16 KiB + 512 KiB window");
+
+  const bigHost = dbMod.insertHost(user.id, "host-big-codex", {
+    name: "Big Codex Box",
+    kind: "local",
+    codexHome: bigCodexHome,
+    enabled: true,
+  });
+
+  const collected = collectLocalCodexUsage(bigHost, {});
+  assert.equal(collected.sessions.length, 1);
+  const s = collected.sessions[0]!;
+  assert.equal(s.model, "gpt-5.3-codex");
+  assert.equal(s.turnCount, 5);
+  assert.equal(s.title, "Build Sub2API remote pricing sync");
+  assert.equal(s.startedAt, Date.parse("2026-12-05T09:00:00.000Z"));
+  assert.equal(s.lastActivityAt, Date.parse("2026-12-05T09:25:30.000Z"));
+  assert.equal(s.lastActivityAt - (s.startedAt ?? 0), (25 * 60 + 30) * 1000);
+});
+
 test.after(() => {
   dbMod.db.close();
   fs.rmSync(tempRoot, { recursive: true, force: true });

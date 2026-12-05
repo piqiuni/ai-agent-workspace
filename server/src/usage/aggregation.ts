@@ -6,6 +6,7 @@ import {
   parseOptionalProvider,
   parseUsageRange,
   parseUsageSort,
+  parseUsageSortDir,
   projectQuotas,
   rangeStartMs,
   resolveAllProviderModes,
@@ -19,6 +20,7 @@ import {
   sanitizeUsageText,
   workspaceLabelFromPath,
 } from "./pricing.js";
+import { getRemotePricingCache } from "./remotePricing.js";
 import {
   getLedgerSession,
   getUsageSettings,
@@ -44,6 +46,7 @@ import type {
   UsageSessionRow,
   UsageSessionSort,
   UsageSessionsResponse,
+  UsageSortDir,
   UsageTokenTotals,
 } from "./types.js";
 
@@ -52,6 +55,7 @@ export {
   parseOptionalProvider,
   parseUsageRange,
   parseUsageSort,
+  parseUsageSortDir,
   rangeStartMs,
 };
 
@@ -255,6 +259,8 @@ function projectSessionRow(
     billingMode: billingModes.get(row.provider) ?? "api",
     startedAt: row.startedAt,
     lastActivityAt: row.lastActivityAt,
+    durationMs:
+      row.startedAt !== null ? Math.max(0, row.lastActivityAt - row.startedAt) : null,
     syncedAt: row.syncedAt,
   };
 }
@@ -425,6 +431,30 @@ export function buildUsageHosts(
   return { range, hosts: hostRows };
 }
 
+function compareNullableNumber(
+  a: number | null,
+  b: number | null,
+  dir: 1 | -1,
+): number {
+  if (a === null && b === null) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return (a - b) * dir;
+}
+
+function compareNullableText(
+  a: string | null,
+  b: string | null,
+  dir: 1 | -1,
+): number {
+  const aVal = a?.trim() || null;
+  const bVal = b?.trim() || null;
+  if (aVal === null && bVal === null) return 0;
+  if (aVal === null) return 1;
+  if (bVal === null) return -1;
+  return aVal.localeCompare(bVal, undefined, { sensitivity: "base" }) * dir;
+}
+
 export function buildUsageSessions(
   userId: string,
   query: {
@@ -434,6 +464,7 @@ export function buildUsageSessions(
     model?: string | null;
     q?: string | null;
     sort: UsageSessionSort;
+    sortDir?: UsageSortDir;
     limit: number;
     offset: number;
   },
@@ -465,17 +496,43 @@ export function buildUsageSessions(
     );
   }
 
+  const dir: 1 | -1 = query.sortDir === "asc" ? 1 : -1;
   projected.sort((a, b) => {
-    if (query.sort === "cost") {
-      const diff = (b.displayCostUsd ?? -1) - (a.displayCostUsd ?? -1);
-      if (diff !== 0) return diff;
-    } else if (query.sort === "tokens") {
-      if (b.totalTokens !== a.totalTokens) return b.totalTokens - a.totalTokens;
-    } else if (query.sort === "cacheHit") {
-      const diff = (b.cacheHitRate ?? -1) - (a.cacheHitRate ?? -1);
-      if (diff !== 0) return diff;
+    let diff = 0;
+    switch (query.sort) {
+      case "title":
+        diff = a.title.localeCompare(b.title, undefined, { sensitivity: "base" }) * dir;
+        break;
+      case "host": {
+        const hostDiff = a.hostName.localeCompare(b.hostName, undefined, { sensitivity: "base" });
+        diff = (hostDiff !== 0 ? hostDiff : a.provider.localeCompare(b.provider)) * dir;
+        break;
+      }
+      case "model":
+        diff = compareNullableText(a.model, b.model, dir);
+        break;
+      case "turns":
+        diff = (a.turnCount - b.turnCount) * dir;
+        break;
+      case "duration":
+        diff = compareNullableNumber(a.durationMs, b.durationMs, dir);
+        break;
+      case "tokens":
+        diff = (a.totalTokens - b.totalTokens) * dir;
+        break;
+      case "cacheHit":
+        diff = compareNullableNumber(a.cacheHitRate, b.cacheHitRate, dir);
+        break;
+      case "cost":
+        diff = compareNullableNumber(a.displayCostUsd, b.displayCostUsd, dir);
+        break;
+      case "recent":
+        diff = (a.lastActivityAt - b.lastActivityAt) * dir;
+        break;
     }
-    return b.lastActivityAt - a.lastActivityAt;
+    if (diff !== 0) return diff;
+    if (b.lastActivityAt !== a.lastActivityAt) return b.lastActivityAt - a.lastActivityAt;
+    return a.sessionId.localeCompare(b.sessionId);
   });
 
   const total = projected.length;
@@ -515,6 +572,7 @@ export function buildUsageSessionDetail(
   if (!record) return null;
 
   const { settings } = getUsageSettings(userId);
+  const { prices: remotePrices } = getRemotePricingCache(userId, settings.remotePricingUrl);
   const quotas = listQuotaSnapshotsForUser(userId);
   const billingModes = resolveAllProviderModes(settings, quotas);
   const hostsById = new Map(listHosts(userId).map((h) => [h.id, h]));
@@ -528,6 +586,8 @@ export function buildUsageSessionDetail(
     outputTokens: record.outputTokens,
     nativeCostUsd: record.costSource === "native" ? record.nativeCostUsd : null,
     pricingOverrides: settings.pricingOverrides,
+    modelAliases: settings.modelAliases,
+    remotePrices,
   });
 
   return {
