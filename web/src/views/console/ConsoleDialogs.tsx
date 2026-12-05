@@ -12,9 +12,60 @@ import { desktopBridge, type AttentionSnapshot } from '../../lib/desktop';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 import { resolveWorkspaceKeyForSession } from '../../lib/workspaceTabs';
-import { LazyPanel } from '../../components/LazyPanel';
-import { HostDialog } from '../HostDialog';
-import { SettingsDrawer } from '../SettingsDrawer';
+import { LazyPanel, preloadLazyPanel } from '../../components/LazyPanel';
+
+const loadSettingsDrawer = () =>
+  import('../SettingsDrawer').then((module) => ({
+    default: module.SettingsDrawer,
+  }));
+
+const loadHostDialog = () =>
+  import('../HostDialog').then((module) => ({
+    default: module.HostDialog,
+  }));
+
+const loadProjectWorkspaceSettings = () =>
+  import('../ProjectWorkspaceSettings').then((module) => ({
+    default: module.ProjectWorkspaceSettings,
+  }));
+
+/**
+ * Warms heavy dialog module caches without mounting DOM or React state, so
+ * opening Settings / HostDialog renders with zero Loading flash while closed
+ * dialogs stay completely unmounted in WebView2.
+ */
+export function preloadConsoleDialogs(): Promise<void> {
+  return Promise.all([
+    preloadLazyPanel('dialog:settings', loadSettingsDrawer).catch(() => undefined),
+    preloadLazyPanel('dialog:host', loadHostDialog).catch(() => undefined),
+    preloadLazyPanel('dialog:project-workspace-settings', loadProjectWorkspaceSettings).catch(
+      () => undefined,
+    ),
+  ]).then(() => undefined);
+}
+
+/** Schedules idle prewarming of heavy dialog chunks using requestIdleCallback. */
+export function scheduleIdleDialogPreload(fallbackDelayMs = 1500): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const win = window as Window & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    cancelIdleCallback?: (id: number) => void;
+  };
+  if (typeof win.requestIdleCallback === 'function') {
+    const id = win.requestIdleCallback(() => {
+      void preloadConsoleDialogs();
+    }, { timeout: fallbackDelayMs + 1000 });
+    return () => {
+      win.cancelIdleCallback?.(id);
+    };
+  }
+  const timer = window.setTimeout(() => {
+    void preloadConsoleDialogs();
+  }, fallbackDelayMs);
+  return () => {
+    window.clearTimeout(timer);
+  };
+}
 
 type Setter<T> = Dispatch<SetStateAction<T>>;
 
@@ -165,51 +216,67 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
   return (
     <>
       {settingsOpen ? (
-        <SettingsDrawer
-          user={user}
-          hosts={hosts}
-          logicalProjects={logicalProjects}
-          onLogicalProjectsChange={setLogicalProjects}
-          onProjectsImported={refreshAfterProjectImport}
-          onSetHostEnabled={setHostEnabled}
-          onAddHost={() => setHostDialog({ host: null })}
-          onImportSshConfig={() => setHostDialog({ host: null, importOpen: true })}
-          onEditHost={(host: Host) => setHostDialog({ host })}
+        <LazyPanel
+          cacheKey="dialog:settings"
+          label={t('common.label.settings')}
           onClose={() => setSettingsOpen(false)}
-          onAttentionMutedChange={(muted: boolean) => {
-            void desktopBridge.setAttentionMuted(muted);
-          }}
-          onNewSession={(projectId: string | null) => openNewSession(projectId)}
-          onSignedOut={onSignedOut}
-          onDelegateTask={() => {
-            setDelegationComposeOpen(true);
-          }}
+          load={loadSettingsDrawer}
+          render={(SettingsDrawer) => (
+            <SettingsDrawer
+              user={user}
+              hosts={hosts}
+              logicalProjects={logicalProjects}
+              onLogicalProjectsChange={setLogicalProjects}
+              onProjectsImported={refreshAfterProjectImport}
+              onSetHostEnabled={setHostEnabled}
+              onAddHost={() => setHostDialog({ host: null })}
+              onImportSshConfig={() => setHostDialog({ host: null, importOpen: true })}
+              onEditHost={(host: Host) => setHostDialog({ host })}
+              onClose={() => setSettingsOpen(false)}
+              onAttentionMutedChange={(muted: boolean) => {
+                void desktopBridge.setAttentionMuted(muted);
+              }}
+              onNewSession={(projectId: string | null) => openNewSession(projectId)}
+              onSignedOut={onSignedOut}
+              onDelegateTask={() => {
+                setDelegationComposeOpen(true);
+              }}
+            />
+          )}
         />
       ) : null}
 
       {hostDialog ? (
-        <HostDialog
-          host={hostDialog.host}
-          initialImportOpen={hostDialog.importOpen === true}
+        <LazyPanel
+          cacheKey="dialog:host"
+          label={t('common.action.hostSettings')}
           onClose={() => setHostDialog(null)}
-          onSaved={(saved: Host) => {
-            setHosts((current) => {
-              const exists = current.some((entry) => entry.id === saved.id);
-              return exists
-                ? current.map((entry) => (entry.id === saved.id ? saved : entry))
-                : [...current, saved];
-            });
-            if (saved.id === selectedHostId && selectedSessionId?.startsWith('claude:')) {
-              setClaudeCapabilityReload((key) => key + 1);
-            }
-          }}
-          onDeleted={(id: string) => {
-            setHosts((current) => current.filter((entry) => entry.id !== id));
-            if (selectedHostId === id) {
-              setSelectedHostId(null);
-              setSelectedSessionId(null);
-            }
-          }}
+          load={loadHostDialog}
+          render={(HostDialog) => (
+            <HostDialog
+              host={hostDialog.host}
+              initialImportOpen={hostDialog.importOpen === true}
+              onClose={() => setHostDialog(null)}
+              onSaved={(saved: Host) => {
+                setHosts((current) => {
+                  const exists = current.some((entry) => entry.id === saved.id);
+                  return exists
+                    ? current.map((entry) => (entry.id === saved.id ? saved : entry))
+                    : [...current, saved];
+                });
+                if (saved.id === selectedHostId && selectedSessionId?.startsWith('claude:')) {
+                  setClaudeCapabilityReload((key) => key + 1);
+                }
+              }}
+              onDeleted={(id: string) => {
+                setHosts((current) => current.filter((entry) => entry.id !== id));
+                if (selectedHostId === id) {
+                  setSelectedHostId(null);
+                  setSelectedSessionId(null);
+                }
+              }}
+            />
+          )}
         />
       ) : null}
 

@@ -6,7 +6,7 @@ body {
 }
 
 .icon-button {
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
 }
 
 .icon-button--solid {
@@ -21,7 +21,7 @@ body {
 }
 
 .button {
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
 }
 
 .button:not(.button--accent):not(.button--danger):not(.button--ghost):hover:not(:disabled) {
@@ -679,10 +679,11 @@ body {
   flex-direction: column;
   gap: 10px;
   margin-top: 14px;
-  padding: 12px 14px;
+  padding: 14px 16px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 .diagnostics-memory-actions {

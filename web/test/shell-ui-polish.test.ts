@@ -18,8 +18,13 @@ Object.assign(globalThis, { React });
 
 const { BUILT_IN_ACTIVITIES } = await import('../src/views/shell/activityRegistry');
 const { ActivityShell } = await import('../src/views/shell/ActivityShell');
-const { ConsoleDialogs } = await import('../src/views/console/ConsoleDialogs');
+const { ConsoleDialogs, preloadConsoleDialogs } = await import(
+  '../src/views/console/ConsoleDialogs'
+);
 const { ConsoleDialogsHost } = await import('../src/views/console/ConsoleDialogsHost');
+const { TerminalPanel, shouldMountTerminalSurface } = await import(
+  '../src/components/TerminalPanel'
+);
 const {
   LazyPanel,
   clearLazyPanelCache,
@@ -162,7 +167,7 @@ test('ActivityShell renders WindowControls on all non-sessions domains in deskto
       hasNativeShell: true,
     });
 
-    for (const domain of ['orchestrate', 'nodes', 'extensions', 'usage'] as const) {
+    for (const domain of ['sessions', 'orchestrate', 'nodes', 'extensions', 'usage'] as const) {
       const markup = renderToStaticMarkup(
         createElement(ActivityShell, {
           activities: BUILT_IN_ACTIVITIES,
@@ -178,7 +183,9 @@ test('ActivityShell renders WindowControls on all non-sessions domains in deskto
         }),
       );
       const matches = markup.match(/data-window-controls="true"/g) ?? [];
-      assert.equal(matches.length, 1, `${domain} must render exactly 1 WindowControls group`);
+      assert.equal(matches.length, 1, `${domain} must render exactly 1 WindowControls group in GlobalTopBar`);
+      assert.match(markup, /data-testid="global-top-bar"/);
+      assert.match(markup, /data-testid="agent-speed-pill"/);
       assert.match(markup, /data-window-action="minimize"/);
       assert.match(markup, /data-window-action="maximize"/);
       assert.match(markup, /data-window-action="close"/);
@@ -231,10 +238,32 @@ test('ActivityShell renders WindowControls on all non-sessions domains in deskto
   }
 });
 
-test('Settings and HostDialog render synchronously without Loading flash and LazyPanel caches loaded chunks', async () => {
+test('Settings and HostDialog lazy-load cleanly, unmount when closed, and render synchronously after idle preload', async () => {
   const restore = installMockDom();
   try {
     setLocale('en-US');
+    const dialogsSource = fs.readFileSync(
+      path.join(repoRoot, 'web', 'src', 'views', 'console', 'ConsoleDialogs.tsx'),
+      'utf8',
+    );
+    assert.doesNotMatch(
+      dialogsSource,
+      /^import\s+.*from\s+['"]\.\.\/SettingsDrawer['"]/m,
+      'ConsoleDialogs must lazy-load SettingsDrawer rather than statically importing it',
+    );
+    assert.doesNotMatch(
+      dialogsSource,
+      /^import\s+.*from\s+['"]\.\.\/HostDialog['"]/m,
+      'ConsoleDialogs must lazy-load HostDialog rather than statically importing it',
+    );
+
+    const closedHtml = renderToStaticMarkup(
+      createElement(ConsoleDialogs, makeBaseDialogProps()),
+    );
+    assert.equal(closedHtml, '', 'closed ConsoleDialogs must mount zero dialog DOM');
+
+    await preloadConsoleDialogs();
+
     const settingsHtml = renderToStaticMarkup(
       createElement(ConsoleDialogs, makeBaseDialogProps({ settingsOpen: true })),
     );
@@ -248,6 +277,58 @@ test('Settings and HostDialog render synchronously without Loading flash and Laz
     assert.match(hostHtml, /class="dialog dialog--host"/);
     assert.doesNotMatch(hostHtml, /class="lazy-panel"/);
     assert.doesNotMatch(hostHtml, /Loading Host settings/);
+
+    // TerminalPanel unmounts xterm buffers when hidden, closed, or ancestor keepalive is hidden.
+    assert.equal(
+      shouldMountTerminalSurface({
+        active: true,
+        closing: false,
+        documentHidden: false,
+        ancestorHidden: false,
+      }),
+      true,
+    );
+    assert.equal(
+      shouldMountTerminalSurface({
+        active: false,
+        closing: false,
+        documentHidden: false,
+        ancestorHidden: false,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldMountTerminalSurface({
+        active: true,
+        closing: false,
+        documentHidden: true,
+        ancestorHidden: false,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldMountTerminalSurface({
+        active: true,
+        closing: false,
+        documentHidden: false,
+        ancestorHidden: true,
+      }),
+      false,
+    );
+    assert.equal(
+      renderToStaticMarkup(
+        createElement(TerminalPanel, {
+          hostId: 'h1',
+          sessionId: 's1',
+          cwd: '/tmp',
+          hostKind: 'local',
+          active: false,
+          onClose: () => {},
+        }),
+      ),
+      '',
+      'inactive TerminalPanel must unmount DOM and xterm surface completely',
+    );
 
     const hostHostHtml = renderToStaticMarkup(
       createElement(ConsoleDialogsHost, {
@@ -347,9 +428,10 @@ test('Settings and HostDialog render synchronously without Loading flash and Laz
   }
 });
 
-test('opening HostDialog from Settings preserves Settings behind it and stacks dialog above settings', () => {
+test('opening HostDialog from Settings preserves Settings behind it and stacks dialog above settings', async () => {
   const restore = installMockDom();
   try {
+    await preloadConsoleDialogs();
     const dialogsSource = fs.readFileSync(
       path.join(repoRoot, 'web', 'src', 'views', 'console', 'ConsoleDialogs.tsx'),
       'utf8',
@@ -528,19 +610,19 @@ test('homepage stylesheets eliminate hardcoded px font sizes and scale cleanly a
     `);
 
     const measured: Record<number, { rail: number; tab: number; msg: number; input: number }> = {};
-    for (const sizePx of [12, 14, 18, 22]) {
+    for (const sizePx of [12, 14, 18, 22, 26]) {
       const result = await page.evaluate((px) => {
-        const scale = Number((px / 14).toFixed(3));
+        const scale = Number((px / 18).toFixed(3));
         const root = document.documentElement.style;
         root.setProperty('--ui-scale', String(scale));
-        root.setProperty('--fs-xs', `${Math.max(10, Math.round(11 * scale * 10) / 10)}px`);
-        root.setProperty('--fs-sm', `${Math.max(11, Math.round(12 * scale * 10) / 10)}px`);
+        root.setProperty('--fs-xs', `${Math.max(9, Math.round(12.5 * scale * 10) / 10)}px`);
+        root.setProperty('--fs-sm', `${Math.max(9.5, Math.round(14.5 * scale * 10) / 10)}px`);
         root.setProperty('--fs-body', `${px}px`);
         root.setProperty('--fs-md', `${px}px`);
-        root.setProperty('--fs-lg', `${Math.round(16 * scale * 10) / 10}px`);
-        root.setProperty('--fs-xl', `${Math.round(20 * scale * 10) / 10}px`);
+        root.setProperty('--fs-lg', `${Math.round(21 * scale * 10) / 10}px`);
+        root.setProperty('--fs-xl', `${Math.round(26 * scale * 10) / 10}px`);
         root.setProperty('--fs-input', `${px}px`);
-        root.setProperty('--rail-row-title', `${Math.round(12.5 * scale * 10) / 10}px`);
+        root.setProperty('--rail-row-title', `${Math.max(10, Math.round(15 * scale * 10) / 10)}px`);
 
         const railEl = document.querySelector('.paseo-workspace__main')!;
         const tabEl = document.querySelector('.workspace-tab__main')!;
@@ -559,10 +641,10 @@ test('homepage stylesheets eliminate hardcoded px font sizes and scale cleanly a
       measured[sizePx] = result;
     }
 
-    assert.ok(measured[12].rail < measured[14].rail && measured[14].rail < measured[18].rail && measured[18].rail < measured[22].rail);
-    assert.ok(measured[12].tab < measured[14].tab && measured[14].tab < measured[18].tab && measured[18].tab < measured[22].tab);
-    assert.ok(measured[12].msg < measured[14].msg && measured[14].msg < measured[18].msg && measured[18].msg < measured[22].msg);
-    assert.ok(measured[12].input < measured[14].input && measured[14].input < measured[18].input && measured[18].input < measured[22].input);
+    assert.ok(measured[12].rail < measured[14].rail && measured[14].rail < measured[18].rail && measured[18].rail < measured[22].rail && measured[22].rail < measured[26].rail);
+    assert.ok(measured[12].tab < measured[14].tab && measured[14].tab < measured[18].tab && measured[18].tab < measured[22].tab && measured[22].tab < measured[26].tab);
+    assert.ok(measured[12].msg < measured[14].msg && measured[14].msg < measured[18].msg && measured[18].msg < measured[22].msg && measured[22].msg < measured[26].msg);
+    assert.ok(measured[12].input < measured[14].input && measured[14].input < measured[18].input && measured[18].input < measured[22].input && measured[22].input < measured[26].input);
   } finally {
     await browser.close();
   }

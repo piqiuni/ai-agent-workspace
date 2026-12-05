@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft } from 'lucide-react';
-import { WindowControls } from '../../components/WindowControls';
 import { useT } from '../../i18n/store';
 import { attachMobileViewportSync } from '../../lib/mobileViewport';
 import { ActivityBar } from './ActivityBar';
+import { GlobalTopBar } from './GlobalTopBar';
 import { MobileMoreSheet } from './MobileMoreSheet';
 import { MobileTabBar } from './MobileTabBar';
 import type { ActivityId, ActivityRegistration } from './activityRegistry';
@@ -29,6 +29,12 @@ export interface ActivityShellProps {
   canvasTitle?: string;
   canvasSubtitle?: string;
   canvasActions?: ReactNode;
+  /** Optional workspace or domain context breadcrumb shown in the full-width top bar. */
+  contextLabel?: string;
+  /** Opens the Ctrl+K command palette from the global top bar capsule. */
+  onOpenCommandPalette?: () => void;
+  /** Optional override for the persistent speed pill in GlobalTopBar. */
+  speedSlot?: ReactNode;
   windowControls?: ReactNode;
   /** Modals and drawers mounted at the shell root so they overlay any domain. */
   overlays?: ReactNode;
@@ -55,11 +61,19 @@ export function ActivityShell({
   canvasTitle = '',
   canvasSubtitle = '',
   canvasActions,
+  contextLabel,
+  onOpenCommandPalette,
+  speedSlot,
   windowControls,
   overlays,
 }: ActivityShellProps) {
   const { t } = useT();
   const isSessions = activeActivity === 'sessions';
+  const activeEntry = activities.find((entry) => entry.id === activeActivity) ?? null;
+  const activeDomainLabel = activeEntry?.labelKey
+    ? t(activeEntry.labelKey)
+    : activeEntry?.label || canvasTitle || String(activeActivity);
+  const topBarContext = contextLabel ?? (isSessions ? '' : canvasSubtitle);
   const [moreOpen, setMoreOpen] = useState(false);
   const moreButtonRef = useRef<HTMLButtonElement | null>(null);
 
@@ -115,61 +129,71 @@ export function ActivityShell({
 
   return (
     <div className="activity-shell" data-active-activity={activeActivity}>
-      <ActivityBar
-        activities={activities}
-        activeActivity={activeActivity}
-        onSelectActivity={handleSelectActivity}
-        attentionCount={attentionCount}
-        inboxLabel={inboxLabel}
-        inboxOpen={inboxOpen}
-        settingsOpen={settingsOpen}
-        onOpenInbox={handleOpenInbox}
-        onOpenSettings={handleOpenSettings}
+      <GlobalTopBar
+        domainLabel={activeDomainLabel}
+        contextLabel={topBarContext}
+        onOpenCommandPalette={onOpenCommandPalette}
+        speedSlot={speedSlot}
+        windowControls={windowControls}
       />
 
-      <div className="activity-shell__stage">
-        <div
-          className={`activity-shell__sessions${isSessions ? '' : ' is-hidden'}`}
-          hidden={!isSessions}
-          aria-hidden={!isSessions || undefined}
-          data-sessions-keepalive="true"
-        >
-          {sessionsSurface}
-        </div>
+      <div className="activity-shell__workspace">
+        <ActivityBar
+          activities={activities}
+          activeActivity={activeActivity}
+          onSelectActivity={handleSelectActivity}
+          attentionCount={attentionCount}
+          inboxLabel={inboxLabel}
+          inboxOpen={inboxOpen}
+          settingsOpen={settingsOpen}
+          onOpenInbox={handleOpenInbox}
+          onOpenSettings={handleOpenSettings}
+        />
 
-        {!isSessions ? (
-          <section
-            key={activeActivity}
-            className="activity-shell__canvas"
-            aria-label={canvasTitle || String(activeActivity)}
-            data-activity-canvas={activeActivity}
+        <div className="activity-shell__stage">
+          <div
+            className={`activity-shell__sessions${isSessions ? '' : ' is-hidden'}`}
+            hidden={!isSessions}
+            aria-hidden={!isSessions || undefined}
+            data-sessions-keepalive="true"
           >
-            <header className="activity-canvas-header" data-tauri-drag-region="">
-              <button
-                type="button"
-                className="button button--small button--ghost activity-canvas-header__back"
-                data-tauri-drag-region="false"
-                onClick={() => handleSelectActivity('sessions')}
-              >
-                <ArrowLeft size={13} aria-hidden="true" />
-                <span>{t('shell.canvas.backToSessions')}</span>
-              </button>
-              <div className="activity-canvas-header__heading" data-tauri-drag-region="">
-                <h1 className="activity-canvas-header__title">{canvasTitle}</h1>
-                {canvasSubtitle ? (
-                  <span className="activity-canvas-header__subtitle">
-                    {canvasSubtitle}
-                  </span>
+            {sessionsSurface}
+          </div>
+
+          {!isSessions ? (
+            <section
+              key={activeActivity}
+              className="activity-shell__canvas"
+              aria-label={canvasTitle || String(activeActivity)}
+              data-activity-canvas={activeActivity}
+            >
+              <header className="activity-canvas-header">
+                <button
+                  type="button"
+                  className="button button--small button--ghost activity-canvas-header__back"
+                  onClick={() => handleSelectActivity('sessions')}
+                >
+                  <ArrowLeft size={13} aria-hidden="true" />
+                  <span>{t('shell.canvas.backToSessions')}</span>
+                </button>
+                <div className="activity-canvas-header__heading">
+                  <h1 className="activity-canvas-header__title">{canvasTitle}</h1>
+                  {canvasSubtitle ? (
+                    <span className="activity-canvas-header__subtitle">
+                      {canvasSubtitle}
+                    </span>
+                  ) : null}
+                </div>
+                {canvasActions ? (
+                  <div className="activity-canvas-header__actions">
+                    {canvasActions}
+                  </div>
                 ) : null}
-              </div>
-              <div className="activity-canvas-header__actions" data-tauri-drag-region="false">
-                {canvasActions}
-                {windowControls === undefined ? <WindowControls /> : windowControls}
-              </div>
-            </header>
-            <div className="activity-canvas-body">{activeCanvas}</div>
-          </section>
-        ) : null}
+              </header>
+              <div className="activity-canvas-body">{activeCanvas}</div>
+            </section>
+          ) : null}
+        </div>
       </div>
 
       <MobileTabBar

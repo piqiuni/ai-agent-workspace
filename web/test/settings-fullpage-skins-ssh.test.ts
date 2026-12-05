@@ -13,7 +13,11 @@ import type { Host, SshConfigCandidate } from '../src/lib/api';
 import { configureDesktopBridge, createBrowserDesktopBridge } from '../src/lib/desktop';
 import {
   DEFAULT_CODE_DISPLAY,
+  DEFAULT_UI_FONT_SIZE,
   THEME_SKINS,
+  UI_FONT_SIZE_DEFAULT,
+  UI_FONT_SIZE_MAX,
+  UI_FONT_SIZE_MIN,
   applyFontPreset,
   initTheme,
   loadCodeDisplay,
@@ -100,20 +104,27 @@ test('global scale, UI font, code display, and 5 theme skins persist and apply C
     assert.equal(loadThemeSkin(), 'warm-paper');
     assert.equal(env.dataset.skin, 'warm-paper');
 
-    const applied = setUiFontSize(21);
-    assert.equal(applied, 21);
-    assert.equal(loadUiFontSize(), 21);
-    assert.equal(uiScalePercent(21), 150);
-    assert.equal(env.styleProps.get('--ui-scale'), '1.5');
-    assert.equal(env.styleProps.get('--fs-body'), '21px');
-    assert.equal(env.styleProps.get('--fs-md'), '21px');
-    assert.equal(env.styleProps.get('--fs-xs'), '16.5px');
-    assert.equal(env.styleProps.get('--fs-lg'), '24px');
-    assert.equal(env.styleProps.get('--fs-xl'), '30px');
+    assert.equal(UI_FONT_SIZE_DEFAULT, 18);
+    assert.equal(DEFAULT_UI_FONT_SIZE, 18);
+    assert.equal(UI_FONT_SIZE_MIN, 12);
+    assert.equal(UI_FONT_SIZE_MAX, 26);
+    assert.equal(loadUiFontSize(), 18);
+    assert.equal(uiScalePercent(18), 100);
+
+    const applied = setUiFontSize(26);
+    assert.equal(applied, 26);
+    assert.equal(loadUiFontSize(), 26);
+    assert.equal(uiScalePercent(26), 144);
+    assert.equal(env.styleProps.get('--ui-scale'), '1.444');
+    assert.equal(env.styleProps.get('--fs-body'), '26px');
+    assert.equal(env.styleProps.get('--fs-md'), '26px');
+    assert.equal(env.styleProps.get('--fs-xs'), '18.1px');
+    assert.equal(env.styleProps.get('--fs-lg'), '30.3px');
+    assert.equal(env.styleProps.get('--fs-xl'), '37.5px');
 
     // App boot calls applyFontPreset(loadFontPreset()); it must preserve custom slider size.
     applyFontPreset(loadFontPreset());
-    assert.equal(env.styleProps.get('--fs-body'), '21px');
+    assert.equal(env.styleProps.get('--fs-body'), '26px');
 
     setUiFont('custom', '"IBM Plex Sans"; background: red;');
     assert.equal(loadUiFont(), 'custom');
@@ -146,7 +157,7 @@ test('global scale, UI font, code display, and 5 theme skins persist and apply C
     env.styleProps.clear();
     initTheme();
     assert.equal(env.dataset.skin, 'warm-paper');
-    assert.equal(env.styleProps.get('--fs-body'), '21px');
+    assert.equal(env.styleProps.get('--fs-body'), '26px');
     assert.equal(env.styleProps.get('--fs-code'), '16px');
     assert.equal(env.dataset.codeWrap, 'on');
   } finally {

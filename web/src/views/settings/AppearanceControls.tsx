@@ -109,6 +109,8 @@ export function AppearanceControls({ snapshot, actions }: SettingsPanelProps) {
               <button
                 type="button"
                 key={preset.value}
+                data-font-preset-px={preset.px}
+                title={`${preset.px}px`}
                 className={`segment${
                   snapshot.uiFontSize === preset.px ? ' segment--active' : ''
                 }`}

@@ -52,8 +52,9 @@ export interface HostSshExtras {
 }
 
 export const UI_FONT_SIZE_MIN = 12;
-export const UI_FONT_SIZE_MAX = 22;
-export const UI_FONT_SIZE_DEFAULT = 14;
+export const UI_FONT_SIZE_MAX = 26;
+export const UI_FONT_SIZE_DEFAULT = 18;
+export const DEFAULT_UI_FONT_SIZE = UI_FONT_SIZE_DEFAULT;
 export const CODE_FONT_SIZE_MIN = 11;
 export const CODE_FONT_SIZE_MAX = 22;
 export const CODE_LINE_HEIGHT_MIN = 1.3;
@@ -70,10 +71,10 @@ export const CODE_THEMES: readonly CodeThemeId[] = [
 ];
 
 export const FONT_PRESET_SIZES: Record<FontPreset, number> = {
-  small: 12,
-  medium: 14,
-  large: 16,
-  xlarge: 18,
+  small: 14,
+  medium: 18,
+  large: 21,
+  xlarge: 24,
 };
 
 export const DEFAULT_CODE_DISPLAY: CodeDisplayPrefs = {
@@ -111,10 +112,10 @@ const THEME_EVENT = 'codex:themechange';
 export const CODE_DISPLAY_EVENT = 'codex:codedisplaychange';
 
 export const FONT_PRESETS: { value: FontPreset; label: string; px: number }[] = [
-  { value: 'small', label: 'Small', px: 12 },
-  { value: 'medium', label: 'Default', px: 14 },
-  { value: 'large', label: 'Large', px: 16 },
-  { value: 'xlarge', label: 'XL', px: 18 },
+  { value: 'small', label: 'Small', px: 14 },
+  { value: 'medium', label: 'Default', px: 18 },
+  { value: 'large', label: 'Large', px: 21 },
+  { value: 'xlarge', label: 'XL', px: 24 },
 ];
 
 export const THEME_MODES: { value: ThemeMode; label: string }[] = [
@@ -233,9 +234,9 @@ export function uiScalePercent(fontSizePx: number): number {
 }
 
 export function closestFontPreset(fontSizePx: number): FontPreset {
-  if (fontSizePx <= 12) return 'small';
-  if (fontSizePx <= 14) return 'medium';
-  if (fontSizePx <= 16) return 'large';
+  if (fontSizePx <= 15) return 'small';
+  if (fontSizePx <= 19) return 'medium';
+  if (fontSizePx <= 22) return 'large';
   return 'xlarge';
 }
 
@@ -349,12 +350,13 @@ export function applyUiFontSize(sizePx: number): number {
   if (typeof document !== 'undefined') {
     const scale = Number((clamped / UI_FONT_SIZE_DEFAULT).toFixed(3));
     const root = document.documentElement.style;
-    const xs = `${Math.max(10, roundTenth(11 * scale))}px`;
-    const sm = `${Math.max(11, roundTenth(12 * scale))}px`;
+    const xs = `${Math.max(9, roundTenth(12.5 * scale))}px`;
+    const sm = `${Math.max(9.5, roundTenth(14.5 * scale))}px`;
     const md = `${clamped}px`;
-    const lg = `${roundTenth(16 * scale)}px`;
-    const xl = `${roundTenth(20 * scale)}px`;
-    const head = `${roundTenth(15 * scale)}px`;
+    const lg = `${roundTenth(21 * scale)}px`;
+    const xl = `${roundTenth(26 * scale)}px`;
+    const head = `${roundTenth(19 * scale)}px`;
+    const railTitle = `${Math.max(10, roundTenth(15 * scale))}px`;
     root.setProperty('--ui-scale', String(scale));
     root.setProperty('--fs-xs', xs);
     root.setProperty('--fs-sm', sm);
@@ -366,7 +368,7 @@ export function applyUiFontSize(sizePx: number): number {
     root.setProperty('--fs-title', md);
     root.setProperty('--fs-head', head);
     root.setProperty('--fs-input', md);
-    root.setProperty('--rail-row-title', `${roundTenth(12.5 * scale)}px`);
+    root.setProperty('--rail-row-title', railTitle);
     root.setProperty('--rail-row-meta', xs);
   }
   return clamped;

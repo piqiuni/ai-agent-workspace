@@ -4,7 +4,6 @@ import type { Host } from '../../lib/api';
 import type { RailProps } from '../../components/Rail';
 import { Rail } from '../../components/Rail';
 import { WorkspaceHeader, type InspectorMode } from '../../components/WorkspaceHeader';
-import { WindowControls } from '../../components/WindowControls';
 import {
   WorkspaceTabBar,
   type WorkspaceTabItem,
@@ -27,7 +26,6 @@ export interface ConsoleHeaderProps {
   showInspector: (mode: InspectorMode) => void;
   inspectorAvailable: Partial<Record<InspectorMode, boolean>>;
   sessionActions: ReactNode;
-  windowControls?: ReactNode;
   tabItems: WorkspaceTabItem[];
   activeTabId: string | null;
   compactHeader: boolean;
@@ -56,7 +54,6 @@ export function ConsoleHeader({
   showInspector,
   inspectorAvailable,
   sessionActions,
-  windowControls,
   tabItems,
   activeTabId,
   compactHeader,
@@ -118,7 +115,6 @@ export function ConsoleHeader({
           onInspector={showInspector}
           inspectorAvailable={inspectorAvailable}
           sessionActions={sessionActions}
-          windowControls={windowControls ?? <WindowControls />}
         />
         <WorkspaceTabBar
           items={tabItems}

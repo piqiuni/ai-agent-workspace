@@ -109,20 +109,20 @@
   margin: clamp(20px, 7vh, 64px) auto 28px;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--surface-raised);
-  box-shadow: 0 16px 40px var(--shadow-guide);
+  box-shadow: var(--shadow-card);
 }
 
 .workbench-guide__head {
   display: flex;
   align-items: center;
-  gap: 7px;
-  min-height: 44px;
-  padding: 0 12px;
+  gap: 8px;
+  min-height: 46px;
+  padding: 0 16px;
   border-bottom: 1px solid var(--line);
   background: var(--surface-code-head);
-  border-radius: 8px 8px 0 0;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
 }
 
 .workbench-guide__head svg {
@@ -154,9 +154,9 @@
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 9px;
-  min-height: 56px;
-  padding: 9px 12px;
+  gap: 10px;
+  min-height: 58px;
+  padding: 12px 16px;
   border-top: 1px solid var(--line);
 }
 

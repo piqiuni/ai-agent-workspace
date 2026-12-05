@@ -34,6 +34,7 @@ import {
   type ActivityId,
 } from './shell/activityRegistry';
 import { ConsoleArtifacts } from './console/ConsoleArtifacts';
+import { scheduleIdleDialogPreload } from './console/ConsoleDialogs';
 import { ConsoleDialogsHost } from './console/ConsoleDialogsHost';
 import { ConsoleHeader } from './console/ConsoleHeader';
 import { ConsoleMain } from './console/ConsoleMain';
@@ -358,6 +359,8 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   useEffect(() => {
     setTerminalHandoff(null);
   }, [selectedHostId, selectedSessionId]);
+
+  useEffect(() => scheduleIdleDialogPreload(), []);
 
   const refreshAfterProjectImport = () => {
     void Promise.all([api.logicalProjects(), api.workspaces()])
@@ -690,6 +693,8 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       onOpenInbox={openInbox} onOpenSettings={openSettings}
       sessionsSurface={sessionsSurface} activeCanvas={activeCanvas}
       canvasTitle={canvasTitle} canvasSubtitle={canvasSubtitle}
+      contextLabel={activeActivity === 'sessions' ? projectTitle : canvasSubtitle}
+      onOpenCommandPalette={() => setCommandPaletteOpen(true)}
       windowControls={<WindowControls />}
       overlays={
         <>
