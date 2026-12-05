@@ -1,8 +1,12 @@
-import { request } from './core';
+import { jsonBody, request } from './core';
 import type {
   CollabTimelineQueryParams,
   CollabTimelineResponse,
+  PluginDeleteResponse,
+  PluginInstallRequest,
+  PluginInstallResponse,
   PluginsDiscoveryResponse,
+  PluginValidateResponse,
 } from './types/plugins';
 
 function collabTimelinePath(query: CollabTimelineQueryParams = {}): string {
@@ -24,11 +28,20 @@ function collabTimelinePath(query: CollabTimelineQueryParams = {}): string {
 }
 
 /**
- * ADR 0025: Strictly read-only client for local plugin manifest discovery and
- * the human-led multi-source collaboration timeline.
+ * ADR 0025 & ADR 0027: Declarative local plugin manifest lifecycle client
+ * (discovery, dry-run validation, controlled local install/uninstall) and the
+ * strictly read-only human-led collaboration timeline.
  */
 export const pluginsApi = {
   plugins: () => request<PluginsDiscoveryResponse>('/plugins'),
+  validatePlugin: (manifest: unknown) =>
+    request<PluginValidateResponse>('/plugins/validate', jsonBody({ manifest })),
+  installPlugin: (payload: PluginInstallRequest) =>
+    request<PluginInstallResponse>('/plugins/install', jsonBody(payload)),
+  uninstallPlugin: (id: string) =>
+    request<PluginDeleteResponse>(`/plugins/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
   collabTimeline: (query: CollabTimelineQueryParams = {}) =>
     request<CollabTimelineResponse>(collabTimelinePath(query)),
 };

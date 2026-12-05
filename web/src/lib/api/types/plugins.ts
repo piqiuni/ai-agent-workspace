@@ -1,9 +1,22 @@
+export const PLUGIN_SCHEMA_V1 = 'sovrel-plugin-v1' as const;
+export const PLUGIN_SCHEMA_V2 = 'sovrel-plugin-v2' as const;
+export const SUPPORTED_PLUGIN_SCHEMAS = [
+  PLUGIN_SCHEMA_V1,
+  PLUGIN_SCHEMA_V2,
+] as const;
+
+export type PluginSchemaVersion = (typeof SUPPORTED_PLUGIN_SCHEMAS)[number];
+
 export type PluginEntrySlot = 'extensions' | 'collab';
 
 export type PluginCapability =
   | 'readonly-panel'
   | 'external-link'
-  | 'quick-action';
+  | 'quick-action'
+  | 'prompt-templates'
+  | 'workflow-presets'
+  | 'status-widgets'
+  | 'links-group';
 
 export type PluginQuickAction =
   | 'open-sessions'
@@ -13,6 +26,45 @@ export type PluginQuickAction =
   | 'open-workers'
   | 'open-inbox'
   | 'open-settings';
+
+export type PluginTargetProvider = 'any' | 'codex' | 'claude' | 'agy';
+
+export type PluginStatusWidgetSource =
+  | 'host-health'
+  | 'swarm-summary'
+  | 'pending-approvals'
+  | 'recent-delegations';
+
+export interface PluginPromptTemplate {
+  id: string;
+  title: string;
+  description?: string | null;
+  category?: string | null;
+  prompt: string;
+  targetProvider: PluginTargetProvider;
+}
+
+export interface PluginWorkflowPreset {
+  id: string;
+  title: string;
+  description?: string | null;
+  role: string;
+  instructions: string;
+  suggestedChecks: string[];
+}
+
+export interface PluginStatusWidget {
+  id: string;
+  title: string;
+  source: PluginStatusWidgetSource;
+  subtitle?: string | null;
+}
+
+export interface PluginLinkItem {
+  label: string;
+  url: string;
+  description?: string | null;
+}
 
 export type PluginDiagnosticCode =
   | 'plugins_root_invalid'
@@ -37,10 +89,15 @@ export type PluginDiagnosticCode =
   | 'invalid_capabilities'
   | 'invalid_external_url'
   | 'invalid_quick_action'
-  | 'invalid_optional_field';
+  | 'invalid_optional_field'
+  | 'v2_feature_requires_v2_schema'
+  | 'invalid_prompt_templates'
+  | 'invalid_workflow_presets'
+  | 'invalid_status_widgets'
+  | 'invalid_links_group';
 
 export interface PluginManifestSummary {
-  schemaVersion: 'sovrel-plugin-v1';
+  schemaVersion: PluginSchemaVersion;
   id: string;
   version: string;
   displayName: string;
@@ -52,6 +109,10 @@ export interface PluginManifestSummary {
   externalLabel: string | null;
   quickAction: PluginQuickAction | null;
   quickActionLabel: string | null;
+  promptTemplates?: PluginPromptTemplate[];
+  workflowPresets?: PluginWorkflowPreset[];
+  statusWidgets?: PluginStatusWidget[];
+  links?: PluginLinkItem[];
   dirName: string;
 }
 
@@ -61,11 +122,50 @@ export interface PluginDiagnostic {
   detail: string;
 }
 
+export interface PluginCatalogEntry {
+  id: string;
+  version: string;
+  displayName: string;
+  description: string;
+  entrySlot: PluginEntrySlot;
+  capabilities: PluginCapability[];
+  installed: boolean;
+  manifest: Record<string, unknown>;
+}
+
 export interface PluginsDiscoveryResponse {
-  schemaVersion: 'sovrel-plugin-v1';
+  schemaVersion: PluginSchemaVersion;
+  supportedSchemas?: readonly PluginSchemaVersion[];
   plugins: PluginManifestSummary[];
   diagnostics: PluginDiagnostic[];
+  catalog?: PluginCatalogEntry[];
   scannedAt: number;
+}
+
+export interface PluginValidationIssue {
+  path: string;
+  code: PluginDiagnosticCode;
+  message: string;
+}
+
+export interface PluginValidateResponse {
+  valid: boolean;
+  plugin?: PluginManifestSummary;
+  errors: PluginValidationIssue[];
+}
+
+export type PluginInstallRequest =
+  | { catalogId: string; overwrite?: boolean }
+  | { manifest: unknown; overwrite?: boolean };
+
+export interface PluginInstallResponse {
+  plugin: PluginManifestSummary;
+  overwritten: boolean;
+}
+
+export interface PluginDeleteResponse {
+  deleted: true;
+  id: string;
 }
 
 export type CollabTimelineSource = 'agy-swarm' | 'codex-worker' | 'delegation';

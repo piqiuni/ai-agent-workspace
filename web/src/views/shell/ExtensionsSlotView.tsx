@@ -1,19 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle,
-  ArrowUpRight,
-  ExternalLink,
   MessagesSquare,
   Puzzle,
   RefreshCw,
-  ShieldCheck,
+  Sparkles,
 } from 'lucide-react';
 import {
   api,
-  ApiError,
   type CollabTimelineResponse,
   type Host,
-  type PluginCapability,
+  type PluginCatalogEntry,
   type PluginDiagnostic,
   type PluginManifestSummary,
   type PluginQuickAction,
@@ -21,23 +17,30 @@ import {
   type User,
 } from '../../lib/api';
 import {
+  aggregatePluginContributions,
+  filterStatusWidgetsBySlot,
+  pluginEcosystemStore,
+} from '../../lib/pluginContributions';
+import {
   isPluginEnabled,
-  isSafePluginExternalUrl,
   loadPluginEnabledPrefs,
   setPluginEnabledPref,
   type PluginEnabledPrefs,
 } from '../../lib/pluginPrefs';
 import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
-import type { MessageKey } from '../../i18n/types';
 import type { ActivityId, ActivityRegistration } from './activityRegistry';
 import { CollabRoomPanel } from './CollabRoomPanel';
+import { CatalogStudioTab } from './extensions/CatalogStudioTab';
+import { InstalledPluginsTab } from './extensions/InstalledPluginsTab';
+import { pluginErrorMessage } from './extensions/pluginLabels';
+import type { StatusWidgetProjectionData } from './extensions/StatusWidgetsGrid';
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
   void import('../../styles/components/35-plugins-collab.css');
 }
 
-export type ExtensionsTabId = 'plugins' | 'collab';
+export type ExtensionsTabId = 'plugins' | 'catalog' | 'collab';
 
 export interface ExtensionsSlotViewProps {
   activities: readonly ActivityRegistration[];
@@ -53,37 +56,22 @@ export interface ExtensionsSlotViewProps {
   initialDiscovery?: PluginsDiscoveryResponse | null;
   /** Optional preloaded timeline payload for deterministic SSR/unit tests. */
   initialTimeline?: CollabTimelineResponse | null;
+  /** Optional deterministic status widget projections for SSR/unit tests. */
+  initialWidgetProjection?: StatusWidgetProjectionData | null;
+  /** Optional preloaded studio JSON for deterministic SSR/unit tests. */
+  initialStudioJson?: string;
   autoLoad?: boolean;
 }
 
-const CAPABILITY_LABEL_KEYS: Record<PluginCapability, MessageKey> = {
-  'readonly-panel': 'shell.plugins.capReadonlyPanel',
-  'external-link': 'shell.plugins.capExternalLink',
-  'quick-action': 'shell.plugins.capQuickAction',
-};
-
-const QUICK_ACTION_KEYS: Record<PluginQuickAction, MessageKey> = {
-  'open-sessions': 'shell.plugins.quickAction.open-sessions',
-  'open-orchestrate': 'shell.plugins.quickAction.open-orchestrate',
-  'open-nodes': 'shell.plugins.quickAction.open-nodes',
-  'open-collab': 'shell.plugins.quickAction.open-collab',
-  'open-workers': 'shell.plugins.quickAction.open-workers',
-  'open-inbox': 'shell.plugins.quickAction.open-inbox',
-  'open-settings': 'shell.plugins.quickAction.open-settings',
-};
-
-function messageOf(cause: unknown, fallback: string): string {
-  if (cause instanceof ApiError && cause.message) return cause.message;
-  if (cause instanceof Error && cause.message) return cause.message;
-  return fallback;
-}
-
 /**
- * Domain ④ (Extensions) full-canvas host (ADR 0025):
- *   - Tab 1: Declarative local plugin manifests (`sovrel-plugin-v1`), per-user
- *     local enable/disable switches, sanitized diagnostics, ActivityRegistry
- *     domains, and ADR 0025 / ADR 0017 security boundaries.
- *   - Tab 2: Human-led strictly read-only CollabRoom multi-source timeline.
+ * Domain ④ (Extensions) full-canvas host (ADR 0025 & ADR 0027):
+ *   - Tab 1 (`plugins`): Installed declarative plugin manifests (v1/v2), search
+ *     & filter, local per-user enable/disable toggles, expandable contribution
+ *     details, confirmed uninstall, sanitized diagnostics, and ActivityRegistry.
+ *   - Tab 2 (`catalog`): Curated static starter catalog + interactive Manifest
+ *     Studio (dry-run online validate + controlled local install).
+ *   - Tab 3 (`collab`): Strictly read-only human-led CollabRoom timeline plus
+ *     declarative `collab`-slot status widgets.
  */
 export function ExtensionsSlotView({
   activities,
@@ -97,16 +85,22 @@ export function ExtensionsSlotView({
   initialTab = 'plugins',
   initialDiscovery = null,
   initialTimeline = null,
+  initialWidgetProjection = null,
+  initialStudioJson,
   autoLoad = true,
 }: ExtensionsSlotViewProps) {
   const { t } = useT();
   const userId = user?.id ?? 'anonymous';
   const [activeTab, setActiveTab] = useState<ExtensionsTabId>(initialTab);
   const [discovery, setDiscovery] = useState<PluginsDiscoveryResponse | null>(
-    initialDiscovery,
+    () => initialDiscovery ?? pluginEcosystemStore.getSnapshot().discovery,
   );
-  const [loading, setLoading] = useState<boolean>(autoLoad && !initialDiscovery);
+  const [loading, setLoading] = useState<boolean>(
+    autoLoad && !initialDiscovery,
+  );
   const [error, setError] = useState<string>('');
+  const [notice, setNotice] = useState<string>('');
+  const [uninstallingId, setUninstallingId] = useState<string | null>(null);
   const [enabledPrefs, setEnabledPrefs] = useState<PluginEnabledPrefs>(() =>
     loadPluginEnabledPrefs(userId),
   );
@@ -120,9 +114,10 @@ export function ExtensionsSlotView({
     try {
       const result = await api.plugins();
       setDiscovery(result);
+      pluginEcosystemStore.setDiscovery(result);
       setError('');
     } catch (cause) {
-      setError(messageOf(cause, t('shell.plugins.loadError')));
+      setError(pluginErrorMessage(cause, t('shell.plugins.loadError')));
     } finally {
       setLoading(false);
     }
@@ -135,18 +130,36 @@ export function ExtensionsSlotView({
 
   const plugins: readonly PluginManifestSummary[] = discovery?.plugins ?? [];
   const diagnostics: readonly PluginDiagnostic[] = discovery?.diagnostics ?? [];
-  const customActivities = activities.filter((item) => !item.builtIn);
+  const catalog: readonly PluginCatalogEntry[] = discovery?.catalog ?? [];
 
   const enabledCount = useMemo(
-    () => plugins.filter((plugin) => isPluginEnabled(enabledPrefs, plugin.id)).length,
+    () =>
+      plugins.filter((plugin) => isPluginEnabled(enabledPrefs, plugin.id))
+        .length,
     [enabledPrefs, plugins],
+  );
+
+  const contributions = useMemo(
+    () => aggregatePluginContributions(plugins, enabledPrefs),
+    [enabledPrefs, plugins],
+  );
+
+  const extensionWidgets = useMemo(
+    () => filterStatusWidgetsBySlot(contributions.statusWidgets, 'extensions'),
+    [contributions.statusWidgets],
+  );
+
+  const collabWidgets = useMemo(
+    () => filterStatusWidgetsBySlot(contributions.statusWidgets, 'collab'),
+    [contributions.statusWidgets],
   );
 
   const collabPlugins = useMemo(
     () =>
       plugins.filter(
         (plugin) =>
-          plugin.entrySlot === 'collab' && isPluginEnabled(enabledPrefs, plugin.id),
+          plugin.entrySlot === 'collab' &&
+          isPluginEnabled(enabledPrefs, plugin.id),
       ),
     [enabledPrefs, plugins],
   );
@@ -155,8 +168,27 @@ export function ExtensionsSlotView({
     (pluginId: string, nextEnabled: boolean) => {
       const updated = setPluginEnabledPref(userId, pluginId, nextEnabled);
       setEnabledPrefs(updated);
+      pluginEcosystemStore.syncUser(userId);
     },
     [userId],
+  );
+
+  const handleUninstallPlugin = useCallback(
+    async (pluginId: string) => {
+      setUninstallingId(pluginId);
+      setError('');
+      setNotice('');
+      try {
+        await api.uninstallPlugin(pluginId);
+        await loadDiscovery();
+        setNotice(t('shell.plugins.uninstallSuccess', { id: pluginId }));
+      } catch (cause) {
+        setError(pluginErrorMessage(cause, t('shell.plugins.uninstallError')));
+      } finally {
+        setUninstallingId(null);
+      }
+    },
+    [loadDiscovery, t],
   );
 
   const handleQuickAction = useCallback(
@@ -217,6 +249,21 @@ export function ExtensionsSlotView({
           <button
             type="button"
             role="tab"
+            aria-selected={activeTab === 'catalog'}
+            className={`plugins-tabs__tab${activeTab === 'catalog' ? ' is-active' : ''}`}
+            data-extensions-tab-button="catalog"
+            onClick={() => setActiveTab('catalog')}
+          >
+            <Sparkles size={13} aria-hidden="true" />
+            <span>{t('shell.plugins.tabCatalog')}</span>
+            {catalog.length > 0 ? (
+              <span className="canvas-chip">{catalog.length}</span>
+            ) : null}
+          </button>
+
+          <button
+            type="button"
+            role="tab"
             aria-selected={activeTab === 'collab'}
             className={`plugins-tabs__tab${activeTab === 'collab' ? ' is-active' : ''}`}
             data-extensions-tab-button="collab"
@@ -230,7 +277,7 @@ export function ExtensionsSlotView({
           </button>
         </div>
 
-        {activeTab === 'plugins' ? (
+        {activeTab !== 'collab' ? (
           <div className="plugins-tabs__actions">
             <button
               type="button"
@@ -254,292 +301,36 @@ export function ExtensionsSlotView({
           hosts={hosts}
           onOpenSession={onOpenSession}
           collabPlugins={collabPlugins}
+          collabWidgets={collabWidgets}
           onRunQuickAction={handleQuickAction}
           initialTimeline={initialTimeline}
+          initialWidgetProjection={initialWidgetProjection}
           autoLoad={autoLoad}
         />
+      ) : activeTab === 'catalog' ? (
+        <CatalogStudioTab
+          catalog={catalog}
+          onInstalled={loadDiscovery}
+          initialStudioJson={initialStudioJson}
+        />
       ) : (
-        <div className="activity-canvas-grid activity-canvas-grid--two">
-          <section
-            className="canvas-card canvas-card--wide"
-            aria-label={t('shell.plugins.discoveredTitle')}
-          >
-            <header className="canvas-card__head">
-              <div className="canvas-card__title-group">
-                <Puzzle size={14} aria-hidden="true" />
-                <h2 className="canvas-card__title">
-                  {t('shell.plugins.discoveredTitle')}
-                </h2>
-              </div>
-              <span className="canvas-chip">
-                {t('shell.plugins.discoveredCount', {
-                  enabled: enabledCount,
-                  total: plugins.length,
-                })}
-              </span>
-            </header>
-
-            <p className="canvas-note">{t('shell.plugins.localPrefsNote')}</p>
-
-            {error ? <div className="field-error">{error}</div> : null}
-
-            {loading && plugins.length === 0 ? (
-              <p className="canvas-note">{t('shell.plugins.loading')}</p>
-            ) : plugins.length === 0 ? (
-              <p className="canvas-note">{t('shell.plugins.empty')}</p>
-            ) : (
-              <div className="plugin-manifest-grid" data-testid="plugin-manifest-grid">
-                {plugins.map((plugin) => {
-                  const enabled = isPluginEnabled(enabledPrefs, plugin.id);
-                  const safeUrl =
-                    plugin.capabilities.includes('external-link') &&
-                    isSafePluginExternalUrl(plugin.externalUrl)
-                      ? plugin.externalUrl
-                      : null;
-                  const quickAction =
-                    plugin.capabilities.includes('quick-action') && plugin.quickAction
-                      ? plugin.quickAction
-                      : null;
-                  return (
-                    <article
-                      className={`plugin-manifest-card${
-                        enabled ? '' : ' plugin-manifest-card--disabled'
-                      }`}
-                      key={plugin.id}
-                      data-plugin-id={plugin.id}
-                      data-plugin-enabled={enabled ? 'true' : 'false'}
-                    >
-                      <div className="plugin-manifest-card__head">
-                        <div className="plugin-manifest-card__identity">
-                          <div className="plugin-manifest-card__title-row">
-                            <span className="plugin-manifest-card__name">
-                              {plugin.displayName}
-                            </span>
-                            <code className="canvas-code">{plugin.id}</code>
-                            <span className="canvas-chip">v{plugin.version}</span>
-                          </div>
-                          <p className="plugin-manifest-card__desc">
-                            {plugin.description}
-                          </p>
-                        </div>
-
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={enabled}
-                          aria-label={t('shell.plugins.enableToggle', {
-                            name: plugin.displayName,
-                          })}
-                          className="plugin-switch"
-                          onClick={() => handleTogglePlugin(plugin.id, !enabled)}
-                        >
-                          <span className="plugin-switch__knob" aria-hidden="true" />
-                        </button>
-                      </div>
-
-                      <div className="plugin-manifest-card__caps">
-                        <span
-                          className={`canvas-chip${
-                            enabled ? ' canvas-chip--ok' : ''
-                          }`}
-                        >
-                          {enabled
-                            ? t('shell.plugins.stateEnabled')
-                            : t('shell.plugins.stateDisabled')}
-                        </span>
-                        <span className="canvas-chip">
-                          {plugin.entrySlot === 'collab'
-                            ? t('shell.plugins.slotCollab')
-                            : t('shell.plugins.slotExtensions')}
-                        </span>
-                        {plugin.capabilities.map((cap) => (
-                          <span
-                            className="canvas-chip canvas-chip--accent"
-                            key={cap}
-                          >
-                            {t(CAPABILITY_LABEL_KEYS[cap])}
-                          </span>
-                        ))}
-                      </div>
-
-                      {enabled && plugin.capabilities.includes('readonly-panel') ? (
-                        <p className="plugin-manifest-card__panel">
-                          {plugin.panelSummary ?? plugin.description}
-                        </p>
-                      ) : null}
-
-                      {enabled && (safeUrl || quickAction) ? (
-                        <div className="plugin-manifest-card__foot">
-                          <div className="canvas-row__actions">
-                            {safeUrl ? (
-                              <a
-                                className="button button--small button--ghost"
-                                href={safeUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                              >
-                                <ExternalLink size={12} aria-hidden="true" />
-                                <span>
-                                  {plugin.externalLabel ??
-                                    t('shell.plugins.openExternal')}
-                                </span>
-                              </a>
-                            ) : null}
-                            {quickAction ? (
-                              <button
-                                type="button"
-                                className="button button--small"
-                                onClick={() => handleQuickAction(quickAction)}
-                              >
-                                <ArrowUpRight size={12} aria-hidden="true" />
-                                <span>
-                                  {plugin.quickActionLabel ??
-                                    t(QUICK_ACTION_KEYS[quickAction])}
-                                </span>
-                              </button>
-                            ) : null}
-                          </div>
-                        </div>
-                      ) : null}
-                    </article>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          {diagnostics.length > 0 ? (
-            <section
-              className="canvas-card canvas-card--wide"
-              aria-label={t('shell.plugins.diagnosticsTitle')}
-            >
-              <header className="canvas-card__head">
-                <div className="canvas-card__title-group">
-                  <AlertTriangle size={14} aria-hidden="true" />
-                  <h2 className="canvas-card__title">
-                    {t('shell.plugins.diagnosticsTitle')}
-                  </h2>
-                </div>
-                <span className="canvas-chip canvas-chip--warn">
-                  {t('shell.plugins.diagnosticsCount', { count: diagnostics.length })}
-                </span>
-              </header>
-
-              <div className="plugin-diagnostics-list">
-                {diagnostics.map((diag, idx) => (
-                  <div
-                    className="plugin-diagnostic-row"
-                    key={`${diag.dirName}:${diag.code}:${idx}`}
-                  >
-                    <code className="canvas-code">{diag.dirName}</code>
-                    <code className="canvas-code">{diag.code}</code>
-                    <span className="plugin-diagnostic-row__detail">
-                      {diag.detail}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </section>
-          ) : null}
-
-          <section
-            className="canvas-card"
-            aria-label={t('shell.extensions.registeredTitle')}
-          >
-            <header className="canvas-card__head">
-              <div className="canvas-card__title-group">
-                <Puzzle size={14} aria-hidden="true" />
-                <h2 className="canvas-card__title">
-                  {t('shell.extensions.registeredTitle')}
-                </h2>
-              </div>
-              <span className="canvas-chip">
-                {t('shell.extensions.registeredCount', { count: activities.length })}
-              </span>
-            </header>
-
-            <div className="canvas-list">
-              {activities.map((item) => {
-                const Glyph = item.icon;
-                const title = item.labelKey
-                  ? t(item.labelKey)
-                  : item.label ?? String(item.id);
-                const description = item.descriptionKey
-                  ? t(item.descriptionKey)
-                  : item.description ?? '';
-                return (
-                  <div className="canvas-row" key={item.id}>
-                    <span className="canvas-row__icon" aria-hidden="true">
-                      <Glyph size={15} />
-                    </span>
-                    <div className="canvas-row__main">
-                      <div className="canvas-row__head">
-                        <span className="canvas-row__title">{title}</span>
-                        <code className="canvas-code">{item.id}</code>
-                        <span
-                          className={`canvas-chip${
-                            item.builtIn ? '' : ' canvas-chip--accent'
-                          }`}
-                        >
-                          {item.builtIn
-                            ? t('shell.extensions.kindBuiltIn')
-                            : t('shell.extensions.kindCustom')}
-                        </span>
-                        {item.keepAlive ? (
-                          <span className="canvas-chip canvas-chip--ok">
-                            {t('shell.extensions.keepAlive')}
-                          </span>
-                        ) : null}
-                      </div>
-                      {description ? (
-                        <p className="canvas-row__meta">{description}</p>
-                      ) : null}
-                    </div>
-                    <span className="canvas-row__aside">
-                      {t('shell.extensions.order', { order: item.order })}
-                    </span>
-                    {item.id !== 'extensions' ? (
-                      <button
-                        type="button"
-                        className="button button--small button--ghost"
-                        onClick={() => onSelectActivity(item.id)}
-                      >
-                        {t('common.action.open')}
-                      </button>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-
-            {customActivities.length === 0 ? (
-              <p className="canvas-note">{t('shell.extensions.customEmpty')}</p>
-            ) : null}
-          </section>
-
-          <section
-            className="canvas-card"
-            aria-label={t('shell.extensions.roadmapTitle')}
-          >
-            <header className="canvas-card__head">
-              <div className="canvas-card__title-group">
-                <ShieldCheck size={14} aria-hidden="true" />
-                <h2 className="canvas-card__title">
-                  {t('shell.extensions.roadmapTitle')}
-                </h2>
-              </div>
-            </header>
-
-            <p className="canvas-copy">{t('shell.extensions.roadmapBody')}</p>
-
-            <ul className="canvas-bullets">
-              <li>{t('shell.plugins.boundaryNoExec')}</li>
-              <li>{t('shell.extensions.boundaryRegistry')}</li>
-              <li>{t('shell.extensions.boundaryCli')}</li>
-              <li>{t('shell.extensions.boundaryReview')}</li>
-            </ul>
-          </section>
-        </div>
+        <InstalledPluginsTab
+          plugins={plugins}
+          diagnostics={diagnostics}
+          activities={activities}
+          enabledPrefs={enabledPrefs}
+          extensionWidgets={extensionWidgets}
+          hosts={hosts}
+          loading={loading}
+          error={error}
+          notice={notice}
+          uninstallingId={uninstallingId}
+          onTogglePlugin={handleTogglePlugin}
+          onUninstallPlugin={handleUninstallPlugin}
+          onRunQuickAction={handleQuickAction}
+          onSelectActivity={onSelectActivity}
+          autoLoad={autoLoad}
+        />
       )}
     </div>
   );

@@ -19,9 +19,11 @@ import {
   nativeSlashBlockReason,
   nativeTerminalHandoff,
 } from '../lib/providerCapability';
+import { insertPromptTemplateIntoDraft, usePluginEcosystem, type ContributedPromptTemplate } from '../lib/pluginContributions';
 import { mergeVoiceTranscriptIntoDraft } from '../lib/voicePtt';
 import { useT } from '../i18n/store';
 import { ComposerInputHandoff } from './ComposerInputHandoff';
+import { PromptTemplatesPopover, PromptTemplatesTrigger } from './composer/PromptTemplatesPopover';
 import {
   ComposerMenuChips,
   ComposerMenus,
@@ -60,19 +62,12 @@ export interface ComposerProps {
   provider?: 'codex' | 'agy';
   agyConversationId?: string | null;
   onNativeTerminalHandoff?: (draft: string) => void;
+  promptTemplates?: readonly ContributedPromptTemplate[];
 }
 
 export function Composer({
-  hostId,
-  sessionId,
-  running,
-  activeTurnId,
-  sessionModel,
-  sessionEffort,
-  cwd,
-  provider,
-  agyConversationId,
-  onNativeTerminalHandoff,
+  hostId, sessionId, running, activeTurnId, sessionModel, sessionEffort, cwd,
+  provider, agyConversationId, onNativeTerminalHandoff, promptTemplates,
 }: ComposerProps) {
   const { locale, t } = useT();
   const [text, setText] = useState('');
@@ -84,6 +79,9 @@ export function Composer({
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
   const [confirmInterrupt, setConfirmInterrupt] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const ecosystem = usePluginEcosystem();
+  const activeTemplates = promptTemplates ?? ecosystem.contributions.promptTemplates;
   const [providerCapability, setProviderCapability] =
     useState<HostProviderCapability | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -402,10 +400,11 @@ export function Composer({
           voice.abort();
           return;
         }
-        if (menus.menu === 'none' && !pickers.hasOpenPicker) return;
+        if (menus.menu === 'none' && !pickers.hasOpenPicker && !templatesOpen) return;
         event.preventDefault();
         menus.closeMenu();
         pickers.closePickers();
+        setTemplatesOpen(false);
       }}
     >
       {pending.length > 0 ? (
@@ -511,6 +510,11 @@ export function Composer({
       />
 
       <ComposerPickers pickers={pickers} cwd={cwd} />
+      <PromptTemplatesPopover
+        templates={activeTemplates} provider={provider} open={templatesOpen}
+        onClose={() => setTemplatesOpen(false)}
+        onInsertDraft={(prompt) => { persistText(insertPromptTemplateIntoDraft(textRef.current, prompt)); inputRef.current?.focus(); }}
+      />
 
       <div className="composer">
         <input
@@ -574,6 +578,13 @@ export function Composer({
             aria-controls="composer-mention-picker"
             disabled={disabled}
             onClick={pickers.toggleMentionPicker}
+          />
+          <PromptTemplatesTrigger
+            templates={activeTemplates}
+            provider={provider}
+            disabled={disabled}
+            open={templatesOpen}
+            onToggle={() => { menus.closeMenu(); pickers.closePickers(); setTemplatesOpen((v) => !v); }}
           />
           <ComposerVoiceTrigger
             state={voice.state}

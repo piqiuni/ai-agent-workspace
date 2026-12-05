@@ -20,10 +20,15 @@ import {
   type PluginQuickAction,
 } from '../../lib/api';
 import { formatRelative } from '../../lib/format';
+import type { ContributedStatusWidget } from '../../lib/pluginContributions';
 import { isSafePluginExternalUrl } from '../../lib/pluginPrefs';
 import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import type { MessageKey } from '../../i18n/types';
+import {
+  StatusWidgetsGrid,
+  type StatusWidgetProjectionData,
+} from './extensions/StatusWidgetsGrid';
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
   void import('../../styles/components/35-plugins-collab.css');
@@ -33,9 +38,12 @@ export interface CollabRoomPanelProps {
   hosts?: Host[];
   onOpenSession?: (hostId: string, sessionId: string) => void;
   collabPlugins?: readonly PluginManifestSummary[];
+  collabWidgets?: readonly ContributedStatusWidget[];
   onRunQuickAction?: (action: PluginQuickAction) => void;
   /** Optional preloaded timeline for deterministic SSR/unit tests. */
   initialTimeline?: CollabTimelineResponse | null;
+  /** Optional deterministic projection data for status widget unit tests. */
+  initialWidgetProjection?: StatusWidgetProjectionData | null;
   autoLoad?: boolean;
 }
 
@@ -94,8 +102,10 @@ export function CollabRoomPanel({
   hosts = [],
   onOpenSession,
   collabPlugins = [],
+  collabWidgets = [],
   onRunQuickAction,
   initialTimeline = null,
+  initialWidgetProjection = null,
   autoLoad = true,
 }: CollabRoomPanelProps) {
   const { t } = useT();
@@ -189,6 +199,16 @@ export function CollabRoomPanel({
         <span>{t('shell.collab.boundaryBanner')}</span>
       </div>
 
+      {collabWidgets.length > 0 ? (
+        <StatusWidgetsGrid
+          widgets={collabWidgets}
+          hosts={hosts}
+          timeline={timeline}
+          initialProjection={initialWidgetProjection}
+          autoLoad={autoLoad}
+        />
+      ) : null}
+
       {collabPlugins.length > 0 ? (
         <section
           className="canvas-card collab-plugins-strip"
@@ -216,6 +236,11 @@ export function CollabRoomPanel({
                 plugin.capabilities.includes('quick-action') && plugin.quickAction
                   ? plugin.quickAction
                   : null;
+              const safeLinks = plugin.capabilities.includes('links-group')
+                ? (plugin.links ?? []).filter((item) =>
+                    isSafePluginExternalUrl(item.url),
+                  )
+                : [];
               return (
                 <article className="plugin-manifest-card" key={plugin.id}>
                   <div className="plugin-manifest-card__title-row">
@@ -245,6 +270,19 @@ export function CollabRoomPanel({
                         </span>
                       </a>
                     ) : null}
+                    {safeLinks.map((link) => (
+                      <a
+                        key={link.url}
+                        className="button button--small button--ghost"
+                        href={link.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={link.description ?? link.url}
+                      >
+                        <ExternalLink size={12} aria-hidden="true" />
+                        <span>{link.label}</span>
+                      </a>
+                    ))}
                     {quickAction && onRunQuickAction ? (
                       <button
                         type="button"

@@ -116,4 +116,13 @@ export const composer = {
   'composer.voice.error.network': '语音识别网络不可用，请稍后重试。',
   'composer.voice.error.startFailed': '无法启动语音识别，草稿未改动。',
   'composer.voice.error.unknown': '语音输入出现异常，已安全停止。',
+  'composer.templates.button': '模板',
+  'composer.templates.ariaOpen': '从已启用插件插入提示词模板',
+  'composer.templates.title': '提示词模板',
+  'composer.templates.close': '关闭提示词模板',
+  'composer.templates.searchPlaceholder': '按标题、插件或关键词筛选模板…',
+  'composer.templates.searchLabel': '筛选提示词模板',
+  'composer.templates.allCategories': '全部',
+  'composer.templates.empty': '当前筛选条件下无匹配的已启用提示词模板。',
+  'composer.templates.draftOnlyHint': '仅插入草稿框，绝不自动发送。',
 } as const;

@@ -1,47 +1,32 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowUpRight,
-  BookOpen,
-  Bot,
-  FileDiff,
-  GitBranch,
-  ListTodo,
-  Plus,
-  RefreshCw,
-  Search,
+  ArrowUpRight, BookOpen, Bot, FileDiff, GitBranch, ListTodo, Plus, RefreshCw, Search,
 } from 'lucide-react';
 import {
-  api,
-  ApiError,
-  type CodexWorkerSnapshot,
-  type DelegationPlanRecord,
-  type DelegationReview,
-  type Host,
-  type MemoryIndexResponse,
-  type TaskItem,
+  api, ApiError, type CodexWorkerSnapshot, type DelegationPlanRecord, type DelegationReview,
+  type Host, type MemoryIndexResponse, type PluginWorkflowPreset, type TaskItem,
   type WorkerSupervisorStatus,
 } from '../../lib/api';
 import { formatRelative, shortId } from '../../lib/format';
+import { usePluginEcosystem, type ContributedWorkflowPreset } from '../../lib/pluginContributions';
 import {
-  taskKindLabel,
-  taskProviderLabel,
-  taskStateLabel,
-  taskStateTone,
-  taskTitle,
+  taskKindLabel, taskProviderLabel, taskStateLabel, taskStateTone, taskTitle,
 } from '../../lib/taskCenter';
 import { Spinner, StatusDot } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import '../../i18n/dialogCatalogs';
+import { WorkflowPresetsCard } from './WorkflowPresetsCard';
 
 export interface OrchestrateViewProps {
   hosts: Host[];
   onOpenSession: (hostId: string, sessionId: string) => void;
   onOpenTasks: () => void;
   onOpenInbox: () => void;
-  onOpenDelegationCompose: () => void;
+  onOpenDelegationCompose: (preset?: PluginWorkflowPreset) => void;
   onOpenDelegationReview: (delegationId: string | null) => void;
   onOpenWorkerInspector: () => void;
   onOpenSettings: () => void;
+  workflowPresets?: readonly ContributedWorkflowPreset[];
 }
 
 function messageOf(cause: unknown, fallback: string): string {
@@ -78,16 +63,12 @@ function toneChipClass(tone: ReturnType<typeof taskStateTone>): string {
  * domain ① sessions. Obeys ADR 0017, ADR 0019, and ADR 0022.
  */
 export function OrchestrateView({
-  hosts,
-  onOpenSession,
-  onOpenTasks,
-  onOpenInbox,
-  onOpenDelegationCompose,
-  onOpenDelegationReview,
-  onOpenWorkerInspector,
-  onOpenSettings,
+  hosts, onOpenSession, onOpenTasks, onOpenInbox, onOpenDelegationCompose,
+  onOpenDelegationReview, onOpenWorkerInspector, onOpenSettings, workflowPresets,
 }: OrchestrateViewProps) {
   const { t } = useT();
+  const ecosystem = usePluginEcosystem();
+  const activePresets = workflowPresets ?? ecosystem.contributions.workflowPresets;
   const [loading, setLoading] = useState(true);
   const [delegations, setDelegations] = useState<DelegationPlanRecord[]>([]);
   const [reviews, setReviews] = useState<DelegationReview[]>([]);
@@ -225,7 +206,7 @@ export function OrchestrateView({
           <button
             type="button"
             className="button button--small button--accent"
-            onClick={onOpenDelegationCompose}
+            onClick={() => onOpenDelegationCompose()}
           >
             <Plus size={12} aria-hidden="true" />
             <span>{t('shell.orchestrate.newPlan')}</span>
@@ -271,6 +252,11 @@ export function OrchestrateView({
           <span>{t('shell.orchestrate.refresh')}</span>
         </button>
       </div>
+
+      <WorkflowPresetsCard
+        presets={activePresets}
+        onApplyPreset={(preset) => onOpenDelegationCompose(preset)}
+      />
 
       <div className="activity-canvas-grid activity-canvas-grid--two">
         <section

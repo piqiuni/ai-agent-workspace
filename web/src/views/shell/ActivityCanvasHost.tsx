@@ -1,8 +1,7 @@
-import type { Host, ServiceInfo, User } from '../../lib/api';
+import type { Host, PluginWorkflowPreset, ServiceInfo, User } from '../../lib/api';
 import { LazyPanel } from '../../components/LazyPanel';
 import { useT } from '../../i18n/store';
 import type { ConsoleDialogsController } from '../console/useConsoleDialogs';
-import { ExtensionsSlotView } from './ExtensionsSlotView';
 import type { ActivityId, ActivityRegistration } from './activityRegistry';
 
 export interface ActivityCanvasHostProps {
@@ -59,7 +58,9 @@ export function ActivityCanvasHost({
             onOpenSession={onOpenSession}
             onOpenTasks={() => dialogs.setTasksOpen(true)}
             onOpenInbox={onOpenInbox}
-            onOpenDelegationCompose={() => dialogs.setDelegationComposeOpen(true)}
+            onOpenDelegationCompose={(preset?: PluginWorkflowPreset) =>
+              dialogs.openDelegationCompose(preset)
+            }
             onOpenDelegationReview={(delegationId: string | null) =>
               dialogs.setDelegationReview({ initialId: delegationId })
             }
@@ -102,15 +103,25 @@ export function ActivityCanvasHost({
 
   if (activeActivity === 'extensions') {
     return (
-      <ExtensionsSlotView
-        activities={activities}
-        onSelectActivity={onSelectActivity}
-        user={user}
-        hosts={hosts}
-        onOpenSession={onOpenSession}
-        onOpenWorkerInspector={onOpenWorkerInspector}
-        onOpenInbox={onOpenInbox}
-        onOpenSettings={onOpenSettings}
+      <LazyPanel
+        label={t('shell.extensions.title')}
+        load={() =>
+          import('./ExtensionsSlotView').then((module) => ({
+            default: module.ExtensionsSlotView,
+          }))
+        }
+        render={(ExtensionsSlotView) => (
+          <ExtensionsSlotView
+            activities={activities}
+            onSelectActivity={onSelectActivity}
+            user={user}
+            hosts={hosts}
+            onOpenSession={onOpenSession}
+            onOpenWorkerInspector={onOpenWorkerInspector}
+            onOpenInbox={onOpenInbox}
+            onOpenSettings={onOpenSettings}
+          />
+        )}
       />
     );
   }

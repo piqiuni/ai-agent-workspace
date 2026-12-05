@@ -116,4 +116,13 @@ export const composer = {
   'composer.voice.error.network': 'Speech recognition network is unavailable. Try again shortly.',
   'composer.voice.error.startFailed': 'Could not start speech recognition. Your draft was not changed.',
   'composer.voice.error.unknown': 'Voice input encountered an error and stopped safely.',
+  'composer.templates.button': 'Templates',
+  'composer.templates.ariaOpen': 'Insert prompt template from enabled plugins',
+  'composer.templates.title': 'Prompt templates',
+  'composer.templates.close': 'Close prompt templates',
+  'composer.templates.searchPlaceholder': 'Filter templates by title, plugin, or keyword…',
+  'composer.templates.searchLabel': 'Filter prompt templates',
+  'composer.templates.allCategories': 'All',
+  'composer.templates.empty': 'No enabled prompt templates match the current filter.',
+  'composer.templates.draftOnlyHint': 'Inserts into draft only — never auto-sends.',
 } as const;

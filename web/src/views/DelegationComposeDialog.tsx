@@ -6,8 +6,10 @@ import {
   ApiError,
   type AgentInfo,
   type Host,
+  type PluginWorkflowPreset,
   type Workspace,
 } from '../lib/api';
+import { formatWorkflowPresetPrompt } from '../lib/pluginContributions';
 import {
   buildDelegationCreateInput,
   DELEGATION_DIALOG_TAB_STOP_SELECTOR,
@@ -54,6 +56,7 @@ export function DelegationComposeDialog({
   sessionAgentId,
   sessionId,
   userId,
+  initialPreset = null,
   onClose,
   onCreated,
 }: {
@@ -65,6 +68,7 @@ export function DelegationComposeDialog({
   sessionAgentId?: string | null;
   sessionId?: string | null;
   userId?: string | null;
+  initialPreset?: PluginWorkflowPreset | null;
   onClose: () => void;
   onCreated: (delegationId: string) => void;
 }) {
@@ -83,7 +87,7 @@ export function DelegationComposeDialog({
     targetHostId: defaults.targetHostId,
     targetWorkspaceId: defaults.targetWorkspaceId,
     targetProviderId: defaults.targetProviderId,
-    taskPrompt: '',
+    taskPrompt: initialPreset ? formatWorkflowPresetPrompt(initialPreset) : '',
     permission: 'readonly',
     acceptanceProfiles: [],
   });
@@ -237,6 +241,14 @@ export function DelegationComposeDialog({
         </header>
 
         <div className="dialog-body">
+          {initialPreset ? (
+            <div className="field-hint" data-testid="delegation-preset-notice">
+              {t('shell.orchestrate.presets.prefilledNotice', {
+                title: initialPreset.title,
+                role: initialPreset.role,
+              })}
+            </div>
+          ) : null}
           <div className="form-row">
             <label className="field-label" htmlFor="delegation-source-agent">
               {t('dialog.delegation.sourceAgent')}
