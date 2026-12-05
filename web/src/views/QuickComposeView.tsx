@@ -6,8 +6,17 @@ import { desktopBridge } from '../lib/desktop';
 import { isNativeSlashCommandCandidate } from '../lib/inputSemantics';
 import { nativeSlashBlockReason } from '../lib/providerCapability';
 import { quickComposeCanSend } from '../lib/quickCompose';
+import {
+  insertPromptTemplateIntoDraft,
+  usePluginEcosystem,
+  type ContributedPromptTemplate,
+} from '../lib/pluginContributions';
 import { useT } from '../i18n/store';
 import { ComposerInputHandoff } from '../components/ComposerInputHandoff';
+import {
+  PromptTemplatesPopover,
+  PromptTemplatesTrigger,
+} from '../components/composer/PromptTemplatesPopover';
 
 const PROVIDER_LABELS: Record<ProviderId, string> = {
   codex: 'Codex',
@@ -15,8 +24,18 @@ const PROVIDER_LABELS: Record<ProviderId, string> = {
   'claude-code': 'Claude Code',
 };
 
-export function QuickComposeView({ user }: { user: User }) {
+export function QuickComposeView({
+  user,
+  promptTemplates,
+}: {
+  user: User;
+  promptTemplates?: readonly ContributedPromptTemplate[];
+}) {
   const { t } = useT();
+  const ecosystem = usePluginEcosystem();
+  const activeTemplates =
+    promptTemplates ?? ecosystem.contributions.promptTemplates;
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   const [hosts, setHosts] = useState<Host[]>([]);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [selected, setSelected] = useState<SessionSummary | null>(null);
@@ -249,7 +268,24 @@ export function QuickComposeView({ user }: { user: User }) {
           <span>{t('dialog.quick.to')}</span>
           <strong>{selected?.title ?? t('dialog.quick.selectConversation')}</strong>
           {selected?.provider ? <span>{PROVIDER_LABELS[selected.provider]}</span> : null}
+          <PromptTemplatesTrigger
+            templates={activeTemplates}
+            provider={selected?.provider ?? null}
+            disabled={!selected || !canSend || sending}
+            open={templatesOpen}
+            onToggle={() => setTemplatesOpen((current) => !current)}
+          />
         </div>
+        <PromptTemplatesPopover
+          templates={activeTemplates}
+          provider={selected?.provider ?? null}
+          open={templatesOpen}
+          onClose={() => setTemplatesOpen(false)}
+          onInsertDraft={(prompt) => {
+            setMessage((current) => insertPromptTemplateIntoDraft(current, prompt));
+            messageRef.current?.focus();
+          }}
+        />
         <textarea
           ref={messageRef}
           aria-label={t('dialog.quick.message')}

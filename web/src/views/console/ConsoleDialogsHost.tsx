@@ -91,6 +91,7 @@ export function ConsoleDialogsHost({
           tasksOpen={dialogs.tasksOpen}
           delegationReview={dialogs.delegationReview}
           delegationComposeOpen={dialogs.delegationComposeOpen}
+          delegationComposePreset={dialogs.delegationComposePreset}
           servicesOpen={dialogs.servicesOpen}
           forkDialog={dialogs.forkDialog}
           setHostDialog={dialogs.setHostDialog}
@@ -104,6 +105,7 @@ export function ConsoleDialogsHost({
           setTasksOpen={dialogs.setTasksOpen}
           setDelegationReview={dialogs.setDelegationReview}
           setDelegationComposeOpen={dialogs.setDelegationComposeOpen}
+          setDelegationComposePreset={dialogs.setDelegationComposePreset}
           setServicesOpen={dialogs.setServicesOpen}
           setForkDialog={dialogs.setForkDialog}
           setHosts={setHosts}

@@ -1,0 +1,366 @@
+import { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Puzzle,
+  Search,
+  ShieldCheck,
+} from 'lucide-react';
+import type {
+  Host,
+  PluginDiagnostic,
+  PluginEntrySlot,
+  PluginManifestSummary,
+  PluginQuickAction,
+} from '../../../lib/api';
+import type { ContributedStatusWidget } from '../../../lib/pluginContributions';
+import {
+  isPluginEnabled,
+  type PluginEnabledPrefs,
+} from '../../../lib/pluginPrefs';
+import { useT } from '../../../i18n/store';
+import type { ActivityId, ActivityRegistration } from '../activityRegistry';
+import { InstalledPluginCard } from './InstalledPluginCard';
+import { StatusWidgetsGrid } from './StatusWidgetsGrid';
+
+export interface InstalledPluginsTabProps {
+  plugins: readonly PluginManifestSummary[];
+  diagnostics: readonly PluginDiagnostic[];
+  activities: readonly ActivityRegistration[];
+  enabledPrefs: PluginEnabledPrefs;
+  extensionWidgets: readonly ContributedStatusWidget[];
+  hosts?: readonly Host[];
+  loading: boolean;
+  error: string;
+  notice: string;
+  uninstallingId: string | null;
+  onTogglePlugin: (pluginId: string, nextEnabled: boolean) => void;
+  onUninstallPlugin: (pluginId: string) => Promise<void>;
+  onRunQuickAction: (action: PluginQuickAction) => void;
+  onSelectActivity: (id: ActivityId) => void;
+  autoLoad?: boolean;
+}
+
+type SlotFilter = 'all' | PluginEntrySlot;
+type StateFilter = 'all' | 'enabled' | 'disabled';
+
+export function InstalledPluginsTab({
+  plugins,
+  diagnostics,
+  activities,
+  enabledPrefs,
+  extensionWidgets,
+  hosts = [],
+  loading,
+  error,
+  notice,
+  uninstallingId,
+  onTogglePlugin,
+  onUninstallPlugin,
+  onRunQuickAction,
+  onSelectActivity,
+  autoLoad = true,
+}: InstalledPluginsTabProps) {
+  const { t } = useT();
+  const [search, setSearch] = useState('');
+  const [slotFilter, setSlotFilter] = useState<SlotFilter>('all');
+  const [stateFilter, setStateFilter] = useState<StateFilter>('all');
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [confirmUninstallId, setConfirmUninstallId] = useState<string | null>(
+    null,
+  );
+
+  const enabledCount = useMemo(
+    () =>
+      plugins.filter((plugin) => isPluginEnabled(enabledPrefs, plugin.id))
+        .length,
+    [enabledPrefs, plugins],
+  );
+
+  const filteredPlugins = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return plugins.filter((plugin) => {
+      const enabled = isPluginEnabled(enabledPrefs, plugin.id);
+      if (slotFilter !== 'all' && plugin.entrySlot !== slotFilter) return false;
+      if (stateFilter === 'enabled' && !enabled) return false;
+      if (stateFilter === 'disabled' && enabled) return false;
+      if (!q) return true;
+      const haystack = [
+        plugin.displayName,
+        plugin.id,
+        plugin.description,
+        plugin.schemaVersion,
+        ...plugin.capabilities,
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [enabledPrefs, plugins, search, slotFilter, stateFilter]);
+
+  const customActivities = activities.filter((item) => !item.builtIn);
+
+  const toggleExpanded = (pluginId: string) => {
+    setExpandedIds((prev) => ({ ...prev, [pluginId]: !prev[pluginId] }));
+  };
+
+  return (
+    <div className="activity-canvas-grid activity-canvas-grid--two">
+      {extensionWidgets.length > 0 ? (
+        <div className="canvas-card--wide">
+          <StatusWidgetsGrid
+            widgets={extensionWidgets}
+            hosts={hosts}
+            autoLoad={autoLoad}
+          />
+        </div>
+      ) : null}
+
+      <section
+        className="canvas-card canvas-card--wide"
+        aria-label={t('shell.plugins.discoveredTitle')}
+      >
+        <header className="canvas-card__head">
+          <div className="canvas-card__title-group">
+            <Puzzle size={14} aria-hidden="true" />
+            <h2 className="canvas-card__title">
+              {t('shell.plugins.discoveredTitle')}
+            </h2>
+          </div>
+          <span className="canvas-chip">
+            {t('shell.plugins.discoveredCount', {
+              enabled: enabledCount,
+              total: plugins.length,
+            })}
+          </span>
+        </header>
+
+        <p className="canvas-note">{t('shell.plugins.localPrefsNote')}</p>
+
+        {plugins.length > 0 ? (
+          <div className="plugins-filter-bar">
+            <label className="plugins-search-box">
+              <Search size={13} aria-hidden="true" />
+              <input
+                type="search"
+                value={search}
+                aria-label={t('shell.plugins.searchLabel')}
+                placeholder={t('shell.plugins.searchPlaceholder')}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </label>
+            <div className="plugins-filter-pills" role="group">
+              {(
+                [
+                  ['all', t('shell.plugins.filterSlotAll')],
+                  ['extensions', t('shell.plugins.slotExtensions')],
+                  ['collab', t('shell.plugins.slotCollab')],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={`collab-filter-pill${slotFilter === value ? ' is-active' : ''}`}
+                  aria-pressed={slotFilter === value}
+                  onClick={() => setSlotFilter(value)}
+                >
+                  {label}
+                </button>
+              ))}
+              {(
+                [
+                  ['all', t('shell.plugins.filterStateAll')],
+                  ['enabled', t('shell.plugins.stateEnabled')],
+                  ['disabled', t('shell.plugins.stateDisabled')],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={`collab-filter-pill${stateFilter === value ? ' is-active' : ''}`}
+                  aria-pressed={stateFilter === value}
+                  onClick={() => setStateFilter(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {error ? <div className="field-error">{error}</div> : null}
+        {notice ? <div className="plugin-status-banner">{notice}</div> : null}
+
+        {loading && plugins.length === 0 ? (
+          <p className="canvas-note">{t('shell.plugins.loading')}</p>
+        ) : plugins.length === 0 ? (
+          <p className="canvas-note">{t('shell.plugins.empty')}</p>
+        ) : filteredPlugins.length === 0 ? (
+          <p className="canvas-note">{t('shell.plugins.filterEmpty')}</p>
+        ) : (
+          <div
+            className="plugin-manifest-grid"
+            data-testid="plugin-manifest-grid"
+          >
+            {filteredPlugins.map((plugin) => (
+              <InstalledPluginCard
+                key={plugin.id}
+                plugin={plugin}
+                enabled={isPluginEnabled(enabledPrefs, plugin.id)}
+                expanded={Boolean(expandedIds[plugin.id])}
+                isConfirmingUninstall={confirmUninstallId === plugin.id}
+                isBusyUninstall={uninstallingId === plugin.id}
+                onToggleEnabled={onTogglePlugin}
+                onToggleExpanded={toggleExpanded}
+                onRequestUninstall={(id) => setConfirmUninstallId(id)}
+                onCancelUninstall={() => setConfirmUninstallId(null)}
+                onConfirmUninstall={(id) => {
+                  void onUninstallPlugin(id).finally(() =>
+                    setConfirmUninstallId(null),
+                  );
+                }}
+                onRunQuickAction={onRunQuickAction}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+
+      {diagnostics.length > 0 ? (
+        <section
+          className="canvas-card canvas-card--wide"
+          aria-label={t('shell.plugins.diagnosticsTitle')}
+        >
+          <header className="canvas-card__head">
+            <div className="canvas-card__title-group">
+              <AlertTriangle size={14} aria-hidden="true" />
+              <h2 className="canvas-card__title">
+                {t('shell.plugins.diagnosticsTitle')}
+              </h2>
+            </div>
+            <span className="canvas-chip canvas-chip--warn">
+              {t('shell.plugins.diagnosticsCount', {
+                count: diagnostics.length,
+              })}
+            </span>
+          </header>
+
+          <div className="plugin-diagnostics-list">
+            {diagnostics.map((diag, idx) => (
+              <div
+                className="plugin-diagnostic-row"
+                key={`${diag.dirName}:${diag.code}:${idx}`}
+              >
+                <code className="canvas-code">{diag.dirName}</code>
+                <code className="canvas-code">{diag.code}</code>
+                <span className="plugin-diagnostic-row__detail">
+                  {diag.detail}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      <section
+        className="canvas-card"
+        aria-label={t('shell.extensions.registeredTitle')}
+      >
+        <header className="canvas-card__head">
+          <div className="canvas-card__title-group">
+            <Puzzle size={14} aria-hidden="true" />
+            <h2 className="canvas-card__title">
+              {t('shell.extensions.registeredTitle')}
+            </h2>
+          </div>
+          <span className="canvas-chip">
+            {t('shell.extensions.registeredCount', {
+              count: activities.length,
+            })}
+          </span>
+        </header>
+
+        <div className="canvas-list">
+          {activities.map((item) => {
+            const Glyph = item.icon;
+            const title = item.labelKey
+              ? t(item.labelKey)
+              : item.label ?? String(item.id);
+            const description = item.descriptionKey
+              ? t(item.descriptionKey)
+              : item.description ?? '';
+            return (
+              <div className="canvas-row" key={item.id}>
+                <span className="canvas-row__icon" aria-hidden="true">
+                  <Glyph size={15} />
+                </span>
+                <div className="canvas-row__main">
+                  <div className="canvas-row__head">
+                    <span className="canvas-row__title">{title}</span>
+                    <code className="canvas-code">{item.id}</code>
+                    <span
+                      className={`canvas-chip${
+                        item.builtIn ? '' : ' canvas-chip--accent'
+                      }`}
+                    >
+                      {item.builtIn
+                        ? t('shell.extensions.kindBuiltIn')
+                        : t('shell.extensions.kindCustom')}
+                    </span>
+                    {item.keepAlive ? (
+                      <span className="canvas-chip canvas-chip--ok">
+                        {t('shell.extensions.keepAlive')}
+                      </span>
+                    ) : null}
+                  </div>
+                  {description ? (
+                    <p className="canvas-row__meta">{description}</p>
+                  ) : null}
+                </div>
+                <span className="canvas-row__aside">
+                  {t('shell.extensions.order', { order: item.order })}
+                </span>
+                {item.id !== 'extensions' ? (
+                  <button
+                    type="button"
+                    className="button button--small button--ghost"
+                    onClick={() => onSelectActivity(item.id)}
+                  >
+                    {t('common.action.open')}
+                  </button>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+
+        {customActivities.length === 0 ? (
+          <p className="canvas-note">{t('shell.extensions.customEmpty')}</p>
+        ) : null}
+      </section>
+
+      <section
+        className="canvas-card"
+        aria-label={t('shell.extensions.roadmapTitle')}
+      >
+        <header className="canvas-card__head">
+          <div className="canvas-card__title-group">
+            <ShieldCheck size={14} aria-hidden="true" />
+            <h2 className="canvas-card__title">
+              {t('shell.extensions.roadmapTitle')}
+            </h2>
+          </div>
+        </header>
+
+        <p className="canvas-copy">{t('shell.extensions.roadmapBody')}</p>
+
+        <ul className="canvas-bullets">
+          <li>{t('shell.plugins.boundaryNoExec')}</li>
+          <li>{t('shell.plugins.boundaryV2')}</li>
+          <li>{t('shell.extensions.boundaryRegistry')}</li>
+          <li>{t('shell.extensions.boundaryCli')}</li>
+          <li>{t('shell.extensions.boundaryReview')}</li>
+        </ul>
+      </section>
+    </div>
+  );
+}

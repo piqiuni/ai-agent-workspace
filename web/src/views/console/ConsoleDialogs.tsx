@@ -3,6 +3,7 @@ import {
   type Host,
   type LogicalProject,
   type NewSessionResult,
+  type PluginWorkflowPreset,
   type SessionSummary,
   type User,
   type Workspace,
@@ -42,6 +43,7 @@ export interface ConsoleDialogsProps {
   tasksOpen: boolean;
   delegationReview: { initialId: string | null } | null;
   delegationComposeOpen: boolean;
+  delegationComposePreset?: PluginWorkflowPreset | null;
   servicesOpen: boolean;
   forkDialog:
     | { kind: 'create'; hostId: string; source: SessionSummary }
@@ -58,6 +60,7 @@ export interface ConsoleDialogsProps {
   setTasksOpen: Setter<boolean>;
   setDelegationReview: Setter<{ initialId: string | null } | null>;
   setDelegationComposeOpen: Setter<boolean>;
+  setDelegationComposePreset?: Setter<PluginWorkflowPreset | null>;
   setServicesOpen: Setter<boolean>;
   setForkDialog: Setter<
     | { kind: 'create'; hostId: string; source: SessionSummary }
@@ -116,6 +119,7 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
     tasksOpen,
     delegationReview,
     delegationComposeOpen,
+    delegationComposePreset = null,
     servicesOpen,
     forkDialog,
     setHostDialog,
@@ -129,6 +133,7 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
     setTasksOpen,
     setDelegationReview,
     setDelegationComposeOpen,
+    setDelegationComposePreset,
     setServicesOpen,
     setForkDialog,
     setHosts,
@@ -415,7 +420,10 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
       {delegationComposeOpen ? (
         <LazyPanel
           label={t('settings.security.delegateTask')}
-          onClose={() => setDelegationComposeOpen(false)}
+          onClose={() => {
+            setDelegationComposeOpen(false);
+            setDelegationComposePreset?.(null);
+          }}
           load={() =>
             import('../DelegationComposeDialog').then((module) => ({
               default: module.DelegationComposeDialog,
@@ -429,9 +437,14 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
               sessionProviderId={session?.provider ?? provider}
               sessionId={selectedSessionId}
               userId={user.id}
-              onClose={() => setDelegationComposeOpen(false)}
+              initialPreset={delegationComposePreset}
+              onClose={() => {
+                setDelegationComposeOpen(false);
+                setDelegationComposePreset?.(null);
+              }}
               onCreated={(delegationId: string) => {
                 setDelegationComposeOpen(false);
+                setDelegationComposePreset?.(null);
                 setDelegationReview({ initialId: delegationId });
               }}
             />

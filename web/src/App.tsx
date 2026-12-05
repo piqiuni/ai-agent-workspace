@@ -7,6 +7,8 @@ import { IconButton, Spinner } from './components/ui';
 import { applyFontPreset, loadFontPreset } from './lib/prefs';
 import { desktopBridge, type GatewayStatus } from './lib/desktop';
 import { unreachableGatewayMessage } from './lib/offlineShell';
+import { pluginEcosystemStore } from './lib/pluginContributions';
+import { pluginPrefsStorageKey } from './lib/pluginPrefs';
 import { useT } from './i18n/store';
 
 const quickComposeRoute = new URLSearchParams(window.location.search).get('quick') === '1';
@@ -107,6 +109,25 @@ export default function App() {
     }, 1_000);
     return () => window.clearInterval(timer);
   }, [gatewayStatus?.phase]);
+
+  useEffect(() => {
+    if (!user) {
+      pluginEcosystemStore.reset();
+      return;
+    }
+    pluginEcosystemStore.syncUser(user.id);
+    void pluginEcosystemStore.refresh();
+    const expectedKey = pluginPrefsStorageKey(user.id);
+    const onStorage = (event: StorageEvent) => {
+      if (!event.key || event.key === expectedKey) {
+        pluginEcosystemStore.syncPrefsFromStorage();
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [user]);
 
   const renderView = () => {
     if (checking) {

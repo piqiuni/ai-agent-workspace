@@ -3,7 +3,7 @@ import {
   type Dispatch,
   type SetStateAction,
 } from 'react';
-import type { Host, SessionSummary } from '../../lib/api';
+import type { Host, PluginWorkflowPreset, SessionSummary } from '../../lib/api';
 
 type HostDialog = { host: Host | null; importOpen?: boolean } | null;
 type ForkDialog =
@@ -36,6 +36,9 @@ export interface ConsoleDialogsController {
   setTasksOpen: Dispatch<SetStateAction<boolean>>;
   delegationComposeOpen: boolean;
   setDelegationComposeOpen: Dispatch<SetStateAction<boolean>>;
+  delegationComposePreset: PluginWorkflowPreset | null;
+  setDelegationComposePreset: Dispatch<SetStateAction<PluginWorkflowPreset | null>>;
+  openDelegationCompose: (preset?: PluginWorkflowPreset | null) => void;
   delegationReview: { initialId: string | null } | null;
   setDelegationReview: Dispatch<
     SetStateAction<{ initialId: string | null } | null>
@@ -62,6 +65,8 @@ export function useConsoleDialogs(): ConsoleDialogsController {
   const [inboxOpen, setInboxOpen] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [delegationComposeOpen, setDelegationComposeOpen] = useState(false);
+  const [delegationComposePreset, setDelegationComposePreset] =
+    useState<PluginWorkflowPreset | null>(null);
   const [delegationReview, setDelegationReview] = useState<
     { initialId: string | null } | null
   >(null);
@@ -95,6 +100,11 @@ export function useConsoleDialogs(): ConsoleDialogsController {
     setProjectImportOpen(true);
   };
 
+  const openDelegationCompose = (preset?: PluginWorkflowPreset | null) => {
+    setDelegationComposePreset(preset ?? null);
+    setDelegationComposeOpen(true);
+  };
+
   return {
     hostDialog,
     setHostDialog,
@@ -114,6 +124,9 @@ export function useConsoleDialogs(): ConsoleDialogsController {
     setTasksOpen,
     delegationComposeOpen,
     setDelegationComposeOpen,
+    delegationComposePreset,
+    setDelegationComposePreset,
+    openDelegationCompose,
     delegationReview,
     setDelegationReview,
     settingsOpen,
