@@ -131,32 +131,39 @@ export function SshImportPanel({
                         onChange={() => onToggleAlias(candidate.alias)}
                       />
                       <span className="ssh-import-copy">
-                        <span className="ssh-import-alias">{candidate.alias}</span>
-                        <span className="ssh-import-target">{candidate.target}</span>
-                        <span className="host-meta">
+                        <span className="ssh-import-primary">
+                          <span className="ssh-import-alias">{candidate.alias}</span>
+                          {candidate.target && candidate.target !== candidate.alias ? (
+                            <span className="ssh-import-target">{candidate.target}</span>
+                          ) : null}
+                        </span>
+                        <span className="host-meta ssh-import-meta">
                           {candidate.hostName && candidate.hostName !== candidate.alias ? (
-                            <span className="chip">{candidate.hostName}</span>
+                            <span className="chip ssh-import-tag">{candidate.hostName}</span>
                           ) : null}
                           {candidate.user ? (
-                            <span className="chip">
+                            <span className="chip ssh-import-tag">
                               {t('dialog.host.user', { name: candidate.user })}
                             </span>
                           ) : null}
                           {candidate.port ? (
-                            <span className="chip">
+                            <span className="chip ssh-import-tag">
                               {t('dialog.host.port', { port: candidate.port })}
                             </span>
                           ) : null}
-                          {candidate.identityFile ? (
-                            <span className="muted" title={candidate.identityFile}>
-                              {t('dialog.host.key', { path: candidate.identityFile })}
-                            </span>
-                          ) : null}
                           {candidate.aliases.length > 1 ? (
-                            <span className="chip">
+                            <span className="chip ssh-import-tag">
                               {t('dialog.host.aliases', {
                                 count: candidate.aliases.length,
                               })}
+                            </span>
+                          ) : null}
+                          {candidate.identityFile ? (
+                            <span
+                              className="muted ssh-import-key"
+                              title={candidate.identityFile}
+                            >
+                              {t('dialog.host.key', { path: candidate.identityFile })}
                             </span>
                           ) : null}
                         </span>

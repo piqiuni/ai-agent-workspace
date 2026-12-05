@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft } from 'lucide-react';
+import { WindowControls } from '../../components/WindowControls';
 import { useT } from '../../i18n/store';
 import { attachMobileViewportSync } from '../../lib/mobileViewport';
 import { ActivityBar } from './ActivityBar';
@@ -163,7 +164,7 @@ export function ActivityShell({
               </div>
               <div className="activity-canvas-header__actions" data-tauri-drag-region="false">
                 {canvasActions}
-                {windowControls}
+                {windowControls === undefined ? <WindowControls /> : windowControls}
               </div>
             </header>
             <div className="activity-canvas-body">{activeCanvas}</div>

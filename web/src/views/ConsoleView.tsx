@@ -21,6 +21,7 @@ import {
 } from '../lib/sessionStream';
 import { summarizeSessionIndexWarnings } from '../lib/sessionIndexWarnings';
 import { Rail } from '../components/Rail';
+import { WindowControls } from '../components/WindowControls';
 import { WorkspaceHistoryMenu } from '../components/WorkspaceHistoryMenu';
 import { IconButton } from '../components/ui';
 import { ActivityCanvasHost } from './shell/ActivityCanvasHost';
@@ -636,6 +637,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       onOpenInbox={openInbox} onOpenSettings={openSettings}
       sessionsSurface={sessionsSurface} activeCanvas={activeCanvas}
       canvasTitle={canvasTitle} canvasSubtitle={canvasSubtitle}
+      windowControls={<WindowControls />}
       overlays={<ConsoleDialogsHost {...dialogsHostProps} />}
     />
   );

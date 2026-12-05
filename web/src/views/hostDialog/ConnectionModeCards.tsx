@@ -8,6 +8,7 @@ export type ConnectionGuideMode = 'local' | 'ssh' | 'ws' | 'local-proxy';
 interface ModeCardSpec {
   id: ConnectionGuideMode;
   icon: LucideIcon;
+  tier?: 'recommended' | 'advanced';
   titleKey: MessageKey;
   badgeKey: MessageKey;
   summaryKey: MessageKey;
@@ -19,6 +20,7 @@ const MODE_CARDS: readonly ModeCardSpec[] = [
   {
     id: 'local',
     icon: Laptop,
+    tier: 'recommended',
     titleKey: 'settings.hostGuide.localTitle',
     badgeKey: 'settings.hostGuide.localBadge',
     summaryKey: 'settings.hostGuide.localSummary',
@@ -46,6 +48,7 @@ const MODE_CARDS: readonly ModeCardSpec[] = [
   {
     id: 'local-proxy',
     icon: Cable,
+    tier: 'advanced',
     titleKey: 'settings.hostGuide.proxyTitle',
     badgeKey: 'settings.hostGuide.proxyBadge',
     summaryKey: 'settings.hostGuide.proxySummary',
@@ -89,19 +92,30 @@ export function ConnectionModeCards({
         {MODE_CARDS.map((card) => {
           const Icon = card.icon;
           const active = activeMode === card.id;
+          const badgeTone =
+            card.tier === 'recommended'
+              ? ' chip--ok host-mode-badge--recommended'
+              : card.tier === 'advanced'
+                ? ' chip--warn host-mode-badge--advanced'
+                : active
+                  ? ' chip--accent'
+                  : '';
           return (
             <button
               type="button"
               key={card.id}
               data-connection-mode={card.id}
+              data-mode-tier={card.tier ?? 'standard'}
               aria-pressed={active}
-              className={`host-mode-card${active ? ' host-mode-card--active' : ''}`}
+              className={`host-mode-card${active ? ' host-mode-card--active' : ''}${
+                card.tier ? ` host-mode-card--${card.tier}` : ''
+              }`}
               onClick={() => onSelectMode(card.id)}
             >
               <div className="host-mode-card-head">
                 <Icon size={13} aria-hidden="true" />
                 <span className="host-mode-card-title">{t(card.titleKey)}</span>
-                <span className={`chip${active ? ' chip--accent' : ''}`}>
+                <span className={`chip host-mode-badge${badgeTone}`}>
                   {t(card.badgeKey)}
                 </span>
               </div>

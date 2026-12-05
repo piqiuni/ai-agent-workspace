@@ -314,6 +314,17 @@ export function HostDialog({
   }, [savedHost?.id]);
 
   useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [onClose]);
+
+  useEffect(() => {
     if (!initialImportOpen) return;
     setKind('ssh');
     setProxyModeSelected(false);

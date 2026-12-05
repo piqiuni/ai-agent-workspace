@@ -173,7 +173,7 @@ body {
   border-radius: 8px;
   background: var(--surface);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   text-align: left;
 }
 
@@ -250,14 +250,14 @@ body {
 }
 
 .workbench-start h1 {
-  font-size: 18px;
+  font-size: var(--fs-xl);
   font-weight: 500;
 }
 
 .workbench-start__detail {
   max-width: 56ch;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-md);
 }
 
 .composer-zone {
@@ -404,7 +404,7 @@ body {
 
 .workbench-start__scope {
   color: var(--faint);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
 }
 
 .artifact-panel {
@@ -417,7 +417,7 @@ body {
 
 .artifact-title {
   color: var(--text-soft);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 500;
   text-transform: none;
 }
@@ -430,7 +430,7 @@ body {
   border: 1px solid var(--line);
   border-radius: 3px;
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--fs-xs);
   line-height: 1;
 }
 
@@ -461,7 +461,7 @@ body {
 
 .artifact-section-title {
   color: var(--text-soft);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 500;
   text-transform: none;
 }
@@ -482,7 +482,7 @@ body {
 
   .provider-tab {
     height: 44px;
-    font-size: 12px;
+    font-size: var(--fs-sm);
   }
 
   .rail-search {
@@ -492,7 +492,7 @@ body {
 
   .rail-search input {
     height: 34px;
-    font-size: 13px;
+    font-size: var(--fs-md);
   }
 
   .project-head {
@@ -515,7 +515,7 @@ body {
 
   .rail-host-scope select {
     height: 32px;
-    font-size: 12px;
+    font-size: var(--fs-sm);
   }
 
   .artifact-head .icon-button,

@@ -312,7 +312,7 @@ export const dialogs = {
   'dialog.host.connection': '连接方式',
   'dialog.host.connectionKind': '连接类型',
   'dialog.host.local': '本地',
-  'dialog.host.localHint': '本机的 codex app-server 代理',
+  'dialog.host.localHint': '日常本机首选：直接托管本机 Codex / Claude / AGY、工作区、终端与遥测',
   'dialog.host.ssh': 'SSH',
   'dialog.host.sshHint': '通过 SSH 目标转发',
   'dialog.host.ws': 'WS',

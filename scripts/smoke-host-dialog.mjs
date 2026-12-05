@@ -43,6 +43,8 @@ async function ready(url, child) {
 }
 
 async function openSettings(page, mobile = false) {
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  if (await settings.isVisible()) return settings;
   const viewportWidth = page.viewportSize()?.width ?? 1440;
   if (mobile || viewportWidth < 768) {
     await page.locator('[data-mobile-tab="more"]:visible').first().click();
@@ -50,7 +52,6 @@ async function openSettings(page, mobile = false) {
   } else {
     await page.locator('button[title="Settings"]:visible').first().click();
   }
-  const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.waitFor();
   return settings;
 }

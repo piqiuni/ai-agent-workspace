@@ -29,6 +29,14 @@
   margin-right: -12px;
 }
 
+.settings-page-head .window-controls {
+  height: 48px;
+  min-height: 48px;
+  margin-top: -8px;
+  margin-bottom: -8px;
+  margin-right: -16px;
+}
+
 .window-controls__button {
   position: relative;
   display: inline-flex;
@@ -125,6 +133,16 @@
 
   .window-controls__icon--diagonal {
     stroke-width: 1.15;
+  }
+}
+
+@media (max-width: 767px) {
+  .settings-page-head .window-controls {
+    height: 40px;
+    min-height: 40px;
+    margin-top: -8px;
+    margin-bottom: -8px;
+    margin-right: -10px;
   }
 }
 

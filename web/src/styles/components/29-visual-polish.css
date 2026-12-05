@@ -138,7 +138,7 @@
   background: var(--surface);
   color: var(--muted);
   font-family: var(--mono-font);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   line-height: 1;
 }
 
@@ -553,7 +553,38 @@
   border-radius: var(--radius);
 }
 
-/* 12. Reduced-motion fallback */
+/* 12. Paseo rail & history popover font-scale sync with --ui-scale */
+.rail .paseo-host__toggle,
+.rail .paseo-host__empty,
+.rail .paseo-workspace__branch,
+.rail .paseo-badge,
+.rail .paseo-workspace__count,
+.rail .paseo-unmanaged__toggle,
+.rail .paseo-workspace__adopt,
+.rail .paseo-search-results__head,
+.rail .paseo-search-row__meta,
+.workspace-history-popover .workspace-history__scope,
+.workspace-history-popover .workspace-history__tab,
+.workspace-history-popover .workspace-history__tab-count,
+.workspace-history-popover .workspace-history__open-tag,
+.workspace-history-popover .workspace-history__row-meta {
+  font-size: var(--fs-xs);
+}
+
+.rail .paseo-workspace__main,
+.rail .paseo-search-row__title {
+  font-size: var(--rail-row-title);
+}
+
+.rail .paseo-workspace--unmanaged .paseo-workspace__main,
+.workspace-history-popover .workspace-history__title,
+.workspace-history-popover .workspace-history__search input,
+.workspace-history-popover .workspace-history__empty,
+.workspace-history-popover .workspace-history__row-title {
+  font-size: var(--fs-sm);
+}
+
+/* 13. Reduced-motion fallback */
 @media (prefers-reduced-motion: reduce) {
   .button,
   .icon-button,
