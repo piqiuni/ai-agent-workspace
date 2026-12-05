@@ -105,29 +105,74 @@ export class LazyErrorBoundary extends Component<
 
 interface LazyPanelProps {
   label: string;
+  cacheKey?: string;
   onClose?: () => void;
   load?: () => Promise<{ default: ComponentType<any> }>;
   render?: (Component: ComponentType<any>) => ReactNode;
   children?: ReactNode;
 }
 
+const resolvedPanelCache = new Map<string, ComponentType<any>>();
+const inflightPanelLoads = new Map<string, Promise<{ default: ComponentType<any> }>>();
+
+export function getCachedLazyPanel(cacheKey: string): ComponentType<any> | null {
+  return resolvedPanelCache.get(cacheKey) ?? null;
+}
+
+export function clearLazyPanelCache(cacheKey?: string): void {
+  if (cacheKey) {
+    resolvedPanelCache.delete(cacheKey);
+    inflightPanelLoads.delete(cacheKey);
+    return;
+  }
+  resolvedPanelCache.clear();
+  inflightPanelLoads.clear();
+}
+
+export function preloadLazyPanel(
+  cacheKey: string,
+  load: () => Promise<{ default: ComponentType<any> }>,
+): Promise<{ default: ComponentType<any> }> {
+  const cached = resolvedPanelCache.get(cacheKey);
+  if (cached) return Promise.resolve({ default: cached });
+  const pending = inflightPanelLoads.get(cacheKey);
+  if (pending) return pending;
+  const request = load()
+    .then((module) => {
+      resolvedPanelCache.set(cacheKey, module.default);
+      inflightPanelLoads.delete(cacheKey);
+      return module;
+    })
+    .catch((cause) => {
+      inflightPanelLoads.delete(cacheKey);
+      throw cause;
+    });
+  inflightPanelLoads.set(cacheKey, request);
+  return request;
+}
+
 /**
  * One Suspense boundary and one shared fallback/error surface per lazy panel.
+ * When `cacheKey` is supplied, resolved components are cached at module scope
+ * so subsequent opens render synchronously without a Loading flash.
  * Retry builds a fresh React.lazy wrapper so a failed import can be attempted
  * again instead of being stuck on the rejected promise.
  */
 export function LazyPanel({
   label,
+  cacheKey,
   onClose,
   load,
   render,
   children,
 }: LazyPanelProps) {
   const [attempt, setAttempt] = useState(0);
-  const LazyComponent = useMemo(
-    () => (load ? lazy<ComponentType<any>>(load) : null),
-    [attempt],
-  );
+  const cachedComponent = cacheKey ? resolvedPanelCache.get(cacheKey) ?? null : null;
+  const LazyComponent = useMemo(() => {
+    if (!load || cachedComponent) return null;
+    if (!cacheKey) return lazy<ComponentType<any>>(load);
+    return lazy<ComponentType<any>>(() => preloadLazyPanel(cacheKey, load));
+  }, [attempt, cacheKey, cachedComponent]);
 
   useEffect(() => {
     if (!onClose) return;
@@ -139,6 +184,21 @@ export function LazyPanel({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
 
+  if (cachedComponent && render) {
+    return (
+      <LazyErrorBoundary
+        label={label}
+        onClose={onClose}
+        onRetry={() => {
+          if (cacheKey) clearLazyPanelCache(cacheKey);
+          setAttempt((value) => value + 1);
+        }}
+      >
+        {render(cachedComponent)}
+      </LazyErrorBoundary>
+    );
+  }
+
   const content =
     LazyComponent && render ? render(LazyComponent) : children;
 
@@ -147,7 +207,10 @@ export function LazyPanel({
       <LazyErrorBoundary
         label={label}
         onClose={onClose}
-        onRetry={() => setAttempt((value) => value + 1)}
+        onRetry={() => {
+          if (cacheKey) clearLazyPanelCache(cacheKey);
+          setAttempt((value) => value + 1);
+        }}
       >
         {content}
       </LazyErrorBoundary>

@@ -603,3 +603,45 @@
   overflow-x: auto;
   max-width: 100%;
 }
+
+/* SshImportPanel: compact inline badges and balanced row hierarchy */
+.ssh-import-primary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+
+.ssh-import-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 5px;
+  margin-top: 2px;
+  min-width: 0;
+}
+
+.ssh-import-meta .ssh-import-tag {
+  display: inline-flex;
+  align-items: center;
+  height: auto;
+  min-height: 0;
+  max-width: 100%;
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.ssh-import-key {
+  max-width: 240px;
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+  line-height: 1.3;
+}

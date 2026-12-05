@@ -13,6 +13,8 @@ import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 import { resolveWorkspaceKeyForSession } from '../../lib/workspaceTabs';
 import { LazyPanel } from '../../components/LazyPanel';
+import { HostDialog } from '../HostDialog';
+import { SettingsDrawer } from '../SettingsDrawer';
 
 type Setter<T> = Dispatch<SetStateAction<T>>;
 
@@ -25,7 +27,7 @@ export interface ConsoleDialogsProps {
   session: SessionSummary | null;
   selectedHostId: string | null;
   selectedSessionId: string | null;
-  selectedForkOrigin: {
+  selectedForkOrigin?: {
     id: string;
     sourceProviderId: string;
     sourceHostId: string;
@@ -70,9 +72,9 @@ export interface ConsoleDialogsProps {
   setHosts: Setter<Host[]>;
   setLogicalProjects: Setter<LogicalProject[]>;
   setClaudeCapabilityReload: Setter<number>;
-  setSelectedHostId: Setter<string | null>;
-  setSelectedSessionId: Setter<string | null>;
-  setProvider: Setter<'codex' | 'agy' | 'claude-code'>;
+  setSelectedHostId: (value: string | null) => void;
+  setSelectedSessionId: (value: string | null) => void;
+  setProvider: (value: 'codex' | 'agy' | 'claude-code') => void;
   setHostFilter: Setter<string>;
   setSession: Setter<SessionSummary | null>;
   setDrawerOpen: Setter<boolean>;
@@ -162,45 +164,58 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
 
   return (
     <>
+      {settingsOpen ? (
+        <SettingsDrawer
+          user={user}
+          hosts={hosts}
+          logicalProjects={logicalProjects}
+          onLogicalProjectsChange={setLogicalProjects}
+          onProjectsImported={refreshAfterProjectImport}
+          onSetHostEnabled={setHostEnabled}
+          onAddHost={() => setHostDialog({ host: null })}
+          onImportSshConfig={() => setHostDialog({ host: null, importOpen: true })}
+          onEditHost={(host: Host) => setHostDialog({ host })}
+          onClose={() => setSettingsOpen(false)}
+          onAttentionMutedChange={(muted: boolean) => {
+            void desktopBridge.setAttentionMuted(muted);
+          }}
+          onNewSession={(projectId: string | null) => openNewSession(projectId)}
+          onSignedOut={onSignedOut}
+          onDelegateTask={() => {
+            setDelegationComposeOpen(true);
+          }}
+        />
+      ) : null}
+
       {hostDialog ? (
-        <LazyPanel
-          label={t('common.action.hostSettings')}
+        <HostDialog
+          host={hostDialog.host}
+          initialImportOpen={hostDialog.importOpen === true}
           onClose={() => setHostDialog(null)}
-          load={() =>
-            import('../HostDialog').then((module) => ({
-              default: module.HostDialog,
-            }))
-          }
-          render={(HostDialog) => (
-            <HostDialog
-              host={hostDialog.host}
-              initialImportOpen={hostDialog.importOpen === true}
-              onClose={() => setHostDialog(null)}
-              onSaved={(saved: Host) => {
-                setHosts((current) => {
-                  const exists = current.some((entry) => entry.id === saved.id);
-                  return exists
-                    ? current.map((entry) => (entry.id === saved.id ? saved : entry))
-                    : [...current, saved];
-                });
-                if (saved.id === selectedHostId && selectedSessionId?.startsWith('claude:')) {
-                  setClaudeCapabilityReload((key) => key + 1);
-                }
-              }}
-              onDeleted={(id: string) => {
-                setHosts((current) => current.filter((entry) => entry.id !== id));
-                if (selectedHostId === id) {
-                  setSelectedHostId(null);
-                  setSelectedSessionId(null);
-                }
-              }}
-            />
-          )}
+          onSaved={(saved: Host) => {
+            setHosts((current) => {
+              const exists = current.some((entry) => entry.id === saved.id);
+              return exists
+                ? current.map((entry) => (entry.id === saved.id ? saved : entry))
+                : [...current, saved];
+            });
+            if (saved.id === selectedHostId && selectedSessionId?.startsWith('claude:')) {
+              setClaudeCapabilityReload((key) => key + 1);
+            }
+          }}
+          onDeleted={(id: string) => {
+            setHosts((current) => current.filter((entry) => entry.id !== id));
+            if (selectedHostId === id) {
+              setSelectedHostId(null);
+              setSelectedSessionId(null);
+            }
+          }}
         />
       ) : null}
 
       {newSessionOpen ? (
         <LazyPanel
+          cacheKey="dialog:new-session"
           label={t('common.action.newSession')}
           onClose={() => {
             setNewSessionOpen(false);
@@ -275,51 +290,9 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
         />
       ) : null}
 
-      {settingsOpen ? (
-        <LazyPanel
-          label={t('common.label.settings')}
-          onClose={() => setSettingsOpen(false)}
-          load={() =>
-            import('../SettingsDrawer').then((module) => ({
-              default: module.SettingsDrawer,
-            }))
-          }
-          render={(SettingsDrawer) => (
-            <SettingsDrawer
-              user={user}
-              hosts={hosts}
-              logicalProjects={logicalProjects}
-              onLogicalProjectsChange={setLogicalProjects}
-              onProjectsImported={refreshAfterProjectImport}
-              onSetHostEnabled={setHostEnabled}
-              onAddHost={() => {
-                setSettingsOpen(false);
-                setHostDialog({ host: null });
-              }}
-              onImportSshConfig={() => {
-                setSettingsOpen(false);
-                setHostDialog({ host: null, importOpen: true });
-              }}
-              onEditHost={(host: Host) => {
-                setSettingsOpen(false);
-                setHostDialog({ host });
-              }}
-              onClose={() => setSettingsOpen(false)}
-              onAttentionMutedChange={(muted: boolean) => {
-                void desktopBridge.setAttentionMuted(muted);
-              }}
-              onNewSession={(projectId: string | null) => openNewSession(projectId)}
-              onSignedOut={onSignedOut}
-              onDelegateTask={() => {
-                setDelegationComposeOpen(true);
-              }}
-            />
-          )}
-        />
-      ) : null}
-
       {projectImportOpen ? (
         <LazyPanel
+          cacheKey="dialog:project-import"
           label={t('common.action.importProjects')}
           onClose={() => setProjectImportOpen(false)}
           load={() =>
@@ -340,6 +313,7 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
 
       {inboxOpen ? (
         <LazyPanel
+          cacheKey="dialog:approval-inbox"
           label={t('common.label.approvalInbox')}
           onClose={() => setInboxOpen(false)}
           load={() =>
@@ -377,6 +351,7 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
 
       {tasksOpen ? (
         <LazyPanel
+          cacheKey="dialog:tasks"
           label={t('console.action.tasks')}
           onClose={() => setTasksOpen(false)}
           load={() =>
@@ -399,6 +374,7 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
 
       {delegationReview ? (
         <LazyPanel
+          cacheKey="dialog:delegation-review"
           label={t('common.action.review')}
           onClose={() => setDelegationReview(null)}
           load={() =>
@@ -419,6 +395,7 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
 
       {delegationComposeOpen ? (
         <LazyPanel
+          cacheKey="dialog:delegation-compose"
           label={t('settings.security.delegateTask')}
           onClose={() => {
             setDelegationComposeOpen(false);
@@ -454,6 +431,7 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
 
       {servicesOpen ? (
         <LazyPanel
+          cacheKey="dialog:services"
           label={t('settings.section.webServices')}
           onClose={() => setServicesOpen(false)}
           load={() =>
@@ -473,6 +451,7 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
 
       {forkDialog?.kind === 'create' ? (
         <LazyPanel
+          cacheKey="dialog:fork-create"
           label={t('console.action.forkConversation')}
           onClose={() => setForkDialog(null)}
           load={() =>
@@ -496,6 +475,7 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
         />
       ) : forkDialog?.kind === 'details' ? (
         <LazyPanel
+          cacheKey="dialog:fork-details"
           label={t('console.action.forkDetails')}
           onClose={() => setForkDialog(null)}
           load={() =>

@@ -317,7 +317,8 @@ export const dialogs = {
   'dialog.host.connection': 'Connection',
   'dialog.host.connectionKind': 'Connection kind',
   'dialog.host.local': 'Local',
-  'dialog.host.localHint': 'codex app-server proxy on this machine',
+  'dialog.host.localHint':
+    'Recommended local default: directly manages Codex, Claude, AGY, workspaces, terminal & telemetry',
   'dialog.host.ssh': 'SSH',
   'dialog.host.sshHint': 'proxy through an SSH target',
   'dialog.host.ws': 'WS',

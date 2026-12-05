@@ -48,6 +48,7 @@ export function ActivityCanvasHost({
   if (activeActivity === 'orchestrate') {
     return (
       <LazyPanel
+        cacheKey="canvas:orchestrate"
         label={t('shell.orchestrate.title')}
         load={() =>
           import('../orchestrate/OrchestrateView').then((module) => ({
@@ -77,6 +78,7 @@ export function ActivityCanvasHost({
   if (activeActivity === 'nodes') {
     return (
       <LazyPanel
+        cacheKey="canvas:nodes"
         label={t('shell.nodes.title')}
         load={() =>
           import('../nodes/NodesRemoteView').then((module) => ({
@@ -107,6 +109,7 @@ export function ActivityCanvasHost({
   if (activeActivity === 'extensions') {
     return (
       <LazyPanel
+        cacheKey="canvas:extensions"
         label={t('shell.extensions.title')}
         load={() =>
           import('./ExtensionsSlotView').then((module) => ({
@@ -132,6 +135,7 @@ export function ActivityCanvasHost({
   if (activeActivity === 'usage') {
     return (
       <LazyPanel
+        cacheKey="canvas:usage"
         label={t('shell.activity.usage')}
         load={() =>
           import('../usage/UsageAnalyticsView').then((module) => ({

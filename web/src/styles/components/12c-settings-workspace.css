@@ -255,14 +255,20 @@
 
 /* HostDialog: 4-mode comparison guide & SSH batch import toolbar */
 .dialog.dialog--host {
-  width: 660px;
-  max-width: min(94vw, 660px);
-  max-height: min(90dvh, 780px);
+  width: 680px;
+  max-width: min(94vw, 680px);
+  max-height: min(90dvh, 820px);
+}
+
+.dialog.dialog--host .dialog-body {
+  padding: 12px 14px 14px;
+  overscroll-behavior: contain;
 }
 
 .host-mode-guide {
   display: flex;
   flex-direction: column;
+  flex: none;
   gap: 8px;
   margin-bottom: 12px;
   padding: 10px 11px;
@@ -293,12 +299,14 @@
 .host-mode-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
   gap: 8px;
 }
 
 .host-mode-card {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: 5px;
   padding: 9px 10px;
   border: 1px solid var(--line);
@@ -307,6 +315,8 @@
   color: var(--text);
   text-align: left;
   min-width: 0;
+  min-height: 0;
+  overflow: visible;
   transition: border-color var(--motion-fast), background-color var(--motion-fast);
 }
 
@@ -320,11 +330,16 @@
   background: var(--accent-soft);
 }
 
+.host-mode-card--recommended:not(.host-mode-card--active) {
+  border-color: var(--ok-border);
+}
+
 .host-mode-card-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 5px 6px;
+  min-width: 0;
 }
 
 .host-mode-card-head svg {
@@ -336,6 +351,31 @@
   font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--text);
+  line-height: 1.3;
+}
+
+.host-mode-badge {
+  height: auto;
+  min-height: 18px;
+  max-width: 100%;
+  padding: 2px 6px;
+  font-family: var(--ui-font);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: normal;
+}
+
+.host-mode-badge--recommended {
+  background: var(--ok-surface);
+  border-color: var(--ok-border-strong);
+  color: var(--ok-text);
+}
+
+.host-mode-badge--advanced {
+  background: var(--warn-surface);
+  border-color: var(--warn-border-strong);
+  color: var(--warn-text);
 }
 
 .host-mode-card-summary {
@@ -343,6 +383,7 @@
   color: var(--text-soft);
   font-size: var(--fs-xs);
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .host-mode-card-meta {
@@ -352,6 +393,7 @@
   color: var(--muted);
   font-size: var(--fs-xs);
   line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .ssh-import-toolbar {

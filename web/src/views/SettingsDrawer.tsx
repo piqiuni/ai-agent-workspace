@@ -23,6 +23,7 @@ import {
 } from '../lib/prefs';
 import { LazyPanel } from '../components/LazyPanel';
 import { FieldError, IconButton } from '../components/ui';
+import { WindowControls } from '../components/WindowControls';
 import { useDialogFocus } from '../lib/dialogFocus';
 import {
   DEFAULT_SETTINGS_GROUP,
@@ -343,11 +344,12 @@ export function SettingsDrawer({
         ref={dialogRef}
         onKeyDown={onKeyDown}
       >
-        <header className="settings-head settings-page-head">
-          <div className="settings-page-head-left">
+        <header className="settings-head settings-page-head" data-tauri-drag-region="">
+          <div className="settings-page-head-left" data-tauri-drag-region="">
             <button
               type="button"
               className="button button--small button--ghost settings-page-back"
+              data-tauri-drag-region="false"
               onClick={close}
             >
               <ArrowLeft size={14} aria-hidden="true" />
@@ -357,7 +359,7 @@ export function SettingsDrawer({
             <span className="settings-page-crumb">{t(groupDefinition.labelKey)}</span>
           </div>
 
-          <div className="settings-page-head-right">
+          <div className="settings-page-head-right" data-tauri-drag-region="false">
             <div className="settings-page-search">
               <Search size={13} className="settings-page-search-icon" aria-hidden="true" />
               <input
@@ -395,6 +397,7 @@ export function SettingsDrawer({
               ) : null}
             </div>
             <IconButton icon={X} label={t('common.action.closeSettings')} onClick={close} />
+            <WindowControls />
           </div>
         </header>
 
