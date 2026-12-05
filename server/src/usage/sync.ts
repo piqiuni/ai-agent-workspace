@@ -1,0 +1,194 @@
+import { listHosts, type HostRow } from "../db/hosts.js";
+import type { AcpSessionState } from "../providers/acp/sessionStore.js";
+import {
+  collectAcpUsageForHost,
+  collectDelegationUsage,
+  collectLocalClaudeUsage,
+  collectLocalCodexUsage,
+} from "./collectorLocal.js";
+import {
+  collectRemoteSshUsage,
+  REMOTE_USAGE_TIMEOUT_MS,
+  runRemoteInputAsync,
+  type RemoteUsageRunner,
+} from "./collectorRemote.js";
+import { sanitizeUsageText } from "./pricing.js";
+import {
+  getHostSessionCursors,
+  listUserSessionIdsForDedup,
+  upsertUsageLedgerAndQuotas,
+} from "./store.js";
+import {
+  UsageApiError,
+  type UsageLedgerUpsert,
+  type UsageQuotaUpsert,
+  type UsageSyncResponse,
+  type UsageSyncWarning,
+} from "./types.js";
+
+export interface UsageSyncDeps {
+  remoteRunner?: RemoteUsageRunner;
+  remoteTimeoutMs?: number;
+  now?: () => number;
+  listAcpSessions?: (userId: string, hostId: string) => AcpSessionState[];
+}
+
+const inFlightByUser = new Map<string, Promise<UsageSyncResponse>>();
+
+function validateHostIds(
+  userHosts: HostRow[],
+  requestedHostIds?: string[],
+): HostRow[] {
+  if (!requestedHostIds) return userHosts;
+  const byId = new Map(userHosts.map((h) => [h.id, h]));
+  const seen = new Set<string>();
+  const selected: HostRow[] = [];
+  for (const id of requestedHostIds) {
+    if (!byId.has(id)) {
+      throw new UsageApiError(400, "unknown_host", `Unknown hostId "${sanitizeUsageText(id, 64)}"`);
+    }
+    if (!seen.has(id)) {
+      seen.add(id);
+      selected.push(byId.get(id)!);
+    }
+  }
+  return selected;
+}
+
+async function runUserUsageSync(
+  userId: string,
+  targetHosts: HostRow[],
+  allUserHosts: HostRow[],
+  includeDelegations: boolean,
+  deps: UsageSyncDeps,
+): Promise<UsageSyncResponse> {
+  const now = (deps.now ?? Date.now)();
+  const remoteRunner = deps.remoteRunner ?? runRemoteInputAsync;
+  const remoteTimeoutMs = deps.remoteTimeoutMs ?? REMOTE_USAGE_TIMEOUT_MS;
+
+  const allSessions: UsageLedgerUpsert[] = [];
+  const allQuotas: UsageQuotaUpsert[] = [];
+  const warnings: UsageSyncWarning[] = [];
+  let syncedHosts = 0;
+  let skippedUnchanged = 0;
+
+  for (const host of targetHosts) {
+    const hostName = sanitizeUsageText(host.config.name, 80) || host.id;
+    if (host.config.enabled === false) {
+      warnings.push({
+        hostId: host.id,
+        hostName,
+        code: "host_disabled",
+        message: "Host is disabled and was skipped during usage sync",
+      });
+      continue;
+    }
+
+    const acpUpserts = collectAcpUsageForHost(
+      userId,
+      host,
+      deps.listAcpSessions ? deps.listAcpSessions(userId, host.id) : undefined,
+    );
+    allSessions.push(...acpUpserts);
+
+    if (host.config.kind === "local") {
+      const codexCursors = getHostSessionCursors(userId, host.id, "codex");
+      const claudeCursors = getHostSessionCursors(userId, host.id, "claude-code");
+      const codexRes = collectLocalCodexUsage(host, codexCursors);
+      const claudeRes = collectLocalClaudeUsage(host, claudeCursors);
+      allSessions.push(...codexRes.sessions, ...claudeRes.sessions);
+      allQuotas.push(...codexRes.quotas, ...claudeRes.quotas);
+      skippedUnchanged += codexRes.skippedUnchanged + claudeRes.skippedUnchanged;
+      warnings.push(...codexRes.warnings, ...claudeRes.warnings);
+      syncedHosts += 1;
+      continue;
+    }
+
+    if (host.config.kind === "ssh") {
+      const codexCursors = getHostSessionCursors(userId, host.id, "codex");
+      const claudeCursors = getHostSessionCursors(userId, host.id, "claude-code");
+      const remoteRes = await collectRemoteSshUsage(
+        host,
+        codexCursors,
+        claudeCursors,
+        remoteRunner,
+        remoteTimeoutMs,
+      );
+      allSessions.push(...remoteRes.sessions);
+      allQuotas.push(...remoteRes.quotas);
+      skippedUnchanged += remoteRes.skippedUnchanged;
+      warnings.push(...remoteRes.warnings);
+      const failedHard = remoteRes.warnings.some(
+        (w) => w.code === "host_unreachable" || w.code === "timeout",
+      );
+      if (!failedHard) syncedHosts += 1;
+      continue;
+    }
+
+    // ws / agent hosts do not expose direct filesystem scans yet
+    warnings.push({
+      hostId: host.id,
+      hostName,
+      code: "unsupported_host",
+      message: "Direct session file usage scan is not supported for this host type",
+    });
+    if (acpUpserts.length > 0) syncedHosts += 1;
+  }
+
+  // Persist provider sessions first so delegation dedup sees freshly discovered IDs
+  const knownSessionIds = listUserSessionIdsForDedup(userId);
+  for (const s of allSessions) knownSessionIds.add(s.sessionId);
+
+  if (includeDelegations) {
+    const hostsById = new Map(allUserHosts.map((h) => [h.id, h]));
+    const targetIdSet = new Set(targetHosts.map((h) => h.id));
+    const delegationUpserts = collectDelegationUsage(userId, hostsById, knownSessionIds).filter(
+      (item) => targetHosts.length === allUserHosts.length || targetIdSet.has(item.hostId),
+    );
+    allSessions.push(...delegationUpserts);
+  }
+
+  const { updatedSessions } = upsertUsageLedgerAndQuotas(userId, allSessions, allQuotas, now);
+
+  return {
+    syncedHosts,
+    updatedSessions,
+    skippedUnchanged,
+    syncedAt: now,
+    warnings,
+  };
+}
+
+/**
+ * ADR 0028 §3.5: Synchronize usage across a user's hosts with per-user
+ * in-flight concurrency protection (concurrent calls wait and share the active
+ * sync result instead of spawning parallel SSH scan storms).
+ */
+export async function syncUsageForUser(
+  userId: string,
+  options: { hostIds?: string[] } = {},
+  deps: UsageSyncDeps = {},
+): Promise<UsageSyncResponse> {
+  const userHosts = listHosts(userId);
+  const targetHosts = validateHostIds(userHosts, options.hostIds);
+
+  const existing = inFlightByUser.get(userId);
+  if (existing) {
+    return existing;
+  }
+
+  const task = runUserUsageSync(
+    userId,
+    targetHosts,
+    userHosts,
+    true,
+    deps,
+  ).finally(() => {
+    if (inFlightByUser.get(userId) === task) {
+      inFlightByUser.delete(userId);
+    }
+  });
+
+  inFlightByUser.set(userId, task);
+  return task;
+}

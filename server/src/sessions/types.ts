@@ -98,6 +98,27 @@ export interface SessionReadResult {
   usage?: SessionUsage | null;
 }
 
+export interface CodexRateLimitWindow {
+  usedPercent: number | null;
+  windowMinutes: number | null;
+  resetsAt: number | null;
+}
+
+export interface CodexRateLimitsSnapshot {
+  limitId: string;
+  limitName: string | null;
+  planType: string | null;
+  primary: CodexRateLimitWindow | null;
+  secondary: CodexRateLimitWindow | null;
+  credits: {
+    hasCredits: boolean | null;
+    unlimited: boolean | null;
+    balance: number | null;
+  } | null;
+  spendControlReached: boolean | null;
+  sampledAt: number | null;
+}
+
 export interface SessionUsage {
   /** Latest turn context usage (`last_token_usage.input_tokens`). */
   used: number | null;
@@ -111,6 +132,14 @@ export interface SessionUsage {
   steps: number;
   /** Rollout timestamp of the newest token_count sample, epoch milliseconds. */
   sampledAt: number | null;
+  // Wave 8 optional fields (backward-compatible)
+  inputTokens?: number | null;
+  cachedInputTokens?: number | null;
+  cacheWriteTokens?: number | null;
+  outputTokens?: number | null;
+  reasoningTokens?: number | null;
+  model?: string | null;
+  rateLimits?: CodexRateLimitsSnapshot | null;
 }
 
 export interface FileHit {

@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { ensureUsageSchema } from "./usageSchema.js";
 
 /**
  * Metadata for the CREATE/ALTER blocks below. Startup still converges an
@@ -714,4 +715,6 @@ CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
   if (!delegationColumns.has("source_session_id")) {
     database.exec("ALTER TABLE delegations ADD COLUMN source_session_id TEXT");
   }
+
+  ensureUsageSchema(database);
 }

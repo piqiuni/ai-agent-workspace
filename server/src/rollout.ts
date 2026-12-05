@@ -3,6 +3,8 @@ import {
   isToolItemType,
   mapItem,
   upsertToolItem,
+  type CodexRateLimitsSnapshot,
+  type CodexRateLimitWindow,
   type SessionUsage,
   type TranscriptItem,
 } from "./sessions.js";
@@ -31,6 +33,117 @@ function contextWindow(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value > 0
     ? Math.round(value)
     : null;
+}
+
+function optionalString(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function optionalBoolean(value: unknown): boolean | null {
+  return typeof value === "boolean" ? value : null;
+}
+
+function optionalEpochMs(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return value < 100_000_000_000 ? Math.round(value * 1000) : Math.round(value);
+  }
+  if (typeof value === "string" && value.trim()) {
+    const asNumber = Number(value.trim());
+    if (Number.isFinite(asNumber) && asNumber > 0) {
+      return asNumber < 100_000_000_000 ? Math.round(asNumber * 1000) : Math.round(asNumber);
+    }
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : null;
+  }
+  return null;
+}
+
+function optionalFiniteNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value.trim());
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+function parseRateLimitWindow(raw: unknown): CodexRateLimitWindow | null {
+  const obj = recordOf(raw);
+  if (!obj) return null;
+  const rawUsed = optionalFiniteNumber(obj.used_percent ?? obj.usedPercent);
+  const usedPercent =
+    rawUsed === null ? null : Math.min(100, Math.max(0, rawUsed));
+  const rawMinutes = optionalFiniteNumber(obj.window_minutes ?? obj.windowMinutes);
+  const windowMinutes =
+    rawMinutes !== null && rawMinutes > 0 ? Math.round(rawMinutes) : null;
+  const resetsAt = optionalEpochMs(obj.resets_at ?? obj.resetsAt);
+  if (usedPercent === null && windowMinutes === null && resetsAt === null) {
+    return null;
+  }
+  return { usedPercent, windowMinutes, resetsAt };
+}
+
+export function parseCodexRateLimits(
+  raw: unknown,
+  sampledAt: number | null,
+): CodexRateLimitsSnapshot | null {
+  const obj = recordOf(raw);
+  if (!obj) return null;
+  const primary = parseRateLimitWindow(obj.primary);
+  const secondary = parseRateLimitWindow(obj.secondary);
+  const creditsObj = recordOf(obj.credits);
+  const credits = creditsObj
+    ? {
+        hasCredits: optionalBoolean(creditsObj.has_credits ?? creditsObj.hasCredits),
+        unlimited: optionalBoolean(creditsObj.unlimited),
+        balance: optionalFiniteNumber(creditsObj.balance),
+      }
+    : null;
+  const limitId = optionalString(obj.limit_id ?? obj.limitId) ?? "codex";
+  const limitName = optionalString(obj.limit_name ?? obj.limitName);
+  const planType = optionalString(obj.plan_type ?? obj.planType);
+  const spendControlReached = optionalBoolean(
+    obj.spend_control_reached ?? obj.spendControlReached,
+  );
+  if (
+    !primary &&
+    !secondary &&
+    !credits &&
+    !planType &&
+    !limitName &&
+    spendControlReached === null
+  ) {
+    return null;
+  }
+  return {
+    limitId,
+    limitName,
+    planType,
+    primary,
+    secondary,
+    credits,
+    spendControlReached,
+    sampledAt,
+  };
+}
+
+function extractModelFromRecord(
+  record: Record<string, unknown>,
+  payload?: Record<string, unknown>,
+): string | null {
+  const info = recordOf(payload?.info);
+  const meta = recordOf(payload?.metadata);
+  return (
+    optionalString(payload?.model) ??
+    optionalString(payload?.model_name) ??
+    optionalString(info?.model) ??
+    optionalString(info?.model_name) ??
+    optionalString(meta?.model) ??
+    optionalString(record.model) ??
+    null
+  );
 }
 
 export async function readRolloutTail(
@@ -137,6 +250,8 @@ export interface RolloutScanState {
   lastContentOrdinal: number;
   maxItems: number;
   usage: SessionUsage | null;
+  model?: string | null;
+  rateLimits?: CodexRateLimitsSnapshot | null;
 }
 
 export function createRolloutScanState(maxItems = 400): RolloutScanState {
@@ -149,6 +264,8 @@ export function createRolloutScanState(maxItems = 400): RolloutScanState {
     lastContentOrdinal: -Infinity,
     maxItems,
     usage: null,
+    model: null,
+    rateLimits: null,
   };
 }
 
@@ -175,12 +292,22 @@ export function scanRolloutSnapshot(state: RolloutScanState): LiveSnapshot {
     state.activeTurnId !== null ||
     (state.lastContentOrdinal > state.lastCompleteOrdinal &&
       state.lastContentOrdinal > -Infinity);
+  const projectedUsage: SessionUsage | null = state.usage
+    ? {
+        ...state.usage,
+        steps: countToolSteps(ordered),
+        ...(state.model && state.usage.model === undefined ? { model: state.model } : {}),
+        ...(state.rateLimits && state.usage.rateLimits === undefined
+          ? { rateLimits: state.rateLimits }
+          : {}),
+      }
+    : null;
   return {
     running,
     turnId: state.activeTurnId ?? state.lastTurnId,
     lastEventAt: state.lastEventAt,
     turns: ordered,
-    usage: state.usage ? { ...state.usage, steps: countToolSteps(ordered) } : null,
+    usage: projectedUsage,
   };
 }
 
@@ -241,6 +368,11 @@ export function scanRolloutInto(
     }
     const payload = record.payload as Record<string, unknown> | undefined;
     if (!payload) continue;
+    if (record.type === "turn_context" || record.type === "session_meta") {
+      const detectedModel = extractModelFromRecord(record, payload);
+      if (detectedModel) state.model = detectedModel;
+      continue;
+    }
     if (record.type !== "event_msg" && record.type !== "response_item") continue;
     const payloadType = String(payload.type ?? "");
     const metadata = payload.internal_chat_message_metadata_passthrough as
@@ -253,13 +385,30 @@ export function scanRolloutInto(
         "",
     );
 
+    if (payloadType === "turn_context" || payloadType === "session_meta") {
+      const detectedModel = extractModelFromRecord(record, payload);
+      if (detectedModel) state.model = detectedModel;
+      continue;
+    }
+
     if (payloadType === "token_count") {
+      const sampledAt = Number.isFinite(timestamp) ? timestamp : null;
+      const detectedModel = extractModelFromRecord(record, payload);
+      if (detectedModel) state.model = detectedModel;
+      const parsedRateLimits = parseCodexRateLimits(payload.rate_limits, sampledAt);
+      if (parsedRateLimits) state.rateLimits = parsedRateLimits;
+
       const info = recordOf(payload.info);
       if (info) {
         const lastUsage = recordOf(info.last_token_usage);
         const totalUsage = recordOf(info.total_token_usage);
         const used = tokenAmount(lastUsage?.input_tokens);
-        state.usage = {
+        const inputTokens = tokenAmount(totalUsage?.input_tokens);
+        const cachedInputTokens = tokenAmount(totalUsage?.cached_input_tokens);
+        const cacheWriteTokens = tokenAmount(totalUsage?.cache_write_input_tokens);
+        const outputTokens = tokenAmount(totalUsage?.output_tokens);
+        const reasoningTokens = tokenAmount(totalUsage?.reasoning_output_tokens);
+        const nextUsage: SessionUsage = {
           used,
           peakUsed:
             used === null
@@ -268,8 +417,36 @@ export function scanRolloutInto(
           size: contextWindow(info.model_context_window),
           totalTokens: tokenAmount(totalUsage?.total_tokens),
           steps: 0,
-          sampledAt: Number.isFinite(timestamp) ? timestamp : null,
+          sampledAt,
         };
+        if (inputTokens !== null) nextUsage.inputTokens = inputTokens;
+        if (cachedInputTokens !== null) nextUsage.cachedInputTokens = cachedInputTokens;
+        if (cacheWriteTokens !== null) nextUsage.cacheWriteTokens = cacheWriteTokens;
+        if (outputTokens !== null) nextUsage.outputTokens = outputTokens;
+        if (reasoningTokens !== null) nextUsage.reasoningTokens = reasoningTokens;
+        if (state.model) nextUsage.model = state.model;
+        if (state.rateLimits) nextUsage.rateLimits = state.rateLimits;
+        state.usage = nextUsage;
+      } else if (parsedRateLimits) {
+        if (state.usage) {
+          state.usage = {
+            ...state.usage,
+            rateLimits: parsedRateLimits,
+            ...(state.model ? { model: state.model } : {}),
+            ...(sampledAt !== null ? { sampledAt } : {}),
+          };
+        } else {
+          state.usage = {
+            used: null,
+            peakUsed: null,
+            size: null,
+            totalTokens: null,
+            steps: 0,
+            sampledAt,
+            ...(state.model ? { model: state.model } : {}),
+            rateLimits: parsedRateLimits,
+          };
+        }
       }
       continue;
     }

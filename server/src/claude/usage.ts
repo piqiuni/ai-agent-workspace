@@ -1,0 +1,189 @@
+import type { SessionUsage } from "../sessions.js";
+import { clipped, textOf, timestampOf } from "./shared.js";
+
+export interface ClaudeSessionUsageSummary {
+  usage: SessionUsage | null;
+  model: string | null;
+  turnCount: number;
+  startedAt: number | null;
+  lastActivityAt: number | null;
+  cwd: string | null;
+  title: string | null;
+  inputTokens: number;
+  cachedInputTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+}
+
+interface ClaudeMessageUsageEntry {
+  inputTokens: number;
+  cachedInputTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  timestamp: number | null;
+}
+
+function nonNegativeInt(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return 0;
+  return Math.round(value);
+}
+
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function nonEmptyString(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * ADR 0028 §2.2: Extract deduplicated Claude Code token usage & metadata from
+ * JSONL transcript content.
+ *
+ * Claude Code can emit multiple streaming progress lines with the same
+ * `message.id` (or `requestId`). Deduplicating by `message.id` -> `requestId`
+ * -> line index ensures only the final snapshot per assistant message is summed.
+ */
+export function extractClaudeUsageFromText(text: string): ClaudeSessionUsageSummary {
+  const byMessageKey = new Map<string, ClaudeMessageUsageEntry>();
+  let model: string | null = null;
+  let cwd: string | null = null;
+  let title: string | null = null;
+  let firstUserText: string | null = null;
+  let startedAt: number | null = null;
+  let lastActivityAt: number | null = null;
+  let userTurns = 0;
+
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (!line.trim() || line[0] !== "{") continue;
+    let entry: Record<string, unknown>;
+    try {
+      const parsed = JSON.parse(line) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+      entry = parsed as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+
+    const entryCwd = nonEmptyString(entry.cwd);
+    if (entryCwd) cwd = entryCwd;
+
+    for (const candidate of [entry.customTitle, entry.slug, entry.title, entry.summary]) {
+      const candidateStr = nonEmptyString(candidate);
+      if (candidateStr) {
+        title = clipped(candidateStr, 120);
+        break;
+      }
+    }
+
+    const stamp = timestampOf(entry.timestamp ?? entry.createdAt ?? entry.created_at);
+    if (stamp !== null) {
+      startedAt = startedAt === null ? stamp : Math.min(startedAt, stamp);
+      lastActivityAt = lastActivityAt === null ? stamp : Math.max(lastActivityAt, stamp);
+    }
+
+    const message = recordOf(entry.message);
+    const role = String(message?.role ?? entry.type ?? "").toLowerCase();
+
+    if (role === "user" && entry.isMeta !== true) {
+      const body = clipped(textOf(message?.content ?? entry.content), 240);
+      if (body) {
+        userTurns += 1;
+        if (!firstUserText) firstUserText = body;
+      }
+      continue;
+    }
+
+    if (role !== "assistant") continue;
+
+    const entryModel = nonEmptyString(message?.model ?? entry.model);
+    if (entryModel) model = entryModel;
+
+    const rawUsage = recordOf(message?.usage ?? entry.usage);
+    if (!rawUsage) continue;
+
+    const inputTokens = nonNegativeInt(rawUsage.input_tokens);
+    const cacheWriteTokens = nonNegativeInt(rawUsage.cache_creation_input_tokens);
+    const cachedInputTokens = nonNegativeInt(rawUsage.cache_read_input_tokens);
+    const outputTokens = nonNegativeInt(rawUsage.output_tokens);
+
+    const msgId = nonEmptyString(message?.id);
+    const reqId = nonEmptyString(entry.requestId ?? entry.request_id);
+    const key = msgId ? `msg:${msgId}` : reqId ? `req:${reqId}` : `line:${i}`;
+
+    byMessageKey.set(key, {
+      inputTokens,
+      cachedInputTokens,
+      cacheWriteTokens,
+      outputTokens,
+      timestamp: stamp,
+    });
+  }
+
+  let inputTokens = 0;
+  let cachedInputTokens = 0;
+  let cacheWriteTokens = 0;
+  let outputTokens = 0;
+  let latestContextUsed: number | null = null;
+  let peakUsed: number | null = null;
+  let latestSampledAt: number | null = null;
+
+  for (const item of byMessageKey.values()) {
+    inputTokens += item.inputTokens;
+    cachedInputTokens += item.cachedInputTokens;
+    cacheWriteTokens += item.cacheWriteTokens;
+    outputTokens += item.outputTokens;
+    const contextUsed = item.inputTokens + item.cachedInputTokens + item.cacheWriteTokens;
+    latestContextUsed = contextUsed;
+    peakUsed = peakUsed === null ? contextUsed : Math.max(peakUsed, contextUsed);
+    if (item.timestamp !== null) {
+      latestSampledAt =
+        latestSampledAt === null ? item.timestamp : Math.max(latestSampledAt, item.timestamp);
+    }
+  }
+
+  const totalTokens = inputTokens + cachedInputTokens + cacheWriteTokens + outputTokens;
+  const hasUsage = byMessageKey.size > 0;
+  const turnCount = Math.max(userTurns, byMessageKey.size);
+
+  const usage: SessionUsage | null = hasUsage
+    ? {
+        used: latestContextUsed,
+        peakUsed,
+        size: null,
+        totalTokens,
+        steps: 0,
+        sampledAt: latestSampledAt ?? lastActivityAt,
+        inputTokens,
+        cachedInputTokens,
+        cacheWriteTokens,
+        outputTokens,
+        reasoningTokens: 0,
+        ...(model ? { model } : {}),
+      }
+    : null;
+
+  return {
+    usage,
+    model,
+    turnCount,
+    startedAt,
+    lastActivityAt,
+    cwd,
+    title: title || firstUserText || null,
+    inputTokens,
+    cachedInputTokens,
+    cacheWriteTokens,
+    outputTokens,
+    reasoningTokens: 0,
+    totalTokens,
+  };
+}

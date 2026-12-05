@@ -48,6 +48,7 @@ import { providersRouter } from "./routes/providers.js";
 import { profilesRouter } from "./routes/profiles.js";
 import { secretBundlesRouter } from "./routes/secretBundles.js";
 import { pluginsRouter } from "./routes/plugins.js";
+import { usageRouter } from "./routes/usage.js";
 import { handleServiceUpgrade, serviceSocketServer } from "./serviceSockets.js";
 import {
   closeCodexTerminals,
@@ -215,6 +216,7 @@ app.use("/api/providers", providersRouter);
 app.use("/api/profiles", profilesRouter);
 app.use("/api/secret-bundles", secretBundlesRouter);
 app.use("/api", pluginsRouter);
+app.use("/api/usage", usageRouter);
 app.use("/svc", serviceProxyRouter);
 
 app.use("/api", (_req: Request, res: Response) => {

@@ -32,6 +32,7 @@ export function parseClaudeSessionTail(
   let preview = "";
   let createdAt: number | null = null;
   let updatedAt: number | null = null;
+  let model: string | null = null;
   let malformedLines = 0;
 
   for (const line of text.split(/\r?\n/)) {
@@ -59,6 +60,9 @@ export function parseClaudeSessionTail(
     const message = entry.message && typeof entry.message === "object"
       ? (entry.message as Record<string, unknown>)
       : null;
+    if (typeof message?.model === "string" && message.model.trim()) {
+      model = message.model.trim();
+    }
     const role = String(message?.role ?? entry.type ?? "").toLowerCase();
     if (role !== "user") continue;
     const body = clipped(textOf(message?.content ?? entry.content));
@@ -82,7 +86,7 @@ export function parseClaudeSessionTail(
     updatedAt: updatedAt ?? fileUpdatedAt,
     createdAt,
     status: "unknown",
-    model: null,
+    model,
     reasoningEffort: null,
     preview: preview || null,
     liveOwner: null,

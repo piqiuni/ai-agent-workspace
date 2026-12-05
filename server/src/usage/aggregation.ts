@@ -1,0 +1,539 @@
+import { getHost, listHosts, type HostRow } from "../db/hosts.js";
+import { acpSessionFor } from "../providers/acp/sessionStore.js";
+import {
+  buildMonthlyBudgets,
+  parseOptionalFilterText,
+  parseOptionalProvider,
+  parseUsageRange,
+  parseUsageSort,
+  projectQuotas,
+  rangeStartMs,
+  resolveAllProviderModes,
+} from "./budgets.js";
+import { collectAcpUsageForHost, findLocalSessionLiveDetail } from "./collectorLocal.js";
+import {
+  computeCacheHitRate,
+  computeSessionCost,
+  computeUncachedInputTokens,
+  roundUsd,
+  sanitizeUsageText,
+  workspaceLabelFromPath,
+} from "./pricing.js";
+import {
+  getLedgerSession,
+  getUsageSettings,
+  getUserSyncStats,
+  listLedgerRowsForUser,
+  listQuotaSnapshotsForUser,
+  upsertUsageLedgerAndQuotas,
+} from "./store.js";
+import type {
+  UsageBillingMode,
+  UsageCostBreakdown,
+  UsageCostSource,
+  UsageDailyPoint,
+  UsageHostRow,
+  UsageHostsResponse,
+  UsageLedgerRecord,
+  UsageModelBreakdown,
+  UsageOverviewResponse,
+  UsageProviderBreakdown,
+  UsageProviderId,
+  UsageRange,
+  UsageSessionDetailResponse,
+  UsageSessionRow,
+  UsageSessionSort,
+  UsageSessionsResponse,
+  UsageTokenTotals,
+} from "./types.js";
+
+export {
+  parseOptionalFilterText,
+  parseOptionalProvider,
+  parseUsageRange,
+  parseUsageSort,
+  rangeStartMs,
+};
+
+const STALE_SYNC_MS = 5 * 60_000;
+
+function utcDayString(epochMs: number): string {
+  return new Date(epochMs).toISOString().slice(0, 10);
+}
+
+function aggregateCacheHitRate(rows: UsageLedgerRecord[]): number | null {
+  let cachedSum = 0;
+  let basisSum = 0;
+  for (const row of rows) {
+    const uncached = computeUncachedInputTokens(row.provider, row.inputTokens, row.cachedInputTokens);
+    cachedSum += row.cachedInputTokens;
+    basisSum += uncached + row.cachedInputTokens + row.cacheWriteTokens;
+  }
+  if (basisSum <= 0) return null;
+  return Math.min(1, Math.max(0, cachedSum / basisSum));
+}
+
+function computeTotals(rows: UsageLedgerRecord[]): UsageTokenTotals {
+  let turnCount = 0;
+  let inputTokens = 0;
+  let cachedInputTokens = 0;
+  let cacheWriteTokens = 0;
+  let outputTokens = 0;
+  let reasoningTokens = 0;
+  let totalTokens = 0;
+  let nativeCostUsd = 0;
+  let estimatedCostUsd = 0;
+  let unpricedTokens = 0;
+  let unpricedSessions = 0;
+
+  for (const row of rows) {
+    turnCount += row.turnCount;
+    inputTokens += row.inputTokens;
+    cachedInputTokens += row.cachedInputTokens;
+    cacheWriteTokens += row.cacheWriteTokens;
+    outputTokens += row.outputTokens;
+    reasoningTokens += row.reasoningTokens;
+    totalTokens += row.totalTokens;
+    if (row.costSource === "native") {
+      nativeCostUsd += row.nativeCostUsd ?? 0;
+    } else if (row.costSource === "estimated") {
+      estimatedCostUsd += row.estimatedCostUsd ?? 0;
+    } else {
+      unpricedTokens += row.totalTokens;
+      unpricedSessions += 1;
+    }
+  }
+
+  const nativeRounded = roundUsd(nativeCostUsd);
+  const estimatedRounded = roundUsd(estimatedCostUsd);
+  return {
+    sessionsCount: rows.length,
+    turnCount,
+    inputTokens,
+    cachedInputTokens,
+    cacheWriteTokens,
+    outputTokens,
+    reasoningTokens,
+    totalTokens,
+    cacheHitRate: aggregateCacheHitRate(rows),
+    nativeCostUsd: nativeRounded,
+    estimatedCostUsd: estimatedRounded,
+    totalKnownCostUsd: roundUsd(nativeRounded + estimatedRounded),
+    unpricedTokens,
+    unpricedSessions,
+  };
+}
+
+function buildDailySeries(rows: UsageLedgerRecord[]): UsageDailyPoint[] {
+  const byDay = new Map<string, UsageDailyPoint>();
+  for (const row of rows) {
+    const dayUtc = utcDayString(row.lastActivityAt);
+    let point = byDay.get(dayUtc);
+    if (!point) {
+      point = {
+        dayUtc,
+        sessionsCount: 0,
+        turnCount: 0,
+        inputTokens: 0,
+        cachedInputTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+        totalTokens: 0,
+        nativeCostUsd: 0,
+        estimatedCostUsd: 0,
+        totalKnownCostUsd: 0,
+      };
+      byDay.set(dayUtc, point);
+    }
+    point.sessionsCount += 1;
+    point.turnCount += row.turnCount;
+    point.inputTokens += row.inputTokens;
+    point.cachedInputTokens += row.cachedInputTokens;
+    point.cacheWriteTokens += row.cacheWriteTokens;
+    point.outputTokens += row.outputTokens;
+    point.reasoningTokens += row.reasoningTokens;
+    point.totalTokens += row.totalTokens;
+    if (row.costSource === "native") point.nativeCostUsd += row.nativeCostUsd ?? 0;
+    if (row.costSource === "estimated") point.estimatedCostUsd += row.estimatedCostUsd ?? 0;
+  }
+
+  return [...byDay.values()]
+    .sort((a, b) => a.dayUtc.localeCompare(b.dayUtc))
+    .map((point) => {
+      const nativeCostUsd = roundUsd(point.nativeCostUsd);
+      const estimatedCostUsd = roundUsd(point.estimatedCostUsd);
+      return {
+        ...point,
+        nativeCostUsd,
+        estimatedCostUsd,
+        totalKnownCostUsd: roundUsd(nativeCostUsd + estimatedCostUsd),
+      };
+    });
+}
+
+function buildModelBreakdown(rows: UsageLedgerRecord[]): UsageModelBreakdown[] {
+  const groups = new Map<string, UsageLedgerRecord[]>();
+  for (const row of rows) {
+    const model = row.model?.trim() || "unknown";
+    const key = `${row.provider}\0${model}`;
+    const list = groups.get(key) ?? [];
+    list.push(row);
+    groups.set(key, list);
+  }
+
+  const out: UsageModelBreakdown[] = [];
+  for (const [key, list] of groups.entries()) {
+    const sep = key.indexOf("\0");
+    const provider = key.slice(0, sep) as UsageProviderId;
+    const model = key.slice(sep + 1);
+    const totals = computeTotals(list);
+    let costSource: UsageCostSource = "unpriced";
+    if (list.some((r) => r.costSource === "native")) costSource = "native";
+    else if (list.some((r) => r.costSource === "estimated")) costSource = "estimated";
+    out.push({
+      model,
+      provider,
+      sessionsCount: totals.sessionsCount,
+      totalTokens: totals.totalTokens,
+      inputTokens: totals.inputTokens,
+      cachedInputTokens: totals.cachedInputTokens,
+      cacheWriteTokens: totals.cacheWriteTokens,
+      outputTokens: totals.outputTokens,
+      reasoningTokens: totals.reasoningTokens,
+      cacheHitRate: totals.cacheHitRate,
+      nativeCostUsd: totals.nativeCostUsd,
+      estimatedCostUsd: totals.estimatedCostUsd,
+      totalKnownCostUsd: totals.totalKnownCostUsd,
+      costSource,
+    });
+  }
+
+  return out.sort((a, b) =>
+    b.totalKnownCostUsd !== a.totalKnownCostUsd
+      ? b.totalKnownCostUsd - a.totalKnownCostUsd
+      : b.totalTokens - a.totalTokens,
+  );
+}
+
+function projectSessionRow(
+  row: UsageLedgerRecord,
+  billingModes: Map<UsageProviderId, UsageBillingMode>,
+  hostsById: Map<string, HostRow>,
+): UsageSessionRow {
+  const hostName = sanitizeUsageText(
+    hostsById.get(row.hostId)?.config.name ?? row.hostName ?? row.hostId,
+    80,
+  );
+  const nativeCostUsd = row.costSource === "native" ? row.nativeCostUsd : null;
+  const estimatedCostUsd = row.costSource === "estimated" ? row.estimatedCostUsd : null;
+  return {
+    hostId: row.hostId,
+    hostName,
+    provider: row.provider,
+    sessionId: row.sessionId,
+    title: sanitizeUsageText(row.title, 160) || row.sessionId,
+    workspaceLabel: workspaceLabelFromPath(row.workspacePath),
+    model: row.model,
+    turnCount: row.turnCount,
+    inputTokens: row.inputTokens,
+    cachedInputTokens: row.cachedInputTokens,
+    cacheWriteTokens: row.cacheWriteTokens,
+    outputTokens: row.outputTokens,
+    reasoningTokens: row.reasoningTokens,
+    totalTokens: row.totalTokens,
+    cacheHitRate: computeCacheHitRate(
+      row.provider,
+      row.inputTokens,
+      row.cachedInputTokens,
+      row.cacheWriteTokens,
+    ),
+    nativeCostUsd,
+    estimatedCostUsd,
+    displayCostUsd: nativeCostUsd ?? estimatedCostUsd ?? null,
+    costSource: row.costSource,
+    billingMode: billingModes.get(row.provider) ?? "api",
+    startedAt: row.startedAt,
+    lastActivityAt: row.lastActivityAt,
+    syncedAt: row.syncedAt,
+  };
+}
+
+export function buildUsageOverview(
+  userId: string,
+  query: {
+    range: UsageRange;
+    hostId?: string | null;
+    provider?: UsageProviderId | null;
+    model?: string | null;
+  },
+  now = Date.now(),
+): UsageOverviewResponse {
+  const sinceMs = rangeStartMs(query.range, now);
+  const rows = listLedgerRowsForUser(userId, {
+    sinceMs,
+    hostId: query.hostId,
+    provider: query.provider,
+    model: query.model,
+  });
+  const allQuotas = listQuotaSnapshotsForUser(userId);
+  const filteredQuotas = listQuotaSnapshotsForUser(userId, {
+    hostId: query.hostId,
+    provider: query.provider,
+  });
+  const { settings } = getUsageSettings(userId);
+  const billingModes = resolveAllProviderModes(settings, allQuotas);
+  const hosts = listHosts(userId);
+  const hostsById = new Map(hosts.map((h) => [h.id, h]));
+
+  const totals = computeTotals(rows);
+  const daily = buildDailySeries(rows);
+  const byModel = buildModelBreakdown(rows);
+
+  const byProviderMap = new Map<UsageProviderId, UsageLedgerRecord[]>();
+  for (const row of rows) {
+    const list = byProviderMap.get(row.provider) ?? [];
+    list.push(row);
+    byProviderMap.set(row.provider, list);
+  }
+  const byProvider: UsageProviderBreakdown[] = [...byProviderMap.entries()]
+    .map(([provider, list]) => {
+      const t = computeTotals(list);
+      return {
+        provider,
+        billingMode: billingModes.get(provider) ?? "api",
+        sessionsCount: t.sessionsCount,
+        totalTokens: t.totalTokens,
+        cacheHitRate: t.cacheHitRate,
+        nativeCostUsd: t.nativeCostUsd,
+        estimatedCostUsd: t.estimatedCostUsd,
+        totalKnownCostUsd: t.totalKnownCostUsd,
+        unpricedTokens: t.unpricedTokens,
+        unpricedSessions: t.unpricedSessions,
+      };
+    })
+    .sort((a, b) => b.totalTokens - a.totalTokens);
+
+  let nativeUsd = 0;
+  let estimatedApiUsd = 0;
+  let estimatedSubscriptionUsd = 0;
+  for (const item of byProvider) {
+    nativeUsd += item.nativeCostUsd;
+    if (item.billingMode === "subscription") {
+      estimatedSubscriptionUsd += item.estimatedCostUsd;
+    } else {
+      estimatedApiUsd += item.estimatedCostUsd;
+    }
+  }
+  const byCost: UsageCostBreakdown = {
+    nativeUsd: roundUsd(nativeUsd),
+    estimatedApiUsd: roundUsd(estimatedApiUsd),
+    estimatedSubscriptionUsd: roundUsd(estimatedSubscriptionUsd),
+    totalKnownUsd: roundUsd(nativeUsd + estimatedApiUsd + estimatedSubscriptionUsd),
+    unpricedTokens: totals.unpricedTokens,
+    unpricedSessions: totals.unpricedSessions,
+  };
+
+  const syncStats = getUserSyncStats(userId);
+  return {
+    range: query.range,
+    generatedAt: now,
+    totals,
+    daily,
+    byModel,
+    byProvider,
+    byCost,
+    quotas: projectQuotas(filteredQuotas, hostsById),
+    budgets: buildMonthlyBudgets(userId, settings, billingModes, now),
+    syncMeta: {
+      lastSyncedAt: syncStats.lastSyncedAt,
+      hostsSynced: syncStats.syncedHostIds.size,
+      hostsTotal: hosts.length,
+      stale: syncStats.lastSyncedAt === null || now - syncStats.lastSyncedAt > STALE_SYNC_MS,
+    },
+  };
+}
+
+export function buildUsageHosts(
+  userId: string,
+  range: UsageRange,
+  now = Date.now(),
+): UsageHostsResponse {
+  const sinceMs = rangeStartMs(range, now);
+  const rows = listLedgerRowsForUser(userId, { sinceMs });
+  const configuredHosts = listHosts(userId);
+  const hostsById = new Map(configuredHosts.map((h) => [h.id, h]));
+
+  const rowsByHost = new Map<string, UsageLedgerRecord[]>();
+  for (const row of rows) {
+    const list = rowsByHost.get(row.hostId) ?? [];
+    list.push(row);
+    rowsByHost.set(row.hostId, list);
+  }
+
+  const allHostIds = new Set<string>([
+    ...configuredHosts.map((h) => h.id),
+    ...rowsByHost.keys(),
+  ]);
+
+  const hostRows: UsageHostRow[] = [];
+  for (const hostId of allHostIds) {
+    const configured = hostsById.get(hostId);
+    const list = rowsByHost.get(hostId) ?? [];
+    const totals = computeTotals(list);
+    const providers = [...new Set(list.map((r) => r.provider))].sort();
+    const kind = configured?.config.kind;
+    const hostKind: UsageHostRow["hostKind"] =
+      kind === "local" || kind === "ssh" || kind === "agent" ? kind : "unknown";
+    const lastActivityAt =
+      list.length > 0 ? Math.max(...list.map((r) => r.lastActivityAt)) : null;
+    const lastSyncedAt =
+      list.length > 0 ? Math.max(...list.map((r) => r.syncedAt)) : null;
+
+    hostRows.push({
+      hostId,
+      hostName: sanitizeUsageText(
+        configured?.config.name ?? list[0]?.hostName ?? hostId,
+        80,
+      ),
+      hostKind,
+      enabled: configured ? configured.config.enabled !== false : false,
+      providers,
+      sessionsCount: totals.sessionsCount,
+      turnCount: totals.turnCount,
+      inputTokens: totals.inputTokens,
+      cachedInputTokens: totals.cachedInputTokens,
+      cacheWriteTokens: totals.cacheWriteTokens,
+      outputTokens: totals.outputTokens,
+      reasoningTokens: totals.reasoningTokens,
+      totalTokens: totals.totalTokens,
+      cacheHitRate: totals.cacheHitRate,
+      nativeCostUsd: totals.nativeCostUsd,
+      estimatedCostUsd: totals.estimatedCostUsd,
+      totalKnownCostUsd: totals.totalKnownCostUsd,
+      unpricedSessions: totals.unpricedSessions,
+      lastActivityAt,
+      lastSyncedAt,
+    });
+  }
+
+  hostRows.sort((a, b) =>
+    b.totalTokens !== a.totalTokens
+      ? b.totalTokens - a.totalTokens
+      : a.hostName.localeCompare(b.hostName),
+  );
+  return { range, hosts: hostRows };
+}
+
+export function buildUsageSessions(
+  userId: string,
+  query: {
+    range: UsageRange;
+    hostId?: string | null;
+    provider?: UsageProviderId | null;
+    model?: string | null;
+    q?: string | null;
+    sort: UsageSessionSort;
+    limit: number;
+    offset: number;
+  },
+  now = Date.now(),
+): UsageSessionsResponse {
+  const sinceMs = rangeStartMs(query.range, now);
+  const rows = listLedgerRowsForUser(userId, {
+    sinceMs,
+    hostId: query.hostId,
+    provider: query.provider,
+    model: query.model,
+  });
+  const quotas = listQuotaSnapshotsForUser(userId);
+  const { settings } = getUsageSettings(userId);
+  const billingModes = resolveAllProviderModes(settings, quotas);
+  const hostsById = new Map(listHosts(userId).map((h) => [h.id, h]));
+
+  let projected = rows.map((row) => projectSessionRow(row, billingModes, hostsById));
+
+  if (query.q) {
+    const needle = query.q.toLowerCase();
+    projected = projected.filter(
+      (item) =>
+        item.title.toLowerCase().includes(needle) ||
+        item.sessionId.toLowerCase().includes(needle) ||
+        (item.model?.toLowerCase().includes(needle) ?? false) ||
+        (item.workspaceLabel?.toLowerCase().includes(needle) ?? false) ||
+        item.hostName.toLowerCase().includes(needle),
+    );
+  }
+
+  projected.sort((a, b) => {
+    if (query.sort === "cost") {
+      const diff = (b.displayCostUsd ?? -1) - (a.displayCostUsd ?? -1);
+      if (diff !== 0) return diff;
+    } else if (query.sort === "tokens") {
+      if (b.totalTokens !== a.totalTokens) return b.totalTokens - a.totalTokens;
+    } else if (query.sort === "cacheHit") {
+      const diff = (b.cacheHitRate ?? -1) - (a.cacheHitRate ?? -1);
+      if (diff !== 0) return diff;
+    }
+    return b.lastActivityAt - a.lastActivityAt;
+  });
+
+  const total = projected.length;
+  const sessions = projected.slice(query.offset, query.offset + query.limit);
+  return { range: query.range, total, sessions };
+}
+
+export function buildUsageSessionDetail(
+  userId: string,
+  hostId: string,
+  sessionId: string,
+  now = Date.now(),
+): UsageSessionDetailResponse | null {
+  const host = getHost(userId, hostId);
+  let contextWindow: { used: number | null; peakUsed: number | null; size: number | null } | null =
+    null;
+
+  if (host && host.config.enabled !== false) {
+    const acp = acpSessionFor(userId, hostId, sessionId);
+    if (acp?.usage) {
+      const upserts = collectAcpUsageForHost(userId, host, [acp]);
+      if (upserts.length > 0) upsertUsageLedgerAndQuotas(userId, upserts, [], now);
+      contextWindow = { used: acp.usage.used, peakUsed: acp.usage.used, size: acp.usage.size };
+    } else if (host.config.kind === "local") {
+      const providerHint: "claude-code" | "codex" = sessionId.startsWith("claude:")
+        ? "claude-code"
+        : "codex";
+      const live = findLocalSessionLiveDetail(host, providerHint, sessionId);
+      if (live) {
+        upsertUsageLedgerAndQuotas(userId, [live.upsert], live.quota ? [live.quota] : [], now);
+        contextWindow = live.contextWindow;
+      }
+    }
+  }
+
+  const record = getLedgerSession(userId, hostId, sessionId);
+  if (!record) return null;
+
+  const { settings } = getUsageSettings(userId);
+  const quotas = listQuotaSnapshotsForUser(userId);
+  const billingModes = resolveAllProviderModes(settings, quotas);
+  const hostsById = new Map(listHosts(userId).map((h) => [h.id, h]));
+  const session = projectSessionRow(record, billingModes, hostsById);
+  const costResult = computeSessionCost({
+    provider: record.provider,
+    model: record.model,
+    inputTokens: record.inputTokens,
+    cachedInputTokens: record.cachedInputTokens,
+    cacheWriteTokens: record.cacheWriteTokens,
+    outputTokens: record.outputTokens,
+    nativeCostUsd: record.costSource === "native" ? record.nativeCostUsd : null,
+    pricingOverrides: settings.pricingOverrides,
+  });
+
+  return {
+    session,
+    contextWindow,
+    pricingApplied: costResult.pricingApplied,
+    sampledAt: record.syncedAt || now,
+  };
+}

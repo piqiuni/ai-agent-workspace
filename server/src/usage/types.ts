@@ -1,0 +1,390 @@
+import type { CodexRateLimitsSnapshot } from "../sessions.js";
+
+export type UsageProviderId = "codex" | "claude-code" | "agy" | "delegation";
+export type UsageQuotaProviderId = "codex" | "claude-code" | "agy";
+export type UsageBillingMode = "api" | "subscription";
+export type UsageCostSource = "native" | "estimated" | "unpriced";
+export type UsageRange = "today" | "7d" | "30d" | "all";
+export type UsageSessionSort = "cost" | "tokens" | "recent" | "cacheHit";
+
+export const USAGE_PROVIDERS: readonly UsageProviderId[] = [
+  "codex",
+  "claude-code",
+  "agy",
+  "delegation",
+];
+
+export const USAGE_RANGES: readonly UsageRange[] = ["today", "7d", "30d", "all"];
+
+export const USAGE_SESSION_SORTS: readonly UsageSessionSort[] = [
+  "cost",
+  "tokens",
+  "recent",
+  "cacheHit",
+];
+
+export interface UsageModelPrice {
+  inputPer1M: number;
+  cachedInputPer1M: number;
+  cacheWritePer1M: number;
+  outputPer1M: number;
+}
+
+export interface UsageBudgetLimit {
+  monthlyUsdLimit: number | null;
+  monthlyTokenLimit: number | null;
+  warnThresholdPercent: number;
+}
+
+export interface UsageBudgetsConfig {
+  global: UsageBudgetLimit;
+  byProvider: Partial<Record<UsageProviderId, UsageBudgetLimit>>;
+}
+
+export interface UsageUserSettings {
+  pricingOverrides: Record<string, UsageModelPrice>;
+  providerModes: Partial<Record<UsageProviderId, UsageBillingMode>>;
+  budgets: UsageBudgetsConfig;
+}
+
+export interface UsageTokenTotals {
+  sessionsCount: number;
+  turnCount: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  cacheHitRate: number | null;
+  nativeCostUsd: number;
+  estimatedCostUsd: number;
+  totalKnownCostUsd: number;
+  unpricedTokens: number;
+  unpricedSessions: number;
+}
+
+export interface UsageDailyPoint {
+  dayUtc: string;
+  sessionsCount: number;
+  turnCount: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  nativeCostUsd: number;
+  estimatedCostUsd: number;
+  totalKnownCostUsd: number;
+}
+
+export interface UsageModelBreakdown {
+  model: string;
+  provider: UsageProviderId;
+  sessionsCount: number;
+  totalTokens: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  cacheHitRate: number | null;
+  nativeCostUsd: number;
+  estimatedCostUsd: number;
+  totalKnownCostUsd: number;
+  costSource: UsageCostSource;
+}
+
+export interface UsageProviderBreakdown {
+  provider: UsageProviderId;
+  billingMode: UsageBillingMode;
+  sessionsCount: number;
+  totalTokens: number;
+  cacheHitRate: number | null;
+  nativeCostUsd: number;
+  estimatedCostUsd: number;
+  totalKnownCostUsd: number;
+  unpricedTokens: number;
+  unpricedSessions: number;
+}
+
+export interface UsageCostBreakdown {
+  nativeUsd: number;
+  estimatedApiUsd: number;
+  estimatedSubscriptionUsd: number;
+  totalKnownUsd: number;
+  unpricedTokens: number;
+  unpricedSessions: number;
+}
+
+export interface UsageQuotaWindowView {
+  usedPercent: number | null;
+  remainingPercent: number | null;
+  windowMinutes: number | null;
+  resetsAt: number | null;
+}
+
+export interface UsageQuotaItem {
+  source: "native-rate-limit";
+  hostId: string;
+  hostName: string;
+  provider: UsageQuotaProviderId;
+  limitId: string;
+  limitName: string | null;
+  planType: string | null;
+  primary: UsageQuotaWindowView | null;
+  secondary: UsageQuotaWindowView | null;
+  credits: {
+    hasCredits: boolean | null;
+    unlimited: boolean | null;
+    balance: number | null;
+  } | null;
+  spendControlReached: boolean | null;
+  sampledAt: number;
+}
+
+export interface UsageBudgetStatus {
+  source: "user-budget";
+  scope: "global" | UsageProviderId;
+  monthUtc: string;
+  billingMode: UsageBillingMode | "mixed";
+  monthlyUsdLimit: number | null;
+  monthlyTokenLimit: number | null;
+  warnThresholdPercent: number;
+  usedUsd: number;
+  remainingUsd: number | null;
+  usdUsedPercent: number | null;
+  usedTokens: number;
+  remainingTokens: number | null;
+  tokenUsedPercent: number | null;
+  status: "ok" | "warn" | "exceeded" | "unconfigured";
+}
+
+export interface UsageSyncMeta {
+  lastSyncedAt: number | null;
+  hostsSynced: number;
+  hostsTotal: number;
+  stale: boolean;
+}
+
+export interface UsageOverviewResponse {
+  range: UsageRange;
+  generatedAt: number;
+  totals: UsageTokenTotals;
+  daily: UsageDailyPoint[];
+  byModel: UsageModelBreakdown[];
+  byProvider: UsageProviderBreakdown[];
+  byCost: UsageCostBreakdown;
+  quotas: UsageQuotaItem[];
+  budgets: UsageBudgetStatus[];
+  syncMeta: UsageSyncMeta;
+}
+
+export interface UsageHostRow {
+  hostId: string;
+  hostName: string;
+  hostKind: "local" | "ssh" | "agent" | "unknown";
+  enabled: boolean;
+  providers: UsageProviderId[];
+  sessionsCount: number;
+  turnCount: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  cacheHitRate: number | null;
+  nativeCostUsd: number;
+  estimatedCostUsd: number;
+  totalKnownCostUsd: number;
+  unpricedSessions: number;
+  lastActivityAt: number | null;
+  lastSyncedAt: number | null;
+}
+
+export interface UsageHostsResponse {
+  range: UsageRange;
+  hosts: UsageHostRow[];
+}
+
+export interface UsageSessionRow {
+  hostId: string;
+  hostName: string;
+  provider: UsageProviderId;
+  sessionId: string;
+  title: string;
+  workspaceLabel: string | null;
+  model: string | null;
+  turnCount: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  cacheHitRate: number | null;
+  nativeCostUsd: number | null;
+  estimatedCostUsd: number | null;
+  displayCostUsd: number | null;
+  costSource: UsageCostSource;
+  billingMode: UsageBillingMode;
+  startedAt: number | null;
+  lastActivityAt: number;
+  syncedAt: number;
+}
+
+export interface UsageSessionsResponse {
+  range: UsageRange;
+  total: number;
+  sessions: UsageSessionRow[];
+}
+
+export interface UsageSessionDetailResponse {
+  session: UsageSessionRow;
+  contextWindow: {
+    used: number | null;
+    peakUsed: number | null;
+    size: number | null;
+  } | null;
+  pricingApplied: {
+    matchedRule: string | null;
+    source: "override" | "builtin" | "native" | "none";
+    price: UsageModelPrice | null;
+  };
+  sampledAt: number;
+}
+
+export type UsageSyncWarningCode =
+  | "host_disabled"
+  | "host_unreachable"
+  | "timeout"
+  | "partial_scan"
+  | "unsupported_host";
+
+export interface UsageSyncWarning {
+  hostId: string;
+  hostName: string;
+  code: UsageSyncWarningCode;
+  message: string;
+}
+
+export interface UsageSyncResponse {
+  syncedHosts: number;
+  updatedSessions: number;
+  skippedUnchanged: number;
+  syncedAt: number;
+  warnings: UsageSyncWarning[];
+}
+
+export interface UsagePricingCatalogEntry {
+  model: string;
+  provider: UsageProviderId;
+  price: UsageModelPrice;
+}
+
+export interface UsageSettingsResponse {
+  settings: UsageUserSettings;
+  defaultPricing: UsagePricingCatalogEntry[];
+  updatedAt: number | null;
+}
+
+export interface UsageSettingsUpdateResponse extends UsageSettingsResponse {
+  recalculatedSessions: number;
+}
+
+export interface UsageLedgerRecord {
+  userId: string;
+  hostId: string;
+  provider: UsageProviderId;
+  sessionId: string;
+  hostName: string;
+  workspacePath: string | null;
+  title: string;
+  model: string | null;
+  turnCount: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  nativeCostUsd: number | null;
+  estimatedCostUsd: number | null;
+  costSource: UsageCostSource;
+  startedAt: number | null;
+  lastActivityAt: number;
+  sourceMtimeMs: number;
+  sourceSize: number;
+  syncedAt: number;
+}
+
+export interface UsageLedgerUpsert {
+  hostId: string;
+  provider: UsageProviderId;
+  sessionId: string;
+  hostName: string;
+  workspacePath: string | null;
+  title: string;
+  model: string | null;
+  turnCount: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  nativeCostUsd: number | null;
+  startedAt: number | null;
+  lastActivityAt: number;
+  sourceMtimeMs: number;
+  sourceSize: number;
+}
+
+export interface UsageQuotaUpsert {
+  hostId: string;
+  provider: UsageQuotaProviderId;
+  snapshot: CodexRateLimitsSnapshot;
+  sampledAt: number;
+}
+
+export interface UsageQuotaRecord {
+  userId: string;
+  hostId: string;
+  provider: UsageQuotaProviderId;
+  limitId: string;
+  limitName: string | null;
+  planType: string | null;
+  primaryUsedPercent: number | null;
+  primaryWindowMinutes: number | null;
+  primaryResetsAt: number | null;
+  secondaryUsedPercent: number | null;
+  secondaryWindowMinutes: number | null;
+  secondaryResetsAt: number | null;
+  creditsHasCredits: boolean | null;
+  creditsUnlimited: boolean | null;
+  creditsBalance: number | null;
+  spendControlReached: boolean | null;
+  sampledAt: number;
+}
+
+export type UsageCursorMap = Record<string, [number, number]>;
+
+export interface HostCollectionResult {
+  sessions: UsageLedgerUpsert[];
+  quotas: UsageQuotaUpsert[];
+  skippedUnchanged: number;
+  warnings: UsageSyncWarning[];
+}
+
+export class UsageApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "UsageApiError";
+  }
+}
