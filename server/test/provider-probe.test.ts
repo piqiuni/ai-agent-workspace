@@ -721,3 +721,112 @@ test("local Codex probe launches the resolved absolute binary", async () => {
     restore();
   }
 });
+
+test("local Host auto-sniffs claude and agy from standard user install paths when unconfigured", async () => {
+  const probe = await import(distModule("provider-probe.js"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "probe-autosniff-"));
+  const isWin = process.platform === "win32";
+  const makeStub = (dir: string, filename: string): string => {
+    fs.mkdirSync(dir, { recursive: true });
+    const full = path.join(dir, filename);
+    fs.writeFileSync(full, "");
+    if (!isWin) fs.chmodSync(full, 0o755);
+    return full;
+  };
+
+  const previous = {
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    USERPROFILE: process.env.USERPROFILE,
+    LOCALAPPDATA: process.env.LOCALAPPDATA,
+    APPDATA: process.env.APPDATA,
+    CODEX_HUB_CLAUDE_BIN: process.env.CODEX_HUB_CLAUDE_BIN,
+    CODEX_HUB_AGY_BIN: process.env.CODEX_HUB_AGY_BIN,
+  };
+
+  const restore = (): void => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  };
+
+  try {
+    const emptyPath = path.join(root, "empty-path");
+    fs.mkdirSync(emptyPath, { recursive: true });
+    process.env.PATH = emptyPath;
+    process.env.HOME = path.join(root, "home");
+    process.env.USERPROFILE = path.join(root, "home");
+    process.env.LOCALAPPDATA = path.join(root, "local");
+    process.env.APPDATA = path.join(root, "roaming");
+    delete process.env.CODEX_HUB_CLAUDE_BIN;
+    delete process.env.CODEX_HUB_AGY_BIN;
+
+    const expectedClaude = isWin
+      ? makeStub(path.join(root, "home", ".local", "bin"), "claude.exe")
+      : makeStub(path.join(root, "home", ".local", "bin"), "claude");
+    const expectedAgy = isWin
+      ? makeStub(path.join(root, "local", "agy", "bin"), "agy.exe")
+      : makeStub(path.join(root, "home", ".local", "bin"), "agy");
+
+    const host = {
+      id: "probe-autosniff-local",
+      userId: "probe-user",
+      config: { name: "local unconfigured", kind: "local" },
+      createdAt: 0,
+      updatedAt: 0,
+    };
+
+    const commands: string[][] = [];
+    const runner = async (_config: unknown, command: string[], _timeoutMs: number) => {
+      commands.push(command);
+      if (command[0] === expectedClaude) {
+        return { ok: true, stdout: "2.1.138 (Claude Code)\n", stderr: "", code: 0, timedOut: false };
+      }
+      if (command[0] === expectedAgy) {
+        return { ok: true, stdout: "1.5.25\n", stderr: "", code: 0, timedOut: false };
+      }
+      return { ok: false, stdout: "", stderr: "ENOENT", code: null, timedOut: false };
+    };
+
+    const claude = await probe.probeProvider("probe-user", host, "claude-code", {
+      now: 1_000,
+      runner,
+    });
+    assert.equal(claude.availability, "available");
+    assert.equal(claude.version, "2.1.138");
+
+    const agy = await probe.probeProvider("probe-user", host, "agy", {
+      now: 1_000,
+      runner,
+    });
+    assert.equal(agy.availability, "available");
+    assert.equal(agy.version, "1.5.25");
+
+    assert.deepEqual(commands, [
+      [expectedClaude, "--version"],
+      [expectedAgy, "--version"],
+    ]);
+
+    // SSH host must never auto-sniff Gateway-local disk binaries.
+    const sshUnconfigured = {
+      id: "probe-autosniff-ssh",
+      userId: "probe-user",
+      config: { name: "ssh unconfigured", kind: "ssh", sshTarget: "fixture@example.test" },
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    const sshClaude = await probe.probeProvider("probe-user", sshUnconfigured, "claude-code", {
+      now: 1_000,
+      runner,
+    });
+    assert.equal(sshClaude.availability, "unsupported");
+    assert.equal(sshClaude.errorKind, "not-configured");
+
+    probe.clearProviderProbes("probe-user", host.id);
+    probe.clearProviderProbes("probe-user", sshUnconfigured.id);
+  } finally {
+    restore();
+  }
+});

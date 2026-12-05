@@ -87,12 +87,18 @@ export async function runRemoteAsync(
   connectTimeoutSeconds = 10,
 ): Promise<RemoteAsyncResult> {
   ensureHostEnabled(config);
-  const spec = config.kind === "ssh"
-    ? {
-        command: "ssh",
-        args: [...sshArgs(config, connectTimeoutSeconds), remoteCommand(config, command)],
-      }
-    : { command: command[0]!, args: command.slice(1) };
+  const spec =
+    config.kind === "ssh"
+      ? {
+          command: "ssh",
+          args: [...sshArgs(config, connectTimeoutSeconds), remoteCommand(config, command)],
+        }
+      : process.platform === "win32" && /\.(cmd|bat)$/i.test(command[0] ?? "")
+        ? {
+            command: process.env.ComSpec || "cmd.exe",
+            args: ["/d", "/c", command[0]!, ...command.slice(1)],
+          }
+        : { command: command[0]!, args: command.slice(1) };
 
   return new Promise<RemoteAsyncResult>((resolve) => {
     let stdout = "";

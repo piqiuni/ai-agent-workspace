@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownUp,
   ArrowUpRight,
@@ -46,6 +46,10 @@ export interface CollabRoomPanelProps {
   initialWidgetProjection?: StatusWidgetProjectionData | null;
   autoLoad?: boolean;
 }
+
+const EMPTY_HOSTS: Host[] = [];
+const EMPTY_PLUGINS: readonly PluginManifestSummary[] = [];
+const EMPTY_WIDGETS: readonly ContributedStatusWidget[] = [];
 
 const SOURCE_BADGE_KEYS: Record<CollabTimelineSource, MessageKey> = {
   'agy-swarm': 'shell.collab.badgeAgySwarm',
@@ -99,10 +103,10 @@ function statusChipClass(status: string): string {
  * box, NO broadcast input, and NO agent-to-agent forwarding controls.
  */
 export function CollabRoomPanel({
-  hosts = [],
+  hosts = EMPTY_HOSTS,
   onOpenSession,
-  collabPlugins = [],
-  collabWidgets = [],
+  collabPlugins = EMPTY_PLUGINS,
+  collabWidgets = EMPTY_WIDGETS,
   onRunQuickAction,
   initialTimeline = null,
   initialWidgetProjection = null,
@@ -115,13 +119,15 @@ export function CollabRoomPanel({
   const [timeline, setTimeline] = useState<CollabTimelineResponse | null>(initialTimeline);
   const [loading, setLoading] = useState<boolean>(autoLoad && !initialTimeline);
   const [error, setError] = useState<string>('');
+  const loadSeqRef = useRef(0);
 
   const loadTimeline = useCallback(
     async (
-      nextSource = sourceFilter,
-      nextHost = hostFilter,
-      nextOrder = order,
+      nextSource: CollabTimelineSourceFilter,
+      nextHost: string,
+      nextOrder: CollabTimelineOrder,
     ) => {
+      const seq = ++loadSeqRef.current;
       setLoading(true);
       try {
         const result = await api.collabTimeline({
@@ -130,20 +136,25 @@ export function CollabRoomPanel({
           order: nextOrder,
           limit: 100,
         });
+        if (seq !== loadSeqRef.current) return;
         setTimeline(result);
         setError('');
       } catch (cause) {
+        if (seq !== loadSeqRef.current) return;
         setError(messageOf(cause, t('shell.collab.loadError')));
       } finally {
-        setLoading(false);
+        if (seq === loadSeqRef.current) setLoading(false);
       }
     },
-    [hostFilter, order, sourceFilter, t],
+    [t],
   );
 
   useEffect(() => {
     if (!autoLoad || initialTimeline) return;
     void loadTimeline(sourceFilter, hostFilter, order);
+    return () => {
+      loadSeqRef.current += 1;
+    };
   }, [autoLoad, initialTimeline, loadTimeline, sourceFilter, hostFilter, order]);
 
   const counts = timeline?.counts ?? {
@@ -168,24 +179,14 @@ export function CollabRoomPanel({
 
   const handleSourceChange = (next: CollabTimelineSourceFilter) => {
     setSourceFilter(next);
-    if (!initialTimeline && autoLoad) {
-      void loadTimeline(next, hostFilter, order);
-    }
   };
 
   const handleHostChange = (next: string) => {
     setHostFilter(next);
-    if (!initialTimeline && autoLoad) {
-      void loadTimeline(sourceFilter, next, order);
-    }
   };
 
   const handleToggleOrder = () => {
-    const next: CollabTimelineOrder = order === 'desc' ? 'asc' : 'desc';
-    setOrder(next);
-    if (!initialTimeline && autoLoad) {
-      void loadTimeline(sourceFilter, hostFilter, next);
-    }
+    setOrder((current) => (current === 'desc' ? 'asc' : 'desc'));
   };
 
   return (

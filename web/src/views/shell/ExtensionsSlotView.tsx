@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   MessagesSquare,
   Puzzle,
@@ -42,6 +42,8 @@ if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
 
 export type ExtensionsTabId = 'plugins' | 'catalog' | 'collab';
 
+const EMPTY_HOSTS: Host[] = [];
+
 export interface ExtensionsSlotViewProps {
   activities: readonly ActivityRegistration[];
   onSelectActivity: (id: ActivityId) => void;
@@ -77,7 +79,7 @@ export function ExtensionsSlotView({
   activities,
   onSelectActivity,
   user,
-  hosts = [],
+  hosts = EMPTY_HOSTS,
   onOpenSession,
   onOpenWorkerInspector,
   onOpenInbox,
@@ -104,28 +106,35 @@ export function ExtensionsSlotView({
   const [enabledPrefs, setEnabledPrefs] = useState<PluginEnabledPrefs>(() =>
     loadPluginEnabledPrefs(userId),
   );
+  const loadSeqRef = useRef(0);
 
   useEffect(() => {
     setEnabledPrefs(loadPluginEnabledPrefs(userId));
   }, [userId]);
 
   const loadDiscovery = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     try {
       const result = await api.plugins();
+      if (seq !== loadSeqRef.current) return;
       setDiscovery(result);
       pluginEcosystemStore.setDiscovery(result);
       setError('');
     } catch (cause) {
+      if (seq !== loadSeqRef.current) return;
       setError(pluginErrorMessage(cause, t('shell.plugins.loadError')));
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, [t]);
 
   useEffect(() => {
     if (!autoLoad || initialDiscovery) return;
     void loadDiscovery();
+    return () => {
+      loadSeqRef.current += 1;
+    };
   }, [autoLoad, initialDiscovery, loadDiscovery]);
 
   const plugins: readonly PluginManifestSummary[] = discovery?.plugins ?? [];

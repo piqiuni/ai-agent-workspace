@@ -89,6 +89,16 @@ export interface ProbeResult {
     | 'internal';
 }
 
+export type HostGpuTelemetrySource = 'nvidia-smi' | 'windows-wmi' | 'unavailable';
+
+export interface HostGpuTelemetry {
+  name: string;
+  percent: number | null;
+  memoryUsedBytes: number | null;
+  memoryTotalBytes: number | null;
+  source: HostGpuTelemetrySource;
+}
+
 export interface HostTelemetry {
   status: 'fresh' | 'stale' | 'unsupported' | 'offline' | 'error';
   sampledAt: number | null;
@@ -107,7 +117,7 @@ export interface HostTelemetry {
     totalBytes: number;
     percent: number;
   } | null;
-  gpu: null;
+  gpu: HostGpuTelemetry | null;
   error: string | null;
 }
 

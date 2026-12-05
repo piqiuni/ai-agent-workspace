@@ -6,6 +6,7 @@ import {
   Plus,
   RefreshCw,
   Server,
+  Terminal,
 } from 'lucide-react';
 import {
   api,
@@ -43,6 +44,7 @@ export interface NodesRemoteViewProps {
   onImportSshConfig: () => void;
   onEditHost: (host: Host) => void;
   onSetHostEnabled: (host: Host, enabled: boolean) => Promise<Host>;
+  onOpenHostTerminal?: (host: Host) => void;
   onOpenServiceTab: (service: ServiceInfo) => void;
   onOpenServices: () => void;
   onOpenSettings: () => void;
@@ -78,6 +80,7 @@ export function NodesRemoteView({
   onImportSshConfig,
   onEditHost,
   onSetHostEnabled,
+  onOpenHostTerminal,
   onOpenServiceTab,
   onOpenServices,
   onOpenSettings,
@@ -223,6 +226,40 @@ export function NodesRemoteView({
               const trouble = hostTrouble(host, t);
               const cpuPercent =
                 sample?.cpuPercent != null ? clampPercent(sample.cpuPercent) : null;
+              const gpu =
+                sample?.gpu && sample.gpu.source !== 'unavailable'
+                  ? sample.gpu
+                  : null;
+              const gpuPercent =
+                gpu?.percent != null ? clampPercent(gpu.percent) : null;
+              const gpuMemoryPercent =
+                gpu &&
+                gpu.memoryUsedBytes != null &&
+                gpu.memoryTotalBytes != null &&
+                gpu.memoryTotalBytes > 0
+                  ? clampPercent(
+                      (gpu.memoryUsedBytes / gpu.memoryTotalBytes) * 100,
+                    )
+                  : null;
+              const gpuBarPercent = gpuPercent ?? gpuMemoryPercent;
+              const gpuMemoryLabel =
+                gpu?.memoryUsedBytes != null && gpu?.memoryTotalBytes != null
+                  ? `${formatBytes(gpu.memoryUsedBytes)} / ${formatBytes(
+                      gpu.memoryTotalBytes,
+                    )}`
+                  : gpu?.memoryTotalBytes != null
+                    ? formatBytes(gpu.memoryTotalBytes)
+                    : null;
+              const gpuValue = !gpu
+                ? t('shell.nodes.hosts.gpuUnavailable')
+                : gpuPercent !== null
+                  ? `${gpuPercent}%`
+                  : gpuMemoryLabel ?? t('shell.nodes.hosts.gpuDetected');
+              const gpuDetail = !gpu
+                ? t('shell.nodes.hosts.noMetric')
+                : gpuPercent !== null && gpuMemoryLabel
+                  ? `${gpu.name} · ${gpuMemoryLabel}`
+                  : gpu.name;
               const memPercent = sample?.memory
                 ? clampPercent(sample.memory.percent)
                 : null;
@@ -292,13 +329,21 @@ export function NodesRemoteView({
                         <span className="nodes-metric__label">
                           {t('shell.nodes.hosts.metricGpu')}
                         </span>
-                        <span className="nodes-metric__value">
-                          {t('shell.nodes.hosts.gpuUnavailable')}
-                        </span>
+                        <span className="nodes-metric__value">{gpuValue}</span>
                       </div>
-                      <div className="nodes-metric__bar" />
-                      <span className="nodes-metric__detail">
-                        {t('shell.nodes.hosts.noMetric')}
+                      <div className="nodes-metric__bar">
+                        {gpuBarPercent !== null ? (
+                          <div
+                            className={meterToneClass(gpuBarPercent)}
+                            style={{ width: `${gpuBarPercent}%` }}
+                          />
+                        ) : null}
+                      </div>
+                      <span
+                        className="nodes-metric__detail"
+                        title={gpu ? gpuDetail : undefined}
+                      >
+                        {gpuDetail}
                       </span>
                     </div>
 
@@ -428,6 +473,20 @@ export function NodesRemoteView({
                     </button>
 
                     <div className="canvas-row__actions">
+                      {enabled &&
+                      host.status === 'online' &&
+                      onOpenHostTerminal ? (
+                        <button
+                          type="button"
+                          className="button button--small button--accent"
+                          title={t('shell.nodes.hosts.openTerminalTitle')}
+                          data-host-open-terminal={host.id}
+                          onClick={() => onOpenHostTerminal(host)}
+                        >
+                          <Terminal size={11} aria-hidden="true" />
+                          <span>{t('shell.nodes.hosts.openTerminal')}</span>
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         className="button button--small button--ghost"

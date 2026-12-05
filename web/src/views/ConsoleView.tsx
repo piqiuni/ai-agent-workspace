@@ -14,8 +14,6 @@ import {
   type User,
   type Workspace,
 } from '../lib/api';
-import { desktopBridge } from '../lib/desktop';
-import { attachActivityOpen } from '../lib/activityOpen';
 import { TranscriptStore } from '../lib/transcriptStore';
 import {
   resolveSessionStream,
@@ -50,6 +48,7 @@ import {
   unreadSessionKeys,
 } from './console/consoleViewModel';
 import { useConsoleNavigation } from './console/useConsoleNavigation';
+import { useConsoleActiveTabSync } from './console/useConsoleActiveTabSync';
 import { useConsoleDialogs } from './console/useConsoleDialogs';
 import { useConsoleHostActions } from './console/useConsoleHostActions';
 import { useClaudeWorkspace } from './console/useClaudeWorkspace';
@@ -262,6 +261,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
 
   const {
     openClaudeTerminal,
+    openHostTerminal,
     openServiceTab,
     openTerminalTab,
     handoffDraftToTerminal,
@@ -270,32 +270,30 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     selectedHostId,
     selectedSessionId,
     workspaceTabs,
+    tabSessionsByHost,
     setTerminalHandoff,
     setDrawerOpen,
     setArtifactOpen,
+    onOpenSessionsActivity: () => setActiveActivity('sessions'),
+    onFilterHost: setHostFilter,
+    onOpenNewSession: openNewSession,
   });
 
-  // The native Activity menu is a navigation command, not a write action. It
-  // opens the same read-only inbox dialog that already owns session routing.
-  useEffect(() => {
-    let unsubscribe: (() => void) | null = null;
-    let closed = false;
-    const openActivity = () => {
-      if (closed) return;
-      setDrawerOpen(false);
-      setInboxOpen(true);
-    };
-    void attachActivityOpen(desktopBridge, openActivity, () => closed)
-      .then((unlisten) => {
-        if (closed) unlisten();
-        else unsubscribe = unlisten;
-      });
-    return () => {
-      closed = true;
-      unsubscribe?.();
-      unsubscribe = null;
-    };
-  }, []);
+  useConsoleActiveTabSync({
+    activeTab,
+    activeTabKind,
+    tabCount: workspaceTabs.state.tabs.length,
+    selectedHostId,
+    selectedSessionId,
+    sessionsByHost,
+    tabSessionsByHost,
+    setSelectedHostId,
+    setSelectedSessionId,
+    setSession,
+    setArtifactOpen,
+    setDrawerOpen,
+    setInboxOpen,
+  });
 
   const unread = useMemo(
     () => unreadSessionKeys(sessionsByHost, readMap),
@@ -319,50 +317,6 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     patchSessionSwarmSummary, setRunningStarts, setError,
   });
   const currentService = activeServiceFor({ activeTab, services });
-
-  // A tab is the single source of truth for the open surface. Invalid tabs are
-  // intentionally ignored here; activeWorkspaceTabId already fell back to the
-  // newest live tab, so no SSE stream is opened for an archived or missing one.
-  useEffect(() => {
-    if (!activeTab) {
-      if (workspaceTabs.state.tabs.length === 0 && (selectedHostId || selectedSessionId)) {
-        setSelectedHostId(null);
-        setSelectedSessionId(null);
-        setSession(null);
-        setArtifactOpen(false);
-      }
-      return;
-    }
-    if (activeTab.kind === 'service') {
-      if (selectedHostId !== null || selectedSessionId !== null) {
-        setSelectedHostId(null);
-        setSelectedSessionId(null);
-        setSession(null);
-      }
-      setArtifactOpen(false);
-      return;
-    }
-    if (
-      activeTab.hostId === selectedHostId &&
-      activeTab.sessionId === selectedSessionId
-    ) {
-      return;
-    }
-    const indexed =
-      tabSessionsByHost.get(activeTab.hostId)?.find(
-        (entry) => entry.id === activeTab.sessionId,
-      ) ?? null;
-    setSelectedHostId(activeTab.hostId);
-    setSelectedSessionId(activeTab.sessionId);
-    if (indexed) setSession(indexed);
-  }, [
-    activeTab,
-    activeTabKind,
-    selectedHostId,
-    selectedSessionId,
-    sessionsByHost,
-    workspaceTabs.state.tabs.length,
-  ]);
 
   const activeTurn = lastRunningTurnView(structure);
   const selectedHost = hosts.find((host) => host.id === selectedHostId) ?? null;
@@ -484,9 +438,45 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       onOpenWorkerInspector={() => { setActiveActivity('sessions'); setPanelMode('worker'); setArtifactOpen(true); }}
       onOpenSettings={openSettings}
       onSetHostEnabled={setHostEnabled}
+      onOpenHostTerminal={openHostTerminal}
       onOpenServiceTab={(service) => { setActiveActivity('sessions'); openServiceTab(service); }}
     />
   );
+
+  const consoleMainProps = {
+    activeTab, activeTabKind, currentService, hosts, visibleHosts,
+    hostsLoading, hostsLoadError, loadHosts, localSetupBusy, setUpLocalHost,
+    logicalProjects, scopeHostName, visibleSessionCount, cliProbe, checkCli,
+    openNewSession, openProjectImport, setHostDialog, closeTab: closeWorkspaceTab,
+    selectedHostId, selectedSessionId, session, selectedHost, selectedClaude,
+    provider, sessionLoading, structure, store, approvals, approvalBusyId,
+    decideApproval, showActivity, openLocalFile, openMedia, swarmSnapshot,
+    onOpenSwarm: openSwarmInspector, acpUsage, acpConfigOptions, acpConfigBusy,
+    updateAcpConfig, claudeReadiness, claudeWorkspaceBusy, claudeWorkspaceError,
+    openClaudeTerminal,
+    onOpenHostSettings: () => { if (selectedHost) setHostDialog({ host: selectedHost }); },
+    prepareClaudeWorkspace, activeTurnId: activeTurn?.id ?? null,
+    onNativeTerminalHandoff: handoffDraftToTerminal, terminalHandoff,
+    onHandoffPasted: () => setTerminalHandoff(null),
+  };
+
+  const consoleArtifactsProps = {
+    artifactOpen, panelMode, resizing, startResize, services, hosts,
+    activeTab: inspectorTab, openServiceTab, setArtifactOpen,
+    selectedHostId: inspectorHostId, selectedSessionId: inspectorSessionId,
+    session: inspectorSession, selectedHost: inspectorHost, selectedClaude: inspectorClaude,
+    preview, setPreview, openMedia,
+    structure: inspectorFollowsSecondary ? secondarySplit.structure : structure,
+    store: inspectorFollowsSecondary ? secondarySplit.store : store,
+    approvals: inspectorFollowsSecondary ? secondarySplit.approvals : approvals,
+    approvalBusyId: inspectorFollowsSecondary ? secondarySplit.approvalBusyId : approvalBusyId,
+    decideApproval: inspectorFollowsSecondary ? secondarySplit.decideApproval : decideApproval,
+    selectSession,
+    swarmSnapshot: inspectorFollowsSecondary ? secondarySplit.swarmSnapshot : swarmSnapshot,
+    swarmEvent: inspectorFollowsSecondary ? secondarySplit.swarmEvent : swarmEvent,
+    hostSessions: inspectorHostId ? (tabSessionsByHost.get(inspectorHostId) ?? []) : [],
+    terminalHandoff, onHandoffPasted: () => setTerminalHandoff(null),
+  };
 
   const sessionsSurface = (
     <div
@@ -607,162 +597,46 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
 
         <SplitStage
           isSplit={splitPane.isSplit && secondaryTab !== null}
-          focusedPane={splitPane.focusedPane}
-          ratio={splitPane.ratio}
-          primaryTabId={splitPane.primaryTabId}
-          secondaryTabId={secondaryTab?.id ?? null}
-          secondaryTitle={secondaryTitle}
-          degraded={splitPane.degraded && secondaryTab !== null}
-          onFocusPane={splitPane.focusPane}
-          onRatioChange={splitPane.setRatio}
-          onResetRatio={splitPane.resetRatio}
-          onSwapPanes={swapPanes}
+          focusedPane={splitPane.focusedPane} ratio={splitPane.ratio}
+          primaryTabId={splitPane.primaryTabId} secondaryTabId={secondaryTab?.id ?? null}
+          secondaryTitle={secondaryTitle} degraded={splitPane.degraded && secondaryTab !== null}
+          onFocusPane={splitPane.focusPane} onRatioChange={splitPane.setRatio}
+          onResetRatio={splitPane.resetRatio} onSwapPanes={swapPanes}
           onCloseSecondary={splitPane.closeSecondary}
-          primaryContent={
-            <ConsoleMain
-              activeTab={activeTab}
-              activeTabKind={activeTabKind}
-              currentService={currentService}
-              hosts={hosts}
-              visibleHosts={visibleHosts}
-              hostsLoading={hostsLoading}
-              hostsLoadError={hostsLoadError}
-              loadHosts={loadHosts}
-              localSetupBusy={localSetupBusy}
-              setUpLocalHost={setUpLocalHost}
-              logicalProjects={logicalProjects}
-              scopeHostName={scopeHostName}
-              visibleSessionCount={visibleSessionCount}
-              cliProbe={cliProbe}
-              checkCli={checkCli}
-              openNewSession={openNewSession}
-              openProjectImport={openProjectImport}
-              setHostDialog={setHostDialog}
-              closeTab={closeWorkspaceTab}
-              selectedHostId={selectedHostId}
-              selectedSessionId={selectedSessionId}
-              session={session}
-              selectedHost={selectedHost}
-              selectedClaude={selectedClaude}
-              provider={provider}
-              sessionLoading={sessionLoading}
-              structure={structure}
-              store={store}
-              approvals={approvals}
-              approvalBusyId={approvalBusyId}
-              decideApproval={decideApproval}
-              showActivity={showActivity}
-              openLocalFile={openLocalFile}
-              openMedia={openMedia}
-              swarmSnapshot={swarmSnapshot}
-              onOpenSwarm={openSwarmInspector}
-              acpUsage={acpUsage}
-              acpConfigOptions={acpConfigOptions}
-              acpConfigBusy={acpConfigBusy}
-              updateAcpConfig={updateAcpConfig}
-              claudeReadiness={claudeReadiness}
-              claudeWorkspaceBusy={claudeWorkspaceBusy}
-              claudeWorkspaceError={claudeWorkspaceError}
-              openClaudeTerminal={openClaudeTerminal}
-              onOpenHostSettings={() => {
-                if (selectedHost) setHostDialog({ host: selectedHost });
-              }}
-              prepareClaudeWorkspace={prepareClaudeWorkspace}
-              activeTurnId={activeTurn?.id ?? null}
-              onNativeTerminalHandoff={handoffDraftToTerminal}
-              terminalHandoff={terminalHandoff}
-              onHandoffPasted={() => setTerminalHandoff(null)}
-            />
-          }
+          primaryContent={<ConsoleMain {...consoleMainProps} />}
           secondaryContent={
             secondaryTab ? (
               <SecondarySplitPane
-                secondary={secondarySplit}
-                hosts={hosts}
-                showActivity={showActivity}
-                openLocalFile={openLocalFile}
-                openMedia={openMedia}
-                onOpenSwarm={openSwarmInspector}
-                onCloseTab={closeWorkspaceTab}
+                secondary={secondarySplit} hosts={hosts} showActivity={showActivity}
+                openLocalFile={openLocalFile} openMedia={openMedia}
+                onOpenSwarm={openSwarmInspector} onCloseTab={closeWorkspaceTab}
               />
             ) : null
           }
         />
       </ConsoleHeader>
 
-      <ConsoleArtifacts
-        artifactOpen={artifactOpen}
-        panelMode={panelMode}
-        resizing={resizing}
-        startResize={startResize}
-        services={services}
-        hosts={hosts}
-        activeTab={inspectorTab}
-        openServiceTab={openServiceTab}
-        setArtifactOpen={setArtifactOpen}
-        selectedHostId={inspectorHostId}
-        selectedSessionId={inspectorSessionId}
-        session={inspectorSession}
-        selectedHost={inspectorHost}
-        selectedClaude={inspectorClaude}
-        preview={preview}
-        setPreview={setPreview}
-        openMedia={openMedia}
-        structure={inspectorFollowsSecondary ? secondarySplit.structure : structure}
-        store={inspectorFollowsSecondary ? secondarySplit.store : store}
-        approvals={inspectorFollowsSecondary ? secondarySplit.approvals : approvals}
-        approvalBusyId={inspectorFollowsSecondary ? secondarySplit.approvalBusyId : approvalBusyId}
-        decideApproval={inspectorFollowsSecondary ? secondarySplit.decideApproval : decideApproval}
-        selectSession={selectSession}
-        swarmSnapshot={inspectorFollowsSecondary ? secondarySplit.swarmSnapshot : swarmSnapshot}
-        swarmEvent={inspectorFollowsSecondary ? secondarySplit.swarmEvent : swarmEvent}
-        hostSessions={inspectorHostId ? (tabSessionsByHost.get(inspectorHostId) ?? []) : []}
-        terminalHandoff={terminalHandoff}
-        onHandoffPasted={() => setTerminalHandoff(null)}
-      />
+      <ConsoleArtifacts {...consoleArtifactsProps} />
     </div>
   );
 
+  const dialogsHostProps = {
+    dialogs, selection, user, hosts, logicalProjects, workspaces, attention,
+    setHosts, setLogicalProjects, setHostFilter, setDrawerOpen, setError,
+    setSessionsByHost, setAttention, reloadClaudeCapability, refreshAfterProjectImport,
+    setHostEnabled, retrySessions, markIndexedSessionRead,
+    openAgent: workspaceTabs.openAgent, onSignedOut,
+  };
+
   return (
     <ActivityShell
-      activities={activities}
-      activeActivity={activeActivity}
-      onSelectActivity={setActiveActivity}
-      attentionCount={attentionCount}
-      inboxLabel={inboxLabel}
-      inboxOpen={dialogs.inboxOpen}
-      settingsOpen={dialogs.settingsOpen}
-      onOpenInbox={openInbox}
-      onOpenSettings={openSettings}
-      sessionsSurface={sessionsSurface}
-      activeCanvas={activeCanvas}
-      canvasTitle={canvasTitle}
-      canvasSubtitle={canvasSubtitle}
-      overlays={
-        <ConsoleDialogsHost
-          dialogs={dialogs}
-          selection={selection}
-          user={user}
-          hosts={hosts}
-          logicalProjects={logicalProjects}
-          workspaces={workspaces}
-          attention={attention}
-          setHosts={setHosts}
-          setLogicalProjects={setLogicalProjects}
-          setHostFilter={setHostFilter}
-          setDrawerOpen={setDrawerOpen}
-          setError={setError}
-          setSessionsByHost={setSessionsByHost}
-          setAttention={setAttention}
-          reloadClaudeCapability={reloadClaudeCapability}
-          refreshAfterProjectImport={refreshAfterProjectImport}
-          setHostEnabled={setHostEnabled}
-          retrySessions={retrySessions}
-          markIndexedSessionRead={markIndexedSessionRead}
-          openAgent={workspaceTabs.openAgent}
-          onSignedOut={onSignedOut}
-        />
-      }
+      activities={activities} activeActivity={activeActivity} onSelectActivity={setActiveActivity}
+      attentionCount={attentionCount} inboxLabel={inboxLabel}
+      inboxOpen={dialogs.inboxOpen} settingsOpen={dialogs.settingsOpen}
+      onOpenInbox={openInbox} onOpenSettings={openSettings}
+      sessionsSurface={sessionsSurface} activeCanvas={activeCanvas}
+      canvasTitle={canvasTitle} canvasSubtitle={canvasSubtitle}
+      overlays={<ConsoleDialogsHost {...dialogsHostProps} />}
     />
   );
 }
