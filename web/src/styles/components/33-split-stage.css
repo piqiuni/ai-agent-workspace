@@ -23,7 +23,8 @@
     minmax(0, var(--split-secondary-fr, 0.5fr));
 }
 
-.split-stage.is-dragging {
+.split-stage.is-dragging,
+.split-stage.is-dragging * {
   cursor: col-resize;
   user-select: none;
   -webkit-user-select: none;
@@ -41,7 +42,7 @@
   min-height: 0;
   overflow: hidden;
   background: var(--surface);
-  transition: box-shadow var(--motion-fast);
+  transition: box-shadow var(--motion-fast), opacity var(--motion-fast);
 }
 
 .split-stage--split > .split-stage__pane:not(.is-focused) {
@@ -49,7 +50,9 @@
 }
 
 .split-stage--split > .split-stage__pane.is-focused {
-  box-shadow: inset 0 0 0 1px var(--accent-border);
+  box-shadow:
+    inset 0 0 0 1px var(--accent-border),
+    inset 0 1px 0 var(--highlight-top);
 }
 
 .split-stage--split > .split-stage__pane.is-focused::before {
@@ -84,10 +87,20 @@
   touch-action: none;
   background: var(--bg);
   outline: none;
+  z-index: 5;
   transition: background-color var(--motion-fast);
 }
 
+/* Slightly wider invisible hit zone for effortless pointer pickup on high-DPI displays. */
+.split-stage__splitter::before {
+  content: "";
+  position: absolute;
+  inset: 0 -3px;
+  z-index: 3;
+}
+
 .split-stage__splitter:hover,
+.split-stage__splitter:focus-visible,
 .split-stage__splitter--active {
   background: var(--accent-soft);
 }
@@ -112,7 +125,37 @@
 }
 
 .split-stage__splitter:focus-visible {
-  box-shadow: inset 0 0 0 1px var(--focus);
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
+  box-shadow: 0 0 0 2px var(--ring-focus);
+}
+
+.split-stage__grip {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--line-strong);
+  opacity: 0.45;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 4;
+  transition:
+    height var(--motion-fast),
+    opacity var(--motion-fast),
+    background-color var(--motion-fast),
+    box-shadow var(--motion-fast);
+}
+
+.split-stage__splitter:hover .split-stage__grip,
+.split-stage__splitter:focus-visible .split-stage__grip,
+.split-stage__splitter--active .split-stage__grip {
+  height: 40px;
+  opacity: 1;
+  background: var(--accent-gradient-v);
+  box-shadow: 0 0 8px var(--accent-glow-soft);
 }
 
 .split-stage__secondary-head {
@@ -266,6 +309,7 @@
   .split-stage__pane,
   .split-stage__splitter,
   .split-stage__splitter::after,
+  .split-stage__grip,
   .split-stage__secondary-head,
   .split-stage__focus-dot,
   .split-stage__action {

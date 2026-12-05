@@ -455,7 +455,105 @@
   box-shadow: var(--shadow-composer);
 }
 
-/* 10. Reduced-motion fallback */
+/* 10. Activity Bar & Mobile Tab Bar keyboard focus ring, active indicator & press feedback */
+.activity-bar .activity-bar__item {
+  transition:
+    background-color var(--motion-fast),
+    border-color var(--motion-fast),
+    color var(--motion-fast),
+    box-shadow var(--motion-fast),
+    transform var(--motion-fast);
+}
+
+.activity-bar .activity-bar__item:focus-visible,
+.mobile-tab-bar .mobile-tab-bar__item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+  box-shadow: 0 0 0 2px var(--ring-focus);
+}
+
+.activity-bar .activity-bar__item:active {
+  transform: scale(0.95);
+}
+
+.activity-bar .activity-bar__item.is-active::before {
+  left: -6px;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent-gradient-v);
+  box-shadow: 0 0 10px var(--accent-glow-soft);
+}
+
+/* 11. Toast / status banner elevation, empty-state rhythm & loading skeleton shimmer */
+.pwa-banner,
+.error-banner,
+.swarm-banner,
+.wp11-banner,
+.composer-voice-banner,
+.service-tab-notice {
+  box-shadow:
+    var(--shadow-card),
+    inset 0 1px 0 var(--highlight-top);
+  transition:
+    border-color var(--motion-fast),
+    background-color var(--motion-fast),
+    box-shadow var(--motion-fast);
+}
+
+.empty-state {
+  line-height: 1.5;
+}
+
+.workbench-empty {
+  padding-inline: 16px;
+}
+
+.workspace-tabs__empty {
+  letter-spacing: 0.01em;
+}
+
+@keyframes ui-skeleton-shimmer {
+  0%,
+  100% {
+    opacity: 0.62;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.rail-loading,
+.settings-loading,
+.workbench-start__loading,
+.codex-tui-loading,
+.worker-diff__loading,
+.worker-review__loading {
+  color: var(--muted);
+  animation: ui-skeleton-shimmer 1.6s ease-in-out infinite;
+}
+
+.ui-skeleton {
+  display: block;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface-raised) 76%, var(--line-strong));
+  animation: ui-skeleton-shimmer 1.6s ease-in-out infinite;
+}
+
+.ui-skeleton--line {
+  height: 12px;
+  width: 100%;
+}
+
+.ui-skeleton--card {
+  height: 64px;
+  width: 100%;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius);
+}
+
+/* 12. Reduced-motion fallback */
 @media (prefers-reduced-motion: reduce) {
   .button,
   .icon-button,
@@ -486,10 +584,32 @@
   .workspace-tabs__trigger,
   .pane-splitter::after,
   .activity-fold,
+  .activity-bar .activity-bar__item,
+  .pwa-banner,
+  .error-banner,
+  .swarm-banner,
+  .wp11-banner,
+  .composer-voice-banner,
+  .service-tab-notice,
   .item-row--detail > summary,
   .item-row--detail > summary:hover,
   .file-entry > summary,
   .file-entry > summary:hover {
     transition: none;
+  }
+
+  .activity-bar .activity-bar__item:active {
+    transform: none;
+  }
+
+  .rail-loading,
+  .settings-loading,
+  .workbench-start__loading,
+  .codex-tui-loading,
+  .worker-diff__loading,
+  .worker-review__loading,
+  .ui-skeleton {
+    animation: none;
+    opacity: 0.85;
   }
 }

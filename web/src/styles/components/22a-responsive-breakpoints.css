@@ -403,3 +403,34 @@ body {
 .composer-effort-row {
   border-top-color: var(--line);
 }
+
+/* Narrow-viewport & high-DPI defensive layout tuning (Issue #88). */
+@media (max-width: 767px) {
+  .workspace-header {
+    gap: 6px;
+    padding: 0 8px;
+  }
+
+  .workspace-header__actions {
+    gap: 3px;
+  }
+
+  .activity-canvas-toolbar,
+  .canvas-card__head {
+    gap: 6px;
+  }
+}
+
+@media (max-width: 420px) {
+  .workspace-header__title {
+    font-size: 12.5px;
+  }
+
+  .inspector-switch {
+    padding: 1px;
+  }
+
+  .inspector-switch__button {
+    width: 24px;
+  }
+}
