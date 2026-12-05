@@ -3,6 +3,15 @@ import { statfsSync } from "node:fs";
 import type { HostConfig, HostRow } from "./db.js";
 import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-connection.js";
 import { agentExecForConfig } from "./agents.js";
+import {
+  parseNvidiaSmiOutput,
+  sampleLocalCpuPercent,
+  sampleLocalGpu,
+  type HostGpuTelemetry,
+  type HostGpuTelemetrySource,
+} from "./telemetryGpu.js";
+
+export type { HostGpuTelemetry, HostGpuTelemetrySource };
 
 export type TelemetryStatus = "fresh" | "stale" | "unsupported" | "offline" | "error";
 
@@ -42,7 +51,7 @@ export interface HostTelemetry {
     totalBytes: number;
     percent: number;
   } | null;
-  gpu: null;
+  gpu: HostGpuTelemetry | null;
   error: string | null;
 }
 
@@ -82,18 +91,24 @@ function percent(used: number, total: number): number {
   return total > 0 ? Math.round((used / total) * 1000) / 10 : 0;
 }
 
-function localTelemetry(now: number): HostTelemetry {
+async function localTelemetry(now: number): Promise<HostTelemetry> {
   const totalMemory = os.totalmem();
   const usedMemory = Math.max(0, totalMemory - os.freemem());
   const cpuCount = Math.max(1, os.cpus().length);
-  // Windows has no load average; reporting 0% would look like a healthy idle
-  // host. Leave CPU unknown instead of inventing a reading.
   let load1: number | null = null;
   let cpuPercent: number | null = null;
-  if (process.platform !== "win32") {
+  let gpu: HostGpuTelemetry | null = null;
+
+  if (process.platform === "win32") {
+    [cpuPercent, gpu] = await Promise.all([
+      sampleLocalCpuPercent(),
+      sampleLocalGpu(),
+    ]);
+  } else {
     const load = os.loadavg()[0] ?? 0;
     load1 = load;
     cpuPercent = Math.min(100, Math.round((load / cpuCount) * 1000) / 10);
+    gpu = await sampleLocalGpu();
   }
   let disk: HostTelemetry["disk"] = null;
   try {
@@ -123,7 +138,7 @@ function localTelemetry(now: number): HostTelemetry {
       percent: percent(usedMemory, totalMemory),
     },
     disk,
-    gpu: null,
+    gpu,
     error: null,
   };
 }
@@ -162,6 +177,8 @@ export function parseRemoteTelemetry(stdout: string, now: number): HostTelemetry
   }
   const memoryUsed = Math.max(0, totalMemory - availableMemory);
   const diskUsed = Math.max(0, diskTotal - diskAvailable);
+  const gpuNvidia = values.get("gpu_nvidia");
+  const gpu = gpuNvidia ? parseNvidiaSmiOutput(gpuNvidia) : null;
   const expiresAt = now + CACHE_TTL_MS;
   return {
     status: "fresh",
@@ -181,7 +198,7 @@ export function parseRemoteTelemetry(stdout: string, now: number): HostTelemetry
       totalBytes: diskTotal,
       percent: percent(diskUsed, diskTotal),
     },
-    gpu: null,
+    gpu,
     error: null,
   };
 }
@@ -190,7 +207,7 @@ const REMOTE_TELEMETRY_SCRIPT = [
   "set -eu",
   "LC_ALL=C",
   "export LC_ALL",
-  "PATH=/usr/bin:/bin",
+  "PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
   "export PATH",
   "platform=$(uname -s)",
   "printf 'platform=%s\\n' \"$platform\"",
@@ -199,6 +216,14 @@ const REMOTE_TELEMETRY_SCRIPT = [
   "printf 'cpu_count=%s\\n' \"$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc)\"",
   "awk '/^MemTotal:/ {print \"memory_total_kb=\" $2} /^MemAvailable:/ {print \"memory_available_kb=\" $2}' /proc/meminfo",
   "df -Pk \"$HOME\" | awk 'NR==2 {print \"disk_mount=\" $6; print \"disk_total_kb=\" $2; print \"disk_available_kb=\" $4}'",
+  "if command -v nvidia-smi >/dev/null 2>&1; then",
+  "  if command -v timeout >/dev/null 2>&1; then",
+  "    gpu_line=$( (timeout 2 nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null || true) | head -n 1 )",
+  "  else",
+  "    gpu_line=$( (nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null || true) | head -n 1 )",
+  "  fi",
+  '  if [ -n "$gpu_line" ]; then printf \'gpu_nvidia=%s\\n\' "$gpu_line"; fi',
+  "fi",
 ].join("\n");
 
 const AGENT_PLATFORM_PROBE = 'node -e "process.stdout.write(process.platform)"';
@@ -331,7 +356,7 @@ async function sampleUncached(
     const value = sampler
       ? await sampler(host.config, now)
       : host.config.kind === "local"
-        ? localTelemetry(now)
+        ? await localTelemetry(now)
         : host.config.kind === "ssh"
           ? await remoteTelemetry(host.config, now)
           : await agentTelemetry(host.config, now);

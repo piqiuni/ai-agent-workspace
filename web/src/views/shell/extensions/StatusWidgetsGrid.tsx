@@ -63,9 +63,11 @@ function sourceIcon(source: PluginStatusWidgetSource) {
  * the 4 whitelisted authenticated Hub projections. Zero arbitrary URLs, zero
  * form/compose controls, and zero side-effect actions.
  */
+const EMPTY_HOSTS: readonly Host[] = [];
+
 export function StatusWidgetsGrid({
   widgets,
-  hosts = [],
+  hosts = EMPTY_HOSTS,
   timeline = null,
   initialProjection = null,
   autoLoad = true,

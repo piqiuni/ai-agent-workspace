@@ -16,6 +16,8 @@ function isLocale(value: string | null): value is Locale {
 }
 
 let current: Locale = readStoredLocale();
+let catalogRevision = 0;
+let storeSnapshot = `${current}:${catalogRevision}`;
 const listeners = new Set<() => void>();
 
 function readStoredLocale(): Locale {
@@ -30,6 +32,15 @@ function readStoredLocale(): Locale {
 
 export function getLocale(): Locale {
   return current;
+}
+
+function getStoreSnapshot(): string {
+  return storeSnapshot;
+}
+
+function notifyListeners(): void {
+  storeSnapshot = `${current}:${catalogRevision}`;
+  for (const listener of [...listeners]) listener();
 }
 
 export function subscribeLocale(listener: () => void): () => void {
@@ -52,12 +63,13 @@ export function setLocale(next: Locale): void {
     /* private mode */
   }
   applyDocumentLang(next);
-  for (const listener of [...listeners]) listener();
+  notifyListeners();
 }
 
 /** Apply the persisted locale once at boot, before the first render. */
 export function initLocale(): void {
   current = readStoredLocale();
+  storeSnapshot = `${current}:${catalogRevision}`;
   applyDocumentLang(current);
 }
 
@@ -74,7 +86,20 @@ export function registerCatalogMessages(
   locale: Locale,
   messages: Record<string, string>,
 ): void {
-  CATALOGS[locale] = { ...CATALOGS[locale], ...messages };
+  const existing = CATALOGS[locale];
+  let changed = false;
+  for (const [key, value] of Object.entries(messages)) {
+    if (existing[key as MessageKey] !== value) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) return;
+  CATALOGS[locale] = { ...existing, ...messages };
+  if (locale === current) {
+    catalogRevision += 1;
+    notifyListeners();
+  }
 }
 
 function interpolate(template: string, vars?: Record<string, string | number>): string {
@@ -107,10 +132,25 @@ export interface Translator {
   t: (key: MessageKey, vars?: Record<string, string | number>) => string;
 }
 
+const TRANSLATORS: Record<Locale, Translator> = {
+  'zh-CN': Object.freeze({
+    locale: 'zh-CN',
+    t: (key: MessageKey, vars?: Record<string, string | number>) =>
+      translate('zh-CN', key, vars),
+  }),
+  'en-US': Object.freeze({
+    locale: 'en-US',
+    t: (key: MessageKey, vars?: Record<string, string | number>) =>
+      translate('en-US', key, vars),
+  }),
+};
+
 export function useT(): Translator {
-  const locale = useSyncExternalStore(subscribeLocale, getLocale, getLocale);
-  return {
-    locale,
-    t: (key, vars) => translate(locale, key, vars),
-  };
+  const snapshot = useSyncExternalStore(
+    subscribeLocale,
+    getStoreSnapshot,
+    getStoreSnapshot,
+  );
+  const locale: Locale = snapshot.startsWith('en-US:') ? 'en-US' : 'zh-CN';
+  return TRANSLATORS[locale];
 }

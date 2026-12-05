@@ -605,7 +605,13 @@ test("api", async (t) => {
   assert.ok((telemetryBody.telemetry.memory?.totalBytes ?? 0) > 0);
   assert.ok((telemetryBody.telemetry.disk?.totalBytes ?? 0) > 0);
   if (process.platform === "win32") {
-    assert.equal(telemetryBody.telemetry.cpuPercent, null, "Windows must not fabricate idle CPU");
+    assert.ok(
+      typeof telemetryBody.telemetry.cpuPercent === "number"
+      && Number.isFinite(telemetryBody.telemetry.cpuPercent)
+      && telemetryBody.telemetry.cpuPercent >= 0
+      && telemetryBody.telemetry.cpuPercent <= 100,
+      "Windows local telemetry reports real os.cpus() tick-delta CPU%",
+    );
     assert.equal(telemetryBody.telemetry.load1, null, "Windows has no load average");
   }
   const localTelemetryAgain = await call(`/api/hosts/${hostId}/telemetry`);

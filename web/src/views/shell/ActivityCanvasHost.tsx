@@ -18,6 +18,7 @@ export interface ActivityCanvasHostProps {
   onOpenWorkerInspector: () => void;
   onOpenSettings: () => void;
   onSetHostEnabled: (host: Host, enabled: boolean) => Promise<Host>;
+  onOpenHostTerminal?: (host: Host) => void;
   onOpenServiceTab: (service: ServiceInfo) => void;
 }
 
@@ -39,6 +40,7 @@ export function ActivityCanvasHost({
   onOpenWorkerInspector,
   onOpenSettings,
   onSetHostEnabled,
+  onOpenHostTerminal,
   onOpenServiceTab,
 }: ActivityCanvasHostProps) {
   const { t } = useT();
@@ -92,6 +94,7 @@ export function ActivityCanvasHost({
             }
             onEditHost={(host: Host) => dialogs.setHostDialog({ host })}
             onSetHostEnabled={onSetHostEnabled}
+            onOpenHostTerminal={onOpenHostTerminal}
             onOpenServiceTab={onOpenServiceTab}
             onOpenServices={() => dialogs.setServicesOpen(true)}
             onOpenSettings={onOpenSettings}

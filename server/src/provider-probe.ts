@@ -7,9 +7,8 @@ import {
   type ProviderProbeErrorKind,
 } from "./contracts.js";
 import type { HostConfig, HostRow } from "./db.js";
-import { env } from "./env.js";
 import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-connection.js";
-import { resolveGatewayCodexBinary } from "./codexTerminalPrereq.js";
+import { resolveProviderBinary } from "./providerBinaries.js";
 import { classifySshFailure, sshFailureMessage } from "./sshFailure.js";
 
 export const PROVIDER_PROBE_TTL_MS = 60_000;
@@ -75,22 +74,7 @@ export function clearProviderProbes(userId: string, hostId: string): void {
 }
 
 function providerBinary(config: HostConfig, provider: ProviderId): string | null {
-  const binary =
-    provider === "codex"
-      ? config.codexBin || env.codexBin
-      : provider === "claude-code"
-        ? config.claudeBin || env.claudeBin
-        : provider === "agy"
-          ? config.agyBin || env.agyBin
-          : null;
-  const trimmed = binary?.trim();
-  if (!trimmed) return null;
-  // A local Codex probe must launch the same absolute binary the managed
-  // app-server uses; PATH-only `codex` is npm's non-executable .cmd shim.
-  if (provider === "codex" && config.kind === "local") {
-    return resolveGatewayCodexBinary(trimmed) ?? trimmed;
-  }
-  return trimmed;
+  return resolveProviderBinary(config, provider);
 }
 
 function versionOf(stdout: string): string | null {
