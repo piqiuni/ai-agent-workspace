@@ -179,6 +179,7 @@ test("All 7 /api/usage/* endpoints enforce requireUser (401) and Cache-Control: 
       ["POST", "/api/usage/sync"],
       ["GET", "/api/usage/settings"],
       ["PUT", "/api/usage/settings"],
+      ["POST", "/api/usage/pricing/refresh"],
     ];
     for (const [method, endpoint] of endpoints) {
       const res = await fetch(`${base}${endpoint}`, {
@@ -434,6 +435,13 @@ test("remote-secure mode enforces CSRF 403 on POST /api/usage/sync and PUT /api/
     });
     assert.equal(noCsrfSettings.status, 403);
 
+    const noCsrfRefresh = await fetch(`${base}/api/usage/pricing/refresh`, {
+      method: "POST",
+      headers: headersFor(tokenA, base, false),
+      body: JSON.stringify({}),
+    });
+    assert.equal(noCsrfRefresh.status, 403);
+
     // Mismatched Origin -> 403
     const badOriginSync = await fetch(`${base}/api/usage/sync`, {
       method: "POST",
@@ -495,6 +503,178 @@ test("Plugin schema v2 accepts usage-summary status widget and reserves built-in
   });
   assert.equal(reservedUsageId.valid, false);
   assert.ok(reservedUsageId.errors.some((e) => e.path === "id" && e.code === "reserved_id"));
+});
+
+test("POST /api/usage/pricing/refresh syncs Sub2API prices, recalculates ledger, falls back offline, and GET /sessions supports full-column sortDir", async () => {
+  const { upsertUsageLedgerAndQuotas } = await import("../src/usage/store.js");
+  upsertUsageLedgerAndQuotas(
+    userA.id,
+    [
+      {
+        hostId: hostA.id,
+        provider: "codex",
+        sessionId: "sess-sort-alpha",
+        hostName: "Alice Mac",
+        workspacePath: "ws-alpha",
+        title: "Alpha task",
+        model: "deepseek-r2-custom",
+        turnCount: 12,
+        inputTokens: 1_000_000,
+        cachedInputTokens: 200_000,
+        cacheWriteTokens: 0,
+        outputTokens: 100_000,
+        reasoningTokens: 0,
+        totalTokens: 1_100_000,
+        nativeCostUsd: null,
+        startedAt: fixedNow - 3_600_000,
+        lastActivityAt: fixedNow - 600_000, // durationMs = 3_000_000 (50m)
+        sourceMtimeMs: fixedNow,
+        sourceSize: 512,
+      },
+      {
+        hostId: hostA.id,
+        provider: "claude-code",
+        sessionId: "sess-sort-zeta",
+        hostName: "Alice Mac",
+        workspacePath: "ws-zeta",
+        title: "Zeta task",
+        model: "claude-sonnet-4-5",
+        turnCount: 2,
+        inputTokens: 10_000,
+        cachedInputTokens: 90_000,
+        cacheWriteTokens: 0,
+        outputTokens: 5_000,
+        reasoningTokens: 0,
+        totalTokens: 105_000,
+        nativeCostUsd: null,
+        startedAt: fixedNow - 120_000,
+        lastActivityAt: fixedNow - 60_000, // durationMs = 60_000 (1m)
+        sourceMtimeMs: fixedNow,
+        sourceSize: 256,
+      },
+    ],
+    [],
+    fixedNow,
+  );
+
+  let shouldFailFetch = false;
+  const { server, base } = await openTestServer({
+    remotePricingDeps: {
+      fetcher: (async () => {
+        if (shouldFailFetch) {
+          throw new Error("network unreachable");
+        }
+        return new Response(
+          JSON.stringify({
+            "deepseek/deepseek-r2-custom": {
+              input_cost_per_token: 0.000001,
+              output_cost_per_token: 0.000004,
+              cache_read_input_token_cost: 0.0000002,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }) as typeof fetch,
+    },
+  });
+
+  try {
+    // 1. Reject SSRF / non-HTTPS URL with 400
+    const ssrfRes = await fetch(`${base}/api/usage/pricing/refresh`, {
+      method: "POST",
+      headers: headersFor(tokenA, base),
+      body: JSON.stringify({ url: "https://127.0.0.1/prices.json" }),
+    });
+    assert.equal(ssrfRes.status, 400);
+    assert.equal(((await ssrfRes.json()) as { code: string }).code, "invalid_pricing_url");
+
+    // 2. Refresh succeeds, caches remote price, recalculates previously unpriced deepseek-r2-custom
+    const refreshOk = await fetch(`${base}/api/usage/pricing/refresh`, {
+      method: "POST",
+      headers: headersFor(tokenA, base),
+      body: JSON.stringify({}),
+    });
+    assert.equal(refreshOk.status, 200);
+    assert.equal(refreshOk.headers.get("cache-control"), "no-store");
+    const refreshBody = (await refreshOk.json()) as {
+      refreshed: boolean;
+      fallbackUsed: boolean;
+      recalculatedSessions: number;
+      remotePricing: { modelCount: number; fetchedAt: number };
+      unpricedModels: string[];
+    };
+    assert.equal(refreshBody.refreshed, true);
+    assert.equal(refreshBody.fallbackUsed, false);
+    assert.ok(refreshBody.recalculatedSessions >= 1);
+    assert.ok(refreshBody.remotePricing.modelCount >= 2);
+    assert.equal(refreshBody.unpricedModels.includes("deepseek-r2-custom"), false);
+
+    // 3. Offline refresh falls back cleanly without breaking or wiping cache
+    shouldFailFetch = true;
+    const refreshFail = await fetch(`${base}/api/usage/pricing/refresh`, {
+      method: "POST",
+      headers: headersFor(tokenA, base),
+      body: JSON.stringify({}),
+    });
+    assert.equal(refreshFail.status, 200);
+    const failBody = (await refreshFail.json()) as {
+      refreshed: boolean;
+      fallbackUsed: boolean;
+      error: string;
+      remotePricing: { modelCount: number; lastError: string };
+    };
+    assert.equal(failBody.refreshed, false);
+    assert.equal(failBody.fallbackUsed, true);
+    assert.match(failBody.error, /network unreachable/);
+    assert.ok(failBody.remotePricing.modelCount >= 2, "cached models must be preserved on offline fallback");
+
+    // 4. GET /api/usage/sessions full-column sorting + sortDir validation + durationMs
+    const badDir = await fetch(`${base}/api/usage/sessions?sort=title&sortDir=sideways`, {
+      headers: headersFor(tokenA, base),
+    });
+    assert.equal(badDir.status, 400);
+    assert.equal(((await badDir.json()) as { code: string }).code, "invalid_sort_dir");
+
+    const byTitleAsc = await fetch(`${base}/api/usage/sessions?range=all&sort=title&sortDir=asc`, {
+      headers: headersFor(tokenA, base),
+    });
+    assert.equal(byTitleAsc.status, 200);
+    const titleAscRows = ((await byTitleAsc.json()) as {
+      sessions: Array<{ sessionId: string; title: string; durationMs: number | null; turnCount: number }>;
+    }).sessions;
+    assert.equal(titleAscRows[0]?.title, "Alpha task");
+
+    const byDurationDesc = await fetch(
+      `${base}/api/usage/sessions?range=all&sort=duration&sortDir=desc`,
+      { headers: headersFor(tokenA, base) },
+    );
+    const durDescRows = ((await byDurationDesc.json()) as {
+      sessions: Array<{ sessionId: string; durationMs: number | null }>;
+    }).sessions;
+    assert.equal(durDescRows[0]?.sessionId, "sess-sort-alpha");
+    assert.equal(durDescRows[0]?.durationMs, 3_000_000);
+
+    const byTurnsDesc = await fetch(
+      `${base}/api/usage/sessions?range=all&sort=turns&sortDir=desc`,
+      { headers: headersFor(tokenA, base) },
+    );
+    const turnsDescRows = ((await byTurnsDesc.json()) as {
+      sessions: Array<{ sessionId: string; turnCount: number }>;
+    }).sessions;
+    assert.equal(turnsDescRows[0]?.sessionId, "sess-sort-alpha");
+    assert.equal(turnsDescRows[0]?.turnCount, 12);
+
+    const byModelAsc = await fetch(
+      `${base}/api/usage/sessions?range=all&sort=model&sortDir=asc`,
+      { headers: headersFor(tokenA, base) },
+    );
+    const modelAscRows = ((await byModelAsc.json()) as {
+      sessions: Array<{ model: string | null }>;
+    }).sessions;
+    assert.equal(modelAscRows[0]?.model, "claude-sonnet-4-5");
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+  }
 });
 
 test.after(() => {

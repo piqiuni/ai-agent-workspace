@@ -3,6 +3,8 @@ import type {
   UsageOverviewResponse,
   UsageProviderId,
   UsageQuotaWindowView,
+  UsageSessionsSort,
+  UsageSortDir,
 } from '../../lib/api';
 
 export const USAGE_PROVIDERS: readonly UsageProviderId[] = [
@@ -58,6 +60,40 @@ export function formatWindowLabel(minutes: number | null | undefined): string {
   if (minutes % 1440 === 0) return `${minutes / 1440}d`;
   if (minutes % 60 === 0) return `${minutes / 60}h`;
   return `${Math.round(minutes)}m`;
+}
+
+export function formatDurationMs(
+  durationMs: number | null | undefined,
+): string {
+  if (
+    durationMs === null ||
+    durationMs === undefined ||
+    !Number.isFinite(durationMs) ||
+    durationMs < 0
+  ) {
+    return '—';
+  }
+  const totalSeconds = Math.round(durationMs / 1000);
+  if (totalSeconds === 0) return durationMs > 0 ? '<1s' : '0s';
+  if (totalSeconds < 60) return `${totalSeconds}s`;
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  if (totalMinutes < 60) {
+    return `${totalMinutes}m ${String(secs).padStart(2, '0')}s`;
+  }
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  if (hours < 24) {
+    return `${hours}h ${String(mins).padStart(2, '0')}m`;
+  }
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
+}
+
+export function defaultSortDirForColumn(sort: UsageSessionsSort): UsageSortDir {
+  if (sort === 'title' || sort === 'host' || sort === 'model') return 'asc';
+  return 'desc';
 }
 
 export function formatResetCountdown(

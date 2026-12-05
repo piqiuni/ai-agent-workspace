@@ -14,10 +14,19 @@ MAX_DEPTH = 4
 MAX_PROJECTS = 2000
 MAX_SCAN = 10000
 MAX_CANDIDATES = 5000
-CODEX_HEAD = 16384
-CODEX_TAIL = 524288
+CODEX_MAX_BYTES = 67108864
+CODEX_OVERFLOW_HEAD = 65536
 CLAUDE_MAX_BYTES = 16777216
 UUID_RE = re.compile(r'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$', re.I)
+SYS_XML_RE = re.compile(
+    r'<(CONTEXT_SUMMARY|environment_context|user_instructions|instructions|permissions\s+instructions|collaboration_mode|system_instruction|SYSTEM_MESSAGE|AGENTS_MD|turn_aborted|skill|attached_files|image)\b[^>]*>[\s\S]*?</\1>',
+    re.I,
+)
+SYS_OPEN_RE = re.compile(
+    r'^<\s*(?:CONTEXT_SUMMARY|environment_context|user_instructions|instructions|permissions\s+instructions|collaboration_mode|system_instruction|SYSTEM_MESSAGE|AGENTS_MD|turn_aborted|skill)\b[^>]*>',
+    re.I,
+)
+AGENTS_MD_RE = re.compile(r'^#\s*AGENTS\.md\s+instructions\b', re.I)
 
 def to_ms(v):
     if isinstance(v, (int, float)) and v > 0:
@@ -44,107 +53,179 @@ def ws_label(raw):
 def clip_title(raw):
     if not isinstance(raw, str):
         return ""
-    return " ".join(raw.split())[:120]
+    cleaned = SYS_XML_RE.sub(" ", raw.strip()).strip()
+    if not cleaned or SYS_OPEN_RE.match(cleaned) or AGENTS_MD_RE.match(cleaned):
+        return ""
+    lines = [l.strip() for l in cleaned.splitlines() if l.strip() and not SYS_OPEN_RE.match(l.strip()) and not AGENTS_MD_RE.match(l.strip())]
+    if not lines:
+        return ""
+    return " ".join(lines)[:120]
+
+def valid_model(v):
+    if not isinstance(v, str):
+        return None
+    s = v.strip()
+    if not s or s.lower() in ("unknown", "null", "none"):
+        return None
+    return s
+
+def extract_codex_model(rec, pl):
+    info = pl.get("info") if isinstance(pl.get("info"), dict) else {}
+    settings = pl.get("settings") if isinstance(pl.get("settings"), dict) else {}
+    tsettings = pl.get("thread_settings") if isinstance(pl.get("thread_settings"), dict) else {}
+    collab = pl.get("collaboration_mode") if isinstance(pl.get("collaboration_mode"), dict) else {}
+    csettings = collab.get("settings") if isinstance(collab.get("settings"), dict) else {}
+    usage = pl.get("usage") if isinstance(pl.get("usage"), dict) else {}
+    for cand in (
+        pl.get("model"), pl.get("model_name"), info.get("model"), info.get("model_name"),
+        settings.get("model"), tsettings.get("model"), csettings.get("model"),
+        usage.get("model"), rec.get("model"), rec.get("model_name"),
+    ):
+        m = valid_model(cand)
+        if m:
+            return m
+    return None
+
+def extract_user_text(content):
+    if isinstance(content, str):
+        return clip_title(content)
+    if isinstance(content, list):
+        for part in content:
+            if isinstance(part, str):
+                t = clip_title(part)
+                if t:
+                    return t
+            elif isinstance(part, dict):
+                t = clip_title(part.get("text") or part.get("input_text") or part.get("content") or "")
+                if t:
+                    return t
+    return ""
 
 def parse_codex_file(fpath, fname, mtime_ms, size):
     m = UUID_RE.search(fname)
     sid = m.group(1) if m else (fname[:-6] if fname.endswith(".jsonl") else fname)
-    with open(fpath, "rb") as fh:
-        if size <= CODEX_TAIL:
-            raw = fh.read().decode("utf-8", errors="replace")
-            head = tail = raw
-        else:
-            head = fh.read(CODEX_HEAD).decode("utf-8", errors="replace")
-            fh.seek(max(0, size - CODEX_TAIL))
-            tail = fh.read(CODEX_TAIL).decode("utf-8", errors="replace")
-            nl = tail.find("\n")
-            if nl >= 0:
-                tail = tail[nl + 1:]
-    title = ""
+    explicit_title = ""
+    user_title = ""
     cwd = model = rate_limits = None
     started = last_act = None
-    turns = 0
+    task_started = task_complete = user_msgs = 0
     in_t = cached_t = write_t = out_t = reason_t = tot_t = 0
     has_sample = False
 
-    def scan(text, head_pass):
-        nonlocal sid, title, cwd, model, rate_limits, started, last_act, turns
-        nonlocal in_t, cached_t, write_t, out_t, reason_t, tot_t, has_sample
-        for line in text.splitlines():
-            if not line or line[0] != "{":
-                continue
-            try:
-                rec = json.loads(line)
-            except Exception:
-                continue
-            if not isinstance(rec, dict):
-                continue
-            ts = to_ms(rec.get("timestamp"))
-            if ts:
-                started = ts if started is None else min(started, ts)
-                last_act = ts if last_act is None else max(last_act, ts)
-            pl = rec.get("payload")
-            if not isinstance(pl, dict):
-                continue
-            rt = str(rec.get("type") or "")
-            pt = str(pl.get("type") or "")
-            if rt == "session_meta" or pt == "session_meta":
-                if isinstance(pl.get("id"), str) and pl["id"].strip():
-                    sid = pl["id"].strip()
-                if isinstance(pl.get("cwd"), str) and pl["cwd"].strip():
-                    cwd = pl["cwd"].strip()
-                for mk in ("model", "model_name"):
-                    if isinstance(pl.get(mk), str) and pl[mk].strip():
-                        model = pl[mk].strip()
-                        break
-                if not title and isinstance(pl.get("title"), str) and pl["title"].strip():
-                    title = clip_title(pl["title"])
-                continue
-            if rt == "turn_context" or pt == "turn_context":
-                for mk in ("model", "model_name"):
-                    if isinstance(pl.get(mk), str) and pl[mk].strip():
-                        model = pl[mk].strip()
-                        break
-                if not cwd and isinstance(pl.get("cwd"), str) and pl["cwd"].strip():
-                    cwd = pl["cwd"].strip()
-                continue
-            if head_pass and head != tail:
-                continue
-            if pt == "task_started":
-                turns += 1
-            elif pt == "token_count":
-                info = pl.get("info") if isinstance(pl.get("info"), dict) else None
-                for cand in (pl.get("model"), pl.get("model_name"), info.get("model") if info else None):
-                    if isinstance(cand, str) and cand.strip():
-                        model = cand.strip()
-                        break
-                if isinstance(pl.get("rate_limits"), dict):
-                    rate_limits = {"raw": pl["rate_limits"], "sampledAt": ts or mtime_ms}
-                if info and isinstance(info.get("total_token_usage"), dict):
-                    tu = info["total_token_usage"]
-                    has_sample = True
-                    in_t = nint(tu.get("input_tokens")) if nint(tu.get("input_tokens")) is not None else in_t
-                    cached_t = nint(tu.get("cached_input_tokens")) if nint(tu.get("cached_input_tokens")) is not None else cached_t
-                    write_t = nint(tu.get("cache_write_input_tokens")) if nint(tu.get("cache_write_input_tokens")) is not None else write_t
-                    out_t = nint(tu.get("output_tokens")) if nint(tu.get("output_tokens")) is not None else out_t
-                    reason_t = nint(tu.get("reasoning_output_tokens")) if nint(tu.get("reasoning_output_tokens")) is not None else reason_t
-                    rtot = nint(tu.get("total_tokens"))
-                    tot_t = rtot if rtot is not None else (in_t + out_t)
+    def feed_line(raw_line):
+        nonlocal sid, explicit_title, user_title, cwd, model, rate_limits, started, last_act
+        nonlocal task_started, task_complete, user_msgs, in_t, cached_t, write_t, out_t, reason_t, tot_t, has_sample
+        line = raw_line.decode("utf-8", errors="replace").strip() if isinstance(raw_line, (bytes, bytearray)) else raw_line.strip()
+        if not line or line[0] != "{":
+            return
+        try:
+            rec = json.loads(line)
+        except Exception:
+            return
+        if not isinstance(rec, dict):
+            return
+        ts = to_ms(rec.get("timestamp"))
+        if ts:
+            started = ts if started is None else min(started, ts)
+            last_act = ts if last_act is None else max(last_act, ts)
+        pl = rec.get("payload")
+        rt = str(rec.get("type") or "")
+        if not isinstance(pl, dict):
+            dm = valid_model(rec.get("model") or rec.get("model_name"))
+            if dm:
+                model = dm
+            if rt == "task_started":
+                task_started += 1
+            elif rt == "task_complete":
+                task_complete += 1
+            return
+        pts = to_ms(pl.get("timestamp"))
+        if pts:
+            started = pts if started is None else min(started, pts)
+            last_act = pts if last_act is None else max(last_act, pts)
+        dm = extract_codex_model(rec, pl)
+        if dm:
+            model = dm
+        pt = str(pl.get("type") or "")
+        if rt == "session_meta" or pt == "session_meta":
+            if isinstance(pl.get("id"), str) and pl["id"].strip():
+                sid = pl["id"].strip()
+            if isinstance(pl.get("cwd"), str) and pl["cwd"].strip():
+                cwd = pl["cwd"].strip()
+            if not explicit_title and isinstance(pl.get("title"), str):
+                explicit_title = clip_title(pl["title"])
+            return
+        if rt in ("turn_context", "thread_settings_applied") or pt in ("turn_context", "thread_settings_applied"):
+            if not cwd and isinstance(pl.get("cwd"), str) and pl["cwd"].strip():
+                cwd = pl["cwd"].strip()
+            return
+        if rt == "task_started" or pt == "task_started":
+            task_started += 1
+            return
+        if rt == "task_complete" or pt == "task_complete":
+            task_complete += 1
+            return
+        if (pt == "message" and pl.get("role") == "user") or pt == "user_message" or rt == "user_message":
+            cand = extract_user_text(pl.get("content") if pl.get("content") is not None else (pl.get("message") or pl.get("text")))
+            if cand:
+                user_msgs += 1
+                if not user_title:
+                    user_title = cand
+            return
+        if pt in ("token_count", "token_usage_record") or rt == "token_usage_record":
+            info = pl.get("info") if isinstance(pl.get("info"), dict) else None
+            if isinstance(pl.get("rate_limits"), dict):
+                rate_limits = {"raw": pl["rate_limits"], "sampledAt": ts or mtime_ms}
+            tu = None
+            if info and isinstance(info.get("total_token_usage"), dict):
+                tu = info["total_token_usage"]
+            elif isinstance(pl.get("usage"), dict):
+                tu = pl["usage"]
+            elif nint(pl.get("input_tokens")) is not None or nint(pl.get("output_tokens")) is not None:
+                tu = pl
+            if tu is not None:
+                has_sample = True
+                in_t = nint(tu.get("input_tokens")) if nint(tu.get("input_tokens")) is not None else in_t
+                cached_t = nint(tu.get("cached_input_tokens")) if nint(tu.get("cached_input_tokens")) is not None else cached_t
+                cw = nint(tu.get("cache_write_input_tokens"))
+                if cw is None:
+                    cw = nint(tu.get("cache_creation_input_tokens"))
+                write_t = cw if cw is not None else write_t
+                out_t = nint(tu.get("output_tokens")) if nint(tu.get("output_tokens")) is not None else out_t
+                ro = nint(tu.get("reasoning_output_tokens"))
+                if ro is None:
+                    ro = nint(tu.get("reasoning_tokens"))
+                reason_t = ro if ro is not None else reason_t
+                rtot = nint(tu.get("total_tokens"))
+                tot_t = rtot if rtot is not None else (in_t + out_t)
 
-    scan(head, True)
-    if tail != head:
-        scan(tail, False)
+    with open(fpath, "rb") as fh:
+        if size <= CODEX_MAX_BYTES:
+            for raw_line in fh:
+                feed_line(raw_line)
+        else:
+            head_bytes = fh.read(CODEX_OVERFLOW_HEAD)
+            for part in head_bytes.splitlines():
+                feed_line(part)
+            fh.seek(max(CODEX_OVERFLOW_HEAD, size - (CODEX_MAX_BYTES - CODEX_OVERFLOW_HEAD)))
+            fh.readline()
+            for raw_line in fh:
+                feed_line(raw_line)
+
     if not has_sample and not rate_limits:
         return None, None
+    turns = task_started if task_started > 0 else (user_msgs if user_msgs > 0 else (task_complete if task_complete > 0 else (1 if has_sample else 0)))
+    resolved_last = last_act or mtime_ms
+    resolved_started = min(started, resolved_last) if started is not None else None
     session = None
     if tot_t > 0 or in_t > 0 or out_t > 0:
         session = {
-            "provider": "codex", "sessionId": sid, "title": title or "Codex session",
+            "provider": "codex", "sessionId": sid, "title": explicit_title or user_title or "Codex session",
             "workspaceLabel": ws_label(cwd), "model": model,
-            "turnCount": max(turns, 1 if has_sample else 0),
+            "turnCount": turns,
             "inputTokens": in_t, "cachedInputTokens": cached_t, "cacheWriteTokens": write_t,
             "outputTokens": out_t, "reasoningTokens": reason_t, "totalTokens": max(tot_t, in_t + out_t),
-            "startedAt": started, "lastActivityAt": last_act or mtime_ms,
+            "startedAt": resolved_started, "lastActivityAt": resolved_last,
             "sourceMtimeMs": mtime_ms, "sourceSize": size
         }
     return session, rate_limits

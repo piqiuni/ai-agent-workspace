@@ -358,6 +358,7 @@ const sampleSessions: UsageSessionsResponse = {
       billingMode: 'subscription',
       startedAt: NOW - 3_600_000,
       lastActivityAt: NOW - 120_000,
+      durationMs: 3_480_000,
       syncedAt: NOW - 60_000,
     },
     {
@@ -383,6 +384,7 @@ const sampleSessions: UsageSessionsResponse = {
       billingMode: 'api',
       startedAt: NOW - 7_200_000,
       lastActivityAt: NOW - 300_000,
+      durationMs: 6_900_000,
       syncedAt: NOW - 60_000,
     },
   ],
@@ -430,6 +432,10 @@ const sampleSettings: UsageSettingsResponse = {
       },
       byProvider: {},
     },
+    remotePricingUrl: null,
+    modelAliases: {
+      'gpt-6.2-astra': 'gpt-5.2',
+    },
   },
   defaultPricing: [
     {
@@ -443,6 +449,14 @@ const sampleSettings: UsageSettingsResponse = {
       },
     },
   ],
+  remotePricing: {
+    sourceUrl: 'https://raw.githubusercontent.com/Wei-Shaw/model-price-repo/main/model_prices_and_context_window.json',
+    defaultUrl: 'https://raw.githubusercontent.com/Wei-Shaw/model-price-repo/main/model_prices_and_context_window.json',
+    fetchedAt: NOW - 60_000,
+    modelCount: 420,
+    lastError: null,
+  },
+  unpricedModels: ['custom-unlisted-model'],
   updatedAt: NOW - 10_000,
 };
 
@@ -488,6 +502,7 @@ test('usage API client sends exact ADR 0028 paths, query params, and HTTP method
     provider: 'claude-code',
     q: 'refactor',
     sort: 'cost',
+    sortDir: 'asc',
     limit: 25,
     offset: 50,
   });
@@ -495,6 +510,7 @@ test('usage API client sends exact ADR 0028 paths, query params, and HTTP method
   await api.usageSync({ hostIds: ['h1'] });
   await api.usageSettings();
   await api.updateUsageSettings(sampleSettings.settings);
+  await api.refreshUsagePricing({ url: 'https://prices.example.com/list.json' });
 
   assert.equal(
     calls[0]?.url,
@@ -504,7 +520,7 @@ test('usage API client sends exact ADR 0028 paths, query params, and HTTP method
   assert.equal(calls[1]?.url, '/api/usage/hosts?range=today');
   assert.equal(
     calls[2]?.url,
-    '/api/usage/sessions?range=7d&hostId=h1&provider=claude-code&q=refactor&sort=cost&limit=25&offset=50',
+    '/api/usage/sessions?range=7d&hostId=h1&provider=claude-code&q=refactor&sort=cost&sortDir=asc&limit=25&offset=50',
   );
   assert.equal(calls[3]?.url, '/api/usage/session/host%2F1/sess%202');
   assert.equal(calls[4]?.url, '/api/usage/sync');
@@ -515,6 +531,9 @@ test('usage API client sends exact ADR 0028 paths, query params, and HTTP method
   assert.equal(calls[6]?.url, '/api/usage/settings');
   assert.equal(calls[6]?.method, 'PUT');
   assert.equal(calls[6]?.body, JSON.stringify(sampleSettings.settings));
+  assert.equal(calls[7]?.url, '/api/usage/pricing/refresh');
+  assert.equal(calls[7]?.method, 'POST');
+  assert.equal(calls[7]?.body, JSON.stringify({ url: 'https://prices.example.com/list.json' }));
 });
 
 test('ActivityRegistry registers 5th built-in usage domain with Alt+5 shortcut', () => {
@@ -634,7 +653,20 @@ test('UsageAnalyticsView renders KPIs, honest pricing, charts, host/session dril
   assert.match(html, /data-open-usage-session="sess-codex-1"/);
   assert.match(html, /data-usage-session-row="sess-agy-2"/);
   assert.match(html, /Unpriced/);
+  assert.match(html, /58m 00s/);
+  assert.match(html, /1h 55m/);
+  for (const col of ['title', 'host', 'model', 'turns', 'duration', 'tokens', 'cacheHit', 'cost', 'recent']) {
+    assert.match(html, new RegExp(`data-usage-sort-col="${col}"`));
+  }
+  assert.match(html, /aria-sort="descending"/);
   assert.match(html, /data-testid="usage-settings-panel"/);
+  assert.match(html, /data-testid="usage-remote-pricing-card"/);
+  assert.match(html, /data-testid="usage-pricing-refresh-btn"/);
+  assert.match(html, /420 models loaded/);
+  assert.match(html, /data-testid="usage-unpriced-quick-actions"/);
+  assert.match(html, /data-unpriced-model="custom-unlisted-model"/);
+  assert.match(html, /data-testid="usage-model-aliases-section"/);
+  assert.match(html, /gpt-6\.2-astra/);
   assert.match(html, /custom-model/);
 });
 
@@ -792,6 +824,7 @@ test('ActivityCanvasHost lazy-loads UsageAnalyticsView and usage CSS/files satis
     'views/usage/QuotaRemainingBar.tsx',
     'views/usage/UsageChartsSection.tsx',
     'views/usage/UsageDrilldownSection.tsx',
+    'views/usage/UsageRemotePricingCard.tsx',
     'views/usage/UsageSettingsPanel.tsx',
     'views/usage/UsageAnalyticsView.tsx',
   ];

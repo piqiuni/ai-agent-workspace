@@ -9,13 +9,25 @@ import {
   parseOptionalProvider,
   parseUsageRange,
   parseUsageSort,
+  parseUsageSortDir,
 } from "../usage/aggregation.js";
 import {
   cloneDefaultPricingCatalog,
   validateUsageUserSettings,
 } from "../usage/pricing.js";
 import {
+  DEFAULT_REMOTE_PRICING_URL,
+  fetchRemotePricingCatalog,
+  getRemotePricingCache,
+  recordRemotePricingError,
+  saveRemotePricingCache,
+  validateRemotePricingUrl,
+  type RemotePricingFetchDeps,
+} from "../usage/remotePricing.js";
+import {
   getUsageSettings,
+  listUnpricedModelsForUser,
+  recalculateUsageLedgerForUser,
   saveUsageSettingsAndRecalculate,
 } from "../usage/store.js";
 import { syncUsageForUser, type UsageSyncDeps } from "../usage/sync.js";
@@ -23,14 +35,15 @@ import { UsageApiError } from "../usage/types.js";
 
 /**
  * ADR 0028 §3: Cross-host usage analytics, honest pricing, quota remaining,
- * and budget settings routes mounted at `/api/usage`.
+ * online Sub2API/LiteLLM pricing sync, and budget settings routes mounted at `/api/usage`.
  *
- * All 7 routes enforce `requireUser` + `Cache-Control: no-store` + strict
- * `req.user.id` tenant isolation. Mutating routes (`POST /sync`, `PUT /settings`)
- * are protected by the global `csrfProtection` middleware.
+ * All routes enforce `requireUser` + `Cache-Control: no-store` + strict
+ * `req.user.id` tenant isolation. Mutating routes (`POST /sync`, `PUT /settings`,
+ * `POST /pricing/refresh`) are protected by the global `csrfProtection` middleware.
  */
 export interface UsageRouterDeps {
   syncDeps?: UsageSyncDeps;
+  remotePricingDeps?: RemotePricingFetchDeps;
   now?: () => number;
 }
 
@@ -82,6 +95,28 @@ function parseSyncBody(body: unknown): { hostIds?: string[] } {
   return { hostIds: body.hostIds.map((id) => id.trim()) };
 }
 
+function parsePricingRefreshBody(body: unknown): { hasUrl: boolean; url: string | null } {
+  if (body === undefined || body === null) return { hasUrl: false, url: null };
+  if (!isPlainObject(body)) {
+    throw new UsageApiError(400, "invalid_request", "Request body must be a JSON object");
+  }
+  for (const key of Object.keys(body)) {
+    if (key !== "url") {
+      throw new UsageApiError(400, "invalid_request", `Unknown field "${key}" in pricing refresh request`);
+    }
+  }
+  if (body.url === undefined) return { hasUrl: false, url: null };
+  if (body.url === null || body.url === "") return { hasUrl: true, url: null };
+  if (typeof body.url !== "string") {
+    throw new UsageApiError(400, "invalid_pricing_url", "url must be a string or null");
+  }
+  const checked = validateRemotePricingUrl(body.url);
+  if (!checked.ok) {
+    throw new UsageApiError(400, "invalid_pricing_url", checked.error);
+  }
+  return { hasUrl: true, url: checked.url };
+}
+
 function sendError(res: Response, error: unknown, fallbackMessage: string): void {
   if (error instanceof UsageApiError) {
     res.status(error.status).json({ error: error.message, code: error.code });
@@ -130,6 +165,7 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
     try {
       const range = parseUsageRange(req.query.range);
       const sort = parseUsageSort(req.query.sort);
+      const sortDir = parseUsageSortDir(req.query.sortDir);
       const hostId = parseOptionalFilterText(req.query.hostId);
       const provider = parseOptionalProvider(req.query.provider);
       const model = parseOptionalFilterText(req.query.model);
@@ -138,7 +174,7 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
       const offset = parseBoundedIntQuery(req.query.offset, 0, 0, 100_000, "offset");
       const result = buildUsageSessions(
         user.id,
-        { range, hostId, provider, model, q, sort, limit, offset },
+        { range, hostId, provider, model, q, sort, sortDir, limit, offset },
         clock(),
       );
       res.json(result);
@@ -195,9 +231,12 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
     const user = (req as AuthenticatedRequest).user!;
     try {
       const { settings, updatedAt } = getUsageSettings(user.id);
+      const { meta: remotePricing } = getRemotePricingCache(user.id, settings.remotePricingUrl);
       res.json({
         settings,
         defaultPricing: cloneDefaultPricingCatalog(),
+        remotePricing,
+        unpricedModels: listUnpricedModelsForUser(user.id),
         updatedAt,
       });
     } catch (error) {
@@ -215,14 +254,82 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
     }
     try {
       const saved = saveUsageSettingsAndRecalculate(user.id, validated.settings, clock());
+      const { meta: remotePricing } = getRemotePricingCache(user.id, saved.settings.remotePricingUrl);
       res.json({
         settings: saved.settings,
         defaultPricing: cloneDefaultPricingCatalog(),
+        remotePricing,
+        unpricedModels: listUnpricedModelsForUser(user.id),
         updatedAt: saved.updatedAt,
         recalculatedSessions: saved.recalculatedSessions,
       });
     } catch (error) {
       sendError(res, error, "Unable to save usage settings");
+    }
+  });
+
+  router.post("/pricing/refresh", requireUser, async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    const user = (req as AuthenticatedRequest).user!;
+    try {
+      const body = parsePricingRefreshBody(req.body);
+      const now = clock();
+      const current = getUsageSettings(user.id);
+      let activeSettings = current.settings;
+      let activeUpdatedAt = current.updatedAt;
+
+      const targetUrl = body.hasUrl
+        ? body.url ?? DEFAULT_REMOTE_PRICING_URL
+        : activeSettings.remotePricingUrl ?? DEFAULT_REMOTE_PRICING_URL;
+
+      if (body.hasUrl && body.url !== activeSettings.remotePricingUrl) {
+        const nextSettings = {
+          ...activeSettings,
+          remotePricingUrl: body.url === DEFAULT_REMOTE_PRICING_URL ? null : body.url,
+        };
+        const saved = saveUsageSettingsAndRecalculate(user.id, nextSettings, now);
+        activeSettings = saved.settings;
+        activeUpdatedAt = saved.updatedAt;
+      }
+
+      const fetchDeps: RemotePricingFetchDeps = {
+        ...deps.remotePricingDeps,
+        ...(deps.now && !deps.remotePricingDeps?.now ? { now: deps.now } : {}),
+      };
+      const fetched = await fetchRemotePricingCatalog(targetUrl, fetchDeps);
+
+      if (!fetched.ok) {
+        recordRemotePricingError(user.id, fetched.error);
+        const { meta } = getRemotePricingCache(user.id, activeSettings.remotePricingUrl);
+        res.json({
+          refreshed: false,
+          fallbackUsed: true,
+          error: fetched.error,
+          recalculatedSessions: 0,
+          settings: activeSettings,
+          defaultPricing: cloneDefaultPricingCatalog(),
+          remotePricing: { ...meta, sourceUrl: targetUrl, lastError: fetched.error },
+          unpricedModels: listUnpricedModelsForUser(user.id),
+          updatedAt: activeUpdatedAt,
+        });
+        return;
+      }
+
+      const remotePricing = saveRemotePricingCache(user.id, fetched.sourceUrl, fetched.prices, now);
+      const recalculatedSessions = recalculateUsageLedgerForUser(user.id, now);
+      res.json({
+        refreshed: true,
+        fallbackUsed: false,
+        error: null,
+        recalculatedSessions,
+        settings: activeSettings,
+        defaultPricing: cloneDefaultPricingCatalog(),
+        remotePricing,
+        unpricedModels: listUnpricedModelsForUser(user.id),
+        updatedAt: activeUpdatedAt,
+      });
+    } catch (error) {
+      sendError(res, error, "Unable to refresh remote model pricing");
     }
   });
 

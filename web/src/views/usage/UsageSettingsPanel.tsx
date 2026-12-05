@@ -1,22 +1,24 @@
-import { useEffect, useState } from 'react';
-import { Plus, Save, Settings2, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Save, Settings2, X } from 'lucide-react';
 import {
   api,
   ApiError,
   type UsageBillingMode,
   type UsageBudgetLimit,
-  type UsageModelPrice,
   type UsagePricingCatalogEntry,
   type UsageProviderId,
+  type UsageRemotePricingMeta,
   type UsageSettingsResponse,
   type UsageUserSettings,
 } from '../../lib/api';
 import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
+import { UsageRemotePricingCard } from './UsageRemotePricingCard';
 import { providerDisplayName, USAGE_PROVIDERS } from './usageFormat';
 
 export interface UsageSettingsPanelProps {
   initialData?: UsageSettingsResponse | null;
+  unpricedModels?: readonly string[];
   autoLoad?: boolean;
   onClose: () => void;
   onSaved?: (recalculatedSessions: number) => void;
@@ -33,6 +35,19 @@ function emptySettings(): UsageUserSettings {
     pricingOverrides: {},
     providerModes: {},
     budgets: { global: { ...DEFAULT_BUDGET }, byProvider: {} },
+    remotePricingUrl: null,
+    modelAliases: {},
+  };
+}
+
+function normalizeSettings(raw?: UsageUserSettings | null): UsageUserSettings {
+  if (!raw) return emptySettings();
+  return {
+    pricingOverrides: raw.pricingOverrides ?? {},
+    providerModes: raw.providerModes ?? {},
+    budgets: raw.budgets ?? { global: { ...DEFAULT_BUDGET }, byProvider: {} },
+    remotePricingUrl: raw.remotePricingUrl ?? null,
+    modelAliases: raw.modelAliases ?? {},
   };
 }
 
@@ -48,10 +63,6 @@ function parseWarnThreshold(raw: string): number {
   return Number.isFinite(parsed) ? Math.max(1, Math.min(100, parsed)) : 80;
 }
 
-function isValidPrice(value: number): boolean {
-  return Number.isFinite(value) && value >= 0 && value <= 10000;
-}
-
 function errorMessage(cause: unknown, fallback: string): string {
   if (cause instanceof ApiError && cause.message) return cause.message;
   if (cause instanceof Error && cause.message) return cause.message;
@@ -60,28 +71,32 @@ function errorMessage(cause: unknown, fallback: string): string {
 
 export function UsageSettingsPanel({
   initialData = null,
+  unpricedModels: propUnpricedModels = [],
   autoLoad = true,
   onClose,
   onSaved,
 }: UsageSettingsPanelProps) {
   const { t } = useT();
-  const [settings, setSettings] = useState<UsageUserSettings>(
-    () => initialData?.settings ?? emptySettings(),
+  const tRef = useRef(t);
+  tRef.current = t;
+
+  const [settings, setSettings] = useState<UsageUserSettings>(() =>
+    normalizeSettings(initialData?.settings),
   );
   const [defaultPricing, setDefaultPricing] = useState<UsagePricingCatalogEntry[]>(
     () => initialData?.defaultPricing ?? [],
   );
+  const [remotePricing, setRemotePricing] = useState<UsageRemotePricingMeta | null>(
+    () => initialData?.remotePricing ?? null,
+  );
+  const [serverUnpriced, setServerUnpriced] = useState<string[]>(
+    () => initialData?.unpricedModels ?? [],
+  );
   const [loading, setLoading] = useState<boolean>(autoLoad && !initialData);
   const [saving, setSaving] = useState(false);
+  const [refreshingPricing, setRefreshingPricing] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [draft, setDraft] = useState({
-    model: '',
-    input: '0',
-    cached: '0',
-    cacheWrite: '0',
-    output: '0',
-  });
 
   useEffect(() => {
     if (!autoLoad || initialData) return;
@@ -91,12 +106,14 @@ export function UsageSettingsPanel({
       .usageSettings()
       .then((res) => {
         if (!active) return;
-        setSettings(res.settings);
+        setSettings(normalizeSettings(res.settings));
         setDefaultPricing(res.defaultPricing);
+        setRemotePricing(res.remotePricing ?? null);
+        setServerUnpriced(res.unpricedModels ?? []);
         setError('');
       })
       .catch((cause) => {
-        if (active) setError(errorMessage(cause, t('usage.error.settingsLoad')));
+        if (active) setError(errorMessage(cause, tRef.current('usage.error.settingsLoad')));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -104,7 +121,14 @@ export function UsageSettingsPanel({
     return () => {
       active = false;
     };
-  }, [autoLoad, initialData, t]);
+  }, [autoLoad, initialData]);
+
+  const unpricedModels = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of serverUnpriced) if (m && m !== 'unknown') set.add(m);
+    for (const m of propUnpricedModels) if (m && m !== 'unknown') set.add(m);
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [propUnpricedModels, serverUnpriced]);
 
   const setProviderMode = (provider: UsageProviderId, mode: UsageBillingMode) => {
     setSettings((cur) => ({
@@ -151,51 +175,38 @@ export function UsageSettingsPanel({
     });
   };
 
-  const addOverride = () => {
-    const key = draft.model.trim().toLowerCase();
-    if (!key) {
-      setError(t('usage.settings.invalidModel'));
-      return;
-    }
-    const price: UsageModelPrice = {
-      inputPer1M: Number(draft.input),
-      cachedInputPer1M: Number(draft.cached),
-      cacheWritePer1M: Number(draft.cacheWrite),
-      outputPer1M: Number(draft.output),
-    };
-    if (
-      !isValidPrice(price.inputPer1M) ||
-      !isValidPrice(price.cachedInputPer1M) ||
-      !isValidPrice(price.cacheWritePer1M) ||
-      !isValidPrice(price.outputPer1M)
-    ) {
-      setError(t('usage.settings.invalidPrice'));
-      return;
-    }
+  const handleRefreshPricing = async () => {
+    setRefreshingPricing(true);
     setError('');
-    setSettings((cur) => ({
-      ...cur,
-      pricingOverrides: { ...cur.pricingOverrides, [key]: price },
-    }));
-    setDraft((cur) => ({ ...cur, model: '' }));
-  };
-
-  const removeOverride = (modelKey: string) => {
-    setSettings((cur) => {
-      const next = { ...cur.pricingOverrides };
-      delete next[modelKey];
-      return { ...cur, pricingOverrides: next };
-    });
-  };
-
-  const prefillFromCatalog = (entry: UsagePricingCatalogEntry) => {
-    setDraft({
-      model: entry.model,
-      input: String(entry.price.inputPer1M),
-      cached: String(entry.price.cachedInputPer1M),
-      cacheWrite: String(entry.price.cacheWritePer1M),
-      output: String(entry.price.outputPer1M),
-    });
+    setNotice('');
+    try {
+      const res = await api.refreshUsagePricing({
+        url: settings.remotePricingUrl ?? null,
+      });
+      setSettings(normalizeSettings(res.settings));
+      setDefaultPricing(res.defaultPricing);
+      setRemotePricing(res.remotePricing ?? null);
+      setServerUnpriced(res.unpricedModels ?? []);
+      if (res.refreshed) {
+        setNotice(
+          tRef.current('usage.settings.remoteRefreshed', {
+            count: res.remotePricing?.modelCount ?? 0,
+            recalculated: res.recalculatedSessions,
+          }),
+        );
+        onSaved?.(res.recalculatedSessions);
+      } else {
+        setError(
+          tRef.current('usage.settings.remoteFallbackWarn', {
+            reason: res.error || tRef.current('usage.error.pricingRefresh'),
+          }),
+        );
+      }
+    } catch (cause) {
+      setError(errorMessage(cause, tRef.current('usage.error.pricingRefresh')));
+    } finally {
+      setRefreshingPricing(false);
+    }
   };
 
   const handleSave = async () => {
@@ -204,18 +215,19 @@ export function UsageSettingsPanel({
     setNotice('');
     try {
       const res = await api.updateUsageSettings(settings);
-      setSettings(res.settings);
+      setSettings(normalizeSettings(res.settings));
       setDefaultPricing(res.defaultPricing);
-      setNotice(t('usage.settings.saved', { count: res.recalculatedSessions }));
+      setRemotePricing(res.remotePricing ?? null);
+      setServerUnpriced(res.unpricedModels ?? []);
+      setNotice(tRef.current('usage.settings.saved', { count: res.recalculatedSessions }));
       onSaved?.(res.recalculatedSessions);
     } catch (cause) {
-      setError(errorMessage(cause, t('usage.error.settingsSave')));
+      setError(errorMessage(cause, tRef.current('usage.error.settingsSave')));
     } finally {
       setSaving(false);
     }
   };
 
-  const overrideEntries = Object.entries(settings.pricingOverrides);
   const budgetScopes: Array<'global' | UsageProviderId> = ['global', ...USAGE_PROVIDERS];
 
   return (
@@ -261,6 +273,47 @@ export function UsageSettingsPanel({
         </div>
       ) : (
         <div className="usage-settings-grid">
+          <UsageRemotePricingCard
+            remotePricingUrl={settings.remotePricingUrl ?? null}
+            remotePricing={remotePricing}
+            refreshing={refreshingPricing}
+            onRemoteUrlChange={(url) =>
+              setSettings((cur) => ({ ...cur, remotePricingUrl: url }))
+            }
+            onRefreshNow={() => void handleRefreshPricing()}
+            modelAliases={settings.modelAliases ?? {}}
+            onAddAlias={(from, to) =>
+              setSettings((cur) => ({
+                ...cur,
+                modelAliases: { ...(cur.modelAliases ?? {}), [from]: to },
+              }))
+            }
+            onRemoveAlias={(from) =>
+              setSettings((cur) => {
+                const next = { ...(cur.modelAliases ?? {}) };
+                delete next[from];
+                return { ...cur, modelAliases: next };
+              })
+            }
+            pricingOverrides={settings.pricingOverrides}
+            onAddOverride={(modelKey, price) =>
+              setSettings((cur) => ({
+                ...cur,
+                pricingOverrides: { ...cur.pricingOverrides, [modelKey]: price },
+              }))
+            }
+            onRemoveOverride={(modelKey) =>
+              setSettings((cur) => {
+                const next = { ...cur.pricingOverrides };
+                delete next[modelKey];
+                return { ...cur, pricingOverrides: next };
+              })
+            }
+            defaultPricing={defaultPricing}
+            unpricedModels={unpricedModels}
+            onError={setError}
+          />
+
           <div className="usage-settings-block">
             <h3 className="usage-settings-block__title">{t('usage.settings.sectionModes')}</h3>
             <div className="usage-modes-grid">
@@ -356,136 +409,6 @@ export function UsageSettingsPanel({
               </table>
             </div>
           </div>
-
-          <div className="usage-settings-block">
-            <h3 className="usage-settings-block__title">{t('usage.settings.sectionOverrides')}</h3>
-            <div className="usage-override-form">
-              <input
-                type="text"
-                className="usage-input"
-                placeholder={t('usage.settings.modelPlaceholder')}
-                aria-label={t('usage.settings.modelName')}
-                value={draft.model}
-                onChange={(e) => setDraft((c) => ({ ...c, model: e.target.value }))}
-              />
-              {(['input', 'cached', 'cacheWrite', 'output'] as const).map((field) => {
-                const labelKey =
-                  field === 'input'
-                    ? 'usage.settings.priceInput'
-                    : field === 'cached'
-                      ? 'usage.settings.priceCached'
-                      : field === 'cacheWrite'
-                        ? 'usage.settings.priceCacheWrite'
-                        : 'usage.settings.priceOutput';
-                return (
-                  <input
-                    key={field}
-                    type="number"
-                    min="0"
-                    max="10000"
-                    step="any"
-                    className="usage-input usage-input--narrow"
-                    aria-label={t(labelKey)}
-                    placeholder={t(labelKey)}
-                    value={draft[field]}
-                    onChange={(e) =>
-                      setDraft((c) => ({ ...c, [field]: e.target.value }))
-                    }
-                  />
-                );
-              })}
-              <button
-                type="button"
-                className="button button--small button--ghost"
-                onClick={addOverride}
-              >
-                <Plus size={12} aria-hidden="true" />
-                <span>{t('usage.settings.addOverride')}</span>
-              </button>
-            </div>
-
-            {overrideEntries.length === 0 ? (
-              <p className="canvas-note">{t('usage.settings.overrideEmpty')}</p>
-            ) : (
-              <div className="usage-table-scroll">
-                <table className="usage-table">
-                  <thead>
-                    <tr>
-                      <th>{t('usage.settings.modelName')}</th>
-                      <th className="usage-table__num">{t('usage.settings.priceInput')}</th>
-                      <th className="usage-table__num">{t('usage.settings.priceCached')}</th>
-                      <th className="usage-table__num">{t('usage.settings.priceCacheWrite')}</th>
-                      <th className="usage-table__num">{t('usage.settings.priceOutput')}</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {overrideEntries.map(([model, price]) => (
-                      <tr key={model}>
-                        <td><code className="canvas-code">{model}</code></td>
-                        <td className="usage-table__num">{price.inputPer1M}</td>
-                        <td className="usage-table__num">{price.cachedInputPer1M}</td>
-                        <td className="usage-table__num">{price.cacheWritePer1M}</td>
-                        <td className="usage-table__num">{price.outputPer1M}</td>
-                        <td>
-                          <button
-                            type="button"
-                            className="button button--small button--ghost"
-                            onClick={() => removeOverride(model)}
-                          >
-                            <Trash2 size={12} aria-hidden="true" />
-                            <span>{t('usage.settings.removeOverride')}</span>
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
-          {defaultPricing.length > 0 ? (
-            <div className="usage-settings-block">
-              <h3 className="usage-settings-block__title">
-                {t('usage.settings.sectionDefaultCatalog')}
-              </h3>
-              <div className="usage-table-scroll">
-                <table className="usage-table">
-                  <thead>
-                    <tr>
-                      <th>{t('usage.settings.modelName')}</th>
-                      <th className="usage-table__num">{t('usage.settings.priceInput')}</th>
-                      <th className="usage-table__num">{t('usage.settings.priceCached')}</th>
-                      <th className="usage-table__num">{t('usage.settings.priceCacheWrite')}</th>
-                      <th className="usage-table__num">{t('usage.settings.priceOutput')}</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {defaultPricing.map((entry) => (
-                      <tr key={`${entry.provider}:${entry.model}`}>
-                        <td><code className="canvas-code">{entry.model}</code></td>
-                        <td className="usage-table__num">{entry.price.inputPer1M}</td>
-                        <td className="usage-table__num">{entry.price.cachedInputPer1M}</td>
-                        <td className="usage-table__num">{entry.price.cacheWritePer1M}</td>
-                        <td className="usage-table__num">{entry.price.outputPer1M}</td>
-                        <td>
-                          <button
-                            type="button"
-                            className="button button--small button--ghost"
-                            onClick={() => prefillFromCatalog(entry)}
-                          >
-                            {t('usage.settings.overrideFromCatalog')}
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          ) : null}
         </div>
       )}
     </section>

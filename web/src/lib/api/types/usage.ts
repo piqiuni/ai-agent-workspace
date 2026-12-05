@@ -7,7 +7,17 @@ export type UsageProviderId = 'codex' | 'claude-code' | 'agy' | 'delegation';
 export type UsageBillingMode = 'api' | 'subscription';
 export type UsageCostSource = 'native' | 'estimated' | 'unpriced';
 export type UsageRange = 'today' | '7d' | '30d' | 'all';
-export type UsageSessionsSort = 'cost' | 'tokens' | 'recent' | 'cacheHit';
+export type UsageSessionsSort =
+  | 'title'
+  | 'host'
+  | 'model'
+  | 'turns'
+  | 'duration'
+  | 'tokens'
+  | 'cacheHit'
+  | 'cost'
+  | 'recent';
+export type UsageSortDir = 'asc' | 'desc';
 
 export interface UsageModelPrice {
   inputPer1M: number;
@@ -31,6 +41,16 @@ export interface UsageUserSettings {
   pricingOverrides: Record<string, UsageModelPrice>;
   providerModes: Partial<Record<UsageProviderId, UsageBillingMode>>;
   budgets: UsageBudgetsConfig;
+  remotePricingUrl?: string | null;
+  modelAliases?: Record<string, string>;
+}
+
+export interface UsageRemotePricingMeta {
+  sourceUrl: string;
+  defaultUrl: string;
+  fetchedAt: number | null;
+  modelCount: number;
+  lastError: string | null;
 }
 
 export interface UsageTokenTotals {
@@ -218,6 +238,7 @@ export interface UsageSessionRow {
   billingMode: UsageBillingMode;
   startedAt: number | null;
   lastActivityAt: number;
+  durationMs?: number | null;
   syncedAt: number;
 }
 
@@ -236,7 +257,7 @@ export interface UsageSessionDetailResponse {
   } | null;
   pricingApplied: {
     matchedRule: string | null;
-    source: 'override' | 'builtin' | 'native' | 'none';
+    source: 'override' | 'remote' | 'builtin' | 'native' | 'none';
     price: UsageModelPrice | null;
   };
   sampledAt: number;
@@ -277,10 +298,23 @@ export interface UsagePricingCatalogEntry {
 export interface UsageSettingsResponse {
   settings: UsageUserSettings;
   defaultPricing: UsagePricingCatalogEntry[];
+  remotePricing?: UsageRemotePricingMeta;
+  unpricedModels?: string[];
   updatedAt: number | null;
 }
 
 export interface UsageSettingsUpdateResponse extends UsageSettingsResponse {
+  recalculatedSessions: number;
+}
+
+export interface UsagePricingRefreshRequest {
+  url?: string | null;
+}
+
+export interface UsagePricingRefreshResponse extends UsageSettingsResponse {
+  refreshed: boolean;
+  fallbackUsed: boolean;
+  error: string | null;
   recalculatedSessions: number;
 }
 
@@ -302,6 +336,7 @@ export interface UsageSessionsQuery {
   model?: string;
   q?: string;
   sort?: UsageSessionsSort;
+  sortDir?: UsageSortDir;
   limit?: number;
   offset?: number;
 }

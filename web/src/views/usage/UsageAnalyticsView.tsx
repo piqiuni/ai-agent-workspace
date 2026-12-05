@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   RefreshCw,
@@ -16,6 +16,7 @@ import {
   type UsageSessionsResponse,
   type UsageSessionsSort,
   type UsageSettingsResponse,
+  type UsageSortDir,
   type UsageSyncResponse,
 } from '../../lib/api';
 import { formatRelative } from '../../lib/format';
@@ -50,6 +51,11 @@ function errorMessage(cause: unknown, fallback: string): string {
   return fallback;
 }
 
+function isAbortError(cause: unknown): boolean {
+  if (!cause || typeof cause !== 'object') return false;
+  return (cause as { name?: string }).name === 'AbortError';
+}
+
 /**
  * Domain ⑤ (Usage Analytics & Quota) full-canvas host (ADR 0028 §4).
  * Loaded lazily via ActivityCanvasHost so main bundle size stays flat.
@@ -66,84 +72,118 @@ export function UsageAnalyticsView({
   autoLoad = true,
 }: UsageAnalyticsViewProps) {
   const { t } = useT();
+  const tRef = useRef(t);
+  tRef.current = t;
+
   const [range, setRange] = useState<UsageRange>(initialOverview?.range ?? '7d');
   const [hostId, setHostId] = useState('');
   const [provider, setProvider] = useState<UsageProviderId | ''>('');
   const [model, setModel] = useState('');
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<UsageSessionsSort>('recent');
+  const [sortDir, setSortDir] = useState<UsageSortDir>('desc');
   const [offset, setOffset] = useState(0);
 
-  const [overview, setOverview] = useState<UsageOverviewResponse | null>(
-    initialOverview,
-  );
-  const [hostsData, setHostsData] = useState<UsageHostsResponse | null>(
-    initialHosts,
-  );
-  const [sessionsData, setSessionsData] = useState<UsageSessionsResponse | null>(
-    initialSessions,
-  );
+  const [overview, setOverview] = useState<UsageOverviewResponse | null>(initialOverview);
+  const [hostsData, setHostsData] = useState<UsageHostsResponse | null>(initialHosts);
+  const [sessionsData, setSessionsData] = useState<UsageSessionsResponse | null>(initialSessions);
   const [loading, setLoading] = useState<boolean>(autoLoad && !initialOverview);
   const [syncing, setSyncing] = useState(false);
-  const [syncResult, setSyncResult] = useState<UsageSyncResponse | null>(
-    initialSyncResult,
-  );
+  const [syncResult, setSyncResult] = useState<UsageSyncResponse | null>(initialSyncResult);
   const [error, setError] = useState('');
+  const [softWarning, setSoftWarning] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(initialSettingsOpen);
 
+  const abortRef = useRef<AbortController | null>(null);
+  const requestSeqRef = useRef(0);
+  const hasOverviewRef = useRef(Boolean(initialOverview));
+  hasOverviewRef.current = Boolean(overview);
+
   const loadData = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const seq = ++requestSeqRef.current;
+
     setLoading(true);
     try {
+      const opts = { signal: controller.signal };
       const [nextOverview, nextHosts, nextSessions] = await Promise.all([
-        api.usageOverview({
-          range,
-          hostId: hostId || undefined,
-          provider: provider || undefined,
-          model: model || undefined,
-        }),
-        api.usageHosts({ range }),
-        api.usageSessions({
-          range,
-          hostId: hostId || undefined,
-          provider: provider || undefined,
-          model: model || undefined,
-          q: search || undefined,
-          sort,
-          limit: PAGE_LIMIT,
-          offset,
-        }),
+        api.usageOverview(
+          {
+            range,
+            hostId: hostId || undefined,
+            provider: provider || undefined,
+            model: model || undefined,
+          },
+          opts,
+        ),
+        api.usageHosts({ range }, opts),
+        api.usageSessions(
+          {
+            range,
+            hostId: hostId || undefined,
+            provider: provider || undefined,
+            model: model || undefined,
+            q: search || undefined,
+            sort,
+            sortDir,
+            limit: PAGE_LIMIT,
+            offset,
+          },
+          opts,
+        ),
       ]);
+      if (controller.signal.aborted || seq !== requestSeqRef.current) return;
       setOverview(nextOverview);
       setHostsData(nextHosts);
       setSessionsData(nextSessions);
       setError('');
+      setSoftWarning('');
     } catch (cause) {
-      setError(errorMessage(cause, t('usage.error.load')));
+      if (controller.signal.aborted || isAbortError(cause) || seq !== requestSeqRef.current) {
+        return;
+      }
+      const detail = errorMessage(cause, tRef.current('usage.error.load'));
+      if (hasOverviewRef.current) {
+        setSoftWarning(tRef.current('usage.error.refreshKeepData', { detail }));
+      } else {
+        setError(detail);
+      }
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted && seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [hostId, model, offset, provider, range, search, sort, t]);
+  }, [hostId, model, offset, provider, range, search, sort, sortDir]);
 
   useEffect(() => {
     if (!autoLoad) return;
     void loadData();
+    return () => {
+      abortRef.current?.abort();
+    };
   }, [autoLoad, loadData]);
 
   const handleSync = useCallback(async () => {
     setSyncing(true);
     setError('');
+    setSoftWarning('');
     try {
-      const result = await api.usageSync(
-        hostId ? { hostIds: [hostId] } : {},
-      );
+      const result = await api.usageSync(hostId ? { hostIds: [hostId] } : {});
       setSyncResult(result);
       await loadData();
     } catch (cause) {
-      setError(errorMessage(cause, t('usage.error.sync')));
+      const detail = errorMessage(cause, tRef.current('usage.error.sync'));
+      if (hasOverviewRef.current) {
+        setSoftWarning(detail);
+      } else {
+        setError(detail);
+      }
     } finally {
       setSyncing(false);
     }
-  }, [hostId, loadData, t]);
+  }, [hostId, loadData]);
 
   const hostOptions = useMemo(() => {
     const map = new Map<string, string>();
@@ -164,6 +204,16 @@ export function UsageAnalyticsView({
     if (model) set.add(model);
     return [...set].sort((a, b) => a.localeCompare(b));
   }, [model, overview?.byModel]);
+
+  const unpricedModels = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of overview?.byModel ?? []) {
+      if (item.costSource === 'unpriced' && item.model && item.model !== 'unknown') {
+        set.add(item.model);
+      }
+    }
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [overview?.byModel]);
 
   const hasFilters = Boolean(hostId || provider || model);
   const clearFilters = () => {
@@ -237,9 +287,7 @@ export function UsageAnalyticsView({
             >
               <option value="">{t('usage.filter.hostAll')}</option>
               {hostOptions.map(([id, name]) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
+                <option key={id} value={id}>{name}</option>
               ))}
             </select>
 
@@ -254,9 +302,7 @@ export function UsageAnalyticsView({
             >
               <option value="">{t('usage.filter.providerAll')}</option>
               {USAGE_PROVIDERS.map((item) => (
-                <option key={item} value={item}>
-                  {providerDisplayName(item)}
-                </option>
+                <option key={item} value={item}>{providerDisplayName(item)}</option>
               ))}
             </select>
 
@@ -271,9 +317,7 @@ export function UsageAnalyticsView({
             >
               <option value="">{t('usage.filter.modelAll')}</option>
               {modelOptions.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
+                <option key={item} value={item}>{item}</option>
               ))}
             </select>
 
@@ -297,14 +341,8 @@ export function UsageAnalyticsView({
               disabled={syncing}
               onClick={() => void handleSync()}
             >
-              {syncing ? (
-                <Spinner size={12} />
-              ) : (
-                <RefreshCw size={12} aria-hidden="true" />
-              )}
-              <span>
-                {syncing ? t('usage.action.syncing') : t('usage.action.sync')}
-              </span>
+              {syncing ? <Spinner size={12} /> : <RefreshCw size={12} aria-hidden="true" />}
+              <span>{syncing ? t('usage.action.syncing') : t('usage.action.sync')}</span>
             </button>
 
             <button
@@ -316,9 +354,7 @@ export function UsageAnalyticsView({
             >
               <Settings2 size={12} aria-hidden="true" />
               <span>
-                {settingsOpen
-                  ? t('usage.action.closeSettings')
-                  : t('usage.action.settings')}
+                {settingsOpen ? t('usage.action.closeSettings') : t('usage.action.settings')}
               </span>
             </button>
           </div>
@@ -335,8 +371,12 @@ export function UsageAnalyticsView({
             </span>
           ) : null}
           {overview?.syncMeta.stale ? (
-            <span className="canvas-chip canvas-chip--warn">
-              {t('usage.sync.stale')}
+            <span className="canvas-chip canvas-chip--warn">{t('usage.sync.stale')}</span>
+          ) : null}
+          {loading && overview ? (
+            <span className="usage-inline-refresh">
+              <Spinner size={10} />
+              <span>{t('usage.refreshing')}</span>
             </span>
           ) : null}
         </div>
@@ -346,6 +386,15 @@ export function UsageAnalyticsView({
         <div className="usage-banner usage-banner--danger" role="alert">
           <AlertTriangle size={13} aria-hidden="true" />
           <span>{error}</span>
+        </div>
+      ) : null}
+
+      {softWarning ? (
+        <div className="usage-banner usage-banner--warn" role="status">
+          <div className="usage-banner__title">
+            <AlertTriangle size={13} aria-hidden="true" />
+            <span>{softWarning}</span>
+          </div>
         </div>
       ) : null}
 
@@ -365,11 +414,7 @@ export function UsageAnalyticsView({
         <div className="usage-banner usage-banner--warn" data-testid="usage-sync-warnings">
           <div className="usage-banner__title">
             <AlertTriangle size={13} aria-hidden="true" />
-            <span>
-              {t('usage.sync.warningsTitle', {
-                count: syncResult.warnings.length,
-              })}
-            </span>
+            <span>{t('usage.sync.warningsTitle', { count: syncResult.warnings.length })}</span>
           </div>
           <ul className="usage-warnings-list">
             {syncResult.warnings.map((warning) => (
@@ -384,6 +429,7 @@ export function UsageAnalyticsView({
       {settingsOpen ? (
         <UsageSettingsPanel
           initialData={initialSettings}
+          unpricedModels={unpricedModels}
           autoLoad={autoLoad}
           onClose={() => setSettingsOpen(false)}
           onSaved={() => {
@@ -426,8 +472,10 @@ export function UsageAnalyticsView({
               setOffset(0);
             }}
             sort={sort}
-            onSortChange={(nextSort) => {
+            sortDir={sortDir}
+            onSortChange={(nextSort, nextDir) => {
               setSort(nextSort);
+              setSortDir(nextDir);
               setOffset(0);
             }}
             offset={offset}

@@ -23,6 +23,11 @@ const {
   validateUsageUserSettings,
 } = await import("../src/usage/pricing.js");
 const {
+  fetchRemotePricingCatalog,
+  parseRemotePricingPayload,
+  validateRemotePricingUrl,
+} = await import("../src/usage/remotePricing.js");
+const {
   listLedgerRowsForUser,
   saveUsageSettingsAndRecalculate,
   upsertUsageLedgerAndQuotas,
@@ -379,6 +384,132 @@ test("validateUsageUserSettings rejects unknown fields, negative prices, and inv
     }).ok,
     false,
   );
+  assert.equal(
+    validateUsageUserSettings({
+      ...defaultUsageUserSettings(),
+      remotePricingUrl: "http://example.com/prices.json",
+    }).ok,
+    false,
+  );
+  assert.equal(
+    validateUsageUserSettings({
+      ...defaultUsageUserSettings(),
+      remotePricingUrl: "https://127.0.0.1/prices.json",
+    }).ok,
+    false,
+  );
+  assert.equal(
+    validateUsageUserSettings({
+      ...defaultUsageUserSettings(),
+      modelAliases: { "gpt-5": "gpt-5" },
+    }).ok,
+    false,
+  );
+  assert.equal(
+    validateUsageUserSettings({
+      ...defaultUsageUserSettings(),
+      remotePricingUrl: "https://raw.githubusercontent.com/Wei-Shaw/model-price-repo/main/model_prices_and_context_window.json",
+      modelAliases: { "deepseek v4.1flash self-deploy": "deepseek-chat" },
+    }).ok,
+    true,
+  );
+});
+
+test("Sub2API/LiteLLM remote pricing URL security, parser, size/redirect guards, and alias resolution priority", async () => {
+  // URL validation: allow https public, reject http/file/loopback/private/creds
+  assert.equal(
+    validateRemotePricingUrl("https://raw.githubusercontent.com/Wei-Shaw/model-price-repo/main/model_prices_and_context_window.json").ok,
+    true,
+  );
+  for (const badUrl of [
+    "http://raw.githubusercontent.com/prices.json",
+    "file:///etc/passwd",
+    "https://localhost/prices.json",
+    "https://127.0.0.1/prices.json",
+    "https://10.0.0.1/prices.json",
+    "https://172.16.0.5/prices.json",
+    "https://192.168.1.2/prices.json",
+    "https://169.254.169.254/latest/meta-data",
+    "https://[::1]/prices.json",
+    "https://user:pass@example.com/prices.json",
+  ]) {
+    assert.equal(validateRemotePricingUrl(badUrl).ok, false, `expected ${badUrl} to be rejected`);
+  }
+
+  // LiteLLM / Sub2API per-token -> per-1M conversion + provider prefix indexing
+  const parsed = parseRemotePricingPayload({
+    sample_spec: { input_cost_per_token: 0, output_cost_per_token: 0 },
+    "deepseek/deepseek-chat": {
+      input_cost_per_token: 0.00000027,
+      output_cost_per_token: 0.0000011,
+      cache_read_input_token_cost: 0.00000007,
+      cache_creation_input_token_cost: 0.0000003,
+    },
+    "gpt-5.2": {
+      input_cost_per_token: 0.000002,
+      output_cost_per_token: 0.000016,
+      cache_read_input_token_cost: 0.0000002,
+    },
+  });
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.equal(parsed.prices.get("deepseek-chat")?.inputPer1M, 0.27);
+  assert.equal(parsed.prices.get("deepseek-chat")?.outputPer1M, 1.1);
+  assert.equal(parsed.prices.get("deepseek-chat")?.cachedInputPer1M, 0.07);
+  assert.equal(parsed.prices.get("deepseek-chat")?.cacheWritePer1M, 0.3);
+
+  // Resolution priority: override > alias > remote > builtin > unpriced
+  const overrides = {
+    "my-vip-model": { inputPer1M: 9, cachedInputPer1M: 1, cacheWritePer1M: 0, outputPer1M: 18 },
+  };
+  const modelAliases = {
+    "deepseek v4.1flash self-deploy": "deepseek-chat",
+    "gpt-6.2-astra": "gpt-5.2",
+  };
+  const viaOverride = resolveModelPrice("my-vip-model", overrides, {
+    modelAliases,
+    remotePrices: parsed.prices,
+  });
+  assert.equal(viaOverride.source, "override");
+  assert.equal(viaOverride.price?.inputPer1M, 9);
+
+  const viaAliasToRemote = resolveModelPrice("deepseek v4.1flash self-deploy", overrides, {
+    modelAliases,
+    remotePrices: parsed.prices,
+  });
+  assert.equal(viaAliasToRemote.source, "remote");
+  assert.equal(viaAliasToRemote.matchedRule, "deepseek v4.1flash self-deploy -> deepseek-chat");
+  assert.equal(viaAliasToRemote.price?.inputPer1M, 0.27);
+
+  // Remote beats built-in when both contain gpt-5.2 (remote=$2.0 vs builtin=$1.75)
+  const viaRemote = resolveModelPrice("gpt-5.2", {}, { remotePrices: parsed.prices });
+  assert.equal(viaRemote.source, "remote");
+  assert.equal(viaRemote.price?.inputPer1M, 2);
+
+  // Built-in still serves models absent from remote
+  const viaBuiltin = resolveModelPrice("claude-sonnet-4-5", {}, { remotePrices: parsed.prices });
+  assert.equal(viaBuiltin.source, "builtin");
+  assert.equal(viaBuiltin.price?.inputPer1M, 3);
+
+  // Fetcher rejects redirects to private IPs and oversized payloads
+  const redirectBlocked = await fetchRemotePricingCatalog("https://prices.example.com/list.json", {
+    fetcher: (async () =>
+      new Response(null, {
+        status: 302,
+        headers: { Location: "https://127.0.0.1/secret.json" },
+      })) as typeof fetch,
+  });
+  assert.equal(redirectBlocked.ok, false);
+
+  const sizeBlocked = await fetchRemotePricingCatalog("https://prices.example.com/big.json", {
+    maxBytes: 1024,
+    fetcher: (async () =>
+      new Response("x".repeat(2048), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })) as typeof fetch,
+  });
+  assert.equal(sizeBlocked.ok, false);
 });
 
 test.after(() => {

@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
+import { isHarnessContextItem } from "../chatProjection.js";
 import { MAX_CANDIDATES, MAX_SCAN_ENTRIES } from "../claude/shared.js";
 import type { HostRow } from "../db/hosts.js";
 import { parseCodexRateLimits } from "../rollout.js";
@@ -14,10 +16,19 @@ import type {
 } from "./types.js";
 
 const MAX_CODEX_WALK_DEPTH = 4;
-const CODEX_HEAD_BYTES = 16 * 1024;
-const CODEX_TAIL_BYTES = 512 * 1024;
+const CODEX_CHUNK_BYTES = 64 * 1024;
+const MAX_CODEX_SCAN_BYTES = 64 * 1024 * 1024;
+const CODEX_OVERFLOW_HEAD_BYTES = 64 * 1024;
 const UUID_SUFFIX_RE =
   /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
+
+const SYSTEM_XML_BLOCK_RE =
+  /<(CONTEXT_SUMMARY|environment_context|user_instructions|instructions|permissions\s+instructions|collaboration_mode|system_instruction|SYSTEM_MESSAGE|AGENTS_MD|turn_aborted|skill|attached_files|image)\b[^>]*>[\s\S]*?<\/\1>/gi;
+
+const UNCLOSED_SYSTEM_TAG_RE =
+  /^<\s*(?:CONTEXT_SUMMARY|environment_context|user_instructions|instructions|permissions\s+instructions|collaboration_mode|system_instruction|SYSTEM_MESSAGE|AGENTS_MD|turn_aborted|skill)\b[^>]*>/i;
+
+const HARNESS_PREAMBLE_RE = /^#\s*AGENTS\.md\s+instructions\b/i;
 
 export interface ParsedCodexRolloutUsage {
   sessionId: string;
@@ -76,6 +87,14 @@ function nonEmptyStr(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+function validModelStr(value: unknown): string | null {
+  const s = nonEmptyStr(value);
+  if (!s) return null;
+  const lower = s.toLowerCase();
+  if (lower === "unknown" || lower === "null" || lower === "none") return null;
+  return s;
+}
+
 function parseTimestampMs(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value) && value > 0) {
     return value < 100_000_000_000 ? Math.round(value * 1000) : Math.round(value);
@@ -91,55 +110,79 @@ function extractCodexFilenameSessionId(fileName: string): string {
   return fileName.endsWith(".jsonl") ? fileName.slice(0, -".jsonl".length) : fileName;
 }
 
+export function cleanCodexTitleCandidate(raw: string): string | null {
+  const text = raw.trim().replace(SYSTEM_XML_BLOCK_RE, " ").trim();
+  if (!text || UNCLOSED_SYSTEM_TAG_RE.test(text) || HARNESS_PREAMBLE_RE.test(text)) {
+    return null;
+  }
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !UNCLOSED_SYSTEM_TAG_RE.test(l) && !HARNESS_PREAMBLE_RE.test(l));
+  if (lines.length === 0) return null;
+  const candidate = lines.join(" ");
+  if (/^<[a-zA-Z_][\w\s:-]*>[\s\S]*<\/[a-zA-Z_][\w\s:-]*>$/.test(candidate)) return null;
+  return sanitizeUsageText(candidate, 120) || null;
+}
+
 function extractUserMessageTitle(content: unknown): string | null {
-  if (typeof content === "string") return sanitizeUsageText(content, 120) || null;
+  if (typeof content === "string") return cleanCodexTitleCandidate(content);
   if (!Array.isArray(content)) return null;
   for (const part of content) {
+    if (typeof part === "string") {
+      const cleaned = cleanCodexTitleCandidate(part);
+      if (cleaned) return cleaned;
+      continue;
+    }
     const obj = recordOf(part);
     if (!obj) continue;
-    const text = nonEmptyStr(obj.text);
-    if (text) return sanitizeUsageText(text, 120) || null;
+    const text = nonEmptyStr(obj.text ?? obj.input_text ?? obj.content);
+    if (!text) continue;
+    const cleaned = cleanCodexTitleCandidate(text);
+    if (cleaned) return cleaned;
   }
   return null;
 }
 
-function readBoundedHeadAndTail(filePath: string, size: number): { head: string; tail: string } {
-  const fd = fs.openSync(filePath, "r");
-  try {
-    if (size <= CODEX_TAIL_BYTES) {
-      const buf = Buffer.alloc(size);
-      const n = fs.readSync(fd, buf, 0, size, 0);
-      const text = buf.subarray(0, n).toString("utf8");
-      return { head: text, tail: text };
-    }
-    const headLen = Math.min(size, CODEX_HEAD_BYTES);
-    const headBuf = Buffer.alloc(headLen);
-    const headRead = fs.readSync(fd, headBuf, 0, headLen, 0);
-    const head = headBuf.subarray(0, headRead).toString("utf8");
+function extractModelCandidate(
+  record: Record<string, unknown>,
+  payload: Record<string, unknown>,
+): string | null {
+  const info = recordOf(payload.info);
+  const settings = recordOf(payload.settings);
+  const threadSettings = recordOf(payload.thread_settings);
+  const collab = recordOf(payload.collaboration_mode);
+  const collabSettings = recordOf(collab?.settings);
+  const usage = recordOf(payload.usage);
+  const metadata = recordOf(payload.metadata);
 
-    const tailLen = Math.min(size, CODEX_TAIL_BYTES);
-    const tailBuf = Buffer.alloc(tailLen);
-    const tailRead = fs.readSync(fd, tailBuf, 0, tailLen, Math.max(0, size - tailLen));
-    let tail = tailBuf.subarray(0, tailRead).toString("utf8");
-    const firstNewline = tail.indexOf("\n");
-    if (firstNewline >= 0) tail = tail.slice(firstNewline + 1);
-    return { head, tail };
-  } finally {
-    fs.closeSync(fd);
-  }
+  return (
+    validModelStr(payload.model ?? payload.model_name) ??
+    validModelStr(info?.model ?? info?.model_name) ??
+    validModelStr(settings?.model ?? settings?.model_name) ??
+    validModelStr(threadSettings?.model ?? threadSettings?.model_name) ??
+    validModelStr(collabSettings?.model ?? usage?.model ?? metadata?.model) ??
+    validModelStr(record.model ?? record.model_name)
+  );
 }
 
-export function parseCodexRolloutUsageText(
-  headText: string,
-  tailText: string,
+interface CodexAccumulator {
+  feedLine(line: string): void;
+  finalize(): ParsedCodexRolloutUsage | null;
+}
+
+function createCodexAccumulator(
   fallbackSessionId: string,
   fileMtimeMs: number,
-): ParsedCodexRolloutUsage | null {
+): CodexAccumulator {
   let sessionId = fallbackSessionId;
-  let title = "";
+  let explicitTitle = "";
+  let userTitle = "";
   let cwd: string | null = null;
   let model: string | null = null;
-  let turnCount = 0;
+  let taskStartedCount = 0;
+  let taskCompleteCount = 0;
+  let userMessageCount = 0;
   let inputTokens = 0;
   let cachedInputTokens = 0;
   let cacheWriteTokens = 0;
@@ -154,126 +197,271 @@ export function parseCodexRolloutUsageText(
   let peakUsed: number | null = null;
   let contextSize: number | null = null;
 
-  const inspectLines = (text: string, isHeadPass: boolean): void => {
-    for (const line of text.split(/\r?\n/)) {
-      if (!line || line[0] !== "{") continue;
-      let record: Record<string, unknown>;
-      try {
-        const parsed = JSON.parse(line) as unknown;
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
-        record = parsed as Record<string, unknown>;
-      } catch {
-        continue;
+  const recordTimestamp = (ts: number | null): void => {
+    if (ts === null) return;
+    startedAt = startedAt === null ? ts : Math.min(startedAt, ts);
+    lastActivityAt = lastActivityAt === null ? ts : Math.max(lastActivityAt, ts);
+  };
+
+  const applyTotalUsage = (usageObj: Record<string, unknown>): void => {
+    hasTokenSample = true;
+    inputTokens = nonNegInt(usageObj.input_tokens) ?? inputTokens;
+    cachedInputTokens = nonNegInt(usageObj.cached_input_tokens) ?? cachedInputTokens;
+    cacheWriteTokens =
+      nonNegInt(usageObj.cache_write_input_tokens ?? usageObj.cache_creation_input_tokens) ??
+      cacheWriteTokens;
+    outputTokens = nonNegInt(usageObj.output_tokens) ?? outputTokens;
+    reasoningTokens =
+      nonNegInt(usageObj.reasoning_output_tokens ?? usageObj.reasoning_tokens) ?? reasoningTokens;
+    const reportedTotal = nonNegInt(usageObj.total_tokens);
+    totalTokens = reportedTotal ?? inputTokens + outputTokens;
+  };
+
+  const feedLine = (rawLine: string): void => {
+    const line = rawLine.trim();
+    if (!line || line[0] !== "{") return;
+
+    let record: Record<string, unknown>;
+    try {
+      const parsed = JSON.parse(line) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+      record = parsed as Record<string, unknown>;
+    } catch {
+      return;
+    }
+
+    const ts = parseTimestampMs(record.timestamp);
+    recordTimestamp(ts);
+
+    const payload = recordOf(record.payload);
+    const topType = String(record.type ?? "");
+    const payloadType = payload ? String(payload.type ?? "") : "";
+
+    if (!payload) {
+      const topModel = validModelStr(record.model ?? record.model_name);
+      if (topModel) model = topModel;
+      if (topType === "task_started") taskStartedCount += 1;
+      else if (topType === "task_complete") taskCompleteCount += 1;
+      return;
+    }
+
+    const payloadTs = parseTimestampMs(payload.timestamp);
+    recordTimestamp(payloadTs);
+
+    const detectedModel = extractModelCandidate(record, payload);
+    if (detectedModel) model = detectedModel;
+
+    if (topType === "session_meta" || payloadType === "session_meta") {
+      const metaId = nonEmptyStr(payload.id);
+      if (metaId) sessionId = metaId;
+      const metaCwd = nonEmptyStr(payload.cwd);
+      if (metaCwd) cwd = metaCwd;
+      const metaTitle = nonEmptyStr(payload.title);
+      if (metaTitle && !explicitTitle) {
+        explicitTitle = cleanCodexTitleCandidate(metaTitle) ?? "";
       }
+      return;
+    }
 
-      const ts = parseTimestampMs(record.timestamp);
-      if (ts !== null) {
-        startedAt = startedAt === null ? ts : Math.min(startedAt, ts);
-        lastActivityAt = lastActivityAt === null ? ts : Math.max(lastActivityAt, ts);
-      }
+    if (
+      topType === "turn_context" ||
+      payloadType === "turn_context" ||
+      topType === "thread_settings_applied" ||
+      payloadType === "thread_settings_applied"
+    ) {
+      const turnCwd = nonEmptyStr(payload.cwd);
+      if (turnCwd && !cwd) cwd = turnCwd;
+      return;
+    }
 
-      const payload = recordOf(record.payload);
-      if (!payload) continue;
-      const topType = String(record.type ?? "");
-      const payloadType = String(payload.type ?? "");
+    if (topType === "task_started" || payloadType === "task_started") {
+      taskStartedCount += 1;
+      return;
+    }
 
-      if (topType === "session_meta" || payloadType === "session_meta") {
-        const metaId = nonEmptyStr(payload.id);
-        if (metaId) sessionId = metaId;
-        const metaCwd = nonEmptyStr(payload.cwd);
-        if (metaCwd) cwd = metaCwd;
-        const metaModel = nonEmptyStr(payload.model ?? payload.model_name);
-        if (metaModel) model = metaModel;
-        const metaTitle = nonEmptyStr(payload.title);
-        if (metaTitle && !title) title = sanitizeUsageText(metaTitle, 120);
-        const metaTs = parseTimestampMs(payload.timestamp);
-        if (metaTs !== null) {
-          startedAt = startedAt === null ? metaTs : Math.min(startedAt, metaTs);
-        }
-        continue;
-      }
+    if (topType === "task_complete" || payloadType === "task_complete") {
+      taskCompleteCount += 1;
+      return;
+    }
 
-      if (topType === "turn_context" || payloadType === "turn_context") {
-        const turnModel = nonEmptyStr(payload.model ?? payload.model_name);
-        if (turnModel) model = turnModel;
-        const turnCwd = nonEmptyStr(payload.cwd);
-        if (turnCwd && !cwd) cwd = turnCwd;
-        continue;
-      }
-
-      if (isHeadPass && !title && payloadType === "message" && payload.role === "user") {
-        const candidate = extractUserMessageTitle(payload.content);
-        if (candidate) title = candidate;
-      }
-
-      if (isHeadPass && headText !== tailText) continue;
-
-      if (payloadType === "task_started") {
-        turnCount += 1;
-        continue;
-      }
-
-      if (payloadType === "token_count") {
-        const info = recordOf(payload.info);
-        const tokenModel = nonEmptyStr(
-          payload.model ?? payload.model_name ?? info?.model ?? info?.model_name,
+    if (
+      (payloadType === "message" && payload.role === "user") ||
+      payloadType === "user_message" ||
+      topType === "user_message"
+    ) {
+      if (!isHarnessContextItem(payload)) {
+        const candidate = extractUserMessageTitle(
+          payload.content ?? payload.message ?? payload.text,
         );
-        if (tokenModel) model = tokenModel;
-
-        const parsedRl = parseCodexRateLimits(payload.rate_limits, ts ?? fileMtimeMs);
-        if (parsedRl) rateLimits = parsedRl;
-
-        if (info) {
-          const lastUsage = recordOf(info.last_token_usage);
-          const totalUsage = recordOf(info.total_token_usage);
-          const used = nonNegInt(lastUsage?.input_tokens);
-          if (used !== null) {
-            latestUsed = used;
-            peakUsed = peakUsed === null ? used : Math.max(peakUsed, used);
-          }
-          const win = positiveInt(info.model_context_window);
-          if (win !== null) contextSize = win;
-          if (totalUsage) {
-            hasTokenSample = true;
-            inputTokens = nonNegInt(totalUsage.input_tokens) ?? inputTokens;
-            cachedInputTokens = nonNegInt(totalUsage.cached_input_tokens) ?? cachedInputTokens;
-            cacheWriteTokens = nonNegInt(totalUsage.cache_write_input_tokens) ?? cacheWriteTokens;
-            outputTokens = nonNegInt(totalUsage.output_tokens) ?? outputTokens;
-            reasoningTokens = nonNegInt(totalUsage.reasoning_output_tokens) ?? reasoningTokens;
-            const reportedTotal = nonNegInt(totalUsage.total_tokens);
-            totalTokens = reportedTotal ?? inputTokens + outputTokens;
-          }
+        if (candidate) {
+          userMessageCount += 1;
+          if (!userTitle) userTitle = candidate;
         }
+      }
+      return;
+    }
+
+    if (
+      payloadType === "token_count" ||
+      payloadType === "token_usage_record" ||
+      topType === "token_usage_record"
+    ) {
+      const parsedRl = parseCodexRateLimits(payload.rate_limits, ts ?? fileMtimeMs);
+      if (parsedRl) rateLimits = parsedRl;
+
+      const info = recordOf(payload.info);
+      const usageBlock = recordOf(payload.usage);
+      if (info) {
+        const lastUsage = recordOf(info.last_token_usage);
+        const totalUsage = recordOf(info.total_token_usage);
+        const used = nonNegInt(lastUsage?.input_tokens);
+        if (used !== null) {
+          latestUsed = used;
+          peakUsed = peakUsed === null ? used : Math.max(peakUsed, used);
+        }
+        const win = positiveInt(info.model_context_window);
+        if (win !== null) contextSize = win;
+        if (totalUsage) {
+          applyTotalUsage(totalUsage);
+        } else if (
+          nonNegInt(info.input_tokens) !== null ||
+          nonNegInt(info.output_tokens) !== null
+        ) {
+          applyTotalUsage(info);
+        }
+      } else if (usageBlock) {
+        applyTotalUsage(usageBlock);
+      } else if (
+        nonNegInt(payload.input_tokens) !== null ||
+        nonNegInt(payload.output_tokens) !== null
+      ) {
+        applyTotalUsage(payload);
       }
     }
   };
 
-  inspectLines(headText, true);
-  if (tailText !== headText) {
-    inspectLines(tailText, false);
+  const finalize = (): ParsedCodexRolloutUsage | null => {
+    if (!hasTokenSample && !rateLimits) return null;
+    const resolvedLast = lastActivityAt ?? Math.round(fileMtimeMs);
+    const resolvedStarted =
+      startedAt !== null ? Math.min(startedAt, resolvedLast) : null;
+    const resolvedTurns =
+      taskStartedCount > 0
+        ? taskStartedCount
+        : userMessageCount > 0
+          ? userMessageCount
+          : taskCompleteCount > 0
+            ? taskCompleteCount
+            : hasTokenSample
+              ? 1
+              : 0;
+
+    return {
+      sessionId,
+      title: explicitTitle || userTitle || "Codex session",
+      cwd,
+      model,
+      turnCount: resolvedTurns,
+      inputTokens,
+      cachedInputTokens,
+      cacheWriteTokens,
+      outputTokens,
+      reasoningTokens,
+      totalTokens: Math.max(totalTokens, inputTokens + outputTokens),
+      startedAt: resolvedStarted,
+      lastActivityAt: resolvedLast,
+      rateLimits,
+      contextWindow:
+        latestUsed !== null || contextSize !== null
+          ? { used: latestUsed, peakUsed, size: contextSize }
+          : null,
+    };
+  };
+
+  return { feedLine, finalize };
+}
+
+function streamRangeIntoAccumulator(
+  fd: number,
+  startOffset: number,
+  endOffset: number,
+  dropFirstPartialLine: boolean,
+  acc: CodexAccumulator,
+): void {
+  const buf = Buffer.allocUnsafe(CODEX_CHUNK_BYTES);
+  const decoder = new StringDecoder("utf8");
+  let offset = startOffset;
+  let carry = "";
+  let skippedPartial = !dropFirstPartialLine;
+
+  while (offset < endOffset) {
+    const toRead = Math.min(CODEX_CHUNK_BYTES, endOffset - offset);
+    const bytesRead = fs.readSync(fd, buf, 0, toRead, offset);
+    if (bytesRead <= 0) break;
+    offset += bytesRead;
+
+    const chunk = decoder.write(buf.subarray(0, bytesRead));
+    carry += chunk;
+    let newlineIdx = carry.indexOf("\n");
+    while (newlineIdx >= 0) {
+      const line = carry.slice(0, newlineIdx);
+      carry = carry.slice(newlineIdx + 1);
+      if (!skippedPartial) {
+        skippedPartial = true;
+      } else {
+        acc.feedLine(line);
+      }
+      newlineIdx = carry.indexOf("\n");
+    }
   }
 
-  if (!hasTokenSample && !rateLimits) return null;
-  return {
-    sessionId,
-    title: title || "Codex session",
-    cwd,
-    model,
-    turnCount: Math.max(turnCount, hasTokenSample ? 1 : 0),
-    inputTokens,
-    cachedInputTokens,
-    cacheWriteTokens,
-    outputTokens,
-    reasoningTokens,
-    totalTokens: Math.max(totalTokens, inputTokens + outputTokens),
-    startedAt,
-    lastActivityAt: lastActivityAt ?? Math.round(fileMtimeMs),
-    rateLimits,
-    contextWindow:
-      latestUsed !== null || contextSize !== null
-        ? { used: latestUsed, peakUsed, size: contextSize }
-        : null,
-  };
+  carry += decoder.end();
+  if (skippedPartial && carry.length > 0) {
+    acc.feedLine(carry);
+  }
+}
+
+export function streamParseCodexRolloutFile(
+  filePath: string,
+  size: number,
+  fallbackSessionId: string,
+  fileMtimeMs: number,
+): ParsedCodexRolloutUsage | null {
+  const acc = createCodexAccumulator(fallbackSessionId, fileMtimeMs);
+  const fd = fs.openSync(filePath, "r");
+  try {
+    if (size <= MAX_CODEX_SCAN_BYTES) {
+      streamRangeIntoAccumulator(fd, 0, size, false, acc);
+    } else {
+      streamRangeIntoAccumulator(fd, 0, CODEX_OVERFLOW_HEAD_BYTES, false, acc);
+      const tailStart = Math.max(
+        CODEX_OVERFLOW_HEAD_BYTES,
+        size - (MAX_CODEX_SCAN_BYTES - CODEX_OVERFLOW_HEAD_BYTES),
+      );
+      streamRangeIntoAccumulator(fd, tailStart, size, true, acc);
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return acc.finalize();
+}
+
+export function parseCodexRolloutUsageText(
+  headText: string,
+  tailText: string,
+  fallbackSessionId: string,
+  fileMtimeMs: number,
+): ParsedCodexRolloutUsage | null {
+  const acc = createCodexAccumulator(fallbackSessionId, fileMtimeMs);
+  for (const line of headText.split(/\r?\n/)) {
+    acc.feedLine(line);
+  }
+  if (tailText !== headText) {
+    for (const line of tailText.split(/\r?\n/)) {
+      acc.feedLine(line);
+    }
+  }
+  return acc.finalize();
 }
 
 interface DiscoveredFile {
@@ -378,8 +566,12 @@ export function collectLocalCodexUsage(
       continue;
     }
     try {
-      const { head, tail } = readBoundedHeadAndTail(file.filePath, file.size);
-      const parsed = parseCodexRolloutUsageText(head, tail, candidateId, file.mtimeMs);
+      const parsed = streamParseCodexRolloutFile(
+        file.filePath,
+        file.size,
+        candidateId,
+        file.mtimeMs,
+      );
       if (!parsed) continue;
       const metaCursor = cursors[parsed.sessionId];
       if (metaCursor && metaCursor[0] === file.mtimeMs && metaCursor[1] === file.size) {
@@ -419,8 +611,12 @@ export function findLocalCodexLiveDetail(
     const candidateId = extractCodexFilenameSessionId(file.fileName);
     if (candidateId !== sessionId && !file.fileName.includes(sessionId)) continue;
     try {
-      const { head, tail } = readBoundedHeadAndTail(file.filePath, file.size);
-      const parsed = parseCodexRolloutUsageText(head, tail, candidateId, file.mtimeMs);
+      const parsed = streamParseCodexRolloutFile(
+        file.filePath,
+        file.size,
+        candidateId,
+        file.mtimeMs,
+      );
       if (!parsed || parsed.sessionId !== sessionId) continue;
       return {
         upsert: toCodexUpsert(host, parsed, file.mtimeMs, file.size),

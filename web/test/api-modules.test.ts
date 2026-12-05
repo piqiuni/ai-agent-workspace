@@ -99,7 +99,7 @@ const EXPECTED_METHODS = [
   'exec', 'reconcileCodexInput', 'startCodexTerminal', 'stopCodexTerminal',
   'startClaudeTerminal', 'stopClaudeTerminal',
   'usageOverview', 'usageHosts', 'usageSessions', 'usageSessionDetail',
-  'usageSync', 'usageSettings', 'updateUsageSettings',
+  'usageSync', 'usageSettings', 'updateUsageSettings', 'refreshUsagePricing',
   'workers', 'worker', 'startWorker', 'workerLog', 'cancelWorker', 'reinjectWorkerSummary',
   'cleanupWorkerWorktree', 'workerDiff', 'createWorkerReview', 'workerReview',
   'confirmWorkerReview', 'abandonWorkerReview', 'createWorkerReviewCandidate',

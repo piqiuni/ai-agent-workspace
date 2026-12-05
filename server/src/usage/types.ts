@@ -5,7 +5,17 @@ export type UsageQuotaProviderId = "codex" | "claude-code" | "agy";
 export type UsageBillingMode = "api" | "subscription";
 export type UsageCostSource = "native" | "estimated" | "unpriced";
 export type UsageRange = "today" | "7d" | "30d" | "all";
-export type UsageSessionSort = "cost" | "tokens" | "recent" | "cacheHit";
+export type UsageSessionSort =
+  | "title"
+  | "host"
+  | "model"
+  | "turns"
+  | "duration"
+  | "tokens"
+  | "cacheHit"
+  | "cost"
+  | "recent";
+export type UsageSortDir = "asc" | "desc";
 
 export const USAGE_PROVIDERS: readonly UsageProviderId[] = [
   "codex",
@@ -17,11 +27,18 @@ export const USAGE_PROVIDERS: readonly UsageProviderId[] = [
 export const USAGE_RANGES: readonly UsageRange[] = ["today", "7d", "30d", "all"];
 
 export const USAGE_SESSION_SORTS: readonly UsageSessionSort[] = [
-  "cost",
+  "title",
+  "host",
+  "model",
+  "turns",
+  "duration",
   "tokens",
-  "recent",
   "cacheHit",
+  "cost",
+  "recent",
 ];
+
+export const USAGE_SORT_DIRS: readonly UsageSortDir[] = ["asc", "desc"];
 
 export interface UsageModelPrice {
   inputPer1M: number;
@@ -45,6 +62,16 @@ export interface UsageUserSettings {
   pricingOverrides: Record<string, UsageModelPrice>;
   providerModes: Partial<Record<UsageProviderId, UsageBillingMode>>;
   budgets: UsageBudgetsConfig;
+  remotePricingUrl: string | null;
+  modelAliases: Record<string, string>;
+}
+
+export interface UsageRemotePricingMeta {
+  sourceUrl: string;
+  defaultUrl: string;
+  fetchedAt: number | null;
+  modelCount: number;
+  lastError: string | null;
 }
 
 export interface UsageTokenTotals {
@@ -232,6 +259,7 @@ export interface UsageSessionRow {
   billingMode: UsageBillingMode;
   startedAt: number | null;
   lastActivityAt: number;
+  durationMs: number | null;
   syncedAt: number;
 }
 
@@ -250,7 +278,7 @@ export interface UsageSessionDetailResponse {
   } | null;
   pricingApplied: {
     matchedRule: string | null;
-    source: "override" | "builtin" | "native" | "none";
+    source: "override" | "remote" | "builtin" | "native" | "none";
     price: UsageModelPrice | null;
   };
   sampledAt: number;
@@ -287,10 +315,19 @@ export interface UsagePricingCatalogEntry {
 export interface UsageSettingsResponse {
   settings: UsageUserSettings;
   defaultPricing: UsagePricingCatalogEntry[];
+  remotePricing: UsageRemotePricingMeta;
+  unpricedModels: string[];
   updatedAt: number | null;
 }
 
 export interface UsageSettingsUpdateResponse extends UsageSettingsResponse {
+  recalculatedSessions: number;
+}
+
+export interface UsagePricingRefreshResponse extends UsageSettingsResponse {
+  refreshed: boolean;
+  fallbackUsed: boolean;
+  error: string | null;
   recalculatedSessions: number;
 }
 

@@ -1,5 +1,6 @@
 import path from "node:path";
 import { clipSwarmText, redactSwarmText } from "../agySwarm/firewall.js";
+import { validateRemotePricingUrl } from "./remotePricing.js";
 import {
   USAGE_PROVIDERS,
   type UsageBillingMode,
@@ -12,10 +13,25 @@ import {
 } from "./types.js";
 
 const MAX_PRICING_OVERRIDES = 128;
+const MAX_MODEL_ALIASES = 128;
 const MAX_MODEL_KEY_LEN = 128;
 const MAX_PRICE_PER_1M = 10_000;
+const MAX_ALIAS_HOPS = 3;
 const SUBSCRIPTION_PLAN_RE = /^(?:plus|pro|team|enterprise|business|edu|chatgpt|max)/i;
 const PROVIDER_SET = new Set<string>(USAGE_PROVIDERS);
+
+const catalogEntry = (
+  model: string,
+  provider: UsageProviderId,
+  inputPer1M: number,
+  cachedInputPer1M: number,
+  cacheWritePer1M: number,
+  outputPer1M: number,
+): UsagePricingCatalogEntry => ({
+  model,
+  provider,
+  price: { inputPer1M, cachedInputPer1M, cacheWritePer1M, outputPer1M },
+});
 
 /**
  * ADR 0028 §2.5: Built-in baseline pricing catalog (USD per 1M tokens).
@@ -24,113 +40,29 @@ const PROVIDER_SET = new Set<string>(USAGE_PROVIDERS);
  */
 export const DEFAULT_PRICING_CATALOG: readonly UsagePricingCatalogEntry[] = [
   // OpenAI / Codex
-  {
-    model: "gpt-5.2",
-    provider: "codex",
-    price: { inputPer1M: 1.75, cachedInputPer1M: 0.175, cacheWritePer1M: 0, outputPer1M: 14 },
-  },
-  {
-    model: "gpt-5.1",
-    provider: "codex",
-    price: { inputPer1M: 1.25, cachedInputPer1M: 0.125, cacheWritePer1M: 0, outputPer1M: 10 },
-  },
-  {
-    model: "gpt-5",
-    provider: "codex",
-    price: { inputPer1M: 1.25, cachedInputPer1M: 0.125, cacheWritePer1M: 0, outputPer1M: 10 },
-  },
-  {
-    model: "gpt-5-codex",
-    provider: "codex",
-    price: { inputPer1M: 1.25, cachedInputPer1M: 0.125, cacheWritePer1M: 0, outputPer1M: 10 },
-  },
-  {
-    model: "gpt-5-mini",
-    provider: "codex",
-    price: { inputPer1M: 0.25, cachedInputPer1M: 0.025, cacheWritePer1M: 0, outputPer1M: 2 },
-  },
-  {
-    model: "gpt-5-nano",
-    provider: "codex",
-    price: { inputPer1M: 0.05, cachedInputPer1M: 0.005, cacheWritePer1M: 0, outputPer1M: 0.4 },
-  },
-  {
-    model: "o3",
-    provider: "codex",
-    price: { inputPer1M: 2, cachedInputPer1M: 0.5, cacheWritePer1M: 0, outputPer1M: 8 },
-  },
-  {
-    model: "o4-mini",
-    provider: "codex",
-    price: { inputPer1M: 1.1, cachedInputPer1M: 0.275, cacheWritePer1M: 0, outputPer1M: 4.4 },
-  },
-  {
-    model: "gpt-4.1",
-    provider: "codex",
-    price: { inputPer1M: 2, cachedInputPer1M: 0.5, cacheWritePer1M: 0, outputPer1M: 8 },
-  },
-  {
-    model: "gpt-4.1-mini",
-    provider: "codex",
-    price: { inputPer1M: 0.4, cachedInputPer1M: 0.1, cacheWritePer1M: 0, outputPer1M: 1.6 },
-  },
-  {
-    model: "gpt-4o",
-    provider: "codex",
-    price: { inputPer1M: 2.5, cachedInputPer1M: 1.25, cacheWritePer1M: 0, outputPer1M: 10 },
-  },
+  catalogEntry("gpt-5.2", "codex", 1.75, 0.175, 0, 14),
+  catalogEntry("gpt-5.1", "codex", 1.25, 0.125, 0, 10),
+  catalogEntry("gpt-5", "codex", 1.25, 0.125, 0, 10),
+  catalogEntry("gpt-5-codex", "codex", 1.25, 0.125, 0, 10),
+  catalogEntry("gpt-5-mini", "codex", 0.25, 0.025, 0, 2),
+  catalogEntry("gpt-5-nano", "codex", 0.05, 0.005, 0, 0.4),
+  catalogEntry("o3", "codex", 2, 0.5, 0, 8),
+  catalogEntry("o4-mini", "codex", 1.1, 0.275, 0, 4.4),
+  catalogEntry("gpt-4.1", "codex", 2, 0.5, 0, 8),
+  catalogEntry("gpt-4.1-mini", "codex", 0.4, 0.1, 0, 1.6),
+  catalogEntry("gpt-4o", "codex", 2.5, 1.25, 0, 10),
   // Anthropic / Claude
-  {
-    model: "claude-opus-4-1",
-    provider: "claude-code",
-    price: { inputPer1M: 15, cachedInputPer1M: 1.5, cacheWritePer1M: 18.75, outputPer1M: 75 },
-  },
-  {
-    model: "claude-opus-4",
-    provider: "claude-code",
-    price: { inputPer1M: 15, cachedInputPer1M: 1.5, cacheWritePer1M: 18.75, outputPer1M: 75 },
-  },
-  {
-    model: "claude-sonnet-4-5",
-    provider: "claude-code",
-    price: { inputPer1M: 3, cachedInputPer1M: 0.3, cacheWritePer1M: 3.75, outputPer1M: 15 },
-  },
-  {
-    model: "claude-sonnet-4",
-    provider: "claude-code",
-    price: { inputPer1M: 3, cachedInputPer1M: 0.3, cacheWritePer1M: 3.75, outputPer1M: 15 },
-  },
-  {
-    model: "claude-3-7-sonnet",
-    provider: "claude-code",
-    price: { inputPer1M: 3, cachedInputPer1M: 0.3, cacheWritePer1M: 3.75, outputPer1M: 15 },
-  },
-  {
-    model: "claude-3-5-sonnet",
-    provider: "claude-code",
-    price: { inputPer1M: 3, cachedInputPer1M: 0.3, cacheWritePer1M: 3.75, outputPer1M: 15 },
-  },
-  {
-    model: "claude-haiku-4-5",
-    provider: "claude-code",
-    price: { inputPer1M: 1, cachedInputPer1M: 0.1, cacheWritePer1M: 1.25, outputPer1M: 5 },
-  },
-  {
-    model: "claude-3-5-haiku",
-    provider: "claude-code",
-    price: { inputPer1M: 0.8, cachedInputPer1M: 0.08, cacheWritePer1M: 1, outputPer1M: 4 },
-  },
+  catalogEntry("claude-opus-4-1", "claude-code", 15, 1.5, 18.75, 75),
+  catalogEntry("claude-opus-4", "claude-code", 15, 1.5, 18.75, 75),
+  catalogEntry("claude-sonnet-4-5", "claude-code", 3, 0.3, 3.75, 15),
+  catalogEntry("claude-sonnet-4", "claude-code", 3, 0.3, 3.75, 15),
+  catalogEntry("claude-3-7-sonnet", "claude-code", 3, 0.3, 3.75, 15),
+  catalogEntry("claude-3-5-sonnet", "claude-code", 3, 0.3, 3.75, 15),
+  catalogEntry("claude-haiku-4-5", "claude-code", 1, 0.1, 1.25, 5),
+  catalogEntry("claude-3-5-haiku", "claude-code", 0.8, 0.08, 1, 4),
   // Google / Gemini
-  {
-    model: "gemini-2.5-pro",
-    provider: "agy",
-    price: { inputPer1M: 1.25, cachedInputPer1M: 0.3125, cacheWritePer1M: 0, outputPer1M: 10 },
-  },
-  {
-    model: "gemini-2.5-flash",
-    provider: "agy",
-    price: { inputPer1M: 0.3, cachedInputPer1M: 0.075, cacheWritePer1M: 0, outputPer1M: 2.5 },
-  },
+  catalogEntry("gemini-2.5-pro", "agy", 1.25, 0.3125, 0, 10),
+  catalogEntry("gemini-2.5-flash", "agy", 0.3, 0.075, 0, 2.5),
 ];
 
 const BUILTIN_PRICE_MAP = new Map<string, UsageModelPrice>(
@@ -153,6 +85,8 @@ export function defaultUsageUserSettings(): UsageUserSettings {
       global: defaultUsageBudgetLimit(),
       byProvider: {},
     },
+    remotePricingUrl: null,
+    modelAliases: {},
   };
 }
 
@@ -243,7 +177,13 @@ export function validateUsageUserSettings(
   if (!isPlainRecord(raw)) {
     return { ok: false, error: "Settings payload must be a JSON object" };
   }
-  const allowedTop = new Set(["pricingOverrides", "providerModes", "budgets"]);
+  const allowedTop = new Set([
+    "pricingOverrides",
+    "providerModes",
+    "budgets",
+    "remotePricingUrl",
+    "modelAliases",
+  ]);
   for (const key of Object.keys(raw)) {
     if (!allowedTop.has(key)) {
       return { ok: false, error: `Unknown settings field "${key}"` };
@@ -309,6 +249,46 @@ export function validateUsageUserSettings(
     byProvider[key as UsageProviderId] = validated.limit;
   }
 
+  // remotePricingUrl (optional, null/empty means built-in default Sub2API/LiteLLM URL)
+  let remotePricingUrl: string | null = null;
+  if (raw.remotePricingUrl !== undefined && raw.remotePricingUrl !== null && raw.remotePricingUrl !== "") {
+    if (typeof raw.remotePricingUrl !== "string") {
+      return { ok: false, error: "remotePricingUrl must be a string or null" };
+    }
+    const urlCheck = validateRemotePricingUrl(raw.remotePricingUrl);
+    if (!urlCheck.ok) return urlCheck;
+    remotePricingUrl = urlCheck.url;
+  }
+
+  // modelAliases (optional)
+  const modelAliases: Record<string, string> = {};
+  if (raw.modelAliases !== undefined) {
+    if (!isPlainRecord(raw.modelAliases)) {
+      return { ok: false, error: "modelAliases must be an object" };
+    }
+    const aliasEntries = Object.entries(raw.modelAliases);
+    if (aliasEntries.length > MAX_MODEL_ALIASES) {
+      return { ok: false, error: `modelAliases cannot exceed ${MAX_MODEL_ALIASES} entries` };
+    }
+    for (const [rawFrom, rawTo] of aliasEntries) {
+      const from = rawFrom.trim().toLowerCase();
+      if (from.length < 1 || from.length > MAX_MODEL_KEY_LEN || /[\u0000-\u001f\u007f]/.test(from)) {
+        return { ok: false, error: `Invalid modelAliases key length (1..${MAX_MODEL_KEY_LEN})` };
+      }
+      if (typeof rawTo !== "string") {
+        return { ok: false, error: `modelAliases["${from}"] must be a string` };
+      }
+      const to = rawTo.trim().toLowerCase();
+      if (to.length < 1 || to.length > MAX_MODEL_KEY_LEN || /[\u0000-\u001f\u007f]/.test(to)) {
+        return { ok: false, error: `Invalid modelAliases target for "${from}"` };
+      }
+      if (from === to) {
+        return { ok: false, error: `modelAliases["${from}"] cannot map to itself` };
+      }
+      modelAliases[from] = to;
+    }
+  }
+
   return {
     ok: true,
     settings: {
@@ -318,6 +298,8 @@ export function validateUsageUserSettings(
         global: globalLimit.limit,
         byProvider,
       },
+      remotePricingUrl,
+      modelAliases,
     },
   };
 }
@@ -350,50 +332,138 @@ function longestPrefixMatch(
 
 export interface ResolvedModelPricing {
   matchedRule: string | null;
-  source: "override" | "builtin" | "none";
+  source: "override" | "remote" | "builtin" | "none";
   price: UsageModelPrice | null;
 }
 
+export interface ResolveModelPriceOptions {
+  modelAliases?: Record<string, string>;
+  remotePrices?: Map<string, UsageModelPrice> | Record<string, UsageModelPrice> | null;
+}
+
+function normalizePriceEntries(
+  source: Map<string, UsageModelPrice> | Record<string, UsageModelPrice> | null | undefined,
+): Map<string, UsageModelPrice> {
+  if (!source) return new Map();
+  if (source instanceof Map) return source;
+  const map = new Map<string, UsageModelPrice>();
+  for (const [key, price] of Object.entries(source)) {
+    const cleanKey = key.trim().toLowerCase();
+    if (cleanKey) map.set(cleanKey, price);
+  }
+  return map;
+}
+
+function matchPriceMap(
+  normalizedModel: string,
+  map: Map<string, UsageModelPrice>,
+): { key: string; price: UsageModelPrice } | null {
+  if (map.size === 0) return null;
+  const exact = map.get(normalizedModel);
+  if (exact) return { key: normalizedModel, price: { ...exact } };
+  const prefix = longestPrefixMatch(normalizedModel, map.entries());
+  return prefix ? { key: prefix.key, price: { ...prefix.price } } : null;
+}
+
+function matchAliasTarget(
+  normalizedModel: string,
+  aliases: Map<string, string>,
+): { aliasKey: string; target: string } | null {
+  if (aliases.size === 0) return null;
+  const exact = aliases.get(normalizedModel);
+  if (exact) return { aliasKey: normalizedModel, target: exact };
+  let bestKey: string | null = null;
+  let bestTarget: string | null = null;
+  for (const [key, target] of aliases.entries()) {
+    if (!prefixMatchesModel(normalizedModel, key)) continue;
+    if (bestKey === null || key.length > bestKey.length) {
+      bestKey = key;
+      bestTarget = target;
+    }
+  }
+  return bestKey && bestTarget ? { aliasKey: bestKey, target: bestTarget } : null;
+}
+
 /**
- * ADR 0028 §2.5 matching priority:
- * 1. User `pricingOverrides` exact match
- * 2. User `pricingOverrides` longest prefix match
- * 3. Built-in default pricing exact match
- * 4. Built-in default pricing longest prefix match (date/variant suffixes)
+ * Matching priority:
+ * 1. User `pricingOverrides` (exact -> longest prefix)
+ * 2. User `modelAliases` mapping (exact -> longest prefix -> resolves against overrides/remote/builtin)
+ * 3. Remote pricing cache (exact -> longest prefix)
+ * 4. Built-in default pricing (exact -> longest prefix)
  * 5. Unmatched -> `none` (unpriced)
  */
 export function resolveModelPrice(
   model: string | null | undefined,
   overrides: Record<string, UsageModelPrice> = {},
+  options: ResolveModelPriceOptions = {},
 ): ResolvedModelPricing {
   if (typeof model !== "string") return { matchedRule: null, source: "none", price: null };
   const normalized = model.trim().toLowerCase();
   if (!normalized) return { matchedRule: null, source: "none", price: null };
 
-  const normalizedOverrides = new Map<string, UsageModelPrice>();
-  for (const [key, price] of Object.entries(overrides)) {
-    const cleanKey = key.trim().toLowerCase();
-    if (cleanKey) normalizedOverrides.set(cleanKey, price);
+  const normalizedOverrides = normalizePriceEntries(overrides);
+  const remoteMap = normalizePriceEntries(options.remotePrices);
+
+  const directOverride = matchPriceMap(normalized, normalizedOverrides);
+  if (directOverride) {
+    return { matchedRule: directOverride.key, source: "override", price: directOverride.price };
   }
 
-  const exactOverride = normalizedOverrides.get(normalized);
-  if (exactOverride) {
-    return { matchedRule: normalized, source: "override", price: { ...exactOverride } };
+  if (options.modelAliases && Object.keys(options.modelAliases).length > 0) {
+    const aliasMap = new Map<string, string>();
+    for (const [k, v] of Object.entries(options.modelAliases)) {
+      const ck = k.trim().toLowerCase();
+      const cv = v.trim().toLowerCase();
+      if (ck && cv && ck !== cv) aliasMap.set(ck, cv);
+    }
+
+    let current = normalized;
+    let firstAliasKey: string | null = null;
+    const visited = new Set<string>([normalized]);
+    for (let hop = 0; hop < MAX_ALIAS_HOPS; hop += 1) {
+      const matchedAlias = matchAliasTarget(current, aliasMap);
+      if (!matchedAlias || visited.has(matchedAlias.target)) break;
+      if (!firstAliasKey) firstAliasKey = matchedAlias.aliasKey;
+      visited.add(matchedAlias.target);
+      current = matchedAlias.target;
+    }
+
+    if (firstAliasKey && current !== normalized) {
+      const aliasOverride = matchPriceMap(current, normalizedOverrides);
+      if (aliasOverride) {
+        return {
+          matchedRule: `${firstAliasKey} -> ${aliasOverride.key}`,
+          source: "override",
+          price: aliasOverride.price,
+        };
+      }
+      const aliasRemote = matchPriceMap(current, remoteMap);
+      if (aliasRemote) {
+        return {
+          matchedRule: `${firstAliasKey} -> ${aliasRemote.key}`,
+          source: "remote",
+          price: aliasRemote.price,
+        };
+      }
+      const aliasBuiltin = matchPriceMap(current, BUILTIN_PRICE_MAP);
+      if (aliasBuiltin) {
+        return {
+          matchedRule: `${firstAliasKey} -> ${aliasBuiltin.key}`,
+          source: "builtin",
+          price: aliasBuiltin.price,
+        };
+      }
+    }
   }
 
-  const prefixOverride = longestPrefixMatch(normalized, normalizedOverrides.entries());
-  if (prefixOverride) {
-    return { matchedRule: prefixOverride.key, source: "override", price: { ...prefixOverride.price } };
+  const remoteMatch = matchPriceMap(normalized, remoteMap);
+  if (remoteMatch) {
+    return { matchedRule: remoteMatch.key, source: "remote", price: remoteMatch.price };
   }
 
-  const exactBuiltin = BUILTIN_PRICE_MAP.get(normalized);
-  if (exactBuiltin) {
-    return { matchedRule: normalized, source: "builtin", price: { ...exactBuiltin } };
-  }
-
-  const prefixBuiltin = longestPrefixMatch(normalized, BUILTIN_PRICE_MAP.entries());
-  if (prefixBuiltin) {
-    return { matchedRule: prefixBuiltin.key, source: "builtin", price: { ...prefixBuiltin.price } };
+  const builtinMatch = matchPriceMap(normalized, BUILTIN_PRICE_MAP);
+  if (builtinMatch) {
+    return { matchedRule: builtinMatch.key, source: "builtin", price: builtinMatch.price };
   }
 
   return { matchedRule: null, source: "none", price: null };
@@ -443,13 +513,15 @@ export function computeSessionCost(input: {
   outputTokens: number;
   nativeCostUsd: number | null;
   pricingOverrides: Record<string, UsageModelPrice>;
+  modelAliases?: Record<string, string>;
+  remotePrices?: Map<string, UsageModelPrice> | Record<string, UsageModelPrice> | null;
 }): {
   nativeCostUsd: number | null;
   estimatedCostUsd: number | null;
   costSource: UsageCostSource;
   pricingApplied: {
     matchedRule: string | null;
-    source: "override" | "builtin" | "native" | "none";
+    source: "override" | "remote" | "builtin" | "native" | "none";
     price: UsageModelPrice | null;
   };
 } {
@@ -467,7 +539,10 @@ export function computeSessionCost(input: {
     };
   }
 
-  const resolved = resolveModelPrice(input.model, input.pricingOverrides);
+  const resolved = resolveModelPrice(input.model, input.pricingOverrides, {
+    modelAliases: input.modelAliases,
+    remotePrices: input.remotePrices,
+  });
   if (!resolved.price) {
     return {
       nativeCostUsd: null,
