@@ -34,6 +34,7 @@ export const WIDGET_SOURCE_LABEL_KEYS: Record<
   'swarm-summary': 'shell.plugins.widgetSource.swarm-summary',
   'pending-approvals': 'shell.plugins.widgetSource.pending-approvals',
   'recent-delegations': 'shell.plugins.widgetSource.recent-delegations',
+  'usage-summary': 'shell.plugins.widgetSource.usage-summary',
 };
 
 export function pluginErrorMessage(cause: unknown, fallback: string): string {

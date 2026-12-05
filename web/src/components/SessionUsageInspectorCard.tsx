@@ -1,0 +1,305 @@
+import { useEffect, useState } from 'react';
+import { ArrowUpRight, BarChart3 } from 'lucide-react';
+import {
+  api,
+  ApiError,
+  type SessionSummary,
+  type UsageSessionDetailResponse,
+} from '../lib/api';
+import { useT } from '../i18n/store';
+import '../i18n/usageCatalogs';
+import { Spinner } from './ui';
+import {
+  clampPercent,
+  formatRatePercent,
+  formatTokensCompact,
+  formatTokensFull,
+  formatUsd,
+} from '../views/usage/usageFormat';
+
+export interface SessionUsageInspectorCardProps {
+  hostId: string | null;
+  sessionId: string | null;
+  session?: SessionSummary | null;
+  onOpenUsage?: () => void;
+  /** Optional preloaded response for deterministic SSR/unit tests. */
+  initialDetail?: UsageSessionDetailResponse | null;
+  autoLoad?: boolean;
+}
+
+export function SessionUsageInspectorCard({
+  hostId,
+  sessionId,
+  session = null,
+  onOpenUsage,
+  initialDetail = null,
+  autoLoad = true,
+}: SessionUsageInspectorCardProps) {
+  const { t } = useT();
+  const [detail, setDetail] = useState<UsageSessionDetailResponse | null>(
+    initialDetail,
+  );
+  const [loading, setLoading] = useState<boolean>(
+    autoLoad && !initialDetail && Boolean(hostId && sessionId),
+  );
+  const [notFound, setNotFound] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!autoLoad) return;
+    if (initialDetail) {
+      setDetail(initialDetail);
+      setLoading(false);
+      setNotFound(false);
+      setError('');
+      return;
+    }
+    if (!hostId || !sessionId) {
+      setDetail(null);
+      setLoading(false);
+      setNotFound(false);
+      setError('');
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    setNotFound(false);
+    setError('');
+    void api
+      .usageSessionDetail(hostId, sessionId)
+      .then((res) => {
+        if (!active) return;
+        setDetail(res);
+      })
+      .catch((cause: unknown) => {
+        if (!active) return;
+        if (cause instanceof ApiError && cause.status === 404) {
+          setDetail(null);
+          setNotFound(true);
+          return;
+        }
+        setDetail(null);
+        setError(
+          cause instanceof Error && cause.message
+            ? cause.message
+            : t('usage.inspector.error'),
+        );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [autoLoad, hostId, initialDetail, sessionId, t]);
+
+  if (!hostId || !sessionId) return null;
+
+  const row = detail?.session ?? null;
+  const pricing = detail?.pricingApplied ?? null;
+  const context = detail?.contextWindow ?? null;
+  const contextPct =
+    context && context.used !== null && context.size && context.size > 0
+      ? clampPercent((context.used / context.size) * 100)
+      : null;
+
+  const costBadge = (() => {
+    if (!row) return null;
+    if (row.costSource === 'native') {
+      return {
+        label: t('usage.costSource.native'),
+        className: 'canvas-chip canvas-chip--ok',
+      };
+    }
+    if (row.costSource === 'estimated') {
+      return {
+        label:
+          row.billingMode === 'subscription'
+            ? t('usage.costSource.estimatedSub')
+            : t('usage.costSource.estimated'),
+        className:
+          row.billingMode === 'subscription'
+            ? 'canvas-chip'
+            : 'canvas-chip canvas-chip--accent',
+      };
+    }
+    return {
+      label: t('usage.costSource.unpriced'),
+      className: 'canvas-chip canvas-chip--warn',
+    };
+  })();
+
+  const pricingLabel = (() => {
+    if (!pricing) return t('usage.inspector.pricingNone');
+    if (pricing.source === 'native') return t('usage.inspector.pricingNative');
+    if (pricing.source === 'override' && pricing.matchedRule) {
+      return t('usage.inspector.pricingOverride', { rule: pricing.matchedRule });
+    }
+    if (pricing.source === 'builtin' && pricing.matchedRule) {
+      return t('usage.inspector.pricingBuiltin', { rule: pricing.matchedRule });
+    }
+    return t('usage.inspector.pricingNone');
+  })();
+
+  return (
+    <section
+      className="usage-inspector-card"
+      aria-label={t('usage.inspector.title')}
+      data-testid="session-usage-inspector"
+      data-cost-source={row?.costSource ?? 'none'}
+    >
+      <header className="usage-inspector-card__head">
+        <div className="usage-inspector-card__title">
+          <BarChart3 size={13} aria-hidden="true" />
+          <span>{t('usage.inspector.title')}</span>
+        </div>
+        {costBadge ? (
+          <span className={costBadge.className}>{costBadge.label}</span>
+        ) : null}
+      </header>
+
+      {loading ? (
+        <div className="usage-inspector-card__state">
+          <Spinner size={12} />
+          <span>{t('usage.inspector.loading')}</span>
+        </div>
+      ) : error ? (
+        <p className="usage-inspector-card__note usage-inspector-card__note--error">
+          {error}
+        </p>
+      ) : notFound || !row ? (
+        <p className="usage-inspector-card__note">
+          {t('usage.inspector.empty')}
+        </p>
+      ) : (
+        <>
+          <div className="usage-inspector-card__headline">
+            <div className="usage-inspector-card__stat">
+              <span className="usage-inspector-card__stat-label">
+                {t('usage.inspector.totalTokens')}
+              </span>
+              <span
+                className="usage-inspector-card__stat-value"
+                title={formatTokensFull(row.totalTokens)}
+              >
+                {formatTokensCompact(row.totalTokens)}
+              </span>
+            </div>
+            <div className="usage-inspector-card__stat">
+              <span className="usage-inspector-card__stat-label">
+                {t('usage.inspector.cacheHit')}
+              </span>
+              <span className="usage-inspector-card__stat-value">
+                {formatRatePercent(row.cacheHitRate)}
+              </span>
+            </div>
+            <div className="usage-inspector-card__stat">
+              <span className="usage-inspector-card__stat-label">
+                {t('usage.inspector.cost')}
+              </span>
+              <span className="usage-inspector-card__stat-value">
+                {row.displayCostUsd !== null
+                  ? formatUsd(row.displayCostUsd)
+                  : t('usage.costSource.unpriced')}
+              </span>
+            </div>
+          </div>
+
+          <dl className="usage-inspector-grid">
+            <div>
+              <dt>{t('usage.inspector.input')}</dt>
+              <dd title={formatTokensFull(row.inputTokens)}>
+                {formatTokensCompact(row.inputTokens)}
+              </dd>
+            </div>
+            <div>
+              <dt>{t('usage.inspector.cachedInput')}</dt>
+              <dd title={formatTokensFull(row.cachedInputTokens)}>
+                {formatTokensCompact(row.cachedInputTokens)}
+              </dd>
+            </div>
+            <div>
+              <dt>{t('usage.inspector.cacheWrite')}</dt>
+              <dd title={formatTokensFull(row.cacheWriteTokens)}>
+                {formatTokensCompact(row.cacheWriteTokens)}
+              </dd>
+            </div>
+            <div>
+              <dt>{t('usage.inspector.output')}</dt>
+              <dd title={formatTokensFull(row.outputTokens)}>
+                {formatTokensCompact(row.outputTokens)}
+              </dd>
+            </div>
+            <div>
+              <dt>{t('usage.inspector.reasoning')}</dt>
+              <dd title={formatTokensFull(row.reasoningTokens)}>
+                {formatTokensCompact(row.reasoningTokens)}
+              </dd>
+            </div>
+            <div>
+              <dt>{t('usage.inspector.pricingRule')}</dt>
+              <dd title={pricingLabel}>{pricingLabel}</dd>
+            </div>
+          </dl>
+
+          {contextPct !== null && context ? (
+            <div className="usage-inspector-context">
+              <div className="usage-inspector-context__head">
+                <span>{t('usage.inspector.contextWindow')}</span>
+                <span>
+                  {formatTokensCompact(context.used)} /{' '}
+                  {formatTokensCompact(context.size)}
+                </span>
+              </div>
+              <div className="usage-meter">
+                <div
+                  className={
+                    contextPct >= 90
+                      ? 'usage-meter__fill usage-meter__fill--danger'
+                      : contextPct >= 75
+                        ? 'usage-meter__fill usage-meter__fill--warn'
+                        : 'usage-meter__fill'
+                  }
+                  style={{ width: `${contextPct}%` }}
+                />
+              </div>
+            </div>
+          ) : null}
+
+          {row.billingMode === 'subscription' && row.costSource === 'estimated' ? (
+            <p className="usage-inspector-card__note">
+              {t('usage.inspector.subscriptionHint')}
+            </p>
+          ) : null}
+
+          {row.model || session?.model ? (
+            <div className="usage-inspector-card__foot">
+              <code className="canvas-code">{row.model ?? session?.model}</code>
+              {onOpenUsage ? (
+                <button
+                  type="button"
+                  className="button button--small button--ghost"
+                  onClick={onOpenUsage}
+                >
+                  <ArrowUpRight size={12} aria-hidden="true" />
+                  <span>{t('usage.action.openUsageDomain')}</span>
+                </button>
+              ) : null}
+            </div>
+          ) : onOpenUsage ? (
+            <div className="usage-inspector-card__foot">
+              <button
+                type="button"
+                className="button button--small button--ghost"
+                onClick={onOpenUsage}
+              >
+                <ArrowUpRight size={12} aria-hidden="true" />
+                <span>{t('usage.action.openUsageDomain')}</span>
+              </button>
+            </div>
+          ) : null}
+        </>
+      )}
+    </section>
+  );
+}

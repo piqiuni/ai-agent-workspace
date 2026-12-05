@@ -126,5 +126,24 @@ export function ActivityCanvasHost({
     );
   }
 
+  if (activeActivity === 'usage') {
+    return (
+      <LazyPanel
+        label={t('shell.activity.usage')}
+        load={() =>
+          import('../usage/UsageAnalyticsView').then((module) => ({
+            default: module.UsageAnalyticsView,
+          }))
+        }
+        render={(UsageAnalyticsView) => (
+          <UsageAnalyticsView
+            hosts={hosts}
+            onOpenSession={onOpenSession}
+          />
+        )}
+      />
+    );
+  }
+
   return activeRegistration?.render ? activeRegistration.render() : null;
 }

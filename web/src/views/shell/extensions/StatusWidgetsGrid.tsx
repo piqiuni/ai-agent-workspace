@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  BarChart3,
   GitBranch,
   MessagesSquare,
   Server,
@@ -12,9 +13,15 @@ import {
   type DelegationPlanRecord,
   type Host,
   type PluginStatusWidgetSource,
+  type UsageOverviewResponse,
 } from '../../../lib/api';
 import type { ContributedStatusWidget } from '../../../lib/pluginContributions';
 import { useT } from '../../../i18n/store';
+import {
+  formatTokensCompact,
+  formatUsd,
+  summarizeUsageAlertTone,
+} from '../../usage/usageFormat';
 import { WIDGET_SOURCE_LABEL_KEYS } from './pluginLabels';
 
 export interface StatusWidgetProjectionData {
@@ -24,6 +31,7 @@ export interface StatusWidgetProjectionData {
   swarmEventsCount?: number;
   latestSwarmSeq?: number | null;
   latestSwarmActor?: string | null;
+  usageOverview?: UsageOverviewResponse | null;
 }
 
 export interface StatusWidgetsGridProps {
@@ -45,6 +53,8 @@ function sourceIcon(source: PluginStatusWidgetSource) {
       return ShieldAlert;
     case 'recent-delegations':
       return GitBranch;
+    case 'usage-summary':
+      return BarChart3;
   }
 }
 
@@ -69,9 +79,14 @@ export function StatusWidgetsGrid({
   );
   const [fallbackTimeline, setFallbackTimeline] =
     useState<CollabTimelineResponse | null>(null);
+  const [usageOverview, setUsageOverview] =
+    useState<UsageOverviewResponse | null>(
+      initialProjection?.usageOverview ?? null,
+    );
   const [loadingApprovals, setLoadingApprovals] = useState(false);
   const [loadingDelegations, setLoadingDelegations] = useState(false);
   const [loadingSwarm, setLoadingSwarm] = useState(false);
+  const [loadingUsage, setLoadingUsage] = useState(false);
 
   const needsApprovals = useMemo(
     () =>
@@ -92,6 +107,12 @@ export function StatusWidgetsGrid({
       initialProjection?.swarmEventsCount === undefined &&
       !timeline,
     [initialProjection?.swarmEventsCount, timeline, widgets],
+  );
+  const needsUsage = useMemo(
+    () =>
+      widgets.some((widget) => widget.source === 'usage-summary') &&
+      initialProjection?.usageOverview === undefined,
+    [initialProjection?.usageOverview, widgets],
   );
 
   const enabledHosts = useMemo(
@@ -164,6 +185,26 @@ export function StatusWidgetsGrid({
       active = false;
     };
   }, [autoLoad, needsSwarm]);
+
+  useEffect(() => {
+    if (!autoLoad || !needsUsage) return;
+    let active = true;
+    setLoadingUsage(true);
+    void api
+      .usageOverview({ range: '7d' })
+      .then((res) => {
+        if (active) setUsageOverview(res);
+      })
+      .catch(() => {
+        if (active) setUsageOverview(null);
+      })
+      .finally(() => {
+        if (active) setLoadingUsage(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [autoLoad, needsUsage]);
 
   if (widgets.length === 0) return null;
 
@@ -268,6 +309,42 @@ export function StatusWidgetsGrid({
               resolvedApprovals > 0
                 ? 'canvas-chip canvas-chip--warn'
                 : 'canvas-chip canvas-chip--ok';
+          } else if (widget.source === 'usage-summary') {
+            const resolvedUsage =
+              initialProjection?.usageOverview ?? usageOverview;
+            const alertTone = summarizeUsageAlertTone(resolvedUsage);
+            const alertLabel =
+              alertTone === 'danger'
+                ? t('shell.plugins.widgetUsageStatusDanger')
+                : alertTone === 'warn'
+                  ? t('shell.plugins.widgetUsageStatusWarn')
+                  : t('shell.plugins.widgetUsageStatusOk');
+            metricValue = loadingUsage
+              ? t('shell.plugins.widgetLoading')
+              : resolvedUsage
+                ? t('shell.plugins.widgetUsageTokens', {
+                    tokens: formatTokensCompact(
+                      resolvedUsage.totals.totalTokens,
+                    ),
+                  })
+                : t('shell.plugins.widgetUsageEmpty');
+            metricMeta = resolvedUsage
+              ? resolvedUsage.byCost.estimatedSubscriptionUsd > 0
+                ? t('shell.plugins.widgetUsageMetaSub', {
+                    cost: formatUsd(resolvedUsage.byCost.totalKnownUsd),
+                    status: alertLabel,
+                  })
+                : t('shell.plugins.widgetUsageMeta', {
+                    cost: formatUsd(resolvedUsage.byCost.totalKnownUsd),
+                    status: alertLabel,
+                  })
+              : t('shell.plugins.widgetUsageEmpty');
+            toneClass =
+              alertTone === 'danger'
+                ? 'canvas-chip canvas-chip--danger'
+                : alertTone === 'warn'
+                  ? 'canvas-chip canvas-chip--warn'
+                  : 'canvas-chip canvas-chip--ok';
           } else {
             metricValue = loadingDelegations
               ? t('shell.plugins.widgetLoading')

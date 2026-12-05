@@ -210,8 +210,10 @@ test('ActivityRegistry built-in domain helpers protect built-in slots from overr
     'orchestrate',
     'nodes',
     'extensions',
+    'usage',
   ]);
   assert.equal(isBuiltInActivityId('extensions'), true);
+  assert.equal(isBuiltInActivityId('usage'), true);
   assert.equal(isBuiltInActivityId('team-runbook'), false);
   const registry = createActivityRegistry();
   assert.equal(registry.unregister('extensions'), false);
