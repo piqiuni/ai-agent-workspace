@@ -298,14 +298,14 @@ test('the shipped UI keeps one Settings entry and no duplicate approval icon', a
       'the deduplicated Header omits Settings on mobile in favor of MobileTabBar',
     );
     assert.equal(
-      await mobilePage.locator('.mobile-tab-bar [title="Settings"]:visible').count(),
+      await mobilePage.locator('.mobile-tab-bar [data-mobile-tab="more"]:visible').count(),
       1,
-      'the phone bottom tab bar keeps Settings reachable',
+      'the phone bottom tab bar exposes the More drawer trigger for Settings & extra domains',
     );
     assert.equal(
       await mobilePage.locator('[title="Settings"]:visible').count(),
-      1,
-      'only one Settings entry may be visible at a time',
+      0,
+      'Settings is tucked into MobileMoreSheet on phone until opened',
     );
     assert.equal(
       await mobilePage.evaluate(() => document.documentElement.scrollWidth <= innerWidth),

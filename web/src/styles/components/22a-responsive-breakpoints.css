@@ -99,9 +99,9 @@
 
   /* Permissions stay reachable on phones; the menu carries the full labels. */
   .composer-tools .composer-chip--permission {
-    width: 34px;
-    min-width: 34px;
-    height: 26px;
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
     padding: 0;
     justify-content: center;
   }
@@ -204,14 +204,16 @@ body {
   }
 
   .mobile-menu {
-    width: 34px;
-    height: 34px;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
   }
 }
 
 /* Must follow the font presets: the mobile input needs 16px so iOS does not
    zoom the transcript when the composer takes focus. */
-@media (max-width: 639px) {
+@media (max-width: 767px) {
   .composer-input {
     font-size: 16px;
   }
@@ -427,10 +429,6 @@ body {
   }
 
   .inspector-switch {
-    padding: 1px;
-  }
-
-  .inspector-switch__button {
-    width: 24px;
+    padding: 0;
   }
 }

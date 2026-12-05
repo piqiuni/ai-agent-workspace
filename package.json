@@ -50,6 +50,7 @@
     "smoke:acp-ssh": "npm run build:server && node scripts/smoke-acp-ssh.mjs",
     "smoke:workspace-tabs": "npm run build && node scripts/smoke-workspace-tabs.mjs",
     "smoke:long-transcript": "npm run build:web && node scripts/smoke-long-transcript.mjs",
+    "smoke:mobile": "npm run build && node scripts/smoke-mobile-usability.mjs",
     "acceptance:windows-install": "node scripts/windows-install-acceptance.mjs",
     "test:windows-install-acceptance": "node --test scripts/windows-install-acceptance.test.mjs",
     "acceptance:tauri-lifecycle": "node scripts/tauri-lifecycle-acceptance.mjs",
