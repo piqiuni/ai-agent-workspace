@@ -1,0 +1,193 @@
+/* VS Code-inspired syntax & code block theme tokens (imported by theme.css).
+ * Supports 5 classic themes: dark-plus, github-dark, one-dark, monokai, github-light.
+ * When data-code-theme is unset, surfaces inherit --surface-code so light/dark snapshots stay matched.
+ */
+
+:root {
+  --code-bg: var(--surface-code);
+  --code-head-bg: var(--surface-code-head);
+  --code-border: var(--line);
+  --code-fg: #d4d4d4;
+  --code-gutter-fg: #6e7681;
+  --code-gutter-border: rgba(255, 255, 255, 0.08);
+  --code-whitespace-fg: rgba(212, 212, 212, 0.34);
+  --code-tok-keyword: #569cd6;
+  --code-tok-control: #c586c0;
+  --code-tok-string: #ce9178;
+  --code-tok-number: #b5cea8;
+  --code-tok-comment: #6a9955;
+  --code-tok-function: #dcdcaa;
+  --code-tok-type: #4ec9b0;
+  --code-tok-operator: #d4d4d4;
+  --code-diff-add-bg: rgba(78, 178, 101, 0.14);
+  --code-diff-add-fg: #89d185;
+  --code-diff-del-bg: rgba(244, 71, 71, 0.14);
+  --code-diff-del-fg: #f48771;
+  --code-diff-hunk-bg: rgba(86, 156, 214, 0.12);
+  --code-diff-hunk-fg: #75beff;
+
+  --code-swatch-dark-plus-1: #1e1e1e;
+  --code-swatch-dark-plus-2: #569cd6;
+  --code-swatch-dark-plus-3: #ce9178;
+  --code-swatch-github-dark-1: #0d1117;
+  --code-swatch-github-dark-2: #ff7b72;
+  --code-swatch-github-dark-3: #79c0ff;
+  --code-swatch-one-dark-1: #282c34;
+  --code-swatch-one-dark-2: #c678dd;
+  --code-swatch-one-dark-3: #98c379;
+  --code-swatch-monokai-1: #272822;
+  --code-swatch-monokai-2: #f92672;
+  --code-swatch-monokai-3: #e6db74;
+  --code-swatch-github-light-1: #f6f8fa;
+  --code-swatch-github-light-2: #cf222e;
+  --code-swatch-github-light-3: #0550ae;
+}
+
+:root[data-theme="light"]:not([data-code-theme]) {
+  --code-bg: var(--surface-code);
+  --code-head-bg: var(--surface-code-head);
+  --code-border: var(--line);
+  --code-fg: #24292f;
+  --code-gutter-fg: #6e7781;
+  --code-gutter-border: rgba(31, 35, 40, 0.1);
+  --code-whitespace-fg: rgba(36, 41, 47, 0.32);
+  --code-tok-keyword: #cf222e;
+  --code-tok-control: #8250df;
+  --code-tok-string: #0a3069;
+  --code-tok-number: #0550ae;
+  --code-tok-comment: #6e7781;
+  --code-tok-function: #8250df;
+  --code-tok-type: #953800;
+  --code-tok-operator: #24292f;
+  --code-diff-add-bg: rgba(46, 160, 67, 0.12);
+  --code-diff-add-fg: #116329;
+  --code-diff-del-bg: rgba(248, 81, 73, 0.12);
+  --code-diff-del-fg: #82071e;
+  --code-diff-hunk-bg: rgba(9, 105, 218, 0.1);
+  --code-diff-hunk-fg: #0550ae;
+}
+
+/* 1. VS Code Dark+ */
+:root[data-code-theme="dark-plus"] {
+  --code-bg: #1e1e1e;
+  --code-head-bg: #252526;
+  --code-border: rgba(255, 255, 255, 0.1);
+  --code-fg: #d4d4d4;
+  --code-gutter-fg: #858585;
+  --code-gutter-border: rgba(255, 255, 255, 0.08);
+  --code-whitespace-fg: rgba(212, 212, 212, 0.36);
+  --code-tok-keyword: #569cd6;
+  --code-tok-control: #c586c0;
+  --code-tok-string: #ce9178;
+  --code-tok-number: #b5cea8;
+  --code-tok-comment: #6a9955;
+  --code-tok-function: #dcdcaa;
+  --code-tok-type: #4ec9b0;
+  --code-tok-operator: #d4d4d4;
+  --code-diff-add-bg: rgba(78, 178, 101, 0.16);
+  --code-diff-add-fg: #89d185;
+  --code-diff-del-bg: rgba(244, 71, 71, 0.16);
+  --code-diff-del-fg: #f48771;
+  --code-diff-hunk-bg: rgba(86, 156, 214, 0.14);
+  --code-diff-hunk-fg: #75beff;
+}
+
+/* 2. GitHub Dark */
+:root[data-code-theme="github-dark"] {
+  --code-bg: #0d1117;
+  --code-head-bg: #161b22;
+  --code-border: rgba(240, 246, 252, 0.12);
+  --code-fg: #e6edf3;
+  --code-gutter-fg: #6e7681;
+  --code-gutter-border: rgba(240, 246, 252, 0.09);
+  --code-whitespace-fg: rgba(230, 237, 243, 0.34);
+  --code-tok-keyword: #ff7b72;
+  --code-tok-control: #ff7b72;
+  --code-tok-string: #a5d6ff;
+  --code-tok-number: #79c0ff;
+  --code-tok-comment: #8b949e;
+  --code-tok-function: #d2a8ff;
+  --code-tok-type: #ffa657;
+  --code-tok-operator: #79c0ff;
+  --code-diff-add-bg: rgba(46, 160, 67, 0.18);
+  --code-diff-add-fg: #7ee787;
+  --code-diff-del-bg: rgba(248, 81, 73, 0.18);
+  --code-diff-del-fg: #ffa198;
+  --code-diff-hunk-bg: rgba(56, 139, 253, 0.15);
+  --code-diff-hunk-fg: #79c0ff;
+}
+
+/* 3. One Dark Pro */
+:root[data-code-theme="one-dark"] {
+  --code-bg: #282c34;
+  --code-head-bg: #21252b;
+  --code-border: rgba(255, 255, 255, 0.1);
+  --code-fg: #abb2bf;
+  --code-gutter-fg: #636d83;
+  --code-gutter-border: rgba(255, 255, 255, 0.08);
+  --code-whitespace-fg: rgba(171, 178, 191, 0.36);
+  --code-tok-keyword: #c678dd;
+  --code-tok-control: #c678dd;
+  --code-tok-string: #98c379;
+  --code-tok-number: #d19a66;
+  --code-tok-comment: #7f848e;
+  --code-tok-function: #61afef;
+  --code-tok-type: #e5c07b;
+  --code-tok-operator: #56b6c2;
+  --code-diff-add-bg: rgba(152, 195, 121, 0.16);
+  --code-diff-add-fg: #98c379;
+  --code-diff-del-bg: rgba(224, 108, 117, 0.16);
+  --code-diff-del-fg: #e06c75;
+  --code-diff-hunk-bg: rgba(97, 175, 239, 0.15);
+  --code-diff-hunk-fg: #61afef;
+}
+
+/* 4. Monokai */
+:root[data-code-theme="monokai"] {
+  --code-bg: #272822;
+  --code-head-bg: #1e1f1c;
+  --code-border: rgba(255, 255, 255, 0.1);
+  --code-fg: #f8f8f2;
+  --code-gutter-fg: #90908a;
+  --code-gutter-border: rgba(255, 255, 255, 0.08);
+  --code-whitespace-fg: rgba(248, 248, 242, 0.34);
+  --code-tok-keyword: #f92672;
+  --code-tok-control: #f92672;
+  --code-tok-string: #e6db74;
+  --code-tok-number: #ae81ff;
+  --code-tok-comment: #75715e;
+  --code-tok-function: #a6e22e;
+  --code-tok-type: #66d9ef;
+  --code-tok-operator: #f92672;
+  --code-diff-add-bg: rgba(166, 226, 46, 0.15);
+  --code-diff-add-fg: #a6e22e;
+  --code-diff-del-bg: rgba(249, 38, 114, 0.16);
+  --code-diff-del-fg: #ff6b9d;
+  --code-diff-hunk-bg: rgba(102, 217, 239, 0.14);
+  --code-diff-hunk-fg: #66d9ef;
+}
+
+/* 5. GitHub Light */
+:root[data-code-theme="github-light"] {
+  --code-bg: #f6f8fa;
+  --code-head-bg: #eaeef2;
+  --code-border: rgba(31, 35, 40, 0.14);
+  --code-fg: #24292f;
+  --code-gutter-fg: #6e7781;
+  --code-gutter-border: rgba(31, 35, 40, 0.1);
+  --code-whitespace-fg: rgba(36, 41, 47, 0.34);
+  --code-tok-keyword: #cf222e;
+  --code-tok-control: #8250df;
+  --code-tok-string: #0a3069;
+  --code-tok-number: #0550ae;
+  --code-tok-comment: #6e7781;
+  --code-tok-function: #8250df;
+  --code-tok-type: #953800;
+  --code-tok-operator: #24292f;
+  --code-diff-add-bg: rgba(46, 160, 67, 0.14);
+  --code-diff-add-fg: #116329;
+  --code-diff-del-bg: rgba(248, 81, 73, 0.14);
+  --code-diff-del-fg: #82071e;
+  --code-diff-hunk-bg: rgba(9, 105, 218, 0.11);
+  --code-diff-hunk-fg: #0550ae;
+}

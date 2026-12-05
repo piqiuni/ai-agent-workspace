@@ -1,21 +1,16 @@
-import { Check, Code2, Palette, RotateCcw, Type } from 'lucide-react';
+import { Check, Palette, RotateCcw, Type } from 'lucide-react';
 import {
-  CODE_FONT_PRESETS,
-  CODE_FONT_SIZE_MAX,
-  CODE_FONT_SIZE_MIN,
-  CODE_LINE_HEIGHT_MAX,
-  CODE_LINE_HEIGHT_MIN,
   FONT_PRESETS,
   THEME_SKINS,
   UI_FONT_PRESETS,
   UI_FONT_SIZE_MAX,
   UI_FONT_SIZE_MIN,
   uiScalePercent,
-  type CodeFontPreset,
   type ThemeSkin,
   type UiFontPreset,
 } from '../../lib/prefs';
 import type { SettingsPanelProps } from './view';
+import { CodeDisplaySettingsCard } from './CodeDisplaySettingsCard';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 import type { MessageKey } from '../../i18n/types';
@@ -50,21 +45,6 @@ const UI_FONT_LABELS: Record<UiFontPreset, MessageKey> = {
   'noto-sans': 'settings.general.uiFontNoto',
   custom: 'settings.general.uiFontCustom',
 };
-
-const CODE_FONT_LABELS: Record<CodeFontPreset, MessageKey> = {
-  cascadia: 'settings.general.codeFontCascadia',
-  jetbrains: 'settings.general.codeFontJetbrains',
-  fira: 'settings.general.codeFontFira',
-  consolas: 'settings.general.codeFontConsolas',
-  'system-mono': 'settings.general.codeFontSystem',
-};
-
-const CODE_PREVIEW_SAMPLE = [
-  'export async function connectHost(target: string, port = 22) {',
-  '\tconst endpoint = `ssh://${target}:${port}/codex-app-server`;',
-  '\treturn { ok: true, endpoint, latencyMs: 14 };',
-  '}',
-].join('\n');
 
 export function AppearanceControls({ snapshot, actions }: SettingsPanelProps) {
   const { t } = useT();
@@ -192,115 +172,10 @@ export function AppearanceControls({ snapshot, actions }: SettingsPanelProps) {
         ) : null}
       </div>
 
-      <div className="appearance-card">
-        <div className="appearance-card-head">
-          <Code2 size={14} aria-hidden="true" />
-          <span className="appearance-card-title">{t('settings.general.codeHeading')}</span>
-          <span className="chip">{`${snapshot.codeDisplay.size}px / ${snapshot.codeDisplay.lineHeight.toFixed(2)}`}</span>
-        </div>
-
-        <div className="settings-pref-row">
-          <label className="settings-pref-label" htmlFor="settings-code-font">
-            {t('settings.general.codeFont')}
-          </label>
-          <select
-            id="settings-code-font"
-            className="settings-select"
-            value={snapshot.codeDisplay.font}
-            onChange={(event) =>
-              actions.setCodeDisplay({ font: event.target.value as CodeFontPreset })
-            }
-          >
-            {CODE_FONT_PRESETS.map((preset) => (
-              <option key={preset} value={preset}>
-                {t(CODE_FONT_LABELS[preset])}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="settings-slider-row">
-          <label className="settings-pref-label" htmlFor="settings-code-size">
-            {t('settings.general.codeSize')}
-          </label>
-          <input
-            id="settings-code-size"
-            className="settings-range"
-            type="range"
-            min={CODE_FONT_SIZE_MIN}
-            max={CODE_FONT_SIZE_MAX}
-            step={1}
-            value={snapshot.codeDisplay.size}
-            aria-label={t('settings.general.codeSize')}
-            onChange={(event) => actions.setCodeDisplay({ size: Number(event.target.value) })}
-          />
-          <span className="settings-range-value">{`${snapshot.codeDisplay.size}px`}</span>
-        </div>
-
-        <div className="settings-slider-row">
-          <label className="settings-pref-label" htmlFor="settings-code-line-height">
-            {t('settings.general.codeLineHeight')}
-          </label>
-          <input
-            id="settings-code-line-height"
-            className="settings-range"
-            type="range"
-            min={CODE_LINE_HEIGHT_MIN}
-            max={CODE_LINE_HEIGHT_MAX}
-            step={0.05}
-            value={snapshot.codeDisplay.lineHeight}
-            aria-label={t('settings.general.codeLineHeight')}
-            onChange={(event) =>
-              actions.setCodeDisplay({ lineHeight: Number(event.target.value) })
-            }
-          />
-          <span className="settings-range-value">
-            {snapshot.codeDisplay.lineHeight.toFixed(2)}
-          </span>
-        </div>
-
-        <div className="settings-pref-row">
-          <span className="settings-pref-label">{t('settings.general.codeTabSize')}</span>
-          <div className="segmented">
-            {([2, 4] as const).map((spaces) => (
-              <button
-                type="button"
-                key={spaces}
-                className={`segment${
-                  snapshot.codeDisplay.tabSize === spaces ? ' segment--active' : ''
-                }`}
-                aria-pressed={snapshot.codeDisplay.tabSize === spaces}
-                onClick={() => actions.setCodeDisplay({ tabSize: spaces })}
-              >
-                {t('settings.general.codeSpaces', { count: spaces })}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="settings-pref-row">
-          <span className="settings-pref-label">{t('settings.general.codeWrap')}</span>
-          <span className="settings-pref-state">
-            {snapshot.codeDisplay.wrap ? t('settings.general.on') : t('settings.general.off')}
-          </span>
-          <button
-            type="button"
-            className={`toggle${snapshot.codeDisplay.wrap ? ' is-on' : ''}`}
-            aria-pressed={snapshot.codeDisplay.wrap}
-            aria-label={t('settings.general.codeWrap')}
-            onClick={() => actions.setCodeDisplay({ wrap: !snapshot.codeDisplay.wrap })}
-          >
-            <span className="toggle-knob" aria-hidden="true" />
-          </button>
-        </div>
-
-        <div className="settings-code-preview-box">
-          <span className="settings-code-preview-label">{t('settings.general.codePreview')}</span>
-          <pre className="settings-code-preview">
-            <code>{CODE_PREVIEW_SAMPLE}</code>
-          </pre>
-        </div>
-      </div>
+      <CodeDisplaySettingsCard
+        codeDisplay={snapshot.codeDisplay}
+        onChange={actions.setCodeDisplay}
+      />
     </div>
   );
 }

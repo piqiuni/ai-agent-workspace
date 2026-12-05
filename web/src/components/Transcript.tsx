@@ -4,6 +4,7 @@ import type { TranscriptStore, TurnView } from '../lib/transcriptStore';
 import { ApprovalRow, TranscriptItem } from './TranscriptItem';
 import { EmptyState } from './ui';
 import { useT } from '../i18n/store';
+import { DEFAULT_TRANSCRIPT_TURN_WINDOW, MEMORY_TRIM_EVENT } from '../lib/transcriptWindow';
 import { useTranscriptWindow } from '../views/console/useTranscriptWindow';
 
 const TRANSCRIPT_PAGE_ROWS = 80;
@@ -55,7 +56,21 @@ export function Transcript({
   };
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const followBottom = useRef(true);
-  const window = useTranscriptWindow(structure, TRANSCRIPT_PAGE_ROWS);
+  const window = useTranscriptWindow(
+    structure,
+    TRANSCRIPT_PAGE_ROWS,
+    DEFAULT_TRANSCRIPT_TURN_WINDOW,
+  );
+
+  useEffect(() => {
+    if (typeof globalThis.window === 'undefined') return;
+    const onTrimMemory = () => {
+      setExpandedTurns((current) => (current.size > 0 ? new Set() : current));
+      setCollapsedTools((current) => (current.size > 0 ? new Set() : current));
+    };
+    globalThis.window.addEventListener(MEMORY_TRIM_EVENT, onTrimMemory);
+    return () => globalThis.window.removeEventListener(MEMORY_TRIM_EVENT, onTrimMemory);
+  }, []);
   const eagerMediaIds = new Set(
     window.rows
       .filter((_, index) => window.start + index >= window.total - EAGER_MEDIA_ROWS)
@@ -149,7 +164,7 @@ export function Transcript({
       >
         <div className="transcript-body">
         {window.hiddenOlder > 0 ? (
-          <div className="transcript-window-bar">
+          <div className="transcript-window-bar" data-hidden-turns={window.hiddenOlderTurns}>
             <button
               type="button"
               className="show-more"

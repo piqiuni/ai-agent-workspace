@@ -20,6 +20,8 @@ import {
   sessionProviderFor,
 } from '../lib/sessionStream';
 import { summarizeSessionIndexWarnings } from '../lib/sessionIndexWarnings';
+import { useGlobalCodexShortcuts } from '../lib/shortcuts';
+import { CommandPalette } from '../components/CommandPalette';
 import { Rail } from '../components/Rail';
 import { WindowControls } from '../components/WindowControls';
 import { WorkspaceHistoryMenu } from '../components/WorkspaceHistoryMenu';
@@ -111,7 +113,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     startResize, showInspector, openMedia,
   } = useWorkbenchPanels();
   const { drawerOpen, setDrawerOpen, railCollapsed, setRailCollapsed, compactHeader } =
-    useConsoleNavigation({ onNarrowArtifact: () => setArtifactOpen(false) });
+    useConsoleNavigation({
+      onNarrowArtifact: () => setArtifactOpen(false),
+      enableCtrlKSearch: false,
+    });
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const {
     sessionsByHost, knownSessionsByHost, setSessionsByHost, setKnownSessionsByHost,
     projectsByHost, logicalProjects, setLogicalProjects, sessionsLoading, sessionsLoaded,
@@ -420,6 +426,53 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const openSwarmInspector = () => { setPanelMode('worker'); setArtifactOpen(true); };
   const openInbox = () => { setDrawerOpen(false); setInboxOpen(true); };
   const openSettings = () => { setDrawerOpen(false); setSettingsOpen(true); };
+  const toggleRail = () => {
+    if (compactHeader || window.matchMedia('(max-width: 1023px)').matches) {
+      setDrawerOpen((value) => !value);
+    } else {
+      setRailCollapsed((value) => !value);
+    }
+  };
+  const toggleTerminalPanel = () => {
+    setActiveActivity('sessions');
+    if (activeTab?.kind === 'terminal') {
+      const agentTab = workspaceTabs.tabs.find((entry) => entry.tab.kind === 'agent' && !entry.dormant);
+      if (agentTab) {
+        selectWorkspaceTab(agentTab.tab.id);
+        return;
+      }
+    }
+    openTerminalTab();
+  };
+  const interruptActiveTurn = () => {
+    if (!selectedHostId || !selectedSessionId || !activeTurn) return;
+    if (provider === 'agy' && selectedAgyId) {
+      void api.agyInterrupt(selectedHostId, selectedAgyId).catch(() => undefined);
+    } else {
+      void api.interrupt(selectedHostId, selectedSessionId, activeTurn.id).catch(() => undefined);
+    }
+  };
+
+  useGlobalCodexShortcuts({
+    modalOpen: modalOpen || commandPaletteOpen,
+    domainCount: activities.length,
+    runningTurn: Boolean(activeTurn && selectedHostId && selectedSessionId),
+    splitHandledInternally: activeActivity === 'sessions',
+    onToggleCommandPalette: () => setCommandPaletteOpen((open) => !open),
+    onNewSession: openNewSession,
+    onToggleRail: toggleRail,
+    onToggleTerminal: toggleTerminalPanel,
+    onToggleSplit: () => {
+      setActiveActivity('sessions');
+      if (splitPane.canSplit) splitPane.toggleSplit();
+    },
+    onOpenSettings: openSettings,
+    onSelectDomain: (index) => {
+      const target = activities[index];
+      if (target) setActiveActivity(target.id);
+    },
+    onInterruptTurn: interruptActiveTurn,
+  });
   const activeRegistration = activities.find((entry) => entry.id === activeActivity) ?? null;
   const canvasTitle = activeRegistration?.labelKey ? t(activeRegistration.labelKey) : activeRegistration?.label ?? String(activeActivity);
   const canvasSubtitle = activeRegistration?.descriptionKey ? t(activeRegistration.descriptionKey) : activeRegistration?.description ?? '';
@@ -638,7 +691,26 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       sessionsSurface={sessionsSurface} activeCanvas={activeCanvas}
       canvasTitle={canvasTitle} canvasSubtitle={canvasSubtitle}
       windowControls={<WindowControls />}
-      overlays={<ConsoleDialogsHost {...dialogsHostProps} />}
+      overlays={
+        <>
+          <ConsoleDialogsHost {...dialogsHostProps} />
+          <CommandPalette
+            open={commandPaletteOpen}
+            onClose={() => setCommandPaletteOpen(false)}
+            activities={activities}
+            activeActivity={activeActivity}
+            hosts={hosts}
+            sessionsByHost={tabSessionsByHost}
+            onSelectActivity={setActiveActivity}
+            onSelectSession={selectSession}
+            onNewSession={openNewSession}
+            onToggleRail={toggleRail}
+            onOpenTerminal={toggleTerminalPanel}
+            onToggleSplit={splitPane.canSplit ? splitPane.toggleSplit : undefined}
+            onOpenSettings={openSettings}
+          />
+        </>
+      }
     />
   );
 }

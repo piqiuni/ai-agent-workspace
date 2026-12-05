@@ -128,6 +128,7 @@ test('global scale, UI font, code display, and 5 theme skins persist and apply C
       tabSize: 4,
     });
     assert.deepEqual(nextCode, {
+      ...DEFAULT_CODE_DISPLAY,
       font: 'jetbrains',
       size: 16,
       lineHeight: 1.7,

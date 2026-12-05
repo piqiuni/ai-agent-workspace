@@ -1,8 +1,128 @@
 import { Fragment, type ReactNode } from 'react';
+import type { CodeWhitespaceMode } from './prefs';
 
 const SAFE_LINK = /^(https?:\/\/|mailto:|\/|#)/i;
 const LOCAL_FILE =
   /^(?:[A-Za-z]:[\\/]|\/(?:home|homes|tmp|root|Users|mnt|opt|var|srv|Volumes)\/|~\/)/;
+
+const CODE_TOKEN_RE =
+  /(\/\/.*$|#.*$|`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:export|import|from|async|await|function|const|let|var|class|interface|type|return|if|else|for|while|switch|case|break|def|lambda|with|as|pass|yield|pub|fn|struct|enum|impl|match|mut|None|True|False|true|false|null|undefined)\b|\b(?:Promise|Record|string|number|boolean|void|int|float|str|bool|dict|list|Result|Option|Vec|String)\b|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*(?=\s*\()|(?:===|!==|=>|->|>=|<=|\?\?|\|\||&&))/;
+
+const CONTROL_KEYWORDS = new Set([
+  'return', 'if', 'else', 'for', 'while', 'switch', 'case', 'break',
+  'import', 'export', 'from', 'await', 'yield', 'with', 'as', 'match', 'pass',
+]);
+
+const TYPE_KEYWORDS = new Set([
+  'Promise', 'Record', 'string', 'number', 'boolean', 'void',
+  'int', 'float', 'str', 'bool', 'dict', 'list', 'Result', 'Option', 'Vec', 'String',
+]);
+
+function renderWhitespaceChunk(text: string, mode: CodeWhitespaceMode, keyBase: string): ReactNode {
+  if (mode === 'none' || (!text.includes(' ') && !text.includes('\t'))) return text;
+  const nodes: ReactNode[] = [];
+  const markerClass =
+    mode === 'selection' ? 'code-ws-marker code-ws-marker--selection' : 'code-ws-marker';
+  let buffer = '';
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === ' ' || ch === '\t') {
+      if (buffer) {
+        nodes.push(buffer);
+        buffer = '';
+      }
+      nodes.push(
+        <span className={markerClass} key={`${keyBase}-ws-${i}`}>
+          {ch === '\t' ? '→\t' : '·'}
+        </span>,
+      );
+    } else {
+      buffer += ch;
+    }
+  }
+  if (buffer) nodes.push(buffer);
+  return nodes;
+}
+
+function tokenizeCodeLine(
+  line: string,
+  language: string,
+  whitespace: CodeWhitespaceMode,
+  keyBase: string,
+): ReactNode {
+  if (!line) return ' ';
+  const lang = language.toLowerCase();
+  if (lang === 'diff' || lang === 'patch') {
+    return renderWhitespaceChunk(line, whitespace, keyBase);
+  }
+  const nodes: ReactNode[] = [];
+  let rest = line;
+  let tokenIndex = 0;
+  while (rest.length > 0) {
+    const match = CODE_TOKEN_RE.exec(rest);
+    if (!match || match.index === undefined) {
+      nodes.push(renderWhitespaceChunk(rest, whitespace, `${keyBase}-tail-${tokenIndex}`));
+      break;
+    }
+    if (match.index > 0) {
+      nodes.push(
+        renderWhitespaceChunk(rest.slice(0, match.index), whitespace, `${keyBase}-gap-${tokenIndex}`),
+      );
+    }
+    const token = match[0];
+    let cls = 'code-tok-kw';
+    if (token.startsWith('//') || (token.startsWith('#') && lang !== 'css')) {
+      cls = 'code-tok-cmt';
+    } else if (token.startsWith('"') || token.startsWith("'") || token.startsWith('`')) {
+      cls = 'code-tok-str';
+    } else if (/^\d/.test(token)) {
+      cls = 'code-tok-num';
+    } else if (/^(?:===|!==|=>|->|>=|<=|\?\?|\|\||&&)$/.test(token)) {
+      cls = 'code-tok-op';
+    } else if (TYPE_KEYWORDS.has(token)) {
+      cls = 'code-tok-type';
+    } else if (CONTROL_KEYWORDS.has(token)) {
+      cls = 'code-tok-ctrl';
+    } else if (
+      !/^(?:export|import|from|async|await|function|const|let|var|class|interface|type|return|if|else|for|while|switch|case|break|def|lambda|with|as|pass|yield|pub|fn|struct|enum|impl|match|mut|None|True|False|true|false|null|undefined)$/.test(
+        token,
+      )
+    ) {
+      cls = 'code-tok-fn';
+    }
+    nodes.push(
+      <span className={cls} key={`${keyBase}-tok-${tokenIndex}`}>
+        {renderWhitespaceChunk(token, whitespace, `${keyBase}-tok-${tokenIndex}`)}
+      </span>,
+    );
+    rest = rest.slice(match.index + token.length);
+    tokenIndex += 1;
+  }
+  return nodes;
+}
+
+/** Render syntax-highlighted code lines compatible with VS Code theme tokens & CSS line numbers. */
+export function renderHighlightedCodeLines(
+  lines: readonly string[],
+  language = '',
+  keyBase = 'code',
+  whitespace: CodeWhitespaceMode = 'none',
+): ReactNode[] {
+  const isDiff = language.toLowerCase() === 'diff' || language.toLowerCase() === 'patch';
+  return lines.map((line, lineIndex) => {
+    let extra = '';
+    if (isDiff) {
+      if (line.startsWith('+') && !line.startsWith('+++')) extra = ' code-line--add';
+      else if (line.startsWith('-') && !line.startsWith('---')) extra = ' code-line--del';
+      else if (line.startsWith('@@')) extra = ' code-line--hunk';
+    }
+    return (
+      <span className={`code-line${extra}`} key={`${keyBase}-l-${lineIndex}`}>
+        <span>{tokenizeCodeLine(line, language, whitespace, `${keyBase}-l-${lineIndex}`)}</span>
+      </span>
+    );
+  });
+}
 
 function localPathOf(url: string): string | null {
   const raw = url
@@ -125,9 +245,15 @@ export function renderMarkdown(
       }
       if (index < lines.length) index += 1;
       blocks.push(
-        <div className="md-fence" key={`${keyBase}-fence-${index}`}>
+        <div
+          className="md-fence"
+          data-code-lang={language || 'plain'}
+          key={`${keyBase}-fence-${index}`}
+        >
           {language ? <div className="md-fence-lang">{language}</div> : null}
-          <pre><code>{body.join('\n')}</code></pre>
+          <pre>
+            <code>{renderHighlightedCodeLines(body, language, `${keyBase}-fence-${index}`)}</code>
+          </pre>
         </div>,
       );
       continue;
