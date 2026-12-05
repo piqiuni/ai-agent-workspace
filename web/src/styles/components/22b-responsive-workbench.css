@@ -528,3 +528,22 @@
     height: 40px;
   }
 }
+
+/* High-DPI hairline contrast & narrow empty-state containment (Issue #88). */
+@media (min-resolution: 1.25dppx) {
+  .workspace-header,
+  .workspace-tabs,
+  .activity-bar {
+    border-color: var(--line);
+  }
+}
+
+@media (max-width: 639px) {
+  .workbench-empty {
+    padding-inline: 10px;
+  }
+
+  .rail-list .empty-state {
+    padding: 16px 8px;
+  }
+}

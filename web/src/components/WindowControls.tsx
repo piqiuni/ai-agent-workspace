@@ -128,13 +128,15 @@ export function WindowControlsView({
         onDoubleClick={stopDoubleClickPropagation}
       >
         <svg
-          className="window-controls__icon"
+          className="window-controls__icon window-controls__icon--crisp"
           viewBox="0 0 10 10"
           width="10"
           height="10"
+          shapeRendering="crispEdges"
+          focusable="false"
           aria-hidden="true"
         >
-          <line x1="1" y1="5" x2="9" y2="5" />
+          <line x1="1" y1="5.5" x2="9" y2="5.5" vectorEffect="non-scaling-stroke" />
         </svg>
       </button>
       <button
@@ -151,24 +153,28 @@ export function WindowControlsView({
       >
         {maximized ? (
           <svg
-            className="window-controls__icon"
+            className="window-controls__icon window-controls__icon--crisp"
             viewBox="0 0 10 10"
             width="10"
             height="10"
+            shapeRendering="crispEdges"
+            focusable="false"
             aria-hidden="true"
           >
-            <path d="M3 1.5h5.5V7" />
-            <rect x="1.5" y="3" width="5.5" height="5.5" rx="0.5" />
+            <path d="M3.5 1.5h5v5" vectorEffect="non-scaling-stroke" />
+            <rect x="1.5" y="3.5" width="5" height="5" vectorEffect="non-scaling-stroke" />
           </svg>
         ) : (
           <svg
-            className="window-controls__icon"
+            className="window-controls__icon window-controls__icon--crisp"
             viewBox="0 0 10 10"
             width="10"
             height="10"
+            shapeRendering="crispEdges"
+            focusable="false"
             aria-hidden="true"
           >
-            <rect x="1.5" y="1.5" width="7" height="7" rx="0.5" />
+            <rect x="1.5" y="1.5" width="7" height="7" vectorEffect="non-scaling-stroke" />
           </svg>
         )}
       </button>
@@ -183,13 +189,15 @@ export function WindowControlsView({
         onDoubleClick={stopDoubleClickPropagation}
       >
         <svg
-          className="window-controls__icon"
+          className="window-controls__icon window-controls__icon--diagonal"
           viewBox="0 0 10 10"
           width="10"
           height="10"
+          shapeRendering="geometricPrecision"
+          focusable="false"
           aria-hidden="true"
         >
-          <path d="M1.5 1.5L8.5 8.5M8.5 1.5L1.5 8.5" />
+          <path d="M1.5 1.5L8.5 8.5M8.5 1.5L1.5 8.5" vectorEffect="non-scaling-stroke" />
         </svg>
       </button>
     </div>

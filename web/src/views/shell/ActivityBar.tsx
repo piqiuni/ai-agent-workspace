@@ -1,6 +1,125 @@
+import {
+  useEffect,
+  useRef,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { Inbox, Settings } from 'lucide-react';
 import { useT } from '../../i18n/store';
 import type { ActivityId, ActivityRegistration } from './activityRegistry';
+
+export type ActivityNavOrientation = 'vertical' | 'horizontal' | 'both';
+
+export interface ActivityShortcutInput {
+  key: string;
+  code?: string;
+  altKey?: boolean;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  shiftKey?: boolean;
+}
+
+const MAX_SHORTCUT_SLOTS = 9;
+
+/** Format standard Alt+1..Alt+9 shortcut hint for top-level Activity domains. */
+export function formatActivityShortcut(index: number): string | undefined {
+  if (!Number.isInteger(index) || index < 0 || index >= MAX_SHORTCUT_SLOTS) {
+    return undefined;
+  }
+  return `Alt+${index + 1}`;
+}
+
+/** Combine localized activity label with its keyboard shortcut hint for tooltip display. */
+export function formatActivityTooltip(label: string, shortcut?: string): string {
+  return shortcut ? `${label} (${shortcut})` : label;
+}
+
+/**
+ * Compute the next focus target index for roving keyboard navigation across
+ * Activity Bar buttons (ArrowUp/ArrowDown on desktop vertical bar,
+ * ArrowLeft/ArrowRight on horizontal/mobile bars, plus Home/End).
+ */
+export function computeActivityNavIndex(
+  currentIndex: number,
+  total: number,
+  key: string,
+  orientation: ActivityNavOrientation = 'vertical',
+): number | null {
+  if (total <= 0) return null;
+  const clamped = Math.min(total - 1, Math.max(0, currentIndex));
+
+  if (key === 'Home') return 0;
+  if (key === 'End') return total - 1;
+
+  const allowVertical = orientation === 'vertical' || orientation === 'both';
+  const allowHorizontal = orientation === 'horizontal' || orientation === 'both';
+
+  if (
+    (allowVertical && key === 'ArrowDown') ||
+    (allowHorizontal && key === 'ArrowRight')
+  ) {
+    return (clamped + 1) % total;
+  }
+  if (
+    (allowVertical && key === 'ArrowUp') ||
+    (allowHorizontal && key === 'ArrowLeft')
+  ) {
+    return (clamped - 1 + total) % total;
+  }
+  return null;
+}
+
+/** Resolve Alt+1..Alt+9 domain switching shortcut index (0-based). */
+export function resolveActivityShortcutIndex(
+  input: ActivityShortcutInput,
+  total: number,
+): number | null {
+  if (total <= 0) return null;
+  if (
+    input.altKey !== true ||
+    input.ctrlKey === true ||
+    input.metaKey === true ||
+    input.shiftKey === true
+  ) {
+    return null;
+  }
+
+  let slot: number | null = null;
+  if (/^[1-9]$/.test(input.key)) {
+    slot = Number(input.key) - 1;
+  } else if (input.code && /^Digit[1-9]$/.test(input.code)) {
+    slot = Number(input.code.slice(5)) - 1;
+  }
+
+  if (slot === null || slot < 0 || slot >= Math.min(total, MAX_SHORTCUT_SLOTS)) {
+    return null;
+  }
+  return slot;
+}
+
+function isEditableShortcutTarget(target: EventTarget | null): boolean {
+  if (!target || typeof target !== 'object') return false;
+  const el = target as {
+    tagName?: string;
+    isContentEditable?: boolean;
+    closest?: (selector: string) => unknown;
+  };
+  if (el.isContentEditable) return true;
+  const tag = (el.tagName ?? '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (typeof el.closest === 'function') {
+    return Boolean(el.closest('[contenteditable="true"], [contenteditable=""]'));
+  }
+  return false;
+}
+
+function hasBlockingModalOverlay(): boolean {
+  if (typeof document === 'undefined') return false;
+  return Boolean(
+    document.querySelector(
+      '.dialog-layer, .settings-layer, [role="dialog"][aria-modal="true"]',
+    ),
+  );
+}
 
 export interface ActivityBarProps {
   activities: readonly ActivityRegistration[];
@@ -31,6 +150,51 @@ export function ActivityBar({
   onOpenSettings,
 }: ActivityBarProps) {
   const { t } = useT();
+  const navRef = useRef<HTMLElement | null>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const activitiesRef = useRef(activities);
+  activitiesRef.current = activities;
+  const onSelectRef = useRef(onSelectActivity);
+  onSelectRef.current = onSelectActivity;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat) return;
+      if (isEditableShortcutTarget(event.target) || hasBlockingModalOverlay()) return;
+      const list = activitiesRef.current;
+      const slot = resolveActivityShortcutIndex(event, list.length);
+      if (slot === null) return;
+      const target = list[slot];
+      if (!target) return;
+      event.preventDefault();
+      onSelectRef.current(target.id);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const handleDomainKeyDown = (
+    index: number,
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+  ) => {
+    let orientation: ActivityNavOrientation = 'both';
+    if (typeof window !== 'undefined' && navRef.current) {
+      const direction = window.getComputedStyle(navRef.current).flexDirection;
+      if (direction === 'row' || direction === 'row-reverse') {
+        orientation = 'horizontal';
+      }
+    }
+    const nextIndex = computeActivityNavIndex(
+      index,
+      activities.length,
+      event.key,
+      orientation,
+    );
+    if (nextIndex === null) return;
+    event.preventDefault();
+    itemRefs.current[nextIndex]?.focus();
+  };
 
   return (
     <aside
@@ -39,27 +203,36 @@ export function ActivityBar({
       data-tauri-drag-region=""
     >
       <nav
+        ref={navRef}
         className="activity-bar__nav"
         aria-label={t('shell.activityBar.domains')}
         data-tauri-drag-region="false"
       >
-        {activities.map((item) => {
+        {activities.map((item, index) => {
           const Glyph = item.icon;
           const active = item.id === activeActivity;
           const label = item.labelKey
             ? t(item.labelKey)
             : item.label ?? String(item.id);
+          const shortcut = formatActivityShortcut(index);
+          const tooltip = formatActivityTooltip(label, shortcut);
           return (
             <button
+              ref={(node) => {
+                itemRefs.current[index] = node;
+              }}
               type="button"
               key={item.id}
               className={`activity-bar__item${active ? ' is-active' : ''}`}
               data-activity-id={item.id}
+              data-shortcut={shortcut}
               data-tauri-drag-region="false"
               aria-label={label}
               aria-current={active ? 'page' : undefined}
-              title={label}
+              aria-keyshortcuts={shortcut}
+              title={tooltip}
               onClick={() => onSelectActivity(item.id)}
+              onKeyDown={(event) => handleDomainKeyDown(index, event)}
             >
               <Glyph size={18} aria-hidden="true" />
             </button>

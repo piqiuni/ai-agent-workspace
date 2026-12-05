@@ -30,6 +30,7 @@
 }
 
 .window-controls__button {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -43,7 +44,8 @@
   color: var(--muted);
   transition:
     background-color var(--motion-fast),
-    color var(--motion-fast);
+    color var(--motion-fast),
+    box-shadow var(--motion-fast);
   -webkit-app-region: no-drag;
 }
 
@@ -57,6 +59,10 @@
   color: var(--accent-strong);
 }
 
+.window-controls__button:active .window-controls__icon {
+  transform: scale(0.92);
+}
+
 .window-controls__button--close:hover {
   background: var(--danger);
   color: var(--on-accent);
@@ -68,8 +74,17 @@
 }
 
 .window-controls__button:focus-visible {
+  z-index: 1;
   outline: 2px solid var(--focus);
   outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px var(--ring-focus);
+}
+
+.window-controls__button--close:focus-visible {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  outline-color: var(--danger);
+  box-shadow: inset 0 0 0 2px var(--danger-ring);
 }
 
 .window-controls__icon {
@@ -78,10 +93,39 @@
   height: 10px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.15;
+  stroke-width: 1;
   stroke-linecap: round;
   stroke-linejoin: round;
   pointer-events: none;
+  backface-visibility: hidden;
+  transition: transform var(--motion-fast);
+}
+
+.window-controls__icon--crisp {
+  shape-rendering: crispEdges;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+
+.window-controls__icon--diagonal {
+  shape-rendering: geometricPrecision;
+  stroke-width: 1.1;
+}
+
+@media (min-resolution: 1.25dppx) {
+  .window-controls__icon {
+    stroke-width: 1.05;
+  }
+}
+
+@media (min-resolution: 1.5dppx) {
+  .window-controls__icon--crisp {
+    stroke-width: 1;
+  }
+
+  .window-controls__icon--diagonal {
+    stroke-width: 1.15;
+  }
 }
 
 @media (max-width: 639px) {
@@ -92,7 +136,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .window-controls__button {
+  .window-controls__button,
+  .window-controls__icon {
     transition: none;
+  }
+
+  .window-controls__button:active .window-controls__icon {
+    transform: none;
   }
 }

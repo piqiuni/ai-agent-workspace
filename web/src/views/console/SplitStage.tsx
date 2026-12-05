@@ -11,12 +11,66 @@ import { ArrowLeftRight, X } from 'lucide-react';
 import { useT } from '../../i18n/store';
 import type { Locale } from '../../i18n/types';
 import {
+  SPLIT_PANE_DEFAULT_RATIO,
   SPLIT_PANE_MAX_RATIO,
   SPLIT_PANE_MIN_RATIO,
   clampSplitRatio,
-  computeKeyboardRatio,
   type SplitPaneRole,
 } from './useConsoleSplitPane';
+
+export const SPLIT_STAGE_KEY_STEP = 0.02;
+export const SPLIT_STAGE_KEY_COARSE_STEP = 0.05;
+export const SPLIT_STAGE_CENTER_SNAP_EPSILON = 0.006;
+
+export type SplitterKeyAction =
+  | { kind: 'resize'; ratio: number }
+  | { kind: 'reset'; ratio: number };
+
+/**
+ * Resolve keyboard actions on the SplitStage separator:
+ * - ArrowLeft / ArrowRight: step 2% (Shift: 5%), clamped to [0.25, 0.75]
+ * - Home / End / Enter / 0: reset cleanly to 50/50
+ */
+export function resolveSplitterKeyAction(
+  currentRatio: number,
+  key: string,
+  shiftKey = false,
+): SplitterKeyAction | null {
+  const step = shiftKey ? SPLIT_STAGE_KEY_COARSE_STEP : SPLIT_STAGE_KEY_STEP;
+  if (key === 'ArrowLeft') {
+    return { kind: 'resize', ratio: clampSplitRatio(currentRatio - step) };
+  }
+  if (key === 'ArrowRight') {
+    return { kind: 'resize', ratio: clampSplitRatio(currentRatio + step) };
+  }
+  if (key === 'Home' || key === 'End' || key === 'Enter' || key === '0') {
+    return { kind: 'reset', ratio: SPLIT_PANE_DEFAULT_RATIO };
+  }
+  return null;
+}
+
+/**
+ * Compute clamped pointer-drag ratio with subtle 50/50 magnetic center snap
+ * (bypassed when snapToCenter is false, e.g. while Shift is held).
+ */
+export function resolveDraggedSplitRatio(
+  clientX: number,
+  rectLeft: number,
+  rectWidth: number,
+  snapToCenter = true,
+): number {
+  if (!Number.isFinite(rectWidth) || rectWidth <= 0) {
+    return SPLIT_PANE_DEFAULT_RATIO;
+  }
+  const clamped = clampSplitRatio((clientX - rectLeft) / rectWidth);
+  if (
+    snapToCenter &&
+    Math.abs(clamped - SPLIT_PANE_DEFAULT_RATIO) <= SPLIT_STAGE_CENTER_SNAP_EPSILON
+  ) {
+    return SPLIT_PANE_DEFAULT_RATIO;
+  }
+  return clamped;
+}
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
   void import('../../styles/components/33-split-stage.css');
@@ -161,15 +215,51 @@ export function SplitStage({
 
     event.preventDefault();
     cleanupDragRef.current?.();
+    if (typeof window !== 'undefined') {
+      window.getSelection?.()?.removeAllRanges?.();
+    }
+
+    const splitter = event.currentTarget;
+    const pointerId = event.pointerId;
+    try {
+      splitter.setPointerCapture?.(pointerId);
+    } catch {
+      /* synthetic or unsupported pointer capture */
+    }
+
+    const bodyStyle = typeof document !== 'undefined' ? document.body?.style : null;
+    const prevUserSelect = bodyStyle?.userSelect ?? '';
+    const prevCursor = bodyStyle?.cursor ?? '';
+    if (bodyStyle) {
+      bodyStyle.userSelect = 'none';
+      bodyStyle.cursor = 'col-resize';
+    }
+
     setDragging(true);
 
     const onMove = (moveEvent: PointerEvent) => {
-      const nextRatio = clampSplitRatio((moveEvent.clientX - rect.left) / rect.width);
+      const nextRatio = resolveDraggedSplitRatio(
+        moveEvent.clientX,
+        rect.left,
+        rect.width,
+        !moveEvent.shiftKey,
+      );
       onRatioChange(nextRatio);
     };
 
     const stop = () => {
       setDragging(false);
+      if (bodyStyle) {
+        bodyStyle.userSelect = prevUserSelect;
+        bodyStyle.cursor = prevCursor;
+      }
+      try {
+        if (splitter.hasPointerCapture?.(pointerId)) {
+          splitter.releasePointerCapture?.(pointerId);
+        }
+      } catch {
+        /* ignore release failure */
+      }
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', stop);
       window.removeEventListener('pointercancel', stop);
@@ -183,13 +273,13 @@ export function SplitStage({
   };
 
   const handleSplitterKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const next = computeKeyboardRatio(clampedRatio, event.key, event.shiftKey);
-    if (next === null) return;
+    const action = resolveSplitterKeyAction(clampedRatio, event.key, event.shiftKey);
+    if (!action) return;
     event.preventDefault();
-    if (event.key === 'Home' || event.key === '0' || event.key === 'Enter') {
+    if (action.kind === 'reset') {
       onResetRatio();
     } else {
-      onRatioChange(next);
+      onRatioChange(action.ratio);
     }
   };
 
@@ -288,6 +378,7 @@ export function SplitStage({
       data-split-degraded="false"
       data-focused-pane={focusedPane}
       data-split-ratio={String(clampedRatio)}
+      data-dragging={dragging ? 'true' : 'false'}
       role="region"
       aria-label={labels.stageRegion}
     >
@@ -312,9 +403,12 @@ export function SplitStage({
         role="separator"
         aria-orientation="vertical"
         aria-label={labels.splitterLabel}
+        title={labels.splitterLabel}
         aria-valuemin={Math.round(SPLIT_PANE_MIN_RATIO * 100)}
         aria-valuemax={Math.round(SPLIT_PANE_MAX_RATIO * 100)}
         aria-valuenow={ratioPercent}
+        aria-valuetext={`${ratioPercent}% / ${100 - ratioPercent}%`}
+        data-dragging={dragging ? 'true' : 'false'}
         tabIndex={0}
         onPointerDown={startDrag}
         onDoubleClick={(event) => {
@@ -322,7 +416,9 @@ export function SplitStage({
           onResetRatio();
         }}
         onKeyDown={handleSplitterKeyDown}
-      />
+      >
+        <span className="split-stage__grip" aria-hidden="true" />
+      </div>
 
       <section
         className={`split-stage__pane split-stage__pane--secondary${
