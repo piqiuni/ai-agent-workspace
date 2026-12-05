@@ -5,8 +5,9 @@ import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-connection.js
 import { agentExecForConfig } from "./agents.js";
 import {
   parseNvidiaSmiOutput,
-  sampleLocalCpuPercent,
-  sampleLocalGpu,
+  peekLocalGpuSnapshot,
+  readLocalGpuSnapshotWithRefresh,
+  sampleLocalCpuPercentInstant,
   type HostGpuTelemetry,
   type HostGpuTelemetrySource,
 } from "./telemetryGpu.js";
@@ -67,10 +68,24 @@ export type HostTelemetrySampler = (
 interface CachedTelemetry {
   value: HostTelemetry;
   expiresAt: number;
+  kind: HostConfig["kind"];
 }
 
 const CACHE_TTL_MS = 15_000;
 const cache = new Map<string, CachedTelemetry>();
+
+function updateCachedLocalGpu(gpu: HostGpuTelemetry | null): void {
+  for (const [key, entry] of cache.entries()) {
+    if (entry.kind !== "local") continue;
+    cache.set(key, {
+      ...entry,
+      value: {
+        ...entry.value,
+        gpu,
+      },
+    });
+  }
+}
 
 function empty(status: TelemetryStatus, error: string | null = null): HostTelemetry {
   return {
@@ -91,25 +106,24 @@ function percent(used: number, total: number): number {
   return total > 0 ? Math.round((used / total) * 1000) / 10 : 0;
 }
 
-async function localTelemetry(now: number): Promise<HostTelemetry> {
+function localTelemetry(now: number): HostTelemetry {
   const totalMemory = os.totalmem();
   const usedMemory = Math.max(0, totalMemory - os.freemem());
   const cpuCount = Math.max(1, os.cpus().length);
   let load1: number | null = null;
   let cpuPercent: number | null = null;
-  let gpu: HostGpuTelemetry | null = null;
 
   if (process.platform === "win32") {
-    [cpuPercent, gpu] = await Promise.all([
-      sampleLocalCpuPercent(),
-      sampleLocalGpu(),
-    ]);
+    cpuPercent = sampleLocalCpuPercentInstant();
   } else {
     const load = os.loadavg()[0] ?? 0;
     load1 = load;
     cpuPercent = Math.min(100, Math.round((load / cpuCount) * 1000) / 10);
-    gpu = await sampleLocalGpu();
   }
+  const gpu = readLocalGpuSnapshotWithRefresh({
+    now,
+    onRefreshed: updateCachedLocalGpu,
+  });
   let disk: HostTelemetry["disk"] = null;
   try {
     const stats = statfsSync(process.cwd());
@@ -348,7 +362,7 @@ async function sampleUncached(
 ): Promise<HostTelemetry> {
   if (host.config.kind === "ws") {
     const unsupported = empty("unsupported", "resource telemetry is not available for this Host type");
-    cache.set(key, { value: unsupported, expiresAt: now + CACHE_TTL_MS });
+    cache.set(key, { value: unsupported, expiresAt: now + CACHE_TTL_MS, kind: host.config.kind });
     return unsupported;
   }
 
@@ -356,17 +370,21 @@ async function sampleUncached(
     const value = sampler
       ? await sampler(host.config, now)
       : host.config.kind === "local"
-        ? await localTelemetry(now)
+        ? localTelemetry(now)
         : host.config.kind === "ssh"
           ? await remoteTelemetry(host.config, now)
           : await agentTelemetry(host.config, now);
-    cache.set(key, { value, expiresAt: value.expiresAt ?? now + CACHE_TTL_MS });
+    cache.set(key, {
+      value,
+      expiresAt: value.expiresAt ?? now + CACHE_TTL_MS,
+      kind: host.config.kind,
+    });
     return value;
   } catch (error) {
     const failed: HostTelemetry = previous?.sampledAt
       ? { ...previous, status: "stale", expiresAt: now, error: (error as Error).message }
       : empty("offline", (error as Error).message);
-    cache.set(key, { value: failed, expiresAt: now + CACHE_TTL_MS });
+    cache.set(key, { value: failed, expiresAt: now + CACHE_TTL_MS, kind: host.config.kind });
     return failed;
   }
 }
@@ -379,7 +397,17 @@ export async function sampleHostTelemetry(
 ): Promise<HostTelemetry> {
   const key = hostTelemetryCacheKey(userId, host.id);
   const cached = cache.get(key);
-  if (cached && cached.expiresAt > now) return cached.value;
+  if (cached && cached.expiresAt > now) {
+    if (host.config.kind === "local" && !sampler) {
+      const latestGpu = peekLocalGpuSnapshot();
+      if (latestGpu !== cached.value.gpu) {
+        const updated = { ...cached.value, gpu: latestGpu };
+        cache.set(key, { ...cached, value: updated });
+        return updated;
+      }
+    }
+    return cached.value;
+  }
 
   // Concurrent readers of the same Host share one probe instead of each
   // launching its own SSH session.

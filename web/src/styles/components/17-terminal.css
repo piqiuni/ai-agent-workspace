@@ -273,6 +273,133 @@
   border-color: var(--accent-border);
 }
 
+.shell-terminal {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+}
+
+.shell-terminal__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  min-height: 34px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.shell-terminal__select {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--rail);
+  color: var(--text);
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs, 11px);
+  text-overflow: ellipsis;
+}
+
+.shell-terminal__select:focus {
+  border-color: var(--accent-border);
+  outline: none;
+}
+
+.shell-terminal__cwd {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs, 11px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shell-terminal__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.shell-terminal__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: var(--fs-xs, 10px);
+  white-space: nowrap;
+}
+
+.shell-terminal__status.is-connected {
+  color: var(--ok-text);
+}
+
+.shell-terminal__reconnect {
+  min-height: 22px;
+  padding: 0 6px;
+  font-size: var(--fs-xs, 10px);
+}
+
+.shell-terminal__recovery {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: none;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--warning);
+  background: var(--rail);
+  color: var(--text);
+  font-size: var(--fs-sm, 12px);
+}
+
+.shell-terminal__recovery-text {
+  display: grid;
+  gap: 3px;
+}
+
+.shell-terminal__recovery-text strong {
+  font-size: var(--fs-sm, 12px);
+  color: var(--text);
+}
+
+.shell-terminal__recovery-text span {
+  color: var(--muted);
+  font-size: var(--fs-xs, 11px);
+  overflow-wrap: anywhere;
+}
+
+.shell-terminal__recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.shell-terminal__screen {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: 8px;
+  background: var(--xterm-background);
+  color: var(--xterm-foreground);
+  cursor: text;
+}
+
+.shell-terminal__screen .xterm {
+  height: 100%;
+}
+
 @media (max-width: 1023px) {
   .pane-splitter {
     display: none;

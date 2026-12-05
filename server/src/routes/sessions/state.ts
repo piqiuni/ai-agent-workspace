@@ -17,7 +17,7 @@ import {
   type VerifiedWorkspaceScope,
   WorkspaceScopeError,
   verifiedWorkspaceScope,
-  verifiedWorkspaceScopeForRoot,
+  verifiedWorkspaceScopeForCwd,
 } from "../../hostPathScope.js";
 import { verifyScopedHostRealPath } from "../../hostPathRealPath.js";
 import { hostOr404 } from "./shared.js";
@@ -109,14 +109,16 @@ async function authorizedExecCwd(
     else if (knownCwd) target = pathWithinVerifiedScope(knownCwd, scope);
     else target = scope.root;
   } else if (requestedCwd) {
-    // The existing Terminal UI sends a bare cwd. It is accepted only when it
-    // exactly names a currently verified Workspace root on this Host.
-    scope = verifiedWorkspaceScopeForRoot(userId, host, requestedCwd);
-    target = scope.root;
+    // Accept either a verified Workspace root (Windows drive/slash normalized)
+    // or a subdirectory contained within a verified Workspace on this Host.
+    const matched = verifiedWorkspaceScopeForCwd(userId, host, requestedCwd);
+    scope = matched.scope;
+    target = matched.target;
   } else if (knownCwd) {
     // A cached session cwd is a lookup key, never an authorization grant.
-    scope = verifiedWorkspaceScopeForRoot(userId, host, knownCwd);
-    target = scope.root;
+    const matched = verifiedWorkspaceScopeForCwd(userId, host, knownCwd);
+    scope = matched.scope;
+    target = matched.target;
   } else {
     return "";
   }

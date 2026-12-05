@@ -112,11 +112,19 @@ export function verifiedWorkspaceScope(
   };
 }
 
+function effectiveCaseSensitivity(semantics: HostPathSemantics): HostPathSemantics {
+  if (semantics.platform === "win32" && semantics.caseSensitivity !== "insensitive") {
+    return { ...semantics, caseSensitivity: "insensitive" };
+  }
+  return semantics;
+}
+
 function sameHostPath(left: string, right: string, semantics: HostPathSemantics): boolean {
   try {
-    const normalizedLeft = normalizeHostAbsolutePath(left, semantics);
-    const normalizedRight = normalizeHostAbsolutePath(right, semantics);
-    if (semantics.caseSensitivity === "insensitive") {
+    const effective = effectiveCaseSensitivity(semantics);
+    const normalizedLeft = normalizeHostAbsolutePath(left, effective);
+    const normalizedRight = normalizeHostAbsolutePath(right, effective);
+    if (effective.caseSensitivity === "insensitive") {
       return normalizedLeft.toLowerCase() === normalizedRight.toLowerCase();
     }
     return normalizedLeft === normalizedRight;
@@ -158,8 +166,61 @@ export function verifiedWorkspaceScopeForRoot(
     throw new WorkspaceScopeError("path_mapping_missing", "cwd is required");
   }
   for (const scope of verifiedWorkspaceScopes(userId, host)) {
-    if (sameHostPath(scope.root, candidate, scope.semantics)) return scope;
+    try {
+      if (sameHostPath(scope.root, candidate, scope.semantics)) return scope;
+    } catch (error) {
+      if (error instanceof WorkspaceScopeError && error.code === "invalid_path") continue;
+      throw error;
+    }
   }
+  throw new WorkspaceScopeError(
+    "path_unverified",
+    "cwd does not match a verified workspace root on this Host",
+  );
+}
+
+/**
+ * Resolve a bare cwd against verified Workspaces on this Host, accepting either
+ * an exact Workspace root (case/slash normalized on Windows) or a subdirectory
+ * contained inside a verified Workspace root. Throws `path_unverified` when no
+ * verified Workspace covers the path.
+ */
+export function verifiedWorkspaceScopeForCwd(
+  userId: string,
+  host: HostRow,
+  candidateCwd: string,
+): { scope: VerifiedWorkspaceScope; target: string } {
+  const candidate = String(candidateCwd ?? "").trim();
+  if (!candidate) {
+    throw new WorkspaceScopeError("path_mapping_missing", "cwd is required");
+  }
+  const scopes = verifiedWorkspaceScopes(userId, host);
+  let best: { scope: VerifiedWorkspaceScope; target: string; rootLength: number } | null = null;
+
+  for (const scope of scopes) {
+    const effective = effectiveCaseSensitivity(scope.semantics);
+    let normalizedCandidate: string;
+    let normalizedRoot: string;
+    try {
+      normalizedCandidate = normalizeHostAbsolutePath(candidate, effective);
+      normalizedRoot = normalizeHostAbsolutePath(scope.root, effective);
+    } catch (error) {
+      if (error instanceof HostPathError) continue;
+      throw error;
+    }
+    if (!isHostPathWithinScope(normalizedRoot, normalizedCandidate, effective)) {
+      continue;
+    }
+    if (!best || normalizedRoot.length > best.rootLength) {
+      best = {
+        scope: { ...scope, semantics: effective },
+        target: normalizedCandidate,
+        rootLength: normalizedRoot.length,
+      };
+    }
+  }
+
+  if (best) return { scope: best.scope, target: best.target };
   throw new WorkspaceScopeError(
     "path_unverified",
     "cwd does not match a verified workspace root on this Host",

@@ -3,6 +3,33 @@ import type {
 } from './types';
 import { hubUrl, request, jsonBody } from './core';
 
+export interface ShellTerminalContext {
+  hostId: string;
+  hostKind: string;
+  shellSupported: boolean;
+  defaultCwd: string | null;
+  homePath: string | null;
+  verifiedWorkspaces: Array<{ workspaceId: string; root: string }>;
+}
+
+export interface ShellTerminalStartResult {
+  terminalId: string;
+  cwd: string;
+  shell: string;
+  running: boolean;
+}
+
+export interface TerminalRegisterWorkspaceResult {
+  workspace: { id: string; hostId: string; cwd: string };
+  verification: {
+    id: string;
+    state: string;
+    hostRoot: string | null;
+    verifiedAt: number | null;
+  };
+  cwd: string;
+}
+
 export function codexTerminalSocketUrl(
   hostId: string,
   sessionId: string,
@@ -15,6 +42,57 @@ export function codexTerminalSocketUrl(
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   return url.toString();
 }
+
+export function shellTerminalSocketUrl(hostId: string, terminalId: string): string {
+  const path =
+    `/hosts/${encodeURIComponent(hostId)}/terminal/shell/socket` +
+    `?terminalId=${encodeURIComponent(terminalId)}`;
+  const url = new URL(hubUrl(path), window.location.href);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  return url.toString();
+}
+
+export const shellTerminalApi = {
+  async terminalContext(hostId: string): Promise<ShellTerminalContext> {
+    return request<ShellTerminalContext>(
+      `/hosts/${encodeURIComponent(hostId)}/terminal/context`,
+    );
+  },
+
+  async startShellTerminal(
+    hostId: string,
+    options: {
+      sessionId?: string | null;
+      cwd?: string | null;
+      workspaceId?: string | null;
+      cols?: number;
+      rows?: number;
+      fresh?: boolean;
+    } = {},
+  ): Promise<ShellTerminalStartResult> {
+    return request<ShellTerminalStartResult>(
+      `/hosts/${encodeURIComponent(hostId)}/terminal/shell`,
+      jsonBody(options),
+    );
+  },
+
+  async stopShellTerminal(hostId: string, terminalId: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(
+      `/hosts/${encodeURIComponent(hostId)}/terminal/shell/${encodeURIComponent(terminalId)}`,
+      { method: 'DELETE' },
+    );
+  },
+
+  async registerTerminalWorkspace(
+    hostId: string,
+    cwd: string,
+  ): Promise<TerminalRegisterWorkspaceResult> {
+    return request<TerminalRegisterWorkspaceResult>(
+      `/hosts/${encodeURIComponent(hostId)}/terminal/register-workspace`,
+      jsonBody({ cwd }),
+    );
+  },
+};
 
 export const terminalApi = {
   async exec(
