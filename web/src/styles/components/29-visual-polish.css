@@ -39,8 +39,8 @@
 }
 
 /* 2. Unified 120ms micro-transitions across interactive controls.
-   Keep background-color transitions scoped to pointer/focus states on large
-   surfaces so Dark <-> Light theme switches snap cleanly without dark flashes. */
+   Keep background-color transitions scoped to pointer/focus states so
+   Dark <-> Light theme switches snap cleanly without dark flashes. */
 .button,
 .icon-button,
 .rail-mode-tab,
@@ -50,6 +50,23 @@
 .inspector-switch__button,
 .workspace-tabs__trigger,
 .activity-fold {
+  transition:
+    border-color var(--motion-fast),
+    color var(--motion-fast),
+    box-shadow var(--motion-fast);
+}
+
+.button:hover:not(:disabled),
+.button:focus-visible,
+.button:active:not(:disabled),
+.icon-button:hover:not(:disabled),
+.icon-button:focus-visible,
+.rail-mode-tab:hover,
+.provider-tab:hover,
+.composer-chip:hover,
+.inspector-switch__button:hover:not(:disabled),
+.workspace-tabs__trigger:hover,
+.activity-fold:hover {
   transition:
     background-color var(--motion-fast),
     border-color var(--motion-fast),
@@ -458,6 +475,15 @@
 /* 10. Activity Bar & Mobile Tab Bar keyboard focus ring, active indicator & press feedback */
 .activity-bar .activity-bar__item {
   transition:
+    border-color var(--motion-fast),
+    color var(--motion-fast),
+    box-shadow var(--motion-fast),
+    transform var(--motion-fast);
+}
+
+.activity-bar .activity-bar__item:hover,
+.activity-bar .activity-bar__item:focus-visible {
+  transition:
     background-color var(--motion-fast),
     border-color var(--motion-fast),
     color var(--motion-fast),
@@ -498,7 +524,6 @@
     inset 0 1px 0 var(--highlight-top);
   transition:
     border-color var(--motion-fast),
-    background-color var(--motion-fast),
     box-shadow var(--motion-fast);
 }
 
