@@ -50,6 +50,7 @@ import { secretBundlesRouter } from "./routes/secretBundles.js";
 import { pluginsRouter } from "./routes/plugins.js";
 import { usageRouter } from "./routes/usage.js";
 import { mcpSkillsRouter } from "./routes/mcpSkills.js";
+import { vaultRouter } from "./routes/vault.js";
 import { handleServiceUpgrade, serviceSocketServer } from "./serviceSockets.js";
 import {
   closeCodexTerminals,
@@ -219,6 +220,7 @@ app.use("/api/secret-bundles", secretBundlesRouter);
 app.use("/api", pluginsRouter);
 app.use("/api/usage", usageRouter);
 app.use("/api/mcp-skills", mcpSkillsRouter);
+app.use("/api/vault", vaultRouter);
 app.use("/svc", serviceProxyRouter);
 
 app.use("/api", (_req: Request, res: Response) => {

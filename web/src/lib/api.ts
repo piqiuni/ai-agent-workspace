@@ -37,6 +37,7 @@ import { sessionsApi } from './api/sessions';
 import { tasksApi } from './api/tasks';
 import { terminalApi } from './api/terminal';
 import { usageApi } from './api/usage';
+import { vaultApi } from './api/vault';
 import { workersApi } from './api/workers';
 
 type DevicesApi = typeof import('./api/devices').devicesApi;
@@ -125,6 +126,7 @@ export const api = {
   ...pluginsApi,
   ...terminalApi,
   ...usageApi,
+  ...vaultApi,
   ...workersApi,
   ...mediaApi,
 };
