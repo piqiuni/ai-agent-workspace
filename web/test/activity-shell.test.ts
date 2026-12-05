@@ -21,6 +21,7 @@ const {
   createActivityRegistry,
 } = await import('../src/views/shell/activityRegistry');
 const { ActivityBar } = await import('../src/views/shell/ActivityBar');
+const { GlobalTopBar } = await import('../src/views/shell/GlobalTopBar');
 const { MobileTabBar } = await import('../src/views/shell/MobileTabBar');
 const { ActivityShell } = await import('../src/views/shell/ActivityShell');
 const { ExtensionsSlotView } = await import('../src/views/shell/ExtensionsSlotView');
@@ -84,7 +85,7 @@ test('ActivityRegistry ships 5 built-in domains and supports dynamic extensions'
   unsub();
 });
 
-test('WorkspaceHeader removes duplicate global buttons, exposes 4-in-1 inspector, drag regions, and windowControls slot', () => {
+test('WorkspaceHeader removes duplicate global buttons, exposes 4-in-1 inspector, and omits duplicate speed pill and windowControls', () => {
   setLocale('en-US');
   const enMarkup = renderToStaticMarkup(
     createElement(WorkspaceHeader, {
@@ -106,16 +107,36 @@ test('WorkspaceHeader removes duplicate global buttons, exposes 4-in-1 inspector
   assert.doesNotMatch(enMarkup, /aria-label="Tasks"/);
   assert.doesNotMatch(enMarkup, /aria-label="Settings"/);
   assert.doesNotMatch(enMarkup, /aria-label="Codex Worker"/);
+  assert.doesNotMatch(enMarkup, /data-testid="agent-speed-pill"/);
+  assert.doesNotMatch(enMarkup, /data-testid="wc-slot"/);
   assert.match(enMarkup, /data-inspector-mode="changes"/);
   assert.match(enMarkup, /data-inspector-mode="terminal"/);
   assert.match(enMarkup, /data-inspector-mode="preview"/);
   assert.match(enMarkup, /data-inspector-mode="worker"/);
   assert.match(enMarkup, /Show Orchestration \/ Agents/);
-  assert.match(enMarkup, /data-testid="wc-slot"/);
   assert.match(enMarkup, /<header[^>]*data-tauri-drag-region=""/);
   assert.match(enMarkup, /workspace-header__title"[^>]*data-tauri-drag-region=""/);
   assert.match(enMarkup, /workspace-header__actions"[^>]*data-tauri-drag-region="false"/);
   assert.match(enMarkup, /workspace-header__rail"[^>]*data-tauri-drag-region="false"/);
+
+  const topBarMarkup = renderToStaticMarkup(
+    createElement(GlobalTopBar, {
+      domainLabel: 'Sessions',
+      contextLabel: 'Workspace alpha',
+      onOpenCommandPalette: () => {},
+      windowControls: createElement(
+        'div',
+        { className: 'window-controls-stub', 'data-testid': 'wc-slot' },
+        'WC',
+      ),
+    }),
+  );
+  assert.match(topBarMarkup, /data-testid="global-top-bar"/);
+  assert.match(topBarMarkup, /data-tauri-drag-region=""/);
+  assert.match(topBarMarkup, /data-testid="global-command-trigger"/);
+  assert.match(topBarMarkup, /Ctrl\+K/);
+  assert.match(topBarMarkup, /data-testid="agent-speed-pill"/);
+  assert.match(topBarMarkup, /data-testid="wc-slot"/);
 
   setLocale('zh-CN');
   const zhMarkup = renderToStaticMarkup(
@@ -269,10 +290,20 @@ test('ActivityShell keeps sessions mounted while hidden and adapts between 48px 
 
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await page.setContent(`<style>${fullStyles}</style>${renderShellHtml('sessions')}`);
-    assert.equal(
-      await page.locator('.activity-bar').evaluate((el) => el.getBoundingClientRect().width),
-      48,
-      'desktop ActivityBar must be 48px wide',
+    const topBarRect = await page.locator('.global-top-bar').evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return { width: Math.round(rect.width), height: Math.round(rect.height), bottom: Math.round(rect.bottom) };
+    });
+    const activityBarRect = await page.locator('.activity-bar').evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return { width: Math.round(rect.width), top: Math.round(rect.top) };
+    });
+    assert.equal(topBarRect.width, 1440, 'GlobalTopBar must span 100% viewport width');
+    assert.equal(topBarRect.height, 40, 'GlobalTopBar must keep 40px height');
+    assert.equal(activityBarRect.width, 48, 'desktop ActivityBar must be 48px wide');
+    assert.ok(
+      activityBarRect.top >= topBarRect.bottom,
+      `ActivityBar must start strictly below GlobalTopBar (${activityBarRect.top} >= ${topBarRect.bottom})`,
     );
     assert.equal(
       await page.locator('.workspace-header').evaluate((el) => el.getBoundingClientRect().height),

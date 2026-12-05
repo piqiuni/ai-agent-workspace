@@ -307,14 +307,15 @@ function contrastRatio(first: string, second: string): number {
 
 test('light theme uses the approved neutral palette and semantic CSS only', () => {
   const light = lightTokens();
-  assert.equal(tokenValue(light, '--rail'), '#f4f4f5');
-  assert.equal(tokenValue(light, '--bg'), '#ffffff');
-  assert.equal(tokenValue(light, '--raised'), '#f8f8fa');
-  assert.equal(tokenValue(light, '--hover'), '#eceef1');
-  assert.equal(tokenValue(light, '--line'), 'rgba(0, 0, 0, 0.08)');
-  assert.equal(tokenValue(light, '--line-strong'), 'rgba(0, 0, 0, 0.15)');
-  assert.equal(tokenValue(light, '--text'), '#18181b');
-  assert.equal(tokenValue(light, '--muted'), '#63636e');
+  assert.equal(tokenValue(light, '--topbar-bg'), '#e7ebf2');
+  assert.equal(tokenValue(light, '--rail'), '#f0f3f8');
+  assert.equal(tokenValue(light, '--bg'), '#f6f8fb');
+  assert.equal(tokenValue(light, '--raised'), '#ffffff');
+  assert.equal(tokenValue(light, '--hover'), '#e8edf5');
+  assert.equal(tokenValue(light, '--line'), 'rgba(15, 23, 42, 0.11)');
+  assert.equal(tokenValue(light, '--line-strong'), 'rgba(15, 23, 42, 0.18)');
+  assert.equal(tokenValue(light, '--text'), '#141923');
+  assert.equal(tokenValue(light, '--muted'), '#5a6475');
   assert.doesNotMatch(componentCss, /#[0-9a-f]{3,8}\b|rgba?\(/i);
 });
 

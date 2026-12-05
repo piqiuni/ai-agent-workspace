@@ -43,7 +43,7 @@ const { SessionUsageInspectorCard } = await import(
 );
 const { ArtifactPanel } = await import('../src/components/ArtifactPanel');
 const { AgentSpeedPill } = await import('../src/components/AgentSpeedPill');
-const { WorkspaceHeader } = await import('../src/components/WorkspaceHeader');
+const { GlobalTopBar } = await import('../src/views/shell/GlobalTopBar');
 const { StatusWidgetsGrid } = await import(
   '../src/views/shell/extensions/StatusWidgetsGrid'
 );
@@ -784,12 +784,10 @@ test('AgentSpeedPill renders idle/active TPS, slowdown badge, sparkline, host br
   assert.match(activeHtml, /gpt-5\.2/);
 
   const headerHtml = renderToStaticMarkup(
-    createElement(WorkspaceHeader, {
-      title: 'ai-agent-workspace',
-      railCollapsed: false,
-      onToggleRail: () => {},
-      inspector: 'changes',
-      onInspector: () => {},
+    createElement(GlobalTopBar, {
+      domainLabel: 'Sessions',
+      contextLabel: 'ai-agent-workspace',
+      onOpenCommandPalette: () => {},
     }),
   );
   assert.match(headerHtml, /data-testid="agent-speed-pill"/);

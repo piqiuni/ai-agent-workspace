@@ -330,10 +330,18 @@
 
 .workspace-header__title {
   color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
 }
 
 .workspace-header__title svg {
   color: var(--accent);
+}
+
+@media (min-width: 768px) {
+  .settings-body.settings-page-body {
+    grid-template-columns: 248px minmax(0, 1fr);
+  }
 }
 
 .inspector-switch {
@@ -389,16 +397,16 @@
   box-shadow: 0 0 5px var(--accent-glow-soft);
 }
 
-/* 9. Elevated depth shadows, top specular bevel, and backdrop blur for overlays */
+/* 9. Elevated depth shadows and zero GPU backdrop-filter blur for lean WebView2 RAM */
 .dialog-layer,
 .settings-layer {
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .dialog {
   border-color: var(--line-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--surface-elevated);
   box-shadow:
     var(--shadow-dialog),
@@ -408,29 +416,23 @@
 .settings-drawer {
   border-left-color: var(--line-strong);
   background: var(--surface-elevated);
-  box-shadow:
-    var(--shadow-drawer-panel),
-    inset 0 1px 0 var(--highlight-top);
+  box-shadow: var(--shadow-drawer-panel);
 }
 
 .composer-menu,
 .composer-picker,
 .session-actions__menu {
   border-color: var(--line-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--surface-elevated);
-  box-shadow:
-    var(--shadow-menu-float),
-    inset 0 1px 0 var(--highlight-top);
+  box-shadow: var(--shadow-menu-float);
 }
 
 .workbench-guide {
   border-color: var(--line-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--surface-elevated);
-  box-shadow:
-    var(--shadow-dialog),
-    inset 0 1px 0 var(--highlight-top);
+  box-shadow: var(--shadow-card);
 }
 
 .workbench-guide__step:hover {
@@ -438,16 +440,14 @@
 }
 
 .workbench-guide__step:last-child {
-  border-radius: 0 0 9px 9px;
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
 }
 
 .login-card {
   border-color: var(--line-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--surface-elevated);
-  box-shadow:
-    var(--shadow-dialog),
-    inset 0 1px 0 var(--highlight-top);
+  box-shadow: var(--shadow-dialog);
 }
 
 .transcript-jump {

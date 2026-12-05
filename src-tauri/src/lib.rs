@@ -13,7 +13,11 @@ mod window_chrome;
 
 use attention::{ACTIVITY_EVENT_NAME, ACTIVITY_MENU_ID, AttentionState, INBOX_MENU_ID, TRAY_ID};
 use gateway::{GatewayState, GatewayStatus};
-use std::thread;
+use std::{
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    thread,
+    time::Duration,
+};
 use tauri::{
     Emitter, Manager, RunEvent, State, WindowEvent,
     menu::{Menu, MenuItem},
@@ -22,26 +26,69 @@ use tauri::{
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 const MEMORY_TRIM_EVENT_NAME: &str = "sovrel:trim-memory";
+const BLUR_TRIM_DELAY: Duration = Duration::from_secs(45);
+
+/// Tracks main-window focus state so working-set trimming fires after sustained
+/// unfocus without interrupting active interaction.
+#[derive(Debug)]
+pub(crate) struct MemoryTrimState {
+    focused: AtomicBool,
+    blur_seq: AtomicU64,
+}
+
+impl Default for MemoryTrimState {
+    fn default() -> Self {
+        Self {
+            focused: AtomicBool::new(true),
+            blur_seq: AtomicU64::new(0),
+        }
+    }
+}
+
+impl MemoryTrimState {
+    pub(crate) fn on_focus(&self) {
+        self.focused.store(true, Ordering::SeqCst);
+        self.blur_seq.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(crate) fn on_blur(&self) -> u64 {
+        self.focused.store(false, Ordering::SeqCst);
+        self.blur_seq.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub(crate) fn should_trim_for_blur(&self, expected_seq: u64) -> bool {
+        !self.focused.load(Ordering::SeqCst) && self.blur_seq.load(Ordering::SeqCst) == expected_seq
+    }
+}
 
 /// Safe Chromium/WebView2 low-memory flags that preserve sandbox, CSP, and GPU acceleration.
 const WEBVIEW2_LOW_MEMORY_FLAGS: &[(&str, &str)] = &[
     ("--disable-background-networking", "--disable-background-networking"),
     ("--disable-component-update", "--disable-component-update"),
+    ("--disable-extensions", "--disable-extensions"),
+    ("--disable-sync", "--disable-sync"),
+    ("--disable-default-apps", "--disable-default-apps"),
+    ("--disable-domain-reliability", "--disable-domain-reliability"),
     (
         "--disable-features=",
-        "--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider",
+        "--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,BackForwardCache,AcceptCHFrame,AutofillServerCommunication,HeavyAdIntervention",
     ),
+    ("--disk-cache-size=", "--disk-cache-size=33554432"),
+    ("--media-cache-size=", "--media-cache-size=16777216"),
     ("--renderer-process-limit=", "--renderer-process-limit=2"),
     ("--js-flags=", "--js-flags=--max-old-space-size=256"),
 ];
 
 pub(crate) fn build_webview2_browser_args(existing: Option<&str>) -> String {
     let base = existing.unwrap_or("").trim();
-    let mut parts: Vec<String> = if base.is_empty() {
-        Vec::new()
-    } else {
-        base.split_whitespace().map(str::to_owned).collect()
-    };
+    let mut parts: Vec<String> = Vec::new();
+    if !base.is_empty() {
+        for token in base.split_whitespace() {
+            if !parts.iter().any(|existing_token| existing_token == token) {
+                parts.push(token.to_owned());
+            }
+        }
+    }
     for (prefix, flag) in WEBVIEW2_LOW_MEMORY_FLAGS {
         let already_present = parts
             .iter()
@@ -189,6 +236,7 @@ pub fn run() {
         )
         .manage(GatewayState::default())
         .manage(AttentionState::default())
+        .manage(MemoryTrimState::default())
         .manage(window_chrome::WindowChromeTracker::default())
         .invoke_handler(tauri::generate_handler![
             gateway_status,
@@ -259,6 +307,24 @@ pub fn run() {
                     let _ = trigger_memory_trim(window.app_handle());
                 }
             }
+            WindowEvent::Focused(focused) => {
+                let trim_state = window.app_handle().state::<MemoryTrimState>();
+                if *focused {
+                    trim_state.on_focus();
+                } else {
+                    let seq = trim_state.on_blur();
+                    let app_handle = window.app_handle().clone();
+                    thread::spawn(move || {
+                        thread::sleep(BLUR_TRIM_DELAY);
+                        if app_handle
+                            .state::<MemoryTrimState>()
+                            .should_trim_for_blur(seq)
+                        {
+                            let _ = trigger_memory_trim(&app_handle);
+                        }
+                    });
+                }
+            }
             _ => {}
         })
         .build(tauri::generate_context!())
@@ -283,6 +349,11 @@ mod tests {
         let args = build_webview2_browser_args(None);
         assert!(args.contains("--disable-background-networking"));
         assert!(args.contains("--disable-component-update"));
+        assert!(args.contains("--disable-extensions"));
+        assert!(args.contains("--disable-sync"));
+        assert!(args.contains("BackForwardCache"));
+        assert!(args.contains("--disk-cache-size=33554432"));
+        assert!(args.contains("--media-cache-size=16777216"));
         assert!(args.contains("--renderer-process-limit=2"));
         assert!(args.contains("--js-flags=--max-old-space-size=256"));
         assert!(!args.contains("--no-sandbox"));
@@ -293,14 +364,28 @@ mod tests {
     #[test]
     fn webview2_browser_args_preserve_existing_overrides_without_duplicates() {
         let args = build_webview2_browser_args(Some(
-            "--custom-flag --renderer-process-limit=4 --js-flags=--max-old-space-size=512",
+            "--custom-flag --custom-flag --renderer-process-limit=4 --js-flags=--max-old-space-size=512 --disk-cache-size=67108864",
         ));
-        assert!(args.contains("--custom-flag"));
+        assert_eq!(args.matches("--custom-flag").count(), 1);
         assert!(args.contains("--renderer-process-limit=4"));
         assert!(!args.contains("--renderer-process-limit=2"));
         assert!(args.contains("--js-flags=--max-old-space-size=512"));
         assert!(!args.contains("--js-flags=--max-old-space-size=256"));
+        assert!(args.contains("--disk-cache-size=67108864"));
+        assert!(!args.contains("--disk-cache-size=33554432"));
         assert!(args.contains("--disable-background-networking"));
+    }
+
+    #[test]
+    fn memory_trim_state_cancels_pending_blur_trim_when_refocused() {
+        let state = MemoryTrimState::default();
+        let seq1 = state.on_blur();
+        assert!(state.should_trim_for_blur(seq1));
+        state.on_focus();
+        assert!(!state.should_trim_for_blur(seq1));
+        let seq2 = state.on_blur();
+        assert!(!state.should_trim_for_blur(seq1));
+        assert!(state.should_trim_for_blur(seq2));
     }
 
     #[test]

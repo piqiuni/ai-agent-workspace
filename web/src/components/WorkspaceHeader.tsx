@@ -10,7 +10,6 @@ import {
   SquareTerminal,
 } from 'lucide-react';
 import { IconButton } from './ui';
-import { AgentSpeedPill } from './AgentSpeedPill';
 import { useT } from '../i18n/store';
 
 export type InspectorMode = 'changes' | 'terminal' | 'preview' | 'worker';
@@ -24,7 +23,7 @@ export interface WorkspaceHeaderProps {
   onInspector: (mode: InspectorMode) => void;
   inspectorAvailable?: Partial<Record<InspectorMode, boolean>>;
   sessionActions?: ReactNode;
-  /** Frameless desktop window chrome slot reserved for <WindowControls />. */
+  /** @deprecated Moved to full-width GlobalTopBar in Wave 11. */
   windowControls?: ReactNode;
   /** @deprecated Moved to ActivityBar / MobileTabBar in Sovrel UI v2. */
   approvalCount?: number;
@@ -41,10 +40,9 @@ export interface WorkspaceHeaderProps {
 }
 
 /**
- * The stable 40px workspace header. Global navigation (Approval inbox, Tasks,
- * Settings) lives in the 48px Activity Bar / Mobile Tab Bar so this header
- * stays focused on the active workspace, 4-in-1 right Inspector switch, and
- * optional native desktop window controls.
+ * The stable 40px workspace header. Global navigation, cross-host speed pill,
+ * and native desktop window controls live in the full-width GlobalTopBar so
+ * this bar stays focused on the active workspace and 4-in-1 right Inspector switch.
  */
 export function WorkspaceHeader({
   title,
@@ -60,7 +58,6 @@ export function WorkspaceHeader({
     worker: true,
   },
   sessionActions,
-  windowControls,
 }: WorkspaceHeaderProps) {
   const { t } = useT();
   const choices: Array<[InspectorMode, LucideIcon, string]> = [
@@ -96,7 +93,6 @@ export function WorkspaceHeader({
         <span className="workspace-header__name">{title}</span>
       </div>
       <div className="workspace-header__actions" data-tauri-drag-region="false">
-        <AgentSpeedPill />
         {sessionActions}
         <div
           className="inspector-switch"
@@ -127,14 +123,6 @@ export function WorkspaceHeader({
             );
           })}
         </div>
-        {windowControls ? (
-          <div
-            className="workspace-header__window-controls"
-            data-tauri-drag-region="false"
-          >
-            {windowControls}
-          </div>
-        ) : null}
       </div>
     </header>
   );

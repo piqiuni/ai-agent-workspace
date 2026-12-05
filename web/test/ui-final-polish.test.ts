@@ -21,6 +21,7 @@ Object.assign(globalThis, { React });
 const { Rail } = await import('../src/components/Rail');
 const { WorkspaceHeader } = await import('../src/components/WorkspaceHeader');
 const { ActivityBar } = await import('../src/views/shell/ActivityBar');
+const { GlobalTopBar } = await import('../src/views/shell/GlobalTopBar');
 const { MobileTabBar } = await import('../src/views/shell/MobileTabBar');
 const { BUILT_IN_ACTIVITIES } = await import('../src/views/shell/activityRegistry');
 const { SettingsDrawer } = await import('../src/views/SettingsDrawer');
@@ -151,20 +152,33 @@ function mobileTabBarMarkup(): string {
   );
 }
 
+function topBarMarkup(): string {
+  return renderToStaticMarkup(
+    createElement(GlobalTopBar, {
+      domainLabel: 'Sessions',
+      contextLabel: 'Workspace alpha',
+      onOpenCommandPalette: () => {},
+    }),
+  );
+}
+
 function desktopMarkup(): string {
   return `
     <title>Sovrel</title>
     <div class="activity-shell" data-active-activity="sessions">
-      ${activityBarMarkup()}
-      <div class="activity-shell__stage">
-        <div class="activity-shell__sessions">
-          <div class="console" style="--rail-width:272px">
-            ${railMarkup()}
-            <div class="pane-splitter pane-splitter--rail"></div>
-            <main class="workbench">
-              ${headerMarkup(false)}
-              <div class="workbench-empty">${onboardingMarkup()}</div>
-            </main>
+      ${topBarMarkup()}
+      <div class="activity-shell__workspace">
+        ${activityBarMarkup()}
+        <div class="activity-shell__stage">
+          <div class="activity-shell__sessions">
+            <div class="console" style="--rail-width:272px">
+              ${railMarkup()}
+              <div class="pane-splitter pane-splitter--rail"></div>
+              <main class="workbench">
+                ${headerMarkup(false)}
+                <div class="workbench-empty">${onboardingMarkup()}</div>
+              </main>
+            </div>
           </div>
         </div>
       </div>
@@ -285,15 +299,18 @@ test('the shipped UI keeps one Settings entry and no duplicate approval icon', a
       <style>${styles}</style>
       <title>Sovrel</title>
       <div class="activity-shell" data-active-activity="sessions">
-        ${activityBarMarkup()}
-        <div class="activity-shell__stage">
-          <div class="activity-shell__sessions">
-            <div class="console">
-              ${railMarkup()}
-              <main class="workbench">
-                ${headerMarkup(true)}
-                <div class="workbench-empty">${onboardingMarkup()}</div>
-              </main>
+        ${topBarMarkup()}
+        <div class="activity-shell__workspace">
+          ${activityBarMarkup()}
+          <div class="activity-shell__stage">
+            <div class="activity-shell__sessions">
+              <div class="console">
+                ${railMarkup()}
+                <main class="workbench">
+                  ${headerMarkup(true)}
+                  <div class="workbench-empty">${onboardingMarkup()}</div>
+                </main>
+              </div>
             </div>
           </div>
         </div>
