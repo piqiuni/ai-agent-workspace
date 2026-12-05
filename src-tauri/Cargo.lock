@@ -55,7 +55,7 @@ dependencies = [
 
 [[package]]
 name = "ai-agent-workspace"
-version = "0.1.30"
+version = "0.1.54"
 dependencies = [
  "aes-gcm",
  "ed25519-dalek",
