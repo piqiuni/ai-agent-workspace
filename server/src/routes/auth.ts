@@ -221,6 +221,7 @@ authRouter.get("/me", (req: Request, res: Response) => {
 });
 
 authRouter.post("/password", requireUser, (req: Request, res: Response) => {
+  res.setHeader("Cache-Control", "no-store");
   const user = (req as AuthenticatedRequest).user!;
   const currentPassword = String(req.body?.currentPassword ?? "");
   const newPassword = String(req.body?.newPassword ?? "");
@@ -232,7 +233,13 @@ authRouter.post("/password", requireUser, (req: Request, res: Response) => {
     res.status(400).json({ error: "password must be at least 8 characters", code: "validation_failed" });
     return;
   }
+  const attemptKey = `password:${user.username}`;
+  if (recentLoginAttempts(attemptKey, 10 * 60_000) > 20) {
+    res.status(429).json({ error: "too many attempts, try again later", code: "rate_limited" });
+    return;
+  }
   if (!authenticate(user.username, currentPassword)) {
+    noteLoginAttempt(attemptKey);
     res.status(401).json({ error: "current password is incorrect", code: "invalid_credentials" });
     return;
   }

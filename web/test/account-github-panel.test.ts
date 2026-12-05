@@ -265,6 +265,37 @@ test('LoginView keeps password sign-in primary and renders GitHub Device Flow en
   assert.doesNotMatch(flowHtml, /⟦/);
 });
 
+test('AccountPanel hides global GitHub OAuth configuration from non-admin members', () => {
+  setLocale('en-US');
+  configureDesktopBridge(createBrowserDesktopBridge());
+  const unconfigured = {
+    configured: false,
+    deviceFlowEnabled: false,
+    oauthFlowEnabled: false,
+  };
+  const adminHtml = renderToStaticMarkup(
+    createElement(AccountPanel, {
+      snapshot: sampleSnapshot(),
+      actions: { signOut: () => {}, revokeDevice: () => {} } as unknown as SettingsPanelActions,
+      initialGitHubStatus: unconfigured,
+    }),
+  );
+  assert.match(adminHtml, /data-testid="github-auth-config-form"/);
+
+  const memberSnapshot = {
+    ...sampleSnapshot(),
+    user: { id: 'user-member-2', username: 'bob', role: 'member' },
+  } as SettingsPanelSnapshot;
+  const memberHtml = renderToStaticMarkup(
+    createElement(AccountPanel, {
+      snapshot: memberSnapshot,
+      actions: { signOut: () => {}, revokeDevice: () => {} } as unknown as SettingsPanelActions,
+      initialGitHubStatus: unconfigured,
+    }),
+  );
+  assert.doesNotMatch(memberHtml, /data-testid="github-auth-config-form"/);
+});
+
 test('account-github stylesheet contains zero literal colors', () => {
   const css = loadCss('components/42-account-github.css');
   assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|rgba?\(/i);

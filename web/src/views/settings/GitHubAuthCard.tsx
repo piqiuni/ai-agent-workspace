@@ -25,6 +25,7 @@ import { useT } from '../../i18n/store';
 import '../../i18n/accountCatalogs';
 
 export interface GitHubAuthCardProps {
+  isAdmin?: boolean;
   initialStatus?: GitHubAuthStatusResponse | null;
   initialFlow?: GitHubDeviceStartResponse | null;
   onLinkedChange?: (linked: GitHubLinkedAccount | null) => void;
@@ -37,6 +38,7 @@ function errorMessage(cause: unknown, fallback: string): string {
 }
 
 export function GitHubAuthCard({
+  isAdmin = false,
   initialStatus = null,
   initialFlow = null,
   onLinkedChange,
@@ -44,7 +46,9 @@ export function GitHubAuthCard({
   const { t } = useT();
   const [status, setStatus] = useState<GitHubAuthStatusResponse | null>(initialStatus);
   const [loading, setLoading] = useState(initialStatus === null);
-  const [configOpen, setConfigOpen] = useState(() => Boolean(initialStatus && !initialStatus.configured));
+  const [configOpen, setConfigOpen] = useState(() =>
+    Boolean(isAdmin && initialStatus && !initialStatus.configured),
+  );
   const [clientId, setClientId] = useState(initialStatus?.clientId ?? '');
   const [callbackUrl, setCallbackUrl] = useState(initialStatus?.callbackUrl ?? '');
   const [savingConfig, setSavingConfig] = useState(false);
@@ -70,7 +74,7 @@ export function GitHubAuthCard({
         setStatus(result);
         setClientId(result.clientId ?? '');
         setCallbackUrl(result.callbackUrl ?? '');
-        if (!result.configured) setConfigOpen(true);
+        if (isAdmin && !result.configured) setConfigOpen(true);
         onLinkedChange?.(result.linkedAccount ?? null);
       })
       .catch((cause) => {
@@ -385,20 +389,22 @@ export function GitHubAuthCard({
                   {t('account.github.startOAuthLink')}
                 </button>
               ) : null}
-              <button
-                type="button"
-                className="button button--small button--ghost"
-                onClick={() => setConfigOpen((open) => !open)}
-              >
-                <Settings2 size={12} aria-hidden="true" />
-                {configOpen
-                  ? t('account.github.configToggleHide')
-                  : t('account.github.configToggleShow')}
-              </button>
+              {isAdmin ? (
+                <button
+                  type="button"
+                  className="button button--small button--ghost"
+                  onClick={() => setConfigOpen((open) => !open)}
+                >
+                  <Settings2 size={12} aria-hidden="true" />
+                  {configOpen
+                    ? t('account.github.configToggleHide')
+                    : t('account.github.configToggleShow')}
+                </button>
+              ) : null}
             </div>
           )}
 
-          {configOpen ? (
+          {isAdmin && configOpen ? (
             <div className="account-config-box" data-testid="github-auth-config-form">
               <h4>{t('account.github.configHeading')}</h4>
               <label className="account-field">

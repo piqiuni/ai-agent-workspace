@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   currentUser,
   hashPassword,
+  requireAdmin,
   requireUser,
   setSessionCookie,
   type AuthenticatedRequest,
@@ -173,17 +174,17 @@ export function createGitHubAuthRouter(options: GitHubAuthRouterOptions = {}): e
     }
 
     const link = getGitHubLinkByUserId(database, user.id);
+    const isAdminUser = user.role === "admin";
     res.json({
       configured,
       deviceFlowEnabled,
       oauthFlowEnabled,
-      clientId,
-      callbackUrl,
+      ...(isAdminUser ? { clientId, callbackUrl } : {}),
       linkedAccount: serializeLinkedAccount(link),
     });
   });
 
-  router.put("/config", requireUser, (req: Request, res: Response) => {
+  router.put("/config", requireAdmin, (req: Request, res: Response) => {
     const user = (req as AuthenticatedRequest).user!;
     const rawClientId = String(req.body?.clientId ?? "");
     const rawCallback = String(req.body?.publicCallbackUrl ?? req.body?.callbackUrl ?? "");

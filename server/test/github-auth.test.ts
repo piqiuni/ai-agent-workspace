@@ -194,7 +194,15 @@ test("GitHub Device Flow lifecycle: config, start, pending, slow_down, link, log
     });
     assert.equal(badCallback.status, 400);
 
-    // 3. Save valid clientId
+    // 2b. Non-admin member cannot mutate global GitHub config (403 admin required)
+    const memberCfg = await fetch(`${base}/api/auth/github/config`, {
+      method: "PUT",
+      headers: cookieHeaders(base, sessionB),
+      body: JSON.stringify({ clientId: "Ov23liHijackedClient01" }),
+    });
+    assert.equal(memberCfg.status, 403);
+
+    // 3. Save valid clientId as admin
     const saveCfg = await fetch(`${base}/api/auth/github/config`, {
       method: "PUT",
       headers: cookieHeaders(base, sessionA),
@@ -284,8 +292,14 @@ test("GitHub Device Flow lifecycle: config, start, pending, slow_down, link, log
     const statusB = await fetch(`${base}/api/auth/github/status`, {
       headers: { Cookie: `ch_session=${sessionB}` },
     });
-    const statusBJson = (await statusB.json()) as { linkedAccount: unknown };
+    const statusBJson = (await statusB.json()) as {
+      linkedAccount: unknown;
+      clientId?: unknown;
+      callbackUrl?: unknown;
+    };
     assert.equal(statusBJson.linkedAccount, null);
+    assert.equal(statusBJson.clientId, undefined);
+    assert.equal(statusBJson.callbackUrl, undefined);
 
     // 10. Unauthenticated Device Flow login for linked GitHub user -> issues ch_session cookie
     const startLoginRes = await fetch(`${base}/api/auth/github/device/start`, { method: "POST" });
@@ -591,13 +605,14 @@ test("CSRF protection guards all mutating GitHub auth and password routes in rem
     });
     assert.equal(noCsrfPwd.status, 403);
 
-    // With valid CSRF token: self-service password change succeeds
+    // With valid CSRF token: self-service password change enforces Cache-Control: no-store
     const badPwd = await fetch(`${base}/api/auth/password`, {
       method: "POST",
       headers: cookieHeaders(base, sessionA, true),
       body: JSON.stringify({ currentPassword: "wrong-password", newPassword: "new-password-999" }),
     });
     assert.equal(badPwd.status, 401);
+    assert.equal(badPwd.headers.get("cache-control"), "no-store");
 
     const okPwd = await fetch(`${base}/api/auth/password`, {
       method: "POST",
@@ -605,7 +620,26 @@ test("CSRF protection guards all mutating GitHub auth and password routes in rem
       body: JSON.stringify({ currentPassword: "alice-pass-1234", newPassword: "new-password-999" }),
     });
     assert.equal(okPwd.status, 200);
+    assert.equal(okPwd.headers.get("cache-control"), "no-store");
     assert.ok(auth.authenticate(userA.username, "new-password-999"));
+
+    // Brute-force guard on POST /api/auth/password returns 429 after > 20 failed attempts
+    for (let i = 0; i < 21; i += 1) {
+      const attempt = await fetch(`${base}/api/auth/password`, {
+        method: "POST",
+        headers: cookieHeaders(base, sessionB, true),
+        body: JSON.stringify({ currentPassword: "wrong-password", newPassword: "bob-new-pass-999" }),
+      });
+      assert.equal(attempt.status, 401);
+      assert.equal(attempt.headers.get("cache-control"), "no-store");
+    }
+    const throttled = await fetch(`${base}/api/auth/password`, {
+      method: "POST",
+      headers: cookieHeaders(base, sessionB, true),
+      body: JSON.stringify({ currentPassword: "bob-pass-5678", newPassword: "bob-new-pass-999" }),
+    });
+    assert.equal(throttled.status, 429);
+    assert.equal(throttled.headers.get("cache-control"), "no-store");
   } finally {
     env.remoteSecurityMode = prevMode;
     await new Promise<void>((resolve) => server.close(() => resolve()));

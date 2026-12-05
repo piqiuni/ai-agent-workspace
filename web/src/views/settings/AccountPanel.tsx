@@ -185,6 +185,7 @@ export function AccountPanel({
       </section>
 
       <GitHubAuthCard
+        isAdmin={admin}
         initialStatus={initialGitHubStatus}
         initialFlow={initialGitHubFlow}
         onLinkedChange={setLinkedGitHub}
