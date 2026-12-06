@@ -1,6 +1,16 @@
 import express, { type Request, type Response } from "express";
 import { requireUser } from "../../auth.js";
 import { ClaudeTranscriptError, readClaudeTranscript } from "../../claude.js";
+import { acpSessionFor, acpSessionSnapshot } from "../../providers/acp.js";
+import {
+  LocalAgySessionError,
+  readLocalAgySessionTranscript,
+} from "../../sessions/localAgySessions.js";
+import {
+  isPaseoSessionId,
+  LocalPaseoSessionError,
+  readLocalPaseoSessionTranscript,
+} from "../../sessions/localPaseoSessions.js";
 import {
   cachedSession,
   cachedSummary,
@@ -30,6 +40,54 @@ sessionStateRouter.get("/:id/sessions/:sid", requireUser, async (req: Request, r
   const sessionId = String(req.params.sid);
   const loadAll = String(req.query.all ?? "") === "1";
   const requestedTurns = loadAll ? 500 : Number(req.query.turns ?? 80);
+  if (isPaseoSessionId(sessionId)) {
+    if (context.host.config.kind !== "local") {
+      res.status(404).json({ error: "Paseo session not found", code: "not_found" });
+      return;
+    }
+    try {
+      const result = readLocalPaseoSessionTranscript(sessionId, {
+        turns: requestedTurns,
+      });
+      res.json(result);
+    } catch (error) {
+      if (error instanceof LocalPaseoSessionError) {
+        res.status(error.status).json({ error: error.message, code: error.code });
+        return;
+      }
+      res.status(502).json({
+        error: "could not read Paseo session transcript",
+        code: "upstream_failed",
+      });
+    }
+    return;
+  }
+  if (sessionId.startsWith("agy:")) {
+    const cid = sessionId.slice("agy:".length);
+    const acp = acpSessionFor(context.userId, context.host.id, cid);
+    if (acp) {
+      res.json(acpSessionSnapshot(acp));
+      return;
+    }
+    if (context.host.config.kind === "local") {
+      try {
+        const result = readLocalAgySessionTranscript(sessionId, {
+          turns: requestedTurns,
+        });
+        res.json(result);
+      } catch (error) {
+        if (error instanceof LocalAgySessionError) {
+          res.status(error.status).json({ error: error.message, code: error.code });
+          return;
+        }
+        res.status(502).json({
+          error: "could not read local AGY session transcript",
+          code: "upstream_failed",
+        });
+      }
+      return;
+    }
+  }
   if (sessionId.startsWith("claude:")) {
     try {
       const result = await readClaudeTranscript(

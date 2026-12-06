@@ -24,6 +24,8 @@ import {
 } from "../contracts.js";
 import { discoverClaudeSessions } from "../claude.js";
 import { listAgyConversations, hostSupportsAgy } from "../agy.js";
+import { discoverLocalAgySessions } from "../sessions/localAgySessions.js";
+import { discoverLocalPaseoSessions } from "../sessions/localPaseoSessions.js";
 import {
   acpSessionSummaryForHost,
   hostSupportsAcp,
@@ -240,13 +242,15 @@ async function discoverForHost(
             return;
           }
           if (provider === "agy") {
+            const seenAgyIds = new Set<string>();
             if (hostSupportsAgy(host)) {
               const result = await listAgyConversations(userId, host, {
                 search: query,
                 timeoutMs: SESSION_INDEX_PROVIDER_TIMEOUT_MS,
               });
-              sessions.push(
-                ...result.conversations.map((session) =>
+              for (const session of result.conversations) {
+                seenAgyIds.add(session.conversationId);
+                sessions.push(
                   stateOf(
                     userId,
                     provider,
@@ -255,8 +259,8 @@ async function discoverForHost(
                     session as unknown as Record<string, unknown>,
                     workspaces,
                   ),
-                ),
-              );
+                );
+              }
               if (result.warning) {
                 warnings.push({
                   hostId: host.id,
@@ -275,8 +279,9 @@ async function discoverForHost(
                   String(session.cwd ?? "").toLowerCase().includes(needle) ||
                   String(session.preview ?? "").toLowerCase().includes(needle),
               );
-              sessions.push(
-                ...acpSessions.map((session) =>
+              for (const session of acpSessions) {
+                seenAgyIds.add(session.conversationId);
+                sessions.push(
                   stateOf(
                     userId,
                     provider,
@@ -285,8 +290,25 @@ async function discoverForHost(
                     session as unknown as Record<string, unknown>,
                     workspaces,
                   ),
-                ),
-              );
+                );
+              }
+            }
+            if (host.config.kind === "local") {
+              const localAgy = discoverLocalAgySessions({ search: query, limit: 200 });
+              for (const session of localAgy) {
+                if (seenAgyIds.has(session.conversationId)) continue;
+                seenAgyIds.add(session.conversationId);
+                sessions.push(
+                  stateOf(
+                    userId,
+                    provider,
+                    host,
+                    session.conversationId,
+                    session as unknown as Record<string, unknown>,
+                    workspaces,
+                  ),
+                );
+              }
             }
             return;
           }
@@ -305,6 +327,27 @@ async function discoverForHost(
         }
       }),
   );
+  if (host.config.kind === "local") {
+    try {
+      const providerSet = new Set<ProviderId>(providers);
+      const paseoSessions = discoverLocalPaseoSessions({ search: query, limit: 200 });
+      for (const session of paseoSessions) {
+        if (!providerSet.has(session.provider)) continue;
+        sessions.push(
+          stateOf(
+            userId,
+            session.provider,
+            host,
+            session.nativeId,
+            session as unknown as Record<string, unknown>,
+            workspaces,
+          ),
+        );
+      }
+    } catch {
+      /* Paseo discovery is strictly optional and read-only */
+    }
+  }
   return sessions;
 }
 

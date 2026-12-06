@@ -57,6 +57,8 @@ const child = spawn(
       CODEX_HUB_ALLOW_INITIAL_SETUP: "1",
       CODEX_HUB_CLAUDE_BIN: "",
       CODEX_HUB_AGY_BIN: "",
+      ANTIGRAVITY_BRAIN_DIR: path.join(dataDir, "agy-brain"),
+      PASEO_HOME: path.join(dataDir, "paseo"),
     },
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,

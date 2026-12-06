@@ -54,8 +54,10 @@ export function RecentSessions({
       ) : (
         <ul className="recent-sessions__list">
           {rows.map(({ host, session }) => {
+            const isPaseo = session.source === 'paseo' || session.id.startsWith('paseo:');
             const provider = session.provider ??
               (session.id.startsWith('claude:') ? 'claude-code' : session.id.startsWith('agy:') ? 'agy' : 'codex');
+            const sourceLabel = isPaseo ? 'Paseo' : mentionProviderLabel(provider);
             return (
               <li key={JSON.stringify([host.id, session.id])}>
                 <button type="button" className="recent-session" onClick={() => onSelect(host.id, session.id)}>
@@ -64,7 +66,7 @@ export function RecentSessions({
                     <span className="recent-session__title">
                       {session.title || t('console.title.untitledSession')}
                     </span>
-                    <span className="recent-session__meta">{mentionProviderLabel(provider)} / {host.name}</span>
+                    <span className="recent-session__meta">{sourceLabel} / {host.name}</span>
                   </span>
                   <StatusDot
                     status={session.status}

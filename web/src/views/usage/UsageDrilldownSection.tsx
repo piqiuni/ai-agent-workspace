@@ -40,13 +40,15 @@ function sessionCostBadge(
     };
   }
   if (row.costSource === 'estimated') {
+    const isBaseline = row.model === 'codex-legacy';
     return {
-      label:
-        row.billingMode === 'subscription'
+      label: isBaseline
+        ? t('usage.costSource.estimatedBaseline')
+        : row.billingMode === 'subscription'
           ? t('usage.costSource.estimatedSub')
           : t('usage.costSource.estimated'),
       className:
-        row.billingMode === 'subscription'
+        isBaseline || row.billingMode === 'subscription'
           ? 'canvas-chip'
           : 'canvas-chip canvas-chip--accent',
     };

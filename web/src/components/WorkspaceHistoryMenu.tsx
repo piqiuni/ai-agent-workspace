@@ -249,11 +249,14 @@ export function WorkspaceHistoryMenu({
                 const key = `${hostId}:${session.id}`;
                 const isActive = key === activeSessionKey;
                 const isOpen = openSessionKeys.has(key);
+                const isPaseo = session.source === 'paseo' || session.id.startsWith('paseo:');
                 const providerId =
                   session.provider ??
                   (session.id.startsWith('agy:') ? 'agy' : 'codex');
-                const providerLabel =
-                  providerId === 'claude-code'
+                const providerClass = isPaseo ? 'paseo' : providerId;
+                const providerLabel = isPaseo
+                  ? 'Paseo'
+                  : providerId === 'claude-code'
                     ? 'Claude'
                     : providerId === 'agy'
                       ? 'AGY'
@@ -300,7 +303,7 @@ export function WorkspaceHistoryMenu({
                       </span>
                       <span className="workspace-history__row-meta">
                         <span className="workspace-history__row-badges">
-                          <span className={`provider-label provider-label--${providerId}`}>
+                          <span className={`provider-label provider-label--${providerClass}`}>
                             {providerLabel}
                           </span>
                           {lineageLabel ? (
