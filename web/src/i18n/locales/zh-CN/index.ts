@@ -1,5 +1,6 @@
 import { account } from './account';
 import { auth } from './auth';
+import { checkpoints } from './checkpoints';
 import { common } from './common';
 import { composer } from './composer';
 import { console } from './console';
@@ -19,6 +20,7 @@ import { wp11Sync } from './wp11Sync';
 
 export const zhCN = {
   ...common,
+  ...checkpoints,
   ...composer,
   ...console,
   ...dialogs,

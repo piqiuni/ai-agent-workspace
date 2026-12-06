@@ -9,6 +9,7 @@ import {
   setUserClaudeResumeMode,
 } from "../db.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
+import { captureTurnCheckpointSafe, checkpointLabelFromText } from "../git/checkpoints.js";
 import {
   activeLocalClaudeTurns,
   buildPendingClaudeSummary,
@@ -128,6 +129,10 @@ claudeResumeRouter.post(
             ? mapGenericPermissionToClaudeMode(body.permission)
             : null;
     try {
+      if (ctx.host.config.kind === "local") {
+        const claudeCwd = typeof body.cwd === "string" ? body.cwd : getPendingLocalClaudeSession(sid)?.cwd ?? null;
+        captureTurnCheckpointSafe({ cwd: claudeCwd, sessionId: sid, label: checkpointLabelFromText(text) });
+      }
       const result = await sendLocalClaudeResumeMessage({
         userId: ctx.userId,
         host: ctx.host,

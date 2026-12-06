@@ -18,8 +18,14 @@ import {
 import type {
   AgySwarmSnapshot,
   AgySwarmSummary,
+  CheckpointDiffFile,
+  CheckpointDiffResponse,
+  CheckpointKind,
+  CheckpointRestoreResponse,
   ClaudeModeSettingsResponse,
   ClaudeResumeMode,
+  CodexSessionActionKind,
+  CodexSessionActionResponse,
   CrossAgentHandoffInput,
   CrossAgentHandoffResponse,
   DelegationPlanRecord,
@@ -63,6 +69,8 @@ import type {
   ProviderCapabilityDescriptor,
   RemoteEntryDescriptor,
   SessionSummary,
+  TurnCheckpointSummary,
+  TurnCheckpointsResponse,
   TurnLinkRecord,
   TurnLinksResponse,
   UsageHostsResponse,
@@ -80,6 +88,7 @@ import type {
   Workspace,
 } from '../src/lib/api';
 import { authApi } from '../src/lib/api/auth';
+import { checkpointsApi } from '../src/lib/api/checkpoints';
 import { githubAuthApi } from '../src/lib/api/githubAuth';
 import { gitApi } from '../src/lib/api/git';
 import { devicesApi } from '../src/lib/api/devices';
@@ -103,6 +112,7 @@ import { workersApi } from '../src/lib/api/workers';
 
 const EXPECTED_METHODS = [
   'me', 'remoteEntry', 'devicePairing', 'createDevicePairingIntent', 'setupStatus',
+  'listTurnCheckpoints', 'diffTurnCheckpoint', 'restoreTurnCheckpoint', 'runCodexSessionAction',
   'devicePairingRequests', 'approveDevicePairingRequest', 'denyDevicePairingRequest', 'devices', 'revokeDevice',
   'profiles', 'profile', 'createProfile', 'updateProfile', 'deleteProfile',
   'bindProfileHost', 'unbindProfileHost', 'secretBundles', 'secretBundle',
@@ -155,6 +165,7 @@ const EXPECTED_METHODS = [
 
 const MODULES = {
   auth: authApi,
+  checkpoints: checkpointsApi,
   githubAuth: githubAuthApi,
   git: gitApi,
   devices: devicesApi,
@@ -225,6 +236,14 @@ test('barrel still exports the domain types', () => {
     SessionSummary,
     AgySwarmSummary,
     AgySwarmSnapshot,
+    CheckpointKind,
+    TurnCheckpointSummary,
+    TurnCheckpointsResponse,
+    CheckpointDiffFile,
+    CheckpointDiffResponse,
+    CheckpointRestoreResponse,
+    CodexSessionActionKind,
+    CodexSessionActionResponse,
     ClaudeResumeMode,
     ClaudeModeSettingsResponse,
     DelegationPlanRecord,

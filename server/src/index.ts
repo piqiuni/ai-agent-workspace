@@ -28,6 +28,7 @@ import { requestsRouter } from "./routes/requests.js";
 import { sessionsRouter } from "./routes/sessions.js";
 import { claudeResumeRouter, claudeSettingsRouter } from "./routes/claudeResume.js";
 import { handoffRouter } from "./routes/handoff.js";
+import { checkpointsRouter } from "./routes/checkpoints.js";
 import {
   serviceHostProxy,
   serviceProxyRouter,
@@ -206,6 +207,7 @@ app.use("/api/agents", agentsRouter);
 app.use("/api/hosts", hostsRouter);
 app.use("/api/hosts", paseoImportRouter);
 app.use("/api/ssh-config", sshConfigRouter);
+app.use("/api/hosts", checkpointsRouter);
 app.use("/api/hosts", claudeResumeRouter);
 app.use("/api/hosts", handoffRouter);
 app.use("/api/hosts", sessionsRouter);
