@@ -351,6 +351,15 @@ export function clearHostTelemetry(userId: string, hostId: string): void {
   cache.delete(hostTelemetryCacheKey(userId, hostId));
 }
 
+/**
+ * Passive read of the last sampled telemetry in memory. Never spawns SSH or
+ * OS probes; used by host status projection to distinguish SSH reachability
+ * from Codex CLI availability.
+ */
+export function peekHostTelemetry(userId: string, hostId: string): HostTelemetry | null {
+  return cache.get(hostTelemetryCacheKey(userId, hostId))?.value ?? null;
+}
+
 const inFlight = new Map<string, Promise<HostTelemetry>>();
 
 async function sampleUncached(

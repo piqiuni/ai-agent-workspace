@@ -135,8 +135,9 @@ abstract class BaseTransport implements Transport {
   protected markClosed(error?: Error): void {
     if (this.closed) return;
     this.closed = true;
+    const reason = error?.message || "connection closed before the request completed";
     for (const entry of this.pending.values()) {
-      entry.reject(new RpcError(entry.method, "connection closed before the request completed"));
+      entry.reject(new RpcError(entry.method, reason));
     }
     this.pending.clear();
     this.handlers.onClose?.(error);

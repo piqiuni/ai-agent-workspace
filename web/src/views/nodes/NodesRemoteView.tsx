@@ -12,6 +12,7 @@ import {
   api,
   ApiError,
   type Host,
+  type HostProviderAuthGroup,
   type HostTelemetry,
   type ProbeResult,
   type ProfileV1,
@@ -20,14 +21,19 @@ import {
 } from '../../lib/api';
 import {
   batchItems,
+  effectiveHostStatus,
   effectiveTelemetryStatus,
-  environmentCounts,
+  environmentDetailedCounts,
   environmentSummaryLabel,
+  hostStatusLabel,
   hostTrouble,
   probeSummary,
+  telemetryStatusLabel,
   telemetryTargets,
 } from '../../lib/environmentsSummary';
 import { formatBytes, formatRelative } from '../../lib/format';
+import { formatProviderRefreshFeedback, localizeHostError } from '../../lib/hostErrorLocale';
+import { PROVIDER_AUTH_LABELS, providerAuthBadge, providerAuthTargets } from '../../lib/providerAuth';
 import { Spinner, StatusDot } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
@@ -90,16 +96,33 @@ export function NodesRemoteView({
   const [sampling, setSampling] = useState(false);
   const [probes, setProbes] = useState<Record<string, ProbeResult | null>>({});
   const [probeBusyId, setProbeBusyId] = useState<string | null>(null);
+  const [cliGroupsByHost, setCliGroupsByHost] = useState<Record<string, HostProviderAuthGroup>>({});
+  const [cliBusyHostId, setCliBusyHostId] = useState<string | null>(null);
+  const [cliFeedback, setCliFeedback] = useState('');
   const [toggleBusyId, setToggleBusyId] = useState<string | null>(null);
   const [hostError, setHostError] = useState('');
   const [profiles, setProfiles] = useState<ProfileV1[]>([]);
 
-  const counts = useMemo(() => environmentCounts(hosts), [hosts]);
+  const counts = useMemo(
+    () => environmentDetailedCounts(hosts, telemetry),
+    [hosts, telemetry],
+  );
   const hostNameById = useMemo(() => {
     const map = new Map<string, string>();
     for (const host of hosts) map.set(host.id, host.name);
     return map;
   }, [hosts]);
+
+  const loadProviderAuth = useCallback(async () => {
+    try {
+      const matrix = await api.hostProviderAuth();
+      const next: Record<string, HostProviderAuthGroup> = {};
+      for (const group of matrix.groups) next[group.hostId] = group;
+      setCliGroupsByHost(next);
+    } catch {
+      /* passive read is best-effort */
+    }
+  }, []);
 
   const sampleResources = useCallback(async () => {
     const targets = telemetryTargets(hosts);
@@ -130,7 +153,41 @@ export function NodesRemoteView({
 
   useEffect(() => {
     void sampleResources();
-  }, [hosts.length]);
+    void loadProviderAuth();
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void sampleResources();
+    }, 12_000);
+    return () => window.clearInterval(timer);
+  }, [hosts.length, sampleResources, loadProviderAuth]);
+
+  const handleRefreshCli = async (host: Host) => {
+    if (cliBusyHostId) return;
+    const group = cliGroupsByHost[host.id];
+    const matrix = group ? { generatedAt: Date.now(), groups: [group] } : null;
+    const targets = providerAuthTargets(matrix, [host.id]);
+    if (targets.length === 0) return;
+    setCliBusyHostId(host.id);
+    setHostError('');
+    setCliFeedback('');
+    try {
+      await api.refreshHostProviderAuth(targets);
+      const refreshed = await api.hostProviderAuth();
+      const next: Record<string, HostProviderAuthGroup> = {};
+      for (const entry of refreshed.groups) next[entry.hostId] = entry;
+      setCliGroupsByHost(next);
+      setCliFeedback(formatProviderRefreshFeedback(refreshed.groups, [host.id], t));
+    } catch (cause) {
+      setHostError(
+        localizeHostError(
+          messageOf(cause, t('settings.error.refreshProviderAuth')),
+          t,
+        ),
+      );
+    } finally {
+      setCliBusyHostId(null);
+    }
+  };
 
   const handleProbe = async (host: Host) => {
     if (probeBusyId) return;
@@ -144,7 +201,7 @@ export function NodesRemoteView({
         setTelemetry((current) => ({ ...current, [host.id]: sampled.telemetry }));
       }
     } catch (cause) {
-      setHostError(messageOf(cause, t('settings.hosts.probeFailed')));
+      setHostError(localizeHostError(messageOf(cause, t('settings.hosts.probeFailed')), t));
     } finally {
       setProbeBusyId(null);
     }
@@ -157,7 +214,7 @@ export function NodesRemoteView({
     try {
       await onSetHostEnabled(host, host.enabled === false);
     } catch (cause) {
-      setHostError(messageOf(cause, t('settings.hosts.probeFailed')));
+      setHostError(localizeHostError(messageOf(cause, t('settings.hosts.probeFailed')), t));
     } finally {
       setToggleBusyId(null);
     }
@@ -213,6 +270,15 @@ export function NodesRemoteView({
         </header>
 
         {hostError ? <div className="field-error">{hostError}</div> : null}
+        {cliFeedback ? (
+          <div
+            className="provider-auth-feedback"
+            role="status"
+            data-testid="nodes-cli-feedback"
+          >
+            {cliFeedback}
+          </div>
+        ) : null}
 
         {hosts.length === 0 ? (
           <p className="canvas-note">{t('shell.nodes.hosts.empty')}</p>
@@ -221,9 +287,12 @@ export function NodesRemoteView({
             {hosts.map((host) => {
               const enabled = host.enabled !== false;
               const sample = telemetry[host.id] ?? null;
+              const hostStatus = effectiveHostStatus(host, sample);
               const telemetryStatus = effectiveTelemetryStatus(sample);
               const probe = probeSummary(probes[host.id] ?? null, t);
-              const trouble = hostTrouble(host, t);
+              const trouble = hostTrouble(host, t, sample);
+              const cliGroup = cliGroupsByHost[host.id] ?? null;
+              const cliRefreshing = cliBusyHostId === host.id;
               const cpuPercent =
                 sample?.cpuPercent != null ? clampPercent(sample.cpuPercent) : null;
               const gpu =
@@ -275,21 +344,24 @@ export function NodesRemoteView({
                   }`}
                 >
                   <div className="nodes-host-card__head">
-                    <StatusDot status={enabled ? host.status : 'disabled'} />
+                    <StatusDot
+                      status={hostStatus}
+                      label={hostStatusLabel(hostStatus, t)}
+                    />
                     <span className="nodes-host-card__name" title={host.name}>
                       {host.name}
                     </span>
                     <span className="canvas-chip">{host.kind}</span>
                     <span
                       className={`canvas-chip${
-                        enabled && host.status === 'online'
+                        hostStatus === 'online'
                           ? ' canvas-chip--ok'
-                          : !enabled
+                          : hostStatus === 'degraded' || !enabled
                             ? ' canvas-chip--warn'
                             : ''
                       }`}
                     >
-                      {enabled ? host.status : t('settings.hosts.disabled')}
+                      {hostStatusLabel(hostStatus, t)}
                     </span>
                   </div>
 
@@ -416,7 +488,7 @@ export function NodesRemoteView({
                               : ' canvas-chip--warn'
                         }`}
                       >
-                        {telemetryStatus}
+                        {telemetryStatusLabel(telemetryStatus, t)}
                       </span>
                     ) : (
                       <span className="canvas-note">
@@ -427,7 +499,9 @@ export function NodesRemoteView({
                     )}
                     {sample?.sampledAt ? (
                       <span className="canvas-note">
-                        {formatRelative(sample.sampledAt)}
+                        {t('common.label.sampledAt', {
+                          value: formatRelative(sample.sampledAt),
+                        })}
                       </span>
                     ) : null}
                     {probe ? (
@@ -439,11 +513,12 @@ export function NodesRemoteView({
                               ? ' canvas-chip--danger'
                               : ' canvas-chip--warn'
                         }`}
+                        title={probe.detail}
                       >
                         {probe.label}
                       </span>
                     ) : null}
-                    {trouble ? (
+                    {trouble && hostStatus !== 'degraded' ? (
                       <span
                         className="canvas-chip canvas-chip--warn"
                         title={trouble.detail}
@@ -452,29 +527,87 @@ export function NodesRemoteView({
                       </span>
                     ) : null}
                   </div>
+                  {trouble?.detail ? (
+                    <p className="canvas-note nodes-host-card__hint">
+                      {trouble.detail}
+                    </p>
+                  ) : null}
+                  {cliGroup ? (
+                    <div className="nodes-host-card__meta nodes-host-card__clis">
+                      <span className="canvas-note">
+                        {t('shell.nodes.hosts.cliSection')}
+                      </span>
+                      {cliGroup.providers.map((row) => {
+                        const badge = providerAuthBadge(row);
+                        return (
+                          <span
+                            key={row.provider}
+                            className={`canvas-chip${
+                              badge.tone === 'ok'
+                                ? ' canvas-chip--ok'
+                                : badge.tone === 'error'
+                                  ? ' canvas-chip--danger'
+                                  : badge.tone === 'warn'
+                                    ? ' canvas-chip--warn'
+                                    : ''
+                            }`}
+                            title={
+                              row.cachedAt
+                                ? `${t(badge.detailKey)} (${t('settings.providerAuth.checkedAt', { value: formatRelative(row.cachedAt) })})`
+                                : t(badge.detailKey)
+                            }
+                          >
+                            {PROVIDER_AUTH_LABELS[row.provider]}: {t(badge.labelKey)}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  ) : null}
 
                   <div className="nodes-host-card__foot">
-                    <button
-                      type="button"
-                      className="button button--small button--ghost"
-                      disabled={!enabled || probeBusyId === host.id}
-                      onClick={() => void handleProbe(host)}
-                    >
-                      {probeBusyId === host.id ? (
-                        <Spinner size={11} />
-                      ) : (
-                        <RefreshCw size={11} aria-hidden="true" />
-                      )}
-                      <span>
-                        {probeBusyId === host.id
-                          ? t('shell.nodes.hosts.probing')
-                          : t('shell.nodes.hosts.probe')}
-                      </span>
-                    </button>
+                    <div className="canvas-row__actions">
+                      <button
+                        type="button"
+                        className="button button--small button--ghost"
+                        disabled={!enabled || probeBusyId === host.id}
+                        onClick={() => void handleProbe(host)}
+                      >
+                        {probeBusyId === host.id ? (
+                          <Spinner size={11} />
+                        ) : (
+                          <RefreshCw size={11} aria-hidden="true" />
+                        )}
+                        <span>
+                          {probeBusyId === host.id
+                            ? t('shell.nodes.hosts.probing')
+                            : t('shell.nodes.hosts.probe')}
+                        </span>
+                      </button>
+                      {enabled && cliGroup ? (
+                        <button
+                          type="button"
+                          className="button button--small button--ghost"
+                          disabled={cliBusyHostId !== null}
+                          data-nodes-refresh-cli={host.id}
+                          onClick={() => void handleRefreshCli(host)}
+                        >
+                          {cliRefreshing ? (
+                            <Spinner size={11} />
+                          ) : (
+                            <RefreshCw size={11} aria-hidden="true" />
+                          )}
+                          <span>
+                            {cliRefreshing
+                              ? t('shell.nodes.hosts.refreshingCli')
+                              : t('shell.nodes.hosts.refreshCli')}
+                          </span>
+                        </button>
+                      ) : null}
+                    </div>
 
                     <div className="canvas-row__actions">
                       {enabled &&
-                      host.status === 'online' &&
+                      (hostStatus === 'online' || hostStatus === 'degraded') &&
                       onOpenHostTerminal ? (
                         <button
                           type="button"

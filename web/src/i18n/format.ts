@@ -17,7 +17,8 @@ export function formatRelativeTime(
 ): string {
   const format = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
   const seconds = Math.round(deltaMs / 1000);
-  if (Math.abs(seconds) < 45) return format.format(0, 'second');
+  if (Math.abs(seconds) < 15) return format.format(0, 'second');
+  if (Math.abs(seconds) < 60) return format.format(-seconds, 'second');
   const minutes = Math.round(deltaMs / 60_000);
   if (Math.abs(minutes) < 60) return format.format(-minutes, 'minute');
   const hours = Math.round(deltaMs / 3_600_000);

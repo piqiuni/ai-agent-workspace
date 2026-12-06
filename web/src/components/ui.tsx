@@ -49,7 +49,7 @@ export function StatusDot({
       ? 'ok'
       : status === 'offline' || status === 'error'
         ? 'bad'
-        : status === 'waiting' || status === 'disabled'
+        : status === 'waiting' || status === 'disabled' || status === 'degraded'
           ? 'warn'
           : 'idle';
   return (

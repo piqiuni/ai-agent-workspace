@@ -1434,7 +1434,7 @@ test("api", async (t) => {
     assert.equal(providerProbeBody.version, null);
     assert.equal(providerProbeBody.loginStatus, null);
     assert.equal(providerProbeBody.error, "provider CLI was not found on the host");
-    assert.equal(providerProbeBody.expiresAt, providerProbeBody.probedAt + 60_000);
+    assert.equal(providerProbeBody.expiresAt, providerProbeBody.probedAt + 10 * 60_000);
   }
 
   const probedDescriptors = await call(`/api/providers?hostId=${probeHostId}`);
@@ -1510,7 +1510,7 @@ test("api", async (t) => {
     expiresAt: number;
   };
   assert.ok(forcedFoundProbeBody.probedAt > foundProbeBody.probedAt);
-  assert.equal(forcedFoundProbeBody.expiresAt, forcedFoundProbeBody.probedAt + 60_000);
+  assert.equal(forcedFoundProbeBody.expiresAt, forcedFoundProbeBody.probedAt + 10 * 60_000);
   const cachedAfterForce = await call(
     `/api/hosts/${foundProbeHostId}/providers/codex/probe`,
     { method: "POST", body: { force: false } },

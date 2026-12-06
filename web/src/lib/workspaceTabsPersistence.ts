@@ -271,8 +271,25 @@ export function parseWorkspaceTabsStore(
       ? record.activeWorkspaceKey
       : null;
 
+  const requestedHasOpenTabs =
+    requestedWorkspace !== null && (buckets[requestedWorkspace]?.tabs.length ?? 0) > 0;
+  let activeWorkspaceKey = requestedWorkspace;
+  if (!requestedHasOpenTabs) {
+    let bestKey: string | null = null;
+    let bestRecency = -1;
+    for (const [key, bucket] of Object.entries(buckets)) {
+      if (bucket.tabs.length === 0) continue;
+      const recency = bucketRecency(bucket);
+      if (recency >= bestRecency) {
+        bestRecency = recency;
+        bestKey = key;
+      }
+    }
+    if (bestKey) activeWorkspaceKey = bestKey;
+  }
+
   return {
-    activeWorkspaceKey: requestedWorkspace,
+    activeWorkspaceKey,
     buckets,
   };
 }

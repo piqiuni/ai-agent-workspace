@@ -16,8 +16,9 @@ import {
 } from "../db.js";
 import { connectionFor, dropConnection } from "../hub.js";
 import { agentHostState, agentVersionFor } from "../agents.js";
-import { clearHostTelemetry, sampleHostTelemetry } from "../telemetry.js";
-import { clearProviderProbes, probeProvider } from "../provider-probe.js";
+import { clearHostTelemetry, peekHostTelemetry, sampleHostTelemetry } from "../telemetry.js";
+import { clearProviderProbes, latestProviderProbe, probeProvider } from "../provider-probe.js";
+import { projectHostConnectivity } from "../hostReachability.js";
 import { classifyProbeFailure, redactAbsolutePaths } from "../probe.js";
 import {
   PROVIDER_IDS,
@@ -34,7 +35,7 @@ import {
   type ProviderAuthRefreshTarget,
 } from "../providerAuthMatrix.js";
 import { CODEX_PROTOCOL_DESCRIPTOR, type ObservedCodexEvent } from "../codexProtocolObserver.js";
-import { MAX_OBSERVED_REPLAY_EVENTS } from "../rpc/host-connection.js";
+import { MAX_OBSERVED_REPLAY_EVENTS, runRemoteAsync } from "../rpc/host-connection.js";
 
 export const hostsRouter = express.Router();
 
@@ -183,6 +184,8 @@ function describe(
       ...pathSemantics,
       configRevision,
       status: "disabled",
+      hostReachable: false,
+      cliStatus: "unknown",
       lastSeenAt: null,
       lastAttemptAt: null,
       lastErrorAt: null,
@@ -195,27 +198,43 @@ function describe(
     const state = agentHostState(userId, hostId);
     const status = state.state === "online" ? "online" : "offline";
     const agent = config.agentId ? getAgent(config.agentId) : null;
+    const errorKind = state.error ? classifyProbeFailure(state.error, status).kind : null;
     return {
       id: hostId,
       ...config,
       ...pathSemantics,
       configRevision,
       status,
+      hostReachable: status === "online",
+      cliStatus: status === "online" ? "ready" : errorKind ? "error" : "unknown",
       lastSeenAt: agent?.lastSeenAt ?? null,
       lastAttemptAt: null,
       lastErrorAt: null,
-      errorKind: state.error ? classifyProbeFailure(state.error, status).kind : null,
+      errorKind,
       error: redactAbsolutePaths(state.error),
       serverVersion: agentVersionFor(userId, hostId),
     };
   }
   const connection = connectionFor(userId, { id: hostId, userId, config, createdAt: 0, updatedAt: 0 });
+  const providerProbes = PROVIDER_IDS.map((provider) =>
+    latestProviderProbe(userId, hostId, provider),
+  );
+  const connectivity = projectHostConnectivity({
+    kind: config.kind,
+    enabled: config.enabled,
+    connectionStatus: connection.state.status,
+    errorKind: connection.state.errorKind,
+    telemetry: peekHostTelemetry(userId, hostId),
+    providerProbes,
+  });
   return {
     id: hostId,
     ...config,
     ...pathSemantics,
     configRevision,
     status: connection.state.status,
+    hostReachable: connectivity.hostReachable,
+    cliStatus: connectivity.cliStatus,
     lastSeenAt: connection.state.lastSeenAt,
     lastAttemptAt: connection.state.lastAttemptAt,
     lastErrorAt: connection.state.lastErrorAt,
@@ -623,6 +642,7 @@ hostsRouter.post("/:id/probe", requireUser, async (req: Request, res: Response) 
     await connection.ensureConnected();
     res.json({
       ok: true,
+      sshReachable: true,
       detail: connection.state.serverVersion || "connected",
       codexVersion: connection.state.serverVersion,
       latencyMs: Date.now() - started,
@@ -631,9 +651,39 @@ hostsRouter.post("/:id/probe", requireUser, async (req: Request, res: Response) 
   } catch (error) {
     // A failed probe is a successful diagnostic answer, not an API error: the
     // client needs `ok: false` plus a stable kind to render the result.
-    const failure = classifyProbeFailure(error, connection.state.status);
+    let failure = classifyProbeFailure(error, connection.state.status);
+    let sshReachable = host.config.kind === "local" || failure.kind === "cli-missing";
+    if (
+      host.config.kind === "ssh" &&
+      !sshReachable &&
+      failure.kind !== "auth-required" &&
+      failure.kind !== "host-key" &&
+      failure.kind !== "timeout"
+    ) {
+      const cachedTelemetry = peekHostTelemetry(user.id, host.id);
+      const cachedCodex = latestProviderProbe(user.id, host.id, "codex");
+      const knownReachable =
+        (cachedTelemetry &&
+          (cachedTelemetry.status === "fresh" ||
+            (cachedTelemetry.status === "stale" && cachedTelemetry.sampledAt !== null))) ||
+        cachedCodex?.availability === "missing" ||
+        cachedCodex?.availability === "available";
+      if (knownReachable) {
+        sshReachable = true;
+        if (cachedCodex?.availability === "missing") {
+          failure = { kind: "cli-missing", detail: "codex CLI was not found on the host" };
+        }
+      } else {
+        const sshCheck = await runRemoteAsync(host.config, ["true"], 4_000, 4).catch(() => null);
+        if (sshCheck?.ok) {
+          sshReachable = true;
+          failure = { kind: "cli-missing", detail: "codex CLI was not found on the host" };
+        }
+      }
+    }
     res.json({
       ok: false,
+      sshReachable,
       detail: failure.detail,
       latencyMs: Date.now() - started,
       code: "upstream_failed",

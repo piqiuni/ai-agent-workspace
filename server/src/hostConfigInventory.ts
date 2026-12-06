@@ -8,7 +8,7 @@ import {
   type ProviderProbeErrorKind,
 } from "./contracts.js";
 import type { HostConfig, HostRow } from "./db.js";
-import { cachedProviderProbe } from "./provider-probe.js";
+import { latestProviderProbe } from "./provider-probe.js";
 import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-connection.js";
 
 /**
@@ -367,7 +367,10 @@ export async function inventoryHostConfig(
     ? await validatePaths(config, runtime)
     : PATH_RULES.map(([field, rule]) => unvalidatedPath(config, field, rule));
 
-  const lookup = runtime.cachedProbe ?? cachedProviderProbe;
+  const lookup =
+    runtime.cachedProbe ??
+    ((uid: string, hid: string, provider: ProviderId) =>
+      latestProviderProbe(uid, hid, provider));
   const providerProbes = PROVIDER_IDS.map((provider) =>
     summarizeProbe(provider, lookup(userId, host.id, provider, now)),
   );

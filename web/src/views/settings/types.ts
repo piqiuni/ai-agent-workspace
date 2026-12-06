@@ -15,7 +15,7 @@ import type {
 import type { GatewayStatus } from '../../lib/desktop';
 import type { DiagnosticsView } from '../../lib/diagnostics';
 import type { DevicePairingView } from '../../lib/devicePairing';
-import type { EnvironmentCounts } from '../../lib/environmentsSummary';
+import type { EnvironmentDetailedCounts } from '../../lib/environmentsSummary';
 import type {
   CodeDisplayPrefs,
   FontPreset,
@@ -35,7 +35,7 @@ export interface SettingsPanelSnapshot {
   user: User;
   hosts: Host[];
   displayHosts: Host[];
-  hostCounts: EnvironmentCounts;
+  hostCounts: EnvironmentDetailedCounts;
   logicalProjects: LogicalProject[];
   telemetry: Record<string, HostTelemetry | null>;
   probes: Record<string, ProbeResult>;
@@ -44,6 +44,8 @@ export interface SettingsPanelSnapshot {
   busy: boolean;
   providerAuth: HostProviderAuthMatrix | null;
   providerAuthBusy: boolean;
+  providerAuthBusyTarget: string | null;
+  providerAuthFeedback: string;
   providerAuthError: string;
   agents: AgentInfo[];
   agentName: string;

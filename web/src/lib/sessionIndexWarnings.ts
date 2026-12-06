@@ -1,5 +1,7 @@
 import type { ProviderId } from './api';
+import { localizeHostError } from './hostErrorLocale';
 import { mentionProviderLabel } from './mentions';
+import { tNow, type Translator } from '../i18n/store';
 
 export interface SessionIndexWarning {
   hostId: string;
@@ -21,8 +23,10 @@ function bounded(value: string): string {
   return clean.length > MAX_MESSAGE ? `${clean.slice(0, MAX_MESSAGE - 1)}...` : clean;
 }
 
-function hostLabel(hostId: string): string {
-  return hostId ? `host ${hostId.slice(0, 8)}` : 'unknown host';
+function hostLabel(hostId: string, t: Translator['t']): string {
+  return hostId
+    ? t('console.warnings.unknownHost', { id: hostId.slice(0, 8) })
+    : t('console.warnings.unknownHostGeneric');
 }
 
 /**
@@ -33,6 +37,7 @@ function hostLabel(hostId: string): string {
 export function summarizeSessionIndexWarnings(
   warnings: readonly SessionIndexWarning[],
   hosts: readonly { id: string; name: string }[],
+  t: Translator['t'] = tNow,
 ): SessionIndexWarningSummary | null {
   if (warnings.length === 0) return null;
 
@@ -44,25 +49,30 @@ export function summarizeSessionIndexWarnings(
     if (seen.has(key)) continue;
     seen.add(key);
     const host = hosts.find((entry) => entry.id === warning.hostId);
-    const name = host?.name?.trim() || hostLabel(warning.hostId);
+    const name = host?.name?.trim() || hostLabel(warning.hostId, t);
     const provider = mentionProviderLabel(warning.provider);
     if (!names.includes(name)) names.push(name);
+    const localized = bounded(localizeHostError(warning.message, t));
     details.push(
-      bounded(warning.message)
-        ? `${name} (${provider}): ${bounded(warning.message)}`
+      localized
+        ? `${name} (${provider}): ${localized}`
         : `${name} (${provider})`,
     );
   }
 
   const listed =
     names.length > MAX_HOSTS
-      ? `${names.slice(0, MAX_HOSTS).join(', ')} and ${names.length - MAX_HOSTS} more`
+      ? t('console.warnings.moreHosts', {
+          hosts: names.slice(0, MAX_HOSTS).join(', '),
+          more: names.length - MAX_HOSTS,
+        })
       : names.join(', ');
   return {
     hosts: names,
-    summary: names.length > 0
-      ? `Some sessions could not be loaded from ${listed}.`
-      : 'Some sessions could not be loaded.',
+    summary:
+      names.length > 0
+        ? t('console.warnings.partialSessions', { hosts: listed })
+        : t('console.warnings.partialSessionsGeneric'),
     detail: details.join('\n'),
   };
 }
