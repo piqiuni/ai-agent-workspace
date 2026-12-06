@@ -1,5 +1,6 @@
 import type {
   AgyConversation,
+  AgySendOptions,
   AgySwarmQueryOptions,
   AgySwarmResponse,
   AcpConfigOption,
@@ -161,10 +162,15 @@ export const sessionsApi = {
     hostId: string,
     sessionId: string,
     text: string,
+    options?: AgySendOptions,
   ): Promise<{ ok: boolean; mode: string }> {
+    const payload: Record<string, unknown> = { text };
+    if (options?.model) payload.model = options.model;
+    if (options?.effort) payload.effort = options.effort;
+    if (options?.mode) payload.mode = options.mode;
     return request<{ ok: boolean; mode: string }>(
       `/hosts/${encodeURIComponent(hostId)}/agy/conversations/${encodeURIComponent(sessionId)}/messages`,
-      jsonBody({ text }),
+      jsonBody(payload),
     );
   },
 

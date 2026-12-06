@@ -29,6 +29,7 @@ import { localizeHostError } from '../../lib/hostErrorLocale';
 import { PROVIDER_AUTH_LABELS, providerAuthBadge } from '../../lib/providerAuth';
 import type { Host } from '../../lib/api';
 import { type SettingsPanelProps, shortVersion } from './view';
+import { ClaudeModeSettingsCard } from './ClaudeModeSettingsCard';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 
@@ -474,6 +475,7 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
             })}
           </div>
         )}
+        <ClaudeModeSettingsCard />
       </section>
 
       <section className="settings-section" data-settings-section="web-services">

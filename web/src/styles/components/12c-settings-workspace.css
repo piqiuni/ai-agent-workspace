@@ -317,12 +317,13 @@
   min-width: 0;
   min-height: 0;
   overflow: visible;
-  transition: border-color var(--motion-fast), background-color var(--motion-fast);
 }
 
-.host-mode-card:hover {
+.host-mode-card:hover,
+.host-mode-card:focus-visible {
   border-color: var(--line-strong);
   background: var(--hover);
+  transition: border-color var(--motion-fast), background-color var(--motion-fast);
 }
 
 .host-mode-card--active {

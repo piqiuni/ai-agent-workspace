@@ -16,11 +16,20 @@ import { formatRelative } from '../../lib/format';
 import {
   SOVREL_CONTEXT_MENU_EVENT,
   type ContextMenuCustomEventDetail,
-  type ContextMenuItem,
 } from '../../lib/contextMenu';
-import { desktopBridge } from '../../lib/desktop';
+import {
+  dispatchSessionKeyboardAction,
+  resolveSessionKeyboardAction,
+  type SessionContextMenuHandlers,
+} from '../../lib/sessionContextMenu';
+import { resolveSessionMark } from '../../lib/sessionStatus';
 import type { WorkspaceTabKind } from '../../lib/workspaceTabs';
+import {
+  AgentProviderBadge,
+  resolveAgentProvider,
+} from '../../components/AgentProviderBadge';
 import type { WorkspaceTabItem } from '../../components/WorkspaceTabBar';
+import { buildWorkspaceTabBarContextMenu } from './workspaceTabMenu';
 import type { HistorySessionItem } from '../../components/WorkspaceHistoryMenu';
 import { IconButton } from '../../components/ui';
 import { useT, type Translator } from '../../i18n/store';
@@ -54,6 +63,7 @@ export interface WorkspaceSessionTabBarProps {
   onOpenServices?: () => void;
   onSplitTab?: (tabId: string) => void;
   onLoadArchived?: () => void;
+  sessionContextHandlers?: SessionContextMenuHandlers;
 }
 
 const KIND_ICON = {
@@ -78,30 +88,8 @@ export function providerBadgeForSession(session: SessionSummary): {
   cssClass: string;
   label: string;
 } {
-  const isPaseo = session.source === 'paseo' || session.id.startsWith('paseo:');
-  if (isPaseo) return { cssClass: 'paseo', label: 'Paseo' };
-  const providerId =
-    session.provider ??
-    (session.id.startsWith('agy:')
-      ? 'agy'
-      : session.id.startsWith('claude:')
-        ? 'claude-code'
-        : 'codex');
-  if (providerId === 'claude-code') return { cssClass: 'claude-code', label: 'Claude' };
-  if (providerId === 'agy') return { cssClass: 'agy', label: 'AGY' };
-  return { cssClass: 'codex', label: 'Codex' };
-}
-
-type SessionMarkTone = 'running' | 'done' | 'error' | 'unknown';
-
-function sessionMarkOf(session: SessionSummary): SessionMarkTone {
-  if (session.status === 'running' || session.status === 'waiting') return 'running';
-  const last = (session.lastTurnStatus ?? '').toLowerCase();
-  if (/fail|error/.test(last) || session.status === 'error') return 'error';
-  if (/abort|interrupt|cancel/.test(last)) return 'unknown';
-  if (/inprogress|running|active/.test(last)) return 'running';
-  if (session.status === 'idle') return 'done';
-  return 'unknown';
+  const resolved = resolveAgentProvider(session);
+  return { cssClass: resolved.id, label: resolved.label };
 }
 
 /**
@@ -160,6 +148,7 @@ export function WorkspaceSessionTabBar({
   onOpenServices,
   onSplitTab,
   onLoadArchived,
+  sessionContextHandlers,
 }: WorkspaceSessionTabBarProps) {
   const { t } = useT();
   const [compactMenuOpen, setCompactMenuOpen] = useState(false);
@@ -190,56 +179,38 @@ export function WorkspaceSessionTabBar({
     if (!nav) return;
     const onContextMenu = (event: Event) => {
       const detail = (event as CustomEvent<ContextMenuCustomEventDetail>).detail;
-      if (!detail || detail.contextType !== 'workspace-tab' || !detail.contextId) return;
-      const tab = items.find((entry) => entry.id === detail.contextId);
-      if (!tab) return;
-      const canSplit =
-        Boolean(onSplitTab) &&
-        (tab.kind === 'agent' || tab.kind === 'terminal') &&
-        !tab.dormant;
-      const otherIds = items
-        .filter((entry) => entry.id !== tab.id)
-        .map((entry) => entry.id);
-      const menuItems: ContextMenuItem[] = [
-        {
-          id: 'tab-close',
-          label: t('common.contextMenu.closeTab'),
-          icon: 'x',
-          onSelect: () => onClose(tab.id),
-        },
-        {
-          id: 'tab-close-others',
-          label: t('common.contextMenu.closeOtherTabs'),
-          icon: 'x',
-          disabled: otherIds.length === 0,
-          onSelect: () => {
-            if (onCloseOthers) onCloseOthers(tab.id);
-            else for (const otherId of otherIds) onClose(otherId);
-          },
-        },
-      ];
-      if (canSplit && onSplitTab) {
-        menuItems.push({
-          id: 'tab-split',
-          label: t('common.contextMenu.splitTab'),
-          icon: 'columns',
-          onSelect: () => onSplitTab(tab.id),
-        });
-      }
-      menuItems.push(
-        { kind: 'separator', id: 'tab-sep' },
-        {
-          id: 'tab-copy-title',
-          label: t('common.contextMenu.copyTabTitle'),
-          icon: 'copy',
-          onSelect: () => desktopBridge.copyText(tab.title),
-        },
-      );
-      detail.setItems(menuItems);
+      if (!detail || !detail.contextType || !detail.contextId) return;
+      const targetEl =
+        detail.target instanceof Element
+          ? (detail.target.closest('[data-host-id]') as HTMLElement | null)
+          : null;
+      const menuItems = buildWorkspaceTabBarContextMenu({
+        contextType: detail.contextType,
+        contextId: detail.contextId,
+        targetHostId: targetEl?.dataset.hostId ?? null,
+        items,
+        workspaceSessions,
+        archivedSessions,
+        unread,
+        activeSessionKey,
+        onSelect,
+        onClose,
+        onCloseOthers,
+        onSplitTab,
+        onSelectWorkspaceSession,
+        onClosePicker: () => setPickerOpen(false),
+        sessionContextHandlers,
+        t,
+      });
+      if (menuItems) detail.setItems(menuItems);
     };
     nav.addEventListener(SOVREL_CONTEXT_MENU_EVENT, onContextMenu);
     return () => nav.removeEventListener(SOVREL_CONTEXT_MENU_EVENT, onContextMenu);
-  }, [items, onClose, onCloseOthers, onSplitTab, t]);
+  }, [
+    activeSessionKey, archivedSessions, items, onClose, onCloseOthers,
+    onSelect, onSelectWorkspaceSession, onSplitTab, sessionContextHandlers,
+    t, unread, workspaceSessions,
+  ]);
 
   useEffect(() => {
     if (!pickerOpen) return;
@@ -412,8 +383,10 @@ export function WorkspaceSessionTabBar({
                 const key = `${hostId}:${session.id}`;
                 const isActive = key === activeSessionKey;
                 const isOpen = openSessionKeys.has(key);
-                const badge = providerBadgeForSession(session);
-                const mark = sessionMarkOf(session);
+                const mark = resolveSessionMark(session);
+                const showMark = mark === 'running' || mark === 'error';
+                const isUnread =
+                  session.markedUnread === true || (unread.has(key) && !isActive);
                 const title = session.title || t('common.label.untitledSession');
 
                 return (
@@ -423,16 +396,43 @@ export function WorkspaceSessionTabBar({
                     role="listitem"
                     className={`ws-sessions-picker__row${isActive ? ' is-active' : ''}`}
                     data-picker-session-id={session.id}
+                    data-context-type="session"
+                    data-context-id={session.id}
+                    data-context-label={title}
+                    data-host-id={hostId}
+                    data-session-id={session.id}
                     title={title}
                     onClick={() => {
                       onSelectWorkspaceSession(hostId, session.id);
                       setPickerOpen(false);
                     }}
+                    onKeyDown={(event) => {
+                      if (!sessionContextHandlers) return;
+                      const action = resolveSessionKeyboardAction(event, {
+                        allowSingleKey: true,
+                      });
+                      if (!action) return;
+                      const handled = dispatchSessionKeyboardAction(
+                        action,
+                        hostId,
+                        session,
+                        isUnread,
+                        {
+                          ...sessionContextHandlers,
+                          onOpenSession: (h, s) => {
+                            onSelectWorkspaceSession(h, s.id);
+                            setPickerOpen(false);
+                          },
+                        },
+                      );
+                      if (handled) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                      }
+                    }}
                   >
                     <span className="ws-sessions-picker__row-top">
-                      <span className={`provider-label provider-label--${badge.cssClass}`}>
-                        {badge.label}
-                      </span>
+                      <AgentProviderBadge session={session} compact />
                       <span className="ws-sessions-picker__row-title">{title}</span>
                       {isOpen ? (
                         <span className="workspace-history__open-tag">
@@ -442,8 +442,10 @@ export function WorkspaceSessionTabBar({
                     </span>
                     <span className="ws-sessions-picker__row-meta">
                       <span className="ws-sessions-picker__row-state">
-                        <span className={`session-mark session-mark--${mark}`} aria-hidden="true" />
-                        {unread.has(key) && !isActive ? (
+                        {showMark ? (
+                          <span className={`session-mark session-mark--${mark}`} aria-hidden="true" />
+                        ) : null}
+                        {isUnread ? (
                           <span
                             className="unread-dot"
                             title={t('common.label.unread')}
@@ -528,7 +530,11 @@ export function WorkspaceSessionTabBar({
                       compactTriggerRef.current?.focus();
                     }}
                   >
-                    <KindGlyph kind={item.kind} size={14} />
+                    {item.kind === 'agent' && item.session ? (
+                      <AgentProviderBadge session={item.session} compact />
+                    ) : (
+                      <KindGlyph kind={item.kind} size={14} />
+                    )}
                     <span className="workspace-tab-menu__title">{item.title}</span>
                   </button>
                   <button
@@ -597,8 +603,44 @@ export function WorkspaceSessionTabBar({
                   className="workspace-tab__main"
                   title={item.title}
                   onClick={() => onSelect(item.id)}
+                  onKeyDown={(event) => {
+                    if (
+                      item.kind !== 'agent' ||
+                      !item.hostId ||
+                      !item.session ||
+                      !sessionContextHandlers
+                    ) {
+                      return;
+                    }
+                    const action = resolveSessionKeyboardAction(event, {
+                      allowSingleKey: true,
+                    });
+                    if (!action) return;
+                    const handled = dispatchSessionKeyboardAction(
+                      action,
+                      item.hostId,
+                      item.session,
+                      Boolean(item.isUnread || item.session.markedUnread),
+                      {
+                        ...sessionContextHandlers,
+                        onOpenSession: () => onSelect(item.id),
+                        onOpenSessionInSplit:
+                          canSplit && onSplitTab
+                            ? () => onSplitTab(item.id)
+                            : sessionContextHandlers.onOpenSessionInSplit,
+                      },
+                    );
+                    if (handled) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                    }
+                  }}
                 >
-                  <KindGlyph kind={item.kind} />
+                  {item.kind === 'agent' && item.session ? (
+                    <AgentProviderBadge session={item.session} compact />
+                  ) : (
+                    <KindGlyph kind={item.kind} />
+                  )}
                   <span className="workspace-tab__title">{item.title}</span>
                   {(item.swarmActiveCount ?? 0) > 0 ? (
                     <span

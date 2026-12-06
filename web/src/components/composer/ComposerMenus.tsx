@@ -1,12 +1,12 @@
 import * as React from 'react';
 import { useEffect, useState } from 'react';
 import { ChevronUp, Shield } from 'lucide-react';
-import { api, type ModelInfo } from '../../lib/api';
+import { api, type AgyMode, type ModelInfo } from '../../lib/api';
 import { useT } from '../../i18n/store';
 import type { MessageKey } from '../../i18n/types';
 
 export type Permission = 'default' | 'readonly' | 'workspace' | 'full';
-export type ComposerMenuKind = 'none' | 'permission' | 'model' | 'effort';
+export type ComposerMenuKind = 'none' | 'permission' | 'agyMode' | 'model' | 'effort';
 
 export const PERMISSION_ITEMS: Array<[Permission, MessageKey, MessageKey]> = [
   ['default', 'composer.permission.default', 'composer.permission.defaultHint'],
@@ -15,8 +15,52 @@ export const PERMISSION_ITEMS: Array<[Permission, MessageKey, MessageKey]> = [
   ['full', 'composer.permission.full', 'composer.permission.fullHint'],
 ];
 
+export const AGY_MODE_ITEMS: Array<[AgyMode | '', MessageKey, MessageKey]> = [
+  ['', 'composer.agyMode.default', 'composer.agyMode.defaultHint'],
+  ['accept-edits', 'composer.agyMode.acceptEdits', 'composer.agyMode.acceptEditsHint'],
+  ['auto', 'composer.agyMode.auto', 'composer.agyMode.autoHint'],
+  ['plan', 'composer.agyMode.plan', 'composer.agyMode.planHint'],
+];
+
+const AGY_COMPOSER_MODELS: ModelInfo[] = [
+  {
+    id: 'claude-opus-4-6',
+    displayName: 'claude-opus-4-6',
+    description: null,
+    isDefault: false,
+    defaultReasoningEffort: 'high',
+    supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+  },
+  {
+    id: 'claude-sonnet-4-6',
+    displayName: 'claude-sonnet-4-6',
+    description: null,
+    isDefault: false,
+    defaultReasoningEffort: 'medium',
+    supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+  },
+  {
+    id: 'gemini-2.5-pro',
+    displayName: 'gemini-2.5-pro',
+    description: null,
+    isDefault: false,
+    defaultReasoningEffort: 'medium',
+    supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+  },
+  {
+    id: 'gpt-5',
+    displayName: 'gpt-5',
+    description: null,
+    isDefault: false,
+    defaultReasoningEffort: 'medium',
+    supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+  },
+];
+
 export interface ComposerMenusHandle {
+  isAgy: boolean;
   permission: Permission;
+  agyMode: AgyMode | '';
   models: ModelInfo[];
   modelOverride: string;
   effortOverride: string;
@@ -24,13 +68,16 @@ export interface ComposerMenusHandle {
   displayModel: string;
   displayEffort: string;
   permissionLabel: string;
+  agyModeLabel: string;
   effortOptions: string[];
   setPermission: (value: Permission) => void;
+  setAgyMode: (value: AgyMode | '') => void;
   setModelOverride: (value: string) => void;
   setEffortOverride: (value: string) => void;
   setMenu: (value: ComposerMenuKind) => void;
   toggleMenu: (next: Exclude<ComposerMenuKind, 'none'>) => void;
   selectPermission: (value: Permission) => void;
+  selectAgyMode: (value: AgyMode | '') => void;
   selectModel: (entry: ModelInfo) => void;
   resetModel: () => void;
   selectEffort: (value: string) => void;
@@ -52,20 +99,25 @@ export function useComposerMenus({
   t: (key: MessageKey, vars?: Record<string, string | number>) => string;
 }): ComposerMenusHandle {
   const [permission, setPermission] = useState<Permission>('default');
+  const [agyMode, setAgyMode] = useState<AgyMode | ''>('');
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [modelOverride, setModelOverride] = useState('');
   const [effortOverride, setEffortOverride] = useState('');
   const [menu, setMenu] = useState<ComposerMenuKind>('none');
 
   useEffect(() => {
-    if (!hostId || isAgy) return;
+    if (isAgy) {
+      setModels(AGY_COMPOSER_MODELS);
+      return;
+    }
+    if (!hostId) return;
     void api
       .models(hostId)
       .then((result) => {
         setModels(result.models);
       })
       .catch(() => setModels([]));
-  }, [hostId]);
+  }, [hostId, isAgy]);
 
   const matchedModel =
     models.find((entry) => entry.id === modelOverride) ??
@@ -82,9 +134,17 @@ export function useComposerMenus({
         : permission === 'readonly'
           ? t('composer.permission.readonly')
           : t('composer.permission.default');
+  const agyModeLabel =
+    agyMode === 'accept-edits'
+      ? t('composer.agyMode.acceptEdits')
+      : agyMode === 'auto'
+        ? t('composer.agyMode.auto')
+        : agyMode === 'plan'
+          ? t('composer.agyMode.plan')
+          : t('composer.agyMode.default');
   const baseEfforts = matchedModel?.supportedReasoningEfforts?.length
     ? matchedModel.supportedReasoningEfforts
-    : sessionModel
+    : sessionModel || isAgy
       ? ['low', 'medium', 'high', 'xhigh', 'max']
       : [];
   const effortOptions =
@@ -93,7 +153,9 @@ export function useComposerMenus({
       : baseEfforts;
 
   return {
+    isAgy,
     permission,
+    agyMode,
     models,
     modelOverride,
     effortOverride,
@@ -101,14 +163,20 @@ export function useComposerMenus({
     displayModel,
     displayEffort,
     permissionLabel,
+    agyModeLabel,
     effortOptions,
     setPermission,
+    setAgyMode,
     setModelOverride,
     setEffortOverride,
     setMenu,
     toggleMenu: (next) => setMenu((current) => (current === next ? 'none' : next)),
     selectPermission: (value) => {
       setPermission(value);
+      setMenu('none');
+    },
+    selectAgyMode: (value) => {
+      setAgyMode(value);
       setMenu('none');
     },
     selectModel: (entry) => {
@@ -141,25 +209,53 @@ export function ComposerMenuChips({
   menus: ComposerMenusHandle;
 }) {
   const { t } = useT();
-  const { permission, permissionLabel, displayModel, displayEffort, menu, toggleMenu } = menus;
+  const {
+    isAgy,
+    permission,
+    permissionLabel,
+    agyMode,
+    agyModeLabel,
+    displayModel,
+    displayEffort,
+    menu,
+    toggleMenu,
+  } = menus;
   return (
     <>
-      <button
-        type="button"
-        className={`composer-chip composer-chip--permission${
-          permission === 'full' ? ' composer-chip--danger' : ''
-        }`}
-        title={t('composer.title.permissions')}
-        aria-label={t('composer.aria.permissions', { value: permissionLabel })}
-        aria-haspopup="menu"
-        aria-expanded={menu === 'permission'}
-        aria-controls="composer-menu-permission"
-        disabled={disabled}
-        onClick={() => toggleMenu('permission')}
-      >
-        <Shield size={12} aria-hidden="true" />
-        <span className="composer-chip-label">{permissionLabel}</span>
-      </button>
+      {isAgy ? (
+        <button
+          type="button"
+          className="composer-chip composer-chip--permission"
+          data-composer-agy-mode={agyMode || 'default'}
+          title={t('composer.title.agyMode')}
+          aria-label={t('composer.aria.agyMode', { value: agyModeLabel })}
+          aria-haspopup="menu"
+          aria-expanded={menu === 'agyMode'}
+          aria-controls="composer-menu-agy-mode"
+          disabled={disabled}
+          onClick={() => toggleMenu('agyMode')}
+        >
+          <Shield size={12} aria-hidden="true" />
+          <span className="composer-chip-label">{agyModeLabel}</span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          className={`composer-chip composer-chip--permission${
+            permission === 'full' ? ' composer-chip--danger' : ''
+          }`}
+          title={t('composer.title.permissions')}
+          aria-label={t('composer.aria.permissions', { value: permissionLabel })}
+          aria-haspopup="menu"
+          aria-expanded={menu === 'permission'}
+          aria-controls="composer-menu-permission"
+          disabled={disabled}
+          onClick={() => toggleMenu('permission')}
+        >
+          <Shield size={12} aria-hidden="true" />
+          <span className="composer-chip-label">{permissionLabel}</span>
+        </button>
+      )}
       <button
         type="button"
         className="composer-chip composer-chip--model"
@@ -206,11 +302,13 @@ export function ComposerMenus({
   const {
     menu,
     permission,
+    agyMode,
     models,
     modelOverride,
     effortOverride,
     effortOptions,
     selectPermission,
+    selectAgyMode,
     selectModel,
     resetModel,
     selectEffort,
@@ -219,6 +317,25 @@ export function ComposerMenus({
 
   return (
     <>
+      {menu === 'agyMode' ? (
+        <div
+          className="composer-menu composer-menu--permission"
+          id="composer-menu-agy-mode"
+        >
+          {AGY_MODE_ITEMS.map(([value, label, hint]) => (
+            <button
+              type="button"
+              key={value || 'default'}
+              className={`composer-menu-item${agyMode === value ? ' is-active' : ''}`}
+              onClick={() => selectAgyMode(value)}
+            >
+              <span>{t(label)}</span>
+              <span className="composer-menu-hint">{t(hint)}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+
       {menu === 'permission' ? (
         <div
           className="composer-menu composer-menu--permission"

@@ -12,6 +12,64 @@ import { normalizeWorkspacePath } from './workspaceTabs';
 export type ReadonlyMirrorKind = 'paseo' | 'agy-local';
 export type SessionInteractionMode = 'paseo-mirror' | 'external-busy' | 'agy-local-direct' | null;
 
+export interface ExternalBusyNoticeState {
+  sessionId: string;
+  message: string;
+  observedActive: boolean;
+}
+
+export function isSessionExternallyActive(
+  session:
+    | Pick<SessionSummary, 'status' | 'liveOwner' | 'externalBusy'>
+    | null
+    | undefined,
+): boolean {
+  if (!session) return false;
+  if (session.externalBusy === true) return true;
+  return session.status === 'running' && session.liveOwner !== 'hub';
+}
+
+export function createExternalBusyNotice(
+  sessionId: string,
+  message: string,
+  session?: Pick<SessionSummary, 'status' | 'liveOwner' | 'externalBusy'> | null,
+): ExternalBusyNoticeState {
+  return {
+    sessionId,
+    message,
+    observedActive: isSessionExternallyActive(session),
+  };
+}
+
+/**
+ * Reconciles a 409 `session_busy_external` notice against the latest session summary.
+ * Prevents first-frame clearing when the local summary is still stale `'idle'`:
+ * only clears automatically once external activity has been observed and then
+ * transitioned back to idle (or when `confirmedIdle` is explicitly set after a
+ * manual refresh/recheck).
+ */
+export function reconcileExternalBusyNotice(
+  notice: ExternalBusyNoticeState | null,
+  session:
+    | Pick<SessionSummary, 'id' | 'status' | 'liveOwner' | 'externalBusy'>
+    | null
+    | undefined,
+  options: { confirmedIdle?: boolean } = {},
+): ExternalBusyNoticeState | null {
+  if (!notice) return null;
+  if (!session) return notice;
+  if (session.id !== notice.sessionId) return null;
+  if (isSessionExternallyActive(session)) {
+    return notice.observedActive ? notice : { ...notice, observedActive: true };
+  }
+  if (session.status === 'idle' && session.externalBusy !== true) {
+    if (options.confirmedIdle || notice.observedActive) {
+      return null;
+    }
+  }
+  return notice;
+}
+
 export function isPaseoSession(
   sessionId: string | null | undefined,
   session?: Pick<SessionSummary, 'id' | 'source'> | null,

@@ -53,10 +53,19 @@ export function useSessionIndexWriter({
 
   const markIndexedSessionRead = (hostId: string, indexed: SessionSummary) => {
     const providerId =
-      indexed.provider ?? (indexed.id.startsWith('agy:') ? 'agy' : 'codex');
+      indexed.provider ??
+      (indexed.id.startsWith('agy:')
+        ? 'agy'
+        : indexed.id.startsWith('claude:')
+          ? 'claude-code'
+          : 'codex');
     const nativeId =
       indexed.nativeId ??
-      (providerId === 'agy' ? indexed.id.replace(/^agy:/, '') : indexed.id);
+      (providerId === 'agy'
+        ? indexed.id.replace(/^agy:/, '')
+        : providerId === 'claude-code'
+          ? indexed.id.replace(/^claude:/, '')
+          : indexed.id);
     markReadSession(sessionKey(hostId, indexed.id));
     void api
       .updateSessionState({
@@ -127,6 +136,12 @@ export function useSessionIndexWriter({
                 model: next.model,
                 status: next.status,
                 updatedAt: next.updatedAt,
+                externalBusy:
+                  next.externalBusy !== undefined ? next.externalBusy : entry.externalBusy,
+                liveOwner:
+                  next.liveOwner !== undefined ? next.liveOwner : entry.liveOwner,
+                ownership:
+                  next.ownership !== undefined ? next.ownership : entry.ownership,
                 lastTurnStatus:
                   next.lastTurnStatus ?? entry.lastTurnStatus ?? null,
                 swarmSummary:

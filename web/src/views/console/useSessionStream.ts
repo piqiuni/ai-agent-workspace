@@ -115,6 +115,68 @@ function addApproval(
     : [...current, approval];
 }
 
+/**
+ * Merges incoming SSE `meta` / `snapshot` / `patch` session payloads without
+ * wiping previously merged Paseo/external-busy/user metadata when omitted by
+ * the stream payload.
+ */
+export function mergeStreamSessionSummary(
+  current: SessionSummary | null | undefined,
+  incoming: SessionSummary,
+): SessionSummary {
+  if (!current || current.id !== incoming.id) {
+    return incoming;
+  }
+  const customTitle =
+    incoming.customTitle !== undefined ? incoming.customTitle : current.customTitle;
+  const originalTitle =
+    incoming.originalTitle !== undefined
+      ? incoming.originalTitle
+      : current.originalTitle ?? (current.customTitle ? undefined : current.title);
+  return {
+    ...current,
+    ...incoming,
+    customTitle,
+    originalTitle,
+    title: customTitle || incoming.title || current.title,
+    originSource:
+      incoming.originSource !== undefined ? incoming.originSource : current.originSource,
+    paseoAgentId:
+      incoming.paseoAgentId !== undefined ? incoming.paseoAgentId : current.paseoAgentId,
+    paseoProvider:
+      incoming.paseoProvider !== undefined ? incoming.paseoProvider : current.paseoProvider,
+    tags: incoming.tags !== undefined ? incoming.tags : current.tags,
+    markedUnread:
+      incoming.markedUnread !== undefined ? incoming.markedUnread : current.markedUnread,
+    externalBusy:
+      incoming.externalBusy !== undefined ? incoming.externalBusy : current.externalBusy,
+    canDirectResume:
+      incoming.canDirectResume !== undefined
+        ? incoming.canDirectResume
+        : current.canDirectResume,
+    liveOwner: incoming.liveOwner !== undefined ? incoming.liveOwner : current.liveOwner,
+    ownership: incoming.ownership !== undefined ? incoming.ownership : current.ownership,
+    source: incoming.source !== undefined ? incoming.source : current.source,
+    archived: incoming.archived !== undefined ? incoming.archived : current.archived,
+    archivedBy: incoming.archivedBy !== undefined ? incoming.archivedBy : current.archivedBy,
+    archivedByUnresolved:
+      incoming.archivedByUnresolved !== undefined
+        ? incoming.archivedByUnresolved
+        : current.archivedByUnresolved,
+    swarmSummary:
+      incoming.swarmSummary !== undefined ? incoming.swarmSummary : current.swarmSummary,
+    identityKey:
+      incoming.identityKey !== undefined ? incoming.identityKey : current.identityKey,
+    workspaceId:
+      incoming.workspaceId !== undefined ? incoming.workspaceId : current.workspaceId,
+    logicalProjectId:
+      incoming.logicalProjectId !== undefined
+        ? incoming.logicalProjectId
+        : current.logicalProjectId,
+    forkOrigin: incoming.forkOrigin !== undefined ? incoming.forkOrigin : current.forkOrigin,
+  };
+}
+
 export function useSessionStream({
   store,
   streamRef,
@@ -185,6 +247,8 @@ export function useSessionStream({
 
     const hostId = ref.hostId;
     const sessionId = ref.sessionId;
+    const indexedBaseline =
+      tabSessionsByHost.get(hostId)?.find((entry) => entry.id === sessionId) ?? null;
     const isPaseo = sessionId.startsWith('paseo:');
     const agyId = !isPaseo && ref.provider === 'agy' ? sessionId.slice('agy:'.length) : null;
     const claude = !isPaseo && ref.provider === 'claude-code';
@@ -295,9 +359,12 @@ export function useSessionStream({
             provider: agyId ? 'agy' : 'codex',
             nativeId: agyId ?? sessionId,
           } satisfies SessionSummary;
-          setSession(metaSession);
+          const mergedMeta = mergeStreamSessionSummary(indexedBaseline, metaSession);
+          setSession((current) =>
+            mergeStreamSessionSummary(current?.id === sessionId ? current : indexedBaseline, metaSession),
+          );
           setSessionLoading(false);
-          patchSessionSummary(hostId, sessionId, metaSession);
+          patchSessionSummary(hostId, sessionId, mergedMeta);
           return;
         }
         if (event === 'snapshot') {
@@ -310,7 +377,13 @@ export function useSessionStream({
             provider: agyId ? 'agy' : 'codex',
             nativeId: agyId ?? sessionId,
           } satisfies SessionSummary;
-          setSession(indexedSession);
+          const mergedSnapshot = mergeStreamSessionSummary(indexedBaseline, indexedSession);
+          setSession((current) =>
+            mergeStreamSessionSummary(
+              current?.id === sessionId ? current : indexedBaseline,
+              indexedSession,
+            ),
+          );
           if (fullHistoryLoadedRef.current === key) {
             store.mergeTurns(snapshot.turns);
           } else {
@@ -318,9 +391,9 @@ export function useSessionStream({
             setHasServerOlder(snapshot.hasOlder);
           }
           if (snapshot.usage) setAcpUsage(snapshot.usage);
-          markIndexedSessionRead(hostId, indexedSession);
+          markIndexedSessionRead(hostId, mergedSnapshot);
           patchSessionSummary(hostId, sessionId, {
-            ...indexedSession,
+            ...mergedSnapshot,
             lastTurnStatus: snapshot.turns.at(-1)?.status ?? null,
           });
           const runningTurn = latestRunningTurn(snapshot.turns);
@@ -344,15 +417,21 @@ export function useSessionStream({
               provider: agyId ? 'agy' : 'codex',
               nativeId: agyId ?? sessionId,
             } satisfies SessionSummary;
-            setSession(patchedSession);
+            const mergedPatch = mergeStreamSessionSummary(indexedBaseline, patchedSession);
+            setSession((current) =>
+              mergeStreamSessionSummary(
+                current?.id === sessionId ? current : indexedBaseline,
+                patchedSession,
+              ),
+            );
             const patchedTurns =
               record && Array.isArray(record.turns)
                 ? (record.turns as unknown[]).filter(isTurnRecord) as Turn[]
                 : [];
             patchSessionSummary(hostId, sessionId, {
-              ...patchedSession,
+              ...mergedPatch,
               lastTurnStatus:
-                patchedTurns.at(-1)?.status ?? patchedSession.lastTurnStatus,
+                patchedTurns.at(-1)?.status ?? mergedPatch.lastTurnStatus,
             });
           }
           if (record && Array.isArray(record.turns)) {
@@ -489,7 +568,12 @@ export function useSessionStream({
             .session(hostId, sessionId, { turns: 100 })
             .then((detail) => {
               if (!active) return;
-              setSession(detail.session);
+              setSession((current) =>
+                mergeStreamSessionSummary(
+                  current?.id === sessionId ? current : indexedBaseline,
+                  detail.session,
+                ),
+              );
               store.reset(detail.turns);
               setHasServerOlder(detail.hasOlder === true);
               if (detail.usage) {

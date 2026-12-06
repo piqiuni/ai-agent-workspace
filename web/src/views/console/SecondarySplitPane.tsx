@@ -282,7 +282,14 @@ export function SecondarySplitPane({
             sessionId={secondary.sessionId!}
             cwd={secondary.session?.cwd ?? null}
             hostKind={secondary.host?.kind ?? null}
-            provider={secondary.selectedClaude ? 'claude-code' : 'codex'}
+            provider={
+              secondary.selectedClaude
+                ? 'claude-code'
+                : secondary.sessionId?.startsWith('agy:') ||
+                    secondary.session?.provider === 'agy'
+                  ? 'agy'
+                  : 'codex'
+            }
             handoff={null}
             onHandoffPasted={() => {}}
             onClose={() => onCloseTab(tab.id)}
@@ -305,6 +312,7 @@ export function SecondarySplitPane({
 
   return (
     <Transcript
+      sessionId={secondary.sessionId}
       structure={secondary.structure}
       store={secondary.store}
       approvals={secondary.approvals}

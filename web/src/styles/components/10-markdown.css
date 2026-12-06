@@ -142,12 +142,13 @@
   background: var(--raised);
   color: var(--text);
   text-align: left;
-  transition: border-color var(--motion-fast), background-color var(--motion-fast);
 }
 
-.code-theme-card:hover {
+.code-theme-card:hover,
+.code-theme-card:focus-visible {
   border-color: var(--line-strong);
   background: var(--hover);
+  transition: border-color var(--motion-fast), background-color var(--motion-fast);
 }
 
 .code-theme-card--active {

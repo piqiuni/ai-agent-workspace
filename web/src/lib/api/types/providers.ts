@@ -16,3 +16,11 @@ export interface ModelInfo {
   defaultReasoningEffort: string | null;
   supportedReasoningEfforts: string[];
 }
+
+export type ClaudeResumeMode = 'turn-resume' | 'pty-only';
+
+export interface ClaudeModeSettingsResponse {
+  mode?: ClaudeResumeMode;
+  claudeResumeMode?: ClaudeResumeMode;
+  claude_resume_mode?: ClaudeResumeMode;
+}

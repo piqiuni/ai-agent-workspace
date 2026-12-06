@@ -33,7 +33,13 @@ import { SwarmStatusBanner } from '../../components/swarm/SwarmStatusBanner';
 import { Transcript } from '../../components/Transcript';
 import { Spinner } from '../../components/ui';
 import type { WorkspaceQuickResumeItem } from '../../components/WorkspaceOnboardingCard';
-import { sessionInteractionMode } from '../../lib/readonlySession';
+import {
+  createExternalBusyNotice,
+  reconcileExternalBusyNotice,
+  sessionInteractionMode,
+  type ExternalBusyNoticeState,
+} from '../../lib/readonlySession';
+import { useClaudeResumeMode } from '../../lib/claudeMode';
 import {
   ExternalBusyFooter,
   ReadonlySessionBanner,
@@ -111,6 +117,8 @@ export interface ConsoleMainProps {
   workspaces?: Workspace[];
   onChangeDraft?: (next: DraftSessionState) => void;
   onDraftSessionCreated?: (hostId: string, session: SessionSummary) => void;
+  onOpenHostTerminal?: (host: Host) => void;
+  onSessionRechecked?: (hostId: string, session: SessionSummary) => void;
 }
 
 export function ConsoleMain(props: ConsoleMainProps) {
@@ -178,27 +186,43 @@ export function ConsoleMain(props: ConsoleMainProps) {
     workspaces = [],
     onChangeDraft,
     onDraftSessionCreated,
+    onOpenHostTerminal,
+    onSessionRechecked,
   } = props;
 
-  const [externalBusyNotice, setExternalBusyNotice] = useState<{
-    sessionId: string;
-    message: string;
-  } | null>(null);
+  const [claudeResumeMode] = useClaudeResumeMode();
+  const [externalBusyNotice, setExternalBusyNotice] =
+    useState<ExternalBusyNoticeState | null>(null);
+  const [recheckingExternalBusy, setRecheckingExternalBusy] = useState(false);
   const [liveSpeed, setLiveSpeed] = useState<LiveSessionSpeedSample | null>(null);
 
   useEffect(() => {
     setExternalBusyNotice(null);
+    setRecheckingExternalBusy(false);
   }, [selectedHostId, selectedSessionId]);
 
   useEffect(() => {
-    if (
-      externalBusyNotice &&
-      session?.status === 'idle' &&
-      session?.externalBusy !== true
-    ) {
-      setExternalBusyNotice(null);
+    setExternalBusyNotice((current) => reconcileExternalBusyNotice(current, session));
+  }, [session?.id, session?.status, session?.liveOwner, session?.externalBusy]);
+
+  const handleRecheckExternalBusy = async () => {
+    if (!selectedHostId || !selectedSessionId || recheckingExternalBusy) return;
+    setRecheckingExternalBusy(true);
+    try {
+      const refreshed = selectedSessionId.startsWith('agy:')
+        ? (await api.agySession(selectedHostId, selectedSessionId.slice(4))).session
+        : (await api.session(selectedHostId, selectedSessionId, { turns: 1, fresh: true }))
+            .session;
+      onSessionRechecked?.(selectedHostId, refreshed);
+      setExternalBusyNotice((current) =>
+        reconcileExternalBusyNotice(current, refreshed, { confirmedIdle: true }),
+      );
+    } catch {
+      // Keep the current notice if recheck failed; user can retry.
+    } finally {
+      setRecheckingExternalBusy(false);
     }
-  }, [externalBusyNotice, session?.status, session?.externalBusy]);
+  };
 
   const effectiveSession =
     session &&
@@ -278,8 +302,10 @@ export function ConsoleMain(props: ConsoleMainProps) {
         draft={draftSession}
         hosts={hosts}
         workspaces={workspaces}
+        claudeResumeMode={claudeResumeMode}
         onChangeDraft={onChangeDraft}
         onSessionCreated={onDraftSessionCreated}
+        onOpenTerminal={onOpenHostTerminal}
       />
     );
   }
@@ -462,7 +488,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
               sessionId={selectedSessionId}
               cwd={session?.cwd ?? null}
               hostKind={selectedHost?.kind ?? null}
-              provider={selectedClaude ? 'claude-code' : 'codex'}
+              provider={selectedClaude ? 'claude-code' : provider === 'agy' ? 'agy' : 'codex'}
               handoff={
                 terminalHandoff?.hostId === selectedHostId &&
                 terminalHandoff.sessionId === selectedSessionId
@@ -506,6 +532,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
             />
           ) : null}
           <Transcript
+            sessionId={selectedSessionId}
             structure={structure}
             store={store}
             approvals={approvals}
@@ -616,8 +643,10 @@ export function ConsoleMain(props: ConsoleMainProps) {
               ? externalBusyNotice.message
               : undefined
           }
+          rechecking={recheckingExternalBusy}
+          onRecheck={() => void handleRecheckExternalBusy()}
         />
-      ) : selectedClaude && activeTabKind === 'agent' ? (
+      ) : selectedClaude && claudeResumeMode === 'pty-only' && activeTabKind === 'agent' ? (
         <LazyPanel
           key="claude-notice"
           cacheKey="claude-notice"
@@ -645,7 +674,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
         <Composer
           hostId={selectedHostId}
           sessionId={selectedSessionId}
-          provider={provider === 'agy' ? 'agy' : 'codex'}
+          provider={selectedClaude ? 'claude-code' : provider === 'agy' ? 'agy' : 'codex'}
           agyConversationId={
             selectedSessionId.startsWith('agy:')
               ? selectedSessionId.slice(4)
@@ -659,7 +688,9 @@ export function ConsoleMain(props: ConsoleMainProps) {
           onNativeTerminalHandoff={onNativeTerminalHandoff}
           onExternalBusy={(message) => {
             if (selectedSessionId) {
-              setExternalBusyNotice({ sessionId: selectedSessionId, message });
+              setExternalBusyNotice(
+                createExternalBusyNotice(selectedSessionId, message, session),
+              );
             }
           }}
         />

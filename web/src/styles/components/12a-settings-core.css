@@ -303,12 +303,13 @@
   color: var(--text);
   text-align: left;
   min-width: 0;
-  transition: border-color var(--motion-fast), background-color var(--motion-fast);
 }
 
-.skin-card:hover {
+.skin-card:hover,
+.skin-card:focus-visible {
   border-color: var(--line-strong);
   background: var(--hover);
+  transition: border-color var(--motion-fast), background-color var(--motion-fast);
 }
 
 .skin-card--active {

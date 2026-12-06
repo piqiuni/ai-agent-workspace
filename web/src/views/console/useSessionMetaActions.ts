@@ -54,6 +54,36 @@ function sessionStateIdentity(
   };
 }
 
+export function applySessionRenameResult(
+  entry: SessionSummary,
+  nextCustomTitle: string | null,
+  untitledFallback: string,
+  serverTitle?: string | null,
+): SessionSummary {
+  const rememberedOriginal =
+    entry.originalTitle ?? (entry.customTitle ? null : entry.title);
+  if (nextCustomTitle) {
+    return {
+      ...entry,
+      originalTitle: rememberedOriginal ?? entry.originalTitle ?? null,
+      customTitle: nextCustomTitle,
+      title: nextCustomTitle,
+    };
+  }
+  const previewLine = entry.preview?.split(/\r?\n/)[0]?.trim() || '';
+  const restoredTitle =
+    serverTitle?.trim() ||
+    rememberedOriginal?.trim() ||
+    previewLine ||
+    untitledFallback;
+  return {
+    ...entry,
+    originalTitle: rememberedOriginal ?? entry.originalTitle ?? null,
+    customTitle: null,
+    title: restoredTitle,
+  };
+}
+
 export function useSessionMetaActions({
   selectedHostId,
   selectedSessionId,
@@ -71,6 +101,7 @@ export function useSessionMetaActions({
   setSession,
   setForkDialog,
   setError,
+  onRefreshSessions,
 }: {
   selectedHostId: string | null;
   selectedSessionId: string | null;
@@ -85,13 +116,14 @@ export function useSessionMetaActions({
     hostId: string,
     session: SessionSummary,
     archived: boolean,
-  ) => void;
+  ) => Promise<boolean> | void;
   markReadSession: (key: string) => void;
   setSessionsByHost: Dispatch<SetStateAction<Map<string, SessionSummary[]>>>;
   setKnownSessionsByHost: Dispatch<SetStateAction<Map<string, SessionSummary[]>>>;
   setSession: Dispatch<SetStateAction<SessionSummary | null>>;
   setForkDialog: ConsoleDialogsController['setForkDialog'];
   setError: Dispatch<SetStateAction<string>>;
+  onRefreshSessions?: () => void;
 }) {
   const { t } = useT();
   const [renameTarget, setRenameTarget] = useState<SessionMetaTarget | null>(null);
@@ -186,18 +218,16 @@ export function useSessionMetaActions({
   );
 
   const onCopyDeepLink = useCallback(
-    (_hostId: string, target: SessionSummary) => {
+    async (_hostId: string, target: SessionSummary) => {
       const link = buildSessionDeepLink(target);
-      void desktopBridge
-        .copyText(link.url)
-        .then(() => {
-          showToast(t(link.copiedKey));
-        })
-        .catch(() => {
-          showToast(t(link.copiedKey));
-        });
+      try {
+        await desktopBridge.copyText(link.url);
+        showToast(t(link.copiedKey));
+      } catch (cause: unknown) {
+        setError(messageOf(cause, t('console.sessionMeta.copyError')));
+      }
     },
-    [showToast, t],
+    [setError, showToast, t],
   );
 
   const onRenameSession = useCallback(
@@ -218,11 +248,18 @@ export function useSessionMetaActions({
           customTitle,
         })
         .then((result) => {
-          patchLocalSessionMeta(hostId, target.id, (entry) => ({
-            ...entry,
-            customTitle: result.customTitle,
-            title: result.customTitle || entry.title,
-          }));
+          const serverTitle = (result as { title?: string | null }).title ?? null;
+          patchLocalSessionMeta(hostId, target.id, (entry) =>
+            applySessionRenameResult(
+              entry,
+              result.customTitle,
+              t('console.title.untitledSession'),
+              serverTitle,
+            ),
+          );
+          if (!result.customTitle && !target.originalTitle && !serverTitle) {
+            onRefreshSessions?.();
+          }
           setRenameTarget(null);
           showToast(t('console.sessionMeta.renamed'));
         })
@@ -233,7 +270,7 @@ export function useSessionMetaActions({
           setBusy(false);
         });
     },
-    [patchLocalSessionMeta, setError, showToast, t],
+    [onRefreshSessions, patchLocalSessionMeta, setError, showToast, t],
   );
 
   const onToggleUnread = useCallback(
@@ -323,8 +360,9 @@ export function useSessionMetaActions({
   );
 
   const onToggleArchive = useCallback(
-    (hostId: string, target: SessionSummary, archived: boolean) => {
-      toggleSessionArchive(hostId, target, archived);
+    async (hostId: string, target: SessionSummary, archived: boolean) => {
+      const ok = await toggleSessionArchive(hostId, target, archived);
+      if (ok === false) return;
       showToast(
         archived
           ? t('console.sessionMeta.archivedToast')
@@ -332,7 +370,7 @@ export function useSessionMetaActions({
         {
           undoLabel: t('console.sessionMeta.undo'),
           onUndo: () => {
-            toggleSessionArchive(
+            void toggleSessionArchive(
               hostId,
               { ...target, archived },
               !archived,

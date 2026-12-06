@@ -546,4 +546,12 @@ export const settings = {
   'settings.diagnostics.memoryRefreshBtn': '刷新指标',
   'settings.diagnostics.memoryReleased': '已释放隐藏缓存 · 当前 {nodes} 个 DOM 节点',
   'settings.diagnostics.memoryUnavailable': '当前内核未公开 JS 堆指标',
+  'settings.claudeMode.heading': 'Claude Code 续聊模式',
+  'settings.claudeMode.desc': '选择 Sovrel 与本地 Claude Code 会话的交互方式。',
+  'settings.claudeMode.turnResume': '按轮次直连续聊（默认 · 完结自动释放锁）',
+  'settings.claudeMode.turnResumeHint': '支持在对话框直接发消息与新建会话，每轮完结后进程自动退出并释放锁。',
+  'settings.claudeMode.ptyOnly': '仅 PTY 终端模式',
+  'settings.claudeMode.ptyOnlyHint': '聊天区保持只读，仅通过原生 PTY 终端交互。',
+  'settings.claudeMode.localFallback': '已保存至本地偏好（网关升级后自动同步）。',
+  'settings.claudeMode.saved': 'Claude Code 续聊模式已更新。',
 } as const;
