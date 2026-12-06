@@ -176,9 +176,11 @@ export function inspectorAvailability(
   selectedSessionId: string | null,
   selectedClaude: boolean,
   serviceCount: number,
+  activeCwd?: string | null,
 ): Partial<Record<InspectorMode, boolean>> {
   return {
     changes: Boolean(session) && !selectedClaude,
+    git: Boolean(session?.cwd || activeCwd),
     terminal: Boolean(selectedSessionId),
     preview: serviceCount > 0,
   };

@@ -450,7 +450,14 @@ export function ConsoleView({
   const inspectorSession = inspectorFollowsSecondary ? secondarySplit.session : session;
   const inspectorHost = inspectorFollowsSecondary ? secondarySplit.host : selectedHost;
   const inspectorClaude = inspectorFollowsSecondary ? secondarySplit.selectedClaude : selectedClaude;
-  const inspectorAvailable = inspectorAvailability(inspectorSession, inspectorSessionId, inspectorClaude, services.length);
+  const activeGitCwd = inspectorSession?.cwd ?? paseo.activeWorkspaceNode?.cwd ?? null;
+  const inspectorAvailable = inspectorAvailability(
+    inspectorSession,
+    inspectorSessionId,
+    inspectorClaude,
+    services.length,
+    activeGitCwd,
+  );
   const inboxLabel = attentionCount
     ? t('common.label.approvalInboxCount', { count: attentionCount })
     : t('common.label.approvalInbox');
@@ -574,7 +581,7 @@ export function ConsoleView({
     artifactOpen, panelMode, resizing, startResize, services, hosts,
     activeTab: inspectorTab, openServiceTab, setArtifactOpen,
     selectedHostId: inspectorHostId, selectedSessionId: inspectorSessionId,
-    session: inspectorSession, selectedHost: inspectorHost, selectedClaude: inspectorClaude,
+    session: inspectorSession, activeCwd: activeGitCwd, selectedHost: inspectorHost, selectedClaude: inspectorClaude,
     preview, setPreview, openMedia,
     structure: inspectorFollowsSecondary ? secondarySplit.structure : structure,
     store: inspectorFollowsSecondary ? secondarySplit.store : store,

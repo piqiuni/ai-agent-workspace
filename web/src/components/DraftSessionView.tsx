@@ -27,6 +27,7 @@ import {
   DraftComposerToolbar,
   useDraftComposerExtras,
 } from './composer/DraftComposerExtras';
+import { DraftWorktreeOption, useDraftWorktree } from './DraftWorktreeOption';
 import { useT } from '../i18n/store';
 
 export interface DraftSessionViewProps {
@@ -122,6 +123,7 @@ export function DraftSessionView({
   const [pendingCreated, setPendingCreated] =
     useState<PendingCreatedDraftSession | null>(null);
   const pendingCreatedRef = useRef<PendingCreatedDraftSession | null>(null);
+  const worktree = useDraftWorktree();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const updatePendingCreated = (next: PendingCreatedDraftSession | null) => {
@@ -133,6 +135,7 @@ export function DraftSessionView({
     setText(draft.initialText);
     setError('');
     setUserPickedProvider(false);
+    worktree.reset();
     updatePendingCreated(null);
     extras.clearAttachments();
     extras.closePopovers();
@@ -276,16 +279,18 @@ export function DraftSessionView({
     setSending(true);
     setError('');
     try {
+      const resolved = await worktree.resolveTarget({ host: selectedHost, draft, matchedWorkspace });
       const createdSession = await submitDraftSession({
         host: selectedHost,
-        draft,
+        draft: resolved.draft,
         prompt,
         images: extras.attachments,
-        matchedWorkspace,
+        matchedWorkspace: resolved.matchedWorkspace,
         pendingCreated: pendingCreatedRef.current,
         onPendingCreated: updatePendingCreated,
       });
       extras.clearAttachments();
+      worktree.clearCache();
       onSessionCreated(selectedHost.id, createdSession);
     } catch (cause: unknown) {
       setError(errorOf(cause, t('console.draft.createError')));
@@ -295,6 +300,7 @@ export function DraftSessionView({
   };
 
   const displayCwd = draft.cwd ?? matchedWorkspace?.cwd ?? null;
+  const canUseWorktree = Boolean(!draft.lockWorkspace && selectedHost?.kind === 'local' && displayCwd);
 
   return (
     <div className="draft-session" data-testid="draft-session-view">
@@ -571,6 +577,7 @@ export function DraftSessionView({
                     : t('console.draft.unavailableNote')}
                 </p>
               )}
+              <DraftWorktreeOption controller={worktree} visible={canUseWorktree} disabled={sending} onToggleChange={() => updatePendingCreated(null)} />
             </div>
           )}
         </div>

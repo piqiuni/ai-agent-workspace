@@ -40,6 +40,7 @@ export interface ConsoleArtifactsProps {
   selectedHostId: string | null;
   selectedSessionId: string | null;
   session: SessionSummary | null;
+  activeCwd?: string | null;
   selectedHost: Host | null;
   selectedClaude: boolean;
   preview: MediaRef | null;
@@ -78,6 +79,7 @@ export function ConsoleArtifacts(props: ConsoleArtifactsProps) {
     selectedHostId,
     selectedSessionId,
     session,
+    activeCwd = null,
     selectedHost,
     selectedClaude,
     preview,
@@ -124,11 +126,14 @@ export function ConsoleArtifacts(props: ConsoleArtifactsProps) {
     !(
       panelMode === 'preview' ||
       panelMode === 'worker' ||
+      panelMode === 'git' ||
       (session && (!selectedClaude || panelMode === 'terminal'))
     )
   ) {
     return null;
   }
+
+  const gitCwd = session?.cwd ?? activeCwd ?? null;
 
   return (
     <>
@@ -224,6 +229,26 @@ export function ConsoleArtifacts(props: ConsoleArtifactsProps) {
             />
           )}
         </div>
+      ) : panelMode === 'git' ? (
+        <LazyPanel
+          key="inspector-git"
+          cacheKey="inspector-git"
+          label={t('git.panel.title')}
+          onClose={() => setArtifactOpen(false)}
+          load={() =>
+            import('../../components/GitDiffPanel').then((module) => ({
+              default: module.GitDiffPanel,
+            }))
+          }
+          render={(GitDiffPanel) => (
+            <GitDiffPanel
+              hostId={selectedHostId}
+              cwd={gitCwd}
+              hostKind={selectedHost?.kind ?? null}
+              onClose={() => setArtifactOpen(false)}
+            />
+          )}
+        />
       ) : panelMode === 'preview' ? (
         <LazyPanel
           key="inspector-preview"

@@ -35,6 +35,7 @@ export const workspace = {
   'workspace.resume.showGuide': 'Show setup guide',
   'workspace.resume.hideGuide': 'Hide setup guide',
   'workspace.inspector.changes': 'Changes',
+  'workspace.inspector.git': 'Git',
   'workspace.inspector.terminal': 'Terminal',
   'workspace.inspector.preview': 'Preview',
   'workspace.inspector.orchestration': 'Orchestration / Agents',

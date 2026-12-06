@@ -3,6 +3,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   Bot,
   Folder,
+  GitBranch,
   Globe,
   PanelLeft,
   PanelLeftClose,
@@ -12,7 +13,7 @@ import {
 import { IconButton } from './ui';
 import { useT } from '../i18n/store';
 
-export type InspectorMode = 'changes' | 'terminal' | 'preview' | 'worker';
+export type InspectorMode = 'changes' | 'git' | 'terminal' | 'preview' | 'worker';
 
 export interface WorkspaceHeaderProps {
   title: string;
@@ -53,6 +54,7 @@ export function WorkspaceHeader({
   onInspector,
   inspectorAvailable = {
     changes: true,
+    git: true,
     terminal: true,
     preview: true,
     worker: true,
@@ -62,6 +64,7 @@ export function WorkspaceHeader({
   const { t } = useT();
   const choices: Array<[InspectorMode, LucideIcon, string]> = [
     ['changes', PanelRight, t('workspace.inspector.changes')],
+    ['git', GitBranch, t('workspace.inspector.git')],
     ['terminal', SquareTerminal, t('workspace.inspector.terminal')],
     ['preview', Globe, t('workspace.inspector.preview')],
     ['worker', Bot, t('workspace.inspector.orchestration')],
