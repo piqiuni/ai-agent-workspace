@@ -8,6 +8,7 @@ import {
   WorkspaceTabBar,
   type WorkspaceTabItem,
 } from '../../components/WorkspaceTabBar';
+import type { SessionContextMenuHandlers } from '../../lib/sessionContextMenu';
 import { IconButton, StatusDot } from '../../components/ui';
 import { useT } from '../../i18n/store';
 
@@ -41,6 +42,7 @@ export interface ConsoleHeaderProps {
   drawerRailSlot?: ReactNode;
   /** Optional custom top tab bar (used in Workspace Chat mode). */
   tabBarSlot?: ReactNode;
+  sessionContextHandlers?: SessionContextMenuHandlers;
   children: ReactNode;
 }
 
@@ -72,6 +74,7 @@ export function ConsoleHeader({
   onSplitTab,
   drawerRailSlot,
   tabBarSlot,
+  sessionContextHandlers,
   children,
 }: ConsoleHeaderProps) {
   const { t } = useT();
@@ -139,6 +142,7 @@ export function ConsoleHeader({
             historyMenu={historyMenu}
             secondaryTabId={secondaryTabId}
             onSplitTab={onSplitTab}
+            sessionContextHandlers={sessionContextHandlers}
           />
         )}
         {children}

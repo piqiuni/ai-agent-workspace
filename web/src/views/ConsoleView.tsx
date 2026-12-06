@@ -25,6 +25,7 @@ import { useGlobalCodexShortcuts } from '../lib/shortcuts';
 import { SOVREL_OPEN_COMMAND_PALETTE_EVENT } from '../lib/contextMenu';
 import { CommandPalette } from '../components/CommandPalette';
 import { Rail } from '../components/Rail';
+import { SessionMetaDialogs } from '../components/SessionMetaDialogs';
 import { WindowControls } from '../components/WindowControls';
 import { WorkspaceHistoryMenu } from '../components/WorkspaceHistoryMenu';
 import { IconButton } from '../components/ui';
@@ -75,6 +76,7 @@ import { useWorkspaceChatMode } from './console/useWorkspaceChatMode';
 import { useSessionActions } from './console/useSessionActions';
 import { useSessionIndexWriter } from './console/useSessionIndexWriter';
 import { useSessionArchiveToggle } from './console/useSessionArchiveToggle';
+import { useSessionMetaActions } from './console/useSessionMetaActions';
 import {
   mergeIndexedRunningStarts,
   useRunningStartBackfill,
@@ -339,12 +341,7 @@ export function ConsoleView({
     [sessionsByHost, readMap],
   );
   const tabItems = buildWorkspaceTabItems({
-    views: workspaceTabs.tabs,
-    tabSessionsByHost,
-    services,
-    selectedSessionId,
-    approvals,
-    t,
+    views: workspaceTabs.tabs, tabSessionsByHost, services, selectedSessionId, approvals, unread, t,
   });
   const {
     splitPane, secondaryTab, secondaryTitle, secondarySplit,
@@ -446,6 +443,14 @@ export function ConsoleView({
     archivedView, setSessionsByHost, setKnownSessionsByHost, setSession,
     setError, onArchiveUpdated: paseo.syncArchivedCache,
   });
+  const sessionMeta = useSessionMetaActions({
+    selectedHostId, selectedSessionId, session, unread,
+    modalOpen: modalOpen || commandPaletteOpen, canSplit: splitPane.canSplit,
+    selectSession, openAgent: workspaceTabs.openAgent,
+    openSecondaryTab: splitPane.openSecondary, toggleSessionArchive,
+    markReadSession, setSessionsByHost, setKnownSessionsByHost, setSession,
+    setForkDialog, setError,
+  });
   const railProps = {
     user, hosts: visibleHosts, sessionsByHost, projectsByHost, logicalProjects,
     workspaces, archivedView, loadingSessions: sessionsLoading, hostFilter,
@@ -461,7 +466,8 @@ export function ConsoleView({
       selectSession(hostId, sessionId);
     },
     onSelectWorkspace: paseo.selectWorkspace,
-    onManageWorkspace: paseo.manageWorkspace, onToggleArchive: toggleSessionArchive,
+    onManageWorkspace: paseo.manageWorkspace, onToggleArchive: sessionMeta.handlers.onToggleArchive,
+    sessionContextHandlers: sessionMeta.handlers,
     onNewSession: openNewSession, onNewSessionForWorkspace: paseo.openNewSessionForWorkspace,
     onOpenWorkspace: () => {
       splitPane.closeSecondary();
@@ -520,7 +526,7 @@ export function ConsoleView({
   };
 
   useGlobalCodexShortcuts({
-    modalOpen: modalOpen || commandPaletteOpen,
+    modalOpen: modalOpen || commandPaletteOpen || sessionMeta.metaModalOpen,
     domainCount: activities.length,
     runningTurn: Boolean(activeTurn && selectedHostId && selectedSessionId),
     splitHandledInternally: isChatSurface,
@@ -688,6 +694,7 @@ export function ConsoleView({
         onNewSession={paseo.openNewSessionForActiveWorkspace} onOpenTerminal={openTerminalTab}
         secondaryTabId={splitPane.secondaryTabId}
         onSplitTab={splitPane.canSplit ? splitPane.toggleSplit : undefined}
+        sessionContextHandlers={sessionMeta.handlers}
         historyMenu={
           <WorkspaceHistoryMenu
             {...paseo.historyMenuProps}
@@ -767,6 +774,13 @@ export function ConsoleView({
       overlays={
         <>
           <ConsoleDialogsHost {...dialogsHostProps} />
+          <SessionMetaDialogs
+            renameTarget={sessionMeta.renameTarget} tagsTarget={sessionMeta.tagsTarget}
+            busy={sessionMeta.busy} toast={sessionMeta.toast}
+            onCloseRename={sessionMeta.closeRename} onSubmitRename={sessionMeta.onSubmitRename}
+            onCloseTags={sessionMeta.closeTags} onSubmitTags={sessionMeta.onSubmitTags}
+            onDismissToast={sessionMeta.dismissToast}
+          />
           <CommandPalette
             open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)}
             activities={activities} activeActivity={activeActivity}

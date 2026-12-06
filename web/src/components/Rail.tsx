@@ -25,6 +25,16 @@ import {
   type PaseoWorkspaceNode,
 } from '../lib/projectGroups';
 import type { SessionIndexWarningSummary } from '../lib/sessionIndexWarnings';
+import {
+  SOVREL_CONTEXT_MENU_EVENT,
+  type ContextMenuCustomEventDetail,
+} from '../lib/contextMenu';
+import {
+  buildSessionContextMenuItems,
+  dispatchSessionKeyboardAction,
+  resolveSessionKeyboardAction,
+  type SessionContextMenuHandlers,
+} from '../lib/sessionContextMenu';
 import { PaseoHostTree } from './rail/PaseoHostTree';
 import { PaseoSearchResults } from './rail/PaseoSearchResults';
 import { EmptyState, IconButton, StatusDot } from './ui';
@@ -100,6 +110,7 @@ export interface RailProps {
   onSelectWorkspace?: (node: PaseoWorkspaceNode) => void;
   onManageWorkspace?: (node: PaseoWorkspaceNode) => void;
   onToggleArchive?: (hostId: string, session: SessionSummary, archived: boolean) => void;
+  sessionContextHandlers?: SessionContextMenuHandlers;
   onNewSession: (projectId?: string | null) => void;
   onNewSessionForWorkspace?: (node: PaseoWorkspaceNode) => void;
   onOpenWorkspace: () => void;
@@ -117,6 +128,7 @@ export function Rail({
   projectsByHost,
   logicalProjects,
   workspaces = [],
+  archivedView = false,
   hostFilter,
   providerFilter,
   statusFilter,
@@ -132,6 +144,7 @@ export function Rail({
   drawer = false,
   onSearch,
   onRetrySessions,
+  onArchivedView,
   onHostFilter,
   onProviderFilter,
   onStatusFilter,
@@ -140,6 +153,8 @@ export function Rail({
   onOpenSessionInNewTab,
   onSelectWorkspace,
   onManageWorkspace,
+  onToggleArchive,
+  sessionContextHandlers,
   onNewSession,
   onNewSessionForWorkspace,
   onOpenWorkspace,
@@ -149,6 +164,7 @@ export function Rail({
   onImportProjects,
 }: RailProps) {
   const { t } = useT();
+  const asideRef = useRef<HTMLElement | null>(null);
   const localSearchRef = useRef<HTMLInputElement>(null);
   const effectiveSearchRef = searchInputRef ?? localSearchRef;
   const visibleHosts =
@@ -265,8 +281,74 @@ export function Rail({
   const filterCount =
     Number(providerFilter !== 'all') +
     Number(statusFilter !== 'all') +
-    Number(projectFilter !== 'all');
+    Number(projectFilter !== 'all') +
+    Number(archivedView);
   const openImport = onImportProjects ?? (() => {});
+
+  const resolvedContextHandlers: SessionContextMenuHandlers = useMemo(
+    () => ({
+      onOpenSession: (hostId, target) => onSelectSession(hostId, target.id),
+      onToggleArchive,
+      ...sessionContextHandlers,
+    }),
+    [onSelectSession, onToggleArchive, sessionContextHandlers],
+  );
+
+  const findSessionForElement = (
+    element: Element | null,
+  ): { hostId: string; session: SessionSummary } | null => {
+    const row = element?.closest('[data-context-type="session"]') ?? null;
+    if (!row) return null;
+    const hostId = row.getAttribute('data-host-id') ?? '';
+    const sessionId = row.getAttribute('data-session-id') ?? '';
+    if (!hostId || !sessionId) return null;
+    const found =
+      sessionsByHost.get(hostId)?.find((entry) => entry.id === sessionId) ?? null;
+    if (!found) return null;
+    return { hostId, session: found };
+  };
+
+  useEffect(() => {
+    const aside = asideRef.current;
+    if (!aside) return;
+    const onContextMenu = (event: Event) => {
+      const detail = (event as CustomEvent<ContextMenuCustomEventDetail>).detail;
+      if (!detail || detail.contextType !== 'session') return;
+      const targetEl =
+        detail.target instanceof Element
+          ? detail.target
+          : detail.target instanceof Node
+            ? detail.target.parentElement
+            : null;
+      const match = findSessionForElement(targetEl);
+      if (!match) return;
+      const key = `${match.hostId}:${match.session.id}`;
+      const isSelected =
+        match.hostId === selectedHostId && match.session.id === selectedSessionId;
+      const isUnread =
+        match.session.markedUnread === true || (unread.has(key) && !isSelected);
+      detail.setItems(
+        buildSessionContextMenuItems({
+          hostId: match.hostId,
+          session: match.session,
+          isUnread,
+          handlers: resolvedContextHandlers,
+          t,
+          includeOpen: true,
+          includeSplit: Boolean(resolvedContextHandlers.onOpenSessionInSplit),
+        }),
+      );
+    };
+    aside.addEventListener(SOVREL_CONTEXT_MENU_EVENT, onContextMenu);
+    return () => aside.removeEventListener(SOVREL_CONTEXT_MENU_EVENT, onContextMenu);
+  }, [
+    resolvedContextHandlers,
+    selectedHostId,
+    selectedSessionId,
+    sessionsByHost,
+    t,
+    unread,
+  ]);
 
   const handleSelectWorkspace = (node: PaseoWorkspaceNode) => {
     if (node.workspaceKey === selectedWorkspaceKey) {
@@ -292,6 +374,7 @@ export function Rail({
 
   return (
     <aside
+      ref={asideRef}
       className={`rail${drawer ? ' rail--drawer' : ''}`}
       aria-label={t('rail.title.workspaces')}
     >
@@ -436,10 +519,51 @@ export function Rail({
               </option>
             ))}
           </select>
+          {onArchivedView ? (
+            <button
+              type="button"
+              className={`rail-archive-toggle${archivedView ? ' is-active' : ''}`}
+              aria-pressed={archivedView}
+              onClick={() => onArchivedView(!archivedView)}
+            >
+              <span>{t('rail.filter.archivedSessions')}</span>
+              <span>
+                {archivedView
+                  ? t('rail.filter.archivedOn')
+                  : t('rail.filter.archivedOff')}
+              </span>
+            </button>
+          ) : null}
         </div>
       ) : null}
 
-      <div className="rail-list">
+      <div
+        className="rail-list"
+        onKeyDown={(event) => {
+          const targetEl = event.target instanceof Element ? event.target : null;
+          const match = findSessionForElement(targetEl);
+          if (!match) return;
+          const action = resolveSessionKeyboardAction(event, { allowSingleKey: true });
+          if (!action) return;
+          const key = `${match.hostId}:${match.session.id}`;
+          const isSelected =
+            match.hostId === selectedHostId && match.session.id === selectedSessionId;
+          const isUnread =
+            match.session.markedUnread === true || (unread.has(key) && !isSelected);
+          if (
+            dispatchSessionKeyboardAction(
+              action,
+              match.hostId,
+              match.session,
+              isUnread,
+              resolvedContextHandlers,
+            )
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        }}
+      >
         {hosts.length === 0 ? (
           <EmptyState
             action={
@@ -503,6 +627,7 @@ export function Rail({
             selectedWorkspaceKey={selectedWorkspaceKey}
             selectedHostId={selectedHostId}
             selectedSessionId={selectedSessionId}
+            archivedView={archivedView}
             unread={unread}
             collapsedHosts={collapsedHosts}
             expandedUnmanaged={expandedUnmanaged}

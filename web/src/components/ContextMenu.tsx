@@ -9,6 +9,8 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Archive,
+  ArchiveRestore,
   CheckSquare,
   ClipboardPaste,
   Code2,
@@ -17,10 +19,16 @@ import {
   Copy,
   ExternalLink,
   Folder,
+  FolderOpen,
+  GitBranch,
   Link2,
+  Mail,
+  MailOpen,
   MessageSquare,
+  Pencil,
   RefreshCw,
   Scissors,
+  Tag,
   X,
 } from 'lucide-react';
 import { useT, type Translator } from '../i18n/store';
@@ -72,6 +80,14 @@ const ICON_COMPONENTS = {
   x: X,
   columns: Columns2,
   folder: Folder,
+  'folder-open': FolderOpen,
+  pencil: Pencil,
+  'mail-unread': Mail,
+  'mail-open': MailOpen,
+  tag: Tag,
+  'git-branch': GitBranch,
+  archive: Archive,
+  'archive-restore': ArchiveRestore,
 } as const;
 
 function MenuIcon({ icon }: { icon?: ContextMenuIconId }): JSX.Element | null {

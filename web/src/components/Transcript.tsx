@@ -8,6 +8,11 @@ import {
 } from '../lib/sessionUsage';
 import type { TranscriptStore, TurnView } from '../lib/transcriptStore';
 import { ApprovalRow, TranscriptItem } from './TranscriptItem';
+import {
+  TurnNavRail,
+  resolveActiveTurnId,
+  type TurnViewportRect,
+} from './TurnNavRail';
 import { EmptyState, Spinner } from './ui';
 import { useT } from '../i18n/store';
 import { DEFAULT_TRANSCRIPT_TURN_WINDOW, MEMORY_TRIM_EVENT } from '../lib/transcriptWindow';
@@ -126,11 +131,83 @@ export function Transcript({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const followBottom = useRef(true);
   const autoLoadLock = useRef(false);
+  const activeTurnRaf = useRef<number | null>(null);
+  const pendingScrollTurnId = useRef<string | null>(null);
+  const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
   const window = useTranscriptWindow(
     structure,
     TRANSCRIPT_PAGE_ROWS,
     DEFAULT_TRANSCRIPT_TURN_WINDOW,
   );
+
+  const syncActiveTurn = () => {
+    const node = scrollRef.current;
+    if (!node) return;
+    const containerRect = node.getBoundingClientRect();
+    const sections = node.querySelectorAll<HTMLElement>('section.turn[data-turn-id]');
+    const rects: TurnViewportRect[] = [];
+    for (const section of sections) {
+      const id = section.dataset.turnId;
+      if (!id) continue;
+      const box = section.getBoundingClientRect();
+      rects.push({ id, top: box.top, bottom: box.bottom });
+    }
+    const nextActive = resolveActiveTurnId(
+      rects,
+      containerRect.top,
+      containerRect.height || node.clientHeight,
+    );
+    if (nextActive) {
+      setActiveTurnId((current) => (current === nextActive ? current : nextActive));
+    }
+  };
+
+  const scheduleSyncActiveTurn = () => {
+    if (typeof globalThis.requestAnimationFrame !== 'function') {
+      syncActiveTurn();
+      return;
+    }
+    if (activeTurnRaf.current !== null) return;
+    activeTurnRaf.current = globalThis.requestAnimationFrame(() => {
+      activeTurnRaf.current = null;
+      syncActiveTurn();
+    });
+  };
+
+  useEffect(() => {
+    return () => {
+      if (
+        activeTurnRaf.current !== null &&
+        typeof globalThis.cancelAnimationFrame === 'function'
+      ) {
+        globalThis.cancelAnimationFrame(activeTurnRaf.current);
+      }
+    };
+  }, []);
+
+  const scrollToTurnElement = (turnId: string): boolean => {
+    const node = scrollRef.current;
+    if (!node) return false;
+    const target = Array.from(
+      node.querySelectorAll<HTMLElement>('section.turn[data-turn-id]'),
+    ).find((section) => section.dataset.turnId === turnId);
+    if (!target) return false;
+    target.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    setActiveTurnId(turnId);
+    return true;
+  };
+
+  const jumpToTurn = (turnId: string) => {
+    followBottom.current = false;
+    if (scrollToTurnElement(turnId)) return;
+    pendingScrollTurnId.current = turnId;
+    const existsInStructure = structure.some((turn) => turn.id === turnId);
+    if (existsInStructure) {
+      window.revealTurn(turnId);
+    } else if (hasServerOlder && !loadingOlderHistory) {
+      onLoadServerHistory?.();
+    }
+  };
 
   useEffect(() => {
     if (typeof globalThis.window === 'undefined') return;
@@ -197,6 +274,12 @@ export function Transcript({
   // the row the reader was looking at.
   useLayoutEffect(() => {
     autoLoadLock.current = false;
+    const pendingTurn = pendingScrollTurnId.current;
+    if (pendingTurn && scrollToTurnElement(pendingTurn)) {
+      pendingScrollTurnId.current = null;
+      pendingAnchor.current = null;
+      return;
+    }
     const pending = pendingAnchor.current;
     if (!pending || !scrollRef.current) return;
     pendingAnchor.current = null;
@@ -212,10 +295,16 @@ export function Transcript({
     if (!node) return;
     if (structure.length === 0) {
       followBottom.current = true;
+      setActiveTurnId(null);
       return;
     }
     if (window.hiddenNewer > 0 && followBottom.current) window.latest();
-    if (followBottom.current) node.scrollTop = node.scrollHeight;
+    if (followBottom.current) {
+      node.scrollTop = node.scrollHeight;
+      setActiveTurnId(structure[structure.length - 1]?.id ?? null);
+    } else {
+      scheduleSyncActiveTurn();
+    }
   }, [structure, window.hiddenNewer]);
 
   if (structure.length === 0 && approvals.length === 0) {
@@ -232,28 +321,19 @@ export function Transcript({
 
   return (
     <div className="transcript-frame">
-      {window.turns.length > 3 ? (
-        <div className="transcript-jump">
-          {window.turns.map((turn) => (
-            <button
-              type="button"
-              key={turn.id}
-              aria-label={t('console.transcript.jump', { index: turn.turnIndex + 1 })}
-              title={t('console.transcript.turn', { index: turn.turnIndex + 1 })}
-              onClick={() => {
-                const target = document.getElementById(`turn-${turn.id}`);
-                target?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-              }}
-            />
-          ))}
-        </div>
-      ) : null}
+      <TurnNavRail
+        structure={structure}
+        store={store}
+        activeTurnId={activeTurnId}
+        onJumpToTurn={jumpToTurn}
+      />
       <div
         className="transcript-scroll"
         ref={scrollRef}
         onScroll={() => {
           const node = scrollRef.current;
           if (!node) return;
+          scheduleSyncActiveTurn();
           followBottom.current =
             node.scrollHeight - node.scrollTop - node.clientHeight < 260;
           if (autoLoadLock.current) return;
@@ -318,7 +398,12 @@ export function Transcript({
           ) : null}
 
           {window.turns.map((turn) => (
-            <section className="turn" id={`turn-${turn.id}`} key={turn.id}>
+            <section
+              className="turn"
+              id={`turn-${turn.id}`}
+              data-turn-id={turn.id}
+              key={turn.id}
+            >
               {(() => {
                 const expanded = showActivity || expandedTurns.has(turn.view.id);
                 const hidden = turn.view.itemIds.filter((itemId) => {

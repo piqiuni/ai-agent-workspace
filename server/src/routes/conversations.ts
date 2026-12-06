@@ -43,6 +43,10 @@ import {
   readMention,
   rememberMentionCitation,
 } from "../mentions.js";
+import {
+  parseConversationStatePatch,
+  resolveConversationMetadata,
+} from "./conversationStateHelpers.js";
 
 export const conversationsRouter = express.Router();
 
@@ -78,6 +82,9 @@ interface IndexedSession extends Record<string, unknown> {
   /** Bounded number of delegation plans bound to this Codex session. */
   delegationCount?: number;
   unread: boolean;
+  customTitle?: string | null;
+  markedUnread?: boolean;
+  tags?: string[];
   forkOrigin?: {
     id: string;
     sourceConversationId: string;
@@ -184,8 +191,13 @@ function stateOf(
   const cwd = typeof session.cwd === "string" ? session.cwd : null;
   const workspace = workspaceFor(host.id, cwd, workspaces);
   const updatedAt = typeof session.updatedAt === "number" ? session.updatedAt : null;
+  const meta = resolveConversationMetadata(String(session.title ?? ""), updatedAt, saved);
   return {
     ...session,
+    title: meta.title,
+    customTitle: meta.customTitle,
+    markedUnread: meta.markedUnread,
+    tags: meta.tags,
     provider,
     hostId: host.id,
     hostName: host.config.name,
@@ -197,7 +209,7 @@ function stateOf(
     archived: isConversationEffectivelyArchived(userId, identityKey),
     archivedBy: archivedBy.ancestors,
     archivedByUnresolved: archivedBy.unresolved,
-    unread: updatedAt !== null && updatedAt > (saved?.lastReadAt ?? 0),
+    unread: meta.unread,
     forkOrigin: fork
       ? {
           id: fork.id,
@@ -401,10 +413,12 @@ async function discoverIndexedSessions(
       if (!normalizedQuery) return true;
       return [
         session.title,
+        session.customTitle,
         session.preview,
         session.cwd,
         session.nativeId,
         session.hostName,
+        ...(Array.isArray(session.tags) ? session.tags : []),
       ].some((value) => typeof value === "string" && value.toLowerCase().includes(normalizedQuery));
     })
     .sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0))
@@ -736,20 +750,10 @@ conversationsRouter.patch("/state", requireUser, (req: Request, res: Response) =
     res.status(400).json({ error: "conversation identity does not match", code: "validation_failed" });
     return;
   }
-  const hasArchived = typeof body.archived === "boolean";
-  const hasReadTime = body.readThroughAt !== undefined;
-  if (!hasArchived && !hasReadTime) {
-    res.status(400).json({ error: "conversation state is empty", code: "validation_failed" });
+  const parsed = parseConversationStatePatch(body);
+  if (!parsed.ok) {
+    res.status(400).json({ error: parsed.error, code: "validation_failed" });
     return;
-  }
-  let lastReadAt: number | undefined;
-  if (hasReadTime) {
-    const value = Number(body.readThroughAt);
-    if (!Number.isFinite(value) || value < 0) {
-      res.status(400).json({ error: "readThroughAt is invalid", code: "validation_failed" });
-      return;
-    }
-    lastReadAt = Math.min(Math.trunc(value), Date.now() + 60_000);
   }
   const state = saveConversationStateWithArchiveCascade({
     userId: user.id,
@@ -757,8 +761,7 @@ conversationsRouter.patch("/state", requireUser, (req: Request, res: Response) =
     provider,
     hostId,
     nativeId,
-    ...(hasArchived ? { archived: body.archived as boolean } : {}),
-    ...(lastReadAt === undefined ? {} : { lastReadAt }),
+    ...parsed.patch,
   });
   const archivedBy = archivedByOf(user.id, identityKey);
   res.json({
@@ -766,6 +769,9 @@ conversationsRouter.patch("/state", requireUser, (req: Request, res: Response) =
     archivedBy: archivedBy.ancestors,
     archivedByUnresolved: archivedBy.unresolved,
     lastReadAt: state.lastReadAt,
+    customTitle: state.customTitle,
+    markedUnread: state.markedUnread,
+    tags: state.tags,
     identityKey,
   });
 });

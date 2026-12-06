@@ -295,6 +295,9 @@ CREATE TABLE IF NOT EXISTS conversation_state (
   native_id TEXT NOT NULL,
   archived INTEGER NOT NULL DEFAULT 0,
   last_read_at INTEGER NOT NULL DEFAULT 0,
+  custom_title TEXT,
+  marked_unread INTEGER NOT NULL DEFAULT 0,
+  tags TEXT NOT NULL DEFAULT '[]',
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (user_id, conversation_id)
 );
@@ -716,6 +719,25 @@ CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
   }
   if (!delegationColumns.has("source_session_id")) {
     database.exec("ALTER TABLE delegations ADD COLUMN source_session_id TEXT");
+  }
+
+  // Legacy data directories already have `conversation_state` without metadata columns.
+  const conversationStateColumns = new Set(
+    (database.prepare("PRAGMA table_info(conversation_state)").all() as Array<{ name: string }>)
+      .map((column) => column.name),
+  );
+  if (!conversationStateColumns.has("custom_title")) {
+    database.exec("ALTER TABLE conversation_state ADD COLUMN custom_title TEXT");
+  }
+  if (!conversationStateColumns.has("marked_unread")) {
+    database.exec(
+      "ALTER TABLE conversation_state ADD COLUMN marked_unread INTEGER NOT NULL DEFAULT 0",
+    );
+  }
+  if (!conversationStateColumns.has("tags")) {
+    database.exec(
+      "ALTER TABLE conversation_state ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'",
+    );
   }
 
   ensureUsageSchema(database);

@@ -17,6 +17,7 @@ export function buildWorkspaceTabItems({
   services,
   selectedSessionId,
   approvals,
+  unread,
   t,
 }: {
   views: WorkspaceTabView[];
@@ -24,6 +25,7 @@ export function buildWorkspaceTabItems({
   services: ServiceInfo[];
   selectedSessionId: string | null;
   approvals: ApprovalEvent[];
+  unread?: ReadonlySet<string>;
   t: Translator['t'];
 }): WorkspaceTabItem[] {
   return views.map((view) => {
@@ -45,6 +47,7 @@ export function buildWorkspaceTabItems({
       tabSessionsByHost.get(tab.hostId)?.find(
         (entry) => entry.id === tab.sessionId,
       ) ?? null;
+    const key = sessionKey(tab.hostId, tab.sessionId);
     return {
       id: tab.id,
       kind: tab.kind,
@@ -60,6 +63,10 @@ export function buildWorkspaceTabItems({
       dormant: view.dormant,
       swarmActiveCount:
         tab.kind === 'agent' ? (indexed?.swarmSummary?.activeCount ?? 0) : 0,
+      hostId: tab.hostId,
+      session: indexed,
+      isUnread:
+        indexed?.markedUnread === true || Boolean(unread?.has(key)),
     };
   });
 }
@@ -142,6 +149,10 @@ export function unreadSessionKeys(
   for (const [hostId, sessions] of sessionsByHost) {
     for (const entry of sessions) {
       const key = sessionKey(hostId, entry.id);
+      if (entry.markedUnread === true) {
+        unread.add(key);
+        continue;
+      }
       const updatedAt = normalizeTimestamp(entry.updatedAt);
       const locallyRead =
         updatedAt !== null && (readMap[key] ?? 0) >= updatedAt;

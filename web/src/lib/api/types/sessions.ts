@@ -78,6 +78,9 @@ export interface SessionSummary {
   workspaceId?: string | null;
   logicalProjectId?: string | null;
   unread?: boolean;
+  customTitle?: string | null;
+  markedUnread?: boolean;
+  tags?: string[];
   archived?: boolean;
   /**
    * Ancestor conversations whose archive cascades to this session. A non-empty
@@ -146,6 +149,9 @@ export interface SessionStateInput {
   identityKey?: string;
   archived?: boolean;
   readThroughAt?: number;
+  customTitle?: string | null;
+  markedUnread?: boolean;
+  tags?: string[];
 }
 
 export interface SessionResponse {

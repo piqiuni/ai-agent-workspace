@@ -14,6 +14,9 @@ export interface ConversationStateRow {
   nativeId: string;
   archived: boolean;
   lastReadAt: number;
+  customTitle: string | null;
+  markedUnread: boolean;
+  tags: string[];
   updatedAt: number;
 }
 
@@ -308,7 +311,35 @@ export function listConversationArchiveAncestors(
   return rows.map((row) => String(row.ancestor_conversation_id));
 }
 
+export function normalizeConversationTags(raw: unknown): string[] {
+  let entries: unknown[] = [];
+  if (Array.isArray(raw)) {
+    entries = raw;
+  } else if (typeof raw === "string" && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) entries = parsed;
+    } catch {
+      entries = [];
+    }
+  }
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const item of entries) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim().replace(/[\u0000-\u001f]/g, "");
+    if (!trimmed || trimmed.length > 32) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    normalized.push(trimmed);
+    if (normalized.length >= 20) break;
+  }
+  return normalized;
+}
+
 function rowToConversationState(row: Record<string, unknown>): ConversationStateRow {
+  const rawCustomTitle = row.custom_title == null ? null : String(row.custom_title).trim();
   return {
     userId: String(row.user_id),
     conversationId: String(row.conversation_id),
@@ -317,6 +348,9 @@ function rowToConversationState(row: Record<string, unknown>): ConversationState
     nativeId: String(row.native_id),
     archived: Number(row.archived) === 1,
     lastReadAt: Number(row.last_read_at),
+    customTitle: rawCustomTitle || null,
+    markedUnread: Number(row.marked_unread ?? 0) === 1,
+    tags: normalizeConversationTags(row.tags),
     updatedAt: Number(row.updated_at),
   };
 }
@@ -339,21 +373,41 @@ export function saveConversationState(input: {
   nativeId: string;
   archived?: boolean;
   lastReadAt?: number;
+  customTitle?: string | null;
+  markedUnread?: boolean;
+  tags?: string[];
 }): ConversationStateRow {
   const current = getConversationState(input.userId, input.conversationId);
   const archived = input.archived ?? current?.archived ?? false;
   const lastReadAt = Math.max(input.lastReadAt ?? 0, current?.lastReadAt ?? 0);
+  const customTitle =
+    input.customTitle === undefined
+      ? (current?.customTitle ?? null)
+      : (input.customTitle?.trim() || null);
+  const markedUnread =
+    input.markedUnread !== undefined
+      ? input.markedUnread
+      : input.lastReadAt !== undefined
+        ? false
+        : (current?.markedUnread ?? false);
+  const tags =
+    input.tags !== undefined
+      ? normalizeConversationTags(input.tags)
+      : (current?.tags ?? []);
   const updatedAt = Date.now();
   db.prepare(
     `INSERT INTO conversation_state
-      (user_id, conversation_id, provider, host_id, native_id, archived, last_read_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      (user_id, conversation_id, provider, host_id, native_id, archived, last_read_at, custom_title, marked_unread, tags, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(user_id, conversation_id) DO UPDATE SET
        provider = excluded.provider,
        host_id = excluded.host_id,
        native_id = excluded.native_id,
        archived = excluded.archived,
        last_read_at = excluded.last_read_at,
+       custom_title = excluded.custom_title,
+       marked_unread = excluded.marked_unread,
+       tags = excluded.tags,
        updated_at = excluded.updated_at`,
   ).run(
     input.userId,
@@ -363,6 +417,9 @@ export function saveConversationState(input: {
     input.nativeId,
     archived ? 1 : 0,
     lastReadAt,
+    customTitle,
+    markedUnread ? 1 : 0,
+    JSON.stringify(tags),
     updatedAt,
   );
   return {
@@ -373,6 +430,9 @@ export function saveConversationState(input: {
     nativeId: input.nativeId,
     archived,
     lastReadAt,
+    customTitle,
+    markedUnread,
+    tags,
     updatedAt,
   };
 }
@@ -385,6 +445,9 @@ export function saveConversationStateWithArchiveCascade(input: {
   nativeId: string;
   archived?: boolean;
   lastReadAt?: number;
+  customTitle?: string | null;
+  markedUnread?: boolean;
+  tags?: string[];
 }): ConversationStateRow {
   db.exec("BEGIN IMMEDIATE");
   try {

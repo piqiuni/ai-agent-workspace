@@ -15,6 +15,7 @@ import {
   forkOriginLabel,
 } from '../lib/sessionArchive';
 import { SessionDelegationBadge } from './SessionDelegationBadge';
+import { AgentProviderBadge } from './AgentProviderBadge';
 import { useT } from '../i18n/store';
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
@@ -249,31 +250,16 @@ export function WorkspaceHistoryMenu({
                 const key = `${hostId}:${session.id}`;
                 const isActive = key === activeSessionKey;
                 const isOpen = openSessionKeys.has(key);
-                const isPaseo = session.source === 'paseo' || session.id.startsWith('paseo:');
-                const providerId =
-                  session.provider ??
-                  (session.id.startsWith('agy:') ? 'agy' : 'codex');
-                const providerClass = isPaseo ? 'paseo' : providerId;
-                const providerLabel = isPaseo
-                  ? 'Paseo'
-                  : providerId === 'claude-code'
-                    ? 'Claude'
-                    : providerId === 'agy'
-                      ? 'AGY'
-                      : 'Codex';
                 const lineageLabel = forkOriginLabel(session);
                 const inheritedArchive =
                   archiveAncestors(session).length > 0 ||
                   archiveOriginUnresolved(session);
                 const mark = sessionMarkOf(session);
+                const showStatusDot = mark === 'running' || mark === 'error';
                 const markLabel =
                   mark === 'running'
                     ? t('rail.session.inProgress')
-                    : mark === 'done'
-                      ? t('rail.session.completed')
-                      : mark === 'error'
-                        ? t('rail.session.failed')
-                        : t('rail.session.unknown');
+                    : t('rail.session.failed');
                 const title = session.title || t('common.label.untitledSession');
 
                 return (
@@ -303,9 +289,7 @@ export function WorkspaceHistoryMenu({
                       </span>
                       <span className="workspace-history__row-meta">
                         <span className="workspace-history__row-badges">
-                          <span className={`provider-label provider-label--${providerClass}`}>
-                            {providerLabel}
-                          </span>
+                          <AgentProviderBadge session={session} compact />
                           {lineageLabel ? (
                             <span
                               className="session-fork-mark"
@@ -318,19 +302,21 @@ export function WorkspaceHistoryMenu({
                           {session.delegationCount ? (
                             <SessionDelegationBadge count={session.delegationCount} />
                           ) : null}
-                          {unread.has(key) && !isActive ? (
+                          {showStatusDot ? (
                             <span
-                              className="unread-dot"
+                              className={`paseo-session-row__status paseo-session-row__status--${mark}`}
+                              title={markLabel}
+                              aria-label={markLabel}
+                              role="img"
+                            />
+                          ) : null}
+                          {session.markedUnread === true || (unread.has(key) && !isActive) ? (
+                            <span
+                              className="unread-dot paseo-session-row__unread"
                               title={t('common.label.unread')}
                               aria-label={t('common.label.unread')}
                             />
                           ) : null}
-                          <span
-                            className={`session-mark session-mark--${mark}`}
-                            title={markLabel}
-                            aria-label={markLabel}
-                            role="img"
-                          />
                           {!workspaceKey && hostName ? (
                             <span>{hostName}</span>
                           ) : null}
