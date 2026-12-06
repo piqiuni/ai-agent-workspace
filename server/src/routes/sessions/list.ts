@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import express, { type Request, type Response } from "express";
 import { requireUser } from "../../auth.js";
-import { getWorkspace } from "../../db.js";
+import { getUserClaudeResumeMode, getWorkspace } from "../../db.js";
 import { connectionFor } from "../../hub.js";
 import {
   agySessionId,
@@ -26,6 +26,11 @@ import {
   verifiedWorkspaceScope,
   verifiedWorkspaceScopeForCwd,
 } from "../../hostPathScope.js";
+import {
+  createLocalClaudeSession,
+  LocalClaudeResumeError,
+  mapGenericPermissionToClaudeMode,
+} from "../../providers/claude/localResume.js";
 import { BoundedCache } from "../../boundedCache.js";
 import { hostOr404 } from "./shared.js";
 
@@ -174,10 +179,57 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
   }
 
   if (provider === "claude-code") {
-    res.status(409).json({
-      error: "Claude Code session creation is not available yet",
-      code: "conflict",
-    });
+    const claudeMode = getUserClaudeResumeMode(context.userId);
+    if (claudeMode === "pty-only" || context.host.config.kind !== "local") {
+      res.status(409).json({
+        error:
+          claudeMode === "pty-only"
+            ? "Claude Code is configured in pty-only mode; switch claude_resume_mode to turn-resume to create sessions"
+            : "Claude Code turn-resume session creation is only available on local hosts",
+        code: "conflict",
+      });
+      return;
+    }
+    if (!workspaceCwd) {
+      res.status(409).json({
+        error: "Verify a Workspace before creating a Claude Code session",
+        code: "path_unverified",
+      });
+      return;
+    }
+    try {
+      const created = await createLocalClaudeSession({
+        userId: context.userId,
+        host: context.host,
+        cwd: workspaceCwd,
+        model: model || null,
+        effort: typeof body.effort === "string" ? body.effort : null,
+        permissionMode:
+          typeof body.permissionMode === "string"
+            ? body.permissionMode
+            : permission !== "default"
+              ? mapGenericPermissionToClaudeMode(permission)
+              : null,
+        initialPrompt:
+          typeof body.prompt === "string"
+            ? body.prompt
+            : typeof body.text === "string"
+              ? body.text
+              : null,
+      });
+      listCache.delete(`${context.userId}:${context.host.id}`);
+      res.status(201).json({
+        provider,
+        sessionId: created.sessionId,
+        session: created.session,
+      });
+    } catch (error) {
+      if (error instanceof LocalClaudeResumeError) {
+        res.status(error.status).json({ error: error.message, code: error.code });
+        return;
+      }
+      res.status(502).json({ error: (error as Error).message, code: "upstream_failed" });
+    }
     return;
   }
 

@@ -7,9 +7,12 @@ import {
   applyLocalAgyTranscriptLine,
   buildLocalAgyReadResult,
   createLocalAgyTranscriptState,
+  isLocalAgyHubTurnActive,
+  isWithinLocalAgyHubGraceWindow,
   resolveLocalAgyBrainDir,
   resolveLocalAgyTranscriptFile,
   subscribeLocalAgyHubActivity,
+  subscribeLocalAgyTurnErrors,
   type LocalAgySessionSummary,
   type LocalAgyTranscriptState,
   type ResolvedTranscriptFile,
@@ -58,7 +61,8 @@ export class LocalAgyTranscriptTailer {
   private byteOffset = 0;
   private lastMtimeMs = 0;
   private lastSize = 0;
-  private lastGrowthAt: number | null = null;
+  private lastHubGrowthAt: number | null = null;
+  private lastExternalGrowthAt: number | null = null;
   private carry = "";
   private decoder = new StringDecoder("utf8");
   private lastStatusKey = "";
@@ -85,6 +89,25 @@ export class LocalAgyTranscriptTailer {
     return this.file.conversationId;
   }
 
+  get hubGrowthAt(): number | null {
+    return this.lastHubGrowthAt;
+  }
+
+  get externalGrowthAt(): number | null {
+    return this.lastExternalGrowthAt;
+  }
+
+  private recordGrowth(at: number): void {
+    if (
+      isLocalAgyHubTurnActive(this.file.conversationId) ||
+      isWithinLocalAgyHubGraceWindow(this.file.conversationId, at)
+    ) {
+      this.lastHubGrowthAt = at;
+    } else {
+      this.lastExternalGrowthAt = at;
+    }
+  }
+
   private loadFull(): void {
     const stat = fs.statSync(this.file.filePath);
     const brainRoot = resolveLocalAgyBrainDir(this.brainDir);
@@ -106,7 +129,7 @@ export class LocalAgyTranscriptTailer {
       { mtimeMs: this.lastMtimeMs, size: this.lastSize },
       {
         turns: this.turnsLimit,
-        lastGrowthAt: this.lastGrowthAt,
+        lastExternalGrowthAt: this.lastExternalGrowthAt,
         paseoDir: this.paseoDir,
         now: this.nowFn(),
       },
@@ -138,7 +161,7 @@ export class LocalAgyTranscriptTailer {
 
     if (size < this.byteOffset) {
       this.loadFull();
-      this.lastGrowthAt = this.nowFn();
+      this.recordGrowth(this.nowFn());
       reset = true;
       grew = true;
     } else if (size > this.byteOffset) {
@@ -192,7 +215,7 @@ export class LocalAgyTranscriptTailer {
       }
       this.lastMtimeMs = mtimeMs;
       this.lastSize = size;
-      this.lastGrowthAt = this.nowFn();
+      this.recordGrowth(this.nowFn());
       grew = true;
     } else if (mtimeMs !== this.lastMtimeMs) {
       this.lastMtimeMs = mtimeMs;
@@ -331,6 +354,22 @@ export function startLocalAgyLiveTail(options: StartLocalAgyStreamOptions): {
     flush();
   });
 
+  const unsubErrors = subscribeLocalAgyTurnErrors(tailer.conversationId, (event) => {
+    if (closed) return;
+    options.send("warning", {
+      message: event.message,
+      code: event.code,
+      threadId: sessionId,
+      at: event.at,
+    });
+    options.send("error", {
+      message: event.message,
+      code: event.code,
+      threadId: sessionId,
+      at: event.at,
+    });
+  });
+
   const pollTimer = setInterval(
     flush,
     Math.max(250, options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS),
@@ -344,6 +383,7 @@ export function startLocalAgyLiveTail(options: StartLocalAgyStreamOptions): {
       if (debounceTimer) clearTimeout(debounceTimer);
       clearInterval(pollTimer);
       unsubHub();
+      unsubErrors();
       try { watcher?.close(); } catch { /* ignore */ }
     },
   };

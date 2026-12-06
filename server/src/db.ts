@@ -35,6 +35,7 @@ export * from "./db/projects.js";
 export * from "./db/conversations.js";
 export * from "./db/mediaRefs.js";
 export * from "./db/users.js";
+export * from "./db/userSettings.js";
 export * from "./db/idempotency.js";
 export * from "./db/hostEvents.js";
 export * from "./db/turnFailures.js";

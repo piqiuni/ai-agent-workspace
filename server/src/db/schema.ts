@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { ensureUsageSchema } from "./usageSchema.js";
 import { ensureProviderProbeSchema } from "./providerProbeSchema.js";
 import { ensureGitHubAuthSchema } from "./githubAuthSchema.js";
+import { ensureUserSettingsSchema } from "./userSettings.js";
 
 /**
  * Metadata for the CREATE/ALTER blocks below. Startup still converges an
@@ -743,4 +744,5 @@ CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
   ensureUsageSchema(database);
   ensureProviderProbeSchema(database);
   ensureGitHubAuthSchema(database);
+  ensureUserSettingsSchema(database);
 }

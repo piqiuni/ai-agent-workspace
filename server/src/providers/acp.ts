@@ -31,7 +31,11 @@ export {
   cancelAcpPrompt,
   closeAllAcpSessions,
   createAcpSession,
+  DEFAULT_ACP_IDLE_RELEASE_MS,
+  getDefaultAcpIdleReleaseMs,
+  releaseIdleAcpSession,
   setAcpConfigOption,
+  setDefaultAcpIdleReleaseMs,
   startAcpPrompt,
 } from "./acp/session.js";
 export {

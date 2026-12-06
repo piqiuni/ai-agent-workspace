@@ -26,6 +26,7 @@ import { sshConfigRouter } from "./routes/sshConfig.js";
 import { mediaRouter } from "./routes/media.js";
 import { requestsRouter } from "./routes/requests.js";
 import { sessionsRouter } from "./routes/sessions.js";
+import { claudeResumeRouter, claudeSettingsRouter } from "./routes/claudeResume.js";
 import {
   serviceHostProxy,
   serviceProxyRouter,
@@ -68,6 +69,7 @@ import { shellTerminalRouter } from "./routes/terminal.js";
 import { closeShellTerminals, handleShellTerminalUpgrade } from "./terminalShell.js";
 import { closeAllAcpSessions } from "./providers/acp.js";
 import { closeAllLocalAgyResumeTurns } from "./providers/agy/localResume.js";
+import { closeAllLocalClaudeResumeTurns } from "./providers/claude/localResume.js";
 import { stopDelegationSupervisor } from "./delegationSupervisor.js";
 import { env } from "./env.js";
 import { apiErrorContract, apiErrorHandler } from "./apiErrors.js";
@@ -201,7 +203,9 @@ app.use("/api/agents", agentsRouter);
 app.use("/api/hosts", hostsRouter);
 app.use("/api/hosts", paseoImportRouter);
 app.use("/api/ssh-config", sshConfigRouter);
+app.use("/api/hosts", claudeResumeRouter);
 app.use("/api/hosts", sessionsRouter);
+app.use("/api/settings", claudeSettingsRouter);
 app.use("/api/hosts", claudeTerminalRouter);
 app.use("/api/hosts", codexTerminalRouter);
 app.use("/api/hosts", shellTerminalRouter);
@@ -389,6 +393,7 @@ const shutdown = (): void => {
   closeShellTerminals();
   closeAllAcpSessions();
   closeAllLocalAgyResumeTurns();
+  closeAllLocalClaudeResumeTurns();
   const claudeTerminalsClosed = closeClaudeTerminals();
   for (const client of clients) {
     if (client.readyState === WebSocket.OPEN) {
