@@ -393,11 +393,17 @@ export function scanRolloutSnapshot(state: RolloutScanState): LiveSnapshot {
     latestOutputTurn?.tokensPerSecond ??
     computeTokensPerSecond(latestOutputTokens, latestDurationMs);
 
+  const hasRichBreakdown =
+    latestOutputTokens !== null ||
+    latestCachedInputTokens !== null ||
+    state.usage?.lastInputTokens !== undefined ||
+    state.usage?.inputTokens !== undefined ||
+    state.usage?.outputTokens !== undefined;
   const projectedUsage: SessionUsage | null = state.usage
     ? {
         ...state.usage,
         steps: countToolSteps(ordered),
-        ...(latestInputTokens !== null && latestInputTokens > 0
+        ...(hasRichBreakdown && latestInputTokens !== null && latestInputTokens > 0
           ? { lastInputTokens: latestInputTokens }
           : {}),
         ...(latestCachedInputTokens !== null && latestCachedInputTokens >= 0
@@ -547,12 +553,18 @@ export function scanRolloutInto(
           steps: 0,
           sampledAt,
         };
+        const hasBreakdown =
+          inputTokens !== null ||
+          cachedInputTokens !== null ||
+          lastCachedInputTokens !== null ||
+          outputTokens !== null ||
+          lastOutputTokens !== null;
         if (inputTokens !== null) nextUsage.inputTokens = inputTokens;
         if (cachedInputTokens !== null) nextUsage.cachedInputTokens = cachedInputTokens;
         if (cacheWriteTokens !== null) nextUsage.cacheWriteTokens = cacheWriteTokens;
         if (outputTokens !== null) nextUsage.outputTokens = outputTokens;
         if (reasoningTokens !== null) nextUsage.reasoningTokens = reasoningTokens;
-        if (used !== null && used > 0) nextUsage.lastInputTokens = used;
+        if (hasBreakdown && used !== null && used > 0) nextUsage.lastInputTokens = used;
         if (lastCachedInputTokens !== null && lastCachedInputTokens >= 0) {
           nextUsage.lastCachedInputTokens = lastCachedInputTokens;
         }

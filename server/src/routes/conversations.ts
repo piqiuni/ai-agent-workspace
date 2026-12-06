@@ -197,9 +197,11 @@ function stateOf(
   const isStaticReadonly =
     !isExternalLive &&
     (session.ownership === "linked-readonly" || session.source === "paseo" || session.source === "agy-local");
+  const demoteGhostRunning =
+    isStaticReadonly && (session.status === "running" || session.status === "waiting");
   return {
     ...session,
-    status: isStaticReadonly ? "idle" : session.status,
+    status: demoteGhostRunning ? "idle" : session.status,
     title: meta.title,
     customTitle: meta.customTitle,
     markedUnread: meta.markedUnread,
