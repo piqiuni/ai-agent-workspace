@@ -11,6 +11,10 @@ import type { TranscriptStore, TurnView } from '../../lib/transcriptStore';
 import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
 
+if (typeof window !== 'undefined') {
+  void import('../../styles/components/47-paseo-import-live.css');
+}
+
 export function ReadonlySessionBanner({
   sessionId,
   session,

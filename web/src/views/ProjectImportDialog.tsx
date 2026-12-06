@@ -23,6 +23,10 @@ import {
 import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
 import { useT } from '../i18n/store';
 
+if (typeof window !== 'undefined') {
+  void import('../styles/components/47-paseo-import-live.css');
+}
+
 function messageOf(cause: unknown, fallback: string): string {
   if (cause instanceof ApiError) return cause.message;
   if (cause instanceof Error && cause.message) return cause.message;
