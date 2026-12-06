@@ -97,7 +97,9 @@ test('Composer keeps its public props, DOM selectors, and Codex vs AGY toolbars 
   );
   assert.match(agyRunningHtml, /AGY/);
   assert.doesNotMatch(agyRunningHtml, /composer-menu-permission/);
-  assert.doesNotMatch(agyRunningHtml, /composer-menu-model/);
+  assert.match(agyRunningHtml, /aria-controls="composer-menu-agy-mode"/);
+  assert.match(agyRunningHtml, /aria-controls="composer-menu-model"/);
+  assert.match(agyRunningHtml, /aria-controls="composer-menu-effort"/);
   assert.match(agyRunningHtml, /composer-voice-trigger/);
   assert.match(agyRunningHtml, /Wait for the current turn/);
 });
@@ -106,7 +108,9 @@ test('extracted ComposerMenus and ComposerPickers preserve exact popup IDs and c
   setLocale('en-US');
 
   const baseMenus: ComposerMenusHandle = {
+    isAgy: false,
     permission: 'workspace',
+    agyMode: '',
     models: [
       { id: 'gpt-5.4', displayName: 'GPT-5.4', description: 'Flagship model' },
     ],
@@ -116,13 +120,16 @@ test('extracted ComposerMenus and ComposerPickers preserve exact popup IDs and c
     displayModel: 'GPT-5.4',
     displayEffort: 'high',
     permissionLabel: 'Workspace write',
+    agyModeLabel: 'Default mode',
     effortOptions: ['low', 'medium', 'high'],
     setPermission: () => {},
+    setAgyMode: () => {},
     setModelOverride: () => {},
     setEffortOverride: () => {},
     setMenu: () => {},
     toggleMenu: () => {},
     selectPermission: () => {},
+    selectAgyMode: () => {},
     selectModel: () => {},
     resetModel: () => {},
     selectEffort: () => {},

@@ -9,34 +9,20 @@ import { shortId } from '../lib/format';
 import { isNativeSlashCommandCandidate } from '../lib/inputSemantics';
 import { mentionSendError } from '../lib/mentions';
 import {
-  composerInterruptAllowed,
-  composerSendAllowed,
-  composerSendBlockReason,
-  nativeSlashBlockReason,
-  nativeTerminalHandoff,
+  composerInterruptAllowed, composerSendAllowed, composerSendBlockReason,
+  nativeSlashBlockReason, nativeTerminalHandoff,
 } from '../lib/providerCapability';
 import { insertPromptTemplateIntoDraft, usePluginEcosystem, type ContributedPromptTemplate } from '../lib/pluginContributions';
 import { mergeVoiceTranscriptIntoDraft } from '../lib/voicePtt';
 import { useT } from '../i18n/store';
 import { ComposerInputHandoff } from './ComposerInputHandoff';
 import { PromptTemplatesPopover, PromptTemplatesTrigger } from './composer/PromptTemplatesPopover';
+import { ComposerMenuChips, ComposerMenus, useComposerMenus } from './composer/ComposerMenus';
 import {
-  ComposerMenuChips,
-  ComposerMenus,
-  useComposerMenus,
-} from './composer/ComposerMenus';
-import {
-  ComposerAttachmentsList,
-  ComposerCitationsList,
-  ComposerPickers,
-  uploadComposerAttachments,
-  useComposerPickers,
+  ComposerAttachmentsList, ComposerCitationsList, ComposerPickers,
+  uploadComposerAttachments, useComposerPickers,
 } from './composer/ComposerPickers';
-import {
-  ComposerVoiceBanner,
-  ComposerVoiceTrigger,
-  useComposerVoicePtt,
-} from './composer/ComposerVoicePtt';
+import { ComposerVoiceBanner, ComposerVoiceTrigger, useComposerVoicePtt } from './composer/ComposerVoicePtt';
 import { IconButton, Spinner } from './ui';
 
 interface PendingMessage {
@@ -116,23 +102,11 @@ export function Composer({
     }
   };
 
-  const menus = useComposerMenus({
-    hostId,
-    isAgy,
-    sessionModel,
-    sessionEffort,
-    t,
-  });
+  const menus = useComposerMenus({ hostId, isAgy, sessionModel, sessionEffort, t });
 
   const pickers = useComposerPickers({
-    hostId,
-    sessionId,
-    isAgy,
-    capability,
-    text,
-    persistText,
-    onCloseMenus: menus.closeMenu,
-    t,
+    hostId, sessionId, isAgy, capability, text, persistText,
+    onCloseMenus: menus.closeMenu, t,
   });
 
   const voice = useComposerVoicePtt({
@@ -253,20 +227,12 @@ export function Composer({
 
   const queue = () => {
     if (!text.trim() || disabled) return;
-    if (citationSendError) {
-      setError(citationSendError);
-      return;
-    }
-    if (slashBlockReason && isNativeSlashCommandCandidate(text)) {
-      setError(slashBlockReason);
-      return;
-    }
+    if (citationSendError) { setError(citationSendError); return; }
+    if (slashBlockReason && isNativeSlashCommandCandidate(text)) { setError(slashBlockReason); return; }
     storePending([
       ...pending,
       {
-        id: `pending-${Date.now()}-${pending.length}`,
-        text,
-        attachments,
+        id: `pending-${Date.now()}-${pending.length}`, text, attachments,
         citationSnapshotIds: pickers.citations.map((entry) => entry.citation.snapshotId),
       },
     ]);
@@ -276,14 +242,8 @@ export function Composer({
 
   const send = async () => {
     if (disabled || !text.trim() || busy) return;
-    if (citationSendError) {
-      setError(citationSendError);
-      return;
-    }
-    if (slashBlockReason && isNativeSlashCommandCandidate(text)) {
-      setError(slashBlockReason);
-      return;
-    }
+    if (citationSendError) { setError(citationSendError); return; }
+    if (slashBlockReason && isNativeSlashCommandCandidate(text)) { setError(slashBlockReason); return; }
     if (running) {
       if (isAgy || isClaude) {
         setError(t('composer.error.turnRunningInterruptHint'));
@@ -292,9 +252,7 @@ export function Composer({
       }
       if (attachments.length > 0) {
         const message = {
-          id: `steer-${Date.now()}-${pending.length}`,
-          text,
-          attachments,
+          id: `steer-${Date.now()}-${pending.length}`, text, attachments,
           citationSnapshotIds: pickers.citations.map((entry) => entry.citation.snapshotId),
         };
         storePending([...pending, message]);
@@ -310,18 +268,13 @@ export function Composer({
     setError('');
     try {
       const message = {
-        id: 'draft',
-        text,
-        attachments,
+        id: 'draft', text, attachments,
         citationSnapshotIds: pickers.citations.map((entry) => entry.citation.snapshotId),
       };
       const result = await deliver(message, 'auto');
       resetDraft();
       if (result?.mode === 'queue') {
-        storePending([
-          ...pending,
-          { ...message, id: `queued-${Date.now()}-${pending.length}`, queued: true },
-        ]);
+        storePending([...pending, { ...message, id: `queued-${Date.now()}-${pending.length}`, queued: true }]);
       }
     } catch (cause) {
       if (cause instanceof ApiError && cause.code === 'session_busy_external') {
@@ -334,24 +287,15 @@ export function Composer({
 
   const steer = async (message: PendingMessage) => {
     if (disabled || !hostId || !sessionId || busy) return;
-    if (citationSendError) {
-      setError(citationSendError);
-      return;
-    }
-    if (slashBlockReason && isNativeSlashCommandCandidate(message.text)) {
-      setError(slashBlockReason);
-      return;
-    }
+    if (citationSendError) { setError(citationSendError); return; }
+    if (slashBlockReason && isNativeSlashCommandCandidate(message.text)) { setError(slashBlockReason); return; }
     setBusy(true);
     setError('');
     try {
       await deliver(message, 'steer');
       storePending(pending.filter((item) => item.id !== message.id));
-    } catch (cause) {
-      setError(messageOf(cause, t('composer.error.steer')));
-    } finally {
-      setBusy(false);
-    }
+    } catch (cause) { setError(messageOf(cause, t('composer.error.steer'))); }
+    finally { setBusy(false); }
   };
 
   const interrupt = async () => {
