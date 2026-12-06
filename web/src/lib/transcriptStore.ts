@@ -6,6 +6,9 @@ export interface TurnView {
   startedAt: number | null;
   completedAt: number | null;
   durationMs?: number | null;
+  inputTokens?: number | null;
+  cachedInputTokens?: number | null;
+  cacheHitRate?: number | null;
   outputTokens?: number | null;
   tokensPerSecond?: number | null;
   itemIds: string[];
@@ -61,6 +64,9 @@ export class TranscriptStore {
         startedAt: turn.startedAt,
         completedAt: turn.completedAt,
         durationMs: turn.durationMs ?? null,
+        inputTokens: turn.inputTokens ?? null,
+        cachedInputTokens: turn.cachedInputTokens ?? null,
+        cacheHitRate: turn.cacheHitRate ?? null,
         outputTokens: turn.outputTokens ?? null,
         tokensPerSecond: turn.tokensPerSecond ?? null,
         itemIds,
@@ -77,6 +83,9 @@ export class TranscriptStore {
           before.startedAt !== view.startedAt ||
           before.completedAt !== view.completedAt ||
           before.durationMs !== view.durationMs ||
+          before.inputTokens !== view.inputTokens ||
+          before.cachedInputTokens !== view.cachedInputTokens ||
+          before.cacheHitRate !== view.cacheHitRate ||
           before.outputTokens !== view.outputTokens ||
           before.tokensPerSecond !== view.tokensPerSecond ||
           before.itemIds.length !== view.itemIds.length ||
@@ -104,6 +113,9 @@ export class TranscriptStore {
       startedAt: turn.startedAt,
       completedAt: turn.completedAt,
       durationMs: turn.durationMs ?? null,
+      inputTokens: turn.inputTokens ?? null,
+      cachedInputTokens: turn.cachedInputTokens ?? null,
+      cacheHitRate: turn.cacheHitRate ?? null,
       outputTokens: turn.outputTokens ?? null,
       tokensPerSecond: turn.tokensPerSecond ?? null,
       itemIds,
@@ -153,6 +165,9 @@ export class TranscriptStore {
         startedAt: turn.startedAt,
         completedAt: turn.completedAt,
         durationMs: turn.durationMs ?? null,
+        inputTokens: turn.inputTokens ?? null,
+        cachedInputTokens: turn.cachedInputTokens ?? null,
+        cacheHitRate: turn.cacheHitRate ?? null,
         outputTokens: turn.outputTokens ?? null,
         tokensPerSecond: turn.tokensPerSecond ?? null,
         itemIds,
@@ -175,6 +190,9 @@ export class TranscriptStore {
           startedAt: existing.startedAt ?? merged.startedAt,
           completedAt: existing.completedAt ?? merged.completedAt,
           durationMs: existing.durationMs ?? merged.durationMs,
+          inputTokens: existing.inputTokens ?? merged.inputTokens,
+          cachedInputTokens: existing.cachedInputTokens ?? merged.cachedInputTokens,
+          cacheHitRate: existing.cacheHitRate ?? merged.cacheHitRate,
           outputTokens: existing.outputTokens ?? merged.outputTokens,
           tokensPerSecond: existing.tokensPerSecond ?? merged.tokensPerSecond,
           itemIds: combinedIds,

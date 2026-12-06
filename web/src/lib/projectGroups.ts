@@ -11,6 +11,10 @@ import {
   resolveWorkspaceKeyForSession,
   workspaceKeyFor,
 } from './workspaceTabs';
+import {
+  isSessionActivelyRunning,
+  isSessionWaitingApproval,
+} from './sessionStatus';
 
 export interface ProjectSessionEntry {
   host: Host;
@@ -115,13 +119,13 @@ export function summarizeWorkspaceStatus(
 
   for (const session of sessions) {
     const key = `${hostId}:${session.id}`;
-    if (session.status === 'running') {
+    if (isSessionActivelyRunning(session)) {
       runningCount += 1;
     }
     const explicitApprovals = approvalCounts.get(key) ?? 0;
     if (explicitApprovals > 0) {
       approvalCount += explicitApprovals;
-    } else if (session.status === 'waiting') {
+    } else if (isSessionWaitingApproval(session)) {
       approvalCount += 1;
     }
     if (unread.has(key)) {

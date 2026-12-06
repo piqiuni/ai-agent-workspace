@@ -1,0 +1,413 @@
+/* Wave 13 (Issue 143): Quick Resume card overflow fix, full turn/context metrics
+   badges, and modeless Draft Session view styling.
+   Uses theme.css semantic CSS variables exclusively (zero color literals,
+   zero static color transitions). */
+
+/* 1. Quick Resume & Onboarding Card: prevent grid min-content horizontal overflow */
+.workbench-empty {
+  width: 100%;
+  min-width: 0;
+  padding: 0 16px;
+  box-sizing: border-box;
+}
+
+.workbench-guide,
+.workbench-resume {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 760px;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.workbench-guide__head {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.workbench-guide__head h1 {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workbench-guide__head span {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workbench-resume__status,
+.workbench-resume__recent,
+.workbench-resume__guide-toggle {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.workbench-resume__status-copy {
+  flex: 1 1 220px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.workbench-resume__cli {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.workbench-resume__actions {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.workbench-resume__recent {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.workbench-resume__list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.workbench-resume__list > li {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.workbench-resume__item {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.workbench-resume__item-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workbench-resume__item-meta {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+}
+
+.workbench-resume__item-meta .chip {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 2. Extended Usage Metrics Pills (input tokens + cache hit rate) */
+.acp-usage__input-tokens,
+.acp-usage__cache-rate {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+
+.acp-usage__cache-rate {
+  border-color: var(--ok-border);
+  background: var(--ok-surface);
+  color: var(--ok-text);
+}
+
+/* 3. Modeless Draft Session View (centered 880px chat track) */
+.draft-session {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  background: var(--bg);
+}
+
+.draft-session__hero {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 28px 24px 20px;
+}
+
+.draft-session__track {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 832px;
+  margin: 0 auto;
+  min-width: 0;
+}
+
+.draft-session__header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.draft-session__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.draft-session__titles {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.draft-session__titles h1 {
+  margin: 0;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.draft-session__titles p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.draft-session__source {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid var(--accent-cyan-border);
+  border-radius: var(--radius-pill);
+  background: var(--accent-cyan-soft);
+  color: var(--accent-strong);
+  font-size: var(--fs-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.draft-session__notice {
+  padding: 12px 14px;
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius);
+  background: var(--warn-surface);
+  color: var(--warn-text);
+  font-size: var(--fs-sm);
+}
+
+.draft-session__controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+}
+
+.draft-session__agents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.draft-agent-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.draft-agent-pill:hover,
+.draft-agent-pill:focus-visible {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.draft-agent-pill.is-active {
+  border-color: var(--accent-border);
+  background: var(--surface-selected);
+  color: var(--accent-strong);
+  box-shadow: var(--shadow-selected);
+}
+
+.draft-agent-pill.is-muted {
+  opacity: 0.78;
+}
+
+.draft-agent-pill__status {
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface-recessed);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.draft-agent-pill.is-active .draft-agent-pill__status {
+  border-color: var(--accent-border);
+  color: var(--accent-strong);
+}
+
+.draft-session__scope-row,
+.draft-session__options-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.draft-session__field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.draft-session__field--cwd {
+  flex: 1 1 240px;
+}
+
+.draft-session__field select {
+  min-width: 0;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-xs);
+}
+
+.draft-session__value {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.draft-session__cwd {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+}
+
+.draft-session__hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+
+.draft-session__composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.draft-session__textarea {
+  width: 100%;
+  min-height: 72px;
+  max-height: 260px;
+  resize: vertical;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  outline: none;
+  font-family: var(--ui-font);
+  line-height: 1.5;
+}
+
+.draft-session__composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.draft-session__composer-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+  font-size: var(--fs-xs);
+}
+
+@media (max-width: 639px) {
+  .workbench-empty {
+    padding: 0 10px;
+  }
+
+  .draft-session__hero {
+    padding: 16px 12px 14px;
+  }
+
+  .draft-session__controls {
+    padding: 12px;
+  }
+}

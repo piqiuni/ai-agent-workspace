@@ -14,6 +14,7 @@ import {
   archiveOriginUnresolved,
   forkOriginLabel,
 } from '../lib/sessionArchive';
+import { resolveSessionMark } from '../lib/sessionStatus';
 import { SessionDelegationBadge } from './SessionDelegationBadge';
 import { AgentProviderBadge } from './AgentProviderBadge';
 import { useT } from '../i18n/store';
@@ -64,18 +65,6 @@ export function filterHistorySessions(
       .toLowerCase();
     return haystack.includes(needle);
   });
-}
-
-type SessionMarkTone = 'running' | 'done' | 'error' | 'unknown';
-
-function sessionMarkOf(session: SessionSummary): SessionMarkTone {
-  if (session.status === 'running' || session.status === 'waiting') return 'running';
-  const last = (session.lastTurnStatus ?? '').toLowerCase();
-  if (/fail|error/.test(last) || session.status === 'error') return 'error';
-  if (/abort|interrupt|cancel/.test(last)) return 'unknown';
-  if (/inprogress|running|active/.test(last)) return 'running';
-  if (session.status === 'idle') return 'done';
-  return 'unknown';
 }
 
 export function WorkspaceHistoryMenu({
@@ -254,7 +243,7 @@ export function WorkspaceHistoryMenu({
                 const inheritedArchive =
                   archiveAncestors(session).length > 0 ||
                   archiveOriginUnresolved(session);
-                const mark = sessionMarkOf(session);
+                const mark = resolveSessionMark(session);
                 const showStatusDot = mark === 'running' || mark === 'error';
                 const markLabel =
                   mark === 'running'

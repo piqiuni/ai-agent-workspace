@@ -217,6 +217,10 @@ export function useSessionStream({
           };
           setSession(nextSession);
           store.reset(detail.turns);
+          if (detail.usage) {
+            const parsed = readUsage(detail.usage);
+            if (parsed) setAcpUsage(parsed);
+          }
           delivered = true;
           markIndexedSessionRead(hostId, nextSession);
         })
@@ -488,6 +492,10 @@ export function useSessionStream({
               setSession(detail.session);
               store.reset(detail.turns);
               setHasServerOlder(detail.hasOlder === true);
+              if (detail.usage) {
+                const parsed = readUsage(detail.usage);
+                if (parsed) setAcpUsage(parsed);
+              }
               markIndexedSessionRead(hostId, {
                 ...detail.session,
                 provider: 'codex',

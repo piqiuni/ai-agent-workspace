@@ -133,6 +133,8 @@ export function extractClaudeUsageFromText(text: string): ClaudeSessionUsageSumm
   let cacheWriteTokens = 0;
   let outputTokens = 0;
   let latestContextUsed: number | null = null;
+  let latestCachedInput: number | null = null;
+  let latestOutputTokens: number | null = null;
   let peakUsed: number | null = null;
   let latestSampledAt: number | null = null;
 
@@ -143,6 +145,8 @@ export function extractClaudeUsageFromText(text: string): ClaudeSessionUsageSumm
     outputTokens += item.outputTokens;
     const contextUsed = item.inputTokens + item.cachedInputTokens + item.cacheWriteTokens;
     latestContextUsed = contextUsed;
+    latestCachedInput = item.cachedInputTokens;
+    if (item.outputTokens > 0) latestOutputTokens = item.outputTokens;
     peakUsed = peakUsed === null ? contextUsed : Math.max(peakUsed, contextUsed);
     if (item.timestamp !== null) {
       latestSampledAt =
@@ -150,6 +154,13 @@ export function extractClaudeUsageFromText(text: string): ClaudeSessionUsageSumm
     }
   }
 
+  const totalInput = inputTokens + cachedInputTokens + cacheWriteTokens;
+  const cacheHitRate =
+    latestContextUsed && latestContextUsed > 0 && latestCachedInput !== null
+      ? Math.min(100, Math.round((latestCachedInput / latestContextUsed) * 1000) / 10)
+      : totalInput > 0
+        ? Math.min(100, Math.round((cachedInputTokens / totalInput) * 1000) / 10)
+        : null;
   const totalTokens = inputTokens + cachedInputTokens + cacheWriteTokens + outputTokens;
   const hasUsage = byMessageKey.size > 0;
   const turnCount = Math.max(userTurns, byMessageKey.size);
@@ -167,6 +178,12 @@ export function extractClaudeUsageFromText(text: string): ClaudeSessionUsageSumm
         cacheWriteTokens,
         outputTokens,
         reasoningTokens: 0,
+        ...(latestContextUsed && latestContextUsed > 0
+          ? { lastInputTokens: latestContextUsed }
+          : {}),
+        ...(latestCachedInput !== null ? { lastCachedInputTokens: latestCachedInput } : {}),
+        ...(cacheHitRate !== null ? { cacheHitRate } : {}),
+        ...(latestOutputTokens !== null ? { lastOutputTokens: latestOutputTokens } : {}),
         ...(model ? { model } : {}),
       }
     : null;

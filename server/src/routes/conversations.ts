@@ -193,8 +193,15 @@ function stateOf(
   const workspace = workspaceFor(host.id, cwd, workspaces);
   const updatedAt = typeof session.updatedAt === "number" ? session.updatedAt : null;
   const meta = resolveConversationMetadata(String(session.title ?? ""), updatedAt, saved);
+  const isExternalLive = session.externalBusy === true && session.liveOwner === "external";
+  const isStaticReadonly =
+    !isExternalLive &&
+    (session.ownership === "linked-readonly" || session.source === "paseo" || session.source === "agy-local");
+  const demoteGhostRunning =
+    isStaticReadonly && (session.status === "running" || session.status === "waiting");
   return {
     ...session,
+    status: demoteGhostRunning ? "idle" : session.status,
     title: meta.title,
     customTitle: meta.customTitle,
     markedUnread: meta.markedUnread,

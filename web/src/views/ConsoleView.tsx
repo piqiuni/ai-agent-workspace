@@ -19,7 +19,7 @@ import {
   resolveSessionStream,
   sessionProviderFor,
 } from '../lib/sessionStream';
-import { continueReadonlySessionInSovrel } from '../lib/readonlySession';
+import { resolveWorkspaceKeyForSession } from '../lib/workspaceTabs';
 import { summarizeSessionIndexWarnings } from '../lib/sessionIndexWarnings';
 import { useGlobalCodexShortcuts } from '../lib/shortcuts';
 import { SOVREL_OPEN_COMMAND_PALETTE_EVENT } from '../lib/contextMenu';
@@ -66,6 +66,7 @@ import { useClaudeWorkspace } from './console/useClaudeWorkspace';
 import { useAttentionBridge } from './console/useAttentionBridge';
 import { useConsoleFileOpener } from './console/useConsoleFileOpener';
 import { useConsoleSelection } from './console/useConsoleSelection';
+import { useDraftSession } from './console/useDraftSession';
 import { useServicesCatalog } from './console/useServicesCatalog';
 import { useConsoleWorkspaceActions } from './console/useConsoleWorkspaceActions';
 import { useHostsData } from './console/useHostsData';
@@ -126,13 +127,12 @@ export function ConsoleView({
   const [streamRetryKey, setStreamRetryKey] = useState(0);
   const [showActivity, setShowActivity] = useState(false);
   const [error, setError] = useState('');
-  const [continueReadonlyBusy, setContinueReadonlyBusy] = useState(false);
-  const [continueReadonlyError, setContinueReadonlyError] = useState('');
+  const openDraftRef = useRef<() => void>(() => {});
   const { attention, setAttention, attentionCount } = useAttentionBridge();
   const dialogs = useConsoleDialogs();
   const {
-    setHostDialog, setForkDialog, setNewSessionOpen, setNewSessionProjectId,
-    setInboxOpen, setSettingsOpen, setServicesOpen, modalOpen, openNewSession, openProjectImport,
+    setHostDialog, setForkDialog,
+    setInboxOpen, setSettingsOpen, setServicesOpen, modalOpen, openProjectImport,
   } = dialogs;
   const [runningStarts, setRunningStarts] = useState<Map<string, number | null>>(new Map());
   const {
@@ -201,11 +201,7 @@ export function ConsoleView({
     sessionsLoaded,
     modalOpen,
     shortcuts: true,
-    onNewTab: () => {
-      setSettingsOpen(false);
-      setNewSessionProjectId(null);
-      setNewSessionOpen(true);
-    },
+    onNewTab: () => openDraftRef.current(),
     stopTab: async (tab) => {
       if (tab.kind !== 'terminal') return;
       if (
@@ -225,6 +221,13 @@ export function ConsoleView({
     error,
     onRetryStream: () => setStreamRetryKey((key) => key + 1),
     openAgent: workspaceTabs.openAgent,
+    resolveWorkspaceKey: (hostId, summary) =>
+      resolveWorkspaceKeyForSession(
+        hostId,
+        summary?.cwd ?? null,
+        allManagedWorkspaces,
+        summary?.workspaceId,
+      ),
     markReadSession,
     markIndexedSessionRead,
     setSessionsByHost,
@@ -317,7 +320,7 @@ export function ConsoleView({
     setArtifactOpen,
     onOpenSessionsActivity: ensureChatActivity,
     onFilterHost: setHostFilter,
-    onOpenNewSession: openNewSession,
+    onOpenNewSession: () => openDraftRef.current(),
   });
 
   useConsoleActiveTabSync({
@@ -384,32 +387,7 @@ export function ConsoleView({
     (total, host) => total + (sessionsByHost.get(host.id)?.length ?? 0),
     0,
   );
-  useEffect(() => {
-    setTerminalHandoff(null);
-    setContinueReadonlyError('');
-  }, [selectedHostId, selectedSessionId]);
-
-  const handleContinueReadonlyInSovrel = (contextSummary: string) => {
-    if (!selectedHostId || continueReadonlyBusy) return;
-    setContinueReadonlyBusy(true);
-    setContinueReadonlyError('');
-    void continueReadonlySessionInSovrel({
-      hostId: selectedHostId,
-      session,
-      workspaces: allManagedWorkspaces,
-      contextSummary,
-    })
-      .then((created) => {
-        selection.handleForkCreated(selectedHostId, created);
-      })
-      .catch((cause: unknown) => {
-        setContinueReadonlyError(messageOf(cause, t('console.readonly.continueError')));
-      })
-      .finally(() => {
-        setContinueReadonlyBusy(false);
-      });
-  };
-
+  useEffect(() => { setTerminalHandoff(null); }, [selectedHostId, selectedSessionId]);
   useEffect(() => scheduleIdleDialogPreload(), []);
 
   const refreshAfterProjectImport = () => {
@@ -418,22 +396,37 @@ export function ConsoleView({
         setLogicalProjects(projectResult.projects);
         setWorkspaces(workspaceResult.workspaces);
       })
-      .catch((cause: unknown) => {
-        setError(messageOf(cause, t('console.error.refreshProjects')));
-      })
+      .catch((cause: unknown) => setError(messageOf(cause, t('console.error.refreshProjects'))))
       .finally(() => retrySessions());
   };
 
+  const openDraftProxyRef = useRef<(projectId?: string | null, seed?: { hostId?: string | null; projectId?: string | null; cwd?: string | null }) => void>(() => {});
   const paseo = usePaseoWorkspace({
     hosts: visibleHosts, sessionsByHost, tabSessionsByHost, projectsByHost,
     logicalProjects, workspaces, unread, selectedHostId, selectedSessionId,
     approvals, workspaceTabs, setSelectedHostId, setSelectedSessionId, setSession,
-    setDrawerOpen, setArtifactOpen, setError, openNewSession, refreshAfterProjectImport,
+    setDrawerOpen, setArtifactOpen, setError,
+    openNewSession: (projectId, seed) => openDraftProxyRef.current(projectId, seed),
+    refreshAfterProjectImport,
   });
+  const draft = useDraftSession({
+    hosts: visibleHosts, logicalProjects, workspaces: allManagedWorkspaces,
+    activeWorkspace: paseo.activeWorkspaceNode, selectedHostId, selectedSession: session,
+    onActivateSessionsSurface: () => ensureChatActivity(),
+    onCloseOverlays: () => { setSettingsOpen(false); setDrawerOpen(false); setArtifactOpen(false); },
+    onSessionCreated: selection.handleForkCreated,
+  });
+  openDraftRef.current = () => draft.openDraftSession();
+  openDraftProxyRef.current = draft.openDraftSession;
+  const selectLiveSession = (hostId: string, sessionId: string) => { draft.clearDraftSession(); selectSession(hostId, sessionId); };
+  const visibleTabItems = draft.decorateTabItems(tabItems, t);
+  const effectiveActiveTabId = draft.draftTabId ?? workspaceTabs.activeId;
+  const handleSelectTab = (id: string) => { if (!draft.isDraftTabId(id)) { draft.clearDraftSession(); selectWorkspaceTab(id); } };
+  const handleCloseTab = (id: string) => { if (draft.isDraftTabId(id)) draft.clearDraftSession(); else closeWorkspaceTab(id); };
   const workspaceMode = useWorkspaceChatMode({
     userId: user.id, mode: effectiveChatMode, hostNodes: paseo.hostNodes, workspaceTabs,
     selectedHostId, selectedSessionId, setSelectedHostId, setSelectedSessionId, setSession,
-    setDrawerOpen, setArtifactOpen, selectSession, closeWorkspaceTab,
+    setDrawerOpen, setArtifactOpen, selectSession: selectLiveSession, closeWorkspaceTab: handleCloseTab,
   });
   const projectTitle = deriveProjectTitle({
     activeTab, currentService, session, selectedHostId, logicalProjects,
@@ -460,16 +453,18 @@ export function ConsoleView({
     onSearch: setSearch, onRetrySessions: retrySessions, onArchivedView: setArchivedView,
     onHostFilter: setHostFilter, onProviderFilter: setProviderFilter,
     onStatusFilter: setStatusFilter, onProjectFilter: setProjectFilter,
-    onSelectSession: selectSession,
+    onSelectSession: selectLiveSession,
     onOpenSessionInNewTab: (hostId: string, sessionId: string, workspaceKey: string) => {
+      draft.clearDraftSession();
       workspaceTabs.openAgent(hostId, sessionId, workspaceKey);
       selectSession(hostId, sessionId);
     },
-    onSelectWorkspace: paseo.selectWorkspace,
+    onSelectWorkspace: (node: Parameters<typeof paseo.selectWorkspace>[0]) => { draft.clearDraftSession(); paseo.selectWorkspace(node); },
     onManageWorkspace: paseo.manageWorkspace, onToggleArchive: sessionMeta.handlers.onToggleArchive,
     sessionContextHandlers: sessionMeta.handlers,
-    onNewSession: openNewSession, onNewSessionForWorkspace: paseo.openNewSessionForWorkspace,
+    onNewSession: draft.openDraftSession, onNewSessionForWorkspace: paseo.openNewSessionForWorkspace,
     onOpenWorkspace: () => {
+      draft.clearDraftSession();
       splitPane.closeSecondary();
       workspaceTabs.deactivate();
       setSelectedHostId(null);
@@ -531,7 +526,7 @@ export function ConsoleView({
     runningTurn: Boolean(activeTurn && selectedHostId && selectedSessionId),
     splitHandledInternally: isChatSurface,
     onToggleCommandPalette: () => setCommandPaletteOpen((open) => !open),
-    onNewSession: openNewSession,
+    onNewSession: draft.openDraftSession,
     onToggleRail: toggleRail,
     onToggleTerminal: toggleTerminalPanel,
     onToggleSplit: () => {
@@ -559,7 +554,7 @@ export function ConsoleView({
       hosts={hosts}
       services={services}
       onSelectActivity={setActiveActivity}
-      onOpenSession={(hostId, sessionId) => { ensureChatActivity(); selectSession(hostId, sessionId); }}
+      onOpenSession={(hostId, sessionId) => { ensureChatActivity(); selectLiveSession(hostId, sessionId); }}
       onOpenInbox={openInbox}
       onOpenWorkerInspector={() => { ensureChatActivity(); setPanelMode('worker'); setArtifactOpen(true); }}
       onOpenSettings={openSettings}
@@ -586,8 +581,8 @@ export function ConsoleView({
     activeTab, activeTabKind, currentService, hosts, visibleHosts,
     hostsLoading, hostsLoadError, loadHosts, localSetupBusy, setUpLocalHost,
     logicalProjects, scopeHostName, visibleSessionCount, cliProbe,
-    recentSessions: recentResumeSessions, onSelectSession: selectSession, checkCli,
-    openNewSession, openProjectImport, setHostDialog, closeTab: closeWorkspaceTab,
+    recentSessions: recentResumeSessions, onSelectSession: selectLiveSession, checkCli,
+    openNewSession: draft.openDraftSession, openProjectImport, setHostDialog, closeTab: handleCloseTab,
     selectedHostId, selectedSessionId, session, selectedHost, selectedClaude,
     provider, sessionLoading, hasServerOlder, loadingOlderHistory,
     onLoadServerHistory: () => { void loadFullHistory(); },
@@ -600,8 +595,12 @@ export function ConsoleView({
     prepareClaudeWorkspace, activeTurnId: activeTurn?.id ?? null,
     onNativeTerminalHandoff: handoffDraftToTerminal, terminalHandoff,
     onHandoffPasted: () => setTerminalHandoff(null),
-    continueReadonlyBusy, continueReadonlyError,
-    onContinueReadonlyInSovrel: handleContinueReadonlyInSovrel,
+    continueReadonlyBusy: false, continueReadonlyError: '',
+    onContinueReadonlyInSovrel: draft.openReadonlyContinuation,
+    draftSession: draft.draftSession,
+    workspaces: allManagedWorkspaces,
+    onChangeDraft: draft.setDraftSession,
+    onDraftSessionCreated: draft.handleDraftCreated,
   };
 
   const consoleArtifactsProps = {
@@ -686,10 +685,10 @@ export function ConsoleView({
             onToggleActivity={() => setShowActivity((current) => !current)}
           />
         }
-        tabItems={tabItems} activeTabId={workspaceTabs.activeId} compactHeader={compactHeader}
-        onSelectTab={selectWorkspaceTab} onCloseTab={closeWorkspaceTab}
+        tabItems={visibleTabItems} activeTabId={effectiveActiveTabId} compactHeader={compactHeader}
+        onSelectTab={handleSelectTab} onCloseTab={handleCloseTab}
         onCloseOtherTabs={(keepId) => {
-          for (const item of tabItems) if (item.id !== keepId) closeWorkspaceTab(item.id);
+          for (const item of visibleTabItems) if (item.id !== keepId) handleCloseTab(item.id);
         }}
         onNewSession={paseo.openNewSessionForActiveWorkspace} onOpenTerminal={openTerminalTab}
         secondaryTabId={splitPane.secondaryTabId}
@@ -698,7 +697,7 @@ export function ConsoleView({
         historyMenu={
           <WorkspaceHistoryMenu
             {...paseo.historyMenuProps}
-            onSelectSession={selectSession}
+            onSelectSession={selectLiveSession}
             onToggleArchive={toggleSessionArchive}
           />
         }
@@ -785,8 +784,8 @@ export function ConsoleView({
             open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)}
             activities={activities} activeActivity={activeActivity}
             hosts={hosts} sessionsByHost={tabSessionsByHost}
-            onSelectActivity={setActiveActivity} onSelectSession={selectSession}
-            onNewSession={openNewSession} onToggleRail={toggleRail}
+            onSelectActivity={setActiveActivity} onSelectSession={selectLiveSession}
+            onNewSession={draft.openDraftSession} onToggleRail={toggleRail}
             onOpenTerminal={toggleTerminalPanel}
             onToggleSplit={splitPane.canSplit ? splitPane.toggleSplit : undefined}
             onOpenSettings={openSettings}

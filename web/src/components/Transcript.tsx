@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { History } from 'lucide-react';
-import type { ApprovalDecision, ApprovalEvent, MediaRef } from '../lib/api';
+import type { AcpUsage, ApprovalDecision, ApprovalEvent, MediaRef } from '../lib/api';
 import {
+  formatCacheHitRate,
   formatOutputSpeed,
   formatTurnDuration,
   resolveTurnOutputMetrics,
@@ -41,9 +42,11 @@ function isLiveTurn(status: string): boolean {
 function TurnFooterMeta({
   turn,
   store,
+  fallbackUsage,
 }: {
   turn: TurnView;
   store: TranscriptStore;
+  fallbackUsage?: AcpUsage | null;
 }) {
   const { t } = useT();
   const hasAssistantReply = turn.itemIds.some((itemId) => {
@@ -52,20 +55,39 @@ function TurnFooterMeta({
   });
   if (!hasAssistantReply || isLiveTurn(turn.status)) return null;
 
-  const metrics = resolveTurnOutputMetrics(turn);
+  const metrics = resolveTurnOutputMetrics(turn, fallbackUsage);
+  const cacheHitText = formatCacheHitRate(metrics.cacheHitRate);
   const speedText = formatOutputSpeed(metrics.tokensPerSecond);
   const durationText = formatTurnDuration(metrics.durationMs);
-  if (metrics.outputTokens === null && speedText === null && durationText === null) {
+  if (
+    metrics.inputTokens === null &&
+    metrics.outputTokens === null &&
+    cacheHitText === null &&
+    speedText === null &&
+    durationText === null
+  ) {
     return null;
   }
 
   return (
     <div className="turn-footer-meta" data-turn-meta={turn.id}>
+      {metrics.inputTokens !== null ? (
+        <span className="turn-footer-meta__item" data-turn-input-tokens={metrics.inputTokens}>
+          {t('console.transcript.turnInputTokens', {
+            tokens: metrics.inputTokens.toLocaleString(),
+          })}
+        </span>
+      ) : null}
       {metrics.outputTokens !== null ? (
         <span className="turn-footer-meta__item" data-turn-output-tokens={metrics.outputTokens}>
           {t('console.transcript.turnOutputTokens', {
             tokens: metrics.outputTokens.toLocaleString(),
           })}
+        </span>
+      ) : null}
+      {cacheHitText !== null ? (
+        <span className="turn-footer-meta__item" data-turn-cache-rate={cacheHitText}>
+          {t('console.transcript.turnCacheHitRate', { rate: cacheHitText })}
         </span>
       ) : null}
       {speedText !== null ? (
@@ -92,6 +114,7 @@ export function Transcript({
   onOpenFile,
   onOpenMedia,
   onOpenSwarm,
+  latestUsage = null,
   hasServerOlder = false,
   loadingOlderHistory = false,
   onLoadServerHistory,
@@ -105,6 +128,7 @@ export function Transcript({
   onOpenFile?: (path: string) => void;
   onOpenMedia?: (media: MediaRef) => void;
   onOpenSwarm?: () => void;
+  latestUsage?: AcpUsage | null;
   hasServerOlder?: boolean;
   loadingOlderHistory?: boolean;
   onLoadServerHistory?: () => void;
@@ -471,7 +495,13 @@ export function Transcript({
                     />
                   ))}
               </div>
-              <TurnFooterMeta turn={turn.view} store={store} />
+              <TurnFooterMeta
+                turn={turn.view}
+                store={store}
+                fallbackUsage={
+                  turn.turnIndex === structure.length - 1 ? latestUsage : null
+                }
+              />
             </section>
           ))}
 

@@ -77,6 +77,9 @@ export interface TranscriptTurn {
   startedAt: number | null;
   completedAt: number | null;
   durationMs: number | null;
+  inputTokens?: number | null;
+  cachedInputTokens?: number | null;
+  cacheHitRate?: number | null;
   outputTokens?: number | null;
   tokensPerSecond?: number | null;
   items: TranscriptItem[];
@@ -147,6 +150,12 @@ export interface SessionUsage {
   cacheWriteTokens?: number | null;
   outputTokens?: number | null;
   reasoningTokens?: number | null;
+  /** Input tokens for the most recent turn/response. */
+  lastInputTokens?: number | null;
+  /** Cached input tokens for the most recent turn/response. */
+  lastCachedInputTokens?: number | null;
+  /** Cache hit rate percentage (0-100) for the latest turn or session. */
+  cacheHitRate?: number | null;
   /** Output tokens produced by the most recent turn/response. */
   lastOutputTokens?: number | null;
   /** Duration in milliseconds of the most recent turn. */

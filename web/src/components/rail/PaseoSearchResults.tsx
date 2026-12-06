@@ -3,6 +3,7 @@ import type { SessionSummary } from '../../lib/api';
 import type { GlobalSessionMatch } from '../../lib/projectGroups';
 import { formatRelative } from '../../lib/format';
 import { forkOriginLabel } from '../../lib/sessionArchive';
+import { resolveSessionMark } from '../../lib/sessionStatus';
 import { SessionDelegationBadge } from '../SessionDelegationBadge';
 import { AgentProviderBadge, tagToneIndex } from '../AgentProviderBadge';
 import { useT } from '../../i18n/store';
@@ -13,18 +14,6 @@ export interface PaseoSearchResultsProps {
   selectedSessionId: string | null;
   unread: ReadonlySet<string>;
   onSelectSession: (hostId: string, sessionId: string) => void;
-}
-
-type SearchMarkTone = 'running' | 'done' | 'error' | 'unknown';
-
-function sessionMarkOf(session: SessionSummary): SearchMarkTone {
-  if (session.status === 'running' || session.status === 'waiting') return 'running';
-  const last = (session.lastTurnStatus ?? '').toLowerCase();
-  if (/fail|error/.test(last) || session.status === 'error') return 'error';
-  if (/abort|interrupt|cancel/.test(last)) return 'unknown';
-  if (/inprogress|running|active/.test(last)) return 'running';
-  if (session.status === 'idle') return 'done';
-  return 'unknown';
 }
 
 export function PaseoSearchResults({
@@ -45,7 +34,7 @@ export function PaseoSearchResults({
         const key = `${host.id}:${session.id}`;
         const selected = host.id === selectedHostId && session.id === selectedSessionId;
         const lineageLabel = forkOriginLabel(session);
-        const mark = sessionMarkOf(session);
+        const mark = resolveSessionMark(session);
         const showStatusDot = mark === 'running' || mark === 'error';
         const markLabel =
           mark === 'running'
