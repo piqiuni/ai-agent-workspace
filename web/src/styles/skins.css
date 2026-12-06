@@ -64,6 +64,13 @@
   --terminal-fg: #dde3f0;
   --terminal-cursor: #a78bfa;
   --terminal-selection: #2a3559;
+  --agent-codex-bg: rgba(56, 189, 248, 0.15);
+  --agent-codex-border: rgba(56, 189, 248, 0.36);
+  --agent-codex-text: #7dd3fc;
+  --agent-agy-bg: rgba(167, 139, 250, 0.18);
+  --agent-agy-border: rgba(167, 139, 250, 0.4);
+  --agent-agy-text: #c4b5fd;
+  --turn-rail-card-bg: #171f2b;
 }
 
 /* 1. Obsidian Slate (light) */
@@ -105,6 +112,10 @@
   --terminal-fg: #181b26;
   --terminal-cursor: #4f46e5;
   --terminal-selection: rgba(79, 70, 229, 0.2);
+  --agent-agy-bg: rgba(79, 70, 229, 0.11);
+  --agent-agy-border: rgba(79, 70, 229, 0.32);
+  --agent-agy-text: #4338ca;
+  --turn-rail-card-bg: #ffffff;
 }
 
 /* 2. Graphite Mono (dark) */
@@ -151,6 +162,13 @@
   --terminal-fg: #e4e4e7;
   --terminal-cursor: #e4e4e7;
   --terminal-selection: #3f3f46;
+  --agent-codex-bg: rgba(96, 165, 250, 0.14);
+  --agent-codex-border: rgba(96, 165, 250, 0.32);
+  --agent-codex-text: #93c5fd;
+  --agent-paseo-bg: rgba(161, 161, 170, 0.14);
+  --agent-paseo-border: rgba(161, 161, 170, 0.32);
+  --agent-paseo-text: #d4d4d8;
+  --turn-rail-card-bg: #202020;
 }
 
 /* 2. Graphite Mono (light) */
@@ -193,6 +211,10 @@
   --terminal-fg: #18181b;
   --terminal-cursor: #18181b;
   --terminal-selection: rgba(39, 39, 42, 0.18);
+  --agent-paseo-bg: rgba(63, 63, 70, 0.09);
+  --agent-paseo-border: rgba(63, 63, 70, 0.28);
+  --agent-paseo-text: #3f3f46;
+  --turn-rail-card-bg: #ffffff;
 }
 
 /* 3. Warm Paper (dark - warm espresso) */
@@ -239,6 +261,10 @@
   --terminal-fg: #ede5d8;
   --terminal-cursor: #d99b43;
   --terminal-selection: #4a3b26;
+  --agent-claude-bg: rgba(234, 179, 8, 0.16);
+  --agent-claude-border: rgba(234, 179, 8, 0.38);
+  --agent-claude-text: #facc15;
+  --turn-rail-card-bg: #26211c;
 }
 
 /* 3. Warm Paper (light - eye-care cream paper) */
@@ -288,6 +314,15 @@
   --terminal-fg: #2c2419;
   --terminal-cursor: #b45309;
   --terminal-selection: rgba(180, 83, 9, 0.2);
+  --agent-claude-bg: rgba(180, 83, 9, 0.12);
+  --agent-claude-border: rgba(180, 83, 9, 0.34);
+  --agent-claude-text: #9a3412;
+  --turn-rail-tick: rgba(62, 46, 26, 0.24);
+  --turn-rail-tick-near: rgba(62, 46, 26, 0.46);
+  --turn-rail-tick-hover: rgba(62, 46, 26, 0.78);
+  --turn-rail-tick-active: #2c2419;
+  --turn-rail-card-bg: #fdfaf4;
+  --turn-rail-card-border: rgba(62, 46, 26, 0.16);
 }
 
 /* 4. Nordic Frost (dark) */
@@ -334,6 +369,10 @@
   --terminal-fg: #e5e9f0;
   --terminal-cursor: #88c0d0;
   --terminal-selection: #35475c;
+  --agent-codex-bg: rgba(136, 192, 208, 0.16);
+  --agent-codex-border: rgba(136, 192, 208, 0.38);
+  --agent-codex-text: #88c0d0;
+  --turn-rail-card-bg: #262e3c;
 }
 
 /* 4. Nordic Frost (light) */
@@ -380,4 +419,8 @@
   --terminal-fg: #1c2430;
   --terminal-cursor: #2e6f8c;
   --terminal-selection: rgba(46, 111, 140, 0.2);
+  --agent-codex-bg: rgba(46, 111, 140, 0.11);
+  --agent-codex-border: rgba(46, 111, 140, 0.32);
+  --agent-codex-text: #23576f;
+  --turn-rail-card-bg: #ffffff;
 }

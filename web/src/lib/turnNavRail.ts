@@ -1,0 +1,132 @@
+import type { TranscriptStore, TurnView } from './transcriptStore';
+
+export interface TurnNavNode {
+  id: string;
+  turnIndex: number;
+  displayIndex: number;
+  preview: string;
+}
+
+export interface TurnTickGeometry {
+  widthPx: number;
+  heightPx: number;
+  tone: 'active' | 'hover' | 'near' | 'base';
+}
+
+export interface TurnViewportRect {
+  id: string;
+  top: number;
+  bottom: number;
+}
+
+const PREVIEW_MAX_CHARS = 140;
+
+export function sanitizeTurnPreview(raw: string): string {
+  const cleaned = raw
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^[#>*\-\s]+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned.length > PREVIEW_MAX_CHARS
+    ? `${cleaned.slice(0, PREVIEW_MAX_CHARS - 1).trimEnd()}…`
+    : cleaned;
+}
+
+export function extractTurnNavNodes(
+  structure: readonly TurnView[],
+  store: Pick<TranscriptStore, 'getItem'>,
+  fallbackLabel: (index: number) => string,
+): TurnNavNode[] {
+  return structure.map((turn, turnIndex) => {
+    let preview = '';
+    for (const itemId of turn.itemIds) {
+      const item = store.getItem(itemId);
+      if (!item || !item.text) continue;
+      if (item.type === 'userMessage') {
+        preview = sanitizeTurnPreview(item.text);
+        if (preview) break;
+      }
+    }
+    if (!preview) {
+      for (const itemId of turn.itemIds) {
+        const item = store.getItem(itemId);
+        if (!item || !item.text) continue;
+        if (item.type === 'agentMessage') {
+          preview = sanitizeTurnPreview(item.text);
+          if (preview) break;
+        }
+      }
+    }
+    const displayIndex = turnIndex + 1;
+    return {
+      id: turn.id,
+      turnIndex,
+      displayIndex,
+      preview: preview || fallbackLabel(displayIndex),
+    };
+  });
+}
+
+export function computeTurnTickGeometry(
+  index: number,
+  hoveredIndex: number | null,
+  activeIndex: number,
+): TurnTickGeometry {
+  let widthPx = 10;
+  let heightPx = 2;
+  let tone: TurnTickGeometry['tone'] = 'base';
+
+  if (hoveredIndex !== null) {
+    const distance = Math.abs(index - hoveredIndex);
+    if (distance === 0) {
+      widthPx = 26;
+      heightPx = 3;
+      tone = 'hover';
+    } else if (distance === 1) {
+      widthPx = 20;
+      heightPx = 2.5;
+      tone = 'near';
+    } else if (distance === 2) {
+      widthPx = 15;
+      heightPx = 2;
+      tone = 'near';
+    } else if (distance === 3) {
+      widthPx = 12;
+      heightPx = 2;
+      tone = 'base';
+    }
+  }
+
+  if (index === activeIndex) {
+    widthPx = Math.max(widthPx, 22);
+    heightPx = Math.max(heightPx, 3);
+    tone = 'active';
+  }
+
+  return { widthPx, heightPx, tone };
+}
+
+export function resolveActiveTurnId(
+  rects: readonly TurnViewportRect[],
+  viewportTop: number,
+  viewportHeight: number,
+): string | null {
+  if (rects.length === 0) return null;
+  const anchorY = viewportTop + Math.max(24, Math.min(180, viewportHeight * 0.28));
+  let candidate: string | null = null;
+  for (const rect of rects) {
+    if (rect.top <= anchorY) {
+      candidate = rect.id;
+    } else {
+      break;
+    }
+  }
+  if (candidate) return candidate;
+  const viewportBottom = viewportTop + viewportHeight;
+  const firstVisible = rects.find(
+    (rect) => rect.bottom > viewportTop && rect.top < viewportBottom,
+  );
+  return firstVisible?.id ?? rects[0]!.id;
+}

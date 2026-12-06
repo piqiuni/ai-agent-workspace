@@ -1,0 +1,313 @@
+/* Wave 13 (Issue 145): Filled Agent provider pill badges, session tags,
+   and decluttered sidebar status indicators.
+   Uses theme.css semantic tokens exclusively (zero literal color values,
+   zero static color/background transitions for instant theme switching). */
+
+/* Remove legacy ::before colored circle dot on provider-label */
+.provider-label::before {
+  content: none;
+  display: none;
+}
+
+.agent-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-height: 17px;
+  padding: 0 5px;
+  border: 1px solid var(--agent-codex-border);
+  border-radius: 4px;
+  background: var(--agent-codex-bg);
+  color: var(--agent-codex-text);
+  font-family: var(--mono-font);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 15px;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.agent-badge--compact {
+  min-height: 16px;
+  padding: 0 4.5px;
+  font-size: 9px;
+  line-height: 14px;
+}
+
+.agent-badge--codex {
+  border-color: var(--agent-codex-border);
+  background: var(--agent-codex-bg);
+  color: var(--agent-codex-text);
+}
+
+.agent-badge--agy {
+  border-color: var(--agent-agy-border);
+  background: var(--agent-agy-bg);
+  color: var(--agent-agy-text);
+}
+
+.agent-badge--claude-code {
+  border-color: var(--agent-claude-border);
+  background: var(--agent-claude-bg);
+  color: var(--agent-claude-text);
+}
+
+.agent-badge--paseo {
+  border-color: var(--agent-paseo-border);
+  background: var(--agent-paseo-bg);
+  color: var(--agent-paseo-text);
+}
+
+/* Decluttered status indicator: only rendered for active running or error states */
+.paseo-session-row__status {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.paseo-session-row__status--running {
+  background: var(--ok-solid);
+  box-shadow: 0 0 0 2px var(--ok-glow);
+  animation: agent-status-pulse 1.8s ease-in-out infinite;
+}
+
+.paseo-session-row__status--error {
+  background: var(--danger);
+}
+
+@keyframes agent-status-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.84);
+  }
+}
+
+/* Unread dot stays crisp on the right edge, visually distinct from filled Agent pills */
+.paseo-session-row__unread {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* Session tag mini-badges in sidebar rows & tag manager */
+.session-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  max-width: 112px;
+  overflow: hidden;
+}
+
+.session-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 68px;
+  padding: 0 5px;
+  border: 1px solid var(--tag-tone-5-border);
+  border-radius: var(--radius-pill);
+  background: var(--tag-tone-5-bg);
+  color: var(--tag-tone-5-text);
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-tag--tone-0 {
+  border-color: var(--tag-tone-0-border);
+  background: var(--tag-tone-0-bg);
+  color: var(--tag-tone-0-text);
+}
+
+.session-tag--tone-1 {
+  border-color: var(--tag-tone-1-border);
+  background: var(--tag-tone-1-bg);
+  color: var(--tag-tone-1-text);
+}
+
+.session-tag--tone-2 {
+  border-color: var(--tag-tone-2-border);
+  background: var(--tag-tone-2-bg);
+  color: var(--tag-tone-2-text);
+}
+
+.session-tag--tone-3 {
+  border-color: var(--tag-tone-3-border);
+  background: var(--tag-tone-3-bg);
+  color: var(--tag-tone-3-text);
+}
+
+.session-tag--tone-4 {
+  border-color: var(--tag-tone-4-border);
+  background: var(--tag-tone-4-bg);
+  color: var(--tag-tone-4-text);
+}
+
+.session-tag--tone-5 {
+  border-color: var(--tag-tone-5-border);
+  background: var(--tag-tone-5-bg);
+  color: var(--tag-tone-5-text);
+}
+
+.session-tag--more {
+  border-color: var(--line);
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-family: var(--mono-font);
+}
+
+/* Archived view pill toggle inside rail filters */
+.rail-archive-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 28px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.rail-archive-toggle:hover,
+.rail-archive-toggle:focus-visible {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.rail-archive-toggle.is-active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+/* Lightweight Session Meta Toast & Dialogs */
+.session-meta-toast {
+  position: fixed;
+  right: 18px;
+  bottom: 20px;
+  z-index: 1250;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(380px, calc(100vw - 32px));
+  padding: 8px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface-elevated);
+  color: var(--text);
+  box-shadow: var(--shadow-menu-float);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+}
+
+.session-meta-toast__undo {
+  padding: 2px 8px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.session-meta-toast__undo:hover,
+.session-meta-toast__undo:focus-visible {
+  border-color: var(--accent);
+  background: var(--surface-selected);
+}
+
+.session-meta-dialog {
+  width: min(400px, calc(100vw - 32px));
+}
+
+.session-tag-picker__presets,
+.session-tag-picker__active {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.session-tag-picker__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.session-tag-picker__chip:hover,
+.session-tag-picker__chip:focus-visible {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.session-tag-picker__chip.is-selected {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.session-tag-picker__remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.session-tag-picker__input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.session-tag-picker__input-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.session-tag-picker__section-label {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+
+.session-tag-picker__section + .session-tag-picker__section {
+  margin-top: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .paseo-session-row__status--running {
+    animation: none;
+  }
+}

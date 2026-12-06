@@ -4,6 +4,7 @@ import type { GlobalSessionMatch } from '../../lib/projectGroups';
 import { formatRelative } from '../../lib/format';
 import { forkOriginLabel } from '../../lib/sessionArchive';
 import { SessionDelegationBadge } from '../SessionDelegationBadge';
+import { AgentProviderBadge, tagToneIndex } from '../AgentProviderBadge';
 import { useT } from '../../i18n/store';
 
 export interface PaseoSearchResultsProps {
@@ -43,28 +44,17 @@ export function PaseoSearchResults({
       {matches.map(({ host, session, workspaceName }) => {
         const key = `${host.id}:${session.id}`;
         const selected = host.id === selectedHostId && session.id === selectedSessionId;
-        const isPaseo = session.source === 'paseo' || session.id.startsWith('paseo:');
-        const providerId =
-          session.provider ?? (session.id.startsWith('agy:') ? 'agy' : 'codex');
-        const providerClass = isPaseo ? 'paseo' : providerId;
-        const providerLabel = isPaseo
-          ? 'Paseo'
-          : providerId === 'claude-code'
-            ? 'Claude'
-            : providerId === 'agy'
-              ? 'AGY'
-              : 'Codex';
         const lineageLabel = forkOriginLabel(session);
         const mark = sessionMarkOf(session);
+        const showStatusDot = mark === 'running' || mark === 'error';
         const markLabel =
           mark === 'running'
             ? t('rail.session.inProgress')
-            : mark === 'done'
-              ? t('rail.session.completed')
-              : mark === 'error'
-                ? t('rail.session.failed')
-                : t('rail.session.unknown');
+            : t('rail.session.failed');
         const title = session.title || t('common.label.untitledSession');
+        const isUnread =
+          session.markedUnread === true || (unread.has(key) && !selected);
+        const tags = session.tags ?? [];
 
         return (
           <button
@@ -72,6 +62,11 @@ export function PaseoSearchResults({
             type="button"
             role="listitem"
             className={`paseo-search-row${selected ? ' is-selected' : ''}`}
+            data-context-type="session"
+            data-context-id={session.id}
+            data-context-label={title}
+            data-host-id={host.id}
+            data-session-id={session.id}
             data-search-session-id={session.id}
             aria-current={selected ? 'true' : undefined}
             title={title}
@@ -83,9 +78,16 @@ export function PaseoSearchResults({
                 {host.name} · {workspaceName}
               </span>
               <span className="paseo-search-row__badges">
-                <span className={`provider-label provider-label--${providerClass}`}>
-                  {providerLabel}
-                </span>
+                <AgentProviderBadge session={session} compact />
+                {tags.slice(0, 2).map((tag) => (
+                  <span
+                    key={tag}
+                    className={`session-tag session-tag--tone-${tagToneIndex(tag)}`}
+                    title={tag}
+                  >
+                    {tag}
+                  </span>
+                ))}
                 {lineageLabel ? (
                   <span
                     className="session-fork-mark"
@@ -98,19 +100,21 @@ export function PaseoSearchResults({
                 {session.delegationCount ? (
                   <SessionDelegationBadge count={session.delegationCount} />
                 ) : null}
-                {unread.has(key) && !selected ? (
+                {showStatusDot ? (
                   <span
-                    className="unread-dot"
+                    className={`paseo-session-row__status paseo-session-row__status--${mark}`}
+                    title={markLabel}
+                    aria-label={markLabel}
+                    role="img"
+                  />
+                ) : null}
+                {isUnread ? (
+                  <span
+                    className="unread-dot paseo-session-row__unread"
                     title={t('common.label.unread')}
                     aria-label={t('common.label.unread')}
                   />
                 ) : null}
-                <span
-                  className={`session-mark session-mark--${mark}`}
-                  title={markLabel}
-                  aria-label={markLabel}
-                  role="img"
-                />
                 <span className="session-time">{formatRelative(session.updatedAt)}</span>
               </span>
             </span>

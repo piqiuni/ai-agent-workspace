@@ -74,7 +74,9 @@ export function useSessionIndexWriter({
           next.set(
             hostId,
             sessions.map((entry) =>
-              entry.id === indexed.id ? { ...entry, unread: false } : entry,
+              entry.id === indexed.id
+                ? { ...entry, unread: false, markedUnread: false }
+                : entry,
             ),
           );
           return next;
@@ -120,7 +122,7 @@ export function useSessionIndexWriter({
           entry.id === sessionId
             ? {
                 ...entry,
-                title: next.title,
+                title: entry.customTitle || next.title,
                 preview: next.preview,
                 model: next.model,
                 status: next.status,

@@ -16,6 +16,14 @@ export type ContextMenuIconId =
   | 'x'
   | 'columns'
   | 'folder'
+  | 'folder-open'
+  | 'pencil'
+  | 'mail-unread'
+  | 'mail-open'
+  | 'tag'
+  | 'git-branch'
+  | 'archive'
+  | 'archive-restore'
   | 'none';
 
 export interface ContextMenuSeparator {

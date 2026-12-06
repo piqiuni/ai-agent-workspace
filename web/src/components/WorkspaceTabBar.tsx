@@ -9,12 +9,19 @@ import {
   TerminalSquare,
   X,
 } from 'lucide-react';
+import type { SessionSummary } from '../lib/api';
 import type { WorkspaceTabKind } from '../lib/workspaceTabs';
 import {
   SOVREL_CONTEXT_MENU_EVENT,
   type ContextMenuCustomEventDetail,
   type ContextMenuItem,
 } from '../lib/contextMenu';
+import {
+  buildSessionContextMenuItems,
+  dispatchSessionKeyboardAction,
+  resolveSessionKeyboardAction,
+  type SessionContextMenuHandlers,
+} from '../lib/sessionContextMenu';
 import { desktopBridge } from '../lib/desktop';
 import { IconButton } from './ui';
 import { useT, type Translator } from '../i18n/store';
@@ -31,6 +38,9 @@ export interface WorkspaceTabItem {
   approval: boolean;
   dormant: boolean;
   swarmActiveCount?: number;
+  hostId?: string;
+  session?: SessionSummary | null;
+  isUnread?: boolean;
 }
 
 export interface WorkspaceTabBarProps {
@@ -48,6 +58,7 @@ export interface WorkspaceTabBarProps {
   secondaryTabId?: string | null;
   /** Reserved for #42 lightweight 2-pane split stage. Rendered only when provided. */
   onSplitTab?: (tabId: string) => void;
+  sessionContextHandlers?: SessionContextMenuHandlers;
 }
 
 const KIND_ICON = {
@@ -80,6 +91,7 @@ export function WorkspaceTabBar({
   historyMenu,
   secondaryTabId = null,
   onSplitTab,
+  sessionContextHandlers,
 }: WorkspaceTabBarProps) {
   const { t } = useT();
   const active = items.find((item) => item.id === activeId) ?? null;
@@ -106,7 +118,7 @@ export function WorkspaceTabBar({
         (tab.kind === 'agent' || tab.kind === 'terminal') &&
         !tab.dormant;
       const otherIds = items.filter((entry) => entry.id !== tab.id).map((entry) => entry.id);
-      const menuItems: ContextMenuItem[] = [
+      const tabCloseItems: ContextMenuItem[] = [
         {
           id: 'tab-close',
           label: t('common.contextMenu.closeTab'),
@@ -127,10 +139,38 @@ export function WorkspaceTabBar({
           },
         },
       ];
+
+      if (tab.kind === 'agent' && tab.hostId && tab.session && sessionContextHandlers) {
+        const sessionItems = buildSessionContextMenuItems({
+          hostId: tab.hostId,
+          session: tab.session,
+          isUnread: Boolean(tab.isUnread || tab.session.markedUnread),
+          handlers: {
+            ...sessionContextHandlers,
+            onOpenSession: () => onSelect(tab.id),
+            onOpenSessionInSplit:
+              canSplit && onSplitTab
+                ? () => onSplitTab(tab.id)
+                : sessionContextHandlers.onOpenSessionInSplit,
+          },
+          t,
+          includeOpen: false,
+          includeSplit: canSplit && Boolean(onSplitTab),
+        });
+        detail.setItems([
+          ...sessionItems,
+          { kind: 'separator', id: 'tab-session-sep' },
+          ...tabCloseItems,
+        ]);
+        return;
+      }
+
+      const menuItems: ContextMenuItem[] = [...tabCloseItems];
       if (canSplit && onSplitTab) {
         menuItems.push({
           id: 'tab-split',
           label: t('common.contextMenu.splitTab'),
+          shortcut: 'Ctrl+Enter',
           icon: 'columns',
           onSelect: () => onSplitTab(tab.id),
         });
@@ -148,7 +188,7 @@ export function WorkspaceTabBar({
     };
     nav.addEventListener(SOVREL_CONTEXT_MENU_EVENT, onContextMenu);
     return () => nav.removeEventListener(SOVREL_CONTEXT_MENU_EVENT, onContextMenu);
-  }, [items, onClose, onCloseOthers, onSplitTab, t]);
+  }, [items, onClose, onCloseOthers, onSelect, onSplitTab, sessionContextHandlers, t]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -303,6 +343,38 @@ export function WorkspaceTabBar({
                   className="workspace-tab__main"
                   title={item.title}
                   onClick={() => onSelect(item.id)}
+                  onKeyDown={(event) => {
+                    if (
+                      item.kind !== 'agent' ||
+                      !item.hostId ||
+                      !item.session ||
+                      !sessionContextHandlers
+                    ) {
+                      return;
+                    }
+                    const action = resolveSessionKeyboardAction(event, {
+                      allowSingleKey: true,
+                    });
+                    if (!action) return;
+                    const handled = dispatchSessionKeyboardAction(
+                      action,
+                      item.hostId,
+                      item.session,
+                      Boolean(item.isUnread || item.session.markedUnread),
+                      {
+                        ...sessionContextHandlers,
+                        onOpenSession: () => onSelect(item.id),
+                        onOpenSessionInSplit:
+                          canSplit && onSplitTab
+                            ? () => onSplitTab(item.id)
+                            : sessionContextHandlers.onOpenSessionInSplit,
+                      },
+                    );
+                    if (handled) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                    }
+                  }}
                 >
                   <KindGlyph kind={item.kind} />
                   <span className="workspace-tab__title">{item.title}</span>

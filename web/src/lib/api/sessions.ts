@@ -124,6 +124,9 @@ export const sessionsApi = {
     archivedBy: ConversationArchiveAncestor[];
     archivedByUnresolved: boolean;
     lastReadAt: number;
+    customTitle: string | null;
+    markedUnread: boolean;
+    tags: string[];
     identityKey: string;
   }> {
     return request('/sessions/state', {

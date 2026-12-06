@@ -12,6 +12,11 @@ import type { Host, SessionSummary } from '../../lib/api';
 import { formatRelative } from '../../lib/format';
 import type { PaseoHostNode, PaseoWorkspaceNode } from '../../lib/projectGroups';
 import { IconButton, StatusDot } from '../ui';
+import {
+  AgentProviderBadge,
+  resolveAgentProvider,
+  tagToneIndex,
+} from '../AgentProviderBadge';
 import { useT } from '../../i18n/store';
 
 export const INLINE_SESSION_PAGE_SIZE = 15;
@@ -21,6 +26,7 @@ export interface PaseoHostTreeProps {
   selectedWorkspaceKey: string | null;
   selectedHostId?: string | null;
   selectedSessionId?: string | null;
+  archivedView?: boolean;
   unread?: ReadonlySet<string>;
   collapsedHosts: ReadonlySet<string>;
   expandedUnmanaged: ReadonlySet<string>;
@@ -44,25 +50,16 @@ type SessionMarkTone = 'running' | 'done' | 'error' | 'unknown';
 
 export function visibleWorkspaceSessions(
   sessions: readonly SessionSummary[],
+  archivedView = false,
 ): SessionSummary[] {
   return sessions
-    .filter((entry) => entry.archived !== true)
+    .filter((entry) => (archivedView ? entry.archived === true : entry.archived !== true))
     .slice()
     .sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0));
 }
 
 export function providerBadgeOf(session: SessionSummary): { id: string; label: string } {
-  const providerId =
-    session.provider ??
-    (session.id.startsWith('agy:')
-      ? 'agy'
-      : session.id.startsWith('claude:')
-        ? 'claude-code'
-        : 'codex');
-  if (providerId === 'claude-code') return { id: 'claude-code', label: 'Claude' };
-  if (providerId === 'agy') return { id: 'agy', label: 'AGY' };
-  if (String(providerId).toLowerCase() === 'paseo') return { id: 'paseo', label: 'Paseo' };
-  return { id: 'codex', label: 'Codex' };
+  return resolveAgentProvider(session);
 }
 
 function sessionMarkOf(session: SessionSummary): SessionMarkTone {
@@ -143,6 +140,7 @@ function WorkspaceSessionsList({
   node,
   selectedHostId,
   selectedSessionId,
+  archivedView,
   unread,
   visibleLimit,
   onShowMore,
@@ -152,6 +150,7 @@ function WorkspaceSessionsList({
   node: PaseoWorkspaceNode;
   selectedHostId: string | null;
   selectedSessionId: string | null;
+  archivedView: boolean;
   unread: ReadonlySet<string>;
   visibleLimit: number;
   onShowMore: () => void;
@@ -163,7 +162,7 @@ function WorkspaceSessionsList({
   ) => void;
 }) {
   const { t } = useT();
-  const sessions = visibleWorkspaceSessions(node.sessions);
+  const sessions = visibleWorkspaceSessions(node.sessions, archivedView);
   const projectId = node.logicalProjectId ?? node.workspaceId ?? node.workspaceKey;
 
   if (sessions.length === 0) {
@@ -193,18 +192,18 @@ function WorkspaceSessionsList({
         const key = `${node.hostId}:${session.id}`;
         const isSelected =
           node.hostId === selectedHostId && session.id === selectedSessionId;
-        const provider = providerBadgeOf(session);
         const mark = sessionMarkOf(session);
+        const showStatusDot = mark === 'running' || mark === 'error';
         const markLabel =
           mark === 'running'
             ? t('rail.session.inProgress')
-            : mark === 'done'
-              ? t('rail.session.completed')
-              : mark === 'error'
-                ? t('rail.session.failed')
-                : t('rail.session.unknown');
+            : t('rail.session.failed');
         const title = session.title || t('common.label.untitledSession');
-        const isUnread = unread.has(key) && !isSelected;
+        const isUnread =
+          session.markedUnread === true || (unread.has(key) && !isSelected);
+        const tags = session.tags ?? [];
+        const visibleTags = tags.slice(0, 2);
+        const hiddenTagCount = Math.max(0, tags.length - visibleTags.length);
         const openInNewTab = () => {
           if (onOpenSessionInNewTab) {
             onOpenSessionInNewTab(node.hostId, session.id, node.workspaceKey);
@@ -220,6 +219,8 @@ function WorkspaceSessionsList({
             role="treeitem"
             className={`paseo-session-row${isSelected ? ' is-selected' : ''}`}
             data-context-type="session"
+            data-context-id={session.id}
+            data-context-label={title}
             data-session-id={session.id}
             data-host-id={node.hostId}
             data-project-id={projectId}
@@ -241,18 +242,38 @@ function WorkspaceSessionsList({
               }
             }}
           >
-            <span
-              className={`session-mark session-mark--${mark} paseo-session-row__mark`}
-              title={markLabel}
-              aria-label={markLabel}
-              role="img"
+            <AgentProviderBadge
+              session={session}
+              compact
+              className="paseo-session-row__provider"
             />
-            <span
-              className={`provider-label provider-label--${provider.id} paseo-session-row__provider`}
-            >
-              {provider.label}
-            </span>
+            {showStatusDot ? (
+              <span
+                className={`paseo-session-row__status paseo-session-row__status--${mark}`}
+                title={markLabel}
+                aria-label={markLabel}
+                role="img"
+              />
+            ) : null}
             <span className="paseo-session-row__title">{title}</span>
+            {visibleTags.length > 0 ? (
+              <span className="session-tags" aria-label={tags.join(', ')}>
+                {visibleTags.map((tag) => (
+                  <span
+                    key={tag}
+                    className={`session-tag session-tag--tone-${tagToneIndex(tag)}`}
+                    title={tag}
+                  >
+                    {tag}
+                  </span>
+                ))}
+                {hiddenTagCount > 0 ? (
+                  <span className="session-tag session-tag--more">
+                    +{hiddenTagCount}
+                  </span>
+                ) : null}
+              </span>
+            ) : null}
             {isUnread ? (
               <span
                 className="unread-dot paseo-session-row__unread"
@@ -285,6 +306,7 @@ export function PaseoHostTree({
   selectedWorkspaceKey,
   selectedHostId = null,
   selectedSessionId = null,
+  archivedView = false,
   unread = new Set(),
   collapsedHosts,
   expandedUnmanaged,
@@ -407,6 +429,7 @@ export function PaseoHostTree({
             node={ws}
             selectedHostId={selectedHostId}
             selectedSessionId={selectedSessionId}
+            archivedView={archivedView}
             unread={unread}
             visibleLimit={visibleLimits[ws.workspaceKey] ?? INLINE_SESSION_PAGE_SIZE}
             onShowMore={() => showMoreFor(ws.workspaceKey)}
