@@ -2,7 +2,12 @@ import { getHost, type HostRow } from "./db.js";
 import { withCodexInput } from "./codexInput.js";
 import { isHostDisabled } from "./hostDisabled.js";
 import { connectionFor, newClientMessageId } from "./hub.js";
+import {
+  sendLocalCodexEphemeralMessage,
+  type EphemeralCodexRuntime,
+} from "./providers/codex/ephemeralTurn.js";
 import { RpcError } from "./rpc/transport.js";
+import { TurnLeaseBusyError } from "./sessions/turnLease.js";
 
 export class SessionInjectionError extends Error {
   constructor(
@@ -18,6 +23,8 @@ export class SessionInjectionError extends Error {
 export interface SessionInjectionRuntime {
   /** Test seam for deterministic transport fixtures. */
   connection?: ReturnType<typeof connectionFor>;
+  /** Test seam for deterministic local ephemeral Codex worker fixtures. */
+  ephemeralRuntime?: EphemeralCodexRuntime;
   /** Durable summary receipts reuse one Provider message identity. */
   clientMessageId?: string;
 }
@@ -81,7 +88,6 @@ export async function injectSessionText(
   if (!host) fail(404, "not_found", "source Host not found");
   if (isHostDisabled(host.config)) fail(409, "host_disabled", "source Host is disabled");
 
-  const connection = runtime.connection ?? connectionFor(userId, host);
   const clientId = runtime.clientMessageId ?? newClientMessageId();
   if (
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
@@ -91,6 +97,39 @@ export async function injectSessionText(
     fail(400, "validation_failed", "clientMessageId must be a UUID");
   }
   const input = [{ type: "text", text: content }];
+  if (host.config.kind === "local" && !runtime.connection) {
+    try {
+      return await withCodexInput(host, sessionId, "structured", async (dispatch) => {
+        const result = await sendLocalCodexEphemeralMessage({
+          userId,
+          host,
+          threadId: sessionId,
+          clientId,
+          items: input,
+          mode: "auto",
+          approvalPolicy: "on-request",
+          sandboxPolicy: { type: "readOnly" },
+          dispatch,
+          runtime: runtime.ephemeralRuntime,
+        });
+        return {
+          mode: result.mode === "queue" ? "queue" : "start",
+          turnId: result.turnId,
+        };
+      });
+    } catch (error) {
+      if (error instanceof SessionInjectionError) throw error;
+      if (error instanceof TurnLeaseBusyError) {
+        fail(409, "session_busy_external", error.message);
+      }
+      if (/active writer|another channel|input control|another client/i.test((error as Error).message)) {
+        fail(409, "session_input_conflict", (error as Error).message);
+      }
+      fail(502, "session_injection_failed", (error as Error).message || "could not append the summary");
+    }
+  }
+
+  const connection = runtime.connection ?? connectionFor(userId, host);
   try {
     return await withCodexInput(host, sessionId, "structured", async (dispatch, managed) => {
       const running = await activeTurnId(connection, sessionId);
@@ -136,6 +175,9 @@ export async function injectSessionText(
     });
   } catch (error) {
     if (error instanceof SessionInjectionError) throw error;
+    if (error instanceof TurnLeaseBusyError) {
+      fail(409, "session_busy_external", error.message);
+    }
     if (/active writer|another channel|input control|another client/i.test((error as Error).message)) {
       fail(409, "session_input_conflict", (error as Error).message);
     }

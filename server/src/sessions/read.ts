@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { withoutHarnessContext } from "../chatProjection.js";
 import { loadRollout } from "../rolloutCache.js";
+import { isLocalCodexThreadHubOwned } from "../providers/codex/ephemeralTurn.js";
+import { inspectLocalCodexExternalBusy } from "../providers/codex/writerLock.js";
 import type { HostConnection } from "../rpc/host-connection.js";
 import { resolveLocalCodexHome } from "../usage/collectorCodex.js";
 import {
@@ -70,6 +72,30 @@ export async function listSessions(
       }
     } catch {
       /* the loaded list is only an ownership hint */
+    }
+  }
+  if (connection.host.config.kind === "local") {
+    for (const session of sessions) {
+      const hubOwned = isLocalCodexThreadHubOwned(connection.host.id, session.id);
+      if (hubOwned) {
+        session.status = "running";
+        session.liveOwner = "hub";
+        session.ownership = "hub-owned";
+        session.externalBusy = false;
+      } else {
+        const lockInfo = inspectLocalCodexExternalBusy(session.id, {
+          hubOwned: false,
+          codexHome: connection.host.config.codexHome,
+        });
+        if (lockInfo.externalBusy) {
+          session.status = "running";
+          session.liveOwner = "external";
+          session.externalBusy = true;
+        } else {
+          session.externalBusy = false;
+        }
+      }
+      rememberSummary(connection.host.id, session.id, session);
     }
   }
   return { sessions, nextCursor: result?.nextCursor ?? null };

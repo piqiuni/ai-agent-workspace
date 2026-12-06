@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
-import { StdioTransport, WebSocketTransport, type Notification, type ServerRequest, type Transport } from "./transport.js";
+import { RpcError, StdioTransport, WebSocketTransport, type Notification, type ServerRequest, type Transport } from "./transport.js";
 import { env } from "../env.js";
 import {
   getHost,
@@ -19,7 +19,7 @@ import { remoteCommand, sshArgs } from "./ssh.js";
 import { SshForwardManager } from "./sshForwardManager.js";
 import { terminalTurnFailureFromNotification } from "../turnEvents.js";
 import { classifySshStderr } from "../sshFailure.js";
-import { observeCodexNotification } from "../codexProtocolObserver.js";
+import { observeCodexNotification, type ObservedCodexEvent } from "../codexProtocolObserver.js";
 import { resolveGatewayCodexBinary } from "../codexTerminalPrereq.js";
 import {
   hasHostCapabilityRevocation,
@@ -193,6 +193,10 @@ export class HostConnection {
     listener: ObservedCodexListener,
   ): { unsubscribe: () => void; replay: ObservedReplayResult } {
     return this.observedReplay.subscribeWithReplay(lastEventId, listener);
+  }
+
+  recordObservedEphemeral(observed: ObservedCodexEvent): void {
+    this.observedReplay.emit(observed);
   }
 
   private emit(event: HostEvent): void {
@@ -692,6 +696,13 @@ export class HostConnection {
   }
 
   async request<T = unknown>(method: string, params?: unknown, timeoutMs?: number): Promise<T> {
+    if (this.host.config.kind === "local" && method === "thread/resume") {
+      throw new RpcError(
+        method,
+        "thread/resume is disabled on the long-lived local Codex HostConnection; use ephemeralTurn worker",
+        -32600,
+      );
+    }
     const transport = await this.ensureConnected();
     return transport.request<T>(method, params, timeoutMs);
   }

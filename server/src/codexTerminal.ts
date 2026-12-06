@@ -10,6 +10,7 @@ import {
 } from "./hostDisabled.js";
 import { WorkspaceScopeError } from "./hostPathScope.js";
 import { redactAbsolutePaths } from "./probe.js";
+import { TurnLeaseBusyError } from "./sessions/turnLease.js";
 import { authorizedTerminalCwd } from "./codexTerminal/cwd.js";
 import {
   closeCodexTerminals,
@@ -71,6 +72,9 @@ export function codexTerminalErrorResponse(error: unknown): CodexTerminalErrorRe
       status: error.status,
       body: { error: redactAbsolutePaths(error.message), code: error.code },
     };
+  }
+  if (error instanceof TurnLeaseBusyError) {
+    return { status: error.status, body: { ...error.toHttpBody() } };
   }
   if (error instanceof InputWriteError) {
     return {

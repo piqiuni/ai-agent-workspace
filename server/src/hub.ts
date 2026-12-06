@@ -6,10 +6,19 @@ import {
 } from "./rpc/host-connection.js";
 import type { HostRow } from "./db.js";
 import { HostDisabledError, isHostDisabled } from "./hostDisabled.js";
+import {
+  listEphemeralPendingRequests,
+  respondEphemeralRequest,
+  setEphemeralObservedForwarder,
+} from "./providers/codex/ephemeralTurn.js";
 
 const connections = new Map<string, HostConnection>();
 const connectionCleanup = new Map<string, Promise<void>>();
 let shuttingDown = false;
+
+setEphemeralObservedForwarder((userId, hostId, observed) => {
+  observedConnectionFor(userId, hostId)?.recordObservedEphemeral(observed);
+});
 
 function disposeConnection(cacheKey: string, connection: HostConnection): void {
   const cleanup = connection.closeAsync();
@@ -20,7 +29,9 @@ function disposeConnection(cacheKey: string, connection: HostConnection): void {
 }
 
 export function pendingRequestsFor(userId: string, hostId: string): PendingRequest[] {
-  return observedConnectionFor(userId, hostId)?.listPendingRequests() ?? [];
+  const fromConnection = observedConnectionFor(userId, hostId)?.listPendingRequests() ?? [];
+  const fromEphemeral = listEphemeralPendingRequests(userId, hostId);
+  return fromEphemeral.length > 0 ? [...fromConnection, ...fromEphemeral] : fromConnection;
 }
 
 export interface PendingRequestsSnapshot {
@@ -39,13 +50,19 @@ export function pendingRequestsSnapshotFor(
   hostId: string,
 ): PendingRequestsSnapshot {
   const connection = observedConnectionFor(userId, hostId);
+  const ephemeral = listEphemeralPendingRequests(userId, hostId);
   if (!connection) {
-    return { requests: [], connected: false, hostStatus: "unknown" };
+    return {
+      requests: ephemeral,
+      connected: ephemeral.length > 0,
+      hostStatus: ephemeral.length > 0 ? "online" : "unknown",
+    };
   }
+  const requests = [...connection.listPendingRequests(), ...ephemeral];
   return {
-    requests: connection.listPendingRequests(),
-    connected: connection.connected,
-    hostStatus: connection.state.status,
+    requests,
+    connected: connection.connected || ephemeral.length > 0,
+    hostStatus: ephemeral.length > 0 ? "online" : connection.state.status,
   };
 }
 
@@ -56,6 +73,14 @@ export function respondToRequest(
   result: unknown,
   expectedThreadId?: string,
 ): RequestResponseOutcome {
+  const ephemeralOutcome = respondEphemeralRequest(
+    userId,
+    hostId,
+    requestId,
+    result,
+    expectedThreadId,
+  );
+  if (ephemeralOutcome !== "stale") return ephemeralOutcome;
   return observedConnectionFor(userId, hostId)?.respond(requestId, result, expectedThreadId) ?? "stale";
 }
 
