@@ -1,0 +1,221 @@
+/* Wave 15 (Issue 157): Per-turn cross-agent handoff capsule, handoff banner,
+   multi-agent turn-link chain bar, and unified draft composer helper controls.
+   Uses theme.css semantic variables exclusively (zero literal colors, zero
+   static color/background transitions). */
+
+.handoff-provider-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+}
+
+.handoff-provider-capsule.is-handoff-armed {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.handoff-provider-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  opacity: 0.56;
+}
+
+.handoff-provider-pill:hover,
+.handoff-provider-pill:focus-visible {
+  opacity: 0.92;
+  background: var(--surface-hover);
+}
+
+.handoff-provider-pill.is-active {
+  opacity: 1;
+  border-color: var(--line-strong);
+  background: var(--surface-elevated);
+}
+
+.handoff-provider-pill:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.handoff-notice-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+}
+
+.handoff-notice-banner__icon {
+  flex: none;
+  color: var(--accent-strong);
+}
+
+.handoff-notice-banner__text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.handoff-notice-banner__reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 2px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.handoff-notice-banner__reset:hover,
+.handoff-notice-banner__reset:focus-visible {
+  border-color: var(--accent-border);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+/* Multi-agent handoff chain bar at top of conversation */
+.turn-link-chain {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--line-subtle);
+  background: var(--surface-recessed);
+  overflow-x: auto;
+  flex: none;
+}
+
+.turn-link-chain__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.turn-link-chain__list {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.turn-link-chain__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.turn-link-chain__arrow {
+  color: var(--faint);
+  flex: none;
+}
+
+.turn-link-chain__node {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.turn-link-chain__node:hover,
+.turn-link-chain__node:focus-visible {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.turn-link-chain__node.is-current {
+  border-color: var(--accent-border);
+  background: var(--surface-selected);
+  color: var(--text);
+}
+
+.turn-link-chain__seq {
+  color: var(--muted);
+  font-family: var(--mono-font);
+  font-size: 10px;
+}
+
+/* Unified Draft Composer helper tools */
+.draft-composer-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.draft-mention-popover {
+  margin-bottom: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-menu-float);
+}
+
+.draft-mention-popover__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+
+.draft-mention-popover__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.draft-mention-popover__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+}
+
+.draft-mention-popover__input:focus {
+  outline: none;
+  border-color: var(--accent-border);
+}

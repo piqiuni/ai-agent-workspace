@@ -22,6 +22,11 @@ import {
 } from '../lib/draftSession';
 import { basename } from '../lib/format';
 import { Spinner } from './ui';
+import {
+  DraftComposerPopovers,
+  DraftComposerToolbar,
+  useDraftComposerExtras,
+} from './composer/DraftComposerExtras';
 import { useT } from '../i18n/store';
 
 export interface DraftSessionViewProps {
@@ -129,6 +134,8 @@ export function DraftSessionView({
     setError('');
     setUserPickedProvider(false);
     updatePendingCreated(null);
+    extras.clearAttachments();
+    extras.closePopovers();
     textareaRef.current?.focus();
   }, [draft.id]);
 
@@ -141,6 +148,14 @@ export function DraftSessionView({
     [enabledHosts, draft.hostId],
   );
   const effectiveHostId = selectedHost?.id ?? '';
+  const extras = useDraftComposerExtras({
+    hostId: effectiveHostId || null,
+    provider: draft.provider,
+    text,
+    setText,
+    textareaRef,
+    onError: setError,
+  });
 
   const hostWorkspaces = useMemo(
     () => workspaces.filter((ws) => ws.hostId === effectiveHostId),
@@ -265,10 +280,12 @@ export function DraftSessionView({
         host: selectedHost,
         draft,
         prompt,
+        images: extras.attachments,
         matchedWorkspace,
         pendingCreated: pendingCreatedRef.current,
         onPendingCreated: updatePendingCreated,
       });
+      extras.clearAttachments();
       onSessionCreated(selectedHost.id, createdSession);
     } catch (cause: unknown) {
       setError(errorOf(cause, t('console.draft.createError')));
@@ -571,6 +588,7 @@ export function DraftSessionView({
               {t('console.draft.reusingCreatedSession')}
             </div>
           ) : null}
+          <DraftComposerPopovers extras={extras} provider={draft.provider} />
           <div className="composer draft-session__composer">
             <textarea
               ref={textareaRef}
@@ -593,6 +611,7 @@ export function DraftSessionView({
               }}
             />
             <div className="draft-session__composer-foot">
+              <DraftComposerToolbar extras={extras} provider={draft.provider} disabled={sending || !selectedHost} />
               <span className="draft-session__composer-meta">
                 {selectedHost ? `${selectedHost.name}` : ''}
                 {displayCwd ? ` · ${basename(displayCwd)}` : ''}

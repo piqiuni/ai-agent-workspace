@@ -27,6 +27,7 @@ import { TranscriptStore, type TurnView } from '../../lib/transcriptStore';
 import type { WorkspaceTab, WorkspaceTabKind } from '../../lib/workspaceTabs';
 import { Composer } from '../../components/Composer';
 import { DraftSessionView } from '../../components/DraftSessionView';
+import { TurnLinkChainBar, useTurnLinkChain } from '../../components/HandoffProviderBar';
 import { LazyPanel } from '../../components/LazyPanel';
 import { SessionUsageMetrics } from '../../components/SessionUsageMetrics';
 import { SwarmStatusBanner } from '../../components/swarm/SwarmStatusBanner';
@@ -195,6 +196,10 @@ export function ConsoleMain(props: ConsoleMainProps) {
     useState<ExternalBusyNoticeState | null>(null);
   const [recheckingExternalBusy, setRecheckingExternalBusy] = useState(false);
   const [liveSpeed, setLiveSpeed] = useState<LiveSessionSpeedSample | null>(null);
+  const handoffChain = useTurnLinkChain(
+    activeTabKind === 'agent' ? selectedHostId : null,
+    activeTabKind === 'agent' ? selectedSessionId : null,
+  );
 
   useEffect(() => {
     setExternalBusyNotice(null);
@@ -512,6 +517,11 @@ export function ConsoleMain(props: ConsoleMainProps) {
           {interactionMode ? (
             <ReadonlySessionBanner sessionId={selectedSessionId} session={effectiveSession} />
           ) : null}
+          <TurnLinkChainBar
+            links={handoffChain.links}
+            currentSessionId={selectedSessionId}
+            onSelectLink={(link) => onSelectSession?.(link.hostId, link.sessionId)}
+          />
           {showActivity && !selectedClaude && !readonlyMirror ? (
             <LazyPanel
               key="codex-observer"
@@ -686,6 +696,12 @@ export function ConsoleMain(props: ConsoleMainProps) {
           sessionEffort={effectiveSession?.reasoningEffort ?? null}
           cwd={effectiveSession?.cwd ?? null}
           onNativeTerminalHandoff={onNativeTerminalHandoff}
+          onHandoffComplete={(result) => {
+            handoffChain.applyLinks(result.links, result.groupId);
+            if (selectedHostId && result.targetSessionId !== selectedSessionId) {
+              onSelectSession?.(selectedHostId, result.targetSessionId);
+            }
+          }}
           onExternalBusy={(message) => {
             if (selectedSessionId) {
               setExternalBusyNotice(

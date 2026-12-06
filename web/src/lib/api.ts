@@ -14,6 +14,12 @@ export type {
   TasksResponse,
 } from './api/tasks';
 export type { HubClient, HubClientOptions } from './api/core';
+export type {
+  CrossAgentHandoffInput,
+  CrossAgentHandoffResponse,
+  TurnLinkRecord,
+  TurnLinksResponse,
+} from './api/handoff';
 export {
   ApiError,
   configureHubClient,
@@ -27,6 +33,7 @@ export { mediaUrlOf } from './api/media';
 import { authApi } from './api/auth';
 import { githubAuthApi } from './api/githubAuth';
 import { delegationsApi } from './api/delegations';
+import { handoffApi } from './api/handoff';
 import { hostsApi } from './api/hosts';
 import { mediaApi } from './api/media';
 import { memoryApi } from './api/memory';
@@ -118,6 +125,7 @@ export const api = {
   ...lazyMcpSkillsApi,
   ...lazyProfilesApi,
   ...delegationsApi,
+  ...handoffApi,
   ...hostsApi,
   ...providersApi,
   ...servicesApi,

@@ -3,6 +3,7 @@ import {
   type AgyMode,
   type Host,
   type LogicalProject,
+  type MediaRef,
   type NewSessionPermission,
   type NewSessionResult,
   type ProviderId,
@@ -78,11 +79,12 @@ export async function submitDraftSession(options: {
   host: Host;
   draft: DraftSessionState;
   prompt: string;
+  images?: MediaRef[];
   matchedWorkspace: Workspace | null;
   pendingCreated: PendingCreatedDraftSession | null;
   onPendingCreated: (next: PendingCreatedDraftSession | null) => void;
 }): Promise<SessionSummary> {
-  const { host, draft, prompt, matchedWorkspace, pendingCreated, onPendingCreated } = options;
+  const { host, draft, prompt, images, matchedWorkspace, pendingCreated, onPendingCreated } = options;
   const targetCwd = draft.cwd ?? matchedWorkspace?.cwd ?? null;
   const shouldPassWorkspaceId = Boolean(
     matchedWorkspace &&
@@ -131,6 +133,7 @@ export async function submitDraftSession(options: {
   } else {
     await api.sendMessage(host.id, created.sessionId, {
       text: prompt,
+      images: images && images.length > 0 ? images : undefined,
       mode: 'auto',
       model: draft.model || undefined,
       effort: draft.effort || undefined,
