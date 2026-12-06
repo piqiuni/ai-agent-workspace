@@ -1,5 +1,5 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
-import { Folder, FolderInput, Monitor } from 'lucide-react';
+import { Folder, FolderInput, History, Monitor } from 'lucide-react';
 import {
   api,
   type AcpConfigOption,
@@ -200,10 +200,12 @@ export function ConsoleMain(props: ConsoleMainProps) {
     activeTabKind === 'agent' ? selectedHostId : null,
     activeTabKind === 'agent' ? selectedSessionId : null,
   );
+  const [checkpointsOpen, setCheckpointsOpen] = useState(false);
 
   useEffect(() => {
     setExternalBusyNotice(null);
     setRecheckingExternalBusy(false);
+    setCheckpointsOpen(false);
   }, [selectedHostId, selectedSessionId]);
 
   useEffect(() => {
@@ -251,6 +253,13 @@ export function ConsoleMain(props: ConsoleMainProps) {
     liveSpeed,
     running,
   });
+  const showCheckpointTrigger = Boolean(
+    !draftSession &&
+      activeTabKind === 'agent' &&
+      selectedHostId &&
+      selectedSessionId &&
+      !readonlyMirror,
+  );
   const hasUsageBar = Boolean(
     !draftSession &&
       activeTabKind === 'agent' &&
@@ -574,7 +583,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
         />
       ) : null}
 
-      {hasUsageBar ? (
+      {hasUsageBar || showCheckpointTrigger ? (
         <div
           className="acp-usage"
           role="status"
@@ -587,12 +596,14 @@ export function ConsoleMain(props: ConsoleMainProps) {
           }
         >
           <div className="acp-usage__inner">
-            <SessionUsageMetrics
-              usage={acpUsage}
-              turns={structure}
-              liveSpeed={liveSpeed}
-              running={running}
-            />
+            {hasUsageBar ? (
+              <SessionUsageMetrics
+                usage={acpUsage}
+                turns={structure}
+                liveSpeed={liveSpeed}
+                running={running}
+              />
+            ) : null}
             {acpUsage?.cost ? (
               <span className="acp-usage__metric">
                 {t('console.acp.cost', {
@@ -629,8 +640,43 @@ export function ConsoleMain(props: ConsoleMainProps) {
                     </label>
                   ))
               : null}
+            {showCheckpointTrigger ? (
+              <button
+                type="button"
+                className="checkpoint-trigger"
+                data-testid="checkpoint-trigger"
+                onClick={() => setCheckpointsOpen(true)}
+              >
+                <History size={13} aria-hidden="true" />
+                <span>{t('checkpoints.action.open')}</span>
+              </button>
+            ) : null}
           </div>
         </div>
+      ) : null}
+
+      {checkpointsOpen && selectedHostId && selectedSessionId ? (
+        <LazyPanel
+          key={`checkpoints:${selectedHostId}:${selectedSessionId}`}
+          cacheKey="checkpoint-drawer"
+          label={t('checkpoints.title')}
+          load={() =>
+            import('../../components/CheckpointDrawer').then((module) => ({
+              default: module.CheckpointDrawer,
+            }))
+          }
+          render={(CheckpointDrawer) => (
+            <CheckpointDrawer
+              open={checkpointsOpen}
+              hostId={selectedHostId}
+              sessionId={selectedSessionId}
+              cwd={effectiveSession?.cwd ?? null}
+              provider={selectedClaude ? 'claude-code' : provider === 'agy' ? 'agy' : 'codex'}
+              latestTurnId={activeTurnId ?? structure.at(-1)?.id ?? null}
+              onClose={() => setCheckpointsOpen(false)}
+            />
+          )}
+        />
       ) : null}
 
       {readonlyMirror && activeTabKind === 'agent' ? (

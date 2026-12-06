@@ -41,6 +41,7 @@ import {
   sendLocalAgyResumeMessage,
 } from "../../providers/agy/localResume.js";
 import { hostOr404 } from "./shared.js";
+import { captureTurnCheckpointSafe, checkpointLabelFromText } from "../../git/checkpoints.js";
 
 export const sessionInputRouter = express.Router();
 
@@ -332,8 +333,11 @@ sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: 
   if (threadId.startsWith("agy:") && host.config.kind === "local") {
     const cid = threadId.slice("agy:".length);
     const text = String(body.text ?? "");
+    const agyAcp = acpSessionFor(context.userId, host.id, cid);
+    const agyCwd = (typeof body.cwd === "string" && body.cwd.trim()) || agyAcp?.cwd || cachedSession(host.id, threadId)?.session.cwd || null;
+    captureTurnCheckpointSafe({ cwd: agyCwd, sessionId: threadId, label: checkpointLabelFromText(text) });
     try {
-      if (acpSessionFor(context.userId, host.id, cid)) {
+      if (agyAcp) {
         res.json(await startAcpPrompt(context.userId, host.id, cid, text));
         return;
       }
@@ -416,6 +420,8 @@ sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: 
   };
 
   if (host.config.kind === "local") {
+    const cwd = (typeof body.cwd === "string" && body.cwd.trim()) || cachedSession(host.id, threadId)?.session.cwd || null;
+    captureTurnCheckpointSafe({ cwd, sessionId: threadId, label: checkpointLabelFromText(body.text) });
     const policies = permissionPolicies(String(body.permission ?? ""));
     try {
       const result = await withCodexInput(host, threadId, "structured", async (dispatch) => {

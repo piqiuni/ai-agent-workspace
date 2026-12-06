@@ -46,6 +46,7 @@ import {
   sendLocalAgyResumeMessage,
 } from "../providers/agy/localResume.js";
 import { recordSpeedEvent } from "../usage/speedTracker.js";
+import { captureTurnCheckpointSafe, checkpointLabelFromText } from "../git/checkpoints.js";
 
 export const agyRouter = express.Router();
 
@@ -464,7 +465,12 @@ agyRouter.post(
     const text = String((req.body ?? {}).text ?? "");
     try {
       const cid = String(req.params.cid);
-      if (acpSessionFor(context.userId, context.host.id, cid)) {
+      const acp = acpSessionFor(context.userId, context.host.id, cid);
+      if (context.host.config.kind === "local") {
+        const bodyCwd = typeof (req.body as Record<string, unknown> | undefined)?.cwd === "string" ? String((req.body as Record<string, unknown>).cwd) : null;
+        captureTurnCheckpointSafe({ cwd: bodyCwd || acp?.cwd || null, sessionId: `agy:${cid}`, label: checkpointLabelFromText(text) });
+      }
+      if (acp) {
         res.json(await startAcpPrompt(context.userId, context.host.id, cid, text));
         return;
       }

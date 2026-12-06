@@ -1,6 +1,7 @@
 import type { Catalog } from '../../types';
 import { account } from './account';
 import { auth } from './auth';
+import { checkpoints } from './checkpoints';
 import { common } from './common';
 import { composer } from './composer';
 import { console } from './console';
@@ -20,6 +21,7 @@ import { wp11Sync } from './wp11Sync';
 
 export const enUS: Catalog = {
   ...common,
+  ...checkpoints,
   ...composer,
   ...console,
   ...dialogs,
