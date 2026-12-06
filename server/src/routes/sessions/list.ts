@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import express, { type Request, type Response } from "express";
 import { requireUser } from "../../auth.js";
 import { getWorkspace } from "../../db.js";
@@ -18,9 +20,11 @@ import {
 import { listSessions, mapThread } from "../../sessions.js";
 import { registerManagedCodexInput } from "../../codexInput.js";
 import {
+  pathWithinVerifiedScope,
   type VerifiedWorkspaceScope,
   WorkspaceScopeError,
   verifiedWorkspaceScope,
+  verifiedWorkspaceScopeForCwd,
 } from "../../hostPathScope.js";
 import { BoundedCache } from "../../boundedCache.js";
 import { hostOr404 } from "./shared.js";
@@ -101,6 +105,7 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
   const body = (req.body ?? {}) as Record<string, unknown>;
   const provider = String(body.provider ?? "");
   const workspaceId = String(body.workspaceId ?? "").trim();
+  const requestedCwd = typeof body.cwd === "string" ? body.cwd.trim() : "";
   const model = String(body.model ?? "").trim();
   const permission = String(body.permission ?? "default");
 
@@ -112,8 +117,13 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
     res.status(400).json({ error: "model is too long", code: "validation_failed" });
     return;
   }
+  if (requestedCwd && (requestedCwd.length > 4096 || /[\u0000-\u001f\u007f]/.test(requestedCwd))) {
+    res.status(400).json({ error: "cwd is invalid", code: "invalid_path" });
+    return;
+  }
 
   let workspaceScope: VerifiedWorkspaceScope | null = null;
+  let workspaceCwd: string | null = null;
   if (workspaceId) {
     const workspace = getWorkspace(context.userId, workspaceId);
     if (!workspace || workspace.hostId !== context.host.id) {
@@ -122,6 +132,9 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
     }
     try {
       workspaceScope = verifiedWorkspaceScope(context.userId, context.host, workspaceId);
+      workspaceCwd = requestedCwd
+        ? pathWithinVerifiedScope(requestedCwd, workspaceScope)
+        : workspaceScope.root;
     } catch (error) {
       if (error instanceof WorkspaceScopeError) {
         res.status(error.status).json({ error: error.message, code: error.code });
@@ -129,10 +142,36 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
       }
       throw error;
     }
+  } else if (requestedCwd) {
+    try {
+      const matched = verifiedWorkspaceScopeForCwd(context.userId, context.host, requestedCwd);
+      workspaceScope = matched.scope;
+      workspaceCwd = matched.target;
+    } catch (error) {
+      if (error instanceof WorkspaceScopeError && context.host.config.kind === "local") {
+        if (!path.isAbsolute(requestedCwd)) {
+          res.status(400).json({ error: "cwd must be an absolute directory", code: "invalid_path" });
+          return;
+        }
+        try {
+          const stat = fs.statSync(requestedCwd);
+          if (!stat.isDirectory()) {
+            res.status(400).json({ error: "cwd is not a directory", code: "invalid_path" });
+            return;
+          }
+          workspaceCwd = fs.realpathSync(requestedCwd);
+        } catch {
+          res.status(400).json({ error: "cwd directory does not exist", code: "invalid_path" });
+          return;
+        }
+      } else if (error instanceof WorkspaceScopeError) {
+        res.status(error.status).json({ error: error.message, code: error.code });
+        return;
+      } else {
+        throw error;
+      }
+    }
   }
-  // Only the verified adapter report may name a session working directory.
-  // The stored Workspace row is a request, never path authority.
-  const workspaceCwd = workspaceScope?.root ?? null;
 
   if (provider === "claude-code") {
     res.status(409).json({

@@ -201,6 +201,9 @@ interface ClaudeTranscriptRecord {
   text: string;
   timestamp: number | null;
   uuid: string | null;
+  inputTokens?: number;
+  cachedInputTokens?: number;
+  outputTokens?: number;
 }
 
 /**
@@ -221,11 +224,28 @@ function transcriptRecordFrom(entry: Record<string, unknown>): ClaudeTranscriptR
   if (blocks.length === 0) return null;
   const text = clipTranscriptText(blocks.join("\n"));
   if (!text) return null;
+  const rawUsage =
+    role === "assistant" &&
+    (message?.usage ?? entry.usage) &&
+    typeof (message?.usage ?? entry.usage) === "object"
+      ? ((message?.usage ?? entry.usage) as Record<string, unknown>)
+      : null;
+  const num = (v: unknown): number =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : 0;
+  const inTok = rawUsage
+    ? num(rawUsage.input_tokens) +
+      num(rawUsage.cache_read_input_tokens) +
+      num(rawUsage.cache_creation_input_tokens)
+    : 0;
+  const cachedTok = rawUsage ? num(rawUsage.cache_read_input_tokens) : 0;
+  const outTok = rawUsage ? num(rawUsage.output_tokens) : 0;
   return {
     kind: role as "user" | "assistant",
     text,
     timestamp: timestampOf(entry.timestamp ?? entry.createdAt ?? entry.created_at),
     uuid: typeof entry.uuid === "string" && entry.uuid ? entry.uuid.slice(0, 128) : null,
+    ...(inTok > 0 ? { inputTokens: inTok, cachedInputTokens: cachedTok } : {}),
+    ...(outTok > 0 ? { outputTokens: outTok } : {}),
   };
 }
 
@@ -304,6 +324,16 @@ export function parseClaudeTranscript(
     }
     if (!current.startedAt && record.timestamp) current.startedAt = record.timestamp;
     if (record.timestamp) current.completedAt = record.timestamp;
+    if (record.inputTokens && record.inputTokens > 0) {
+      current.inputTokens = Math.max(current.inputTokens ?? 0, record.inputTokens);
+      current.cachedInputTokens = Math.max(
+        current.cachedInputTokens ?? 0,
+        record.cachedInputTokens ?? 0,
+      );
+    }
+    if (record.outputTokens && record.outputTokens > 0) {
+      current.outputTokens = (current.outputTokens ?? 0) + record.outputTokens;
+    }
     current.status = "completed";
   }
 
@@ -312,6 +342,18 @@ export function parseClaudeTranscript(
       turn.startedAt && turn.completedAt
         ? Math.max(0, turn.completedAt - turn.startedAt)
         : null;
+    if (turn.inputTokens && turn.inputTokens > 0 && typeof turn.cachedInputTokens === "number") {
+      turn.cacheHitRate = Math.min(
+        100,
+        Math.round((turn.cachedInputTokens / turn.inputTokens) * 1000) / 10,
+      );
+    }
+    if (turn.outputTokens && turn.outputTokens > 0 && turn.durationMs && turn.durationMs >= 200) {
+      const tps = turn.outputTokens / (turn.durationMs / 1000);
+      if (Number.isFinite(tps) && tps > 0) {
+        turn.tokensPerSecond = Math.round(tps * 10) / 10;
+      }
+    }
   }
 
   if (malformedLines > 0) {

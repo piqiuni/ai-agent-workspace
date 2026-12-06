@@ -1,4 +1,11 @@
-import { api, type SessionSummary, type Workspace } from './api';
+import {
+  api,
+  type NewSessionPermission,
+  type ProviderId,
+  type SessionSummary,
+  type Workspace,
+} from './api';
+import type { DraftSessionSeed } from './draftSession';
 import type { TranscriptStore, TurnView } from './transcriptStore';
 import { normalizeWorkspacePath } from './workspaceTabs';
 
@@ -156,33 +163,90 @@ function matchingWorkspaceId(
 }
 
 /**
- * Starts a fresh Sovrel session on the same Host & Workspace (when verified)
- * and seeds it with the read-only conversation's context summary.
+ * Builds a draft-session seed for "Continue in Sovrel" that strictly preserves
+ * the original session's Host, Workspace ID, and `cwd` (never falling back to
+ * gateway's working directory), prefills the context summary, and lets the user
+ * freely switch between Codex / AGY / Claude before sending.
+ */
+export function prepareReadonlyContinuationDraft(options: {
+  hostId: string;
+  session: SessionSummary | null;
+  workspaces: readonly Workspace[];
+  contextSummary: string;
+  provider?: ProviderId;
+}): DraftSessionSeed {
+  const { hostId, session, workspaces, contextSummary, provider } = options;
+  const workspaceId = matchingWorkspaceId(hostId, session, workspaces);
+  const kind = readonlyMirrorKind(session?.id, session);
+  const sourceLabel =
+    kind === 'paseo'
+      ? `Paseo · ${session?.title || 'Session'}`
+      : `AGY · ${session?.title || 'Session'}`;
+  const inferredProvider: ProviderId =
+    provider ??
+    (kind === 'agy-local' || session?.provider === 'agy' ? 'agy' : 'codex');
+
+  return {
+    hostId,
+    workspaceId,
+    cwd: session?.cwd ?? null,
+    provider: inferredProvider,
+    initialText: contextSummary,
+    lockWorkspace: true,
+    sourceLabel,
+  };
+}
+
+/**
+ * Starts a fresh Sovrel session on the exact same Host & Workspace / `cwd`
+ * using the chosen Agent provider (Codex or AGY) without silently falling back
+ * to gateway's process directory.
  */
 export async function continueReadonlySessionInSovrel(options: {
   hostId: string;
   session: SessionSummary | null;
   workspaces: readonly Workspace[];
   contextSummary: string;
+  provider?: 'codex' | 'agy';
+  model?: string | null;
+  effort?: string | null;
+  permission?: NewSessionPermission;
 }): Promise<SessionSummary> {
-  const { hostId, session, workspaces, contextSummary } = options;
+  const {
+    hostId,
+    session,
+    workspaces,
+    contextSummary,
+    provider = 'codex',
+    model = null,
+    effort = null,
+    permission = 'default',
+  } = options;
   const workspaceId = matchingWorkspaceId(hostId, session, workspaces);
-  let created;
-  try {
-    created = await api.createSession(hostId, {
-      provider: 'codex',
-      workspaceId: workspaceId ?? undefined,
-    });
-  } catch {
-    created = await api.createSession(hostId, { provider: 'codex' });
-  }
-  await api.sendMessage(hostId, created.sessionId, {
-    text: contextSummary,
-    mode: 'auto',
+  const cwd = session?.cwd ?? undefined;
+  const created = await api.createSession(hostId, {
+    provider,
+    workspaceId: workspaceId ?? undefined,
+    cwd,
+    model: provider === 'codex' && model ? model : undefined,
+    permission: provider === 'codex' ? permission : 'default',
   });
+  if (created.provider === 'agy') {
+    await api.agySend(hostId, created.sessionId, contextSummary);
+  } else {
+    await api.sendMessage(hostId, created.sessionId, {
+      text: contextSummary,
+      mode: 'auto',
+      model: model || undefined,
+      effort: effort || undefined,
+      permission,
+    });
+  }
   return {
     ...created.session,
     id: created.sessionId,
+    cwd: created.session.cwd ?? cwd ?? null,
+    workspaceId: created.session.workspaceId ?? workspaceId,
     provider: created.provider,
   };
 }

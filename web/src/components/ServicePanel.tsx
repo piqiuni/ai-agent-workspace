@@ -23,6 +23,8 @@ export function ServicePanel({
   onClose: () => void;
 }) {
   const { t } = useT();
+  const safeServices = Array.isArray(services) ? services : [];
+  const safeHosts = Array.isArray(hosts) ? hosts : [];
   return (
     <aside className="artifact-panel service-panel" aria-label={t('settings.section.webServices')}>
       <header className="artifact-head">
@@ -33,13 +35,13 @@ export function ServicePanel({
         <IconButton icon={X} label={t('console.service.closePreview')} onClick={onClose} />
       </header>
       <div className="artifact-scroll service-panel__scroll">
-        {services.length === 0 ? (
+        {safeServices.length === 0 ? (
           <div className="empty-state">
             <span>{t('console.service.empty')}</span>
           </div>
         ) : (
-          services.map((service) => {
-            const host = hosts.find((entry) => entry.id === service.hostId) ?? null;
+          safeServices.map((service) => {
+            const host = safeHosts.find((entry) => entry.id === service.hostId) ?? null;
             const preview = describeServicePreview(service, host);
             const externalTarget = resolveExternalPreviewTarget(
               service,

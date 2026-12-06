@@ -8,10 +8,11 @@ import {
   type ComponentType,
   type ReactNode,
 } from 'react';
+import { tNow, useT } from '../i18n/store';
 
 function errorMessage(cause: unknown): string {
   if (cause instanceof Error && cause.message) return cause.message;
-  return 'The panel could not be loaded.';
+  return tNow('console.lazy.genericError');
 }
 
 export function LazyStatus({
@@ -21,12 +22,15 @@ export function LazyStatus({
   label: string;
   onClose: (() => void) | undefined;
 }) {
+  const { t } = useT();
   return (
     <div className="lazy-panel" role="status">
-      <span className="lazy-panel-label">Loading {label}...</span>
+      <span className="lazy-panel-label">
+        {t('console.lazy.loading', { label })}
+      </span>
       {onClose ? (
         <button type="button" className="button button--small" onClick={onClose}>
-          Close
+          {t('common.action.close')}
         </button>
       ) : null}
     </div>
@@ -35,6 +39,7 @@ export function LazyStatus({
 
 interface LazyErrorBoundaryProps {
   label: string;
+  resetKey?: string;
   onClose: (() => void) | undefined;
   onRetry: () => void;
   children: ReactNode;
@@ -51,13 +56,16 @@ export function LazyErrorState({
   onClose: (() => void) | undefined;
   onRetry: () => void;
 }) {
+  const { t } = useT();
   return (
     <div className="lazy-panel lazy-panel--error" role="status">
-      <span className="lazy-panel-label">{label} could not be loaded.</span>
+      <span className="lazy-panel-label">
+        {t('console.lazy.loadFailed', { label })}
+      </span>
       <span className="lazy-panel-detail">{error}</span>
       <div className="lazy-panel-actions">
         <button type="button" className="button button--small" onClick={onRetry}>
-          Retry
+          {t('common.action.retry')}
         </button>
         {onClose ? (
           <button
@@ -65,7 +73,7 @@ export function LazyErrorState({
             className="button button--small button--ghost"
             onClick={onClose}
           >
-            Close
+            {t('common.action.close')}
           </button>
         ) : null}
       </div>
@@ -81,6 +89,16 @@ export class LazyErrorBoundary extends Component<
 
   static getDerivedStateFromError(cause: unknown) {
     return { error: errorMessage(cause) };
+  }
+
+  componentDidUpdate(prevProps: LazyErrorBoundaryProps) {
+    if (
+      this.state.error &&
+      (prevProps.resetKey !== this.props.resetKey ||
+        prevProps.label !== this.props.label)
+    ) {
+      this.setState({ error: null });
+    }
   }
 
   retry = () => {
@@ -167,12 +185,13 @@ export function LazyPanel({
   children,
 }: LazyPanelProps) {
   const [attempt, setAttempt] = useState(0);
+  const boundaryKey = cacheKey ?? label;
   const cachedComponent = cacheKey ? resolvedPanelCache.get(cacheKey) ?? null : null;
   const LazyComponent = useMemo(() => {
     if (!load || cachedComponent) return null;
     if (!cacheKey) return lazy<ComponentType<any>>(load);
     return lazy<ComponentType<any>>(() => preloadLazyPanel(cacheKey, load));
-  }, [attempt, cacheKey, cachedComponent]);
+  }, [attempt, cacheKey, label, cachedComponent]);
 
   useEffect(() => {
     if (!onClose) return;
@@ -188,6 +207,7 @@ export function LazyPanel({
     return (
       <LazyErrorBoundary
         label={label}
+        resetKey={boundaryKey}
         onClose={onClose}
         onRetry={() => {
           if (cacheKey) clearLazyPanelCache(cacheKey);
@@ -206,6 +226,7 @@ export function LazyPanel({
     <Suspense fallback={<LazyStatus label={label} onClose={onClose} />}>
       <LazyErrorBoundary
         label={label}
+        resetKey={boundaryKey}
         onClose={onClose}
         onRetry={() => {
           if (cacheKey) clearLazyPanelCache(cacheKey);

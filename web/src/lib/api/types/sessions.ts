@@ -132,6 +132,9 @@ export interface Turn {
   startedAt: number | null;
   completedAt: number | null;
   durationMs?: number | null;
+  inputTokens?: number | null;
+  cachedInputTokens?: number | null;
+  cacheHitRate?: number | null;
   outputTokens?: number | null;
   tokensPerSecond?: number | null;
   items: Item[];
@@ -191,6 +194,7 @@ export type NewSessionPermission = 'default' | 'readonly' | 'workspace' | 'full'
 export interface NewSessionInput {
   provider: ProviderId;
   workspaceId?: string | null;
+  cwd?: string | null;
   model?: string | null;
   permission?: NewSessionPermission;
 }

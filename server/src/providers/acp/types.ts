@@ -33,6 +33,11 @@ export interface AcpUsage {
   cost: { amount: number; currency: string } | null;
   steps: number;
   updatedAt: number;
+  inputTokens?: number | null;
+  cachedInputTokens?: number | null;
+  lastInputTokens?: number | null;
+  lastCachedInputTokens?: number | null;
+  cacheHitRate?: number | null;
   outputTokens?: number | null;
   lastOutputTokens?: number | null;
   lastDurationMs?: number | null;

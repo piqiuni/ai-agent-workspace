@@ -11,6 +11,7 @@ import {
 import type { Host, SessionSummary } from '../../lib/api';
 import { formatRelative } from '../../lib/format';
 import type { PaseoHostNode, PaseoWorkspaceNode } from '../../lib/projectGroups';
+import { resolveSessionMark } from '../../lib/sessionStatus';
 import { IconButton, StatusDot } from '../ui';
 import {
   AgentProviderBadge,
@@ -46,8 +47,6 @@ export interface PaseoHostTreeProps {
   onManageWorkspace?: (node: PaseoWorkspaceNode) => void;
 }
 
-type SessionMarkTone = 'running' | 'done' | 'error' | 'unknown';
-
 export function visibleWorkspaceSessions(
   sessions: readonly SessionSummary[],
   archivedView = false,
@@ -60,16 +59,6 @@ export function visibleWorkspaceSessions(
 
 export function providerBadgeOf(session: SessionSummary): { id: string; label: string } {
   return resolveAgentProvider(session);
-}
-
-function sessionMarkOf(session: SessionSummary): SessionMarkTone {
-  if (session.status === 'running' || session.status === 'waiting') return 'running';
-  const last = (session.lastTurnStatus ?? '').toLowerCase();
-  if (/fail|error/.test(last) || session.status === 'error') return 'error';
-  if (/abort|interrupt|cancel/.test(last)) return 'unknown';
-  if (/inprogress|running|active/.test(last)) return 'running';
-  if (session.status === 'idle') return 'done';
-  return 'unknown';
 }
 
 function WorkspaceBadges({
@@ -192,7 +181,7 @@ function WorkspaceSessionsList({
         const key = `${node.hostId}:${session.id}`;
         const isSelected =
           node.hostId === selectedHostId && session.id === selectedSessionId;
-        const mark = sessionMarkOf(session);
+        const mark = resolveSessionMark(session);
         const showStatusDot = mark === 'running' || mark === 'error';
         const markLabel =
           mark === 'running'

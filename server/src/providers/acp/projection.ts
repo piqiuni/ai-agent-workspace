@@ -225,6 +225,18 @@ export function applyUsage(
       : null;
   const amount = costRecord ? numberOrNull(costRecord.amount) : null;
   const currency = costRecord ? text(costRecord.currency) : "";
+  const inputTokens = numberOrNull(update.inputTokens ?? update.input_tokens);
+  const cachedInputTokens = numberOrNull(
+    update.cachedInputTokens ?? update.cached_input_tokens ?? update.cache_read_input_tokens,
+  );
+  const outputTokens = numberOrNull(update.outputTokens ?? update.output_tokens);
+  const lastOutputTokens = numberOrNull(update.lastOutputTokens ?? update.last_output_tokens);
+  const lastDurationMs = numberOrNull(update.lastDurationMs ?? update.last_duration_ms);
+  const tokensPerSecond = numberOrNull(update.tokensPerSecond ?? update.tokens_per_second);
+  const cacheHitRate =
+    inputTokens !== null && inputTokens > 0 && cachedInputTokens !== null
+      ? Math.min(100, Math.round((cachedInputTokens / inputTokens) * 1000) / 10)
+      : numberOrNull(update.cacheHitRate);
   state.usage = {
     used: numberOrNull(update.used),
     size: numberOrNull(update.size),
@@ -234,6 +246,13 @@ export function applyUsage(
         : null,
     steps: state.toolCallIds.size,
     updatedAt: Date.now(),
+    ...(inputTokens !== null ? { inputTokens } : {}),
+    ...(cachedInputTokens !== null ? { cachedInputTokens } : {}),
+    ...(cacheHitRate !== null ? { cacheHitRate } : {}),
+    ...(outputTokens !== null ? { outputTokens } : {}),
+    ...(lastOutputTokens !== null ? { lastOutputTokens } : {}),
+    ...(lastDurationMs !== null ? { lastDurationMs } : {}),
+    ...(tokensPerSecond !== null ? { tokensPerSecond } : {}),
   };
   state.updatedAt = Date.now();
   recordSpeedEvent({ userId: state.userId, hostId: state.hostId, hostName: state.hostName, provider: "agy", sessionId: state.canonicalId, cumulativeTotalTokens: state.usage.used, active: state.status === "running" });

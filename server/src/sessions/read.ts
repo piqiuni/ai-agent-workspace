@@ -44,7 +44,14 @@ export async function listSessions(
   const sessions = rows.map(mapThread).filter((session) => session.id);
   for (const session of sessions) {
     const known = cachedSession(connection.host.id, session.id);
-    session.lastTurnStatus = known?.turns.at(-1)?.status ?? null;
+    const cachedTurnStatus = known?.turns.at(-1)?.status ?? null;
+    // Never leak a stale inProgress/running turn status onto a static idle session.
+    session.lastTurnStatus =
+      session.status !== "running" &&
+      cachedTurnStatus &&
+      /inprogress|running|active/i.test(cachedTurnStatus)
+        ? null
+        : cachedTurnStatus;
     rememberSummary(connection.host.id, session.id, session);
   }
   if (connection.host.config.kind !== "agent") {
@@ -249,6 +256,13 @@ export async function readSession(
           turn.startedAt && turn.completedAt
             ? Math.max(0, turn.completedAt - turn.startedAt)
             : null,
+        ...(turn.inputTokens !== null && turn.inputTokens > 0
+          ? { inputTokens: turn.inputTokens }
+          : {}),
+        ...(turn.cachedInputTokens !== null && turn.cachedInputTokens >= 0
+          ? { cachedInputTokens: turn.cachedInputTokens }
+          : {}),
+        ...(turn.cacheHitRate !== null ? { cacheHitRate: turn.cacheHitRate } : {}),
         ...(turn.outputTokens !== null && turn.outputTokens > 0
           ? { outputTokens: turn.outputTokens }
           : {}),

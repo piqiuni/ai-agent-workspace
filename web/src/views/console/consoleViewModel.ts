@@ -7,6 +7,10 @@ import type {
 import type { InspectorMode } from '../../components/WorkspaceHeader';
 import type { WorkspaceTabItem } from '../../components/WorkspaceTabBar';
 import { basename, normalizeTimestamp } from '../../lib/format';
+import {
+  isSessionActivelyRunning,
+  isSessionWaitingApproval,
+} from '../../lib/sessionStatus';
 import type { WorkspaceTab, WorkspaceTabView } from '../../lib/workspaceTabs';
 import type { Translator } from '../../i18n/store';
 import { sessionKey } from './sessionEvents';
@@ -55,7 +59,8 @@ export function buildWorkspaceTabItems({
         tab.kind === 'terminal'
           ? `Terminal · ${indexed?.title || 'session'}`
           : indexed?.title || t('console.title.untitledSession'),
-      running: indexed?.status === 'running' || indexed?.status === 'waiting',
+      running:
+        isSessionActivelyRunning(indexed) || isSessionWaitingApproval(indexed),
       approval:
         tab.kind === 'agent' &&
         tab.sessionId === selectedSessionId &&

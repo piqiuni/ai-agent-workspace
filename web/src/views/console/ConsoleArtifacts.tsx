@@ -180,6 +180,7 @@ export function ConsoleArtifacts(props: ConsoleArtifactsProps) {
           {activeOrchestrationTab === 'swarm' ? (
             <LazyPanel
               key="orchestration-swarm"
+              cacheKey="orchestration-swarm"
               label={t('swarm.panel.title')}
               onClose={() => setArtifactOpen(false)}
               load={() =>
@@ -203,6 +204,7 @@ export function ConsoleArtifacts(props: ConsoleArtifactsProps) {
           ) : (
             <LazyPanel
               key="orchestration-worker"
+              cacheKey="orchestration-worker"
               label={t('worker.title')}
               onClose={() => setArtifactOpen(false)}
               load={() =>
@@ -224,6 +226,8 @@ export function ConsoleArtifacts(props: ConsoleArtifactsProps) {
         </div>
       ) : panelMode === 'preview' ? (
         <LazyPanel
+          key="inspector-preview"
+          cacheKey="inspector-preview"
           label={t('console.title.servicePreview')}
           onClose={() => setArtifactOpen(false)}
           load={() =>
@@ -245,6 +249,8 @@ export function ConsoleArtifacts(props: ConsoleArtifactsProps) {
         />
       ) : panelMode === 'terminal' ? (
         <LazyPanel
+          key="inspector-terminal"
+          cacheKey="inspector-terminal"
           label={t('console.terminal.title')}
           onClose={() => setArtifactOpen(false)}
           load={() =>
@@ -272,6 +278,8 @@ export function ConsoleArtifacts(props: ConsoleArtifactsProps) {
         />
       ) : session ? (
         <LazyPanel
+          key="inspector-artifact"
+          cacheKey="inspector-artifact"
           label={t('console.action.openArtifact')}
           onClose={() => setArtifactOpen(false)}
           load={() =>

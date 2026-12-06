@@ -88,15 +88,18 @@ export function ArtifactPanel({
     };
   }, [preview, hostId, session?.cwd]);
 
+  const safeStructure = Array.isArray(structure) ? structure : [];
+  const safeApprovals = Array.isArray(approvals) ? approvals : [];
   const media: MediaRef[] = [];
   const fileDiffs = new Map<string, string>();
   const seenMedia = new Set<string>();
 
-  for (const turn of structure) {
-    for (const itemId of turn.itemIds) {
-      const item = store.getItem(itemId);
+  for (const turn of safeStructure) {
+    const itemIds = Array.isArray(turn?.itemIds) ? turn.itemIds : [];
+    for (const itemId of itemIds) {
+      const item = store?.getItem?.(itemId);
       if (!item) continue;
-      const normalized = item.type.toLowerCase().replace(/[_\s-]/g, '');
+      const normalized = String(item.type ?? '').toLowerCase().replace(/[_\s-]/g, '');
       if (normalized === 'filechange') {
         for (const file of readFileChanges(item)) {
           const previous = fileDiffs.get(file.path);
@@ -115,7 +118,7 @@ export function ArtifactPanel({
   }
 
   const files = [...fileDiffs].map(([path, diff]) => ({ path, diff }));
-  const count = approvals.length + media.length + files.length;
+  const count = safeApprovals.length + media.length + files.length;
 
   return (
     <aside className="artifact-panel" aria-label={t('console.artifact.title')}>
@@ -216,10 +219,10 @@ export function ArtifactPanel({
           <EmptyState>{t('console.artifact.empty')}</EmptyState>
         ) : (
           <>
-            {approvals.length > 0 ? (
+            {safeApprovals.length > 0 ? (
               <section className="artifact-section">
                 <h3 className="artifact-section-title">{t('console.artifact.approvals')}</h3>
-                {approvals.map((approval) => (
+                {safeApprovals.map((approval) => (
                   <ApprovalRow
                     key={approval.approvalId}
                     approval={approval}

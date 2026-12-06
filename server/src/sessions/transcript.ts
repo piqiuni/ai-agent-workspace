@@ -104,7 +104,34 @@ export function normalizeEpoch(value: unknown): number | null {
 }
 
 export function normalizeStatus(value: unknown): SessionStatus {
-  const text = JSON.stringify(value ?? "").toLowerCase();
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>;
+    const discriminant =
+      typeof record.type === "string"
+        ? record.type
+        : typeof record.status === "string"
+          ? record.status
+          : typeof record.state === "string"
+            ? record.state
+            : "";
+    if (discriminant) {
+      const normalized = discriminant.trim().toLowerCase();
+      if (/^(idle|notloaded|not_loaded|completed|done|stopped)$/.test(normalized)) {
+        return "idle";
+      }
+      if (/wait|approval|pending/.test(normalized)) return "waiting";
+      if (/error|fail/.test(normalized)) return "error";
+      if (/active|running|inprogress|in_progress/.test(normalized)) {
+        const flags = Array.isArray(record.activeFlags)
+          ? record.activeFlags.map((flag) => String(flag).toLowerCase())
+          : [];
+        if (flags.some((flag) => /wait|approval|pending/.test(flag))) return "waiting";
+        return "running";
+      }
+      return "unknown";
+    }
+  }
+  const text = typeof value === "string" ? value.toLowerCase() : JSON.stringify(value ?? "").toLowerCase();
   if (/wait|approval|pending/.test(text)) return "waiting";
   if (/error|fail/.test(text)) return "error";
   if (/active|running|inprogress/.test(text)) return "running";

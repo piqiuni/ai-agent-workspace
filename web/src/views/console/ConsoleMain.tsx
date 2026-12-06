@@ -12,8 +12,13 @@ import {
   type MediaRef,
   type ServiceInfo,
   type SessionSummary,
+  type Workspace,
 } from '../../lib/api';
-import type { LiveSessionSpeedSample } from '../../lib/sessionUsage';
+import {
+  resolveLatestOutputMetrics,
+  type LiveSessionSpeedSample,
+} from '../../lib/sessionUsage';
+import type { DraftSessionState } from '../../lib/draftSession';
 import type {
   ClaudeTerminalReadiness,
 } from '../../lib/claudeTerminalReadiness';
@@ -21,7 +26,9 @@ import type { TerminalDraftHandoff } from '../../lib/terminalHandoff';
 import { TranscriptStore, type TurnView } from '../../lib/transcriptStore';
 import type { WorkspaceTab, WorkspaceTabKind } from '../../lib/workspaceTabs';
 import { Composer } from '../../components/Composer';
+import { DraftSessionView } from '../../components/DraftSessionView';
 import { LazyPanel } from '../../components/LazyPanel';
+import { SessionUsageMetrics } from '../../components/SessionUsageMetrics';
 import { SwarmStatusBanner } from '../../components/swarm/SwarmStatusBanner';
 import { Transcript } from '../../components/Transcript';
 import { Spinner } from '../../components/ui';
@@ -100,6 +107,10 @@ export interface ConsoleMainProps {
   continueReadonlyBusy?: boolean;
   continueReadonlyError?: string;
   onContinueReadonlyInSovrel?: (contextSummary: string) => void;
+  draftSession?: DraftSessionState | null;
+  workspaces?: Workspace[];
+  onChangeDraft?: (next: DraftSessionState) => void;
+  onDraftSessionCreated?: (hostId: string, session: SessionSummary) => void;
 }
 
 export function ConsoleMain(props: ConsoleMainProps) {
@@ -163,6 +174,10 @@ export function ConsoleMain(props: ConsoleMainProps) {
     continueReadonlyBusy = false,
     continueReadonlyError = '',
     onContinueReadonlyInSovrel,
+    draftSession = null,
+    workspaces = [],
+    onChangeDraft,
+    onDraftSessionCreated,
   } = props;
 
   const [externalBusyNotice, setExternalBusyNotice] = useState<{
@@ -201,6 +216,22 @@ export function ConsoleMain(props: ConsoleMainProps) {
   const interactionMode = sessionInteractionMode(selectedSessionId, effectiveSession);
   const readonlyMirror = interactionMode === 'paseo-mirror';
   const externalBusy = interactionMode === 'external-busy';
+  const latestMetrics = resolveLatestOutputMetrics({
+    usage: acpUsage,
+    turns: structure,
+    liveSpeed,
+    running,
+  });
+  const hasUsageBar = Boolean(
+    !draftSession &&
+      activeTabKind === 'agent' &&
+      (acpUsage ||
+        latestMetrics.inputTokens !== null ||
+        latestMetrics.outputTokens !== null ||
+        latestMetrics.cacheHitRate !== null ||
+        latestMetrics.tokensPerSecond !== null ||
+        latestMetrics.durationMs !== null),
+  );
 
   useEffect(() => {
     if (!running || !selectedHostId || !selectedSessionId || activeTabKind !== 'agent') {
@@ -240,6 +271,18 @@ export function ConsoleMain(props: ConsoleMainProps) {
       if (timer !== null) window.clearTimeout(timer);
     };
   }, [running, selectedHostId, selectedSessionId, activeTabKind]);
+
+  if (draftSession && onChangeDraft && onDraftSessionCreated) {
+    return (
+      <DraftSessionView
+        draft={draftSession}
+        hosts={hosts}
+        workspaces={workspaces}
+        onChangeDraft={onChangeDraft}
+        onSessionCreated={onDraftSessionCreated}
+      />
+    );
+  }
 
   return (
     <>
@@ -335,6 +378,8 @@ export function ConsoleMain(props: ConsoleMainProps) {
             </section>
           ) : (
             <LazyPanel
+              key="onboarding-card"
+              cacheKey="onboarding-card"
               label={t('console.start.workspaceOverview')}
               load={() =>
                 import('../../components/WorkspaceOnboardingCard').then(
@@ -443,6 +488,8 @@ export function ConsoleMain(props: ConsoleMainProps) {
           ) : null}
           {showActivity && !selectedClaude && !readonlyMirror ? (
             <LazyPanel
+              key="codex-observer"
+              cacheKey="codex-observer"
               label={t('console.action.showActivity')}
               load={() =>
                 import('../../components/CodexObserverPanel').then((module) => ({
@@ -470,6 +517,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
             onOpenFile={openLocalFile}
             onOpenMedia={openMedia}
             onOpenSwarm={onOpenSwarm}
+            latestUsage={acpUsage}
             hasServerOlder={hasServerOlder}
             loadingOlderHistory={loadingOlderHistory}
             onLoadServerHistory={onLoadServerHistory}
@@ -489,40 +537,26 @@ export function ConsoleMain(props: ConsoleMainProps) {
         />
       ) : null}
 
-      {(provider === 'agy' || provider === 'codex') &&
-        activeTabKind === 'agent' &&
-        acpUsage ? (
+      {hasUsageBar ? (
         <div
           className="acp-usage"
           role="status"
           aria-label={
             provider === 'agy'
               ? t('console.acp.status')
-              : t('console.acp.codexStatus')
+              : provider === 'claude-code'
+                ? t('console.acp.claudeStatus')
+                : t('console.acp.codexStatus')
           }
         >
           <div className="acp-usage__inner">
-            <LazyPanel
-              label={
-                provider === 'agy'
-                  ? t('console.acp.status')
-                  : t('console.acp.codexStatus')
-              }
-              load={() =>
-                import('../../components/SessionUsageMetrics').then((module) => ({
-                  default: module.SessionUsageMetrics,
-                }))
-              }
-              render={(SessionUsageMetrics) => (
-                <SessionUsageMetrics
-                  usage={acpUsage}
-                  turns={structure}
-                  liveSpeed={liveSpeed}
-                  running={running}
-                />
-              )}
+            <SessionUsageMetrics
+              usage={acpUsage}
+              turns={structure}
+              liveSpeed={liveSpeed}
+              running={running}
             />
-            {acpUsage.cost ? (
+            {acpUsage?.cost ? (
               <span className="acp-usage__metric">
                 {t('console.acp.cost', {
                   amount: acpUsage.cost.amount,
@@ -585,6 +619,8 @@ export function ConsoleMain(props: ConsoleMainProps) {
         />
       ) : selectedClaude && activeTabKind === 'agent' ? (
         <LazyPanel
+          key="claude-notice"
+          cacheKey="claude-notice"
           label={t('console.claude.checkingCapability')}
           load={() =>
             import('./ClaudeComposerNotice').then((module) => ({
