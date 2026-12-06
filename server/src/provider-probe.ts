@@ -19,7 +19,7 @@ import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-connection.js
 import { resolveProviderBinary } from "./providerBinaries.js";
 import { classifySshFailure, sshFailureMessage } from "./sshFailure.js";
 
-export const PROVIDER_PROBE_TTL_MS = 60_000;
+export const PROVIDER_PROBE_TTL_MS = 10 * 60_000;
 const PROBE_TIMEOUT_MS = 8_000;
 const AUTH_PROBE_TIMEOUT_MS = 5_000;
 const PROBE_CONNECT_TIMEOUT_SECONDS = 5;

@@ -159,6 +159,9 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
     );
   }, [options.sessionsLoaded, options.sessions, workspaces]);
 
+  const latestStoreRef = useRef(store);
+  latestStoreRef.current = store;
+
   // Debounce persistence to v2 storage. Hold off writing while waiting for a
   // deferred v1 migration so we never prematurely freeze tabs into __ungrouped__.
   useEffect(() => {
@@ -170,6 +173,22 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
     );
     return () => window.clearTimeout(timer);
   }, [userId, store]);
+
+  // Flush the latest open tabs immediately on app/window close so restarts
+  // never lose tabs opened right before exit.
+  useEffect(() => {
+    if (!userId || typeof window === 'undefined') return;
+    const flush = () => {
+      if (pendingV1Ref.current && !userInteractedRef.current) return;
+      saveWorkspaceTabsStore(userId, latestStoreRef.current);
+    };
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flush);
+    };
+  }, [userId]);
 
   const activeWorkspaceKey = store.activeWorkspaceKey;
   const state = useMemo(

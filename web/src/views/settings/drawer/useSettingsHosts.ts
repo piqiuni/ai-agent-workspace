@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   api,
   type Host,
@@ -8,9 +8,10 @@ import {
 } from '../../../lib/api';
 import {
   batchItems,
-  environmentCounts,
+  environmentDetailedCounts,
   telemetryTargets,
 } from '../../../lib/environmentsSummary';
+import { formatProviderRefreshFeedback, localizeHostError } from '../../../lib/hostErrorLocale';
 import {
   overlayHosts,
   reconcileHostOverlay,
@@ -20,6 +21,8 @@ import {
 import { providerAuthTargets } from '../../../lib/providerAuth';
 import type { Translator } from '../../../i18n/store';
 import { messageOf } from './helpers';
+
+const TELEMETRY_AUTO_REFRESH_MS = 12_000;
 
 export function useSettingsHosts({
   hosts,
@@ -40,13 +43,17 @@ export function useSettingsHosts({
   const [probeBusyId, setProbeBusyId] = useState<string | null>(null);
   const [providerAuth, setProviderAuth] = useState<HostProviderAuthMatrix | null>(null);
   const [providerAuthBusy, setProviderAuthBusy] = useState(false);
+  const [providerAuthBusyTarget, setProviderAuthBusyTarget] = useState<string | null>(null);
+  const [providerAuthFeedback, setProviderAuthFeedback] = useState('');
   const [providerAuthError, setProviderAuthError] = useState('');
   // Probe and toggle results replace the prop snapshot they were based on.
   const [hostOverlay, setHostOverlay] = useState<HostOverlay>({});
   // A later sample supersedes an older one; stale batches never overwrite rows.
   const resourceRun = useRef(0);
   const displayHosts = overlayHosts(hosts, hostOverlay);
-  const hostCounts = environmentCounts(displayHosts);
+  const displayHostsRef = useRef(displayHosts);
+  displayHostsRef.current = displayHosts;
+  const hostCounts = environmentDetailedCounts(displayHosts, telemetry);
 
   // A parent revision wins over a probe result recorded against older props.
   useEffect(() => {
@@ -55,6 +62,9 @@ export function useSettingsHosts({
 
   // Passive read: this loads the Gateway's cached CLI results and never asks a
   // Host to run anything. Refresh is a separate, explicit action.
+  const hostRevisionKey = hosts
+    .map((host) => `${host.id}:${host.configRevision ?? ''}`)
+    .join(',');
   useEffect(() => {
     let active = true;
     setProviderAuthBusy(true);
@@ -66,7 +76,12 @@ export function useSettingsHosts({
       })
       .catch((cause: unknown) => {
         if (active) {
-          setProviderAuthError(messageOf(cause, t('settings.error.loadProviderAuth')));
+          setProviderAuthError(
+            localizeHostError(
+              messageOf(cause, t('settings.error.loadProviderAuth')),
+              t,
+            ),
+          );
         }
       })
       .finally(() => {
@@ -75,20 +90,70 @@ export function useSettingsHosts({
     return () => {
       active = false;
     };
-  }, [hosts.map((host) => `${host.id}:${host.configRevision ?? ''}`).join(',')]);
+  }, [hostRevisionKey]);
+
+  const sampleResources = useCallback(async () => {
+    const targets = telemetryTargets(displayHostsRef.current);
+    if (targets.length === 0) return;
+    const run = ++resourceRun.current;
+    setSamplingResources(true);
+    try {
+      for (const group of batchItems(targets, 2)) {
+        const results = await Promise.all(
+          group.map(async (id): Promise<[string, HostTelemetry | null]> => {
+            try {
+              return [id, (await api.hostTelemetry(id)).telemetry];
+            } catch {
+              return [id, null];
+            }
+          }),
+        );
+        if (run !== resourceRun.current) return;
+        setTelemetry((known) => {
+          const next = { ...known };
+          for (const [id, sample] of results) next[id] = sample;
+          return next;
+        });
+      }
+    } finally {
+      if (run === resourceRun.current) setSamplingResources(false);
+    }
+  }, []);
+
+  // Auto-sample telemetry on mount and keep it fresh while the drawer is open.
+  useEffect(() => {
+    void sampleResources();
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void sampleResources();
+    }, TELEMETRY_AUTO_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [hostRevisionKey, sampleResources]);
 
   const refreshProviderAuth = async (hostIds?: string[]) => {
     const targets = providerAuthTargets(providerAuth, hostIds);
     if (targets.length === 0 || providerAuthBusy) return;
     setProviderAuthBusy(true);
+    setProviderAuthBusyTarget(hostIds && hostIds.length === 1 ? hostIds[0]! : 'all');
     setProviderAuthError('');
+    setProviderAuthFeedback('');
     try {
       await api.refreshHostProviderAuth(targets);
-      setProviderAuth(await api.hostProviderAuth());
+      const refreshed = await api.hostProviderAuth();
+      setProviderAuth(refreshed);
+      setProviderAuthFeedback(
+        formatProviderRefreshFeedback(refreshed.groups, hostIds, t),
+      );
     } catch (cause) {
-      setProviderAuthError(messageOf(cause, t('settings.error.refreshProviderAuth')));
+      setProviderAuthError(
+        localizeHostError(
+          messageOf(cause, t('settings.error.refreshProviderAuth')),
+          t,
+        ),
+      );
     } finally {
       setProviderAuthBusy(false);
+      setProviderAuthBusyTarget(null);
     }
   };
 
@@ -116,32 +181,6 @@ export function useSettingsHosts({
       setError(messageOf(cause, t('settings.error.updateHost', { name: host.name })));
     } finally {
       setBusy(false);
-    }
-  };
-
-  const sampleResources = async () => {
-    const run = ++resourceRun.current;
-    setSamplingResources(true);
-    try {
-      for (const group of batchItems(telemetryTargets(displayHosts), 2)) {
-        const results = await Promise.all(
-          group.map(async (id): Promise<[string, HostTelemetry | null]> => {
-            try {
-              return [id, (await api.hostTelemetry(id)).telemetry];
-            } catch {
-              return [id, null];
-            }
-          }),
-        );
-        if (run !== resourceRun.current) return;
-        setTelemetry((known) => {
-          const next = { ...known };
-          for (const [id, sample] of results) next[id] = sample;
-          return next;
-        });
-      }
-    } finally {
-      if (run === resourceRun.current) setSamplingResources(false);
     }
   };
 
@@ -183,6 +222,8 @@ export function useSettingsHosts({
     probeBusyId,
     providerAuth,
     providerAuthBusy,
+    providerAuthBusyTarget,
+    providerAuthFeedback,
     providerAuthError,
     sampleResources,
     toggleHost,

@@ -11,7 +11,7 @@ import {
 import type { HostConfig, HostRow } from "./db.js";
 import { agentHasRecentHeartbeat, agentSessionFor } from "./agents.js";
 import { observedConnectionFor } from "./hub.js";
-import { cachedProviderProbe } from "./provider-probe.js";
+import { latestProviderProbe } from "./provider-probe.js";
 import { env } from "./env.js";
 import { parseCodexVersion, resolveGatewayCodexBinary } from "./codexTerminalPrereq.js";
 import { hostConfigSupportsAcp } from "./providers/acp.js";
@@ -203,7 +203,7 @@ export function providerCapabilityDescriptor(host: HostRow, provider: ProviderId
     ...(descriptor.availability === "available"
       ? observeRuntime(host, provider)
       : { runtimeStatus: "unknown" }),
-    probe: cachedProviderProbe(host.userId, host.id, provider),
+    probe: latestProviderProbe(host.userId, host.id, provider),
   };
 }
 

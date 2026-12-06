@@ -645,3 +645,35 @@
   font-size: var(--fs-xs);
   line-height: 1.3;
 }
+
+.settings-section--compact {
+  padding-bottom: 10px;
+}
+
+.settings-agents-inline-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-xs);
+}
+
+.provider-auth-feedback {
+  margin-bottom: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--ok-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--ok-surface);
+  color: var(--ok-text);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+
+.nodes-host-card__hint {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.nodes-host-card__clis {
+  margin-top: 2px;
+}

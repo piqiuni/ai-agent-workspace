@@ -1,6 +1,7 @@
 import { Gauge, HardDrive, MemoryStick } from 'lucide-react';
 import type { HostConfigInventory, HostTelemetry, ProbeResult } from '../../lib/api';
 import { formatRelative, formatTelemetryExpiry } from '../../lib/format';
+import { localizeHostError } from '../../lib/hostErrorLocale';
 import type { Translator } from '../../i18n/store';
 import {
   AVAILABILITY_LABELS,
@@ -35,7 +36,11 @@ export function HostStatusPanels({
                 ? t('dialog.host.reachable')
                 : t('dialog.host.unreachable')}
           </span>
-          <span className="probe-detail">{probe.detail}</span>
+          <span className="probe-detail">
+            {probe.sshReachable && !probe.ok && probe.kind === 'cli-missing'
+              ? t('settings.hosts.degradedHint')
+              : localizeHostError(probe.detail, t)}
+          </span>
           {probe.kind && !probe.disabled ? (
             <span className="meta-chip">{t(PROBE_KIND_LABELS[probe.kind])}</span>
           ) : null}
@@ -186,7 +191,9 @@ export function HostStatusPanels({
               <span className="muted">{formatTelemetryExpiry(telemetry.expiresAt)}</span>
             ) : null}
           </div>
-          {telemetry.error ? <div className="field-error">{telemetry.error}</div> : null}
+          {telemetry.error ? (
+            <div className="field-error">{localizeHostError(telemetry.error, t)}</div>
+          ) : null}
           {telemetry.memory || telemetry.disk || telemetry.cpuPercent !== null ? (
             <div className="telemetry-grid">
               {telemetry.cpuPercent !== null ? (

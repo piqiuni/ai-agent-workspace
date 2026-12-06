@@ -1,8 +1,17 @@
 import type { Host, HostTelemetry, ProbeResult } from './api';
 import { formatBytes } from './format';
+import { localizeHostError } from './hostErrorLocale';
 import type { Translator } from '../i18n/store';
 
 export type EnvironmentTone = 'ok' | 'warn' | 'bad' | 'idle';
+
+export type EffectiveHostStatus =
+  | 'online'
+  | 'degraded'
+  | 'offline'
+  | 'auth-required'
+  | 'unknown'
+  | 'disabled';
 
 export interface EnvironmentCounts {
   total: number;
@@ -12,20 +21,85 @@ export interface EnvironmentCounts {
   disabled: number;
 }
 
-export function environmentCounts(hosts: Host[]): EnvironmentCounts {
+export interface EnvironmentDetailedCounts extends EnvironmentCounts {
+  /** Hosts that are reachable at OS/SSH level but missing Codex CLI. */
+  degraded: number;
+}
+
+function hasReachableTelemetry(telemetry: HostTelemetry | null | undefined): boolean {
+  if (!telemetry) return false;
+  return (
+    telemetry.status === 'fresh' ||
+    (telemetry.status === 'stale' && telemetry.sampledAt !== null)
+  );
+}
+
+/**
+ * Project a Host's user-facing status by separating Host/SSH reachability from
+ * Agent CLI availability:
+ * - An enabled `local` Host is online whenever the Gateway is running on it.
+ * - An enabled `ssh` Host whose SSH telemetry succeeded or whose server
+ *   projection reports `hostReachable` / `cli-missing` is `degraded` (online at
+ *   SSH level, missing Codex CLI) rather than `offline`.
+ */
+export function effectiveHostStatus(
+  host: Host,
+  telemetry?: HostTelemetry | null,
+): EffectiveHostStatus {
+  if (host.enabled === false || host.status === 'disabled') return 'disabled';
+  if (host.status === 'online') return 'online';
+  if (host.kind === 'local') {
+    if (host.status === 'auth-required') return 'auth-required';
+    if (host.errorKind === 'cli-missing' || host.cliStatus === 'missing') {
+      return 'degraded';
+    }
+    return 'online';
+  }
+  if (host.kind === 'ssh') {
+    const sshUp =
+      host.hostReachable === true ||
+      host.errorKind === 'cli-missing' ||
+      hasReachableTelemetry(telemetry);
+    if (sshUp) {
+      return 'degraded';
+    }
+  }
+  return host.status;
+}
+
+export function environmentDetailedCounts(
+  hosts: Host[],
+  telemetryByHost?: Readonly<Record<string, HostTelemetry | null>>,
+): EnvironmentDetailedCounts {
   let online = 0;
+  let degraded = 0;
   let attention = 0;
   let disabled = 0;
   for (const host of hosts) {
-    if (host.enabled === false || host.status === 'disabled') {
+    const status = effectiveHostStatus(host, telemetryByHost?.[host.id]);
+    if (status === 'disabled') {
       disabled += 1;
-    } else if (host.status === 'online') {
+    } else if (status === 'online') {
       online += 1;
+    } else if (status === 'degraded') {
+      online += 1;
+      degraded += 1;
     } else {
       attention += 1;
     }
   }
-  return { total: hosts.length, online, attention, disabled };
+  return { total: hosts.length, online, degraded, attention, disabled };
+}
+
+export function environmentCounts(
+  hosts: Host[],
+  telemetryByHost?: Readonly<Record<string, HostTelemetry | null>>,
+): EnvironmentCounts {
+  const { total, online, attention, disabled } = environmentDetailedCounts(
+    hosts,
+    telemetryByHost,
+  );
+  return { total, online, attention, disabled };
 }
 
 /**
@@ -33,7 +107,7 @@ export function environmentCounts(hosts: Host[]): EnvironmentCounts {
  * rail, so they are reported separately instead of diluting the online ratio.
  */
 export function environmentSummaryLabel(
-  counts: EnvironmentCounts,
+  counts: EnvironmentCounts & { degraded?: number },
   t?: Translator['t'],
 ): string {
   if (counts.total === 0) return t ? t('settings.hosts.summaryZero') : '0';
@@ -48,6 +122,13 @@ export function environmentSummaryLabel(
       ? t('settings.hosts.summaryOnline', { online: counts.online, enabled })
       : `${counts.online}/${enabled} online`,
   ];
+  if (counts.degraded && counts.degraded > 0) {
+    parts.push(
+      t
+        ? t('settings.hosts.summaryDegraded', { count: counts.degraded })
+        : `${counts.degraded} missing CLI`,
+    );
+  }
   if (counts.attention > 0) {
     parts.push(
       t
@@ -63,6 +144,44 @@ export function environmentSummaryLabel(
     );
   }
   return parts.join(' · ');
+}
+
+export function hostStatusLabel(
+  status: EffectiveHostStatus,
+  t: Translator['t'],
+): string {
+  switch (status) {
+    case 'online':
+      return t('settings.hosts.statusOnline');
+    case 'degraded':
+      return t('settings.hosts.statusDegraded');
+    case 'offline':
+      return t('settings.hosts.statusOffline');
+    case 'auth-required':
+      return t('settings.hosts.statusAuthRequired');
+    case 'disabled':
+      return t('settings.hosts.disabled');
+    default:
+      return t('settings.hosts.statusUnknown');
+  }
+}
+
+export function telemetryStatusLabel(
+  status: string,
+  t: Translator['t'],
+): string {
+  switch (status) {
+    case 'fresh':
+      return t('settings.hosts.telemetryFresh');
+    case 'stale':
+      return t('settings.hosts.telemetryStale');
+    case 'offline':
+      return t('settings.hosts.telemetryOffline');
+    case 'error':
+      return t('settings.hosts.telemetryError');
+    default:
+      return t('settings.hosts.telemetryUnknown');
+  }
 }
 
 export interface EnvironmentMetric {
@@ -136,7 +255,8 @@ export function probeSummary(
   t?: Translator['t'],
 ): ProbeSummary | null {
   if (!probe) return null;
-  const detail = probe.detail ?? '';
+  const rawDetail = probe.detail ?? '';
+  const detail = t ? localizeHostError(rawDetail, t) : rawDetail;
   if (probe.disabled) {
     return {
       tone: 'warn',
@@ -146,6 +266,13 @@ export function probeSummary(
   }
   if (probe.ok) {
     return { tone: 'ok', label: t ? t('settings.hosts.probeReachable') : 'Reachable', detail };
+  }
+  if (probe.sshReachable && probe.kind === 'cli-missing') {
+    return {
+      tone: 'warn',
+      label: t ? t('settings.hosts.probeSshCliMissing') : 'SSH reachable · Codex CLI missing',
+      detail: t ? t('settings.hosts.degradedHint') : detail,
+    };
   }
   const fallback = probe.kind ? PROBE_KIND_LABELS[probe.kind] ?? 'Unreachable' : 'Unreachable';
   const label = t ? probeLabel(probe.kind, t) : fallback;
@@ -200,34 +327,56 @@ export interface HostTrouble {
   detail: string;
 }
 
-export function hostTrouble(host: Host, t?: Translator['t']): HostTrouble | null {
+export function hostTrouble(
+  host: Host,
+  t?: Translator['t'],
+  telemetry?: HostTelemetry | null,
+): HostTrouble | null {
   if (host.enabled === false) return null;
-  const detail = (host.error ?? '').trim();
-  if (!detail && !host.errorKind) return null;
+  const effective = effectiveHostStatus(host, telemetry);
+  if (effective === 'degraded' && host.kind === 'ssh') {
+    return {
+      label: t ? t('settings.hosts.probeCliMissing') : 'CLI missing',
+      detail: t
+        ? t('settings.hosts.degradedHint')
+        : 'SSH is connected, but Codex CLI is not installed on this host.',
+    };
+  }
+  const rawDetail = (host.error ?? '').trim();
+  if (!rawDetail && !host.errorKind) return null;
+  const detail = t ? localizeHostError(rawDetail, t) : rawDetail;
+  const label = t
+    ? host.errorKind
+      ? probeLabel(host.errorKind, t)
+      : t('settings.hosts.telemetryError')
+    : host.errorKind === 'host-key'
+      ? 'Host key verification failed'
+      : host.errorKind || 'error';
   return {
-    label:
-      host.errorKind === 'host-key'
-        ? t
-          ? t('settings.hosts.probeHostKey')
-          : 'Host key verification failed'
-        : host.errorKind || 'error',
+    label,
     detail: detail.length > 160 ? `${detail.slice(0, 157)}...` : detail,
   };
 }
 
 /**
  * Enabled hosts whose resources may be sampled. Disabled and known-unreachable
- * hosts stay untouched so the overview never opens a connection just to fail.
+ * hosts stay untouched so the overview never opens a connection just to fail,
+ * while local hosts and SSH hosts reachable at the OS/SSH layer (e.g. only
+ * missing Codex CLI) remain eligible for resource telemetry.
  */
 export function telemetryTargets(hosts: Host[]): string[] {
   return hosts
-    .filter(
-      (host) =>
-        host.enabled !== false &&
-        host.status !== 'disabled' &&
-        host.status !== 'offline' &&
-        host.status !== 'auth-required',
-    )
+    .filter((host) => {
+      if (host.enabled === false || host.status === 'disabled') return false;
+      if (host.kind === 'local' && host.status !== 'auth-required') return true;
+      if (
+        host.kind === 'ssh' &&
+        (host.hostReachable === true || host.errorKind === 'cli-missing')
+      ) {
+        return true;
+      }
+      return host.status !== 'offline' && host.status !== 'auth-required';
+    })
     .map((host) => host.id);
 }
 

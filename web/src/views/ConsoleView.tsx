@@ -269,7 +269,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         summary: t('console.error.sessionRefresh'),
         detail: sessionsLoadError,
       }
-    : summarizeSessionIndexWarnings(indexWarnings, hosts);
+    : summarizeSessionIndexWarnings(indexWarnings, hosts, t);
   const activeTabView = workspaceTabs.activeTab;
   const activeTab = activeTabView?.tab ?? null;
   const activeTabKind = activeTab?.kind ?? null;
@@ -512,10 +512,24 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     />
   );
 
+  const recentResumeSessions = useMemo(() => {
+    const items: Array<{ hostId: string; hostName: string; session: (typeof sessionsByHost extends Map<string, (infer S)[]> ? S : never) }> = [];
+    for (const host of visibleHosts) {
+      for (const entry of sessionsByHost.get(host.id) ?? []) {
+        if (entry.archived === true) continue;
+        items.push({ hostId: host.id, hostName: host.name, session: entry });
+      }
+    }
+    return items
+      .sort((left, right) => (right.session.updatedAt ?? 0) - (left.session.updatedAt ?? 0))
+      .slice(0, 5);
+  }, [visibleHosts, sessionsByHost]);
+
   const consoleMainProps = {
     activeTab, activeTabKind, currentService, hosts, visibleHosts,
     hostsLoading, hostsLoadError, loadHosts, localSetupBusy, setUpLocalHost,
-    logicalProjects, scopeHostName, visibleSessionCount, cliProbe, checkCli,
+    logicalProjects, scopeHostName, visibleSessionCount, cliProbe,
+    recentSessions: recentResumeSessions, onSelectSession: selectSession, checkCli,
     openNewSession, openProjectImport, setHostDialog, closeTab: closeWorkspaceTab,
     selectedHostId, selectedSessionId, session, selectedHost, selectedClaude,
     provider, sessionLoading, hasServerOlder, loadingOlderHistory,

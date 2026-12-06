@@ -179,6 +179,8 @@ export function SettingsDrawer({
     busy,
     providerAuth: hostsState.providerAuth,
     providerAuthBusy: hostsState.providerAuthBusy,
+    providerAuthBusyTarget: hostsState.providerAuthBusyTarget,
+    providerAuthFeedback: hostsState.providerAuthFeedback,
     providerAuthError: hostsState.providerAuthError,
     agents: accountsState.agents,
     agentName: accountsState.agentName,

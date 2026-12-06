@@ -31,11 +31,17 @@ export interface HostInput {
 
 export type HostStatus = 'unknown' | 'online' | 'offline' | 'auth-required' | 'disabled';
 
+export type HostCliStatus = 'ready' | 'missing' | 'unauthenticated' | 'error' | 'unknown';
+
 export interface Host extends HostInput {
   id: string;
   /** Monotonic Hosts.updated_at: changes whenever the stored config changes. */
   configRevision?: number;
   status: HostStatus;
+  /** Whether the underlying host/SSH OS transport is reachable (independent of Codex CLI). */
+  hostReachable?: boolean;
+  /** Readiness of the primary Agent CLI on this host. */
+  cliStatus?: HostCliStatus;
   lastSeenAt: number | null;
   lastAttemptAt?: number | null;
   lastErrorAt?: number | null;
@@ -72,6 +78,8 @@ export interface HostResponse {
 
 export interface ProbeResult {
   ok: boolean;
+  /** True when SSH/local host transport is reachable even if Codex CLI is missing. */
+  sshReachable?: boolean;
   detail: string;
   codexVersion?: string;
   latencyMs?: number;

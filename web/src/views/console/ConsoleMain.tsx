@@ -25,6 +25,7 @@ import { LazyPanel } from '../../components/LazyPanel';
 import { SwarmStatusBanner } from '../../components/swarm/SwarmStatusBanner';
 import { Transcript } from '../../components/Transcript';
 import { Spinner } from '../../components/ui';
+import type { WorkspaceQuickResumeItem } from '../../components/WorkspaceOnboardingCard';
 import { useT } from '../../i18n/store';
 
 export interface ConsoleMainProps {
@@ -42,6 +43,8 @@ export interface ConsoleMainProps {
   scopeHostName: string;
   visibleSessionCount: number;
   cliProbe: { status: 'unknown' | 'ready' | 'missing' | 'checking'; detail: string };
+  recentSessions?: readonly WorkspaceQuickResumeItem[];
+  onSelectSession?: (hostId: string, sessionId: string) => void;
   checkCli: () => Promise<void>;
   openNewSession: (projectId?: string | null) => void;
   openProjectImport: () => void;
@@ -107,6 +110,8 @@ export function ConsoleMain(props: ConsoleMainProps) {
     scopeHostName,
     visibleSessionCount,
     cliProbe,
+    recentSessions = [],
+    onSelectSession,
     checkCli,
     openNewSession,
     openProjectImport,
@@ -298,6 +303,8 @@ export function ConsoleMain(props: ConsoleMainProps) {
                   hostCount={hosts.length}
                   visibleSessionCount={visibleSessionCount}
                   cliProbe={cliProbe}
+                  recentSessions={recentSessions}
+                  onSelectSession={onSelectSession}
                   onCheckCli={() => void checkCli()}
                   onAddHost={() => setHostDialog({ host: null })}
                   onNewSession={() => openNewSession()}
