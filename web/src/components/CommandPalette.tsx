@@ -19,7 +19,11 @@ import {
   loadShortcutPrefs,
   setSendKeyMode,
 } from '../lib/shortcuts';
-import type { ActivityId, ActivityRegistration } from '../views/shell/activityRegistry';
+import {
+  isChatActivityId,
+  type ActivityId,
+  type ActivityRegistration,
+} from '../views/shell/activityRegistry';
 import { useT } from '../i18n/store';
 import '../i18n/settingsCatalogs';
 
@@ -173,8 +177,8 @@ export function CommandPalette({
         title: label,
         subtitle:
           activity.id === activeActivity ? t('settings.palette.currentDomain') : undefined,
-        shortcut: index < 5 ? `Alt+${index + 1}` : undefined,
-        keywords: `domain switch ${activity.id} ${label} 切域`,
+        shortcut: index < 9 ? `Alt+${index + 1}` : undefined,
+        keywords: `domain switch ${activity.id} ${label} 切域${activity.id === 'workspaces' ? ' workspace paseo 工作区对话 工作区' : ''}`,
         run: () => onSelectActivity(activity.id),
       });
     });
@@ -201,7 +205,9 @@ export function CommandPalette({
           .join(' · '),
         keywords: `session ${session.title ?? ''} ${session.cwd ?? ''} ${hostLabel} ${session.provider ?? ''}`,
         run: () => {
-          onSelectActivity('sessions');
+          if (!isChatActivityId(activeActivity)) {
+            onSelectActivity('sessions');
+          }
           onSelectSession(hostId, session.id);
         },
       });

@@ -37,6 +37,10 @@ export interface ConsoleHeaderProps {
   historyMenu?: ReactNode;
   secondaryTabId?: string | null;
   onSplitTab?: (tabId: string) => void;
+  /** Optional custom rail node for mobile drawer (used in Workspace Chat mode). */
+  drawerRailSlot?: ReactNode;
+  /** Optional custom top tab bar (used in Workspace Chat mode). */
+  tabBarSlot?: ReactNode;
   children: ReactNode;
 }
 
@@ -66,6 +70,8 @@ export function ConsoleHeader({
   historyMenu,
   secondaryTabId,
   onSplitTab,
+  drawerRailSlot,
+  tabBarSlot,
   children,
 }: ConsoleHeaderProps) {
   const { t } = useT();
@@ -99,11 +105,13 @@ export function ConsoleHeader({
 
       {drawerOpen ? (
         <div className="drawer-layer" role="presentation">
-          <Rail
-            {...railProps}
-            drawer
-            onCloseDrawer={onCloseDrawer}
-          />
+          {drawerRailSlot ?? (
+            <Rail
+              {...railProps}
+              drawer
+              onCloseDrawer={onCloseDrawer}
+            />
+          )}
         </div>
       ) : null}
 
@@ -118,19 +126,21 @@ export function ConsoleHeader({
           inspectorAvailable={inspectorAvailable}
           sessionActions={sessionActions}
         />
-        <WorkspaceTabBar
-          items={tabItems}
-          activeId={activeTabId}
-          compact={compactHeader}
-          onSelect={onSelectTab}
-          onClose={onCloseTab}
-          onCloseOthers={onCloseOtherTabs}
-          onNewSession={onNewSession}
-          onOpenTerminal={onOpenTerminal}
-          historyMenu={historyMenu}
-          secondaryTabId={secondaryTabId}
-          onSplitTab={onSplitTab}
-        />
+        {tabBarSlot ?? (
+          <WorkspaceTabBar
+            items={tabItems}
+            activeId={activeTabId}
+            compact={compactHeader}
+            onSelect={onSelectTab}
+            onClose={onCloseTab}
+            onCloseOthers={onCloseOtherTabs}
+            onNewSession={onNewSession}
+            onOpenTerminal={onOpenTerminal}
+            historyMenu={historyMenu}
+            secondaryTabId={secondaryTabId}
+            onSplitTab={onSplitTab}
+          />
+        )}
         {children}
       </main>
     </>

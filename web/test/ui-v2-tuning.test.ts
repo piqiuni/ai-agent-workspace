@@ -99,15 +99,17 @@ test('ActivityBar renders Alt+1..4 tooltips, aria-keyshortcuts, and preserves fo
   const orchestrateHtml = tNow('shell.activity.orchestrate').replace(/&/g, '&amp;');
   assert.match(enHtml, /data-activity-id="sessions"[^>]*data-shortcut="Alt\+1"/);
   assert.match(enHtml, /aria-keyshortcuts="Alt\+1"[^>]*title="Sessions \(Alt\+1\)"/);
+  assert.match(enHtml, /data-activity-id="workspaces"[^>]*data-shortcut="Alt\+2"/);
   assert.match(enHtml, /data-activity-id="orchestrate"[^>]*aria-current="page"/);
   assert.match(
     enHtml,
     new RegExp(
-      `aria-keyshortcuts="Alt\\+2"[^>]*title="${orchestrateHtml.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(Alt\\+2\\)"`,
+      `aria-keyshortcuts="Alt\\+3"[^>]*title="${orchestrateHtml.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(Alt\\+3\\)"`,
     ),
   );
-  assert.match(enHtml, /aria-keyshortcuts="Alt\+3"/);
   assert.match(enHtml, /aria-keyshortcuts="Alt\+4"/);
+  assert.match(enHtml, /aria-keyshortcuts="Alt\+5"/);
+  assert.match(enHtml, /aria-keyshortcuts="Alt\+6"/);
   assert.match(enHtml, /data-activity-action="settings"[^>]*title="Settings"/);
   assert.match(enHtml, /data-activity-action="inbox"[^>]*aria-label="Approval inbox \(2\)"/);
 

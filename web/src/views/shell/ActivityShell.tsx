@@ -6,7 +6,11 @@ import { ActivityBar } from './ActivityBar';
 import { GlobalTopBar } from './GlobalTopBar';
 import { MobileMoreSheet } from './MobileMoreSheet';
 import { MobileTabBar } from './MobileTabBar';
-import type { ActivityId, ActivityRegistration } from './activityRegistry';
+import {
+  isChatActivityId,
+  type ActivityId,
+  type ActivityRegistration,
+} from './activityRegistry';
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
   void import('../../styles/components/31-activity-shell.css');
@@ -68,7 +72,7 @@ export function ActivityShell({
   overlays,
 }: ActivityShellProps) {
   const { t } = useT();
-  const isSessions = activeActivity === 'sessions';
+  const isSessions = isChatActivityId(activeActivity);
   const activeEntry = activities.find((entry) => entry.id === activeActivity) ?? null;
   const activeDomainLabel = activeEntry?.labelKey
     ? t(activeEntry.labelKey)

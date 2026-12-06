@@ -1,6 +1,7 @@
 import { useSyncExternalStore, type ReactNode } from 'react';
 import {
   BarChart3,
+  FolderKanban,
   MessageSquare,
   Puzzle,
   Server,
@@ -9,8 +10,11 @@ import {
 } from 'lucide-react';
 import type { MessageKey } from '../../i18n/types';
 
+export type ChatLayoutMode = 'native' | 'workspace';
+
 export type BuiltInActivityId =
   | 'sessions'
+  | 'workspaces'
   | 'orchestrate'
   | 'nodes'
   | 'extensions'
@@ -18,6 +22,7 @@ export type BuiltInActivityId =
 
 export const BUILT_IN_ACTIVITY_IDS: readonly BuiltInActivityId[] = Object.freeze([
   'sessions',
+  'workspaces',
   'orchestrate',
   'nodes',
   'extensions',
@@ -26,6 +31,14 @@ export const BUILT_IN_ACTIVITY_IDS: readonly BuiltInActivityId[] = Object.freeze
 
 export function isBuiltInActivityId(id: string): id is BuiltInActivityId {
   return (BUILT_IN_ACTIVITY_IDS as readonly string[]).includes(id);
+}
+
+export function isChatActivityId(id: ActivityId): boolean {
+  return id === 'sessions' || id === 'workspaces';
+}
+
+export function chatLayoutModeForActivity(id: ActivityId): ChatLayoutMode {
+  return id === 'workspaces' ? 'workspace' : 'native';
 }
 
 export type ActivityId = BuiltInActivityId | (string & {});
@@ -56,6 +69,16 @@ export const BUILT_IN_ACTIVITIES: readonly ActivityRegistration[] = Object.freez
     labelKey: 'shell.activity.sessions',
     shortLabelKey: 'shell.activity.sessionsShort',
     descriptionKey: 'shell.activity.sessionsDesc',
+    builtIn: true,
+    keepAlive: true,
+  },
+  {
+    id: 'workspaces',
+    icon: FolderKanban,
+    order: 15,
+    labelKey: 'shell.activity.workspaces',
+    shortLabelKey: 'shell.activity.workspacesShort',
+    descriptionKey: 'shell.activity.workspacesDesc',
     builtIn: true,
     keepAlive: true,
   },

@@ -373,6 +373,7 @@ export function usePaseoWorkspace({
 
   return {
     allManagedWorkspaces,
+    hostNodes,
     approvalCounts,
     activeWorkspaceNode,
     activeHistoryItems,

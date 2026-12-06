@@ -206,7 +206,7 @@ function digitSlotOf(event: ShortcutKeyInput, maxDomains: number): number | null
   } else if (event.code && /^Digit[1-9]$/.test(event.code)) {
     slot = Number(event.code.slice(5)) - 1;
   }
-  if (slot === null || slot < 0 || slot >= Math.min(maxDomains, 5)) return null;
+  if (slot === null || slot < 0 || slot >= Math.min(maxDomains, 9)) return null;
   return slot;
 }
 
@@ -223,7 +223,7 @@ export function resolveGlobalShortcut(
   const editable = isEditableTarget(event.target);
   const primary = Boolean(event.ctrlKey || event.metaKey);
   const key = event.key.toLowerCase();
-  const domainCount = options.domainCount ?? 5;
+  const domainCount = options.domainCount ?? 6;
 
   // Ctrl+K / Cmd+K opens/toggles Command Palette (unless another blocking dialog owns focus).
   if (primary && !event.altKey && !event.shiftKey && key === 'k') {
