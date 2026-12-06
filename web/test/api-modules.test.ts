@@ -106,7 +106,7 @@ const EXPECTED_METHODS = [
   'hostRecommendations', 'providerCapabilities', 'probeProvider', 'sshConfigHosts',
   'mcpServers', 'upsertMcpServer', 'deleteMcpServer',
   'skills', 'skill', 'upsertSkill', 'deleteSkill',
-  'services', 'createService', 'deleteService',
+  'services', 'serviceStatus', 'createService', 'deleteService',
   'listTasks', 'taskOperations', 'sessionFailures', 'sessionActivity', 'sessions', 'indexedSessions',
   'mentionIndex', 'resolveMention', 'updateSessionState', 'agyConversations',
   'agySession', 'agySend', 'agyInterrupt', 'agySetConfig', 'getAgySwarm', 'session', 'models', 'createSession',
