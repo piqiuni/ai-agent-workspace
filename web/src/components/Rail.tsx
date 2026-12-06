@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Folder,
   ListFilter,
@@ -35,6 +35,7 @@ if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
 }
 
 const COLLAPSED_HOSTS_KEY = 'codex.rail.collapsedHosts';
+const EXPANDED_WORKSPACES_KEY = 'codex.rail.expandedWorkspaces';
 
 function loadCollapsedSet(key: string): Set<string> {
   try {
@@ -91,6 +92,11 @@ export interface RailProps {
   onStatusFilter: (value: SessionStatus | 'all') => void;
   onProjectFilter: (value: string) => void;
   onSelectSession: (hostId: string, sessionId: string) => void;
+  onOpenSessionInNewTab?: (
+    hostId: string,
+    sessionId: string,
+    workspaceKey: string,
+  ) => void;
   onSelectWorkspace?: (node: PaseoWorkspaceNode) => void;
   onManageWorkspace?: (node: PaseoWorkspaceNode) => void;
   onToggleArchive?: (hostId: string, session: SessionSummary, archived: boolean) => void;
@@ -131,6 +137,7 @@ export function Rail({
   onStatusFilter,
   onProjectFilter,
   onSelectSession,
+  onOpenSessionInNewTab,
   onSelectWorkspace,
   onManageWorkspace,
   onNewSession,
@@ -214,10 +221,46 @@ export function Rail({
   const [collapsedHosts, setCollapsedHosts] = useState<Set<string>>(() =>
     loadCollapsedSet(COLLAPSED_HOSTS_KEY),
   );
+  const [expandedWorkspaces, setExpandedWorkspaces] = useState<Set<string>>(() => {
+    const initial = loadCollapsedSet(EXPANDED_WORKSPACES_KEY);
+    if (selectedWorkspaceKey) initial.add(selectedWorkspaceKey);
+    return initial;
+  });
   const [expandedUnmanaged, setExpandedUnmanaged] = useState<Set<string>>(
     () => new Set<string>(),
   );
   const [filtersOpen, setFiltersOpen] = useState(false);
+
+  const lastAutoExpandedRef = useRef<string | null>(selectedWorkspaceKey);
+  useEffect(() => {
+    if (!selectedWorkspaceKey || selectedWorkspaceKey === lastAutoExpandedRef.current) return;
+    lastAutoExpandedRef.current = selectedWorkspaceKey;
+    setExpandedWorkspaces((current) => {
+      if (current.has(selectedWorkspaceKey)) return current;
+      const next = new Set(current);
+      next.add(selectedWorkspaceKey);
+      saveCollapsedSet(EXPANDED_WORKSPACES_KEY, next);
+      return next;
+    });
+  }, [selectedWorkspaceKey]);
+
+  const toggleWorkspace = (workspaceKey: string) => {
+    setExpandedWorkspaces((current) => {
+      const next = toggled(current, workspaceKey);
+      saveCollapsedSet(EXPANDED_WORKSPACES_KEY, next);
+      return next;
+    });
+  };
+
+  const ensureWorkspaceExpanded = (workspaceKey: string) => {
+    setExpandedWorkspaces((current) => {
+      if (current.has(workspaceKey)) return current;
+      const next = new Set(current);
+      next.add(workspaceKey);
+      saveCollapsedSet(EXPANDED_WORKSPACES_KEY, next);
+      return next;
+    });
+  };
 
   const filterCount =
     Number(providerFilter !== 'all') +
@@ -226,6 +269,11 @@ export function Rail({
   const openImport = onImportProjects ?? (() => {});
 
   const handleSelectWorkspace = (node: PaseoWorkspaceNode) => {
+    if (node.workspaceKey === selectedWorkspaceKey) {
+      toggleWorkspace(node.workspaceKey);
+      return;
+    }
+    ensureWorkspaceExpanded(node.workspaceKey);
     if (onSelectWorkspace) {
       onSelectWorkspace(node);
       return;
@@ -453,8 +501,12 @@ export function Rail({
           <PaseoHostTree
             hostNodes={hostNodes}
             selectedWorkspaceKey={selectedWorkspaceKey}
+            selectedHostId={selectedHostId}
+            selectedSessionId={selectedSessionId}
+            unread={unread}
             collapsedHosts={collapsedHosts}
             expandedUnmanaged={expandedUnmanaged}
+            expandedWorkspaces={expandedWorkspaces}
             onToggleHost={(hostId) => {
               const next = toggled(collapsedHosts, hostId);
               setCollapsedHosts(next);
@@ -463,7 +515,10 @@ export function Rail({
             onToggleUnmanaged={(hostId) =>
               setExpandedUnmanaged((current) => toggled(current, hostId))
             }
+            onToggleWorkspace={toggleWorkspace}
             onSelectWorkspace={handleSelectWorkspace}
+            onSelectSession={onSelectSession}
+            onOpenSessionInNewTab={onOpenSessionInNewTab}
             onAddWorkspace={() => openImport()}
             onNewSessionForWorkspace={handleNewSessionForWorkspace}
             onManageWorkspace={onManageWorkspace}

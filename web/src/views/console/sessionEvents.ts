@@ -65,7 +65,7 @@ export function saveReadMap(map: Record<string, number>): void {
 
 export function readSnapshot(
   data: unknown,
-): { session: SessionSummary; turns: Turn[]; usage: AcpUsage | null } | null {
+): { session: SessionSummary; turns: Turn[]; usage: AcpUsage | null; hasOlder: boolean } | null {
   const record = asRecord(data);
   if (!record) return null;
   const session = asRecord(record.session);
@@ -74,6 +74,7 @@ export function readSnapshot(
     session: session as unknown as SessionSummary,
     turns: record.turns.filter(isTurnRecord) as Turn[],
     usage: readUsage(record.usage),
+    hasOlder: record.hasOlder === true,
   };
 }
 

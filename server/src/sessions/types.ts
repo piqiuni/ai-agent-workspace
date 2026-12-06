@@ -72,6 +72,8 @@ export interface TranscriptTurn {
   startedAt: number | null;
   completedAt: number | null;
   durationMs: number | null;
+  outputTokens?: number | null;
+  tokensPerSecond?: number | null;
   items: TranscriptItem[];
   error: string | null;
 }
@@ -89,6 +91,8 @@ export interface SessionReadResult {
   turns: TranscriptTurn[];
   nextCursor: string | null;
   warning: string | null;
+  /** True when earlier turns exist in storage beyond the returned window. */
+  hasOlder?: boolean;
   /** Rollout content revision; SSE uses it to skip unchanged snapshots. */
   version?: string;
   /**
@@ -138,6 +142,12 @@ export interface SessionUsage {
   cacheWriteTokens?: number | null;
   outputTokens?: number | null;
   reasoningTokens?: number | null;
+  /** Output tokens produced by the most recent turn/response. */
+  lastOutputTokens?: number | null;
+  /** Duration in milliseconds of the most recent turn. */
+  lastDurationMs?: number | null;
+  /** Observed generation speed (tokens/sec) for the active or latest turn. */
+  tokensPerSecond?: number | null;
   model?: string | null;
   rateLimits?: CodexRateLimitsSnapshot | null;
 }

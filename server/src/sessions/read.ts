@@ -1,6 +1,9 @@
+import fs from "node:fs";
+import path from "node:path";
 import { withoutHarnessContext } from "../chatProjection.js";
 import { loadRollout } from "../rolloutCache.js";
 import type { HostConnection } from "../rpc/host-connection.js";
+import { resolveLocalCodexHome } from "../usage/collectorCodex.js";
 import {
   cachedSession,
   cachedSummary,
@@ -96,6 +99,51 @@ export async function searchFiles(
   return hits;
 }
 
+const MAX_LOCAL_ROLLOUT_WALK_DEPTH = 4;
+const MAX_LOCAL_ROLLOUT_SCAN_ENTRIES = 6000;
+
+/** Fallback lookup for local Codex rollout JSONL when `thread/read` omits `path`. */
+export function findLocalRolloutPath(
+  codexHome: string | undefined,
+  threadId: string,
+): string | null {
+  const cleanId = threadId.trim();
+  if (!cleanId || cleanId.includes("/") || cleanId.includes("\\") || cleanId.includes("..")) {
+    return null;
+  }
+  const sessionsRoot = path.join(resolveLocalCodexHome(codexHome), "sessions");
+  if (!fs.existsSync(sessionsRoot)) return null;
+  const targetSuffix = `${cleanId}.jsonl`.toLowerCase();
+  let scanned = 0;
+  const walk = (dir: string, depth: number): string | null => {
+    if (depth > MAX_LOCAL_ROLLOUT_WALK_DEPTH || scanned >= MAX_LOCAL_ROLLOUT_SCAN_ENTRIES) {
+      return null;
+    }
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return null;
+    }
+    // Scan newest date folders first (YYYY/MM/DD lexicographically descending).
+    entries.sort((left, right) => right.name.localeCompare(left.name));
+    for (const entry of entries) {
+      scanned += 1;
+      if (scanned > MAX_LOCAL_ROLLOUT_SCAN_ENTRIES) return null;
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isFile() && entry.name.toLowerCase().endsWith(targetSuffix)) {
+        return fullPath;
+      }
+      if (entry.isDirectory()) {
+        const hit = walk(fullPath, depth + 1);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  };
+  return walk(sessionsRoot, 0);
+}
+
 export async function readSession(
   connection: HostConnection,
   hostId: string,
@@ -109,13 +157,17 @@ export async function readSession(
   } = {},
 ): Promise<SessionReadResult> {
   const startedAt = Date.now();
+  const limit = Math.min(Math.max(Number(options.turns || 80), 1), 500);
   const cacheKey = `${hostId}:${threadId}`;
   const cached = getSessionCacheEntry(cacheKey);
-  if (!options.fresh && cached && Date.now() - cached.at < (options.live ? 2500 : 60_000)) {
+  if (
+    !options.fresh &&
+    cached &&
+    Date.now() - cached.at < (options.live ? 2500 : 60_000) &&
+    (!cached.value.hasOlder || cached.value.turns.length >= limit)
+  ) {
     return cached.value;
   }
-
-  const limit = Math.min(Math.max(Number(options.turns || 20), 1), 100);
   let warning: string | null = null;
   const suppliedSummary = options.session ?? null;
   const known = suppliedSummary ?? cachedSummary(hostId, threadId);
@@ -161,6 +213,14 @@ export async function readSession(
     }
   }
 
+  if (!rolloutPath && connection.host.config.kind === "local") {
+    const discovered = findLocalRolloutPath(connection.host.config.codexHome, threadId);
+    if (discovered) {
+      rolloutPath = discovered;
+      session.rolloutPath = discovered;
+    }
+  }
+
   // The rollout file is the fastest source: the cache stats it in one hop and
   // parses only appended records, while thread/timeline/list re-scans the
   // whole thread inside the app-server (11s on long threads).
@@ -168,6 +228,7 @@ export async function readSession(
   let source = "empty";
   let version: string | undefined;
   let usage: SessionUsage | null = null;
+  let hasOlder = false;
   if (rolloutPath) {
     try {
       const loaded = await loadRollout(connection, hostId, threadId, rolloutPath, {
@@ -176,6 +237,7 @@ export async function readSession(
       });
       version = loaded.version;
       usage = loaded.usage;
+      hasOlder = loaded.hasOlder || loaded.turns.length > limit;
       if (loaded.running) session.status = "running";
       else if (session.status === "running") session.status = "idle";
       mapped = loaded.turns.slice(-limit).map((turn) => ({
@@ -187,6 +249,12 @@ export async function readSession(
           turn.startedAt && turn.completedAt
             ? Math.max(0, turn.completedAt - turn.startedAt)
             : null,
+        ...(turn.outputTokens !== null && turn.outputTokens > 0
+          ? { outputTokens: turn.outputTokens }
+          : {}),
+        ...(turn.tokensPerSecond !== null && turn.tokensPerSecond > 0
+          ? { tokensPerSecond: turn.tokensPerSecond }
+          : {}),
         items: turn.items,
         error: null,
       }));
@@ -309,6 +377,7 @@ export async function readSession(
     turns: mapped,
     nextCursor: null,
     warning,
+    ...(hasOlder ? { hasOlder: true } : {}),
     version,
     usage,
   };

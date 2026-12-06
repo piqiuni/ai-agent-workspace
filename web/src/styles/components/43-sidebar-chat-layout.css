@@ -1,0 +1,451 @@
+/* Wave 12 (Issue 136): Inline expandable workspace sessions in the left rail,
+   auto-loading transcript history bar, unified centered 880px chat track,
+   local file path Markdown pills, and per-turn / status-bar output speed.
+   Uses theme.css semantic variables exclusively (zero literal colors,
+   zero static color/background transitions for instant theme switching). */
+
+/* 1. Left Rail: Expandable Project / Workspace Tree + Inline Session List */
+.paseo-workspace-node {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.paseo-workspace__chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 24px;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--faint);
+}
+
+.paseo-workspace__chevron:hover,
+.paseo-workspace__chevron:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.paseo-workspace-node .paseo-workspace__main {
+  padding-left: 2px;
+}
+
+.paseo-workspace-sessions {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  margin: 1px 0 4px 12px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line-subtle);
+}
+
+.paseo-workspace-sessions__empty {
+  padding: 4px 8px;
+  color: var(--faint);
+  font-size: var(--fs-xs);
+}
+
+.paseo-session-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  padding: 4px 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  text-align: left;
+}
+
+.paseo-session-row:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.paseo-session-row.is-selected {
+  border-color: var(--accent-border);
+  background: var(--surface-selected);
+  color: var(--text);
+  font-weight: 500;
+  box-shadow: var(--shadow-selected);
+}
+
+.paseo-session-row.is-selected:hover {
+  background: var(--surface-selected-hover);
+}
+
+.paseo-session-row__mark {
+  flex: none;
+}
+
+.paseo-session-row__provider {
+  flex: none;
+  padding: 0 4px;
+  font-size: 9.5px;
+  line-height: 15px;
+}
+
+.paseo-session-row__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.paseo-session-row__unread {
+  flex: none;
+}
+
+.paseo-session-row__time {
+  flex: none;
+  color: var(--faint);
+  font-family: var(--mono-font);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.paseo-workspace-sessions__more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 26px;
+  margin-top: 2px;
+  padding: 3px 8px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  text-align: left;
+}
+
+.paseo-workspace-sessions__more:hover,
+.paseo-workspace-sessions__more:focus-visible {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+/* 2. Unified Centered Conversation Track (880px max, symmetrical 24px gutters) */
+.transcript-body {
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 24px 24px 32px;
+}
+
+.acp-usage {
+  display: block;
+  padding: 0;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.acp-usage__inner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 7px 24px;
+}
+
+.acp-usage__output {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-left: auto;
+}
+
+.acp-usage__output-tokens,
+.acp-usage__speed,
+.acp-usage__duration {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+
+.acp-usage__speed.is-live {
+  border-color: var(--accent-cyan-border);
+  background: var(--accent-cyan-soft);
+  color: var(--accent-strong);
+}
+
+.composer-zone {
+  padding: 10px 0 14px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.composer-track {
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+.composer-track .composer,
+.composer-track .composer-picker,
+.composer-track .pending-list,
+.composer-track .attachment-list,
+.composer-track .citation-list,
+.composer-track .interrupt-confirm,
+.composer-track .composer-error,
+.composer-track .composer-capability-warning,
+.composer-track .composer-handoff {
+  width: 100%;
+  margin-inline: 0;
+}
+
+/* 3. Prominent Top History Action Bar */
+.transcript-window-bar--older {
+  justify-content: center;
+  padding: 8px 12px;
+  margin: 0 0 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+}
+
+.transcript-history-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.transcript-history-btn:hover:not(:disabled),
+.transcript-history-btn:focus-visible:not(:disabled) {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.transcript-history-btn--primary {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.transcript-history-btn--primary:hover:not(:disabled),
+.transcript-history-btn--primary:focus-visible:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--surface-selected);
+  color: var(--accent-strong);
+}
+
+.transcript-history-btn:disabled {
+  opacity: 0.72;
+  cursor: default;
+}
+
+/* 4. Message & Tool Card Alignment and Visual Rhythm */
+.turn {
+  margin: 0 0 22px;
+}
+
+.item-row--user {
+  justify-content: flex-start;
+  margin-bottom: 16px;
+}
+
+.user-message {
+  max-width: min(740px, 92%);
+  padding: 12px 15px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--surface-user-bubble);
+  box-shadow: var(--shadow-bubble), inset 0 1px 0 var(--highlight-top);
+}
+
+.item-row--agent {
+  margin-bottom: 12px;
+  line-height: 1.65;
+}
+
+.item-row--detail {
+  margin-bottom: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.item-row--detail > summary {
+  padding: 6px 10px;
+}
+
+.item-row--detail[open] > summary {
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+
+.item-row--detail .detail-body {
+  padding: 10px 12px;
+}
+
+/* Per-turn output token / speed / duration footer */
+.turn-footer-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-top: 6px;
+  padding-top: 4px;
+  color: var(--faint);
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.turn-footer-meta__item {
+  display: inline-flex;
+  align-items: center;
+}
+
+.turn-footer-meta__item + .turn-footer-meta__item::before {
+  content: "·";
+  margin-right: 12px;
+  color: var(--line-strong);
+}
+
+/* 5. Local File Path Markdown Pill */
+.md-file-link.md-file-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 8px;
+  margin: 0 2px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-family: var(--ui-font);
+  font-size: 0.9em;
+  font-weight: 500;
+  line-height: 1.4;
+  text-decoration: none;
+  vertical-align: baseline;
+  cursor: pointer;
+}
+
+.md-file-link.md-file-pill:hover,
+.md-file-link.md-file-pill:focus-visible {
+  border-color: var(--accent);
+  background: var(--surface-selected);
+  color: var(--accent-strong);
+  text-decoration: none;
+}
+
+.md-file-link.md-file-pill.is-copied {
+  border-color: var(--ok-border);
+  background: var(--ok-surface);
+  color: var(--ok-text);
+}
+
+.md-file-pill__icon {
+  flex: none;
+}
+
+.md-file-pill__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Quick-jump bar stays clear of centered text column */
+.transcript-jump {
+  left: 10px;
+}
+
+@media (max-width: 1080px) {
+  .transcript-jump {
+    display: none;
+  }
+}
+
+@media (max-width: 1023px) and (min-width: 640px) {
+  .transcript-body {
+    padding: 20px 18px 26px;
+  }
+
+  .acp-usage__inner {
+    padding: 7px 18px;
+  }
+
+  .composer-track {
+    padding: 0 18px;
+  }
+}
+
+@media (max-width: 639px) {
+  .transcript-body {
+    padding: 16px 12px 22px;
+  }
+
+  .acp-usage__inner {
+    padding: 6px 12px;
+  }
+
+  .acp-usage__output {
+    margin-left: 0;
+  }
+
+  .composer-zone {
+    padding: 8px 0 calc(8px + env(safe-area-inset-bottom));
+  }
+
+  .composer-track {
+    padding: 0 12px;
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .paseo-session-row {
+    min-height: 36px;
+  }
+
+  .paseo-workspace__chevron {
+    width: 28px;
+    height: 32px;
+  }
+}

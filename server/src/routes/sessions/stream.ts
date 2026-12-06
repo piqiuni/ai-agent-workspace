@@ -4,7 +4,7 @@ import { cachedSummary, mapItem, mapThread, readSession } from "../../sessions.j
 import { connectionFor } from "../../hub.js";
 import { isHarnessContextItem } from "../../chatProjection.js";
 import { BoundedCache } from "../../boundedCache.js";
-import { recordSpeedEvent } from "../../usage/speedTracker.js";
+import { getSessionSpeed, recordSpeedEvent } from "../../usage/speedTracker.js";
 import { hostOr404 } from "./shared.js";
 
 export const sessionStreamRouter = express.Router();
@@ -145,7 +145,7 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
   let failures = 0;
 
   const fullSnapshot = async (
-    turns = 8,
+    turns = 80,
     timelineLimit?: number,
     live = true,
   ): Promise<void> => {
@@ -165,13 +165,23 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
 
     // usage is a side channel: it must not make an unchanged transcript look
     // changed, but a new token_count sample should still reach the UI.
-    recordSpeedEvent({ userId: user.id, hostId, hostName: context.host?.config.name ?? hostId, provider: threadId.startsWith("claude:") ? "claude-code" : "codex", sessionId: threadId, model: result.usage?.model ?? result.session.model, cumulativeOutputTokens: result.usage?.outputTokens ?? null, cumulativeTotalTokens: result.usage?.totalTokens ?? null, active: result.session.status === "running" });
+    const providerId = threadId.startsWith("claude:") ? "claude-code" : "codex";
+    recordSpeedEvent({ userId: user.id, hostId, hostName: context.host?.config.name ?? hostId, provider: providerId, sessionId: threadId, model: result.usage?.model ?? result.session.model, cumulativeOutputTokens: result.usage?.outputTokens ?? null, cumulativeTotalTokens: result.usage?.totalTokens ?? null, active: result.session.status === "running" });
     if (result.usage) {
-      const usageSignature = JSON.stringify(result.usage);
+      const liveSpeed =
+        result.session.status === "running"
+          ? getSessionSpeed(user.id, hostId, providerId, threadId)
+          : null;
+      const enrichedUsage =
+        liveSpeed && liveSpeed.currentTps > 0
+          ? { ...result.usage, tokensPerSecond: liveSpeed.currentTps }
+          : result.usage;
+      const usageSignature = JSON.stringify(enrichedUsage);
       if (usageSignature !== lastUsageSignature) {
         lastUsageSignature = usageSignature;
-        send("usage", result.usage);
+        send("usage", enrichedUsage);
       }
+      result.usage = enrichedUsage;
     }
 
     // One stat is enough to know nothing changed: skip the snapshot signature
@@ -233,7 +243,7 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
     }
   }
   try {
-    await fullSnapshot(8);
+    await fullSnapshot(80);
   } catch (error) {
     send("warning", { message: (error as Error).message });
   }

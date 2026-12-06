@@ -401,6 +401,7 @@ export function Composer({
         setTemplatesOpen(false);
       }}
     >
+      <div className="composer-track">
       {pending.length > 0 ? (
         <div className="pending-list">
           {pending.map((message) => (
@@ -632,6 +633,7 @@ export function Composer({
         sessionModel={sessionModel}
         sessionEffort={sessionEffort}
       />
+      </div>
     </div>
   );
 }

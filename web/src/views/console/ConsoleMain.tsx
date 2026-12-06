@@ -1,6 +1,7 @@
-import type { Dispatch, SetStateAction } from 'react';
+import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import { Folder, FolderInput, Monitor } from 'lucide-react';
 import {
+  api,
   type AcpConfigOption,
   type AcpUsage,
   type AgySwarmSnapshot,
@@ -12,6 +13,7 @@ import {
   type ServiceInfo,
   type SessionSummary,
 } from '../../lib/api';
+import type { LiveSessionSpeedSample } from '../../lib/sessionUsage';
 import type {
   ClaudeTerminalReadiness,
 } from '../../lib/claudeTerminalReadiness';
@@ -54,6 +56,9 @@ export interface ConsoleMainProps {
   selectedClaude: boolean;
   provider: 'codex' | 'agy' | 'claude-code';
   sessionLoading: boolean;
+  hasServerOlder?: boolean;
+  loadingOlderHistory?: boolean;
+  onLoadServerHistory?: () => void;
   structure: TurnView[];
   store: TranscriptStore;
   approvals: ApprovalEvent[];
@@ -114,6 +119,9 @@ export function ConsoleMain(props: ConsoleMainProps) {
     selectedClaude,
     provider,
     sessionLoading,
+    hasServerOlder = false,
+    loadingOlderHistory = false,
+    onLoadServerHistory,
     structure,
     store,
     approvals,
@@ -141,6 +149,46 @@ export function ConsoleMain(props: ConsoleMainProps) {
   } = props;
 
   const running = session?.status === 'running';
+  const [liveSpeed, setLiveSpeed] = useState<LiveSessionSpeedSample | null>(null);
+
+  useEffect(() => {
+    if (!running || !selectedHostId || !selectedSessionId || activeTabKind !== 'agent') {
+      setLiveSpeed(null);
+      return;
+    }
+    let cancelled = false;
+    let timer: number | null = null;
+    const poll = async () => {
+      if (cancelled || document.hidden) return;
+      try {
+        const snapshot = await api.usageSpeed();
+        if (cancelled) return;
+        const hit = snapshot.activeSessions.find(
+          (entry) =>
+            entry.hostId === selectedHostId && entry.sessionId === selectedSessionId,
+        );
+        setLiveSpeed(
+          hit
+            ? {
+                active: hit.active,
+                currentTps: hit.currentTps,
+                outputTokens60s: hit.outputTokens60s,
+              }
+            : null,
+        );
+      } catch {
+        /* best-effort live speed indicator */
+      }
+      if (!cancelled) {
+        timer = window.setTimeout(() => void poll(), 3_000);
+      }
+    };
+    void poll();
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [running, selectedHostId, selectedSessionId, activeTabKind]);
 
   return (
     <>
@@ -366,6 +414,9 @@ export function ConsoleMain(props: ConsoleMainProps) {
             onOpenFile={openLocalFile}
             onOpenMedia={openMedia}
             onOpenSwarm={onOpenSwarm}
+            hasServerOlder={hasServerOlder}
+            loadingOlderHistory={loadingOlderHistory}
+            onLoadServerHistory={onLoadServerHistory}
           />
         </>
       )}
@@ -394,57 +445,64 @@ export function ConsoleMain(props: ConsoleMainProps) {
               : t('console.acp.codexStatus')
           }
         >
-          <LazyPanel
-            label={
-              provider === 'agy'
-                ? t('console.acp.status')
-                : t('console.acp.codexStatus')
-            }
-            load={() =>
-              import('../../components/SessionUsageMetrics').then((module) => ({
-                default: module.SessionUsageMetrics,
-              }))
-            }
-            render={(SessionUsageMetrics) => (
-              <SessionUsageMetrics usage={acpUsage} />
-            )}
-          />
-          {acpUsage.cost ? (
-            <span className="acp-usage__metric">
-              {t('console.acp.cost', {
-                amount: acpUsage.cost.amount,
-                currency: acpUsage.cost.currency,
-              })}
-            </span>
-          ) : null}
-          {provider === 'agy'
-            ? acpConfigOptions
-                .filter(
-                  (option) =>
-                    option.type === 'select' &&
-                    ['thought_level', 'model', 'speed', 'model_config'].includes(
-                      option.category ?? '',
-                    ),
-                )
-                .map((option) => (
-                  <label className="acp-usage__config" key={option.id}>
-                    <span>{option.name}</span>
-                    <select
-                      value={String(option.currentValue)}
-                      disabled={acpConfigBusy}
-                      onChange={(event) =>
-                        void updateAcpConfig(option.id, event.target.value)
-                      }
-                    >
-                      {(option.options ?? []).map((entry) => (
-                        <option value={entry.value} key={entry.value}>
-                          {entry.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ))
-            : null}
+          <div className="acp-usage__inner">
+            <LazyPanel
+              label={
+                provider === 'agy'
+                  ? t('console.acp.status')
+                  : t('console.acp.codexStatus')
+              }
+              load={() =>
+                import('../../components/SessionUsageMetrics').then((module) => ({
+                  default: module.SessionUsageMetrics,
+                }))
+              }
+              render={(SessionUsageMetrics) => (
+                <SessionUsageMetrics
+                  usage={acpUsage}
+                  turns={structure}
+                  liveSpeed={liveSpeed}
+                  running={running}
+                />
+              )}
+            />
+            {acpUsage.cost ? (
+              <span className="acp-usage__metric">
+                {t('console.acp.cost', {
+                  amount: acpUsage.cost.amount,
+                  currency: acpUsage.cost.currency,
+                })}
+              </span>
+            ) : null}
+            {provider === 'agy'
+              ? acpConfigOptions
+                  .filter(
+                    (option) =>
+                      option.type === 'select' &&
+                      ['thought_level', 'model', 'speed', 'model_config'].includes(
+                        option.category ?? '',
+                      ),
+                  )
+                  .map((option) => (
+                    <label className="acp-usage__config" key={option.id}>
+                      <span>{option.name}</span>
+                      <select
+                        value={String(option.currentValue)}
+                        disabled={acpConfigBusy}
+                        onChange={(event) =>
+                          void updateAcpConfig(option.id, event.target.value)
+                        }
+                      >
+                        {(option.options ?? []).map((entry) => (
+                          <option value={entry.value} key={entry.value}>
+                            {entry.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ))
+              : null}
+          </div>
         </div>
       ) : null}
 

@@ -78,6 +78,9 @@ export interface SecondarySplitSessionState {
   swarmEvent: AgySwarmUpdateEvent | null;
   swarmSnapshot: AgySwarmSnapshot | null;
   sessionLoading: boolean;
+  hasServerOlder: boolean;
+  loadingOlderHistory: boolean;
+  loadFullHistory: () => Promise<void>;
   approvalBusyId: string | null;
   decideApproval: (
     approval: ApprovalEvent,
@@ -188,6 +191,9 @@ export function useSecondarySplitSession({
     swarmEvent: stream.swarmEvent,
     swarmSnapshot: stream.swarmSnapshot,
     sessionLoading: stream.sessionLoading,
+    hasServerOlder: stream.hasServerOlder,
+    loadingOlderHistory: stream.loadingOlderHistory,
+    loadFullHistory: stream.loadFullHistory,
     approvalBusyId,
     decideApproval,
   };
@@ -310,6 +316,11 @@ export function SecondarySplitPane({
       onOpenFile={openLocalFile}
       onOpenMedia={openMedia}
       onOpenSwarm={onOpenSwarm}
+      hasServerOlder={secondary.hasServerOlder}
+      loadingOlderHistory={secondary.loadingOlderHistory}
+      onLoadServerHistory={() => {
+        void secondary.loadFullHistory();
+      }}
     />
   );
 }
