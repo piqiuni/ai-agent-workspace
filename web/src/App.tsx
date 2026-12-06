@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { api, ApiError, type User } from './lib/api';
 import { ConsoleView } from './views/ConsoleView';
+import { DesktopContextMenuHost } from './components/ContextMenu';
 import { PwaUpdateBanner } from './components/PwaUpdateBanner';
 import { IconButton, Spinner } from './components/ui';
 import { applyFontPreset, loadFontPreset } from './lib/prefs';
@@ -219,6 +220,7 @@ export default function App() {
         </Suspense>
       ) : null}
       <PwaUpdateBanner />
+      <DesktopContextMenuHost />
     </>
   );
 }

@@ -31,6 +31,7 @@ export interface ConsoleHeaderProps {
   compactHeader: boolean;
   onSelectTab: (id: string) => void;
   onCloseTab: (id: string) => void;
+  onCloseOtherTabs?: (keepId: string) => void;
   onNewSession: () => void;
   onOpenTerminal: () => void;
   historyMenu?: ReactNode;
@@ -59,6 +60,7 @@ export function ConsoleHeader({
   compactHeader,
   onSelectTab,
   onCloseTab,
+  onCloseOtherTabs,
   onNewSession,
   onOpenTerminal,
   historyMenu,
@@ -122,6 +124,7 @@ export function ConsoleHeader({
           compact={compactHeader}
           onSelect={onSelectTab}
           onClose={onCloseTab}
+          onCloseOthers={onCloseOtherTabs}
           onNewSession={onNewSession}
           onOpenTerminal={onOpenTerminal}
           historyMenu={historyMenu}

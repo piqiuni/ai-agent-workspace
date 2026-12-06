@@ -448,6 +448,20 @@ export interface TauriDesktopBridgeOptions {
   window?: DesktopWindowController;
   /** Optional origin override for unit tests; defaults to `window.location.origin`. */
   origin?: string | null;
+  /** Optional browser window override for fallback behavior in unit tests. */
+  browserWindow?: Window;
+}
+
+export function isAllowedExternalUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.length > 4096) return false;
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -497,11 +511,20 @@ export function createTauriDesktopBridge(
     },
   };
 
+  const browserFallback = createBrowserDesktopBridge(options?.browserWindow);
+
   return {
-    ...createBrowserDesktopBridge(),
+    ...browserFallback,
     hasNativeShell: true,
     window: options?.window ?? createTauriWindowController(),
     secretBundle,
+    openExternal(url) {
+      const trimmed = url.trim();
+      if (!isAllowedExternalUrl(trimmed)) return;
+      void invoke('open_external_url', { url: trimmed }).catch(() => {
+        browserFallback.openExternal(trimmed);
+      });
+    },
     async gatewayStatus() {
       try {
         return await invoke<GatewayStatus>('gateway_status');

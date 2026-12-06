@@ -10,6 +10,12 @@ import {
   X,
 } from 'lucide-react';
 import type { WorkspaceTabKind } from '../lib/workspaceTabs';
+import {
+  SOVREL_CONTEXT_MENU_EVENT,
+  type ContextMenuCustomEventDetail,
+  type ContextMenuItem,
+} from '../lib/contextMenu';
+import { desktopBridge } from '../lib/desktop';
 import { IconButton } from './ui';
 import { useT, type Translator } from '../i18n/store';
 
@@ -33,6 +39,7 @@ export interface WorkspaceTabBarProps {
   compact: boolean;
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
+  onCloseOthers?: (keepId: string) => void;
   onNewSession: () => void;
   onOpenTerminal: () => void;
   /** Optional right-aligned history / archived sessions dropdown slot. */
@@ -67,6 +74,7 @@ export function WorkspaceTabBar({
   compact,
   onSelect,
   onClose,
+  onCloseOthers,
   onNewSession,
   onOpenTerminal,
   historyMenu,
@@ -83,6 +91,64 @@ export function WorkspaceTabBar({
     : t('common.action.openTerminalEmpty');
   const [menuOpen, setMenuOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const navRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav) return;
+    const onContextMenu = (event: Event) => {
+      const detail = (event as CustomEvent<ContextMenuCustomEventDetail>).detail;
+      if (!detail || detail.contextType !== 'workspace-tab' || !detail.contextId) return;
+      const tab = items.find((entry) => entry.id === detail.contextId);
+      if (!tab) return;
+      const canSplit =
+        Boolean(onSplitTab) &&
+        (tab.kind === 'agent' || tab.kind === 'terminal') &&
+        !tab.dormant;
+      const otherIds = items.filter((entry) => entry.id !== tab.id).map((entry) => entry.id);
+      const menuItems: ContextMenuItem[] = [
+        {
+          id: 'tab-close',
+          label: t('common.contextMenu.closeTab'),
+          icon: 'x',
+          onSelect: () => onClose(tab.id),
+        },
+        {
+          id: 'tab-close-others',
+          label: t('common.contextMenu.closeOtherTabs'),
+          icon: 'x',
+          disabled: otherIds.length === 0,
+          onSelect: () => {
+            if (onCloseOthers) {
+              onCloseOthers(tab.id);
+            } else {
+              for (const otherId of otherIds) onClose(otherId);
+            }
+          },
+        },
+      ];
+      if (canSplit && onSplitTab) {
+        menuItems.push({
+          id: 'tab-split',
+          label: t('common.contextMenu.splitTab'),
+          icon: 'columns',
+          onSelect: () => onSplitTab(tab.id),
+        });
+      }
+      menuItems.push(
+        { kind: 'separator', id: 'tab-sep' },
+        {
+          id: 'tab-copy-title',
+          label: t('common.contextMenu.copyTabTitle'),
+          icon: 'copy',
+          onSelect: () => desktopBridge.copyText(tab.title),
+        },
+      );
+      detail.setItems(menuItems);
+    };
+    nav.addEventListener(SOVREL_CONTEXT_MENU_EVENT, onContextMenu);
+    return () => nav.removeEventListener(SOVREL_CONTEXT_MENU_EVENT, onContextMenu);
+  }, [items, onClose, onCloseOthers, onSplitTab, t]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -106,7 +172,11 @@ export function WorkspaceTabBar({
 
   if (compact) {
     return (
-      <nav className="workspace-tabs workspace-tabs--compact" aria-label={t('common.label.workspaceTabs')}>
+      <nav
+        ref={navRef}
+        className="workspace-tabs workspace-tabs--compact"
+        aria-label={t('common.label.workspaceTabs')}
+      >
         <button
           type="button"
           ref={triggerRef}
@@ -144,6 +214,9 @@ export function WorkspaceTabBar({
                   className={`workspace-tab-menu__row${
                     item.id === activeId ? ' is-active' : ''
                   }${item.dormant ? ' is-dormant' : ''}`}
+                  data-context-type="workspace-tab"
+                  data-context-id={item.id}
+                  data-context-label={item.title}
                 >
                   <button
                     type="button"
@@ -199,7 +272,7 @@ export function WorkspaceTabBar({
   }
 
   return (
-    <nav className="workspace-tabs" aria-label={t('common.label.workspaceTabs')}>
+    <nav ref={navRef} className="workspace-tabs" aria-label={t('common.label.workspaceTabs')}>
       <div className="workspace-tabs__scroll" role="tablist">
         {items.length === 0 ? (
           <span className="workspace-tabs__empty">{t('workspace.tabs.empty')}</span>
@@ -219,6 +292,9 @@ export function WorkspaceTabBar({
                 }${item.dormant ? ' is-dormant' : ''}`}
                 data-tab-kind={item.kind}
                 data-split-secondary={isSecondary ? 'true' : undefined}
+                data-context-type="workspace-tab"
+                data-context-id={item.id}
+                data-context-label={item.title}
               >
                 <button
                   type="button"

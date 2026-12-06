@@ -86,3 +86,51 @@ export function describeServicePreview(
     warnings,
   };
 }
+
+export interface ExternalPreviewTarget {
+  url: string;
+  displayUrl: string;
+  isDirectLocal: boolean;
+}
+
+/**
+ * Resolves the absolute URL to hand to `desktopBridge.openExternal`.
+ * In the native desktop shell, external browsers do not share WebView2 Hub
+ * session cookies, so local Hosts open directly via `http://127.0.0.1:<port>/`
+ * unless a dedicated tokenized service hostname is configured.
+ */
+export function resolveExternalPreviewTarget(
+  service: ServiceInfo,
+  host: Host | null,
+  origin: string,
+  hasNativeShell: boolean,
+): ExternalPreviewTarget {
+  const preview = describeServicePreview(service, host);
+  if (!preview.navigable || !preview.previewUrl) {
+    return { url: '', displayUrl: '', isDirectLocal: false };
+  }
+  if (preview.mode === 'hostname') {
+    return {
+      url: preview.previewUrl,
+      displayUrl: preview.displayUrl || preview.previewUrl,
+      isDirectLocal: false,
+    };
+  }
+  if (hasNativeShell && host?.kind === 'local') {
+    const direct = service.directUrl || `http://127.0.0.1:${service.port}/`;
+    return {
+      url: direct,
+      displayUrl: direct,
+      isDirectLocal: true,
+    };
+  }
+  const resolved = new URL(preview.previewUrl, origin).toString();
+  const display = preview.displayUrl
+    ? new URL(preview.displayUrl, origin).toString()
+    : resolved;
+  return {
+    url: resolved,
+    displayUrl: display,
+    isDirectLocal: false,
+  };
+}

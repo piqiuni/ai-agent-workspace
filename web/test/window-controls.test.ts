@@ -247,25 +247,79 @@ test('WindowControlsView buttons invoke callbacks and block double-click bubblin
   assert.equal(buttons.length, 3);
 
   let stoppedCount = 0;
+  let mouseDownStoppedCount = 0;
   const fakeEvent = {
     stopPropagation() {
       stoppedCount += 1;
+    },
+  } as unknown as MouseEvent<HTMLButtonElement>;
+  const fakeMouseDown = {
+    stopPropagation() {
+      mouseDownStoppedCount += 1;
     },
   } as unknown as MouseEvent<HTMLButtonElement>;
 
   for (const button of buttons) {
     const props = button.props as {
       'data-tauri-drag-region': string;
+      onMouseDown: (event: MouseEvent<HTMLButtonElement>) => void;
       onClick: () => void;
       onDoubleClick: (event: MouseEvent<HTMLButtonElement>) => void;
     };
     assert.equal(props['data-tauri-drag-region'], 'false');
+    props.onMouseDown(fakeMouseDown);
     props.onClick();
     props.onDoubleClick(fakeEvent);
   }
 
   assert.deepEqual(clicked, ['minimize', 'maximize', 'close']);
   assert.equal(stoppedCount, 3);
+  assert.equal(mouseDownStoppedCount, 3);
+});
+
+test('createTauriDesktopBridge.openExternal invokes open_external_url for http/https and falls back on error', async () => {
+  const invoked: Array<{ command: string; args?: Record<string, unknown> }> = [];
+  const fallbackOpened: string[] = [];
+  let shouldReject = false;
+
+  const invoke: InvokeCommand = async <T>(command: string, args?: Record<string, unknown>) => {
+    invoked.push({ command, args });
+    if (shouldReject) {
+      throw new Error('invoke rejected');
+    }
+    return undefined as T;
+  };
+
+  const mockBrowserWindow = {
+    localStorage: {
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {},
+    },
+    navigator: { clipboard: { writeText: async () => {} } },
+    open: (url: string) => {
+      fallbackOpened.push(url);
+      return null;
+    },
+  } as unknown as Window;
+
+  const bridge = createTauriDesktopBridge(invoke, { browserWindow: mockBrowserWindow });
+  bridge.openExternal('http://127.0.0.1:3000/');
+  bridge.openExternal('https://example.com/path?a=1');
+  bridge.openExternal('javascript:alert(1)');
+  bridge.openExternal('file:///C:/Windows/win.ini');
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  assert.deepEqual(invoked, [
+    { command: 'open_external_url', args: { url: 'http://127.0.0.1:3000/' } },
+    { command: 'open_external_url', args: { url: 'https://example.com/path?a=1' } },
+  ]);
+  assert.deepEqual(fallbackOpened, []);
+
+  shouldReject = true;
+  bridge.openExternal('http://127.0.0.1:8060/svc/demo/');
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(fallbackOpened, ['http://127.0.0.1:8060/svc/demo/']);
 });
 
 test('bindWindowMaximizedState and toggleWindowMaximizedState keep maximized state synchronized', async () => {
@@ -336,23 +390,45 @@ test('30-window-chrome.css uses only theme CSS variables and Tauri config keeps 
   assert.equal(tauriConf.app?.windows?.[0]?.decorations, false);
   assert.equal(tauriConf.app?.windows?.[0]?.shadow, true);
 
-  const capabilities = JSON.parse(
-    fs.readFileSync(path.join(repoRoot, 'src-tauri', 'capabilities', 'default.json'), 'utf8'),
-  );
-  const permissions: string[] = capabilities.permissions ?? [];
-  for (const required of [
-    'core:window:allow-minimize',
-    'core:window:allow-toggle-maximize',
-    'core:window:allow-close',
-    'core:window:allow-is-maximized',
-    'core:window:allow-start-dragging',
-  ]) {
-    assert.ok(permissions.includes(required), `missing required permission ${required}`);
+  for (const capabilityFile of ['default.json', 'gateway-remote.json']) {
+    const capabilities = JSON.parse(
+      fs.readFileSync(
+        path.join(repoRoot, 'src-tauri', 'capabilities', capabilityFile),
+        'utf8',
+      ),
+    );
+    const permissions: string[] = capabilities.permissions ?? [];
+    for (const required of [
+      'core:window:allow-minimize',
+      'core:window:allow-maximize',
+      'core:window:allow-unmaximize',
+      'core:window:allow-toggle-maximize',
+      'core:window:allow-internal-toggle-maximize',
+      'core:window:allow-close',
+      'core:window:allow-is-maximized',
+      'core:window:allow-start-dragging',
+      'allow-desktop-bridge',
+    ]) {
+      assert.ok(
+        permissions.includes(required),
+        `${capabilityFile} missing required permission ${required}`,
+      );
+    }
+    assert.equal(
+      permissions.includes('core:window:allow-destroy'),
+      false,
+      `${capabilityFile}: close button must never bypass CloseRequested tray hiding via destroy`,
+    );
   }
-  assert.equal(
-    permissions.includes('core:window:allow-destroy'),
-    false,
-    'close button must never bypass CloseRequested tray hiding via destroy',
+
+  const desktopBridgeToml = fs.readFileSync(
+    path.join(repoRoot, 'src-tauri', 'permissions', 'desktop-bridge.toml'),
+    'utf8',
+  );
+  assert.match(
+    desktopBridgeToml,
+    /"open_external_url"/,
+    'desktop-bridge.toml must allow open_external_url',
   );
 });
 

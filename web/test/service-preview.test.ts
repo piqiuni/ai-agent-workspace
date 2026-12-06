@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { Host, ServiceInfo } from "../src/lib/api";
-import { describeServicePreview } from "../src/lib/servicePreview";
+import {
+  describeServicePreview,
+  resolveExternalPreviewTarget,
+} from "../src/lib/servicePreview";
 
 function host(overrides: Partial<Host> = {}): Host {
   return {
@@ -106,4 +109,50 @@ test("invalid hostname and path-prefix URLs are not navigable", () => {
 
   const wrongPath = describeServicePreview(service({ url: "/elsewhere/" }), host());
   assert.equal(wrongPath.navigable, false);
+});
+
+test("resolveExternalPreviewTarget opens loopback directly in native shell for local hosts", () => {
+  const nativeLocal = resolveExternalPreviewTarget(
+    service({ port: 3000 }),
+    host({ kind: "local" }),
+    "http://127.0.0.1:8060",
+    true,
+  );
+  assert.deepEqual(nativeLocal, {
+    url: "http://127.0.0.1:3000/",
+    displayUrl: "http://127.0.0.1:3000/",
+    isDirectLocal: true,
+  });
+
+  const browserLocal = resolveExternalPreviewTarget(
+    service({ port: 3000 }),
+    host({ kind: "local" }),
+    "http://127.0.0.1:8060",
+    false,
+  );
+  assert.deepEqual(browserLocal, {
+    url: "http://127.0.0.1:8060/svc/service-1/",
+    displayUrl: "http://127.0.0.1:8060/svc/service-1/",
+    isDirectLocal: false,
+  });
+
+  const hosted = resolveExternalPreviewTarget(
+    service({ publicUrl: "https://abc123.example.test/?token=secret" }),
+    host({ kind: "local" }),
+    "http://127.0.0.1:8060",
+    true,
+  );
+  assert.deepEqual(hosted, {
+    url: "https://abc123.example.test/?token=secret",
+    displayUrl: "https://abc123.example.test/",
+    isDirectLocal: false,
+  });
+
+  const disabled = resolveExternalPreviewTarget(
+    service({ port: 3000 }),
+    host({ kind: "local", enabled: false }),
+    "http://127.0.0.1:8060",
+    true,
+  );
+  assert.equal(disabled.url, "");
 });

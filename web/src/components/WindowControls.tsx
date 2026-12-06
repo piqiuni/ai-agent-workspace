@@ -97,6 +97,10 @@ function stopDoubleClickPropagation(event: MouseEvent<HTMLButtonElement>): void 
   event.stopPropagation();
 }
 
+function stopMouseDownPropagation(event: MouseEvent<HTMLButtonElement>): void {
+  event.stopPropagation();
+}
+
 export function WindowControlsView({
   className,
   locale,
@@ -124,6 +128,7 @@ export function WindowControlsView({
         title={labels.minimize}
         data-tauri-drag-region="false"
         data-window-action="minimize"
+        onMouseDown={stopMouseDownPropagation}
         onClick={onMinimize}
         onDoubleClick={stopDoubleClickPropagation}
       >
@@ -148,6 +153,7 @@ export function WindowControlsView({
         data-tauri-drag-region="false"
         data-window-action="maximize"
         data-maximized={maximized ? 'true' : 'false'}
+        onMouseDown={stopMouseDownPropagation}
         onClick={onToggleMaximize}
         onDoubleClick={stopDoubleClickPropagation}
       >
@@ -185,6 +191,7 @@ export function WindowControlsView({
         title={labels.close}
         data-tauri-drag-region="false"
         data-window-action="close"
+        onMouseDown={stopMouseDownPropagation}
         onClick={onClose}
         onDoubleClick={stopDoubleClickPropagation}
       >

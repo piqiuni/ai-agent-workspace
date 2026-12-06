@@ -1,6 +1,11 @@
 use serde::Serialize;
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
 use std::{fmt::Display, fs, path::PathBuf, process::Command};
 use tauri::{AppHandle, Manager};
+use url::Url;
+
+const MAX_EXTERNAL_URL_LEN: usize = 4096;
 
 pub const QUICK_COMPOSE_SHORTCUT_SPEC: &str = "CTRL+SHIFT+SPACE";
 pub const QUICK_COMPOSE_SHORTCUT_LABEL: &str = "Ctrl+Shift+Space";
@@ -118,6 +123,61 @@ fn open_with_system_shell(path: &PathBuf) -> std::io::Result<()> {
     command.arg(path).spawn().map(|_| ())
 }
 
+/// Validates that an external URL uses an explicit `http://` or `https://`
+/// scheme with a valid host and contains no ASCII control characters.
+pub fn validate_external_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("External URL must not be empty".to_string());
+    }
+    if trimmed.len() > MAX_EXTERNAL_URL_LEN {
+        return Err("External URL exceeds maximum allowed length".to_string());
+    }
+    if trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err("External URL contains invalid control characters".to_string());
+    }
+    let parsed = Url::parse(trimmed).map_err(|_| "External URL is malformed".to_string())?;
+    match parsed.scheme() {
+        "http" | "https" => {}
+        scheme => {
+            return Err(format!(
+                "Unsupported URL protocol '{scheme}': only http and https are allowed"
+            ));
+        }
+    }
+    if !parsed.has_host() {
+        return Err("External URL must include a valid host".to_string());
+    }
+    Ok(parsed.into())
+}
+
+/// Opens a validated `http://` or `https://` URL in the user's default system
+/// browser without invoking an intermediate shell interpreter.
+pub fn open_external_url(raw: &str) -> Result<(), String> {
+    let validated = validate_external_url(raw)?;
+    open_url_with_system_browser(&validated)
+        .map_err(|error| format!("Could not launch system browser: {error}"))
+}
+
+fn open_url_with_system_browser(url: &str) -> std::io::Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        let mut command = Command::new("rundll32.exe");
+        command
+            .args(["url.dll,FileProtocolHandler", url])
+            .creation_flags(0x0800_0000);
+        command.spawn().map(|_| ())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open").arg(url).spawn().map(|_| ())
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        Command::new("xdg-open").arg(url).spawn().map(|_| ())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,5 +230,45 @@ mod tests {
         // Stopping or republishing gateway status must not wipe hotkey diagnostics.
         state.stop();
         assert_eq!(state.status().quick_compose_shortcut, Some(conflict));
+    }
+
+    #[test]
+    fn validate_external_url_accepts_http_and_https_loopback_and_public() {
+        assert_eq!(
+            validate_external_url("http://127.0.0.1:3000/").as_deref(),
+            Ok("http://127.0.0.1:3000/")
+        );
+        assert_eq!(
+            validate_external_url("  http://127.0.0.1:8060/svc/abc/?foo=1&bar=2  ").as_deref(),
+            Ok("http://127.0.0.1:8060/svc/abc/?foo=1&bar=2")
+        );
+        assert_eq!(
+            validate_external_url("https://example.com/docs#top").as_deref(),
+            Ok("https://example.com/docs#top")
+        );
+    }
+
+    #[test]
+    fn validate_external_url_rejects_non_http_schemes_and_malformed_inputs() {
+        for rejected in [
+            "",
+            "   ",
+            "file:///C:/Windows/win.ini",
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "ftp://example.com/file.txt",
+            "ms-msdt:/id PCWDiagnostic",
+            "cmd://calc.exe",
+            "http://",
+            "http://127.0.0.1:3000/\r\ncalc.exe",
+            "https://example.com/\0null",
+        ] {
+            assert!(
+                validate_external_url(rejected).is_err(),
+                "expected URL to be rejected: {rejected:?}"
+            );
+        }
+        let oversized = format!("https://example.com/{}", "a".repeat(MAX_EXTERNAL_URL_LEN));
+        assert!(validate_external_url(&oversized).is_err());
     }
 }

@@ -1,0 +1,131 @@
+/* Desktop-grade native replacement context menu.
+   Uses theme.css semantic variables exclusively (zero literal colors). */
+
+.desktop-context-menu {
+  position: fixed;
+  z-index: 1200;
+  min-width: 188px;
+  max-width: min(296px, calc(100vw - 16px));
+  padding: 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface-elevated);
+  color: var(--text);
+  box-shadow: var(--shadow-menu-float);
+  font-family: var(--ui-font);
+  font-size: var(--fs-xs);
+  line-height: 1.3;
+  user-select: none;
+  outline: none;
+  animation: desktop-context-menu-in var(--motion-fast);
+}
+
+.desktop-context-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-xs);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast),
+    border-color var(--motion-fast);
+}
+
+.desktop-context-menu__item:hover:not(:disabled),
+.desktop-context-menu__item.is-active:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.desktop-context-menu__item:focus-visible {
+  border-color: var(--accent-border);
+  background: var(--surface-selected);
+  color: var(--text);
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
+}
+
+.desktop-context-menu__item--danger {
+  color: var(--danger-text);
+}
+
+.desktop-context-menu__item--danger:hover:not(:disabled),
+.desktop-context-menu__item--danger.is-active:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger-text-strong);
+}
+
+.desktop-context-menu__item:disabled {
+  color: var(--disabled-text);
+  opacity: 0.6;
+  cursor: default;
+}
+
+.desktop-context-menu__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--muted);
+}
+
+.desktop-context-menu__item--danger .desktop-context-menu__icon {
+  color: var(--danger-text);
+}
+
+.desktop-context-menu__item:disabled .desktop-context-menu__icon {
+  color: var(--disabled-text);
+}
+
+.desktop-context-menu__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desktop-context-menu__shortcut {
+  flex: none;
+  margin-left: 12px;
+  color: var(--faint);
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+  line-height: 1;
+}
+
+.desktop-context-menu__separator {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line);
+}
+
+@keyframes desktop-context-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desktop-context-menu,
+  .desktop-context-menu__item {
+    animation: none;
+    transition: none;
+  }
+}
