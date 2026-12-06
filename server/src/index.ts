@@ -21,6 +21,7 @@ import {
 import { bootstrapAdmin, authRouter, usersRouter } from "./routes/auth.js";
 import { agentsRouter } from "./routes/agents.js";
 import { hostsRouter } from "./routes/hosts.js";
+import { paseoImportRouter } from "./routes/paseoImport.js";
 import { sshConfigRouter } from "./routes/sshConfig.js";
 import { mediaRouter } from "./routes/media.js";
 import { requestsRouter } from "./routes/requests.js";
@@ -66,6 +67,7 @@ import {
 import { shellTerminalRouter } from "./routes/terminal.js";
 import { closeShellTerminals, handleShellTerminalUpgrade } from "./terminalShell.js";
 import { closeAllAcpSessions } from "./providers/acp.js";
+import { closeAllLocalAgyResumeTurns } from "./providers/agy/localResume.js";
 import { stopDelegationSupervisor } from "./delegationSupervisor.js";
 import { env } from "./env.js";
 import { apiErrorContract, apiErrorHandler } from "./apiErrors.js";
@@ -197,6 +199,7 @@ app.use("/api/auth", authRouter);
 app.use("/api/users", usersRouter);
 app.use("/api/agents", agentsRouter);
 app.use("/api/hosts", hostsRouter);
+app.use("/api/hosts", paseoImportRouter);
 app.use("/api/ssh-config", sshConfigRouter);
 app.use("/api/hosts", sessionsRouter);
 app.use("/api/hosts", claudeTerminalRouter);
@@ -385,6 +388,7 @@ const shutdown = (): void => {
   closeCodexTerminals();
   closeShellTerminals();
   closeAllAcpSessions();
+  closeAllLocalAgyResumeTurns();
   const claudeTerminalsClosed = closeClaudeTerminals();
   for (const client of clients) {
     if (client.readyState === WebSocket.OPEN) {

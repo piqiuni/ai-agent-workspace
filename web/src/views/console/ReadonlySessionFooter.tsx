@@ -1,14 +1,19 @@
 import { useState } from 'react';
-import { Check, Copy, Eye, Sparkles } from 'lucide-react';
+import { Check, Copy, Eye, Radio, Sparkles } from 'lucide-react';
 import type { SessionSummary } from '../../lib/api';
 import { desktopBridge } from '../../lib/desktop';
 import {
   buildReadonlyContinuationContext,
-  readonlyMirrorKind,
+  isPaseoSession,
+  sessionInteractionMode,
 } from '../../lib/readonlySession';
 import type { TranscriptStore, TurnView } from '../../lib/transcriptStore';
 import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
+
+if (typeof window !== 'undefined') {
+  void import('../../styles/components/47-paseo-import-live.css');
+}
 
 export function ReadonlySessionBanner({
   sessionId,
@@ -18,34 +23,112 @@ export function ReadonlySessionBanner({
   session: SessionSummary | null;
 }) {
   const { t } = useT();
-  const kind = readonlyMirrorKind(sessionId, session);
-  if (!kind) return null;
+  const mode = sessionInteractionMode(sessionId, session);
+  if (!mode) return null;
 
-  const badgeLabel =
-    kind === 'paseo'
-      ? t('console.readonly.paseoBadge')
-      : t('console.readonly.agyLocalBadge');
+  const isLiveExternal = mode === 'external-busy';
+  const isDirectLocal = mode === 'agy-local-direct';
+  const isPaseoMirror = mode === 'paseo-mirror';
+  const fromPaseo = !isPaseoMirror && session?.originSource === 'paseo';
+
+  const badgeLabel = isLiveExternal
+    ? t('console.readonly.externalBusyBadge')
+    : isDirectLocal
+      ? t('console.readonly.agyLocalBadge')
+      : t('console.readonly.paseoBadge');
+
+  const hintLabel = isLiveExternal
+    ? t('console.readonly.externalBusyBannerHint')
+    : isDirectLocal
+      ? t('console.readonly.agyLocalBannerHint')
+      : t('console.readonly.paseoBannerHint');
+
   const meta =
-    kind === 'paseo' && session?.paseoProvider
+    isPaseoMirror && session?.paseoProvider
       ? session.paseoProvider
       : session?.model ?? null;
 
+  const variantClass = isLiveExternal
+    ? 'live'
+    : isDirectLocal
+      ? 'direct'
+      : 'paseo';
+
   return (
     <div
-      className={`readonly-session-banner readonly-session-banner--${kind}`}
+      className={`readonly-session-banner readonly-session-banner--${variantClass}`}
       role="status"
-      data-readonly-kind={kind}
+      data-readonly-kind={mode}
     >
       <span className="readonly-session-banner__badge">
-        <Eye size={12} aria-hidden="true" />
+        {isLiveExternal ? (
+          <Radio size={12} aria-hidden="true" className="readonly-session-banner__pulse" />
+        ) : (
+          <Eye size={12} aria-hidden="true" />
+        )}
         <span>{badgeLabel}</span>
       </span>
+      {fromPaseo ? (
+        <span className="readonly-session-banner__origin">
+          {t('console.readonly.originPaseoBadge')}
+        </span>
+      ) : null}
       {meta ? <span className="readonly-session-banner__meta">{meta}</span> : null}
-      <span className="readonly-session-banner__hint">
-        {kind === 'paseo'
-          ? t('console.readonly.paseoBannerHint')
-          : t('console.readonly.agyLocalBannerHint')}
-      </span>
+      <span className="readonly-session-banner__hint">{hintLabel}</span>
+    </div>
+  );
+}
+
+export function ExternalBusyFooter({
+  session,
+  structure,
+  store,
+  notice,
+}: {
+  session: SessionSummary | null;
+  structure: readonly TurnView[];
+  store: TranscriptStore;
+  notice?: string;
+}) {
+  const { t } = useT();
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      const summary = buildReadonlyContinuationContext(session, structure, store);
+      await desktopBridge.copyText(summary);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <div
+      className="composer-readonly readonly-session-footer readonly-session-footer--live"
+      role="status"
+      data-readonly-footer="external-busy"
+    >
+      <div className="readonly-session-footer__copy">
+        <span className="composer-readonly-headline">
+          <Radio size={12} aria-hidden="true" className="readonly-session-banner__pulse" />
+          <span>{t('console.readonly.externalBusyBadge')}</span>
+        </span>
+        <span className="composer-readonly-detail">
+          {notice || t('console.readonly.externalBusyDetail')}
+        </span>
+      </div>
+      <div className="readonly-session-footer__actions">
+        <button
+          type="button"
+          className="button button--small composer-readonly-action"
+          onClick={() => void handleCopy()}
+        >
+          {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+          {copied ? t('console.readonly.copiedContext') : t('console.readonly.copyContext')}
+        </button>
+      </div>
     </div>
   );
 }
@@ -69,17 +152,10 @@ export function ReadonlySessionFooter({
 }) {
   const { t } = useT();
   const [copied, setCopied] = useState(false);
-  const kind = readonlyMirrorKind(sessionId, session);
-  if (!kind) return null;
+  if (!isPaseoSession(sessionId, session)) return null;
 
-  const badgeLabel =
-    kind === 'paseo'
-      ? t('console.readonly.paseoBadge')
-      : t('console.readonly.agyLocalBadge');
-  const detailLabel =
-    kind === 'paseo'
-      ? t('console.readonly.paseoDetail')
-      : t('console.readonly.agyLocalDetail');
+  const badgeLabel = t('console.readonly.paseoBadge');
+  const detailLabel = t('console.readonly.paseoDetail');
 
   const handleCopy = async () => {
     try {
@@ -100,8 +176,8 @@ export function ReadonlySessionFooter({
 
   return (
     <div
-      className={`composer-readonly readonly-session-footer readonly-session-footer--${kind}`}
-      data-readonly-footer={kind}
+      className="composer-readonly readonly-session-footer readonly-session-footer--paseo"
+      data-readonly-footer="paseo"
     >
       <div className="readonly-session-footer__copy">
         <span className="composer-readonly-headline">{badgeLabel}</span>

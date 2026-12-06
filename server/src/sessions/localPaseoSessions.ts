@@ -36,6 +36,8 @@ const SAFE_AGENT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,127}$/;
 export interface LocalPaseoSessionSummary extends SessionSummary {
   provider: ProviderId;
   paseoProvider: string;
+  underlyingProvider: ProviderId;
+  underlyingSessionId: string | null;
   agentId: string;
   nativeId: string;
   source: "paseo";
@@ -91,6 +93,53 @@ function mapPaseoStatus(rawStatus: unknown): SessionStatus {
   return "unknown";
 }
 
+function sanitizeUnderlyingSessionId(raw: unknown): string | null {
+  const str = nonEmptyStr(raw);
+  if (!str) return null;
+  if (str.startsWith("plugin:")) {
+    try {
+      const parsed = recordOf(JSON.parse(str.slice("plugin:".length)) as unknown);
+      const nested = recordOf(parsed?.data);
+      return sanitizeUnderlyingSessionId(
+        nested?.sessionId ?? nested?.conversationId ?? nested?.threadId
+          ?? parsed?.sessionId ?? parsed?.conversationId ?? parsed?.threadId,
+      );
+    } catch {
+      return null;
+    }
+  }
+  const stripped = str.replace(/^(?:agy|claude|codex):/i, "").trim();
+  if (!stripped || stripped.includes("..") || !SAFE_AGENT_ID_RE.test(stripped)) return null;
+  return stripped;
+}
+
+export function extractPaseoUnderlyingRef(
+  data: Record<string, unknown>,
+): { underlyingProvider: ProviderId; underlyingSessionId: string | null } {
+  const runtimeInfo = recordOf(data.runtimeInfo);
+  const persistence = recordOf(data.persistence);
+  const persistenceMeta = recordOf(persistence?.metadata);
+  const pluginPersistData = recordOf(recordOf(persistenceMeta?.pluginProviderPersistence)?.data);
+  const { provider: underlyingProvider } = mapPaseoProvider(
+    runtimeInfo?.provider ?? persistence?.provider ?? persistenceMeta?.provider ?? data.provider,
+  );
+  const candidates: unknown[] = [
+    runtimeInfo?.sessionId,
+    persistence?.sessionId,
+    pluginPersistData?.sessionId,
+    pluginPersistData?.conversationId,
+    persistence?.nativeHandle,
+    persistenceMeta?.threadId,
+    persistenceMeta?.sessionId,
+    persistenceMeta?.conversationId,
+  ];
+  for (const candidate of candidates) {
+    const id = sanitizeUnderlyingSessionId(candidate);
+    if (id) return { underlyingProvider, underlyingSessionId: id };
+  }
+  return { underlyingProvider, underlyingSessionId: null };
+}
+
 function parseAgentMetadataFile(filePath: string, fileSize: number, mtimeMs: number): LocalPaseoSessionSummary | null {
   if (fileSize <= 0 || fileSize > MAX_AGENT_JSON_BYTES) return null;
   let data: Record<string, unknown> | null = null;
@@ -101,6 +150,7 @@ function parseAgentMetadataFile(filePath: string, fileSize: number, mtimeMs: num
   if (!agentId || !SAFE_AGENT_ID_RE.test(agentId) || agentId.includes("..")) return null;
 
   const { provider, paseoProvider } = mapPaseoProvider(data.provider);
+  const { underlyingProvider, underlyingSessionId } = extractPaseoUnderlyingRef(data);
   const config = recordOf(data.config);
   const runtimeInfo = recordOf(data.runtimeInfo);
   const persistenceMeta = recordOf(recordOf(data.persistence)?.metadata);
@@ -116,6 +166,8 @@ function parseAgentMetadataFile(filePath: string, fileSize: number, mtimeMs: num
     nativeId: sessionId,
     provider,
     paseoProvider,
+    underlyingProvider,
+    underlyingSessionId,
     title: title.slice(0, 140),
     cwd,
     nativeProjectId: null,
@@ -204,6 +256,29 @@ function scanAllPaseoMetadata(paseoDir: string): LocalPaseoSessionSummary[] {
   return [...found.values()].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
 }
 
+export function listAllLocalPaseoSessions(
+  options: { paseoDir?: string } = {},
+): LocalPaseoSessionSummary[] {
+  return scanAllPaseoMetadata(resolveLocalPaseoDir(options.paseoDir));
+}
+
+export function findLocalPaseoAgentForUnderlying(
+  provider: ProviderId,
+  underlyingSessionId: string,
+  options: { paseoDir?: string } = {},
+): LocalPaseoSessionSummary | null {
+  const normalizedId = underlyingSessionId.replace(/^(?:agy|claude|codex):/i, "").trim();
+  if (!normalizedId) return null;
+  const all = scanAllPaseoMetadata(resolveLocalPaseoDir(options.paseoDir));
+  let matched: LocalPaseoSessionSummary | null = null;
+  for (const entry of all) {
+    if (entry.underlyingProvider === provider && entry.underlyingSessionId === normalizedId) {
+      if (!matched || (entry.updatedAt ?? 0) > (matched.updatedAt ?? 0)) matched = entry;
+    }
+  }
+  return matched;
+}
+
 export function discoverLocalPaseoSessions(
   options: { paseoDir?: string; search?: string | null; limit?: number; providerFilter?: ProviderId | null } = {},
 ): LocalPaseoSessionSummary[] {
@@ -215,7 +290,15 @@ export function discoverLocalPaseoSessions(
     .filter((session) => {
       if (options.providerFilter && session.provider !== options.providerFilter) return false;
       if (!needle) return true;
-      return [session.title, session.cwd ?? "", session.agentId, session.paseoProvider, session.model ?? "", "paseo"]
+      return [
+        session.title,
+        session.cwd ?? "",
+        session.agentId,
+        session.underlyingSessionId ?? "",
+        session.paseoProvider,
+        session.model ?? "",
+        "paseo",
+      ]
         .join(" ")
         .toLowerCase()
         .includes(needle);
@@ -345,7 +428,8 @@ export function readLocalPaseoSessionTranscript(
 
   const session: LocalPaseoSessionSummary = metadata ?? {
     id: `${PASEO_ID_PREFIX}${agentId}`, agentId, nativeId: `${PASEO_ID_PREFIX}${agentId}`,
-    provider: "codex", paseoProvider: "codex", title: `Paseo · ${agentId.slice(0, 8)}`,
+    provider: "codex", paseoProvider: "codex", underlyingProvider: "codex", underlyingSessionId: null,
+    title: `Paseo · ${agentId.slice(0, 8)}`,
     cwd: null, nativeProjectId: null, projectId: null, source: PASEO_SOURCE,
     updatedAt: null, createdAt: null, status: "idle", model: null, reasoningEffort: null,
     preview: null, liveOwner: null, ownership: "linked-readonly", rolloutPath: null,

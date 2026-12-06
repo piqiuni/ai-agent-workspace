@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import '../i18n/dialogCatalogs';
-import { FolderInput, Search, X } from 'lucide-react';
+import { Download, FolderInput, Search, X } from 'lucide-react';
 import {
   api,
   ApiError,
   type Host,
   type LogicalProject,
+  type PaseoImportResult,
   type ProjectInfo,
   type ProjectImportResult,
   type SessionSummary,
-  type Workspace,
 } from '../lib/api';
 import {
   defaultImportSelection,
@@ -22,6 +22,10 @@ import {
 } from '../lib/projectImport';
 import { FieldError, IconButton, Spinner, StatusDot } from '../components/ui';
 import { useT } from '../i18n/store';
+
+if (typeof window !== 'undefined') {
+  void import('../styles/components/47-paseo-import-live.css');
+}
 
 function messageOf(cause: unknown, fallback: string): string {
   if (cause instanceof ApiError) return cause.message;
@@ -78,6 +82,7 @@ export function ProjectImportDialog({
   logicalProjects,
   onClose,
   onImported,
+  onPaseoImported,
   initialGroups,
   initialQuery = '',
 }: {
@@ -85,6 +90,7 @@ export function ProjectImportDialog({
   logicalProjects: LogicalProject[];
   onClose: () => void;
   onImported: (result: ProjectImportResult) => void;
+  onPaseoImported?: (result: PaseoImportResult) => void;
   initialGroups?: ProjectImportHostGroup[];
   initialQuery?: string;
 }) {
@@ -95,7 +101,11 @@ export function ProjectImportDialog({
   );
   const [searchQuery, setSearchQuery] = useState(initialQuery);
   const [loading, setLoading] = useState(!initialGroups);
+  const [reloadTick, setReloadTick] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [paseoBusy, setPaseoBusy] = useState(false);
+  const [paseoMessage, setPaseoMessage] = useState('');
+  const [paseoError, setPaseoError] = useState('');
   const [error, setError] = useState('');
   const [conflicts, setConflicts] = useState<Array<{ hostId: string; cwd: string; reason: string }>>(
     [],
@@ -104,8 +114,43 @@ export function ProjectImportDialog({
   const [targetProjectId, setTargetProjectId] = useState(logicalProjects[0]?.id ?? '');
   const [name, setName] = useState('');
 
+  const localHost = useMemo(
+    () => hosts.find((host) => host.kind === 'local' && host.enabled !== false) ?? null,
+    [hosts],
+  );
+
+  const runPaseoImport = async () => {
+    if (!localHost || paseoBusy) return;
+    setPaseoBusy(true);
+    setPaseoError('');
+    setPaseoMessage('');
+    try {
+      const result = await api.importPaseoHost(localHost.id);
+      if (result.addedWorkspaces > 0 || result.syncedTitles > 0 || result.linkedSessions > 0) {
+        setPaseoMessage(
+          t('dialog.projectImport.paseoSuccess', {
+            added: result.addedWorkspaces,
+            skipped: result.skippedWorkspaces,
+            titles: result.syncedTitles,
+            linked: result.linkedSessions,
+          }),
+        );
+      } else {
+        setPaseoMessage(
+          t('dialog.projectImport.paseoEmpty', { scanned: result.scannedAgents }),
+        );
+      }
+      onPaseoImported?.(result);
+      setReloadTick((tick) => tick + 1);
+    } catch (cause) {
+      setPaseoError(messageOf(cause, t('dialog.projectImport.paseoError')));
+    } finally {
+      setPaseoBusy(false);
+    }
+  };
+
   useEffect(() => {
-    if (initialGroups) return;
+    if (initialGroups && reloadTick === 0) return;
     let active = true;
     setLoading(true);
     setError('');
@@ -177,7 +222,7 @@ export function ProjectImportDialog({
     return () => {
       active = false;
     };
-  }, [hosts, initialGroups, logicalProjects]);
+  }, [hosts, initialGroups, logicalProjects, reloadTick]);
 
   const summary = summarizeImportSelection(groups, selected);
   const candidates = useMemo(() => groups.flatMap((group) => group.candidates), [groups]);
@@ -269,6 +314,45 @@ export function ProjectImportDialog({
         </header>
 
         <div className="dialog-body project-import-body">
+          {localHost ? (
+            <section
+              className="project-import-paseo"
+              data-testid="project-import-paseo"
+              aria-label={t('dialog.projectImport.paseoTitle')}
+            >
+              <div className="project-import-paseo__copy">
+                <strong className="project-import-paseo__title">
+                  {t('dialog.projectImport.paseoTitle')}
+                </strong>
+                <span className="project-import-paseo__detail">
+                  {t('dialog.projectImport.paseoDetail')}
+                </span>
+                {paseoMessage ? (
+                  <span
+                    className="project-import-paseo__status"
+                    role="status"
+                    data-testid="project-import-paseo-status"
+                  >
+                    {paseoMessage}
+                  </span>
+                ) : null}
+                {paseoError ? <FieldError>{paseoError}</FieldError> : null}
+              </div>
+              <button
+                type="button"
+                className="button button--small button--accent"
+                data-testid="project-import-paseo-button"
+                disabled={paseoBusy || busy}
+                onClick={() => void runPaseoImport()}
+              >
+                {paseoBusy ? <Spinner /> : <Download size={12} aria-hidden="true" />}
+                {paseoBusy
+                  ? t('dialog.projectImport.paseoBusy')
+                  : t('dialog.projectImport.paseoAction')}
+              </button>
+            </section>
+          ) : null}
+
           {loading ? (
             <div className="settings-loading">
               <Spinner />

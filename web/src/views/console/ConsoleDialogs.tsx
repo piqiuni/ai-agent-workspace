@@ -373,6 +373,7 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
               logicalProjects={logicalProjects}
               onClose={() => setProjectImportOpen(false)}
               onImported={refreshAfterProjectImport}
+              onPaseoImported={refreshAfterProjectImport}
             />
           )}
         />

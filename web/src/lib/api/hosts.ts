@@ -8,6 +8,7 @@ import type {
   HostResponse,
   HostTelemetryResponse,
   HostsResponse,
+  PaseoImportResult,
   ProbeResult,
   ProviderAuthRefreshSummary,
   ProviderAuthRefreshTarget,
@@ -91,5 +92,13 @@ export const hostsApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ targets }),
     });
+  },
+
+  /** Zero-destructive read-only import of local Paseo workspaces & session titles. */
+  async importPaseoHost(id: string): Promise<PaseoImportResult> {
+    return request<PaseoImportResult>(
+      `/hosts/${encodeURIComponent(id)}/import-paseo`,
+      { method: 'POST' },
+    );
   },
 };

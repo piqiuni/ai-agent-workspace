@@ -1,0 +1,44 @@
+import express, { type Request, type Response } from "express";
+import { requireUser, type AuthenticatedRequest } from "../auth.js";
+import { getHost } from "../db.js";
+import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
+import { importLocalPaseoForHost } from "../sessions/paseoImport.js";
+import { invalidateSessionListCache } from "./sessions.js";
+
+export const paseoImportRouter = express.Router();
+
+/**
+ * Zero-destructive migration helper: reads `~/.paseo/agents/*\/*.json` on a
+ * local Host (strictly read-only), registers missing workspaces in Sovrel,
+ * and associates Paseo custom titles with their canonical native sessions.
+ */
+paseoImportRouter.post("/:id/import-paseo", requireUser, (req: Request, res: Response) => {
+  const user = (req as AuthenticatedRequest).user!;
+  const host = getHost(user.id, String(req.params.id));
+  if (!host) {
+    res.status(404).json({ error: "host not found", code: "not_found" });
+    return;
+  }
+  if (isHostDisabled(host.config)) {
+    res.status(409).json(disabledHostPayload());
+    return;
+  }
+  if (host.config.kind !== "local") {
+    res.status(409).json({
+      error: "Paseo import is only supported for local hosts",
+      code: "conflict",
+    });
+    return;
+  }
+
+  try {
+    const result = importLocalPaseoForHost(user.id, host);
+    invalidateSessionListCache(user.id, host.id);
+    res.json(result);
+  } catch (error) {
+    res.status(500).json({
+      error: (error as Error).message || "Failed to import Paseo data",
+      code: "internal_error",
+    });
+  }
+});

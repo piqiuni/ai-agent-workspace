@@ -26,8 +26,12 @@ import { SwarmStatusBanner } from '../../components/swarm/SwarmStatusBanner';
 import { Transcript } from '../../components/Transcript';
 import { Spinner } from '../../components/ui';
 import type { WorkspaceQuickResumeItem } from '../../components/WorkspaceOnboardingCard';
-import { isReadonlyMirrorSession } from '../../lib/readonlySession';
-import { ReadonlySessionBanner, ReadonlySessionFooter } from './ReadonlySessionFooter';
+import { sessionInteractionMode } from '../../lib/readonlySession';
+import {
+  ExternalBusyFooter,
+  ReadonlySessionBanner,
+  ReadonlySessionFooter,
+} from './ReadonlySessionFooter';
 import { useT } from '../../i18n/store';
 
 export interface ConsoleMainProps {
@@ -161,9 +165,42 @@ export function ConsoleMain(props: ConsoleMainProps) {
     onContinueReadonlyInSovrel,
   } = props;
 
-  const running = session?.status === 'running';
-  const readonlyMirror = isReadonlyMirrorSession(selectedSessionId, session);
+  const [externalBusyNotice, setExternalBusyNotice] = useState<{
+    sessionId: string;
+    message: string;
+  } | null>(null);
   const [liveSpeed, setLiveSpeed] = useState<LiveSessionSpeedSample | null>(null);
+
+  useEffect(() => {
+    setExternalBusyNotice(null);
+  }, [selectedHostId, selectedSessionId]);
+
+  useEffect(() => {
+    if (
+      externalBusyNotice &&
+      session?.status === 'idle' &&
+      session?.externalBusy !== true
+    ) {
+      setExternalBusyNotice(null);
+    }
+  }, [externalBusyNotice, session?.status, session?.externalBusy]);
+
+  const effectiveSession =
+    session &&
+    externalBusyNotice &&
+    externalBusyNotice.sessionId === selectedSessionId
+      ? {
+          ...session,
+          status: 'running' as const,
+          liveOwner: 'external' as const,
+          externalBusy: true,
+        }
+      : session;
+
+  const running = effectiveSession?.status === 'running';
+  const interactionMode = sessionInteractionMode(selectedSessionId, effectiveSession);
+  const readonlyMirror = interactionMode === 'paseo-mirror';
+  const externalBusy = interactionMode === 'external-busy';
 
   useEffect(() => {
     if (!running || !selectedHostId || !selectedSessionId || activeTabKind !== 'agent') {
@@ -401,8 +438,8 @@ export function ConsoleMain(props: ConsoleMainProps) {
         </div>
       ) : (
         <>
-          {readonlyMirror ? (
-            <ReadonlySessionBanner sessionId={selectedSessionId} session={session} />
+          {interactionMode ? (
+            <ReadonlySessionBanner sessionId={selectedSessionId} session={effectiveSession} />
           ) : null}
           {showActivity && !selectedClaude && !readonlyMirror ? (
             <LazyPanel
@@ -528,12 +565,23 @@ export function ConsoleMain(props: ConsoleMainProps) {
       {readonlyMirror && activeTabKind === 'agent' ? (
         <ReadonlySessionFooter
           sessionId={selectedSessionId}
-          session={session}
+          session={effectiveSession}
           structure={structure}
           store={store}
           continueBusy={continueReadonlyBusy}
           continueError={continueReadonlyError}
           onContinueInSovrel={onContinueReadonlyInSovrel}
+        />
+      ) : externalBusy && activeTabKind === 'agent' ? (
+        <ExternalBusyFooter
+          session={effectiveSession}
+          structure={structure}
+          store={store}
+          notice={
+            externalBusyNotice?.sessionId === selectedSessionId
+              ? externalBusyNotice.message
+              : undefined
+          }
         />
       ) : selectedClaude && activeTabKind === 'agent' ? (
         <LazyPanel
@@ -569,10 +617,15 @@ export function ConsoleMain(props: ConsoleMainProps) {
           }
           running={running}
           activeTurnId={activeTurnId}
-          sessionModel={session?.model ?? null}
-          sessionEffort={session?.reasoningEffort ?? null}
-          cwd={session?.cwd ?? null}
+          sessionModel={effectiveSession?.model ?? null}
+          sessionEffort={effectiveSession?.reasoningEffort ?? null}
+          cwd={effectiveSession?.cwd ?? null}
           onNativeTerminalHandoff={onNativeTerminalHandoff}
+          onExternalBusy={(message) => {
+            if (selectedSessionId) {
+              setExternalBusyNotice({ sessionId: selectedSessionId, message });
+            }
+          }}
         />
       ) : null}
     </>

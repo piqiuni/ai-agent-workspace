@@ -25,7 +25,8 @@ import {
 import { discoverClaudeSessions } from "../claude.js";
 import { listAgyConversations, hostSupportsAgy } from "../agy.js";
 import { discoverLocalAgySessions } from "../sessions/localAgySessions.js";
-import { discoverLocalPaseoSessions } from "../sessions/localPaseoSessions.js";
+import { listAllLocalPaseoSessions } from "../sessions/localPaseoSessions.js";
+import { mergePaseoIntoNativeSessions } from "../sessions/paseoMerge.js";
 import {
   acpSessionSummaryForHost,
   hostSupportsAcp,
@@ -342,8 +343,19 @@ async function discoverForHost(
   if (host.config.kind === "local") {
     try {
       const providerSet = new Set<ProviderId>(providers);
-      const paseoSessions = discoverLocalPaseoSessions({ search: query, limit: 200 });
-      for (const session of paseoSessions) {
+      const paseoSessions = listAllLocalPaseoSessions().filter(
+        (entry) => providerSet.has(entry.underlyingProvider) || providerSet.has(entry.provider),
+      );
+      const { mergedNative, unmatchedPaseo } = mergePaseoIntoNativeSessions(
+        sessions,
+        paseoSessions,
+        {
+          getCustomTitle: (entry) => getConversationState(userId, entry.identityKey)?.customTitle ?? null,
+        },
+      );
+      sessions.length = 0;
+      sessions.push(...mergedNative);
+      for (const session of unmatchedPaseo) {
         if (!providerSet.has(session.provider)) continue;
         sessions.push(
           stateOf(

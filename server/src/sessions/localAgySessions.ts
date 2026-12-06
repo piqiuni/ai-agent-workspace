@@ -5,12 +5,8 @@ import { resolveLocalAgyBrainDir } from "../usage/collectorAgy.js";
 import { sanitizeUsageText } from "../usage/pricing.js";
 import {
   type AgySummaryDbRow,
-  attachLocalToolOutput,
-  boundLocalText,
-  buildLocalToolItem,
   isWithinRootPath,
   loadAgySummariesDbMap,
-  MAX_LOCAL_TEXT_CHARS,
   nonEmptyStr,
   nonNegInt,
   parseEpochMs,
@@ -18,18 +14,30 @@ import {
   recordOf,
   unwrapToolArgs,
 } from "./localSessionUtils.js";
-import { TOOL_OUTPUT_LIMIT } from "./toolItems.js";
-import type {
-  SessionReadResult,
-  SessionSummary,
-  SessionUsage,
-  TranscriptItem,
-  TranscriptTurn,
-} from "./types.js";
+import { findLocalPaseoAgentForUnderlying } from "./localPaseoSessions.js";
+import { isPaseoAgentActivelyRunning } from "./paseoMerge.js";
+import {
+  applyLocalAgyTranscriptLine,
+  buildLocalAgyReadResult,
+  cleanAgyUserText,
+  createLocalAgyTranscriptState,
+  extractAgyCwdFromText,
+  extractAgyTitleFromText,
+  isAgyStepOpenTurn,
+  type LocalAgyTranscriptState,
+} from "./localAgyTranscript.js";
+import type { SessionReadResult, SessionSummary } from "./types.js";
 
-export { resolveLocalAgyBrainDir };
+export {
+  applyLocalAgyTranscriptLine,
+  buildLocalAgyReadResult,
+  createLocalAgyTranscriptState,
+  resolveLocalAgyBrainDir,
+  type LocalAgyTranscriptState,
+};
 
 export const LOCAL_AGY_SOURCE = "agy-local";
+export const EXTERNAL_ACTIVE_WINDOW_MS = 10_000;
 
 const MAX_CONVERSATIONS = 400;
 const MAX_SCAN_ENTRIES = 6000;
@@ -37,18 +45,8 @@ const MAX_SUMMARY_SCAN_BYTES = 2 * 1024 * 1024;
 const MAX_TRANSCRIPT_SCAN_BYTES = 16 * 1024 * 1024;
 const MAX_TITLE_CHARS = 100;
 const MAX_PREVIEW_CHARS = 180;
-const RUNNING_MTIME_WINDOW_MS = 15_000;
-
 const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,127}$/;
-const USER_REQUEST_BLOCK_RE = /<USER_REQUEST\s*>([\s\S]*?)<\/USER_REQUEST\s*>/i;
-const STRIP_WRAPPER_BLOCK_RE =
-  /<(SYSTEM_MESSAGE|CONTEXT_SUMMARY|ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|environment_context|system_instruction|instructions|skill|attached_files)\b[^>]*>[\s\S]*?<\/\1>/gi;
-const USER_TAG_RE = /<\/?USER_REQUEST\s*>/gi;
 const SWARM_ASSIGNMENT_RE = /\brecorded on the board as #\d+ for @([a-z0-9][a-z0-9_-]{0,31})\b/i;
-const ACTIVE_WORKSPACE_RE = /Active Workspaces:\s*\r?\n\s*-\s*([^\r\n]+)/i;
-const CMD_WORKING_DIR_RE = /Command Working Directory:\s*([^\r\n]+)/i;
-const WIN_PROJECT_PATH_RE =
-  /([A-Za-z]:\\(?:Projects|ldl|Users\\[^\\]+\\(?:Projects|workspace|work|dev|src))\\[^\\"'`<>|\r\n]+)/i;
 
 export interface LocalAgyTokenUsage {
   inputTokens: number;
@@ -68,6 +66,27 @@ export interface LocalAgySessionSummary extends SessionSummary {
   numSteps: number;
   turnCount: number;
   tokenUsage: LocalAgyTokenUsage;
+  externalBusy: boolean;
+  canDirectResume: true;
+}
+
+export interface ResolvedTranscriptFile {
+  conversationId: string;
+  filePath: string;
+  mtimeMs: number;
+  size: number;
+}
+
+export interface LocalAgyBusyInspection {
+  conversationId: string;
+  filePath: string;
+  mtimeMs: number;
+  size: number;
+  cwd: string | null;
+  hubActive: boolean;
+  externalBusy: boolean;
+  busy: boolean;
+  reason: "hub_active" | "paseo_running" | "transcript_active" | null;
 }
 
 export class LocalAgySessionError extends Error {
@@ -81,30 +100,48 @@ export class LocalAgySessionError extends Error {
   }
 }
 
-interface SummaryCacheEntry { mtimeMs: number; size: number; summary: LocalAgySessionSummary }
-interface ResolvedTranscriptFile { conversationId: string; filePath: string; mtimeMs: number; size: number }
+interface SummaryCacheEntry {
+  mtimeMs: number;
+  size: number;
+  summary: LocalAgySessionSummary;
+  hasOpenTurn: boolean;
+}
 
 const summaryCache = new BoundedCache<string, SummaryCacheEntry>({ maxEntries: 2048 });
+const activeHubTurns = new Set<string>();
+const hubActivityListeners = new Map<string, Set<() => void>>();
 
-function cleanUserText(raw: string): string {
-  const match = raw.match(USER_REQUEST_BLOCK_RE);
-  if (match?.[1]?.trim()) return match[1].trim();
-  return raw.replace(STRIP_WRAPPER_BLOCK_RE, " ").replace(USER_TAG_RE, " ").trim();
+export function isLocalAgyHubTurnActive(conversationId: string): boolean {
+  const bare = conversationId.startsWith("agy:") ? conversationId.slice(4) : conversationId;
+  return activeHubTurns.has(bare);
 }
 
-function extractTitleFromText(raw: string): string | null {
-  const line = cleanUserText(raw)
-    .split(/\r?\n/)
-    .map((entry) => entry.trim())
-    .find((entry) => entry.length > 0 && !entry.startsWith("<"));
-  if (!line) return null;
-  const safe = sanitizeUsageText(line, MAX_TITLE_CHARS);
-  return safe && safe !== "[REDACTED]" && safe !== "[path-redacted]" ? safe : null;
+export function setLocalAgyHubTurnActive(conversationId: string, active: boolean): void {
+  const bare = conversationId.startsWith("agy:") ? conversationId.slice(4) : conversationId;
+  if (active) activeHubTurns.add(bare);
+  else activeHubTurns.delete(bare);
+  const listeners = hubActivityListeners.get(bare);
+  if (listeners) {
+    for (const listener of listeners) {
+      try { listener(); } catch { /* ignore listener errors */ }
+    }
+  }
 }
 
-function extractCwdFromText(text: string): string | null {
-  const match = text.match(ACTIVE_WORKSPACE_RE) ?? text.match(CMD_WORKING_DIR_RE) ?? text.match(WIN_PROJECT_PATH_RE);
-  return match?.[1]?.trim() || null;
+export function subscribeLocalAgyHubActivity(conversationId: string, listener: () => void): () => void {
+  const bare = conversationId.startsWith("agy:") ? conversationId.slice(4) : conversationId;
+  let set = hubActivityListeners.get(bare);
+  if (!set) {
+    set = new Set();
+    hubActivityListeners.set(bare, set);
+  }
+  set.add(listener);
+  return () => {
+    const current = hubActivityListeners.get(bare);
+    if (!current) return;
+    current.delete(listener);
+    if (current.size === 0) hubActivityListeners.delete(bare);
+  };
 }
 
 function resolveTranscriptFile(brainRoot: string, brainRootReal: string, conversationId: string): ResolvedTranscriptFile | null {
@@ -128,7 +165,69 @@ function resolveTranscriptFile(brainRoot: string, brainRootReal: string, convers
   }
 }
 
-function parseLocalAgySummary(file: ResolvedTranscriptFile, dbMeta: AgySummaryDbRow | undefined): LocalAgySessionSummary | null {
+export function resolveLocalAgyTranscriptFile(
+  rawSessionId: string,
+  options: { brainDir?: string } = {},
+): ResolvedTranscriptFile {
+  const conversationId = rawSessionId.startsWith("agy:") ? rawSessionId.slice("agy:".length) : rawSessionId;
+  if (!SAFE_ID_RE.test(conversationId) || conversationId.includes("..")) {
+    throw new LocalAgySessionError("invalid AGY conversation id", 400, "validation_failed");
+  }
+  const brainRoot = resolveLocalAgyBrainDir(options.brainDir);
+  let rootReal: string;
+  try {
+    const stat = fs.lstatSync(brainRoot);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new LocalAgySessionError("AGY conversation not found", 404, "not_found");
+    }
+    rootReal = fs.realpathSync(brainRoot);
+  } catch (error) {
+    if (error instanceof LocalAgySessionError) throw error;
+    throw new LocalAgySessionError("AGY conversation not found", 404, "not_found");
+  }
+  const file = resolveTranscriptFile(brainRoot, rootReal, conversationId);
+  if (!file) throw new LocalAgySessionError("AGY conversation not found", 404, "not_found");
+  return file;
+}
+
+export function evaluateLocalAgyRuntimeActivity(options: {
+  conversationId: string;
+  fileMtimeMs: number;
+  hasOpenTurn: boolean;
+  lastGrowthAt?: number | null;
+  paseoDir?: string;
+  now?: number;
+}): {
+  status: "running" | "idle";
+  liveOwner: "hub" | "external" | null;
+  ownership: "hub-owned" | "native-external";
+  externalBusy: boolean;
+  reason: "hub_active" | "paseo_running" | "transcript_active" | null;
+} {
+  const now = options.now ?? Date.now();
+  if (isLocalAgyHubTurnActive(options.conversationId)) {
+    return { status: "running", liveOwner: "hub", ownership: "hub-owned", externalBusy: false, reason: "hub_active" };
+  }
+  const paseo = findLocalPaseoAgentForUnderlying("agy", options.conversationId, { paseoDir: options.paseoDir });
+  if (isPaseoAgentActivelyRunning(paseo, options.fileMtimeMs, now)) {
+    return { status: "running", liveOwner: "external", ownership: "native-external", externalBusy: true, reason: "paseo_running" };
+  }
+  const recentGrowth =
+    typeof options.lastGrowthAt === "number" &&
+    options.lastGrowthAt > 0 &&
+    now - options.lastGrowthAt < EXTERNAL_ACTIVE_WINDOW_MS;
+  const recentMtime = now - options.fileMtimeMs < EXTERNAL_ACTIVE_WINDOW_MS;
+  if (recentGrowth || (recentMtime && options.hasOpenTurn)) {
+    return { status: "running", liveOwner: "external", ownership: "native-external", externalBusy: true, reason: "transcript_active" };
+  }
+  return { status: "idle", liveOwner: null, ownership: "native-external", externalBusy: false, reason: null };
+}
+
+function parseLocalAgySummary(
+  file: ResolvedTranscriptFile,
+  dbMeta: AgySummaryDbRow | undefined,
+  options: { paseoDir?: string; now?: number } = {},
+): { summary: LocalAgySessionSummary; hasOpenTurn: boolean } | null {
   let explicitTitle: string | null = null;
   let userTitle: string | null = null;
   let swarmLabel: string | null = null;
@@ -140,8 +239,11 @@ function parseLocalAgySummary(file: ResolvedTranscriptFile, dbMeta: AgySummaryDb
   let numSteps = 0;
   let userTurns = 0;
   let modelTurns = 0;
-  let lastStatus = "";
-  const tokenUsage: LocalAgyTokenUsage = { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0 };
+  let hasOpenTurn = false;
+  const tokenUsage: LocalAgyTokenUsage = {
+    inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0,
+    outputTokens: 0, reasoningTokens: 0, totalTokens: 0,
+  };
 
   readJsonlLinesBounded(file.filePath, file.size, MAX_SUMMARY_SCAN_BYTES, (rawLine) => {
     const trimmed = rawLine.trim();
@@ -155,26 +257,26 @@ function parseLocalAgySummary(file: ResolvedTranscriptFile, dbMeta: AgySummaryDb
       createdAt = createdAt === null ? ts : Math.min(createdAt, ts);
       updatedAt = updatedAt === null ? ts : Math.max(updatedAt, ts);
     }
-    if (typeof obj.status === "string") lastStatus = obj.status;
     if (!cwd) {
       cwd = nonEmptyStr(obj.cwd ?? obj.workspace ?? obj.project_path) ??
-        (typeof obj.content === "string" ? extractCwdFromText(obj.content) : null);
+        (typeof obj.content === "string" ? extractAgyCwdFromText(obj.content) : null);
     }
     if (!cwd && Array.isArray(obj.tool_calls)) {
       for (const tc of obj.tool_calls) {
         const args = unwrapToolArgs(recordOf(tc)?.args);
         const candidate = nonEmptyStr(args?.Path ?? args?.CommandLine ?? args?.Cwd);
-        if (candidate) { cwd = extractCwdFromText(candidate); if (cwd) break; }
+        if (candidate) { cwd = extractAgyCwdFromText(candidate); if (cwd) break; }
       }
     }
     const source = typeof obj.source === "string" ? obj.source.toUpperCase() : "";
     const type = typeof obj.type === "string" ? obj.type.toUpperCase() : "";
-    if (!explicitTitle && typeof obj.title === "string") explicitTitle = extractTitleFromText(obj.title);
+    hasOpenTurn = isAgyStepOpenTurn(obj, source, type);
+    if (!explicitTitle && typeof obj.title === "string") explicitTitle = extractAgyTitleFromText(obj.title);
     if (source === "USER_EXPLICIT" || source === "USER" || type === "USER_INPUT") {
       userTurns += 1;
       if (typeof obj.content === "string") {
-        if (!userTitle) userTitle = extractTitleFromText(obj.content);
-        if (!preview) preview = cleanUserText(obj.content).slice(0, MAX_PREVIEW_CHARS);
+        if (!userTitle) userTitle = extractAgyTitleFromText(obj.content);
+        if (!preview) preview = cleanAgyUserText(obj.content).slice(0, MAX_PREVIEW_CHARS);
       }
     } else if (!swarmLabel && (source === "SYSTEM" || type === "SYSTEM_MESSAGE") && typeof obj.content === "string") {
       const m = obj.content.match(SWARM_ASSIGNMENT_RE);
@@ -203,7 +305,13 @@ function parseLocalAgySummary(file: ResolvedTranscriptFile, dbMeta: AgySummaryDb
   });
 
   if (numSteps === 0) return null;
-  const running = Date.now() - file.mtimeMs < RUNNING_MTIME_WINDOW_MS && /active|running|pending/i.test(lastStatus);
+  const activity = evaluateLocalAgyRuntimeActivity({
+    conversationId: file.conversationId,
+    fileMtimeMs: file.mtimeMs,
+    hasOpenTurn,
+    paseoDir: options.paseoDir,
+    now: options.now,
+  });
   const title =
     explicitTitle ||
     userTitle ||
@@ -212,34 +320,39 @@ function parseLocalAgySummary(file: ResolvedTranscriptFile, dbMeta: AgySummaryDb
     `AGY · ${file.conversationId.slice(0, 8)}`;
 
   return {
-    id: `agy:${file.conversationId}`,
-    conversationId: file.conversationId,
-    nativeId: file.conversationId,
-    provider: "agy",
-    title,
-    cwd,
-    nativeProjectId: null,
-    projectId: null,
-    source: LOCAL_AGY_SOURCE,
-    updatedAt: updatedAt ?? file.mtimeMs,
-    createdAt: createdAt ?? file.mtimeMs,
-    status: running ? "running" : "idle",
-    model,
-    reasoningEffort: null,
-    preview: preview || dbMeta?.preview || null,
-    liveOwner: null,
-    ownership: "linked-readonly",
-    rolloutPath: null,
-    archived: false,
-    internal: Boolean(dbMeta?.parentConversationId) || (userTurns === 0 && Boolean(swarmLabel)),
-    numSteps,
-    turnCount: Math.max(userTurns, modelTurns, 1),
-    tokenUsage,
+    hasOpenTurn,
+    summary: {
+      id: `agy:${file.conversationId}`,
+      conversationId: file.conversationId,
+      nativeId: file.conversationId,
+      provider: "agy",
+      title,
+      cwd,
+      nativeProjectId: null,
+      projectId: null,
+      source: LOCAL_AGY_SOURCE,
+      updatedAt: updatedAt ?? file.mtimeMs,
+      createdAt: createdAt ?? file.mtimeMs,
+      status: activity.status,
+      model,
+      reasoningEffort: null,
+      preview: preview || dbMeta?.preview || null,
+      liveOwner: activity.liveOwner,
+      ownership: activity.ownership,
+      externalBusy: activity.externalBusy,
+      canDirectResume: true,
+      rolloutPath: null,
+      archived: false,
+      internal: Boolean(dbMeta?.parentConversationId) || (userTurns === 0 && Boolean(swarmLabel)),
+      numSteps,
+      turnCount: Math.max(userTurns, modelTurns, 1),
+      tokenUsage,
+    },
   };
 }
 
 export function discoverLocalAgySessions(
-  options: { brainDir?: string; search?: string | null; limit?: number; includeInternal?: boolean } = {},
+  options: { brainDir?: string; paseoDir?: string; search?: string | null; limit?: number; includeInternal?: boolean; now?: number } = {},
 ): LocalAgySessionSummary[] {
   const brainRoot = resolveLocalAgyBrainDir(options.brainDir);
   let rootReal: string;
@@ -279,11 +392,35 @@ export function discoverLocalAgySessions(
     const cached = summaryCache.get(cacheKey);
     let summary: LocalAgySessionSummary | null;
     if (cached && cached.mtimeMs === file.mtimeMs && cached.size === file.size) {
-      summary = cached.summary;
+      const activity = evaluateLocalAgyRuntimeActivity({
+        conversationId: file.conversationId,
+        fileMtimeMs: file.mtimeMs,
+        hasOpenTurn: cached.hasOpenTurn,
+        paseoDir: options.paseoDir,
+        now: options.now,
+      });
+      summary = {
+        ...cached.summary,
+        status: activity.status,
+        liveOwner: activity.liveOwner,
+        ownership: activity.ownership,
+        externalBusy: activity.externalBusy,
+      };
     } else {
       try {
-        summary = parseLocalAgySummary(file, dbMetaMap.get(file.conversationId));
-        if (summary) summaryCache.set(cacheKey, { mtimeMs: file.mtimeMs, size: file.size, summary });
+        const parsed = parseLocalAgySummary(file, dbMetaMap.get(file.conversationId), {
+          paseoDir: options.paseoDir,
+          now: options.now,
+        });
+        summary = parsed?.summary ?? null;
+        if (parsed) {
+          summaryCache.set(cacheKey, {
+            mtimeMs: file.mtimeMs,
+            size: file.size,
+            summary: parsed.summary,
+            hasOpenTurn: parsed.hasOpenTurn,
+          });
+        }
       } catch {
         continue;
       }
@@ -300,143 +437,51 @@ export function discoverLocalAgySessions(
   return sessions.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
 }
 
-function buildAgyToolItem(stepIndex: number, callIndex: number, rawCall: Record<string, unknown>): TranscriptItem {
-  const name = nonEmptyStr(rawCall.name) ?? "tool";
-  const args = unwrapToolArgs(rawCall.args ?? rawCall.arguments);
-  const command = nonEmptyStr(args?.CommandLine ?? args?.command ?? args?.cmd);
-  const cwd = nonEmptyStr(args?.Cwd ?? args?.cwd);
-  const callId = nonEmptyStr(rawCall.id ?? rawCall.call_id) ?? `agy-call-${stepIndex}-${callIndex}`;
-  return buildLocalToolItem(`agy-${stepIndex}-tc-${callIndex}`, name, callId, args, command, cwd, name === "run_command" && Boolean(command), rawCall);
-}
-
 export function readLocalAgySessionTranscript(
   rawSessionId: string,
-  options: { brainDir?: string; turns?: number } = {},
-): SessionReadResult {
-  const conversationId = rawSessionId.startsWith("agy:") ? rawSessionId.slice("agy:".length) : rawSessionId;
-  if (!SAFE_ID_RE.test(conversationId) || conversationId.includes("..")) {
-    throw new LocalAgySessionError("invalid AGY conversation id", 400, "validation_failed");
-  }
+  options: { brainDir?: string; paseoDir?: string; turns?: number; now?: number } = {},
+): SessionReadResult & { session: LocalAgySessionSummary } {
+  const file = resolveLocalAgyTranscriptFile(rawSessionId, { brainDir: options.brainDir });
   const brainRoot = resolveLocalAgyBrainDir(options.brainDir);
-  let rootReal: string;
-  try {
-    const stat = fs.lstatSync(brainRoot);
-    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new LocalAgySessionError("AGY conversation not found", 404, "not_found");
-    rootReal = fs.realpathSync(brainRoot);
-  } catch (error) {
-    if (error instanceof LocalAgySessionError) throw error;
-    throw new LocalAgySessionError("AGY conversation not found", 404, "not_found");
-  }
-  const file = resolveTranscriptFile(brainRoot, rootReal, conversationId);
-  if (!file) throw new LocalAgySessionError("AGY conversation not found", 404, "not_found");
-
-  const dbMeta = loadAgySummariesDbMap(brainRoot).get(conversationId);
-  const summary: LocalAgySessionSummary = parseLocalAgySummary(file, dbMeta) ?? {
-    id: `agy:${conversationId}`, conversationId, nativeId: conversationId, provider: "agy", title: `AGY · ${conversationId.slice(0, 8)}`,
-    cwd: dbMeta?.cwd ?? null, nativeProjectId: null, projectId: null, source: LOCAL_AGY_SOURCE, updatedAt: file.mtimeMs, createdAt: file.mtimeMs,
-    status: "idle", model: null, reasoningEffort: null, preview: null, liveOwner: null, ownership: "linked-readonly", rolloutPath: null,
-    archived: false, internal: false, numSteps: 0, turnCount: 0,
-    tokenUsage: { inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0 },
-  };
-
-  const turns: TranscriptTurn[] = [];
-  let currentTurn: TranscriptTurn | null = null;
-  let pendingTools: TranscriptItem[] = [];
-  let toolSteps = 0;
-  let lastTurnInput: number | null = null;
-  let peakInput: number | null = null;
-  let lineSeq = 0;
-
-  const ensureTurn = (stepIndex: number, ts: number | null): TranscriptTurn => {
-    if (currentTurn) return currentTurn;
-    currentTurn = { id: `agy-turn-${turns.length + 1}-${stepIndex}`, status: "completed", startedAt: ts, completedAt: ts, durationMs: null, items: [], error: null };
-    turns.push(currentTurn);
-    return currentTurn;
-  };
-
+  const dbMeta = loadAgySummariesDbMap(brainRoot).get(file.conversationId);
+  const state = createLocalAgyTranscriptState(file.conversationId, dbMeta);
   readJsonlLinesBounded(file.filePath, file.size, MAX_TRANSCRIPT_SCAN_BYTES, (rawLine) => {
-    const trimmed = rawLine.trim();
-    if (!trimmed || trimmed[0] !== "{") return;
-    let obj: Record<string, unknown> | null = null;
-    try { obj = recordOf(JSON.parse(trimmed) as unknown); } catch { return; }
-    if (!obj) return;
-    const stepIndex = typeof obj.step_index === "number" ? obj.step_index : lineSeq;
-    lineSeq += 1;
-    const ts = parseEpochMs(obj.created_at ?? obj.timestamp);
-    const source = typeof obj.source === "string" ? obj.source.toUpperCase() : "";
-    const type = typeof obj.type === "string" ? obj.type.toUpperCase() : "";
-
-    if (source === "USER_EXPLICIT" || source === "USER" || type === "USER_INPUT") {
-      const text = typeof obj.content === "string" ? cleanUserText(obj.content) : "";
-      if (!text) return;
-      pendingTools = [];
-      currentTurn = {
-        id: `agy-turn-${turns.length + 1}-${stepIndex}`, status: "completed", startedAt: ts, completedAt: ts, durationMs: null, error: null,
-        items: [{ id: `agy-${stepIndex}-user`, type: "userMessage", text: boundLocalText(text, MAX_LOCAL_TEXT_CHARS).text, media: [], raw: { id: `agy-${stepIndex}-user`, type: "userMessage", text } }],
-      };
-      turns.push(currentTurn);
-      return;
-    }
-    if (type === "SYSTEM_MESSAGE" && turns.length === 0 && typeof obj.content === "string") {
-      const body = obj.content.match(/<SYSTEM_MESSAGE>([\s\S]*?)<\/SYSTEM_MESSAGE>/i)?.[1]?.trim() ?? "";
-      if (body && !/\[swarm\] new board message #\d+$/i.test(body)) {
-        ensureTurn(stepIndex, ts).items.push({ id: `agy-${stepIndex}-sys`, type: "userMessage", text: boundLocalText(body, MAX_LOCAL_TEXT_CHARS).text, media: [], raw: { id: `agy-${stepIndex}-sys`, type: "userMessage", text: body } });
-      }
-      return;
-    }
-    if (type === "PLANNER_RESPONSE") {
-      const turn = ensureTurn(stepIndex, ts);
-      if (ts !== null) {
-        if (turn.startedAt === null) turn.startedAt = ts;
-        turn.completedAt = ts;
-        turn.durationMs = turn.startedAt !== null ? Math.max(0, ts - turn.startedAt) : null;
-      }
-      const stepContext = nonNegInt(obj.input_tokens ?? obj.inputTokens) + nonNegInt(obj.cache_read_tokens ?? obj.cached_input_tokens);
-      if (stepContext > 0) { lastTurnInput = stepContext; peakInput = peakInput === null ? stepContext : Math.max(peakInput, stepContext); }
-      const thinking = nonEmptyStr(obj.thinking);
-      if (thinking) turn.items.push({ id: `agy-${stepIndex}-reasoning`, type: "reasoning", text: boundLocalText(thinking, MAX_LOCAL_TEXT_CHARS).text, media: [], raw: { id: `agy-${stepIndex}-reasoning`, type: "reasoning", text: thinking } });
-      pendingTools = [];
-      if (Array.isArray(obj.tool_calls)) {
-        for (let i = 0; i < obj.tool_calls.length; i += 1) {
-          const rec = recordOf(obj.tool_calls[i]);
-          if (!rec) continue;
-          const toolItem = buildAgyToolItem(stepIndex, i, rec);
-          turn.items.push(toolItem);
-          pendingTools.push(toolItem);
-          toolSteps += 1;
-        }
-      }
-      const answer = nonEmptyStr(obj.content ?? obj.response);
-      if (answer) turn.items.push({ id: `agy-${stepIndex}-agent`, type: "agentMessage", text: boundLocalText(answer, MAX_LOCAL_TEXT_CHARS).text, media: [], raw: { id: `agy-${stepIndex}-agent`, type: "agentMessage", text: answer } });
-      return;
-    }
-    if (type === "GENERIC" && source === "MODEL") {
-      const content = nonEmptyStr(obj.content);
-      if (!content) return;
-      const target = pendingTools.shift();
-      if (target) { attachLocalToolOutput(target, content); return; }
-      const bounded = boundLocalText(content, TOOL_OUTPUT_LIMIT);
-      ensureTurn(stepIndex, ts).items.push({
-        id: `agy-${stepIndex}-out`, type: "functionCallOutput", text: "Tool output", media: [], raw: obj,
-        tool: { type: "functionCallOutput", name: "tool_output", namespace: null, callId: `agy-out-${stepIndex}`, status: "completed", arguments: null, argumentsText: null, command: null, cwd: null, exitCode: null, durationMs: null, output: bounded.text, stdout: bounded.text, stderr: null, error: null, tools: null, truncated: bounded.truncated },
-      });
-      return;
-    }
-    if (type === "ERROR_MESSAGE") {
-      const turn = ensureTurn(stepIndex, ts);
-      const errText = nonEmptyStr(obj.content ?? obj.error) ?? "AGY error";
-      turn.status = "error";
-      turn.error = errText.slice(0, 500);
-      turn.items.push({ id: `agy-${stepIndex}-err`, type: "error", text: errText.slice(0, 2000), media: [], raw: obj });
-    }
+    applyLocalAgyTranscriptLine(state, rawLine);
   });
+  return buildLocalAgyReadResult(state, file, {
+    turns: options.turns,
+    paseoDir: options.paseoDir,
+    now: options.now,
+  });
+}
 
-  const turnLimit = Math.min(Math.max(Number(options.turns ?? 60) || 60, 1), 200);
-  const usage: SessionUsage | null = summary.tokenUsage.totalTokens > 0 ? {
-    used: lastTurnInput, peakUsed: peakInput, size: null, totalTokens: summary.tokenUsage.totalTokens, steps: toolSteps, sampledAt: summary.updatedAt,
-    inputTokens: summary.tokenUsage.inputTokens, cachedInputTokens: summary.tokenUsage.cachedInputTokens, cacheWriteTokens: summary.tokenUsage.cacheWriteTokens,
-    outputTokens: summary.tokenUsage.outputTokens, reasoningTokens: summary.tokenUsage.reasoningTokens, model: summary.model,
-  } : null;
-
-  return { session: summary, turns: turns.slice(-turnLimit), nextCursor: null, warning: null, version: `${file.mtimeMs}:${file.size}`, usage };
+export function inspectLocalAgyBusyState(
+  rawSessionId: string,
+  options: { brainDir?: string; paseoDir?: string; now?: number } = {},
+): LocalAgyBusyInspection {
+  const file = resolveLocalAgyTranscriptFile(rawSessionId, { brainDir: options.brainDir });
+  const brainRoot = resolveLocalAgyBrainDir(options.brainDir);
+  const dbMeta = loadAgySummariesDbMap(brainRoot).get(file.conversationId);
+  const parsed = parseLocalAgySummary(file, dbMeta, {
+    paseoDir: options.paseoDir,
+    now: options.now,
+  });
+  const activity = evaluateLocalAgyRuntimeActivity({
+    conversationId: file.conversationId,
+    fileMtimeMs: file.mtimeMs,
+    hasOpenTurn: parsed?.hasOpenTurn ?? false,
+    paseoDir: options.paseoDir,
+    now: options.now,
+  });
+  return {
+    conversationId: file.conversationId,
+    filePath: file.filePath,
+    mtimeMs: file.mtimeMs,
+    size: file.size,
+    cwd: parsed?.summary.cwd ?? dbMeta?.cwd ?? null,
+    hubActive: activity.reason === "hub_active",
+    externalBusy: activity.externalBusy,
+    busy: activity.status === "running",
+    reason: activity.reason,
+  };
 }

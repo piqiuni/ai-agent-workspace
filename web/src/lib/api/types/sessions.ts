@@ -93,7 +93,11 @@ export interface SessionSummary {
   delegationCount?: number;
   internal?: boolean;
   conversationId?: string;
+  originSource?: 'paseo' | null;
+  paseoAgentId?: string | null;
   paseoProvider?: string | null;
+  externalBusy?: boolean;
+  canDirectResume?: boolean;
   turnCount?: number;
   forkOrigin?: ConversationForkOrigin | null;
   swarmSummary?: AgySwarmSummary | null;

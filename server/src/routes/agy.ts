@@ -1,6 +1,7 @@
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
-import { getHost } from "../db.js";
+import { getConversationState, getHost } from "../db.js";
+import { conversationIdentityKey } from "../contracts.js";
 import {
   bareAgyId,
   hostSupportsAgy,
@@ -34,7 +35,16 @@ import {
   discoverLocalAgySessions,
   LocalAgySessionError,
   readLocalAgySessionTranscript,
+  type LocalAgySessionSummary,
 } from "../sessions/localAgySessions.js";
+import { findLocalPaseoAgentForUnderlying } from "../sessions/localPaseoSessions.js";
+import { enrichNativeSessionWithPaseo } from "../sessions/paseoMerge.js";
+import { startLocalAgyLiveTail } from "../sessions/localAgyTail.js";
+import {
+  interruptLocalAgyResume,
+  LocalAgyResumeError,
+  sendLocalAgyResumeMessage,
+} from "../providers/agy/localResume.js";
 import { recordSpeedEvent } from "../usage/speedTracker.js";
 
 export const agyRouter = express.Router();
@@ -58,6 +68,21 @@ function contextOf(
     return null;
   }
   return { userId: user.id, host };
+}
+
+function enrichLocalAgyForHost(
+  userId: string,
+  hostId: string,
+  summary: LocalAgySessionSummary,
+): LocalAgySessionSummary {
+  const identityKey = conversationIdentityKey({
+    providerId: "agy",
+    hostId,
+    nativeId: summary.conversationId,
+  });
+  const savedCustomTitle = getConversationState(userId, identityKey)?.customTitle ?? null;
+  const paseo = findLocalPaseoAgentForUnderlying("agy", summary.conversationId);
+  return enrichNativeSessionWithPaseo(summary, paseo, { savedCustomTitle });
 }
 
 agyRouter.get("/:id/agy/conversations", requireUser, async (req: Request, res: Response) => {
@@ -151,28 +176,36 @@ agyRouter.get("/:id/agy/conversations", requireUser, async (req: Request, res: R
             includeInternal: String(req.query.internal ?? "") === "1",
           })
             .filter((entry) => !seenIds.has(entry.conversationId))
-            .map((entry) => ({
-              id: entry.id,
-              conversationId: entry.conversationId,
-              title: entry.title,
-              preview: entry.preview ?? "",
-              workspace: entry.cwd,
-              workspaces: entry.cwd ? [entry.cwd] : [],
-              updatedAt: entry.updatedAt,
-              numSteps: entry.numSteps,
-              internal: entry.internal,
-              archived: entry.archived,
-              nativeProjectId: null,
-              projectId: null,
-              dbBytes: 0,
-              status: entry.status === "running" ? "running" : "idle",
-              provider: "agy",
-              source: entry.source,
-              model: entry.model,
-              turnCount: entry.turnCount,
-              tokenUsage: entry.tokenUsage,
-              swarmSummary: null,
-            }))
+            .map((rawEntry) => {
+              const entry = enrichLocalAgyForHost(context.userId, context.host!.id, rawEntry);
+              return {
+                id: entry.id,
+                conversationId: entry.conversationId,
+                title: entry.title,
+                preview: entry.preview ?? "",
+                workspace: entry.cwd,
+                workspaces: entry.cwd ? [entry.cwd] : [],
+                updatedAt: entry.updatedAt,
+                numSteps: entry.numSteps,
+                internal: entry.internal,
+                archived: entry.archived,
+                nativeProjectId: null,
+                projectId: null,
+                dbBytes: 0,
+                status: entry.status === "running" ? "running" : "idle",
+                provider: "agy",
+                source: entry.source,
+                originSource: entry.originSource ?? null,
+                paseoAgentId: entry.paseoAgentId ?? null,
+                paseoProvider: entry.paseoProvider ?? null,
+                externalBusy: entry.externalBusy,
+                canDirectResume: entry.canDirectResume,
+                model: entry.model,
+                turnCount: entry.turnCount,
+                tokenUsage: entry.tokenUsage,
+                swarmSummary: null,
+              };
+            })
         : [];
     res.json({ conversations: [...acpConversations, ...localConversations], warning: null });
   } catch (error) {
@@ -198,7 +231,11 @@ agyRouter.get(
           const result = readLocalAgySessionTranscript(cid, {
             turns: Number(req.query.turns ?? 60),
           });
-          res.json({ ...result, provider: "agy" });
+          res.json({
+            ...result,
+            session: enrichLocalAgyForHost(context.userId, context.host.id, result.session),
+            provider: "agy",
+          });
           return;
         }
         res.status(404).json({ error: "AGY conversation not found", code: "not_found" });
@@ -283,17 +320,6 @@ agyRouter.get(
       return;
     }
     if (!hostSupportsAgy(context.host) && context.host.config.kind === "local") {
-      let initial;
-      try {
-        initial = readLocalAgySessionTranscript(cid, { turns: 80 });
-      } catch (error) {
-        if (error instanceof LocalAgySessionError) {
-          res.status(error.status).json({ error: error.message, code: error.code });
-          return;
-        }
-        res.status(502).json({ error: (error as Error).message });
-        return;
-      }
       res.writeHead(200, {
         "Content-Type": "text/event-stream; charset=utf-8",
         "Cache-Control": "no-cache, no-transform",
@@ -301,15 +327,29 @@ agyRouter.get(
       });
       let nextId = 0;
       let closed = false;
-      let lastVersion = initial.version ?? "";
       const send = (event: string, data: unknown): void => {
         if (closed || res.writableEnded || res.destroyed) return;
         nextId += 1;
         res.write(`id: ${nextId}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
       };
-      send("meta", { session: initial.session });
-      send("snapshot", initial);
-      if (initial.usage) send("usage", initial.usage);
+      let liveTail: ReturnType<typeof startLocalAgyLiveTail>;
+      try {
+        liveTail = startLocalAgyLiveTail({
+          conversationId: cid,
+          turns: 80,
+          userId: context.userId,
+          hostId: context.host.id,
+          hostName: context.host.config.name,
+          enrichSession: (summary) => enrichLocalAgyForHost(context.userId, context.host!.id, summary),
+          send,
+        });
+      } catch (error) {
+        const message =
+          error instanceof LocalAgySessionError ? error.message : (error as Error).message;
+        send("error", { message });
+        res.end();
+        return;
+      }
       let stopSwarm: (() => void) | null = null;
       try {
         stopSwarm = startAgySwarmStream({
@@ -321,21 +361,9 @@ agyRouter.get(
       } catch {
         /* non-UUID local AGY id has no swarm dir */
       }
-      const timer = setInterval(() => {
-        if (closed) return;
-        try {
-          const refreshed = readLocalAgySessionTranscript(cid, { turns: 80 });
-          if (refreshed.version && refreshed.version === lastVersion) return;
-          lastVersion = refreshed.version ?? "";
-          send("snapshot", refreshed);
-          if (refreshed.usage) send("usage", refreshed.usage);
-        } catch {
-          /* ignore transient read errors while local AGY writes */
-        }
-      }, 5_000);
       req.on("close", () => {
         closed = true;
-        clearInterval(timer);
+        liveTail.stop();
         stopSwarm?.();
       });
       return;
@@ -343,6 +371,10 @@ agyRouter.get(
     let state;
     try {
       if (!hostSupportsAgy(context.host)) {
+        if (context.host.config.kind === "local") {
+          res.json(interruptLocalAgyResume(cid));
+          return;
+        }
         res.status(404).json({ error: "AGY conversation not found", code: "not_found" });
         return;
       }
@@ -415,10 +447,17 @@ agyRouter.post(
       }
       if (!hostSupportsAgy(context.host)) {
         if (context.host.config.kind === "local") {
-          res.status(409).json({
-            error: "Local AGY conversations are read-only; start a new Sovrel session to continue",
-            code: "conflict",
+          const body = (req.body ?? {}) as Record<string, unknown>;
+          const result = await sendLocalAgyResumeMessage({
+            userId: context.userId,
+            host: context.host,
+            conversationId: cid,
+            text,
+            model: typeof body.model === "string" ? body.model : null,
+            effort: typeof body.effort === "string" ? body.effort : null,
+            mode: typeof body.mode === "string" ? body.mode : null,
           });
+          res.json(result);
           return;
         }
         res.status(404).json({ error: "AGY conversation not found", code: "not_found" });
@@ -434,6 +473,10 @@ agyRouter.post(
       recordSpeedEvent({ userId: context.userId, hostId: context.host.id, hostName: context.host.config.name, provider: "agy", sessionId: `agy:${bareId}`, active: true });
       res.json(result);
     } catch (error) {
+      if (error instanceof LocalAgyResumeError) {
+        res.status(error.status).json({ error: error.message, code: error.code });
+        return;
+      }
       const message = (error as Error).message;
       res.status(/still answering/i.test(message) ? 409 : 502).json({ error: message });
     }
@@ -453,6 +496,10 @@ agyRouter.post(
         return;
       }
       if (!hostSupportsAgy(context.host)) {
+        if (context.host.config.kind === "local") {
+          res.json(interruptLocalAgyResume(cid));
+          return;
+        }
         res.status(404).json({ error: "AGY conversation not found", code: "not_found" });
         return;
       }
