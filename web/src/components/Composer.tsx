@@ -1,7 +1,14 @@
 import * as React from 'react';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { ArrowRight, Bot, CircleStop, ImagePlus, Link2, Send, X } from 'lucide-react';
-import { api, ApiError, type HostProviderCapability, type MediaRef } from '../lib/api';
+import { ArrowRight, CircleStop, ImagePlus, Link2, Send, X } from 'lucide-react';
+import {
+  api,
+  ApiError,
+  type CrossAgentHandoffResponse,
+  type HostProviderCapability,
+  type MediaRef,
+  type ProviderId,
+} from '../lib/api';
 import { loadShortcutPrefs, shouldSendComposerMessage, subscribeShortcutPrefs } from '../lib/shortcuts';
 import { desktopBridge } from '../lib/desktop';
 import { readComposerDraft, writeComposerDraft } from '../lib/composerDraft';
@@ -16,6 +23,7 @@ import { insertPromptTemplateIntoDraft, usePluginEcosystem, type ContributedProm
 import { mergeVoiceTranscriptIntoDraft } from '../lib/voicePtt';
 import { useT } from '../i18n/store';
 import { ComposerInputHandoff } from './ComposerInputHandoff';
+import { HandoffNoticeBanner, HandoffProviderSelector } from './HandoffProviderBar';
 import { PromptTemplatesPopover, PromptTemplatesTrigger } from './composer/PromptTemplatesPopover';
 import { ComposerMenuChips, ComposerMenus, useComposerMenus } from './composer/ComposerMenus';
 import {
@@ -45,12 +53,13 @@ export interface ComposerProps {
   agyConversationId?: string | null;
   onNativeTerminalHandoff?: (draft: string) => void;
   onExternalBusy?: (message: string) => void;
+  onHandoffComplete?: (result: CrossAgentHandoffResponse) => void;
   promptTemplates?: readonly ContributedPromptTemplate[];
 }
 
 export function Composer({
   hostId, sessionId, running, activeTurnId, sessionModel, sessionEffort, cwd,
-  provider, agyConversationId, onNativeTerminalHandoff, onExternalBusy, promptTemplates,
+  provider, agyConversationId, onNativeTerminalHandoff, onExternalBusy, onHandoffComplete, promptTemplates,
 }: ComposerProps) {
   const { locale, t } = useT();
   const [text, setText] = useState('');
@@ -92,7 +101,11 @@ export function Composer({
   const pendingKey = hostId && sessionId ? `codex.pending.${hostId}:${sessionId}` : '';
   const isAgy = provider === 'agy' && Boolean(agyConversationId);
   const isClaude = provider === 'claude-code';
+  const currentProvider: ProviderId = isAgy ? 'agy' : isClaude ? 'claude-code' : 'codex';
   const providerDisplayName = isAgy ? 'AGY' : isClaude ? 'Claude' : 'Codex';
+  const [targetProvider, setTargetProvider] = useState<ProviderId>(currentProvider);
+  useEffect(() => { setTargetProvider(currentProvider); }, [hostId, sessionId, currentProvider]);
+  const isCrossAgentHandoff = hasSession && targetProvider !== currentProvider;
 
   const persistText = (next: string) => {
     textRef.current = next;
@@ -203,6 +216,20 @@ export function Composer({
 
   const deliver = async (message: PendingMessage, mode?: 'auto' | 'steer') => {
     if (!hostId || !sessionId) return;
+    if (targetProvider !== currentProvider) {
+      const handoff = await api.handoffTurn(hostId, sessionId, {
+        targetProvider,
+        text: message.text,
+        model: menus.modelOverride || undefined,
+        effort: menus.effortOverride || undefined,
+        mode: targetProvider === 'agy' ? (menus.agyMode || undefined) : undefined,
+        permission: menus.permission === 'default' ? undefined : menus.permission,
+        cwd: cwd ?? undefined,
+      });
+      setTargetProvider(currentProvider);
+      onHandoffComplete?.(handoff);
+      return { ok: true, mode: 'start' };
+    }
     if (isAgy && agyConversationId) {
       await api.agySend(hostId, agyConversationId, message.text, {
         model: menus.modelOverride || undefined,
@@ -244,7 +271,7 @@ export function Composer({
     if (disabled || !text.trim() || busy) return;
     if (citationSendError) { setError(citationSendError); return; }
     if (slashBlockReason && isNativeSlashCommandCandidate(text)) { setError(slashBlockReason); return; }
-    if (running) {
+    if (running && !isCrossAgentHandoff) {
       if (isAgy || isClaude) {
         setError(t('composer.error.turnRunningInterruptHint'));
         if (canInterrupt) setConfirmInterrupt(true);
@@ -468,6 +495,15 @@ export function Composer({
         onInsertDraft={(prompt) => { persistText(insertPromptTemplateIntoDraft(textRef.current, prompt)); inputRef.current?.focus(); }}
       />
 
+      {hasSession ? (
+        <HandoffNoticeBanner
+          currentProvider={currentProvider}
+          targetProvider={targetProvider}
+          disabled={busy}
+          onReset={() => setTargetProvider(currentProvider)}
+        />
+      ) : null}
+
       <div className="composer">
         <input
           ref={fileInputRef}
@@ -504,13 +540,12 @@ export function Composer({
           onKeyDown={onKeyDown}
         />
         <div className="composer-tools">
-          <span
-            className="composer-chip composer-chip--provider"
-            title={t('composer.title.provider')}
-          >
-            <Bot size={12} aria-hidden="true" />
-            <span className="composer-chip-label">{providerDisplayName}</span>
-          </span>
+          <HandoffProviderSelector
+            currentProvider={currentProvider}
+            targetProvider={targetProvider}
+            disabled={!hasSession || busy}
+            onSelectTarget={setTargetProvider}
+          />
           {!isAgy && !isClaude ? (
             <>
               <IconButton

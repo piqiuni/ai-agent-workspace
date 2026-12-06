@@ -20,6 +20,8 @@ import type {
   AgySwarmSummary,
   ClaudeModeSettingsResponse,
   ClaudeResumeMode,
+  CrossAgentHandoffInput,
+  CrossAgentHandoffResponse,
   DelegationPlanRecord,
   GitHubAuthConfigUpdateRequest,
   GitHubAuthConfigUpdateResponse,
@@ -52,6 +54,8 @@ import type {
   ProviderCapabilityDescriptor,
   RemoteEntryDescriptor,
   SessionSummary,
+  TurnLinkRecord,
+  TurnLinksResponse,
   UsageHostsResponse,
   UsageOverviewResponse,
   UsageSessionDetailResponse,
@@ -70,6 +74,7 @@ import { authApi } from '../src/lib/api/auth';
 import { githubAuthApi } from '../src/lib/api/githubAuth';
 import { devicesApi } from '../src/lib/api/devices';
 import { delegationsApi } from '../src/lib/api/delegations';
+import { handoffApi } from '../src/lib/api/handoff';
 import { hostsApi } from '../src/lib/api/hosts';
 import { mcpSkillsApi } from '../src/lib/api/mcpSkills';
 import { mediaApi } from '../src/lib/api/media';
@@ -114,6 +119,7 @@ const EXPECTED_METHODS = [
   'mentionIndex', 'resolveMention', 'updateSessionState', 'agyConversations',
   'agySession', 'agySend', 'agyInterrupt', 'agySetConfig', 'getAgySwarm', 'session', 'models', 'createSession',
   'forkPreview', 'createConversationFork', 'conversationFork', 'sendMessage',
+  'turnLinks', 'handoffTurn',
   'interrupt', 'decideApproval', 'requests',
   'projects', 'logicalProjects', 'workspaces', 'createProject', 'updateProject',
   'deleteProject', 'importProjects', 'createWorkspace', 'updateWorkspace', 'verifyWorkspace',
@@ -141,6 +147,7 @@ const MODULES = {
   githubAuth: githubAuthApi,
   devices: devicesApi,
   delegations: delegationsApi,
+  handoff: handoffApi,
   hosts: hostsApi,
   mcpSkills: mcpSkillsApi,
   media: mediaApi,
@@ -246,6 +253,10 @@ test('barrel still exports the domain types', () => {
     GitHubDeviceStartResponse,
     GitHubDevicePollResponse,
     GitHubOAuthStartResponse,
+    TurnLinkRecord,
+    TurnLinksResponse,
+    CrossAgentHandoffInput,
+    CrossAgentHandoffResponse,
   ];
   const surface: Surface | null = null;
   assert.equal(surface, null);
