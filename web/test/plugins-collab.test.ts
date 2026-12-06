@@ -207,16 +207,19 @@ test('pluginPrefs isolates local enabled state per userId and validates URLs', (
 test('ActivityRegistry built-in domain helpers protect built-in slots from override', () => {
   assert.deepEqual([...BUILT_IN_ACTIVITY_IDS], [
     'sessions',
+    'workspaces',
     'orchestrate',
     'nodes',
     'extensions',
     'usage',
   ]);
+  assert.equal(isBuiltInActivityId('workspaces'), true);
   assert.equal(isBuiltInActivityId('extensions'), true);
   assert.equal(isBuiltInActivityId('usage'), true);
   assert.equal(isBuiltInActivityId('team-runbook'), false);
   const registry = createActivityRegistry();
   assert.equal(registry.unregister('extensions'), false);
+  assert.equal(registry.unregister('workspaces'), false);
 });
 
 test('ExtensionsSlotView renders local plugin manifests, toggles, safe links, diagnostics, and blocks unsafe URLs', () => {

@@ -32,9 +32,13 @@ import { ActivityCanvasHost } from './shell/ActivityCanvasHost';
 import { ActivityShell } from './shell/ActivityShell';
 import {
   DEFAULT_ACTIVITY_ID,
+  chatLayoutModeForActivity,
+  isChatActivityId,
   useActivityRegistry,
   type ActivityId,
+  type ChatLayoutMode,
 } from './shell/activityRegistry';
+import { buildWorkspaceModeSlots } from './workspace/workspaceModeSlots';
 import { ConsoleArtifacts } from './console/ConsoleArtifacts';
 import { scheduleIdleDialogPreload } from './console/ConsoleDialogs';
 import { ConsoleDialogsHost } from './console/ConsoleDialogsHost';
@@ -67,6 +71,7 @@ import { useHostsData } from './console/useHostsData';
 import { mergeKnownSessionIndex, useSessionIndex } from './console/useSessionIndex';
 import { useWorkspaceTabs } from './console/useWorkspaceTabs';
 import { usePaseoWorkspace } from './console/usePaseoWorkspace';
+import { useWorkspaceChatMode } from './console/useWorkspaceChatMode';
 import { useSessionActions } from './console/useSessionActions';
 import { useSessionIndexWriter } from './console/useSessionIndexWriter';
 import { useSessionArchiveToggle } from './console/useSessionArchiveToggle';
@@ -85,11 +90,27 @@ import { useT } from '../i18n/store';
 
 export { archiveToggleBlockedReason };
 
-export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
+export function ConsoleView({
+  user,
+  onSignedOut,
+  chatLayoutMode,
+}: {
+  user: User;
+  onSignedOut: () => void;
+  chatLayoutMode?: ChatLayoutMode;
+}) {
   const { t } = useT();
   const store = useRef(new TranscriptStore()).current;
   const activities = useActivityRegistry();
-  const [activeActivity, setActiveActivity] = useState<ActivityId>(DEFAULT_ACTIVITY_ID);
+  const [activeActivity, setActiveActivity] = useState<ActivityId>(
+    chatLayoutMode === 'workspace' ? 'workspaces' : DEFAULT_ACTIVITY_ID,
+  );
+  const isChatSurface = isChatActivityId(activeActivity);
+  const effectiveChatMode: ChatLayoutMode =
+    chatLayoutMode ?? chatLayoutModeForActivity(activeActivity);
+  const isWorkspaceMode = effectiveChatMode === 'workspace';
+  const ensureChatActivity = () =>
+    setActiveActivity((current) => (isChatActivityId(current) ? current : 'sessions'));
   const { hosts, setHosts, hostsLoading, hostsLoadError, loadHosts } = useHostsData();
   const { services } = useServicesCatalog(hosts);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -292,7 +313,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     setTerminalHandoff,
     setDrawerOpen,
     setArtifactOpen,
-    onOpenSessionsActivity: () => setActiveActivity('sessions'),
+    onOpenSessionsActivity: ensureChatActivity,
     onFilterHost: setHostFilter,
     onOpenNewSession: openNewSession,
   });
@@ -330,7 +351,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     inspectorFollowsSecondary, selectWorkspaceTab, closeWorkspaceTab, swapPanes,
   } = useConsoleSplitStage({
     userId: user.id, workspaceTabs, tabItems, hosts, services, tabSessionsByHost,
-    streamRetryKey, modalOpen, shortcutsEnabled: activeActivity === 'sessions',
+    streamRetryKey, modalOpen, shortcutsEnabled: isChatSurface,
     markReadSession, markIndexedSessionRead, patchSessionSummary, patchSessionStatus,
     patchSessionSwarmSummary, setRunningStarts, setError,
   });
@@ -412,6 +433,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     approvals, workspaceTabs, setSelectedHostId, setSelectedSessionId, setSession,
     setDrawerOpen, setArtifactOpen, setError, openNewSession, refreshAfterProjectImport,
   });
+  const workspaceMode = useWorkspaceChatMode({
+    userId: user.id, mode: effectiveChatMode, hostNodes: paseo.hostNodes, workspaceTabs,
+    selectedHostId, selectedSessionId, setSelectedHostId, setSelectedSessionId, setSession,
+    setDrawerOpen, setArtifactOpen, selectSession, closeWorkspaceTab,
+  });
   const projectTitle = deriveProjectTitle({
     activeTab, currentService, session, selectedHostId, logicalProjects,
     projectFilter, activeWorkspaceName: paseo.activeWorkspaceNode?.name ?? null, t,
@@ -474,7 +500,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     }
   };
   const toggleTerminalPanel = () => {
-    setActiveActivity('sessions');
+    ensureChatActivity();
     if (activeTab?.kind === 'terminal') {
       const agentTab = workspaceTabs.tabs.find((entry) => entry.tab.kind === 'agent' && !entry.dormant);
       if (agentTab) {
@@ -497,13 +523,13 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     modalOpen: modalOpen || commandPaletteOpen,
     domainCount: activities.length,
     runningTurn: Boolean(activeTurn && selectedHostId && selectedSessionId),
-    splitHandledInternally: activeActivity === 'sessions',
+    splitHandledInternally: isChatSurface,
     onToggleCommandPalette: () => setCommandPaletteOpen((open) => !open),
     onNewSession: openNewSession,
     onToggleRail: toggleRail,
     onToggleTerminal: toggleTerminalPanel,
     onToggleSplit: () => {
-      setActiveActivity('sessions');
+      ensureChatActivity();
       if (splitPane.canSplit) splitPane.toggleSplit();
     },
     onOpenSettings: openSettings,
@@ -517,7 +543,7 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const canvasTitle = activeRegistration?.labelKey ? t(activeRegistration.labelKey) : activeRegistration?.label ?? String(activeActivity);
   const canvasSubtitle = activeRegistration?.descriptionKey ? t(activeRegistration.descriptionKey) : activeRegistration?.description ?? '';
 
-  const activeCanvas = activeActivity === 'sessions' ? null : (
+  const activeCanvas = isChatSurface ? null : (
     <ActivityCanvasHost
       activeActivity={activeActivity}
       activities={activities}
@@ -527,13 +553,13 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       hosts={hosts}
       services={services}
       onSelectActivity={setActiveActivity}
-      onOpenSession={(hostId, sessionId) => { setActiveActivity('sessions'); selectSession(hostId, sessionId); }}
+      onOpenSession={(hostId, sessionId) => { ensureChatActivity(); selectSession(hostId, sessionId); }}
       onOpenInbox={openInbox}
-      onOpenWorkerInspector={() => { setActiveActivity('sessions'); setPanelMode('worker'); setArtifactOpen(true); }}
+      onOpenWorkerInspector={() => { ensureChatActivity(); setPanelMode('worker'); setArtifactOpen(true); }}
       onOpenSettings={openSettings}
       onSetHostEnabled={setHostEnabled}
       onOpenHostTerminal={openHostTerminal}
-      onOpenServiceTab={(service) => { setActiveActivity('sessions'); openServiceTab(service); }}
+      onOpenServiceTab={(service) => { ensureChatActivity(); openServiceTab(service); }}
     />
   );
 
@@ -590,94 +616,76 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     terminalHandoff, onHandoffPasted: () => setTerminalHandoff(null),
   };
 
+  const workspaceSlots = isWorkspaceMode
+    ? buildWorkspaceModeSlots({
+        railProps, activeWorkspaceName: paseo.activeWorkspaceNode?.name ?? '',
+        activeWorkspaceKey: workspaceTabs.activeWorkspaceKey,
+        openTabCounts: workspaceMode.openTabCounts, tabItems, activeTabId: workspaceTabs.activeId,
+        compactHeader, workspaceSessions: paseo.activeHistoryItems,
+        archivedSessions: paseo.archivedHistoryItems, loadingArchived: paseo.loadingArchived,
+        openSessionKeys: paseo.openSessionKeys,
+        activeSessionKey: selectedHostId && selectedSessionId ? `${selectedHostId}:${selectedSessionId}` : null,
+        secondaryTabId: splitPane.secondaryTabId, onSelectWorkspace: workspaceMode.selectWorkspace,
+        onSelectTab: selectWorkspaceTab, onCloseTab: workspaceMode.closeTab,
+        onCloseOtherTabs: (keepId) => workspaceMode.closeOtherTabs(keepId, tabItems.map((item) => item.id)),
+        onSelectWorkspaceSession: workspaceMode.openSession,
+        onNewSession: paseo.openNewSessionForActiveWorkspace, onOpenTerminal: openTerminalTab,
+        onOpenServices: () => setServicesOpen(true),
+        onSplitTab: splitPane.canSplit ? splitPane.toggleSplit : undefined,
+        onLoadArchived: paseo.loadArchivedSessions, onCloseDrawer: () => setDrawerOpen(false),
+      })
+    : null;
+
   const sessionsSurface = (
     <div
-      className={`console${railCollapsed ? ' console--rail-collapsed' : ''}`}
-      style={
-        {
-          '--rail-width': `${railWidth}px`,
-          '--artifact-width': `${artifactWidth}px`,
-        } as CSSProperties
-      }
+      className={`console${railCollapsed ? ' console--rail-collapsed' : ''}${isWorkspaceMode ? ' console--workspace-mode' : ''}`}
+      data-chat-layout-mode={effectiveChatMode}
+      style={{ '--rail-width': `${railWidth}px`, '--artifact-width': `${artifactWidth}px` } as CSSProperties}
     >
-      <Rail {...railProps} />
+      {workspaceSlots ? workspaceSlots.desktopRail : <Rail {...railProps} />}
 
       <div
-        className={`pane-splitter pane-splitter--rail${
-          resizing === 'rail' ? ' pane-splitter--active' : ''
-        }`}
+        className={`pane-splitter pane-splitter--rail${resizing === 'rail' ? ' pane-splitter--active' : ''}`}
         role="separator"
         aria-label={t('console.action.resizeRail')}
         onPointerDown={(event) => startResize('rail', event)}
       />
 
       <ConsoleHeader
-        railProps={railProps}
-        hosts={hosts}
-        drawerOpen={drawerOpen}
-        onOpenDrawer={() => setDrawerOpen(true)}
-        onCloseDrawer={() => setDrawerOpen(false)}
-        onAddHost={() => setHostDialog({ host: null })}
-        railCollapsed={railCollapsed}
-        onToggleRail={() => {
-          if (compactHeader || window.matchMedia('(max-width: 1023px)').matches) {
-            setDrawerOpen(true);
-          } else {
-            setRailCollapsed((value) => !value);
-          }
-        }}
-        projectTitle={projectTitle}
-        panelMode={panelMode}
-        artifactOpen={artifactOpen}
-        showInspector={showInspector}
+        railProps={railProps} hosts={hosts} drawerOpen={drawerOpen}
+        onOpenDrawer={() => setDrawerOpen(true)} onCloseDrawer={() => setDrawerOpen(false)}
+        onAddHost={() => setHostDialog({ host: null })} railCollapsed={railCollapsed}
+        onToggleRail={toggleRail} projectTitle={projectTitle} panelMode={panelMode}
+        artifactOpen={artifactOpen} showInspector={showInspector}
         inspectorAvailable={inspectorAvailable}
+        drawerRailSlot={workspaceSlots?.drawerRail} tabBarSlot={workspaceSlots?.tabBar}
         sessionActions={
           <SessionActions
-            visible={Boolean(session)}
-            provider={provider}
-            selectedClaude={selectedClaude}
-            selectedHostId={selectedHostId}
-            selectedSessionId={selectedSessionId}
-            forkId={selectedForkOrigin?.id ?? null}
-            showActivity={showActivity}
-            onForkDetails={(forkId) =>
-              setForkDialog({ kind: 'details', forkId })
-            }
+            visible={Boolean(session)} provider={provider} selectedClaude={selectedClaude}
+            selectedHostId={selectedHostId} selectedSessionId={selectedSessionId}
+            forkId={selectedForkOrigin?.id ?? null} showActivity={showActivity}
+            onForkDetails={(forkId) => setForkDialog({ kind: 'details', forkId })}
             onForkConversation={() => {
               if (!selectedHostId || !session) return;
               setForkDialog({
                 kind: 'create',
                 hostId: selectedHostId,
                 source: {
-                  ...session,
-                  provider,
-                  hostId: selectedHostId,
-                  nativeId:
-                    selectedAgyId ??
-                    session.nativeId ??
-                    selectedSessionId ??
-                    undefined,
+                  ...session, provider, hostId: selectedHostId,
+                  nativeId: selectedAgyId ?? session.nativeId ?? selectedSessionId ?? undefined,
                 },
               });
             }}
             onOpenServices={() => setServicesOpen(true)}
-            onToggleActivity={() =>
-              setShowActivity((current) => !current)
-            }
+            onToggleActivity={() => setShowActivity((current) => !current)}
           />
         }
-        tabItems={tabItems}
-        activeTabId={workspaceTabs.activeId}
-        compactHeader={compactHeader}
-        onSelectTab={selectWorkspaceTab}
-        onCloseTab={closeWorkspaceTab}
+        tabItems={tabItems} activeTabId={workspaceTabs.activeId} compactHeader={compactHeader}
+        onSelectTab={selectWorkspaceTab} onCloseTab={closeWorkspaceTab}
         onCloseOtherTabs={(keepId) => {
-          for (const item of tabItems) {
-            if (item.id !== keepId) closeWorkspaceTab(item.id);
-          }
+          for (const item of tabItems) if (item.id !== keepId) closeWorkspaceTab(item.id);
         }}
-        onNewSession={paseo.openNewSessionForActiveWorkspace}
-        onOpenTerminal={openTerminalTab}
+        onNewSession={paseo.openNewSessionForActiveWorkspace} onOpenTerminal={openTerminalTab}
         secondaryTabId={splitPane.secondaryTabId}
         onSplitTab={splitPane.canSplit ? splitPane.toggleSplit : undefined}
         historyMenu={
@@ -753,23 +761,18 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       onOpenInbox={openInbox} onOpenSettings={openSettings}
       sessionsSurface={sessionsSurface} activeCanvas={activeCanvas}
       canvasTitle={canvasTitle} canvasSubtitle={canvasSubtitle}
-      contextLabel={activeActivity === 'sessions' ? projectTitle : canvasSubtitle}
+      contextLabel={isChatSurface ? projectTitle : canvasSubtitle}
       onOpenCommandPalette={() => setCommandPaletteOpen(true)}
       windowControls={<WindowControls />}
       overlays={
         <>
           <ConsoleDialogsHost {...dialogsHostProps} />
           <CommandPalette
-            open={commandPaletteOpen}
-            onClose={() => setCommandPaletteOpen(false)}
-            activities={activities}
-            activeActivity={activeActivity}
-            hosts={hosts}
-            sessionsByHost={tabSessionsByHost}
-            onSelectActivity={setActiveActivity}
-            onSelectSession={selectSession}
-            onNewSession={openNewSession}
-            onToggleRail={toggleRail}
+            open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)}
+            activities={activities} activeActivity={activeActivity}
+            hosts={hosts} sessionsByHost={tabSessionsByHost}
+            onSelectActivity={setActiveActivity} onSelectSession={selectSession}
+            onNewSession={openNewSession} onToggleRail={toggleRail}
             onOpenTerminal={toggleTerminalPanel}
             onToggleSplit={splitPane.canSplit ? splitPane.toggleSplit : undefined}
             onOpenSettings={openSettings}
