@@ -2,6 +2,8 @@ import express, { type Request, type Response } from "express";
 import { requireUser } from "../../auth.js";
 import { ClaudeTranscriptError, readClaudeTranscript } from "../../claude.js";
 import { acpSessionFor, acpSessionSnapshot } from "../../providers/acp.js";
+import { isLocalCodexThreadHubOwned } from "../../providers/codex/ephemeralTurn.js";
+import { inspectLocalCodexExternalBusy } from "../../providers/codex/writerLock.js";
 import {
   LocalAgySessionError,
   readLocalAgySessionTranscript,
@@ -48,6 +50,19 @@ function enrichLocalReadSummary<T extends { session: Record<string, unknown> }>(
   const savedCustomTitle = getConversationState(userId, identityKey)?.customTitle ?? null;
   const paseoMatch =
     host.config.kind === "local" ? findLocalPaseoAgentForUnderlying(provider, nativeId) : null;
+  let localCodexOverlay: Record<string, unknown> = {};
+  if (provider === "codex" && host.config.kind === "local") {
+    const hubOwned = isLocalCodexThreadHubOwned(host.id, nativeId);
+    const lockInfo = inspectLocalCodexExternalBusy(nativeId, {
+      hubOwned,
+      codexHome: host.config.codexHome,
+    });
+    localCodexOverlay = hubOwned
+      ? { status: "running", liveOwner: "hub", ownership: "hub-owned", externalBusy: false }
+      : lockInfo.externalBusy
+        ? { status: "running", liveOwner: "external", externalBusy: true }
+        : { externalBusy: false };
+  }
   const enriched = enrichNativeSessionWithPaseo(
     {
       ...(result.session as {
@@ -57,13 +72,17 @@ function enrichLocalReadSummary<T extends { session: Record<string, unknown> }>(
         updatedAt: number | null;
         status: string;
       }),
+      ...localCodexOverlay,
       provider,
       nativeId,
     },
     paseoMatch,
     { savedCustomTitle },
   );
-  return { ...result, session: enriched };
+  return {
+    ...result,
+    session: savedCustomTitle ? { ...enriched, customTitle: savedCustomTitle } : enriched,
+  };
 }
 
 sessionStateRouter.get("/:id/sessions/:sid", requireUser, async (req: Request, res: Response) => {

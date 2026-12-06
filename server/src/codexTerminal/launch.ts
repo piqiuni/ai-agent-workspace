@@ -9,6 +9,9 @@ import {
   revalidateCodexInputOwner,
 } from "../codexInput.js";
 import { ensureHostEnabled } from "../hostDisabled.js";
+import { isLocalCodexThreadHubOwned } from "../providers/codex/ephemeralTurn.js";
+import { inspectLocalCodexExternalBusy } from "../providers/codex/writerLock.js";
+import { TurnLeaseBusyError, turnLeaseKey } from "../sessions/turnLease.js";
 import {
   codexVersionFromUserAgent,
   createSshTerminalSpawnDir,
@@ -189,14 +192,37 @@ async function reopenTerminal(
         owner.operationId,
       );
     }
+    if (host.config.kind === "local") {
+      const hubOwned = isLocalCodexThreadHubOwned(host.id, threadId);
+      if (hubOwned) {
+        throw new TurnLeaseBusyError({
+          key: turnLeaseKey(host.id, threadId),
+          ownerHint: "codex-ephemeral",
+          message: "A Hub turn is active on this Codex session; wait for it to finish before reopening the terminal",
+        });
+      }
+      const lockInfo = inspectLocalCodexExternalBusy(threadId, {
+        hubOwned: false,
+        codexHome: host.config.codexHome,
+      });
+      if (lockInfo.externalBusy) {
+        throw new TurnLeaseBusyError({
+          key: turnLeaseKey(host.id, threadId),
+          ownerHint: "external_codex_writer",
+          message: "This Codex session is currently busy in an external process",
+        });
+      }
+    }
     const connection = options.connection ?? connectionFor(userId, host);
     try {
       await revalidateCodexInputOwner(host, threadId, "pty", connection);
     } catch (error) {
       // A freshly reconnected SSH app-server has not loaded the rollout yet.
       // Resuming is what a chat message does; only then can ownership
-      // revalidation observe a settled idle thread.
+      // revalidation observe a settled idle thread. Local hosts never call
+      // thread/resume on the long-lived HostConnection so they never pin the lock.
       if (
+        host.config.kind !== "ssh" ||
         !(error instanceof Error) ||
         error.message !== "Codex thread is not loaded or has an unknown status"
       ) {
@@ -277,6 +303,27 @@ export async function createOrAttach(
     }
     if (owner.state !== "ready") {
       throw new InputWriteError("conflict", "Session input control is busy");
+    }
+    if (host.config.kind === "local") {
+      const hubOwned = isLocalCodexThreadHubOwned(host.id, threadId);
+      if (hubOwned) {
+        throw new TurnLeaseBusyError({
+          key: turnLeaseKey(host.id, threadId),
+          ownerHint: "codex-ephemeral",
+          message: "A Hub turn is active on this Codex session; wait for it to finish before opening the terminal",
+        });
+      }
+      const lockInfo = inspectLocalCodexExternalBusy(threadId, {
+        hubOwned: false,
+        codexHome: host.config.codexHome,
+      });
+      if (lockInfo.externalBusy) {
+        throw new TurnLeaseBusyError({
+          key: turnLeaseKey(host.id, threadId),
+          ownerHint: "external_codex_writer",
+          message: "This Codex session is currently busy in an external process",
+        });
+      }
     }
 
     const connection = options.connection ?? connectionFor(userId, host);

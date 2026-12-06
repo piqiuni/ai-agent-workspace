@@ -1,15 +1,28 @@
 import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../../auth.js";
-import { cachedSummary, mapItem, mapThread, readSession } from "../../sessions.js";
+import { ClaudeTranscriptError, readClaudeTranscript } from "../../claude.js";
+import { cachedSummary, mapItem, mapThread, readSession, type SessionSummary } from "../../sessions.js";
 import { connectionFor } from "../../hub.js";
 import { isHarnessContextItem } from "../../chatProjection.js";
 import { BoundedCache } from "../../boundedCache.js";
 import { getSessionSpeed, recordSpeedEvent } from "../../usage/speedTracker.js";
-import { getConversationState } from "../../db.js";
+import { getConversationState, type HostRow } from "../../db.js";
 import { conversationIdentityKey } from "../../contracts.js";
 import { acpSessionFor, subscribeAcpState } from "../../providers/acp.js";
+import {
+  isLocalCodexThreadHubOwned,
+  listEphemeralPendingRequests,
+  subscribeEphemeralCodexEvents,
+} from "../../providers/codex/ephemeralTurn.js";
+import { inspectLocalCodexExternalBusy } from "../../providers/codex/writerLock.js";
+import type { HostEvent } from "../../rpc/host-connection.js";
 import { LocalAgySessionError } from "../../sessions/localAgySessions.js";
-import { findLocalPaseoAgentForUnderlying } from "../../sessions/localPaseoSessions.js";
+import {
+  findLocalPaseoAgentForUnderlying,
+  isPaseoSessionId,
+  LocalPaseoSessionError,
+  readLocalPaseoSessionTranscript,
+} from "../../sessions/localPaseoSessions.js";
 import { enrichNativeSessionWithPaseo } from "../../sessions/paseoMerge.js";
 import { startLocalAgyLiveTail } from "../../sessions/localAgyTail.js";
 import { hostOr404 } from "./shared.js";
@@ -42,12 +55,208 @@ function streamBuffer(key: string): StreamBuffer {
   return created;
 }
 
+export type EnrichedCodexStreamSession = SessionSummary & {
+  customTitle?: string | null;
+};
+
+/**
+ * Preserves Paseo merged metadata (`originSource`, `paseoAgentId`, `paseoProvider`)
+ * and saved `customTitle`, while overlaying live local writer-lock `externalBusy`
+ * and Hub turn-lease state so opening SSE never wipes sidebar metadata.
+ */
+export function enrichCodexStreamSummary(
+  userId: string,
+  host: HostRow,
+  summary: SessionSummary,
+): EnrichedCodexStreamSession {
+  const identityKey = conversationIdentityKey({
+    providerId: "codex",
+    hostId: host.id,
+    nativeId: summary.id,
+  });
+  const savedCustomTitle = getConversationState(userId, identityKey)?.customTitle ?? null;
+  if (host.config.kind !== "local") {
+    const merged = enrichNativeSessionWithPaseo(
+      { ...summary, provider: "codex" as const, nativeId: summary.id },
+      null,
+      { savedCustomTitle },
+    );
+    return savedCustomTitle ? { ...merged, customTitle: savedCustomTitle } : merged;
+  }
+
+  const hubOwned = isLocalCodexThreadHubOwned(host.id, summary.id);
+  const lockInfo = inspectLocalCodexExternalBusy(summary.id, {
+    hubOwned,
+    codexHome: host.config.codexHome,
+  });
+  const paseoMatch = findLocalPaseoAgentForUnderlying("codex", summary.id);
+  const base: SessionSummary = {
+    ...summary,
+    ...(hubOwned
+      ? {
+          status: "running" as const,
+          liveOwner: "hub" as const,
+          ownership: "hub-owned" as const,
+          externalBusy: false,
+        }
+      : lockInfo.externalBusy
+        ? {
+            status: "running" as const,
+            liveOwner: "external" as const,
+            externalBusy: true,
+          }
+        : {
+            externalBusy: false,
+          }),
+  };
+  const enriched = enrichNativeSessionWithPaseo(
+    { ...base, provider: "codex" as const, nativeId: summary.id },
+    paseoMatch,
+    { savedCustomTitle },
+  );
+  return savedCustomTitle ? { ...enriched, customTitle: savedCustomTitle } : enriched;
+}
+
+function startReadOnlyTranscriptStream(
+  req: Request,
+  res: Response,
+  loadSnapshot: () => Promise<{ session: Record<string, unknown>; turns: unknown[]; [k: string]: unknown }>,
+  pollIntervalMs: number,
+  formatError: (error: unknown) => string,
+): void {
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache, no-transform",
+    Connection: "keep-alive",
+  });
+  let nextId = 0;
+  let closed = false;
+  let timer: NodeJS.Timeout | null = null;
+  let lastSig = "";
+  const sendEvent = (event: string, data: unknown): void => {
+    if (closed || res.writableEnded || res.destroyed) return;
+    nextId += 1;
+    res.write(`id: ${nextId}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+  req.on("close", () => {
+    closed = true;
+    if (timer) clearTimeout(timer);
+  });
+
+  const emitOnce = async (isInitial: boolean): Promise<boolean> => {
+    try {
+      const snap = await loadSnapshot();
+      if (closed) return false;
+      const sig = JSON.stringify([snap.session, snap.turns.length, snap.turns.at(-1) ?? null]);
+      if (isInitial) {
+        sendEvent("meta", { session: snap.session });
+        sendEvent("snapshot", snap);
+        lastSig = sig;
+        return true;
+      }
+      if (sig !== lastSig) {
+        lastSig = sig;
+        sendEvent("snapshot", snap);
+      }
+      return true;
+    } catch (error) {
+      if (isInitial) {
+        sendEvent("error", { message: formatError(error) });
+        res.end();
+        closed = true;
+      }
+      return false;
+    }
+  };
+
+  void emitOnce(true).then((ok) => {
+    if (!ok || closed) return;
+    const schedule = (): void => {
+      timer = setTimeout(async () => {
+        if (closed) return;
+        await emitOnce(false);
+        if (!closed) schedule();
+      }, pollIntervalMs);
+    };
+    schedule();
+  });
+}
+
 sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Request, res: Response) => {
   const context = hostOr404(req, res);
   if (!context?.host) return;
   const user = (req as AuthenticatedRequest).user!;
   const hostId = context.host.id;
   const threadId = String(req.params.sid);
+
+  if (isPaseoSessionId(threadId)) {
+    if (context.host.config.kind !== "local") {
+      res.status(404).json({ error: "Paseo session not found", code: "not_found" });
+      return;
+    }
+    startReadOnlyTranscriptStream(
+      req,
+      res,
+      async () =>
+        readLocalPaseoSessionTranscript(threadId, { turns: 80 }) as unknown as {
+          session: Record<string, unknown>;
+          turns: unknown[];
+        },
+      5_000,
+      (error) =>
+        error instanceof LocalPaseoSessionError
+          ? error.message
+          : (error as Error).message || "could not read Paseo session transcript",
+    );
+    return;
+  }
+
+  if (threadId.startsWith("claude:")) {
+    const nativeId = threadId.slice("claude:".length);
+    const host = context.host;
+    startReadOnlyTranscriptStream(
+      req,
+      res,
+      async () => {
+        const result = await readClaudeTranscript(host.config, nativeId, { turns: 80 });
+        const identityKey = conversationIdentityKey({
+          providerId: "claude-code",
+          hostId: host.id,
+          nativeId,
+        });
+        const savedCustomTitle = getConversationState(user.id, identityKey)?.customTitle ?? null;
+        const paseoMatch =
+          host.config.kind === "local"
+            ? findLocalPaseoAgentForUnderlying("claude-code", nativeId)
+            : null;
+        const enriched = enrichNativeSessionWithPaseo(
+          {
+            ...(result.session as unknown as {
+              id: string;
+              title: string;
+              cwd: string | null;
+              updatedAt: number | null;
+              status: string;
+            }),
+            provider: "claude-code" as const,
+            nativeId,
+          },
+          paseoMatch,
+          { savedCustomTitle },
+        );
+        return {
+          ...result,
+          session: savedCustomTitle ? { ...enriched, customTitle: savedCustomTitle } : enriched,
+        } as unknown as { session: Record<string, unknown>; turns: unknown[] };
+      },
+      4_000,
+      (error) =>
+        error instanceof ClaudeTranscriptError
+          ? error.message
+          : (error as Error).message || "could not read Claude Code session transcript",
+    );
+    return;
+  }
 
   if (threadId.startsWith("agy:") && context.host.config.kind === "local") {
     const cid = threadId.slice("agy:".length);
@@ -141,14 +350,17 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
     res.write(raw);
   };
 
-  let metaSession: ReturnType<typeof mapThread> | null = cachedSummary(hostId, threadId);
+  const rawCachedMeta = cachedSummary(hostId, threadId);
+  let metaSession: EnrichedCodexStreamSession | null = rawCachedMeta
+    ? enrichCodexStreamSummary(user.id, context.host, rawCachedMeta)
+    : null;
 
   // Approvals are live handles, not transcript history. Rebuild them from
   // current state on each SSE attachment instead of replaying old handles.
   const sendRequestState = (event: string, data: unknown): void => {
     if (!closed) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
-  const unsubscribe = connection.subscribe((event) => {
+  const handleHostEvent = (event: HostEvent): void => {
     if (!("method" in event)) return;
     const candidate = event as unknown as {
       id?: number | string;
@@ -182,16 +394,25 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
       }
     }
     if (method.startsWith("turn/")) {
-      recordSpeedEvent({ userId: user.id, hostId, hostName: context.host?.config.name ?? hostId, provider: threadId.startsWith("claude:") ? "claude-code" : "codex", sessionId: threadId, model: metaSession?.model, active: method === "turn/started" });
+      recordSpeedEvent({ userId: user.id, hostId, hostName: context.host?.config.name ?? hostId, provider: "codex", sessionId: threadId, model: metaSession?.model, active: method === "turn/started" });
       send("turn", { turnId: String(params.turnId ?? ""), status: method.slice(5) });
       return;
     }
     send("notification", { method, params });
-  });
+  };
+  const unsubscribeConnection = connection.subscribe(handleHostEvent);
+  const unsubscribeEphemeral =
+    context.host.config.kind === "local"
+      ? subscribeEphemeralCodexEvents(user.id, hostId, threadId, handleHostEvent)
+      : () => undefined;
+  const initialRequests = [
+    ...connection.listPendingRequests().filter((entry) => entry.params.threadId === threadId),
+    ...(context.host.config.kind === "local"
+      ? listEphemeralPendingRequests(user.id, hostId, threadId)
+      : []),
+  ];
   sendRequestState("request-state", {
-    requests: connection.listPendingRequests()
-      .filter((entry) => entry.params.threadId === threadId)
-      .map(({ id, method, params }) => ({ id, method, params })),
+    requests: initialRequests.map(({ id, method, params }) => ({ id, method, params })),
   });
 
   // Install cleanup before the initial async reads: the browser can leave
@@ -199,13 +420,15 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
   res.on("close", () => {
     closed = true;
     if (timer) clearTimeout(timer);
-    unsubscribe();
+    unsubscribeConnection();
+    unsubscribeEphemeral();
   });
 
   let lastSignature = "";
   let lastVersion = "";
   let lastTurnId = "";
   let lastStatus = "";
+  let lastMetaKey = "";
   let lastFullAt = 0;
   let lastTurnIds = "";
   let lastTurns = new Map<string, string>();
@@ -224,12 +447,33 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
       timelineLimit,
       session: metaSession,
     });
-    if (!metaSession) metaSession = result.session;
+    const enrichedSession = enrichCodexStreamSummary(user.id, context.host!, result.session);
+    result.session = enrichedSession;
+    metaSession = enrichedSession;
     lastFullAt = Date.now();
     lastTurnId = result.turns.at(-1)?.id ?? "";
-    const statusChanged = result.session.status !== lastStatus;
-    lastStatus = result.session.status;
-    if (statusChanged) send("status", { threadId, status: result.session.status });
+    const statusChanged = enrichedSession.status !== lastStatus;
+    lastStatus = enrichedSession.status;
+    if (statusChanged) {
+      send("status", {
+        threadId,
+        status: enrichedSession.status,
+        externalBusy: enrichedSession.externalBusy === true,
+        liveOwner: enrichedSession.liveOwner ?? null,
+      });
+    }
+    const metaKey = [
+      enrichedSession.status,
+      enrichedSession.externalBusy ? "1" : "0",
+      enrichedSession.liveOwner ?? "",
+      enrichedSession.title,
+      enrichedSession.originSource ?? "",
+      enrichedSession.paseoAgentId ?? "",
+    ].join(":");
+    if (lastMetaKey && metaKey !== lastMetaKey) {
+      send("meta", { session: enrichedSession });
+    }
+    lastMetaKey = metaKey;
 
     // usage is a side channel: it must not make an unchanged transcript look
     // changed, but a new token_count sample should still reach the UI.
@@ -300,11 +544,27 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
   };
 
   if (metaSession) {
+    lastMetaKey = [
+      metaSession.status,
+      metaSession.externalBusy ? "1" : "0",
+      metaSession.liveOwner ?? "",
+      metaSession.title,
+      metaSession.originSource ?? "",
+      metaSession.paseoAgentId ?? "",
+    ].join(":");
     send("meta", { session: metaSession });
   } else {
     try {
       const meta = await connection.request<{ thread?: unknown }>("thread/read", { threadId }, 20_000);
-      metaSession = mapThread(meta?.thread);
+      metaSession = enrichCodexStreamSummary(user.id, context.host, mapThread(meta?.thread));
+      lastMetaKey = [
+        metaSession.status,
+        metaSession.externalBusy ? "1" : "0",
+        metaSession.liveOwner ?? "",
+        metaSession.title,
+        metaSession.originSource ?? "",
+        metaSession.paseoAgentId ?? "",
+      ].join(":");
       send("meta", { session: metaSession });
     } catch {
       /* the full snapshot below will surface the error */

@@ -27,7 +27,14 @@ import {
 import { verifyScopedHostRealPath } from "../../hostPathRealPath.js";
 import { buildCitationContext, MentionRequestError } from "../../mentions.js";
 import { cachedSession } from "../../sessions.js";
+import { isPaseoSessionId } from "../../sessions/localPaseoSessions.js";
+import { TurnLeaseBusyError } from "../../sessions/turnLease.js";
 import { acpSessionFor, cancelAcpPrompt, startAcpPrompt } from "../../providers/acp.js";
+import {
+  interruptLocalCodexEphemeralTurn,
+  listEphemeralPendingRequests,
+  sendLocalCodexEphemeralMessage,
+} from "../../providers/codex/ephemeralTurn.js";
 import {
   interruptLocalAgyResume,
   LocalAgyResumeError,
@@ -36,6 +43,31 @@ import {
 import { hostOr404 } from "./shared.js";
 
 export const sessionInputRouter = express.Router();
+
+export interface ClaudeSessionInputContext {
+  userId: string;
+  host: HostRow;
+  sessionId: string;
+  nativeId: string;
+  body: Record<string, unknown>;
+}
+
+export interface ClaudeSessionInputHandler {
+  sendMessage: (context: ClaudeSessionInputContext) => Promise<Record<string, unknown>>;
+  interrupt?: (context: ClaudeSessionInputContext) => Promise<Record<string, unknown>>;
+}
+
+let claudeInputHandler: ClaudeSessionInputHandler | null = null;
+
+export function registerClaudeSessionInputHandler(
+  handler: ClaudeSessionInputHandler | null,
+): void {
+  claudeInputHandler = handler;
+}
+
+export function hasClaudeSessionInputHandler(): boolean {
+  return claudeInputHandler !== null;
+}
 
 interface InputError {
   status: number;
@@ -190,9 +222,12 @@ sessionInputRouter.get(
       // Observation only: thread/read, thread/queue/list and the Hub's local
       // pending list. This route never fences, switches, transfers or answers.
       const state = await inspectCodexHandoffState(connection, threadId);
-      const requests = connection
-        .listPendingRequests()
-        .filter((request) => request.params.threadId === threadId);
+      const requests = [
+        ...connection
+          .listPendingRequests()
+          .filter((request) => request.params.threadId === threadId),
+        ...listEphemeralPendingRequests(context.userId, context.host.id, threadId),
+      ];
       res.set("Cache-Control", "no-store").json(buildHandoffDiagnosis({
         threadId,
         state,
@@ -231,11 +266,32 @@ sessionInputRouter.post("/:id/sessions/:sid/input-control/reconcile", requireUse
 });
 
 function inputErrorResponse(error: unknown, res: Response): void {
-  if (error instanceof InputWriteError) {
+  if (error instanceof TurnLeaseBusyError) {
+    res.status(error.status).json(error.toHttpBody());
+  } else if (error instanceof InputWriteError) {
     res.status(409).json({ error: error.message, code: error.code, operationId: error.operationId });
   } else {
     res.status(502).json({ error: (error as Error).message });
   }
+}
+
+function permissionPolicies(permission: string): {
+  approvalPolicy?: string;
+  sandboxPolicy?: Record<string, unknown>;
+} {
+  if (permission === "full") {
+    return { approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } };
+  }
+  if (permission === "workspace") {
+    return {
+      approvalPolicy: "on-request",
+      sandboxPolicy: { type: "workspaceWrite", networkAccess: false },
+    };
+  }
+  if (permission === "readonly") {
+    return { approvalPolicy: "on-request", sandboxPolicy: { type: "readOnly" } };
+  }
+  return {};
 }
 
 sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: Request, res: Response) => {
@@ -244,6 +300,35 @@ sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: 
   const host = context.host;
   const threadId = String(req.params.sid);
   const body = (req.body ?? {}) as Record<string, unknown>;
+  if (isPaseoSessionId(threadId)) {
+    res.status(409).json({
+      error: "Paseo sessions are read-only mirrors",
+      code: "conflict",
+    });
+    return;
+  }
+  if (threadId.startsWith("claude:")) {
+    if (!claudeInputHandler) {
+      res.status(409).json({
+        error: "Claude Code sessions only support transcript reads and the native terminal",
+        code: "conflict",
+      });
+      return;
+    }
+    try {
+      const payload = await claudeInputHandler.sendMessage({
+        userId: context.userId,
+        host,
+        sessionId: threadId,
+        nativeId: threadId.slice("claude:".length),
+        body,
+      });
+      res.json(payload);
+    } catch (error) {
+      inputErrorResponse(error, res);
+    }
+    return;
+  }
   if (threadId.startsWith("agy:") && host.config.kind === "local") {
     const cid = threadId.slice("agy:".length);
     const text = String(body.text ?? "");
@@ -271,7 +356,6 @@ sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: 
     }
     return;
   }
-  const connection = connectionFor(context.userId, host);
   const input = await inputItems(body, context.userId, host);
   if (input.error) {
     res.status(input.error.status).json({ error: input.error.error, code: input.error.code });
@@ -331,6 +415,36 @@ sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: 
     }
   };
 
+  if (host.config.kind === "local") {
+    const policies = permissionPolicies(String(body.permission ?? ""));
+    try {
+      const result = await withCodexInput(host, threadId, "structured", async (dispatch) => {
+        const outcome = await sendLocalCodexEphemeralMessage({
+          userId: context.userId,
+          host,
+          threadId,
+          clientId,
+          items,
+          mode,
+          hasAttachments,
+          model: body.model ? String(body.model) : null,
+          effort: body.effort ? String(body.effort) : null,
+          approvalPolicy: policies.approvalPolicy,
+          sandboxPolicy: policies.sandboxPolicy,
+          cwd: cachedSession(host.id, threadId)?.session.cwd ?? null,
+          dispatch,
+        });
+        if (outcome.mode === "queue") noteQueueAccepted();
+        return outcome;
+      });
+      res.json({ ok: true, ...result });
+    } catch (error) {
+      inputErrorResponse(error, res);
+    }
+    return;
+  }
+
+  const connection = connectionFor(context.userId, host);
   try {
     const result = await withCodexInput(host, threadId, "structured", async (dispatch, managed) => {
       const runningTurnId = await activeTurnId(connection, threadId, managed);
@@ -462,6 +576,35 @@ sessionInputRouter.post("/:id/sessions/:sid/interrupt", requireUser, async (req:
   if (!context?.host) return;
   const host = context.host;
   const threadId = String(req.params.sid);
+  if (isPaseoSessionId(threadId)) {
+    res.status(409).json({
+      error: "Paseo sessions are read-only mirrors",
+      code: "conflict",
+    });
+    return;
+  }
+  if (threadId.startsWith("claude:")) {
+    if (!claudeInputHandler?.interrupt) {
+      res.status(409).json({
+        error: "Claude Code sessions only support transcript reads and the native terminal",
+        code: "conflict",
+      });
+      return;
+    }
+    try {
+      const payload = await claudeInputHandler.interrupt({
+        userId: context.userId,
+        host,
+        sessionId: threadId,
+        nativeId: threadId.slice("claude:".length),
+        body: (req.body ?? {}) as Record<string, unknown>,
+      });
+      res.json(payload);
+    } catch (error) {
+      inputErrorResponse(error, res);
+    }
+    return;
+  }
   if (threadId.startsWith("agy:") && host.config.kind === "local") {
     const cid = threadId.slice("agy:".length);
     if (acpSessionFor(context.userId, host.id, cid)) {
@@ -471,8 +614,25 @@ sessionInputRouter.post("/:id/sessions/:sid/interrupt", requireUser, async (req:
     res.json(interruptLocalAgyResume(cid));
     return;
   }
-  const connection = connectionFor(context.userId, host);
   const body = (req.body ?? {}) as Record<string, unknown>;
+  if (host.config.kind === "local") {
+    try {
+      const { turnId } = await withCodexInput(host, threadId, "structured", async (dispatch) =>
+        interruptLocalCodexEphemeralTurn({
+          userId: context.userId,
+          host,
+          threadId,
+          turnId: String(body.turnId ?? ""),
+          dispatch,
+        }),
+      );
+      res.json({ ok: true, turnId });
+    } catch (error) {
+      inputErrorResponse(error, res);
+    }
+    return;
+  }
+  const connection = connectionFor(context.userId, host);
   try {
     const turnId = await withCodexInput(host, threadId, "structured", async (dispatch, managed) => {
       const target = String(body.turnId ?? "") || await activeTurnId(connection, threadId, managed);

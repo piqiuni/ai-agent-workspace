@@ -3,7 +3,7 @@ import { requireUser } from "../auth.js";
 import { sessionListRouter, invalidateSessionListCache } from "./sessions/list.js";
 import { sessionStateRouter } from "./sessions/state.js";
 import { sessionStreamRouter } from "./sessions/stream.js";
-import { sessionInputRouter } from "./sessions/input.js";
+import { hasClaudeSessionInputHandler, sessionInputRouter } from "./sessions/input.js";
 
 export const sessionsRouter = express.Router();
 
@@ -12,7 +12,8 @@ sessionsRouter.use("/:id/sessions/:sid", requireUser, (req: Request, res: Respon
   if (sid.startsWith("paseo:")) {
     const remainder = req.url.split("?")[0];
     const transcriptRead = req.method === "GET" && (remainder === "" || remainder === "/");
-    if (transcriptRead) {
+    const streamRead = req.method === "GET" && remainder === "/stream";
+    if (transcriptRead || streamRead) {
       next();
       return;
     }
@@ -28,9 +29,14 @@ sessionsRouter.use("/:id/sessions/:sid", requireUser, (req: Request, res: Respon
   }
   const remainder = req.url.split("?")[0];
   const transcriptRead = req.method === "GET" && (remainder === "" || remainder === "/");
+  const streamRead = req.method === "GET" && remainder === "/stream";
   const nativeTerminal = remainder === "/terminal" &&
     (req.method === "POST" || req.method === "DELETE");
-  if (transcriptRead || nativeTerminal) {
+  const claudeInput =
+    hasClaudeSessionInputHandler() &&
+    req.method === "POST" &&
+    (remainder === "/messages" || remainder === "/interrupt");
+  if (transcriptRead || streamRead || nativeTerminal || claudeInput) {
     next();
     return;
   }

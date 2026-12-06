@@ -70,6 +70,7 @@ import { closeShellTerminals, handleShellTerminalUpgrade } from "./terminalShell
 import { closeAllAcpSessions } from "./providers/acp.js";
 import { closeAllLocalAgyResumeTurns } from "./providers/agy/localResume.js";
 import { closeAllLocalClaudeResumeTurns } from "./providers/claude/localResume.js";
+import { closeAllEphemeralCodexTurns } from "./providers/codex/ephemeralTurn.js";
 import { stopDelegationSupervisor } from "./delegationSupervisor.js";
 import { env } from "./env.js";
 import { apiErrorContract, apiErrorHandler } from "./apiErrors.js";
@@ -394,6 +395,7 @@ const shutdown = (): void => {
   closeAllAcpSessions();
   closeAllLocalAgyResumeTurns();
   closeAllLocalClaudeResumeTurns();
+  const ephemeralCodexClosed = closeAllEphemeralCodexTurns();
   const claudeTerminalsClosed = closeClaudeTerminals();
   for (const client of clients) {
     if (client.readyState === WebSocket.OPEN) {
@@ -424,6 +426,7 @@ const shutdown = (): void => {
   });
   void Promise.allSettled([
     closeHostConnections(),
+    ephemeralCodexClosed,
     claudeTerminalsClosed,
     serverClosed,
     supervisorStopped,

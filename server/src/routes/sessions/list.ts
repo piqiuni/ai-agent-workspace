@@ -17,7 +17,9 @@ import {
   createAcpSession,
   hostSupportsAcp,
 } from "../../providers/acp.js";
+import { startLocalEphemeralCodexThread } from "../../providers/codex/ephemeralTurn.js";
 import { listSessions, mapThread } from "../../sessions.js";
+import { rememberSummary } from "../../sessions/cache.js";
 import { registerManagedCodexInput } from "../../codexInput.js";
 import {
   pathWithinVerifiedScope,
@@ -337,13 +339,26 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
   }
 
   try {
-    const connection = connectionFor(context.userId, context.host);
-    const result = await connection.request<{ thread?: unknown }>("thread/start", params, 90_000);
-    const thread = result?.thread;
-    const sessionId = String((thread as Record<string, unknown> | undefined)?.id ?? "");
-    if (!sessionId) throw new Error("Codex did not return a new thread ID");
+    let thread: unknown;
+    let sessionId: string;
+    if (context.host.config.kind === "local") {
+      const started = await startLocalEphemeralCodexThread({
+        userId: context.userId,
+        host: context.host,
+        params,
+      });
+      thread = started.thread;
+      sessionId = started.sessionId;
+    } else {
+      const connection = connectionFor(context.userId, context.host);
+      const result = await connection.request<{ thread?: unknown }>("thread/start", params, 90_000);
+      thread = result?.thread;
+      sessionId = String((thread as Record<string, unknown> | undefined)?.id ?? "");
+      if (!sessionId) throw new Error("Codex did not return a new thread ID");
+    }
     registerManagedCodexInput(context.host, sessionId);
     const mapped = mapThread(thread);
+    rememberSummary(context.host.id, sessionId, mapped);
     const session = {
       ...mapped,
       cwd: workspaceCwd ?? mapped.cwd,
