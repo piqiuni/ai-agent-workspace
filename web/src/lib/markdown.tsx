@@ -1,9 +1,12 @@
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useState, type MouseEvent, type ReactNode } from 'react';
+import { Check, FileText } from 'lucide-react';
+import { desktopBridge } from './desktop';
 import type { CodeWhitespaceMode } from './prefs';
 
 const SAFE_LINK = /^(https?:\/\/|mailto:|\/|#)/i;
+const UNSAFE_SCHEME = /^(?:javascript|vbscript|data):/i;
 const LOCAL_FILE =
-  /^(?:[A-Za-z]:[\\/]|\/(?:home|homes|tmp|root|Users|mnt|opt|var|srv|Volumes)\/|~\/)/;
+  /^(?:[A-Za-z]:[\\/]|\\\\[^\\/\s]+[\\/][^\\/\s]+|\/(?:home|homes|tmp|root|Users|mnt|opt|var|srv|Volumes|etc|workspace)\/|~[\\/])/;
 
 const CODE_TOKEN_RE =
   /(\/\/.*$|#.*$|`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:export|import|from|async|await|function|const|let|var|class|interface|type|return|if|else|for|while|switch|case|break|def|lambda|with|as|pass|yield|pub|fn|struct|enum|impl|match|mut|None|True|False|true|false|null|undefined)\b|\b(?:Promise|Record|string|number|boolean|void|int|float|str|bool|dict|list|Result|Option|Vec|String)\b|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*(?=\s*\()|(?:===|!==|=>|->|>=|<=|\?\?|\|\||&&))/;
@@ -124,13 +127,76 @@ export function renderHighlightedCodeLines(
   });
 }
 
-function localPathOf(url: string): string | null {
-  const raw = url
-    .replace(/^sandbox:/i, '')
-    .replace(/^file:\/\//i, '')
-    .replace(/:\d+(?:-\d+)?$/, '')
-    .replace(/#L\d+$/, '');
-  return LOCAL_FILE.test(raw) ? raw : null;
+export function localPathOf(url: string): string | null {
+  let raw = url.trim();
+  if (raw.startsWith('<') && raw.endsWith('>')) {
+    raw = raw.slice(1, -1).trim();
+  }
+  if (!raw || UNSAFE_SCHEME.test(raw)) return null;
+  if (/^sandbox:/i.test(raw)) {
+    raw = raw.replace(/^sandbox:/i, '');
+  } else if (/^file:\/\//i.test(raw)) {
+    raw = raw.replace(/^file:\/\//i, '');
+    if (/^\/[A-Za-z]:[\\/]/.test(raw)) {
+      raw = raw.slice(1);
+    }
+  }
+  try {
+    if (/%[0-9A-Fa-f]{2}/.test(raw)) {
+      raw = decodeURIComponent(raw);
+    }
+  } catch {
+    /* keep original path if percent-decoding fails */
+  }
+  const clean = raw
+    .replace(/#L\d+(?:-L?\d+)?$/i, '')
+    .replace(/:(\d+)(?::\d+)?(?:-\d+)?$/, '');
+  return LOCAL_FILE.test(clean) ? clean : null;
+}
+
+function LocalFilePill({
+  label,
+  filePath,
+  onOpenFile,
+}: {
+  label: string;
+  filePath: string;
+  onOpenFile?: (path: string) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
+    const forceCopy = event.altKey || event.shiftKey || !onOpenFile;
+    if (!forceCopy && onOpenFile) {
+      onOpenFile(filePath);
+      return;
+    }
+    void Promise.resolve(desktopBridge.copyText(filePath))
+      .then(() => {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1400);
+      })
+      .catch(() => {
+        setCopied(false);
+      });
+  };
+
+  return (
+    <button
+      type="button"
+      className={`md-file-link md-file-pill${copied ? ' is-copied' : ''}`}
+      data-local-path={filePath}
+      title={filePath}
+      onClick={handleClick}
+    >
+      {copied ? (
+        <Check size={12} aria-hidden="true" className="md-file-pill__icon" />
+      ) : (
+        <FileText size={12} aria-hidden="true" className="md-file-pill__icon" />
+      )}
+      <span className="md-file-pill__label">{label}</span>
+    </button>
+  );
 }
 
 function inlineText(
@@ -138,7 +204,8 @@ function inlineText(
   keyBase: string,
   onOpenFile?: (path: string) => void,
 ): ReactNode[] {
-  const tokenPattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[[^\]\n]+\]\([^)\s]+\))/g;
+  const tokenPattern =
+    /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[[^\]\n]+\]\((?:<[^>\n]+>|[^)\s]+)\))/g;
   const nodes: ReactNode[] = [];
   let cursor = 0;
   let match: RegExpExecArray | null;
@@ -158,27 +225,25 @@ function inlineText(
     } else if (token.startsWith('*')) {
       nodes.push(<em key={key}>{token.slice(1, -1)}</em>);
     } else {
-      const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token);
-      if (link && SAFE_LINK.test(link[2] ?? '')) {
-        const filePath = onOpenFile ? localPathOf(link[2] ?? '') : null;
-        if (filePath) {
-          nodes.push(
-            <button
-              type="button"
-              className="md-file-link"
-              key={key}
-              onClick={() => onOpenFile?.(filePath)}
-            >
-              {link[1]}
-            </button>,
-          );
-        } else {
-          nodes.push(
-            <a key={key} href={link[2]} target="_blank" rel="noreferrer noopener">
-              {link[1]}
-            </a>,
-          );
-        }
+      const link = /^\[([^\]]+)\]\((?:<([^>\n]+)>|([^)\n]+))\)$/.exec(token);
+      const linkLabel = link?.[1] ?? '';
+      const rawHref = (link?.[2] ?? link?.[3] ?? '').trim();
+      const filePath = rawHref ? localPathOf(rawHref) : null;
+      if (link && filePath) {
+        nodes.push(
+          <LocalFilePill
+            key={key}
+            label={linkLabel}
+            filePath={filePath}
+            onOpenFile={onOpenFile}
+          />,
+        );
+      } else if (link && rawHref && !UNSAFE_SCHEME.test(rawHref) && SAFE_LINK.test(rawHref)) {
+        nodes.push(
+          <a key={key} href={rawHref} target="_blank" rel="noreferrer noopener">
+            {linkLabel}
+          </a>,
+        );
       } else {
         nodes.push(token);
       }

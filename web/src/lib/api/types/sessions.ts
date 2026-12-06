@@ -122,6 +122,9 @@ export interface Turn {
   status: string;
   startedAt: number | null;
   completedAt: number | null;
+  durationMs?: number | null;
+  outputTokens?: number | null;
+  tokensPerSecond?: number | null;
   items: Item[];
 }
 
@@ -147,6 +150,7 @@ export interface SessionResponse {
   session: SessionSummary;
   turns: Turn[];
   nextCursor: string | null;
+  hasOlder?: boolean;
   warning?: string | null;
   usage?: SessionUsage | null;
 }

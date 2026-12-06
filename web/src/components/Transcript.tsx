@@ -1,17 +1,80 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { History } from 'lucide-react';
 import type { ApprovalDecision, ApprovalEvent, MediaRef } from '../lib/api';
+import {
+  formatOutputSpeed,
+  formatTurnDuration,
+  resolveTurnOutputMetrics,
+} from '../lib/sessionUsage';
 import type { TranscriptStore, TurnView } from '../lib/transcriptStore';
 import { ApprovalRow, TranscriptItem } from './TranscriptItem';
-import { EmptyState } from './ui';
+import { EmptyState, Spinner } from './ui';
 import { useT } from '../i18n/store';
 import { DEFAULT_TRANSCRIPT_TURN_WINDOW, MEMORY_TRIM_EVENT } from '../lib/transcriptWindow';
 import { useTranscriptWindow } from '../views/console/useTranscriptWindow';
 
-const TRANSCRIPT_PAGE_ROWS = 80;
+export const TRANSCRIPT_PAGE_ROWS = 80;
+export const AUTO_LOAD_SCROLL_THRESHOLD = 140;
 const EAGER_MEDIA_ROWS = 12;
+
+export function shouldAutoLoadOlder(options: {
+  scrollTop: number;
+  hiddenOlder: number;
+  hasServerOlder: boolean;
+  loadingOlderHistory: boolean;
+}): 'window' | 'server' | null {
+  if (options.scrollTop >= AUTO_LOAD_SCROLL_THRESHOLD) return null;
+  if (options.hiddenOlder > 0) return 'window';
+  if (options.hasServerOlder && !options.loadingOlderHistory) return 'server';
+  return null;
+}
 
 function isLiveTurn(status: string): boolean {
   return /in[\s_-]?progress|running|wait|pending|active/i.test(status);
+}
+
+function TurnFooterMeta({
+  turn,
+  store,
+}: {
+  turn: TurnView;
+  store: TranscriptStore;
+}) {
+  const { t } = useT();
+  const hasAssistantReply = turn.itemIds.some((itemId) => {
+    const item = store.getItem(itemId);
+    return item && item.type.toLowerCase().replace(/[_\s-]/g, '') === 'agentmessage';
+  });
+  if (!hasAssistantReply || isLiveTurn(turn.status)) return null;
+
+  const metrics = resolveTurnOutputMetrics(turn);
+  const speedText = formatOutputSpeed(metrics.tokensPerSecond);
+  const durationText = formatTurnDuration(metrics.durationMs);
+  if (metrics.outputTokens === null && speedText === null && durationText === null) {
+    return null;
+  }
+
+  return (
+    <div className="turn-footer-meta" data-turn-meta={turn.id}>
+      {metrics.outputTokens !== null ? (
+        <span className="turn-footer-meta__item" data-turn-output-tokens={metrics.outputTokens}>
+          {t('console.transcript.turnOutputTokens', {
+            tokens: metrics.outputTokens.toLocaleString(),
+          })}
+        </span>
+      ) : null}
+      {speedText !== null ? (
+        <span className="turn-footer-meta__item" data-turn-tps={speedText}>
+          {t('console.acp.speed', { tps: speedText })}
+        </span>
+      ) : null}
+      {durationText !== null ? (
+        <span className="turn-footer-meta__item" data-turn-duration={durationText}>
+          {durationText}
+        </span>
+      ) : null}
+    </div>
+  );
 }
 
 export function Transcript({
@@ -24,6 +87,9 @@ export function Transcript({
   onOpenFile,
   onOpenMedia,
   onOpenSwarm,
+  hasServerOlder = false,
+  loadingOlderHistory = false,
+  onLoadServerHistory,
 }: {
   structure: TurnView[];
   store: TranscriptStore;
@@ -34,6 +100,9 @@ export function Transcript({
   onOpenFile?: (path: string) => void;
   onOpenMedia?: (media: MediaRef) => void;
   onOpenSwarm?: () => void;
+  hasServerOlder?: boolean;
+  loadingOlderHistory?: boolean;
+  onLoadServerHistory?: () => void;
 }) {
   const { t } = useT();
   const [expandedTurns, setExpandedTurns] = useState<Set<string>>(() => new Set());
@@ -56,6 +125,7 @@ export function Transcript({
   };
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const followBottom = useRef(true);
+  const autoLoadLock = useRef(false);
   const window = useTranscriptWindow(
     structure,
     TRANSCRIPT_PAGE_ROWS,
@@ -71,6 +141,7 @@ export function Transcript({
     globalThis.window.addEventListener(MEMORY_TRIM_EVENT, onTrimMemory);
     return () => globalThis.window.removeEventListener(MEMORY_TRIM_EVENT, onTrimMemory);
   }, []);
+
   const eagerMediaIds = new Set(
     window.rows
       .filter((_, index) => window.start + index >= window.total - EAGER_MEDIA_ROWS)
@@ -87,7 +158,7 @@ export function Transcript({
     return null;
   };
 
-  const loadOlder = () => {
+  const captureVisualAnchor = () => {
     const node = scrollRef.current;
     const first = window.rows[0]?.itemId;
     if (node && first) {
@@ -99,19 +170,40 @@ export function Transcript({
         };
       }
     }
-    followBottom.current = false;
-    window.loadOlder();
   };
 
-  // Prepending older rows must not move the row the reader was looking at.
+  const loadOlder = () => {
+    captureVisualAnchor();
+    followBottom.current = false;
+    if (window.hiddenOlder > 0) {
+      window.loadOlder();
+    } else if (hasServerOlder && !loadingOlderHistory) {
+      onLoadServerHistory?.();
+    }
+  };
+
+  const loadAllHistory = () => {
+    captureVisualAnchor();
+    followBottom.current = false;
+    window.loadAll();
+    if (hasServerOlder && !loadingOlderHistory) {
+      onLoadServerHistory?.();
+    }
+  };
+
+  const firstRenderedId = window.rows[0]?.itemId ?? null;
+
+  // Prepending older rows (from local window or server history) must not move
+  // the row the reader was looking at.
   useLayoutEffect(() => {
+    autoLoadLock.current = false;
     const pending = pendingAnchor.current;
     if (!pending || !scrollRef.current) return;
     pendingAnchor.current = null;
     const row = findRow(pending.itemId);
     if (!row) return;
     scrollRef.current.scrollTop += row.getBoundingClientRect().top - pending.top;
-  }, [window.start, window.end]);
+  }, [window.start, window.end, window.total, firstRenderedId]);
 
   // Opening a session should land on the newest message, and replies that
   // stream in while the reader is already at the bottom keep following it.
@@ -133,6 +225,10 @@ export function Transcript({
       </div>
     );
   }
+
+  const showOlderBar =
+    window.hiddenOlder > 0 || hasServerOlder || loadingOlderHistory;
+  const stepCount = Math.min(TRANSCRIPT_PAGE_ROWS, window.hiddenOlder);
 
   return (
     <div className="transcript-frame">
@@ -160,125 +256,170 @@ export function Transcript({
           if (!node) return;
           followBottom.current =
             node.scrollHeight - node.scrollTop - node.clientHeight < 260;
+          if (autoLoadLock.current) return;
+          const action = shouldAutoLoadOlder({
+            scrollTop: node.scrollTop,
+            hiddenOlder: window.hiddenOlder,
+            hasServerOlder,
+            loadingOlderHistory,
+          });
+          if (action === 'window') {
+            autoLoadLock.current = true;
+            loadOlder();
+          } else if (action === 'server' && onLoadServerHistory) {
+            autoLoadLock.current = true;
+            captureVisualAnchor();
+            followBottom.current = false;
+            onLoadServerHistory();
+          }
         }}
       >
         <div className="transcript-body">
-        {window.hiddenOlder > 0 ? (
-          <div className="transcript-window-bar" data-hidden-turns={window.hiddenOlderTurns}>
-            <button
-              type="button"
-              className="show-more"
-              onClick={loadOlder}
-              title={t('console.transcript.loadOlder', {
-                count: Math.min(TRANSCRIPT_PAGE_ROWS, window.hiddenOlder),
-                hidden: window.hiddenOlder,
-              })}
+          {showOlderBar ? (
+            <div
+              className="transcript-window-bar transcript-window-bar--older"
+              data-hidden-turns={window.hiddenOlderTurns}
+              data-hidden-rows={window.hiddenOlder}
+              data-server-older={hasServerOlder ? 'true' : 'false'}
             >
-              <span>{t('console.transcript.loadOlder', {
-                count: Math.min(TRANSCRIPT_PAGE_ROWS, window.hiddenOlder),
-                hidden: window.hiddenOlder,
-              })}</span>
-            </button>
-          </div>
-        ) : null}
-        {window.turns.map((turn) => (
-          <section className="turn" id={`turn-${turn.id}`} key={turn.id}>
-            {(() => {
-              const expanded = showActivity || expandedTurns.has(turn.view.id);
-              const hidden = turn.view.itemIds.filter((itemId) => {
-                const item = store.getItem(itemId);
-                return item && isActivityItem(item.type) && !isToolUsageItem(item.type);
-              });
-              const toolCount = turn.view.itemIds.filter((itemId) => {
-                const item = store.getItem(itemId);
-                return item && isToolUsageItem(item.type);
-              }).length;
-              if (hidden.length === 0 && toolCount === 0) return null;
-              return (
-                <div className="turn-activity">
-                  {hidden.length > 0 && !showActivity ? (
-                    <button
-                      type="button"
-                      className="activity-fold"
-                      onClick={() => toggleTurn(turn.view.id)}
-                    >
-                      {t('console.transcript.activityCount', { count: hidden.length })}
-                      <span aria-hidden="true">·</span>
-                      {expanded
-                        ? t('console.transcript.hideActivity')
-                        : t('console.transcript.showActivity')}
-                    </button>
-                  ) : null}
-                  {toolCount > 0 ? (
-                    <button
-                      type="button"
-                      className="activity-fold turn-tools-fold"
-                      aria-pressed={!collapsedTools.has(turn.view.id)}
-                      onClick={() => toggleTools(turn.view.id)}
-                    >
-                      {t('console.transcript.toolCount', { count: toolCount })}
-                      <span aria-hidden="true">·</span>
-                      {collapsedTools.has(turn.view.id)
-                        ? t('console.transcript.showTools')
-                        : t('console.transcript.hideTools')}
-                    </button>
-                  ) : null}
-                </div>
-              );
-            })()}
-            <div className="turn-items">
-              {turn.itemIds
-                .filter((itemId) => {
-                  const item = store.getItem(itemId);
-                  if (!item) return true;
-                  if (isToolUsageItem(item.type)) return !collapsedTools.has(turn.view.id);
-                  if (showActivity || expandedTurns.has(turn.view.id)) return true;
-                  return !isActivityItem(item.type);
-                })
-                .map((itemId) => (
-                  <TranscriptItem
-                    key={itemId}
-                    id={itemId}
-                    store={store}
-                    onOpenFile={onOpenFile}
-                    onOpenMedia={onOpenMedia}
-                    onOpenSwarm={onOpenSwarm}
-                    eagerMedia={
-                      isLiveTurn(turn.view.status) ||
-                      eagerMediaIds.has(itemId)
-                    }
-                  />
-                ))}
+              <button
+                type="button"
+                className="transcript-history-btn transcript-history-btn--primary"
+                disabled={loadingOlderHistory}
+                onClick={loadOlder}
+              >
+                {loadingOlderHistory ? (
+                  <Spinner />
+                ) : (
+                  <History size={13} aria-hidden="true" />
+                )}
+                <span>
+                  {loadingOlderHistory
+                    ? t('console.transcript.loadingOlder')
+                    : window.hiddenOlder > 0
+                      ? t('console.transcript.loadOlderRemaining', {
+                          count: stepCount,
+                          remaining: window.hiddenOlder,
+                        })
+                      : t('console.transcript.loadOlderHistory')}
+                </span>
+              </button>
+              {!loadingOlderHistory ? (
+                <button
+                  type="button"
+                  className="transcript-history-btn"
+                  data-load-all-history="true"
+                  onClick={loadAllHistory}
+                >
+                  <span>{t('console.transcript.loadAllHistory')}</span>
+                </button>
+              ) : null}
             </div>
-          </section>
-        ))}
+          ) : null}
 
-        {approvals.map((approval) => (
-          <ApprovalRow
-            key={approval.approvalId}
-            approval={approval}
-            busy={approvalBusyId === approval.approvalId}
-            onDecision={(decision) => onApprovalDecision(approval, decision)}
-          />
-        ))}
-        {window.hiddenNewer > 0 ? (
-          <div className="transcript-window-bar transcript-window-bar--newer">
-            <button
-              type="button"
-              className="show-more"
-              onClick={() => {
-                followBottom.current = false;
-                window.loadNewer();
-              }}
-              title={t('console.transcript.loadNewer', { count: window.hiddenNewer })}
-            >
-              <span>{t('console.transcript.loadNewer', { count: window.hiddenNewer })}</span>
-            </button>
-            <button type="button" className="show-more" onClick={window.latest}>
-              <span>{t('console.transcript.latest')}</span>
-            </button>
-          </div>
-        ) : null}
+          {window.turns.map((turn) => (
+            <section className="turn" id={`turn-${turn.id}`} key={turn.id}>
+              {(() => {
+                const expanded = showActivity || expandedTurns.has(turn.view.id);
+                const hidden = turn.view.itemIds.filter((itemId) => {
+                  const item = store.getItem(itemId);
+                  return item && isActivityItem(item.type) && !isToolUsageItem(item.type);
+                });
+                const toolCount = turn.view.itemIds.filter((itemId) => {
+                  const item = store.getItem(itemId);
+                  return item && isToolUsageItem(item.type);
+                }).length;
+                if (hidden.length === 0 && toolCount === 0) return null;
+                return (
+                  <div className="turn-activity">
+                    {hidden.length > 0 && !showActivity ? (
+                      <button
+                        type="button"
+                        className="activity-fold"
+                        onClick={() => toggleTurn(turn.view.id)}
+                      >
+                        {t('console.transcript.activityCount', { count: hidden.length })}
+                        <span aria-hidden="true">·</span>
+                        {expanded
+                          ? t('console.transcript.hideActivity')
+                          : t('console.transcript.showActivity')}
+                      </button>
+                    ) : null}
+                    {toolCount > 0 ? (
+                      <button
+                        type="button"
+                        className="activity-fold turn-tools-fold"
+                        aria-pressed={!collapsedTools.has(turn.view.id)}
+                        onClick={() => toggleTools(turn.view.id)}
+                      >
+                        {t('console.transcript.toolCount', { count: toolCount })}
+                        <span aria-hidden="true">·</span>
+                        {collapsedTools.has(turn.view.id)
+                          ? t('console.transcript.showTools')
+                          : t('console.transcript.hideTools')}
+                      </button>
+                    ) : null}
+                  </div>
+                );
+              })()}
+              <div className="turn-items">
+                {turn.itemIds
+                  .filter((itemId) => {
+                    const item = store.getItem(itemId);
+                    if (!item) return true;
+                    if (isToolUsageItem(item.type)) return !collapsedTools.has(turn.view.id);
+                    if (showActivity || expandedTurns.has(turn.view.id)) return true;
+                    return !isActivityItem(item.type);
+                  })
+                  .map((itemId) => (
+                    <TranscriptItem
+                      key={itemId}
+                      id={itemId}
+                      store={store}
+                      onOpenFile={onOpenFile}
+                      onOpenMedia={onOpenMedia}
+                      onOpenSwarm={onOpenSwarm}
+                      eagerMedia={
+                        isLiveTurn(turn.view.status) ||
+                        eagerMediaIds.has(itemId)
+                      }
+                    />
+                  ))}
+              </div>
+              <TurnFooterMeta turn={turn.view} store={store} />
+            </section>
+          ))}
+
+          {approvals.map((approval) => (
+            <ApprovalRow
+              key={approval.approvalId}
+              approval={approval}
+              busy={approvalBusyId === approval.approvalId}
+              onDecision={(decision) => onApprovalDecision(approval, decision)}
+            />
+          ))}
+          {window.hiddenNewer > 0 ? (
+            <div className="transcript-window-bar transcript-window-bar--newer">
+              <button
+                type="button"
+                className="transcript-history-btn"
+                onClick={() => {
+                  followBottom.current = false;
+                  window.loadNewer();
+                }}
+                title={t('console.transcript.loadNewer', { count: window.hiddenNewer })}
+              >
+                <span>{t('console.transcript.loadNewer', { count: window.hiddenNewer })}</span>
+              </button>
+              <button
+                type="button"
+                className="transcript-history-btn transcript-history-btn--primary"
+                onClick={window.latest}
+              >
+                <span>{t('console.transcript.latest')}</span>
+              </button>
+            </div>
+          ) : null}
         </div>
       </div>
     </div>

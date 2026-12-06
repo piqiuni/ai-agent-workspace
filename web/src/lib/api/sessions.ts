@@ -207,10 +207,12 @@ export const sessionsApi = {
   async session(
     hostId: string,
     sessionId: string,
-    options: { turns?: number } = {},
+    options: { turns?: number; all?: boolean; fresh?: boolean } = {},
   ): Promise<SessionResponse> {
     const query = new URLSearchParams();
     if (options.turns !== undefined) query.set('turns', String(options.turns));
+    if (options.all) query.set('all', '1');
+    if (options.fresh) query.set('fresh', '1');
     const suffix = query.size > 0 ? `?${query.toString()}` : '';
     return request<SessionResponse>(
       `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}${suffix}`,

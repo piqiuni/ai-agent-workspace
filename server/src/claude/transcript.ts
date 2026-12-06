@@ -322,11 +322,13 @@ export function parseClaudeTranscript(
   if (extracted.model && !summary.model) {
     summary.model = extracted.model;
   }
+  const boundedLimit = Math.min(Math.max(Math.trunc(limit || 80), 1), MAX_TRANSCRIPT_TURNS);
   return {
     session: summary,
-    turns: turns.slice(-Math.min(Math.max(Math.trunc(limit || 20), 1), MAX_TRANSCRIPT_TURNS)),
+    turns: turns.slice(-boundedLimit),
     nextCursor: null,
     warning: null,
+    ...(turns.length > boundedLimit ? { hasOlder: true } : {}),
     ...(extracted.usage ? { usage: extracted.usage } : {}),
   };
 }

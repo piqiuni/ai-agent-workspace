@@ -28,12 +28,14 @@ sessionStateRouter.get("/:id/sessions/:sid", requireUser, async (req: Request, r
   const context = hostOr404(req, res);
   if (!context?.host) return;
   const sessionId = String(req.params.sid);
+  const loadAll = String(req.query.all ?? "") === "1";
+  const requestedTurns = loadAll ? 500 : Number(req.query.turns ?? 80);
   if (sessionId.startsWith("claude:")) {
     try {
       const result = await readClaudeTranscript(
         context.host.config,
         sessionId.slice("claude:".length),
-        { turns: Number(req.query.turns ?? 20) },
+        { turns: requestedTurns },
       );
       res.json(result);
     } catch (error) {
@@ -51,8 +53,8 @@ sessionStateRouter.get("/:id/sessions/:sid", requireUser, async (req: Request, r
   const connection = connectionFor(context.userId, context.host);
   try {
     const result = await readSession(connection, context.host.id, String(req.params.sid), {
-      turns: Number(req.query.turns ?? 20),
-      fresh: String(req.query.fresh ?? "") === "1",
+      turns: requestedTurns,
+      fresh: loadAll || String(req.query.fresh ?? "") === "1",
     });
     res.json(result);
   } catch (error) {

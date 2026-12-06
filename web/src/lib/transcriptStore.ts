@@ -5,6 +5,9 @@ export interface TurnView {
   status: string;
   startedAt: number | null;
   completedAt: number | null;
+  durationMs?: number | null;
+  outputTokens?: number | null;
+  tokensPerSecond?: number | null;
   itemIds: string[];
 }
 
@@ -57,6 +60,9 @@ export class TranscriptStore {
         status: turn.status,
         startedAt: turn.startedAt,
         completedAt: turn.completedAt,
+        durationMs: turn.durationMs ?? null,
+        outputTokens: turn.outputTokens ?? null,
+        tokensPerSecond: turn.tokensPerSecond ?? null,
         itemIds,
       };
     });
@@ -70,6 +76,9 @@ export class TranscriptStore {
           before.status !== view.status ||
           before.startedAt !== view.startedAt ||
           before.completedAt !== view.completedAt ||
+          before.durationMs !== view.durationMs ||
+          before.outputTokens !== view.outputTokens ||
+          before.tokensPerSecond !== view.tokensPerSecond ||
           before.itemIds.length !== view.itemIds.length ||
           before.itemIds.some((id, itemIndex) => id !== view.itemIds[itemIndex])
         );
@@ -94,6 +103,9 @@ export class TranscriptStore {
       status: turn.status,
       startedAt: turn.startedAt,
       completedAt: turn.completedAt,
+      durationMs: turn.durationMs ?? null,
+      outputTokens: turn.outputTokens ?? null,
+      tokensPerSecond: turn.tokensPerSecond ?? null,
       itemIds,
     };
 
@@ -113,6 +125,66 @@ export class TranscriptStore {
     for (const itemId of additions) {
       this.notify(itemId, this.items.get(itemId));
     }
+  }
+
+  /**
+   * Merge an older/fuller history batch with the current transcript without
+   * dropping any newer live turns already present in memory.
+   */
+  mergeTurns(incoming: Turn[]): void {
+    if (incoming.length === 0) return;
+    const byId = new Map<string, TurnView>();
+    const order: string[] = [];
+
+    for (const turn of incoming) {
+      const itemIds: string[] = [];
+      const seen = new Set<string>();
+      for (const item of turn.items) {
+        if (!seen.has(item.id)) {
+          seen.add(item.id);
+          itemIds.push(item.id);
+        }
+        this.items.set(item.id, item);
+      }
+      if (!byId.has(turn.id)) order.push(turn.id);
+      byId.set(turn.id, {
+        id: turn.id,
+        status: turn.status,
+        startedAt: turn.startedAt,
+        completedAt: turn.completedAt,
+        durationMs: turn.durationMs ?? null,
+        outputTokens: turn.outputTokens ?? null,
+        tokensPerSecond: turn.tokensPerSecond ?? null,
+        itemIds,
+      });
+    }
+
+    for (const existing of this.structure) {
+      if (!byId.has(existing.id)) {
+        order.push(existing.id);
+        byId.set(existing.id, existing);
+      } else {
+        const merged = byId.get(existing.id)!;
+        const combinedIds = [...merged.itemIds];
+        for (const itemId of existing.itemIds) {
+          if (!combinedIds.includes(itemId)) combinedIds.push(itemId);
+        }
+        byId.set(existing.id, {
+          ...merged,
+          status: existing.status || merged.status,
+          startedAt: existing.startedAt ?? merged.startedAt,
+          completedAt: existing.completedAt ?? merged.completedAt,
+          durationMs: existing.durationMs ?? merged.durationMs,
+          outputTokens: existing.outputTokens ?? merged.outputTokens,
+          tokensPerSecond: existing.tokensPerSecond ?? merged.tokensPerSecond,
+          itemIds: combinedIds,
+        });
+      }
+    }
+
+    this.structure = order.map((id) => byId.get(id)!);
+    this.emitStructure();
+    this.notifyExisting();
   }
 
   setTurnStatus(turnId: string, status: string): void {

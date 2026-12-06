@@ -245,7 +245,8 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   });
   const {
     structure, approvals, acpUsage, acpConfigOptions, swarmEvent, swarmSnapshot,
-    sessionLoading, claudeCapability, claudeDetail, claudeSetup, removeApproval,
+    sessionLoading, hasServerOlder, loadingOlderHistory, loadFullHistory,
+    claudeCapability, claudeDetail, claudeSetup, removeApproval,
     reloadClaudeCapability, setAcpConfigOptions, setClaudeSetup,
   } = sessionStream;
   const { approvalBusyId, acpConfigBusy, decideApproval, updateAcpConfig } = useSessionActions({
@@ -397,7 +398,12 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     onSearch: setSearch, onRetrySessions: retrySessions, onArchivedView: setArchivedView,
     onHostFilter: setHostFilter, onProviderFilter: setProviderFilter,
     onStatusFilter: setStatusFilter, onProjectFilter: setProjectFilter,
-    onSelectSession: selectSession, onSelectWorkspace: paseo.selectWorkspace,
+    onSelectSession: selectSession,
+    onOpenSessionInNewTab: (hostId: string, sessionId: string, workspaceKey: string) => {
+      workspaceTabs.openAgent(hostId, sessionId, workspaceKey);
+      selectSession(hostId, sessionId);
+    },
+    onSelectWorkspace: paseo.selectWorkspace,
     onManageWorkspace: paseo.manageWorkspace, onToggleArchive: toggleSessionArchive,
     onNewSession: openNewSession, onNewSessionForWorkspace: paseo.openNewSessionForWorkspace,
     onOpenWorkspace: () => {
@@ -506,7 +512,9 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     logicalProjects, scopeHostName, visibleSessionCount, cliProbe, checkCli,
     openNewSession, openProjectImport, setHostDialog, closeTab: closeWorkspaceTab,
     selectedHostId, selectedSessionId, session, selectedHost, selectedClaude,
-    provider, sessionLoading, structure, store, approvals, approvalBusyId,
+    provider, sessionLoading, hasServerOlder, loadingOlderHistory,
+    onLoadServerHistory: () => { void loadFullHistory(); },
+    structure, store, approvals, approvalBusyId,
     decideApproval, showActivity, openLocalFile, openMedia, swarmSnapshot,
     onOpenSwarm: openSwarmInspector, acpUsage, acpConfigOptions, acpConfigBusy,
     updateAcpConfig, claudeReadiness, claudeWorkspaceBusy, claudeWorkspaceError,

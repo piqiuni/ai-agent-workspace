@@ -226,6 +226,9 @@ export interface LiveTurn {
   lastEventAt: number | null;
   startedAt: number | null;
   completedAt: number | null;
+  outputTokens: number | null;
+  tokensPerSecond: number | null;
+  startTotalOutputTokens?: number | null;
 }
 
 export interface LiveSnapshot {
@@ -282,6 +285,25 @@ function countToolSteps(turns: LiveTurn[]): number {
   return calls.size + unidentified;
 }
 
+function computeTokensPerSecond(
+  outputTokens: number | null | undefined,
+  durationMs: number | null | undefined,
+): number | null {
+  if (
+    typeof outputTokens !== "number" ||
+    !Number.isFinite(outputTokens) ||
+    outputTokens <= 0 ||
+    typeof durationMs !== "number" ||
+    !Number.isFinite(durationMs) ||
+    durationMs < 200
+  ) {
+    return null;
+  }
+  const tps = outputTokens / (durationMs / 1000);
+  if (!Number.isFinite(tps) || tps <= 0) return null;
+  return Math.round(tps * 10) / 10;
+}
+
 export function scanRolloutSnapshot(state: RolloutScanState): LiveSnapshot {
   const ordered = [...state.turns.values()].sort(
     (left, right) => (left.lastEventAt ?? 0) - (right.lastEventAt ?? 0),
@@ -292,10 +314,42 @@ export function scanRolloutSnapshot(state: RolloutScanState): LiveSnapshot {
     state.activeTurnId !== null ||
     (state.lastContentOrdinal > state.lastCompleteOrdinal &&
       state.lastContentOrdinal > -Infinity);
+  let latestOutputTurn: LiveTurn | null = null;
+  for (let i = ordered.length - 1; i >= 0; i -= 1) {
+    const candidate = ordered[i]!;
+    if (
+      (candidate.outputTokens !== null && candidate.outputTokens > 0) ||
+      (candidate.startedAt && candidate.completedAt)
+    ) {
+      latestOutputTurn = candidate;
+      break;
+    }
+  }
+  const latestDurationMs =
+    latestOutputTurn?.startedAt && latestOutputTurn.completedAt
+      ? Math.max(0, latestOutputTurn.completedAt - latestOutputTurn.startedAt)
+      : latestOutputTurn?.startedAt && latestOutputTurn.lastEventAt
+        ? Math.max(0, latestOutputTurn.lastEventAt - latestOutputTurn.startedAt)
+        : null;
+  const latestOutputTokens =
+    latestOutputTurn?.outputTokens && latestOutputTurn.outputTokens > 0
+      ? latestOutputTurn.outputTokens
+      : state.usage?.lastOutputTokens ?? null;
+  const latestTps =
+    latestOutputTurn?.tokensPerSecond ??
+    computeTokensPerSecond(latestOutputTokens, latestDurationMs);
+
   const projectedUsage: SessionUsage | null = state.usage
     ? {
         ...state.usage,
         steps: countToolSteps(ordered),
+        ...(latestOutputTokens !== null && latestOutputTokens > 0
+          ? { lastOutputTokens: latestOutputTokens }
+          : {}),
+        ...(latestDurationMs !== null && latestDurationMs > 0
+          ? { lastDurationMs: latestDurationMs }
+          : {}),
+        ...(latestTps !== null && latestTps > 0 ? { tokensPerSecond: latestTps } : {}),
         ...(state.model && state.usage.model === undefined ? { model: state.model } : {}),
         ...(state.rateLimits && state.usage.rateLimits === undefined
           ? { rateLimits: state.rateLimits }
@@ -348,6 +402,9 @@ export function scanRolloutInto(
       lastEventAt: null,
       startedAt: null,
       completedAt: null,
+      outputTokens: null,
+      tokensPerSecond: null,
+      startTotalOutputTokens: null,
     };
     state.turns.set(turnId, created);
     return created;
@@ -403,6 +460,7 @@ export function scanRolloutInto(
         const lastUsage = recordOf(info.last_token_usage);
         const totalUsage = recordOf(info.total_token_usage);
         const used = tokenAmount(lastUsage?.input_tokens);
+        const lastOutputTokens = tokenAmount(lastUsage?.output_tokens);
         const inputTokens = tokenAmount(totalUsage?.input_tokens);
         const cachedInputTokens = tokenAmount(totalUsage?.cached_input_tokens);
         const cacheWriteTokens = tokenAmount(totalUsage?.cache_write_input_tokens);
@@ -424,9 +482,41 @@ export function scanRolloutInto(
         if (cacheWriteTokens !== null) nextUsage.cacheWriteTokens = cacheWriteTokens;
         if (outputTokens !== null) nextUsage.outputTokens = outputTokens;
         if (reasoningTokens !== null) nextUsage.reasoningTokens = reasoningTokens;
+        if (lastOutputTokens !== null && lastOutputTokens > 0) {
+          nextUsage.lastOutputTokens = lastOutputTokens;
+        }
         if (state.model) nextUsage.model = state.model;
         if (state.rateLimits) nextUsage.rateLimits = state.rateLimits;
         state.usage = nextUsage;
+
+        const targetTurnId = turnId || state.activeTurnId || state.lastTurnId;
+        if (targetTurnId) {
+          const targetTurn = state.turns.get(targetTurnId);
+          if (targetTurn) {
+            const deltaFromStart =
+              outputTokens !== null &&
+              typeof targetTurn.startTotalOutputTokens === "number" &&
+              outputTokens > targetTurn.startTotalOutputTokens
+                ? outputTokens - targetTurn.startTotalOutputTokens
+                : null;
+            const turnOutput =
+              deltaFromStart !== null && deltaFromStart > 0
+                ? deltaFromStart
+                : lastOutputTokens !== null && lastOutputTokens > 0
+                  ? lastOutputTokens
+                  : null;
+            if (turnOutput !== null) {
+              targetTurn.outputTokens = Math.max(targetTurn.outputTokens ?? 0, turnOutput);
+              const endTs = targetTurn.completedAt ?? sampledAt;
+              if (targetTurn.startedAt && endTs && endTs > targetTurn.startedAt) {
+                targetTurn.tokensPerSecond = computeTokensPerSecond(
+                  targetTurn.outputTokens,
+                  endTs - targetTurn.startedAt,
+                );
+              }
+            }
+          }
+        }
       } else if (parsedRateLimits) {
         if (state.usage) {
           state.usage = {
@@ -459,6 +549,9 @@ export function scanRolloutInto(
       turn.status = "inProgress";
       turn.lastEventAt = timestamp;
       turn.startedAt = Number.isFinite(timestamp) ? timestamp : null;
+      if (turn.startTotalOutputTokens === null && typeof state.usage?.outputTokens === "number") {
+        turn.startTotalOutputTokens = state.usage.outputTokens;
+      }
       continue;
     }
     if (payloadType === "task_complete" && turnId) {
@@ -467,6 +560,12 @@ export function scanRolloutInto(
       turn.status = "completed";
       turn.lastEventAt = timestamp;
       turn.completedAt = Number.isFinite(timestamp) ? timestamp : null;
+      if (turn.startedAt && turn.completedAt && turn.outputTokens) {
+        turn.tokensPerSecond = computeTokensPerSecond(
+          turn.outputTokens,
+          turn.completedAt - turn.startedAt,
+        );
+      }
       if (state.activeTurnId === turnId) state.activeTurnId = null;
       if (Number.isFinite(ordinal)) {
         state.lastCompleteOrdinal = Math.max(state.lastCompleteOrdinal, ordinal);
@@ -485,6 +584,12 @@ export function scanRolloutInto(
       turn.status = "interrupted";
       turn.lastEventAt = timestamp;
       turn.completedAt = Number.isFinite(timestamp) ? timestamp : null;
+      if (turn.startedAt && turn.completedAt && turn.outputTokens) {
+        turn.tokensPerSecond = computeTokensPerSecond(
+          turn.outputTokens,
+          turn.completedAt - turn.startedAt,
+        );
+      }
       if (state.activeTurnId === turnId) state.activeTurnId = null;
       if (Number.isFinite(ordinal)) {
         state.lastCompleteOrdinal = Math.max(state.lastCompleteOrdinal, ordinal);

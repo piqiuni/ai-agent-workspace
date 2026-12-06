@@ -1,5 +1,7 @@
 import {
+  useCallback,
   useEffect,
+  useRef,
   useState,
   type Dispatch,
   type SetStateAction,
@@ -92,6 +94,9 @@ export interface SessionStreamController {
   swarmEvent: AgySwarmUpdateEvent | null;
   swarmSnapshot: AgySwarmSnapshot | null;
   sessionLoading: boolean;
+  hasServerOlder: boolean;
+  loadingOlderHistory: boolean;
+  loadFullHistory: () => Promise<void>;
   claudeCapability: BoundCapabilityDescriptor | undefined;
   claudeDetail: ClaudeTranscriptDetail | null;
   claudeSetup: ClaudeSetupState | null;
@@ -129,6 +134,9 @@ export function useSessionStream({
   const { t } = useT();
   const [structure, setStructure] = useState<TurnView[]>([]);
   const [sessionLoading, setSessionLoading] = useState(false);
+  const [hasServerOlder, setHasServerOlder] = useState(false);
+  const [loadingOlderHistory, setLoadingOlderHistory] = useState(false);
+  const fullHistoryLoadedRef = useRef<string | null>(null);
   const [streamPhase, setStreamPhase] = useState<StreamPhase>('connecting');
   const [streamAttempt, setStreamAttempt] = useState(0);
   const [approvals, setApprovals] = useState<ApprovalEvent[]>([]);
@@ -184,6 +192,9 @@ export function useSessionStream({
     let handle: StreamHandle | null = null;
     let delivered = false;
     store.reset([]);
+    setHasServerOlder(false);
+    setLoadingOlderHistory(false);
+    fullHistoryLoadedRef.current = null;
     setApprovals([]);
     setAcpUsage(null);
     setAcpConfigOptions([]);
@@ -195,7 +206,7 @@ export function useSessionStream({
       setStreamPhase('stopped');
       setClaudeDetail(null);
       void api
-        .session(hostId, sessionId, { turns: 20 })
+        .session(hostId, sessionId, { turns: 100 })
         .then((detail) => {
           if (!active) return;
           setSession(detail.session);
@@ -205,6 +216,11 @@ export function useSessionStream({
             cwd: detail.session.cwd ?? null,
           });
           store.reset(detail.turns);
+          setHasServerOlder(detail.hasOlder === true);
+          if (detail.usage) {
+            const parsed = readUsage(detail.usage);
+            if (parsed) setAcpUsage(parsed);
+          }
           delivered = true;
           markIndexedSessionRead(hostId, {
             ...detail.session,
@@ -261,7 +277,12 @@ export function useSessionStream({
             nativeId: agyId ?? sessionId,
           } satisfies SessionSummary;
           setSession(indexedSession);
-          store.reset(snapshot.turns);
+          if (fullHistoryLoadedRef.current === key) {
+            store.mergeTurns(snapshot.turns);
+          } else {
+            store.reset(snapshot.turns);
+            setHasServerOlder(snapshot.hasOlder);
+          }
           if (snapshot.usage) setAcpUsage(snapshot.usage);
           markIndexedSessionRead(hostId, indexedSession);
           patchSessionSummary(hostId, sessionId, {
@@ -426,16 +447,17 @@ export function useSessionStream({
     // The SSE stream sends header + snapshot itself. Reading the same thread a
     // second time here doubled the first-open latency, so only fall back when
     // the stream produced nothing at all.
-    const fallback = agyId
+        const fallback = agyId
       ? null
       : window.setTimeout(() => {
           if (!active || delivered) return;
           void api
-            .session(hostId, sessionId, { turns: 8 })
+            .session(hostId, sessionId, { turns: 100 })
             .then((detail) => {
               if (!active) return;
               setSession(detail.session);
               store.reset(detail.turns);
+              setHasServerOlder(detail.hasOlder === true);
               markIndexedSessionRead(hostId, {
                 ...detail.session,
                 provider: 'codex',
@@ -498,6 +520,35 @@ export function useSessionStream({
     };
   }, [selectedClaude, selectedHostId, claudeCapabilityReload]);
 
+  const loadFullHistory = useCallback(async () => {
+    if (!streamRef || streamRef.surface !== 'agent') return;
+    if (streamRef.provider === 'agy') {
+      setHasServerOlder(false);
+      return;
+    }
+    const { hostId, sessionId } = streamRef;
+    const key = sessionKey(hostId, sessionId);
+    setLoadingOlderHistory(true);
+    try {
+      const detail = await api.session(hostId, sessionId, {
+        turns: 500,
+        all: true,
+        fresh: true,
+      });
+      fullHistoryLoadedRef.current = key;
+      store.mergeTurns(detail.turns);
+      setHasServerOlder(detail.hasOlder === true);
+      if (detail.usage) {
+        const parsed = readUsage(detail.usage);
+        if (parsed) setAcpUsage(parsed);
+      }
+    } catch (cause: unknown) {
+      setError(messageOf(cause, t('console.error.openSession')));
+    } finally {
+      setLoadingOlderHistory(false);
+    }
+  }, [setError, store, streamRef, t]);
+
   return {
     structure,
     streamPhase,
@@ -508,6 +559,9 @@ export function useSessionStream({
     swarmEvent,
     swarmSnapshot,
     sessionLoading,
+    hasServerOlder,
+    loadingOlderHistory,
+    loadFullHistory,
     claudeCapability,
     claudeDetail,
     claudeSetup,

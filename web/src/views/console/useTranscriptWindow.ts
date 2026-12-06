@@ -28,7 +28,9 @@ export interface TranscriptWindowView {
   totalTurns: number;
   hiddenOlderTurns: number;
   hiddenNewerTurns: number;
+  showingAll: boolean;
   loadOlder: () => void;
+  loadAll: () => void;
   loadNewer: () => void;
   latest: () => void;
   revealTurn: (turnId: string) => void;
@@ -70,29 +72,56 @@ export function useTranscriptWindow(
 ): TranscriptWindowView {
   const rows = useMemo(() => flattenTranscript(structure), [structure]);
   const [anchor, setAnchor] = useState<number | null>(null);
+  const [showingAll, setShowingAll] = useState(false);
   const step = Math.max(1, Math.trunc(pageSize));
 
   // A transcript reset (session switch) must start from the newest page again.
   useEffect(() => {
-    if (rows.length === 0) setAnchor(null);
+    if (rows.length === 0) {
+      setAnchor(null);
+      setShowingAll(false);
+    }
   }, [rows.length]);
 
   const windowSize = step * 2;
-  const slice = transcriptWindowSlice(rows, windowSize, anchor, maxTurns);
+  const slice = showingAll
+    ? {
+        rows,
+        start: 0,
+        end: rows.length,
+        total: rows.length,
+        hiddenOlder: 0,
+        hiddenNewer: 0,
+        totalTurns: structure.length,
+        hiddenOlderTurns: 0,
+        hiddenNewerTurns: 0,
+      }
+    : transcriptWindowSlice(rows, windowSize, anchor, maxTurns);
   const turns = groupTurns(slice.rows, structure);
 
   const loadOlder = useCallback(() => {
+    setShowingAll(false);
     setAnchor(stepOlderAnchor(slice, step));
   }, [slice.end, slice.start, step]);
 
+  const loadAll = useCallback(() => {
+    setShowingAll(true);
+    setAnchor(0);
+  }, []);
+
   const loadNewer = useCallback(() => {
+    setShowingAll(false);
     setAnchor(stepNewerAnchor(rows, slice, step, windowSize, maxTurns));
   }, [maxTurns, rows, slice.end, slice.start, step, windowSize]);
 
-  const latest = useCallback(() => setAnchor(null), []);
+  const latest = useCallback(() => {
+    setShowingAll(false);
+    setAnchor(null);
+  }, []);
 
   const revealTurn = useCallback(
     (turnId: string) => {
+      setShowingAll(false);
       setAnchor(resolveTurnRevealAnchor(rows, turnId, windowSize, maxTurns));
     },
     [maxTurns, rows, windowSize],
@@ -109,7 +138,9 @@ export function useTranscriptWindow(
     totalTurns: slice.totalTurns,
     hiddenOlderTurns: slice.hiddenOlderTurns,
     hiddenNewerTurns: slice.hiddenNewerTurns,
+    showingAll,
     loadOlder,
+    loadAll,
     loadNewer,
     latest,
     revealTurn,

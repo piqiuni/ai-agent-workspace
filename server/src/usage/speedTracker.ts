@@ -406,6 +406,35 @@ export function getSpeedSnapshot(userId: string, now = Date.now()): UsageSpeedSn
   };
 }
 
+export function getSessionSpeed(
+  userId: string,
+  hostId: string,
+  provider: UsageProviderId,
+  sessionId: string,
+  now = Date.now(),
+): { active: boolean; currentTps: number; outputTokens60s: number } | null {
+  const state = byUser.get(userId);
+  if (!state) return null;
+  pruneUserState(state, now);
+  const key = `${hostId}\0${provider}\0${sessionId}`;
+  const sess = state.sessions.get(key);
+  if (!sess) return null;
+  const currentStart = now - CURRENT_WINDOW_MS;
+  const windowStart = now - WINDOW_MS;
+  let recentTokens = 0;
+  let outputTokens60s = 0;
+  for (const sample of state.samples) {
+    if (sample.sessionKey !== key) continue;
+    if (sample.ts < windowStart || sample.ts > now + 1000) continue;
+    outputTokens60s += sample.deltaOutput;
+    if (sample.ts >= currentStart) {
+      recentTokens += effectiveSampleTokens(sample);
+    }
+  }
+  const currentTps = roundTps(recentTokens / (CURRENT_WINDOW_MS / 1000));
+  return { active: sess.active, currentTps, outputTokens60s };
+}
+
 export function resetSpeedTracker(userId?: string): void {
   if (userId) {
     byUser.delete(userId);

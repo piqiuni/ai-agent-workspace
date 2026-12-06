@@ -20,7 +20,8 @@ import type { SessionUsage } from "./sessions.js";
  */
 const MAX_ENTRIES = 24;
 const MAX_ENTRIES_PER_HOST = 8;
-const MAX_TURNS = 32;
+const MAX_TURNS = 200;
+const MAX_REQUESTED_TURNS = 500;
 const MAX_ITEMS_PER_TURN = 400;
 const WINDOW_BYTES = 12 * 1024 * 1024;
 const FALLBACK_BYTES = 2 * 1024 * 1024;
@@ -49,6 +50,7 @@ export interface RolloutLoadResult {
   mode: "cached" | "append" | "full" | "text" | "missing" | "unavailable";
   bytesRead: number;
   usage: SessionUsage | null;
+  hasOlder: boolean;
 }
 
 interface RolloutCacheEntry {
@@ -66,6 +68,8 @@ interface RolloutCacheEntry {
   version: string;
   lastAccessAt: number;
   parsedCount: number;
+  requestedTurns: number;
+  coveredFromStart: boolean;
 }
 
 const cache = new Map<string, RolloutCacheEntry>();
@@ -244,34 +248,53 @@ async function readRangeToEnd(
   }
 }
 
-function readLocalWindow(filePath: string, turns: number): string {
+interface WindowReadResult {
+  text: string;
+  coveredFromStart: boolean;
+}
+
+function readLocalWindow(filePath: string, turns: number): WindowReadResult {
   const size = fs.statSync(filePath).size;
   const tailBytes = Math.min(size, WINDOW_BYTES);
+  const fullFileInTail = size <= WINDOW_BYTES;
   const tail = readLocalRange(filePath, size - tailBytes);
   const marker = Buffer.from(TASK_STARTED_MARKER);
   let searchAt = tail.length;
   let boundary = -1;
-  for (let found = 0; found < turns; found += 1) {
+  let found = 0;
+  for (; found < turns; found += 1) {
     const previous = tail.lastIndexOf(marker, searchAt - 1);
     if (previous < 0) break;
     boundary = previous;
     searchAt = previous;
   }
+  const hasEarlierMarker =
+    boundary > 0 ? tail.lastIndexOf(marker, boundary - 1) >= 0 : false;
   let start: number;
-  if (boundary >= 0) {
+  let coveredFromStart = false;
+  if (fullFileInTail && (!hasEarlierMarker || found < turns)) {
+    start = 0;
+    coveredFromStart = true;
+  } else if (boundary >= 0) {
     const newline = tail.lastIndexOf(0x0a, boundary);
     start = size - tailBytes + newline + 1;
+    coveredFromStart = start === 0;
   } else {
-    start = Math.max(0, size - FALLBACK_BYTES);
+    start = fullFileInTail ? 0 : Math.max(0, size - FALLBACK_BYTES);
+    coveredFromStart = start === 0;
   }
-  return readLocalRange(filePath, start).toString("utf8");
+  const text =
+    start === size - tailBytes
+      ? tail.toString("utf8")
+      : readLocalRange(filePath, start).toString("utf8");
+  return { text, coveredFromStart };
 }
 
 async function readWindowText(
   connection: HostConnection,
   filePath: string,
   turns: number,
-): Promise<string | null> {
+): Promise<WindowReadResult | null> {
   const normalized = Math.max(1, turns);
   const kind = statKind(connection, filePath);
   if (kind === "local") {
@@ -281,7 +304,8 @@ async function readWindowText(
   if (kind === "text") {
     if (connection.host.config.kind !== "agent") return null;
     counters.reads += 1;
-    return readRolloutWindow(connection.host.config, filePath, normalized);
+    const text = await readRolloutWindow(connection.host.config, filePath, normalized);
+    return { text, coveredFromStart: false };
   }
   const quoted = shellQuote(filePath);
   const script =
@@ -295,14 +319,17 @@ async function readWindowText(
       { command: ["/bin/sh", "-c", script] },
       40_000,
     );
-    if (result.exitCode === 0 && result.stdout) return String(result.stdout);
+    if (result.exitCode === 0 && result.stdout) {
+      return { text: String(result.stdout), coveredFromStart: false };
+    }
   } catch {
     /* fall through to the agent window */
   }
   if (connection.host.config.kind === "agent") {
     counters.reads += 1;
     try {
-      return await readRolloutWindow(connection.host.config, filePath, normalized);
+      const text = await readRolloutWindow(connection.host.config, filePath, normalized);
+      return { text, coveredFromStart: false };
     } catch {
       return null;
     }
@@ -331,6 +358,7 @@ function resultOf(
     mode,
     bytesRead,
     usage: snapshot.usage,
+    hasOlder: !entry.coveredFromStart,
   };
 }
 
@@ -344,6 +372,7 @@ function missingResult(mode: "missing" | "unavailable"): RolloutLoadResult {
     mode,
     bytesRead: 0,
     usage: null,
+    hasOlder: false,
   };
 }
 
@@ -396,13 +425,14 @@ async function loadTextWindow(
   known: RolloutCacheEntry | null,
 ): Promise<RolloutLoadResult> {
   const startedAt = Date.now();
-  let text: string | null = null;
+  let windowRead: WindowReadResult | null = null;
   try {
-    text = await readWindowText(connection, filePath, Math.min(turns, 4));
+    windowRead = await readWindowText(connection, filePath, turns);
   } catch {
-    text = null;
+    windowRead = null;
   }
-  if (text === null) return missingResult("unavailable");
+  if (windowRead === null) return missingResult("unavailable");
+  const { text, coveredFromStart } = windowRead;
   const bytesRead = Buffer.byteLength(text, "utf8");
   counters.bytesRead += bytesRead;
   const digest = hashOf(text);
@@ -415,7 +445,7 @@ async function loadTextWindow(
 
   const state = createRolloutScanState(MAX_ITEMS_PER_TURN);
   scanRolloutInto(state, text, hostId, cwd);
-  trimRolloutTurns(state, MAX_TURNS);
+  trimRolloutTurns(state, Math.max(MAX_TURNS, turns));
   counters.parses += 1;
   counters.fullParses += 1;
   const entry: RolloutCacheEntry = {
@@ -433,6 +463,8 @@ async function loadTextWindow(
     version: `text:${digest}`,
     lastAccessAt: Date.now(),
     parsedCount: (known?.parsedCount ?? 0) + 1,
+    requestedTurns: turns,
+    coveredFromStart,
   };
   touch(entry);
   logParse(entry, "full", bytesRead, startedAt);
@@ -458,7 +490,9 @@ async function appendParse(
   if (cut > 0) {
     const consumed = freshText.slice(0, cut);
     scanRolloutInto(entry.state, consumed, entry.hostId, entry.cwd);
-    trimRolloutTurns(entry.state, MAX_TURNS);
+    const keepTurns = Math.max(MAX_TURNS, entry.requestedTurns);
+    if (entry.state.turns.size > keepTurns) entry.coveredFromStart = false;
+    trimRolloutTurns(entry.state, keepTurns);
     const consumedBytes = Buffer.byteLength(consumed, "utf8");
     entry.offset += consumedBytes;
     entry.boundary = boundaryOf(Buffer.concat([entry.boundary, Buffer.from(consumed, "utf8")]));
@@ -493,22 +527,25 @@ async function fullParse(
   known: RolloutCacheEntry | null,
 ): Promise<RolloutLoadResult> {
   const startedAt = Date.now();
-  let text: string | null = null;
+  let windowRead: WindowReadResult | null = null;
   try {
-    text = await readWindowText(connection, filePath, Math.min(turns, 4));
+    windowRead = await readWindowText(connection, filePath, turns);
   } catch {
-    text = null;
+    windowRead = null;
   }
-  if (text === null) {
+  if (windowRead === null) {
     cache.delete(key);
     return missingResult("unavailable");
   }
+  const { text, coveredFromStart } = windowRead;
   const textBytes = Buffer.byteLength(text, "utf8");
   counters.bytesRead += textBytes;
 
   const state = createRolloutScanState(MAX_ITEMS_PER_TURN);
   scanRolloutInto(state, text, hostId, cwd);
-  trimRolloutTurns(state, MAX_TURNS);
+  const keepTurns = Math.max(MAX_TURNS, turns);
+  const trimmed = state.turns.size > keepTurns;
+  trimRolloutTurns(state, keepTurns);
   const cut = text.lastIndexOf("\n") + 1;
   const consumed = text.slice(0, cut);
   const consumedBytes = Buffer.byteLength(consumed, "utf8");
@@ -538,6 +575,8 @@ async function fullParse(
     version: `stat:${current.size}:${start + consumedBytes}:${hashOf(consumed)}`,
     lastAccessAt: Date.now(),
     parsedCount: (known?.parsedCount ?? 0) + 1,
+    requestedTurns: turns,
+    coveredFromStart: (coveredFromStart || start === 0) && !trimmed,
   };
   touch(entry);
   logParse(entry, "full", textBytes, startedAt);
@@ -553,7 +592,7 @@ export async function loadRollout(
 ): Promise<RolloutLoadResult> {
   const key = `${hostId}:${threadId}`;
   const cwd = options.cwd ?? null;
-  const turns = Math.min(Math.max(Number(options.turns || 20), 1), 100);
+  const turns = Math.min(Math.max(Number(options.turns || 80), 1), MAX_REQUESTED_TURNS);
   let entry: RolloutCacheEntry | null = cache.get(key) ?? null;
   if (entry && (entry.path !== filePath || entry.cwd !== cwd)) {
     cache.delete(key);
@@ -592,7 +631,11 @@ export async function loadRollout(
     return missingResult("unavailable");
   }
 
-  if (entry?.identity && sameIdentity(entry.identity, identity)) {
+  if (
+    entry?.identity &&
+    sameIdentity(entry.identity, identity) &&
+    (entry.coveredFromStart || turns <= entry.requestedTurns)
+  ) {
     counters.cachedHits += 1;
     touch(entry);
     return resultOf(entry, false, true, "cached", 0);
@@ -600,6 +643,7 @@ export async function loadRollout(
 
   if (
     entry?.identity &&
+    (entry.coveredFromStart || turns <= entry.requestedTurns) &&
     entry.identity.ino === identity.ino &&
     identity.size > entry.offset &&
     identity.size - entry.offset <= MAX_INCREMENT_BYTES
