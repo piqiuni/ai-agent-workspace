@@ -3,6 +3,7 @@ import type { TranscriptStore, TurnView } from './transcriptStore';
 import { normalizeWorkspacePath } from './workspaceTabs';
 
 export type ReadonlyMirrorKind = 'paseo' | 'agy-local';
+export type SessionInteractionMode = 'paseo-mirror' | 'external-busy' | 'agy-local-direct' | null;
 
 export function isPaseoSession(
   sessionId: string | null | undefined,
@@ -20,6 +21,35 @@ export function isLocalAgySession(
   return session?.source === 'agy-local';
 }
 
+export function isExternalBusySession(
+  sessionId: string | null | undefined,
+  session?: Pick<SessionSummary, 'id' | 'source' | 'provider' | 'status' | 'liveOwner' | 'externalBusy'> | null,
+): boolean {
+  if (!session || isPaseoSession(sessionId, session)) return false;
+  if (session.externalBusy === true) return true;
+  return (
+    isLocalAgySession(sessionId, session) &&
+    session.status === 'running' &&
+    session.liveOwner === 'external'
+  );
+}
+
+/**
+ * Distinguishes the three user-facing interaction states for local/Paseo sessions:
+ * 1. `paseo-mirror`: standalone Paseo mirror without an underlying native log (read-only + Continue in Sovrel).
+ * 2. `external-busy`: native conversation currently driven by an external process (live follow; auto-unlocks when idle).
+ * 3. `agy-local-direct`: idle native local AGY session (directly resumable via Composer; lightweight top banner only).
+ */
+export function sessionInteractionMode(
+  sessionId: string | null | undefined,
+  session?: Pick<SessionSummary, 'id' | 'source' | 'provider' | 'status' | 'liveOwner' | 'externalBusy'> | null,
+): SessionInteractionMode {
+  if (isPaseoSession(sessionId, session)) return 'paseo-mirror';
+  if (isExternalBusySession(sessionId, session)) return 'external-busy';
+  if (isLocalAgySession(sessionId, session)) return 'agy-local-direct';
+  return null;
+}
+
 export function readonlyMirrorKind(
   sessionId: string | null | undefined,
   session?: Pick<SessionSummary, 'id' | 'source' | 'provider'> | null,
@@ -29,11 +59,15 @@ export function readonlyMirrorKind(
   return null;
 }
 
+/**
+ * Only pure Paseo mirror entries (without an underlying native session) stay
+ * locked read-only. Idle local AGY sessions now unlock direct resume.
+ */
 export function isReadonlyMirrorSession(
   sessionId: string | null | undefined,
   session?: Pick<SessionSummary, 'id' | 'source' | 'provider'> | null,
 ): boolean {
-  return readonlyMirrorKind(sessionId, session) !== null;
+  return isPaseoSession(sessionId, session);
 }
 
 const MAX_SUMMARY_MESSAGES = 10;

@@ -717,6 +717,7 @@ export const API_ERROR_CODES = [
   "operation_in_progress",
   "operation_outcome_unknown",
   "acceptance_execution_blocked",
+  "session_busy_external",
 ] as const;
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
 

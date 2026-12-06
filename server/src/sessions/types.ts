@@ -33,6 +33,11 @@ export interface SessionSummary {
   ownership: SessionOwnership;
   rolloutPath: string | null;
   lastTurnStatus?: string | null;
+  originSource?: "paseo" | null;
+  paseoAgentId?: string | null;
+  paseoProvider?: string | null;
+  externalBusy?: boolean;
+  canDirectResume?: boolean;
 }
 
 export interface TranscriptItem {

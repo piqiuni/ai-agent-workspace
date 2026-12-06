@@ -58,12 +58,13 @@ export interface ComposerProps {
   provider?: 'codex' | 'agy';
   agyConversationId?: string | null;
   onNativeTerminalHandoff?: (draft: string) => void;
+  onExternalBusy?: (message: string) => void;
   promptTemplates?: readonly ContributedPromptTemplate[];
 }
 
 export function Composer({
   hostId, sessionId, running, activeTurnId, sessionModel, sessionEffort, cwd,
-  provider, agyConversationId, onNativeTerminalHandoff, promptTemplates,
+  provider, agyConversationId, onNativeTerminalHandoff, onExternalBusy, promptTemplates,
 }: ComposerProps) {
   const { locale, t } = useT();
   const [text, setText] = useState('');
@@ -313,10 +314,12 @@ export function Composer({
         ]);
       }
     } catch (cause) {
-      setError(messageOf(cause, t('composer.error.send')));
-    } finally {
-      setBusy(false);
-    }
+      if (cause instanceof ApiError && cause.code === 'session_busy_external') {
+        const msg = t('composer.error.sessionBusyExternal');
+        setError(msg);
+        onExternalBusy?.(msg);
+      } else setError(messageOf(cause, t('composer.error.send')));
+    } finally { setBusy(false); }
   };
 
   const steer = async (message: PendingMessage) => {

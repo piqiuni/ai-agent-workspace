@@ -7,10 +7,14 @@ import {
   readLocalAgySessionTranscript,
 } from "../../sessions/localAgySessions.js";
 import {
+  findLocalPaseoAgentForUnderlying,
   isPaseoSessionId,
   LocalPaseoSessionError,
   readLocalPaseoSessionTranscript,
 } from "../../sessions/localPaseoSessions.js";
+import { enrichNativeSessionWithPaseo } from "../../sessions/paseoMerge.js";
+import { conversationIdentityKey, type ProviderId } from "../../contracts.js";
+import { getConversationState, type HostRow } from "../../db.js";
 import {
   cachedSession,
   cachedSummary,
@@ -20,7 +24,6 @@ import {
 } from "../../sessions.js";
 import { connectionFor } from "../../hub.js";
 import { agentExecForConfig } from "../../agents.js";
-import { type HostRow } from "../../db.js";
 import {
   pathWithinVerifiedScope,
   resolveScopedHostPath,
@@ -33,6 +36,35 @@ import { verifyScopedHostRealPath } from "../../hostPathRealPath.js";
 import { hostOr404 } from "./shared.js";
 
 export const sessionStateRouter = express.Router();
+
+function enrichLocalReadSummary<T extends { session: Record<string, unknown> }>(
+  userId: string,
+  host: HostRow,
+  provider: ProviderId,
+  nativeId: string,
+  result: T,
+): T {
+  const identityKey = conversationIdentityKey({ providerId: provider, hostId: host.id, nativeId });
+  const savedCustomTitle = getConversationState(userId, identityKey)?.customTitle ?? null;
+  const paseoMatch =
+    host.config.kind === "local" ? findLocalPaseoAgentForUnderlying(provider, nativeId) : null;
+  const enriched = enrichNativeSessionWithPaseo(
+    {
+      ...(result.session as {
+        id: string;
+        title: string;
+        cwd: string | null;
+        updatedAt: number | null;
+        status: string;
+      }),
+      provider,
+      nativeId,
+    },
+    paseoMatch,
+    { savedCustomTitle },
+  );
+  return { ...result, session: enriched };
+}
 
 sessionStateRouter.get("/:id/sessions/:sid", requireUser, async (req: Request, res: Response) => {
   const context = hostOr404(req, res);
@@ -74,7 +106,15 @@ sessionStateRouter.get("/:id/sessions/:sid", requireUser, async (req: Request, r
         const result = readLocalAgySessionTranscript(sessionId, {
           turns: requestedTurns,
         });
-        res.json(result);
+        res.json(
+          enrichLocalReadSummary(
+            context.userId,
+            context.host,
+            "agy",
+            cid,
+            result as unknown as { session: Record<string, unknown> },
+          ),
+        );
       } catch (error) {
         if (error instanceof LocalAgySessionError) {
           res.status(error.status).json({ error: error.message, code: error.code });
@@ -90,12 +130,21 @@ sessionStateRouter.get("/:id/sessions/:sid", requireUser, async (req: Request, r
   }
   if (sessionId.startsWith("claude:")) {
     try {
+      const nativeId = sessionId.slice("claude:".length);
       const result = await readClaudeTranscript(
         context.host.config,
-        sessionId.slice("claude:".length),
+        nativeId,
         { turns: requestedTurns },
       );
-      res.json(result);
+      res.json(
+        enrichLocalReadSummary(
+          context.userId,
+          context.host,
+          "claude-code",
+          nativeId,
+          result as unknown as { session: Record<string, unknown> },
+        ),
+      );
     } catch (error) {
       if (error instanceof ClaudeTranscriptError) {
         res.status(error.status).json({ error: error.message, code: error.code });
@@ -114,7 +163,15 @@ sessionStateRouter.get("/:id/sessions/:sid", requireUser, async (req: Request, r
       turns: requestedTurns,
       fresh: loadAll || String(req.query.fresh ?? "") === "1",
     });
-    res.json(result);
+    res.json(
+      enrichLocalReadSummary(
+        context.userId,
+        context.host,
+        "codex",
+        String(req.params.sid),
+        result as unknown as { session: Record<string, unknown> },
+      ),
+    );
   } catch (error) {
     const fallback = cachedSession(connection.host.id, String(req.params.sid));
     if (fallback) {

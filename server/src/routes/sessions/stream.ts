@@ -5,6 +5,13 @@ import { connectionFor } from "../../hub.js";
 import { isHarnessContextItem } from "../../chatProjection.js";
 import { BoundedCache } from "../../boundedCache.js";
 import { getSessionSpeed, recordSpeedEvent } from "../../usage/speedTracker.js";
+import { getConversationState } from "../../db.js";
+import { conversationIdentityKey } from "../../contracts.js";
+import { acpSessionFor, subscribeAcpState } from "../../providers/acp.js";
+import { LocalAgySessionError } from "../../sessions/localAgySessions.js";
+import { findLocalPaseoAgentForUnderlying } from "../../sessions/localPaseoSessions.js";
+import { enrichNativeSessionWithPaseo } from "../../sessions/paseoMerge.js";
+import { startLocalAgyLiveTail } from "../../sessions/localAgyTail.js";
 import { hostOr404 } from "./shared.js";
 
 export const sessionStreamRouter = express.Router();
@@ -41,6 +48,67 @@ sessionStreamRouter.get("/:id/sessions/:sid/stream", requireUser, async (req: Re
   const user = (req as AuthenticatedRequest).user!;
   const hostId = context.host.id;
   const threadId = String(req.params.sid);
+
+  if (threadId.startsWith("agy:") && context.host.config.kind === "local") {
+    const cid = threadId.slice("agy:".length);
+    const acp = acpSessionFor(user.id, hostId, cid);
+    if (acp) {
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+      });
+      let nextId = 0;
+      const sendAcp = (event: string, data: unknown): void => {
+        if (res.writableEnded || res.destroyed) return;
+        nextId += 1;
+        res.write(`id: ${nextId}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      };
+      const unsub = subscribeAcpState(acp, sendAcp);
+      req.on("close", () => unsub());
+      return;
+    }
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+    });
+    let nextId = 0;
+    let agyClosed = false;
+    const sendAgy = (event: string, data: unknown): void => {
+      if (agyClosed || res.writableEnded || res.destroyed) return;
+      nextId += 1;
+      res.write(`id: ${nextId}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+    try {
+      const identityKey = conversationIdentityKey({ providerId: "agy", hostId, nativeId: cid });
+      const liveTail = startLocalAgyLiveTail({
+        conversationId: cid,
+        turns: 80,
+        userId: user.id,
+        hostId,
+        hostName: context.host.config.name,
+        enrichSession: (summary) =>
+          enrichNativeSessionWithPaseo(
+            summary,
+            findLocalPaseoAgentForUnderlying("agy", cid),
+            { savedCustomTitle: getConversationState(user.id, identityKey)?.customTitle ?? null },
+          ),
+        send: sendAgy,
+      });
+      req.on("close", () => {
+        agyClosed = true;
+        liveTail.stop();
+      });
+    } catch (error) {
+      const message =
+        error instanceof LocalAgySessionError ? error.message : (error as Error).message;
+      sendAgy("error", { message });
+      res.end();
+    }
+    return;
+  }
+
   const connection = connectionFor(user.id, context.host);
 
   res.writeHead(200, {

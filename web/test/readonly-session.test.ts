@@ -3,10 +3,12 @@ import test from 'node:test';
 import type { SessionSummary } from '../src/lib/api';
 import {
   buildReadonlyContinuationContext,
+  isExternalBusySession,
   isLocalAgySession,
   isPaseoSession,
   isReadonlyMirrorSession,
   readonlyMirrorKind,
+  sessionInteractionMode,
 } from '../src/lib/readonlySession';
 import { TranscriptStore } from '../src/lib/transcriptStore';
 
@@ -38,15 +40,32 @@ test('readonlyMirrorKind distinguishes Paseo mirrors, local AGY transcripts, and
   assert.equal(isLocalAgySession(paseo.id, paseo), false);
   assert.equal(readonlyMirrorKind(paseo.id, paseo), 'paseo');
   assert.equal(isReadonlyMirrorSession(paseo.id, paseo), true);
+  assert.equal(sessionInteractionMode(paseo.id, paseo), 'paseo-mirror');
 
   const localAgy = sampleSession({
     id: 'agy:11111111-2222-4333-8444-555555555555',
     source: 'agy-local',
+    ownership: 'native-external',
     paseoProvider: null,
   });
   assert.equal(isPaseoSession(localAgy.id, localAgy), false);
   assert.equal(isLocalAgySession(localAgy.id, localAgy), true);
   assert.equal(readonlyMirrorKind(localAgy.id, localAgy), 'agy-local');
+  assert.equal(isReadonlyMirrorSession(localAgy.id, localAgy), false);
+  assert.equal(sessionInteractionMode(localAgy.id, localAgy), 'agy-local-direct');
+
+  const busyLocalAgy = sampleSession({
+    id: 'agy:11111111-2222-4333-8444-555555555555',
+    source: 'agy-local',
+    ownership: 'native-external',
+    status: 'running',
+    liveOwner: 'external',
+    externalBusy: true,
+    originSource: 'paseo',
+    paseoProvider: 'antigravity',
+  });
+  assert.equal(isExternalBusySession(busyLocalAgy.id, busyLocalAgy), true);
+  assert.equal(sessionInteractionMode(busyLocalAgy.id, busyLocalAgy), 'external-busy');
 
   const liveAgy = sampleSession({
     id: 'agy:11111111-2222-4333-8444-555555555555',
@@ -55,6 +74,7 @@ test('readonlyMirrorKind distinguishes Paseo mirrors, local AGY transcripts, and
   });
   assert.equal(readonlyMirrorKind(liveAgy.id, liveAgy), null);
   assert.equal(isReadonlyMirrorSession(liveAgy.id, liveAgy), false);
+  assert.equal(sessionInteractionMode(liveAgy.id, liveAgy), null);
 
   const liveCodex = sampleSession({
     id: '019a1111-2222-7333-8444-555566667777',
@@ -62,6 +82,7 @@ test('readonlyMirrorKind distinguishes Paseo mirrors, local AGY transcripts, and
     provider: 'codex',
   });
   assert.equal(readonlyMirrorKind(liveCodex.id, liveCodex), null);
+  assert.equal(sessionInteractionMode(liveCodex.id, liveCodex), null);
 });
 
 test('buildReadonlyContinuationContext formats bounded user/assistant context for continuation', () => {

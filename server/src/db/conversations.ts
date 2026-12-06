@@ -383,7 +383,7 @@ export function saveConversationState(input: {
   const customTitle =
     input.customTitle === undefined
       ? (current?.customTitle ?? null)
-      : (input.customTitle?.trim() || null);
+      : (input.customTitle?.trim().slice(0, 140) || null);
   const markedUnread =
     input.markedUnread !== undefined
       ? input.markedUnread

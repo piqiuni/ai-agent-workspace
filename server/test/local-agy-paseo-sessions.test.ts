@@ -115,7 +115,8 @@ test("#12A Local AGY discovery extracts title/cwd/model/tokens, strips XML wrapp
   assert.equal(s.model, "gemini-4-neon-high");
   assert.equal(s.turnCount, 2);
   assert.equal(s.tokenUsage.totalTokens, 9700);
-  assert.equal(s.ownership, "linked-readonly");
+  assert.equal(s.ownership, "native-external");
+  assert.equal(s.canDirectResume, true);
 
   // Transcript read maps user message, reasoning, paired commandExecution, and agentMessage
   const detail = readLocalAgySessionTranscript(`agy:${cid}`, { brainDir });

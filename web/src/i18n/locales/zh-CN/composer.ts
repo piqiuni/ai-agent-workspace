@@ -60,6 +60,7 @@ export const composer = {
   'composer.error.searchConversations': '无法搜索会话',
   'composer.error.resolveConversation': '无法解析该会话',
   'composer.error.send': '无法发送消息',
+  'composer.error.sessionBusyExternal': '该对话正被外部进程（如 Paseo/终端）占用，当前已切换为实时跟随模式，待对方完成后即可直接续聊。',
   'composer.error.steer': '无法引导会话',
   'composer.error.interrupt': '无法中断回合',
   'composer.error.attachmentUnavailable': '附件上传不可用',

@@ -60,6 +60,7 @@ export const composer = {
   'composer.error.searchConversations': 'Could not search conversations',
   'composer.error.resolveConversation': 'Could not resolve that conversation',
   'composer.error.send': 'Could not send message',
+  'composer.error.sessionBusyExternal': 'This conversation is busy in an external process (such as Paseo/terminal). Switched to live-follow mode; try again once it finishes.',
   'composer.error.steer': 'Could not steer the session',
   'composer.error.interrupt': 'Could not interrupt the turn',
   'composer.error.attachmentUnavailable': 'Attachment upload is unavailable',

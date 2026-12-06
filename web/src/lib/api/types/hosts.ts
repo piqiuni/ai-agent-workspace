@@ -170,3 +170,21 @@ export interface HostRecommendationsResponse {
   recommendations: HostRecommendation[];
   excluded: HostRecommendationExclusion[];
 }
+
+export interface PaseoImportedWorkspaceInfo {
+  id: string;
+  projectId: string | null;
+  cwd: string;
+  name: string;
+}
+
+export interface PaseoImportResult {
+  ok: true;
+  hostId: string;
+  scannedAgents: number;
+  addedWorkspaces: number;
+  skippedWorkspaces: number;
+  syncedTitles: number;
+  linkedSessions: number;
+  workspaces: PaseoImportedWorkspaceInfo[];
+}

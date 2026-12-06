@@ -27,6 +27,12 @@ import {
 import { verifyScopedHostRealPath } from "../../hostPathRealPath.js";
 import { buildCitationContext, MentionRequestError } from "../../mentions.js";
 import { cachedSession } from "../../sessions.js";
+import { acpSessionFor, cancelAcpPrompt, startAcpPrompt } from "../../providers/acp.js";
+import {
+  interruptLocalAgyResume,
+  LocalAgyResumeError,
+  sendLocalAgyResumeMessage,
+} from "../../providers/agy/localResume.js";
 import { hostOr404 } from "./shared.js";
 
 export const sessionInputRouter = express.Router();
@@ -236,9 +242,36 @@ sessionInputRouter.post("/:id/sessions/:sid/messages", requireUser, async (req: 
   const context = hostOr404(req, res);
   if (!context?.host) return;
   const host = context.host;
-  const connection = connectionFor(context.userId, host);
   const threadId = String(req.params.sid);
   const body = (req.body ?? {}) as Record<string, unknown>;
+  if (threadId.startsWith("agy:") && host.config.kind === "local") {
+    const cid = threadId.slice("agy:".length);
+    const text = String(body.text ?? "");
+    try {
+      if (acpSessionFor(context.userId, host.id, cid)) {
+        res.json(await startAcpPrompt(context.userId, host.id, cid, text));
+        return;
+      }
+      const result = await sendLocalAgyResumeMessage({
+        userId: context.userId,
+        host,
+        conversationId: cid,
+        text,
+        model: typeof body.model === "string" ? body.model : null,
+        effort: typeof body.effort === "string" ? body.effort : null,
+        mode: typeof body.mode === "string" ? body.mode : null,
+      });
+      res.json(result);
+    } catch (error) {
+      if (error instanceof LocalAgyResumeError) {
+        res.status(error.status).json({ error: error.message, code: error.code });
+        return;
+      }
+      res.status(502).json({ error: (error as Error).message, code: "upstream_failed" });
+    }
+    return;
+  }
+  const connection = connectionFor(context.userId, host);
   const input = await inputItems(body, context.userId, host);
   if (input.error) {
     res.status(input.error.status).json({ error: input.error.error, code: input.error.code });
@@ -428,8 +461,17 @@ sessionInputRouter.post("/:id/sessions/:sid/interrupt", requireUser, async (req:
   const context = hostOr404(req, res);
   if (!context?.host) return;
   const host = context.host;
-  const connection = connectionFor(context.userId, host);
   const threadId = String(req.params.sid);
+  if (threadId.startsWith("agy:") && host.config.kind === "local") {
+    const cid = threadId.slice("agy:".length);
+    if (acpSessionFor(context.userId, host.id, cid)) {
+      res.json(cancelAcpPrompt(context.userId, host.id, cid));
+      return;
+    }
+    res.json(interruptLocalAgyResume(cid));
+    return;
+  }
+  const connection = connectionFor(context.userId, host);
   const body = (req.body ?? {}) as Record<string, unknown>;
   try {
     const turnId = await withCodexInput(host, threadId, "structured", async (dispatch, managed) => {
