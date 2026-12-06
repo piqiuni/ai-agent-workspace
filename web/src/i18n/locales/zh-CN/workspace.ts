@@ -35,6 +35,7 @@ export const workspace = {
   'workspace.resume.showGuide': '查看新手引导',
   'workspace.resume.hideGuide': '收起新手引导',
   'workspace.inspector.changes': '更改',
+  'workspace.inspector.git': 'Git',
   'workspace.inspector.terminal': '终端',
   'workspace.inspector.preview': '预览',
   'workspace.inspector.orchestration': '编排 / Agents',

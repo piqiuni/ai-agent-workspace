@@ -13,6 +13,17 @@ export type {
   TaskState,
   TasksResponse,
 } from './api/tasks';
+export type {
+  GitChangedFile,
+  GitCommitResponse,
+  GitCommitSuggestionResponse,
+  GitDiffResponse,
+  GitDiffScope,
+  GitFileDiff,
+  GitPushResponse,
+  GitStatusResponse,
+  GitWorktreeResponse,
+} from './api/git';
 export type { HubClient, HubClientOptions } from './api/core';
 export type {
   CrossAgentHandoffInput,
@@ -32,6 +43,7 @@ export { mediaUrlOf } from './api/media';
 
 import { authApi } from './api/auth';
 import { githubAuthApi } from './api/githubAuth';
+import { gitApi } from './api/git';
 import { delegationsApi } from './api/delegations';
 import { handoffApi } from './api/handoff';
 import { hostsApi } from './api/hosts';
@@ -121,6 +133,7 @@ const lazyMcpSkillsApi: McpSkillsApi = {
 export const api = {
   ...authApi,
   ...githubAuthApi,
+  ...gitApi,
   ...lazyDevicesApi,
   ...lazyMcpSkillsApi,
   ...lazyProfilesApi,

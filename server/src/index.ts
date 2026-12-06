@@ -55,6 +55,7 @@ import { pluginsRouter } from "./routes/plugins.js";
 import { usageRouter } from "./routes/usage.js";
 import { mcpSkillsRouter } from "./routes/mcpSkills.js";
 import { vaultRouter } from "./routes/vault.js";
+import { gitRouter } from "./routes/git.js";
 import { handleServiceUpgrade, serviceSocketServer } from "./serviceSockets.js";
 import {
   closeCodexTerminals,
@@ -216,6 +217,7 @@ app.use("/api/hosts", agyRouter);
 app.use("/api/hosts", requestsRouter);
 app.use("/api/hosts", mediaRouter);
 app.use("/api/hosts", servicesRouter);
+app.use("/api/hosts", gitRouter);
 app.use("/api/services", serviceStatusRouter);
 app.use("/api", projectsRouter);
 app.use("/api", memoryRouter);

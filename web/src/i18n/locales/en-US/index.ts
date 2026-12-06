@@ -5,6 +5,7 @@ import { common } from './common';
 import { composer } from './composer';
 import { console } from './console';
 import { dialogs } from './dialogs';
+import { git } from './git';
 import { mcpSkills } from './mcpSkills';
 import { onboarding } from './onboarding';
 import { rail } from './rail';
@@ -22,6 +23,7 @@ export const enUS: Catalog = {
   ...composer,
   ...console,
   ...dialogs,
+  ...git,
   ...onboarding,
   ...account,
   ...auth,

@@ -1,0 +1,524 @@
+import { execFile } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { promisify } from "node:util";
+import { env, ensureDataDir } from "../env.js";
+import {
+  buildCommitSuggestion,
+  buildUntrackedFileDiff,
+  isWithinDir,
+  MAX_FILE_DIFF_BYTES,
+  MAX_TOTAL_DIFF_BYTES,
+  parsePorcelainV2Status,
+  parseUnifiedDiff,
+  type GitChangedFile,
+  type GitCommitSuggestion,
+  type GitDiffResult,
+  type GitDiffScope,
+  type GitFileDiff,
+  type GitStatusResult,
+} from "./diffParser.js";
+
+export {
+  MAX_FILE_DIFF_BYTES,
+  MAX_TOTAL_DIFF_BYTES,
+  type GitChangedFile,
+  type GitCommitSuggestion,
+  type GitDiffResult,
+  type GitDiffScope,
+  type GitFileDiff,
+  type GitStatusResult,
+};
+
+const execFileAsync = promisify(execFile);
+
+const GIT_TIMEOUT_MS = 20_000;
+const GIT_WORKTREE_TIMEOUT_MS = 60_000;
+const GIT_PUSH_TIMEOUT_MS = 45_000;
+const GIT_MAX_BUFFER = 8 * 1024 * 1024;
+const MAX_COMMIT_MESSAGE_LEN = 2_000;
+const MAX_PATH_LEN = 4_096;
+const MAX_FILE_PATH_LEN = 1_024;
+const MAX_BRANCH_LEN = 120;
+const UNTRACKED_PREVIEW_LIMIT = 40;
+
+export interface GitCommitResult {
+  ok: true;
+  sha: string;
+  shortSha: string;
+  branch: string;
+  summary: string;
+}
+
+export interface GitPushResult {
+  ok: true;
+  branch: string;
+  remote: string;
+  output: string;
+}
+
+export interface SessionWorktreeResult {
+  worktreePath: string;
+  branch: string;
+  baseBranch: string;
+  baseCommit: string;
+  repoRoot: string;
+}
+
+export class GitInspectorError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "GitInspectorError";
+  }
+}
+
+function fail(status: number, code: string, message: string): never {
+  throw new GitInspectorError(status, code, message);
+}
+
+function realPathNative(target: string): string {
+  return typeof fs.realpathSync.native === "function"
+    ? fs.realpathSync.native(target)
+    : fs.realpathSync(target);
+}
+
+function samePath(left: string, right: string): boolean {
+  const norm = (value: string) =>
+    process.platform === "win32"
+      ? path.resolve(value).toLowerCase()
+      : path.resolve(value);
+  return norm(left) === norm(right);
+}
+
+export function resolveLocalDirectory(cwd: string): string {
+  const raw = String(cwd ?? "").trim();
+  if (!raw || raw.length > MAX_PATH_LEN || /[\u0000-\u001f]/.test(raw)) {
+    fail(400, "invalid_path", "cwd must be a valid local directory path");
+  }
+  const resolved = path.resolve(raw);
+  let stat: fs.Stats | undefined;
+  try {
+    stat = fs.statSync(resolved);
+  } catch {
+    fail(404, "directory_not_found", "directory does not exist on this Host");
+  }
+  if (!stat.isDirectory()) {
+    fail(400, "invalid_path", "cwd must point to a directory");
+  }
+  try {
+    return realPathNative(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+export function validateRelativeFilePath(filePath: string): string {
+  const raw = String(filePath ?? "").trim();
+  if (!raw || raw.length > MAX_FILE_PATH_LEN || /[\u0000-\u001f]/.test(raw)) {
+    fail(400, "invalid_file_path", "file path is invalid");
+  }
+  const normalized = raw.replace(/\\/g, "/");
+  if (
+    normalized.startsWith("-") ||
+    normalized.startsWith("/") ||
+    /^[A-Za-z]:\//.test(normalized)
+  ) {
+    fail(400, "invalid_file_path", "file path must be a safe repo-relative path");
+  }
+  if (normalized.split("/").some((seg) => seg === ".." || seg === "")) {
+    fail(400, "invalid_file_path", "file path must not escape repository root");
+  }
+  return normalized;
+}
+
+export function validateGitRefName(ref: string, label = "branchName"): string {
+  const trimmed = String(ref ?? "").trim();
+  if (
+    !trimmed ||
+    trimmed.length > MAX_BRANCH_LEN ||
+    /[\u0000-\u0020\u007f~^:?*[\]\\]/.test(trimmed) ||
+    trimmed.startsWith("-") ||
+    trimmed.startsWith("/") ||
+    trimmed.endsWith("/") ||
+    trimmed.startsWith(".") ||
+    trimmed.endsWith(".") ||
+    trimmed.includes("..") ||
+    trimmed.includes("//") ||
+    trimmed.includes("@{") ||
+    trimmed.endsWith(".lock") ||
+    !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(trimmed)
+  ) {
+    fail(400, "invalid_branch_name", `${label} is not a valid Git branch or ref name`);
+  }
+  return trimmed;
+}
+
+async function execGit(
+  cwd: string,
+  args: string[],
+  timeout = GIT_TIMEOUT_MS,
+): Promise<{ stdout: string; stderr: string }> {
+  try {
+    const result = await execFileAsync("git", ["-C", cwd, ...args], {
+      encoding: "utf8",
+      timeout,
+      maxBuffer: GIT_MAX_BUFFER,
+      windowsHide: true,
+    });
+    return {
+      stdout: String(result.stdout ?? ""),
+      stderr: String(result.stderr ?? ""),
+    };
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException & { stdout?: string; stderr?: string };
+    const detail = String(err.stderr || err.stdout || err.message || "git command failed")
+      .trim()
+      .slice(0, 500);
+    if (err.code === "ENOENT") {
+      fail(502, "git_unavailable", "git executable was not found on this Host");
+    }
+    fail(502, "git_failed", `git ${args[0] ?? "command"} failed: ${detail}`);
+  }
+}
+
+async function resolveRepoRoot(cwd: string): Promise<string | null> {
+  const dir = resolveLocalDirectory(cwd);
+  try {
+    const { stdout } = await execGit(dir, ["rev-parse", "--show-toplevel"]);
+    const top = stdout.trim();
+    if (!top) return null;
+    try {
+      return realPathNative(path.resolve(top));
+    } catch {
+      return path.resolve(top);
+    }
+  } catch (error) {
+    if (error instanceof GitInspectorError && /not a git repository/i.test(error.message)) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+function requireRepoRoot(repoRoot: string | null): string {
+  if (!repoRoot) fail(409, "not_git_repo", "selected directory is not a Git repository");
+  return repoRoot;
+}
+
+export async function inspectGitStatus(cwd: string): Promise<GitStatusResult> {
+  const repoRoot = await resolveRepoRoot(cwd);
+  if (!repoRoot) {
+    return {
+      isGitRepo: false,
+      repoRoot: null,
+      branch: null,
+      upstream: null,
+      ahead: 0,
+      behind: 0,
+      staged: [],
+      unstaged: [],
+      untracked: [],
+      totalChanged: 0,
+    };
+  }
+  const { stdout } = await execGit(repoRoot, [
+    "-c",
+    "core.quotepath=false",
+    "status",
+    "--porcelain=v2",
+    "--branch",
+    "--untracked-files=all",
+  ]);
+  return parsePorcelainV2Status(stdout, repoRoot);
+}
+
+async function resolveBranchBaseRef(
+  repoRoot: string,
+): Promise<{ baseRef: string; mergeBase: string } | null> {
+  let currentBranch = "";
+  try {
+    currentBranch = (await execGit(repoRoot, ["rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim();
+  } catch {
+    return null;
+  }
+
+  const candidates: string[] = [];
+  if (currentBranch && currentBranch !== "main") candidates.push("main");
+  if (currentBranch && currentBranch !== "master") candidates.push("master");
+  try {
+    const up = (
+      await execGit(repoRoot, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
+    ).stdout.trim();
+    if (up) candidates.push(up);
+  } catch {
+    /* no upstream */
+  }
+  candidates.push("origin/main", "origin/master");
+
+  for (const candidate of [...new Set(candidates)]) {
+    try {
+      await execGit(repoRoot, ["rev-parse", "--verify", `${candidate}^{commit}`]);
+      const mergeBase = (await execGit(repoRoot, ["merge-base", candidate, "HEAD"])).stdout.trim();
+      if (/^[0-9a-f]{40,64}$/i.test(mergeBase)) {
+        return { baseRef: candidate, mergeBase };
+      }
+    } catch {
+      /* try next candidate */
+    }
+  }
+  return null;
+}
+
+export async function inspectGitDiff(
+  cwd: string,
+  scope: GitDiffScope,
+  filePath?: string,
+): Promise<GitDiffResult> {
+  if (scope !== "unstaged" && scope !== "staged" && scope !== "branch") {
+    fail(400, "invalid_scope", "scope must be unstaged, staged, or branch");
+  }
+  const safeFile = filePath ? validateRelativeFilePath(filePath) : null;
+  const repoRoot = await resolveRepoRoot(cwd);
+  if (!repoRoot) {
+    return {
+      isGitRepo: false,
+      scope,
+      baseRef: null,
+      files: [],
+      totalAdditions: 0,
+      totalDeletions: 0,
+      truncated: false,
+    };
+  }
+
+  let baseRef: string | null = null;
+  const args = ["-c", "core.quotepath=false", "diff", "--no-color", "--unified=3"];
+  if (scope === "staged") {
+    args.push("--cached");
+  } else if (scope === "branch") {
+    const resolvedBase = await resolveBranchBaseRef(repoRoot);
+    if (!resolvedBase) {
+      return {
+        isGitRepo: true,
+        scope,
+        baseRef: null,
+        files: [],
+        totalAdditions: 0,
+        totalDeletions: 0,
+        truncated: false,
+      };
+    }
+    baseRef = resolvedBase.baseRef;
+    args.push(resolvedBase.mergeBase, "HEAD");
+  }
+  if (safeFile) args.push("--", safeFile);
+
+  const { stdout } = await execGit(repoRoot, args);
+  const parsed = parseUnifiedDiff(stdout);
+
+  if (scope === "unstaged") {
+    const status = await inspectGitStatus(repoRoot);
+    const seen = new Set(parsed.files.map((item) => item.path));
+    const untrackedTargets = status.untracked
+      .map((item) => item.path)
+      .filter((item) => (!safeFile || item === safeFile) && !seen.has(item))
+      .slice(0, UNTRACKED_PREVIEW_LIMIT);
+
+    let usedBytes = parsed.files.reduce((sum, item) => sum + Buffer.byteLength(item.diff, "utf8"), 0);
+    for (const rel of untrackedTargets) {
+      const remaining = Math.max(0, MAX_TOTAL_DIFF_BYTES - usedBytes);
+      const { entry, bytesUsed } = buildUntrackedFileDiff(repoRoot, rel, remaining);
+      parsed.files.push(entry);
+      parsed.totalAdditions += entry.additions;
+      parsed.totalDeletions += entry.deletions;
+      if (entry.truncated) parsed.truncated = true;
+      usedBytes += bytesUsed;
+    }
+  }
+
+  return {
+    isGitRepo: true,
+    scope,
+    baseRef,
+    files: parsed.files,
+    totalAdditions: parsed.totalAdditions,
+    totalDeletions: parsed.totalDeletions,
+    truncated: parsed.truncated,
+  };
+}
+
+export async function suggestCommitMessage(cwd: string): Promise<GitCommitSuggestion> {
+  const status = await inspectGitStatus(cwd);
+  const repoRoot = requireRepoRoot(status.repoRoot);
+  const basedOn: "staged" | "working-tree" = status.staged.length > 0 ? "staged" : "working-tree";
+  const files = basedOn === "staged" ? status.staged : [...status.unstaged, ...status.untracked];
+  if (files.length === 0) return buildCommitSuggestion([], "", basedOn);
+  const diff = await inspectGitDiff(repoRoot, basedOn === "staged" ? "staged" : "unstaged");
+  const sample = diff.files.map((item) => item.diff.slice(0, 1024)).join("\n");
+  return buildCommitSuggestion(files, sample, basedOn);
+}
+
+export async function commitGitChanges(
+  cwd: string,
+  options: { message: string; stageAll?: boolean },
+): Promise<GitCommitResult> {
+  const repoRoot = requireRepoRoot(await resolveRepoRoot(cwd));
+  const message = String(options.message ?? "").trim();
+  if (!message || message.length > MAX_COMMIT_MESSAGE_LEN || message.includes("\0")) {
+    fail(400, "invalid_commit_message", "commit message must be a non-empty string up to 2000 characters");
+  }
+  if (options.stageAll) {
+    await execGit(repoRoot, ["add", "-A"]);
+  }
+  const stagedNames = await execGit(repoRoot, ["diff", "--cached", "--name-only"]);
+  if (!stagedNames.stdout.trim()) {
+    fail(409, "nothing_staged", "no staged changes to commit");
+  }
+  await execGit(repoRoot, ["commit", "-m", message]);
+  const [shaRes, shortRes, branchRes] = await Promise.all([
+    execGit(repoRoot, ["rev-parse", "HEAD"]),
+    execGit(repoRoot, ["rev-parse", "--short", "HEAD"]),
+    execGit(repoRoot, ["rev-parse", "--abbrev-ref", "HEAD"]),
+  ]);
+  return {
+    ok: true,
+    sha: shaRes.stdout.trim(),
+    shortSha: shortRes.stdout.trim(),
+    branch: branchRes.stdout.trim(),
+    summary: message.split(/\r?\n/)[0] ?? message,
+  };
+}
+
+export async function pushGitChanges(cwd: string): Promise<GitPushResult> {
+  const repoRoot = requireRepoRoot(await resolveRepoRoot(cwd));
+  const branch = (await execGit(repoRoot, ["rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim();
+  if (!branch || branch === "HEAD") {
+    fail(409, "detached_head", "cannot push from a detached HEAD state");
+  }
+
+  let hasUpstream = false;
+  let remote = "origin";
+  try {
+    const upstream = (
+      await execGit(repoRoot, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
+    ).stdout.trim();
+    if (upstream) {
+      hasUpstream = true;
+      remote = upstream.split("/")[0] || "origin";
+    }
+  } catch {
+    hasUpstream = false;
+  }
+
+  if (hasUpstream) {
+    const pushed = await execGit(repoRoot, ["push"], GIT_PUSH_TIMEOUT_MS);
+    return {
+      ok: true,
+      branch,
+      remote,
+      output: (pushed.stderr || pushed.stdout || "pushed").trim().slice(0, 500),
+    };
+  }
+
+  try {
+    await execGit(repoRoot, ["remote", "get-url", "origin"]);
+  } catch {
+    fail(409, "no_remote", "no git remote (origin) is configured for push");
+  }
+
+  const pushed = await execGit(repoRoot, ["push", "-u", "origin", branch], GIT_PUSH_TIMEOUT_MS);
+  return {
+    ok: true,
+    branch,
+    remote: "origin",
+    output: (pushed.stderr || pushed.stdout || "pushed").trim().slice(0, 500),
+  };
+}
+
+function slugifySegment(value: string, fallback: string, maxLen = 28): string {
+  const cleaned = value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, maxLen);
+  return cleaned || fallback;
+}
+
+export async function createSessionWorktree(
+  cwd: string,
+  options: { branchName?: string; baseBranch?: string; worktreeRootDir?: string } = {},
+): Promise<SessionWorktreeResult> {
+  const repoRoot = requireRepoRoot(await resolveRepoRoot(cwd));
+  const currentHead = (await execGit(repoRoot, ["rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim();
+  const resolvedBaseBranch = options.baseBranch?.trim()
+    ? validateGitRefName(options.baseBranch, "baseBranch")
+    : currentHead || "HEAD";
+  const baseCommit = (
+    await execGit(repoRoot, ["rev-parse", "--verify", `${resolvedBaseBranch}^{commit}`])
+  ).stdout.trim();
+  if (!/^[0-9a-f]{40,64}$/i.test(baseCommit)) {
+    fail(409, "worktree_identity_missing", "base branch does not resolve to a commit");
+  }
+
+  const repoSlug = slugifySegment(path.basename(repoRoot), "repo", 24);
+  const shortId = crypto.randomBytes(4).toString("hex");
+  const branch = options.branchName?.trim()
+    ? validateGitRefName(options.branchName, "branchName")
+    : `session/${repoSlug}-${shortId}`;
+
+  try {
+    await execGit(repoRoot, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]);
+    fail(409, "branch_exists", `branch '${branch}' already exists`);
+  } catch (error) {
+    if (error instanceof GitInspectorError && error.code === "branch_exists") throw error;
+  }
+
+  const worktreeRoot = options.worktreeRootDir
+    ? path.resolve(options.worktreeRootDir)
+    : (ensureDataDir(), path.join(env.dataDir, "session-worktrees"));
+  const branchSlug = slugifySegment(branch, "session", 32);
+  const worktreePath = path.join(worktreeRoot, `${repoSlug}-${branchSlug}-${shortId}`);
+
+  if (
+    samePath(repoRoot, worktreePath) ||
+    isWithinDir(repoRoot, worktreePath) ||
+    isWithinDir(worktreePath, repoRoot)
+  ) {
+    fail(409, "worktree_path_conflict", "session worktree path would overlap the source checkout");
+  }
+  if (fs.existsSync(worktreePath)) {
+    fail(409, "worktree_path_conflict", "session worktree path already exists");
+  }
+
+  fs.mkdirSync(worktreeRoot, { recursive: true, mode: 0o700 });
+  try {
+    await execGit(
+      repoRoot,
+      ["worktree", "add", "-b", branch, worktreePath, baseCommit],
+      GIT_WORKTREE_TIMEOUT_MS,
+    );
+  } catch (error) {
+    try {
+      if (fs.existsSync(worktreePath)) {
+        await execGit(repoRoot, ["worktree", "remove", "--force", worktreePath], GIT_WORKTREE_TIMEOUT_MS);
+      }
+    } catch {
+      /* keep original error */
+    }
+    throw error;
+  }
+
+  const finalPath = fs.existsSync(worktreePath) ? realPathNative(worktreePath) : worktreePath;
+  return {
+    worktreePath: finalPath,
+    branch,
+    baseBranch: resolvedBaseBranch,
+    baseCommit,
+    repoRoot,
+  };
+}

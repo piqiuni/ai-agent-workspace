@@ -23,6 +23,15 @@ import type {
   CrossAgentHandoffInput,
   CrossAgentHandoffResponse,
   DelegationPlanRecord,
+  GitChangedFile,
+  GitCommitResponse,
+  GitCommitSuggestionResponse,
+  GitDiffResponse,
+  GitDiffScope,
+  GitFileDiff,
+  GitPushResponse,
+  GitStatusResponse,
+  GitWorktreeResponse,
   GitHubAuthConfigUpdateRequest,
   GitHubAuthConfigUpdateResponse,
   GitHubAuthStatusResponse,
@@ -72,6 +81,7 @@ import type {
 } from '../src/lib/api';
 import { authApi } from '../src/lib/api/auth';
 import { githubAuthApi } from '../src/lib/api/githubAuth';
+import { gitApi } from '../src/lib/api/git';
 import { devicesApi } from '../src/lib/api/devices';
 import { delegationsApi } from '../src/lib/api/delegations';
 import { handoffApi } from '../src/lib/api/handoff';
@@ -100,6 +110,7 @@ const EXPECTED_METHODS = [
   'createUser', 'deleteUser', 'setUserPassword',
   'githubAuthStatus', 'updateGitHubAuthConfig', 'startGitHubDeviceFlow',
   'pollGitHubDeviceFlow', 'unlinkGitHubAccount', 'startGitHubOAuth', 'changeOwnPassword',
+  'gitStatus', 'gitDiff', 'gitSuggestCommitMessage', 'gitCommit', 'gitPush', 'gitCreateWorktree',
   'delegations', 'delegationReviews', 'delegationReviewController',
   'advanceDelegationReviewController', 'cancelDelegationReviewController',
   'aggregateDelegationReviewController', 'createDelegation', 'delegation', 'delegationExecution',
@@ -145,6 +156,7 @@ const EXPECTED_METHODS = [
 const MODULES = {
   auth: authApi,
   githubAuth: githubAuthApi,
+  git: gitApi,
   devices: devicesApi,
   delegations: delegationsApi,
   handoff: handoffApi,
@@ -257,6 +269,15 @@ test('barrel still exports the domain types', () => {
     TurnLinksResponse,
     CrossAgentHandoffInput,
     CrossAgentHandoffResponse,
+    GitChangedFile,
+    GitStatusResponse,
+    GitDiffScope,
+    GitFileDiff,
+    GitDiffResponse,
+    GitCommitSuggestionResponse,
+    GitCommitResponse,
+    GitPushResponse,
+    GitWorktreeResponse,
   ];
   const surface: Surface | null = null;
   assert.equal(surface, null);
