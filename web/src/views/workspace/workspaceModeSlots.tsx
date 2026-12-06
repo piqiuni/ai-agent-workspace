@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { RailProps } from '../../components/Rail';
 import type { WorkspaceTabItem } from '../../components/WorkspaceTabBar';
 import type { HistorySessionItem } from '../../components/WorkspaceHistoryMenu';
+import type { SessionContextMenuHandlers } from '../../lib/sessionContextMenu';
 import type { PaseoWorkspaceNode } from '../../lib/projectGroups';
 import { WorkspaceOnlyRail } from './WorkspaceOnlyRail';
 import { WorkspaceSessionTabBar } from './WorkspaceSessionTabBar';
@@ -31,6 +32,7 @@ export interface WorkspaceModeSlotsInput {
   onSplitTab?: (tabId: string) => void;
   onLoadArchived: () => void;
   onCloseDrawer: () => void;
+  sessionContextHandlers?: SessionContextMenuHandlers;
 }
 
 export interface WorkspaceModeSlots {
@@ -96,6 +98,7 @@ export function buildWorkspaceModeSlots(
         onOpenServices={input.onOpenServices}
         onSplitTab={input.onSplitTab}
         onLoadArchived={input.onLoadArchived}
+        sessionContextHandlers={input.sessionContextHandlers}
       />
     ),
   };

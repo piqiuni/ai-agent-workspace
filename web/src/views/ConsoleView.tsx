@@ -1,24 +1,8 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-} from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { X } from 'lucide-react';
-import {
-  api,
-  type Host,
-  type ProviderId,
-  type SessionStatus,
-  type User,
-  type Workspace,
-} from '../lib/api';
+import { api, type Host, type ProviderId, type SessionStatus, type User, type Workspace } from '../lib/api';
 import { TranscriptStore } from '../lib/transcriptStore';
-import {
-  resolveSessionStream,
-  sessionProviderFor,
-} from '../lib/sessionStream';
+import { resolveSessionStream, sessionProviderFor } from '../lib/sessionStream';
 import { resolveWorkspaceKeyForSession } from '../lib/workspaceTabs';
 import { summarizeSessionIndexWarnings } from '../lib/sessionIndexWarnings';
 import { useGlobalCodexShortcuts } from '../lib/shortcuts';
@@ -210,6 +194,7 @@ export function ConsoleView({
       ) {
         setTerminalHandoff(null);
       }
+      if (tab.sessionId.startsWith('agy:')) return;
       await (tab.sessionId.startsWith('claude:')
         ? api.stopClaudeTerminal(tab.hostId, tab.sessionId)
         : api.stopCodexTerminal(tab.hostId, tab.sessionId));
@@ -304,39 +289,18 @@ export function ConsoleView({
   const activeTabKind = activeTab?.kind ?? null;
 
   const {
-    openClaudeTerminal,
-    openHostTerminal,
-    openServiceTab,
-    openTerminalTab,
-    handoffDraftToTerminal,
+    openClaudeTerminal, openHostTerminal, openServiceTab, openTerminalTab, handoffDraftToTerminal,
   } = useConsoleWorkspaceActions({
-    activeTab,
-    selectedHostId,
-    selectedSessionId,
-    workspaceTabs,
-    tabSessionsByHost,
-    setTerminalHandoff,
-    setDrawerOpen,
-    setArtifactOpen,
-    onOpenSessionsActivity: ensureChatActivity,
-    onFilterHost: setHostFilter,
+    activeTab, selectedHostId, selectedSessionId, workspaceTabs, tabSessionsByHost,
+    setTerminalHandoff, setDrawerOpen, setArtifactOpen,
+    onOpenSessionsActivity: ensureChatActivity, onFilterHost: setHostFilter,
     onOpenNewSession: () => openDraftRef.current(),
   });
 
   useConsoleActiveTabSync({
-    activeTab,
-    activeTabKind,
-    tabCount: workspaceTabs.state.tabs.length,
-    selectedHostId,
-    selectedSessionId,
-    sessionsByHost,
-    tabSessionsByHost,
-    setSelectedHostId,
-    setSelectedSessionId,
-    setSession,
-    setArtifactOpen,
-    setDrawerOpen,
-    setInboxOpen,
+    activeTab, activeTabKind, tabCount: workspaceTabs.state.tabs.length,
+    selectedHostId, selectedSessionId, sessionsByHost, tabSessionsByHost,
+    setSelectedHostId, setSelectedSessionId, setSession, setArtifactOpen, setDrawerOpen, setInboxOpen,
   });
 
   const unread = useMemo(
@@ -439,10 +403,10 @@ export function ConsoleView({
   const sessionMeta = useSessionMetaActions({
     selectedHostId, selectedSessionId, session, unread,
     modalOpen: modalOpen || commandPaletteOpen, canSplit: splitPane.canSplit,
-    selectSession, openAgent: workspaceTabs.openAgent,
+    selectSession: selectLiveSession, openAgent: workspaceTabs.openAgent,
     openSecondaryTab: splitPane.openSecondary, toggleSessionArchive,
     markReadSession, setSessionsByHost, setKnownSessionsByHost, setSession,
-    setForkDialog, setError,
+    setForkDialog, setError, onRefreshSessions: retrySessions,
   });
   const railProps = {
     user, hosts: visibleHosts, sessionsByHost, projectsByHost, logicalProjects,
@@ -597,10 +561,13 @@ export function ConsoleView({
     onHandoffPasted: () => setTerminalHandoff(null),
     continueReadonlyBusy: false, continueReadonlyError: '',
     onContinueReadonlyInSovrel: draft.openReadonlyContinuation,
-    draftSession: draft.draftSession,
-    workspaces: allManagedWorkspaces,
-    onChangeDraft: draft.setDraftSession,
-    onDraftSessionCreated: draft.handleDraftCreated,
+    draftSession: draft.draftSession, workspaces: allManagedWorkspaces,
+    onChangeDraft: draft.setDraftSession, onDraftSessionCreated: draft.handleDraftCreated,
+    onOpenHostTerminal: (host: Host) => { draft.clearDraftSession(); openHostTerminal(host); },
+    onSessionRechecked: (hostId: string, refreshed: NonNullable<typeof session>) => {
+      setSession((current) => (current?.id === refreshed.id ? { ...current, ...refreshed } : current));
+      patchSessionSummary(hostId, refreshed.id, refreshed);
+    },
   };
 
   const consoleArtifactsProps = {
@@ -614,7 +581,7 @@ export function ConsoleView({
     approvals: inspectorFollowsSecondary ? secondarySplit.approvals : approvals,
     approvalBusyId: inspectorFollowsSecondary ? secondarySplit.approvalBusyId : approvalBusyId,
     decideApproval: inspectorFollowsSecondary ? secondarySplit.decideApproval : decideApproval,
-    selectSession,
+    selectSession: selectLiveSession,
     swarmSnapshot: inspectorFollowsSecondary ? secondarySplit.swarmSnapshot : swarmSnapshot,
     swarmEvent: inspectorFollowsSecondary ? secondarySplit.swarmEvent : swarmEvent,
     hostSessions: inspectorHostId ? (tabSessionsByHost.get(inspectorHostId) ?? []) : [],
@@ -625,19 +592,20 @@ export function ConsoleView({
     ? buildWorkspaceModeSlots({
         railProps, activeWorkspaceName: paseo.activeWorkspaceNode?.name ?? '',
         activeWorkspaceKey: workspaceTabs.activeWorkspaceKey,
-        openTabCounts: workspaceMode.openTabCounts, tabItems, activeTabId: workspaceTabs.activeId,
+        openTabCounts: workspaceMode.openTabCounts, tabItems: visibleTabItems, activeTabId: effectiveActiveTabId,
         compactHeader, workspaceSessions: paseo.activeHistoryItems,
         archivedSessions: paseo.archivedHistoryItems, loadingArchived: paseo.loadingArchived,
         openSessionKeys: paseo.openSessionKeys,
         activeSessionKey: selectedHostId && selectedSessionId ? `${selectedHostId}:${selectedSessionId}` : null,
-        secondaryTabId: splitPane.secondaryTabId, onSelectWorkspace: workspaceMode.selectWorkspace,
-        onSelectTab: selectWorkspaceTab, onCloseTab: workspaceMode.closeTab,
-        onCloseOtherTabs: (keepId) => workspaceMode.closeOtherTabs(keepId, tabItems.map((item) => item.id)),
-        onSelectWorkspaceSession: workspaceMode.openSession,
-        onNewSession: paseo.openNewSessionForActiveWorkspace, onOpenTerminal: openTerminalTab,
-        onOpenServices: () => setServicesOpen(true),
-        onSplitTab: splitPane.canSplit ? splitPane.toggleSplit : undefined,
+        secondaryTabId: splitPane.secondaryTabId,
+        onSelectWorkspace: (node) => { draft.clearDraftSession(); workspaceMode.selectWorkspace(node); },
+        onSelectTab: handleSelectTab, onCloseTab: workspaceMode.closeTab,
+        onCloseOtherTabs: (keepId) => workspaceMode.closeOtherTabs(keepId, visibleTabItems.map((item) => item.id)),
+        onSelectWorkspaceSession: (hostId, sessionId) => { draft.clearDraftSession(); workspaceMode.openSession(hostId, sessionId); },
+        onNewSession: paseo.openNewSessionForActiveWorkspace, onOpenTerminal: () => { draft.clearDraftSession(); openTerminalTab(); },
+        onOpenServices: () => setServicesOpen(true), onSplitTab: splitPane.canSplit ? splitPane.toggleSplit : undefined,
         onLoadArchived: paseo.loadArchivedSessions, onCloseDrawer: () => setDrawerOpen(false),
+        sessionContextHandlers: sessionMeta.handlers,
       })
     : null;
 

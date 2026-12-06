@@ -1,0 +1,99 @@
+/* Wave 14 (Issue 154): Claude Code resume mode settings card and draft PTY hint.
+   Uses theme.css semantic CSS variables exclusively (zero color literals,
+   zero static color transitions). */
+
+.claude-mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+}
+
+.claude-mode-card__head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.claude-mode-card__title {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.claude-mode-card__desc {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.claude-mode-card__options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.claude-mode-option {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-soft);
+  text-align: left;
+  cursor: pointer;
+}
+
+.claude-mode-option:hover,
+.claude-mode-option:focus-visible {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.claude-mode-option.is-active {
+  border-color: var(--accent-border);
+  background: var(--surface-selected);
+  color: var(--text);
+  box-shadow: var(--shadow-selected);
+}
+
+.claude-mode-option__top {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.claude-mode-option__label {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.claude-mode-option.is-active .claude-mode-option__top {
+  color: var(--accent-strong);
+}
+
+.claude-mode-option__hint {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.claude-mode-card__status {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.draft-session__claude-pty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}

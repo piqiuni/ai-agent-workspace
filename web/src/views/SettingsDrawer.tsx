@@ -62,6 +62,7 @@ const SEARCH_ENTRIES: readonly {
   { group: 'hosts', labelKey: 'settings.section.hosts', keywords: 'host ssh ws local cli probe' },
   { group: 'hosts', labelKey: 'settings.section.agents', keywords: 'agent token remote' },
   { group: 'hosts', labelKey: 'settings.section.providerAuth', keywords: 'codex claude agy auth login' },
+  { group: 'hosts', labelKey: 'settings.claudeMode.heading', keywords: 'claude resume turn pty terminal mode provider agent' },
   { group: 'hosts', labelKey: 'settings.section.webServices', keywords: 'port preview web service' },
   { group: 'projects', labelKey: 'settings.projects.logical', keywords: 'project workspace memory repo path' },
   { group: 'mcp-skills', labelKey: 'mcpSkills.tab.mcp', keywords: 'mcp server codex claude toml json stdio sse http env' },

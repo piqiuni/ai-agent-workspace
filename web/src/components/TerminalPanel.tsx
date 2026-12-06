@@ -56,7 +56,7 @@ export function TerminalPanel({
   sessionId: string | null;
   cwd: string | null;
   hostKind: string | null;
-  provider?: 'codex' | 'claude-code';
+  provider?: 'codex' | 'claude-code' | 'agy';
   /** Set to false to immediately unmount and release xterm buffers while panel is hidden. */
   active?: boolean;
   handoff?: TerminalDraftHandoff | null;
@@ -74,8 +74,11 @@ export function TerminalPanel({
   const [mode, setMode] = useState<'commands' | 'codex'>(
     provider === 'claude-code' ? 'codex' : 'commands',
   );
-  const nativeMode = provider === 'claude-code' || mode === 'codex';
-  const scopeNotice = sshCodexTerminalNotice(hostKind, provider, t);
+  const isAgy = provider === 'agy';
+  const nativeMode = !isAgy && (provider === 'claude-code' || mode === 'codex');
+  const scopeNotice = isAgy
+    ? t('console.terminal.agyNotice')
+    : sshCodexTerminalNotice(hostKind, provider, t);
 
   useEffect(() => {
     if (active) setClosing(false);
@@ -160,8 +163,14 @@ export function TerminalPanel({
                 {t('console.terminal.codexTui')}
               </button>
             </div>
+          ) : isAgy ? (
+            <span className="terminal-provider" data-terminal-provider="agy">
+              {t('console.terminal.agyWorkspace')}
+            </span>
           ) : (
-            <span className="terminal-provider">{t('console.terminal.claudeTui')}</span>
+            <span className="terminal-provider" data-terminal-provider="claude-code">
+              {t('console.terminal.claudeTui')}
+            </span>
           )}
           {!nativeMode && hostId ? (
             <IconButton
@@ -189,7 +198,7 @@ export function TerminalPanel({
           <CodexTuiTerminal
             hostId={hostId}
             sessionId={sessionId}
-            provider={provider}
+            provider={provider === 'claude-code' ? 'claude-code' : 'codex'}
             handoff={handoff}
             onHandoffPasted={onHandoffPasted}
           />

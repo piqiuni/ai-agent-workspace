@@ -264,7 +264,13 @@ export function ConsoleArtifacts(props: ConsoleArtifactsProps) {
               sessionId={selectedSessionId}
               cwd={session?.cwd ?? null}
               hostKind={selectedHost?.kind ?? null}
-              provider={selectedClaude ? 'claude-code' : 'codex'}
+              provider={
+                selectedClaude
+                  ? 'claude-code'
+                  : isAgySession(selectedSessionId, session)
+                    ? 'agy'
+                    : 'codex'
+              }
               handoff={
                 terminalHandoff?.hostId === selectedHostId &&
                 terminalHandoff.sessionId === selectedSessionId

@@ -14,6 +14,7 @@ export function isStaticReadonlySession(
     | undefined,
 ): boolean {
   if (!session) return false;
+  if (session.liveOwner === 'hub' || session.ownership === 'hub-owned') return false;
   if (session.externalBusy === true && session.liveOwner === 'external') return false;
   if (session.ownership === 'linked-readonly') return true;
   if (session.source === 'paseo' || session.source === 'agy-local') return true;

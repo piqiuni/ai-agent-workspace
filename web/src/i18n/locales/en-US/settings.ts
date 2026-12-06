@@ -549,4 +549,12 @@ export const settings = {
   'settings.diagnostics.memoryRefreshBtn': 'Refresh metrics',
   'settings.diagnostics.memoryReleased': 'Hidden caches released · {nodes} DOM nodes',
   'settings.diagnostics.memoryUnavailable': 'JS heap metrics unavailable in this engine',
+  'settings.claudeMode.heading': 'Claude Code resume mode',
+  'settings.claudeMode.desc': 'Choose how Sovrel interacts with local Claude Code sessions.',
+  'settings.claudeMode.turnResume': 'Per-turn direct resume (default · auto-releases lock)',
+  'settings.claudeMode.turnResumeHint': 'Send prompts directly from the chat composer and release the session lock as soon as each turn finishes.',
+  'settings.claudeMode.ptyOnly': 'PTY terminal-only mode',
+  'settings.claudeMode.ptyOnlyHint': 'Keep Claude Code transcripts read-only in chat and interact exclusively through the native terminal tab.',
+  'settings.claudeMode.localFallback': 'Saved locally (will sync automatically once gateway supports this setting).',
+  'settings.claudeMode.saved': 'Claude Code resume mode updated.',
 } as const;

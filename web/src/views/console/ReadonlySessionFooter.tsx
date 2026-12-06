@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Copy, Eye, Radio, Sparkles } from 'lucide-react';
+import { Check, Copy, Eye, Radio, RefreshCw, Sparkles } from 'lucide-react';
 import type { SessionSummary } from '../../lib/api';
 import { desktopBridge } from '../../lib/desktop';
 import {
@@ -84,11 +84,15 @@ export function ExternalBusyFooter({
   structure,
   store,
   notice,
+  rechecking = false,
+  onRecheck,
 }: {
   session: SessionSummary | null;
   structure: readonly TurnView[];
   store: TranscriptStore;
   notice?: string;
+  rechecking?: boolean;
+  onRecheck?: () => void;
 }) {
   const { t } = useT();
   const [copied, setCopied] = useState(false);
@@ -120,6 +124,18 @@ export function ExternalBusyFooter({
         </span>
       </div>
       <div className="readonly-session-footer__actions">
+        {onRecheck ? (
+          <button
+            type="button"
+            className="button button--small composer-readonly-action"
+            data-testid="external-busy-recheck"
+            disabled={rechecking}
+            onClick={onRecheck}
+          >
+            {rechecking ? <Spinner size={12} /> : <RefreshCw size={12} aria-hidden="true" />}
+            {rechecking ? t('console.readonly.rechecking') : t('console.readonly.recheckStatus')}
+          </button>
+        ) : null}
         <button
           type="button"
           className="button button--small composer-readonly-action"

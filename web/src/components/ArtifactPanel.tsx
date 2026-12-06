@@ -17,6 +17,7 @@ import {
 } from './TranscriptItem';
 import { EmptyState, IconButton } from './ui';
 import { useT } from '../i18n/store';
+import { AgentProviderBadge } from './AgentProviderBadge';
 import { SessionRelationSection } from './worker/SessionRelationSection';
 import { SessionUsageInspectorCard } from './SessionUsageInspectorCard';
 
@@ -192,7 +193,8 @@ export function ArtifactPanel({
               {session.title || t('console.title.untitledSession')}
             </div>
             <div className="artifact-session-meta">
-              {session.model ?? 'Codex'}
+              <AgentProviderBadge session={session} compact />
+              {session.model ? <span>{session.model}</span> : null}
               {session.cwd ? <span title={session.cwd}>{basename(session.cwd)}</span> : null}
             </div>
           </div>

@@ -79,6 +79,7 @@ export interface SessionSummary {
   logicalProjectId?: string | null;
   unread?: boolean;
   customTitle?: string | null;
+  originalTitle?: string | null;
   markedUnread?: boolean;
   tags?: string[];
   archived?: boolean;
@@ -157,6 +158,7 @@ export interface SessionStateInput {
   archived?: boolean;
   readThroughAt?: number;
   customTitle?: string | null;
+  originalTitle?: string | null;
   markedUnread?: boolean;
   tags?: string[];
 }
@@ -190,17 +192,26 @@ export interface SendMessageResult {
 }
 
 export type NewSessionPermission = 'default' | 'readonly' | 'workspace' | 'full';
+export type AgyMode = 'accept-edits' | 'auto' | 'plan';
+
+export interface AgySendOptions {
+  model?: string;
+  effort?: string;
+  mode?: AgyMode;
+}
 
 export interface NewSessionInput {
   provider: ProviderId;
   workspaceId?: string | null;
   cwd?: string | null;
   model?: string | null;
+  effort?: string | null;
+  mode?: AgyMode | null;
   permission?: NewSessionPermission;
 }
 
 export interface NewSessionResult {
-  provider: 'codex' | 'agy';
+  provider: ProviderId;
   sessionId: string;
   session: SessionSummary;
 }

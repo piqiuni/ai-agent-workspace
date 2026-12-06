@@ -1,4 +1,6 @@
 import type {
+  ClaudeModeSettingsResponse,
+  ClaudeResumeMode,
   ProviderCapabilitiesResponse,
   ProviderId,
   ProviderProbe,
@@ -24,5 +26,19 @@ export const providersApi = {
         body: JSON.stringify({ force: options.force ?? true }),
       },
     );
+  },
+
+  async claudeModeSettings(): Promise<ClaudeModeSettingsResponse> {
+    return request<ClaudeModeSettingsResponse>('/settings/claude-mode');
+  },
+
+  async updateClaudeModeSettings(
+    mode: ClaudeResumeMode,
+  ): Promise<ClaudeModeSettingsResponse> {
+    return request<ClaudeModeSettingsResponse>('/settings/claude-mode', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode }),
+    });
   },
 };

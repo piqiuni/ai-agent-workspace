@@ -1,10 +1,13 @@
-import type {
-  Host,
-  LogicalProject,
-  NewSessionPermission,
-  ProviderId,
-  SessionSummary,
-  Workspace,
+import {
+  api,
+  type AgyMode,
+  type Host,
+  type LogicalProject,
+  type NewSessionPermission,
+  type NewSessionResult,
+  type ProviderId,
+  type SessionSummary,
+  type Workspace,
 } from './api';
 import {
   normalizeWorkspacePath,
@@ -33,10 +36,116 @@ export interface DraftSessionState {
   provider: ProviderId;
   model: string;
   effort: string;
+  agyMode?: AgyMode | '';
   permission: NewSessionPermission;
   initialText: string;
   lockWorkspace: boolean;
   sourceLabel: string | null;
+}
+
+export interface PendingCreatedDraftSession {
+  hostId: string;
+  provider: ProviderId;
+  workspaceId: string | null;
+  cwd: string | null;
+  result: NewSessionResult;
+}
+
+export function canReusePendingCreatedSession(
+  pending: PendingCreatedDraftSession | null,
+  target: {
+    hostId: string;
+    provider: ProviderId;
+    workspaceId: string | null;
+    cwd: string | null;
+  },
+): boolean {
+  if (!pending) return false;
+  return (
+    pending.hostId === target.hostId &&
+    pending.provider === target.provider &&
+    pending.workspaceId === target.workspaceId &&
+    pending.cwd === target.cwd
+  );
+}
+
+/**
+ * Creates a session (or reuses an already-created pending session from a prior
+ * failed send attempt so retries never create orphan empty sessions), then sends
+ * the initial prompt with provider-appropriate parameters.
+ */
+export async function submitDraftSession(options: {
+  host: Host;
+  draft: DraftSessionState;
+  prompt: string;
+  matchedWorkspace: Workspace | null;
+  pendingCreated: PendingCreatedDraftSession | null;
+  onPendingCreated: (next: PendingCreatedDraftSession | null) => void;
+}): Promise<SessionSummary> {
+  const { host, draft, prompt, matchedWorkspace, pendingCreated, onPendingCreated } = options;
+  const targetCwd = draft.cwd ?? matchedWorkspace?.cwd ?? null;
+  const shouldPassWorkspaceId = Boolean(
+    matchedWorkspace &&
+      (host.kind !== 'local' || matchedWorkspace.verification?.state === 'verified'),
+  );
+  const effectiveWorkspaceId = shouldPassWorkspaceId ? matchedWorkspace!.id : null;
+
+  let created: NewSessionResult;
+  if (
+    pendingCreated &&
+    canReusePendingCreatedSession(pendingCreated, {
+      hostId: host.id,
+      provider: draft.provider,
+      workspaceId: effectiveWorkspaceId,
+      cwd: targetCwd,
+    })
+  ) {
+    created = pendingCreated.result;
+  } else {
+    created = await api.createSession(host.id, {
+      provider: draft.provider,
+      workspaceId: effectiveWorkspaceId ?? undefined,
+      cwd: targetCwd ?? undefined,
+      model: draft.model || undefined,
+      effort: draft.effort || undefined,
+      mode: draft.provider === 'agy' && draft.agyMode ? draft.agyMode : undefined,
+      permission: draft.provider === 'codex' || draft.provider === 'claude-code'
+        ? draft.permission
+        : 'default',
+    });
+    onPendingCreated({
+      hostId: host.id,
+      provider: draft.provider,
+      workspaceId: effectiveWorkspaceId,
+      cwd: targetCwd,
+      result: created,
+    });
+  }
+
+  if (created.provider === 'agy') {
+    await api.agySend(host.id, created.sessionId, prompt, {
+      model: draft.model || undefined,
+      effort: draft.effort || undefined,
+      mode: draft.agyMode || undefined,
+    });
+  } else {
+    await api.sendMessage(host.id, created.sessionId, {
+      text: prompt,
+      mode: 'auto',
+      model: draft.model || undefined,
+      effort: draft.effort || undefined,
+      permission: draft.permission,
+    });
+  }
+
+  onPendingCreated(null);
+  return {
+    ...created.session,
+    id: created.sessionId,
+    cwd: created.session.cwd ?? targetCwd,
+    workspaceId: created.session.workspaceId ?? matchedWorkspace?.id ?? null,
+    provider: created.provider,
+  };
 }
 
 export function isDraftTabId(id: string | null | undefined): boolean {
@@ -196,6 +305,7 @@ export function resolveDraftSession(options: {
     provider: defaultProviderForHost(host, seed?.provider),
     model: '',
     effort: '',
+    agyMode: '',
     permission: 'default',
     initialText: seed?.initialText ?? '',
     lockWorkspace: Boolean(seed?.lockWorkspace),

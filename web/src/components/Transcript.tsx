@@ -21,6 +21,7 @@ import { useTranscriptWindow } from '../views/console/useTranscriptWindow';
 
 export const TRANSCRIPT_PAGE_ROWS = 80;
 export const AUTO_LOAD_SCROLL_THRESHOLD = 140;
+export const PROGRAMMATIC_SCROLL_SUPPRESS_MS = 650;
 const EAGER_MEDIA_ROWS = 12;
 
 export function shouldAutoLoadOlder(options: {
@@ -28,7 +29,9 @@ export function shouldAutoLoadOlder(options: {
   hiddenOlder: number;
   hasServerOlder: boolean;
   loadingOlderHistory: boolean;
+  suppressAutoLoad?: boolean;
 }): 'window' | 'server' | null {
+  if (options.suppressAutoLoad) return null;
   if (options.scrollTop >= AUTO_LOAD_SCROLL_THRESHOLD) return null;
   if (options.hiddenOlder > 0) return 'window';
   if (options.hasServerOlder && !options.loadingOlderHistory) return 'server';
@@ -105,6 +108,7 @@ function TurnFooterMeta({
 }
 
 export function Transcript({
+  sessionId = null,
   structure,
   store,
   approvals,
@@ -119,6 +123,7 @@ export function Transcript({
   loadingOlderHistory = false,
   onLoadServerHistory,
 }: {
+  sessionId?: string | null;
   structure: TurnView[];
   store: TranscriptStore;
   approvals: ApprovalEvent[];
@@ -155,9 +160,20 @@ export function Transcript({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const followBottom = useRef(true);
   const autoLoadLock = useRef(false);
+  const programmaticScrollUntilRef = useRef(0);
   const activeTurnRaf = useRef<number | null>(null);
   const pendingScrollTurnId = useRef<string | null>(null);
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setExpandedTurns((current) => (current.size > 0 ? new Set() : current));
+    setCollapsedTools((current) => (current.size > 0 ? new Set() : current));
+    pendingScrollTurnId.current = null;
+    programmaticScrollUntilRef.current = 0;
+    autoLoadLock.current = false;
+    followBottom.current = true;
+    setActiveTurnId(null);
+  }, [sessionId]);
   const window = useTranscriptWindow(
     structure,
     TRANSCRIPT_PAGE_ROWS,
@@ -216,6 +232,7 @@ export function Transcript({
       node.querySelectorAll<HTMLElement>('section.turn[data-turn-id]'),
     ).find((section) => section.dataset.turnId === turnId);
     if (!target) return false;
+    programmaticScrollUntilRef.current = Date.now() + PROGRAMMATIC_SCROLL_SUPPRESS_MS;
     target.scrollIntoView({ block: 'start', behavior: 'smooth' });
     setActiveTurnId(turnId);
     return true;
@@ -223,6 +240,7 @@ export function Transcript({
 
   const jumpToTurn = (turnId: string) => {
     followBottom.current = false;
+    programmaticScrollUntilRef.current = Date.now() + PROGRAMMATIC_SCROLL_SUPPRESS_MS;
     if (scrollToTurnElement(turnId)) return;
     pendingScrollTurnId.current = turnId;
     const existsInStructure = structure.some((turn) => turn.id === turnId);
@@ -366,6 +384,7 @@ export function Transcript({
             hiddenOlder: window.hiddenOlder,
             hasServerOlder,
             loadingOlderHistory,
+            suppressAutoLoad: Date.now() < programmaticScrollUntilRef.current,
           });
           if (action === 'window') {
             autoLoadLock.current = true;

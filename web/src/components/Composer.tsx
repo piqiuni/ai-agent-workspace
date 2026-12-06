@@ -55,7 +55,7 @@ export interface ComposerProps {
   sessionModel?: string | null;
   sessionEffort?: string | null;
   cwd?: string | null;
-  provider?: 'codex' | 'agy';
+  provider?: 'codex' | 'agy' | 'claude-code';
   agyConversationId?: string | null;
   onNativeTerminalHandoff?: (draft: string) => void;
   onExternalBusy?: (message: string) => void;
@@ -105,6 +105,8 @@ export function Composer({
       : '';
   const pendingKey = hostId && sessionId ? `codex.pending.${hostId}:${sessionId}` : '';
   const isAgy = provider === 'agy' && Boolean(agyConversationId);
+  const isClaude = provider === 'claude-code';
+  const providerDisplayName = isAgy ? 'AGY' : isClaude ? 'Claude' : 'Codex';
 
   const persistText = (next: string) => {
     textRef.current = next;
@@ -228,7 +230,11 @@ export function Composer({
   const deliver = async (message: PendingMessage, mode?: 'auto' | 'steer') => {
     if (!hostId || !sessionId) return;
     if (isAgy && agyConversationId) {
-      await api.agySend(hostId, agyConversationId, message.text);
+      await api.agySend(hostId, agyConversationId, message.text, {
+        model: menus.modelOverride || undefined,
+        effort: menus.effortOverride || undefined,
+        mode: menus.agyMode || undefined,
+      });
       return { ok: true, mode: 'start' };
     }
     return api.sendMessage(hostId, sessionId, {
@@ -279,7 +285,11 @@ export function Composer({
       return;
     }
     if (running) {
-      if (isAgy) return;
+      if (isAgy || isClaude) {
+        setError(t('composer.error.turnRunningInterruptHint'));
+        if (canInterrupt) setConfirmInterrupt(true);
+        return;
+      }
       if (attachments.length > 0) {
         const message = {
           id: `steer-${Date.now()}-${pending.length}`,
@@ -496,7 +506,7 @@ export function Composer({
         <ComposerInputHandoff
           descriptor={capability}
           draft={text}
-          providerLabel={provider === 'agy' ? 'AGY' : 'Codex'}
+          providerLabel={providerDisplayName}
           onOpenTerminal={onNativeTerminalHandoff}
         />
       ) : null}
@@ -535,7 +545,9 @@ export function Composer({
                 ? sendBlockReason ?? t('composer.placeholder.unavailable')
                 : isAgy
                   ? t('composer.placeholder.agy')
-                  : t('composer.placeholder.codex')
+                  : isClaude
+                    ? t('composer.placeholder.claude')
+                    : t('composer.placeholder.codex')
           }
           disabled={disabled}
           aria-label={t('composer.aria.message')}
@@ -553,11 +565,9 @@ export function Composer({
             title={t('composer.title.provider')}
           >
             <Bot size={12} aria-hidden="true" />
-            <span className="composer-chip-label">
-              {provider === 'agy' ? 'AGY' : 'Codex'}
-            </span>
+            <span className="composer-chip-label">{providerDisplayName}</span>
           </span>
-          {!isAgy ? (
+          {!isAgy && !isClaude ? (
             <>
               <IconButton
                 icon={ImagePlus}
@@ -566,9 +576,9 @@ export function Composer({
                 onClick={() => fileInputRef.current?.click()}
               />
               {uploading ? <Spinner /> : null}
-              <ComposerMenuChips disabled={disabled} menus={menus} />
             </>
           ) : null}
+          <ComposerMenuChips disabled={disabled} menus={menus} />
           <IconButton
             icon={Link2}
             label={t('composer.aria.reference')}
@@ -601,12 +611,13 @@ export function Composer({
                   disabled={!canInterrupt || busy}
                   onClick={() => setConfirmInterrupt(true)}
                 />
-                {isAgy ? (
+                {isAgy || isClaude ? (
                   <IconButton
                     icon={Send}
                     label={t('composer.aria.waitTurn')}
                     variant="accent"
-                    disabled
+                    disabled={disabled || busy || !text.trim()}
+                    onClick={() => void send()}
                   />
                 ) : (
                   <IconButton
