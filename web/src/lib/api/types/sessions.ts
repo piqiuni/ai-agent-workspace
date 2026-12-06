@@ -90,6 +90,8 @@ export interface SessionSummary {
   delegationCount?: number;
   internal?: boolean;
   conversationId?: string;
+  paseoProvider?: string | null;
+  turnCount?: number;
   forkOrigin?: ConversationForkOrigin | null;
   swarmSummary?: AgySwarmSummary | null;
 }

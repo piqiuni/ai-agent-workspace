@@ -8,7 +8,21 @@ import { sessionInputRouter } from "./sessions/input.js";
 export const sessionsRouter = express.Router();
 
 sessionsRouter.use("/:id/sessions/:sid", requireUser, (req: Request, res: Response, next) => {
-  if (!String(req.params.sid).startsWith("claude:")) {
+  const sid = String(req.params.sid);
+  if (sid.startsWith("paseo:")) {
+    const remainder = req.url.split("?")[0];
+    const transcriptRead = req.method === "GET" && (remainder === "" || remainder === "/");
+    if (transcriptRead) {
+      next();
+      return;
+    }
+    res.status(409).json({
+      error: "Paseo sessions are read-only mirrors",
+      code: "conflict",
+    });
+    return;
+  }
+  if (!sid.startsWith("claude:")) {
     next();
     return;
   }

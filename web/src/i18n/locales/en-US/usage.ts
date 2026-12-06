@@ -239,6 +239,7 @@ export const usage = {
   'usage.inspector.pricingNative': 'Provider native cost',
   'usage.inspector.pricingNone': 'Unpriced (no fabricated fallback rate)',
   'usage.inspector.subscriptionHint': 'Subscription mode · Estimated API-equivalent',
+  'usage.costSource.estimatedBaseline': 'Baseline est.',
 
   'usage.speed.title': 'Cross-Host Live Speed',
   'usage.speed.panelTitle': 'Live Concurrency & Speed (Agent Speed)',

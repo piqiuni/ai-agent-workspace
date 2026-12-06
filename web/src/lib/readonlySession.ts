@@ -1,0 +1,154 @@
+import { api, type SessionSummary, type Workspace } from './api';
+import type { TranscriptStore, TurnView } from './transcriptStore';
+import { normalizeWorkspacePath } from './workspaceTabs';
+
+export type ReadonlyMirrorKind = 'paseo' | 'agy-local';
+
+export function isPaseoSession(
+  sessionId: string | null | undefined,
+  session?: Pick<SessionSummary, 'id' | 'source'> | null,
+): boolean {
+  const id = sessionId ?? session?.id ?? '';
+  return id.startsWith('paseo:') || session?.source === 'paseo';
+}
+
+export function isLocalAgySession(
+  sessionId: string | null | undefined,
+  session?: Pick<SessionSummary, 'id' | 'source' | 'provider'> | null,
+): boolean {
+  if (isPaseoSession(sessionId, session)) return false;
+  return session?.source === 'agy-local';
+}
+
+export function readonlyMirrorKind(
+  sessionId: string | null | undefined,
+  session?: Pick<SessionSummary, 'id' | 'source' | 'provider'> | null,
+): ReadonlyMirrorKind | null {
+  if (isPaseoSession(sessionId, session)) return 'paseo';
+  if (isLocalAgySession(sessionId, session)) return 'agy-local';
+  return null;
+}
+
+export function isReadonlyMirrorSession(
+  sessionId: string | null | undefined,
+  session?: Pick<SessionSummary, 'id' | 'source' | 'provider'> | null,
+): boolean {
+  return readonlyMirrorKind(sessionId, session) !== null;
+}
+
+const MAX_SUMMARY_MESSAGES = 10;
+const MAX_MESSAGE_CHARS = 900;
+const MAX_TOTAL_SUMMARY_CHARS = 6_000;
+
+function clipMessage(text: string, limit: number): string {
+  const clean = text.trim();
+  if (clean.length <= limit) return clean;
+  return `${clean.slice(0, limit)}…`;
+}
+
+/**
+ * Builds a bounded, human-readable context handoff summary from a read-only
+ * Paseo or local AGY transcript so the user can continue in a fresh Sovrel
+ * session or copy context to the clipboard without ever writing back to Paseo.
+ */
+export function buildReadonlyContinuationContext(
+  session: SessionSummary | null,
+  structure: readonly TurnView[],
+  store: TranscriptStore,
+): string {
+  const kind = readonlyMirrorKind(session?.id, session);
+  const sourceLabel =
+    kind === 'paseo'
+      ? `Paseo (${session?.paseoProvider ?? session?.provider ?? 'codex'})`
+      : 'AGY (local)';
+  const headerLines = [
+    `Continued from ${sourceLabel} session: ${session?.title || 'Untitled session'}`,
+    session?.cwd ? `Workspace: ${session.cwd}` : null,
+    session?.model ? `Model: ${session.model}` : null,
+  ].filter(Boolean);
+
+  const messages: Array<{ role: 'User' | 'Assistant'; text: string }> = [];
+  for (const turn of structure) {
+    for (const itemId of turn.itemIds) {
+      const item = store.getItem(itemId);
+      if (!item?.text?.trim()) continue;
+      const normalizedType = item.type.toLowerCase().replace(/[_\s-]/g, '');
+      if (normalizedType === 'usermessage') {
+        messages.push({ role: 'User', text: clipMessage(item.text, MAX_MESSAGE_CHARS) });
+      } else if (normalizedType === 'agentmessage') {
+        messages.push({ role: 'Assistant', text: clipMessage(item.text, MAX_MESSAGE_CHARS) });
+      }
+    }
+  }
+
+  const recent = messages.slice(-MAX_SUMMARY_MESSAGES);
+  const bodyLines: string[] = [];
+  let chars = 0;
+  for (const entry of recent) {
+    const line = `[${entry.role}]\n${entry.text}`;
+    if (chars + line.length > MAX_TOTAL_SUMMARY_CHARS && bodyLines.length > 0) break;
+    bodyLines.push(line);
+    chars += line.length;
+  }
+
+  const sections = [headerLines.join('\n')];
+  if (bodyLines.length > 0) {
+    sections.push(`Recent context (${recent.length}/${messages.length} messages):\n\n${bodyLines.join('\n\n')}`);
+  } else if (session?.preview) {
+    sections.push(`Preview:\n${session.preview}`);
+  }
+  sections.push('Please review the context above and continue assisting from where we left off.');
+  return sections.join('\n\n');
+}
+
+function matchingWorkspaceId(
+  hostId: string,
+  session: SessionSummary | null,
+  workspaces: readonly Workspace[],
+): string | null {
+  if (session?.workspaceId) return session.workspaceId;
+  const cwd = session?.cwd ? normalizeWorkspacePath(session.cwd) : '';
+  if (!cwd) return null;
+  const match = workspaces
+    .filter((ws) => ws.hostId === hostId)
+    .map((ws) => ({ ws, root: normalizeWorkspacePath(ws.cwd) }))
+    .filter(
+      ({ root }) =>
+        Boolean(root) &&
+        (cwd === root || (root === '/' ? cwd.startsWith('/') : cwd.startsWith(`${root}/`))),
+    )
+    .sort((left, right) => right.root.length - left.root.length)[0];
+  return match?.ws.id ?? null;
+}
+
+/**
+ * Starts a fresh Sovrel session on the same Host & Workspace (when verified)
+ * and seeds it with the read-only conversation's context summary.
+ */
+export async function continueReadonlySessionInSovrel(options: {
+  hostId: string;
+  session: SessionSummary | null;
+  workspaces: readonly Workspace[];
+  contextSummary: string;
+}): Promise<SessionSummary> {
+  const { hostId, session, workspaces, contextSummary } = options;
+  const workspaceId = matchingWorkspaceId(hostId, session, workspaces);
+  let created;
+  try {
+    created = await api.createSession(hostId, {
+      provider: 'codex',
+      workspaceId: workspaceId ?? undefined,
+    });
+  } catch {
+    created = await api.createSession(hostId, { provider: 'codex' });
+  }
+  await api.sendMessage(hostId, created.sessionId, {
+    text: contextSummary,
+    mode: 'auto',
+  });
+  return {
+    ...created.session,
+    id: created.sessionId,
+    provider: created.provider,
+  };
+}

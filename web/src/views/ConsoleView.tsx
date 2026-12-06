@@ -19,6 +19,7 @@ import {
   resolveSessionStream,
   sessionProviderFor,
 } from '../lib/sessionStream';
+import { continueReadonlySessionInSovrel } from '../lib/readonlySession';
 import { summarizeSessionIndexWarnings } from '../lib/sessionIndexWarnings';
 import { useGlobalCodexShortcuts } from '../lib/shortcuts';
 import { SOVREL_OPEN_COMMAND_PALETTE_EVENT } from '../lib/contextMenu';
@@ -102,6 +103,8 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   const [streamRetryKey, setStreamRetryKey] = useState(0);
   const [showActivity, setShowActivity] = useState(false);
   const [error, setError] = useState('');
+  const [continueReadonlyBusy, setContinueReadonlyBusy] = useState(false);
+  const [continueReadonlyError, setContinueReadonlyError] = useState('');
   const { attention, setAttention, attentionCount } = useAttentionBridge();
   const dialogs = useConsoleDialogs();
   const {
@@ -365,7 +368,29 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
   );
   useEffect(() => {
     setTerminalHandoff(null);
+    setContinueReadonlyError('');
   }, [selectedHostId, selectedSessionId]);
+
+  const handleContinueReadonlyInSovrel = (contextSummary: string) => {
+    if (!selectedHostId || continueReadonlyBusy) return;
+    setContinueReadonlyBusy(true);
+    setContinueReadonlyError('');
+    void continueReadonlySessionInSovrel({
+      hostId: selectedHostId,
+      session,
+      workspaces: allManagedWorkspaces,
+      contextSummary,
+    })
+      .then((created) => {
+        selection.handleForkCreated(selectedHostId, created);
+      })
+      .catch((cause: unknown) => {
+        setContinueReadonlyError(messageOf(cause, t('console.readonly.continueError')));
+      })
+      .finally(() => {
+        setContinueReadonlyBusy(false);
+      });
+  };
 
   useEffect(() => scheduleIdleDialogPreload(), []);
 
@@ -543,6 +568,8 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
     prepareClaudeWorkspace, activeTurnId: activeTurn?.id ?? null,
     onNativeTerminalHandoff: handoffDraftToTerminal, terminalHandoff,
     onHandoffPasted: () => setTerminalHandoff(null),
+    continueReadonlyBusy, continueReadonlyError,
+    onContinueReadonlyInSovrel: handleContinueReadonlyInSovrel,
   };
 
   const consoleArtifactsProps = {

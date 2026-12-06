@@ -57,6 +57,10 @@
   background: var(--warn);
 }
 
+.provider-label--paseo::before {
+  background: var(--muted);
+}
+
 .session-host-label {
   flex: 1 1 auto;
   min-width: 0;
@@ -551,4 +555,64 @@
   .rail-list .empty-state {
     padding: 16px 8px;
   }
+}
+
+.readonly-session-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.readonly-session-banner__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-weight: 500;
+}
+
+.readonly-session-banner__meta {
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.readonly-session-banner__hint {
+  color: var(--faint);
+}
+
+.readonly-session-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.readonly-session-footer__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.readonly-session-footer__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: none;
 }

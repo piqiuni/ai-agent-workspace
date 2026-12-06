@@ -185,8 +185,9 @@ export function useSessionStream({
 
     const hostId = ref.hostId;
     const sessionId = ref.sessionId;
-    const agyId = ref.provider === 'agy' ? sessionId.slice('agy:'.length) : null;
-    const claude = ref.provider === 'claude-code';
+    const isPaseo = sessionId.startsWith('paseo:');
+    const agyId = !isPaseo && ref.provider === 'agy' ? sessionId.slice('agy:'.length) : null;
+    const claude = !isPaseo && ref.provider === 'claude-code';
     const key = sessionKey(hostId, sessionId);
     let active = true;
     let handle: StreamHandle | null = null;
@@ -201,6 +202,35 @@ export function useSessionStream({
     setSwarmEvent(null);
     setSwarmSnapshot(null);
     setError('');
+    if (isPaseo) {
+      setSessionLoading(true);
+      setStreamPhase('stopped');
+      setClaudeDetail(null);
+      void api
+        .session(hostId, sessionId, { turns: 80 })
+        .then((detail) => {
+          if (!active) return;
+          const nextSession: SessionSummary = {
+            ...detail.session,
+            source: 'paseo',
+            nativeId: detail.session.nativeId ?? sessionId,
+          };
+          setSession(nextSession);
+          store.reset(detail.turns);
+          delivered = true;
+          markIndexedSessionRead(hostId, nextSession);
+        })
+        .catch((cause: unknown) => {
+          if (active) setError(messageOf(cause, t('console.error.openSession')));
+        })
+        .finally(() => {
+          if (active) setSessionLoading(false);
+        });
+      return () => {
+        active = false;
+        markReadSession(key);
+      };
+    }
     if (claude) {
       setSessionLoading(true);
       setStreamPhase('stopped');

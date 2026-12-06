@@ -26,6 +26,8 @@ import { SwarmStatusBanner } from '../../components/swarm/SwarmStatusBanner';
 import { Transcript } from '../../components/Transcript';
 import { Spinner } from '../../components/ui';
 import type { WorkspaceQuickResumeItem } from '../../components/WorkspaceOnboardingCard';
+import { isReadonlyMirrorSession } from '../../lib/readonlySession';
+import { ReadonlySessionBanner, ReadonlySessionFooter } from './ReadonlySessionFooter';
 import { useT } from '../../i18n/store';
 
 export interface ConsoleMainProps {
@@ -91,6 +93,9 @@ export interface ConsoleMainProps {
     | (TerminalDraftHandoff & { hostId: string; sessionId: string })
     | null;
   onHandoffPasted: () => void;
+  continueReadonlyBusy?: boolean;
+  continueReadonlyError?: string;
+  onContinueReadonlyInSovrel?: (contextSummary: string) => void;
 }
 
 export function ConsoleMain(props: ConsoleMainProps) {
@@ -151,9 +156,13 @@ export function ConsoleMain(props: ConsoleMainProps) {
     onNativeTerminalHandoff,
     terminalHandoff,
     onHandoffPasted,
+    continueReadonlyBusy = false,
+    continueReadonlyError = '',
+    onContinueReadonlyInSovrel,
   } = props;
 
   const running = session?.status === 'running';
+  const readonlyMirror = isReadonlyMirrorSession(selectedSessionId, session);
   const [liveSpeed, setLiveSpeed] = useState<LiveSessionSpeedSample | null>(null);
 
   useEffect(() => {
@@ -392,7 +401,10 @@ export function ConsoleMain(props: ConsoleMainProps) {
         </div>
       ) : (
         <>
-          {showActivity && !selectedClaude ? (
+          {readonlyMirror ? (
+            <ReadonlySessionBanner sessionId={selectedSessionId} session={session} />
+          ) : null}
+          {showActivity && !selectedClaude && !readonlyMirror ? (
             <LazyPanel
               label={t('console.action.showActivity')}
               load={() =>
@@ -417,7 +429,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
             onApprovalDecision={(approval, decision) =>
               void decideApproval(approval, decision)
             }
-            showActivity={showActivity && !selectedClaude}
+            showActivity={showActivity && !selectedClaude && !readonlyMirror}
             onOpenFile={openLocalFile}
             onOpenMedia={openMedia}
             onOpenSwarm={onOpenSwarm}
@@ -513,7 +525,17 @@ export function ConsoleMain(props: ConsoleMainProps) {
         </div>
       ) : null}
 
-      {selectedClaude && activeTabKind === 'agent' ? (
+      {readonlyMirror && activeTabKind === 'agent' ? (
+        <ReadonlySessionFooter
+          sessionId={selectedSessionId}
+          session={session}
+          structure={structure}
+          store={store}
+          continueBusy={continueReadonlyBusy}
+          continueError={continueReadonlyError}
+          onContinueInSovrel={onContinueReadonlyInSovrel}
+        />
+      ) : selectedClaude && activeTabKind === 'agent' ? (
         <LazyPanel
           label={t('console.claude.checkingCapability')}
           load={() =>

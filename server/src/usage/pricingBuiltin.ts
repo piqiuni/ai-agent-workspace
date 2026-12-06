@@ -77,6 +77,21 @@ export const BUILTIN_PRICE_MAP = new Map<string, UsageModelPrice>(
   DEFAULT_PRICING_CATALOG.map((entry) => [entry.model.toLowerCase(), entry.price]),
 );
 
+export const CODEX_LEGACY_DEFAULT_MODEL = "codex-legacy";
+export const CODEX_DEFAULT_BASELINE_KEY = "codex-default";
+
+/**
+ * Default Codex API-equivalent baseline (aligned with GPT-5.2/5.3 Codex tier)
+ * used ONLY for legacy Codex sessions whose JSONL lacks any model identifier
+ * after parser v4 scanning or whose source file was pruned from disk.
+ */
+export const CODEX_LEGACY_BASELINE_PRICE: UsageModelPrice = {
+  inputPer1M: 1.75,
+  cachedInputPer1M: 0.175,
+  cacheWritePer1M: 0,
+  outputPer1M: 14,
+};
+
 /**
  * Family-level prefix fallbacks evaluated ONLY after overrides, aliases, remote
  * pricing, and exact/longest-prefix built-in entries do not match.
@@ -89,4 +104,6 @@ export const BUILTIN_FAMILY_FALLBACKS = new Map<string, UsageModelPrice>([
   ["claude-sonnet-5", { inputPer1M: 3, cachedInputPer1M: 0.3, cacheWritePer1M: 3.75, outputPer1M: 15 }],
   ["claude-haiku-5", { inputPer1M: 1, cachedInputPer1M: 0.1, cacheWritePer1M: 1.25, outputPer1M: 5 }],
   ["gemini-4", { inputPer1M: 1.25, cachedInputPer1M: 0.3125, cacheWritePer1M: 0, outputPer1M: 10 }],
+  [CODEX_LEGACY_DEFAULT_MODEL, { ...CODEX_LEGACY_BASELINE_PRICE }],
+  [CODEX_DEFAULT_BASELINE_KEY, { ...CODEX_LEGACY_BASELINE_PRICE }],
 ]);

@@ -239,6 +239,7 @@ export const usage = {
   'usage.inspector.pricingNative': 'Provider 原生上报',
   'usage.inspector.pricingNone': '未命中价目表（不虚构单价）',
   'usage.inspector.subscriptionHint': '订阅模式 · 显示为 API 等效估算',
+  'usage.costSource.estimatedBaseline': '按默认基线估算',
 
   'usage.speed.title': '全主机实时速率',
   'usage.speed.panelTitle': '实时并发与速率（Agent Speed）',

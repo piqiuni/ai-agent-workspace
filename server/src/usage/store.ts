@@ -1,7 +1,9 @@
 import { db, inImmediateTransaction, parseJsonSafe } from "../db/core.js";
 import {
+  CODEX_LEGACY_DEFAULT_MODEL,
   computeSessionCost,
   defaultUsageUserSettings,
+  isMissingUsageModel,
   sanitizeUsageText,
   validateUsageUserSettings,
 } from "./pricing.js";
@@ -200,15 +202,21 @@ function recalculateNonNativeRowsInTx(
 
   const updateStmt = db.prepare(
     `UPDATE session_usage_ledger
-     SET estimated_cost_usd = ?, cost_source = ?
+     SET estimated_cost_usd = ?, cost_source = ?,
+         model = COALESCE(?, model),
+         models_json = CASE WHEN ? IS NOT NULL AND (models_json IS NULL OR models_json = '[]' OR TRIM(models_json) = '') THEN ? ELSE models_json END,
+         parser_version = MAX(parser_version, ?)
      WHERE user_id = ? AND host_id = ? AND provider = ? AND session_id = ?`,
   );
 
   let recalculatedSessions = 0;
   for (const row of nonNativeRows) {
+    const provider = String(row.provider) as UsageProviderId;
+    const rawModel = row.model == null ? null : String(row.model);
+    const assignLegacy = provider === "codex" && isMissingUsageModel(rawModel);
     const cost = computeSessionCost({
-      provider: String(row.provider) as UsageProviderId,
-      model: row.model == null ? null : String(row.model),
+      provider,
+      model: rawModel,
       inputTokens: toNonNegInt(row.input_tokens),
       cachedInputTokens: toNonNegInt(row.cached_input_tokens),
       cacheWriteTokens: toNonNegInt(row.cache_write_tokens),
@@ -218,12 +226,17 @@ function recalculateNonNativeRowsInTx(
       modelAliases: settings.modelAliases,
       remotePrices,
     });
+    const fallbackModel = assignLegacy && cost.costSource === "estimated" ? CODEX_LEGACY_DEFAULT_MODEL : null;
     updateStmt.run(
       cost.estimatedCostUsd,
       cost.costSource,
+      fallbackModel,
+      fallbackModel,
+      fallbackModel ? JSON.stringify([fallbackModel]) : null,
+      assignLegacy ? USAGE_PARSER_VERSION : 1,
       userId,
       String(row.host_id),
-      String(row.provider),
+      provider,
       String(row.session_id),
     );
     recalculatedSessions += 1;
@@ -268,28 +281,41 @@ export function recalculateUsageLedgerForUser(
   });
 }
 
-/** Re-evaluate `unpriced` rows with a model so newly added pricing rules apply on sync. */
+/**
+ * Re-evaluate `unpriced` rows so newly added pricing rules and Codex v4
+ * missing-model baseline estimates apply on sync (eliminating legacy
+ * parser_version=1 / model=NULL unpriced rows).
+ */
 export function repriceUnpricedLedgerForUser(userId: string, now = Date.now()): number {
   return inImmediateTransaction(() => {
     const rows = db
       .prepare(
         `SELECT host_id, provider, session_id, model, input_tokens, cached_input_tokens, cache_write_tokens, output_tokens
          FROM session_usage_ledger
-         WHERE user_id = ? AND cost_source = 'unpriced' AND model IS NOT NULL AND TRIM(model) != ''`,
+         WHERE user_id = ? AND cost_source = 'unpriced'
+           AND ((model IS NOT NULL AND TRIM(model) != '') OR provider = 'codex')`,
       )
       .all(userId) as Array<Record<string, unknown>>;
     if (rows.length === 0) return 0;
     const { settings } = getUsageSettings(userId);
     const { prices: remotePrices } = getRemotePricingCache(userId, settings.remotePricingUrl);
     const updateStmt = db.prepare(
-      `UPDATE session_usage_ledger SET estimated_cost_usd = ?, cost_source = ?
+      `UPDATE session_usage_ledger
+       SET estimated_cost_usd = ?,
+           cost_source = ?,
+           model = COALESCE(?, model),
+           models_json = CASE WHEN ? IS NOT NULL AND (models_json IS NULL OR models_json = '[]' OR TRIM(models_json) = '') THEN ? ELSE models_json END,
+           parser_version = MAX(parser_version, ?)
        WHERE user_id = ? AND host_id = ? AND provider = ? AND session_id = ?`,
     );
     let updated = 0;
     for (const row of rows) {
+      const provider = String(row.provider) as UsageProviderId;
+      const rawModel = row.model == null ? null : String(row.model);
+      const assignLegacy = provider === "codex" && isMissingUsageModel(rawModel);
       const cost = computeSessionCost({
-        provider: String(row.provider) as UsageProviderId,
-        model: String(row.model),
+        provider,
+        model: rawModel,
         inputTokens: toNonNegInt(row.input_tokens),
         cachedInputTokens: toNonNegInt(row.cached_input_tokens),
         cacheWriteTokens: toNonNegInt(row.cache_write_tokens),
@@ -300,7 +326,19 @@ export function repriceUnpricedLedgerForUser(userId: string, now = Date.now()): 
         remotePrices,
       });
       if (cost.costSource === "unpriced") continue;
-      updateStmt.run(cost.estimatedCostUsd, cost.costSource, userId, String(row.host_id), String(row.provider), String(row.session_id));
+      const fallbackModel = assignLegacy ? CODEX_LEGACY_DEFAULT_MODEL : null;
+      updateStmt.run(
+        cost.estimatedCostUsd,
+        cost.costSource,
+        fallbackModel,
+        fallbackModel,
+        fallbackModel ? JSON.stringify([fallbackModel]) : null,
+        assignLegacy ? USAGE_PARSER_VERSION : 1,
+        userId,
+        String(row.host_id),
+        provider,
+        String(row.session_id),
+      );
       updated += 1;
     }
     if (updated > 0) rebuildDailyBucketsInTx(userId, now);
@@ -386,7 +424,10 @@ export function upsertUsageLedgerAndQuotas(
         host_name = excluded.host_name,
         workspace_path = COALESCE(excluded.workspace_path, session_usage_ledger.workspace_path),
         title = CASE WHEN excluded.title != '' THEN excluded.title ELSE session_usage_ledger.title END,
-        model = COALESCE(excluded.model, session_usage_ledger.model),
+        model = CASE
+          WHEN excluded.model IS NOT NULL AND excluded.model != 'codex-legacy' THEN excluded.model
+          ELSE COALESCE(session_usage_ledger.model, excluded.model)
+        END,
         turn_count = excluded.turn_count,
         input_tokens = excluded.input_tokens,
         cached_input_tokens = excluded.cached_input_tokens,
@@ -417,9 +458,15 @@ export function upsertUsageLedgerAndQuotas(
         toNonNegInt(item.totalTokens),
         inputTokens + outputTokens,
       );
-      const model = item.model?.trim() ? item.model.trim().slice(0, 128) : null;
-      const models = normalizeModelsList(item.models, model);
+      const rawModel = item.model?.trim() ? item.model.trim().slice(0, 128) : null;
       const parserVersion = Math.max(1, toNonNegInt(item.parserVersion ?? USAGE_PARSER_VERSION));
+      const model =
+        item.provider === "codex" &&
+        isMissingUsageModel(rawModel) &&
+        parserVersion >= USAGE_PARSER_VERSION
+          ? CODEX_LEGACY_DEFAULT_MODEL
+          : rawModel;
+      const models = normalizeModelsList(item.models, model);
       const cost = computeSessionCost({
         provider: item.provider,
         model,

@@ -43,10 +43,13 @@ export function PaseoSearchResults({
       {matches.map(({ host, session, workspaceName }) => {
         const key = `${host.id}:${session.id}`;
         const selected = host.id === selectedHostId && session.id === selectedSessionId;
+        const isPaseo = session.source === 'paseo' || session.id.startsWith('paseo:');
         const providerId =
           session.provider ?? (session.id.startsWith('agy:') ? 'agy' : 'codex');
-        const providerLabel =
-          providerId === 'claude-code'
+        const providerClass = isPaseo ? 'paseo' : providerId;
+        const providerLabel = isPaseo
+          ? 'Paseo'
+          : providerId === 'claude-code'
             ? 'Claude'
             : providerId === 'agy'
               ? 'AGY'
@@ -80,7 +83,7 @@ export function PaseoSearchResults({
                 {host.name} · {workspaceName}
               </span>
               <span className="paseo-search-row__badges">
-                <span className={`provider-label provider-label--${providerId}`}>
+                <span className={`provider-label provider-label--${providerClass}`}>
                   {providerLabel}
                 </span>
                 {lineageLabel ? (

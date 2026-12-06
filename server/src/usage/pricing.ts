@@ -4,6 +4,9 @@ import { validateRemotePricingUrl } from "./remotePricing.js";
 import {
   BUILTIN_FAMILY_FALLBACKS,
   BUILTIN_PRICE_MAP,
+  CODEX_DEFAULT_BASELINE_KEY,
+  CODEX_LEGACY_BASELINE_PRICE,
+  CODEX_LEGACY_DEFAULT_MODEL,
   DEFAULT_PRICING_CATALOG,
 } from "./pricingBuiltin.js";
 import {
@@ -17,7 +20,23 @@ import {
   type UsageUserSettings,
 } from "./types.js";
 
-export { DEFAULT_PRICING_CATALOG };
+export {
+  CODEX_DEFAULT_BASELINE_KEY,
+  CODEX_LEGACY_BASELINE_PRICE,
+  CODEX_LEGACY_DEFAULT_MODEL,
+  DEFAULT_PRICING_CATALOG,
+};
+
+export function isMissingUsageModel(model: string | null | undefined): boolean {
+  if (typeof model !== "string") return true;
+  const normalized = model.trim().toLowerCase();
+  return (
+    normalized === "" ||
+    normalized === "unknown" ||
+    normalized === "null" ||
+    normalized === "none"
+  );
+}
 
 const MAX_PRICING_OVERRIDES = 128;
 const MAX_MODEL_ALIASES = 128;
@@ -532,10 +551,37 @@ export function computeSessionCost(input: {
     };
   }
 
-  const resolved = resolveModelPrice(input.model, input.pricingOverrides, {
+  let resolved = resolveModelPrice(input.model, input.pricingOverrides, {
     modelAliases: input.modelAliases,
     remotePrices: input.remotePrices,
   });
+  if (!resolved.price && input.provider === "codex" && isMissingUsageModel(input.model)) {
+    const legacyResolved = resolveModelPrice(CODEX_LEGACY_DEFAULT_MODEL, input.pricingOverrides, {
+      modelAliases: input.modelAliases,
+      remotePrices: input.remotePrices,
+    });
+    const defaultResolved =
+      legacyResolved.source === "override" || legacyResolved.source === "remote"
+        ? legacyResolved
+        : resolveModelPrice(CODEX_DEFAULT_BASELINE_KEY, input.pricingOverrides, {
+            modelAliases: input.modelAliases,
+            remotePrices: input.remotePrices,
+          });
+    resolved = defaultResolved.price
+      ? {
+          matchedRule:
+            defaultResolved.source === "builtin"
+              ? `${CODEX_DEFAULT_BASELINE_KEY} (baseline)`
+              : defaultResolved.matchedRule,
+          source: defaultResolved.source,
+          price: defaultResolved.price,
+        }
+      : {
+          matchedRule: `${CODEX_DEFAULT_BASELINE_KEY} (baseline)`,
+          source: "builtin",
+          price: { ...CODEX_LEGACY_BASELINE_PRICE },
+        };
+  }
   if (!resolved.price) {
     return {
       nativeCostUsd: null,

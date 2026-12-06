@@ -154,23 +154,38 @@ function extractModelCandidate(
   payload: Record<string, unknown>,
 ): string | null {
   const info = recordOf(payload.info);
+  const infoMeta = recordOf(info?.metadata);
   const settings = recordOf(payload.settings);
   const threadSettings = recordOf(payload.thread_settings);
   const collab = recordOf(payload.collaboration_mode);
   const collabSettings = recordOf(collab?.settings);
   const usage = recordOf(payload.usage);
   const metadata = recordOf(payload.metadata);
+  const recordMeta = recordOf(record.metadata);
   const config = recordOf(payload.config);
   const response = recordOf(payload.response);
   const message = recordOf(payload.message);
   const turnCtx = recordOf(payload.turn_context);
+  const item = recordOf(payload.item);
+  const turn = recordOf(payload.turn);
   return (
-    validModelStr(payload.model ?? payload.model_name ?? payload.model_slug ?? payload.default_model) ??
-    validModelStr(info?.model ?? info?.model_name ?? info?.model_slug) ??
-    validModelStr(settings?.model ?? settings?.model_name ?? threadSettings?.model ?? threadSettings?.model_name) ??
-    validModelStr(collabSettings?.model ?? usage?.model ?? metadata?.model ?? config?.model) ??
-    validModelStr(response?.model ?? message?.model ?? turnCtx?.model) ??
-    validModelStr(record.model ?? record.model_name ?? record.model_slug)
+    validModelStr(
+      payload.model ?? payload.model_name ?? payload.model_slug ?? payload.model_id ?? payload.default_model,
+    ) ??
+    validModelStr(
+      info?.model ?? info?.model_name ?? info?.model_slug ?? info?.model_id ?? infoMeta?.model ?? infoMeta?.model_name,
+    ) ??
+    validModelStr(
+      settings?.model ?? settings?.model_name ?? threadSettings?.model ?? threadSettings?.model_name,
+    ) ??
+    validModelStr(
+      collabSettings?.model ?? usage?.model ?? metadata?.model ?? metadata?.model_name ?? config?.model ?? config?.model_name,
+    ) ??
+    validModelStr(
+      response?.model ?? response?.model_name ?? message?.model ?? turnCtx?.model ?? turnCtx?.model_name,
+    ) ??
+    validModelStr(item?.model ?? turn?.model ?? recordMeta?.model ?? recordMeta?.model_name) ??
+    validModelStr(record.model ?? record.model_name ?? record.model_slug ?? record.model_id)
   );
 }
 
@@ -568,12 +583,33 @@ function toCodexUpsert(
   };
 }
 
+function collectCodexRolloutRoots(codexHome: string): DiscoveredFile[] {
+  const roots = [
+    path.join(codexHome, "sessions"),
+    path.join(codexHome, "archived_sessions"),
+    path.join(codexHome, "archived"),
+  ];
+  const bySessionKey = new Map<string, DiscoveredFile>();
+  for (const root of roots) {
+    for (const file of walkCodexRolloutFiles(root)) {
+      const key = extractCodexFilenameSessionId(file.fileName);
+      const existing = bySessionKey.get(key);
+      if (!existing || file.mtimeMs > existing.mtimeMs) {
+        bySessionKey.set(key, file);
+      }
+    }
+  }
+  const combined = [...bySessionKey.values()];
+  combined.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return combined.slice(0, MAX_LOCAL_CODEX_FILES);
+}
+
 export function collectLocalCodexUsage(
   host: HostRow,
   cursors: UsageCursorMap,
 ): HostCollectionResult {
   const codexHome = resolveLocalCodexHome(host.config.codexHome);
-  const files = walkCodexRolloutFiles(path.join(codexHome, "sessions"));
+  const files = collectCodexRolloutRoots(codexHome);
   const sessions: UsageLedgerUpsert[] = [];
   const quotas: UsageQuotaUpsert[] = [];
   let skippedUnchanged = 0;
@@ -616,7 +652,7 @@ export function findLocalCodexLiveDetail(
   contextWindow: { used: number | null; peakUsed: number | null; size: number | null } | null;
 } | null {
   const codexHome = resolveLocalCodexHome(host.config.codexHome);
-  const files = walkCodexRolloutFiles(path.join(codexHome, "sessions"));
+  const files = collectCodexRolloutRoots(codexHome);
   for (const file of files) {
     const candidateId = extractCodexFilenameSessionId(file.fileName);
     if (candidateId !== sessionId && !file.fileName.includes(sessionId)) continue;
