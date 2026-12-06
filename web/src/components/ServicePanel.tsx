@@ -1,7 +1,10 @@
 import { ExternalLink, Globe, X } from 'lucide-react';
 import type { Host, ServiceInfo } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
-import { describeServicePreview } from '../lib/servicePreview';
+import {
+  describeServicePreview,
+  resolveExternalPreviewTarget,
+} from '../lib/servicePreview';
 import { IconButton } from './ui';
 import { useT } from '../i18n/store';
 import '../i18n/settingsCatalogs';
@@ -38,9 +41,13 @@ export function ServicePanel({
           services.map((service) => {
             const host = hosts.find((entry) => entry.id === service.hostId) ?? null;
             const preview = describeServicePreview(service, host);
-            const url = preview.previewUrl
-              ? new URL(preview.previewUrl, window.location.origin).toString()
-              : '';
+            const externalTarget = resolveExternalPreviewTarget(
+              service,
+              host,
+              window.location.origin,
+              desktopBridge.hasNativeShell,
+            );
+            const url = externalTarget.url;
             return (
               <section className="service-panel__row" key={service.id}>
                 <button

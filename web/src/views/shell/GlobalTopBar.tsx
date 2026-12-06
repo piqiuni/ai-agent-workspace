@@ -67,23 +67,33 @@ export function GlobalTopBar({
               />
             </svg>
           </span>
-          <span className="global-top-bar__wordmark">{t('common.label.footerHint')}</span>
+          <span className="global-top-bar__wordmark" data-tauri-drag-region="">
+            {t('common.label.footerHint')}
+          </span>
         </span>
 
-        <span className="global-top-bar__crumb-sep" aria-hidden="true">
+        <span className="global-top-bar__crumb-sep" aria-hidden="true" data-tauri-drag-region="">
           <ChevronRight size={13} />
         </span>
 
         <nav className="global-top-bar__breadcrumbs" aria-label={t('common.label.globalTopBar')} data-tauri-drag-region="">
-          <span className="global-top-bar__domain" title={domainLabel}>
+          <span className="global-top-bar__domain" title={domainLabel} data-tauri-drag-region="">
             {domainLabel}
           </span>
           {normalizedContext ? (
             <>
-              <span className="global-top-bar__crumb-sep global-top-bar__crumb-sep--sub" aria-hidden="true">
+              <span
+                className="global-top-bar__crumb-sep global-top-bar__crumb-sep--sub"
+                aria-hidden="true"
+                data-tauri-drag-region=""
+              >
                 <ChevronRight size={12} />
               </span>
-              <span className="global-top-bar__context" title={normalizedContext}>
+              <span
+                className="global-top-bar__context"
+                title={normalizedContext}
+                data-tauri-drag-region=""
+              >
                 {normalizedContext}
               </span>
             </>
@@ -110,7 +120,7 @@ export function GlobalTopBar({
         </button>
       </div>
 
-      <div className="global-top-bar__right" data-tauri-drag-region="false">
+      <div className="global-top-bar__right" data-tauri-drag-region="">
         <div className="global-top-bar__speed" data-tauri-drag-region="false">
           {speedSlot === undefined ? <AgentSpeedPill /> : speedSlot}
         </div>

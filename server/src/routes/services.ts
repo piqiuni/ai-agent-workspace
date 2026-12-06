@@ -7,9 +7,11 @@ import {
   fetchService,
   getService,
   listServices,
+  probeServiceStatus,
   publicServiceUrl,
   serviceByHostLabel,
   type ServiceRecord,
+  type ServiceStatusProbe,
 } from "../services.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import {
@@ -18,6 +20,7 @@ import {
 } from "../serviceProxyPolicy.js";
 
 export const servicesRouter = express.Router();
+export const serviceStatusRouter = express.Router();
 export const serviceProxyRouter = express.Router();
 
 function contextOf(
@@ -37,19 +40,82 @@ function contextOf(
   return { userId: user.id, host };
 }
 
-function describe(record: ReturnType<typeof createService>): Record<string, unknown> {
-  return {
+function describe(
+  record: ReturnType<typeof createService>,
+  host?: HostRow | null,
+  status?: ServiceStatusProbe,
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
     ...record,
     url: `/svc/${record.id}/`,
     publicUrl: publicServiceUrl(record),
+    directUrl:
+      host?.config.kind === "local" ? `http://127.0.0.1:${record.port}/` : null,
   };
+  if (status) payload.status = status;
+  return payload;
 }
 
-servicesRouter.get("/:id/services", requireUser, (req: Request, res: Response) => {
+servicesRouter.get("/:id/services", requireUser, async (req: Request, res: Response) => {
   const context = contextOf(req, res);
   if (!context) return;
-  res.json({ services: listServices(context.userId, context.host.id).map(describe) });
+  const records = listServices(context.userId, context.host.id);
+  const wantProbe = req.query.probe === "1" || req.query.probe === "true";
+  if (!wantProbe) {
+    res.json({
+      services: records.map((record) => describe(record, context.host)),
+    });
+    return;
+  }
+  const statuses = await Promise.all(
+    records.map((record) => probeServiceStatus(context.userId, context.host, record)),
+  );
+  res.json({
+    services: records.map((record, index) =>
+      describe(record, context.host, statuses[index]),
+    ),
+  });
 });
+
+servicesRouter.get(
+  "/:id/services/:sid/status",
+  requireUser,
+  async (req: Request, res: Response) => {
+    const context = contextOf(req, res);
+    if (!context) return;
+    const service = getService(context.userId, String(req.params.sid));
+    if (!service || service.hostId !== context.host.id) {
+      res.status(404).json({ error: "service not found" });
+      return;
+    }
+    const status = await probeServiceStatus(context.userId, context.host, service);
+    res.json({ status });
+  },
+);
+
+serviceStatusRouter.get(
+  "/:sid/status",
+  requireUser,
+  async (req: Request, res: Response) => {
+    const user = (req as AuthenticatedRequest).user!;
+    const service = getService(user.id, String(req.params.sid));
+    if (!service) {
+      res.status(404).json({ error: "service not found" });
+      return;
+    }
+    const host = getHost(user.id, service.hostId);
+    if (!host) {
+      res.status(404).json({ error: "host not found" });
+      return;
+    }
+    if (isHostDisabled(host.config)) {
+      res.status(409).json(disabledHostPayload());
+      return;
+    }
+    const status = await probeServiceStatus(user.id, host, service);
+    res.json({ status });
+  },
+);
 
 servicesRouter.post("/:id/services", requireUser, (req: Request, res: Response) => {
   const context = contextOf(req, res);
@@ -62,7 +128,7 @@ servicesRouter.post("/:id/services", requireUser, (req: Request, res: Response) 
       body.port,
       body.label,
     );
-    res.json({ service: describe(service) });
+    res.json({ service: describe(service, context.host) });
   } catch (error) {
     res.status(400).json({ error: (error as Error).message });
   }

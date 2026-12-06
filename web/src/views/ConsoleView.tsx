@@ -21,6 +21,7 @@ import {
 } from '../lib/sessionStream';
 import { summarizeSessionIndexWarnings } from '../lib/sessionIndexWarnings';
 import { useGlobalCodexShortcuts } from '../lib/shortcuts';
+import { SOVREL_OPEN_COMMAND_PALETTE_EVENT } from '../lib/contextMenu';
 import { CommandPalette } from '../components/CommandPalette';
 import { Rail } from '../components/Rail';
 import { WindowControls } from '../components/WindowControls';
@@ -119,6 +120,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
       enableCtrlKSearch: false,
     });
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  useEffect(() => {
+    const onOpen = () => setCommandPaletteOpen(true);
+    window.addEventListener(SOVREL_OPEN_COMMAND_PALETTE_EVENT, onOpen);
+    return () => window.removeEventListener(SOVREL_OPEN_COMMAND_PALETTE_EVENT, onOpen);
+  }, []);
   const {
     sessionsByHost, knownSessionsByHost, setSessionsByHost, setKnownSessionsByHost,
     projectsByHost, logicalProjects, setLogicalProjects, sessionsLoading, sessionsLoaded,
@@ -616,6 +622,11 @@ export function ConsoleView({ user, onSignedOut }: { user: User; onSignedOut: ()
         compactHeader={compactHeader}
         onSelectTab={selectWorkspaceTab}
         onCloseTab={closeWorkspaceTab}
+        onCloseOtherTabs={(keepId) => {
+          for (const item of tabItems) {
+            if (item.id !== keepId) closeWorkspaceTab(item.id);
+          }
+        }}
         onNewSession={paseo.openNewSessionForActiveWorkspace}
         onOpenTerminal={openTerminalTab}
         secondaryTabId={splitPane.secondaryTabId}

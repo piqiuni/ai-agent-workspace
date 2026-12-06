@@ -159,6 +159,11 @@ fn open_logs_dir(app: tauri::AppHandle) -> gateway::LogsDirOutcome {
 }
 
 #[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    desktop_diagnostics::open_external_url(&url)
+}
+
+#[tauri::command]
 fn hide_quick_compose(app: tauri::AppHandle, state: State<'_, GatewayState>) -> Result<(), String> {
     state.hide_quick_compose(&app)
 }
@@ -243,6 +248,7 @@ pub fn run() {
             restart_gateway,
             quit_app,
             open_logs_dir,
+            open_external_url,
             hide_quick_compose,
             trim_webview_memory,
             window_chrome::window_chrome_state,
@@ -389,11 +395,57 @@ mod tests {
     }
 
     #[test]
-    fn desktop_bridge_permission_allows_trim_webview_memory() {
+    fn desktop_bridge_permission_allows_trim_webview_memory_and_open_external_url() {
         let toml = include_str!("../permissions/desktop-bridge.toml");
         assert!(
             toml.contains("\"trim_webview_memory\""),
             "desktop-bridge.toml must allow trim_webview_memory in commands.allow"
         );
+        assert!(
+            toml.contains("\"open_external_url\""),
+            "desktop-bridge.toml must allow open_external_url in commands.allow"
+        );
+    }
+
+    #[test]
+    fn capabilities_grant_full_window_controls_and_desktop_bridge_for_local_and_remote() {
+        let required_window_permissions = [
+            "core:window:allow-minimize",
+            "core:window:allow-maximize",
+            "core:window:allow-unmaximize",
+            "core:window:allow-toggle-maximize",
+            "core:window:allow-internal-toggle-maximize",
+            "core:window:allow-close",
+            "core:window:allow-is-maximized",
+            "core:window:allow-start-dragging",
+            "allow-desktop-bridge",
+        ];
+
+        for (name, raw) in [
+            ("default.json", include_str!("../capabilities/default.json")),
+            (
+                "gateway-remote.json",
+                include_str!("../capabilities/gateway-remote.json"),
+            ),
+        ] {
+            let doc: serde_json::Value =
+                serde_json::from_str(raw).unwrap_or_else(|e| panic!("{name} invalid json: {e}"));
+            let perms: Vec<&str> = doc["permissions"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{name} missing permissions array"))
+                .iter()
+                .filter_map(|value| value.as_str())
+                .collect();
+            for required in required_window_permissions {
+                assert!(
+                    perms.contains(&required),
+                    "{name} is missing required permission {required}"
+                );
+            }
+            assert!(
+                !perms.contains(&"core:window:allow-destroy"),
+                "{name} must not grant core:window:allow-destroy (close hides to tray)"
+            );
+        }
     }
 }

@@ -1,7 +1,10 @@
 import { ExternalLink, Globe, X } from 'lucide-react';
 import type { Host, ServiceInfo } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
-import { describeServicePreview } from '../lib/servicePreview';
+import {
+  describeServicePreview,
+  resolveExternalPreviewTarget,
+} from '../lib/servicePreview';
 import { IconButton } from './ui';
 import { useT } from '../i18n/store';
 
@@ -21,9 +24,15 @@ export function ServiceTabView({
 }) {
   const { t } = useT();
   const preview = describeServicePreview(service, host);
-  const url = preview.previewUrl
+  const frameUrl = preview.previewUrl
     ? new URL(preview.previewUrl, window.location.origin).toString()
     : '';
+  const externalTarget = resolveExternalPreviewTarget(
+    service,
+    host,
+    window.location.origin,
+    desktopBridge.hasNativeShell,
+  );
 
   return (
     <section className="service-tab-view" aria-label={t('console.service.preview')}>
@@ -41,8 +50,8 @@ export function ServiceTabView({
         <button
           type="button"
           className="button button--small button--ghost"
-          disabled={!preview.navigable}
-          onClick={() => desktopBridge.openExternal(url)}
+          disabled={!preview.navigable || !externalTarget.url}
+          onClick={() => desktopBridge.openExternal(externalTarget.url)}
         >
           <ExternalLink size={12} aria-hidden="true" />
           {t('console.service.open')}
@@ -54,10 +63,10 @@ export function ServiceTabView({
           {preview.warnings[0]}
         </div>
       ) : null}
-      {preview.navigable && url ? (
+      {preview.navigable && frameUrl ? (
         <iframe
           className="service-tab-frame"
-          src={url}
+          src={frameUrl}
           title={t('console.service.preview')}
         />
       ) : (

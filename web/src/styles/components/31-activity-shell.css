@@ -82,7 +82,10 @@
 
 .global-top-bar__speed { display: inline-flex; align-items: center; flex: none; padding-right: 10px; }
 .global-top-bar__right:has(.window-controls) .global-top-bar__speed { padding-right: 2px; }
-.global-top-bar__window-controls { display: inline-flex; align-items: stretch; height: 100%; flex: none; }
+.global-top-bar__window-controls {
+  display: inline-flex; align-items: stretch; height: 100%; flex: none;
+  position: relative; z-index: 2; -webkit-app-region: no-drag;
+}
 .global-top-bar__window-controls:empty { display: none; }
 .global-top-bar .window-controls { margin-left: 2px; margin-right: 0; }
 

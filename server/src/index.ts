@@ -29,6 +29,7 @@ import {
   serviceHostProxy,
   serviceProxyRouter,
   serviceRefererProxy,
+  serviceStatusRouter,
   servicesRouter,
 } from "./routes/services.js";
 import { agyRouter } from "./routes/agy.js";
@@ -205,6 +206,7 @@ app.use("/api/hosts", agyRouter);
 app.use("/api/hosts", requestsRouter);
 app.use("/api/hosts", mediaRouter);
 app.use("/api/hosts", servicesRouter);
+app.use("/api/services", serviceStatusRouter);
 app.use("/api", projectsRouter);
 app.use("/api", memoryRouter);
 app.use("/api/sessions/forks", forksRouter);

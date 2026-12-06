@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import http from "node:http";
+import net from "node:net";
 import type { HostRow } from "./db.js";
 import {
   deleteServiceRow,
@@ -39,6 +41,23 @@ export interface ServiceResponse {
   status: number;
   headers: Array<[string, string]>;
   body: Buffer;
+}
+
+export type ServicePortState =
+  | "listening"
+  | "unreachable"
+  | "host-offline"
+  | "unsupported";
+
+export interface ServiceStatusProbe {
+  serviceId: string;
+  hostId: string;
+  port: number;
+  reachable: boolean;
+  state: ServicePortState;
+  latencyMs: number | null;
+  checkedAt: number;
+  detail: string;
 }
 
 const MAX_SERVICES_PER_USER = 24;
@@ -162,9 +181,277 @@ function normalizedHeaders(request: ServiceRequest, port: number): Record<string
   return headers;
 }
 
+const PROBE_PORT_SCRIPT = `
+import sys, json, socket
+port = int(sys.argv[1])
+ok = False
+for host in ("127.0.0.1", "::1"):
+    try:
+        with socket.create_connection((host, port), timeout=1.5):
+            ok = True
+            break
+    except OSError:
+        continue
+print(json.dumps({"reachable": ok}))
+`;
+
+function probeTcpTarget(
+  host: string,
+  port: number,
+  timeoutMs: number,
+): Promise<{ reachable: boolean; latencyMs: number | null }> {
+  const startedAt = Date.now();
+  return new Promise((resolve) => {
+    let settled = false;
+    const socket = net.createConnection({ host, port });
+    const finish = (reachable: boolean) => {
+      if (settled) return;
+      settled = true;
+      socket.removeAllListeners();
+      socket.destroy();
+      resolve({
+        reachable,
+        latencyMs: reachable ? Math.max(0, Date.now() - startedAt) : null,
+      });
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once("connect", () => finish(true));
+    socket.once("timeout", () => finish(false));
+    socket.once("error", () => finish(false));
+  });
+}
+
+/**
+ * Checks whether a local loopback port accepts TCP connections, trying IPv4
+ * `127.0.0.1` first and falling back to IPv6 `::1` for dev servers that bind
+ * only to IPv6 loopback on Windows.
+ */
+export async function probeLoopbackPort(
+  port: number,
+  timeoutMs = 1_200,
+): Promise<{ reachable: boolean; latencyMs: number | null; host: string | null }> {
+  const ipv4 = await probeTcpTarget("127.0.0.1", port, timeoutMs);
+  if (ipv4.reachable) {
+    return { reachable: true, latencyMs: ipv4.latencyMs, host: "127.0.0.1" };
+  }
+  const ipv6 = await probeTcpTarget("::1", port, timeoutMs);
+  if (ipv6.reachable) {
+    return { reachable: true, latencyMs: ipv6.latencyMs, host: "::1" };
+  }
+  return { reachable: false, latencyMs: null, host: null };
+}
+
+function requestLocalLoopbackHost(
+  host: string,
+  port: number,
+  request: ServiceRequest,
+): Promise<ServiceResponse> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        host,
+        port,
+        method: request.method || "GET",
+        path: request.path || "/",
+        headers: normalizedHeaders(request, port),
+        timeout: 25_000,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        res.on("data", (chunk: Buffer) => {
+          total += chunk.byteLength;
+          if (total > MAX_RESPONSE) {
+            res.destroy();
+            reject(new Error("service response is too large"));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on("end", () => {
+          const headers: Array<[string, string]> = [];
+          for (let index = 0; index < res.rawHeaders.length; index += 2) {
+            headers.push([res.rawHeaders[index] ?? "", res.rawHeaders[index + 1] ?? ""]);
+          }
+          resolve({
+            status: Number(res.statusCode ?? 502),
+            headers,
+            body: Buffer.concat(chunks),
+          });
+        });
+        res.on("error", reject);
+      },
+    );
+    req.on("timeout", () => {
+      req.destroy(new Error(`local service on port ${port} timed out`));
+    });
+    req.on("error", reject);
+    if (request.body && request.body.byteLength > 0) {
+      req.write(request.body);
+    }
+    req.end();
+  });
+}
+
+async function fetchLocalLoopbackService(
+  port: number,
+  request: ServiceRequest,
+): Promise<ServiceResponse> {
+  try {
+    return await requestLocalLoopbackHost("127.0.0.1", port, request);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code === "ECONNREFUSED" || code === "EHOSTUNREACH") {
+      try {
+        return await requestLocalLoopbackHost("::1", port, request);
+      } catch {
+        throw new Error(
+          `No service is listening on loopback port ${port} (connection refused).`,
+        );
+      }
+    }
+    throw error;
+  }
+}
+
+export async function probeServiceStatus(
+  userId: string,
+  host: HostRow,
+  service: ServiceRecord,
+): Promise<ServiceStatusProbe> {
+  const checkedAt = Date.now();
+  if (host.config.kind === "local") {
+    const probe = await probeLoopbackPort(service.port);
+    return {
+      serviceId: service.id,
+      hostId: host.id,
+      port: service.port,
+      reachable: probe.reachable,
+      state: probe.reachable ? "listening" : "unreachable",
+      latencyMs: probe.latencyMs,
+      checkedAt,
+      detail: probe.reachable
+        ? `Port ${service.port} is listening on ${probe.host ?? "127.0.0.1"}.`
+        : `No process is listening on port ${service.port}. Start your local web server first.`,
+    };
+  }
+
+  if (host.config.kind === "agent") {
+    const startedAt = Date.now();
+    try {
+      await agentServiceForConfig(host.config, {
+        port: service.port,
+        method: "HEAD",
+        path: "/",
+        scheme: serviceLoopbackScheme(),
+        headers: {
+          host: `localhost:${service.port}`,
+          connection: "close",
+          "accept-encoding": "identity",
+        },
+        body: null,
+      });
+      return {
+        serviceId: service.id,
+        hostId: host.id,
+        port: service.port,
+        reachable: true,
+        state: "listening",
+        latencyMs: Math.max(0, Date.now() - startedAt),
+        checkedAt,
+        detail: `Port ${service.port} responded via agent host.`,
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const isRefused = /ECONNREFUSED|connection refused|connect/i.test(message);
+      const isOffline = /offline|not connected|unavailable|disconnected/i.test(message);
+      return {
+        serviceId: service.id,
+        hostId: host.id,
+        port: service.port,
+        reachable: false,
+        state: isOffline && !isRefused ? "host-offline" : "unreachable",
+        latencyMs: null,
+        checkedAt,
+        detail: isRefused
+          ? `No process is listening on port ${service.port}.`
+          : message || `Could not reach port ${service.port}.`,
+      };
+    }
+  }
+
+  if (host.config.kind === "ssh" || host.config.kind === "ws") {
+    const startedAt = Date.now();
+    try {
+      const connection = connectionFor(userId, host);
+      const result = await connection.request<{
+        exitCode?: number;
+        stdout?: string;
+        stderr?: string;
+      }>(
+        "command/exec",
+        { command: ["python3", "-c", PROBE_PORT_SCRIPT, String(service.port)] },
+        5_000,
+      );
+      if (result.exitCode === 0) {
+        const parsed = JSON.parse(String(result.stdout ?? "{}")) as {
+          reachable?: boolean;
+        };
+        const reachable = Boolean(parsed.reachable);
+        return {
+          serviceId: service.id,
+          hostId: host.id,
+          port: service.port,
+          reachable,
+          state: reachable ? "listening" : "unreachable",
+          latencyMs: reachable ? Math.max(0, Date.now() - startedAt) : null,
+          checkedAt,
+          detail: reachable
+            ? `Port ${service.port} is listening on remote host.`
+            : `No process is listening on port ${service.port} on remote host.`,
+        };
+      }
+      return {
+        serviceId: service.id,
+        hostId: host.id,
+        port: service.port,
+        reachable: false,
+        state: "unreachable",
+        latencyMs: null,
+        checkedAt,
+        detail: result.stderr?.trim() || `Port ${service.port} check failed.`,
+      };
+    } catch (error) {
+      return {
+        serviceId: service.id,
+        hostId: host.id,
+        port: service.port,
+        reachable: false,
+        state: "host-offline",
+        latencyMs: null,
+        checkedAt,
+        detail:
+          error instanceof Error ? error.message : "Host is offline or unreachable.",
+      };
+    }
+  }
+
+  return {
+    serviceId: service.id,
+    hostId: host.id,
+    port: service.port,
+    reachable: false,
+    state: "unsupported",
+    latencyMs: null,
+    checkedAt,
+    detail: "Port probe is not supported for this Host kind.",
+  };
+}
+
 /**
  * The remote app-server owns a Python interpreter on the machine that also
- * owns the dev service, so the request stays on loopback there.
+ * owns the dev service, so the request stays on loopback there. Local Hosts
+ * dial loopback directly without requiring Python on Windows.
  */
 export async function fetchService(
   userId: string,
@@ -174,6 +461,11 @@ export async function fetchService(
 ): Promise<ServiceResponse> {
   if ((request.body?.byteLength ?? 0) > MAX_BODY) {
     throw new Error("request body is too large");
+  }
+  if (host.config.kind === "local") {
+    const response = await fetchLocalLoopbackService(service.port, request);
+    touchServiceRow(service.id);
+    return response;
   }
   const connection = connectionFor(userId, host);
   const spec = {
