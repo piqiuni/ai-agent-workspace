@@ -38,6 +38,7 @@ export {
 
 export const LOCAL_AGY_SOURCE = "agy-local";
 export const EXTERNAL_ACTIVE_WINDOW_MS = 10_000;
+export const HUB_TURN_GRACE_WINDOW_MS = 12_000;
 
 const MAX_CONVERSATIONS = 400;
 const MAX_SCAN_ENTRIES = 6000;
@@ -107,19 +108,58 @@ interface SummaryCacheEntry {
   hasOpenTurn: boolean;
 }
 
-const summaryCache = new BoundedCache<string, SummaryCacheEntry>({ maxEntries: 2048 });
-const activeHubTurns = new Set<string>();
-const hubActivityListeners = new Map<string, Set<() => void>>();
-
-export function isLocalAgyHubTurnActive(conversationId: string): boolean {
-  const bare = conversationId.startsWith("agy:") ? conversationId.slice(4) : conversationId;
-  return activeHubTurns.has(bare);
+export interface LocalAgyTurnErrorEvent {
+  conversationId: string;
+  code: string;
+  message: string;
+  at: number;
 }
 
-export function setLocalAgyHubTurnActive(conversationId: string, active: boolean): void {
-  const bare = conversationId.startsWith("agy:") ? conversationId.slice(4) : conversationId;
-  if (active) activeHubTurns.add(bare);
-  else activeHubTurns.delete(bare);
+const summaryCache = new BoundedCache<string, SummaryCacheEntry>({ maxEntries: 2048 });
+const activeHubTurns = new Set<string>();
+const recentHubTurnEndedAt = new Map<string, number>();
+const hubActivityListeners = new Map<string, Set<() => void>>();
+const hubErrorListeners = new Map<string, Set<(event: LocalAgyTurnErrorEvent) => void>>();
+
+function bareConversationId(conversationId: string): string {
+  return conversationId.startsWith("agy:") ? conversationId.slice(4) : conversationId;
+}
+
+export function isLocalAgyHubTurnActive(conversationId: string): boolean {
+  return activeHubTurns.has(bareConversationId(conversationId));
+}
+
+export function isWithinLocalAgyHubGraceWindow(conversationId: string, now = Date.now()): boolean {
+  const bare = bareConversationId(conversationId);
+  const endedAt = recentHubTurnEndedAt.get(bare);
+  if (endedAt === undefined) return false;
+  if (now - endedAt < HUB_TURN_GRACE_WINDOW_MS) return true;
+  recentHubTurnEndedAt.delete(bare);
+  return false;
+}
+
+export function clearLocalAgyHubTurnGrace(conversationId: string): void {
+  recentHubTurnEndedAt.delete(bareConversationId(conversationId));
+}
+
+export function setLocalAgyHubTurnActive(
+  conversationId: string,
+  active: boolean,
+  now = Date.now(),
+): void {
+  const bare = bareConversationId(conversationId);
+  if (active) {
+    activeHubTurns.add(bare);
+    recentHubTurnEndedAt.delete(bare);
+  } else {
+    activeHubTurns.delete(bare);
+    recentHubTurnEndedAt.set(bare, now);
+    if (recentHubTurnEndedAt.size > 2048) {
+      for (const [key, endedAt] of recentHubTurnEndedAt.entries()) {
+        if (now - endedAt >= HUB_TURN_GRACE_WINDOW_MS) recentHubTurnEndedAt.delete(key);
+      }
+    }
+  }
   const listeners = hubActivityListeners.get(bare);
   if (listeners) {
     for (const listener of listeners) {
@@ -128,8 +168,36 @@ export function setLocalAgyHubTurnActive(conversationId: string, active: boolean
   }
 }
 
+export function emitLocalAgyTurnError(event: LocalAgyTurnErrorEvent): void {
+  const bare = bareConversationId(event.conversationId);
+  const listeners = hubErrorListeners.get(bare);
+  if (!listeners) return;
+  for (const listener of listeners) {
+    try { listener({ ...event, conversationId: bare }); } catch { /* ignore listener errors */ }
+  }
+}
+
+export function subscribeLocalAgyTurnErrors(
+  conversationId: string,
+  listener: (event: LocalAgyTurnErrorEvent) => void,
+): () => void {
+  const bare = bareConversationId(conversationId);
+  let set = hubErrorListeners.get(bare);
+  if (!set) {
+    set = new Set();
+    hubErrorListeners.set(bare, set);
+  }
+  set.add(listener);
+  return () => {
+    const current = hubErrorListeners.get(bare);
+    if (!current) return;
+    current.delete(listener);
+    if (current.size === 0) hubErrorListeners.delete(bare);
+  };
+}
+
 export function subscribeLocalAgyHubActivity(conversationId: string, listener: () => void): () => void {
-  const bare = conversationId.startsWith("agy:") ? conversationId.slice(4) : conversationId;
+  const bare = bareConversationId(conversationId);
   let set = hubActivityListeners.get(bare);
   if (!set) {
     set = new Set();
@@ -194,6 +262,7 @@ export function evaluateLocalAgyRuntimeActivity(options: {
   conversationId: string;
   fileMtimeMs: number;
   hasOpenTurn: boolean;
+  lastExternalGrowthAt?: number | null;
   lastGrowthAt?: number | null;
   paseoDir?: string;
   now?: number;
@@ -209,14 +278,21 @@ export function evaluateLocalAgyRuntimeActivity(options: {
     return { status: "running", liveOwner: "hub", ownership: "hub-owned", externalBusy: false, reason: "hub_active" };
   }
   const paseo = findLocalPaseoAgentForUnderlying("agy", options.conversationId, { paseoDir: options.paseoDir });
-  if (isPaseoAgentActivelyRunning(paseo, options.fileMtimeMs, now)) {
+  if (isPaseoAgentActivelyRunning(paseo, null, now)) {
     return { status: "running", liveOwner: "external", ownership: "native-external", externalBusy: true, reason: "paseo_running" };
   }
+  const inHubGrace = isWithinLocalAgyHubGraceWindow(options.conversationId, now);
+  const externalGrowthAt =
+    options.lastExternalGrowthAt !== undefined
+      ? options.lastExternalGrowthAt
+      : inHubGrace
+        ? null
+        : options.lastGrowthAt;
   const recentGrowth =
-    typeof options.lastGrowthAt === "number" &&
-    options.lastGrowthAt > 0 &&
-    now - options.lastGrowthAt < EXTERNAL_ACTIVE_WINDOW_MS;
-  const recentMtime = now - options.fileMtimeMs < EXTERNAL_ACTIVE_WINDOW_MS;
+    typeof externalGrowthAt === "number" &&
+    externalGrowthAt > 0 &&
+    now - externalGrowthAt < EXTERNAL_ACTIVE_WINDOW_MS;
+  const recentMtime = !inHubGrace && now - options.fileMtimeMs < EXTERNAL_ACTIVE_WINDOW_MS;
   if (recentGrowth || (recentMtime && options.hasOpenTurn)) {
     return { status: "running", liveOwner: "external", ownership: "native-external", externalBusy: true, reason: "transcript_active" };
   }

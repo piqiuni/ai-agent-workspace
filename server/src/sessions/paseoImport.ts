@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import type { HostRow } from "../db.js";
 import {
   getConversationState,
@@ -11,8 +12,62 @@ import {
 } from "../db.js";
 import { inImmediateTransaction } from "../db/core.js";
 import { conversationIdentityKey } from "../contracts.js";
-import { listAllLocalPaseoSessions } from "./localPaseoSessions.js";
+import {
+  listAllLocalPaseoSessions,
+  resolveLocalPaseoDir,
+} from "./localPaseoSessions.js";
+import { isWithinRootPath, nonEmptyStr } from "./localSessionUtils.js";
 import { isMeaningfulPaseoTitle } from "./paseoMerge.js";
+
+const MAX_PASEO_PROJECTS_JSON_BYTES = 4 * 1024 * 1024;
+
+interface PaseoWorkspaceCandidate {
+  cwd: string;
+  projectName: string;
+  branch: string | null;
+}
+
+function isArchivedField(value: unknown): boolean {
+  if (value === null || value === undefined || value === false) return false;
+  if (typeof value === "string") return value.trim().length > 0;
+  return Boolean(value);
+}
+
+function readPaseoJsonRecords(paseoDir: string, relFile: string): Record<string, unknown>[] {
+  try {
+    const rootStat = fs.lstatSync(paseoDir);
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) return [];
+    const rootReal = fs.realpathSync(paseoDir);
+    const target = path.join(paseoDir, relFile);
+    const fileStat = fs.lstatSync(target);
+    if (
+      fileStat.isSymbolicLink() ||
+      !fileStat.isFile() ||
+      fileStat.size <= 0 ||
+      fileStat.size > MAX_PASEO_PROJECTS_JSON_BYTES
+    ) {
+      return [];
+    }
+    const realFile = fs.realpathSync(target);
+    if (!isWithinRootPath(rootReal, realFile)) return [];
+    const parsed = JSON.parse(fs.readFileSync(realFile, "utf8")) as unknown;
+    const list = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === "object"
+        ? (Array.isArray((parsed as Record<string, unknown>).projects)
+            ? ((parsed as Record<string, unknown>).projects as unknown[])
+            : Array.isArray((parsed as Record<string, unknown>).workspaces)
+              ? ((parsed as Record<string, unknown>).workspaces as unknown[])
+              : [])
+        : [];
+    return list.filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item && typeof item === "object" && !Array.isArray(item)),
+    );
+  } catch {
+    return [];
+  }
+}
 
 export interface PaseoImportedWorkspaceInfo {
   id: string;
@@ -64,33 +119,78 @@ function folderBasename(cwd: string): string {
 }
 
 /**
- * Strictly read-only migration from local `~/.paseo/agents/*\/*.json` into
- * Sovrel's workspaces & conversation custom titles. Never writes or modifies
- * any file inside `~/.paseo`.
+ * Strictly read-only migration from local `~/.paseo/agents/*\/*.json`,
+ * `~/.paseo/projects/projects.json`, and `~/.paseo/projects/workspaces.json`
+ * into Sovrel's workspaces & conversation custom titles. Never writes or
+ * modifies any file inside `~/.paseo`.
  */
 export function importLocalPaseoForHost(
   userId: string,
   host: HostRow,
   options: { paseoDir?: string; verifyExistsOnDisk?: boolean } = {},
 ): PaseoImportSummary {
-  const agents = listAllLocalPaseoSessions({ paseoDir: options.paseoDir });
+  const paseoDir = resolveLocalPaseoDir(options.paseoDir);
+  const agents = listAllLocalPaseoSessions({ paseoDir });
   const verifyExists = options.verifyExistsOnDisk ?? true;
 
-  // Collect unique valid candidate cwds from Paseo agents (newest first).
-  const candidateCwds = new Map<string, string>();
-  for (const agent of agents) {
-    const cwd = agent.cwd?.trim() ?? "";
-    if (!cwd || cwd.length > 2048 || cwd.includes("\0") || !isAbsoluteHostPath(cwd)) continue;
-    if (isBroadRootPath(cwd, host.config.homePath)) continue;
+  const candidateCwds = new Map<string, PaseoWorkspaceCandidate>();
+  const addCandidate = (
+    rawCwd: string | null | undefined,
+    preferredProjectName?: string | null,
+    branch?: string | null,
+  ): void => {
+    const cwd = rawCwd?.trim() ?? "";
+    if (!cwd || cwd.length > 2048 || cwd.includes("\0") || !isAbsoluteHostPath(cwd)) return;
+    if (isBroadRootPath(cwd, host.config.homePath)) return;
     if (verifyExists) {
       try {
-        if (!fs.statSync(cwd).isDirectory()) continue;
+        if (!fs.statSync(cwd).isDirectory()) return;
       } catch {
-        continue;
+        return;
       }
     }
     const key = normalizedHostPath(cwd);
-    if (!candidateCwds.has(key)) candidateCwds.set(key, cwd);
+    const cleanName = preferredProjectName?.trim().slice(0, 100) || folderBasename(cwd);
+    const cleanBranch = branch?.trim().slice(0, 120) || null;
+    if (!candidateCwds.has(key)) {
+      candidateCwds.set(key, { cwd, projectName: cleanName, branch: cleanBranch });
+    }
+  };
+
+  // 1. Read-only parse ~/.paseo/projects/projects.json & workspaces.json (excluding archived entries).
+  const rawProjects = readPaseoJsonRecords(paseoDir, path.join("projects", "projects.json"));
+  const archivedProjectIds = new Set<string>();
+  const projectNameById = new Map<string, string>();
+  for (const proj of rawProjects) {
+    const projectId = nonEmptyStr(proj.projectId ?? proj.id);
+    if (isArchivedField(proj.archivedAt)) {
+      if (projectId) archivedProjectIds.add(projectId);
+      continue;
+    }
+    const rootPath = nonEmptyStr(proj.rootPath ?? proj.cwd ?? proj.path);
+    const displayName = nonEmptyStr(proj.customName) ?? nonEmptyStr(proj.displayName) ?? nonEmptyStr(proj.name);
+    if (projectId && displayName) projectNameById.set(projectId, displayName);
+    if (rootPath) addCandidate(rootPath, displayName, null);
+  }
+
+  const rawWorkspaces = readPaseoJsonRecords(paseoDir, path.join("projects", "workspaces.json"));
+  for (const ws of rawWorkspaces) {
+    if (isArchivedField(ws.archivedAt)) continue;
+    const projectId = nonEmptyStr(ws.projectId);
+    if (projectId && archivedProjectIds.has(projectId)) continue;
+    const cwd = nonEmptyStr(ws.cwd ?? ws.worktreeRoot ?? ws.rootPath ?? ws.path);
+    if (!cwd) continue;
+    const preferredName =
+      (projectId ? projectNameById.get(projectId) : null) ??
+      nonEmptyStr(ws.displayName) ??
+      nonEmptyStr(ws.name);
+    const branch = nonEmptyStr(ws.branch);
+    addCandidate(cwd, preferredName, branch);
+  }
+
+  // 2. Merge unique valid candidate cwds from active Paseo agents (newest first).
+  for (const agent of agents) {
+    addCandidate(agent.cwd, null, null);
   }
 
   // Pick newest Paseo agent per underlying (provider, sessionId) for title sync.
@@ -131,12 +231,12 @@ export function importLocalPaseoForHost(
     const added: PaseoImportedWorkspaceInfo[] = [];
     let skippedWorkspaces = 0;
 
-    for (const [normKey, cwd] of candidateCwds.entries()) {
+    for (const [normKey, candidate] of candidateCwds.entries()) {
       if (existingByPath.has(normKey)) {
         skippedWorkspaces += 1;
         continue;
       }
-      const projectName = folderBasename(cwd);
+      const projectName = candidate.projectName;
       const nameKey = projectName.trim().toLowerCase();
       let project = projectByNameLower.get(nameKey);
       if (!project) {
@@ -148,8 +248,8 @@ export function importLocalPaseoForHost(
         userId,
         projectId: project.id,
         hostId: host.id,
-        cwd,
-        branch: null,
+        cwd: candidate.cwd,
+        branch: candidate.branch,
         kind: "checkout",
         parentWorkspaceId: null,
       });
@@ -173,8 +273,8 @@ export function importLocalPaseoForHost(
         nativeId: entry.nativeId,
       });
       const current = getConversationState(userId, identityKey);
+      if (current?.customTitle && current.customTitle.trim().length > 0) continue;
       const cleanTitle = entry.title.trim().slice(0, 140);
-      if (current?.customTitle === cleanTitle) continue;
       saveConversationState({
         userId,
         conversationId: identityKey,

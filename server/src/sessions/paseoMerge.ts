@@ -53,13 +53,13 @@ export function chooseMergedSessionTitle(
 
 export function isPaseoAgentActivelyRunning(
   paseo: Pick<LocalPaseoSessionSummary, "status" | "updatedAt"> | null | undefined,
-  referenceActivityMs?: number | null,
+  _referenceActivityMs?: number | null,
   now = Date.now(),
 ): boolean {
   if (!paseo || paseo.status !== "running") return false;
-  const newest = Math.max(paseo.updatedAt ?? 0, referenceActivityMs ?? 0);
-  if (newest <= 0) return false;
-  return now - newest < PASEO_RUNNING_STALE_MS;
+  const updatedAt = paseo.updatedAt ?? 0;
+  if (updatedAt <= 0) return false;
+  return now - updatedAt < PASEO_RUNNING_STALE_MS;
 }
 
 export interface MergeableNativeSession {
@@ -96,7 +96,7 @@ export function enrichNativeSessionWithPaseo<T extends MergeableNativeSession>(
   }
 
   const now = options.now ?? Date.now();
-  const paseoRunning = isPaseoAgentActivelyRunning(paseo, nativeSession.updatedAt, now);
+  const paseoRunning = isPaseoAgentActivelyRunning(paseo, null, now);
   const hubOwnedRunning = nativeSession.liveOwner === "hub" && nativeSession.status === "running";
   const mergedExternalBusy = !hubOwnedRunning && (nativeSession.externalBusy === true || paseoRunning);
   const mergedStatus = hubOwnedRunning

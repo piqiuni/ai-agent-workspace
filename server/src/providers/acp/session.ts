@@ -34,6 +34,78 @@ import {
 } from "./projection.js";
 import { applyConfigOptions } from "./commands.js";
 import { attachSession, handleSessionUpdate } from "./updates.js";
+import { setLocalAgyHubTurnActive } from "../../sessions/localAgySessions.js";
+
+export const DEFAULT_ACP_IDLE_RELEASE_MS = 15_000;
+
+let configuredIdleReleaseMs: number | null = null;
+
+export function getDefaultAcpIdleReleaseMs(): number {
+  if (configuredIdleReleaseMs !== null) return configuredIdleReleaseMs;
+  const raw = Number(process.env.CODEX_HUB_ACP_IDLE_RELEASE_MS);
+  if (Number.isFinite(raw) && raw >= 0) return Math.trunc(raw);
+  return DEFAULT_ACP_IDLE_RELEASE_MS;
+}
+
+export function setDefaultAcpIdleReleaseMs(ms: number | null): void {
+  if (ms === null) {
+    configuredIdleReleaseMs = null;
+    return;
+  }
+  configuredIdleReleaseMs = Number.isFinite(ms) && ms >= 0 ? Math.trunc(ms) : DEFAULT_ACP_IDLE_RELEASE_MS;
+}
+
+function clearIdleReleaseTimer(state: AcpSessionState): void {
+  if (state.idleReleaseTimer) {
+    clearTimeout(state.idleReleaseTimer);
+    state.idleReleaseTimer = null;
+  }
+}
+
+export function releaseIdleAcpSession(state: AcpSessionState): boolean {
+  clearIdleReleaseTimer(state);
+  if (
+    state.status === "running" ||
+    state.status === "waiting" ||
+    state.currentTurnId !== null ||
+    state.pendingPermissions.size > 0
+  ) {
+    return false;
+  }
+  const key = sessionKey(state.userId, state.hostId, state.canonicalId);
+  if (sessions.get(key) === state) {
+    sessions.delete(key);
+  }
+  setLocalAgyHubTurnActive(state.acpSessionId, false);
+  notify(state, "handoff", {
+    threadId: state.canonicalId,
+    conversationId: state.acpSessionId,
+    reason: "idle_release",
+    target: "localAgyTail",
+  });
+  state.adapter.close();
+  state.listeners.clear();
+  return true;
+}
+
+function scheduleIdleRelease(state: AcpSessionState): void {
+  clearIdleReleaseTimer(state);
+  if (state.idleReleaseMs <= 0) return;
+  if (
+    state.turns.length === 0 ||
+    state.status === "running" ||
+    state.status === "waiting" ||
+    state.currentTurnId !== null ||
+    state.pendingPermissions.size > 0
+  ) {
+    return;
+  }
+  const timer = setTimeout(() => {
+    releaseIdleAcpSession(state);
+  }, state.idleReleaseMs);
+  timer.unref?.();
+  state.idleReleaseTimer = timer;
+}
 
 function initializeParams(): Record<string, unknown> {
   return {
@@ -74,6 +146,7 @@ export async function createAcpSession(
   host: HostRow,
   cwd: string,
   launchOverride?: { command: string; args: string[] },
+  options?: { idleReleaseMs?: number },
 ): Promise<AcpSessionState> {
   ensureHostEnabled(host.config);
   if (!hostSupportsAcp(host)) {
@@ -140,6 +213,11 @@ export async function createAcpSession(
       turnCounter: 0,
       toolCallIds: new Set(),
       error: null,
+      idleReleaseMs:
+        typeof options?.idleReleaseMs === "number" && Number.isFinite(options.idleReleaseMs) && options.idleReleaseMs >= 0
+          ? Math.trunc(options.idleReleaseMs)
+          : getDefaultAcpIdleReleaseMs(),
+      idleReleaseTimer: null,
     };
     applyConfigOptions(state, result?.configOptions);
     detachEarly();
@@ -182,6 +260,7 @@ export async function startAcpPrompt(
   if (!state.adapter.alive) {
     fail(502, "upstream_failed", state.error ?? "ACP agent is not running");
   }
+  clearIdleReleaseTimer(state);
   state.turnCounter += 1;
   const now = Date.now();
   const turnId = `${state.canonicalId}:turn:${state.turnCounter}`;
@@ -243,6 +322,7 @@ export async function startAcpPrompt(
       state.currentTurnId = null;
       updateStatus(state, turn.status === "failed" ? "error" : "idle");
       pushTurnPatch(state, turn);
+      scheduleIdleRelease(state);
     })
     .catch((error: Error) => {
       turn.status = "failed";
@@ -254,6 +334,7 @@ export async function startAcpPrompt(
       updateStatus(state, "error");
       pushTurnPatch(state, turn);
       notify(state, "warning", { message: turn.error });
+      scheduleIdleRelease(state);
     });
   return { ok: true, mode: "start", turnId };
 }
@@ -283,6 +364,7 @@ export function cancelAcpPrompt(
   state.currentTurnId = null;
   state.updatedAt = Date.now();
   updateStatus(state, "idle");
+  scheduleIdleRelease(state);
   return { ok: true };
 }
 
@@ -306,22 +388,28 @@ export async function setAcpConfigOption(
   if (option.type === "select" && !option.options?.some((entry) => entry.value === value)) {
     fail(400, "validation_failed", "ACP config value is not available");
   }
-  const result = (await state.adapter.request(
-    "session/set_config_option",
-    {
-      sessionId: state.acpSessionId,
-      configId,
-      value,
-      ...(option.type === "boolean" ? { type: "boolean" } : {}),
-    },
-    20_000,
-  )) as Record<string, unknown>;
-  applyConfigOptions(state, result?.configOptions);
-  return state.configOptions;
+  clearIdleReleaseTimer(state);
+  try {
+    const result = (await state.adapter.request(
+      "session/set_config_option",
+      {
+        sessionId: state.acpSessionId,
+        configId,
+        value,
+        ...(option.type === "boolean" ? { type: "boolean" } : {}),
+      },
+      20_000,
+    )) as Record<string, unknown>;
+    applyConfigOptions(state, result?.configOptions);
+    return state.configOptions;
+  } finally {
+    scheduleIdleRelease(state);
+  }
 }
 
 export function closeAllAcpSessions(): void {
   for (const state of sessions.values()) {
+    clearIdleReleaseTimer(state);
     state.adapter.close();
     state.listeners.clear();
   }

@@ -25,6 +25,7 @@ import type {
 
 export const PASEO_ID_PREFIX = "paseo:";
 export const PASEO_SOURCE = "paseo";
+export const PASEO_INDEX_TTL_MS = 2_000;
 
 const MAX_PASEO_SESSIONS = 400;
 const MAX_SCAN_DIRS = 500;
@@ -42,6 +43,8 @@ export interface LocalPaseoSessionSummary extends SessionSummary {
   nativeId: string;
   source: "paseo";
   ownership: "linked-readonly";
+  archived?: boolean;
+  archivedAt?: number | null;
 }
 
 export class LocalPaseoSessionError extends Error {
@@ -56,7 +59,26 @@ export class LocalPaseoSessionError extends Error {
 }
 
 interface PaseoJsonCacheEntry { mtimeMs: number; size: number; summary: LocalPaseoSessionSummary | null }
+interface PaseoMetadataIndex {
+  scannedAt: number;
+  rootMtimeMs: number;
+  all: LocalPaseoSessionSummary[];
+  active: LocalPaseoSessionSummary[];
+  byAgentId: Map<string, LocalPaseoSessionSummary>;
+  byUnderlyingActive: Map<string, LocalPaseoSessionSummary>;
+  byUnderlyingAll: Map<string, LocalPaseoSessionSummary>;
+}
+
 const agentJsonCache = new BoundedCache<string, PaseoJsonCacheEntry>({ maxEntries: 2048 });
+const metadataIndexCache = new Map<string, PaseoMetadataIndex>();
+
+export function invalidateLocalPaseoCache(paseoDir?: string): void {
+  if (paseoDir) {
+    metadataIndexCache.delete(resolveLocalPaseoDir(paseoDir));
+    return;
+  }
+  metadataIndexCache.clear();
+}
 
 export function resolveLocalPaseoDir(overrideDir?: string): string {
   if (overrideDir?.trim()) return expandLocalHome(overrideDir.trim());
@@ -158,6 +180,8 @@ function parseAgentMetadataFile(filePath: string, fileSize: number, mtimeMs: num
   const title = nonEmptyStr(data.title) ?? `Paseo · ${agentId.slice(0, 8)}`;
   const createdAt = parseEpochMs(data.createdAt) ?? mtimeMs;
   const updatedAt = parseEpochMs(data.lastActivityAt) ?? parseEpochMs(data.updatedAt) ?? createdAt;
+  const archivedAt = parseEpochMs(data.archivedAt);
+  const archived = archivedAt !== null || Boolean(data.archivedAt);
   const sessionId = `${PASEO_ID_PREFIX}${agentId}`;
 
   return {
@@ -182,20 +206,100 @@ function parseAgentMetadataFile(filePath: string, fileSize: number, mtimeMs: num
     liveOwner: null,
     ownership: "linked-readonly",
     rolloutPath: null,
+    archived,
+    archivedAt,
   };
 }
 
-function scanAllPaseoMetadata(paseoDir: string): LocalPaseoSessionSummary[] {
+function emptyPaseoIndex(scannedAt: number): PaseoMetadataIndex {
+  return {
+    scannedAt,
+    rootMtimeMs: -1,
+    all: [],
+    active: [],
+    byAgentId: new Map(),
+    byUnderlyingActive: new Map(),
+    byUnderlyingAll: new Map(),
+  };
+}
+
+function buildPaseoMetadataIndex(
+  scannedAt: number,
+  rootMtimeMs: number,
+  all: LocalPaseoSessionSummary[],
+): PaseoMetadataIndex {
+  const active: LocalPaseoSessionSummary[] = [];
+  const byAgentId = new Map<string, LocalPaseoSessionSummary>();
+  const byUnderlyingActive = new Map<string, LocalPaseoSessionSummary>();
+  const byUnderlyingAll = new Map<string, LocalPaseoSessionSummary>();
+
+  for (const entry of all) {
+    byAgentId.set(entry.agentId, entry);
+    const isArchived = Boolean(entry.archived || entry.archivedAt);
+    if (!isArchived) active.push(entry);
+    if (entry.underlyingSessionId) {
+      const key = `${entry.underlyingProvider}\0${entry.underlyingSessionId}`;
+      if (!isArchived) {
+        const prevActive = byUnderlyingActive.get(key);
+        if (!prevActive || (entry.updatedAt ?? 0) > (prevActive.updatedAt ?? 0)) {
+          byUnderlyingActive.set(key, entry);
+        }
+      }
+      const prevAll = byUnderlyingAll.get(key);
+      if (
+        !prevAll ||
+        (Boolean(prevAll.archived) && !isArchived) ||
+        (Boolean(prevAll.archived) === isArchived && (entry.updatedAt ?? 0) > (prevAll.updatedAt ?? 0))
+      ) {
+        byUnderlyingAll.set(key, entry);
+      }
+    }
+  }
+
+  return {
+    scannedAt,
+    rootMtimeMs,
+    all,
+    active,
+    byAgentId,
+    byUnderlyingActive,
+    byUnderlyingAll,
+  };
+}
+
+function scanAllPaseoMetadata(paseoDir: string, now = Date.now()): PaseoMetadataIndex {
   const agentsRoot = path.join(paseoDir, "agents");
+  let rootStat: fs.Stats;
+  try {
+    rootStat = fs.lstatSync(agentsRoot);
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+      metadataIndexCache.delete(paseoDir);
+      return emptyPaseoIndex(now);
+    }
+  } catch {
+    metadataIndexCache.delete(paseoDir);
+    return emptyPaseoIndex(now);
+  }
+
+  const rootMtimeMs = Math.round(rootStat.mtimeMs);
+  const cachedIndex = metadataIndexCache.get(paseoDir);
+  if (
+    cachedIndex &&
+    cachedIndex.rootMtimeMs === rootMtimeMs &&
+    now - cachedIndex.scannedAt >= 0 &&
+    now - cachedIndex.scannedAt < PASEO_INDEX_TTL_MS
+  ) {
+    return cachedIndex;
+  }
+
   let agentsRootReal: string;
   let outerDir: fs.Dir;
   try {
-    const stat = fs.lstatSync(agentsRoot);
-    if (stat.isSymbolicLink() || !stat.isDirectory()) return [];
     agentsRootReal = fs.realpathSync(agentsRoot);
     outerDir = fs.opendirSync(agentsRoot);
   } catch {
-    return [];
+    metadataIndexCache.delete(paseoDir);
+    return emptyPaseoIndex(now);
   }
 
   const found = new Map<string, LocalPaseoSessionSummary>();
@@ -253,40 +357,48 @@ function scanAllPaseoMetadata(paseoDir: string): LocalPaseoSessionSummary[] {
     outerDir.closeSync();
   }
 
-  return [...found.values()].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  const sorted = [...found.values()].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  const index = buildPaseoMetadataIndex(now, rootMtimeMs, sorted);
+  if (metadataIndexCache.size > 64) metadataIndexCache.clear();
+  metadataIndexCache.set(paseoDir, index);
+  return index;
 }
 
 export function listAllLocalPaseoSessions(
-  options: { paseoDir?: string } = {},
+  options: { paseoDir?: string; includeArchived?: boolean; now?: number } = {},
 ): LocalPaseoSessionSummary[] {
-  return scanAllPaseoMetadata(resolveLocalPaseoDir(options.paseoDir));
+  const index = scanAllPaseoMetadata(resolveLocalPaseoDir(options.paseoDir), options.now);
+  return options.includeArchived ? [...index.all] : [...index.active];
 }
 
 export function findLocalPaseoAgentForUnderlying(
   provider: ProviderId,
   underlyingSessionId: string,
-  options: { paseoDir?: string } = {},
+  options: { paseoDir?: string; includeArchived?: boolean; now?: number } = {},
 ): LocalPaseoSessionSummary | null {
   const normalizedId = underlyingSessionId.replace(/^(?:agy|claude|codex):/i, "").trim();
   if (!normalizedId) return null;
-  const all = scanAllPaseoMetadata(resolveLocalPaseoDir(options.paseoDir));
-  let matched: LocalPaseoSessionSummary | null = null;
-  for (const entry of all) {
-    if (entry.underlyingProvider === provider && entry.underlyingSessionId === normalizedId) {
-      if (!matched || (entry.updatedAt ?? 0) > (matched.updatedAt ?? 0)) matched = entry;
-    }
-  }
-  return matched;
+  const index = scanAllPaseoMetadata(resolveLocalPaseoDir(options.paseoDir), options.now);
+  const key = `${provider}\0${normalizedId}`;
+  return (options.includeArchived ? index.byUnderlyingAll : index.byUnderlyingActive).get(key) ?? null;
 }
 
 export function discoverLocalPaseoSessions(
-  options: { paseoDir?: string; search?: string | null; limit?: number; providerFilter?: ProviderId | null } = {},
+  options: {
+    paseoDir?: string;
+    search?: string | null;
+    limit?: number;
+    providerFilter?: ProviderId | null;
+    includeArchived?: boolean;
+    now?: number;
+  } = {},
 ): LocalPaseoSessionSummary[] {
-  const all = scanAllPaseoMetadata(resolveLocalPaseoDir(options.paseoDir));
+  const index = scanAllPaseoMetadata(resolveLocalPaseoDir(options.paseoDir), options.now);
+  const list = options.includeArchived ? index.all : index.active;
   const needle = options.search?.trim().toLowerCase() ?? "";
   const limit = Math.min(Math.max(Number(options.limit ?? 200) || 200, 1), MAX_PASEO_SESSIONS);
 
-  return all
+  return list
     .filter((session) => {
       if (options.providerFilter && session.provider !== options.providerFilter) return false;
       if (!needle) return true;
@@ -420,7 +532,7 @@ export function readLocalPaseoSessionTranscript(
 ): SessionReadResult {
   const agentId = barePaseoId(rawSessionId);
   const paseoDir = resolveLocalPaseoDir(options.paseoDir);
-  const metadata = scanAllPaseoMetadata(paseoDir).find((entry) => entry.agentId === agentId) ?? null;
+  const metadata = scanAllPaseoMetadata(paseoDir).byAgentId.get(agentId) ?? null;
   const timeline = readTimelineRowsReadOnly(paseoDir, agentId);
   if (!metadata && (!timeline || timeline.rows.length === 0)) {
     throw new LocalPaseoSessionError("Paseo session not found", 404, "not_found");

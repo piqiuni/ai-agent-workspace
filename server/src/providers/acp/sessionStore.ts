@@ -45,6 +45,8 @@ export interface AcpSessionState {
   turnCounter: number;
   toolCallIds: Set<string>;
   error: string | null;
+  idleReleaseMs: number;
+  idleReleaseTimer: NodeJS.Timeout | null;
 }
 
 export const sessions = new Map<string, AcpSessionState>();

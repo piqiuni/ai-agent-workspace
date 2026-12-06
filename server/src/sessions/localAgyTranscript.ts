@@ -305,12 +305,19 @@ export function applyLocalAgyTranscriptLine(
 export function buildLocalAgyReadResult(
   state: LocalAgyTranscriptState,
   file: Pick<ResolvedTranscriptFile, "mtimeMs" | "size">,
-  options: { turns?: number; lastGrowthAt?: number | null; paseoDir?: string; now?: number } = {},
+  options: {
+    turns?: number;
+    lastExternalGrowthAt?: number | null;
+    lastGrowthAt?: number | null;
+    paseoDir?: string;
+    now?: number;
+  } = {},
 ): SessionReadResult & { session: LocalAgySessionSummary } {
   const activity = evaluateLocalAgyRuntimeActivity({
     conversationId: state.conversationId,
     fileMtimeMs: file.mtimeMs,
     hasOpenTurn: state.hasOpenTurn,
+    lastExternalGrowthAt: options.lastExternalGrowthAt,
     lastGrowthAt: options.lastGrowthAt,
     paseoDir: options.paseoDir,
     now: options.now,

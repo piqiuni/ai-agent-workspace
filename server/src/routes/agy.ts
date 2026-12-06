@@ -295,12 +295,37 @@ agyRouter.get(
         Connection: "keep-alive",
       });
       let nextId = 0;
+      let streamClosed = false;
+      let liveTail: ReturnType<typeof startLocalAgyLiveTail> | null = null;
       const send = (event: string, data: unknown): void => {
-        if (res.writableEnded || res.destroyed) return;
+        if (streamClosed || res.writableEnded || res.destroyed) return;
         nextId += 1;
         res.write(`id: ${nextId}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
       };
-      const unsubscribe = subscribeAcpState(acp, send);
+      const unsubscribe = subscribeAcpState(acp, (event, data) => {
+        send(event, data);
+        if (
+          event === "handoff" &&
+          !streamClosed &&
+          !liveTail &&
+          context.host!.config.kind === "local"
+        ) {
+          try {
+            liveTail = startLocalAgyLiveTail({
+              conversationId: acp.acpSessionId,
+              turns: 80,
+              userId: context.userId,
+              hostId: context.host!.id,
+              hostName: context.host!.config.name,
+              enrichSession: (summary) =>
+                enrichLocalAgyForHost(context.userId, context.host!.id, summary),
+              send,
+            });
+          } catch {
+            /* local transcript may not exist yet for synthetic/ephemeral ACP sessions */
+          }
+        }
+      });
       let stopSwarm: (() => void) | null = null;
       try {
         const swarmCid = bareAgyId(acp.acpSessionId);
@@ -314,6 +339,8 @@ agyRouter.get(
         /* non-UUID ACP session id has no local swarm directory */
       }
       req.on("close", () => {
+        streamClosed = true;
+        liveTail?.stop();
         stopSwarm?.();
         unsubscribe();
       });
@@ -371,10 +398,6 @@ agyRouter.get(
     let state;
     try {
       if (!hostSupportsAgy(context.host)) {
-        if (context.host.config.kind === "local") {
-          res.json(interruptLocalAgyResume(cid));
-          return;
-        }
         res.status(404).json({ error: "AGY conversation not found", code: "not_found" });
         return;
       }
@@ -454,8 +477,18 @@ agyRouter.post(
             conversationId: cid,
             text,
             model: typeof body.model === "string" ? body.model : null,
-            effort: typeof body.effort === "string" ? body.effort : null,
-            mode: typeof body.mode === "string" ? body.mode : null,
+            effort:
+              typeof body.effort === "string"
+                ? body.effort
+                : typeof body.reasoningEffort === "string"
+                  ? body.reasoningEffort
+                  : null,
+            mode:
+              typeof body.mode === "string"
+                ? body.mode
+                : typeof body.permissionMode === "string"
+                  ? body.permissionMode
+                  : null,
           });
           res.json(result);
           return;

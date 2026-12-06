@@ -1,15 +1,21 @@
+import crypto from "node:crypto";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
-import type { HostConfig, HostRow } from "../../db.js";
+import { recordTurnFailure, type HostConfig, type HostRow } from "../../db.js";
 import { resolveProviderBinary } from "../../providerBinaries.js";
 import {
+  emitLocalAgyTurnError,
   inspectLocalAgyBusyState,
   LocalAgySessionError,
   setLocalAgyHubTurnActive,
 } from "../../sessions/localAgySessions.js";
 import { recordSpeedEvent } from "../../usage/speedTracker.js";
+import { terminateProcessTree } from "../processTree.js";
 
 const SAFE_CONV_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,127}$/;
+const SAFE_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
+const ALLOWED_AGY_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
+const ALLOWED_AGY_MODES = new Set(["accept-edits", "auto", "plan"]);
 const MAX_PROMPT_CHARS = 20_000;
 const MAX_STDERR_CHARS = 4_000;
 const SPAWN_GRACE_MS = 180;
@@ -34,11 +40,14 @@ export class LocalAgyResumeError extends Error {
 
 export interface ActiveLocalAgyTurn {
   conversationId: string;
+  turnId: string;
   userId: string;
   hostId: string;
   startedAt: number;
   child: ChildProcessWithoutNullStreams;
   interrupted: boolean;
+  terminate: () => void;
+  release: () => void;
 }
 
 /** Process-level per-session concurrency mutex for local AGY direct resume turns. */
@@ -103,15 +112,24 @@ export function buildLocalAgyResumeCommand(
   ];
 
   const model = options.model?.trim();
-  if (model && model.length <= 128 && !/[\u0000-\u001f]/.test(model)) {
+  if (model) {
+    if (!SAFE_MODEL_RE.test(model)) {
+      throw new LocalAgyResumeError("invalid AGY model", 400, "validation_failed");
+    }
     args.push("--model", model);
   }
   const effort = options.effort?.trim().toLowerCase();
-  if (effort && ["low", "medium", "high", "xhigh", "max"].includes(effort)) {
+  if (effort) {
+    if (!ALLOWED_AGY_EFFORTS.has(effort)) {
+      throw new LocalAgyResumeError("invalid AGY effort", 400, "validation_failed");
+    }
     args.push("--effort", effort);
   }
   const mode = options.mode?.trim().toLowerCase();
-  if (mode && ["accept-edits", "auto", "plan"].includes(mode)) {
+  if (mode) {
+    if (!ALLOWED_AGY_MODES.has(mode)) {
+      throw new LocalAgyResumeError("invalid AGY mode", 400, "validation_failed");
+    }
     args.push("--mode", mode);
   }
 
@@ -137,6 +155,7 @@ export type LocalAgySpawnFn = (
     stdio: ["pipe", "pipe", "pipe"];
     windowsHide: boolean;
     shell?: boolean;
+    detached?: boolean;
   },
 ) => ChildProcessWithoutNullStreams;
 
@@ -152,6 +171,8 @@ export interface SendLocalAgyResumeOptions {
   paseoDir?: string;
   binaryOverride?: string | null;
   spawnFn?: LocalAgySpawnFn;
+  killTreeFn?: (child: ChildProcessWithoutNullStreams, pid: number | undefined) => void;
+  spawnGraceMs?: number;
   now?: number;
 }
 
@@ -253,6 +274,7 @@ export async function sendLocalAgyResumeMessage(
     binaryOverride: options.binaryOverride,
   });
 
+  const usingDefaultSpawn = !options.spawnFn;
   const launcher: LocalAgySpawnFn =
     options.spawnFn ??
     ((command, args, spawnOpts) =>
@@ -261,6 +283,7 @@ export async function sendLocalAgyResumeMessage(
         stdio: spawnOpts.stdio,
         windowsHide: spawnOpts.windowsHide,
         shell: spawnOpts.shell,
+        detached: spawnOpts.detached,
       }));
 
   const child = launcher(spec.command, spec.args, {
@@ -268,16 +291,49 @@ export async function sendLocalAgyResumeMessage(
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
     shell: spec.shell,
+    detached: process.platform !== "win32",
   });
 
+  const turnId = `agy-resume-${crypto.randomUUID()}`;
+  let stdoutCarry = "";
+  let stderrBuf = "";
+  let released = false;
+  const terminate = (): void => {
+    if (options.killTreeFn) {
+      options.killTreeFn(child, child.pid);
+    } else if (usingDefaultSpawn) {
+      terminateProcessTree(child);
+    } else {
+      child.kill();
+    }
+  };
   const turn: ActiveLocalAgyTurn = {
     conversationId: cid,
+    turnId,
     userId: options.userId,
     hostId: options.host.id,
     startedAt: Date.now(),
     child,
     interrupted: false,
+    terminate,
+    release: () => {
+      if (released) return;
+      released = true;
+      if (activeLocalAgyTurns.get(cid) === turn) {
+        activeLocalAgyTurns.delete(cid);
+      }
+      setLocalAgyHubTurnActive(cid, false);
+      recordSpeedEvent({
+        userId: options.userId,
+        hostId: options.host.id,
+        hostName: options.host.config.name,
+        provider: "agy",
+        sessionId: `agy:${cid}`,
+        active: false,
+      });
+    },
   };
+  const release = turn.release;
   activeLocalAgyTurns.set(cid, turn);
   setLocalAgyHubTurnActive(cid, true);
   recordSpeedEvent({
@@ -289,24 +345,28 @@ export async function sendLocalAgyResumeMessage(
     active: true,
   });
 
-  let stdoutCarry = "";
-  let stderrBuf = "";
-  let released = false;
-  const release = (): void => {
-    if (released) return;
-    released = true;
-    if (activeLocalAgyTurns.get(cid) === turn) {
-      activeLocalAgyTurns.delete(cid);
-    }
-    setLocalAgyHubTurnActive(cid, false);
-    recordSpeedEvent({
-      userId: options.userId,
-      hostId: options.host.id,
-      hostName: options.host.config.name,
-      provider: "agy",
-      sessionId: `agy:${cid}`,
-      active: false,
+  const reportPostGraceFailure = (message: string, errorCode: string): void => {
+    const at = Date.now();
+    const boundedMsg = message.slice(0, 400);
+    emitLocalAgyTurnError({
+      conversationId: cid,
+      code: errorCode,
+      message: boundedMsg,
+      at,
     });
+    try {
+      recordTurnFailure({
+        userId: options.userId,
+        hostId: options.host.id,
+        threadId: `agy:${cid}`,
+        turnId: turn.turnId,
+        errorCode,
+        error: boundedMsg,
+        at,
+      });
+    } catch {
+      /* ignore DB persistence failure in isolated unit tests without persisted host rows */
+    }
   };
 
   child.stdout.setEncoding("utf8");
@@ -339,6 +399,7 @@ export async function sendLocalAgyResumeMessage(
     /* handled via error/close events */
   });
 
+  const graceMs = Math.max(10, options.spawnGraceMs ?? SPAWN_GRACE_MS);
   const startupCheck = new Promise<void>((resolve, reject) => {
     let settled = false;
     const finish = (err?: Error): void => {
@@ -348,19 +409,25 @@ export async function sendLocalAgyResumeMessage(
       if (err) reject(err);
       else resolve();
     };
-    const timer = setTimeout(() => finish(), SPAWN_GRACE_MS);
+    const timer = setTimeout(() => finish(), graceMs);
 
     child.once("error", (err) => {
       release();
       const detail = err.message || "Failed to launch AGY CLI";
+      if (settled && !turn.interrupted) {
+        reportPostGraceFailure(detail, "agy_process_error");
+      }
       finish(new LocalAgyResumeError(detail, 502, "upstream_failed"));
     });
     child.once("close", (code, signal) => {
       release();
-      if (!settled && code !== 0 && !turn.interrupted) {
-        const msg = stderrBuf.trim() || `AGY CLI exited (${signal ?? code ?? "unknown"})`;
-        finish(new LocalAgyResumeError(msg.slice(0, 400), 502, "upstream_failed"));
-        return;
+      if (code !== 0 && !turn.interrupted) {
+        const msg = (stderrBuf.trim() || `AGY CLI exited (${signal ?? code ?? "unknown"})`).slice(0, 400);
+        if (!settled) {
+          finish(new LocalAgyResumeError(msg, 502, "upstream_failed"));
+          return;
+        }
+        reportPostGraceFailure(msg, signal ? `signal_${signal}` : `exit_${code ?? "unknown"}`);
       }
       finish();
     });
@@ -389,24 +456,21 @@ export function interruptLocalAgyResume(rawConversationId: string): { ok: boolea
   if (!turn) return { ok: false };
   turn.interrupted = true;
   try {
-    turn.child.kill();
+    turn.terminate();
   } catch {
     /* process may have already exited */
   }
-  activeLocalAgyTurns.delete(cid);
-  setLocalAgyHubTurnActive(cid, false);
   return { ok: true };
 }
 
 export function closeAllLocalAgyResumeTurns(): void {
-  for (const [cid, turn] of activeLocalAgyTurns.entries()) {
+  for (const turn of activeLocalAgyTurns.values()) {
     turn.interrupted = true;
     try {
-      turn.child.kill();
+      turn.terminate();
     } catch {
       /* ignore shutdown errors */
     }
-    activeLocalAgyTurns.delete(cid);
-    setLocalAgyHubTurnActive(cid, false);
+    turn.release();
   }
 }
