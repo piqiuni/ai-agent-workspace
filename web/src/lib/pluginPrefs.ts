@@ -7,6 +7,8 @@ import { desktopBridge, type KeyValueStore } from './desktop';
  */
 
 export const PLUGIN_ENABLED_PREFS_PREFIX = 'sovrel.prefs.plugins.enabled.v1.';
+export const PLUGIN_ORDER_PREFS_PREFIX = 'sovrel.prefs.plugins.order.v1.';
+export const ACTIVITY_ORDER_STORAGE_KEY = 'sovrel.prefs.activities.order.v1';
 const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9-_]{1,47}$/;
 
 export type PluginEnabledPrefs = Record<string, boolean>;
@@ -101,4 +103,118 @@ export function isSafePluginExternalUrl(url: string | null | undefined): url is 
   } catch {
     return false;
   }
+}
+
+export function reorderIds(
+  ids: readonly string[],
+  fromIndex: number,
+  toIndex: number,
+): string[] {
+  if (
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= ids.length ||
+    toIndex >= ids.length ||
+    fromIndex === toIndex
+  ) {
+    return [...ids];
+  }
+  const next = [...ids];
+  const [moved] = next.splice(fromIndex, 1);
+  if (moved !== undefined) next.splice(toIndex, 0, moved);
+  return next;
+}
+
+export function moveIdByStep(
+  ids: readonly string[],
+  id: string,
+  direction: 'up' | 'down',
+): string[] {
+  const index = ids.indexOf(id);
+  if (index < 0) return [...ids];
+  const target = direction === 'up' ? index - 1 : index + 1;
+  return reorderIds(ids, index, target);
+}
+
+export function applyStoredOrder<T extends { id: string }>(
+  items: readonly T[],
+  storedOrder: readonly string[],
+): T[] {
+  if (storedOrder.length === 0) return [...items];
+  const rank = new Map<string, number>();
+  storedOrder.forEach((id, idx) => {
+    if (!rank.has(id)) rank.set(id, idx);
+  });
+  return items
+    .map((item, idx) => ({ item, idx, r: rank.get(item.id) }))
+    .sort((a, b) => {
+      if (a.r !== undefined && b.r !== undefined) return a.r - b.r;
+      if (a.r !== undefined) return -1;
+      if (b.r !== undefined) return 1;
+      return a.idx - b.idx;
+    })
+    .map((entry) => entry.item);
+}
+
+export function pluginOrderStorageKey(userId: string): string {
+  const safeUser = String(userId || 'anonymous')
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]/g, '_');
+  return `${PLUGIN_ORDER_PREFS_PREFIX}${safeUser || 'anonymous'}`;
+}
+
+export function loadPluginOrderPrefs(
+  userId: string,
+  storage: KeyValueStore = desktopBridge.storage,
+): string[] {
+  try {
+    const raw = storage.getItem(pluginOrderStorageKey(userId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((v): v is string => typeof v === 'string' && PLUGIN_ID_RE.test(v));
+  } catch {
+    return [];
+  }
+}
+
+export function savePluginOrderPrefs(
+  userId: string,
+  order: readonly string[],
+  storage: KeyValueStore = desktopBridge.storage,
+): string[] {
+  const clean = [...new Set(order.filter((v) => typeof v === 'string' && PLUGIN_ID_RE.test(v)))];
+  try {
+    storage.setItem(pluginOrderStorageKey(userId), JSON.stringify(clean));
+  } catch {
+    /* private / unavailable storage */
+  }
+  return clean;
+}
+
+export function loadActivityOrderPref(
+  storage: KeyValueStore = desktopBridge.storage,
+): string[] {
+  try {
+    const raw = storage.getItem(ACTIVITY_ORDER_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+  } catch {
+    return [];
+  }
+}
+
+export function saveActivityOrderPref(
+  order: readonly string[],
+  storage: KeyValueStore = desktopBridge.storage,
+): string[] {
+  const clean = [...new Set(order.map((v) => String(v).trim()).filter(Boolean))];
+  try {
+    storage.setItem(ACTIVITY_ORDER_STORAGE_KEY, JSON.stringify(clean));
+  } catch {
+    /* private / unavailable storage */
+  }
+  return clean;
 }

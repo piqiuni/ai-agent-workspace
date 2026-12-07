@@ -504,6 +504,9 @@ export function TasksDialog({
         </header>
 
         <div className="dialog-body tasks-center-body">
+          <p className="canvas-note tasks-center-intro">
+            {t('shell.orchestrate.tasks.readOnlyNote')}
+          </p>
           <div className="tasks-toolbar">
             <div
               className="tasks-filters"

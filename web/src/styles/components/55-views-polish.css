@@ -1,0 +1,608 @@
+/* Wave 16 (Issue 168): Nodes host header fix, Orchestrate & Swarm compact progress rows,
+   Task Center & Usage Sessions fixed-height sticky scroll, plugin visual reorder controls,
+   and compact centered Usage Budget modal. Strictly theme.css vars only, zero color literals. */
+
+/* === Item 16: Nodes & Remote host card header === */
+.nodes-host-card__header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.nodes-host-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.nodes-host-card__name {
+  flex: 0 0 auto;
+  max-width: 100%;
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodes-host-card__kind {
+  flex-shrink: 0;
+}
+
+.nodes-host-card__status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.nodes-host-card__status-badge {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  height: auto;
+  line-height: 1.35;
+}
+
+.nodes-metrics-grid {
+  position: relative;
+  z-index: 0;
+}
+
+/* === Item 15: Orchestrate hero & segmented tabs === */
+.orchestrate-hero {
+  gap: 12px;
+}
+
+.orchestrate-hero__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.orchestrate-hero__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.orchestrate-hero__title {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.orchestrate-hero__desc {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.orchestrate-hero__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.orchestrate-hero__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.orchestrate-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-recessed);
+}
+
+.orchestrate-tabs__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.orchestrate-tabs__btn:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.orchestrate-tabs__btn.is-active {
+  border-color: var(--accent-border);
+  background: var(--surface-selected);
+  color: var(--accent-strong);
+}
+
+.orchestrate-tabs__count {
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.orchestrate-hero__stats {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* === Item 2: Swarm & Orchestrate compact collapsible worker rows === */
+.swarm-pill--done {
+  border-color: var(--ok-border);
+  background: var(--ok-surface);
+  color: var(--ok-text);
+}
+
+.swarm-workers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.swarm-worker-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.swarm-worker-row.is-selected,
+.swarm-worker-row.is-expanded {
+  border-color: var(--accent-border);
+}
+
+.swarm-worker-row__top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.swarm-worker-row__toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.swarm-worker-row__chevron {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  flex: none;
+}
+
+.swarm-worker-row__name {
+  flex: 0 0 auto;
+  max-width: 180px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swarm-worker-row__badge {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-xs);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.swarm-worker-row__badge--working {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.swarm-worker-row__badge--done {
+  border-color: var(--ok-border);
+  background: var(--ok-surface);
+  color: var(--ok-text);
+}
+
+.swarm-worker-row__badge--waiting {
+  border-color: var(--warn-border);
+  background: var(--warn-surface);
+  color: var(--warn-text);
+}
+
+.swarm-worker-row__badge--killed {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+.swarm-worker-row__summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swarm-worker-row__time {
+  flex: none;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.swarm-worker-row__drill {
+  flex: none;
+}
+
+.swarm-worker-row__bar {
+  width: 100%;
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--meter-track);
+  overflow: hidden;
+}
+
+.swarm-worker-row__fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent-gradient);
+}
+
+.swarm-worker-row__fill--done {
+  background: var(--ok-solid);
+}
+
+.swarm-worker-row__fill--waiting {
+  background: var(--meter-fill-warn);
+}
+
+.swarm-worker-row__fill--killed {
+  background: var(--meter-fill-danger);
+}
+
+.swarm-worker-row__details {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.swarm-worker-row__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.swarm-worker-row__brief {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.swarm-worker-row__logs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.swarm-worker-row__logs-title {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.swarm-worker-row__log-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.swarm-worker-row__log-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  font-size: var(--fs-xs);
+}
+
+.swarm-worker-row__log-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+}
+
+/* === Item 14: Task Center fixed-height sticky scroll === */
+.orchestrate-tasks-scroll {
+  max-height: 420px;
+  overflow-y: auto;
+  overflow-x: auto;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius);
+  background: var(--surface);
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+.orchestrate-tasks-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-xs);
+}
+
+.orchestrate-tasks-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 8px 10px;
+  text-align: left;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--surface-raised);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.orchestrate-tasks-table tbody td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line-subtle);
+  vertical-align: middle;
+}
+
+.orchestrate-tasks-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.orchestrate-tasks-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.orchestrate-tasks-title {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.tasks-center-intro {
+  margin: 0 0 8px;
+}
+
+/* === Item 17: Plugin & Activity visual reorder controls === */
+.reorder-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--faint);
+  cursor: grab;
+  flex: none;
+  padding: 2px;
+}
+
+.reorder-handle:active {
+  cursor: grabbing;
+}
+
+.reorder-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.reorder-btn {
+  min-width: 26px;
+  padding: 2px 5px;
+}
+
+.plugin-manifest-card__head-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.reorder-row.is-drag-over,
+.plugin-manifest-card.is-drag-over {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--ring-focus);
+}
+
+/* === Item 19: Subscription quota sections === */
+.usage-quota-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.usage-quota-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.usage-quota-section__label {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.usage-quota-card--subscription {
+  border-color: var(--accent-border);
+}
+
+.usage-sub-window-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* === Item 20: Compact centered monthly budget modal === */
+.usage-budget-modal__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--scrim-strong);
+}
+
+.usage-budget-modal {
+  width: calc(100vw - 32px);
+  max-width: 440px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  padding: 18px 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-dialog);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.usage-budget-modal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.usage-budget-modal__title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+}
+
+.usage-budget-modal__title {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.usage-budget-modal__subtitle {
+  margin: 0;
+}
+
+.usage-budget-modal__form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.usage-budget-modal__field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+
+.usage-budget-modal__field input,
+.usage-budget-modal__field select {
+  width: 100%;
+}
+
+.usage-budget-modal__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.usage-budget-modal__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* === Item 21: Usage sessions table fixed-height sticky scroll === */
+.usage-sessions-scroll {
+  max-height: 480px;
+  overflow-y: auto;
+  overflow-x: auto;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius);
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+.usage-sessions-scroll .usage-table--sessions thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface-raised);
+  border-bottom: 1px solid var(--line);
+}

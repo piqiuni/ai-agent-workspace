@@ -1,8 +1,10 @@
 import { AlertTriangle, Gauge, Settings2, ShieldCheck } from 'lucide-react';
 import type {
   UsageBudgetStatus,
+  UsageProviderId,
   UsageQuotaItem,
   UsageQuotaWindowView,
+  UsageSubscriptionWindowSummary,
   UsageTimeZone,
 } from '../../lib/api';
 import { formatRelative } from '../../lib/format';
@@ -24,9 +26,11 @@ import {
 
 export interface QuotaRemainingBarProps {
   quotas: readonly UsageQuotaItem[];
+  subscriptionWindows?: readonly UsageSubscriptionWindowSummary[];
   budgets: readonly UsageBudgetStatus[];
   timezone?: UsageTimeZone;
   onOpenSettings: () => void;
+  onConfigureBudget?: (scope: 'global' | UsageProviderId) => void;
   now?: number;
 }
 
@@ -67,40 +71,17 @@ function QuotaWindowMeter({
   return (
     <div className="usage-quota-window">
       <div className="usage-quota-window__head">
-        <span className="usage-quota-window__label">
-          {t('usage.quota.windowPrimary', { window: windowLabel })}
-        </span>
+        <span className="usage-quota-window__label">{t('usage.quota.windowPrimary', { window: windowLabel })}</span>
         <span className="usage-quota-window__value">
-          {remaining !== null
-            ? t('usage.quota.remainingPct', {
-                percent: formatWholePercent(remaining),
-              })
-            : '—'}
+          {remaining !== null ? t('usage.quota.remainingPct', { percent: formatWholePercent(remaining) }) : '—'}
         </span>
       </div>
-      <div
-        className="usage-meter"
-        role="progressbar"
-        aria-valuenow={remaining ?? 0}
-        aria-valuemin={0}
-        aria-valuemax={100}
-      >
-        <div
-          className={meterFillClass(tone)}
-          style={{ width: `${remaining ?? 0}%` }}
-        />
+      <div className="usage-meter" role="progressbar" aria-valuenow={remaining ?? 0} aria-valuemin={0} aria-valuemax={100}>
+        <div className={meterFillClass(tone)} style={{ width: `${remaining ?? 0}%` }} />
       </div>
       <div className="usage-quota-window__meta">
-        <span>
-          {used !== null
-            ? t('usage.quota.usedPct', { percent: formatWholePercent(used) })
-            : ''}
-        </span>
-        <span>
-          {countdown
-            ? t('usage.quota.resetsIn', { countdown })
-            : t('usage.quota.resetUnknown')}
-        </span>
+        <span>{used !== null ? t('usage.quota.usedPct', { percent: formatWholePercent(used) }) : ''}</span>
+        <span>{countdown ? t('usage.quota.resetsIn', { countdown }) : t('usage.quota.resetUnknown')}</span>
       </div>
     </div>
   );
@@ -161,30 +142,60 @@ function NativeQuotaCard({
       </div>
 
       <div className="usage-quota-card__windows">
-        {quota.primary ? (
-          <QuotaWindowMeter
-            win={quota.primary}
-            spendControlReached={quota.spendControlReached}
-            now={now}
-          />
-        ) : null}
-        {quota.secondary ? (
-          <QuotaWindowMeter
-            win={quota.secondary}
-            spendControlReached={quota.spendControlReached}
-            now={now}
-          />
-        ) : null}
+        {quota.primary ? <QuotaWindowMeter win={quota.primary} spendControlReached={quota.spendControlReached} now={now} /> : null}
+        {quota.secondary ? <QuotaWindowMeter win={quota.secondary} spendControlReached={quota.spendControlReached} now={now} /> : null}
       </div>
 
       <div className="usage-quota-card__foot">
         {creditsLabel ? <span>{creditsLabel}</span> : <span />}
-        <span>
-          {t('usage.quota.sampledAt', {
-            time: formatRelative(quota.sampledAt) || '—',
-          })}
-        </span>
+        <span>{t('usage.quota.sampledAt', { time: formatRelative(quota.sampledAt) || '—' })}</span>
       </div>
+    </article>
+  );
+}
+
+function SubscriptionWindowCard({
+  item,
+  now,
+}: {
+  item: UsageSubscriptionWindowSummary;
+  now: number;
+}) {
+  const { t } = useT();
+  const sourceLabel =
+    item.detectionSource === 'rollout-rate-limits'
+      ? t('usage.quota.sourceRollout')
+      : item.detectionSource === 'local-cache'
+        ? t('usage.quota.sourceLocalCache')
+        : t('usage.quota.sourceLocalWindow');
+  return (
+    <article
+      className="usage-quota-card usage-quota-card--subscription"
+      data-quota-source="subscription-window"
+      data-quota-provider={item.provider}
+    >
+      <div className="usage-quota-card__head">
+        <span className={providerBadgeClass(item.provider)}>
+          {providerDisplayName(item.provider)}
+        </span>
+        <div className="usage-quota-card__badges">
+          <span className="canvas-chip canvas-chip--accent">{sourceLabel}</span>
+          {item.planType ? (
+            <span className="canvas-chip">{t('usage.quota.plan', { plan: item.planType })}</span>
+          ) : null}
+        </div>
+      </div>
+      {item.primary || item.secondary ? (
+        <div className="usage-quota-card__windows">
+          {item.primary ? <QuotaWindowMeter win={item.primary} spendControlReached={null} now={now} /> : null}
+          {item.secondary ? <QuotaWindowMeter win={item.secondary} spendControlReached={null} now={now} /> : null}
+        </div>
+      ) : (
+        <div className="usage-sub-window-stats">
+          <span>{t('usage.quota.window5hSummary', { tokens: formatTokensCompact(item.tokens5h), sessions: item.sessions5h })}</span>
+          <span>{t('usage.quota.window7dSummary', { tokens: formatTokensCompact(item.tokens7d), sessions: item.sessions7d })}</span>
+        </div>
+      )}
     </article>
   );
 }
@@ -192,11 +203,11 @@ function NativeQuotaCard({
 function BudgetStatusCard({
   budget,
   timezone,
-  onOpenSettings,
+  onConfigure,
 }: {
   budget: UsageBudgetStatus;
   timezone?: UsageTimeZone;
-  onOpenSettings: () => void;
+  onConfigure: () => void;
 }) {
   const { t } = useT();
   const tone = resolveBudgetTone(budget.status);
@@ -267,7 +278,8 @@ function BudgetStatusCard({
           <button
             type="button"
             className="button button--small button--ghost"
-            onClick={onOpenSettings}
+            data-configure-budget-scope={budget.scope}
+            onClick={onConfigure}
           >
             <Settings2 size={12} aria-hidden="true" />
             <span>{t('usage.quota.configureCta')}</span>
@@ -376,13 +388,22 @@ function BudgetStatusCard({
  */
 export function QuotaRemainingBar({
   quotas,
+  subscriptionWindows = [],
   budgets,
   timezone,
   onOpenSettings,
+  onConfigureBudget,
   now = Date.now(),
 }: QuotaRemainingBarProps) {
   const { t } = useT();
-  const hasAny = quotas.length > 0 || budgets.length > 0;
+  const openBudgetFor = (scope: 'global' | UsageProviderId) => {
+    if (onConfigureBudget) onConfigureBudget(scope);
+    else onOpenSettings();
+  };
+  const coveredProviders = new Set(quotas.map((q) => q.provider));
+  const extraSubscriptions = subscriptionWindows.filter((item) => !coveredProviders.has(item.provider));
+  const hasSubscriptions = quotas.length > 0 || extraSubscriptions.length > 0;
+  const hasAny = hasSubscriptions || budgets.length > 0;
 
   return (
     <section
@@ -397,6 +418,15 @@ export function QuotaRemainingBar({
         </div>
         <div className="canvas-card__actions">
           <span className="canvas-note">{t('usage.quota.subtitle')}</span>
+          <button
+            type="button"
+            className="button button--small button--ghost"
+            data-testid="usage-configure-budget-btn"
+            onClick={() => openBudgetFor('global')}
+          >
+            <Settings2 size={12} aria-hidden="true" />
+            <span>{t('usage.quota.configureCta')}</span>
+          </button>
         </div>
       </header>
 
@@ -407,29 +437,42 @@ export function QuotaRemainingBar({
           <button
             type="button"
             className="button button--small button--ghost"
-            onClick={onOpenSettings}
+            onClick={() => openBudgetFor('global')}
           >
             <Settings2 size={12} aria-hidden="true" />
             <span>{t('usage.quota.configureCta')}</span>
           </button>
         </div>
       ) : (
-        <div className="usage-quota-grid">
-          {quotas.map((quota) => (
-            <NativeQuotaCard
-              key={`${quota.hostId}:${quota.provider}:${quota.limitId}`}
-              quota={quota}
-              now={now}
-            />
-          ))}
-          {budgets.map((budget) => (
-            <BudgetStatusCard
-              key={`${budget.scope}:${budget.month || budget.monthUtc}`}
-              budget={budget}
-              timezone={timezone}
-              onOpenSettings={onOpenSettings}
-            />
-          ))}
+        <div className="usage-quota-sections">
+          {hasSubscriptions ? (
+            <div className="usage-quota-section" data-testid="usage-subscription-quotas">
+              <div className="usage-quota-section__label">{t('usage.quota.sectionSubscriptions')}</div>
+              <div className="usage-quota-grid">
+                {quotas.map((quota) => (
+                  <NativeQuotaCard key={`${quota.hostId}:${quota.provider}:${quota.limitId}`} quota={quota} now={now} />
+                ))}
+                {extraSubscriptions.map((sub) => (
+                  <SubscriptionWindowCard key={`sub:${sub.provider}`} item={sub} now={now} />
+                ))}
+              </div>
+            </div>
+          ) : null}
+          {budgets.length > 0 ? (
+            <div className="usage-quota-section" data-testid="usage-budget-cards">
+              <div className="usage-quota-section__label">{t('usage.quota.sectionBudgets')}</div>
+              <div className="usage-quota-grid">
+                {budgets.map((budget) => (
+                  <BudgetStatusCard
+                    key={`${budget.scope}:${budget.month || budget.monthUtc}`}
+                    budget={budget}
+                    timezone={timezone}
+                    onConfigure={() => openBudgetFor(budget.scope)}
+                  />
+                ))}
+              </div>
+            </div>
+          ) : null}
         </div>
       )}
     </section>

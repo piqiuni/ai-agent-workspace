@@ -310,7 +310,10 @@ export function UsageDrilldownSection({
         {sessions.length === 0 ? (
           <p className="canvas-note">{t('usage.sessions.empty')}</p>
         ) : (
-          <div className="usage-table-scroll">
+          <div
+            className="usage-table-scroll usage-sessions-scroll"
+            data-testid="usage-sessions-scroll"
+          >
             <table className="usage-table usage-table--sessions">
               <thead>
                 <tr>

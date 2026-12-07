@@ -20,6 +20,7 @@ import {
   repriceUnpricedLedgerForUser,
   upsertUsageLedgerAndQuotas,
 } from "./store.js";
+import { collectLocalSubscriptionQuotaUpserts } from "./subscriptionQuota.js";
 import {
   UsageApiError,
   type UsageLedgerUpsert,
@@ -110,8 +111,9 @@ async function runUserUsageSync(
         const nativeCost = acpNativeById.get(item.sessionId);
         return nativeCost !== undefined ? { ...item, nativeCostUsd: nativeCost } : item;
       });
+      const sniffedQuotas = collectLocalSubscriptionQuotaUpserts(host, { now });
       allSessions.push(...codexRes.sessions, ...claudeRes.sessions, ...mergedAgy);
-      allQuotas.push(...codexRes.quotas, ...claudeRes.quotas, ...agyRes.quotas);
+      allQuotas.push(...codexRes.quotas, ...claudeRes.quotas, ...agyRes.quotas, ...sniffedQuotas);
       skippedUnchanged +=
         codexRes.skippedUnchanged + claudeRes.skippedUnchanged + agyRes.skippedUnchanged;
       warnings.push(...codexRes.warnings, ...claudeRes.warnings, ...agyRes.warnings);

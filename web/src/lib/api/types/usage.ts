@@ -192,6 +192,19 @@ export interface UsageQuotaWindowView {
   resetsAt: number | null;
 }
 
+export interface UsageSubscriptionWindowSummary {
+  provider: 'codex' | 'claude-code' | 'agy';
+  planType: string | null;
+  detectionSource: 'rollout-rate-limits' | 'local-cache' | 'local-window';
+  tokens5h: number;
+  sessions5h: number;
+  tokens7d: number;
+  sessions7d: number;
+  primary: UsageQuotaWindowView | null;
+  secondary: UsageQuotaWindowView | null;
+  sampledAt: number;
+}
+
 export interface UsageQuotaItem {
   source: 'native-rate-limit';
   hostId: string;
@@ -209,6 +222,13 @@ export interface UsageQuotaItem {
   } | null;
   spendControlReached: boolean | null;
   sampledAt: number;
+  windowUsage?: {
+    tokens5h: number;
+    sessions5h: number;
+    tokens7d: number;
+    sessions7d: number;
+  } | null;
+  detectionSource?: 'rollout-rate-limits' | 'local-cache' | 'local-window';
 }
 
 export interface UsageBudgetStatus {
@@ -248,6 +268,7 @@ export interface UsageOverviewResponse {
   byProvider: UsageProviderBreakdown[];
   byCost: UsageCostBreakdown;
   quotas: UsageQuotaItem[];
+  subscriptionWindows?: UsageSubscriptionWindowSummary[];
   budgets: UsageBudgetStatus[];
   syncMeta: UsageSyncMeta;
 }

@@ -1,8 +1,11 @@
 import {
+  ArrowDown,
+  ArrowUp,
   ArrowUpRight,
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  GripVertical,
   Trash2,
 } from 'lucide-react';
 import {
@@ -33,6 +36,16 @@ export interface InstalledPluginCardProps {
   expanded: boolean;
   isConfirmingUninstall: boolean;
   isBusyUninstall: boolean;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
+  draggable?: boolean;
+  isDragOver?: boolean;
+  onMoveUp?: (pluginId: string) => void;
+  onMoveDown?: (pluginId: string) => void;
+  onDragStart?: (pluginId: string) => void;
+  onDragOver?: (pluginId: string) => void;
+  onDrop?: (pluginId: string) => void;
+  onDragEnd?: () => void;
   onToggleEnabled: (pluginId: string, nextEnabled: boolean) => void;
   onToggleExpanded: (pluginId: string) => void;
   onRequestUninstall: (pluginId: string) => void;
@@ -47,6 +60,16 @@ export function InstalledPluginCard({
   expanded,
   isConfirmingUninstall,
   isBusyUninstall,
+  canMoveUp = false,
+  canMoveDown = false,
+  draggable = false,
+  isDragOver = false,
+  onMoveUp,
+  onMoveDown,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
   onToggleEnabled,
   onToggleExpanded,
   onRequestUninstall,
@@ -80,11 +103,37 @@ export function InstalledPluginCard({
     <article
       className={`plugin-manifest-card${
         enabled ? '' : ' plugin-manifest-card--disabled'
-      }`}
+      }${isDragOver ? ' is-drag-over' : ''}`}
       data-plugin-id={plugin.id}
       data-plugin-enabled={enabled ? 'true' : 'false'}
+      draggable={draggable || undefined}
+      onDragStart={(event) => {
+        if (!draggable) return;
+        event.dataTransfer?.setData('text/plain', plugin.id);
+        onDragStart?.(plugin.id);
+      }}
+      onDragOver={(event) => {
+        if (!draggable) return;
+        event.preventDefault();
+        onDragOver?.(plugin.id);
+      }}
+      onDrop={(event) => {
+        if (!draggable) return;
+        event.preventDefault();
+        onDrop?.(plugin.id);
+      }}
+      onDragEnd={() => onDragEnd?.()}
     >
       <div className="plugin-manifest-card__head">
+        {draggable ? (
+          <span
+            className="reorder-handle"
+            title={t('shell.extensions.dragHint')}
+            aria-hidden="true"
+          >
+            <GripVertical size={14} />
+          </span>
+        ) : null}
         <div className="plugin-manifest-card__identity">
           <div className="plugin-manifest-card__title-row">
             <span className="plugin-manifest-card__name">
@@ -107,18 +156,47 @@ export function InstalledPluginCard({
           <p className="plugin-manifest-card__desc">{localizedDesc}</p>
         </div>
 
-        <button
-          type="button"
-          role="switch"
-          aria-checked={enabled}
-          aria-label={t('shell.plugins.enableToggle', {
-            name: localizedName,
-          })}
-          className="plugin-switch"
-          onClick={() => onToggleEnabled(plugin.id, !enabled)}
-        >
-          <span className="plugin-switch__knob" aria-hidden="true" />
-        </button>
+        <div className="plugin-manifest-card__head-controls">
+          {onMoveUp && onMoveDown ? (
+            <div className="reorder-controls">
+              <button
+                type="button"
+                className="button button--small button--ghost reorder-btn"
+                data-plugin-move-up={plugin.id}
+                disabled={!canMoveUp}
+                aria-label={`${t('shell.extensions.moveUp')} ${localizedName}`}
+                title={t('shell.extensions.moveUp')}
+                onClick={() => onMoveUp(plugin.id)}
+              >
+                <ArrowUp size={12} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="button button--small button--ghost reorder-btn"
+                data-plugin-move-down={plugin.id}
+                disabled={!canMoveDown}
+                aria-label={`${t('shell.extensions.moveDown')} ${localizedName}`}
+                title={t('shell.extensions.moveDown')}
+                onClick={() => onMoveDown(plugin.id)}
+              >
+                <ArrowDown size={12} aria-hidden="true" />
+              </button>
+            </div>
+          ) : null}
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={enabled}
+            aria-label={t('shell.plugins.enableToggle', {
+              name: localizedName,
+            })}
+            className="plugin-switch"
+            onClick={() => onToggleEnabled(plugin.id, !enabled)}
+          >
+            <span className="plugin-switch__knob" aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       <div className="plugin-manifest-card__caps">

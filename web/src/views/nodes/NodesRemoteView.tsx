@@ -343,26 +343,38 @@ export function NodesRemoteView({
                     enabled ? '' : ' nodes-host-card--disabled'
                   }`}
                 >
-                  <div className="nodes-host-card__head">
-                    <StatusDot
-                      status={hostStatus}
-                      label={hostStatusLabel(hostStatus, t)}
-                    />
-                    <span className="nodes-host-card__name" title={host.name}>
-                      {host.name}
-                    </span>
-                    <span className="canvas-chip">{host.kind}</span>
-                    <span
-                      className={`canvas-chip${
-                        hostStatus === 'online'
-                          ? ' canvas-chip--ok'
-                          : hostStatus === 'degraded' || !enabled
-                            ? ' canvas-chip--warn'
-                            : ''
-                      }`}
-                    >
-                      {hostStatusLabel(hostStatus, t)}
-                    </span>
+                  <div className="nodes-host-card__header">
+                    <div className="nodes-host-card__head">
+                      <StatusDot
+                        status={hostStatus}
+                        label={hostStatusLabel(hostStatus, t)}
+                      />
+                      <span
+                        className="nodes-host-card__name"
+                        data-nodes-host-name={host.id}
+                        title={host.name}
+                      >
+                        {host.name}
+                      </span>
+                      <span className="canvas-chip nodes-host-card__kind">
+                        {host.kind}
+                      </span>
+                    </div>
+                    <div className="nodes-host-card__status-row">
+                      <span
+                        className={`canvas-chip nodes-host-card__status-badge${
+                          hostStatus === 'online'
+                            ? ' canvas-chip--ok'
+                            : hostStatus === 'degraded' || !enabled
+                              ? ' canvas-chip--warn'
+                              : ''
+                        }`}
+                        data-nodes-host-status={host.id}
+                        title={hostStatusLabel(hostStatus, t)}
+                      >
+                        {hostStatusLabel(hostStatus, t)}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="nodes-metrics-grid">

@@ -15,6 +15,7 @@ import { asRecord, clampText, readNumber, readString, serializeUnknown } from '.
 export interface SwarmCounts {
   activeCount: number;
   waitingCount: number;
+  doneCount: number;
   stoppedCount: number;
   killedCount: number;
   totalMembers: number;
@@ -157,10 +158,19 @@ export function applyAgySwarmUpdate(
     messages.at(-1)?.seq ?? 0,
   );
   const firstSeq = messages[0]?.seq ?? 0;
+  const nextMembers = event.members ?? (same ? current.members : []);
+  const syncedSummary = { ...event.summary, boardHeadSeq: headSeq };
+  if (event.members && event.members.length > 0) {
+    syncedSummary.activeCount = event.members.filter((m) => m.state === 'working').length;
+    syncedSummary.waitingCount = event.members.filter((m) => m.state === 'waiting').length;
+    syncedSummary.stoppedCount = event.members.filter((m) => m.state === 'stopped').length;
+    syncedSummary.killedCount = event.members.filter((m) => m.state === 'killed').length;
+    syncedSummary.totalMembers = event.members.length;
+  }
   return {
     conversationId: event.conversationId,
-    summary: { ...event.summary, boardHeadSeq: headSeq },
-    members: event.members ?? (same ? current.members : []),
+    summary: syncedSummary,
+    members: nextMembers,
     plan: event.plan !== undefined ? event.plan : same ? current.plan : null,
     board: {
       headSeq,
@@ -200,26 +210,42 @@ export function mergeSwarmSnapshots(
 export function summarizeSwarmCounts(
   input: AgySwarmSnapshot | AgySwarmSummary | null | undefined,
 ): SwarmCounts {
+  const snapshot = input && 'summary' in input ? input : null;
   const summary: AgySwarmSummary | null = !input ? null : 'summary' in input ? input.summary : input;
   if (!summary) {
     return {
-      activeCount: 0, waitingCount: 0, stoppedCount: 0, killedCount: 0,
+      activeCount: 0, waitingCount: 0, doneCount: 0, stoppedCount: 0, killedCount: 0,
       totalMembers: 0, boardHeadSeq: 0, planDone: 0, planTotal: 0,
       planPercent: 0, hasActiveWorkers: false,
     };
   }
+  const members = snapshot?.members ?? [];
+  const hasMembers = members.length > 0;
+  const doneAgents = new Set<string>();
+  for (const msg of snapshot?.board.messages ?? []) {
+    if (/\[done\]/i.test(msg.text)) doneAgents.add(msg.agent.toLowerCase());
+  }
+  const activeCount = hasMembers ? members.filter((m) => m.state === 'working').length : summary.activeCount;
+  const waitingCount = hasMembers ? members.filter((m) => m.state === 'waiting').length : summary.waitingCount;
+  const stoppedCount = hasMembers ? members.filter((m) => m.state === 'stopped').length : summary.stoppedCount;
+  const killedCount = hasMembers ? members.filter((m) => m.state === 'killed').length : summary.killedCount;
+  const doneCount = hasMembers
+    ? members.filter((m) => m.role === 'worker' && (m.state === 'stopped' || (m.state !== 'working' && doneAgents.has(m.name.toLowerCase())))).length
+    : summary.stoppedCount;
+  const totalMembers = hasMembers ? members.length : summary.totalMembers;
   return {
-    activeCount: summary.activeCount,
-    waitingCount: summary.waitingCount,
-    stoppedCount: summary.stoppedCount,
-    killedCount: summary.killedCount,
-    totalMembers: summary.totalMembers,
-    boardHeadSeq: summary.boardHeadSeq,
+    activeCount,
+    waitingCount,
+    doneCount,
+    stoppedCount,
+    killedCount,
+    totalMembers,
+    boardHeadSeq: Math.max(summary.boardHeadSeq, snapshot?.board.headSeq ?? 0),
     planDone: summary.planDone,
     planTotal: summary.planTotal,
     planPercent:
       summary.planTotal > 0 ? Math.min(100, Math.round((summary.planDone / summary.planTotal) * 100)) : 0,
-    hasActiveWorkers: summary.activeCount > 0,
+    hasActiveWorkers: activeCount > 0,
   };
 }
 
@@ -256,16 +282,17 @@ export function deriveSwarmBannerState({
       totalMembers: 0, boardHeadSeq: 0, planDone: 0, planTotal: 0, workingMembers: [],
     };
   }
+  const counts = summarizeSwarmCounts(snapshot ?? effective);
   return {
-    visible: effective.activeCount > 0 || effective.waitingCount > 0 || effective.totalMembers > 0,
+    visible: counts.activeCount > 0 || counts.waitingCount > 0 || counts.totalMembers > 0,
     silentWait: isCoordinatorSilentWait(snapshot, effective, sessionStatus),
     title: effective.title,
-    activeCount: effective.activeCount,
-    waitingCount: effective.waitingCount,
-    totalMembers: effective.totalMembers,
-    boardHeadSeq: effective.boardHeadSeq,
-    planDone: effective.planDone,
-    planTotal: effective.planTotal,
+    activeCount: counts.activeCount,
+    waitingCount: counts.waitingCount,
+    totalMembers: counts.totalMembers,
+    boardHeadSeq: counts.boardHeadSeq,
+    planDone: counts.planDone,
+    planTotal: counts.planTotal,
     workingMembers: (snapshot?.members ?? [])
       .filter((member) => member.state === 'working' && member.role === 'worker')
       .map((member) => member.name),

@@ -22,8 +22,11 @@ import {
   pluginEcosystemStore,
 } from '../../lib/pluginContributions';
 import {
+  applyStoredOrder,
   isPluginEnabled,
   loadPluginEnabledPrefs,
+  loadPluginOrderPrefs,
+  savePluginOrderPrefs,
   setPluginEnabledPref,
   type PluginEnabledPrefs,
 } from '../../lib/pluginPrefs';
@@ -106,10 +109,14 @@ export function ExtensionsSlotView({
   const [enabledPrefs, setEnabledPrefs] = useState<PluginEnabledPrefs>(() =>
     loadPluginEnabledPrefs(userId),
   );
+  const [pluginOrder, setPluginOrder] = useState<string[]>(() =>
+    loadPluginOrderPrefs(userId),
+  );
   const loadSeqRef = useRef(0);
 
   useEffect(() => {
     setEnabledPrefs(loadPluginEnabledPrefs(userId));
+    setPluginOrder(loadPluginOrderPrefs(userId));
   }, [userId]);
 
   const loadDiscovery = useCallback(async () => {
@@ -137,7 +144,11 @@ export function ExtensionsSlotView({
     };
   }, [autoLoad, initialDiscovery, loadDiscovery]);
 
-  const plugins: readonly PluginManifestSummary[] = discovery?.plugins ?? [];
+  const rawPlugins: readonly PluginManifestSummary[] = discovery?.plugins ?? [];
+  const plugins = useMemo(
+    () => applyStoredOrder(rawPlugins, pluginOrder),
+    [pluginOrder, rawPlugins],
+  );
   const diagnostics: readonly PluginDiagnostic[] = discovery?.diagnostics ?? [];
   const catalog: readonly PluginCatalogEntry[] = discovery?.catalog ?? [];
 
@@ -178,6 +189,14 @@ export function ExtensionsSlotView({
       const updated = setPluginEnabledPref(userId, pluginId, nextEnabled);
       setEnabledPrefs(updated);
       pluginEcosystemStore.syncUser(userId);
+    },
+    [userId],
+  );
+
+  const handleReorderPlugins = useCallback(
+    (orderedIds: string[]) => {
+      const saved = savePluginOrderPrefs(userId, orderedIds);
+      setPluginOrder(saved);
     },
     [userId],
   );
@@ -335,6 +354,7 @@ export function ExtensionsSlotView({
           notice={notice}
           uninstallingId={uninstallingId}
           onTogglePlugin={handleTogglePlugin}
+          onReorderPlugins={handleReorderPlugins}
           onUninstallPlugin={handleUninstallPlugin}
           onRunQuickAction={handleQuickAction}
           onSelectActivity={onSelectActivity}

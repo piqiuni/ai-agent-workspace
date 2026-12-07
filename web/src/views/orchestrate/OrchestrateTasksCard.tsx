@@ -1,0 +1,136 @@
+import { ArrowUpRight, ListTodo } from 'lucide-react';
+import type { TaskItem } from '../../lib/api';
+import { formatRelative } from '../../lib/format';
+import {
+  taskKindLabel,
+  taskProviderLabel,
+  taskStateLabel,
+  taskStateTone,
+  taskTitle,
+} from '../../lib/taskCenter';
+import { useT } from '../../i18n/store';
+
+function toneChipClass(tone: ReturnType<typeof taskStateTone>): string {
+  if (tone === 'ok') return 'canvas-chip canvas-chip--ok';
+  if (tone === 'bad') return 'canvas-chip canvas-chip--danger';
+  if (tone === 'warn') return 'canvas-chip canvas-chip--warn';
+  return 'canvas-chip';
+}
+
+export interface OrchestrateTasksCardProps {
+  tasks: readonly TaskItem[];
+  tasksError: string;
+  onOpenTasks: () => void;
+  onOpenInbox: () => void;
+  onOpenSession: (hostId: string, sessionId: string) => void;
+}
+
+export function OrchestrateTasksCard({
+  tasks,
+  tasksError,
+  onOpenTasks,
+  onOpenInbox,
+  onOpenSession,
+}: OrchestrateTasksCardProps) {
+  const { t } = useT();
+  const runningTaskCount = tasks.filter(
+    (entry) => entry.state === 'running' || entry.state === 'cancel_requested',
+  ).length;
+
+  return (
+    <section className="canvas-card" aria-label={t('shell.orchestrate.section.tasks')}>
+      <header className="canvas-card__head">
+        <div className="canvas-card__title-group">
+          <ListTodo size={14} aria-hidden="true" />
+          <h2 className="canvas-card__title">{t('shell.orchestrate.section.tasks')}</h2>
+        </div>
+        <div className="canvas-card__actions">
+          <span className="canvas-chip">
+            {t('shell.orchestrate.tasks.count', { running: runningTaskCount, total: tasks.length })}
+          </span>
+          <button
+            type="button"
+            className="button button--small button--ghost"
+            aria-label={t('console.action.tasks')}
+            onClick={onOpenTasks}
+          >
+            {t('shell.orchestrate.openTasksDialog')}
+          </button>
+        </div>
+      </header>
+
+      <p className="canvas-note" data-testid="orchestrate-tasks-intro">
+        {t('shell.orchestrate.tasks.readOnlyNote')}
+      </p>
+
+      {tasksError ? <div className="field-error">{tasksError}</div> : null}
+
+      {tasks.length === 0 ? (
+        <p className="canvas-note">{t('shell.orchestrate.tasks.empty')}</p>
+      ) : (
+        <div className="orchestrate-tasks-scroll" data-testid="orchestrate-tasks-scroll">
+          <table className="orchestrate-tasks-table">
+            <thead>
+              <tr>
+                <th>{t('shell.orchestrate.tasks.colStatus')}</th>
+                <th>{t('shell.orchestrate.tasks.colTask')}</th>
+                <th>{t('shell.orchestrate.tasks.colSource')}</th>
+                <th>{t('shell.orchestrate.tasks.colAction')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {tasks.map((task) => {
+                const canOpenSession = Boolean(task.hostId && task.conversationId);
+                return (
+                  <tr key={task.id}>
+                    <td>
+                      <div className="orchestrate-tasks-badges">
+                        <span className={toneChipClass(taskStateTone(task.state))}>
+                          {taskStateLabel(task.state, t)}
+                        </span>
+                        <span className="canvas-chip">{taskKindLabel(task.kind, t)}</span>
+                      </div>
+                    </td>
+                    <td>
+                      <span className="orchestrate-tasks-title" title={taskTitle(task, t)}>
+                        {taskTitle(task, t)}
+                      </span>
+                    </td>
+                    <td>
+                      <span className="canvas-note">
+                        {task.hostName} · {taskProviderLabel(task, t)} · {formatRelative(task.updatedAt)}
+                      </span>
+                    </td>
+                    <td>
+                      <div className="canvas-row__actions">
+                        {task.state === 'waiting_approval' ? (
+                          <button
+                            type="button"
+                            className="button button--small button--ghost"
+                            onClick={onOpenInbox}
+                          >
+                            {t('dialog.tasks.openApproval')}
+                          </button>
+                        ) : null}
+                        {canOpenSession ? (
+                          <button
+                            type="button"
+                            className="button button--small"
+                            onClick={() => onOpenSession(task.hostId, task.conversationId!)}
+                          >
+                            <ArrowUpRight size={12} aria-hidden="true" />
+                            <span>{t('shell.orchestrate.openSession')}</span>
+                          </button>
+                        ) : null}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}

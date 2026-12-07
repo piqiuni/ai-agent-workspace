@@ -1,6 +1,9 @@
 import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  GripVertical,
   Puzzle,
   Search,
   ShieldCheck,
@@ -15,10 +18,16 @@ import type {
 import type { ContributedStatusWidget } from '../../../lib/pluginContributions';
 import {
   isPluginEnabled,
+  moveIdByStep,
+  reorderIds,
   type PluginEnabledPrefs,
 } from '../../../lib/pluginPrefs';
 import { useT } from '../../../i18n/store';
-import type { ActivityId, ActivityRegistration } from '../activityRegistry';
+import {
+  activityRegistry,
+  type ActivityId,
+  type ActivityRegistration,
+} from '../activityRegistry';
 import { InstalledPluginCard } from './InstalledPluginCard';
 import {
   CAPABILITY_LABEL_KEYS,
@@ -39,6 +48,8 @@ export interface InstalledPluginsTabProps {
   notice: string;
   uninstallingId: string | null;
   onTogglePlugin: (pluginId: string, nextEnabled: boolean) => void;
+  onReorderPlugins?: (orderedIds: string[]) => void;
+  onReorderActivities?: (orderedIds: ActivityId[]) => void;
   onUninstallPlugin: (pluginId: string) => Promise<void>;
   onRunQuickAction: (action: PluginQuickAction) => void;
   onSelectActivity: (id: ActivityId) => void;
@@ -60,6 +71,8 @@ export function InstalledPluginsTab({
   notice,
   uninstallingId,
   onTogglePlugin,
+  onReorderPlugins,
+  onReorderActivities,
   onUninstallPlugin,
   onRunQuickAction,
   onSelectActivity,
@@ -73,6 +86,57 @@ export function InstalledPluginsTab({
   const [confirmUninstallId, setConfirmUninstallId] = useState<string | null>(
     null,
   );
+  const [dragPluginId, setDragPluginId] = useState<string | null>(null);
+  const [dragOverPluginId, setDragOverPluginId] = useState<string | null>(null);
+  const [dragActivityId, setDragActivityId] = useState<ActivityId | null>(null);
+  const [dragOverActivityId, setDragOverActivityId] = useState<ActivityId | null>(null);
+
+  const canReorderPlugins = Boolean(
+    onReorderPlugins && !search.trim() && slotFilter === 'all' && stateFilter === 'all',
+  );
+
+  const applyActivityOrder = (nextIds: ActivityId[]) => {
+    if (onReorderActivities) {
+      onReorderActivities(nextIds);
+    } else {
+      activityRegistry.reorder(nextIds);
+    }
+  };
+
+  const handleMovePlugin = (pluginId: string, direction: 'up' | 'down') => {
+    if (!onReorderPlugins) return;
+    const ids = plugins.map((p) => p.id);
+    onReorderPlugins(moveIdByStep(ids, pluginId, direction));
+  };
+
+  const handleDropPlugin = (targetId: string) => {
+    if (!onReorderPlugins || !dragPluginId || dragPluginId === targetId) return;
+    const ids = plugins.map((p) => p.id);
+    const fromIdx = ids.indexOf(dragPluginId);
+    const toIdx = ids.indexOf(targetId);
+    if (fromIdx >= 0 && toIdx >= 0) {
+      onReorderPlugins(reorderIds(ids, fromIdx, toIdx));
+    }
+    setDragPluginId(null);
+    setDragOverPluginId(null);
+  };
+
+  const handleMoveActivity = (activityId: ActivityId, direction: 'up' | 'down') => {
+    const ids = activities.map((a) => String(a.id));
+    applyActivityOrder(moveIdByStep(ids, String(activityId), direction) as ActivityId[]);
+  };
+
+  const handleDropActivity = (targetId: ActivityId) => {
+    if (!dragActivityId || dragActivityId === targetId) return;
+    const ids = activities.map((a) => String(a.id));
+    const fromIdx = ids.indexOf(String(dragActivityId));
+    const toIdx = ids.indexOf(String(targetId));
+    if (fromIdx >= 0 && toIdx >= 0) {
+      applyActivityOrder(reorderIds(ids, fromIdx, toIdx) as ActivityId[]);
+    }
+    setDragActivityId(null);
+    setDragOverActivityId(null);
+  };
 
   const enabledCount = useMemo(
     () =>
@@ -209,7 +273,7 @@ export function InstalledPluginsTab({
             className="plugin-manifest-grid"
             data-testid="plugin-manifest-grid"
           >
-            {filteredPlugins.map((plugin) => (
+            {filteredPlugins.map((plugin, idx) => (
               <InstalledPluginCard
                 key={plugin.id}
                 plugin={plugin}
@@ -217,6 +281,19 @@ export function InstalledPluginsTab({
                 expanded={Boolean(expandedIds[plugin.id])}
                 isConfirmingUninstall={confirmUninstallId === plugin.id}
                 isBusyUninstall={uninstallingId === plugin.id}
+                draggable={canReorderPlugins}
+                isDragOver={dragOverPluginId === plugin.id && dragPluginId !== plugin.id}
+                canMoveUp={canReorderPlugins && idx > 0}
+                canMoveDown={canReorderPlugins && idx < filteredPlugins.length - 1}
+                onMoveUp={canReorderPlugins ? (id) => handleMovePlugin(id, 'up') : undefined}
+                onMoveDown={canReorderPlugins ? (id) => handleMovePlugin(id, 'down') : undefined}
+                onDragStart={(id) => setDragPluginId(id)}
+                onDragOver={(id) => setDragOverPluginId(id)}
+                onDrop={(id) => handleDropPlugin(id)}
+                onDragEnd={() => {
+                  setDragPluginId(null);
+                  setDragOverPluginId(null);
+                }}
                 onToggleEnabled={onTogglePlugin}
                 onToggleExpanded={toggleExpanded}
                 onRequestUninstall={(id) => setConfirmUninstallId(id)}
@@ -287,8 +364,10 @@ export function InstalledPluginsTab({
           </span>
         </header>
 
-        <div className="canvas-list">
-          {activities.map((item) => {
+        <p className="canvas-note">{t('shell.extensions.reorderNote')}</p>
+
+        <div className="canvas-list" data-testid="registered-activities-list">
+          {activities.map((item, idx) => {
             const Glyph = item.icon;
             const title = item.labelKey
               ? t(item.labelKey)
@@ -296,8 +375,37 @@ export function InstalledPluginsTab({
             const description = item.descriptionKey
               ? t(item.descriptionKey)
               : item.description ?? '';
+            const isOver = dragOverActivityId === item.id && dragActivityId !== item.id;
             return (
-              <div className="canvas-row" key={item.id}>
+              <div
+                className={`canvas-row reorder-row${isOver ? ' is-drag-over' : ''}`}
+                key={item.id}
+                data-registered-activity={item.id}
+                draggable
+                onDragStart={(event) => {
+                  event.dataTransfer?.setData('text/plain', String(item.id));
+                  setDragActivityId(item.id);
+                }}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  setDragOverActivityId(item.id);
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  handleDropActivity(item.id);
+                }}
+                onDragEnd={() => {
+                  setDragActivityId(null);
+                  setDragOverActivityId(null);
+                }}
+              >
+                <span
+                  className="reorder-handle"
+                  title={t('shell.extensions.dragHint')}
+                  aria-hidden="true"
+                >
+                  <GripVertical size={14} />
+                </span>
                 <span className="canvas-row__icon" aria-hidden="true">
                   <Glyph size={15} />
                 </span>
@@ -324,18 +432,41 @@ export function InstalledPluginsTab({
                     <p className="canvas-row__meta">{description}</p>
                   ) : null}
                 </div>
-                <span className="canvas-row__aside">
-                  {t('shell.extensions.order', { order: item.order })}
-                </span>
-                {item.id !== 'extensions' ? (
-                  <button
-                    type="button"
-                    className="button button--small button--ghost"
-                    onClick={() => onSelectActivity(item.id)}
-                  >
-                    {t('common.action.open')}
-                  </button>
-                ) : null}
+                <div className="canvas-row__actions">
+                  <div className="reorder-controls">
+                    <button
+                      type="button"
+                      className="button button--small button--ghost reorder-btn"
+                      data-activity-move-up={item.id}
+                      disabled={idx === 0}
+                      aria-label={`${t('shell.extensions.moveUp')} ${title}`}
+                      title={t('shell.extensions.moveUp')}
+                      onClick={() => handleMoveActivity(item.id, 'up')}
+                    >
+                      <ArrowUp size={12} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className="button button--small button--ghost reorder-btn"
+                      data-activity-move-down={item.id}
+                      disabled={idx === activities.length - 1}
+                      aria-label={`${t('shell.extensions.moveDown')} ${title}`}
+                      title={t('shell.extensions.moveDown')}
+                      onClick={() => handleMoveActivity(item.id, 'down')}
+                    >
+                      <ArrowDown size={12} aria-hidden="true" />
+                    </button>
+                  </div>
+                  {item.id !== 'extensions' ? (
+                    <button
+                      type="button"
+                      className="button button--small button--ghost"
+                      onClick={() => onSelectActivity(item.id)}
+                    >
+                      {t('common.action.open')}
+                    </button>
+                  ) : null}
+                </div>
               </div>
             );
           })}
