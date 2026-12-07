@@ -279,6 +279,9 @@ export const console = {
   'console.item.toolUnknown': 'Status unknown',
   'console.item.copyCommand': 'Copy command',
   'console.item.copiedCommand': 'Copied command',
+  'console.item.copyMessage': 'Copy',
+  'console.item.copiedMessage': 'Copied',
+  'console.item.editMessage': 'Edit',
   'console.item.stderr': 'Error output',
   'console.item.outputTruncated': 'Content is long; preview truncated',
   'console.item.query': 'Query',
@@ -493,4 +496,7 @@ export const console = {
   'console.mediaTabs.copyError': 'Could not copy to clipboard',
   'console.mediaTabs.localOnlyHint': 'Only available on local Hosts',
   'console.mediaTabs.emptyFile': 'File is empty',
+  'console.send.sending': 'Sending…',
+  'console.send.waitingResponse': 'AI is responding…',
+  'console.send.elapsedSeconds': '{seconds}s',
 } as const;

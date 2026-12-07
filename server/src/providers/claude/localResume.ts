@@ -5,7 +5,9 @@ import type { ClaudeSessionSummary } from "../../claude/shared.js";
 import { recordTurnFailure, type HostRow } from "../../db.js";
 import type { TranscriptTurn } from "../../sessions/types.js";
 import { recordSpeedEvent } from "../../usage/speedTracker.js";
+import { notifySessionUsageChanged } from "../../usage/sync.js";
 import { terminateProcessTree } from "../processTree.js";
+import { prepareWindowsSpawn } from "../windowsShim.js";
 import {
   createClaudeStreamLineProcessor,
   inspectLocalClaudeSessionOccupancy,
@@ -170,6 +172,9 @@ export async function sendLocalClaudeResumeMessage(
   });
 
   const usingDefaultSpawn = !options.spawnFn;
+  const spawnSpec = usingDefaultSpawn
+    ? prepareWindowsSpawn(spec.command, spec.args)
+    : { command: spec.command, args: spec.args, shell: spec.shell, windowsHide: true };
   const launcher: LocalClaudeSpawnFn =
     options.spawnFn ??
     ((command, args, spawnOpts) =>
@@ -182,12 +187,12 @@ export async function sendLocalClaudeResumeMessage(
         detached: spawnOpts.detached,
       }));
 
-  const child = launcher(spec.command, spec.args, {
+  const child = launcher(spawnSpec.command, spawnSpec.args, {
     cwd: spec.cwd,
     env: spec.env,
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
-    shell: spec.shell,
+    shell: spawnSpec.shell,
     detached: process.platform !== "win32",
   });
 
@@ -243,6 +248,12 @@ export async function sendLocalClaudeResumeMessage(
         sessionId,
         model: turn.model,
         active: false,
+      });
+      notifySessionUsageChanged({
+        userId: options.userId,
+        hostId: options.host.id,
+        provider: "claude-code",
+        sessionId,
       });
       emitClaudeStream(nativeId, "patch", { turns: [turnState] });
       emitClaudeStream(nativeId, "status", { threadId: sessionId, status: "idle" });

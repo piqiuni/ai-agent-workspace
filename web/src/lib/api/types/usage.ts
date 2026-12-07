@@ -373,6 +373,7 @@ export interface UsageSyncWarning {
 
 export interface UsageSyncRequest {
   hostIds?: string[];
+  force?: boolean;
 }
 
 export interface UsageSyncResponse {

@@ -3,6 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import net from "node:net";
 import type { HostConfig } from "../db.js";
 import { ensureHostEnabled } from "../hostDisabled.js";
+import { prepareWindowsSpawn } from "../providers/windowsShim.js";
 import { remoteCommand, sshArgs } from "./ssh.js";
 import { wrapRemoteShellCommand } from "./remotePathBootstrap.js";
 
@@ -49,9 +50,11 @@ export function runRemote(
 ): { ok: boolean; stdout: string; stderr: string; code: number | null } {
   ensureHostEnabled(config);
   if (config.kind !== "ssh") {
-    const result = spawnSync(command[0]!, command.slice(1), {
+    const spec = prepareWindowsSpawn(command[0]!, command.slice(1));
+    const result = spawnSync(spec.command, spec.args, {
       timeout: timeoutMs,
       encoding: "utf8",
+      shell: spec.shell,
       windowsHide: true,
       env: { ...process.env, ...(config.codexHome ? { CODEX_HOME: config.codexHome } : {}) },
     });
@@ -96,13 +99,10 @@ export async function runRemoteAsync(
             ...sshArgs(config, connectTimeoutSeconds),
             wrapRemoteShellCommand(remoteCommand(config, command)),
           ],
+          shell: false,
+          windowsHide: true,
         }
-      : process.platform === "win32" && /\.(cmd|bat)$/i.test(command[0] ?? "")
-        ? {
-            command: process.env.ComSpec || "cmd.exe",
-            args: ["/d", "/c", command[0]!, ...command.slice(1)],
-          }
-        : { command: command[0]!, args: command.slice(1) };
+      : prepareWindowsSpawn(command[0]!, command.slice(1));
 
   return new Promise<RemoteAsyncResult>((resolve) => {
     let stdout = "";
@@ -128,6 +128,7 @@ export async function runRemoteAsync(
     try {
       child = spawn(spec.command, spec.args, {
         stdio: ["ignore", "pipe", "pipe"],
+        shell: spec.shell,
         windowsHide: true,
         env: config.kind === "ssh"
           ? undefined

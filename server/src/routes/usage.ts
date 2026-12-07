@@ -12,7 +12,7 @@ import {
   parseUsageSortDir,
   parseUsageTimeZone,
 } from "../usage/aggregation.js";
-import { getSpeedSnapshot } from "../usage/speedTracker.js";
+import { getSpeedSnapshot, subscribeSpeedEvents } from "../usage/speedTracker.js";
 import {
   cloneDefaultPricingCatalog,
   validateUsageUserSettings,
@@ -32,7 +32,11 @@ import {
   recalculateUsageLedgerForUser,
   saveUsageSettingsAndRecalculate,
 } from "../usage/store.js";
-import { syncUsageForUser, type UsageSyncDeps } from "../usage/sync.js";
+import {
+  settlePendingUsageNotifications,
+  syncUsageForUser,
+  type UsageSyncDeps,
+} from "../usage/sync.js";
 import { UsageApiError } from "../usage/types.js";
 
 /**
@@ -72,29 +76,38 @@ function parseBoundedIntQuery(
   return value;
 }
 
-function parseSyncBody(body: unknown): { hostIds?: string[] } {
+function parseSyncBody(body: unknown): { hostIds?: string[]; force?: boolean } {
   if (body === undefined || body === null) return {};
   if (!isPlainObject(body)) {
     throw new UsageApiError(400, "invalid_request", "Request body must be a JSON object");
   }
   for (const key of Object.keys(body)) {
-    if (key !== "hostIds") {
+    if (key !== "hostIds" && key !== "force") {
       throw new UsageApiError(400, "invalid_request", `Unknown field "${key}" in sync request`);
     }
   }
-  if (body.hostIds === undefined) return {};
-  if (
-    !Array.isArray(body.hostIds) ||
-    body.hostIds.length > 128 ||
-    body.hostIds.some((id) => typeof id !== "string" || id.trim().length === 0 || id.length > 128)
-  ) {
-    throw new UsageApiError(
-      400,
-      "invalid_request",
-      "hostIds must be an array of non-empty host ID strings",
-    );
+  const result: { hostIds?: string[]; force?: boolean } = {};
+  if (body.force !== undefined) {
+    if (typeof body.force !== "boolean") {
+      throw new UsageApiError(400, "invalid_request", "force must be a boolean");
+    }
+    result.force = body.force;
   }
-  return { hostIds: body.hostIds.map((id) => id.trim()) };
+  if (body.hostIds !== undefined) {
+    if (
+      !Array.isArray(body.hostIds) ||
+      body.hostIds.length > 128 ||
+      body.hostIds.some((id) => typeof id !== "string" || id.trim().length === 0 || id.length > 128)
+    ) {
+      throw new UsageApiError(
+        400,
+        "invalid_request",
+        "hostIds must be an array of non-empty host ID strings",
+      );
+    }
+    result.hostIds = body.hostIds.map((id) => id.trim());
+  }
+  return result;
 }
 
 function parsePricingRefreshBody(body: unknown): { hasUrl: boolean; url: string | null } {
@@ -138,10 +151,48 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
     res.json(getSpeedSnapshot(user.id, clock()));
   });
 
+  router.get("/speed/stream", requireUser, (req: Request, res: Response) => {
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+
+    const user = (req as AuthenticatedRequest).user!;
+    let closed = false;
+    let pushTimer: ReturnType<typeof setTimeout> | null = null;
+    const writeSnapshot = () => {
+      if (closed || res.writableEnded) return;
+      const payload = JSON.stringify(getSpeedSnapshot(user.id, clock()));
+      res.write(`event: speed\ndata: ${payload}\n\n`);
+    };
+
+    writeSnapshot();
+    const unsubscribe = subscribeSpeedEvents(user.id, () => {
+      if (closed || pushTimer) return;
+      pushTimer = setTimeout(() => {
+        pushTimer = null;
+        writeSnapshot();
+      }, 120);
+    });
+    const keepalive = setInterval(() => {
+      if (!closed && !res.writableEnded) res.write(": keepalive\n\n");
+    }, 15_000);
+
+    req.on("close", () => {
+      closed = true;
+      if (pushTimer) clearTimeout(pushTimer);
+      clearInterval(keepalive);
+      unsubscribe();
+      if (!res.writableEnded) res.end();
+    });
+  });
+
   router.get("/overview", requireUser, async (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
     const user = (req as AuthenticatedRequest).user!;
     try {
+      await settlePendingUsageNotifications(user.id);
       const range = parseUsageRange(req.query.range);
       const hostId = parseOptionalFilterText(req.query.hostId);
       const provider = parseOptionalProvider(req.query.provider);
@@ -158,10 +209,11 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
     }
   });
 
-  router.get("/hosts", requireUser, (req: Request, res: Response) => {
+  router.get("/hosts", requireUser, async (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
     const user = (req as AuthenticatedRequest).user!;
     try {
+      await settlePendingUsageNotifications(user.id);
       const range = parseUsageRange(req.query.range);
       const timezone = parseUsageTimeZone(req.query.tzOffsetMinutes, req.query.tzName);
       res.json(buildUsageHosts(user.id, range, clock(), timezone));
@@ -170,10 +222,11 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
     }
   });
 
-  router.get("/sessions", requireUser, (req: Request, res: Response) => {
+  router.get("/sessions", requireUser, async (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
     const user = (req as AuthenticatedRequest).user!;
     try {
+      await settlePendingUsageNotifications(user.id);
       const range = parseUsageRange(req.query.range);
       const sort = parseUsageSort(req.query.sort);
       const sortDir = parseUsageSortDir(req.query.sortDir);

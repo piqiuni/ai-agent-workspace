@@ -274,7 +274,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
         /* best-effort live speed indicator */
       }
       if (!cancelled) {
-        timer = window.setTimeout(() => void poll(), 3_000);
+        timer = window.setTimeout(() => void poll(), 1_500);
       }
     };
     void poll();
@@ -542,6 +542,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
             />
           ) : null}
           <Transcript
+            hostId={selectedHostId}
             sessionId={selectedSessionId}
             structure={structure}
             store={store}

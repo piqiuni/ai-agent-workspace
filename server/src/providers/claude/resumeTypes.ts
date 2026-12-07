@@ -4,6 +4,7 @@ import { isClaudeNativeId, localClaudeHome, type ClaudeSessionSummary } from "..
 import type { HostConfig, HostRow } from "../../db.js";
 import { resolveProviderBinary } from "../../providerBinaries.js";
 import type { SessionUsage, TranscriptTurn } from "../../sessions/types.js";
+import { prepareWindowsSpawn } from "../windowsShim.js";
 
 const SAFE_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
 const ALLOWED_CLAUDE_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
@@ -286,6 +287,16 @@ export function buildLocalClaudeResumeCommand(
   const env: NodeJS.ProcessEnv = { ...process.env };
   if (options.hostConfig.claudeHome?.trim()) {
     env.CLAUDE_CONFIG_DIR = localClaudeHome(options.hostConfig.claudeHome.trim());
+  }
+  if (process.platform === "win32" && /\.(cmd|bat|ps1)$/i.test(binary)) {
+    const unwrapped = prepareWindowsSpawn(binary, args);
+    return {
+      command: unwrapped.command,
+      args: unwrapped.args,
+      cwd,
+      shell: unwrapped.shell,
+      env,
+    };
   }
   const shell = process.platform === "win32" && /\.(cmd|bat)$/i.test(binary);
   return { command: binary, args, cwd, shell, env };

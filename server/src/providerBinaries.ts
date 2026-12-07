@@ -5,6 +5,7 @@ import type { ProviderId } from "./contracts.js";
 import type { HostConfig } from "./db.js";
 import { env } from "./env.js";
 import { resolveGatewayCodexBinary } from "./codexTerminalPrereq.js";
+import { resolveWindowsNativeExecutable } from "./providers/windowsShim.js";
 
 export interface LocalBinaryLookupOptions {
   platform?: NodeJS.Platform;
@@ -168,7 +169,11 @@ export function resolveLocalProviderBinary(
   const pathDirs = pathKey.split(platform === "win32" ? ";" : ":").filter(Boolean);
 
   if (isExplicitPath(trimmed)) {
-    return isRunnableLocalFile(trimmed, platform) ? trimmed : null;
+    if (!isRunnableLocalFile(trimmed, platform)) return null;
+    if (platform === "win32" && !/\.(exe|com)$/i.test(trimmed)) {
+      return resolveWindowsNativeExecutable(trimmed, { platform, envPath: pathKey }) ?? trimmed;
+    }
+    return trimmed;
   }
 
   if (platform === "win32") {
@@ -186,12 +191,22 @@ export function resolveLocalProviderBinary(
       if (fromFallbackNative) return fromFallbackNative;
 
       const fromPathShim = findInDirs(pathDirs, shimNames, platform);
-      if (fromPathShim) return fromPathShim;
+      if (fromPathShim) {
+        return resolveWindowsNativeExecutable(fromPathShim, { platform, envPath: pathKey }) ?? fromPathShim;
+      }
 
-      return findInDirs(fallback.shims, shimNames, platform);
+      const fromFallbackShim = findInDirs(fallback.shims, shimNames, platform);
+      if (fromFallbackShim) {
+        return resolveWindowsNativeExecutable(fromFallbackShim, { platform, envPath: pathKey }) ?? fromFallbackShim;
+      }
+      return null;
     }
 
-    return findInDirs(pathDirs, shimNames, platform);
+    const fromPathShim = findInDirs(pathDirs, shimNames, platform);
+    if (fromPathShim) {
+      return resolveWindowsNativeExecutable(fromPathShim, { platform, envPath: pathKey }) ?? fromPathShim;
+    }
+    return null;
   }
 
   const fromPath = findInDirs(pathDirs, [trimmed], platform);

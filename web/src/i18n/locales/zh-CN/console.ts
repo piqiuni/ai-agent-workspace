@@ -279,6 +279,9 @@ export const console = {
   'console.item.toolUnknown': '状态未知',
   'console.item.copyCommand': '复制命令',
   'console.item.copiedCommand': '已复制命令',
+  'console.item.copyMessage': '复制',
+  'console.item.copiedMessage': '已复制',
+  'console.item.editMessage': '编辑',
   'console.item.stderr': '错误输出',
   'console.item.outputTruncated': '内容过长，已截断预览',
   'console.item.query': '查询',
@@ -493,4 +496,7 @@ export const console = {
   'console.mediaTabs.copyError': '无法复制到剪贴板',
   'console.mediaTabs.localOnlyHint': '仅本机 Host 支持该操作',
   'console.mediaTabs.emptyFile': '文件内容为空',
+  'console.send.sending': '正在发送…',
+  'console.send.waitingResponse': 'AI 正在响应…',
+  'console.send.elapsedSeconds': '{seconds}s',
 } as const;

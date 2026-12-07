@@ -3,6 +3,7 @@ import fs from "node:fs";
 import type { HostRow } from "./db.js";
 import { env } from "./env.js";
 import { resolveGatewayCodexBinary } from "./codexTerminalPrereq.js";
+import { prepareWindowsSpawn } from "./providers/windowsShim.js";
 import { runRemoteAsync } from "./rpc/host-connection.js";
 import { quote, remoteCommand, sshArgs } from "./rpc/ssh.js";
 import { wrapRemoteShellCommand } from "./rpc/remotePathBootstrap.js";
@@ -196,14 +197,16 @@ export function spawnWorker(
         },
       ) as ChildProcessWithoutNullStreams;
     }
+    const spec = prepareWindowsSpawn(launch.command, launch.args);
     return spawn(
-      launch.command,
-      launch.args,
+      spec.command,
+      spec.args,
       {
         cwd,
         stdio: ["pipe", stdout, stderr],
         env: workerEnv(host),
         detached: process.platform !== "win32",
+        shell: spec.shell,
         windowsHide: true,
       },
     ) as ChildProcessWithoutNullStreams;

@@ -17,8 +17,8 @@ import { isNativeSlashCommandCandidate } from '../lib/inputSemantics';
 import { mentionSendError } from '../lib/mentions';
 import {
   composerInterruptAllowed, composerSendAllowed, composerSendBlockReason,
-  nativeSlashBlockReason, nativeTerminalHandoff,
-} from '../lib/providerCapability';
+  nativeSlashBlockReason, nativeTerminalHandoff, } from '../lib/providerCapability';
+import { beginOptimisticSend, cancelOptimisticSend, markOptimisticSendStreaming } from '../lib/optimisticSend';
 import { resolveAgyConversationId, resolveEffectiveSessionProvider } from '../lib/sessionStream';
 import { insertPromptTemplateIntoDraft, usePluginEcosystem, type ContributedPromptTemplate } from '../lib/pluginContributions';
 import { mergeVoiceTranscriptIntoDraft } from '../lib/voicePtt';
@@ -26,11 +26,11 @@ import { useT } from '../i18n/store';
 import { ComposerInputHandoff } from './ComposerInputHandoff';
 import { HandoffNoticeBanner, HandoffProviderSelector } from './HandoffProviderBar';
 import { PromptTemplatesPopover, PromptTemplatesTrigger } from './composer/PromptTemplatesPopover';
+import { ComposerCodeBlockButton, useComposerMarkdownEditing } from './composer/ComposerMarkdownTools';
 import { ComposerMenuChips, ComposerMenus, useComposerMenus } from './composer/ComposerMenus';
 import {
   ComposerAttachmentsList, ComposerCitationsList, ComposerPickers,
-  uploadComposerAttachments, useComposerPickers,
-} from './composer/ComposerPickers';
+  uploadComposerAttachments, useComposerPickers, } from './composer/ComposerPickers';
 import { ComposerVoiceBanner, ComposerVoiceTrigger, useComposerVoicePtt } from './composer/ComposerVoicePtt';
 import { IconButton, Spinner } from './ui';
 
@@ -286,17 +286,22 @@ export function Composer({
 
     setBusy(true);
     setError('');
+    const draftAttachments = attachments;
+    const optimisticId = hostId && sessionId ? beginOptimisticSend({ hostId, sessionId, text }) : null;
+    resetDraft();
     try {
       const message = {
-        id: 'draft', text, attachments,
+        id: 'draft', text, attachments: draftAttachments,
         citationSnapshotIds: pickers.citations.map((entry) => entry.citation.snapshotId),
       };
       const result = await deliver(message, 'auto');
-      resetDraft();
       if (result?.mode === 'queue') {
+        if (optimisticId) cancelOptimisticSend(optimisticId);
         storePending([...pending, { ...message, id: `queued-${Date.now()}-${pending.length}`, queued: true }]);
-      }
+      } else if (optimisticId) markOptimisticSendStreaming(optimisticId);
     } catch (cause) {
+      if (optimisticId) cancelOptimisticSend(optimisticId);
+      persistText(text);
       if (cause instanceof ApiError && cause.code === 'session_busy_external') {
         const msg = t('composer.error.sessionBusyExternal');
         setError(msg);
@@ -348,17 +353,17 @@ export function Composer({
     }
   };
 
+  const markdownEditing = useComposerMarkdownEditing({
+    text, disabled, sendKeyMode,
+    blockPopovers: pickers.hasOpenPicker || templatesOpen || menus.menu !== 'none',
+    textareaRef: inputRef, persistText,
+    onTextMutated: () => { if (error === slashBlockReason) setError(''); },
+  });
+
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === 'Escape' && voice.active) {
-      event.preventDefault();
-      voice.abort();
-      return;
-    }
-    if (pickers.handleTextareaKeyDown(event)) return;
-    if (shouldSendComposerMessage(event, sendKeyMode)) {
-      event.preventDefault();
-      void send();
-    }
+    if (event.key === 'Escape' && voice.active) { event.preventDefault(); voice.abort(); return; }
+    if (pickers.handleTextareaKeyDown(event) || markdownEditing.handleKeyDown(event)) return;
+    if (shouldSendComposerMessage(event, sendKeyMode)) { event.preventDefault(); void send(); }
   };
 
   return (
@@ -573,6 +578,7 @@ export function Composer({
             onStop={voice.stop}
             onAbort={voice.abort}
           />
+          <ComposerCodeBlockButton disabled={disabled} onClick={markdownEditing.insertCodeBlock} />
           <span className="composer-actions">
             {running ? (
               <>

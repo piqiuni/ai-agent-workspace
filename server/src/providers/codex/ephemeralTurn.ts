@@ -11,6 +11,7 @@ import {
   type TurnLeaseCoordinator,
 } from "../../sessions/turnLease.js";
 import { recordSpeedEvent } from "../../usage/speedTracker.js";
+import { notifySessionUsageChanged } from "../../usage/sync.js";
 import {
   emitEphemeralEvent,
   isTerminalTurnNotification,
@@ -310,6 +311,12 @@ class EphemeralCodexWorker {
         active: false,
       });
     }
+    void notifySessionUsageChanged({
+      userId: this.userId,
+      hostId: this.host.id,
+      provider: "codex",
+      sessionId: this.threadId,
+    });
     this.finishPromise = (async () => {
       try {
         await this.client.shutdownGracefully(
@@ -469,6 +476,15 @@ export async function sendLocalCodexEphemeralMessage(
 
   let client: EphemeralStdioClient | null = null;
   let worker: EphemeralCodexWorker | null = null;
+  recordSpeedEvent({
+    userId: options.userId,
+    hostId: options.host.id,
+    hostName: options.host.config.name,
+    provider: "codex",
+    sessionId: options.threadId,
+    model: options.model ?? null,
+    active: true,
+  });
   try {
     client =
       parked && !parked.client.closed
@@ -526,6 +542,15 @@ export async function sendLocalCodexEphemeralMessage(
     if (worker) {
       await worker.finishAndExit();
     } else {
+      recordSpeedEvent({
+        userId: options.userId,
+        hostId: options.host.id,
+        hostName: options.host.config.name,
+        provider: "codex",
+        sessionId: options.threadId,
+        model: options.model ?? null,
+        active: false,
+      });
       if (client) await client.shutdownGracefully(runtime.gracefulExitTimeoutMs);
       leaseCoordinator.release(key, lease.leaseId);
     }

@@ -30,7 +30,13 @@ import { UsageBudgetModal, type BudgetModalScope } from './UsageBudgetModal';
 import { UsageChartsSection } from './UsageChartsSection';
 import { UsageDrilldownSection } from './UsageDrilldownSection';
 import { UsageSettingsPanel } from './UsageSettingsPanel';
-import { getLocalTimeZoneQuery, maybeAutoSyncUsage, shouldAutoSyncUsage } from './usageAutoSync';
+import {
+  getLocalTimeZoneQuery,
+  hasDirtyUsageHint,
+  maybeAutoSyncUsage,
+  shouldAutoSyncUsage,
+  useUsageDirtyAutoSync,
+} from './usageAutoSync';
 import { providerDisplayName, USAGE_PROVIDERS } from './usageFormat';
 
 const RANGES: readonly UsageRange[] = ['today', '7d', '30d', 'all'];
@@ -161,26 +167,24 @@ export function UsageAnalyticsView({
     };
   }, [autoLoad, loadData]);
 
+  const handleReload = useCallback(() => { void loadData(); }, [loadData]);
+  useUsageDirtyAutoSync(autoLoad, overview?.syncMeta, handleReload, setAutoSyncing);
+
   useEffect(() => {
     if (!autoLoad || !overview?.syncMeta) return;
     const isFirstOpen = !firstOpenSyncDoneRef.current;
-    const needsSync = shouldAutoSyncUsage(overview.syncMeta, Date.now(), { firstOpen: isFirstOpen });
+    const dirty = hasDirtyUsageHint();
+    const needsSync = dirty || shouldAutoSyncUsage(overview.syncMeta, Date.now(), { firstOpen: isFirstOpen });
     if (!needsSync && !overview.syncMeta.pricingStale) return;
     firstOpenSyncDoneRef.current = true;
     let active = true;
     setAutoSyncing(true);
     void maybeAutoSyncUsage(
       overview.syncMeta,
-      () => {
-        if (active) void loadData();
-      },
-      { firstOpen: isFirstOpen },
-    ).finally(() => {
-      if (active) setAutoSyncing(false);
-    });
-    return () => {
-      active = false;
-    };
+      () => { if (active) void loadData(); },
+      { firstOpen: isFirstOpen, force: dirty },
+    ).finally(() => { if (active) setAutoSyncing(false); });
+    return () => { active = false; };
   }, [autoLoad, loadData, overview?.syncMeta]);
 
   const handleSync = useCallback(async () => {
@@ -188,7 +192,7 @@ export function UsageAnalyticsView({
     setError('');
     setSoftWarning('');
     try {
-      const result = await api.usageSync(hostId ? { hostIds: [hostId] } : {});
+      const result = await api.usageSync(hostId ? { hostIds: [hostId], force: true } : { force: true });
       setSyncResult(result);
       await loadData();
     } catch (cause) {

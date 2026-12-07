@@ -1,33 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Folder, Lock, Monitor, Send, Sparkles, SquareTerminal } from 'lucide-react';
 import {
-  api,
-  ApiError,
-  type AgyMode,
-  type ClaudeResumeMode,
-  type Host,
-  type HostProviderCapability,
-  type ModelInfo,
-  type NewSessionPermission,
-  type ProviderId,
-  type SessionSummary,
-  type Workspace,
+  api, ApiError, type AgyMode, type ClaudeResumeMode, type Host, type HostProviderCapability,
+  type ModelInfo, type NewSessionPermission, type ProviderId, type SessionSummary, type Workspace,
 } from '../lib/api';
 import { useClaudeResumeMode } from '../lib/claudeMode';
 import {
-  findMatchingWorkspaceForCwd,
-  scheduleDraftInputFocus,
-  submitDraftSession,
-  type DraftSessionState,
-  type PendingCreatedDraftSession,
+  findMatchingWorkspaceForCwd, scheduleDraftInputFocus, submitDraftSession,
+  type DraftSessionState, type PendingCreatedDraftSession,
 } from '../lib/draftSession';
 import { basename } from '../lib/format';
+import { beginOptimisticSend, dispatchSendActivity } from '../lib/optimisticSend';
+import { OptimisticProgressBanner } from './composer/OptimisticSendCard';
 import { Spinner } from './ui';
-import {
-  DraftComposerPopovers,
-  DraftComposerToolbar,
-  useDraftComposerExtras,
-} from './composer/DraftComposerExtras';
+import { DraftComposerPopovers, DraftComposerToolbar, useDraftComposerExtras } from './composer/DraftComposerExtras';
 import { DraftWorktreeOption, useDraftWorktree } from './DraftWorktreeOption';
 import { useT } from '../i18n/store';
 
@@ -119,6 +105,7 @@ export function DraftSessionView({
   const [capabilities, setCapabilities] = useState<HostProviderCapability[]>([]);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [sending, setSending] = useState(false);
+  const [sendingStartedAt, setSendingStartedAt] = useState<number>(0);
   const [error, setError] = useState('');
   const [userPickedProvider, setUserPickedProvider] = useState(false);
   const [pendingCreated, setPendingCreated] =
@@ -277,8 +264,11 @@ export function DraftSessionView({
   const handleSend = async () => {
     const prompt = text.trim();
     if (!prompt || !selectedHost || !canSendProvider || sending) return;
+    const startedAt = Date.now();
+    setSendingStartedAt(startedAt);
     setSending(true);
     setError('');
+    dispatchSendActivity(true, selectedHost.id);
     try {
       const resolved = await worktree.resolveTarget({ host: selectedHost, draft, matchedWorkspace });
       const createdSession = await submitDraftSession({
@@ -292,8 +282,16 @@ export function DraftSessionView({
       });
       extras.clearAttachments();
       worktree.clearCache();
+      beginOptimisticSend({
+        hostId: selectedHost.id,
+        sessionId: createdSession.id,
+        text: prompt,
+        phase: 'streaming',
+        startedAt,
+      });
       onSessionCreated(selectedHost.id, createdSession);
     } catch (cause: unknown) {
+      dispatchSendActivity(false, selectedHost.id);
       setError(errorOf(cause, t('console.draft.createError')));
     } finally {
       setSending(false);
@@ -587,6 +585,7 @@ export function DraftSessionView({
               {t('console.draft.reusingCreatedSession')}
             </div>
           ) : null}
+          {sending ? <OptimisticProgressBanner phase="sending" startedAt={sendingStartedAt} /> : null}
           <DraftComposerPopovers extras={extras} provider={draft.provider} />
           <div className="composer draft-session__composer">
             <textarea
