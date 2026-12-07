@@ -74,7 +74,19 @@ interface CachedTelemetry {
 }
 
 const CACHE_TTL_MS = 15_000;
+const MIN_TELEMETRY_TTL_MS = 5_000;
+const MAX_TELEMETRY_TTL_MS = 120_000;
 const cache = new Map<string, CachedTelemetry>();
+
+export interface TelemetrySampleOptions {
+  fresh?: boolean;
+  ttlMs?: number;
+}
+
+export function normalizeTelemetryTtlMs(raw?: number): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return CACHE_TTL_MS;
+  return Math.min(MAX_TELEMETRY_TTL_MS, Math.max(MIN_TELEMETRY_TTL_MS, Math.round(raw)));
+}
 
 function updateCachedLocalGpu(gpu: HostGpuTelemetry | null): void {
   for (const [key, entry] of cache.entries()) {
@@ -402,24 +414,30 @@ async function sampleUncached(
   now: number,
   previous: HostTelemetry | null,
   sampler?: HostTelemetrySampler,
+  options?: TelemetrySampleOptions,
 ): Promise<HostTelemetry> {
+  const ttlMs = normalizeTelemetryTtlMs(options?.ttlMs);
   if (host.config.kind === "ws") {
     const unsupported = empty("unsupported", "resource telemetry is not available for this Host type");
-    cache.set(key, { value: unsupported, expiresAt: now + CACHE_TTL_MS, kind: host.config.kind });
+    cache.set(key, { value: unsupported, expiresAt: now + ttlMs, kind: host.config.kind });
     return unsupported;
   }
 
   try {
-    const value = sampler
+    const rawValue = sampler
       ? await sampler(host.config, now)
       : host.config.kind === "local"
         ? localTelemetry(now)
         : host.config.kind === "ssh"
           ? await remoteTelemetry(host.config, now)
           : await agentTelemetry(host.config, now);
+    const value =
+      options?.ttlMs !== undefined && rawValue.status === "fresh"
+        ? { ...rawValue, expiresAt: (rawValue.sampledAt ?? now) + ttlMs }
+        : rawValue;
     cache.set(key, {
       value,
-      expiresAt: value.expiresAt ?? now + CACHE_TTL_MS,
+      expiresAt: value.expiresAt ?? now + ttlMs,
       kind: host.config.kind,
     });
     return value;
@@ -427,7 +445,7 @@ async function sampleUncached(
     const failed: HostTelemetry = previous?.sampledAt
       ? { ...previous, status: "stale", expiresAt: now, error: (error as Error).message }
       : empty("offline", (error as Error).message);
-    cache.set(key, { value: failed, expiresAt: now + CACHE_TTL_MS, kind: host.config.kind });
+    cache.set(key, { value: failed, expiresAt: now + ttlMs, kind: host.config.kind });
     return failed;
   }
 }
@@ -437,10 +455,11 @@ export async function sampleHostTelemetry(
   host: HostRow,
   now = Date.now(),
   sampler?: HostTelemetrySampler,
+  options?: TelemetrySampleOptions,
 ): Promise<HostTelemetry> {
   const key = hostTelemetryCacheKey(userId, host.id);
   const cached = cache.get(key);
-  if (cached && cached.expiresAt > now) {
+  if (!options?.fresh && cached && cached.expiresAt > now) {
     if (host.config.kind === "local" && !sampler) {
       const latestGpu = peekLocalGpuSnapshot();
       if (latestGpu !== cached.value.gpu) {
@@ -457,7 +476,7 @@ export async function sampleHostTelemetry(
   const pending = inFlight.get(key);
   if (pending) return pending;
 
-  const task = sampleUncached(key, host, now, cached?.value ?? null, sampler).finally(() => {
+  const task = sampleUncached(key, host, now, cached?.value ?? null, sampler, options).finally(() => {
     if (inFlight.get(key) === task) inFlight.delete(key);
   });
   inFlight.set(key, task);

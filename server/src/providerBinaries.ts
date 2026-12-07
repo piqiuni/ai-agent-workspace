@@ -280,10 +280,52 @@ function resolveConfiguredLocalBinary(provider: ProviderId, value: string): stri
  *   that deliberately disable probing) and auto-sniff PATH + standard install
  *   directories when unconfigured.
  */
+function isWindowsBinaryPath(candidate: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(candidate) || /\.(exe|cmd|bat|ps1)$/i.test(candidate);
+}
+
+function defaultSshProviderBinary(provider: ProviderId): string {
+  if (provider === "codex") return "codex";
+  if (provider === "claude-code") return "claude";
+  return "agy";
+}
+
 export function resolveProviderBinary(
   config: HostConfig,
   provider: ProviderId,
 ): string | null {
+  if (config.kind === "ssh") {
+    const field =
+      provider === "codex"
+        ? "codexBin"
+        : provider === "claude-code"
+          ? "claudeBin"
+          : "agyBin";
+    const isRemoteWindows = config.platform === "win32";
+    const hasExplicitField =
+      Object.prototype.hasOwnProperty.call(config, field) && config[field] !== undefined;
+    if (hasExplicitField) {
+      const explicit = String(config[field] ?? "").trim();
+      if (!explicit) return null;
+      if (!isRemoteWindows && isWindowsBinaryPath(explicit)) {
+        return defaultSshProviderBinary(provider);
+      }
+      return explicit;
+    }
+    const envRaw =
+      provider === "codex"
+        ? env.codexBin
+        : provider === "claude-code"
+          ? env.claudeBin
+          : env.agyBin;
+    const trimmedEnv = String(envRaw ?? "").trim();
+    if (trimmedEnv && (isRemoteWindows || !isWindowsBinaryPath(trimmedEnv))) {
+      return trimmedEnv;
+    }
+    // Probe remote PATH via remotePathBootstrap for Codex, Claude, and AGY
+    // without touching Gateway-local disk paths.
+    return defaultSshProviderBinary(provider);
+  }
   if (config.kind !== "local") {
     const raw =
       provider === "codex"

@@ -41,12 +41,16 @@ import {
 import type { Host } from '../../lib/api';
 import { type SettingsPanelProps, shortVersion } from './view';
 import { ClaudeModeSettingsCard } from './ClaudeModeSettingsCard';
+import { TelemetryIntervalBar } from '../nodes/TelemetryIntervalBar';
+import { telemetryGraceMs, useTelemetryPrefs } from '../../lib/telemetryPrefs';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 
 export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
   const { t } = useT();
   const [agentsExpanded, setAgentsExpanded] = useState(false);
+  const { prefs: telemetryPrefs, setIntervalSec, togglePaused } = useTelemetryPrefs();
+  const telemetryGrace = telemetryGraceMs(telemetryPrefs);
   const showAgentsBody =
     agentsExpanded || snapshot.agents.length > 0 || Boolean(snapshot.agentToken);
 
@@ -62,6 +66,12 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
             </span>
           </div>
           <div className="hosts-section-head__actions">
+            <TelemetryIntervalBar
+              compact
+              prefs={telemetryPrefs}
+              onChangeInterval={setIntervalSec}
+              onTogglePaused={togglePaused}
+            />
             <IconButton
               icon={RefreshCw}
               label={t('common.action.refreshResources')}
@@ -99,7 +109,11 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
               const diskMetric = metrics.find((m) => m.key === 'disk') ?? null;
               const cpuSummary = formatTelemetryCpuSummary(sample ?? null, t);
               const gpuSummary = sample ? formatTelemetryGpuSummary(sample, t) : null;
-              const telemetryStatus = effectiveTelemetryStatus(sample);
+              const telemetryStatus = effectiveTelemetryStatus(
+                sample,
+                Date.now(),
+                telemetryGrace,
+              );
               const hostStatus = effectiveHostStatus(current, sample ?? null);
               const probe = probeSummary(snapshot.probes[host.id] ?? null, t);
               const trouble = hostTrouble(current, t, sample ?? null);

@@ -8,9 +8,12 @@ export const REMOTE_BOOTSTRAP_PATH_ENTRIES: readonly string[] = [
   "$HOME/.local/bin",
   "$HOME/.npm-global/bin",
   "$HOME/.cargo/bin",
+  "$HOME/.bun/bin",
   "$HOME/bin",
   "$HOME/.volta/bin",
   "/usr/local/bin",
+  "/home/linuxbrew/.linuxbrew/bin",
+  "/opt/homebrew/bin",
 ];
 
 const REMOTE_PATH_EXPR = `${REMOTE_BOOTSTRAP_PATH_ENTRIES.join(":")}:` + "${PATH:-/usr/bin:/bin}";

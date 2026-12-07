@@ -586,8 +586,16 @@ hostsRouter.get("/:id/telemetry", requireUser, async (req: Request, res: Respons
     });
     return;
   }
+  const fresh = req.query.fresh === "1" || req.query.fresh === "true";
+  const rawTtl = req.query.ttlMs !== undefined ? Number(req.query.ttlMs) : undefined;
+  const ttlMs = rawTtl !== undefined && Number.isFinite(rawTtl) ? rawTtl : undefined;
   try {
-    res.json({ telemetry: await sampleHostTelemetry(user.id, host) });
+    res.json({
+      telemetry: await sampleHostTelemetry(user.id, host, Date.now(), undefined, {
+        fresh,
+        ttlMs,
+      }),
+    });
   } catch (error) {
     res.status(502).json({ error: (error as Error).message, code: "upstream_failed" });
   }
@@ -674,13 +682,23 @@ hostsRouter.post("/:id/probe", requireUser, async (req: Request, res: Response) 
       if (knownReachable) {
         sshReachable = true;
         if (cachedCodex?.availability === "missing") {
-          failure = { kind: "cli-missing", detail: "codex CLI was not found on the host" };
+          const refreshed = await probeProvider(user.id, host, "codex", { force: true }).catch(
+            () => null,
+          );
+          if (!refreshed || refreshed.availability === "missing") {
+            failure = { kind: "cli-missing", detail: "codex CLI was not found on the host" };
+          }
         }
       } else {
         const sshCheck = await runRemoteAsync(host.config, ["true"], 4_000, 4).catch(() => null);
         if (sshCheck?.ok) {
           sshReachable = true;
-          failure = { kind: "cli-missing", detail: "codex CLI was not found on the host" };
+          const refreshed = await probeProvider(user.id, host, "codex", { force: true }).catch(
+            () => null,
+          );
+          if (!refreshed || refreshed.availability === "missing") {
+            failure = { kind: "cli-missing", detail: "codex CLI was not found on the host" };
+          }
         }
       }
     }

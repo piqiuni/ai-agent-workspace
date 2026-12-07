@@ -19,10 +19,13 @@ import {
   type HostOverlay,
 } from '../../../lib/hostOverlay';
 import { providerAuthTargets } from '../../../lib/providerAuth';
+import {
+  telemetryPollingIntervalMs,
+  telemetryRequestTtlMs,
+  useTelemetryPrefs,
+} from '../../../lib/telemetryPrefs';
 import type { Translator } from '../../../i18n/store';
 import { messageOf } from './helpers';
-
-const TELEMETRY_AUTO_REFRESH_MS = 12_000;
 
 export function useSettingsHosts({
   hosts,
@@ -50,6 +53,9 @@ export function useSettingsHosts({
   const [hostOverlay, setHostOverlay] = useState<HostOverlay>({});
   // A later sample supersedes an older one; stale batches never overwrite rows.
   const resourceRun = useRef(0);
+  const { prefs: telemetryPrefs } = useTelemetryPrefs();
+  const telemetryTtlMs = telemetryRequestTtlMs(telemetryPrefs);
+  const telemetryPollMs = telemetryPollingIntervalMs(telemetryPrefs);
   const displayHosts = overlayHosts(hosts, hostOverlay);
   const displayHostsRef = useRef(displayHosts);
   displayHostsRef.current = displayHosts;
@@ -92,43 +98,50 @@ export function useSettingsHosts({
     };
   }, [hostRevisionKey]);
 
-  const sampleResources = useCallback(async () => {
-    const targets = telemetryTargets(displayHostsRef.current);
-    if (targets.length === 0) return;
-    const run = ++resourceRun.current;
-    setSamplingResources(true);
-    try {
-      for (const group of batchItems(targets, 2)) {
-        const results = await Promise.all(
-          group.map(async (id): Promise<[string, HostTelemetry | null]> => {
-            try {
-              return [id, (await api.hostTelemetry(id)).telemetry];
-            } catch {
-              return [id, null];
-            }
-          }),
-        );
-        if (run !== resourceRun.current) return;
-        setTelemetry((known) => {
-          const next = { ...known };
-          for (const [id, sample] of results) next[id] = sample;
-          return next;
-        });
+  const sampleResources = useCallback(
+    async (fresh = false) => {
+      const targets = telemetryTargets(displayHostsRef.current);
+      if (targets.length === 0) return;
+      const run = ++resourceRun.current;
+      setSamplingResources(true);
+      try {
+        for (const group of batchItems(targets, 2)) {
+          const results = await Promise.all(
+            group.map(async (id): Promise<[string, HostTelemetry | null]> => {
+              try {
+                return [
+                  id,
+                  (await api.hostTelemetry(id, { fresh, ttlMs: telemetryTtlMs })).telemetry,
+                ];
+              } catch {
+                return [id, null];
+              }
+            }),
+          );
+          if (run !== resourceRun.current) return;
+          setTelemetry((known) => {
+            const next = { ...known };
+            for (const [id, sample] of results) next[id] = sample;
+            return next;
+          });
+        }
+      } finally {
+        if (run === resourceRun.current) setSamplingResources(false);
       }
-    } finally {
-      if (run === resourceRun.current) setSamplingResources(false);
-    }
-  }, []);
+    },
+    [telemetryTtlMs],
+  );
 
   // Auto-sample telemetry on mount and keep it fresh while the drawer is open.
   useEffect(() => {
-    void sampleResources();
+    void sampleResources(false);
+    if (telemetryPollMs === null) return undefined;
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      void sampleResources();
-    }, TELEMETRY_AUTO_REFRESH_MS);
+      void sampleResources(false);
+    }, telemetryPollMs);
     return () => window.clearInterval(timer);
-  }, [hostRevisionKey, sampleResources]);
+  }, [hostRevisionKey, telemetryPollMs, sampleResources]);
 
   const refreshProviderAuth = async (hostIds?: string[]) => {
     const targets = providerAuthTargets(providerAuth, hostIds);
