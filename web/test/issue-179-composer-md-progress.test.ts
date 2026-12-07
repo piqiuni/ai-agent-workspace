@@ -26,6 +26,7 @@ import { TranscriptStore } from '../src/lib/transcriptStore';
 import { setLocale } from '../src/i18n/store';
 import { TranscriptItem } from '../src/components/TranscriptItem';
 import { OptimisticProgressBanner } from '../src/components/composer/OptimisticSendCard';
+import { ComposerCodeBlockButton } from '../src/components/composer/ComposerMarkdownTools';
 import { AgentSpeedPill } from '../src/components/AgentSpeedPill';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -292,6 +293,15 @@ test('user message Copy/Edit buttons, optimistic spinner banner, and generating 
   );
   assert.match(generatingPillHtml, /data-speed-active="true"/);
   assert.match(generatingPillHtml, /1 并发 · 生成中/);
+
+  const codeBtnHtml = renderToStaticMarkup(
+    createElement(ComposerCodeBlockButton, { onClick: () => {} }),
+  );
+  assert.match(codeBtnHtml, /data-testid="composer-insert-codeblock"/);
+  assert.match(codeBtnHtml, /aria-label="插入代码块"/);
+  assert.match(codeBtnHtml, /title="插入代码块（Ctrl\+Shift\+C）"/);
+  assert.match(codeBtnHtml, /<svg\b/);
+  assert.doesNotMatch(codeBtnHtml, /&lt;\/&gt;|<\/>/);
 });
 
 test('Composer stays <= 640 lines, composerMarkdownEdit <= 260 lines, and CSS contains zero literal colors', () => {

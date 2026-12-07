@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Braces, Check, Copy, Download, ExternalLink, File, FileCode, FileText, Film,
-  FolderOpen, Image as ImageIcon, Maximize2, Music, X, ZoomIn, ZoomOut,
+  FolderOpen, Image as ImageIcon, ListX, Maximize2, Music, X, ZoomIn, ZoomOut,
 } from 'lucide-react';
 import type { Host, MediaRef } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
@@ -74,6 +74,14 @@ export function RightFileTabsPane({
     setZoomScale(1);
     setCopiedContent(false);
     setCopiedPath(false);
+    const strip = stripRef.current;
+    if (!strip || !resolvedActiveId) return;
+    const activeEl = Array.from(strip.children).find(
+      (node) => node instanceof HTMLElement && node.dataset.mediaTabId === resolvedActiveId,
+    );
+    if (activeEl instanceof HTMLElement && typeof activeEl.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+    }
   }, [resolvedActiveId]);
 
   const activeIsImage = activeTab ? isImageMedia(activeTab) : false;
@@ -185,10 +193,11 @@ export function RightFileTabsPane({
             <button
               type="button"
               className="media-tabs-close-others"
+              aria-label={t('console.mediaTabs.closeOtherTabs')}
               title={t('console.mediaTabs.closeOtherTabs')}
               onClick={() => onCloseOtherTabs(resolvedActiveId)}
             >
-              {t('console.mediaTabs.closeOtherTabs')}
+              <ListX size={12} aria-hidden="true" />
             </button>
           ) : null}
         </div>

@@ -1,7 +1,7 @@
 /* Issue 179: Composer Markdown shortcut toolbar button, instant optimistic send progress card, and user message copy/edit actions */
 
 .composer-chip--markdown {
-  gap: 4px;
+  flex: none;
 }
 
 .optimistic-send-stack {

@@ -166,7 +166,7 @@ test('<RightFileTabsPane /> and <ArtifactPanel /> render multi-tab strip, image 
   assert.match(html, /data-testid="right-file-tabs-pane"/);
   assert.match(html, /dual_cam_rgbd_compare\.png/);
   assert.match(html, /dual_compare_report\.json/);
-  assert.match(html, /关闭其他标签/);
+  assert.match(html, /class="media-tabs-close-others"[^>]*aria-label="关闭其他标签"/);
   assert.match(html, /适应窗口/);
   assert.match(html, /100%/);
   assert.match(html, /在文件夹中显示/);
@@ -209,4 +209,6 @@ test('56-media-tabs.css uses zero literal colors and zero static color transitio
     /transition\s*:[^;]*(?:color|background|border-color)/i,
     '56-media-tabs.css must not define static color transitions',
   );
+  assert.match(css, /\.media-tabs-strip\s*\{[^}]*overflow-x:\s*auto;[^}]*scroll-behavior:\s*smooth;/s);
+  assert.match(css, /\.media-tab\s*\{[^}]*min-width:\s*112px;[^}]*max-width:\s*190px;/s);
 });

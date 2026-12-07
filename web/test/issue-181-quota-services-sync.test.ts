@@ -226,6 +226,9 @@ test('Task 1 (#15): QuotaRemainingBar renders Antigravity grouped cards, countdo
     assert.match(html, /预计将在 .* 用尽/);
     assert.match(html, /正在重置/);
     assert.match(html, /当前 Codex 使用 API Key \/ 账户直连，未下发 5h\/7d 订阅配额窗口（已实时统计本地消耗）/);
+    assert.match(html, /usage-quota-card__head--agy/);
+    assert.match(html, /usage-quota-card__meta-row/);
+    assert.match(html, /Antigravity 实时订阅/);
   } finally {
     setLocale('zh-CN');
   }
@@ -426,4 +429,5 @@ test('59-quota-services-sync.css obeys theme hygiene, line budget, and zero lite
   assert.deepEqual(undefinedVars, []);
 
   assert.deepEqual(Object.keys(zhCN).sort(), Object.keys(enUS).sort());
+  assert.match(css, /\.usage-quota-card--agy\s+\.usage-quota-card__badges\s*\{[^}]*flex-shrink:\s*0;[^}]*white-space:\s*nowrap;/s);
 });

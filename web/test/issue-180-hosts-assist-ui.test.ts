@@ -409,6 +409,11 @@ test('58-hosts-telemetry-ui.css enforces semantic theme.css vars, zero color lit
   const clean = raw.replace(/\/\*[\s\S]*?\*\//g, '');
   assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(clean), false, 'zero hex color literals');
   assert.equal(/\b(?:rgb|rgba|hsl|hsla)\s*\(/i.test(clean), false, 'zero rgb/hsl literals');
+  assert.equal(/-webkit-line-clamp\s*:/.test(clean), false, 'CPU/GPU full-model wrap must not clamp to 2 lines');
+  assert.match(
+    clean,
+    /\.nodes-metric__detail--wrap\s*\{[^}]*display:\s*block;[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/s,
+  );
 
   const usedVars = [...new Set([...clean.matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)/g)].map((m) => m[1]))];
   const undefinedVars = usedVars.filter((name) => !definedVars.has(name));

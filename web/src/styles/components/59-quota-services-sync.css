@@ -9,10 +9,62 @@
   background: var(--surface-raised);
 }
 
+.usage-quota-card--agy .usage-quota-card__head--agy {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.usage-quota-card__title-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.usage-quota-card--agy .usage-quota-card__title {
+  flex-wrap: nowrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .usage-quota-card__group-name {
   color: var(--text);
   font-size: 13px;
   font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usage-quota-card__meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.usage-quota-card--agy .usage-quota-card__host {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usage-quota-card--agy .usage-quota-card__badges {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  white-space: nowrap;
+  margin-left: auto;
+}
+
+.usage-quota-card--agy .usage-quota-card__badges .canvas-chip {
+  min-height: 20px;
+  padding: 1px 7px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .usage-agy-buckets {
