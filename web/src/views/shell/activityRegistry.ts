@@ -9,6 +9,11 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { MessageKey } from '../../i18n/types';
+import {
+  loadActivityOrderPref,
+  moveIdByStep,
+  saveActivityOrderPref,
+} from '../../lib/pluginPrefs';
 
 export type ChatLayoutMode = 'native' | 'workspace';
 
@@ -180,6 +185,41 @@ export class ActivityRegistry {
     return true;
   }
 
+  reorder(orderedIds: readonly ActivityId[], persist = true): readonly ActivityRegistration[] {
+    const current = this.snapshot.map((item) => item.id);
+    const seen = new Set<ActivityId>();
+    const nextIds: ActivityId[] = [];
+    for (const id of orderedIds) {
+      if (this.items.has(id) && !seen.has(id)) {
+        seen.add(id);
+        nextIds.push(id);
+      }
+    }
+    for (const id of current) {
+      if (!seen.has(id)) {
+        seen.add(id);
+        nextIds.push(id);
+      }
+    }
+    nextIds.forEach((id, idx) => {
+      const existing = this.items.get(id);
+      if (existing) {
+        this.items.set(id, { ...existing, order: (idx + 1) * 10 });
+      }
+    });
+    this.commit();
+    if (persist) {
+      saveActivityOrderPref(nextIds.map(String));
+    }
+    return this.snapshot;
+  }
+
+  move(id: ActivityId, direction: 'up' | 'down', persist = true): readonly ActivityRegistration[] {
+    const ids = this.snapshot.map((item) => String(item.id));
+    const nextIds = moveIdByStep(ids, String(id), direction) as ActivityId[];
+    return this.reorder(nextIds, persist);
+  }
+
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => {
@@ -204,6 +244,10 @@ export function createActivityRegistry(
 }
 
 export const activityRegistry = createActivityRegistry();
+const savedActivityOrder = loadActivityOrderPref();
+if (savedActivityOrder.length > 0) {
+  activityRegistry.reorder(savedActivityOrder as ActivityId[], false);
+}
 
 export function useActivityRegistry(
   registry: ActivityRegistry = activityRegistry,

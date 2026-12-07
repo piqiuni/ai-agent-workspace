@@ -31,6 +31,7 @@ import {
   listQuotaSnapshotsForUser,
   upsertUsageLedgerAndQuotas,
 } from "./store.js";
+import { enrichQuotasWithLocalSubscriptions } from "./subscriptionQuota.js";
 import type {
   UsageBillingMode,
   UsageCostBreakdown,
@@ -64,7 +65,7 @@ export {
   rangeStartMs,
 };
 
-const STALE_SYNC_MS = 5 * 60_000;
+const STALE_SYNC_MS = 2 * 60_000;
 const STALE_PRICING_MS = 24 * 60 * 60_000;
 const MAX_SESSION_ACTIVE_SPAN_MS = 8 * 60 * 60_000;
 const DEFAULT_TZ: UsageTimeZone = { offsetMinutes: 0, tzName: null };
@@ -391,6 +392,26 @@ export function buildUsageOverview(
 
   const syncStats = getUserSyncStats(userId);
   const pricingFetchedAt = remotePricingMeta.fetchedAt ?? null;
+  const localHost =
+    (query.hostId ? hostsById.get(query.hostId) : null) ??
+    hosts.find((h) => h.config.kind === "local" && h.config.enabled !== false) ??
+    null;
+  const sevenDaysAgo = now - 7 * 24 * 60 * 60_000;
+  const windowRows =
+    sinceMs === null || sinceMs <= sevenDaysAgo
+      ? rows
+      : listLedgerRowsForUser(userId, {
+          sinceMs: sevenDaysAgo,
+          hostId: query.hostId,
+          provider: query.provider,
+        });
+  const enriched = enrichQuotasWithLocalSubscriptions({
+    localHost: localHost?.config.kind === "local" ? localHost : null,
+    existingQuotas: projectQuotas(filteredQuotas, hostsById),
+    ledgerRows: windowRows,
+    providerFilter: query.provider,
+    now,
+  });
   return {
     range: query.range,
     generatedAt: now,
@@ -400,7 +421,8 @@ export function buildUsageOverview(
     byModel,
     byProvider,
     byCost,
-    quotas: projectQuotas(filteredQuotas, hostsById),
+    quotas: enriched.quotas,
+    subscriptionWindows: enriched.subscriptionWindows,
     budgets: buildMonthlyBudgets(userId, settings, billingModes, now, timezone.offsetMinutes),
     syncMeta: {
       lastSyncedAt: syncStats.lastSyncedAt,

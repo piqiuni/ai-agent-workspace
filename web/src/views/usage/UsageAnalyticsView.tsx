@@ -26,10 +26,11 @@ import { useT } from '../../i18n/store';
 import '../../i18n/usageCatalogs';
 import { AgentSpeedPanel } from './AgentSpeedPanel';
 import { QuotaRemainingBar } from './QuotaRemainingBar';
+import { UsageBudgetModal, type BudgetModalScope } from './UsageBudgetModal';
 import { UsageChartsSection } from './UsageChartsSection';
 import { UsageDrilldownSection } from './UsageDrilldownSection';
 import { UsageSettingsPanel } from './UsageSettingsPanel';
-import { getLocalTimeZoneQuery, maybeAutoSyncUsage } from './usageAutoSync';
+import { getLocalTimeZoneQuery, maybeAutoSyncUsage, shouldAutoSyncUsage } from './usageAutoSync';
 import { providerDisplayName, USAGE_PROVIDERS } from './usageFormat';
 
 const RANGES: readonly UsageRange[] = ['today', '7d', '30d', 'all'];
@@ -46,6 +47,7 @@ export interface UsageAnalyticsViewProps {
   initialSpeed?: UsageSpeedSnapshot | null;
   initialSyncResult?: UsageSyncResponse | null;
   initialSettingsOpen?: boolean;
+  initialBudgetModalScope?: BudgetModalScope | null;
   autoLoad?: boolean;
 }
 
@@ -74,6 +76,7 @@ export function UsageAnalyticsView({
   initialSpeed = null,
   initialSyncResult = null,
   initialSettingsOpen = false,
+  initialBudgetModalScope = null,
   autoLoad = true,
 }: UsageAnalyticsViewProps) {
   const { t } = useT();
@@ -98,6 +101,7 @@ export function UsageAnalyticsView({
   const [error, setError] = useState('');
   const [softWarning, setSoftWarning] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(initialSettingsOpen);
+  const [budgetModalScope, setBudgetModalScope] = useState<BudgetModalScope | null>(initialBudgetModalScope);
   const [quickAction, setQuickAction] = useState<{
     mode: 'override' | 'alias';
     model: string;
@@ -107,6 +111,7 @@ export function UsageAnalyticsView({
 
   const abortRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
+  const firstOpenSyncDoneRef = useRef(false);
   const hasOverviewRef = useRef(Boolean(initialOverview));
   hasOverviewRef.current = Boolean(overview);
 
@@ -158,12 +163,19 @@ export function UsageAnalyticsView({
 
   useEffect(() => {
     if (!autoLoad || !overview?.syncMeta) return;
-    if (!overview.syncMeta.stale && !overview.syncMeta.pricingStale) return;
+    const isFirstOpen = !firstOpenSyncDoneRef.current;
+    const needsSync = shouldAutoSyncUsage(overview.syncMeta, Date.now(), { firstOpen: isFirstOpen });
+    if (!needsSync && !overview.syncMeta.pricingStale) return;
+    firstOpenSyncDoneRef.current = true;
     let active = true;
     setAutoSyncing(true);
-    void maybeAutoSyncUsage(overview.syncMeta, () => {
-      if (active) void loadData();
-    }).finally(() => {
+    void maybeAutoSyncUsage(
+      overview.syncMeta,
+      () => {
+        if (active) void loadData();
+      },
+      { firstOpen: isFirstOpen },
+    ).finally(() => {
       if (active) setAutoSyncing(false);
     });
     return () => {
@@ -328,11 +340,11 @@ export function UsageAnalyticsView({
               })}
             </span>
           ) : null}
-          {overview?.syncMeta.stale ? (
+          {overview?.syncMeta.stale && !autoSyncing ? (
             <span className="canvas-chip canvas-chip--warn">{t('usage.sync.stale')}</span>
           ) : null}
           {autoSyncing ? (
-            <span className="usage-inline-refresh">
+            <span className="usage-inline-refresh" data-testid="usage-auto-syncing">
               <Spinner size={10} />
               <span>{t('usage.sync.autoSyncing')}</span>
             </span>
@@ -413,9 +425,11 @@ export function UsageAnalyticsView({
         <>
           <QuotaRemainingBar
             quotas={overview.quotas}
+            subscriptionWindows={overview.subscriptionWindows}
             budgets={overview.budgets}
             timezone={overview.timezone}
             onOpenSettings={() => setSettingsOpen(true)}
+            onConfigureBudget={(scope) => setBudgetModalScope(scope)}
           />
 
           <UsageChartsSection
@@ -460,6 +474,18 @@ export function UsageAnalyticsView({
           <p className="canvas-note">{t('usage.empty')}</p>
         </div>
       )}
+      {budgetModalScope ? (
+        <UsageBudgetModal
+          initialScope={budgetModalScope}
+          initialData={initialSettings}
+          autoLoad={autoLoad}
+          onClose={() => setBudgetModalScope(null)}
+          onSaved={() => {
+            if (autoLoad) void loadData();
+          }}
+          onOpenFullSettings={() => setSettingsOpen(true)}
+        />
+      ) : null}
     </div>
   );
 }

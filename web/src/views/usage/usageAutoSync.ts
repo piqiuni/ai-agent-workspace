@@ -1,6 +1,7 @@
 import { api, type UsageSyncMeta } from '../../lib/api';
 
-const AUTO_SYNC_COOLDOWN_MS = 5 * 60_000;
+export const AUTO_SYNC_STALE_MS = 2 * 60_000;
+const AUTO_SYNC_COOLDOWN_MS = 2 * 60_000;
 const AUTO_PRICING_COOLDOWN_MS = 60 * 60_000;
 const STARTUP_CHECK_DELAY_MS = 4_000;
 
@@ -25,22 +26,36 @@ export function getLocalTimeZoneQuery(): {
   return tzName ? { tzOffsetMinutes, tzName } : { tzOffsetMinutes };
 }
 
+export function shouldAutoSyncUsage(
+  syncMeta: UsageSyncMeta | null | undefined,
+  now = Date.now(),
+  options: { firstOpen?: boolean } = {},
+): boolean {
+  if (!syncMeta) return false;
+  if (syncMeta.stale || syncMeta.lastSyncedAt === null) return true;
+  if (now - syncMeta.lastSyncedAt >= AUTO_SYNC_STALE_MS) return true;
+  return Boolean(options.firstOpen);
+}
+
 /**
- * Wave 10A (#17): Debounced, deduplicated silent background sync for stale usage
- * (> 5 min) and stale remote pricing (> 24 h). Never surfaces intrusive errors.
+ * Debounced, deduplicated silent background sync for stale usage (> 2 min,
+ * marked stale, or first open) and stale remote pricing (> 24 h).
  */
 export async function maybeAutoSyncUsage(
   syncMeta: UsageSyncMeta | null | undefined,
   onUpdated?: () => void,
+  options: { firstOpen?: boolean; now?: number } = {},
 ): Promise<{ synced: boolean; pricingRefreshed: boolean }> {
   if (!syncMeta) return { synced: false, pricingRefreshed: false };
-  const now = Date.now();
+  const now = options.now ?? Date.now();
   let synced = false;
   let pricingRefreshed = false;
 
   const tasks: Promise<void>[] = [];
+  const wantsSync = shouldAutoSyncUsage(syncMeta, now, { firstOpen: options.firstOpen });
+  const cooldownElapsed = now - lastSyncAttemptAt >= AUTO_SYNC_COOLDOWN_MS;
 
-  if (syncMeta.stale && !syncInFlight && now - lastSyncAttemptAt >= AUTO_SYNC_COOLDOWN_MS) {
+  if (wantsSync && !syncInFlight && (options.firstOpen || cooldownElapsed)) {
     lastSyncAttemptAt = now;
     syncInFlight = api
       .usageSync({})

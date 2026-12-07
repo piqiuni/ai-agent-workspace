@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  ExternalLink,
   Network,
   Pause,
   Play,
@@ -12,7 +11,6 @@ import {
   api,
   ApiError,
   type AgySwarmBoardMessage,
-  type AgySwarmMember,
   type AgySwarmSnapshot,
   type AgySwarmUpdateEvent,
   type SessionSummary,
@@ -31,6 +29,7 @@ import { formatRelative } from '../../lib/format';
 import { IconButton, Spinner } from '../ui';
 import { useT } from '../../i18n/store';
 import type { MessageKey } from '../../i18n/types';
+import { SwarmWorkerRow } from './SwarmWorkerRow';
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
   void import('../../styles/components/15-agy-swarm.css');
@@ -53,21 +52,6 @@ const PLAN_STATUS_KEY: Record<string, MessageKey> = {
   done: 'swarm.plan.status.done',
   skipped: 'swarm.plan.status.skipped',
   failed: 'swarm.plan.status.failed',
-};
-
-const MEMBER_STATE_KEY: Record<AgySwarmMember['state'], MessageKey> = {
-  working: 'swarm.members.state.working',
-  waiting: 'swarm.members.state.waiting',
-  stopped: 'swarm.members.state.stopped',
-  killed: 'swarm.members.state.killed',
-  unknown: 'swarm.members.state.unknown',
-};
-
-const WORKSPACE_MODE_KEY: Record<AgySwarmMember['workspaceMode'], MessageKey> = {
-  inherit: 'swarm.members.workspace.inherit',
-  share: 'swarm.members.workspace.share',
-  branch: 'swarm.members.workspace.branch',
-  unknown: 'swarm.members.workspace.unknown',
 };
 
 const TAG_FILTERS: Array<{ id: SwarmBoardTagFilter; key: MessageKey }> = [
@@ -155,6 +139,7 @@ export function AgySwarmPanel({
   const [error, setError] = useState('');
   const [liveSync, setLiveSync] = useState(true);
   const [showPlanSummary, setShowPlanSummary] = useState(false);
+  const [expandedMembers, setExpandedMembers] = useState<Record<string, boolean>>({});
   const [agentFilter, setAgentFilter] = useState('all');
   const [tagFilter, setTagFilter] = useState<SwarmBoardTagFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -199,6 +184,7 @@ export function AgySwarmPanel({
     setTagFilter('all');
     setSearchQuery('');
     setShowPlanSummary(false);
+    setExpandedMembers({});
     if (!hostId || !conversationId) {
       setSnapshot(initialSnapshot);
       setWarning(null);
@@ -243,6 +229,21 @@ export function AgySwarmPanel({
     const nextLimit = Math.min(100, boardLimit + 50);
     setBoardLimit(nextLimit);
     void loadSnapshot({ limit: nextLimit, sinceSeq: 0, refresh: true });
+  };
+
+  const messagesByAgent = useMemo(() => {
+    const map = new Map<string, AgySwarmBoardMessage[]>();
+    for (const msg of snapshot?.board.messages ?? []) {
+      const key = msg.agent.toLowerCase();
+      const list = map.get(key) ?? [];
+      list.push(msg);
+      map.set(key, list);
+    }
+    return map;
+  }, [snapshot?.board.messages]);
+
+  const toggleMemberExpand = (name: string) => {
+    setExpandedMembers((current) => ({ ...current, [name]: !current[name] }));
   };
 
   const toggleMemberFilter = (name: string) => {
@@ -326,12 +327,18 @@ export function AgySwarmPanel({
                 <div className="swarm-overview-card__title">
                   {snapshot.plan?.title || snapshot.summary.title || t('swarm.overview.untitled')}
                 </div>
-                <div className="swarm-stat-pills">
+                <div className="swarm-stat-pills" data-testid="swarm-overview-counts">
+                  <span className="swarm-pill">
+                    {t('swarm.overview.membersTotal', { count: counts.totalMembers })}
+                  </span>
                   <span className="swarm-pill swarm-pill--working">
                     {t('swarm.overview.active', { count: counts.activeCount })}
                   </span>
                   <span className="swarm-pill swarm-pill--waiting">
                     {t('swarm.overview.waiting', { count: counts.waitingCount })}
+                  </span>
+                  <span className="swarm-pill swarm-pill--done">
+                    {t('swarm.overview.done', { count: counts.doneCount })}
                   </span>
                   {counts.stoppedCount > 0 ? (
                     <span className="swarm-pill">
@@ -343,9 +350,6 @@ export function AgySwarmPanel({
                       {t('swarm.overview.killed', { count: counts.killedCount })}
                     </span>
                   ) : null}
-                  <span className="swarm-pill">
-                    {t('swarm.overview.membersTotal', { count: counts.totalMembers })}
-                  </span>
                 </div>
 
                 {counts.planTotal > 0 ? (
@@ -418,82 +422,25 @@ export function AgySwarmPanel({
               {sortedMembers.length === 0 ? (
                 <div className="swarm-panel__empty">{t('swarm.members.empty')}</div>
               ) : (
-                <div className="swarm-members-grid">
+                <div className="swarm-workers-list" data-testid="swarm-workers-list">
                   {sortedMembers.map((member) => {
-                    const selected = agentFilter === member.name;
                     const drillSession =
                       hostId && onOpenSession
                         ? findMemberDrilldownSession(member, hostSessions, currentSessionId)
                         : null;
                     return (
-                      <div
+                      <SwarmWorkerRow
                         key={member.name}
-                        className={`swarm-member-card${selected ? ' is-selected' : ''}`}
-                        data-swarm-member={member.name}
-                        data-swarm-state={member.state}
-                      >
-                        <div className="swarm-member-card__head">
-                          <button
-                            type="button"
-                            className="swarm-member-card__name-btn"
-                            title={t('swarm.members.filterBoard', { name: member.name })}
-                            aria-pressed={selected}
-                            onClick={() => toggleMemberFilter(member.name)}
-                          >
-                            <span
-                              className={`swarm-state-dot swarm-state-dot--${member.state}`}
-                              title={t(MEMBER_STATE_KEY[member.state])}
-                              aria-label={t(MEMBER_STATE_KEY[member.state])}
-                            />
-                            <span>{member.name}</span>
-                          </button>
-                          <span
-                            className={`swarm-member-card__role${
-                              member.role === 'coordinator'
-                                ? ' swarm-member-card__role--coordinator'
-                                : ''
-                            }`}
-                          >
-                            {t(
-                              member.role === 'coordinator'
-                                ? 'swarm.members.role.coordinator'
-                                : 'swarm.members.role.worker',
-                            )}
-                          </span>
-                        </div>
-
-                        <div className="swarm-member-card__meta">
-                          <span>{t(MEMBER_STATE_KEY[member.state])}</span>
-                          {member.model ? <span>{member.model}</span> : null}
-                          <span>{t(WORKSPACE_MODE_KEY[member.workspaceMode])}</span>
-                        </div>
-
-                        {member.briefPreview ? (
-                          <p className="swarm-member-card__brief" title={member.briefPreview}>
-                            {member.briefPreview}
-                          </p>
-                        ) : null}
-
-                        <div className="swarm-member-card__foot">
-                          <span>
-                            {member.lastSeq !== null
-                              ? t('swarm.members.cursor', { seq: member.lastSeq })
-                              : '—'}
-                          </span>
-                          {drillSession && hostId && onOpenSession ? (
-                            <button
-                              type="button"
-                              className="swarm-member-card__drill"
-                              onClick={() => onOpenSession(hostId, drillSession.id)}
-                            >
-                              <ExternalLink size={10} aria-hidden="true" />
-                              <span>{t('swarm.members.openSession')}</span>
-                            </button>
-                          ) : member.lastActiveAt ? (
-                            <span>{formatRelative(member.lastActiveAt)}</span>
-                          ) : null}
-                        </div>
-                      </div>
+                        member={member}
+                        memberMessages={messagesByAgent.get(member.name.toLowerCase()) ?? []}
+                        expanded={Boolean(expandedMembers[member.name])}
+                        selectedForFilter={agentFilter === member.name}
+                        drillSession={drillSession}
+                        hostId={hostId}
+                        onToggleExpand={toggleMemberExpand}
+                        onFilterBoard={toggleMemberFilter}
+                        onOpenSession={onOpenSession}
+                      />
                     );
                   })}
                 </div>
