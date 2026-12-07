@@ -1,0 +1,250 @@
+import fs from "node:fs";
+import path from "node:path";
+import type { ProviderId } from "../contracts.js";
+import type { HostRow } from "../db.js";
+import { db, inImmediateTransaction } from "../db/core.js";
+import {
+  bindTaskWorkspaceSession,
+  ensureTaskWorkspacesSchema,
+  insertTaskWorkspaceIfMissing,
+} from "../db/taskWorkspaces.js";
+import {
+  listAllLocalPaseoSessions,
+  resolveLocalPaseoDir,
+  type LocalPaseoSessionSummary,
+} from "./localPaseoSessions.js";
+import { isWithinRootPath, nonEmptyStr, parseEpochMs } from "./localSessionUtils.js";
+
+const MAX_PASEO_WORKSPACES_JSON_BYTES = 4 * 1024 * 1024;
+const PASEO_TASK_WS_PREFIX = "paseo:";
+const SAFE_PASEO_WS_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,127}$/;
+
+export interface PaseoTaskWorkspaceSyncSummary {
+  importedTaskWorkspaces: number;
+  linkedTaskSessions: number;
+}
+
+function isArchivedField(value: unknown): boolean {
+  if (value === null || value === undefined || value === false) return false;
+  if (typeof value === "string") return value.trim().length > 0;
+  return Boolean(value);
+}
+
+function isAbsoluteHostPath(value: string): boolean {
+  return value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value) || /^\\\\[^\\]+\\[^\\]+/.test(value);
+}
+
+function folderBasename(cwd: string): string {
+  const name = cwd
+    .replace(/\\/g, "/")
+    .replace(/\/+$/, "")
+    .split("/")
+    .filter(Boolean)
+    .at(-1);
+  return (name || "Workspace").slice(0, 100);
+}
+
+function readPaseoWorkspacesJson(paseoDir: string): Record<string, unknown>[] {
+  try {
+    const rootStat = fs.lstatSync(paseoDir);
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) return [];
+    const rootReal = fs.realpathSync(paseoDir);
+    const target = path.join(paseoDir, "projects", "workspaces.json");
+    const fileStat = fs.lstatSync(target);
+    if (
+      fileStat.isSymbolicLink() ||
+      !fileStat.isFile() ||
+      fileStat.size <= 0 ||
+      fileStat.size > MAX_PASEO_WORKSPACES_JSON_BYTES
+    ) {
+      return [];
+    }
+    const realFile = fs.realpathSync(target);
+    if (!isWithinRootPath(rootReal, realFile)) return [];
+    const parsed = JSON.parse(fs.readFileSync(realFile, "utf8")) as unknown;
+    const list = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === "object" && Array.isArray((parsed as Record<string, unknown>).workspaces)
+        ? ((parsed as Record<string, unknown>).workspaces as unknown[])
+        : [];
+    return list.filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item && typeof item === "object" && !Array.isArray(item)),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function canonicalSessionIdForPaseoAgent(
+  agent: Pick<LocalPaseoSessionSummary, "agentId" | "underlyingProvider" | "underlyingSessionId">,
+): { sessionId: string; provider: ProviderId } {
+  const provider = agent.underlyingProvider;
+  if (agent.underlyingSessionId) {
+    if (provider === "agy") {
+      return { sessionId: `agy:${agent.underlyingSessionId}`, provider };
+    }
+    if (provider === "claude-code") {
+      return { sessionId: `claude:${agent.underlyingSessionId}`, provider };
+    }
+    return { sessionId: agent.underlyingSessionId, provider };
+  }
+  return { sessionId: `paseo:${agent.agentId}`, provider };
+}
+
+export function taskWorkspaceIdForPaseo(paseoWorkspaceId: string): string {
+  return `${PASEO_TASK_WS_PREFIX}${paseoWorkspaceId}`;
+}
+
+/**
+ * Strictly read-only, non-destructive synchronization from local Paseo
+ * `~/.paseo/projects/workspaces.json` and `~/.paseo/agents/*\/*.json` into
+ * Sovrel's `task_workspaces` and `task_workspace_sessions` tables.
+ *
+ * Uses deterministic `paseo:<workspaceId>` IDs with `INSERT OR IGNORE` so user
+ * edits (renames, tags, archive changes) in Sovrel are never overwritten.
+ */
+export function syncLocalPaseoTaskWorkspaces(
+  userId: string,
+  host: HostRow,
+  options: { paseoDir?: string; verifyExistsOnDisk?: boolean } = {},
+): PaseoTaskWorkspaceSyncSummary {
+  if (host.config.kind !== "local") {
+    return { importedTaskWorkspaces: 0, linkedTaskSessions: 0 };
+  }
+
+  ensureTaskWorkspacesSchema();
+  const paseoDir = resolveLocalPaseoDir(options.paseoDir);
+  const rawWorkspaces = readPaseoWorkspacesJson(paseoDir);
+  const agents = listAllLocalPaseoSessions({ paseoDir, includeArchived: true });
+  const verifyExists = options.verifyExistsOnDisk ?? false;
+
+  const isValidDir = (cwd: string | null): cwd is string => {
+    if (!cwd || cwd.length > 2048 || cwd.includes("\0") || !isAbsoluteHostPath(cwd)) return false;
+    if (!verifyExists) return true;
+    try {
+      return fs.statSync(cwd).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+
+  const agentsByPaseoWs = new Map<string, LocalPaseoSessionSummary[]>();
+  for (const agent of agents) {
+    const wsId = nonEmptyStr(agent.paseoWorkspaceId);
+    if (!wsId || !SAFE_PASEO_WS_ID_RE.test(wsId)) continue;
+    const list = agentsByPaseoWs.get(wsId) ?? [];
+    list.push(agent);
+    agentsByPaseoWs.set(wsId, list);
+  }
+
+  const runSync = (): PaseoTaskWorkspaceSyncSummary => {
+    let importedTaskWorkspaces = 0;
+    let linkedTaskSessions = 0;
+    const knownWsIds = new Set<string>();
+
+    for (const raw of rawWorkspaces) {
+      const paseoWsId = nonEmptyStr(raw.workspaceId ?? raw.id);
+      if (!paseoWsId || !SAFE_PASEO_WS_ID_RE.test(paseoWsId)) continue;
+      const cwd = nonEmptyStr(raw.cwd ?? raw.worktreeRoot ?? raw.rootPath ?? raw.path);
+      if (!isValidDir(cwd)) continue;
+
+      const mainRepoRoot = nonEmptyStr(raw.mainRepoRoot);
+      const worktreeRoot = nonEmptyStr(raw.worktreeRoot);
+      const projectCwd = mainRepoRoot && isValidDir(mainRepoRoot) ? mainRepoRoot : cwd;
+      const worktreePath =
+        worktreeRoot && isValidDir(worktreeRoot)
+          ? worktreeRoot
+          : mainRepoRoot && cwd !== projectCwd
+            ? cwd
+            : null;
+      const branchName = nonEmptyStr(raw.branch);
+      const boundAgents = agentsByPaseoWs.get(paseoWsId) ?? [];
+      const fallbackAgentTitle = boundAgents.find((entry) => entry.title?.trim())?.title ?? null;
+      const title =
+        nonEmptyStr(raw.title) ??
+        fallbackAgentTitle ??
+        nonEmptyStr(raw.displayName) ??
+        folderBasename(projectCwd);
+
+      const createdAt = parseEpochMs(raw.createdAt) ?? Date.now();
+      const updatedAt = parseEpochMs(raw.updatedAt) ?? createdAt;
+      const archived = isArchivedField(raw.archivedAt);
+      const pinned = isArchivedField(raw.pinnedAt);
+      const sovrelId = taskWorkspaceIdForPaseo(paseoWsId);
+      knownWsIds.add(paseoWsId);
+
+      const inserted = insertTaskWorkspaceIfMissing({
+        id: sovrelId,
+        userId,
+        hostId: host.id,
+        projectCwd,
+        title,
+        branchName,
+        worktreePath,
+        archived,
+        pinned,
+        createdAt,
+        updatedAt,
+      });
+      if (inserted) importedTaskWorkspaces += 1;
+
+      const orderedAgents = boundAgents
+        .slice()
+        .sort((left, right) => (left.createdAt ?? 0) - (right.createdAt ?? 0));
+      orderedAgents.forEach((agent, index) => {
+        const canonical = canonicalSessionIdForPaseoAgent(agent);
+        const bound = bindTaskWorkspaceSession(userId, sovrelId, {
+          hostId: host.id,
+          sessionId: canonical.sessionId,
+          provider: canonical.provider,
+          sortOrder: index,
+          addedAt: agent.createdAt ?? updatedAt,
+        });
+        if (bound) linkedTaskSessions += 1;
+      });
+    }
+
+    // Also synthesize task workspaces referenced only by agent JSON files.
+    for (const [paseoWsId, boundAgents] of agentsByPaseoWs.entries()) {
+      if (knownWsIds.has(paseoWsId)) continue;
+      const activeOrFirst = boundAgents.find((entry) => !entry.archived) ?? boundAgents[0];
+      if (!activeOrFirst || !isValidDir(activeOrFirst.cwd)) continue;
+      const sovrelId = taskWorkspaceIdForPaseo(paseoWsId);
+      const allArchived = boundAgents.every((entry) => entry.archived === true);
+      const createdAt = Math.min(...boundAgents.map((entry) => entry.createdAt ?? Date.now()));
+      const updatedAt = Math.max(...boundAgents.map((entry) => entry.updatedAt ?? createdAt));
+
+      const inserted = insertTaskWorkspaceIfMissing({
+        id: sovrelId,
+        userId,
+        hostId: host.id,
+        projectCwd: activeOrFirst.cwd,
+        title: activeOrFirst.title || folderBasename(activeOrFirst.cwd),
+        archived: allArchived,
+        createdAt,
+        updatedAt,
+      });
+      if (inserted) importedTaskWorkspaces += 1;
+
+      boundAgents
+        .slice()
+        .sort((left, right) => (left.createdAt ?? 0) - (right.createdAt ?? 0))
+        .forEach((agent, index) => {
+          const canonical = canonicalSessionIdForPaseoAgent(agent);
+          const bound = bindTaskWorkspaceSession(userId, sovrelId, {
+            hostId: host.id,
+            sessionId: canonical.sessionId,
+            provider: canonical.provider,
+            sortOrder: index,
+            addedAt: agent.createdAt ?? updatedAt,
+          });
+          if (bound) linkedTaskSessions += 1;
+        });
+    }
+
+    return { importedTaskWorkspaces, linkedTaskSessions };
+  };
+
+  return db.isTransaction ? runSync() : inImmediateTransaction(runSync);
+}

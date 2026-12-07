@@ -40,6 +40,7 @@ export interface LocalPaseoSessionSummary extends SessionSummary {
   underlyingProvider: ProviderId;
   underlyingSessionId: string | null;
   agentId: string;
+  paseoWorkspaceId?: string | null;
   nativeId: string;
   source: "paseo";
   ownership: "linked-readonly";
@@ -182,11 +183,13 @@ function parseAgentMetadataFile(filePath: string, fileSize: number, mtimeMs: num
   const updatedAt = parseEpochMs(data.lastActivityAt) ?? parseEpochMs(data.updatedAt) ?? createdAt;
   const archivedAt = parseEpochMs(data.archivedAt);
   const archived = archivedAt !== null || Boolean(data.archivedAt);
+  const paseoWorkspaceId = nonEmptyStr(data.workspaceId);
   const sessionId = `${PASEO_ID_PREFIX}${agentId}`;
 
   return {
     id: sessionId,
     agentId,
+    paseoWorkspaceId,
     nativeId: sessionId,
     provider,
     paseoProvider,

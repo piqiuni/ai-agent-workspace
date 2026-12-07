@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Host, ServiceInfo, SessionSummary, Workspace } from '../../lib/api';
 import {
+  reconcileWorkspaceTabsStore,
+  trustworthyLoadedHostIds,
+} from '../../lib/workspaceTabsReconcile';
+import {
   WORKSPACE_TABS_SAVE_DEBOUNCE_MS,
   activeWorkspaceTabId,
   bucketOfWorkspace,
@@ -32,6 +36,8 @@ export interface UseWorkspaceTabsOptions {
   services?: readonly ServiceInfo[];
   /** True once the initial session index response has settled. */
   sessionsLoaded?: boolean;
+  /** `${hostId}:${sessionId}` keys confirmed non-existent via on-demand fetch. */
+  confirmedMissingKeys?: ReadonlySet<string>;
   /** Dialogs and command palettes suppress global tab shortcuts. */
   modalOpen?: boolean;
   /** Ctrl+T / Alt+N need an upstream session-creation flow. */
@@ -63,6 +69,8 @@ export interface WorkspaceTabsController {
   openService: (hostId: string, serviceId: string, workspaceKey?: string | null) => void;
   select: (id: string) => void;
   close: (id?: string) => void;
+  /** Hard-remove a ghost/missing tab without adding it to recently closed history. */
+  pruneTab: (id: string) => void;
   cycle: (direction: 1 | -1) => void;
   reopen: (id?: string) => void;
   touch: (id: string) => void;
@@ -158,6 +166,23 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
       ),
     );
   }, [options.sessionsLoaded, options.sessions, workspaces]);
+
+  // Reconcile persisted tabs against discovered native sessions:
+  // 1) Losslessly remap legacy `paseo:<id>` / bare native IDs to canonical sessionIds.
+  // 2) Automatically prune ghost tabs for loaded online hosts or confirmed-missing sessions.
+  useEffect(() => {
+    if (!options.sessionsLoaded || !options.sessions) return;
+    if (pendingV1Ref.current && !userInteractedRef.current) return;
+    const loadedHostIds = trustworthyLoadedHostIds(options.hosts, options.sessions);
+    setStore((current) => {
+      const result = reconcileWorkspaceTabsStore(current, options.sessions, {
+        loadedHostIds,
+        confirmedMissingKeys: options.confirmedMissingKeys,
+        pruneUnmatchedLoaded: loadedHostIds.size > 0,
+      });
+      return result.changed ? result.store : current;
+    });
+  }, [options.sessionsLoaded, options.sessions, options.hosts, options.confirmedMissingKeys]);
 
   const latestStoreRef = useRef(store);
   latestStoreRef.current = store;
@@ -306,6 +331,36 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
       .finally(remove);
   };
 
+  const pruneTab = (id: string) => {
+    if (!id) return;
+    setStore((current) => {
+      const key = current.activeWorkspaceKey;
+      if (!key) return current;
+      const bucket = current.buckets[key];
+      if (!bucket) return current;
+      const nextTabs = bucket.tabs.filter((entry) => entry.id !== id);
+      const nextClosed = bucket.closed.filter((entry) => entry.id !== id);
+      if (nextTabs.length === bucket.tabs.length && nextClosed.length === bucket.closed.length) {
+        return current;
+      }
+      const nextActiveId =
+        bucket.activeId === id
+          ? (nextTabs.at(-1)?.id ?? null)
+          : bucket.activeId;
+      return {
+        ...current,
+        buckets: {
+          ...current.buckets,
+          [key]: {
+            tabs: nextTabs,
+            activeId: nextActiveId,
+            closed: nextClosed,
+          },
+        },
+      };
+    });
+  };
+
   const cycle = (direction: 1 | -1) => dispatchBucket({ type: 'cycle', direction });
   const reopen = (id?: string) => dispatchBucket({ type: 'reopen', id });
   const touch = (id: string) => dispatchBucket({ type: 'touch', id });
@@ -396,6 +451,7 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
     openService,
     select,
     close,
+    pruneTab,
     cycle,
     reopen,
     touch,

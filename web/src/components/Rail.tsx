@@ -35,6 +35,7 @@ import {
   resolveSessionKeyboardAction,
   type SessionContextMenuHandlers,
 } from '../lib/sessionContextMenu';
+import { buildWorkspaceContextMenuItems } from '../lib/workspaceContextMenu';
 import { PaseoHostTree } from './rail/PaseoHostTree';
 import { PaseoSearchResults } from './rail/PaseoSearchResults';
 import { EmptyState, IconButton, StatusDot } from './ui';
@@ -113,6 +114,13 @@ export interface RailProps {
   sessionContextHandlers?: SessionContextMenuHandlers;
   onNewSession: (projectId?: string | null) => void;
   onNewSessionForWorkspace?: (node: PaseoWorkspaceNode) => void;
+  onOpenProjectFolder?: (hostId: string, cwd: string) => void;
+  onCreateTaskWorkspace?: (input: {
+    hostId: string;
+    projectCwd: string;
+    projectName: string;
+    defaultWorktree?: boolean;
+  }) => void;
   onOpenWorkspace: () => void;
   onAddHost: () => void;
   onEditHost: (host: Host) => void;
@@ -157,6 +165,8 @@ export function Rail({
   sessionContextHandlers,
   onNewSession,
   onNewSessionForWorkspace,
+  onOpenProjectFolder,
+  onCreateTaskWorkspace,
   onOpenWorkspace,
   onAddHost,
   onOpenSettings,
@@ -313,13 +323,61 @@ export function Rail({
     if (!aside) return;
     const onContextMenu = (event: Event) => {
       const detail = (event as CustomEvent<ContextMenuCustomEventDetail>).detail;
-      if (!detail || detail.contextType !== 'session') return;
+      if (!detail) return;
       const targetEl =
         detail.target instanceof Element
           ? detail.target
           : detail.target instanceof Node
             ? detail.target.parentElement
             : null;
+
+      if (detail.contextType === 'project') {
+        const projectEl = targetEl?.closest('[data-context-type="project"]') ?? null;
+        const wsKey = projectEl?.getAttribute('data-workspace-key') ?? '';
+        const wsNode = hostNodes
+          .flatMap((hostNode) => [...hostNode.workspaces, ...hostNode.unmanaged])
+          .find((entry) => entry.workspaceKey === wsKey);
+        if (!wsNode) return;
+        const host = hosts.find((entry) => entry.id === wsNode.hostId);
+        const isLocal = host?.kind === 'local';
+        detail.setItems(
+          buildWorkspaceContextMenuItems({
+            archived: false,
+            canOpenFolder: Boolean(isLocal && wsNode.cwd),
+            canCreateWorktree: Boolean(isLocal && wsNode.cwd),
+            t,
+            handlers: {
+              onNewChat: () => handleNewSessionForWorkspace(wsNode),
+              onNewTaskWorkspace:
+                wsNode.cwd && onCreateTaskWorkspace
+                  ? () =>
+                      onCreateTaskWorkspace({
+                        hostId: wsNode.hostId,
+                        projectCwd: wsNode.cwd!,
+                        projectName: wsNode.name,
+                      })
+                  : undefined,
+              onOpenFolder:
+                wsNode.cwd && onOpenProjectFolder
+                  ? () => onOpenProjectFolder(wsNode.hostId, wsNode.cwd!)
+                  : undefined,
+              onCreateWorktree:
+                wsNode.cwd && onCreateTaskWorkspace
+                  ? () =>
+                      onCreateTaskWorkspace({
+                        hostId: wsNode.hostId,
+                        projectCwd: wsNode.cwd!,
+                        projectName: wsNode.name,
+                        defaultWorktree: true,
+                      })
+                  : undefined,
+            },
+          }),
+        );
+        return;
+      }
+
+      if (detail.contextType !== 'session') return;
       const match = findSessionForElement(targetEl);
       if (!match) return;
       const key = `${match.hostId}:${match.session.id}`;
@@ -342,6 +400,10 @@ export function Rail({
     aside.addEventListener(SOVREL_CONTEXT_MENU_EVENT, onContextMenu);
     return () => aside.removeEventListener(SOVREL_CONTEXT_MENU_EVENT, onContextMenu);
   }, [
+    hostNodes,
+    hosts,
+    onCreateTaskWorkspace,
+    onOpenProjectFolder,
     resolvedContextHandlers,
     selectedHostId,
     selectedSessionId,

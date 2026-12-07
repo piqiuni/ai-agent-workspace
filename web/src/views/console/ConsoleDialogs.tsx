@@ -5,6 +5,7 @@ import {
   type NewSessionResult,
   type PluginWorkflowPreset,
   type SessionSummary,
+  type TaskWorkspace,
   type User,
   type Workspace,
 } from '../../lib/api';
@@ -143,6 +144,7 @@ export interface ConsoleDialogsProps {
     sourceNativeId: string;
   }) => void;
   handleForkCreated: (hostId: string, created: SessionSummary) => void;
+  onTaskWorkspaceCreated?: (workspace: TaskWorkspace) => void;
   markIndexedSessionRead: (hostId: string, indexed: SessionSummary) => void;
   openAgent: (hostId: string, sessionId: string, workspaceKey?: string | null) => void;
   onSignedOut: () => void;
@@ -208,6 +210,7 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
     selectSession,
     selectForkSource,
     handleForkCreated,
+    onTaskWorkspaceCreated,
     markIndexedSessionRead,
     openAgent,
     onSignedOut,
@@ -523,21 +526,18 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
           label={t('console.action.forkConversation')}
           onClose={() => setForkDialog(null)}
           load={() =>
-            import('../ForkDialogs').then((module) => ({
-              default: module.ForkSessionDialog,
+            import('../../components/SessionForkDialog').then((module) => ({
+              default: module.SessionForkDialog,
             }))
           }
-          render={(ForkSessionDialog) => (
-            <ForkSessionDialog
+          render={(SessionForkDialog) => (
+            <SessionForkDialog
               source={forkDialog.source}
               sourceHostId={forkDialog.hostId}
               hosts={hosts}
               onClose={() => setForkDialog(null)}
               onCreated={handleForkCreated}
-              onOpenSource={() => {
-                const source = sourceIdentityForDialog(forkDialog.source, forkDialog.hostId);
-                if (source) selectForkSource(source);
-              }}
+              onTaskWorkspaceCreated={onTaskWorkspaceCreated}
             />
           )}
         />
@@ -564,19 +564,4 @@ export function ConsoleDialogs(props: ConsoleDialogsProps) {
       ) : null}
     </>
   );
-}
-
-function sourceIdentityForDialog(
-  source: SessionSummary,
-  hostId: string,
-): { sourceProviderId: 'codex' | 'agy'; sourceHostId: string; sourceNativeId: string } | null {
-  const providerId = source.provider;
-  if (providerId !== 'codex' && providerId !== 'agy') return null;
-  const nativeId =
-    source.nativeId ??
-    source.conversationId ??
-    (providerId === 'agy' ? source.id.replace(/^agy:/, '') : source.id);
-  return nativeId
-    ? { sourceProviderId: providerId, sourceHostId: hostId, sourceNativeId: nativeId }
-    : null;
 }

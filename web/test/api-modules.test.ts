@@ -69,6 +69,14 @@ import type {
   ProviderCapabilityDescriptor,
   RemoteEntryDescriptor,
   SessionSummary,
+  TaskWorkspace,
+  TaskWorkspaceSession,
+  TaskWorkspacesResponse,
+  TaskWorkspaceResponse,
+  CreateTaskWorkspaceInput,
+  UpdateTaskWorkspaceInput,
+  UpdateTaskWorkspaceSessionInput,
+  OpenFolderResponse,
   TurnCheckpointSummary,
   TurnCheckpointsResponse,
   TurnLinkRecord,
@@ -105,6 +113,7 @@ import { providersApi } from '../src/lib/api/providers';
 import { servicesApi } from '../src/lib/api/services';
 import { sessionsApi } from '../src/lib/api/sessions';
 import { tasksApi } from '../src/lib/api/tasks';
+import { taskWorkspacesApi } from '../src/lib/api/taskWorkspaces';
 import { terminalApi } from '../src/lib/api/terminal';
 import { usageApi } from '../src/lib/api/usage';
 import { vaultApi } from '../src/lib/api/vault';
@@ -137,6 +146,8 @@ const EXPECTED_METHODS = [
   'skills', 'skill', 'upsertSkill', 'deleteSkill',
   'services', 'serviceStatus', 'createService', 'deleteService',
   'listTasks', 'taskOperations', 'sessionFailures', 'sessionActivity', 'sessions', 'indexedSessions',
+  'taskWorkspaces', 'createTaskWorkspace', 'updateTaskWorkspace', 'deleteTaskWorkspace',
+  'updateTaskWorkspaceSession', 'openTaskWorkspaceFolder', 'openHostFolder',
   'mentionIndex', 'resolveMention', 'updateSessionState', 'agyConversations',
   'agySession', 'agySend', 'agyInterrupt', 'agySetConfig', 'getAgySwarm', 'session', 'models', 'createSession',
   'forkPreview', 'createConversationFork', 'conversationFork', 'sendMessage',
@@ -182,6 +193,7 @@ const MODULES = {
   services: servicesApi,
   sessions: sessionsApi,
   tasks: tasksApi,
+  taskWorkspaces: taskWorkspacesApi,
   terminal: terminalApi,
   usage: usageApi,
   vault: vaultApi,
@@ -297,6 +309,14 @@ test('barrel still exports the domain types', () => {
     GitCommitResponse,
     GitPushResponse,
     GitWorktreeResponse,
+    TaskWorkspace,
+    TaskWorkspaceSession,
+    TaskWorkspacesResponse,
+    TaskWorkspaceResponse,
+    CreateTaskWorkspaceInput,
+    UpdateTaskWorkspaceInput,
+    UpdateTaskWorkspaceSessionInput,
+    OpenFolderResponse,
   ];
   const surface: Surface | null = null;
   assert.equal(surface, null);
