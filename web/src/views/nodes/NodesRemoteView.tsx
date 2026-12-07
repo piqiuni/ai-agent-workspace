@@ -347,7 +347,8 @@ export function NodesRemoteView({
                     <div className="nodes-host-card__head">
                       <StatusDot
                         status={hostStatus}
-                        label={hostStatusLabel(hostStatus, t)}
+                        label=""
+                        ariaLabel={hostStatusLabel(hostStatus, t)}
                       />
                       <span
                         className="nodes-host-card__name"

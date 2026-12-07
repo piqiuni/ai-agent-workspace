@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Search, X } from 'lucide-react';
 import type { Host, LogicalProject, User } from '../lib/api';
 import { loadAttentionMuted, saveAttentionMuted } from '../lib/attention';
@@ -122,6 +122,12 @@ export function SettingsDrawer({
     const pending = consumePendingSettingsGroup();
     return pending ?? (isSettingsGroupId(initialGroup) ? initialGroup : DEFAULT_SETTINGS_GROUP);
   });
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, [group]);
   const [searchQuery, setSearchQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -429,7 +435,11 @@ export function SettingsDrawer({
             onSelect={setGroup}
             scalePercent={uiScalePercent(uiFontSize)}
           />
-          <div className="settings-scroll settings-page-scroll">
+          <div
+            ref={scrollContainerRef}
+            className="settings-scroll settings-page-scroll"
+            data-testid="settings-page-scroll"
+          >
             <div className="settings-page-content">
               <header className="settings-page-intro" data-testid="settings-page-intro">
                 <h1 className="settings-page-intro__title">{t(groupDefinition.labelKey)}</h1>

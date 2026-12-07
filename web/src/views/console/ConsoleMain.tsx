@@ -23,6 +23,7 @@ import type { DraftSessionState } from '../../lib/draftSession';
 import type {
   ClaudeTerminalReadiness,
 } from '../../lib/claudeTerminalReadiness';
+import { resolveAgyConversationId, resolveEffectiveSessionProvider } from '../../lib/sessionStream';
 import type { TerminalDraftHandoff } from '../../lib/terminalHandoff';
 import { TranscriptStore, type TurnView } from '../../lib/transcriptStore';
 import type { WorkspaceTab, WorkspaceTabKind } from '../../lib/workspaceTabs';
@@ -130,74 +131,24 @@ export interface ConsoleMainProps {
 export function ConsoleMain(props: ConsoleMainProps) {
   const { t } = useT();
   const {
-    activeTab,
-    activeTabKind,
-    currentService,
-    hosts,
-    visibleHosts,
-    hostsLoading,
-    hostsLoadError,
-    loadHosts,
-    localSetupBusy,
-    setUpLocalHost,
-    logicalProjects,
-    scopeHostName,
-    visibleSessionCount,
-    cliProbe,
-    recentSessions = [],
-    onSelectSession,
-    checkCli,
-    openNewSession,
-    openProjectImport,
-    setHostDialog,
-    closeTab,
-    selectedHostId,
-    selectedSessionId,
-    session,
-    selectedHost,
-    selectedClaude,
-    provider,
-    sessionLoading,
-    hasServerOlder = false,
-    loadingOlderHistory = false,
-    onLoadServerHistory,
-    structure,
-    store,
-    approvals,
-    approvalBusyId,
-    decideApproval,
-    showActivity,
-    openLocalFile,
-    openMedia,
-    swarmSnapshot = null,
-    onOpenSwarm,
-    acpUsage,
-    acpConfigOptions,
-    acpConfigBusy,
-    updateAcpConfig,
-    claudeReadiness,
-    claudeWorkspaceBusy,
-    claudeWorkspaceError,
-    openClaudeTerminal,
-    onOpenHostSettings,
-    prepareClaudeWorkspace,
-    activeTurnId,
-    onNativeTerminalHandoff,
-    terminalHandoff,
-    onHandoffPasted,
-    continueReadonlyBusy = false,
-    continueReadonlyError = '',
-    onContinueReadonlyInSovrel,
-    draftSession = null,
-    workspaces = [],
-    onChangeDraft,
-    onDraftSessionCreated,
-    onOpenHostTerminal,
-    onSessionRechecked,
-    onForkConversation,
-    missingTabNotice = null,
-    onDismissMissingTab,
-    onHandoffComplete,
+    activeTab, activeTabKind, currentService, hosts, visibleHosts,
+    hostsLoading, hostsLoadError, loadHosts, localSetupBusy, setUpLocalHost,
+    logicalProjects, scopeHostName, visibleSessionCount, cliProbe,
+    recentSessions = [], onSelectSession, checkCli, openNewSession,
+    openProjectImport, setHostDialog, closeTab, selectedHostId, selectedSessionId,
+    session, selectedHost, selectedClaude, provider, sessionLoading,
+    hasServerOlder = false, loadingOlderHistory = false, onLoadServerHistory,
+    structure, store, approvals, approvalBusyId, decideApproval, showActivity,
+    openLocalFile, openMedia, swarmSnapshot = null, onOpenSwarm, acpUsage,
+    acpConfigOptions, acpConfigBusy, updateAcpConfig, claudeReadiness,
+    claudeWorkspaceBusy, claudeWorkspaceError, openClaudeTerminal,
+    onOpenHostSettings, prepareClaudeWorkspace, activeTurnId,
+    onNativeTerminalHandoff, terminalHandoff, onHandoffPasted,
+    continueReadonlyBusy = false, continueReadonlyError = '',
+    onContinueReadonlyInSovrel, draftSession = null, workspaces = [],
+    onChangeDraft, onDraftSessionCreated, onOpenHostTerminal,
+    onSessionRechecked, onForkConversation, missingTabNotice = null,
+    onDismissMissingTab, onHandoffComplete,
   } = props;
 
   const handleApprovalDecision = useCallback(
@@ -260,6 +211,11 @@ export function ConsoleMain(props: ConsoleMainProps) {
       : session;
 
   const running = effectiveSession?.status === 'running';
+  const effectiveProvider = resolveEffectiveSessionProvider({
+    sessionId: selectedSessionId, session: effectiveSession, provider, selectedClaude,
+  });
+  const effectiveClaude = effectiveProvider === 'claude-code';
+  const agyConversationId = resolveAgyConversationId(selectedSessionId, effectiveSession, effectiveProvider);
   const interactionMode = sessionInteractionMode(selectedSessionId, effectiveSession);
   const readonlyMirror = interactionMode === 'paseo-mirror';
   const externalBusy = interactionMode === 'external-busy';
@@ -533,7 +489,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
               sessionId={selectedSessionId}
               cwd={session?.cwd ?? null}
               hostKind={selectedHost?.kind ?? null}
-              provider={selectedClaude ? 'claude-code' : provider === 'agy' ? 'agy' : 'codex'}
+              provider={effectiveProvider}
               handoff={
                 terminalHandoff?.hostId === selectedHostId &&
                 terminalHandoff.sessionId === selectedSessionId
@@ -562,7 +518,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
             currentSessionId={selectedSessionId}
             onSelectLink={(link) => onSelectSession?.(link.hostId, link.sessionId)}
           />
-          {showActivity && !selectedClaude && !readonlyMirror ? (
+          {showActivity && !effectiveClaude && !readonlyMirror ? (
             <LazyPanel
               key="codex-observer"
               cacheKey="codex-observer"
@@ -576,7 +532,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
                 <CodexObserverPanel
                   hostId={selectedHostId ?? ''}
                   threadId={selectedSessionId ?? ''}
-                  enabled={provider === 'codex'}
+                  enabled={effectiveProvider === 'codex'}
                 />
               )}
             />
@@ -588,7 +544,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
             approvals={approvals}
             approvalBusyId={approvalBusyId}
             onApprovalDecision={handleApprovalDecision}
-            showActivity={showActivity && !selectedClaude && !readonlyMirror}
+            showActivity={showActivity && !effectiveClaude && !readonlyMirror}
             onOpenFile={openLocalFile}
             onOpenMedia={openMedia}
             onOpenSwarm={onOpenSwarm}
@@ -601,7 +557,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
         </>
       )}
 
-      {provider === 'agy' &&
+      {effectiveProvider === 'agy' &&
         activeTabKind === 'agent' &&
         onOpenSwarm &&
         (swarmSnapshot || session?.swarmSummary) ? (
@@ -618,9 +574,9 @@ export function ConsoleMain(props: ConsoleMainProps) {
           className="acp-usage"
           role="status"
           aria-label={
-            provider === 'agy'
+            effectiveProvider === 'agy'
               ? t('console.acp.status')
-              : provider === 'claude-code'
+              : effectiveProvider === 'claude-code'
                 ? t('console.acp.claudeStatus')
                 : t('console.acp.codexStatus')
           }
@@ -642,7 +598,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
                 })}
               </span>
             ) : null}
-            {provider === 'agy'
+            {effectiveProvider === 'agy'
               ? acpConfigOptions
                   .filter(
                     (option) =>
@@ -701,7 +657,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
               hostId={selectedHostId}
               sessionId={selectedSessionId}
               cwd={effectiveSession?.cwd ?? null}
-              provider={selectedClaude ? 'claude-code' : provider === 'agy' ? 'agy' : 'codex'}
+              provider={effectiveProvider}
               latestTurnId={activeTurnId ?? structure.at(-1)?.id ?? null}
               onClose={() => setCheckpointsOpen(false)}
             />
@@ -732,7 +688,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
           rechecking={recheckingExternalBusy}
           onRecheck={() => void handleRecheckExternalBusy()}
         />
-      ) : selectedClaude && claudeResumeMode === 'pty-only' && activeTabKind === 'agent' ? (
+      ) : effectiveClaude && claudeResumeMode === 'pty-only' && activeTabKind === 'agent' ? (
         <LazyPanel
           key="claude-notice"
           cacheKey="claude-notice"
@@ -760,12 +716,8 @@ export function ConsoleMain(props: ConsoleMainProps) {
         <Composer
           hostId={selectedHostId}
           sessionId={selectedSessionId}
-          provider={selectedClaude ? 'claude-code' : provider === 'agy' ? 'agy' : 'codex'}
-          agyConversationId={
-            selectedSessionId.startsWith('agy:')
-              ? selectedSessionId.slice(4)
-              : null
-          }
+          provider={effectiveProvider}
+          agyConversationId={agyConversationId}
           running={running}
           activeTurnId={activeTurnId}
           sessionModel={effectiveSession?.model ?? null}

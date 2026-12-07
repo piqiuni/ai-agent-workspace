@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
-import type { SessionSummary } from '../../lib/api';
+import type { ProviderId, SessionSummary } from '../../lib/api';
 import { attachActivityOpen } from '../../lib/activityOpen';
 import { desktopBridge } from '../../lib/desktop';
+import { sessionProviderFor } from '../../lib/sessionStream';
 import type { WorkspaceTab } from '../../lib/workspaceTabs';
 
 export interface ConsoleActiveTabSyncOptions {
@@ -15,6 +16,7 @@ export interface ConsoleActiveTabSyncOptions {
   setSelectedHostId: (hostId: string | null) => void;
   setSelectedSessionId: (sessionId: string | null) => void;
   setSession: (session: SessionSummary | null) => void;
+  setProvider?: (provider: ProviderId) => void;
   setArtifactOpen: (open: boolean) => void;
   setDrawerOpen: (open: boolean) => void;
   setInboxOpen: (open: boolean) => void;
@@ -35,6 +37,7 @@ export function useConsoleActiveTabSync({
   setSelectedHostId,
   setSelectedSessionId,
   setSession,
+  setProvider,
   setArtifactOpen,
   setDrawerOpen,
   setInboxOpen,
@@ -94,9 +97,10 @@ export function useConsoleActiveTabSync({
       tabSessionsByHost.get(activeTab.hostId)?.find(
         (entry) => entry.id === activeTab.sessionId,
       ) ?? null;
+    setProvider?.(sessionProviderFor(activeTab.sessionId, indexed));
     setSelectedHostId(activeTab.hostId);
     setSelectedSessionId(activeTab.sessionId);
-    if (indexed) setSession(indexed);
+    setSession(indexed);
   }, [
     activeTab,
     activeTabKind,

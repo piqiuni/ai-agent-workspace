@@ -12,6 +12,11 @@ import type {
 } from '../../lib/api';
 import type { InspectorMode } from '../../components/WorkspaceHeader';
 import type { TerminalDraftHandoff } from '../../lib/terminalHandoff';
+import {
+  resolveAgyConversationId,
+  resolveEffectiveSessionProvider,
+  sessionProviderFor,
+} from '../../lib/sessionStream';
 import { sessionKey } from './sessionEvents';
 
 export function inferSessionProvider(sessionId: string): ProviderId {
@@ -162,7 +167,7 @@ export function useConsoleSelection({
   ) => void;
   setForkDialog: (dialog: ForkDialog) => void;
 }): ConsoleSelection {
-  const [provider, setProvider] = useState<'codex' | 'agy' | 'claude-code'>(
+  const [providerState, setProvider] = useState<'codex' | 'agy' | 'claude-code'>(
     'codex',
   );
   const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
@@ -171,9 +176,6 @@ export function useConsoleSelection({
   );
   const [session, setSession] = useState<SessionSummary | null>(null);
 
-  const selectedAgyId =
-    selectedSessionId?.startsWith('agy:') ? selectedSessionId.slice(4) : null;
-  const selectedClaude = selectedSessionId?.startsWith('claude:') ?? false;
   const selectedIndexedSession = useMemo(
     () =>
       selectedHostId && selectedSessionId
@@ -183,6 +185,21 @@ export function useConsoleSelection({
         : null,
     [selectedHostId, selectedSessionId, tabSessionsByHost],
   );
+  const activeSessionMeta =
+    session && session.id === selectedSessionId ? session : selectedIndexedSession;
+  const provider: ProviderId = selectedSessionId
+    ? resolveEffectiveSessionProvider({
+        sessionId: selectedSessionId,
+        session: activeSessionMeta,
+        provider: providerState,
+      })
+    : providerState;
+  const selectedAgyId = resolveAgyConversationId(
+    selectedSessionId,
+    activeSessionMeta,
+    provider,
+  );
+  const selectedClaude = provider === 'claude-code';
   const selectedForkOrigin =
     selectedIndexedSession?.forkOrigin ?? session?.forkOrigin ?? null;
 
@@ -227,13 +244,14 @@ export function useConsoleSelection({
   };
 
   const handleForkCreated = (hostId: string, created: SessionSummary) => {
+    const resolvedProvider = sessionProviderFor(created.id, created);
     const indexed: SessionSummary = {
       ...created,
       hostId,
-      provider: created.provider ?? 'codex',
-      nativeId: created.nativeId ?? created.id.replace(/^agy:/, ''),
+      provider: resolvedProvider,
+      nativeId: created.nativeId ?? created.id.replace(/^(?:agy:|claude:)/, ''),
     };
-    setProvider(indexed.provider === 'agy' ? 'agy' : 'codex');
+    setProvider(resolvedProvider);
     setHostFilter(hostId);
     setSelectedHostId(hostId);
     setSelectedSessionId(indexed.id);

@@ -19,6 +19,7 @@ import {
   composerInterruptAllowed, composerSendAllowed, composerSendBlockReason,
   nativeSlashBlockReason, nativeTerminalHandoff,
 } from '../lib/providerCapability';
+import { resolveAgyConversationId, resolveEffectiveSessionProvider } from '../lib/sessionStream';
 import { insertPromptTemplateIntoDraft, usePluginEcosystem, type ContributedPromptTemplate } from '../lib/pluginContributions';
 import { mergeVoiceTranscriptIntoDraft } from '../lib/voicePtt';
 import { useT } from '../i18n/store';
@@ -81,8 +82,13 @@ export function Composer({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
+  const currentProvider: ProviderId = resolveEffectiveSessionProvider({ sessionId, provider });
+  const resolvedAgyId = agyConversationId ?? resolveAgyConversationId(sessionId, null, currentProvider);
+  const isAgy = currentProvider === 'agy';
+  const isClaude = currentProvider === 'claude-code';
+  const providerDisplayName = isAgy ? 'AGY' : isClaude ? 'Claude' : 'Codex';
   const capability =
-    providerCapability?.hostId === hostId && providerCapability.provider === provider
+    providerCapability?.hostId === hostId && providerCapability.provider === currentProvider
       ? providerCapability
       : null;
   const hasSession = !!hostId && !!sessionId;
@@ -99,12 +105,12 @@ export function Composer({
       ? slashBlockReason
       : '';
   const pendingKey = hostId && sessionId ? `codex.pending.${hostId}:${sessionId}` : '';
-  const isAgy = provider === 'agy' && Boolean(agyConversationId);
-  const isClaude = provider === 'claude-code';
-  const currentProvider: ProviderId = isAgy ? 'agy' : isClaude ? 'claude-code' : 'codex';
-  const providerDisplayName = isAgy ? 'AGY' : isClaude ? 'Claude' : 'Codex';
-  const [targetProvider, setTargetProvider] = useState<ProviderId>(currentProvider);
-  useEffect(() => { setTargetProvider(currentProvider); }, [hostId, sessionId, currentProvider]);
+  const providerSyncKey = `${hostId ?? ''}:${sessionId ?? ''}:${currentProvider}`;
+  const [handoffOverride, setHandoffOverride] = useState<{ key: string; provider: ProviderId } | null>(null);
+  const targetProvider: ProviderId =
+    handoffOverride?.key === providerSyncKey ? handoffOverride.provider : currentProvider;
+  const setTargetProvider = (next: ProviderId) =>
+    setHandoffOverride(next === currentProvider ? null : { key: providerSyncKey, provider: next });
   const isCrossAgentHandoff = hasSession && targetProvider !== currentProvider;
 
   const persistText = (next: string) => {
@@ -180,27 +186,14 @@ export function Composer({
   }, [text]);
 
   useEffect(() => {
-    if (!hostId || !provider) {
-      setProviderCapability(null);
-      return;
-    }
+    if (!hostId || !sessionId) { setProviderCapability(null); return; }
     setProviderCapability(null);
     let active = true;
-    void api
-      .providerCapabilities(hostId)
-      .then((result) => {
-        if (!active) return;
-        setProviderCapability(
-          result.providers.find((entry) => entry.provider === provider) ?? null,
-        );
-      })
-      .catch(() => {
-        if (active) setProviderCapability(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [hostId, provider]);
+    void api.providerCapabilities(hostId).then((result) => {
+      if (active) setProviderCapability(result.providers.find((entry) => entry.provider === currentProvider) ?? null);
+    }).catch(() => { if (active) setProviderCapability(null); });
+    return () => { active = false; };
+  }, [hostId, sessionId, currentProvider]);
 
   const resetDraft = () => {
     textRef.current = '';
@@ -230,8 +223,8 @@ export function Composer({
       onHandoffComplete?.(handoff);
       return { ok: true, mode: 'start' };
     }
-    if (isAgy && agyConversationId) {
-      await api.agySend(hostId, agyConversationId, message.text, {
+    if (isAgy && resolvedAgyId) {
+      await api.agySend(hostId, resolvedAgyId, message.text, {
         model: menus.modelOverride || undefined,
         effort: menus.effortOverride || undefined,
         mode: menus.agyMode || undefined,
@@ -330,7 +323,7 @@ export function Composer({
     setBusy(true);
     setError('');
     try {
-      if (isAgy && agyConversationId) await api.agyInterrupt(hostId, agyConversationId);
+      if (isAgy && resolvedAgyId) await api.agyInterrupt(hostId, resolvedAgyId);
       else await api.interrupt(hostId, sessionId, activeTurnId ?? undefined);
       setConfirmInterrupt(false);
     } catch (cause) {
@@ -490,7 +483,7 @@ export function Composer({
 
       <ComposerPickers pickers={pickers} cwd={cwd} />
       <PromptTemplatesPopover
-        templates={activeTemplates} provider={provider} open={templatesOpen}
+        templates={activeTemplates} provider={currentProvider} open={templatesOpen}
         onClose={() => setTemplatesOpen(false)}
         onInsertDraft={(prompt) => { persistText(insertPromptTemplateIntoDraft(textRef.current, prompt)); inputRef.current?.focus(); }}
       />
@@ -523,9 +516,9 @@ export function Composer({
               ? t('composer.placeholder.noSession')
               : disabled
                 ? sendBlockReason ?? t('composer.placeholder.unavailable')
-                : isAgy
+                : targetProvider === 'agy'
                   ? t('composer.placeholder.agy')
-                  : isClaude
+                  : targetProvider === 'claude-code'
                     ? t('composer.placeholder.claude')
                     : t('composer.placeholder.codex')
           }
@@ -568,7 +561,7 @@ export function Composer({
           />
           <PromptTemplatesTrigger
             templates={activeTemplates}
-            provider={provider}
+            provider={currentProvider}
             disabled={disabled}
             open={templatesOpen}
             onToggle={() => { menus.closeMenu(); pickers.closePickers(); setTemplatesOpen((v) => !v); }}

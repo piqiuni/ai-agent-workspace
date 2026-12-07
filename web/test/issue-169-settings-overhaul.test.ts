@@ -334,6 +334,7 @@ test('#25: dedicated shortcuts group supports recording, conflict detection, per
     }),
   );
 
+  assert.match(drawerHtml, /data-testid="settings-page-scroll"/);
   assert.match(drawerHtml, /data-testid="settings-page-intro"/);
   assert.match(drawerHtml, /data-testid="shortcuts-settings-panel"/);
   assert.match(drawerHtml, /data-testid="shortcuts-search-input"/);
@@ -401,4 +402,17 @@ test('#22 & #26: 53-settings-overhaul.css enforces semantic tokens, zero literal
   // Verify layout measurements: 220px sidebar & 840px content max-width
   assert.match(clean, /grid-template-columns:\s*220px\s+minmax\(0,\s*1fr\)/);
   assert.match(clean, /max-width:\s*840px/);
+
+  // Wave 16 visual polish: segmented controls keep single-line Chinese labels & allow group wrapping
+  assert.match(clean, /\.project-rule-row \.segmented\s*\{[^}]*flex-wrap:\s*wrap/);
+  assert.match(clean, /\.project-rule-row \.segment\s*\{[^}]*flex-shrink:\s*0[^}]*white-space:\s*nowrap/);
+  assert.match(clean, /\.settings-page \.settings-pref-row \.segment\s*\{[^}]*flex-shrink:\s*0[^}]*white-space:\s*nowrap/);
+
+  // Wave 16 visual polish: SettingsDrawer resets right-hand scroll container to top on group switch
+  const drawerSrc = fs.readFileSync(
+    path.resolve(here, '../src/views/SettingsDrawer.tsx'),
+    'utf8',
+  );
+  assert.match(drawerSrc, /scrollContainerRef\.current\.scrollTop\s*=\s*0/);
+  assert.match(drawerSrc, /ref=\{scrollContainerRef\}/);
 });
