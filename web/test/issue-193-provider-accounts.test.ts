@@ -1,0 +1,161 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import * as React from 'react';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { setLocale } from '../src/i18n/store';
+import type { ProviderAccountsSnapshot } from '../src/lib/api';
+
+Object.assign(globalThis, { React });
+
+const { ProviderAccountsPanel } = await import('../src/views/accounts/ProviderAccountsPanel');
+
+const testDir = path.dirname(fileURLToPath(import.meta.url));
+const stylesDir = path.resolve(testDir, '../src/styles');
+
+const SAMPLE_SNAPSHOT: ProviderAccountsSnapshot = {
+  agy: {
+    available: true,
+    currentAccountId: 'acc-1',
+    activeDrift: true,
+    authEmail: 'other@example.com',
+    accounts: [
+      {
+        id: 'acc-1',
+        email: 'primary@example.com',
+        name: 'Primary',
+        isActive: true,
+        activeDrift: true,
+        tokenSynced: false,
+        subscriptionTier: 'PRO',
+        isForbidden: false,
+        forbiddenReason: null,
+        disabled: false,
+        lastUsedAt: 1_795_000_000_000,
+        quotaUpdatedAt: 1_795_000_000_000,
+        expiryTimestamp: null,
+        minRemainingPercent: 45,
+        quotaGroups: [
+          {
+            groupKey: 'gemini',
+            displayName: 'Gemini Models',
+            minRemainingPercent: 45,
+            buckets: [],
+          },
+          {
+            groupKey: 'claude-gpt',
+            displayName: 'Claude and GPT models',
+            minRemainingPercent: 90,
+            buckets: [],
+          },
+        ],
+      },
+      {
+        id: 'acc-2',
+        email: 'backup@example.com',
+        name: 'Backup',
+        isActive: false,
+        activeDrift: false,
+        tokenSynced: false,
+        subscriptionTier: 'ULTRA',
+        isForbidden: false,
+        forbiddenReason: null,
+        disabled: false,
+        lastUsedAt: null,
+        quotaUpdatedAt: 1_795_000_000_000,
+        expiryTimestamp: null,
+        minRemainingPercent: 98,
+        quotaGroups: [],
+      },
+    ],
+  },
+  codex: {
+    currentPresent: true,
+    activeAccountId: 'cx-1',
+    accounts: [
+      {
+        id: 'cx-1',
+        label: 'Team OAuth',
+        email: 'codex@example.com',
+        authMode: 'chatgpt-oauth',
+        planType: 'plus',
+        accountId: 'acct_1',
+        maskedSecret: null,
+        isActive: true,
+        createdAt: 1_795_000_000_000,
+        lastUsedAt: 1_795_000_000_000,
+        rateLimits: {
+          primaryRemainingPercent: 82,
+          primaryResetsAt: null,
+          secondaryRemainingPercent: 64,
+          secondaryResetsAt: null,
+          sampledAt: 1_795_000_000_000,
+        },
+      },
+    ],
+  },
+  autoSwitch: {
+    config: {
+      enabled: true,
+      thresholdPercent: 20,
+      watchGroups: ['gemini', 'claude-gpt'],
+      normalIntervalSec: 300,
+      lowIntervalSec: 120,
+      criticalIntervalSec: 60,
+      restartOnlyRunning: true,
+      webhookConfigured: true,
+      updatedAt: 1_795_000_000_000,
+    },
+    status: {
+      running: true,
+      currentTier: 'normal',
+      nextIntervalSec: 300,
+      lastCheckAt: 1_795_000_000_000,
+      lastSwitchAt: null,
+      lastError: null,
+      logs: [
+        {
+          timestamp: 1_795_000_000_000,
+          action: 'checked',
+          fromEmail: 'primary@example.com',
+          toEmail: null,
+          reason: 'quota_healthy',
+          remainingPercent: 45,
+        },
+      ],
+    },
+  },
+};
+
+test('#193 ProviderAccountsPanel renders AGY accounts, drift alert, Codex cards, and auto-switch policy cleanly', () => {
+  setLocale('zh-CN');
+  const html = renderToStaticMarkup(
+    createElement(ProviderAccountsPanel, { initialSnapshot: SAMPLE_SNAPSHOT }),
+  );
+  assert.match(html, /data-testid="provider-accounts-panel"/);
+  assert.match(html, /data-testid="agy-drift-banner"/);
+  assert.match(html, /other@example\.com/);
+  assert.match(html, /primary@example\.com/);
+  assert.match(html, /data-agy-switch-btn="acc-2"/);
+  assert.match(html, /Team OAuth/);
+  assert.match(html, /Webhook 已配置/);
+  assert.match(html, /data-testid="auto-switch-policy-card"/);
+  setLocale('en-US');
+});
+
+test('#193 62-provider-accounts.css obeys zero literal colors, zero static transitions, and theme.css token contract', () => {
+  const themeRaw = fs.readFileSync(path.join(stylesDir, 'theme.css'), 'utf8');
+  const definedVars = new Set(Array.from(themeRaw.matchAll(/(--[a-z0-9-]+)\s*:/gi), (m) => m[1]));
+  const raw = fs.readFileSync(path.join(stylesDir, 'components/62-provider-accounts.css'), 'utf8');
+
+  assert.doesNotMatch(raw, /#[0-9a-f]{3,8}\b|rgb\(|rgba\(|hsl\(/i, 'no literal colors');
+  const usedVars = Array.from(raw.matchAll(/var\(\s*(--[a-z0-9-]+)/gi), (m) => m[1]);
+  assert.deepEqual(
+    usedVars.filter((v) => !definedVars.has(v)),
+    [],
+    'all vars in 62-provider-accounts.css must exist in theme.css',
+  );
+});

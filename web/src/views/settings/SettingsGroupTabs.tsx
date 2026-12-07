@@ -7,6 +7,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   UserRound,
+  Users,
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
@@ -17,6 +18,7 @@ import '../../i18n/accountCatalogs';
 
 const GROUP_ICONS: Record<SettingsGroupId, LucideIcon> = {
   hosts: Server,
+  'provider-accounts': Users,
   projects: FolderKanban,
   'mcp-skills': Blocks,
   general: SlidersHorizontal,
