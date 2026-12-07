@@ -194,10 +194,9 @@ test('#12 & #3: SessionUsageMetrics and Transcript TurnFooterMeta show context, 
   const metricsHtml = renderToStaticMarkup(
     createElement(SessionUsageMetrics, { usage: parsed }),
   );
-  assert.match(metricsHtml, /上下文 164,554 \/ 272,000/);
+  assert.match(metricsHtml, /上下文 165K \/ 272K/);
   assert.match(metricsHtml, /7 步/);
-  assert.match(metricsHtml, /输入 164,554 tok/);
-  assert.match(metricsHtml, /输出 2,340 tok/);
+  assert.match(metricsHtml, /最近输出 2\.3K/);
   assert.match(metricsHtml, /缓存 94\.2%/);
   assert.match(metricsHtml, /62\.4 tok\/s/);
   assert.match(metricsHtml, /37\.5s/);
@@ -246,7 +245,8 @@ test('#12 & #3: SessionUsageMetrics and Transcript TurnFooterMeta show context, 
     }),
   );
   assert.match(transcriptHtml, /data-turn-meta="turn-1"/);
-  assert.match(transcriptHtml, /输入 164,554 tok/);
+  assert.match(transcriptHtml, /data-turn-action="copy"/);
+  assert.match(transcriptHtml, /data-turn-action="fork"/);
   assert.match(transcriptHtml, /2,340 tok/);
   assert.match(transcriptHtml, /缓存 94\.2%/);
   assert.match(transcriptHtml, /62\.4 tok\/s/);

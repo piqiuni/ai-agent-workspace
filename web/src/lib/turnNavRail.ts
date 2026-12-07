@@ -19,6 +19,59 @@ export interface TurnViewportRect {
   bottom: number;
 }
 
+export const TURN_NAV_MAX_VISIBLE = 20;
+
+export interface TurnNavWindow {
+  items: TurnNavNode[];
+  startIndex: number;
+  endIndex: number;
+  hasBefore: boolean;
+  hasAfter: boolean;
+  hiddenBefore: number;
+  hiddenAfter: number;
+  total: number;
+}
+
+/**
+ * Keep the floating turn navigator compact on long (50-600+ turn) sessions by
+ * centering a sliding window of at most `maxVisible` (default 20) ticks around
+ * the active viewport turn.
+ */
+export function computeTurnNavWindow(
+  nodes: readonly TurnNavNode[],
+  activeIndex: number,
+  maxVisible = TURN_NAV_MAX_VISIBLE,
+): TurnNavWindow {
+  const total = nodes.length;
+  const cap = Math.max(1, Math.trunc(maxVisible));
+  if (total <= cap) {
+    return {
+      items: [...nodes],
+      startIndex: 0,
+      endIndex: total,
+      hasBefore: false,
+      hasAfter: false,
+      hiddenBefore: 0,
+      hiddenAfter: 0,
+      total,
+    };
+  }
+  const clampedActive = Math.max(0, Math.min(total - 1, Math.trunc(activeIndex)));
+  const half = Math.floor(cap / 2);
+  const startIndex = Math.max(0, Math.min(total - cap, clampedActive - half));
+  const endIndex = startIndex + cap;
+  return {
+    items: nodes.slice(startIndex, endIndex),
+    startIndex,
+    endIndex,
+    hasBefore: startIndex > 0,
+    hasAfter: endIndex < total,
+    hiddenBefore: startIndex,
+    hiddenAfter: Math.max(0, total - endIndex),
+    total,
+  };
+}
+
 const PREVIEW_MAX_CHARS = 140;
 
 export function sanitizeTurnPreview(raw: string): string {

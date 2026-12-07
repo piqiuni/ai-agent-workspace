@@ -59,7 +59,9 @@ export interface WorkspaceSessionTabBarProps {
   onCloseOthers?: (keepId: string) => void;
   onSelectWorkspaceSession: (hostId: string, sessionId: string) => void;
   onNewSession: () => void;
-  onOpenTerminal: () => void;
+  /** @deprecated Moved to WorkspaceHeader inspector toolbar to avoid duplicate action rows. */
+  onOpenTerminal?: () => void;
+  /** @deprecated Moved to WorkspaceHeader inspector toolbar to avoid duplicate action rows. */
   onOpenServices?: () => void;
   onSplitTab?: (tabId: string) => void;
   onLoadArchived?: () => void;
@@ -123,7 +125,7 @@ export function filterWorkspacePickerSessions(
  * Manages all open tabs scoped to the currently selected workspace, paired with:
  * - `+` new chat in current workspace
  * - "Workspace chats" searchable dropdown listing all historical sessions in the workspace
- * - Seamless Split / Terminal / Service Preview quick actions.
+ * Panel tools (Split / Terminal / Services) live solely in WorkspaceHeader to avoid duplicate rows.
  */
 export function WorkspaceSessionTabBar({
   workspaceName,
@@ -144,8 +146,6 @@ export function WorkspaceSessionTabBar({
   onCloseOthers,
   onSelectWorkspaceSession,
   onNewSession,
-  onOpenTerminal,
-  onOpenServices,
   onSplitTab,
   onLoadArchived,
   sessionContextHandlers,
@@ -163,16 +163,6 @@ export function WorkspaceSessionTabBar({
   const pickerSearchRef = useRef<HTMLInputElement | null>(null);
 
   const active = items.find((item) => item.id === activeId) ?? null;
-  const hasTerminalTarget = items.some((item) => item.kind !== 'service' && !item.dormant);
-  const canSplitActive = Boolean(
-    onSplitTab &&
-      active &&
-      (active.kind === 'agent' || active.kind === 'terminal') &&
-      !active.dormant,
-  );
-  const terminalLabel = hasTerminalTarget
-    ? t('common.action.openTerminal')
-    : t('common.action.openTerminalEmpty');
 
   useEffect(() => {
     const nav = navRef.current;
@@ -703,29 +693,6 @@ export function WorkspaceSessionTabBar({
           onClick={onNewSession}
         />
         {sessionsPicker}
-        {onSplitTab ? (
-          <IconButton
-            icon={Columns2}
-            label={t('workspace.mode.splitActive')}
-            disabled={!canSplitActive}
-            onClick={() => {
-              if (active) onSplitTab(active.id);
-            }}
-          />
-        ) : null}
-        <IconButton
-          icon={TerminalSquare}
-          label={terminalLabel}
-          disabled={!hasTerminalTarget}
-          onClick={onOpenTerminal}
-        />
-        {onOpenServices ? (
-          <IconButton
-            icon={Globe}
-            label={t('workspace.mode.openServices')}
-            onClick={onOpenServices}
-          />
-        ) : null}
       </div>
     </nav>
   );

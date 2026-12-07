@@ -1,4 +1,4 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import { Folder, FolderInput, History, Monitor } from 'lucide-react';
 import {
   api,
@@ -120,6 +120,7 @@ export interface ConsoleMainProps {
   onDraftSessionCreated?: (hostId: string, session: SessionSummary) => void;
   onOpenHostTerminal?: (host: Host) => void;
   onSessionRechecked?: (hostId: string, session: SessionSummary) => void;
+  onForkConversation?: (turnId?: string) => void;
 }
 
 export function ConsoleMain(props: ConsoleMainProps) {
@@ -189,7 +190,15 @@ export function ConsoleMain(props: ConsoleMainProps) {
     onDraftSessionCreated,
     onOpenHostTerminal,
     onSessionRechecked,
+    onForkConversation,
   } = props;
+
+  const handleApprovalDecision = useCallback(
+    (approval: ApprovalEvent, decision: ApprovalDecision) => {
+      void decideApproval(approval, decision);
+    },
+    [decideApproval],
+  );
 
   const [claudeResumeMode] = useClaudeResumeMode();
   const [externalBusyNotice, setExternalBusyNotice] =
@@ -556,13 +565,12 @@ export function ConsoleMain(props: ConsoleMainProps) {
             store={store}
             approvals={approvals}
             approvalBusyId={approvalBusyId}
-            onApprovalDecision={(approval, decision) =>
-              void decideApproval(approval, decision)
-            }
+            onApprovalDecision={handleApprovalDecision}
             showActivity={showActivity && !selectedClaude && !readonlyMirror}
             onOpenFile={openLocalFile}
             onOpenMedia={openMedia}
             onOpenSwarm={onOpenSwarm}
+            onForkTurn={onForkConversation}
             latestUsage={acpUsage}
             hasServerOlder={hasServerOlder}
             loadingOlderHistory={loadingOlderHistory}

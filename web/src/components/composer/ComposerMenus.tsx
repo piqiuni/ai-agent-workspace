@@ -1,12 +1,16 @@
 import * as React from 'react';
 import { useEffect, useState } from 'react';
-import { ChevronUp, Shield } from 'lucide-react';
+import { Shield } from 'lucide-react';
 import { api, type AgyMode, type ModelInfo } from '../../lib/api';
 import { useT } from '../../i18n/store';
 import type { MessageKey } from '../../i18n/types';
+import {
+  ComposerModelEffortPopover,
+  ComposerModelEffortTrigger,
+} from '../ComposerModelEffortPopover';
 
 export type Permission = 'default' | 'readonly' | 'workspace' | 'full';
-export type ComposerMenuKind = 'none' | 'permission' | 'agyMode' | 'model' | 'effort';
+export type ComposerMenuKind = 'none' | 'permission' | 'agyMode' | 'model' | 'effort' | 'modelEffort';
 
 export const PERMISSION_ITEMS: Array<[Permission, MessageKey, MessageKey]> = [
   ['default', 'composer.permission.default', 'composer.permission.defaultHint'],
@@ -256,35 +260,13 @@ export function ComposerMenuChips({
           <span className="composer-chip-label">{permissionLabel}</span>
         </button>
       )}
-      <button
-        type="button"
-        className="composer-chip composer-chip--model"
-        title={t('composer.title.model')}
-        aria-haspopup="menu"
-        aria-expanded={menu === 'model'}
-        aria-controls="composer-menu-model"
+      <ComposerModelEffortTrigger
+        displayModel={displayModel}
+        displayEffort={displayEffort}
+        open={menu === 'modelEffort'}
         disabled={disabled}
-        onClick={() => toggleMenu('model')}
-      >
-        <span className="composer-chip-label">{displayModel.slice(0, 26)}</span>
-        <ChevronUp size={12} aria-hidden="true" />
-      </button>
-      <button
-        type="button"
-        className="composer-chip composer-chip--effort"
-        title={t('composer.title.effort')}
-        aria-haspopup="menu"
-        aria-expanded={menu === 'effort'}
-        aria-controls="composer-menu-effort"
-        disabled={disabled}
-        onClick={() => toggleMenu('effort')}
-      >
-        <span className="composer-chip-effort-key">{t('composer.display.effortKey')}</span>
-        <span className="composer-chip-effort">
-          {displayEffort || t('composer.display.effortDefault')}
-        </span>
-        <ChevronUp size={12} aria-hidden="true" />
-      </button>
+        onToggle={() => toggleMenu('modelEffort')}
+      />
     </>
   );
 }
@@ -313,6 +295,9 @@ export function ComposerMenus({
     resetModel,
     selectEffort,
     resetEffort,
+    setModelOverride,
+    setEffortOverride,
+    closeMenu,
   } = menus;
 
   return (
@@ -431,6 +416,27 @@ export function ComposerMenus({
           ) : null}
         </div>
       ) : null}
+
+      <ComposerModelEffortPopover
+        open={menu === 'modelEffort'}
+        models={models}
+        modelOverride={modelOverride}
+        effortOverride={effortOverride}
+        effortOptions={effortOptions}
+        sessionModel={sessionModel}
+        sessionEffort={sessionEffort}
+        onSelectModel={(entry) => {
+          setModelOverride(entry.id);
+          setEffortOverride(entry.defaultReasoningEffort ?? '');
+        }}
+        onResetModel={() => {
+          setModelOverride('');
+          setEffortOverride('');
+        }}
+        onChangeEffort={(value) => setEffortOverride(value)}
+        onResetEffort={() => setEffortOverride('')}
+        onClose={closeMenu}
+      />
     </>
   );
 }

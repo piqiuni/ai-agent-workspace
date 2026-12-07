@@ -79,8 +79,8 @@ test('Composer keeps its public props, DOM selectors, and Codex vs AGY toolbars 
   assert.match(codexHtml, /composer-chip--provider/);
   assert.match(codexHtml, /Codex/);
   assert.match(codexHtml, /aria-controls="composer-menu-permission"/);
-  assert.match(codexHtml, /aria-controls="composer-menu-model"/);
-  assert.match(codexHtml, /aria-controls="composer-menu-effort"/);
+  assert.match(codexHtml, /aria-controls="composer-menu-model-effort"/);
+  assert.match(codexHtml, /composer-chip--model-effort/);
   assert.match(codexHtml, /aria-controls="composer-mention-picker"/);
   assert.match(codexHtml, /composer-voice-trigger/);
   assert.match(codexHtml, /Send message/);
@@ -98,8 +98,8 @@ test('Composer keeps its public props, DOM selectors, and Codex vs AGY toolbars 
   assert.match(agyRunningHtml, /AGY/);
   assert.doesNotMatch(agyRunningHtml, /composer-menu-permission/);
   assert.match(agyRunningHtml, /aria-controls="composer-menu-agy-mode"/);
-  assert.match(agyRunningHtml, /aria-controls="composer-menu-model"/);
-  assert.match(agyRunningHtml, /aria-controls="composer-menu-effort"/);
+  assert.match(agyRunningHtml, /aria-controls="composer-menu-model-effort"/);
+  assert.match(agyRunningHtml, /composer-chip--model-effort/);
   assert.match(agyRunningHtml, /composer-voice-trigger/);
   assert.match(agyRunningHtml, /Wait for the current turn/);
 });

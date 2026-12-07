@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ChevronRight, Copy, Terminal } from 'lucide-react';
 import type { ApprovalDecision, ApprovalEvent, Item, MediaRef } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
@@ -33,7 +33,7 @@ function normalizeType(type: string): string {
   return type.toLowerCase().replace(/[_\s-]/g, '');
 }
 
-export function TranscriptItem({
+export const TranscriptItem = memo(function TranscriptItem({
   id,
   store,
   onOpenFile,
@@ -68,7 +68,7 @@ export function TranscriptItem({
       />
     </div>
   );
-}
+});
 
 function ItemBody({
   item,

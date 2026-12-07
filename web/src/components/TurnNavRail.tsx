@@ -1,22 +1,28 @@
-import { useMemo, useRef, useState } from 'react';
+import { memo, useMemo, useRef, useState } from 'react';
 import type { TranscriptStore, TurnView } from '../lib/transcriptStore';
 import {
+  TURN_NAV_MAX_VISIBLE,
+  computeTurnNavWindow,
   computeTurnTickGeometry,
   extractTurnNavNodes,
   resolveActiveTurnId,
   sanitizeTurnPreview,
   type TurnNavNode,
+  type TurnNavWindow,
   type TurnTickGeometry,
   type TurnViewportRect,
 } from '../lib/turnNavRail';
 import { useT } from '../i18n/store';
 
 export {
+  TURN_NAV_MAX_VISIBLE,
+  computeTurnNavWindow,
   computeTurnTickGeometry,
   extractTurnNavNodes,
   resolveActiveTurnId,
   sanitizeTurnPreview,
   type TurnNavNode,
+  type TurnNavWindow,
   type TurnTickGeometry,
   type TurnViewportRect,
 };
@@ -26,16 +32,21 @@ export interface TurnNavRailProps {
   store: Pick<TranscriptStore, 'getItem'>;
   activeTurnId: string | null;
   onJumpToTurn: (turnId: string) => void;
+  revealed?: boolean;
+  maxVisible?: number;
 }
 
-export function TurnNavRail({
+export const TurnNavRail = memo(function TurnNavRail({
   structure,
   store,
   activeTurnId,
   onJumpToTurn,
+  revealed = false,
+  maxVisible = TURN_NAV_MAX_VISIBLE,
 }: TurnNavRailProps) {
   const { t } = useT();
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const [pointerInside, setPointerInside] = useState(false);
   const [previewTop, setPreviewTop] = useState<number>(0);
   const railRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -50,15 +61,17 @@ export function TurnNavRail({
 
   if (nodes.length < 2) return null;
 
-  const activeIndex = Math.max(
-    0,
-    activeTurnId ? nodes.findIndex((node) => node.id === activeTurnId) : nodes.length - 1,
-  );
+  const foundIndex = activeTurnId
+    ? nodes.findIndex((node) => node.id === activeTurnId)
+    : nodes.length - 1;
+  const activeIndex = foundIndex >= 0 ? foundIndex : nodes.length - 1;
+  const navWindow = computeTurnNavWindow(nodes, activeIndex, maxVisible);
   const hoveredNode =
     hoveredIndex === null ? null : (nodes[hoveredIndex] ?? null);
+  const isVisible = revealed || pointerInside || hoveredIndex !== null;
 
-  const updatePreviewAnchor = (index: number, button: HTMLButtonElement | null) => {
-    setHoveredIndex(index);
+  const updatePreviewAnchor = (globalIndex: number, button: HTMLButtonElement | null) => {
+    setHoveredIndex(globalIndex);
     const rail = railRef.current;
     if (!rail || !button) return;
     const railRect = rail.getBoundingClientRect();
@@ -68,18 +81,47 @@ export function TurnNavRail({
     setPreviewTop(Math.max(20, Math.min(maxY, centerY)));
   };
 
+  const listClassName = [
+    'turn-nav-rail__list',
+    navWindow.hasBefore ? 'has-before' : '',
+    navWindow.hasAfter ? 'has-after' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
     <nav
       ref={railRef}
-      className="turn-nav-rail"
+      className={`turn-nav-rail${isVisible ? ' is-visible' : ''}`}
       aria-label={t('console.transcript.turnNavRail')}
       data-testid="turn-nav-rail"
-      onMouseLeave={() => setHoveredIndex(null)}
+      data-rail-visible={isVisible ? 'true' : 'false'}
+      data-window-start={navWindow.startIndex}
+      data-window-end={navWindow.endIndex}
+      data-total-turns={navWindow.total}
+      data-has-before={navWindow.hasBefore ? 'true' : 'false'}
+      data-has-after={navWindow.hasAfter ? 'true' : 'false'}
+      onMouseEnter={() => setPointerInside(true)}
+      onMouseLeave={() => {
+        setPointerInside(false);
+        setHoveredIndex(null);
+      }}
     >
-      <div ref={listRef} className="turn-nav-rail__list">
-        {nodes.map((node, index) => {
-          const geometry = computeTurnTickGeometry(index, hoveredIndex, activeIndex);
-          const isActive = index === activeIndex;
+      <div ref={listRef} className={listClassName}>
+        {navWindow.hasBefore ? (
+          <span
+            className="turn-nav-rail__edge-hint"
+            data-turn-nav-edge="top"
+            title={t('console.transcript.turnNavMoreAbove', {
+              count: navWindow.hiddenBefore,
+            })}
+            aria-hidden="true"
+          />
+        ) : null}
+        {navWindow.items.map((node) => {
+          const globalIndex = node.turnIndex;
+          const geometry = computeTurnTickGeometry(globalIndex, hoveredIndex, activeIndex);
+          const isActive = globalIndex === activeIndex;
           return (
             <button
               key={node.id}
@@ -90,9 +132,15 @@ export function TurnNavRail({
               data-tick-tone={geometry.tone}
               aria-label={t('console.transcript.jump', { index: node.displayIndex })}
               aria-current={isActive ? 'true' : undefined}
-              onMouseEnter={(event) => updatePreviewAnchor(index, event.currentTarget)}
-              onFocus={(event) => updatePreviewAnchor(index, event.currentTarget)}
-              onBlur={() => setHoveredIndex(null)}
+              onMouseEnter={(event) => updatePreviewAnchor(globalIndex, event.currentTarget)}
+              onFocus={(event) => {
+                setPointerInside(true);
+                updatePreviewAnchor(globalIndex, event.currentTarget);
+              }}
+              onBlur={() => {
+                setPointerInside(false);
+                setHoveredIndex(null);
+              }}
               onClick={() => onJumpToTurn(node.id)}
             >
               <span
@@ -105,6 +153,16 @@ export function TurnNavRail({
             </button>
           );
         })}
+        {navWindow.hasAfter ? (
+          <span
+            className="turn-nav-rail__edge-hint"
+            data-turn-nav-edge="bottom"
+            title={t('console.transcript.turnNavMoreBelow', {
+              count: navWindow.hiddenAfter,
+            })}
+            aria-hidden="true"
+          />
+        ) : null}
       </div>
 
       {hoveredNode ? (
@@ -127,4 +185,4 @@ export function TurnNavRail({
       ) : null}
     </nav>
   );
-}
+});

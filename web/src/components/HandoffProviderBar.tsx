@@ -1,18 +1,25 @@
 import * as React from 'react';
-import { useCallback, useEffect, useState } from 'react';
-import { ArrowRight, GitBranch, RotateCcw } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowRight, Check, ChevronDown, ChevronUp, GitBranch, RotateCcw } from 'lucide-react';
 import {
   api,
   type ProviderId,
   type TurnLinkRecord,
 } from '../lib/api';
 import { useT } from '../i18n/store';
+import type { MessageKey } from '../i18n/types';
 import { AgentProviderBadge } from './AgentProviderBadge';
 
-export const HANDOFF_PROVIDERS: ReadonlyArray<{ id: ProviderId; label: string }> = [
-  { id: 'codex', label: 'Codex' },
-  { id: 'agy', label: 'AGY' },
-  { id: 'claude-code', label: 'Claude' },
+export interface HandoffProviderOption {
+  id: ProviderId;
+  label: string;
+  descKey: MessageKey;
+}
+
+export const HANDOFF_PROVIDERS: ReadonlyArray<HandoffProviderOption> = [
+  { id: 'codex', label: 'Codex', descKey: 'composer.handoffAgent.desc.codex' },
+  { id: 'agy', label: 'AGY', descKey: 'composer.handoffAgent.desc.agy' },
+  { id: 'claude-code', label: 'Claude', descKey: 'composer.handoffAgent.desc.claude' },
 ];
 
 export function handoffProviderLabel(provider: ProviderId): string {
@@ -25,59 +32,133 @@ export interface HandoffProviderSelectorProps {
   currentProvider: ProviderId;
   targetProvider: ProviderId;
   disabled?: boolean;
+  defaultOpen?: boolean;
+  providers?: ReadonlyArray<HandoffProviderOption>;
   onSelectTarget: (provider: ProviderId) => void;
 }
 
 /**
- * Compact per-turn Agent selector capsule integrated into the Composer toolbar.
- * Defaults to the active session's provider; clicking another provider arms a
- * structured cross-agent handoff for the next turn.
+ * Scalable single-pill Agent dropdown integrated into the Composer toolbar.
+ * Shows the active/target Agent compactly and opens an upward popover menu so
+ * adding future providers (Cursor, Gemini, OpenCode, etc.) never crowds the bar.
  */
 export function HandoffProviderSelector({
   currentProvider,
   targetProvider,
   disabled = false,
+  defaultOpen = false,
+  providers = HANDOFF_PROVIDERS,
   onSelectTarget,
 }: HandoffProviderSelectorProps) {
   const { t } = useT();
+  const [open, setOpen] = useState(defaultOpen);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const isCrossAgent = targetProvider !== currentProvider;
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target instanceof Node ? event.target : null;
+      if (target && rootRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      setOpen(false);
+      triggerRef.current?.focus();
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
 
   return (
     <div
-      className={`composer-chip composer-chip--provider handoff-provider-capsule${
-        isCrossAgent ? ' is-handoff-armed' : ''
-      }`}
-      role="group"
-      aria-label={t('composer.handoffAgent.groupAria')}
-      title={t('composer.title.provider')}
+      ref={rootRef}
+      className={`handoff-provider-dropdown${isCrossAgent ? ' is-handoff-armed' : ''}`}
       data-testid="handoff-provider-selector"
       data-current-provider={currentProvider}
       data-target-provider={targetProvider}
     >
-      {HANDOFF_PROVIDERS.map((entry) => {
-        const active = targetProvider === entry.id;
-        const isCurrent = currentProvider === entry.id;
-        return (
-          <button
-            key={entry.id}
-            type="button"
-            disabled={disabled}
-            aria-pressed={active}
-            data-handoff-option={entry.id}
-            data-handoff-active={active ? 'true' : 'false'}
-            className={`handoff-provider-pill handoff-provider-pill--${entry.id}${
-              active ? ' is-active' : ''
-            }${isCurrent ? ' is-origin' : ''}`}
-            onClick={() => onSelectTarget(entry.id)}
-          >
-            <AgentProviderBadge
-              provider={entry.id}
-              compact
-              className={`handoff-provider-pill__badge${active ? ' is-active' : ''}`}
-            />
-          </button>
-        );
-      })}
+      <button
+        ref={triggerRef}
+        type="button"
+        disabled={disabled}
+        className={`composer-chip composer-chip--provider handoff-provider-trigger${
+          isCrossAgent ? ' is-handoff-armed' : ''
+        }${open ? ' is-active' : ''}`}
+        aria-label={t('composer.handoffAgent.groupAria')}
+        title={t('composer.title.provider')}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls="composer-handoff-provider-menu"
+        data-testid="handoff-provider-trigger"
+        onClick={() => setOpen((current) => !current)}
+      >
+        <AgentProviderBadge provider={targetProvider} compact />
+        {open ? (
+          <ChevronUp size={12} aria-hidden="true" />
+        ) : (
+          <ChevronDown size={12} aria-hidden="true" />
+        )}
+      </button>
+
+      {open ? (
+        <div
+          id="composer-handoff-provider-menu"
+          className="handoff-provider-menu"
+          role="menu"
+          aria-label={t('composer.handoffAgent.menuTitle')}
+          data-testid="handoff-provider-menu"
+        >
+          <div className="handoff-provider-menu__head">
+            {t('composer.handoffAgent.menuTitle')}
+          </div>
+          <div className="handoff-provider-menu__list">
+            {providers.map((entry) => {
+              const active = targetProvider === entry.id;
+              const isCurrent = currentProvider === entry.id;
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={active}
+                  disabled={disabled}
+                  data-handoff-option={entry.id}
+                  data-handoff-active={active ? 'true' : 'false'}
+                  className={`handoff-provider-menu__item${active ? ' is-active' : ''}`}
+                  onClick={() => {
+                    onSelectTarget(entry.id);
+                    setOpen(false);
+                    triggerRef.current?.focus();
+                  }}
+                >
+                  <span className="handoff-provider-menu__main">
+                    <span className="handoff-provider-menu__top">
+                      <AgentProviderBadge provider={entry.id} compact />
+                      {isCurrent ? (
+                        <span className="handoff-provider-menu__origin">
+                          {t('composer.handoffAgent.currentBadge')}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="handoff-provider-menu__desc">{t(entry.descKey)}</span>
+                  </span>
+                  {active ? (
+                    <Check size={13} className="handoff-provider-menu__check" aria-hidden="true" />
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

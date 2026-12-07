@@ -120,26 +120,193 @@
   white-space: nowrap;
 }
 
-/* 2. Extended Usage Metrics Pills (input tokens + cache hit rate) */
-.acp-usage__input-tokens,
-.acp-usage__cache-rate {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 7px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-  background: var(--surface-raised);
-  color: var(--text-soft);
-  font-family: var(--mono-font);
-  font-size: var(--fs-xs);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.45;
+/* 2. Two-Tier Context Status Bar & Per-Turn Dual-Side Footer (Issue 167) */
+.acp-usage {
+  border-top: 1px solid var(--line-subtle);
+  background: var(--bg);
 }
 
-.acp-usage__cache-rate {
-  border-color: var(--ok-border);
-  background: var(--ok-surface);
+.acp-usage__inner {
+  gap: 6px 14px;
+  padding: 5px 24px;
+}
+
+.acp-usage__primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-width: 0;
+}
+
+.acp-usage__bar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 48px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--meter-track);
+  overflow: hidden;
+  flex: none;
+}
+
+.acp-usage__bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+
+.acp-usage__bar-fill--warn {
+  background: var(--meter-fill-warn);
+}
+
+.acp-usage__bar-fill--hot {
+  background: var(--meter-fill-danger);
+}
+
+.acp-usage__context {
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.acp-usage__steps {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.acp-usage__output.acp-usage__secondary {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0;
+  margin-left: 0;
+  color: var(--faint);
+  font-family: var(--mono-font);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.acp-usage__output .acp-usage__subitem,
+.acp-usage__output .acp-usage__output-tokens,
+.acp-usage__output .acp-usage__cache-rate,
+.acp-usage__output .acp-usage__speed,
+.acp-usage__output .acp-usage__duration {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.acp-usage__output .acp-usage__subitem + .acp-usage__subitem::before {
+  content: "·";
+  margin: 0 7px;
+  color: var(--line-strong);
+}
+
+.acp-usage__output .acp-usage__speed.is-live {
+  border: 0;
+  background: transparent;
+  color: var(--accent-strong);
+}
+
+.acp-usage__inner .checkpoint-trigger {
+  height: 24px;
+  padding: 0 8px;
+  margin-left: auto;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+
+.acp-usage__inner .checkpoint-trigger:hover,
+.acp-usage__inner .checkpoint-trigger:focus-visible {
+  border-color: var(--line);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+/* Per-turn dual-side footer: left Copy/Fork actions, right soft metrics */
+.turn {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 180px;
+}
+
+.turn-footer-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 6px;
+  padding-top: 4px;
+  color: var(--faint);
+  font-family: var(--mono-font);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.turn-footer-meta__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.turn-footer-meta__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--ui-font);
+  font-size: var(--fs-xs);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.turn-footer-meta__btn:hover,
+.turn-footer-meta__btn:focus-visible {
+  border-color: var(--line);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.turn-footer-meta__btn.is-copied {
   color: var(--ok-text);
+}
+
+.turn-footer-meta__metrics {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0;
+  margin-left: auto;
+  color: var(--faint);
+}
+
+.turn-footer-meta__metrics .turn-footer-meta__item + .turn-footer-meta__item::before {
+  content: "·";
+  margin: 0 7px;
+  color: var(--line-strong);
 }
 
 /* 3. Modeless Draft Session View (centered 880px chat track) */
