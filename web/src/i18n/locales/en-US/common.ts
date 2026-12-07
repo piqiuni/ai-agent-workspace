@@ -68,6 +68,7 @@ export const common = {
   'common.action.sessionFiltersActive': 'Session filters ({count} active)',
   'common.action.importSshConfig': 'Import from SSH config',
   'common.action.addHostShort': 'Add host',
+  'common.action.aiAssistTroubleshoot': 'AI troubleshoot',
   'common.action.useHost': 'Use host',
   'common.action.muteTray': 'Mute tray alerts',
   'common.action.enableTray': 'Enable tray alerts',

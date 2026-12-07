@@ -140,6 +140,14 @@ export function DraftSessionView({
     extras.clearAttachments();
     extras.closePopovers();
     textareaRef.current?.focus();
+    if (!draft.initialText) return undefined;
+    const frame = window.requestAnimationFrame(() => {
+      const input = textareaRef.current;
+      if (!input) return;
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [draft.id]);
 
   const enabledHosts = useMemo(

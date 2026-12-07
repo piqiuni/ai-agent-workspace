@@ -16,6 +16,7 @@ import { agentHostState, agentTransportFor, agentVersionFor } from "../agents.js
 import { classifyHostError, redactAbsolutePaths, type HostErrorKind } from "../probe.js";
 import { ensureHostEnabled } from "../hostDisabled.js";
 import { remoteCommand, sshArgs } from "./ssh.js";
+import { wrapRemoteShellCommand } from "./remotePathBootstrap.js";
 import { SshForwardManager } from "./sshForwardManager.js";
 import { terminalTurnFailureFromNotification } from "../turnEvents.js";
 import { classifySshStderr } from "../sshFailure.js";
@@ -538,7 +539,12 @@ export class HostConnection {
           ? await this.managedProcesses.openSshManaged(config)
           : new StdioTransport({
               command: "ssh",
-              args: [...sshArgs(config), remoteCommand(config, [config.codexBin || env.codexBin, "app-server", "proxy"])],
+              args: [
+                ...sshArgs(config),
+                wrapRemoteShellCommand(
+                  remoteCommand(config, [config.codexBin || env.codexBin, "app-server", "proxy"]),
+                ),
+              ],
               classifyFailure: classifySshStderr,
             });
       } else {

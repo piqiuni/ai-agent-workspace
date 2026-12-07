@@ -1,10 +1,14 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   Host,
   LogicalProject,
   SessionSummary,
   Workspace,
 } from '../../lib/api';
+import {
+  SOVREL_LAUNCH_ASSIST_SESSION_EVENT,
+  type LaunchAssistSessionDetail,
+} from '../../lib/agentAssistPrompts';
 import {
   draftTabIdOf,
   isDraftTabId,
@@ -133,4 +137,32 @@ export function useDraftSession({
     handleDraftCreated,
     decorateTabItems,
   };
+}
+
+export function useAssistSessionBridge({
+  hosts,
+  openDraftSession,
+  onBeforeLaunch,
+}: {
+  hosts: Host[];
+  openDraftSession: (projectId?: string | null, seed?: DraftSessionSeed) => void;
+  onBeforeLaunch?: () => void;
+}) {
+  const launchRef = useRef<(detail: LaunchAssistSessionDetail) => void>(() => {});
+  launchRef.current = (detail) => {
+    const prompt = detail.prompt.trim();
+    if (!prompt) return;
+    onBeforeLaunch?.();
+    const enabled = hosts.filter((host) => host.enabled !== false);
+    const localHost = enabled.find((host) => host.kind === 'local') ?? enabled[0] ?? null;
+    openDraftSession(null, { hostId: localHost?.id ?? null, initialText: prompt });
+  };
+  useEffect(() => {
+    const onAssist = (event: Event) => {
+      const detail = (event as CustomEvent<LaunchAssistSessionDetail>).detail;
+      if (detail) launchRef.current(detail);
+    };
+    window.addEventListener(SOVREL_LAUNCH_ASSIST_SESSION_EVENT, onAssist);
+    return () => window.removeEventListener(SOVREL_LAUNCH_ASSIST_SESSION_EVENT, onAssist);
+  }, []);
 }

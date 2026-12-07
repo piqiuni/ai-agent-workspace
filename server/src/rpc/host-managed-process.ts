@@ -10,6 +10,7 @@ import {
   type SshFailureKind,
 } from "../sshFailure.js";
 import { quote, remoteCommand, sshArgs, sshOptions } from "./ssh.js";
+import { wrapRemoteShellCommand } from "./remotePathBootstrap.js";
 import type { Transport, WebSocketTransport } from "./transport.js";
 import {
   logManagedDiagnostic,
@@ -141,7 +142,7 @@ export class HostManagedProcessManager {
     const bin = config.codexBin || env.codexBin;
     const server = this.runtime.spawn("ssh", [
       ...sshArgs(config),
-      remoteCommand(config, [
+      wrapRemoteShellCommand(remoteCommand(config, [
         "sh", "-c",
         `umask 077; (set -C; printf '%s\\n' "$$" > ${quote(pidFile)}) || exit 1; exec "$@"`,
         "ai-agent-workspace-codex",
@@ -150,7 +151,7 @@ export class HostManagedProcessManager {
         "--listen", `ws://127.0.0.1:${remotePort}`,
         "--ws-auth", "capability-token",
         "--ws-token-sha256", tokenHash,
-      ]),
+      ])),
     ], { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
     this.trackManagedChild(server);
     this.retainRemoteCleanup({ pidFile, tokenHash, attempts: 0, lastAttemptAt: null });
@@ -322,7 +323,7 @@ export class HostManagedProcessManager {
     try {
       const cleanup = this.runtime.spawn("ssh", [
         ...sshArgs(this.host.config, SSH_CLEANUP_CONNECT_TIMEOUT_SECONDS),
-        remoteCommand(this.host.config, ["sh", "-c", script]),
+        wrapRemoteShellCommand(remoteCommand(this.host.config, ["sh", "-c", script])),
       ], { stdio: "ignore", windowsHide: true });
       confirmed = await this.waitForRemoteCleanup(cleanup);
       if (!confirmed && cleanup.exitCode === null) {

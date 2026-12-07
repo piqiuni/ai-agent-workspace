@@ -1,10 +1,13 @@
 import { spawn } from "node:child_process";
 import os from "node:os";
 
-export type HostGpuTelemetrySource = "nvidia-smi" | "windows-wmi" | "unavailable";
+export type HostGpuTelemetrySource = "nvidia-smi" | "windows-wmi" | "linux-pci" | "unavailable";
+
+export type HostGpuTelemetryStatus = "available" | "none" | "unavailable";
 
 export interface HostGpuTelemetry {
-  name: string;
+  status?: HostGpuTelemetryStatus;
+  name: string | null;
   percent: number | null;
   memoryUsedBytes: number | null;
   memoryTotalBytes: number | null;
@@ -37,7 +40,7 @@ export const WINDOWS_GPU_HARDWARE_TTL_MS = 10 * 60_000;
 export const LOCAL_GPU_SNAPSHOT_TTL_MS = 15_000;
 
 const VIRTUAL_DISPLAY_PATTERN =
-  /virtual display|idd|oray|parsec|spacedesk|gameviewer|mumuplayer|microsoft basic display|remote display|citrix|vmware|rdpdd/i;
+  /virtual display|idd|oray|parsec|spacedesk|gameviewer|mumuplayer|microsoft basic display|remote display|citrix|vmware|rdpdd|usb mobile monitor|todesk|sunshine|cirrus logic|bochs|qxl|virtio|hyper-v video|aspeed/i;
 
 const NVIDIA_SMI_ARGS = [
   "--query-gpu=name,utilization.gpu,memory.used,memory.total",
@@ -269,6 +272,41 @@ export function runBoundedCommand(
   });
 }
 
+export function noDiscreteGpuTelemetry(): HostGpuTelemetry {
+  return {
+    status: "none",
+    name: null,
+    percent: null,
+    memoryUsedBytes: null,
+    memoryTotalBytes: null,
+    source: "unavailable",
+  };
+}
+
+export function parseRemoteGpuLines(
+  values: ReadonlyMap<string, string>,
+): HostGpuTelemetry | null {
+  const gpuNvidia = values.get("gpu_nvidia");
+  if (gpuNvidia) {
+    return parseNvidiaSmiOutput(gpuNvidia);
+  }
+  const gpuPci = values.get("gpu_pci")?.replace(/\s+/g, " ").trim();
+  if (gpuPci && !VIRTUAL_DISPLAY_PATTERN.test(gpuPci)) {
+    return {
+      status: "available",
+      name: gpuPci,
+      percent: null,
+      memoryUsedBytes: null,
+      memoryTotalBytes: null,
+      source: "linux-pci",
+    };
+  }
+  if (values.get("gpu_status") === "none") {
+    return noDiscreteGpuTelemetry();
+  }
+  return null;
+}
+
 export function parseNvidiaSmiOutput(stdout: string): HostGpuTelemetry | null {
   for (const rawLine of stdout.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -318,7 +356,7 @@ export function parseWindowsVideoControllers(
 
   const normalized = list
     .map((entry) => {
-      const name = typeof entry?.Name === "string" ? entry.Name.trim() : "";
+      const name = typeof entry?.Name === "string" ? entry.Name.replace(/\s+/g, " ").trim() : "";
       const rawRam = typeof entry?.AdapterRAM === "number" ? entry.AdapterRAM : Number(entry?.AdapterRAM);
       const memoryTotalBytes =
         Number.isFinite(rawRam) && rawRam > 0 ? Math.round(rawRam) : null;

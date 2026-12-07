@@ -5,6 +5,7 @@ import { env } from "./env.js";
 import { resolveGatewayCodexBinary } from "./codexTerminalPrereq.js";
 import { runRemoteAsync } from "./rpc/host-connection.js";
 import { quote, remoteCommand, sshArgs } from "./rpc/ssh.js";
+import { wrapRemoteShellCommand } from "./rpc/remotePathBootstrap.js";
 import type { DelegationWriteSandbox } from "./delegationWritePolicy.js";
 import type { ActiveWorker } from "./delegationWorkerActivity.js";
 import { fail } from "./delegationWorkerError.js";
@@ -174,7 +175,7 @@ export function spawnWorker(
     if (host.config.kind === "ssh") {
       const pidPath = worker.remotePidPath;
       if (!pidPath) throw new Error("remote worker pid path is missing");
-      const remote = remoteCommand(host.config, [
+      const remote = wrapRemoteShellCommand(remoteCommand(host.config, [
         "sh",
         "-c",
         'echo $$ > "$1"; shift; exec "$@"',
@@ -182,7 +183,7 @@ export function spawnWorker(
         pidPath,
         launch.command,
         ...launch.args,
-      ]);
+      ]));
       return spawn(
         "ssh",
         [...sshArgs(host.config), remote],

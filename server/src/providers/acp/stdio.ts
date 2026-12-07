@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { quote, sshArgs } from "../../rpc/ssh.js";
+import { wrapRemoteShellCommand } from "../../rpc/remotePathBootstrap.js";
 import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   MAX_LINE_BYTES,
@@ -29,7 +30,7 @@ export class AcpStdioClient {
   constructor(options: AcpTransportOptions) {
     const { host, command, args, cwd } = options;
     if (host.kind === "ssh") {
-      const remote = [command, ...args].map(quote).join(" ");
+      const remote = wrapRemoteShellCommand([command, ...args].map(quote).join(" "));
       this.child = spawn(
         "ssh",
         [...sshArgs(host), remote],

@@ -327,6 +327,8 @@ export const shell = {
   'shell.nodes.hosts.metricMemory': 'Memory',
   'shell.nodes.hosts.metricDisk': 'Disk',
   'shell.nodes.hosts.gpuUnavailable': 'Not reported',
+  'shell.nodes.hosts.gpuNone': 'No discrete GPU',
+  'shell.nodes.hosts.gpuNoneDetail': 'No discrete GPU detected',
   'shell.nodes.hosts.gpuDetected': 'Detected',
   'shell.nodes.hosts.openTerminal': 'Open terminal',
   'shell.nodes.hosts.openTerminalTitle': 'Switch to this host and open an interactive terminal',

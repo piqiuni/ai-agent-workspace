@@ -327,6 +327,8 @@ export const shell = {
   'shell.nodes.hosts.metricMemory': '内存',
   'shell.nodes.hosts.metricDisk': '硬盘',
   'shell.nodes.hosts.gpuUnavailable': '未采集',
+  'shell.nodes.hosts.gpuNone': '无独立 GPU',
+  'shell.nodes.hosts.gpuNoneDetail': '未检测到独立显卡',
   'shell.nodes.hosts.gpuDetected': '已识别',
   'shell.nodes.hosts.openTerminal': '打开终端',
   'shell.nodes.hosts.openTerminalTitle': '切换到此主机并打开交互终端',

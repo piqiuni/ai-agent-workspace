@@ -16,6 +16,8 @@ import {
   upsertPersistedProviderProbe,
 } from "./db/providerProbeSchema.js";
 import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-connection.js";
+import { wrapRemoteShellCommand } from "./rpc/remotePathBootstrap.js";
+import { remoteCommand } from "./rpc/ssh.js";
 import { resolveProviderBinary } from "./providerBinaries.js";
 import { classifySshFailure, sshFailureMessage } from "./sshFailure.js";
 
@@ -36,6 +38,11 @@ export type ProviderProbeRunner = (
 
 const defaultRunner: ProviderProbeRunner = (config, command, timeoutMs) =>
   runRemoteAsync(config, command, timeoutMs, PROBE_CONNECT_TIMEOUT_SECONDS);
+
+/** Format the exact POSIX-bootstrapped SSH command used to probe a remote CLI. */
+export function buildRemoteProbeShellCommand(config: HostConfig, command: string[]): string {
+  return wrapRemoteShellCommand(remoteCommand(config, command));
+}
 
 interface CachedProbe {
   value: ProviderProbe;
@@ -180,7 +187,8 @@ function classifyProbe(
     }
   }
   if (
-    /command not found|not recognized as an internal|enoent|no such file|cannot find/.test(output)
+    result.code === 127
+    || /command not found|not recognized as an internal|enoent|no such file|cannot find/.test(output)
   ) {
     return {
       availability: "missing",

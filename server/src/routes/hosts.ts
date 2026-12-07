@@ -640,6 +640,9 @@ hostsRouter.post("/:id/probe", requireUser, async (req: Request, res: Response) 
   const started = Date.now();
   try {
     await connection.ensureConnected();
+    if (latestProviderProbe(user.id, host.id, "codex")?.availability === "missing") {
+      clearProviderProbes(user.id, host.id);
+    }
     res.json({
       ok: true,
       sshReachable: true,

@@ -4,15 +4,16 @@ import type { HostConfig, HostRow } from "./db.js";
 import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-connection.js";
 import { agentExecForConfig } from "./agents.js";
 import {
-  parseNvidiaSmiOutput,
+  parseRemoteGpuLines,
   peekLocalGpuSnapshot,
   readLocalGpuSnapshotWithRefresh,
   sampleLocalCpuPercentInstant,
   type HostGpuTelemetry,
   type HostGpuTelemetrySource,
+  type HostGpuTelemetryStatus,
 } from "./telemetryGpu.js";
 
-export type { HostGpuTelemetry, HostGpuTelemetrySource };
+export type { HostGpuTelemetry, HostGpuTelemetrySource, HostGpuTelemetryStatus };
 
 export type TelemetryStatus = "fresh" | "stale" | "unsupported" | "offline" | "error";
 
@@ -41,6 +42,7 @@ export interface HostTelemetry {
   cpuPercent: number | null;
   load1: number | null;
   cpuCount: number | null;
+  cpuModel?: string | null;
   memory: {
     usedBytes: number;
     totalBytes: number;
@@ -87,6 +89,11 @@ function updateCachedLocalGpu(gpu: HostGpuTelemetry | null): void {
   }
 }
 
+function normalizeCpuModel(raw: string | null | undefined): string | null {
+  const cleaned = String(raw ?? "").replace(/\s+/g, " ").trim();
+  return cleaned || null;
+}
+
 function empty(status: TelemetryStatus, error: string | null = null): HostTelemetry {
   return {
     status,
@@ -95,6 +102,7 @@ function empty(status: TelemetryStatus, error: string | null = null): HostTeleme
     cpuPercent: null,
     load1: null,
     cpuCount: null,
+    cpuModel: null,
     memory: null,
     disk: null,
     gpu: null,
@@ -109,7 +117,9 @@ function percent(used: number, total: number): number {
 function localTelemetry(now: number): HostTelemetry {
   const totalMemory = os.totalmem();
   const usedMemory = Math.max(0, totalMemory - os.freemem());
-  const cpuCount = Math.max(1, os.cpus().length);
+  const cpus = os.cpus();
+  const cpuCount = Math.max(1, cpus.length);
+  const cpuModel = normalizeCpuModel(cpus[0]?.model);
   let load1: number | null = null;
   let cpuPercent: number | null = null;
 
@@ -146,6 +156,7 @@ function localTelemetry(now: number): HostTelemetry {
     cpuPercent,
     load1,
     cpuCount,
+    cpuModel,
     memory: {
       usedBytes: usedMemory,
       totalBytes: totalMemory,
@@ -191,8 +202,8 @@ export function parseRemoteTelemetry(stdout: string, now: number): HostTelemetry
   }
   const memoryUsed = Math.max(0, totalMemory - availableMemory);
   const diskUsed = Math.max(0, diskTotal - diskAvailable);
-  const gpuNvidia = values.get("gpu_nvidia");
-  const gpu = gpuNvidia ? parseNvidiaSmiOutput(gpuNvidia) : null;
+  const cpuModel = normalizeCpuModel(values.get("cpu_model"));
+  const gpu = parseRemoteGpuLines(values);
   const expiresAt = now + CACHE_TTL_MS;
   return {
     status: "fresh",
@@ -201,6 +212,7 @@ export function parseRemoteTelemetry(stdout: string, now: number): HostTelemetry
     cpuPercent: Math.min(100, Math.round((load1 / cpuCount) * 1000) / 10),
     load1,
     cpuCount,
+    cpuModel,
     memory: {
       usedBytes: memoryUsed,
       totalBytes: totalMemory,
@@ -228,15 +240,37 @@ const REMOTE_TELEMETRY_SCRIPT = [
   'if [ "$platform" != "Linux" ]; then exit 0; fi',
   "printf 'load1=%s\\n' \"$(awk '{print $1}' /proc/loadavg)\"",
   "printf 'cpu_count=%s\\n' \"$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc)\"",
+  "cpu_model=$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2- || true)",
+  'if [ -z "$cpu_model" ] && command -v lscpu >/dev/null 2>&1; then cpu_model=$(lscpu 2>/dev/null | awk -F: \'/Model name:/ {print $2; exit}\' || true); fi',
+  'if [ -n "$cpu_model" ]; then printf \'cpu_model=%s\\n\' "$cpu_model"; fi',
   "awk '/^MemTotal:/ {print \"memory_total_kb=\" $2} /^MemAvailable:/ {print \"memory_available_kb=\" $2}' /proc/meminfo",
   "df -Pk \"$HOME\" | awk 'NR==2 {print \"disk_mount=\" $6; print \"disk_total_kb=\" $2; print \"disk_available_kb=\" $4}'",
+  "gpu_reported=0",
   "if command -v nvidia-smi >/dev/null 2>&1; then",
   "  if command -v timeout >/dev/null 2>&1; then",
   "    gpu_line=$( (timeout 2 nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null || true) | head -n 1 )",
   "  else",
   "    gpu_line=$( (nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null || true) | head -n 1 )",
   "  fi",
-  '  if [ -n "$gpu_line" ]; then printf \'gpu_nvidia=%s\\n\' "$gpu_line"; fi',
+  '  if [ -n "$gpu_line" ]; then printf \'gpu_nvidia=%s\\n\' "$gpu_line"; gpu_reported=1; fi',
+  "fi",
+  'if [ "$gpu_reported" -eq 0 ]; then',
+  "  has_drm_gpu=0",
+  "  for vf in /sys/class/drm/card*/device/vendor; do",
+  '    if [ -r "$vf" ]; then',
+  '      vid=$(tr \'[:upper:]\' \'[:lower:]\' < "$vf" 2>/dev/null | tr -d \' \\t\\r\\n\' || true)',
+  '      case "$vid" in 0x10de|0x1002) has_drm_gpu=1 ;; esac',
+  "    fi",
+  "  done",
+  '  pci_gpu=""',
+  "  if command -v lspci >/dev/null 2>&1; then",
+  "    pci_gpu=$( (lspci 2>/dev/null || true) | grep -iE 'vga|3d|display' | grep -ivE 'cirrus|bochs|qxl|virtio|vmware|hyper-v|microsoft|aspeed|matrox|red hat' | head -n 1 | sed 's/^[^:]*: //' || true )",
+  "  fi",
+  '  if [ -n "$pci_gpu" ] && { [ "$has_drm_gpu" -eq 1 ] || printf \'%s\' "$pci_gpu" | grep -iqE \'nvidia|geforce|quadro|tesla|radeon|amdgpu|intel.*(arc|iris|uhd|hd graphics)\'; }; then',
+  '    printf \'gpu_pci=%s\\n\' "$pci_gpu"',
+  "  else",
+  "    printf 'gpu_status=none\\n'",
+  "  fi",
   "fi",
 ].join("\n");
 

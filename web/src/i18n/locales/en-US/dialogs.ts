@@ -407,6 +407,7 @@ export const dialogs = {
   'dialog.host.deleteConfirm': 'Delete {name}?',
   'dialog.host.probe': 'Probe',
   'dialog.host.resourcesAction': 'Resources',
+  'dialog.host.aiAssistHint': 'Launch your local AI assistant to diagnose SSH connectivity, PATH, or CLI login issues',
   'dialog.host.gpuUnavailable': 'GPU telemetry is not available for this Host.',
   'dialog.host.telemetryFresh': 'Fresh',
   'dialog.host.telemetryStale': 'Stale',
