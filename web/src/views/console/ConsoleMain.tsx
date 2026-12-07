@@ -54,6 +54,8 @@ export interface ConsoleMainProps {
   activeTab: WorkspaceTab | null;
   activeTabKind: WorkspaceTabKind | null;
   currentService: ServiceInfo | null;
+  services?: readonly ServiceInfo[];
+  onSwitchService?: (service: ServiceInfo) => void;
   hosts: Host[];
   visibleHosts: Host[];
   hostsLoading: boolean;
@@ -131,7 +133,7 @@ export interface ConsoleMainProps {
 export function ConsoleMain(props: ConsoleMainProps) {
   const { t } = useT();
   const {
-    activeTab, activeTabKind, currentService, hosts, visibleHosts,
+    activeTab, activeTabKind, currentService, services = [], onSwitchService, hosts, visibleHosts,
     hostsLoading, hostsLoadError, loadHosts, localSetupBusy, setUpLocalHost,
     logicalProjects, scopeHostName, visibleSessionCount, cliProbe,
     recentSessions = [], onSelectSession, checkCli, openNewSession,
@@ -448,6 +450,8 @@ export function ConsoleMain(props: ConsoleMainProps) {
                 host={
                   hosts.find((entry) => entry.id === currentService.hostId) ?? null
                 }
+                existingServices={services}
+                onSwitchService={onSwitchService}
                 onClose={() => closeTab(activeTab.id)}
               />
             )}

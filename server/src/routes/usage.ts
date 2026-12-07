@@ -2,7 +2,7 @@ import express, { type Request, type Response } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import {
   buildUsageHosts,
-  buildUsageOverview,
+  buildUsageOverviewAsync,
   buildUsageSessionDetail,
   buildUsageSessions,
   parseOptionalFilterText,
@@ -138,7 +138,7 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
     res.json(getSpeedSnapshot(user.id, clock()));
   });
 
-  router.get("/overview", requireUser, (req: Request, res: Response) => {
+  router.get("/overview", requireUser, async (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
     const user = (req as AuthenticatedRequest).user!;
     try {
@@ -147,7 +147,7 @@ export function createUsageRouter(deps: UsageRouterDeps = {}): express.Router {
       const provider = parseOptionalProvider(req.query.provider);
       const model = parseOptionalFilterText(req.query.model);
       const timezone = parseUsageTimeZone(req.query.tzOffsetMinutes, req.query.tzName);
-      const overview = buildUsageOverview(
+      const overview = await buildUsageOverviewAsync(
         user.id,
         { range, hostId, provider, model, timezone },
         clock(),

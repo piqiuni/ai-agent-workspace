@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ChevronDown, ChevronUp, Eye, KeyRound, Lock, RefreshCw, RotateCcw,
-  ShieldAlert, ShieldCheck, Upload,
+  KeyRound, Lock, RefreshCw, ShieldAlert, ShieldCheck, Upload,
 } from 'lucide-react';
 import {
   api, ApiError,
@@ -13,13 +12,19 @@ import { desktopBridge, type SecretBundleFetchUnsealResult } from '../../lib/des
 import { auditScopeLabel, boundedDeviceAudit } from '../../lib/devicePairing';
 import { formatRelative } from '../../lib/format';
 import {
-  activeAuthorizedDevices, buildSealUploadPayloadInputs, describeSecretScope,
-  filterSecretBundleAudit, isSecretBundleAuditAction, shortDigest,
+  activeAuthorizedDevices, buildSealUploadPayloadInputs,
+  filterSecretBundleAudit, isSecretBundleAuditAction,
 } from '../../lib/wp11ProfilesModel';
-import { PROVIDER_IDS } from '../../../../server/src/contracts.js';
+import {
+  findSecretBundleAgentPreset,
+  inferSecretBundleAgent,
+  type SecretBundleAgentId,
+} from '../../lib/secretBundleAgents';
 import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
 import '../../i18n/wp11SyncCatalogs';
+import { SecretBundleAgentCards } from './SecretBundleAgentCards';
+import { SecretBundleCardRow } from './SecretBundleCardRow';
 import { SecretBundleSealForm } from './SecretBundleSealForm';
 
 if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env) {
@@ -89,10 +94,11 @@ export function NodesSecretBundlesSection({
   const [unsealBusyId, setUnsealBusyId] = useState<string | null>(null);
 
   const [sealFormMode, setSealFormMode] = useState<'closed' | 'create' | 'rekey'>('closed');
+  const [selectedAgent, setSelectedAgent] = useState<SecretBundleAgentId>('codex');
   const [rekeyTarget, setRekeyTarget] = useState<OwnerSecretBundleSummary | null>(null);
-  const [scopeType, setScopeType] = useState<SecretBundleScopeType>('profile');
-  const [scopeId, setScopeId] = useState('');
-  const [entryName, setEntryName] = useState('');
+  const [scopeType, setScopeType] = useState<SecretBundleScopeType>('provider');
+  const [scopeId, setScopeId] = useState('codex');
+  const [entryName, setEntryName] = useState('OPENAI_API_KEY');
   const [entryKind, setEntryKind] = useState('api_key');
   const [entryValue, setEntryValue] = useState('');
   const [recipientDeviceId, setRecipientDeviceId] = useState('');
@@ -144,16 +150,32 @@ export function NodesSecretBundlesSection({
     return key ? t(key) : action;
   };
 
+  const applyAgentPreset = (agentId: SecretBundleAgentId, openForm = false) => {
+    setSelectedAgent(agentId);
+    const preset = findSecretBundleAgentPreset(agentId);
+    if (sealFormMode !== 'rekey') {
+      if (agentId === 'custom' && profiles.length > 0) {
+        setScopeType('profile');
+        setScopeId(profiles[0]!.id);
+      } else {
+        setScopeType(preset.defaultScopeType);
+        setScopeId(preset.defaultScopeId || profiles[0]?.id || hosts[0]?.id || 'custom');
+      }
+      setEntryName(preset.defaultEntryName);
+      setEntryKind(preset.defaultEntryKind);
+    }
+    if (openForm && canUseLoopback) {
+      clearSensitiveInputs();
+      setError('');
+      setStatusNotice('');
+      setRekeyTarget(null);
+      setRecipientDeviceId(activeDevices[0]?.id ?? '');
+      setSealFormMode('create');
+    }
+  };
+
   const openCreateSealForm = () => {
-    if (!canUseLoopback) return;
-    clearSensitiveInputs();
-    setError('');
-    setStatusNotice('');
-    setRekeyTarget(null);
-    setScopeType(profiles.length > 0 ? 'profile' : 'provider');
-    setScopeId(profiles[0]?.id ?? PROVIDER_IDS[0]);
-    setRecipientDeviceId(activeDevices[0]?.id ?? '');
-    setSealFormMode('create');
+    applyAgentPreset(selectedAgent, true);
   };
 
   const openRekeySealForm = (bundle: OwnerSecretBundleSummary) => {
@@ -161,6 +183,7 @@ export function NodesSecretBundlesSection({
     clearSensitiveInputs();
     setError('');
     setStatusNotice('');
+    setSelectedAgent(inferSecretBundleAgent(bundle));
     setRekeyTarget(bundle);
     setScopeType(bundle.scopeType);
     setScopeId(bundle.scopeId);
@@ -313,6 +336,15 @@ export function NodesSecretBundlesSection({
         {t('wp11.secrets.simpleIntro')}
       </p>
 
+      <SecretBundleAgentCards
+        selectedAgent={selectedAgent}
+        bundles={bundles}
+        activeDevices={activeDevices}
+        canUseLoopback={canUseLoopback}
+        onSelectAgent={(agentId) => applyAgentPreset(agentId, false)}
+        onSyncAgent={(agentId) => applyAgentPreset(agentId, true)}
+      />
+
       <details className="wp11-banner wp11-banner--warn" data-testid="wp11-secret-policy">
         <summary style={{ cursor: 'pointer', fontWeight: 500 }}>
           {t('wp11.secrets.techDetailsSummary')}
@@ -348,6 +380,7 @@ export function NodesSecretBundlesSection({
       {sealFormMode !== 'closed' && canUseLoopback ? (
         <SecretBundleSealForm
           mode={sealFormMode}
+          selectedAgent={selectedAgent}
           rekeyTarget={rekeyTarget}
           scopeType={scopeType}
           scopeId={scopeId}
@@ -405,85 +438,21 @@ export function NodesSecretBundlesSection({
         <p className="canvas-note">{t('wp11.secrets.empty')}</p>
       ) : (
         <div className="canvas-list">
-          {bundles.map((bundle) => {
-            const expanded = expandedId === bundle.bundleId;
-            const detail = detailsById[bundle.bundleId];
-            return (
-              <article className="canvas-row" key={bundle.bundleId}>
-                <div className="canvas-row__main">
-                  <div className="canvas-row__head">
-                    <code className="canvas-code">{bundle.bundleId}</code>
-                    <span className="canvas-chip canvas-chip--accent">
-                      {describeSecretScope(bundle.scopeType, bundle.scopeId, hosts, profiles)}
-                    </span>
-                    <span className="canvas-chip">
-                      {t('wp11.secrets.revEpoch', {
-                        rev: bundle.currentRevision,
-                        epoch: bundle.currentKeyEpoch,
-                      })}
-                    </span>
-                    <span className="canvas-chip canvas-chip--ok">
-                      {t('wp11.secrets.recipientsCount', { count: bundle.recipientCount })}
-                    </span>
-                  </div>
-                  <p className="canvas-row__meta">
-                    {t('wp11.secrets.createdAt', { time: formatRelative(bundle.createdAt) })}
-                  </p>
-                  {expanded ? (
-                    <div className="wp11-detail-box">
-                      <div className="wp11-kv">
-                        <span>{t('wp11.secrets.detailSender')}:</span>
-                        <code className="canvas-code">{bundle.senderDeviceId}</code>
-                        <span>{t('wp11.secrets.detailFingerprint')}:</span>
-                        <code className="canvas-code">{shortDigest(bundle.senderKeyFingerprint, 12, 8)}</code>
-                        <span>{t('wp11.secrets.detailCipherDigest')}:</span>
-                        <code className="canvas-code">{shortDigest(bundle.ciphertextSha256, 12, 8)}</code>
-                      </div>
-                      <div className="wp11-kv">
-                        <span>{t('wp11.secrets.detailRecipients')}:</span>
-                        {(detail?.recipients ??
-                          bundle.recipientDeviceIds.map((id) => ({
-                            recipientDeviceId: id,
-                            recipientKeyEpoch: 0,
-                          }))).map((recipient) => (
-                          <code className="canvas-code" key={recipient.recipientDeviceId}>
-                            {recipient.recipientDeviceId}
-                            {recipient.recipientKeyEpoch > 0 ? ` (e${recipient.recipientKeyEpoch})` : ''}
-                          </code>
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
-                </div>
-                <div className="canvas-row__actions">
-                  <button type="button" className="button button--small button--ghost" onClick={() => void handleToggleDetail(bundle.bundleId)}>
-                    {expanded ? <ChevronUp size={11} aria-hidden="true" /> : <ChevronDown size={11} aria-hidden="true" />}
-                    <span>{expanded ? t('wp11.secrets.detailHide') : t('wp11.secrets.detailToggle')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="button button--small button--ghost"
-                    disabled={!canUseLoopback}
-                    title={canUseLoopback ? t('wp11.secrets.actionRekey') : t('wp11.secrets.loopbackUnsupported')}
-                    onClick={() => openRekeySealForm(bundle)}
-                  >
-                    <RotateCcw size={11} aria-hidden="true" />
-                    <span>{t('wp11.secrets.actionRekey')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="button button--small"
-                    disabled={!canUseLoopback || unsealBusyId === bundle.bundleId}
-                    title={canUseLoopback ? t('wp11.secrets.keysOnlyLabel') : t('wp11.secrets.loopbackUnsupported')}
-                    onClick={() => void handleVerifyUnseal(bundle)}
-                  >
-                    {unsealBusyId === bundle.bundleId ? <Spinner size={11} /> : <Eye size={11} aria-hidden="true" />}
-                    <span>{unsealBusyId === bundle.bundleId ? t('wp11.secrets.unsealBusy') : t('wp11.secrets.actionUnseal')}</span>
-                  </button>
-                </div>
-              </article>
-            );
-          })}
+          {bundles.map((bundle) => (
+            <SecretBundleCardRow
+              key={bundle.bundleId}
+              bundle={bundle}
+              detail={detailsById[bundle.bundleId]}
+              expanded={expandedId === bundle.bundleId}
+              hosts={hosts}
+              profiles={profiles}
+              canUseLoopback={canUseLoopback}
+              unsealBusy={unsealBusyId === bundle.bundleId}
+              onToggleDetail={(bundleId) => void handleToggleDetail(bundleId)}
+              onRekey={openRekeySealForm}
+              onVerifyUnseal={(item) => void handleVerifyUnseal(item)}
+            />
+          ))}
         </div>
       )}
 

@@ -31,7 +31,11 @@ import {
   listQuotaSnapshotsForUser,
   upsertUsageLedgerAndQuotas,
 } from "./store.js";
-import { enrichQuotasWithLocalSubscriptions } from "./subscriptionQuota.js";
+import {
+  enrichQuotasWithLocalSubscriptions,
+  probeAgyCliSubscriptionQuota,
+  type AgyCliQuotaGroup,
+} from "./subscriptionQuota.js";
 import type {
   UsageBillingMode,
   UsageCostBreakdown,
@@ -322,6 +326,7 @@ export function buildUsageOverview(
     timezone?: UsageTimeZone;
   },
   now = Date.now(),
+  agyCliGroups?: readonly AgyCliQuotaGroup[],
 ): UsageOverviewResponse {
   const timezone = query.timezone ?? DEFAULT_TZ;
   const sinceMs = rangeStartMs(query.range, now, timezone.offsetMinutes);
@@ -411,6 +416,7 @@ export function buildUsageOverview(
     ledgerRows: windowRows,
     providerFilter: query.provider,
     now,
+    agyCliGroups,
   });
   return {
     range: query.range,
@@ -433,6 +439,34 @@ export function buildUsageOverview(
       pricingStale: pricingFetchedAt === null || now - pricingFetchedAt > STALE_PRICING_MS,
     },
   };
+}
+
+export async function buildUsageOverviewAsync(
+  userId: string,
+  query: {
+    range: UsageRange;
+    hostId?: string | null;
+    provider?: UsageProviderId | null;
+    model?: string | null;
+    timezone?: UsageTimeZone;
+  },
+  now = Date.now(),
+): Promise<UsageOverviewResponse> {
+  let agyCliGroups: AgyCliQuotaGroup[] | undefined;
+  if (!query.provider || query.provider === "agy") {
+    const hosts = listHosts(userId);
+    const targetLocal =
+      (query.hostId ? hosts.find((h) => h.id === query.hostId) : null) ??
+      hosts.find((h) => h.config.kind === "local" && h.config.enabled !== false) ??
+      null;
+    if (targetLocal?.config.kind === "local" && targetLocal.config.enabled !== false) {
+      agyCliGroups = await probeAgyCliSubscriptionQuota({
+        hostConfig: targetLocal.config,
+        now,
+      });
+    }
+  }
+  return buildUsageOverview(userId, query, now, agyCliGroups);
 }
 
 export function buildUsageHosts(

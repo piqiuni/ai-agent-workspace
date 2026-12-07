@@ -190,12 +190,16 @@ export interface UsageQuotaWindowView {
   remainingPercent: number | null;
   windowMinutes: number | null;
   resetsAt: number | null;
+  isResetting?: boolean;
+  projectedExhaustedAt?: number | null;
+  bucketId?: string | null;
+  label?: string | null;
 }
 
 export interface UsageSubscriptionWindowSummary {
   provider: 'codex' | 'claude-code' | 'agy';
   planType: string | null;
-  detectionSource: 'rollout-rate-limits' | 'local-cache' | 'local-window';
+  detectionSource: 'rollout-rate-limits' | 'local-cache' | 'local-window' | 'agy-cli';
   tokens5h: number;
   sessions5h: number;
   tokens7d: number;
@@ -203,6 +207,7 @@ export interface UsageSubscriptionWindowSummary {
   primary: UsageQuotaWindowView | null;
   secondary: UsageQuotaWindowView | null;
   sampledAt: number;
+  noQuotaReason?: 'api-key-direct' | null;
 }
 
 export interface UsageQuotaItem {
@@ -215,6 +220,7 @@ export interface UsageQuotaItem {
   planType: string | null;
   primary: UsageQuotaWindowView | null;
   secondary: UsageQuotaWindowView | null;
+  buckets?: UsageQuotaWindowView[];
   credits: {
     hasCredits: boolean | null;
     unlimited: boolean | null;
@@ -228,7 +234,8 @@ export interface UsageQuotaItem {
     tokens7d: number;
     sessions7d: number;
   } | null;
-  detectionSource?: 'rollout-rate-limits' | 'local-cache' | 'local-window';
+  detectionSource?: 'rollout-rate-limits' | 'local-cache' | 'local-window' | 'agy-cli';
+  noQuotaReason?: 'api-key-direct' | null;
 }
 
 export interface UsageBudgetStatus {

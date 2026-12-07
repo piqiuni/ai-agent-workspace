@@ -2,6 +2,7 @@ import type {
   UsageBudgetStatus,
   UsageOverviewResponse,
   UsageProviderId,
+  UsageQuotaItem,
   UsageQuotaWindowView,
   UsageSessionsSort,
   UsageSortDir,
@@ -170,6 +171,63 @@ export function formatResetCountdown(
   const mins = totalMinutes % 60;
   if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
   return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+}
+
+const ZH_WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
+const EN_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+
+export function formatQuotaClockTime(
+  epochMs: number | null | undefined,
+  locale: 'zh-CN' | 'en-US',
+  offsetMinutes?: number | null,
+): string {
+  if (epochMs === null || epochMs === undefined || !Number.isFinite(epochMs)) return '';
+  const offset =
+    typeof offsetMinutes === 'number' && Number.isFinite(offsetMinutes)
+      ? offsetMinutes
+      : -new Date(epochMs).getTimezoneOffset();
+  const d = new Date(epochMs + offset * 60_000);
+  const weekday = (locale === 'zh-CN' ? ZH_WEEKDAYS : EN_WEEKDAYS)[d.getUTCDay()] ?? '';
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${weekday} ${hh}:${mm}`;
+}
+
+export function formatQuotaCountdownLong(
+  resetsAt: number | null | undefined,
+  now: number,
+  locale: 'zh-CN' | 'en-US',
+): string {
+  if (resetsAt === null || resetsAt === undefined || !Number.isFinite(resetsAt)) return '';
+  const ms = resetsAt - now;
+  if (ms <= 0) return '';
+  const totalMinutes = Math.floor(ms / 60_000);
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const mins = Math.max(1, totalMinutes % 60);
+  if (locale === 'zh-CN') {
+    if (days > 0) return hours > 0 ? `${days}天${hours}小时` : `${days}天`;
+    if (totalMinutes >= 60) {
+      const remMins = totalMinutes % 60;
+      return remMins > 0 ? `${hours}小时${remMins}分钟` : `${hours}小时`;
+    }
+    return `${Math.max(1, totalMinutes)}分钟`;
+  }
+  if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+  if (totalMinutes >= 60) {
+    const remMins = totalMinutes % 60;
+    return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`;
+  }
+  return `${Math.max(1, totalMinutes)}m`;
+}
+
+export function agyGroupShortTitle(quota: Pick<UsageQuotaItem, 'limitId' | 'limitName'>): string {
+  const raw = quota.limitName?.trim() || '';
+  if (raw.startsWith('Antigravity · ')) return raw.slice('Antigravity · '.length);
+  if (raw) return raw;
+  if (quota.limitId === 'agy-gemini') return 'Gemini';
+  if (quota.limitId === 'agy-3p') return 'Claude and GPT';
+  return 'Antigravity';
 }
 
 export function providerDisplayName(provider: UsageProviderId): string {

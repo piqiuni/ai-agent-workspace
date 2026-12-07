@@ -22,8 +22,17 @@ import {
   describeServicePreview,
   resolveExternalPreviewTarget,
 } from '../lib/servicePreview';
+import type { ServicePortPreset } from '../lib/servicePresets';
+import { ServicePresetsBar } from '../components/ServicePresetsBar';
 import { IconButton, Spinner } from '../components/ui';
+import { notifyServicesCatalogChanged } from './console/useServicesCatalog';
 import { useT } from '../i18n/store';
+
+function safeOrigin(): string {
+  return typeof window !== 'undefined' && window.location?.origin
+    ? window.location.origin
+    : 'http://127.0.0.1';
+}
 
 export function ServicesDialog({
   hosts,
@@ -47,6 +56,7 @@ export function ServicesDialog({
   const [previewFor, setPreviewFor] = useState<ServiceInfo | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [busyPresetPort, setBusyPresetPort] = useState<number | null>(null);
   const [error, setError] = useState('');
 
   const applyStatusesFromList = (list: ServiceInfo[]) => {
@@ -119,11 +129,47 @@ export function ServicesDialog({
       ]);
       setPreviewFor(result.service);
       setLabel('');
+      notifyServicesCatalogChanged();
       void probeService(result.service);
     } catch (cause) {
       setError(messageOf(cause, t('dialog.services.error.open')));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const applyPreset = async (
+    preset: ServicePortPreset,
+    existing: ServiceInfo | null,
+  ) => {
+    setError('');
+    if (existing) {
+      setPort(String(preset.port));
+      setLabel(preset.defaultLabel);
+      open(existing);
+      return;
+    }
+    if (!hostId) {
+      setPort(String(preset.port));
+      setLabel(preset.defaultLabel);
+      return;
+    }
+    setBusyPresetPort(preset.port);
+    setPort(String(preset.port));
+    setLabel(preset.defaultLabel);
+    try {
+      const result = await api.createService(hostId, preset.port, preset.defaultLabel);
+      setServices((current) => [
+        result.service,
+        ...current.filter((entry) => entry.id !== result.service.id),
+      ]);
+      setPreviewFor(result.service);
+      notifyServicesCatalogChanged();
+      void probeService(result.service);
+    } catch (cause) {
+      setError(messageOf(cause, t('dialog.services.error.open')));
+    } finally {
+      setBusyPresetPort(null);
     }
   };
 
@@ -133,6 +179,7 @@ export function ServicesDialog({
     try {
       await api.deleteService(service.hostId, service.id);
       setServices((current) => current.filter((entry) => entry.id !== service.id));
+      notifyServicesCatalogChanged();
       setStatuses((current) => {
         const next = { ...current };
         delete next[service.id];
@@ -186,6 +233,18 @@ export function ServicesDialog({
               ))}
             </select>
           </div>
+
+          <ServicePresetsBar
+            existingServices={services}
+            hostId={hostId || null}
+            activePort={previewFor?.port ?? null}
+            busyPort={busyPresetPort}
+            disabled={busy}
+            hint={t('dialog.services.presetsHint')}
+            onSelectPreset={(preset, existing) => {
+              void applyPreset(preset, existing);
+            }}
+          />
 
           <div className="form-grid">
             <input
@@ -263,7 +322,7 @@ export function ServicesDialog({
               onProbe={() => probeService(previewFor)}
               onCancel={() => setPreviewFor(null)}
               onOpen={(url) => {
-                desktopBridge.openExternal(url);
+                void desktopBridge.openExternal(url);
                 setPreviewFor(null);
               }}
             />
@@ -336,7 +395,7 @@ function PreviewConfirm({
   const externalTarget = resolveExternalPreviewTarget(
     service,
     host,
-    window.location.origin,
+    safeOrigin(),
     desktopBridge.hasNativeShell,
   );
   const url = externalTarget.url;

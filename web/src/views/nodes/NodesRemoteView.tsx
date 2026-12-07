@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FileDown,
-  Globe,
   Pencil,
   Plus,
   RefreshCw,
@@ -41,6 +40,7 @@ import '../../i18n/wp11SyncCatalogs';
 import { NodesPairingSection } from './NodesPairingSection';
 import { NodesProfilesSection } from './NodesProfilesSection';
 import { NodesSecretBundlesSection } from './NodesSecretBundlesSection';
+import { NodesWebServicesCard } from './NodesWebServicesCard';
 
 export interface NodesRemoteViewProps {
   user: User;
@@ -667,67 +667,12 @@ export function NodesRemoteView({
           onOpenSettings={onOpenSettings}
         />
 
-        <section
-          className="canvas-card"
-          aria-label={t('shell.nodes.section.services')}
-        >
-          <header className="canvas-card__head">
-            <div className="canvas-card__title-group">
-              <Globe size={14} aria-hidden="true" />
-              <h2 className="canvas-card__title">
-                {t('shell.nodes.section.services')}
-              </h2>
-            </div>
-            <div className="canvas-card__actions">
-              <span className="canvas-chip">
-                {t('shell.nodes.services.count', { count: services.length })}
-              </span>
-              <button
-                type="button"
-                className="button button--small"
-                onClick={onOpenServices}
-              >
-                <Plus size={12} aria-hidden="true" />
-                <span>{t('shell.nodes.services.manage')}</span>
-              </button>
-            </div>
-          </header>
-
-          <p className="canvas-note" data-testid="nodes-web-services-intro">
-            {t('shell.nodes.services.intro')}
-          </p>
-
-          {services.length === 0 ? (
-            <p className="canvas-note">{t('shell.nodes.services.empty')}</p>
-          ) : (
-            <div className="canvas-list">
-              {services.map((service) => (
-                <article className="canvas-row" key={service.id}>
-                  <div className="canvas-row__main">
-                    <div className="canvas-row__head">
-                      <span className="canvas-row__title">{service.label}</span>
-                      <code className="canvas-code">:{service.port}</code>
-                    </div>
-                    <p className="canvas-row__meta">
-                      {hostNameById.get(service.hostId) ?? service.hostId} ·{' '}
-                      {service.publicUrl ?? service.url}
-                    </p>
-                  </div>
-                  <div className="canvas-row__actions">
-                    <button
-                      type="button"
-                      className="button button--small"
-                      onClick={() => onOpenServiceTab(service)}
-                    >
-                      <Globe size={12} aria-hidden="true" />
-                      <span>{t('shell.nodes.services.openTab')}</span>
-                    </button>
-                  </div>
-                </article>
-              ))}
-            </div>
-          )}
-        </section>
+        <NodesWebServicesCard
+          hosts={hosts}
+          services={services}
+          onOpenServiceTab={onOpenServiceTab}
+          onOpenServices={onOpenServices}
+        />
       </div>
       <NodesProfilesSection
         hosts={hosts}

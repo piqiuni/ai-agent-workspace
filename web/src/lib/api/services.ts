@@ -16,11 +16,11 @@ export const servicesApi = {
   },
 
   async serviceStatus(
-    hostId: string,
+    _hostId: string,
     serviceId: string,
   ): Promise<{ status: ServiceStatusProbe }> {
     return request<{ status: ServiceStatusProbe }>(
-      `/hosts/${encodeURIComponent(hostId)}/services/${encodeURIComponent(serviceId)}/status`,
+      `/services/${encodeURIComponent(serviceId)}/status`,
     );
   },
 

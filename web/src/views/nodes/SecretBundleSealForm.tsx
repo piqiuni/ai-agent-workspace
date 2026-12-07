@@ -7,11 +7,16 @@ import type {
   SecretBundleScopeType,
 } from '../../lib/api';
 import { PROVIDER_IDS } from '../../../../server/src/contracts.js';
+import {
+  findSecretBundleAgentPreset,
+  type SecretBundleAgentId,
+} from '../../lib/secretBundleAgents';
 import { Spinner } from '../../components/ui';
 import { useT } from '../../i18n/store';
 
 export interface SecretBundleSealFormProps {
   mode: 'create' | 'rekey';
+  selectedAgent?: SecretBundleAgentId;
   rekeyTarget: OwnerSecretBundleSummary | null;
   scopeType: SecretBundleScopeType;
   scopeId: string;
@@ -37,6 +42,7 @@ export interface SecretBundleSealFormProps {
 
 export function SecretBundleSealForm({
   mode,
+  selectedAgent,
   rekeyTarget,
   scopeType,
   scopeId,
@@ -60,6 +66,7 @@ export function SecretBundleSealForm({
   onSubmit,
 }: SecretBundleSealFormProps) {
   const { t } = useT();
+  const agentPreset = selectedAgent ? findSecretBundleAgentPreset(selectedAgent) : null;
 
   return (
     <div className="wp11-form" data-testid="wp11-seal-form">
@@ -114,7 +121,11 @@ export function SecretBundleSealForm({
             type="text"
             value={entryName}
             autoComplete="off"
-            placeholder={t('wp11.secrets.sealEntryNamePlaceholder')}
+            placeholder={
+              agentPreset
+                ? agentPreset.entryNamePlaceholder
+                : t('wp11.secrets.sealEntryNamePlaceholder')
+            }
             onChange={(event) => onChangeEntryName(event.target.value)}
           />
         </label>
@@ -133,7 +144,11 @@ export function SecretBundleSealForm({
             value={entryValue}
             autoComplete="off"
             spellCheck={false}
-            placeholder={t('wp11.secrets.sealEntryValuePlaceholder')}
+            placeholder={
+              agentPreset
+                ? t(agentPreset.valuePlaceholderKey)
+                : t('wp11.secrets.sealEntryValuePlaceholder')
+            }
             onChange={(event) => onChangeEntryValue(event.target.value)}
           />
         </label>

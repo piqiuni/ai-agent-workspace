@@ -547,7 +547,7 @@ export function ConsoleView({
   }, [provider, selectedAgyId, selectedHostId, selectedSessionId, session, setForkDialog]);
 
   const consoleMainProps = {
-    activeTab, activeTabKind, currentService, hosts, visibleHosts,
+    activeTab, activeTabKind, currentService, services, onSwitchService: openServiceTab, hosts, visibleHosts,
     hostsLoading, hostsLoadError, loadHosts, localSetupBusy, setUpLocalHost,
     logicalProjects, scopeHostName, visibleSessionCount, cliProbe,
     recentSessions: recentResumeSessions, onSelectSession: selectLiveSession, checkCli,
