@@ -16,6 +16,7 @@ import {
 import { useClaudeResumeMode } from '../lib/claudeMode';
 import {
   findMatchingWorkspaceForCwd,
+  scheduleDraftInputFocus,
   submitDraftSession,
   type DraftSessionState,
   type PendingCreatedDraftSession,
@@ -139,15 +140,7 @@ export function DraftSessionView({
     updatePendingCreated(null);
     extras.clearAttachments();
     extras.closePopovers();
-    textareaRef.current?.focus();
-    if (!draft.initialText) return undefined;
-    const frame = window.requestAnimationFrame(() => {
-      const input = textareaRef.current;
-      if (!input) return;
-      input.focus();
-      input.setSelectionRange(input.value.length, input.value.length);
-    });
-    return () => window.cancelAnimationFrame(frame);
+    return scheduleDraftInputFocus(textareaRef, draft.initialText);
   }, [draft.id]);
 
   const enabledHosts = useMemo(
@@ -567,12 +560,7 @@ export function DraftSessionView({
                 <div className="draft-session__claude-pty" role="note" data-draft-claude-pty="true">
                   <p className="draft-session__hint">{t('console.draft.claudePtyOnlyNote')}</p>
                   {onOpenTerminal && selectedHost ? (
-                    <button
-                      type="button"
-                      className="button button--small"
-                      data-draft-open-terminal="true"
-                      onClick={() => onOpenTerminal(selectedHost)}
-                    >
+                    <button type="button" className="button button--small" data-draft-open-terminal="true" onClick={() => onOpenTerminal(selectedHost)}>
                       <SquareTerminal size={12} aria-hidden="true" />
                       <span>{t('console.draft.openClaudeTerminal')}</span>
                     </button>
@@ -593,11 +581,7 @@ export function DraftSessionView({
 
       <div className="composer-zone draft-session__composer-zone">
         <div className="composer-track">
-          {error ? (
-            <div className="composer-error" role="alert">
-              {error}
-            </div>
-          ) : null}
+          {error ? <div className="composer-error" role="alert">{error}</div> : null}
           {pendingCreated && error ? (
             <div className="draft-session__hint" role="status" data-draft-reusing-session={pendingCreated.result.sessionId}>
               {t('console.draft.reusingCreatedSession')}
@@ -615,11 +599,7 @@ export function DraftSessionView({
               aria-label={t('console.draft.placeholder')}
               onChange={(event) => setText(event.target.value)}
               onKeyDown={(event) => {
-                if (
-                  event.key === 'Enter' &&
-                  !event.shiftKey &&
-                  !event.nativeEvent.isComposing
-                ) {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault();
                   void handleSend();
                 }
@@ -631,16 +611,9 @@ export function DraftSessionView({
                 {selectedHost ? `${selectedHost.name}` : ''}
                 {displayCwd ? ` · ${basename(displayCwd)}` : ''}
               </span>
-              <button
-                type="button"
-                className="button button--small button--accent"
-                disabled={!canSubmit}
-                onClick={() => void handleSend()}
-              >
+              <button type="button" className="button button--small button--accent" disabled={!canSubmit} onClick={() => void handleSend()}>
                 {sending ? <Spinner size={12} /> : <Send size={12} aria-hidden="true" />}
-                <span>
-                  {sending ? t('console.draft.sending') : t('console.draft.send')}
-                </span>
+                <span>{sending ? t('console.draft.sending') : t('console.draft.send')}</span>
               </button>
             </div>
           </div>

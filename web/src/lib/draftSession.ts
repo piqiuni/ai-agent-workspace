@@ -315,3 +315,19 @@ export function resolveDraftSession(options: {
     sourceLabel: seed?.sourceLabel ?? null,
   };
 }
+
+/** Focus the draft composer input and move the cursor to the end when prefilled text is loaded. */
+export function scheduleDraftInputFocus(
+  ref: { current: HTMLTextAreaElement | null },
+  initialText: string,
+): (() => void) | undefined {
+  ref.current?.focus();
+  if (!initialText || typeof window === 'undefined') return undefined;
+  const frame = window.requestAnimationFrame(() => {
+    const input = ref.current;
+    if (!input) return;
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  });
+  return () => window.cancelAnimationFrame(frame);
+}

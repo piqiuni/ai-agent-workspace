@@ -441,11 +441,16 @@ test('ConsoleView & useDraftSession wire sovrel:launch-assist-session to open a 
     path.resolve(here, '../src/components/DraftSessionView.tsx'),
     'utf8',
   );
+  const draftSessionSrc = fs.readFileSync(
+    path.resolve(here, '../src/lib/draftSession.ts'),
+    'utf8',
+  );
   assert.match(bridgeSrc, /SOVREL_LAUNCH_ASSIST_SESSION_EVENT/);
   assert.match(bridgeSrc, /host\.kind === 'local'/);
   assert.match(consoleSrc, /useAssistSessionBridge/);
-  assert.match(draftViewSrc, /requestAnimationFrame/);
-  assert.match(draftViewSrc, /setSelectionRange/);
+  assert.match(draftViewSrc, /scheduleDraftInputFocus/);
+  assert.match(draftSessionSrc, /requestAnimationFrame/);
+  assert.match(draftSessionSrc, /setSelectionRange/);
 });
 
 test('HostsPanel layout keeps compact section status pill and legible 2-row cards in light and dark themes', async (context) => {
