@@ -1,0 +1,417 @@
+/* Issue 181: Antigravity grouped subscription quotas, Web mapping presets and guidance,
+   and plain-language Agent-grouped encrypted credential sync.
+   Uses theme.css semantic variables exclusively (zero literal colors, zero color transitions). */
+
+/* --- Task 1: Antigravity grouped quota cards & Codex API-key notice --- */
+.usage-quota-card--agy {
+  gap: 11px;
+  border-color: var(--agent-agy-border);
+  background: var(--surface-raised);
+}
+
+.usage-quota-card__group-name {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.usage-agy-buckets {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.usage-agy-bucket {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+}
+
+.usage-agy-bucket__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.usage-agy-bucket__title {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.usage-agy-bucket__used {
+  color: var(--accent-strong);
+  font-family: var(--mono-font);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-agy-meter {
+  width: 100%;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--meter-track);
+  overflow: hidden;
+}
+
+.usage-agy-meter__fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent-gradient);
+  transition: width var(--motion-fast);
+}
+
+.usage-agy-meter__fill--warn {
+  background: var(--meter-fill-warn);
+}
+
+.usage-agy-meter__fill--danger {
+  background: var(--meter-fill-danger);
+}
+
+.usage-agy-bucket__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.usage-agy-resetting {
+  color: var(--ok-text);
+  font-weight: 600;
+}
+
+.usage-agy-exhaust-warn {
+  color: var(--warn-text);
+  font-weight: 600;
+}
+
+.usage-quota-direct-note {
+  margin: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  color: var(--text-soft);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+/* --- Task 2: Web mapping presets & unlistening preview guidance --- */
+.nodes-services-presets-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nodes-services-host-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-soft);
+}
+
+.nodes-services-host-pick select {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.service-presets {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-recessed);
+}
+
+.service-presets--compact {
+  padding: 8px 10px;
+}
+
+.service-presets__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.service-presets__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.service-presets__hint {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.service-presets__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.service-preset-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.service-preset-chip:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.service-preset-chip--active {
+  border-color: var(--accent-border);
+  background: var(--surface-selected);
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+
+.service-preset-chip:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.service-tab-checking {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: 1;
+  padding: 24px 16px;
+  color: var(--text-soft);
+  font-size: 12.5px;
+}
+
+.service-tab-guidance {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 24px auto;
+  width: min(600px, calc(100% - 32px));
+  padding: 18px 20px;
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+}
+
+.service-tab-guidance__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--warn-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.service-tab-guidance__copy {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.service-tab-guidance__detail {
+  padding: 7px 9px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  color: var(--muted);
+  font-family: var(--mono-font);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.service-tab-guidance__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.service-tab-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line-subtle);
+  background: var(--surface-recessed);
+}
+
+.service-tab-link-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.service-tab-link-pill__label {
+  font-weight: 600;
+  color: var(--text-soft);
+}
+
+.service-tab-link-pill code {
+  font-family: var(--mono-font);
+  color: var(--accent-strong);
+}
+
+/* --- Task 3: Agent-guided SecretBundle sync cards --- */
+.wp11-agent-selector {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wp11-agent-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.wp11-agent-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  color: var(--text);
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.wp11-agent-card:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+}
+
+.wp11-agent-card--active {
+  border-color: var(--accent-border);
+  background: var(--surface-selected);
+  box-shadow: var(--shadow-selected);
+}
+
+.wp11-agent-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
+
+.wp11-agent-card__title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.wp11-agent-card__desc {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.wp11-agent-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-recessed);
+}
+
+.wp11-agent-devices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wp11-agent-devices__label {
+  color: var(--text-soft);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.wp11-crypto-details {
+  margin-top: 6px;
+  padding: 6px 9px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+}
+
+.wp11-crypto-details summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.wp11-detail-box--crypto {
+  margin-top: 6px;
+}
+
+@media (max-width: 1023px) {
+  .wp11-agent-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767px) {
+  .wp11-agent-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .usage-agy-meter__fill {
+    transition: none;
+  }
+}

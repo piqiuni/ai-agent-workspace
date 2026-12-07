@@ -418,7 +418,10 @@ export function handleServiceUpgrade(
       rejectUpgrade(socket, 401, "unauthenticated");
       return;
     }
-    service = getService(user.id, decodeURIComponent(segments[2]));
+    const seg = decodeURIComponent(segments[2]);
+    const direct = getService(user.id, seg);
+    const byLabel = direct ? null : serviceByHostLabel(seg.trim().toLowerCase());
+    service = direct ?? (byLabel && byLabel.userId === user.id ? byLabel : null);
     host = service ? getHost(user.id, service.hostId) : null;
     path = serviceSocketPath(url.pathname, url.search);
   } else {

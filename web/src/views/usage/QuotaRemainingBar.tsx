@@ -10,8 +10,11 @@ import type {
 import { formatRelative } from '../../lib/format';
 import { useT } from '../../i18n/store';
 import '../../i18n/usageCatalogs';
+import { AgyGroupQuotaCard, isAgyGroupedQuota } from './AgyQuotaCard';
+import { BudgetStatusCard } from './QuotaBudgetCard';
 import {
   clampPercent,
+  formatQuotaClockTime,
   formatResetCountdown,
   formatTokensCompact,
   formatUsd,
@@ -19,7 +22,6 @@ import {
   formatWindowLabel,
   providerBadgeClass,
   providerDisplayName,
-  resolveBudgetTone,
   resolveQuotaRemainingPercent,
   resolveQuotaTone,
 } from './usageFormat';
@@ -40,23 +42,18 @@ function meterFillClass(tone: 'ok' | 'warn' | 'danger' | 'neutral'): string {
   return 'usage-meter__fill';
 }
 
-function statusChipClass(tone: 'ok' | 'warn' | 'danger' | 'neutral'): string {
-  if (tone === 'danger') return 'canvas-chip canvas-chip--danger';
-  if (tone === 'warn') return 'canvas-chip canvas-chip--warn';
-  if (tone === 'ok') return 'canvas-chip canvas-chip--ok';
-  return 'canvas-chip';
-}
-
 function QuotaWindowMeter({
   win,
   spendControlReached,
+  timezone,
   now,
 }: {
   win: UsageQuotaWindowView;
   spendControlReached: boolean | null;
+  timezone?: UsageTimeZone;
   now: number;
 }) {
-  const { t } = useT();
+  const { locale, t } = useT();
   const remaining = resolveQuotaRemainingPercent(win);
   const used =
     win.usedPercent !== null && Number.isFinite(win.usedPercent)
@@ -66,7 +63,16 @@ function QuotaWindowMeter({
         : null;
   const tone = resolveQuotaTone(remaining, spendControlReached);
   const windowLabel = formatWindowLabel(win.windowMinutes);
-  const countdown = formatResetCountdown(win.resetsAt, now);
+  const isResetting = Boolean(win.isResetting || (win.resetsAt !== null && win.resetsAt <= now));
+  const countdown = !isResetting ? formatResetCountdown(win.resetsAt, now) : '';
+  const showExhausted =
+    !isResetting &&
+    win.projectedExhaustedAt !== null &&
+    win.projectedExhaustedAt !== undefined &&
+    (win.resetsAt === null || win.projectedExhaustedAt < win.resetsAt);
+  const exhaustedClock = showExhausted
+    ? formatQuotaClockTime(win.projectedExhaustedAt, locale, timezone?.offsetMinutes)
+    : '';
 
   return (
     <div className="usage-quota-window">
@@ -81,7 +87,14 @@ function QuotaWindowMeter({
       </div>
       <div className="usage-quota-window__meta">
         <span>{used !== null ? t('usage.quota.usedPct', { percent: formatWholePercent(used) }) : ''}</span>
-        <span>{countdown ? t('usage.quota.resetsIn', { countdown }) : t('usage.quota.resetUnknown')}</span>
+        <span>
+          {isResetting
+            ? t('usage.quota.agyResettingNow')
+            : countdown
+              ? t('usage.quota.resetsIn', { countdown })
+              : t('usage.quota.resetUnknown')}
+          {showExhausted && exhaustedClock ? ` · ${t('usage.quota.agyExhaustedAt', { clock: exhaustedClock })}` : ''}
+        </span>
       </div>
     </div>
   );
@@ -89,9 +102,11 @@ function QuotaWindowMeter({
 
 function NativeQuotaCard({
   quota,
+  timezone,
   now,
 }: {
   quota: UsageQuotaItem;
+  timezone?: UsageTimeZone;
   now: number;
 }) {
   const { t } = useT();
@@ -106,6 +121,7 @@ function NativeQuotaCard({
           ? t('usage.quota.creditsNone')
           : null
     : null;
+  const hasWindows = Boolean(quota.primary || quota.secondary);
 
   return (
     <article
@@ -141,10 +157,30 @@ function NativeQuotaCard({
         </div>
       </div>
 
-      <div className="usage-quota-card__windows">
-        {quota.primary ? <QuotaWindowMeter win={quota.primary} spendControlReached={quota.spendControlReached} now={now} /> : null}
-        {quota.secondary ? <QuotaWindowMeter win={quota.secondary} spendControlReached={quota.spendControlReached} now={now} /> : null}
-      </div>
+      {hasWindows ? (
+        <div className="usage-quota-card__windows">
+          {quota.primary ? (
+            <QuotaWindowMeter
+              win={quota.primary}
+              spendControlReached={quota.spendControlReached}
+              timezone={timezone}
+              now={now}
+            />
+          ) : null}
+          {quota.secondary ? (
+            <QuotaWindowMeter
+              win={quota.secondary}
+              spendControlReached={quota.spendControlReached}
+              timezone={timezone}
+              now={now}
+            />
+          ) : null}
+        </div>
+      ) : quota.provider === 'codex' ? (
+        <p className="usage-quota-direct-note" data-testid="codex-api-key-quota-note">
+          {t('usage.quota.codexApiKeyDirect')}
+        </p>
+      ) : null}
 
       <div className="usage-quota-card__foot">
         {creditsLabel ? <span>{creditsLabel}</span> : <span />}
@@ -156,9 +192,11 @@ function NativeQuotaCard({
 
 function SubscriptionWindowCard({
   item,
+  timezone,
   now,
 }: {
   item: UsageSubscriptionWindowSummary;
+  timezone?: UsageTimeZone;
   now: number;
 }) {
   const { t } = useT();
@@ -168,6 +206,12 @@ function SubscriptionWindowCard({
       : item.detectionSource === 'local-cache'
         ? t('usage.quota.sourceLocalCache')
         : t('usage.quota.sourceLocalWindow');
+  const showCodexDirectNotice =
+    item.provider === 'codex' &&
+    !item.primary &&
+    !item.secondary &&
+    (item.noQuotaReason === 'api-key-direct' || item.detectionSource === 'local-window');
+
   return (
     <article
       className="usage-quota-card usage-quota-card--subscription"
@@ -187,196 +231,25 @@ function SubscriptionWindowCard({
       </div>
       {item.primary || item.secondary ? (
         <div className="usage-quota-card__windows">
-          {item.primary ? <QuotaWindowMeter win={item.primary} spendControlReached={null} now={now} /> : null}
-          {item.secondary ? <QuotaWindowMeter win={item.secondary} spendControlReached={null} now={now} /> : null}
+          {item.primary ? (
+            <QuotaWindowMeter win={item.primary} spendControlReached={null} timezone={timezone} now={now} />
+          ) : null}
+          {item.secondary ? (
+            <QuotaWindowMeter win={item.secondary} spendControlReached={null} timezone={timezone} now={now} />
+          ) : null}
         </div>
       ) : (
-        <div className="usage-sub-window-stats">
-          <span>{t('usage.quota.window5hSummary', { tokens: formatTokensCompact(item.tokens5h), sessions: item.sessions5h })}</span>
-          <span>{t('usage.quota.window7dSummary', { tokens: formatTokensCompact(item.tokens7d), sessions: item.sessions7d })}</span>
-        </div>
-      )}
-    </article>
-  );
-}
-
-function BudgetStatusCard({
-  budget,
-  timezone,
-  onConfigure,
-}: {
-  budget: UsageBudgetStatus;
-  timezone?: UsageTimeZone;
-  onConfigure: () => void;
-}) {
-  const { t } = useT();
-  const tone = resolveBudgetTone(budget.status);
-  const title =
-    budget.scope === 'global'
-      ? t('usage.quota.budgetGlobal')
-      : t('usage.quota.budgetProvider', {
-          provider: providerDisplayName(budget.scope),
-        });
-  const monthVal = budget.month || budget.monthUtc;
-  const monthLabel = timezone?.tzName
-    ? t('usage.quota.budgetMonthTz', { month: monthVal, tz: timezone.tzName })
-    : t('usage.quota.budgetMonth', { month: monthVal });
-  const statusLabel =
-    budget.status === 'exceeded'
-      ? t('usage.quota.statusExceeded')
-      : budget.status === 'warn'
-        ? t('usage.quota.statusWarn')
-        : budget.status === 'ok'
-          ? t('usage.quota.statusOk')
-          : t('usage.quota.statusUnconfigured');
-
-  const usdRemainingPct =
-    budget.usdUsedPercent !== null
-      ? clampPercent(100 - budget.usdUsedPercent)
-      : null;
-  const tokenRemainingPct =
-    budget.tokenUsedPercent !== null
-      ? clampPercent(100 - budget.tokenUsedPercent)
-      : null;
-
-  return (
-    <article
-      className="usage-quota-card"
-      data-quota-source="user-budget"
-      data-budget-scope={budget.scope}
-      data-budget-status={budget.status}
-    >
-      <div className="usage-quota-card__head">
-        <div className="usage-quota-card__title-wrap">
-          <span className="usage-quota-card__title">
-            {budget.scope !== 'global' ? (
-              <span className={providerBadgeClass(budget.scope)}>
-                {providerDisplayName(budget.scope)}
-              </span>
-            ) : null}
-            <span>{title}</span>
-          </span>
-          <span className="usage-quota-card__host">{monthLabel}</span>
-        </div>
-        <div className="usage-quota-card__badges">
-          <span className="canvas-chip">{t('usage.quota.sourceBudget')}</span>
-          <span className={statusChipClass(tone)}>{statusLabel}</span>
-        </div>
-      </div>
-
-      {budget.status === 'unconfigured' ? (
-        <div className="usage-quota-card__unconfigured">
-          <div className="usage-quota-card__unconfigured-stats">
-            <span className="usage-quota-window__value">
-              {t('usage.quota.monthlyConsumed', {
-                usd: formatUsd(budget.usedUsd),
-                tokens: formatTokensCompact(budget.usedTokens),
-              })}
-            </span>
-            <span>{t('usage.quota.budgetUnconfigured')}</span>
+        <>
+          {showCodexDirectNotice ? (
+            <p className="usage-quota-direct-note" data-testid="codex-api-key-quota-note">
+              {t('usage.quota.codexApiKeyDirect')}
+            </p>
+          ) : null}
+          <div className="usage-sub-window-stats">
+            <span>{t('usage.quota.window5hSummary', { tokens: formatTokensCompact(item.tokens5h), sessions: item.sessions5h })}</span>
+            <span>{t('usage.quota.window7dSummary', { tokens: formatTokensCompact(item.tokens7d), sessions: item.sessions7d })}</span>
           </div>
-          <button
-            type="button"
-            className="button button--small button--ghost"
-            data-configure-budget-scope={budget.scope}
-            onClick={onConfigure}
-          >
-            <Settings2 size={12} aria-hidden="true" />
-            <span>{t('usage.quota.configureCta')}</span>
-          </button>
-        </div>
-      ) : (
-        <div className="usage-quota-card__windows">
-          {budget.monthlyUsdLimit !== null ? (
-            <div className="usage-quota-window">
-              <div className="usage-quota-window__head">
-                <span className="usage-quota-window__label">
-                  {t('usage.quota.budgetUsdRow', {
-                    used: formatUsd(budget.usedUsd),
-                    limit: formatUsd(budget.monthlyUsdLimit),
-                  })}
-                </span>
-                <span className="usage-quota-window__value">
-                  {budget.remainingUsd !== null
-                    ? t('usage.quota.budgetUsdRemaining', {
-                        remaining: formatUsd(Math.max(0, budget.remainingUsd)),
-                      })
-                    : '—'}
-                </span>
-              </div>
-              <div
-                className="usage-meter"
-                role="progressbar"
-                aria-valuenow={usdRemainingPct ?? 0}
-                aria-valuemin={0}
-                aria-valuemax={100}
-              >
-                <div
-                  className={meterFillClass(tone)}
-                  style={{ width: `${usdRemainingPct ?? 0}%` }}
-                />
-              </div>
-              <div className="usage-quota-window__meta">
-                <span>
-                  {t('usage.quota.usedPct', {
-                    percent: formatWholePercent(budget.usdUsedPercent),
-                  })}
-                </span>
-                <span>
-                  {t('usage.quota.budgetWarnAt', {
-                    threshold: budget.warnThresholdPercent,
-                  })}
-                </span>
-              </div>
-            </div>
-          ) : null}
-
-          {budget.monthlyTokenLimit !== null ? (
-            <div className="usage-quota-window">
-              <div className="usage-quota-window__head">
-                <span className="usage-quota-window__label">
-                  {t('usage.quota.budgetTokenRow', {
-                    used: formatTokensCompact(budget.usedTokens),
-                    limit: formatTokensCompact(budget.monthlyTokenLimit),
-                  })}
-                </span>
-                <span className="usage-quota-window__value">
-                  {budget.remainingTokens !== null
-                    ? t('usage.quota.budgetTokenRemaining', {
-                        remaining: formatTokensCompact(
-                          Math.max(0, budget.remainingTokens),
-                        ),
-                      })
-                    : '—'}
-                </span>
-              </div>
-              <div
-                className="usage-meter"
-                role="progressbar"
-                aria-valuenow={tokenRemainingPct ?? 0}
-                aria-valuemin={0}
-                aria-valuemax={100}
-              >
-                <div
-                  className={meterFillClass(tone)}
-                  style={{ width: `${tokenRemainingPct ?? 0}%` }}
-                />
-              </div>
-              <div className="usage-quota-window__meta">
-                <span>
-                  {t('usage.quota.usedPct', {
-                    percent: formatWholePercent(budget.tokenUsedPercent),
-                  })}
-                </span>
-                <span>
-                  {t('usage.quota.budgetWarnAt', {
-                    threshold: budget.warnThresholdPercent,
-                  })}
-                </span>
-              </div>
-            </div>
-          ) : null}
-        </div>
+        </>
       )}
     </article>
   );
@@ -449,11 +322,30 @@ export function QuotaRemainingBar({
             <div className="usage-quota-section" data-testid="usage-subscription-quotas">
               <div className="usage-quota-section__label">{t('usage.quota.sectionSubscriptions')}</div>
               <div className="usage-quota-grid">
-                {quotas.map((quota) => (
-                  <NativeQuotaCard key={`${quota.hostId}:${quota.provider}:${quota.limitId}`} quota={quota} now={now} />
-                ))}
+                {quotas.map((quota) =>
+                  isAgyGroupedQuota(quota) ? (
+                    <AgyGroupQuotaCard
+                      key={`${quota.hostId}:${quota.provider}:${quota.limitId}`}
+                      quota={quota}
+                      timezone={timezone}
+                      now={now}
+                    />
+                  ) : (
+                    <NativeQuotaCard
+                      key={`${quota.hostId}:${quota.provider}:${quota.limitId}`}
+                      quota={quota}
+                      timezone={timezone}
+                      now={now}
+                    />
+                  ),
+                )}
                 {extraSubscriptions.map((sub) => (
-                  <SubscriptionWindowCard key={`sub:${sub.provider}`} item={sub} now={now} />
+                  <SubscriptionWindowCard
+                    key={`sub:${sub.provider}`}
+                    item={sub}
+                    timezone={timezone}
+                    now={now}
+                  />
                 ))}
               </div>
             </div>

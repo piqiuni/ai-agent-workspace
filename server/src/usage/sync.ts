@@ -20,7 +20,12 @@ import {
   repriceUnpricedLedgerForUser,
   upsertUsageLedgerAndQuotas,
 } from "./store.js";
-import { collectLocalSubscriptionQuotaUpserts } from "./subscriptionQuota.js";
+import {
+  agyGroupsToQuotaUpserts,
+  collectLocalSubscriptionQuotaUpserts,
+  probeAgyCliSubscriptionQuota,
+  type AgyCliQuotaGroup,
+} from "./subscriptionQuota.js";
 import {
   UsageApiError,
   type UsageLedgerUpsert,
@@ -34,6 +39,7 @@ export interface UsageSyncDeps {
   remoteTimeoutMs?: number;
   now?: () => number;
   listAcpSessions?: (userId: string, hostId: string) => AcpSessionState[];
+  probeAgyQuota?: (host: HostRow, now: number) => Promise<AgyCliQuotaGroup[]>;
 }
 
 const inFlightByUser = new Map<string, Promise<UsageSyncResponse>>();
@@ -112,8 +118,22 @@ async function runUserUsageSync(
         return nativeCost !== undefined ? { ...item, nativeCostUsd: nativeCost } : item;
       });
       const sniffedQuotas = collectLocalSubscriptionQuotaUpserts(host, { now });
+      const agyGroups = deps.probeAgyQuota
+        ? await deps.probeAgyQuota(host, now)
+        : await probeAgyCliSubscriptionQuota({ hostConfig: host.config, now });
+      const agyCliQuotas = agyGroupsToQuotaUpserts(host.id, agyGroups);
+      const filteredSniffed =
+        agyCliQuotas.length > 0
+          ? sniffedQuotas.filter((q) => q.provider !== "agy")
+          : sniffedQuotas;
       allSessions.push(...codexRes.sessions, ...claudeRes.sessions, ...mergedAgy);
-      allQuotas.push(...codexRes.quotas, ...claudeRes.quotas, ...agyRes.quotas, ...sniffedQuotas);
+      allQuotas.push(
+        ...codexRes.quotas,
+        ...claudeRes.quotas,
+        ...agyRes.quotas,
+        ...filteredSniffed,
+        ...agyCliQuotas,
+      );
       skippedUnchanged +=
         codexRes.skippedUnchanged + claudeRes.skippedUnchanged + agyRes.skippedUnchanged;
       warnings.push(...codexRes.warnings, ...claudeRes.warnings, ...agyRes.warnings);

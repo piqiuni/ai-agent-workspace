@@ -50,6 +50,7 @@ export interface ParsedCodexRolloutUsage {
   startedAt: number | null;
   lastActivityAt: number;
   rateLimits: CodexRateLimitsSnapshot | null;
+  rateLimitMode?: "subscription" | "api-key" | null;
   contextWindow: {
     used: number | null;
     peakUsed: number | null;
@@ -222,6 +223,7 @@ function createCodexAccumulator(
   let startedAt: number | null = null;
   let lastActivityAt: number | null = null;
   let rateLimits: CodexRateLimitsSnapshot | null = null;
+  let sawNullRateLimits = false;
   let latestUsed: number | null = null;
   let peakUsed: number | null = null;
   let contextSize: number | null = null;
@@ -333,6 +335,10 @@ function createCodexAccumulator(
       payloadType === "token_usage_record" ||
       topType === "token_usage_record"
     ) {
+      const rawRateLimits = recordOf(payload.rate_limits);
+      if (rawRateLimits && rawRateLimits.primary === null && rawRateLimits.secondary === null) {
+        sawNullRateLimits = true;
+      }
       const parsedRl = parseCodexRateLimits(payload.rate_limits, ts ?? fileMtimeMs);
       if (parsedRl) rateLimits = parsedRl;
 
@@ -399,6 +405,12 @@ function createCodexAccumulator(
       startedAt: resolvedStarted,
       lastActivityAt: resolvedLast,
       rateLimits,
+      rateLimitMode:
+        rateLimits?.primary || rateLimits?.secondary
+          ? "subscription"
+          : sawNullRateLimits
+            ? "api-key"
+            : null,
       contextWindow:
         latestUsed !== null || contextSize !== null
           ? { used: latestUsed, peakUsed, size: contextSize }

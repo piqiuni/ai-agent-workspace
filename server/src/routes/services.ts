@@ -139,6 +139,48 @@ servicesRouter.delete("/:id/services/:sid", requireUser, (req: Request, res: Res
   res.json({ ok: deleteService(user.id, String(req.params.sid)) });
 });
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function resolveUserService(userId: string, idOrLabel: string): ServiceRecord | null {
+  const direct = getService(userId, idOrLabel);
+  if (direct) return direct;
+  const label = idOrLabel.trim().toLowerCase();
+  if (!label) return null;
+  const byLabel = serviceByHostLabel(label);
+  return byLabel && byLabel.userId === userId ? byLabel : null;
+}
+
+function stripServicePathPrefix(
+  requestPath: string,
+  service: ServiceRecord,
+  prefixToken: string,
+): string | null {
+  const qIndex = requestPath.indexOf("?");
+  const pathname = qIndex >= 0 ? requestPath.slice(0, qIndex) : requestPath;
+  const query = qIndex >= 0 ? requestPath.slice(qIndex) : "";
+  const candidates = Array.from(
+    new Set([prefixToken, service.id, service.hostLabel].filter(Boolean)),
+  );
+  for (const token of candidates) {
+    for (const prefix of [`/svc/${token}`, `/svc/${encodeURIComponent(token)}`]) {
+      if (pathname === prefix || pathname === `${prefix}/`) {
+        return `/${query}`;
+      }
+      if (pathname.startsWith(`${prefix}/`)) {
+        const rest = pathname.slice(prefix.length);
+        return `${rest.startsWith("/") ? rest : `/${rest}`}${query}`;
+      }
+    }
+  }
+  return null;
+}
+
 function proxyPath(req: Request): string {
   const parsed = new URL(String(req.originalUrl ?? req.url ?? "/"), "http://localhost");
   return `${parsed.pathname}${parsed.search}`;
@@ -151,6 +193,7 @@ async function proxyService(
   service: ServiceRecord,
   path: string,
   mode: ServiceProxyMode,
+  prefixToken: string = service.id,
 ): Promise<void> {
   const host = getHost(userId, service.hostId);
   if (!host) {
@@ -174,23 +217,55 @@ async function proxyService(
     // The hub sets no-referrer globally. A proxied page needs its own referrer
     // so root-relative fetches can be routed back to the same service.
     res.setHeader("Referrer-Policy", "same-origin");
-    const result = await fetchService(userId, host, service, {
+    const requestHeaders = Object.fromEntries(
+      Object.entries(req.headers).map(([key, value]) => [
+        key,
+        Array.isArray(value) ? value.join(", ") : String(value ?? ""),
+      ]),
+    );
+    let result = await fetchService(userId, host, service, {
       method: req.method,
       path,
-      headers: Object.fromEntries(
-        Object.entries(req.headers).map(([key, value]) => [
-          key,
-          Array.isArray(value) ? value.join(", ") : String(value ?? ""),
-        ]),
-      ),
+      headers: requestHeaders,
       body,
     });
+    if (
+      result.status === 404 &&
+      mode === "path-prefix" &&
+      (req.method === "GET" || req.method === "HEAD")
+    ) {
+      const strippedPath = stripServicePathPrefix(path, service, prefixToken);
+      if (strippedPath && strippedPath !== path) {
+        const retry = await fetchService(userId, host, service, {
+          method: req.method,
+          path: strippedPath,
+          headers: requestHeaders,
+          body,
+        });
+        if (retry.status !== 404) {
+          result = retry;
+        }
+      }
+    }
     const forwarded = serviceProxyResponseHeaders(
       result.headers,
       mode,
       service.id,
     );
     for (const [key, value] of forwarded.headers) {
+      const lower = key.toLowerCase();
+      if (mode === "path-prefix" && lower === "x-frame-options") {
+        // Hub security middleware already sets X-Frame-Options: SAMEORIGIN; do not let upstream DENY break embedded preview.
+        continue;
+      }
+      if (
+        mode === "path-prefix" &&
+        lower === "content-security-policy" &&
+        /\bframe-ancestors\b/i.test(value)
+      ) {
+        res.setHeader(key, value.replace(/\bframe-ancestors\s+[^;]+/gi, "frame-ancestors 'self'"));
+        continue;
+      }
       res.setHeader(key, value);
     }
     if (forwarded.cookies.length) res.setHeader("set-cookie", forwarded.cookies);
@@ -198,18 +273,39 @@ async function proxyService(
     if (req.method === "HEAD") res.end();
     else res.end(result.body);
   } catch (error) {
-    res.status(502).type("text/plain").send((error as Error).message);
+    const message = (error as Error).message;
+    if (
+      (req.method === "GET" || req.method === "HEAD") &&
+      String(req.headers.accept ?? "").includes("text/html")
+    ) {
+      const hostLabel = escapeHtml(host.config.name || host.id);
+      const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>${hostLabel} :${service.port}</title></head><body style="font-family:system-ui,sans-serif;max-width:520px;margin:12vh auto;padding:24px;line-height:1.6"><h2>Web 映射端口暂不可达 / Port Not Listening</h2><p>当前 <strong>${hostLabel}</strong> 的 <code>:${service.port}</code> 端口尚无运行中的 Web 服务，请先在该机器启动服务后刷新页面。</p><p style="opacity:0.75;font-size:13px">${escapeHtml(message)}</p></body></html>`;
+      res.status(502).type("text/html; charset=utf-8").send(req.method === "HEAD" ? "" : html);
+      return;
+    }
+    res.status(502).type("text/plain").send(message);
   }
 }
 
 async function proxy(req: Request, res: Response): Promise<void> {
   const user = (req as AuthenticatedRequest).user!;
-  const service = getService(user.id, String(req.params.sid));
+  const param = String(req.params.sid);
+  const service = resolveUserService(user.id, param);
   if (!service) {
     res.status(404).json({ error: "service not found" });
     return;
   }
-  await proxyService(req, res, user.id, service, proxyPath(req), "path-prefix");
+  const parsed = new URL(String(req.originalUrl ?? req.url ?? "/"), "http://localhost");
+  if (
+    (req.method === "GET" || req.method === "HEAD") &&
+    !parsed.pathname.endsWith("/") &&
+    (parsed.pathname === `/svc/${param}` ||
+      parsed.pathname === `/svc/${encodeURIComponent(param)}`)
+  ) {
+    res.redirect(307, `${parsed.pathname}/${parsed.search}`);
+    return;
+  }
+  await proxyService(req, res, user.id, service, proxyPath(req), "path-prefix", param);
 }
 
 /**
@@ -234,7 +330,7 @@ export function serviceRefererProxy(req: Request, res: Response, next: () => voi
     next();
     return;
   }
-  const service = getService(user.id, match[1]!);
+  const service = resolveUserService(user.id, decodeURIComponent(match[1]!));
   if (!service) {
     next();
     return;
@@ -248,6 +344,7 @@ export function serviceRefererProxy(req: Request, res: Response, next: () => voi
     service,
     `/svc/${service.id}${req.path}${query}`,
     "path-prefix",
+    service.id,
   );
 }
 

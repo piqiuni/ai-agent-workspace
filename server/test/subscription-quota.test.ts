@@ -6,10 +6,14 @@ import test from "node:test";
 import type { HostRow } from "../src/db/hosts.js";
 import type { UsageLedgerRecord } from "../src/usage/types.js";
 import {
+  agyGroupsToQuotaUpserts,
   clearSubscriptionQuotaCache,
   collectLocalSubscriptionQuotaUpserts,
   computeProviderWindowUsage,
+  computeQuotaProjection,
   enrichQuotasWithLocalSubscriptions,
+  parseAgyCliUsageJson,
+  probeAgyCliSubscriptionQuota,
   sniffAgyLocalQuotaMeta,
   sniffClaudeLocalQuotaMeta,
   sniffCodexRolloutRateLimits,
@@ -240,6 +244,251 @@ test("sniffAgyLocalQuotaMeta, sniffClaudeLocalQuotaMeta, and enrichQuotasWithLoc
     assert.equal(claudeWindow.planType, "max");
     assert.equal(claudeWindow.tokens5h, 90_000);
     assert.equal(claudeWindow.tokens7d, 210_000);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    clearSubscriptionQuotaCache();
+  }
+});
+
+test("parseAgyCliUsageJson and computeQuotaProjection accurately compute percentages, reset, and exhaustion", () => {
+  const now = Date.UTC(2026, 11, 7, 16, 0, 0);
+  const sampleJson = JSON.stringify({
+    command: {
+      name: "usage",
+      data: {
+        groups: [
+          {
+            name: "Gemini Models",
+            buckets: [
+              {
+                id: "gemini-weekly",
+                window: "weekly",
+                remaining_fraction: 0.7143,
+                reset_time: "2026-12-12T21:51:49Z",
+              },
+              {
+                id: "gemini-5h",
+                window: "5h",
+                remaining_fraction: 0.842,
+                reset_time: "2026-12-07T18:51:49Z",
+              },
+            ],
+          },
+          {
+            name: "Claude and GPT models",
+            buckets: [
+              {
+                id: "3p-weekly",
+                window: "weekly",
+                remaining_fraction: 0.6875,
+                reset_time: "2026-12-13T04:49:33Z",
+              },
+              {
+                id: "3p-5h",
+                window: "5h",
+                remaining_fraction: 0.9774,
+                reset_time: "2026-12-07T20:54:06Z",
+              },
+            ],
+          },
+          {
+            name: "Resetting Group",
+            buckets: [
+              {
+                id: "reset-5h",
+                window: "5h",
+                remaining_fraction: 0.1,
+                reset_time: "2026-12-07T15:59:00Z",
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+
+  const groups = parseAgyCliUsageJson(sampleJson, now);
+  assert.equal(groups.length, 3);
+
+  const gemini = groups[0]!;
+  assert.equal(gemini.limitId, "agy-gemini");
+  assert.equal(gemini.groupName, "Gemini");
+  assert.equal(gemini.buckets.length, 2);
+  assert.equal(gemini.buckets[0]?.label, "Weekly");
+  assert.equal(gemini.buckets[0]?.usedPercent, 29);
+  assert.equal(gemini.buckets[0]?.remainingPercent, 71);
+  assert.equal(gemini.buckets[0]?.isResetting, false);
+  assert.ok(
+    gemini.buckets[0]?.projectedExhaustedAt !== null &&
+      gemini.buckets[0]?.projectedExhaustedAt !== undefined &&
+      gemini.buckets[0]!.projectedExhaustedAt < gemini.buckets[0]!.resetsAt!,
+  );
+
+  // Low usage in 5h (2% used <= 5% threshold) does not emit premature exhaustion prediction
+  const claude5h = groups[1]!.buckets[1]!;
+  assert.equal(claude5h.label, "5h");
+  assert.equal(claude5h.usedPercent, 2);
+  assert.equal(claude5h.projectedExhaustedAt, null);
+
+  // Already past reset_time marks isResetting = true and clears projectedExhaustedAt
+  const expired = groups[2]!.buckets[0]!;
+  assert.equal(expired.isResetting, true);
+  assert.equal(expired.projectedExhaustedAt, null);
+
+  // Projection boundary check: elapsed <= 5% never emits projection
+  const earlyElapsed = computeQuotaProjection({
+    usedFraction: 0.4,
+    remainingFraction: 0.6,
+    windowMs: 5 * 3600_000,
+    resetsAt: now + Math.round(4.9 * 3600_000),
+    now,
+  });
+  assert.equal(earlyElapsed.projectedExhaustedAt, null);
+});
+
+test("probeAgyCliSubscriptionQuota uses 60s TTL cache, single-flight dedup, and safe fallback on errors", async () => {
+  clearSubscriptionQuotaCache();
+  try {
+    let calls = 0;
+    const payload = JSON.stringify({
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              name: "Gemini Models",
+              buckets: [
+                {
+                  id: "gemini-5h",
+                  window: "5h",
+                  remaining_fraction: 0.5,
+                  reset_time: "2026-12-07T18:00:00Z",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    const slowRunner = async (_bin: string, args: string[], timeoutMs: number) => {
+      calls += 1;
+      assert.deepEqual(args, ["usage", "--json"]);
+      assert.equal(timeoutMs, 8000);
+      await new Promise((r) => setTimeout(r, 25));
+      return payload;
+    };
+
+    const t0 = Date.UTC(2026, 11, 7, 16, 0, 0);
+    // Two concurrent probes coalesce into a single runner call
+    const [a, b] = await Promise.all([
+      probeAgyCliSubscriptionQuota({ binaryOverride: "fake-agy", now: t0, runner: slowRunner }),
+      probeAgyCliSubscriptionQuota({ binaryOverride: "fake-agy", now: t0, runner: slowRunner }),
+    ]);
+    assert.equal(calls, 1);
+    assert.equal(a.length, 1);
+    assert.equal(b.length, 1);
+
+    // Subsequent call within 60s hits cache
+    const cached = await probeAgyCliSubscriptionQuota({
+      binaryOverride: "fake-agy",
+      now: t0 + 30_000,
+      runner: slowRunner,
+    });
+    assert.equal(calls, 1);
+    assert.equal(cached[0]?.buckets[0]?.usedPercent, 50);
+
+    // bypassCache skips cache
+    await probeAgyCliSubscriptionQuota({
+      binaryOverride: "fake-agy",
+      now: t0 + 30_000,
+      bypassCache: true,
+      runner: slowRunner,
+    });
+    assert.equal(calls, 2);
+
+    // Failing binary / invalid output returns [] safely without throwing
+    clearSubscriptionQuotaCache();
+    const failed = await probeAgyCliSubscriptionQuota({
+      binaryOverride: "broken-agy",
+      now: t0,
+      runner: async () => {
+        const err = new Error("spawn ENOENT") as NodeJS.ErrnoException;
+        err.code = "ENOENT";
+        throw err;
+      },
+    });
+    assert.deepEqual(failed, []);
+  } finally {
+    clearSubscriptionQuotaCache();
+  }
+});
+
+test("Codex null rate_limits marks noQuotaReason=api-key-direct and AGY CLI groups sort codex -> claude-code -> agy", () => {
+  const root = makeTempDir("sub-api-key-");
+  try {
+    const codexHome = path.join(root, "codex");
+    const sessDir = path.join(codexHome, "sessions", "2026", "12", "07");
+    fs.mkdirSync(sessDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessDir, "rollout-direct.jsonl"),
+      JSON.stringify({
+        timestamp: "2026-12-07T15:30:00.000Z",
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          rate_limits: null,
+        },
+      }),
+    );
+
+    const host = makeLocalHost(codexHome);
+    const now = Date.UTC(2026, 11, 7, 16, 0, 0);
+    const agyGroups = parseAgyCliUsageJson(
+      JSON.stringify({
+        command: {
+          data: {
+            groups: [
+              {
+                name: "Gemini Models",
+                buckets: [
+                  {
+                    id: "gemini-weekly",
+                    window: "weekly",
+                    remaining_fraction: 0.72,
+                    reset_time: "2026-12-12T21:51:49Z",
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      }),
+      now,
+    );
+    const agyUpserts = agyGroupsToQuotaUpserts(host.id, agyGroups);
+    assert.equal(agyUpserts.length, 1);
+
+    const enriched = enrichQuotasWithLocalSubscriptions({
+      localHost: host,
+      existingQuotas: [],
+      ledgerRows: [],
+      now,
+      options: { codexHome, agyHome: path.join(root, "empty-agy"), claudeHome: path.join(root, "empty-claude"), now },
+      bypassCache: true,
+      agyCliGroups: agyGroups,
+    });
+
+    const codexWin = enriched.subscriptionWindows.find((w) => w.provider === "codex");
+    assert.ok(codexWin);
+    assert.equal(codexWin.noQuotaReason, "api-key-direct");
+    assert.equal(codexWin.primary, null);
+    assert.equal(codexWin.secondary, null);
+
+    const agyQuota = enriched.quotas.find((q) => q.provider === "agy");
+    assert.ok(agyQuota);
+    assert.equal(agyQuota.detectionSource, "agy-cli");
+    assert.equal(agyQuota.limitId, "agy-gemini");
+    assert.equal(agyQuota.buckets?.[0]?.usedPercent, 28);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
     clearSubscriptionQuotaCache();
