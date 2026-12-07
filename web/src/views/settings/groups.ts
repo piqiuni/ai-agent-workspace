@@ -5,6 +5,7 @@ export type SettingsGroupId =
   | 'projects'
   | 'mcp-skills'
   | 'general'
+  | 'shortcuts'
   | 'account'
   | 'diagnostics'
   | 'security';
@@ -12,6 +13,7 @@ export type SettingsGroupId =
 export interface SettingsGroupDefinition {
   id: SettingsGroupId;
   labelKey: MessageKey;
+  descKey: MessageKey;
   meta: string;
   /** Stable section identifiers, one per section rendered in this group. */
   sections: readonly string[];
@@ -21,42 +23,56 @@ export const SETTINGS_GROUPS: readonly SettingsGroupDefinition[] = [
   {
     id: 'hosts',
     labelKey: 'settings.group.hosts',
+    descKey: 'settings.groupDesc.hosts',
     meta: '4',
     sections: ['hosts', 'agents', 'provider-auth', 'web-services'],
   },
   {
     id: 'projects',
     labelKey: 'settings.group.projects',
-    meta: '1',
+    descKey: 'settings.groupDesc.projects',
+    meta: '3',
     sections: ['projects-workspaces'],
   },
   {
     id: 'mcp-skills',
     labelKey: 'settings.group.mcpSkills',
+    descKey: 'settings.groupDesc.mcpSkills',
     meta: '2',
     sections: ['mcp-servers', 'skills-manager'],
   },
   {
     id: 'general',
     labelKey: 'settings.group.general',
+    descKey: 'settings.groupDesc.general',
     meta: '2',
     sections: ['preferences', 'account'],
   },
   {
+    id: 'shortcuts',
+    labelKey: 'settings.group.shortcuts',
+    descKey: 'settings.groupDesc.shortcuts',
+    meta: '3',
+    sections: ['shortcuts'],
+  },
+  {
     id: 'account',
     labelKey: 'settings.group.account',
+    descKey: 'settings.groupDesc.account',
     meta: '3',
     sections: ['account-profile', 'github-auth', 'account-sessions'],
   },
   {
     id: 'diagnostics',
     labelKey: 'settings.group.diagnostics',
+    descKey: 'settings.groupDesc.diagnostics',
     meta: '1',
     sections: ['diagnostics'],
   },
   {
     id: 'security',
     labelKey: 'settings.group.security',
+    descKey: 'settings.groupDesc.security',
     meta: '4',
     sections: ['device-pairing', 'remote-entry', 'labs', 'users'],
   },

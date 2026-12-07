@@ -118,6 +118,20 @@ export function providerAuthBadge(row: HostProviderAuthProvider): ProviderAuthBa
   };
 }
 
+/** True when a CLI is available and already authenticated (persistent login state). */
+export function isProviderAuthAuthenticated(row: HostProviderAuthProvider): boolean {
+  return row.availability === 'available' && row.loginStatus === 'authenticated';
+}
+
+/**
+ * Only surface the stale cache pill when a row is NOT already authenticated.
+ * Signed-in CLI credentials persist beyond the probe cache TTL, so tagging them
+ * "stale / 已过期" just because a probe is >10m old creates false alarm noise.
+ */
+export function shouldShowProviderAuthStaleBadge(row: HostProviderAuthProvider): boolean {
+  return Boolean(row.stale && !isProviderAuthAuthenticated(row));
+}
+
 /** Flatten the matrix into explicit refresh targets; optional Host narrowing
  * backs the per-Host Refresh button. */
 export function providerAuthTargets(

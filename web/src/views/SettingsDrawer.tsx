@@ -37,6 +37,7 @@ import { HostsPanel } from './settings/HostsPanel';
 import { ProjectsPanel } from './settings/ProjectsPanel';
 import { McpSkillsPanel } from './settings/mcpSkills/McpSkillsPanel';
 import { GeneralPanel } from './settings/GeneralPanel';
+import { ShortcutsSettingsPanel } from './settings/ShortcutsSettingsPanel';
 import { AccountPanel } from './settings/AccountPanel';
 import { DiagnosticsPanel } from './settings/DiagnosticsPanel';
 import { SecurityPanel } from './settings/SecurityPanel';
@@ -64,18 +65,18 @@ const SEARCH_ENTRIES: readonly {
   { group: 'hosts', labelKey: 'settings.section.providerAuth', keywords: 'codex claude agy auth login' },
   { group: 'hosts', labelKey: 'settings.claudeMode.heading', keywords: 'claude resume turn pty terminal mode provider agent' },
   { group: 'hosts', labelKey: 'settings.section.webServices', keywords: 'port preview web service' },
-  { group: 'projects', labelKey: 'settings.projects.logical', keywords: 'project workspace memory repo path' },
+  { group: 'projects', labelKey: 'settings.projects.managedTitle', keywords: 'project workspace paseo folder import worktree repo path' },
   { group: 'mcp-skills', labelKey: 'mcpSkills.tab.mcp', keywords: 'mcp server codex claude toml json stdio sse http env' },
   { group: 'mcp-skills', labelKey: 'mcpSkills.tab.skills', keywords: 'skill skills skill.md frontmatter agents codex claude global project' },
   { group: 'general', labelKey: 'settings.general.skinHeading', keywords: 'skin theme dark light color palette' },
   { group: 'general', labelKey: 'settings.general.typographyHeading', keywords: 'font size scale zoom ui typography' },
   { group: 'general', labelKey: 'settings.general.codeHeading', keywords: 'code mono font wrap tab line height' },
   { group: 'general', labelKey: 'settings.general.language', keywords: 'language locale zh en chinese english' },
+  { group: 'shortcuts', labelKey: 'settings.group.shortcuts', keywords: 'shortcut keybinding hotkey keyboard ctrl alt f2 split terminal' },
   { group: 'account', labelKey: 'account.profile.heading', keywords: 'account profile password sign out user' },
   { group: 'account', labelKey: 'account.github.heading', keywords: 'github oauth device flow login link account' },
   { group: 'account', labelKey: 'account.sessions.heading', keywords: 'session devices active sign in' },
   { group: 'diagnostics', labelKey: 'settings.section.diagnostics', keywords: 'gateway logs restart status diagnostics' },
-  { group: 'diagnostics', labelKey: 'settings.diagnostics.shortcutsTitle', keywords: 'shortcut keybinding hotkey keyboard' },
   { group: 'security', labelKey: 'settings.section.devicePairing', keywords: 'device pairing scope approve revoke' },
   { group: 'security', labelKey: 'settings.section.remoteEntry', keywords: 'remote https tunnel security' },
   { group: 'security', labelKey: 'settings.section.users', keywords: 'users password admin role' },
@@ -336,6 +337,8 @@ export function SettingsDrawer({
       <McpSkillsPanel />
     ) : group === 'general' ? (
       <GeneralPanel snapshot={snapshot} actions={actions} />
+    ) : group === 'shortcuts' ? (
+      <ShortcutsSettingsPanel />
     ) : group === 'account' ? (
       <AccountPanel
         snapshot={snapshot}
@@ -343,7 +346,11 @@ export function SettingsDrawer({
         onOpenSecurity={() => setGroup('security')}
       />
     ) : group === 'diagnostics' ? (
-      <DiagnosticsPanel snapshot={snapshot} actions={actions} />
+      <DiagnosticsPanel
+        snapshot={snapshot}
+        actions={actions}
+        onOpenShortcuts={() => setGroup('shortcuts')}
+      />
     ) : (
       <SecurityPanel snapshot={snapshot} actions={actions} />
     );
@@ -424,6 +431,10 @@ export function SettingsDrawer({
           />
           <div className="settings-scroll settings-page-scroll">
             <div className="settings-page-content">
+              <header className="settings-page-intro" data-testid="settings-page-intro">
+                <h1 className="settings-page-intro__title">{t(groupDefinition.labelKey)}</h1>
+                <p className="settings-page-intro__desc">{t(groupDefinition.descKey)}</p>
+              </header>
               <div
                 className="settings-panel"
                 id="settings-panel"

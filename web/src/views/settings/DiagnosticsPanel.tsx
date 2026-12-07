@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Cpu, FolderOpen, Power, RefreshCw, Sparkles, Wrench } from 'lucide-react';
+import { Cpu, FolderOpen, Keyboard, Power, RefreshCw, Sparkles, Wrench } from 'lucide-react';
 import { FieldError, Spinner } from '../../components/ui';
 import { uiScalePercent } from '../../lib/prefs';
 import {
@@ -9,11 +9,18 @@ import {
   type MemoryDiagnosticsSnapshot,
 } from '../../lib/transcriptWindow';
 import type { SettingsPanelProps } from './view';
-import { ShortcutsSettingsCard } from './ShortcutsSettingsCard';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 
-export function DiagnosticsPanel({ snapshot, actions }: SettingsPanelProps) {
+export interface DiagnosticsPanelProps extends SettingsPanelProps {
+  onOpenShortcuts?: () => void;
+}
+
+export function DiagnosticsPanel({
+  snapshot,
+  actions,
+  onOpenShortcuts,
+}: DiagnosticsPanelProps) {
   const { t } = useT();
   const scalePercent = uiScalePercent(snapshot.uiFontSize);
   const [memoryStats, setMemoryStats] = useState<MemoryDiagnosticsSnapshot>(() =>
@@ -187,7 +194,22 @@ export function DiagnosticsPanel({ snapshot, actions }: SettingsPanelProps) {
         </div>
       </div>
 
-      <ShortcutsSettingsCard />
+      <div className="settings-shortcuts-card" data-testid="diagnostics-shortcuts-card">
+        <div className="appearance-card-head">
+          <Keyboard size={14} aria-hidden="true" />
+          <span className="appearance-card-title">{t('settings.group.shortcuts')}</span>
+          {onOpenShortcuts ? (
+            <button
+              type="button"
+              className="button button--small button--ghost settings-head-action"
+              onClick={onOpenShortcuts}
+            >
+              {t('settings.shortcuts.openFullPanel')}
+            </button>
+          ) : null}
+        </div>
+        <p className="settings-note">{t('settings.shortcuts.diagnosticsRedirect')}</p>
+      </div>
     </section>
   );
 }

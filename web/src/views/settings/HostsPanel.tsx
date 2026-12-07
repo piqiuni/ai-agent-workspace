@@ -26,7 +26,11 @@ import {
 } from '../../lib/environmentsSummary';
 import { formatRelative } from '../../lib/format';
 import { localizeHostError } from '../../lib/hostErrorLocale';
-import { PROVIDER_AUTH_LABELS, providerAuthBadge } from '../../lib/providerAuth';
+import {
+  PROVIDER_AUTH_LABELS,
+  providerAuthBadge,
+  shouldShowProviderAuthStaleBadge,
+} from '../../lib/providerAuth';
 import type { Host } from '../../lib/api';
 import { type SettingsPanelProps, shortVersion } from './view';
 import { ClaudeModeSettingsCard } from './ClaudeModeSettingsCard';
@@ -435,12 +439,14 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                   <div className="provider-auth-grid">
                     {group.providers.map((row) => {
                       const badge = providerAuthBadge(row);
+                      const showStale = shouldShowProviderAuthStaleBadge(row);
                       return (
                         <div
                           className="provider-auth-row"
                           key={row.provider}
                           data-provider-auth={row.provider}
                           data-provider-auth-host={group.hostId}
+                          data-provider-auth-tone={badge.tone}
                         >
                           <span className="provider-auth-provider">
                             {PROVIDER_AUTH_LABELS[row.provider]}
@@ -452,7 +458,7 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                             {t(badge.labelKey)}
                           </span>
                           {row.version ? (
-                            <span className="muted">v{row.version}</span>
+                            <span className="provider-auth-version">v{row.version}</span>
                           ) : null}
                           {row.cachedAt ? (
                             <span className="provider-auth-age">
@@ -461,11 +467,20 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                               })}
                             </span>
                           ) : null}
-                          {row.stale ? (
-                            <span className="chip chip--warn">
+                          {showStale ? (
+                            <span className="chip chip--warn" data-provider-auth-stale="true">
                               {t('settings.providerAuth.stale')}
                             </span>
                           ) : null}
+                          <IconButton
+                            icon={RefreshCw}
+                            label={t('common.action.refreshProviderAuthNamed', {
+                              name: `${group.name} · ${PROVIDER_AUTH_LABELS[row.provider]}`,
+                            })}
+                            className="provider-auth-row__refresh"
+                            disabled={snapshot.providerAuthBusy}
+                            onClick={() => actions.refreshProviderAuth([group.hostId])}
+                          />
                         </div>
                       );
                     })}

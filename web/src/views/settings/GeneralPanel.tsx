@@ -4,7 +4,6 @@ import { THEME_MODES } from '../../lib/prefs';
 import { shortId } from '../../lib/format';
 import type { SettingsPanelProps } from './view';
 import { AppearanceControls } from './AppearanceControls';
-import { ShortcutsSettingsCard } from './ShortcutsSettingsCard';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 import type { MessageKey } from '../../i18n/types';
@@ -97,7 +96,6 @@ export function GeneralPanel({ snapshot, actions }: SettingsPanelProps) {
         </div>
 
         <AppearanceControls snapshot={snapshot} actions={actions} />
-        <ShortcutsSettingsCard />
       </section>
 
       <section className="settings-section" data-settings-section="account">
