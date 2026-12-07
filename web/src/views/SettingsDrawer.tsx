@@ -21,6 +21,7 @@ import {
   setUiFontSize,
   uiScalePercent,
 } from '../lib/prefs';
+import { resetAppearanceStudioPrefs } from '../lib/uiAppearancePrefs';
 import { LazyPanel } from '../components/LazyPanel';
 import { FieldError, IconButton } from '../components/ui';
 import { WindowControls } from '../components/WindowControls';
@@ -308,6 +309,7 @@ export function SettingsDrawer({
       setCustomUiFontState('');
       const nextCode = setCodeDisplay(DEFAULT_CODE_DISPLAY);
       setCodeDisplayState(nextCode);
+      resetAppearanceStudioPrefs();
     },
     setLocale,
     setAttentionMuted: (muted) => {

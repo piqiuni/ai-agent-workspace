@@ -1,0 +1,195 @@
+/* Issue 191: Appearance Studio controls, live preview, density/chat-width/message-style tokens.
+ * Uses theme.css semantic variables exclusively (zero literal colors, zero static color transitions). */
+
+:root[data-chat-width] .transcript-body,
+:root[data-chat-width] .acp-usage__inner,
+:root[data-chat-width] .composer-track {
+  max-width: var(--chat-max-width, 880px);
+}
+
+:root[data-density="compact"] {
+  --rail-row-min: 36px;
+}
+
+:root[data-density="spacious"] {
+  --rail-row-min: 48px;
+}
+
+:root[data-message-style="flat"] .turn-group,
+:root[data-message-style="flat"] .assistant-card {
+  border-color: transparent;
+  box-shadow: none;
+  background: transparent;
+}
+
+:root[data-message-style="bubbles"] .turn-user {
+  border: 1px solid var(--accent-border);
+  background: var(--surface-user-bubble);
+  border-radius: var(--radius-lg);
+}
+
+.appearance-studio-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.appearance-studio-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.appearance-accent-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.appearance-accent-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.appearance-accent-pill:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+  color: var(--text);
+  transition: border-color var(--motion-fast), background-color var(--motion-fast), color var(--motion-fast);
+}
+
+.appearance-accent-pill.is-selected {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.appearance-slider-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 180px;
+}
+
+.appearance-width-badge {
+  font-family: var(--mono-font);
+  font-variant-numeric: tabular-nums;
+}
+
+.appearance-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-recessed);
+}
+
+.appearance-preview__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.appearance-preview__title {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.appearance-preview__cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.appearance-preview__frame {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 10px;
+  padding: 8px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.appearance-preview__rail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border-radius: var(--radius-sm);
+  background: var(--rail);
+  border: 1px solid var(--line-subtle);
+}
+
+.appearance-preview__rail-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  background: var(--surface-selected);
+  border: 1px solid var(--accent-border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.appearance-preview__rail-bar {
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-hover);
+  width: 82%;
+}
+
+.appearance-preview__rail-bar.is-short {
+  width: 58%;
+}
+
+.appearance-preview__chat {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.appearance-preview__msg {
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+}
+
+.appearance-preview__msg--user {
+  align-self: flex-end;
+  background: var(--surface-user-bubble);
+  border: 1px solid var(--accent-border);
+  color: var(--text);
+}
+
+.appearance-preview__msg--assistant {
+  align-self: flex-start;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--text-soft);
+}

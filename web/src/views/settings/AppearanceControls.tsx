@@ -10,6 +10,7 @@ import {
   type UiFontPreset,
 } from '../../lib/prefs';
 import type { SettingsPanelProps } from './view';
+import { AppearanceLayoutCard } from './AppearanceLayoutCard';
 import { CodeDisplaySettingsCard } from './CodeDisplaySettingsCard';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
@@ -28,6 +29,9 @@ const SKIN_NAMES: Record<ThemeSkin, MessageKey> = {
   'graphite-mono': 'settings.general.skinGraphiteMono',
   'warm-paper': 'settings.general.skinWarmPaper',
   'nordic-frost': 'settings.general.skinNordicFrost',
+  'emerald-forest': 'settings.general.skinEmeraldForest',
+  'rose-pine': 'settings.general.skinRosePine',
+  'tokyo-night': 'settings.general.skinTokyoNight',
 };
 
 const SKIN_DESCS: Record<ThemeSkin, MessageKey> = {
@@ -36,6 +40,9 @@ const SKIN_DESCS: Record<ThemeSkin, MessageKey> = {
   'graphite-mono': 'settings.general.skinGraphiteMonoDesc',
   'warm-paper': 'settings.general.skinWarmPaperDesc',
   'nordic-frost': 'settings.general.skinNordicFrostDesc',
+  'emerald-forest': 'settings.general.skinEmeraldForestDesc',
+  'rose-pine': 'settings.general.skinRosePineDesc',
+  'tokyo-night': 'settings.general.skinTokyoNightDesc',
 };
 
 const UI_FONT_LABELS: Record<UiFontPreset, MessageKey> = {
@@ -173,6 +180,8 @@ export function AppearanceControls({ snapshot, actions }: SettingsPanelProps) {
           </div>
         ) : null}
       </div>
+
+      <AppearanceLayoutCard />
 
       <CodeDisplaySettingsCard
         codeDisplay={snapshot.codeDisplay}

@@ -1,4 +1,5 @@
 import { desktopBridge } from './desktop';
+import { initAppearanceStudioPrefs } from './uiAppearancePrefs';
 
 export type FontPreset = 'small' | 'medium' | 'large' | 'xlarge';
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -8,7 +9,10 @@ export type ThemeSkin =
   | 'obsidian-slate'
   | 'graphite-mono'
   | 'warm-paper'
-  | 'nordic-frost';
+  | 'nordic-frost'
+  | 'emerald-forest'
+  | 'rose-pine'
+  | 'tokyo-night';
 export type UiFontPreset = 'system' | 'cjk-sans' | 'inter' | 'noto-sans' | 'custom';
 export type CodeFontPreset =
   | 'cascadia'
@@ -133,6 +137,9 @@ export const THEME_SKINS: readonly {
   { value: 'graphite-mono', swatches: ['#141414', '#a1a1aa', '#e4e4e7'] },
   { value: 'warm-paper', swatches: ['#f3ede2', '#b45309', '#d99b43'] },
   { value: 'nordic-frost', swatches: ['#1b212c', '#78b8c9', '#88c0d0'] },
+  { value: 'emerald-forest', swatches: ['#0c1814', '#10b981', '#2dd4bf'] },
+  { value: 'rose-pine', swatches: ['#17141f', '#eb6f92', '#f6c177'] },
+  { value: 'tokyo-night', swatches: ['#121524', '#7aa2f7', '#bb9af7'] },
 ];
 
 export const UI_FONT_STACKS: Record<Exclude<UiFontPreset, 'custom'>, string> = {
@@ -629,6 +636,7 @@ export function initTheme(): void {
   applyUiFontSize(loadUiFontSize());
   applyUiFont(loadUiFont(), loadCustomUiFont());
   applyCodeDisplay(loadCodeDisplay());
+  initAppearanceStudioPrefs();
   if (watchingSystemTheme || typeof window === 'undefined' || !('matchMedia' in window)) return;
   watchingSystemTheme = true;
   const media = window.matchMedia('(prefers-color-scheme: light)');

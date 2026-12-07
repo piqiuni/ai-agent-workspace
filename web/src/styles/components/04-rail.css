@@ -1,7 +1,7 @@
 .rail {
   display: flex;
   flex-direction: column;
-  width: var(--rail-width, 272px);
+  width: var(--rail-width, 340px);
   height: 100%;
   min-height: 0;
   overflow: hidden;

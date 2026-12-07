@@ -1,4 +1,5 @@
 @import './skins.css';
+@import './accents.css';
 @import './code-themes.css';
 
 :root {
@@ -194,8 +195,8 @@
   --rail-row-title: calc(15px * var(--ui-scale));
   --rail-row-meta: var(--fs-xs);
   --rail-row-min: 42px;
-  --rail-row-indent: 22px;
-  --rail-row-gutter: 32px;
+  --rail-row-indent: 8px;
+  --rail-row-gutter: 22px;
   --rail-row-gutter-touch: 46px;
   --composer-input-min: 38px;
 }
@@ -425,7 +426,7 @@ a:hover {
 
 .console {
   display: grid;
-  grid-template-columns: var(--rail-width, 272px) minmax(0, 1fr) auto;
+  grid-template-columns: var(--rail-width, 340px) minmax(0, 1fr) auto;
   grid-template-rows: minmax(0, 1fr);
   height: 100%;
   min-height: 0;

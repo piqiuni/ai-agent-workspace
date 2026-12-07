@@ -1,5 +1,11 @@
-import { useCallback, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { desktopBridge } from '../../lib/desktop';
+import {
+  RAIL_WIDTH_EVENT,
+  SIDEBAR_WIDTH_DEFAULT,
+  SIDEBAR_WIDTH_MAX,
+  SIDEBAR_WIDTH_MIN,
+} from '../../lib/uiAppearancePrefs';
 import type { TerminalDraftHandoff } from '../../lib/terminalHandoff';
 import type { MediaRef } from '../../lib/api';
 import {
@@ -16,6 +22,29 @@ interface MediaTabsState {
   activeTabId: string | null;
 }
 
+const RAIL_WIDTH_MIGRATED_KEY = 'sovrel.railWidth.migratedV191';
+
+function loadInitialRailWidth(): number {
+  try {
+    const migrated = desktopBridge.storage.getItem(RAIL_WIDTH_MIGRATED_KEY);
+    if (!migrated) {
+      const stored = desktopBridge.storage.getItem('codex.prefs.railWidth');
+      if (stored === '272') {
+        desktopBridge.storage.setItem('codex.prefs.railWidth', String(SIDEBAR_WIDTH_DEFAULT));
+      }
+      desktopBridge.storage.setItem(RAIL_WIDTH_MIGRATED_KEY, '1');
+    }
+  } catch {
+    /* private mode */
+  }
+  return loadWidth(
+    'codex.prefs.railWidth',
+    SIDEBAR_WIDTH_DEFAULT,
+    SIDEBAR_WIDTH_MIN,
+    SIDEBAR_WIDTH_MAX,
+  );
+}
+
 export function useWorkbenchPanels() {
   const [artifactOpen, setArtifactOpen] = useState(false);
   const [panelMode, setPanelMode] = useState<InspectorMode>('changes');
@@ -27,13 +56,33 @@ export function useWorkbenchPanels() {
   const [terminalHandoff, setTerminalHandoff] = useState<
     (TerminalDraftHandoff & { hostId: string; sessionId: string }) | null
   >(null);
-  const [railWidth, setRailWidth] = useState(() =>
-    loadWidth('codex.prefs.railWidth', 272, 220, 440),
-  );
+  const [railWidth, setRailWidth] = useState<number>(() => loadInitialRailWidth());
   const [artifactWidth, setArtifactWidth] = useState(() =>
     loadWidth('codex.prefs.artifactWidth', 312, 260, 860),
   );
   const [resizing, setResizing] = useState<'rail' | 'artifact' | null>(null);
+
+  useEffect(() => {
+    const onRailChanged = (event: Event) => {
+      const detail = (event as CustomEvent<number | undefined>).detail;
+      if (typeof detail === 'number' && Number.isFinite(detail)) {
+        setRailWidth(
+          Math.min(SIDEBAR_WIDTH_MAX, Math.max(SIDEBAR_WIDTH_MIN, Math.round(detail))),
+        );
+      } else {
+        setRailWidth(
+          loadWidth(
+            'codex.prefs.railWidth',
+            SIDEBAR_WIDTH_DEFAULT,
+            SIDEBAR_WIDTH_MIN,
+            SIDEBAR_WIDTH_MAX,
+          ),
+        );
+      }
+    };
+    window.addEventListener(RAIL_WIDTH_EVENT, onRailChanged);
+    return () => window.removeEventListener(RAIL_WIDTH_EVENT, onRailChanged);
+  }, []);
 
   const preview =
     mediaTabs.tabs.find((entry) => mediaTabIdOf(entry) === mediaTabs.activeTabId) ??
@@ -50,7 +99,7 @@ export function useWorkbenchPanels() {
       const delta = moveEvent.clientX - startX;
       const next =
         side === 'rail'
-          ? Math.min(440, Math.max(220, start + delta))
+          ? Math.min(SIDEBAR_WIDTH_MAX, Math.max(SIDEBAR_WIDTH_MIN, start + delta))
           : Math.min(860, Math.max(260, start - delta));
       if (side === 'rail') setRailWidth(next);
       else setArtifactWidth(next);
@@ -59,6 +108,9 @@ export function useWorkbenchPanels() {
           side === 'rail' ? 'codex.prefs.railWidth' : 'codex.prefs.artifactWidth',
           String(Math.round(next)),
         );
+        if (side === 'rail') {
+          desktopBridge.storage.setItem(RAIL_WIDTH_MIGRATED_KEY, '1');
+        }
       } catch {
         /* private mode */
       }

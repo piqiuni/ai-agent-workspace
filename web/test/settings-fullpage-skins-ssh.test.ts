@@ -94,10 +94,10 @@ function installMockStorageAndDocument() {
   };
 }
 
-test('global scale, UI font, code display, and 5 theme skins persist and apply CSS tokens', () => {
+test('global scale, UI font, code display, and 8 theme skins persist and apply CSS tokens', () => {
   const env = installMockStorageAndDocument();
   try {
-    assert.equal(THEME_SKINS.length, 5);
+    assert.equal(THEME_SKINS.length, 8);
     assert.equal(loadThemeSkin(), 'sovrel-cyan');
 
     setThemeSkin('warm-paper');

@@ -353,6 +353,31 @@
 .skin-dot--nordic-frost-1 { background: var(--skin-swatch-nordic-frost-1); }
 .skin-dot--nordic-frost-2 { background: var(--skin-swatch-nordic-frost-2); }
 .skin-dot--nordic-frost-3 { background: var(--skin-swatch-nordic-frost-3); }
+.skin-dot--emerald-forest-1 { background: var(--skin-swatch-emerald-forest-1); }
+.skin-dot--emerald-forest-2 { background: var(--skin-swatch-emerald-forest-2); }
+.skin-dot--emerald-forest-3 { background: var(--skin-swatch-emerald-forest-3); }
+.skin-dot--rose-pine-1 { background: var(--skin-swatch-rose-pine-1); }
+.skin-dot--rose-pine-2 { background: var(--skin-swatch-rose-pine-2); }
+.skin-dot--rose-pine-3 { background: var(--skin-swatch-rose-pine-3); }
+.skin-dot--tokyo-night-1 { background: var(--skin-swatch-tokyo-night-1); }
+.skin-dot--tokyo-night-2 { background: var(--skin-swatch-tokyo-night-2); }
+.skin-dot--tokyo-night-3 { background: var(--skin-swatch-tokyo-night-3); }
+
+.appearance-accent-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  flex: none;
+}
+
+.appearance-accent-dot--default { background: var(--accent); }
+.appearance-accent-dot--cyan { background: var(--accent-swatch-cyan); }
+.appearance-accent-dot--indigo { background: var(--accent-swatch-indigo); }
+.appearance-accent-dot--emerald { background: var(--accent-swatch-emerald); }
+.appearance-accent-dot--amber { background: var(--accent-swatch-amber); }
+.appearance-accent-dot--rose { background: var(--accent-swatch-rose); }
+.appearance-accent-dot--violet { background: var(--accent-swatch-violet); }
 
 .skin-card-check {
   color: var(--accent);
