@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { db } from "./core.js";
 
-export type MediaRefScope = "upload" | "workspace";
+export type MediaRefScope = "upload" | "workspace" | "local-artifact";
 
 export interface MediaRefRow {
   token: string;
@@ -26,11 +26,17 @@ const MEDIA_REF_TTL_MS = Math.max(
 );
 
 function rowToMediaRef(row: Record<string, unknown>): MediaRefRow {
+  const rawScope = String(row.scope);
   return {
     token: String(row.token),
     userId: String(row.user_id),
     hostId: String(row.host_id),
-    scope: String(row.scope) === "workspace" ? "workspace" : "upload",
+    scope:
+      rawScope === "workspace"
+        ? "workspace"
+        : rawScope === "local-artifact"
+          ? "local-artifact"
+          : "upload",
     workspaceId: row.workspace_id == null ? null : String(row.workspace_id),
     path: String(row.path),
     cwd: row.cwd == null ? null : String(row.cwd),
@@ -60,7 +66,12 @@ export function ensureMediaRef(input: {
   name?: string | null;
   size?: number | null;
 }): MediaRefRow {
-  const scope: MediaRefScope = input.scope === "workspace" ? "workspace" : "upload";
+  const scope: MediaRefScope =
+    input.scope === "workspace"
+      ? "workspace"
+      : input.scope === "local-artifact"
+        ? "local-artifact"
+        : "upload";
   const workspaceId = scope === "workspace" ? input.workspaceId ?? null : null;
   if (scope === "workspace" && !workspaceId) {
     throw new Error("workspace media refs require a workspace id");

@@ -1,11 +1,8 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import type {
-  HostCaseSensitivity,
   HostPathErrorCode,
   HostPathSemantics,
-  HostPlatform,
 } from "./contracts.js";
 import {
   getPathMappingForWorkspace,
@@ -26,6 +23,12 @@ import {
   resolveWorkspaceRef,
   type WorkspacePathContext,
 } from "./hostPath.js";
+import {
+  isRestrictedSystemOrRootDir,
+  LocalArtifactScopeError,
+  localHostScopeSemantics,
+  verifyLocalArtifactPath,
+} from "./localArtifactScope.js";
 
 /**
  * Authorization for paths that must live inside a verified Workspace mapping.
@@ -87,61 +90,6 @@ function localRealDirectory(rawPath: string): string | null {
   } catch {
     return null;
   }
-}
-
-function localHostScopeSemantics(): HostPathSemantics {
-  const platform: HostPlatform = process.platform === "win32" ? "win32" : "posix";
-  const caseSensitivity: HostCaseSensitivity =
-    process.platform === "win32" ? "insensitive" : "sensitive";
-  const homePath = os.homedir().trim() || null;
-  return { platform, caseSensitivity, homePath };
-}
-
-const RESTRICTED_WIN_DIRS = new Set([
-  "windows",
-  "program files",
-  "program files (x86)",
-  "programdata",
-  "system volume information",
-  "$recycle.bin",
-  "recovery",
-]);
-
-const RESTRICTED_POSIX_PREFIXES = [
-  "/etc",
-  "/usr",
-  "/bin",
-  "/sbin",
-  "/lib",
-  "/lib64",
-  "/var",
-  "/proc",
-  "/sys",
-  "/dev",
-  "/boot",
-  "/root",
-  "/system",
-  "/library",
-  "/private/etc",
-  "/private/var",
-];
-
-function isRestrictedSystemOrRootDir(normalized: string, semantics: HostPathSemantics): boolean {
-  const posixLike = normalized.replace(/\\/g, "/");
-  if (posixLike === "/" || /^[A-Za-z]:\/?$/.test(posixLike) || /^\/\/[^/]+\/[^/]+\/?$/.test(posixLike)) {
-    return true;
-  }
-  if (semantics.platform === "win32") {
-    const driveMatch = /^[A-Za-z]:\/([^/]+)/.exec(posixLike);
-    if (driveMatch && RESTRICTED_WIN_DIRS.has(driveMatch[1]!.toLowerCase())) {
-      return true;
-    }
-    return false;
-  }
-  const lower = posixLike.toLowerCase();
-  return RESTRICTED_POSIX_PREFIXES.some(
-    (prefix) => lower === prefix || lower.startsWith(`${prefix}/`),
-  );
 }
 
 /**
@@ -641,7 +589,17 @@ export function authorizeMediaRefPath(
   host: HostRow,
   ref: MediaRefRow,
 ): string {
-  if (ref.scope !== "workspace") return ref.path;
+  if (ref.scope === "upload") return ref.path;
+  if (ref.scope === "local-artifact") {
+    try {
+      return verifyLocalArtifactPath(userId, host, ref.path);
+    } catch (error) {
+      if (error instanceof LocalArtifactScopeError) {
+        throw new WorkspaceScopeError(error.code, error.message);
+      }
+      throw error;
+    }
+  }
   if (!ref.workspaceId) {
     throw new WorkspaceScopeError("path_unverified", "media scope is missing a workspace id");
   }

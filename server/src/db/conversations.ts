@@ -17,6 +17,7 @@ export interface ConversationStateRow {
   customTitle: string | null;
   markedUnread: boolean;
   tags: string[];
+  unarchivedAt: number | null;
   updatedAt: number;
 }
 
@@ -351,6 +352,7 @@ function rowToConversationState(row: Record<string, unknown>): ConversationState
     customTitle: rawCustomTitle || null,
     markedUnread: Number(row.marked_unread ?? 0) === 1,
     tags: normalizeConversationTags(row.tags),
+    unarchivedAt: row.unarchived_at == null ? null : Number(row.unarchived_at),
     updatedAt: Number(row.updated_at),
   };
 }
@@ -395,10 +397,16 @@ export function saveConversationState(input: {
       ? normalizeConversationTags(input.tags)
       : (current?.tags ?? []);
   const updatedAt = Date.now();
+  const unarchivedAt =
+    input.archived === true
+      ? null
+      : input.archived === false
+        ? updatedAt
+        : (current?.unarchivedAt ?? null);
   db.prepare(
     `INSERT INTO conversation_state
-      (user_id, conversation_id, provider, host_id, native_id, archived, last_read_at, custom_title, marked_unread, tags, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (user_id, conversation_id, provider, host_id, native_id, archived, last_read_at, custom_title, marked_unread, tags, unarchived_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(user_id, conversation_id) DO UPDATE SET
        provider = excluded.provider,
        host_id = excluded.host_id,
@@ -408,6 +416,7 @@ export function saveConversationState(input: {
        custom_title = excluded.custom_title,
        marked_unread = excluded.marked_unread,
        tags = excluded.tags,
+       unarchived_at = excluded.unarchived_at,
        updated_at = excluded.updated_at`,
   ).run(
     input.userId,
@@ -420,6 +429,7 @@ export function saveConversationState(input: {
     customTitle,
     markedUnread ? 1 : 0,
     JSON.stringify(tags),
+    unarchivedAt,
     updatedAt,
   );
   return {
@@ -433,6 +443,7 @@ export function saveConversationState(input: {
     customTitle,
     markedUnread,
     tags,
+    unarchivedAt,
     updatedAt,
   };
 }

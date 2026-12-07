@@ -135,10 +135,13 @@ export function localPathOf(url: string): string | null {
   if (!raw || UNSAFE_SCHEME.test(raw)) return null;
   if (/^sandbox:/i.test(raw)) {
     raw = raw.replace(/^sandbox:/i, '');
+    if (/^\/+[A-Za-z]:[\\/]/.test(raw)) {
+      raw = raw.replace(/^\/+([A-Za-z]:[\\/])/, '$1');
+    }
   } else if (/^file:\/\//i.test(raw)) {
     raw = raw.replace(/^file:\/\//i, '');
-    if (/^\/[A-Za-z]:[\\/]/.test(raw)) {
-      raw = raw.slice(1);
+    if (/^\/+[A-Za-z]:[\\/]/.test(raw)) {
+      raw = raw.replace(/^\/+([A-Za-z]:[\\/])/, '$1');
     }
   }
   try {
@@ -199,6 +202,49 @@ function LocalFilePill({
   );
 }
 
+const BARE_LOCAL_PATH_RE =
+  /((?:file:\/\/\/?|sandbox:\/\/\/?)?(?:[A-Za-z]:[\\/]|\\\\[^\\/\s]+[\\/][^\\/\s]+|\/(?:home|homes|tmp|root|Users|mnt|opt|var|srv|Volumes)\/|~[\\/])[^\s<>()'"`\]]+)/g;
+
+function renderPlainTextWithBarePaths(
+  text: string,
+  keyBase: string,
+  onOpenFile?: (path: string) => void,
+): ReactNode[] {
+  const out: ReactNode[] = [];
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  BARE_LOCAL_PATH_RE.lastIndex = 0;
+  while ((match = BARE_LOCAL_PATH_RE.exec(text)) !== null) {
+    const rawMatched = match[1] ?? match[0];
+    const hasValidBoundary =
+      match.index === 0 || /[\s(>'"：:，,（\[]/.test(text[match.index - 1] ?? '');
+    if (!hasValidBoundary) continue;
+    if (match.index > cursor) {
+      out.push(text.slice(cursor, match.index));
+    }
+    const trimmed = rawMatched.replace(/[.,;:!?。，；！？、]+$/, '');
+    const trailing = rawMatched.slice(trimmed.length);
+    const parsedPath = localPathOf(trimmed);
+    if (parsedPath && parsedPath.length > 3) {
+      const base = parsedPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || parsedPath;
+      out.push(
+        <LocalFilePill
+          key={`${keyBase}-bare-${match.index}`}
+          label={base}
+          filePath={parsedPath}
+          onOpenFile={onOpenFile}
+        />,
+      );
+      if (trailing) out.push(trailing);
+    } else {
+      out.push(rawMatched);
+    }
+    cursor = match.index + rawMatched.length;
+  }
+  if (cursor < text.length) out.push(text.slice(cursor));
+  return out;
+}
+
 const MAX_INLINE_DEPTH = 3;
 
 function inlineText(
@@ -211,21 +257,35 @@ function inlineText(
   if (depth >= MAX_INLINE_DEPTH) return [text];
 
   const tokenPattern =
-    /(`[^`\n]+`|\*\*\*(?:[^*\n]|\*(?!\*\*))+?\*\*\*|\*\*(?:[^*\n]|\*(?!\*))+?\*\*|\*[^*\n]+?\*|\[[^\]\n]+\]\((?:<[^>\n]+>|[^)\s]+)\))/g;
+    /(`[^`\n]+`|\*\*\*(?:[^*\n]|\*(?!\*\*))+?\*\*\*|\*\*(?:[^*\n]|\*(?!\*))+?\*\*|\*[^*\n]+?\*|!?\[[^\]\n]+\]\((?:<[^>\n]+>|[^)\s]+)\))/g;
   const nodes: ReactNode[] = [];
   let cursor = 0;
   let match: RegExpExecArray | null;
 
   while ((match = tokenPattern.exec(text)) !== null) {
     if (match.index > cursor) {
-      nodes.push(text.slice(cursor, match.index));
+      nodes.push(...renderPlainTextWithBarePaths(text.slice(cursor, match.index), `${keyBase}-t-${match.index}`, onOpenFile));
     }
 
     const token = match[0];
     const key = `${keyBase}-${match.index}`;
 
     if (token.startsWith('`')) {
-      nodes.push(<code className="md-code" key={key}>{token.slice(1, -1)}</code>);
+      const codeInner = token.slice(1, -1);
+      const codeFilePath = localPathOf(codeInner);
+      if (codeFilePath && !/\s/.test(codeFilePath) && codeFilePath.length > 3) {
+        const base = codeFilePath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || codeInner;
+        nodes.push(
+          <LocalFilePill
+            key={key}
+            label={base}
+            filePath={codeFilePath}
+            onOpenFile={onOpenFile}
+          />,
+        );
+      } else {
+        nodes.push(<code className="md-code" key={key}>{codeInner}</code>);
+      }
     } else if (token.startsWith('***')) {
       const inner = token.slice(3, -3);
       nodes.push(
@@ -248,21 +308,23 @@ function inlineText(
         </em>,
       );
     } else {
-      const link = /^\[([^\]]+)\]\((?:<([^>\n]+)>|([^)\n]+))\)$/.exec(token);
+      const isImage = token.startsWith('!');
+      const link = /^!?\[([^\]]+)\]\((?:<([^>\n]+)>|([^)\n]+))\)$/.exec(token);
       const linkLabel = link?.[1] ?? '';
       const rawHref = (link?.[2] ?? link?.[3] ?? '').trim();
       const filePath = rawHref ? localPathOf(rawHref) : null;
       if (link && filePath) {
         const cleanLabel = /^`([^`\n]+)`$/.exec(linkLabel)?.[1] ?? linkLabel;
+        const baseFallback = filePath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || filePath;
         nodes.push(
           <LocalFilePill
             key={key}
-            label={cleanLabel}
+            label={cleanLabel || baseFallback}
             filePath={filePath}
             onOpenFile={onOpenFile}
           />,
         );
-      } else if (link && rawHref && !UNSAFE_SCHEME.test(rawHref) && SAFE_LINK.test(rawHref)) {
+      } else if (!isImage && link && rawHref && !UNSAFE_SCHEME.test(rawHref) && SAFE_LINK.test(rawHref)) {
         nodes.push(
           <a key={key} href={rawHref} target="_blank" rel="noreferrer noopener">
             {inlineText(linkLabel, `${key}-a`, onOpenFile, depth + 1)}
@@ -277,7 +339,7 @@ function inlineText(
   }
 
   if (cursor < text.length) {
-    nodes.push(text.slice(cursor));
+    nodes.push(...renderPlainTextWithBarePaths(text.slice(cursor), `${keyBase}-tail`, onOpenFile));
   }
 
   return nodes;

@@ -262,14 +262,24 @@ test('Markdown parses angle-bracket and Windows local file links into clickable 
     localPathOf('sandbox:/home/user/src/index.ts:10-20'),
     '/home/user/src/index.ts',
   );
+  assert.equal(
+    localPathOf('sandbox:///C:/Users/admin/.gemini/antigravity-cli/brain/a5abb0c1-59a3-4834-b251-384b91fb10d5/mesh_fg_and_office_da2.png'),
+    'C:/Users/admin/.gemini/antigravity-cli/brain/a5abb0c1-59a3-4834-b251-384b91fb10d5/mesh_fg_and_office_da2.png',
+  );
   assert.equal(localPathOf('javascript:alert(1)'), null);
 
   const source =
-    'Ready: [05 重打盘切片](<C:/Projects/3DPrint/05 reprint/05_reprint.3mf>) and [bad](javascript:alert(1))';
+    'Ready: [05 重打盘切片](<C:/Projects/3DPrint/05 reprint/05_reprint.3mf>), ' +
+    '![mesh](C:/Users/admin/.gemini/antigravity-cli/brain/a5abb0c1-59a3-4834-b251-384b91fb10d5/mesh_fg_and_office_da2.png), ' +
+    '`C:/Projects/demo/out.json`, bare C:/Projects/demo/raw.txt and [bad](javascript:alert(1))';
   const html = renderToStaticMarkup(createElement('div', null, renderMarkdown(source)));
   assert.match(html, /class="md-file-link md-file-pill"/);
   assert.match(html, /data-local-path="C:\/Projects\/3DPrint\/05 reprint\/05_reprint\.3mf"/);
+  assert.match(html, /data-local-path="C:\/Users\/admin\/\.gemini\/antigravity-cli\/brain\/a5abb0c1-59a3-4834-b251-384b91fb10d5\/mesh_fg_and_office_da2\.png"/);
+  assert.match(html, /data-local-path="C:\/Projects\/demo\/out\.json"/);
+  assert.match(html, /data-local-path="C:\/Projects\/demo\/raw\.txt"/);
   assert.match(html, /05 重打盘切片/);
+  assert.doesNotMatch(html, /!mesh|<\/button>!/);
   assert.doesNotMatch(html, /\]\(&lt;C:/);
   assert.doesNotMatch(html, /href="javascript:/i);
 });

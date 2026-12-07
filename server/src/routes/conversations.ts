@@ -133,6 +133,10 @@ function stateOf(
     (session.ownership === "linked-readonly" || session.source === "paseo" || session.source === "agy-local");
   const demoteGhostRunning =
     isStaticReadonly && (session.status === "running" || session.status === "waiting");
+  const nativeArchived = session.archived === true;
+  const nativeUnarchivedInHub = Boolean(
+    saved?.unarchivedAt && !saved.archived && saved.unarchivedAt >= (updatedAt ?? 0),
+  );
   return {
     ...session,
     status: demoteGhostRunning ? "idle" : session.status,
@@ -148,7 +152,7 @@ function stateOf(
     cwd,
     workspaceId: workspace?.id ?? null,
     logicalProjectId: workspace?.projectId ?? null,
-    archived: isConversationEffectivelyArchived(userId, identityKey),
+    archived: isConversationEffectivelyArchived(userId, identityKey) || (nativeArchived && !nativeUnarchivedInHub),
     archivedBy: archivedBy.ancestors,
     archivedByUnresolved: archivedBy.unresolved,
     unread: meta.unread,
@@ -301,7 +305,7 @@ async function discoverForHost(
   if (host.config.kind === "local") {
     try {
       const providerSet = new Set<ProviderId>(providers);
-      const paseoSessions = listAllLocalPaseoSessions().filter(
+      const paseoSessions = listAllLocalPaseoSessions({ includeArchived: true }).filter(
         (entry) => providerSet.has(entry.underlyingProvider) || providerSet.has(entry.provider),
       );
       const { mergedNative, unmatchedPaseo } = mergePaseoIntoNativeSessions(
@@ -309,6 +313,8 @@ async function discoverForHost(
         paseoSessions,
         {
           getCustomTitle: (entry) => getConversationState(userId, entry.identityKey)?.customTitle ?? null,
+          getUnarchivedAt: (entry) => getConversationState(userId, entry.identityKey)?.unarchivedAt ?? null,
+          includeArchivedUnmatched: false,
         },
       );
       sessions.length = 0;

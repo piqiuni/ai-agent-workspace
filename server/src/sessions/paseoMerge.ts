@@ -70,6 +70,7 @@ export interface MergeableNativeSession {
   cwd: string | null;
   updatedAt: number | null;
   status: string;
+  archived?: boolean;
   model?: string | null;
   reasoningEffort?: string | null;
   liveOwner?: "hub" | "external" | null;
@@ -142,6 +143,9 @@ export function mergePaseoIntoNativeSessions<T extends MergeableNativeSession>(
   paseoSessions: readonly LocalPaseoSessionSummary[],
   options: {
     getCustomTitle?: (session: T) => string | null;
+    getUnarchivedAt?: (session: T) => number | null;
+    preserveArchivedFromPaseo?: boolean;
+    includeArchivedUnmatched?: boolean;
     now?: number;
   } = {},
 ): {
@@ -150,15 +154,19 @@ export function mergePaseoIntoNativeSessions<T extends MergeableNativeSession>(
   dedupedCount: number;
 } {
   const now = options.now ?? Date.now();
-  const paseoByUnderlying = new Map<string, LocalPaseoSessionSummary>();
+  const preserveArchivedFromPaseo = options.preserveArchivedFromPaseo !== false;
+  const activeByUnderlying = new Map<string, LocalPaseoSessionSummary>();
+  const archivedByUnderlying = new Map<string, LocalPaseoSessionSummary>();
   const matchedAgentIds = new Set<string>();
 
   for (const paseo of paseoSessions) {
     if (!paseo.underlyingSessionId) continue;
     const key = `${paseo.underlyingProvider}\0${paseo.underlyingSessionId}`;
-    const existing = paseoByUnderlying.get(key);
+    const isArchived = Boolean(paseo.archived || paseo.archivedAt);
+    const targetMap = isArchived ? archivedByUnderlying : activeByUnderlying;
+    const existing = targetMap.get(key);
     if (!existing || (paseo.updatedAt ?? 0) > (existing.updatedAt ?? 0)) {
-      paseoByUnderlying.set(key, paseo);
+      targetMap.set(key, paseo);
     }
   }
 
@@ -170,13 +178,23 @@ export function mergePaseoIntoNativeSessions<T extends MergeableNativeSession>(
         : nativeSession.id;
     const canonicalNativeId = normalizeNativeSessionId(nativeSession.provider, rawNativeId);
     const key = `${nativeSession.provider}\0${canonicalNativeId}`;
-    const paseoMatch = paseoByUnderlying.get(key) ?? null;
-    if (paseoMatch) {
-      matchedAgentIds.add(paseoMatch.agentId);
-      dedupedCount += 1;
-    }
+    const activeMatch = activeByUnderlying.get(key) ?? null;
+    const archivedMatch = archivedByUnderlying.get(key) ?? null;
+    const paseoMatch = activeMatch ?? archivedMatch;
+    if (activeMatch) matchedAgentIds.add(activeMatch.agentId);
+    if (archivedMatch) matchedAgentIds.add(archivedMatch.agentId);
+    if (paseoMatch) dedupedCount += 1;
+
     const savedCustomTitle = options.getCustomTitle?.(nativeSession) ?? null;
-    return enrichNativeSessionWithPaseo(nativeSession, paseoMatch, { savedCustomTitle, now });
+    const enriched = enrichNativeSessionWithPaseo(nativeSession, paseoMatch, { savedCustomTitle, now });
+    if (preserveArchivedFromPaseo && !activeMatch && archivedMatch) {
+      const unarchivedAt = options.getUnarchivedAt?.(nativeSession) ?? null;
+      const paseoArchivedAt = archivedMatch.archivedAt ?? archivedMatch.updatedAt ?? 0;
+      if (unarchivedAt === null || paseoArchivedAt > unarchivedAt) {
+        return { ...enriched, archived: true };
+      }
+    }
+    return enriched;
   });
 
   // Also suppress duplicate Paseo entries pointing to the same matched underlying session
@@ -192,6 +210,9 @@ export function mergePaseoIntoNativeSessions<T extends MergeableNativeSession>(
 
   const unmatchedPaseo = paseoSessions.filter((paseo) => {
     if (matchedAgentIds.has(paseo.agentId)) return false;
+    if (!options.includeArchivedUnmatched && (paseo.archived || paseo.archivedAt)) {
+      return false;
+    }
     if (paseo.underlyingSessionId) {
       const key = `${paseo.underlyingProvider}\0${paseo.underlyingSessionId}`;
       if (matchedUnderlyingKeys.has(key)) return false;
