@@ -120,13 +120,16 @@ export function HostResourceCard({
       }`}
       data-nodes-host-card={host.id}
     >
-      <header className="nodes-host-card__header nodes-clean-head">
+      <header className="nodes-host-card__header">
         <div className="nodes-host-card__head">
           <StatusDot status={hostStatus} label="" ariaLabel={hostStatusLabel(hostStatus, t)} />
           <span className="nodes-host-card__name" data-nodes-host-name={host.id} title={host.name}>
             {host.name}
           </span>
           <span className="canvas-chip nodes-host-card__kind">{host.kind}</span>
+        </div>
+
+        <div className="nodes-host-card__status-row">
           <span
             className={`canvas-chip nodes-host-card__status-badge${
               hostStatus === 'online'
@@ -140,9 +143,6 @@ export function HostResourceCard({
           >
             {hostStatusLabel(hostStatus, t)}
           </span>
-        </div>
-
-        <div className="nodes-clean-head__right">
           <span className={`canvas-chip nodes-clean-freshness${freshnessTone}`}>
             {freshnessLabel}
           </span>

@@ -68,7 +68,7 @@
   transition: border-color var(--motion-fast), box-shadow var(--motion-fast);
 }
 
-.nodes-clean-head {
+.nodes-host-card--clean .nodes-host-card__header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -76,7 +76,7 @@
   gap: 8px 12px;
 }
 
-.nodes-clean-head__right {
+.nodes-host-card--clean .nodes-host-card__status-row {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
