@@ -199,13 +199,19 @@ function LocalFilePill({
   );
 }
 
+const MAX_INLINE_DEPTH = 3;
+
 function inlineText(
   text: string,
   keyBase: string,
   onOpenFile?: (path: string) => void,
+  depth = 0,
 ): ReactNode[] {
+  if (!text) return [];
+  if (depth >= MAX_INLINE_DEPTH) return [text];
+
   const tokenPattern =
-    /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[[^\]\n]+\]\((?:<[^>\n]+>|[^)\s]+)\))/g;
+    /(`[^`\n]+`|\*\*\*(?:[^*\n]|\*(?!\*\*))+?\*\*\*|\*\*(?:[^*\n]|\*(?!\*))+?\*\*|\*[^*\n]+?\*|\[[^\]\n]+\]\((?:<[^>\n]+>|[^)\s]+)\))/g;
   const nodes: ReactNode[] = [];
   let cursor = 0;
   let match: RegExpExecArray | null;
@@ -220,20 +226,38 @@ function inlineText(
 
     if (token.startsWith('`')) {
       nodes.push(<code className="md-code" key={key}>{token.slice(1, -1)}</code>);
+    } else if (token.startsWith('***')) {
+      const inner = token.slice(3, -3);
+      nodes.push(
+        <strong key={key}>
+          <em>{inlineText(inner, `${key}-bi`, onOpenFile, depth + 1)}</em>
+        </strong>,
+      );
     } else if (token.startsWith('**')) {
-      nodes.push(<strong key={key}>{token.slice(2, -2)}</strong>);
+      const inner = token.slice(2, -2);
+      nodes.push(
+        <strong key={key}>
+          {inlineText(inner, `${key}-b`, onOpenFile, depth + 1)}
+        </strong>,
+      );
     } else if (token.startsWith('*')) {
-      nodes.push(<em key={key}>{token.slice(1, -1)}</em>);
+      const inner = token.slice(1, -1);
+      nodes.push(
+        <em key={key}>
+          {inlineText(inner, `${key}-i`, onOpenFile, depth + 1)}
+        </em>,
+      );
     } else {
       const link = /^\[([^\]]+)\]\((?:<([^>\n]+)>|([^)\n]+))\)$/.exec(token);
       const linkLabel = link?.[1] ?? '';
       const rawHref = (link?.[2] ?? link?.[3] ?? '').trim();
       const filePath = rawHref ? localPathOf(rawHref) : null;
       if (link && filePath) {
+        const cleanLabel = /^`([^`\n]+)`$/.exec(linkLabel)?.[1] ?? linkLabel;
         nodes.push(
           <LocalFilePill
             key={key}
-            label={linkLabel}
+            label={cleanLabel}
             filePath={filePath}
             onOpenFile={onOpenFile}
           />,
@@ -241,7 +265,7 @@ function inlineText(
       } else if (link && rawHref && !UNSAFE_SCHEME.test(rawHref) && SAFE_LINK.test(rawHref)) {
         nodes.push(
           <a key={key} href={rawHref} target="_blank" rel="noreferrer noopener">
-            {linkLabel}
+            {inlineText(linkLabel, `${key}-a`, onOpenFile, depth + 1)}
           </a>,
         );
       } else {
@@ -262,24 +286,75 @@ function inlineText(
 function splitTableRow(line: string): string[] {
   let row = line.trim();
   if (row.startsWith('|')) row = row.slice(1);
-  if (row.endsWith('|')) row = row.slice(0, -1);
-  return row.split('|').map((cell) => cell.trim());
+  if (row.endsWith('|') && !row.endsWith('\\|')) row = row.slice(0, -1);
+  const cells: string[] = [];
+  let current = '';
+  let inCode = false;
+  for (let i = 0; i < row.length; i += 1) {
+    const ch = row[i]!;
+    if (ch === '\\' && row[i + 1] === '|' && !inCode) {
+      current += '|';
+      i += 1;
+      continue;
+    }
+    if (ch === '`') {
+      inCode = !inCode;
+      current += ch;
+      continue;
+    }
+    if (ch === '|' && !inCode) {
+      cells.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  cells.push(current.trim());
+  return cells;
 }
+
+type TableAlign = 'left' | 'center' | 'right';
 
 function isTableDivider(line: string): boolean {
-  return /^\s*\|?[\s:|-]+\|?\s*$/.test(line) && line.includes('-');
+  if (!line.includes('-')) return false;
+  const trimmed = line.trim();
+  if (!trimmed.includes('|') && !/^:?-{3,}:?$/.test(trimmed)) return false;
+  const cells = splitTableRow(trimmed);
+  return cells.length > 0 && cells.every((cell) => /^:?-{1,}:?$/.test(cell));
 }
 
-function startsBlock(line: string): boolean {
+function parseTableAlignments(line: string): TableAlign[] {
+  return splitTableRow(line).map((cell) => {
+    const left = cell.startsWith(':');
+    const right = cell.endsWith(':');
+    if (left && right) return 'center';
+    if (right) return 'right';
+    return 'left';
+  });
+}
+
+function isTableStart(lines: readonly string[], index: number): boolean {
+  const headerLine = lines[index] ?? '';
+  const dividerLine = lines[index + 1] ?? '';
+  if (!headerLine.includes('|') || !isTableDivider(dividerLine)) return false;
+  if (dividerLine.includes('|')) return true;
+  return splitTableRow(headerLine).length === 1;
+}
+
+function startsNonTableBlock(line: string): boolean {
   return (
-    /^```/.test(line) ||
+    /^\s*```/.test(line) ||
     /^#{1,4}\s/.test(line) ||
     /^\s*[-*+]\s/.test(line) ||
     /^\s*\d+\.\s/.test(line) ||
     /^>\s?/.test(line) ||
-    /^\s*(---|\*\*\*)\s*$/.test(line) ||
-    (line.includes('|') && isTableDivider(line))
+    /^\s*(---|\*\*\*)\s*$/.test(line)
   );
+}
+
+function startsBlock(lines: readonly string[], index: number): boolean {
+  const line = lines[index] ?? '';
+  return startsNonTableBlock(line) || isTableStart(lines, index);
 }
 
 export function renderMarkdown(
@@ -299,13 +374,19 @@ export function renderMarkdown(
       continue;
     }
 
-    const fence = /^```(\S*)\s*$/.exec(line);
+    const fence = /^(\s*)```(\S*)\s*$/.exec(line);
     if (fence) {
-      const language = fence[1] ?? '';
+      const indent = fence[1]?.length ?? 0;
+      const language = fence[2] ?? '';
       const body: string[] = [];
       index += 1;
-      while (index < lines.length && !/^```\s*$/.test(lines[index] ?? '')) {
-        body.push(lines[index] ?? '');
+      while (index < lines.length && !/^\s*```\s*$/.test(lines[index] ?? '')) {
+        const rawCodeLine = lines[index] ?? '';
+        body.push(
+          indent > 0 && rawCodeLine.startsWith(' '.repeat(indent))
+            ? rawCodeLine.slice(indent)
+            : rawCodeLine,
+        );
         index += 1;
       }
       if (index < lines.length) index += 1;
@@ -342,12 +423,20 @@ export function renderMarkdown(
       continue;
     }
 
-    if (line.includes('|') && isTableDivider(lines[index + 1] ?? '')) {
+    if (isTableStart(lines, index)) {
       const header = splitTableRow(line);
+      const alignments = parseTableAlignments(lines[index + 1] ?? '');
+      const colCount = header.length;
       const rows: string[][] = [];
       index += 2;
-      while (index < lines.length && (lines[index] ?? '').includes('|')) {
-        rows.push(splitTableRow(lines[index] ?? ''));
+      while (index < lines.length) {
+        const candidate = lines[index] ?? '';
+        if (!candidate.trim() || !candidate.includes('|') || startsNonTableBlock(candidate)) {
+          break;
+        }
+        const cells = splitTableRow(candidate);
+        while (cells.length < colCount) cells.push('');
+        rows.push(cells.slice(0, colCount));
         index += 1;
       }
       blocks.push(
@@ -355,25 +444,37 @@ export function renderMarkdown(
           <table className="md-table">
             <thead>
               <tr>
-                {header.map((cell, cellIndex) => (
-                  <th key={`${keyBase}-th-${cellIndex}`}>
-                    {inlineText(cell, `${keyBase}-th-${index}-${cellIndex}`, onOpenFile)}
-                  </th>
-                ))}
+                {header.map((cell, cellIndex) => {
+                  const align = alignments[cellIndex] ?? 'left';
+                  return (
+                    <th
+                      key={`${keyBase}-th-${cellIndex}`}
+                      style={align !== 'left' ? { textAlign: align } : undefined}
+                    >
+                      {inlineText(cell, `${keyBase}-th-${index}-${cellIndex}`, onOpenFile)}
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody>
               {rows.map((row, rowIndex) => (
                 <tr key={`${keyBase}-tr-${rowIndex}`}>
-                  {row.map((cell, cellIndex) => (
-                    <td key={`${keyBase}-td-${rowIndex}-${cellIndex}`}>
-                      {inlineText(
-                        cell,
-                        `${keyBase}-td-${index}-${rowIndex}-${cellIndex}`,
-                        onOpenFile,
-                      )}
-                    </td>
-                  ))}
+                  {row.map((cell, cellIndex) => {
+                    const align = alignments[cellIndex] ?? 'left';
+                    return (
+                      <td
+                        key={`${keyBase}-td-${rowIndex}-${cellIndex}`}
+                        style={align !== 'left' ? { textAlign: align } : undefined}
+                      >
+                        {inlineText(
+                          cell,
+                          `${keyBase}-td-${index}-${rowIndex}-${cellIndex}`,
+                          onOpenFile,
+                        )}
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>
@@ -428,7 +529,7 @@ export function renderMarkdown(
     index += 1;
     while (index < lines.length) {
       const candidate = lines[index] ?? '';
-      if (!candidate.trim() || startsBlock(candidate)) break;
+      if (!candidate.trim() || startsBlock(lines, index)) break;
       paragraph.push(candidate.trim());
       index += 1;
     }

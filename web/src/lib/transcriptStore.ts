@@ -121,6 +121,21 @@ export class TranscriptStore {
       itemIds,
     };
 
+    const prev = existingIndex >= 0 ? this.structure[existingIndex] : null;
+    const metadataChanged =
+      !prev ||
+      prev.status !== next.status ||
+      prev.startedAt !== next.startedAt ||
+      prev.completedAt !== next.completedAt ||
+      prev.durationMs !== next.durationMs ||
+      prev.inputTokens !== next.inputTokens ||
+      prev.cachedInputTokens !== next.cachedInputTokens ||
+      prev.cacheHitRate !== next.cacheHitRate ||
+      prev.outputTokens !== next.outputTokens ||
+      prev.tokensPerSecond !== next.tokensPerSecond ||
+      prev.itemIds.length !== next.itemIds.length ||
+      prev.itemIds.some((id, itemIndex) => id !== next.itemIds[itemIndex]);
+
     if (existingIndex >= 0) {
       this.structure = this.structure.map((view, index) =>
         index === existingIndex ? next : view,
@@ -129,7 +144,7 @@ export class TranscriptStore {
       this.structure = [...this.structure, next];
     }
 
-    if (existingIndex < 0 || additions.length > 0) {
+    if (existingIndex < 0 || additions.length > 0 || metadataChanged) {
       this.emitStructure();
     } else {
       this.notifyExisting();

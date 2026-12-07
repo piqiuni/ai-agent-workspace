@@ -2,13 +2,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { getSessionSpeed, recordSpeedEvent } from "../usage/speedTracker.js";
-import { loadAgySummariesDbMap, readJsonlLinesBounded } from "./localSessionUtils.js";
+import { loadAgySummariesDbMap } from "./localSessionUtils.js";
 import {
   applyLocalAgyTranscriptLine,
   buildLocalAgyReadResult,
   createLocalAgyTranscriptState,
   isLocalAgyHubTurnActive,
   isWithinLocalAgyHubGraceWindow,
+  MAX_AGY_FULL_TRANSCRIPT_BYTES,
+  readAgyTranscriptLinesBounded,
   resolveLocalAgyBrainDir,
   resolveLocalAgyTranscriptFile,
   subscribeLocalAgyHubActivity,
@@ -19,7 +21,7 @@ import {
 } from "./localAgySessions.js";
 import type { SessionReadResult, SessionUsage, TranscriptTurn } from "./types.js";
 
-const INITIAL_MAX_BYTES = 6 * 1024 * 1024;
+const INITIAL_MAX_BYTES = MAX_AGY_FULL_TRANSCRIPT_BYTES;
 const INCREMENTAL_CHUNK_BYTES = 64 * 1024;
 const MAX_INCREMENTAL_READ_BYTES = 4 * 1024 * 1024;
 const DEFAULT_POLL_INTERVAL_MS = 1_200;
@@ -55,7 +57,7 @@ export class LocalAgyTranscriptTailer {
   private readonly paseoDir?: string;
   private readonly enrichSession?: (session: LocalAgySessionSummary) => LocalAgySessionSummary;
   private readonly nowFn: () => number;
-  private readonly file: ResolvedTranscriptFile;
+  private file: ResolvedTranscriptFile;
 
   private state: LocalAgyTranscriptState;
   private byteOffset = 0;
@@ -116,9 +118,14 @@ export class LocalAgyTranscriptTailer {
     this.lastMtimeMs = Math.round(stat.mtimeMs);
     this.lastSize = stat.size;
     this.byteOffset = stat.size;
-    readJsonlLinesBounded(this.file.filePath, stat.size, INITIAL_MAX_BYTES, (rawLine) => {
-      applyLocalAgyTranscriptLine(this.state, rawLine);
-    });
+    readAgyTranscriptLinesBounded(
+      this.file.filePath,
+      stat.size,
+      (rawLine) => {
+        applyLocalAgyTranscriptLine(this.state, rawLine);
+      },
+      INITIAL_MAX_BYTES,
+    );
   }
 
   private buildSnapshot(): SessionReadResult & { session: LocalAgySessionSummary } {
@@ -144,6 +151,21 @@ export class LocalAgyTranscriptTailer {
   }
 
   poll(): LocalAgyTailTickResult | null {
+    let upgradedToFull = false;
+    if (path.basename(this.file.filePath) === "transcript.jsonl") {
+      try {
+        const latest = resolveLocalAgyTranscriptFile(this.file.conversationId, {
+          brainDir: this.brainDir,
+        });
+        if (latest.filePath !== this.file.filePath && latest.size > 0) {
+          this.file = latest;
+          upgradedToFull = true;
+        }
+      } catch {
+        /* stay on current transcript file */
+      }
+    }
+
     let stat: fs.Stats;
     try {
       stat = fs.statSync(this.file.filePath);
@@ -157,7 +179,7 @@ export class LocalAgyTranscriptTailer {
     let grew = false;
     const touchedTurnIds = new Set<string>();
 
-    if (size < this.byteOffset) {
+    if (upgradedToFull || size < this.byteOffset) {
       this.loadFull();
       this.recordGrowth(this.nowFn());
       reset = true;

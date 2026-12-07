@@ -222,9 +222,9 @@ export function readJsonlLinesBounded(
   const fd = fs.openSync(filePath, "r");
   try {
     const buf = Buffer.allocUnsafe(CHUNK_BYTES);
-    const decoder = new StringDecoder("utf8");
     const headBytes = fileSize > maxBytes ? Math.min(256 * 1024, Math.floor(maxBytes / 4)) : fileSize;
     const scanRange = (start: number, end: number, dropFirstPartial: boolean): void => {
+      const decoder = new StringDecoder("utf8");
       let offset = start;
       let dropped = !dropFirstPartial;
       let carry = "";

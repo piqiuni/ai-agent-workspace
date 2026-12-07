@@ -1,13 +1,17 @@
+import fs from "node:fs";
+import path from "node:path";
 import { sanitizeUsageText } from "../usage/pricing.js";
 import {
   type AgySummaryDbRow,
   attachLocalToolOutput,
   boundLocalText,
   buildLocalToolItem,
+  isWithinRootPath,
   MAX_LOCAL_TEXT_CHARS,
   nonEmptyStr,
   nonNegInt,
   parseEpochMs,
+  readJsonlLinesBounded,
   recordOf,
   unwrapToolArgs,
 } from "./localSessionUtils.js";
@@ -28,6 +32,104 @@ import {
 
 const MAX_TITLE_CHARS = 100;
 const MAX_PREVIEW_CHARS = 180;
+
+export const MAX_AGY_FULL_TRANSCRIPT_BYTES = 24 * 1024 * 1024;
+export const MAX_AGY_MESSAGE_CHARS = Math.max(MAX_LOCAL_TEXT_CHARS, 256 * 1024);
+export const AGY_TRANSCRIPT_FILENAMES = ["transcript_full.jsonl", "transcript.jsonl"] as const;
+const AGY_COMPACT_FIRST_FILENAMES = ["transcript.jsonl", "transcript_full.jsonl"] as const;
+
+export interface AgyTranscriptCandidate {
+  filePath: string;
+  mtimeMs: number;
+  size: number;
+  variant: "full" | "compact";
+}
+
+function probeAgyTranscriptCandidate(
+  logsDir: string,
+  brainRootReal: string,
+  fileName: (typeof AGY_TRANSCRIPT_FILENAMES)[number],
+): AgyTranscriptCandidate | null {
+  const candidatePath = path.join(logsDir, fileName);
+  try {
+    const fileStat = fs.lstatSync(candidatePath);
+    if (fileStat.isSymbolicLink() || !fileStat.isFile()) return null;
+    const realFile = fs.realpathSync(candidatePath);
+    if (!isWithinRootPath(brainRootReal, realFile)) return null;
+    return {
+      filePath: realFile,
+      mtimeMs: Math.round(fileStat.mtimeMs),
+      size: fileStat.size,
+      variant: fileName === "transcript_full.jsonl" ? "full" : "compact",
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves the transcript JSONL file inside `<conv>/.system_generated/logs/`.
+ * Prefers complete `transcript_full.jsonl` by default to avoid `<truncated ... bytes>`
+ * mid-table corruption, falling back to `transcript.jsonl` when absent or empty.
+ */
+export function resolveAgyTranscriptCandidate(
+  logsDir: string,
+  brainRootReal: string,
+  options: { preferFull?: boolean } = {},
+): AgyTranscriptCandidate | null {
+  const order = options.preferFull === false ? AGY_COMPACT_FIRST_FILENAMES : AGY_TRANSCRIPT_FILENAMES;
+  let emptyFallback: AgyTranscriptCandidate | null = null;
+  for (const fileName of order) {
+    const candidate = probeAgyTranscriptCandidate(logsDir, brainRootReal, fileName);
+    if (!candidate) continue;
+    if (candidate.size > 0) return candidate;
+    if (!emptyFallback) emptyFallback = candidate;
+  }
+  return emptyFallback;
+}
+
+/**
+ * Streams an AGY transcript JSONL file line-by-line with bounded memory
+ * (capped at 24 MiB by default so large `transcript_full.jsonl` files never stall).
+ */
+export function readAgyTranscriptLinesBounded(
+  filePath: string,
+  fileSize: number,
+  onLine: (line: string) => void,
+  maxBytes = MAX_AGY_FULL_TRANSCRIPT_BYTES,
+): void {
+  readJsonlLinesBounded(filePath, fileSize, maxBytes, onLine);
+}
+
+function normalizeAgyNewlines(text: string): string {
+  return text.includes("\r") ? text.replace(/\r\n?/g, "\n") : text;
+}
+
+function extractAgyMessageText(raw: unknown): string | null {
+  if (typeof raw === "string") {
+    const normalized = normalizeAgyNewlines(raw);
+    return normalized.trim().length > 0 ? normalized.trim() : null;
+  }
+  if (Array.isArray(raw)) {
+    const chunks: string[] = [];
+    for (const part of raw) {
+      if (typeof part === "string") {
+        if (part.trim()) chunks.push(normalizeAgyNewlines(part));
+        continue;
+      }
+      const rec = recordOf(part);
+      const partText = typeof rec?.text === "string"
+        ? rec.text
+        : typeof rec?.content === "string"
+          ? rec.content
+          : null;
+      if (partText && partText.trim()) chunks.push(normalizeAgyNewlines(partText));
+    }
+    const joined = chunks.join("\n").trim();
+    return joined.length > 0 ? joined : null;
+  }
+  return null;
+}
 
 const USER_REQUEST_BLOCK_RE = /<USER_REQUEST\s*>([\s\S]*?)<\/USER_REQUEST\s*>/i;
 const STRIP_WRAPPER_BLOCK_RE =
@@ -204,10 +306,11 @@ export function applyLocalAgyTranscriptLine(
 
   if (source === "USER_EXPLICIT" || source === "USER" || type === "USER_INPUT") {
     state.userTurns += 1;
-    const text = typeof obj.content === "string" ? cleanAgyUserText(obj.content) : "";
-    if (typeof obj.content === "string") {
-      if (!state.userTitle) state.userTitle = extractAgyTitleFromText(obj.content);
-      if (!state.preview) state.preview = cleanAgyUserText(obj.content).slice(0, MAX_PREVIEW_CHARS);
+    const rawUser = extractAgyMessageText(obj.content);
+    const text = rawUser ? cleanAgyUserText(rawUser) : "";
+    if (rawUser) {
+      if (!state.userTitle) state.userTitle = extractAgyTitleFromText(rawUser);
+      if (!state.preview) state.preview = cleanAgyUserText(rawUser).slice(0, MAX_PREVIEW_CHARS);
     }
     if (!text) return { touchedTurnId: null, parsed: true };
     if (state.currentTurn && state.currentTurn.status === "running") state.currentTurn.status = "completed";
@@ -215,7 +318,7 @@ export function applyLocalAgyTranscriptLine(
     state.currentTurn = {
       id: `agy-turn-${state.turns.length + 1}-${stepIndex}`,
       status: "completed", startedAt: ts, completedAt: ts, durationMs: null, error: null,
-      items: [{ id: `agy-${stepIndex}-user`, type: "userMessage", text: boundLocalText(text, MAX_LOCAL_TEXT_CHARS).text, media: [], raw: { id: `agy-${stepIndex}-user`, type: "userMessage", text } }],
+      items: [{ id: `agy-${stepIndex}-user`, type: "userMessage", text: boundLocalText(text, MAX_AGY_MESSAGE_CHARS).text, media: [], raw: { id: `agy-${stepIndex}-user`, type: "userMessage", text } }],
     };
     state.turns.push(state.currentTurn);
     return { touchedTurnId: state.currentTurn.id, parsed: true };
@@ -250,9 +353,9 @@ export function applyLocalAgyTranscriptLine(
       state.lastTurnInput = stepContext;
       state.peakInput = state.peakInput === null ? stepContext : Math.max(state.peakInput, stepContext);
     }
-    const thinking = nonEmptyStr(obj.thinking);
+    const thinking = extractAgyMessageText(obj.thinking);
     if (thinking) {
-      turn.items.push({ id: `agy-${stepIndex}-reasoning`, type: "reasoning", text: boundLocalText(thinking, MAX_LOCAL_TEXT_CHARS).text, media: [], raw: { id: `agy-${stepIndex}-reasoning`, type: "reasoning", text: thinking } });
+      turn.items.push({ id: `agy-${stepIndex}-reasoning`, type: "reasoning", text: boundLocalText(thinking, MAX_AGY_MESSAGE_CHARS).text, media: [], raw: { id: `agy-${stepIndex}-reasoning`, type: "reasoning", text: thinking } });
     }
     state.pendingTools = [];
     if (Array.isArray(obj.tool_calls)) {
@@ -265,10 +368,10 @@ export function applyLocalAgyTranscriptLine(
         state.toolSteps += 1;
       }
     }
-    const answer = nonEmptyStr(obj.content ?? obj.response);
+    const answer = extractAgyMessageText(obj.content ?? obj.response);
     if (answer) {
       if (!state.preview) state.preview = answer.slice(0, MAX_PREVIEW_CHARS);
-      turn.items.push({ id: `agy-${stepIndex}-agent`, type: "agentMessage", text: boundLocalText(answer, MAX_LOCAL_TEXT_CHARS).text, media: [], raw: { id: `agy-${stepIndex}-agent`, type: "agentMessage", text: answer } });
+      turn.items.push({ id: `agy-${stepIndex}-agent`, type: "agentMessage", text: boundLocalText(answer, MAX_AGY_MESSAGE_CHARS).text, media: [], raw: { id: `agy-${stepIndex}-agent`, type: "agentMessage", text: answer } });
     }
     return { touchedTurnId: turn.id, parsed: true };
   }

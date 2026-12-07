@@ -92,6 +92,7 @@
 /* Workspace row below GlobalTopBar: [48px ActivityBar | Main Stage] */
 .activity-shell__workspace {
   display: grid; grid-template-columns: 48px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   flex: 1 1 auto; width: 100%; min-width: 0; min-height: 0; overflow: hidden;
 }
 
@@ -148,9 +149,14 @@
 }
 
 .activity-shell__sessions.is-hidden { display: none !important; }
-.activity-shell__sessions > .console { width: 100%; height: 100%; min-height: 0; flex: 1 1 auto; }
+.activity-shell__sessions > .console {
+  width: 100%; height: 100%; min-height: 0; grid-template-rows: minmax(0, 1fr); flex: 1 1 auto;
+}
 .activity-shell__sessions .workbench,
-.activity-shell__sessions .rail { height: 100%; min-height: 0; }
+.activity-shell__sessions .rail,
+.activity-shell__sessions .rail-strip,
+.activity-shell__sessions .artifact-panel,
+.activity-shell__sessions .split-stage { height: 100%; min-height: 0; }
 .activity-shell__canvas { background: var(--bg); }
 
 .activity-canvas-header {

@@ -24,6 +24,9 @@ import {
   extractAgyCwdFromText,
   extractAgyTitleFromText,
   isAgyStepOpenTurn,
+  MAX_AGY_FULL_TRANSCRIPT_BYTES,
+  readAgyTranscriptLinesBounded,
+  resolveAgyTranscriptCandidate,
   type LocalAgyTranscriptState,
 } from "./localAgyTranscript.js";
 import type { SessionReadResult, SessionSummary } from "./types.js";
@@ -32,6 +35,9 @@ export {
   applyLocalAgyTranscriptLine,
   buildLocalAgyReadResult,
   createLocalAgyTranscriptState,
+  MAX_AGY_FULL_TRANSCRIPT_BYTES,
+  readAgyTranscriptLinesBounded,
+  resolveAgyTranscriptCandidate,
   resolveLocalAgyBrainDir,
   type LocalAgyTranscriptState,
 };
@@ -43,7 +49,7 @@ export const HUB_TURN_GRACE_WINDOW_MS = 12_000;
 const MAX_CONVERSATIONS = 400;
 const MAX_SCAN_ENTRIES = 6000;
 const MAX_SUMMARY_SCAN_BYTES = 2 * 1024 * 1024;
-const MAX_TRANSCRIPT_SCAN_BYTES = 6 * 1024 * 1024;
+const MAX_TRANSCRIPT_SCAN_BYTES = MAX_AGY_FULL_TRANSCRIPT_BYTES;
 const MAX_TITLE_CHARS = 100;
 const MAX_PREVIEW_CHARS = 180;
 const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,127}$/;
@@ -216,22 +222,29 @@ export function subscribeLocalAgyHubActivity(conversationId: string, listener: (
   };
 }
 
-function resolveTranscriptFile(brainRoot: string, brainRootReal: string, conversationId: string): ResolvedTranscriptFile | null {
+function resolveTranscriptFile(
+  brainRoot: string,
+  brainRootReal: string,
+  conversationId: string,
+  preferFull = true,
+): ResolvedTranscriptFile | null {
   if (!SAFE_ID_RE.test(conversationId) || conversationId.includes("..")) return null;
   const convDir = path.join(brainRoot, conversationId);
   const sysDir = path.join(convDir, ".system_generated");
   const logsDir = path.join(sysDir, "logs");
-  const transcriptPath = path.join(logsDir, "transcript.jsonl");
   try {
     for (const dirPath of [convDir, sysDir, logsDir]) {
       const st = fs.lstatSync(dirPath);
       if (st.isSymbolicLink() || !st.isDirectory()) return null;
     }
-    const fileStat = fs.lstatSync(transcriptPath);
-    if (fileStat.isSymbolicLink() || !fileStat.isFile()) return null;
-    const realFile = fs.realpathSync(transcriptPath);
-    if (!isWithinRootPath(brainRootReal, realFile)) return null;
-    return { conversationId, filePath: realFile, mtimeMs: Math.round(fileStat.mtimeMs), size: fileStat.size };
+    const candidate = resolveAgyTranscriptCandidate(logsDir, brainRootReal, { preferFull });
+    if (!candidate) return null;
+    return {
+      conversationId,
+      filePath: candidate.filePath,
+      mtimeMs: candidate.mtimeMs,
+      size: candidate.size,
+    };
   } catch {
     return null;
   }
@@ -454,7 +467,7 @@ export function discoverLocalAgySessions(
       if (!entry) break;
       scanned += 1;
       if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
-      const resolved = resolveTranscriptFile(brainRoot, rootReal, entry.name);
+      const resolved = resolveTranscriptFile(brainRoot, rootReal, entry.name, false);
       if (resolved) files.push(resolved);
     }
   } finally {
@@ -468,7 +481,7 @@ export function discoverLocalAgySessions(
   const sessions: LocalAgySessionSummary[] = [];
 
   for (const file of files) {
-    const cacheKey = `${rootReal}\0${file.conversationId}`;
+    const cacheKey = `${rootReal}\0${file.conversationId}\0${path.basename(file.filePath)}`;
     const cached = summaryCache.get(cacheKey);
     let summary: LocalAgySessionSummary | null;
     if (cached && cached.mtimeMs === file.mtimeMs && cached.size === file.size) {
@@ -530,9 +543,14 @@ export function readLocalAgySessionTranscript(
     const brainRoot = resolveLocalAgyBrainDir(options.brainDir);
     const dbMeta = loadAgySummariesDbMap(brainRoot).get(file.conversationId);
     state = createLocalAgyTranscriptState(file.conversationId, dbMeta);
-    readJsonlLinesBounded(file.filePath, file.size, MAX_TRANSCRIPT_SCAN_BYTES, (rawLine) => {
-      applyLocalAgyTranscriptLine(state, rawLine);
-    });
+    readAgyTranscriptLinesBounded(
+      file.filePath,
+      file.size,
+      (rawLine) => {
+        applyLocalAgyTranscriptLine(state, rawLine);
+      },
+      MAX_TRANSCRIPT_SCAN_BYTES,
+    );
     transcriptStateCache.set(file.filePath, { mtimeMs: file.mtimeMs, size: file.size, state });
   }
   return buildLocalAgyReadResult(state, file, {
@@ -550,7 +568,7 @@ export function inspectLocalAgyBusyState(
   const brainRoot = resolveLocalAgyBrainDir(options.brainDir);
   let rootReal = brainRoot;
   try { rootReal = fs.realpathSync(brainRoot); } catch { /* fallback */ }
-  const cacheKey = `${rootReal}\0${file.conversationId}`;
+  const cacheKey = `${rootReal}\0${file.conversationId}\0${path.basename(file.filePath)}`;
   const cached = summaryCache.get(cacheKey);
   let cwd: string | null = null;
   let hasOpenTurn = false;
