@@ -7,6 +7,16 @@ export interface SessionIndexWarning {
   hostId: string;
   provider: ProviderId;
   message: string;
+  kind?: string | null;
+}
+
+export interface SessionIndexWarningHost {
+  id: string;
+  name: string;
+  status?: string;
+  errorKind?: string | null;
+  cliStatus?: string;
+  hostReachable?: boolean;
 }
 
 export interface SessionIndexWarningSummary {
@@ -17,6 +27,25 @@ export interface SessionIndexWarningSummary {
 
 const MAX_HOSTS = 3;
 const MAX_MESSAGE = 160;
+const CLI_MISSING_WARNING_RE =
+  /codex cli was not found|provider cli was not found|claude(?: code)? cli was not found|command not found|cli-missing/i;
+const REAL_CONNECTIVITY_FAILURE_RE =
+  /timed? ?out|host key|authentication|permission denied|unauthori[sz]ed|login required|econnrefused|ehostunreach|enetunreach/i;
+
+function isBenignCliMissingWarning(
+  warning: SessionIndexWarning,
+  host: SessionIndexWarningHost | undefined,
+): boolean {
+  if (warning.kind === 'cli-missing') return true;
+  if (CLI_MISSING_WARNING_RE.test(warning.message)) return true;
+  if (!host) return false;
+  if (REAL_CONNECTIVITY_FAILURE_RE.test(warning.message)) return false;
+  const hostCliMissing =
+    host.errorKind === 'cli-missing' ||
+    host.cliStatus === 'missing' ||
+    host.status === 'degraded';
+  return hostCliMissing && host.hostReachable !== false;
+}
 
 function bounded(value: string): string {
   const clean = value.replace(/\s+/g, ' ').trim();
@@ -36,7 +65,7 @@ function hostLabel(hostId: string, t: Translator['t']): string {
  */
 export function summarizeSessionIndexWarnings(
   warnings: readonly SessionIndexWarning[],
-  hosts: readonly { id: string; name: string }[],
+  hosts: readonly SessionIndexWarningHost[],
   t: Translator['t'] = tNow,
 ): SessionIndexWarningSummary | null {
   if (warnings.length === 0) return null;
@@ -49,6 +78,7 @@ export function summarizeSessionIndexWarnings(
     if (seen.has(key)) continue;
     seen.add(key);
     const host = hosts.find((entry) => entry.id === warning.hostId);
+    if (isBenignCliMissingWarning(warning, host)) continue;
     const name = host?.name?.trim() || hostLabel(warning.hostId, t);
     const provider = mentionProviderLabel(warning.provider);
     if (!names.includes(name)) names.push(name);
@@ -59,6 +89,7 @@ export function summarizeSessionIndexWarnings(
         : `${name} (${provider})`,
     );
   }
+  if (details.length === 0) return null;
 
   const listed =
     names.length > MAX_HOSTS

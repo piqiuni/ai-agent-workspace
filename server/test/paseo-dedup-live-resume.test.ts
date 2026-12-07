@@ -396,6 +396,7 @@ test("#144-3 Direct local AGY resume builds exact argv, blocks external busy wit
   const spec = buildLocalAgyResumeCommand({
     hostConfig: localHost.config,
     conversationId: idleCid,
+    prompt: "继续第二步修复",
     cwd: workspaceDir,
     model: "gemini-4-neon",
     effort: "high",
@@ -403,18 +404,14 @@ test("#144-3 Direct local AGY resume builds exact argv, blocks external busy wit
     binaryOverride: "agy",
   });
   assert.equal(spec.command, "agy");
+  assert.equal(spec.deliveryMode, "arg");
   assert.deepEqual(spec.args, [
-    "--resume",
-    idleCid,
-    "--print",
-    "--output-format",
-    "stream-json",
-    "--model",
-    "gemini-4-neon",
-    "--effort",
-    "high",
-    "--mode",
-    "auto",
+    "--output-format=stream-json",
+    `--resume=${idleCid}`,
+    "--model=gemini-4-neon",
+    "--effort=high",
+    "--mode=auto",
+    "--print=继续第二步修复",
   ]);
   assert.equal(spec.cwd, workspaceDir);
 
@@ -475,9 +472,13 @@ test("#144-3 Direct local AGY resume builds exact argv, blocks external busy wit
   assert.equal(result.ok, true);
   assert.equal(result.mode, "resume");
   assert.equal(result.conversationId, idleCid);
-  assert.deepEqual(capturedArgs, ["--resume", idleCid, "--print", "--output-format", "stream-json"]);
+  assert.deepEqual(capturedArgs, [
+    "--output-format=stream-json",
+    `--resume=${idleCid}`,
+    "--print=继续第二步修复",
+  ]);
   assert.equal(capturedCwd, workspaceDir);
-  assert.equal(spawnedChild!.writtenInput.trim(), "继续第二步修复");
+  assert.equal(spawnedChild!.writtenInput.trim(), "");
   assert.equal(activeLocalAgyTurns.has(idleCid), true);
   assert.equal(isLocalAgyHubTurnActive(idleCid), true);
 

@@ -32,6 +32,8 @@ const MAX_SCAN_DIRS = 500;
 const MAX_SCAN_FILES = 4000;
 const MAX_AGENT_JSON_BYTES = 1024 * 1024;
 const MAX_TIMELINE_ROWS = 4000;
+const MAX_TIMELINE_TEXT_ROWS = 20_000;
+const MAX_TIMELINE_TEXT_PER_SEQ = MAX_LOCAL_TEXT_CHARS + 512;
 const SAFE_AGENT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,127}$/;
 
 export interface LocalPaseoSessionSummary extends SessionSummary {
@@ -494,9 +496,12 @@ function readTimelineRowsReadOnly(paseoDir: string, agentId: string): {
     const textBySeq = new Map<number, string>();
     try {
       const textRows = db
-        .prepare("SELECT seq_start, text_json FROM timeline_text WHERE scope_id = ? ORDER BY seq_start ASC, seq ASC")
-        .all(scope.id) as Array<{ seq_start: number; text_json: string }>;
+        .prepare("SELECT seq_start, text_json FROM timeline_text WHERE scope_id = ? ORDER BY seq_start ASC, seq ASC LIMIT ?")
+        .all(scope.id, MAX_TIMELINE_TEXT_ROWS) as Array<{ seq_start: number; text_json: string }>;
       for (const entry of textRows) {
+        const seq = Number(entry.seq_start);
+        const existing = textBySeq.get(seq) ?? "";
+        if (existing.length >= MAX_TIMELINE_TEXT_PER_SEQ) continue;
         let piece = "";
         try {
           const decoded = JSON.parse(String(entry.text_json)) as unknown;
@@ -505,8 +510,8 @@ function readTimelineRowsReadOnly(paseoDir: string, agentId: string): {
           piece = String(entry.text_json ?? "");
         }
         if (!piece) continue;
-        const seq = Number(entry.seq_start);
-        textBySeq.set(seq, (textBySeq.get(seq) ?? "") + piece);
+        const remaining = MAX_TIMELINE_TEXT_PER_SEQ - existing.length;
+        textBySeq.set(seq, existing + (piece.length > remaining ? piece.slice(0, remaining) : piece));
       }
     } catch {
       /* timeline_text is optional in minimal fixtures */

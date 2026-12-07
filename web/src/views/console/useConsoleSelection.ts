@@ -5,12 +5,78 @@ import {
   type SetStateAction,
 } from 'react';
 import type {
+  CrossAgentHandoffResponse,
   MediaRef,
+  ProviderId,
   SessionSummary,
 } from '../../lib/api';
 import type { InspectorMode } from '../../components/WorkspaceHeader';
 import type { TerminalDraftHandoff } from '../../lib/terminalHandoff';
 import { sessionKey } from './sessionEvents';
+
+export function inferSessionProvider(sessionId: string): ProviderId {
+  if (sessionId.startsWith('agy:')) return 'agy';
+  if (sessionId.startsWith('claude:')) return 'claude-code';
+  return 'codex';
+}
+
+export function buildHandoffTargetSummary(
+  hostId: string,
+  result: CrossAgentHandoffResponse,
+  existing: SessionSummary | null,
+  fallbackCwd?: string | null,
+  now = Date.now(),
+): SessionSummary {
+  const matchedLink =
+    [...(result.links ?? [])]
+      .reverse()
+      .find((entry) => entry.sessionId === result.targetSessionId) ?? null;
+  const provider = result.targetProvider ?? existing?.provider ?? inferSessionProvider(result.targetSessionId);
+  const nativeId = result.targetSessionId.replace(/^(?:agy:|claude:)/, '');
+  const cwd =
+    result.cwd ??
+    matchedLink?.cwd ??
+    existing?.cwd ??
+    fallbackCwd ??
+    null;
+  const title =
+    result.title ??
+    matchedLink?.title ??
+    existing?.title ??
+    `${provider.toUpperCase()} · ${nativeId.slice(0, 8)}`;
+  return {
+    ...(existing ?? {}),
+    id: result.targetSessionId,
+    hostId,
+    provider,
+    nativeId,
+    title,
+    cwd,
+    nativeProjectId: existing?.nativeProjectId ?? null,
+    projectId: existing?.projectId ?? null,
+    source: existing?.source ?? null,
+    status: 'running',
+    model: existing?.model ?? null,
+    reasoningEffort: existing?.reasoningEffort ?? null,
+    preview: existing?.preview ?? null,
+    liveOwner: existing?.liveOwner ?? 'hub',
+    ownership: existing?.ownership ?? 'hub-owned',
+    updatedAt: now,
+    createdAt: existing?.createdAt ?? now,
+    archived: false,
+  };
+}
+
+export function upsertSessionInHostMap(
+  current: ReadonlyMap<string, SessionSummary[]>,
+  hostId: string,
+  summary: SessionSummary,
+): Map<string, SessionSummary[]> {
+  const next = new Map(current);
+  const existing = next.get(hostId) ?? [];
+  next.set(hostId, [summary, ...existing.filter((entry) => entry.id !== summary.id)]);
+  return next;
+}
 
 type ForkDialog =
   | { kind: 'create'; hostId: string; source: SessionSummary }
@@ -37,6 +103,11 @@ export interface ConsoleSelection {
     sourceNativeId: string;
   }) => void;
   handleForkCreated: (hostId: string, created: SessionSummary) => void;
+  handleHandoffComplete: (
+    hostId: string,
+    result: CrossAgentHandoffResponse,
+    fallbackCwd?: string | null,
+  ) => void;
 }
 
 export function useConsoleSelection({
@@ -44,10 +115,13 @@ export function useConsoleSelection({
   error,
   onRetryStream,
   openAgent,
+  activeWorkspaceKey,
   resolveWorkspaceKey,
   markReadSession,
   markIndexedSessionRead,
   setSessionsByHost,
+  setKnownSessionsByHost,
+  onRefreshSessions,
   setHostFilter,
   setPreview,
   setPanelMode,
@@ -60,6 +134,7 @@ export function useConsoleSelection({
   error: string;
   onRetryStream: () => void;
   openAgent: (hostId: string, sessionId: string, workspaceKey?: string | null) => void;
+  activeWorkspaceKey?: string | null;
   resolveWorkspaceKey?: (
     hostId: string,
     sessionSummary: Pick<SessionSummary, 'cwd' | 'workspaceId'> | null,
@@ -71,6 +146,12 @@ export function useConsoleSelection({
       current: Map<string, SessionSummary[]>,
     ) => Map<string, SessionSummary[]>,
   ) => void;
+  setKnownSessionsByHost?: (
+    update: (
+      current: Map<string, SessionSummary[]>,
+    ) => Map<string, SessionSummary[]>,
+  ) => void;
+  onRefreshSessions?: () => void;
   setHostFilter: (hostId: string) => void;
   setPreview: (preview: MediaRef | null) => void;
   setPanelMode: (mode: InspectorMode) => void;
@@ -109,8 +190,7 @@ export function useConsoleSelection({
     const indexed =
       tabSessionsByHost.get(hostId)?.find((entry) => entry.id === sessionId) ??
       null;
-    const providerId =
-      indexed?.provider ?? (sessionId.startsWith('agy:') ? 'agy' : 'codex');
+    const providerId = indexed?.provider ?? inferSessionProvider(sessionId);
     setProvider(providerId);
     setSelectedHostId(hostId);
     setSelectedSessionId(sessionId);
@@ -125,11 +205,10 @@ export function useConsoleSelection({
     if (hostId === selectedHostId && sessionId === selectedSessionId && error) {
       onRetryStream();
     }
-    openAgent(
-      hostId,
-      sessionId,
-      resolveWorkspaceKey ? resolveWorkspaceKey(hostId, indexed) : undefined,
-    );
+    const workspaceKey = indexed
+      ? resolveWorkspaceKey?.(hostId, indexed)
+      : activeWorkspaceKey ?? resolveWorkspaceKey?.(hostId, null);
+    openAgent(hostId, sessionId, workspaceKey);
     if (indexed) markIndexedSessionRead(hostId, indexed);
     else markReadSession(sessionKey(hostId, sessionId));
   };
@@ -161,21 +240,42 @@ export function useConsoleSelection({
     setSession(indexed);
     setDrawerOpen(false);
     setArtifactOpen(false);
-    setSessionsByHost((current) => {
-      const next = new Map(current);
-      const existing = next.get(hostId) ?? [];
-      next.set(
-        hostId,
-        [indexed, ...existing.filter((entry) => entry.id !== indexed.id)],
-      );
-      return next;
-    });
+    setSessionsByHost((current) => upsertSessionInHostMap(current, hostId, indexed));
+    setKnownSessionsByHost?.((current) => upsertSessionInHostMap(current, hostId, indexed));
     openAgent(
       hostId,
       indexed.id,
       resolveWorkspaceKey ? resolveWorkspaceKey(hostId, indexed) : undefined,
     );
     markIndexedSessionRead(hostId, indexed);
+  };
+
+  const handleHandoffComplete = (
+    hostId: string,
+    result: CrossAgentHandoffResponse,
+    fallbackCwd?: string | null,
+  ) => {
+    const targetId = result.targetSessionId?.trim();
+    if (!targetId) return;
+    const existing =
+      tabSessionsByHost.get(hostId)?.find((entry) => entry.id === targetId) ?? null;
+    const summary = buildHandoffTargetSummary(hostId, result, existing, fallbackCwd);
+    setSessionsByHost((current) => upsertSessionInHostMap(current, hostId, summary));
+    setKnownSessionsByHost?.((current) => upsertSessionInHostMap(current, hostId, summary));
+    setProvider(summary.provider ?? inferSessionProvider(targetId));
+    setSelectedHostId(hostId);
+    setSelectedSessionId(targetId);
+    setSession(summary);
+    setPreview(null);
+    setDrawerOpen(false);
+    setArtifactOpen(false);
+    setTerminalHandoff(null);
+    const workspaceKey = summary.cwd
+      ? resolveWorkspaceKey?.(hostId, summary)
+      : activeWorkspaceKey ?? resolveWorkspaceKey?.(hostId, summary);
+    openAgent(hostId, targetId, workspaceKey);
+    markIndexedSessionRead(hostId, summary);
+    if (!result.reused) onRefreshSessions?.();
   };
 
   return {
@@ -194,5 +294,6 @@ export function useConsoleSelection({
     selectSession,
     selectForkSource,
     handleForkCreated,
+    handleHandoffComplete,
   };
 }

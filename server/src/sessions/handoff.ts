@@ -93,6 +93,8 @@ export interface ExecuteCrossAgentHandoffResult {
   handedOff: boolean;
   turnId: string | null;
   handoffSummary: string | null;
+  cwd: string | null;
+  title: string | null;
   links: TurnLinkRecord[];
 }
 
@@ -259,6 +261,8 @@ export async function executeCrossAgentHandoff(
       handedOff: false,
       turnId: dispatch.turnId,
       handoffSummary: null,
+      cwd: options.cwd?.trim() || null,
+      title: dispatch.title ?? null,
       links: existingGroup.links,
     };
   }
@@ -276,9 +280,21 @@ export async function executeCrossAgentHandoff(
     gitDiffStat,
   });
 
-  const reusable = findReusableProviderLink(existingGroup.links, host.id, targetProvider, effectiveCwd);
+  const reusable = existingGroup.groupId
+    ? findReusableProviderLink(
+        existingGroup.links,
+        host.id,
+        targetProvider,
+        effectiveCwd,
+        existingGroup.groupId,
+      )
+    : null;
   const isIdle = deps.isSessionIdle ?? isProviderSessionIdle;
-  const canReuse = Boolean(reusable && isIdle(userId, host, targetProvider, reusable.sessionId));
+  const canReuse = Boolean(
+    reusable &&
+      reusable.sessionId !== sourceSessionId &&
+      isIdle(userId, host, targetProvider, reusable.sessionId),
+  );
 
   const dispatch =
     canReuse && reusable
@@ -294,15 +310,22 @@ export async function executeCrossAgentHandoff(
           mode: options.mode ?? null, permission: options.permission ?? null,
         });
 
+  const targetSessionId = dispatch.sessionId?.trim();
+  if (!targetSessionId) {
+    throw new HandoffError("Target agent did not return a valid session ID", 502, "upstream_failed");
+  }
+  const targetTitle =
+    dispatch.title ?? (canReuse ? reusable?.title : null) ?? sourceContext.title ?? clipText(trimmedText, 80);
+
   const persisted = appendTurnLink(
     {
       userId,
       hostId: host.id,
       groupId: existingGroup.groupId,
       provider: targetProvider,
-      sessionId: dispatch.sessionId,
+      sessionId: targetSessionId,
       cwd: effectiveCwd,
-      title: dispatch.title ?? sourceContext.title ?? clipText(trimmedText, 80),
+      title: targetTitle,
       handoffSummary: brief.summary,
       source: {
         provider: currentProvider,
@@ -317,12 +340,14 @@ export async function executeCrossAgentHandoff(
   return {
     ok: true,
     groupId: persisted.groupId,
-    targetSessionId: dispatch.sessionId,
+    targetSessionId,
     targetProvider,
     reused: canReuse,
     handedOff: true,
     turnId: dispatch.turnId,
     handoffSummary: brief.summary,
+    cwd: effectiveCwd,
+    title: targetTitle,
     links: persisted.links,
   };
 }

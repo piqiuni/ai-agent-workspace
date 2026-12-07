@@ -407,24 +407,44 @@ test("#153-2 AGY process tree termination (Windows taskkill /T /F & POSIX -pid),
   const validSpec = buildLocalAgyResumeCommand({
     hostConfig: localHost.config,
     conversationId: "2222bbbb-3333-4444-8555-666677778888",
+    prompt: "continue step 2",
     mode: "accept-edits",
     model: "gemini-4-neon",
     effort: "xhigh",
     binaryOverride: "agy",
   });
+  assert.equal(validSpec.deliveryMode, "arg");
+  assert.equal(validSpec.stdinPayload, null);
   assert.deepEqual(validSpec.args, [
-    "--resume",
-    "2222bbbb-3333-4444-8555-666677778888",
-    "--print",
-    "--output-format",
-    "stream-json",
-    "--model",
-    "gemini-4-neon",
-    "--effort",
-    "xhigh",
-    "--mode",
-    "accept-edits",
+    "--output-format=stream-json",
+    "--resume=2222bbbb-3333-4444-8555-666677778888",
+    "--model=gemini-4-neon",
+    "--effort=xhigh",
+    "--mode=accept-edits",
+    "--print=continue step 2",
   ]);
+  // No bare `--print` may ever precede another flag (agy 1.5.25 swallows the next flag!)
+  assert.equal(validSpec.args.includes("--print"), false);
+
+  const longPrompt = "A".repeat(4_000);
+  const longSpec = buildLocalAgyResumeCommand({
+    hostConfig: localHost.config,
+    conversationId: "2222bbbb-3333-4444-8555-666677778888",
+    prompt: longPrompt,
+    mode: "auto",
+    binaryOverride: "agy",
+  });
+  assert.equal(longSpec.deliveryMode, "stream-json");
+  assert.deepEqual(longSpec.args, [
+    "--output-format=stream-json",
+    "--resume=2222bbbb-3333-4444-8555-666677778888",
+    "--mode=auto",
+    "--input-format=stream-json",
+  ]);
+  assert.deepEqual(JSON.parse(longSpec.stdinPayload ?? "{}"), {
+    event: "user",
+    message: { content: longPrompt },
+  });
 
   // (d) interruptLocalAgyResume MUST NOT release lock before `close` fires!
   const brainDir = path.join(tempRoot, "agy-resume-lock");
