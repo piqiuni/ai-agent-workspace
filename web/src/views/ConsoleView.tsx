@@ -603,7 +603,7 @@ export function ConsoleView({
         loadingArchived: paseo.loadingArchived, openSessionKeys: paseo.openSessionKeys,
         activeSessionKey: selectedHostId && selectedSessionId ? `${selectedHostId}:${selectedSessionId}` : null,
         secondaryTabId: splitPane.secondaryTabId,
-        onSelectWorkspace: (node) => { draft.clearDraftSession(); missingProbe.clearMissingNotice(); workspaceMode.selectWorkspace(node); },
+        onSelectWorkspace: (node) => { draft.clearDraftSession(); workspaceMode.selectWorkspace(node); missingProbe.clearMissingNotice(); },
         onSelectTaskWorkspace: (tw) => { draft.clearDraftSession(); missingProbe.clearMissingNotice(); workspaceMode.selectTaskWorkspace(tw); },
         onNewSessionForTaskWorkspace: (tw) => { workspaceMode.selectTaskWorkspace(tw); draft.openDraftSession(null, { hostId: tw.hostId, cwd: tw.worktreePath || tw.projectCwd }); },
         onCreateTaskWorkspace: taskWs.openCreateDialog, onRenameTaskWorkspace: taskWs.openRenameDialog,
