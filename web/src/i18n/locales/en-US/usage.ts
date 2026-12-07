@@ -287,4 +287,7 @@ export const usage = {
   'usage.speed.noActiveHosts': 'All hosts are currently on standby',
   'usage.speed.standbyDetail': 'Connected to live Codex, Claude Code, and AGY streams across all hosts with zero idle overhead. Active runs automatically light up concurrency and TPS waveform.',
   'usage.speed.idleHint': 'No active agent streams right now (idle zero overhead).',
+  'usage.quota.agyUnifiedTitle': 'All Model Quotas',
+  'usage.quota.manageAccounts': 'Switch / Manage Accounts',
+  'usage.quota.activeAccount': 'Active account',
 } as const;

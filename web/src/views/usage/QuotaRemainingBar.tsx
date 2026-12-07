@@ -10,7 +10,7 @@ import type {
 import { formatRelative } from '../../lib/format';
 import { useT } from '../../i18n/store';
 import '../../i18n/usageCatalogs';
-import { AgyGroupQuotaCard, isAgyGroupedQuota } from './AgyQuotaCard';
+import { AgyUnifiedQuotaCard, isAgyGroupedQuota } from './AgyQuotaCard';
 import { BudgetStatusCard } from './QuotaBudgetCard';
 import {
   clampPercent,
@@ -31,6 +31,8 @@ export interface QuotaRemainingBarProps {
   subscriptionWindows?: readonly UsageSubscriptionWindowSummary[];
   budgets: readonly UsageBudgetStatus[];
   timezone?: UsageTimeZone;
+  activeAgyEmail?: string | null;
+  onManageAccounts?: () => void;
   onOpenSettings: () => void;
   onConfigureBudget?: (scope: 'global' | UsageProviderId) => void;
   now?: number;
@@ -264,6 +266,8 @@ export function QuotaRemainingBar({
   subscriptionWindows = [],
   budgets,
   timezone,
+  activeAgyEmail = null,
+  onManageAccounts,
   onOpenSettings,
   onConfigureBudget,
   now = Date.now(),
@@ -273,6 +277,18 @@ export function QuotaRemainingBar({
     if (onConfigureBudget) onConfigureBudget(scope);
     else onOpenSettings();
   };
+  const agyByHost = new Map<string, UsageQuotaItem[]>();
+  const standaloneQuotas: UsageQuotaItem[] = [];
+  for (const quota of quotas) {
+    if (isAgyGroupedQuota(quota)) {
+      const list = agyByHost.get(quota.hostId);
+      if (list) list.push(quota);
+      else agyByHost.set(quota.hostId, [quota]);
+    } else {
+      standaloneQuotas.push(quota);
+    }
+  }
+  const agyHostGroups = Array.from(agyByHost.entries());
   const coveredProviders = new Set(quotas.map((q) => q.provider));
   const extraSubscriptions = subscriptionWindows.filter((item) => !coveredProviders.has(item.provider));
   const hasSubscriptions = quotas.length > 0 || extraSubscriptions.length > 0;
@@ -322,23 +338,24 @@ export function QuotaRemainingBar({
             <div className="usage-quota-section" data-testid="usage-subscription-quotas">
               <div className="usage-quota-section__label">{t('usage.quota.sectionSubscriptions')}</div>
               <div className="usage-quota-grid">
-                {quotas.map((quota) =>
-                  isAgyGroupedQuota(quota) ? (
-                    <AgyGroupQuotaCard
-                      key={`${quota.hostId}:${quota.provider}:${quota.limitId}`}
-                      quota={quota}
-                      timezone={timezone}
-                      now={now}
-                    />
-                  ) : (
-                    <NativeQuotaCard
-                      key={`${quota.hostId}:${quota.provider}:${quota.limitId}`}
-                      quota={quota}
-                      timezone={timezone}
-                      now={now}
-                    />
-                  ),
-                )}
+                {agyHostGroups.map(([hostId, groupList]) => (
+                  <AgyUnifiedQuotaCard
+                    key={`agy-unified:${hostId}`}
+                    quotas={groupList}
+                    timezone={timezone}
+                    now={now}
+                    activeAccountEmail={activeAgyEmail}
+                    onManageAccounts={onManageAccounts}
+                  />
+                ))}
+                {standaloneQuotas.map((quota) => (
+                  <NativeQuotaCard
+                    key={`${quota.hostId}:${quota.provider}:${quota.limitId}`}
+                    quota={quota}
+                    timezone={timezone}
+                    now={now}
+                  />
+                ))}
                 {extraSubscriptions.map((sub) => (
                   <SubscriptionWindowCard
                     key={`sub:${sub.provider}`}

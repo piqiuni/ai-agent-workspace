@@ -146,6 +146,7 @@ export function ActivityCanvasHost({
           <UsageAnalyticsView
             hosts={hosts}
             onOpenSession={onOpenSession}
+            onOpenSettings={onOpenSettings}
           />
         )}
       />

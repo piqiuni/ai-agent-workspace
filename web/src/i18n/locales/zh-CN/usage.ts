@@ -287,4 +287,7 @@ export const usage = {
   'usage.speed.noActiveHosts': '当前各主机均处于待命状态',
   'usage.speed.standbyDetail': '已接入全主机 Codex / Claude Code / AGY 实时流监测，空闲零开销，有对话运行时自动高亮并发与 tok/s 波形。',
   'usage.speed.idleHint': '当前无活跃运行流（空闲零开销，有流活动时自动更新）。',
+  'usage.quota.agyUnifiedTitle': '全部模型配额',
+  'usage.quota.manageAccounts': '切换 / 管理账号',
+  'usage.quota.activeAccount': '当前账号',
 } as const;

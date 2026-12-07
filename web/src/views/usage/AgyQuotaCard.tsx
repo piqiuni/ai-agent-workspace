@@ -1,3 +1,4 @@
+import { Users } from 'lucide-react';
 import type {
   UsageQuotaItem,
   UsageQuotaWindowView,
@@ -116,6 +117,120 @@ function AgyBucketMeter({
   );
 }
 
+/**
+ * Unified Antigravity quota card combining Gemini + Claude/GPT quota groups
+ * for a single host inside one structured panel.
+ */
+export function AgyUnifiedQuotaCard({
+  quotas,
+  timezone,
+  now,
+  activeAccountEmail,
+  onManageAccounts,
+}: {
+  quotas: readonly UsageQuotaItem[];
+  timezone?: UsageTimeZone;
+  now: number;
+  activeAccountEmail?: string | null;
+  onManageAccounts?: () => void;
+}) {
+  const { t } = useT();
+  const lead = quotas[0];
+  if (!lead) return null;
+
+  const latestSample = quotas.reduce(
+    (max, item) => (item.sampledAt > max ? item.sampledAt : max),
+    lead.sampledAt,
+  );
+  const planChip = quotas.find((item) => item.planType)?.planType ?? null;
+
+  return (
+    <article
+      className="usage-quota-card usage-quota-card--agy usage-quota-card--agy-unified"
+      data-quota-source="native-rate-limit"
+      data-quota-provider="agy"
+      data-quota-host-id={lead.hostId}
+      data-testid="agy-unified-quota-card"
+    >
+      <div className="usage-quota-card__head usage-quota-card__head--agy">
+        <div className="usage-quota-card__title-row usage-agy-unified__top">
+          <span className="usage-quota-card__title">
+            <span className={providerBadgeClass('agy')}>Antigravity</span>
+            <span className="usage-quota-card__group-name">
+              {t('usage.quota.agyUnifiedTitle')}
+            </span>
+          </span>
+          {activeAccountEmail ? (
+            <span
+              className="canvas-chip usage-agy-account-chip"
+              data-testid="agy-active-account-pill"
+              title={`${t('usage.quota.activeAccount')}: ${activeAccountEmail}`}
+            >
+              {activeAccountEmail}
+            </span>
+          ) : null}
+        </div>
+        <div className="usage-quota-card__meta-row">
+          <span className="usage-quota-card__host" title={lead.hostName}>
+            {lead.hostName}
+          </span>
+          <div className="usage-quota-card__badges">
+            {planChip ? <span className="canvas-chip">{planChip}</span> : null}
+            <span className="canvas-chip canvas-chip--accent">
+              {t('usage.quota.sourceAgyCli')}
+            </span>
+            {onManageAccounts ? (
+              <button
+                type="button"
+                className="button button--small button--ghost usage-agy-manage-btn"
+                data-testid="agy-manage-accounts-btn"
+                onClick={onManageAccounts}
+              >
+                <Users size={11} aria-hidden="true" />
+                <span>{t('usage.quota.manageAccounts')}</span>
+              </button>
+            ) : null}
+          </div>
+        </div>
+      </div>
+
+      <div className="usage-agy-groups">
+        {quotas.map((group) => {
+          const groupName = agyGroupShortTitle(group);
+          const buckets = resolveAgyBuckets(group);
+          return (
+            <section
+              className="usage-agy-group"
+              key={`${group.hostId}:${group.limitId}`}
+              data-quota-limit-id={group.limitId}
+            >
+              <div className="usage-agy-group__head">
+                <span className="usage-agy-group__name">{groupName}</span>
+              </div>
+              <div className="usage-agy-buckets">
+                {buckets.map((win, idx) => (
+                  <AgyBucketMeter
+                    key={win.bucketId ?? `${group.limitId}:${win.windowMinutes ?? idx}`}
+                    groupName={groupName}
+                    win={win}
+                    timezone={timezone}
+                    now={now}
+                  />
+                ))}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+
+      <div className="usage-quota-card__foot">
+        <span />
+        <span>{t('usage.quota.sampledAt', { time: formatRelative(latestSample) || '—' })}</span>
+      </div>
+    </article>
+  );
+}
+
 export function AgyGroupQuotaCard({
   quota,
   timezone,
@@ -125,52 +240,5 @@ export function AgyGroupQuotaCard({
   timezone?: UsageTimeZone;
   now: number;
 }) {
-  const { t } = useT();
-  const groupName = agyGroupShortTitle(quota);
-  const buckets = resolveAgyBuckets(quota);
-
-  return (
-    <article
-      className="usage-quota-card usage-quota-card--agy"
-      data-quota-source="native-rate-limit"
-      data-quota-provider="agy"
-      data-quota-limit-id={quota.limitId}
-    >
-      <div className="usage-quota-card__head usage-quota-card__head--agy">
-        <div className="usage-quota-card__title-row">
-          <span className="usage-quota-card__title">
-            <span className={providerBadgeClass('agy')}>Antigravity</span>
-            <span className="usage-quota-card__group-name">{groupName}</span>
-          </span>
-        </div>
-        <div className="usage-quota-card__meta-row">
-          <span className="usage-quota-card__host" title={quota.hostName}>
-            {quota.hostName}
-          </span>
-          <div className="usage-quota-card__badges">
-            <span className="canvas-chip canvas-chip--accent">
-              {t('usage.quota.sourceAgyCli')}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <div className="usage-agy-buckets">
-        {buckets.map((win, idx) => (
-          <AgyBucketMeter
-            key={win.bucketId ?? `${quota.limitId}:${win.windowMinutes ?? idx}`}
-            groupName={groupName}
-            win={win}
-            timezone={timezone}
-            now={now}
-          />
-        ))}
-      </div>
-
-      <div className="usage-quota-card__foot">
-        <span />
-        <span>{t('usage.quota.sampledAt', { time: formatRelative(quota.sampledAt) || '—' })}</span>
-      </div>
-    </article>
-  );
+  return <AgyUnifiedQuotaCard quotas={[quota]} timezone={timezone} now={now} />;
 }
