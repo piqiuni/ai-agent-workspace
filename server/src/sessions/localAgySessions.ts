@@ -43,7 +43,7 @@ export const HUB_TURN_GRACE_WINDOW_MS = 12_000;
 const MAX_CONVERSATIONS = 400;
 const MAX_SCAN_ENTRIES = 6000;
 const MAX_SUMMARY_SCAN_BYTES = 2 * 1024 * 1024;
-const MAX_TRANSCRIPT_SCAN_BYTES = 16 * 1024 * 1024;
+const MAX_TRANSCRIPT_SCAN_BYTES = 6 * 1024 * 1024;
 const MAX_TITLE_CHARS = 100;
 const MAX_PREVIEW_CHARS = 180;
 const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,127}$/;
@@ -116,6 +116,10 @@ export interface LocalAgyTurnErrorEvent {
 }
 
 const summaryCache = new BoundedCache<string, SummaryCacheEntry>({ maxEntries: 2048 });
+const transcriptStateCache = new BoundedCache<
+  string,
+  { mtimeMs: number; size: number; state: LocalAgyTranscriptState }
+>({ maxEntries: 32 });
 const activeHubTurns = new Set<string>();
 const recentHubTurnEndedAt = new Map<string, number>();
 const hubActivityListeners = new Map<string, Set<() => void>>();
@@ -518,12 +522,19 @@ export function readLocalAgySessionTranscript(
   options: { brainDir?: string; paseoDir?: string; turns?: number; now?: number } = {},
 ): SessionReadResult & { session: LocalAgySessionSummary } {
   const file = resolveLocalAgyTranscriptFile(rawSessionId, { brainDir: options.brainDir });
-  const brainRoot = resolveLocalAgyBrainDir(options.brainDir);
-  const dbMeta = loadAgySummariesDbMap(brainRoot).get(file.conversationId);
-  const state = createLocalAgyTranscriptState(file.conversationId, dbMeta);
-  readJsonlLinesBounded(file.filePath, file.size, MAX_TRANSCRIPT_SCAN_BYTES, (rawLine) => {
-    applyLocalAgyTranscriptLine(state, rawLine);
-  });
+  const cached = transcriptStateCache.get(file.filePath);
+  let state: LocalAgyTranscriptState;
+  if (cached && cached.mtimeMs === file.mtimeMs && cached.size === file.size) {
+    state = cached.state;
+  } else {
+    const brainRoot = resolveLocalAgyBrainDir(options.brainDir);
+    const dbMeta = loadAgySummariesDbMap(brainRoot).get(file.conversationId);
+    state = createLocalAgyTranscriptState(file.conversationId, dbMeta);
+    readJsonlLinesBounded(file.filePath, file.size, MAX_TRANSCRIPT_SCAN_BYTES, (rawLine) => {
+      applyLocalAgyTranscriptLine(state, rawLine);
+    });
+    transcriptStateCache.set(file.filePath, { mtimeMs: file.mtimeMs, size: file.size, state });
+  }
   return buildLocalAgyReadResult(state, file, {
     turns: options.turns,
     paseoDir: options.paseoDir,
@@ -537,15 +548,36 @@ export function inspectLocalAgyBusyState(
 ): LocalAgyBusyInspection {
   const file = resolveLocalAgyTranscriptFile(rawSessionId, { brainDir: options.brainDir });
   const brainRoot = resolveLocalAgyBrainDir(options.brainDir);
-  const dbMeta = loadAgySummariesDbMap(brainRoot).get(file.conversationId);
-  const parsed = parseLocalAgySummary(file, dbMeta, {
-    paseoDir: options.paseoDir,
-    now: options.now,
-  });
+  let rootReal = brainRoot;
+  try { rootReal = fs.realpathSync(brainRoot); } catch { /* fallback */ }
+  const cacheKey = `${rootReal}\0${file.conversationId}`;
+  const cached = summaryCache.get(cacheKey);
+  let cwd: string | null = null;
+  let hasOpenTurn = false;
+  if (cached && cached.mtimeMs === file.mtimeMs && cached.size === file.size) {
+    cwd = cached.summary.cwd;
+    hasOpenTurn = cached.hasOpenTurn;
+  } else {
+    const dbMeta = loadAgySummariesDbMap(brainRoot).get(file.conversationId);
+    const parsed = parseLocalAgySummary(file, dbMeta, {
+      paseoDir: options.paseoDir,
+      now: options.now,
+    });
+    if (parsed) {
+      summaryCache.set(cacheKey, {
+        mtimeMs: file.mtimeMs,
+        size: file.size,
+        summary: parsed.summary,
+        hasOpenTurn: parsed.hasOpenTurn,
+      });
+    }
+    cwd = parsed?.summary.cwd ?? dbMeta?.cwd ?? null;
+    hasOpenTurn = parsed?.hasOpenTurn ?? false;
+  }
   const activity = evaluateLocalAgyRuntimeActivity({
     conversationId: file.conversationId,
     fileMtimeMs: file.mtimeMs,
-    hasOpenTurn: parsed?.hasOpenTurn ?? false,
+    hasOpenTurn,
     paseoDir: options.paseoDir,
     now: options.now,
   });
@@ -554,7 +586,7 @@ export function inspectLocalAgyBusyState(
     filePath: file.filePath,
     mtimeMs: file.mtimeMs,
     size: file.size,
-    cwd: parsed?.summary.cwd ?? dbMeta?.cwd ?? null,
+    cwd,
     hubActive: activity.reason === "hub_active",
     externalBusy: activity.externalBusy,
     busy: activity.status === "running",

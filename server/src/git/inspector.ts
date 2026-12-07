@@ -33,10 +33,13 @@ export {
 
 const execFileAsync = promisify(execFile);
 
-const GIT_TIMEOUT_MS = 20_000;
+export const GIT_TIMEOUT_MS = 8_000;
 const GIT_WORKTREE_TIMEOUT_MS = 60_000;
 const GIT_PUSH_TIMEOUT_MS = 45_000;
 const GIT_MAX_BUFFER = 8 * 1024 * 1024;
+
+const inFlightGitStatus = new Map<string, Promise<GitStatusResult>>();
+const inFlightGitDiff = new Map<string, Promise<GitDiffResult>>();
 const MAX_COMMIT_MESSAGE_LEN = 2_000;
 const MAX_PATH_LEN = 4_096;
 const MAX_FILE_PATH_LEN = 1_024;
@@ -211,30 +214,39 @@ function requireRepoRoot(repoRoot: string | null): string {
 }
 
 export async function inspectGitStatus(cwd: string): Promise<GitStatusResult> {
-  const repoRoot = await resolveRepoRoot(cwd);
-  if (!repoRoot) {
-    return {
-      isGitRepo: false,
-      repoRoot: null,
-      branch: null,
-      upstream: null,
-      ahead: 0,
-      behind: 0,
-      staged: [],
-      unstaged: [],
-      untracked: [],
-      totalChanged: 0,
-    };
-  }
-  const { stdout } = await execGit(repoRoot, [
-    "-c",
-    "core.quotepath=false",
-    "status",
-    "--porcelain=v2",
-    "--branch",
-    "--untracked-files=all",
-  ]);
-  return parsePorcelainV2Status(stdout, repoRoot);
+  const dir = resolveLocalDirectory(cwd);
+  const existing = inFlightGitStatus.get(dir);
+  if (existing) return existing;
+  const task = (async (): Promise<GitStatusResult> => {
+    const repoRoot = await resolveRepoRoot(dir);
+    if (!repoRoot) {
+      return {
+        isGitRepo: false,
+        repoRoot: null,
+        branch: null,
+        upstream: null,
+        ahead: 0,
+        behind: 0,
+        staged: [],
+        unstaged: [],
+        untracked: [],
+        totalChanged: 0,
+      };
+    }
+    const { stdout } = await execGit(repoRoot, [
+      "-c",
+      "core.quotepath=false",
+      "status",
+      "--porcelain=v2",
+      "--branch",
+      "--untracked-files=all",
+    ]);
+    return parsePorcelainV2Status(stdout, repoRoot);
+  })().finally(() => {
+    if (inFlightGitStatus.get(dir) === task) inFlightGitStatus.delete(dir);
+  });
+  inFlightGitStatus.set(dir, task);
+  return task;
 }
 
 async function resolveBranchBaseRef(
@@ -283,6 +295,22 @@ export async function inspectGitDiff(
     fail(400, "invalid_scope", "scope must be unstaged, staged, or branch");
   }
   const safeFile = filePath ? validateRelativeFilePath(filePath) : null;
+  const dir = resolveLocalDirectory(cwd);
+  const flightKey = `${dir}\0${scope}\0${safeFile ?? ""}`;
+  const existing = inFlightGitDiff.get(flightKey);
+  if (existing) return existing;
+  const task = inspectGitDiffUncached(dir, scope, safeFile).finally(() => {
+    if (inFlightGitDiff.get(flightKey) === task) inFlightGitDiff.delete(flightKey);
+  });
+  inFlightGitDiff.set(flightKey, task);
+  return task;
+}
+
+async function inspectGitDiffUncached(
+  cwd: string,
+  scope: GitDiffScope,
+  safeFile: string | null,
+): Promise<GitDiffResult> {
   const repoRoot = await resolveRepoRoot(cwd);
   if (!repoRoot) {
     return {

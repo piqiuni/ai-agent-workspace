@@ -39,6 +39,8 @@ export interface CrossAgentHandoffResponse {
   handedOff: boolean;
   turnId?: string | null;
   handoffSummary?: string | null;
+  cwd?: string | null;
+  title?: string | null;
   links: TurnLinkRecord[];
 }
 

@@ -199,9 +199,11 @@ export function ConsoleView({
   const selection = useConsoleSelection({
     tabSessionsByHost, error, onRetryStream: () => setStreamRetryKey((key) => key + 1),
     openAgent: workspaceTabs.openAgent,
+    activeWorkspaceKey: workspaceTabs.activeWorkspaceKey,
     resolveWorkspaceKey: (hostId, summary) =>
       resolveWorkspaceKeyForSession(hostId, summary?.cwd ?? null, allManagedWorkspaces, summary?.workspaceId),
-    markReadSession, markIndexedSessionRead, setSessionsByHost, setHostFilter,
+    markReadSession, markIndexedSessionRead, setSessionsByHost, setKnownSessionsByHost,
+    onRefreshSessions: retrySessions, setHostFilter,
     setPreview, setPanelMode, setDrawerOpen, setArtifactOpen, setTerminalHandoff, setForkDialog,
   });
   const {
@@ -573,6 +575,11 @@ export function ConsoleView({
     },
     missingTabNotice: missingProbe.missingTabNotice,
     onDismissMissingTab: missingProbe.dismissMissingTab,
+    onHandoffComplete: (result: Parameters<typeof selection.handleHandoffComplete>[1]) => {
+      if (!selectedHostId) return;
+      draft.clearDraftSession();
+      selection.handleHandoffComplete(selectedHostId, result, session?.cwd ?? paseo.activeWorkspaceNode?.cwd ?? null);
+    },
   };
 
   const consoleArtifactsProps = {

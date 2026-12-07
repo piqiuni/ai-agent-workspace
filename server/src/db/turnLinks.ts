@@ -165,7 +165,7 @@ export function appendTurnLink(
   if (!groupId && input.source?.sessionId) {
     groupId = listTurnLinkGroup(input.userId, input.hostId, input.source.sessionId, database).groupId ?? "";
   }
-  if (!groupId) {
+  if (!groupId && !input.source?.sessionId) {
     groupId = listTurnLinkGroup(input.userId, input.hostId, input.sessionId, database).groupId ?? "";
   }
   if (!groupId) groupId = `tlg-${crypto.randomUUID()}`;
@@ -230,11 +230,13 @@ export function findReusableProviderLink(
   hostId: string,
   targetProvider: ProviderId,
   cwd?: string | null,
+  expectedGroupId?: string | null,
 ): TurnLinkRecord | null {
   const norm = (value: string) => value.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
   const normalizedCwd = cwd ? norm(cwd) : null;
   for (let i = links.length - 1; i >= 0; i -= 1) {
     const entry = links[i]!;
+    if (expectedGroupId && entry.groupId !== expectedGroupId) continue;
     if (entry.hostId !== hostId || entry.provider !== targetProvider) continue;
     if (normalizedCwd && entry.cwd && norm(entry.cwd) !== normalizedCwd) continue;
     return entry;

@@ -210,3 +210,88 @@ test('recent sessions renders the partial-index retry notice', () => {
   assert.match(html, />Retry</);
   assert.match(html, /title="Build box \(Codex\): timed out"/);
 });
+
+test('Issue #165/#12 suppresses noisy retry banner for SSH hosts reachable in degraded cli-missing state', () => {
+  const sshHosts = [
+    {
+      id: 'host-tencent',
+      name: 'tencent',
+      status: 'degraded',
+      errorKind: 'cli-missing',
+      cliStatus: 'missing',
+      hostReachable: true,
+    },
+    {
+      id: 'host-broken',
+      name: 'prod-box',
+      status: 'offline',
+      errorKind: 'unreachable',
+      hostReachable: false,
+    },
+  ];
+
+  // Reached SSH host with missing codex CLI stays quiet in the rail.
+  assert.equal(
+    summarizeSessionIndexWarnings(
+      [
+        {
+          hostId: 'host-tencent',
+          provider: 'codex',
+          message: 'Host is disconnected. Its sessions could not be refreshed.',
+        },
+      ],
+      sshHosts,
+    ),
+    null,
+  );
+
+  // Explicit cli-missing warning kind/message is also suppressed.
+  assert.equal(
+    summarizeSessionIndexWarnings(
+      [
+        {
+          hostId: 'host-1',
+          provider: 'codex',
+          kind: 'cli-missing',
+          message: 'codex CLI was not found on the host',
+        },
+      ],
+      hosts,
+    ),
+    null,
+  );
+
+  // Genuine network disconnect or timeout still surfaces the retry notice.
+  const realError = summarizeSessionIndexWarnings(
+    [
+      {
+        hostId: 'host-tencent',
+        provider: 'codex',
+        message: 'Host is disconnected. Its sessions could not be refreshed.',
+      },
+      {
+        hostId: 'host-broken',
+        provider: 'codex',
+        message: 'Session discovery timed out. Try again or filter by host/provider.',
+      },
+    ],
+    sshHosts,
+  );
+  assert.ok(realError);
+  assert.deepEqual(realError.hosts, ['prod-box']);
+  assert.equal(realError.summary, 'Some sessions could not be loaded from prod-box.');
+
+  // Even on a degraded host, an explicit timeout or auth error still surfaces.
+  const degradedTimeout = summarizeSessionIndexWarnings(
+    [
+      {
+        hostId: 'host-tencent',
+        provider: 'codex',
+        message: 'Session discovery timed out. Try again or filter by host/provider.',
+      },
+    ],
+    sshHosts,
+  );
+  assert.ok(degradedTimeout);
+  assert.deepEqual(degradedTimeout.hosts, ['tencent']);
+});

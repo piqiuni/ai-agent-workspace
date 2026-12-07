@@ -283,6 +283,10 @@ test('Windows installer BMP assets, NSIS hooks, and Tauri config match strict sp
     tauriConf.bundle?.windows?.nsis?.installerHooks,
     'installer/sovrel-nsis-hooks.nsh',
   );
+  assert.equal(
+    tauriConf.bundle?.windows?.nsis?.template,
+    'installer/sovrel-installer.nsi',
+  );
   assert.equal(tauriConf.bundle?.windows?.wix?.bannerPath, 'icons/wix-banner.bmp');
   assert.equal(tauriConf.bundle?.windows?.wix?.dialogImagePath, 'icons/wix-dialog.bmp');
 
@@ -302,14 +306,24 @@ test('Windows installer BMP assets, NSIS hooks, and Tauri config match strict sp
     assert.equal(buf.readUInt32LE(30), 0, `${file} uncompressed BI_RGB`);
   }
 
-  // NSIS hook script is silent-install safe (no blocking MessageBox)
+  // NSIS hook script is silent-install safe (no blocking MessageBox) and stops running processes before overwrite
   const nsh = fs.readFileSync(
     path.join(repoRoot, 'src-tauri', 'installer', 'sovrel-nsis-hooks.nsh'),
     'utf8',
   );
   assert.match(nsh, /!macro NSIS_HOOK_PREINSTALL/);
   assert.match(nsh, /!macro NSIS_HOOK_POSTINSTALL/);
+  assert.match(nsh, /taskkill\s+\/IM\s+"ai-agent-workspace\.exe"\s+\/T/);
   assert.doesNotMatch(nsh, /\bMessageBox\b/i);
+
+  // Custom NSIS template skips redundant reinstall wizard for NSIS upgrades and runs fallback uninstall silently
+  const nsi = fs.readFileSync(
+    path.join(repoRoot, 'src-tauri', 'installer', 'sovrel-installer.nsi'),
+    'utf8',
+  );
+  assert.match(nsi, /\$\{If\}\s+\$WixMode\s*=\s*0[\s\S]*\$\{OrIf\}\s+\$R0\s*=\s*1[\s\S]*Abort/);
+  assert.match(nsi, /\/S\s+_\?=\$4/);
+  assert.match(nsi, /!insertmacro NSIS_HOOK_PREINSTALL/);
 
   // Onboarding CSS has zero literal color values
   const onboardingCss = fs.readFileSync(

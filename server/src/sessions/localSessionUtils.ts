@@ -14,15 +14,46 @@ export interface AgySummaryDbRow {
   parentConversationId: string;
 }
 
+interface AgySummaryDbCacheEntry {
+  mtimeMs: number;
+  size: number;
+  checkedAt: number;
+  map: Map<string, AgySummaryDbRow>;
+}
+
+const AGY_SUMMARY_DB_STAT_TTL_MS = 1_500;
+const agySummaryDbCache = new Map<string, AgySummaryDbCacheEntry>();
+
+export function clearAgySummariesDbCache(): void {
+  agySummaryDbCache.clear();
+}
+
 export function loadAgySummariesDbMap(brainRoot: string): Map<string, AgySummaryDbRow> {
-  const result = new Map<string, AgySummaryDbRow>();
   const dbPath = path.join(path.dirname(brainRoot), "conversation_summaries.db");
+  const now = Date.now();
+  const cached = agySummaryDbCache.get(dbPath);
+  if (cached && now - cached.checkedAt < AGY_SUMMARY_DB_STAT_TTL_MS) {
+    return cached.map;
+  }
+  let mtimeMs = 0;
+  let size = 0;
   try {
     const stat = fs.lstatSync(dbPath);
-    if (stat.isSymbolicLink() || !stat.isFile()) return result;
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      agySummaryDbCache.delete(dbPath);
+      return new Map();
+    }
+    mtimeMs = Math.round(stat.mtimeMs);
+    size = stat.size;
   } catch {
-    return result;
+    agySummaryDbCache.delete(dbPath);
+    return new Map();
   }
+  if (cached && cached.mtimeMs === mtimeMs && cached.size === size) {
+    cached.checkedAt = now;
+    return cached.map;
+  }
+  const result = new Map<string, AgySummaryDbRow>();
   let db: DatabaseSync | null = null;
   try {
     db = new DatabaseSync(dbPath, { readOnly: true });
@@ -53,6 +84,8 @@ export function loadAgySummariesDbMap(brainRoot: string): Map<string, AgySummary
         parentConversationId: nonEmptyStr(row.parent_conversation_id) ?? "",
       });
     }
+    if (agySummaryDbCache.size > 16) agySummaryDbCache.clear();
+    agySummaryDbCache.set(dbPath, { mtimeMs, size, checkedAt: now, map: result });
   } catch {
     /* conversation_summaries.db is optional */
   } finally {

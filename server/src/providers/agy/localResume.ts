@@ -17,6 +17,14 @@ const SAFE_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
 const ALLOWED_AGY_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 const ALLOWED_AGY_MODES = new Set(["accept-edits", "auto", "plan"]);
 const MAX_PROMPT_CHARS = 20_000;
+/**
+ * Windows CreateProcess / cmd.exe has a hard command-line limit (8191 chars for
+ * cmd.exe). Prompts longer than this threshold — or any invocation that must go
+ * through a Windows `.cmd`/`.bat` shell wrapper — use `--input-format=stream-json`
+ * over stdin so multiline/special characters and long prompts never break or
+ * truncate.
+ */
+export const MAX_INLINE_PRINT_PROMPT_CHARS = 3_500;
 const MAX_STDERR_CHARS = 4_000;
 const SPAWN_GRACE_MS = 180;
 
@@ -70,11 +78,14 @@ export interface LocalAgyResumeCommandSpec {
   args: string[];
   cwd: string | undefined;
   shell: boolean;
+  deliveryMode: "arg" | "stream-json";
+  stdinPayload: string | null;
 }
 
 export interface BuildLocalAgyResumeCommandOptions {
   hostConfig: HostConfig;
   conversationId: string;
+  prompt?: string | null;
   cwd?: string | null;
   model?: string | null;
   effort?: string | null;
@@ -84,8 +95,14 @@ export interface BuildLocalAgyResumeCommandOptions {
 
 /**
  * Builds the exact CLI invocation for resuming a native local AGY conversation
- * non-interactively with streaming JSON output. The user prompt is delivered via
- * stdin so multiline text and Windows shell metacharacters are always safe.
+ * non-interactively with streaming JSON output.
+ *
+ * `agy` parses `--print` as a string-valued Go flag (`--print=<prompt>`), so
+ * all option flags (`--output-format`, `--resume`, `--model`, `--effort`,
+ * `--mode`) MUST come first with `=` values and NEVER follow a bare `--print`.
+ * Short prompts on direct binaries attach via `--print=<prompt>`; long prompts
+ * or Windows `.cmd`/`.bat` shims switch to `--input-format=stream-json` over
+ * stdin to avoid Windows 8191-char command-line limits and shell escaping bugs.
  */
 export function buildLocalAgyResumeCommand(
   options: BuildLocalAgyResumeCommandOptions,
@@ -104,11 +121,8 @@ export function buildLocalAgyResumeCommand(
   }
 
   const args: string[] = [
-    "--resume",
-    cid,
-    "--print",
-    "--output-format",
-    "stream-json",
+    "--output-format=stream-json",
+    `--resume=${cid}`,
   ];
 
   const model = options.model?.trim();
@@ -116,21 +130,21 @@ export function buildLocalAgyResumeCommand(
     if (!SAFE_MODEL_RE.test(model)) {
       throw new LocalAgyResumeError("invalid AGY model", 400, "validation_failed");
     }
-    args.push("--model", model);
+    args.push(`--model=${model}`);
   }
   const effort = options.effort?.trim().toLowerCase();
   if (effort) {
     if (!ALLOWED_AGY_EFFORTS.has(effort)) {
       throw new LocalAgyResumeError("invalid AGY effort", 400, "validation_failed");
     }
-    args.push("--effort", effort);
+    args.push(`--effort=${effort}`);
   }
   const mode = options.mode?.trim().toLowerCase();
   if (mode) {
     if (!ALLOWED_AGY_MODES.has(mode)) {
       throw new LocalAgyResumeError("invalid AGY mode", 400, "validation_failed");
     }
-    args.push("--mode", mode);
+    args.push(`--mode=${mode}`);
   }
 
   let cwd: string | undefined;
@@ -144,7 +158,28 @@ export function buildLocalAgyResumeCommand(
   }
 
   const shell = process.platform === "win32" && /\.(cmd|bat)$/i.test(binary);
-  return { command: binary, args, cwd, shell };
+  const prompt = typeof options.prompt === "string" ? options.prompt.trim() : "";
+  const canPassInlineArg =
+    prompt.length > 0 &&
+    !shell &&
+    prompt.length <= MAX_INLINE_PRINT_PROMPT_CHARS &&
+    !prompt.includes("\0");
+
+  let deliveryMode: "arg" | "stream-json";
+  let stdinPayload: string | null;
+  if (canPassInlineArg) {
+    args.push(`--print=${prompt}`);
+    deliveryMode = "arg";
+    stdinPayload = null;
+  } else {
+    args.push("--input-format=stream-json");
+    deliveryMode = "stream-json";
+    stdinPayload = prompt
+      ? `${JSON.stringify({ event: "user", message: { content: prompt } })}\n`
+      : null;
+  }
+
+  return { command: binary, args, cwd, shell, deliveryMode, stdinPayload };
 }
 
 export type LocalAgySpawnFn = (
@@ -267,6 +302,7 @@ export async function sendLocalAgyResumeMessage(
   const spec = buildLocalAgyResumeCommand({
     hostConfig: options.host.config,
     conversationId: cid,
+    prompt: trimmed,
     cwd: inspection.cwd,
     model: options.model,
     effort: options.effort,
@@ -434,7 +470,9 @@ export async function sendLocalAgyResumeMessage(
   });
 
   try {
-    child.stdin.write(`${trimmed}\n`);
+    if (spec.stdinPayload) {
+      child.stdin.write(spec.stdinPayload);
+    }
     child.stdin.end();
   } catch {
     /* child error listener handles broken stdin */

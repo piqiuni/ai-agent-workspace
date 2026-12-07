@@ -7,6 +7,7 @@ import {
   type AgySwarmSnapshot,
   type ApprovalDecision,
   type ApprovalEvent,
+  type CrossAgentHandoffResponse,
   type Host,
   type LogicalProject,
   type MediaRef,
@@ -123,6 +124,7 @@ export interface ConsoleMainProps {
   onForkConversation?: (turnId?: string) => void;
   missingTabNotice?: { tabId: string; sessionId: string; hostId: string } | null;
   onDismissMissingTab?: (tabId: string) => void;
+  onHandoffComplete?: (result: CrossAgentHandoffResponse) => void;
 }
 
 export function ConsoleMain(props: ConsoleMainProps) {
@@ -195,6 +197,7 @@ export function ConsoleMain(props: ConsoleMainProps) {
     onForkConversation,
     missingTabNotice = null,
     onDismissMissingTab,
+    onHandoffComplete,
   } = props;
 
   const handleApprovalDecision = useCallback(
@@ -771,7 +774,9 @@ export function ConsoleMain(props: ConsoleMainProps) {
           onNativeTerminalHandoff={onNativeTerminalHandoff}
           onHandoffComplete={(result) => {
             handoffChain.applyLinks(result.links, result.groupId);
-            if (selectedHostId && result.targetSessionId !== selectedSessionId) {
+            if (onHandoffComplete) {
+              onHandoffComplete(result);
+            } else if (selectedHostId && result.targetSessionId !== selectedSessionId) {
               onSelectSession?.(selectedHostId, result.targetSessionId);
             }
           }}

@@ -6,7 +6,6 @@ import {
   getConversationState,
   getHost,
   isConversationEffectivelyArchived,
-  listConversationArchiveAncestors,
   listHosts,
   listTurnActivity,
   listTurnFailures,
@@ -17,13 +16,13 @@ import {
 } from "../db.js";
 import {
   conversationIdentityKey,
-  parseConversationIdentityKey,
   PROVIDER_IDS,
   type ConversationArchiveAncestor,
   type ProviderId,
 } from "../contracts.js";
 import { discoverClaudeSessions } from "../claude.js";
 import { listAgyConversations, hostSupportsAgy } from "../agy.js";
+import { latestProviderProbe } from "../provider-probe.js";
 import { discoverLocalAgySessions } from "../sessions/localAgySessions.js";
 import { listAllLocalPaseoSessions } from "../sessions/localPaseoSessions.js";
 import { mergePaseoIntoNativeSessions } from "../sessions/paseoMerge.js";
@@ -44,6 +43,15 @@ import {
   readMention,
   rememberMentionCitation,
 } from "../mentions.js";
+import {
+  archivedByOf,
+  formatDiscoveryWarning,
+  isBenignCliMissingDiscoveryFailure,
+  providerAvailable,
+  runSingleFlightDiscovery,
+  workspaceFor,
+  type SessionDiscoveryWarning,
+} from "./conversationDiscoveryHelpers.js";
 import {
   parseConversationStatePatch,
   resolveConversationMetadata,
@@ -96,81 +104,6 @@ interface IndexedSession extends Record<string, unknown> {
     kind: "native" | "context";
     state: "creating" | "ready" | "failed";
   } | null;
-}
-
-function normalizePath(value: string): { value: string; insensitive: boolean } {
-  const slashed = value.replace(/[\\/]+/g, "/").replace(/\/$/, "") || "/";
-  return {
-    value: /^[A-Za-z]:\//.test(slashed) ? slashed.toLowerCase() : slashed,
-    insensitive: /^[A-Za-z]:\//.test(slashed),
-  };
-}
-
-function workspaceFor(
-  hostId: string,
-  cwd: string | null,
-  workspaces: WorkspaceRow[],
-): WorkspaceRow | null {
-  if (!cwd) return null;
-  const target = normalizePath(cwd);
-  return workspaces
-    .filter((workspace) => {
-      if (workspace.hostId !== hostId) return false;
-      const root = normalizePath(workspace.cwd);
-      const value = target.insensitive ? target.value.toLowerCase() : target.value;
-      const base = target.insensitive ? root.value.toLowerCase() : root.value;
-      return value === base || value.startsWith(`${base}/`);
-    })
-    .sort((left, right) => right.cwd.length - left.cwd.length)[0] ?? null;
-}
-
-function providerAvailable(host: HostRow, provider: ProviderId): boolean {
-  if (provider === "agy") return hostSupportsAgy(host) || hostSupportsAcp(host);
-  if (provider === "claude-code") {
-    return (
-      (host.config.kind === "local" || host.config.kind === "ssh") &&
-      (!host.config.providers || host.config.providers.includes("claude-code"))
-    );
-  }
-  return (
-    host.config.kind !== "agent" ||
-    !Array.isArray(host.config.providers) ||
-    host.config.providers.includes("codex")
-  );
-}
-
-function discoveryWarning(error: unknown): string {
-  const message = error instanceof Error ? error.message : "";
-  if (/timed? ?out/i.test(message)) {
-    return "Session discovery timed out. Try again or filter by host/provider.";
-  }
-  if (/not connected|offline|closed/i.test(message)) {
-    return "Host is disconnected. Its sessions could not be refreshed.";
-  }
-  return "Session discovery failed. Other available results are still shown.";
-}
-
-function archivedByOf(
-  userId: string,
-  identityKey: string,
-): { ancestors: ConversationArchiveAncestor[]; unresolved: boolean } {
-  let unresolved = false;
-  const ancestors = listConversationArchiveAncestors(userId, identityKey).flatMap((ancestorId) => {
-    const identity = parseConversationIdentityKey(ancestorId);
-    if (!identity) {
-      unresolved = true;
-      return [];
-    }
-    return [
-      {
-        identityKey: ancestorId,
-        providerId: identity.providerId,
-        hostId: identity.hostId,
-        nativeId: identity.nativeId,
-      },
-    ];
-  });
-  return { ancestors, unresolved };
 }
 
 function stateOf(
@@ -240,16 +173,18 @@ async function discoverForHost(
   providers: ProviderId[],
   query: string,
   workspaces: WorkspaceRow[],
-  warnings: Array<{ hostId: string; provider: ProviderId; message: string }>,
+  warnings: SessionDiscoveryWarning[],
 ): Promise<IndexedSession[]> {
   const sessions: IndexedSession[] = [];
   await Promise.all(
     providers
       .filter((provider) => providerAvailable(host, provider))
       .map(async (provider) => {
+        let codexConnection: ReturnType<typeof connectionFor> | null = null;
         try {
           if (provider === "codex") {
-            const result = await listSessions(connectionFor(userId, host), {
+            codexConnection = connectionFor(userId, host);
+            const result = await listSessions(codexConnection, {
               limit: 150,
               search: query || null,
               requestTimeoutMs: SESSION_INDEX_PROVIDER_TIMEOUT_MS,
@@ -344,7 +279,22 @@ async function discoverForHost(
             ),
           );
         } catch (error) {
-          warnings.push({ hostId: host.id, provider, message: discoveryWarning(error) });
+          const snap = codexConnection?.state;
+          const probe = latestProviderProbe(userId, host.id, provider);
+          if (
+            isBenignCliMissingDiscoveryFailure({
+              hostKind: host.config.kind,
+              provider,
+              error,
+              connectionStatus: snap?.status,
+              connectionErrorKind: snap?.errorKind,
+              probeAvailability: probe?.availability,
+              probeErrorKind: probe?.errorKind,
+            })
+          ) {
+            return;
+          }
+          warnings.push({ hostId: host.id, provider, message: formatDiscoveryWarning(error) });
         }
       }),
   );
@@ -399,51 +349,63 @@ async function discoverIndexedSessions(
   filters: IndexedSessionFilters,
 ): Promise<{
   sessions: IndexedSession[];
-  warnings: Array<{ hostId: string; provider: ProviderId; message: string }>;
+  warnings: SessionDiscoveryWarning[];
 }> {
-  const warnings: Array<{ hostId: string; provider: ProviderId; message: string }> = [];
-  const groups = await Promise.all(
-    filters.hosts.map((host) =>
-      discoverForHost(
-        userId,
-        host,
-        filters.providers,
-        filters.query,
-        filters.workspaces,
-        warnings,
+  const flightKey = JSON.stringify([
+    userId,
+    filters.hosts.map((h) => h.id),
+    filters.providers,
+    filters.query,
+    filters.archiveFilter,
+    filters.statusFilter,
+    filters.projectFilter,
+    filters.limit,
+  ]);
+  return runSingleFlightDiscovery(flightKey, async () => {
+    const warnings: SessionDiscoveryWarning[] = [];
+    const groups = await Promise.all(
+      filters.hosts.map((host) =>
+        discoverForHost(
+          userId,
+          host,
+          filters.providers,
+          filters.query,
+          filters.workspaces,
+          warnings,
+        ),
       ),
-    ),
-  );
-  const normalizedQuery = filters.query.toLowerCase();
-  const delegationCounts = delegationCountsByBinding(userId);
-  const sessions = groups
-    .flat()
-    .map((session): IndexedSession => ({
-      ...session,
-      delegationCount:
-        session.provider === "codex"
-          ? delegationCounts.get(`${session.hostId}\u0000${session.nativeId}`) ?? 0
-          : 0,
-    }))
-    .filter((session) => {
-      if (filters.archiveFilter === "0" && session.archived) return false;
-      if (filters.archiveFilter === "1" && !session.archived) return false;
-      if (filters.statusFilter && session.status !== filters.statusFilter) return false;
-      if (filters.projectFilter && session.logicalProjectId !== filters.projectFilter) return false;
-      if (!normalizedQuery) return true;
-      return [
-        session.title,
-        session.customTitle,
-        session.preview,
-        session.cwd,
-        session.nativeId,
-        session.hostName,
-        ...(Array.isArray(session.tags) ? session.tags : []),
-      ].some((value) => typeof value === "string" && value.toLowerCase().includes(normalizedQuery));
-    })
-    .sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0))
-    .slice(0, filters.limit);
-  return { sessions, warnings };
+    );
+    const normalizedQuery = filters.query.toLowerCase();
+    const delegationCounts = delegationCountsByBinding(userId);
+    const sessions = groups
+      .flat()
+      .map((session): IndexedSession => ({
+        ...session,
+        delegationCount:
+          session.provider === "codex"
+            ? delegationCounts.get(`${session.hostId}\u0000${session.nativeId}`) ?? 0
+            : 0,
+      }))
+      .filter((session) => {
+        if (filters.archiveFilter === "0" && session.archived) return false;
+        if (filters.archiveFilter === "1" && !session.archived) return false;
+        if (filters.statusFilter && session.status !== filters.statusFilter) return false;
+        if (filters.projectFilter && session.logicalProjectId !== filters.projectFilter) return false;
+        if (!normalizedQuery) return true;
+        return [
+          session.title,
+          session.customTitle,
+          session.preview,
+          session.cwd,
+          session.nativeId,
+          session.hostName,
+          ...(Array.isArray(session.tags) ? session.tags : []),
+        ].some((value) => typeof value === "string" && value.toLowerCase().includes(normalizedQuery));
+      })
+      .sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0))
+      .slice(0, filters.limit);
+    return { sessions, warnings };
+  });
 }
 
 async function findDiscoverableSession(

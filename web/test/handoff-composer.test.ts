@@ -20,8 +20,22 @@ import {
   TurnLinkChainBar,
 } from '../src/components/HandoffProviderBar';
 import { buildInsertMentionText } from '../src/components/composer/DraftComposerExtras';
-import type { Host, TurnLinkRecord } from '../src/lib/api';
+import type { CrossAgentHandoffResponse, Host, SessionSummary, TurnLinkRecord } from '../src/lib/api';
 import type { DraftSessionState } from '../src/lib/draftSession';
+import {
+  activeWorkspaceTabId,
+  bucketOfWorkspace,
+  canonicalAgentTabId,
+  emptyWorkspaceTabsStore,
+  reduceWorkspaceTabsStore,
+  resolveWorkspaceKeyForSession,
+  workspaceTabValidityMap,
+} from '../src/lib/workspaceTabs';
+import {
+  buildHandoffTargetSummary,
+  inferSessionProvider,
+  upsertSessionInHostMap,
+} from '../src/views/console/useConsoleSelection';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const srcRoot = path.resolve(here, '../src');
@@ -275,4 +289,137 @@ test('handoffAgent and draftExtras i18n keys match across zh-CN and en-US', () =
   ).sort();
   assert.deepEqual(zhKeys, enKeys);
   assert.ok(enKeys.length >= 16);
+});
+
+test('Issue #165/#11 handoff upserts newly created Codex target session so workspace tab stays live and never falls back to unrelated Codex tab', () => {
+  const cwd = '/workspace/demo';
+  const hostId = sampleHost.id;
+  const workspaceKey = resolveWorkspaceKeyForSession(hostId, cwd, []);
+
+  // Existing sessions in this workspace: an unrelated older Codex thread + current AGY thread.
+  const unrelatedCodex: SessionSummary = {
+    id: 'codex-unrelated-old',
+    hostId,
+    provider: 'codex',
+    nativeId: 'codex-unrelated-old',
+    title: 'Old unrelated Codex session',
+    cwd,
+    nativeProjectId: null,
+    projectId: null,
+    source: null,
+    model: null,
+    reasoningEffort: null,
+    preview: null,
+    liveOwner: null,
+    ownership: 'native-external',
+    status: 'idle',
+    updatedAt: 1000,
+    createdAt: 1000,
+    archived: false,
+  };
+  const currentAgy: SessionSummary = {
+    id: 'agy:conv-current',
+    hostId,
+    provider: 'agy',
+    nativeId: 'conv-current',
+    title: 'Current AGY session',
+    cwd,
+    nativeProjectId: null,
+    projectId: null,
+    source: 'agy-local',
+    model: null,
+    reasoningEffort: null,
+    preview: null,
+    liveOwner: null,
+    ownership: 'native-external',
+    status: 'idle',
+    updatedAt: 2000,
+    createdAt: 2000,
+    archived: false,
+  };
+
+  const initialSessions = new Map<string, SessionSummary[]>([
+    [hostId, [currentAgy, unrelatedCodex]],
+  ]);
+
+  // Open both tabs in the same workspace, with AGY active.
+  let tabStore = reduceWorkspaceTabsStore(emptyWorkspaceTabsStore(), {
+    type: 'openAgent',
+    workspaceKey,
+    hostId,
+    sessionId: unrelatedCodex.id,
+    at: 1000,
+  });
+  tabStore = reduceWorkspaceTabsStore(tabStore, {
+    type: 'openAgent',
+    workspaceKey,
+    hostId,
+    sessionId: currentAgy.id,
+    at: 2000,
+  });
+
+  // Handoff creates a brand-new Codex thread not yet in the session index.
+  const handoffResult: CrossAgentHandoffResponse = {
+    ok: true,
+    groupId: 'tlg-new',
+    targetSessionId: 'codex-brand-new-99',
+    targetProvider: 'codex',
+    reused: false,
+    handedOff: true,
+    turnId: 'turn-1',
+    cwd,
+    title: 'Handoff target Codex session',
+    links: [
+      {
+        id: 'tl-1',
+        groupId: 'tlg-new',
+        seq: 1,
+        hostId,
+        provider: 'agy',
+        sessionId: currentAgy.id,
+        cwd,
+        title: currentAgy.title,
+        handoffSummary: null,
+        createdAt: 2000,
+      },
+      {
+        id: 'tl-2',
+        groupId: 'tlg-new',
+        seq: 2,
+        hostId,
+        provider: 'codex',
+        sessionId: 'codex-brand-new-99',
+        cwd,
+        title: 'Handoff target Codex session',
+        handoffSummary: 'Handoff from AGY',
+        createdAt: 3000,
+      },
+    ],
+  };
+
+  // Upsert the handoff target into sessionsByHost & open its tab in the resolved workspace.
+  const summary = buildHandoffTargetSummary(hostId, handoffResult, null, cwd, 3000);
+  const updatedSessions = upsertSessionInHostMap(initialSessions, hostId, summary);
+  const targetWorkspaceKey = resolveWorkspaceKeyForSession(hostId, summary.cwd, []);
+  assert.equal(targetWorkspaceKey, workspaceKey);
+
+  tabStore = reduceWorkspaceTabsStore(tabStore, {
+    type: 'openAgent',
+    workspaceKey: targetWorkspaceKey,
+    hostId,
+    sessionId: handoffResult.targetSessionId,
+    at: 3000,
+  });
+
+  const bucket = bucketOfWorkspace(tabStore, tabStore.activeWorkspaceKey);
+  const validity = workspaceTabValidityMap(bucket.tabs, {
+    hosts: [sampleHost],
+    sessions: updatedSessions,
+  });
+  const expectedTabId = canonicalAgentTabId(hostId, 'codex-brand-new-99');
+  assert.equal(validity[expectedTabId], 'live');
+  assert.equal(activeWorkspaceTabId(bucket, validity), expectedTabId);
+  assert.equal(inferSessionProvider('claude:abc'), 'claude-code');
+  assert.equal(inferSessionProvider('agy:xyz'), 'agy');
+  assert.equal(inferSessionProvider('codex-brand-new-99'), 'codex');
 });

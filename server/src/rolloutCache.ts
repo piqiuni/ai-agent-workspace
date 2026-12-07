@@ -73,6 +73,7 @@ interface RolloutCacheEntry {
 }
 
 const cache = new Map<string, RolloutCacheEntry>();
+const inFlightLoads = new Map<string, Promise<RolloutLoadResult>>();
 
 const counters = {
   stats: 0,
@@ -138,9 +139,9 @@ function statKind(connection: HostConnection, filePath: string): "local" | "remo
   return "remote";
 }
 
-function localStat(filePath: string): RolloutIdentity | "missing" | null {
+async function localStat(filePath: string): Promise<RolloutIdentity | "missing" | null> {
   try {
-    const stat = fs.statSync(filePath);
+    const stat = await fs.promises.stat(filePath);
     return { size: stat.size, mtimeMs: stat.mtimeMs, ino: Number(stat.ino) };
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : null;
@@ -195,28 +196,33 @@ async function statRollout(
   const kind = statKind(connection, filePath);
   if (kind === "local") {
     counters.stats += 1;
-    return localStat(filePath);
+    return await localStat(filePath);
   }
   if (kind === "remote") return remoteStat(connection, filePath);
   return null;
 }
 
-function readLocalRange(filePath: string, start: number): Buffer {
-  const handle = fs.openSync(filePath, "r");
+async function readLocalRange(
+  filePath: string,
+  start: number,
+  maxBytes = WINDOW_BYTES,
+): Promise<Buffer> {
+  const handle = await fs.promises.open(filePath, "r");
   try {
-    const size = fs.fstatSync(handle).size;
+    const size = (await handle.stat()).size;
     const from = Math.max(0, Math.min(start, size));
-    const length = Math.max(0, size - from);
+    const length = Math.min(Math.max(0, size - from), Math.max(0, maxBytes));
+    if (length <= 0) return Buffer.alloc(0);
     const buffer = Buffer.alloc(length);
     let read = 0;
     while (read < length) {
-      const count = fs.readSync(handle, buffer, read, length - read, from + read);
-      if (count <= 0) break;
-      read += count;
+      const { bytesRead } = await handle.read(buffer, read, length - read, from + read);
+      if (bytesRead <= 0) break;
+      read += bytesRead;
     }
     return read === length ? buffer : buffer.subarray(0, read);
   } finally {
-    fs.closeSync(handle);
+    await handle.close();
   }
 }
 
@@ -228,7 +234,7 @@ async function readRangeToEnd(
   const kind = statKind(connection, filePath);
   if (kind === "local") {
     counters.reads += 1;
-    return readLocalRange(filePath, start);
+    return await readLocalRange(filePath, start, MAX_INCREMENT_BYTES + BOUNDARY_BYTES);
   }
   if (kind === "text") return null;
   const quoted = shellQuote(filePath);
@@ -253,11 +259,12 @@ interface WindowReadResult {
   coveredFromStart: boolean;
 }
 
-function readLocalWindow(filePath: string, turns: number): WindowReadResult {
-  const size = fs.statSync(filePath).size;
+async function readLocalWindow(filePath: string, turns: number): Promise<WindowReadResult> {
+  const size = (await fs.promises.stat(filePath)).size;
   const tailBytes = Math.min(size, WINDOW_BYTES);
   const fullFileInTail = size <= WINDOW_BYTES;
-  const tail = readLocalRange(filePath, size - tailBytes);
+  const tailStart = size - tailBytes;
+  const tail = await readLocalRange(filePath, tailStart, tailBytes);
   const marker = Buffer.from(TASK_STARTED_MARKER);
   let searchAt = tail.length;
   let boundary = -1;
@@ -277,16 +284,17 @@ function readLocalWindow(filePath: string, turns: number): WindowReadResult {
     coveredFromStart = true;
   } else if (boundary >= 0) {
     const newline = tail.lastIndexOf(0x0a, boundary);
-    start = size - tailBytes + newline + 1;
+    start = tailStart + newline + 1;
     coveredFromStart = start === 0;
   } else {
     start = fullFileInTail ? 0 : Math.max(0, size - FALLBACK_BYTES);
     coveredFromStart = start === 0;
   }
+  const sliceOffset = Math.max(0, start - tailStart);
   const text =
-    start === size - tailBytes
+    sliceOffset === 0
       ? tail.toString("utf8")
-      : readLocalRange(filePath, start).toString("utf8");
+      : tail.subarray(sliceOffset).toString("utf8");
   return { text, coveredFromStart };
 }
 
@@ -299,7 +307,7 @@ async function readWindowText(
   const kind = statKind(connection, filePath);
   if (kind === "local") {
     counters.reads += 1;
-    return readLocalWindow(filePath, normalized);
+    return await readLocalWindow(filePath, normalized);
   }
   if (kind === "text") {
     if (connection.host.config.kind !== "agent") return null;
@@ -593,6 +601,28 @@ export async function loadRollout(
   const key = `${hostId}:${threadId}`;
   const cwd = options.cwd ?? null;
   const turns = Math.min(Math.max(Number(options.turns || 80), 1), MAX_REQUESTED_TURNS);
+  const flightKey = `${key}\0${filePath}\0${cwd ?? ""}\0${turns}`;
+  const existingFlight = inFlightLoads.get(flightKey);
+  if (existingFlight) return existingFlight;
+
+  const task = loadRolloutUncached(connection, key, hostId, threadId, filePath, cwd, turns).finally(
+    () => {
+      if (inFlightLoads.get(flightKey) === task) inFlightLoads.delete(flightKey);
+    },
+  );
+  inFlightLoads.set(flightKey, task);
+  return task;
+}
+
+async function loadRolloutUncached(
+  connection: HostConnection,
+  key: string,
+  hostId: string,
+  threadId: string,
+  filePath: string,
+  cwd: string | null,
+  turns: number,
+): Promise<RolloutLoadResult> {
   let entry: RolloutCacheEntry | null = cache.get(key) ?? null;
   if (entry && (entry.path !== filePath || entry.cwd !== cwd)) {
     cache.delete(key);

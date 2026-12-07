@@ -19,7 +19,7 @@ import {
 } from "./localAgySessions.js";
 import type { SessionReadResult, SessionUsage, TranscriptTurn } from "./types.js";
 
-const INITIAL_MAX_BYTES = 16 * 1024 * 1024;
+const INITIAL_MAX_BYTES = 6 * 1024 * 1024;
 const INCREMENTAL_CHUNK_BYTES = 64 * 1024;
 const MAX_INCREMENTAL_READ_BYTES = 4 * 1024 * 1024;
 const DEFAULT_POLL_INTERVAL_MS = 1_200;
@@ -75,9 +75,7 @@ export class LocalAgyTranscriptTailer {
     this.enrichSession = options.enrichSession;
     this.nowFn = options.now ?? (() => Date.now());
     this.file = resolveLocalAgyTranscriptFile(options.conversationId, { brainDir: this.brainDir });
-    const brainRoot = resolveLocalAgyBrainDir(this.brainDir);
-    const dbMeta = loadAgySummariesDbMap(brainRoot).get(this.file.conversationId);
-    this.state = createLocalAgyTranscriptState(this.file.conversationId, dbMeta);
+    this.state = createLocalAgyTranscriptState(this.file.conversationId);
     this.loadFull();
   }
 

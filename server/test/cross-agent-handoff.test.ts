@@ -361,3 +361,94 @@ test("executeCrossAgentHandoff routes same-provider natively, creates new cross-
 
   memDb.close();
 });
+
+test("Issue #165/#11 handoff never reuses an unrelated Codex conversation from another groupId on the same host & cwd", async () => {
+  const memDb = new DatabaseSync(":memory:");
+  ensureTurnLinksSchema(memDb);
+  const host = createTestHost();
+
+  // Seed an unrelated prior handoff chain on the EXACT same host and cwd containing an old Codex session.
+  const unrelatedChain = appendTurnLink(
+    {
+      userId: "user-1",
+      hostId: host.id,
+      provider: "agy",
+      sessionId: "agy:other-conv",
+      cwd: "/repo/shared",
+      title: "Unrelated old task",
+      source: {
+        provider: "codex",
+        sessionId: "codex-unrelated-old",
+        cwd: "/repo/shared",
+        title: "Unrelated old Codex thread",
+      },
+      createdAt: 50,
+    },
+    memDb,
+  );
+
+  // findReusableProviderLink must reject entries outside expectedGroupId.
+  assert.equal(
+    findReusableProviderLink(
+      unrelatedChain.links,
+      host.id,
+      "codex",
+      "/repo/shared",
+      "tlg-different-group",
+    ),
+    null,
+  );
+
+  // Handing off from a brand-new AGY session on the same host & cwd MUST create a fresh Codex thread.
+  const createdPrompts: string[] = [];
+  const reusedCalls: string[] = [];
+  const res = await executeCrossAgentHandoff({
+    userId: "user-1",
+    host,
+    sourceSessionId: "agy:fresh-conv-1",
+    targetProvider: "codex",
+    text: "Implement the parser fix",
+    cwd: "/repo/shared",
+    deps: {
+      database: memDb,
+      collectGitDiffStat: async () => " server/src/parser.ts | 4 ++--",
+      readSourceContext: async () => ({
+        provider: "agy",
+        title: "Fresh AGY task",
+        cwd: "/repo/shared",
+        turns: [sampleTurn("t-agy-1", "Check parser bug", "Found root cause in parser.ts")],
+      }),
+      isSessionIdle: () => true,
+      sendToExisting: async (params) => {
+        reusedCalls.push(params.sessionId);
+        return { sessionId: params.sessionId, turnId: "wrong-turn" };
+      },
+      createAndSend: async (params) => {
+        createdPrompts.push(params.text);
+        return { sessionId: "codex-fresh-real-id", turnId: "turn-fresh-1", title: "Fresh Codex thread" };
+      },
+    },
+  });
+
+  assert.equal(reusedCalls.length, 0, "must never send to an unrelated Codex thread");
+  assert.equal(res.reused, false);
+  assert.equal(res.handedOff, true);
+  assert.equal(res.targetSessionId, "codex-fresh-real-id");
+  assert.notEqual(res.groupId, unrelatedChain.groupId);
+  assert.equal(res.cwd, "/repo/shared");
+  assert.equal(res.title, "Fresh Codex thread");
+  assert.equal(createdPrompts.length, 1);
+  assert.match(createdPrompts[0]!, /\[Cross-Agent Handoff Context\]/);
+  assert.match(createdPrompts[0]!, /Found root cause in parser\.ts/);
+  assert.match(createdPrompts[0]!, /Implement the parser fix/);
+
+  // Only the fresh chain's Codex segment may be reused on subsequent handoffs in this chain.
+  const groupLinks = listTurnLinkGroup("user-1", host.id, "codex-fresh-real-id", memDb);
+  assert.equal(groupLinks.groupId, res.groupId);
+  assert.deepEqual(
+    groupLinks.links.map((entry) => entry.sessionId),
+    ["agy:fresh-conv-1", "codex-fresh-real-id"],
+  );
+
+  memDb.close();
+});

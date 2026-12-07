@@ -42,6 +42,7 @@ const SESSION_INDEX_CACHE_ENTRIES = 128;
 const listCache = new BoundedCache<string, { at: number; data: unknown }>({
   maxEntries: SESSION_INDEX_CACHE_ENTRIES,
 });
+const inFlightSessionLists = new Map<string, Promise<unknown>>();
 const projectCache = new BoundedCache<string, { at: number; data: unknown }>({
   maxEntries: SESSION_INDEX_CACHE_ENTRIES,
 });
@@ -67,36 +68,47 @@ sessionListRouter.get("/:id/sessions", requireUser, async (req: Request, res: Re
     res.json(cached.data);
     return;
   }
+  const limit = Number(req.query.limit ?? 60);
+  const cursor = req.query.cursor ? String(req.query.cursor) : null;
+  const search = req.query.search ? String(req.query.search) : null;
+  const flightKey = JSON.stringify([cacheKey, wantsLive, limit, cursor, search]);
   try {
-    const result = await listSessions(connection, {
-      limit: Number(req.query.limit ?? 60),
-      cursor: req.query.cursor ? String(req.query.cursor) : null,
-      search: req.query.search ? String(req.query.search) : null,
-    });
-    if (wantsLive) {
-      await Promise.allSettled(
-        result.sessions.slice(0, 5).map(async (session) => {
-          const turns = await connection.request<{ data?: unknown[] }>(
-            "thread/turns/list",
-            { threadId: session.id, limit: 1, sortDirection: "desc", itemsView: "summary" },
-            6_000,
+    let pending = inFlightSessionLists.get(flightKey);
+    if (!pending) {
+      pending = (async () => {
+        const result = await listSessions(connection, { limit, cursor, search });
+        if (wantsLive) {
+          await Promise.allSettled(
+            result.sessions.slice(0, 5).map(async (session) => {
+              const turns = await connection.request<{ data?: unknown[] }>(
+                "thread/turns/list",
+                { threadId: session.id, limit: 1, sortDirection: "desc", itemsView: "summary" },
+                6_000,
+              );
+              const newest = (turns.data ?? [])[0] as Record<string, unknown> | undefined;
+              if (!newest) return;
+              const status = String(newest.status ?? "");
+              if (/inprogress|running|active/i.test(status)) session.status = "running";
+              else if (/error|fail/i.test(status)) session.status = "error";
+              else if (/wait|pending/i.test(status)) session.status = "waiting";
+              session.lastTurnStatus = status || null;
+              const completedAt = Number(newest.completedAt ?? 0);
+              if (!session.updatedAt && completedAt) session.updatedAt = completedAt;
+            }),
           );
-          const newest = (turns.data ?? [])[0] as Record<string, unknown> | undefined;
-          if (!newest) return;
-          const status = String(newest.status ?? "");
-          if (/inprogress|running|active/i.test(status)) session.status = "running";
-          else if (/error|fail/i.test(status)) session.status = "error";
-          else if (/wait|pending/i.test(status)) session.status = "waiting";
-          session.lastTurnStatus = status || null;
-          const completedAt = Number(newest.completedAt ?? 0);
-          if (!session.updatedAt && completedAt) session.updatedAt = completedAt;
-        }),
-      );
+        }
+        if (!search && !cursor) {
+          listCache.set(cacheKey, { at: Date.now(), data: result });
+        }
+        return result;
+      })().finally(() => {
+        if (inFlightSessionLists.get(flightKey) === pending) {
+          inFlightSessionLists.delete(flightKey);
+        }
+      });
+      inFlightSessionLists.set(flightKey, pending);
     }
-    if (!req.query.search && !req.query.cursor) {
-      listCache.set(cacheKey, { at: Date.now(), data: result });
-    }
-    res.json(result);
+    res.json(await pending);
   } catch (error) {
     if (cached) {
       res.json({ ...(cached.data as Record<string, unknown>), warning: "stale cache" });

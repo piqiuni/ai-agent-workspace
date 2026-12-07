@@ -303,19 +303,20 @@ export async function createAndDispatchSession(
   let title: string | null = null;
   if (host.config.kind === "local") {
     const started = await startLocalEphemeralCodexThread({ userId, host, params: startParams });
-    sessionId = started.sessionId;
+    sessionId = started.sessionId?.trim() ?? "";
+    if (!sessionId) throw new HandoffError("Codex did not return a new thread ID", 502, "upstream_failed");
     const mapped = mapThread(started.thread);
     title = mapped.title;
-    rememberSummary(host.id, sessionId, { ...mapped, cwd: cwd ?? mapped.cwd });
+    rememberSummary(host.id, sessionId, { ...mapped, id: sessionId, cwd: cwd ?? mapped.cwd });
     registerManagedCodexInput(host, sessionId);
   } else {
     const connection = connectionFor(userId, host);
     const created = await connection.request<{ thread?: unknown }>("thread/start", startParams, 90_000);
     const mapped = mapThread(created?.thread);
-    sessionId = mapped.id;
+    sessionId = mapped.id?.trim() ?? "";
     title = mapped.title;
     if (!sessionId) throw new HandoffError("Codex did not return a new thread ID", 502, "upstream_failed");
-    rememberSummary(host.id, sessionId, { ...mapped, cwd: cwd ?? mapped.cwd });
+    rememberSummary(host.id, sessionId, { ...mapped, id: sessionId, cwd: cwd ?? mapped.cwd });
     registerManagedCodexInput(host, sessionId);
   }
   const sent = await dispatchToExistingSession({

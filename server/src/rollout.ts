@@ -16,6 +16,7 @@ import { isHarnessContextItem } from "./chatProjection.js";
 // One tail read drives both the transcript and each SSE tick; 384 KiB covers
 // several turns of typical sessions and keeps the control-plane stall short.
 const TAIL_BYTES = 384 * 1024;
+const MAX_LOCAL_ROLLOUT_WINDOW_BYTES = 12 * 1024 * 1024;
 
 function recordOf(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -146,6 +147,28 @@ function extractModelFromRecord(
   );
 }
 
+async function readLocalTailUtf8(filePath: string, maxBytes: number): Promise<string> {
+  let handle: fs.promises.FileHandle | null = null;
+  try {
+    handle = await fs.promises.open(filePath, "r");
+    const size = (await handle.stat()).size;
+    const length = Math.min(size, maxBytes);
+    if (length <= 0) return "";
+    const buffer = Buffer.alloc(length);
+    let read = 0;
+    while (read < length) {
+      const { bytesRead } = await handle.read(buffer, read, length - read, size - length + read);
+      if (bytesRead <= 0) break;
+      read += bytesRead;
+    }
+    return buffer.subarray(0, read).toString("utf8");
+  } catch {
+    return "";
+  } finally {
+    await handle?.close().catch(() => undefined);
+  }
+}
+
 export async function readRolloutTail(
   config: HostConfig,
   filePath: string,
@@ -153,27 +176,13 @@ export async function readRolloutTail(
 ): Promise<string> {
   if (!filePath) return "";
   if (config.kind === "agent") {
-    try {
-      return await agentTailForConfig(config, filePath, bytes);
-    } catch {
-      return "";
-    }
+    try { return await agentTailForConfig(config, filePath, bytes); } catch { return ""; }
   }
   if (config.kind === "ssh") {
     const result = runRemote(config, ["tail", "-c", String(bytes), filePath], 15_000);
     return result.ok ? result.stdout : "";
   }
-  try {
-    const handle = fs.openSync(filePath, "r");
-    const size = fs.fstatSync(handle).size;
-    const length = Math.min(size, bytes);
-    const buffer = Buffer.alloc(length);
-    fs.readSync(handle, buffer, 0, length, size - length);
-    fs.closeSync(handle);
-    return buffer.toString("utf8");
-  } catch {
-    return "";
-  }
+  return await readLocalTailUtf8(filePath, bytes);
 }
 
 /** Start at the N-th last task_started line. Works without a POSIX shell. */
@@ -184,11 +193,7 @@ export async function readRolloutWindow(
 ): Promise<string> {
   if (!filePath) return "";
   if (config.kind === "agent") {
-    try {
-      return await agentWindowForConfig(config, filePath, turns);
-    } catch {
-      return "";
-    }
+    try { return await agentWindowForConfig(config, filePath, turns); } catch { return ""; }
   }
   if (config.kind === "ssh") {
     const script =
@@ -197,25 +202,21 @@ export async function readRolloutWindow(
     const result = runRemote(config, ["sh", "-c", script], 30_000);
     return result.ok ? result.stdout : "";
   }
-  try {
-    const whole = fs.readFileSync(filePath, "utf8");
-    const marker = '"type":"task_started"';
-    let searchFrom = whole.length;
-    let boundary = -1;
-    for (let found = 0; found < turns; found += 1) {
-      const previous = whole.lastIndexOf(marker, searchFrom - 1);
-      if (previous < 0) break;
-      boundary = previous;
-      searchFrom = previous;
-    }
-    if (boundary >= 0) {
-      const lineStart = whole.lastIndexOf("\n", boundary) + 1;
-      return whole.slice(lineStart);
-    }
-    return whole.slice(-2 * 1024 * 1024);
-  } catch {
-    return "";
+  const whole = await readLocalTailUtf8(filePath, MAX_LOCAL_ROLLOUT_WINDOW_BYTES);
+  if (!whole) return "";
+  const marker = '"type":"task_started"';
+  let searchFrom = whole.length;
+  let boundary = -1;
+  for (let found = 0; found < turns; found += 1) {
+    const previous = whole.lastIndexOf(marker, searchFrom - 1);
+    if (previous < 0) break;
+    boundary = previous;
+    searchFrom = previous;
   }
+  if (boundary >= 0) {
+    return whole.slice(whole.lastIndexOf("\n", boundary) + 1);
+  }
+  return whole.slice(-2 * 1024 * 1024);
 }
 
 export interface LiveTurn {
