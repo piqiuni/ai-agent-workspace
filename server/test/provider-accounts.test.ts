@@ -7,7 +7,7 @@ import test from "node:test";
 import express from "express";
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "provider-accounts-test-"));
-process.env.CODEX_HUB_DATA_DIR = tmpRoot;
+process.env.CODEX_HUB_DATA = tmpRoot;
 
 const { createSessionToken, hashPassword } = await import("../src/auth.js");
 const { createUser, findUserByName } = await import("../src/db/users.js");
