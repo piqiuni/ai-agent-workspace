@@ -34,6 +34,43 @@ export function sessionProviderFor(
   return 'codex';
 }
 
+export function resolveEffectiveSessionProvider({
+  sessionId,
+  session,
+  provider,
+  selectedClaude,
+}: {
+  sessionId?: string | null;
+  session?: Pick<SessionSummary, 'provider'> | null;
+  provider?: SessionStreamProvider | null;
+  selectedClaude?: boolean;
+}): SessionStreamProvider {
+  if (sessionId?.startsWith('agy:')) return 'agy';
+  if (sessionId?.startsWith('claude:')) return 'claude-code';
+  if (
+    session?.provider === 'agy' ||
+    session?.provider === 'claude-code' ||
+    session?.provider === 'codex'
+  ) {
+    return session.provider;
+  }
+  if (selectedClaude || provider === 'claude-code') return 'claude-code';
+  if (provider === 'agy') return 'agy';
+  return 'codex';
+}
+
+export function resolveAgyConversationId(
+  sessionId?: string | null,
+  session?: Pick<SessionSummary, 'provider' | 'nativeId'> | null,
+  provider?: SessionStreamProvider | null,
+): string | null {
+  if (sessionId?.startsWith('agy:')) return sessionId.slice(4);
+  if (provider === 'agy' || session?.provider === 'agy') {
+    return session?.nativeId ?? sessionId ?? null;
+  }
+  return null;
+}
+
 export function sessionStreamKey(
   hostId: string,
   sessionId: string,

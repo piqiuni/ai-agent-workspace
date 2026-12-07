@@ -40,9 +40,11 @@ export function IconButton({
 export function StatusDot({
   status,
   label,
+  ariaLabel,
 }: {
   status: string;
   label?: string;
+  ariaLabel?: string;
 }) {
   const tone =
     status === 'online' || status === 'running'
@@ -52,8 +54,13 @@ export function StatusDot({
         : status === 'waiting' || status === 'disabled' || status === 'degraded'
           ? 'warn'
           : 'idle';
+  const resolvedTitle = label || ariaLabel || status;
   return (
-    <span className={`status-dot status-dot--${tone}`} title={label ?? status}>
+    <span
+      className={`status-dot status-dot--${tone}`}
+      title={resolvedTitle}
+      aria-label={!label && ariaLabel ? ariaLabel : undefined}
+    >
       <span className="status-dot__dot" aria-hidden="true" />
       {label ? <span>{label}</span> : null}
     </span>

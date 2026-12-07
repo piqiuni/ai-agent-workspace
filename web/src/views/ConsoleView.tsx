@@ -4,7 +4,7 @@ import {
   api, type Host, type ProviderId, type SessionStatus, type TaskWorkspace, type User, type Workspace,
 } from '../lib/api';
 import { TranscriptStore } from '../lib/transcriptStore';
-import { resolveSessionStream, sessionProviderFor } from '../lib/sessionStream';
+import { resolveSessionStream } from '../lib/sessionStream';
 import { resolveWorkspaceKeyForSession } from '../lib/workspaceTabs';
 import { summarizeSessionIndexWarnings } from '../lib/sessionIndexWarnings';
 import { useGlobalCodexShortcuts } from '../lib/shortcuts';
@@ -223,10 +223,10 @@ export function ConsoleView({
       resolveSessionStream({
         hostId: selectedHostId,
         sessionId: selectedSessionId,
-        provider: sessionProviderFor(selectedSessionId),
+        provider,
         surface: workspaceTabs.activeTab?.tab.kind ?? null,
       }),
-    [selectedHostId, selectedSessionId, workspaceTabs.activeTab?.tab.kind],
+    [selectedHostId, selectedSessionId, provider, workspaceTabs.activeTab?.tab.kind],
   );
 
   const sessionStream = useSessionStream({
@@ -271,7 +271,8 @@ export function ConsoleView({
   useConsoleActiveTabSync({
     activeTab, activeTabKind, tabCount: workspaceTabs.state.tabs.length,
     selectedHostId, selectedSessionId, sessionsByHost, tabSessionsByHost,
-    setSelectedHostId, setSelectedSessionId, setSession, setArtifactOpen, setDrawerOpen, setInboxOpen,
+    setSelectedHostId, setSelectedSessionId, setSession, setProvider: selection.setProvider,
+    setArtifactOpen, setDrawerOpen, setInboxOpen,
   });
 
   const unread = useMemo(

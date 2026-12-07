@@ -19,6 +19,10 @@ import {
 } from '../src/lib/sessionUsage';
 import { TranscriptStore } from '../src/lib/transcriptStore';
 import {
+  resolveAgyConversationId,
+  resolveEffectiveSessionProvider,
+} from '../src/lib/sessionStream';
+import {
   TURN_NAV_MAX_VISIBLE,
   computeTurnNavWindow,
 } from '../src/lib/turnNavRail';
@@ -406,6 +410,73 @@ test('Issue #167 #3 & Hygiene: 600-turn transcript stays bounded/memoized, Compo
   );
   assert.match(composerHtml, /data-testid="handoff-provider-trigger"/);
   assert.match(composerHtml, /data-testid="composer-model-effort-trigger"/);
+
+  // Wave 16 visual polish: AGY / Claude session provider & placeholder stay synced even without agyConversationId or with stale provider prop
+  setLocale('zh-CN');
+  assert.equal(
+    resolveEffectiveSessionProvider({ sessionId: 'agy:conv-42', provider: 'codex' }),
+    'agy',
+  );
+  assert.equal(
+    resolveEffectiveSessionProvider({
+      sessionId: 'plain-42',
+      session: { provider: 'agy' },
+      provider: 'codex',
+    }),
+    'agy',
+  );
+  assert.equal(
+    resolveEffectiveSessionProvider({ sessionId: 'claude:c-42', provider: 'codex' }),
+    'claude-code',
+  );
+  assert.equal(
+    resolveAgyConversationId('agy:conv-42', null, 'agy'),
+    'conv-42',
+  );
+  assert.equal(
+    resolveAgyConversationId('plain-42', { provider: 'agy', nativeId: 'native-42' }, 'agy'),
+    'native-42',
+  );
+
+  const agySyncedHtml = renderToStaticMarkup(
+    createElement(Composer, {
+      hostId: 'h1',
+      sessionId: 'agy:conv-42',
+      running: false,
+      activeTurnId: null,
+      provider: 'codex',
+    }),
+  );
+  assert.match(agySyncedHtml, /data-current-provider="agy"/);
+  assert.match(agySyncedHtml, /data-target-provider="agy"/);
+  assert.match(agySyncedHtml, /placeholder="给 Antigravity 发消息"/);
+
+  const agyNoConvIdHtml = renderToStaticMarkup(
+    createElement(Composer, {
+      hostId: 'h1',
+      sessionId: 'plain-42',
+      running: false,
+      activeTurnId: null,
+      provider: 'agy',
+    }),
+  );
+  assert.match(agyNoConvIdHtml, /data-current-provider="agy"/);
+  assert.match(agyNoConvIdHtml, /data-target-provider="agy"/);
+  assert.match(agyNoConvIdHtml, /placeholder="给 Antigravity 发消息"/);
+
+  const claudeSyncedHtml = renderToStaticMarkup(
+    createElement(Composer, {
+      hostId: 'h1',
+      sessionId: 'claude:c-42',
+      running: false,
+      activeTurnId: null,
+      provider: 'codex',
+    }),
+  );
+  assert.match(claudeSyncedHtml, /data-current-provider="claude-code"/);
+  assert.match(claudeSyncedHtml, /data-target-provider="claude-code"/);
+  assert.match(claudeSyncedHtml, /placeholder="给 Claude Code 发消息"/);
+  setLocale('en-US');
 
   // CSS hygiene across modified/added stylesheets
   const themeCss = fs.readFileSync(path.join(stylesDir, 'theme.css'), 'utf8');
