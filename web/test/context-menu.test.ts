@@ -8,18 +8,21 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { setLocale } from '../src/i18n/store';
 import {
+  buildFileContextMenuItems,
   clampContextMenuPosition,
   findNextEnabledIndex,
+  isImageFilePath,
   isPasswordInput,
   isTextEditableElement,
   normalizeContextMenuItems,
   shouldBypassDesktopContextMenu,
   type ContextMenuItem,
+  type FileContextActionDetail,
 } from '../src/lib/contextMenu';
 
 Object.assign(globalThis, { React });
 
-const { ContextMenu } = await import('../src/components/ContextMenu');
+const { ContextMenu, extractFileContextTarget } = await import('../src/components/ContextMenu');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../..');
@@ -180,7 +183,7 @@ test('<ContextMenu /> renders ARIA menu items, shortcuts, separators, and disabl
 });
 
 test('32-context-menu.css and 15-services.css use zero literal colors', () => {
-  for (const file of ['32-context-menu.css', '15-services.css']) {
+  for (const file of ['32-context-menu.css', '15-services.css', '56-media-tabs.css']) {
     const css = fs.readFileSync(
       path.join(repoRoot, 'web', 'src', 'styles', 'components', file),
       'utf8',
@@ -189,4 +192,126 @@ test('32-context-menu.css and 15-services.css use zero literal colors', () => {
     assert.doesNotMatch(css, /\brgba?\s*\(/i, `${file} must not use rgb/rgba literals`);
     assert.doesNotMatch(css, /\bhsla?\s*\(/i, `${file} must not use hsl/hsla literals`);
   }
+});
+
+test('buildFileContextMenuItems builds complete image and non-image menus for data-local-path targets', () => {
+  assert.equal(isImageFilePath('C:\\proj\\dual_cam_rgbd_compare.png'), true);
+  assert.equal(isImageFilePath('C:\\proj\\dual_compare_report.json'), false);
+
+  const dispatched: FileContextActionDetail[] = [];
+  const labels = {
+    preview: '在右侧栏预览',
+    openDefault: '使用默认应用打开',
+    revealInFolder: '在文件夹中打开并选中',
+    copyPath: '复制路径',
+    copyImage: '复制图片',
+    downloadFile: '下载文件',
+  };
+
+  const imageItems = buildFileContextMenuItems(
+    {
+      path: 'C:\\proj\\dual_cam_rgbd_compare.png',
+      mediaUrl: null,
+      mediaToken: null,
+      mediaKind: null,
+      name: 'dual_cam_rgbd_compare.png',
+      hostId: 'host-local',
+      cwd: 'C:\\proj',
+      workspaceId: 'ws-1',
+    },
+    labels,
+    (detail) => dispatched.push(detail),
+  );
+  assert.deepEqual(
+    imageItems.map((item) => item.id),
+    [
+      'file-preview',
+      'file-open-default',
+      'file-reveal',
+      'file-sep-1',
+      'file-copy-path',
+      'file-copy-image',
+      'file-download',
+    ],
+  );
+  for (const item of imageItems) {
+    if (item.kind !== 'separator') item.onSelect();
+  }
+  assert.deepEqual(
+    dispatched.map((entry) => entry.action),
+    ['preview', 'open-default', 'reveal', 'copy-path', 'copy-image', 'download'],
+  );
+  assert.equal(dispatched[0]?.cwd, 'C:\\proj');
+  assert.equal(dispatched[0]?.hostId, 'host-local');
+  assert.equal(dispatched[0]?.workspaceId, 'ws-1');
+
+  const jsonItems = buildFileContextMenuItems(
+    {
+      path: 'C:\\proj\\dual_compare_report.json',
+      mediaUrl: null,
+      mediaToken: null,
+      mediaKind: null,
+      name: 'dual_compare_report.json',
+      hostId: 'host-local',
+      cwd: 'C:\\proj',
+      workspaceId: null,
+    },
+    labels,
+    () => {},
+  );
+  assert.deepEqual(
+    jsonItems.map((item) => item.id),
+    [
+      'file-preview',
+      'file-open-default',
+      'file-reveal',
+      'file-sep-1',
+      'file-copy-path',
+      'file-download',
+    ],
+  );
+});
+
+test('extractFileContextTarget reads data-local-path and nearest host/cwd/workspace context', () => {
+  const hostNode = {
+    getAttribute(attr: string) {
+      if (attr === 'data-host-id') return 'host-1';
+      if (attr === 'data-session-cwd') return 'C:\\Projects\\demo';
+      if (attr === 'data-workspace-id') return 'ws-demo';
+      return null;
+    },
+  };
+  const pillNode = {
+    getAttribute(attr: string) {
+      if (attr === 'data-local-path') return 'C:\\Projects\\demo\\dual_cam_rgbd_compare.png';
+      if (attr === 'title') return 'C:\\Projects\\demo\\dual_cam_rgbd_compare.png';
+      return null;
+    },
+    closest(selector: string) {
+      if (selector.includes('data-local-path')) return pillNode;
+      if (selector === '[data-host-id]') return hostNode;
+      if (selector === '[data-session-cwd]') return hostNode;
+      if (selector === '[data-workspace-id]') return hostNode;
+      return null;
+    },
+  };
+  const labelSpan = {
+    getAttribute: () => null,
+    closest(selector: string) {
+      if (selector.includes('data-local-path')) return pillNode;
+      return null;
+    },
+  };
+
+  const target = extractFileContextTarget(labelSpan as unknown as Element);
+  assert.deepEqual(target, {
+    path: 'C:\\Projects\\demo\\dual_cam_rgbd_compare.png',
+    mediaUrl: null,
+    mediaToken: null,
+    mediaKind: null,
+    name: 'C:\\Projects\\demo\\dual_cam_rgbd_compare.png',
+    hostId: 'host-1',
+    cwd: 'C:\\Projects\\demo',
+    workspaceId: 'ws-demo',
+  });
 });

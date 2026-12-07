@@ -1,6 +1,7 @@
 export const SOVREL_CONTEXT_MENU_EVENT = 'sovrel:context-menu';
 export const SOVREL_OPEN_COMMAND_PALETTE_EVENT = 'sovrel:open-command-palette';
 export const SOVREL_REFRESH_VIEW_EVENT = 'sovrel:refresh-view';
+export const SOVREL_FILE_CONTEXT_ACTION_EVENT = 'sovrel:file-context-action';
 
 export type ContextMenuIconId =
   | 'copy'
@@ -24,6 +25,9 @@ export type ContextMenuIconId =
   | 'git-branch'
   | 'archive'
   | 'archive-restore'
+  | 'eye'
+  | 'download'
+  | 'image'
   | 'none';
 
 export interface ContextMenuSeparator {
@@ -281,4 +285,109 @@ export function normalizeContextMenuItems(
     out.pop();
   }
   return out;
+}
+
+export type FileContextActionKind =
+  | 'preview'
+  | 'open-default'
+  | 'reveal'
+  | 'copy-path'
+  | 'copy-image'
+  | 'download';
+
+export interface FileContextTarget {
+  path: string | null;
+  mediaUrl: string | null;
+  mediaToken: string | null;
+  mediaKind: 'image' | 'video' | 'audio' | 'file' | null;
+  name: string | null;
+  hostId: string | null;
+  cwd: string | null;
+  workspaceId: string | null;
+}
+
+export interface FileContextActionDetail extends FileContextTarget {
+  action: FileContextActionKind;
+}
+
+export interface FileContextMenuLabels {
+  preview: string;
+  openDefault: string;
+  revealInFolder: string;
+  copyPath: string;
+  copyImage: string;
+  downloadFile: string;
+}
+
+const IMAGE_CONTEXT_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|svg|avif)(?:[?#].*)?$/i;
+
+export function isImageFilePath(value: string): boolean {
+  return IMAGE_CONTEXT_EXT_RE.test(value.trim());
+}
+
+export function buildFileContextMenuItems(
+  target: FileContextTarget,
+  labels: FileContextMenuLabels,
+  onAction: (detail: FileContextActionDetail) => void,
+): ContextMenuItem[] {
+  const hasPath = Boolean(target.path && target.path.trim());
+  const hasMediaUrl = Boolean(target.mediaUrl && target.mediaUrl.trim());
+  if (!hasPath && !hasMediaUrl) return [];
+
+  const isImage =
+    target.mediaKind === 'image' ||
+    (target.path ? isImageFilePath(target.path) : false) ||
+    (target.mediaUrl ? isImageFilePath(target.mediaUrl) : false);
+
+  const emit = (action: FileContextActionKind) => () => {
+    onAction({ ...target, action });
+  };
+
+  const items: ContextMenuItem[] = [
+    {
+      id: 'file-preview',
+      label: labels.preview,
+      icon: 'eye',
+      onSelect: emit('preview'),
+    },
+    {
+      id: 'file-open-default',
+      label: labels.openDefault,
+      icon: 'external-link',
+      disabled: !hasPath,
+      onSelect: emit('open-default'),
+    },
+    {
+      id: 'file-reveal',
+      label: labels.revealInFolder,
+      icon: 'folder-open',
+      disabled: !hasPath,
+      onSelect: emit('reveal'),
+    },
+    { kind: 'separator', id: 'file-sep-1' },
+    {
+      id: 'file-copy-path',
+      label: labels.copyPath,
+      icon: 'copy',
+      onSelect: emit('copy-path'),
+    },
+  ];
+
+  if (isImage) {
+    items.push({
+      id: 'file-copy-image',
+      label: labels.copyImage,
+      icon: 'image',
+      onSelect: emit('copy-image'),
+    });
+  }
+
+  items.push({
+    id: 'file-download',
+    label: labels.downloadFile,
+    icon: 'download',
+    onSelect: emit('download'),
+  });
+
+  return items;
 }

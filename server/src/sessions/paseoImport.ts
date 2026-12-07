@@ -17,6 +17,7 @@ import {
   resolveLocalPaseoDir,
 } from "./localPaseoSessions.js";
 import { isWithinRootPath, nonEmptyStr } from "./localSessionUtils.js";
+import { ensureLocalWorkspaceMappingVerified } from "../hostPathScope.js";
 import { isMeaningfulPaseoTitle } from "./paseoMerge.js";
 import { syncLocalPaseoTaskWorkspaces } from "./paseoTaskWorkspaceSync.js";
 
@@ -236,6 +237,12 @@ export function importLocalPaseoForHost(
     const added: PaseoImportedWorkspaceInfo[] = [];
     let skippedWorkspaces = 0;
 
+    if (host.config.kind === "local") {
+      for (const existingWorkspace of existingWorkspaces) {
+        ensureLocalWorkspaceMappingVerified(userId, host, existingWorkspace);
+      }
+    }
+
     for (const [normKey, candidate] of candidateCwds.entries()) {
       if (existingByPath.has(normKey)) {
         skippedWorkspaces += 1;
@@ -258,6 +265,9 @@ export function importLocalPaseoForHost(
         kind: "checkout",
         parentWorkspaceId: null,
       });
+      if (host.config.kind === "local") {
+        ensureLocalWorkspaceMappingVerified(userId, host, workspace);
+      }
       existingByPath.add(normKey);
       added.push({
         id: workspace.id,

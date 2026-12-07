@@ -46,6 +46,17 @@ export interface ConsoleArtifactsProps {
   preview: MediaRef | null;
   setPreview: (preview: MediaRef | null) => void;
   openMedia: (media: MediaRef) => void;
+  openMediaTabs?: MediaRef[];
+  activeMediaTabId?: string | null;
+  fileOpenError?: string;
+  onDismissFileOpenError?: () => void;
+  onSelectMediaTab?: (tabId: string) => void;
+  onCloseMediaTab?: (tabId: string) => void;
+  onCloseOtherMediaTabs?: (keepTabId: string) => void;
+  onRevealFile?: (tab: MediaRef) => void;
+  onOpenDefault?: (tab: MediaRef) => void;
+  onCopyPath?: (tab: MediaRef) => void;
+  onDownloadFile?: (tab: MediaRef) => void;
   structure: TurnView[];
   store: TranscriptStore;
   approvals: ApprovalEvent[];
@@ -85,6 +96,17 @@ export function ConsoleArtifacts(props: ConsoleArtifactsProps) {
     preview,
     setPreview,
     openMedia,
+    openMediaTabs,
+    activeMediaTabId,
+    fileOpenError,
+    onDismissFileOpenError,
+    onSelectMediaTab,
+    onCloseMediaTab,
+    onCloseOtherMediaTabs,
+    onRevealFile,
+    onOpenDefault,
+    onCopyPath,
+    onDownloadFile,
     structure,
     store,
     approvals,
@@ -322,9 +344,21 @@ export function ConsoleArtifacts(props: ConsoleArtifactsProps) {
             <ArtifactPanel
               session={session}
               hostId={selectedHostId}
+              hostKind={selectedHost?.kind ?? null}
               preview={preview}
               onClearPreview={() => setPreview(null)}
               onOpenMedia={openMedia}
+              openMediaTabs={openMediaTabs}
+              activeMediaTabId={activeMediaTabId}
+              fileOpenError={fileOpenError}
+              onDismissFileOpenError={onDismissFileOpenError}
+              onSelectMediaTab={onSelectMediaTab}
+              onCloseMediaTab={onCloseMediaTab}
+              onCloseOtherMediaTabs={onCloseOtherMediaTabs}
+              onRevealFile={onRevealFile}
+              onOpenDefault={onOpenDefault}
+              onCopyPath={onCopyPath}
+              onDownloadFile={onDownloadFile}
               structure={structure}
               store={store}
               approvals={approvals}

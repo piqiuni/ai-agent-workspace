@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { db, inImmediateTransaction } from "./core.js";
+import { getHost } from "./hosts.js";
+import { ensureLocalWorkspaceForCwd } from "../hostPathScope.js";
 import type { ProviderId } from "../contracts.js";
 
 export interface TaskWorkspaceSessionRow {
@@ -171,6 +173,24 @@ export function getTaskWorkspace(userId: string, id: string): TaskWorkspaceRow |
   return row ? hydrateWorkspaces([row])[0] ?? null : null;
 }
 
+function verifyLocalTaskWorkspaceDirs(
+  userId: string,
+  hostId: string,
+  projectCwd: string,
+  worktreePath?: string | null,
+): void {
+  const host = getHost(userId, hostId);
+  if (!host || host.config.kind !== "local") return;
+  for (const dir of [projectCwd, worktreePath]) {
+    if (!dir || !dir.trim()) continue;
+    try {
+      ensureLocalWorkspaceForCwd(userId, host, dir);
+    } catch {
+      /* synthetic or missing directory in tests stays non-fatal */
+    }
+  }
+}
+
 export function createTaskWorkspace(input: CreateTaskWorkspaceInput): TaskWorkspaceRow {
   const id = input.id?.trim() || crypto.randomUUID();
   const now = Date.now();
@@ -200,6 +220,7 @@ export function createTaskWorkspace(input: CreateTaskWorkspaceInput): TaskWorksp
         }
       });
     }
+    verifyLocalTaskWorkspaceDirs(input.userId, input.hostId, input.projectCwd, input.worktreePath);
     return getTaskWorkspace(input.userId, id)!;
   };
   return db.isTransaction ? run() : inImmediateTransaction(run);
@@ -220,6 +241,7 @@ export function insertTaskWorkspaceIfMissing(input: CreateTaskWorkspaceInput): b
       JSON.stringify(normalizeTaskWorkspaceTags(input.tags ?? [])),
       input.archived ? 1 : 0, input.pinned ? 1 : 0, createdAt, input.updatedAt ?? createdAt,
     );
+  verifyLocalTaskWorkspaceDirs(input.userId, input.hostId, input.projectCwd, input.worktreePath);
   return Number(result.changes ?? 0) > 0;
 }
 

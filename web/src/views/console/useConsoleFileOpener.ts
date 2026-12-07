@@ -1,9 +1,10 @@
 import { api, type MediaRef, type SessionSummary, type Workspace } from '../../lib/api';
 import type { InspectorMode } from '../../components/WorkspaceHeader';
+import { basename } from '../../lib/format';
 import { useT } from '../../i18n/store';
 import { messageOf } from './sessionEvents';
 
-function workspaceIdForSession(
+export function workspaceIdForSession(
   hostId: string | null,
   cwd: string | null,
   workspaces: Workspace[],
@@ -31,48 +32,78 @@ function workspaceIdForSession(
   );
 }
 
+export function normalizeLocalFileInput(rawPath: string): string {
+  let cleaned = rawPath.trim().replace(/^sandbox:/i, '').replace(/^file:\/\//i, '');
+  if (/^\/+[A-Za-z]:[\\/]/.test(cleaned)) {
+    cleaned = cleaned.replace(/^\/+([A-Za-z]:[\\/])/, '$1');
+  }
+  try {
+    if (/%[0-9A-Fa-f]{2}/.test(cleaned)) {
+      cleaned = decodeURIComponent(cleaned);
+    }
+  } catch {
+    /* keep raw string */
+  }
+  return cleaned
+    .replace(/#L\d+(?:-L?\d+)?$/i, '')
+    .replace(/:(\d+)(?::\d+)?(?:-\d+)?$/, '')
+    .trim();
+}
+
 export function useConsoleFileOpener({
   selectedHostId,
   session,
+  activeCwd = null,
   workspaces,
+  openMediaTab,
   setPreview,
   setPanelMode,
   setArtifactOpen,
   setError,
+  setFileOpenError,
 }: {
   selectedHostId: string | null;
   session: SessionSummary | null;
+  activeCwd?: string | null;
   workspaces: Workspace[];
+  openMediaTab?: (preview: MediaRef) => void;
   setPreview: (preview: MediaRef | null) => void;
   setPanelMode: (mode: InspectorMode) => void;
   setArtifactOpen: (open: boolean) => void;
   setError: (message: string) => void;
+  setFileOpenError?: (message: string) => void;
 }) {
   const { t } = useT();
 
   return (rawPath: string) => {
     if (!selectedHostId) return;
-    const path = rawPath.replace(/^sandbox:/i, '').replace(/^file:\/\//i, '');
+    const path = normalizeLocalFileInput(rawPath);
     if (!path) return;
-    const workspaceId = workspaceIdForSession(
-      selectedHostId,
-      session?.cwd ?? null,
-      workspaces,
-    );
-    if (!workspaceId) {
-      setPreview(null);
-      setError(t('console.error.openFileOutside'));
-      return;
-    }
+    const effectiveCwd = session?.cwd ?? activeCwd ?? null;
+    const workspaceId =
+      workspaceIdForSession(selectedHostId, effectiveCwd, workspaces) ??
+      session?.workspaceId ??
+      null;
+    setFileOpenError?.('');
     setPanelMode('changes');
     setArtifactOpen(true);
     // Transcript paths are explicit user input, not batch-minted references.
     void api
-      .mountMedia(selectedHostId, path, session?.cwd ?? null, workspaceId)
-      .then((media) => setPreview(media))
+      .mountMedia(selectedHostId, path, effectiveCwd, workspaceId)
+      .then((media) => {
+        const enriched: MediaRef = {
+          ...media,
+          path: media.path || path,
+          name: media.name || basename(path),
+        };
+        setError('');
+        setFileOpenError?.('');
+        (openMediaTab ?? setPreview)(enriched);
+      })
       .catch((cause: unknown) => {
-        setPreview(null);
-        setError(messageOf(cause, t('console.error.openFile')));
+        const message = messageOf(cause, t('console.error.openFile'));
+        setFileOpenError?.(message);
+        setError(message);
       });
   };
 }

@@ -71,7 +71,15 @@ export function MediaGallery({
         if (entry.kind === 'image') {
           const unavailable = failed.has(entry.url);
           return (
-            <figure className="media-card" key={`${entry.url}-${index}`}>
+            <figure
+              className="media-card"
+              key={`${entry.url}-${index}`}
+              data-local-path={entry.path ?? undefined}
+              data-media-url={entry.url}
+              data-media-token={entry.media ?? undefined}
+              data-media-kind={entry.kind}
+              data-media-name={label || undefined}
+            >
               {unavailable ? (
                 <div className="media-missing">{t('console.item.imageUnavailable')}</div>
               ) : onOpen ? (
@@ -146,7 +154,15 @@ export function MediaGallery({
         }
         if (entry.kind === 'video') {
           return (
-            <figure className="media-card" key={`${entry.url}-${index}`}>
+            <figure
+              className="media-card"
+              key={`${entry.url}-${index}`}
+              data-local-path={entry.path ?? undefined}
+              data-media-url={entry.url}
+              data-media-token={entry.media ?? undefined}
+              data-media-kind={entry.kind}
+              data-media-name={label || undefined}
+            >
               <div className="media-frame media-frame--video">
                 <video
                   controls
@@ -197,7 +213,15 @@ export function MediaGallery({
         }
         if (entry.kind === 'audio') {
           return (
-            <figure className="media-card" key={`${entry.url}-${index}`}>
+            <figure
+              className="media-card"
+              key={`${entry.url}-${index}`}
+              data-local-path={entry.path ?? undefined}
+              data-media-url={entry.url}
+              data-media-token={entry.media ?? undefined}
+              data-media-kind={entry.kind}
+              data-media-name={label || undefined}
+            >
               <div className="media-frame media-frame--audio">
                 <audio
                   controls
@@ -238,7 +262,15 @@ export function MediaGallery({
           );
         }
         return (
-          <figure className="media-card media-card--file" key={`${entry.url}-${index}`}>
+          <figure
+            className="media-card media-card--file"
+            key={`${entry.url}-${index}`}
+            data-local-path={entry.path ?? undefined}
+            data-media-url={entry.url}
+            data-media-token={entry.media ?? undefined}
+            data-media-kind={entry.kind}
+            data-media-name={label || undefined}
+          >
             <figcaption>
               {onOpen ? (
                 <button

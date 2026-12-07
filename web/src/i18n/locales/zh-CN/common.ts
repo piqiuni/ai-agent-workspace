@@ -184,4 +184,9 @@ export const common = {
   'common.contextMenu.forkSession': '创建分支（Fork）',
   'common.contextMenu.archiveSession': '归档',
   'common.contextMenu.unarchiveSession': '取消归档',
+  'common.contextMenu.previewInRightPane': '在右侧栏预览',
+  'common.contextMenu.openWithDefaultApp': '使用默认应用打开',
+  'common.contextMenu.revealInFolder': '在文件夹中打开并选中',
+  'common.contextMenu.copyImage': '复制图片',
+  'common.contextMenu.downloadFile': '下载文件',
 } as const;

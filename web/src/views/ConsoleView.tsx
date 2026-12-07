@@ -51,6 +51,7 @@ import { useConsoleDialogs } from './console/useConsoleDialogs';
 import { useConsoleHostActions } from './console/useConsoleHostActions';
 import { useClaudeWorkspace } from './console/useClaudeWorkspace';
 import { useAttentionBridge } from './console/useAttentionBridge';
+import { useConsoleFileActions } from './console/useConsoleFileActions';
 import { useConsoleFileOpener } from './console/useConsoleFileOpener';
 import { useConsoleSelection } from './console/useConsoleSelection';
 import { useAssistSessionBridge, useDraftSession } from './console/useDraftSession';
@@ -125,7 +126,8 @@ export function ConsoleView({
   } = dialogs;
   const [runningStarts, setRunningStarts] = useState<Map<string, number | null>>(new Map());
   const {
-    artifactOpen, setArtifactOpen, panelMode, setPanelMode, preview, setPreview,
+    artifactOpen, setArtifactOpen, panelMode, setPanelMode, setPreview,
+    setFileOpenError, openMediaTab, artifactMediaProps,
     terminalHandoff, setTerminalHandoff, railWidth, artifactWidth, resizing,
     startResize, showInspector, openMedia,
   } = useWorkbenchPanels();
@@ -174,10 +176,7 @@ export function ConsoleView({
   } = useSessionIndexWriter({ setSessionsByHost });
 
   const allManagedWorkspaces = useMemo(
-    () => [
-      ...logicalProjects.flatMap((project) => project.workspaces),
-      ...workspaces,
-    ],
+    () => [...logicalProjects.flatMap((project) => project.workspaces), ...workspaces],
     [logicalProjects, workspaces],
   );
 
@@ -214,8 +213,14 @@ export function ConsoleView({
     useConsoleHostActions({
       hosts, setHosts, selectedHostId, setSelectedHostId, setSelectedSessionId, setSession, setError,
     });
+  const activeContextCwd = session?.cwd ?? null;
   const openLocalFile = useConsoleFileOpener({
-    selectedHostId, session, workspaces, setPreview, setPanelMode, setArtifactOpen, setError,
+    selectedHostId, session, activeCwd: activeContextCwd, workspaces: allManagedWorkspaces,
+    openMediaTab, setPreview, setPanelMode, setArtifactOpen, setError, setFileOpenError,
+  });
+  const fileActions = useConsoleFileActions({
+    selectedHostId, session, activeCwd: activeContextCwd, workspaces: allManagedWorkspaces,
+    openLocalFile, openMediaTab, setError, setFileOpenError,
   });
   useRunningStartBackfill(hosts, sessionsByHost, setRunningStarts);
   const streamRef = useMemo(
@@ -593,7 +598,7 @@ export function ConsoleView({
     activeTab: inspectorTab, openServiceTab, setArtifactOpen,
     selectedHostId: inspectorHostId, selectedSessionId: inspectorSessionId,
     session: inspectorSession, activeCwd: activeGitCwd, selectedHost: inspectorHost, selectedClaude: inspectorClaude,
-    preview, setPreview, openMedia,
+    ...artifactMediaProps, ...fileActions.artifactActions,
     structure: inspectorFollowsSecondary ? secondarySplit.structure : structure,
     store: inspectorFollowsSecondary ? secondarySplit.store : store,
     approvals: inspectorFollowsSecondary ? secondarySplit.approvals : approvals,
@@ -638,6 +643,8 @@ export function ConsoleView({
     <div
       className={`console${railCollapsed ? ' console--rail-collapsed' : ''}${isWorkspaceMode ? ' console--workspace-mode' : ''}`}
       data-chat-layout-mode={effectiveChatMode}
+      data-host-id={selectedHostId ?? undefined}
+      data-session-cwd={activeContextCwd ?? undefined}
       style={{ '--rail-width': `${railWidth}px`, '--artifact-width': `${artifactWidth}px` } as CSSProperties}
     >
       {workspaceSlots ? workspaceSlots.desktopRail : <Rail {...railProps} />}
@@ -688,11 +695,7 @@ export function ConsoleView({
         {indexWarning && !sessionsLoading ? (
           <div className="workbench-index-warning" title={indexWarning.detail}>
             <span>{indexWarning.summary}</span>
-            <button
-              type="button"
-              className="button button--small"
-              onClick={retrySessions}
-            >
+            <button type="button" className="button button--small" onClick={retrySessions}>
               {t('common.action.retry')}
             </button>
           </div>
@@ -701,11 +704,7 @@ export function ConsoleView({
         {error ? (
           <div className="console-error">
             <span>{error}</span>
-            <IconButton
-              icon={X}
-              label={t('console.action.dismissError')}
-              onClick={() => setError('')}
-            />
+            <IconButton icon={X} label={t('console.action.dismissError')} onClick={() => setError('')} />
           </div>
         ) : null}
 
@@ -767,10 +766,10 @@ export function ConsoleView({
           />
           <SessionMetaDialogs
             renameTarget={sessionMeta.renameTarget} tagsTarget={sessionMeta.tagsTarget}
-            busy={sessionMeta.busy} toast={sessionMeta.toast}
+            busy={sessionMeta.busy} toast={sessionMeta.toast ?? fileActions.fileToast}
             onCloseRename={sessionMeta.closeRename} onSubmitRename={sessionMeta.onSubmitRename}
             onCloseTags={sessionMeta.closeTags} onSubmitTags={sessionMeta.onSubmitTags}
-            onDismissToast={sessionMeta.dismissToast}
+            onDismissToast={() => { sessionMeta.dismissToast(); fileActions.dismissFileToast(); }}
           />
           <CommandPalette
             open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)}

@@ -1,14 +1,26 @@
-import type { HostPathErrorCode, HostPathSemantics } from "./contracts.js";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import type {
+  HostCaseSensitivity,
+  HostPathErrorCode,
+  HostPathSemantics,
+  HostPlatform,
+} from "./contracts.js";
 import {
   getPathMappingForWorkspace,
   getWorkspace,
+  insertWorkspace,
   listWorkspaces,
+  savePathMapping,
   type HostRow,
   type MediaRefRow,
   type PathMappingRow,
+  type WorkspaceRow,
 } from "./db.js";
 import {
   HostPathError,
+  expandHostHomePath,
   isHostPathWithinScope,
   normalizeHostAbsolutePath,
   resolveWorkspaceRef,
@@ -61,6 +73,233 @@ function asScopeError(error: unknown): never {
     throw new WorkspaceScopeError(error.code, error.message);
   }
   throw error;
+}
+
+function localRealDirectory(rawPath: string): string | null {
+  const candidate = String(rawPath ?? "").trim();
+  if (!candidate || /[\u0000-\u001f\u007f]/.test(candidate)) return null;
+  const stat = fs.statSync(candidate, { throwIfNoEntry: false });
+  if (!stat?.isDirectory()) return null;
+  try {
+    return typeof fs.realpathSync.native === "function"
+      ? fs.realpathSync.native(candidate)
+      : fs.realpathSync(candidate);
+  } catch {
+    return null;
+  }
+}
+
+function localHostScopeSemantics(): HostPathSemantics {
+  const platform: HostPlatform = process.platform === "win32" ? "win32" : "posix";
+  const caseSensitivity: HostCaseSensitivity =
+    process.platform === "win32" ? "insensitive" : "sensitive";
+  const homePath = os.homedir().trim() || null;
+  return { platform, caseSensitivity, homePath };
+}
+
+const RESTRICTED_WIN_DIRS = new Set([
+  "windows",
+  "program files",
+  "program files (x86)",
+  "programdata",
+  "system volume information",
+  "$recycle.bin",
+  "recovery",
+]);
+
+const RESTRICTED_POSIX_PREFIXES = [
+  "/etc",
+  "/usr",
+  "/bin",
+  "/sbin",
+  "/lib",
+  "/lib64",
+  "/var",
+  "/proc",
+  "/sys",
+  "/dev",
+  "/boot",
+  "/root",
+  "/system",
+  "/library",
+  "/private/etc",
+  "/private/var",
+];
+
+function isRestrictedSystemOrRootDir(normalized: string, semantics: HostPathSemantics): boolean {
+  const posixLike = normalized.replace(/\\/g, "/");
+  if (posixLike === "/" || /^[A-Za-z]:\/?$/.test(posixLike) || /^\/\/[^/]+\/[^/]+\/?$/.test(posixLike)) {
+    return true;
+  }
+  if (semantics.platform === "win32") {
+    const driveMatch = /^[A-Za-z]:\/([^/]+)/.exec(posixLike);
+    if (driveMatch && RESTRICTED_WIN_DIRS.has(driveMatch[1]!.toLowerCase())) {
+      return true;
+    }
+    return false;
+  }
+  const lower = posixLike.toLowerCase();
+  return RESTRICTED_POSIX_PREFIXES.some(
+    (prefix) => lower === prefix || lower.startsWith(`${prefix}/`),
+  );
+}
+
+/**
+ * Auto-verify a Workspace on a `local` Host whenever its `cwd` exists on disk
+ * as a real directory. Remote Hosts never pass through here and keep explicit
+ * adapter verification.
+ */
+export function ensureLocalWorkspaceMappingVerified(
+  userId: string,
+  host: HostRow,
+  workspace: WorkspaceRow,
+): PathMappingRow | null {
+  if (host.config.kind !== "local") return null;
+  if (workspace.userId !== userId || workspace.hostId !== host.id) return null;
+  const realRoot = localRealDirectory(workspace.cwd);
+  if (!realRoot) return null;
+
+  const semantics = localHostScopeSemantics();
+  let normalizedRoot: string;
+  try {
+    normalizedRoot = normalizeHostAbsolutePath(realRoot, semantics);
+  } catch {
+    return null;
+  }
+
+  const existing = getPathMappingForWorkspace(userId, workspace.id);
+  if (
+    existing &&
+    existing.state === "verified" &&
+    existing.hostRoot === normalizedRoot &&
+    existing.platform === semantics.platform &&
+    existing.caseSensitivity === semantics.caseSensitivity
+  ) {
+    return existing;
+  }
+
+  return savePathMapping({
+    userId,
+    hostId: host.id,
+    workspaceId: workspace.id,
+    localRoot: normalizedRoot,
+    hostRoot: normalizedRoot,
+    state: "verified",
+    platform: semantics.platform,
+    caseSensitivity: semantics.caseSensitivity,
+    homePath: semantics.homePath,
+    verifiedAt: Date.now(),
+    errorCode: null,
+    error: null,
+  });
+}
+
+/**
+ * Match or register-and-verify a real existing directory on a `local` Host
+ * for session `cwd`-scoped reads (media mount, reveal, open-default).
+ */
+export function ensureLocalWorkspaceForCwd(
+  userId: string,
+  host: HostRow,
+  rawCwd: string,
+): { workspace: WorkspaceRow; scope: VerifiedWorkspaceScope } {
+  if (host.config.kind !== "local") {
+    throw new WorkspaceScopeError(
+      "platform_unsupported",
+      "automatic workspace verification is only supported on local Hosts",
+    );
+  }
+  const candidate = String(rawCwd ?? "").trim();
+  if (!candidate || /[\u0000-\u001f\u007f]/.test(candidate) || !isAbsolutePathLike(candidate)) {
+    throw new WorkspaceScopeError("invalid_path", "cwd must be an absolute directory path");
+  }
+  const semantics = localHostScopeSemantics();
+  let normalizedInput: string;
+  try {
+    normalizedInput = normalizeHostAbsolutePath(candidate, semantics);
+  } catch (error) {
+    return asScopeError(error);
+  }
+  if (isRestrictedSystemOrRootDir(normalizedInput, semantics)) {
+    throw new WorkspaceScopeError(
+      "path_outside_scope",
+      "filesystem roots and system directories cannot be used as a workspace scope",
+    );
+  }
+  const realDir = localRealDirectory(normalizedInput);
+  if (!realDir) {
+    throw new WorkspaceScopeError(
+      "path_unverified",
+      "cwd does not exist as a directory on this Host",
+    );
+  }
+  const normalizedReal = normalizeHostAbsolutePath(realDir, semantics);
+  if (isRestrictedSystemOrRootDir(normalizedReal, semantics)) {
+    throw new WorkspaceScopeError(
+      "path_outside_scope",
+      "resolved directory points to a restricted system or root path",
+    );
+  }
+
+  const hostWorkspaces = listWorkspaces(userId).filter((entry) => entry.hostId === host.id);
+  let matched: WorkspaceRow | null = null;
+  let matchedRootLength = -1;
+  for (const entry of hostWorkspaces) {
+    const entryReal = localRealDirectory(entry.cwd);
+    if (!entryReal) continue;
+    let entryNorm: string;
+    try {
+      entryNorm = normalizeHostAbsolutePath(entryReal, semantics);
+    } catch {
+      continue;
+    }
+    if (!isHostPathWithinScope(entryNorm, normalizedReal, semantics)) continue;
+    if (entryNorm.length > matchedRootLength) {
+      matched = entry;
+      matchedRootLength = entryNorm.length;
+    }
+  }
+
+  if (matched) {
+    ensureLocalWorkspaceMappingVerified(userId, host, matched);
+    return {
+      workspace: matched,
+      scope: verifiedWorkspaceScope(userId, host, matched.id),
+    };
+  }
+
+  let workspace: WorkspaceRow;
+  try {
+    workspace = insertWorkspace({
+      id: crypto.randomUUID(),
+      userId,
+      projectId: null,
+      hostId: host.id,
+      cwd: normalizedReal,
+      branch: null,
+      kind: "checkout",
+      parentWorkspaceId: null,
+    });
+  } catch {
+    const raced = listWorkspaces(userId).find((entry) => {
+      if (entry.hostId !== host.id) return false;
+      try {
+        return sameHostPath(entry.cwd, normalizedReal, semantics);
+      } catch {
+        return false;
+      }
+    });
+    if (!raced) {
+      throw new WorkspaceScopeError("path_unverified", "could not register local workspace directory");
+    }
+    workspace = raced;
+  }
+
+  ensureLocalWorkspaceMappingVerified(userId, host, workspace);
+  return {
+    workspace,
+    scope: verifiedWorkspaceScope(userId, host, workspace.id),
+  };
 }
 
 /** Resolve one user's Workspace only if its Host verification is still valid. */
@@ -297,20 +536,40 @@ function isAbsolutePathLike(value: string): boolean {
   return /^(?:[A-Za-z]:[\\/]|\/)/.test(value);
 }
 
+function stripFileScheme(value: string): string {
+  let without = value.startsWith("file://") ? value.slice(7) : value;
+  if (/^\/[A-Za-z]:[\\/]/.test(without)) {
+    without = without.slice(1);
+  }
+  return without;
+}
+
 /**
  * Resolve an explicitly scoped request: absolute Host paths must stay inside
  * the verified root, `workspace:<id>/<relative>` references must target the
- * same Workspace, and plain relative paths are rooted at the Workspace.
+ * same Workspace, and plain relative paths are rooted at `baseCwd` (when
+ * provided inside the verified root) or the Workspace root.
  */
-export function resolveScopedHostPath(raw: string, scope: VerifiedWorkspaceScope): string {
+export function resolveScopedHostPath(
+  raw: string,
+  scope: VerifiedWorkspaceScope,
+  baseCwd?: string | null,
+): string {
   const value = typeof raw === "string" ? raw.trim() : "";
   if (!value) {
     throw new WorkspaceScopeError("invalid_path", "path is required");
   }
-  const withoutScheme = value.startsWith("file://") ? value.slice(7) : value;
+  let withoutScheme = stripFileScheme(value);
   try {
     if (withoutScheme.startsWith("workspace:")) {
       return resolveWorkspaceRef(withoutScheme, contextOf(scope));
+    }
+    if (
+      withoutScheme === "~" ||
+      withoutScheme.startsWith("~/") ||
+      withoutScheme.startsWith("~\\")
+    ) {
+      withoutScheme = expandHostHomePath(withoutScheme, scope.semantics);
     }
     if (isAbsolutePathLike(withoutScheme)) {
       const absolute = normalizeHostAbsolutePath(withoutScheme, scope.semantics);
@@ -322,8 +581,30 @@ export function resolveScopedHostPath(raw: string, scope: VerifiedWorkspaceScope
       }
       return absolute;
     }
+    const cleanRel = withoutScheme.replace(/^(?:\.[\\/])+/, "");
+    const normalizedBase =
+      typeof baseCwd === "string" && baseCwd.trim()
+        ? normalizeHostAbsolutePath(baseCwd.trim(), scope.semantics)
+        : null;
+    if (normalizedBase && isHostPathWithinScope(scope.root, normalizedBase, scope.semantics)) {
+      const resolvedInCwd = resolveWorkspaceRef(
+        `workspace:${scope.workspaceId}/${cleanRel}`,
+        {
+          workspaceId: scope.workspaceId,
+          root: normalizedBase,
+          semantics: scope.semantics,
+        },
+      );
+      if (!isHostPathWithinScope(scope.root, resolvedInCwd, scope.semantics)) {
+        throw new HostPathError(
+          "path_outside_scope",
+          "path is outside the verified workspace root",
+        );
+      }
+      return resolvedInCwd;
+    }
     return resolveWorkspaceRef(
-      `workspace:${scope.workspaceId}/${withoutScheme.replace(/^\.\//, "")}`,
+      `workspace:${scope.workspaceId}/${cleanRel}`,
       contextOf(scope),
     );
   } catch (error) {

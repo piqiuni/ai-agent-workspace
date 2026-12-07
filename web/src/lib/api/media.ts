@@ -38,11 +38,43 @@ export const mediaApi = {
     cwd?: string | null,
     workspaceId?: string | null,
   ): Promise<MediaRef> {
-    return request<MediaRef>(`/hosts/${encodeURIComponent(hostId)}/media/ref`, {
+    return request<MediaRef>(`/hosts/${encodeURIComponent(hostId)}/media/mount`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path, cwd, workspaceId }),
     });
+  },
+
+  async revealLocalFile(
+    hostId: string,
+    path: string,
+    cwd?: string | null,
+    workspaceId?: string | null,
+  ): Promise<{ ok: boolean; path: string }> {
+    return request<{ ok: boolean; path: string }>(
+      `/hosts/${encodeURIComponent(hostId)}/files/reveal`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path, cwd, workspaceId }),
+      },
+    );
+  },
+
+  async openLocalFileDefault(
+    hostId: string,
+    path: string,
+    cwd?: string | null,
+    workspaceId?: string | null,
+  ): Promise<{ ok: boolean; path: string }> {
+    return request<{ ok: boolean; path: string }>(
+      `/hosts/${encodeURIComponent(hostId)}/files/open-default`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path, cwd, workspaceId }),
+      },
+    );
   },
 
   async legacyFileText(
