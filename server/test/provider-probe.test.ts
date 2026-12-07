@@ -861,7 +861,8 @@ test("local Host auto-sniffs claude and agy from standard user install paths whe
     assert.ok(commands.some((cmd) => cmd[0] === expectedClaude && cmd[1] === "--version"));
     assert.ok(commands.some((cmd) => cmd[0] === expectedAgy && cmd[1] === "--version"));
 
-    // SSH host must never auto-sniff Gateway-local disk binaries.
+    // SSH host must never auto-sniff Gateway-local disk binaries, while probing
+    // default remote binary names over SSH PATH bootstrap unless explicitly blanked.
     const sshUnconfigured = {
       id: "probe-autosniff-ssh",
       userId: "probe-user",
@@ -869,15 +870,47 @@ test("local Host auto-sniffs claude and agy from standard user install paths whe
       createdAt: 0,
       updatedAt: 0,
     };
+    const beforeSshIdx = commands.length;
     const sshClaude = await probe.probeProvider("probe-user", sshUnconfigured, "claude-code", {
       now: 1_000,
       runner,
     });
-    assert.equal(sshClaude.availability, "unsupported");
-    assert.equal(sshClaude.errorKind, "not-configured");
+    const sshCommands = commands.slice(beforeSshIdx);
+    assert.equal(sshClaude.availability, "missing");
+    assert.equal(sshClaude.errorKind, "cli-missing");
+    assert.ok(
+      sshCommands.some((cmd) => cmd[0] === "claude" && cmd[1] === "--version"),
+      "SSH host should probe remote `claude` on PATH instead of skipping",
+    );
+    assert.ok(
+      !sshCommands.some((cmd) => cmd[0] === expectedClaude),
+      "SSH host must never probe Gateway-local claude binary",
+    );
+
+    const sshOptOut = {
+      id: "probe-optout-ssh",
+      userId: "probe-user",
+      config: {
+        name: "ssh opt-out",
+        kind: "ssh",
+        sshTarget: "fixture@example.test",
+        claudeBin: " \t ",
+      },
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    const callsBeforeOptOut = commands.length;
+    const sshOptOutClaude = await probe.probeProvider("probe-user", sshOptOut, "claude-code", {
+      now: 1_000,
+      runner,
+    });
+    assert.equal(sshOptOutClaude.availability, "unsupported");
+    assert.equal(sshOptOutClaude.errorKind, "not-configured");
+    assert.equal(commands.length, callsBeforeOptOut);
 
     probe.clearProviderProbes("probe-user", host.id);
     probe.clearProviderProbes("probe-user", sshUnconfigured.id);
+    probe.clearProviderProbes("probe-user", sshOptOut.id);
   } finally {
     restore();
   }

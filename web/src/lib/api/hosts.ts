@@ -58,9 +58,18 @@ export const hostsApi = {
     );
   },
 
-  async hostTelemetry(id: string): Promise<HostTelemetryResponse> {
+  async hostTelemetry(
+    id: string,
+    opts?: { fresh?: boolean; ttlMs?: number },
+  ): Promise<HostTelemetryResponse> {
+    const params = new URLSearchParams();
+    if (opts?.fresh) params.set('fresh', '1');
+    if (opts?.ttlMs !== undefined && Number.isFinite(opts.ttlMs)) {
+      params.set('ttlMs', String(Math.round(opts.ttlMs)));
+    }
+    const qs = params.toString();
     return request<HostTelemetryResponse>(
-      `/hosts/${encodeURIComponent(id)}/telemetry`,
+      `/hosts/${encodeURIComponent(id)}/telemetry${qs ? `?${qs}` : ''}`,
     );
   },
 

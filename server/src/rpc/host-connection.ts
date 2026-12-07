@@ -22,6 +22,7 @@ import { terminalTurnFailureFromNotification } from "../turnEvents.js";
 import { classifySshStderr } from "../sshFailure.js";
 import { observeCodexNotification, type ObservedCodexEvent } from "../codexProtocolObserver.js";
 import { resolveGatewayCodexBinary } from "../codexTerminalPrereq.js";
+import { resolveProviderBinary } from "../providerBinaries.js";
 import {
   hasHostCapabilityRevocation,
   nextHostCapabilityTimestamp,
@@ -535,6 +536,7 @@ export class HostConnection {
         await wsTransport.ready();
         transport = wsTransport;
       } else if (config.kind === "ssh") {
+        const remoteCodexBin = resolveProviderBinary(config, "codex") || "codex";
         transport = config.codexSshTransport === "managed-websocket"
           ? await this.managedProcesses.openSshManaged(config)
           : new StdioTransport({
@@ -542,7 +544,7 @@ export class HostConnection {
               args: [
                 ...sshArgs(config),
                 wrapRemoteShellCommand(
-                  remoteCommand(config, [config.codexBin || env.codexBin, "app-server", "proxy"]),
+                  remoteCommand(config, [remoteCodexBin, "app-server"]),
                 ),
               ],
               classifyFailure: classifySshStderr,

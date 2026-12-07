@@ -390,12 +390,13 @@ function probeLabel(
 export function effectiveTelemetryStatus(
   telemetry: Pick<HostTelemetry, 'status' | 'expiresAt'> | null | undefined,
   now = Date.now(),
+  graceMs = 0,
 ): string | null {
   if (!telemetry) return null;
   if (
     telemetry.status === 'fresh' &&
     telemetry.expiresAt !== null &&
-    telemetry.expiresAt <= now
+    telemetry.expiresAt + graceMs <= now
   ) {
     return 'stale';
   }

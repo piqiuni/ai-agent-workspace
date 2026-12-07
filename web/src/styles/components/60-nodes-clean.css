@@ -1,0 +1,157 @@
+/* Issue 190: Clean Host telemetry card hierarchy and polling interval bar.
+ * Uses theme.css semantic variables exclusively (zero color literals, zero static color transitions). */
+
+.nodes-telemetry-bar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-recessed);
+}
+
+.nodes-telemetry-bar--compact {
+  padding: 2px 8px;
+  gap: 6px;
+}
+
+.nodes-telemetry-bar__field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.nodes-telemetry-bar__label {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.nodes-telemetry-bar__select {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-xs);
+}
+
+.nodes-telemetry-bar__select:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.nodes-telemetry-bar__pause.is-paused {
+  border-color: var(--warn-border);
+  background: var(--warn-surface);
+  color: var(--warn-text);
+}
+
+.nodes-host-card.nodes-host-card--clean {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.nodes-host-card.nodes-host-card--clean:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-card-hover);
+  transition: border-color var(--motion-fast), box-shadow var(--motion-fast);
+}
+
+.nodes-clean-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.nodes-clean-head__right {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.nodes-clean-head__icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nodes-clean-freshness {
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.nodes-clean-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+
+.nodes-clean-metric {
+  padding: 8px 10px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+}
+
+.nodes-clean-metric .nodes-metric__bar {
+  height: 3px;
+}
+
+.nodes-clean-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.nodes-clean-clis {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.nodes-clean-cli-pill {
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.nodes-clean-foot__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.nodes-clean-trouble {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .nodes-clean-metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
