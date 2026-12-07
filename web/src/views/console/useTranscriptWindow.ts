@@ -67,7 +67,7 @@ function groupTurns(
  */
 export function useTranscriptWindow(
   structure: readonly TurnView[],
-  pageSize = 120,
+  pageSize = 80,
   maxTurns = DEFAULT_TRANSCRIPT_TURN_WINDOW,
 ): TranscriptWindowView {
   const rows = useMemo(() => flattenTranscript(structure), [structure]);
@@ -84,20 +84,27 @@ export function useTranscriptWindow(
   }, [rows.length]);
 
   const windowSize = step * 2;
-  const slice = showingAll
-    ? {
-        rows,
-        start: 0,
-        end: rows.length,
-        total: rows.length,
-        hiddenOlder: 0,
-        hiddenNewer: 0,
-        totalTurns: structure.length,
-        hiddenOlderTurns: 0,
-        hiddenNewerTurns: 0,
-      }
-    : transcriptWindowSlice(rows, windowSize, anchor, maxTurns);
-  const turns = groupTurns(slice.rows, structure);
+  const slice = useMemo(
+    () =>
+      showingAll
+        ? {
+            rows,
+            start: 0,
+            end: rows.length,
+            total: rows.length,
+            hiddenOlder: 0,
+            hiddenNewer: 0,
+            totalTurns: structure.length,
+            hiddenOlderTurns: 0,
+            hiddenNewerTurns: 0,
+          }
+        : transcriptWindowSlice(rows, windowSize, anchor, maxTurns),
+    [anchor, maxTurns, rows, showingAll, structure.length, windowSize],
+  );
+  const turns = useMemo(
+    () => groupTurns(slice.rows, structure),
+    [slice.rows, structure],
+  );
 
   const loadOlder = useCallback(() => {
     setShowingAll(false);

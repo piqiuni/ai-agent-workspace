@@ -1,14 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
 import { History } from 'lucide-react';
 import type { AcpUsage, ApprovalDecision, ApprovalEvent, MediaRef } from '../lib/api';
-import {
-  formatCacheHitRate,
-  formatOutputSpeed,
-  formatTurnDuration,
-  resolveTurnOutputMetrics,
-} from '../lib/sessionUsage';
 import type { TranscriptStore, TurnView } from '../lib/transcriptStore';
-import { ApprovalRow, TranscriptItem } from './TranscriptItem';
+import { ApprovalRow } from './TranscriptItem';
+import { TurnSection } from './transcript/TurnSection';
 import {
   TurnNavRail,
   resolveActiveTurnId,
@@ -22,7 +26,9 @@ import { useTranscriptWindow } from '../views/console/useTranscriptWindow';
 export const TRANSCRIPT_PAGE_ROWS = 80;
 export const AUTO_LOAD_SCROLL_THRESHOLD = 140;
 export const PROGRAMMATIC_SCROLL_SUPPRESS_MS = 650;
-const EAGER_MEDIA_ROWS = 12;
+const EAGER_MEDIA_TURNS = 4;
+const RAIL_REVEAL_IDLE_MS = 1200;
+const RAIL_EDGE_PROXIMITY_PX = 72;
 
 export function shouldAutoLoadOlder(options: {
   scrollTop: number;
@@ -38,91 +44,7 @@ export function shouldAutoLoadOlder(options: {
   return null;
 }
 
-function isLiveTurn(status: string): boolean {
-  return /in[\s_-]?progress|running|wait|pending|active/i.test(status);
-}
-
-function TurnFooterMeta({
-  turn,
-  store,
-  fallbackUsage,
-}: {
-  turn: TurnView;
-  store: TranscriptStore;
-  fallbackUsage?: AcpUsage | null;
-}) {
-  const { t } = useT();
-  const hasAssistantReply = turn.itemIds.some((itemId) => {
-    const item = store.getItem(itemId);
-    return item && item.type.toLowerCase().replace(/[_\s-]/g, '') === 'agentmessage';
-  });
-  if (!hasAssistantReply || isLiveTurn(turn.status)) return null;
-
-  const metrics = resolveTurnOutputMetrics(turn, fallbackUsage);
-  const cacheHitText = formatCacheHitRate(metrics.cacheHitRate);
-  const speedText = formatOutputSpeed(metrics.tokensPerSecond);
-  const durationText = formatTurnDuration(metrics.durationMs);
-  if (
-    metrics.inputTokens === null &&
-    metrics.outputTokens === null &&
-    cacheHitText === null &&
-    speedText === null &&
-    durationText === null
-  ) {
-    return null;
-  }
-
-  return (
-    <div className="turn-footer-meta" data-turn-meta={turn.id}>
-      {metrics.inputTokens !== null ? (
-        <span className="turn-footer-meta__item" data-turn-input-tokens={metrics.inputTokens}>
-          {t('console.transcript.turnInputTokens', {
-            tokens: metrics.inputTokens.toLocaleString(),
-          })}
-        </span>
-      ) : null}
-      {metrics.outputTokens !== null ? (
-        <span className="turn-footer-meta__item" data-turn-output-tokens={metrics.outputTokens}>
-          {t('console.transcript.turnOutputTokens', {
-            tokens: metrics.outputTokens.toLocaleString(),
-          })}
-        </span>
-      ) : null}
-      {cacheHitText !== null ? (
-        <span className="turn-footer-meta__item" data-turn-cache-rate={cacheHitText}>
-          {t('console.transcript.turnCacheHitRate', { rate: cacheHitText })}
-        </span>
-      ) : null}
-      {speedText !== null ? (
-        <span className="turn-footer-meta__item" data-turn-tps={speedText}>
-          {t('console.acp.speed', { tps: speedText })}
-        </span>
-      ) : null}
-      {durationText !== null ? (
-        <span className="turn-footer-meta__item" data-turn-duration={durationText}>
-          {durationText}
-        </span>
-      ) : null}
-    </div>
-  );
-}
-
-export function Transcript({
-  sessionId = null,
-  structure,
-  store,
-  approvals,
-  approvalBusyId,
-  onApprovalDecision,
-  showActivity,
-  onOpenFile,
-  onOpenMedia,
-  onOpenSwarm,
-  latestUsage = null,
-  hasServerOlder = false,
-  loadingOlderHistory = false,
-  onLoadServerHistory,
-}: {
+export interface TranscriptProps {
   sessionId?: string | null;
   structure: TurnView[];
   store: TranscriptStore;
@@ -133,37 +55,65 @@ export function Transcript({
   onOpenFile?: (path: string) => void;
   onOpenMedia?: (media: MediaRef) => void;
   onOpenSwarm?: () => void;
+  onForkTurn?: (turnId: string) => void;
   latestUsage?: AcpUsage | null;
   hasServerOlder?: boolean;
   loadingOlderHistory?: boolean;
   onLoadServerHistory?: () => void;
-}) {
+}
+
+export const Transcript = memo(function Transcript({
+  sessionId = null,
+  structure,
+  store,
+  approvals,
+  approvalBusyId,
+  onApprovalDecision,
+  showActivity,
+  onOpenFile,
+  onOpenMedia,
+  onOpenSwarm,
+  onForkTurn,
+  latestUsage = null,
+  hasServerOlder = false,
+  loadingOlderHistory = false,
+  onLoadServerHistory,
+}: TranscriptProps) {
   const { t } = useT();
   const [expandedTurns, setExpandedTurns] = useState<Set<string>>(() => new Set());
   const [collapsedTools, setCollapsedTools] = useState<Set<string>>(() => new Set());
-  const toggleTurn = (turnId: string) => {
+  const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
+  const [railScrolling, setRailScrolling] = useState(false);
+  const [railEdgeNear, setRailEdgeNear] = useState(false);
+
+  const toggleTurn = useCallback((turnId: string) => {
     setExpandedTurns((current) => {
       const next = new Set(current);
       if (next.has(turnId)) next.delete(turnId);
       else next.add(turnId);
       return next;
     });
-  };
-  const toggleTools = (turnId: string) => {
+  }, []);
+
+  const toggleTools = useCallback((turnId: string) => {
     setCollapsedTools((current) => {
       const next = new Set(current);
       if (next.has(turnId)) next.delete(turnId);
       else next.add(turnId);
       return next;
     });
-  };
+  }, []);
+
+  const frameRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const followBottom = useRef(true);
   const autoLoadLock = useRef(false);
   const programmaticScrollUntilRef = useRef(0);
-  const activeTurnRaf = useRef<number | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
+  const railHideTimerRef = useRef<number | null>(null);
+  const railScrollingRef = useRef(false);
   const pendingScrollTurnId = useRef<string | null>(null);
-  const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
+  const pendingAnchor = useRef<{ itemId: string; top: number } | null>(null);
 
   useEffect(() => {
     setExpandedTurns((current) => (current.size > 0 ? new Set() : current));
@@ -174,13 +124,54 @@ export function Transcript({
     followBottom.current = true;
     setActiveTurnId(null);
   }, [sessionId]);
+
   const window = useTranscriptWindow(
     structure,
     TRANSCRIPT_PAGE_ROWS,
     DEFAULT_TRANSCRIPT_TURN_WINDOW,
   );
 
-  const syncActiveTurn = () => {
+  const windowStateRef = useRef({
+    hiddenOlder: window.hiddenOlder,
+    hasServerOlder,
+    loadingOlderHistory,
+    onLoadServerHistory,
+    firstItemId: window.rows[0]?.itemId ?? null,
+    loadOlderWindow: window.loadOlder,
+  });
+  windowStateRef.current = {
+    hiddenOlder: window.hiddenOlder,
+    hasServerOlder,
+    loadingOlderHistory,
+    onLoadServerHistory,
+    firstItemId: window.rows[0]?.itemId ?? null,
+    loadOlderWindow: window.loadOlder,
+  };
+
+  const findRow = useCallback((itemId: string): HTMLElement | null => {
+    const node = scrollRef.current;
+    if (!node) return null;
+    for (const candidate of node.querySelectorAll<HTMLElement>('[data-transcript-item]')) {
+      if (candidate.dataset.transcriptItem === itemId) return candidate;
+    }
+    return null;
+  }, []);
+
+  const captureVisualAnchor = useCallback(() => {
+    const node = scrollRef.current;
+    const first = windowStateRef.current.firstItemId;
+    if (node && first) {
+      const row = findRow(first);
+      if (row) {
+        pendingAnchor.current = {
+          itemId: first,
+          top: row.getBoundingClientRect().top,
+        };
+      }
+    }
+  }, [findRow]);
+
+  const syncActiveTurn = useCallback(() => {
     const node = scrollRef.current;
     if (!node) return;
     const containerRect = node.getBoundingClientRect();
@@ -200,32 +191,96 @@ export function Transcript({
     if (nextActive) {
       setActiveTurnId((current) => (current === nextActive ? current : nextActive));
     }
-  };
+  }, []);
 
-  const scheduleSyncActiveTurn = () => {
+  const pulseRailReveal = useCallback(() => {
+    if (!railScrollingRef.current) {
+      railScrollingRef.current = true;
+      setRailScrolling(true);
+    }
+    if (railHideTimerRef.current !== null && typeof globalThis.clearTimeout === 'function') {
+      globalThis.clearTimeout(railHideTimerRef.current);
+    }
+    if (typeof globalThis.setTimeout === 'function') {
+      railHideTimerRef.current = globalThis.setTimeout(() => {
+        railHideTimerRef.current = null;
+        railScrollingRef.current = false;
+        setRailScrolling(false);
+      }, RAIL_REVEAL_IDLE_MS) as unknown as number;
+    }
+  }, []);
+
+  const processScrollFrame = useCallback(() => {
+    const node = scrollRef.current;
+    if (!node) return;
+    syncActiveTurn();
+    followBottom.current =
+      node.scrollHeight - node.scrollTop - node.clientHeight < 260;
+    if (autoLoadLock.current) return;
+    const state = windowStateRef.current;
+    const action = shouldAutoLoadOlder({
+      scrollTop: node.scrollTop,
+      hiddenOlder: state.hiddenOlder,
+      hasServerOlder: state.hasServerOlder,
+      loadingOlderHistory: state.loadingOlderHistory,
+      suppressAutoLoad: Date.now() < programmaticScrollUntilRef.current,
+    });
+    if (action === 'window') {
+      autoLoadLock.current = true;
+      captureVisualAnchor();
+      followBottom.current = false;
+      state.loadOlderWindow();
+    } else if (action === 'server' && state.onLoadServerHistory) {
+      autoLoadLock.current = true;
+      captureVisualAnchor();
+      followBottom.current = false;
+      state.onLoadServerHistory();
+    }
+  }, [captureVisualAnchor, syncActiveTurn]);
+
+  const handleScroll = useCallback(() => {
+    pulseRailReveal();
     if (typeof globalThis.requestAnimationFrame !== 'function') {
-      syncActiveTurn();
+      processScrollFrame();
       return;
     }
-    if (activeTurnRaf.current !== null) return;
-    activeTurnRaf.current = globalThis.requestAnimationFrame(() => {
-      activeTurnRaf.current = null;
-      syncActiveTurn();
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = globalThis.requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      processScrollFrame();
     });
-  };
+  }, [processScrollFrame, pulseRailReveal]);
+
+  const handleFrameMouseMove = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
+    const frame = frameRef.current;
+    if (!frame) return;
+    const nearLeftEdge =
+      event.clientX - frame.getBoundingClientRect().left <= RAIL_EDGE_PROXIMITY_PX;
+    setRailEdgeNear((current) => (current === nearLeftEdge ? current : nearLeftEdge));
+  }, []);
+
+  const handleFrameMouseLeave = useCallback(() => {
+    setRailEdgeNear(false);
+  }, []);
 
   useEffect(() => {
     return () => {
       if (
-        activeTurnRaf.current !== null &&
+        scrollRafRef.current !== null &&
         typeof globalThis.cancelAnimationFrame === 'function'
       ) {
-        globalThis.cancelAnimationFrame(activeTurnRaf.current);
+        globalThis.cancelAnimationFrame(scrollRafRef.current);
+      }
+      if (
+        railHideTimerRef.current !== null &&
+        typeof globalThis.clearTimeout === 'function'
+      ) {
+        globalThis.clearTimeout(railHideTimerRef.current);
       }
     };
   }, []);
 
-  const scrollToTurnElement = (turnId: string): boolean => {
+  const scrollToTurnElement = useCallback((turnId: string): boolean => {
     const node = scrollRef.current;
     if (!node) return false;
     const target = Array.from(
@@ -236,20 +291,23 @@ export function Transcript({
     target.scrollIntoView({ block: 'start', behavior: 'smooth' });
     setActiveTurnId(turnId);
     return true;
-  };
+  }, []);
 
-  const jumpToTurn = (turnId: string) => {
-    followBottom.current = false;
-    programmaticScrollUntilRef.current = Date.now() + PROGRAMMATIC_SCROLL_SUPPRESS_MS;
-    if (scrollToTurnElement(turnId)) return;
-    pendingScrollTurnId.current = turnId;
-    const existsInStructure = structure.some((turn) => turn.id === turnId);
-    if (existsInStructure) {
-      window.revealTurn(turnId);
-    } else if (hasServerOlder && !loadingOlderHistory) {
-      onLoadServerHistory?.();
-    }
-  };
+  const jumpToTurn = useCallback(
+    (turnId: string) => {
+      followBottom.current = false;
+      programmaticScrollUntilRef.current = Date.now() + PROGRAMMATIC_SCROLL_SUPPRESS_MS;
+      if (scrollToTurnElement(turnId)) return;
+      pendingScrollTurnId.current = turnId;
+      const existsInStructure = structure.some((turn) => turn.id === turnId);
+      if (existsInStructure) {
+        window.revealTurn(turnId);
+      } else if (hasServerOlder && !loadingOlderHistory) {
+        onLoadServerHistory?.();
+      }
+    },
+    [hasServerOlder, loadingOlderHistory, onLoadServerHistory, scrollToTurnElement, structure, window.revealTurn],
+  );
 
   useEffect(() => {
     if (typeof globalThis.window === 'undefined') return;
@@ -261,37 +319,7 @@ export function Transcript({
     return () => globalThis.window.removeEventListener(MEMORY_TRIM_EVENT, onTrimMemory);
   }, []);
 
-  const eagerMediaIds = new Set(
-    window.rows
-      .filter((_, index) => window.start + index >= window.total - EAGER_MEDIA_ROWS)
-      .map((row) => row.itemId),
-  );
-  const pendingAnchor = useRef<{ itemId: string; top: number } | null>(null);
-
-  const findRow = (itemId: string): HTMLElement | null => {
-    const node = scrollRef.current;
-    if (!node) return null;
-    for (const candidate of node.querySelectorAll<HTMLElement>('[data-transcript-item]')) {
-      if (candidate.dataset.transcriptItem === itemId) return candidate;
-    }
-    return null;
-  };
-
-  const captureVisualAnchor = () => {
-    const node = scrollRef.current;
-    const first = window.rows[0]?.itemId;
-    if (node && first) {
-      const row = findRow(first);
-      if (row) {
-        pendingAnchor.current = {
-          itemId: first,
-          top: row.getBoundingClientRect().top,
-        };
-      }
-    }
-  };
-
-  const loadOlder = () => {
+  const loadOlder = useCallback(() => {
     captureVisualAnchor();
     followBottom.current = false;
     if (window.hiddenOlder > 0) {
@@ -299,16 +327,16 @@ export function Transcript({
     } else if (hasServerOlder && !loadingOlderHistory) {
       onLoadServerHistory?.();
     }
-  };
+  }, [captureVisualAnchor, hasServerOlder, loadingOlderHistory, onLoadServerHistory, window.hiddenOlder, window.loadOlder]);
 
-  const loadAllHistory = () => {
+  const loadAllHistory = useCallback(() => {
     captureVisualAnchor();
     followBottom.current = false;
     window.loadAll();
     if (hasServerOlder && !loadingOlderHistory) {
       onLoadServerHistory?.();
     }
-  };
+  }, [captureVisualAnchor, hasServerOlder, loadingOlderHistory, onLoadServerHistory, window.loadAll]);
 
   const firstRenderedId = window.rows[0]?.itemId ?? null;
 
@@ -328,7 +356,7 @@ export function Transcript({
     const row = findRow(pending.itemId);
     if (!row) return;
     scrollRef.current.scrollTop += row.getBoundingClientRect().top - pending.top;
-  }, [window.start, window.end, window.total, firstRenderedId]);
+  }, [window.start, window.end, window.total, firstRenderedId, findRow, scrollToTurnElement]);
 
   // Opening a session should land on the newest message, and replies that
   // stream in while the reader is already at the bottom keep following it.
@@ -344,10 +372,22 @@ export function Transcript({
     if (followBottom.current) {
       node.scrollTop = node.scrollHeight;
       setActiveTurnId(structure[structure.length - 1]?.id ?? null);
+    } else if (typeof globalThis.requestAnimationFrame === 'function') {
+      if (scrollRafRef.current === null) {
+        scrollRafRef.current = globalThis.requestAnimationFrame(() => {
+          scrollRafRef.current = null;
+          syncActiveTurn();
+        });
+      }
     } else {
-      scheduleSyncActiveTurn();
+      syncActiveTurn();
     }
-  }, [structure, window.hiddenNewer]);
+  }, [structure, window.hiddenNewer, window.latest, syncActiveTurn]);
+
+  const eagerTurnThreshold = useMemo(
+    () => Math.max(0, structure.length - EAGER_MEDIA_TURNS),
+    [structure.length],
+  );
 
   if (structure.length === 0 && approvals.length === 0) {
     return (
@@ -360,42 +400,26 @@ export function Transcript({
   const showOlderBar =
     window.hiddenOlder > 0 || hasServerOlder || loadingOlderHistory;
   const stepCount = Math.min(TRANSCRIPT_PAGE_ROWS, window.hiddenOlder);
+  const lastTurnIndex = structure.length - 1;
 
   return (
-    <div className="transcript-frame">
+    <div
+      ref={frameRef}
+      className="transcript-frame"
+      onMouseMove={handleFrameMouseMove}
+      onMouseLeave={handleFrameMouseLeave}
+    >
       <TurnNavRail
         structure={structure}
         store={store}
         activeTurnId={activeTurnId}
         onJumpToTurn={jumpToTurn}
+        revealed={railScrolling || railEdgeNear}
       />
       <div
         className="transcript-scroll"
         ref={scrollRef}
-        onScroll={() => {
-          const node = scrollRef.current;
-          if (!node) return;
-          scheduleSyncActiveTurn();
-          followBottom.current =
-            node.scrollHeight - node.scrollTop - node.clientHeight < 260;
-          if (autoLoadLock.current) return;
-          const action = shouldAutoLoadOlder({
-            scrollTop: node.scrollTop,
-            hiddenOlder: window.hiddenOlder,
-            hasServerOlder,
-            loadingOlderHistory,
-            suppressAutoLoad: Date.now() < programmaticScrollUntilRef.current,
-          });
-          if (action === 'window') {
-            autoLoadLock.current = true;
-            loadOlder();
-          } else if (action === 'server' && onLoadServerHistory) {
-            autoLoadLock.current = true;
-            captureVisualAnchor();
-            followBottom.current = false;
-            onLoadServerHistory();
-          }
-        }}
+        onScroll={handleScroll}
       >
         <div className="transcript-body">
           {showOlderBar ? (
@@ -441,87 +465,25 @@ export function Transcript({
           ) : null}
 
           {window.turns.map((turn) => (
-            <section
-              className="turn"
-              id={`turn-${turn.id}`}
-              data-turn-id={turn.id}
+            <TurnSection
               key={turn.id}
-            >
-              {(() => {
-                const expanded = showActivity || expandedTurns.has(turn.view.id);
-                const hidden = turn.view.itemIds.filter((itemId) => {
-                  const item = store.getItem(itemId);
-                  return item && isActivityItem(item.type) && !isToolUsageItem(item.type);
-                });
-                const toolCount = turn.view.itemIds.filter((itemId) => {
-                  const item = store.getItem(itemId);
-                  return item && isToolUsageItem(item.type);
-                }).length;
-                if (hidden.length === 0 && toolCount === 0) return null;
-                return (
-                  <div className="turn-activity">
-                    {hidden.length > 0 && !showActivity ? (
-                      <button
-                        type="button"
-                        className="activity-fold"
-                        onClick={() => toggleTurn(turn.view.id)}
-                      >
-                        {t('console.transcript.activityCount', { count: hidden.length })}
-                        <span aria-hidden="true">·</span>
-                        {expanded
-                          ? t('console.transcript.hideActivity')
-                          : t('console.transcript.showActivity')}
-                      </button>
-                    ) : null}
-                    {toolCount > 0 ? (
-                      <button
-                        type="button"
-                        className="activity-fold turn-tools-fold"
-                        aria-pressed={!collapsedTools.has(turn.view.id)}
-                        onClick={() => toggleTools(turn.view.id)}
-                      >
-                        {t('console.transcript.toolCount', { count: toolCount })}
-                        <span aria-hidden="true">·</span>
-                        {collapsedTools.has(turn.view.id)
-                          ? t('console.transcript.showTools')
-                          : t('console.transcript.hideTools')}
-                      </button>
-                    ) : null}
-                  </div>
-                );
-              })()}
-              <div className="turn-items">
-                {turn.itemIds
-                  .filter((itemId) => {
-                    const item = store.getItem(itemId);
-                    if (!item) return true;
-                    if (isToolUsageItem(item.type)) return !collapsedTools.has(turn.view.id);
-                    if (showActivity || expandedTurns.has(turn.view.id)) return true;
-                    return !isActivityItem(item.type);
-                  })
-                  .map((itemId) => (
-                    <TranscriptItem
-                      key={itemId}
-                      id={itemId}
-                      store={store}
-                      onOpenFile={onOpenFile}
-                      onOpenMedia={onOpenMedia}
-                      onOpenSwarm={onOpenSwarm}
-                      eagerMedia={
-                        isLiveTurn(turn.view.status) ||
-                        eagerMediaIds.has(itemId)
-                      }
-                    />
-                  ))}
-              </div>
-              <TurnFooterMeta
-                turn={turn.view}
-                store={store}
-                fallbackUsage={
-                  turn.turnIndex === structure.length - 1 ? latestUsage : null
-                }
-              />
-            </section>
+              sessionId={sessionId}
+              turnId={turn.id}
+              turnView={turn.view}
+              itemIds={turn.itemIds}
+              store={store}
+              showActivity={showActivity}
+              isActivityExpanded={expandedTurns.has(turn.view.id)}
+              isToolsCollapsed={collapsedTools.has(turn.view.id)}
+              isEagerMediaTurn={turn.turnIndex >= eagerTurnThreshold}
+              fallbackUsage={turn.turnIndex === lastTurnIndex ? latestUsage : null}
+              onToggleActivity={toggleTurn}
+              onToggleTools={toggleTools}
+              onOpenFile={onOpenFile}
+              onOpenMedia={onOpenMedia}
+              onOpenSwarm={onOpenSwarm}
+              onForkTurn={onForkTurn}
+            />
           ))}
 
           {approvals.map((approval) => (
@@ -558,26 +520,4 @@ export function Transcript({
       </div>
     </div>
   );
-}
-
-function isActivityItem(type: string): boolean {
-  // Everything that is not an actual user/agent reply is activity: reasoning,
-  // commands, tool calls, diffs, images produced by tools, plan updates, ...
-  return type !== 'userMessage' && type !== 'agentMessage';
-}
-
-function isToolUsageItem(type: string): boolean {
-  const normalized = type.toLowerCase().replace(/[_\s-]/g, '');
-  return (
-    normalized === 'functioncall' ||
-    normalized === 'customtoolcall' ||
-    normalized === 'websearchcall' ||
-    normalized === 'websearch' ||
-    normalized === 'toolsearchcall' ||
-    normalized === 'functioncalloutput' ||
-    normalized === 'customtoolcalloutput' ||
-    normalized === 'toolsearchoutput' ||
-    normalized === 'commandexecution' ||
-    normalized === 'mcptoolcall'
-  );
-}
+});

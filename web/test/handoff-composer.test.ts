@@ -64,11 +64,14 @@ test('HandoffProviderSelector, HandoffNoticeBanner, and TurnLinkChainBar render 
     createElement(HandoffProviderSelector, {
       currentProvider: 'codex',
       targetProvider: 'agy',
+      defaultOpen: true,
       onSelectTarget: () => {},
     }),
   );
   assert.match(selectorHtml, /composer-chip--provider/);
   assert.match(selectorHtml, /is-handoff-armed/);
+  assert.match(selectorHtml, /data-testid="handoff-provider-trigger"/);
+  assert.match(selectorHtml, /data-testid="handoff-provider-menu"/);
   assert.match(selectorHtml, /data-handoff-option="codex"/);
   assert.match(selectorHtml, /data-handoff-option="agy"[^>]*data-handoff-active="true"/);
   assert.match(selectorHtml, /data-handoff-option="claude-code"/);
@@ -196,9 +199,9 @@ test('Composer integrates per-turn Agent handoff selector while staying <= 650 l
     }),
   );
   assert.match(html, /data-testid="handoff-provider-selector"/);
+  assert.match(html, /data-testid="handoff-provider-trigger"/);
   assert.match(html, /composer-chip--provider/);
-  assert.match(html, /data-handoff-option="agy"/);
-  assert.match(html, /data-handoff-option="claude-code"/);
+  assert.match(html, /aria-controls="composer-handoff-provider-menu"/);
 });
 
 test('DraftSessionView exposes unified composer tools, stays <= 650 lines, and preserves AGY/Claude options', () => {

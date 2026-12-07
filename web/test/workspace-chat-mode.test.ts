@@ -458,8 +458,9 @@ test('WorkspaceSessionTabBar renders workspace-scoped tabs, empty state, and sea
   assert.match(html, /agent-badge--agy[^>]*>AGY</);
   assert.match(html, /workspace-history__open-tag[^>]*>已打开</);
   assert.match(html, /aria-label="在当前工作区新建对话"/);
-  assert.match(html, /aria-label="分屏查看当前对话"/);
-  assert.match(html, /aria-label="打开服务预览"/);
+  assert.doesNotMatch(html, /aria-label="分屏查看当前对话"/);
+  assert.doesNotMatch(html, /aria-label="打开终端"/);
+  assert.doesNotMatch(html, /aria-label="打开服务预览"/);
 
   // Empty tab strip renders concise empty hint + quick New Chat button
   const emptyHtml = renderToStaticMarkup(

@@ -292,9 +292,9 @@ test('SessionUsageMetrics displays output tokens, generation speed, and duration
   const html = renderToStaticMarkup(
     createElement(SessionUsageMetrics, { usage: parsed }),
   );
-  assert.match(html, /Context 164,554 \/ 272,000/);
+  assert.match(html, /Context 165K \/ 272K/);
   assert.match(html, /7 steps/);
-  assert.match(html, /Out 1,240 tok/);
+  assert.match(html, /Last out 1\.2K/);
   assert.match(html, /58\.4 tok\/s/);
   assert.match(html, /12\.3s/);
 

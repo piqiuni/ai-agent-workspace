@@ -71,7 +71,8 @@ test('the Codex usage bar renders context, steps and threshold classes', () => {
   const normal = renderToStaticMarkup(
     createElement(SessionUsageMetrics, { usage: usage() }),
   );
-  assert.match(normal, /Context 42,000 \/ 1,048,576/);
+  assert.match(normal, /Context 42K \/ 1M/);
+  assert.match(normal, /title="Context 42,000 \/ 1,048,576"/);
   assert.match(normal, /7 steps/);
   assert.doesNotMatch(normal, /acp-usage__context--/);
 
@@ -79,7 +80,7 @@ test('the Codex usage bar renders context, steps and threshold classes', () => {
     createElement(SessionUsageMetrics, { usage: usage({ used: 310_000 }) }),
   );
   assert.match(warning, /acp-usage__context--warn/);
-  assert.match(warning, /Context 310,000 \/ 1,048,576/);
+  assert.match(warning, /Context 310K \/ 1M/);
 
   const hot = renderToStaticMarkup(
     createElement(SessionUsageMetrics, { usage: usage({ used: 410_000, steps: 21 }) }),

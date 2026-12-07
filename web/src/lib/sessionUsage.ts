@@ -1,6 +1,6 @@
 import type { AcpUsage } from './api';
-import { asRecord, readNumber, readString } from './format';
-import type { TurnView } from './transcriptStore';
+import { asRecord, normalizeTimestamp, readNumber, readString } from './format';
+import type { TranscriptStore, TurnView } from './transcriptStore';
 
 function positiveNumber(value: number | null | undefined): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
@@ -29,7 +29,116 @@ export function formatCacheHitRate(rate: number | null | undefined): string | nu
   if (typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0 || rate > 100) {
     return null;
   }
-  return rate >= 100 ? '100' : rate.toFixed(1);
+  if (rate >= 100) return '100';
+  return Number.isInteger(rate) ? String(rate) : rate.toFixed(1);
+}
+
+export function formatCompactTokens(value: number | null | undefined): string | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  const rounded = Math.round(value);
+  if (rounded < 1_000) return String(rounded);
+  if (rounded < 100_000) {
+    return `${(rounded / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+  }
+  if (rounded < 1_000_000) {
+    return `${Math.round(rounded / 1_000)}K`;
+  }
+  return `${(rounded / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+}
+
+export function computeContextRatio(
+  used: number | null | undefined,
+  size: number | null | undefined,
+): number | null {
+  const validSize = positiveNumber(size);
+  const validUsed = nonNegativeNumber(used);
+  if (validSize === null || validUsed === null) return null;
+  return Math.max(0, Math.min(100, Math.round((validUsed / validSize) * 100)));
+}
+
+export function formatTurnClockTime(timestamp: number | null | undefined): string | null {
+  const normalized = normalizeTimestamp(timestamp);
+  if (normalized === null) return null;
+  const date = new Date(normalized);
+  if (Number.isNaN(date.getTime())) return null;
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  return `${hours}:${minutes}`;
+}
+
+function readTimestampCandidate(value: unknown): number | null {
+  if (typeof value === 'number') return normalizeTimestamp(value);
+  if (typeof value === 'string' && value.trim()) {
+    const numeric = Number(value);
+    if (Number.isFinite(numeric) && numeric > 0) return normalizeTimestamp(numeric);
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return null;
+}
+
+const TIMESTAMP_KEYS = [
+  'completedAt',
+  'completed_at',
+  'timestamp',
+  'createdAt',
+  'created_at',
+  'updatedAt',
+  'updated_at',
+  'startedAt',
+  'started_at',
+  'ts',
+  'time',
+] as const;
+
+export interface TurnTimingSummary {
+  startedAt: number | null;
+  completedAt: number | null;
+  durationMs: number | null;
+}
+
+export function resolveTurnTiming(
+  turn: Pick<TurnView, 'startedAt' | 'completedAt' | 'durationMs' | 'itemIds'>,
+  store: Pick<TranscriptStore, 'getItem'>,
+  fallbackUsage?: AcpUsage | null,
+): TurnTimingSummary {
+  let startedAt = normalizeTimestamp(turn.startedAt);
+  let completedAt = normalizeTimestamp(turn.completedAt);
+
+  if (startedAt === null || completedAt === null) {
+    let earliest: number | null = startedAt;
+    let latest: number | null = completedAt;
+    for (const itemId of turn.itemIds) {
+      const item = store.getItem(itemId);
+      const raw = asRecord(item?.raw);
+      if (!raw) continue;
+      for (const key of TIMESTAMP_KEYS) {
+        const ts = readTimestampCandidate(raw[key]);
+        if (ts === null) continue;
+        if (earliest === null || ts < earliest) earliest = ts;
+        if (latest === null || ts > latest) latest = ts;
+      }
+    }
+    if (startedAt === null) startedAt = earliest;
+    if (completedAt === null) completedAt = latest;
+  }
+
+  let durationMs = positiveNumber(turn.durationMs);
+  if (durationMs === null && startedAt !== null && completedAt !== null && completedAt > startedAt) {
+    durationMs = completedAt - startedAt;
+  }
+  if (durationMs === null) {
+    durationMs = positiveNumber(fallbackUsage?.lastDurationMs);
+  }
+  if (completedAt === null && startedAt !== null) {
+    completedAt = durationMs !== null ? startedAt + durationMs : startedAt;
+  }
+
+  return {
+    startedAt,
+    completedAt,
+    durationMs: durationMs !== null ? Math.round(durationMs) : null,
+  };
 }
 
 /** Shared reader for ACP `usage` events and Codex rollout usage projections. */

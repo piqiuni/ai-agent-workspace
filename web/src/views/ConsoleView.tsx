@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { X } from 'lucide-react';
 import { api, type Host, type ProviderId, type SessionStatus, type User, type Workspace } from '../lib/api';
 import { TranscriptStore } from '../lib/transcriptStore';
@@ -548,6 +548,18 @@ export function ConsoleView({
       .slice(0, 5);
   }, [visibleHosts, sessionsByHost]);
 
+  const handleForkCurrentSession = useCallback(() => {
+    if (!selectedHostId || !session) return;
+    setForkDialog({
+      kind: 'create',
+      hostId: selectedHostId,
+      source: {
+        ...session, provider, hostId: selectedHostId,
+        nativeId: selectedAgyId ?? session.nativeId ?? selectedSessionId ?? undefined,
+      },
+    });
+  }, [provider, selectedAgyId, selectedHostId, selectedSessionId, session, setForkDialog]);
+
   const consoleMainProps = {
     activeTab, activeTabKind, currentService, hosts, visibleHosts,
     hostsLoading, hostsLoadError, loadHosts, localSetupBusy, setUpLocalHost,
@@ -571,6 +583,7 @@ export function ConsoleView({
     draftSession: draft.draftSession, workspaces: allManagedWorkspaces,
     onChangeDraft: draft.setDraftSession, onDraftSessionCreated: draft.handleDraftCreated,
     onOpenHostTerminal: (host: Host) => { draft.clearDraftSession(); openHostTerminal(host); },
+    onForkConversation: handleForkCurrentSession,
     onSessionRechecked: (hostId: string, refreshed: NonNullable<typeof session>) => {
       setSession((current) => (current?.id === refreshed.id ? { ...current, ...refreshed } : current));
       patchSessionSummary(hostId, refreshed.id, refreshed);
@@ -645,17 +658,7 @@ export function ConsoleView({
             selectedHostId={selectedHostId} selectedSessionId={selectedSessionId}
             forkId={selectedForkOrigin?.id ?? null} showActivity={showActivity}
             onForkDetails={(forkId) => setForkDialog({ kind: 'details', forkId })}
-            onForkConversation={() => {
-              if (!selectedHostId || !session) return;
-              setForkDialog({
-                kind: 'create',
-                hostId: selectedHostId,
-                source: {
-                  ...session, provider, hostId: selectedHostId,
-                  nativeId: selectedAgyId ?? session.nativeId ?? selectedSessionId ?? undefined,
-                },
-              });
-            }}
+            onForkConversation={handleForkCurrentSession}
             onOpenServices={() => setServicesOpen(true)}
             onToggleActivity={() => setShowActivity((current) => !current)}
           />

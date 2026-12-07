@@ -1,18 +1,29 @@
-/* Wave 13 (Issue 145): Floating left-edge Turn Navigation Rail.
-   Uses theme.css semantic variables exclusively (zero literal colors,
-   zero static color/background transitions for instant theme switching). */
+/* Wave 13 + Issue 167: Floating left-edge Turn Navigation Rail with sliding
+   20-tick window and dynamic hide/reveal. Uses theme.css semantic variables
+   exclusively (zero literal colors, zero static color/background transitions). */
 
 .turn-nav-rail {
   position: absolute;
-  left: 10px;
+  left: 6px;
   top: 50%;
-  transform: translateY(-50%);
+  transform: translateY(-50%) translateX(-2px);
   z-index: 6;
   display: flex;
   align-items: center;
-  max-height: min(68%, 460px);
-  padding: 6px 0;
+  max-height: 46%;
+  padding: 10px 10px 10px 4px;
   pointer-events: auto;
+  opacity: 0.16;
+  transition:
+    opacity 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.turn-nav-rail.is-visible,
+.turn-nav-rail:hover,
+.turn-nav-rail:focus-within {
+  opacity: 1;
+  transform: translateY(-50%) translateX(0);
 }
 
 .turn-nav-rail__list {
@@ -21,14 +32,65 @@
   align-items: flex-start;
   gap: 2px;
   max-height: 100%;
-  overflow-y: auto;
-  overflow-x: visible;
-  scrollbar-width: none;
-  padding: 4px 8px 4px 2px;
+  overflow: hidden;
+  padding: 4px 6px 4px 2px;
 }
 
-.turn-nav-rail__list::-webkit-scrollbar {
-  display: none;
+.turn-nav-rail__list.has-before {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    currentColor 16%,
+    currentColor 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    currentColor 16%,
+    currentColor 100%
+  );
+}
+
+.turn-nav-rail__list.has-after {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    currentColor 0%,
+    currentColor 84%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    currentColor 0%,
+    currentColor 84%,
+    transparent 100%
+  );
+}
+
+.turn-nav-rail__list.has-before.has-after {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    currentColor 16%,
+    currentColor 84%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    currentColor 16%,
+    currentColor 84%,
+    transparent 100%
+  );
+}
+
+.turn-nav-rail__edge-hint {
+  display: block;
+  width: 6px;
+  height: 2px;
+  margin: 1px 0;
+  border-radius: var(--radius-pill);
+  background: var(--turn-rail-tick);
+  opacity: 0.65;
 }
 
 .turn-nav-rail__tick-btn {
@@ -36,7 +98,7 @@
   align-items: center;
   justify-content: flex-start;
   width: 30px;
-  height: 11px;
+  height: 10px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -72,7 +134,7 @@
 
 .turn-nav-rail__preview {
   position: absolute;
-  left: calc(100% + 6px);
+  left: calc(100% + 4px);
   transform: translateY(-50%);
   width: 248px;
   max-width: min(260px, 40vw);
@@ -125,6 +187,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .turn-nav-rail,
   .turn-nav-rail__tick {
     transition: none;
   }
