@@ -305,12 +305,10 @@
 
 /* 4. NodesRemoteView CPU/GPU multi-line full-model wrap & honest no-GPU state */
 .nodes-metric .nodes-metric__detail.nodes-metric__detail--wrap {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  display: block;
   white-space: normal;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
+  text-overflow: clip;
   overflow-wrap: anywhere;
   line-height: 1.35;
 }

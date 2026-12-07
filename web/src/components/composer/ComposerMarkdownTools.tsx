@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { Code2 } from 'lucide-react';
 import { useT } from '../../i18n/store';
+import { IconButton } from '../ui';
 import { shouldSendComposerMessage, type SendKeyMode } from '../../lib/shortcuts';
 import {
   applyCodeBlockFormat,
@@ -206,17 +207,15 @@ export function ComposerCodeBlockButton({
   const { t } = useT();
   const label = t('composer.markdown.insertCodeBlock');
   return (
-    <button
-      type="button"
-      className="composer-chip composer-chip--markdown"
-      aria-label={label}
+    <IconButton
+      icon={Code2}
+      iconSize={15}
+      label={label}
       title={t('composer.markdown.insertCodeBlockTitle')}
+      className="composer-chip--markdown"
       disabled={disabled}
       data-testid="composer-insert-codeblock"
       onClick={onClick}
-    >
-      <Code2 size={12} aria-hidden="true" />
-      <span className="composer-chip-label">{'</>'}</span>
-    </button>
+    />
   );
 }

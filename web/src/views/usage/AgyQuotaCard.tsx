@@ -136,16 +136,22 @@ export function AgyGroupQuotaCard({
       data-quota-provider="agy"
       data-quota-limit-id={quota.limitId}
     >
-      <div className="usage-quota-card__head">
-        <div className="usage-quota-card__title-wrap">
+      <div className="usage-quota-card__head usage-quota-card__head--agy">
+        <div className="usage-quota-card__title-row">
           <span className="usage-quota-card__title">
             <span className={providerBadgeClass('agy')}>Antigravity</span>
             <span className="usage-quota-card__group-name">{groupName}</span>
           </span>
-          <span className="usage-quota-card__host">{quota.hostName}</span>
         </div>
-        <div className="usage-quota-card__badges">
-          <span className="canvas-chip canvas-chip--accent">{t('usage.quota.sourceAgyCli')}</span>
+        <div className="usage-quota-card__meta-row">
+          <span className="usage-quota-card__host" title={quota.hostName}>
+            {quota.hostName}
+          </span>
+          <div className="usage-quota-card__badges">
+            <span className="canvas-chip canvas-chip--accent">
+              {t('usage.quota.sourceAgyCli')}
+            </span>
+          </div>
         </div>
       </div>
 
