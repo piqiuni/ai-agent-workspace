@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,7 +10,7 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "provider-accounts-test-")
 process.env.CODEX_HUB_DATA_DIR = tmpRoot;
 
 const { createSessionToken, hashPassword } = await import("../src/auth.js");
-const { createUser } = await import("../src/db/users.js");
+const { createUser, findUserByName } = await import("../src/db/users.js");
 const {
   deleteAgyAccount,
   listAgyAccounts,
@@ -356,12 +357,16 @@ test("#193 autoSwitchDaemon evaluates threshold, selects best healthy candidate,
   assert.equal(webhooksSent[0]?.payload.to, "beta@example.com");
 
   // Spin up Express HTTP router and strictly verify zero secrets leak!
-  const user = createUser({
-    id: "acct-user",
-    username: "acct-admin",
-    passwordHash: hashPassword("secret"),
-    role: "admin",
-  });
+  const uniq = crypto.randomUUID().slice(0, 8);
+  const uname = `acct-admin-${uniq}`;
+  const user =
+    findUserByName(uname) ??
+    createUser({
+      id: `acct-user-${uniq}`,
+      username: uname,
+      passwordHash: hashPassword("secret"),
+      role: "admin",
+    });
   const sessionToken = createSessionToken(user.id);
   const app = express();
   app.use((req, _res, next) => {
