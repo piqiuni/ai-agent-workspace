@@ -268,6 +268,7 @@ export const usage = {
   'usage.speed.panelSubtitle': 'Real-time concurrency and TPS across Codex, Claude Code, and AGY on all hosts',
   'usage.speed.pillIdle': '0 active · Idle',
   'usage.speed.pillActive': '{count} active · {tps} tok/s',
+  'usage.speed.pillGenerating': '{count} active · Generating',
   'usage.speed.standbyChip': '0 active · Standby',
   'usage.speed.concurrencyLabel': 'Live Concurrency',
   'usage.speed.concurrencyChip': '{count} active',

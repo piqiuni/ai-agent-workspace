@@ -3,6 +3,7 @@ import readline from "node:readline";
 import { WebSocket } from "ws";
 import { classifyWebSocketFailure } from "../webSocketFailure.js";
 import { wrapSshRemoteCommandArgs } from "./remotePathBootstrap.js";
+import { prepareWindowsSpawn } from "../providers/windowsShim.js";
 
 export interface Notification {
   method: string;
@@ -165,11 +166,13 @@ export class StdioTransport extends BaseTransport {
 
   constructor(spec: ProcessSpec) {
     super();
-    const spawnArgs = wrapSshRemoteCommandArgs(spec.command, spec.args);
-    this.child = spawn(spec.command, spawnArgs, {
+    const wrappedArgs = wrapSshRemoteCommandArgs(spec.command, spec.args);
+    const spawnSpec = prepareWindowsSpawn(spec.command, wrappedArgs);
+    this.child = spawn(spawnSpec.command, spawnSpec.args, {
       stdio: ["pipe", "pipe", "pipe"],
       env: { ...process.env, ...(spec.env ?? {}) },
       cwd: spec.cwd,
+      shell: spawnSpec.shell,
       windowsHide: true,
     });
     this.decoder = readline.createInterface({ input: this.child.stdout });

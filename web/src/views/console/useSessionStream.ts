@@ -23,7 +23,9 @@ import {
   readAgySwarmUpdateEvent,
 } from '../../lib/agySwarmModel';
 import { asRecord, normalizeTimestamp, readString } from '../../lib/format';
+import { dispatchSendActivity } from '../../lib/optimisticSend';
 import { readUsage } from '../../lib/sessionUsage';
+import { markUsageDirty } from '../usage/usageAutoSync';
 import {
   connectAgyStream,
   connectSessionStream,
@@ -475,6 +477,10 @@ export function useSessionStream({
             current ? { ...current, status: status.status } : current,
           );
           patchSessionStatus(hostId, sessionId, status.status);
+          if (status.status !== 'running') {
+            markUsageDirty();
+            dispatchSendActivity(false, hostId, sessionId);
+          }
           if (status.status === 'running') {
             const runningTurn = lastRunningTurnView(store.getStructure());
             setRunningStarts(

@@ -1,7 +1,8 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ChevronRight, Copy, Terminal } from 'lucide-react';
+import { AlertTriangle, Check, ChevronRight, Copy, Pencil, Terminal } from 'lucide-react';
 import type { ApprovalDecision, ApprovalEvent, Item, MediaRef } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
+import { dispatchEditUserMessage } from './composer/ComposerMarkdownTools';
 import {
   asRecord,
   clampText,
@@ -143,6 +144,25 @@ function UserMessage({
   eagerMedia?: boolean;
 }) {
   const { t } = useT();
+  const [copied, setCopied] = useState(false);
+  const messageText = item.text ?? '';
+
+  const copyMessage = async () => {
+    if (!messageText) return;
+    try {
+      await desktopBridge.copyText(messageText);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  const editMessage = () => {
+    if (!messageText) return;
+    dispatchEditUserMessage({ text: messageText, itemId: item.id });
+  };
+
   return (
     <div className="item-row item-row--user">
       <div className="user-message">
@@ -159,6 +179,32 @@ function UserMessage({
             eager={eagerMedia}
           />
         </div>
+        {messageText ? (
+          <div className="user-message__actions">
+            <button
+              type="button"
+              className={`user-message__action-btn${copied ? ' is-copied' : ''}`}
+              aria-label={copied ? t('console.item.copiedMessage') : t('console.item.copyMessage')}
+              title={copied ? t('console.item.copiedMessage') : t('console.item.copyMessage')}
+              data-testid="user-msg-copy"
+              onClick={() => void copyMessage()}
+            >
+              {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+              <span>{copied ? t('console.item.copiedMessage') : t('console.item.copyMessage')}</span>
+            </button>
+            <button
+              type="button"
+              className="user-message__action-btn"
+              aria-label={t('console.item.editMessage')}
+              title={t('console.item.editMessage')}
+              data-testid="user-msg-edit"
+              onClick={editMessage}
+            >
+              <Pencil size={12} aria-hidden="true" />
+              <span>{t('console.item.editMessage')}</span>
+            </button>
+          </div>
+        ) : null}
       </div>
     </div>
   );

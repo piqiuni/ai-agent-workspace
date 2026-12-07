@@ -2,6 +2,10 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { ensureDataDir, env } from "./env.js";
+import {
+  prepareWindowsSpawn,
+  resolveWindowsNativeExecutable,
+} from "./providers/windowsShim.js";
 
 const VERSION_TOKEN = /\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?/g;
 const VERSION_GROUP = "(\\d+\\.\\d+\\.\\d+(?:[-+][0-9A-Za-z.+-]+)?)";
@@ -148,7 +152,9 @@ export function resolveGatewayCodexBinary(
   if (!trimmed) return null;
   const explicitPath =
     path.isAbsolute(trimmed) || trimmed.includes("/") || trimmed.includes("\\");
-  if (process.platform === "win32" && explicitPath && !/\.(exe|com)$/i.test(trimmed)) return null;
+  if (process.platform === "win32" && explicitPath && !/\.(exe|com)$/i.test(trimmed)) {
+    return resolveWindowsNativeExecutable(trimmed);
+  }
   const directories = explicitPath
     ? [path.dirname(trimmed)]
     : (process.env.PATH || "").split(path.delimiter).filter(Boolean);
@@ -167,6 +173,10 @@ export function resolveGatewayCodexBinary(
       if (isRunnableFile(candidate)) return candidate;
     }
   }
+  if (process.platform === "win32" && !explicitPath) {
+    const unwrapped = resolveWindowsNativeExecutable(trimmed);
+    if (unwrapped) return unwrapped;
+  }
   return null;
 }
 
@@ -179,8 +189,9 @@ export function probeGatewayCodexVersion(binary: string): CodexVersionProbeResul
   if (!resolved) {
     return { ok: false, version: null, error: "Gateway Codex CLI was not found" };
   }
-  const result = spawnSync(resolved, ["--version"], {
-    shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(resolved),
+  const spec = prepareWindowsSpawn(resolved, ["--version"]);
+  const result = spawnSync(spec.command, spec.args, {
+    shell: spec.shell,
     timeout: 5_000,
     encoding: "utf8",
     windowsHide: true,

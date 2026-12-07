@@ -10,6 +10,7 @@ import type { Notification } from "../../rpc/transport.js";
 import type { HostEvent } from "../../rpc/host-connection.js";
 import { terminalTurnFailureFromNotification } from "../../turnEvents.js";
 import { recordSpeedEvent } from "../../usage/speedTracker.js";
+import { notifySessionUsageChanged } from "../../usage/sync.js";
 
 export type ObservedForwarder = (
   userId: string,
@@ -77,22 +78,55 @@ export function terminalTurnStatus(method: string, params: Record<string, unknow
   return String(turn?.status ?? params.status ?? "completed").toLowerCase() || "completed";
 }
 
+function collectStringsFromContent(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (!Array.isArray(value)) return "";
+  let out = "";
+  for (const item of value) {
+    if (typeof item === "string") out += item;
+    else if (item && typeof item === "object") {
+      const rec = item as Record<string, unknown>;
+      if (typeof rec.text === "string") out += rec.text;
+      else if (typeof rec.thinking === "string") out += rec.thinking;
+      else if (typeof rec.delta === "string") out += rec.delta;
+    }
+  }
+  return out;
+}
+
 function extractDeltaText(method: string, params: Record<string, unknown>): string {
   if (typeof params.delta === "string") return params.delta;
+  if (params.delta && typeof params.delta === "object") {
+    const d = params.delta as Record<string, unknown>;
+    if (typeof d.text === "string") return d.text;
+    if (typeof d.thinking === "string") return d.thinking;
+  }
+  if (typeof params.thinking === "string") return params.thinking;
   if (typeof params.text === "string" && /delta/i.test(method)) return params.text;
+  const contentText = collectStringsFromContent(params.content);
+  if (contentText && /delta/i.test(method)) return contentText;
   const msg = params.msg as Record<string, unknown> | undefined;
-  return msg && typeof msg.delta === "string" ? msg.delta : "";
+  if (msg) {
+    if (typeof msg.delta === "string") return msg.delta;
+    if (typeof msg.thinking === "string") return msg.thinking;
+    if (typeof msg.text === "string" && /delta/i.test(String(msg.type ?? method))) return msg.text;
+  }
+  return "";
 }
 
 function extractTokenUsage(
   params: Record<string, unknown>,
 ): { outputTokens: number | null; totalTokens: number | null } | null {
+  const tokenUsage = params.tokenUsage as Record<string, unknown> | undefined;
+  const info = params.info as Record<string, unknown> | undefined;
   const usage =
-    (params.tokenUsage as Record<string, unknown> | undefined) ??
+    (tokenUsage?.total && typeof tokenUsage.total === "object"
+      ? (tokenUsage.total as Record<string, unknown>)
+      : undefined) ??
+    tokenUsage ??
     (params.total_token_usage as Record<string, unknown> | undefined) ??
-    ((params.info as Record<string, unknown> | undefined)?.total_token_usage as
-      | Record<string, unknown>
-      | undefined);
+    (info?.total_token_usage as Record<string, unknown> | undefined) ??
+    (params.usage as Record<string, unknown> | undefined);
   if (!usage || typeof usage !== "object") return null;
   const outputRaw = usage.outputTokens ?? usage.output_tokens;
   const totalRaw = usage.totalTokens ?? usage.total_tokens;
@@ -185,6 +219,12 @@ export function recordEphemeralNotificationMetrics(options: {
   if (isTerminalTurnNotification(method)) {
     options.onSpeedStopped?.();
     recordSpeedEvent({ ...speedBase, active: false });
+    notifySessionUsageChanged({
+      userId,
+      hostId: host.id,
+      provider: "codex",
+      sessionId: threadId,
+    });
     return;
   }
   const delta = extractDeltaText(method, params);

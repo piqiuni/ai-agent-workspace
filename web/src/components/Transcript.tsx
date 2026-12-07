@@ -20,6 +20,8 @@ import {
 } from './TurnNavRail';
 import { EmptyState, Spinner } from './ui';
 import { useT } from '../i18n/store';
+import { OptimisticSendSection } from './composer/OptimisticSendCard';
+import { useOptimisticSends } from '../lib/optimisticSend';
 import { DEFAULT_TRANSCRIPT_TURN_WINDOW, MEMORY_TRIM_EVENT } from '../lib/transcriptWindow';
 import { useTranscriptWindow } from '../views/console/useTranscriptWindow';
 
@@ -45,6 +47,7 @@ export function shouldAutoLoadOlder(options: {
 }
 
 export interface TranscriptProps {
+  hostId?: string | null;
   sessionId?: string | null;
   structure: TurnView[];
   store: TranscriptStore;
@@ -63,6 +66,7 @@ export interface TranscriptProps {
 }
 
 export const Transcript = memo(function Transcript({
+  hostId = null,
   sessionId = null,
   structure,
   store,
@@ -80,6 +84,7 @@ export const Transcript = memo(function Transcript({
   onLoadServerHistory,
 }: TranscriptProps) {
   const { t } = useT();
+  const optimisticSends = useOptimisticSends(hostId, sessionId);
   const [expandedTurns, setExpandedTurns] = useState<Set<string>>(() => new Set());
   const [collapsedTools, setCollapsedTools] = useState<Set<string>>(() => new Set());
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
@@ -363,13 +368,13 @@ export const Transcript = memo(function Transcript({
   useEffect(() => {
     const node = scrollRef.current;
     if (!node) return;
-    if (structure.length === 0) {
+    if (structure.length === 0 && optimisticSends.length === 0) {
       followBottom.current = true;
       setActiveTurnId(null);
       return;
     }
     if (window.hiddenNewer > 0 && followBottom.current) window.latest();
-    if (followBottom.current) {
+    if (followBottom.current || optimisticSends.length > 0) {
       node.scrollTop = node.scrollHeight;
       setActiveTurnId(structure[structure.length - 1]?.id ?? null);
     } else if (typeof globalThis.requestAnimationFrame === 'function') {
@@ -382,14 +387,14 @@ export const Transcript = memo(function Transcript({
     } else {
       syncActiveTurn();
     }
-  }, [structure, window.hiddenNewer, window.latest, syncActiveTurn]);
+  }, [structure, optimisticSends.length, window.hiddenNewer, window.latest, syncActiveTurn]);
 
   const eagerTurnThreshold = useMemo(
     () => Math.max(0, structure.length - EAGER_MEDIA_TURNS),
     [structure.length],
   );
 
-  if (structure.length === 0 && approvals.length === 0) {
+  if (structure.length === 0 && approvals.length === 0 && optimisticSends.length === 0) {
     return (
       <div className="transcript-empty">
         <EmptyState>{t('console.transcript.empty')}</EmptyState>
@@ -494,6 +499,13 @@ export const Transcript = memo(function Transcript({
               onDecision={(decision) => onApprovalDecision(approval, decision)}
             />
           ))}
+          <OptimisticSendSection
+            hostId={hostId}
+            sessionId={sessionId}
+            structure={structure}
+            store={store}
+            onOpenFile={onOpenFile}
+          />
           {window.hiddenNewer > 0 ? (
             <div className="transcript-window-bar transcript-window-bar--newer">
               <button

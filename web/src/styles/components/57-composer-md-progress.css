@@ -1,0 +1,117 @@
+/* Issue 179: Composer Markdown shortcut toolbar button, instant optimistic send progress card, and user message copy/edit actions */
+
+.composer-chip--markdown {
+  gap: 4px;
+}
+
+.optimistic-send-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.optimistic-send-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.user-message--optimistic {
+  opacity: 0.92;
+}
+
+.optimistic-progress-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  padding: 7px 12px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text-soft);
+  font-size: 12.5px;
+  line-height: 1.4;
+  box-shadow: var(--shadow-bubble);
+}
+
+.optimistic-progress-spinner {
+  flex-shrink: 0;
+  color: var(--accent);
+  animation: optimistic-send-spin 0.9s linear infinite;
+}
+
+.optimistic-progress-label {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.optimistic-progress-dot {
+  color: var(--muted);
+}
+
+.optimistic-progress-elapsed {
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+@keyframes optimistic-send-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.user-message {
+  position: relative;
+}
+
+.user-message__actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 6px;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.item-row--user:hover .user-message__actions,
+.item-row--user:focus-within .user-message__actions {
+  opacity: 1;
+}
+
+.user-message__action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.user-message__action-btn:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+}
+
+.user-message__action-btn.is-copied {
+  color: var(--ok-text);
+  border-color: var(--ok-border);
+}
+
+@media (hover: none) {
+  .user-message__actions {
+    opacity: 0.9;
+  }
+}

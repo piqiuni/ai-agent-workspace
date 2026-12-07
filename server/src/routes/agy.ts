@@ -46,6 +46,7 @@ import {
   sendLocalAgyResumeMessage,
 } from "../providers/agy/localResume.js";
 import { recordSpeedEvent } from "../usage/speedTracker.js";
+import { notifySessionUsageChanged } from "../usage/sync.js";
 import { captureTurnCheckpointSafe, checkpointLabelFromText } from "../git/checkpoints.js";
 
 export const agyRouter = express.Router();
@@ -549,6 +550,7 @@ agyRouter.post(
         cid,
       );
       recordSpeedEvent({ userId: context.userId, hostId: context.host.id, hostName: context.host.config.name, provider: "agy", sessionId: `agy:${bareId}`, active: false });
+      void notifySessionUsageChanged({ userId: context.userId, hostId: context.host.id, provider: "agy", sessionId: `agy:${bareId}` });
       res.json(result);
     } catch (error) {
       res.status(502).json({ error: (error as Error).message });

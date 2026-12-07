@@ -10,7 +10,9 @@ import {
   setLocalAgyHubTurnActive,
 } from "../../sessions/localAgySessions.js";
 import { recordSpeedEvent } from "../../usage/speedTracker.js";
+import { notifySessionUsageChanged } from "../../usage/sync.js";
 import { terminateProcessTree } from "../processTree.js";
+import { prepareWindowsSpawn } from "../windowsShim.js";
 
 const SAFE_CONV_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,127}$/;
 const SAFE_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
@@ -157,7 +159,13 @@ export function buildLocalAgyResumeCommand(
     }
   }
 
-  const shell = process.platform === "win32" && /\.(cmd|bat)$/i.test(binary);
+  const shimProbe =
+    process.platform === "win32" && /\.(cmd|bat|ps1)$/i.test(binary)
+      ? prepareWindowsSpawn(binary, [])
+      : null;
+  const shell = shimProbe
+    ? shimProbe.shell
+    : process.platform === "win32" && /\.(cmd|bat)$/i.test(binary);
   const prompt = typeof options.prompt === "string" ? options.prompt.trim() : "";
   const canPassInlineArg =
     prompt.length > 0 &&
@@ -179,7 +187,14 @@ export function buildLocalAgyResumeCommand(
       : null;
   }
 
-  return { command: binary, args, cwd, shell, deliveryMode, stdinPayload };
+  return {
+    command: shimProbe ? shimProbe.command : binary,
+    args: shimProbe ? [...shimProbe.args, ...args] : args,
+    cwd,
+    shell,
+    deliveryMode,
+    stdinPayload,
+  };
 }
 
 export type LocalAgySpawnFn = (
@@ -218,27 +233,84 @@ export interface SendLocalAgyResumeResult {
   pid: number | null;
 }
 
-function estimateStreamJsonDeltaTokens(rawLine: string): number {
+function extractNestedText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.map((item) => extractNestedText(item)).join("");
+  if (!value || typeof value !== "object") return "";
+  const rec = value as Record<string, unknown>;
+  if (typeof rec.text === "string") return rec.text;
+  if (typeof rec.thinking === "string") return rec.thinking;
+  if (typeof rec.text_delta === "string") return rec.text_delta;
+  if (typeof rec.thinking_delta === "string") return rec.thinking_delta;
+  if (typeof rec.delta === "string") return rec.delta;
+  if (rec.delta && typeof rec.delta === "object") return extractNestedText(rec.delta);
+  if (rec.content !== undefined) return extractNestedText(rec.content);
+  return "";
+}
+
+function parseAgyStreamSpeedEvent(rawLine: string): {
+  deltaOutputTokens: number;
+  cumulativeOutputTokens?: number;
+  cumulativeTotalTokens?: number;
+  model?: string | null;
+} | null {
   const trimmed = rawLine.trim();
-  if (!trimmed || trimmed[0] !== "{") return 0;
+  if (!trimmed || trimmed[0] !== "{") return null;
   try {
     const obj = JSON.parse(trimmed) as Record<string, unknown>;
-    const outTokens = typeof obj.output_tokens === "number" ? obj.output_tokens : 0;
-    if (outTokens > 0) return outTokens;
-    const step = obj.step_update && typeof obj.step_update === "object"
-      ? (obj.step_update as Record<string, unknown>)
-      : null;
+    const step =
+      obj.step_update && typeof obj.step_update === "object"
+        ? (obj.step_update as Record<string, unknown>)
+        : null;
+    const message =
+      obj.message && typeof obj.message === "object"
+        ? (obj.message as Record<string, unknown>)
+        : null;
+    const eventObj =
+      obj.event && typeof obj.event === "object"
+        ? (obj.event as Record<string, unknown>)
+        : null;
+    const planner =
+      (obj.planner_response ?? obj.plannerResponse) && typeof (obj.planner_response ?? obj.plannerResponse) === "object"
+        ? ((obj.planner_response ?? obj.plannerResponse) as Record<string, unknown>)
+        : null;
+    const usage =
+      ((obj.usage ?? obj.token_usage ?? obj.tokenUsage ?? planner?.usage ?? (obj.response as Record<string, unknown> | undefined)?.usage) as
+        | Record<string, unknown>
+        | undefined) ?? null;
+
+    const modelRaw = obj.model ?? message?.model ?? planner?.model ?? step?.model;
+    const model = typeof modelRaw === "string" && modelRaw.trim() ? modelRaw.trim() : null;
+
+    const outRaw =
+      usage?.output_tokens ?? usage?.outputTokens ?? obj.output_tokens ?? obj.outputTokens ?? planner?.output_tokens;
+    const totalRaw =
+      usage?.total_tokens ?? usage?.totalTokens ?? obj.total_tokens ?? obj.totalTokens ?? planner?.total_tokens;
+    const outTokens = typeof outRaw === "number" && Number.isFinite(outRaw) && outRaw > 0 ? Math.round(outRaw) : 0;
+    const totalTokens =
+      typeof totalRaw === "number" && Number.isFinite(totalRaw) && totalRaw > 0 ? Math.round(totalRaw) : 0;
+
+    if (outTokens > 0 || totalTokens > 0) {
+      return {
+        deltaOutputTokens: 0,
+        ...(outTokens > 0 ? { cumulativeOutputTokens: outTokens } : {}),
+        ...(totalTokens > 0 ? { cumulativeTotalTokens: totalTokens } : {}),
+        model,
+      };
+    }
+
     const chunk =
-      typeof step?.text_delta === "string"
-        ? step.text_delta
-        : typeof obj.delta === "string"
-          ? obj.delta
-          : typeof obj.text === "string"
-            ? obj.text
-            : "";
-    return chunk ? Math.max(1, Math.ceil(chunk.length / 4)) : 0;
+      extractNestedText(step?.text_delta ?? step?.thinking_delta ?? step?.thinking ?? step?.text) ||
+      extractNestedText(eventObj?.delta ?? eventObj?.text) ||
+      extractNestedText(obj.delta) ||
+      extractNestedText(planner?.text ?? planner?.thinking) ||
+      extractNestedText(message?.content) ||
+      (typeof obj.thinking === "string" ? obj.thinking : "") ||
+      (typeof obj.text === "string" ? obj.text : "");
+
+    return chunk ? { deltaOutputTokens: Math.max(1, Math.ceil(chunk.length / 4)), model } : null;
   } catch {
-    return 0;
+    return null;
   }
 }
 
@@ -311,6 +383,10 @@ export async function sendLocalAgyResumeMessage(
   });
 
   const usingDefaultSpawn = !options.spawnFn;
+  const spawnSpec = usingDefaultSpawn
+    ? prepareWindowsSpawn(spec.command, spec.args)
+    : { command: spec.command, args: spec.args, shell: spec.shell, windowsHide: true };
+
   const launcher: LocalAgySpawnFn =
     options.spawnFn ??
     ((command, args, spawnOpts) =>
@@ -322,11 +398,11 @@ export async function sendLocalAgyResumeMessage(
         detached: spawnOpts.detached,
       }));
 
-  const child = launcher(spec.command, spec.args, {
+  const child = launcher(spawnSpec.command, spawnSpec.args, {
     cwd: spec.cwd,
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
-    shell: spec.shell,
+    shell: spawnSpec.shell,
     detached: process.platform !== "win32",
   });
 
@@ -365,7 +441,14 @@ export async function sendLocalAgyResumeMessage(
         hostName: options.host.config.name,
         provider: "agy",
         sessionId: `agy:${cid}`,
+        model: options.model ?? null,
         active: false,
+      });
+      void notifySessionUsageChanged({
+        userId: options.userId,
+        hostId: options.host.id,
+        provider: "agy",
+        sessionId: `agy:${cid}`,
       });
     },
   };
@@ -378,6 +461,7 @@ export async function sendLocalAgyResumeMessage(
     hostName: options.host.config.name,
     provider: "agy",
     sessionId: `agy:${cid}`,
+    model: options.model ?? null,
     active: true,
   });
 
@@ -405,6 +489,27 @@ export async function sendLocalAgyResumeMessage(
     }
   };
 
+  const handleStreamLine = (line: string): void => {
+    const parsed = parseAgyStreamSpeedEvent(line);
+    if (!parsed) return;
+    recordSpeedEvent({
+      userId: options.userId,
+      hostId: options.host.id,
+      hostName: options.host.config.name,
+      provider: "agy",
+      sessionId: `agy:${cid}`,
+      model: parsed.model ?? options.model ?? null,
+      ...(parsed.deltaOutputTokens > 0 ? { deltaOutputTokens: parsed.deltaOutputTokens } : {}),
+      ...(parsed.cumulativeOutputTokens !== undefined
+        ? { cumulativeOutputTokens: parsed.cumulativeOutputTokens }
+        : {}),
+      ...(parsed.cumulativeTotalTokens !== undefined
+        ? { cumulativeTotalTokens: parsed.cumulativeTotalTokens }
+        : {}),
+      active: true,
+    });
+  };
+
   child.stdout.setEncoding("utf8");
   child.stderr.setEncoding("utf8");
   child.stdout.on("data", (chunk: string) => {
@@ -413,18 +518,7 @@ export async function sendLocalAgyResumeMessage(
     while (nl >= 0) {
       const line = stdoutCarry.slice(0, nl);
       stdoutCarry = stdoutCarry.slice(nl + 1);
-      const delta = estimateStreamJsonDeltaTokens(line);
-      if (delta > 0) {
-        recordSpeedEvent({
-          userId: options.userId,
-          hostId: options.host.id,
-          hostName: options.host.config.name,
-          provider: "agy",
-          sessionId: `agy:${cid}`,
-          deltaOutputTokens: delta,
-          active: true,
-        });
-      }
+      handleStreamLine(line);
       nl = stdoutCarry.indexOf("\n");
     }
   });
@@ -456,6 +550,10 @@ export async function sendLocalAgyResumeMessage(
       finish(new LocalAgyResumeError(detail, 502, "upstream_failed"));
     });
     child.once("close", (code, signal) => {
+      if (stdoutCarry.trim()) {
+        handleStreamLine(stdoutCarry);
+        stdoutCarry = "";
+      }
       release();
       if (code !== 0 && !turn.interrupted) {
         const msg = (stderrBuf.trim() || `AGY CLI exited (${signal ?? code ?? "unknown"})`).slice(0, 400);

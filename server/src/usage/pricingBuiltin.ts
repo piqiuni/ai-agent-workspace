@@ -104,6 +104,7 @@ export const BUILTIN_FAMILY_FALLBACKS = new Map<string, UsageModelPrice>([
   ["claude-sonnet-5", { inputPer1M: 3, cachedInputPer1M: 0.3, cacheWritePer1M: 3.75, outputPer1M: 15 }],
   ["claude-haiku-5", { inputPer1M: 1, cachedInputPer1M: 0.1, cacheWritePer1M: 1.25, outputPer1M: 5 }],
   ["gemini-4", { inputPer1M: 1.25, cachedInputPer1M: 0.3125, cacheWritePer1M: 0, outputPer1M: 10 }],
+  ["gemini-flash", { inputPer1M: 0.3, cachedInputPer1M: 0.075, cacheWritePer1M: 0, outputPer1M: 2.5 }],
   [CODEX_LEGACY_DEFAULT_MODEL, { ...CODEX_LEGACY_BASELINE_PRICE }],
   [CODEX_DEFAULT_BASELINE_KEY, { ...CODEX_LEGACY_BASELINE_PRICE }],
 ]);

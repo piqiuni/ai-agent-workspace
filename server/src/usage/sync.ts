@@ -1,4 +1,4 @@
-import { listHosts, type HostRow } from "../db/hosts.js";
+import { getHost, listHosts, type HostRow } from "../db/hosts.js";
 import type { AcpSessionState } from "../providers/acp/sessionStore.js";
 import {
   collectAcpUsageForHost,
@@ -6,6 +6,7 @@ import {
   collectLocalAgyUsage,
   collectLocalClaudeUsage,
   collectLocalCodexUsage,
+  findLocalSessionLiveDetail,
 } from "./collectorLocal.js";
 import {
   collectRemoteSshUsage,
@@ -28,7 +29,9 @@ import {
 } from "./subscriptionQuota.js";
 import {
   UsageApiError,
+  type UsageCursorMap,
   type UsageLedgerUpsert,
+  type UsageProviderId,
   type UsageQuotaUpsert,
   type UsageSyncResponse,
   type UsageSyncWarning,
@@ -43,6 +46,63 @@ export interface UsageSyncDeps {
 }
 
 const inFlightByUser = new Map<string, Promise<UsageSyncResponse>>();
+const dirtyUsers = new Set<string>();
+const pendingNotifications = new Map<string, Set<Promise<void>>>();
+
+export function hasPendingDirtyUsage(userId: string): boolean {
+  return dirtyUsers.has(userId);
+}
+
+export async function settlePendingUsageNotifications(userId: string): Promise<void> {
+  const pending = pendingNotifications.get(userId);
+  if (!pending || pending.size === 0) return;
+  await Promise.allSettled([...pending]);
+}
+
+/**
+ * Marks a user's usage ledger as freshly mutated and immediately performs a
+ * lightweight single-session local ledger upsert (avoiding cold directory scans)
+ * so completed turns appear in Usage Analytics right away.
+ */
+export function notifySessionUsageChanged(input: {
+  userId: string;
+  hostId: string;
+  provider: UsageProviderId;
+  sessionId: string;
+}): Promise<void> {
+  if (!input.userId || !input.hostId || !input.sessionId) return Promise.resolve();
+  dirtyUsers.add(input.userId);
+
+  const task = Promise.resolve().then(() => {
+    try {
+      const host = getHost(input.userId, input.hostId);
+      if (!host || host.config.kind !== "local" || input.provider === "delegation") return;
+      const detail = findLocalSessionLiveDetail(host, input.provider, input.sessionId);
+      if (!detail) return;
+      const now = Date.now();
+      const quotas = detail.quota ? [detail.quota] : [];
+      upsertUsageLedgerAndQuotas(input.userId, [detail.upsert], quotas, now);
+      repriceUnpricedLedgerForUser(input.userId, now);
+      dirtyUsers.delete(input.userId);
+    } catch {
+      /* best-effort immediate upsert; sync fallback covers retry */
+    }
+  });
+
+  let set = pendingNotifications.get(input.userId);
+  if (!set) {
+    set = new Set();
+    pendingNotifications.set(input.userId, set);
+  }
+  const tracked = task.finally(() => {
+    const current = pendingNotifications.get(input.userId);
+    if (!current) return;
+    current.delete(tracked);
+    if (current.size === 0) pendingNotifications.delete(input.userId);
+  });
+  set.add(tracked);
+  return tracked;
+}
 
 function validateHostIds(
   userHosts: HostRow[],
@@ -70,6 +130,7 @@ async function runUserUsageSync(
   allUserHosts: HostRow[],
   includeDelegations: boolean,
   deps: UsageSyncDeps,
+  forceLocalRescan = false,
 ): Promise<UsageSyncResponse> {
   const now = (deps.now ?? Date.now)();
   const remoteRunner = deps.remoteRunner ?? runRemoteInputAsync;
@@ -101,9 +162,10 @@ async function runUserUsageSync(
     allSessions.push(...acpUpserts);
 
     if (host.config.kind === "local") {
-      const codexCursors = getHostSessionCursors(userId, host.id, "codex");
-      const claudeCursors = getHostSessionCursors(userId, host.id, "claude-code");
-      const agyCursors = getHostSessionCursors(userId, host.id, "agy");
+      const emptyCursors: UsageCursorMap = {};
+      const codexCursors = forceLocalRescan ? emptyCursors : getHostSessionCursors(userId, host.id, "codex");
+      const claudeCursors = forceLocalRescan ? emptyCursors : getHostSessionCursors(userId, host.id, "claude-code");
+      const agyCursors = forceLocalRescan ? emptyCursors : getHostSessionCursors(userId, host.id, "agy");
       const codexRes = collectLocalCodexUsage(host, codexCursors);
       const claudeRes = collectLocalClaudeUsage(host, claudeCursors);
       const agyRes = collectLocalAgyUsage(host, agyCursors);
@@ -204,16 +266,19 @@ async function runUserUsageSync(
  */
 export async function syncUsageForUser(
   userId: string,
-  options: { hostIds?: string[] } = {},
+  options: { hostIds?: string[]; force?: boolean } = {},
   deps: UsageSyncDeps = {},
 ): Promise<UsageSyncResponse> {
+  await settlePendingUsageNotifications(userId);
   const userHosts = listHosts(userId);
   const targetHosts = validateHostIds(userHosts, options.hostIds);
+  const forceLocalRescan = Boolean(options.force) || dirtyUsers.delete(userId);
 
   const existing = inFlightByUser.get(userId);
-  if (existing) {
+  if (existing && !forceLocalRescan) {
     return existing;
   }
+  if (existing) await existing;
 
   const task = runUserUsageSync(
     userId,
@@ -221,6 +286,7 @@ export async function syncUsageForUser(
     userHosts,
     true,
     deps,
+    forceLocalRescan,
   ).finally(() => {
     if (inFlightByUser.get(userId) === task) {
       inFlightByUser.delete(userId);

@@ -75,6 +75,37 @@ interface UserSpeedState {
 }
 
 const byUser = new Map<string, UserSpeedState>();
+const speedSubscribers = new Map<string, Set<() => void>>();
+
+export function subscribeSpeedEvents(
+  userId: string,
+  listener: () => void,
+): () => void {
+  let set = speedSubscribers.get(userId);
+  if (!set) {
+    set = new Set();
+    speedSubscribers.set(userId, set);
+  }
+  set.add(listener);
+  return () => {
+    const current = speedSubscribers.get(userId);
+    if (!current) return;
+    current.delete(listener);
+    if (current.size === 0) speedSubscribers.delete(userId);
+  };
+}
+
+function notifySpeedSubscribers(userId: string): void {
+  const listeners = speedSubscribers.get(userId);
+  if (!listeners || listeners.size === 0) return;
+  for (const listener of [...listeners]) {
+    try {
+      listener();
+    } catch {
+      /* ignore closed subscriber errors */
+    }
+  }
+}
 
 function nonNegInt(value: number | null | undefined): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return 0;
@@ -223,6 +254,7 @@ export function recordSpeedEvent(input: SpeedEventInput): void {
   }
 
   pruneUserState(state, ts);
+  notifySpeedSubscribers(input.userId);
 }
 
 function effectiveSampleTokens(sample: SpeedSample): number {

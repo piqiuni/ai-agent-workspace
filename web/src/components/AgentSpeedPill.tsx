@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, AlertTriangle, Server, Zap } from 'lucide-react';
 import { api, type UsageSpeedSnapshot } from '../lib/api';
+import { hasAnyActiveOptimisticSend, SEND_ACTIVITY_EVENT } from '../lib/optimisticSend';
+import { connectEventStream, type StreamHandle } from '../lib/sse';
 import { useT } from '../i18n/store';
 import '../i18n/usageCatalogs';
 import {
@@ -10,7 +12,7 @@ import {
 } from '../views/usage/usageFormat';
 import { scheduleStartupUsageSync } from '../views/usage/usageAutoSync';
 
-const ACTIVE_POLL_MS = 3_000;
+const ACTIVE_POLL_MS = 1_500;
 const IDLE_POLL_MS = 30_000;
 
 export interface AgentSpeedPillProps {
@@ -42,12 +44,13 @@ export function AgentSpeedPill({
 }: AgentSpeedPillProps) {
   const { t } = useT();
   const [speed, setSpeed] = useState<UsageSpeedSnapshot | null>(initialSpeed);
+  const [sendingActive, setSendingActive] = useState(false);
   const [open, setOpen] = useState(initialOpen);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const openRef = useRef(open);
   openRef.current = open;
   const activeRef = useRef((initialSpeed?.activeConcurrency ?? 0) > 0);
-  activeRef.current = (speed?.activeConcurrency ?? 0) > 0;
+  activeRef.current = (speed?.activeConcurrency ?? 0) > 0 || sendingActive;
 
   const fetchSpeed = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -59,14 +62,36 @@ export function AgentSpeedPill({
   }, []);
 
   useEffect(() => {
-    if (!autoLoad) return;
+    if (!autoLoad || typeof window === 'undefined') return;
     const cancelStartup = scheduleStartupUsageSync();
     let cancelled = false;
     let timer: number | null = null;
     let controller: AbortController | null = null;
+    let stream: StreamHandle | null = null;
+
+    const connectStream = () => {
+      if (cancelled || document.hidden || stream) return;
+      stream = connectEventStream('/usage/speed/stream', {
+        onEvent: (event, data) => {
+          if (cancelled || event !== 'speed' || !data || typeof data !== 'object') return;
+          const next = data as UsageSpeedSnapshot;
+          setSpeed(next);
+          if (next.activeConcurrency > 0) setSendingActive(hasAnyActiveOptimisticSend());
+        },
+        onPhase: () => {
+          /* auto-reconnects via connectEventStream; timer provides active fallback */
+        },
+      });
+    };
+
+    const disconnectStream = () => {
+      stream?.close();
+      stream = null;
+    };
 
     const schedule = () => {
       if (cancelled || document.hidden) return;
+      if (timer !== null) window.clearTimeout(timer);
       const delay = openRef.current || activeRef.current ? ACTIVE_POLL_MS : IDLE_POLL_MS;
       timer = window.setTimeout(() => {
         void run();
@@ -81,24 +106,38 @@ export function AgentSpeedPill({
       schedule();
     };
 
+    const onSendActivity = (event: Event) => {
+      const active = Boolean((event as CustomEvent<{ active?: boolean }> | undefined)?.detail?.active);
+      setSendingActive(active || hasAnyActiveOptimisticSend());
+      if (active) activeRef.current = true;
+      void run();
+    };
+
     const onVisibility = () => {
       if (document.hidden) {
+        disconnectStream();
         if (timer !== null) {
           window.clearTimeout(timer);
           timer = null;
         }
         return;
       }
+      connectStream();
       void run();
     };
 
+    setSendingActive(hasAnyActiveOptimisticSend());
+    connectStream();
     void run();
+    window.addEventListener(SEND_ACTIVITY_EVENT, onSendActivity);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       cancelled = true;
       cancelStartup();
+      disconnectStream();
       if (timer !== null) window.clearTimeout(timer);
       controller?.abort();
+      window.removeEventListener(SEND_ACTIVITY_EVENT, onSendActivity);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [autoLoad, fetchSpeed]);
@@ -122,7 +161,7 @@ export function AgentSpeedPill({
     };
   }, [autoLoad, fetchSpeed, open]);
 
-  const concurrency = speed?.activeConcurrency ?? 0;
+  const concurrency = Math.max(speed?.activeConcurrency ?? 0, sendingActive ? 1 : 0);
   const currentTps = speed?.currentTps ?? 0;
   const peakTps = speed?.peakTps60s ?? 0;
   const isActive = concurrency > 0;
@@ -131,10 +170,12 @@ export function AgentSpeedPill({
   const sparkMax = Math.max(1, ...sparkline.map((b) => b.tps));
 
   const pillLabel = isActive
-    ? t('usage.speed.pillActive', {
-        count: concurrency,
-        tps: formatTps(currentTps),
-      })
+    ? currentTps > 0
+      ? t('usage.speed.pillActive', {
+          count: concurrency,
+          tps: formatTps(currentTps),
+        })
+      : t('usage.speed.pillGenerating', { count: concurrency })
     : t('usage.speed.pillIdle');
 
   return (

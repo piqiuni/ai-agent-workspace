@@ -1,5 +1,7 @@
+import { useEffect } from 'react';
 import { api, type UsageSyncMeta } from '../../lib/api';
 
+export const USAGE_DIRTY_EVENT = 'sovrel:usage-dirty';
 export const AUTO_SYNC_STALE_MS = 2 * 60_000;
 const AUTO_SYNC_COOLDOWN_MS = 2 * 60_000;
 const AUTO_PRICING_COOLDOWN_MS = 60 * 60_000;
@@ -10,6 +12,18 @@ let lastPricingAttemptAt = 0;
 let syncInFlight: Promise<boolean> | null = null;
 let pricingInFlight: Promise<boolean> | null = null;
 let startupScheduled = false;
+let usageDirtyHint = false;
+
+export function markUsageDirty(): void {
+  usageDirtyHint = true;
+  if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(USAGE_DIRTY_EVENT));
+  }
+}
+
+export function hasDirtyUsageHint(): boolean {
+  return usageDirtyHint;
+}
 
 export function getLocalTimeZoneQuery(): {
   tzOffsetMinutes: number;
@@ -44,21 +58,25 @@ export function shouldAutoSyncUsage(
 export async function maybeAutoSyncUsage(
   syncMeta: UsageSyncMeta | null | undefined,
   onUpdated?: () => void,
-  options: { firstOpen?: boolean; now?: number } = {},
+  options: { firstOpen?: boolean; force?: boolean; now?: number } = {},
 ): Promise<{ synced: boolean; pricingRefreshed: boolean }> {
-  if (!syncMeta) return { synced: false, pricingRefreshed: false };
+  if (!syncMeta && !options.force && !usageDirtyHint) return { synced: false, pricingRefreshed: false };
   const now = options.now ?? Date.now();
   let synced = false;
   let pricingRefreshed = false;
 
   const tasks: Promise<void>[] = [];
-  const wantsSync = shouldAutoSyncUsage(syncMeta, now, { firstOpen: options.firstOpen });
+  const forced = Boolean(options.force || usageDirtyHint);
+  const wantsSync =
+    forced || (syncMeta ? shouldAutoSyncUsage(syncMeta, now, { firstOpen: options.firstOpen }) : false);
   const cooldownElapsed = now - lastSyncAttemptAt >= AUTO_SYNC_COOLDOWN_MS;
 
-  if (wantsSync && !syncInFlight && (options.firstOpen || cooldownElapsed)) {
+  if (wantsSync && !syncInFlight && (forced || options.firstOpen || cooldownElapsed)) {
+    const useForceFlag = forced;
+    usageDirtyHint = false;
     lastSyncAttemptAt = now;
     syncInFlight = api
-      .usageSync({})
+      .usageSync(useForceFlag ? { force: true } : {})
       .then((res) => res.updatedSessions > 0 || res.syncedHosts > 0)
       .catch(() => false)
       .finally(() => {
@@ -72,7 +90,7 @@ export async function maybeAutoSyncUsage(
   }
 
   if (
-    syncMeta.pricingStale &&
+    syncMeta?.pricingStale &&
     !pricingInFlight &&
     now - lastPricingAttemptAt >= AUTO_PRICING_COOLDOWN_MS
   ) {
@@ -117,10 +135,30 @@ export function scheduleStartupUsageSync(): () => void {
   return () => window.clearTimeout(timer);
 }
 
+export function useUsageDirtyAutoSync(
+  autoLoad: boolean,
+  syncMeta: UsageSyncMeta | null | undefined,
+  onReload: () => void,
+  onSyncingChange: (syncing: boolean) => void,
+): void {
+  useEffect(() => {
+    if (!autoLoad || typeof window === 'undefined') return;
+    const onDirty = () => {
+      onSyncingChange(true);
+      void maybeAutoSyncUsage(syncMeta ?? null, onReload, { force: true }).finally(() =>
+        onSyncingChange(false),
+      );
+    };
+    window.addEventListener(USAGE_DIRTY_EVENT, onDirty);
+    return () => window.removeEventListener(USAGE_DIRTY_EVENT, onDirty);
+  }, [autoLoad, syncMeta, onReload, onSyncingChange]);
+}
+
 export function resetUsageAutoSyncState(): void {
   lastSyncAttemptAt = 0;
   lastPricingAttemptAt = 0;
   syncInFlight = null;
   pricingInFlight = null;
   startupScheduled = false;
+  usageDirtyHint = false;
 }

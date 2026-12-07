@@ -170,4 +170,6 @@ export const composer = {
   'composer.draftExtras.builtinPlanTitle': '方案设计',
   'composer.draftExtras.builtinPlanPrompt': '在编码前先给出清晰的分步实现方案，包含关键文件改动与验证步骤。',
   'composer.draftExtras.builtinSource': '内置常用',
+  'composer.markdown.insertCodeBlock': '插入代码块',
+  'composer.markdown.insertCodeBlockTitle': '插入代码块（Ctrl+Shift+C）',
 } as const;

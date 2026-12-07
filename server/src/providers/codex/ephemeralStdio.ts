@@ -5,6 +5,7 @@ import { resolveGatewayCodexBinary } from "../../codexTerminalPrereq.js";
 import type { HostRow } from "../../db.js";
 import { env } from "../../env.js";
 import { RpcError, type Notification, type ServerRequest } from "../../rpc/transport.js";
+import { prepareWindowsSpawn } from "../windowsShim.js";
 
 export const DEFAULT_INIT_TIMEOUT_MS = 25_000;
 export const DEFAULT_REQUEST_TIMEOUT_MS = 180_000;
@@ -261,6 +262,7 @@ export async function spawnAndInitializeEphemeralClient(
       resolvedCwd = undefined;
     }
   }
+  const spawnSpec = prepareWindowsSpawn(binary, ["app-server", "--stdio"]);
   const launcher: EphemeralCodexSpawnFn =
     runtime.spawnFn ??
     ((command, args, opts) =>
@@ -268,9 +270,10 @@ export async function spawnAndInitializeEphemeralClient(
         cwd: opts.cwd,
         env: opts.env,
         stdio: opts.stdio,
+        shell: spawnSpec.shell,
         windowsHide: opts.windowsHide,
       }));
-  const child = launcher(binary, ["app-server", "--stdio"], {
+  const child = launcher(spawnSpec.command, spawnSpec.args, {
     cwd: resolvedCwd,
     env: childEnv,
     stdio: ["pipe", "pipe", "pipe"],

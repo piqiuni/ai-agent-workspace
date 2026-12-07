@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { quote, sshArgs } from "../../rpc/ssh.js";
 import { wrapRemoteShellCommand } from "../../rpc/remotePathBootstrap.js";
+import { prepareWindowsSpawn } from "../windowsShim.js";
 import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   MAX_LINE_BYTES,
@@ -41,13 +42,15 @@ export class AcpStdioClient {
         },
       );
     } else {
+      const spawnSpec = prepareWindowsSpawn(command, args);
       this.child = spawn(
-        command,
-        args,
+        spawnSpec.command,
+        spawnSpec.args,
         {
           cwd: cwd || undefined,
           env: options.env ?? process.env,
           stdio: ["pipe", "pipe", "pipe"],
+          shell: spawnSpec.shell,
           windowsHide: true,
         },
       );

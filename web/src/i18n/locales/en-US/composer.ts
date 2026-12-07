@@ -170,4 +170,6 @@ export const composer = {
   'composer.draftExtras.builtinPlanTitle': 'Implementation Plan',
   'composer.draftExtras.builtinPlanPrompt': 'Outline a clear step-by-step implementation plan with key file changes and verification steps before coding.',
   'composer.draftExtras.builtinSource': 'Built-in',
+  'composer.markdown.insertCodeBlock': 'Insert code block',
+  'composer.markdown.insertCodeBlockTitle': 'Insert code block (Ctrl+Shift+C)',
 } as const;

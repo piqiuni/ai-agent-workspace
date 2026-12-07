@@ -297,17 +297,36 @@ function safeResolveTranscriptFile(
   const convDir = path.join(brainRoot, conversationId);
   const sysDir = path.join(convDir, ".system_generated");
   const logsDir = path.join(sysDir, "logs");
-  const transcriptPath = path.join(logsDir, "transcript.jsonl");
   try {
     for (const dirPath of [convDir, sysDir, logsDir]) {
       const st = fs.lstatSync(dirPath);
       if (st.isSymbolicLink() || !st.isDirectory()) return null;
     }
-    const fileStat = fs.lstatSync(transcriptPath);
-    if (fileStat.isSymbolicLink() || !fileStat.isFile()) return null;
-    const realFile = fs.realpathSync(transcriptPath);
-    if (!isWithinRoot(brainRootReal, realFile)) return null;
-    return { conversationId, filePath: realFile, mtimeMs: Math.round(fileStat.mtimeMs), size: fileStat.size };
+    const candidates: DiscoveredAgyFile[] = [];
+    for (const filename of ["transcript_full.jsonl", "transcript.jsonl"]) {
+      const candidatePath = path.join(logsDir, filename);
+      try {
+        const fileStat = fs.lstatSync(candidatePath);
+        if (fileStat.isSymbolicLink() || !fileStat.isFile() || fileStat.size <= 0) continue;
+        const realFile = fs.realpathSync(candidatePath);
+        if (!isWithinRoot(brainRootReal, realFile)) continue;
+        candidates.push({
+          conversationId,
+          filePath: realFile,
+          mtimeMs: Math.round(fileStat.mtimeMs),
+          size: fileStat.size,
+        });
+      } catch {
+        continue;
+      }
+    }
+    if (candidates.length === 0) return null;
+    if (candidates.length === 1) return candidates[0]!;
+    // Both transcript_full.jsonl and transcript.jsonl exist: prefer whichever is newer or larger.
+    const [fullFile, compactFile] = candidates as [DiscoveredAgyFile, DiscoveredAgyFile];
+    return fullFile.mtimeMs >= compactFile.mtimeMs || fullFile.size >= compactFile.size
+      ? fullFile
+      : compactFile;
   } catch {
     return null;
   }
