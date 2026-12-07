@@ -2,6 +2,16 @@
 // consumers do not need to change their imports.
 export * from './api/types';
 export type {
+  TaskWorkspace,
+  TaskWorkspaceSession,
+  TaskWorkspacesResponse,
+  TaskWorkspaceResponse,
+  CreateTaskWorkspaceInput,
+  UpdateTaskWorkspaceInput,
+  UpdateTaskWorkspaceSessionInput,
+  OpenFolderResponse,
+} from './api/taskWorkspaces';
+export type {
   TaskAvailability,
   TaskItem,
   TaskKind,
@@ -56,6 +66,7 @@ import { providersApi } from './api/providers';
 import { servicesApi } from './api/services';
 import { sessionsApi } from './api/sessions';
 import { tasksApi } from './api/tasks';
+import { taskWorkspacesApi } from './api/taskWorkspaces';
 import { terminalApi } from './api/terminal';
 import { usageApi } from './api/usage';
 import { vaultApi } from './api/vault';
@@ -146,6 +157,7 @@ export const api = {
   ...servicesApi,
   ...sessionsApi,
   ...tasksApi,
+  ...taskWorkspacesApi,
   ...projectsApi,
   ...memoryApi,
   ...pluginsApi,

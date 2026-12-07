@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { SessionSummary } from '../../lib/api';
+import type { Host, SessionSummary, TaskWorkspace } from '../../lib/api';
 import {
   findWorkspaceNode,
   type PaseoHostNode,
   type PaseoWorkspaceNode,
 } from '../../lib/projectGroups';
+import { taskWorkspaceKeyFor } from '../../lib/workspaceContextMenu';
+import {
+  buildSessionAliasIndex,
+  reconcileWorkspaceModeStore,
+  trustworthyLoadedHostIds,
+} from '../../lib/workspaceTabsReconcile';
 import {
   closeOtherSessionsInWorkspaceMode,
   closeSessionInWorkspaceMode,
@@ -24,6 +30,10 @@ import type { WorkspaceTabsController } from './useWorkspaceTabs';
 export interface UseWorkspaceChatModeOptions {
   userId: string;
   mode: ChatLayoutMode;
+  hosts?: readonly Host[];
+  sessionsByHost?: ReadonlyMap<string, readonly SessionSummary[]>;
+  sessionsLoaded?: boolean;
+  confirmedMissingKeys?: ReadonlySet<string>;
   hostNodes: readonly PaseoHostNode[];
   workspaceTabs: WorkspaceTabsController;
   selectedHostId: string | null;
@@ -56,6 +66,10 @@ function firstAvailableWorkspace(hostNodes: readonly PaseoHostNode[]): PaseoWork
 export function useWorkspaceChatMode({
   userId,
   mode,
+  hosts,
+  sessionsByHost,
+  sessionsLoaded = false,
+  confirmedMissingKeys,
   hostNodes,
   workspaceTabs,
   selectedHostId,
@@ -100,6 +114,21 @@ export function useWorkspaceChatMode({
     };
   }, [userId]);
 
+  useEffect(() => {
+    if (!sessionsLoaded || !sessionsByHost) return;
+    const loadedHostIds = trustworthyLoadedHostIds(hosts, sessionsByHost);
+    setStore((current) => {
+      const reconciled = reconcileWorkspaceModeStore(current, sessionsByHost, {
+        loadedHostIds,
+        confirmedMissingKeys,
+        pruneUnmatchedLoaded: loadedHostIds.size > 0,
+      });
+      if (!reconciled.changed) return current;
+      storeRef.current = reconciled.store;
+      return reconciled.store;
+    });
+  }, [sessionsLoaded, sessionsByHost, hosts, confirmedMissingKeys]);
+
   const syncBucketToWorkspaceTabs = useCallback(
     (node: PaseoWorkspaceNode, nextStore: WorkspaceModeTabsStore) => {
       const bucket = nextStore.buckets[node.workspaceKey];
@@ -140,6 +169,77 @@ export function useWorkspaceChatMode({
       setDrawerOpen(false);
     },
     [syncBucketToWorkspaceTabs, setDrawerOpen],
+  );
+
+  const selectTaskWorkspace = useCallback(
+    (tw: TaskWorkspace) => {
+      const key = taskWorkspaceKeyFor(tw.hostId, tw.id);
+      const aliasIndex = buildSessionAliasIndex(sessionsByHost);
+      const resolvedEntries: Array<{ hostId: string; sessionId: string }> = [];
+      const seen = new Set<string>();
+      for (const bound of tw.sessions) {
+        const directKey = `${bound.hostId}:${bound.sessionId}`;
+        const mappedId = aliasIndex.direct.has(directKey)
+          ? bound.sessionId
+          : aliasIndex.aliases.get(directKey) ?? bound.sessionId;
+        const finalKey = `${bound.hostId}:${mappedId}`;
+        if (seen.has(finalKey)) continue;
+        seen.add(finalKey);
+        resolvedEntries.push({ hostId: bound.hostId, sessionId: mappedId });
+      }
+
+      const nextStore = selectWorkspaceInMode(storeRef.current, key, [], {
+        existingOpen: resolvedEntries,
+        maxAutoSeed: 0,
+      });
+      // Ensure any newly bound sessions on the task workspace appear as tabs.
+      let syncedStore = nextStore;
+      for (const entry of resolvedEntries) {
+        if (
+          !syncedStore.buckets[key]?.tabs.some(
+            (tab) => tab.hostId === entry.hostId && tab.sessionId === entry.sessionId,
+          )
+        ) {
+          syncedStore = openSessionInWorkspaceMode(
+            syncedStore,
+            key,
+            entry.hostId,
+            entry.sessionId,
+          );
+        }
+      }
+      storeRef.current = syncedStore;
+      setStore(syncedStore);
+
+      const tabs = syncedStore.buckets[key]?.tabs ?? [];
+      workspaceTabs.selectWorkspace(key, null);
+      if (tabs.length === 0) {
+        setSelectedHostId(tw.hostId);
+        setSelectedSessionId(null);
+        setSession(null);
+        setArtifactOpen(false);
+      } else {
+        for (const entry of tabs) {
+          workspaceTabs.openAgent(entry.hostId, entry.sessionId, key);
+        }
+        const activeKey = syncedStore.buckets[key]?.activeSessionKey;
+        const activeEntry =
+          tabs.find((entry) => `${entry.hostId}:${entry.sessionId}` === activeKey) ?? tabs[0];
+        if (activeEntry) {
+          workspaceTabs.select(workspaceModeTabId(activeEntry.hostId, activeEntry.sessionId));
+        }
+      }
+      setDrawerOpen(false);
+    },
+    [
+      sessionsByHost,
+      workspaceTabs,
+      setSelectedHostId,
+      setSelectedSessionId,
+      setSession,
+      setArtifactOpen,
+      setDrawerOpen,
+    ],
   );
 
   // When entering Workspace Chat mode, ensure an active workspace is selected
@@ -246,6 +346,7 @@ export function useWorkspaceChatMode({
     store,
     openTabCounts,
     selectWorkspace,
+    selectTaskWorkspace,
     openSession,
     closeTab,
     closeOtherTabs,

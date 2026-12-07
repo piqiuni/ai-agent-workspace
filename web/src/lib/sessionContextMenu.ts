@@ -18,6 +18,14 @@ import {
 } from './customShortcuts';
 import type { Translator } from '../i18n/store';
 
+export const SOVREL_FORK_SESSION_EVENT = 'sovrel:fork-session';
+
+export interface ForkSessionEventDetail {
+  hostId?: string | null;
+  session?: SessionSummary | null;
+  mode?: 'standard' | 'worktree';
+}
+
 export interface SessionContextMenuHandlers {
   onOpenSession?: (hostId: string, session: SessionSummary) => void;
   onOpenSessionInSplit?: (hostId: string, session: SessionSummary) => void;

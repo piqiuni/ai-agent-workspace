@@ -18,6 +18,9 @@ import {
 } from "./localPaseoSessions.js";
 import { isWithinRootPath, nonEmptyStr } from "./localSessionUtils.js";
 import { isMeaningfulPaseoTitle } from "./paseoMerge.js";
+import { syncLocalPaseoTaskWorkspaces } from "./paseoTaskWorkspaceSync.js";
+
+export { syncLocalPaseoTaskWorkspaces } from "./paseoTaskWorkspaceSync.js";
 
 const MAX_PASEO_PROJECTS_JSON_BYTES = 4 * 1024 * 1024;
 
@@ -84,6 +87,8 @@ export interface PaseoImportSummary {
   skippedWorkspaces: number;
   syncedTitles: number;
   linkedSessions: number;
+  importedTaskWorkspaces?: number;
+  linkedTaskSessions?: number;
   workspaces: PaseoImportedWorkspaceInfo[];
 }
 
@@ -286,6 +291,11 @@ export function importLocalPaseoForHost(
       syncedTitles += 1;
     }
 
+    const taskSync = syncLocalPaseoTaskWorkspaces(userId, host, {
+      paseoDir,
+      verifyExistsOnDisk: verifyExists,
+    });
+
     return {
       ok: true,
       hostId: host.id,
@@ -294,6 +304,8 @@ export function importLocalPaseoForHost(
       skippedWorkspaces,
       syncedTitles,
       linkedSessions,
+      importedTaskWorkspaces: taskSync.importedTaskWorkspaces,
+      linkedTaskSessions: taskSync.linkedTaskSessions,
       workspaces: added,
     };
   });

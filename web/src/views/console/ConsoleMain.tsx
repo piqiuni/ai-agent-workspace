@@ -121,6 +121,8 @@ export interface ConsoleMainProps {
   onOpenHostTerminal?: (host: Host) => void;
   onSessionRechecked?: (hostId: string, session: SessionSummary) => void;
   onForkConversation?: (turnId?: string) => void;
+  missingTabNotice?: { tabId: string; sessionId: string; hostId: string } | null;
+  onDismissMissingTab?: (tabId: string) => void;
 }
 
 export function ConsoleMain(props: ConsoleMainProps) {
@@ -191,6 +193,8 @@ export function ConsoleMain(props: ConsoleMainProps) {
     onOpenHostTerminal,
     onSessionRechecked,
     onForkConversation,
+    missingTabNotice = null,
+    onDismissMissingTab,
   } = props;
 
   const handleApprovalDecision = useCallback(
@@ -335,7 +339,22 @@ export function ConsoleMain(props: ConsoleMainProps) {
 
   return (
     <>
-      {!activeTab ? (
+      {missingTabNotice ? (
+        <div className="workbench-empty" data-testid="missing-session-tab-notice">
+          <section className="workbench-start" aria-label={t('workspace.missingSession.title')}>
+            <h1>{t('workspace.missingSession.title')}</h1>
+            <p className="workbench-start__detail">{t('workspace.missingSession.detail')}</p>
+            <button
+              type="button"
+              className="button button--small button--accent"
+              data-testid="missing-session-close-btn"
+              onClick={() => (onDismissMissingTab ?? closeTab)(missingTabNotice.tabId)}
+            >
+              {t('workspace.missingSession.closeAction')}
+            </button>
+          </section>
+        </div>
+      ) : !activeTab ? (
         <div className="workbench-empty">
           {hostsLoading ? (
             <span className="session-loading">

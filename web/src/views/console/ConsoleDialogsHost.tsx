@@ -3,6 +3,7 @@ import type {
   Host,
   LogicalProject,
   SessionSummary,
+  TaskWorkspace,
   User,
   Workspace,
 } from '../../lib/api';
@@ -32,6 +33,7 @@ export function ConsoleDialogsHost({
   retrySessions,
   markIndexedSessionRead,
   openAgent,
+  onTaskWorkspaceCreated,
   onSignedOut,
 }: {
   dialogs: ConsoleDialogsController;
@@ -54,6 +56,7 @@ export function ConsoleDialogsHost({
   retrySessions: () => void;
   markIndexedSessionRead: (hostId: string, indexed: SessionSummary) => void;
   openAgent: (hostId: string, sessionId: string, workspaceKey?: string | null) => void;
+  onTaskWorkspaceCreated?: (workspace: TaskWorkspace) => void;
   onSignedOut: () => void;
 }) {
   if (!dialogs.modalOpen) return null;
@@ -117,6 +120,7 @@ export function ConsoleDialogsHost({
       selectSession={selection.selectSession}
       selectForkSource={selection.selectForkSource}
       handleForkCreated={selection.handleForkCreated}
+      onTaskWorkspaceCreated={onTaskWorkspaceCreated}
       markIndexedSessionRead={markIndexedSessionRead}
       openAgent={openAgent}
       onSignedOut={onSignedOut}

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import type { TaskWorkspace } from '../../lib/api';
 import type { RailProps } from '../../components/Rail';
 import type { WorkspaceTabItem } from '../../components/WorkspaceTabBar';
 import type { HistorySessionItem } from '../../components/WorkspaceHistoryMenu';
@@ -9,6 +10,7 @@ import { WorkspaceSessionTabBar } from './WorkspaceSessionTabBar';
 
 export interface WorkspaceModeSlotsInput {
   railProps: RailProps;
+  taskWorkspaces?: TaskWorkspace[];
   activeWorkspaceName: string;
   activeWorkspaceKey: string | null;
   openTabCounts: ReadonlyMap<string, number>;
@@ -22,6 +24,19 @@ export interface WorkspaceModeSlotsInput {
   activeSessionKey: string | null;
   secondaryTabId: string | null;
   onSelectWorkspace: (node: PaseoWorkspaceNode) => void;
+  onSelectTaskWorkspace?: (workspace: TaskWorkspace) => void;
+  onNewSessionForTaskWorkspace?: (workspace: TaskWorkspace) => void;
+  onCreateTaskWorkspace?: (input: {
+    hostId: string;
+    projectCwd: string;
+    projectName: string;
+    defaultWorktree?: boolean;
+  }) => void;
+  onRenameTaskWorkspace?: (workspace: TaskWorkspace) => void;
+  onManageTaskWorkspaceTags?: (workspace: TaskWorkspace) => void;
+  onToggleArchiveTaskWorkspace?: (workspace: TaskWorkspace, archived: boolean) => void;
+  onOpenTaskWorkspaceFolder?: (workspace: TaskWorkspace) => void;
+  onOpenProjectFolder?: (hostId: string, cwd: string) => void;
   onSelectTab: (id: string) => void;
   onCloseTab: (id: string) => void;
   onCloseOtherTabs: (keepId: string) => void;
@@ -51,6 +66,7 @@ export function buildWorkspaceModeSlots(
     projectsByHost: railProps.projectsByHost,
     logicalProjects: railProps.logicalProjects,
     workspaces: railProps.workspaces,
+    taskWorkspaces: input.taskWorkspaces,
     loadingSessions: railProps.loadingSessions,
     hostFilter: railProps.hostFilter,
     selectedWorkspaceKey: input.activeWorkspaceKey,
@@ -61,6 +77,14 @@ export function buildWorkspaceModeSlots(
     onHostFilter: railProps.onHostFilter,
     onRetrySessions: railProps.onRetrySessions,
     onSelectWorkspace: input.onSelectWorkspace,
+    onSelectTaskWorkspace: input.onSelectTaskWorkspace,
+    onNewSessionForTaskWorkspace: input.onNewSessionForTaskWorkspace,
+    onCreateTaskWorkspace: input.onCreateTaskWorkspace,
+    onRenameTaskWorkspace: input.onRenameTaskWorkspace,
+    onManageTaskWorkspaceTags: input.onManageTaskWorkspaceTags,
+    onToggleArchiveTaskWorkspace: input.onToggleArchiveTaskWorkspace,
+    onOpenTaskWorkspaceFolder: input.onOpenTaskWorkspaceFolder,
+    onOpenProjectFolder: input.onOpenProjectFolder,
     onNewSessionForWorkspace: (node: PaseoWorkspaceNode) => {
       railProps.onNewSessionForWorkspace?.(node);
     },

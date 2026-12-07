@@ -10,8 +10,10 @@ import { api, type ProviderId, type SessionSummary } from '../../lib/api';
 import { desktopBridge } from '../../lib/desktop';
 import { buildSessionDeepLink } from '../../lib/sessionDeepLinks';
 import {
+  SOVREL_FORK_SESSION_EVENT,
   dispatchSessionKeyboardAction,
   resolveSessionKeyboardAction,
+  type ForkSessionEventDetail,
   type SessionContextMenuHandlers,
 } from '../../lib/sessionContextMenu';
 import { canonicalAgentTabId } from '../../lib/workspaceTabs';
@@ -426,7 +428,19 @@ export function useSessionMetaActions({
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    const onForkEvent = (event: Event) => {
+      const detail = (event as CustomEvent<ForkSessionEventDetail>).detail;
+      const current = activeRef.current;
+      const targetHostId = detail?.hostId || current.selectedHostId;
+      const targetSession = detail?.session || current.session;
+      if (!targetHostId || !targetSession) return;
+      handlersRef.current.onForkSession?.(targetHostId, targetSession);
+    };
+    window.addEventListener(SOVREL_FORK_SESSION_EVENT, onForkEvent);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener(SOVREL_FORK_SESSION_EVENT, onForkEvent);
+    };
   }, [renameTarget, tagsTarget]);
 
   return {
