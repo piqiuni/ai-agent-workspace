@@ -1,6 +1,16 @@
 import { useEffect, useRef } from 'react';
 import { desktopBridge, type KeyValueStore } from './desktop';
 import type { MessageKey } from '../i18n/types';
+import {
+  formatComboForDisplay,
+  getEffectiveShortcutCombo,
+  loadCustomShortcuts,
+  matchesKeyCombo,
+  parseKeyCombo,
+  subscribeCustomShortcuts,
+  type CustomShortcutId,
+  type CustomShortcutMap,
+} from './customShortcuts';
 
 export type ShortcutPreset = 'codex' | 'standard';
 export type SendKeyMode = 'enter' | 'ctrl-enter';
@@ -45,6 +55,7 @@ export type GlobalShortcutAction =
 
 export interface ResolveGlobalShortcutOptions {
   prefs?: ShortcutPrefs;
+  customShortcuts?: CustomShortcutMap;
   modalOpen?: boolean;
   domainCount?: number;
   runningTurn?: boolean;
@@ -210,6 +221,21 @@ function digitSlotOf(event: ShortcutKeyInput, maxDomains: number): number | null
   return slot;
 }
 
+function matchesCustomOrDefault(
+  event: ShortcutKeyInput,
+  id: CustomShortcutId,
+  custom: CustomShortcutMap,
+  editable: boolean,
+): boolean | null {
+  const override = custom[id];
+  if (!override) return null;
+  const parsed = parseKeyCombo(override);
+  if (!parsed) return false;
+  // Never hijack plain keys (no Ctrl/Alt) while typing inside an editable element.
+  if (editable && !parsed.primary && !parsed.alt && parsed.key !== 'Escape') return false;
+  return matchesKeyCombo(event, override);
+}
+
 /** Resolve global Codex / standard keyboard shortcuts with strict IME & sensitive-input guards. */
 export function resolveGlobalShortcut(
   event: ShortcutKeyInput,
@@ -219,51 +245,93 @@ export function resolveGlobalShortcut(
   if (isSensitiveInputTarget(event.target)) return null;
 
   const prefs = options.prefs ?? DEFAULT_SHORTCUT_PREFS;
+  const custom = options.customShortcuts ?? loadCustomShortcuts();
   const modalOpen = Boolean(options.modalOpen);
   const editable = isEditableTarget(event.target);
   const primary = Boolean(event.ctrlKey || event.metaKey);
   const key = event.key.toLowerCase();
   const domainCount = options.domainCount ?? 6;
 
-  // Ctrl+K / Cmd+K opens/toggles Command Palette (unless another blocking dialog owns focus).
-  if (primary && !event.altKey && !event.shiftKey && key === 'k') {
+  // Custom bindings take priority over default bindings so reassigned keys always win cleanly.
+  if (matchesCustomOrDefault(event, 'command-palette', custom, editable) === true) {
     return { type: 'command-palette' };
   }
-
-  // Ctrl+/ opens Command Palette / shortcut helper when not inside a modal or editable text field.
   if (
-    primary &&
-    !event.altKey &&
-    !event.shiftKey &&
     !modalOpen &&
-    !editable &&
-    (event.key === '/' || event.code === 'Slash')
+    options.runningTurn &&
+    matchesCustomOrDefault(event, 'interrupt-turn', custom, editable) === true
   ) {
-    return { type: 'command-palette' };
+    return { type: 'interrupt-turn' };
+  }
+  if (!modalOpen) {
+    if (matchesCustomOrDefault(event, 'open-settings', custom, editable) === true) {
+      return { type: 'open-settings' };
+    }
+    if (matchesCustomOrDefault(event, 'toggle-rail', custom, editable) === true) {
+      return { type: 'toggle-rail' };
+    }
+    if (matchesCustomOrDefault(event, 'toggle-terminal', custom, editable) === true) {
+      return { type: 'toggle-terminal' };
+    }
+    if (matchesCustomOrDefault(event, 'toggle-split', custom, editable) === true) {
+      return { type: 'toggle-split' };
+    }
+    if (matchesCustomOrDefault(event, 'new-session', custom, editable) === true) {
+      return { type: 'new-session' };
+    }
+  }
+
+  // Default bindings (skipped individually when the user customized that action).
+  // Ctrl+K / Cmd+K opens/toggles Command Palette (unless another blocking dialog owns focus).
+  if (!custom['command-palette']) {
+    if (primary && !event.altKey && !event.shiftKey && key === 'k') {
+      return { type: 'command-palette' };
+    }
+
+    // Ctrl+/ opens Command Palette / shortcut helper when not inside a modal or editable text field.
+    if (
+      primary &&
+      !event.altKey &&
+      !event.shiftKey &&
+      !modalOpen &&
+      !editable &&
+      (event.key === '/' || event.code === 'Slash')
+    ) {
+      return { type: 'command-palette' };
+    }
   }
 
   // Esc interrupts the running turn only when no modal/overlay is open.
-  if (event.key === 'Escape' && !primary && !event.altKey && !event.shiftKey) {
-    if (!modalOpen && options.runningTurn) {
-      return { type: 'interrupt-turn' };
+  if (!custom['interrupt-turn']) {
+    if (event.key === 'Escape' && !primary && !event.altKey && !event.shiftKey) {
+      if (!modalOpen && options.runningTurn) {
+        return { type: 'interrupt-turn' };
+      }
+      return null;
     }
-    return null;
   }
 
   if (modalOpen) return null;
 
   // Ctrl+, opens Settings center.
-  if (primary && !event.altKey && !event.shiftKey && (event.key === ',' || event.code === 'Comma')) {
+  if (
+    !custom['open-settings'] &&
+    primary &&
+    !event.altKey &&
+    !event.shiftKey &&
+    (event.key === ',' || event.code === 'Comma')
+  ) {
     return { type: 'open-settings' };
   }
 
   // Ctrl+B toggles the left workspace rail.
-  if (primary && !event.altKey && !event.shiftKey && key === 'b') {
+  if (!custom['toggle-rail'] && primary && !event.altKey && !event.shiftKey && key === 'b') {
     return { type: 'toggle-rail' };
   }
 
   // Ctrl+` or Ctrl+J toggles/opens the terminal panel.
   if (
+    !custom['toggle-terminal'] &&
     primary &&
     !event.altKey &&
     !event.shiftKey &&
@@ -273,17 +341,23 @@ export function resolveGlobalShortcut(
   }
 
   // Ctrl+\ toggles two-pane split stage.
-  if (primary && !event.altKey && !event.shiftKey && (event.key === '\\' || event.code === 'Backslash')) {
+  if (
+    !custom['toggle-split'] &&
+    primary &&
+    !event.altKey &&
+    !event.shiftKey &&
+    (event.key === '\\' || event.code === 'Backslash')
+  ) {
     return { type: 'toggle-split' };
   }
 
   // Ctrl+N (Codex preset, outside editable fields) or Ctrl+Shift+N creates a new session.
-  if (primary && !event.altKey && key === 'n') {
+  if (!custom['new-session'] && primary && !event.altKey && key === 'n') {
     if (event.shiftKey) return { type: 'new-session' };
     if (prefs.preset === 'codex' && !editable) return { type: 'new-session' };
   }
 
-  // Ctrl+1..5 (Codex preset) and Alt+1..5 switch the 5 primary domains.
+  // Ctrl+1..5 (Codex preset) and Alt+1..5 switch the primary domains.
   if (!editable && !event.shiftKey) {
     if (event.altKey && !primary) {
       const slot = digitSlotOf(event, domainCount);
@@ -306,10 +380,16 @@ export function isApplePlatform(): boolean {
 export function getShortcutCheatSheet(
   prefs: ShortcutPrefs,
   isMac = isApplePlatform(),
+  custom: CustomShortcutMap = loadCustomShortcuts(),
 ): readonly ShortcutCheatEntry[] {
   const mod = isMac ? '⌘' : 'Ctrl';
-  const newSessionKeys = prefs.preset === 'codex' ? `${mod}+N` : `${mod}+Shift+N`;
-  const domainKeys = prefs.preset === 'codex' ? `${mod}+1..5 / Alt+1..5` : 'Alt+1..5';
+  const fmt = (id: CustomShortcutId, fallback: string) =>
+    custom[id] ? formatComboForDisplay(getEffectiveShortcutCombo(id, custom, prefs.preset), isMac) : fallback;
+  const newSessionKeys = fmt(
+    'new-session',
+    prefs.preset === 'codex' ? `${mod}+N` : `${mod}+Shift+N`,
+  );
+  const domainKeys = prefs.preset === 'codex' ? `${mod}+1..6 / Alt+1..6` : 'Alt+1..6';
   const sendKeys =
     prefs.sendKeyMode === 'enter'
       ? 'Enter / Shift+Enter'
@@ -318,7 +398,7 @@ export function getShortcutCheatSheet(
   return [
     {
       id: 'command-palette',
-      keys: `${mod}+K`,
+      keys: fmt('command-palette', `${mod}+K`),
       labelKey: 'settings.shortcuts.actionCommandPalette',
       category: 'navigation',
     },
@@ -330,19 +410,19 @@ export function getShortcutCheatSheet(
     },
     {
       id: 'toggle-rail',
-      keys: `${mod}+B`,
+      keys: fmt('toggle-rail', `${mod}+B`),
       labelKey: 'settings.shortcuts.actionToggleRail',
       category: 'workspace',
     },
     {
       id: 'toggle-terminal',
-      keys: `${mod}+\` / ${mod}+J`,
+      keys: fmt('toggle-terminal', `${mod}+\` / ${mod}+J`),
       labelKey: 'settings.shortcuts.actionToggleTerminal',
       category: 'workspace',
     },
     {
       id: 'toggle-split',
-      keys: `${mod}+\\`,
+      keys: fmt('toggle-split', `${mod}+\\`),
       labelKey: 'settings.shortcuts.actionToggleSplit',
       category: 'workspace',
     },
@@ -354,7 +434,7 @@ export function getShortcutCheatSheet(
     },
     {
       id: 'open-settings',
-      keys: `${mod}+,`,
+      keys: fmt('open-settings', `${mod}+,`),
       labelKey: 'settings.shortcuts.actionOpenSettings',
       category: 'navigation',
     },
@@ -366,7 +446,7 @@ export function getShortcutCheatSheet(
     },
     {
       id: 'escape-interrupt',
-      keys: 'Esc',
+      keys: fmt('interrupt-turn', 'Esc'),
       labelKey: 'settings.shortcuts.actionEscapeOrInterrupt',
       category: 'composer',
     },
@@ -398,8 +478,12 @@ export function useGlobalCodexShortcuts(handlers: GlobalCodexShortcutHandlers): 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     let prefs = loadShortcutPrefs();
-    const unsub = subscribeShortcutPrefs((next) => {
+    let customShortcuts = loadCustomShortcuts();
+    const unsubPrefs = subscribeShortcutPrefs((next) => {
       prefs = next;
+    });
+    const unsubCustom = subscribeCustomShortcuts((next) => {
+      customShortcuts = next;
     });
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -408,6 +492,7 @@ export function useGlobalCodexShortcuts(handlers: GlobalCodexShortcutHandlers): 
       const modalOpen = current.modalOpen || hasBlockingModalOverlay();
       const action = resolveGlobalShortcut(event, {
         prefs,
+        customShortcuts,
         modalOpen,
         domainCount: current.domainCount,
         runningTurn: current.runningTurn,
@@ -449,7 +534,8 @@ export function useGlobalCodexShortcuts(handlers: GlobalCodexShortcutHandlers): 
 
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      unsub();
+      unsubPrefs();
+      unsubCustom();
       window.removeEventListener('keydown', onKeyDown);
     };
   }, []);

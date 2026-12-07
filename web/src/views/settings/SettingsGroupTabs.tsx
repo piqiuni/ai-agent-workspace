@@ -1,6 +1,7 @@
 import {
   Blocks,
   FolderKanban,
+  Keyboard,
   Server,
   ShieldCheck,
   SlidersHorizontal,
@@ -19,6 +20,7 @@ const GROUP_ICONS: Record<SettingsGroupId, LucideIcon> = {
   projects: FolderKanban,
   'mcp-skills': Blocks,
   general: SlidersHorizontal,
+  shortcuts: Keyboard,
   account: UserRound,
   diagnostics: Wrench,
   security: ShieldCheck,

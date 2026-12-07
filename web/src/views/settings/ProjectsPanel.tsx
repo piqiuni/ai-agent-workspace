@@ -17,6 +17,7 @@ export function ProjectsPanel({ snapshot, actions }: SettingsPanelProps) {
         onProjectsChange={actions.onLogicalProjectsChange}
         onNewSession={actions.onNewSession}
         onImportProjects={() => setImportOpen(true)}
+        onProjectsImported={actions.onProjectsImported}
         revision={revision}
       />
       {importOpen ? (
@@ -36,6 +37,10 @@ export function ProjectsPanel({ snapshot, actions }: SettingsPanelProps) {
               onClose={() => setImportOpen(false)}
               onImported={() => {
                 setImportOpen(false);
+                setRevision((value) => value + 1);
+                actions.onProjectsImported();
+              }}
+              onPaseoImported={() => {
                 setRevision((value) => value + 1);
                 actions.onProjectsImported();
               }}

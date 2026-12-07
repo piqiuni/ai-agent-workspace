@@ -8,6 +8,14 @@ import {
   isImeComposing,
   type ShortcutKeyInput,
 } from './shortcuts';
+import {
+  getEffectiveShortcutCombo,
+  loadCustomShortcuts,
+  matchesKeyCombo,
+  parseKeyCombo,
+  type CustomShortcutId,
+  type CustomShortcutMap,
+} from './customShortcuts';
 import type { Translator } from '../i18n/store';
 
 export interface SessionContextMenuHandlers {
@@ -90,11 +98,13 @@ export function buildSessionContextMenuItems({
     items.push({ kind: 'separator', id: 'session-open-sep' });
   }
 
+  const custom = loadCustomShortcuts();
+
   if (handlers.onCopyDeepLink) {
     items.push({
       id: 'session-copy-link',
       label: t(deepLink.labelKey),
-      shortcut: 'Ctrl+Shift+L',
+      shortcut: getEffectiveShortcutCombo('copy-link', custom),
       icon: 'link',
       onSelect: () => handlers.onCopyDeepLink?.(hostId, session),
     });
@@ -104,7 +114,7 @@ export function buildSessionContextMenuItems({
     items.push({
       id: 'session-rename',
       label: t('common.contextMenu.renameSession'),
-      shortcut: 'F2',
+      shortcut: getEffectiveShortcutCombo('rename', custom),
       icon: 'pencil',
       onSelect: () => handlers.onRenameSession?.(hostId, session),
     });
@@ -116,7 +126,7 @@ export function buildSessionContextMenuItems({
       label: isUnread
         ? t('common.contextMenu.markRead')
         : t('common.contextMenu.markUnread'),
-      shortcut: 'U',
+      shortcut: getEffectiveShortcutCombo('toggle-unread', custom),
       icon: isUnread ? 'mail-open' : 'mail-unread',
       onSelect: () => handlers.onToggleUnread?.(hostId, session, !isUnread),
     });
@@ -126,7 +136,7 @@ export function buildSessionContextMenuItems({
     items.push({
       id: 'session-manage-tags',
       label: t('common.contextMenu.manageTags'),
-      shortcut: 'T',
+      shortcut: getEffectiveShortcutCombo('manage-tags', custom),
       icon: 'tag',
       onSelect: () => handlers.onManageTags?.(hostId, session),
     });
@@ -140,7 +150,7 @@ export function buildSessionContextMenuItems({
     items.push({
       id: 'session-fork',
       label: t('common.contextMenu.forkSession'),
-      shortcut: 'Ctrl+Shift+B',
+      shortcut: getEffectiveShortcutCombo('fork', custom),
       icon: 'git-branch',
       onSelect: () => handlers.onForkSession?.(hostId, session),
     });
@@ -152,7 +162,7 @@ export function buildSessionContextMenuItems({
       label: archived
         ? t('common.contextMenu.unarchiveSession')
         : t('common.contextMenu.archiveSession'),
-      shortcut: 'Delete',
+      shortcut: getEffectiveShortcutCombo('toggle-archive', custom),
       icon: archived ? 'archive-restore' : 'archive',
       danger: !archived,
       disabled: inheritedArchive,
@@ -163,9 +173,25 @@ export function buildSessionContextMenuItems({
   return items;
 }
 
+const CUSTOMIZABLE_SESSION_ACTIONS: readonly {
+  id: CustomShortcutId;
+  action: SessionKeyboardAction;
+}[] = [
+  { id: 'copy-link', action: 'copy-link' },
+  { id: 'rename', action: 'rename' },
+  { id: 'toggle-unread', action: 'toggle-unread' },
+  { id: 'manage-tags', action: 'manage-tags' },
+  { id: 'fork', action: 'fork' },
+  { id: 'toggle-archive', action: 'toggle-archive' },
+];
+
 export function resolveSessionKeyboardAction(
   event: ShortcutKeyInput,
-  options: { allowSingleKey?: boolean; modalOpen?: boolean } = {},
+  options: {
+    allowSingleKey?: boolean;
+    modalOpen?: boolean;
+    customShortcuts?: CustomShortcutMap;
+  } = {},
 ): SessionKeyboardAction | null {
   if (event.defaultPrevented || event.repeat || isImeComposing(event)) return null;
   if (options.modalOpen || hasBlockingModalOverlay()) return null;
@@ -176,26 +202,38 @@ export function resolveSessionKeyboardAction(
   const alt = Boolean(event.altKey);
   const key = event.key.toLowerCase();
   const allowSingleKey = options.allowSingleKey !== false;
+  const custom = options.customShortcuts ?? loadCustomShortcuts();
+
+  // Check explicitly customized session shortcuts first.
+  for (const entry of CUSTOMIZABLE_SESSION_ACTIONS) {
+    const override = custom[entry.id];
+    if (!override) continue;
+    const parsed = parseKeyCombo(override);
+    if (!parsed) continue;
+    const isSingleKey = !parsed.primary && !parsed.alt && !parsed.shift && parsed.key.length === 1;
+    if (isSingleKey && !allowSingleKey) continue;
+    if (matchesKeyCombo(event, override)) return entry.action;
+  }
 
   if (primary && !shift && !alt && event.key === 'Enter') {
     return 'split';
   }
-  if (primary && shift && !alt && (key === 'l' || event.code === 'KeyL')) {
+  if (!custom['copy-link'] && primary && shift && !alt && (key === 'l' || event.code === 'KeyL')) {
     return 'copy-link';
   }
-  if (primary && shift && !alt && (key === 'b' || event.code === 'KeyB')) {
+  if (!custom.fork && primary && shift && !alt && (key === 'b' || event.code === 'KeyB')) {
     return 'fork';
   }
-  if (!primary && !shift && !alt && event.key === 'F2') {
+  if (!custom.rename && !primary && !shift && !alt && event.key === 'F2') {
     return 'rename';
   }
 
   if (!allowSingleKey || primary || shift || alt) return null;
 
   if (event.key === 'Enter') return 'open';
-  if (key === 'u' || event.code === 'KeyU') return 'toggle-unread';
-  if (key === 't' || event.code === 'KeyT') return 'manage-tags';
-  if (event.key === 'Delete') return 'toggle-archive';
+  if (!custom['toggle-unread'] && (key === 'u' || event.code === 'KeyU')) return 'toggle-unread';
+  if (!custom['manage-tags'] && (key === 't' || event.code === 'KeyT')) return 'manage-tags';
+  if (!custom['toggle-archive'] && event.key === 'Delete') return 'toggle-archive';
 
   return null;
 }
