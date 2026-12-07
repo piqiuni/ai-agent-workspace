@@ -97,10 +97,13 @@ export interface ProbeResult {
     | 'internal';
 }
 
-export type HostGpuTelemetrySource = 'nvidia-smi' | 'windows-wmi' | 'unavailable';
+export type HostGpuTelemetrySource = 'nvidia-smi' | 'windows-wmi' | 'linux-pci' | 'unavailable';
+
+export type HostGpuTelemetryStatus = 'available' | 'none' | 'unavailable';
 
 export interface HostGpuTelemetry {
-  name: string;
+  status?: HostGpuTelemetryStatus;
+  name: string | null;
   percent: number | null;
   memoryUsedBytes: number | null;
   memoryTotalBytes: number | null;
@@ -114,6 +117,7 @@ export interface HostTelemetry {
   cpuPercent: number | null;
   load1: number | null;
   cpuCount: number | null;
+  cpuModel?: string | null;
   memory: {
     usedBytes: number;
     totalBytes: number;

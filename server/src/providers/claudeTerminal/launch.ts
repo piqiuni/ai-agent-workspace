@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import pty from "node-pty";
 import { WebSocket } from "ws";
 import { quote, remoteCommand, sshArgs } from "../../rpc/ssh.js";
+import { wrapRemoteShellCommand } from "../../rpc/remotePathBootstrap.js";
 import { classifySshStderr } from "../../sshFailure.js";
 import {
   claudeChildEnvironment,
@@ -73,7 +74,7 @@ function launchRemote(session: ClaudeTerminalSession): void {
     "ssh",
     [
       ...sshArgs(config, 15, { allocateTty: true }),
-      remoteCommand(config, ["sh", "-c", script]),
+      wrapRemoteShellCommand(remoteCommand(config, ["sh", "-c", script])),
     ],
     {
       stdio: ["pipe", "pipe", "pipe"],

@@ -3,6 +3,7 @@ import type { HostConfig, HostRow } from "../db/hosts.js";
 import { ensureHostEnabled } from "../hostDisabled.js";
 import { parseCodexRateLimits } from "../rollout.js";
 import { remoteCommand, sshArgs } from "../rpc/ssh.js";
+import { wrapRemoteShellCommand } from "../rpc/remotePathBootstrap.js";
 import { sanitizeUsageText, workspaceLabelFromPath } from "./pricing.js";
 import { REMOTE_USAGE_SYNC_SCRIPT } from "./remoteScript.js";
 import {
@@ -47,7 +48,7 @@ export async function runRemoteInputAsync(
     config.kind === "ssh"
       ? {
           command: "ssh",
-          args: [...sshArgs(config, 10), remoteCommand(config, command)],
+          args: [...sshArgs(config, 10), wrapRemoteShellCommand(remoteCommand(config, command))],
         }
       : { command: command[0]!, args: command.slice(1) };
 

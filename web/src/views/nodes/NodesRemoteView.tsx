@@ -5,6 +5,7 @@ import {
   Plus,
   RefreshCw,
   Server,
+  Sparkles,
   Terminal,
 } from 'lucide-react';
 import {
@@ -19,11 +20,17 @@ import {
   type User,
 } from '../../lib/api';
 import {
+  detectHostAssistIssue,
+  dispatchLaunchAssistSession,
+} from '../../lib/agentAssistPrompts';
+import {
   batchItems,
   effectiveHostStatus,
   effectiveTelemetryStatus,
   environmentDetailedCounts,
   environmentSummaryLabel,
+  formatTelemetryCpuSummary,
+  formatTelemetryGpuSummary,
   hostStatusLabel,
   hostTrouble,
   probeSummary,
@@ -54,6 +61,7 @@ export interface NodesRemoteViewProps {
   onOpenServiceTab: (service: ServiceInfo) => void;
   onOpenServices: () => void;
   onOpenSettings: () => void;
+  initialTelemetry?: Record<string, HostTelemetry | null>;
 }
 
 function messageOf(cause: unknown, fallback: string): string {
@@ -90,9 +98,12 @@ export function NodesRemoteView({
   onOpenServiceTab,
   onOpenServices,
   onOpenSettings,
+  initialTelemetry,
 }: NodesRemoteViewProps) {
   const { t } = useT();
-  const [telemetry, setTelemetry] = useState<Record<string, HostTelemetry | null>>({});
+  const [telemetry, setTelemetry] = useState<Record<string, HostTelemetry | null>>(
+    () => initialTelemetry ?? {},
+  );
   const [sampling, setSampling] = useState(false);
   const [probes, setProbes] = useState<Record<string, ProbeResult | null>>({});
   const [probeBusyId, setProbeBusyId] = useState<string | null>(null);
@@ -196,6 +207,7 @@ export function NodesRemoteView({
     try {
       const result = await api.probeHost(host.id);
       setProbes((current) => ({ ...current, [host.id]: result }));
+      if (result.ok) void loadProviderAuth();
       const sampled = await api.hostTelemetry(host.id).catch(() => null);
       if (sampled) {
         setTelemetry((current) => ({ ...current, [host.id]: sampled.telemetry }));
@@ -293,42 +305,20 @@ export function NodesRemoteView({
               const trouble = hostTrouble(host, t, sample);
               const cliGroup = cliGroupsByHost[host.id] ?? null;
               const cliRefreshing = cliBusyHostId === host.id;
-              const cpuPercent =
-                sample?.cpuPercent != null ? clampPercent(sample.cpuPercent) : null;
-              const gpu =
-                sample?.gpu && sample.gpu.source !== 'unavailable'
-                  ? sample.gpu
-                  : null;
-              const gpuPercent =
-                gpu?.percent != null ? clampPercent(gpu.percent) : null;
-              const gpuMemoryPercent =
-                gpu &&
-                gpu.memoryUsedBytes != null &&
-                gpu.memoryTotalBytes != null &&
-                gpu.memoryTotalBytes > 0
-                  ? clampPercent(
-                      (gpu.memoryUsedBytes / gpu.memoryTotalBytes) * 100,
-                    )
-                  : null;
-              const gpuBarPercent = gpuPercent ?? gpuMemoryPercent;
-              const gpuMemoryLabel =
-                gpu?.memoryUsedBytes != null && gpu?.memoryTotalBytes != null
-                  ? `${formatBytes(gpu.memoryUsedBytes)} / ${formatBytes(
-                      gpu.memoryTotalBytes,
-                    )}`
-                  : gpu?.memoryTotalBytes != null
-                    ? formatBytes(gpu.memoryTotalBytes)
-                    : null;
-              const gpuValue = !gpu
-                ? t('shell.nodes.hosts.gpuUnavailable')
-                : gpuPercent !== null
-                  ? `${gpuPercent}%`
-                  : gpuMemoryLabel ?? t('shell.nodes.hosts.gpuDetected');
-              const gpuDetail = !gpu
-                ? t('shell.nodes.hosts.noMetric')
-                : gpuPercent !== null && gpuMemoryLabel
-                  ? `${gpu.name} · ${gpuMemoryLabel}`
-                  : gpu.name;
+              const assistIssue = detectHostAssistIssue({
+                host,
+                hostStatus,
+                probe: probes[host.id] ?? null,
+                cliGroup,
+              });
+              const cpuSummary = formatTelemetryCpuSummary(sample, t);
+              const cpuPercent = cpuSummary?.percent ?? null;
+              const cpuDetail = cpuSummary?.detail ?? t('shell.nodes.hosts.noMetric');
+              const gpuSummary = formatTelemetryGpuSummary(sample, t);
+              const gpuNone = gpuSummary.state === 'none';
+              const gpuBarPercent = gpuSummary.barPercent;
+              const gpuValue = gpuSummary.valueLabel;
+              const gpuDetail = gpuSummary.detailLabel;
               const memPercent = sample?.memory
                 ? clampPercent(sample.memory.percent)
                 : null;
@@ -398,14 +388,8 @@ export function NodesRemoteView({
                           />
                         ) : null}
                       </div>
-                      <span className="nodes-metric__detail">
-                        {sample?.cpuCount
-                          ? t('shell.nodes.hosts.cores', { count: sample.cpuCount })
-                          : sample?.load1 != null
-                            ? t('shell.nodes.hosts.load', {
-                                value: sample.load1.toFixed(2),
-                              })
-                            : t('shell.nodes.hosts.noMetric')}
+                      <span className="nodes-metric__detail nodes-metric__detail--wrap" title={cpuDetail}>
+                        {cpuDetail}
                       </span>
                     </div>
 
@@ -414,7 +398,9 @@ export function NodesRemoteView({
                         <span className="nodes-metric__label">
                           {t('shell.nodes.hosts.metricGpu')}
                         </span>
-                        <span className="nodes-metric__value">{gpuValue}</span>
+                        <span className={`nodes-metric__value${gpuNone ? ' nodes-metric__value--muted' : ''}`}>
+                          {gpuValue}
+                        </span>
                       </div>
                       <div className="nodes-metric__bar">
                         {gpuBarPercent !== null ? (
@@ -425,8 +411,8 @@ export function NodesRemoteView({
                         ) : null}
                       </div>
                       <span
-                        className="nodes-metric__detail"
-                        title={gpu ? gpuDetail : undefined}
+                        className="nodes-metric__detail nodes-metric__detail--wrap"
+                        title={gpuDetail}
                       >
                         {gpuDetail}
                       </span>
@@ -614,6 +600,23 @@ export function NodesRemoteView({
                               ? t('shell.nodes.hosts.refreshingCli')
                               : t('shell.nodes.hosts.refreshCli')}
                           </span>
+                        </button>
+                      ) : null}
+                      {assistIssue ? (
+                        <button
+                          type="button"
+                          className="button button--small button--ghost host-assist-btn"
+                          data-nodes-assist={host.id}
+                          onClick={() =>
+                            dispatchLaunchAssistSession({
+                              prompt: assistIssue.prompt,
+                              hostName: assistIssue.hostName,
+                              kind: assistIssue.kind,
+                            })
+                          }
+                        >
+                          <Sparkles size={11} aria-hidden="true" />
+                          <span>{t('common.action.aiAssistTroubleshoot')}</span>
                         </button>
                       ) : null}
                     </div>

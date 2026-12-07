@@ -4,6 +4,7 @@ import net from "node:net";
 import type { HostConfig } from "../db.js";
 import { ensureHostEnabled } from "../hostDisabled.js";
 import { remoteCommand, sshArgs } from "./ssh.js";
+import { wrapRemoteShellCommand } from "./remotePathBootstrap.js";
 
 const MAX_REMOTE_STDOUT = 512 * 1024;
 const MAX_REMOTE_STDERR = 64 * 1024;
@@ -63,7 +64,7 @@ export function runRemote(
   }
   const result = spawnSync(
     "ssh",
-    [...sshArgs(config), remoteCommand(config, command)],
+    [...sshArgs(config), wrapRemoteShellCommand(remoteCommand(config, command))],
     { timeout: timeoutMs, encoding: "utf8", windowsHide: true },
   );
   return {
@@ -91,7 +92,10 @@ export async function runRemoteAsync(
     config.kind === "ssh"
       ? {
           command: "ssh",
-          args: [...sshArgs(config, connectTimeoutSeconds), remoteCommand(config, command)],
+          args: [
+            ...sshArgs(config, connectTimeoutSeconds),
+            wrapRemoteShellCommand(remoteCommand(config, command)),
+          ],
         }
       : process.platform === "win32" && /\.(cmd|bat)$/i.test(command[0] ?? "")
         ? {
@@ -183,7 +187,7 @@ export function runRemoteInput(
   }
   const result = spawnSync(
     "ssh",
-    [...sshArgs(config), remoteCommand(config, command)],
+    [...sshArgs(config), wrapRemoteShellCommand(remoteCommand(config, command))],
     { timeout: timeoutMs, input, encoding: "utf8", windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
   );
   return { ok: result.status === 0, stdout: result.stdout || "", stderr: result.stderr || "" };

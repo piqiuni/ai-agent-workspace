@@ -53,7 +53,7 @@ import { useClaudeWorkspace } from './console/useClaudeWorkspace';
 import { useAttentionBridge } from './console/useAttentionBridge';
 import { useConsoleFileOpener } from './console/useConsoleFileOpener';
 import { useConsoleSelection } from './console/useConsoleSelection';
-import { useDraftSession } from './console/useDraftSession';
+import { useAssistSessionBridge, useDraftSession } from './console/useDraftSession';
 import { useServicesCatalog } from './console/useServicesCatalog';
 import { useConsoleWorkspaceActions } from './console/useConsoleWorkspaceActions';
 import { useHostsData } from './console/useHostsData';
@@ -359,6 +359,11 @@ export function ConsoleView({
   });
   openDraftRef.current = () => draft.openDraftSession();
   openDraftProxyRef.current = draft.openDraftSession;
+  useAssistSessionBridge({
+    hosts: visibleHosts,
+    openDraftSession: draft.openDraftSession,
+    onBeforeLaunch: () => setHostDialog(null),
+  });
   const selectLiveSession = (hostId: string, sessionId: string) => { draft.clearDraftSession(); selectSession(hostId, sessionId); };
   const visibleTabItems = draft.decorateTabItems(tabItems, t);
   const effectiveActiveTabId = draft.draftTabId ?? workspaceTabs.activeId;

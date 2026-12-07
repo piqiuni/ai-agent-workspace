@@ -207,11 +207,13 @@ export function resourceMetrics(
   if (!telemetry) return [];
   const metrics: EnvironmentMetric[] = [];
   if (telemetry.cpuPercent !== null) {
+    const cores = telemetry.cpuCount ? `${telemetry.cpuCount} cores` : '';
+    const model = telemetry.cpuModel?.trim() || '';
     metrics.push({
       key: 'cpu',
       label: 'CPU',
       percent: percentOf(telemetry.cpuPercent),
-      detail: telemetry.cpuCount ? `${telemetry.cpuCount} cores` : '',
+      detail: [cores, model].filter(Boolean).join(' · '),
     });
   }
   if (telemetry.memory) {
@@ -231,6 +233,84 @@ export function resourceMetrics(
     });
   }
   return metrics;
+}
+
+export interface TelemetryCpuSummary {
+  percent: number;
+  coresLabel: string;
+  modelLabel: string;
+  detail: string;
+}
+
+export function formatTelemetryCpuSummary(
+  telemetry: HostTelemetry | null | undefined,
+  t: Translator['t'],
+): TelemetryCpuSummary | null {
+  if (!telemetry || telemetry.cpuPercent == null) return null;
+  const coresLabel = telemetry.cpuCount
+    ? t('shell.nodes.hosts.cores', { count: telemetry.cpuCount })
+    : telemetry.load1 != null
+      ? t('shell.nodes.hosts.load', { value: telemetry.load1.toFixed(2) })
+      : '';
+  const modelLabel = telemetry.cpuModel?.trim() || '';
+  const detail = [coresLabel, modelLabel].filter(Boolean).join(' · ') || t('shell.nodes.hosts.noMetric');
+  return {
+    percent: percentOf(telemetry.cpuPercent),
+    coresLabel,
+    modelLabel,
+    detail,
+  };
+}
+
+export interface TelemetryGpuSummary {
+  state: 'available' | 'none' | 'unavailable';
+  valueLabel: string;
+  detailLabel: string;
+  barPercent: number | null;
+  fullName: string | null;
+}
+
+export function formatTelemetryGpuSummary(
+  telemetry: HostTelemetry | null | undefined,
+  t: Translator['t'],
+): TelemetryGpuSummary {
+  const raw = telemetry?.gpu ?? null;
+  if (raw?.status === 'none') {
+    return {
+      state: 'none',
+      valueLabel: t('shell.nodes.hosts.gpuNone'),
+      detailLabel: t('shell.nodes.hosts.gpuNoneDetail'),
+      barPercent: null,
+      fullName: null,
+    };
+  }
+  if (!raw || raw.source === 'unavailable' || !raw.name) {
+    return {
+      state: 'unavailable',
+      valueLabel: t('shell.nodes.hosts.gpuUnavailable'),
+      detailLabel: t('shell.nodes.hosts.noMetric'),
+      barPercent: null,
+      fullName: null,
+    };
+  }
+  const gpuPercent = raw.percent != null ? percentOf(raw.percent) : null;
+  const memPct =
+    raw.memoryUsedBytes != null && raw.memoryTotalBytes != null && raw.memoryTotalBytes > 0
+      ? percentOf((raw.memoryUsedBytes / raw.memoryTotalBytes) * 100)
+      : null;
+  const memLabel =
+    raw.memoryUsedBytes != null && raw.memoryTotalBytes != null
+      ? `${formatBytes(raw.memoryUsedBytes)} / ${formatBytes(raw.memoryTotalBytes)}`
+      : raw.memoryTotalBytes != null
+        ? formatBytes(raw.memoryTotalBytes)
+        : null;
+  return {
+    state: 'available',
+    valueLabel: gpuPercent !== null ? `${gpuPercent}%` : memLabel ?? t('shell.nodes.hosts.gpuDetected'),
+    detailLabel: gpuPercent !== null && memLabel ? `${raw.name} · ${memLabel}` : raw.name,
+    barPercent: gpuPercent ?? memPct,
+    fullName: raw.name,
+  };
 }
 
 export const PROBE_KIND_LABELS: Record<string, string> = {

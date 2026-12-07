@@ -11,6 +11,7 @@ import {
   Plus,
   RefreshCw,
   Server,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { IconButton, Spinner, StatusDot } from '../../components/ui';
@@ -18,12 +19,18 @@ import {
   effectiveHostStatus,
   effectiveTelemetryStatus,
   environmentSummaryLabel,
+  formatTelemetryCpuSummary,
+  formatTelemetryGpuSummary,
   hostStatusLabel,
   hostTrouble,
   probeSummary,
   resourceMetrics,
   telemetryStatusLabel,
 } from '../../lib/environmentsSummary';
+import {
+  detectHostAssistIssue,
+  dispatchLaunchAssistSession,
+} from '../../lib/agentAssistPrompts';
 import { formatRelative } from '../../lib/format';
 import { localizeHostError } from '../../lib/hostErrorLocale';
 import {
@@ -46,46 +53,52 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
   return (
     <>
       <section className="settings-section" data-settings-section="hosts">
-        <div className="settings-section-head">
-          <Server size={13} aria-hidden="true" />
-          <h3 className="settings-section-title">{t('settings.section.hosts')}</h3>
-          <span className="settings-section-count">
-            {environmentSummaryLabel(snapshot.hostCounts, t)}
-          </span>
-          <IconButton
-            icon={RefreshCw}
-            label={t('common.action.refreshResources')}
-            disabled={snapshot.samplingResources}
-            onClick={actions.sampleResources}
-          />
-          <button
-            type="button"
-            className="button button--small button--ghost settings-head-action"
-            onClick={actions.onAddHost}
-          >
-            <Plus size={12} aria-hidden="true" />
-            {t('common.action.addHostShort')}
-          </button>
-          <button
-            type="button"
-            className="button button--small button--ghost settings-head-action"
-            onClick={actions.onImportSshConfig}
-          >
-            <FileDown size={12} aria-hidden="true" />
-            {t('common.action.importSshConfig')}
-          </button>
+        <div className="settings-section-head hosts-section-head">
+          <div className="hosts-section-head__title">
+            <Server size={13} aria-hidden="true" />
+            <h3 className="settings-section-title">{t('settings.section.hosts')}</h3>
+            <span className="settings-section-count hosts-section-count">
+              {environmentSummaryLabel(snapshot.hostCounts, t)}
+            </span>
+          </div>
+          <div className="hosts-section-head__actions">
+            <IconButton
+              icon={RefreshCw}
+              label={t('common.action.refreshResources')}
+              disabled={snapshot.samplingResources}
+              onClick={actions.sampleResources}
+            />
+            <button
+              type="button"
+              className="button button--small button--ghost settings-head-action"
+              onClick={actions.onAddHost}
+            >
+              <Plus size={12} aria-hidden="true" />
+              {t('common.action.addHostShort')}
+            </button>
+            <button
+              type="button"
+              className="button button--small button--ghost settings-head-action"
+              onClick={actions.onImportSshConfig}
+            >
+              <FileDown size={12} aria-hidden="true" />
+              {t('common.action.importSshConfig')}
+            </button>
+          </div>
         </div>
         {snapshot.displayHosts.length === 0 ? (
           <div className="settings-loading">{t('settings.hosts.empty')}</div>
         ) : (
-          <div className="host-list">
+          <div className="host-list hosts-card-list">
             {snapshot.displayHosts.map((current, index) => {
-              // The overlay preserves prop order, so this is the snapshot the
-              // resolved row replaced; fall back to it if the list shifted.
               const host: Host = snapshot.hosts[index] ?? current;
               const enabled = current.enabled !== false;
               const sample = snapshot.telemetry[host.id];
               const metrics = resourceMetrics(sample ?? null, t);
+              const memMetric = metrics.find((m) => m.key === 'memory') ?? null;
+              const diskMetric = metrics.find((m) => m.key === 'disk') ?? null;
+              const cpuSummary = formatTelemetryCpuSummary(sample ?? null, t);
+              const gpuSummary = sample ? formatTelemetryGpuSummary(sample, t) : null;
               const telemetryStatus = effectiveTelemetryStatus(sample);
               const hostStatus = effectiveHostStatus(current, sample ?? null);
               const probe = probeSummary(snapshot.probes[host.id] ?? null, t);
@@ -93,135 +106,237 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
               const localizedTelemetryError = sample?.error
                 ? localizeHostError(sample.error, t)
                 : '';
+              const cliGroup =
+                snapshot.providerAuth?.groups.find((g) => g.hostId === host.id) ?? null;
+              const assistIssue = detectHostAssistIssue({
+                host: current,
+                hostStatus,
+                probe: snapshot.probes[host.id] ?? null,
+                cliGroup,
+              });
+              const statusTone =
+                hostStatus === 'online'
+                  ? ' chip--ok'
+                  : hostStatus === 'degraded'
+                    ? ' chip--warn'
+                    : hostStatus === 'offline' || hostStatus === 'auth-required'
+                      ? ' hosts-card__status--bad'
+                      : '';
+              const gpuLabel =
+                gpuSummary?.state === 'available'
+                  ? gpuSummary.fullName ?? gpuSummary.valueLabel
+                  : gpuSummary?.valueLabel ?? '';
+              const versionText = enabled
+                ? shortVersion(current.serverVersion) ?? ''
+                : t('settings.hosts.hiddenFromRail');
+              const hasMetrics = Boolean(cpuSummary || memMetric || diskMetric || gpuSummary);
+
               return (
-                <div
-                  className={`host-item${enabled ? '' : ' host-item--off'}`}
+                <article
+                  className={`host-item hosts-card${enabled ? '' : ' host-item--off hosts-card--off'}`}
+                  data-settings-host-card={host.id}
                   key={host.id}
                 >
-                  <StatusDot
-                    status={hostStatus}
-                    label={hostStatusLabel(hostStatus, t)}
-                  />
-                  <div className="host-copy">
-                    <div className="host-name">{current.name}</div>
-                    <div className="host-meta">
-                      <span className="chip">{current.kind}</span>
+                  <div className="hosts-card__top">
+                    <div className="hosts-card__identity">
+                      <StatusDot
+                        status={hostStatus}
+                        label=""
+                        ariaLabel={hostStatusLabel(hostStatus, t)}
+                      />
+                      <span className="host-name hosts-card__name" title={current.name}>
+                        {current.name}
+                      </span>
+                      <span className="chip hosts-card__kind">{current.kind}</span>
                       <span
-                        className={`chip${
-                          hostStatus === 'online'
-                            ? ' chip--ok'
-                            : hostStatus === 'degraded'
-                              ? ' chip--warn'
-                              : ''
-                        }`}
+                        className={`chip hosts-card__status${statusTone}`}
+                        data-settings-host-status={host.id}
                       >
                         {hostStatusLabel(hostStatus, t)}
                       </span>
-                      <span className="muted" title={current.serverVersion ?? undefined}>
-                        {enabled
-                          ? shortVersion(current.serverVersion) ?? ''
-                          : t('settings.hosts.hiddenFromRail')}
-                      </span>
-                      {trouble && hostStatus !== 'degraded' ? (
-                        <span className="chip chip--warn" title={trouble.detail}>
-                          {trouble.label}
-                        </span>
-                      ) : null}
-                      {trouble?.detail ? (
-                        <span className="muted" title={trouble.detail}>
-                          {trouble.detail.length > 96
-                            ? `${trouble.detail.slice(0, 93)}...`
-                            : trouble.detail}
+                      {versionText ? (
+                        <span
+                          className="hosts-card__version"
+                          title={current.serverVersion ?? undefined}
+                        >
+                          {versionText}
                         </span>
                       ) : null}
                     </div>
-                    {enabled ? (
-                      <div className="host-meta">
-                        {telemetryStatus ? (
-                          <span
-                            className={`telemetry-status telemetry-status--${telemetryStatus}`}
-                          >
-                            {telemetryStatusLabel(telemetryStatus, t)}
-                          </span>
-                        ) : snapshot.samplingResources ? (
-                          <span className="muted">
-                            <Spinner size={10} /> {t('settings.hosts.sampling')}
-                          </span>
+                    <div className="hosts-card__actions">
+                      {enabled ? (
+                        <IconButton
+                          icon={RefreshCw}
+                          label={t('common.action.probeHost', { name: current.name })}
+                          disabled={snapshot.probeBusyId !== null}
+                          onClick={() => actions.probeHost(host, current)}
+                        />
+                      ) : null}
+                      {assistIssue ? (
+                        <button
+                          type="button"
+                          className="button button--small button--ghost host-assist-btn"
+                          data-settings-host-assist={host.id}
+                          onClick={() =>
+                            dispatchLaunchAssistSession({
+                              prompt: assistIssue.prompt,
+                              hostName: assistIssue.hostName,
+                              kind: assistIssue.kind,
+                            })
+                          }
+                        >
+                          <Sparkles size={12} aria-hidden="true" />
+                          <span>{t('settings.hosts.aiAssistShort')}</span>
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className={`toggle${enabled ? ' is-on' : ''}`}
+                        aria-pressed={enabled}
+                        aria-label={
+                          enabled
+                            ? t('common.action.disableHostNamed', { name: current.name })
+                            : t('common.action.enableHostNamed', { name: current.name })
+                        }
+                        title={
+                          enabled ? t('common.action.disableHost') : t('common.action.enableHost')
+                        }
+                        disabled={snapshot.busy}
+                        onClick={() => actions.toggleHost(host, current)}
+                      >
+                        <span className="toggle-knob" aria-hidden="true" />
+                      </button>
+                      <IconButton
+                        icon={Pencil}
+                        label={t('common.action.editHost', { name: current.name })}
+                        onClick={() => actions.onEditHost(current)}
+                      />
+                    </div>
+                  </div>
+
+                  {enabled ? (
+                    <div className="hosts-card__bottom">
+                      <div className="hosts-card__hw-strip" data-settings-host-hw={host.id}>
+                        {hasMetrics ? (
+                          <>
+                            {cpuSummary ? (
+                              <span
+                                className="hosts-card__hw-item hosts-card__hw-item--cpu"
+                                title={cpuSummary.detail}
+                              >
+                                <span className="hosts-card__hw-label">
+                                  {t('settings.hosts.metricCpu')}
+                                </span>
+                                <strong className="hosts-card__hw-val">
+                                  {cpuSummary.percent}%
+                                </strong>
+                                <span className="hosts-card__hw-detail">
+                                  {cpuSummary.detail}
+                                </span>
+                              </span>
+                            ) : null}
+                            {memMetric ? (
+                              <span className="hosts-card__hw-item" title={memMetric.detail}>
+                                <span className="hosts-card__hw-label">
+                                  {memMetric.label}
+                                </span>
+                                <strong className="hosts-card__hw-val">
+                                  {memMetric.percent}%
+                                </strong>
+                              </span>
+                            ) : null}
+                            {diskMetric ? (
+                              <span className="hosts-card__hw-item" title={diskMetric.detail}>
+                                <span className="hosts-card__hw-label">
+                                  {diskMetric.label}
+                                </span>
+                                <strong className="hosts-card__hw-val">
+                                  {diskMetric.percent}%
+                                </strong>
+                              </span>
+                            ) : null}
+                            {gpuSummary ? (
+                              <span
+                                className={`hosts-card__hw-item hosts-card__hw-item--gpu${
+                                  gpuSummary.state !== 'available' ? ' is-muted' : ''
+                                }`}
+                                title={gpuSummary.fullName ?? gpuSummary.valueLabel}
+                              >
+                                <span className="hosts-card__hw-label">
+                                  {t('settings.hosts.metricGpu')}
+                                </span>
+                                <span className="hosts-card__hw-gpu">{gpuLabel}</span>
+                              </span>
+                            ) : null}
+                          </>
                         ) : (
-                          <span className="muted">
-                            {sample === null
-                              ? t('settings.hosts.resourcesUnavailable')
-                              : t('settings.hosts.resourcesNotSampled')}
+                          <span className="hosts-card__hw-empty">
+                            {snapshot.samplingResources ? (
+                              <>
+                                <Spinner size={10} /> {t('settings.hosts.sampling')}
+                              </>
+                            ) : sample === null ? (
+                              t('settings.hosts.resourcesUnavailable')
+                            ) : (
+                              t('settings.hosts.resourcesNotSampled')
+                            )}
                           </span>
                         )}
-                        {metrics.map((metric) => (
-                          <span className="muted" key={metric.key}>
-                            {metric.label} {metric.percent}%
-                          </span>
-                        ))}
-                        {sample?.sampledAt ? (
-                          <span className="muted">
-                            {t('common.label.sampledAt', {
-                              value: formatRelative(sample.sampledAt),
-                            })}
-                          </span>
-                        ) : null}
-                        {telemetryStatus &&
-                        telemetryStatus !== 'fresh' &&
-                        localizedTelemetryError ? (
-                          <span className="muted" title={localizedTelemetryError}>
-                            {localizedTelemetryError.length > 120
-                              ? `${localizedTelemetryError.slice(0, 117)}...`
-                              : localizedTelemetryError}
-                          </span>
-                        ) : null}
                       </div>
-                    ) : null}
-                    {probe ? (
-                      <div className="probe-badge">
-                        <span className="probe-state">{probe.label}</span>
-                        {probe.detail ? (
-                          <span className="probe-detail">{probe.detail}</span>
-                        ) : null}
-                        {snapshot.probes[host.id]?.latencyMs !== undefined ? (
-                          <span className="probe-latency">
-                            {snapshot.probes[host.id]?.latencyMs} ms
-                          </span>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </div>
-                  {enabled ? (
-                    <IconButton
-                      icon={RefreshCw}
-                      label={t('common.action.probeHost', { name: current.name })}
-                      disabled={snapshot.probeBusyId !== null}
-                      onClick={() => actions.probeHost(host, current)}
-                    />
+                      {(telemetryStatus && telemetryStatus !== 'fresh') || sample?.sampledAt ? (
+                        <div className="hosts-card__meta-right">
+                          {telemetryStatus && telemetryStatus !== 'fresh' ? (
+                            <span className={`telemetry-status telemetry-status--${telemetryStatus}`}>
+                              {telemetryStatusLabel(telemetryStatus, t)}
+                            </span>
+                          ) : null}
+                          {sample?.sampledAt ? (
+                            <span className="hosts-card__sampled">
+                              {t('common.label.sampledAt', {
+                                value: formatRelative(sample.sampledAt),
+                              })}
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
                   ) : null}
-                  <button
-                    type="button"
-                    className={`toggle${enabled ? ' is-on' : ''}`}
-                    aria-pressed={enabled}
-                    aria-label={
-                      enabled
-                        ? t('common.action.disableHostNamed', { name: current.name })
-                        : t('common.action.enableHostNamed', { name: current.name })
-                    }
-                    title={
-                      enabled ? t('common.action.disableHost') : t('common.action.enableHost')
-                    }
-                    disabled={snapshot.busy}
-                    onClick={() => actions.toggleHost(host, current)}
-                  >
-                    <span className="toggle-knob" aria-hidden="true" />
-                  </button>
-                  <IconButton
-                    icon={Pencil}
-                    label={t('common.action.editHost', { name: current.name })}
-                    onClick={() => actions.onEditHost(current)}
-                  />
-                </div>
+
+                  {trouble || probe || (telemetryStatus && telemetryStatus !== 'fresh' && localizedTelemetryError) ? (
+                    <div className="hosts-card__notices">
+                      {trouble ? (
+                        <div className="hosts-card__notice hosts-card__notice--warn">
+                          {hostStatus !== 'degraded' ? (
+                            <span className="chip chip--warn">{trouble.label}</span>
+                          ) : null}
+                          {trouble.detail ? (
+                            <span title={trouble.detail}>{trouble.detail}</span>
+                          ) : null}
+                        </div>
+                      ) : null}
+                      {telemetryStatus &&
+                      telemetryStatus !== 'fresh' &&
+                      localizedTelemetryError ? (
+                        <div className="hosts-card__notice hosts-card__notice--muted">
+                          <span title={localizedTelemetryError}>{localizedTelemetryError}</span>
+                        </div>
+                      ) : null}
+                      {probe ? (
+                        <div className="probe-badge hosts-card__probe">
+                          <span className="probe-state">{probe.label}</span>
+                          {probe.detail ? (
+                            <span className="probe-detail">{probe.detail}</span>
+                          ) : null}
+                          {snapshot.probes[host.id]?.latencyMs !== undefined ? (
+                            <span className="probe-latency">
+                              {snapshot.probes[host.id]?.latencyMs} ms
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </article>
               );
             })}
           </div>
@@ -409,11 +524,36 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
               const refreshingHost =
                 snapshot.providerAuthBusyTarget === group.hostId ||
                 snapshot.providerAuthBusyTarget === 'all';
+              const matchingHost =
+                snapshot.displayHosts?.find((entry) => entry.id === group.hostId) ??
+                snapshot.hosts?.find((entry) => entry.id === group.hostId) ??
+                null;
+              const groupAssist = detectHostAssistIssue({
+                host: matchingHost ?? { name: group.name, kind: group.kind },
+                cliGroup: group,
+              });
               return (
                 <div className="provider-auth-group" key={group.hostId}>
                   <div className="provider-auth-group-head">
                     <span className="provider-auth-host">{group.name}</span>
                     <span className="chip">{group.kind}</span>
+                    {groupAssist ? (
+                      <button
+                        type="button"
+                        className="button button--small button--ghost host-assist-btn"
+                        data-provider-auth-assist={group.hostId}
+                        onClick={() =>
+                          dispatchLaunchAssistSession({
+                            prompt: groupAssist.prompt,
+                            hostName: groupAssist.hostName,
+                            kind: groupAssist.kind,
+                          })
+                        }
+                      >
+                        <Sparkles size={11} aria-hidden="true" />
+                        <span>{t('settings.hosts.aiAssistShort')}</span>
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className="button button--small button--ghost"

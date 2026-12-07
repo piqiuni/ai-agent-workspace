@@ -401,6 +401,7 @@ export const dialogs = {
   'dialog.host.deleteConfirm': '删除 {name}？',
   'dialog.host.probe': '探测',
   'dialog.host.resourcesAction': '资源',
+  'dialog.host.aiAssistHint': '可唤醒本机 AI 助手自动测试 SSH、PATH 与登录状态并给出修复方案',
   'dialog.host.gpuUnavailable': '此 Host 没有 GPU 遥测。',
   'dialog.host.telemetryFresh': '最新',
   'dialog.host.telemetryStale': '已过期',

@@ -68,6 +68,7 @@ export const common = {
   'common.action.sessionFiltersActive': '会话筛选（{count} 个生效）',
   'common.action.importSshConfig': '从 SSH 配置导入',
   'common.action.addHostShort': '添加 Host',
+  'common.action.aiAssistTroubleshoot': 'AI 助手排查',
   'common.action.useHost': '使用 Host',
   'common.action.muteTray': '静音托盘提醒',
   'common.action.enableTray': '启用托盘提醒',

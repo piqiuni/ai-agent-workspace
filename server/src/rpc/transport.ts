@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import readline from "node:readline";
 import { WebSocket } from "ws";
 import { classifyWebSocketFailure } from "../webSocketFailure.js";
+import { wrapSshRemoteCommandArgs } from "./remotePathBootstrap.js";
 
 export interface Notification {
   method: string;
@@ -164,7 +165,8 @@ export class StdioTransport extends BaseTransport {
 
   constructor(spec: ProcessSpec) {
     super();
-    this.child = spawn(spec.command, spec.args, {
+    const spawnArgs = wrapSshRemoteCommandArgs(spec.command, spec.args);
+    this.child = spawn(spec.command, spawnArgs, {
       stdio: ["pipe", "pipe", "pipe"],
       env: { ...process.env, ...(spec.env ?? {}) },
       cwd: spec.cwd,

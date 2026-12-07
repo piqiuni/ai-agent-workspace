@@ -201,6 +201,18 @@ export function HostStatusPanels({
                   <Gauge size={13} aria-hidden="true" />
                   <span>CPU</span>
                   <strong>{telemetry.cpuPercent}%</strong>
+                  {telemetry.cpuCount || telemetry.cpuModel ? (
+                    <small title={telemetry.cpuModel ?? undefined}>
+                      {[
+                        telemetry.cpuCount
+                          ? t('shell.nodes.hosts.cores', { count: telemetry.cpuCount })
+                          : '',
+                        telemetry.cpuModel?.trim() || '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </small>
+                  ) : null}
                 </div>
               ) : null}
               {telemetry.memory ? (
@@ -227,8 +239,14 @@ export function HostStatusPanels({
               ) : null}
             </div>
           ) : null}
-          {telemetry.gpu === null ? (
+          {telemetry.gpu?.status === 'none' ? (
+            <span className="field-hint">{t('shell.nodes.hosts.gpuNone')}</span>
+          ) : telemetry.gpu === null ? (
             <span className="field-hint">{t('dialog.host.gpuUnavailable')}</span>
+          ) : telemetry.gpu?.name ? (
+            <span className="field-hint" title={telemetry.gpu.name}>
+              GPU: {telemetry.gpu.name}
+            </span>
           ) : null}
         </div>
       ) : null}

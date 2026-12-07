@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import '../i18n/dialogCatalogs';
-import { FileDown, Gauge, RefreshCw, Trash2, X } from 'lucide-react';
+import { FileDown, Gauge, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
 import {
   api,
   type CodexSshTransport,
@@ -12,6 +12,10 @@ import {
   type ProbeResult,
   type SshConfigImportResult,
 } from '../lib/api';
+import {
+  detectHostAssistIssue,
+  dispatchLaunchAssistSession,
+} from '../lib/agentAssistPrompts';
 import { formatRelative } from '../lib/format';
 import { buildHostFormInput, normalizeCodexSshTransport } from '../lib/hostForm';
 import {
@@ -335,6 +339,30 @@ export function HostDialog({
   const sshSelectedCount = sshImportable.filter((candidate) =>
     sshSelectedAliases.includes(candidate.alias),
   ).length;
+  const assistIssue = detectHostAssistIssue({
+    host: {
+      name: savedHost?.name ?? name,
+      kind,
+      sshTarget,
+      sshPort: sshPort ? Number(sshPort) || null : null,
+      wsUrl,
+      enabled: savedHost?.enabled ?? enabled,
+      error: savedHost?.error,
+      errorKind: savedHost?.errorKind,
+    },
+    probe,
+    errorText: error || sshConfigError,
+  });
+
+  const handleLaunchAssist = () => {
+    if (!assistIssue) return;
+    dispatchLaunchAssistSession({
+      prompt: assistIssue.prompt,
+      hostName: assistIssue.hostName,
+      kind: assistIssue.kind,
+    });
+    onClose();
+  };
 
   return (
     <div className="dialog-layer" role="presentation">
@@ -519,6 +547,22 @@ export function HostDialog({
 
           {savedHost?.error ? <div className="field-error">{savedHost.error}</div> : null}
           <FieldError>{error}</FieldError>
+          {assistIssue ? (
+            <div className="host-assist-callout" data-testid="host-dialog-assist-callout">
+              <span className="host-assist-callout__copy">
+                {t('dialog.host.aiAssistHint')}
+              </span>
+              <button
+                type="button"
+                className="button button--small button--accent host-assist-btn"
+                data-testid="host-dialog-assist-btn"
+                onClick={handleLaunchAssist}
+              >
+                <Sparkles size={12} aria-hidden="true" />
+                <span>{t('common.action.aiAssistTroubleshoot')}</span>
+              </button>
+            </div>
+          ) : null}
 
           {confirmDelete ? (
             <div className="confirm-bar">
