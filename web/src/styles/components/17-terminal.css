@@ -25,7 +25,7 @@
 }
 
 .pane-splitter--rail {
-  left: calc(var(--rail-width, 272px) - 3px);
+  left: calc(var(--rail-width, 340px) - 3px);
 }
 
 .pane-splitter--artifact {

@@ -19,6 +19,15 @@
   --skin-swatch-nordic-frost-1: #1b212c;
   --skin-swatch-nordic-frost-2: #78b8c9;
   --skin-swatch-nordic-frost-3: #88c0d0;
+  --skin-swatch-emerald-forest-1: #0c1814;
+  --skin-swatch-emerald-forest-2: #10b981;
+  --skin-swatch-emerald-forest-3: #2dd4bf;
+  --skin-swatch-rose-pine-1: #17141f;
+  --skin-swatch-rose-pine-2: #eb6f92;
+  --skin-swatch-rose-pine-3: #f6c177;
+  --skin-swatch-tokyo-night-1: #121524;
+  --skin-swatch-tokyo-night-2: #7aa2f7;
+  --skin-swatch-tokyo-night-3: #bb9af7;
 }
 
 /* 1. Obsidian Slate (dark) */
@@ -422,5 +431,282 @@
   --agent-codex-bg: rgba(46, 111, 140, 0.11);
   --agent-codex-border: rgba(46, 111, 140, 0.32);
   --agent-codex-text: #23576f;
+  --turn-rail-card-bg: #ffffff;
+}
+
+/* 5. Emerald Forest (dark) */
+:root[data-skin="emerald-forest"] {
+  --topbar-bg: #08120e;
+  --activity-bar-bg: #0a1511;
+  --bg: #0c1814;
+  --rail: #09130f;
+  --raised: #11221c;
+  --hover: #172d25;
+  --surface: #11221c;
+  --surface-recessed: #0a1612;
+  --surface-raised: #162a23;
+  --surface-hover: #1a332a;
+  --surface-selected: #143629;
+  --surface-selected-hover: #194233;
+  --surface-code: #08110e;
+  --surface-code-head: #0d1b16;
+  --surface-user-bubble: #132d23;
+  --on-accent: #ffffff;
+  --line-accent: #10b981;
+  --accent-line: rgba(16, 185, 129, 0.42);
+  --accent: #10b981;
+  --accent-hover: #059669;
+  --accent-cyan: #2dd4bf;
+  --accent-cyan-soft: rgba(45, 212, 191, 0.14);
+  --accent-cyan-border: rgba(45, 212, 191, 0.34);
+  --accent-gradient: linear-gradient(135deg, #10b981 0%, #2dd4bf 100%);
+  --accent-gradient-v: linear-gradient(180deg, #10b981 0%, #2dd4bf 100%);
+  --accent-soft: rgba(16, 185, 129, 0.14);
+  --accent-border: rgba(16, 185, 129, 0.36);
+  --accent-strong: #34d399;
+  --accent-text: #6ee7b7;
+  --accent-surface: #112c22;
+  --accent-surface-strong: #15362a;
+  --accent-ring: rgba(16, 185, 129, 0.28);
+  --focus: rgba(52, 211, 153, 0.9);
+  --focus-soft: rgba(16, 185, 129, 0.26);
+  --terminal-bg: #08120e;
+  --terminal-fg: #dcf2ea;
+  --terminal-cursor: #34d399;
+  --terminal-selection: rgba(16, 185, 129, 0.28);
+  --agent-codex-bg: rgba(16, 185, 129, 0.16);
+  --agent-codex-border: rgba(52, 211, 153, 0.34);
+  --agent-codex-text: #6ee7b7;
+}
+
+/* 5. Emerald Forest (light) */
+:root[data-theme="light"][data-skin="emerald-forest"] {
+  --topbar-bg: #e1ece6;
+  --activity-bar-bg: #e6f0ea;
+  --bg: #eef5f1;
+  --rail: #e7f0eb;
+  --raised: #ffffff;
+  --hover: #dde9e2;
+  --surface: #ffffff;
+  --surface-recessed: #e5eee9;
+  --surface-raised: #ffffff;
+  --surface-hover: #dfebe4;
+  --surface-selected: #dcf1e6;
+  --surface-selected-hover: #d1eadc;
+  --surface-code: #e7f0eb;
+  --surface-code-head: #dce7e1;
+  --surface-user-bubble: #dff0e7;
+  --on-accent: #ffffff;
+  --line-accent: #059669;
+  --accent-line: rgba(5, 150, 105, 0.36);
+  --accent: #059669;
+  --accent-hover: #047857;
+  --accent-cyan: #0d9488;
+  --accent-cyan-soft: rgba(13, 148, 136, 0.1);
+  --accent-cyan-border: rgba(13, 148, 136, 0.28);
+  --accent-gradient: linear-gradient(135deg, #059669 0%, #0d9488 100%);
+  --accent-gradient-v: linear-gradient(180deg, #059669 0%, #0d9488 100%);
+  --accent-soft: rgba(5, 150, 105, 0.1);
+  --accent-border: rgba(5, 150, 105, 0.26);
+  --accent-strong: #047857;
+  --accent-text: #065f46;
+  --accent-surface: #e0f2ea;
+  --accent-surface-strong: #d0ebde;
+  --accent-ring: rgba(5, 150, 105, 0.2);
+  --focus: rgba(5, 150, 105, 0.85);
+  --focus-soft: rgba(5, 150, 105, 0.2);
+  --terminal-bg: #eff6f2;
+  --terminal-fg: #13281f;
+  --terminal-cursor: #059669;
+  --terminal-selection: rgba(5, 150, 105, 0.18);
+  --agent-codex-bg: rgba(5, 150, 105, 0.1);
+  --agent-codex-border: rgba(5, 150, 105, 0.3);
+  --agent-codex-text: #065f46;
+  --turn-rail-card-bg: #ffffff;
+}
+
+/* 6. Rose Pine (dark) */
+:root[data-skin="rose-pine"] {
+  --topbar-bg: #13101a;
+  --activity-bar-bg: #15121d;
+  --bg: #17141f;
+  --rail: #14111c;
+  --raised: #1f1b2b;
+  --hover: #282337;
+  --surface: #1f1b2b;
+  --surface-recessed: #15121e;
+  --surface-raised: #262134;
+  --surface-hover: #2c273c;
+  --surface-selected: #342131;
+  --surface-selected-hover: #3f273b;
+  --surface-code: #120f19;
+  --surface-code-head: #1b1725;
+  --surface-user-bubble: #302031;
+  --on-accent: #ffffff;
+  --line-accent: #eb6f92;
+  --accent-line: rgba(235, 111, 146, 0.44);
+  --accent: #eb6f92;
+  --accent-hover: #d85a7f;
+  --accent-cyan: #f6c177;
+  --accent-cyan-soft: rgba(246, 193, 119, 0.14);
+  --accent-cyan-border: rgba(246, 193, 119, 0.34);
+  --accent-gradient: linear-gradient(135deg, #eb6f92 0%, #f6c177 100%);
+  --accent-gradient-v: linear-gradient(180deg, #eb6f92 0%, #f6c177 100%);
+  --accent-soft: rgba(235, 111, 146, 0.14);
+  --accent-border: rgba(235, 111, 146, 0.36);
+  --accent-strong: #f08ca8;
+  --accent-text: #f5b4c7;
+  --accent-surface: #2e1d2b;
+  --accent-surface-strong: #392334;
+  --accent-ring: rgba(235, 111, 146, 0.28);
+  --focus: rgba(235, 111, 146, 0.9);
+  --focus-soft: rgba(235, 111, 146, 0.26);
+  --terminal-bg: #13101a;
+  --terminal-fg: #efe8f4;
+  --terminal-cursor: #eb6f92;
+  --terminal-selection: rgba(235, 111, 146, 0.28);
+  --agent-codex-bg: rgba(235, 111, 146, 0.16);
+  --agent-codex-border: rgba(240, 140, 168, 0.36);
+  --agent-codex-text: #f5b4c7;
+}
+
+/* 6. Rose Pine (light) */
+:root[data-theme="light"][data-skin="rose-pine"] {
+  --topbar-bg: #efe8e1;
+  --activity-bar-bg: #f3ece5;
+  --bg: #faf4ed;
+  --rail: #f4ece4;
+  --raised: #ffffff;
+  --hover: #ede3da;
+  --surface: #ffffff;
+  --surface-recessed: #f2eae2;
+  --surface-raised: #ffffff;
+  --surface-hover: #efe5dc;
+  --surface-selected: #fae8ed;
+  --surface-selected-hover: #f5dce4;
+  --surface-code: #f3ece5;
+  --surface-code-head: #eae1d8;
+  --surface-user-bubble: #f8eaee;
+  --on-accent: #ffffff;
+  --line-accent: #b4637a;
+  --accent-line: rgba(180, 99, 122, 0.36);
+  --text: #3a3140;
+  --text-soft: #574b60;
+  --muted: #796b82;
+  --faint: #8e8097;
+  --accent: #b4637a;
+  --accent-hover: #9f5268;
+  --accent-cyan: #d7827e;
+  --accent-cyan-soft: rgba(215, 130, 126, 0.11);
+  --accent-cyan-border: rgba(215, 130, 126, 0.28);
+  --accent-gradient: linear-gradient(135deg, #b4637a 0%, #d7827e 100%);
+  --accent-gradient-v: linear-gradient(180deg, #b4637a 0%, #d7827e 100%);
+  --accent-soft: rgba(180, 99, 122, 0.11);
+  --accent-border: rgba(180, 99, 122, 0.28);
+  --accent-strong: #94485d;
+  --accent-text: #853e52;
+  --accent-surface: #f7e9ed;
+  --accent-surface-strong: #f0dbe1;
+  --accent-ring: rgba(180, 99, 122, 0.2);
+  --focus: rgba(180, 99, 122, 0.85);
+  --focus-soft: rgba(180, 99, 122, 0.2);
+  --terminal-bg: #faf2ea;
+  --terminal-fg: #3a3140;
+  --terminal-cursor: #b4637a;
+  --terminal-selection: rgba(180, 99, 122, 0.2);
+  --agent-codex-bg: rgba(180, 99, 122, 0.11);
+  --agent-codex-border: rgba(180, 99, 122, 0.32);
+  --agent-codex-text: #853e52;
+  --turn-rail-card-bg: #ffffff;
+}
+
+/* 7. Tokyo Night (dark) */
+:root[data-skin="tokyo-night"] {
+  --topbar-bg: #0f1220;
+  --activity-bar-bg: #111525;
+  --bg: #121524;
+  --rail: #101321;
+  --raised: #1a1e33;
+  --hover: #222742;
+  --surface: #1a1e33;
+  --surface-recessed: #111524;
+  --surface-raised: #20253f;
+  --surface-hover: #262c4a;
+  --surface-selected: #1f2b4d;
+  --surface-selected-hover: #263560;
+  --surface-code: #0e111e;
+  --surface-code-head: #161a2d;
+  --surface-user-bubble: #1d2744;
+  --on-accent: #ffffff;
+  --line-accent: #7aa2f7;
+  --accent-line: rgba(122, 162, 247, 0.44);
+  --accent: #7aa2f7;
+  --accent-hover: #628ee9;
+  --accent-cyan: #7dcfff;
+  --accent-cyan-soft: rgba(125, 207, 255, 0.14);
+  --accent-cyan-border: rgba(125, 207, 255, 0.34);
+  --accent-gradient: linear-gradient(135deg, #7aa2f7 0%, #bb9af7 100%);
+  --accent-gradient-v: linear-gradient(180deg, #7aa2f7 0%, #bb9af7 100%);
+  --accent-soft: rgba(122, 162, 247, 0.14);
+  --accent-border: rgba(122, 162, 247, 0.36);
+  --accent-strong: #9bb8fa;
+  --accent-text: #bacdfa;
+  --accent-surface: #1b2442;
+  --accent-surface-strong: #202c52;
+  --accent-ring: rgba(122, 162, 247, 0.28);
+  --focus: rgba(122, 162, 247, 0.9);
+  --focus-soft: rgba(122, 162, 247, 0.26);
+  --terminal-bg: #0f1220;
+  --terminal-fg: #dce4f7;
+  --terminal-cursor: #7aa2f7;
+  --terminal-selection: rgba(122, 162, 247, 0.28);
+  --agent-codex-bg: rgba(122, 162, 247, 0.16);
+  --agent-codex-border: rgba(155, 184, 250, 0.34);
+  --agent-codex-text: #bacdfa;
+}
+
+/* 7. Tokyo Night (light) */
+:root[data-theme="light"][data-skin="tokyo-night"] {
+  --topbar-bg: #dfe4f0;
+  --activity-bar-bg: #e4e9f4;
+  --bg: #edf1f9;
+  --rail: #e6ebf5;
+  --raised: #ffffff;
+  --hover: #dbe2f0;
+  --surface: #ffffff;
+  --surface-recessed: #e4e9f4;
+  --surface-raised: #ffffff;
+  --surface-hover: #dde4f2;
+  --surface-selected: #e0e8fc;
+  --surface-selected-hover: #d4dff9;
+  --surface-code: #e7ebf5;
+  --surface-code-head: #dce2ef;
+  --surface-user-bubble: #e4ebfa;
+  --on-accent: #ffffff;
+  --line-accent: #3d59a1;
+  --accent-line: rgba(61, 89, 161, 0.36);
+  --accent: #3d59a1;
+  --accent-hover: #324a89;
+  --accent-cyan: #0f766e;
+  --accent-cyan-soft: rgba(15, 118, 110, 0.1);
+  --accent-cyan-border: rgba(15, 118, 110, 0.26);
+  --accent-gradient: linear-gradient(135deg, #3d59a1 0%, #6d4bc4 100%);
+  --accent-gradient-v: linear-gradient(180deg, #3d59a1 0%, #6d4bc4 100%);
+  --accent-soft: rgba(61, 89, 161, 0.1);
+  --accent-border: rgba(61, 89, 161, 0.28);
+  --accent-strong: #2c4382;
+  --accent-text: #2c4382;
+  --accent-surface: #e4eaf9;
+  --accent-surface-strong: #d6e0f5;
+  --accent-ring: rgba(61, 89, 161, 0.2);
+  --focus: rgba(61, 89, 161, 0.85);
+  --focus-soft: rgba(61, 89, 161, 0.2);
+  --terminal-bg: #eef2fa;
+  --terminal-fg: #1d2438;
+  --terminal-cursor: #3d59a1;
+  --terminal-selection: rgba(61, 89, 161, 0.18);
+  --agent-codex-bg: rgba(61, 89, 161, 0.11);
+  --agent-codex-border: rgba(61, 89, 161, 0.3);
+  --agent-codex-text: #2c4382;
   --turn-rail-card-bg: #ffffff;
 }

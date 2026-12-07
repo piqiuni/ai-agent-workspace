@@ -92,7 +92,7 @@ test('session action hook starts idle', () => {
 test('workbench panel hook starts closed with stable pane sizes', () => {
   assert.equal(
     renderToStaticMarkup(createElement(WorkbenchPanelsProbe)),
-    '<span>open=false;mode=changes;rail=272;artifact=312</span>',
+    '<span>open=false;mode=changes;rail=340;artifact=312</span>',
   );
 });
 
