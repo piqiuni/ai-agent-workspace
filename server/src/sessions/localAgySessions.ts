@@ -435,7 +435,7 @@ function parseLocalAgySummary(
       externalBusy: activity.externalBusy,
       canDirectResume: true,
       rolloutPath: null,
-      archived: false,
+      archived: Boolean(dbMeta?.archived),
       internal: Boolean(dbMeta?.parentConversationId) || (userTurns === 0 && Boolean(swarmLabel)),
       numSteps,
       turnCount: Math.max(userTurns, modelTurns, 1),
@@ -498,6 +498,7 @@ export function discoverLocalAgySessions(
         liveOwner: activity.liveOwner,
         ownership: activity.ownership,
         externalBusy: activity.externalBusy,
+        archived: Boolean(dbMetaMap.get(file.conversationId)?.archived),
       };
     } else {
       try {

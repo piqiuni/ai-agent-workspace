@@ -12,6 +12,7 @@ export interface AgySummaryDbRow {
   preview: string;
   cwd: string | null;
   parentConversationId: string;
+  archived?: boolean;
 }
 
 interface AgySummaryDbCacheEntry {
@@ -57,6 +58,18 @@ export function loadAgySummariesDbMap(brainRoot: string): Map<string, AgySummary
   let db: DatabaseSync | null = null;
   try {
     db = new DatabaseSync(dbPath, { readOnly: true });
+    const archivedIds = new Set<string>();
+    try {
+      const archivedRows = db
+        .prepare("SELECT DISTINCT conversation_id FROM conversations_fts WHERE archived = 1")
+        .all() as Array<Record<string, unknown>>;
+      for (const row of archivedRows) {
+        const cid = nonEmptyStr(row.conversation_id);
+        if (cid) archivedIds.add(cid);
+      }
+    } catch {
+      /* conversations_fts may be absent in minimal SQLite fixtures */
+    }
     const rows = db
       .prepare("SELECT conversation_id, title, preview, workspace_uris, parent_conversation_id FROM conversation_summaries")
       .all() as Array<Record<string, unknown>>;
@@ -82,7 +95,19 @@ export function loadAgySummariesDbMap(brainRoot: string): Map<string, AgySummary
         preview: nonEmptyStr(row.preview) ?? "",
         cwd,
         parentConversationId: nonEmptyStr(row.parent_conversation_id) ?? "",
+        archived: archivedIds.has(cid),
       });
+    }
+    for (const cid of archivedIds) {
+      if (!result.has(cid)) {
+        result.set(cid, {
+          title: "",
+          preview: "",
+          cwd: null,
+          parentConversationId: "",
+          archived: true,
+        });
+      }
     }
     if (agySummaryDbCache.size > 16) agySummaryDbCache.clear();
     agySummaryDbCache.set(dbPath, { mtimeMs, size, checkedAt: now, map: result });

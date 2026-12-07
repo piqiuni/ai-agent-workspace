@@ -190,6 +190,7 @@ export function syncLocalPaseoTaskWorkspaces(
       if (inserted) importedTaskWorkspaces += 1;
 
       const orderedAgents = boundAgents
+        .filter((agent) => archived || (!agent.archived && !agent.archivedAt))
         .slice()
         .sort((left, right) => (left.createdAt ?? 0) - (right.createdAt ?? 0));
       orderedAgents.forEach((agent, index) => {
@@ -228,6 +229,7 @@ export function syncLocalPaseoTaskWorkspaces(
       if (inserted) importedTaskWorkspaces += 1;
 
       boundAgents
+        .filter((agent) => allArchived || (!agent.archived && !agent.archivedAt))
         .slice()
         .sort((left, right) => (left.createdAt ?? 0) - (right.createdAt ?? 0))
         .forEach((agent, index) => {

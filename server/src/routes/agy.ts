@@ -82,9 +82,22 @@ function enrichLocalAgyForHost(
     hostId,
     nativeId: summary.conversationId,
   });
-  const savedCustomTitle = getConversationState(userId, identityKey)?.customTitle ?? null;
-  const paseo = findLocalPaseoAgentForUnderlying("agy", summary.conversationId);
-  return enrichNativeSessionWithPaseo(summary, paseo, { savedCustomTitle });
+  const saved = getConversationState(userId, identityKey);
+  const savedCustomTitle = saved?.customTitle ?? null;
+  const paseoActive = findLocalPaseoAgentForUnderlying("agy", summary.conversationId);
+  const paseoArchived = paseoActive
+    ? null
+    : findLocalPaseoAgentForUnderlying("agy", summary.conversationId, { includeArchived: true });
+  const paseo = paseoActive ?? paseoArchived;
+  const enriched = enrichNativeSessionWithPaseo(summary, paseo, { savedCustomTitle });
+  const paseoArchivedAt = paseoArchived?.archivedAt ?? paseoArchived?.updatedAt ?? 0;
+  const unarchivedOverride = Boolean(
+    saved?.unarchivedAt && !saved.archived && saved.unarchivedAt >= paseoArchivedAt,
+  );
+  const effectiveArchived =
+    Boolean(saved?.archived) ||
+    (!unarchivedOverride && (summary.archived || (!paseoActive && Boolean(paseoArchived))));
+  return { ...enriched, archived: effectiveArchived };
 }
 
 agyRouter.get("/:id/agy/conversations", requireUser, async (req: Request, res: Response) => {
@@ -171,6 +184,7 @@ agyRouter.get("/:id/agy/conversations", requireUser, async (req: Request, res: R
         })),
     );
     const seenIds = new Set(acpConversations.map((entry) => entry.conversationId));
+    const includeArchived = String(req.query.archived ?? "") === "1";
     const localConversations =
       context.host.config.kind === "local"
         ? discoverLocalAgySessions({
@@ -208,6 +222,7 @@ agyRouter.get("/:id/agy/conversations", requireUser, async (req: Request, res: R
                 swarmSummary: null,
               };
             })
+            .filter((entry) => includeArchived || !entry.archived)
         : [];
     res.json({ conversations: [...acpConversations, ...localConversations], warning: null });
   } catch (error) {

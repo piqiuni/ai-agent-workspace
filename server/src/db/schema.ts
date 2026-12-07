@@ -741,6 +741,11 @@ CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
       "ALTER TABLE conversation_state ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'",
     );
   }
+  if (!conversationStateColumns.has("unarchived_at")) {
+    database.exec(
+      "ALTER TABLE conversation_state ADD COLUMN unarchived_at INTEGER",
+    );
+  }
 
   ensureUsageSchema(database);
   ensureProviderProbeSchema(database);

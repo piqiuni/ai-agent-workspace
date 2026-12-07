@@ -21,6 +21,10 @@ import {
   normalizeHostAbsolutePath,
 } from "../hostPath.js";
 import {
+  LocalArtifactScopeError,
+  resolveLocalFallbackArtifactPath,
+} from "../localArtifactScope.js";
+import {
   authorizeMediaRefPath,
   ensureLocalWorkspaceForCwd,
   ensureLocalWorkspaceMappingVerified,
@@ -272,9 +276,11 @@ async function handleMountMediaRef(req: Request, res: Response): Promise<void> {
     return;
   }
   let absolutePath: string;
-  let scope: VerifiedWorkspaceScope;
+  let scopeType: "workspace" | "local-artifact" = "workspace";
+  let resolvedWorkspaceId: string | null = null;
   const isLocal = host.config.kind === "local";
   try {
+    let scope: VerifiedWorkspaceScope;
     if (workspaceId) {
       const workspace = getWorkspace(user.id, workspaceId);
       if (workspace && workspace.hostId === host.id && isLocal) {
@@ -290,13 +296,41 @@ async function handleMountMediaRef(req: Request, res: Response): Promise<void> {
       absolutePath = resolveMountLocalCandidate(raw, scope, cwd, false);
     }
     absolutePath = await verifyScopedHostRealPath(host.config, scope, absolutePath);
+    resolvedWorkspaceId = scope.workspaceId;
   } catch (error) {
-    if (error instanceof WorkspaceScopeError) {
+    const requestedWorkspace = workspaceId ? getWorkspace(user.id, workspaceId) : null;
+    const crossHostWorkspace = Boolean(requestedWorkspace && requestedWorkspace.hostId !== host.id);
+    if (
+      isLocal &&
+      !crossHostWorkspace &&
+      error instanceof WorkspaceScopeError &&
+      (error.code === "path_outside_scope" || error.code === "path_unverified")
+    ) {
+      let fallback = null;
+      try {
+        fallback = resolveLocalFallbackArtifactPath(user.id, host, raw, { requireRegularFile: true });
+      } catch (fbErr) {
+        if (fbErr instanceof LocalArtifactScopeError) {
+          res.status(fbErr.status).json({ error: fbErr.message, code: fbErr.code });
+          return;
+        }
+        throw fbErr;
+      }
+      if (fallback) {
+        absolutePath = fallback.realPath;
+        scopeType = fallback.scopeType;
+        resolvedWorkspaceId = fallback.workspaceId;
+      } else {
+        res.status(error.status).json({ error: error.message, code: error.code });
+        return;
+      }
+    } else if (error instanceof WorkspaceScopeError) {
       res.status(error.status).json({ error: error.message, code: error.code });
       return;
+    } else {
+      if (rejectHostPathError(res, error)) return;
+      throw error;
     }
-    if (rejectHostPathError(res, error)) return;
-    throw error;
   }
   let size: number | null = null;
   if (isLocal) {
@@ -313,8 +347,8 @@ async function handleMountMediaRef(req: Request, res: Response): Promise<void> {
   const ref = ensureMediaRef({
     userId: user.id,
     hostId: host.id,
-    scope: "workspace",
-    workspaceId: scope.workspaceId,
+    scope: scopeType,
+    workspaceId: resolvedWorkspaceId,
     path: absolutePath,
     cwd,
     kind,

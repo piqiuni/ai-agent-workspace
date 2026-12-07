@@ -453,7 +453,7 @@ export function buildLocalAgyReadResult(
     externalBusy: activity.externalBusy,
     canDirectResume: true,
     rolloutPath: null,
-    archived: false,
+    archived: Boolean(state.dbMeta?.archived),
     internal: Boolean(state.dbMeta?.parentConversationId) || (state.userTurns === 0 && Boolean(state.swarmLabel)),
     numSteps: state.numSteps,
     turnCount: Math.max(state.userTurns, state.modelTurns, 1),

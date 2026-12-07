@@ -6,6 +6,10 @@ import { getWorkspace, listWorkspaces } from "./db.js";
 import { isHostDisabled } from "./hostDisabled.js";
 import { verifyScopedHostRealPath } from "./hostPathRealPath.js";
 import {
+  LocalArtifactScopeError,
+  resolveLocalFallbackArtifactPath,
+} from "./localArtifactScope.js";
+import {
   ensureLocalWorkspaceForCwd,
   ensureLocalWorkspaceMappingVerified,
   resolveScopedHostPath,
@@ -202,7 +206,7 @@ export async function resolveLocalScopedFile(input: {
   cwd?: string | null;
   workspaceId?: string | null;
   requireRegularFile?: boolean;
-}): Promise<{ realPath: string; scope: VerifiedWorkspaceScope }> {
+}): Promise<{ realPath: string; scope: VerifiedWorkspaceScope | null }> {
   const { userId, host } = input;
   if (isHostDisabled(host.config)) {
     throw new LocalFileActionError("host is disabled", 409, "host_disabled");
@@ -230,30 +234,53 @@ export async function resolveLocalScopedFile(input: {
   const workspaceId = String(input.workspaceId ?? "").trim();
   const cwd = String(input.cwd ?? "").trim() || null;
 
-  let scope: VerifiedWorkspaceScope;
-  let lexicalPath: string;
+  let scope: VerifiedWorkspaceScope | null = null;
+  let realPath: string;
 
-  if (workspaceId) {
-    const workspace = getWorkspace(userId, workspaceId);
-    if (workspace && workspace.hostId === host.id) {
-      ensureLocalWorkspaceMappingVerified(userId, host, workspace);
-    }
-    scope = verifiedWorkspaceScope(userId, host, workspaceId);
-    lexicalPath = resolveWithOptionalCwdFallback(rawPath, scope, cwd);
-  } else if (cwd) {
-    ({ scope } = ensureLocalWorkspaceForCwd(userId, host, cwd));
-    lexicalPath = resolveWithOptionalCwdFallback(rawPath, scope, cwd);
-  } else {
-    for (const workspace of listWorkspaces(userId)) {
-      if (workspace.hostId === host.id) {
+  try {
+    let lexicalPath: string;
+    if (workspaceId) {
+      const workspace = getWorkspace(userId, workspaceId);
+      if (workspace && workspace.hostId === host.id) {
         ensureLocalWorkspaceMappingVerified(userId, host, workspace);
       }
+      scope = verifiedWorkspaceScope(userId, host, workspaceId);
+      lexicalPath = resolveWithOptionalCwdFallback(rawPath, scope, cwd);
+    } else if (cwd) {
+      ({ scope } = ensureLocalWorkspaceForCwd(userId, host, cwd));
+      lexicalPath = resolveWithOptionalCwdFallback(rawPath, scope, cwd);
+    } else {
+      for (const workspace of listWorkspaces(userId)) {
+        if (workspace.hostId === host.id) {
+          ensureLocalWorkspaceMappingVerified(userId, host, workspace);
+        }
+      }
+      scope = verifiedWorkspaceScopeContaining(userId, host, rawPath);
+      lexicalPath = resolveScopedHostPath(rawPath, scope, null);
     }
-    scope = verifiedWorkspaceScopeContaining(userId, host, rawPath);
-    lexicalPath = resolveScopedHostPath(rawPath, scope, null);
-  }
 
-  const realPath = await verifyScopedHostRealPath(host.config, scope, lexicalPath);
+    realPath = await verifyScopedHostRealPath(host.config, scope, lexicalPath);
+  } catch (error) {
+    const requestedWorkspace = workspaceId ? getWorkspace(userId, workspaceId) : null;
+    const crossHostWorkspace = Boolean(requestedWorkspace && requestedWorkspace.hostId !== host.id);
+    if (
+      !crossHostWorkspace &&
+      error instanceof WorkspaceScopeError &&
+      (error.code === "path_outside_scope" || error.code === "path_unverified")
+    ) {
+      const fallback = resolveLocalFallbackArtifactPath(userId, host, rawPath, {
+        requireRegularFile: input.requireRegularFile,
+      });
+      if (fallback) {
+        realPath = fallback.realPath;
+        scope = fallback.workspaceId ? verifiedWorkspaceScope(userId, host, fallback.workspaceId) : null;
+      } else {
+        throw error;
+      }
+    } else {
+      throw error;
+    }
+  }
   if (isBroadFilesystemRoot(realPath)) {
     throw new LocalFileActionError("refusing to operate on broad root", 403, "forbidden_path");
   }
@@ -274,6 +301,10 @@ export async function resolveLocalScopedFile(input: {
 
 export function isWorkspaceScopeOrActionError(
   error: unknown,
-): error is WorkspaceScopeError | LocalFileActionError {
-  return error instanceof WorkspaceScopeError || error instanceof LocalFileActionError;
+): error is WorkspaceScopeError | LocalFileActionError | LocalArtifactScopeError {
+  return (
+    error instanceof WorkspaceScopeError ||
+    error instanceof LocalFileActionError ||
+    error instanceof LocalArtifactScopeError
+  );
 }
