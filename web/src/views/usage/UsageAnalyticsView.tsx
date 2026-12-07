@@ -45,6 +45,7 @@ const PAGE_LIMIT = 50;
 export interface UsageAnalyticsViewProps {
   hosts?: readonly Host[];
   onOpenSession: (hostId: string, sessionId: string) => void;
+  onOpenSettings?: () => void;
   /** Optional preloaded fixtures for deterministic SSR/unit tests. */
   initialOverview?: UsageOverviewResponse | null;
   initialHosts?: UsageHostsResponse | null;
@@ -75,6 +76,7 @@ function isAbortError(cause: unknown): boolean {
 export function UsageAnalyticsView({
   hosts: configuredHosts = [],
   onOpenSession,
+  onOpenSettings,
   initialOverview = null,
   initialHosts = null,
   initialSessions = null,
@@ -432,6 +434,7 @@ export function UsageAnalyticsView({
             subscriptionWindows={overview.subscriptionWindows}
             budgets={overview.budgets}
             timezone={overview.timezone}
+            onManageAccounts={onOpenSettings}
             onOpenSettings={() => setSettingsOpen(true)}
             onConfigureBudget={(scope) => setBudgetModalScope(scope)}
           />

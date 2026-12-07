@@ -212,10 +212,17 @@ test('Task 1 (#15): QuotaRemainingBar renders Antigravity grouped cards, countdo
         budgets: SAMPLE_QUOTA_OVERVIEW.budgets,
         timezone: SAMPLE_QUOTA_OVERVIEW.timezone,
         now: NOW_MS,
+        activeAgyEmail: 'ldl@example.com',
+        onManageAccounts: () => {},
         onOpenSettings: () => {},
       }),
     );
 
+    // #192: Gemini + Claude/GPT groups on the same host render inside ONE unified Antigravity card
+    assert.equal((html.match(/usage-quota-card--agy-unified/g) ?? []).length, 1);
+    assert.equal((html.match(/data-quota-provider="agy"/g) ?? []).length, 1);
+    assert.match(html, /data-testid="agy-active-account-pill"[^>]*>ldl@example\.com</);
+    assert.match(html, /data-testid="agy-manage-accounts-btn"/);
     assert.match(html, /Gemini · Weekly/);
     assert.match(html, /Gemini · 5h/);
     assert.match(html, /Claude and GPT · Weekly/);
