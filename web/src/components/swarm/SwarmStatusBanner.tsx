@@ -30,55 +30,57 @@ export function SwarmStatusBanner({
   if (!state.visible) return null;
 
   return (
-    <div
-      className={`swarm-banner${state.silentWait ? ' swarm-banner--silent-wait' : ''}`}
-      role="status"
-      aria-label={t('swarm.banner.label')}
-      data-swarm-silent-wait={state.silentWait ? 'true' : 'false'}
-    >
-      <div className="swarm-banner__main">
-        <div className="swarm-banner__line">
-          <span
-            className={`swarm-state-dot ${
-              state.activeCount > 0 ? 'swarm-state-dot--working' : 'swarm-state-dot--waiting'
-            }`}
-            aria-hidden="true"
-          />
-          <span className="swarm-banner__counts">
-            {t('swarm.banner.counts', {
-              active: state.activeCount,
-              waiting: state.waitingCount,
-              seq: state.boardHeadSeq,
-            })}
-          </span>
-          {state.planTotal > 0 ? (
-            <span className="swarm-banner__plan">
-              {t('swarm.overview.planProgress', {
-                done: state.planDone,
-                total: state.planTotal,
+    <div className="swarm-banner-track">
+      <div
+        className={`swarm-banner${state.silentWait ? ' swarm-banner--silent-wait' : ''}`}
+        role="status"
+        aria-label={t('swarm.banner.label')}
+        data-swarm-silent-wait={state.silentWait ? 'true' : 'false'}
+      >
+        <div className="swarm-banner__main">
+          <div className="swarm-banner__line">
+            <span
+              className={`swarm-state-dot ${
+                state.activeCount > 0 ? 'swarm-state-dot--working' : 'swarm-state-dot--waiting'
+              }`}
+              aria-hidden="true"
+            />
+            <span className="swarm-banner__counts">
+              {t('swarm.banner.counts', {
+                active: state.activeCount,
+                waiting: state.waitingCount,
+                seq: state.boardHeadSeq,
               })}
             </span>
+            {state.planTotal > 0 ? (
+              <span className="swarm-banner__plan">
+                {t('swarm.overview.planProgress', {
+                  done: state.planDone,
+                  total: state.planTotal,
+                })}
+              </span>
+            ) : null}
+          </div>
+          {state.silentWait ? (
+            <div className="swarm-banner__hint">{t('swarm.banner.silentWait')}</div>
+          ) : null}
+          {state.workingMembers.length > 0 ? (
+            <div className="swarm-banner__workers">
+              {t('swarm.banner.workingList', {
+                names: state.workingMembers.slice(0, 4).join(', '),
+              })}
+            </div>
           ) : null}
         </div>
-        {state.silentWait ? (
-          <div className="swarm-banner__hint">{t('swarm.banner.silentWait')}</div>
-        ) : null}
-        {state.workingMembers.length > 0 ? (
-          <div className="swarm-banner__workers">
-            {t('swarm.banner.workingList', {
-              names: state.workingMembers.slice(0, 4).join(', '),
-            })}
-          </div>
-        ) : null}
+        <button
+          type="button"
+          className="button button--small swarm-banner__action"
+          onClick={onOpenInspector}
+        >
+          <Network size={12} aria-hidden="true" />
+          <span>{t('swarm.banner.openInspector')}</span>
+        </button>
       </div>
-      <button
-        type="button"
-        className="button button--small swarm-banner__action"
-        onClick={onOpenInspector}
-      >
-        <Network size={12} aria-hidden="true" />
-        <span>{t('swarm.banner.openInspector')}</span>
-      </button>
     </div>
   );
 }

@@ -1,18 +1,35 @@
 import { memo } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { AcpUsage, MediaRef } from '../../lib/api';
 import type { TranscriptStore, TurnView } from '../../lib/transcriptStore';
 import { TranscriptItem } from '../TranscriptItem';
 import { TurnFooterBar, isLiveTurnStatus } from './TurnFooterBar';
 import { useT } from '../../i18n/store';
 
+function normalizeItemType(type: string): string {
+  return type.toLowerCase().replace(/[_\s-]/g, '');
+}
+
+function isUserMessageItem(type: string): boolean {
+  return normalizeItemType(type) === 'usermessage';
+}
+
+function isAgentMessageItem(type: string): boolean {
+  return normalizeItemType(type) === 'agentmessage';
+}
+
+function isErrorItem(type: string): boolean {
+  return normalizeItemType(type) === 'error';
+}
+
 function isActivityItem(type: string): boolean {
-  // Everything that is not an actual user/agent reply is activity: reasoning,
-  // commands, tool calls, diffs, images produced by tools, plan updates, ...
-  return type !== 'userMessage' && type !== 'agentMessage';
+  // Everything that is not an actual user/agent reply or error banner is
+  // intermediate activity: reasoning, commands, tool calls, diffs, media, plans.
+  return !isUserMessageItem(type) && !isAgentMessageItem(type) && !isErrorItem(type);
 }
 
 function isToolUsageItem(type: string): boolean {
-  const normalized = type.toLowerCase().replace(/[_\s-]/g, '');
+  const normalized = normalizeItemType(type);
   return (
     normalized === 'functioncall' ||
     normalized === 'customtoolcall' ||
@@ -70,29 +87,149 @@ export const TurnSection = memo(function TurnSection({
   onForkTurn,
 }: TurnSectionProps) {
   const { t } = useT();
-  const expanded = showActivity || isActivityExpanded;
+  const isLive = isLiveTurnStatus(turnView.status);
 
   let hiddenActivityCount = 0;
   let toolCount = 0;
+  let hasFinalReply = false;
   for (const itemId of turnView.itemIds) {
     const item = store.getItem(itemId);
     if (!item) continue;
-    if (isToolUsageItem(item.type)) {
+    if (isAgentMessageItem(item.type)) {
+      hasFinalReply = true;
+    } else if (isToolUsageItem(item.type)) {
       toolCount += 1;
     } else if (isActivityItem(item.type)) {
       hiddenActivityCount += 1;
     }
   }
 
+  const totalProcessCount = hiddenActivityCount + toolCount;
+  const shouldUnifiedFoldCompleted = !isLive && hasFinalReply && totalProcessCount > 0;
+  const unifiedExpanded = showActivity || isActivityExpanded;
+  const liveOrIncompleteExpanded = showActivity || isActivityExpanded;
+
   const visibleItemIds = itemIds.filter((itemId) => {
     const item = store.getItem(itemId);
     if (!item) return true;
+    if (shouldUnifiedFoldCompleted) {
+      if (isToolUsageItem(item.type) || isActivityItem(item.type)) {
+        return unifiedExpanded;
+      }
+      return true;
+    }
+    if (isLive) {
+      // Stream intermediate thinking & tool steps live while the turn runs.
+      if (isToolUsageItem(item.type) || isActivityItem(item.type)) {
+        return !isToolsCollapsed;
+      }
+      return true;
+    }
     if (isToolUsageItem(item.type)) return !isToolsCollapsed;
-    if (expanded) return true;
+    if (liveOrIncompleteExpanded) return true;
     return !isActivityItem(item.type);
   });
 
-  const eager = isLiveTurnStatus(turnView.status) || isEagerMediaTurn;
+  const eager = isLive || isEagerMediaTurn;
+
+  let splitIndex = visibleItemIds.findIndex((itemId) => {
+    const item = store.getItem(itemId);
+    return !item || !isUserMessageItem(item.type);
+  });
+  if (splitIndex < 0) splitIndex = visibleItemIds.length;
+  const leadingItems = visibleItemIds.slice(0, splitIndex);
+  const trailingItems = visibleItemIds.slice(splitIndex);
+
+  const processDetail =
+    toolCount > 0 && hiddenActivityCount > 0
+      ? t('console.transcript.processDetailBoth', {
+          tools: toolCount,
+          activity: hiddenActivityCount,
+        })
+      : toolCount > 0
+        ? t('console.transcript.processDetailTools', { tools: toolCount })
+        : t('console.transcript.processDetailActivity', {
+            activity: hiddenActivityCount,
+          });
+
+  const renderItem = (itemId: string) => (
+    <TranscriptItem
+      key={itemId}
+      id={itemId}
+      store={store}
+      onOpenFile={onOpenFile}
+      onOpenMedia={onOpenMedia}
+      onOpenSwarm={onOpenSwarm}
+      eagerMedia={eager}
+    />
+  );
+
+  const foldControls = shouldUnifiedFoldCompleted ? (
+    !showActivity ? (
+      <div className="turn-activity turn-activity--before-reply">
+        <button
+          type="button"
+          className="activity-fold turn-process-fold"
+          aria-expanded={unifiedExpanded}
+          data-turn-process-fold={unifiedExpanded ? 'expanded' : 'collapsed'}
+          onClick={() => onToggleActivity(turnView.id)}
+        >
+          {unifiedExpanded ? (
+            <ChevronDown size={13} aria-hidden="true" className="turn-process-fold__icon" />
+          ) : (
+            <ChevronRight size={13} aria-hidden="true" className="turn-process-fold__icon" />
+          )}
+          <span>
+            {unifiedExpanded
+              ? t('console.transcript.processExpanded', {
+                  total: totalProcessCount,
+                  detail: processDetail,
+                })
+              : t('console.transcript.processFolded', {
+                  total: totalProcessCount,
+                  detail: processDetail,
+                })}
+          </span>
+          {unifiedExpanded ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{t('console.transcript.hideTools')}</span>
+            </>
+          ) : null}
+        </button>
+      </div>
+    ) : null
+  ) : totalProcessCount > 0 ? (
+    <div className="turn-activity">
+      {!isLive && hiddenActivityCount > 0 && !showActivity ? (
+        <button
+          type="button"
+          className="activity-fold"
+          onClick={() => onToggleActivity(turnView.id)}
+        >
+          {t('console.transcript.activityCount', { count: hiddenActivityCount })}
+          <span aria-hidden="true">·</span>
+          {liveOrIncompleteExpanded
+            ? t('console.transcript.hideActivity')
+            : t('console.transcript.showActivity')}
+        </button>
+      ) : null}
+      {toolCount > 0 ? (
+        <button
+          type="button"
+          className="activity-fold turn-tools-fold"
+          aria-pressed={!isToolsCollapsed}
+          onClick={() => onToggleTools(turnView.id)}
+        >
+          {t('console.transcript.toolCount', { count: toolCount })}
+          <span aria-hidden="true">·</span>
+          {isToolsCollapsed
+            ? t('console.transcript.showTools')
+            : t('console.transcript.hideTools')}
+        </button>
+      ) : null}
+    </div>
+  ) : null;
 
   return (
     <section
@@ -100,50 +237,10 @@ export const TurnSection = memo(function TurnSection({
       id={`turn-${turnId}`}
       data-turn-id={turnId}
     >
-      {hiddenActivityCount > 0 || toolCount > 0 ? (
-        <div className="turn-activity">
-          {hiddenActivityCount > 0 && !showActivity ? (
-            <button
-              type="button"
-              className="activity-fold"
-              onClick={() => onToggleActivity(turnView.id)}
-            >
-              {t('console.transcript.activityCount', { count: hiddenActivityCount })}
-              <span aria-hidden="true">·</span>
-              {expanded
-                ? t('console.transcript.hideActivity')
-                : t('console.transcript.showActivity')}
-            </button>
-          ) : null}
-          {toolCount > 0 ? (
-            <button
-              type="button"
-              className="activity-fold turn-tools-fold"
-              aria-pressed={!isToolsCollapsed}
-              onClick={() => onToggleTools(turnView.id)}
-            >
-              {t('console.transcript.toolCount', { count: toolCount })}
-              <span aria-hidden="true">·</span>
-              {isToolsCollapsed
-                ? t('console.transcript.showTools')
-                : t('console.transcript.hideTools')}
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-
       <div className="turn-items">
-        {visibleItemIds.map((itemId) => (
-          <TranscriptItem
-            key={itemId}
-            id={itemId}
-            store={store}
-            onOpenFile={onOpenFile}
-            onOpenMedia={onOpenMedia}
-            onOpenSwarm={onOpenSwarm}
-            eagerMedia={eager}
-          />
-        ))}
+        {leadingItems.map(renderItem)}
+        {foldControls}
+        {trailingItems.map(renderItem)}
       </div>
 
       <TurnFooterBar

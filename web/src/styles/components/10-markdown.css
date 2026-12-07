@@ -22,13 +22,24 @@
 }
 
 .md-code {
-  padding: 1px 5px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--surface-code);
+  padding: 1.5px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-code-head);
   color: var(--text);
   font-family: var(--mono-font);
-  font-size: 12px;
+  font-size: var(--fs-code);
+  font-weight: 500;
+  vertical-align: baseline;
+}
+
+.md .md-code {
+  font-size: 0.9em;
+}
+
+.md strong > .md-code {
+  font-weight: 600;
+  color: var(--text);
 }
 
 .md-fence {
@@ -304,12 +315,21 @@
 
 .md ul,
 .md ol {
-  margin: 5px 0 10px;
-  padding-left: 18px;
+  margin: 6px 0 12px;
+  padding-left: 20px;
 }
 
 .md li {
-  margin-bottom: 3px;
+  margin-bottom: 5px;
+  line-height: 1.58;
+}
+
+.md li:last-child {
+  margin-bottom: 0;
+}
+
+.md li::marker {
+  color: var(--muted);
 }
 
 .md blockquote {
@@ -329,30 +349,47 @@
 }
 
 .md-table-wrap {
-  margin: 10px 0;
-  overflow: auto;
+  max-width: 100%;
+  margin: 12px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  scrollbar-width: thin;
 }
 
 .md-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
 }
 
 .md-table th,
 .md-table td {
-  padding: 6px 8px;
-  border-right: 1px solid var(--line);
+  padding: 7px 11px;
+  border-right: 1px solid var(--line-subtle);
   border-bottom: 1px solid var(--line);
   text-align: left;
+  vertical-align: top;
+  overflow-wrap: break-word;
 }
 
 .md-table th {
   background: var(--surface-code-head);
   color: var(--text-soft);
   font-weight: 600;
+  white-space: nowrap;
+}
+
+.md-table th:last-child,
+.md-table td:last-child {
+  border-right: 0;
+}
+
+.md-table tbody tr:nth-child(even) td {
+  background: var(--surface-recessed);
 }
 
 .md-table tr:last-child td {

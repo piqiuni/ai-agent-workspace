@@ -215,6 +215,26 @@
   gap: 4px 10px;
 }
 
+.turn-activity--before-reply {
+  margin: 0 0 8px;
+}
+
+.turn-process-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+}
+
+.turn-process-fold__icon {
+  flex: none;
+  color: var(--faint);
+}
+
 .turn-tools-fold {
   color: var(--muted);
 }
