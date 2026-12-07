@@ -8,6 +8,7 @@ import {
   ensureMediaRef,
   getHost,
   getMediaRef,
+  getWorkspace,
   type HostRow,
   type MediaRefRow,
 } from "../db.js";
@@ -21,11 +22,22 @@ import {
 } from "../hostPath.js";
 import {
   authorizeMediaRefPath,
+  ensureLocalWorkspaceForCwd,
+  ensureLocalWorkspaceMappingVerified,
   resolveScopedHostPath,
   verifiedWorkspaceScope,
+  verifiedWorkspaceScopeContaining,
   WorkspaceScopeError,
+  type VerifiedWorkspaceScope,
 } from "../hostPathScope.js";
 import { verifyScopedHostRealPath } from "../hostPathRealPath.js";
+import {
+  assertSafeDefaultOpenFile,
+  isWorkspaceScopeOrActionError,
+  launchOpenDefaultLocalFile,
+  launchRevealLocalFile,
+  resolveLocalScopedFile,
+} from "../localFileActions.js";
 import { runRemote, runRemoteInput } from "../rpc/host-connection.js";
 import { extensionOf, MEDIA_MIME, mediaKindOf } from "../sessions.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
@@ -180,12 +192,60 @@ mediaRouter.post("/:id/media", requireUser, (req: Request, res: Response) => {
   }
 });
 
+const EXTRA_TEXT_MIME: Record<string, string> = {
+  json: "application/json",
+  jsonl: "application/x-ndjson",
+  md: "text/markdown",
+  markdown: "text/markdown",
+  txt: "text/plain",
+  log: "text/plain",
+  csv: "text/csv",
+  tsv: "text/tab-separated-values",
+  yaml: "text/yaml",
+  yml: "text/yaml",
+  toml: "application/toml",
+  xml: "application/xml",
+  html: "text/html",
+  css: "text/css",
+  ts: "text/typescript",
+  tsx: "text/typescript",
+  js: "text/javascript",
+  jsx: "text/javascript",
+  py: "text/x-python",
+  sh: "text/x-shellscript",
+  sql: "application/sql",
+};
+
+function mimeForPath(filePath: string): string {
+  const ext = extensionOf(filePath);
+  return MEDIA_MIME[ext] ?? EXTRA_TEXT_MIME[ext] ?? "application/octet-stream";
+}
+
+function resolveMountLocalCandidate(
+  raw: string,
+  scope: VerifiedWorkspaceScope,
+  cwd: string | null,
+  isLocal: boolean,
+): string {
+  const primary = resolveScopedHostPath(raw, scope, cwd);
+  if (
+    isLocal &&
+    cwd &&
+    !fs.existsSync(primary) &&
+    !/^(?:workspace:|[A-Za-z]:[\\/]|\/|~|file:\/\/)/i.test(raw)
+  ) {
+    const fallback = resolveScopedHostPath(raw, scope, null);
+    if (fs.existsSync(fallback)) return fallback;
+  }
+  return primary;
+}
+
 /**
  * Mint a token for an already-existing Host file inside a verified Workspace.
- * This is the explicit path input used when the UI turns a transcript path
- * into a preview; the response still carries only the token.
+ * Local Workspaces and valid local session cwds auto-verify on demand while
+ * strictly preserving realpath containment inside the root.
  */
-mediaRouter.post("/:id/media/ref", requireUser, async (req: Request, res: Response) => {
+async function handleMountMediaRef(req: Request, res: Response): Promise<void> {
   const user = (req as AuthenticatedRequest).user!;
   const host = getHost(user.id, String(req.params.id));
   if (!host) {
@@ -199,9 +259,10 @@ mediaRouter.post("/:id/media/ref", requireUser, async (req: Request, res: Respon
   const body = (req.body ?? {}) as Record<string, unknown>;
   const raw = String(body.path ?? "").trim();
   const workspaceId = String(body.workspaceId ?? "").trim();
-  if (!workspaceId) {
+  const cwd = String(body.cwd ?? "").trim() || null;
+  if (!workspaceId && !cwd) {
     res.status(400).json({
-      error: "workspaceId is required for a scoped Host path",
+      error: "workspaceId or cwd is required for a scoped Host path",
       code: "path_mapping_missing",
     });
     return;
@@ -211,10 +272,23 @@ mediaRouter.post("/:id/media/ref", requireUser, async (req: Request, res: Respon
     return;
   }
   let absolutePath: string;
-  let scope: ReturnType<typeof verifiedWorkspaceScope>;
+  let scope: VerifiedWorkspaceScope;
+  const isLocal = host.config.kind === "local";
   try {
-    scope = verifiedWorkspaceScope(user.id, host, workspaceId);
-    absolutePath = resolveScopedHostPath(raw, scope);
+    if (workspaceId) {
+      const workspace = getWorkspace(user.id, workspaceId);
+      if (workspace && workspace.hostId === host.id && isLocal) {
+        ensureLocalWorkspaceMappingVerified(user.id, host, workspace);
+      }
+      scope = verifiedWorkspaceScope(user.id, host, workspaceId);
+      absolutePath = resolveMountLocalCandidate(raw, scope, cwd, isLocal);
+    } else if (isLocal && cwd) {
+      ({ scope } = ensureLocalWorkspaceForCwd(user.id, host, cwd));
+      absolutePath = resolveMountLocalCandidate(raw, scope, cwd, true);
+    } else {
+      scope = verifiedWorkspaceScopeContaining(user.id, host, cwd!);
+      absolutePath = resolveMountLocalCandidate(raw, scope, cwd, false);
+    }
     absolutePath = await verifyScopedHostRealPath(host.config, scope, absolutePath);
   } catch (error) {
     if (error instanceof WorkspaceScopeError) {
@@ -224,6 +298,15 @@ mediaRouter.post("/:id/media/ref", requireUser, async (req: Request, res: Respon
     if (rejectHostPathError(res, error)) return;
     throw error;
   }
+  let size: number | null = null;
+  if (isLocal) {
+    const stat = fs.statSync(absolutePath, { throwIfNoEntry: false });
+    if (!stat || !stat.isFile()) {
+      res.status(400).json({ error: "target path is not a file", code: "invalid_path" });
+      return;
+    }
+    size = stat.size;
+  }
   // Explicit refs cover text and other files too; `.txt` is `kind: "file"` and
   // is read through /file, not the binary media stream.
   const kind = mediaKindOf(absolutePath) ?? "file";
@@ -231,15 +314,64 @@ mediaRouter.post("/:id/media/ref", requireUser, async (req: Request, res: Respon
     userId: user.id,
     hostId: host.id,
     scope: "workspace",
-    workspaceId,
+    workspaceId: scope.workspaceId,
     path: absolutePath,
-    cwd: String(body.cwd ?? "") || null,
+    cwd,
     kind,
-    mime: MEDIA_MIME[extensionOf(absolutePath)] ?? "application/octet-stream",
+    mime: mimeForPath(absolutePath),
     name: path.basename(absolutePath).replace(/[^A-Za-z0-9._-]+/g, "_").slice(-80) || "media",
+    size,
   });
   res.json(mediaPayload(ref));
-});
+}
+
+mediaRouter.post("/:id/media/ref", requireUser, handleMountMediaRef);
+mediaRouter.post("/:id/media/mount", requireUser, handleMountMediaRef);
+
+async function handleLocalFileAction(
+  kind: "reveal" | "open-default",
+  req: Request,
+  res: Response,
+): Promise<void> {
+  const user = (req as AuthenticatedRequest).user!;
+  const host = getHost(user.id, String(req.params.id));
+  if (!host) {
+    res.status(404).json({ error: "host not found" });
+    return;
+  }
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  try {
+    const { realPath } = await resolveLocalScopedFile({
+      userId: user.id,
+      host,
+      rawPath: String(body.path ?? ""),
+      cwd: typeof body.cwd === "string" ? body.cwd : null,
+      workspaceId: typeof body.workspaceId === "string" ? body.workspaceId : null,
+      requireRegularFile: kind === "open-default",
+    });
+    if (kind === "open-default") {
+      assertSafeDefaultOpenFile(realPath);
+      launchOpenDefaultLocalFile(realPath);
+    } else {
+      launchRevealLocalFile(realPath);
+    }
+    res.json({ ok: true, path: realPath });
+  } catch (error) {
+    if (isWorkspaceScopeOrActionError(error)) {
+      res.status(error.status).json({ error: error.message, code: error.code });
+      return;
+    }
+    throw error;
+  }
+}
+
+mediaRouter.post("/:id/files/reveal", requireUser, (req: Request, res: Response) =>
+  handleLocalFileAction("reveal", req, res),
+);
+
+mediaRouter.post("/:id/files/open-default", requireUser, (req: Request, res: Response) =>
+  handleLocalFileAction("open-default", req, res),
+);
 
 function readLocalFile(absolutePath: string): Buffer {
   const stat = fs.statSync(absolutePath);
@@ -309,6 +441,11 @@ async function readHostFile(
   absolutePath: string,
   timeoutMs: number,
 ): Promise<Buffer> {
+  // Local hosts sit directly on the Gateway filesystem: read without spawning
+  // an unrelated Codex app-server child process just to base64-stream a file.
+  if (host.config.kind === "local") {
+    return readLocalFile(absolutePath);
+  }
   try {
     const connection = connectionFor(userId, host);
     const result = await connection.request<{ dataBase64?: string }>(
@@ -321,7 +458,6 @@ async function readHostFile(
     return Buffer.from(encoded, "base64");
   } catch (error) {
     if (host.config.kind === "ssh") return readRemoteFile(host.config, absolutePath);
-    if (host.config.kind === "local") return readLocalFile(absolutePath);
     // ws/agent transports may carry URLs, paths, or key material in their raw
     // failure. Keep the API answer stable and never fall back to Gateway fs.
     throw new Error("file is not readable through this Host");
@@ -433,15 +569,19 @@ mediaRouter.get("/:id/media", requireUser, async (req: Request, res: Response) =
   }
   const target = resolved.target;
 
+  const isDownload = req.query.download === "1" || req.query.download === "true";
   try {
     const buffer = await readHostFile(user.id, host, target.absolutePath, 120_000);
-    if (!buffer.byteLength) throw new Error("file is empty");
+    if (!buffer.byteLength && !isDownload) throw new Error("file is empty");
     if (buffer.byteLength > MAX_BYTES) throw new Error(`file is larger than ${MAX_BYTES} bytes`);
     const range = parseRange(req.headers.range, buffer.byteLength);
     res.setHeader("Content-Type", target.mime);
     res.setHeader("Accept-Ranges", "bytes");
     res.setHeader("Cache-Control", "private, max-age=60");
-    res.setHeader("Content-Disposition", `inline; filename="${target.name}"`);
+    res.setHeader(
+      "Content-Disposition",
+      `${isDownload ? "attachment" : "inline"}; filename="${target.name}"`,
+    );
     if (range) {
       const slice = buffer.subarray(range.start, range.end + 1);
       res.status(206);

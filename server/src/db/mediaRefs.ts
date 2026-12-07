@@ -75,7 +75,13 @@ export function ensureMediaRef(input: {
     const row = rowToMediaRef(existing);
     // A token minted for a weaker scope must not be reused for a scoped
     // request, and a stale workspace token must not survive a re-mint.
-    if (row.scope === scope && row.workspaceId === workspaceId) return row;
+    if (row.scope === scope && row.workspaceId === workspaceId) {
+      if (input.size != null && row.size !== input.size) {
+        db.prepare("UPDATE media_refs SET size = ? WHERE token = ?").run(input.size, row.token);
+        return { ...row, size: input.size };
+      }
+      return row;
+    }
     db.prepare("DELETE FROM media_refs WHERE token = ?").run(row.token);
   }
 

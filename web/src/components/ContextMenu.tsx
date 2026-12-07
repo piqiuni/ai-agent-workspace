@@ -17,10 +17,13 @@ import {
   Columns2,
   Command,
   Copy,
+  Download,
   ExternalLink,
+  Eye,
   Folder,
   FolderOpen,
   GitBranch,
+  Image as ImageIcon,
   Link2,
   Mail,
   MailOpen,
@@ -34,8 +37,10 @@ import {
 import { useT, type Translator } from '../i18n/store';
 import {
   SOVREL_CONTEXT_MENU_EVENT,
+  SOVREL_FILE_CONTEXT_ACTION_EVENT,
   SOVREL_OPEN_COMMAND_PALETTE_EVENT,
   SOVREL_REFRESH_VIEW_EVENT,
+  buildFileContextMenuItems,
   clampContextMenuPosition,
   extractCodeBlockText,
   extractMessageText,
@@ -50,6 +55,8 @@ import {
   type ContextMenuCustomEventDetail,
   type ContextMenuIconId,
   type ContextMenuItem,
+  type FileContextActionDetail,
+  type FileContextTarget,
 } from '../lib/contextMenu';
 import { desktopBridge, isAllowedExternalUrl } from '../lib/desktop';
 
@@ -88,6 +95,9 @@ const ICON_COMPONENTS = {
   'git-branch': GitBranch,
   archive: Archive,
   'archive-restore': ArchiveRestore,
+  eye: Eye,
+  download: Download,
+  image: ImageIcon,
 } as const;
 
 function MenuIcon({ icon }: { icon?: ContextMenuIconId }): JSX.Element | null {
@@ -304,6 +314,42 @@ function dispatchRefreshView(): void {
   }
 }
 
+function dispatchFileContextAction(detail: FileContextActionDetail): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(
+    new CustomEvent<FileContextActionDetail>(SOVREL_FILE_CONTEXT_ACTION_EVENT, {
+      detail,
+    }),
+  );
+}
+
+function normalizeFileMediaKind(value: string | null): FileContextTarget['mediaKind'] {
+  if (value === 'image' || value === 'video' || value === 'audio' || value === 'file') {
+    return value;
+  }
+  return null;
+}
+
+export function extractFileContextTarget(element: Element | null): FileContextTarget | null {
+  const fileEl = element?.closest('[data-local-path], [data-media-url]') ?? null;
+  if (!fileEl) return null;
+  const path = fileEl.getAttribute('data-local-path')?.trim() || null;
+  const mediaUrl = fileEl.getAttribute('data-media-url')?.trim() || null;
+  if (!path && !mediaUrl) return null;
+  const mediaToken = fileEl.getAttribute('data-media-token')?.trim() || null;
+  const mediaKind = normalizeFileMediaKind(fileEl.getAttribute('data-media-kind'));
+  const name =
+    fileEl.getAttribute('data-media-name')?.trim() ||
+    fileEl.getAttribute('title')?.trim() ||
+    null;
+  const hostId = fileEl.closest('[data-host-id]')?.getAttribute('data-host-id')?.trim() || null;
+  const cwd =
+    fileEl.closest('[data-session-cwd]')?.getAttribute('data-session-cwd')?.trim() || null;
+  const workspaceId =
+    fileEl.closest('[data-workspace-id]')?.getAttribute('data-workspace-id')?.trim() || null;
+  return { path, mediaUrl, mediaToken, mediaKind, name, hostId, cwd, workspaceId };
+}
+
 function buildEditableItems(
   editable: HTMLInputElement | HTMLTextAreaElement | HTMLElement,
   t: Translator['t'],
@@ -449,6 +495,39 @@ function buildContextMenuItemsForEvent(
     element;
   if (editableCandidate && isTextEditableElement(editableCandidate)) {
     return normalizeContextMenuItems([...buildEditableItems(editableCandidate, t), ...appendedItems]);
+  }
+
+  const fileTarget = extractFileContextTarget(element);
+  if (fileTarget) {
+    const fileItems = buildFileContextMenuItems(
+      fileTarget,
+      {
+        preview: t('common.contextMenu.previewInRightPane'),
+        openDefault: t('common.contextMenu.openWithDefaultApp'),
+        revealInFolder: t('common.contextMenu.revealInFolder'),
+        copyPath: t('common.contextMenu.copyPath'),
+        copyImage: t('common.contextMenu.copyImage'),
+        downloadFile: t('common.contextMenu.downloadFile'),
+      },
+      dispatchFileContextAction,
+    );
+    if (fileItems.length > 0) {
+      const transcriptItem = element?.closest('.transcript-item') ?? null;
+      if (transcriptItem) {
+        const messageText = extractMessageText(transcriptItem);
+        fileItems.push(
+          { kind: 'separator', id: 'file-msg-sep' },
+          {
+            id: 'message-copy',
+            label: t('common.contextMenu.copyMessage'),
+            icon: 'message',
+            disabled: !messageText,
+            onSelect: () => safeCopyText(messageText),
+          },
+        );
+      }
+      return normalizeContextMenuItems([...fileItems, ...appendedItems]);
+    }
   }
 
   const selectionText = String(window.getSelection?.()?.toString() ?? '').trim();

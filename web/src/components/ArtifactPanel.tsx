@@ -1,13 +1,13 @@
 import { ChevronRight, FileDiff, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
 import type {
   ApprovalDecision,
   ApprovalEvent,
+  Host,
   MediaRef,
   SessionSummary,
 } from '../lib/api';
-import { api } from '../lib/api';
-import { basename, formatBytes } from '../lib/format';
+import { basename } from '../lib/format';
+import { mediaTabIdOf } from '../lib/mediaTabs';
 import type { TranscriptStore, TurnView } from '../lib/transcriptStore';
 import {
   ApprovalRow,
@@ -18,11 +18,9 @@ import {
 import { EmptyState, IconButton } from './ui';
 import { useT } from '../i18n/store';
 import { AgentProviderBadge } from './AgentProviderBadge';
+import { RightFileTabsPane } from './RightFileTabsPane';
 import { SessionRelationSection } from './worker/SessionRelationSection';
 import { SessionUsageInspectorCard } from './SessionUsageInspectorCard';
-
-const TEXTUAL =
-  /\.(txt|md|markdown|json|jsonl|log|py|ts|tsx|js|jsx|css|html|sh|ps1|yml|yaml|toml|ini|cfg|csv|tsv|xml|sql|go|rs|c|cc|cpp|h|hpp|java|rb|php|env)$/i;
 
 export function ArtifactPanel({
   session,
@@ -33,9 +31,21 @@ export function ArtifactPanel({
   onApprovalDecision,
   onClose,
   hostId,
+  hostKind = null,
   preview,
   onClearPreview,
   onOpenMedia,
+  openMediaTabs,
+  activeMediaTabId,
+  fileOpenError = '',
+  onDismissFileOpenError,
+  onSelectMediaTab,
+  onCloseMediaTab,
+  onCloseOtherMediaTabs,
+  onRevealFile,
+  onOpenDefault,
+  onCopyPath,
+  onDownloadFile,
   onOpenSession,
   onOpenUsage,
 }: {
@@ -47,47 +57,34 @@ export function ArtifactPanel({
   onApprovalDecision: (approval: ApprovalEvent, decision: ApprovalDecision) => void;
   onClose: () => void;
   hostId: string | null;
+  hostKind?: Host['kind'] | null;
   preview: MediaRef | null;
   onClearPreview: () => void;
   onOpenMedia: (media: MediaRef) => void;
+  openMediaTabs?: MediaRef[];
+  activeMediaTabId?: string | null;
+  fileOpenError?: string;
+  onDismissFileOpenError?: () => void;
+  onSelectMediaTab?: (tabId: string) => void;
+  onCloseMediaTab?: (tabId: string) => void;
+  onCloseOtherMediaTabs?: (keepTabId: string) => void;
+  onRevealFile?: (tab: MediaRef) => void;
+  onOpenDefault?: (tab: MediaRef) => void;
+  onCopyPath?: (tab: MediaRef) => void;
+  onDownloadFile?: (tab: MediaRef) => void;
   onOpenSession?: (hostId: string, sessionId: string) => void;
   onOpenUsage?: () => void;
 }) {
   const { t } = useT();
-  const [text, setText] = useState('');
-  const [textError, setTextError] = useState('');
 
-  useEffect(() => {
-    const textual = TEXTUAL.test(preview?.name ?? preview?.path ?? '');
-    if (
-      !preview ||
-      preview.kind !== 'file' ||
-      !hostId ||
-      !textual
-    ) {
-      setText('');
-      setTextError('');
-      return;
-    }
-    let active = true;
-    setText('');
-    setTextError('');
-    const read = preview.media
-      ? api.fileText(hostId, preview.media)
-      : api.legacyFileText(hostId, preview.path ?? '', session?.cwd);
-    void read
-      .then((result) => {
-        if (active) setText(result.text);
-      })
-      .catch((cause: unknown) => {
-        if (active) {
-          setTextError(cause instanceof Error ? cause.message : t('console.error.openFile'));
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [preview, hostId, session?.cwd]);
+  const effectiveTabs =
+    openMediaTabs !== undefined ? openMediaTabs : preview ? [preview] : [];
+  const effectiveActiveTabId =
+    activeMediaTabId !== undefined
+      ? activeMediaTabId
+      : preview
+        ? mediaTabIdOf(preview)
+        : null;
 
   const safeStructure = Array.isArray(structure) ? structure : [];
   const safeApprovals = Array.isArray(approvals) ? approvals : [];
@@ -122,7 +119,12 @@ export function ArtifactPanel({
   const count = safeApprovals.length + media.length + files.length;
 
   return (
-    <aside className="artifact-panel" aria-label={t('console.artifact.title')}>
+    <aside
+      className="artifact-panel"
+      aria-label={t('console.artifact.title')}
+      data-host-id={hostId ?? undefined}
+      data-session-cwd={session?.cwd ?? undefined}
+    >
       <header className="artifact-head">
         <div className="artifact-title">
           <span>{t('console.artifact.title')}</span>
@@ -132,60 +134,22 @@ export function ArtifactPanel({
       </header>
 
       <div className="artifact-scroll">
-        {preview ? (
-          <section className="artifact-preview">
-            <header className="artifact-preview-head">
-              <span className="artifact-preview-name">{preview.name ?? basename(preview.path ?? '')}</span>
-              <IconButton
-                icon={X}
-                label={t('console.artifact.closePreview')}
-                onClick={onClearPreview}
-              />
-            </header>
-            <div className="artifact-preview-body">
-              {preview.kind === 'image' ? (
-                <img
-                  className="artifact-preview-image"
-                  src={preview.url}
-                  alt={preview.name ?? t('console.artifact.file')}
-                />
-              ) : preview.kind === 'video' ? (
-                <video className="artifact-preview-video" controls preload="metadata" src={preview.url} />
-              ) : preview.kind === 'audio' ? (
-                <audio className="artifact-preview-audio" controls preload="metadata" src={preview.url} />
-              ) : preview.kind === 'file' && TEXTUAL.test(preview.name ?? preview.path ?? '') ? (
-                textError ? (
-                <div className="artifact-preview-error">{textError}</div>
-                ) : (
-                <pre className="artifact-preview-text">
-                  {text || t('console.artifact.loadingFile')}
-                </pre>
-                )
-              ) : (
-                <div className="artifact-preview-binary">
-                  {t('console.artifact.noInlinePreview')}
-                </div>
-              )}
-            </div>
-            <footer className="artifact-preview-foot">
-              <span className="artifact-preview-path" title={preview.name ?? preview.path}>
-                {preview.name ?? preview.path ?? preview.url}
-              </span>
-              {preview.kind !== 'file' || !TEXTUAL.test(preview.name ?? preview.path ?? '') ? (
-                <a
-                  className="media-open"
-                  href={preview.url}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                >
-                  {t('console.artifact.openOriginal')}
-                </a>
-              ) : (
-                <span className="media-size">{formatBytes(preview.bytes)}</span>
-              )}
-            </footer>
-          </section>
-        ) : null}
+        <RightFileTabsPane
+          tabs={effectiveTabs}
+          activeTabId={effectiveActiveTabId}
+          hostId={hostId}
+          hostKind={hostKind}
+          sessionCwd={session?.cwd ?? null}
+          openError={fileOpenError}
+          onDismissOpenError={onDismissFileOpenError}
+          onSelectTab={onSelectMediaTab ?? (() => {})}
+          onCloseTab={onCloseMediaTab ?? (() => onClearPreview())}
+          onCloseOtherTabs={onCloseOtherTabsFallback(onCloseOtherMediaTabs)}
+          onRevealFile={onRevealFile}
+          onOpenDefault={onOpenDefault}
+          onCopyPath={onCopyPath}
+          onDownloadFile={onDownloadFile}
+        />
 
         {session ? (
           <div className="artifact-session">
@@ -217,7 +181,7 @@ export function ArtifactPanel({
           />
         ) : null}
 
-        {count === 0 ? (
+        {count === 0 && effectiveTabs.length === 0 && !fileOpenError ? (
           <EmptyState>{t('console.artifact.empty')}</EmptyState>
         ) : (
           <>
@@ -248,7 +212,7 @@ export function ArtifactPanel({
                 <div className="artifact-files">
                   {files.map((file, index) => (
                     <details className="artifact-file" key={`${file.path}-${index}`}>
-                      <summary>
+                      <summary data-local-path={file.path}>
                         <FileDiff size={13} aria-hidden="true" />
                         <ChevronRight size={12} aria-hidden="true" className="summary-chevron" />
                         <span className="file-path">{file.path}</span>
@@ -280,4 +244,10 @@ export function ArtifactPanel({
       </div>
     </aside>
   );
+}
+
+function onCloseOtherTabsFallback(
+  handler?: (keepTabId: string) => void,
+): (keepTabId: string) => void {
+  return handler ?? (() => {});
 }

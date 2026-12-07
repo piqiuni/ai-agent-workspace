@@ -184,4 +184,9 @@ export const common = {
   'common.contextMenu.forkSession': 'Fork conversation',
   'common.contextMenu.archiveSession': 'Archive',
   'common.contextMenu.unarchiveSession': 'Unarchive',
+  'common.contextMenu.previewInRightPane': 'Preview in right panel',
+  'common.contextMenu.openWithDefaultApp': 'Open with default app',
+  'common.contextMenu.revealInFolder': 'Reveal in folder',
+  'common.contextMenu.copyImage': 'Copy image',
+  'common.contextMenu.downloadFile': 'Download file',
 } as const;
