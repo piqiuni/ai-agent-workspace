@@ -1,0 +1,247 @@
+import express, { type Request, type Response } from "express";
+import { requireUser } from "../auth.js";
+import {
+  deleteAgyAccount,
+  listAgyAccounts,
+  refreshAgyAccountQuotas,
+  snapshotCurrentAgyAccount,
+  switchAgyAccount,
+  type AgyAccountsOptions,
+} from "../accounts/agyAccounts.js";
+import {
+  addCodexApiKeyAccount,
+  deleteCodexAccount,
+  listCodexAccounts,
+  renameCodexAccount,
+  snapshotCurrentCodexAccount,
+  switchCodexAccount,
+  type CodexAccountsOptions,
+} from "../accounts/codexAccounts.js";
+import {
+  evaluateAutoSwitchOnce,
+  getAutoSwitchView,
+  updateAutoSwitchConfig,
+  type AutoSwitchOptions,
+} from "../accounts/autoSwitchDaemon.js";
+import { ProviderAccountError, type ProviderAccountsSnapshot } from "../accounts/types.js";
+
+export interface ProviderAccountsRouterDeps {
+  agyOptions?: AgyAccountsOptions;
+  codexOptions?: CodexAccountsOptions;
+  autoSwitchOptions?: AutoSwitchOptions;
+}
+
+function sendError(res: Response, error: unknown): void {
+  if (error instanceof ProviderAccountError) {
+    res.status(error.status).json({ error: error.message, code: error.code });
+    return;
+  }
+  res.status(500).json({
+    error: (error as Error).message || "provider account operation failed",
+    code: "internal_error",
+  });
+}
+
+function buildSnapshot(deps: ProviderAccountsRouterDeps): ProviderAccountsSnapshot {
+  const autoOpts: AutoSwitchOptions = {
+    ...deps.agyOptions,
+    ...deps.autoSwitchOptions,
+  };
+  return {
+    agy: listAgyAccounts(deps.agyOptions),
+    codex: listCodexAccounts(deps.codexOptions),
+    autoSwitch: getAutoSwitchView(autoOpts),
+  };
+}
+
+export function createProviderAccountsRouter(deps: ProviderAccountsRouterDeps = {}): express.Router {
+  const router = express.Router();
+  const autoOpts: AutoSwitchOptions = {
+    ...deps.agyOptions,
+    ...deps.autoSwitchOptions,
+  };
+
+  router.use(requireUser, (_req: Request, res: Response, next) => {
+    res.setHeader("Cache-Control", "no-store");
+    next();
+  });
+
+  router.get("/", (_req: Request, res: Response) => {
+    try {
+      res.json(buildSnapshot(deps));
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.post("/agy/switch", async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const accountId = typeof body.accountId === "string" ? body.accountId : "";
+    const restartRunning = Boolean(body.restartRunning);
+    try {
+      const result = await switchAgyAccount(accountId, {
+        ...deps.agyOptions,
+        restartRunning,
+      });
+      res.json({
+        snapshot: buildSnapshot(deps),
+        restarted: result.restarted,
+        resumedCount: result.resumedCount,
+        switchedToEmail: result.switchedTo.email,
+      });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.post("/agy/refresh", async (_req: Request, res: Response) => {
+    try {
+      const refreshed = await refreshAgyAccountQuotas(deps.agyOptions);
+      res.json({
+        refreshed: refreshed.refreshed,
+        warning: refreshed.warning ?? null,
+        snapshot: buildSnapshot(deps),
+      });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.post("/agy/snapshot-current", (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const label = typeof body.label === "string" ? body.label : undefined;
+    try {
+      snapshotCurrentAgyAccount(label, deps.agyOptions);
+      res.json({ snapshot: buildSnapshot(deps) });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.delete("/agy/:id", (req: Request, res: Response) => {
+    const force = req.query.force === "1" || req.query.force === "true";
+    try {
+      deleteAgyAccount(String(req.params.id), { ...deps.agyOptions, force });
+      res.json({ snapshot: buildSnapshot(deps) });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.post("/codex/snapshot-current", (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const label = typeof body.label === "string" ? body.label : undefined;
+    try {
+      snapshotCurrentCodexAccount(label, deps.codexOptions);
+      res.json({ snapshot: buildSnapshot(deps) });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.post("/codex/api-key", (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const label = typeof body.label === "string" ? body.label : undefined;
+    const apiKey = typeof body.apiKey === "string" ? body.apiKey : "";
+    try {
+      addCodexApiKeyAccount({ label, apiKey }, deps.codexOptions);
+      res.json({ snapshot: buildSnapshot(deps) });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.post("/codex/switch", (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const accountId = typeof body.accountId === "string" ? body.accountId : "";
+    try {
+      const result = switchCodexAccount(accountId, deps.codexOptions);
+      res.json({
+        backedUpPrevious: result.backedUpPrevious,
+        snapshot: buildSnapshot(deps),
+      });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.patch("/codex/:id", (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const label = typeof body.label === "string" ? body.label : "";
+    try {
+      renameCodexAccount(String(req.params.id), label, deps.codexOptions);
+      res.json({ snapshot: buildSnapshot(deps) });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.delete("/codex/:id", (req: Request, res: Response) => {
+    const force = req.query.force === "1" || req.query.force === "true";
+    try {
+      deleteCodexAccount(String(req.params.id), { ...deps.codexOptions, force });
+      res.json({ snapshot: buildSnapshot(deps) });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.get("/auto-switch", (_req: Request, res: Response) => {
+    try {
+      res.json(getAutoSwitchView(autoOpts));
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.put("/auto-switch", (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    try {
+      updateAutoSwitchConfig(
+        {
+          enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
+          thresholdPercent:
+            typeof body.thresholdPercent === "number" ? body.thresholdPercent : undefined,
+          watchGroups: Array.isArray(body.watchGroups)
+            ? (body.watchGroups as ("gemini" | "claude-gpt")[])
+            : undefined,
+          normalIntervalSec:
+            typeof body.normalIntervalSec === "number" ? body.normalIntervalSec : undefined,
+          lowIntervalSec:
+            typeof body.lowIntervalSec === "number" ? body.lowIntervalSec : undefined,
+          criticalIntervalSec:
+            typeof body.criticalIntervalSec === "number" ? body.criticalIntervalSec : undefined,
+          restartOnlyRunning:
+            typeof body.restartOnlyRunning === "boolean" ? body.restartOnlyRunning : undefined,
+          webhookUrl:
+            body.webhookUrl === null || typeof body.webhookUrl === "string"
+              ? body.webhookUrl
+              : undefined,
+          clearWebhook: body.clearWebhook === true,
+        },
+        autoOpts,
+      );
+      res.json({ snapshot: buildSnapshot(deps) });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.post("/auto-switch/check-now", async (_req: Request, res: Response) => {
+    try {
+      const result = await evaluateAutoSwitchOnce({ ...autoOpts, refreshBeforeCheck: true });
+      res.json({
+        switched: result.switched,
+        reason: result.reason,
+        switchedToEmail: result.switchedToEmail,
+        snapshot: buildSnapshot(deps),
+      });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  return router;
+}
+
+export const providerAccountsRouter = createProviderAccountsRouter();

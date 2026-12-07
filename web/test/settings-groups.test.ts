@@ -48,16 +48,17 @@ function settingsMarkup(initialGroup?: string): string {
 }
 
 test('settings groups cover every section exactly once', () => {
-  assert.equal(SETTINGS_GROUPS.length, 8);
-  assert.equal(SETTINGS_SECTION_IDS.length, 18);
+  assert.equal(SETTINGS_GROUPS.length, 9);
+  assert.equal(SETTINGS_SECTION_IDS.length, 19);
   assert.equal(new Set(SETTINGS_SECTION_IDS).size, SETTINGS_SECTION_IDS.length);
   assert.equal(DEFAULT_SETTINGS_GROUP, 'hosts');
+  assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'provider-accounts'));
   assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'shortcuts'));
 });
 
 test('settings groups render one active tab and one panel', () => {
   const markup = settingsMarkup();
-  assert.equal((markup.match(/role="tab"/g) ?? []).length, 8);
+  assert.equal((markup.match(/role="tab"/g) ?? []).length, 9);
   assert.equal((markup.match(/role="tabpanel"/g) ?? []).length, 1);
   assert.match(markup, /aria-label="Hosts &amp; CLIs"/);
   assert.match(markup, /aria-label="Shortcuts"/);

@@ -26,6 +26,7 @@ import { useT } from '../../i18n/store';
 import '../../i18n/usageCatalogs';
 import { AgentSpeedPanel } from './AgentSpeedPanel';
 import { QuotaRemainingBar } from './QuotaRemainingBar';
+import { setPendingSettingsGroup } from '../settings/view';
 import { UsageBudgetModal, type BudgetModalScope } from './UsageBudgetModal';
 import { UsageChartsSection } from './UsageChartsSection';
 import { UsageDrilldownSection } from './UsageDrilldownSection';
@@ -35,6 +36,7 @@ import {
   hasDirtyUsageHint,
   maybeAutoSyncUsage,
   shouldAutoSyncUsage,
+  useActiveAgyEmail,
   useUsageDirtyAutoSync,
 } from './usageAutoSync';
 import { providerDisplayName, USAGE_PROVIDERS } from './usageFormat';
@@ -116,6 +118,7 @@ export function UsageAnalyticsView({
     nonce: number;
   } | null>(null);
   const [autoSyncing, setAutoSyncing] = useState(false);
+  const activeAgyEmail = useActiveAgyEmail(autoLoad);
 
   const abortRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
@@ -261,11 +264,7 @@ export function UsageAnalyticsView({
     <div className="usage-shell" data-testid="usage-analytics-view">
       <div className="usage-toolbar" data-testid="usage-toolbar">
         <div className="usage-toolbar__row">
-          <div
-            className="usage-segmented"
-            role="group"
-            aria-label={t('usage.range.label')}
-          >
+          <div className="usage-segmented" role="group" aria-label={t('usage.range.label')}>
             {RANGES.map((item) => (
               <button
                 key={item}
@@ -273,10 +272,7 @@ export function UsageAnalyticsView({
                 className={`usage-segmented__btn${range === item ? ' is-active' : ''}`}
                 data-usage-range={item}
                 aria-pressed={range === item}
-                onClick={() => {
-                  setRange(item);
-                  setOffset(0);
-                }}
+                onClick={() => { setRange(item); setOffset(0); }}
               >
                 {rangeLabel(item)}
               </button>
@@ -434,7 +430,12 @@ export function UsageAnalyticsView({
             subscriptionWindows={overview.subscriptionWindows}
             budgets={overview.budgets}
             timezone={overview.timezone}
-            onManageAccounts={onOpenSettings}
+            activeAgyEmail={activeAgyEmail}
+            onManageAccounts={
+              onOpenSettings
+                ? () => { setPendingSettingsGroup('provider-accounts'); onOpenSettings(); }
+                : undefined
+            }
             onOpenSettings={() => setSettingsOpen(true)}
             onConfigureBudget={(scope) => setBudgetModalScope(scope)}
           />

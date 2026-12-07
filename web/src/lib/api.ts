@@ -41,6 +41,21 @@ export type {
   TurnLinkRecord,
   TurnLinksResponse,
 } from './api/handoff';
+export type {
+  AgyAccountQuotaBucket,
+  AgyAccountSummary,
+  AgyAccountsOverview,
+  AgyQuotaGroupId,
+  AgyQuotaGroupSummary,
+  AutoSwitchConfigDto,
+  AutoSwitchLogEntry,
+  AutoSwitchStatus,
+  AutoSwitchView,
+  CodexAccountSummary,
+  CodexAccountsOverview,
+  CodexRateLimitsSummary,
+  ProviderAccountsSnapshot,
+} from './api/providerAccounts';
 export {
   ApiError,
   configureHubClient,
@@ -53,6 +68,7 @@ export { mediaUrlOf } from './api/media';
 
 import { authApi } from './api/auth';
 import { checkpointsApi } from './api/checkpoints';
+import { providerAccountsApi } from './api/providerAccounts';
 import { githubAuthApi } from './api/githubAuth';
 import { gitApi } from './api/git';
 import { delegationsApi } from './api/delegations';
@@ -161,6 +177,7 @@ export const api = {
   ...projectsApi,
   ...memoryApi,
   ...pluginsApi,
+  ...providerAccountsApi,
   ...terminalApi,
   ...usageApi,
   ...vaultApi,

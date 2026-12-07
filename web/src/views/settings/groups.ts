@@ -2,6 +2,7 @@ import type { MessageKey } from '../../i18n/types';
 
 export type SettingsGroupId =
   | 'hosts'
+  | 'provider-accounts'
   | 'projects'
   | 'mcp-skills'
   | 'general'
@@ -26,6 +27,13 @@ export const SETTINGS_GROUPS: readonly SettingsGroupDefinition[] = [
     descKey: 'settings.groupDesc.hosts',
     meta: '4',
     sections: ['hosts', 'agents', 'provider-auth', 'web-services'],
+  },
+  {
+    id: 'provider-accounts',
+    labelKey: 'settings.group.providerAccounts',
+    descKey: 'settings.groupDesc.providerAccounts',
+    meta: '3',
+    sections: ['provider-accounts'],
   },
   {
     id: 'projects',

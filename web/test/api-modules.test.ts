@@ -109,6 +109,7 @@ import { memoryApi } from '../src/lib/api/memory';
 import { pluginsApi } from '../src/lib/api/plugins';
 import { profilesApi } from '../src/lib/api/profiles';
 import { projectsApi } from '../src/lib/api/projects';
+import { providerAccountsApi } from '../src/lib/api/providerAccounts';
 import { providersApi } from '../src/lib/api/providers';
 import { servicesApi } from '../src/lib/api/services';
 import { sessionsApi } from '../src/lib/api/sessions';
@@ -172,6 +173,9 @@ const EXPECTED_METHODS = [
   'confirmWorkerReview', 'abandonWorkerReview', 'createWorkerReviewCandidate',
   'runWorkerCheck', 'workerSupervisor',
   'setWorkerSupervisor',
+  'providerAccounts', 'switchAgyAccount', 'refreshAgyQuotas', 'snapshotCurrentAgyAccount', 'deleteAgyAccount',
+  'snapshotCurrentCodexAccount', 'addCodexApiKeyAccount', 'switchCodexAccount', 'renameCodexAccount', 'deleteCodexAccount',
+  'updateAutoSwitchConfig', 'checkAutoSwitchNow',
 ];
 
 const MODULES = {
@@ -189,6 +193,7 @@ const MODULES = {
   plugins: pluginsApi,
   profiles: profilesApi,
   projects: projectsApi,
+  providerAccounts: providerAccountsApi,
   providers: providersApi,
   services: servicesApi,
   sessions: sessionsApi,

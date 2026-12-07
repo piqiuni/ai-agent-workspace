@@ -58,6 +58,11 @@ import { usageRouter } from "./routes/usage.js";
 import { mcpSkillsRouter } from "./routes/mcpSkills.js";
 import { vaultRouter } from "./routes/vault.js";
 import { gitRouter } from "./routes/git.js";
+import { providerAccountsRouter } from "./routes/providerAccounts.js";
+import {
+  startAutoSwitchDaemon,
+  stopAutoSwitchDaemon,
+} from "./accounts/autoSwitchDaemon.js";
 import { handleServiceUpgrade, serviceSocketServer } from "./serviceSockets.js";
 import {
   closeCodexTerminals,
@@ -242,6 +247,7 @@ app.use("/api", pluginsRouter);
 app.use("/api/usage", usageRouter);
 app.use("/api/mcp-skills", mcpSkillsRouter);
 app.use("/api/vault", vaultRouter);
+app.use("/api/provider-accounts", providerAccountsRouter);
 app.use("/svc", serviceProxyRouter);
 
 app.use("/api", (_req: Request, res: Response) => {
@@ -326,6 +332,7 @@ bootstrapAdmin();
 
 const server = app.listen(env.port, env.host, () => {
   process.stdout.write(`codex-hub listening on http://${env.host}:${env.port}\n`);
+  startAutoSwitchDaemon();
 });
 
 const agentSocketServer = new WebSocketServer({ noServer: true });
@@ -403,6 +410,7 @@ const shutdown = (): void => {
   closeAllAcpSessions();
   closeAllLocalAgyResumeTurns();
   closeAllLocalClaudeResumeTurns();
+  stopAutoSwitchDaemon();
   const ephemeralCodexClosed = closeAllEphemeralCodexTurns();
   const claudeTerminalsClosed = closeClaudeTerminals();
   for (const client of clients) {

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { api, type UsageSyncMeta } from '../../lib/api';
 
 export const USAGE_DIRTY_EVENT = 'sovrel:usage-dirty';
@@ -152,6 +152,26 @@ export function useUsageDirtyAutoSync(
     window.addEventListener(USAGE_DIRTY_EVENT, onDirty);
     return () => window.removeEventListener(USAGE_DIRTY_EVENT, onDirty);
   }, [autoLoad, syncMeta, onReload, onSyncingChange]);
+}
+
+export function useActiveAgyEmail(autoLoad: boolean): string | null {
+  const [activeAgyEmail, setActiveAgyEmail] = useState<string | null>(null);
+  useEffect(() => {
+    if (!autoLoad) return;
+    let cancelled = false;
+    void api
+      .providerAccounts()
+      .then((snap) => {
+        if (cancelled) return;
+        const active = snap.agy.accounts.find((a) => a.isActive);
+        setActiveAgyEmail(active?.email ?? snap.agy.authEmail ?? null);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [autoLoad]);
+  return activeAgyEmail;
 }
 
 export function resetUsageAutoSyncState(): void {

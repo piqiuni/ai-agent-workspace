@@ -276,6 +276,7 @@ test('the shipped UI keeps one Settings entry and no duplicate approval icon', a
       labels.map((label) => label.text),
       [
         'Hosts & CLIs',
+        'Provider Accounts',
         'Projects',
         'MCP & Skills',
         'Appearance',

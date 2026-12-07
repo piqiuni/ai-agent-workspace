@@ -1,0 +1,250 @@
+/* Issue 193: Multi-account manager cards, quota bars, and auto-switch policy card.
+ * Uses theme.css semantic variables exclusively (zero literal colors, zero static color transitions). */
+
+.provider-accounts-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.accounts-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.accounts-head-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.accounts-drift-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-sm);
+  background: var(--warn-surface);
+  color: var(--warn-text);
+  font-size: var(--fs-xs);
+}
+
+.accounts-inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.accounts-empty,
+.accounts-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.accounts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.account-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+}
+
+.account-card.is-active {
+  border-color: var(--accent-border);
+  background: var(--surface-raised);
+}
+
+.account-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.account-card__identity {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.account-card__email {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-card__sub,
+.account-card__meta {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.account-card__badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.account-quotas {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.account-quota-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.account-quota-row__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: var(--fs-xs);
+}
+
+.account-quota-row__name {
+  color: var(--text-soft);
+}
+
+.account-quota-row__pct {
+  color: var(--accent-strong);
+  font-family: var(--mono-font);
+  font-variant-numeric: tabular-nums;
+}
+
+.account-meter {
+  width: 100%;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--meter-track);
+  overflow: hidden;
+}
+
+.account-meter__fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent-gradient);
+  transition: width var(--motion-fast);
+}
+
+.account-meter__fill.is-warn {
+  background: var(--meter-fill-warn);
+}
+
+.account-meter__fill.is-critical {
+  background: var(--meter-fill-danger);
+}
+
+.account-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.account-card__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.accounts-rename-row,
+.accounts-add-key-box__row,
+.accounts-webhook-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.accounts-add-key-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-recessed);
+}
+
+.accounts-add-key-box__title,
+.accounts-logs__title {
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.accounts-policy-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.accounts-group-checks {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.accounts-logs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.accounts-logs__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.accounts-logs__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-xs);
+  color: var(--text-soft);
+}
+
+@media (max-width: 760px) {
+  .accounts-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -35,6 +35,7 @@ import {
 import { consumePendingSettingsGroup } from './settings/view';
 import { SettingsGroupTabs } from './settings/SettingsGroupTabs';
 import { HostsPanel } from './settings/HostsPanel';
+import { ProviderAccountsPanel } from './accounts/ProviderAccountsPanel';
 import { ProjectsPanel } from './settings/ProjectsPanel';
 import { McpSkillsPanel } from './settings/mcpSkills/McpSkillsPanel';
 import { GeneralPanel } from './settings/GeneralPanel';
@@ -66,6 +67,11 @@ const SEARCH_ENTRIES: readonly {
   { group: 'hosts', labelKey: 'settings.section.providerAuth', keywords: 'codex claude agy auth login' },
   { group: 'hosts', labelKey: 'settings.claudeMode.heading', keywords: 'claude resume turn pty terminal mode provider agent' },
   { group: 'hosts', labelKey: 'settings.section.webServices', keywords: 'port preview web service' },
+  {
+    group: 'provider-accounts',
+    labelKey: 'settings.group.providerAccounts',
+    keywords: 'account agy gemini codex gpt oauth api key quota auto switch',
+  },
   { group: 'projects', labelKey: 'settings.projects.managedTitle', keywords: 'project workspace paseo folder import worktree repo path' },
   { group: 'mcp-skills', labelKey: 'mcpSkills.tab.mcp', keywords: 'mcp server codex claude toml json stdio sse http env' },
   { group: 'mcp-skills', labelKey: 'mcpSkills.tab.skills', keywords: 'skill skills skill.md frontmatter agents codex claude global project' },
@@ -339,6 +345,8 @@ export function SettingsDrawer({
   const panel =
     group === 'hosts' ? (
       <HostsPanel snapshot={snapshot} actions={actions} />
+    ) : group === 'provider-accounts' ? (
+      <ProviderAccountsPanel />
     ) : group === 'projects' ? (
       <ProjectsPanel snapshot={snapshot} actions={actions} />
     ) : group === 'mcp-skills' ? (
