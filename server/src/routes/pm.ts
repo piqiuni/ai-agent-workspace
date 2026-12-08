@@ -1,0 +1,406 @@
+import express, { type Request, type Response, type Router } from "express";
+import { requireUser, type AuthenticatedRequest } from "../auth.js";
+import {
+  getOrDefaultProjectPmConfig,
+  listWorkItemBindings,
+  updateWorkItemBinding,
+  upsertProjectPmConfig,
+} from "../db/pmBindings.js";
+import { GitInspectorError } from "../git/inspector.js";
+import { WorkspaceScopeError } from "../hostPathScope.js";
+import { McpSkillsError } from "../mcpSkills/fsFence.js";
+import { previewOrBootstrapProjectPm, previewOrSyncPmSkills } from "../pm/bootstrap.js";
+import { detectOwnerFileConflicts } from "../pm/conflicts.js";
+import { probeGitHubCapabilities } from "../pm/githubCapabilities.js";
+import { listProjectPmDocs, readProjectPmDoc } from "../pm/roadmapParser.js";
+import {
+  createAdapterForContext,
+  enrichItemsWithBindings,
+  enrichPhasesWithBindings,
+  prepareIntakeSession,
+  resolveProjectPmContext,
+  sanitizePmErrorMessage,
+  startWorkOnItem,
+  type PmCouplingDeps,
+} from "../pm/workspaceCoupling.js";
+
+function uid(req: Request): string {
+  return (req as AuthenticatedRequest).user!.id;
+}
+
+function handlePmError(res: Response, error: unknown): void {
+  if (error instanceof McpSkillsError || error instanceof GitInspectorError || error instanceof WorkspaceScopeError) {
+    const status = error.status >= 400 && error.status < 600 ? error.status : 500;
+    res.status(status).json({
+      error: { code: error.code, message: sanitizePmErrorMessage(error.message) },
+    });
+    return;
+  }
+  const msg = error instanceof Error ? error.message : "PM operation failed";
+  res.status(500).json({ error: { code: "internal_error", message: sanitizePmErrorMessage(msg) } });
+}
+
+export function createPmRouter(deps: PmCouplingDeps = {}): Router {
+  const router = express.Router({ mergeParams: true });
+
+  router.get("/config", requireUser, (req: Request, res: Response) => {
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      resolveProjectPmContext(userId, projectId);
+      res.json({ config: getOrDefaultProjectPmConfig(userId, projectId) });
+    } catch (error) {
+      handlePmError(res, error);
+    }
+  });
+
+  router.put("/config", requireUser, (req: Request, res: Response) => {
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      resolveProjectPmContext(userId, projectId);
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const config = upsertProjectPmConfig(userId, projectId, {
+        mode: body.mode === "github" ? "github" : body.mode === "markdown" ? "markdown" : undefined,
+        mdRoot: typeof body.mdRoot === "string" ? body.mdRoot : undefined,
+        roadmapPath: typeof body.roadmapPath === "string" ? body.roadmapPath : undefined,
+        githubRepo: typeof body.githubRepo === "string" || body.githubRepo === null ? body.githubRepo : undefined,
+        githubProjectNumber:
+          typeof body.githubProjectNumber === "number" || body.githubProjectNumber === null
+            ? body.githubProjectNumber
+            : undefined,
+        branchTemplate: typeof body.branchTemplate === "string" ? body.branchTemplate : undefined,
+        worktreeRoot:
+          typeof body.worktreeRoot === "string" || body.worktreeRoot === null
+            ? body.worktreeRoot
+            : undefined,
+      });
+      res.json({ config });
+    } catch (error) {
+      handlePmError(res, error);
+    }
+  });
+
+  router.get("/capabilities", requireUser, async (req: Request, res: Response) => {
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      const ctx = resolveProjectPmContext(userId, projectId);
+      const docs = ctx.localRoot
+        ? listProjectPmDocs(ctx.localRoot, {
+            mdRoot: ctx.config.mdRoot,
+            roadmapPath: ctx.config.roadmapPath,
+          })
+        : [];
+      const github = await probeGitHubCapabilities(deps.ghRunner);
+      res.json({
+        capabilities: {
+          markdown: {
+            available: Boolean(ctx.localRoot),
+            mdRoot: ctx.config.mdRoot,
+            hasRoadmap: docs.some((d) => d.category === "roadmap"),
+          },
+          github,
+        },
+      });
+    } catch (error) {
+      handlePmError(res, error);
+    }
+  });
+
+  router.get("/board", requireUser, async (req: Request, res: Response) => {
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      const ctx = resolveProjectPmContext(userId, projectId);
+      const adapter = createAdapterForContext(ctx, deps);
+      const rawItems = await adapter.listItems({
+        status: typeof req.query.status === "string" ? (req.query.status as never) : undefined,
+        phase: typeof req.query.phase === "string" ? req.query.phase : undefined,
+        type: typeof req.query.type === "string" ? (req.query.type as never) : undefined,
+        search: typeof req.query.q === "string" ? req.query.q : undefined,
+      });
+      const items = enrichItemsWithBindings(userId, projectId, rawItems);
+      const conflicts = detectOwnerFileConflicts(items);
+      res.json({ items, conflicts });
+    } catch (error) {
+      handlePmError(res, error);
+    }
+  });
+
+  router.get("/phases", requireUser, async (req: Request, res: Response) => {
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      const ctx = resolveProjectPmContext(userId, projectId);
+      const adapter = createAdapterForContext(ctx, deps);
+      const rawPhases = await adapter.listPhases();
+      res.json({ phases: enrichPhasesWithBindings(userId, projectId, rawPhases) });
+    } catch (error) {
+      handlePmError(res, error);
+    }
+  });
+
+  router.get("/docs", requireUser, (req: Request, res: Response) => {
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      const ctx = resolveProjectPmContext(userId, projectId);
+      if (!ctx.localRoot) {
+        res.json({ docs: [] });
+        return;
+      }
+      const docs = listProjectPmDocs(ctx.localRoot, {
+        mdRoot: ctx.config.mdRoot,
+        roadmapPath: ctx.config.roadmapPath,
+      });
+      res.json({ docs });
+    } catch (error) {
+      handlePmError(res, error);
+    }
+  });
+
+  router.get("/docs/content", requireUser, (req: Request, res: Response) => {
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      const relPath = String(req.query.path ?? "").trim();
+      if (!relPath) {
+        res.status(400).json({ error: { code: "validation_failed", message: "path query is required" } });
+        return;
+      }
+      const ctx = resolveProjectPmContext(userId, projectId);
+      if (!ctx.localRoot) {
+        res.status(404).json({ error: { code: "not_found", message: "No verified local root" } });
+        return;
+      }
+      const doc = readProjectPmDoc(ctx.localRoot, relPath);
+      if (!doc) {
+        res.status(404).json({ error: { code: "not_found", message: "Document not found" } });
+        return;
+      }
+      res.json({ doc });
+    } catch (error) {
+      handlePmError(res, error);
+    }
+  });
+
+  router.post("/items", requireUser, async (req: Request, res: Response) => {
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      const ctx = resolveProjectPmContext(userId, projectId);
+      const adapter = createAdapterForContext(ctx, deps);
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const item = await adapter.createItem({
+        title: String(body.title ?? ""),
+        type: typeof body.type === "string" ? (body.type as never) : undefined,
+        phase: typeof body.phase === "string" || body.phase === null ? body.phase : undefined,
+        status: typeof body.status === "string" ? (body.status as never) : undefined,
+        priority: typeof body.priority === "string" ? (body.priority as never) : undefined,
+        ownerFiles: Array.isArray(body.ownerFiles) ? body.ownerFiles.map(String) : undefined,
+        dependsOn: Array.isArray(body.dependsOn) ? body.dependsOn.map(String) : undefined,
+        parentRef: typeof body.parentRef === "string" || body.parentRef === null ? body.parentRef : undefined,
+        dod: Array.isArray(body.dod)
+          ? body.dod.map((d) => ({
+              text: String((d as { text?: unknown }).text ?? ""),
+              checked: Boolean((d as { checked?: unknown }).checked),
+            }))
+          : undefined,
+        body: typeof body.body === "string" ? body.body : undefined,
+        labels: Array.isArray(body.labels) ? body.labels.map(String) : undefined,
+      });
+
+      if (typeof body.intakeBindingId === "string" && body.intakeBindingId.trim()) {
+        updateWorkItemBinding(userId, body.intakeBindingId.trim(), {
+          workItemRef: item.ref,
+          externalRef: item.githubIssue ?? null,
+        });
+      }
+      const [enriched] = enrichItemsWithBindings(userId, projectId, [item]);
+      res.status(201).json({ item: enriched ?? item });
+    } catch (error) {
+      handlePmError(res, error);
+    }
+  });
+
+  router.get("/items/:ref", requireUser, async (req: Request, res: Response) => {
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      const ref = String(req.params.ref ?? "");
+      const ctx = resolveProjectPmContext(userId, projectId);
+      const adapter = createAdapterForContext(ctx, deps);
+      const item = await adapter.getItem(ref);
+      if (!item) {
+        res.status(404).json({ error: { code: "not_found", message: "WorkItem not found" } });
+        return;
+      }
+      const bindings = listWorkItemBindings(userId, { projectId, workItemRef: item.ref });
+      res.json({ item, bindings });
+    } catch (error) {
+      handlePmError(res, error);
+    }
+  });
+
+  router.patch("/items/:ref", requireUser, async (req: Request, res: Response) => {
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      const ref = String(req.params.ref ?? "");
+      const ctx = resolveProjectPmContext(userId, projectId);
+      const adapter = createAdapterForContext(ctx, deps);
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const updated = await adapter.updateItem(ref, {
+        title: typeof body.title === "string" ? body.title : undefined,
+        type: typeof body.type === "string" ? (body.type as never) : undefined,
+        phase: typeof body.phase === "string" || body.phase === null ? body.phase : undefined,
+        status: typeof body.status === "string" ? (body.status as never) : undefined,
+        priority: typeof body.priority === "string" ? (body.priority as never) : undefined,
+        ownerFiles: Array.isArray(body.ownerFiles) ? body.ownerFiles.map(String) : undefined,
+        dependsOn: Array.isArray(body.dependsOn) ? body.dependsOn.map(String) : undefined,
+        parentRef: typeof body.parentRef === "string" || body.parentRef === null ? body.parentRef : undefined,
+        dodIndex: typeof body.dodIndex === "number" ? body.dodIndex : undefined,
+        dodChecked: typeof body.dodChecked === "boolean" ? body.dodChecked : undefined,
+        body: typeof body.body === "string" ? body.body : undefined,
+      });
+      const [enriched] = enrichItemsWithBindings(userId, projectId, [updated]);
+      res.json({ item: enriched ?? updated });
+    } catch (error) {
+      handlePmError(res, error);
+    }
+  });
+
+  router.post("/items/:ref/comments", requireUser, async (req: Request, res: Response) => {
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      const ref = String(req.params.ref ?? "");
+      const comment = String((req.body as { comment?: unknown } | undefined)?.comment ?? "").trim();
+      if (!comment) {
+        res.status(400).json({ error: { code: "validation_failed", message: "comment is required" } });
+        return;
+      }
+      const ctx = resolveProjectPmContext(userId, projectId);
+      const adapter = createAdapterForContext(ctx, deps);
+      const updated = await adapter.appendComment(ref, comment);
+      const [enriched] = enrichItemsWithBindings(userId, projectId, [updated]);
+      res.status(201).json({ item: enriched ?? updated });
+    } catch (error) {
+      handlePmError(res, error);
+    }
+  });
+
+  router.post("/wave-check", requireUser, async (req: Request, res: Response) => {
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      const refs = Array.isArray((req.body as { refs?: unknown } | undefined)?.refs)
+        ? (req.body as { refs: unknown[] }).refs.map(String)
+        : [];
+      const ctx = resolveProjectPmContext(userId, projectId);
+      const adapter = createAdapterForContext(ctx, deps);
+      const all = await adapter.listItems();
+      const wanted = new Set(refs.map((r) => r.trim().toLowerCase()));
+      const selected = wanted.size > 0
+        ? all.filter((i) => wanted.has(i.ref.toLowerCase()) || wanted.has(i.id.toLowerCase()))
+        : all.filter((i) => i.status === "ready");
+      res.json({ items: selected, conflicts: detectOwnerFileConflicts(selected) });
+    } catch (error) {
+      handlePmError(res, error);
+    }
+  });
+
+  router.post("/bootstrap", requireUser, (req: Request, res: Response) => {
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      const ctx = resolveProjectPmContext(userId, projectId);
+      if (!ctx.localRoot) {
+        res.status(400).json({ error: { code: "validation_failed", message: "Verified local root required" } });
+        return;
+      }
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const result = previewOrBootstrapProjectPm(ctx.localRoot, {
+        mode: body.mode === "github" ? "github" : ctx.config.mode,
+        mdRoot: ctx.config.mdRoot,
+        roadmapPath: ctx.config.roadmapPath,
+        dryRun: body.dryRun === true,
+        includeGitHubTemplates: body.includeGitHubTemplates === true,
+        projectName: ctx.project.name,
+      });
+      res.json({ result });
+    } catch (error) {
+      handlePmError(res, error);
+    }
+  });
+
+  router.post("/skills/sync", requireUser, (req: Request, res: Response) => {
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      const ctx = resolveProjectPmContext(userId, projectId);
+      if (!ctx.localRoot) {
+        res.status(400).json({ error: { code: "validation_failed", message: "Verified local root required" } });
+        return;
+      }
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const files = previewOrSyncPmSkills(ctx.localRoot, {
+        targets: Array.isArray(body.targets) ? (body.targets.map(String) as never) : undefined,
+        dryRun: body.dryRun === true,
+        overwrite: body.overwrite === true,
+      });
+      res.json({ files });
+    } catch (error) {
+      handlePmError(res, error);
+    }
+  });
+
+  router.post("/intake", requireUser, (req: Request, res: Response) => {
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const result = prepareIntakeSession(userId, projectId, {
+        initialNotes: typeof body.initialNotes === "string" ? body.initialNotes : undefined,
+        hostId: typeof body.hostId === "string" ? body.hostId : undefined,
+        sessionId: typeof body.sessionId === "string" ? body.sessionId : undefined,
+        provider: typeof body.provider === "string" ? (body.provider as never) : undefined,
+      });
+      res.status(201).json(result);
+    } catch (error) {
+      handlePmError(res, error);
+    }
+  });
+
+  router.post("/items/:ref/start-work", requireUser, async (req: Request, res: Response) => {
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      const ref = String(req.params.ref ?? "");
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const mode = body.mode === "worktree" ? "worktree" : "primary";
+      const result = await startWorkOnItem(
+        userId,
+        projectId,
+        ref,
+        {
+          mode,
+          workspaceId: typeof body.workspaceId === "string" ? body.workspaceId : undefined,
+          baseBranch: typeof body.baseBranch === "string" ? body.baseBranch : undefined,
+          branchName: typeof body.branchName === "string" ? body.branchName : undefined,
+          provider: typeof body.provider === "string" ? (body.provider as never) : undefined,
+          worktreeRootDir: typeof body.worktreeRootDir === "string" ? body.worktreeRootDir : undefined,
+        },
+        deps,
+      );
+      res.status(201).json(result);
+    } catch (error) {
+      handlePmError(res, error);
+    }
+  });
+
+  return router;
+}
+
+export const pmRouter = createPmRouter();
