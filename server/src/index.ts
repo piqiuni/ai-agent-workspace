@@ -30,6 +30,7 @@ import { gitWorktreeSettingsRouter, gitWorktreesRouter } from "./routes/gitWorkt
 import { deviceStorageRouter } from "./routes/deviceStorage.js";
 import { voiceRouter, voiceSettingsRouter } from "./routes/voiceStt.js";
 import { quickWindowRouter } from "./routes/quickWindow.js";
+import { pmRouter } from "./routes/pm.js";
 import { startScheduleEngine, stopScheduleEngine } from "./schedules/engine.js";
 import { mediaRouter } from "./routes/media.js";
 import { requestsRouter } from "./routes/requests.js";
@@ -240,6 +241,7 @@ app.use("/api/hosts", deviceStorageRouter);
 app.use("/api/settings", voiceSettingsRouter);
 app.use("/api/voice", voiceRouter);
 app.use("/api/quick-window", quickWindowRouter);
+app.use("/api/projects/:id/pm", pmRouter);
 app.use("/api/hosts", mediaRouter);
 app.use("/api/hosts", servicesRouter);
 app.use("/api/hosts", gitRouter);

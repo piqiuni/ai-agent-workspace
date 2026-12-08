@@ -27,6 +27,16 @@ export interface DodItem {
   checked: boolean;
 }
 
+export interface WorkItemRuntimeBindingSummary {
+  id: string;
+  role: BindingRole;
+  taskWorkspaceId: string | null;
+  hostId: string | null;
+  sessionId: string | null;
+  provider: ProviderId | null;
+  branch: string | null;
+}
+
 export interface WorkItem {
   id: string;
   ref: string;
@@ -44,6 +54,7 @@ export interface WorkItem {
   sourcePath?: string | null;
   externalUrl?: string | null;
   labels?: string[];
+  bindings?: WorkItemRuntimeBindingSummary[];
   updatedAt: number;
 }
 
