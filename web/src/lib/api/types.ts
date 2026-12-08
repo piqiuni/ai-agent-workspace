@@ -16,6 +16,7 @@ export * from './types/plugins';
 export * from './types/profiles';
 export * from './types/projects';
 export * from './types/providers';
+export * from './types/schedules';
 export * from './types/services';
 export * from './types/sessions';
 export * from './types/usage';

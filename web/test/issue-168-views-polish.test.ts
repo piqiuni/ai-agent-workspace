@@ -302,9 +302,10 @@ test('#17 Plugins page hides numeric "排序 10" and provides move-up/down + dra
   );
 
   const reg = createActivityRegistry();
+  const usageBefore = reg.list().findIndex((a) => a.id === 'usage');
   reg.move('usage', 'up', false);
   const ids = reg.list().map((a) => a.id);
-  assert.equal(ids.indexOf('usage'), ids.length - 2);
+  assert.equal(ids.indexOf('usage'), usageBefore - 1);
 
   const discovery: PluginsDiscoveryResponse = {
     schemaVersion: 'sovrel-plugin-v1',
@@ -357,7 +358,7 @@ test('#17 Plugins page hides numeric "排序 10" and provides move-up/down + dra
   assert.doesNotMatch(html, /排序 10/);
   assert.doesNotMatch(html, /Order 10/);
   assert.match(html, /data-activity-move-up="sessions"[^>]*disabled/);
-  assert.match(html, /data-activity-move-down="usage"[^>]*disabled/);
+  assert.match(html, /data-activity-move-down="schedules"[^>]*disabled/);
   assert.match(html, /data-plugin-move-up="plug-a"[^>]*disabled/);
   assert.match(html, /data-plugin-move-down="plug-b"[^>]*disabled/);
   assert.match(html, /draggable="true"/);
