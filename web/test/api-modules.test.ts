@@ -67,6 +67,18 @@ import type {
   CollabTimelineResponse,
   ProfileV1,
   ProviderCapabilityDescriptor,
+  ScheduleKind,
+  ScheduledTaskRecord,
+  ScheduledTaskRunRecord,
+  ScheduledTaskRunStatus,
+  ScheduledTaskRunTrigger,
+  ScheduledTaskSource,
+  CreateScheduledTaskRequest,
+  UpdateScheduledTaskRequest,
+  CodexAutomationCandidate,
+  CodexAutomationsDiscoveryResponse,
+  ImportCodexAutomationsResponse,
+  TriggerScheduleResponse,
   RemoteEntryDescriptor,
   SessionSummary,
   TaskWorkspace,
@@ -118,6 +130,7 @@ import { profilesApi } from '../src/lib/api/profiles';
 import { projectsApi } from '../src/lib/api/projects';
 import { providerAccountsApi } from '../src/lib/api/providerAccounts';
 import { providersApi } from '../src/lib/api/providers';
+import { schedulesApi } from '../src/lib/api/schedules';
 import { servicesApi } from '../src/lib/api/services';
 import { sessionsApi } from '../src/lib/api/sessions';
 import { tasksApi } from '../src/lib/api/tasks';
@@ -183,6 +196,7 @@ const EXPECTED_METHODS = [
   'providerAccounts', 'switchAgyAccount', 'refreshAgyQuotas', 'snapshotCurrentAgyAccount', 'deleteAgyAccount',
   'snapshotCurrentCodexAccount', 'addCodexApiKeyAccount', 'switchCodexAccount', 'renameCodexAccount', 'deleteCodexAccount',
   'updateAutoSwitchConfig', 'checkAutoSwitchNow',
+  'schedules', 'createSchedule', 'updateSchedule', 'deleteSchedule', 'runScheduleNow', 'scheduleRuns', 'codexAutomations', 'importCodexAutomations',
 ];
 
 const MODULES = {
@@ -202,6 +216,7 @@ const MODULES = {
   projects: projectsApi,
   providerAccounts: providerAccountsApi,
   providers: providersApi,
+  schedules: schedulesApi,
   services: servicesApi,
   sessions: sessionsApi,
   tasks: tasksApi,
@@ -336,6 +351,18 @@ test('barrel still exports the domain types', () => {
     UpdateTaskWorkspaceInput,
     UpdateTaskWorkspaceSessionInput,
     OpenFolderResponse,
+    ScheduleKind,
+    ScheduledTaskSource,
+    ScheduledTaskRunTrigger,
+    ScheduledTaskRunStatus,
+    ScheduledTaskRecord,
+    ScheduledTaskRunRecord,
+    CreateScheduledTaskRequest,
+    UpdateScheduledTaskRequest,
+    CodexAutomationCandidate,
+    CodexAutomationsDiscoveryResponse,
+    ImportCodexAutomationsResponse,
+    TriggerScheduleResponse,
   ];
   const surface: Surface | null = null;
   assert.equal(surface, null);

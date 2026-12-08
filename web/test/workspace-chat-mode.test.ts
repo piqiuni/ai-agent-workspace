@@ -203,6 +203,7 @@ test('ActivityBar, ActivityShell, GlobalTopBar, and CommandPalette route workspa
     'nodes',
     'extensions',
     'usage',
+    'schedules',
   ]);
   assert.equal(isChatActivityId('sessions'), true);
   assert.equal(isChatActivityId('workspaces'), true);

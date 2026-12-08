@@ -25,6 +25,8 @@ import { paseoImportRouter } from "./routes/paseoImport.js";
 import { sshConfigRouter } from "./routes/sshConfig.js";
 import { hostFilesRouter } from "./routes/hostFiles.js";
 import { slashCommandsRouter } from "./routes/slashCommands.js";
+import { schedulesRouter } from "./routes/schedules.js";
+import { startScheduleEngine, stopScheduleEngine } from "./schedules/engine.js";
 import { mediaRouter } from "./routes/media.js";
 import { requestsRouter } from "./routes/requests.js";
 import { sessionsRouter } from "./routes/sessions.js";
@@ -227,6 +229,7 @@ app.use("/api/hosts", agyRouter);
 app.use("/api/hosts", requestsRouter);
 app.use("/api/hosts", hostFilesRouter);
 app.use("/api/hosts", slashCommandsRouter);
+app.use("/api/schedules", schedulesRouter);
 app.use("/api/hosts", mediaRouter);
 app.use("/api/hosts", servicesRouter);
 app.use("/api/hosts", gitRouter);
@@ -337,6 +340,7 @@ bootstrapAdmin();
 const server = app.listen(env.port, env.host, () => {
   process.stdout.write(`codex-hub listening on http://${env.host}:${env.port}\n`);
   startAutoSwitchDaemon();
+  startScheduleEngine();
 });
 
 const agentSocketServer = new WebSocketServer({ noServer: true });
@@ -415,6 +419,7 @@ const shutdown = (): void => {
   closeAllLocalAgyResumeTurns();
   closeAllLocalClaudeResumeTurns();
   stopAutoSwitchDaemon();
+  stopScheduleEngine();
   const ephemeralCodexClosed = closeAllEphemeralCodexTurns();
   const claudeTerminalsClosed = closeClaudeTerminals();
   for (const client of clients) {

@@ -550,6 +550,7 @@ test('ActivityRegistry registers built-in usage domain with Alt+6 shortcut', () 
     'nodes',
     'extensions',
     'usage',
+    'schedules',
   ]);
   assert.equal(isBuiltInActivityId('usage'), true);
 

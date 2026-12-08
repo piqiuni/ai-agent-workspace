@@ -153,5 +153,22 @@ export function ActivityCanvasHost({
     );
   }
 
+  if (activeActivity === 'schedules') {
+    return (
+      <LazyPanel
+        cacheKey="canvas:schedules"
+        label={t('shell.activity.schedules')}
+        load={() =>
+          import('../schedules/SchedulesView').then((module) => ({
+            default: module.SchedulesView,
+          }))
+        }
+        render={(SchedulesView) => (
+          <SchedulesView hosts={hosts} onOpenSession={onOpenSession} />
+        )}
+      />
+    );
+  }
+
   return activeRegistration?.render ? activeRegistration.render() : null;
 }
