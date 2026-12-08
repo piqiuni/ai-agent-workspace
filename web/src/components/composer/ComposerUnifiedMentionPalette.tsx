@@ -159,18 +159,18 @@ export interface ComposerUnifiedMentionPaletteProps {
 }
 
 export function ComposerUnifiedMentionPalette({
-  tab,
-  items,
-  activeIndex,
+  tab = 'all',
+  items = [],
+  activeIndex = 0,
   loading = false,
-  onSelectTab,
-  onChoose,
-}: ComposerUnifiedMentionPaletteProps) {
+  onSelectTab = () => {},
+  onChoose = () => {},
+}: Partial<ComposerUnifiedMentionPaletteProps>) {
   const { t } = useT();
 
   return (
     <div
-      className="composer-picker composer-palette composer-palette--mentions"
+      className="composer-picker"
       id="composer-unified-mention-palette"
       role="listbox"
       aria-label={t('composer.mentionPalette.title')}

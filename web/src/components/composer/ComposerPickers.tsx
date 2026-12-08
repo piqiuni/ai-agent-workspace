@@ -69,10 +69,10 @@ export interface UseComposerPickersOptions {
 export interface ComposerPickersState {
   picker: FilePickerState | null;
   pickerIndex: number;
-  slashItems: SlashCommandItem[];
-  slashLoading: boolean;
-  mentionTab: UnifiedMentionTab;
-  unifiedMentionItems: UnifiedMentionEntry[];
+  slashItems?: SlashCommandItem[];
+  slashLoading?: boolean;
+  mentionTab?: UnifiedMentionTab;
+  unifiedMentionItems?: UnifiedMentionEntry[];
   fileHits: FileHit[];
   filesLoading: boolean;
   citations: CitationDraft[];
@@ -84,18 +84,18 @@ export interface ComposerPickersState {
   mentionBusyKey: string;
   mentionInputRef: RefObject<HTMLInputElement | null>;
   hasOpenPicker: boolean;
-  setMentionTab: (tab: UnifiedMentionTab) => void;
+  setMentionTab?: (tab: UnifiedMentionTab) => void;
   setMentionQuery: (query: string) => void;
   syncPicker: (value: string, caret: number) => void;
   chooseFile: (hit: FileHit) => void;
-  chooseSlashCommand: (item: SlashCommandItem) => void;
-  chooseUnifiedMention: (entry: UnifiedMentionEntry) => void;
+  chooseSlashCommand?: (item: SlashCommandItem) => void;
+  chooseUnifiedMention?: (entry: UnifiedMentionEntry) => void;
   toggleMentionPicker: () => void;
   addCitation: (hit: MentionHit) => Promise<void>;
   removeCitation: (identityKey: string) => void;
   handleTextareaKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
-  suppressSlashBlock: (draft: string) => boolean;
-  suppressNativeHandoff: (draft: string) => boolean;
+  suppressSlashBlock?: (draft: string) => boolean;
+  suppressNativeHandoff?: (draft: string) => boolean;
   closePickers: () => void;
   resetPickers: () => void;
   clearFilePicker: () => void;
@@ -566,10 +566,11 @@ export function ComposerPickers({
   const {
     picker,
     pickerIndex,
-    slashItems,
-    slashLoading,
-    mentionTab,
+    slashItems = [],
+    slashLoading = false,
+    mentionTab = 'all',
     unifiedMentionItems,
+    fileHits = [],
     filesLoading,
     mentionOpen,
     mentionQuery,
@@ -579,12 +580,25 @@ export function ComposerPickers({
     mentionBusyKey,
     mentionInputRef,
     setMentionTab,
+    chooseFile,
     chooseSlashCommand,
     chooseUnifiedMention,
     setMentionQuery,
     closePickers,
     addCitation,
   } = pickers;
+  const resolvedMentionItems =
+    unifiedMentionItems ??
+    (picker?.kind === 'files'
+      ? buildUnifiedMentionEntries({
+          tab: mentionTab,
+          query: picker.query,
+          files: fileHits,
+          skills: [],
+          mcpServers: [],
+          sessions: [],
+        })
+      : []);
 
   return (
     <>
@@ -593,18 +607,23 @@ export function ComposerPickers({
           items={slashItems}
           activeIndex={pickerIndex}
           loading={slashLoading}
-          onChoose={chooseSlashCommand}
+          onChoose={chooseSlashCommand ?? (() => {})}
         />
       ) : null}
 
       {picker?.kind === 'files' ? (
         <ComposerUnifiedMentionPalette
           tab={mentionTab}
-          items={unifiedMentionItems}
+          items={resolvedMentionItems}
           activeIndex={pickerIndex}
           loading={filesLoading}
-          onSelectTab={setMentionTab}
-          onChoose={chooseUnifiedMention}
+          onSelectTab={setMentionTab ?? (() => {})}
+          onChoose={
+            chooseUnifiedMention ??
+            ((entry) => {
+              if (entry.kind === 'file') chooseFile(entry.hit);
+            })
+          }
         />
       ) : null}
 

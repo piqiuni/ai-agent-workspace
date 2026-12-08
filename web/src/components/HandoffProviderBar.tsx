@@ -10,6 +10,13 @@ import {
 } from '../lib/api';
 import { useT } from '../i18n/store';
 import type { MessageKey } from '../i18n/types';
+import {
+  composerInterruptAllowed,
+  composerSendAllowed,
+  composerSendBlockReason,
+  nativeSlashBlockReason,
+  nativeTerminalHandoff,
+} from '../lib/providerCapability';
 import { AgentProviderBadge } from './AgentProviderBadge';
 
 export interface HandoffProviderOption {
@@ -372,4 +379,49 @@ export function useHostProviderCapabilities(
   }, [hostId, sessionId]);
 
   return byProvider;
+}
+
+export function resolveComposerInputState({
+  hostId,
+  hasSession,
+  currentProvider,
+  targetProvider,
+  capabilitiesByProvider,
+  text,
+  error,
+  t,
+}: {
+  hostId: string | null;
+  hasSession: boolean;
+  currentProvider: ProviderId;
+  targetProvider: ProviderId;
+  capabilitiesByProvider: Record<string, HostProviderCapability>;
+  text: string;
+  error: string;
+  t: (key: MessageKey, vars?: Record<string, string | number>) => string;
+}) {
+  const isCrossAgentHandoff = hasSession && targetProvider !== currentProvider;
+  const currentCapability = hostId ? capabilitiesByProvider[`${hostId}:${currentProvider}`] ?? null : null;
+  const targetCapability = hostId ? capabilitiesByProvider[`${hostId}:${targetProvider}`] ?? null : null;
+  const capability = isCrossAgentHandoff ? targetCapability ?? currentCapability : currentCapability;
+  const disabled =
+    !hasSession ||
+    (isCrossAgentHandoff
+      ? targetCapability?.availability === 'missing' || targetCapability?.availability === 'unsupported'
+      : !composerSendAllowed(currentCapability));
+  const canInterrupt = hasSession && composerInterruptAllowed(currentCapability);
+  const sendBlockReason = isCrossAgentHandoff ? null : composerSendBlockReason(currentCapability, t);
+  const slashBlockReason = nativeSlashBlockReason(capability, t);
+  const nativeHandoff = nativeTerminalHandoff(capability, text);
+  const slashWarning =
+    !nativeHandoff.visible && slashBlockReason && error !== slashBlockReason ? slashBlockReason : '';
+  return {
+    isCrossAgentHandoff,
+    capability,
+    disabled,
+    canInterrupt,
+    sendBlockReason,
+    slashBlockReason,
+    slashWarning,
+  };
 }

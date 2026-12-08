@@ -14,16 +14,13 @@ import { readComposerDraft, writeComposerDraft } from '../lib/composerDraft';
 import { shortId } from '../lib/format';
 import { isNativeSlashCommandCandidate } from '../lib/inputSemantics';
 import { mentionSendError } from '../lib/mentions';
-import {
-  composerInterruptAllowed, composerSendAllowed, composerSendBlockReason,
-  nativeSlashBlockReason, nativeTerminalHandoff, } from '../lib/providerCapability';
 import { beginOptimisticSend, cancelOptimisticSend, markOptimisticSendStreaming } from '../lib/optimisticSend';
 import { resolveAgyConversationId, resolveEffectiveSessionProvider } from '../lib/sessionStream';
 import { insertPromptTemplateIntoDraft, usePluginEcosystem, type ContributedPromptTemplate } from '../lib/pluginContributions';
 import { mergeVoiceTranscriptIntoDraft } from '../lib/voicePtt';
 import { useT } from '../i18n/store';
 import { ComposerInputHandoff } from './ComposerInputHandoff';
-import { HandoffNoticeBanner, HandoffProviderSelector, useHostProviderCapabilities } from './HandoffProviderBar';
+import { HandoffNoticeBanner, HandoffProviderSelector, resolveComposerInputState, useHostProviderCapabilities } from './HandoffProviderBar';
 import { PromptTemplatesPopover, PromptTemplatesTrigger } from './composer/PromptTemplatesPopover';
 import { ComposerCodeBlockButton, useComposerMarkdownEditing } from './composer/ComposerMarkdownTools';
 import { ComposerMenuChips, ComposerMenus, useComposerMenus } from './composer/ComposerMenus';
@@ -93,29 +90,14 @@ export function Composer({
     handoffOverride?.key === providerSyncKey ? handoffOverride.provider : currentProvider;
   const setTargetProvider = (next: ProviderId) =>
     setHandoffOverride(next === currentProvider ? null : { key: providerSyncKey, provider: next });
-  const isCrossAgentHandoff = hasSession && targetProvider !== currentProvider;
   const targetIsAgy = targetProvider === 'agy';
-  const currentCapability = hostId ? capabilitiesByProvider[`${hostId}:${currentProvider}`] ?? null : null;
-  const targetCapability = hostId ? capabilitiesByProvider[`${hostId}:${targetProvider}`] ?? null : null;
-  const capability = isCrossAgentHandoff
-    ? targetCapability ?? currentCapability
-    : currentCapability;
-  const disabled =
-    !hasSession ||
-    (isCrossAgentHandoff
-      ? targetCapability?.availability === 'missing' || targetCapability?.availability === 'unsupported'
-      : !composerSendAllowed(currentCapability));
-  const canInterrupt = hasSession && composerInterruptAllowed(currentCapability);
-  const sendBlockReason = isCrossAgentHandoff ? null : composerSendBlockReason(currentCapability, t);
-  const slashBlockReason = nativeSlashBlockReason(capability, t);
-  const nativeHandoff = nativeTerminalHandoff(capability, text);
-  const slashWarning =
-    !nativeHandoff.visible &&
-    slashBlockReason &&
-    error !== slashBlockReason &&
-    isNativeSlashCommandCandidate(text)
-      ? slashBlockReason
-      : '';
+  const {
+    isCrossAgentHandoff, capability, disabled, canInterrupt,
+    sendBlockReason, slashBlockReason, slashWarning: rawSlashWarning,
+  } = resolveComposerInputState({
+    hostId, hasSession, currentProvider, targetProvider, capabilitiesByProvider, text, error, t,
+  });
+  const slashWarning = rawSlashWarning && isNativeSlashCommandCandidate(text) ? rawSlashWarning : '';
 
   const persistText = (next: string) => {
     textRef.current = next;
@@ -139,7 +121,7 @@ export function Composer({
     onCloseMenus: menus.closeMenu, t,
   });
 
-  const hideNativeHandoff = pickers.suppressNativeHandoff(text);
+  const hideNativeHandoff = pickers.suppressNativeHandoff?.(text) ?? false;
 
   const voice = useComposerVoicePtt({
     disabled,
@@ -251,7 +233,7 @@ export function Composer({
   const queue = () => {
     if (!text.trim() || disabled) return;
     if (citationSendError) { setError(citationSendError); return; }
-    if (slashBlockReason && isNativeSlashCommandCandidate(text) && !pickers.suppressSlashBlock(text)) { setError(slashBlockReason); return; }
+    if (slashBlockReason && isNativeSlashCommandCandidate(text) && !pickers.suppressSlashBlock?.(text)) { setError(slashBlockReason); return; }
     storePending([
       ...pending,
       {
@@ -266,7 +248,7 @@ export function Composer({
   const send = async () => {
     if (disabled || !text.trim() || busy) return;
     if (citationSendError) { setError(citationSendError); return; }
-    if (slashBlockReason && isNativeSlashCommandCandidate(text) && !pickers.suppressSlashBlock(text)) { setError(slashBlockReason); return; }
+    if (slashBlockReason && isNativeSlashCommandCandidate(text) && !pickers.suppressSlashBlock?.(text)) { setError(slashBlockReason); return; }
     if (running && !isCrossAgentHandoff) {
       if (isAgy || isClaude) {
         setError(t('composer.error.turnRunningInterruptHint'));
@@ -316,7 +298,7 @@ export function Composer({
   const steer = async (message: PendingMessage) => {
     if (disabled || !hostId || !sessionId || busy) return;
     if (citationSendError) { setError(citationSendError); return; }
-    if (slashBlockReason && isNativeSlashCommandCandidate(message.text) && !pickers.suppressSlashBlock(message.text)) { setError(slashBlockReason); return; }
+    if (slashBlockReason && isNativeSlashCommandCandidate(message.text) && !pickers.suppressSlashBlock?.(message.text)) { setError(slashBlockReason); return; }
     setBusy(true);
     setError('');
     try {
