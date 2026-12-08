@@ -37,6 +37,7 @@ import { SettingsGroupTabs } from './settings/SettingsGroupTabs';
 import { HostsPanel } from './settings/HostsPanel';
 import { ProviderAccountsPanel } from './accounts/ProviderAccountsPanel';
 import { ProjectsPanel } from './settings/ProjectsPanel';
+import { GitWorktreesPanel } from './settings/GitWorktreesPanel';
 import { McpSkillsPanel } from './settings/mcpSkills/McpSkillsPanel';
 import { GeneralPanel } from './settings/GeneralPanel';
 import { ShortcutsSettingsPanel } from './settings/ShortcutsSettingsPanel';
@@ -73,6 +74,7 @@ const SEARCH_ENTRIES: readonly {
     keywords: 'account agy gemini codex gpt oauth api key quota auto switch',
   },
   { group: 'projects', labelKey: 'settings.projects.managedTitle', keywords: 'project workspace paseo folder import worktree repo path' },
+  { group: 'git-worktrees', labelKey: 'settings.group.gitWorktrees', keywords: 'git worktree branch prefix prune hook ssh remote' },
   { group: 'mcp-skills', labelKey: 'mcpSkills.tab.mcp', keywords: 'mcp server codex claude toml json stdio sse http env' },
   { group: 'mcp-skills', labelKey: 'mcpSkills.tab.skills', keywords: 'skill skills skill.md frontmatter agents codex claude global project' },
   { group: 'general', labelKey: 'settings.general.skinHeading', keywords: 'skin theme dark light color palette' },
@@ -349,6 +351,8 @@ export function SettingsDrawer({
       <ProviderAccountsPanel />
     ) : group === 'projects' ? (
       <ProjectsPanel snapshot={snapshot} actions={actions} />
+    ) : group === 'git-worktrees' ? (
+      <GitWorktreesPanel hosts={hosts} logicalProjects={logicalProjects} />
     ) : group === 'mcp-skills' ? (
       <McpSkillsPanel />
     ) : group === 'general' ? (

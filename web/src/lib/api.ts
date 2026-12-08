@@ -32,7 +32,12 @@ export type {
   GitFileDiff,
   GitPushResponse,
   GitStatusResponse,
+  GitWorktreeEntry,
+  GitWorktreePruneResponse,
+  GitWorktreeRemoveResponse,
   GitWorktreeResponse,
+  GitWorktreeSettings,
+  GitWorktreesListResponse,
 } from './api/git';
 export type {
   DiscoveredMcpEntry,

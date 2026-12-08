@@ -73,6 +73,50 @@ export interface GitWorktreeResponse {
   baseCommit: string;
   repoRoot: string;
   workspace: Workspace;
+  hookResult?: {
+    executed: boolean;
+    ok: boolean;
+    exitCode: number | null;
+    stdout: string;
+    stderr: string;
+  };
+}
+
+export interface GitWorktreeSettings {
+  branchPrefix: string;
+  worktreeBaseDir: string;
+  defaultBaseBranch: string;
+  autoFetchOnOpen: boolean;
+  autoPruneMerged: boolean;
+  postCreateHook: string;
+}
+
+export interface GitWorktreeEntry {
+  path: string;
+  head: string | null;
+  branch: string | null;
+  bare: boolean;
+  detached: boolean;
+  locked: boolean;
+  lockReason: string | null;
+  prunable: boolean;
+  pruneReason: string | null;
+  isMain: boolean;
+}
+
+export interface GitWorktreesListResponse {
+  repoRoot: string | null;
+  worktrees: GitWorktreeEntry[];
+}
+
+export interface GitWorktreeRemoveResponse {
+  ok: true;
+  worktreePath: string;
+}
+
+export interface GitWorktreePruneResponse {
+  ok: true;
+  output: string;
 }
 
 export const gitApi = {
@@ -130,6 +174,46 @@ export const gitApi = {
     return request<GitWorktreeResponse>(
       `/hosts/${encodeURIComponent(hostId)}/git/worktree`,
       jsonBody(input),
+    );
+  },
+
+  async gitWorktreeSettings(): Promise<{ settings: GitWorktreeSettings }> {
+    return request<{ settings: GitWorktreeSettings }>('/settings/git-worktrees');
+  },
+
+  async updateGitWorktreeSettings(
+    settings: Partial<GitWorktreeSettings>,
+  ): Promise<{ settings: GitWorktreeSettings }> {
+    return request<{ settings: GitWorktreeSettings }>('/settings/git-worktrees', {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    });
+  },
+
+  async gitWorktrees(hostId: string, cwd: string): Promise<GitWorktreesListResponse> {
+    const query = new URLSearchParams({ cwd });
+    return request<GitWorktreesListResponse>(
+      `/hosts/${encodeURIComponent(hostId)}/git/worktrees?${query}`,
+    );
+  },
+
+  async gitRemoveWorktree(
+    hostId: string,
+    input: { cwd: string; worktreePath: string; force?: boolean },
+  ): Promise<GitWorktreeRemoveResponse> {
+    return request<GitWorktreeRemoveResponse>(
+      `/hosts/${encodeURIComponent(hostId)}/git/worktrees/remove`,
+      jsonBody(input),
+    );
+  },
+
+  async gitPruneWorktrees(
+    hostId: string,
+    cwd: string,
+  ): Promise<GitWorktreePruneResponse> {
+    return request<GitWorktreePruneResponse>(
+      `/hosts/${encodeURIComponent(hostId)}/git/worktrees/prune`,
+      jsonBody({ cwd }),
     );
   },
 };

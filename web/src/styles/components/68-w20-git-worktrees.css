@@ -1,0 +1,186 @@
+/* Wave 20 Issue 209: Git & Worktrees settings and lifecycle panel */
+.git-wt-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.git-wt-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.git-wt-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-xs);
+  color: var(--text-soft);
+}
+
+.git-wt-field input,
+.git-wt-toolbar input,
+.git-wt-toolbar select {
+  padding: 6px 9px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--surface-recessed);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-family: inherit;
+}
+
+.git-wt-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.git-wt-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-sm);
+  color: var(--text-soft);
+}
+
+.git-wt-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.git-wt-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.git-wt-toolbar input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.git-wt-ws-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.git-wt-ws-chip {
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--surface-recessed);
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.git-wt-ws-chip.is-selected {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.git-wt-root,
+.git-wt-empty {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.git-wt-error {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  font-size: var(--fs-xs);
+}
+
+.git-wt-notice {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--ok-border);
+  background: var(--ok-surface);
+  color: var(--ok-text);
+  font-size: var(--fs-xs);
+}
+
+.git-wt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.git-wt-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+}
+
+.git-wt-row__main {
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.git-wt-row__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.git-wt-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--surface-recessed);
+  font-size: var(--fs-xs);
+  color: var(--text-soft);
+}
+
+.git-wt-badge--main {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.git-wt-badge--warn {
+  border-color: var(--warn-border);
+  background: var(--warn-surface);
+  color: var(--warn-text);
+}
+
+.git-wt-head,
+.git-wt-path {
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.git-wt-row__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.git-wt-force {
+  color: var(--danger-text);
+}
