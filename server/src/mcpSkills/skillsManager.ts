@@ -17,6 +17,7 @@ import {
   readBoundedFile,
   resolveHomeDir,
 } from "./fsFence.js";
+import { BUILTIN_PM_SKILLS } from "../pm/builtinSkills.js";
 
 export const SKILL_SCOPES = ["global", "project"] as const;
 export type SkillScope = (typeof SKILL_SCOPES)[number];
@@ -523,4 +524,46 @@ export function deleteSkill(
 
   fs.rmSync(dirReal, { recursive: true, force: false });
   return { deleted: true, scope, source, id };
+}
+
+export function installBuiltinPmSkills(
+  userId: string,
+  options: {
+    workspaceId?: string;
+    workspacePath?: string;
+    includeGlobalCodex?: boolean;
+  } = {},
+): SkillDetail[] {
+  const installed: SkillDetail[] = [];
+  const target: SkillScopeTarget = {
+    workspaceId: options.workspaceId,
+    workspacePath: options.workspacePath,
+  };
+
+  if (options.workspaceId || options.workspacePath) {
+    for (const source of PROJECT_SKILL_SOURCES) {
+      for (const skill of BUILTIN_PM_SKILLS) {
+        installed.push(
+          upsertSkill(userId, "project", source, skill.id, {
+            content: skill.content,
+            enabled: true,
+            ...target,
+          }),
+        );
+      }
+    }
+  }
+
+  if (options.includeGlobalCodex) {
+    for (const skill of BUILTIN_PM_SKILLS) {
+      installed.push(
+        upsertSkill(userId, "global", "codex", skill.id, {
+          content: skill.content,
+          enabled: true,
+        }),
+      );
+    }
+  }
+
+  return installed;
 }
