@@ -266,7 +266,7 @@
 
 .plan-columns {
   display: grid;
-  grid-template-columns: repeat(6, minmax(220px, 1fr));
+  grid-template-columns: repeat(6, minmax(196px, 1fr));
   gap: 10px;
   overflow-x: auto;
   padding-bottom: 8px;
@@ -591,7 +591,13 @@
   font-size: var(--fs-xs);
 }
 
+.plan-doc-row__meta > span {
+  flex: none;
+  white-space: nowrap;
+}
+
 .plan-doc-row__meta code {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
