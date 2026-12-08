@@ -16,8 +16,16 @@ export function mediaUrlOf(hostId: string, media: string): string {
 }
 
 export const mediaApi = {
-  async files(hostId: string, sessionId: string, query: string): Promise<{ files: FileHit[] }> {
-    const suffix = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : '';
+  async files(
+    hostId: string,
+    sessionId: string,
+    query: string,
+    cwd?: string | null,
+  ): Promise<{ files: FileHit[] }> {
+    const params = new URLSearchParams();
+    if (query.trim()) params.set('q', query.trim());
+    if (cwd && cwd.trim()) params.set('cwd', cwd.trim());
+    const suffix = params.size > 0 ? `?${params.toString()}` : '';
     return request<{ files: FileHit[] }>(
       `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/files${suffix}`,
     );

@@ -1,0 +1,77 @@
+/* Wave 19 (Issue 206): Unified `/` slash command palette and `@` mention
+   autocomplete (files, skills, MCP servers, sessions). Uses semantic theme
+   tokens exclusively (zero literal colors, zero static color transitions). */
+
+.composer-palette-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-size: var(--fs-2xs);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  flex: none;
+}
+
+.composer-palette-badge--acp,
+.composer-palette-badge--skill {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.composer-palette-desc {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 52%;
+}
+
+.composer-palette-hint {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  flex: none;
+}
+
+.composer-mention-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px 4px;
+  border-bottom: 1px solid var(--line-subtle);
+  overflow-x: auto;
+}
+
+.composer-mention-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+  cursor: pointer;
+  flex: none;
+}
+
+.composer-mention-tab:hover,
+.composer-mention-tab:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.composer-mention-tab.is-active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
