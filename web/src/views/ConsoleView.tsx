@@ -198,6 +198,7 @@ export function ConsoleView({
   const selection = useConsoleSelection({
     tabSessionsByHost, error, onRetryStream: () => setStreamRetryKey((key) => key + 1),
     openAgent: workspaceTabs.openAgent,
+    rebindAgent: workspaceTabs.rebindAgent,
     activeWorkspaceKey: workspaceTabs.activeWorkspaceKey,
     resolveWorkspaceKey: (hostId, summary) =>
       resolveWorkspaceKeyForSession(hostId, summary?.cwd ?? null, allManagedWorkspaces, summary?.workspaceId),
@@ -589,7 +590,12 @@ export function ConsoleView({
     onHandoffComplete: (result: Parameters<typeof selection.handleHandoffComplete>[1]) => {
       if (!selectedHostId) return;
       draft.clearDraftSession();
-      selection.handleHandoffComplete(selectedHostId, result, session?.cwd ?? paseo.activeWorkspaceNode?.cwd ?? null);
+      selection.handleHandoffComplete(
+        selectedHostId,
+        result,
+        session?.cwd ?? paseo.activeWorkspaceNode?.cwd ?? null,
+        selectedSessionId,
+      );
     },
   };
 

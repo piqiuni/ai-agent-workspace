@@ -32,6 +32,7 @@ import { inspectLocalCodexExternalBusy } from "../providers/codex/writerLock.js"
 import { cachedSession, mapThread, readSession } from "../sessions.js";
 import { rememberSummary } from "./cache.js";
 import { inspectLocalAgyBusyState, readLocalAgySessionTranscript } from "./localAgySessions.js";
+import { readRemoteAgySessionTranscript } from "./remoteAgySessions.js";
 import type { TranscriptTurn } from "./types.js";
 
 export class HandoffError extends Error {
@@ -113,7 +114,7 @@ export async function readSourceSessionContext(
   host: HostRow,
   sessionId: string,
   provider: ProviderId,
-  maxTurns = 6,
+  maxTurns = 500,
 ): Promise<SourceSessionContext> {
   try {
     if (provider === "agy") {
@@ -126,6 +127,12 @@ export async function readSourceSessionContext(
       if (host.config.kind === "local") {
         const local = readLocalAgySessionTranscript(sessionId, { turns: maxTurns });
         return { provider, title: local.session.title, cwd: local.session.cwd, turns: local.turns };
+      }
+      if (host.config.kind === "ssh") {
+        const remote = await readRemoteAgySessionTranscript(host.config, cid, { turns: maxTurns });
+        if (remote) {
+          return { provider, title: remote.session.title, cwd: remote.session.cwd, turns: remote.turns };
+        }
       }
       if (hostSupportsAgy(host)) {
         const state = await openAgyConversation(userId, host, cid);
@@ -144,12 +151,19 @@ export async function readSourceSessionContext(
       return { provider, title: res.session.title, cwd: res.session.cwd, turns: res.turns };
     }
     const cached = cachedSession(host.id, sessionId);
-    if (cached && cached.turns.length > 0) {
+    if (cached && cached.turns.length >= maxTurns) {
       return { provider, title: cached.session.title, cwd: cached.session.cwd, turns: cached.turns };
     }
-    const connection = connectionFor(userId, host);
-    const res = await readSession(connection, host.id, sessionId, { turns: maxTurns });
-    return { provider, title: res.session.title, cwd: res.session.cwd, turns: res.turns };
+    try {
+      const connection = connectionFor(userId, host);
+      const res = await readSession(connection, host.id, sessionId, { turns: maxTurns });
+      return { provider, title: res.session.title, cwd: res.session.cwd, turns: res.turns };
+    } catch {
+      if (cached && cached.turns.length > 0) {
+        return { provider, title: cached.session.title, cwd: cached.session.cwd, turns: cached.turns };
+      }
+      return { provider, title: null, cwd: null, turns: [] };
+    }
   } catch {
     return { provider, title: null, cwd: null, turns: [] };
   }

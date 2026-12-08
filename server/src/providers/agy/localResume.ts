@@ -18,7 +18,7 @@ const SAFE_CONV_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,127}$/;
 const SAFE_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
 const ALLOWED_AGY_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 const ALLOWED_AGY_MODES = new Set(["accept-edits", "auto", "plan"]);
-const MAX_PROMPT_CHARS = 20_000;
+const MAX_PROMPT_CHARS = 200_000;
 /**
  * Windows CreateProcess / cmd.exe has a hard command-line limit (8191 chars for
  * cmd.exe). Prompts longer than this threshold — or any invocation that must go

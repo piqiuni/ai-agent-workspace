@@ -1,4 +1,4 @@
-import type { ProviderId } from './types';
+import type { ProviderId, Turn } from './types';
 import { jsonBody, request } from './core';
 
 export interface TurnLinkRecord {
@@ -18,6 +18,16 @@ export interface TurnLinkRecord {
 export interface TurnLinksResponse {
   groupId: string | null;
   links: TurnLinkRecord[];
+}
+
+export interface TurnLinkSegment {
+  link: TurnLinkRecord;
+  turns: Turn[];
+  active: boolean;
+}
+
+export interface UnifiedTurnLinkResponse extends TurnLinksResponse {
+  segments?: TurnLinkSegment[];
 }
 
 export interface CrossAgentHandoffInput {
@@ -45,9 +55,14 @@ export interface CrossAgentHandoffResponse {
 }
 
 export const handoffApi = {
-  async turnLinks(hostId: string, sessionId: string): Promise<TurnLinksResponse> {
-    return request<TurnLinksResponse>(
-      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/turn-links`,
+  async turnLinks(
+    hostId: string,
+    sessionId: string,
+    options?: { includeTurns?: boolean },
+  ): Promise<UnifiedTurnLinkResponse> {
+    const query = options?.includeTurns ? '?includeTurns=1' : '';
+    return request<UnifiedTurnLinkResponse>(
+      `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/turn-links${query}`,
     );
   },
 

@@ -112,6 +112,7 @@ export interface ConsoleSelection {
     hostId: string,
     result: CrossAgentHandoffResponse,
     fallbackCwd?: string | null,
+    previousSessionId?: string | null,
   ) => void;
 }
 
@@ -120,6 +121,7 @@ export function useConsoleSelection({
   error,
   onRetryStream,
   openAgent,
+  rebindAgent,
   activeWorkspaceKey,
   resolveWorkspaceKey,
   markReadSession,
@@ -139,6 +141,12 @@ export function useConsoleSelection({
   error: string;
   onRetryStream: () => void;
   openAgent: (hostId: string, sessionId: string, workspaceKey?: string | null) => void;
+  rebindAgent?: (
+    hostId: string,
+    fromSessionId: string,
+    toSessionId: string,
+    workspaceKey?: string | null,
+  ) => void;
   activeWorkspaceKey?: string | null;
   resolveWorkspaceKey?: (
     hostId: string,
@@ -272,6 +280,7 @@ export function useConsoleSelection({
     hostId: string,
     result: CrossAgentHandoffResponse,
     fallbackCwd?: string | null,
+    previousSessionId?: string | null,
   ) => {
     const targetId = result.targetSessionId?.trim();
     if (!targetId) return;
@@ -291,7 +300,11 @@ export function useConsoleSelection({
     const workspaceKey = summary.cwd
       ? resolveWorkspaceKey?.(hostId, summary)
       : activeWorkspaceKey ?? resolveWorkspaceKey?.(hostId, summary);
-    openAgent(hostId, targetId, workspaceKey);
+    if (previousSessionId && previousSessionId !== targetId && rebindAgent) {
+      rebindAgent(hostId, previousSessionId, targetId, workspaceKey);
+    } else {
+      openAgent(hostId, targetId, workspaceKey);
+    }
     markIndexedSessionRead(hostId, summary);
     if (!result.reused) onRefreshSessions?.();
   };

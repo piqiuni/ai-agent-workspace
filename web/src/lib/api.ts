@@ -39,7 +39,9 @@ export type {
   CrossAgentHandoffInput,
   CrossAgentHandoffResponse,
   TurnLinkRecord,
+  TurnLinkSegment,
   TurnLinksResponse,
+  UnifiedTurnLinkResponse,
 } from './api/handoff';
 export type {
   AgyAccountQuotaBucket,

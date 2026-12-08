@@ -66,6 +66,13 @@ export type WorkspaceTabsAction =
       at?: number;
     }
   | {
+      type: 'rebindAgent';
+      hostId: string;
+      fromSessionId: string;
+      toSessionId: string;
+      at?: number;
+    }
+  | {
       type: 'openTerminal';
       hostId: string;
       sessionId: string;
@@ -95,6 +102,14 @@ export type WorkspaceTabsStoreAction =
       workspaceKey: string;
       hostId: string;
       sessionId: string;
+      at?: number;
+    }
+  | {
+      type: 'rebindAgent';
+      workspaceKey?: string | null;
+      hostId: string;
+      fromSessionId: string;
+      toSessionId: string;
       at?: number;
     }
   | {
@@ -417,6 +432,23 @@ export function reduceWorkspaceTabs(
   switch (action.type) {
     case 'openAgent':
       return openTab(state, makeAgentTab(action.hostId, action.sessionId, at));
+    case 'rebindAgent': {
+      const nextTab = makeAgentTab(action.hostId, action.toSessionId, at);
+      if (!nextTab) return state;
+      const fromId = canonicalAgentTabId(action.hostId, action.fromSessionId);
+      const hadFrom = state.tabs.some((tab) => tab.id === fromId);
+      if (!hadFrom) return openTab(state, nextTab);
+      const hasTo = state.tabs.some((tab) => tab.id === nextTab.id && tab.id !== fromId);
+      const nextTabs = hasTo
+        ? state.tabs.filter((t) => t.id !== fromId).map((t) => (t.id === nextTab.id ? nextTab : t))
+        : state.tabs.map((tab) => (tab.id === fromId ? nextTab : tab));
+      return {
+        ...state,
+        tabs: nextTabs,
+        activeId: state.activeId === fromId || state.activeId === nextTab.id ? nextTab.id : state.activeId,
+        closed: withoutId(withoutId(state.closed, fromId), nextTab.id),
+      };
+    }
     case 'openTerminal':
       return openTab(state, makeTerminalTab(action.hostId, action.sessionId, at));
     case 'openService':
@@ -553,6 +585,26 @@ export function reduceWorkspaceTabsStore(
         activeWorkspaceKey: key,
         buckets: { ...store.buckets, [key]: nextBucket },
       };
+    }
+    case 'rebindAgent': {
+      const key = validWorkspaceKey(action.workspaceKey)
+        ? action.workspaceKey
+        : store.activeWorkspaceKey && validWorkspaceKey(store.activeWorkspaceKey)
+          ? store.activeWorkspaceKey
+          : workspaceKeyFor(action.hostId, null);
+      const bucket = store.buckets[key] ?? emptyWorkspaceTabsState();
+      const nextBucket = reduceWorkspaceTabs(
+        bucket,
+        {
+          type: 'rebindAgent',
+          hostId: action.hostId,
+          fromSessionId: action.fromSessionId,
+          toSessionId: action.toSessionId,
+          at: action.at,
+        },
+        validity,
+      );
+      return { activeWorkspaceKey: key, buckets: { ...store.buckets, [key]: nextBucket } };
     }
     case 'openTerminal': {
       const key = validWorkspaceKey(action.workspaceKey)

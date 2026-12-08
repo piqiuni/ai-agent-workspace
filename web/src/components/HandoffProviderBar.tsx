@@ -3,8 +3,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, ChevronDown, ChevronUp, GitBranch, RotateCcw } from 'lucide-react';
 import {
   api,
+  type HostProviderCapability,
   type ProviderId,
   type TurnLinkRecord,
+  type TurnLinkSegment,
 } from '../lib/api';
 import { useT } from '../i18n/store';
 import type { MessageKey } from '../i18n/types';
@@ -279,6 +281,7 @@ export function TurnLinkChainBar({
 export interface TurnLinkChainState {
   groupId: string | null;
   links: TurnLinkRecord[];
+  segments: TurnLinkSegment[];
   applyLinks: (nextLinks: TurnLinkRecord[], nextGroupId?: string | null) => void;
 }
 
@@ -288,25 +291,29 @@ export function useTurnLinkChain(
 ): TurnLinkChainState {
   const [groupId, setGroupId] = useState<string | null>(null);
   const [links, setLinks] = useState<TurnLinkRecord[]>([]);
+  const [segments, setSegments] = useState<TurnLinkSegment[]>([]);
 
   useEffect(() => {
     if (!hostId || !sessionId) {
       setGroupId(null);
       setLinks([]);
+      setSegments([]);
       return;
     }
     let active = true;
     void api
-      .turnLinks(hostId, sessionId)
+      .turnLinks(hostId, sessionId, { includeTurns: true })
       .then((res) => {
         if (!active) return;
         setGroupId(res.groupId ?? null);
         setLinks(Array.isArray(res.links) ? res.links : []);
+        setSegments(Array.isArray(res.segments) ? res.segments : []);
       })
       .catch(() => {
         if (!active) return;
         setGroupId(null);
         setLinks([]);
+        setSegments([]);
       });
     return () => {
       active = false;
@@ -317,9 +324,52 @@ export function useTurnLinkChain(
     (nextLinks: TurnLinkRecord[], nextGroupId?: string | null) => {
       setLinks(nextLinks);
       if (nextGroupId !== undefined) setGroupId(nextGroupId);
+      if (hostId && sessionId && nextLinks.length > 1) {
+        void api
+          .turnLinks(hostId, sessionId, { includeTurns: true })
+          .then((res) => {
+            if (Array.isArray(res.segments)) setSegments(res.segments);
+          })
+          .catch(() => {
+            /* Keep existing segments when refresh fails. */
+          });
+      }
     },
-    [],
+    [hostId, sessionId],
   );
 
-  return { groupId, links, applyLinks };
+  return { groupId, links, segments, applyLinks };
+}
+
+export function useHostProviderCapabilities(
+  hostId: string | null,
+  sessionId: string | null,
+): Record<string, HostProviderCapability> {
+  const [byProvider, setByProvider] = useState<Record<string, HostProviderCapability>>({});
+
+  useEffect(() => {
+    if (!hostId || !sessionId) {
+      setByProvider({});
+      return;
+    }
+    let active = true;
+    void api
+      .providerCapabilities(hostId)
+      .then((result) => {
+        if (!active) return;
+        const next: Record<string, HostProviderCapability> = {};
+        for (const entry of result.providers) {
+          next[`${hostId}:${entry.provider}`] = entry;
+        }
+        setByProvider(next);
+      })
+      .catch(() => {
+        if (active) setByProvider({});
+      });
+    return () => {
+      active = false;
+    };
+  }, [hostId, sessionId]);
+
+  return byProvider;
 }

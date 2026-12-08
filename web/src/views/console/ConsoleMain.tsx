@@ -558,6 +558,8 @@ export function ConsoleMain(props: ConsoleMainProps) {
             hasServerOlder={hasServerOlder}
             loadingOlderHistory={loadingOlderHistory}
             onLoadServerHistory={onLoadServerHistory}
+            linkedSegments={handoffChain.segments}
+            onSelectLinkedSegment={(link) => onSelectSession?.(link.hostId, link.sessionId)}
           />
         </>
       )}
