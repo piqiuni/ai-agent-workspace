@@ -219,6 +219,24 @@ export function useSessionMetaActions({
     [canSplit, openAgent, openSecondaryTab, selectSession],
   );
 
+  const onOpenSessionInNewWindow = useCallback(
+    async (hostId: string, target: SessionSummary) => {
+      try {
+        const opened = await desktopBridge.openSessionWindow?.({
+          hostId,
+          sessionId: target.id,
+          title: target.customTitle || target.title,
+        });
+        if (!opened) {
+          setError(t('console.sessionMeta.popoutFailed'));
+        }
+      } catch (cause: unknown) {
+        setError(messageOf(cause, t('console.sessionMeta.popoutFailed')));
+      }
+    },
+    [setError, t],
+  );
+
   const onCopyDeepLink = useCallback(
     async (_hostId: string, target: SessionSummary) => {
       const link = buildSessionDeepLink(target);
@@ -387,6 +405,7 @@ export function useSessionMetaActions({
   const handlers: SessionContextMenuHandlers = {
     onOpenSession,
     onOpenSessionInSplit: canSplit && openSecondaryTab ? onOpenSessionInSplit : undefined,
+    onOpenSessionInNewWindow,
     onCopyDeepLink,
     onRenameSession,
     onToggleUnread,

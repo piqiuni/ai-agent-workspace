@@ -7,6 +7,7 @@ mod device_pairing;
 mod device_types;
 mod gateway;
 mod job;
+mod popout_window;
 mod secret_bundle_crypto;
 mod secret_bundle_ipc;
 mod window_chrome;
@@ -169,6 +170,17 @@ fn hide_quick_compose(app: tauri::AppHandle, state: State<'_, GatewayState>) -> 
 }
 
 #[tauri::command]
+fn open_session_window(
+    app: tauri::AppHandle,
+    state: State<'_, GatewayState>,
+    host_id: String,
+    session_id: String,
+    title: Option<String>,
+) -> Result<String, String> {
+    popout_window::open_session_window(&app, state.status(), &host_id, &session_id, title.as_deref())
+}
+
+#[tauri::command]
 fn trim_webview_memory(app: tauri::AppHandle) -> bool {
     trigger_memory_trim(&app)
 }
@@ -250,6 +262,7 @@ pub fn run() {
             open_logs_dir,
             open_external_url,
             hide_quick_compose,
+            open_session_window,
             trim_webview_memory,
             window_chrome::window_chrome_state,
             attention::attention_snapshot,
@@ -303,6 +316,10 @@ pub fn run() {
         })
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => {
+                if window.label().starts_with("session-") {
+                    let _ = trigger_memory_trim(window.app_handle());
+                    return;
+                }
                 api.prevent_close();
                 let _ = window.hide();
                 let _ = trigger_memory_trim(window.app_handle());
@@ -405,6 +422,28 @@ mod tests {
             toml.contains("\"open_external_url\""),
             "desktop-bridge.toml must allow open_external_url in commands.allow"
         );
+        assert!(
+            toml.contains("\"open_session_window\""),
+            "desktop-bridge.toml must allow open_session_window in commands.allow"
+        );
+    }
+
+    #[test]
+    fn capabilities_include_popout_session_window_wildcard() {
+        for (name, raw) in [
+            ("default.json", include_str!("../capabilities/default.json")),
+            ("gateway-remote.json", include_str!("../capabilities/gateway-remote.json")),
+        ] {
+            let doc: serde_json::Value =
+                serde_json::from_str(raw).unwrap_or_else(|e| panic!("{name} invalid json: {e}"));
+            let windows: Vec<&str> = doc["windows"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{name} missing windows array"))
+                .iter()
+                .filter_map(|v| v.as_str())
+                .collect();
+            assert!(windows.contains(&"session-*"), "{name} must allow session-* windows");
+        }
     }
 
     #[test]

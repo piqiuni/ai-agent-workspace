@@ -169,6 +169,7 @@ export const common = {
   'common.contextMenu.copyPath': 'Copy path',
   'common.contextMenu.openSession': 'Open session',
   'common.contextMenu.openInSplit': 'Open in split pane',
+  'common.contextMenu.openInNewWindow': 'Open in new window',
   'common.contextMenu.copyCodexLink': 'Copy Codex link',
   'common.contextMenu.copyAgyLink': 'Copy AGY link',
   'common.contextMenu.copyClaudeLink': 'Copy Claude link',

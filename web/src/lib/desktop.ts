@@ -1,3 +1,5 @@
+import { buildPopoutUrl } from './popoutRoute';
+
 export interface KeyValueStore {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -238,7 +240,14 @@ export interface DesktopBridge {
   quitApp?: () => Promise<boolean>;
   /** Open the Gateway log directory through the platform file browser. */
   openLogsDir?: () => Promise<OpenLogsResult | null>;
+  /** Hide the native Quick Compose window. */
   hideQuickCompose?: () => Promise<void>;
+  /** Open a single conversation in an isolated secondary window (or new tab on web). */
+  openSessionWindow?: (params: {
+    hostId: string;
+    sessionId: string;
+    title?: string | null;
+  }) => Promise<boolean>;
   /** Latest native attention snapshot, used to seed the badge after a reload. */
   attentionSnapshot?: () => Promise<AttentionSnapshot | null>;
   setAttentionMuted?: (muted: boolean) => Promise<void>;
@@ -299,6 +308,15 @@ export function createBrowserDesktopBridge(target?: Window): DesktopBridge {
     },
     openExternal(url) {
       browserWindow?.open(url, '_blank', 'noopener,noreferrer');
+    },
+    async openSessionWindow({ hostId, sessionId }) {
+      const targetUrl = buildPopoutUrl(hostId, sessionId);
+      const opened = browserWindow?.open(
+        targetUrl,
+        '_blank',
+        'noopener,width=1120,height=780',
+      );
+      return Boolean(opened);
     },
     async serveActivityOpen(handler) {
       return () => {};
@@ -576,6 +594,14 @@ export function createTauriDesktopBridge(
         // A browser preview has no native Quick Compose window to hide.
       }
     },
+    async openSessionWindow({ hostId, sessionId, title }) {
+      await invoke<string>('open_session_window', {
+        hostId,
+        sessionId,
+        title: title ?? null,
+      });
+      return true;
+    },
     async setAttentionMuted(muted) {
       try {
         await invoke('set_attention_muted', { muted });
@@ -696,6 +722,8 @@ export const desktopBridge: DesktopBridgeReady = {
   quitApp: () => activeDesktopBridge.quitApp?.() ?? Promise.resolve(false),
   openLogsDir: () => activeDesktopBridge.openLogsDir?.() ?? Promise.resolve(null),
   hideQuickCompose: () => activeDesktopBridge.hideQuickCompose?.() ?? Promise.resolve(),
+  openSessionWindow: (params) =>
+    activeDesktopBridge.openSessionWindow?.(params) ?? Promise.resolve(false),
   attentionSnapshot: () =>
     activeDesktopBridge.attentionSnapshot?.() ?? Promise.resolve(null),
   setAttentionMuted: (muted) =>

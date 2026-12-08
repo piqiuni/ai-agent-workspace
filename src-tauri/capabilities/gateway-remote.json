@@ -5,7 +5,8 @@
   "local": false,
   "windows": [
     "main",
-    "quick-compose"
+    "quick-compose",
+    "session-*"
   ],
   "remote": {
     "urls": [
