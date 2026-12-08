@@ -1,6 +1,7 @@
 import {
   Blocks,
   FolderKanban,
+  GitBranch,
   Keyboard,
   Server,
   ShieldCheck,
@@ -20,6 +21,7 @@ const GROUP_ICONS: Record<SettingsGroupId, LucideIcon> = {
   hosts: Server,
   'provider-accounts': Users,
   projects: FolderKanban,
+  'git-worktrees': GitBranch,
   'mcp-skills': Blocks,
   general: SlidersHorizontal,
   shortcuts: Keyboard,

@@ -20,6 +20,14 @@ import {
   suggestCommitMessage,
   type GitDiffScope,
 } from "../git/inspector.js";
+import {
+  createSshSessionWorktree,
+  getUserGitWorktreeSettings,
+  inspectSshGitDiff,
+  inspectSshGitStatus,
+  resolveAuthorizedSshGitCwd,
+  runPostCreateHook,
+} from "../git/worktrees.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import { HostPathError, isHostPathWithinScope, normalizeHostAbsolutePath } from "../hostPath.js";
 import { verifyScopedHostRealPath } from "../hostPathRealPath.js";
@@ -58,7 +66,11 @@ function sendGitError(res: Response, error: unknown): void {
   });
 }
 
-function requireLocalHost(req: Request, res: Response): { userId: string; host: HostRow } | null {
+function requireGitHost(
+  req: Request,
+  res: Response,
+  allowSsh = false,
+): { userId: string; host: HostRow } | null {
   const userId = userIdOf(req);
   const host = getHost(userId, String(req.params.id));
   if (!host) {
@@ -69,9 +81,11 @@ function requireLocalHost(req: Request, res: Response): { userId: string; host: 
     res.status(409).json(disabledHostPayload());
     return null;
   }
-  if (host.config.kind !== "local") {
+  if (host.config.kind !== "local" && !(allowSsh && host.config.kind === "ssh")) {
     res.status(409).json({
-      error: "Git Inspector currently supports local Hosts only",
+      error: allowSsh
+        ? "Git Inspector requires a local or SSH Host"
+        : "Git Inspector currently supports local Hosts only",
       code: "platform_unsupported",
     });
     return null;
@@ -79,11 +93,15 @@ function requireLocalHost(req: Request, res: Response): { userId: string; host: 
   return { userId, host };
 }
 
+function requireLocalHost(req: Request, res: Response): { userId: string; host: HostRow } | null {
+  return requireGitHost(req, res, false);
+}
+
 /**
  * Authorize a local Git cwd strictly inside a verified or registered Workspace
  * on the selected Host, rejecting sensitive/broad system directories.
  */
-async function resolveAuthorizedGitCwd(
+export async function resolveAuthorizedGitCwd(
   userId: string,
   host: HostRow,
   rawCwd: string,
@@ -232,9 +250,17 @@ async function registerAndVerifyWorktreeWorkspace(
 }
 
 gitRouter.get("/:id/git/status", requireUser, async (req: Request, res: Response) => {
-  const ctx = requireLocalHost(req, res);
+  const ctx = requireGitHost(req, res, true);
   if (!ctx) return;
   try {
+    if (ctx.host.config.kind === "ssh") {
+      const hostWorkspaces = listWorkspaces(ctx.userId)
+        .filter((ws) => ws.hostId === ctx.host.id)
+        .map((ws) => ws.cwd);
+      const cwd = resolveAuthorizedSshGitCwd(String(req.query.cwd ?? ""), hostWorkspaces);
+      res.json(await inspectSshGitStatus(ctx.host, cwd));
+      return;
+    }
     const { cwd } = await resolveAuthorizedGitCwd(ctx.userId, ctx.host, String(req.query.cwd ?? ""));
     const status = await inspectGitStatus(cwd);
     res.json(status);
@@ -244,13 +270,21 @@ gitRouter.get("/:id/git/status", requireUser, async (req: Request, res: Response
 });
 
 gitRouter.get("/:id/git/diff", requireUser, async (req: Request, res: Response) => {
-  const ctx = requireLocalHost(req, res);
+  const ctx = requireGitHost(req, res, true);
   if (!ctx) return;
   const scopeRaw = String(req.query.scope ?? "unstaged").trim() as GitDiffScope;
   const fileRaw = typeof req.query.file === "string" && req.query.file.trim()
     ? req.query.file.trim()
     : undefined;
   try {
+    if (ctx.host.config.kind === "ssh") {
+      const hostWorkspaces = listWorkspaces(ctx.userId)
+        .filter((ws) => ws.hostId === ctx.host.id)
+        .map((ws) => ws.cwd);
+      const cwd = resolveAuthorizedSshGitCwd(String(req.query.cwd ?? ""), hostWorkspaces);
+      res.json(await inspectSshGitDiff(ctx.host, cwd, scopeRaw, fileRaw));
+      return;
+    }
     const { cwd } = await resolveAuthorizedGitCwd(ctx.userId, ctx.host, String(req.query.cwd ?? ""));
     const diff = await inspectGitDiff(cwd, scopeRaw, fileRaw);
     res.json(diff);
@@ -302,18 +336,64 @@ gitRouter.post("/:id/git/push", requireUser, async (req: Request, res: Response)
 });
 
 gitRouter.post("/:id/git/worktree", requireUser, async (req: Request, res: Response) => {
-  const ctx = requireLocalHost(req, res);
+  const ctx = requireGitHost(req, res, true);
   if (!ctx) return;
   const body = (req.body ?? {}) as Record<string, unknown>;
   try {
+    const settings = getUserGitWorktreeSettings(ctx.userId);
+    const requestedBranch = typeof body.branchName === "string" && body.branchName.trim()
+      ? body.branchName.trim()
+      : settings.branchPrefix
+        ? `${settings.branchPrefix}wt-${crypto.randomBytes(4).toString("hex")}`
+        : undefined;
+    const requestedBase = typeof body.baseBranch === "string" && body.baseBranch.trim()
+      ? body.baseBranch.trim()
+      : settings.defaultBaseBranch || undefined;
+
+    if (ctx.host.config.kind === "ssh") {
+      const hostWorkspaces = listWorkspaces(ctx.userId);
+      const sshCwd = resolveAuthorizedSshGitCwd(
+        String(body.cwd ?? ""),
+        hostWorkspaces.filter((w) => w.hostId === ctx.host.id).map((w) => w.cwd),
+      );
+      const sourceWorkspace = hostWorkspaces.find((w) => w.hostId === ctx.host.id && w.cwd === sshCwd) ?? null;
+      const created = await createSshSessionWorktree(ctx.host, sshCwd, {
+        branchName: requestedBranch,
+        baseBranch: requestedBase,
+      });
+      let workspace = hostWorkspaces.find((w) => w.hostId === ctx.host.id && w.cwd === created.worktreePath);
+      if (!workspace) {
+        workspace = insertWorkspace({
+          id: crypto.randomUUID(),
+          userId: ctx.userId,
+          projectId: sourceWorkspace?.projectId ?? null,
+          hostId: ctx.host.id,
+          cwd: created.worktreePath,
+          branch: created.branch,
+          kind: "worktree",
+          parentWorkspaceId: sourceWorkspace?.id ?? null,
+        });
+      }
+      const hookResult = settings.postCreateHook
+        ? await runPostCreateHook(ctx.host, created.worktreePath, settings.postCreateHook)
+        : undefined;
+      res.status(201).json({
+        ...created,
+        workspace: publicWorkspacePayload(workspace, getPathMappingForWorkspace(ctx.userId, workspace.id)),
+        ...(hookResult ? { hookResult } : {}),
+      });
+      return;
+    }
+
     const { cwd, sourceWorkspace } = await resolveAuthorizedGitCwd(
       ctx.userId,
       ctx.host,
       String(body.cwd ?? ""),
     );
     const created = await createSessionWorktree(cwd, {
-      branchName: typeof body.branchName === "string" ? body.branchName : undefined,
-      baseBranch: typeof body.baseBranch === "string" ? body.baseBranch : undefined,
+      branchName: requestedBranch,
+      baseBranch: requestedBase,
+      worktreeRootDir: settings.worktreeBaseDir || undefined,
     });
     const registered = await registerAndVerifyWorktreeWorkspace(
       ctx.userId,
@@ -322,9 +402,13 @@ gitRouter.post("/:id/git/worktree", requireUser, async (req: Request, res: Respo
       created.branch,
       sourceWorkspace,
     );
+    const hookResult = settings.postCreateHook
+      ? await runPostCreateHook(ctx.host, created.worktreePath, settings.postCreateHook)
+      : undefined;
     res.status(201).json({
       ...created,
       workspace: publicWorkspacePayload(registered.workspace, registered.verification),
+      ...(hookResult ? { hookResult } : {}),
     });
   } catch (error) {
     sendGitError(res, error);
