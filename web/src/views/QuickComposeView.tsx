@@ -1,7 +1,21 @@
+import * as React from 'react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import '../i18n/dialogCatalogs';
-import { LoaderCircle, Search, Send, X } from 'lucide-react';
-import { api, ApiError, type Host, type HostProviderCapability, type ProviderId, type SessionSummary, type User } from '../lib/api';
+import '../i18n/quickWindowCatalogs';
+import { LoaderCircle, Send } from 'lucide-react';
+import {
+  api,
+  ApiError,
+  type Host,
+  type HostProviderCapability,
+  type LogicalProject,
+  type ProviderId,
+  type QuickWindowHistoryItem,
+  type QuickWindowMode,
+  type QuickWindowProjectRef,
+  type SessionSummary,
+  type User,
+} from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
 import { isNativeSlashCommandCandidate } from '../lib/inputSemantics';
 import { nativeSlashBlockReason } from '../lib/providerCapability';
@@ -11,6 +25,9 @@ import {
   usePluginEcosystem,
   type ContributedPromptTemplate,
 } from '../lib/pluginContributions';
+import { resolveAgyConversationId } from '../lib/sessionStream';
+import { quickWindowDesktop } from '../lib/quickWindowDesktop';
+import { TranscriptStore, type TurnView } from '../lib/transcriptStore';
 import { useT } from '../i18n/store';
 import { ComposerInputHandoff } from '../components/ComposerInputHandoff';
 import {
@@ -23,12 +40,23 @@ import {
   useComposerVoicePtt,
 } from '../components/composer/ComposerVoicePtt';
 import { mergeVoiceTranscriptIntoDraft } from '../lib/voicePtt';
+import { QuickWindowHeader } from './quickWindow/QuickWindowHeader';
+import { QuickWindowHistoryDrawer } from './quickWindow/QuickWindowHistoryDrawer';
+import { QuickWindowTranscript } from './quickWindow/QuickWindowTranscript';
 
 const PROVIDER_LABELS: Record<ProviderId, string> = {
   codex: 'Codex',
   agy: 'AGY',
   'claude-code': 'Claude Code',
 };
+
+const PROVIDER_ORDER: readonly ProviderId[] = ['codex', 'agy', 'claude-code'];
+
+function messageOf(cause: unknown, fallback: string): string {
+  if (cause instanceof ApiError) return cause.message;
+  if (cause instanceof Error && cause.message) return cause.message;
+  return fallback;
+}
 
 export function QuickComposeView({
   user,
@@ -41,34 +69,46 @@ export function QuickComposeView({
   const ecosystem = usePluginEcosystem();
   const activeTemplates =
     promptTemplates ?? ecosystem.contributions.promptTemplates;
-  const [templatesOpen, setTemplatesOpen] = useState(false);
+
   const [hosts, setHosts] = useState<Host[]>([]);
-  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [logicalProjects, setLogicalProjects] = useState<LogicalProject[]>([]);
+  const [ephemeralItems, setEphemeralItems] = useState<QuickWindowHistoryItem[]>([]);
+  const [projectSessions, setProjectSessions] = useState<SessionSummary[]>([]);
+
+  const [mode, setMode] = useState<QuickWindowMode>('temporary');
+  const [selectedProject, setSelectedProject] = useState<QuickWindowProjectRef | null>(null);
+  const [selectedProvider, setSelectedProvider] = useState<'auto' | ProviderId>('auto');
   const [selected, setSelected] = useState<SessionSummary | null>(null);
+
+  const [pinned, setPinned] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyTab, setHistoryTab] = useState<'temporary' | 'projects'>('temporary');
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+
   const [search, setSearch] = useState('');
   const [message, setMessage] = useState('');
-  const [capability, setCapability] = useState<HostProviderCapability | null>(null);
-  const [capabilitySettledKey, setCapabilitySettledKey] = useState('');
+  const [hostCapabilities, setHostCapabilities] = useState<HostProviderCapability[]>([]);
+  const [capabilitySettledHost, setCapabilitySettledHost] = useState('');
   const [loading, setLoading] = useState(true);
   const [capabilityLoading, setCapabilityLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [warning, setWarning] = useState('');
   const [error, setError] = useState('');
+
+  const storeRef = useRef<TranscriptStore>(new TranscriptStore());
+  const [structure, setStructure] = useState<TurnView[]>([]);
   const messageRef = useRef<HTMLTextAreaElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const initialFocusDone = useRef(false);
-  const [focusMessageOnReady, setFocusMessageOnReady] = useState(false);
+  const settingsApplied = useRef(false);
 
-  const voice = useComposerVoicePtt({
-    disabled: !selected || sending,
-    locale,
-    resetKey: selected?.identityKey ?? '',
-    optIn: true,
-    onCommitDraft: (transcript) => {
-      setMessage((current) => mergeVoiceTranscriptIntoDraft(current, transcript));
-      messageRef.current?.focus();
-    },
-  });
+  useEffect(() => {
+    const store = storeRef.current;
+    store.setStructureListener((next) => setStructure(next));
+    return () => store.setStructureListener(null);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -79,28 +119,60 @@ export function QuickComposeView({
       .catch((cause) => {
         if (active) setError(messageOf(cause, t('dialog.quick.error.hosts')));
       });
+
+    void api.logicalProjects()
+      .then(({ projects }) => {
+        if (active) setLogicalProjects(projects);
+      })
+      .catch(() => {
+        /* optional project catalog fallback */
+      });
+
+    void api.quickWindowHistory('', 50)
+      .then(({ items }) => {
+        if (active) setEphemeralItems(items);
+      })
+      .catch(() => {
+        /* optional temporary history fallback */
+      });
+
+    void api.quickWindowSettings()
+      .then(({ settings }) => {
+        if (!active || settingsApplied.current) return;
+        settingsApplied.current = true;
+        setMode(settings.defaultMode);
+        setSelectedProject(settings.defaultProject);
+        setSelectedProvider(settings.defaultProvider);
+        setPinned(settings.alwaysOnTop);
+        const startExpanded = !settings.startCompact;
+        setExpanded(startExpanded);
+        void quickWindowDesktop.setPinned(settings.alwaysOnTop);
+        if (startExpanded) {
+          void quickWindowDesktop.resizeWindow({ expanded: true, anchor: 'top' });
+        }
+      })
+      .catch(() => {
+        /* keep temporary default when settings endpoint is absent */
+      });
+
     return () => {
       active = false;
     };
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     let active = true;
     const timer = window.setTimeout(() => {
       setLoading(true);
-      void api.indexedSessions({ search, archived: '0', limit: 24 })
+      void api.indexedSessions({ search, archived: '0', ephemeral: 'exclude', limit: 30 })
         .then((result) => {
           if (!active) return;
-          setSessions(result.sessions);
+          setProjectSessions(result.sessions);
           setWarning(result.warnings.length > 0 ? t('dialog.quick.someHostsUnavailable') : '');
-          setSelected((current) => current
-            ?? result.sessions.find((session) => session.provider === 'codex' || session.provider === 'agy')
-            ?? result.sessions[0]
-            ?? null);
         })
         .catch((cause) => {
           if (active) {
-            setSessions([]);
+            setProjectSessions([]);
             setError(messageOf(cause, t('dialog.quick.error.search')));
           }
         })
@@ -112,27 +184,39 @@ export function QuickComposeView({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [search]);
+  }, [search, t]);
+
+  const fallbackHostId = useMemo(() => {
+    const enabled = hosts.filter((host) => host.enabled !== false);
+    return (
+      enabled.find((host) => host.status === 'online')?.id ??
+      enabled[0]?.id ??
+      hosts[0]?.id ??
+      ''
+    );
+  }, [hosts]);
+
+  const targetHostId =
+    selected?.hostId ??
+    (mode === 'project' ? selectedProject?.hostId ?? fallbackHostId : fallbackHostId);
 
   useEffect(() => {
-    if (!selected?.hostId || !selected.provider) {
-      setCapability(null);
+    if (!targetHostId) {
+      setHostCapabilities([]);
       return;
     }
     let active = true;
-    setCapability(null);
     setCapabilityLoading(true);
-    void api.providerCapabilities(selected.hostId)
+    void api.providerCapabilities(targetHostId)
       .then(({ providers }) => {
         if (!active) return;
-        setCapability(providers.find((item) => item.hostId === selected.hostId
-          && item.provider === selected.provider) ?? null);
-        setCapabilitySettledKey(`${selected.hostId}:${selected.provider}`);
+        setHostCapabilities(providers);
+        setCapabilitySettledHost(targetHostId);
       })
       .catch(() => {
         if (!active) return;
-        setCapability(null);
-        setCapabilitySettledKey(`${selected.hostId}:${selected.provider}`);
+        setHostCapabilities([]);
+        setCapabilitySettledHost(targetHostId);
       })
       .finally(() => {
         if (active) setCapabilityLoading(false);
@@ -140,58 +224,176 @@ export function QuickComposeView({
     return () => {
       active = false;
     };
-  }, [selected?.hostId, selected?.provider]);
+  }, [targetHostId]);
 
-  const hostById = useMemo(() => new Map(hosts.map((host) => [host.id, host])), [hosts]);
-  const canSend = quickComposeCanSend(selected?.provider, capability ?? undefined) && !capabilityLoading;
+  const effectiveProvider = useMemo<ProviderId | undefined>(() => {
+    if (selected?.provider) return selected.provider;
+    if (selectedProvider !== 'auto') return selectedProvider;
+    for (const candidate of PROVIDER_ORDER) {
+      const cap = hostCapabilities.find(
+        (item) => item.hostId === targetHostId && item.provider === candidate,
+      );
+      if (cap?.capabilities.send === 'supported') return candidate;
+    }
+    return hostCapabilities.find((item) => item.hostId === targetHostId)?.provider ?? 'codex';
+  }, [selected?.provider, selectedProvider, hostCapabilities, targetHostId]);
+
+  const capability = useMemo(
+    () =>
+      hostCapabilities.find(
+        (item) => item.hostId === targetHostId && item.provider === effectiveProvider,
+      ) ?? null,
+    [hostCapabilities, targetHostId, effectiveProvider],
+  );
+
+  const canSend =
+    Boolean(targetHostId) &&
+    quickComposeCanSend(effectiveProvider, capability ?? undefined) &&
+    !capabilityLoading;
   const slashBlockReason = nativeSlashBlockReason(capability ?? undefined);
 
-  // The hotkey opens this window to type immediately. Wait for the default
-  // conversation's capability, then focus the composer when it can send. A
-  // blocked default must leave focus on search instead of a disabled textarea.
+  const voice = useComposerVoicePtt({
+    disabled: !targetHostId || !canSend || sending,
+    locale,
+    resetKey: selected?.identityKey ?? `${mode}:${targetHostId}`,
+    optIn: true,
+    onCommitDraft: (transcript) => {
+      setMessage((current) => mergeVoiceTranscriptIntoDraft(current, transcript));
+      messageRef.current?.focus();
+    },
+  });
+
   useEffect(() => {
     if (initialFocusDone.current || loading) return;
-    const selectionKey = selected ? `${selected.hostId}:${selected.provider}` : '';
-    if (selected && capabilitySettledKey !== selectionKey) return;
+    if (targetHostId && capabilitySettledHost !== targetHostId) return;
     initialFocusDone.current = true;
-    if (selected && canSend) messageRef.current?.focus();
-    else searchRef.current?.focus();
-  }, [loading, selected, capabilitySettledKey, canSend]);
-
-  // Clicking a result is an explicit intent to write. The textarea is still
-  // disabled until its capability resolves, so focus it after it becomes usable.
-  useEffect(() => {
-    if (!focusMessageOnReady || !canSend) return;
-    setFocusMessageOnReady(false);
     messageRef.current?.focus();
-  }, [focusMessageOnReady, canSend]);
+  }, [loading, targetHostId, capabilitySettledHost]);
+
+  const hostById = useMemo(() => new Map(hosts.map((host) => [host.id, host])), [hosts]);
+
+  const setExpandedState = (next: boolean) => {
+    setExpanded(next);
+    void quickWindowDesktop.resizeWindow({ expanded: next, anchor: 'top' });
+  };
 
   const hide = () => {
     void desktopBridge.hideQuickCompose?.();
   };
 
+  const resetForNewChat = () => {
+    setSelected(null);
+    setError('');
+    setPickerOpen(false);
+    setTemplatesOpen(false);
+    storeRef.current.reset([]);
+    messageRef.current?.focus();
+  };
+
+  const selectExistingSession = (session: SessionSummary, expandWindow = true) => {
+    setSelected(session);
+    setError('');
+    setPickerOpen(false);
+    storeRef.current.reset([]);
+    if (expandWindow) setExpandedState(true);
+    setHistoryOpen(false);
+    messageRef.current?.focus();
+  };
+
+  const selectTemporaryHistory = (item: QuickWindowHistoryItem) => {
+    setMode('temporary');
+    selectExistingSession({
+      id: item.sessionId,
+      nativeId: item.sessionId,
+      identityKey: item.identityKey,
+      hostId: item.hostId,
+      hostName: item.hostName,
+      provider: item.provider,
+      title: item.title,
+      preview: item.preview,
+      updatedAt: item.updatedAt,
+      createdAt: item.updatedAt,
+      cwd: null,
+      nativeProjectId: null,
+      projectId: null,
+      source: 'quick-window',
+      status: 'idle',
+      model: null,
+      reasoningEffort: null,
+      liveOwner: null,
+      ownership: 'hub-owned',
+      ephemeral: true,
+    });
+  };
+
   const send = async () => {
-    if (!selected || !canSend || sending || !message.trim()) return;
+    const trimmed = message.trim();
+    if (!targetHostId || !effectiveProvider || !canSend || sending || !trimmed) return;
     if (slashBlockReason && isNativeSlashCommandCandidate(message)) {
       setError(slashBlockReason);
       messageRef.current?.focus();
       return;
     }
+
     setSending(true);
     setError('');
+    setPickerOpen(false);
+    setTemplatesOpen(false);
+    if (!expanded) setExpandedState(true);
+
+    const optimisticId = `qw-local-${Date.now()}`;
+    storeRef.current.applyTurn({
+      id: optimisticId,
+      status: 'running',
+      startedAt: Date.now(),
+      completedAt: null,
+      items: [{ id: `${optimisticId}:user`, type: 'user_message', text: message }],
+    });
+
     try {
-      const nativeId = selected.nativeId ?? selected.id;
-      if (selected.provider === 'agy') {
-        await api.agySend(
-          selected.hostId!,
-          selected.conversationId ?? nativeId,
-          message,
-        );
-      } else if (selected.provider === 'codex') {
-        await api.sendMessage(selected.hostId!, nativeId, { text: message });
+      let activeSession = selected;
+      if (!activeSession) {
+        const created = await api.createQuickWindowSession({
+          mode,
+          hostId: targetHostId,
+          workspaceId: mode === 'project' ? selectedProject?.workspaceId ?? null : null,
+          cwd: mode === 'project' ? selectedProject?.cwd ?? null : null,
+          provider: effectiveProvider,
+        });
+        activeSession = created.session;
+        setSelected(created.session);
+        if (created.ephemeral) {
+          const hostName = hostById.get(created.hostId)?.name ?? created.hostId;
+          setEphemeralItems((prev) => [
+            {
+              identityKey: created.identityKey,
+              hostId: created.hostId,
+              hostName,
+              provider: created.provider,
+              sessionId: created.sessionId,
+              title: trimmed.slice(0, 60),
+              preview: trimmed.slice(0, 120),
+              updatedAt: Date.now(),
+              tags: [],
+            },
+            ...prev.filter((item) => item.identityKey !== created.identityKey),
+          ]);
+        }
+      }
+
+      const hostId = activeSession.hostId ?? targetHostId;
+      const nativeId = activeSession.nativeId ?? activeSession.id;
+      if (activeSession.provider === 'agy') {
+        const convId =
+          activeSession.conversationId ??
+          resolveAgyConversationId(activeSession.id, activeSession, 'agy') ??
+          nativeId;
+        await api.agySend(hostId, convId, message);
+      } else {
+        await api.sendMessage(hostId, nativeId, { text: message });
       }
       setMessage('');
-      hide();
+      messageRef.current?.focus();
     } catch (cause) {
       setError(messageOf(cause, t('dialog.quick.error.send')));
     } finally {
@@ -199,103 +401,168 @@ export function QuickComposeView({
     }
   };
 
+  const handleInterrupt = () => {
+    if (!selected?.hostId) return;
+    if (selected.provider === 'agy') {
+      const convId =
+        selected.conversationId ??
+        resolveAgyConversationId(selected.id, selected, 'agy') ??
+        selected.id;
+      void api.agyInterrupt(selected.hostId, convId);
+      return;
+    }
+    void api.interrupt(selected.hostId, selected.nativeId ?? selected.id);
+  };
+
+  const handleTogglePin = () => {
+    const next = !pinned;
+    setPinned(next);
+    void quickWindowDesktop.setPinned(next);
+    void api.updateQuickWindowSettings({ alwaysOnTop: next }).catch(() => {
+      /* desktop pin remains active even without persisted settings */
+    });
+  };
+
+  const handleOpenInMain = () => {
+    if (!selected?.hostId) return;
+    void quickWindowDesktop.openInMainWindow(selected.hostId, selected.id);
+  };
+
   const onMessageKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
+      event.preventDefault();
+      resetForNewChat();
+      return;
+    }
+    if (event.key === 'Enter' && (!event.shiftKey || event.ctrlKey || event.metaKey)) {
       event.preventDefault();
       void send();
-    } else if (event.key === 'Escape') {
+      return;
+    }
+    if (event.key === 'Escape') {
       event.preventDefault();
-      hide();
+      if (pickerOpen || templatesOpen) {
+        setPickerOpen(false);
+        setTemplatesOpen(false);
+      } else if (historyOpen) {
+        setHistoryOpen(false);
+      } else if (expanded) {
+        setExpandedState(false);
+      } else {
+        hide();
+      }
     }
   };
 
+  const matchedProjectName = selectedProject?.logicalProjectId
+    ? logicalProjects.find((p) => p.id === selectedProject.logicalProjectId)?.name
+    : undefined;
+  const placeholder =
+    mode === 'project'
+      ? t('quickWindow.composer.placeholderProject', {
+          target: matchedProjectName ?? selectedProject?.cwd ?? targetHostId,
+          provider: effectiveProvider ? PROVIDER_LABELS[effectiveProvider] : 'Agent',
+        })
+      : t('quickWindow.composer.placeholderTemporary');
+
   return (
-    <main className="quick-compose">
-      <header className="quick-compose__header">
-        <div className="quick-compose__title">
-          <strong>{t('dialog.quick.title')}</strong>
-          <span>{user.username}</span>
-        </div>
-        <button
-          className="icon-button"
-          type="button"
-          aria-label={t('dialog.quick.close')}
-          onClick={hide}
-        >
-          <X size={15} aria-hidden="true" />
-        </button>
-      </header>
+    <main
+      className={`quick-compose ${expanded ? 'quick-compose--expanded' : 'quick-compose--compact'}`}
+      data-qw-expanded={expanded ? 'true' : 'false'}
+      data-qw-mode={mode}
+    >
+      <QuickWindowHeader
+        mode={mode}
+        selectedHostId={targetHostId}
+        selectedProject={selectedProject}
+        selectedProvider={selectedProvider}
+        effectiveProvider={effectiveProvider}
+        hosts={hosts}
+        logicalProjects={logicalProjects}
+        pinned={pinned}
+        expanded={expanded}
+        historyOpen={historyOpen}
+        pickerOpen={pickerOpen}
+        hasSelectedSession={Boolean(selected?.hostId)}
+        onToggleHistory={() => {
+          const next = !historyOpen;
+          setHistoryOpen(next);
+          if (next && !expanded) setExpandedState(true);
+        }}
+        onNewChat={resetForNewChat}
+        onTogglePicker={() => setPickerOpen((prev) => !prev)}
+        onClosePicker={() => setPickerOpen(false)}
+        onSelectTemporary={() => {
+          setMode('temporary');
+          resetForNewChat();
+        }}
+        onSelectProject={(projectRef) => {
+          setMode('project');
+          setSelectedProject(projectRef);
+          resetForNewChat();
+        }}
+        onSelectProvider={(provider) => setSelectedProvider(provider)}
+        onToggleExpand={() => setExpandedState(!expanded)}
+        onTogglePin={handleTogglePin}
+        onOpenInMain={handleOpenInMain}
+        onHide={hide}
+      />
 
-      <label className="quick-compose__search">
-        <Search size={15} aria-hidden="true" />
-        <input
-          ref={searchRef}
-          aria-label={t('dialog.quick.search')}
-          placeholder={t('dialog.quick.search')}
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          autoComplete="off"
-        />
-        {loading ? (
-          <LoaderCircle
-            className="quick-compose__spinner"
-            size={14}
-            aria-label={t('dialog.quick.searching')}
-          />
-        ) : null}
-      </label>
+      <QuickWindowHistoryDrawer
+        open={historyOpen}
+        tab={historyTab}
+        search={search}
+        loading={loading}
+        warning={warning}
+        ephemeralItems={ephemeralItems}
+        projectSessions={projectSessions}
+        hosts={hosts}
+        selectedIdentityKey={selected?.identityKey ?? null}
+        searchInputRef={searchRef}
+        onTabChange={setHistoryTab}
+        onSearchChange={setSearch}
+        onSelectTemporary={selectTemporaryHistory}
+        onSelectProjectSession={(session) => {
+          setMode('project');
+          selectExistingSession(session);
+        }}
+        onOpenInMain={(hostId, sessionId) => void quickWindowDesktop.openInMainWindow(hostId, sessionId)}
+      />
 
-      <section className="quick-compose__results" aria-label={t('dialog.quick.recent')}>
-        {sessions.map((session) => {
-          const provider = session.provider;
-          const host = session.hostId ? hostById.get(session.hostId) : null;
-          const isSelected = selected?.identityKey === session.identityKey;
-          return (
-            <button
-              className={`quick-compose__result${isSelected ? ' quick-compose__result--selected' : ''}`}
-              type="button"
-              key={session.identityKey ?? `${session.hostId}:${session.id}`}
-              aria-pressed={isSelected}
-              onClick={() => {
-                setSelected(session);
-                setError('');
-                setFocusMessageOnReady(true);
-              }}
-            >
-              <span className="quick-compose__result-main">
-                <strong>{session.title || t('dialog.quick.untitled')}</strong>
-                <span>
-                  {host?.name ?? session.hostName ?? t('dialog.quick.unknownHost')} ·{' '}
-                  {provider ? PROVIDER_LABELS[provider] : t('dialog.quick.unknownProvider')}
-                </span>
-              </span>
-              <span className={`quick-compose__status quick-compose__status--${session.status}`}>
-                {session.status}
-              </span>
-            </button>
-          );
-        })}
-        {!loading && sessions.length === 0 ? (
-          <div className="quick-compose__empty">{t('dialog.quick.noMatches')}</div>
-        ) : null}
-      </section>
+      <QuickWindowTranscript
+        expanded={expanded}
+        session={selected}
+        store={storeRef.current}
+        structure={structure}
+        onInterrupt={handleInterrupt}
+      />
 
       <section className="quick-compose__editor" aria-label={t('dialog.quick.message')}>
         <div className="quick-compose__target">
-          <span>{t('dialog.quick.to')}</span>
-          <strong>{selected?.title ?? t('dialog.quick.selectConversation')}</strong>
-          {selected?.provider ? <span>{PROVIDER_LABELS[selected.provider]}</span> : null}
+          <span>{selected ? t('dialog.quick.to') : t('quickWindow.picker.mode')}</span>
+          <strong>
+            {selected?.title ??
+              (mode === 'temporary'
+                ? t('quickWindow.mode.temporary')
+                : matchedProjectName ?? t('quickWindow.mode.project'))}
+          </strong>
+          {effectiveProvider ? (
+            <span className="quick-window__provider-tag">
+              {PROVIDER_LABELS[effectiveProvider]}
+            </span>
+          ) : null}
           <PromptTemplatesTrigger
             templates={activeTemplates}
-            provider={selected?.provider ?? null}
-            disabled={!selected || !canSend || sending}
+            provider={effectiveProvider ?? null}
+            disabled={!canSend || sending}
             open={templatesOpen}
             onToggle={() => setTemplatesOpen((current) => !current)}
           />
         </div>
         <PromptTemplatesPopover
           templates={activeTemplates}
-          provider={selected?.provider ?? null}
+          provider={effectiveProvider ?? null}
           open={templatesOpen}
           onClose={() => setTemplatesOpen(false)}
           onInsertDraft={(prompt) => {
@@ -306,28 +573,32 @@ export function QuickComposeView({
         <textarea
           ref={messageRef}
           aria-label={t('dialog.quick.message')}
-          placeholder={t('dialog.quick.writeMessage')}
+          placeholder={placeholder}
           value={message}
           onChange={(event) => {
             setMessage(event.target.value);
             if (error) setError('');
           }}
           onKeyDown={onMessageKeyDown}
-          disabled={!selected || !canSend || sending}
-          rows={4}
+          disabled={!targetHostId || !canSend || sending}
+          rows={expanded ? 3 : 2}
         />
-        {warning ? <div className="quick-compose__notice">{warning}</div> : null}
-        {selected && !capabilityLoading && !canSend ? (
+        {warning && !historyOpen ? <div className="quick-compose__notice">{warning}</div> : null}
+        {targetHostId && capabilitySettledHost === targetHostId && !capabilityLoading && !canSend ? (
           <div className="quick-compose__notice">{t('dialog.quick.sendUnavailable')}</div>
         ) : null}
-        {selected?.provider ? (
+        {effectiveProvider ? (
           <ComposerInputHandoff
             descriptor={capability}
             draft={message}
-            providerLabel={PROVIDER_LABELS[selected.provider]}
+            providerLabel={PROVIDER_LABELS[effectiveProvider]}
           />
         ) : null}
-        {error ? <div className="quick-compose__error" role="alert">{error}</div> : null}
+        {error ? (
+          <div className="quick-compose__error" role="alert">
+            {error}
+          </div>
+        ) : null}
         <ComposerVoiceBanner
           state={voice.state}
           visible={voice.enabled}
@@ -335,10 +606,16 @@ export function QuickComposeView({
           onDismissError={voice.dismissError}
         />
         <div className="quick-compose__actions">
-          <span>{selected ? hostById.get(selected.hostId ?? '')?.status ?? 'unknown' : ''}</span>
+          <span>
+            {targetHostId
+              ? `${hostById.get(targetHostId)?.name ?? targetHostId} · ${
+                  hostById.get(targetHostId)?.status ?? 'unknown'
+                }`
+              : t('dialog.quick.unknownHost')}
+          </span>
           <ComposerVoiceTrigger
             state={voice.state}
-            disabled={!selected || sending}
+            disabled={!targetHostId || !canSend || sending}
             visible={voice.enabled}
             onStart={voice.start}
             onStop={voice.stop}
@@ -350,17 +627,15 @@ export function QuickComposeView({
             disabled={!canSend || sending || !message.trim()}
             onClick={() => void send()}
           >
-            {sending ? <LoaderCircle className="quick-compose__spinner" size={14} aria-hidden="true" /> : <Send size={14} aria-hidden="true" />}
+            {sending ? (
+              <LoaderCircle className="quick-compose__spinner" size={14} aria-hidden="true" />
+            ) : (
+              <Send size={14} aria-hidden="true" />
+            )}
             {t('dialog.quick.send')}
           </button>
         </div>
       </section>
     </main>
   );
-}
-
-function messageOf(cause: unknown, fallback: string): string {
-  if (cause instanceof ApiError) return cause.message;
-  if (cause instanceof Error && cause.message) return cause.message;
-  return fallback;
 }

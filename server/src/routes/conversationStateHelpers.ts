@@ -103,6 +103,24 @@ export function parseConversationStatePatch(
   return { ok: true, patch };
 }
 
+export type EphemeralSessionFilter = "exclude" | "only" | "include";
+
+export function parseEphemeralSessionFilter(raw: unknown): EphemeralSessionFilter | null {
+  const val = String(raw ?? "exclude").trim();
+  if (val === "" || val === "exclude") return "exclude";
+  if (val === "only" || val === "include") return val;
+  return null;
+}
+
+export function matchesEphemeralSessionFilter(
+  ephemeral: boolean,
+  filter: EphemeralSessionFilter,
+): boolean {
+  if (filter === "include") return true;
+  if (filter === "only") return ephemeral;
+  return !ephemeral;
+}
+
 export function resolveConversationMetadata(
   rawTitle: string,
   updatedAt: number | null,
@@ -113,6 +131,9 @@ export function resolveConversationMetadata(
   markedUnread: boolean;
   tags: string[];
   unread: boolean;
+  ephemeral: boolean;
+  promotedWorkspaceId: string | null;
+  promotedProjectId: string | null;
 } {
   const customTitle = saved?.customTitle ?? null;
   const markedUnread = saved?.markedUnread ?? false;
@@ -124,5 +145,8 @@ export function resolveConversationMetadata(
     markedUnread,
     tags,
     unread,
+    ephemeral: saved?.ephemeral ?? false,
+    promotedWorkspaceId: saved?.promotedWorkspaceId ?? null,
+    promotedProjectId: saved?.promotedProjectId ?? null,
   };
 }

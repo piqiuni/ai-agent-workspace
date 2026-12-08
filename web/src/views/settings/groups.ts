@@ -9,6 +9,7 @@ export type SettingsGroupId =
   | 'mcp-skills'
   | 'general'
   | 'shortcuts'
+  | 'quick-window'
   | 'account'
   | 'diagnostics'
   | 'security';
@@ -78,6 +79,13 @@ export const SETTINGS_GROUPS: readonly SettingsGroupDefinition[] = [
     descKey: 'settings.groupDesc.shortcuts',
     meta: '3',
     sections: ['shortcuts'],
+  },
+  {
+    id: 'quick-window',
+    labelKey: 'settings.group.quickWindow',
+    descKey: 'settings.groupDesc.quickWindow',
+    meta: '3',
+    sections: ['quick-window-hotkey', 'quick-window-behavior', 'quick-window-history'],
   },
   {
     id: 'account',

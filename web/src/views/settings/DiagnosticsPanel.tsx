@@ -11,15 +11,18 @@ import {
 import type { SettingsPanelProps } from './view';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
+import '../../i18n/quickWindowCatalogs';
 
 export interface DiagnosticsPanelProps extends SettingsPanelProps {
   onOpenShortcuts?: () => void;
+  onOpenQuickWindow?: () => void;
 }
 
 export function DiagnosticsPanel({
   snapshot,
   actions,
   onOpenShortcuts,
+  onOpenQuickWindow,
 }: DiagnosticsPanelProps) {
   const { t } = useT();
   const scalePercent = uiScalePercent(snapshot.uiFontSize);
@@ -198,6 +201,15 @@ export function DiagnosticsPanel({
         <div className="appearance-card-head">
           <Keyboard size={14} aria-hidden="true" />
           <span className="appearance-card-title">{t('settings.group.shortcuts')}</span>
+          {onOpenQuickWindow ? (
+            <button
+              type="button"
+              className="button button--small button--ghost settings-head-action"
+              onClick={onOpenQuickWindow}
+            >
+              {t('settings.quickWindow.openSection')}
+            </button>
+          ) : null}
           {onOpenShortcuts ? (
             <button
               type="button"

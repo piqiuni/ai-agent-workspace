@@ -1,9 +1,11 @@
 use serde::Serialize;
+use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State, WebviewWindow, Window};
 use tauri_plugin_window_state::StateFlags;
 
 pub const MAIN_WINDOW_LABEL: &str = "main";
+pub const QUICK_COMPOSE_WINDOW_LABEL: &str = "quick-compose";
 pub const MAXIMIZED_EVENT_NAME: &str = "window-maximized-changed";
 
 /// Window style bits required on Windows for frameless Snap Layout and edge resize.
@@ -17,32 +19,37 @@ pub struct WindowChromeState {
     pub resizable: bool,
 }
 
-/// Tracks the last emitted maximized state of the main window so resize storms
+/// Tracks the last emitted maximized state per window label so resize storms
 /// only emit `window-maximized-changed` on real transitions.
 #[derive(Default)]
 pub struct WindowChromeTracker {
-    last_maximized: Mutex<Option<bool>>,
+    last_maximized: Mutex<HashMap<String, bool>>,
 }
 
 impl WindowChromeTracker {
-    pub fn record_maximized(&self, maximized: bool) -> bool {
+    pub fn record_maximized_for(&self, label: &str, maximized: bool) -> bool {
         let mut guard = self
             .last_maximized
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if *guard == Some(maximized) {
+        if guard.get(label).copied() == Some(maximized) {
             return false;
         }
-        *guard = Some(maximized);
+        guard.insert(label.to_string(), maximized);
         true
+    }
+
+    pub fn record_maximized(&self, maximized: bool) -> bool {
+        self.record_maximized_for(MAIN_WINDOW_LABEL, maximized)
     }
 
     #[cfg(test)]
     pub fn last_maximized(&self) -> Option<bool> {
-        *self
-            .last_maximized
+        self.last_maximized
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(MAIN_WINDOW_LABEL)
+            .copied()
     }
 }
 
@@ -53,7 +60,7 @@ pub fn window_state_flags() -> StateFlags {
 }
 
 pub fn is_frameless_chrome_target(label: &str) -> bool {
-    label == MAIN_WINDOW_LABEL
+    label == MAIN_WINDOW_LABEL || label == QUICK_COMPOSE_WINDOW_LABEL
 }
 
 /// Ensures an undecorated Win32 window retains thick-frame resize borders and
@@ -115,24 +122,26 @@ pub fn configure_main_window(app: &tauri::App) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         apply_frameless_chrome(&window);
         if let Ok(maximized) = window.is_maximized() {
-            app.state::<WindowChromeTracker>().record_maximized(maximized);
+            app.state::<WindowChromeTracker>()
+                .record_maximized_for(MAIN_WINDOW_LABEL, maximized);
         }
     }
 }
 
 pub fn handle_window_resized(window: &Window) {
-    if !is_frameless_chrome_target(window.label()) {
+    let label = window.label();
+    if !is_frameless_chrome_target(label) {
         return;
     }
     let Ok(maximized) = window.is_maximized() else {
         return;
     };
     if let Some(tracker) = window.app_handle().try_state::<WindowChromeTracker>() {
-        if !tracker.record_maximized(maximized) {
+        if !tracker.record_maximized_for(label, maximized) {
             return;
         }
     }
-    let _ = window.emit(MAXIMIZED_EVENT_NAME, maximized);
+    let _ = window.app_handle().emit_to(label, MAXIMIZED_EVENT_NAME, maximized);
 }
 
 #[tauri::command]
@@ -144,7 +153,7 @@ pub fn window_chrome_state(
     let decorated = window.is_decorated().map_err(|error| error.to_string())?;
     let resizable = window.is_resizable().map_err(|error| error.to_string())?;
     if is_frameless_chrome_target(window.label()) {
-        tracker.record_maximized(maximized);
+        tracker.record_maximized_for(window.label(), maximized);
     }
     Ok(WindowChromeState {
         maximized,
@@ -172,9 +181,10 @@ mod tests {
     }
 
     #[test]
-    fn frameless_chrome_targets_only_main_window() {
+    fn frameless_chrome_targets_main_and_quick_window() {
         assert!(is_frameless_chrome_target("main"));
-        assert!(!is_frameless_chrome_target("quick-compose"));
+        assert!(is_frameless_chrome_target("quick-compose"));
+        assert!(!is_frameless_chrome_target("session-123"));
         assert!(!is_frameless_chrome_target(""));
     }
 

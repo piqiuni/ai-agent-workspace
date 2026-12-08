@@ -5,6 +5,7 @@ import { ensureGitHubAuthSchema } from "./githubAuthSchema.js";
 import { ensureUserSettingsSchema } from "./userSettings.js";
 import { ensureTaskWorkspacesSchema } from "./taskWorkspaces.js";
 import { ensureSchedulesSchema } from "./schedules.js";
+import { ensureConversationQuickWindowColumns } from "./conversations.js";
 
 /**
  * Metadata for the CREATE/ALTER blocks below. Startup still converges an
@@ -754,4 +755,5 @@ CREATE INDEX IF NOT EXISTS idx_media_refs_user_host
   ensureUserSettingsSchema(database);
   ensureTaskWorkspacesSchema(database);
   ensureSchedulesSchema(database);
+  ensureConversationQuickWindowColumns(database);
 }

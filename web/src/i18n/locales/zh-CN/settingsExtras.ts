@@ -102,6 +102,8 @@ export const settingsExtras = {
   'settings.voice.probeModelLabel': '指定模型文件',
   'settings.voice.probeModelFound': '本机存在',
   'settings.voice.probeModelMissing': '文件不存在（不会自动下载）',
+  'settings.group.quickWindow': '快捷小窗',
+  'settings.groupDesc.quickWindow': '配置全局唤出热键、默认临时对话或绑定项目、置顶/失焦隐藏/紧凑缩放行为，以及独立历史对话管理。',
   'settings.voice.savedNotice': '语音输入配置已保存。',
   'settings.voice.enabledNotice': '已启用语音输入，输入框已显示麦克风按钮。',
   'settings.voice.disabledNotice': '已关闭语音输入并隐藏所有麦克风控件。',

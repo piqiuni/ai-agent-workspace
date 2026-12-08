@@ -1,0 +1,62 @@
+import type { ProviderId } from './contracts';
+import type { SessionSummary } from './sessions';
+
+export type QuickWindowMode = 'temporary' | 'project';
+export type QuickWindowReopenBehavior = 'new-session' | 'resume-recent';
+
+export interface QuickWindowProjectRef {
+  hostId: string;
+  logicalProjectId: string | null;
+  workspaceId: string | null;
+  cwd: string | null;
+}
+
+export interface QuickWindowSettings {
+  enabled: boolean;
+  shortcut: string;
+  defaultMode: QuickWindowMode;
+  defaultProject: QuickWindowProjectRef | null;
+  defaultProvider: 'auto' | ProviderId;
+  alwaysOnTop: boolean;
+  hideOnBlurWhenUnpinned: boolean;
+  startCompact: boolean;
+  rememberBounds: boolean;
+  reopenBehavior: QuickWindowReopenBehavior;
+  autoNewMinutes: number;
+  retentionDays: number;
+}
+
+export interface QuickWindowHistoryItem {
+  identityKey: string;
+  hostId: string;
+  hostName: string;
+  provider: ProviderId;
+  sessionId: string;
+  title: string;
+  preview: string;
+  updatedAt: number;
+  tags: string[];
+}
+
+export interface CreateQuickWindowSessionInput {
+  mode?: QuickWindowMode;
+  hostId?: string;
+  workspaceId?: string | null;
+  cwd?: string | null;
+  provider?: ProviderId | 'auto';
+  model?: string;
+  title?: string;
+}
+
+export interface CreateQuickWindowSessionResponse {
+  mode: QuickWindowMode;
+  provider: ProviderId;
+  hostId: string;
+  sessionId: string;
+  identityKey: string;
+  ephemeral: boolean;
+  cwd: string;
+  workspaceId: string | null;
+  projectId: string | null;
+  session: SessionSummary;
+}

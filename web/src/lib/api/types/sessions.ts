@@ -102,6 +102,9 @@ export interface SessionSummary {
   turnCount?: number;
   forkOrigin?: ConversationForkOrigin | null;
   swarmSummary?: AgySwarmSummary | null;
+  ephemeral?: boolean;
+  promotedWorkspaceId?: string | null;
+  promotedProjectId?: string | null;
 }
 
 export interface MediaRef {

@@ -1,0 +1,365 @@
+import crypto from "node:crypto";
+import express, { type Request, type Response, type Router } from "express";
+import { requireUser, type AuthenticatedRequest } from "../auth.js";
+import { conversationIdentityKey, PROVIDER_IDS, type ProviderId } from "../contracts.js";
+import {
+  deleteEphemeralConversation,
+  getHost,
+  getProject,
+  getWorkspace,
+  listEphemeralConversations,
+  listHosts,
+  markConversationEphemeral,
+  promoteEphemeralConversation,
+  pruneEphemeralConversations,
+  type HostRow,
+} from "../db.js";
+import { registerManagedCodexInput } from "../codexInput.js";
+import { connectionFor } from "../hub.js";
+import { agySessionId, hostSupportsAgy, openAgyConversation, snapshotAgyState } from "../agy.js";
+import { createAcpSession, acpSessionSnapshot, hostSupportsAcp } from "../providers/acp.js";
+import { createLocalClaudeSession } from "../providers/claude/localResume.js";
+import { startLocalEphemeralCodexThread } from "../providers/codex/ephemeralTurn.js";
+import { cachedSummary, mapThread } from "../sessions.js";
+import { rememberSummary } from "../sessions/cache.js";
+import { getUserClaudeResumeMode } from "../db.js";
+import {
+  pathWithinVerifiedScope,
+  verifiedWorkspaceScope,
+  verifiedWorkspaceScopeForCwd,
+  WorkspaceScopeError,
+} from "../hostPathScope.js";
+import {
+  ensureQuickWindowScratchDir,
+  getUserQuickWindowSettings,
+  setUserQuickWindowSettings,
+  type QuickWindowMode,
+} from "../quickWindow.js";
+
+export interface QuickWindowSessionCreateDeps {
+  startProviderSession?: (input: {
+    userId: string;
+    host: HostRow;
+    provider: ProviderId;
+    cwd: string;
+    model?: string;
+  }) => Promise<{ sessionId: string; session: Record<string, unknown> }>;
+}
+
+async function defaultStartProviderSession(input: {
+  userId: string;
+  host: HostRow;
+  provider: ProviderId;
+  cwd: string;
+  model?: string;
+}): Promise<{ sessionId: string; session: Record<string, unknown> }> {
+  const { userId, host, provider, cwd, model } = input;
+  if (provider === "claude-code") {
+    if (getUserClaudeResumeMode(userId) === "pty-only" || host.config.kind !== "local") {
+      throw new Error("Claude Code session creation requires local turn-resume mode");
+    }
+    const created = await createLocalClaudeSession({
+      userId,
+      host,
+      cwd,
+      model: model || null,
+    });
+    return {
+      sessionId: created.sessionId,
+      session: created.session as unknown as Record<string, unknown>,
+    };
+  }
+  if (provider === "agy") {
+    if (hostSupportsAcp(host) && host.config.kind !== "agent") {
+      const state = await createAcpSession(userId, host, cwd);
+      return {
+        sessionId: state.canonicalId,
+        session: acpSessionSnapshot(state).session as unknown as Record<string, unknown>,
+      };
+    }
+    if (!hostSupportsAgy(host)) {
+      throw new Error("AGY is not available on this host");
+    }
+    const cid = crypto.randomUUID();
+    const state = await openAgyConversation(userId, host, cid, { cwd, create: true });
+    return {
+      sessionId: agySessionId(cid),
+      session: snapshotAgyState(state).session as unknown as Record<string, unknown>,
+    };
+  }
+
+  const params: Record<string, unknown> = { cwd };
+  if (model) params.model = model;
+  if (host.config.kind === "local") {
+    const started = await startLocalEphemeralCodexThread({ userId, host, params });
+    registerManagedCodexInput(host, started.sessionId);
+    const mapped = mapThread(started.thread);
+    rememberSummary(host.id, started.sessionId, mapped);
+    return {
+      sessionId: started.sessionId,
+      session: { ...mapped, cwd, provider: "codex" },
+    };
+  }
+  const connection = connectionFor(userId, host);
+  const result = await connection.request<{ thread?: unknown }>("thread/start", params, 90_000);
+  const sid = String((result?.thread as Record<string, unknown> | undefined)?.id ?? "");
+  if (!sid) throw new Error("Codex did not return a new thread ID");
+  registerManagedCodexInput(host, sid);
+  const mapped = mapThread(result.thread);
+  rememberSummary(host.id, sid, mapped);
+  return { sessionId: sid, session: { ...mapped, cwd, provider: "codex" } };
+}
+
+function resolveTargetHost(userId: string, requestedHostId?: string): HostRow | null {
+  if (requestedHostId) {
+    const h = getHost(userId, requestedHostId);
+    return h && h.config.enabled !== false ? h : null;
+  }
+  const enabled = listHosts(userId).filter((h) => h.config.enabled !== false);
+  return enabled.find((h) => h.config.kind === "local") ?? enabled[0] ?? null;
+}
+
+function resolveRequestedProvider(raw: unknown, host: HostRow, fallback: "auto" | ProviderId): ProviderId {
+  if (typeof raw === "string" && PROVIDER_IDS.includes(raw as ProviderId)) {
+    return raw as ProviderId;
+  }
+  if (fallback !== "auto") return fallback;
+  const providers = (host.config.providers ?? []).filter((p): p is ProviderId =>
+    PROVIDER_IDS.includes(p as ProviderId),
+  );
+  return providers[0] ?? "codex";
+}
+
+export function createQuickWindowRouter(deps: QuickWindowSessionCreateDeps = {}): Router {
+  const router = express.Router();
+  const startSession = deps.startProviderSession ?? defaultStartProviderSession;
+
+  router.get("/settings", requireUser, (req: Request, res: Response) => {
+    const user = (req as AuthenticatedRequest).user!;
+    res.json({ settings: getUserQuickWindowSettings(user.id) });
+  });
+
+  router.put("/settings", requireUser, (req: Request, res: Response) => {
+    const user = (req as AuthenticatedRequest).user!;
+    const settings = setUserQuickWindowSettings(user.id, req.body ?? {});
+    res.json({ settings });
+  });
+
+  router.post("/sessions", requireUser, async (req: Request, res: Response) => {
+    const user = (req as AuthenticatedRequest).user!;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const prefs = getUserQuickWindowSettings(user.id);
+    const mode: QuickWindowMode =
+      body.mode === "project" || body.mode === "temporary" ? body.mode : prefs.defaultMode;
+    const requestedHostId =
+      typeof body.hostId === "string" && body.hostId.trim()
+        ? body.hostId.trim()
+        : mode === "project"
+          ? prefs.defaultProject?.hostId
+          : undefined;
+    const host = resolveTargetHost(user.id, requestedHostId);
+    if (!host) {
+      res.status(404).json({ error: "No enabled host available", code: "not_found" });
+      return;
+    }
+
+    const provider = resolveRequestedProvider(body.provider, host, prefs.defaultProvider);
+    const model = typeof body.model === "string" ? body.model.trim().slice(0, 200) : undefined;
+    const title = typeof body.title === "string" ? body.title.trim().slice(0, 140) : undefined;
+
+    let cwd = "";
+    let workspaceId: string | null = null;
+    let projectId: string | null = null;
+
+    if (mode === "temporary") {
+      if (host.config.kind !== "local") {
+        res.status(409).json({
+          error: "Temporary Quick Window chats use an isolated local scratch directory",
+          code: "conflict",
+        });
+        return;
+      }
+      cwd = ensureQuickWindowScratchDir(user.id);
+    } else {
+      const reqWsId =
+        typeof body.workspaceId === "string" && body.workspaceId.trim()
+          ? body.workspaceId.trim()
+          : prefs.defaultProject?.workspaceId ?? "";
+      const reqCwd =
+        typeof body.cwd === "string" && body.cwd.trim()
+          ? body.cwd.trim()
+          : prefs.defaultProject?.cwd ?? "";
+      try {
+        if (reqWsId) {
+          const ws = getWorkspace(user.id, reqWsId);
+          if (!ws || ws.hostId !== host.id) {
+            res.status(404).json({ error: "workspace not found on host", code: "not_found" });
+            return;
+          }
+          const scope = verifiedWorkspaceScope(user.id, host, reqWsId);
+          cwd = reqCwd ? pathWithinVerifiedScope(reqCwd, scope) : scope.root;
+          workspaceId = ws.id;
+          projectId = ws.projectId;
+        } else if (reqCwd) {
+          const matched = verifiedWorkspaceScopeForCwd(user.id, host, reqCwd);
+          cwd = matched.target;
+          workspaceId = matched.scope.workspaceId;
+          projectId = getWorkspace(user.id, matched.scope.workspaceId)?.projectId ?? null;
+        } else {
+          res.status(400).json({ error: "workspaceId or cwd is required in project mode", code: "validation_failed" });
+          return;
+        }
+      } catch (error) {
+        if (error instanceof WorkspaceScopeError) {
+          res.status(error.status).json({ error: error.message, code: error.code });
+          return;
+        }
+        throw error;
+      }
+    }
+
+    try {
+      const created = await startSession({ userId: user.id, host, provider, cwd, model });
+      const identityKey = conversationIdentityKey({
+        providerId: provider,
+        hostId: host.id,
+        nativeId: created.sessionId,
+      });
+      if (mode === "temporary") {
+        markConversationEphemeral({
+          userId: user.id,
+          conversationId: identityKey,
+          provider,
+          hostId: host.id,
+          nativeId: created.sessionId,
+          customTitle: title ?? null,
+        });
+      }
+      res.status(201).json({
+        mode,
+        provider,
+        hostId: host.id,
+        sessionId: created.sessionId,
+        identityKey,
+        ephemeral: mode === "temporary",
+        cwd,
+        workspaceId,
+        projectId,
+        session: {
+          ...created.session,
+          id: created.sessionId,
+          identityKey,
+          hostId: host.id,
+          hostName: host.config.name,
+          provider,
+          nativeId: created.sessionId,
+          cwd,
+          workspaceId,
+          logicalProjectId: projectId,
+          ephemeral: mode === "temporary",
+        },
+      });
+    } catch (error) {
+      res.status(502).json({ error: (error as Error).message, code: "upstream_failed" });
+    }
+  });
+
+  router.get("/history", requireUser, (req: Request, res: Response) => {
+    const user = (req as AuthenticatedRequest).user!;
+    const q = String(req.query.q ?? "").trim().slice(0, 160);
+    const limit = Math.min(Math.max(Number(req.query.limit ?? 100) || 100, 1), 300);
+    const rows = listEphemeralConversations(user.id, { q, limit });
+    const items = rows.map((row) => {
+      const cached = cachedSummary(row.hostId, row.nativeId);
+      const host = getHost(user.id, row.hostId);
+      return {
+        identityKey: row.conversationId,
+        hostId: row.hostId,
+        hostName: host?.config.name ?? row.hostId,
+        provider: row.provider as ProviderId,
+        sessionId: row.nativeId,
+        title: row.customTitle || cached?.title || row.nativeId,
+        preview: cached?.preview || "",
+        updatedAt: row.updatedAt,
+        tags: row.tags,
+      };
+    });
+    res.json({ items, total: items.length });
+  });
+
+  router.post("/history/:identityKey/promote", requireUser, (req: Request, res: Response) => {
+    const user = (req as AuthenticatedRequest).user!;
+    const identityKey = String(req.params.identityKey ?? "").trim();
+    if (!identityKey) {
+      res.status(400).json({ error: "identityKey is required", code: "validation_failed" });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const workspaceId =
+      typeof body.workspaceId === "string" && body.workspaceId.trim()
+        ? body.workspaceId.trim()
+        : null;
+    let projectId =
+      typeof body.projectId === "string" && body.projectId.trim()
+        ? body.projectId.trim()
+        : null;
+
+    if (workspaceId) {
+      const ws = getWorkspace(user.id, workspaceId);
+      if (!ws) {
+        res.status(404).json({ error: "workspace not found", code: "not_found" });
+        return;
+      }
+      projectId = ws.projectId;
+    } else if (projectId) {
+      const proj = getProject(user.id, projectId);
+      if (!proj) {
+        res.status(404).json({ error: "project not found", code: "not_found" });
+        return;
+      }
+    }
+
+    const updated = promoteEphemeralConversation({
+      userId: user.id,
+      conversationId: identityKey,
+      workspaceId,
+      projectId,
+    });
+    if (!updated) {
+      res.status(404).json({ error: "temporary conversation not found", code: "not_found" });
+      return;
+    }
+    res.json({ state: updated });
+  });
+
+  router.delete("/history/:identityKey", requireUser, (req: Request, res: Response) => {
+    const user = (req as AuthenticatedRequest).user!;
+    const identityKey = String(req.params.identityKey ?? "").trim();
+    const deleted = identityKey ? deleteEphemeralConversation(user.id, identityKey) : false;
+    if (!deleted) {
+      res.status(404).json({ error: "temporary conversation not found", code: "not_found" });
+      return;
+    }
+    res.json({ deleted: true, identityKey });
+  });
+
+  router.delete("/history", requireUser, (req: Request, res: Response) => {
+    const user = (req as AuthenticatedRequest).user!;
+    const olderRaw = req.query.olderThanDays;
+    let olderThanMs: number | undefined;
+    if (olderRaw !== undefined && String(olderRaw).trim() !== "") {
+      const days = Number(olderRaw);
+      if (!Number.isFinite(days) || days < 0 || days > 3650) {
+        res.status(400).json({ error: "olderThanDays is invalid", code: "validation_failed" });
+        return;
+      }
+      olderThanMs = days * 86_400_000;
+    }
+    const deletedCount = pruneEphemeralConversations(user.id, { olderThanMs });
+    res.json({ deletedCount });
+  });
+
+  return router;
+}
+
+export const quickWindowRouter = createQuickWindowRouter();

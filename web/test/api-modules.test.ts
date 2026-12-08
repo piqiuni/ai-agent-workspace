@@ -72,6 +72,13 @@ import type {
   CollabTimelineResponse,
   ProfileV1,
   ProviderCapabilityDescriptor,
+  QuickWindowHistoryItem,
+  QuickWindowMode,
+  QuickWindowProjectRef,
+  QuickWindowReopenBehavior,
+  QuickWindowSettings,
+  CreateQuickWindowSessionInput,
+  CreateQuickWindowSessionResponse,
   ScheduleKind,
   ScheduledTaskRecord,
   ScheduledTaskRunRecord,
@@ -147,6 +154,7 @@ import { profilesApi } from '../src/lib/api/profiles';
 import { projectsApi } from '../src/lib/api/projects';
 import { providerAccountsApi } from '../src/lib/api/providerAccounts';
 import { providersApi } from '../src/lib/api/providers';
+import { quickWindowApi } from '../src/lib/api/quickWindow';
 import { schedulesApi } from '../src/lib/api/schedules';
 import { servicesApi } from '../src/lib/api/services';
 import { sessionsApi } from '../src/lib/api/sessions';
@@ -219,6 +227,8 @@ const EXPECTED_METHODS = [
   'snapshotCurrentCodexAccount', 'addCodexApiKeyAccount', 'switchCodexAccount', 'renameCodexAccount', 'deleteCodexAccount',
   'updateAutoSwitchConfig', 'checkAutoSwitchNow',
   'schedules', 'createSchedule', 'updateSchedule', 'deleteSchedule', 'runScheduleNow', 'scheduleRuns', 'codexAutomations', 'importCodexAutomations',
+  'quickWindowSettings', 'updateQuickWindowSettings', 'createQuickWindowSession',
+  'quickWindowHistory', 'promoteQuickWindowHistory', 'deleteQuickWindowHistory', 'pruneQuickWindowHistory',
 ];
 
 const MODULES = {
@@ -238,6 +248,7 @@ const MODULES = {
   projects: projectsApi,
   providerAccounts: providerAccountsApi,
   providers: providersApi,
+  quickWindow: quickWindowApi,
   schedules: schedulesApi,
   services: servicesApi,
   sessions: sessionsApi,
@@ -326,6 +337,13 @@ test('barrel still exports the domain types', () => {
     HostConfigInventory,
     PaseoImportResult,
     ProviderCapabilityDescriptor,
+    QuickWindowMode,
+    QuickWindowReopenBehavior,
+    QuickWindowProjectRef,
+    QuickWindowSettings,
+    QuickWindowHistoryItem,
+    CreateQuickWindowSessionInput,
+    CreateQuickWindowSessionResponse,
     SlashCommandSource,
     SlashCommandItem,
     DiscoveredSkillEntry,
