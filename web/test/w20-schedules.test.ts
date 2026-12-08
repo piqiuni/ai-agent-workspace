@@ -20,7 +20,7 @@ const { SchedulesView } = await import('../src/views/schedules/SchedulesView');
 const here = path.dirname(fileURLToPath(import.meta.url));
 const stylesDir = path.resolve(here, '../src/styles');
 
-test('ActivityRegistry registers built-in schedules domain at Alt+7', () => {
+test('ActivityRegistry registers built-in schedules domain at Alt+8', () => {
   setLocale('en-US');
   assert.ok(BUILT_IN_ACTIVITY_IDS.includes('schedules'));
   assert.equal(isBuiltInActivityId('schedules'), true);
@@ -30,7 +30,7 @@ test('ActivityRegistry registers built-in schedules domain at Alt+7', () => {
   assert.equal(entry.order, 60);
 
   const idx = BUILT_IN_ACTIVITIES.findIndex((item) => item.id === 'schedules');
-  assert.equal(formatActivityShortcut(idx), 'Alt+7');
+  assert.equal(formatActivityShortcut(idx), 'Alt+8');
 
   const barHtml = renderToStaticMarkup(
     createElement(ActivityBar, {

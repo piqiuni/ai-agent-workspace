@@ -91,6 +91,7 @@ import { hostsApi } from './api/hosts';
 import { mediaApi } from './api/media';
 import { memoryApi } from './api/memory';
 import { pluginsApi } from './api/plugins';
+import { pmApi } from './api/pm';
 import { projectsApi } from './api/projects';
 import { providersApi } from './api/providers';
 import { quickWindowApi } from './api/quickWindow';
@@ -195,6 +196,7 @@ export const api = {
   ...storageApi,
   ...tasksApi,
   ...taskWorkspacesApi,
+  ...pmApi,
   ...projectsApi,
   ...memoryApi,
   ...pluginsApi,

@@ -208,6 +208,7 @@ test('ActivityRegistry built-in domain helpers protect built-in slots from overr
   assert.deepEqual([...BUILT_IN_ACTIVITY_IDS], [
     'sessions',
     'workspaces',
+    'plan',
     'orchestrate',
     'nodes',
     'extensions',
@@ -215,6 +216,7 @@ test('ActivityRegistry built-in domain helpers protect built-in slots from overr
     'schedules',
   ]);
   assert.equal(isBuiltInActivityId('workspaces'), true);
+  assert.equal(isBuiltInActivityId('plan'), true);
   assert.equal(isBuiltInActivityId('extensions'), true);
   assert.equal(isBuiltInActivityId('usage'), true);
   assert.equal(isBuiltInActivityId('schedules'), true);

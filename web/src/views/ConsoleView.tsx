@@ -521,7 +521,7 @@ export function ConsoleView({
       activeRegistration={activeRegistration}
       dialogs={dialogs}
       user={user}
-      hosts={hosts}
+      hosts={hosts} logicalProjects={logicalProjects}
       services={services}
       onSelectActivity={setActiveActivity}
       onOpenSession={(hostId, sessionId) => { ensureChatActivity(); selectLiveSession(hostId, sessionId); }}

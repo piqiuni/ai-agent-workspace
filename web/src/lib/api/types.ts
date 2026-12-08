@@ -10,6 +10,7 @@ export * from './types/delegations';
 export * from './types/devices';
 export * from './types/hosts';
 export * from './types/mcpSkills';
+export * from './types/pm';
 export * from './types/memory';
 export * from './types/memoryIndex';
 export * from './types/plugins';

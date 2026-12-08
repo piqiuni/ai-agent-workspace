@@ -18,6 +18,7 @@ import { usage } from './usage';
 import { vault } from './vault';
 import { workspace } from './workspace';
 import { quickWindow } from './quickWindow';
+import { pm } from './pm';
 import { wp11Sync } from './wp11Sync';
 
 export const zhCN = {
@@ -38,6 +39,7 @@ export const zhCN = {
   ...vault,
   ...workspace,
   ...quickWindow,
+  ...pm,
   ...wp11Sync,
   ...settings,
   ...settingsExtras,
