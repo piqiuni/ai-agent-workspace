@@ -5,6 +5,8 @@ import { runRemoteAsync, type RemoteAsyncResult } from "./rpc/host-connection.js
 import { agentExecForConfig } from "./agents.js";
 import {
   parseRemoteGpuLines,
+  parseRemoteGpuList,
+  peekLocalGpuListSnapshot,
   peekLocalGpuSnapshot,
   readLocalGpuSnapshotWithRefresh,
   sampleLocalCpuPercentInstant,
@@ -12,8 +14,22 @@ import {
   type HostGpuTelemetrySource,
   type HostGpuTelemetryStatus,
 } from "./telemetryGpu.js";
+import {
+  clearNetCounterHistory,
+  parseRemoteNetworkValues,
+  peekLocalNetworkSnapshot,
+  readLocalNetworkSnapshotWithRefresh,
+  type HostNetworkTelemetry,
+  type HostSwapTelemetry,
+} from "./telemetryNet.js";
 
-export type { HostGpuTelemetry, HostGpuTelemetrySource, HostGpuTelemetryStatus };
+export type {
+  HostGpuTelemetry,
+  HostGpuTelemetrySource,
+  HostGpuTelemetryStatus,
+  HostNetworkTelemetry,
+  HostSwapTelemetry,
+};
 
 export type TelemetryStatus = "fresh" | "stale" | "unsupported" | "offline" | "error";
 
@@ -55,6 +71,10 @@ export interface HostTelemetry {
     percent: number;
   } | null;
   gpu: HostGpuTelemetry | null;
+  gpus?: HostGpuTelemetry[];
+  network?: HostNetworkTelemetry | null;
+  swap?: HostSwapTelemetry | null;
+  uptimeSec?: number | null;
   error: string | null;
 }
 
@@ -88,7 +108,10 @@ export function normalizeTelemetryTtlMs(raw?: number): number {
   return Math.min(MAX_TELEMETRY_TTL_MS, Math.max(MIN_TELEMETRY_TTL_MS, Math.round(raw)));
 }
 
-function updateCachedLocalGpu(gpu: HostGpuTelemetry | null): void {
+function updateCachedLocalGpu(
+  gpu: HostGpuTelemetry | null,
+  gpus: HostGpuTelemetry[] = gpu ? [gpu] : [],
+): void {
   for (const [key, entry] of cache.entries()) {
     if (entry.kind !== "local") continue;
     cache.set(key, {
@@ -96,6 +119,20 @@ function updateCachedLocalGpu(gpu: HostGpuTelemetry | null): void {
       value: {
         ...entry.value,
         gpu,
+        gpus,
+      },
+    });
+  }
+}
+
+function updateCachedLocalNetwork(network: HostNetworkTelemetry | null): void {
+  for (const [key, entry] of cache.entries()) {
+    if (entry.kind !== "local") continue;
+    cache.set(key, {
+      ...entry,
+      value: {
+        ...entry.value,
+        network,
       },
     });
   }
@@ -118,6 +155,10 @@ function empty(status: TelemetryStatus, error: string | null = null): HostTeleme
     memory: null,
     disk: null,
     gpu: null,
+    gpus: [],
+    network: null,
+    swap: null,
+    uptimeSec: null,
     error,
   };
 }
@@ -145,6 +186,11 @@ function localTelemetry(now: number): HostTelemetry {
   const gpu = readLocalGpuSnapshotWithRefresh({
     now,
     onRefreshed: updateCachedLocalGpu,
+  });
+  const gpus = peekLocalGpuListSnapshot();
+  const network = readLocalNetworkSnapshotWithRefresh({
+    now,
+    onRefreshed: updateCachedLocalNetwork,
   });
   let disk: HostTelemetry["disk"] = null;
   try {
@@ -176,18 +222,32 @@ function localTelemetry(now: number): HostTelemetry {
     },
     disk,
     gpu,
+    gpus: gpus.length > 0 ? gpus : gpu && gpu.status !== "none" ? [gpu] : [],
+    network,
+    swap: null,
+    uptimeSec: Math.max(0, Math.floor(os.uptime())),
     error: null,
   };
 }
 
-export function parseRemoteTelemetry(stdout: string, now: number): HostTelemetry {
+export function parseRemoteTelemetry(
+  stdout: string,
+  now: number,
+  netCacheKey?: string,
+): HostTelemetry {
   const values = new Map<string, string>();
+  const gpuItems: string[] = [];
   for (const line of stdout.split(/\r?\n/)) {
     const separator = line.indexOf("=");
     if (separator <= 0) continue;
     const key = line.slice(0, separator);
     const value = line.slice(separator + 1);
-    if (value) values.set(key, value);
+    if (!value) continue;
+    if (key === "gpu_nvidia_item") {
+      gpuItems.push(value);
+    } else {
+      values.set(key, value);
+    }
   }
   const platform = values.get("platform");
   if (platform && platform !== "Linux") {
@@ -215,7 +275,22 @@ export function parseRemoteTelemetry(stdout: string, now: number): HostTelemetry
   const memoryUsed = Math.max(0, totalMemory - availableMemory);
   const diskUsed = Math.max(0, diskTotal - diskAvailable);
   const cpuModel = normalizeCpuModel(values.get("cpu_model"));
-  const gpu = parseRemoteGpuLines(values);
+  const gpus = parseRemoteGpuList(values, gpuItems);
+  const gpu = gpus[0] ?? parseRemoteGpuLines(values);
+  const network = parseRemoteNetworkValues(values, now, netCacheKey);
+
+  let swap: HostSwapTelemetry | null = null;
+  const swapTotalKb = Number(values.get("swap_total_kb"));
+  const swapFreeKb = Number(values.get("swap_free_kb"));
+  if (Number.isFinite(swapTotalKb) && swapTotalKb > 0 && Number.isFinite(swapFreeKb) && swapFreeKb >= 0) {
+    const totalBytes = Math.round(swapTotalKb * 1024);
+    const usedBytes = Math.max(0, Math.round((swapTotalKb - swapFreeKb) * 1024));
+    swap = { usedBytes, totalBytes, percent: percent(usedBytes, totalBytes) };
+  }
+
+  const rawUptime = Number(values.get("uptime_sec"));
+  const uptimeSec = Number.isFinite(rawUptime) && rawUptime >= 0 ? Math.floor(rawUptime) : null;
+
   const expiresAt = now + CACHE_TTL_MS;
   return {
     status: "fresh",
@@ -237,6 +312,10 @@ export function parseRemoteTelemetry(stdout: string, now: number): HostTelemetry
       percent: percent(diskUsed, diskTotal),
     },
     gpu,
+    gpus,
+    network,
+    swap,
+    uptimeSec,
     error: null,
   };
 }
@@ -245,26 +324,39 @@ const REMOTE_TELEMETRY_SCRIPT = [
   "set -eu",
   "LC_ALL=C",
   "export LC_ALL",
-  "PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+  "PATH=/usr/local/nvidia/bin:/usr/local/cuda/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
   "export PATH",
   "platform=$(uname -s)",
   "printf 'platform=%s\\n' \"$platform\"",
   'if [ "$platform" != "Linux" ]; then exit 0; fi',
+  'net_iface=$(awk \'$2 == "00000000" && $1 != "lo" {print $1; exit}\' /proc/net/route 2>/dev/null || true)',
+  'if [ -z "$net_iface" ] && [ -r /proc/net/dev ]; then net_iface=$(awk -F: \'NR>2 {iface=$1; gsub(/ /,"",iface); if (iface != "lo") {split($2, a, " "); tot=a[1]+a[9]; if (tot >= best) {best=tot; pick=iface}}} END {print pick}\' /proc/net/dev 2>/dev/null || true); fi',
+  'up1=$(awk \'{print $1}\' /proc/uptime 2>/dev/null || echo 0)',
+  'net1=""',
+  'if [ -n "$net_iface" ] && [ -r /proc/net/dev ]; then net1=$(awk -F: -v target="$net_iface" \'NR>2 {iface=$1; gsub(/ /,"",iface); if (iface==target) {split($2,a," "); print a[1], a[9]; exit}}\' /proc/net/dev 2>/dev/null || true); fi',
   "printf 'load1=%s\\n' \"$(awk '{print $1}' /proc/loadavg)\"",
   "printf 'cpu_count=%s\\n' \"$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc)\"",
+  "printf 'uptime_sec=%s\\n' \"$(awk '{print int($1)}' /proc/uptime 2>/dev/null || echo 0)\"",
   "cpu_model=$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2- || true)",
   'if [ -z "$cpu_model" ] && command -v lscpu >/dev/null 2>&1; then cpu_model=$(lscpu 2>/dev/null | awk -F: \'/Model name:/ {print $2; exit}\' || true); fi',
   'if [ -n "$cpu_model" ]; then printf \'cpu_model=%s\\n\' "$cpu_model"; fi',
-  "awk '/^MemTotal:/ {print \"memory_total_kb=\" $2} /^MemAvailable:/ {print \"memory_available_kb=\" $2}' /proc/meminfo",
+  "awk '/^MemTotal:/ {print \"memory_total_kb=\" $2} /^MemAvailable:/ {print \"memory_available_kb=\" $2} /^SwapTotal:/ {st=$2} /^SwapFree:/ {sf=$2} END {if (st > 0) {print \"swap_total_kb=\" st; print \"swap_free_kb=\" (sf+0)}}' /proc/meminfo",
   "df -Pk \"$HOME\" | awk 'NR==2 {print \"disk_mount=\" $6; print \"disk_total_kb=\" $2; print \"disk_available_kb=\" $4}'",
   "gpu_reported=0",
   "if command -v nvidia-smi >/dev/null 2>&1; then",
   "  if command -v timeout >/dev/null 2>&1; then",
-  "    gpu_line=$( (timeout 2 nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null || true) | head -n 1 )",
+  "    gpu_lines=$(timeout 3 nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit --format=csv,noheader,nounits 2>/dev/null || true)",
   "  else",
-  "    gpu_line=$( (nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null || true) | head -n 1 )",
+  "    gpu_lines=$(nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit --format=csv,noheader,nounits 2>/dev/null || true)",
   "  fi",
-  '  if [ -n "$gpu_line" ]; then printf \'gpu_nvidia=%s\\n\' "$gpu_line"; gpu_reported=1; fi',
+  '  if [ -n "$gpu_lines" ]; then',
+  '    first_gpu=""',
+  '    printf \'%s\\n\' "$gpu_lines" | while IFS= read -r gline; do',
+  '      [ -n "$gline" ] && printf \'gpu_nvidia_item=%s\\n\' "$gline"',
+  "    done",
+  '    first_gpu=$(printf \'%s\\n\' "$gpu_lines" | head -n 1)',
+  '    if [ -n "$first_gpu" ]; then printf \'gpu_nvidia=%s\\n\' "$first_gpu"; gpu_reported=1; fi',
+  "  fi",
   "fi",
   'if [ "$gpu_reported" -eq 0 ]; then',
   "  has_drm_gpu=0",
@@ -282,6 +374,22 @@ const REMOTE_TELEMETRY_SCRIPT = [
   '    printf \'gpu_pci=%s\\n\' "$pci_gpu"',
   "  else",
   "    printf 'gpu_status=none\\n'",
+  "  fi",
+  "fi",
+  'if [ -n "$net_iface" ]; then',
+  '  printf \'net_iface=%s\\n\' "$net_iface"',
+  '  if [ -r "/sys/class/net/$net_iface/speed" ]; then',
+  '    nspeed=$(cat "/sys/class/net/$net_iface/speed" 2>/dev/null || true)',
+  '    case "$nspeed" in \'\'|*[!0-9]*) ;; *) printf \'net_speed_mbps=%s\\n\' "$nspeed" ;; esac',
+  "  fi",
+  '  if [ -n "$net1" ]; then',
+  "    up2=$(awk '{print $1}' /proc/uptime 2>/dev/null || echo 0)",
+  '    need_sleep=$(awk -v a="$up1" -v b="$up2" \'BEGIN {print ((b-a) < 0.18) ? 1 : 0}\')',
+  '    if [ "$need_sleep" -eq 1 ]; then sleep 0.2 2>/dev/null || true; up2=$(awk \'{print $1}\' /proc/uptime 2>/dev/null || echo "$up2"); fi',
+  '    net2=$(awk -F: -v target="$net_iface" \'NR>2 {iface=$1; gsub(/ /,"",iface); if (iface==target) {split($2,a," "); print a[1], a[9]; exit}}\' /proc/net/dev 2>/dev/null || true)',
+  '    if [ -n "$net2" ]; then',
+  '      awk -v rx1="${net1%% *}" -v tx1="${net1#* }" -v rx2="${net2%% *}" -v tx2="${net2#* }" -v t1="$up1" -v t2="$up2" \'BEGIN {printf "net_rx_bytes=%.0f\\nnet_tx_bytes=%.0f\\n", rx2, tx2; dt=t2-t1; if (dt>=0.05 && rx2>=rx1 && tx2>=tx1) {printf "net_rx_bps=%.0f\\nnet_tx_bps=%.0f\\n", (rx2-rx1)/dt, (tx2-tx1)/dt}}\'',
+  "    fi",
   "  fi",
   "fi",
 ].join("\n");
@@ -351,7 +459,11 @@ function classifyRemoteFailure(result: RemoteAsyncResult): string {
   return "remote telemetry command failed";
 }
 
-async function remoteTelemetry(config: HostConfig, now: number): Promise<HostTelemetry> {
+async function remoteTelemetry(
+  config: HostConfig,
+  now: number,
+  netCacheKey?: string,
+): Promise<HostTelemetry> {
   const result = await runRemoteAsync(
     config,
     ["sh", "-c", REMOTE_TELEMETRY_SCRIPT],
@@ -359,10 +471,14 @@ async function remoteTelemetry(config: HostConfig, now: number): Promise<HostTel
     5,
   );
   if (!result.ok) throw new Error(classifyRemoteFailure(result));
-  return parseRemoteTelemetry(result.stdout, now);
+  return parseRemoteTelemetry(result.stdout, now, netCacheKey);
 }
 
-async function agentTelemetry(config: HostConfig, now: number): Promise<HostTelemetry> {
+async function agentTelemetry(
+  config: HostConfig,
+  now: number,
+  netCacheKey?: string,
+): Promise<HostTelemetry> {
   if (!isLocalAgentRuntime(config)) {
     return empty("unsupported", AGENT_TELEMETRY_LOCAL_ONLY);
   }
@@ -386,7 +502,7 @@ async function agentTelemetry(config: HostConfig, now: number): Promise<HostTele
   if ((result.exitCode ?? 0) !== 0) {
     throw new Error("agent telemetry command failed");
   }
-  return parseRemoteTelemetry(result.stdout ?? "", now);
+  return parseRemoteTelemetry(result.stdout ?? "", now, netCacheKey);
 }
 
 export function hostTelemetryCacheKey(userId: string, hostId: string): string {
@@ -394,7 +510,9 @@ export function hostTelemetryCacheKey(userId: string, hostId: string): string {
 }
 
 export function clearHostTelemetry(userId: string, hostId: string): void {
-  cache.delete(hostTelemetryCacheKey(userId, hostId));
+  const key = hostTelemetryCacheKey(userId, hostId);
+  cache.delete(key);
+  clearNetCounterHistory(key);
 }
 
 /**
@@ -429,8 +547,8 @@ async function sampleUncached(
       : host.config.kind === "local"
         ? localTelemetry(now)
         : host.config.kind === "ssh"
-          ? await remoteTelemetry(host.config, now)
-          : await agentTelemetry(host.config, now);
+          ? await remoteTelemetry(host.config, now, key)
+          : await agentTelemetry(host.config, now, key);
     const value =
       options?.ttlMs !== undefined && rawValue.status === "fresh"
         ? { ...rawValue, expiresAt: (rawValue.sampledAt ?? now) + ttlMs }
@@ -462,8 +580,15 @@ export async function sampleHostTelemetry(
   if (!options?.fresh && cached && cached.expiresAt > now) {
     if (host.config.kind === "local" && !sampler) {
       const latestGpu = peekLocalGpuSnapshot();
-      if (latestGpu !== cached.value.gpu) {
-        const updated = { ...cached.value, gpu: latestGpu };
+      const latestGpus = peekLocalGpuListSnapshot();
+      const latestNet = peekLocalNetworkSnapshot();
+      if (latestGpu !== cached.value.gpu || latestNet !== cached.value.network) {
+        const updated = {
+          ...cached.value,
+          gpu: latestGpu,
+          gpus: latestGpus.length > 0 ? latestGpus : cached.value.gpus,
+          network: latestNet,
+        };
         cache.set(key, { ...cached, value: updated });
         return updated;
       }

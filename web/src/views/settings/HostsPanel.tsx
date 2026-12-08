@@ -19,8 +19,12 @@ import {
   effectiveHostStatus,
   effectiveTelemetryStatus,
   environmentSummaryLabel,
+  formatLinkBandwidth,
+  formatNetworkRate,
   formatTelemetryCpuSummary,
+  formatTelemetryGpuCards,
   formatTelemetryGpuSummary,
+  formatUptimeDuration,
   hostStatusLabel,
   hostTrouble,
   probeSummary,
@@ -49,7 +53,7 @@ import '../../i18n/settingsCatalogs';
 export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
   const { t } = useT();
   const [agentsExpanded, setAgentsExpanded] = useState(false);
-  const { prefs: telemetryPrefs, setIntervalSec, togglePaused } = useTelemetryPrefs();
+  const { prefs: telemetryPrefs, setIntervalSec, togglePaused, toggleMetric } = useTelemetryPrefs();
   const telemetryGrace = telemetryGraceMs(telemetryPrefs);
   const showAgentsBody =
     agentsExpanded || snapshot.agents.length > 0 || Boolean(snapshot.agentToken);
@@ -71,6 +75,7 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
               prefs={telemetryPrefs}
               onChangeInterval={setIntervalSec}
               onTogglePaused={togglePaused}
+              onToggleMetric={toggleMetric}
             />
             <IconButton
               icon={RefreshCw}
@@ -107,8 +112,31 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
               const metrics = resourceMetrics(sample ?? null, t);
               const memMetric = metrics.find((m) => m.key === 'memory') ?? null;
               const diskMetric = metrics.find((m) => m.key === 'disk') ?? null;
-              const cpuSummary = formatTelemetryCpuSummary(sample ?? null, t);
+              const cpuSummary = telemetryPrefs.metrics.cpu
+                ? formatTelemetryCpuSummary(sample ?? null, t)
+                : null;
               const gpuSummary = sample ? formatTelemetryGpuSummary(sample, t) : null;
+              const gpuCards = telemetryPrefs.metrics.gpuPerCard
+                ? formatTelemetryGpuCards(sample ?? null, t, {
+                    includeThermals: telemetryPrefs.metrics.gpuTempPower,
+                  })
+                : [];
+              const netSample =
+                (telemetryPrefs.metrics.networkTraffic || telemetryPrefs.metrics.networkBandwidth)
+                  ? sample?.network ?? null
+                  : null;
+              const netBw = telemetryPrefs.metrics.networkBandwidth
+                ? formatLinkBandwidth(netSample?.linkSpeedMbps)
+                : null;
+              const netText = netSample
+                ? telemetryPrefs.metrics.networkTraffic &&
+                  (netSample.rxBytesPerSec !== null || netSample.txBytesPerSec !== null)
+                  ? t('shell.nodes.hosts.netRxTx', {
+                      rx: formatNetworkRate(netSample.rxBytesPerSec),
+                      tx: formatNetworkRate(netSample.txBytesPerSec),
+                    })
+                  : netBw
+                : null;
               const telemetryStatus = effectiveTelemetryStatus(
                 sample,
                 Date.now(),
@@ -140,10 +168,19 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                 gpuSummary?.state === 'available'
                   ? gpuSummary.fullName ?? gpuSummary.valueLabel
                   : gpuSummary?.valueLabel ?? '';
+              const hasMetrics = Boolean(
+                cpuSummary ||
+                  (telemetryPrefs.metrics.memory && memMetric) ||
+                  (telemetryPrefs.metrics.disk && diskMetric) ||
+                  gpuSummary ||
+                  netText ||
+                  (telemetryPrefs.metrics.swapUptime && sample?.uptimeSec != null),
+              );
+
+              const showSwapUptime = telemetryPrefs.metrics.swapUptime && sample?.uptimeSec != null;
               const versionText = enabled
                 ? shortVersion(current.serverVersion) ?? ''
                 : t('settings.hosts.hiddenFromRail');
-              const hasMetrics = Boolean(cpuSummary || memMetric || diskMetric || gpuSummary);
 
               return (
                 <article
@@ -249,7 +286,7 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                                 </span>
                               </span>
                             ) : null}
-                            {memMetric ? (
+                            {telemetryPrefs.metrics.memory && memMetric ? (
                               <span className="hosts-card__hw-item" title={memMetric.detail}>
                                 <span className="hosts-card__hw-label">
                                   {memMetric.label}
@@ -259,7 +296,7 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                                 </strong>
                               </span>
                             ) : null}
-                            {diskMetric ? (
+                            {telemetryPrefs.metrics.disk && diskMetric ? (
                               <span className="hosts-card__hw-item" title={diskMetric.detail}>
                                 <span className="hosts-card__hw-label">
                                   {diskMetric.label}
@@ -269,7 +306,21 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                                 </strong>
                               </span>
                             ) : null}
-                            {gpuSummary ? (
+                            {gpuCards.length > 0 ? (
+                              gpuCards.map((card) => (
+                                <span
+                                  key={card.key}
+                                  className="hosts-card__hw-item hosts-card__hw-item--gpu"
+                                  title={card.detailLabel}
+                                >
+                                  <span className="hosts-card__hw-label">{card.title}</span>
+                                  <span className="hosts-card__hw-gpu">
+                                    {card.valueLabel} · {card.detailLabel}
+                                    {card.thermalsLabel ? ` (${card.thermalsLabel})` : ''}
+                                  </span>
+                                </span>
+                              ))
+                            ) : gpuSummary ? (
                               <span
                                 className={`hosts-card__hw-item hosts-card__hw-item--gpu${
                                   gpuSummary.state !== 'available' ? ' is-muted' : ''
@@ -280,6 +331,32 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                                   {t('settings.hosts.metricGpu')}
                                 </span>
                                 <span className="hosts-card__hw-gpu">{gpuLabel}</span>
+                              </span>
+                            ) : null}
+                            {netText ? (
+                              <span
+                                className="hosts-card__hw-item"
+                                title={[netSample?.interfaceName, netBw].filter(Boolean).join(' · ')}
+                              >
+                                <span className="hosts-card__hw-label">
+                                  {t('shell.nodes.hosts.metricNetwork')}
+                                </span>
+                                <span className="hosts-card__hw-detail">
+                                  {netText}
+                                  {telemetryPrefs.metrics.networkTraffic && netBw ? ` · ${netBw}` : ''}
+                                </span>
+                              </span>
+                            ) : null}
+                            {showSwapUptime ? (
+                              <span className="hosts-card__hw-item">
+                                <span className="hosts-card__hw-label">
+                                  {t('shell.nodes.hosts.metricSwap')}
+                                </span>
+                                <span className="hosts-card__hw-detail">
+                                  {t('shell.nodes.hosts.uptimeLabel', {
+                                    value: formatUptimeDuration(sample?.uptimeSec, t),
+                                  })}
+                                </span>
                               </span>
                             ) : null}
                           </>
@@ -546,6 +623,7 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                 host: matchingHost ?? { name: group.name, kind: group.kind },
                 cliGroup: group,
               });
+
               return (
                 <div className="provider-auth-group" key={group.hostId}>
                   <div className="provider-auth-group-head">
@@ -594,6 +672,7 @@ export function HostsPanel({ snapshot, actions }: SettingsPanelProps) {
                     {group.providers.map((row) => {
                       const badge = providerAuthBadge(row);
                       const showStale = shouldShowProviderAuthStaleBadge(row);
+
                       return (
                         <div
                           className="provider-auth-row"

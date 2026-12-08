@@ -313,6 +313,107 @@ export function formatTelemetryGpuSummary(
   };
 }
 
+export interface TelemetryGpuCardItem {
+  key: string;
+  title: string;
+  percent: number | null;
+  barPercent: number | null;
+  valueLabel: string;
+  detailLabel: string;
+  thermalsLabel: string | null;
+}
+
+export function formatTelemetryGpuCards(
+  telemetry: HostTelemetry | null | undefined,
+  t: Translator['t'],
+  options: { includeThermals?: boolean } = {},
+): TelemetryGpuCardItem[] {
+  const list = telemetry?.gpus?.length
+    ? telemetry.gpus
+    : telemetry?.gpu && telemetry.gpu.status !== 'none' && telemetry.gpu.name
+      ? [telemetry.gpu]
+      : [];
+  const includeThermals = options.includeThermals !== false;
+  return list
+    .filter((entry) => entry && entry.name && entry.source !== 'unavailable')
+    .map((entry, idx) => {
+      const gpuPercent = entry.percent != null ? percentOf(entry.percent) : null;
+      const memPct =
+        entry.memoryUsedBytes != null &&
+        entry.memoryTotalBytes != null &&
+        entry.memoryTotalBytes > 0
+          ? percentOf((entry.memoryUsedBytes / entry.memoryTotalBytes) * 100)
+          : null;
+      const memLabel =
+        entry.memoryUsedBytes != null && entry.memoryTotalBytes != null
+          ? `${formatBytes(entry.memoryUsedBytes)} / ${formatBytes(entry.memoryTotalBytes)}`
+          : entry.memoryTotalBytes != null
+            ? formatBytes(entry.memoryTotalBytes)
+            : null;
+      const cardIndex = entry.index ?? idx;
+      const thermalParts: string[] = [];
+      if (includeThermals) {
+        if (entry.temperatureC != null && Number.isFinite(entry.temperatureC)) {
+          thermalParts.push(`${Math.round(entry.temperatureC)}°C`);
+        }
+        if (entry.powerWatts != null && Number.isFinite(entry.powerWatts)) {
+          thermalParts.push(
+            entry.powerLimitWatts != null && Number.isFinite(entry.powerLimitWatts)
+              ? `${Math.round(entry.powerWatts)}/${Math.round(entry.powerLimitWatts)}W`
+              : `${Math.round(entry.powerWatts)}W`,
+          );
+        }
+      }
+      const thermalsLabel = thermalParts.length > 0 ? thermalParts.join(' · ') : null;
+      return {
+        key: `gpu-${cardIndex}-${entry.name}`,
+        title: t('shell.nodes.hosts.gpuCardTitle', { index: cardIndex }),
+        percent: gpuPercent,
+        barPercent: gpuPercent ?? memPct,
+        valueLabel:
+          gpuPercent !== null
+            ? `${gpuPercent}%`
+            : memLabel ?? t('shell.nodes.hosts.gpuDetected'),
+        detailLabel: [entry.name, memLabel].filter(Boolean).join(' · '),
+        thermalsLabel,
+      };
+    });
+}
+
+export function formatNetworkRate(bytesPerSec: number | null | undefined): string {
+  if (bytesPerSec === null || bytesPerSec === undefined || !Number.isFinite(bytesPerSec) || bytesPerSec < 0) {
+    return '—';
+  }
+  return `${formatBytes(Math.round(bytesPerSec))}/s`;
+}
+
+export function formatLinkBandwidth(linkSpeedMbps: number | null | undefined): string | null {
+  if (linkSpeedMbps === null || linkSpeedMbps === undefined || !Number.isFinite(linkSpeedMbps) || linkSpeedMbps <= 0) {
+    return null;
+  }
+  if (linkSpeedMbps >= 1000) {
+    const gbps = linkSpeedMbps / 1000;
+    return `${Number.isInteger(gbps) ? gbps : gbps.toFixed(1)} Gbps`;
+  }
+  return `${Math.round(linkSpeedMbps)} Mbps`;
+}
+
+export function formatUptimeDuration(
+  uptimeSec: number | null | undefined,
+  t: Translator['t'],
+): string {
+  if (uptimeSec === null || uptimeSec === undefined || !Number.isFinite(uptimeSec) || uptimeSec < 0) {
+    return t('shell.nodes.hosts.noMetric');
+  }
+  const total = Math.floor(uptimeSec);
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  if (days > 0) return t('shell.nodes.hosts.uptimeDaysHours', { days, hours });
+  if (hours > 0) return t('shell.nodes.hosts.uptimeHoursMins', { hours, mins });
+  return t('shell.nodes.hosts.uptimeMins', { mins });
+}
+
 export const PROBE_KIND_LABELS: Record<string, string> = {
   disabled: 'Disabled',
   'auth-required': 'Login required',

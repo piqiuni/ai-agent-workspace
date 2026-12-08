@@ -88,7 +88,7 @@ export function NodesRemoteView({
   const [toggleBusyId, setToggleBusyId] = useState<string | null>(null);
   const [hostError, setHostError] = useState('');
   const [profiles, setProfiles] = useState<ProfileV1[]>([]);
-  const { prefs: telemetryPrefs, setIntervalSec, togglePaused } = useTelemetryPrefs();
+  const { prefs: telemetryPrefs, setIntervalSec, togglePaused, toggleMetric } = useTelemetryPrefs();
   const autoRefreshedSshRef = useRef(new Set<string>());
   const requestTtlMs = telemetryRequestTtlMs(telemetryPrefs);
   const pollMs = telemetryPollingIntervalMs(telemetryPrefs);
@@ -265,6 +265,7 @@ export function NodesRemoteView({
               prefs={telemetryPrefs}
               onChangeInterval={setIntervalSec}
               onTogglePaused={togglePaused}
+              onToggleMetric={toggleMetric}
               onSampleNow={() => void sampleResources(true)}
               sampling={sampling}
             />
@@ -312,6 +313,7 @@ export function NodesRemoteView({
                 sampling={sampling}
                 telemetryGraceMs={graceMs}
                 paused={telemetryPrefs.paused}
+                metrics={telemetryPrefs.metrics}
                 probeBusy={probeBusyId === host.id}
                 cliBusy={cliBusyHostId === host.id}
                 anyCliBusy={cliBusyHostId !== null}

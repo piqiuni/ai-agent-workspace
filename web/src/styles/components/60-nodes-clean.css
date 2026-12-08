@@ -150,6 +150,70 @@
   white-space: nowrap;
 }
 
+.nodes-telemetry-metrics-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.nodes-telemetry-metrics-btn.is-open {
+  border-color: var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.nodes-telemetry-metrics-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 204px;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-card-hover);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nodes-telemetry-metrics-popover__title {
+  padding: 2px 4px 4px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.nodes-telemetry-metric-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-xs);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.nodes-telemetry-metric-check:hover {
+  background: var(--surface-recessed);
+}
+
+.nodes-telemetry-metric-check input {
+  accent-color: var(--accent);
+}
+
+.nodes-clean-gpu-thermals {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.nodes-clean-net-value {
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
 @media (max-width: 640px) {
   .nodes-clean-metrics {
     grid-template-columns: minmax(0, 1fr);

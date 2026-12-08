@@ -103,11 +103,30 @@ export type HostGpuTelemetryStatus = 'available' | 'none' | 'unavailable';
 
 export interface HostGpuTelemetry {
   status?: HostGpuTelemetryStatus;
+  index?: number;
   name: string | null;
   percent: number | null;
   memoryUsedBytes: number | null;
   memoryTotalBytes: number | null;
+  temperatureC?: number | null;
+  powerWatts?: number | null;
+  powerLimitWatts?: number | null;
   source: HostGpuTelemetrySource;
+}
+
+export interface HostNetworkTelemetry {
+  interfaceName: string | null;
+  rxBytesPerSec: number | null;
+  txBytesPerSec: number | null;
+  linkSpeedMbps: number | null;
+  totalRxBytes?: number | null;
+  totalTxBytes?: number | null;
+}
+
+export interface HostSwapTelemetry {
+  usedBytes: number;
+  totalBytes: number;
+  percent: number;
 }
 
 export interface HostTelemetry {
@@ -130,6 +149,10 @@ export interface HostTelemetry {
     percent: number;
   } | null;
   gpu: HostGpuTelemetry | null;
+  gpus?: HostGpuTelemetry[];
+  network?: HostNetworkTelemetry | null;
+  swap?: HostSwapTelemetry | null;
+  uptimeSec?: number | null;
   error: string | null;
 }
 

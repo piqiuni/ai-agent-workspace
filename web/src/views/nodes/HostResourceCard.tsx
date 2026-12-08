@@ -1,3 +1,4 @@
+import * as React from 'react';
 import {
   Pencil,
   Power,
@@ -14,12 +15,20 @@ import type {
 import {
   effectiveHostStatus,
   effectiveTelemetryStatus,
+  formatLinkBandwidth,
+  formatNetworkRate,
   formatTelemetryCpuSummary,
+  formatTelemetryGpuCards,
   formatTelemetryGpuSummary,
+  formatUptimeDuration,
   hostStatusLabel,
   hostTrouble,
   telemetryStatusLabel,
 } from '../../lib/environmentsSummary';
+import {
+  TELEMETRY_DEFAULT_METRICS,
+  type TelemetryVisibleMetrics,
+} from '../../lib/telemetryPrefs';
 import { formatBytes, formatRelative } from '../../lib/format';
 import { detectHostAssistIssue, dispatchLaunchAssistSession } from '../../lib/agentAssistPrompts';
 import { PROVIDER_AUTH_LABELS, providerAuthBadge } from '../../lib/providerAuth';
@@ -46,6 +55,7 @@ export interface HostResourceCardProps {
   sampling: boolean;
   telemetryGraceMs: number;
   paused: boolean;
+  metrics?: TelemetryVisibleMetrics;
   probeBusy: boolean;
   cliBusy: boolean;
   anyCliBusy: boolean;
@@ -65,6 +75,7 @@ export function HostResourceCard({
   sampling,
   telemetryGraceMs,
   paused,
+  metrics = TELEMETRY_DEFAULT_METRICS,
   probeBusy,
   cliBusy,
   anyCliBusy,
@@ -86,9 +97,33 @@ export function HostResourceCard({
   const cpuPercent = cpuSummary?.percent ?? null;
   const cpuDetail = cpuSummary?.detail ?? t('shell.nodes.hosts.noMetric');
   const gpuSummary = formatTelemetryGpuSummary(sample, t);
+  const gpuCards = metrics.gpuPerCard
+    ? formatTelemetryGpuCards(sample, t, { includeThermals: metrics.gpuTempPower })
+    : [];
   const gpuNone = gpuSummary.state === 'none';
   const memPercent = sample?.memory ? clampPercent(sample.memory.percent) : null;
   const diskPercent = sample?.disk ? clampPercent(sample.disk.percent) : null;
+  const showNetwork = metrics.networkTraffic || metrics.networkBandwidth;
+  const net = sample?.network ?? null;
+  const bandwidthLabel = metrics.networkBandwidth
+    ? formatLinkBandwidth(net?.linkSpeedMbps)
+    : null;
+  const netValueLabel = metrics.networkTraffic
+    ? net && (net.rxBytesPerSec !== null || net.txBytesPerSec !== null)
+      ? t('shell.nodes.hosts.netRxTx', {
+          rx: formatNetworkRate(net.rxBytesPerSec),
+          tx: formatNetworkRate(net.txBytesPerSec),
+        })
+      : t('shell.nodes.hosts.noMetric')
+    : bandwidthLabel ?? t('shell.nodes.hosts.noMetric');
+  const netDetailParts = [
+    net?.interfaceName ?? null,
+    metrics.networkTraffic ? bandwidthLabel : null,
+  ].filter(Boolean);
+  const netDetailLabel = netDetailParts.length > 0
+    ? netDetailParts.join(' · ')
+    : t('shell.nodes.hosts.noMetric');
+  const swapPercent = sample?.swap ? clampPercent(sample.swap.percent) : null;
 
   const freshnessLabel = paused
     ? t('shell.nodes.telemetry.paused')
@@ -182,83 +217,150 @@ export function HostResourceCard({
       </header>
 
       <div className="nodes-metrics-grid nodes-clean-metrics">
-        <div className="nodes-metric nodes-clean-metric">
-          <div className="nodes-metric__head">
-            <span className="nodes-metric__label">{t('shell.nodes.hosts.metricCpu')}</span>
-            <span className="nodes-metric__value">
-              {cpuPercent === null ? t('shell.nodes.hosts.noMetric') : `${cpuPercent}%`}
+        {metrics.cpu ? (
+          <div className="nodes-metric nodes-clean-metric" data-metric-tile="cpu">
+            <div className="nodes-metric__head">
+              <span className="nodes-metric__label">{t('shell.nodes.hosts.metricCpu')}</span>
+              <span className="nodes-metric__value">
+                {cpuPercent === null ? t('shell.nodes.hosts.noMetric') : `${cpuPercent}%`}
+              </span>
+            </div>
+            <div className="nodes-metric__bar">
+              {cpuPercent !== null ? (
+                <div className={meterToneClass(cpuPercent)} style={{ width: `${cpuPercent}%` }} />
+              ) : null}
+            </div>
+            <span className="nodes-metric__detail nodes-metric__detail--wrap" title={cpuDetail}>
+              {cpuDetail}
             </span>
           </div>
-          <div className="nodes-metric__bar">
-            {cpuPercent !== null ? (
-              <div className={meterToneClass(cpuPercent)} style={{ width: `${cpuPercent}%` }} />
-            ) : null}
-          </div>
-          <span className="nodes-metric__detail nodes-metric__detail--wrap" title={cpuDetail}>
-            {cpuDetail}
-          </span>
-        </div>
+        ) : null}
 
-        <div className="nodes-metric nodes-clean-metric">
-          <div className="nodes-metric__head">
-            <span className="nodes-metric__label">{t('shell.nodes.hosts.metricGpu')}</span>
-            <span className={`nodes-metric__value${gpuNone ? ' nodes-metric__value--muted' : ''}`}>
-              {gpuSummary.valueLabel}
+        {metrics.gpuPerCard && gpuCards.length > 0 ? (
+          gpuCards.map((card) => (
+            <div
+              key={card.key}
+              className="nodes-metric nodes-clean-metric nodes-clean-metric--gpu-card"
+              data-metric-tile={card.key}
+            >
+              <div className="nodes-metric__head">
+                <span className="nodes-metric__label">{card.title}</span>
+                <span className="nodes-metric__value">{card.valueLabel}</span>
+              </div>
+              <div className="nodes-metric__bar">
+                {card.barPercent !== null ? (
+                  <div
+                    className={meterToneClass(card.barPercent)}
+                    style={{ width: `${card.barPercent}%` }}
+                  />
+                ) : null}
+              </div>
+              <span className="nodes-metric__detail nodes-metric__detail--wrap" title={card.detailLabel}>
+                {card.detailLabel}
+              </span>
+              {card.thermalsLabel ? (
+                <span className="nodes-clean-gpu-thermals">{card.thermalsLabel}</span>
+              ) : null}
+            </div>
+          ))
+        ) : (
+          <div className="nodes-metric nodes-clean-metric" data-metric-tile="gpu">
+            <div className="nodes-metric__head">
+              <span className="nodes-metric__label">{t('shell.nodes.hosts.metricGpu')}</span>
+              <span className={`nodes-metric__value${gpuNone ? ' nodes-metric__value--muted' : ''}`}>
+                {gpuSummary.valueLabel}
+              </span>
+            </div>
+            <div className="nodes-metric__bar">
+              {gpuSummary.barPercent !== null ? (
+                <div
+                  className={meterToneClass(gpuSummary.barPercent)}
+                  style={{ width: `${gpuSummary.barPercent}%` }}
+                />
+              ) : null}
+            </div>
+            <span
+              className="nodes-metric__detail nodes-metric__detail--wrap"
+              title={gpuSummary.detailLabel}
+            >
+              {gpuSummary.detailLabel}
             </span>
           </div>
-          <div className="nodes-metric__bar">
-            {gpuSummary.barPercent !== null ? (
-              <div
-                className={meterToneClass(gpuSummary.barPercent)}
-                style={{ width: `${gpuSummary.barPercent}%` }}
-              />
-            ) : null}
-          </div>
-          <span
-            className="nodes-metric__detail nodes-metric__detail--wrap"
-            title={gpuSummary.detailLabel}
-          >
-            {gpuSummary.detailLabel}
-          </span>
-        </div>
+        )}
 
-        <div className="nodes-metric nodes-clean-metric">
-          <div className="nodes-metric__head">
-            <span className="nodes-metric__label">{t('shell.nodes.hosts.metricMemory')}</span>
-            <span className="nodes-metric__value">
-              {memPercent === null ? t('shell.nodes.hosts.noMetric') : `${memPercent}%`}
+        {metrics.memory ? (
+          <div className="nodes-metric nodes-clean-metric" data-metric-tile="memory">
+            <div className="nodes-metric__head">
+              <span className="nodes-metric__label">{t('shell.nodes.hosts.metricMemory')}</span>
+              <span className="nodes-metric__value">
+                {memPercent === null ? t('shell.nodes.hosts.noMetric') : `${memPercent}%`}
+              </span>
+            </div>
+            <div className="nodes-metric__bar">
+              {memPercent !== null ? (
+                <div className={meterToneClass(memPercent)} style={{ width: `${memPercent}%` }} />
+              ) : null}
+            </div>
+            <span className="nodes-metric__detail">
+              {sample?.memory
+                ? `${formatBytes(sample.memory.usedBytes)} / ${formatBytes(sample.memory.totalBytes)}`
+                : t('shell.nodes.hosts.noMetric')}
             </span>
           </div>
-          <div className="nodes-metric__bar">
-            {memPercent !== null ? (
-              <div className={meterToneClass(memPercent)} style={{ width: `${memPercent}%` }} />
-            ) : null}
-          </div>
-          <span className="nodes-metric__detail">
-            {sample?.memory
-              ? `${formatBytes(sample.memory.usedBytes)} / ${formatBytes(sample.memory.totalBytes)}`
-              : t('shell.nodes.hosts.noMetric')}
-          </span>
-        </div>
+        ) : null}
 
-        <div className="nodes-metric nodes-clean-metric">
-          <div className="nodes-metric__head">
-            <span className="nodes-metric__label">{t('shell.nodes.hosts.metricDisk')}</span>
-            <span className="nodes-metric__value">
-              {diskPercent === null ? t('shell.nodes.hosts.noMetric') : `${diskPercent}%`}
+        {metrics.disk ? (
+          <div className="nodes-metric nodes-clean-metric" data-metric-tile="disk">
+            <div className="nodes-metric__head">
+              <span className="nodes-metric__label">{t('shell.nodes.hosts.metricDisk')}</span>
+              <span className="nodes-metric__value">
+                {diskPercent === null ? t('shell.nodes.hosts.noMetric') : `${diskPercent}%`}
+              </span>
+            </div>
+            <div className="nodes-metric__bar">
+              {diskPercent !== null ? (
+                <div className={meterToneClass(diskPercent)} style={{ width: `${diskPercent}%` }} />
+              ) : null}
+            </div>
+            <span className="nodes-metric__detail">
+              {sample?.disk
+                ? `${formatBytes(sample.disk.usedBytes)} / ${formatBytes(sample.disk.totalBytes)}`
+                : t('shell.nodes.hosts.noMetric')}
             </span>
           </div>
-          <div className="nodes-metric__bar">
-            {diskPercent !== null ? (
-              <div className={meterToneClass(diskPercent)} style={{ width: `${diskPercent}%` }} />
-            ) : null}
+        ) : null}
+
+        {showNetwork ? (
+          <div className="nodes-metric nodes-clean-metric" data-metric-tile="network">
+            <div className="nodes-metric__head">
+              <span className="nodes-metric__label">{t('shell.nodes.hosts.metricNetwork')}</span>
+              <span className="nodes-metric__value nodes-clean-net-value" title={netValueLabel}>
+                {netValueLabel}
+              </span>
+            </div>
+            <span className="nodes-metric__detail nodes-metric__detail--wrap" title={netDetailLabel}>
+              {netDetailLabel}
+            </span>
           </div>
-          <span className="nodes-metric__detail">
-            {sample?.disk
-              ? `${formatBytes(sample.disk.usedBytes)} / ${formatBytes(sample.disk.totalBytes)}`
-              : t('shell.nodes.hosts.noMetric')}
-          </span>
-        </div>
+        ) : null}
+
+        {metrics.swapUptime ? (
+          <div className="nodes-metric nodes-clean-metric" data-metric-tile="swap-uptime">
+            <div className="nodes-metric__head">
+              <span className="nodes-metric__label">{t('shell.nodes.hosts.metricSwap')}</span>
+              <span className="nodes-metric__value">
+                {swapPercent === null ? t('shell.nodes.hosts.noMetric') : `${swapPercent}%`}
+              </span>
+            </div>
+            <span className="nodes-metric__detail">
+              {sample?.uptimeSec != null
+                ? t('shell.nodes.hosts.uptimeLabel', { value: formatUptimeDuration(sample.uptimeSec, t) })
+                : sample?.swap
+                  ? `${formatBytes(sample.swap.usedBytes)} / ${formatBytes(sample.swap.totalBytes)}`
+                  : t('shell.nodes.hosts.noMetric')}
+            </span>
+          </div>
+        ) : null}
       </div>
 
       <footer className="nodes-clean-foot">
