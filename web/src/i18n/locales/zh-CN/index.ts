@@ -11,6 +11,7 @@ import { onboarding } from './onboarding';
 import { rail } from './rail';
 import { sessionRelations } from './sessionRelations';
 import { settings } from './settings';
+import { settingsExtras } from './settingsExtras';
 import { shell } from './shell';
 import { swarm } from './swarm';
 import { usage } from './usage';
@@ -37,6 +38,7 @@ export const zhCN = {
   ...workspace,
   ...wp11Sync,
   ...settings,
+  ...settingsExtras,
   ...mcpSkills,
 } as const;
 

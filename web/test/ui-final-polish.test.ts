@@ -279,6 +279,7 @@ test('the shipped UI keeps one Settings entry and no duplicate approval icon', a
         'Provider Accounts',
         'Projects',
         'Git & Worktrees',
+        'Device Storage',
         'MCP & Skills',
         'Appearance',
         'Shortcuts',

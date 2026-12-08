@@ -5,6 +5,7 @@ export type SettingsGroupId =
   | 'provider-accounts'
   | 'projects'
   | 'git-worktrees'
+  | 'storage'
   | 'mcp-skills'
   | 'general'
   | 'shortcuts'
@@ -49,6 +50,13 @@ export const SETTINGS_GROUPS: readonly SettingsGroupDefinition[] = [
     descKey: 'settings.groupDesc.gitWorktrees',
     meta: '2',
     sections: ['git-preferences', 'worktrees-manager'],
+  },
+  {
+    id: 'storage',
+    labelKey: 'settings.group.storage',
+    descKey: 'settings.groupDesc.storage',
+    meta: '1',
+    sections: ['device-storage'],
   },
   {
     id: 'mcp-skills',

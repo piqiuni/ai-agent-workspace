@@ -1,0 +1,175 @@
+/* Wave 20 Issue 210: Device Storage inspector and safe cleanup panel */
+.storage-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.storage-summary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+}
+
+.storage-summary-card span {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.storage-summary-card strong {
+  font-size: var(--fs-md);
+  color: var(--text);
+}
+
+.storage-summary-card--reclaim strong {
+  color: var(--warn-text);
+}
+
+.storage-bar {
+  display: flex;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background: var(--meter-track);
+  margin: 12px 0;
+  gap: 2px;
+}
+
+.storage-bar__seg {
+  height: 100%;
+  min-width: 4px;
+}
+
+.storage-bar__seg--codex { background: var(--accent); }
+.storage-bar__seg--agy { background: var(--accent-cyan); }
+.storage-bar__seg--claude { background: var(--warn); }
+.storage-bar__seg--paseo { background: var(--ok); }
+.storage-bar__seg--sovrel { background: var(--text-soft); }
+
+.storage-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.storage-toolbar select {
+  padding: 6px 9px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--surface-recessed);
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+
+.storage-agent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.storage-agent-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+}
+
+.storage-agent-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.storage-agent-card__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.storage-agent-card__path {
+  font-family: var(--mono-font);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.storage-agent-card__cats {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--line-subtle);
+  padding-top: 8px;
+}
+
+.storage-cat-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  font-size: var(--fs-xs);
+}
+
+.storage-cat-row__left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.storage-cat-row__right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.storage-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  font-size: var(--fs-xs);
+}
+
+.storage-badge--protected {
+  border-color: var(--ok-border);
+  background: var(--ok-surface);
+  color: var(--ok-text);
+}
+
+.storage-badge--cleanable {
+  border-color: var(--warn-border);
+  background: var(--warn-surface);
+  color: var(--warn-text);
+}
+
+.storage-cleanup-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--warn-border);
+  background: var(--warn-surface);
+}
