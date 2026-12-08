@@ -7,10 +7,14 @@ export type HostGpuTelemetryStatus = "available" | "none" | "unavailable";
 
 export interface HostGpuTelemetry {
   status?: HostGpuTelemetryStatus;
+  index?: number;
   name: string | null;
   percent: number | null;
   memoryUsedBytes: number | null;
   memoryTotalBytes: number | null;
+  temperatureC?: number | null;
+  powerWatts?: number | null;
+  powerLimitWatts?: number | null;
   source: HostGpuTelemetrySource;
 }
 
@@ -43,7 +47,7 @@ const VIRTUAL_DISPLAY_PATTERN =
   /virtual display|idd|oray|parsec|spacedesk|gameviewer|mumuplayer|microsoft basic display|remote display|citrix|vmware|rdpdd|usb mobile monitor|todesk|sunshine|cirrus logic|bochs|qxl|virtio|hyper-v video|aspeed/i;
 
 const NVIDIA_SMI_ARGS = [
-  "--query-gpu=name,utilization.gpu,memory.used,memory.total",
+  "--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit",
   "--format=csv,noheader,nounits",
 ];
 
@@ -69,6 +73,7 @@ interface NvidiaAvailabilityCacheEntry {
 
 interface LocalGpuSnapshotCacheEntry {
   value: HostGpuTelemetry | null;
+  list: HostGpuTelemetry[];
   sampledAt: number;
   expiresAt: number;
 }
@@ -134,6 +139,10 @@ export function resetLocalGpuCacheForTests(): void {
 
 export function peekLocalGpuSnapshot(): HostGpuTelemetry | null {
   return localGpuSnapshotCache?.value ?? null;
+}
+
+export function peekLocalGpuListSnapshot(): HostGpuTelemetry[] {
+  return localGpuSnapshotCache?.list ?? [];
 }
 
 export function localGpuRefreshPromiseForTests(): Promise<HostGpuTelemetry | null> | null {
@@ -307,18 +316,45 @@ export function parseRemoteGpuLines(
   return null;
 }
 
-export function parseNvidiaSmiOutput(stdout: string): HostGpuTelemetry | null {
+export function parseNvidiaSmiAllOutput(stdout: string): HostGpuTelemetry[] {
+  const gpus: HostGpuTelemetry[] = [];
   for (const rawLine of stdout.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
     const parts = line.split(",");
+    if (parts.length >= 6 && /^\d+$/.test(parts[0]!.trim())) {
+      const index = Number(parts[0]!.trim());
+      const name = parts[1]!.trim();
+      if (!name) continue;
+      const util = parseOptionalNonNegativeNumber(parts[2]);
+      const memUsedMiB = parseOptionalNonNegativeNumber(parts[3]);
+      const memTotalMiB = parseOptionalNonNegativeNumber(parts[4]);
+      const tempC = parseOptionalNonNegativeNumber(parts[5]);
+      const powerW = parts.length >= 7 ? parseOptionalNonNegativeNumber(parts[6]) : null;
+      const powerLimitW = parts.length >= 8 ? parseOptionalNonNegativeNumber(parts[7]) : null;
+      gpus.push({
+        index,
+        name,
+        percent: util !== null ? clampPercent(util) : null,
+        memoryUsedBytes: memUsedMiB !== null ? Math.round(memUsedMiB * MIB_BYTES) : null,
+        memoryTotalBytes:
+          memTotalMiB !== null && memTotalMiB > 0
+            ? Math.round(memTotalMiB * MIB_BYTES)
+            : null,
+        ...(tempC !== null ? { temperatureC: Math.round(tempC * 10) / 10 } : {}),
+        ...(powerW !== null ? { powerWatts: Math.round(powerW * 10) / 10 } : {}),
+        ...(powerLimitW !== null ? { powerLimitWatts: Math.round(powerLimitW * 10) / 10 } : {}),
+        source: "nvidia-smi",
+      });
+      continue;
+    }
     if (parts.length < 4) continue;
     const name = parts[0]!.trim();
     if (!name) continue;
     const util = parseOptionalNonNegativeNumber(parts[1]);
     const memUsedMiB = parseOptionalNonNegativeNumber(parts[2]);
     const memTotalMiB = parseOptionalNonNegativeNumber(parts[3]);
-    return {
+    gpus.push({
       name,
       percent: util !== null ? clampPercent(util) : null,
       memoryUsedBytes: memUsedMiB !== null ? Math.round(memUsedMiB * MIB_BYTES) : null,
@@ -327,9 +363,30 @@ export function parseNvidiaSmiOutput(stdout: string): HostGpuTelemetry | null {
           ? Math.round(memTotalMiB * MIB_BYTES)
           : null,
       source: "nvidia-smi",
-    };
+    });
   }
-  return null;
+  return gpus;
+}
+
+export function parseNvidiaSmiOutput(stdout: string): HostGpuTelemetry | null {
+  return parseNvidiaSmiAllOutput(stdout)[0] ?? null;
+}
+
+export function parseRemoteGpuList(
+  values: ReadonlyMap<string, string>,
+  gpuItems: readonly string[] = [],
+): HostGpuTelemetry[] {
+  if (gpuItems.length > 0) {
+    const parsed = parseNvidiaSmiAllOutput(gpuItems.join("\n"));
+    if (parsed.length > 0) return parsed;
+  }
+  const gpuNvidia = values.get("gpu_nvidia");
+  if (gpuNvidia) {
+    const parsed = parseNvidiaSmiAllOutput(gpuNvidia);
+    if (parsed.length > 0) return parsed;
+  }
+  const single = parseRemoteGpuLines(values);
+  return single && single.status !== "none" ? [single] : [];
 }
 
 interface RawVideoController {
@@ -404,14 +461,14 @@ export function parseWindowsGpuUtilization(stdout: string): number | null {
   return clampPercent(sum);
 }
 
-export async function sampleLocalGpu(
+export async function sampleLocalGpuList(
   options: {
     platform?: NodeJS.Platform;
     runner?: BoundedCommandRunner;
     now?: number;
     useCache?: boolean;
   } = {},
-): Promise<HostGpuTelemetry | null> {
+): Promise<HostGpuTelemetry[]> {
   const platform = options.platform ?? process.platform;
   const runner = options.runner ?? runBoundedCommand;
   const now = options.now ?? Date.now();
@@ -426,8 +483,8 @@ export async function sampleLocalGpu(
   if (!skipNvidia) {
     const nvidia = await runner("nvidia-smi", NVIDIA_SMI_ARGS, GPU_PROBE_TIMEOUT_MS);
     if (nvidia.ok) {
-      const parsed = parseNvidiaSmiOutput(nvidia.stdout);
-      if (parsed) {
+      const parsed = parseNvidiaSmiAllOutput(nvidia.stdout);
+      if (parsed.length > 0) {
         if (useCache) {
           nvidiaAvailabilityCache = {
             available: true,
@@ -445,7 +502,7 @@ export async function sampleLocalGpu(
     }
   }
 
-  if (platform !== "win32") return null;
+  if (platform !== "win32") return [];
 
   const hasFreshHardware =
     useCache
@@ -454,20 +511,20 @@ export async function sampleLocalGpu(
 
   if (hasFreshHardware) {
     const controller = windowsHardwareCache!.controller;
-    if (!controller) return null;
+    if (!controller) return [];
     const utilResult = await runner(
       "typeperf",
       [WINDOWS_TYPEPERF_GPU_COUNTER, "-sc", "1"],
       WIN_GPU_UTIL_TIMEOUT_MS,
     );
     const percent = utilResult.ok ? parseWindowsGpuUtilization(utilResult.stdout) : null;
-    return {
+    return [{
       name: controller.name,
       percent,
       memoryUsedBytes: null,
       memoryTotalBytes: controller.memoryTotalBytes,
       source: "windows-wmi",
-    };
+    }];
   }
 
   const [wmiResult, utilResult] = await Promise.all([
@@ -490,15 +547,27 @@ export async function sampleLocalGpu(
       expiresAt: now + WINDOWS_GPU_HARDWARE_TTL_MS,
     };
   }
-  if (!controller) return null;
+  if (!controller) return [];
   const percent = utilResult.ok ? parseWindowsGpuUtilization(utilResult.stdout) : null;
-  return {
+  return [{
     name: controller.name,
     percent,
     memoryUsedBytes: null,
     memoryTotalBytes: controller.memoryTotalBytes,
     source: "windows-wmi",
-  };
+  }];
+}
+
+export async function sampleLocalGpu(
+  options: {
+    platform?: NodeJS.Platform;
+    runner?: BoundedCommandRunner;
+    now?: number;
+    useCache?: boolean;
+  } = {},
+): Promise<HostGpuTelemetry | null> {
+  const list = await sampleLocalGpuList(options);
+  return list[0] ?? null;
 }
 
 /**
@@ -512,7 +581,7 @@ export function readLocalGpuSnapshotWithRefresh(
     platform?: NodeJS.Platform;
     runner?: BoundedCommandRunner;
     forceRefresh?: boolean;
-    onRefreshed?: (gpu: HostGpuTelemetry | null) => void;
+    onRefreshed?: (gpu: HostGpuTelemetry | null, gpus: HostGpuTelemetry[]) => void;
   } = {},
 ): HostGpuTelemetry | null {
   const now = options.now ?? Date.now();
@@ -520,20 +589,22 @@ export function readLocalGpuSnapshotWithRefresh(
   const isStale = !cached || cached.expiresAt <= now;
 
   if ((options.forceRefresh || isStale) && !localGpuRefreshInFlight) {
-    const task = sampleLocalGpu({
+    const task = sampleLocalGpuList({
       platform: options.platform,
       runner: options.runner,
       now,
       useCache: true,
     })
-      .then((value) => {
+      .then((list) => {
+        const value = list[0] ?? null;
         const finishedAt = Math.max(now, Date.now());
         localGpuSnapshotCache = {
           value,
+          list,
           sampledAt: finishedAt,
           expiresAt: finishedAt + LOCAL_GPU_SNAPSHOT_TTL_MS,
         };
-        options.onRefreshed?.(value);
+        options.onRefreshed?.(value, list);
         return value;
       })
       .catch(() => cached?.value ?? null)

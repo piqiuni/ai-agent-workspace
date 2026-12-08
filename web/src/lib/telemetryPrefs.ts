@@ -8,13 +8,50 @@ export const TELEMETRY_INTERVAL_OPTIONS: readonly TelemetryIntervalSec[] = [
 ];
 export const TELEMETRY_DEFAULT_INTERVAL_SEC: TelemetryIntervalSec = 15;
 
+export interface TelemetryVisibleMetrics {
+  cpu: boolean;
+  memory: boolean;
+  disk: boolean;
+  gpuPerCard: boolean;
+  gpuTempPower: boolean;
+  networkTraffic: boolean;
+  networkBandwidth: boolean;
+  swapUptime: boolean;
+}
+
+export type TelemetryMetricKey = keyof TelemetryVisibleMetrics;
+
+export const TELEMETRY_METRIC_KEYS: readonly TelemetryMetricKey[] = [
+  'cpu',
+  'memory',
+  'disk',
+  'gpuPerCard',
+  'gpuTempPower',
+  'networkTraffic',
+  'networkBandwidth',
+  'swapUptime',
+];
+
+export const TELEMETRY_DEFAULT_METRICS: TelemetryVisibleMetrics = {
+  cpu: true,
+  memory: true,
+  disk: true,
+  gpuPerCard: true,
+  gpuTempPower: true,
+  networkTraffic: true,
+  networkBandwidth: true,
+  swapUptime: false,
+};
+
 export interface TelemetryPrefs {
   intervalSec: TelemetryIntervalSec;
   paused: boolean;
+  metrics: TelemetryVisibleMetrics;
 }
 
 const INTERVAL_STORAGE_KEY = 'sovrel.telemetry.intervalSec';
 const PAUSED_STORAGE_KEY = 'sovrel.telemetry.paused';
+const METRICS_STORAGE_KEY = 'sovrel.telemetry.metrics';
 const CHANGE_EVENT = 'sovrel:telemetry-prefs-changed';
 const memoryFallback = new Map<string, string>();
 
@@ -52,17 +89,43 @@ function normalizeIntervalSec(raw: unknown): TelemetryIntervalSec {
   return TELEMETRY_DEFAULT_INTERVAL_SEC;
 }
 
+function normalizeMetrics(raw: unknown): TelemetryVisibleMetrics {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...TELEMETRY_DEFAULT_METRICS };
+  }
+  const obj = raw as Record<string, unknown>;
+  const out = { ...TELEMETRY_DEFAULT_METRICS };
+  for (const key of TELEMETRY_METRIC_KEYS) {
+    if (typeof obj[key] === 'boolean') out[key] = obj[key];
+  }
+  return out;
+}
+
 export function loadTelemetryPrefs(): TelemetryPrefs {
   const rawInterval = readStorage(INTERVAL_STORAGE_KEY);
   const rawPaused = readStorage(PAUSED_STORAGE_KEY);
+  const rawMetrics = readStorage(METRICS_STORAGE_KEY);
+  let parsedMetrics: unknown = null;
+  if (rawMetrics) {
+    try {
+      parsedMetrics = JSON.parse(rawMetrics);
+    } catch {
+      parsedMetrics = null;
+    }
+  }
   return {
     intervalSec:
       rawInterval === null ? TELEMETRY_DEFAULT_INTERVAL_SEC : normalizeIntervalSec(rawInterval),
     paused: rawPaused === '1' || rawPaused === 'true',
+    metrics: normalizeMetrics(parsedMetrics),
   };
 }
 
-export function saveTelemetryPrefs(patch: Partial<TelemetryPrefs>): TelemetryPrefs {
+export function saveTelemetryPrefs(
+  patch: Partial<Omit<TelemetryPrefs, 'metrics'>> & {
+    metrics?: Partial<TelemetryVisibleMetrics>;
+  },
+): TelemetryPrefs {
   const current = loadTelemetryPrefs();
   const next: TelemetryPrefs = {
     intervalSec:
@@ -70,9 +133,13 @@ export function saveTelemetryPrefs(patch: Partial<TelemetryPrefs>): TelemetryPre
         ? normalizeIntervalSec(patch.intervalSec)
         : current.intervalSec,
     paused: patch.paused !== undefined ? Boolean(patch.paused) : current.paused,
+    metrics: patch.metrics
+      ? normalizeMetrics({ ...current.metrics, ...patch.metrics })
+      : current.metrics,
   };
   writeStorage(INTERVAL_STORAGE_KEY, String(next.intervalSec));
   writeStorage(PAUSED_STORAGE_KEY, next.paused ? '1' : '0');
+  writeStorage(METRICS_STORAGE_KEY, JSON.stringify(next.metrics));
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent<TelemetryPrefs>(CHANGE_EVENT, { detail: next }));
   }
@@ -128,5 +195,15 @@ export function useTelemetryPrefs() {
       setPrefs(saveTelemetryPrefs({ intervalSec })),
     setPaused: (paused: boolean) => setPrefs(saveTelemetryPrefs({ paused })),
     togglePaused: () => setPrefs(saveTelemetryPrefs({ paused: !loadTelemetryPrefs().paused })),
+    setMetrics: (metrics: Partial<TelemetryVisibleMetrics>) =>
+      setPrefs(saveTelemetryPrefs({ metrics })),
+    toggleMetric: (key: TelemetryMetricKey) => {
+      const current = loadTelemetryPrefs();
+      return setPrefs(
+        saveTelemetryPrefs({
+          metrics: { ...current.metrics, [key]: !current.metrics[key] },
+        }),
+      );
+    },
   };
 }
