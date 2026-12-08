@@ -2,6 +2,7 @@ import { useSyncExternalStore, type ReactNode } from 'react';
 import {
   BarChart3,
   CalendarClock,
+  ClipboardList,
   FolderKanban,
   MessageSquare,
   Puzzle,
@@ -21,6 +22,7 @@ export type ChatLayoutMode = 'native' | 'workspace';
 export type BuiltInActivityId =
   | 'sessions'
   | 'workspaces'
+  | 'plan'
   | 'orchestrate'
   | 'nodes'
   | 'extensions'
@@ -30,6 +32,7 @@ export type BuiltInActivityId =
 export const BUILT_IN_ACTIVITY_IDS: readonly BuiltInActivityId[] = Object.freeze([
   'sessions',
   'workspaces',
+  'plan',
   'orchestrate',
   'nodes',
   'extensions',
@@ -89,6 +92,15 @@ export const BUILT_IN_ACTIVITIES: readonly ActivityRegistration[] = Object.freez
     descriptionKey: 'shell.activity.workspacesDesc',
     builtIn: true,
     keepAlive: true,
+  },
+  {
+    id: 'plan',
+    icon: ClipboardList,
+    order: 18,
+    labelKey: 'shell.activity.plan',
+    shortLabelKey: 'shell.activity.planShort',
+    descriptionKey: 'shell.activity.planDesc',
+    builtIn: true,
   },
   {
     id: 'orchestrate',

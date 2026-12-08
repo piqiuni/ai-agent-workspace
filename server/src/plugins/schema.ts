@@ -56,7 +56,14 @@ export const PLUGIN_STATUS_WIDGET_SOURCES = [
 ] as const;
 
 export const RESERVED_PLUGIN_IDS = new Set<string>([
-  "sessions", "orchestrate", "nodes", "extensions", "usage",
+  "sessions",
+  "workspaces",
+  "plan",
+  "orchestrate",
+  "nodes",
+  "extensions",
+  "usage",
+  "schedules",
 ]);
 
 export const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9-_]{1,47}$/;

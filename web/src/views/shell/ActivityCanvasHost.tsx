@@ -1,4 +1,4 @@
-import type { Host, PluginWorkflowPreset, ServiceInfo, User } from '../../lib/api';
+import type { Host, LogicalProject, PluginWorkflowPreset, ServiceInfo, User } from '../../lib/api';
 import { LazyPanel } from '../../components/LazyPanel';
 import { useT } from '../../i18n/store';
 import type { ConsoleDialogsController } from '../console/useConsoleDialogs';
@@ -11,6 +11,7 @@ export interface ActivityCanvasHostProps {
   dialogs: ConsoleDialogsController;
   user: User;
   hosts: Host[];
+  logicalProjects?: LogicalProject[];
   services: ServiceInfo[];
   onSelectActivity: (id: ActivityId) => void;
   onOpenSession: (hostId: string, sessionId: string) => void;
@@ -33,6 +34,7 @@ export function ActivityCanvasHost({
   dialogs,
   user,
   hosts,
+  logicalProjects = [],
   services,
   onSelectActivity,
   onOpenSession,
@@ -44,6 +46,28 @@ export function ActivityCanvasHost({
   onOpenServiceTab,
 }: ActivityCanvasHostProps) {
   const { t } = useT();
+
+  if (activeActivity === 'plan') {
+    return (
+      <LazyPanel
+        cacheKey="canvas:plan"
+        label={t('shell.activity.plan')}
+        load={() =>
+          import('../plan/PlanView').then((module) => ({
+            default: module.PlanView,
+          }))
+        }
+        render={(PlanView) => (
+          <PlanView
+            hosts={hosts}
+            logicalProjects={logicalProjects}
+            onSelectActivity={onSelectActivity}
+            onOpenSession={onOpenSession}
+          />
+        )}
+      />
+    );
+  }
 
   if (activeActivity === 'orchestrate') {
     return (

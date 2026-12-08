@@ -100,11 +100,12 @@ test('ActivityBar renders Alt+1..4 tooltips, aria-keyshortcuts, and preserves fo
   assert.match(enHtml, /data-activity-id="sessions"[^>]*data-shortcut="Alt\+1"/);
   assert.match(enHtml, /aria-keyshortcuts="Alt\+1"[^>]*title="Sessions \(Alt\+1\)"/);
   assert.match(enHtml, /data-activity-id="workspaces"[^>]*data-shortcut="Alt\+2"/);
+  assert.match(enHtml, /data-activity-id="plan"[^>]*data-shortcut="Alt\+3"/);
   assert.match(enHtml, /data-activity-id="orchestrate"[^>]*aria-current="page"/);
   assert.match(
     enHtml,
     new RegExp(
-      `aria-keyshortcuts="Alt\\+3"[^>]*title="${orchestrateHtml.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(Alt\\+3\\)"`,
+      `aria-keyshortcuts="Alt\\+4"[^>]*title="${orchestrateHtml.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(Alt\\+4\\)"`,
     ),
   );
   assert.match(enHtml, /aria-keyshortcuts="Alt\+4"/);

@@ -70,7 +70,17 @@ import type {
   PluginValidationIssue,
   CollabTimelineEntry,
   CollabTimelineResponse,
+  OwnerFileConflict,
+  PhaseSummary,
+  PmBootstrapFileEntry,
+  PmBootstrapResult,
+  PmCapabilities,
+  PmDocEntry,
+  PmMode,
+  PmStartWorkResult,
   ProfileV1,
+  ProjectPmConfig,
+  ProjectPmConfigPatch,
   ProviderCapabilityDescriptor,
   QuickWindowHistoryItem,
   QuickWindowMode,
@@ -150,6 +160,7 @@ import { mcpSkillsApi } from '../src/lib/api/mcpSkills';
 import { mediaApi } from '../src/lib/api/media';
 import { memoryApi } from '../src/lib/api/memory';
 import { pluginsApi } from '../src/lib/api/plugins';
+import { pmApi } from '../src/lib/api/pm';
 import { profilesApi } from '../src/lib/api/profiles';
 import { projectsApi } from '../src/lib/api/projects';
 import { providerAccountsApi } from '../src/lib/api/providerAccounts';
@@ -229,6 +240,9 @@ const EXPECTED_METHODS = [
   'schedules', 'createSchedule', 'updateSchedule', 'deleteSchedule', 'runScheduleNow', 'scheduleRuns', 'codexAutomations', 'importCodexAutomations',
   'quickWindowSettings', 'updateQuickWindowSettings', 'createQuickWindowSession',
   'quickWindowHistory', 'promoteQuickWindowHistory', 'deleteQuickWindowHistory', 'pruneQuickWindowHistory',
+  'pmConfig', 'updatePmConfig', 'pmCapabilities', 'pmBoard', 'pmPhases', 'pmDocs', 'pmDocContent',
+  'createPmItem', 'getPmItem', 'updatePmItem', 'appendPmComment', 'pmWaveCheck', 'pmBootstrap',
+  'pmSyncSkills', 'pmPrepareIntake', 'pmStartWork',
 ];
 
 const MODULES = {
@@ -244,6 +258,7 @@ const MODULES = {
   media: mediaApi,
   memory: memoryApi,
   plugins: pluginsApi,
+  pm: pmApi,
   profiles: profilesApi,
   projects: projectsApi,
   providerAccounts: providerAccountsApi,
@@ -330,6 +345,16 @@ test('barrel still exports the domain types', () => {
     PluginsDiscoveryResponse,
     PluginValidateResponse,
     PluginValidationIssue,
+    PmMode,
+    PmBootstrapFileEntry,
+    PmBootstrapResult,
+    PmCapabilities,
+    PmDocEntry,
+    PmStartWorkResult,
+    PhaseSummary,
+    ProjectPmConfig,
+    ProjectPmConfigPatch,
+    OwnerFileConflict,
     CollabTimelineEntry,
     CollabTimelineResponse,
     ProfileV1,

@@ -199,6 +199,7 @@ test('ActivityBar, ActivityShell, GlobalTopBar, and CommandPalette route workspa
   assert.deepEqual([...BUILT_IN_ACTIVITY_IDS], [
     'sessions',
     'workspaces',
+    'plan',
     'orchestrate',
     'nodes',
     'extensions',
@@ -228,8 +229,8 @@ test('ActivityBar, ActivityShell, GlobalTopBar, and CommandPalette route workspa
     barHtml,
     /data-activity-id="workspaces"[^>]*data-shortcut="Alt\+2"[^>]*aria-label="工作区对话"[^>]*aria-current="page"/,
   );
-  assert.match(barHtml, /data-activity-id="orchestrate"[^>]*data-shortcut="Alt\+3"/);
-  assert.match(barHtml, /data-activity-id="usage"[^>]*data-shortcut="Alt\+6"/);
+  assert.match(barHtml, /data-activity-id="orchestrate"[^>]*data-shortcut="Alt\+4"/);
+  assert.match(barHtml, /data-activity-id="usage"[^>]*data-shortcut="Alt\+7"/);
 
   const shellHtml = renderToStaticMarkup(
     createElement(ActivityShell, {
