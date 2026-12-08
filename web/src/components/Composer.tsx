@@ -135,9 +135,11 @@ export function Composer({
   });
 
   const pickers = useComposerPickers({
-    hostId, sessionId, isAgy: targetIsAgy, capability, text, persistText,
+    hostId, sessionId, isAgy: targetIsAgy, provider: targetProvider, cwd, capability, text, persistText,
     onCloseMenus: menus.closeMenu, t,
   });
+
+  const hideNativeHandoff = pickers.suppressNativeHandoff(text);
 
   const voice = useComposerVoicePtt({
     disabled,
@@ -249,7 +251,7 @@ export function Composer({
   const queue = () => {
     if (!text.trim() || disabled) return;
     if (citationSendError) { setError(citationSendError); return; }
-    if (slashBlockReason && isNativeSlashCommandCandidate(text)) { setError(slashBlockReason); return; }
+    if (slashBlockReason && isNativeSlashCommandCandidate(text) && !pickers.suppressSlashBlock(text)) { setError(slashBlockReason); return; }
     storePending([
       ...pending,
       {
@@ -264,7 +266,7 @@ export function Composer({
   const send = async () => {
     if (disabled || !text.trim() || busy) return;
     if (citationSendError) { setError(citationSendError); return; }
-    if (slashBlockReason && isNativeSlashCommandCandidate(text)) { setError(slashBlockReason); return; }
+    if (slashBlockReason && isNativeSlashCommandCandidate(text) && !pickers.suppressSlashBlock(text)) { setError(slashBlockReason); return; }
     if (running && !isCrossAgentHandoff) {
       if (isAgy || isClaude) {
         setError(t('composer.error.turnRunningInterruptHint'));
@@ -314,7 +316,7 @@ export function Composer({
   const steer = async (message: PendingMessage) => {
     if (disabled || !hostId || !sessionId || busy) return;
     if (citationSendError) { setError(citationSendError); return; }
-    if (slashBlockReason && isNativeSlashCommandCandidate(message.text)) { setError(slashBlockReason); return; }
+    if (slashBlockReason && isNativeSlashCommandCandidate(message.text) && !pickers.suppressSlashBlock(message.text)) { setError(slashBlockReason); return; }
     setBusy(true);
     setError('');
     try {
@@ -470,9 +472,9 @@ export function Composer({
         <div className="composer-capability-warning">{sendBlockReason}</div>
       ) : null}
 
-      {slashWarning ? <div className="composer-capability-warning">{slashWarning}</div> : null}
+      {slashWarning && !hideNativeHandoff ? <div className="composer-capability-warning">{slashWarning}</div> : null}
 
-      {hasSession ? (
+      {hasSession && !hideNativeHandoff ? (
         <ComposerInputHandoff
           descriptor={capability}
           draft={text}

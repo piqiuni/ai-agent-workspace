@@ -1,0 +1,228 @@
+import * as React from 'react';
+import { AtSign, FileCode2, Link2, Server, Sparkles } from 'lucide-react';
+import type {
+  DiscoveredMcpEntry,
+  DiscoveredSkillEntry,
+  FileHit,
+  MentionHit,
+} from '../../lib/api';
+import { mentionProviderLabel } from '../../lib/mentions';
+import { useT } from '../../i18n/store';
+import type { MessageKey } from '../../i18n/types';
+import { Spinner } from '../ui';
+
+export type UnifiedMentionTab = 'all' | 'files' | 'skills' | 'mcp' | 'sessions';
+
+export interface MentionTriggerMatch {
+  start: number;
+  end: number;
+  query: string;
+}
+
+export type UnifiedMentionEntry =
+  | { kind: 'file'; key: string; label: string; detail: string; hit: FileHit }
+  | { kind: 'skill'; key: string; label: string; detail: string; skill: DiscoveredSkillEntry }
+  | { kind: 'mcp'; key: string; label: string; detail: string; server: DiscoveredMcpEntry }
+  | { kind: 'session'; key: string; label: string; detail: string; hit: MentionHit };
+
+export const MENTION_TABS: ReadonlyArray<{ id: UnifiedMentionTab; labelKey: MessageKey }> = [
+  { id: 'all', labelKey: 'composer.mentionPalette.tab.all' },
+  { id: 'files', labelKey: 'composer.mentionPalette.tab.files' },
+  { id: 'skills', labelKey: 'composer.mentionPalette.tab.skills' },
+  { id: 'mcp', labelKey: 'composer.mentionPalette.tab.mcp' },
+  { id: 'sessions', labelKey: 'composer.mentionPalette.tab.sessions' },
+];
+
+export function detectMentionTrigger(value: string, caret: number): MentionTriggerMatch | null {
+  const clamped = Math.max(0, Math.min(caret, value.length));
+  const before = value.slice(0, clamped);
+  const match = /(?:^|\s)@([^\s@]*)$/.exec(before);
+  if (!match) return null;
+  const query = match[1] ?? '';
+  const start = clamped - query.length - 1;
+  return { start, end: clamped, query };
+}
+
+export function extractMentionTokens(draft: string): string[] {
+  const tokens: string[] = [];
+  const regex = /(?:^|\s)(@[^\s@]+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(draft)) !== null) {
+    if (match[1]) tokens.push(match[1]);
+  }
+  return tokens;
+}
+
+export function areMentionsManagedByPalette(
+  draft: string,
+  insertedTokens: ReadonlySet<string>,
+): boolean {
+  const tokens = extractMentionTokens(draft);
+  if (tokens.length === 0) return false;
+  return tokens.every(
+    (token) =>
+      token.startsWith('@skill:') ||
+      token.startsWith('@mcp:') ||
+      insertedTokens.has(token),
+  );
+}
+
+export function buildUnifiedMentionEntries({
+  tab,
+  query,
+  files,
+  skills,
+  mcpServers,
+  sessions,
+}: {
+  tab: UnifiedMentionTab;
+  query: string;
+  files: readonly FileHit[];
+  skills: readonly DiscoveredSkillEntry[];
+  mcpServers: readonly DiscoveredMcpEntry[];
+  sessions: readonly MentionHit[];
+}): UnifiedMentionEntry[] {
+  const q = query.trim().toLowerCase();
+  const matches = (value: string) => !q || value.toLowerCase().includes(q);
+  const items: UnifiedMentionEntry[] = [];
+
+  if (tab === 'all' || tab === 'files') {
+    const fileCap = tab === 'all' ? 8 : 20;
+    for (const hit of files.slice(0, fileCap)) {
+      items.push({
+        kind: 'file',
+        key: `file:${hit.root}:${hit.path}`,
+        label: hit.name,
+        detail: hit.path,
+        hit,
+      });
+    }
+  }
+
+  if (tab === 'all' || tab === 'skills') {
+    const skillCap = tab === 'all' ? 6 : 20;
+    for (const skill of skills) {
+      if (!matches(`${skill.id} ${skill.name} ${skill.description}`)) continue;
+      items.push({
+        kind: 'skill',
+        key: `skill:${skill.scope}:${skill.id}`,
+        label: `@skill:${skill.id}`,
+        detail: skill.description || skill.name,
+        skill,
+      });
+      if (items.filter((i) => i.kind === 'skill').length >= skillCap) break;
+    }
+  }
+
+  if (tab === 'all' || tab === 'mcp') {
+    const mcpCap = tab === 'all' ? 6 : 20;
+    for (const server of mcpServers) {
+      if (!server.enabled) continue;
+      if (!matches(`${server.name} ${server.source} ${server.transport}`)) continue;
+      items.push({
+        kind: 'mcp',
+        key: `mcp:${server.source}:${server.name}`,
+        label: `@mcp:${server.name}`,
+        detail: `${server.transport} · ${server.source}`,
+        server,
+      });
+      if (items.filter((i) => i.kind === 'mcp').length >= mcpCap) break;
+    }
+  }
+
+  if (tab === 'all' || tab === 'sessions') {
+    const sessCap = tab === 'all' ? 5 : 20;
+    for (const hit of sessions) {
+      const title = hit.title || hit.nativeId;
+      if (!matches(`${title} ${hit.provider} ${hit.hostName ?? ''}`)) continue;
+      items.push({
+        kind: 'session',
+        key: `session:${hit.identityKey}`,
+        label: title,
+        detail: `${mentionProviderLabel(hit.provider)} · ${hit.hostName ?? hit.hostId}`,
+        hit,
+      });
+      if (items.filter((i) => i.kind === 'session').length >= sessCap) break;
+    }
+  }
+
+  return items;
+}
+
+export interface ComposerUnifiedMentionPaletteProps {
+  tab: UnifiedMentionTab;
+  items: readonly UnifiedMentionEntry[];
+  activeIndex: number;
+  loading?: boolean;
+  onSelectTab: (tab: UnifiedMentionTab) => void;
+  onChoose: (entry: UnifiedMentionEntry) => void;
+}
+
+export function ComposerUnifiedMentionPalette({
+  tab,
+  items,
+  activeIndex,
+  loading = false,
+  onSelectTab,
+  onChoose,
+}: ComposerUnifiedMentionPaletteProps) {
+  const { t } = useT();
+
+  return (
+    <div
+      className="composer-picker composer-palette composer-palette--mentions"
+      id="composer-unified-mention-palette"
+      role="listbox"
+      aria-label={t('composer.mentionPalette.title')}
+    >
+      <div className="composer-picker-head">
+        <AtSign size={12} aria-hidden="true" />
+        <span>{t('composer.mentionPalette.title')}</span>
+        {loading ? <Spinner size={10} /> : null}
+      </div>
+      <div className="composer-mention-tabs" role="tablist">
+        {MENTION_TABS.map((entry) => (
+          <button
+            key={entry.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === entry.id}
+            className={`composer-mention-tab${tab === entry.id ? ' is-active' : ''}`}
+            onClick={() => onSelectTab(entry.id)}
+          >
+            {t(entry.labelKey)}
+          </button>
+        ))}
+      </div>
+      {items.length === 0 ? (
+        <div className="composer-picker-empty">
+          {loading ? t('composer.picker.searchingWorkspace') : t('composer.mentionPalette.empty')}
+        </div>
+      ) : (
+        items.map((entry, index) => (
+          <button
+            type="button"
+            key={entry.key}
+            role="option"
+            aria-selected={index === activeIndex}
+            className={`composer-picker-item${index === activeIndex ? ' is-active' : ''}`}
+            data-mention-kind={entry.kind}
+            onClick={() => onChoose(entry)}
+          >
+            {entry.kind === 'file' ? (
+              <FileCode2 size={12} aria-hidden="true" />
+            ) : entry.kind === 'skill' ? (
+              <Sparkles size={12} aria-hidden="true" />
+            ) : entry.kind === 'mcp' ? (
+              <Server size={12} aria-hidden="true" />
+            ) : (
+              <Link2 size={12} aria-hidden="true" />
+            )}
+            <span className="composer-picker-label">{entry.label}</span>
+            <span className="composer-picker-path">{entry.detail}</span>
+          </button>
+        ))
+      )}
+    </div>
+  );
+}

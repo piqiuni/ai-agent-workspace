@@ -34,6 +34,13 @@ export type {
   GitStatusResponse,
   GitWorktreeResponse,
 } from './api/git';
+export type {
+  DiscoveredMcpEntry,
+  DiscoveredSkillEntry,
+  HostSlashCommandsResponse,
+  SlashCommandItem,
+  SlashCommandSource,
+} from './api/providers';
 export type { HubClient, HubClientOptions } from './api/core';
 export type {
   CrossAgentHandoffInput,
