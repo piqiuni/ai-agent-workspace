@@ -14,6 +14,8 @@ import { beginOptimisticSend, dispatchSendActivity } from '../lib/optimisticSend
 import { OptimisticProgressBanner } from './composer/OptimisticSendCard';
 import { Spinner } from './ui';
 import { DraftComposerPopovers, DraftComposerToolbar, useDraftComposerExtras } from './composer/DraftComposerExtras';
+import { ComposerVoiceBanner, ComposerVoiceTrigger, useComposerVoicePtt } from './composer/ComposerVoicePtt';
+import { mergeVoiceTranscriptIntoDraft } from '../lib/voicePtt';
 import { DraftWorktreeOption, useDraftWorktree } from './DraftWorktreeOption';
 import { useT } from '../i18n/store';
 
@@ -99,7 +101,7 @@ export function DraftSessionView({
   onSessionCreated,
   onOpenTerminal,
 }: DraftSessionViewProps) {
-  const { t } = useT();
+  const { locale, t } = useT();
   const [claudeResumeMode] = useClaudeResumeMode(claudeResumeModeOverride);
   const [text, setText] = useState(draft.initialText);
   const [capabilities, setCapabilities] = useState<HostProviderCapability[]>([]);
@@ -146,6 +148,17 @@ export function DraftSessionView({
     setText,
     textareaRef,
     onError: setError,
+  });
+
+  const voice = useComposerVoicePtt({
+    disabled: sending || !selectedHost,
+    locale,
+    resetKey: draft.id,
+    optIn: true,
+    onCommitDraft: (transcript) => {
+      setText((prev) => mergeVoiceTranscriptIntoDraft(prev, transcript));
+      textareaRef.current?.focus();
+    },
   });
 
   const hostWorkspaces = useMemo(
@@ -587,6 +600,7 @@ export function DraftSessionView({
           ) : null}
           {sending ? <OptimisticProgressBanner phase="sending" startedAt={sendingStartedAt} /> : null}
           <DraftComposerPopovers extras={extras} provider={draft.provider} />
+          <ComposerVoiceBanner state={voice.state} visible={voice.enabled} onAbort={voice.abort} onDismissError={voice.dismissError} />
           <div className="composer draft-session__composer">
             <textarea
               ref={textareaRef}
@@ -606,6 +620,7 @@ export function DraftSessionView({
             />
             <div className="draft-session__composer-foot">
               <DraftComposerToolbar extras={extras} provider={draft.provider} disabled={sending || !selectedHost} />
+              <ComposerVoiceTrigger state={voice.state} disabled={sending || !selectedHost} visible={voice.enabled} onStart={voice.start} onStop={voice.stop} onAbort={voice.abort} />
               <span className="draft-session__composer-meta">
                 {selectedHost ? `${selectedHost.name}` : ''}
                 {displayCwd ? ` · ${basename(displayCwd)}` : ''}

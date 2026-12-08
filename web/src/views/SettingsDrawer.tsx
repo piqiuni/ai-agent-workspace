@@ -83,6 +83,7 @@ const SEARCH_ENTRIES: readonly {
   { group: 'general', labelKey: 'settings.general.typographyHeading', keywords: 'font size scale zoom ui typography' },
   { group: 'general', labelKey: 'settings.general.codeHeading', keywords: 'code mono font wrap tab line height' },
   { group: 'general', labelKey: 'settings.general.language', keywords: 'language locale zh en chinese english' },
+  { group: 'general', labelKey: 'settings.voice.heading', keywords: 'voice microphone speech stt whisper api cli local opt-in' },
   { group: 'shortcuts', labelKey: 'settings.group.shortcuts', keywords: 'shortcut keybinding hotkey keyboard ctrl alt f2 split terminal' },
   { group: 'account', labelKey: 'account.profile.heading', keywords: 'account profile password sign out user' },
   { group: 'account', labelKey: 'account.github.heading', keywords: 'github oauth device flow login link account' },

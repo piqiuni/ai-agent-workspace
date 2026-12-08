@@ -17,6 +17,12 @@ import {
   PromptTemplatesPopover,
   PromptTemplatesTrigger,
 } from '../components/composer/PromptTemplatesPopover';
+import {
+  ComposerVoiceBanner,
+  ComposerVoiceTrigger,
+  useComposerVoicePtt,
+} from '../components/composer/ComposerVoicePtt';
+import { mergeVoiceTranscriptIntoDraft } from '../lib/voicePtt';
 
 const PROVIDER_LABELS: Record<ProviderId, string> = {
   codex: 'Codex',
@@ -31,7 +37,7 @@ export function QuickComposeView({
   user: User;
   promptTemplates?: readonly ContributedPromptTemplate[];
 }) {
-  const { t } = useT();
+  const { locale, t } = useT();
   const ecosystem = usePluginEcosystem();
   const activeTemplates =
     promptTemplates ?? ecosystem.contributions.promptTemplates;
@@ -52,6 +58,17 @@ export function QuickComposeView({
   const searchRef = useRef<HTMLInputElement>(null);
   const initialFocusDone = useRef(false);
   const [focusMessageOnReady, setFocusMessageOnReady] = useState(false);
+
+  const voice = useComposerVoicePtt({
+    disabled: !selected || sending,
+    locale,
+    resetKey: selected?.identityKey ?? '',
+    optIn: true,
+    onCommitDraft: (transcript) => {
+      setMessage((current) => mergeVoiceTranscriptIntoDraft(current, transcript));
+      messageRef.current?.focus();
+    },
+  });
 
   useEffect(() => {
     let active = true;
@@ -311,8 +328,22 @@ export function QuickComposeView({
           />
         ) : null}
         {error ? <div className="quick-compose__error" role="alert">{error}</div> : null}
+        <ComposerVoiceBanner
+          state={voice.state}
+          visible={voice.enabled}
+          onAbort={voice.abort}
+          onDismissError={voice.dismissError}
+        />
         <div className="quick-compose__actions">
           <span>{selected ? hostById.get(selected.hostId ?? '')?.status ?? 'unknown' : ''}</span>
+          <ComposerVoiceTrigger
+            state={voice.state}
+            disabled={!selected || sending}
+            visible={voice.enabled}
+            onStart={voice.start}
+            onStop={voice.stop}
+            onAbort={voice.abort}
+          />
           <button
             className="button button--accent"
             type="button"

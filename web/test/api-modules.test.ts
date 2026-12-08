@@ -123,6 +123,12 @@ import type {
   VaultPreviewResponse,
   VaultRestoreReport,
   VaultRestoreRequest,
+  VoiceBackend,
+  VoiceCliProbeResult,
+  VoiceSettingsPublic,
+  VoiceSettingsUpdateRequest,
+  VoiceTranscribeRequest,
+  VoiceTranscribeResponse,
   Workspace,
 } from '../src/lib/api';
 import { authApi } from '../src/lib/api/auth';
@@ -150,6 +156,7 @@ import { taskWorkspacesApi } from '../src/lib/api/taskWorkspaces';
 import { terminalApi } from '../src/lib/api/terminal';
 import { usageApi } from '../src/lib/api/usage';
 import { vaultApi } from '../src/lib/api/vault';
+import { voiceApi } from '../src/lib/api/voice';
 import { workersApi } from '../src/lib/api/workers';
 
 const EXPECTED_METHODS = [
@@ -202,6 +209,7 @@ const EXPECTED_METHODS = [
   'usageSpeed', 'usageOverview', 'usageHosts', 'usageSessions', 'usageSessionDetail',
   'usageSync', 'usageSettings', 'updateUsageSettings', 'refreshUsagePricing',
   'exportVault', 'previewVaultRestore', 'restoreVault',
+  'voiceSettings', 'updateVoiceSettings', 'probeVoiceCli', 'transcribeVoice',
   'workers', 'worker', 'startWorker', 'workerLog', 'cancelWorker', 'reinjectWorkerSummary',
   'cleanupWorkerWorktree', 'workerDiff', 'createWorkerReview', 'workerReview',
   'confirmWorkerReview', 'abandonWorkerReview', 'createWorkerReviewCandidate',
@@ -239,6 +247,7 @@ const MODULES = {
   terminal: terminalApi,
   usage: usageApi,
   vault: vaultApi,
+  voice: voiceApi,
   workers: workersApi,
 };
 
@@ -389,6 +398,12 @@ test('barrel still exports the domain types', () => {
     DeviceStorageReport,
     StorageCleanupItemResult,
     DeviceStorageCleanupResponse,
+    VoiceBackend,
+    VoiceSettingsPublic,
+    VoiceSettingsUpdateRequest,
+    VoiceCliProbeResult,
+    VoiceTranscribeRequest,
+    VoiceTranscribeResponse,
   ];
   const surface: Surface | null = null;
   assert.equal(surface, null);

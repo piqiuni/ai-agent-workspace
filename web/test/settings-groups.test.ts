@@ -49,7 +49,7 @@ function settingsMarkup(initialGroup?: string): string {
 
 test('settings groups cover every section exactly once', () => {
   assert.equal(SETTINGS_GROUPS.length, 11);
-  assert.equal(SETTINGS_SECTION_IDS.length, 22);
+  assert.equal(SETTINGS_SECTION_IDS.length, 23);
   assert.equal(new Set(SETTINGS_SECTION_IDS).size, SETTINGS_SECTION_IDS.length);
   assert.equal(DEFAULT_SETTINGS_GROUP, 'hosts');
   assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'provider-accounts'));
