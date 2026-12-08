@@ -591,6 +591,7 @@ Provider 特有字段放进 `capabilities`，不要为每个 CLI 复制一套路
 - `docs/progress.md` 记录当前里程碑、进行中任务、已完成项、阻塞和下一步。
 - `docs/development-master-prompt.md` 是启动新开发会话时使用的完整提示词。
 - `docs/adr/` 记录影响架构或用户体验的后续决策；参考工具资料只提供实现线索，不构成需求。
+  - 原生项目管理（Markdown / GitHub `gh` CLI 双模、`plan` 一级域与工作区/Worktree 耦合）见 [ADR 0029](adr/0029-native-project-management-and-worktree-coupling.md)。
 
 ### 9.4 第一阶段不做什么
 
