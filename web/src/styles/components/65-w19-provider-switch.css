@@ -1,0 +1,112 @@
+/* Wave 19 (Issue 205): Inline multi-agent switch divider marker & unified
+   multi-segment transcript flow. Uses theme.css semantic variables exclusively
+   (zero literal colors, zero static color/background transitions). */
+
+.provider-switch-marker {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  margin: 14px 0 10px;
+}
+
+.provider-switch-marker__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.provider-switch-marker__line {
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--line-subtle);
+}
+
+.provider-switch-marker__pill {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.provider-switch-marker__pill:hover,
+.provider-switch-marker__pill:focus-visible {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+}
+
+.provider-switch-marker__arrow {
+  color: var(--muted);
+  flex: none;
+}
+
+.provider-switch-marker__meta {
+  color: var(--text-soft);
+  font-size: var(--fs-2xs);
+}
+
+.provider-switch-marker__time {
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.provider-switch-marker__chevron {
+  color: var(--muted);
+  flex: none;
+}
+
+.provider-switch-marker__jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-size: var(--fs-2xs);
+  cursor: pointer;
+  flex: none;
+}
+
+.provider-switch-marker__jump:hover,
+.provider-switch-marker__jump:focus-visible {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.provider-switch-marker__details {
+  align-self: center;
+  max-width: min(680px, 100%);
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.provider-switch-marker__cwd {
+  margin-top: 4px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+}
+
+.unified-handoff-segments {
+  display: flex;
+  flex-direction: column;
+}

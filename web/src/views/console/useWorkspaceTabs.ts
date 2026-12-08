@@ -65,6 +65,12 @@ export interface WorkspaceTabsController {
     firstSession?: { hostId: string; sessionId: string } | null,
   ) => void;
   openAgent: (hostId: string, sessionId: string, workspaceKey?: string | null) => void;
+  rebindAgent: (
+    hostId: string,
+    fromSessionId: string,
+    toSessionId: string,
+    workspaceKey?: string | null,
+  ) => void;
   openTerminal: (hostId: string, sessionId: string, workspaceKey?: string | null) => void;
   openService: (hostId: string, serviceId: string, workspaceKey?: string | null) => void;
   select: (id: string) => void;
@@ -277,6 +283,19 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
     dispatchStore({ type: 'openAgent', workspaceKey, hostId, sessionId });
   };
 
+  const rebindAgent = (
+    hostId: string,
+    fromSessionId: string,
+    toSessionId: string,
+    explicitWorkspaceKey?: string | null,
+  ) => {
+    const workspaceKey =
+      explicitWorkspaceKey ||
+      activeWorkspaceKey ||
+      resolveSessionWorkspaceKey(hostId, toSessionId);
+    dispatchStore({ type: 'rebindAgent', workspaceKey, hostId, fromSessionId, toSessionId });
+  };
+
   const openTerminal = (
     hostId: string,
     sessionId: string,
@@ -447,6 +466,7 @@ export function useWorkspaceTabs(options: UseWorkspaceTabsOptions): WorkspaceTab
     activeTab,
     selectWorkspace,
     openAgent,
+    rebindAgent,
     openTerminal,
     openService,
     select,

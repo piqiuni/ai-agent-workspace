@@ -5,7 +5,6 @@ import {
   api,
   ApiError,
   type CrossAgentHandoffResponse,
-  type HostProviderCapability,
   type MediaRef,
   type ProviderId,
 } from '../lib/api';
@@ -24,7 +23,7 @@ import { insertPromptTemplateIntoDraft, usePluginEcosystem, type ContributedProm
 import { mergeVoiceTranscriptIntoDraft } from '../lib/voicePtt';
 import { useT } from '../i18n/store';
 import { ComposerInputHandoff } from './ComposerInputHandoff';
-import { HandoffNoticeBanner, HandoffProviderSelector } from './HandoffProviderBar';
+import { HandoffNoticeBanner, HandoffProviderSelector, useHostProviderCapabilities } from './HandoffProviderBar';
 import { PromptTemplatesPopover, PromptTemplatesTrigger } from './composer/PromptTemplatesPopover';
 import { ComposerCodeBlockButton, useComposerMarkdownEditing } from './composer/ComposerMarkdownTools';
 import { ComposerMenuChips, ComposerMenus, useComposerMenus } from './composer/ComposerMenus';
@@ -77,8 +76,7 @@ export function Composer({
   useEffect(() => subscribeShortcutPrefs((next) => setSendKeyMode(next.sendKeyMode)), []);
   const ecosystem = usePluginEcosystem();
   const activeTemplates = promptTemplates ?? ecosystem.contributions.promptTemplates;
-  const [providerCapability, setProviderCapability] =
-    useState<HostProviderCapability | null>(null);
+  const capabilitiesByProvider = useHostProviderCapabilities(hostId, sessionId);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -87,14 +85,28 @@ export function Composer({
   const isAgy = currentProvider === 'agy';
   const isClaude = currentProvider === 'claude-code';
   const providerDisplayName = isAgy ? 'AGY' : isClaude ? 'Claude' : 'Codex';
-  const capability =
-    providerCapability?.hostId === hostId && providerCapability.provider === currentProvider
-      ? providerCapability
-      : null;
   const hasSession = !!hostId && !!sessionId;
-  const disabled = !hasSession || !composerSendAllowed(capability);
-  const canInterrupt = hasSession && composerInterruptAllowed(capability);
-  const sendBlockReason = composerSendBlockReason(capability, t);
+  const pendingKey = hostId && sessionId ? `codex.pending.${hostId}:${sessionId}` : '';
+  const providerSyncKey = `${hostId ?? ''}:${sessionId ?? ''}:${currentProvider}`;
+  const [handoffOverride, setHandoffOverride] = useState<{ key: string; provider: ProviderId } | null>(null);
+  const targetProvider: ProviderId =
+    handoffOverride?.key === providerSyncKey ? handoffOverride.provider : currentProvider;
+  const setTargetProvider = (next: ProviderId) =>
+    setHandoffOverride(next === currentProvider ? null : { key: providerSyncKey, provider: next });
+  const isCrossAgentHandoff = hasSession && targetProvider !== currentProvider;
+  const targetIsAgy = targetProvider === 'agy';
+  const currentCapability = hostId ? capabilitiesByProvider[`${hostId}:${currentProvider}`] ?? null : null;
+  const targetCapability = hostId ? capabilitiesByProvider[`${hostId}:${targetProvider}`] ?? null : null;
+  const capability = isCrossAgentHandoff
+    ? targetCapability ?? currentCapability
+    : currentCapability;
+  const disabled =
+    !hasSession ||
+    (isCrossAgentHandoff
+      ? targetCapability?.availability === 'missing' || targetCapability?.availability === 'unsupported'
+      : !composerSendAllowed(currentCapability));
+  const canInterrupt = hasSession && composerInterruptAllowed(currentCapability);
+  const sendBlockReason = isCrossAgentHandoff ? null : composerSendBlockReason(currentCapability, t);
   const slashBlockReason = nativeSlashBlockReason(capability, t);
   const nativeHandoff = nativeTerminalHandoff(capability, text);
   const slashWarning =
@@ -104,14 +116,6 @@ export function Composer({
     isNativeSlashCommandCandidate(text)
       ? slashBlockReason
       : '';
-  const pendingKey = hostId && sessionId ? `codex.pending.${hostId}:${sessionId}` : '';
-  const providerSyncKey = `${hostId ?? ''}:${sessionId ?? ''}:${currentProvider}`;
-  const [handoffOverride, setHandoffOverride] = useState<{ key: string; provider: ProviderId } | null>(null);
-  const targetProvider: ProviderId =
-    handoffOverride?.key === providerSyncKey ? handoffOverride.provider : currentProvider;
-  const setTargetProvider = (next: ProviderId) =>
-    setHandoffOverride(next === currentProvider ? null : { key: providerSyncKey, provider: next });
-  const isCrossAgentHandoff = hasSession && targetProvider !== currentProvider;
 
   const persistText = (next: string) => {
     textRef.current = next;
@@ -121,10 +125,17 @@ export function Composer({
     }
   };
 
-  const menus = useComposerMenus({ hostId, isAgy, sessionModel, sessionEffort, t });
+  const menus = useComposerMenus({
+    hostId,
+    isAgy: targetIsAgy,
+    provider: targetProvider,
+    sessionModel: isCrossAgentHandoff ? null : sessionModel,
+    sessionEffort: isCrossAgentHandoff ? null : sessionEffort,
+    t,
+  });
 
   const pickers = useComposerPickers({
-    hostId, sessionId, isAgy, capability, text, persistText,
+    hostId, sessionId, isAgy: targetIsAgy, capability, text, persistText,
     onCloseMenus: menus.closeMenu, t,
   });
 
@@ -184,16 +195,6 @@ export function Composer({
     input.style.height = `${height}px`;
     input.style.overflowY = input.scrollHeight > 180 ? 'auto' : 'hidden';
   }, [text]);
-
-  useEffect(() => {
-    if (!hostId || !sessionId) { setProviderCapability(null); return; }
-    setProviderCapability(null);
-    let active = true;
-    void api.providerCapabilities(hostId).then((result) => {
-      if (active) setProviderCapability(result.providers.find((entry) => entry.provider === currentProvider) ?? null);
-    }).catch(() => { if (active) setProviderCapability(null); });
-    return () => { active = false; };
-  }, [hostId, sessionId, currentProvider]);
 
   const resetDraft = () => {
     textRef.current = '';
@@ -544,7 +545,7 @@ export function Composer({
             disabled={!hasSession || busy}
             onSelectTarget={setTargetProvider}
           />
-          {!isAgy && !isClaude ? (
+          {targetProvider === 'codex' ? (
             <>
               <IconButton
                 icon={ImagePlus}
@@ -566,7 +567,7 @@ export function Composer({
           />
           <PromptTemplatesTrigger
             templates={activeTemplates}
-            provider={currentProvider}
+            provider={targetProvider}
             disabled={disabled}
             open={templatesOpen}
             onToggle={() => { menus.closeMenu(); pickers.closePickers(); setTemplatesOpen((v) => !v); }}
@@ -589,7 +590,7 @@ export function Composer({
                   disabled={!canInterrupt || busy}
                   onClick={() => setConfirmInterrupt(true)}
                 />
-                {isAgy || isClaude ? (
+                {isAgy || isClaude || isCrossAgentHandoff ? (
                   <IconButton
                     icon={Send}
                     label={t('composer.aria.waitTurn')}

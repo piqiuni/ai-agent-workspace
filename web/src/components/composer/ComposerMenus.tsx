@@ -1,7 +1,7 @@
 import * as React from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Shield } from 'lucide-react';
-import { api, type AgyMode, type ModelInfo } from '../../lib/api';
+import { api, type AgyMode, type ModelInfo, type ProviderId } from '../../lib/api';
 import { useT } from '../../i18n/store';
 import type { MessageKey } from '../../i18n/types';
 import {
@@ -61,6 +61,33 @@ const AGY_COMPOSER_MODELS: ModelInfo[] = [
   },
 ];
 
+const CLAUDE_COMPOSER_MODELS: ModelInfo[] = [
+  {
+    id: 'claude-sonnet-4-6',
+    displayName: 'claude-sonnet-4-6',
+    description: null,
+    isDefault: true,
+    defaultReasoningEffort: 'medium',
+    supportedReasoningEfforts: ['low', 'medium', 'high', 'max'],
+  },
+  {
+    id: 'claude-opus-4-6',
+    displayName: 'claude-opus-4-6',
+    description: null,
+    isDefault: false,
+    defaultReasoningEffort: 'high',
+    supportedReasoningEfforts: ['low', 'medium', 'high', 'max'],
+  },
+  {
+    id: 'claude-haiku-4-5',
+    displayName: 'claude-haiku-4-5',
+    description: null,
+    isDefault: false,
+    defaultReasoningEffort: 'medium',
+    supportedReasoningEfforts: ['low', 'medium', 'high', 'max'],
+  },
+];
+
 export interface ComposerMenusHandle {
   isAgy: boolean;
   permission: Permission;
@@ -92,36 +119,60 @@ export interface ComposerMenusHandle {
 export function useComposerMenus({
   hostId,
   isAgy,
+  provider,
   sessionModel,
   sessionEffort,
   t,
 }: {
   hostId: string | null;
   isAgy: boolean;
+  provider?: ProviderId;
   sessionModel?: string | null;
   sessionEffort?: string | null;
   t: (key: MessageKey, vars?: Record<string, string | number>) => string;
 }): ComposerMenusHandle {
+  const activeProvider: ProviderId = provider ?? (isAgy ? 'agy' : 'codex');
+  const activeIsAgy = activeProvider === 'agy';
   const [permission, setPermission] = useState<Permission>('default');
   const [agyMode, setAgyMode] = useState<AgyMode | ''>('');
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [modelOverride, setModelOverride] = useState('');
   const [effortOverride, setEffortOverride] = useState('');
   const [menu, setMenu] = useState<ComposerMenuKind>('none');
+  const prevProviderRef = useRef<ProviderId>(activeProvider);
 
   useEffect(() => {
-    if (isAgy) {
+    if (prevProviderRef.current !== activeProvider) {
+      prevProviderRef.current = activeProvider;
+      setModelOverride('');
+      setEffortOverride('');
+      setMenu('none');
+    }
+  }, [activeProvider]);
+
+  useEffect(() => {
+    if (activeProvider === 'agy') {
       setModels(AGY_COMPOSER_MODELS);
       return;
     }
+    if (activeProvider === 'claude-code') {
+      setModels(CLAUDE_COMPOSER_MODELS);
+      return;
+    }
     if (!hostId) return;
+    let mounted = true;
     void api
       .models(hostId)
       .then((result) => {
-        setModels(result.models);
+        if (mounted) setModels(result.models);
       })
-      .catch(() => setModels([]));
-  }, [hostId, isAgy]);
+      .catch(() => {
+        if (mounted) setModels([]);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [hostId, activeProvider]);
 
   const matchedModel =
     models.find((entry) => entry.id === modelOverride) ??
@@ -148,7 +199,7 @@ export function useComposerMenus({
           : t('composer.agyMode.default');
   const baseEfforts = matchedModel?.supportedReasoningEfforts?.length
     ? matchedModel.supportedReasoningEfforts
-    : sessionModel || isAgy
+    : sessionModel || activeProvider !== 'codex'
       ? ['low', 'medium', 'high', 'xhigh', 'max']
       : [];
   const effortOptions =
@@ -157,7 +208,7 @@ export function useComposerMenus({
       : baseEfforts;
 
   return {
-    isAgy,
+    isAgy: activeIsAgy,
     permission,
     agyMode,
     models,

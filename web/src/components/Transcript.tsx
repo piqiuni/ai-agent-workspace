@@ -9,10 +9,18 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react';
 import { History } from 'lucide-react';
-import type { AcpUsage, ApprovalDecision, ApprovalEvent, MediaRef } from '../lib/api';
+import type {
+  AcpUsage,
+  ApprovalDecision,
+  ApprovalEvent,
+  MediaRef,
+  TurnLinkRecord,
+  TurnLinkSegment,
+} from '../lib/api';
 import type { TranscriptStore, TurnView } from '../lib/transcriptStore';
 import { ApprovalRow } from './TranscriptItem';
 import { TurnSection } from './transcript/TurnSection';
+import { UnifiedHandoffSegments } from './UnifiedHandoffSegments';
 import {
   TurnNavRail,
   resolveActiveTurnId,
@@ -63,6 +71,8 @@ export interface TranscriptProps {
   hasServerOlder?: boolean;
   loadingOlderHistory?: boolean;
   onLoadServerHistory?: () => void;
+  linkedSegments?: readonly TurnLinkSegment[];
+  onSelectLinkedSegment?: (link: TurnLinkRecord) => void;
 }
 
 export const Transcript = memo(function Transcript({
@@ -82,6 +92,8 @@ export const Transcript = memo(function Transcript({
   hasServerOlder = false,
   loadingOlderHistory = false,
   onLoadServerHistory,
+  linkedSegments,
+  onSelectLinkedSegment,
 }: TranscriptProps) {
   const { t } = useT();
   const optimisticSends = useOptimisticSends(hostId, sessionId);
@@ -394,7 +406,8 @@ export const Transcript = memo(function Transcript({
     [structure.length],
   );
 
-  if (structure.length === 0 && approvals.length === 0 && optimisticSends.length === 0) {
+  const hasLinkedTimeline = Boolean(linkedSegments && linkedSegments.length > 1);
+  if (structure.length === 0 && approvals.length === 0 && optimisticSends.length === 0 && !hasLinkedTimeline) {
     return (
       <div className="transcript-empty">
         <EmptyState>{t('console.transcript.empty')}</EmptyState>
@@ -427,6 +440,17 @@ export const Transcript = memo(function Transcript({
         onScroll={handleScroll}
       >
         <div className="transcript-body">
+          {linkedSegments && linkedSegments.length > 1 ? (
+            <UnifiedHandoffSegments
+              position="before"
+              segments={linkedSegments}
+              currentSessionId={sessionId}
+              showActivity={showActivity}
+              onOpenFile={onOpenFile}
+              onOpenMedia={onOpenMedia}
+              onSelectSegment={onSelectLinkedSegment}
+            />
+          ) : null}
           {showOlderBar ? (
             <div
               className="transcript-window-bar transcript-window-bar--older"
@@ -527,6 +551,17 @@ export const Transcript = memo(function Transcript({
                 <span>{t('console.transcript.latest')}</span>
               </button>
             </div>
+          ) : null}
+          {linkedSegments && linkedSegments.length > 1 ? (
+            <UnifiedHandoffSegments
+              position="after"
+              segments={linkedSegments}
+              currentSessionId={sessionId}
+              showActivity={showActivity}
+              onOpenFile={onOpenFile}
+              onOpenMedia={onOpenMedia}
+              onSelectSegment={onSelectLinkedSegment}
+            />
           ) : null}
         </div>
       </div>

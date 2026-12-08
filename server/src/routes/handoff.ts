@@ -11,6 +11,7 @@ import { LocalAgyResumeError } from "../providers/agy/localResume.js";
 import { LocalClaudeResumeError } from "../providers/claude/localResume.js";
 import { executeCrossAgentHandoff, HandoffError } from "../sessions/handoff.js";
 import { TurnLeaseBusyError } from "../sessions/turnLease.js";
+import { loadUnifiedTurnLinkTimeline } from "../sessions/unifiedTimeline.js";
 
 export const handoffRouter = express.Router();
 
@@ -62,10 +63,24 @@ function respondHandoffError(error: unknown, res: Response): void {
 handoffRouter.get(
   "/:id/sessions/:sid/turn-links",
   requireUser,
-  (req: Request, res: Response) => {
+  async (req: Request, res: Response) => {
     const context = resolveHost(req, res);
     if (!context) return;
     const sessionId = String(req.params.sid);
+    const includeTurns = req.query.includeTurns === "1" || req.query.includeTurns === "true";
+    if (includeTurns) {
+      try {
+        const unified = await loadUnifiedTurnLinkTimeline({
+          userId: context.userId,
+          host: context.host,
+          sessionId,
+        });
+        res.set("Cache-Control", "no-store").json(unified);
+      } catch (error) {
+        respondHandoffError(error, res);
+      }
+      return;
+    }
     const result = listTurnLinkGroup(context.userId, context.host.id, sessionId);
     res.set("Cache-Control", "no-store").json(result);
   },

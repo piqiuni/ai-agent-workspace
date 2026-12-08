@@ -38,7 +38,7 @@ export {
   type ParsedClaudeStreamEvent,
 } from "./streamParser.js";
 
-const MAX_PROMPT_CHARS = 20_000;
+const MAX_PROMPT_CHARS = 200_000;
 const MAX_STDERR_CHARS = 4_000;
 const SPAWN_GRACE_MS = 180;
 
