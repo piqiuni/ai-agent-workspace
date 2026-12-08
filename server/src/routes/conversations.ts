@@ -24,6 +24,8 @@ import { discoverClaudeSessions } from "../claude.js";
 import { listAgyConversations, hostSupportsAgy } from "../agy.js";
 import { latestProviderProbe } from "../provider-probe.js";
 import { discoverLocalAgySessions } from "../sessions/localAgySessions.js";
+import { discoverRemoteAgySessions } from "../sessions/remoteAgySessions.js";
+import { classifyHostError } from "../probe.js";
 import { listAllLocalPaseoSessions } from "../sessions/localPaseoSessions.js";
 import { mergePaseoIntoNativeSessions } from "../sessions/paseoMerge.js";
 import {
@@ -49,6 +51,7 @@ import {
   isBenignCliMissingDiscoveryFailure,
   providerAvailable,
   runSingleFlightDiscovery,
+  selectBalancedSessions,
   workspaceFor,
   type SessionDiscoveryWarning,
 } from "./conversationDiscoveryHelpers.js";
@@ -60,6 +63,7 @@ import {
 export const conversationsRouter = express.Router();
 
 const SESSION_INDEX_PROVIDER_TIMEOUT_MS = 15_000;
+const SESSION_INDEX_SSH_PROVIDER_TIMEOUT_MS = 30_000;
 const SESSION_INDEX_OWNERSHIP_TIMEOUT_MS = 2_000;
 
 interface IndexedSession extends Record<string, unknown> {
@@ -184,6 +188,9 @@ async function discoverForHost(
     providers
       .filter((provider) => providerAvailable(host, provider))
       .map(async (provider) => {
+        const providerTimeoutMs = host.config.kind === "ssh"
+          ? SESSION_INDEX_SSH_PROVIDER_TIMEOUT_MS
+          : SESSION_INDEX_PROVIDER_TIMEOUT_MS;
         let codexConnection: ReturnType<typeof connectionFor> | null = null;
         try {
           if (provider === "codex") {
@@ -191,7 +198,7 @@ async function discoverForHost(
             const result = await listSessions(codexConnection, {
               limit: 150,
               search: query || null,
-              requestTimeoutMs: SESSION_INDEX_PROVIDER_TIMEOUT_MS,
+              requestTimeoutMs: providerTimeoutMs,
               ownershipTimeoutMs: SESSION_INDEX_OWNERSHIP_TIMEOUT_MS,
             });
             sessions.push(
@@ -206,7 +213,7 @@ async function discoverForHost(
             if (hostSupportsAgy(host)) {
               const result = await listAgyConversations(userId, host, {
                 search: query,
-                timeoutMs: SESSION_INDEX_PROVIDER_TIMEOUT_MS,
+                timeoutMs: providerTimeoutMs,
               });
               for (const session of result.conversations) {
                 seenAgyIds.add(session.conversationId);
@@ -269,13 +276,33 @@ async function discoverForHost(
                   ),
                 );
               }
+            } else if (host.config.kind === "ssh") {
+              const remoteAgy = await discoverRemoteAgySessions(host.config, {
+                search: query,
+                limit: 200,
+                timeoutMs: providerTimeoutMs,
+              });
+              for (const session of remoteAgy) {
+                if (seenAgyIds.has(session.conversationId)) continue;
+                seenAgyIds.add(session.conversationId);
+                sessions.push(
+                  stateOf(
+                    userId,
+                    provider,
+                    host,
+                    session.conversationId,
+                    session as unknown as Record<string, unknown>,
+                    workspaces,
+                  ),
+                );
+              }
             }
             return;
           }
           const result = await discoverClaudeSessions(
             host.config,
             250,
-            SESSION_INDEX_PROVIDER_TIMEOUT_MS,
+            providerTimeoutMs,
           );
           sessions.push(
             ...result.map((session) =>
@@ -285,6 +312,7 @@ async function discoverForHost(
         } catch (error) {
           const snap = codexConnection?.state;
           const probe = latestProviderProbe(userId, host.id, provider);
+          const classified = classifyHostError(error, snap?.status ?? "offline");
           if (
             isBenignCliMissingDiscoveryFailure({
               hostKind: host.config.kind,
@@ -298,7 +326,12 @@ async function discoverForHost(
           ) {
             return;
           }
-          warnings.push({ hostId: host.id, provider, message: formatDiscoveryWarning(error) });
+          warnings.push({
+            hostId: host.id,
+            provider,
+            kind: classified,
+            message: formatDiscoveryWarning(error),
+          });
         }
       }),
   );
@@ -383,7 +416,7 @@ async function discoverIndexedSessions(
     );
     const normalizedQuery = filters.query.toLowerCase();
     const delegationCounts = delegationCountsByBinding(userId);
-    const sessions = groups
+    const sorted = groups
       .flat()
       .map((session): IndexedSession => ({
         ...session,
@@ -408,8 +441,8 @@ async function discoverIndexedSessions(
           ...(Array.isArray(session.tags) ? session.tags : []),
         ].some((value) => typeof value === "string" && value.toLowerCase().includes(normalizedQuery));
       })
-      .sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0))
-      .slice(0, filters.limit);
+      .sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0));
+    const sessions = selectBalancedSessions(sorted, filters.limit);
     return { sessions, warnings };
   });
 }

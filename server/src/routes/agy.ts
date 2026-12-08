@@ -37,6 +37,10 @@ import {
   readLocalAgySessionTranscript,
   type LocalAgySessionSummary,
 } from "../sessions/localAgySessions.js";
+import {
+  discoverRemoteAgySessions,
+  readRemoteAgySessionTranscript,
+} from "../sessions/remoteAgySessions.js";
 import { findLocalPaseoAgentForUnderlying } from "../sessions/localPaseoSessions.js";
 import { enrichNativeSessionWithPaseo } from "../sessions/paseoMerge.js";
 import { startLocalAgyLiveTail } from "../sessions/localAgyTail.js";
@@ -185,7 +189,7 @@ agyRouter.get("/:id/agy/conversations", requireUser, async (req: Request, res: R
     );
     const seenIds = new Set(acpConversations.map((entry) => entry.conversationId));
     const includeArchived = String(req.query.archived ?? "") === "1";
-    const localConversations =
+    const discoveredConversations =
       context.host.config.kind === "local"
         ? discoverLocalAgySessions({
             search,
@@ -223,8 +227,44 @@ agyRouter.get("/:id/agy/conversations", requireUser, async (req: Request, res: R
               };
             })
             .filter((entry) => includeArchived || !entry.archived)
-        : [];
-    res.json({ conversations: [...acpConversations, ...localConversations], warning: null });
+        : context.host.config.kind === "ssh"
+          ? (
+              await discoverRemoteAgySessions(context.host.config, {
+                search,
+                limit: 200,
+              }).catch(() => [])
+            )
+              .filter((entry) => !seenIds.has(entry.conversationId))
+              .map((entry) => ({
+                id: entry.id,
+                conversationId: entry.conversationId,
+                title: entry.title,
+                preview: entry.preview ?? "",
+                workspace: entry.cwd,
+                workspaces: entry.cwd ? [entry.cwd] : [],
+                updatedAt: entry.updatedAt,
+                numSteps: 0,
+                internal: entry.internal,
+                archived: entry.archived,
+                nativeProjectId: null,
+                projectId: null,
+                dbBytes: 0,
+                status: "idle" as const,
+                provider: "agy" as const,
+                source: entry.source,
+                originSource: null,
+                paseoAgentId: null,
+                paseoProvider: null,
+                externalBusy: false,
+                canDirectResume: false,
+                model: entry.model,
+                turnCount: 0,
+                tokenUsage: null,
+                swarmSummary: null,
+              }))
+              .filter((entry) => includeArchived || !entry.archived)
+          : [];
+    res.json({ conversations: [...acpConversations, ...discoveredConversations], warning: null });
   } catch (error) {
     res.status(502).json({ error: (error as Error).message });
   }
@@ -254,6 +294,18 @@ agyRouter.get(
             provider: "agy",
           });
           return;
+        }
+        if (context.host.config.kind === "ssh") {
+          const result = await readRemoteAgySessionTranscript(context.host.config, cid, {
+            turns: Number(req.query.turns ?? 60),
+          });
+          if (result) {
+            res.json({
+              ...result,
+              provider: "agy",
+            });
+            return;
+          }
         }
         res.status(404).json({ error: "AGY conversation not found", code: "not_found" });
         return;

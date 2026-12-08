@@ -758,4 +758,11 @@ export const settings = {
   'settings.accounts.feedbackPolicySaved': 'Auto-switch policy saved',
   'settings.accounts.feedbackRefreshed': 'Account quotas refreshed',
   'settings.accounts.feedbackRefreshedWarn': 'Partial quota refresh warning: {detail}',
+  'settings.projects.browseFolder': 'Browse Host Folder',
+  'settings.projects.browseLoading': 'Listing directories on Host…',
+  'settings.projects.browseUp': 'Up',
+  'settings.projects.browseHome': 'Home',
+  'settings.projects.browseSelectCurrent': 'Use Current Folder',
+  'settings.projects.browseEmpty': 'No subdirectories found in this folder.',
+  'settings.projects.browseClose': 'Close',
 } as const;

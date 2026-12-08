@@ -34,6 +34,10 @@ import {
   mapGenericPermissionToClaudeMode,
 } from "../../providers/claude/localResume.js";
 import { BoundedCache } from "../../boundedCache.js";
+import { discoverClaudeSessions } from "../../claude.js";
+import { latestProviderProbe } from "../../provider-probe.js";
+import { discoverLocalAgySessions } from "../../sessions/localAgySessions.js";
+import { discoverRemoteAgySessions } from "../../sessions/remoteAgySessions.js";
 import { hostOr404 } from "./shared.js";
 
 export const sessionListRouter = express.Router();
@@ -387,33 +391,70 @@ sessionListRouter.post("/:id/sessions", requireUser, async (req: Request, res: R
 sessionListRouter.get("/:id/projects", requireUser, async (req: Request, res: Response) => {
   const context = hostOr404(req, res);
   if (!context?.host) return;
-  const connection = connectionFor(context.userId, context.host);
-  const projectKey = `${context.userId}:${context.host.id}`;
+  const host = context.host;
+  const connection = connectionFor(context.userId, host);
+  const projectKey = `${context.userId}:${host.id}`;
   const cachedProjects = projectCache.get(projectKey);
   if (cachedProjects && Date.now() - cachedProjects.at < 300_000) {
     res.json(cachedProjects.data);
     return;
   }
-  try {
-    const result = await connection.request<{ data?: unknown[] }>(
-      "project/list",
-      { limit: 100, sortDirection: "asc", sortKey: "position" },
-      20_000,
-    );
-    const projects = (result.data ?? []).map((entry) => {
-      const record = (entry ?? {}) as Record<string, unknown>;
-      return {
-        id: String(record.id ?? ""),
-        name: String(record.name ?? ""),
-        roots: Array.isArray(record.roots) ? record.roots.map(String) : [],
-      };
-    });
-    const payload = { projects };
-    projectCache.set(projectKey, { at: Date.now(), data: payload });
-    res.json(payload);
-  } catch (error) {
-    res.json({ projects: [], warning: (error as Error).message });
+  const projects: Array<{ id: string; name: string; roots: string[] }> = [];
+  const knownRoots = new Set<string>();
+  const addRoot = (root: string | null | undefined, customName?: string | null) => {
+    const clean = typeof root === "string" ? root.trim() : "";
+    if (!clean || clean === "/" || knownRoots.has(clean)) return;
+    knownRoots.add(clean);
+    const label = customName?.trim() || clean.split(/[\\/]/).filter(Boolean).pop() || clean;
+    projects.push({ id: `cwd:${clean}`, name: label, roots: [clean] });
+  };
+  let rpcWarning: string | null = null;
+  const codexProbe = latestProviderProbe(context.userId, host.id, "codex");
+  const codexMissing = codexProbe?.availability === "missing" || connection.state.errorKind === "cli-missing";
+  if (!codexMissing) {
+    try {
+      const result = await connection.request<{ data?: unknown[] }>(
+        "project/list",
+        { limit: 100, sortDirection: "asc", sortKey: "position" },
+        15_000,
+      );
+      for (const entry of result.data ?? []) {
+        const record = (entry ?? {}) as Record<string, unknown>;
+        const roots = Array.isArray(record.roots) ? record.roots.map(String).filter(Boolean) : [];
+        for (const r of roots) knownRoots.add(r);
+        projects.push({
+          id: String(record.id ?? ""),
+          name: String(record.name ?? ""),
+          roots,
+        });
+      }
+    } catch (error) {
+      rpcWarning = (error as Error).message;
+    }
   }
+  // Always enrich from discovered session CWDs across Codex, Claude Code & AGY so
+  // SSH/remote hosts like zgca never show empty workspaces when `project/list` is empty or offline.
+  try {
+    if (!codexMissing) {
+      const codexSess = await listSessions(connection, { limit: 150, requestTimeoutMs: 12_000 }).catch(() => null);
+      for (const s of codexSess?.sessions ?? []) addRoot(s.cwd);
+    }
+    if (host.config.kind === "local" || host.config.kind === "ssh") {
+      const claudeSess = await discoverClaudeSessions(host.config, 150, 10_000).catch(() => []);
+      for (const s of claudeSess) addRoot(s.cwd);
+    }
+    if (host.config.kind === "local") {
+      for (const s of discoverLocalAgySessions({ limit: 150 })) addRoot(s.cwd);
+    } else if (host.config.kind === "ssh") {
+      const remoteAgy = await discoverRemoteAgySessions(host.config, { limit: 150 }).catch(() => []);
+      for (const s of remoteAgy) addRoot(s.cwd);
+    }
+  } catch {
+    /* session CWD fallback is strictly best-effort */
+  }
+  const payload = projects.length > 0 ? { projects } : rpcWarning ? { projects: [], warning: rpcWarning } : { projects: [] };
+  if (projects.length > 0) projectCache.set(projectKey, { at: Date.now(), data: payload });
+  res.json(payload);
 });
 
 sessionListRouter.get("/:id/models", requireUser, async (req: Request, res: Response) => {

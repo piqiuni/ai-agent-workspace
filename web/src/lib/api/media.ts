@@ -1,5 +1,5 @@
 import type { ApiErrorCode } from '../../../../server/src/contracts.js';
-import type { FileHit, MediaRef } from './types';
+import type { FileHit, HostDirectoryListing, MediaRef } from './types';
 import {
   csrfAuthHeaders,
   fetchCsrfToken,
@@ -21,6 +21,20 @@ export const mediaApi = {
     return request<{ files: FileHit[] }>(
       `/hosts/${encodeURIComponent(hostId)}/sessions/${encodeURIComponent(sessionId)}/files${suffix}`,
     );
+  },
+
+  async listHostFiles(
+    hostId: string,
+    dirPath?: string | null,
+    query?: string,
+    limit?: number,
+  ): Promise<HostDirectoryListing> {
+    const params = new URLSearchParams();
+    if (dirPath && dirPath.trim()) params.set('path', dirPath.trim());
+    if (query && query.trim()) params.set('q', query.trim());
+    if (typeof limit === 'number' && limit > 0) params.set('limit', String(limit));
+    const suffix = params.toString() ? `?${params.toString()}` : '';
+    return request<HostDirectoryListing>(`/hosts/${encodeURIComponent(hostId)}/files${suffix}`);
   },
 
   async fileText(

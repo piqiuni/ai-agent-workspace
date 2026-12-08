@@ -7,6 +7,7 @@ import {
   boundLocalText,
   buildLocalToolItem,
   isWithinRootPath,
+  MAX_AGY_FULL_TRANSCRIPT_BYTES,
   MAX_LOCAL_TEXT_CHARS,
   nonEmptyStr,
   nonNegInt,
@@ -33,7 +34,7 @@ import {
 const MAX_TITLE_CHARS = 100;
 const MAX_PREVIEW_CHARS = 180;
 
-export const MAX_AGY_FULL_TRANSCRIPT_BYTES = 24 * 1024 * 1024;
+export { MAX_AGY_FULL_TRANSCRIPT_BYTES };
 export const MAX_AGY_MESSAGE_CHARS = Math.max(MAX_LOCAL_TEXT_CHARS, 256 * 1024);
 export const AGY_TRANSCRIPT_FILENAMES = ["transcript_full.jsonl", "transcript.jsonl"] as const;
 const AGY_COMPACT_FIRST_FILENAMES = ["transcript.jsonl", "transcript_full.jsonl"] as const;

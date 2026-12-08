@@ -221,3 +221,19 @@ export interface FileHit {
   root: string;
   name: string;
 }
+
+export interface HostFileEntry {
+  name: string;
+  path: string;
+  kind: 'dir' | 'file' | 'symlink';
+  size: number | null;
+  mtimeMs: number | null;
+}
+
+export interface HostDirectoryListing {
+  path: string;
+  parentPath: string | null;
+  homePath: string | null;
+  entries: HostFileEntry[];
+  truncated: boolean;
+}

@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { StringDecoder } from "node:string_decoder";
 
 export const MAX_LOCAL_TEXT_CHARS = 64 * 1024;
+export const MAX_AGY_FULL_TRANSCRIPT_BYTES = 24 * 1024 * 1024;
 const CHUNK_BYTES = 64 * 1024;
 
 export interface AgySummaryDbRow {
