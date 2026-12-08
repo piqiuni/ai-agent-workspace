@@ -444,7 +444,7 @@ export class GitHubGhAdapter implements ProjectTrackerAdapter {
     return (await this.getItem(String(num)))!;
   }
 
-  async listPhases(): Promise<PhaseSummary[]> {
+  private async fetchMilestones(): Promise<RawGhMilestone[]> {
     const cacheKey = `milestones:${this.repo}`;
     let milestones = this.getCached<RawGhMilestone[]>(cacheKey);
     if (!milestones) {
@@ -460,7 +460,31 @@ export class GitHubGhAdapter implements ProjectTrackerAdapter {
         milestones = [];
       }
     }
+    return milestones;
+  }
 
+  async ensureMilestone(title: string): Promise<number | null> {
+    const clean = title.trim();
+    if (!clean) return null;
+    const existing = (await this.fetchMilestones()).find(
+      (m) => m.title.trim().toLowerCase() === clean.toLowerCase(),
+    );
+    if (existing) return existing.number;
+    const stdout = await this.execAllowed([
+      "api",
+      `repos/${this.repo}/milestones`,
+      "-X",
+      "POST",
+      "-f",
+      `title=${clean}`,
+    ]);
+    this.clearCache();
+    const created = JSON.parse(stdout || "{}") as { number?: number };
+    return typeof created.number === "number" ? created.number : null;
+  }
+
+  async listPhases(): Promise<PhaseSummary[]> {
+    const milestones = await this.fetchMilestones();
     const items = await this.listItems();
     const milestoneNumByTitle = new Map(milestones.map((m) => [m.title, m.number]));
     const defined: ParsedRoadmapPhase[] = milestones.map((m) => ({

@@ -199,3 +199,32 @@ export interface PmStartWorkResult {
   conflicts: OwnerFileConflict[];
   composerDraft: string;
 }
+
+export interface PmPromoteItemPlan {
+  ref: string;
+  title: string;
+  phase: string | null;
+  action: 'would_create' | 'created' | 'skipped_mapped' | 'failed';
+  githubIssue?: string | null;
+  error?: string;
+}
+
+export interface PmPromoteResult {
+  dryRun: boolean;
+  githubRepo: string;
+  phase: string | null;
+  milestone: string | null;
+  items: PmPromoteItemPlan[];
+  createdCount: number;
+  skippedCount: number;
+  failedCount: number;
+}
+
+export interface PmSnapshotResult {
+  dryRun: boolean;
+  outputPath: string;
+  markdown: string;
+  written: boolean;
+  totalItems: number;
+  doneItems: number;
+}

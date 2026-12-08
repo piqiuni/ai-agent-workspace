@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ClipboardList, FileText, Kanban, Layers, Sparkles } from 'lucide-react';
+import { ClipboardList, FileText, Kanban, Layers, Sparkles, UploadCloud } from 'lucide-react';
 import {
   api,
   ApiError,
@@ -26,6 +26,7 @@ import { PlanSettingsBar } from './PlanSettingsBar';
 import {
   dispatchPmOpenDetail,
   dispatchPmOpenIntake,
+  dispatchPmOpenPromote,
   dispatchPmOpenStartWork,
   SOVREL_PM_CHANGED_EVENT,
   type PmChangedDetail,
@@ -276,6 +277,23 @@ export function PlanView({
             >
               <Sparkles size={12} aria-hidden="true" />
               <span>{t('pm.actions.intakeChat')}</span>
+            </button>
+            <button
+              type="button"
+              className="button button--small button--ghost"
+              disabled={!projectId}
+              onClick={() =>
+                dispatchPmOpenPromote({
+                  projectId,
+                  githubRepo: config?.githubRepo ?? null,
+                  githubProjectNumber: config?.githubProjectNumber ?? null,
+                  phases: phaseNames,
+                })
+              }
+              data-testid="plan-promote-btn"
+            >
+              <UploadCloud size={12} aria-hidden="true" />
+              <span>{t('pm.actions.promote')}</span>
             </button>
             {headerActions}
           </>

@@ -13,15 +13,18 @@ import '../../i18n/pmCatalogs';
 import { IssueDetailPane } from '../plan/IssueDetailPane';
 import { IssueIntakeModal } from '../plan/IssueIntakeModal';
 import { IssueStartWorkModal } from '../plan/IssueStartWorkModal';
+import { PromoteToGitHubDialog } from '../plan/PromoteToGitHubDialog';
 import {
   dispatchPmChanged,
   dispatchPmOpenStartWork,
   resolveProjectForWorkspace,
   SOVREL_PM_OPEN_DETAIL_EVENT,
   SOVREL_PM_OPEN_INTAKE_EVENT,
+  SOVREL_PM_OPEN_PROMOTE_EVENT,
   SOVREL_PM_OPEN_START_WORK_EVENT,
   type PmOpenDetailDetail,
   type PmOpenIntakeDetail,
+  type PmOpenPromoteDetail,
   type PmOpenStartWorkDetail,
 } from './usePmConsoleCoupling';
 
@@ -65,6 +68,7 @@ export function PmConsoleLayer({
     workItemRef: string;
     initialItem?: WorkItem | null;
   } | null>(null);
+  const [promoteState, setPromoteState] = useState<PmOpenPromoteDetail | null>(null);
   const [resolveError, setResolveError] = useState('');
 
   const handleOpenDetailEvent = useCallback(
@@ -104,13 +108,19 @@ export function PmConsoleLayer({
       const detail = (event as CustomEvent<PmOpenDetailDetail>).detail;
       if (detail?.workItemRef) handleOpenDetailEvent(detail);
     };
+    const onPromote = (event: Event) => {
+      const detail = (event as CustomEvent<PmOpenPromoteDetail>).detail;
+      if (detail?.projectId) setPromoteState(detail);
+    };
     window.addEventListener(SOVREL_PM_OPEN_INTAKE_EVENT, onIntake);
     window.addEventListener(SOVREL_PM_OPEN_START_WORK_EVENT, onStartWork);
     window.addEventListener(SOVREL_PM_OPEN_DETAIL_EVENT, onDetail);
+    window.addEventListener(SOVREL_PM_OPEN_PROMOTE_EVENT, onPromote);
     return () => {
       window.removeEventListener(SOVREL_PM_OPEN_INTAKE_EVENT, onIntake);
       window.removeEventListener(SOVREL_PM_OPEN_START_WORK_EVENT, onStartWork);
       window.removeEventListener(SOVREL_PM_OPEN_DETAIL_EVENT, onDetail);
+      window.removeEventListener(SOVREL_PM_OPEN_PROMOTE_EVENT, onPromote);
     };
   }, [handleOpenDetailEvent]);
 
@@ -171,6 +181,20 @@ export function PmConsoleLayer({
           onStartWork={(pid, item) => {
             setDetailState(null);
             dispatchPmOpenStartWork({ projectId: pid, item });
+          }}
+        />
+      ) : null}
+
+      {promoteState ? (
+        <PromoteToGitHubDialog
+          projectId={promoteState.projectId}
+          githubRepo={promoteState.githubRepo}
+          githubProjectNumber={promoteState.githubProjectNumber}
+          phases={promoteState.phases}
+          initialTab={promoteState.initialTab}
+          onClose={() => setPromoteState(null)}
+          onChanged={() => {
+            dispatchPmChanged({ projectId: promoteState.projectId });
           }}
         />
       ) : null}

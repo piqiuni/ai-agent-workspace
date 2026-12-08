@@ -8,6 +8,8 @@ import type {
   PmCapabilities,
   PmDocEntry,
   PmMode,
+  PmPromoteResult,
+  PmSnapshotResult,
   PmStartWorkResult,
   ProjectPmConfig,
   ProjectPmConfigPatch,
@@ -134,4 +136,25 @@ export const pmApi = {
     },
   ): Promise<PmStartWorkResult> =>
     request(`${pmBase(projectId)}/items/${encodeURIComponent(ref)}/start-work`, jsonBody(input)),
+
+  pmPromoteToGitHub: (
+    projectId: string,
+    options: {
+      phase?: string | null;
+      githubRepo?: string;
+      githubProjectNumber?: number | null;
+      dryRun?: boolean;
+    } = {},
+  ): Promise<{ result: PmPromoteResult }> =>
+    request(`${pmBase(projectId)}/promote`, jsonBody(options)),
+
+  pmExportSnapshot: (
+    projectId: string,
+    options: {
+      phase?: string | null;
+      writePath?: string;
+      dryRun?: boolean;
+    } = {},
+  ): Promise<{ result: PmSnapshotResult }> =>
+    request(`${pmBase(projectId)}/snapshot`, jsonBody(options)),
 };
