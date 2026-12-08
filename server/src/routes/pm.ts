@@ -12,6 +12,7 @@ import { McpSkillsError } from "../mcpSkills/fsFence.js";
 import { previewOrBootstrapProjectPm, previewOrSyncPmSkills } from "../pm/bootstrap.js";
 import { detectOwnerFileConflicts } from "../pm/conflicts.js";
 import { probeGitHubCapabilities } from "../pm/githubCapabilities.js";
+import { exportGitHubProgressSnapshot, promoteMarkdownPhaseToGitHub } from "../pm/promote.js";
 import { listProjectPmDocs, readProjectPmDoc } from "../pm/roadmapParser.js";
 import {
   createAdapterForContext,
@@ -395,6 +396,67 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
         deps,
       );
       res.status(201).json(result);
+    } catch (error) {
+      handlePmError(res, error);
+    }
+  });
+
+  router.post("/promote", requireUser, async (req: Request, res: Response) => {
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      const ctx = resolveProjectPmContext(userId, projectId);
+      if (!ctx.localRoot) {
+        res.status(400).json({ error: { code: "validation_failed", message: "Verified local root required" } });
+        return;
+      }
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const githubRepo =
+        typeof body.githubRepo === "string" && body.githubRepo.trim()
+          ? body.githubRepo.trim()
+          : (ctx.config.githubRepo ?? "");
+      if (!githubRepo) {
+        res.status(400).json({ error: { code: "validation_failed", message: "githubRepo is required" } });
+        return;
+      }
+      const result = await promoteMarkdownPhaseToGitHub(
+        ctx.localRoot,
+        {
+          mdRoot: ctx.config.mdRoot,
+          roadmapPath: ctx.config.roadmapPath,
+          phase: typeof body.phase === "string" && body.phase.trim() ? body.phase.trim() : null,
+          githubRepo,
+          githubProjectNumber:
+            typeof body.githubProjectNumber === "number"
+              ? body.githubProjectNumber
+              : ctx.config.githubProjectNumber,
+          dryRun: body.dryRun !== false,
+        },
+        { ghRunner: deps.ghRunner },
+      );
+      res.json({ result });
+    } catch (error) {
+      handlePmError(res, error);
+    }
+  });
+
+  router.post("/snapshot", requireUser, async (req: Request, res: Response) => {
+    try {
+      const userId = uid(req);
+      const projectId = String(req.params.id ?? "");
+      const ctx = resolveProjectPmContext(userId, projectId);
+      if (!ctx.localRoot) {
+        res.status(400).json({ error: { code: "validation_failed", message: "Verified local root required" } });
+        return;
+      }
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const adapter = createAdapterForContext(ctx, deps);
+      const result = await exportGitHubProgressSnapshot(ctx.localRoot, adapter, {
+        phase: typeof body.phase === "string" && body.phase.trim() ? body.phase.trim() : null,
+        writePath: typeof body.writePath === "string" && body.writePath.trim() ? body.writePath.trim() : undefined,
+        dryRun: body.dryRun !== false,
+      });
+      res.json({ result });
     } catch (error) {
       handlePmError(res, error);
     }

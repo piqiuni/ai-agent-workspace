@@ -1,0 +1,316 @@
+import path from "node:path";
+import { assertFencedPath, atomicWriteFile, McpSkillsError } from "../mcpSkills/fsFence.js";
+import { redactGitHubOutput, type GhCommandRunner } from "./githubCapabilities.js";
+import { GitHubGhAdapter, validateGitHubRepo } from "./githubGhAdapter.js";
+import { MarkdownTrackerAdapter } from "./markdownAdapter.js";
+import type { ProjectTrackerAdapter, WorkItem } from "./types.js";
+
+export interface PromoteItemPlan {
+  ref: string;
+  title: string;
+  phase: string | null;
+  action: "would_create" | "created" | "skipped_mapped" | "failed";
+  githubIssue?: string | null;
+  error?: string;
+}
+
+export interface PromoteResult {
+  dryRun: boolean;
+  githubRepo: string;
+  phase: string | null;
+  milestone: string | null;
+  items: PromoteItemPlan[];
+  createdCount: number;
+  skippedCount: number;
+  failedCount: number;
+}
+
+export interface SnapshotResult {
+  dryRun: boolean;
+  outputPath: string;
+  markdown: string;
+  written: boolean;
+  totalItems: number;
+  doneItems: number;
+}
+
+const GH_REF_RE = /^#?\d+$/;
+
+function resolveParentRefForGitHub(
+  item: WorkItem,
+  mappedByRef: ReadonlyMap<string, string>,
+): { parentRef: string | null; noteLine: string | null } {
+  const raw = item.parentRef?.trim();
+  if (!raw) return { parentRef: null, noteLine: null };
+  if (GH_REF_RE.test(raw)) {
+    return { parentRef: raw.startsWith("#") ? raw : `#${raw}`, noteLine: null };
+  }
+  const promoted = mappedByRef.get(raw.toLowerCase());
+  if (promoted) {
+    return { parentRef: promoted, noteLine: null };
+  }
+  return { parentRef: null, noteLine: `Source Parent Ref: ${raw}` };
+}
+
+export async function promoteMarkdownPhaseToGitHub(
+  repoRoot: string,
+  options: {
+    mdRoot?: string;
+    roadmapPath?: string;
+    phase?: string | null;
+    githubRepo: string;
+    githubProjectNumber?: number | null;
+    dryRun?: boolean;
+  },
+  deps: { ghRunner?: GhCommandRunner } = {},
+): Promise<PromoteResult> {
+  const githubRepo = validateGitHubRepo(options.githubRepo);
+  const dryRun = options.dryRun === true;
+  const phaseFilter = options.phase?.trim() || null;
+
+  const mdAdapter = new MarkdownTrackerAdapter(repoRoot, {
+    mdRoot: options.mdRoot,
+    roadmapPath: options.roadmapPath,
+  });
+
+  const allItems = await mdAdapter.listItems();
+  const mappedByRef = new Map<string, string>();
+  for (const existing of allItems) {
+    if (existing.githubIssue?.trim()) {
+      mappedByRef.set(existing.ref.toLowerCase(), existing.githubIssue.trim());
+    }
+  }
+
+  const scoped = phaseFilter
+    ? allItems.filter(
+        (item) => (item.phase ?? "").trim().toLowerCase() === phaseFilter.toLowerCase(),
+      )
+    : allItems;
+
+  // Promote parent items (or items without parentRef) before children when possible.
+  const ordered = [...scoped].sort((a, b) => {
+    const aHasParent = a.parentRef ? 1 : 0;
+    const bHasParent = b.parentRef ? 1 : 0;
+    return aHasParent - bHasParent;
+  });
+
+  const plan: PromoteItemPlan[] = [];
+  const toCreate: WorkItem[] = [];
+
+  for (const item of ordered) {
+    if (item.githubIssue?.trim()) {
+      plan.push({
+        ref: item.ref,
+        title: item.title,
+        phase: item.phase,
+        action: "skipped_mapped",
+        githubIssue: item.githubIssue.trim(),
+      });
+    } else if (dryRun) {
+      plan.push({
+        ref: item.ref,
+        title: item.title,
+        phase: item.phase,
+        action: "would_create",
+      });
+    } else {
+      toCreate.push(item);
+    }
+  }
+
+  if (dryRun || toCreate.length === 0) {
+    return {
+      dryRun,
+      githubRepo,
+      phase: phaseFilter,
+      milestone: phaseFilter,
+      items: plan,
+      createdCount: 0,
+      skippedCount: plan.filter((entry) => entry.action === "skipped_mapped").length,
+      failedCount: 0,
+    };
+  }
+
+  const ghAdapter = new GitHubGhAdapter({
+    githubRepo,
+    githubProjectNumber: options.githubProjectNumber ?? null,
+    runner: deps.ghRunner,
+  });
+
+  const targetPhases = new Set<string>();
+  if (phaseFilter) targetPhases.add(phaseFilter);
+  for (const item of toCreate) {
+    if (item.phase?.trim()) targetPhases.add(item.phase.trim());
+  }
+  for (const targetPhase of targetPhases) {
+    await ghAdapter.ensureMilestone(targetPhase).catch(() => null);
+  }
+
+  let createdCount = 0;
+  let failedCount = 0;
+
+  for (const item of toCreate) {
+    try {
+      const { parentRef, noteLine } = resolveParentRefForGitHub(item, mappedByRef);
+      const sourceNote = `Source Markdown Ref: \`${item.ref}\``;
+      const headerNotes = noteLine ? `${sourceNote}\n${noteLine}` : sourceNote;
+      const body = item.body.trim()
+        ? `${headerNotes}\n\n${item.body.trim()}`
+        : headerNotes;
+
+      const created = await ghAdapter.createItem({
+        title: item.title,
+        type: item.type,
+        phase: item.phase,
+        status: item.status,
+        priority: item.priority,
+        ownerFiles: item.ownerFiles,
+        dependsOn: item.dependsOn,
+        parentRef,
+        dod: item.dod,
+        body,
+        labels: item.labels,
+      });
+
+      // Persist githubIssue atomically right after each creation for crash/resume safety.
+      await mdAdapter.updateItem(item.ref, { githubIssue: created.ref });
+      mappedByRef.set(item.ref.toLowerCase(), created.ref);
+      createdCount += 1;
+      plan.push({
+        ref: item.ref,
+        title: item.title,
+        phase: item.phase,
+        action: "created",
+        githubIssue: created.ref,
+      });
+    } catch (error) {
+      failedCount += 1;
+      const rawMessage = error instanceof Error ? error.message : "Failed to promote issue";
+      plan.push({
+        ref: item.ref,
+        title: item.title,
+        phase: item.phase,
+        action: "failed",
+        error: redactGitHubOutput(rawMessage),
+      });
+    }
+  }
+
+  return {
+    dryRun: false,
+    githubRepo,
+    phase: phaseFilter,
+    milestone: phaseFilter,
+    items: plan,
+    createdCount,
+    skippedCount: plan.filter((entry) => entry.action === "skipped_mapped").length,
+    failedCount,
+  };
+}
+
+function percent(done: number, total: number): number {
+  if (total <= 0) return 0;
+  return Math.round((done / total) * 100);
+}
+
+export async function exportGitHubProgressSnapshot(
+  repoRoot: string,
+  adapter: ProjectTrackerAdapter,
+  options: {
+    phase?: string | null;
+    writePath?: string;
+    dryRun?: boolean;
+  } = {},
+): Promise<SnapshotResult> {
+  const dryRun = options.dryRun === true;
+  const phaseFilter = options.phase?.trim() || null;
+  const relPathRaw = options.writePath?.trim() || "docs/progress.md";
+  if (path.isAbsolute(relPathRaw)) {
+    throw new McpSkillsError(
+      `Snapshot path must be relative to project root: ${relPathRaw}`,
+      403,
+      "forbidden",
+    );
+  }
+  const targetAbs = path.resolve(repoRoot, relPathRaw);
+  assertFencedPath(repoRoot, targetAbs);
+  const normalizedRelPath = path.relative(path.resolve(repoRoot), targetAbs).replace(/\\/g, "/");
+
+  const [allPhases, items] = await Promise.all([
+    adapter.listPhases(),
+    adapter.listItems(phaseFilter ? { phase: phaseFilter } : undefined),
+  ]);
+
+  const scopedPhases = phaseFilter
+    ? allPhases.filter(
+        (phase) =>
+          phase.id.trim().toLowerCase() === phaseFilter.toLowerCase() ||
+          phase.title.trim().toLowerCase() === phaseFilter.toLowerCase(),
+      )
+    : allPhases;
+
+  const doneItemsList = items.filter((item) => item.status === "done");
+  const openItemsList = items.filter((item) => item.status !== "done");
+  const totalItems = items.length;
+  const doneItems = doneItemsList.length;
+
+  const lines: string[] = [
+    `# Progress Snapshot${phaseFilter ? ` — ${phaseFilter}` : ""}`,
+    "",
+    `- **Tracker Mode**: \`${adapter.mode}\``,
+    `- **Overall Progress**: ${doneItems}/${totalItems} (${percent(doneItems, totalItems)}%)`,
+    "",
+    "## Phases",
+    "",
+    "| Phase | Done | Ready | In Progress | Blocked | Completion |",
+    "| --- | ---: | ---: | ---: | ---: | ---: |",
+  ];
+
+  if (scopedPhases.length === 0) {
+    lines.push("| _Unscheduled_ | 0 | 0 | 0 | 0 | 0% |");
+  } else {
+    for (const p of scopedPhases) {
+      lines.push(
+        `| ${p.title} | ${p.done}/${p.total} | ${p.ready} | ${p.inProgress} | ${p.blocked} | ${percent(p.done, p.total)}% |`,
+      );
+    }
+  }
+
+  lines.push("", "## Open Backlog & In-Progress", "");
+  if (openItemsList.length === 0) {
+    lines.push("_All scoped work items are complete._");
+  } else {
+    for (const item of openItemsList) {
+      const linkSuffix = item.externalUrl ? ` ([${item.ref}](${item.externalUrl}))` : "";
+      lines.push(
+        `- [ ] **${item.ref}** [${item.status}] ${item.title}${item.phase ? ` _(Phase: ${item.phase})_` : ""}${linkSuffix}`,
+      );
+    }
+  }
+
+  lines.push("", "## Completed Work Items", "");
+  if (doneItemsList.length === 0) {
+    lines.push("_No completed items yet._");
+  } else {
+    for (const item of doneItemsList) {
+      lines.push(
+        `- [x] **${item.ref}** ${item.title}${item.phase ? ` _(Phase: ${item.phase})_` : ""}`,
+      );
+    }
+  }
+  lines.push("");
+
+  const markdown = lines.join("\n");
+  if (!dryRun) {
+    atomicWriteFile(targetAbs, markdown);
+  }
+
+  return {
+    dryRun,
+    outputPath: normalizedRelPath,
+    markdown,
+    written: !dryRun,
+    totalItems,
+    doneItems,
+  };
+}

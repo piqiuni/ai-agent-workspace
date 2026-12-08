@@ -30,6 +30,7 @@ const { IssueStartWorkModal } = await import('../src/views/plan/IssueStartWorkMo
 const { IssueDetailPane } = await import('../src/views/plan/IssueDetailPane');
 const { TaskWorkspaceList } = await import('../src/views/workspace/TaskWorkspaceList');
 const { PlanView } = await import('../src/views/plan/PlanView');
+const { PromoteToGitHubDialog } = await import('../src/views/plan/PromoteToGitHubDialog');
 
 const SAMPLE_ITEM: WorkItem = {
   id: 'md-001',
@@ -289,6 +290,43 @@ test('SSR renders IntakeModal, StartWorkModal, IssueDetailPane, TaskWorkspaceLis
     }),
   );
   assert.ok(planHtml.includes('data-testid="plan-intake-btn"'));
+  assert.ok(planHtml.includes('data-testid="plan-promote-btn"'));
+
+  const promoteHtml = renderToStaticMarkup(
+    React.createElement(PromoteToGitHubDialog, {
+      projectId: 'proj-1',
+      githubRepo: 'acme/demo',
+      phases: ['M5.4'],
+      initialPromotePreview: {
+        dryRun: true,
+        githubRepo: 'acme/demo',
+        phase: 'M5.4',
+        milestone: 'M5.4',
+        items: [
+          {
+            ref: 'MD-001',
+            title: 'Couple WorkItem detail pane',
+            phase: 'M5.4',
+            action: 'would_create',
+          },
+          {
+            ref: 'MD-002',
+            title: 'Already mapped item',
+            phase: 'M5.4',
+            action: 'skipped_mapped',
+            githubIssue: '#99',
+          },
+        ],
+        createdCount: 0,
+        skippedCount: 1,
+        failedCount: 0,
+      },
+      onClose: () => {},
+    }),
+  );
+  assert.ok(promoteHtml.includes('data-testid="promote-dialog"'));
+  assert.ok(promoteHtml.includes('data-testid="promote-preview-list"'));
+  assert.ok(promoteHtml.includes('#99'));
 });
 
 test('73-m5-plan-overlays.css follows token, zero-literal, zero-static-transition, and line limit rules', () => {

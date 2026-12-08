@@ -77,6 +77,9 @@ import type {
   PmCapabilities,
   PmDocEntry,
   PmMode,
+  PmPromoteItemPlan,
+  PmPromoteResult,
+  PmSnapshotResult,
   PmStartWorkResult,
   ProfileV1,
   ProjectPmConfig,
@@ -242,7 +245,7 @@ const EXPECTED_METHODS = [
   'quickWindowHistory', 'promoteQuickWindowHistory', 'deleteQuickWindowHistory', 'pruneQuickWindowHistory',
   'pmConfig', 'updatePmConfig', 'pmCapabilities', 'pmBoard', 'pmPhases', 'pmDocs', 'pmDocContent',
   'createPmItem', 'getPmItem', 'updatePmItem', 'appendPmComment', 'pmWaveCheck', 'pmBootstrap',
-  'pmSyncSkills', 'pmPrepareIntake', 'pmStartWork',
+  'pmSyncSkills', 'pmPrepareIntake', 'pmStartWork', 'pmPromoteToGitHub', 'pmExportSnapshot',
 ];
 
 const MODULES = {
@@ -350,6 +353,9 @@ test('barrel still exports the domain types', () => {
     PmBootstrapResult,
     PmCapabilities,
     PmDocEntry,
+    PmPromoteItemPlan,
+    PmPromoteResult,
+    PmSnapshotResult,
     PmStartWorkResult,
     PhaseSummary,
     ProjectPmConfig,

@@ -8,6 +8,7 @@ import type {
 export const SOVREL_PM_OPEN_INTAKE_EVENT = 'sovrel:pm-open-intake';
 export const SOVREL_PM_OPEN_START_WORK_EVENT = 'sovrel:pm-open-start-work';
 export const SOVREL_PM_OPEN_DETAIL_EVENT = 'sovrel:pm-open-detail';
+export const SOVREL_PM_OPEN_PROMOTE_EVENT = 'sovrel:pm-open-promote';
 export const SOVREL_PM_CHANGED_EVENT = 'sovrel:pm-changed';
 
 export interface PmOpenIntakeDetail {
@@ -33,6 +34,14 @@ export interface PmOpenDetailDetail {
 
 export interface PmChangedDetail {
   projectId: string;
+}
+
+export interface PmOpenPromoteDetail {
+  projectId: string;
+  githubRepo?: string | null;
+  githubProjectNumber?: number | null;
+  phases?: readonly string[];
+  initialTab?: 'promote' | 'snapshot';
 }
 
 const MD_REF_TAG_RE = /^MD-\d+$/i;
@@ -107,6 +116,10 @@ export function dispatchPmOpenStartWork(detail: PmOpenStartWorkDetail): void {
 
 export function dispatchPmOpenDetail(detail: PmOpenDetailDetail): void {
   emitWindowEvent(SOVREL_PM_OPEN_DETAIL_EVENT, detail);
+}
+
+export function dispatchPmOpenPromote(detail: PmOpenPromoteDetail): void {
+  emitWindowEvent(SOVREL_PM_OPEN_PROMOTE_EVENT, detail);
 }
 
 export function dispatchPmChanged(detail: PmChangedDetail): void {
