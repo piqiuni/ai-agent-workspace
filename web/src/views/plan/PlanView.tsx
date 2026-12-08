@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ClipboardList, FileText, Kanban, Layers } from 'lucide-react';
+import { ClipboardList, FileText, Kanban, Layers, Sparkles } from 'lucide-react';
 import {
   api,
   ApiError,
@@ -23,6 +23,13 @@ import { PlanBoardTab } from './PlanBoardTab';
 import { PlanDocsTab } from './PlanDocsTab';
 import { PlanPhasesTab } from './PlanPhasesTab';
 import { PlanSettingsBar } from './PlanSettingsBar';
+import {
+  dispatchPmOpenDetail,
+  dispatchPmOpenIntake,
+  dispatchPmOpenStartWork,
+  SOVREL_PM_CHANGED_EVENT,
+  type PmChangedDetail,
+} from '../console/usePmConsoleCoupling';
 
 export type PlanSubTab = 'board' | 'phases' | 'docs';
 
@@ -129,6 +136,30 @@ export function PlanView({
     void loadProjectData(projectId);
   }, [initialData, loadProjectData, projectId]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPmChanged = (event: Event) => {
+      const detail = (event as CustomEvent<PmChangedDetail>).detail;
+      if (detail?.projectId && detail.projectId === projectId) {
+        void loadProjectData(projectId);
+      }
+    };
+    window.addEventListener(SOVREL_PM_CHANGED_EVENT, onPmChanged);
+    return () => window.removeEventListener(SOVREL_PM_CHANGED_EVENT, onPmChanged);
+  }, [loadProjectData, projectId]);
+
+  const handleSelectWorkItem =
+    onSelectWorkItem ??
+    ((pid: string, item: WorkItem) => {
+      dispatchPmOpenDetail({ projectId: pid, workItemRef: item.ref, initialItem: item });
+    });
+
+  const handleStartWorkItem =
+    onStartWorkItem ??
+    ((pid: string, item: WorkItem) => {
+      dispatchPmOpenStartWork({ projectId: pid, item, conflicts });
+    });
+
   const phaseNames = useMemo(() => {
     const names = new Set<string>();
     for (const phase of phases) {
@@ -232,7 +263,23 @@ export function PlanView({
           void loadProjectData(next.projectId);
         }}
         onReload={() => void loadProjectData(projectId)}
-        headerActions={headerActions}
+        headerActions={
+          <>
+            <button
+              type="button"
+              className="button button--small button--ghost"
+              disabled={!projectId}
+              onClick={() =>
+                dispatchPmOpenIntake({ projectId, phases: phaseNames })
+              }
+              data-testid="plan-intake-btn"
+            >
+              <Sparkles size={12} aria-hidden="true" />
+              <span>{t('pm.actions.intakeChat')}</span>
+            </button>
+            {headerActions}
+          </>
+        }
       />
 
       {error ? (
@@ -253,14 +300,14 @@ export function PlanView({
           onCreateItem={handleCreateItem}
           onUpdateStatus={handleUpdateStatus}
           onToggleDod={handleToggleDod}
-          onSelectItem={onSelectWorkItem ? (item) => onSelectWorkItem(projectId, item) : undefined}
-          onStartWorkItem={onStartWorkItem ? (item) => onStartWorkItem(projectId, item) : undefined}
+          onSelectItem={(item) => handleSelectWorkItem(projectId, item)}
+          onStartWorkItem={(item) => handleStartWorkItem(projectId, item)}
         />
       ) : tab === 'phases' ? (
         <PlanPhasesTab
           projectId={projectId}
           phases={phases}
-          onSelectItem={onSelectWorkItem ? (item) => onSelectWorkItem(projectId, item) : undefined}
+          onSelectItem={(item) => handleSelectWorkItem(projectId, item)}
         />
       ) : (
         <PlanDocsTab

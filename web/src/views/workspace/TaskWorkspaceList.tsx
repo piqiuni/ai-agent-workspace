@@ -1,8 +1,13 @@
+import * as React from 'react';
 import { Folder, GitBranch, Layers, Plus } from 'lucide-react';
 import type { TaskWorkspace } from '../../lib/api';
 import { taskWorkspaceKeyFor } from '../../lib/workspaceContextMenu';
 import { tagToneIndex } from '../../components/AgentProviderBadge';
 import { IconButton } from '../../components/ui';
+import {
+  dispatchPmOpenDetail,
+  extractWorkItemRefFromTags,
+} from '../console/usePmConsoleCoupling';
 import { useT } from '../../i18n/store';
 
 export interface TaskWorkspaceListProps {
@@ -42,7 +47,13 @@ export function TaskWorkspaceList({
         const Icon = isWorktree ? GitBranch : Layers;
         const openTabs = openTabCounts?.get(key) ?? 0;
         const boundCount = tw.sessions.length;
-        const visibleTags = tw.tags.slice(0, 2);
+        const pmRef = extractWorkItemRefFromTags(tw.tags);
+        const visibleTags = tw.tags
+          .filter(
+            (tag) =>
+              tag.toLowerCase() !== 'pm' && tag.toUpperCase() !== pmRef?.toUpperCase(),
+          )
+          .slice(0, 2);
         const dir = tw.worktreePath || tw.projectCwd;
 
         return (
@@ -106,6 +117,25 @@ export function TaskWorkspaceList({
                 </span>
               ) : null}
             </button>
+            {pmRef ? (
+              <button
+                type="button"
+                className="task-ws-item__pm-badge"
+                data-pm-work-item-ref={pmRef}
+                aria-label={t('pm.badge.openWorkItem', { ref: pmRef })}
+                title={t('pm.badge.openWorkItem', { ref: pmRef })}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  dispatchPmOpenDetail({
+                    workItemRef: pmRef,
+                    projectCwd: tw.projectCwd,
+                    hostId: tw.hostId,
+                  });
+                }}
+              >
+                {pmRef}
+              </button>
+            ) : null}
             {onNewSessionForTaskWorkspace ? (
               <IconButton
                 className="task-ws-item__new"
