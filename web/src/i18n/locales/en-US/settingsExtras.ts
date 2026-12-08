@@ -102,6 +102,8 @@ export const settingsExtras = {
   'settings.voice.probeModelLabel': 'Configured model file',
   'settings.voice.probeModelFound': 'Present locally',
   'settings.voice.probeModelMissing': 'File not found (no auto-download)',
+  'settings.group.quickWindow': 'Quick Window',
+  'settings.groupDesc.quickWindow': 'Global hotkey, default temporary or project chat mode, window pin/resize behavior, and ephemeral chat history.',
   'settings.voice.savedNotice': 'Voice input settings saved.',
   'settings.voice.enabledNotice': 'Voice input enabled across Composers.',
   'settings.voice.disabledNotice': 'Voice input disabled; microphone controls hidden.',

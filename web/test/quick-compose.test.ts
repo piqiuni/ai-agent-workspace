@@ -1,8 +1,24 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 
 import type { HostProviderCapability } from '../src/lib/api';
 import { quickComposeCanSend } from '../src/lib/quickCompose';
+import { setLocale } from '../src/i18n/store';
+import { QuickComposeView } from '../src/views/QuickComposeView';
+import { QuickWindowHeader } from '../src/views/quickWindow/QuickWindowHeader';
+import { QuickWindowHistoryDrawer } from '../src/views/quickWindow/QuickWindowHistoryDrawer';
+import {
+  DEFAULT_QUICK_WINDOW_SETTINGS,
+  QuickWindowSettingsPanel,
+  isValidGlobalHotkey,
+} from '../src/views/settings/quickWindow/QuickWindowSettingsPanel';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const descriptor = (
   provider: HostProviderCapability['provider'],
@@ -28,11 +44,183 @@ const descriptor = (
   },
 });
 
-test('quick compose only sends through an explicitly supported Codex or AGY adapter', () => {
+test('quick window can send through explicitly supported Codex, AGY, or Claude Code adapters', () => {
   assert.equal(quickComposeCanSend('codex', descriptor('codex', 'supported')), true);
   assert.equal(quickComposeCanSend('agy', descriptor('agy', 'supported')), true);
+  assert.equal(quickComposeCanSend('claude-code', descriptor('claude-code', 'supported')), true);
   assert.equal(quickComposeCanSend('codex', descriptor('codex', 'unknown')), false);
   assert.equal(quickComposeCanSend('codex', descriptor('agy', 'supported')), false);
-  assert.equal(quickComposeCanSend('claude-code', descriptor('claude-code', 'supported')), false);
+  assert.equal(quickComposeCanSend('claude-code', descriptor('claude-code', 'unsupported')), false);
   assert.equal(quickComposeCanSend(undefined, undefined), false);
+});
+
+test('hotkey validation requires a modifier and non-modifier key', () => {
+  assert.equal(isValidGlobalHotkey('Ctrl+Shift+Space'), true);
+  assert.equal(isValidGlobalHotkey('Alt+Space'), true);
+  assert.equal(isValidGlobalHotkey('Space'), false);
+  assert.equal(isValidGlobalHotkey(''), false);
+});
+
+test('QuickWindowSettingsPanel renders hotkey recorder, behavior toggles, and temporary history', () => {
+  setLocale('en-US');
+  const html = renderToStaticMarkup(
+    React.createElement(QuickWindowSettingsPanel, {
+      autoLoad: false,
+      hosts: [
+        {
+          id: 'local',
+          name: 'Local Workstation',
+          kind: 'local',
+          baseUrl: null,
+          sshTarget: null,
+          status: 'online',
+          enabled: true,
+        },
+      ],
+      logicalProjects: [
+        {
+          id: 'proj-1',
+          userId: 'u1',
+          name: 'Sovrel App',
+          createdAt: 1,
+          updatedAt: 1,
+          workspaces: [
+            {
+              id: 'ws-1',
+              projectId: 'proj-1',
+              hostId: 'local',
+              cwd: '/repo/sovrel',
+              branch: 'main',
+              kind: 'checkout',
+              parentWorkspaceId: null,
+            },
+          ],
+        },
+      ],
+      shortcutStatus: {
+        shortcut: 'Ctrl+Shift+Space',
+        registered: true,
+        error: null,
+      },
+      initialSettings: DEFAULT_QUICK_WINDOW_SETTINGS,
+      initialHistory: [
+        {
+          identityKey: 'local:codex:qw-1',
+          hostId: 'local',
+          hostName: 'Local Workstation',
+          provider: 'codex',
+          sessionId: 'qw-1',
+          title: 'Quick question about Tauri',
+          preview: 'How to configure global shortcuts?',
+          updatedAt: Date.now(),
+          tags: [],
+        },
+      ],
+    }),
+  );
+
+  assert.match(html, /data-settings-section="quick-window-hotkey"/);
+  assert.match(html, /data-settings-section="quick-window-behavior"/);
+  assert.match(html, /data-settings-section="quick-window-history"/);
+  assert.match(html, /Ctrl\+Shift\+Space/);
+  assert.match(html, /Quick question about Tauri/);
+  assert.match(html, /Move to Project/);
+});
+
+test('QuickWindowHeader, QuickWindowHistoryDrawer, and QuickComposeView render cleanly under SSR', () => {
+  setLocale('en-US');
+  const headerHtml = renderToStaticMarkup(
+    React.createElement(QuickWindowHeader, {
+      mode: 'temporary',
+      selectedHostId: 'local',
+      selectedProject: null,
+      selectedProvider: 'auto',
+      effectiveProvider: 'claude-code',
+      hosts: [],
+      logicalProjects: [
+        {
+          id: 'p1',
+          userId: 'u1',
+          name: 'Alpha Repo',
+          createdAt: 1,
+          updatedAt: 1,
+          workspaces: [],
+        },
+      ],
+      pinned: true,
+      expanded: false,
+      historyOpen: false,
+      pickerOpen: true,
+      hasSelectedSession: true,
+      onToggleHistory: () => undefined,
+      onNewChat: () => undefined,
+      onTogglePicker: () => undefined,
+      onClosePicker: () => undefined,
+      onSelectTemporary: () => undefined,
+      onSelectProject: () => undefined,
+      onSelectProvider: () => undefined,
+      onToggleExpand: () => undefined,
+      onTogglePin: () => undefined,
+      onOpenInMain: () => undefined,
+      onHide: () => undefined,
+    }),
+  );
+  assert.match(headerHtml, /Ephemeral/);
+  assert.match(headerHtml, /Alpha Repo/);
+  assert.match(headerHtml, /data-qw-pin-btn="true"/);
+  assert.match(headerHtml, /aria-pressed="true"/);
+
+  const drawerHtml = renderToStaticMarkup(
+    React.createElement(QuickWindowHistoryDrawer, {
+      open: true,
+      tab: 'temporary',
+      search: '',
+      loading: false,
+      warning: '',
+      ephemeralItems: [
+        {
+          identityKey: 'local:claude-code:claude:s1',
+          hostId: 'local',
+          hostName: 'Local',
+          provider: 'claude-code',
+          sessionId: 'claude:s1',
+          title: 'Temp Claude Chat',
+          preview: 'Hello',
+          updatedAt: Date.now(),
+          tags: [],
+        },
+      ],
+      projectSessions: [],
+      hosts: [],
+      selectedIdentityKey: null,
+      onTabChange: () => undefined,
+      onSearchChange: () => undefined,
+      onSelectTemporary: () => undefined,
+      onSelectProjectSession: () => undefined,
+      onOpenInMain: () => undefined,
+    }),
+  );
+  assert.match(drawerHtml, /Temp Claude Chat/);
+  assert.match(drawerHtml, /Project Chats \(0\)/);
+
+  const viewHtml = renderToStaticMarkup(
+    React.createElement(QuickComposeView, {
+      user: { id: 'u1', username: 'alice', role: 'admin' },
+      promptTemplates: [],
+    }),
+  );
+  assert.match(viewHtml, /quick-compose--compact/);
+  assert.match(viewHtml, /data-qw-mode="temporary"/);
+});
+
+test('Quick Window CSS files use only theme tokens with zero color literals or static transitions', () => {
+  for (const rel of [
+    'src/styles/components/02-quick-compose.css',
+    'src/styles/components/71-quick-window-settings.css',
+  ]) {
+    const css = readFileSync(join(ROOT, rel), 'utf8');
+    assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(css), false, `${rel} contains hex color literal`);
+    assert.equal(/\b(?:rgb|hsl)a?\s*\(/i.test(css), false, `${rel} contains rgb/hsl literal`);
+    assert.equal(/\btransition\s*:/i.test(css), false, `${rel} contains static transition`);
+  }
 });

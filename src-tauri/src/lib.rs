@@ -8,6 +8,8 @@ mod device_types;
 mod gateway;
 mod job;
 mod popout_window;
+mod quick_window;
+mod quick_window_config;
 mod secret_bundle_crypto;
 mod secret_bundle_ipc;
 mod window_chrome;
@@ -24,7 +26,6 @@ use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 const MEMORY_TRIM_EVENT_NAME: &str = "sovrel:trim-memory";
 const BLUR_TRIM_DELAY: Duration = Duration::from_secs(45);
@@ -255,6 +256,7 @@ pub fn run() {
         .manage(AttentionState::default())
         .manage(MemoryTrimState::default())
         .manage(window_chrome::WindowChromeTracker::default())
+        .manage(quick_window::QuickWindowManager::default())
         .invoke_handler(tauri::generate_handler![
             gateway_status,
             restart_gateway,
@@ -265,6 +267,13 @@ pub fn run() {
             open_session_window,
             trim_webview_memory,
             window_chrome::window_chrome_state,
+            quick_window::update_quick_window_shortcut,
+            quick_window::set_quick_window_pinned,
+            quick_window::get_quick_window_state,
+            quick_window::set_quick_window_behavior,
+            quick_window::resize_quick_window,
+            quick_window::reset_quick_window_bounds,
+            quick_window::open_in_main_window,
             attention::attention_snapshot,
             attention::set_attention_muted,
             attention::acknowledge_attention_completions,
@@ -287,28 +296,9 @@ pub fn run() {
             }
             window_chrome::configure_main_window(app);
             install_tray(app)?;
-            let shortcut_result = app.global_shortcut().on_shortcut(
-                desktop_diagnostics::QUICK_COMPOSE_SHORTCUT_SPEC,
-                |app, _shortcut, event| {
-                    if event.state == ShortcutState::Pressed {
-                        let app = app.clone();
-                        thread::spawn(move || {
-                            let state = app.state::<GatewayState>();
-                            if let Err(error) = state.toggle_quick_compose(&app) {
-                                log::warn!("Could not toggle Quick Compose: {error}");
-                            }
-                        });
-                    }
-                },
-            );
-            if let Err(ref error) = shortcut_result {
-                log::warn!("Could not register Ctrl+Shift+Space: {error}");
-            }
-            app.state::<GatewayState>().set_quick_compose_shortcut(
-                desktop_diagnostics::QuickComposeShortcutStatus::from_registration_result(
-                    shortcut_result,
-                ),
-            );
+            let gateway_state = app.state::<GatewayState>();
+            let quick_mgr = app.state::<quick_window::QuickWindowManager>();
+            quick_window::register_startup_shortcut(app.handle(), &gateway_state, &quick_mgr);
             app.state::<GatewayState>()
                 .start_background(app.handle().clone());
             attention::start_monitor(app.handle());
@@ -322,15 +312,36 @@ pub fn run() {
                 }
                 api.prevent_close();
                 let _ = window.hide();
-                let _ = trigger_memory_trim(window.app_handle());
-            }
-            WindowEvent::Resized(_) => {
-                window_chrome::handle_window_resized(window);
-                if window.is_minimized().unwrap_or(false) {
+                if window.label() == window_chrome::MAIN_WINDOW_LABEL {
                     let _ = trigger_memory_trim(window.app_handle());
                 }
             }
+            WindowEvent::Resized(_) => {
+                window_chrome::handle_window_resized(window);
+                if window.label() == window_chrome::QUICK_COMPOSE_WINDOW_LABEL {
+                    let mgr = window.app_handle().state::<quick_window::QuickWindowManager>();
+                    quick_window::record_quick_window_geometry(window.app_handle(), &mgr);
+                } else if window.is_minimized().unwrap_or(false) {
+                    let _ = trigger_memory_trim(window.app_handle());
+                }
+            }
+            WindowEvent::Moved(_) => {
+                if window.label() == window_chrome::QUICK_COMPOSE_WINDOW_LABEL {
+                    let mgr = window.app_handle().state::<quick_window::QuickWindowManager>();
+                    quick_window::record_quick_window_geometry(window.app_handle(), &mgr);
+                }
+            }
             WindowEvent::Focused(focused) => {
+                if window.label() == window_chrome::QUICK_COMPOSE_WINDOW_LABEL {
+                    if !*focused {
+                        let mgr = window.app_handle().state::<quick_window::QuickWindowManager>();
+                        quick_window::handle_quick_window_blur(window.app_handle(), &mgr);
+                    }
+                    return;
+                }
+                if window.label() != window_chrome::MAIN_WINDOW_LABEL {
+                    return;
+                }
                 let trim_state = window.app_handle().state::<MemoryTrimState>();
                 if *focused {
                     trim_state.on_focus();
@@ -426,6 +437,20 @@ mod tests {
             toml.contains("\"open_session_window\""),
             "desktop-bridge.toml must allow open_session_window in commands.allow"
         );
+        for cmd in [
+            "update_quick_window_shortcut",
+            "set_quick_window_pinned",
+            "get_quick_window_state",
+            "set_quick_window_behavior",
+            "resize_quick_window",
+            "reset_quick_window_bounds",
+            "open_in_main_window",
+        ] {
+            assert!(
+                toml.contains(cmd),
+                "desktop-bridge.toml must allow {cmd} in commands.allow"
+            );
+        }
     }
 
     #[test]

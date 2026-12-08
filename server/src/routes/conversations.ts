@@ -56,8 +56,11 @@ import {
   type SessionDiscoveryWarning,
 } from "./conversationDiscoveryHelpers.js";
 import {
+  matchesEphemeralSessionFilter,
   parseConversationStatePatch,
+  parseEphemeralSessionFilter,
   resolveConversationMetadata,
+  type EphemeralSessionFilter,
 } from "./conversationStateHelpers.js";
 
 export const conversationsRouter = express.Router();
@@ -98,6 +101,9 @@ interface IndexedSession extends Record<string, unknown> {
   customTitle?: string | null;
   markedUnread?: boolean;
   tags?: string[];
+  ephemeral?: boolean;
+  promotedWorkspaceId?: string | null;
+  promotedProjectId?: string | null;
   forkOrigin?: {
     id: string;
     sourceConversationId: string;
@@ -144,10 +150,7 @@ function stateOf(
   return {
     ...session,
     status: demoteGhostRunning ? "idle" : session.status,
-    title: meta.title,
-    customTitle: meta.customTitle,
-    markedUnread: meta.markedUnread,
-    tags: meta.tags,
+    ...meta,
     provider,
     hostId: host.id,
     hostName: host.config.name,
@@ -159,7 +162,6 @@ function stateOf(
     archived: isConversationEffectivelyArchived(userId, identityKey) || (nativeArchived && !nativeUnarchivedInHub),
     archivedBy: archivedBy.ancestors,
     archivedByUnresolved: archivedBy.unresolved,
-    unread: meta.unread,
     forkOrigin: fork
       ? {
           id: fork.id,
@@ -380,6 +382,7 @@ interface IndexedSessionFilters {
   archiveFilter: string;
   statusFilter: string;
   projectFilter: string;
+  ephemeralFilter?: EphemeralSessionFilter;
   limit: number;
 }
 
@@ -398,6 +401,7 @@ async function discoverIndexedSessions(
     filters.archiveFilter,
     filters.statusFilter,
     filters.projectFilter,
+    filters.ephemeralFilter ?? "exclude",
     filters.limit,
   ]);
   return runSingleFlightDiscovery(flightKey, async () => {
@@ -428,16 +432,12 @@ async function discoverIndexedSessions(
       .filter((session) => {
         if (filters.archiveFilter === "0" && session.archived) return false;
         if (filters.archiveFilter === "1" && !session.archived) return false;
+        if (!matchesEphemeralSessionFilter(Boolean(session.ephemeral), filters.ephemeralFilter ?? "exclude")) return false;
         if (filters.statusFilter && session.status !== filters.statusFilter) return false;
         if (filters.projectFilter && session.logicalProjectId !== filters.projectFilter) return false;
         if (!normalizedQuery) return true;
         return [
-          session.title,
-          session.customTitle,
-          session.preview,
-          session.cwd,
-          session.nativeId,
-          session.hostName,
+          session.title, session.customTitle, session.preview, session.cwd, session.nativeId, session.hostName,
           ...(Array.isArray(session.tags) ? session.tags : []),
         ].some((value) => typeof value === "string" && value.toLowerCase().includes(normalizedQuery));
       })
@@ -491,6 +491,11 @@ conversationsRouter.get("/", requireUser, async (req: Request, res: Response) =>
     res.status(400).json({ error: "archived filter is invalid", code: "validation_failed" });
     return;
   }
+  const ephemeralFilter = parseEphemeralSessionFilter(req.query.ephemeral);
+  if (!ephemeralFilter) {
+    res.status(400).json({ error: "ephemeral filter is invalid", code: "validation_failed" });
+    return;
+  }
   const hosts = listHosts(user.id).filter(
     (host) => host.config.enabled !== false && (!hostFilter || host.id === hostFilter),
   );
@@ -499,14 +504,7 @@ conversationsRouter.get("/", requireUser, async (req: Request, res: Response) =>
     : [...PROVIDER_IDS];
   const workspaces = listWorkspaces(user.id);
   const { sessions, warnings } = await discoverIndexedSessions(user.id, {
-    providers,
-    hosts,
-    workspaces,
-    query,
-    archiveFilter,
-    statusFilter,
-    projectFilter,
-    limit,
+    providers, hosts, workspaces, query, archiveFilter, statusFilter, projectFilter, ephemeralFilter, limit,
   });
   res.json({ sessions, nextCursor: null, warnings });
 });

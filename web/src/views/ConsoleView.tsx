@@ -37,6 +37,7 @@ import {
   useConsoleSplitStage,
 } from './console/SecondarySplitPane';
 import { SessionActions } from './console/SessionActions';
+import { useQuickWindowBridge } from './console/useQuickWindowBridge';
 import { SplitStage } from './console/SplitStage';
 import {
   activeServiceFor,
@@ -371,6 +372,7 @@ export function ConsoleView({
     onBeforeLaunch: () => setHostDialog(null),
   });
   const selectLiveSession = (hostId: string, sessionId: string) => { draft.clearDraftSession(); selectSession(hostId, sessionId); };
+  useQuickWindowBridge((hostId, sessionId) => { ensureChatActivity(); selectLiveSession(hostId, sessionId); });
   const visibleTabItems = draft.decorateTabItems(tabItems, t);
   const effectiveActiveTabId = draft.draftTabId ?? workspaceTabs.activeId;
   const handleCloseTab = (id: string) => { if (draft.isDraftTabId(id)) draft.clearDraftSession(); else closeWorkspaceTab(id); };

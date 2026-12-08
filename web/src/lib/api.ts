@@ -93,6 +93,7 @@ import { memoryApi } from './api/memory';
 import { pluginsApi } from './api/plugins';
 import { projectsApi } from './api/projects';
 import { providersApi } from './api/providers';
+import { quickWindowApi } from './api/quickWindow';
 import { schedulesApi } from './api/schedules';
 import { servicesApi } from './api/services';
 import { sessionsApi } from './api/sessions';
@@ -187,6 +188,7 @@ export const api = {
   ...handoffApi,
   ...hostsApi,
   ...providersApi,
+  ...quickWindowApi,
   ...schedulesApi,
   ...servicesApi,
   ...sessionsApi,

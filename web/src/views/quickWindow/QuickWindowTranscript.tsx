@@ -1,0 +1,224 @@
+import * as React from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { LoaderCircle, Square } from 'lucide-react';
+import {
+  api,
+  type Item,
+  type SessionSummary,
+} from '../../lib/api';
+import { Markdown } from '../../lib/markdown';
+import { resolveAgyConversationId } from '../../lib/sessionStream';
+import { connectAgyStream, connectSessionStream, type StreamHandle } from '../../lib/sse';
+import { TranscriptStore, type TurnView } from '../../lib/transcriptStore';
+import {
+  readItemEvent,
+  readSnapshot,
+  readStatusEvent,
+  readTurn,
+} from '../console/sessionEvents';
+import { useT } from '../../i18n/store';
+import '../../i18n/quickWindowCatalogs';
+
+function normalizeItemType(type: string): string {
+  return type.toLowerCase().replace(/[_\s-]/g, '');
+}
+
+function QuickWindowItemRow({ store, itemId }: { store: TranscriptStore; itemId: string }) {
+  const { t } = useT();
+  const [item, setItem] = useState<Item | undefined>(() => store.getItem(itemId));
+
+  useEffect(() => {
+    setItem(store.getItem(itemId));
+    return store.subscribeItem(itemId, (next) => setItem(next));
+  }, [store, itemId]);
+
+  if (!item) return null;
+  const kind = normalizeItemType(item.type);
+
+  if (kind === 'usermessage') {
+    return (
+      <div className="quick-window__turn-user">
+        <span className="quick-window__turn-role">{t('quickWindow.transcript.you')}</span>
+        <div className="quick-window__turn-bubble">{item.text ?? ''}</div>
+      </div>
+    );
+  }
+
+  if (kind === 'agentmessage') {
+    return (
+      <div className="quick-window__turn-agent">
+        <Markdown source={item.text ?? ''} />
+      </div>
+    );
+  }
+
+  if (item.tool?.name) {
+    return (
+      <div className="quick-window__turn-activity">
+        <span>{item.tool.name}</span>
+      </div>
+    );
+  }
+
+  if (item.text?.trim()) {
+    return (
+      <div className="quick-window__turn-activity">
+        <span>{item.text.trim().slice(0, 140)}</span>
+      </div>
+    );
+  }
+
+  return null;
+}
+
+export interface QuickWindowTranscriptProps {
+  expanded: boolean;
+  session: SessionSummary | null;
+  store: TranscriptStore;
+  structure: TurnView[];
+  onInterrupt: () => void;
+}
+
+export function QuickWindowTranscript({
+  expanded,
+  session,
+  store,
+  structure,
+  onInterrupt,
+}: QuickWindowTranscriptProps) {
+  const { t } = useT();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [streamingStatus, setStreamingStatus] = useState<string>(session?.status ?? 'idle');
+  const [loadingTranscript, setLoadingTranscript] = useState(false);
+
+  const sessionHostId = session?.hostId ?? null;
+  const sessionId = session?.id ?? null;
+  const sessionProvider = session?.provider ?? null;
+  const agyConversationId =
+    sessionProvider === 'agy'
+      ? session?.conversationId ?? resolveAgyConversationId(sessionId, session, 'agy')
+      : null;
+
+  useEffect(() => {
+    setStreamingStatus(session?.status ?? 'idle');
+  }, [session?.status, sessionId]);
+
+  useEffect(() => {
+    if (!expanded || !sessionHostId || !sessionId || typeof window === 'undefined') return;
+    let active = true;
+    let handle: StreamHandle | null = null;
+    setLoadingTranscript(true);
+
+    const loadInitial =
+      sessionProvider === 'agy' && agyConversationId
+        ? api.agySession(sessionHostId, agyConversationId).then((res) => res.turns)
+        : api.session(sessionHostId, sessionId, { turns: 20 }).then((res) => res.turns);
+
+    void loadInitial
+      .then((turns) => {
+        if (!active) return;
+        if (turns.length > 0 || store.getStructure().length === 0) {
+          store.reset(turns);
+        }
+      })
+      .catch(() => {
+        /* ignore fetch fallback when streaming handles initial snapshot */
+      })
+      .finally(() => {
+        if (active) setLoadingTranscript(false);
+      });
+
+    const callbacks = {
+      onPhase: () => {
+        /* no-op inside compact quick view */
+      },
+      onEvent: (eventName: string, data: unknown) => {
+        if (!active) return;
+        if (eventName === 'snapshot') {
+          const snapshot = readSnapshot(data);
+          if (snapshot && snapshot.turns.length > 0) {
+            store.mergeTurns(snapshot.turns);
+            setStreamingStatus(snapshot.session.status);
+          }
+          return;
+        }
+        if (eventName === 'turn') {
+          const turn = readTurn(data);
+          if (turn) store.applyTurn(turn);
+          return;
+        }
+        if (eventName === 'item') {
+          const itemEvent = readItemEvent(data);
+          if (itemEvent) store.upsertItem(itemEvent.turnId, itemEvent.item);
+          return;
+        }
+        if (eventName === 'status') {
+          const nextStatus = readStatusEvent(data);
+          if (nextStatus) setStreamingStatus(nextStatus.status);
+        }
+      },
+    };
+
+    handle =
+      sessionProvider === 'agy' && agyConversationId
+        ? connectAgyStream(sessionHostId, agyConversationId, callbacks)
+        : connectSessionStream(sessionHostId, sessionId, callbacks);
+
+    return () => {
+      active = false;
+      handle?.close();
+    };
+  }, [expanded, sessionHostId, sessionId, sessionProvider, agyConversationId, store]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [structure]);
+
+  if (!expanded) return null;
+
+  const isRunning =
+    streamingStatus === 'running' ||
+    structure.some((turn) => turn.status === 'running');
+
+  return (
+    <section
+      ref={scrollRef}
+      className="quick-window__transcript"
+      data-qw-transcript="true"
+    >
+      {structure.length === 0 ? (
+        <div className="quick-window__transcript-empty">
+          {loadingTranscript ? (
+            <LoaderCircle className="quick-compose__spinner" size={16} aria-hidden="true" />
+          ) : null}
+          <span>{t('quickWindow.transcript.empty')}</span>
+        </div>
+      ) : (
+        structure.map((turn) => (
+          <div className="quick-window__turn" key={turn.id}>
+            {turn.itemIds.map((itemId) => (
+              <QuickWindowItemRow key={itemId} store={store} itemId={itemId} />
+            ))}
+          </div>
+        ))
+      )}
+
+      {isRunning ? (
+        <div className="quick-window__streaming-bar">
+          <LoaderCircle className="quick-compose__spinner" size={13} aria-hidden="true" />
+          <span>{t('quickWindow.transcript.streaming')}</span>
+          <button
+            type="button"
+            className="button button--small button--ghost"
+            onClick={onInterrupt}
+          >
+            <Square size={11} aria-hidden="true" />
+            {t('quickWindow.transcript.stop')}
+          </button>
+        </div>
+      ) : null}
+    </section>
+  );
+}

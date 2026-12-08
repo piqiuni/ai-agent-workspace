@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { desktopBridge, type GatewayStatus } from '../../../lib/desktop';
 import { describeDiagnostics } from '../../../lib/diagnostics';
 import type { Translator } from '../../../i18n/store';
@@ -12,6 +12,15 @@ export function useSettingsGateway({ t }: { t: Translator['t'] }) {
   const [quitConfirm, setQuitConfirm] = useState(false);
   const [quitBusy, setQuitBusy] = useState(false);
   const [quitError, setQuitError] = useState('');
+
+  const refreshGatewayStatus = useCallback(async () => {
+    try {
+      const status = await desktopBridge.gatewayStatus();
+      setGatewayStatus(status);
+    } catch {
+      setGatewayStatus(null);
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -82,6 +91,7 @@ export function useSettingsGateway({ t }: { t: Translator['t'] }) {
     quitConfirm,
     quitBusy,
     quitError,
+    refreshGatewayStatus,
     restartGateway,
     openLogs,
     quitApp,

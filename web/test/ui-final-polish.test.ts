@@ -283,6 +283,7 @@ test('the shipped UI keeps one Settings entry and no duplicate approval icon', a
         'MCP & Skills',
         'Appearance',
         'Shortcuts',
+        'Quick Window',
         'Account & Sign-in',
         'Diagnostics',
         'Security',

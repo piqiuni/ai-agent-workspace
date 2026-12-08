@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite";
 import type {
   ConversationFork,
   ConversationForkKind,
@@ -18,7 +19,32 @@ export interface ConversationStateRow {
   markedUnread: boolean;
   tags: string[];
   unarchivedAt: number | null;
+  ephemeral: boolean;
+  promotedAt: number | null;
+  promotedWorkspaceId: string | null;
+  promotedProjectId: string | null;
   updatedAt: number;
+}
+
+export function ensureConversationQuickWindowColumns(database: DatabaseSync = db): void {
+  const columns = new Set(
+    (database.prepare("PRAGMA table_info(conversation_state)").all() as Array<{ name: string }>)
+      .map((column) => column.name),
+  );
+  if (!columns.has("ephemeral")) {
+    database.exec(
+      "ALTER TABLE conversation_state ADD COLUMN ephemeral INTEGER NOT NULL DEFAULT 0",
+    );
+  }
+  if (!columns.has("promoted_at")) {
+    database.exec("ALTER TABLE conversation_state ADD COLUMN promoted_at INTEGER");
+  }
+  if (!columns.has("promoted_workspace_id")) {
+    database.exec("ALTER TABLE conversation_state ADD COLUMN promoted_workspace_id TEXT");
+  }
+  if (!columns.has("promoted_project_id")) {
+    database.exec("ALTER TABLE conversation_state ADD COLUMN promoted_project_id TEXT");
+  }
 }
 
 export interface ConversationForkRow extends ConversationFork {
@@ -353,6 +379,12 @@ function rowToConversationState(row: Record<string, unknown>): ConversationState
     markedUnread: Number(row.marked_unread ?? 0) === 1,
     tags: normalizeConversationTags(row.tags),
     unarchivedAt: row.unarchived_at == null ? null : Number(row.unarchived_at),
+    ephemeral: Number(row.ephemeral ?? 0) === 1,
+    promotedAt: row.promoted_at == null ? null : Number(row.promoted_at),
+    promotedWorkspaceId:
+      row.promoted_workspace_id == null ? null : String(row.promoted_workspace_id),
+    promotedProjectId:
+      row.promoted_project_id == null ? null : String(row.promoted_project_id),
     updatedAt: Number(row.updated_at),
   };
 }
@@ -378,6 +410,10 @@ export function saveConversationState(input: {
   customTitle?: string | null;
   markedUnread?: boolean;
   tags?: string[];
+  ephemeral?: boolean;
+  promotedAt?: number | null;
+  promotedWorkspaceId?: string | null;
+  promotedProjectId?: string | null;
 }): ConversationStateRow {
   const current = getConversationState(input.userId, input.conversationId);
   const archived = input.archived ?? current?.archived ?? false;
@@ -403,10 +439,21 @@ export function saveConversationState(input: {
       : input.archived === false
         ? updatedAt
         : (current?.unarchivedAt ?? null);
+  const ephemeral = input.ephemeral ?? current?.ephemeral ?? false;
+  const promotedAt =
+    input.promotedAt !== undefined ? input.promotedAt : (current?.promotedAt ?? null);
+  const promotedWorkspaceId =
+    input.promotedWorkspaceId !== undefined
+      ? input.promotedWorkspaceId
+      : (current?.promotedWorkspaceId ?? null);
+  const promotedProjectId =
+    input.promotedProjectId !== undefined
+      ? input.promotedProjectId
+      : (current?.promotedProjectId ?? null);
   db.prepare(
     `INSERT INTO conversation_state
-      (user_id, conversation_id, provider, host_id, native_id, archived, last_read_at, custom_title, marked_unread, tags, unarchived_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (user_id, conversation_id, provider, host_id, native_id, archived, last_read_at, custom_title, marked_unread, tags, unarchived_at, ephemeral, promoted_at, promoted_workspace_id, promoted_project_id, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(user_id, conversation_id) DO UPDATE SET
        provider = excluded.provider,
        host_id = excluded.host_id,
@@ -417,6 +464,10 @@ export function saveConversationState(input: {
        marked_unread = excluded.marked_unread,
        tags = excluded.tags,
        unarchived_at = excluded.unarchived_at,
+       ephemeral = excluded.ephemeral,
+       promoted_at = excluded.promoted_at,
+       promoted_workspace_id = excluded.promoted_workspace_id,
+       promoted_project_id = excluded.promoted_project_id,
        updated_at = excluded.updated_at`,
   ).run(
     input.userId,
@@ -430,6 +481,10 @@ export function saveConversationState(input: {
     markedUnread ? 1 : 0,
     JSON.stringify(tags),
     unarchivedAt,
+    ephemeral ? 1 : 0,
+    promotedAt,
+    promotedWorkspaceId,
+    promotedProjectId,
     updatedAt,
   );
   return {
@@ -444,8 +499,98 @@ export function saveConversationState(input: {
     markedUnread,
     tags,
     unarchivedAt,
+    ephemeral,
+    promotedAt,
+    promotedWorkspaceId,
+    promotedProjectId,
     updatedAt,
   };
+}
+
+export function markConversationEphemeral(input: {
+  userId: string;
+  conversationId: string;
+  provider: string;
+  hostId: string;
+  nativeId: string;
+  customTitle?: string | null;
+}): ConversationStateRow {
+  return saveConversationState({
+    ...input,
+    ephemeral: true,
+    promotedAt: null,
+    promotedWorkspaceId: null,
+    promotedProjectId: null,
+  });
+}
+
+export function promoteEphemeralConversation(input: {
+  userId: string;
+  conversationId: string;
+  workspaceId?: string | null;
+  projectId?: string | null;
+}): ConversationStateRow | null {
+  const current = getConversationState(input.userId, input.conversationId);
+  if (!current) return null;
+  return saveConversationState({
+    userId: current.userId,
+    conversationId: current.conversationId,
+    provider: current.provider,
+    hostId: current.hostId,
+    nativeId: current.nativeId,
+    ephemeral: false,
+    promotedAt: Date.now(),
+    promotedWorkspaceId: input.workspaceId ?? null,
+    promotedProjectId: input.projectId ?? null,
+  });
+}
+
+export function listEphemeralConversations(
+  userId: string,
+  options: { q?: string; limit?: number } = {},
+): ConversationStateRow[] {
+  const limit = Math.min(Math.max(Math.trunc(options.limit ?? 100), 1), 300);
+  const q = String(options.q ?? "").trim().toLowerCase();
+  const rows = db
+    .prepare(
+      `SELECT * FROM conversation_state
+       WHERE user_id = ? AND ephemeral = 1 AND archived = 0
+       ORDER BY updated_at DESC
+       LIMIT ?`,
+    )
+    .all(userId, q ? 300 : limit) as Array<Record<string, unknown>>;
+  const mapped = rows.map(rowToConversationState);
+  if (!q) return mapped;
+  return mapped
+    .filter((item) =>
+      [item.customTitle, item.nativeId, item.provider, item.conversationId, ...item.tags]
+        .some((v) => typeof v === "string" && v.toLowerCase().includes(q)),
+    )
+    .slice(0, limit);
+}
+
+export function deleteEphemeralConversation(userId: string, conversationId: string): boolean {
+  const result = db
+    .prepare("DELETE FROM conversation_state WHERE user_id = ? AND conversation_id = ? AND ephemeral = 1")
+    .run(userId, conversationId);
+  return Number(result.changes ?? 0) > 0;
+}
+
+export function pruneEphemeralConversations(
+  userId: string,
+  options: { olderThanMs?: number } = {},
+): number {
+  if (typeof options.olderThanMs === "number" && options.olderThanMs > 0) {
+    const cutoff = Date.now() - options.olderThanMs;
+    const result = db
+      .prepare("DELETE FROM conversation_state WHERE user_id = ? AND ephemeral = 1 AND updated_at < ?")
+      .run(userId, cutoff);
+    return Number(result.changes ?? 0);
+  }
+  const result = db
+    .prepare("DELETE FROM conversation_state WHERE user_id = ? AND ephemeral = 1")
+    .run(userId);
+  return Number(result.changes ?? 0);
 }
 
 export function saveConversationStateWithArchiveCascade(input: {

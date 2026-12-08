@@ -14,4 +14,11 @@ commands.allow = [
   "attention_snapshot",
   "set_attention_muted",
   "consume_activity_open",
+  "update_quick_window_shortcut",
+  "set_quick_window_pinned",
+  "get_quick_window_state",
+  "set_quick_window_behavior",
+  "resize_quick_window",
+  "reset_quick_window_bounds",
+  "open_in_main_window",
 ]

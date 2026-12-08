@@ -1,4 +1,5 @@
 import {
+  AppWindow,
   Blocks,
   FolderKanban,
   GitBranch,
@@ -17,6 +18,7 @@ import { SETTINGS_GROUPS, type SettingsGroupId } from './groups';
 import { useT } from '../../i18n/store';
 import '../../i18n/settingsCatalogs';
 import '../../i18n/accountCatalogs';
+import '../../i18n/quickWindowCatalogs';
 
 const GROUP_ICONS: Record<SettingsGroupId, LucideIcon> = {
   hosts: Server,
@@ -27,6 +29,7 @@ const GROUP_ICONS: Record<SettingsGroupId, LucideIcon> = {
   'mcp-skills': Blocks,
   general: SlidersHorizontal,
   shortcuts: Keyboard,
+  'quick-window': AppWindow,
   account: UserRound,
   diagnostics: Wrench,
   security: ShieldCheck,

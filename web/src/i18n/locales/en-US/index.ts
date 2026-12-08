@@ -18,6 +18,7 @@ import { swarm } from './swarm';
 import { usage } from './usage';
 import { vault } from './vault';
 import { workspace } from './workspace';
+import { quickWindow } from './quickWindow';
 import { wp11Sync } from './wp11Sync';
 
 export const enUS: Catalog = {
@@ -37,6 +38,7 @@ export const enUS: Catalog = {
   ...usage,
   ...vault,
   ...workspace,
+  ...quickWindow,
   ...wp11Sync,
   ...settings,
   ...settingsExtras,

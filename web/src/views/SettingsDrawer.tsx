@@ -42,6 +42,7 @@ import { DeviceStoragePanel } from './settings/DeviceStoragePanel';
 import { McpSkillsPanel } from './settings/mcpSkills/McpSkillsPanel';
 import { GeneralPanel } from './settings/GeneralPanel';
 import { ShortcutsSettingsPanel } from './settings/ShortcutsSettingsPanel';
+import { QuickWindowSettingsPanel } from './settings/quickWindow/QuickWindowSettingsPanel';
 import { AccountPanel } from './settings/AccountPanel';
 import { DiagnosticsPanel } from './settings/DiagnosticsPanel';
 import { SecurityPanel } from './settings/SecurityPanel';
@@ -85,6 +86,11 @@ const SEARCH_ENTRIES: readonly {
   { group: 'general', labelKey: 'settings.general.language', keywords: 'language locale zh en chinese english' },
   { group: 'general', labelKey: 'settings.voice.heading', keywords: 'voice microphone speech stt whisper api cli local opt-in' },
   { group: 'shortcuts', labelKey: 'settings.group.shortcuts', keywords: 'shortcut keybinding hotkey keyboard ctrl alt f2 split terminal' },
+  {
+    group: 'quick-window',
+    labelKey: 'settings.group.quickWindow',
+    keywords: 'quick window hotkey shortcut temporary scratch pin float history',
+  },
   { group: 'account', labelKey: 'account.profile.heading', keywords: 'account profile password sign out user' },
   { group: 'account', labelKey: 'account.github.heading', keywords: 'github oauth device flow login link account' },
   { group: 'account', labelKey: 'account.sessions.heading', keywords: 'session devices active sign in' },
@@ -364,6 +370,13 @@ export function SettingsDrawer({
       <GeneralPanel snapshot={snapshot} actions={actions} />
     ) : group === 'shortcuts' ? (
       <ShortcutsSettingsPanel />
+    ) : group === 'quick-window' ? (
+      <QuickWindowSettingsPanel
+        hosts={hosts}
+        logicalProjects={logicalProjects}
+        shortcutStatus={gatewayState.gatewayStatus?.quickComposeShortcut ?? null}
+        onRefreshGatewayStatus={gatewayState.refreshGatewayStatus}
+      />
     ) : group === 'account' ? (
       <AccountPanel
         snapshot={snapshot}
@@ -375,6 +388,7 @@ export function SettingsDrawer({
         snapshot={snapshot}
         actions={actions}
         onOpenShortcuts={() => setGroup('shortcuts')}
+        onOpenQuickWindow={() => setGroup('quick-window')}
       />
     ) : (
       <SecurityPanel snapshot={snapshot} actions={actions} />

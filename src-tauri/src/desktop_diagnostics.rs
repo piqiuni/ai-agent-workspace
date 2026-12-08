@@ -20,16 +20,25 @@ pub struct QuickComposeShortcutStatus {
 
 impl QuickComposeShortcutStatus {
     pub fn from_registration_result<E: Display>(result: Result<(), E>) -> Self {
+        Self::from_registration_result_for(QUICK_COMPOSE_SHORTCUT_LABEL, result)
+    }
+
+    pub fn from_registration_result_for<E: Display>(label: &str, result: Result<(), E>) -> Self {
+        let shortcut = if label.trim().is_empty() {
+            QUICK_COMPOSE_SHORTCUT_LABEL.to_string()
+        } else {
+            label.trim().to_string()
+        };
         match result {
             Ok(()) => Self {
-                shortcut: QUICK_COMPOSE_SHORTCUT_LABEL.to_string(),
+                shortcut,
                 registered: true,
                 error: None,
             },
             Err(error) => {
                 let detail = error.to_string().trim().to_string();
                 Self {
-                    shortcut: QUICK_COMPOSE_SHORTCUT_LABEL.to_string(),
+                    shortcut,
                     registered: false,
                     error: Some(if detail.is_empty() {
                         "Global shortcut registration failed".to_string()
@@ -38,6 +47,19 @@ impl QuickComposeShortcutStatus {
                     }),
                 }
             }
+        }
+    }
+
+    pub fn disabled(label: &str) -> Self {
+        let shortcut = if label.trim().is_empty() {
+            QUICK_COMPOSE_SHORTCUT_LABEL.to_string()
+        } else {
+            label.trim().to_string()
+        };
+        Self {
+            shortcut,
+            registered: false,
+            error: None,
         }
     }
 }
