@@ -9,6 +9,7 @@ import type {
 } from '../../lib/api';
 import type { AttentionSnapshot } from '../../lib/desktop';
 import { ConsoleDialogs } from './ConsoleDialogs';
+import { PmConsoleLayer } from './PmConsoleLayer';
 import type { ConsoleDialogsController } from './useConsoleDialogs';
 import type { ConsoleSelection } from './useConsoleSelection';
 
@@ -59,71 +60,78 @@ export function ConsoleDialogsHost({
   onTaskWorkspaceCreated?: (workspace: TaskWorkspace) => void;
   onSignedOut: () => void;
 }) {
-  if (!dialogs.modalOpen) return null;
-
   return (
-    <ConsoleDialogs
-      user={user}
-      hosts={hosts}
-      logicalProjects={logicalProjects}
-      workspaces={workspaces}
-      provider={selection.provider}
-      session={selection.session}
-      selectedHostId={selection.selectedHostId}
-      selectedSessionId={selection.selectedSessionId}
-      selectedForkOrigin={selection.selectedForkOrigin}
-      attention={attention}
-      hostDialog={dialogs.hostDialog}
-      newSessionOpen={dialogs.newSessionOpen}
-      newSessionProjectId={dialogs.newSessionProjectId}
-      newSessionHostId={dialogs.newSessionHostId}
-      newSessionCwd={dialogs.newSessionCwd}
-      settingsOpen={dialogs.settingsOpen}
-      projectImportOpen={dialogs.projectImportOpen}
-      inboxOpen={dialogs.inboxOpen}
-      tasksOpen={dialogs.tasksOpen}
-      delegationReview={dialogs.delegationReview}
-      delegationComposeOpen={dialogs.delegationComposeOpen}
-      delegationComposePreset={dialogs.delegationComposePreset}
-      servicesOpen={dialogs.servicesOpen}
-      forkDialog={dialogs.forkDialog}
-      setHostDialog={dialogs.setHostDialog}
-      setNewSessionOpen={dialogs.setNewSessionOpen}
-      setNewSessionProjectId={dialogs.setNewSessionProjectId}
-      setNewSessionHostId={dialogs.setNewSessionHostId}
-      setNewSessionCwd={dialogs.setNewSessionCwd}
-      setSettingsOpen={dialogs.setSettingsOpen}
-      setProjectImportOpen={dialogs.setProjectImportOpen}
-      setInboxOpen={dialogs.setInboxOpen}
-      setTasksOpen={dialogs.setTasksOpen}
-      setDelegationReview={dialogs.setDelegationReview}
-      setDelegationComposeOpen={dialogs.setDelegationComposeOpen}
-      setDelegationComposePreset={dialogs.setDelegationComposePreset}
-      setServicesOpen={dialogs.setServicesOpen}
-      setForkDialog={dialogs.setForkDialog}
-      setHosts={setHosts}
-      setLogicalProjects={setLogicalProjects}
-      setClaudeCapabilityReload={reloadClaudeCapability}
-      setSelectedHostId={selection.setSelectedHostId}
-      setSelectedSessionId={selection.setSelectedSessionId}
-      setProvider={selection.setProvider}
-      setHostFilter={setHostFilter}
-      setSession={selection.setSession}
-      setDrawerOpen={setDrawerOpen}
-      setError={setError}
-      setSessionsByHost={setSessionsByHost}
-      setAttention={setAttention}
-      openNewSession={dialogs.openNewSession}
-      refreshAfterProjectImport={refreshAfterProjectImport}
-      setHostEnabled={setHostEnabled}
-      retrySessions={retrySessions}
-      selectSession={selection.selectSession}
-      selectForkSource={selection.selectForkSource}
-      handleForkCreated={selection.handleForkCreated}
-      onTaskWorkspaceCreated={onTaskWorkspaceCreated}
-      markIndexedSessionRead={markIndexedSessionRead}
-      openAgent={openAgent}
-      onSignedOut={onSignedOut}
-    />
+    <>
+      <PmConsoleLayer
+        logicalProjects={logicalProjects}
+        workspaces={workspaces}
+        onTaskWorkspaceCreated={onTaskWorkspaceCreated}
+      />
+      {dialogs.modalOpen ? (
+        <ConsoleDialogs
+          user={user}
+          hosts={hosts}
+          logicalProjects={logicalProjects}
+          workspaces={workspaces}
+          provider={selection.provider}
+          session={selection.session}
+          selectedHostId={selection.selectedHostId}
+          selectedSessionId={selection.selectedSessionId}
+          selectedForkOrigin={selection.selectedForkOrigin}
+          attention={attention}
+          hostDialog={dialogs.hostDialog}
+          newSessionOpen={dialogs.newSessionOpen}
+          newSessionProjectId={dialogs.newSessionProjectId}
+          newSessionHostId={dialogs.newSessionHostId}
+          newSessionCwd={dialogs.newSessionCwd}
+          settingsOpen={dialogs.settingsOpen}
+          projectImportOpen={dialogs.projectImportOpen}
+          inboxOpen={dialogs.inboxOpen}
+          tasksOpen={dialogs.tasksOpen}
+          delegationReview={dialogs.delegationReview}
+          delegationComposeOpen={dialogs.delegationComposeOpen}
+          delegationComposePreset={dialogs.delegationComposePreset}
+          servicesOpen={dialogs.servicesOpen}
+          forkDialog={dialogs.forkDialog}
+          setHostDialog={dialogs.setHostDialog}
+          setNewSessionOpen={dialogs.setNewSessionOpen}
+          setNewSessionProjectId={dialogs.setNewSessionProjectId}
+          setNewSessionHostId={dialogs.setNewSessionHostId}
+          setNewSessionCwd={dialogs.setNewSessionCwd}
+          setSettingsOpen={dialogs.setSettingsOpen}
+          setProjectImportOpen={dialogs.setProjectImportOpen}
+          setInboxOpen={dialogs.setInboxOpen}
+          setTasksOpen={dialogs.setTasksOpen}
+          setDelegationReview={dialogs.setDelegationReview}
+          setDelegationComposeOpen={dialogs.setDelegationComposeOpen}
+          setDelegationComposePreset={dialogs.setDelegationComposePreset}
+          setServicesOpen={dialogs.setServicesOpen}
+          setForkDialog={dialogs.setForkDialog}
+          setHosts={setHosts}
+          setLogicalProjects={setLogicalProjects}
+          setClaudeCapabilityReload={reloadClaudeCapability}
+          setSelectedHostId={selection.setSelectedHostId}
+          setSelectedSessionId={selection.setSelectedSessionId}
+          setProvider={selection.setProvider}
+          setHostFilter={setHostFilter}
+          setSession={selection.setSession}
+          setDrawerOpen={setDrawerOpen}
+          setError={setError}
+          setSessionsByHost={setSessionsByHost}
+          setAttention={setAttention}
+          openNewSession={dialogs.openNewSession}
+          refreshAfterProjectImport={refreshAfterProjectImport}
+          setHostEnabled={setHostEnabled}
+          retrySessions={retrySessions}
+          selectSession={selection.selectSession}
+          selectForkSource={selection.selectForkSource}
+          handleForkCreated={selection.handleForkCreated}
+          onTaskWorkspaceCreated={onTaskWorkspaceCreated}
+          markIndexedSessionRead={markIndexedSessionRead}
+          openAgent={openAgent}
+          onSignedOut={onSignedOut}
+        />
+      ) : null}
+    </>
   );
 }
