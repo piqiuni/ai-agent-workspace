@@ -1,6 +1,6 @@
 [package]
 name = "ai-agent-workspace"
-version = "0.1.65"
+version = "0.1.66"
 description = "Desktop shell for Sovrel"
 repository = "https://github.com/piqiuni/ai-agent-workspace"
 edition = "2024"
