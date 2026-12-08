@@ -755,4 +755,11 @@ export const settings = {
   'settings.accounts.feedbackPolicySaved': '自动切号策略已保存',
   'settings.accounts.feedbackRefreshed': '配额已刷新',
   'settings.accounts.feedbackRefreshedWarn': '部分配额刷新受限：{detail}',
+  'settings.projects.browseFolder': '浏览主机目录',
+  'settings.projects.browseLoading': '正在读取主机目录…',
+  'settings.projects.browseUp': '上级目录',
+  'settings.projects.browseHome': '主目录',
+  'settings.projects.browseSelectCurrent': '选择此目录',
+  'settings.projects.browseEmpty': '当前目录下没有子文件夹。',
+  'settings.projects.browseClose': '收起',
 } as const;

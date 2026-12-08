@@ -36,13 +36,17 @@ import {
 } from "../hostPathScope.js";
 import { verifyScopedHostRealPath } from "../hostPathRealPath.js";
 import {
+  ensureSshWorkspaceForCwd,
+  resolveRemoteSshArtifactPath,
+} from "../remoteArtifactScope.js";
+import {
   assertSafeDefaultOpenFile,
   isWorkspaceScopeOrActionError,
   launchOpenDefaultLocalFile,
   launchRevealLocalFile,
   resolveLocalScopedFile,
 } from "../localFileActions.js";
-import { runRemote, runRemoteInput } from "../rpc/host-connection.js";
+import { runRemoteAsync, runRemoteInput } from "../rpc/host-connection.js";
 import { extensionOf, MEDIA_MIME, mediaKindOf } from "../sessions.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 
@@ -121,6 +125,17 @@ async function tokenMediaRef(
     return { status: 404, error: "media not found", code: "media_not_found" };
   }
   try {
+    if (ref.scope === "local-artifact" && host.config.kind === "ssh") {
+      const checked = await resolveRemoteSshArtifactPath(host.config, ref.path);
+      if (!checked) {
+        return {
+          status: 403,
+          error: "remote artifact path is outside allowed scope",
+          code: "path_outside_scope",
+        };
+      }
+      return { ref, absolutePath: checked.realPath };
+    }
     // Workspace-scoped tokens stay valid only while their mapping does.
     const lexicalPath = authorizeMediaRefPath(user.id, host, ref);
     if (ref.scope !== "workspace") return { ref, absolutePath: lexicalPath };
@@ -291,6 +306,9 @@ async function handleMountMediaRef(req: Request, res: Response): Promise<void> {
     } else if (isLocal && cwd) {
       ({ scope } = ensureLocalWorkspaceForCwd(user.id, host, cwd));
       absolutePath = resolveMountLocalCandidate(raw, scope, cwd, true);
+    } else if (host.config.kind === "ssh" && cwd) {
+      ({ scope } = await ensureSshWorkspaceForCwd(user.id, host, cwd));
+      absolutePath = resolveMountLocalCandidate(raw, scope, cwd, false);
     } else {
       scope = verifiedWorkspaceScopeContaining(user.id, host, cwd!);
       absolutePath = resolveMountLocalCandidate(raw, scope, cwd, false);
@@ -301,25 +319,39 @@ async function handleMountMediaRef(req: Request, res: Response): Promise<void> {
     const requestedWorkspace = workspaceId ? getWorkspace(user.id, workspaceId) : null;
     const crossHostWorkspace = Boolean(requestedWorkspace && requestedWorkspace.hostId !== host.id);
     if (
-      isLocal &&
       !crossHostWorkspace &&
       error instanceof WorkspaceScopeError &&
       (error.code === "path_outside_scope" || error.code === "path_unverified")
     ) {
-      let fallback = null;
-      try {
-        fallback = resolveLocalFallbackArtifactPath(user.id, host, raw, { requireRegularFile: true });
-      } catch (fbErr) {
-        if (fbErr instanceof LocalArtifactScopeError) {
-          res.status(fbErr.status).json({ error: fbErr.message, code: fbErr.code });
+      if (isLocal) {
+        let fallback = null;
+        try {
+          fallback = resolveLocalFallbackArtifactPath(user.id, host, raw, { requireRegularFile: true });
+        } catch (fbErr) {
+          if (fbErr instanceof LocalArtifactScopeError) {
+            res.status(fbErr.status).json({ error: fbErr.message, code: fbErr.code });
+            return;
+          }
+          throw fbErr;
+        }
+        if (fallback) {
+          absolutePath = fallback.realPath;
+          scopeType = fallback.scopeType;
+          resolvedWorkspaceId = fallback.workspaceId;
+        } else {
+          res.status(error.status).json({ error: error.message, code: error.code });
           return;
         }
-        throw fbErr;
-      }
-      if (fallback) {
-        absolutePath = fallback.realPath;
-        scopeType = fallback.scopeType;
-        resolvedWorkspaceId = fallback.workspaceId;
+      } else if (host.config.kind === "ssh") {
+        const sshFallback = await resolveRemoteSshArtifactPath(host.config, raw);
+        if (sshFallback) {
+          absolutePath = sshFallback.realPath;
+          scopeType = "local-artifact";
+          resolvedWorkspaceId = null;
+        } else {
+          res.status(error.status).json({ error: error.message, code: error.code });
+          return;
+        }
       } else {
         res.status(error.status).json({ error: error.message, code: error.code });
         return;
@@ -413,11 +445,14 @@ function readLocalFile(absolutePath: string): Buffer {
   return fs.readFileSync(absolutePath);
 }
 
-function readRemoteFile(config: Parameters<typeof runRemote>[0], absolutePath: string): Buffer {
-  const result = runRemote(config, ["base64", absolutePath], 120_000);
+async function readRemoteFileAsync(
+  config: Parameters<typeof runRemoteAsync>[0],
+  absolutePath: string,
+): Promise<Buffer> {
+  const result = await runRemoteAsync(config, ["base64", absolutePath], 120_000, 10);
   if (!result.ok) throw new Error(result.stderr.trim() || "cannot read file on host");
   const clean = result.stdout.replace(/\s+/g, "");
-  if (!clean) throw new Error("empty file");
+  if (!clean) return Buffer.alloc(0);
   const buffer = Buffer.from(clean, "base64");
   if (buffer.byteLength > MAX_BYTES) throw new Error(`file is larger than ${MAX_BYTES} bytes`);
   return buffer;
@@ -480,18 +515,24 @@ async function readHostFile(
   if (host.config.kind === "local") {
     return readLocalFile(absolutePath);
   }
+  const connection = connectionFor(userId, host);
+  if (
+    host.config.kind === "ssh" &&
+    (connection.state.status !== "online" || connection.state.errorKind === "cli-missing")
+  ) {
+    return readRemoteFileAsync(host.config, absolutePath);
+  }
   try {
-    const connection = connectionFor(userId, host);
     const result = await connection.request<{ dataBase64?: string }>(
       "fs/readFile",
       { path: absolutePath },
       timeoutMs,
     );
     const encoded = String(result?.dataBase64 ?? "");
-    if (!encoded) throw new Error("file is empty");
+    if (!encoded) return Buffer.alloc(0);
     return Buffer.from(encoded, "base64");
   } catch (error) {
-    if (host.config.kind === "ssh") return readRemoteFile(host.config, absolutePath);
+    if (host.config.kind === "ssh") return readRemoteFileAsync(host.config, absolutePath);
     // ws/agent transports may carry URLs, paths, or key material in their raw
     // failure. Keep the API answer stable and never fall back to Gateway fs.
     throw new Error("file is not readable through this Host");

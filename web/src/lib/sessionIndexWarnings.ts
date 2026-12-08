@@ -36,7 +36,7 @@ function isBenignCliMissingWarning(
   warning: SessionIndexWarning,
   host: SessionIndexWarningHost | undefined,
 ): boolean {
-  if (warning.kind === 'cli-missing') return true;
+  if (warning.kind === 'cli-missing' || warning.kind === 'not-configured') return true;
   if (CLI_MISSING_WARNING_RE.test(warning.message)) return true;
   if (!host) return false;
   if (REAL_CONNECTIVITY_FAILURE_RE.test(warning.message)) return false;

@@ -563,7 +563,10 @@ export async function probeProvider(
 
   if (!options.force) {
     const cached = hydrateProbeFromDb(userId, host.id, provider);
-    if (cached) {
+    const staleLegacyUnconfigured =
+      cached?.value.errorKind === "not-configured" &&
+      (host.config.kind === "local" || host.config.kind === "ssh");
+    if (cached && !staleLegacyUnconfigured) {
       if (cached.expiresAt > now) return cached.value;
       // Stale-while-revalidate: surface last persisted probe immediately and
       // refresh in the background without blocking the caller.

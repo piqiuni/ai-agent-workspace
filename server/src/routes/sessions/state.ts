@@ -8,6 +8,8 @@ import {
   LocalAgySessionError,
   readLocalAgySessionTranscript,
 } from "../../sessions/localAgySessions.js";
+import { readRemoteAgySessionTranscript } from "../../sessions/remoteAgySessions.js";
+import { searchHostFilesByCwd } from "../../hostFiles.js";
 import {
   findLocalPaseoAgentForUnderlying,
   isPaseoSessionId,
@@ -146,6 +148,24 @@ sessionStateRouter.get("/:id/sessions/:sid", requireUser, async (req: Request, r
       }
       return;
     }
+    if (context.host.config.kind === "ssh") {
+      try {
+        const result = await readRemoteAgySessionTranscript(context.host.config, cid, {
+          turns: requestedTurns,
+        });
+        if (!result) {
+          res.status(404).json({ error: "AGY conversation not found", code: "not_found" });
+          return;
+        }
+        res.json(result);
+      } catch (error) {
+        res.status(502).json({
+          error: (error as Error).message || "could not read remote AGY session transcript",
+          code: "upstream_failed",
+        });
+      }
+      return;
+    }
   }
   if (sessionId.startsWith("claude:")) {
     try {
@@ -204,17 +224,35 @@ sessionStateRouter.get("/:id/sessions/:sid", requireUser, async (req: Request, r
 sessionStateRouter.get("/:id/sessions/:sid/files", requireUser, async (req: Request, res: Response) => {
   const context = hostOr404(req, res);
   if (!context?.host) return;
-  const connection = connectionFor(context.userId, context.host);
+  const host = context.host;
   const threadId = String(req.params.sid);
   const query = String(req.query.q ?? "").trim();
-  const cached = cachedSession(context.host.id, threadId);
-  const roots = cached?.session.cwd ? [cached.session.cwd] : [];
-  if (roots.length === 0) {
+  const cached = cachedSession(host.id, threadId);
+  const summary = cachedSummary(host.id, threadId);
+  const acpCwd = threadId.startsWith("agy:")
+    ? acpSessionFor(context.userId, host.id, threadId.slice(4))?.cwd ?? null
+    : null;
+  const queryCwd = typeof req.query.cwd === "string" && req.query.cwd.trim() ? req.query.cwd.trim() : null;
+  const resolvedCwd = cached?.session.cwd || summary?.cwd || acpCwd || queryCwd || null;
+  if (!resolvedCwd) {
     res.json({ files: [] });
     return;
   }
+  const isNonCodex = threadId.startsWith("agy:") || threadId.startsWith("claude:");
+  if (!isNonCodex) {
+    try {
+      const connection = connectionFor(context.userId, host);
+      const files = await searchFiles(connection, [resolvedCwd], query);
+      if (files.length > 0 || host.config.kind === "ws" || host.config.kind === "agent") {
+        res.json({ files });
+        return;
+      }
+    } catch {
+      /* Fall back seamlessly to zero-install filesystem search on local/SSH */
+    }
+  }
   try {
-    const files = await searchFiles(connection, roots, query);
+    const files = await searchHostFilesByCwd(host.config, resolvedCwd, query);
     res.json({ files });
   } catch (error) {
     res.json({ files: [], warning: (error as Error).message });

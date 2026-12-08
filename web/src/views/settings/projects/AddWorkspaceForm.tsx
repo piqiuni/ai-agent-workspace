@@ -1,8 +1,11 @@
-import { Plus } from 'lucide-react';
+import * as React from 'react';
+import { useState } from 'react';
+import { FolderOpen, Plus } from 'lucide-react';
 import type { Host, LogicalProject, Workspace, WorkspaceKind } from '../../../lib/api';
 import { Spinner } from '../../../components/ui';
 import { useT } from '../../../i18n/store';
 import '../../../i18n/settingsCatalogs';
+import { RemoteFolderBrowser } from './RemoteFolderBrowser';
 import type { NewWorkspaceDraft } from './types';
 
 export function AddWorkspaceForm({
@@ -23,6 +26,7 @@ export function AddWorkspaceForm({
   onCreate: () => void;
 }) {
   const { t } = useT();
+  const [browsing, setBrowsing] = useState(false);
   const parentOptions = workspaces.filter((workspace) => workspace.hostId === newWorkspace.hostId);
 
   return (
@@ -62,14 +66,37 @@ export function AddWorkspaceForm({
             </label>
             <label className="field workspace-settings-full">
               <span className="field-label">{t('settings.projects.absolutePath')}</span>
-              <input
-                value={newWorkspace.cwd}
-                placeholder="C:\Projects\repo or /home/user/repo"
-                aria-label={t('settings.projects.workspacePath')}
-                maxLength={2048}
-                onChange={(event) => onChange({ cwd: event.target.value })}
-              />
+              <div className="workspace-path-input-row">
+                <input
+                  value={newWorkspace.cwd}
+                  placeholder="C:\Projects\repo or /home/user/repo"
+                  aria-label={t('settings.projects.workspacePath')}
+                  maxLength={2048}
+                  onChange={(event) => onChange({ cwd: event.target.value })}
+                />
+                <button
+                  type="button"
+                  className="button button--small button--ghost"
+                  data-testid="workspace-browse-folder-btn"
+                  disabled={!newWorkspace.hostId}
+                  onClick={() => setBrowsing((cur) => !cur)}
+                >
+                  <FolderOpen size={12} aria-hidden="true" />
+                  <span>{t('settings.projects.browseFolder')}</span>
+                </button>
+              </div>
             </label>
+            {browsing && newWorkspace.hostId ? (
+              <RemoteFolderBrowser
+                hostId={newWorkspace.hostId}
+                initialPath={newWorkspace.cwd}
+                onSelect={(selectedPath) => {
+                  onChange({ cwd: selectedPath });
+                  setBrowsing(false);
+                }}
+                onClose={() => setBrowsing(false)}
+              />
+            ) : null}
             <label className="field">
               <span className="field-label">{t('settings.projects.branch')}</span>
               <input

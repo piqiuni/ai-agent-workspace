@@ -162,7 +162,7 @@ const EXPECTED_METHODS = [
   'userMemoryIndex', 'userMemoryIndexDiffIntent', 'userMemoryIndexApply',
   'userMemoryIndexHistory', 'userMemoryIndexRollback',
   'plugins', 'validatePlugin', 'installPlugin', 'uninstallPlugin', 'collabTimeline',
-  'files', 'fileText', 'mountMedia', 'revealLocalFile', 'openLocalFileDefault', 'legacyFileText', 'uploadMedia',
+  'files', 'listHostFiles', 'fileText', 'mountMedia', 'revealLocalFile', 'openLocalFileDefault', 'legacyFileText', 'uploadMedia',
   'exec', 'reconcileCodexInput', 'startCodexTerminal', 'stopCodexTerminal',
   'startClaudeTerminal', 'stopClaudeTerminal',
   'usageSpeed', 'usageOverview', 'usageHosts', 'usageSessions', 'usageSessionDetail',

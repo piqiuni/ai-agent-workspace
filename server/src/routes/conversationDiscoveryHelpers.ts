@@ -175,3 +175,36 @@ export function runSingleFlightDiscovery<T>(
   inFlightIndexRequests.set(key, promise);
   return promise;
 }
+
+export function selectBalancedSessions<
+  T extends { hostId: string; provider: ProviderId; updatedAt: number | null },
+>(sortedDesc: readonly T[], limit: number): T[] {
+  if (sortedDesc.length <= limit) return [...sortedDesc];
+  const buckets = new Map<string, number[]>();
+  for (let i = 0; i < sortedDesc.length; i += 1) {
+    const item = sortedDesc[i]!;
+    const key = `${item.hostId}\u0000${item.provider}`;
+    const list = buckets.get(key);
+    if (list) list.push(i);
+    else buckets.set(key, [i]);
+  }
+  if (buckets.size <= 1) return sortedDesc.slice(0, limit);
+
+  // Guarantee every reachable (host, provider) pair retains a newest floor
+  // so high-volume providers (e.g. 200+ AGY chats) never starve Codex/Claude.
+  const floor = Math.max(1, Math.min(25, Math.floor(limit / (buckets.size * 2))));
+  const chosen = new Set<number>();
+  for (const indices of buckets.values()) {
+    for (let j = 0; j < Math.min(floor, indices.length); j += 1) {
+      chosen.add(indices[j]!);
+    }
+  }
+  for (let i = 0; i < sortedDesc.length && chosen.size < limit; i += 1) {
+    chosen.add(i);
+  }
+  return [...chosen]
+    .sort((a, b) => a - b)
+    .slice(0, limit)
+    .map((idx) => sortedDesc[idx]!)
+    .sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0));
+}
