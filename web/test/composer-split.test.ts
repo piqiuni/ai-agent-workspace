@@ -13,6 +13,11 @@ import { setLocale } from '../src/i18n/store';
 import { composer as zhComposer } from '../src/i18n/locales/zh-CN/composer';
 import { composer as enComposer } from '../src/i18n/locales/en-US/composer';
 import { Composer } from '../src/components/Composer';
+import {
+  DEFAULT_VOICE_SETTINGS,
+  resetVoiceSettingsStoreForTest,
+  setVoiceSettingsStore,
+} from '../src/lib/voiceSettingsStore';
 import { ComposerMenus, type ComposerMenusHandle } from '../src/components/composer/ComposerMenus';
 import {
   ComposerCitationsList,
@@ -50,6 +55,7 @@ test('Composer.tsx is split under 650 lines and all extracted modules stay <= 80
 
 test('Composer keeps its public props, DOM selectors, and Codex vs AGY toolbars intact', () => {
   setLocale('en-US');
+  resetVoiceSettingsStoreForTest();
 
   const noSessionHtml = renderToStaticMarkup(
     createElement(Composer, {
@@ -62,7 +68,7 @@ test('Composer keeps its public props, DOM selectors, and Codex vs AGY toolbars 
   assert.match(noSessionHtml, /class="composer-zone"/);
   assert.match(noSessionHtml, /class="composer-input"/);
   assert.match(noSessionHtml, /Select a session to write/);
-  assert.match(noSessionHtml, /composer-voice-trigger/);
+  assert.doesNotMatch(noSessionHtml, /composer-voice-trigger/);
 
   const codexHtml = renderToStaticMarkup(
     createElement(Composer, {
@@ -82,7 +88,7 @@ test('Composer keeps its public props, DOM selectors, and Codex vs AGY toolbars 
   assert.match(codexHtml, /aria-controls="composer-menu-model-effort"/);
   assert.match(codexHtml, /composer-chip--model-effort/);
   assert.match(codexHtml, /aria-controls="composer-mention-picker"/);
-  assert.match(codexHtml, /composer-voice-trigger/);
+  assert.doesNotMatch(codexHtml, /composer-voice-trigger/);
   assert.match(codexHtml, /Send message/);
 
   const agyRunningHtml = renderToStaticMarkup(
@@ -100,8 +106,39 @@ test('Composer keeps its public props, DOM selectors, and Codex vs AGY toolbars 
   assert.match(agyRunningHtml, /aria-controls="composer-menu-agy-mode"/);
   assert.match(agyRunningHtml, /aria-controls="composer-menu-model-effort"/);
   assert.match(agyRunningHtml, /composer-chip--model-effort/);
-  assert.match(agyRunningHtml, /composer-voice-trigger/);
+  assert.doesNotMatch(agyRunningHtml, /composer-voice-trigger/);
   assert.match(agyRunningHtml, /Wait for the current turn/);
+
+  try {
+    setVoiceSettingsStore({ ...DEFAULT_VOICE_SETTINGS, enabled: true });
+    const codexVoiceHtml = renderToStaticMarkup(
+      createElement(Composer, {
+        hostId: 'host-1',
+        sessionId: 'sess-1',
+        running: false,
+        activeTurnId: null,
+        sessionModel: 'gpt-5.4',
+        sessionEffort: 'high',
+        cwd: '/workspace/demo',
+        provider: 'codex',
+      }),
+    );
+    assert.match(codexVoiceHtml, /composer-voice-trigger/);
+
+    const agyVoiceHtml = renderToStaticMarkup(
+      createElement(Composer, {
+        hostId: 'host-1',
+        sessionId: 'sess-2',
+        running: true,
+        activeTurnId: 'turn-1',
+        provider: 'agy',
+        agyConversationId: 'conv-1',
+      }),
+    );
+    assert.match(agyVoiceHtml, /composer-voice-trigger/);
+  } finally {
+    resetVoiceSettingsStoreForTest();
+  }
 });
 
 test('extracted ComposerMenus and ComposerPickers preserve exact popup IDs and classes', () => {

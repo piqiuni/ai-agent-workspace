@@ -102,6 +102,7 @@ import { taskWorkspacesApi } from './api/taskWorkspaces';
 import { terminalApi } from './api/terminal';
 import { usageApi } from './api/usage';
 import { vaultApi } from './api/vault';
+import { voiceApi } from './api/voice';
 import { workersApi } from './api/workers';
 
 type DevicesApi = typeof import('./api/devices').devicesApi;
@@ -199,6 +200,7 @@ export const api = {
   ...terminalApi,
   ...usageApi,
   ...vaultApi,
+  ...voiceApi,
   ...workersApi,
   ...mediaApi,
 };

@@ -1,0 +1,475 @@
+import { execFile } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { getUserSetting, setUserSetting } from "./db.js";
+
+const execFileAsync = promisify(execFile);
+
+export type VoiceBackend = "api" | "local-cli" | "browser";
+
+export interface VoiceSettingsPublic {
+  enabled: boolean;
+  backend: VoiceBackend;
+  language: string;
+  apiBaseUrl: string;
+  apiModel: string;
+  apiKeyConfigured: boolean;
+  localCliPath: string;
+  localModelPath: string;
+  localExtraArgs: string;
+}
+
+export interface VoiceSettingsStored extends Omit<VoiceSettingsPublic, "apiKeyConfigured"> {
+  apiKey: string;
+}
+
+export interface VoiceCliProbeResult {
+  detectedCliPath: string | null;
+  availableBinaries: string[];
+  modelExists: boolean;
+  modelPath: string;
+  canRunOffline: boolean;
+  autoDownloadDisabled: true;
+}
+
+export interface VoiceTranscribeInput {
+  audioBase64: string;
+  mimeType?: string;
+  language?: string;
+}
+
+export interface VoiceTranscribeResult {
+  text: string;
+  backend: VoiceBackend;
+  durationMs: number;
+}
+
+export const VOICE_STT_SETTINGS_KEY = "voice_stt_settings";
+export const MAX_VOICE_AUDIO_BYTES = 15 * 1024 * 1024;
+const LOCAL_CLI_TIMEOUT_MS = 60_000;
+const API_TIMEOUT_MS = 45_000;
+
+export const DEFAULT_VOICE_SETTINGS_STORED: VoiceSettingsStored = {
+  enabled: false,
+  backend: "api",
+  language: "auto",
+  apiBaseUrl: "https://api.openai.com/v1",
+  apiModel: "whisper-1",
+  apiKey: "",
+  localCliPath: "",
+  localModelPath: "",
+  localExtraArgs: "",
+};
+
+export class VoiceSttError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "VoiceSttError";
+  }
+}
+
+export function toPublicVoiceSettings(stored: VoiceSettingsStored): VoiceSettingsPublic {
+  return {
+    enabled: stored.enabled,
+    backend: stored.backend,
+    language: stored.language,
+    apiBaseUrl: stored.apiBaseUrl,
+    apiModel: stored.apiModel,
+    apiKeyConfigured: stored.apiKey.trim().length > 0,
+    localCliPath: stored.localCliPath,
+    localModelPath: stored.localModelPath,
+    localExtraArgs: stored.localExtraArgs,
+  };
+}
+
+function validateUrl(raw: unknown, fallback: string): string {
+  if (typeof raw !== "string") return fallback;
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (!trimmed) return fallback;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new VoiceSttError(400, "invalid_api_url", "apiBaseUrl must be a valid HTTP or HTTPS URL");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new VoiceSttError(400, "invalid_api_url", "apiBaseUrl protocol must be http or https");
+  }
+  return trimmed;
+}
+
+function cleanSingleLine(raw: unknown, maxLen: number, label: string, fallback: string): string {
+  if (typeof raw !== "string") return fallback;
+  const trimmed = raw.trim();
+  if (trimmed.length > maxLen || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new VoiceSttError(400, "validation_failed", `${label} contains invalid characters`);
+  }
+  return trimmed;
+}
+
+export function parseLocalExtraArgs(raw: string): string[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  if (/[;&|`$<>]/.test(trimmed)) {
+    throw new VoiceSttError(400, "invalid_args", "localExtraArgs cannot contain shell metacharacters");
+  }
+  const tokens: string[] = [];
+  const matcher = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = matcher.exec(trimmed)) !== null) {
+    tokens.push(match[1] ?? match[2] ?? match[3] ?? "");
+  }
+  return tokens.filter(Boolean);
+}
+
+export function getUserVoiceSettingsStored(userId: string): VoiceSettingsStored {
+  const raw = getUserSetting(userId, VOICE_STT_SETTINGS_KEY);
+  if (!raw) return { ...DEFAULT_VOICE_SETTINGS_STORED };
+  try {
+    const parsed = JSON.parse(raw) as Partial<VoiceSettingsStored>;
+    return {
+      enabled: parsed.enabled === true,
+      backend:
+        parsed.backend === "api" || parsed.backend === "local-cli" || parsed.backend === "browser"
+          ? parsed.backend
+          : DEFAULT_VOICE_SETTINGS_STORED.backend,
+      language: typeof parsed.language === "string" && parsed.language.trim() ? parsed.language.trim() : "auto",
+      apiBaseUrl: typeof parsed.apiBaseUrl === "string" && parsed.apiBaseUrl.trim()
+        ? parsed.apiBaseUrl.trim()
+        : DEFAULT_VOICE_SETTINGS_STORED.apiBaseUrl,
+      apiModel: typeof parsed.apiModel === "string" && parsed.apiModel.trim()
+        ? parsed.apiModel.trim()
+        : DEFAULT_VOICE_SETTINGS_STORED.apiModel,
+      apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : "",
+      localCliPath: typeof parsed.localCliPath === "string" ? parsed.localCliPath : "",
+      localModelPath: typeof parsed.localModelPath === "string" ? parsed.localModelPath : "",
+      localExtraArgs: typeof parsed.localExtraArgs === "string" ? parsed.localExtraArgs : "",
+    };
+  } catch {
+    return { ...DEFAULT_VOICE_SETTINGS_STORED };
+  }
+}
+
+export function getUserVoiceSettingsPublic(userId: string): VoiceSettingsPublic {
+  return toPublicVoiceSettings(getUserVoiceSettingsStored(userId));
+}
+
+export function setUserVoiceSettings(userId: string, input: unknown): VoiceSettingsPublic {
+  const current = getUserVoiceSettingsStored(userId);
+  const obj = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+
+  let backend = current.backend;
+  if (obj.backend !== undefined) {
+    if (obj.backend !== "api" && obj.backend !== "local-cli" && obj.backend !== "browser") {
+      throw new VoiceSttError(400, "invalid_backend", "backend must be api, local-cli, or browser");
+    }
+    backend = obj.backend;
+  }
+
+  let apiKey = current.apiKey;
+  if (obj.clearApiKey === true) {
+    apiKey = "";
+  } else if (typeof obj.apiKey === "string" && obj.apiKey.trim().length > 0) {
+    apiKey = cleanSingleLine(obj.apiKey, 512, "apiKey", current.apiKey);
+  }
+
+  const nextExtraArgs = cleanSingleLine(obj.localExtraArgs, 400, "localExtraArgs", current.localExtraArgs);
+  parseLocalExtraArgs(nextExtraArgs);
+
+  const next: VoiceSettingsStored = {
+    enabled: typeof obj.enabled === "boolean" ? obj.enabled : current.enabled,
+    backend,
+    language: cleanSingleLine(obj.language, 32, "language", current.language) || "auto",
+    apiBaseUrl: obj.apiBaseUrl !== undefined
+      ? validateUrl(obj.apiBaseUrl, DEFAULT_VOICE_SETTINGS_STORED.apiBaseUrl)
+      : current.apiBaseUrl,
+    apiModel: cleanSingleLine(obj.apiModel, 128, "apiModel", current.apiModel) || "whisper-1",
+    apiKey,
+    localCliPath: cleanSingleLine(obj.localCliPath, 512, "localCliPath", current.localCliPath),
+    localModelPath: cleanSingleLine(obj.localModelPath, 512, "localModelPath", current.localModelPath),
+    localExtraArgs: nextExtraArgs,
+  };
+
+  setUserSetting(userId, VOICE_STT_SETTINGS_KEY, JSON.stringify(next));
+  return toPublicVoiceSettings(next);
+}
+
+function findExecutableOnPath(
+  names: readonly string[],
+  envPath = process.env.PATH ?? "",
+): string[] {
+  const found: string[] = [];
+  const dirs = envPath.split(path.delimiter).map((d) => d.trim()).filter(Boolean);
+  const exts =
+    process.platform === "win32"
+      ? (process.env.PATHEXT || ".EXE;.CMD;.BAT").split(";").filter(Boolean)
+      : [""];
+
+  for (const name of names) {
+    for (const dir of dirs) {
+      for (const ext of exts) {
+        const candidate = path.join(dir, name.endsWith(ext) ? name : `${name}${ext}`);
+        try {
+          if (fs.statSync(candidate).isFile()) {
+            found.push(candidate);
+            break;
+          }
+        } catch {
+          /* continue scanning */
+        }
+      }
+      if (found.some((p) => path.basename(p).toLowerCase().startsWith(name.toLowerCase()))) {
+        break;
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * Strictly read-only probe of already-installed local Whisper CLIs & model files.
+ * Never downloads models, weights, or binaries automatically.
+ */
+export function probeLocalVoiceCli(settings?: {
+  localCliPath?: string;
+  localModelPath?: string;
+  envPath?: string;
+}): VoiceCliProbeResult {
+  const configuredCli = (settings?.localCliPath ?? "").trim();
+  const configuredExists = Boolean(
+    configuredCli &&
+      (() => {
+        try {
+          return fs.statSync(configuredCli).isFile();
+        } catch {
+          return false;
+        }
+      })(),
+  );
+
+  const availableBinaries = findExecutableOnPath(
+    ["whisper-cli", "whisper", "faster-whisper"],
+    settings?.envPath,
+  );
+
+  const detectedCliPath = configuredExists
+    ? configuredCli
+    : (availableBinaries[0] ?? null);
+
+  const modelPath = (settings?.localModelPath ?? "").trim();
+  const modelExists = Boolean(
+    modelPath &&
+      (() => {
+        try {
+          return fs.statSync(modelPath).isFile();
+        } catch {
+          return false;
+        }
+      })(),
+  );
+
+  return {
+    detectedCliPath,
+    availableBinaries: configuredExists
+      ? [configuredCli, ...availableBinaries.filter((b) => b !== configuredCli)]
+      : availableBinaries,
+    modelExists,
+    modelPath,
+    canRunOffline: Boolean(detectedCliPath && (!modelPath || modelExists)),
+    autoDownloadDisabled: true,
+  };
+}
+
+function isLoopbackUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    return u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "::1";
+  } catch {
+    return false;
+  }
+}
+
+function fileExtensionForMime(mimeType: string): string {
+  const lower = mimeType.toLowerCase();
+  if (lower.includes("wav")) return "wav";
+  if (lower.includes("ogg")) return "ogg";
+  if (lower.includes("mp4") || lower.includes("m4a")) return "m4a";
+  if (lower.includes("mpeg") || lower.includes("mp3")) return "mp3";
+  return "webm";
+}
+
+export type VoiceExecFileFn = (
+  file: string,
+  args: string[],
+) => Promise<{ stdout: string; stderr: string }>;
+
+export interface VoiceTranscribeDeps {
+  fetchImpl?: typeof fetch;
+  execFileFn?: VoiceExecFileFn;
+  envPath?: string;
+}
+
+export async function transcribeVoiceAudio(
+  userId: string,
+  input: VoiceTranscribeInput,
+  deps: VoiceTranscribeDeps = {},
+): Promise<VoiceTranscribeResult> {
+  const settings = getUserVoiceSettingsStored(userId);
+  if (!settings.enabled) {
+    throw new VoiceSttError(
+      409,
+      "voice_disabled",
+      "Voice input is disabled (opt-in setting is OFF). Enable Voice Input in Settings first.",
+    );
+  }
+
+  if (settings.backend === "browser") {
+    throw new VoiceSttError(
+      400,
+      "browser_backend_client_only",
+      "Browser Web Speech runs client-side; switch backend to API or Local CLI for server transcription.",
+    );
+  }
+
+  const rawB64 = String(input.audioBase64 ?? "").replace(/^data:[^;]+;base64,/, "").trim();
+  if (!rawB64) {
+    throw new VoiceSttError(400, "invalid_audio", "audioBase64 is required");
+  }
+  const buffer = Buffer.from(rawB64, "base64");
+  if (buffer.byteLength === 0 || buffer.byteLength > MAX_VOICE_AUDIO_BYTES) {
+    throw new VoiceSttError(
+      400,
+      "invalid_audio_size",
+      `Audio payload must be between 1 byte and ${MAX_VOICE_AUDIO_BYTES} bytes`,
+    );
+  }
+
+  const mimeType = (input.mimeType ?? "audio/webm").trim() || "audio/webm";
+  const ext = fileExtensionForMime(mimeType);
+  const lang = (input.language ?? settings.language).trim();
+  const startedAt = Date.now();
+
+  if (settings.backend === "api") {
+    if (!settings.apiKey.trim() && !isLoopbackUrl(settings.apiBaseUrl)) {
+      throw new VoiceSttError(
+        400,
+        "missing_api_key",
+        "STT API key is required for non-local endpoints",
+      );
+    }
+    const fetchFn = deps.fetchImpl ?? fetch;
+    const form = new FormData();
+    form.append("file", new Blob([buffer], { type: mimeType }), `recording.${ext}`);
+    form.append("model", settings.apiModel);
+    if (lang && lang !== "auto") {
+      form.append("language", lang);
+    }
+
+    const headers: Record<string, string> = {};
+    if (settings.apiKey.trim()) {
+      headers.Authorization = `Bearer ${settings.apiKey.trim()}`;
+    }
+
+    const endpoint = `${settings.apiBaseUrl.replace(/\/+$/, "")}/audio/transcriptions`;
+    const response = await fetchFn(endpoint, {
+      method: "POST",
+      headers,
+      body: form,
+      signal: AbortSignal.timeout(API_TIMEOUT_MS),
+    });
+
+    if (!response.ok) {
+      const detail = (await response.text().catch(() => "")).slice(0, 300);
+      throw new VoiceSttError(
+        502,
+        "stt_api_failed",
+        `STT API returned ${response.status}: ${detail || response.statusText}`,
+      );
+    }
+
+    const payload = (await response.json()) as { text?: unknown };
+    const text = typeof payload.text === "string" ? payload.text.trim() : "";
+    return {
+      text,
+      backend: "api",
+      durationMs: Math.max(0, Date.now() - startedAt),
+    };
+  }
+
+  const probe = probeLocalVoiceCli({
+    localCliPath: settings.localCliPath,
+    localModelPath: settings.localModelPath,
+    envPath: deps.envPath,
+  });
+  if (!probe.detectedCliPath) {
+    throw new VoiceSttError(
+      409,
+      "local_cli_missing",
+      "No installed local Whisper CLI found (automatic model downloads are disabled).",
+    );
+  }
+  if (settings.localModelPath.trim() && !probe.modelExists) {
+    throw new VoiceSttError(
+      409,
+      "local_model_missing",
+      "Configured local STT model file does not exist (automatic model downloads are disabled).",
+    );
+  }
+
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "sovrel-voice-"));
+  const audioFile = path.join(tempDir, `input.${ext}`);
+  try {
+    fs.writeFileSync(audioFile, buffer);
+    const baseName = path.basename(probe.detectedCliPath).toLowerCase();
+    const extra = parseLocalExtraArgs(settings.localExtraArgs);
+    const args: string[] = [];
+
+    if (baseName.includes("whisper-cli")) {
+      if (settings.localModelPath.trim()) args.push("-m", settings.localModelPath.trim());
+      if (lang && lang !== "auto") args.push("-l", lang);
+      args.push("-nt", "-f", audioFile, ...extra);
+    } else {
+      args.push(audioFile, "--output_format", "txt", "--output_dir", tempDir);
+      if (settings.localModelPath.trim()) args.push("--model", settings.localModelPath.trim());
+      if (lang && lang !== "auto") args.push("--language", lang);
+      args.push(...extra);
+    }
+
+    const runner: VoiceExecFileFn =
+      deps.execFileFn ??
+      (async (file, cmdArgs) => {
+        const res = await execFileAsync(file, cmdArgs, {
+          encoding: "utf8",
+          timeout: LOCAL_CLI_TIMEOUT_MS,
+          maxBuffer: 2 * 1024 * 1024,
+          windowsHide: true,
+        });
+        return { stdout: String(res.stdout ?? ""), stderr: String(res.stderr ?? "") };
+      });
+
+    const out = await runner(probe.detectedCliPath, args);
+    const txtPath = path.join(tempDir, "input.txt");
+    const transcript = fs.existsSync(txtPath)
+      ? fs.readFileSync(txtPath, "utf8").trim()
+      : out.stdout.trim();
+
+    return {
+      text: transcript,
+      backend: "local-cli",
+      durationMs: Math.max(0, Date.now() - startedAt),
+    };
+  } finally {
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch {
+      /* ignore cleanup */
+    }
+  }
+}

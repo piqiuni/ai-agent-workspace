@@ -127,6 +127,7 @@ export function Composer({
     disabled,
     locale,
     resetKey: `${hostId ?? ''}:${sessionId ?? ''}`,
+    optIn: true,
     onCommitDraft: (transcript) => {
       // WP13.4: speech recognition always lands in the draft and never auto-sends.
       const next = mergeVoiceTranscriptIntoDraft(textRef.current, transcript);
@@ -467,6 +468,7 @@ export function Composer({
 
       <ComposerVoiceBanner
         state={voice.state}
+        visible={voice.enabled}
         onAbort={voice.abort}
         onDismissError={voice.dismissError}
       />
@@ -559,6 +561,7 @@ export function Composer({
           <ComposerVoiceTrigger
             state={voice.state}
             disabled={disabled}
+            visible={voice.enabled}
             onStart={voice.start}
             onStop={voice.stop}
             onAbort={voice.abort}

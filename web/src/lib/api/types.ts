@@ -22,4 +22,5 @@ export * from './types/sessions';
 export * from './types/storage';
 export * from './types/usage';
 export * from './types/vault';
+export * from './types/voice';
 export * from './types/workers';

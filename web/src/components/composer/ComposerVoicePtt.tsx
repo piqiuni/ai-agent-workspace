@@ -10,6 +10,14 @@ import {
 import { Mic, MicOff, X } from 'lucide-react';
 import { useT } from '../../i18n/store';
 import type { Locale, MessageKey } from '../../i18n/types';
+import type { VoiceSettingsPublic } from '../../lib/api';
+import {
+  beginMediaVoiceCapture,
+  isMediaRecorderCaptureSupported,
+  mapMediaCaptureErrorCode,
+  type MediaVoiceSession,
+} from '../../lib/voiceMediaRecorder';
+import { useVoiceSettings } from '../../lib/voiceSettingsStore';
 import {
   combineVoicePreview,
   createInitialVoicePttState,
@@ -51,11 +59,14 @@ export interface UseComposerVoicePttOptions {
   resetKey: string;
   onCommitDraft: (transcript: string) => void;
   target?: SpeechRecognitionHost | null;
+  optIn?: boolean;
+  voiceConfigOverride?: VoiceSettingsPublic;
 }
 
 export interface ComposerVoicePttHandle {
   state: VoicePttState;
   active: boolean;
+  enabled: boolean;
   start: () => boolean;
   stop: () => void;
   abort: () => void;
@@ -68,87 +79,202 @@ export function useComposerVoicePtt({
   resetKey,
   onCommitDraft,
   target,
+  optIn = false,
+  voiceConfigOverride,
 }: UseComposerVoicePttOptions): ComposerVoicePttHandle {
   const onCommitRef = useRef(onCommitDraft);
   onCommitRef.current = onCommitDraft;
 
+  const storeConfig = useVoiceSettings(optIn && !voiceConfigOverride);
+  const config = voiceConfigOverride ?? storeConfig;
+  const enabled = optIn ? config.enabled : true;
+  const usesMediaBackend = optIn && enabled && config.backend !== 'browser';
+
   const controllerRef = useRef<VoicePttController | null>(null);
-  const [state, setState] = useState<VoicePttState>(() =>
+  const mediaSessionRef = useRef<MediaVoiceSession | null>(null);
+  const mediaRunRef = useRef(0);
+
+  const [browserState, setBrowserState] = useState<VoicePttState>(() =>
     createInitialVoicePttState(isVoicePttSupported(target)),
+  );
+  const [mediaState, setMediaState] = useState<VoicePttState>(() =>
+    createInitialVoicePttState(isMediaRecorderCaptureSupported()),
   );
 
   useEffect(() => {
+    if (!enabled || usesMediaBackend) {
+      controllerRef.current?.dispose();
+      controllerRef.current = null;
+      return;
+    }
     const controller = createVoicePttController({
-      lang: locale,
+      lang: config.language !== 'auto' && optIn ? config.language : locale,
       target,
-      onStateChange: (next) => setState(next),
+      onStateChange: (next) => setBrowserState(next),
       onCommitDraft: (transcript) => onCommitRef.current(transcript),
     });
     controllerRef.current = controller;
-    setState(controller.getState());
+    setBrowserState(controller.getState());
     return () => {
       controller.dispose();
       controllerRef.current = null;
     };
-  }, [target]);
+  }, [target, enabled, usesMediaBackend, optIn, config.language, locale]);
 
   useEffect(() => {
-    controllerRef.current?.setLang(locale);
-  }, [locale]);
-
-  useEffect(() => {
-    if (disabled) {
+    if (disabled || !enabled) {
       controllerRef.current?.abort();
+      mediaRunRef.current += 1;
+      mediaSessionRef.current?.abort();
+      mediaSessionRef.current = null;
     }
-  }, [disabled]);
+  }, [disabled, enabled]);
 
   useEffect(() => {
     controllerRef.current?.abort();
+    mediaRunRef.current += 1;
+    mediaSessionRef.current?.abort();
+    mediaSessionRef.current = null;
+    setMediaState(createInitialVoicePttState(isMediaRecorderCaptureSupported()));
   }, [resetKey]);
 
+  const state = !enabled
+    ? createInitialVoicePttState(false)
+    : usesMediaBackend
+      ? mediaState
+      : browserState;
+
   const active = state.status === 'listening' || state.status === 'processing';
+
+  const start = useCallback(() => {
+    if (disabled || !enabled) return false;
+    if (!usesMediaBackend) {
+      return controllerRef.current?.start() ?? false;
+    }
+    if (!isMediaRecorderCaptureSupported()) {
+      setMediaState({
+        ...createInitialVoicePttState(false),
+        status: 'unsupported',
+        errorCode: 'unsupported',
+      });
+      return false;
+    }
+    const runId = mediaRunRef.current + 1;
+    mediaRunRef.current = runId;
+    setMediaState({
+      ...createInitialVoicePttState(true),
+      status: 'listening',
+    });
+    void beginMediaVoiceCapture()
+      .then((session) => {
+        if (mediaRunRef.current !== runId) {
+          session.abort();
+          return;
+        }
+        mediaSessionRef.current = session;
+      })
+      .catch((cause) => {
+        if (mediaRunRef.current !== runId) return;
+        const code = mapMediaCaptureErrorCode(cause);
+        setMediaState({
+          ...createInitialVoicePttState(true),
+          status: code === 'permission_denied' ? 'permission_denied' : 'error',
+          errorCode: code,
+          errorDetail: cause instanceof Error ? cause.message : null,
+        });
+      });
+    return true;
+  }, [disabled, enabled, usesMediaBackend]);
+
+  const stop = useCallback(() => {
+    if (!usesMediaBackend) {
+      controllerRef.current?.stop();
+      return;
+    }
+    const session = mediaSessionRef.current;
+    mediaSessionRef.current = null;
+    const runId = mediaRunRef.current;
+    if (!session) {
+      setMediaState(createInitialVoicePttState(isMediaRecorderCaptureSupported()));
+      return;
+    }
+    setMediaState((prev) => ({ ...prev, status: 'processing' }));
+    void session
+      .stopAndTranscribe(config.language)
+      .then((text) => {
+        if (mediaRunRef.current !== runId) return;
+        const clean = text.trim();
+        if (clean) {
+          onCommitRef.current(clean);
+          setMediaState(createInitialVoicePttState(true));
+        } else {
+          setMediaState({
+            ...createInitialVoicePttState(true),
+            status: 'error',
+            errorCode: 'no_speech',
+          });
+        }
+      })
+      .catch((cause) => {
+        if (mediaRunRef.current !== runId) return;
+        setMediaState({
+          ...createInitialVoicePttState(true),
+          status: 'error',
+          errorCode: mapMediaCaptureErrorCode(cause),
+          errorDetail: cause instanceof Error ? cause.message : null,
+        });
+      });
+  }, [usesMediaBackend, config.language]);
+
+  const abort = useCallback(() => {
+    if (!usesMediaBackend) {
+      controllerRef.current?.abort();
+      return;
+    }
+    mediaRunRef.current += 1;
+    mediaSessionRef.current?.abort();
+    mediaSessionRef.current = null;
+    setMediaState({
+      ...createInitialVoicePttState(isMediaRecorderCaptureSupported()),
+      cancelled: true,
+    });
+  }, [usesMediaBackend]);
+
+  const dismissError = useCallback(() => {
+    if (!usesMediaBackend) {
+      controllerRef.current?.resetError();
+      return;
+    }
+    setMediaState(createInitialVoicePttState(isMediaRecorderCaptureSupported()));
+  }, [usesMediaBackend]);
 
   useEffect(() => {
     if (!active || typeof window === 'undefined') return;
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
-      controllerRef.current?.abort();
+      abort();
     };
     window.addEventListener('keydown', handleEscape);
     return () => window.removeEventListener('keydown', handleEscape);
-  }, [active]);
+  }, [active, abort]);
 
-  const start = useCallback(() => {
-    if (disabled) return false;
-    return controllerRef.current?.start() ?? false;
-  }, [disabled]);
-
-  const stop = useCallback(() => {
-    controllerRef.current?.stop();
-  }, []);
-
-  const abort = useCallback(() => {
-    controllerRef.current?.abort();
-  }, []);
-
-  const dismissError = useCallback(() => {
-    controllerRef.current?.resetError();
-  }, []);
-
-  return { state, active, start, stop, abort, dismissError };
+  return { state, active, enabled, start, stop, abort, dismissError };
 }
 
 export function ComposerVoiceBanner({
   state,
   onAbort,
   onDismissError,
+  visible = true,
 }: {
   state: VoicePttState;
   onAbort: () => void;
   onDismissError: () => void;
+  visible?: boolean;
 }) {
   const { t } = useT();
+  if (!visible) return null;
   const isListening = state.status === 'listening';
   const isProcessing = state.status === 'processing';
   const isDegraded =
@@ -228,14 +354,17 @@ export function ComposerVoiceTrigger({
   onStart,
   onStop,
   onAbort,
+  visible = true,
 }: {
   state: VoicePttState;
   disabled: boolean;
   onStart: () => boolean;
   onStop: () => void;
   onAbort: () => void;
+  visible?: boolean;
 }) {
   const { t } = useT();
+  if (!visible) return null;
   const isListening = state.status === 'listening';
   const isProcessing = state.status === 'processing';
   const isUnsupported = !state.supported || state.status === 'unsupported';
