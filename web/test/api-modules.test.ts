@@ -86,6 +86,12 @@ import type {
   TriggerScheduleResponse,
   RemoteEntryDescriptor,
   SessionSummary,
+  StorageAgentId,
+  StorageCategoryEntry,
+  AgentStorageBucket,
+  DeviceStorageReport,
+  StorageCleanupItemResult,
+  DeviceStorageCleanupResponse,
   TaskWorkspace,
   TaskWorkspaceSession,
   TaskWorkspacesResponse,
@@ -138,6 +144,7 @@ import { providersApi } from '../src/lib/api/providers';
 import { schedulesApi } from '../src/lib/api/schedules';
 import { servicesApi } from '../src/lib/api/services';
 import { sessionsApi } from '../src/lib/api/sessions';
+import { storageApi } from '../src/lib/api/storage';
 import { tasksApi } from '../src/lib/api/tasks';
 import { taskWorkspacesApi } from '../src/lib/api/taskWorkspaces';
 import { terminalApi } from '../src/lib/api/terminal';
@@ -175,6 +182,7 @@ const EXPECTED_METHODS = [
   'listTasks', 'taskOperations', 'sessionFailures', 'sessionActivity', 'sessions', 'indexedSessions',
   'taskWorkspaces', 'createTaskWorkspace', 'updateTaskWorkspace', 'deleteTaskWorkspace',
   'updateTaskWorkspaceSession', 'openTaskWorkspaceFolder', 'openHostFolder',
+  'hostStorage', 'cleanupHostStorage',
   'mentionIndex', 'resolveMention', 'updateSessionState', 'agyConversations',
   'agySession', 'agySend', 'agyInterrupt', 'agySetConfig', 'getAgySwarm', 'session', 'models', 'createSession',
   'forkPreview', 'createConversationFork', 'conversationFork', 'sendMessage',
@@ -225,6 +233,7 @@ const MODULES = {
   schedules: schedulesApi,
   services: servicesApi,
   sessions: sessionsApi,
+  storage: storageApi,
   tasks: tasksApi,
   taskWorkspaces: taskWorkspacesApi,
   terminal: terminalApi,
@@ -374,6 +383,12 @@ test('barrel still exports the domain types', () => {
     CodexAutomationsDiscoveryResponse,
     ImportCodexAutomationsResponse,
     TriggerScheduleResponse,
+    StorageAgentId,
+    StorageCategoryEntry,
+    AgentStorageBucket,
+    DeviceStorageReport,
+    StorageCleanupItemResult,
+    DeviceStorageCleanupResponse,
   ];
   const surface: Surface | null = null;
   assert.equal(surface, null);

@@ -96,6 +96,7 @@ import { providersApi } from './api/providers';
 import { schedulesApi } from './api/schedules';
 import { servicesApi } from './api/services';
 import { sessionsApi } from './api/sessions';
+import { storageApi } from './api/storage';
 import { tasksApi } from './api/tasks';
 import { taskWorkspacesApi } from './api/taskWorkspaces';
 import { terminalApi } from './api/terminal';
@@ -188,6 +189,7 @@ export const api = {
   ...schedulesApi,
   ...servicesApi,
   ...sessionsApi,
+  ...storageApi,
   ...tasksApi,
   ...taskWorkspacesApi,
   ...projectsApi,

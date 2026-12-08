@@ -38,6 +38,7 @@ import { HostsPanel } from './settings/HostsPanel';
 import { ProviderAccountsPanel } from './accounts/ProviderAccountsPanel';
 import { ProjectsPanel } from './settings/ProjectsPanel';
 import { GitWorktreesPanel } from './settings/GitWorktreesPanel';
+import { DeviceStoragePanel } from './settings/DeviceStoragePanel';
 import { McpSkillsPanel } from './settings/mcpSkills/McpSkillsPanel';
 import { GeneralPanel } from './settings/GeneralPanel';
 import { ShortcutsSettingsPanel } from './settings/ShortcutsSettingsPanel';
@@ -75,6 +76,7 @@ const SEARCH_ENTRIES: readonly {
   },
   { group: 'projects', labelKey: 'settings.projects.managedTitle', keywords: 'project workspace paseo folder import worktree repo path' },
   { group: 'git-worktrees', labelKey: 'settings.group.gitWorktrees', keywords: 'git worktree branch prefix prune hook ssh remote' },
+  { group: 'storage', labelKey: 'settings.group.storage', keywords: 'storage disk space cache cleanup codex claude agy paseo sovrel' },
   { group: 'mcp-skills', labelKey: 'mcpSkills.tab.mcp', keywords: 'mcp server codex claude toml json stdio sse http env' },
   { group: 'mcp-skills', labelKey: 'mcpSkills.tab.skills', keywords: 'skill skills skill.md frontmatter agents codex claude global project' },
   { group: 'general', labelKey: 'settings.general.skinHeading', keywords: 'skin theme dark light color palette' },
@@ -353,6 +355,8 @@ export function SettingsDrawer({
       <ProjectsPanel snapshot={snapshot} actions={actions} />
     ) : group === 'git-worktrees' ? (
       <GitWorktreesPanel hosts={hosts} logicalProjects={logicalProjects} />
+    ) : group === 'storage' ? (
+      <DeviceStoragePanel hosts={hosts} />
     ) : group === 'mcp-skills' ? (
       <McpSkillsPanel />
     ) : group === 'general' ? (
