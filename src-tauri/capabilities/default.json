@@ -4,7 +4,8 @@
   "description": "enables the default permissions",
   "windows": [
     "main",
-    "quick-compose"
+    "quick-compose",
+    "session-*"
   ],
   "permissions": [
     "core:default",

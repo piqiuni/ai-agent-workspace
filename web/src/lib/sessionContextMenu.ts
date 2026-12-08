@@ -29,6 +29,7 @@ export interface ForkSessionEventDetail {
 export interface SessionContextMenuHandlers {
   onOpenSession?: (hostId: string, session: SessionSummary) => void;
   onOpenSessionInSplit?: (hostId: string, session: SessionSummary) => void;
+  onOpenSessionInNewWindow?: (hostId: string, session: SessionSummary) => void;
   onCopyDeepLink?: (hostId: string, session: SessionSummary) => void;
   onRenameSession?: (hostId: string, session: SessionSummary) => void;
   onToggleUnread?: (
@@ -63,6 +64,7 @@ export interface BuildSessionContextMenuOptions {
   t: Translator['t'];
   includeOpen?: boolean;
   includeSplit?: boolean;
+  includeNewWindow?: boolean;
 }
 
 export function buildSessionContextMenuItems({
@@ -73,6 +75,7 @@ export function buildSessionContextMenuItems({
   t,
   includeOpen = true,
   includeSplit = true,
+  includeNewWindow = true,
 }: BuildSessionContextMenuOptions): ContextMenuItem[] {
   const deepLink = buildSessionDeepLink(session);
   const archived = session.archived === true;
@@ -99,6 +102,15 @@ export function buildSessionContextMenuItems({
       shortcut: 'Ctrl+Enter',
       icon: 'columns',
       onSelect: () => handlers.onOpenSessionInSplit?.(hostId, session),
+    });
+  }
+
+  if (includeNewWindow && handlers.onOpenSessionInNewWindow) {
+    items.push({
+      id: 'session-open-new-window',
+      label: t('common.contextMenu.openInNewWindow'),
+      icon: 'external-link',
+      onSelect: () => handlers.onOpenSessionInNewWindow?.(hostId, session),
     });
   }
 

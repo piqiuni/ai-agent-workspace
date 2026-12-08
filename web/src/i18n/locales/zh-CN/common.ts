@@ -169,6 +169,7 @@ export const common = {
   'common.contextMenu.copyPath': '复制路径',
   'common.contextMenu.openSession': '打开会话',
   'common.contextMenu.openInSplit': '在右侧分屏打开',
+  'common.contextMenu.openInNewWindow': '在独立新窗口中打开',
   'common.contextMenu.copyCodexLink': '复制 Codex 链接',
   'common.contextMenu.copyAgyLink': '复制 AGY 链接',
   'common.contextMenu.copyClaudeLink': '复制 Claude 链接',

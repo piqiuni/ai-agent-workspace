@@ -28,6 +28,7 @@ export const console = {
   'console.sessionMeta.undo': '撤销',
   'console.sessionMeta.updateError': '无法更新会话元信息',
   'console.sessionMeta.copyError': '无法复制链接到剪贴板',
+  'console.sessionMeta.popoutFailed': '无法在新窗口中打开会话',
   'console.sessionMeta.removeTag': '移除标签 {tag}',
   'console.transcript.activityCount': '{count} 条活动记录',
   'console.transcript.showActivity': '显示',

@@ -28,6 +28,7 @@ export const console = {
   'console.sessionMeta.undo': 'Undo',
   'console.sessionMeta.updateError': 'Could not update session metadata',
   'console.sessionMeta.copyError': 'Could not copy link to clipboard',
+  'console.sessionMeta.popoutFailed': 'Could not open session in a new window',
   'console.sessionMeta.removeTag': 'Remove tag {tag}',
   'console.transcript.activityCount': '{count} activity items',
   'console.transcript.showActivity': 'show',

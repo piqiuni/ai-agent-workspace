@@ -8,6 +8,7 @@ commands.allow = [
   "open_logs_dir",
   "open_external_url",
   "hide_quick_compose",
+  "open_session_window",
   "trim_webview_memory",
   "window_chrome_state",
   "attention_snapshot",

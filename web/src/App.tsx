@@ -11,9 +11,11 @@ import { unreachableGatewayMessage } from './lib/offlineShell';
 import { pluginEcosystemStore } from './lib/pluginContributions';
 import { pluginPrefsStorageKey } from './lib/pluginPrefs';
 import { useTabTitleStatus } from './lib/tabTitleStatus';
+import { parsePopoutRoute } from './lib/popoutRoute';
 import { useT } from './i18n/store';
 
 const quickComposeRoute = new URLSearchParams(window.location.search).get('quick') === '1';
+const popoutRoute = parsePopoutRoute(window.location.search);
 const LoginView = lazy(() =>
   import('./views/LoginView').then((module) => ({ default: module.LoginView })),
 );
@@ -22,6 +24,9 @@ const SetupView = lazy(() =>
 );
 const QuickComposeView = lazy(() =>
   import('./views/QuickComposeView').then((module) => ({ default: module.QuickComposeView })),
+);
+const PopoutSessionView = lazy(() =>
+  import('./views/PopoutSessionView').then((module) => ({ default: module.PopoutSessionView })),
 );
 const OnboardingWizard = lazy(() =>
   import('./views/onboarding/OnboardingWizard').then((module) => ({
@@ -37,7 +42,7 @@ export default function App() {
   const [bootError, setBootError] = useState('');
   const [gatewayStatus, setGatewayStatus] = useState<GatewayStatus | null>(null);
 
-  useTabTitleStatus({ enabled: Boolean(user) && !quickComposeRoute });
+  useTabTitleStatus({ enabled: Boolean(user) && !quickComposeRoute && !popoutRoute });
 
   const checkSession = async () => {
     setChecking(true);
@@ -208,13 +213,25 @@ export default function App() {
       );
     }
 
+    if (popoutRoute) {
+      return (
+        <Suspense fallback={<RouteFallback />}>
+          <PopoutSessionView
+            user={user}
+            hostId={popoutRoute.hostId}
+            sessionId={popoutRoute.sessionId}
+          />
+        </Suspense>
+      );
+    }
+
     return <ConsoleView user={user} onSignedOut={() => setUser(null)} />;
   };
 
   return (
     <>
       {renderView()}
-      {user && !quickComposeRoute ? (
+      {user && !quickComposeRoute && !popoutRoute ? (
         <Suspense fallback={null}>
           <OnboardingWizard />
         </Suspense>
