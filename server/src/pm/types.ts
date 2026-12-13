@@ -10,10 +10,12 @@ export const WORK_ITEM_STATUSES = [
   "review",
   "blocked",
   "done",
+  "inbox",
+  "cancelled",
 ] as const;
 export type WorkItemStatus = (typeof WORK_ITEM_STATUSES)[number];
 
-export const WORK_ITEM_TYPES = ["epic", "feature", "bug", "chore", "doc"] as const;
+export const WORK_ITEM_TYPES = ["epic", "feature", "bug", "chore", "doc", "task"] as const;
 export type WorkItemType = (typeof WORK_ITEM_TYPES)[number];
 
 export const WORK_ITEM_PRIORITIES = ["p0", "p1", "p2", "p3"] as const;
@@ -37,6 +39,13 @@ export interface WorkItemRuntimeBindingSummary {
   branch: string | null;
 }
 
+export interface WorkItemDiagnostic {
+  code: "unknown_status" | "unknown_type" | "malformed_frontmatter";
+  field: "status" | "type" | "frontmatter";
+  value: string | null;
+  message: string;
+}
+
 export interface WorkItem {
   id: string;
   ref: string;
@@ -51,10 +60,17 @@ export interface WorkItem {
   githubIssue: string | null;
   dod: DodItem[];
   body: string;
+  milestoneRef?: string | null;
+  keyResultRefs?: string[];
+  startDate?: string | null;
+  dueDate?: string | null;
+  estimateMinutes?: number | null;
   sourcePath?: string | null;
   externalUrl?: string | null;
   labels?: string[];
   bindings?: WorkItemRuntimeBindingSummary[];
+  diagnostics?: WorkItemDiagnostic[] | null;
+  contentDigest?: string | null;
   updatedAt: number;
 }
 
@@ -77,6 +93,11 @@ export interface WorkItemInput {
   githubIssue?: string | null;
   dod?: DodItem[];
   body?: string;
+  milestoneRef?: string | null;
+  keyResultRefs?: string[];
+  startDate?: string | null;
+  dueDate?: string | null;
+  estimateMinutes?: number | null;
   labels?: string[];
 }
 
@@ -94,7 +115,14 @@ export interface WorkItemPatch {
   dodIndex?: number;
   dodChecked?: boolean;
   body?: string;
+  milestoneRef?: string | null;
+  keyResultRefs?: string[];
+  startDate?: string | null;
+  dueDate?: string | null;
+  estimateMinutes?: number | null;
   labels?: string[];
+  expectedDigest?: string | null;
+  expectedUpdatedAt?: number | null;
 }
 
 export interface PhaseSummary {

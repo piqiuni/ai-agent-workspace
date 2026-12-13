@@ -1,8 +1,16 @@
 import type { ProviderId } from './contracts';
 
 export type PmMode = 'markdown' | 'github';
-export type WorkItemStatus = 'backlog' | 'ready' | 'in_progress' | 'review' | 'blocked' | 'done';
-export type WorkItemType = 'epic' | 'feature' | 'bug' | 'chore' | 'doc';
+export type WorkItemStatus =
+  | 'backlog'
+  | 'ready'
+  | 'in_progress'
+  | 'review'
+  | 'blocked'
+  | 'done'
+  | 'inbox'
+  | 'cancelled';
+export type WorkItemType = 'epic' | 'feature' | 'bug' | 'chore' | 'doc' | 'task';
 export type WorkItemPriority = 'p0' | 'p1' | 'p2' | 'p3';
 export type BindingRole = 'intake' | 'primary' | 'worktree';
 
@@ -21,6 +29,13 @@ export interface WorkItemRuntimeBindingSummary {
   branch: string | null;
 }
 
+export interface WorkItemDiagnostic {
+  code: 'unknown_status' | 'unknown_type' | 'malformed_frontmatter';
+  field: 'status' | 'type' | 'frontmatter';
+  value: string | null;
+  message: string;
+}
+
 export interface WorkItem {
   id: string;
   ref: string;
@@ -35,10 +50,17 @@ export interface WorkItem {
   githubIssue: string | null;
   dod: DodItem[];
   body: string;
+  milestoneRef?: string | null;
+  keyResultRefs?: string[];
+  startDate?: string | null;
+  dueDate?: string | null;
+  estimateMinutes?: number | null;
   sourcePath?: string | null;
   externalUrl?: string | null;
   labels?: string[];
   bindings?: WorkItemRuntimeBindingSummary[];
+  diagnostics?: WorkItemDiagnostic[] | null;
+  contentDigest?: string | null;
   updatedAt: number;
 }
 
@@ -61,6 +83,11 @@ export interface WorkItemInput {
   githubIssue?: string | null;
   dod?: DodItem[];
   body?: string;
+  milestoneRef?: string | null;
+  keyResultRefs?: string[];
+  startDate?: string | null;
+  dueDate?: string | null;
+  estimateMinutes?: number | null;
   labels?: string[];
   intakeBindingId?: string;
 }
@@ -79,7 +106,14 @@ export interface WorkItemPatch {
   dodIndex?: number;
   dodChecked?: boolean;
   body?: string;
+  milestoneRef?: string | null;
+  keyResultRefs?: string[];
+  startDate?: string | null;
+  dueDate?: string | null;
+  estimateMinutes?: number | null;
   labels?: string[];
+  expectedDigest?: string | null;
+  expectedUpdatedAt?: number | null;
 }
 
 export interface PhaseSummary {
