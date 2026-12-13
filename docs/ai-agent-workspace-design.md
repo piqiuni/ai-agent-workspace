@@ -592,6 +592,14 @@ Provider 特有字段放进 `capabilities`，不要为每个 CLI 复制一套路
 - `docs/development-master-prompt.md` 是启动新开发会话时使用的完整提示词。
 - `docs/adr/` 记录影响架构或用户体验的后续决策；参考工具资料只提供实现线索，不构成需求。
   - 原生项目管理（Markdown / GitHub `gh` CLI 双模、`plan` 一级域与工作区/Worktree 耦合）见 [ADR 0029](adr/0029-native-project-management-and-worktree-coupling.md)。
+  - 第二轮项目管理升级（稳定引用、字段唯一写入方、OKR / Run / Artifact、无损 Markdown、版本兼容与回滚）见 [ADR 0030](adr/0030-second-wave-project-management-contract.md)。
+
+项目管理第二轮的稳定身份与事实源边界：
+
+- 逻辑 `projectId` 始终是创建时生成的不透明 UUID，不从名称、路径、Git remote 或 GitHub 仓库推导。`.sovrel/project.yaml` v2 保存可迁移的项目目标、领域与文档路径，SQLite 只保存运行配置和绑定。
+- WorkItem 的正文、DoD 与生命周期状态只由当前 Tracker 写入；GitHub Projects 只拥有排期/看板字段，不得回写 Issue 正文。Markdown 晋升到 GitHub 只写一次本地 `githubIssue` 映射。
+- WorkItem 引用只在项目内唯一；跨项目依赖必须使用包含 `projectId` 的版本化 JSON tuple。任务状态、运行状态、KR 测量和人工验收是四类独立事实。
+- v1 `.sovrel/pm.json` 与旧六状态保持可读。旧项目打开零写入；升级、外部修改冲突和回退都必须显式预览与确认，不发隐式写入或自动重放。
 
 ### 9.4 第一阶段不做什么
 
