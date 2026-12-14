@@ -34,6 +34,7 @@ const ISSUE_FILE_MODE = 0o644;
 
 export interface MarkdownTrackerOptions {
   mdRoot?: string;
+  issuesPath?: string;
   roadmapPath?: string;
   knownKeyResultRefs?: ReadonlySet<string>;
 }
@@ -369,6 +370,7 @@ export class MarkdownTrackerAdapter implements ProjectTrackerAdapter {
   readonly mode = "markdown" as const;
   private readonly repoRoot: string;
   private readonly mdRoot: string;
+  private readonly issuesPath: string;
   private readonly roadmapPath: string;
   private readonly providedKnownKeyResults: ReadonlySet<string> | null;
   private knownKeyResultsCache: Set<string> | null = null;
@@ -376,15 +378,17 @@ export class MarkdownTrackerAdapter implements ProjectTrackerAdapter {
   constructor(repoRoot: string, options: MarkdownTrackerOptions = {}) {
     this.repoRoot = path.resolve(repoRoot);
     this.mdRoot = options.mdRoot?.trim() || ".sovrel";
+    this.issuesPath = options.issuesPath?.trim() || `${this.mdRoot}/issues`;
     this.roadmapPath = options.roadmapPath?.trim() || "docs/roadmap.md";
     this.providedKnownKeyResults = options.knownKeyResultRefs ?? null;
     // Fail fast on initialization if configured relative roots escape repoRoot.
     assertFencedPath(this.repoRoot, path.resolve(this.repoRoot, this.mdRoot));
+    assertFencedPath(this.repoRoot, path.resolve(this.repoRoot, this.issuesPath));
     assertFencedPath(this.repoRoot, path.resolve(this.repoRoot, this.roadmapPath));
   }
 
   private issuesDir(): string {
-    const dir = path.resolve(this.repoRoot, this.mdRoot, "issues");
+    const dir = path.resolve(this.repoRoot, this.issuesPath);
     assertFencedPath(this.repoRoot, dir);
     return dir;
   }

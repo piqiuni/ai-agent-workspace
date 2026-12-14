@@ -2,6 +2,7 @@ import express, { type Request, type Response, type Router } from "express";
 import { createPmTemplatesRouter } from "./pmTemplates.js";
 import { createPmChatIntakeRouter } from "./pmChatIntake.js";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
+import { createPmDocumentsRouter } from "./pmDocuments.js";
 import { getProject } from "../db.js";
 import {
   getOrDefaultProjectPmConfig,
@@ -110,6 +111,7 @@ function bodyOf(req: Request): Record<string, unknown> {
 
 export function createPmRouter(deps: PmCouplingDeps = {}): Router {
   const router = express.Router({ mergeParams: true });
+  router.use("/documents", createPmDocumentsRouter());
   router.use("/templates", createPmTemplatesRouter());
   router.use("/chat-intake", createPmChatIntakeRouter(deps));
 

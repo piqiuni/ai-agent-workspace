@@ -25,6 +25,10 @@ function pmBase(projectId: string): string {
 }
 
 export const pmApi = {
+  pmOpenDocumentIndex: (projectId: string, lease: string): Promise<unknown> =>
+    request(`${pmBase(projectId)}/documents/index?lease=${encodeURIComponent(lease)}`),
+  pmCloseDocumentIndex: (projectId: string, lease: string): Promise<unknown> =>
+    request(`${pmBase(projectId)}/documents/index?lease=${encodeURIComponent(lease)}`, { method: 'DELETE' }),
   pmConfig: (projectId: string): Promise<{ config: ProjectPmConfig }> =>
     request(`${pmBase(projectId)}/config`),
 

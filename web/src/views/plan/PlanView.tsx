@@ -82,6 +82,20 @@ export function PlanView({
   const [error, setError] = useState('');
 
   useEffect(() => {
+    if (!projectId || initialData) return;
+    const lease = crypto.randomUUID();
+    let closed = false;
+    const release = () => api.pmCloseDocumentIndex(projectId, lease).catch(() => {});
+    void api.pmOpenDocumentIndex(projectId, lease).then(() => {
+      if (closed) void release();
+    }).catch(() => {});
+    return () => {
+      closed = true;
+      void release();
+    };
+  }, [projectId, initialData]);
+
+  useEffect(() => {
     if (passedProjects && passedProjects.length > 0) {
       setProjects(passedProjects);
       setProjectId((prev) => prev || passedProjects[0]?.id || '');
