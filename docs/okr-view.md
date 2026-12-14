@@ -9,6 +9,9 @@ The existing document format remains valid. Optional document-level fields
 outside fenced blocks. Missing values mean no domain and active. Duplicate
 or invalid fields are diagnostics; archive state is never inferred from dates.
 Archived cycles remain selectable through the archive checkbox.
+Project-level scan diagnostics are displayed even if no document could be read.
+An incomplete scan or duplicate KR identity disables measurement writes for that
+project while other projects remain available.
 
 KR `dependsOn` entries reuse ADR 0029 canonical references:
 `sovrel-ref:v1:["project-id","work-item","markdown","MD-001"]`.

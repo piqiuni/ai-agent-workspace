@@ -50,8 +50,9 @@ export function PlanOkr({ userId, projects, onSelectItem, initialViews }: PlanOk
   const allowed = new Set(projects.map(item => item.id));
   const access = useRef({ userId, projectKey });
   access.current = { userId, projectKey };
-  const documents = Object.entries(viewUser === userId ? views : {}).filter(([id]) => allowed.has(id))
-    .flatMap(([, view]) => view.documents);
+  const visibleViews = Object.entries(viewUser === userId ? views : {}).filter(([id]) => allowed.has(id));
+  const scanFailures = new Set(visibleViews.filter(([, view]) => view.diagnostics.length).map(([id]) => id));
+  const documents = visibleViews.flatMap(([, view]) => view.documents);
   const filtered = documents.filter(doc => (!project || doc.projectId === project)
     && (!cycle || doc.cycle === cycle) && (!domain || (doc.domain ?? '__none__') === domain)
     && (archived || !doc.archived));
@@ -88,17 +89,21 @@ export function PlanOkr({ userId, projects, onSelectItem, initialViews }: PlanOk
       <label><input type="checkbox" checked={archived} onChange={event => setArchived(event.target.checked)} />{t('pm.okr.includeArchived')}</label>
     </div>
     {unavailable.filter(id => allowed.has(id)).map(id => <p key={id} role="status">{t('pm.okr.unavailable')}</p>)}
+    {projects.filter(item => scanFailures.has(item.id) && (!project || project === item.id)).map(item =>
+      <p key={item.id} role="status" data-testid="okr-scan-failure">{item.name}: {t('pm.okr.scanIncomplete')}</p>)}
     {linkFailure ? <p role="status">{t('pm.okr.unavailable')}</p> : null}
-    {!loading && !filtered.length ? <p>{t('pm.okr.empty')}</p> : null}
+    {!loading && !filtered.length && ![...scanFailures].some(id => !project || id === project) ? <p>{t('pm.okr.empty')}</p> : null}
     {filtered.map(document => <OkrDocumentView key={JSON.stringify([userId, document.projectId, document.path])}
       document={document} projectName={projects.find(item => item.id === document.projectId)?.name ?? ''}
-      userId={userId} display={display} openTask={openTask} onSaved={() => void load()} allowed={allowed} />)}
+      userId={userId} display={display} openTask={openTask} onSaved={() => void load()} allowed={allowed}
+      scanBlocked={scanFailures.has(document.projectId)} />)}
   </section>;
 }
 
-function OkrDocumentView({ document, projectName, userId, display, openTask, onSaved, allowed }: {
+function OkrDocumentView({ document, projectName, userId, display, openTask, onSaved, allowed, scanBlocked }: {
   document: OkrDocument; projectName: string; userId: string; display: (value: MetricValue) => string;
   openTask: (ref: string) => Promise<void>; onSaved: () => void; allowed: Set<string>;
+  scanBlocked: boolean;
 }) {
   const { t } = useT();
   return <section className="pm-okr__document">
@@ -127,7 +132,7 @@ function OkrDocumentView({ document, projectName, userId, display, openTask, onS
             <time dateTime={event.timestamp}>{event.timestamp}</time><strong>{display(value)}</strong>
             <span>{event.source}</span>{event.note ? <span>{event.note}</span> : null}
           </li>)}</ol></details>
-        <MeasurementEditor userId={userId} document={document} kr={kr} onSaved={onSaved} />
+        <MeasurementEditor userId={userId} document={document} kr={kr} onSaved={onSaved} scanBlocked={scanBlocked} />
       </article>)}
     </div>)}
   </section>;

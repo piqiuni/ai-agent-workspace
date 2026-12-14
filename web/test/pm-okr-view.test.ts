@@ -49,6 +49,27 @@ test('cross-project view preserves zero, unavailable references and empty projec
     assert.match(empty, /No objectives in this selection|当前筛选下没有目标/);
   }
 });
+test('project scan diagnostics stay visible and fence only the affected project', () => {
+  setLocale('en-US');
+  const projects = [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }];
+  const empty = renderToStaticMarkup(React.createElement(PlanOkr, { userId: 'user', projects,
+    initialViews: { a: { documents: [], diagnostics: ['unreadable:docs/okr/q1.md'] } } }));
+  assert.match(empty, /Alpha: OKR scan is incomplete or invalid/);
+  assert.doesNotMatch(empty, /No objectives in this selection/);
+  const second = { ...document, projectId: 'b', objectives: document.objectives.map(objective => ({
+    ...objective, keyResults: objective.keyResults.map(kr => ({ ...kr, projectId: 'b' })),
+  })) };
+  const duplicate = renderToStaticMarkup(React.createElement(PlanOkr, { userId: 'user', projects,
+    initialViews: {
+      a: { documents: [document, { ...document, path: 'docs/okr/duplicate.md' }],
+        diagnostics: ['duplicate_kr_identity:2027-Q1:KR-1'] },
+      b: { documents: [second], diagnostics: [] },
+    } }));
+  const buttons = [...duplicate.matchAll(/<button[^>]*>[\s\S]*?Record measurement<\/button>/g)].map(match => match[0]);
+  assert.equal(buttons.length, 3);
+  // SSR has no durable storage, so all writes stay fenced until the browser mounts.
+  assert.equal(buttons.filter(button => /disabled=""/.test(button)).length, 3);
+});
 test('history folds file order, including correction and revocation, without treating null as zero', () => {
   const kr = document.objectives[0]!.keyResults[0]!;
   const first = prepareMeasurement(document, kr, { value: 0, source: 'run', note: '',

@@ -1,5 +1,6 @@
 export const pm = {
   'pm.okr.tab': 'OKR',
+  'pm.okr.scanIncomplete': 'OKR 扫描不完整或无效，请处理项目诊断后再记录测量。',
   'pm.okr.title': '目标与关键结果',
   'pm.okr.allProjects': '所有项目',
   'pm.okr.allCycles': '所有周期',

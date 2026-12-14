@@ -6,8 +6,9 @@ import { pmOkrApi, type OkrDocument, type OkrKeyResult } from '../../../lib/api/
 import { useT } from '../../../i18n/store';
 import { parseMetricValue, pendingKey, prepareMeasurement } from './model';
 
-export function MeasurementEditor({ userId, document, kr, onSaved }: {
+export function MeasurementEditor({ userId, document, kr, onSaved, scanBlocked = false }: {
   userId: string; document: OkrDocument; kr: OkrKeyResult; onSaved: () => void;
+  scanBlocked?: boolean;
 }) {
   const { t } = useT();
   const fieldId = useId();
@@ -48,6 +49,7 @@ export function MeasurementEditor({ userId, document, kr, onSaved }: {
     } catch { setPending(true); setMessage('failed'); }
   }, [key, document.digest, kr.evidence]);
   const showPreview = () => {
+    if (scanBlocked) return;
     const parsed = parseMetricValue(value);
     if (parsed === undefined || !source.trim()) { setMessage('invalidValue'); return; }
     setPreview(prepareMeasurement(document, kr, {
@@ -57,7 +59,7 @@ export function MeasurementEditor({ userId, document, kr, onSaved }: {
     setMessage(null);
   };
   const confirm = async () => {
-    if (!preview || busy || pending || preview.expectedDigest !== document.digest) return;
+    if (!preview || busy || pending || scanBlocked || preview.expectedDigest !== document.digest) return;
     // Fence before sending; a lost response stays fenced across reloads.
     try { localStorage.setItem(key, preview.event.eventId); }
     catch { setMessage('failed'); return; }
@@ -76,7 +78,7 @@ export function MeasurementEditor({ userId, document, kr, onSaved }: {
     } finally { setBusy(false); }
   };
   return <div className="pm-okr__editor">
-    {!editing ? <button className="button button--small" disabled={pending || Boolean(document.diagnostics.length)}
+    {!editing ? <button className="button button--small" disabled={pending || scanBlocked || Boolean(document.diagnostics.length)}
       onClick={() => setEditing(true)}><Pencil size={14} />{t(kr.evidence.length ? 'pm.okr.correct' : 'pm.okr.record')}</button> :
       <div className="pm-okr__draft">
         <div className="pm-okr__field"><label htmlFor={`${fieldId}-value`}>{t('pm.okr.value')}</label>
@@ -86,7 +88,7 @@ export function MeasurementEditor({ userId, document, kr, onSaved }: {
         <div className="pm-okr__field"><label htmlFor={`${fieldId}-note`}>{t('pm.okr.note')}</label>
           <textarea id={`${fieldId}-note`} value={note} maxLength={4000} onChange={event => { setNote(event.target.value); setPreview(null); }} disabled={busy || pending} /></div>
         <div className="pm-okr__actions">
-          <button className="button button--small" disabled={busy || pending || !source.trim()} onClick={showPreview}><Eye size={14} />{t('pm.okr.preview')}</button>
+          <button className="button button--small" disabled={busy || pending || scanBlocked || !source.trim()} onClick={showPreview}><Eye size={14} />{t('pm.okr.preview')}</button>
           <button className="button button--small button--ghost" disabled={busy} onClick={() => { setEditing(false); setPreview(null); }}><X size={14} />{t('pm.okr.cancel')}</button>
         </div>
         {preview ? <div className="pm-okr__preview">
@@ -95,7 +97,7 @@ export function MeasurementEditor({ userId, document, kr, onSaved }: {
             <dt>{t('pm.okr.current')}</dt><dd>{kr.current === null ? t('pm.okr.unmeasured') : String(kr.current)} → {String(preview.event.value)}</dd>
             <dt>{t('pm.okr.source')}</dt><dd>{preview.event.source}</dd>
             <dt>{t('pm.okr.note')}</dt><dd>{preview.event.note}</dd></dl>
-          <button className="button button--small" disabled={busy || pending || preview.expectedDigest !== document.digest}
+          <button className="button button--small" disabled={busy || pending || scanBlocked || preview.expectedDigest !== document.digest}
             onClick={() => void confirm()}><Check size={14} />{t('pm.okr.confirm')}</button>
         </div> : null}
       </div>}

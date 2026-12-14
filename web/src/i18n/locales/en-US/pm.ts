@@ -1,5 +1,6 @@
 export const pm = {
   'pm.okr.tab': 'OKR',
+  'pm.okr.scanIncomplete': 'OKR scan is incomplete or invalid. Resolve project diagnostics before recording measurements.',
   'pm.okr.title': 'Objectives and Key Results',
   'pm.okr.allProjects': 'All projects',
   'pm.okr.allCycles': 'All cycles',

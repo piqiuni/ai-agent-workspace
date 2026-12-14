@@ -37,6 +37,7 @@ test('OKR browser filters, navigation, conflict drafts and unknown write fences'
     server: { host: '127.0.0.1', port: 19458, open: false }, logLevel: 'error' });
   let writes = 0;
   let outcome: 'conflict' | 'unknown' = 'conflict';
+  let scanIssue: 'empty' | 'duplicate' | null = null;
   const route = async (page: Page) => {
     await page.route('**/api/projects/**', async request => {
       const url = new URL(request.request().url());
@@ -49,8 +50,13 @@ test('OKR browser filters, navigation, conflict drafts and unknown write fences'
         if (outcome === 'unknown') { await request.abort('failed'); return; }
         await request.fulfill({ status: 409, json: { error: 'changed', code: 'revision_conflict' } });
       } else if (url.pathname.endsWith('/okr')) {
-        await request.fulfill({ json: { documents: url.pathname.includes('/a/')
-          ? [document, archived] : [unmeasured], diagnostics: [] } });
+        const affected = url.pathname.includes('/a/');
+        await request.fulfill({ json: {
+          documents: affected ? scanIssue === 'empty' ? [] : scanIssue === 'duplicate'
+            ? [document, { ...document, path: 'docs/okr/duplicate.md' }] : [document, archived] : [unmeasured],
+          diagnostics: affected && scanIssue ? [scanIssue === 'empty'
+            ? 'unreadable:docs/okr/q1.md' : 'duplicate_kr_identity:2027-Q1:KR-1'] : [],
+        } });
       } else if (url.pathname.endsWith('/config')) {
         await request.fulfill({ json: { config: { mode: 'markdown' } } });
       } else if (url.pathname.includes('/items/')) {
@@ -129,5 +135,24 @@ test('OKR browser filters, navigation, conflict drafts and unknown write fences'
     assert.equal(await page.locator('.pm-okr__editor button').first().isDisabled(), true);
     assert.equal(writes, 2);
     await context.close();
+    const scanContext = await browser.newContext();
+    const scanPage = await scanContext.newPage();
+    await scanPage.addInitScript(() => localStorage.setItem('codex.prefs.locale', 'en-US'));
+    await route(scanPage);
+    scanIssue = 'empty';
+    await scanPage.goto(url);
+    await scanPage.getByTestId('okr-scan-failure').waitFor();
+    await scanPage.locator('.pm-okr__filters select').first().selectOption('a');
+    assert.equal(await scanPage.getByText('No objectives in this selection', { exact: true }).count(), 0);
+    scanIssue = 'duplicate';
+    await scanPage.reload();
+    await scanPage.getByTestId('okr-scan-failure').waitFor();
+    const recordButtons = scanPage.getByRole('button', { name: 'Record measurement', exact: true });
+    assert.equal(await recordButtons.count(), 3);
+    assert.equal(await recordButtons.nth(0).isDisabled(), true);
+    assert.equal(await recordButtons.nth(1).isDisabled(), true);
+    assert.equal(await recordButtons.nth(2).isEnabled(), true);
+    assert.equal(writes, 2);
+    await scanContext.close();
   } finally { await browser.close(); await server.close(); }
 });
