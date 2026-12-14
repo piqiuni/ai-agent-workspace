@@ -7,8 +7,8 @@ milestone checkbox into a timestamped acceptance.
 Canonical references use `sovrel-ref:v1:` followed by a JSON four-tuple:
 
 ```text
-["project-id","artifact","hub","artifact-id"]
-["project-id","artifact-version","hub","version-id"]
+["project-id","artifact","artifact","artifact_<uuid>"]
+["project-id","artifact-version","artifact_<uuid>","artifact-version_<uuid>"]
 ["project-id","work-item","markdown","MD-001"]
 ```
 

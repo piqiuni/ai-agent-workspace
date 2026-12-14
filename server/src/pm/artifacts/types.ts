@@ -1,4 +1,4 @@
-/** Identities use sovrel-ref:v1:[projectId, kind, trackerInstanceId, nativeId]. */
+/** Artifact tuple: [projectId, "artifact", "artifact", artifactId]. */
 export interface ArtifactIdentity {
   projectId: string;
   artifactId: string;
@@ -8,6 +8,7 @@ export interface ArtifactIdentity {
 export type ArtifactKind = "file" | "diff" | "report" | "media" | "external";
 
 export interface ArtifactVersion extends ArtifactIdentity {
+  /** Version tuple: [projectId, "artifact-version", artifactId, versionId]. */
   versionId: string;
   versionRef: string;
   kind: ArtifactKind;
