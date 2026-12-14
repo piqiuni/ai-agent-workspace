@@ -316,3 +316,33 @@ project was built or launched for this slice.
   physical touch device or real isolated-new-user Hub click-through was used.
   WP1.5b therefore stays In Progress: the real new-user Hub click-through and
   the Tauri first-launch isolation acceptance are still missing.
+
+## Project Workbench (Issue #263)
+
+The project overview places review/inbox tasks before blocked work, running
+executions, and ready/in-progress work. Run completion does not accept or close
+a task. Matching uses project, tracker, and canonical task identity.
+
+The existing Plan activity owns navigation. A session-scoped scroll preference
+restores the overview after opening task details; it never changes project
+files. Preference storage failure does not prevent navigation. Lists use a
+single column at 900px and below and retain the existing board and documents
+entry points. No online status is inferred from local task data.
+
+### Project workbench (#263)
+
+The Plan overview orders work requiring attention, blocked tasks, running work,
+continuation, and recent artifact versions. Run completion does not complete or
+accept a task. Artifact acceptance is displayed from the artifact API.
+
+Project tabs and the Activity Bar remain the navigation authorities. The project
+selector, approval inbox callback, plan draft inbox, session Activity callback and
+expandable settings reuse existing destinations. Empty projects can open the task
+creation form directly. Browser offline state is visible; failed reads remain
+visible and refresh only on an explicit action.
+
+Return scroll is a per-user session preference for the existing project/tab
+route; it contains no task records and does not establish another navigation
+store. Browser coverage includes 390/900/1440 widths, English/Chinese, both
+themes, return scroll, keyboard activation, offline state, artifact read failure
+and empty-project creation. Native Tauri and real remote hosts are not exercised.

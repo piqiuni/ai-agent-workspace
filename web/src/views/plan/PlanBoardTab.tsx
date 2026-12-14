@@ -12,15 +12,9 @@ import type {
 import { useT } from '../../i18n/store';
 import '../../i18n/pmCatalogs';
 import { AgentProposalPanel } from './agent/AgentProposalPanel';
+import { TASK_STATUSES } from './tasks/model';
 
-const COLUMNS: readonly WorkItemStatus[] = [
-  'backlog',
-  'ready',
-  'in_progress',
-  'review',
-  'blocked',
-  'done',
-];
+const COLUMNS = TASK_STATUSES;
 
 export interface PlanBoardTabProps {
   projectId?: string;
@@ -32,6 +26,7 @@ export interface PlanBoardTabProps {
   onToggleDod: (ref: string, dodIndex: number, checked: boolean) => Promise<void>;
   onSelectItem?: (item: WorkItem) => void;
   onStartWorkItem?: (item: WorkItem) => void;
+  initialCreating?: boolean;
 }
 
 export function PlanBoardTab({
@@ -44,12 +39,13 @@ export function PlanBoardTab({
   onToggleDod,
   onSelectItem,
   onStartWorkItem,
+  initialCreating = false,
 }: PlanBoardTabProps) {
   const { t } = useT();
   const [search, setSearch] = useState('');
   const [phaseFilter, setPhaseFilter] = useState('');
   const [priorityFilter, setPriorityFilter] = useState<'' | WorkItemPriority>('');
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(initialCreating);
 
   const [newTitle, setNewTitle] = useState('');
   const [newPhase, setNewPhase] = useState('');

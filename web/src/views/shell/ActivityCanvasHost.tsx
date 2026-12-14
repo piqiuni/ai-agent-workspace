@@ -68,6 +68,7 @@ export function ActivityCanvasHost({
             onSelectActivity={onSelectActivity}
             onOpenSession={onOpenSession}
             onOpenChatSource={onOpenChatSource}
+            onOpenInbox={onOpenInbox}
           />
         )}
       />
