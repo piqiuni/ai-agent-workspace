@@ -75,4 +75,5 @@
 @import '../views/plan/milestones.css';
 @import '../views/plan/okr/okr.css';
 @import '../views/plan/tasks/tasks.css';
+@import '../views/plan/tasks/time/time.css';
 @import './artifacts.css';
