@@ -137,6 +137,23 @@ test('artifacts localize filters and compare versions without executing preview 
         await page.reload();
         await page.waitForFunction(() => !(document.querySelector('.plan-artifacts__register button') as HTMLButtonElement).disabled);
         assert.equal(reviews, 1);
+        await page.route('**/api/projects/project/pm/artifacts', async route => {
+          posts++;
+          await route.fulfill({ status: 201, json: { version: { title: 'Stored' } } });
+        });
+        await page.route('**/api/projects/project/pm/artifacts/operations/*?kind=register',
+          route => route.fulfill({ status: 403, json: { error: { message: 'Receipt forbidden' } } }));
+        await registerForm.getByLabel('Title', { exact: true }).fill('Stored response');
+        await registerForm.getByLabel('Workspace ID').fill('workspace');
+        await registerForm.getByLabel('Relative path or external URL').fill('report.md');
+        await registerForm.getByRole('button').click();
+        await page.getByRole('alert').waitFor();
+        assert.equal(await registerForm.getByRole('button').isDisabled(), true);
+        await page.reload();
+        await page.getByRole('alert').waitFor();
+        assert.equal(await registerForm.getByRole('button').isDisabled(), true);
+        assert.equal(posts, 2);
+        await page.evaluate(() => localStorage.clear());
         await page.addInitScript(() => {
           Storage.prototype.setItem = () => { throw new Error('storage unavailable'); };
         });
@@ -146,7 +163,7 @@ test('artifacts localize filters and compare versions without executing preview 
         await registerForm.getByLabel('Relative path or external URL').fill('report.md');
         await registerForm.getByRole('button').click();
         await page.getByRole('alert').waitFor();
-        assert.equal(posts, 1);
+        assert.equal(posts, 2);
       }
       await context.close();
     }

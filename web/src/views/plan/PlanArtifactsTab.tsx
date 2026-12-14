@@ -105,8 +105,6 @@ export function PlanArtifactsTab({ userId, projectId, initialVersions }: PlanArt
       try {
         if (intent.kind === 'register') await artifactsApi.register(projectId, intent.request);
         else await artifactsApi.acceptance(projectId, intent.request);
-        if (!await reconcileIntent(projectId, fenceKey)) throw new Error(t('pm.artifacts.unknown'));
-        if (current()) setPending(false);
       } catch (cause) {
         if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500 && String(cause.code) !== 'idempotency_conflict') {
           clear();
@@ -114,12 +112,18 @@ export function PlanArtifactsTab({ userId, projectId, initialVersions }: PlanArt
         }
         throw new Error(t('pm.artifacts.unknown'));
       }
+      try {
+        if (!await reconcileIntent(projectId, fenceKey)) throw new Error(t('pm.artifacts.unknown'));
+        if (current()) setPending(false);
+      } catch { throw new Error(t('pm.artifacts.unknown')); }
     });
     if (current()) inFlight.current = false;
   };
   const mutate = async (intent: ArtifactIntent) => {
+    const token = generation.current;
     if (!navigator.locks) { setPending(true); setError(t('pm.artifacts.storage')); return; }
     await navigator.locks.request(fenceKey, { ifAvailable: true }, async lock => {
+      if (activeScope.current !== scope || token !== generation.current) return;
       if (lock) await mutateLocked(intent);
       else { setPending(true); setError(t('pm.artifacts.unknown')); }
     });
