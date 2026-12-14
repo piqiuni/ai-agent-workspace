@@ -492,6 +492,8 @@ test("HTTP WorkItem patch keeps legacy clients compatible and returns revision c
     errorCode: null,
     error: null,
   });
+  const { setProjectDefinitionWorkspace } = await import("../src/db/pmBindings.js");
+  setProjectDefinitionWorkspace(user.id, "proj-pm-v2-http", "ws-pm-v2-http");
 
   const app = express();
   app.use(express.json());
