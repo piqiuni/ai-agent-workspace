@@ -113,3 +113,29 @@ test("invalid sibling KR diagnostics reject evidence without changing file bytes
     assert.equal(fs.statSync(absolute).mtimeMs, stat.mtimeMs);
   }
 });
+
+test("candidate invalid measurements reject before write and preserve source bytes", () => {
+  const f = setup("candidate", true);
+  const relative = "planning/outcomes/q1.md";
+  const absolute = path.join(f.repo, relative);
+  fs.mkdirSync(path.dirname(absolute), { recursive: true });
+  for (const [kind, unit, value, eventUnit] of [
+    ["boolean", undefined, 3, undefined],
+    ["count", "count", 3, "ms"],
+  ] as const) {
+    const unitLine = unit ? `- unit: ${unit}\n` : "";
+    const content = `# 2027 Q1 OKR\n## O-01 Objective\n### KR-01 Result\n- baseline: ${kind === "boolean" ? "false" : "0"}\n- target: ${kind === "boolean" ? "true" : "10"}\n- current: null\n- kind: ${kind}\n${unitLine}`;
+    fs.writeFileSync(absolute, content);
+    const read = service.getProjectOkr(f.userId, f.projectId);
+    assert.equal(read.diagnostics.length, 0);
+    const stat = fs.statSync(absolute);
+    assert.throws(() => service.appendProjectOkrEvidence(f.userId, f.projectId, {
+      path: relative, expectedDigest: read.documents[0]!.digest,
+      event: { projectId: f.projectId, cycle: "2027-Q1", krId: "KR-01", eventId: `invalid-${kind}`,
+        timestamp: "2027-01-01T00:00:00Z", source: "manual", action: "measurement", value,
+        ...(eventUnit ? { unit: eventUnit } : {}) },
+    }), { code: "okr_evidence_invalid" });
+    assert.equal(fs.readFileSync(absolute, "utf8"), content);
+    assert.equal(fs.statSync(absolute).mtimeMs, stat.mtimeMs);
+  }
+});

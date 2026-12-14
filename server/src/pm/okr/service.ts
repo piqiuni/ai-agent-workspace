@@ -73,6 +73,10 @@ export function appendProjectOkrEvidence(userId: string, projectId: string, inpu
   }
   const result = appendEvidence(read.content, input.event);
   if (Buffer.byteLength(result.content) > MAX_DOCUMENT_BYTES) throw new McpSkillsError("OKR document too large", 413, "payload_too_large");
+  const candidate = parseOkrDocument({ projectId, relativePath: relative, content: result.content });
+  if (candidate.diagnostics.length) {
+    throw new McpSkillsError("Evidence would make the OKR document invalid", 400, "okr_evidence_invalid");
+  }
   if (result.appended) {
     // Check immediately before the synchronous atomic replacement, preserving all original bytes.
     assertFencedPath(root, absolute);
@@ -82,5 +86,5 @@ export function appendProjectOkrEvidence(userId: string, projectId: string, inpu
     atomicWriteFile(absolute, result.content, fs.statSync(absolute).mode & 0o777);
     getProjectDocumentIndex(userId, projectId).notify();
   }
-  return { document: parseOkrDocument({ projectId, relativePath: relative, content: result.content }), appended: result.appended };
+  return { document: candidate, appended: result.appended };
 }

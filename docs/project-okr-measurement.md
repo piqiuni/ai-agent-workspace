@@ -54,6 +54,9 @@ Digest conflicts leave the document unchanged. Identical retries with the
 current digest do not write. SQLite is not an OKR content authority.
 Incomplete scans and document diagnostics remain visible on reads and refuse
 evidence writes because identity uniqueness cannot be established safely.
+Candidate evidence is parsed before replacement; incompatible measurement
+types or units leave both file bytes and modification time unchanged. Existing
+invalid hand-edited data must be corrected in its source document first.
 
 The synchronous digest check immediately precedes atomic replacement, matching
 the existing local document edit approach. It is not a filesystem transaction
