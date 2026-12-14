@@ -277,6 +277,14 @@ async function sshRead(
   return parseSshReads(result.stdout, names);
 }
 
+export function readLocalWorkspaceMemoryDocuments(
+  scope: MemoryReadScope,
+  names: WorkspaceMemoryDocumentName[] = [...WORKSPACE_MEMORY_DOCUMENTS],
+): MemoryDocumentRead[] {
+  if (!scope.root || controlCharacters(scope.root)) throw new MemoryReadError("invalid_path", "Invalid workspace root");
+  return localRead(scope, names);
+}
+
 export async function readWorkspaceMemoryDocuments(
   config: HostConfig,
   scope: MemoryReadScope,

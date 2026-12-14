@@ -30,6 +30,7 @@ import { IntakeInboxPanel } from './IntakeInboxPanel';
 import { PlanOverview } from './PlanOverview';
 import { PlanOkr } from './okr/PlanOkr';
 import { PlanTasks } from './tasks/PlanTasks';
+import { ProjectContext } from './context/ProjectContext';
 import type { PmRunView } from '../../lib/api/types/pmRuns';
 import type { ChatSource } from './chatIntake';
 import { parseItemRef } from './workItemEdit';
@@ -380,6 +381,10 @@ export function PlanView({
         </div>
       ) : null}
       {resourceErrors.map(message => <div key={message} className="plan-alert plan-alert--error" role="alert">{message}</div>)}
+      {projectId && config?.mode === 'markdown' ? <details className="plan-project-context">
+        <summary>{t('projectContext.title')}</summary>
+        <ProjectContext key={projectId} projectId={projectId} />
+      </details> : null}
 
       {tab === 'board' && projects.find(project => project.id === projectId) ? <IntakeInboxPanel
         key={projectId} userId={userId} project={projects.find(project => project.id === projectId)!} items={items}

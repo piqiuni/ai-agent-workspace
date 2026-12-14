@@ -29,12 +29,15 @@ import {
   uploadComposerAttachments, useComposerPickers, } from './composer/ComposerPickers';
 import { ComposerVoiceBanner, ComposerVoiceTrigger, useComposerVoicePtt } from './composer/ComposerVoicePtt';
 import { IconButton, Spinner } from './ui';
+import { ComposerProjectContext } from './composer/ComposerProjectContext';
+import type { ProjectContextSelection } from '../lib/api/projectContext';
 
 interface PendingMessage {
   id: string;
   text: string;
   attachments: MediaRef[];
   citationSnapshotIds?: string[];
+  projectSelection?: { projectId: string; selectionId: string };
   queued?: boolean;
 }
 
@@ -63,6 +66,7 @@ export function Composer({
   const textRef = useRef(text);
   textRef.current = text;
   const [attachments, setAttachments] = useState<MediaRef[]>([]);
+  const [projectContext, setProjectContext] = useState<ProjectContextSelection | null>(null);
   const [pending, setPending] = useState<PendingMessage[]>([]);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -188,6 +192,7 @@ export function Composer({
       writeComposerDraft(desktopBridge.storage, hostId, sessionId, '');
     }
     setAttachments([]);
+    setProjectContext(null);
     pickers.resetPickers();
   };
 
@@ -195,6 +200,9 @@ export function Composer({
 
   const deliver = async (message: PendingMessage, mode?: 'auto' | 'steer') => {
     if (!hostId || !sessionId) return;
+    if (message.projectSelection && (targetProvider !== currentProvider || currentProvider !== 'codex')) {
+      throw new Error(t('projectContext.unsupported'));
+    }
     if (targetProvider !== currentProvider) {
       const handoff = await api.handoffTurn(hostId, sessionId, {
         targetProvider,
@@ -225,8 +233,8 @@ export function Composer({
       effort: menus.effortOverride || undefined,
       permission: menus.permission === 'default' ? undefined : menus.permission,
       context:
-        message.citationSnapshotIds && message.citationSnapshotIds.length > 0
-          ? { citationSnapshotIds: message.citationSnapshotIds }
+        message.projectSelection || message.citationSnapshotIds?.length
+          ? { citationSnapshotIds: message.citationSnapshotIds, projectSelection: message.projectSelection }
           : undefined,
     });
   };
@@ -240,6 +248,7 @@ export function Composer({
       {
         id: `pending-${Date.now()}-${pending.length}`, text, attachments,
         citationSnapshotIds: pickers.citations.map((entry) => entry.citation.snapshotId),
+        projectSelection: projectContext ? { projectId: projectContext.projectId, selectionId: projectContext.id } : undefined,
       },
     ]);
     resetDraft();
@@ -260,6 +269,7 @@ export function Composer({
         const message = {
           id: `steer-${Date.now()}-${pending.length}`, text, attachments,
           citationSnapshotIds: pickers.citations.map((entry) => entry.citation.snapshotId),
+          projectSelection: projectContext ? { projectId: projectContext.projectId, selectionId: projectContext.id } : undefined,
         };
         storePending([...pending, message]);
         resetDraft();
@@ -279,6 +289,7 @@ export function Composer({
       const message = {
         id: 'draft', text, attachments: draftAttachments,
         citationSnapshotIds: pickers.citations.map((entry) => entry.citation.snapshotId),
+        projectSelection: projectContext ? { projectId: projectContext.projectId, selectionId: projectContext.id } : undefined,
       };
       const result = await deliver(message, 'auto');
       if (result?.mode === 'queue') {
@@ -419,6 +430,9 @@ export function Composer({
         }
       />
 
+      <ComposerProjectContext hostId={hostId} sessionId={sessionId}
+        enabled={currentProvider === 'codex' && targetProvider === currentProvider}
+        selection={projectContext} onSelect={setProjectContext} />
       <ComposerCitationsList
         citations={pickers.citations}
         onRemove={pickers.removeCitation}
@@ -462,7 +476,7 @@ export function Composer({
           descriptor={capability}
           draft={text}
           providerLabel={providerDisplayName}
-          onOpenTerminal={onNativeTerminalHandoff}
+          onOpenTerminal={projectContext ? () => setError(t('projectContext.unsupported')) : onNativeTerminalHandoff}
         />
       ) : null}
 
