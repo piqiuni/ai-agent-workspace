@@ -74,6 +74,8 @@
 @import './components/74-chat-intake.css';
 @import '../views/plan/milestones.css';
 @import '../views/plan/okr/okr.css';
+@import '../views/plan/workbench/workbench.css';
 @import '../views/plan/tasks/tasks.css';
 @import '../views/plan/tasks/time/time.css';
 @import './artifacts.css';
+@import '../views/plan/agent/agent.css';
