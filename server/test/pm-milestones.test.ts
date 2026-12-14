@@ -55,6 +55,49 @@ test("task completion requires available deliverable evidence and explicit accep
     .nodes[0]?.state, "ready_for_acceptance");
 });
 
+test("overdue scheduling and next delivery follow final dependency states across a chain", () => {
+  const completed = (id: string, dependency: string, due: string) => milestone(
+    `# ${id}: Delivery\n- tasks: ["MD-${id}"]\n- dueDate: ${due}\n`
+    + `- deliverables: ["report"]\n- evidence: ["report | report.md"]\n`
+    + (dependency ? `- dependsOn: ["${dependency}"]\n` : "")
+    + "## Acceptance\n- [x] Human reviewed report\n", `${id}.md`);
+  // Reverse dependency order requires more than one propagation pass.
+  const docs = [completed("MS3", "MS2", "2026-12-12"), completed("MS2", "MS1", "2026-12-13"),
+    milestone("# MS1: Pending\n- tasks: [\"MD-MS1\"]\n- dueDate: 2026-12-14", "MS1.md")];
+  const view = summarizePlanning(project, docs,
+    [item("MD-MS3", { status: "done" }), item("MD-MS2", { status: "done" }), item("MD-MS1")],
+    { ...options, evidenceAvailable: () => true });
+  assert.deepEqual(view.nodes.map(node => node.state), ["blocked", "blocked", "planned"]);
+  assert.ok(view.nodes.every(node => node.scheduling === "overdue"));
+  assert.equal(view.next, planningRef(project, "milestone", "MS3"));
+});
+
+test("missing roadmap downgrades an otherwise complete dated delivery before scheduling and next", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pm-milestone-source-"));
+  const paths = defaultDocumentPaths();
+  fs.mkdirSync(path.join(root, paths.milestones), { recursive: true });
+  fs.writeFileSync(path.join(root, paths.milestones, "delivery.md"),
+    "# MS1: Reviewed delivery\n- tasks: [\"MD-1\"]\n- dueDate: 2026-12-12\n"
+    + "- deliverables: [\"report\"]\n- evidence: [\"report | report.md\"]\n"
+    + "## Acceptance\n- [x] Human reviewed report\n");
+  fs.writeFileSync(path.join(root, paths.milestones, "report.md"), "Reviewed report");
+  const index = new ProjectDocumentIndex(root, paths, { watch: false });
+  try {
+    const view = readIndexedPlanning(project, index, [item("MD-1", { status: "done" })], options);
+    const delivery = view.nodes.find(node => node.id === "MS1")!;
+    assert.equal(delivery.state, "blocked");
+    assert.equal(delivery.scheduling, "overdue");
+    assert.equal(view.next, delivery.ref);
+    assert.ok(delivery.diagnostics.some(diagnostic => diagnostic.code === "missing_document"));
+    fs.mkdirSync(path.dirname(path.join(root, paths.roadmap)), { recursive: true });
+    fs.writeFileSync(path.join(root, paths.roadmap), "# Roadmap\n");
+    const repaired = readIndexedPlanning(project, index, [item("MD-1", { status: "done" })], options);
+    assert.equal(repaired.nodes.find(node => node.id === "MS1")!.state, "complete");
+    assert.equal(repaired.nodes.find(node => node.id === "MS1")!.scheduling, "scheduled");
+    assert.equal(repaired.next, null);
+  } finally { index.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test("date-only deadlines end in supplied timezone, instant deadlines compare fixed clock", () => {
   const doc = roadmap("## M1: Local day\n- dueDate: 2026-12-14\n## M2: Instant\n- dueDate: 2026-12-15T01:59:59Z");
   const utc = summarizePlanning(project, [doc], [], options);

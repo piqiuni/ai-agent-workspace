@@ -7,6 +7,7 @@ export interface PlanningSummaryOptions {
   timeZone: string;
   trackerInstanceId: string;
   evidenceAvailable?: (locator: string, node: PlanningNode) => boolean;
+  sourceDiagnostics?: readonly PlanningDiagnostic[];
 }
 
 function validDate(value: string): boolean {
@@ -49,7 +50,7 @@ export function summarizePlanning(
 ): ProjectMilestoneView {
   if (!Number.isFinite(options.now.getTime())) throw new Error("A valid fixed clock is required");
   const today = calendarDay(options.now, options.timeZone); // Also validates the IANA time zone.
-  const diagnostics = documents.flatMap((doc) => doc.diagnostics);
+  const diagnostics = [...documents.flatMap((doc) => doc.diagnostics), ...(options.sourceDiagnostics ?? [])];
   const nodes = documents.flatMap((doc) => doc.nodes);
   const grouped = new Map<string, PlanningNode[]>();
   const assigned = new Map<string, Set<string>>();
@@ -181,12 +182,10 @@ export function summarizePlanning(
     if (localDiagnostics.get(node)!.some((diagnostic) => !["evidence_missing", "acceptance_pending"].includes(diagnostic.code))) {
       state = "blocked";
     }
-    const due = node.dueDate;
-    const overdue = due && validDate(due) && state !== "complete"
-      && (due.length === 10 ? due < today : Date.parse(due) < options.now.getTime());
-    return { ...node, state, scheduling: overdue ? "overdue" : due && validDate(due) ? "scheduled" : "unscheduled",
+    if (state === "complete" && options.sourceDiagnostics?.length) state = "blocked";
+    return { ...node, state, scheduling: "unscheduled",
       total: members.length, active: active.length, done, cancelled: members.length - active.length,
-      blocked, items: members, diagnostics: localDiagnostics.get(node)! };
+      blocked, items: members, diagnostics: [...localDiagnostics.get(node)!, ...(options.sourceDiagnostics ?? [])] };
   });
   // A dependency with unresolved acceptance blocks delivery, even when all tasks ended.
   for (let pass = 0; pass < summaries.length; pass++) {
@@ -200,6 +199,13 @@ export function summarizePlanning(
       }
     }
     if (!changed) break;
+  }
+  // Dates and next delivery must use final states after every delivery blocker.
+  for (const summary of summaries) {
+    const due = summary.dueDate;
+    const overdue = due && validDate(due) && summary.state !== "complete"
+      && (due.length === 10 ? due < today : Date.parse(due) < options.now.getTime());
+    summary.scheduling = overdue ? "overdue" : due && validDate(due) ? "scheduled" : "unscheduled";
   }
   const next = summaries.filter((node) => node.state !== "complete" && node.dueDate && validDate(node.dueDate))
     .sort((a, b) => deadlineInstant(a.dueDate!, options.timeZone) - deadlineInstant(b.dueDate!, options.timeZone)

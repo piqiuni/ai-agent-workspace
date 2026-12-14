@@ -44,13 +44,9 @@ export function readIndexedPlanning(
       diagnostics.push({ code: "unreadable_document", path: entry.path, ref: null, detail: entry.kind });
     }
   }
-  documents.push({ path: "", nodes: [], diagnostics });
   const view = summarizePlanning(projectId, documents, items, { ...options,
+    sourceDiagnostics: diagnostics,
     evidenceAvailable: (locator, node) => localEvidenceAvailable(index.root, locator, node) });
-  if (diagnostics.length) for (const node of view.nodes) {
-    node.diagnostics.push(...diagnostics);
-    if (node.state === "complete") node.state = "blocked";
-  }
   return view;
 }
 
