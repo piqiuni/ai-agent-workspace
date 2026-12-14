@@ -49,6 +49,8 @@ export interface OkrDocument {
   path: string;
   cycle: string;
   digest: string;
+  domain: string | null;
+  archived: boolean;
   objectives: OkrObjective[];
   diagnostics: string[];
 }

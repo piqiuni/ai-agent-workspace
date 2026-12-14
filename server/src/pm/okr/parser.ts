@@ -38,8 +38,25 @@ export function parseOkrDocument(input: { projectId: string; relativePath: strin
   const parsedEvidence = parseEvidence(content);
   const document: OkrDocument = {
     projectId, path: relativePath, cycle, digest: documentDigest(content),
+    domain: null, archived: false,
     objectives: [], diagnostics: [...parsedEvidence.diagnostics, ...(new Set(cycles).size > 1 ? ["conflicting_cycles"] : [])],
   };
+  const metadata = new Set<string>();
+  for (const line of lines) {
+    if (/^##\s+(?:OBJ|O)-/.test(line)) break;
+    const field = /^(domain|archived):\s*(.*?)\s*$/.exec(line);
+    if (!field) continue;
+    const key = field[1]!;
+    if (metadata.has(key)) { document.diagnostics.push(`duplicate_${key}`); continue; }
+    metadata.add(key);
+    const value = unquote(field[2]!);
+    if (key === "archived") {
+      if (value === "true" || value === "false") document.archived = value === "true";
+      else document.diagnostics.push("invalid_archived");
+    } else if (value && value.length <= 200 && !/^[{[\]|>]/.test(value)) {
+      document.domain = value;
+    } else document.diagnostics.push("invalid_domain");
+  }
   let objective: OkrObjective | undefined;
   let kr: OkrKeyResult | undefined;
   const seen = new Set<string>();
