@@ -15,7 +15,10 @@ export interface PmWorkItemIdentity {
 }
 
 /** Immutable identity and locator snapshots; subsequent facts are appended as events. */
-export interface PmRun extends PmWorkItemIdentity {
+export interface PmRun extends Omit<PmWorkItemIdentity, "trackerInstanceId" | "canonicalRef"> {
+  trackerInstanceId: string | null;
+  canonicalRef: string | null;
+  originResolution: "resolved" | "unknown";
   id: string;
   operationId: string;
   legacyBindingId: string | null;

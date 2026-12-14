@@ -269,10 +269,14 @@ export function enrichPhasesWithBindings(
   projectId: string,
   phases: readonly PhaseSummary[],
 ): PhaseSummary[] {
-  return phases.map((phase) => ({
-    ...phase,
-    items: enrichItemsWithBindings(userId, projectId, phase.items, false),
-  }));
+  return phases.map((phase) => {
+    const items = enrichItemsWithBindings(userId, projectId, phase.items, false);
+    return { ...phase, items, total: items.length,
+      done: items.filter((item) => item.status === "done").length,
+      inProgress: items.filter((item) => item.status === "in_progress").length,
+      ready: items.filter((item) => item.status === "ready").length,
+      blocked: items.filter((item) => item.status === "blocked").length };
+  });
 }
 
 export function prepareIntakeSession(
@@ -331,7 +335,7 @@ export async function startWorkOnItem(
     (other) =>
       other.ref !== item.ref &&
       (other.status === "ready" || other.status === "in_progress" || other.status === "review"),
-  );
+  ).filter((other) => itemArchive(userId, projectId, other.ref).state === "active");
   const conflicts =
     item.ownerFiles.length > 0 ? detectOwnerFileConflicts([item, ...activePeers]) : [];
 

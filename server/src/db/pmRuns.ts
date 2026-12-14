@@ -132,7 +132,7 @@ export function appendPmRunEvent(
     if (expectedRevision !== undefined && run.revision !== expectedRevision) {
       throw new PmRunError("Run revision changed", 409, "revision_conflict", run.operationId);
     }
-    if (["completed", "failed"].includes(run.state) && input.state !== run.state) {
+    if (["completed", "failed"].includes(run.state)) {
       throw new PmRunError("Terminal execution evidence is immutable", 409,
         "revision_conflict", run.operationId);
     }

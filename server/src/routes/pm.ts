@@ -2,6 +2,7 @@ import express, { type Request, type Response, type Router } from "express";
 import { createPmTemplatesRouter } from "./pmTemplates.js";
 import { createPmRunsRouter } from "./pmRuns.js";
 import { PmRunError } from "../pm/pmRunTypes.js";
+import { activeWorkItems } from "../pm/runHistory.js";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import { createPmDocumentsRouter } from "./pmDocuments.js";
 import { getProject } from "../db.js";
@@ -582,7 +583,7 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
         : [];
       const ctx = resolveProjectPmContext(userId, projectId);
       const adapter = createAdapterForContext(ctx, deps);
-      const all = await adapter.listItems();
+      const all = activeWorkItems(userId, projectId, await adapter.listItems());
       const wanted = new Set(refs.map((r) => r.trim().toLowerCase()));
       const selected = wanted.size > 0
         ? all.filter((i) => wanted.has(i.ref.toLowerCase()) || wanted.has(i.id.toLowerCase()))

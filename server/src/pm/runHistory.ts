@@ -10,7 +10,8 @@ import { listHostEvents } from "../db/hostEvents.js";
 import { db, inImmediateTransaction } from "../db/core.js";
 import { appendPmRunEvent, getPmRun, listPmRunEvents, listPmRuns, preparePmRun,
   getWorkItemArchive, setWorkItemArchived } from "../db/pmRuns.js";
-import { observedConnectionFor } from "../hub.js";
+import { observedConnectionFor, pendingRequestsSnapshotFor } from "../hub.js";
+import { classifyServerRequest } from "../requestInventory.js";
 import { agentHostState } from "../agents.js";
 import { PmRunError, type PmRun, type PmRunView, type PmRunState,
   type PmWorkItemIdentity } from "./pmRunTypes.js";
@@ -39,7 +40,8 @@ export function newRunSnapshot(
   input: { operationId: string; role: BindingRole; workspaceId: string | null;
     hostId: string | null; provider: ProviderId | null },
 ): PmRun {
-  return { ...identity, ...input, id: `run_${crypto.randomUUID()}`, legacyBindingId: null,
+  return { ...identity, ...input, originResolution: "resolved",
+    id: `run_${crypto.randomUUID()}`, legacyBindingId: null,
     taskWorkspaceId: null, sessionId: null, branch: null, worktreePath: null,
     createdAt: Date.now(), startedAt: null, endedAt: null,
     state: "outcome_unknown", revision: 0, source: "run" };
@@ -56,7 +58,7 @@ export function prepareStartRun(
   if (input.provider && !PROVIDER_IDS.includes(input.provider)) {
     throw new PmRunError("Unknown provider", 400, "validation_failed");
   }
-  const digest = crypto.createHash("sha256").update(JSON.stringify(request)).digest("hex");
+  const digest = crypto.createHash("sha256").update(JSON.stringify({ identity, request })).digest("hex");
   return preparePmRun(userId, newRunSnapshot(identity, input), digest);
 }
 
@@ -76,7 +78,8 @@ function legacyRun(userId: string, binding: WorkItemBinding): PmRun {
   return { ...newRunSnapshot(workItemIdentity(userId, binding.projectId, binding.workItemRef), {
     operationId: `legacy:${binding.id}`, role: binding.role, workspaceId: null,
     hostId: binding.hostId, provider: binding.provider,
-  }), id, legacyBindingId: binding.id, taskWorkspaceId: binding.taskWorkspaceId,
+  }), id, trackerInstanceId: null, canonicalRef: null, originResolution: "unknown",
+    legacyBindingId: binding.id, taskWorkspaceId: binding.taskWorkspaceId,
     sessionId: binding.sessionId, branch: binding.branch, worktreePath: binding.worktreePath,
     createdAt: binding.createdAt, state: "outcome_unknown", source: "legacy-binding" };
 }
@@ -108,8 +111,19 @@ function viewRun(userId: string, run: PmRun): PmRunView {
   const workspaceValidity: PmRunView["workspaceValidity"] = run.taskWorkspaceId
     ? getTaskWorkspace(userId, run.taskWorkspaceId) ? "valid" : "missing" : "unknown";
   const active = ["running", "waiting_approval", "blocked"].includes(run.state);
-  const state = active && availability !== "reachable"
+  let state = active && availability !== "reachable"
     ? availability === "offline" ? "disconnected" : "outcome_unknown" : run.state;
+  if (active && availability === "reachable") {
+    const evidence = listPmRunEvents(userId, run.projectId, run.id)
+      .filter((event) => event.kind === "execution").at(-1);
+    if (evidence?.source.startsWith("turn:") && run.hostId && run.sessionId) {
+      const row = db.prepare(`SELECT status FROM turn_activity
+        WHERE user_id = ? AND host_id = ? AND thread_id = ? AND turn_id = ?`)
+        .get(userId, run.hostId, run.sessionId, evidence.source.slice(5)) as
+          { status: string } | undefined;
+      if (!row || row.status !== "running") state = "outcome_unknown";
+    }
+  }
   return { ...run, state, availability, worktreeValidity, workspaceValidity };
 }
 
@@ -120,7 +134,8 @@ export function listRunHistory(userId: string, projectId: string, ref?: string):
   const legacy = listWorkItemBindings(userId, { projectId })
     .filter((binding) => !migrated.has(binding.id) && binding.workItemRef !== "pending-intake")
     .map((binding) => legacyRun(userId, binding));
-  return [...runs, ...legacy].filter((run) => !ref || run.nativeRef === ref)
+  const identity = ref ? workItemIdentity(userId, projectId, ref) : null;
+  return [...runs, ...legacy].filter((run) => !identity || run.canonicalRef === identity.canonicalRef)
     .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
     .map((run) => viewRun(userId, run));
 }
@@ -177,11 +192,18 @@ export function reconcileRun(userId: string, projectId: string, runId: string, t
     throw new PmRunError("An associated Codex session and explicit turn ID are required",
       409, "evidence_unavailable", run.operationId);
   }
-  const row = db.prepare(`SELECT * FROM turn_activity
+  let row = db.prepare(`SELECT * FROM turn_activity
     WHERE user_id = ? AND host_id = ? AND thread_id = ? AND turn_id = ?
   `).get(userId, run.hostId, run.sessionId, turnId) as {
     status: string; started_at: number | null; ended_at: number | null; updated_at: number;
   } | undefined;
+  const failure = db.prepare(`SELECT at FROM turn_failures
+    WHERE user_id = ? AND host_id = ? AND thread_id = ? AND turn_id = ?`)
+    .get(userId, run.hostId, run.sessionId, turnId) as { at: number } | undefined;
+  if (failure && failure.at >= run.createdAt) {
+    row = { status: "failed", started_at: row?.started_at ?? failure.at,
+      ended_at: failure.at, updated_at: failure.at };
+  }
   if (!row || row.started_at === null || row.started_at < run.createdAt) {
     throw new PmRunError("No matching execution evidence after Run creation", 409,
       "evidence_unavailable", run.operationId);
@@ -191,11 +213,17 @@ export function reconcileRun(userId: string, projectId: string, runId: string, t
   if (execution.some((event) => event.source !== `turn:${turnId}`)) {
     throw new PmRunError("Run already references another execution", 409, "revision_conflict");
   }
-  const state: PmRunState = row.status === "running" ? "running"
+  const approval = pendingRequestsSnapshotFor(userId, run.hostId).requests.find((request) =>
+    classifyServerRequest(request.method) === "approval" &&
+    request.params.threadId === run.sessionId && request.params.turnId === turnId &&
+    request.at >= run.createdAt);
+  const state: PmRunState = row.status === "running" ? approval ? "waiting_approval" : "running"
     : row.status === "completed" ? "completed"
     : row.status === "failed" ? "failed"
-    : row.status === "outcome_unknown" ? "outcome_unknown" : "blocked";
-  const eventId = `turn:${turnId}:${row.status}:${row.updated_at}`;
+    : "outcome_unknown";
+  const latest = execution.at(-1);
+  if (latest?.state === state && latest.at === row.updated_at) return viewRun(userId, run);
+  const eventId = `turn:${turnId}:${state}:${row.updated_at}:${approval?.id ?? ""}:${run.revision}`;
   if (!events.some((event) => event.sourceEventId === eventId)) {
     if (["failed", "completed"].includes(run.state)) return viewRun(userId, run);
     appendPmRunEvent(userId, projectId, run.id, {
