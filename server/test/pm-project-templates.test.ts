@@ -3,6 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
+import http from "node:http";
+import express from "express";
 import { MarkdownTrackerAdapter } from "../src/pm/markdownAdapter.js";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "pm-templates-"));
@@ -128,4 +130,42 @@ test("concurrent file appearance skips safely and cleanup failures do not stop l
     fs.rmSync = originalRm;
   }
   assert.equal(fs.readFileSync(path.join(f.repo, preview.files[0]!.path), "utf8"), "concurrent user bytes");
+});
+
+test("HTTP preview and confirmation enforce authentication and project ownership", async () => {
+  const f = setup("http");
+  const other = setup("http-other");
+  const auth = await import("../src/auth.js");
+  const { createPmTemplatesRouter } = await import("../src/routes/pmTemplates.js");
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    const value = String(req.headers.cookie ?? "").replace(/^ch_session=/, "");
+    (req as { cookies?: Record<string, string> }).cookies = { ch_session: value };
+    next();
+  });
+  app.use("/api/projects/:id/pm/templates", createPmTemplatesRouter());
+  const server = http.createServer(app);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const endpoint = `http://127.0.0.1:${address.port}/api/projects/${f.projectId}/pm/templates`;
+  const request = (action: string, body: unknown, userId?: string) => fetch(`${endpoint}/${action}`, {
+    method: "POST", headers: {
+      "content-type": "application/json",
+      ...(userId ? { cookie: `ch_session=${auth.createSessionToken(userId)}` } : {}),
+    }, body: JSON.stringify(body),
+  });
+  try {
+    assert.equal((await request("preview", {})).status, 401);
+    assert.equal((await request("preview", {}, other.userId)).status, 404);
+    const previewResponse = await request("preview", {}, f.userId);
+    assert.equal(previewResponse.status, 200);
+    const preview = await previewResponse.json() as { previewDigest: string };
+    assert.equal((await request("confirm", { previewDigest: "stale" }, f.userId)).status, 409);
+    assert.equal((await request("confirm", preview, f.userId)).status, 200);
+    assert.equal((await request("preview", { templates: ["unknown"] }, f.userId)).status, 400);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
 });
