@@ -10,7 +10,6 @@ import { defaultTaskView, parseTaskView, preferenceKey, serializeTaskView } from
 import { executeBulk, previewBulk, type BulkChange, type BulkPreview, type BulkResult } from './bulk';
 import { TaskFilters } from './TaskFilters';
 import { TaskRows } from './TaskRows';
-import './tasks.css';
 
 export interface PlanTasksProps {
   userId: string;
@@ -32,6 +31,7 @@ function TaskScope({ userId, projects, onSelectItem }: PlanTasksProps) {
   const [failures, setFailures] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [storageFailure, setStorageFailure] = useState(false);
   const [saved, setSaved] = useState(false);
   const [change, setChange] = useState<BulkChange>({});
@@ -81,7 +81,11 @@ function TaskScope({ userId, projects, onSelectItem }: PlanTasksProps) {
     if (!Array.isArray(parsed) || !parsed.every(key => typeof key === 'string')) throw new Error('invalid_fence');
     return new Set<string>(parsed);
   };
-  const persist = (keys: Set<string>) => localStorage.setItem(fenceKey, JSON.stringify([...keys]));
+  const persist = (keys: Set<string>) => {
+    const raw = JSON.stringify([...keys]);
+    localStorage.setItem(fenceKey, raw);
+    if (localStorage.getItem(fenceKey) !== raw) throw new Error('storage_unavailable');
+  };
   const toggle = (key: string) => setSelected(current => {
     const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next;
   });
@@ -93,7 +97,8 @@ function TaskScope({ userId, projects, onSelectItem }: PlanTasksProps) {
     } catch { setStorageFailure(true); }
   };
   const confirm = async () => {
-    if (!preview || busy || previewAccess.current !== access.current) return;
+    if (!preview || busyRef.current || previewAccess.current !== access.current) return;
+    busyRef.current = true;
     setBusy(true);
     const captured = previewAccess.current;
     const outcome = await executeBulk(preview, {
@@ -117,6 +122,7 @@ function TaskScope({ userId, projects, onSelectItem }: PlanTasksProps) {
     });
     if (captured === access.current) { setResults(outcome); setPreview(null); await load(); }
     setBusy(false);
+    busyRef.current = false;
   };
   const displayPreview = previewAccess.current === identity ? preview : null;
   return <section className="pm-tasks" data-testid="plan-tasks">
