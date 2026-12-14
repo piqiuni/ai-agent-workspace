@@ -2,6 +2,7 @@ import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { PlanWorkbench } from '../../src/views/plan/workbench/PlanWorkbench';
 import { useWorkbenchReturn } from '../../src/views/plan/workbench/useWorkbenchReturn';
+import { PlanView, type PlanInitialData } from '../../src/views/plan/PlanView';
 import { initLocale } from '../../src/i18n/store';
 import '../../src/i18n/pmCatalogs';
 import type { WorkItem } from '../../src/lib/api';
@@ -28,4 +29,20 @@ function Workbench({ open }: { open: () => void }) {
       onSelect={open} onCreate={open} onDocs={open} />
   </div>;
 }
-createRoot(document.getElementById('root')!).render(<Fixture />);
+const initialData: PlanInitialData = {
+  config: { userId: 'fixture', projectId: 'project', mode: 'markdown', mdRoot: '.sovrel',
+    roadmapPath: 'docs/roadmap.md', githubRepo: null, githubProjectNumber: null,
+    branchTemplate: 'feat/{id}', worktreeRoot: null, createdAt: 1, updatedAt: 1 },
+  capabilities: { markdown: { available: true, mdRoot: '.sovrel', hasRoadmap: false },
+    github: { available: false, version: null, supportsSubIssues: false, authenticated: false,
+      login: null, scopes: [], missingScopes: [], remediationCommand: null, warning: null } },
+  items: [], conflicts: [], phases: [], docs: [],
+};
+function FullFixture() {
+  const [opened, setOpened] = React.useState('');
+  return <><output data-testid="opened">{opened}</output><PlanView userId="fixture"
+    initialData={initialData} logicalProjects={[{ id: 'project', name: 'Example', createdAt: 1, updatedAt: 1 }]}
+    onOpenInbox={() => setOpened('approvals')} onSelectActivity={setOpened} /></>;
+}
+createRoot(document.getElementById('root')!).render(
+  new URLSearchParams(location.search).has('full') ? <FullFixture /> : <Fixture />);

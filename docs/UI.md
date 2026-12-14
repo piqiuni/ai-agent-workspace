@@ -328,3 +328,21 @@ restores the overview after opening task details; it never changes project
 files. Preference storage failure does not prevent navigation. Lists use a
 single column at 900px and below and retain the existing board and documents
 entry points. No online status is inferred from local task data.
+
+### Project workbench (#263)
+
+The Plan overview orders work requiring attention, blocked tasks, running work,
+continuation, and recent artifact versions. Run completion does not complete or
+accept a task. Artifact acceptance is displayed from the artifact API.
+
+Project tabs and the Activity Bar remain the navigation authorities. The project
+selector, approval inbox callback, plan draft inbox, session Activity callback and
+expandable settings reuse existing destinations. Empty projects can open the task
+creation form directly. Browser offline state is visible; failed reads remain
+visible and refresh only on an explicit action.
+
+Return scroll is a per-user session preference for the existing project/tab
+route; it contains no task records and does not establish another navigation
+store. Browser coverage includes 390/900/1440 widths, English/Chinese, both
+themes, return scroll, keyboard activation, offline state, artifact read failure
+and empty-project creation. Native Tauri and real remote hosts are not exercised.

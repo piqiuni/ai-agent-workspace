@@ -263,4 +263,13 @@ export const pm = {
   'pm.snapshot.previewBtn': 'Preview Snapshot Markdown',
   'pm.snapshot.writeBtn': 'Confirm & Write Snapshot',
   'pm.snapshot.writtenNotice': 'Wrote {path} ({done}/{total} done).',
+  'pm.workbench.recent': 'Recent artifacts',
+  'pm.workbench.loading': 'Loading…',
+  'pm.workbench.accepted': 'Accepted',
+  'pm.workbench.unaccepted': 'Not accepted',
+  'pm.workbench.offline': 'Offline. Connection-dependent data may be unavailable.',
+  'pm.workbench.approvals': 'Approvals',
+  'pm.workbench.drafts': 'Plan drafts',
+  'pm.workbench.sessions': 'Sessions',
+  'pm.workbench.settings': 'Project settings',
 } as const;
