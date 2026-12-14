@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, RefreshCw, Settings } from 'lucide-react';
+import { AlertTriangle, RefreshCw, Settings } from 'lucide-react';
 import { ApiError } from '../../lib/api/core';
 import { getPmMilestones } from '../../lib/api/pmMilestones';
 import type { ProjectMilestoneView } from '../../lib/api/types/pmMilestones';
@@ -81,7 +81,10 @@ export function PlanMilestonesTab({ projectId, mode, initialData, onSelectItem, 
             {view.nodes.find(node => node.ref === view.next)?.title}</a></p> : null}
           {view.diagnostics.length ? <details className="pm-milestones__diagnostics">
             <summary>{t('pm.milestones.diagnostics')} ({view.diagnostics.length})</summary>
-            <ul>{view.diagnostics.map((entry, i) => <li key={i}><code>{entry.code}</code> {entry.path}: {entry.detail}</li>)}</ul>
+            <ul>{view.diagnostics.map((entry, i) => <li key={i}>
+              {t(`pm.milestones.diagnostic.${entry.code}`)}
+              <details><summary>{entry.path ?? entry.code}</summary><code>{entry.code}: {entry.detail}</code></details>
+            </li>)}</ul>
           </details> : null}
           {!view.nodes.length ? <p className="plan-empty-box">{t('pm.milestones.empty')}</p> : null}
           {view.nodes.map(node => <article className="pm-milestones__node" key={`${node.ref}:${node.path}:${node.line}`}
@@ -98,14 +101,16 @@ export function PlanMilestonesTab({ projectId, mode, initialData, onSelectItem, 
               <ul>{node.deliverables.map(text => <li key={text}>{text}</li>)}</ul></div> : null}
             {node.acceptance.length ? <div><strong>{t('pm.milestones.acceptance')}</strong>
               <ul>{node.acceptance.map((entry, i) => <li key={i}>
-                {entry.checked ? <CheckCircle2 size={13} aria-hidden="true" /> : <span aria-hidden="true">[ ]</span>}
-                <span>{entry.checked ? '[x] ' : '[ ] '}{entry.text}</span></li>)}</ul></div> : null}
+                <label><input type="checkbox" checked={entry.checked} disabled readOnly /> {entry.text}</label>
+              </li>)}</ul></div> : null}
             <ul className="pm-milestones__items">{node.items.map(item => <li key={JSON.stringify([projectId, 'work-item', 'markdown', item.ref])}>
               <button className="button button--small button--ghost" onClick={() => onSelectItem?.(item)}>
-                {item.ref}: {item.title}</button><span>{item.status}</span>
+                {item.ref}: {item.title}</button><span>{t(`pm.milestones.task.${item.status}`)}</span>
             </li>)}</ul>
             {node.diagnostics.length ? <ul className="pm-milestones__diagnostics">{node.diagnostics.map((entry, i) =>
-              <li key={i}><code>{entry.code}</code>: {entry.detail}</li>)}</ul> : null}
+              <li key={i}>{t(`pm.milestones.diagnostic.${entry.code}`)}
+                <details><summary>{entry.path ?? entry.code}</summary><code>{entry.code}: {entry.detail}</code></details>
+              </li>)}</ul> : null}
           </article>)}
           {view.unscheduled.length ? <section className="pm-milestones__node">
             <h4>{t('pm.milestones.unscheduled')} ({view.unscheduled.length})</h4>

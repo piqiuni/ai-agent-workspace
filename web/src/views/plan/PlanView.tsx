@@ -22,6 +22,7 @@ import '../../i18n/pmCatalogs';
 import { PlanBoardTab } from './PlanBoardTab';
 import { PlanDocsTab } from './PlanDocsTab';
 import { PlanPhasesTab } from './PlanPhasesTab';
+import { PlanMilestonesTab } from './PlanMilestonesTab';
 import { PlanSettingsBar } from './PlanSettingsBar';
 import { IntakeInboxPanel } from './IntakeInboxPanel';
 import { PlanOverview } from './PlanOverview';
@@ -382,11 +383,16 @@ export function PlanView({
           onStartWorkItem={(item) => handleStartWorkItem(projectId, item)}
         />
       ) : tab === 'phases' ? (
+        <>
+        <PlanMilestonesTab projectId={projectId} mode={config?.mode ?? 'markdown'}
+          onSelectItem={(item) => handleSelectWorkItem(projectId, item)} />
+        <h3 className="pm-milestones__compatibility">{t('pm.milestones.compatibility')}</h3>
         <PlanPhasesTab
           projectId={projectId}
           phases={phases}
           onSelectItem={(item) => handleSelectWorkItem(projectId, item)}
         />
+        </>
       ) : (
         <PlanDocsTab
           projectId={projectId}

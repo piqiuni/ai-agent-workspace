@@ -1,9 +1,9 @@
 # Roadmap and milestone read model
 
-Issue #259 backend slice reads configured `documentPaths.roadmap` and
+Issue #259 reads configured `documentPaths.roadmap` and
 `documentPaths.milestones` only. It creates no documents, updates no task state,
-does not contact GitHub, and does not accept work. The phase UI and HTTP
-integration remain follow-up work within #259; this slice does not close it.
+does not contact GitHub, and does not accept work. The project phase view
+displays the read model alongside the existing compatible phase view.
 
 ## Identity and compatibility
 
@@ -109,8 +109,14 @@ filesystem transaction against external writers.
 
 ## Delivery boundary
 
-Existing `roadmapParser.ts`, shared PM types/routes and phase UI are unchanged.
-Consumers can integrate the module after #255 freezes its shared UI boundary.
-Full #259 acceptance still requires UI integration, bilingual screenshots and
-independent repository gates; this backend slice alone must use `Refs #259`,
-not `Closes #259`.
+`GET /api/projects/:id/pm/milestones?timeZone=America%2FNew_York` exposes the
+authorized read model through the shared PM router. The phase view displays
+localized status and diagnostics, read-only acceptance checkboxes, and task
+links through the existing task-detail navigation. The legacy phase view
+remains available below it.
+
+The browser fixture covers English and Chinese at 390px and 1280px, including
+blocked tasks, overdue dates and missing evidence. Screenshots are generated
+under `.artifacts/pm-milestones/`. GitHub mode remains explicitly unavailable
+until an authorized local planning source is defined; no arbitrary checkout is
+inferred. Independent repository gates and PR review remain required.
