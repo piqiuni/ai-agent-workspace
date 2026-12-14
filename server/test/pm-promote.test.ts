@@ -36,7 +36,7 @@ function createMockGhRunner(options: { failOnTitleContains?: string } = {}) {
     { number: number; title: string; body: string; milestone: string | null }
   >();
   let nextNumber = 101;
-  let milestoneCreated = false;
+  let milestoneCreated = true;
 
   const runner: GhCommandRunner = async (args) => {
     calls.push([...args]);
@@ -186,7 +186,7 @@ test("promoteMarkdownPhaseToGitHub persists githubIssue atomically and skips map
   const gammaItem = await md.getItem("MD-003");
   assert.equal(gammaItem?.githubIssue, "#102");
 
-  // Resume second run without failure: skips MD-001 & MD-003, creates ONLY MD-002 (#101).
+  // Unknown remote writes are fenced across later requests, even if connectivity recovers.
   const secondGh = createMockGhRunner();
   const resumeRun = await promoteMarkdownPhaseToGitHub(
     repoRoot,
@@ -194,14 +194,15 @@ test("promoteMarkdownPhaseToGitHub persists githubIssue atomically and skips map
     { ghRunner: secondGh.runner },
   );
 
-  assert.equal(resumeRun.createdCount, 1);
+  assert.equal(resumeRun.createdCount, 0);
   assert.equal(resumeRun.skippedCount, 2);
-  assert.equal(resumeRun.failedCount, 0);
+  assert.equal(resumeRun.failedCount, 1);
+  assert.equal(resumeRun.items.find(item => item.action === "failed")?.outcome, "outcome_unknown");
   const createCalls = secondGh.calls.filter(
     (args) => args[0] === "issue" && args[1] === "create",
   );
-  assert.equal(createCalls.length, 1);
-  assert.ok((await md.getItem("MD-002"))?.githubIssue);
+  assert.equal(createCalls.length, 0);
+  assert.equal((await md.getItem("MD-002"))?.githubIssue, null);
 
   // Third run is 100% no-op idempotent.
   const thirdGh = createMockGhRunner();
@@ -211,8 +212,9 @@ test("promoteMarkdownPhaseToGitHub persists githubIssue atomically and skips map
     { ghRunner: thirdGh.runner },
   );
   assert.equal(noopRun.createdCount, 0);
-  assert.equal(noopRun.skippedCount, 3);
-  assert.equal(thirdGh.calls.length, 0);
+  assert.equal(noopRun.skippedCount, 2);
+  assert.equal(noopRun.failedCount, 1);
+  assert.equal(thirdGh.calls.filter(args => args[0] === "issue" && args[1] === "create").length, 0);
 });
 
 test("exportGitHubProgressSnapshot writes fenced markdown summary and blocks path traversal", async (t) => {

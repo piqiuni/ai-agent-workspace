@@ -200,7 +200,7 @@ function extractOwnerFilesFromBody(body: string): string[] {
   return files;
 }
 
-function composeIssueBody(input: WorkItemInput): string {
+export function composeIssueBody(input: WorkItemInput): string {
   const parts: string[] = [];
   if (input.body?.trim()) {
     parts.push(input.body.trim());

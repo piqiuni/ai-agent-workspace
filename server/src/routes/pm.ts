@@ -716,6 +716,8 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
       const result = await promoteMarkdownPhaseToGitHub(
         ctx.localRoot,
         {
+          projectId,
+          issuesPath: ctx.definition?.definition.documentPaths.issues,
           mdRoot: ctx.config.mdRoot,
           roadmapPath: ctx.config.roadmapPath,
           phase: typeof body.phase === "string" && body.phase.trim() ? body.phase.trim() : null,
