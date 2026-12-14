@@ -23,6 +23,7 @@ import { PlanBoardTab } from './PlanBoardTab';
 import { PlanDocsTab } from './PlanDocsTab';
 import { PlanPhasesTab } from './PlanPhasesTab';
 import { PlanMilestonesTab } from './PlanMilestonesTab';
+import { PlanArtifactsTab } from './PlanArtifactsTab';
 import { PlanSettingsBar } from './PlanSettingsBar';
 import { IntakeInboxPanel } from './IntakeInboxPanel';
 import { PlanOverview } from './PlanOverview';
@@ -39,7 +40,7 @@ import {
   type PmChangedDetail,
 } from '../console/usePmConsoleCoupling';
 
-export type PlanSubTab = 'overview' | 'board' | 'phases' | 'docs' | 'okr';
+export type PlanSubTab = 'overview' | 'board' | 'phases' | 'docs' | 'okr' | 'artifacts';
 
 export interface PlanInitialData {
   config: ProjectPmConfig;
@@ -263,6 +264,11 @@ export function PlanView({
         </div>
 
         <nav className="plan-subtabs" role="tablist" aria-label={t('pm.title')}>
+          <button type="button" role="tab" aria-selected={tab === 'artifacts'}
+            className={`plan-subtab${tab === 'artifacts' ? ' plan-subtab--active' : ''}`}
+            data-plan-tab="artifacts" onClick={() => setTab('artifacts')}>
+            <FileText size={13} /><span>{t('pm.artifacts.title')}</span>
+          </button>
           <button type="button" role="tab" aria-selected={tab === 'okr'}
             className={`plan-subtab${tab === 'okr' ? ' plan-subtab--active' : ''}`}
             data-plan-tab="okr" title={t('pm.okr.title')} onClick={() => setTab('okr')}>
@@ -369,7 +375,9 @@ export function PlanView({
         onSelect={item => handleSelectWorkItem(projectId, item)} onOpenSession={onOpenChatSource}
       /> : null}
 
-      {tab === 'okr' ? (
+      {tab === 'artifacts' ? (
+        <PlanArtifactsTab key={`${userId}:${projectId}`} userId={userId} projectId={projectId} />
+      ) : tab === 'okr' ? (
         <PlanOkr key={userId} userId={userId} projects={passedProjects ?? projects} onSelectItem={handleSelectWorkItem} />
       ) : loading ? (
         <div className="plan-loading">
