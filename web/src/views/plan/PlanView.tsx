@@ -464,6 +464,7 @@ export function PlanView({
         </>
       ) : tab === 'board' ? (
         <PlanBoardTab
+          projectId={projectId}
           initialCreating={createFirst}
           items={items}
           conflicts={conflicts}
