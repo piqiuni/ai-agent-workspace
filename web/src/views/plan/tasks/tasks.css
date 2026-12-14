@@ -4,7 +4,7 @@
 .pm-tasks button, .pm-tasks input, .pm-tasks select { font: inherit; color: var(--text); border: 1px solid var(--line-strong); background: var(--surface-raised); border-radius: 4px; min-height: 30px; max-width: 100%; }
 .pm-tasks button { cursor: pointer; padding: 4px 8px; }
 .pm-tasks button:disabled { opacity: .5; cursor: default; }
-.pm-tasks button[aria-pressed="true"] { outline: 2px solid var(--accent, #246c63); }
+.pm-tasks button[aria-pressed="true"] { outline: 2px solid var(--accent); }
 .pm-tasks input { padding: 4px 6px; }
 .pm-tasks__filters > input { width: 220px; }
 .pm-tasks__filters > div { display: flex; gap: 4px; }
@@ -22,8 +22,8 @@
 .pm-tasks__head { position: sticky; top: 0; z-index: 1; background: var(--surface-raised); height: 32px; }
 .pm-tasks__row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-size: 12px; }
 .pm-tasks__row button { width: 100%; overflow: hidden; text-overflow: ellipsis; border: 0; text-align: left; background: transparent; padding: 0; }
-.pm-tasks__row--active { box-shadow: inset 3px 0 var(--accent, #246c63); }
-.pm-tasks__row[aria-selected="true"] { background: var(--surface-selected, #e4f1eb); color: var(--text, #222); }
+.pm-tasks__row--active { box-shadow: inset 3px 0 var(--accent); }
+.pm-tasks__row[aria-selected="true"] { background: var(--surface-selected); color: var(--text); }
 .pm-tasks__board { display: grid; grid-template-columns: repeat(8, minmax(260px, 1fr)); overflow-x: auto; gap: 12px; }
 .pm-tasks__board > section { min-width: 0; }
 .pm-tasks__board h4 { font-size: 13px; margin: 8px 0; display: flex; justify-content: space-between; }
