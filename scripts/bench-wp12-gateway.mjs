@@ -362,6 +362,7 @@ function createWindowsSampler() {
   });
   let buffer = "";
   let pending = null;
+  let startupTimer;
   let stderrTail = "";
   proc.stderr?.on("data", (d) => { stderrTail = (stderrTail + d.toString("utf8")).slice(-1_000); });
   proc.on("exit", (code) => {
@@ -378,6 +379,7 @@ function createWindowsSampler() {
       const line = buffer.slice(0, nl).trim();
       buffer = buffer.slice(nl + 1);
       if (pending && (line === "READY" || line.startsWith("RES:"))) {
+        if (line === "READY") clearTimeout(startupTimer);
         const resolve = pending.resolve;
         pending = null;
         resolve(line);
@@ -388,7 +390,7 @@ function createWindowsSampler() {
 
   const readyPromise = new Promise((resolve, reject) => {
     pending = { resolve, reject };
-    setTimeout(() => {
+    startupTimer = setTimeout(() => {
       if (pending) { pending = null; reject(new Error(`Windows sampler startup timeout: ${stderrTail}`)); }
     }, 15_000).unref();
   });
@@ -480,7 +482,7 @@ function queryPosixProcesses(seeds) {
   return [...liveIds].map((id) => byPid.get(id)).filter(Boolean);
 }
 
-function createProcessSampler() {
+export function createProcessSampler() {
   if (process.platform === "win32") return createWindowsSampler();
   return {
     query: async (seeds) => queryPosixProcesses(seeds),

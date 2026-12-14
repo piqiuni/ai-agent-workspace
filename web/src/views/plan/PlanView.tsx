@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ClipboardList, FileText, Kanban, Layers, Sparkles, UploadCloud } from 'lucide-react';
+import { ClipboardList, FileText, Kanban, Layers, Sparkles, Target, UploadCloud } from 'lucide-react';
 import {
   api,
   ApiError,
@@ -23,9 +23,11 @@ import { PlanBoardTab } from './PlanBoardTab';
 import { PlanDocsTab } from './PlanDocsTab';
 import { PlanReviewsTab } from './PlanReviewsTab';
 import { PlanPhasesTab } from './PlanPhasesTab';
+import { PlanMilestonesTab } from './PlanMilestonesTab';
 import { PlanSettingsBar } from './PlanSettingsBar';
 import { IntakeInboxPanel } from './IntakeInboxPanel';
 import { PlanOverview } from './PlanOverview';
+import { PlanOkr } from './okr/PlanOkr';
 import type { PmRunView } from '../../lib/api/types/pmRuns';
 import type { ChatSource } from './chatIntake';
 import { parseItemRef } from './workItemEdit';
@@ -38,7 +40,7 @@ import {
   type PmChangedDetail,
 } from '../console/usePmConsoleCoupling';
 
-export type PlanSubTab = 'overview' | 'board' | 'phases' | 'docs' | 'reviews';
+export type PlanSubTab = 'overview' | 'board' | 'phases' | 'docs' | 'reviews' | 'okr';
 
 export interface PlanInitialData {
   config: ProjectPmConfig;
@@ -267,6 +269,11 @@ export function PlanView({
             data-plan-tab="reviews" onClick={() => setTab('reviews')}>
             <FileText size={13} /><span>{t('pm.reviews.title')}</span>
           </button>
+          <button type="button" role="tab" aria-selected={tab === 'okr'}
+            className={`plan-subtab${tab === 'okr' ? ' plan-subtab--active' : ''}`}
+            data-plan-tab="okr" title={t('pm.okr.title')} onClick={() => setTab('okr')}>
+            <Target size={13} /><span>{t('pm.okr.tab')}</span>
+          </button>
           <button type="button" role="tab" aria-selected={tab === 'overview'}
             className={`plan-subtab${tab === 'overview' ? ' plan-subtab--active' : ''}`}
             data-plan-tab="overview" onClick={() => setTab('overview')}>
@@ -368,7 +375,9 @@ export function PlanView({
         onSelect={item => handleSelectWorkItem(projectId, item)} onOpenSession={onOpenChatSource}
       /> : null}
 
-      {loading ? (
+      {tab === 'okr' ? (
+        <PlanOkr key={userId} userId={userId} projects={passedProjects ?? projects} onSelectItem={handleSelectWorkItem} />
+      ) : loading ? (
         <div className="plan-loading">
           <Spinner size={18} />
         </div>
@@ -390,11 +399,16 @@ export function PlanView({
           onStartWorkItem={(item) => handleStartWorkItem(projectId, item)}
         />
       ) : tab === 'phases' ? (
+        <>
+        <PlanMilestonesTab projectId={projectId} mode={config?.mode ?? 'markdown'}
+          onSelectItem={(item) => handleSelectWorkItem(projectId, item)} />
+        <h3 className="pm-milestones__compatibility">{t('pm.milestones.compatibility')}</h3>
         <PlanPhasesTab
           projectId={projectId}
           phases={phases}
           onSelectItem={(item) => handleSelectWorkItem(projectId, item)}
         />
+        </>
       ) : (
         <PlanDocsTab
           projectId={projectId}

@@ -72,3 +72,5 @@
 @import './components/72-m5-plan.css';
 @import './components/73-m5-plan-overlays.css';
 @import './components/74-chat-intake.css';
+@import '../views/plan/milestones.css';
+@import '../views/plan/okr/okr.css';
