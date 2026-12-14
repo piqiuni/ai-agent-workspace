@@ -3,7 +3,6 @@ import { Check, Eye, Search, X } from 'lucide-react';
 import { pmAgentApi, type PmAgentProposal } from '../../../lib/api/pmAgent';
 import { useT } from '../../../i18n/store';
 import '../../../i18n/agentCatalogs';
-import './agent.css';
 
 export function AgentProposalPanel({ projectId }: { projectId: string }) {
   const { t } = useT();
