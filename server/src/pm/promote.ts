@@ -15,7 +15,7 @@ export interface PromoteItemPlan {
   githubIssue?: string | null;
   error?: string;
   outcome?: "outcome_unknown" | "remote_created" | "mapped" | "target_changed";
-  projectOutcome?: "added" | "outcome_unknown";
+  projectOutcome?: "pending" | "added" | "outcome_unknown";
 }
 
 export interface PromoteResult {
@@ -108,6 +108,12 @@ export async function promoteMarkdownPhaseToGitHub(
     try {
       assertPromotionTarget(repoRoot, options.projectId ?? "legacy-local", item.ref, githubRepo);
       const prior = readPromotionIntent(repoRoot, options.projectId ?? "legacy-local", item.ref, githubRepo);
+      if (prior?.state === "mapped" && item.githubIssue?.trim() !== prior.issueRef) {
+        plan.push({ ref: item.ref, title: item.title, phase: item.phase, action: "failed",
+          githubIssue: prior.issueRef, outcome: "mapped", projectOutcome: prior.projectOutcome,
+          error: "Local pointer differs from mapped promotion receipt" });
+        continue;
+      }
       if (prior && prior.state !== "mapped") {
         plan.push({ ref: item.ref, title: item.title, phase: item.phase, action: "failed",
           githubIssue: prior.issueRef, outcome: prior.state === "remote_created" ? "remote_created" : "outcome_unknown",
@@ -126,6 +132,7 @@ export async function promoteMarkdownPhaseToGitHub(
         phase: item.phase,
         action: "skipped_mapped",
         githubIssue: item.githubIssue.trim(),
+        projectOutcome: readPromotionIntent(repoRoot, options.projectId ?? "legacy-local", item.ref, githubRepo)?.projectOutcome,
       });
     } else if (dryRun) {
       plan.push({
@@ -213,6 +220,8 @@ export async function promoteMarkdownPhaseToGitHub(
       createdCount += 1;
       let projectOutcome: PromoteItemPlan["projectOutcome"];
       if (options.githubProjectNumber != null) {
+        intent = { ...intent, projectNumber: options.githubProjectNumber, projectOutcome: "pending" };
+        recordPromotionIntent(repoRoot, intent);
         const args = ["project", "item-add", String(options.githubProjectNumber), "--owner",
           githubRepo.split("/")[0]!, "--url", created.url];
         assertAllowedGhArgs(args);
@@ -220,6 +229,8 @@ export async function promoteMarkdownPhaseToGitHub(
           const added = await (deps.ghRunner ?? defaultGhRunner)(args);
           projectOutcome = added.exitCode === 0 ? "added" : "outcome_unknown";
         } catch { projectOutcome = "outcome_unknown"; }
+        intent = { ...intent, projectOutcome };
+        recordPromotionIntent(repoRoot, intent);
       }
       plan.push({
         ref: item.ref,

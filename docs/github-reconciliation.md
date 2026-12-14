@@ -22,6 +22,10 @@ Target milestones must already exist. Promotion only reads milestones; it does
 not implicitly create them. GitHub Projects addition follows successful local
 mapping and reports `projectOutcome` separately. An unknown Project addition is
 not automatically retried, and does not hide a successful Issue creation.
+The journal records Project `pending` before sending and then `added` or
+`outcome_unknown`; later previews retain this evidence without replaying it.
+Removing a mapped local pointer requires reconciliation and never previews a
+fresh create.
 
 ## Manual recovery
 

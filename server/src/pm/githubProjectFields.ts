@@ -12,6 +12,21 @@ export interface FieldMapping {
   value: string;
   previousValue: string | null;
 }
+function mappingState(field: ProjectField | undefined, mapping: FieldMapping, complete: boolean): string {
+  if (!field) return complete ? "field_deleted" : "unknown_field";
+  if (field.options) {
+    if (!field.options.some(option => option.id === mapping.value)) return "invalid_option";
+  } else {
+    if (!["TEXT", "NUMBER", "DATE"].includes(field.type)) return "unsupported_type";
+    if (field.type === "NUMBER" && (!mapping.value.trim() || !Number.isFinite(Number(mapping.value)))) return "invalid_value";
+    if (field.type === "DATE") {
+      const date = new Date(`${mapping.value}T00:00:00.000Z`);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(mapping.value) || !Number.isFinite(date.getTime())
+        || date.toISOString().slice(0, 10) !== mapping.value) return "invalid_value";
+    }
+  }
+  return mapping.value === mapping.previousValue ? "unchanged" : "would_change";
+}
 export interface ProjectItemSnapshot {
   repository: string; issueUrl: string; itemId: string | null;
   values: Record<string, unknown>; complete: boolean; diagnostics: string[];
@@ -61,7 +76,10 @@ export async function previewProjectFieldMapping(owner: string, number: number, 
   const sampledAt = options.sampledAt ?? now;
   const args = ["project", "field-list", String(number), "--owner", owner, "--format", "json", "--limit", "1000"];
   assertAllowedGhArgs(args);
-  const read = await (options.runner ?? defaultGhRunner)(args);
+  let read;
+  let transportFailed = false;
+  try { read = await (options.runner ?? defaultGhRunner)(args); }
+  catch { transportFailed = true; read = { exitCode: 1, stdout: "", stderr: "" }; }
   const unavailable = read.exitCode !== 0;
   let fields: ProjectField[] = [];
   let complete = false;
@@ -79,7 +97,8 @@ export async function previewProjectFieldMapping(owner: string, number: number, 
     } catch { malformed = true; }
   }
   const diagnostics: string[] = [];
-  if (unavailable) diagnostics.push(/rate.?limit|429/i.test(read.stderr) ? "rate_limited" : "permission_denied");
+  if (unavailable) diagnostics.push(transportFailed ? "unavailable"
+    : /rate.?limit|429/i.test(read.stderr) ? "rate_limited" : "permission_denied");
   if (malformed) diagnostics.push("invalid_snapshot");
   if (!unavailable && !complete) diagnostics.push("incomplete_snapshot");
   if (now - sampledAt > 30_000 || sampledAt > now) diagnostics.push("stale_snapshot");
@@ -87,12 +106,7 @@ export async function previewProjectFieldMapping(owner: string, number: number, 
   if (mappings.length) diagnostics.push("current_values_unverified");
   const changes = mappings.map(mapping => {
     const field = fields.find(entry => entry.id === mapping.fieldId);
-    const state = !field ? complete ? "field_deleted" : "unknown_field"
-      : field.options && !field.options.some(option => option.id === mapping.value) ? "invalid_option"
-      : !field.options && !["ProjectV2Field", "TEXT", "NUMBER", "DATE"].includes(field.type) ? "unsupported_type"
-      : field.type === "NUMBER" && !Number.isFinite(Number(mapping.value)) ? "invalid_value"
-      : field.type === "DATE" && !/^\d{4}-\d{2}-\d{2}$/.test(mapping.value) ? "invalid_value"
-      : mapping.value === mapping.previousValue ? "unchanged" : "would_change";
+    const state = mappingState(field, mapping, complete);
     return { ...mapping, state };
   });
   const digest = crypto.createHash("sha256").update(JSON.stringify([owner, number, sampledAt, fields, mappings])).digest("hex");
@@ -113,9 +127,9 @@ export async function previewIssueProjectFields(owner: string, number: number, r
     const previousValue = option?.id ?? (typeof raw === "string" || typeof raw === "number" ? String(raw) : null);
     const verified = item.complete && item.itemId !== null && initial.complete && unambiguous
       && (raw !== undefined || Object.hasOwn(item.values, field.name.toLowerCase()) || Object.hasOwn(item.values, field.name));
-    return { ...mapping, previousValue, state: !verified ? "current_value_unknown"
-      : field.options && !field.options.some(value => value.id === mapping.value) ? "invalid_option"
-      : previousValue === mapping.value ? "unchanged" : "would_change" };
+    const typedState = mappingState(field, { ...mapping, previousValue }, initial.complete);
+    return { ...mapping, previousValue, state: ["would_change", "unchanged"].includes(typedState) && !verified
+      ? "current_value_unknown" : typedState };
   });
   const digest = crypto.createHash("sha256").update(JSON.stringify({
     owner, number, repository: repository.toLowerCase(), issueUrl: issueUrl.toLowerCase(),

@@ -28,6 +28,47 @@ test("durable claim blocks second create and repo identities do not collide", as
     assert.ok(calls.every(args => args[1] === "view"));
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+test("typed bound previews reject invalid numbers/dates, opaque fields and thrown reads", async () => {
+  const fields = [{ id: "n", name: "Number", type: "NUMBER" }, { id: "d", name: "Date", type: "DATE" },
+    { id: "u", name: "Opaque", type: "ProjectV2Field" }];
+  const runner = async (args: readonly string[]) => ({ exitCode: 0, stderr: "", stdout: JSON.stringify(
+    args[1] === "field-list" ? { totalCount: 3, fields } : { totalCount: 1, items: [
+      { id: "item", content: { url: "https://github.com/a/repo/issues/1" }, number: 1, date: "2024-02-29", opaque: "x" },
+    ] }) });
+  const invalid = await previewIssueProjectFields("a", 1, "a/repo", "https://github.com/a/repo/issues/1",
+    [{ fieldId: "n", value: "abc" }, { fieldId: "d", value: "2026-02-29" }, { fieldId: "u", value: "new" }], { runner });
+  assert.deepEqual(invalid.changes.map(change => change.state), ["invalid_value", "invalid_value", "unsupported_type"]);
+  const valid = await previewIssueProjectFields("a", 1, "a/repo", "https://github.com/a/repo/issues/1",
+    [{ fieldId: "d", value: "2024-02-29" }], { runner });
+  assert.equal(valid.changes[0]?.state, "unchanged");
+  const down = await previewProjectFieldMapping("a", 1, [], { runner: async () => { throw new Error("disconnect"); } });
+  assert.ok(down.diagnostics.includes("unavailable"));
+  assert.equal(down.complete, false);
+});
+test("Project unknown is durable and mapped pointer deletion is never a create preview", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "promotion-project-"));
+  try {
+    const adapter = new MarkdownTrackerAdapter(root);
+    const item = await adapter.createItem({ title: "Task" });
+    let creates = 0;
+    let adds = 0;
+    const runner = async (args: readonly string[]) => {
+      if (args[0] === "issue") { creates++; return { exitCode: 0, stderr: "", stdout: "https://github.com/a/repo/issues/1" }; }
+      adds++; throw new Error("disconnect");
+    };
+    const options = { githubRepo: "a/repo", projectId: "p", githubProjectNumber: 1 };
+    const first = await promoteMarkdownPhaseToGitHub(root, options, { ghRunner: runner });
+    assert.equal(first.items[0]?.projectOutcome, "outcome_unknown");
+    const second = await promoteMarkdownPhaseToGitHub(root, options, { ghRunner: runner });
+    assert.equal(second.items[0]?.projectOutcome, "outcome_unknown");
+    assert.equal(creates, 1); assert.equal(adds, 1);
+    await adapter.updateItem(item.ref, { githubIssue: null });
+    const preview = await promoteMarkdownPhaseToGitHub(root, { ...options, dryRun: true }, { ghRunner: runner });
+    assert.equal(preview.items[0]?.action, "failed");
+    assert.equal(preview.items[0]?.outcome, "mapped");
+    assert.equal(creates, 1);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
 test("bound field preview uses remote current values and explicit custom option IDs", async () => {
   const calls: string[][] = [];
   const result = await previewIssueProjectFields("a", 1, "a/repo", "https://github.com/a/repo/issues/7",

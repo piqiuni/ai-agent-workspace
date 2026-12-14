@@ -14,6 +14,8 @@ export interface PromotionIntent {
   createdAt: number;
   issueRef: string | null;
   issueUrl: string | null;
+  projectNumber?: number;
+  projectOutcome?: "pending" | "added" | "outcome_unknown";
 }
 function validIntent(value: unknown): value is PromotionIntent {
   if (!value || typeof value !== "object") return false;
@@ -23,6 +25,8 @@ function validIntent(value: unknown): value is PromotionIntent {
     || typeof item.operationId !== "string" || !item.operationId || !Number.isFinite(item.createdAt)
     || !["sending", "remote_created", "mapped", "outcome_unknown"].includes(item.state)) return false;
   try { validateGitHubRepo(item.repository); } catch { return false; }
+  if (item.projectOutcome !== undefined && (!["pending", "added", "outcome_unknown"].includes(item.projectOutcome)
+    || !Number.isSafeInteger(item.projectNumber) || item.projectNumber! < 1)) return false;
   if (item.issueRef === null && item.issueUrl === null) return !["remote_created", "mapped"].includes(item.state);
   return typeof item.issueRef === "string" && /^#[1-9]\d*$/.test(item.issueRef)
     && typeof item.issueUrl === "string"
@@ -102,6 +106,10 @@ export function recordPromotionIntent(root: string, intent: PromotionIntent): vo
   };
   if (!validIntent(intent) || !previous || previous.operationId !== intent.operationId
     || previous.createdAt !== intent.createdAt || !transitions[previous.state].includes(intent.state)
+    || (previous.projectNumber !== undefined && previous.projectNumber !== intent.projectNumber)
+    || (previous.projectOutcome === "pending" && intent.projectOutcome === undefined)
+    || (previous.projectOutcome === "added" && intent.projectOutcome !== "added")
+    || (previous.projectOutcome === "outcome_unknown" && intent.projectOutcome !== "outcome_unknown")
     || (previous.issueRef !== null && (previous.issueRef !== intent.issueRef || previous.issueUrl !== intent.issueUrl))) {
     throw new McpSkillsError("Promotion intent changed", 409, "operation_outcome_unknown");
   }
