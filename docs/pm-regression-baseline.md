@@ -147,3 +147,11 @@ On the frozen product plus this tooling change:
 
 No Rust code changed; independent review and integration are separate from
 these owner-run results.
+
+After these measurements, the branch was rebased onto `b1114d6` and received
+the WorkItem Fetch-safe listener, delegation bind-collision retry and chat
+target-option wait fixes (`d7dec72`, `8dc57f4`, `a1892fb` in this branch).
+The five focused tests and typecheck passed again after rebase. No scale
+measurement was repeated and the 1,641-test result above remains evidence for
+the original frozen product/tooling, not a full-suite claim for the rebased
+integration. The coordinator runs independent repository gates on the latter.
