@@ -1,5 +1,7 @@
 import express, { type Request, type Response, type Router } from "express";
 import { createPmTemplatesRouter } from "./pmTemplates.js";
+import { createPmRunsRouter } from "./pmRuns.js";
+import { PmRunError } from "../pm/pmRunTypes.js";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import { getProject } from "../db.js";
 import {
@@ -50,6 +52,13 @@ function uid(req: Request): string {
 }
 
 function handlePmError(res: Response, error: unknown): void {
+  if (error instanceof PmRunError) {
+    res.status(error.status).json({
+      error: { code: error.code, message: error.message, operationId: error.operationId,
+        details: error.details },
+    });
+    return;
+  }
   if (error instanceof ProjectDefinitionError) {
     res.status(error.status).json({
       error: { code: error.code, message: sanitizePmErrorMessage(error.message) },
@@ -110,6 +119,7 @@ function bodyOf(req: Request): Record<string, unknown> {
 export function createPmRouter(deps: PmCouplingDeps = {}): Router {
   const router = express.Router({ mergeParams: true });
   router.use("/templates", createPmTemplatesRouter());
+  router.use(createPmRunsRouter(deps));
 
   router.get("/config", requireUser, (req: Request, res: Response) => {
     try {
@@ -333,7 +343,7 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
         type: typeof req.query.type === "string" ? (req.query.type as never) : undefined,
         search: typeof req.query.q === "string" ? req.query.q : undefined,
       });
-      const items = enrichItemsWithBindings(userId, projectId, rawItems);
+      const items = enrichItemsWithBindings(userId, projectId, rawItems, req.query.includeArchived === "true");
       const conflicts = detectOwnerFileConflicts(items);
       res.json({ items, conflicts });
     } catch (error) {
@@ -656,6 +666,8 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
         ref,
         {
           mode,
+          operationId: req.header("Idempotency-Key") ||
+            (typeof body.operationId === "string" ? body.operationId : undefined),
           workspaceId: typeof body.workspaceId === "string" ? body.workspaceId : undefined,
           baseBranch: typeof body.baseBranch === "string" ? body.baseBranch : undefined,
           branchName: typeof body.branchName === "string" ? body.branchName : undefined,

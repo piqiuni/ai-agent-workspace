@@ -1,14 +1,19 @@
 import os from "node:os";
 import path from "node:path";
+import crypto from "node:crypto";
+import { inImmediateTransaction } from "../db/core.js";
+import { getPmRun } from "../db/pmRuns.js";
 import type { ProviderId } from "../contracts.js";
 import { getHost, getProject, listWorkspaces, type HostRow, type ProjectRow, type WorkspaceRow } from "../db.js";
 import {
   getOrDefaultProjectPmConfig,
   createWorkItemBinding,
   listWorkItemBindings,
+  getWorkItemBinding,
 } from "../db/pmBindings.js";
 import {
   createTaskWorkspace,
+  getTaskWorkspace,
   listTaskWorkspaces,
   type TaskWorkspaceRow,
 } from "../db/taskWorkspaces.js";
@@ -22,6 +27,9 @@ import { GitHubGhAdapter } from "./githubGhAdapter.js";
 import { MarkdownTrackerAdapter, slugifyWorkItemTitle } from "./markdownAdapter.js";
 import { getProjectDefinitionForResolution } from "./projectDefinition.js";
 import type { ProjectDefinitionReadModel } from "./projectDefinitionTypes.js";
+import { activeWorkItems, itemArchive, prepareStartRun, recordRunBinding,
+  workItemIdentity } from "./runHistory.js";
+import { PmRunError, type PmRun } from "./pmRunTypes.js";
 import type {
   OwnerFileConflict,
   PhaseSummary,
@@ -51,6 +59,7 @@ export interface PmCouplingDeps {
 }
 
 export interface StartWorkInput {
+  operationId?: string;
   mode: "primary" | "worktree";
   workspaceId?: string;
   baseBranch?: string;
@@ -60,6 +69,7 @@ export interface StartWorkInput {
 }
 
 export interface StartWorkResult {
+  run: PmRun;
   item: WorkItem;
   binding: WorkItemBinding;
   taskWorkspace: TaskWorkspaceRow;
@@ -239,6 +249,7 @@ export function enrichItemsWithBindings(
   userId: string,
   projectId: string,
   items: readonly WorkItem[],
+  includeArchived = true,
 ): WorkItem[] {
   const bindings = listWorkItemBindings(userId, { projectId });
   const byRef = new Map<string, WorkItemRuntimeBindingSummary[]>();
@@ -256,7 +267,8 @@ export function enrichItemsWithBindings(
     });
     byRef.set(key, list);
   }
-  return items.map((item) => ({
+  const visible = includeArchived ? items : activeWorkItems(userId, projectId, [...items]);
+  return visible.map((item) => ({
     ...item,
     bindings: byRef.get(item.ref.toLowerCase()) ?? byRef.get(item.id.toLowerCase()) ?? [],
   }));
@@ -269,7 +281,7 @@ export function enrichPhasesWithBindings(
 ): PhaseSummary[] {
   return phases.map((phase) => ({
     ...phase,
-    items: enrichItemsWithBindings(userId, projectId, phase.items),
+    items: enrichItemsWithBindings(userId, projectId, phase.items, false),
   }));
 }
 
@@ -320,6 +332,9 @@ export async function startWorkOnItem(
   if (!item) {
     throw new McpSkillsError(`WorkItem not found: ${ref}`, 404, "not_found");
   }
+  if (itemArchive(userId, projectId, item.ref).state === "archived") {
+    throw new PmRunError("Restore the archived WorkItem before starting work", 409, "work_item_archived");
+  }
 
   const allItems = await adapter.listItems();
   const activePeers = allItems.filter(
@@ -330,6 +345,28 @@ export async function startWorkOnItem(
   const conflicts =
     item.ownerFiles.length > 0 ? detectOwnerFileConflicts([item, ...activePeers]) : [];
 
+  const operationId = input.operationId ?? `start-work_${crypto.randomUUID()}`;
+  const prepared = prepareStartRun(userId, workItemIdentity(userId, projectId, item.ref), {
+    operationId, role: input.mode, workspaceId: ctx.workspace.id,
+    hostId: ctx.host.id, provider: input.provider ?? null,
+  }, {
+    ref: item.ref, mode: input.mode, workspaceId: ctx.workspace.id,
+    provider: input.provider ?? null, branchName: input.branchName ?? null,
+    baseBranch: input.baseBranch ?? null, worktreeRootDir: input.worktreeRootDir ?? null,
+  });
+  if (!prepared.created) {
+    const binding = prepared.run.legacyBindingId
+      ? getWorkItemBinding(userId, prepared.run.legacyBindingId) : null;
+    const taskWorkspace = prepared.run.taskWorkspaceId
+      ? getTaskWorkspace(userId, prepared.run.taskWorkspaceId) : null;
+    if (binding && taskWorkspace) {
+      return { item, binding, taskWorkspace, conflicts,
+        composerDraft: buildComposerDraft(item), run: prepared.run };
+    }
+    throw new PmRunError("Earlier start-work outcome requires reconciliation; no operation was replayed",
+      409, "operation_outcome_unknown", operationId, { runId: prepared.run.id });
+  }
+  try {
   let worktreeResult: SessionWorktreeResult | null = null;
   if (input.mode === "worktree") {
     const branchName = input.branchName?.trim() || renderBranchName(ctx.config.branchTemplate, item);
@@ -355,9 +392,12 @@ export async function startWorkOnItem(
     }
   }
 
+  const host = ctx.host;
+  const workspace = ctx.workspace;
+  return inImmediateTransaction(() => {
   let taskWorkspace: TaskWorkspaceRow | null = null;
   if (input.mode === "primary") {
-    const existingList = listTaskWorkspaces(userId, { hostId: ctx.host.id });
+    const existingList = listTaskWorkspaces(userId, { hostId: host.id });
     taskWorkspace =
       existingList.find(
         (tw) => tw.projectCwd === ctx.workspace!.cwd && !tw.worktreePath && !tw.archived,
@@ -367,10 +407,10 @@ export async function startWorkOnItem(
   if (!taskWorkspace) {
     taskWorkspace = createTaskWorkspace({
       userId,
-      hostId: ctx.host.id,
-      projectCwd: ctx.workspace.cwd,
+      hostId: host.id,
+      projectCwd: workspace.cwd,
       title: `${item.ref} ${item.title}`.slice(0, 140),
-      branchName: worktreeResult?.branch ?? ctx.workspace.branch ?? null,
+      branchName: worktreeResult?.branch ?? workspace.branch ?? null,
       worktreePath: worktreeResult?.worktreePath ?? null,
       tags: ["pm", item.ref],
     });
@@ -382,7 +422,7 @@ export async function startWorkOnItem(
     workItemRef: item.ref,
     role: input.mode,
     taskWorkspaceId: taskWorkspace.id,
-    hostId: ctx.host.id,
+    hostId: host.id,
     provider: input.provider ?? null,
     externalRef: item.githubIssue ?? null,
     branch: worktreeResult?.branch ?? null,
@@ -395,5 +435,15 @@ export async function startWorkOnItem(
     taskWorkspace,
     conflicts,
     composerDraft: buildComposerDraft(item),
+    run: recordRunBinding(userId, prepared.run, binding),
   };
+  });
+  } catch (cause) {
+    // A rejected transport may have created the worktree. Keep the durable
+    // prepared Run unknown and require reconciliation instead of a write replay.
+    const run = getPmRun(userId, projectId, prepared.run.id);
+    throw new PmRunError("Start-work outcome is unknown; inspect the Run before creating another",
+      409, "operation_outcome_unknown", operationId, { runId: run?.id ?? prepared.run.id,
+        causeCode: cause instanceof PmRunError ? cause.code : "start_work_unsettled" });
+  }
 }
