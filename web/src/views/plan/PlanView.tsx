@@ -370,7 +370,7 @@ export function PlanView({
       /> : null}
 
       {tab === 'okr' ? (
-        <PlanOkr key={userId} userId={userId} projects={projects} onSelectItem={handleSelectWorkItem} />
+        <PlanOkr key={userId} userId={userId} projects={passedProjects ?? projects} onSelectItem={handleSelectWorkItem} />
       ) : loading ? (
         <div className="plan-loading">
           <Spinner size={18} />
