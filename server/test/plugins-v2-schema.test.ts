@@ -434,14 +434,23 @@ test("all 8 built-in curated starter catalog manifests pass strict schema valida
   assert.equal(buildPluginCatalog(new Set()).find((c) => c.id === "incident-runbook")?.manifest.id, "incident-runbook");
 });
 
-test("docs/PLUGINS.md full v2 JSON example passes strict schema validation", () => {
+test("docs/PLUGINS.md documented v2 and v3 manifests pass strict schema validation", () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const docPath = path.resolve(here, "../../docs/PLUGINS.md");
   const markdown = fs.readFileSync(docPath, "utf8");
-  const match = markdown.match(/```json\r?\n([\s\S]*?)\r?\n```/);
-  assert.ok(match && match[1], "Expected a JSON code block in docs/PLUGINS.md");
-  const parsed = JSON.parse(match[1]) as Record<string, unknown>;
-  const validated = validatePluginManifest(parsed);
-  assert.equal(validated.valid, true, JSON.stringify(validated.errors));
-  assert.equal(validated.plugin?.capabilities.length, 7);
+  const manifests = [...markdown.matchAll(/```json\r?\n([\s\S]*?)\r?\n```/g)]
+    .map((match) => JSON.parse(match[1]!) as Record<string, unknown>)
+    .filter((value) => typeof value.schemaVersion === "string");
+  const v2 = manifests.find((value) => value.schemaVersion === PLUGIN_SCHEMA_V2);
+  const v3 = manifests.find((value) => value.schemaVersion === "sovrel-plugin-v3");
+  assert.ok(v2, "Expected a v2 manifest example in docs/PLUGINS.md");
+  assert.ok(v3, "Expected a v3 manifest example in docs/PLUGINS.md");
+
+  const validatedV2 = validatePluginManifest(v2);
+  assert.equal(validatedV2.valid, true, JSON.stringify(validatedV2.errors));
+  assert.equal(validatedV2.plugin?.capabilities.length, 7);
+
+  const validatedV3 = validatePluginManifest(v3);
+  assert.equal(validatedV3.valid, true, JSON.stringify(validatedV3.errors));
+  assert.equal(validatedV3.plugin?.capabilities.length, 4);
 });

@@ -12,6 +12,7 @@ import {
   MAX_MANIFEST_BYTES,
   MAX_PLUGIN_DIRS,
   PLUGIN_SCHEMA_V2,
+  PLUGIN_SCHEMA_V3,
   isValidPluginId,
   sanitizeDirName,
   validatePluginManifest,
@@ -78,7 +79,10 @@ export function buildCanonicalManifest(
   if (summary.externalLabel !== null) out.externalLabel = summary.externalLabel;
   if (summary.quickAction !== null) out.quickAction = summary.quickAction;
   if (summary.quickActionLabel !== null) out.quickActionLabel = summary.quickActionLabel;
-  if (summary.schemaVersion === PLUGIN_SCHEMA_V2) {
+  if (
+    summary.schemaVersion === PLUGIN_SCHEMA_V2 ||
+    summary.schemaVersion === PLUGIN_SCHEMA_V3
+  ) {
     if (summary.capabilities.includes("prompt-templates")) {
       out.promptTemplates = summary.promptTemplates.map((item) => ({
         id: item.id,
@@ -115,6 +119,47 @@ export function buildCanonicalManifest(
         url: item.url,
         ...(item.description !== null ? { description: item.description } : {}),
       }));
+    }
+    if (summary.schemaVersion === PLUGIN_SCHEMA_V3) {
+      if (summary.requires !== null) {
+        out.requires = {
+          minHostApiVersion: summary.requires.minHostApiVersion,
+          contracts: { ...summary.requires.contracts },
+        };
+      }
+      out.permissions = [...summary.permissions];
+      if (summary.capabilities.includes("project-pages")) {
+        out.projectPages = summary.projectPages.map((item) => ({
+          id: item.id,
+          title: item.title,
+          ...(item.description !== null ? { description: item.description } : {}),
+          slot: item.slot,
+        }));
+      }
+      if (summary.capabilities.includes("task-fields")) {
+        out.taskFields = summary.taskFields.map((item) => ({
+          id: item.id,
+          label: item.label,
+          ...(item.description !== null ? { description: item.description } : {}),
+          valueType: item.valueType,
+          ...(item.enumOptions.length > 0 ? { enumOptions: [...item.enumOptions] } : {}),
+        }));
+      }
+      if (summary.capabilities.includes("artifact-types")) {
+        out.artifactTypes = summary.artifactTypes.map((item) => ({
+          id: item.id,
+          title: item.title,
+          ...(item.description !== null ? { description: item.description } : {}),
+          acceptedLocatorKinds: [...item.acceptedLocatorKinds],
+        }));
+      }
+      if (summary.capabilities.includes("project-quick-actions")) {
+        out.projectQuickActions = summary.projectQuickActions.map((item) => ({
+          id: item.id,
+          label: item.label,
+          action: item.action,
+        }));
+      }
     }
   }
   return out;
