@@ -20,6 +20,8 @@ import {
   type WorkspaceRow,
 } from "../db.js";
 import { inImmediateTransaction } from "../db/core.js";
+import { listPmRuns } from "../db/pmRuns.js";
+import { listWorkItemBindings } from "../db/pmBindings.js";
 import { disabledHostPayload, isHostDisabled } from "../hostDisabled.js";
 import { HostPathError, hostPathSemanticsFrom } from "../hostPath.js";
 import {
@@ -406,8 +408,24 @@ projectsRouter.patch("/projects/:id", requireUser, (req: Request, res: Response)
 });
 
 projectsRouter.delete("/projects/:id", requireUser, (req: Request, res: Response) => {
-  if (!deleteProject(userIdOf(req), String(req.params.id))) {
+  const userId = userIdOf(req);
+  const id = String(req.params.id);
+  const result = inImmediateTransaction(() => {
+    if (!getProject(userId, id)) return "not_found";
+    if (listPmRuns(userId, id).length || listWorkItemBindings(userId, { projectId: id }).length) {
+      return "history";
+    }
+    return deleteProject(userId, id) ? "deleted" : "not_found";
+  });
+  if (result === "not_found") {
     res.status(404).json({ error: "project not found", code: "not_found" });
+    return;
+  }
+  if (result === "history") {
+    res.status(409).json({
+      error: "Project execution history requires an explicit retention policy; archive the project instead",
+      code: "hard_delete_policy_required",
+    });
     return;
   }
   res.json({ ok: true });

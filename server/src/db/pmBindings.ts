@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { db } from "./core.js";
+import { ensurePmRunTables } from "./pmRuns.js";
 import type { ProviderId } from "../contracts.js";
 import type {
   BindingRole,
@@ -48,6 +49,7 @@ interface RawBindingRow {
 }
 
 export function ensurePmTables(database: DatabaseSync): void {
+  ensurePmRunTables(database);
   database.exec(`
     CREATE TABLE IF NOT EXISTS project_pm_configs (
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
