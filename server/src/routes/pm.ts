@@ -1,5 +1,8 @@
 import express, { type Request, type Response, type Router } from "express";
 import { createPmTemplatesRouter } from "./pmTemplates.js";
+import { createPmRunsRouter } from "./pmRuns.js";
+import { PmRunError } from "../pm/pmRunTypes.js";
+import { activeWorkItems } from "../pm/runHistory.js";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
 import { createPmDocumentsRouter } from "./pmDocuments.js";
 import { getProject } from "../db.js";
@@ -51,6 +54,13 @@ function uid(req: Request): string {
 }
 
 function handlePmError(res: Response, error: unknown): void {
+  if (error instanceof PmRunError) {
+    res.status(error.status).json({
+      error: { code: error.code, message: error.message, operationId: error.operationId,
+        details: error.details },
+    });
+    return;
+  }
   if (error instanceof ProjectDefinitionError) {
     res.status(error.status).json({
       error: { code: error.code, message: sanitizePmErrorMessage(error.message) },
@@ -112,6 +122,7 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
   const router = express.Router({ mergeParams: true });
   router.use("/documents", createPmDocumentsRouter());
   router.use("/templates", createPmTemplatesRouter());
+  router.use(createPmRunsRouter(deps));
 
   router.get("/config", requireUser, (req: Request, res: Response) => {
     try {
@@ -335,7 +346,7 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
         type: typeof req.query.type === "string" ? (req.query.type as never) : undefined,
         search: typeof req.query.q === "string" ? req.query.q : undefined,
       });
-      const items = enrichItemsWithBindings(userId, projectId, rawItems);
+      const items = enrichItemsWithBindings(userId, projectId, rawItems, req.query.includeArchived === "true");
       const conflicts = detectOwnerFileConflicts(items);
       res.json({ items, conflicts });
     } catch (error) {
@@ -572,7 +583,7 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
         : [];
       const ctx = resolveProjectPmContext(userId, projectId);
       const adapter = createAdapterForContext(ctx, deps);
-      const all = await adapter.listItems();
+      const all = activeWorkItems(userId, projectId, await adapter.listItems());
       const wanted = new Set(refs.map((r) => r.trim().toLowerCase()));
       const selected = wanted.size > 0
         ? all.filter((i) => wanted.has(i.ref.toLowerCase()) || wanted.has(i.id.toLowerCase()))
@@ -658,6 +669,8 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
         ref,
         {
           mode,
+          operationId: req.header("Idempotency-Key") ||
+            (typeof body.operationId === "string" ? body.operationId : undefined),
           workspaceId: typeof body.workspaceId === "string" ? body.workspaceId : undefined,
           baseBranch: typeof body.baseBranch === "string" ? body.baseBranch : undefined,
           branchName: typeof body.branchName === "string" ? body.branchName : undefined,
