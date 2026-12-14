@@ -1,0 +1,35 @@
+.pm-okr { min-width: 0; }
+.pm-okr__header, .pm-okr__document > header, .pm-okr__kr > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.pm-okr h3 { margin: 0; font-size: 16px; }
+.pm-okr h4 { margin: 18px 0 10px; font-size: 15px; overflow-wrap: anywhere; }
+.pm-okr__filters { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.pm-okr__filters select { min-width: 120px; max-width: 100%; padding: 6px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; }
+.pm-okr__filters label { display: flex; gap: 6px; font-size: 12px; align-items: center; }
+.pm-okr__document { padding: 20px 0; border-bottom: 1px solid var(--line); }
+.pm-okr__document > header > span, .pm-okr__path, .pm-okr dt { font-size: 12px; color: var(--muted); }
+.pm-okr__path { margin: 6px 0 14px; overflow-wrap: anywhere; }
+.pm-okr__kr { padding: 12px 0 18px; border-top: 1px solid var(--line); }
+.pm-okr__kr header { font-size: 13px; }
+.pm-okr__kr header strong { overflow-wrap: anywhere; }
+.pm-okr__metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 14px 0; }
+.pm-okr dd { margin: 4px 0 0; overflow-wrap: anywhere; }
+.pm-okr progress { width: 100%; height: 6px; accent-color: var(--accent); }
+.pm-okr__tasks, .pm-okr__actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+.pm-okr__tasks > span { font-size: 12px; }
+.pm-okr details { margin: 12px 0; font-size: 12px; }
+.pm-okr summary { cursor: pointer; }
+.pm-okr summary svg { vertical-align: middle; margin-right: 6px; }
+.pm-okr ol { padding-left: 20px; }
+.pm-okr li { padding: 6px 0; overflow-wrap: anywhere; }
+.pm-okr li > * { margin-right: 10px; }
+.pm-okr__draft { display: grid; gap: 10px; max-width: 640px; padding: 12px 0; }
+.pm-okr__field { display: grid; gap: 5px; font-size: 12px; }
+.pm-okr__draft input, .pm-okr__draft textarea { box-sizing: border-box; width: 100%; min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--text); font: inherit; }
+.pm-okr__draft textarea { min-height: 64px; resize: vertical; }
+.pm-okr__preview { padding: 12px; border: 1px solid var(--line); border-radius: 4px; }
+.pm-okr .button { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+@media (max-width: 500px) {
+  .pm-okr__filters select { flex: 1 1 140px; min-width: 0; }
+  .pm-okr__metrics { gap: 6px; font-size: 12px; }
+  .pm-okr__kr > header { align-items: flex-start; }
+}

@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ClipboardList, FileText, Kanban, Layers, Sparkles, UploadCloud } from 'lucide-react';
+import { ClipboardList, FileText, Kanban, Layers, Sparkles, Target, UploadCloud } from 'lucide-react';
 import {
   api,
   ApiError,
@@ -26,6 +26,7 @@ import { PlanMilestonesTab } from './PlanMilestonesTab';
 import { PlanSettingsBar } from './PlanSettingsBar';
 import { IntakeInboxPanel } from './IntakeInboxPanel';
 import { PlanOverview } from './PlanOverview';
+import { PlanOkr } from './okr/PlanOkr';
 import type { PmRunView } from '../../lib/api/types/pmRuns';
 import type { ChatSource } from './chatIntake';
 import { parseItemRef } from './workItemEdit';
@@ -38,7 +39,7 @@ import {
   type PmChangedDetail,
 } from '../console/usePmConsoleCoupling';
 
-export type PlanSubTab = 'overview' | 'board' | 'phases' | 'docs';
+export type PlanSubTab = 'overview' | 'board' | 'phases' | 'docs' | 'okr';
 
 export interface PlanInitialData {
   config: ProjectPmConfig;
@@ -262,6 +263,11 @@ export function PlanView({
         </div>
 
         <nav className="plan-subtabs" role="tablist" aria-label={t('pm.title')}>
+          <button type="button" role="tab" aria-selected={tab === 'okr'}
+            className={`plan-subtab${tab === 'okr' ? ' plan-subtab--active' : ''}`}
+            data-plan-tab="okr" title={t('pm.okr.title')} onClick={() => setTab('okr')}>
+            <Target size={13} /><span>{t('pm.okr.tab')}</span>
+          </button>
           <button type="button" role="tab" aria-selected={tab === 'overview'}
             className={`plan-subtab${tab === 'overview' ? ' plan-subtab--active' : ''}`}
             data-plan-tab="overview" onClick={() => setTab('overview')}>
@@ -363,7 +369,9 @@ export function PlanView({
         onSelect={item => handleSelectWorkItem(projectId, item)} onOpenSession={onOpenChatSource}
       /> : null}
 
-      {loading ? (
+      {tab === 'okr' ? (
+        <PlanOkr key={userId} userId={userId} projects={passedProjects ?? projects} onSelectItem={handleSelectWorkItem} />
+      ) : loading ? (
         <div className="plan-loading">
           <Spinner size={18} />
         </div>

@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import express from "express";
+import { createServer } from "node:http";
+import { listenOnEphemeralPort } from "./ephemeral-port.js";
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "w19-ssh-zero-test-"));
 process.env.CODEX_HUB_DATA = tmpRoot;
@@ -201,10 +203,8 @@ test("#202 ensureSshWorkspaceForCwd auto-verifies SSH cwd & resolveRemoteSshArti
   app.use("/api/hosts", hostFilesRouter);
   app.use("/api/hosts", mediaRouter);
 
-  const srv = app.listen(0, "127.0.0.1");
-  await new Promise<void>((r) => srv.once("listening", r));
+  const { server: srv, port } = await listenOnEphemeralPort(() => createServer(app));
   try {
-    const port = (srv.address() as { port: number }).port;
     const res = await fetch(`http://127.0.0.1:${port}/api/hosts/${localHost.id}/files?path=${encodeURIComponent(browseDir)}`, {
       headers: { Cookie: `ch_session=${token}` },
     });

@@ -1,5 +1,7 @@
 import { McpSkillsError } from "../../mcpSkills/fsFence.js";
 import type { OkrEvidence, OkrIdentity } from "./types.js";
+import { activeEvidence } from "./activeEvidence.js";
+export { activeEvidence } from "./activeEvidence.js";
 
 export const EVIDENCE_FENCE = "sovrel-okr-evidence";
 const identityKey = (identity: OkrIdentity) => JSON.stringify([identity.projectId, identity.cycle, identity.krId]);
@@ -77,25 +79,6 @@ export function parseEvidence(content: string): { events: OkrEvidence[]; diagnos
     }
   }
   return { events, diagnostics };
-}
-
-/** File order is authoritative; timestamps describe evidence, never reorder corrections. */
-export function activeEvidence(events: OkrEvidence[]): { current: OkrEvidence | null; diagnostics: string[] } {
-  const active = new Map<string, OkrEvidence>();
-  const diagnostics: string[] = [];
-  for (const event of events) {
-    if (event.action === "measurement") {
-      active.set(event.eventId, event);
-      continue;
-    }
-    if (!active.has(event.supersedes!)) {
-      diagnostics.push(`evidence_target_not_active:${event.eventId}`);
-      continue;
-    }
-    active.delete(event.supersedes!);
-    if (event.action === "correction") active.set(event.eventId, event);
-  }
-  return { current: [...active.values()].at(-1) ?? null, diagnostics };
 }
 
 export function appendEvidence(content: string, input: OkrEvidence): { content: string; appended: boolean } {
