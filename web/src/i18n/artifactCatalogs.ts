@@ -18,6 +18,8 @@ export const artifactEn = {
   'pm.artifacts.new': 'New artifact', 'pm.artifacts.identity': 'Artifact',
   'pm.artifacts.task': 'Task reference', 'pm.artifacts.run': 'Run ID',
   'pm.artifacts.criterion': 'Acceptance criterion reference', 'pm.artifacts.target': 'Review target',
+  'pm.artifacts.unknown': 'Outcome unknown. Refresh to check the stored receipt before another change.',
+  'pm.artifacts.storage': 'Browser storage unavailable. Changes are blocked.',
 } as const;
 export const artifactZh = {
   'pm.artifacts.title': '成果', 'pm.artifacts.empty': '暂无成果',
@@ -37,6 +39,8 @@ export const artifactZh = {
   'pm.artifacts.new': '新成果', 'pm.artifacts.identity': '成果',
   'pm.artifacts.task': '任务引用', 'pm.artifacts.run': 'Run ID',
   'pm.artifacts.criterion': '验收标准引用', 'pm.artifacts.target': '验收对象',
+  'pm.artifacts.unknown': '结果未知。请刷新核对已存回执后再操作。',
+  'pm.artifacts.storage': '浏览器存储不可用，已阻止写入。',
 } as const;
 const checkedEnglish: Record<keyof typeof artifactZh, string> = artifactEn;
 registerCatalogMessages('en-US', checkedEnglish);

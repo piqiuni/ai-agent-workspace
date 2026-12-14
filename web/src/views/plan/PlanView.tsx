@@ -376,7 +376,7 @@ export function PlanView({
       /> : null}
 
       {tab === 'artifacts' ? (
-        <PlanArtifactsTab key={projectId} projectId={projectId} />
+        <PlanArtifactsTab key={`${userId}:${projectId}`} userId={userId} projectId={projectId} />
       ) : tab === 'okr' ? (
         <PlanOkr key={userId} userId={userId} projects={passedProjects ?? projects} onSelectItem={handleSelectWorkItem} />
       ) : loading ? (

@@ -13,6 +13,9 @@ export interface ArtifactPreview {
 }
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/pm/artifacts`;
 export const artifactsApi = {
+  receipt: (projectId: string, kind: string, operationId: string): Promise<{
+    operation: { kind: string; requestDigest: string; receipt: unknown } | null;
+  }> => request(`${base(projectId)}/operations/${encodeURIComponent(operationId)}?kind=${encodeURIComponent(kind)}`),
   list: (projectId: string): Promise<{ versions: ArtifactRow[] }> => request(base(projectId)),
   preview: (projectId: string, versionId: string): Promise<ArtifactPreview> =>
     request(`${base(projectId)}/versions/${encodeURIComponent(versionId)}/preview`),

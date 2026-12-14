@@ -221,5 +221,26 @@ test("artifact HTTP router authenticates before accessing project data and retur
     assert.equal(response.status, 201);
     const listed = await fetch(url, { headers }).then(result => result.json()) as { versions: unknown[] };
     assert.equal(listed.versions.length, 1);
+    const receipt = await fetch(`${url}/operations/one?kind=register`, { headers }).then(result => result.json()) as
+      { operation: { requestDigest: string; receipt: { title: string } } };
+    assert.match(receipt.operation.requestDigest, /^[a-f0-9]{64}$/);
+    assert.equal(receipt.operation.receipt.title, "Report");
+    fs.unlinkSync(path.join(f.repo, "report.md"));
+    assert.deepEqual(await fetch(`${url}/operations/one?kind=register`, { headers }).then(result => result.json()), receipt);
+    assert.equal((await fetch(`${url}/operations/one?kind=register`)).status, 401);
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
+test("receipt reads do not initialize tables, cross projects, or resolve source bytes", async () => {
+  const f = fixture("receipts"), other = fixture("receipt-foreign");
+  const before = db.db.prepare("SELECT total_changes() AS count").get();
+  assert.equal(service.artifactReceipt(f.id, f.id, "register", "absent"), null);
+  assert.deepEqual(db.db.prepare("SELECT total_changes() AS count").get(), before);
+  const version = await service.registerArtifact(f.id, f.id, f.input);
+  fs.unlinkSync(path.join(f.repo, "report.md"));
+  const operation = service.artifactReceipt(f.id, f.id, "register", f.input.operationId);
+  assert.deepEqual(operation?.receipt, version);
+  assert.equal(service.artifactReceipt(other.id, other.id, "register", f.input.operationId), null);
+  assert.throws(() => service.artifactReceipt(other.id, f.id, "register", f.input.operationId));
+  assert.equal(service.artifactReceipt(f.id, f.id, "acceptance", f.input.operationId), null);
 });

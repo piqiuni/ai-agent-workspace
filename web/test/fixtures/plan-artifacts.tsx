@@ -20,7 +20,7 @@ function Fixture() {
   const [projectId, setProjectId] = React.useState('project');
   return <main style={{ maxWidth: 1100, margin: 'auto', height: '100vh', overflowY: 'auto' }}>
     <button onClick={() => setProjectId('other')}>Switch project</button>
-    <PlanArtifactsTab projectId={projectId} initialVersions={rows} />
+    <PlanArtifactsTab userId="fixture-user" projectId={projectId} initialVersions={rows} />
   </main>;
 }
 createRoot(document.getElementById('root')!).render(<Fixture />);

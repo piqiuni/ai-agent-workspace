@@ -14,6 +14,7 @@ import { acceptedFor, appendArtifactAcceptance, ensureArtifactLedger,
 import { artifactOperation, ensureArtifactIndex, getArtifactVersion,
   insertArtifactVersion, listArtifactVersions } from "./store.js";
 import type { ArtifactAcceptanceInput, ArtifactKind, ArtifactVersion } from "./types.js";
+import { normalizeRegistration } from "./requests.js";
 
 const KINDS: ArtifactKind[] = ["file", "diff", "report", "media", "external"];
 export interface RegisterArtifactInput {
@@ -64,11 +65,7 @@ export async function registerArtifact(userId: string, projectId: string, input:
     throw new McpSkillsError("Invalid artifact request", 400, "validation_failed");
   }
   // Normalize known fields only; actor, session provenance and clock are never trusted input.
-  const request = { operationId: input.operationId, artifactId: input.artifactId ?? null,
-    title: input.title.trim(), kind: input.kind,
-    source: "externalUrl" in input.source ? { externalUrl: input.source.externalUrl }
-      : { workspaceId: input.source.workspaceId, relativePath: input.source.relativePath },
-    workItemRef: input.workItemRef ?? null, runId: input.runId ?? null };
+  const request = normalizeRegistration(input);
   const prior = artifactOperation(db, userId, projectId, input.operationId, request);
   if (prior) return prior;
   let workItemRef = input.workItemRef ?? null;
@@ -123,6 +120,20 @@ export function listProjectArtifacts(userId: string, projectId: string,
     ...version, accepted: acceptedFor(events, version.canonicalRef, version.versionRef),
     acceptanceEvents: events.filter(event => event.versionRef === version.versionRef),
   })) };
+}
+
+export function artifactReceipt(userId: string, projectId: string, kind: string, operationId: string) {
+  if (!getProject(userId, projectId)) throw new McpSkillsError("Project not found", 404, "not_found");
+  if (!["register", "acceptance"].includes(kind) || !/^[A-Za-z0-9._:-]{1,160}$/.test(operationId)) {
+    throw new McpSkillsError("Invalid operation", 400, "validation_failed");
+  }
+  const table = kind === "register" ? "pm_artifact_versions" : "pm_artifact_acceptance";
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)) return null;
+  const column = kind === "register" ? "snapshot_json" : "event_json";
+  const row = db.prepare(`SELECT request_digest, ${column} AS receipt FROM ${table}
+    WHERE user_id=? AND project_id=? AND operation_id=?`).get(userId, projectId, operationId) as
+    { request_digest: string; receipt: string } | undefined;
+  return row ? { kind, requestDigest: row.request_digest, receipt: JSON.parse(row.receipt) } : null;
 }
 
 export function artifactPreview(userId: string, projectId: string, versionId: string) {

@@ -1,6 +1,6 @@
 import express, { type Request, type Response, type Router } from "express";
 import { requireUser, type AuthenticatedRequest } from "../auth.js";
-import { artifactPreview, listProjectArtifacts, recordArtifactAcceptance,
+import { artifactPreview, artifactReceipt, listProjectArtifacts, recordArtifactAcceptance,
   registerArtifact } from "../pm/artifacts/service.js";
 import { sanitizePmErrorMessage } from "../pm/workspaceCoupling.js";
 
@@ -30,6 +30,9 @@ export function createPmArtifactsRouter(): Router {
   }));
   router.post("/artifacts", requireUser, handler(async (req, res, userId, projectId) => {
     res.status(201).json({ version: await registerArtifact(userId, projectId, req.body) });
+  }));
+  router.get("/artifacts/operations/:operationId", requireUser, handler((req, res, userId, projectId) => {
+    res.json({ operation: artifactReceipt(userId, projectId, String(req.query.kind ?? ""), String(req.params.operationId)) });
   }));
   router.get("/artifacts/versions/:versionId/preview", requireUser, handler((req, res, userId, projectId) => {
     res.json(artifactPreview(userId, projectId, String(req.params.versionId)));

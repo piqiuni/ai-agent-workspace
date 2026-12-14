@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { McpSkillsError } from "../../mcpSkills/fsFence.js";
 import type { ArtifactAcceptanceEvent, ArtifactAcceptanceInput } from "./types.js";
+import { normalizeAcceptance } from "./requests.js";
 
 export function artifactReference(projectId: string, artifactId: string, versionId?: string): string {
   if (!/^artifact_[A-Za-z0-9-]{1,100}$/.test(artifactId) ||
@@ -99,11 +100,7 @@ export function appendArtifactAcceptance(
     }
     if (evidence.criterionRef !== null) requireCanonicalReference(projectId, evidence.criterionRef);
   }
-  const normalized = { operationId: input.operationId, targetRef: input.targetRef,
-    artifactRef: input.artifactRef, versionRef: input.versionRef, action: input.action,
-    targetAcceptEventId: input.targetAcceptEventId ?? null,
-    evidence: input.evidence.map(({ artifactRef, versionRef, digest, criterionRef }) =>
-      ({ artifactRef, versionRef, digest, criterionRef })), note: input.note ?? null };
+  const normalized = normalizeAcceptance(input);
   const digest = crypto.createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
   const ownTransaction = !database.isTransaction;
   if (ownTransaction) database.exec("BEGIN IMMEDIATE");

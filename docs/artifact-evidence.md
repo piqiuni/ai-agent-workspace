@@ -60,3 +60,11 @@ human decision about metadata, never verified remote content.
 The project Artifacts tab filters by kind/date, registers versions, displays
 controlled previews side by side, and records explicit version review/revocation.
 Acceptance never changes a task status, a Run state or a milestone checkbox.
+
+The browser persists each mutation intent before sending, scoped to user and
+project. Lost responses remain fenced across reloads; refresh only queries
+`/artifacts/operations/:operationId?kind=register|acceptance`. This endpoint
+returns the stored receipt and request digest without schema initialization,
+source reads or replay. Only an exact digest match clears an unknown intent.
+Unavailable browser storage blocks mutation. Late responses from an earlier
+project cannot replace the active project's state.

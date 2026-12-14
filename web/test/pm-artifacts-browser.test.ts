@@ -4,6 +4,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { createServer } from 'vite';
 import { chromium } from 'playwright-core';
+import { createHash } from 'node:crypto';
+import { normalizeAcceptance, normalizeRegistration } from '../../server/src/pm/artifacts/requests';
 
 test('artifacts localize filters and compare versions without executing preview markup', { timeout: 120_000 }, async () => {
   const browser = await chromium.launch({ headless: true,
@@ -49,10 +51,103 @@ test('artifacts localize filters and compare versions without executing preview 
       await form.getByRole('button').scrollIntoViewIfNeeded();
       assert.equal(await form.getByRole('button').isVisible(), true);
       await page.getByRole('button', { name: 'Switch project' }).click();
-      assert.equal(await page.locator('.plan-artifacts__detail textarea').count(), 0);
+      await page.locator('.plan-artifacts__detail textarea').waitFor({ state: 'hidden' });
       for (const input of await form.locator('input').all()) assert.equal(await input.inputValue(), '');
       assert.equal(await form.locator('select').first().inputValue(), '');
       assert.equal(await form.locator('select').last().inputValue(), 'file');
+      if (locale === 'en-US' && width === 1280) {
+        await page.reload();
+        const registerForm = page.locator('.plan-artifacts__register');
+        await registerForm.getByLabel('Title', { exact: true }).fill('Unknown receipt');
+        await registerForm.getByLabel('Workspace ID').fill('workspace');
+        await registerForm.getByLabel('Relative path or external URL').fill('report.md');
+        let posts = 0;
+        let receipt: { kind: string; requestDigest: string; receipt: unknown } | null = null;
+        await page.route('**/api/projects/project/pm/artifacts', async route => {
+          if (route.request().method() !== 'POST') return route.fulfill({ json: { versions: [] } });
+          posts++;
+          const request = route.request().postDataJSON();
+          receipt = { kind: 'register', requestDigest: createHash('sha256')
+            .update(JSON.stringify(normalizeRegistration(request))).digest('hex'), receipt: { title: request.title } };
+          await route.abort('failed');
+        });
+        await page.route('**/api/projects/project/pm/artifacts/operations/*?kind=register',
+          route => route.fulfill({ json: { operation: null } }));
+        await registerForm.getByRole('button').click();
+        await page.getByRole('alert').waitFor();
+        assert.equal(posts, 1);
+        assert.equal(await registerForm.getByRole('button').isDisabled(), true);
+        await page.reload();
+        await page.getByRole('alert').waitFor();
+        assert.equal(await registerForm.getByRole('button').isDisabled(), true);
+        await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+        assert.equal(posts, 1);
+        // A mismatched receipt never clears the persisted intent.
+        await page.route('**/api/projects/project/pm/artifacts/operations/*?kind=register',
+          route => route.fulfill({ json: { operation: { ...receipt, requestDigest: 'wrong' } } }));
+        await page.reload();
+        await page.getByRole('alert').waitFor();
+        assert.equal(await registerForm.getByRole('button').isDisabled(), true);
+        await page.route('**/api/projects/project/pm/artifacts/operations/*?kind=register',
+          route => route.fulfill({ json: { operation: receipt } }));
+        await page.reload();
+        await registerForm.getByRole('button').waitFor();
+        await page.waitForFunction(() => !(document.querySelector('.plan-artifacts__register button') as HTMLButtonElement).disabled);
+        assert.equal(posts, 1);
+        // A delayed refresh from the old project must never replace the new list.
+        let release: (() => void) | undefined;
+        const delayed = new Promise<void>(resolve => { release = resolve; });
+        let started: (() => void) | undefined;
+        const requested = new Promise<void>(resolve => { started = resolve; });
+        await page.route('**/api/projects/project/pm/artifacts', async route => {
+          started!(); await delayed;
+          await route.fulfill({ json: { versions: [{ versionId: 'late', title: 'OLD PROJECT LEAK' }] } });
+        });
+        await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+        await requested;
+        await page.getByRole('button', { name: 'Switch project' }).click();
+        release!();
+        await page.waitForLoadState('networkidle');
+        assert.equal(await page.getByText('OLD PROJECT LEAK').count(), 0);
+        await page.reload();
+        let reviews = 0;
+        await page.route('**/api/projects/project/pm/artifacts/acceptance', route => {
+          reviews++;
+          const request = route.request().postDataJSON();
+          receipt = { kind: 'acceptance', requestDigest: createHash('sha256')
+            .update(JSON.stringify(normalizeAcceptance(request))).digest('hex'), receipt: { eventId: 'receipt' } };
+          return route.abort('failed');
+        });
+        await page.route('**/api/projects/project/pm/artifacts/operations/*?kind=acceptance',
+          route => route.fulfill({ json: { operation: null } }));
+        await page.getByRole('button', { name: /Release evidence/ }).first().click();
+        const accept = page.getByRole('button', { name: 'Accept this version', exact: true });
+        await page.locator('.plan-artifacts__text').waitFor();
+        await accept.click();
+        await page.getByRole('alert').waitFor();
+        assert.equal(reviews, 1);
+        assert.equal(await accept.isDisabled(), true);
+        await page.reload();
+        await page.getByRole('alert').waitFor();
+        await page.getByRole('button', { name: /Release evidence/ }).first().click();
+        assert.equal(await accept.isDisabled(), true);
+        assert.equal(reviews, 1);
+        await page.route('**/api/projects/project/pm/artifacts/operations/*?kind=acceptance',
+          route => route.fulfill({ json: { operation: receipt } }));
+        await page.reload();
+        await page.waitForFunction(() => !(document.querySelector('.plan-artifacts__register button') as HTMLButtonElement).disabled);
+        assert.equal(reviews, 1);
+        await page.addInitScript(() => {
+          Storage.prototype.setItem = () => { throw new Error('storage unavailable'); };
+        });
+        await page.reload();
+        await registerForm.getByLabel('Title', { exact: true }).fill('Storage blocked');
+        await registerForm.getByLabel('Workspace ID').fill('workspace');
+        await registerForm.getByLabel('Relative path or external URL').fill('report.md');
+        await registerForm.getByRole('button').click();
+        await page.getByRole('alert').waitFor();
+        assert.equal(posts, 1);
+      }
       await context.close();
     }
   } finally { await browser.close(); await server.close(); }
