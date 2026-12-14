@@ -1,5 +1,6 @@
 import express, { type Request, type Response, type Router } from "express";
 import { createPmTemplatesRouter } from "./pmTemplates.js";
+import { createPmReviewsRouter } from "./pmReviews.js";
 import { createPmChatIntakeRouter } from "./pmChatIntake.js";
 import { createPmRunsRouter } from "./pmRuns.js";
 import { PmRunError } from "../pm/pmRunTypes.js";
@@ -121,6 +122,7 @@ function bodyOf(req: Request): Record<string, unknown> {
 
 export function createPmRouter(deps: PmCouplingDeps = {}): Router {
   const router = express.Router({ mergeParams: true });
+  router.use("/reviews", createPmReviewsRouter(deps));
   router.use("/documents", createPmDocumentsRouter());
   router.use("/templates", createPmTemplatesRouter());
   router.use("/chat-intake", createPmChatIntakeRouter(deps));

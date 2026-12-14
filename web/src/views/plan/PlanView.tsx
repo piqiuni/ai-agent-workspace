@@ -21,6 +21,7 @@ import { useT } from '../../i18n/store';
 import '../../i18n/pmCatalogs';
 import { PlanBoardTab } from './PlanBoardTab';
 import { PlanDocsTab } from './PlanDocsTab';
+import { PlanReviewsTab } from './PlanReviewsTab';
 import { PlanPhasesTab } from './PlanPhasesTab';
 import { PlanSettingsBar } from './PlanSettingsBar';
 import { IntakeInboxPanel } from './IntakeInboxPanel';
@@ -37,7 +38,7 @@ import {
   type PmChangedDetail,
 } from '../console/usePmConsoleCoupling';
 
-export type PlanSubTab = 'overview' | 'board' | 'phases' | 'docs';
+export type PlanSubTab = 'overview' | 'board' | 'phases' | 'docs' | 'reviews';
 
 export interface PlanInitialData {
   config: ProjectPmConfig;
@@ -261,6 +262,11 @@ export function PlanView({
         </div>
 
         <nav className="plan-subtabs" role="tablist" aria-label={t('pm.title')}>
+          <button type="button" role="tab" aria-selected={tab === 'reviews'}
+            className={`plan-subtab${tab === 'reviews' ? ' plan-subtab--active' : ''}`}
+            data-plan-tab="reviews" onClick={() => setTab('reviews')}>
+            <FileText size={13} /><span>{t('pm.reviews.title')}</span>
+          </button>
           <button type="button" role="tab" aria-selected={tab === 'overview'}
             className={`plan-subtab${tab === 'overview' ? ' plan-subtab--active' : ''}`}
             data-plan-tab="overview" onClick={() => setTab('overview')}>
@@ -366,6 +372,8 @@ export function PlanView({
         <div className="plan-loading">
           <Spinner size={18} />
         </div>
+      ) : tab === 'reviews' ? (
+        <PlanReviewsTab key={projectId} projectId={projectId} />
       ) : tab === 'overview' ? (
         <PlanOverview items={items} phases={phases} docs={docs} runs={runs} projectId={projectId}
           tracker={config?.mode === 'markdown' ? 'markdown' : config ? `github:${config.githubRepo}` : ''}

@@ -40,7 +40,19 @@ test("review deduplicates exact acceptance events and task identities; lost sour
   assert.equal(view.acceptedTasks[0]?.title, null);
   assert.equal(view.acceptedTasks[0]?.events.length, 2);
   assert.equal(view.artifacts.length, 1);
-  assert.deepEqual(view.unavailable, [versionRef, taskRef].sort());
+  assert.deepEqual(view.unavailable, [artifactRef, versionRef, taskRef].sort());
+});
+
+test("review reports missing acceptance evidence without fetching or discarding references", () => {
+  const evidenceVersion = ref("artifact-version", "evidence", "version");
+  const evidenceArtifact = ref("artifact", "artifact", "evidence");
+  const criterion = ref("criterion", "MD-001", "criterion");
+  const event = { ...accept(), evidence: [{ artifactRef: evidenceArtifact,
+    versionRef: evidenceVersion, criterionRef: criterion, digest: null }] };
+  const view = summarizeReview(input({ acceptance: [event],
+    sourceAvailable: reference => ![evidenceVersion, evidenceArtifact, criterion].includes(reference) }));
+  assert.deepEqual(view.unavailable, [evidenceVersion, evidenceArtifact, criterion].sort());
+  assert.deepEqual(view.acceptedTasks[0]?.events[0]?.evidence, event.evidence);
 });
 
 test("review revocation removes only its exact accept, including revocations after period end", () => {

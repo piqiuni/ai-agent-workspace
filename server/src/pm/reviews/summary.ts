@@ -76,6 +76,14 @@ export function summarizeReview(input: ReviewSummaryInput) {
       continue;
     }
     if (event.at > input.sampledAt) continue;
+    available(event.targetRef);
+    available(event.artifactRef);
+    available(event.versionRef);
+    for (const evidence of event.evidence) {
+      available(evidence.artifactRef);
+      available(evidence.versionRef);
+      if (evidence.criterionRef) available(evidence.criterionRef);
+    }
     if (event.action === "accept" && event.targetAcceptEventId === null) {
       accepts.set(event.eventId, event);
     } else if (event.action === "revoke") {
@@ -113,7 +121,7 @@ export function summarizeReview(input: ReviewSummaryInput) {
       if (!changes.length) return [];
       const before = activeEvidence(events.filter(event => Date.parse(event.timestamp) < period.startAt));
       const after = activeEvidence(events.filter(event => Date.parse(event.timestamp) < period.endAt));
-      return [{ reference: kr.reference, title: kr.title, events: changes, available: available(kr.reference),
+      return [{ reference: kr.reference, path: doc.path, title: kr.title, events: changes, available: available(kr.reference),
         before: before.current, after: after.current,
         diagnostics: [...kr.diagnostics, ...before.diagnostics, ...after.diagnostics] }];
     }));
