@@ -8,6 +8,7 @@ import { pluginEcosystemStore, usePluginEcosystem } from '../../../lib/pluginCon
 import { isPluginEnabled } from '../../../lib/pluginPrefs';
 import { projectExtensionRegistry, type ProjectExtensionsResponse } from '../../../lib/projectExtensionRegistry';
 import type { PluginProjectQuickAction } from '../../../../../server/src/plugins/types';
+import { requiredProjectPermissions } from '../../../../../server/src/plugins/projectAccess';
 
 export interface ProjectExtensionsProps {
   userId: string;
@@ -17,7 +18,11 @@ export interface ProjectExtensionsProps {
   slot?: 'project-overview' | 'task-detail' | 'artifact-detail';
 }
 
-export default function ProjectExtensions({
+export default function ProjectExtensions(props: ProjectExtensionsProps) {
+  return <ScopedProjectExtensions key={JSON.stringify([props.userId, props.projectId])} {...props} />;
+}
+
+function ScopedProjectExtensions({
   userId, projectId, onNavigate, slotOnly = false, slot = 'project-overview',
 }: ProjectExtensionsProps) {
   const { t } = useT();
@@ -128,6 +133,7 @@ export default function ProjectExtensions({
     {error ? <p role="alert">{error}</p> : null}
     {!loading && registry && !registry.decisions.length ? <p>{t('pm.extensions.empty')}</p> : null}
     {registry?.decisions.map(({ plugin, available }) => {
+      const permissions = requiredProjectPermissions(plugin);
       const grant = data?.grants.find(entry => entry.pluginId === plugin.id && entry.status === 'active');
       const digest = data?.manifests.find(entry => entry.pluginId === plugin.id)?.digest;
       return <article key={plugin.id} data-plugin-id={plugin.id}>
@@ -140,7 +146,7 @@ export default function ProjectExtensions({
           }} />{t('pm.extensions.global')}</label>
         <p>{t(available ? 'pm.extensions.available' : 'pm.extensions.unavailable')}</p>
         {grant && grant.manifestDigest !== digest ? <p role="status">{t('pm.extensions.stale')}</p> : null}
-        <dl><dt>{t('pm.extensions.permissions')}</dt><dd>{plugin.permissions.join(', ') || '-'}</dd>
+        <dl><dt>{t('pm.extensions.permissions')}</dt><dd>{permissions.join(', ') || '-'}</dd>
           <dt>{t('pm.extensions.pages')}</dt><dd>{plugin.projectPages.map(entry => entry.title).join(', ') || '-'}</dd>
           <dt>{t('pm.extensions.fields')}</dt><dd>{plugin.taskFields.map(entry => `${entry.label} (${entry.contributionId})`).join(', ') || '-'}</dd>
           <dt>{t('pm.extensions.artifacts')}</dt><dd>{plugin.artifactTypes.map(entry => entry.title).join(', ') || '-'}</dd>
@@ -148,9 +154,9 @@ export default function ProjectExtensions({
         {grant ? <button type="button" disabled={busy} onClick={() => void perform(() =>
           projectExtensionsApi.revoke(projectId, grant.grantId, grant.revision, crypto.randomUUID()))}>
           <ShieldCheck size={14} />{t('pm.extensions.revoke')}</button> :
-          <button type="button" disabled={busy || !digest || !plugin.permissions.length}
+          <button type="button" disabled={busy || !digest || !permissions.length}
             onClick={() => void perform(() => projectExtensionsApi.grant(projectId, {
-              pluginId: plugin.id, permissions: plugin.permissions,
+              pluginId: plugin.id, permissions,
               manifestDigest: digest!, operationId: crypto.randomUUID(),
             }))}><ShieldCheck size={14} />{t('pm.extensions.grant')}</button>}
         <button type="button" disabled={busy}

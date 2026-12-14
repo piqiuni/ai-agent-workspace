@@ -51,6 +51,13 @@ test('project extension grants refresh sibling slots, revoke immediately and sho
       const revokeLabel = locale === 'en-US' ? 'Revoke project access' : '撤销项目授权';
       await page.getByRole('button', { name: revokeLabel }).click();
       await page.locator('.project-extensions > article h3').filter({ hasText: 'Evidence overview' }).waitFor({ state: 'detached' });
+      await page.getByRole('button', { name: grantLabel }).click();
+      await page.locator('.project-extensions > article h3').filter({ hasText: 'Evidence overview' }).waitFor();
+      await page.getByRole('button', { name: 'Switch user' }).click();
+      const switchFrame = await page.evaluate(() => document.documentElement.dataset.switchFrame);
+      assert.ok(switchFrame !== undefined);
+      assert.equal(switchFrame.includes('Evidence overview'), false);
+      await page.getByRole('button', { name: revokeLabel }).waitFor();
       malformed = true;
       await page.getByRole('button', { name: locale === 'en-US' ? 'Refresh' : '刷新' }).click();
       await page.getByRole('alert').waitFor();
