@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { getHost, getPathMappingForWorkspace, getProject, listWorkspaces } from "../db.js";
 import { getProjectDefinitionWorkspaceId } from "../db/pmBindings.js";
 import {
   assertFencedPath,
-  atomicWriteFile,
   McpSkillsError,
   readBoundedFile,
 } from "../mcpSkills/fsFence.js";
@@ -208,7 +208,7 @@ export function confirmProjectInitialization(
         });
         continue;
       }
-      atomicWriteFile(absPath, plan.content, 0o644);
+      createFileWithoutReplacement(context.root, absPath, plan.content);
       files.push({
         path: plan.path,
         action: "created",
@@ -481,6 +481,20 @@ function fileSize(absPath: string): number | null {
     return stat.isFile() ? stat.size : null;
   } catch {
     return null;
+  }
+}
+
+function createFileWithoutReplacement(root: string, target: string, content: string): void {
+  const parent = path.dirname(target);
+  fs.mkdirSync(parent, { recursive: true });
+  assertFencedPath(root, target);
+  const temporary = path.join(parent, `.project-init-${crypto.randomUUID()}.tmp`);
+  try {
+    fs.writeFileSync(temporary, content, { encoding: "utf8", mode: 0o644, flag: "wx" });
+    // Linking the completed file fails if any entry appeared at the target.
+    fs.linkSync(temporary, target);
+  } finally {
+    fs.rmSync(temporary, { force: true });
   }
 }
 
