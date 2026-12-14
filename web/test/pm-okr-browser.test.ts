@@ -31,8 +31,7 @@ const unmeasured = { ...document, projectId: 'b', domain: 'Research', objectives
 test('OKR browser filters, navigation, conflict drafts and unknown write fences', { timeout: 180_000 }, async () => {
   const browser = await chromium.launch({ headless: true,
     ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH }
-      : process.env.PLAYWRIGHT_CHANNEL || process.platform === 'win32'
-        ? { channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge' } : {}),
+      : { channel: process.env.PLAYWRIGHT_CHANNEL || (process.platform === 'win32' ? 'msedge' : 'chrome') }),
   });
   const server = await createServer({ configFile: path.resolve('web/vite.config.ts'),
     server: { host: '127.0.0.1', port: 19458, open: false }, logLevel: 'error' });
