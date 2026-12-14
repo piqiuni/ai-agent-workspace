@@ -129,3 +129,68 @@ test("initialization never replaces a file created concurrently after preview", 
   }
   assert.equal(fs.readFileSync(path.join(repo, ".sovrel/project.yaml"), "utf8"), "concurrent user file");
 });
+
+test("partial permission failure preserves completed files and recovers on a fresh preview", () => {
+  const { repo, userId, projectId, workspaceId } = setup("permission");
+  bindings.setProjectDefinitionWorkspace(userId, projectId, workspaceId);
+  const preview = initialization.previewProjectInitialization(userId, projectId, {}, "preview");
+  const originalLink = fs.linkSync;
+  let calls = 0;
+  fs.linkSync = ((source, destination) => {
+    if (++calls === 2) throw Object.assign(new Error("denied"), { code: "EACCES" });
+    return originalLink(source, destination);
+  }) as typeof fs.linkSync;
+  try {
+    assert.throws(() => initialization.confirmProjectInitialization(
+      userId, projectId, {}, preview.previewDigest, "confirm",
+    ), (error: unknown) => {
+      const failure = error as { code: string; details: { result: { partial: boolean; files: Array<{ code: string }> } } };
+      assert.equal(failure.code, "project_init_partial_failure");
+      assert.equal(failure.details.result.partial, true);
+      assert.equal(failure.details.result.files[1]?.code, "path_forbidden");
+      return true;
+    });
+  } finally {
+    fs.linkSync = originalLink;
+  }
+  const yamlBytes = fs.readFileSync(path.join(repo, ".sovrel/project.yaml"));
+  const retry = initialization.previewProjectInitialization(userId, projectId, {}, "retry");
+  assert.equal(retry.files[0]?.action, "skipped_exists");
+  initialization.confirmProjectInitialization(userId, projectId, {}, retry.previewDigest, "retry");
+  assert.deepEqual(fs.readFileSync(path.join(repo, ".sovrel/project.yaml")), yamlBytes);
+  assert.ok(fs.existsSync(path.join(repo, "docs/PROJECT.md")));
+});
+
+test("same-name projects remain distinct and escaping directory links are rejected", () => {
+  const first = setup("same-first");
+  const second = setup("same-second");
+  assert.equal(config.readProjectDefinitionSource(first.repo, { id: first.projectId, name: "Same name" }).definition.projectId, first.projectId);
+  assert.equal(config.readProjectDefinitionSource(second.repo, { id: second.projectId, name: "Same name" }).definition.projectId, second.projectId);
+  bindings.setProjectDefinitionWorkspace(first.userId, first.projectId, first.workspaceId);
+  const outside = path.join(root, "outside-link");
+  fs.mkdirSync(outside);
+  fs.symlinkSync(outside, path.join(first.repo, "docs"), process.platform === "win32" ? "junction" : "dir");
+  const preview = initialization.previewProjectInitialization(first.userId, first.projectId, {}, "link");
+  assert.equal(preview.files.find((file) => file.path === "docs/PROJECT.md")?.action, "conflict");
+  assert.deepEqual(fs.readdirSync(outside), []);
+});
+
+test("read-only parent preflight fails without creating files", () => {
+  const { repo, userId, projectId, workspaceId } = setup("readonly");
+  bindings.setProjectDefinitionWorkspace(userId, projectId, workspaceId);
+  const originalAccess = fs.accessSync;
+  fs.accessSync = ((target, mode) => {
+    if (String(target) === repo && mode === fs.constants.W_OK) {
+      throw Object.assign(new Error("read only"), { code: "EACCES" });
+    }
+    return originalAccess(target, mode);
+  }) as typeof fs.accessSync;
+  try {
+    const preview = initialization.previewProjectInitialization(userId, projectId, {}, "readonly");
+    assert.equal(preview.conflicts.length, 2);
+    assert.ok(preview.conflicts.every((file) => file.code === "path_forbidden"));
+    assert.deepEqual(fs.readdirSync(repo), []);
+  } finally {
+    fs.accessSync = originalAccess;
+  }
+});

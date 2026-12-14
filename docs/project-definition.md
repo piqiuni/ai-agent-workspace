@@ -28,3 +28,8 @@ restores the association. Both operations preserve Markdown, worktrees, history
 and artifacts. Hard deletion remains unavailable pending an explicit retention
 policy. Partial initialization reports per-file results and requires a fresh
 preview before recovery; unknown writes are never replayed automatically.
+
+Regression fixtures cover a real escaping directory junction/symlink, distinct
+same-name projects, and recovery after a second-file permission failure.
+Read-only preflight and mid-write `EACCES` use deterministic filesystem injection
+on Windows; real NTFS ACL administration is outside these unit tests.
