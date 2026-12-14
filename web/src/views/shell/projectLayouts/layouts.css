@@ -1,0 +1,14 @@
+.pm-layout { width: 100%; min-width: 0; }
+.pm-layout__focus { display: flex; gap: 8px; margin-block-end: 8px; }
+.pm-layout button { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.pm-layout button[aria-pressed="true"] { border-color: var(--accent); }
+.pm-layout select { background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 6px; font: inherit; }
+.pm-layout__panes { display: grid; min-width: 0; height: 65vh; min-height: 320px; }
+.pm-layout__pane { min-width: 0; min-height: 0; border: 1px solid var(--line); display: flex; flex-direction: column; }
+.pm-layout__pane[hidden] { display: none; }
+.pm-layout__pane > header { display: flex; gap: 6px; padding: 8px; border-bottom: 1px solid var(--line); }
+.pm-layout__pane select { min-width: 0; width: 100%; }
+.pm-layout__content { min-height: 0; min-width: 0; overflow: auto; padding: 12px; overflow-wrap: anywhere; }
+.pm-layout__content pre { overflow: auto; max-width: 100%; }
+.pm-layout__separator { cursor: col-resize; touch-action: none; background: var(--line); }
+.pm-layout__separator:focus-visible { outline: 2px solid var(--accent); }
