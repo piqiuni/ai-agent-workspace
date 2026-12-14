@@ -8,7 +8,7 @@ clients cannot supply arbitrary filesystem paths.
 Authenticated endpoints:
 
 ```http
-POST /api/pm/projects/:id/templates/preview
+POST /api/projects/:id/pm/templates/preview
 Content-Type: application/json
 
 {"preset":"minimal"}
@@ -30,7 +30,7 @@ the preview; existing files are never overwritten. `references.agents` and
 Core templates contain no personal workflow or team role rules.
 
 ```http
-POST /api/pm/projects/:id/templates/confirm
+POST /api/projects/:id/pm/templates/confirm
 Content-Type: application/json
 
 {"preset":"minimal","previewDigest":"<digest returned by preview>"}
