@@ -8,9 +8,17 @@ import test from "node:test";
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "sovrel-issue-137-"));
 const dataDir = path.join(tempRoot, "hub-data");
 fs.mkdirSync(dataDir, { recursive: true });
+const isolatedAgyHome = path.join(tempRoot, "usage-agy-home");
+const isolatedAgyBrain = path.join(isolatedAgyHome, "brain");
+fs.mkdirSync(isolatedAgyBrain, { recursive: true });
+const previousAgyHome = process.env.AGY_HOME;
+const previousAgyBrain = process.env.ANTIGRAVITY_BRAIN_DIR;
 
 process.env.CODEX_HUB_DATA = dataDir;
 process.env.CODEX_HUB_SECRET = "issue-137-test-secret";
+// Full usage sync must not discover sessions in the developer's AGY profile.
+process.env.AGY_HOME = isolatedAgyHome;
+process.env.ANTIGRAVITY_BRAIN_DIR = isolatedAgyBrain;
 
 const dbMod = await import("../src/db.js");
 const authMod = await import("../src/auth.js");
@@ -332,6 +340,7 @@ test("#14 Usage parser v4 extracts archived/nested Codex models and zeroes out l
   // Run full sync -> archived file upgrades to real model (gpt-5.2), deleted file upgrades to codex-legacy baseline
   await syncUsageForUser(user.id, { hostIds: [host.id] }, { now: () => now, listAcpSessions: () => [] });
 
+  assert.deepEqual(listLedgerRowsForUser(user.id, { hostId: host.id, provider: "agy" }), []);
   const overview = buildUsageOverview(user.id, { range: "all" }, now);
   assert.equal(overview.totals.unpricedSessions, 0);
   assert.equal(overview.totals.unpricedTokens, 0);
@@ -422,5 +431,9 @@ test("#14 Usage parser v4 extracts archived/nested Codex models and zeroes out l
 
 test.after(() => {
   dbMod.db.close();
+  if (previousAgyHome === undefined) delete process.env.AGY_HOME;
+  else process.env.AGY_HOME = previousAgyHome;
+  if (previousAgyBrain === undefined) delete process.env.ANTIGRAVITY_BRAIN_DIR;
+  else process.env.ANTIGRAVITY_BRAIN_DIR = previousAgyBrain;
   fs.rmSync(tempRoot, { recursive: true, force: true });
 });
