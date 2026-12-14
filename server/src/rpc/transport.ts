@@ -175,6 +175,7 @@ export class StdioTransport extends BaseTransport {
       shell: spawnSpec.shell,
       windowsHide: true,
     });
+    this.child.stdin.on("error", (error) => this.markClosed(error));
     this.decoder = readline.createInterface({ input: this.child.stdout });
     this.decoder.on("line", (line) => this.handleMessage(line));
     this.child.stderr.setEncoding("utf8");
