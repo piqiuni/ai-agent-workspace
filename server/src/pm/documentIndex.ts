@@ -15,6 +15,7 @@ export interface IndexedProjectDocument {
 }
 
 export interface DocumentIndexSnapshot {
+  instanceId: string;
   revision: number;
   documents: IndexedProjectDocument[];
   invalidated: boolean;
@@ -41,6 +42,7 @@ export function documentDigest(content: string): string {
 
 /** Rebuildable metadata only: document bodies and editor drafts remain outside the index. */
 export class ProjectDocumentIndex {
+  private readonly instanceId = crypto.randomUUID();
   private documents = new Map<string, CachedDocument>();
   private watchers: fs.FSWatcher[] = [];
   private debounce: ReturnType<typeof setTimeout> | undefined;
@@ -66,18 +68,19 @@ export class ProjectDocumentIndex {
     }
   }
 
-  snapshot(since?: number): DocumentIndexSnapshot {
+  snapshot(since?: number, instanceId?: string): DocumentIndexSnapshot {
     const validSince = since !== undefined && Number.isSafeInteger(since) && since >= 0;
     const oldest = this.history[0]?.revision ?? this.revision;
-    const resetRequired = validSince && (since > this.revision || since < oldest - 1);
+    const resetRequired = validSince && (instanceId !== this.instanceId || since > this.revision || since < oldest - 1);
     const changes = validSince && !resetRequired
       ? this.history.filter((batch) => batch.revision > since).flatMap((batch) => batch.changes)
       : [];
     return {
+      instanceId: this.instanceId,
       revision: this.revision,
       documents: [...this.documents.values()].map(({ entry }) => ({ ...entry, references: [...entry.references] }))
         .sort((a, b) => a.path.localeCompare(b.path)),
-      invalidated: validSince && since !== this.revision,
+      invalidated: validSince && (resetRequired || since !== this.revision),
       changes,
       resetRequired,
       diagnostics: [...this.diagnostics],
@@ -148,9 +151,10 @@ export class ProjectDocumentIndex {
 
   private candidates(): Map<string, IndexedProjectDocument["kind"]> {
     const found = new Map<string, IndexedProjectDocument["kind"]>();
+    let visited = 0;
     const walk = (relative: string, kind: IndexedProjectDocument["kind"], depth: number): void => {
-      if (depth > 24 || found.size >= MAX_DOCUMENTS) {
-        this.diagnostics.push("scan_limit_reached");
+      if (depth > 24 || found.size >= MAX_DOCUMENTS || ++visited > 20_000) {
+        if (!this.diagnostics.includes("scan_limit_reached")) this.diagnostics.push("scan_limit_reached");
         return;
       }
       const absolute = path.resolve(this.root, relative);
@@ -162,6 +166,7 @@ export class ProjectDocumentIndex {
           if (this.kindForPath(relative)) found.set(relative, kind);
         } else if (stat.isDirectory()) {
           for (const child of fs.readdirSync(absolute).sort()) {
+            if (visited > 20_000) break;
             if (!IGNORED.has(child)) walk(`${relative}/${child}`, kind, depth + 1);
           }
         }

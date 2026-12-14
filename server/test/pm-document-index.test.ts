@@ -27,7 +27,7 @@ test("incremental index isolates projects, coalesces atomic saves and rebuilds i
     fs.renameSync(tmp, file);
     for (let i = 0; i < 20; i++) index.notify();
     await delay(50);
-    const changed = index.snapshot(initial.revision);
+    const changed = index.snapshot(initial.revision, initial.instanceId);
     assert.equal(changed.scans, initial.scans + 1);
     assert.equal(changed.invalidated, true);
     assert.deepEqual(changed.changes, [{ path: ".sovrel/issues/task.md", kind: "changed" }]);
@@ -46,6 +46,28 @@ test("incremental index isolates projects, coalesces atomic saves and rebuilds i
     fs.writeFileSync(file, "# Recreated after checkout\n");
     index.recover();
     assert.equal(index.snapshot().documents[0]?.title, "Recreated after checkout");
+    const scans = index.snapshot().scans;
+    await Promise.all(Array.from({ length: 40 }, async (_, i) => {
+      await fs.promises.writeFile(path.join(a, `.sovrel/issues/batch-${i}.md`), `# Batch ${i}`);
+      index.notify();
+    }));
+    await delay(50);
+    assert.equal(index.snapshot().scans, scans + 1);
+    assert.equal(index.snapshot().documents.length, 41);
+    const batch = index.snapshot().documents;
+    index.recover();
+    assert.deepEqual(index.snapshot().documents, batch);
+    const replacement = new ProjectDocumentIndex(b, defaultDocumentPaths(), { watch: false });
+    try {
+      const reset = replacement.snapshot(initial.revision, initial.instanceId);
+      assert.equal(reset.revision, initial.revision);
+      assert.notEqual(reset.instanceId, initial.instanceId);
+      assert.equal(reset.resetRequired, true);
+      assert.equal(reset.invalidated, true);
+      assert.deepEqual(reset.changes, []);
+      assert.equal(replacement.snapshot(reset.revision).resetRequired, true);
+      assert.equal(replacement.snapshot(reset.revision, reset.instanceId).resetRequired, false);
+    } finally { replacement.close(); }
   } finally {
     index.close();
     other.close();
@@ -67,7 +89,7 @@ test("digest recovery detects dropped events and equal-size preserved-mtime writ
     fs.writeFileSync(file, "# After!");
     fs.utimesSync(file, stat.atime, stat.mtime);
     index.recover();
-    const after = index.snapshot(before.revision);
+    const after = index.snapshot(before.revision, before.instanceId);
     assert.equal(after.documents.length, 1);
     assert.equal(after.documents[0]?.title, "After!");
     assert.equal(after.invalidated, true);

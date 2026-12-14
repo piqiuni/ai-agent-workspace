@@ -138,9 +138,8 @@ test("MarkdownTrackerAdapter enforces fsFence against traversal/symlinks and deg
     createdJunction = false;
   }
   if (createdJunction) {
-    const escapedAdapter = new MarkdownTrackerAdapter(escapeRepo);
-    await assert.rejects(
-      () => escapedAdapter.listItems(),
+    assert.throws(
+      () => new MarkdownTrackerAdapter(escapeRepo),
       (err: unknown) => err instanceof McpSkillsError && err.status === 403,
     );
   }

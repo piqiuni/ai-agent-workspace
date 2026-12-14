@@ -34,7 +34,7 @@ export function createPmDocumentsRouter(): Router {
         acquireDocumentIndexLease(userId, projectId, req.query.lease);
       }
       if (req.query.refresh === "true") index.recover();
-      res.json({ index: index.snapshot(since) });
+      res.json({ index: index.snapshot(since, typeof req.query.instanceId === "string" ? req.query.instanceId : undefined) });
     } catch (error) { fail(res, error); }
   });
   router.get("/content", requireUser, (req, res) => {

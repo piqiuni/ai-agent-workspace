@@ -7,7 +7,7 @@ It neither writes project files nor stores task bodies or editor drafts in SQLit
 
 The authenticated explicit definition Workspace from #249 selects the source.
 Configured `documentPaths` form the allowlist. Generated directories, symbolic links and directory
-junctions are excluded. Scans are bounded to 5,000 Markdown documents, 24 directory
+junctions are excluded. Scans are bounded to 5,000 Markdown documents, 20,000 visited nodes, 24 directory
 levels, and 512 KiB per document; diagnostics expose omissions.
 
 The first query builds an index isolated by user, project and source signature.
@@ -21,8 +21,11 @@ inferred from a file name.
 
 All routes are beneath `/api/projects/:id/pm/documents`:
 
-- `GET /index?since=1`: current metadata, changed paths, invalidation and reset
+- `GET /index?since=1&instanceId=<previous instanceId>`: current metadata, changed paths, invalidation and reset
   hints. Retains 100 revision batches; an expired revision requires a full reset.
+  Each rebuilt index has a new `instanceId`; a missing or mismatched instance
+  with `since` requires reset even when the numerical revision matches.
+  Every response contains the complete current metadata snapshot.
   `refresh=true` explicitly reconciles every digest. `scans` and `reads` provide
   verification counters. `watching=false` indicates periodic recovery mode.
 - `GET /content?path=.sovrel/issues/task.md`: bounded current content and digest;
