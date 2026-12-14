@@ -5,7 +5,7 @@ import { clipSwarmText, redactSwarmText } from "../agySwarm/firewall.js";
 import {
   MAX_MANIFEST_BYTES,
   MAX_PLUGIN_DIRS,
-  PLUGIN_SCHEMA_V2,
+  PLUGIN_SCHEMA_VERSION,
   SUPPORTED_PLUGIN_SCHEMAS,
   sanitizeDirName,
   validatePluginManifest,
@@ -35,6 +35,7 @@ export {
   PLUGIN_QUICK_ACTIONS,
   PLUGIN_SCHEMA_V1,
   PLUGIN_SCHEMA_V2,
+  PLUGIN_SCHEMA_V3,
   PLUGIN_SCHEMA_VERSION,
   PLUGIN_STATUS_WIDGET_SOURCES,
   PLUGIN_TARGET_PROVIDERS,
@@ -176,7 +177,7 @@ function emptyDiscoveryResponse(
   diagnostics: PluginDiagnostic[] = [],
 ): PluginsDiscoveryResponse {
   return {
-    schemaVersion: PLUGIN_SCHEMA_V2,
+    schemaVersion: PLUGIN_SCHEMA_VERSION,
     supportedSchemas: SUPPORTED_PLUGIN_SCHEMAS,
     plugins: [],
     diagnostics,
@@ -451,7 +452,7 @@ export function discoverLocalPlugins(
 
   const installedIds = new Set(plugins.map((plugin) => plugin.id));
   return {
-    schemaVersion: PLUGIN_SCHEMA_V2,
+    schemaVersion: PLUGIN_SCHEMA_VERSION,
     supportedSchemas: SUPPORTED_PLUGIN_SCHEMAS,
     plugins,
     diagnostics,

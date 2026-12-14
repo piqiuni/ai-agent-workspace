@@ -1,11 +1,14 @@
 /**
- * ADR 0025 & ADR 0027: Shared declarative plugin TypeScript contracts.
+ * ADR 0025, ADR 0027, and ADR 0031: Shared declarative plugin contracts.
  *
  * Type-only module so `schema.ts` can use `import type` (fully erased by Node
  * native TypeScript execution for buildless `scripts/validate-plugin.mjs`).
  */
 
-export type PluginSchemaVersion = "sovrel-plugin-v1" | "sovrel-plugin-v2";
+export type PluginSchemaVersion =
+  | "sovrel-plugin-v1"
+  | "sovrel-plugin-v2"
+  | "sovrel-plugin-v3";
 
 export type PluginEntrySlot = "extensions" | "collab";
 
@@ -16,7 +19,11 @@ export type PluginCapability =
   | "prompt-templates"
   | "workflow-presets"
   | "status-widgets"
-  | "links-group";
+  | "links-group"
+  | "project-pages"
+  | "task-fields"
+  | "artifact-types"
+  | "project-quick-actions";
 
 export type PluginQuickAction =
   | "open-sessions"
@@ -64,7 +71,86 @@ export type PluginDiagnosticCode =
   | "invalid_prompt_templates"
   | "invalid_workflow_presets"
   | "invalid_status_widgets"
-  | "invalid_links_group";
+  | "invalid_links_group"
+  | "v3_feature_requires_v3_schema"
+  | "invalid_permissions"
+  | "invalid_requires"
+  | "unknown_permission"
+  | "missing_permission"
+  | "unknown_contract"
+  | "host_version_incompatible"
+  | "contract_version_incompatible"
+  | "invalid_project_pages"
+  | "invalid_task_fields"
+  | "invalid_artifact_types"
+  | "invalid_project_quick_actions"
+  | "duplicate_namespace"
+  | "duplicate_contribution_id";
+
+export type PluginProjectPermission =
+  | "project.page.read"
+  | "project.task-field.declare"
+  | "project.artifact-type.declare"
+  | "project.quick-action.invoke";
+
+export type PluginProjectContributionKind =
+  | "project-page"
+  | "task-field"
+  | "artifact-type"
+  | "project-quick-action";
+
+export type PluginContractId = "project-management" | "plugin-contributions";
+
+export interface PluginVersionRequirements {
+  minHostApiVersion: string;
+  contracts: Partial<Record<PluginContractId, number>>;
+}
+
+export type PluginProjectPageSlot = "project-overview" | "task-detail" | "artifact-detail";
+
+export interface PluginProjectPage {
+  id: string;
+  contributionId: string;
+  title: string;
+  description: string | null;
+  slot: PluginProjectPageSlot;
+}
+
+export type PluginTaskFieldValueType = "text" | "number" | "date" | "boolean" | "enum";
+
+export interface PluginTaskField {
+  id: string;
+  contributionId: string;
+  label: string;
+  description: string | null;
+  valueType: PluginTaskFieldValueType;
+  enumOptions: string[];
+}
+
+export type PluginArtifactLocatorKind = "file" | "url" | "diff" | "report" | "note";
+
+export interface PluginArtifactType {
+  id: string;
+  contributionId: string;
+  title: string;
+  description: string | null;
+  acceptedLocatorKinds: PluginArtifactLocatorKind[];
+}
+
+export type PluginProjectQuickAction =
+  | "open-project-overview"
+  | "open-project-tasks"
+  | "open-project-roadmap"
+  | "open-project-okr"
+  | "open-project-artifacts"
+  | "open-project-settings";
+
+export interface PluginProjectQuickActionItem {
+  id: string;
+  contributionId: string;
+  label: string;
+  action: PluginProjectQuickAction;
+}
 
 export interface PluginPromptTemplate {
   id: string;
@@ -100,6 +186,7 @@ export interface PluginLinkItem {
 export interface PluginManifestSummary {
   schemaVersion: PluginSchemaVersion;
   id: string;
+  namespace: string;
   version: string;
   displayName: string;
   description: string;
@@ -114,6 +201,12 @@ export interface PluginManifestSummary {
   workflowPresets: PluginWorkflowPreset[];
   statusWidgets: PluginStatusWidget[];
   links: PluginLinkItem[];
+  requires: PluginVersionRequirements | null;
+  permissions: PluginProjectPermission[];
+  projectPages: PluginProjectPage[];
+  taskFields: PluginTaskField[];
+  artifactTypes: PluginArtifactType[];
+  projectQuickActions: PluginProjectQuickActionItem[];
   dirName: string;
 }
 
@@ -147,8 +240,12 @@ export interface PluginCatalogEntry {
 }
 
 export interface PluginsDiscoveryResponse {
-  schemaVersion: "sovrel-plugin-v2";
-  supportedSchemas: readonly ["sovrel-plugin-v1", "sovrel-plugin-v2"];
+  schemaVersion: "sovrel-plugin-v3";
+  supportedSchemas: readonly [
+    "sovrel-plugin-v1",
+    "sovrel-plugin-v2",
+    "sovrel-plugin-v3",
+  ];
   plugins: PluginManifestSummary[];
   diagnostics: PluginDiagnostic[];
   catalog: PluginCatalogEntry[];
@@ -173,4 +270,56 @@ export interface PluginTextSanitizer {
 export interface ValidatePluginManifestOptions {
   dirName?: string;
   sanitizer?: PluginTextSanitizer;
+  hostApiVersion?: string;
+  contractVersions?: Partial<Record<PluginContractId, number>>;
+}
+
+export type PluginProjectGrantStatus = "active" | "revoked";
+
+export interface PluginProjectGrant {
+  grantId: string;
+  projectId: string;
+  pluginId: string;
+  namespace: string;
+  permissions: PluginProjectPermission[];
+  status: PluginProjectGrantStatus;
+  grantedAt: number;
+  revokedAt: number | null;
+  revision: number;
+}
+
+export interface PluginGlobalEnablement {
+  pluginId: string;
+  enabled: boolean;
+  updatedAt: number;
+}
+
+export interface PluginCompatibilityResult {
+  compatible: boolean;
+  hostApiVersion: string;
+  checkedContracts: Partial<Record<PluginContractId, number>>;
+  issues: PluginValidationIssue[];
+}
+
+export type PluginProjectAccessReason =
+  | "available"
+  | "globally_disabled"
+  | "project_grant_missing"
+  | "project_grant_revoked"
+  | "project_grant_conflict"
+  | "permission_denied"
+  | "incompatible";
+
+export interface PluginProjectAccessDecision {
+  available: boolean;
+  projectId: string;
+  pluginId: string;
+  namespace: string;
+  globalEnabled: boolean;
+  projectAuthorized: boolean;
+  grantId: string | null;
+  reason: PluginProjectAccessReason;
+  requiredPermissions: PluginProjectPermission[];
+  missingPermissions: PluginProjectPermission[];
+  compatibility: PluginCompatibilityResult;
 }

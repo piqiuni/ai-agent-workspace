@@ -16,9 +16,15 @@ import type {
   PluginWorkflowPreset,
   ValidatePluginManifestOptions,
 } from "./types.js";
+import {
+  PLUGIN_PROJECT_CAPABILITIES,
+  PLUGIN_SCHEMA_V3,
+  PLUGIN_V3_ONLY_TOP_KEYS,
+  validateProjectPluginManifest,
+} from "./projectExtensions.ts";
 
 /**
- * ADR 0025 & ADR 0027: Single-source-of-truth declarative plugin schema validator.
+ * ADR 0025, ADR 0027, and ADR 0031: Declarative plugin schema validator.
  *
  * Pure, zero-runtime-import, fail-closed validation shared directly by Gateway
  * modules and `scripts/validate-plugin.mjs` (runs without a prior build step).
@@ -26,8 +32,13 @@ import type {
 
 export const PLUGIN_SCHEMA_V1 = "sovrel-plugin-v1" as const;
 export const PLUGIN_SCHEMA_V2 = "sovrel-plugin-v2" as const;
-export const PLUGIN_SCHEMA_VERSION = PLUGIN_SCHEMA_V2;
-export const SUPPORTED_PLUGIN_SCHEMAS = [PLUGIN_SCHEMA_V1, PLUGIN_SCHEMA_V2] as const;
+export { PLUGIN_SCHEMA_V3 };
+export const PLUGIN_SCHEMA_VERSION = PLUGIN_SCHEMA_V3;
+export const SUPPORTED_PLUGIN_SCHEMAS = [
+  PLUGIN_SCHEMA_V1,
+  PLUGIN_SCHEMA_V2,
+  PLUGIN_SCHEMA_V3,
+] as const;
 
 export const MAX_PLUGIN_DIRS = 64;
 export const MAX_MANIFEST_BYTES = 16 * 1024;
@@ -45,7 +56,12 @@ export const PLUGIN_CAPABILITIES_V2_ONLY = [
   "status-widgets",
   "links-group",
 ] as const;
-export const PLUGIN_CAPABILITIES = [...PLUGIN_CAPABILITIES_V1, ...PLUGIN_CAPABILITIES_V2_ONLY] as const;
+export const PLUGIN_CAPABILITIES_V3_ONLY = PLUGIN_PROJECT_CAPABILITIES;
+export const PLUGIN_CAPABILITIES = [
+  ...PLUGIN_CAPABILITIES_V1,
+  ...PLUGIN_CAPABILITIES_V2_ONLY,
+  ...PLUGIN_CAPABILITIES_V3_ONLY,
+] as const;
 export const PLUGIN_QUICK_ACTIONS = [
   "open-sessions", "open-orchestrate", "open-nodes", "open-collab",
   "open-workers", "open-inbox", "open-settings",
@@ -85,6 +101,7 @@ const ALLOWED_LINK_KEYS = new Set<string>(["label", "url", "description"]);
 const ENTRY_SLOT_SET = new Set<string>(PLUGIN_ENTRY_SLOTS);
 const CAP_V1_SET = new Set<string>(PLUGIN_CAPABILITIES_V1);
 const CAP_V2_ONLY_SET = new Set<string>(PLUGIN_CAPABILITIES_V2_ONLY);
+const CAP_V3_ONLY_SET = new Set<string>(PLUGIN_CAPABILITIES_V3_ONLY);
 const QUICK_ACTION_SET = new Set<string>(PLUGIN_QUICK_ACTIONS);
 const TARGET_PROVIDER_SET = new Set<string>(PLUGIN_TARGET_PROVIDERS);
 const WIDGET_SOURCE_SET = new Set<string>(PLUGIN_STATUS_WIDGET_SOURCES);
@@ -470,15 +487,41 @@ export function validatePluginManifest(
 
   const issues: PluginValidationIssue[] = [];
   const schemaVersion: PluginSchemaVersion | null =
-    raw.schemaVersion === PLUGIN_SCHEMA_V1 || raw.schemaVersion === PLUGIN_SCHEMA_V2
+    raw.schemaVersion === PLUGIN_SCHEMA_V1 ||
+    raw.schemaVersion === PLUGIN_SCHEMA_V2 ||
+    raw.schemaVersion === PLUGIN_SCHEMA_V3
       ? raw.schemaVersion
       : null;
   if (!schemaVersion) {
-    addIssue(issues, "schemaVersion", "invalid_schema_version", `schemaVersion must be "${PLUGIN_SCHEMA_V1}" or "${PLUGIN_SCHEMA_V2}"`);
+    addIssue(
+      issues,
+      "schemaVersion",
+      "invalid_schema_version",
+      `schemaVersion must be "${PLUGIN_SCHEMA_V1}", "${PLUGIN_SCHEMA_V2}", or "${PLUGIN_SCHEMA_V3}"`,
+    );
+  }
+
+  if (schemaVersion === PLUGIN_SCHEMA_V3) {
+    return validateProjectPluginManifest(raw, options, {
+      sanitizer,
+      knownCapabilities: new Set<string>(PLUGIN_CAPABILITIES),
+      validateBase: (baseRaw) => validatePluginManifest(baseRaw, options),
+    });
   }
 
   const isV1 = schemaVersion === PLUGIN_SCHEMA_V1;
   for (const key of Object.keys(raw)) {
+    if ((PLUGIN_V3_ONLY_TOP_KEYS as readonly string[]).includes(key)) {
+      if (raw[key] !== undefined) {
+        addIssue(
+          issues,
+          key,
+          "v3_feature_requires_v3_schema",
+          `Field "${key}" requires schemaVersion "${PLUGIN_SCHEMA_V3}"`,
+        );
+      }
+      continue;
+    }
     if (isV1 && V2_ONLY_TOP_KEYS.has(key)) {
       if (raw[key] !== undefined) {
         addIssue(issues, key, "v2_feature_requires_v2_schema", `Field "${key}" requires schemaVersion "${PLUGIN_SCHEMA_V2}"`);
@@ -529,6 +572,15 @@ export function validatePluginManifest(
       const item = raw.capabilities[i];
       if (typeof item !== "string") {
         addIssue(issues, `capabilities[${i}]`, "invalid_capabilities", "capabilities must contain only strings");
+        continue;
+      }
+      if (CAP_V3_ONLY_SET.has(item)) {
+        addIssue(
+          issues,
+          `capabilities[${i}]`,
+          "v3_feature_requires_v3_schema",
+          `Capability "${item}" requires schemaVersion "${PLUGIN_SCHEMA_V3}"`,
+        );
         continue;
       }
       if (CAP_V2_ONLY_SET.has(item)) {
@@ -620,6 +672,7 @@ export function validatePluginManifest(
     plugin: {
       schemaVersion,
       id,
+      namespace: id,
       version,
       displayName,
       description,
@@ -634,6 +687,12 @@ export function validatePluginManifest(
       workflowPresets,
       statusWidgets,
       links,
+      requires: null,
+      permissions: [],
+      projectPages: [],
+      taskFields: [],
+      artifactTypes: [],
+      projectQuickActions: [],
       dirName: sanitizeDirName(options.dirName ?? id, sanitizer),
     },
     errors: [],

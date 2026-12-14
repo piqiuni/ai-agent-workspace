@@ -22,6 +22,7 @@ const {
   MAX_PLUGIN_DIRS,
   PLUGIN_SCHEMA_V1,
   PLUGIN_SCHEMA_V2,
+  PLUGIN_SCHEMA_V3,
   SUPPORTED_PLUGIN_SCHEMAS,
   discoverLocalPlugins,
 } = await import("../src/plugins/manifestDiscovery.js");
@@ -58,11 +59,11 @@ function validV1Manifest(overrides: Record<string, unknown> = {}): Record<string
   };
 }
 
-test("missing plugins directory returns empty list, v2 catalog, and does not auto-create it", () => {
+test("missing plugins directory returns empty list, v3 catalog, and does not auto-create it", () => {
   const emptyDataDir = path.join(tempRoot, "empty-data");
   fs.mkdirSync(emptyDataDir, { recursive: true });
   const res = discoverLocalPlugins({ dataDir: emptyDataDir, now: 1_700_000_000_000 });
-  assert.equal(res.schemaVersion, PLUGIN_SCHEMA_V2);
+  assert.equal(res.schemaVersion, PLUGIN_SCHEMA_V3);
   assert.deepEqual(res.supportedSchemas, SUPPORTED_PLUGIN_SCHEMAS);
   assert.deepEqual(res.plugins, []);
   assert.deepEqual(res.diagnostics, []);
@@ -247,7 +248,7 @@ test("directory scan cap enforces maximum of 64 directories", () => {
   );
 });
 
-test("GET /api/plugins requires auth, sends Cache-Control: no-store, and returns v2 discovery payload", async () => {
+test("GET /api/plugins requires auth, sends Cache-Control: no-store, and returns v3 discovery payload", async () => {
   const user = db.createUser({
     id: "user-plugin-tester",
     username: "plugin-tester",
@@ -288,7 +289,7 @@ test("GET /api/plugins requires auth, sends Cache-Control: no-store, and returns
       plugins: Array<{ id: string }>;
       catalog: Array<{ id: string; installed: boolean }>;
     };
-    assert.equal(body.schemaVersion, PLUGIN_SCHEMA_V2);
+    assert.equal(body.schemaVersion, PLUGIN_SCHEMA_V3);
     assert.deepEqual(body.supportedSchemas, SUPPORTED_PLUGIN_SCHEMAS);
     assert.deepEqual(
       body.plugins.map((p) => p.id),
@@ -310,8 +311,11 @@ test("GET /api/plugins requires auth, sends Cache-Control: no-store, and returns
 test("static security audit: all plugin modules, routes, and CLI contain zero code-execution, remote fetch, or secret-store paths", () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const files = [
-    { file: path.resolve(here, "../src/plugins/types.ts"), maxLines: 650 },
-    { file: path.resolve(here, "../src/plugins/schema.ts"), maxLines: 650 },
+    { file: path.resolve(here, "../src/plugins/types.ts"), maxLines: 800 },
+    { file: path.resolve(here, "../src/plugins/schema.ts"), maxLines: 800 },
+    { file: path.resolve(here, "../src/plugins/projectExtensions.ts"), maxLines: 800 },
+    { file: path.resolve(here, "../src/plugins/projectAccess.ts"), maxLines: 800 },
+    { file: path.resolve(here, "../src/plugins/pluginCompatibility.ts"), maxLines: 800 },
     { file: path.resolve(here, "../src/plugins/starterCatalog.ts"), maxLines: 650 },
     { file: path.resolve(here, "../src/plugins/starterCatalogData.ts"), maxLines: 650 },
     { file: path.resolve(here, "../src/plugins/manifestDiscovery.ts"), maxLines: 650 },
