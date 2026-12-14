@@ -218,6 +218,9 @@ export function PmConsoleLayer({
 
       {startWorkState ? (
         <IssueStartWorkModal
+          key={JSON.stringify([userId, startWorkState.projectId, startWorkState.tracker, startWorkState.item.ref])}
+          userId={userId}
+          tracker={startWorkState.tracker}
           projectId={startWorkState.projectId}
           item={startWorkState.item}
           conflicts={startWorkState.conflicts as readonly OwnerFileConflict[] | undefined}
@@ -240,9 +243,9 @@ export function PmConsoleLayer({
           onUpdated={() => {
             dispatchPmChanged({ projectId: detailState.projectId });
           }}
-          onStartWork={(pid, item) => {
+          onStartWork={(pid, item, tracker) => {
             closeDetail();
-            dispatchPmOpenStartWork({ projectId: pid, item });
+            dispatchPmOpenStartWork({ projectId: pid, item, tracker });
           }}
         />
       ) : null}

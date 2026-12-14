@@ -37,7 +37,7 @@ export interface IssueDetailPaneProps {
   initialBindings?: readonly WorkItemBinding[];
   onClose: () => void;
   onUpdated?: (item: WorkItem) => void;
-  onStartWork?: (projectId: string, item: WorkItem) => void;
+  onStartWork?: (projectId: string, item: WorkItem, tracker: string) => void;
 }
 
 const STATUSES: readonly WorkItemStatus[] = [
@@ -108,7 +108,11 @@ export function IssueDetailPane({
     try {
       sessionStorage.setItem(draftKey, JSON.stringify({ draft, base, unknown: true,
         receipt: { status: receiptStatus, checks: receiptChecksRaw, branch: receiptBranch, files: receiptFilesRaw, summary: receiptSummary } }));
-    } catch { /* Keep the active in-memory draft when storage is unavailable. */ }
+      return true;
+    } catch {
+      setUnknown(true); setError(t('pm.edit.unknown'));
+      return false;
+    }
   };
 
   useEffect(() => {
@@ -137,8 +141,13 @@ export function IssueDetailPane({
           if (saved) {
             const restored = JSON.parse(saved) as { draft?: WorkItemDraft; base?: WorkItem; unknown?: boolean;
               receipt?: { status: DeliveryReceiptDraft['status']; checks: string; branch: string; files: string; summary: string } };
-            if (restored.draft && restored.base && restored.base.ref === workItemRef &&
-                Object.values(restored.draft).every(value => typeof value === 'string')) {
+            if (!restored || !restored.draft || !restored.base || restored.base.ref !== workItemRef ||
+                !['title', 'body', 'dod', 'dependsOn', 'startDate', 'dueDate'].every(field =>
+                  typeof restored.draft?.[field as keyof WorkItemDraft] === 'string') ||
+                (restored.receipt && (!['done', 'review', 'blocked'].includes(restored.receipt.status) ||
+                  !['checks', 'branch', 'files', 'summary'].every(field =>
+                    typeof restored.receipt?.[field as 'checks'] === 'string')))) throw new Error('Invalid saved draft');
+            {
               setDraft(restored.draft); setBase(restored.base); setUnknown(Boolean(restored.unknown));
               if (restored.receipt) {
                 setReceiptStatus(restored.receipt.status); setReceiptChecksRaw(restored.receipt.checks);
@@ -150,7 +159,7 @@ export function IssueDetailPane({
                   restored.base.updatedAt !== res.item.updatedAt) setCurrent(res.item);
             }
           }
-        } catch { /* Storage may be unavailable; keep the in-memory draft. */ }
+        } catch { setUnknown(true); setLoadFailed(true); setError(t('pm.edit.unknown')); }
         setBindings(res.bindings);
       })
       .catch((cause) => {
@@ -200,7 +209,8 @@ export function IssueDetailPane({
   };
   const writeError = async (cause: unknown) => {
     setError(errMsg(cause, t('pm.error.save')));
-    if (cause instanceof ApiError && cause.status === 409 && item) {
+    if (cause instanceof ApiError && cause.code === 'operation_outcome_unknown') setUnknown(true);
+    else if (cause instanceof ApiError && cause.status === 409 && item) {
       try { setCurrent((await api.getPmItem(projectId, item.ref)).item); }
       catch (readError) { setError(errMsg(readError, t('pm.error.load'))); }
     } else if (!(cause instanceof ApiError) || cause.status >= 500) setUnknown(true);
@@ -227,8 +237,8 @@ export function IssueDetailPane({
 
   const handleStatusChange = async (status: WorkItemStatus) => {
     if (!item || saving || unknown || loadFailed || writing.current) return;
+    if (!markPending()) return;
     writing.current = true;
-    markPending();
     setSaving(true);
     setError('');
     try {
@@ -245,8 +255,8 @@ export function IssueDetailPane({
 
   const handleToggleDod = async (index: number, checked: boolean) => {
     if (!item || saving || unknown || loadFailed || writing.current) return;
+    if (!markPending()) return;
     writing.current = true;
-    markPending();
     setSaving(true);
     setError('');
     try {
@@ -268,8 +278,8 @@ export function IssueDetailPane({
   const handleSubmitReceipt = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!item || !item.contentDigest || !receiptPreview || saving || unknown || loadFailed || writing.current) return;
+    if (!markPending()) return;
     writing.current = true;
-    markPending();
     setSaving(true);
     setError('');
     setNotice('');
@@ -282,6 +292,8 @@ export function IssueDetailPane({
       setReceiptSummary('');
       setReceiptChecksRaw('');
       setReceiptFilesRaw('');
+      setReceiptBranch('');
+      setReceiptStatus('done');
       setNotice(t('pm.detail.receiptSaved'));
       setReceiptOpen(false);
     } catch (cause) {
@@ -293,7 +305,8 @@ export function IssueDetailPane({
   };
   const saveDraft = async () => {
     if (!draft || !base || saving || unknown || loadFailed || writing.current) return;
-    writing.current = true; markPending(); setSaving(true); setError('');
+    if (!markPending()) return;
+    writing.current = true; setSaving(true); setError('');
     try {
       await assertSource();
       const result = await api.updatePmItem(projectId, base.ref, draftPatch(draft, base));
@@ -301,7 +314,8 @@ export function IssueDetailPane({
       onUpdated?.(result.item);
     } catch (cause) {
       setError(errMsg(cause, t('pm.error.save')));
-      if (cause instanceof ApiError && cause.status === 409) {
+      if (cause instanceof ApiError && cause.code === 'operation_outcome_unknown') setUnknown(true);
+      else if (cause instanceof ApiError && cause.status === 409) {
         try { setCurrent((await api.getPmItem(projectId, base.ref)).item); }
         catch (readError) { setError(errMsg(readError, t('pm.error.load'))); }
       } else if (!(cause instanceof ApiError) || cause.status >= 500) setUnknown(true);
@@ -343,7 +357,7 @@ export function IssueDetailPane({
           {unknown ? <p role="alert">{t('pm.edit.unknown')}</p> : null}
           {discard ? <div role="alertdialog"><p>{t('pm.edit.discard')}</p>
             <button onClick={() => setDiscard(false)}>{t('pm.edit.keep')}</button>
-            <button onClick={() => { try { sessionStorage.removeItem(draftKey); } catch {} onClose(); }}>{t('pm.edit.close')}</button></div> : null}
+            <button onClick={() => { if (!unknown) { try { sessionStorage.removeItem(draftKey); } catch {} } onClose(); }}>{t('pm.edit.close')}</button></div> : null}
           {error ? (
             <div className="plan-alert plan-alert--error" role="alert">
               {error}
@@ -401,7 +415,7 @@ export function IssueDetailPane({
                     <button
                       type="button"
                       className="button button--small button--accent"
-                      onClick={() => { void assertSource().then(() => onStartWork(projectId, item)).catch(cause => setError(errMsg(cause, t('pm.error.load')))); }}
+                      onClick={() => { void assertSource().then(() => onStartWork(projectId, item, tracker)).catch(cause => setError(errMsg(cause, t('pm.error.load')))); }}
                       disabled={saving || unknown || dirty || loading || loadFailed || receiptDirty || Boolean(current)}
                       data-testid="detail-start-work-btn"
                     >

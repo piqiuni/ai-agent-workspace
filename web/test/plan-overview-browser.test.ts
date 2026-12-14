@@ -38,6 +38,7 @@ test('overview and detail preserve drafts across conflict, refresh and unknown o
       let github = false;
       let failLoad = false;
       let receiptConflict = false;
+      let startWrites = 0;
       await page.addInitScript(value => localStorage.setItem('codex.prefs.locale', value), locale);
       await page.route('**/api/**', async route => {
         const request = route.request();
@@ -53,6 +54,19 @@ test('overview and detail preserve drafts across conflict, refresh and unknown o
           id: 'project', name: 'Project', workspaces: [{ id: 'workspace', hostId: 'local', cwd: '/project' }],
         }] });
         if (pathname.endsWith('/wave-check')) return json({ items: [item], conflicts: [] });
+        if (pathname.endsWith('/start-work')) {
+          startWrites++;
+          const payload = request.postDataJSON();
+          assert.equal(payload.workspaceId, 'workspace');
+          assert.equal(payload.mode, 'worktree');
+          assert.match(payload.operationId, /^start-work_[0-9a-f-]+$/);
+          assert.ok(payload.branchName);
+          const saved = await page.evaluate(() => Object.entries(sessionStorage)
+            .find(([key]) => key.startsWith('pm-start:'))?.[1]);
+          assert.deepEqual(JSON.parse(saved!).request, payload);
+          return locale === 'en-US' ? route.abort('failed') :
+            json({ error: { code: 'operation_outcome_unknown', message: 'Inspect Run before starting again' } }, 409);
+        }
         if (pathname.endsWith('/capabilities')) return json({ capabilities: {
           markdown: { available: true, mdRoot: '.sovrel', hasRoadmap: false },
           github: { available: false, authenticated: false, missingScopes: [] },
@@ -202,6 +216,56 @@ test('overview and detail preserve drafts across conflict, refresh and unknown o
       assert.equal(await page.getByTestId('edit-body').inputValue(), 'Unknown retained body');
       assert.equal(await page.locator('.plan-item-editor button[type=submit]').isDisabled(), true);
       assert.equal(writes, 8);
+      await page.locator('.plan-detail-pane__head button').click();
+      await page.getByRole('alertdialog').locator('button').last().click();
+      await page.locator('.plan-overview-row').filter({ hasText: 'Retained draft' }).first().click();
+      await page.getByTestId('edit-body').waitFor();
+      await page.waitForFunction(() => (document.querySelector('[data-testid=edit-body]') as HTMLTextAreaElement)?.value === 'Unknown retained body');
+      assert.equal(await page.getByTestId('edit-body').inputValue(), 'Unknown retained body');
+      assert.equal(await page.locator('.plan-item-editor button[type=submit]').isDisabled(), true);
+      // Start intent survives closing, reopening and reloading without another POST.
+      await page.evaluate(() => sessionStorage.clear());
+      await page.reload();
+      await page.getByTestId('detail-start-work-btn').click();
+      await page.getByTestId('start-work-workspace').selectOption('workspace');
+      await page.getByTestId('start-work-confirm-btn').click();
+      await page.getByTestId('issue-start-work-modal').getByRole('alert').first().waitFor();
+      assert.equal(await page.getByTestId('start-work-confirm-btn').isDisabled(), true);
+      await page.getByTestId('issue-start-work-modal').locator('header button').click();
+      await page.locator('.plan-overview-row').filter({ hasText: 'Retained draft' }).first().click();
+      await page.getByTestId('detail-start-work-btn').click();
+      await page.getByTestId('start-work-confirm-btn').waitFor();
+      assert.equal(await page.getByTestId('start-work-confirm-btn').isDisabled(), true);
+      await page.reload();
+      await page.locator('.plan-overview-row').filter({ hasText: 'Retained draft' }).first().click();
+      await page.getByTestId('detail-start-work-btn').click();
+      await page.getByTestId('start-work-confirm-btn').waitFor();
+      assert.equal(await page.getByTestId('start-work-confirm-btn').isDisabled(), true);
+      assert.equal(await page.getByTestId('start-work-branch-input').isDisabled(), true);
+      assert.equal(startWrites, 1);
+      await page.getByTestId('issue-start-work-modal').locator('header button').click();
+      await page.locator('.plan-overview-row').filter({ hasText: 'Retained draft' }).first().click();
+      await page.getByTestId('edit-title').waitFor();
+      await page.getByTestId('edit-title').fill('Storage failure draft');
+      const beforeStorageFailure = writes;
+      await page.evaluate(() => {
+        Storage.prototype.setItem = function () { throw new DOMException('Storage unavailable', 'QuotaExceededError'); };
+      });
+      await page.locator('.plan-item-editor button[type=submit]').click();
+      await page.getByTestId('edit-title').waitFor();
+      assert.equal(await page.locator('.plan-item-editor button[type=submit]').isDisabled(), true);
+      assert.equal(writes, beforeStorageFailure);
+      await page.reload();
+      await page.getByTestId('edit-title').waitFor();
+      await page.evaluate(() => {
+        const key = `pm-detail:${JSON.stringify(['fixture', 'project', 'markdown', 'MD-001'])}`;
+        sessionStorage.setItem(key, '{invalid');
+      });
+      await page.reload();
+      await page.getByTestId('edit-title').waitFor();
+      assert.equal(await page.getByTestId('edit-title').isDisabled(), true);
+      assert.equal(await page.getByTestId('detail-start-work-btn').isDisabled(), true);
+      assert.equal(writes, beforeStorageFailure);
       github = true;
       await page.reload();
       await page.getByTestId('issue-detail-pane').waitFor({ state: 'detached' });

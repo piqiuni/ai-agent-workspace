@@ -27,3 +27,10 @@ the CLI; existing unconditional comment callers retain their behavior.
 Starting work requires selecting a project workspace after loading its Host
 and conflict information. Task status, delivery receipt status, and Run status
 remain independent. Completed execution does not accept or close the task.
+
+Start requests persist an immutable payload and operation ID before transmission,
+scoped by user, project, tracker, and task. Pending or unknown outcomes, including
+`409 operation_outcome_unknown`, remain locked after closing or reloading.
+The UI never retries these requests or creates a replacement operation ID.
+Only explicitly known prewrite rejection codes permit editing a new intent.
+Confirmed success is restored read-only from the saved result.

@@ -198,7 +198,8 @@ export function PlanView({
   const handleStartWorkItem =
     onStartWorkItem ??
     ((pid: string, item: WorkItem) => {
-      dispatchPmOpenStartWork({ projectId: pid, item, conflicts });
+      dispatchPmOpenStartWork({ projectId: pid, item, conflicts,
+        tracker: config?.mode === 'markdown' ? 'markdown' : config ? `github:${config.githubRepo}` : undefined });
     });
 
   const phaseNames = useMemo(() => {

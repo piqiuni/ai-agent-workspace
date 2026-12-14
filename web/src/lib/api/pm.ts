@@ -139,6 +139,7 @@ export const pmApi = {
     ref: string,
     input: {
       mode: 'primary' | 'worktree';
+      operationId?: string;
       workspaceId?: string;
       baseBranch?: string;
       branchName?: string;
