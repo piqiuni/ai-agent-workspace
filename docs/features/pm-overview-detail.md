@@ -24,6 +24,15 @@ receipts. A mismatch returns 409 without writing. The GitHub adapter rejects
 conditional comments with `conditional_comment_unsupported` before invoking
 the CLI; existing unconditional comment callers retain their behavior.
 
+The GitHub adapter also rejects edits carrying `expectedDigest` or
+`expectedUpdatedAt` with `409 conditional_edit_unsupported` before any CLI
+call. This includes title, body, DoD, milestone, and open/close changes.
+The CLI adapter cannot guarantee an atomic conditional write; refreshing a
+cached issue before editing would still allow a concurrent overwrite.
+Existing unconditional edit callers retain their behavior. The revision-based
+detail editor therefore supports Markdown writes; GitHub conditional writes
+remain unavailable and retain the draft.
+
 Starting work requires selecting a project workspace after loading its Host
 and conflict information. Task status, delivery receipt status, and Run status
 remain independent. Completed execution does not accept or close the task.

@@ -391,6 +391,9 @@ export class GitHubGhAdapter implements ProjectTrackerAdapter {
   }
 
   async updateItem(ref: string, patch: WorkItemPatch): Promise<WorkItem> {
+    if (patch.expectedDigest != null || patch.expectedUpdatedAt != null) {
+      throw new McpSkillsError("Conditional GitHub edits are unsupported", 409, "conditional_edit_unsupported");
+    }
     const num = normalizeIssueNumber(ref);
     const existing = await this.getItem(String(num));
     if (!existing) {

@@ -14,6 +14,33 @@ import {
   GitHubGhAdapter,
   validateGitHubRepo,
 } from "../src/pm/githubGhAdapter.js";
+import type { WorkItemPatch } from "../src/pm/types.js";
+
+test("conditional GitHub edits reject before reading or writing through the CLI", async () => {
+  const commands: string[][] = [];
+  const adapter = new GitHubGhAdapter({
+    githubRepo: "o/r",
+    runner: async (args) => {
+      commands.push([...args]);
+      return { stdout: "", stderr: "", exitCode: 0 };
+    },
+  });
+  const patches: WorkItemPatch[] = [
+    { title: "new title", expectedUpdatedAt: 1 },
+    { body: "new body", expectedDigest: "sha256:stale" },
+    { dodIndex: 0, dodChecked: true, expectedUpdatedAt: 0 },
+    { status: "done", expectedDigest: "" },
+    { status: "ready", expectedUpdatedAt: 1, expectedDigest: "sha256:base" },
+    { phase: "M6", expectedDigest: "sha256:base" },
+  ];
+  for (const patch of patches) {
+    await assert.rejects(adapter.updateItem("#1", patch), (error: unknown) =>
+      error instanceof McpSkillsError &&
+      error.status === 409 &&
+      error.code === "conditional_edit_unsupported");
+  }
+  assert.deepEqual(commands, []);
+});
 
 test("conditional GitHub evidence append fails before any external command", async () => {
   let commands = 0;
