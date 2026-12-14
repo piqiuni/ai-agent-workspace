@@ -3,6 +3,7 @@ import { LazyPanel } from '../../components/LazyPanel';
 import { useT } from '../../i18n/store';
 import type { ConsoleDialogsController } from '../console/useConsoleDialogs';
 import type { ActivityId, ActivityRegistration } from './activityRegistry';
+import type { ChatSource } from '../plan/chatIntake';
 
 export interface ActivityCanvasHostProps {
   activeActivity: ActivityId;
@@ -15,6 +16,7 @@ export interface ActivityCanvasHostProps {
   services: ServiceInfo[];
   onSelectActivity: (id: ActivityId) => void;
   onOpenSession: (hostId: string, sessionId: string) => void;
+  onOpenChatSource?: (source: ChatSource) => void;
   onOpenInbox: () => void;
   onOpenWorkerInspector: () => void;
   onOpenSettings: () => void;
@@ -38,6 +40,7 @@ export function ActivityCanvasHost({
   services,
   onSelectActivity,
   onOpenSession,
+  onOpenChatSource,
   onOpenInbox,
   onOpenWorkerInspector,
   onOpenSettings,
@@ -59,10 +62,12 @@ export function ActivityCanvasHost({
         }
         render={(PlanView) => (
           <PlanView
+            userId={user.id}
             hosts={hosts}
             logicalProjects={logicalProjects}
             onSelectActivity={onSelectActivity}
             onOpenSession={onOpenSession}
+            onOpenChatSource={onOpenChatSource}
           />
         )}
       />

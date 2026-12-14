@@ -1,5 +1,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Copy, GitFork } from 'lucide-react';
+import { Check, Copy, GitFork, Inbox } from 'lucide-react';
+import { collectChatMessage } from '../../views/plan/chatIntake';
+import '../../i18n/pmCatalogs';
 import type { AcpUsage } from '../../lib/api';
 import { desktopBridge } from '../../lib/desktop';
 import {
@@ -133,6 +135,15 @@ export const TurnFooterBar = memo(function TurnFooterBar({
   return (
     <div className="turn-footer-meta" data-turn-meta={turn.id}>
       <div className="turn-footer-meta__actions">
+        <button type="button" className="turn-footer-meta__btn" data-turn-action="collect"
+          title={t('pm.collect.title')} aria-label={t('pm.collect.title')}
+          onClick={event => {
+            const item = turn.itemIds.map(id => store.getItem(id)).find(entry =>
+              entry?.type.toLowerCase().replace(/[_\s-]/g, '') === 'agentmessage');
+            if (item?.text) collectChatMessage(event.currentTarget, item.text, item.id, sessionId ?? '');
+          }}>
+          <Inbox size={13} aria-hidden="true" /><span className="turn-footer-meta__btn-label">{t('pm.collect.title')}</span>
+        </button>
         <button
           type="button"
           className={`turn-footer-meta__btn${copied ? ' is-copied' : ''}`}

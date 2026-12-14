@@ -63,6 +63,7 @@ export function ConsoleDialogsHost({
   return (
     <>
       <PmConsoleLayer
+        userId={user.id}
         logicalProjects={logicalProjects}
         workspaces={workspaces}
         onTaskWorkspaceCreated={onTaskWorkspaceCreated}

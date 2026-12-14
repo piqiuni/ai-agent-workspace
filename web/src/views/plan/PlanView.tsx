@@ -23,6 +23,8 @@ import { PlanBoardTab } from './PlanBoardTab';
 import { PlanDocsTab } from './PlanDocsTab';
 import { PlanPhasesTab } from './PlanPhasesTab';
 import { PlanSettingsBar } from './PlanSettingsBar';
+import { IntakeInboxPanel } from './IntakeInboxPanel';
+import type { ChatSource } from './chatIntake';
 import {
   dispatchPmOpenDetail,
   dispatchPmOpenIntake,
@@ -45,10 +47,12 @@ export interface PlanInitialData {
 }
 
 export interface PlanViewProps {
+  userId?: string;
   hosts?: readonly Host[];
   logicalProjects?: readonly LogicalProject[];
   onSelectActivity?: (id: ActivityId) => void;
   onOpenSession?: (hostId: string, sessionId: string) => void;
+  onOpenChatSource?: (source: ChatSource) => void;
   initialTab?: PlanSubTab;
   initialData?: PlanInitialData;
   headerActions?: React.ReactNode;
@@ -57,12 +61,15 @@ export interface PlanViewProps {
 }
 
 export function PlanView({
+  userId = '',
   logicalProjects: passedProjects,
   initialTab = 'board',
   initialData,
   headerActions,
   onSelectWorkItem,
   onStartWorkItem,
+  onOpenSession,
+  onOpenChatSource,
 }: PlanViewProps) {
   const { t } = useT();
   const [projects, setProjects] = useState<readonly LogicalProject[]>(passedProjects ?? []);
@@ -319,6 +326,12 @@ export function PlanView({
           {error}
         </div>
       ) : null}
+
+      {tab === 'board' && projects.find(project => project.id === projectId) ? <IntakeInboxPanel
+        key={projectId} userId={userId} project={projects.find(project => project.id === projectId)!} items={items}
+        onChanged={() => void loadProjectData(projectId)}
+        onSelect={item => handleSelectWorkItem(projectId, item)} onOpenSession={onOpenChatSource}
+      /> : null}
 
       {loading ? (
         <div className="plan-loading">

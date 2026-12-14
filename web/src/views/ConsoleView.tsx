@@ -16,6 +16,7 @@ import { WindowControls } from '../components/WindowControls';
 import { WorkspaceHistoryMenu } from '../components/WorkspaceHistoryMenu';
 import { IconButton } from '../components/ui';
 import { ActivityCanvasHost } from './shell/ActivityCanvasHost';
+import { useChatSourceNavigation } from './plan/chatSourceNavigation';
 import { ActivityShell } from './shell/ActivityShell';
 import {
   DEFAULT_ACTIVITY_ID,
@@ -32,10 +33,7 @@ import { scheduleIdleDialogPreload } from './console/ConsoleDialogs';
 import { ConsoleDialogsHost } from './console/ConsoleDialogsHost';
 import { ConsoleHeader } from './console/ConsoleHeader';
 import { ConsoleMain } from './console/ConsoleMain';
-import {
-  SecondarySplitPane,
-  useConsoleSplitStage,
-} from './console/SecondarySplitPane';
+import { SecondarySplitPane, useConsoleSplitStage } from './console/SecondarySplitPane';
 import { SessionActions } from './console/SessionActions';
 import { useQuickWindowBridge } from './console/useQuickWindowBridge';
 import { SplitStage } from './console/SplitStage';
@@ -372,6 +370,8 @@ export function ConsoleView({
     onBeforeLaunch: () => setHostDialog(null),
   });
   const selectLiveSession = (hostId: string, sessionId: string) => { draft.clearDraftSession(); selectSession(hostId, sessionId); };
+  const openChatSource = useChatSourceNavigation({ sessions: tabSessionsByHost, hostId: selectedHostId, sessionId: selectedSessionId, provider,
+    onUnavailable: useCallback(() => setError(t('pm.collect.sourceUnavailable')), [t]), onOpen: (hostId, indexed) => { draft.clearDraftSession(); ensureChatActivity(); selection.selectVerifiedSession(hostId, indexed); } });
   useQuickWindowBridge((hostId, sessionId) => { ensureChatActivity(); selectLiveSession(hostId, sessionId); });
   const visibleTabItems = draft.decorateTabItems(tabItems, t);
   const effectiveActiveTabId = draft.draftTabId ?? workspaceTabs.activeId;
@@ -525,7 +525,7 @@ export function ConsoleView({
       services={services}
       onSelectActivity={setActiveActivity}
       onOpenSession={(hostId, sessionId) => { ensureChatActivity(); selectLiveSession(hostId, sessionId); }}
-      onOpenInbox={openInbox}
+      onOpenInbox={openInbox} onOpenChatSource={openChatSource}
       onOpenWorkerInspector={() => { ensureChatActivity(); setPanelMode('worker'); setArtifactOpen(true); }}
       onOpenSettings={openSettings}
       onSetHostEnabled={setHostEnabled}
@@ -652,6 +652,7 @@ export function ConsoleView({
       className={`console${railCollapsed ? ' console--rail-collapsed' : ''}${isWorkspaceMode ? ' console--workspace-mode' : ''}`}
       data-chat-layout-mode={effectiveChatMode}
       data-host-id={selectedHostId ?? undefined}
+      data-source-provider={provider}
       data-session-cwd={activeContextCwd ?? undefined}
       style={{ '--rail-width': `${railWidth}px`, '--artifact-width': `${artifactWidth}px` } as CSSProperties}
     >

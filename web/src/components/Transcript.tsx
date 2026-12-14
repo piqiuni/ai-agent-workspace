@@ -32,6 +32,8 @@ import { OptimisticSendSection } from './composer/OptimisticSendCard';
 import { useOptimisticSends } from '../lib/optimisticSend';
 import { DEFAULT_TRANSCRIPT_TURN_WINDOW, MEMORY_TRIM_EVENT } from '../lib/transcriptWindow';
 import { useTranscriptWindow } from '../views/console/useTranscriptWindow';
+import { CHAT_SOURCE_LOCATE_EVENT } from '../views/plan/chatSourceNavigation';
+import type { ChatSource } from '../views/plan/chatIntake';
 
 export const TRANSCRIPT_PAGE_ROWS = 80;
 export const AUTO_LOAD_SCROLL_THRESHOLD = 140;
@@ -231,8 +233,9 @@ export const Transcript = memo(function Transcript({
     const node = scrollRef.current;
     if (!node) return;
     syncActiveTurn();
-    followBottom.current =
-      node.scrollHeight - node.scrollTop - node.clientHeight < 260;
+    if (Date.now() >= programmaticScrollUntilRef.current) {
+      followBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight < 260;
+    }
     if (autoLoadLock.current) return;
     const state = windowStateRef.current;
     const action = shouldAutoLoadOlder({
@@ -325,6 +328,18 @@ export const Transcript = memo(function Transcript({
     },
     [hasServerOlder, loadingOlderHistory, onLoadServerHistory, scrollToTurnElement, structure, window.revealTurn],
   );
+  useEffect(() => {
+    let attempted = false;
+    const locate = (event: Event) => {
+      const source = (event as CustomEvent<ChatSource>).detail;
+      if (source.hostId !== hostId || source.sessionId !== sessionId) return;
+      const surface = scrollRef.current?.closest('[data-source-provider]');
+      if (surface?.getAttribute('data-source-provider') !== source.provider) return;
+      if (!attempted) { attempted = true; jumpToTurn(source.turnId); }
+    };
+    globalThis.window.addEventListener(CHAT_SOURCE_LOCATE_EVENT, locate);
+    return () => globalThis.window.removeEventListener(CHAT_SOURCE_LOCATE_EVENT, locate);
+  }, [hostId, sessionId, structure, jumpToTurn]);
 
   useEffect(() => {
     if (typeof globalThis.window === 'undefined') return;

@@ -1,5 +1,6 @@
 import express, { type Request, type Response, type Router } from "express";
 import { createPmTemplatesRouter } from "./pmTemplates.js";
+import { createPmChatIntakeRouter } from "./pmChatIntake.js";
 import { createPmRunsRouter } from "./pmRuns.js";
 import { PmRunError } from "../pm/pmRunTypes.js";
 import { activeWorkItems } from "../pm/runHistory.js";
@@ -122,6 +123,7 @@ export function createPmRouter(deps: PmCouplingDeps = {}): Router {
   const router = express.Router({ mergeParams: true });
   router.use("/documents", createPmDocumentsRouter());
   router.use("/templates", createPmTemplatesRouter());
+  router.use("/chat-intake", createPmChatIntakeRouter(deps));
   router.use(createPmRunsRouter(deps));
 
   router.get("/config", requireUser, (req: Request, res: Response) => {

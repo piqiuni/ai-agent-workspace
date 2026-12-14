@@ -1,5 +1,7 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, ChevronRight, Copy, Pencil, Terminal } from 'lucide-react';
+import { AlertTriangle, Check, ChevronRight, Copy, Inbox, Pencil, Terminal } from 'lucide-react';
+import { collectChatMessage } from '../views/plan/chatIntake';
+import '../i18n/pmCatalogs';
 import type { ApprovalDecision, ApprovalEvent, Item, MediaRef } from '../lib/api';
 import { desktopBridge } from '../lib/desktop';
 import { dispatchEditUserMessage } from './composer/ComposerMarkdownTools';
@@ -181,6 +183,11 @@ function UserMessage({
         </div>
         {messageText ? (
           <div className="user-message__actions">
+            <button type="button" className="user-message__action-btn" data-testid="user-msg-collect"
+              title={t('pm.collect.title')} aria-label={t('pm.collect.title')}
+              onClick={event => collectChatMessage(event.currentTarget, messageText, item.id)}>
+              <Inbox size={12} aria-hidden="true" /><span>{t('pm.collect.title')}</span>
+            </button>
             <button
               type="button"
               className={`user-message__action-btn${copied ? ' is-copied' : ''}`}

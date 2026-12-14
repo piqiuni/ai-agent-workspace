@@ -236,6 +236,7 @@ export const TurnSection = memo(function TurnSection({
       className="turn"
       id={`turn-${turnId}`}
       data-turn-id={turnId}
+      data-source-session={sessionId ?? ''}
     >
       <div className="turn-items">
         {leadingItems.map(renderItem)}

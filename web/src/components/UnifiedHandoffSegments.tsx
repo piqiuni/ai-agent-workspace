@@ -60,6 +60,7 @@ const SegmentTurnList = memo(function SegmentTurnList({
       className="unified-handoff-segment__turns"
       data-segment-session={segment.link.sessionId}
       data-segment-provider={segment.link.provider}
+      data-source-host={segment.link.hostId}
     >
       {structure.map((turnView) => (
         <TurnSection
