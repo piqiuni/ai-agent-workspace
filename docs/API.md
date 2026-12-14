@@ -5,6 +5,9 @@ All endpoints are JSON. Authentication is a signed session cookie set by
 routes requires that cookie. A user may only ever see hosts and sessions owned
 by that user; ownership is checked server-side on every request.
 
+Project execution history, session association, start-work idempotency and the
+WorkItem archive overlay are documented in [Project execution history](project-run-history.md).
+
 ## Product health
 
 `GET /api/health` is unauthenticated and returns
